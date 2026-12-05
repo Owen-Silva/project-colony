@@ -330,6 +330,20 @@ func scene_test_hold_to_deconstruct(t) -> void:
 	m._input(_mouse(MOUSE_BUTTON_LEFT, false))
 	m.queue_free()
 
+## Two free campfire tiles in one row near the hero, >= 2 tiles apart, all within place reach. Rows 3
+## below, 3 above, 4 below, ... are tried in turn (the random world sometimes has water, trees or the
+## colony across one row: scanning only row +3 failed ~7% of seeds, e.g. 1322009206). [] = none at all.
+func _campfire_spots(m, h: Vector2i) -> Array:
+	for dy in [3, -3, 4, -4, 2, -2, 5, -5]:
+		var spots: Array = []
+		for dx in range(-4, 5):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if m.sim.placement_error("campfire", p.x, p.y) == "" and m.building_at(p) == 0:   # <= 5 tiles: in reach
+				spots.append(p)
+		if spots.size() >= 2 and Defs.tile_dist(spots[0], spots[-1]) >= 2:
+			return [spots[0], spots[-1]]
+	return []
+
 func scene_test_right_click_place_and_use(t) -> void:
 	var m = _new_main(t)
 	var s = m.sim
@@ -352,12 +366,8 @@ func scene_test_right_click_place_and_use(t) -> void:
 	_tap(m, KEY_3)                    # campfire (1x1)
 	t.check(m.build_kind == "campfire", "slot 3 is %s" % m.build_kind)
 	var h: Vector2i = s.hero_tile()
-	var spots: Array = []
-	for dx in range(-4, 5):
-		var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + 3)
-		if s.placement_error("campfire", p.x, p.y) == "" and m.building_at(p) == 0:
-			spots.append(p)
-	if spots.size() >= 2 and Defs.tile_dist(spots[0], spots[-1]) >= 2:
+	var spots := _campfire_spots(m, h)
+	if spots.size() >= 2:
 		m.mouse_override = m.tile_to_screen(spots[0])
 		m._process(0.0)
 		m._unhandled_input(_mouse(MOUSE_BUTTON_RIGHT, true, m.mouse_override))

@@ -17,6 +17,16 @@ uniform vec4 light_col : source_color = vec4(1.0, 0.71, 0.35, 1.0);
 uniform vec2 view_size = vec2(1280.0, 720.0);
 uniform float rain = 0.0;           // 0..1 storm strength
 uniform float rain_scale = 1.0;     // streak size (ui scale: 1 at 720p)
+// Lit windows: boxes (viewport px: x0, y0, x1, y1) around the window glass of lit buildings. Inside a box,
+// pixels whose colour matches the glass (the FIRE[2..4] ramp; compared as chromaticity, so mip-blended
+// glass at 0.5x still matches) are emissive: they skip the night darkening and glow warm. Anything in
+// front of a window (a canopy, a colonist) has other colours and stays dark, so occlusion is exact.
+uniform int window_count = 0;
+uniform vec4 windows[24];
+uniform vec4 win_key0 : source_color = vec4(0.949, 0.525, 0.180, 1.0);
+uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
+uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
+uniform float win_tol = 0.07;       // chromaticity distance that still counts as glass (wider below 1x)
 varying vec2 v_px;
 
 void vertex() {
@@ -45,12 +55,27 @@ void fragment() {
 		lit += a * a * L.w;
 	}
 	lit = clamp(lit, 0.0, 1.0);
-	// night: darker, bluer, less saturated; lights cut through the dark
-	float dk = darkness * (1.0 - 0.92 * lit);
+	float emis = 0.0;
+	if (darkness > 0.01) {
+		for (int i = 0; i < 24; i++) {
+			if (i >= window_count) break;
+			vec4 W = windows[i];
+			if (v_px.x >= W.x && v_px.y >= W.y && v_px.x < W.z && v_px.y < W.w) {
+				vec3 n = c / max(c.r, 0.05);
+				float d = min(min(distance(n, win_key0.rgb / win_key0.r), distance(n, win_key1.rgb / win_key1.r)),
+					distance(n, win_key2.rgb / win_key2.r));
+				emis = (1.0 - smoothstep(win_tol * 0.6, win_tol, d)) * smoothstep(0.30, 0.55, c.r);
+				break;
+			}
+		}
+	}
+	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
+	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - emis);
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;
 	g = mix(g, night, dk);
 	g += light_col.rgb * lit * lit * (0.06 + 0.42 * darkness);
+	g += light_col.rgb * emis * darkness * 0.22;
 	if (rain > 0.001) {
 		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));

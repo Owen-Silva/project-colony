@@ -5,9 +5,17 @@ shader_type canvas_item;
 //   b = height / 128, a = (foot y - node y + 32) / 64 (the foot line inside the row node).
 // Sway = the same pixel-crisp row shift as sway.gdshader (whole art px, more the higher above the foot).
 // Off below 1x zoom (sway_on = 0): sub-pixel shifts would shimmer in the strategy view.
+// Canopy fade: a tree canopy (height >= 60 px, > 18 px above the foot) that stands IN FRONT of a
+// character (its foot line lower on screen than theirs) turns see-through in a pixel-stepped oval around
+// that character's body, so the hero (and nearby colonists) never vanish behind leaves. fade_pts[i].xy =
+// a character's foot in canvas px (game/colony_view.gd feeds the hero first, then nearby colonists).
 
 uniform float sway_on = 1.0;
+uniform vec4 fade_pts[6];
+uniform int fade_n = 0;
 varying float v_up;
+varying vec2 v_world;
+varying float v_foot_world;
 varying float v_phase;
 varying float v_amp;
 varying float v_h;
@@ -18,6 +26,8 @@ void vertex() {
 	v_phase = COLOR.r * 6.2831853;
 	v_amp = COLOR.g * 4.0 * sway_on;
 	v_h = max(COLOR.b * 128.0, 1.0);
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+	v_foot_world = (MODEL_MATRIX * vec4(VERTEX.x, foot, 0.0, 1.0)).y;
 }
 
 void fragment() {
@@ -30,4 +40,16 @@ void fragment() {
 		uv.x -= shift * TEXTURE_PIXEL_SIZE.x;
 	}
 	COLOR = texture(TEXTURE, uv);
+	if (fade_n > 0 && v_h >= 60.0 && v_up > 18.0) {
+		vec2 px = floor(v_world) + 0.5;                       // whole art px: crisp steps, no smear
+		float fade = 1.0;
+		for (int i = 0; i < fade_n; i++) {
+			vec2 c = fade_pts[i].xy;
+			if (c.y < v_foot_world - 2.0 && c.y > v_foot_world - 96.0) {
+				float r = length((px - (c - vec2(0.0, 13.0))) / vec2(17.0, 21.0));
+				fade = min(fade, mix(0.32, 1.0, clamp((r - 0.6) / 0.4, 0.0, 1.0)));
+			}
+		}
+		COLOR.a *= floor(fade * 4.0 + 0.5) / 4.0;            // 3 alpha steps: reads as pixel art
+	}
 }

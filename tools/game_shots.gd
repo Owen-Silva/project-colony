@@ -1,9 +1,12 @@
 extends Node
 ## Screenshots of the REAL game for art reviews (not the art sample): run windowed with
-##   <godot> --path . --seed=77 --game-shots=DIR
+##   <godot> --path . --seed=11 --game-shots=DIR
 ## main.gd adds this node. Builds the stage 2 bench colony (every building kind, staffed, a flock in
 ## the ranch), then saves DIR/<name>.png: day / night / storm at 2x, the colony at 1x, strategy views at
-## 0.5x and 0.25x, the HUD with a building panel at 720p and 1080p, and the map view. Then quits.
+## 0.5x and 0.25x, night at 0.5x, the HUD with a building panel at 720p and 1080p, the placement tip
+## near the bottom edge at 720p / 768p / 1080p, the hero under a tree canopy (fade off, then on), mill
+## sails (two frames) and the ranch flock close up at 3x, and the map view. Then quits.
+## Every shot except tip_* is taken with an empty hand, so no placement ghost or cost tip shows.
 
 const Defs = preload("res://sim/defs.gd")
 const Bench = preload("res://game/bench.gd")
@@ -21,7 +24,8 @@ func _run() -> void:
 	var sim = main.sim
 	var ids: Dictionary = Bench.build_colony(sim, 12)
 	var h: Vector2i = sim.colony.home
-	sim.enqueue(Commands.cheat(sim.tick, "tp", [h.x + 1, h.y + 4]))
+	_empty_hand()
+	_tp(h + Vector2i(1, 4))
 	sim.day_time = Defs.NIGHT_START / 2
 	await _wait(5.0)
 	await _shot("day_2x", 2.0)
@@ -36,18 +40,56 @@ func _run() -> void:
 	await _wait(2.5)
 	await _shot("night_2x", 2.0)
 	await _shot("night_1x", 1.0)
+	await _shot("night_05x", 0.5)
 	sim.day_time = Defs.NIGHT_START - 30 * 20
 	await _wait(1.0)
 	await _shot("dusk_2x", 2.0)
 	sim.day_time = Defs.NIGHT_START / 2
+	# Close-ups at 3x: mill sails (two frames apart) and the ranch flock.
+	for k in ["mill", "ranch"]:
+		if ids.has(k):
+			var b = sim.colony.building(ids[k])
+			_tp(Vector2i(b.x + b.w + 1, b.y + b.h))
+			await _wait(1.0)
+			await _shot(k + "_3x", 3.0)
+			if k == "mill":
+				await _wait(0.35)
+				await _shot("mill_3x_b", 3.0)
+	# The hero behind a tree canopy: fade off, then on.
+	var tree := _tree_spot(h)
+	if tree != Vector2i(-1, -1):
+		_tp(tree)
+		await _wait(1.0)
+		main.objects.canopy_fade = false
+		await _wait(0.3)
+		await _shot("tree_nofade_2x", 2.0)
+		main.objects.canopy_fade = true
+		await _wait(0.3)
+		await _shot("tree_fade_2x", 2.0)
+	else:
+		print("GAME SHOTS: no tree with free ground north of it near home")
+	_tp(h + Vector2i(1, 4))
 	if ids.has("mill"):
 		main.select_building(ids["mill"])
-	await _wait(1.0)
+	await _wait(1.5)
 	await _shot("hud_720", 2.0)
 	get_window().size = Vector2i(1920, 1080)
 	await _wait(1.5)
 	await _shot("hud_1080", 2.0)
 	main.deselect()
+	# Placement tip near the bottom edge (it must sit fully on screen, above the hotbar).
+	for v: Array in [[Vector2i(1280, 720), 2.0], [Vector2i(1366, 768), 2.0], [Vector2i(1920, 1080), 3.0]]:
+		get_window().size = v[0]
+		await _wait(1.0)
+		if main.zoom != v[1]:
+			main._set_zoom(v[1])
+			await _wait(1.0)
+		main.select_slot(0)
+		main.mouse_override = _free_bottom_point(Vector2(v[0]))
+		await _wait(0.5)
+		await _shot("tip_%d" % v[0].y, v[1])
+		main.mouse_override = null
+		_empty_hand()
 	get_window().size = Vector2i(1280, 720)
 	await _wait(1.0)
 	main.open_map()
@@ -56,6 +98,39 @@ func _run() -> void:
 	main.close_map()
 	print("GAME SHOTS done: " + out_dir)
 	get_tree().quit()
+
+func _tp(t: Vector2i) -> void:
+	main.sim.enqueue(Commands.cheat(main.sim.tick, "tp", [t.x, t.y]))
+
+## Select an empty hotbar slot (clearing slot 9 if every slot holds a building).
+func _empty_hand() -> void:
+	var i: int = main.hotbar.find("")
+	if i < 0:
+		i = 8                            # slot 9
+		main.set_slot_item(i, "")
+	main.select_slot(i)
+
+## A free tile right above (north of) a tree near home: standing there puts the hero behind the canopy.
+func _tree_spot(h: Vector2i) -> Vector2i:
+	var sim = main.sim
+	for r in range(3, 30):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r] if absi(dy) != r else range(-r, r + 1):
+				var x := posmod(h.x + dx, Defs.WORLD_W)
+				var y: int = h.y + dy
+				if sim.world.tile(x, y) == Defs.Terrain.FOREST and sim.world.tile(x, y + 1) == Defs.Terrain.FOREST \
+						and sim.hero_free(x * Defs.SUB + Defs.SUB / 2, (y - 1) * Defs.SUB + Defs.SUB / 2) \
+						and main.building_at(Vector2i(x, y - 1)) == 0:
+					return Vector2i(x, y - 1)
+	return Vector2i(-1, -1)
+
+## A cursor point near the bottom edge, inside place reach, not over a building (so the tip shows).
+func _free_bottom_point(view: Vector2) -> Vector2:
+	for dx in [40.0, -160.0, 220.0, -320.0, 360.0, 0.0]:
+		var p := Vector2(view.x / 2 + dx, view.y - 10)
+		if main.building_at(main.screen_to_tile(p)) == 0:
+			return p
+	return Vector2(view.x / 2 + 40, view.y - 10)
 
 func _wait(s: float) -> void:
 	await get_tree().create_timer(s).timeout

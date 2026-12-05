@@ -29,6 +29,7 @@ var _res_bar: PanelContainer
 var hotbar_box: PanelContainer
 var slots: Array = []                # PanelContainer per slot
 var _slot_icons: Array = []
+var _slot_keys: Array = []          # the 1-9 key-hint labels
 var item_name: Label
 var pack_box: PanelContainer
 var pack_label: Label
@@ -179,10 +180,16 @@ func _build_hotbar() -> void:
 		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		s.add_child(ic)
+		# Key hint (1-9): light outlined digit in the slot's top-left corner, drawn over the icon, so it
+		# reads the same on every slot (it used to be an ink digit under the icons: only the empty slot 9
+		# showed it, as a stray "P"-like glyph).
 		var n := _label(s, 12)
+		n.theme_type_variation = &"HudLabel"
 		n.text = str(i + 1)
+		n.modulate = Color(1, 1, 1, 0.9)
 		n.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_slot_keys.append(n)
 		slots.append(s)
 		_slot_icons.append(ic)
 	col.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -415,5 +422,21 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	tip.text = text
 	_tip_box.reset_size()
-	_tip_box.position = at + Vector2(GameTheme.px(9), GameTheme.px(7))
 	tip.add_theme_color_override("font_color", Color(0.2, 0.42, 0.12) if ok else WARN)
+	_tip_box.position = tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
+
+## Where the placement tip goes: below-right of the cursor, kept fully on screen, and never over the
+## hotbar (near the bottom it sits just above the hotbar instead of hanging off the screen edge).
+static func tip_position(at: Vector2, sz: Vector2, view: Vector2, hotbar: Rect2) -> Vector2:
+	var m := float(GameTheme.px(2))
+	var p := at + Vector2(GameTheme.px(9), GameTheme.px(7))
+	if p.y + sz.y > view.y - m:
+		p.y = at.y - sz.y - GameTheme.px(4)          # flip above the cursor
+	if hotbar.size != Vector2.ZERO and Rect2(p, sz).intersects(hotbar):
+		p.y = hotbar.position.y - sz.y - m
+	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
+	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
+	return p
+
+func _hotbar_rect() -> Rect2:
+	return hotbar_box.get_global_rect() if hotbar_box != null and hotbar_box.is_visible_in_tree() else Rect2()

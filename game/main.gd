@@ -914,11 +914,16 @@ func _map_click(sp: Vector2) -> void:
 	else:
 		deselect()
 
+## Top-right badge: game speed and the camera zoom preset, e.g. "Speed 1x   Zoom 0.5x" (or "PAUSED").
+static func status_text(paused: bool, speed: int, z: float) -> String:
+	var zs := ("%d" % int(z)) if is_equal_approx(z, roundf(z)) else String.num(z, 2)
+	return "%s   Zoom %sx" % ["PAUSED" if paused else "Speed %dx" % speed, zs]
+
 func _update_hud() -> void:
 	if not sim.events.is_empty():
 		hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
-	hud.set_status("PAUSED" if sim.paused else "%dx" % sim.speed)
+	hud.set_status(status_text(sim.paused, sim.speed, zoom))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
 	if storage_screen.is_open():

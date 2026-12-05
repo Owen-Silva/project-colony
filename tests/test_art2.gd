@@ -10,6 +10,9 @@ const Art = preload("res://game/art/art.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const ColonyView = preload("res://game/colony_view.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const GameThemeT = preload("res://ui/game_theme.gd")
+const Main = preload("res://game/main.gd")
 const PERIOD := 4096          # terrain.gdshader noise period (px)
 
 ## Each chunk's 34x34 id map carries a 1-tile apron that must equal its neighbours' edge tiles (incl. the
@@ -132,3 +135,26 @@ func scene_test_object_layer_ysorts(t) -> void:
 	t.check((e.decor as Node).get_parent() == ol and not ol.y_sort_enabled, "decor is not the flat layer under the y-sort")
 	ol.queue_free()
 	ysort.queue_free()
+
+## The placement tip ("Shelter: 12 logs" + any error line) stays fully on screen and off the hotbar at
+## 720p, 768p and 1080p, wherever the cursor is (it used to hang off the bottom edge, cut in half).
+func test_placement_tip_on_screen_above_hotbar(t) -> void:
+	var keep: int = GameThemeT.ui_scale
+	for view: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080)]:
+		var k := int(view.y) / 360
+		GameThemeT.ui_scale = k
+		var bar := Rect2(view.x / 2 - 117 * k, view.y - 28 * k, 234 * k, 24 * k)   # SlotBar, 4 art px up
+		var sz := Vector2(130 * k, 22 * k)                                        # two-line tip
+		for at: Vector2 in [Vector2(view.x / 2, view.y - 6), Vector2(view.x / 2, bar.position.y - 4),
+				Vector2(view.x - 2, view.y - 2), Vector2(2, 2), Vector2(view.x / 2 - 200, view.y / 2)]:
+			var p: Vector2 = ColonyHud.tip_position(at, sz, view, bar)
+			var r := Rect2(p, sz)
+			t.check(Rect2(Vector2.ZERO, view).encloses(r), "tip %s off screen at %s, cursor %s" % [r, view, at])
+			t.check(not r.intersects(bar), "tip %s covers the hotbar at %s, cursor %s" % [r, view, at])
+	GameThemeT.ui_scale = keep
+
+## The top-right badge names the zoom preset (it read "1x" at every zoom: that was the game speed alone).
+func test_status_badge_shows_zoom(t) -> void:
+	t.check(Main.status_text(false, 1, 2.0) == "Speed 1x   Zoom 2x", Main.status_text(false, 1, 2.0))
+	t.check(Main.status_text(false, 3, 0.5) == "Speed 3x   Zoom 0.5x", Main.status_text(false, 3, 0.5))
+	t.check(Main.status_text(true, 1, 0.25) == "PAUSED   Zoom 0.25x", Main.status_text(true, 1, 0.25))
