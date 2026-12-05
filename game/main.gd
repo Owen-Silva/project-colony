@@ -780,6 +780,7 @@ func save_world() -> String:
 
 func _attach(s) -> void:
 	sim = s
+	sim.paused = false              # a loaded world always starts running (older saves stored the Esc menu's pause)
 	clock.sim = s
 	clock.reset()
 	chunks.setup(sim.world)
@@ -828,6 +829,8 @@ func load_latest() -> void:
 	quit_to_title()
 
 func quit_to_title() -> void:
+	if _menu_paused:
+		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
 	if playing and not sim.game_over:
 		autosave()
 	playing = false

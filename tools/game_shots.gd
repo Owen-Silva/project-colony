@@ -81,6 +81,10 @@ func _run() -> void:
 	await _wait(1.5)
 	await _shot("hud_1080", 2.0)
 	main.deselect()
+	main.hud_survival.show_help()                 # the controls card (shown on a new game), at 1080p
+	await _wait(0.5)
+	await _shot("help_1080", 2.0)
+	main.hud_survival.help.visible = false
 	# Placement tip near the bottom edge (it must sit fully on screen, above the hotbar).
 	for v: Array in [[Vector2i(1280, 720), 2.0], [Vector2i(1366, 768), 2.0], [Vector2i(1920, 1080), 3.0]]:
 		get_window().size = v[0]

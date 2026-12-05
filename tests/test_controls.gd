@@ -406,6 +406,25 @@ func scene_test_hotbar_assign_and_world_save(t) -> void:
 	m.world_store.delete_world(meta.id)
 	m.queue_free()
 
+## QA-2 HIGH: Esc -> Save & Quit -> Play again must not load the world frozen (the menu's pause was saved).
+func scene_test_menu_pause_not_saved(t) -> void:
+	var m = _new_main(t)
+	var meta: Dictionary = m.world_store.create_world("Pause Test", m.sim.seed, 1, "Tessan")
+	m._enter_world(meta.id, meta)
+	m.playing = true
+	m.open_menu()
+	m.sim.step()
+	t.check(m.sim.paused, "the Esc menu did not pause the sim")
+	m.quit_to_title()
+	var s2 = Sim.new()
+	t.check(m.world_store.load_sim(meta.id, s2) == "", "load_sim failed")
+	t.check(not s2.paused, "Save & Quit from the Esc menu saved the world paused")
+	m.sim.paused = true                   # an older save that stored the pause still loads running
+	t.check(m.save_world() == "", "save_world failed")
+	t.check(m.play_world(meta.id) and not m.sim.paused, "play_world loaded the world frozen")
+	m.world_store.delete_world(meta.id)
+	m.queue_free()
+
 ## QA-1 HIGH: a save written while walking/attacking must not replay that held input after loading.
 func scene_test_load_drops_held_input(t) -> void:
 	var m = _new_main(t)
