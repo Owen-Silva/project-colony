@@ -107,6 +107,7 @@ var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
 var playing := false          # a real game is running (not the title)
 var bench_on := false
+var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
@@ -245,6 +246,8 @@ func _ready() -> void:
 		b.seconds = maxf(10.0, _arg("bench").to_float()) if _arg("bench") != "1" else 40.0
 		b.shot = _arg("shot") != ""
 		b.fixed_zoom = _arg("bench-zoom").to_float()
+		b.off = _arg("bench-off").split(",", false)
+		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()
@@ -342,7 +345,9 @@ func _process(delta: float) -> void:
 	_update_left(delta)
 	_send_attack_intent()
 	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
+	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = 1.0 if frozen else clock.advance(delta)
+	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
 	var in_map: bool = map_view.visible
 	if playing and not frozen and not sim.paused:
 		_play_t += delta
@@ -366,7 +371,9 @@ func _process(delta: float) -> void:
 	world_root.visible = not in_map and not title.visible
 	if not in_map and not title.visible:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
+		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
+		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -375,7 +382,9 @@ func _process(delta: float) -> void:
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if not in_map and not title.visible:
+		var _p_sprites := Time.get_ticks_usec()
 		colony_view.update_sprites(delta)
+		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
 	_hold_place()
 	_update_gather()
@@ -390,7 +399,9 @@ func _process(delta: float) -> void:
 		map_view.pan(pan, delta)
 		map_view.selected_id = selected_id
 		map_view.update_frame(delta)
+	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, not in_map and not title.visible)
+	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
@@ -407,7 +418,9 @@ func _process(delta: float) -> void:
 	_hud_timer -= delta
 	if _hud_timer <= 0.0:
 		_hud_timer = 0.25
+		var _p_hud := Time.get_ticks_usec()
 		_update_hud()
+		prof["hud"] = prof.get("hud", 0) + Time.get_ticks_usec() - _p_hud
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:

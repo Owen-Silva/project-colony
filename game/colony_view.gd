@@ -251,11 +251,14 @@ func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 		(flock.pop_back() as Node).queue_free()
 	var top_left := foot - Vector2(b.w * TPX * 0.5, b.h * TPX - 1)
 	for i in flock.size():
+		# rows of up to 4, spread over the whole pen (a small flock fills it instead of bunching at the barn)
+		var rows := ceili(flock.size() / 4.0)
 		var col := i % 4
 		var row := i / 4
+		var in_row := mini(4, flock.size() - row * 4)
 		var h: int = (b.id * 7919 + i * 104729) % 1000
-		var p := Vector2(_pen.position.x + 10 + col * (_pen.size.x - 20) / 3.0 + (h % 9) - 4,
-				_pen.position.y + 14 + row * (_pen.size.y - 18) / 2.0 + ((h / 10) % 5) - 2)
+		var p := Vector2(_pen.position.x + 8 + (col + 0.5) * (_pen.size.x - 16) / in_row + (h % 7) - 3,
+				_pen.position.y + 18 + (row + 0.5) * (_pen.size.y - 22) / rows + ((h / 10) % 5) - 2)
 		(flock[i] as Node2D).position = (top_left + p).round() - foot   # local to the ranch sprite (at foot)
 
 func _free_building(id: int) -> void:

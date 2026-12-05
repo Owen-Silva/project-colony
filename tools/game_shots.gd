@@ -6,11 +6,14 @@ extends Node
 ## 0.5x and 0.25x, night at 0.5x, the HUD with a building panel at 720p and 1080p, the placement tip
 ## near the bottom edge at 720p / 768p / 1080p, the hero under a tree canopy (fade off, then on), mill
 ## sails (two frames) and the ranch flock close up at 3x, and the map view. Then quits.
-## Every shot except tip_* is taken with an empty hand, so no placement ghost or cost tip shows.
+## Every shot except tip_* is taken with an empty hand and the cursor parked off screen, so no placement
+## ghost, cost tip or hover outline shows.
 
 const Defs = preload("res://sim/defs.gd")
 const Bench = preload("res://game/bench.gd")
 const Commands = preload("res://sim/commands.gd")
+
+const FAR_CURSOR := Vector2(-4000, -4000)
 
 var main
 var out_dir := ""
@@ -24,6 +27,7 @@ func _run() -> void:
 	var sim = main.sim
 	var ids: Dictionary = Bench.build_colony(sim, 12)
 	var h: Vector2i = sim.colony.home
+	main.mouse_override = FAR_CURSOR           # no hover outline wherever the OS cursor happens to sit
 	_empty_hand()
 	_tp(h + Vector2i(1, 4))
 	sim.day_time = Defs.NIGHT_START / 2
@@ -88,7 +92,7 @@ func _run() -> void:
 		main.mouse_override = _free_bottom_point(Vector2(v[0]))
 		await _wait(0.5)
 		await _shot("tip_%d" % v[0].y, v[1])
-		main.mouse_override = null
+		main.mouse_override = FAR_CURSOR
 		_empty_hand()
 	get_window().size = Vector2i(1280, 720)
 	await _wait(1.0)

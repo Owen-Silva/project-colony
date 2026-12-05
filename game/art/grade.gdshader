@@ -23,6 +23,7 @@ uniform float rain_scale = 1.0;     // streak size (ui scale: 1 at 720p)
 // front of a window (a canopy, a colonist) has other colours and stays dark, so occlusion is exact.
 uniform int window_count = 0;
 uniform vec4 windows[24];
+uniform vec4 win_bounds = vec4(0.0);   // union of the boxes (+ halo reach): one test skips the loop for most pixels
 uniform vec4 win_key0 : source_color = vec4(0.949, 0.525, 0.180, 1.0);
 uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
 uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
@@ -66,7 +67,7 @@ void fragment() {
 	lit = clamp(lit, 0.0, 1.0);
 	float emis = 0.0;
 	float halo = 0.0;
-	if (darkness > 0.01) {
+	if (window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
 		float reach = 4.0 * win_px;
 		for (int i = 0; i < 24; i++) {
 			if (i >= window_count) break;

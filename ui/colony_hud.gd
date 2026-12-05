@@ -236,9 +236,12 @@ func set_hotbar(items: Array, selected: int) -> void:
 		_name_t = NAME_SHOW_S
 
 func _process(delta: float) -> void:
-	if _name_t > 0.0:
-		_name_t -= delta
-	item_name.modulate.a = clampf(_name_t / 0.5, 0.0, 1.0)
+	if _name_t <= 0.0 and not item_name.visible:
+		return                       # faded out: nothing to do (and nothing drawn)
+	_name_t -= delta
+	var a := clampf(_name_t / 0.5, 0.0, 1.0)
+	item_name.modulate.a = a
+	item_name.visible = a > 0.0      # hidden, not drawn at alpha 0 (it sits in the hotbar column: keep its space)
 
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
@@ -253,7 +256,9 @@ func refresh(sim, selected_id: int) -> void:
 		var txt := str(n)
 		relayout = relayout or _res_counts[r].text.length() != txt.length()
 		_res_counts[r].text = txt
-		_res_chips[r].modulate.a = 1.0 if n > 0 else 0.5      # empty but known: dimmed, still there
+		var ca := 1.0 if n > 0 else 0.5                        # empty but known: dimmed, still there
+		if _res_chips[r].modulate.a != ca:
+			_res_chips[r].modulate.a = ca
 		if n > 0:
 			_res_seen[r] = true
 		if _res_chips[r].visible != _res_seen[r]:

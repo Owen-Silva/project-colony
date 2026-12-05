@@ -13,6 +13,7 @@ shader_type canvas_item;
 uniform float sway_on = 1.0;
 uniform vec4 fade_pts[6];
 uniform int fade_n = 0;
+uniform vec4 fade_bounds = vec4(0.0);   // canvas px box around every fade point's oval and the canopies that can cover it
 varying float v_up;
 varying vec2 v_world;
 varying float v_foot_world;
@@ -40,7 +41,8 @@ void fragment() {
 		uv.x -= shift * TEXTURE_PIXEL_SIZE.x;
 	}
 	COLOR = texture(TEXTURE, uv);
-	if (fade_n > 0 && v_h >= 60.0 && v_up > 18.0) {
+	if (fade_n > 0 && v_h >= 60.0 && v_up > 18.0 && v_world.x >= fade_bounds.x && v_world.y >= fade_bounds.y
+			&& v_world.x < fade_bounds.z && v_world.y < fade_bounds.w) {
 		vec2 px = floor(v_world) + 0.5;                       // whole art px: crisp steps, no smear
 		float fade = 1.0;
 		for (int i = 0; i < fade_n; i++) {

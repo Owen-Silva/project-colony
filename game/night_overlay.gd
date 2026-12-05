@@ -108,6 +108,11 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 		wa[i] = wins[i]
 	mat.set_shader_parameter("windows", wa)
 	mat.set_shader_parameter("window_count", wins.size())
+	var reach := 4.0 * float(main.zoom)
+	var wb := Vector4(INF, INF, -INF, -INF)
+	for w: Vector4 in wins:
+		wb = Vector4(minf(wb.x, w.x - reach), minf(wb.y, w.y - reach), maxf(wb.z, w.z + reach), maxf(wb.w, w.w + reach))
+	mat.set_shader_parameter("win_bounds", wb if not wins.is_empty() else Vector4.ZERO)
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
 	mat.set_shader_parameter("win_px", float(main.zoom))
 	mat.set_shader_parameter("tint", tint_at(sim.day_time))

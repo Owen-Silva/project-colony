@@ -108,8 +108,12 @@ func set_fade_points(pts: Array) -> void:
 	_fade_last = a
 	_fade_n = n
 	if mat != null:
+		var b := Vector4(INF, INF, -INF, -INF)
+		for i in n:
+			b = Vector4(minf(b.x, a[i].x - 20.0), minf(b.y, a[i].y - 36.0), maxf(b.z, a[i].x + 20.0), maxf(b.w, a[i].y + 10.0))
 		mat.set_shader_parameter("fade_pts", a)
 		mat.set_shader_parameter("fade_n", n)
+		mat.set_shader_parameter("fade_bounds", b if n > 0 else Vector4.ZERO)
 
 func set_zoom(z: float) -> void:
 	zoom = z
