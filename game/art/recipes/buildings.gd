@@ -1562,7 +1562,7 @@ static func _mill_sail_frames() -> Array:
 			var n := Vector2(-sin(a), cos(a))
 			var sail := Px.img(66, 66)
 			var q := PackedVector2Array([c + d * 8.0 + n * 1.5, c + d * 30.5 + n * 1.5, c + d * 30.5 + n * 9.0, c + d * 8.0 + n * 9.0])
-			Px.poly(sail, q, P.CANVAS[3] if i % 2 == 0 else P.CANVAS[2])
+			Px.poly(sail, q, P.CANVAS[3] if sin(a + 0.6) < 0.0 else P.CANVAS[2])   # tone by absolute angle: seamless loop
 			for rr: float in [8.0, 13.5, 19.0, 24.5, 30.0]:
 				var p0 := c + d * rr + n * 1.5
 				var p1 := c + d * rr + n * 8.5
