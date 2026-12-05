@@ -1,7 +1,8 @@
 extends Node
 ## --bench[=seconds]: walks a fixed route (through the command queue, like a player), starting
 ## 40 tiles west of the seam so it crosses x = W-1 -> 0, zooms out mid-way, then prints one
-## BENCH line and quits. --shot also saves one screenshot just after the seam crossing.
+## BENCH line and quits. --shot also saves a screenshot just after the seam crossing and one
+## zoomed out (the saves cause a frame hitch, so don't use --shot for the numbers).
 
 const Defs = preload("res://sim/defs.gd")
 
@@ -11,6 +12,7 @@ var shot := false
 var _t := 0.0
 var _deltas := PackedFloat32Array()
 var _shot_done := false
+var _zoom_shot_done := false
 var _start_laps := 0
 var _crossed := false
 
@@ -48,6 +50,11 @@ func _process(delta: float) -> void:
 		var p := "user://bench_seam.png"
 		get_viewport().get_texture().get_image().save_png(p)
 		print("BENCH screenshot: " + ProjectSettings.globalize_path(p))
+	if shot and not _zoom_shot_done and f >= 0.55:
+		_zoom_shot_done = true
+		var p2 := "user://bench_zoom1.png"
+		get_viewport().get_texture().get_image().save_png(p2)
+		print("BENCH screenshot: " + ProjectSettings.globalize_path(p2))
 	if _t >= seconds:
 		_finish()
 
