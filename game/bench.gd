@@ -17,6 +17,7 @@ const T = Defs.Terrain
 var main
 var seconds := 40.0
 var shot := false
+var fixed_zoom := 0.0          # --bench-zoom=Z: whole run at one zoom, no map phase (per-zoom FPS)
 var _t := 0.0
 var _deltas := PackedFloat32Array()
 var _start_laps := 0
@@ -54,11 +55,29 @@ func _ready() -> void:
 	var c = sim.colony
 	var h: Vector2i = c.home
 	sim.enqueue(Commands.set_difficulty(sim.tick, Defs.Difficulty.HARD))
+	_ids = build_colony(sim, COLONISTS)
+	sim.enqueue(Commands.set_speed(sim.tick, 3))
+	sim.day_time = Defs.NIGHT_START - 30 * 12          # dusk: the whole run is night
+	var gp := _nearest(sim, [T.GRASS], h + Vector2i(10, -8))
+	for i in 3:                                      # two herds close by (on top of natural ones)
+		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(i, 0))
+		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(-12 + i, 14))
+	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
+
+## Nearest tile of any of these terrains within 40 tiles (else `from`).
+## The stage 2 bench colony (also used by tools/game_shots.gd): every building kind, finished,
+## staffed (2 workers where it takes any), stocked for every production chain, a herd in the ranch.
+## Returns kind -> building id for the staffed ones.
+static func build_colony(sim, colonists: int) -> Dictionary:
+	var c = sim.colony
+	var h: Vector2i = c.home
+	var ids := {}
 	var plan := [
-		["storage", h],
-		["shelter", h], ["shelter", h], ["shelter", h],
+		["storage", h], ["warehouse", h],
+		["shelter", h], ["shelter", h], ["house", h], ["house", h], ["stone_house", h],
 		["campfire", h], ["campfire", h + Vector2i(8, 4)], ["campfire", h + Vector2i(-6, -6)],
-		["sawmill", h],
+		["sawmill", h], ["mill", h], ["bakery", h], ["weaver", h], ["mason", h],
+		["farm", h + Vector2i(-8, 6)], ["ranch", h + Vector2i(10, -6)],
 		["woodcutter", _nearest(sim, [T.FOREST], h)],
 		["quarry", _nearest(sim, [T.ROCK, T.BOULDER], h)],
 		["forager", _nearest(sim, [T.BUSH], h)],
@@ -71,23 +90,21 @@ func _ready() -> void:
 		var id: int = c.next_id
 		sim.enqueue(Commands.place(sim.tick, e[0], p.x, p.y))
 		sim.step()
-		if c.building(id) != null:
+		var b = c.building(id)
+		if b != null:
 			c.debug_complete(id)
-			if Defs.BUILDINGS[e[0]].cap > 0:
-				_ids[e[0]] = id
-	c.add_colonists(COLONISTS - c.population())
-	for k in _ids:
-		sim.enqueue(Commands.set_workers(sim.tick, _ids[k], 2))
-	sim.enqueue(Commands.set_speed(sim.tick, 3))
-	sim.day_time = Defs.NIGHT_START - 30 * 12          # dusk: the whole run is night
-	var gp := _nearest(sim, [T.GRASS], h + Vector2i(10, -8))
-	for i in 3:                                      # two herds close by (on top of natural ones)
-		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(i, 0))
-		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(-12 + i, 14))
-	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
+			if Defs.BUILDINGS[e[0]].cap > 0 and not ids.has(e[0]):
+				ids[e[0]] = id
+			if e[0] == "ranch":
+				b.herd = 7                             # a flock in the pen from the start (view + wool)
+	c.add_colonists(colonists - c.population())
+	for k in ids:
+		sim.enqueue(Commands.set_workers(sim.tick, ids[k], 2))
+	for g in [["wheat", 30], ["wool", 20], ["flour", 10], ["planks", 40], ["stone", 40], ["logs", 40], ["food", 40]]:
+		sim.enqueue(Commands.cheat(sim.tick, "give", g))
+	return ids
 
-## Nearest tile of any of these terrains within 40 tiles (else `from`).
-func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
+static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 	for r in 40:
 		for oy in range(-r, r + 1):
 			for ox in range(-r, r + 1):
@@ -96,7 +113,7 @@ func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 	return from
 
 ## A valid spot near `near` with a free walkway ring around the footprint.
-func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
+static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
 	var sz: Vector2i = Defs.BUILDINGS[kind].size
 	for r in range(2, 30):
 		for oy in range(-r, r + 1):
@@ -124,8 +141,9 @@ func _process(delta: float) -> void:
 	for step in ROUTE:
 		if f >= step[0]:
 			main.move_override = _unstick(step[1], delta)
-			if main.zoom != step[2]:
-				main._set_zoom(step[2])
+			var z: float = fixed_zoom if fixed_zoom > 0.0 else float(step[2])
+			if main.zoom != z:
+				main._set_zoom(z)
 	var sim = main.sim
 	if not _storm_done and f >= STORM_AT:
 		_storm_done = true
@@ -134,7 +152,7 @@ func _process(delta: float) -> void:
 		_stalker_done = true                           # one guaranteed on screen for the shot
 		var ht: Vector2i = sim.hero_tile()
 		sim.creatures.spawn(Defs.Creature.STALKER, _nearest(sim, [T.GRASS, T.FOREST], ht + Vector2i(9, -3)))
-	if f >= MAP_FROM and f < MAP_TO and not main.map_view.visible:
+	if fixed_zoom <= 0.0 and f >= MAP_FROM and f < MAP_TO and not main.map_view.visible:
 		main.open_map()
 	if f >= MAP_TO and main.map_view.visible:
 		main.close_map()
@@ -189,6 +207,12 @@ func _unstick(dir: Vector2i, delta: float) -> Vector2i:
 	_last_px = main.render_px
 	return dirs[(dirs.find(dir) + _turn) % 8]
 
+static func _kinds(c) -> Dictionary:
+	var out := {}
+	for b in c.buildings:
+		out[b.kind] = int(out.get(b.kind, 0)) + 1
+	return out
+
 func _finish() -> void:
 	set_process(false)
 	var n := _deltas.size()
@@ -212,6 +236,11 @@ func _finish() -> void:
 	print("BENCH colony: colonists=%d buildings=%d produced logs=%d stone=%d food=%d planks=%d stock=%s hunger=%d diffs=%d" % [
 		c.population(), c.buildings.size(), c.produced[0], c.produced[1], c.produced[2], c.produced[3],
 		str(c.stock), c.hunger, main.sim.world.diff_count()])
+	var art = load("res://game/art/art.gd").get_set()
+	var ch = main.chunks
+	print("BENCH art2: zoom=%s art_build_ms=%.0f objects_drawn=%d worst_object_build_ms=%.2f avg_chunk_build_ms=%.2f buildings=%s" % [
+		str(main.zoom), float(art.ms.get("total", 0.0)), main.objects.objects_drawn, main.objects.worst_build_ms,
+		ch.build_ms_total / maxf(1.0, ch.built_total), JSON.stringify(_kinds(c))])
 	print("BENCH 1B: lights_mode=%s max_lights=%d max_creatures=%d max_stalkers=%d storm_frames=%d map_frames=%d map_chunks=%d night=%s colonists=%d sheltered=%d downed=%d hero_hp=%d" % [
 		main.night.mode, _max_lights, _max_creatures, _max_stalkers, _storm_frames, _map_frames, main.map_view.chunks_built,
 		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), main.sim.hero_hp])

@@ -30,6 +30,24 @@ func add_butterflies(home: Vector2, n: int) -> void:
 		add_child(a)
 		_flies.append([a, home + Vector2(_rng.randf_range(-24, 24), _rng.randf_range(-16, 16)), _rng.randf() * TAU, _rng.randf_range(0.6, 1.1)])
 
+## Forget leaf + ember sources (the game re-adds the ones in view twice a second).
+func clear_sources() -> void:
+	_leaf_srcs.clear()
+	_embers.clear()
+
+## Remove everything (butterflies, falling leaves, sparks, sources): the game re-anchors far away.
+func reset() -> void:
+	clear_sources()
+	for f in _flies:
+		(f[0] as Node).queue_free()
+	for L in _leaves:
+		(L[0] as Node).queue_free()
+	for S in _sparks:
+		(S[0] as Node).queue_free()
+	_flies.clear()
+	_leaves.clear()
+	_sparks.clear()
+
 func add_leaf_source(canopy: Vector2, half_w: float) -> void:
 	_leaf_srcs.append([canopy, half_w])
 

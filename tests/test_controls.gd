@@ -172,12 +172,14 @@ func scene_test_keys_do_their_jobs(t) -> void:
 	t.check(m.shots_requested == 1, "F2 did not take a screenshot")
 	_tap(m, KEY_F3)
 	t.check(m.hud.debug_label.visible, "F3 did not show debug")
-	m._set_zoom(3)
+	# Art phase 2 world scale: presets 0.25 / 0.5 / 1 / 2 / 3 (32 px tiles; was 1..6 at 16 px).
+	m._set_zoom(2)
 	_tap(m, KEY_F5)
-	t.check(m.zoom == 4, "F5 did not go to the next zoom preset (%d)" % m.zoom)
+	t.check(m.zoom == 3.0, "F5 did not go to the next zoom preset (%s)" % m.zoom)
 	_tap(m, KEY_F5)
+	t.check(m.zoom == 0.25, "F5 did not wrap to the first preset (%s)" % m.zoom)
 	_tap(m, KEY_F5)
-	t.check(m.zoom == 1, "F5 did not wrap to the first preset (%d)" % m.zoom)
+	t.check(m.zoom == 0.5, "F5 did not step up from the first preset (%s)" % m.zoom)
 	m.queue_free()
 
 func scene_test_old_keys_are_gone(t) -> void:

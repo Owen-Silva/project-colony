@@ -4,7 +4,7 @@ extends CanvasLayer
 ## with a little flicker. `set_day_time(t)` takes the sim's day fraction (0 = midnight, 0.5 = noon).
 
 const P = preload("res://game/art/palette.gd")
-const MAX_LIGHTS := 24
+const MAX_LIGHTS := 32
 
 var rect: ColorRect
 var mat: ShaderMaterial

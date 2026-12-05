@@ -1,34 +1,45 @@
 extends Node2D
-## Streams chunk sprites in/out around the camera. Visual only: reads the sim's World,
-## never writes game state. Each chunk = one Sprite2D whose texture is a 32x32 R8 id map,
-## drawn by chunk.gdshader with the shared atlas.
+## Streams chunk terrain sprites in/out around the camera. Visual only: reads the sim's World,
+## never writes game state. Each chunk = one Sprite2D whose texture is a 34x34 R8 terrain-id map
+## (the chunk's 32x32 tiles + a 1-tile apron copied from the 8 neighbour chunks, wrapping E-W), drawn
+## by game/art/terrain.gdshader (autotiled transitions, water, cliffs). The sprite's region is the
+## inner 32x32, so every pixel sees its real neighbours: borders are seamless across chunks and across
+## the east-west wrap (the shader's noise period divides the world width in px).
+## Each pooled sprite has its own ShaderMaterial (same shader + textures) only for `origin_tiles`,
+## the world tile of the id map's top-left (noise/material continuity); one draw per chunk either way.
+## The object layer (game/object_layer.gd: trees, bushes, rocks, crops...) is streamed with the same keys.
 ##
 ## Chunk keys are UNWRAPPED (ucx can be < 0 or >= WORLD_WIDTH_CHUNKS); the data comes from the
 ## wrapped chunk. Positions are relative to a floating origin (origin_x/origin_y, in px, float64)
 ## so float32 node positions stay precise however far the hero walks.
 
 const Defs = preload("res://sim/defs.gd")
-const TileArt = preload("res://game/tile_art.gd")
+const Art = preload("res://game/art/art.gd")
+const TM = preload("res://game/art/terrain_material.gd")
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
+const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
 var world                      # sim World (read-only use)
+var objects                    # game/object_layer.gd or null (streamed with the terrain)
 var budget_usec := 2000        # per-frame build budget; at least one chunk per frame when needed
 var origin_x := 0.0
 var origin_y := 0.0
+var zoom := 2.0
 
-var _material: ShaderMaterial
+var _base: ShaderMaterial      # template material (shared textures/tables)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
-var worst_build_ms := 0.0      # gen + encode + upload, main thread
+var worst_build_ms := 0.0      # gen + encode + upload (+ objects), main thread
 var worst_gen_ms := 0.0        # terrain generation only
 var built_total := 0
+var build_ms_total := 0.0
 
 func setup(p_world) -> void:
 	world = p_world
-	if _material == null:
-		_material = ShaderMaterial.new()
-		_material.shader = load("res://game/chunk.gdshader")
-		_material.set_shader_parameter("atlas", TileArt.build_atlas())
+	if _base == null:
+		_base = TM.make(Art.get_set(), zoom)
+	if objects != null:
+		objects.setup(world)
 
 func clear() -> void:
 	for k in _live.keys():
@@ -42,20 +53,41 @@ func set_origin(ox: float, oy: float) -> void:
 	origin_y = oy
 	for k in _live:
 		_live[k].position = _chunk_pos(k)
+	if objects != null:
+		objects.set_origin(ox, oy)
+
+func set_zoom(z: float) -> void:
+	zoom = z
+	_base.set_shader_parameter("zoom", z)
+	for k in _live:
+		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
+	for spr: Sprite2D in _pool:
+		(spr.material as ShaderMaterial).set_shader_parameter("zoom", z)
+	if objects != null:
+		objects.set_zoom(z)
 
 func _chunk_pos(k: Vector2i) -> Vector2:
 	return Vector2(k.x * CHUNK_PX - origin_x, k.y * CHUNK_PX - origin_y)
 
 ## Rebuild live chunks whose tiles the sim changed (felled trees, farmland, footprints...).
+## A changed edge tile also changes the neighbours' aprons, so the 8 neighbours are rebuilt too.
 func refresh_dirty() -> void:
 	if world.dirty_chunks.is_empty():
 		return
 	var dirty: Dictionary = world.dirty_chunks.duplicate()
 	world.dirty_chunks.clear()
-	for k in _live.keys():
-		if dirty.has(world.chunk_key(k.x, k.y)):
-			_release(k)
-			_build(k)
+	for k: Vector2i in _live.keys():
+		var hit := false
+		var own := false
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				if k.y + dy >= 0 and dirty.has(world.chunk_key(k.x + dx, k.y + dy)):
+					hit = true
+					own = own or (dx == 0 and dy == 0)
+		if hit:
+			_rebuild_terrain(k)
+			if own and objects != null:
+				objects.rebuild(k)
 
 ## center_*: camera centre in unwrapped world px. view: visible size in world px.
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
@@ -78,54 +110,88 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			var k := Vector2i(cx, cy)
 			if not _live.has(k):
 				missing.append(k)
-	if missing.is_empty():
-		return
-	missing.sort_custom(func(a, b):
-		return Vector2(a.x + 0.5 - ccx, a.y + 0.5 - ccy).length_squared() < Vector2(b.x + 0.5 - ccx, b.y + 0.5 - ccy).length_squared())
-	var start := Time.get_ticks_usec()
-	for k in missing:
-		_build(k)
-		if Time.get_ticks_usec() - start >= budget_usec:
-			break
+	if not missing.is_empty():
+		missing.sort_custom(func(a, b):
+			return Vector2(a.x + 0.5 - ccx, a.y + 0.5 - ccy).length_squared() < Vector2(b.x + 0.5 - ccx, b.y + 0.5 - ccy).length_squared())
+		var start := Time.get_ticks_usec()
+		for k in missing:
+			_build(k)
+			if Time.get_ticks_usec() - start >= budget_usec:
+				break
+	if objects != null:
+		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
+
+## The 34x34 id map of chunk k: its tiles plus a 1-tile apron from the 8 neighbours (x wraps,
+## rows above the top / below the bottom of the world are ice, as World.tile says).
+func id_map(k: Vector2i) -> PackedByteArray:
+	var n := Defs.CHUNK_SIZE
+	var ids := PackedByteArray()
+	ids.resize(MAP * MAP)
+	ids.fill(Defs.Terrain.ICE)
+	for dy in range(-1, 2):
+		var cy := k.y + dy
+		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+			continue
+		for dx in range(-1, 2):
+			var c: PackedByteArray = world.get_chunk(k.x + dx, cy)
+			# Source tile range inside the neighbour that lands in the map (map coords = local + 1).
+			var sx0 := 0 if dx == 0 else (n - 1 if dx < 0 else 0)
+			var sx1 := n - 1 if dx == 0 else sx0
+			var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
+			var sy1 := n - 1 if dy == 0 else sy0
+			for sy in range(sy0, sy1 + 1):
+				var my := sy + dy * n + 1
+				var row := sy * n
+				var mrow := my * MAP + dx * n + 1
+				for sx in range(sx0, sx1 + 1):
+					ids[mrow + sx] = c[row + sx]
+	return ids
 
 func _build(k: Vector2i) -> void:
 	var t0 := Time.get_ticks_usec()
 	var had: bool = world.has_chunk(k.x, k.y)
-	var data: PackedByteArray = world.get_chunk(k.x, k.y)
+	world.get_chunk(k.x, k.y)
 	if not had:
 		worst_gen_ms = maxf(worst_gen_ms, world.last_gen_usec / 1000.0)
-	var n := Defs.CHUNK_SIZE
-	var ids := PackedByteArray()
-	ids.resize(n * n)
-	var wx0 := posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) * n
-	var y0 := k.y * n
-	var i := 0
-	for ly in n:
-		var hy := (y0 + ly) * 19349663
-		for lx in n:
-			var hv := (((wx0 + lx) * 73856093) ^ hy) & 0xffffffff
-			ids[i] = data[i] * TileArt.VARIANTS + ((hv >> 9) & 3)
-			i += 1
-	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, ids)
 	var spr: Sprite2D
 	if _pool.is_empty():
 		spr = Sprite2D.new()
 		spr.centered = false
+		spr.region_enabled = true
+		spr.region_rect = Rect2(1, 1, Defs.CHUNK_SIZE, Defs.CHUNK_SIZE)
 		spr.scale = Vector2(Defs.TILE_PX, Defs.TILE_PX)
-		spr.material = _material
-		spr.texture = ImageTexture.create_from_image(img)
+		spr.material = _base.duplicate()
+		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
 		add_child(spr)
 	else:
 		spr = _pool.pop_back()
-		(spr.texture as ImageTexture).update(img)
 		spr.visible = true
-	spr.position = _chunk_pos(k)
 	_live[k] = spr
+	_fill(k, spr)
+	spr.position = _chunk_pos(k)
+	if objects != null:
+		objects.build(k)
 	built_total += 1
-	worst_build_ms = maxf(worst_build_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	build_ms_total += ms
+	worst_build_ms = maxf(worst_build_ms, ms)
+
+func _rebuild_terrain(k: Vector2i) -> void:
+	_fill(k, _live[k])
+
+func _fill(k: Vector2i, spr: Sprite2D) -> void:
+	var img := Image.create_from_data(MAP, MAP, false, Image.FORMAT_R8, id_map(k))
+	if spr.texture == null:
+		spr.texture = ImageTexture.create_from_image(img)
+	else:
+		(spr.texture as ImageTexture).update(img)
+	var wx := posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) * Defs.CHUNK_SIZE - 1
+	(spr.material as ShaderMaterial).set_shader_parameter("origin_tiles", Vector2(wx, k.y * Defs.CHUNK_SIZE - 1))
 
 func _release(k: Vector2i) -> void:
 	var spr: Sprite2D = _live[k]
 	_live.erase(k)
 	spr.visible = false
 	_pool.append(spr)
+	if objects != null:
+		objects.release(k)
