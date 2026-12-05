@@ -1,0 +1,288 @@
+extends RefCounted
+## Multiple world saves: one folder per world under `root` (default user://worlds/).
+##   <root>/<id>/meta.json        name, planet name, seed, difficulty, dates, play time (+ any keys main adds, e.g. "hotbar")
+##   <root>/<id>/world.json       the sim save (sim/save_system.gd format), written via a tmp file
+##   <root>/<id>/world.prev.json  the previous good save (load falls back to it)
+## The id is the folder name: a filesystem-safe slug of the world's first name (+ "-2", "-3"... if taken).
+## Renaming changes the display name only. Every function returns quietly on bad input (no engine errors).
+
+const SaveSystem = preload("res://sim/save_system.gd")
+const Names = preload("res://sim/names.gd")
+
+const ROOT := "user://worlds/"
+const META_VERSION := 1
+const META_FILE := "meta.json"
+const SAVE_FILE := "world.json"
+const PREV_FILE := "world.prev.json"
+const TMP_FILE := "world.tmp.json"
+const INT_KEYS := ["version", "seed", "difficulty", "created", "last_played", "play_time"]
+const LEGACY_FILES := ["quick.json", "auto_0.json", "auto_1.json", "auto_2.json"]
+const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+	"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
+
+var root: String
+var _frac := {}          # id -> fractional play seconds not yet written
+
+func _init(dir: String = ROOT) -> void:
+	root = dir if dir.ends_with("/") else dir + "/"
+
+static func _now() -> int:
+	return int(Time.get_unix_time_from_system())
+
+func world_dir(id: String) -> String:
+	return root + id + "/"
+
+func _valid_id(id: String) -> bool:
+	return id != "" and id != "." and id != ".." and not id.contains("/") and not id.contains("\\") and not id.contains(":")
+
+func has_save(id: String) -> bool:
+	if not _valid_id(id):
+		return false
+	return FileAccess.file_exists(world_dir(id) + SAVE_FILE) or FileAccess.file_exists(world_dir(id) + PREV_FILE)
+
+# --- Listing and metadata ---------------------------------------------------------
+
+## Meta dicts, most recently played first (ties: newest created, then id).
+func list_worlds() -> Array:
+	var out: Array = []
+	if not DirAccess.dir_exists_absolute(root):
+		return out
+	for d in DirAccess.get_directories_at(root):
+		var m := world_meta(d)
+		if not m.is_empty():
+			out.append(m)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.last_played != b.last_played:
+			return a.last_played > b.last_played
+		if a.created != b.created:
+			return a.created > b.created
+		return String(a.id) < String(b.id))
+	return out
+
+func world_meta(id: String) -> Dictionary:
+	if not _valid_id(id):
+		return {}
+	var path := world_dir(id) + META_FILE
+	if not FileAccess.file_exists(path):
+		return {}
+	var j := JSON.new()
+	if j.parse(FileAccess.get_file_as_string(path)) != OK or typeof(j.data) != TYPE_DICTIONARY:
+		return {}
+	var m: Dictionary = j.data
+	m["id"] = id                       # the folder is the truth
+	for k in INT_KEYS:
+		m[k] = int(m.get(k, 0))
+	if not m.has("name") or String(m.name) == "":
+		m["name"] = id
+	if not m.has("planet_name") or String(m.planet_name) == "":
+		m["planet_name"] = Names.planet_name(int(m.seed))
+	return m
+
+## Writes meta.json (all keys kept, unknown ones too). The world folder must exist.
+func save_meta(meta: Dictionary) -> bool:
+	var id := String(meta.get("id", ""))
+	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
+		return false
+	var m := meta.duplicate(true)
+	m["version"] = META_VERSION
+	return _write_atomic(world_dir(id) + META_FILE, JSON.stringify(m, "\t"))
+
+static func _write_atomic(path: String, text: String) -> bool:
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.close()
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	return DirAccess.rename_absolute(tmp, path) == OK
+
+static func slug(name: String) -> String:
+	var s := ""
+	var dash := false
+	for c in name.strip_edges().to_lower():
+		if (c >= "a" and c <= "z") or (c >= "0" and c <= "9"):
+			s += c
+			dash = false
+		elif not dash and s != "":
+			s += "-"
+			dash = true
+	s = s.trim_suffix("-").left(32).trim_suffix("-")
+	if s == "":
+		s = "world"
+	if RESERVED.has(s):
+		s = "world-" + s
+	return s
+
+func create_world(name: String, seed: int, difficulty: int, planet_name: String) -> Dictionary:
+	name = name.strip_edges()
+	if name == "":
+		name = "New World"
+	planet_name = planet_name.strip_edges()
+	if planet_name == "":
+		planet_name = Names.planet_name(seed)
+	var base := slug(name)
+	var id := base
+	var n := 2
+	while DirAccess.dir_exists_absolute(world_dir(id)) or FileAccess.file_exists(root + id):
+		id = "%s-%d" % [base, n]
+		n += 1
+	if DirAccess.make_dir_recursive_absolute(world_dir(id)) != OK:
+		return {}
+	var now := _now()
+	var meta := {"version": META_VERSION, "id": id, "name": name, "planet_name": planet_name, "seed": seed,
+		"difficulty": difficulty, "created": now, "last_played": now, "play_time": 0}
+	if not save_meta(meta):
+		return {}
+	return meta
+
+func rename_world(id: String, name: String) -> bool:
+	name = name.strip_edges()
+	var m := world_meta(id)
+	if m.is_empty() or name == "":
+		return false
+	m["name"] = name
+	return save_meta(m)
+
+func delete_world(id: String) -> bool:
+	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
+		return false
+	_frac.erase(id)
+	return _remove_tree(world_dir(id))
+
+static func _remove_tree(dir: String) -> bool:
+	dir = dir if dir.ends_with("/") else dir + "/"
+	for f in DirAccess.get_files_at(dir):
+		if DirAccess.remove_absolute(dir + f) != OK:
+			return false
+	for d in DirAccess.get_directories_at(dir):
+		if not _remove_tree(dir + d):
+			return false
+	return DirAccess.remove_absolute(dir) == OK
+
+func add_play_time(id: String, seconds: float) -> void:
+	var m := world_meta(id)
+	if m.is_empty() or seconds <= 0.0:
+		return
+	var total: float = float(_frac.get(id, 0.0)) + seconds
+	var whole := int(floor(total))
+	_frac[id] = total - whole
+	if whole > 0:
+		m["play_time"] = int(m.play_time) + whole
+		save_meta(m)
+
+# --- Sim saves ------------------------------------------------------------------
+
+## "" = ok. Writes world.tmp.json, checks it parses, keeps the old world.json as world.prev.json, then swaps.
+func save_sim(id: String, sim, settings_version: int) -> String:
+	var m := world_meta(id)
+	if m.is_empty():
+		return "no world '%s'" % id
+	var dir := world_dir(id)
+	var text := SaveSystem.to_json(sim, settings_version)
+	var f := FileAccess.open(dir + TMP_FILE, FileAccess.WRITE)
+	if f == null:
+		return "cannot write %s (%s)" % [dir + TMP_FILE, error_string(FileAccess.get_open_error())]
+	f.store_string(text)
+	f.close()
+	var j := JSON.new()
+	if j.parse(FileAccess.get_file_as_string(dir + TMP_FILE)) != OK:
+		return "save check failed (tmp file unreadable)"
+	if FileAccess.file_exists(dir + SAVE_FILE):
+		if FileAccess.file_exists(dir + PREV_FILE):
+			DirAccess.remove_absolute(dir + PREV_FILE)
+		if DirAccess.rename_absolute(dir + SAVE_FILE, dir + PREV_FILE) != OK:
+			return "cannot keep the previous save"
+	if DirAccess.rename_absolute(dir + TMP_FILE, dir + SAVE_FILE) != OK:
+		return "cannot move the new save into place"
+	m["last_played"] = _now()
+	save_meta(m)
+	return ""
+
+## "" = ok. world.json first; if it is missing or unreadable, world.prev.json.
+func load_sim(id: String, sim) -> String:
+	if not _valid_id(id):
+		return "bad world id"
+	var dir := world_dir(id)
+	var err := _load_checked(dir + SAVE_FILE, sim)
+	if err == "":
+		return ""
+	var err2 := _load_checked(dir + PREV_FILE, sim)
+	if err2 == "":
+		return ""
+	return "%s; previous save: %s" % [err, err2]
+
+## Pre-checks the JSON with a JSON instance (no engine error on garbage) before handing it to SaveSystem.
+static func _load_checked(path: String, sim) -> String:
+	if not FileAccess.file_exists(path):
+		return "no save at %s" % path
+	var text := FileAccess.get_file_as_string(path)
+	var j := JSON.new()
+	if j.parse(text) != OK or typeof(j.data) != TYPE_DICTIONARY:
+		return "corrupt save at %s" % path
+	return SaveSystem.from_json(text, sim)
+
+# --- Stage-1B saves -> worlds ------------------------------------------------------
+
+## Turns user://saves/quick.json + auto_0..2.json into worlds (one per distinct seed, newest file wins),
+## then moves every migrated file into saves_dir/migrated/ (never deleted). Idempotent. Returns worlds created.
+func migrate_legacy(saves_dir: String = "user://saves/") -> int:
+	saves_dir = saves_dir if saves_dir.ends_with("/") else saves_dir + "/"
+	var groups := {}           # seed string -> Array of {path, text, saved_at, difficulty}
+	for fname in LEGACY_FILES:
+		var path: String = saves_dir + fname
+		if not FileAccess.file_exists(path):
+			continue
+		var text := FileAccess.get_file_as_string(path)
+		var j := JSON.new()
+		if j.parse(text) != OK or typeof(j.data) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = j.data
+		if d.get("format", "") != SaveSystem.SAVE_FORMAT or typeof(d.get("sim")) != TYPE_DICTIONARY:
+			continue
+		var info: Dictionary = d.get("info", {}) if typeof(d.get("info")) == TYPE_DICTIONARY else {}
+		var s: Dictionary = d.sim
+		var seed_s := str(info.get("seed", s.get("seed", "0")))
+		var diff := int(info.get("difficulty", s.get("difficulty", 1)))
+		var at := int(d.get("saved_at", FileAccess.get_modified_time(path)))
+		if not groups.has(seed_s):
+			groups[seed_s] = []
+		groups[seed_s].append({"path": path, "text": text, "saved_at": at, "difficulty": diff})
+	var seeds := groups.keys()
+	seeds.sort_custom(func(a, b) -> bool: return _newest(groups[a]).saved_at > _newest(groups[b]).saved_at)
+	var made := 0
+	for seed_s in seeds:
+		var best: Dictionary = _newest(groups[seed_s])
+		var seed := int(String(seed_s).to_int())
+		var wname := "Landing (from 1B)" if made == 0 else "Landing %d (from 1B)" % (made + 1)
+		var meta := create_world(wname, seed, int(best.difficulty), Names.planet_name(seed))
+		if meta.is_empty():
+			continue
+		var f := FileAccess.open(world_dir(meta.id) + SAVE_FILE, FileAccess.WRITE)
+		if f == null:
+			delete_world(meta.id)
+			continue
+		f.store_string(best.text)
+		f.close()
+		meta["created"] = int(best.saved_at)
+		meta["last_played"] = int(best.saved_at)
+		save_meta(meta)
+		made += 1
+		DirAccess.make_dir_recursive_absolute(saves_dir + "migrated/")
+		for e in groups[seed_s]:
+			var src: String = e.path
+			var dst := saves_dir + "migrated/" + src.get_file()
+			var k := 2
+			while FileAccess.file_exists(dst):
+				dst = saves_dir + "migrated/" + src.get_file().get_basename() + "_%d.json" % k
+				k += 1
+			DirAccess.rename_absolute(src, dst)
+	return made
+
+static func _newest(entries: Array) -> Dictionary:
+	var best: Dictionary = entries[0]
+	for e in entries:
+		if int(e.saved_at) > int(best.saved_at):
+			best = e
+	return best

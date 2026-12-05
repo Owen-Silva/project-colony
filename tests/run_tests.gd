@@ -375,18 +375,22 @@ func _new_main():
 
 func test_main_input_wiring() -> void:
 	var m = _new_main()
-	m._unhandled_input(_key_event(KEY_SPACE))
+	# Controls lane (Minecraft-like keys): P pauses, - / = change speed, Ctrl+wheel zooms (plain wheel = hotbar),
+	# F5/F9 quick-save/load keys are gone (Save & Quit + autosave), so the save round trip calls quick_save/quick_load.
+	m._unhandled_input(_key_event(KEY_P))
 	m._process(0.05)   # commands land at the next tick boundary (one tick = 33 ms)
-	check(m.sim.paused, "Space did not pause")
-	m._unhandled_input(_key_event(KEY_3))
+	check(m.sim.paused, "P did not pause")
+	m._unhandled_input(_key_event(KEY_EQUAL))
+	m._unhandled_input(_key_event(KEY_EQUAL))
 	m._process(0.016)
-	check(m.sim.speed == 3, "3 did not set speed 3 (got %d)" % m.sim.speed)
-	m._unhandled_input(_key_event(KEY_SPACE))
+	check(m.sim.speed == 3, "= = did not set speed 3 (got %d)" % m.sim.speed)
+	m._unhandled_input(_key_event(KEY_P))
 	m._process(0.016)
-	check(not m.sim.paused, "Space did not unpause")
-	m._unhandled_input(_key_event(KEY_1))
-	# F5 save, walk away, F9 load -> back where we saved.
-	m._unhandled_input(_key_event(KEY_F5))
+	check(not m.sim.paused, "P did not unpause")
+	m._unhandled_input(_key_event(KEY_MINUS))
+	m._unhandled_input(_key_event(KEY_MINUS))
+	# Save, walk away, load -> back where we saved.
+	m.quick_save()
 	var saved := Vector2i(m.sim.hero_x, m.sim.hero_y)
 	var saved_tick: int = m.sim.tick
 	m.move_override = Vector2i(1, 1)
@@ -395,15 +399,16 @@ func test_main_input_wiring() -> void:
 	m.move_override = Vector2i.ZERO
 	m._process(1.0 / 60.0)
 	check(Vector2i(m.sim.hero_x, m.sim.hero_y) != saved or m.sim.tick != saved_tick, "nothing changed after walking")
-	m._unhandled_input(_key_event(KEY_F9))
-	check(Vector2i(m.sim.hero_x, m.sim.hero_y) == saved and m.sim.tick == saved_tick, "F9 did not restore the F5 state")
-	# Zoom, settings panel, debug overlay.
+	m.quick_load()
+	check(Vector2i(m.sim.hero_x, m.sim.hero_y) == saved and m.sim.tick == saved_tick, "quick_load did not restore the quick_save state")
+	# Zoom (Ctrl+wheel), pause menu, debug overlay.
 	var z: int = m.zoom
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.ctrl_pressed = true
 	wheel.pressed = true
 	m._unhandled_input(wheel)
-	check(m.zoom == z - 1, "wheel down did not zoom out")
+	check(m.zoom == z - 1, "Ctrl+wheel down did not zoom out")
 	for i in 10:
 		m._unhandled_input(wheel)
 	check(m.zoom == m.ZOOM_MIN, "zoom-out cap not enforced")
@@ -857,8 +862,8 @@ func test_build_mode_places_via_command() -> void:
 	m.request_cancel_selected()
 	m._process(0.05)
 	check(s.colony.building(id) == null, "cancel button did not cancel")
-	m._unhandled_input(_key_event(KEY_B))
-	check(m.hud_colony.build_bar.visible == false or m.hud_colony.build_bar.visible == true, "B key crashed")
+	m._unhandled_input(_key_event(KEY_Q))   # controls lane: the B build bar is gone; Q clears the hotbar slot
+	check(m.build_kind == "" and m.hotbar[m.slot] == "", "Q did not clear the selected hotbar slot")
 	m.queue_free()
 
 ## "Done when" in the sim: from landing, with commands only (no instant builds), a scripted
@@ -1243,28 +1248,30 @@ func test_map_view_picks_building() -> void:
 	m.queue_free()
 
 func test_title_new_game_continue_game_over() -> void:
+	# Controls lane: the title is now home screen -> world list -> Create New World / Play (one folder per world).
 	var m = load("res://game/main.gd").new()
 	m.save_dir = "user://test_saves/"
+	m.worlds_dir = "user://test_worlds_title/"
 	m.quick_path = "user://test_saves/quick.json"
 	root.add_child(m)
 	check(m.title.visible and not m.playing, "no title screen")
 	var t0: int = m.sim.tick
 	m._process(0.2)
 	check(m.sim.tick == t0, "the backdrop world ran behind the title")
-	m.title.show_page("new")
-	m.title._seed_edit.text = "12345"
-	m.title.set_difficulty(Defs.Difficulty.HARD)
-	m.title.start()
-	check(m.playing and not m.title.visible and m.sim.seed == 12345, "New Game did not start seed 12345")
+	var id: String = m.title.create_from_form("Title Test", "12345", Defs.Difficulty.HARD, "Veyra Prime")
+	check(m.playing and not m.title.visible and m.sim.seed == 12345, "Create New World did not start seed 12345")
 	m._process(0.05)
 	check(m.sim.difficulty == Defs.Difficulty.HARD and m.sim.colony.difficulty == Defs.Difficulty.HARD, "difficulty not set by command")
+	check(m.planet_name == "Veyra Prime" and m.world_id == id, "world/planet not entered (%s, %s)" % [m.world_id, m.planet_name])
 	_steps(m.sim, 30)
 	m.quit_to_title()
-	check(m.title.visible and FileAccess.file_exists("user://test_saves/auto_0.json"), "quit to title did not autosave")
-	var entries: Array = m.save_entries()
-	check(entries.size() == 1 and String(entries[0].label).contains("Hard"), "save list: %s" % [entries])
-	m.title._on_continue()
-	check(m.playing and m.sim.seed == 12345 and m.sim.difficulty == Defs.Difficulty.HARD and m.sim.tick >= 30, "Continue did not load the autosave")
+	check(m.title.visible and m.world_store.has_save(id), "quit to title did not save the world")
+	var worlds: Array = m.world_store.list_worlds()
+	check(worlds.size() == 1 and worlds[0].name == "Title Test" and int(worlds[0].difficulty) == Defs.Difficulty.HARD, "world list: %s" % [worlds])
+	m.title.show_page("worlds")             # Singleplayer -> world list
+	m.title.select_world(id)
+	m.title.play_selected()
+	check(m.playing and m.sim.seed == 12345 and m.sim.difficulty == Defs.Difficulty.HARD and m.sim.tick >= 30, "Play did not load the world")
 	m.sim.game_over = true
 	m._update_hud()
 	check(m.hud_survival.game_over_panel.visible, "no game-over screen")
@@ -1273,6 +1280,7 @@ func test_title_new_game_continue_game_over() -> void:
 	check(m.sim.tick == tk, "the sim kept running under the game-over screen")
 	m.load_latest()
 	check(not m.sim.game_over and m.playing, "Load last save did not restore a running game")
+	m.playing = false
 	m.queue_free()
-	for f in ["auto_0.json", "auto_1.json", "auto_2.json", "quick.json"]:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_saves/" + f))
+	m.world_store.delete_world(id)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_worlds_title/"))

@@ -1,12 +1,14 @@
 extends Node
 ## Wires input -> commands -> sim (fixed tick) -> interpolated rendering.
-## The only place that reads Input. Holds no game state of its own beyond view state.
+## The only place that reads input. Holds no game state of its own beyond view state.
+## Controls are Minecraft-like (DESIGN "Minecraft-style controls"); the HUD look is our own.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Names = preload("res://sim/names.gd")
 const Settings = preload("res://ui/settings.gd")
 const Hud = preload("res://ui/hud.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
@@ -19,17 +21,34 @@ const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
+const TargetOverlay = preload("res://ui/target_overlay.gd")
+const Console = preload("res://ui/console.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const StorageScreen = preload("res://ui/storage_screen.gd")
+const Overview = preload("res://ui/overview.gd")
+const Contract = preload("res://ui/contract.gd")
+const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
 const ZOOM_MIN := 1          # zoom-out cap (1 screen px per art px)
 const ZOOM_MAX := 6
+const ZOOM_PRESETS := [1, 2, 3, 4, 6]   # F5 cycles these
 const ORIGIN_SHIFT_PX := 8192.0
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const AUTOSAVE_SECONDS := 180.0   # real seconds between autosaves (and one on quit)
-const AUTOSAVE_SLOTS := 3         # rotating: auto_0..auto_2, the oldest is overwritten
+const AUTOSAVE_SLOTS := 3         # dev games without a world (--no-title): auto_0..auto_2 in save_dir
+const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a building (capped by Defs.HERO_REACH)
+const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
+const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
+const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
+const HOTBAR_SIZE := 9
+const DEFAULT_HOTBAR := ["shelter", "storage", "campfire", "woodcutter", "quarry", "forager", "farm", "sawmill", ""]
 
 var sim
 var clock
 var settings
+var prefs
 var hud
 var chunks
 var hero_sprite: Sprite2D
@@ -37,7 +56,9 @@ var camera: Camera2D
 var zoom := 3
 
 var move_override = null     # Vector2i set by the bench instead of the keyboard
+var mouse_override = null    # Vector2 screen point used instead of the real cursor (tests)
 var _sent_move := Vector2i.ZERO
+var _sent_gait := "walk"
 var _seen_x := 0             # last wrapped hero x we saw (SUB)
 var _ux := 0                 # unwrapped hero x (SUB): keeps counting past the seam
 var _frame_ms := 0.0
@@ -45,21 +66,42 @@ var _worst_frame_ms := 0.0
 var _hud_timer := 0.0
 var render_px := Vector2.ZERO   # last drawn hero position in unwrapped world px (debug/bench)
 var laps := 0
-var quick_path: String = SaveSystem.QUICK_PATH   # tests point this elsewhere
+var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and scripts)
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
 var hud_colony
-var build_kind := ""          # building being placed ("" = not in build mode)
+var build_kind := ""          # building in the selected hotbar slot ("" = hand)
 var ghost_tile := Vector2i.ZERO
+var ghost_ok := false
 var selected_id := 0
 var _sent_gather := -1
 var _sent_gather_tick := -10
-var _mouse_gather := false
+
+# Hotbar / hands (Minecraft-like).
+var hotbar: Array = DEFAULT_HOTBAR.duplicate()
+var slot := 0
+var gait := "walk"            # walk / sprint / sneak (sent with the move intent)
+var _held := {}               # physical keycode -> pressed (tracked from events; tests can feed _input)
+var _w_down := false
+var _w_tap_t := -10.0
+var _sprint_latched := false
+var _left_held := false
+var _left_mode := ""          # "", "gather", "attack" (a creature), "swing" (nearest in reach), "decon"
+var _decon_id := 0
+var decon_t := 0.0            # seconds held on the building being taken down
+var _right_held := false
+var _last_place := Vector2i(-1000000000, 0)
+var hud_hidden := false
+var screenshot_dir := "user://screenshots/"
+var shots_requested := 0
+var last_screenshot := ""
+var _now := 0.0               # seconds since start (frame deltas; deterministic in tests)
+var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 
 # Stage 1B view state.
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
-var playing := false          # a real game is running (not the title backdrop)
+var playing := false          # a real game is running (not the title)
 var bench_on := false
 var world_root: Node2D
 var night                     # game/night_overlay.gd
@@ -67,7 +109,7 @@ var map_layer: CanvasLayer
 var map_view                  # game/map_view.gd
 var hud_survival              # ui/survival_hud.gd
 var title                     # ui/title_menu.gd
-var save_dir := "user://saves/"
+var save_dir := "user://saves/"   # legacy 1B saves (migrated into worlds) and dev autosaves
 var _autosave_t := 0.0
 var _sent_attack := [false, 0]
 var _attack_click_id := 0     # creature clicked with the left button (held = keep swinging)
@@ -75,10 +117,26 @@ var _map_press := Vector2.ZERO
 var _map_pressing := false
 var _map_dragging := false
 
+# Worlds and screens.
+var worlds_dir := "user://worlds/"   # tests point this elsewhere
+var world_store
+var world_id := ""            # "" = a dev game with no world folder
+var planet_name := ""
+var _play_t := 0.0
+var target                    # ui/target_overlay.gd
+var console                   # ui/console.gd
+var inventory                 # ui/inventory.gd
+var storage_screen            # ui/storage_screen.gd
+var overview                  # ui/overview.gd
+var minimap                   # game/minimap.gd (map lane) or null
+
 func _ready() -> void:
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
+	prefs = UiPrefs.new()
+	prefs.load_cfg()
+	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
 	if bench_on or _arg("no-title") != "":
 		show_title = false
@@ -117,35 +175,51 @@ func _ready() -> void:
 	map_layer.add_child(map_view)
 	map_view.visible = false
 	map_view.reset(sim)
+	target = TargetOverlay.new()
+	target.main = self
+	add_child(target)
 
 	hud = Hud.new()
 	hud.settings = settings
+	hud.prefs = prefs
 	add_child(hud)
+	hud.quit_to_title.connect(quit_to_title)
+	hud.resume_pressed.connect(close_menu)
 	hud_colony = ColonyHud.new()
 	add_child(hud_colony)
-	hud_colony.build_chosen.connect(begin_build)
 	hud_colony.workers_delta.connect(_on_workers_delta)
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
+	hud_colony.slot_clicked.connect(select_slot)
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
 	hud_survival.load_last_pressed.connect(load_latest)
 	hud_survival.title_pressed.connect(quit_to_title)
-	hud.quit_to_title.connect(quit_to_title)
+	_add_screens()
+	_add_minimap()
+
 	title = TitleMenu.new()
-	title.saves_fn = save_entries
+	title.store = world_store
+	title.settings = settings
+	title.prefs = prefs
 	title.seed_hint = _arg("seed")
 	add_child(title)
-	title.new_game.connect(start_new_game)
-	title.load_path.connect(load_game)
+	title.new_world.connect(_on_new_world)
+	title.play_world.connect(play_world)
 	title.quit_pressed.connect(func(): get_tree().quit())
 	_reset_view()
+	select_slot(0)
 	if show_title:
+		var n: int = world_store.migrate_legacy(save_dir)
+		if n > 0:
+			print("Project Colony: migrated %d stage-1B save(s) into worlds" % n)
 		title.open()
 		playing = false
 	else:
 		title.visible = false
 		playing = true
+		planet_name = Names.planet_name(sim.seed)
+		hud_survival.set_planet(planet_name)
 	print("Project Colony: seed %d, hero tile %s" % [sim.seed, sim.hero_tile()])
 	if bench_on:
 		var b = Bench.new()
@@ -153,6 +227,35 @@ func _ready() -> void:
 		b.seconds = maxf(10.0, _arg("bench").to_float()) if _arg("bench") != "1" else 40.0
 		b.shot = _arg("shot") != ""
 		add_child(b)
+
+func _add_screens() -> void:
+	console = Console.new()
+	add_child(console)
+	console.command.connect(_enqueue_ui_command)
+	inventory = Inventory.new()
+	add_child(inventory)
+	inventory.slot_assigned.connect(set_slot_item)
+	storage_screen = StorageScreen.new()
+	add_child(storage_screen)
+	storage_screen.command.connect(_enqueue_ui_command)
+	overview = Overview.new()
+	add_child(overview)
+
+## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
+func _add_minimap() -> void:
+	if not ResourceLoader.exists(MINIMAP_PATH):
+		return
+	minimap = load(MINIMAP_PATH).new()
+	if minimap is Control:
+		hud_colony.root.add_child(minimap)
+	else:
+		add_child(minimap)
+	_setup_minimap()
+	minimap.visible = prefs.minimap
+
+func _setup_minimap() -> void:
+	if minimap != null and minimap.has_method("setup"):
+		minimap.setup(sim, map_view)
 
 static func _arg(name: String) -> String:
 	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
@@ -174,21 +277,34 @@ func _reset_view() -> void:
 	chunks.clear()
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), 512.0), snappedf(sim.hero_y / float(SUB_PER_PX), 512.0))
 	_sent_move = Vector2i.ZERO
+	_sent_gait = "walk"
 
 func _set_zoom(z: int) -> void:
 	zoom = clampi(z, ZOOM_MIN, ZOOM_MAX)
 	camera.zoom = Vector2(zoom, zoom)
 
+## F5: the next zoom preset above the current zoom (wraps to the first).
+func cycle_zoom() -> void:
+	for z in ZOOM_PRESETS:
+		if z > zoom:
+			_set_zoom(z)
+			return
+	_set_zoom(ZOOM_PRESETS[0])
+
 # --- Frame ----------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_now += delta
 	_frame_ms = delta * 1000.0
 	_worst_frame_ms = maxf(_worst_frame_ms, _frame_ms)
 	_send_move_intent()
+	_update_left(delta)
 	_send_attack_intent()
-	var frozen: bool = title.visible or sim.game_over      # title backdrop / game-over screen
+	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
 	var alpha: float = 1.0 if frozen else clock.advance(delta)
 	var in_map: bool = map_view.visible
+	if playing and not frozen and not sim.paused:
+		_play_t += delta
 
 	# Track an unwrapped x so the camera glides across the seam instead of jumping W tiles.
 	var d := Defs.wrap_delta_sub(sim.hero_x, _seen_x)
@@ -210,7 +326,8 @@ func _process(delta: float) -> void:
 	var down: bool = sim.hero_down > 0
 	hero_sprite.rotation = PI * 0.5 if down else 0.0
 	hero_sprite.modulate = Color(0.6, 0.6, 0.6) if down else (Color(0.75, 0.88, 1.0) if sim.hero_cold > 0 else Color.WHITE)
-	if not in_map:
+	world_root.visible = not in_map and not title.visible
+	if not in_map and not title.visible:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
 		chunks.update_view(px, py, vp)
 	colony_view.sim = sim
@@ -221,20 +338,27 @@ func _process(delta: float) -> void:
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	_update_ghost()
+	_hold_place()
 	_update_gather()
+	_update_target()
 	if not in_map:
 		colony_view.queue_redraw()
 	else:
 		var pan := Vector2.ZERO
-		if not hud.panel.visible:
+		if not _modal():
 			pan.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
 			pan.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(_key(KEY_W) or _key(KEY_UP))
 		map_view.pan(pan, delta)
 		map_view.selected_id = selected_id
 		map_view.update_frame(delta)
 	night.update_frame(sim, self, delta, not in_map and not title.visible)
-	hud_colony.visible = not title.visible
-	hud_survival.visible = not title.visible
+	var show_hud: bool = not title.visible and not hud_hidden
+	hud_colony.visible = show_hud
+	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
+	hud.status_label.visible = not hud_hidden
+	target.visible = show_hud
+	if minimap != null:
+		minimap.visible = show_hud and not in_map and prefs.minimap
 
 	if playing and not frozen and not bench_on:
 		_autosave_t += delta
@@ -246,37 +370,73 @@ func _process(delta: float) -> void:
 		_hud_timer = 0.25
 		_update_hud()
 
+## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
+func _modal() -> bool:
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open()
+
 func _send_move_intent() -> void:
-	var m: Vector2i
+	var m := Vector2i.ZERO
+	var g := "walk"
+	var w := _key(KEY_W) or _key(KEY_UP)
+	if w and not _w_down:                       # a fresh W press: double tap = sprint until W is let go
+		_sprint_latched = _now - _w_tap_t <= SPRINT_TAP_S
+		_w_tap_t = _now
+	if not w:
+		_sprint_latched = false
+	_w_down = w
 	if move_override != null:
 		m = move_override
-	elif hud.panel.visible or map_view.visible or title.visible:
-		m = Vector2i.ZERO
-	else:
+	elif not (_modal() or map_view.visible or title.visible):
 		m.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
-		m.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(_key(KEY_W) or _key(KEY_UP))
-	if m != _sent_move:
+		m.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(w)
+		if _key(KEY_SHIFT):
+			g = "sneak"
+		elif m != Vector2i.ZERO and (_key(KEY_CTRL) or _sprint_latched):
+			g = "sprint"
+	gait = g
+	if m != _sent_move or g != _sent_gait:
 		_sent_move = m
-		sim.enqueue(Commands.move(sim.tick, m.x, m.y))
+		_sent_gait = g
+		var c: Dictionary = Commands.move(sim.tick, m.x, m.y)
+		c["gait"] = g                           # sim reads it once lane/stage2 lands sprint/sneak (ignored before)
+		sim.enqueue(c)
 
-## Hold F (nearest creature in reach) or hold the left button on a creature (that one).
+## Hold left: on a creature = attack it, on your building = take it down, else swing at the nearest.
 func _send_attack_intent() -> void:
 	var on := false
 	var id := 0
-	if not map_view.visible and not title.visible and not hud.panel.visible:
-		if _attack_click_id != 0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	if not map_view.visible and not title.visible and not _modal() and _left_held:
+		if _left_mode == "attack":
 			on = true
 			id = _attack_click_id
-		else:
-			_attack_click_id = 0
-		if _key(KEY_F):
+		elif _left_mode == "swing":
 			on = true
+	if not (_left_held and _left_mode == "attack"):
+		_attack_click_id = 0
 	if on != _sent_attack[0] or id != _sent_attack[1]:
 		_sent_attack = [on, id]
 		sim.enqueue(Commands.attack(sim.tick, on, id))
 
-static func _key(k: Key) -> bool:
-	return Input.is_physical_key_pressed(k)
+func _key(k: Key) -> bool:
+	return bool(_held.get(k, false))
+
+## Every key and mouse button state is tracked from events (so focus changes and tests behave the same).
+func _input(e: InputEvent) -> void:
+	if e is InputEventKey and not e.echo:
+		_held[e.physical_keycode] = e.pressed
+	elif e is InputEventMouseButton and not e.pressed:
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_left_released()
+		elif e.button_index == MOUSE_BUTTON_RIGHT:
+			_right_held = false
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_held.clear()
+		_left_released()
+		_right_held = false
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not sim.game_over:
+		autosave()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if title.visible:
@@ -284,54 +444,121 @@ func _unhandled_input(e: InputEvent) -> void:
 			title.back()
 			get_viewport().set_input_as_handled()
 		return
+	if e is InputEventKey and e.pressed and not e.echo:
+		if _screen_key(e):
+			get_viewport().set_input_as_handled()
+		return
+	if _modal():
+		return
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
-	if e is InputEventKey and e.pressed and not e.echo:
-		match e.physical_keycode:
-			KEY_ESCAPE:
-				if build_kind != "":
-					end_build()
-				elif selected_id != 0:
-					deselect()
-				elif map_view.visible:
-					close_map()
+	if e is InputEventMouseButton and e.pressed:
+		match e.button_index:
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				var up: bool = e.button_index == MOUSE_BUTTON_WHEEL_UP
+				if e.ctrl_pressed or _key(KEY_CTRL):
+					_set_zoom(zoom + (1 if up else -1))
 				else:
-					hud.toggle_panel()
-			KEY_M: toggle_map()
-			KEY_C:
-				if map_view.visible:
-					map_view.center_on(sim.colony.home.x + 0.5, sim.colony.home.y + 0.5)
-			KEY_H:
-				if map_view.visible:
-					map_view.center_on(_ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
-			KEY_F1: hud_survival.help.visible = not hud_survival.help.visible
-			KEY_SPACE: sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
-			KEY_1: sim.enqueue(Commands.set_speed(sim.tick, 1))
-			KEY_2: sim.enqueue(Commands.set_speed(sim.tick, 2))
-			KEY_3: sim.enqueue(Commands.set_speed(sim.tick, 3))
-			KEY_F3: hud.debug_label.visible = not hud.debug_label.visible
-			KEY_B:
-				end_build()
-				hud_colony.toggle_build_bar()
-			KEY_F5: quick_save()
-			KEY_F9: quick_load()
-			_: return
+					select_slot(posmod(slot + (-1 if up else 1), HOTBAR_SIZE))   # wheel down = next slot
+			MOUSE_BUTTON_LEFT:
+				_left_press(e.position)
+			MOUSE_BUTTON_RIGHT:
+				_right_press(e.position)
 		get_viewport().set_input_as_handled()
-	elif e is InputEventMouseButton and e.pressed:
-		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_set_zoom(zoom + 1)
-		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_set_zoom(zoom - 1)
-		elif e.button_index == MOUSE_BUTTON_LEFT:
-			_on_left_click(e.position)
+	elif e is InputEventMouseButton:
+		if e.button_index == MOUSE_BUTTON_LEFT:
+			_left_released()
 		elif e.button_index == MOUSE_BUTTON_RIGHT:
-			if build_kind != "":
-				end_build()
-			else:
-				deselect()
-	elif e is InputEventMouseButton and not e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		_mouse_gather = false
+			_right_held = false
+
+## Keyboard (pressed, not echo). Returns true if it was used.
+func _screen_key(e: InputEventKey) -> bool:
+	var k: Key = e.physical_keycode
+	if k == KEY_ESCAPE:
+		escape()
+		return true
+	# While a screen is open only its own toggle key (and Esc) does anything.
+	if console.is_open():
+		return false
+	if inventory.is_open():
+		if k == KEY_E:
+			inventory.close()
+			return true
+		return false
+	if storage_screen.is_open():
+		if k == KEY_E:
+			storage_screen.close()
+			return true
+		return false
+	if hud.menu_open():
+		return false
+	if k >= KEY_1 and k <= KEY_9:
+		select_slot(k - KEY_1)
+		return true
+	match k:
+		KEY_Q: set_slot_item(slot, "")
+		KEY_E: open_inventory()
+		KEY_P: sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
+		KEY_MINUS, KEY_KP_SUBTRACT: change_speed(-1)
+		KEY_EQUAL, KEY_KP_ADD: change_speed(1)
+		KEY_F1: hud_hidden = not hud_hidden
+		KEY_F2: take_screenshot()
+		KEY_F3: hud.debug_label.visible = not hud.debug_label.visible
+		KEY_F5: cycle_zoom()
+		KEY_M: toggle_map()
+		KEY_N: toggle_minimap()
+		KEY_TAB: toggle_overview()
+		KEY_T: open_console("")
+		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
+		KEY_C:
+			if not map_view.visible:
+				return false
+			map_view.center_on(sim.colony.home.x + 0.5, sim.colony.home.y + 0.5)
+		KEY_H:
+			if not map_view.visible:
+				return false
+			map_view.center_on(_ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
+		_:
+			return false
+	return true
+
+## Esc: close the top-most thing (console, inventory, storage, overview, menu, building panel, map), else open the pause menu.
+func escape() -> void:
+	if console.is_open():
+		console.close()
+	elif inventory.is_open():
+		inventory.close()
+	elif storage_screen.is_open():
+		storage_screen.close()
+	elif overview.is_open():
+		overview.close()
+	elif hud.menu_open():
+		if hud.back():
+			close_menu()
+	elif selected_id != 0:
+		deselect()
+	elif map_view.visible:
+		close_map()
+	else:
+		open_menu()
+
+func open_menu() -> void:
+	_release_hands()
+	if not _pause_target():
+		sim.enqueue(Commands.set_paused(sim.tick, true))
+		_menu_paused = true
+	hud.open_menu(planet_name)
+
+func close_menu() -> void:
+	hud.close_menu()
+	if _menu_paused:
+		sim.enqueue(Commands.set_paused(sim.tick, false))
+		_menu_paused = false
+
+func _release_hands() -> void:
+	_left_released()
+	_right_held = false
 
 ## Pause state after any still-queued pause commands land (so double-taps toggle correctly).
 func _pause_target() -> bool:
@@ -340,6 +567,95 @@ func _pause_target() -> bool:
 		if c.get("type") == "pause":
 			p = c.get("on")
 	return p
+
+func change_speed(d: int) -> void:
+	var s: int = sim.speed
+	for c in sim._queue:
+		if c.get("type") == "speed":
+			s = int(c.get("value"))
+	sim.enqueue(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
+
+func _enqueue_ui_command(cmd: Dictionary) -> void:
+	sim.enqueue(cmd)
+
+# --- Hotbar ---------------------------------------------------------------------------
+
+func select_slot(i: int) -> void:
+	slot = clampi(i, 0, HOTBAR_SIZE - 1)
+	var id: String = String(hotbar[slot])
+	build_kind = id if Contract.is_buildable(id) else ""
+	if build_kind == "":
+		end_build()
+	hud_colony.set_hotbar(hotbar, slot)
+
+## Put a building in a hotbar slot ("" = empty hand). Q clears the selected one; the inventory drags.
+func set_slot_item(i: int, id: String) -> void:
+	if i < 0 or i >= HOTBAR_SIZE:
+		return
+	hotbar[i] = id if Contract.is_buildable(id) else ""
+	if inventory != null:
+		inventory.hotbar = hotbar
+	select_slot(slot)
+
+static func valid_hotbar(a) -> Array:
+	var out: Array = DEFAULT_HOTBAR.duplicate()
+	if a is Array and a.size() == HOTBAR_SIZE:
+		for i in HOTBAR_SIZE:
+			out[i] = String(a[i]) if Contract.is_buildable(String(a[i])) else ""
+	return out
+
+# --- Screens ----------------------------------------------------------------------------
+
+func open_inventory() -> void:
+	_release_hands()
+	inventory.hotbar = hotbar
+	inventory.open(sim)
+
+func open_storage(id: int) -> void:
+	_release_hands()
+	deselect()
+	storage_screen.open(sim, id)
+
+func toggle_overview() -> void:
+	if overview.is_open():
+		overview.close()
+	else:
+		overview.open(sim)
+
+func open_console(prefix: String) -> void:
+	_release_hands()
+	console.seed_value = sim.seed
+	console.open(prefix)
+
+func toggle_minimap() -> void:
+	if minimap == null:
+		hud.toast("No minimap yet")
+		return
+	prefs.minimap = not prefs.minimap
+	prefs.save_cfg()
+
+func take_screenshot() -> String:
+	shots_requested += 1
+	last_screenshot = ""
+	if DisplayServer.get_name() == "headless":
+		hud.toast("Screenshot needs a window")
+		return ""
+	var tex := get_viewport().get_texture()
+	var img: Image = tex.get_image() if tex != null else null
+	if img == null or img.is_empty():
+		hud.toast("Screenshot failed (no image)")
+		return ""
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(screenshot_dir))
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var path := screenshot_dir + "colony_%s_%03d.png" % [stamp, Time.get_ticks_msec() % 1000]
+	if img.save_png(path) != OK:
+		hud.toast("Screenshot failed")
+		return ""
+	last_screenshot = path
+	hud.toast("Screenshot saved: " + path.get_file())
+	return path
+
+# --- Worlds, saves --------------------------------------------------------------------
 
 func quick_save() -> void:
 	var err := SaveSystem.save_file(quick_path, sim, Settings.VERSION)
@@ -359,14 +675,56 @@ func load_game(path: String) -> bool:
 	hud.toast("Loaded")
 	return true
 
-## New game from the title menu: the difficulty goes in as a command at tick 0.
+## New game: the difficulty goes in as a command at tick 0.
 func start_new_game(seed: int, difficulty: int) -> void:
 	var s = Sim.new()
 	s.new_game(seed & 0x7fffffff)
 	s.enqueue(Commands.set_difficulty(0, difficulty))
 	_attach(s)
-	hud_survival.help.visible = true
+	hud_survival.show_help()
 	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
+
+## Create New World finished on the title: land, then save at once so the world can be played again.
+func _on_new_world(id: String) -> void:
+	var meta: Dictionary = world_store.world_meta(id)
+	if meta.is_empty():
+		hud.toast("World not found")
+		return
+	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)))
+	_enter_world(id, meta)
+	save_world()
+
+## Play an existing world from the world list.
+func play_world(id: String) -> bool:
+	var s = Sim.new()
+	var err: String = world_store.load_sim(id, s)
+	if err != "":
+		hud.toast("Load failed: " + err)
+		return false
+	_attach(s)
+	_enter_world(id, world_store.world_meta(id))
+	hud.toast("Welcome back to " + planet_name)
+	return true
+
+func _enter_world(id: String, meta: Dictionary) -> void:
+	world_id = id
+	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
+	hotbar = valid_hotbar(meta.get("hotbar"))
+	select_slot(int(meta.get("slot", 0)))
+	hud_survival.set_planet(planet_name)
+	_play_t = 0.0
+
+## Save the running world into its folder (dev games: rotating autosaves in save_dir). "" = ok.
+func save_world() -> String:
+	if world_id == "":
+		return _dev_autosave()
+	var meta: Dictionary = world_store.world_meta(world_id)
+	meta["hotbar"] = hotbar.duplicate()
+	meta["slot"] = slot
+	world_store.save_meta(meta)
+	world_store.add_play_time(world_id, _play_t)
+	_play_t = 0.0
+	return world_store.save_sim(world_id, sim, Settings.VERSION)
 
 func _attach(s) -> void:
 	sim = s
@@ -378,17 +736,44 @@ func _attach(s) -> void:
 	deselect()
 	close_map()
 	map_view.reset(s)
+	_setup_minimap()
+	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
+	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
+	_held.clear()
+	_w_down = false
+	_sprint_latched = false
+	var stop: Dictionary = Commands.move(s.tick, 0, 0)
+	stop["gait"] = "walk"
+	s.enqueue(stop)
+	s.enqueue(Commands.attack(s.tick, false, 0))
+	s.enqueue(Commands.gather(s.tick, -1, 0))
+	_sent_gather = -1
 	_sent_attack = [false, 0]
 	_attack_click_id = 0
+	_release_hands()
+	_menu_paused = false
+	for scr in [console, inventory, storage_screen, overview]:
+		if scr.is_open():
+			scr.close()
 	title.visible = false
-	hud.panel.visible = false
+	hud.close_menu()
 	playing = true
 	_autosave_t = 0.0
 
 func load_latest() -> void:
-	var e := save_entries()
-	if e.is_empty() or not load_game(e[0].path):
-		quit_to_title()
+	if world_id != "" and world_store.has_save(world_id):
+		if play_world(world_id):
+			return
+	elif world_id == "":
+		var newest := ""
+		var best := -1
+		for p in [quick_path, _auto_path(0), _auto_path(1), _auto_path(2)]:
+			if FileAccess.file_exists(p) and FileAccess.get_modified_time(p) > best:
+				best = FileAccess.get_modified_time(p)
+				newest = p
+		if newest != "" and load_game(newest):
+			return
+	quit_to_title()
 
 func quit_to_title() -> void:
 	if playing and not sim.game_over:
@@ -397,7 +782,11 @@ func quit_to_title() -> void:
 	close_map()
 	end_build()
 	deselect()
-	hud.panel.visible = false
+	hud.close_menu()
+	_menu_paused = false
+	for scr in [console, inventory, storage_screen, overview]:
+		if scr.is_open():
+			scr.close()
 	title.open()
 
 func _auto_path(i: int) -> String:
@@ -405,6 +794,11 @@ func _auto_path(i: int) -> String:
 
 func autosave() -> void:
 	_autosave_t = 0.0
+	var err := save_world()
+	hud.toast("Autosaved" if err == "" else "Autosave failed: " + err)
+
+func _dev_autosave() -> String:
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(save_dir))
 	var path := _auto_path(0)
 	var oldest := 1 << 62
 	for i in AUTOSAVE_SLOTS:
@@ -416,41 +810,7 @@ func autosave() -> void:
 		if mt < oldest:
 			oldest = mt
 			path = p
-	var err := SaveSystem.save_file(path, sim, Settings.VERSION)
-	hud.toast("Autosaved" if err == "" else "Autosave failed: " + err)
-
-## Every save on disk (quick + autosaves), newest first: [{path, label, mtime}].
-func save_entries() -> Array:
-	var out: Array = []
-	var paths := [quick_path]
-	for i in AUTOSAVE_SLOTS:
-		paths.append(_auto_path(i))
-	for p in paths:
-		if not FileAccess.file_exists(p):
-			continue
-		var mt := FileAccess.get_modified_time(p)
-		var name := "Quick save" if p == quick_path else "Autosave"
-		out.append({"path": p, "mtime": mt, "label": "%s   %s   saved %s" % [name, _save_info(p), _local_time(mt)]})
-	out.sort_custom(func(a, b): return a.mtime > b.mtime)
-	return out
-
-static func _save_info(p: String) -> String:
-	var d = JSON.parse_string(FileAccess.get_file_as_string(p))
-	if typeof(d) != TYPE_DICTIONARY or typeof(d.get("info")) != TYPE_DICTIONARY:
-		return "(older save)"
-	var i: Dictionary = d.info
-	var diff := clampi(int(i.get("difficulty", 1)), 0, 2)
-	return "%s   %s   %d colonists" % [SurvivalHud.clock_text(int(i.get("day", 1)), int(i.get("day_time", 0))),
-		Defs.DIFFICULTY_NAMES[diff], int(i.get("colonists", 0))]
-
-static func _local_time(unix: int) -> String:
-	var bias: int = Time.get_time_zone_from_system().get("bias", 0)
-	var d := Time.get_datetime_dict_from_unix_time(unix + bias * 60)
-	return "%02d/%02d %02d:%02d" % [d.month, d.day, d.hour, d.minute]
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not sim.game_over:
-		autosave()
+	return SaveSystem.save_file(path, sim, Settings.VERSION)
 
 # --- Map view ----------------------------------------------------------------------------
 
@@ -463,7 +823,7 @@ func toggle_map() -> void:
 func open_map() -> void:
 	map_view.open(sim, _ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	world_root.visible = false
-	_mouse_gather = false
+	_release_hands()
 
 func close_map() -> void:
 	if map_view == null:
@@ -474,7 +834,8 @@ func close_map() -> void:
 	_map_pressing = false
 	_map_dragging = false
 
-## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) picks/places.
+## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) opens a building,
+## right click places the selected hotbar building anywhere in the build zone.
 func _map_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -493,7 +854,8 @@ func _map_input(e: InputEvent) -> void:
 				_map_dragging = false
 		elif e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
 			if build_kind != "":
-				end_build()
+				_update_ghost_at(e.position)
+				try_place()
 			else:
 				deselect()
 	elif e is InputEventMouseMotion:
@@ -507,10 +869,6 @@ func _map_input(e: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 func _map_click(sp: Vector2) -> void:
-	if build_kind != "":
-		_update_ghost_at(sp)
-		try_place()
-		return
 	var id: int = map_view.pick_building(sp)
 	if id != 0:
 		select_building(id)
@@ -524,6 +882,16 @@ func _update_hud() -> void:
 	hud.set_status("PAUSED" if sim.paused else "%dx" % sim.speed)
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
+	if storage_screen.is_open():
+		var sb = sim.colony.building(storage_screen.storage_id)
+		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or sim.hero_down > 0:
+			storage_screen.close()          # knocked out, teleported or the building is gone
+		else:
+			storage_screen.refresh(sim)
+	if inventory.is_open():
+		inventory.refresh(sim)
+	if overview.is_open():
+		overview.refresh(sim)
 	if not hud.debug_label.visible:
 		_worst_frame_ms = 0.0
 		return
@@ -531,10 +899,11 @@ func _update_hud() -> void:
 	hud.debug_label.text = "\n".join([
 		"FPS %d   frame %.2f ms (worst %.1f)" % [Engine.get_frames_per_second(), _frame_ms, _worst_frame_ms],
 		"Sim %d ticks/s (target %d at %dx)%s   tick %d" % [clock.ticks_last_second, Defs.TICK_RATE * sim.speed, sim.speed, "  PAUSED" if sim.paused else "", sim.tick],
-		"Hero tile %d, %d   lap %d   %s" % [t.x, t.y, laps, Defs.TERRAIN_NAMES[sim.world.tile(t.x, t.y)]],
+		"Hero tile %d, %d   lap %d   %s   %s" % [t.x, t.y, laps, Defs.TERRAIN_NAMES[sim.world.tile(t.x, t.y)], gait],
 		"Chunks %d drawn, %d cached   worst build %.2f ms" % [chunks.loaded_count(), sim.world.cached_count(), chunks.worst_build_ms],
 		"Seed %d   zoom %dx   %s" % [sim.seed, zoom, renderer_name()],
 		"Creatures %d   lights %d (%s)   map chunks %d   day_time %d" % [sim.creatures.list.size(), night.light_count, night.mode, map_view.chunks_built, sim.day_time],
+		"World %s   planet %s   slot %d (%s)   hand %s" % [world_id if world_id != "" else "(dev)", planet_name, slot + 1, build_kind if build_kind != "" else "hand", _left_mode],
 	])
 	_worst_frame_ms = 0.0
 
@@ -572,40 +941,153 @@ func tile_to_screen(t: Vector2i) -> Vector2:
 	var ly: float = (t.y + 0.5) * Defs.TILE_PX - oy
 	return Vector2((lx - camera.position.x) * zoom, (ly - camera.position.y) * zoom) + screen_center()
 
-func _mouse_over_ui() -> bool:
-	return get_viewport().gui_get_hovered_control() != null
+func _mouse_pos() -> Vector2:
+	return mouse_override if mouse_override != null else get_viewport().get_mouse_position()
 
-# --- Build mode, selection, gathering --------------------------------------------------
+# --- Hands: break / attack / deconstruct (left), place / use (right) ---------------------
 
-func begin_build(kind: String) -> void:
-	build_kind = kind
+## Break reach actually honoured by the sim (Defs.HERO_REACH caps it until stage 2 raises it).
+static func break_reach() -> int:
+	return mini(BREAK_REACH, Defs.HERO_REACH)
+
+func _dist(t: Vector2i) -> int:
+	return Defs.tile_dist(sim.hero_tile(), t)
+
+## The finished-or-site building under a tile, or 0.
+func building_at(t: Vector2i) -> int:
+	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
+	return int(bid) if bid != null else 0
+
+func _left_press(sp: Vector2) -> void:
+	_left_held = true
+	_left_mode = "swing"
+	decon_t = 0.0
+	_decon_id = 0
+	var cid := creature_at(sp)
+	if cid != 0:
+		_left_mode = "attack"
+		_attack_click_id = cid          # hold to keep swinging at it (in reach)
+		var c = sim.creatures.by_id(cid)
+		if c != null:
+			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, sim.hero_x), c.y - sim.hero_y).normalized()
+		return
+	var t := screen_to_tile(sp)
+	var bid := building_at(t)
+	if bid != 0:
+		var b = sim.colony.building(bid)
+		if b != null and bool(Defs.BUILDINGS[b.kind].get("buildable", true)) and _dist(t) <= BREAK_REACH:
+			_left_mode = "decon"
+			_decon_id = bid
+		return
+	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and _dist(t) <= break_reach():
+		_left_mode = "gather"
+
+func _left_released() -> void:
+	_left_held = false
+	_left_mode = ""
+	_decon_id = 0
+	decon_t = 0.0
+
+## Hold-to-deconstruct timing (and its end). Runs every frame; real seconds, stops while paused.
+func _update_left(delta: float) -> void:
+	if _left_mode != "decon" or not _left_held:
+		return
+	var b = sim.colony.building(_decon_id)
+	if b == null or _modal() or map_view.visible or building_at(screen_to_tile(_mouse_pos())) != _decon_id:
+		decon_t = 0.0
+		if b == null:
+			_left_mode = ""
+		return
+	if sim.paused:
+		return
+	decon_t += delta
+	if decon_t >= DECON_HOLD_S:
+		if b.done:
+			sim.enqueue(Contract.deconstruct(sim.tick, _decon_id))
+		else:
+			sim.enqueue(Commands.cancel(sim.tick, _decon_id))   # a site: cancel = full refund
+		if selected_id == _decon_id:
+			deselect()
+		_left_mode = ""
+		decon_t = 0.0
+		_decon_id = 0
+
+func _right_press(sp: Vector2) -> void:
+	_right_held = true
+	var t := screen_to_tile(sp)
+	var bid := building_at(t)
+	if bid != 0 and _dist(t) <= PLACE_REACH:
+		use_building(bid)
+		_right_held = false
+		return
+	if build_kind != "":
+		_update_ghost_at(sp)
+		if _dist(t) <= PLACE_REACH:
+			try_place()
+		return
 	deselect()
 
+## Right click on a building: storage/crate opens the storage screen, anything else its panel.
+func use_building(id: int) -> void:
+	if Contract.is_storage(sim, id):
+		open_storage(id)
+	else:
+		select_building(id)
+
+## Holding right keeps placing as the cursor moves to fresh, valid ground.
+func _hold_place() -> void:
+	if not _right_held or build_kind == "" or not ghost_ok or map_view.visible or _modal():
+		return
+	var s: Vector2i = Defs.BUILDINGS[build_kind].size
+	if absi(Defs.wrap_dx(ghost_tile.x, _last_place.x)) < s.x and absi(ghost_tile.y - _last_place.y) < s.y:
+		return
+	try_place()
+
+# --- Build placement, selection, gathering ----------------------------------------------
+
+## Select (or put into the current slot) a building to place. Kept for scripts and tests.
+func begin_build(kind: String) -> void:
+	var i := hotbar.find(kind)
+	if i < 0:
+		hotbar[slot] = kind
+		i = slot
+	select_slot(i)
+
+## Clears the placement ghost and tip (the hotbar keeps the building).
 func end_build() -> void:
-	build_kind = ""
-	colony_view.ghost_kind = ""
+	ghost_ok = false
+	if colony_view != null:
+		colony_view.ghost_kind = ""
 	if map_view != null:
 		map_view.ghost = []
-	hud_colony.set_tip("", Vector2.ZERO, true)
+	if hud_colony != null and hud_colony.tip != null:
+		hud_colony.set_tip("", Vector2.ZERO, true)
 
-func try_place() -> void:
+func try_place() -> bool:
 	if build_kind == "":
-		return
+		return false
 	if map_view.visible and not map_view.can_place():
 		hud.toast("Zoom the map in to place buildings")
-		return
+		return false
 	var err: String = sim.placement_error(build_kind, ghost_tile.x, ghost_tile.y)
 	if err != "":
 		hud.toast("Can't build here: " + err)
-		return
+		return false
 	sim.enqueue(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
-	if not Input.is_key_pressed(KEY_SHIFT):   # Shift-click keeps placing
-		end_build()
+	_last_place = ghost_tile
+	return true
 
 func _update_ghost() -> void:
-	if build_kind == "":
+	if build_kind == "" or title.visible or _modal() or hud_hidden:
+		end_build()
 		return
-	_update_ghost_at(get_viewport().get_mouse_position())
+	var mp := _mouse_pos()
+	if not map_view.visible:
+		var t := screen_to_tile(mp)
+		if building_at(t) != 0 or _dist(t) > PLACE_REACH:
+			end_build()
+			return
+	_update_ghost_at(mp)
 
 func _update_ghost_at(mp: Vector2) -> void:
 	var size: Vector2i = Defs.BUILDINGS[build_kind].size
@@ -624,15 +1106,41 @@ func _update_ghost_at(mp: Vector2) -> void:
 	var err: String = sim.placement_error(build_kind, ghost_tile.x, ghost_tile.y)
 	if map_view.visible and err == "" and not map_view.can_place():
 		err = "zoom the map in to place"
+	ghost_ok = err == ""
 	if map_view.visible:
-		map_view.ghost = [build_kind, ghost_tile, err == ""]
+		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
 	colony_view.ghost_tile = ghost_tile
-	colony_view.ghost_ok = err == ""
+	colony_view.ghost_ok = ghost_ok
 	var text := "%s: %s" % [Defs.BUILDINGS[build_kind].name, ColonyHud.cost_text(Defs.BUILDINGS[build_kind].cost)]
 	if err != "":
 		text += "\n" + err
-	hud_colony.set_tip(text, mp, err == "")
+	hud_colony.set_tip(text, mp, ghost_ok)
+
+## Outline the target under the cursor (within reach) and show crack stages while holding left.
+func _update_target() -> void:
+	if map_view.visible or title.visible or _modal() or hud_hidden:
+		target.set_target(false)
+		return
+	if _left_mode == "decon" and _decon_id != 0:
+		var b = sim.colony.building(_decon_id)
+		if b != null:
+			target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "decon", decon_t / DECON_HOLD_S)
+			return
+	var t := screen_to_tile(_mouse_pos())
+	var d := _dist(t)
+	var bid := building_at(t)
+	if bid != 0 and d <= PLACE_REACH:
+		var b = sim.colony.building(bid)
+		target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "use")
+		return
+	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and d <= break_reach():
+		var crack := -1.0
+		if sim.hero_gather == Defs.tkey(t.x, t.y):
+			crack = float(sim.hero_work) / Defs.HERO_WORK_TICKS
+		target.set_target(true, t, Vector2i.ONE, "break", crack)
+		return
+	target.set_target(false)
 
 func select_building(id: int) -> void:
 	selected_id = id
@@ -641,8 +1149,10 @@ func select_building(id: int) -> void:
 
 func deselect() -> void:
 	selected_id = 0
-	colony_view.selected_id = 0
-	hud_colony.panel.visible = false
+	if colony_view != null:
+		colony_view.selected_id = 0
+	if hud_colony != null and hud_colony.panel != null:
+		hud_colony.panel.visible = false
 
 func request_cancel_selected() -> void:
 	if selected_id != 0:
@@ -658,26 +1168,6 @@ func _on_workers_delta(d: int) -> void:
 		if c.get("type") == "workers" and int(c.get("id")) == selected_id:
 			n = int(c.get("n"))
 	sim.enqueue(Commands.set_workers(sim.tick, selected_id, n + d))
-
-func _on_left_click(sp: Vector2) -> void:
-	if build_kind != "":
-		try_place()
-		return
-	var cid := creature_at(sp)
-	if cid != 0:
-		_attack_click_id = cid          # hold to keep swinging at it (in reach)
-		var c = sim.creatures.by_id(cid)
-		if c != null:
-			colony_view.hero_face = Vector2(Defs.wrap_delta_sub(c.x, sim.hero_x), c.y - sim.hero_y).normalized()
-		return
-	var t := screen_to_tile(sp)
-	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
-	if bid != null:
-		select_building(bid)
-	elif sim.can_hero_gather(t):
-		_mouse_gather = true
-	else:
-		deselect()
 
 ## The creature drawn under a screen point (within its sprite), or 0.
 func creature_at(sp: Vector2) -> int:
@@ -703,33 +1193,17 @@ func sub_to_screen(x: int, y: int) -> Vector2:
 	var ly: float = float(y) / SUB_PER_PX - oy
 	return Vector2((lx - camera.position.x) * zoom, (ly - camera.position.y) * zoom) + screen_center()
 
-## Hold E (nearest thing in reach, the one under the mouse first) or hold the mouse on it.
+## Hold left on a gatherable tile in reach: the hero works the tile under the cursor (sweeping works).
 func _update_gather() -> void:
 	var want := -1
-	if build_kind == "" and not hud.panel.visible and move_override == null and not map_view.visible \
+	if _left_held and _left_mode == "gather" and not _modal() and move_override == null and not map_view.visible \
 			and sim.hero_down == 0 and not title.visible:
-		var mt := screen_to_tile(get_viewport().get_mouse_position())
-		if _mouse_gather and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			if sim.can_hero_gather(mt):
-				want = Defs.tkey(mt.x, mt.y)
-		else:
-			_mouse_gather = false
-		if want < 0 and _key(KEY_E):
-			want = _nearest_gatherable(mt)
+		var mt := screen_to_tile(_mouse_pos())
+		if sim.can_hero_gather(mt) and _dist(mt) <= break_reach():
+			want = Defs.tkey(mt.x, mt.y)
 	var stale: bool = want >= 0 and sim.hero_gather != want and sim.tick > _sent_gather_tick + 1
 	if want != _sent_gather or stale:
 		_sent_gather = want
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
 		sim.enqueue(Commands.gather(sim.tick, p.x, p.y))
-
-func _nearest_gatherable(mouse_tile: Vector2i) -> int:
-	if sim.can_hero_gather(mouse_tile):
-		return Defs.tkey(mouse_tile.x, mouse_tile.y)
-	var h: Vector2i = sim.hero_tile()
-	for off in [Vector2i(0, 0), Vector2i(_sent_move.x, _sent_move.y), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
-			Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
-		var t := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
-		if sim.can_hero_gather(t):
-			return Defs.tkey(t.x, t.y)
-	return -1

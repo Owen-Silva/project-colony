@@ -1,0 +1,239 @@
+extends CanvasLayer
+## Storage screen (right-click a finished storage or the crate). Two columns: the hero's pack (Deposit 1 /
+## Deposit all of a resource) and the colony stock (Take 1 / Take 10, clamped to the pack's free room),
+## plus one big "Deposit all". Emits command Dictionaries built by Contract; main enqueues them. Before the
+## stage-2 pack API exists it shows the stock read-only with a note, every button disabled.
+
+signal command(cmd: Dictionary)
+signal closed
+
+const Defs = preload("res://sim/defs.gd")
+const Contract = preload("res://ui/contract.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Inventory = preload("res://ui/inventory.gd")
+
+const NO_PACK_NOTE := "Your pack arrives with the stage-2 update. Until then, everything you gather goes straight into storage."
+
+var storage_id := 0
+var root: Control
+var panel: PanelContainer
+var title: Label
+var pack_head: Label
+var store_head: Label
+var note: Label
+var deposit_all_btn: Button
+var pack_count: Array = []       # Label per resource
+var store_count: Array = []
+var dep1: Array = []             # Buttons per resource
+var dep_all: Array = []
+var take1: Array = []
+var take10: Array = []
+var row_cells: Array = []        # per resource: every cell of its row in both columns (hidden when empty)
+var _sim = null
+var _open := false
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "StorageRoot"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks never reach the world while open
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	col.add_child(top)
+	title = _label(top, "Storage", 28)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	_label(top, "Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
+
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 14)
+	col.add_child(cols)
+	var goods: Array = []          # icons come from Inventory.good_icon (placeholders for undrawn goods)
+	pack_head = _column(cols, "Pack", goods, pack_count, dep1, dep_all, "Deposit 1", "Deposit all", "Pack_")
+	store_head = _column(cols, "Storage", goods, store_count, take1, take10, "Take 1", "Take 10", "Store_")
+	for r in Defs.RES_COUNT:
+		var res: String = Defs.RES_IDS[r]
+		(dep1[r] as Button).pressed.connect(func(): deposit(res, 1))
+		(dep_all[r] as Button).pressed.connect(func(): deposit(res, -1))
+		(take1[r] as Button).pressed.connect(func(): take(res, 1))
+		(take10[r] as Button).pressed.connect(func(): take(res, 10))
+		(dep1[r] as Button).name = "Deposit1_" + res
+		(dep_all[r] as Button).name = "DepositAll_" + res
+		(take1[r] as Button).name = "Take1_" + res
+		(take10[r] as Button).name = "Take10_" + res
+
+	note = _label(col, NO_PACK_NOTE, 15)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(600, 0)
+	note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	deposit_all_btn = _button(col, "Deposit all", 22)
+	deposit_all_btn.name = "DepositAll"
+	deposit_all_btn.custom_minimum_size = Vector2(0, 52)
+	deposit_all_btn.pressed.connect(deposit_everything)
+	root.visible = false
+
+# --- Public API --------------------------------------------------------------------------------
+
+func open(sim, p_storage_id: int) -> void:
+	storage_id = p_storage_id
+	_open = true
+	root.visible = true
+	refresh(sim)
+	if deposit_all_btn.is_inside_tree():
+		for btn in [deposit_all_btn] + take1 + dep1:
+			if not (btn as Button).disabled:
+				(btn as Button).grab_focus()
+				break
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+	var f: Control = root.get_viewport().gui_get_focus_owner() if root.is_inside_tree() else null
+	if f != null and root.is_ancestor_of(f):
+		f.release_focus()
+	closed.emit()
+
+func is_open() -> bool:
+	return _open
+
+func refresh(sim) -> void:
+	_sim = sim
+	if sim == null:
+		return
+	var b = sim.colony.building(storage_id)
+	var kind := String(b.kind) if b != null else "storage"
+	title.text = String(Defs.BUILDINGS[kind].name) if Defs.BUILDINGS.has(kind) else "Storage"
+	var has := Contract.has_pack(sim)
+	var total := Contract.pack_total(sim)
+	var limit := Contract.pack_limit(sim)
+	var room := maxi(0, limit - total)
+	pack_head.text = "Pack  %d/%d" % [total, limit] if has else "Pack"
+	store_head.text = "Storage  %d/%d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
+	note.visible = not has
+	for r in Defs.RES_COUNT:
+		var p := Contract.pack_amount(sim, r)
+		var s := int(sim.colony.stock[r])
+		for cell in row_cells[r]:
+			(cell as Control).visible = p > 0 or s > 0 or r < 4    # the four basics always show
+		(pack_count[r] as Label).text = str(p) if has else "-"
+		(store_count[r] as Label).text = str(s)
+		(dep1[r] as Button).disabled = not has or p <= 0
+		(dep_all[r] as Button).disabled = not has or p <= 0
+		(take1[r] as Button).disabled = not has or s <= 0 or room <= 0
+		(take10[r] as Button).disabled = not has or s <= 0 or room <= 0
+	deposit_all_btn.disabled = not has or total <= 0
+	for arr in [dep1, dep_all, take1, take10, [deposit_all_btn]]:
+		for btn in arr:
+			(btn as Button).focus_mode = Control.FOCUS_NONE if (btn as Button).disabled else Control.FOCUS_ALL
+
+## Pack -> storage: n of one resource (id, name or index), clamped to what the pack holds; n -1 = all of it.
+func deposit(res, n: int) -> void:
+	var r := Defs.res_index(res)
+	if not Contract.has_pack(_sim) or r < 0:
+		return
+	var have := Contract.pack_amount(_sim, r)
+	if have <= 0:
+		return
+	if n >= 0:
+		n = mini(n, have)
+	if n != 0:
+		command.emit(Contract.pack_deposit(int(_sim.tick), storage_id, String(Defs.RES_IDS[r]), n))
+
+## Everything in the pack -> storage (res "", n -1).
+func deposit_everything() -> void:
+	if not Contract.has_pack(_sim):
+		return
+	if Contract.pack_total(_sim) > 0:
+		command.emit(Contract.pack_deposit(int(_sim.tick), storage_id, "", -1))
+
+## Storage -> pack: n of one resource (id, name or index), clamped to the stock and the pack's free room.
+func take(res, n: int) -> void:
+	var r := Defs.res_index(res)
+	if not Contract.has_pack(_sim) or r < 0:
+		return
+	res = String(Defs.RES_IDS[r])
+	var room := Contract.pack_limit(_sim) - Contract.pack_total(_sim)
+	n = mini(n, mini(room, int(_sim.colony.stock[r])))
+	if n > 0:
+		command.emit(Contract.pack_withdraw(int(_sim.tick), storage_id, String(res), n))
+
+# --- Building helpers ---------------------------------------------------------------------------
+
+func _column(parent: Control, head: String, goods: Array, counts: Array, a: Array, b: Array,
+		a_text: String, b_text: String, prefix: String) -> Label:
+	var box := PanelContainer.new()
+	box.theme_type_variation = &"ResourceBar"
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	parent.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	box.add_child(v)
+	var h := _label(v, head, 20)
+	h.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	var grid := GridContainer.new()
+	grid.columns = 5
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 6)
+	v.add_child(grid)
+	for r in Defs.RES_COUNT:
+		if row_cells.size() <= r:
+			row_cells.append([])
+		var first := grid.get_child_count()
+		var icon := TextureRect.new()
+		icon.texture = Inventory.good_icon(r)
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(28, 28)
+		grid.add_child(icon)
+		var nm := _label(grid, String(Defs.RES_NAMES[r]).capitalize(), 17)
+		nm.custom_minimum_size = Vector2(92, 0)
+		var c := _label(grid, "0", 19)
+		c.custom_minimum_size = Vector2(44, 0)
+		c.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		c.name = prefix + String(Defs.RES_IDS[r])
+		counts.append(c)
+		a.append(_button(grid, a_text, 15))
+		b.append(_button(grid, b_text, 15))
+		for i in range(first, grid.get_child_count()):
+			row_cells[r].append(grid.get_child(i))
+	return h
+
+func _label(parent: Control, text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	parent.add_child(l)
+	return l
+
+func _button(parent: Control, text: String, size: int) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.add_theme_font_size_override("font_size", size)
+	b.custom_minimum_size = Vector2(0, 34)
+	parent.add_child(b)
+	return b
