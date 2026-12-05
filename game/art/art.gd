@@ -1,0 +1,72 @@
+extends RefCounted
+## Entry point of the code-drawn art. `Art.get_set()` builds everything once (cached for the
+## process) and returns the ArtSet: atlas + named sprites/animations + ground layers.
+## Each recipe file has `static func build(s, seed: int) -> void` and only calls s.add / s.add_anim /
+## s.add_ground. Budget: the whole build < 2000 ms on Owen's laptop (tests/test_art.gd checks it).
+
+const ArtSet = preload("res://game/art/art_set.gd")
+const Defs = preload("res://sim/defs.gd")
+
+const ART_SEED := 20261205
+const TILE := 32               # native art pixels per world tile (see NOTES: "Art native size")
+const RECIPES := [
+	"res://game/art/recipes/terrain.gd",
+	"res://game/art/recipes/plants.gd",
+	"res://game/art/recipes/buildings.gd",
+	"res://game/art/recipes/characters.gd",
+	"res://game/art/recipes/icons.gd",
+	"res://game/art/recipes/fx.gd",
+]
+
+static var _cached = null
+
+static func get_set():
+	if _cached == null:
+		_cached = build()
+	return _cached
+
+## Fresh build (tests call this twice to prove determinism). `pack` = false skips the GPU upload.
+static func build(seed: int = ART_SEED, pack: bool = true):
+	var s = ArtSet.new()
+	var t0 := Time.get_ticks_usec()
+	for path: String in RECIPES:
+		if not ResourceLoader.exists(path):
+			continue
+		var t := Time.get_ticks_usec()
+		load(path).build(s, seed)
+		s.ms[path.get_file().get_basename()] = (Time.get_ticks_usec() - t) / 1000.0
+	if pack:
+		s.pack()
+	s.ms["total"] = (Time.get_ticks_usec() - t0) / 1000.0
+	return s
+
+## Sprite name for a terrain id. Ground terrains map to their swatch; object terrains
+## (trees, bushes, boulders, stumps, crops) to the object drawn on top.
+static func terrain_sprite(t: int) -> String:
+	match t:
+		Defs.Terrain.FOREST: return "tree/0"
+		Defs.Terrain.BUSH: return "bush/berries"
+		Defs.Terrain.BUSH_PICKED: return "bush/picked"
+		Defs.Terrain.BOULDER: return "boulder/0"
+		Defs.Terrain.STUMP: return "stump/0"
+		Defs.Terrain.CROP: return "crop/young"
+		Defs.Terrain.RIPE: return "crop/ripe"
+	return "ground/" + ground_name(t)
+
+## Ground material under a terrain id (the shader layer name).
+static func ground_name(t: int) -> String:
+	match t:
+		Defs.Terrain.GRASS, Defs.Terrain.BUSH, Defs.Terrain.BUSH_PICKED, Defs.Terrain.BOULDER: return "grass"
+		Defs.Terrain.FOREST, Defs.Terrain.STUMP: return "forest"
+		Defs.Terrain.ROCK: return "rock"
+		Defs.Terrain.SAND: return "sand"
+		Defs.Terrain.WATER: return "water"
+		Defs.Terrain.MOUNTAIN: return "mountain"
+		Defs.Terrain.ICE: return "ice"
+		Defs.Terrain.DIRT: return "dirt"
+		Defs.Terrain.GRAVEL: return "gravel"
+		Defs.Terrain.FARMLAND, Defs.Terrain.CROP, Defs.Terrain.RIPE: return "farmland"
+	return "grass"
+
+static func building_sprite(kind: String) -> String:
+	return "building/" + kind
