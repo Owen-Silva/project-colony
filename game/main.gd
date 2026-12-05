@@ -107,6 +107,7 @@ var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
 var playing := false          # a real game is running (not the title)
 var bench_on := false
+var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
@@ -245,6 +246,8 @@ func _ready() -> void:
 		b.seconds = maxf(10.0, _arg("bench").to_float()) if _arg("bench") != "1" else 40.0
 		b.shot = _arg("shot") != ""
 		b.fixed_zoom = _arg("bench-zoom").to_float()
+		b.off = _arg("bench-off").split(",", false)
+		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()
@@ -342,7 +345,9 @@ func _process(delta: float) -> void:
 	_update_left(delta)
 	_send_attack_intent()
 	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
+	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = 1.0 if frozen else clock.advance(delta)
+	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
 	var in_map: bool = map_view.visible
 	if playing and not frozen and not sim.paused:
 		_play_t += delta
@@ -366,7 +371,9 @@ func _process(delta: float) -> void:
 	world_root.visible = not in_map and not title.visible
 	if not in_map and not title.visible:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
+		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
+		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -375,7 +382,9 @@ func _process(delta: float) -> void:
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if not in_map and not title.visible:
+		var _p_sprites := Time.get_ticks_usec()
 		colony_view.update_sprites(delta)
+		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()
 	_hold_place()
 	_update_gather()
@@ -390,7 +399,9 @@ func _process(delta: float) -> void:
 		map_view.pan(pan, delta)
 		map_view.selected_id = selected_id
 		map_view.update_frame(delta)
+	var _p_night := Time.get_ticks_usec()
 	night.update_frame(sim, self, delta, not in_map and not title.visible)
+	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
@@ -407,7 +418,9 @@ func _process(delta: float) -> void:
 	_hud_timer -= delta
 	if _hud_timer <= 0.0:
 		_hud_timer = 0.25
+		var _p_hud := Time.get_ticks_usec()
 		_update_hud()
+		prof["hud"] = prof.get("hud", 0) + Time.get_ticks_usec() - _p_hud
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
@@ -767,6 +780,7 @@ func save_world() -> String:
 
 func _attach(s) -> void:
 	sim = s
+	sim.paused = false              # a loaded world always starts running (older saves stored the Esc menu's pause)
 	clock.sim = s
 	clock.reset()
 	chunks.setup(sim.world)
@@ -815,6 +829,8 @@ func load_latest() -> void:
 	quit_to_title()
 
 func quit_to_title() -> void:
+	if _menu_paused:
+		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
 	if playing and not sim.game_over:
 		autosave()
 	playing = false
@@ -914,11 +930,16 @@ func _map_click(sp: Vector2) -> void:
 	else:
 		deselect()
 
+## Top-right badge: game speed and the camera zoom preset, e.g. "Speed 1x   Zoom 0.5x" (or "PAUSED").
+static func status_text(paused: bool, speed: int, z: float) -> String:
+	var zs := ("%d" % int(z)) if is_equal_approx(z, roundf(z)) else String.num(z, 2)
+	return "%s   Zoom %sx" % ["PAUSED" if paused else "Speed %dx" % speed, zs]
+
 func _update_hud() -> void:
 	if not sim.events.is_empty():
 		hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
-	hud.set_status("PAUSED" if sim.paused else "%dx" % sim.speed)
+	hud.set_status(status_text(sim.paused, sim.speed, zoom))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
 	if storage_screen.is_open():

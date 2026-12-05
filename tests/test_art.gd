@@ -5,6 +5,9 @@ extends RefCounted
 const Art = preload("res://game/art/art.gd")
 const Defs = preload("res://sim/defs.gd")
 const BUDGET_MS := 2000.0
+const ROUNDS := 3
+const RATIO_BUDGET := 25.0      # build / calibration; measured 13.7-15.8 (best of 3), idle to 4 extra loads with 12-14 Godots up
+const CALIB_IDLE_MS := 50.0     # calibration takes ~37 ms on Owen's idle laptop
 const THEME_TYPES := ["SlotBar", "Slot", "SlotSelected", "HealthBar", "ResourceBar", "GamePanel",
 	"GameButton", "TitleLogo", "WorldListItem", "GameTooltip", "ConsoleBox"]
 const ANIMS := ["colonist/idle", "colonist/walk", "colonist/chop", "colonist/carry",
@@ -45,12 +48,34 @@ func test_art_covers_every_terrain_and_building(t) -> void:
 		t.check(Defs.BUILDINGS.has(kind), "Art.PENDING_BUILDINGS lists unknown kind %s" % kind)
 	t.check(s.has("site/2x2"), "no construction site sprite")
 
+## Load-robust budget: wall-clock alone failed whenever other suites ran (2852 ms with ~12 Godot processes
+## up). The build is single-threaded GDScript pixel work, so a loaded CPU slows it and a calibration
+## workload of the same kind (calibrate(): per-pixel set/get/blend + float maths on an Image) by about
+## the same factor. Each round times calibration then a full build back to back and takes their ratio;
+## the gate is the best (lowest) ratio of ROUNDS rounds: the ratio cancels sustained load, best-of drops
+## rounds where a spike hit only one of the pair. RATIO_BUDGET = ~2x the measured ratio, so a build that
+## gets ~2x slower fails in any machine state; BUDGET_MS (absolute) still applies when the machine is
+## idle (that round's calibration at or under CALIB_IDLE_MS).
 func test_art_atlas_builds_within_budget(t) -> void:
-	var t0 := Time.get_ticks_usec()
-	var s = Art.build(Art.ART_SEED, true)
-	var ms := (Time.get_ticks_usec() - t0) / 1000.0
-	print("    art build %.0f ms %s" % [ms, JSON.stringify(s.ms)])
-	t.check(ms < BUDGET_MS, "art build took %.0f ms (budget %.0f)" % [ms, BUDGET_MS])
+	var ratio := INF
+	var build_ms := INF
+	var calib_ms := INF
+	var s = null
+	for i in ROUNDS:
+		var c := calibrate()
+		var t0 := Time.get_ticks_usec()
+		s = Art.build(Art.ART_SEED, true)
+		var b := (Time.get_ticks_usec() - t0) / 1000.0
+		if b / c < ratio:
+			ratio = b / c
+			build_ms = b
+			calib_ms = c
+	print("    art build %.0f ms, calibration %.1f ms, ratio %.2f (budget %.1f, best of %d) %s" % [
+		build_ms, calib_ms, ratio, RATIO_BUDGET, ROUNDS, JSON.stringify(s.ms)])
+	t.check(ratio < RATIO_BUDGET, "art build is %.2fx the calibration workload (budget %.1fx): %.0f ms vs %.1f ms"
+		% [ratio, RATIO_BUDGET, build_ms, calib_ms])
+	if calib_ms <= CALIB_IDLE_MS:
+		t.check(build_ms < BUDGET_MS, "art build took %.0f ms on an idle machine (budget %.0f)" % [build_ms, BUDGET_MS])
 	t.check(s.atlas != null and s.atlas_image.get_width() <= 4096 and s.atlas_image.get_height() <= 4096,
 		"atlas missing or larger than 4096 px")
 	# every sprite inside the atlas, none overlapping (gutter kept)
@@ -74,3 +99,23 @@ func test_art_theme_contract(t) -> void:
 	var th: Theme = load("res://ui/theme/game_theme.gd").get_theme()
 	for n: String in THEME_TYPES:
 		t.check(th.get_type_variation_base(n) != &"", "theme lacks type variation %s" % n)
+
+## Fixed CPU workload shaped like the art recipes (per-pixel Image set/get/blend and float maths, single
+## thread). Returns its wall time in ms. Deterministic: same work every call.
+static func calibrate() -> float:
+	var t0 := Time.get_ticks_usec()
+	var im := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var acc := 0.0
+	for pass_i in 8:
+		for y in 128:
+			for x in 128:
+				var v := sin(x * 0.37 + pass_i) * cos(y * 0.21) * 0.5 + 0.5
+				acc += v
+				var c := Color(v, 1.0 - v, fmod(v * 7.0, 1.0), 0.6)
+				if (x + y + pass_i) % 3 == 0:
+					im.set_pixel(x, y, im.get_pixel(x, y).blend(c))
+				else:
+					im.set_pixel(x, y, c.lerp(Color.BLACK, 0.25))
+	if acc < 0.0:
+		print(acc)                  # keeps the loop's result live
+	return (Time.get_ticks_usec() - t0) / 1000.0

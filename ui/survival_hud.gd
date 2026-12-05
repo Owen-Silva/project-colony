@@ -16,7 +16,7 @@ var hp_bar: Control
 var hp_label: Label
 var banner: PanelContainer
 var banner_label: Label
-var help: Label
+var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
 var root: Control
@@ -26,7 +26,7 @@ var _help_t := 0.0
 var _sim
 
 const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
-" 	+ "Left click (hold): gather, attack, take down your building   Right click: place / open
+" 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
 " 	+ "1-9 / wheel: hotbar   E inventory   Q clear slot   M map   Tab colony   T or / console
 " 	+ "Esc menu   P pause   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
 const HELP_SECONDS := 45.0
@@ -58,10 +58,16 @@ func _ready() -> void:
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", Color(0.66, 0.12, 0.08))   # dark red on the light chip
 
-	help = _label(root, 13)
-	help.text = HELP_TEXT
-	help.modulate = Color(1, 1, 1, 0.85)
-	help.theme_type_variation = &"HudLabel"
+	# Controls card: a parchment panel on the left edge, one control per line, so it never covers the
+	# hero at the screen centre (QA-2: the bare 4-line label crossed the middle at 1080p).
+	help = PanelContainer.new()
+	help.theme_type_variation = &"GamePanel"
+	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(help)
+	var hl := _label(help, 13)
+	hl.text = "Controls
+" + HELP_TEXT.replace("   ", "
+")
 	help.visible = false
 
 	# Health: a themed bar just left of the hotbar's top edge (the hotbar is ~520 px wide, centred).

@@ -29,6 +29,7 @@ var _res_bar: PanelContainer
 var hotbar_box: PanelContainer
 var slots: Array = []                # PanelContainer per slot
 var _slot_icons: Array = []
+var _slot_keys: Array = []          # the 1-9 key-hint labels
 var item_name: Label
 var pack_box: PanelContainer
 var pack_label: Label
@@ -179,10 +180,16 @@ func _build_hotbar() -> void:
 		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		s.add_child(ic)
+		# Key hint (1-9): light outlined digit in the slot's top-left corner, drawn over the icon, so it
+		# reads the same on every slot (it used to be an ink digit under the icons: only the empty slot 9
+		# showed it, as a stray "P"-like glyph).
 		var n := _label(s, 12)
+		n.theme_type_variation = &"HudLabel"
 		n.text = str(i + 1)
+		n.modulate = Color(1, 1, 1, 0.9)
 		n.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_slot_keys.append(n)
 		slots.append(s)
 		_slot_icons.append(ic)
 	col.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -229,9 +236,12 @@ func set_hotbar(items: Array, selected: int) -> void:
 		_name_t = NAME_SHOW_S
 
 func _process(delta: float) -> void:
-	if _name_t > 0.0:
-		_name_t -= delta
-	item_name.modulate.a = clampf(_name_t / 0.5, 0.0, 1.0)
+	if _name_t <= 0.0 and not item_name.visible:
+		return                       # faded out: nothing to do (and nothing drawn)
+	_name_t -= delta
+	var a := clampf(_name_t / 0.5, 0.0, 1.0)
+	item_name.modulate.a = a
+	item_name.visible = a > 0.0      # hidden, not drawn at alpha 0 (it sits in the hotbar column: keep its space)
 
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
@@ -246,7 +256,9 @@ func refresh(sim, selected_id: int) -> void:
 		var txt := str(n)
 		relayout = relayout or _res_counts[r].text.length() != txt.length()
 		_res_counts[r].text = txt
-		_res_chips[r].modulate.a = 1.0 if n > 0 else 0.5      # empty but known: dimmed, still there
+		var ca := 1.0 if n > 0 else 0.5                        # empty but known: dimmed, still there
+		if _res_chips[r].modulate.a != ca:
+			_res_chips[r].modulate.a = ca
 		if n > 0:
 			_res_seen[r] = true
 		if _res_chips[r].visible != _res_seen[r]:
@@ -415,5 +427,29 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	tip.text = text
 	_tip_box.reset_size()
-	_tip_box.position = at + Vector2(GameTheme.px(9), GameTheme.px(7))
 	tip.add_theme_color_override("font_color", Color(0.2, 0.42, 0.12) if ok else WARN)
+	_tip_box.position = tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
+
+## Where the placement tip goes: below-right of the cursor, kept fully on screen, and never over the
+## bottom HUD cluster `hotbar` (near the bottom it sits just above it instead of hanging off the edge).
+static func tip_position(at: Vector2, sz: Vector2, view: Vector2, hotbar: Rect2) -> Vector2:
+	var m := float(GameTheme.px(2))
+	var p := at + Vector2(GameTheme.px(9), GameTheme.px(7))
+	if p.y + sz.y > view.y - m:
+		p.y = at.y - sz.y - GameTheme.px(4)          # flip above the cursor
+	if hotbar.size != Vector2.ZERO and Rect2(p, sz).intersects(hotbar):
+		p.y = hotbar.position.y - sz.y - m
+	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
+	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
+	return p
+
+## The bottom HUD cluster the tip must not cover: the hotbar column (item name + slots), the pack box on
+## its right and the health bar mirrored on its left (survival HUD, same row as the pack box).
+func _hotbar_rect() -> Rect2:
+	if _hotbar_col == null or not _hotbar_col.is_visible_in_tree():
+		return Rect2()
+	var r := _hotbar_col.get_global_rect()
+	var pr := pack_box.get_global_rect()
+	var cx := r.get_center().x
+	r = r.merge(pr).merge(Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size))
+	return r

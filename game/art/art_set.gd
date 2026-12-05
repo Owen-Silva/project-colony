@@ -26,6 +26,7 @@ var atlas_image: Image
 var atlas: ImageTexture
 var ground_tex: Texture2DArray
 var ms := {}              # recipe/step -> build milliseconds
+var windows := {}         # lit building sprite name -> Rect2i of its glowing window pixels, relative to the origin (night glow)
 var _tex_cache := {}
 
 func add(name: String, im: Image, origin: Vector2i = Vector2i(-1, -1)) -> void:

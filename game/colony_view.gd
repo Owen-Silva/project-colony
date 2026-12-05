@@ -125,6 +125,20 @@ func building_sprite_name(kind: String, done: bool) -> String:
 	var site := "site/%dx%d" % [sz.x, sz.y]
 	return site if art.has(site) else "site/2x2"
 
+## Window-glass boxes of the finished lit buildings (art.windows), in canvas px, with the building kind:
+## [[kind, Rect2], ...]. game/night_overlay.gd makes those pixels glow at night.
+func lit_windows() -> Array:
+	var out: Array = []
+	if art == null:
+		return out
+	for id in _bld:
+		var e: Dictionary = _bld[id]
+		if e.s == null or not art.windows.has(e.key):
+			continue
+		var r: Rect2i = art.windows[e.key]
+		out.append([String(e.key).trim_prefix("building/"), Rect2(e.s.global_position + Vector2(r.position), Vector2(r.size))])
+	return out
+
 ## Foot point (local px) of a building: bottom centre of its footprint.
 func _building_foot(b: Dictionary) -> Vector2:
 	return _tile_pos(b.x, b.y) + Vector2(b.w * TPX * 0.5, b.h * TPX - 1)
@@ -156,6 +170,27 @@ func update_sprites(delta: float) -> void:
 			_free_entry(_crs, id)
 	_update_hero()
 	_update_ambient(delta)
+	_update_canopy_fade()
+
+## Feed the trees' canopy fade: the hero, then (>= 1x zoom) the colonists closest to the hero within
+## FADE_RANGE px, all as canvas-px foot points (the nodes are placed by their foot).
+const FADE_RANGE := 260.0
+func _update_canopy_fade() -> void:
+	if objects == null or not objects.has_method("set_fade_points") or hero_node == null:
+		return
+	var hp := hero_node.global_position
+	var pts: Array = [hp] if hero_node.visible else []
+	if zoom >= 1.0:
+		var near: Array = []
+		for id in _ags:
+			var n: Node2D = _ags[id].n
+			var d := n.global_position.distance_squared_to(hp)
+			if n.visible and d < FADE_RANGE * FADE_RANGE:
+				near.append([d, n.global_position])
+		near.sort_custom(func(a, b): return a[0] < b[0])
+		for e in near:
+			pts.append(e[1])
+	objects.set_fade_points(pts)
 
 func _update_building(b: Dictionary) -> void:
 	_seen[b.id] = true
@@ -198,7 +233,9 @@ func _update_building(b: Dictionary) -> void:
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
 
-## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid.
+## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid. They are
+## children of the ranch sprite (drawn right after it): as y-sorted siblings they sorted BEHIND the ranch,
+## whose foot line is the footprint's bottom edge, so the opaque pen floor hid the whole flock.
 func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 	var want := mini(int(b.get("herd", 0)), PEN_MAX_SHOWN)
 	var flock: Array = e.sheep
@@ -207,19 +244,22 @@ func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 		var n := _anim("sheep", "graze" if i % 3 != 1 else "idle")
 		n.speed_scale = 0.8 + 0.1 * (i % 4)
 		n.frame = (i * 2) % 6
-		ysort.add_child(n)
+		e.s.add_child(n)
 		_face(n, (b.id + i) % 2 == 0)
 		flock.append(n)
 	while flock.size() > want:
 		(flock.pop_back() as Node).queue_free()
 	var top_left := foot - Vector2(b.w * TPX * 0.5, b.h * TPX - 1)
 	for i in flock.size():
+		# rows of up to 4, spread over the whole pen (a small flock fills it instead of bunching at the barn)
+		var rows := ceili(flock.size() / 4.0)
 		var col := i % 4
 		var row := i / 4
+		var in_row := mini(4, flock.size() - row * 4)
 		var h: int = (b.id * 7919 + i * 104729) % 1000
-		var p := Vector2(_pen.position.x + 10 + col * (_pen.size.x - 20) / 3.0 + (h % 9) - 4,
-				_pen.position.y + 14 + row * (_pen.size.y - 18) / 2.0 + ((h / 10) % 5) - 2)
-		(flock[i] as Node2D).position = (top_left + p).round()
+		var p := Vector2(_pen.position.x + 8 + (col + 0.5) * (_pen.size.x - 16) / in_row + (h % 7) - 3,
+				_pen.position.y + 18 + (row + 0.5) * (_pen.size.y - 22) / rows + ((h / 10) % 5) - 2)
+		(flock[i] as Node2D).position = (top_left + p).round() - foot   # local to the ranch sprite (at foot)
 
 func _free_building(id: int) -> void:
 	var e: Dictionary = _bld[id]

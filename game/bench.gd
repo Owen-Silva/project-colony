@@ -19,7 +19,13 @@ var seconds := 40.0
 var shot := false
 var _proc_ms := 0.0
 var _draws := 0.0
+var _rcpu := 0.0                # ms: render CPU (viewport + frame setup), summed
+var _rgpu := 0.0                # ms: render GPU, summed
 var _canvas := 0.0
+var off := PackedStringArray()   # --bench-off=night,chunks,ysort,...: hide these main members (find the frame cost)
+var ab := ""                     # --bench-ab=<node>: hide it every other second; prints avg frame ms shown vs hidden
+var _ab_ms := [0.0, 0.0]
+var _ab_n := [0, 0]
 var fixed_zoom := 0.0          # --bench-zoom=Z: whole run at one zoom, no map phase (per-zoom FPS)
 var _t := 0.0
 var _deltas := PackedFloat32Array()
@@ -54,6 +60,21 @@ var _storm_frames := 0
 
 func _ready() -> void:
 	_start_laps = main.laps
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	for n in off:
+		var node = main.get(n)
+		if n == "hud_hidden":
+			main.hud_hidden = true
+		if n.ends_with(".root") and main.get(n.trim_suffix(".root")) != null:
+			main.get(n.trim_suffix(".root")).root.visible = false
+		if n.contains(":"):
+			var parts := n.split(":")
+			main.get(parts[0]).get(parts[1]).visible = false
+		if n == "minimap_off":
+			main.prefs.minimap = false
+		if node is CanvasItem or node is CanvasLayer:
+			node.visible = false
+			print("BENCH off: " + n)
 	var sim = main.sim
 	var c = sim.colony
 	var h: Vector2i = c.home
@@ -136,12 +157,36 @@ static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
 					return Vector2i(x, y)
 	return Vector2i(-1, -1)
 
+func _ab_node():
+	if ab.contains(":"):
+		var parts := ab.split(":")
+		return main.get(parts[0]).get(parts[1])
+	if ab.ends_with(".root"):
+		return main.get(ab.trim_suffix(".root")).root
+	return main.get(ab)
+
+func _t_meas() -> float:
+	var t := 0.0
+	for d in _deltas:
+		t += d
+	return t
+
 func _process(delta: float) -> void:
 	_t += delta
 	if _t > WARMUP:
 		_deltas.append(delta)
+		if ab != "":
+			var node = _ab_node()
+			if node != null:
+				var bin := 0 if node.visible else 1          # the state the frame just timed was drawn in
+				_ab_ms[bin] += delta * 1000.0
+				_ab_n[bin] += 1
+				node.visible = int(_t * 2.0) % 2 == 0          # flip every half second
 		_proc_ms += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 		_draws += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		var vp := get_viewport().get_viewport_rid()
+		_rcpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
+		_rgpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 		_canvas += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
 	var f := _t / seconds
 	for step in ROUTE:
@@ -245,6 +290,16 @@ func _finish() -> void:
 	var art = load("res://game/art/art.gd").get_set()
 	var ch = main.chunks
 	var nf := maxf(1.0, _deltas.size())
+	var pr := {}
+	for pk in main.prof:
+		pr[pk] = snappedf(main.prof[pk] / 1000.0 / nf, 0.001)
+	pr["render_cpu"] = snappedf(_rcpu / nf, 0.001)
+	pr["render_gpu"] = snappedf(_rgpu / nf, 0.001)
+	pr["frame"] = snappedf(1000.0 * _t_meas() / nf, 0.001)
+	print("BENCH prof (ms per frame): " + JSON.stringify(pr))
+	if ab != "":
+		print("BENCH ab %s: shown %.3f ms (%d frames), hidden %.3f ms (%d frames)" % [ab, _ab_ms[0] / maxf(1, _ab_n[0]), _ab_n[0],
+			_ab_ms[1] / maxf(1, _ab_n[1]), _ab_n[1]])
 	print("BENCH art2: zoom=%s art_build_ms=%.0f objects_drawn=%d worst_object_chunk_ms=%.2f avg_terrain_chunk_ms=%.2f avg_process_ms=%.2f avg_draw_calls=%.0f buildings=%s" % [
 		str(main.zoom), float(art.ms.get("total", 0.0)), main.objects.objects_drawn, main.objects.worst_build_ms,
 		ch.build_ms_total / maxf(1.0, ch.built_total), _proc_ms / nf, _draws / nf, JSON.stringify(_kinds(c))])
