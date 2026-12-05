@@ -72,7 +72,7 @@ const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
-const START_STOCK := [40, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order)
+const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
@@ -105,8 +105,8 @@ const WHEAT_TARGET := 30
 ## one site at a time) builds shelters before the first night and gets the first sawmill planks at ~10 min (was 2).
 ## Stage 2 costs lean on planks, cut stone and cloth so each chain is a goal of its own (first bread/cloth ~30-40 min).
 ## The crate holds 250 (was 150) and storage costs 40 logs: the crate must hold a building's cost next to the food and
-## stone, or the colony deadlocks before it can afford a storage. A shelter costs the landing's 40 logs: the supplies
-## always cover a first shelter.
+## stone, or the colony deadlocks before it can afford a storage. The landing's 45 logs cover a first shelter (45).
+## The sawmill (90 logs) is the day-1 goal: a sensible player finishes it after the first night, planks at ~10-11 min.
 ## Building kinds. size = footprint (tiles); cost = Array in Res order (see COST_ORDER);
 ## cap = max workers; build = work ticks (one builder); store = storage capacity it adds;
 ## radius = work area (tiles); beds = colonists it houses (counts as shelter at night and as
@@ -115,7 +115,7 @@ const WHEAT_TARGET := 30
 const BUILDINGS := {
 	"crate":       {"name": "Supply crate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 0, "store": 250, "buildable": false,
 		"cat": "Storage", "desc": "Your landing supplies. Holds 250 goods; can't be moved or removed."},
-	"shelter":     {"name": "Shelter", "size": Vector2i(2, 2), "cost": [40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 600, "beds": 4,
+	"shelter":     {"name": "Shelter", "size": Vector2i(2, 2), "cost": [45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 600, "beds": 4,
 		"cat": "Housing", "desc": "Sleeps 4 colonists through cold nights and storms."},
 	"house":       {"name": "House", "size": Vector2i(2, 2), "cost": [45, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 900, "beds": 6,
 		"cat": "Housing", "desc": "Homes 6 colonists. Free beds plus spare food bring new settlers."},
@@ -137,7 +137,7 @@ const BUILDINGS := {
 		"cat": "Food", "desc": "Workers till, plant and harvest 12 fields. Grows wheat once a mill and a bakery are staffed."},
 	"ranch":       {"name": "Ranch", "size": Vector2i(3, 3), "cost": [60, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 750, "radius": 40, "pen": 12,
 		"cat": "Food", "desc": "A sheep pen. Workers bring in wild grazers, shear wool and butcher spare sheep for meat. Sheep breed slowly."},
-	"sawmill":     {"name": "Sawmill", "size": Vector2i(2, 2), "cost": [80, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
+	"sawmill":     {"name": "Sawmill", "size": Vector2i(2, 2), "cost": [90, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"recipe": {"in": Res.LOGS, "in_n": 1, "out": Res.PLANKS, "out_n": SAWMILL_PLANKS_PER_LOG, "ticks": SAWMILL_TICKS},
 		"cat": "Industry", "desc": "Saws logs into planks (1 log = 2 planks)."},
 	"mill":        {"name": "Mill", "size": Vector2i(2, 2), "cost": [45, 20, 0, 30, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
