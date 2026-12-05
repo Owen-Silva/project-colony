@@ -31,8 +31,8 @@ var rng: RandomNumberGenerator   # the sim's RNG (shared, never re-seeded here)
 var difficulty: int = Defs.Difficulty.CHILL
 var tick := 0                    # mirrored from the sim at the start of each tick
 
-var stock := [0, 0, 0, 0]        # colony stockpile by Defs.Res
-var stock_reserved := [0, 0, 0, 0]   # promised to haulers who are on their way to pick it up
+var stock := Defs.zeros()        # colony stockpile by Defs.Res
+var stock_reserved := Defs.zeros()   # promised to haulers who are on their way to pick it up
 var storage_incoming := 0        # units on their way INTO storage (capacity reservation)
 var buildings: Array = []        # Dictionaries, id order (see _new_building)
 var agents: Array = []           # Dictionaries, id order (see _new_agent)
@@ -42,7 +42,9 @@ var regrow := {}                 # tile key -> [ready tick, from terrain, to ter
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
 var eat_timer := 0
 var hunger := 0                  # missed meals, colony-wide
-var produced := [0, 0, 0, 0]     # lifetime production (stats, tests)
+var produced := Defs.zeros()     # lifetime production (stats, tests)
+var growth := 0                  # stage 2: seconds banked toward the next settler
+var meal_credit := 0             # stage 2: meals left from the last bread/meat eaten
 
 # Hazard state the sim sets at the start of each colony step (derived; not saved).
 var night_call := false          # colonists head for (and stay in) shelter
@@ -51,8 +53,11 @@ var storm_now := false
 var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
 
+var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
+var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
+var _beds_tick := -1
 
 static var _ring_cache: Array = []
 
@@ -120,11 +125,18 @@ func _new_building(kind: String, x: int, y: int) -> Dictionary:
 	var d: Dictionary = Defs.BUILDINGS[kind]
 	var b := {"id": next_id, "kind": kind, "x": posmod(x, Defs.WORLD_W), "y": y,
 		"w": d.size.x, "h": d.size.y, "done": false, "progress": 0,
-		"delivered": [0, 0, 0, 0], "incoming": [0, 0, 0, 0],
-		"out": [0, 0, 0, 0], "out_res": [0, 0, 0, 0], "inp": [0, 0, 0, 0], "inp_inc": [0, 0, 0, 0],
+		"delivered": Defs.zeros(), "incoming": Defs.zeros(),
+		"out": Defs.zeros(), "out_res": Defs.zeros(), "inp": Defs.zeros(), "inp_inc": Defs.zeros(),
 		"workers": 0, "skip": [], "field": []}
+	if kind == "ranch":
+		b.merge(_ranch_fields())
 	next_id += 1
 	return b
+
+## Ranch state: sheep in the pen, breeding progress (s), unshorn fleeces, wool growth (sheep-s),
+## and how many grazers workers are leading in right now.
+static func _ranch_fields() -> Dictionary:
+	return {"herd": 0, "breed": 0, "fleece": 0, "wool_t": 0, "herd_inc": 0}
 
 func _add_building(b: Dictionary) -> void:
 	buildings.append(b)
@@ -158,7 +170,10 @@ func capacity() -> int:
 	return c
 
 func stock_total() -> int:
-	return stock[0] + stock[1] + stock[2] + stock[3]
+	var n := 0
+	for v in stock:
+		n += v
+	return n
 
 func storage_free() -> int:
 	return capacity() - stock_total() - storage_incoming
@@ -179,13 +194,40 @@ func productivity() -> int:
 	var pop := maxi(1, agents.size())
 	return maxi(Defs.HUNGER_FLOOR[difficulty], 100 - Defs.HUNGER_STEP[difficulty] * hunger / pop)
 
-## How many colonists completed shelters can house (protection from cold/storms).
+## How many colonists finished housing (shelters, houses) can take in at night (protection
+## from cold/storms). Same number as housing_capacity() (stage 2: every bed shelters).
 func shelter_capacity() -> int:
+	return housing_capacity()
+
+## Beds in finished housing (shelter 4, house 6, stone house 12): the population growth cap.
+func housing_capacity() -> int:
 	var n := 0
 	for b in buildings:
-		if b.done and b.kind == "shelter":
-			n += Defs.SHELTER_CAP
+		if b.done:
+			n += int(def(b.kind).get("beds", 0))
 	return n
+
+static func is_housing_kind(kind: String) -> bool:
+	return Defs.BUILDINGS[kind].has("beds")
+
+## Meals the stored food would feed (bread 3, meat 2, plain food 1), plus the meal in hand.
+func food_meals() -> int:
+	var n := meal_credit
+	for r in Defs.FOOD_EAT_ORDER:
+		n += maxi(0, stock[r] - stock_reserved[r]) * int(Defs.MEAL_VALUE[r])
+	return n
+
+## Seconds until the next settler arrives, or -1 if growth is stalled (no free bed, hungry or
+## not enough spare food). For the HUD.
+func growth_eta() -> int:
+	if not _can_grow():
+		return -1
+	return maxi(0, int(Defs.GROWTH_SECONDS[difficulty]) - growth)
+
+func _can_grow() -> bool:
+	var pop := agents.size()
+	return pop < Defs.POP_MAX and housing_capacity() > pop and hunger == 0 \
+		and food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST
 
 ## True if a tile is within warmth range of a finished campfire.
 func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
@@ -221,19 +263,60 @@ func downed_count() -> int:
 			n += 1
 	return n
 
+## Colonists with a bed in this housing. Counted once per tick (O(pop)), then kept current by
+## _go as beds are taken, so the dusk rush costs O(pop) not O(pop x housing x pop).
 func _slots_used(shelter_id: int) -> int:
-	var n := 0
-	for a in agents:
-		if a.sh == shelter_id:
-			n += 1
-	return n
+	if _beds_tick != tick:
+		_beds_tick = tick
+		_beds.clear()
+		for a in agents:
+			if a.sh != 0:
+				_beds[a.sh] = int(_beds.get(a.sh, 0)) + 1
+	return int(_beds.get(shelter_id, 0))
 
-## Hunting: food straight into the stockpile (capped by storage). Returns what fitted.
+## Food straight into the stockpile (capped by storage). Returns what fitted. (Stage 1B hunting
+## used this; stage 2 hunting fills the hero's pack with meat instead.)
 func add_food(n: int) -> int:
 	var got := mini(n, maxi(0, capacity() - stock_total() - storage_incoming))
 	stock[R.FOOD] += got
 	produced[R.FOOD] += n
 	return got
+
+## Put n of resource r into storage, as much as fits. Returns what went in.
+func deposit(r: int, n: int) -> int:
+	var got := mini(n, maxi(0, storage_free()))
+	if got > 0:
+		stock[r] += got
+	return got
+
+## Take up to n of resource r out of storage (unreserved goods only). Returns what came out.
+func withdraw(r: int, n: int) -> int:
+	var got := mini(n, maxi(0, stock[r] - stock_reserved[r]))
+	if got > 0:
+		stock[r] -= got
+	return got
+
+## A finished storage building (crate, storage, warehouse) by id, else null.
+func storage_building(id: int):
+	var b = building(id)
+	if b == null or not b.done or not def(b.kind).has("store"):
+		return null
+	return b
+
+## Chebyshev tiles from a tile to the nearest tile of a building's footprint.
+func dist_to_building(p: Vector2i, b: Dictionary) -> int:
+	var dx := Defs.wrap_dx(p.x, b.x)
+	var ex := 0
+	if dx < 0:
+		ex = -dx
+	elif dx >= b.w:
+		ex = dx - b.w + 1
+	var ey := 0
+	if p.y < b.y:
+		ey = b.y - p.y
+	elif p.y >= b.y + b.h:
+		ey = p.y - b.y - b.h + 1
+	return maxi(ex, ey)
 
 func _event(msg: String) -> void:
 	events.append(msg)
@@ -303,21 +386,64 @@ func cancel(id: int) -> bool:
 	var b = building(id)
 	if b == null or b.done:
 		return false
-	for a in agents:
-		var t: Dictionary = a.task
-		if t.is_empty():
-			continue
-		if int(t.get("b", 0)) == id or int(t.get("to", 0)) == id or int(t.get("from", 0)) == id:
-			var carried_for_site: bool = t.k == "haul" and int(t.get("to", 0)) == id and t.s == "dst"
-			_release(a)
-			if carried_for_site and a.carry >= 0:
-				stock[a.carry] += a.amt
-				a.carry = -1
-				a.amt = 0
+	_release_all_for(id)
 	for r in Defs.RES_COUNT:
 		stock[r] += b.delivered[r]
 	_remove_building(b)
 	return true
+
+## Every colonist working on, hauling for/from, or sheltering in building `id` drops it. Goods
+## carried TO it go straight back into the stockpile (totals conserved, like a cancel).
+func _release_all_for(id: int) -> void:
+	for a in agents:
+		var t: Dictionary = a.task
+		if t.is_empty():
+			continue
+		if int(t.get("b", 0)) == id or int(t.get("to", 0)) == id or int(t.get("from", 0)) == id \
+				or int(t.get("dest", 0)) == id:
+			var carried_for_it: bool = t.k == "haul" and int(t.get("to", 0)) == id and t.s == "dst"
+			_release(a)
+			a.wait = 0
+			if carried_for_it and a.carry >= 0:
+				stock[a.carry] += a.amt
+				a.carry = -1
+				a.amt = 0
+
+## Deconstruct (stage 2): a site is cancelled (full refund of what was delivered); a finished
+## building is removed and DECONSTRUCT_REFUND_PCT of its cost plus the goods in its buffers go
+## back into storage, as much as fits (the rest is lost; the event says so). Penned sheep go
+## back to the wild. The crate can't be removed, nor a storage building whose capacity is
+## holding goods. Returns "" or the reason it was refused.
+func deconstruct(id: int) -> String:
+	var b = building(id)
+	if b == null:
+		return "no such building"
+	if b.kind == "crate":
+		return "the supply crate can't be removed"
+	if not b.done:
+		cancel(id)
+		_event("Construction cancelled: materials returned.")
+		return ""
+	var store := int(def(b.kind).get("store", 0))
+	if store > 0 and stock_total() + storage_incoming > capacity() - store:
+		return "the goods inside wouldn't fit anywhere else"
+	_release_all_for(id)
+	var back := Defs.zeros()
+	var cost: Array = def(b.kind).cost
+	for r in Defs.RES_COUNT:
+		back[r] = int(cost[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100 + b.out[r] + b.inp[r]
+	if b.kind == "ranch":
+		_free_sheep(b, int(b.get("herd", 0)))
+	_remove_building(b)
+	var got := 0
+	var lost := 0
+	for r in Defs.RES_COUNT:
+		var put := deposit(r, back[r])
+		got += put
+		lost += back[r] - put
+	_event("%s removed: %d goods back in storage%s." % [def(b.kind).name, got,
+		"" if lost == 0 else " (%d lost: storage full)" % lost])
+	return ""
 
 func set_workers(id: int, n: int) -> void:
 	var b = building(id)
@@ -367,8 +493,12 @@ func _remove_building(b: Dictionary) -> void:
 	for a in agents:
 		if a.b == b.id:
 			a.b = 0
+		if a.sh == b.id:
+			a.sh = 0
+			a.inside = false
 	buildings.erase(b)
 	_by_id.erase(b.id)
+	_beds_tick = -1
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -378,6 +508,8 @@ func step(now: int) -> void:
 	if now % 30 == 0:
 		_tick_regrow()
 		_tick_health()
+		_tick_ranches()
+		_tick_growth()
 	_tick_food()
 	for a in agents:
 		_tick_agent(a)
@@ -389,11 +521,52 @@ func _tick_food() -> void:
 	if eat_timer > 0:
 		return
 	eat_timer = maxi(1, Defs.EAT_INTERVAL / agents.size())
-	if stock[R.FOOD] - stock_reserved[R.FOOD] > 0:
-		stock[R.FOOD] -= 1
+	if meal_credit > 0:
+		meal_credit -= 1          # the rest of a loaf / a cut of meat
 		hunger = maxi(0, hunger - 1)
-	else:
-		hunger = mini(hunger + 1, agents.size() * 10)
+		return
+	for r in Defs.FOOD_EAT_ORDER:
+		if stock[r] - stock_reserved[r] > 0:
+			stock[r] -= 1
+			meal_credit = int(Defs.MEAL_VALUE[r]) - 1
+			hunger = maxi(0, hunger - 1)
+			return
+	hunger = mini(hunger + 1, agents.size() * 10)
+
+## Once a second: free beds + spare food (and nobody hungry) bank a second toward the next
+## settler; GROWTH_SECONDS[difficulty] banked = one arrives at the crate. Stalls (keeps the
+## banked time) whenever the conditions fail.
+func _tick_growth() -> void:
+	if not _can_grow():
+		return
+	growth += 1
+	if growth < int(Defs.GROWTH_SECONDS[difficulty]):
+		return
+	growth = 0
+	var before := agents.size()
+	add_colonists(1)
+	if agents.size() > before:
+		_event("A new settler has arrived. Population %d." % agents.size())
+
+## Once a second per finished ranch: breeding (a lamb per BREED_SECONDS per pair, up to the pen
+## size) and wool growth (a fleece per WOOL_GROW_SECONDS per sheep, up to FLEECE_CAP). Integer
+## accumulators only: no randomness, so breeding replays exactly.
+func _tick_ranches() -> void:
+	for b in buildings:
+		if not b.done or b.kind != "ranch":
+			continue
+		var herd: int = b.herd
+		var pen := int(def("ranch").pen)
+		if herd >= 2 and herd + int(b.herd_inc) < pen:
+			b.breed += herd / 2
+			if b.breed >= Defs.BREED_SECONDS:
+				b.breed -= Defs.BREED_SECONDS
+				b.herd += 1
+		if b.fleece < Defs.FLEECE_CAP:
+			b.wool_t += herd
+			if b.wool_t >= Defs.WOOL_GROW_SECONDS:
+				b.wool_t -= Defs.WOOL_GROW_SECONDS
+				b.fleece += 1
 
 func _tick_regrow() -> void:
 	var ready: Array = []
@@ -410,8 +583,15 @@ func _tick_regrow() -> void:
 ## Once a second: cold exposure, storm damage (Hard), healing, getting back up.
 func _tick_health() -> void:
 	var dead: Array = []
+	var fires := campfire_tiles()          # once, not per colonist (pop 60 x buildings spike)
 	for a in agents:
-		var warm: bool = a.inside or near_campfire(_agent_tile(a))
+		var warm: bool = a.inside
+		if not warm:
+			var at := _agent_tile(a)
+			for f: Vector2i in fires:
+				if Defs.tile_dist(at, f) <= Defs.WARM_RADIUS:
+					warm = true
+					break
 		var dmg := 0
 		var cause := "the cold"
 		if cold_now and not warm:
@@ -468,7 +648,10 @@ func _tick_agent(a: Dictionary) -> void:
 func _move(a: Dictionary) -> void:
 	var nk: int = a.path[a.path.size() - 1]
 	var n := Defs.key_tile(nk)
-	if not world.passable(n.x, n.y):
+	# Stage 2 (pop 60 cost): check the next tile once per step, when leaving a tile centre,
+	# not on every tick of the ~11-tick walk between centres.
+	if posmod(a.x, Defs.SUB) == Defs.SUB / 2 and posmod(a.y, Defs.SUB) == Defs.SUB / 2 \
+			and not world.passable(n.x, n.y):
 		a.path.clear()           # something was built in the way: plan again next tick
 		a.task.mv = false
 		return
@@ -524,13 +707,17 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 			return
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
-	elif b.kind == "sawmill":
-		if b.inp[R.LOGS] > 0:
+	elif d.has("recipe"):
+		var rc: Dictionary = d.recipe
+		var r_in: int = rc["in"]
+		if b.inp[r_in] >= int(rc.in_n):
 			a.task = {"k": "mill", "s": "go", "b": b.id}
-		elif b.inp_inc[R.LOGS] > 0:
+		elif b.inp_inc[r_in] > 0:
 			a.wait = 30
-		elif not _haul_in(a, b, R.LOGS):
+		elif not _haul_in(a, b, r_in):
 			a.wait = 60
+	elif b.kind == "ranch":
+		_think_rancher(a, b)
 	elif b.kind == "farm":
 		var job := _farm_job(b)
 		if job.is_empty():
@@ -567,14 +754,17 @@ func _think_idle(a: Dictionary) -> void:
 	var best = null
 	var best_n := 2
 	for b in buildings:
-		if b.done and _avail_out_total(b) > best_n:
+		if not b.done or int(def(b.kind).cap) == 0:
+			continue                       # only staffed kinds ever hold output
+		var n := _avail_out_total(b)
+		if n > best_n:
 			best = b
-			best_n = _avail_out_total(b)
+			best_n = n
 	if best != null and _haul_out(a, best, 1):
 		return
-	# 4. Feed staffed sawmills from storage.
+	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
-		if b.done and b.kind == "sawmill" and b.workers > 0 and _haul_in(a, b, R.LOGS):
+		if b.done and b.workers > 0 and def(b.kind).has("recipe") and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
@@ -582,6 +772,62 @@ func _think_idle(a: Dictionary) -> void:
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 30
+
+## Ranch worker: shear ready fleeces, butcher a sheep when the pen is crowded, else bring in
+## wild grazers while the pen holds fewer than RANCH_CAPTURE_UNTIL, else wait.
+func _think_rancher(a: Dictionary, b: Dictionary) -> void:
+	if b.fleece > 0:
+		b.fleece -= 1                     # claimed: given back if the job is dropped
+		a.task = {"k": "tend", "s": "go", "b": b.id, "op": "shear"}
+	elif b.herd >= Defs.RANCH_BUTCHER_AT:
+		b.herd -= 1
+		a.task = {"k": "tend", "s": "go", "b": b.id, "op": "butcher"}
+	elif b.herd + b.herd_inc < Defs.RANCH_CAPTURE_UNTIL and creatures != null:
+		var c = _find_grazer(b)
+		if c == null:
+			a.wait = 90
+			return
+		c.held = a.id
+		b.herd_inc += 1
+		a.task = {"k": "herd", "s": "go", "b": b.id, "c": c.id}
+	else:
+		a.wait = 90
+
+## Nearest wild grazer within the ranch's radius that nobody is already fetching (id order on
+## ties = deterministic). Fleeing ones are skipped.
+func _find_grazer(b: Dictionary):
+	var c0 := center(b)
+	var r := int(def(b.kind).radius)
+	var best = null
+	var best_d := 1 << 30
+	var skip := {}
+	var keep: Array = []
+	for e in b.skip:
+		if e[1] > tick:
+			skip[e[0]] = true
+			keep.append(e)
+	b.skip = keep
+	for c in creatures.list:
+		if c.k != Defs.Creature.GRAZER or c.hp <= 0 or c.s == "flee" or int(c.get("held", 0)) != 0 \
+				or skip.has(-int(c.id)):
+			continue
+		var d := Defs.tile_dist(c0, Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
+		if d <= r and d < best_d:
+			best = c
+			best_d = d
+	return best
+
+## Penned sheep go back to the wild next to the ranch (deconstruct).
+func _free_sheep(b: Dictionary, n: int) -> void:
+	if creatures == null:
+		return
+	var ring := _ring_goals(b).keys()
+	for i in n:
+		if ring.is_empty():
+			break
+		var p := Defs.key_tile(ring[i % ring.size()])
+		var c: Dictionary = creatures.spawn(Defs.Creature.GRAZER, p)
+		c.t = 30 + i * 7
 
 func _supplied(b: Dictionary) -> bool:
 	var cost: Array = def(b.kind).cost
@@ -620,9 +866,9 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 	a.task = {"k": "haul", "s": "src", "from": b.id, "to": 0, "r": best_r, "n": n}
 	return true
 
-## Haul a resource from storage into a building's input (sawmill logs).
+## Haul a resource from storage into a building's input (a recipe building's raw goods).
 func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
-	var space: int = Defs.SAWMILL_INPUT_CAP - b.inp[r] - b.inp_inc[r]
+	var space: int = int(def(b.kind).recipe.get("cap", Defs.SAWMILL_INPUT_CAP)) - b.inp[r] - b.inp_inc[r]
 	var avail: int = stock[r] - stock_reserved[r]
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
@@ -712,13 +958,29 @@ func _go(a: Dictionary) -> void:
 					return
 				goals = _ring_goals(b)
 				aim = center(b)
-		"build", "mill":
+		"build", "mill", "tend":
 			var b = building(t.b)
 			if b == null:
 				_abort(a)
 				return
 			goals = _ring_goals(b)
 			aim = center(b)
+		"herd":
+			if t.s == "go":
+				var c = creatures.by_id(t.c) if creatures != null else null
+				if c == null:
+					_abort(a)
+					a.wait = 30
+					return
+				aim = Vector2i(c.x / Defs.SUB, c.y / Defs.SUB)
+				goals = _tile_goals(aim, true)
+			else:
+				var b = building(t.b)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
 		"wander":
 			var p := Defs.key_tile(t.t)
 			if world.passable(p.x, p.y):
@@ -730,8 +992,10 @@ func _go(a: Dictionary) -> void:
 				a.wait = 30
 				return
 			t.dest = b.id
-			if b.kind == "shelter":
+			if is_housing_kind(b.kind) and a.sh != b.id:
 				a.sh = b.id
+				if _beds_tick == tick:
+					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
 			goals = _ring_goals(b)
 			aim = center(b)
 	if _paths_left <= 0:
@@ -747,6 +1011,10 @@ func _go(a: Dictionary) -> void:
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([t.t, tick + SKIP_TICKS])
+		elif t.k == "herd" and t.s == "go":
+			var b = building(t.b)
+			if b != null:
+				b.skip.append([-int(t.c), tick + SKIP_TICKS])
 		_abort(a)
 		a.wait = 30
 		return
@@ -802,12 +1070,34 @@ func _arrive(a: Dictionary) -> void:
 			a.work = BUILD_SHIFT * 100
 		"mill":
 			var b = building(t.b)
-			if b == null or b.inp[R.LOGS] <= 0:
+			var rc: Dictionary = def(b.kind).get("recipe", {}) if b != null else {}
+			if rc.is_empty() or b.inp[rc["in"]] < int(rc.in_n):
 				_end(a)
 				return
-			b.inp[R.LOGS] -= 1
+			b.inp[rc["in"]] -= int(rc.in_n)
 			t.w = true
-			a.work = Defs.SAWMILL_TICKS * 100
+			a.work = int(rc.ticks) * 100
+		"tend":
+			if building(t.b) == null:
+				_end(a)
+				return
+			t.w = true
+			a.work = (Defs.SHEAR_TICKS if t.op == "shear" else Defs.BUTCHER_TICKS) * 100
+		"herd":
+			if t.s == "go":
+				var c = creatures.by_id(t.c) if creatures != null else null
+				if c == null or Defs.tile_dist(_agent_tile(a), Vector2i(c.x / Defs.SUB, c.y / Defs.SUB)) > Defs.RANCH_CAPTURE_REACH:
+					_abort(a)
+					a.wait = 30
+					return
+				creatures.list.erase(c)       # it follows the worker home (the view draws it)
+				t.s = "back"
+			else:
+				var b = building(t.b)
+				if b != null:
+					b.herd += 1
+					b.herd_inc -= 1
+				_end(a)
 		"wander":
 			_end(a)
 			a.wait = WANDER_WAIT + rng.randi_range(0, 60)
@@ -816,7 +1106,7 @@ func _arrive(a: Dictionary) -> void:
 			if b == null:
 				_release(a)
 				return
-			a.inside = b.kind == "shelter"
+			a.inside = is_housing_kind(b.kind)
 			t.w = true             # stay until the call is over (see _tick_agent)
 
 ## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
@@ -827,11 +1117,15 @@ func _refuge(a: Dictionary):
 	var at := _agent_tile(a)
 	var best = null
 	var best_d := 1 << 30
-	for kind in ["shelter", "campfire"]:
+	for pass_i in 2:              # 0: housing with a free bed (shelter, house, stone house); 1: campfires
 		for b in buildings:
-			if not b.done or b.kind != kind:
+			if not b.done:
 				continue
-			if kind == "shelter" and _slots_used(b.id) >= Defs.SHELTER_CAP:
+			if pass_i == 0:
+				var beds := int(def(b.kind).get("beds", 0))
+				if beds == 0 or _slots_used(b.id) >= beds:
+					continue
+			elif b.kind != "campfire":
 				continue
 			var d := Defs.tile_dist(at, center(b))
 			if d < best_d:
@@ -893,18 +1187,46 @@ func _work(a: Dictionary) -> void:
 						_end(a)
 						return
 					world.set_tile(p.x, p.y, T.FARMLAND)
-					a.carry = R.FOOD
-					a.amt = Defs.CROP_YIELD
-					produced[R.FOOD] += Defs.CROP_YIELD
+					if grows_wheat():
+						a.carry = R.WHEAT
+						a.amt = Defs.WHEAT_YIELD
+					else:
+						a.carry = R.FOOD
+						a.amt = Defs.CROP_YIELD
+					produced[a.carry] += a.amt
 					t.s = "back"
 		"mill":
 			var b = building(t.b)
 			if b != null:
-				b.out[R.PLANKS] += Defs.SAWMILL_PLANKS_PER_LOG
-				produced[R.PLANKS] += Defs.SAWMILL_PLANKS_PER_LOG
+				var rc: Dictionary = def(b.kind).recipe
+				b.out[rc.out] += int(rc.out_n)
+				produced[rc.out] += int(rc.out_n)
+			_end(a)
+		"tend":
+			var b = building(t.b)
+			if b != null:
+				var r := R.WOOL if t.op == "shear" else R.MEAT
+				var n := Defs.WOOL_PER_SHEAR if t.op == "shear" else Defs.MEAT_PER_SHEEP
+				b.out[r] += n
+				produced[r] += n
 			_end(a)
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
+
+## Farms grow wheat while the bread chain is staffed (a mill and a bakery with workers) and the
+## colony holds less than WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
+func grows_wheat() -> bool:
+	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
+		return false
+	var mill := false
+	var bakery := false
+	for b in buildings:
+		if b.done and b.workers > 0:
+			if b.kind == "mill":
+				mill = true
+			elif b.kind == "bakery":
+				bakery = true
+	return mill and bakery
 
 ## A gatherable tile was used up: change it and schedule regrowth where it applies.
 func _harvest_tile(p: Vector2i, cur: int) -> void:
@@ -916,20 +1238,19 @@ func _harvest_tile(p: Vector2i, cur: int) -> void:
 	elif cur == T.FOREST:
 		regrow[tk] = [tick + Defs.STUMP_REGROW_TICKS, T.STUMP, T.FOREST]
 
-## The hero gathered a tile by hand: yield goes straight into the stockpile.
-func hero_harvest(p: Vector2i) -> int:
+## The hero gathered a tile by hand: changes the tile and returns the yield [res, n] (stage 2:
+## the Sim puts it in the hero's pack, not the stockpile). [] if nothing there.
+func hero_harvest(p: Vector2i) -> Array:
 	var cur: int = world.tile(p.x, p.y)
 	var g = Defs.GATHER.get(cur)
 	if g == null:
-		return 0
+		return []
 	var tk := Defs.tkey(p.x, p.y)
 	if reserved.has(tk):
 		_drop_task_on_tile(tk)
 	_harvest_tile(p, cur)
-	var n := mini(int(g[1]), maxi(0, capacity() - stock_total()))
-	stock[g[0]] += n
 	produced[g[0]] += int(g[1])
-	return n
+	return [int(g[0]), int(g[1])]
 
 func _pickup(a: Dictionary) -> void:
 	var t: Dictionary = a.task
@@ -1011,7 +1332,26 @@ func _release(a: Dictionary) -> void:
 				if t.get("w", false):
 					var b = building(t.b)
 					if b != null:
-						b.inp[R.LOGS] += 1
+						var rc: Dictionary = def(b.kind).recipe
+						b.inp[rc["in"]] += int(rc.in_n)
+			"tend":
+				var b = building(t.b)
+				if b != null:
+					if t.op == "shear":
+						b.fleece += 1
+					else:
+						b.herd += 1
+			"herd":
+				var b = building(t.b)
+				if b != null:
+					b.herd_inc -= 1
+				if t.s == "go":
+					var c = creatures.by_id(t.c) if creatures != null else null
+					if c != null and int(c.get("held", 0)) == a.id:
+						c.held = 0
+				elif creatures != null:
+					var g: Dictionary = creatures.spawn(Defs.Creature.GRAZER, _agent_tile(a))   # it wanders off
+					g.t = 45
 			"shelter":
 				a.sh = 0
 				a.inside = false
@@ -1102,13 +1442,13 @@ func to_dict() -> Dictionary:
 		"storage_incoming": storage_incoming, "buildings": buildings.duplicate(true),
 		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
 		"regrow": rg, "reserved": rs, "eat_timer": eat_timer, "hunger": hunger,
-		"produced": produced.duplicate(),
+		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 	}
 
 func from_dict(d0: Dictionary) -> void:
 	var d: Dictionary = _ints(d0)
-	stock = d.stock
-	stock_reserved = d.stock_reserved
+	stock = _pad(d.stock)
+	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
 	buildings = d.buildings
 	agents = d.agents
@@ -1122,15 +1462,30 @@ func from_dict(d0: Dictionary) -> void:
 		reserved[e[0]] = e[1]
 	eat_timer = d.eat_timer
 	hunger = d.hunger
-	produced = d.produced
+	produced = _pad(d.produced)
+	growth = int(d.get("growth", 0))
+	meal_credit = int(d.get("meal_credit", 0))
 	for a in agents:
 		a.merge(_agent_v3(), false)     # v2 saves: colonists come back healthy and outside
+	for b in buildings:                 # v3 saves: 4-long resource arrays -> RES_COUNT
+		for f in ["delivered", "incoming", "out", "out_res", "inp", "inp_inc"]:
+			b[f] = _pad(b[f])
+		if b.kind == "ranch":
+			b.merge(_ranch_fields(), false)
+	_beds_tick = -1
 	_by_id.clear()
 	world.blocked.clear()
 	for b in buildings:
 		_by_id[b.id] = b
 		for t in footprint(b):
 			world.blocked[t] = b.id
+
+## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).
+static func _pad(a: Array) -> Array:
+	var out: Array = a.duplicate()
+	while out.size() < Defs.RES_COUNT:
+		out.append(0)
+	return out
 
 ## JSON turns ints into floats; colony state has no real floats, so cast them all back.
 static func _ints(v):

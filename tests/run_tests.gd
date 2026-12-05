@@ -567,7 +567,7 @@ func test_construction_and_cancel() -> void:
 	check(c.building(id2) == null, "site not removed")
 	check(c.stock[Defs.Res.LOGS] == before[Defs.Res.LOGS] and c.stock[Defs.Res.STONE] == before[Defs.Res.STONE],
 		"refund wrong: logs %d/%d stone %d/%d" % [c.stock[0], before[0], c.stock[1], before[1]])
-	check(c.stock_reserved == [0, 0, 0, 0], "reservations leaked: %s" % [c.stock_reserved])
+	check(c.stock_reserved == Defs.zeros(), "reservations leaked: %s" % [c.stock_reserved])   # stage 2: RES_COUNT long
 	for a in c.agents:
 		check(a.carry == -1 or a.task.get("to", -1) == 0, "colonist %d still carries for the cancelled site" % a.id)
 
@@ -698,16 +698,19 @@ func test_hero_gathers() -> void:
 		return
 	s.hero_x = stand.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = stand.y * Defs.SUB + Defs.SUB / 2
-	var logs0: int = s.colony.stock[Defs.Res.LOGS]
+	# Stage 2 (DESIGN "Hero carrying"): hand-gathered goods go into the hero's pack, not storage.
+	var logs0: int = s.pack_count(Defs.Res.LOGS)
+	var stock0: int = s.colony.stock[Defs.Res.LOGS]
 	s.enqueue(Commands.gather(s.tick, target.x, target.y))
 	_steps(s, Defs.HERO_WORK_TICKS + 2)
-	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "logs %d, expected %d" % [s.colony.stock[Defs.Res.LOGS], logs0 + 3])
+	check(s.pack_count(Defs.Res.LOGS) == logs0 + 3, "pack logs %d, expected %d" % [s.pack_count(Defs.Res.LOGS), logs0 + 3])
+	check(s.colony.stock[Defs.Res.LOGS] == stock0, "hand-gathered logs went into storage")
 	check(s.world.tile(target.x, target.y) == Defs.Terrain.STUMP, "tree did not become a stump")
 	check(s.world.diff_count() >= 1 and s.hero_gather == -1, "diff not recorded / gather not finished")
 	# Out of reach: nothing happens.
 	s.enqueue(Commands.gather(s.tick, target.x + 9, target.y))
 	_steps(s, Defs.HERO_WORK_TICKS + 2)
-	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "gathered out of reach")
+	check(s.pack_count(Defs.Res.LOGS) == logs0 + 3, "gathered out of reach")
 
 func test_save_v2_roundtrip() -> void:
 	var a = Sim.new(); a.new_game(SEED)
@@ -1019,7 +1022,7 @@ func test_hunting_grazer() -> void:
 	var ht: Vector2i = s.hero_tile()
 	var g: Dictionary = s.creatures.spawn(GRAZER, Vector2i(ht.x + 1, ht.y))
 	g.t = 1000                                   # standing still, grazing
-	var food0: int = s.colony.produced[Defs.Res.FOOD]
+	var food0: int = s.colony.produced[Defs.Res.MEAT]   # stage 2: a kill = meat in the hero's pack
 	s.enqueue(Commands.attack(s.tick, true, g.id))
 	s.step()
 	check(g.hp == Defs.GRAZER_HP - Defs.HERO_DMG and g.s == "flee", "hit grazer: hp %d state %s" % [g.hp, g.s])
@@ -1033,7 +1036,8 @@ func test_hunting_grazer() -> void:
 	s.enqueue(Commands.attack(s.tick, true))
 	_steps(s, Defs.HERO_ATTACK_TICKS + 2)
 	check(s.creatures.by_id(g.id) == null, "grazer survived two hits (hp %d)" % g.hp)
-	check(s.colony.produced[Defs.Res.FOOD] - food0 == Defs.GRAZER_FOOD, "hunting gave %d food" % (s.colony.produced[Defs.Res.FOOD] - food0))
+	check(s.colony.produced[Defs.Res.MEAT] - food0 == Defs.GRAZER_MEAT and s.pack_count(Defs.Res.MEAT) == Defs.GRAZER_MEAT,
+		"hunting gave %d meat, pack %d" % [s.colony.produced[Defs.Res.MEAT] - food0, s.pack_count(Defs.Res.MEAT)])
 
 func test_hero_death_and_respawn() -> void:
 	var s = _sim_on(Defs.Difficulty.CHILL)
@@ -1089,7 +1093,7 @@ func test_save_v3_roundtrip() -> void:
 	var path := "user://test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
-	check(text.contains("\"version\": 3"), "not a v3 save")
+	check(text.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
 	check(err == "", "load failed: " + err)
