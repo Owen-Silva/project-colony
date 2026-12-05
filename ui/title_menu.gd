@@ -1,135 +1,502 @@
 extends CanvasLayer
-## Title screen: Continue (latest save), New Game (seed + difficulty), Load (pick a save), Quit.
-## Shown over a live view of a random world. Emits signals; main.gd starts/loads the game.
+## Home screen flow. The chosen home design (ui/home/designs/<id>/design.tscn, or the built-in basic one)
+## fills the screen; its Singleplayer / Options / Quit open the world list, the Options panel, or quit.
+## Sub-pages sit on a dim overlay above the design: worlds (list + Play / Create New World / Rename /
+## Delete / Back), create, rename, delete (confirm), options. Esc = back() (sub-page -> parent page).
+## main.gd sets store / settings / prefs / seed_hint / version_text before add_child, then listens to
+## play_world(id) (an existing world) and new_world(id) (just created: meta saved, no sim save yet).
 
-signal new_game(seed: int, difficulty: int)
-signal load_path(path: String)
+signal play_world(id: String)
+signal new_world(id: String)
 signal quit_pressed
 
 const Defs = preload("res://sim/defs.gd")
+const Names = preload("res://sim/names.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const HomeLoader = preload("res://ui/home/home_loader.gd")
+const OptionsPanel = preload("res://ui/options_panel.gd")
 
 const DIFF_TEXT := [
 	"No night creatures. Cold nights and storms only slow people down.",
 	"Night creatures and the cold can knock colonists down, but they always recover. You can't lose.",
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
+const DEFAULT_PLANET := "Veyra"
+const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds"}
 
-var saves_fn: Callable           # () -> Array of {path, label}, newest first (set by main)
-var seed_hint := ""              # --seed from the command line pre-fills the seed box
+var store                        # game/world_store.gd
+var settings                     # ui/settings.gd
+var prefs                        # ui/ui_prefs.gd (main calls load_cfg)
+var seed_hint := ""              # --seed pre-fills the Create New World seed box
+var version_text := "stage 2 preview"
+var design: Node                 # the current design root
 
+var _design_id := ""
+var _page := "home"
+var _overlay: Control
 var _pages := {}
-var _continue: Button
+var _options: Control
+# World list
+var _list: VBoxContainer
+var _empty_label: Label
+var _rows := {}                  # id -> row Button
+var _selected := ""
+var _play_btn: Button
+var _rename_btn: Button
+var _delete_btn: Button
+var _create_btn: Button
+# Create New World
+var _name_edit: LineEdit
 var _seed_edit: LineEdit
+var _seed_note: Label
+var _planet_edit: LineEdit
 var _diff_buttons: Array = []
 var _diff_label: Label
 var _difficulty := Defs.Difficulty.CHILL
-var _load_list: VBoxContainer
+var _random_seed_pick := 0
+var _variant := 0
+var _planet_custom := false
+# Rename / delete
+var _rename_edit: LineEdit
+var _delete_label: Label
 
 func _ready() -> void:
 	layer = 20
-	var bg := ColorRect.new()
-	bg.color = Color(0.03, 0.04, 0.07, 0.62)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	_pages["main"] = _page_main()
-	_pages["new"] = _page_new()
-	_pages["load"] = _page_load()
-	show_page("main")
+	_overlay = Control.new()
+	_overlay.name = "Overlay"
+	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	GameTheme.apply(_overlay)
+	add_child(_overlay)
+	var dim := ColorRect.new()
+	dim.color = Color(0.04, 0.03, 0.06, 0.74)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.add_child(dim)
+	_pages["worlds"] = _page_worlds()
+	_pages["create"] = _page_create()
+	_pages["rename"] = _page_rename()
+	_pages["delete"] = _page_delete()
+	_options = OptionsPanel.new()
+	_options.name = "Options"
+	_options.settings = settings
+	_options.prefs = prefs
+	_options.closed.connect(func(): show_page("home"))
+	_options.design_changed.connect(set_design)
+	_pages["options"] = _center(_options)
+	var first := ""
+	if prefs != null:
+		first = String(prefs.home_design)
+	_apply_design(first if first != "" else HomeLoader.default_design())
+	show_page("home")
 
-func _panel() -> VBoxContainer:
+# --- Design -----------------------------------------------------------------------
+
+func design_id() -> String:
+	return _design_id
+
+## Swap the home design live (Options' picker) and remember it.
+func set_design(id: String) -> void:
+	_apply_design(id)
+	if prefs != null:
+		prefs.home_design = _design_id
+		prefs.save_cfg()
+
+func _apply_design(id: String) -> void:
+	if design != null:
+		remove_child(design)
+		design.queue_free()
+	design = HomeLoader.load_design(id)
+	_design_id = String(design.get_meta("design_id", "basic"))
+	_set_if_has(design, "planet_name", _home_planet())
+	_set_if_has(design, "version_text", version_text)
+	design.connect("singleplayer_pressed", func(): show_page("worlds"))
+	design.connect("options_pressed", func(): show_page("options"))
+	design.connect("quit_pressed", func(): quit_pressed.emit())
+	if design is Control:
+		GameTheme.apply(design)
+	add_child(design)
+	move_child(design, 0)
+	if design is Control:
+		(design as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_lock_design(_page != "home")
+	if _page == "home" and visible:
+		_focus_design()
+
+static func _set_if_has(n: Object, prop: String, value) -> void:
+	for p in n.get_property_list():
+		if p.name == prop:
+			n.set(prop, value)
+			return
+
+func _home_planet() -> String:
+	if store != null:
+		var w: Array = store.list_worlds()
+		if not w.is_empty():
+			return String(w[0].get("planet_name", DEFAULT_PLANET))
+	return DEFAULT_PLANET
+
+## While a sub-page is open the design keeps animating but can't take keyboard focus.
+func _lock_design(locked: bool) -> void:
+	if design is Control:
+		(design as Control).focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if locked else Control.FOCUS_BEHAVIOR_INHERITED
+
+func _focus_design() -> void:
+	if design == null or not design.is_inside_tree():
+		return
+	if design.has_method("focus_first"):
+		design.call("focus_first")
+		return
+	var b := _first_button(design)
+	if b:
+		b.grab_focus()
+
+static func _first_button(n: Node) -> Button:
+	for c in n.get_children():
+		if c is Button and (c as Button).is_visible_in_tree() and (c as Button).focus_mode != Control.FOCUS_NONE:
+			return c
+		var r := _first_button(c)
+		if r:
+			return r
+	return null
+
+# --- Pages --------------------------------------------------------------------------
+
+func open() -> void:
+	visible = true
+	_selected = ""                 # the list starts on the most recently played world
+	_set_if_has(design, "planet_name", _home_planet())
+	show_page("home")
+
+func current_page() -> String:
+	return _page
+
+## Esc: a sub-page goes to its parent page; home does nothing.
+func back() -> void:
+	if _page != "home":
+		show_page(PARENT.get(_page, "home"))
+
+func show_page(name: String) -> void:
+	if name != "home" and not _pages.has(name):
+		return
+	_page = name
+	_overlay.visible = name != "home"
+	for k in _pages:
+		_pages[k].visible = k == name
+	_lock_design(name != "home")
+	match name:
+		"home":
+			_set_if_has(design, "planet_name", _home_planet())
+			_focus_design()
+		"worlds":
+			_refresh_worlds()
+		"create":
+			_open_create()
+		"rename":
+			var m := _sel_meta()
+			_rename_edit.text = String(m.get("name", ""))
+			_rename_edit.grab_focus()
+			_rename_edit.select_all()
+		"delete":
+			var m2 := _sel_meta()
+			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % String(m2.get("name", ""))
+			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
+		"options":
+			_options.open()
+
+func _center(content: Control) -> Control:
+	var c := CenterContainer.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.add_child(content)
+	_overlay.add_child(c)
+	return c
+
+## A GamePanel page: returns the inner VBox (the page root is its CenterContainer).
+func _panel(title: String, width: float) -> VBoxContainer:
 	var p := PanelContainer.new()
-	add_child(p)
+	p.theme_type_variation = &"GamePanel"
+	p.custom_minimum_size = Vector2(width, 0)
 	var m := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
-		m.add_theme_constant_override("margin_" + side, 22)
+		m.add_theme_constant_override("margin_" + side, 18)
 	p.add_child(m)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
-	v.custom_minimum_size = Vector2(420, 0)
+	v.add_theme_constant_override("separation", 12)
 	m.add_child(v)
-	p.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_label(v, title, 30).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_center(p)
 	return v
+
+static func _page_root(v: Control) -> Control:
+	return v.get_parent().get_parent().get_parent()
 
 func _label(parent: Node, text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	parent.add_child(l)
 	return l
 
-func _button(parent: Node, text: String, cb: Callable) -> Button:
+func _button(parent: Node, text: String, cb: Callable, min_w := 0.0) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.add_theme_font_size_override("font_size", 16)
-	b.custom_minimum_size = Vector2(0, 34)
+	b.name = text.replace(" ", "")
+	b.theme_type_variation = &"GameButton"
+	b.custom_minimum_size = Vector2(min_w, 44)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
 
-func _page_main() -> Control:
-	var v := _panel()
-	_label(v, "PROJECT COLONY", 34)
-	_label(v, "Land. Survive the nights. Build.", 14).modulate = Color(1, 1, 1, 0.75)
-	_continue = _button(v, "Continue", _on_continue)
-	_continue.name = "Continue"
-	_button(v, "New Game", func(): show_page("new")).name = "NewGame"
-	_button(v, "Load", func(): show_page("load")).name = "Load"
-	_button(v, "Quit", func(): quit_pressed.emit())
-	return v.get_parent().get_parent()
+func _hrow(parent: Node, sep := 10) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", sep)
+	parent.add_child(h)
+	return h
 
-func _page_new() -> Control:
-	var v := _panel()
-	_label(v, "New game", 24)
-	var row := HBoxContainer.new()
-	v.add_child(row)
-	var l := Label.new()
-	l.text = "Seed  "
-	row.add_child(l)
+# --- World list -----------------------------------------------------------------------
+
+func _page_worlds() -> Control:
+	var v := _panel("Select World", 760)
+	var sc := ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 330)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	_list = VBoxContainer.new()
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.add_theme_constant_override("separation", 8)
+	sc.add_child(_list)
+	_empty_label = _label(v, "No worlds yet. Create one and land on your first planet.", 17)
+	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var r1 := _hrow(v)
+	_play_btn = _button(r1, "Play Selected World", play_selected)
+	_create_btn = _button(r1, "Create New World", func(): show_page("create"))
+	var r2 := _hrow(v)
+	_rename_btn = _button(r2, "Rename", func(): show_page("rename"))
+	_delete_btn = _button(r2, "Delete", func(): show_page("delete"))
+	_button(r2, "Back", back)
+	return _page_root(v)
+
+func _refresh_worlds() -> void:
+	for c in _list.get_children():
+		_list.remove_child(c)
+		c.queue_free()
+	_rows.clear()
+	var worlds: Array = store.list_worlds() if store != null else []
+	_empty_label.visible = worlds.is_empty()
+	var group := ButtonGroup.new()
+	for m in worlds:
+		var row := _world_row(m, group)
+		_list.add_child(row)
+		_rows[String(m.id)] = row
+	if not _rows.has(_selected):
+		_selected = String(worlds[0].id) if not worlds.is_empty() else ""
+	select_world(_selected)
+	if _selected != "":
+		_rows[_selected].grab_focus()
+	else:
+		_create_btn.grab_focus()
+
+func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
+	var id := String(m.id)
+	var b := Button.new()
+	b.name = "World_" + id
+	b.theme_type_variation = &"WorldListItem"
+	b.toggle_mode = true
+	b.button_group = group
+	b.custom_minimum_size = Vector2(0, 70)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var mc := MarginContainer.new()
+	mc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right"]:
+		mc.add_theme_constant_override("margin_" + side, 16)
+	b.add_child(mc)
+	var h := HBoxContainer.new()
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mc.add_child(h)
+	var left := VBoxContainer.new()
+	left.alignment = BoxContainer.ALIGNMENT_CENTER
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(left)
+	var right := VBoxContainer.new()
+	right.alignment = BoxContainer.ALIGNMENT_CENTER
+	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(right)
+	var diff := int(m.get("difficulty", 1))
+	var dname: String = Defs.DIFFICULTY_NAMES[clampi(diff, 0, Defs.DIFFICULTY_NAMES.size() - 1)]
+	_row_label(left, String(m.get("name", id)), 20, HORIZONTAL_ALIGNMENT_LEFT)
+	_row_label(left, "Planet %s  ·  %s" % [String(m.get("planet_name", "")), dname], 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
+	_row_label(right, "Last played " + fmt_date(int(m.get("last_played", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT)
+	_row_label(right, "Played " + fmt_duration(int(m.get("play_time", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT).modulate = Color(1, 1, 1, 0.75)
+	b.pressed.connect(func(): select_world(id))
+	b.focus_entered.connect(func(): select_world(id))
+	b.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.double_click and e.button_index == MOUSE_BUTTON_LEFT:
+			select_world(id)
+			play_selected())
+	return b
+
+func _row_label(parent: Node, text: String, size: int, align: HorizontalAlignment) -> Label:
+	var l := _label(parent, text, size)
+	l.horizontal_alignment = align
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if align == HORIZONTAL_ALIGNMENT_LEFT:      # long names trim; the right column keeps its width
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return l
+
+static func fmt_date(unix: int) -> String:
+	if unix <= 0:
+		return "never"
+	var d := Time.get_datetime_dict_from_unix_time(unix + _tz_offset())
+	const MONTHS := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+	return "%s %d, %02d:%02d" % [MONTHS[int(d.month) - 1], int(d.day), int(d.hour), int(d.minute)]
+
+static func _tz_offset() -> int:
+	return int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+
+static func fmt_duration(sec: int) -> String:
+	if sec < 60:
+		return "<1m"
+	var h := floori(sec / 3600.0)
+	var mins := floori((sec % 3600) / 60.0)
+	return "%dh %dm" % [h, mins] if h > 0 else "%dm" % mins
+
+## Test hook + row click: select a world in the list (no-op for unknown ids).
+func select_world(id: String) -> void:
+	_selected = id if _rows.has(id) else ""
+	for k in _rows:
+		_rows[k].set_pressed_no_signal(k == _selected)
+	var none := _selected == ""
+	_play_btn.disabled = none
+	_rename_btn.disabled = none
+	_delete_btn.disabled = none
+
+func selected_world() -> String:
+	return _selected
+
+func _sel_meta() -> Dictionary:
+	return store.world_meta(_selected) if store != null and _selected != "" else {}
+
+func play_selected() -> void:
+	if _selected != "" and store != null and not store.world_meta(_selected).is_empty():
+		play_world.emit(_selected)
+
+# --- Create New World -------------------------------------------------------------
+
+func _page_create() -> Control:
+	var v := _panel("Create New World", 620)
+	_name_edit = _field(v, "World name", "New World")
+	_name_edit.name = "WorldName"
+	var srow := _field_row(v, "Seed")
 	_seed_edit = LineEdit.new()
+	_seed_edit.name = "Seed"
 	_seed_edit.placeholder_text = "random"
 	_seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_seed_edit.name = "Seed"
-	row.add_child(_seed_edit)
-	var rb := Button.new()
-	rb.text = "Random"
-	rb.pressed.connect(func(): _seed_edit.text = str(_random_seed()))
-	row.add_child(rb)
-	_label(v, "Difficulty", 14)
-	var drow := HBoxContainer.new()
-	drow.alignment = BoxContainer.ALIGNMENT_CENTER
-	drow.add_theme_constant_override("separation", 8)
-	v.add_child(drow)
+	_seed_edit.text_changed.connect(func(_t: String): _seed_changed())
+	srow.add_child(_seed_edit)
+	_seed_note = _label(v, "", 14)
+	_seed_note.modulate = Color(1, 1, 1, 0.7)
+	var drow := _field_row(v, "Difficulty")
 	var group := ButtonGroup.new()
 	for i in Defs.DIFFICULTY_NAMES.size():
 		var b := Button.new()
 		b.text = Defs.DIFFICULTY_NAMES[i]
+		b.name = "Diff_" + Defs.DIFFICULTY_NAMES[i]
+		b.theme_type_variation = &"GameButton"
 		b.toggle_mode = true
 		b.button_group = group
-		b.custom_minimum_size = Vector2(110, 32)
-		b.name = "Diff_" + Defs.DIFFICULTY_NAMES[i]
+		b.custom_minimum_size = Vector2(0, 40)
+		_mark_selected_style(b)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var idx := i
 		b.pressed.connect(func(): set_difficulty(idx))
 		drow.add_child(b)
 		_diff_buttons.append(b)
-	_diff_label = _label(v, "", 13)
+	_diff_label = _label(v, "", 15)
 	_diff_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_diff_label.custom_minimum_size = Vector2(420, 40)
+	_diff_label.custom_minimum_size = Vector2(0, 44)
 	set_difficulty(Defs.Difficulty.CHILL)
-	_button(v, "Land", start).name = "Start"
-	_button(v, "Back", func(): show_page("main"))
-	return v.get_parent().get_parent()
+	var prow := _field_row(v, "Planet name")
+	_planet_edit = LineEdit.new()
+	_planet_edit.name = "PlanetName"
+	_planet_edit.max_length = 24
+	_planet_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_planet_edit.text_changed.connect(func(_t: String): _planet_custom = true)
+	prow.add_child(_planet_edit)
+	var rr := Button.new()
+	rr.name = "Reroll"
+	rr.text = "Reroll"
+	rr.theme_type_variation = &"GameButton"
+	rr.custom_minimum_size = Vector2(110, 40)
+	rr.pressed.connect(reroll_planet)
+	prow.add_child(rr)
+	var brow := _hrow(v)
+	_button(brow, "Create New World", create_from_page).name = "Create"
+	_button(brow, "Cancel", back)
+	return _page_root(v)
 
-func _page_load() -> Control:
-	var v := _panel()
-	_label(v, "Load", 24)
-	_load_list = VBoxContainer.new()
-	_load_list.add_theme_constant_override("separation", 6)
-	v.add_child(_load_list)
-	_button(v, "Back", func(): show_page("main"))
-	return v.get_parent().get_parent()
+## Toggle buttons: the chosen one gets a light fill and a thick paper border (the theme's pressed amber is too subtle).
+static func _mark_selected_style(b: Button) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = GameTheme.AMBER.lightened(0.3)
+	sb.border_color = GameTheme.PAPER
+	sb.set_border_width_all(4)
+	sb.set_corner_radius_all(6)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.anti_aliasing = false
+	b.add_theme_stylebox_override("pressed", sb)
+	b.add_theme_stylebox_override("hover_pressed", sb)
+
+func _field_row(parent: Node, label: String) -> HBoxContainer:
+	var h := _hrow(parent, 12)
+	var l := _label(h, label, 17)
+	l.custom_minimum_size = Vector2(130, 0)
+	return h
+
+func _field(parent: Node, label: String, value: String) -> LineEdit:
+	var h := _field_row(parent, label)
+	var e := LineEdit.new()
+	e.text = value
+	e.max_length = 40
+	e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(e)
+	return e
+
+func _open_create() -> void:
+	_name_edit.text = "New World"
+	_seed_edit.text = seed_hint
+	_random_seed_pick = _random_seed()
+	_variant = 0
+	_planet_custom = false
+	set_difficulty(Defs.Difficulty.CHILL)
+	_update_preview()
+	_name_edit.grab_focus()
+	_name_edit.select_all()
+
+## The seed Create will use: the box (digits / text hash) or the random pick made when the page opened.
+func form_seed() -> int:
+	var t := _seed_edit.text.strip_edges()
+	return _random_seed_pick if t == "" else seed_from_text(t)
+
+func _seed_changed() -> void:
+	_variant = 0
+	_update_preview()
+
+func _update_preview() -> void:
+	var s := form_seed()
+	_seed_note.text = ("Seed %d (random)" if _seed_edit.text.strip_edges() == "" else "Seed %d") % s
+	if not _planet_custom:
+		_planet_edit.text = Names.planet_name(s, _variant)
+
+func reroll_planet() -> void:
+	_variant += 1
+	_planet_custom = false
+	_update_preview()
 
 func set_difficulty(i: int) -> void:
 	_difficulty = i
@@ -137,47 +504,76 @@ func set_difficulty(i: int) -> void:
 		_diff_buttons[j].set_pressed_no_signal(j == i)
 	_diff_label.text = DIFF_TEXT[i]
 
-func show_page(name: String) -> void:
-	for k in _pages:
-		_pages[k].visible = k == name
-	var saves: Array = saves_fn.call() if saves_fn.is_valid() else []
-	if name == "main":
-		_continue.disabled = saves.is_empty()
-		_continue.text = "Continue" if saves.is_empty() else "Continue  (%s)" % saves[0].label
-	elif name == "new":
-		if _seed_edit.text == "" and seed_hint != "":
-			_seed_edit.text = seed_hint
-	elif name == "load":
-		for ch in _load_list.get_children():
-			ch.queue_free()
-		if saves.is_empty():
-			_label(_load_list, "No saves yet.", 14)
-		for e in saves:
-			var p: String = e.path
-			_button(_load_list, e.label, func(): load_path.emit(p))
+func create_from_page() -> String:
+	if store == null:
+		return ""
+	var s := form_seed()
+	var planet := _planet_edit.text.strip_edges()
+	if planet == "":
+		planet = Names.planet_name(s, _variant)
+	var meta: Dictionary = store.create_world(_name_edit.text, s, _difficulty, planet)
+	if meta.is_empty():
+		_seed_note.text = "Couldn't create the world folder."
+		return ""
+	new_world.emit(String(meta.id))
+	return String(meta.id)
 
-func current_page() -> String:
-	for k in _pages:
-		if _pages[k].visible:
-			return k
-	return ""
+## Test hook: fill the Create New World form and press Create. planet "" = keep the generated one.
+func create_from_form(name: String, seed_text: String, difficulty: int, planet: String = "") -> String:
+	show_page("create")
+	_name_edit.text = name
+	_seed_edit.text = seed_text
+	_seed_changed()
+	set_difficulty(difficulty)
+	if planet != "":
+		_planet_edit.text = planet
+		_planet_custom = true
+	return create_from_page()
 
-## Esc: sub-page -> main page.
-func back() -> void:
-	if current_page() != "main":
-		show_page("main")
+func planet_preview() -> String:
+	return _planet_edit.text
 
-func open() -> void:
-	visible = true
-	show_page("main")
+# --- Rename / delete ---------------------------------------------------------------
 
-func start() -> void:
-	new_game.emit(seed_from_text(_seed_edit.text), _difficulty)
+func _page_rename() -> Control:
+	var v := _panel("Rename World", 520)
+	_rename_edit = LineEdit.new()
+	_rename_edit.name = "RenameEdit"
+	_rename_edit.max_length = 40
+	_rename_edit.text_submitted.connect(func(t: String): rename_selected(t))
+	v.add_child(_rename_edit)
+	var r := _hrow(v)
+	_button(r, "Save", func(): rename_selected(_rename_edit.text))
+	_button(r, "Cancel", back)
+	return _page_root(v)
 
-func _on_continue() -> void:
-	var saves: Array = saves_fn.call() if saves_fn.is_valid() else []
-	if not saves.is_empty():
-		load_path.emit(saves[0].path)
+## Test hook + Save: rename the selected world (display name only), back to the list.
+func rename_selected(name: String) -> bool:
+	var ok: bool = store != null and _selected != "" and store.rename_world(_selected, name)
+	if ok and _page == "rename":
+		show_page("worlds")
+	return ok
+
+func _page_delete() -> Control:
+	var v := _panel("Delete World", 520)
+	_delete_label = _label(v, "", 18)
+	_delete_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_delete_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var r := _hrow(v)
+	_button(r, "Delete", func(): delete_selected()).name = "ConfirmDelete"
+	_button(r, "Cancel", back)
+	return _page_root(v)
+
+## Test hook + the confirm page's Delete: delete the selected world, back to the list.
+func delete_selected() -> bool:
+	var ok: bool = store != null and _selected != "" and store.delete_world(_selected)
+	if ok:
+		_selected = ""
+		if _page == "delete":
+			show_page("worlds")
+	return ok
+
+# --- Seeds ------------------------------------------------------------------------
 
 static func _random_seed() -> int:
 	var r := RandomNumberGenerator.new()
