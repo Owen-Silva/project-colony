@@ -82,6 +82,7 @@ func _ready() -> void:
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	banner_label = _label(banner, 15)
 	banner_label.theme_type_variation = &"HudLabel"
+	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.visible = false
 	root.add_child(banner)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -104,7 +105,7 @@ func _layout() -> void:
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	banner.reset_size()
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 34 * k)
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * k)
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
@@ -204,7 +205,7 @@ func refresh(sim) -> void:
 		if banner_label.text != bt:
 			banner_label.text = bt
 			banner.reset_size()
-			banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 34 * GameTheme.ui_scale)
+			banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * GameTheme.ui_scale)
 	else:
 		banner.visible = false
 	game_over_panel.visible = sim.game_over
@@ -213,7 +214,7 @@ func refresh(sim) -> void:
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
 static func storage_full_text(c) -> String:
-	return "STORAGE FULL (%d/%d): gathering and production have stopped. Build more storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
+	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
 
 func _draw_clock() -> void:
 	if _sim == null:

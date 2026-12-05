@@ -17,6 +17,7 @@ const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ pl
 const NAME_SHOW_S := 2.0             # the selected slot's name fades after this long
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
+const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 
 var root: Control                    # every HUD control lives under this (one theme owner)
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
@@ -102,9 +103,10 @@ func _button(parent: Node, text: String) -> Button:
 	parent.add_child(b)
 	return b
 
-## Top strip: one chip (16x16 icon + count) per resource on row 1, colony status on row 2.
-## Never-had stage 2 goods stay hidden until the colony first holds some, so a young colony's
-## bar stays short; with all 11 shown it is ~380 art px (~760 px at 720p).
+## Top strip: one chip (16x16 icon + count) per resource in a grid of RES_COLUMNS, colony status
+## below. Never-had stage 2 goods stay hidden until the colony first holds some (a young colony
+## shows one row of 4); with all 11 it is 2 rows, ~240 art px wide (~480 px at 720p), so it clears
+## the clock card on the left and the status text on the right at any ui scale.
 func _build_resource_bar() -> void:
 	var bar := PanelContainer.new()
 	_res_bar = bar
@@ -115,9 +117,10 @@ func _build_resource_bar() -> void:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_sep(col, 1)
 	bar.add_child(col)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	GameTheme.set_sep(row, 5)
+	var row := GridContainer.new()               # two rows of up to RES_COLUMNS chips
+	row.columns = RES_COLUMNS
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_sep(row, 4)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(row)
 	for r in Defs.RES_COUNT:

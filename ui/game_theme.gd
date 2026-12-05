@@ -88,10 +88,17 @@ static func set_min(c: Control, art: Vector2) -> void:
 	c.set_meta(&"gt_min", art)
 	c.custom_minimum_size = art * ui_scale
 
-## Box separation in ART px.
+## Box separation in ART px (GridContainer: both h_ and v_separation).
 static func set_sep(c: Control, art: int) -> void:
 	c.set_meta(&"gt_sep", art)
-	c.add_theme_constant_override(&"separation", art * ui_scale)
+	_sep(c, art * ui_scale)
+
+static func _sep(c: Control, v: int) -> void:
+	if c is GridContainer:
+		c.add_theme_constant_override(&"h_separation", v)
+		c.add_theme_constant_override(&"v_separation", v)
+	else:
+		c.add_theme_constant_override(&"separation", v)
 
 ## Art px -> screen px at the current scale.
 static func px(art: float) -> float:
@@ -112,7 +119,7 @@ static func rescale_tree(n: Node) -> void:
 		if c.has_meta(&"gt_min"):
 			c.custom_minimum_size = Vector2(c.get_meta(&"gt_min")) * ui_scale
 		if c.has_meta(&"gt_sep"):
-			c.add_theme_constant_override(&"separation", int(c.get_meta(&"gt_sep")) * ui_scale)
+			_sep(c, int(c.get_meta(&"gt_sep")) * ui_scale)
 	for ch in n.get_children():
 		rescale_tree(ch)
 
