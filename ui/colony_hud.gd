@@ -107,7 +107,10 @@ func refresh(sim, selected_id: int) -> void:
 	var t := "Logs %d    Stone %d    Food %d    Planks %d      Colonists %d (%d idle)      Storage %d/%d" % [
 		s[0], s[1], s[2], s[3], c.population(), c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
-		t += "  FULL: build storage"
+		t += "  FULL!"
+		res_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	else:
+		res_label.remove_theme_color_override("font_color")
 	if c.productivity() < 100:
 		t += "      Hungry: work speed %d%%" % c.productivity()
 	res_label.text = t
@@ -138,9 +141,15 @@ func show_building(sim, id: int) -> void:
 			"crate", "storage":
 				lines.append("Stores %d goods. Colony: %d/%d" % [int(d.store), c.stock_total(), c.capacity()])
 			"shelter":
-				lines.append("Houses 4 colonists.")
+				lines.append("Sleeps %d colonists through cold nights and storms." % Defs.SHELTER_CAP)
+				var n := 0
+				for a in c.agents:
+					n += int(a.sh == b.id)
+				if sim.shelter_call():
+					lines.append("Tonight: %d/%d" % [n, Defs.SHELTER_CAP])
 			"campfire":
-				lines.append("Keeps nearby colonists warm.")
+				lines.append("Keeps colonists within %d tiles warm at night." % Defs.WARM_RADIUS)
+				lines.append("Night creatures won't enter its light (%d tiles)." % Defs.LIGHT_RADIUS)
 			"woodcutter", "quarry", "forager":
 				lines.append("Gathers within %d tiles." % int(d.radius))
 			"farm":

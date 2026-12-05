@@ -66,7 +66,8 @@ func _process(_delta: float) -> bool:
 		return false
 	_scene_done = true
 	for t in ["test_main_input_wiring", "test_render_crosses_seam_smoothly", "test_mouse_picking_near_seam",
-			"test_build_mode_places_via_command"]:
+			"test_build_mode_places_via_command", "test_map_view_picks_building",
+		"test_title_new_game_continue_game_over"]:
 		_cur = t
 		_test_failed = false
 		var e0 := _errs.count
@@ -285,6 +286,8 @@ func _key_event(k: Key) -> InputEventKey:
 
 func _new_main():
 	var m = load("res://game/main.gd").new()
+	m.show_title = false                   # straight into a game, like --no-title
+	m.save_dir = "user://test_saves/"
 	root.add_child(m)
 	m.quick_path = "user://test_quick.json"
 	return m
@@ -1083,3 +1086,108 @@ func test_save_v2_migrates_to_v3() -> void:
 	check(b.explored.size() > 0, "no explored area after migration")
 	_steps(b, 600)
 	check(b.tick == s.tick + 600, "migrated sim does not run")
+
+# --- Stage 1B scene tests: map view, title menu, saves, game-over screen --------------------
+
+func _click(m, sp: Vector2) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.position = sp
+	e.pressed = true
+	m._unhandled_input(e)
+	var r := InputEventMouseButton.new()
+	r.button_index = MOUSE_BUTTON_LEFT
+	r.position = sp
+	r.pressed = false
+	m._unhandled_input(r)
+
+func _wheel(m, sp: Vector2, up: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
+	e.position = sp
+	e.pressed = true
+	m._unhandled_input(e)
+
+func test_map_view_picks_building() -> void:
+	var m = _new_main()
+	var s = m.sim
+	var sid := _build(s, "storage", s.colony.home, true)
+	var wid := _build(s, "woodcutter", s.colony.home, true)
+	m._process(0.016)
+	m._unhandled_input(_key_event(KEY_M))
+	check(m.map_view.visible, "M did not open the map")
+	m._process(0.016)
+	var mv = m.map_view
+	check(mv.chunks_built > 0, "map built no terrain")
+	var b = s.colony.building(sid)
+	_click(m, mv.tile_pos_to_screen(b.x + 1.0, b.y + 1.0))     # middle of the 2x2 storage
+	check(m.selected_id == sid and m.hud_colony.panel.visible, "clicking the storage on the map selected %d" % m.selected_id)
+	check(m.hud_colony._title.text.begins_with("Storage"), "panel shows '%s'" % m.hud_colony._title.text)
+	# Zoomed out (1 px per tile) the woodcutter is a small icon: clicking it still opens it.
+	var c: Vector2 = mv.size * 0.5
+	_wheel(m, c, false)
+	_wheel(m, c, false)
+	check(mv.ppt == 1.0, "wheel did not zoom the map (ppt %s)" % mv.ppt)
+	var w = s.colony.building(wid)
+	_click(m, mv.tile_pos_to_screen(w.x + 1.0, w.y + 1.0))
+	check(m.selected_id == wid, "icon click selected %d, want the woodcutter %d" % [m.selected_id, wid])
+	m.hud_colony.workers_delta.emit(1)                          # the panel's + button, from the map
+	m._process(0.05)
+	check(w.workers == 1, "+ worker from the map view did nothing (%d)" % w.workers)
+	# A drag pans instead of clicking.
+	var mc0: float = mv.mcx
+	var pe := InputEventMouseButton.new()
+	pe.button_index = MOUSE_BUTTON_LEFT; pe.position = c; pe.pressed = true
+	m._unhandled_input(pe)
+	var mo := InputEventMouseMotion.new()
+	mo.position = c + Vector2(40, 0); mo.relative = Vector2(40, 0); mo.button_mask = MOUSE_BUTTON_MASK_LEFT
+	m._unhandled_input(mo)
+	var re := InputEventMouseButton.new()
+	re.button_index = MOUSE_BUTTON_LEFT; re.position = c + Vector2(40, 0); re.pressed = false
+	m._unhandled_input(re)
+	check(mv.mcx < mc0 and m.selected_id == wid, "drag did not pan (or it clicked)")
+	m._unhandled_input(_key_event(KEY_ESCAPE))
+	check(m.selected_id == 0, "Esc did not close the panel first")
+	m._unhandled_input(_key_event(KEY_ESCAPE))
+	check(not mv.visible, "Esc did not close the map")
+	# Click a creature in the world view: it becomes the attack target.
+	m._process(0.016)
+	var ht: Vector2i = s.hero_tile()
+	var cr: Dictionary = s.creatures.spawn(Defs.Creature.GRAZER, Vector2i(ht.x + 2, ht.y))
+	check(m.creature_at(m.sub_to_screen(cr.x, cr.y) + Vector2(0, -4) * m.zoom) == cr.id, "creature not under its sprite")
+	m.queue_free()
+
+func test_title_new_game_continue_game_over() -> void:
+	var m = load("res://game/main.gd").new()
+	m.save_dir = "user://test_saves/"
+	m.quick_path = "user://test_saves/quick.json"
+	root.add_child(m)
+	check(m.title.visible and not m.playing, "no title screen")
+	var t0: int = m.sim.tick
+	m._process(0.2)
+	check(m.sim.tick == t0, "the backdrop world ran behind the title")
+	m.title.show_page("new")
+	m.title._seed_edit.text = "12345"
+	m.title.set_difficulty(Defs.Difficulty.HARD)
+	m.title.start()
+	check(m.playing and not m.title.visible and m.sim.seed == 12345, "New Game did not start seed 12345")
+	m._process(0.05)
+	check(m.sim.difficulty == Defs.Difficulty.HARD and m.sim.colony.difficulty == Defs.Difficulty.HARD, "difficulty not set by command")
+	_steps(m.sim, 30)
+	m.quit_to_title()
+	check(m.title.visible and FileAccess.file_exists("user://test_saves/auto_0.json"), "quit to title did not autosave")
+	var entries: Array = m.save_entries()
+	check(entries.size() == 1 and String(entries[0].label).contains("Hard"), "save list: %s" % [entries])
+	m.title._on_continue()
+	check(m.playing and m.sim.seed == 12345 and m.sim.difficulty == Defs.Difficulty.HARD and m.sim.tick >= 30, "Continue did not load the autosave")
+	m.sim.game_over = true
+	m._update_hud()
+	check(m.hud_survival.game_over_panel.visible, "no game-over screen")
+	var tk: int = m.sim.tick
+	m._process(0.2)
+	check(m.sim.tick == tk, "the sim kept running under the game-over screen")
+	m.load_latest()
+	check(not m.sim.game_over and m.playing, "Load last save did not restore a running game")
+	m.queue_free()
+	for f in ["auto_0.json", "auto_1.json", "auto_2.json", "quick.json"]:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_saves/" + f))

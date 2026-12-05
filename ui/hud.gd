@@ -3,6 +3,8 @@ extends CanvasLayer
 
 const SettingsRes = preload("res://ui/settings.gd")
 
+signal quit_to_title
+
 var settings
 var debug_label: Label
 var status_label: Label
@@ -14,7 +16,7 @@ var _toast_until := 0
 
 func _ready() -> void:
 	layer = 10
-	debug_label = _label(Vector2(8, 6))
+	debug_label = _label(Vector2(8, 150))      # below the clock and help box
 	debug_label.visible = false
 	status_label = _label(Vector2(8, 6))
 	status_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -67,6 +69,12 @@ func _build_panel() -> void:
 	close.text = "Close (Esc)"
 	close.pressed.connect(toggle_panel)
 	v.add_child(close)
+	var quit := Button.new()
+	quit.text = "Save and quit to title"
+	quit.pressed.connect(func():
+		panel.visible = false
+		quit_to_title.emit())
+	v.add_child(quit)
 
 func toggle_panel() -> void:
 	panel.visible = not panel.visible

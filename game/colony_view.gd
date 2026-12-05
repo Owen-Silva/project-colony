@@ -19,14 +19,18 @@ var ghost_kind := ""
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 var selected_id := 0
+var hero_pos := Vector2.ZERO     # hero sprite position (local px), for the swing and health bar
+var hero_face := Vector2.RIGHT   # last direction the hero moved/aimed (swing arc)
 
 var _tex := {}
 var _colonist: Texture2D
 var _goods: Array = []
+var _creature_tex: Array = []
 
 func _ready() -> void:
 	_colonist = TileArt.build_colonist()
 	_goods = TileArt.build_goods()
+	_creature_tex = [TileArt.build_grazer(), TileArt.build_stalker()]
 
 func _building_tex(kind: String, done: bool) -> Texture2D:
 	var key := kind if done else "site:" + kind
@@ -50,15 +54,28 @@ func _draw() -> void:
 	for b in c.buildings:
 		_draw_building(c, b)
 	for a in c.agents:
-		var fx: float = a.px + Defs.wrap_delta_sub(a.x, a.px) * alpha
-		var fy: float = lerpf(a.py, a.y, alpha)
-		var p := Vector2(near_x(fx / SUB_PER_PX) - origin.x, fy / SUB_PER_PX - origin.y)
+		if a.inside:
+			continue                                   # asleep in a shelter
+		var p := _lerp_pos(a)
+		if a.down:
+			# Downed: lying on the ground, reddish, with a health bar.
+			draw_set_transform(p.round(), PI * 0.5, Vector2.ONE)
+			draw_texture(_colonist, Vector2(-8, -10), Color(1.0, 0.6, 0.6))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			_bar(p + Vector2(0, -10), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
+			continue
 		var bob := 0.0
-		if a.task.get("w", false):
+		if a.task.get("w", false) and a.task.k != "shelter":
 			bob = -1.0 if (sim.tick / 6) % 2 == 0 else 0.0     # working: a little hop
-		draw_texture(_colonist, (p + Vector2(-8, -12 + bob)).round())
+		var tint := Color(0.7, 0.85, 1.0) if a.cold > 0 else Color.WHITE   # shivering blue
+		draw_texture(_colonist, (p + Vector2(-8, -12 + bob)).round(), tint)
 		if a.carry >= 0:
 			draw_texture(_goods[a.carry], (p + Vector2(-4, -17 + bob)).round())
+		if a.hp < Defs.COLONIST_HP:
+			_bar(p + Vector2(0, -15 + bob), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+	for cr in sim.creatures.list:
+		_draw_creature(cr)
+	_draw_hero_extras()
 	if sim.hero_gather >= 0:
 		var t := Defs.key_tile(sim.hero_gather)
 		var tp := _tile_pos(t.x, t.y)
@@ -74,6 +91,44 @@ func _draw() -> void:
 		draw_texture(_building_tex(ghost_kind, true), gp, Color(1, 1, 1, 0.55))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4, 0.3) if ghost_ok else Color(1.0, 0.25, 0.2, 0.4))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4) if ghost_ok else Color(1.0, 0.3, 0.2), false, 1.0)
+
+func _lerp_pos(a: Dictionary) -> Vector2:
+	var fx: float = a.px + Defs.wrap_delta_sub(a.x, a.px) * alpha
+	var fy: float = lerpf(a.py, a.y, alpha)
+	return Vector2(near_x(fx / SUB_PER_PX) - origin.x, fy / SUB_PER_PX - origin.y)
+
+## Small health bar centred above a point.
+func _bar(at: Vector2, f: float, col: Color) -> void:
+	draw_rect(Rect2(at + Vector2(-6, 0), Vector2(12, 3)), Color(0, 0, 0, 0.7))
+	draw_rect(Rect2(at + Vector2(-5, 1), Vector2(10.0 * clampf(f, 0.0, 1.0), 1)), col)
+
+func _draw_creature(cr: Dictionary) -> void:
+	var p := _lerp_pos(cr).round()
+	var tex: Texture2D = _creature_tex[cr.k]
+	var dx := Defs.wrap_delta_sub(cr.x, cr.px)
+	var flip: bool = dx < 0 or (dx == 0 and cr.id % 2 == 0)
+	var tint := Color.WHITE
+	if cr.hit > 0:
+		tint = Color(1.0, 0.45, 0.45) if (cr.hit / 2) % 2 == 0 else Color(2.0, 2.0, 2.0)
+	if cr.k == Defs.Creature.STALKER:
+		draw_circle(p + Vector2(0, 1), 6.0, Color(0, 0, 0, 0.35))        # shadow
+	draw_set_transform(p, 0.0, Vector2(-1 if flip else 1, 1))
+	draw_texture(tex, Vector2(-8, -10), tint)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var full: int = Defs.GRAZER_HP if cr.k == Defs.Creature.GRAZER else Defs.STALKER_HP
+	if cr.hp < full:
+		_bar(p + Vector2(0, -14), float(cr.hp) / full, Color(0.95, 0.35, 0.3))
+
+## The hero's swing arc and health bar (the sprite itself is main's hero_sprite).
+func _draw_hero_extras() -> void:
+	if sim.hero_down > 0:
+		return
+	if sim.hero_swing > 0:
+		var f := 1.0 - float(sim.hero_swing) / 6.0
+		var ang := hero_face.angle()
+		draw_arc(hero_pos + Vector2(0, -3), 13.0, ang - 1.1 + f * 0.6, ang + 0.5 + f * 0.6, 8, Color(1, 1, 0.85, 0.9 - f * 0.6), 2.0)
+	if sim.hero_hp < Defs.HERO_HP:
+		_bar(hero_pos + Vector2(0, -16), float(sim.hero_hp) / Defs.HERO_HP, Color(0.4, 0.9, 0.4))
 
 func _draw_building(c, b: Dictionary) -> void:
 	var p := _tile_pos(b.x, b.y)

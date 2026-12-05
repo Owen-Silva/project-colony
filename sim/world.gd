@@ -17,6 +17,7 @@ var _diff := {}           # tile key -> terrain id (only where it differs from g
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
 var blocked := {}         # tile key -> building id (footprints are impassable)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
+var map_dirty := {}       # same, drained by the map view (view only)
 
 func _init(world_seed: int) -> void:
 	gen = WorldGen.new(world_seed)
@@ -92,6 +93,7 @@ func set_tile(x: int, y: int, t: int) -> void:
 		c[_local_index(tk)] = t
 		_cache[ck] = c
 	dirty_chunks[ck] = true
+	map_dirty[ck] = true
 
 func diff_count() -> int:
 	return _diff.size()

@@ -80,17 +80,23 @@ static func _paint(img: Image, ox: int, oy: int, t: int, v: int) -> void:
 			for i in 6:
 				img.set_pixel(ox + 3 + i + v, oy + 4 + (i * (v + 1)) % 9, Color8(160, 190, 214))
 		T.BUSH, T.BUSH_PICKED:
+			# A round, dark blue-green bush with a dark rim and a ground shadow, so it reads
+			# against grass at any zoom; a ripe one carries big red berries.
 			_speckle(img, ox, oy, Color8(86, 150, 70), Color8(110, 176, 84), Color8(70, 128, 58), seed, 9)
 			var bx := 8.0 + float(v % 2) - 0.5
-			_disc(img, ox, oy, bx + 0.8, 10.0, 5.0, Color8(46, 92, 40))
-			_disc(img, ox, oy, bx, 9.0, 4.6, Color8(52, 120, 50))
-			_disc(img, ox, oy, bx - 1.2, 7.8, 2.0, Color8(78, 146, 66))
+			_disc(img, ox, oy, bx + 1.0, 10.5, 6.2, Color8(40, 72, 36))       # shadow
+			_disc(img, ox, oy, bx, 8.5, 6.0, Color8(22, 46, 30))              # rim
+			_disc(img, ox, oy, bx, 8.5, 5.0, Color8(36, 96, 64))              # body (bluer than grass)
+			_disc(img, ox, oy, bx - 1.5, 6.8, 2.2, Color8(62, 132, 88))       # highlight
 			if t == T.BUSH:
-				for i in 5:
-					var px := int(bx) - 3 + (i * 7 + v * 3) % 7
-					var py := 6 + (i * 5 + v) % 6
-					img.set_pixel(ox + px, oy + py, Color8(208, 40, 70))
-					img.set_pixel(ox + px, oy + py - 1, Color8(250, 120, 140))
+				for q: Vector2i in [Vector2i(-3, -1), Vector2i(1, -3), Vector2i(2, 1), Vector2i(-2, 3), Vector2i(-1, 0), Vector2i(3, -1)]:
+					var px := int(bx) + q.x + (v % 2)
+					var py := 9 + q.y
+					img.fill_rect(Rect2i(ox + px - 1, oy + py - 1, 2, 2), Color8(214, 28, 56))
+					img.set_pixel(ox + px - 1, oy + py - 1, Color8(255, 150, 160))
+			else:
+				for q: Vector2i in [Vector2i(-2, 0), Vector2i(2, 2)]:
+					img.set_pixel(ox + int(bx) + q.x, oy + 9 + q.y, Color8(120, 80, 60))   # bare twigs
 		T.BOULDER:
 			_speckle(img, ox, oy, Color8(86, 150, 70), Color8(110, 176, 84), Color8(70, 128, 58), seed, 9)
 			var cx2 := 7.5 + float(v % 2)
@@ -284,3 +290,59 @@ static func build_goods() -> Array:
 				_box(img, Rect2i(0, 4, 8, 3), Color8(200, 160, 96), ol)
 		out.append(ImageTexture.create_from_image(img))
 	return out
+
+# --- Stage 1B art ------------------------------------------------------------------------
+
+static func _rows(rows: Array, pal: Dictionary) -> ImageTexture:
+	var img := _img(rows[0].length(), rows.size())
+	for y in rows.size():
+		for x in rows[y].length():
+			var ch: String = rows[y][x]
+			if pal.has(ch):
+				img.set_pixel(x, y, pal[ch])
+	return ImageTexture.create_from_image(img)
+
+## Grazer: a small tan, long-necked herd animal. 16x12, faces right, feet at y=11.
+static func build_grazer() -> ImageTexture:
+	return _rows([
+		"............oo..",
+		"...........ohho.",
+		"...........ohheo",
+		"..........ohhho.",
+		"..oooooooohhho..",
+		".ohhhhhhhhhhho..",
+		"ohwhhhhhhhhhho..",
+		".ohhhwwwwhhhho..",
+		"..ohhhhhhhhho...",
+		"..olo.olo.olo...",
+		"..olo.olo.olo...",
+		"..oo..oo..oo....",
+	], {"o": Color8(52, 36, 26), "h": Color8(196, 150, 96), "w": Color8(236, 214, 170), "e": Color8(20, 16, 16), "l": Color8(120, 84, 52)})
+
+## Night stalker: a low, dark, spiky shape with glowing eyes. 16x12, faces right.
+static func build_stalker() -> ImageTexture:
+	return _rows([
+		"................",
+		"...o..o..o......",
+		"..oko.oko.oko...",
+		".okkkokkkokkko..",
+		"okkkkkkkkkkkkkoo",
+		"okkkkkkkkkkeekko",
+		".okkkkkkkkkkkkko",
+		"..okkkkkkkkkkoo.",
+		"..okoookoookoo..",
+		"..oko..oko..oko.",
+		"..oo...oo...oo..",
+		"................",
+	], {"o": Color8(10, 8, 16), "k": Color8(52, 40, 74), "e": Color8(255, 236, 90)})
+
+## Soft radial light (white centre fading to transparent) for the 2D-lights option.
+static func build_light(size: int) -> ImageTexture:
+	var img := _img(size, size)
+	var c := (size - 1) * 0.5
+	for y in size:
+		for x in size:
+			var d := Vector2(x - c, y - c).length() / c
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1, 1, 1, a * a))
+	return ImageTexture.create_from_image(img)
