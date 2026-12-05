@@ -16,7 +16,7 @@ var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
 var blocked := {}         # tile key -> building id (footprints are impassable)
-var dirty_chunks: Array = []   # chunk keys whose tiles changed; the renderer drains this (view only)
+var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 
 func _init(world_seed: int) -> void:
 	gen = WorldGen.new(world_seed)
@@ -91,7 +91,7 @@ func set_tile(x: int, y: int, t: int) -> void:
 		var c: PackedByteArray = _cache[ck]
 		c[_local_index(tk)] = t
 		_cache[ck] = c
-	dirty_chunks.append(ck)
+	dirty_chunks[ck] = true
 
 func diff_count() -> int:
 	return _diff.size()

@@ -11,6 +11,9 @@ var accumulator := 0.0
 var ticks_last_second := 0        # measured tick rate (debug overlay)
 var _tick_counter := 0
 var _second := 0.0
+var worst_step_usec := 0          # debug/bench: the most expensive sim tick so far
+var step_usec_total := 0
+var steps_total := 0
 
 func _init(p_sim) -> void:
 	sim = p_sim
@@ -34,7 +37,12 @@ func advance(delta: float, stop_at_tick: int = -1) -> float:
 		if steps >= MAX_STEPS_PER_FRAME:
 			accumulator = 0.0    # drop time rather than spiral
 			break
+		var t0 := Time.get_ticks_usec()   # measurement only; never feeds back into the sim
 		sim.step()
+		var dt := Time.get_ticks_usec() - t0
+		worst_step_usec = maxi(worst_step_usec, dt)
+		step_usec_total += dt
+		steps_total += 1
 		accumulator -= Defs.TICK_DT
 		steps += 1
 		_tick_counter += 1

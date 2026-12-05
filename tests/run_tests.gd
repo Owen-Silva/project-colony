@@ -13,12 +13,22 @@ const Pathfind = preload("res://sim/pathfind.gd")
 
 const SEED := 424242
 
+## Counts engine/script errors so a test that crashes (and silently stops) counts as FAILED.
+class ErrorCounter extends Logger:
+	var count := 0
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_ERROR or error_type == ERROR_TYPE_SCRIPT:
+			count += 1
+
+var _errs := ErrorCounter.new()
 var passed := 0
 var failed := 0
 var _cur := ""
 var _test_failed := false
 
 func _init() -> void:
+	OS.add_logger(_errs)
 	for t in [
 		"test_determinism_same_seed", "test_different_seeds_differ",
 		"test_seam_noise_continuous", "test_seam_tiles_continuous",
@@ -32,7 +42,10 @@ func _init() -> void:
 	]:
 		_cur = t
 		_test_failed = false
+		var e0 := _errs.count
 		call(t)
+		if _errs.count > e0:
+			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
 		if _test_failed:
 			failed += 1
 		else:
@@ -50,7 +63,10 @@ func _process(_delta: float) -> bool:
 			"test_build_mode_places_via_command"]:
 		_cur = t
 		_test_failed = false
+		var e0 := _errs.count
 		call(t)
+		if _errs.count > e0:
+			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
 		if _test_failed:
 			failed += 1
 		else:

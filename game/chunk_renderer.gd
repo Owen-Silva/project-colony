@@ -46,8 +46,20 @@ func set_origin(ox: float, oy: float) -> void:
 func _chunk_pos(k: Vector2i) -> Vector2:
 	return Vector2(k.x * CHUNK_PX - origin_x, k.y * CHUNK_PX - origin_y)
 
+## Rebuild live chunks whose tiles the sim changed (felled trees, farmland, footprints...).
+func refresh_dirty() -> void:
+	if world.dirty_chunks.is_empty():
+		return
+	var dirty: Dictionary = world.dirty_chunks.duplicate()
+	world.dirty_chunks.clear()
+	for k in _live.keys():
+		if dirty.has(world.chunk_key(k.x, k.y)):
+			_release(k)
+			_build(k)
+
 ## center_*: camera centre in unwrapped world px. view: visible size in world px.
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
+	refresh_dirty()
 	var half := view * 0.5
 	var x0 := floori((center_x - half.x) / CHUNK_PX) - 1
 	var x1 := floori((center_x + half.x) / CHUNK_PX) + 1
