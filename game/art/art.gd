@@ -18,6 +18,11 @@ const RECIPES := [
 	"res://game/art/recipes/fx.gd",
 ]
 
+## Stage 2 kinds merged after the phase 1 sample: no art yet (phase 2 draws them). tests/test_art.gd
+## fails for any kind that is neither drawn nor listed here, and for a listed kind that now has art.
+const PENDING_BUILDINGS := ["house", "stone_house", "warehouse", "ranch", "mill", "bakery", "weaver", "mason"]
+const PENDING_ICONS := ["wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone"]
+
 static var _cached = null
 
 static func get_set():

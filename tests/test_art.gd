@@ -28,11 +28,21 @@ func test_art_covers_every_terrain_and_building(t) -> void:
 		t.check(s.has(n), "terrain %s has no sprite %s" % [Defs.TERRAIN_NAMES[id], n])
 		t.check(s.ground_layer(Art.ground_name(id)) >= 0, "terrain %s has no ground layer" % Defs.TERRAIN_NAMES[id])
 	for kind: String in Defs.BUILDINGS:
-		t.check(s.has(Art.building_sprite(kind)), "building %s has no sprite" % kind)
+		var drawn: bool = s.has(Art.building_sprite(kind))
+		if Art.PENDING_BUILDINGS.has(kind):
+			t.check(not drawn, "building %s is drawn now: remove it from Art.PENDING_BUILDINGS" % kind)
+		else:
+			t.check(drawn, "building %s has no sprite" % kind)
 	for a: String in ANIMS:
 		t.check(s.anims.has(a) and s.anims[a]["frames"].size() >= 4, "animation %s missing or < 4 frames" % a)
 	for res: String in Defs.RES_NAMES:
-		t.check(s.has("icon/" + res), "resource %s has no icon" % res)
+		var has_icon: bool = s.has("icon/" + res)
+		if Art.PENDING_ICONS.has(res):
+			t.check(not has_icon, "resource %s has an icon now: remove it from Art.PENDING_ICONS" % res)
+		else:
+			t.check(has_icon, "resource %s has no icon" % res)
+	for kind: String in Art.PENDING_BUILDINGS:
+		t.check(Defs.BUILDINGS.has(kind), "Art.PENDING_BUILDINGS lists unknown kind %s" % kind)
 	t.check(s.has("site/2x2"), "no construction site sprite")
 
 func test_art_atlas_builds_within_budget(t) -> void:
