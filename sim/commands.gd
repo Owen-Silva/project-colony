@@ -1,7 +1,7 @@
 extends RefCounted
 ## Command constructors. A command is a plain Dictionary (JSON/network friendly):
 ##   { "type": String, "tick": int, ...payload }
-## Types: move, pause, speed, place, cancel, workers, gather, difficulty.
+## Types: move, pause, speed, place, cancel, workers, gather, difficulty, attack.
 ## "tick" is the sim tick the command takes effect on. The input layer stamps it with the
 ## sim's current tick; a future network layer would stamp current + input delay. The sim
 ## applies each command at the start of that tick, so results never depend on frame timing.
@@ -33,3 +33,8 @@ static func gather(tick: int, x: int, y: int) -> Dictionary:
 
 static func set_difficulty(tick: int, value: int) -> Dictionary:
 	return {"type": "difficulty", "tick": tick, "value": value}
+
+## Hero melee: while on, the hero swings whenever ready at the creature `id` if it is in reach,
+## else the nearest creature in reach (id 0 = nearest). Held like the move intent.
+static func attack(tick: int, on: bool, id: int = 0) -> Dictionary:
+	return {"type": "attack", "tick": tick, "on": on, "id": id}

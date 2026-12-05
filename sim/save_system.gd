@@ -5,16 +5,22 @@ extends RefCounted
 ## The world itself is never saved: it regenerates from the seed; "sim" carries the player's
 ## changes on top (sim.diffs) and the colony (sim.colony).
 ## v1 (foundation): hero only. v2: + colony, world diffs, difficulty, hero gathering.
+## v3 (stage 1B): + time of day, weather, creatures, hero health/combat, explored chunks,
+## colonist health/cold/downed/shelter fields.
 ## Older versions are migrated in _migrate(), never rejected.
 
+const Defs = preload("res://sim/defs.gd")
+
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
 	var d := {
 		"format": SAVE_FORMAT, "version": SAVE_VERSION, "settings_version": settings_version,
 		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(),
+		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
+			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
 	}
 	return JSON.stringify(d, "\t")
 
@@ -40,6 +46,19 @@ static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 		s["colony"] = null
 		s["diffs"] = []
 		d["version"] = 2
+	if from_version < 3:
+		# v2 had no day/night, weather, creatures or health: morning of day 1, clear sky, a storm
+		# no sooner than for a new game, everyone healthy (Colony.from_dict fills colonist fields).
+		var s3: Dictionary = d["sim"]
+		var t := int(s3.get("tick", 0))
+		s3["day_time"] = Defs.START_DAY_TIME
+		s3["day"] = 1
+		s3["weather"] = [0, t + Defs.STORM_FIRST]
+		s3["hero_health"] = [Defs.HERO_HP, 0, 0, 0, 0, 0]
+		s3["attack"] = [false, 0]
+		s3["game_over"] = false
+		s3["creatures"] = null
+		d["version"] = 3
 	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:

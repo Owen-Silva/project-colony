@@ -93,6 +93,77 @@ const FARM_HARVEST_TICKS := 30
 const CROP_GROW_TICKS := 30 * 180       # 3 min from planting to ripe
 const CROP_YIELD := 3
 
+# --- Day / night (stage 1B) ------------------------------------------------------
+const DAY_TICKS := 30 * 600             # one full day = 10 game min (10 real min at 1x)
+const NIGHT_START := DAY_TICKS * 7 / 10 # 7 min of day, then 3 min of night; day_time 0 = sunrise
+const START_DAY_TIME := 30 * 20         # new games land 20 s after sunrise
+const DUSK_CALL := 30 * 15              # colonists head for shelter this long before nightfall
+
+# --- Storms -------------------------------------------------------------------------
+const STORM_FIRST := DAY_TICKS + DAY_TICKS / 4   # the first storm never comes before 12.5 min
+const STORM_GAP := [30 * 600, 30 * 1500]  # 10..25 min from the end of one storm to the next
+const STORM_LEN := [30 * 45, 30 * 90]     # a storm lasts 45..90 s
+const STORM_WARN := 30 * 30               # HUD warning this long before it hits
+const STORM_CALL := 30 * 10               # colonists head for shelter this long before it hits
+const STORM_SPEED_PCT := 70               # everyone moves at 70% in a storm
+const STORM_DMG := [0, 0, 2]              # hp/s to anyone outside a shelter, by difficulty (Hard only)
+
+# --- Cold, shelter, warmth ---------------------------------------------------------
+const SHELTER_CAP := 4                  # colonists per finished shelter
+const WARM_RADIUS := 5                  # tiles (Chebyshev) a campfire keeps warm
+const LIGHT_RADIUS := 6                 # tiles a campfire lights: night creatures never step inside
+const SHELTER_WARM_RADIUS := 2          # the hero is warm this close to a shelter (he can't go inside)
+const COLONIST_HP := 100
+const COLD_GRACE := 20                  # seconds out in the night cold before it starts to hurt
+const COLD_DMG := [0, 2, 3]             # colonist hp/s once cold; Peaceful: cold only slows
+const COLD_SLOW_PCT := 70               # a cold colonist moves at 70%
+const DOWN_UP_HP := 60                  # a downed colonist (Chill) gets up again at this hp
+const DOWN_SPEED_PCT := 40              # downed colonists crawl to shelter at 40%
+const HEAL_SHELTER := 3                 # hp/s inside a shelter
+const HEAL_WARM := 1                    # hp/s when warm elsewhere (day, or by a campfire)
+
+# --- Hero health and combat ------------------------------------------------------------
+const HERO_HP := 100
+const HERO_COLD_GRACE := 10            # seconds out in the cold before it nibbles at the hero
+const HERO_COLD_DMG := [0, 1, 1]        # hero hp lost per HERO_COLD_EVERY s out in the cold
+const HERO_COLD_EVERY := [1, 2, 1]
+const HERO_COLD_FLOOR := [100, 25, 0]   # cold alone never takes the hero below this (mild)
+const HERO_COLD_SLOW_PCT := 85
+const HERO_REGEN_DELAY := 30 * 5        # no damage for 5 s (and not cold) -> regenerate
+const HERO_REGEN_EVERY := 15            # +1 hp every 0.5 s
+const HERO_RESPAWN_TICKS := 30 * 5      # knocked out for 5 s, then back at a shelter / the crate
+const HERO_ATTACK_TICKS := 12           # one swing per 0.4 s
+const HERO_ATTACK_REACH := 384          # SUB (1.5 tiles), hero centre to creature centre
+const HERO_DMG := 10
+
+# --- Creatures -------------------------------------------------------------------------
+enum Creature { GRAZER, STALKER }
+const CREATURE_NAMES := ["grazer", "night stalker"]
+const GRAZER_HP := 20
+const GRAZER_SPEED := 10                # SUB/tick (1.2 tiles/s) grazing
+const GRAZER_FLEE_SPEED := 40           # 4.7 tiles/s: slower than the hero, so a hunt is a chase
+const GRAZER_FLEE_TICKS := 30 * 4
+const GRAZER_FOOD := 8                  # food a hunted grazer gives (straight into the stockpile)
+const GRAZER_HOME_MIN := 4              # spawning keeps at least this many near the colony
+const GRAZER_HERO_MIN := 3              # ... and near the hero when he is away from it
+const GRAZER_MAX := 16
+const STALKER_HP := 40
+const STALKER_SPEED := 30               # 3.5 tiles/s (hero 7.5)
+const STALKER_PER_ZONE := [0, 2, 4]     # night creatures around the hero / the colony, by difficulty
+const STALKER_DMG := [0, 8, 15]         # per bite, by difficulty
+const STALKER_BITE_TICKS := 45
+const STALKER_BITE_REACH := 288         # SUB
+const STALKER_AGGRO := 18               # tiles: hunts the nearest hero/colonist this close
+const SAFE_RADIUS := 16                 # tiles round the crate where night creatures never spawn
+const STALKER_FIRST_SPAWN := 30 * 10    # first night creature 10 s after nightfall
+const DAWN_LEAVE_TICKS := 30 * 6        # at dawn they run off and are gone within 6 s
+const CREATURE_SPAWN_EVERY := 90        # spawn check every 3 s
+const CREATURE_ZONE := 48               # tiles: spawn area around the hero / the colony
+const CREATURE_DESPAWN := 72            # tiles from both hero and colony: removed (local sim only)
+
+# --- Exploration (map view) ---------------------------------------------------------
+const REVEAL_CHUNKS := 2                # chunks around the hero marked explored (5x5)
+
 static func is_passable(t: int) -> bool:
 	return PASSABLE[t]
 

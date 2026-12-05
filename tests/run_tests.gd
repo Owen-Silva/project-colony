@@ -40,10 +40,15 @@ func _init() -> void:
 		"test_construction_and_cancel", "test_worker_caps", "test_food_and_hunger",
 		"test_colony_across_seam", "test_hero_gathers", "test_save_v2_roundtrip", "test_save_v1_migrates",
 		"test_landing_to_sawmill_playthrough",
+		"test_daynight_cycle_determinism", "test_cold_shelter_campfire_difficulty",
+		"test_stalkers_night_only_avoid_light_leave_at_dawn", "test_hunting_grazer",
+		"test_hero_death_and_respawn", "test_game_over_only_on_hard",
+		"test_save_v3_roundtrip", "test_save_v2_migrates_to_v3",
 	]:
 		_cur = t
 		_test_failed = false
 		var e0 := _errs.count
+		var t0 := Time.get_ticks_msec()
 		call(t)
 		if _errs.count > e0:
 			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
@@ -51,7 +56,7 @@ func _init() -> void:
 			failed += 1
 		else:
 			passed += 1
-		print(("FAIL " if _test_failed else "PASS ") + t)
+		print(("FAIL " if _test_failed else "PASS ") + t + "  (%d ms)" % (Time.get_ticks_msec() - t0))
 	# Scene-level tests need the tree running; they run on the first frame (_process below).
 
 var _scene_done := false
@@ -821,3 +826,260 @@ func test_landing_to_sawmill_playthrough() -> void:
 	check(c.stock[Defs.Res.PLANKS] > p0 + 10, "planks did not pile up unattended: %d -> %d" % [p0, c.stock[Defs.Res.PLANKS]])
 	print("  playthrough: all built + staffed at %.1f game min; planks %d -> %d; food %d, hunger %d" % [
 		done_tick / 1800.0, p0, c.stock[Defs.Res.PLANKS], c.stock[Defs.Res.FOOD], c.hunger])
+
+# --- Stage 1B: day/night, cold, storms, creatures, hero combat, saves v3 ------------------
+
+const GRAZER := Defs.Creature.GRAZER
+const STALKER := Defs.Creature.STALKER
+
+## A fresh game on a difficulty (set through the command, like the new-game menu does).
+func _sim_on(diff: int):
+	var s = Sim.new(); s.new_game(SEED)
+	s.enqueue(Commands.set_difficulty(0, diff))
+	s.step()
+	return s
+
+func _cycle_run() -> Array:
+	var s = _sim_on(Defs.Difficulty.HARD)
+	var h: Vector2i = s.colony.home
+	_build(s, "shelter", h, true)
+	_build(s, "campfire", h, true)
+	s.day_time = Defs.NIGHT_START - 1500      # late afternoon: dusk, a whole night, then dawn
+	s.storm_next = s.tick + 600               # and a storm (its length comes from the seeded RNG)
+	s.enqueue(Commands.move(s.tick + 100, 1, 0))
+	s.enqueue(Commands.move(s.tick + 400, 0, 0))
+	s.enqueue(Commands.attack(s.tick + 2000, true))
+	var seen := {"night": false, "storm": false, "grazer": false, "stalker": false, "dawn": false}
+	for i in 8400:
+		s.step()
+		seen.night = seen.night or s.is_night()
+		seen.storm = seen.storm or s.storm_t > 0
+		seen.grazer = seen.grazer or s.creatures.count(GRAZER) > 0
+		seen.stalker = seen.stalker or s.creatures.count(STALKER) > 0
+		seen.dawn = seen.dawn or (seen.night and not s.is_night())
+	return [s.state_hash(), seen, s.creatures.count(STALKER), s.day]
+
+func test_daynight_cycle_determinism() -> void:
+	var a := _cycle_run()
+	var b := _cycle_run()
+	check(a[0] == b[0], "same seed + commands gave different state after a day/night cycle")
+	for k in a[1]:
+		check(a[1][k], "the run never had: %s" % k)
+	check(a[2] == 0, "night stalkers still around after dawn: %d" % a[2])
+	check(a[3] == 2, "day counter did not roll over (day %d)" % a[3])
+
+## A colony at dusk with `shelters` shelters, `fires` campfires and 7 colonists.
+func _night_colony(diff: int, shelters: int, fires: int):
+	var s = _sim_on(diff)
+	var h: Vector2i = s.colony.home
+	for i in shelters:
+		_build(s, "shelter", h, true)
+	for i in fires:
+		_build(s, "campfire", h, true)
+	s.colony.add_colonists(7 - s.colony.population())
+	s.day_time = Defs.NIGHT_START - Defs.DUSK_CALL - 30
+	return s
+
+## Steps without creatures, so only the cold acts.
+func _cold_steps(s, n: int) -> void:
+	for i in n:
+		s.creatures.list.clear()
+		s.step()
+
+func test_cold_shelter_campfire_difficulty() -> void:
+	var into_night := Defs.DUSK_CALL + 30 + 30 * 100      # 100 s after nightfall
+	# Chill, one shelter (4 places) and no fire: 4 sleep warm, 3 out in the cold get downed, nobody dies.
+	var s = _night_colony(Defs.Difficulty.CHILL, 1, 0)
+	_cold_steps(s, into_night)
+	var inside := 0
+	for a in s.colony.agents:
+		if a.inside:
+			inside += 1
+			check(a.cold == 0 and a.hp == Defs.COLONIST_HP, "sheltered colonist got cold (cold %d, hp %d)" % [a.cold, a.hp])
+		else:
+			check(a.cold > 0 and a.down, "Chill: colonist outside shelter not cold+downed (cold %d, hp %d, down %s)" % [a.cold, a.hp, a.down])
+	check(inside == Defs.SHELTER_CAP, "shelter holds %d, want %d" % [inside, Defs.SHELTER_CAP])
+	_cold_steps(s, Defs.DAY_TICKS - Defs.NIGHT_START + 30 * 30)   # rest of the night + 30 s of morning
+	check(s.colony.population() == 7, "Chill: a colonist died (%d left)" % s.colony.population())
+	# Chill, a campfire and no shelter: everyone huddles by the fire and stays warm.
+	s = _night_colony(Defs.Difficulty.CHILL, 0, 1)
+	_cold_steps(s, into_night)
+	for a in s.colony.agents:
+		check(a.cold == 0 and not a.down, "colonist by the campfire got cold (cold %d, hp %d)" % [a.cold, a.hp])
+	# Peaceful: outside the shelter they get cold (slow) but are never hurt.
+	s = _night_colony(Defs.Difficulty.PEACEFUL, 1, 0)
+	_cold_steps(s, into_night)
+	var cold := 0
+	for a in s.colony.agents:
+		cold += int(a.cold > 0)
+		check(a.hp == Defs.COLONIST_HP and not a.down, "Peaceful: cold hurt a colonist (hp %d)" % a.hp)
+	check(cold == 7 - Defs.SHELTER_CAP, "Peaceful: %d cold colonists, want %d" % [cold, 7 - Defs.SHELTER_CAP])
+	# Hard: the ones left outside die; the sheltered ones live.
+	s = _night_colony(Defs.Difficulty.HARD, 1, 0)
+	_cold_steps(s, into_night)
+	check(s.colony.population() == Defs.SHELTER_CAP, "Hard: %d alive, want %d" % [s.colony.population(), Defs.SHELTER_CAP])
+
+func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
+	var s = _sim_on(Defs.Difficulty.HARD)
+	var h: Vector2i = s.colony.home
+	var fid := _build(s, "campfire", h, true)
+	var f = s.colony.building(fid)
+	var ft := Vector2i(f.x, f.y)
+	# The hero stands next to the fire (in its light), the colonists huddle there at night.
+	var spot := ft
+	for k in s.colony._ring_goals(f):
+		spot = Defs.key_tile(k)
+		break
+	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+	s.day_time = 30 * 60
+	for i in 1500:
+		s.step()
+		check(s.creatures.count(STALKER) == 0, "a night stalker in daylight")
+		if s.creatures.count(STALKER) > 0:
+			return
+	s.day_time = Defs.NIGHT_START - 30
+	var seen := {}
+	var closest := 1 << 30
+	var bad := 0
+	for i in 3000:
+		s.step()
+		for c in s.creatures.list:
+			if c.k != STALKER:
+				continue
+			var t: Vector2i = s.creatures.tile_of(c)
+			if not seen.has(c.id):
+				seen[c.id] = true
+				if Defs.tile_dist(t, h) <= Defs.SAFE_RADIUS - 1 or Defs.tile_dist(t, ft) <= Defs.LIGHT_RADIUS:
+					check(false, "stalker %d spawned at %s: inside the safe radius or the light" % [c.id, t])
+			var d := Defs.tile_dist(t, ft)
+			closest = mini(closest, d)
+			if d <= Defs.LIGHT_RADIUS:
+				bad += 1
+	check(seen.size() > 0, "no night stalker spawned on Hard at night")
+	check(bad == 0, "stalkers stood in campfire light %d times" % bad)
+	check(closest <= Defs.LIGHT_RADIUS + 3, "stalkers never came near the lit hero (closest %d tiles)" % closest)
+	check(s.hero_hp == Defs.HERO_HP and s.hero_down == 0, "hero hurt while standing in the light (hp %d)" % s.hero_hp)
+	s.day_time = Defs.DAY_TICKS - 60
+	_steps(s, 60 + Defs.DAWN_LEAVE_TICKS + 5)
+	check(s.creatures.count(STALKER) == 0, "%d stalkers still here after dawn" % s.creatures.count(STALKER))
+	# Peaceful: never any.
+	var p = _sim_on(Defs.Difficulty.PEACEFUL)
+	p.day_time = Defs.NIGHT_START - 30
+	for i in 3000:
+		p.step()
+		if p.creatures.count(STALKER) > 0:
+			check(false, "a night stalker on Peaceful")
+			return
+	check(p.creatures.count(GRAZER) > 0, "Peaceful has no grazers either")
+
+func test_hunting_grazer() -> void:
+	var s = _sim_on(Defs.Difficulty.CHILL)
+	s.creatures.list.clear()
+	var ht: Vector2i = s.hero_tile()
+	var g: Dictionary = s.creatures.spawn(GRAZER, Vector2i(ht.x + 1, ht.y))
+	g.t = 1000                                   # standing still, grazing
+	var food0: int = s.colony.produced[Defs.Res.FOOD]
+	s.enqueue(Commands.attack(s.tick, true, g.id))
+	s.step()
+	check(g.hp == Defs.GRAZER_HP - Defs.HERO_DMG and g.s == "flee", "hit grazer: hp %d state %s" % [g.hp, g.s])
+	s.enqueue(Commands.attack(s.tick, false))
+	var d0: int = s.creatures._sub_dist(g.x, g.y, s.hero_x, s.hero_y)
+	_steps(s, 30)
+	var d1: int = s.creatures._sub_dist(g.x, g.y, s.hero_x, s.hero_y)
+	check(d1 > d0 + Defs.SUB, "grazer did not flee (%d -> %d SUB)" % [d0, d1])
+	# Catch up with it and finish it.
+	s.hero_x = g.x; s.hero_y = g.y; s.prev_x = g.x; s.prev_y = g.y
+	s.enqueue(Commands.attack(s.tick, true))
+	_steps(s, Defs.HERO_ATTACK_TICKS + 2)
+	check(s.creatures.by_id(g.id) == null, "grazer survived two hits (hp %d)" % g.hp)
+	check(s.colony.produced[Defs.Res.FOOD] - food0 == Defs.GRAZER_FOOD, "hunting gave %d food" % (s.colony.produced[Defs.Res.FOOD] - food0))
+
+func test_hero_death_and_respawn() -> void:
+	var s = _sim_on(Defs.Difficulty.CHILL)
+	var sid := _build(s, "shelter", s.colony.home, true)
+	s.enqueue(Commands.move(s.tick, 1, 0))
+	s.step()
+	s.hurt_hero(1000, "a test")
+	check(s.hero_down == Defs.HERO_RESPAWN_TICKS and s.hero_hp == 0, "hero not knocked out")
+	var hx: int = s.hero_x
+	var ctick: int = s.colony.tick
+	var moved := false
+	var pos0: Array = []
+	for a in s.colony.agents:
+		pos0.append(Vector2i(a.x, a.y))
+	_steps(s, Defs.HERO_RESPAWN_TICKS - 1)
+	for i in s.colony.agents.size():
+		moved = moved or Vector2i(s.colony.agents[i].x, s.colony.agents[i].y) != pos0[i]
+	check(s.hero_x == hx, "a knocked-out hero walked")
+	check(s.colony.tick == ctick + Defs.HERO_RESPAWN_TICKS - 1 and moved, "the colony stopped while the hero was down")
+	s.step()
+	check(s.hero_down == 0 and s.hero_hp == Defs.HERO_HP, "no respawn (down %d, hp %d)" % [s.hero_down, s.hero_hp])
+	var sh = s.colony.building(sid)
+	check(Defs.tile_dist(s.hero_tile(), s.colony.center(sh)) <= 2, "respawned at %s, not by the shelter" % [s.hero_tile()])
+
+func test_game_over_only_on_hard() -> void:
+	for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+		var s = _sim_on(diff)
+		for a in s.colony.agents.duplicate():
+			s.colony.hurt(a, 1000, "a test")
+		_steps(s, 3)
+		check(not s.game_over, "%s: game over while the hero is still up" % Defs.DIFFICULTY_NAMES[diff])
+		s.hurt_hero(1000, "a test")
+		_steps(s, 3)
+		if diff == Defs.Difficulty.HARD:
+			check(s.colony.population() == 0 and s.game_over, "Hard: no game over (pop %d)" % s.colony.population())
+		else:
+			check(s.colony.population() == Defs.START_COLONISTS and s.colony.downed_count() == Defs.START_COLONISTS,
+				"%s: colonists died (pop %d)" % [Defs.DIFFICULTY_NAMES[diff], s.colony.population()])
+			check(not s.game_over, "%s: game over" % Defs.DIFFICULTY_NAMES[diff])
+
+func test_save_v3_roundtrip() -> void:
+	var a = _sim_on(Defs.Difficulty.HARD)
+	var h: Vector2i = a.colony.home
+	_build(a, "shelter", h, true)
+	_build(a, "campfire", h, true)
+	a.day_time = Defs.NIGHT_START - 300
+	a.storm_next = a.tick + 200
+	_steps(a, 900)                                 # night, a storm, creatures about
+	a.hurt_hero(30, "a test")
+	a.enqueue(Commands.attack(a.tick + 20, true))
+	a.enqueue(Commands.move(a.tick + 40, -1, 0))   # still queued when saved
+	check(a.storm_t > 0 and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
+	var path := "user://test_save_v3.json"
+	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
+	var text := FileAccess.get_file_as_string(path)
+	check(text.contains("\"version\": 3"), "not a v3 save")
+	var b = Sim.new()
+	var err := SaveSystem.load_file(path, b)
+	check(err == "", "load failed: " + err)
+	check(a.state_array() == b.state_array(), "state differs right after load")
+	for i in 2400:
+		a.step(); b.step()
+	check(a.state_hash() == b.state_hash(), "diverged after a v3 load")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func test_save_v2_migrates_to_v3() -> void:
+	var s = _sim_on(Defs.Difficulty.CHILL)
+	_colony_script(s)
+	_steps(s, 600)
+	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
+	d["version"] = 2
+	for k in ["day_time", "day", "weather", "hero_health", "attack", "game_over", "creatures", "explored"]:
+		d["sim"].erase(k)
+	for ag in d["sim"]["colony"]["agents"]:
+		for k in ["hp", "cold", "down", "sh", "inside"]:
+			ag.erase(k)
+	var b = Sim.new()
+	var err := SaveSystem.from_json(JSON.stringify(d), b)
+	check(err == "", "v2 save rejected: " + err)
+	if err != "":
+		return
+	check(b.tick == s.tick and b.colony.stock == s.colony.stock and b.colony.buildings.size() == s.colony.buildings.size(), "colony not kept")
+	check(b.day_time == Defs.START_DAY_TIME and b.hero_hp == Defs.HERO_HP and b.storm_t == 0, "v3 defaults not applied")
+	check(b.storm_next == b.tick + Defs.STORM_FIRST, "first storm not scheduled from the save's tick")
+	for ag in b.colony.agents:
+		check(ag.hp == Defs.COLONIST_HP and not ag.down and not ag.inside, "colonist fields not filled in")
+	check(b.explored.size() > 0, "no explored area after migration")
+	_steps(b, 600)
+	check(b.tick == s.tick + 600, "migrated sim does not run")

@@ -44,6 +44,13 @@ var eat_timer := 0
 var hunger := 0                  # missed meals, colony-wide
 var produced := [0, 0, 0, 0]     # lifetime production (stats, tests)
 
+# Hazard state the sim sets at the start of each colony step (derived; not saved).
+var night_call := false          # colonists head for (and stay in) shelter
+var cold_now := false            # night: colonists outside shelter and campfire warmth get cold
+var storm_now := false
+var move_pct := 100              # storm slow-down
+var events: Array = []           # the sim's event list (view-only messages)
+
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 
@@ -100,8 +107,14 @@ func _new_agent(p: Vector2i) -> Dictionary:
 	var y := p.y * Defs.SUB + Defs.SUB / 2
 	var a := {"id": next_id, "x": x, "y": y, "px": x, "py": y, "b": 0, "carry": -1, "amt": 0,
 		"path": [], "task": {}, "work": 0, "wait": 0}
+	a.merge(_agent_v3(), true)
 	next_id += 1
 	return a
+
+## Stage 1B colonist fields: health, seconds out in the cold, downed (Chill), the shelter
+## they have a place in (id) and whether they are inside it.
+static func _agent_v3() -> Dictionary:
+	return {"hp": Defs.COLONIST_HP, "cold": 0, "down": false, "sh": 0, "inside": false}
 
 func _new_building(kind: String, x: int, y: int) -> Dictionary:
 	var d: Dictionary = Defs.BUILDINGS[kind]
@@ -166,20 +179,93 @@ func productivity() -> int:
 	var pop := maxi(1, agents.size())
 	return maxi(Defs.HUNGER_FLOOR[difficulty], 100 - Defs.HUNGER_STEP[difficulty] * hunger / pop)
 
-## Part B hook: how many colonists completed shelters can house (protection from cold/storms).
+## How many colonists completed shelters can house (protection from cold/storms).
 func shelter_capacity() -> int:
 	var n := 0
 	for b in buildings:
 		if b.done and b.kind == "shelter":
-			n += 4
+			n += Defs.SHELTER_CAP
 	return n
 
-## Part B hook: true if a tile is within warmth range of a finished campfire.
-func near_campfire(t: Vector2i, radius: int = 5) -> bool:
+## True if a tile is within warmth range of a finished campfire.
+func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
 	for b in buildings:
 		if b.done and b.kind == "campfire" and Defs.tile_dist(t, Vector2i(b.x, b.y)) <= radius:
 			return true
 	return false
+
+func campfire_tiles() -> Array:
+	var out: Array = []
+	for b in buildings:
+		if b.done and b.kind == "campfire":
+			out.append(Vector2i(b.x, b.y))
+	return out
+
+func agent(id: int):
+	for a in agents:
+		if a.id == id:
+			return a
+	return null
+
+func sheltered_count() -> int:
+	var n := 0
+	for a in agents:
+		if a.inside:
+			n += 1
+	return n
+
+func downed_count() -> int:
+	var n := 0
+	for a in agents:
+		if a.down:
+			n += 1
+	return n
+
+func _slots_used(shelter_id: int) -> int:
+	var n := 0
+	for a in agents:
+		if a.sh == shelter_id:
+			n += 1
+	return n
+
+## Hunting: food straight into the stockpile (capped by storage). Returns what fitted.
+func add_food(n: int) -> int:
+	var got := mini(n, maxi(0, capacity() - stock_total() - storage_incoming))
+	stock[R.FOOD] += got
+	produced[R.FOOD] += n
+	return got
+
+func _event(msg: String) -> void:
+	events.append(msg)
+	if events.size() > 20:
+		events.pop_front()
+
+## Damage a colonist. Hard: at 0 hp they die (now, or when `defer`, by the caller; returns
+## true). Chill/Peaceful: at 0 hp they are downed instead and never die.
+func hurt(a: Dictionary, dmg: int, cause: String, defer: bool = false) -> bool:
+	if dmg <= 0 or a.hp <= 0 and difficulty == Defs.Difficulty.HARD:
+		return false
+	a.hp -= dmg
+	if a.hp > 0:
+		return false
+	if difficulty == Defs.Difficulty.HARD:
+		if not defer:
+			_kill(a, cause)
+		return true
+	a.hp = 0
+	if not a.down:
+		a.down = true
+		_event("A colonist is down (%s). They recover in a shelter." % cause)
+	return false
+
+func _kill(a: Dictionary, cause: String) -> void:
+	_release(a)
+	if a.b != 0:
+		var b = building(a.b)
+		if b != null:
+			b.workers -= 1
+	agents.erase(a)
+	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
 func placement_error(kind: String, x: int, y: int) -> String:
@@ -291,6 +377,7 @@ func step(now: int) -> void:
 	_paths_left = PATHS_PER_TICK
 	if now % 30 == 0:
 		_tick_regrow()
+		_tick_health()
 	_tick_food()
 	for a in agents:
 		_tick_agent(a)
@@ -320,9 +407,45 @@ func _tick_regrow() -> void:
 		if world.tile(p.x, p.y) == e[1] and not world.blocked.has(k):
 			world.set_tile(p.x, p.y, e[2])
 
+## Once a second: cold exposure, storm damage (Hard), healing, getting back up.
+func _tick_health() -> void:
+	var dead: Array = []
+	for a in agents:
+		var warm: bool = a.inside or near_campfire(_agent_tile(a))
+		var dmg := 0
+		var cause := "the cold"
+		if cold_now and not warm:
+			a.cold += 1
+			if a.cold > Defs.COLD_GRACE:
+				dmg += Defs.COLD_DMG[difficulty]
+		else:
+			a.cold = maxi(0, a.cold - 3)
+		if storm_now and not a.inside and Defs.STORM_DMG[difficulty] > 0:
+			dmg += Defs.STORM_DMG[difficulty]
+			cause = "the storm"
+		if dmg > 0:
+			if hurt(a, dmg, cause, true):
+				dead.append([a, cause])
+		elif a.hp < Defs.COLONIST_HP and (warm or not cold_now):
+			a.hp = mini(Defs.COLONIST_HP, a.hp + (Defs.HEAL_SHELTER if a.inside else Defs.HEAL_WARM))
+		if a.down and a.hp >= Defs.DOWN_UP_HP:
+			a.down = false
+	for e in dead:
+		_kill(e[0], e[1])
+
 func _tick_agent(a: Dictionary) -> void:
 	a.px = a.x
 	a.py = a.y
+	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
+	var k: String = a.task.get("k", "")
+	if night_call or a.down:
+		if k != "shelter":
+			_release(a)
+			a.wait = 0
+			a.task = {"k": "shelter", "s": "go"}
+	elif k == "shelter":
+		_release(a)            # morning / storm over: come out and get back to work
+		a.wait = 0
 	if a.wait > 0:
 		a.wait -= 1
 		return
@@ -354,6 +477,13 @@ func _move(a: Dictionary) -> void:
 	var dx := Defs.wrap_delta_sub(tx, a.x)
 	var dy: int = ty - a.y
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	var pct := move_pct
+	if a.cold > 0:
+		pct = pct * Defs.COLD_SLOW_PCT / 100
+	if a.down:
+		pct = pct * Defs.DOWN_SPEED_PCT / 100
+	if pct < 100:
+		sp = maxi(1, sp * pct / 100)
 	a.x = posmod(a.x + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
 	a.y += clampi(dy, -sp, sp)
 	if a.x == tx and a.y == ty:
@@ -594,10 +724,24 @@ func _go(a: Dictionary) -> void:
 			if world.passable(p.x, p.y):
 				goals[t.t] = true
 			aim = p
+		"shelter":
+			var b = _refuge(a)
+			if b == null:
+				a.wait = 30
+				return
+			t.dest = b.id
+			if b.kind == "shelter":
+				a.sh = b.id
+			goals = _ring_goals(b)
+			aim = center(b)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
 	var path = Pathfind.find(world, _agent_tile(a), goals, aim)
+	if path == null and t.k == "shelter":
+		a.sh = 0                 # can't get there: huddle where you are until the call ends
+		t.w = true
+		return
 	if path == null:
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
@@ -667,9 +811,40 @@ func _arrive(a: Dictionary) -> void:
 		"wander":
 			_end(a)
 			a.wait = WANDER_WAIT + rng.randi_range(0, 60)
+		"shelter":
+			var b = building(int(t.get("dest", 0)))
+			if b == null:
+				_release(a)
+				return
+			a.inside = b.kind == "shelter"
+			t.w = true             # stay until the call is over (see _tick_agent)
+
+## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
+## with room, else the nearest campfire (warm, lit), else the nearest storage (cold, dark).
+func _refuge(a: Dictionary):
+	if a.sh != 0 and building(a.sh) != null:
+		return building(a.sh)
+	var at := _agent_tile(a)
+	var best = null
+	var best_d := 1 << 30
+	for kind in ["shelter", "campfire"]:
+		for b in buildings:
+			if not b.done or b.kind != kind:
+				continue
+			if kind == "shelter" and _slots_used(b.id) >= Defs.SHELTER_CAP:
+				continue
+			var d := Defs.tile_dist(at, center(b))
+			if d < best_d:
+				best = b
+				best_d = d
+		if best != null:
+			return best
+	return _nearest_storage(a)
 
 func _work(a: Dictionary) -> void:
 	var t: Dictionary = a.task
+	if t.k == "shelter":
+		return                     # sitting it out
 	var prod := productivity()
 	if t.k == "build":
 		var b = building(t.b)
@@ -837,6 +1012,9 @@ func _release(a: Dictionary) -> void:
 					var b = building(t.b)
 					if b != null:
 						b.inp[R.LOGS] += 1
+			"shelter":
+				a.sh = 0
+				a.inside = false
 	_end(a)
 
 func _abort(a: Dictionary) -> void:
@@ -945,6 +1123,8 @@ func from_dict(d0: Dictionary) -> void:
 	eat_timer = d.eat_timer
 	hunger = d.hunger
 	produced = d.produced
+	for a in agents:
+		a.merge(_agent_v3(), false)     # v2 saves: colonists come back healthy and outside
 	_by_id.clear()
 	world.blocked.clear()
 	for b in buildings:

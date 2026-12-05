@@ -1,0 +1,392 @@
+extends RefCounted
+## Creatures (stage 1B). Plain-Dict agents in id order, stepped by Sim after the hazards and
+## before the colony. Never touches nodes, Input or wall-clock; randomness = the sim's RNG.
+##  - Grazer (peaceful): wanders in small herds on grassland; the hero can hunt it (it and its
+##    herd flee when hit); a kill puts food straight into the stockpile. Spawning keeps a few
+##    around the colony (and around the hero when he is away from it).
+##  - Night stalker (hostile): spawns at night (not on Peaceful) away from campfire light and
+##    outside SAFE_RADIUS of the crate, hunts the nearest hero/colonist, never steps into
+##    campfire light, and runs off and despawns at dawn.
+## Local only: creatures spawn around the hero and the colony and are removed when far from
+## both. Movement is a straight line with per-axis and sideways fallbacks (no A*): cheap.
+##
+## Creature fields: id, k (Defs.Creature), x, y, px, py (SUB; px/py = last tick, for render
+## interpolation), hp, s (state: idle/walk/flee for grazers, hunt/leave/gone for stalkers),
+## tx, ty (walk target, SUB), t (state timer), ax, ay (herd anchor tile), cd (bite cooldown),
+## hit (hit-flash ticks), stun, sd (sideways-slide direction), tg (target: -1 none, 0 hero,
+## else a colonist id).
+
+const Defs = preload("res://sim/defs.gd")
+const T = Defs.Terrain
+const C = Defs.Creature
+const SUB := Defs.SUB
+
+var list: Array = []
+var next_id := 1
+var spawn_timer := 0
+var night_ticks := 0        # ticks since nightfall (first stalker waits a little)
+
+var _fires: Array = []      # derived each tick: finished campfire tiles
+
+func step(sim) -> void:
+	_fires = sim.colony.campfire_tiles()
+	var night: bool = sim.is_night()
+	night_ticks = night_ticks + 1 if night else 0
+	spawn_timer -= 1
+	if spawn_timer <= 0:
+		spawn_timer = Defs.CREATURE_SPAWN_EVERY
+		_spawn(sim, night)
+	var gone: Array = []
+	for c in list:
+		c.px = c.x
+		c.py = c.y
+		if c.hit > 0:
+			c.hit -= 1
+		if c.k == C.GRAZER:
+			_tick_grazer(sim, c)
+		else:
+			_tick_stalker(sim, c, night)
+		if c.hp <= 0 or c.s == "gone" or _far(sim, c):
+			gone.append(c)
+	for c in gone:
+		list.erase(c)
+
+# --- Queries ----------------------------------------------------------------------------
+
+static func tile_of(c: Dictionary) -> Vector2i:
+	return Vector2i(c.x / SUB, c.y / SUB)
+
+func count(kind: int) -> int:
+	var n := 0
+	for c in list:
+		if c.k == kind:
+			n += 1
+	return n
+
+func count_near(kind: int, at: Vector2i, r: int) -> int:
+	var n := 0
+	for c in list:
+		if c.k == kind and Defs.tile_dist(tile_of(c), at) <= r:
+			n += 1
+	return n
+
+func by_id(id: int):
+	for c in list:
+		if c.id == id:
+			return c
+	return null
+
+## True if a campfire lights this tile (night stalkers never step into it).
+func lit(p: Vector2i) -> bool:
+	for f: Vector2i in _fires:
+		if Defs.tile_dist(p, f) <= Defs.LIGHT_RADIUS:
+			return true
+	return false
+
+static func _sub_dist(ax: int, ay: int, bx: int, by: int) -> int:
+	return maxi(absi(Defs.wrap_delta_sub(ax, bx)), absi(ay - by))
+
+## The creature the hero's swing hits: `prefer` if it is in reach, else the nearest in reach.
+func in_reach(sim, prefer: int):
+	var best = null
+	var best_d := Defs.HERO_ATTACK_REACH + 1
+	for c in list:
+		var d := _sub_dist(c.x, c.y, sim.hero_x, sim.hero_y)
+		if d > Defs.HERO_ATTACK_REACH:
+			continue
+		if c.id == prefer:
+			return c
+		if d < best_d:
+			best = c
+			best_d = d
+	return best
+
+func _far(sim, c: Dictionary) -> bool:
+	var p := tile_of(c)
+	return Defs.tile_dist(p, sim.hero_tile()) > Defs.CREATURE_DESPAWN \
+		and Defs.tile_dist(p, sim.colony.home) > Defs.CREATURE_DESPAWN
+
+# --- Spawning ---------------------------------------------------------------------------
+
+func _spawn(sim, night: bool) -> void:
+	var hero: Vector2i = sim.hero_tile()
+	var home: Vector2i = sim.colony.home
+	var away: bool = Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE
+	if count(C.GRAZER) < Defs.GRAZER_MAX:
+		if count_near(C.GRAZER, home, Defs.CREATURE_ZONE) < Defs.GRAZER_HOME_MIN:
+			_spawn_herd(sim, home)
+		elif away and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
+			_spawn_herd(sim, hero)
+	var per: int = Defs.STALKER_PER_ZONE[sim.difficulty]
+	if not night or per <= 0 or night_ticks < Defs.STALKER_FIRST_SPAWN:
+		return
+	var zones: Array = [hero]
+	if away:
+		zones.append(home)
+	for z: Vector2i in zones:
+		if count_near(C.STALKER, z, Defs.CREATURE_ZONE) < per:
+			var p := _find_spot(sim, z, 22, 34, C.STALKER)
+			if p.x >= 0:
+				spawn(C.STALKER, p)
+
+func _spawn_herd(sim, around: Vector2i) -> void:
+	var p := _find_spot(sim, around, 16, 40, C.GRAZER)
+	if p.x < 0:
+		return
+	var n: int = sim.rng.randi_range(2, 4)
+	var made := 0
+	for off in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 1)]:
+		if made >= n:
+			break
+		var q := Vector2i(posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y)
+		if sim.world.passable(q.x, q.y):
+			var c := spawn(C.GRAZER, q)
+			c.ax = p.x
+			c.ay = p.y
+			c.t = sim.rng.randi_range(10, 120)
+			made += 1
+
+## A random tile rmin..rmax (Chebyshev) from `center` that suits the kind, or (-1, -1).
+func _find_spot(sim, center: Vector2i, rmin: int, rmax: int, kind: int) -> Vector2i:
+	var w = sim.world
+	for i in 12:
+		var dx: int = sim.rng.randi_range(-rmax, rmax)
+		var dy: int = sim.rng.randi_range(-rmax, rmax)
+		if maxi(absi(dx), absi(dy)) < rmin:
+			continue
+		var p := Vector2i(posmod(center.x + dx, Defs.WORLD_W), center.y + dy)
+		if not w.passable(p.x, p.y):
+			continue
+		if kind == C.GRAZER:
+			if w.tile(p.x, p.y) != T.GRASS:
+				continue
+		else:
+			if Defs.tile_dist(p, sim.colony.home) <= Defs.SAFE_RADIUS or lit(p) \
+					or Defs.tile_dist(p, sim.hero_tile()) < 16:
+				continue
+		return p
+	return Vector2i(-1, -1)
+
+## Adds a creature at a tile (spawning; tests and the bench call it directly too).
+func spawn(kind: int, p: Vector2i) -> Dictionary:
+	var x := posmod(p.x, Defs.WORLD_W) * SUB + SUB / 2
+	var y := p.y * SUB + SUB / 2
+	var c := {"id": next_id, "k": kind, "x": x, "y": y, "px": x, "py": y,
+		"hp": Defs.GRAZER_HP if kind == C.GRAZER else Defs.STALKER_HP,
+		"s": "idle" if kind == C.GRAZER else "hunt", "tx": x, "ty": y, "t": 0,
+		"ax": posmod(p.x, Defs.WORLD_W), "ay": p.y, "cd": 0, "hit": 0, "stun": 0, "sd": 0, "tg": -1}
+	next_id += 1
+	list.append(c)
+	return c
+
+# --- Behaviour ------------------------------------------------------------------------------
+
+func _tick_grazer(sim, c: Dictionary) -> void:
+	match c.s:
+		"idle":
+			c.t -= 1
+			if c.t <= 0:
+				var p := Vector2i(posmod(c.ax + sim.rng.randi_range(-5, 5), Defs.WORLD_W), c.ay + sim.rng.randi_range(-5, 5))
+				if sim.world.passable(p.x, p.y):
+					c.tx = p.x * SUB + SUB / 2
+					c.ty = p.y * SUB + SUB / 2
+					c.s = "walk"
+				else:
+					c.t = 30
+		"walk":
+			if _toward(sim, c, c.tx, c.ty, Defs.GRAZER_SPEED, false) != 1:
+				c.s = "idle"
+				c.t = sim.rng.randi_range(60, 200)
+		"flee":
+			c.t -= 1
+			_away(sim, c, sim.hero_x, sim.hero_y, Defs.GRAZER_FLEE_SPEED, false)
+			if c.t <= 0:
+				var p := tile_of(c)
+				c.s = "idle"
+				c.t = 45
+				c.ax = p.x
+				c.ay = p.y
+
+func _tick_stalker(sim, c: Dictionary, night: bool) -> void:
+	if c.cd > 0:
+		c.cd -= 1
+	var home: Vector2i = sim.colony.home
+	if not night:
+		# Dawn: run off (away from the colony) and vanish.
+		if c.s != "leave":
+			c.s = "leave"
+			c.t = Defs.DAWN_LEAVE_TICKS
+		c.t -= 1
+		_away(sim, c, home.x * SUB + SUB / 2, home.y * SUB + SUB / 2, Defs.STALKER_SPEED * 3 / 2, false)
+		if c.t <= 0:
+			c.s = "gone"
+		return
+	var here := tile_of(c)
+	if lit(here):
+		# A campfire was lit next to it: back out of the light first.
+		var f := _nearest_fire(here)
+		_away(sim, c, f.x * SUB + SUB / 2, f.y * SUB + SUB / 2, Defs.STALKER_SPEED, false)
+		return
+	if c.stun > 0:
+		c.stun -= 1
+		return
+	if (sim.tick + c.id) % 15 == 0 or not _target_ok(sim, c):
+		_retarget(sim, c)
+	var tgt := _target_pos(sim, c)
+	var speed := Defs.STALKER_SPEED if c.tg >= 0 else Defs.STALKER_SPEED / 2
+	if _sub_dist(c.x, c.y, tgt.x, tgt.y) > Defs.STALKER_BITE_REACH:
+		_toward(sim, c, tgt.x, tgt.y, speed, true)
+	if c.tg >= 0 and c.cd <= 0 and _sub_dist(c.x, c.y, tgt.x, tgt.y) <= Defs.STALKER_BITE_REACH:
+		c.cd = Defs.STALKER_BITE_TICKS
+		var dmg: int = Defs.STALKER_DMG[sim.difficulty]
+		if c.tg == 0:
+			sim.hurt_hero(dmg, "a night stalker")
+		else:
+			var a = sim.colony.agent(c.tg)
+			if a != null:
+				sim.colony.hurt(a, dmg, "a night stalker")
+
+func _nearest_fire(p: Vector2i) -> Vector2i:
+	var best: Vector2i = _fires[0]
+	for f: Vector2i in _fires:
+		if Defs.tile_dist(p, f) < Defs.tile_dist(p, best):
+			best = f
+	return best
+
+## Hero (0) or a colonist out in the open, not downed, not in campfire light.
+func _valid_target(sim, tg: int) -> bool:
+	if tg == 0:
+		return sim.hero_down == 0 and not lit(sim.hero_tile())
+	var a = sim.colony.agent(tg)
+	return a != null and not a.inside and not a.down and a.hp > 0 \
+		and not lit(Vector2i(a.x / SUB, a.y / SUB))
+
+func _target_ok(sim, c: Dictionary) -> bool:
+	return c.tg < 0 or _valid_target(sim, c.tg)
+
+func _retarget(sim, c: Dictionary) -> void:
+	var here := tile_of(c)
+	c.tg = -1
+	var best_d := Defs.STALKER_AGGRO + 1
+	if _valid_target(sim, 0):
+		var d := Defs.tile_dist(here, sim.hero_tile())
+		if d < best_d:
+			best_d = d
+			c.tg = 0
+	for a in sim.colony.agents:
+		var d := Defs.tile_dist(here, Vector2i(a.x / SUB, a.y / SUB))
+		if d < best_d and _valid_target(sim, a.id):
+			best_d = d
+			c.tg = a.id
+
+## Where it is heading (SUB): its target, else prowl toward the hero (or the colony if he is down).
+func _target_pos(sim, c: Dictionary) -> Vector2i:
+	if c.tg == 0 or (c.tg < 0 and sim.hero_down == 0):
+		return Vector2i(sim.hero_x, sim.hero_y)
+	if c.tg > 0:
+		var a = sim.colony.agent(c.tg)
+		if a != null:
+			return Vector2i(a.x, a.y)
+	var h: Vector2i = sim.colony.home
+	return Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2)
+
+## The hero hit it. Grazers (and their herd) flee, or die and feed the colony; stalkers reel back.
+func hit(sim, c: Dictionary, dmg: int) -> void:
+	c.hp -= dmg
+	c.hit = 6
+	if c.k == C.GRAZER:
+		if c.hp <= 0:
+			var got: int = sim.colony.add_food(Defs.GRAZER_FOOD)
+			sim.event("Hunted a grazer: +%d food%s" % [got, "" if got == Defs.GRAZER_FOOD else " (storage full)"])
+			return
+		var here := tile_of(c)
+		for o in list:
+			if o.k == C.GRAZER and o.hp > 0 and Defs.tile_dist(tile_of(o), here) <= 8:
+				o.s = "flee"
+				o.t = Defs.GRAZER_FLEE_TICKS
+	else:
+		c.stun = 8
+		_away(sim, c, sim.hero_x, sim.hero_y, SUB / 2, true)    # knock-back
+		if c.hp <= 0:
+			sim.event("Night stalker slain.")
+
+# --- Movement -------------------------------------------------------------------------------
+
+## Step away from a point (SUB).
+func _away(sim, c: Dictionary, fx: int, fy: int, speed: int, avoid_light: bool) -> void:
+	var dx := signi(Defs.wrap_delta_sub(c.x, fx))
+	var dy := signi(c.y - fy)
+	if dx == 0 and dy == 0:
+		dx = 1
+	_toward(sim, c, c.x + dx * SUB * 4, c.y + dy * SUB * 4, speed, avoid_light)
+
+## One step toward (tx, ty) in SUB. 0 = already there, 1 = moved, 2 = blocked.
+## Tries the straight step, then each axis alone, then slides sideways (keeping the same side
+## while blocked) so creatures work their way around obstacles without path searches.
+func _toward(sim, c: Dictionary, tx: int, ty: int, speed: int, avoid_light: bool) -> int:
+	var dx := Defs.wrap_delta_sub(tx, c.x)
+	var dy: int = ty - c.y
+	if dx == 0 and dy == 0:
+		return 0
+	var sp := speed if (dx == 0 or dy == 0) else maxi(1, speed * 7 / 10)
+	var mx := clampi(dx, -sp, sp)
+	var my := clampi(dy, -sp, sp)
+	if _try(sim, c, mx, my, avoid_light):
+		c.sd = 0
+		return 1
+	if (mx != 0 and _try(sim, c, mx, 0, avoid_light)) or (my != 0 and _try(sim, c, 0, my, avoid_light)):
+		return 1
+	if c.sd == 0:
+		c.sd = 1 if sim.rng.randi_range(0, 1) == 0 else -1
+	if _try(sim, c, -signi(my) * c.sd * speed, signi(mx) * c.sd * speed, avoid_light):
+		return 1
+	c.sd = -c.sd
+	return 2
+
+func _try(sim, c: Dictionary, mx: int, my: int, avoid_light: bool) -> bool:
+	if mx == 0 and my == 0:
+		return false
+	var nx := posmod(c.x + mx, Defs.WORLD_W_SUB)
+	var ny: int = c.y + my
+	if ny < 0:
+		return false
+	var p := Vector2i(nx / SUB, ny / SUB)
+	if not sim.world.passable(p.x, p.y):
+		return false
+	if avoid_light and lit(p) and not lit(tile_of(c)):
+		return false
+	c.x = nx
+	c.y = ny
+	return true
+
+# --- Save / hash ---------------------------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	return {"list": list.duplicate(true), "next_id": next_id, "spawn_timer": spawn_timer, "night_ticks": night_ticks}
+
+func from_dict(d0: Dictionary) -> void:
+	var d: Dictionary = _ints(d0)
+	list = d.get("list", [])
+	next_id = int(d.get("next_id", 1))
+	spawn_timer = int(d.get("spawn_timer", 0))
+	night_ticks = int(d.get("night_ticks", 0))
+
+func canonical() -> String:
+	return JSON.stringify(to_dict(), "", true)
+
+## JSON turns ints into floats; creature state has no real floats.
+static func _ints(v):
+	match typeof(v):
+		TYPE_FLOAT:
+			return int(v)
+		TYPE_ARRAY:
+			var out: Array = []
+			for e in v:
+				out.append(_ints(e))
+			return out
+		TYPE_DICTIONARY:
+			var out := {}
+			for k in v:
+				out[k] = _ints(v[k])
+			return out
+	return v
