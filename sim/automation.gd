@@ -1,0 +1,201 @@
+extends RefCounted
+## Stage 3 automation rules, per building (fields on the building dict, saved with it):
+## `target` (workers stop while storage holds >= target of the output), `restock` (haulers keep
+## this many of each input in the buffer, staffed or not), `prio` (0 low / 1 normal / 2 high:
+## haulers and auto-assign serve high first, low last), plus the colony-wide `auto_assign`.
+## Static helpers over the colony; the colony calls them from its thinking hooks.
+
+const Defs = preload("res://sim/defs.gd")
+const R = Defs.Res
+
+const RULE_TECH := {"target": "work_orders", "prio": "work_orders", "restock": "logistics", "auto_assign": "logistics"}
+
+static func prio(b: Dictionary) -> int:
+	return int(b.get("prio", 1))
+
+## The resource a building makes (what its target counts), -1 if none.
+static func output_res(c, b: Dictionary) -> int:
+	var d := Defs.bdef(b.kind)
+	if d.has("gather"):
+		return int(Defs.GATHER[d.gather[0]][0])
+	if d.has("recipe"):
+		return int(d.recipe.out)
+	if d.has("craft"):
+		var out = d.craft.out
+		if typeof(out) == TYPE_INT:
+			return int(out)
+		if String(out) == "deposit":
+			return int(b.get("ore", -1))
+		return -1
+	match b.kind:
+		"farm":
+			return R.WHEAT if c.grows_wheat() else R.FOOD
+		"ranch":
+			return R.WOOL
+	return -1
+
+## Inputs per work cycle: Array of [res, n].
+static func inputs(b: Dictionary) -> Array:
+	var d := Defs.bdef(b.kind)
+	if d.has("recipe"):
+		return [[int(d.recipe["in"]), int(d.recipe.in_n)]]
+	if d.has("craft"):
+		return d.craft.ins
+	return []
+
+static func input_list(_c, b: Dictionary) -> Array:
+	return inputs(b)
+
+static func target_reached(c, b: Dictionary) -> bool:
+	var t := int(b.get("target", 0))
+	if t <= 0:
+		return false
+	var r := output_res(c, b)
+	return r >= 0 and int(c.stock[r]) >= t
+
+## Input buffer size haulers fill to: the restock rule, else the recipe's cap.
+static func in_cap(b: Dictionary) -> int:
+	var n := int(b.get("restock", 0))
+	if n > 0:
+		return n
+	var d := Defs.bdef(b.kind)
+	var rc: Dictionary = d.get("recipe", d.get("craft", {}))
+	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP))
+
+## Command: set a rule on a building. "" = done, else why not.
+static func set_rule(c, id: int, rule: String, v: int) -> String:
+	var b = c.building(id)
+	if b == null:
+		return "no such building"
+	if not c.tech.rule_unlocked(RULE_TECH[rule]):
+		return "research %s first" % c.tech.name_of(RULE_TECH[rule])
+	match rule:
+		"target":
+			if output_res(c, b) < 0:
+				return "it makes nothing to count"
+			v = clampi(v, 0, Defs.TARGET_MAX)
+		"restock":
+			if inputs(b).is_empty():
+				return "it takes no inputs"
+			v = clampi(v, 0, Defs.RESTOCK_MAX)
+		"prio":
+			v = clampi(v, 0, 2)
+	if (rule == "prio" and v == 1) or (rule != "prio" and v == 0):
+		b.erase(rule)                   # default: keep the dict (and old saves) unchanged
+	else:
+		b[rule] = v
+	return ""
+
+static func set_auto_assign(c, on: bool) -> String:
+	if on and not c.tech.rule_unlocked(RULE_TECH.auto_assign):
+		return "research %s first" % c.tech.name_of(RULE_TECH.auto_assign)
+	c.auto_assign = on
+	return ""
+
+# --- Hauling (idle colonists) -------------------------------------------------------------
+
+## Before the normal hauling steps: repairs (1 part to a worn machine), then high-priority
+## buildings' outputs and inputs.
+static func idle_first(c, a: Dictionary) -> bool:
+	if c.stock[R.PARTS] - c.stock_reserved[R.PARTS] > 0:
+		for b in c.buildings:
+			if b.done and int(b.get("wear", 0)) >= Defs.WEAR_REPAIR_AT and b.inp[R.PARTS] + b.inp_inc[R.PARTS] == 0 \
+					and not c._skip_unreachable(b):
+				c.stock_reserved[R.PARTS] += 1
+				b.inp_inc[R.PARTS] += 1
+				a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": R.PARTS, "n": 1}
+				return true
+	return _serve(c, a, 2)
+
+## After the normal steps: stage 3 buildings' inputs and restock rules (normal priority), then
+## low-priority buildings.
+static func idle_last(c, a: Dictionary) -> bool:
+	return _serve(c, a, 1) or _serve(c, a, 0)
+
+## Serve buildings of one priority: empty outputs (>= 1; normal ones are emptied by the colony's
+## own step at >= 3), then fill inputs (emptiest first).
+static func _serve(c, a: Dictionary, p: int) -> bool:
+	for b in c.buildings:
+		if not b.done or prio(b) != p or c._skip_unreachable(b) or int(b.get("fire", 0)) > 0:
+			continue
+		if p != 1 and int(Defs.bdef(b.kind).cap) > 0 and c._haul_out(a, b, 1):
+			return true
+		if _wants_inputs(c, b, p) and _feed(c, a, b):
+			return true
+	return false
+
+static func _wants_inputs(c, b: Dictionary, p: int) -> bool:
+	var d := Defs.bdef(b.kind)
+	if inputs(b).is_empty():
+		return false
+	if int(b.get("restock", 0)) > 0:
+		return true
+	if b.workers <= 0 or target_reached(c, b):
+		return false
+	if d.has("recipe"):
+		return p != 1                     # normal-priority recipe buildings: the colony's step 4
+	if d.has("craft") and String(d.craft.out) == "research" and c.tech.current == "":
+		return false
+	return true
+
+static func _feed(c, a: Dictionary, b: Dictionary) -> bool:
+	var best := -1
+	var best_have := 1 << 30
+	for e in inputs(b):
+		var r: int = e[0]
+		var have: int = b.inp[r] + b.inp_inc[r]
+		if have < in_cap(b) and c.stock[r] - c.stock_reserved[r] > 0 and have < best_have:
+			best = r
+			best_have = have
+	return best >= 0 and c._haul_in(a, b, best)
+
+# --- Auto-assign ----------------------------------------------------------------------------
+
+## Every AUTO_ASSIGN_TICKS while on: free the workers of buildings at their target, then fill
+## open jobs from idle colonists by priority (fewest workers first, then id), keeping some idle
+## for hauling; a high-priority opening may take a worker from a low-priority building.
+static func tick(c) -> void:
+	for b in c.buildings:
+		if b.done and b.workers > 0 and target_reached(c, b):
+			c.set_workers(b.id, 0)
+	var keep := maxi(1, c.agents.size() / Defs.AUTO_IDLE_PER)
+	var open: Array = []
+	for b in c.buildings:
+		if b.done and b.workers < int(Defs.bdef(b.kind).cap) and _can_work(c, b):
+			open.append(b)
+	var guard := 0
+	while not open.is_empty() and guard < 64:
+		guard += 1
+		var pick = null
+		for b in open:
+			if pick == null or prio(b) > prio(pick) or (prio(b) == prio(pick) and b.workers < pick.workers):
+				pick = b
+		var idle: int = c.idle_count()
+		if idle <= keep:
+			if prio(pick) == 2:
+				_steal_for(c, pick)
+			return
+		var before: int = pick.workers
+		c.set_workers(pick.id, before + 1)
+		if pick.workers == before or pick.workers >= int(Defs.bdef(pick.kind).cap):
+			open.erase(pick)
+
+static func _steal_for(c, b: Dictionary) -> void:
+	for i in range(c.buildings.size() - 1, -1, -1):
+		var o: Dictionary = c.buildings[i]
+		if o.done and o.workers > 0 and prio(o) == 0:
+			c.set_workers(o.id, o.workers - 1)
+			c.set_workers(b.id, b.workers + 1)
+			return
+
+static func _can_work(c, b: Dictionary) -> bool:
+	if target_reached(c, b) or int(b.get("fire", 0)) > 0 or c._skip_unreachable(b):
+		return false
+	var d := Defs.bdef(b.kind)
+	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
+		return false
+	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
+		return false
+	if d.has("craft") and String(d.craft.out) == "research" and c.tech.current == "":
+		return false
+	return true
