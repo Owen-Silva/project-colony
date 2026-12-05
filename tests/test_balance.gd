@@ -1,0 +1,503 @@
+extends RefCounted
+## Balance targets (DESIGN pillar 1, "chill but rewarding"), measured with a scripted player at human pacing.
+## Quick run (default, a few seconds): seed 1 Chill from landing to the first planks, and the Hard first night with
+## nobody sheltered. Full matrix (seeds 1-3 x Peaceful/Chill/Hard, 50 game min each, + the hunter yield):
+## COLONY_BALANCE=1, or tools/cloud_balance.sh through cloudtest (about 3 min of CPU). One "BALANCE ..." line per run.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+const T = Defs.Terrain
+const R = Defs.Res
+
+## Target windows (game minutes unless noted; lead brief 12-05).
+const PLANKS_WIN := [8.0, 12.0]       # first sawmill planks
+const CHAIN_WIN := [30.0, 45.0]       # first bread or cloth (a working stage 2 chain)
+const SETTLER_WIN := [15.0, 25.0]     # first new settler (housing + food surplus)
+const HARD_DANGER_WIN := [100, 150]   # Hard, nobody sheltered: seconds from nightfall to the first death
+const HUNT_RATIO_WIN := [1.0, 3.0]    # a full-time daytime hunter feeds this many times the colony's need
+
+## The sensible player's build order: [kind, near terrains, workers]. Stage 1, then housing and the stage 2 chains.
+const PLAN := [
+	["woodcutter", [T.FOREST], 1], ["forager", [T.BUSH], 1], ["shelter", [], 0], ["shelter", [], 0],
+	["campfire", [], 0], ["quarry", [T.ROCK, T.BOULDER], 1], ["storage", [], 0], ["sawmill", [], 1],
+	["house", [], 0], ["farm", [], 1], ["ranch", [], 1], ["weaver", [], 1], ["mason", [], 1],
+	["mill", [], 1], ["bakery", [], 1], ["campfire", [], 0], ["storage", [], 0], ["house", [], 0],
+]
+## Human pacing: the player re-plans every THINK s and places the first affordable of the next LOOKAHEAD plan items
+## (one site at a time); after each pack deposit the hero idles REST s (reading panels, placing, looking around), so
+## he gathers about half the time.
+const THINK_TICKS := 30 * 10
+const LOOKAHEAD := 3
+## Workers come off these buildings while their goods pile up: kind -> [res, park at, restaff below].
+const PARK := {"quarry": [R.STONE, 60, 20], "sawmill": [R.PLANKS, 100, 40]}
+const REST_TICKS := 30 * 60
+
+func _quick_only() -> bool:
+	return OS.get_environment("COLONY_BALANCE") != "1"
+
+# --- Tests ---------------------------------------------------------------------------------------
+
+func test_balance_first_planks_quick(t) -> void:
+	var p := Player.new(1, Defs.Difficulty.CHILL)
+	p.run(30 * 60 * 14, "planks")
+	var m: Dictionary = p.metrics()
+	print("BALANCE quick %s" % [m])
+	t.check(_in(m.planks, PLANKS_WIN), "seed 1 Chill: first planks at %s min, want %s" % [m.planks, PLANKS_WIN])
+	t.check(m.deaths == 0, "seed 1 Chill: %d deaths before the first planks" % m.deaths)
+
+func test_balance_hard_first_night(t) -> void:
+	var r := _hard_night(1)
+	print("BALANCE hard_night seed=1 %s" % [r])
+	t.check(r.death_s >= HARD_DANGER_WIN[0] and r.death_s <= HARD_DANGER_WIN[1],
+		"Hard, nobody sheltered: first death %s s after nightfall, want %s" % [r.death_s, HARD_DANGER_WIN])
+
+func test_balance_matrix(t) -> void:
+	if _quick_only():
+		print("SKIP test_balance.gd:test_balance_matrix (COLONY_BALANCE=1 or tools/cloud_balance.sh runs it)")
+		return
+	for sd in [1, 2, 3]:
+		var r := _hard_night(sd)
+		print("BALANCE hard_night seed=%d %s" % [sd, r])
+		t.check(r.death_s >= HARD_DANGER_WIN[0] and r.death_s <= HARD_DANGER_WIN[1], "seed %d Hard night: %s" % [sd, r])
+		for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+			var p := Player.new(sd, diff)
+			p.run(30 * 60 * 50, "")
+			var m: Dictionary = p.metrics()
+			print("BALANCE seed=%d diff=%s %s" % [sd, Defs.DIFFICULTY_NAMES[diff], m])
+			var tag := "seed %d %s" % [sd, Defs.DIFFICULTY_NAMES[diff]]
+			t.check(_in(m.planks, PLANKS_WIN), "%s: planks %s" % [tag, m.planks])
+			t.check(_in(m.chain, CHAIN_WIN), "%s: chain %s" % [tag, m.chain])
+			t.check(_in(m.settler, SETTLER_WIN), "%s: settler %s" % [tag, m.settler])
+			t.check(m.deaths == 0 and m.hunger_max == 0, "%s: deaths %d hunger %d" % [tag, m.deaths, m.hunger_max])
+	for sd in [1, 3]:   # seed 2's grazers sit behind a wall the straight-line chase can't pass (QA-1)
+		var h := Player.new(sd, Defs.Difficulty.PEACEFUL)
+		h.hunter = true
+		h.run(30 * 60 * 30, "")
+		var m: Dictionary = h.metrics()
+		print("BALANCE hunter seed=%d %s" % [sd, m])
+		t.check(m.hunt_ratio >= HUNT_RATIO_WIN[0] and m.hunt_ratio <= HUNT_RATIO_WIN[1], "seed %d hunter ratio %s" % [sd, m.hunt_ratio])
+
+static func _in(v, win: Array) -> bool:
+	return v is float and v >= win[0] and v <= win[1]
+
+## Hard, the landing colony with nothing built and the hero idle at the crate: seconds from nightfall to the first
+## colonist hurt, and to the first death (-1 = nobody died that night).
+func _hard_night(sd: int) -> Dictionary:
+	var s = Sim.new()
+	s.new_game(sd)
+	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.HARD))
+	var pop0: int = s.colony.population()
+	var hurt := -1
+	var died := -1
+	var night_t := -1
+	for i in Defs.DAY_TICKS * 2:
+		s.step()
+		if i % 64 == 0:
+			s.events.clear()
+		if night_t < 0:
+			if s.is_night():
+				night_t = s.tick
+			continue
+		if not s.is_night():
+			break
+		if hurt < 0:
+			for a in s.colony.agents:
+				if int(a.hp) < Defs.COLONIST_HP:
+					hurt = (s.tick - night_t) / 30
+		if died < 0 and s.colony.population() < pop0:
+			died = (s.tick - night_t) / 30
+			break
+	return {"hurt_s": hurt, "death_s": died}
+
+# --- The scripted player ---------------------------------------------------------------------------
+
+class Player extends RefCounted:
+	var s
+	var seed_v := 0
+	var hunter := false          # by day the hero hunts grazers instead of gathering by hand
+	var ids := {}                # plan index -> building id
+	var staffed := {}
+	var parked := {}             # plan index -> true: workers taken off (quarry with stone piling up)
+	var mode := "gather"         # gather | deposit | rest | night
+	var rest_until := 0
+	var target := Vector2i(-1, -1)
+	var gathering := false
+	var path = null
+	var skip := {}               # tile key -> true: targets the hero gave up on
+	var dir := Vector2i.ZERO
+	var att_id := 0
+	var last := Vector2i(-1, -1)
+	var still := 0
+	var fails := 0
+	var first := {}              # metric -> tick
+	var deaths := 0
+	var hunger_max := 0
+	var meat_in := 0             # meat the hero hunted (into his pack)
+	var meals_eaten := 0
+	var day_ticks := 0           # daylight ticks (hunter ratio)
+	var hero_logs := 0           # logs the hero gathered by hand (income split)
+	var trace_every := 0         # > 0: print a timeline row every this many ticks (tuning)
+	var _pop := 0
+
+	func _init(sd: int, diff: int) -> void:
+		seed_v = sd
+		s = Sim.new()
+		s.new_game(sd)
+		s.enqueue(Commands.set_difficulty(0, diff))
+		_pop = s.colony.population()
+
+	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
+	func run(ticks: int, stop: String) -> void:
+		for i in ticks:
+			if i % THINK_TICKS == 0:
+				_think()
+			_hero()
+			var pop0: int = s.colony.population()
+			var meat0: int = s.pack_count(R.MEAT)
+			s.step()
+			if s.pack_count(R.MEAT) > meat0:
+				meat_in += s.pack_count(R.MEAT) - meat0
+			if s.tick % 64 == 0:
+				s.events.clear()
+			var pop: int = s.colony.population()
+			if pop < pop0:
+				deaths += pop0 - pop
+			_note()
+			if not s.is_night():
+				day_ticks += 1
+			if trace_every > 0 and s.tick % trace_every == 0:
+				_trace()
+			if stop != "" and first.has(stop):
+				return
+
+	func _note() -> void:
+		var c = s.colony
+		hunger_max = maxi(hunger_max, int(c.hunger))
+		if not first.has("planks") and c.produced[R.PLANKS] > 0:
+			first["planks"] = s.tick
+		if not first.has("bread") and c.produced[R.BREAD] > 0:
+			first["bread"] = s.tick
+		if not first.has("cloth") and c.produced[R.CLOTH] > 0:
+			first["cloth"] = s.tick
+		if not first.has("chain") and (first.has("bread") or first.has("cloth")):
+			first["chain"] = s.tick
+		if not first.has("settler") and c.population() > Defs.START_COLONISTS:
+			first["settler"] = s.tick
+
+	func _trace() -> void:
+		var c = s.colony
+		var done := 0
+		var site := ""
+		for b in c.buildings:
+			done += int(b.done)
+			if not b.done:
+				site = b.kind
+		print("  t=%4.1f L=%3d S=%3d meals=%3d P=%3d pop=%d/%d hero_L=%d wood_L=%d done=%d site=%s %s pk=%d tg=%s" % [s.tick / 1800.0,
+			c.stock[R.LOGS], c.stock[R.STONE], c.food_meals(), c.stock[R.PLANKS], c.population(), c.housing_capacity(), hero_logs,
+			c.produced[R.LOGS] - hero_logs, done, site, mode, s.pack_total(), target])
+
+	func metrics() -> Dictionary:
+		var out := {"seed": seed_v}
+		for k in ["planks", "settler", "chain", "bread", "cloth"]:
+			out[k] = snappedf(first[k] / 1800.0, 0.1) if first.has(k) else "never"
+		out["deaths"] = deaths
+		out["hunger_max"] = hunger_max
+		out["pop"] = s.colony.population()
+		out["built"] = ids.size()
+		out["food"] = s.colony.food_meals()
+		# Hunter: meals hunted per daylight minute / meals the starting colony eats per minute.
+		var need_per_min := float(Defs.START_COLONISTS) * 1800.0 / Defs.EAT_INTERVAL
+		var hunted_per_min := meat_in * float(Defs.MEAL_VALUE[R.MEAT]) / maxf(1.0, day_ticks / 1800.0)
+		out["hunt_ratio"] = snappedf(hunted_per_min / need_per_min, 0.01)
+		return out
+
+	# --- Building (the player's decisions) ---
+
+	func _think() -> void:
+		var c = s.colony
+		var open_sites := 0
+		for b in c.buildings:
+			open_sites += int(not b.done)
+		var tried := 0
+		for i in PLAN.size():
+			if open_sites > 0 or tried >= LOOKAHEAD:
+				break
+			if ids.has(i):
+				continue
+			tried += 1
+			var kind: String = PLAN[i][0]
+			var cost: Array = Defs.BUILDINGS[kind].cost
+			var owed: Array = Defs.zeros()
+			for b in c.buildings:
+				if not b.done:
+					for r in Defs.RES_COUNT:
+						owed[r] += int(Defs.BUILDINGS[b.kind].cost[r]) - int(b.delivered[r])
+			var ok := true
+			var raw_only := true      # short only on logs/stone: save up for it rather than skip ahead
+			for r in Defs.RES_COUNT:
+				if int(c.stock[r]) - owed[r] < int(cost[r]):
+					ok = false
+					raw_only = raw_only and (r == R.LOGS or r == R.STONE)
+			if not ok and raw_only:
+				break
+			if ok:
+				var near: Vector2i = c.home
+				for terr in PLAN[i][1]:
+					var n := _nearest_terrain(terr, c.home, 40)
+					if n.x >= 0:
+						near = n
+						break
+				var p := _spot(kind, near)
+				if p.x >= 0:
+					ids[i] = c.next_id
+					s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+					break
+		# A sensible player moves a worker away once its goods pile up, and back when they run low (PARK).
+		for i in PLAN.size():
+			var q = c.building(ids.get(i, 0))
+			if q != null and q.done and PARK.has(q.kind):
+				var rule: Array = PARK[q.kind]
+				if staffed.has(i) and int(c.stock[rule[0]]) >= rule[1]:
+					staffed.erase(i)
+					parked[i] = true
+					s.enqueue(Commands.set_workers(s.tick, q.id, 0))
+				elif parked.has(i) and int(c.stock[rule[0]]) < rule[2]:
+					parked.erase(i)
+		var free := 0
+		for a in c.agents:
+			free += int(int(a.get("b", 0)) == 0)
+		for i in PLAN.size():
+			var b = c.building(ids.get(i, 0))
+			if b != null and b.done and not staffed.has(i) and not parked.has(i) and int(PLAN[i][2]) > 0 and free >= 2:
+				staffed[i] = true
+				free -= int(PLAN[i][2])
+				s.enqueue(Commands.set_workers(s.tick, b.id, PLAN[i][2]))
+
+	# --- The hero ---
+
+	func _hero() -> void:
+		if s.hero_down > 0:
+			path = null
+			return
+		if s.shelter_call():
+			if mode != "night":
+				mode = "night"
+				path = null
+				_attack(0)
+			_walk_to_goals(_warm_goals())
+			return
+		if mode == "night":
+			mode = "gather"
+			path = null
+		if hunter and mode == "gather":
+			_hunt()
+			return
+		match mode:
+			"gather":
+				if s.pack_total() >= s.pack_limit() - 3:
+					mode = "deposit"
+					path = null
+					return
+				if gathering:
+					if s.hero_gather < 0:
+						gathering = false
+						if s.world.tile(target.x, target.y) == T.STUMP:
+							hero_logs += int(Defs.GATHER[T.FOREST][1])
+						if Defs.GATHER.has(s.world.tile(target.x, target.y)):
+							skip[Defs.tkey(target.x, target.y)] = true
+						target = Vector2i(-1, -1)
+					return
+				if target.x < 0:
+					target = _pick_gather()
+					path = null
+					if target.x < 0:
+						mode = "deposit" if s.pack_total() > 0 else "rest"
+						rest_until = s.tick + REST_TICKS
+						return
+				if Defs.tile_dist(s.hero_tile(), target) <= Defs.HERO_REACH - 1:
+					_move(Vector2i.ZERO)
+					s.enqueue(Commands.gather(s.tick, target.x, target.y))
+					gathering = true
+					return
+				if not _walk_to_goals(_near_goals(target, Defs.HERO_REACH - 1)):
+					skip[Defs.tkey(target.x, target.y)] = true
+					target = Vector2i(-1, -1)
+			"deposit":
+				var st = _nearest_storage()
+				if st == null:
+					mode = "rest"
+					rest_until = s.tick + REST_TICKS
+					return
+				if s.colony.dist_to_building(s.hero_tile(), st) <= Defs.HERO_USE_REACH - 1:
+					_move(Vector2i.ZERO)
+					s.enqueue(Commands.pack_deposit(s.tick, st.id))
+					mode = "rest"
+					rest_until = s.tick + (30 if hunter else REST_TICKS)
+					return
+				_walk_to_goals(_near_goals(Vector2i(st.x, st.y), Defs.HERO_USE_REACH - 2))
+			"rest":
+				_move(Vector2i.ZERO)
+				if s.tick >= rest_until:
+					mode = "gather"
+
+	## What to gather by hand: berries when food is short, stone when the next site lacks it, else wood.
+	func _pick_gather() -> Vector2i:
+		var c = s.colony
+		var want: Array = [T.FOREST]
+		if c.food_meals() < c.population() * 2:
+			want = [T.BUSH]
+		elif int(c.stock[R.STONE]) < 8:
+			want = [T.BOULDER, T.ROCK]
+		var h: Vector2i = s.hero_tile()
+		for r in range(1, 30):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(h.x + ox, Defs.WORLD_W)
+					var y := h.y + oy
+					if want.has(s.world.tile(x, y)) and not skip.has(Defs.tkey(x, y)) and not s.world.blocked.has(Defs.tkey(x, y)) \
+							and Defs.tile_dist(Vector2i(x, y), c.home) <= 40:
+						return Vector2i(x, y)
+		return Vector2i(-1, -1)
+
+	func _hunt() -> void:
+		if s.pack_count(R.MEAT) >= s.pack_limit() - Defs.GRAZER_MEAT:
+			mode = "deposit"
+			path = null
+			_attack(0)
+			return
+		var best = null
+		var bd := 1 << 40
+		for c in s.creatures.list:
+			if c.k != Defs.Creature.GRAZER:
+				continue
+			var dx := Defs.wrap_delta_sub(c.x, s.hero_x)
+			var dy: int = c.y - s.hero_y
+			var d := dx * dx + dy * dy
+			if d < bd:
+				bd = d
+				best = c
+		if best == null or bd > (40 * Defs.SUB) * (40 * Defs.SUB):
+			_attack(0)
+			_walk_to_goals(_near_goals(s.colony.home, 3))
+			return
+		var dx := Defs.wrap_delta_sub(best.x, s.hero_x)
+		var dy: int = best.y - s.hero_y
+		var d := Vector2i(signi(dx) if absi(dx) > 160 else 0, signi(dy) if absi(dy) > 160 else 0)
+		_unstick(d)
+		_attack(best.id if bd < 600 * 600 else 0)
+
+	func _attack(id: int) -> void:
+		if id != att_id:
+			att_id = id
+			s.enqueue(Commands.attack(s.tick, id != 0, id))
+
+	## Straight-line chase with a sideways detour when blocked (the QA-1 hunter's steering).
+	func _unstick(d: Vector2i) -> void:
+		var hp := Vector2i(s.hero_x, s.hero_y)
+		still = still + 1 if hp == last and d != Vector2i.ZERO else 0
+		last = hp
+		if still >= 10:
+			var flip: int = 1 if (s.tick / 300) % 2 == 0 else -1
+			d = Vector2i(d.y * flip, -d.x * flip) if d != Vector2i.ZERO else Vector2i(flip, 0)
+		_move(d)
+
+	func _move(d: Vector2i) -> void:
+		if d != dir:
+			dir = d
+			s.enqueue(Commands.move(s.tick, d.x, d.y))
+
+	## Follows an A* path to any of `goals` ({tile key: true}). False if there is no path.
+	func _walk_to_goals(goals: Dictionary) -> bool:
+		var h: Vector2i = s.hero_tile()
+		if goals.has(Defs.tkey(h.x, h.y)):
+			_move(Vector2i.ZERO)
+			path = null
+			return true
+		var hp := Vector2i(s.hero_x, s.hero_y)
+		still = still + 1 if hp == last and dir != Vector2i.ZERO else 0
+		last = hp
+		if path == null or (path as Array).is_empty() or still >= 20:
+			still = 0
+			path = Pathfind.find(s.world, h, goals, Defs.key_tile(goals.keys()[0]) if not goals.is_empty() else h)
+			if path == null:
+				fails += 1
+				_move(Vector2i.ZERO)
+				return false
+			if (path as Array).is_empty():
+				_move(Vector2i.ZERO)
+				return true
+		var w := Defs.key_tile((path as Array).back())
+		var dx := Defs.wrap_delta_sub(w.x * Defs.SUB + Defs.SUB / 2, s.hero_x)
+		var dy: int = w.y * Defs.SUB + Defs.SUB / 2 - s.hero_y
+		if absi(dx) <= 40 and absi(dy) <= 40:
+			(path as Array).pop_back()
+		_move(Vector2i(signi(dx) if absi(dx) > 40 else 0, signi(dy) if absi(dy) > 40 else 0))
+		return true
+
+	func _near_goals(center: Vector2i, r: int) -> Dictionary:
+		var g := {}
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				var x := posmod(center.x + ox, Defs.WORLD_W)
+				var y := center.y + oy
+				if s.world.passable(x, y):
+					g[Defs.tkey(x, y)] = true
+		return g
+
+	## Night: within 3 tiles of the nearest finished campfire, else beside a shelter, else by the crate.
+	func _warm_goals() -> Dictionary:
+		var best = null
+		for kind in ["campfire", "shelter"]:
+			var bd := 1 << 30
+			for b in s.colony.buildings:
+				if b.done and b.kind == kind and Defs.tile_dist(s.hero_tile(), Vector2i(b.x, b.y)) < bd:
+					bd = Defs.tile_dist(s.hero_tile(), Vector2i(b.x, b.y))
+					best = b
+			if best != null:
+				break
+		if best == null:
+			return _near_goals(s.colony.home, 3)
+		return _near_goals(Vector2i(best.x, best.y), 3 if best.kind == "campfire" else 2)
+
+	func _nearest_storage():
+		var best = null
+		var bd := 1 << 30
+		for b in s.colony.buildings:
+			if b.done and Defs.BUILDINGS[b.kind].has("store") and int(Defs.BUILDINGS[b.kind].store) > 0:
+				var d := Defs.tile_dist(s.hero_tile(), Vector2i(b.x, b.y))
+				if d < bd:
+					bd = d
+					best = b
+		return best
+
+	func _spot(kind: String, near: Vector2i) -> Vector2i:
+		var sz: Vector2i = Defs.BUILDINGS[kind].size
+		for r in range(2, 40):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(near.x + ox, Defs.WORLD_W)
+					var y := near.y + oy
+					if s.placement_error(kind, x, y) != "":
+						continue
+					var ok := true
+					for ry in range(-1, sz.y + 1):
+						for rx in range(-1, sz.x + 1):
+							if s.world.blocked.has(Defs.tkey(x + rx, y + ry)) or not s.world.passable(x + rx, y + ry):
+								ok = false
+					if ok:
+						return Vector2i(x, y)
+		return Vector2i(-1, -1)
+
+	func _nearest_terrain(terrain: int, from: Vector2i, max_r: int) -> Vector2i:
+		for r in max_r:
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain:
+						return Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy)
+		return Vector2i(-1, -1)
