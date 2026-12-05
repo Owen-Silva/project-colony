@@ -12,10 +12,10 @@ const Names = preload("res://sim/names.gd")
 const Settings = preload("res://ui/settings.gd")
 const Hud = preload("res://ui/hud.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
-const TileArt = preload("res://game/tile_art.gd")
 const Bench = preload("res://game/bench.gd")
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
+const ObjectLayer = preload("res://game/object_layer.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -31,9 +31,13 @@ const Overview = preload("res://ui/overview.gd")
 const Contract = preload("res://ui/contract.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
-const ZOOM_MIN := 1          # zoom-out cap (1 screen px per art px)
-const ZOOM_MAX := 6
-const ZOOM_PRESETS := [1, 2, 3, 4, 6]   # F5 cycles these
+## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
+## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
+## < 1x is the strategy view (mipmapped, linear). ZOOM_MAX is only the clamp for code (tests, shots).
+const ZOOM_PRESETS := [0.25, 0.5, 1.0, 2.0, 3.0]
+const ZOOM_MIN := 0.25
+const ZOOM_MAX := 6.0
+const ZOOM_DEFAULT := 2.0
 const ORIGIN_SHIFT_PX := 8192.0
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const AUTOSAVE_SECONDS := 180.0   # real seconds between autosaves (and one on quit)
@@ -51,9 +55,9 @@ var settings
 var prefs
 var hud
 var chunks
-var hero_sprite: Sprite2D
+var hero_sprite: AnimatedSprite2D   # drawn + animated by colony_view (y-sorted with the world)
 var camera: Camera2D
-var zoom := 3
+var zoom := ZOOM_DEFAULT
 
 var move_override = null     # Vector2i set by the bench instead of the keyboard
 var mouse_override = null    # Vector2 screen point used instead of the real cursor (tests)
@@ -104,6 +108,8 @@ var show_title := true        # false: straight into a game (tests, --bench, --n
 var playing := false          # a real game is running (not the title)
 var bench_on := false
 var world_root: Node2D
+var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
+var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
 var map_view                  # game/map_view.gd
@@ -138,7 +144,7 @@ func _ready() -> void:
 	prefs.load_cfg()
 	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
-	if bench_on or _arg("no-title") != "":
+	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "":
 		show_title = false
 	var seed := _arg("seed").to_int() if _arg("seed") != "" else _random_seed()
 	seed = seed & 0x7fffffff
@@ -149,18 +155,30 @@ func _ready() -> void:
 		sim.new_game(seed)
 	clock = SimClock.new(sim)
 
+	# World layers, bottom to top: terrain chunks, object shadows + grass decor, actor/building
+	# shadows, the y-sorted world (trees, buildings, colonists, creatures, hero), ambient life, overlay.
 	world_root = Node2D.new()
 	add_child(world_root)
 	chunks = ChunkRenderer.new()
 	world_root.add_child(chunks)
+	objects = ObjectLayer.new()
+	world_root.add_child(objects)
+	var shadow_layer := Node2D.new()
+	world_root.add_child(shadow_layer)
+	ysort = Node2D.new()
+	ysort.y_sort_enabled = true
+	world_root.add_child(ysort)
+	objects.ysort = ysort
+	chunks.objects = objects
 	chunks.setup(sim.world)
+	var ambient_layer := Node2D.new()
+	world_root.add_child(ambient_layer)
 	colony_view = ColonyView.new()
 	colony_view.sim = sim
+	colony_view.objects = objects
+	colony_view.attach(ysort, shadow_layer, ambient_layer)
 	world_root.add_child(colony_view)
-	hero_sprite = Sprite2D.new()
-	hero_sprite.texture = TileArt.build_hero()
-	hero_sprite.offset = Vector2(0, -3)
-	world_root.add_child(hero_sprite)
+	hero_sprite = colony_view.hero_node
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -226,7 +244,13 @@ func _ready() -> void:
 		b.main = self
 		b.seconds = maxf(10.0, _arg("bench").to_float()) if _arg("bench") != "1" else 40.0
 		b.shot = _arg("shot") != ""
+		b.fixed_zoom = _arg("bench-zoom").to_float()
 		add_child(b)
+	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
+		var gs = load("res://tools/game_shots.gd").new()
+		gs.main = self
+		gs.out_dir = _arg("game-shots")
+		add_child(gs)
 
 func _add_screens() -> void:
 	console = Console.new()
@@ -275,21 +299,38 @@ func _reset_view() -> void:
 	_ux = sim.hero_x
 	laps = 0
 	chunks.clear()
-	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), 512.0), snappedf(sim.hero_y / float(SUB_PER_PX), 512.0))
+	colony_view.reset()
+	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
 
-func _set_zoom(z: int) -> void:
-	zoom = clampi(z, ZOOM_MIN, ZOOM_MAX)
+func _set_zoom(z: float) -> void:
+	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
 	camera.zoom = Vector2(zoom, zoom)
+	# >= 1x: nearest (crisp art pixels); < 1x: mipmapped strategy view (no shimmer).
+	world_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	chunks.set_zoom(zoom)
+	colony_view.set_zoom(zoom)
 
 ## F5: the next zoom preset above the current zoom (wraps to the first).
 func cycle_zoom() -> void:
-	for z in ZOOM_PRESETS:
-		if z > zoom:
+	for z: float in ZOOM_PRESETS:
+		if z > zoom + 0.001:
 			_set_zoom(z)
 			return
 	_set_zoom(ZOOM_PRESETS[0])
+
+## Ctrl+wheel: one preset in or out (stops at the ends).
+func step_zoom(zoom_in: bool) -> void:
+	var i := ZOOM_PRESETS.size() - 1 if zoom_in else 0
+	for j in ZOOM_PRESETS.size():
+		var z: float = ZOOM_PRESETS[j]
+		if zoom_in and z > zoom + 0.001:
+			i = j
+			break
+		if not zoom_in and z < zoom - 0.001:
+			i = j
+	_set_zoom(ZOOM_PRESETS[i])
 
 # --- Frame ----------------------------------------------------------------------
 
@@ -319,13 +360,9 @@ func _process(delta: float) -> void:
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
-		chunks.set_origin(snappedf(px, 512.0), snappedf(py, 512.0))
+		chunks.set_origin(snappedf(px, ChunkRenderer.CHUNK_PX), snappedf(py, ChunkRenderer.CHUNK_PX))
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
-	hero_sprite.position = local
 	camera.position = local
-	var down: bool = sim.hero_down > 0
-	hero_sprite.rotation = PI * 0.5 if down else 0.0
-	hero_sprite.modulate = Color(0.6, 0.6, 0.6) if down else (Color(0.75, 0.88, 1.0) if sim.hero_cold > 0 else Color.WHITE)
 	world_root.visible = not in_map and not title.visible
 	if not in_map and not title.visible:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
@@ -337,6 +374,8 @@ func _process(delta: float) -> void:
 	colony_view.hero_pos = local
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
+	if not in_map and not title.visible:
+		colony_view.update_sprites(delta)
 	_update_ghost()
 	_hold_place()
 	_update_gather()
@@ -458,7 +497,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				var up: bool = e.button_index == MOUSE_BUTTON_WHEEL_UP
 				if e.ctrl_pressed or _key(KEY_CTRL):
-					_set_zoom(zoom + (1 if up else -1))
+					step_zoom(up)
 				else:
 					select_slot(posmod(slot + (-1 if up else 1), HOTBAR_SIZE))   # wheel down = next slot
 			MOUSE_BUTTON_LEFT:
@@ -901,7 +940,7 @@ func _update_hud() -> void:
 		"Sim %d ticks/s (target %d at %dx)%s   tick %d" % [clock.ticks_last_second, Defs.TICK_RATE * sim.speed, sim.speed, "  PAUSED" if sim.paused else "", sim.tick],
 		"Hero tile %d, %d   lap %d   %s   %s" % [t.x, t.y, laps, Defs.TERRAIN_NAMES[sim.world.tile(t.x, t.y)], gait],
 		"Chunks %d drawn, %d cached   worst build %.2f ms" % [chunks.loaded_count(), sim.world.cached_count(), chunks.worst_build_ms],
-		"Seed %d   zoom %dx   %s" % [sim.seed, zoom, renderer_name()],
+		"Seed %d   zoom %sx   %s" % [sim.seed, str(zoom), renderer_name()],
 		"Creatures %d   lights %d (%s)   map chunks %d   day_time %d" % [sim.creatures.list.size(), night.light_count, night.mode, map_view.chunks_built, sim.day_time],
 		"World %s   planet %s   slot %d (%s)   hand %s" % [world_id if world_id != "" else "(dev)", planet_name, slot + 1, build_kind if build_kind != "" else "hand", _left_mode],
 	])
@@ -1172,9 +1211,9 @@ func _on_workers_delta(d: int) -> void:
 ## The creature drawn under a screen point (within its sprite), or 0.
 func creature_at(sp: Vector2) -> int:
 	var best := 0
-	var best_d := 9.0 * zoom
+	var best_d := 16.0 * zoom                 # art px (32 px tiles): sprites are ~30 px tall
 	for c in sim.creatures.list:
-		var p := sub_to_screen(c.x, c.y) + Vector2(0, -4) * zoom
+		var p := sub_to_screen(c.x, c.y) + Vector2(0, -10) * zoom
 		var d := p.distance_to(sp)
 		if d < best_d:
 			best_d = d

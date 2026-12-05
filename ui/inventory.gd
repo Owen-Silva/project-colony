@@ -12,7 +12,7 @@ signal closed
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
-const TileArt = preload("res://game/tile_art.gd")
+const Art = preload("res://game/art/art.gd")
 
 const SLOTS := 9
 const TILE := Vector2(96, 82)    # catalog tile
@@ -47,7 +47,7 @@ var _sim = null
 static var _icons := {}
 static var _goods: Array = []
 
-## Placeholder colours for goods/buildings TileArt doesn't draw yet (stage-2 kinds).
+## Placeholder colours for goods/buildings the ArtSet doesn't draw yet (Art.PENDING_*).
 const GOOD_COLORS := {"wheat": Color8(232, 190, 80), "flour": Color8(240, 234, 214), "bread": Color8(196, 130, 66),
 	"wool": Color8(236, 228, 206), "cloth": Color8(86, 128, 196), "meat": Color8(206, 82, 82), "cut_stone": Color8(176, 178, 186)}
 const CAT_COLORS := {"Housing": Color8(176, 120, 74), "Storage": Color8(150, 104, 62), "Survival": Color8(214, 120, 60),
@@ -77,7 +77,7 @@ func _init() -> void:
 	panel.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)
 	center.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(col, 6)
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
@@ -90,10 +90,10 @@ func _init() -> void:
 	hint.modulate = Color(1, 1, 1, 0.75)
 
 	var mid := HBoxContainer.new()
-	mid.add_theme_constant_override("separation", 14)
+	GameTheme.set_sep(mid, 7)
 	col.add_child(mid)
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(760, 430)
+	GameTheme.set_min(scroll, (Vector2(760, 430)) / 2.0)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)
 	mid.add_child(scroll)
@@ -105,10 +105,10 @@ func _init() -> void:
 	_build_catalog()
 
 	var side := VBoxContainer.new()
-	side.custom_minimum_size = Vector2(300, 0)
-	side.add_theme_constant_override("separation", 12)
+	GameTheme.set_min(side, (Vector2(300, 0)) / 2.0)
+	GameTheme.set_sep(side, 6)
 	mid.add_child(side)
-	var goods := TileArt.build_goods()
+	var goods: Array = []          # icons: good_icon(r)
 	var stock_box := _side_box(side)
 	_label(stock_box, "Colony stock", 20).add_theme_color_override("font_color", AMBER)
 	var stock_grid := _res_grid(stock_box)
@@ -130,7 +130,7 @@ func _init() -> void:
 	bar.theme_type_variation = &"SlotBar"
 	bar_row.add_child(bar)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	GameTheme.set_sep(row, 3)
 	bar.add_child(row)
 	for i in SLOTS:
 		row.add_child(_make_slot(i))
@@ -142,14 +142,14 @@ func _init() -> void:
 	tip.visible = false
 	root.add_child(tip)
 	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 3)
+	GameTheme.set_sep(tv, 2)
 	tip.add_child(tv)
 	_tip_name = _label(tv, "", 18)
 	_tip_name.add_theme_color_override("font_color", AMBER)
 	_tip_cost = _label(tv, "", 15)
 	_tip_desc = _label(tv, "", 14)
 	_tip_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_tip_desc.custom_minimum_size = Vector2(250, 0)
+	GameTheme.set_min(_tip_desc, (Vector2(250, 0)) / 2.0)
 	root.visible = false
 	_sync_hotbar()
 
@@ -339,7 +339,7 @@ func _build_catalog() -> void:
 		by_cat[c].append(e)
 	for c in cats:
 		var block := VBoxContainer.new()
-		block.add_theme_constant_override("separation", 4)
+		GameTheme.set_sep(block, 2)
 		catalog_box.add_child(block)
 		var h := _label(block, c, 19)
 		h.add_theme_color_override("font_color", AMBER)
@@ -347,7 +347,7 @@ func _build_catalog() -> void:
 		flow.add_theme_constant_override("h_separation", 8)
 		flow.add_theme_constant_override("v_separation", 8)
 		var n: int = mini(by_cat[c].size(), 5)
-		flow.custom_minimum_size = Vector2(n * TILE.x + (n - 1) * 8, 0)
+		GameTheme.set_min(flow, (Vector2(n * TILE.x + (n - 1) * 8, 0)) / 2.0)
 		block.add_child(flow)
 		for e in by_cat[c]:
 			flow.add_child(_make_tile(e))
@@ -357,7 +357,7 @@ func _make_tile(e: Dictionary) -> Control:
 	var t := PanelContainer.new()
 	t.name = "Tile_" + id
 	t.theme_type_variation = &"Slot"
-	t.custom_minimum_size = TILE
+	GameTheme.set_min(t, (TILE) / 2.0)
 	t.focus_mode = Control.FOCUS_ALL
 	t.mouse_filter = Control.MOUSE_FILTER_STOP
 	t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -370,7 +370,7 @@ func _make_tile(e: Dictionary) -> Control:
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	ic.custom_minimum_size = Vector2(44, 44)
+	GameTheme.set_min(ic, (Vector2(44, 44)) / 2.0)
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(ic)
 	var n := _label(v, String(e.get("name", id)), 14)
@@ -389,7 +389,7 @@ func _make_slot(i: int) -> Control:
 	var s := PanelContainer.new()
 	s.name = "Slot%d" % (i + 1)
 	s.theme_type_variation = &"Slot"
-	s.custom_minimum_size = Vector2(68, 68)
+	GameTheme.set_min(s, (Vector2(68, 68)) / 2.0)
 	s.focus_mode = Control.FOCUS_ALL
 	s.mouse_filter = Control.MOUSE_FILTER_STOP
 	var stack := Control.new()
@@ -400,15 +400,16 @@ func _make_slot(i: int) -> Control:
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ic.offset_left = 6; ic.offset_top = 4; ic.offset_right = -6; ic.offset_bottom = -12
+	var k := GameTheme.px(1)
+	ic.offset_left = 3 * k; ic.offset_top = 2 * k; ic.offset_right = -3 * k; ic.offset_bottom = -6 * k
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(ic)
 	var num := _label(stack, str(i + 1), 14)
-	num.position = Vector2(3, -1)
+	num.position = Vector2(2 * k, -k)
 	num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var nm := _label(stack, "", 11)
 	nm.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	nm.offset_top = -14; nm.offset_bottom = 2
+	nm.offset_top = -9 * k; nm.offset_bottom = k
 	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nm.clip_text = true
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -438,10 +439,11 @@ func _hover(id: String, t: Control) -> void:
 	var r := t.get_global_rect()
 	var ms := tip.get_combined_minimum_size()
 	var vp := root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1280, 720)
-	var p := Vector2(r.end.x + 8, r.position.y)
-	if p.x + ms.x > vp.x - 8:
-		p.x = r.position.x - ms.x - 8
-	p.y = clampf(p.y, 8, vp.y - ms.y - 8)
+	var g := GameTheme.px(4)
+	var p := Vector2(r.end.x + g, r.position.y)
+	if p.x + ms.x > vp.x - g:
+		p.x = r.position.x - ms.x - g
+	p.y = clampf(p.y, g, vp.y - ms.y - g)
 	tip.position = p
 
 func _unhover(id: String) -> void:
@@ -457,8 +459,8 @@ func _preview(id: String) -> Control:
 	p.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	p.size = Vector2(56, 56)
-	p.position = Vector2(-28, -28)
+	p.size = Vector2(28, 28) * GameTheme.px(1)
+	p.position = -p.size / 2.0
 	p.modulate = Color(1, 1, 1, 0.85)
 	var holder := Control.new()
 	holder.add_child(p)
@@ -469,7 +471,7 @@ func _side_box(parent: Control) -> VBoxContainer:
 	box.theme_type_variation = &"ResourceBar"
 	parent.add_child(box)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
+	GameTheme.set_sep(v, 3)
 	box.add_child(v)
 	return v
 
@@ -488,14 +490,14 @@ func _show_amount(l: Label, r: int, n: int) -> void:
 
 func _res_row(parent: Control, goods: Array, r: int) -> Label:
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 6)
-	h.custom_minimum_size = Vector2(134, 0)
+	GameTheme.set_sep(h, 3)
+	GameTheme.set_min(h, (Vector2(134, 0)) / 2.0)
 	parent.add_child(h)
 	var ic := TextureRect.new()
 	ic.texture = good_icon(r)
 	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	ic.custom_minimum_size = Vector2(22, 22)
+	GameTheme.set_min(ic, (Vector2(22, 22)) / 2.0)
 	h.add_child(ic)
 	var nm := _label(h, String(Defs.RES_NAMES[r]).capitalize(), 15)
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -506,7 +508,7 @@ func _res_row(parent: Control, goods: Array, r: int) -> Label:
 func _label(parent: Control, text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	GameTheme.set_font(l, 1 if size < 22 else 2)
 	parent.add_child(l)
 	return l
 
@@ -514,35 +516,43 @@ func _label(parent: Control, text: String, size: int) -> Label:
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
 
-## The building's icon (cached): TileArt's building texture at its footprint.
+## The building's icon (cached): the ArtSet's `icon/<kind>` (16x16 UI icon), else its
+## `building/<kind>` sprite, else a placeholder (kinds the art lane hasn't drawn yet).
 static func icon(id: String) -> Texture2D:
 	if _icons.has(id):
 		return _icons[id]
-	var w := 2
-	var h := 2
-	var e := Contract.entry(id)
-	var sz = e.get("size", null)
-	if sz is Vector2i:
-		w = sz.x; h = sz.y
-	elif Defs.BUILDINGS.has(id):
-		w = Defs.BUILDINGS[id].size.x; h = Defs.BUILDINGS[id].size.y
-	var tex: Texture2D = TileArt.build_building(id, w, h)
-	if _blank(tex):
-		tex = _placeholder_building(id, w, h)      # kinds the art lane hasn't drawn yet
+	var tex: Texture2D = art_tex("icon/" + id)
+	if tex == null:
+		tex = art_tex("building/" + id)
+	if tex == null:
+		var w := 2
+		var h := 2
+		var e := Contract.entry(id)
+		var sz = e.get("size", null)
+		if sz is Vector2i:
+			w = sz.x; h = sz.y
+		elif Defs.BUILDINGS.has(id):
+			w = Defs.BUILDINGS[id].size.x; h = Defs.BUILDINGS[id].size.y
+		tex = _placeholder_building(id, w, h)
 	_icons[id] = tex
 	return tex
 
-## The good's icon: TileArt's when it draws one, else a chunky outlined placeholder chip.
+## The good's icon: the ArtSet's `icon/<resource name>` when drawn, else a chunky outlined chip.
 static func good_icon(r: int) -> Texture2D:
+	if r < 0 or r >= Defs.RES_COUNT:
+		return null
 	if _goods.is_empty():
-		_goods = TileArt.build_goods()
-		while _goods.size() < Defs.RES_COUNT:
-			_goods.append(null)
-		for i in _goods.size():
-			var t = _goods[i]
-			if _blank(t):
-				_goods[i] = _placeholder_good(i)
-	return _goods[r] if r >= 0 and r < _goods.size() else null
+		for i in Defs.RES_COUNT:
+			var t := art_tex("icon/" + String(Defs.RES_NAMES[i]))
+			_goods.append(t if t != null else _placeholder_good(i))
+	return _goods[r]
+
+## An ArtSet sprite by name, or null when the set doesn't have it (yet).
+static func art_tex(name: String) -> Texture2D:
+	var s = Art.get_set()
+	if s == null or not s.has(name):
+		return null
+	return s.tex(name)
 
 static func _placeholder_good(r: int) -> Texture2D:
 	var c: Color = GOOD_COLORS.get(String(Defs.RES_IDS[r]) if r < Defs.RES_IDS.size() else "", Color8(230, 170, 80))
@@ -577,9 +587,3 @@ static func _placeholder_building(id: String, w: int, h: int) -> Texture2D:
 		for x in range(W / 2 - dw / 2, W / 2 + dw / 2):
 			img.set_pixel(x, y, ink)
 	return ImageTexture.create_from_image(img)
-
-static func _blank(tex) -> bool:
-	if tex == null:
-		return true
-	var img: Image = (tex as Texture2D).get_image()
-	return img == null or img.is_invisible()

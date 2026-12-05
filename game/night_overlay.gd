@@ -1,45 +1,45 @@
 extends CanvasLayer
-## Day/night darkness, light around campfires / the hero / shelters, and storm rain.
-## Visual only: reads the sim, never writes it.
-##  - "mask" (default): ONE full-screen ColorRect with night.gdshader (darkness with soft light
-##    holes, up to MAX_LIGHTS, + procedural rain streaks). Cost: one full-screen fragment pass.
-##  - "2d" (--lights=2d, kept for measuring): CanvasModulate + one PointLight2D per light in the
-##    world canvas; rain still comes from the shader rect.
+## The ONE full-screen colour pass over the world (layer 1: above the world, under every HUD layer):
+## the Stardew-style warm grade, the day/dusk/night/dawn tint, night darkness with warm flickering
+## lights cutting through it (campfires, lit windows of houses/shelters/stone houses, the hero's lamp),
+## a soft vignette, and storm rain. game/art/grade.gdshader does it all in one fragment pass over the
+## screen texture. Visual only: reads the sim, never writes it. Hidden under the map view and the title.
+## (Phase 2 merged the old night.gdshader mask and the art sample's grade layer; the --lights=2d
+## PointLight2D comparison path was retired with it.)
 
 const Defs = preload("res://sim/defs.gd")
-const TileArt = preload("res://game/tile_art.gd")
+const P = preload("res://game/art/palette.gd")
 const MAX_LIGHTS := 32
-const FIRE_STRENGTH := 1.0
+const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
 const HERO_LIGHT_TILES := 3.5
-const SHELTER_LIGHT_TILES := 1.8
+const FIRE_FLICKER := 0.10
+## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left]
+const LIT := {
+	"campfire":    [Defs.LIGHT_RADIUS + 0.5, 1.0, FIRE_FLICKER, Vector2(0.5, 0.55)],
+	"shelter":     [1.8, 0.50, 0.03, Vector2(1.0, 1.4)],
+	"house":       [2.2, 0.55, 0.03, Vector2(1.0, 1.4)],
+	"stone_house": [2.8, 0.60, 0.03, Vector2(1.5, 2.2)],
+	"bakery":      [1.8, 0.45, 0.05, Vector2(1.0, 1.4)],
+}
 
-var mode := "mask"
+var mode := "grade"
 var rect: ColorRect
 var mat: ShaderMaterial
-var darkness := 0.0
+var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
 var rain := 0.0
-var light_count := 0             # lights drawn last frame (debug/bench)
+var light_count := 0              # lights drawn last frame (debug/bench)
+var _t := 0.0
 
-var _world_root: Node2D
-var _modulate: CanvasModulate
-var _plights: Array = []
-var _light_tex: Texture2D
-
-func setup(world_root: Node2D, p_mode: String) -> void:
+func setup(_world_root: Node2D, _mode: String = "") -> void:
 	layer = 1
-	mode = p_mode
-	_world_root = world_root
 	rect = ColorRect.new()
 	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mat = ShaderMaterial.new()
-	mat.shader = load("res://game/night.gdshader")
+	mat.shader = load("res://game/art/grade.gdshader")
+	mat.set_shader_parameter("light_col", P.GLOW)
 	rect.material = mat
 	add_child(rect)
-	if mode == "2d":
-		_modulate = CanvasModulate.new()
-		world_root.add_child(_modulate)
-		_light_tex = TileArt.build_light(128)
 
 ## How dark it is (0 day .. 1 night) at a time of day: dusk fades in from 40 s before nightfall,
 ## dawn fades out over the last 25 s of night and the first 15 s of day.
@@ -59,71 +59,76 @@ static func darkness_at(t: int) -> float:
 		return 1.0
 	return lerpf(1.0, 0.35, float(t - dawn0) / (d - dawn0))
 
-## main: for tile_to_screen / zoom / camera. visible = false hides it (map view, title).
+## Colour tint at a time of day: day -> dusk orange -> night blue -> dawn peach -> day, following the
+## darkness curve (evening side vs morning side), eased toward white in full daylight.
+static func tint_at(t: int) -> Color:
+	var d := darkness_at(t)
+	var c: Color
+	if t >= Defs.NIGHT_START - 30 * 40 and t < Defs.DAY_TICKS - 30 * 25:
+		c = P.TINT_DAY.lerp(P.TINT_DUSK, clampf(d * 2.0, 0.0, 1.0)) if d < 0.5 else P.TINT_DUSK.lerp(P.TINT_NIGHT, (d - 0.5) * 2.0)
+	elif t >= Defs.DAY_TICKS - 30 * 25:
+		c = P.TINT_NIGHT.lerp(P.TINT_DAWN, clampf((1.0 - d) / 0.65, 0.0, 1.0))
+	else:
+		c = P.TINT_DAWN.lerp(P.TINT_DAY, clampf(1.0 - d / 0.35, 0.0, 1.0)) if d > 0.0 else P.TINT_DAY
+	return c.lerp(Color.WHITE, 0.55 * (1.0 - smoothstep(0.1, 0.4, d)))
+
+## main: for tile_to_screen / zoom / screen_center. visible = false hides it (map view, title).
 func update_frame(sim, main, delta: float, visible_now: bool) -> void:
+	_t += delta
 	darkness = darkness_at(sim.day_time)
 	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
 	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
-	rect.visible = visible_now and (darkness > 0.001 or rain > 0.001)
-	var lights := _collect(sim, main) if visible_now and darkness > 0.001 else []
+	rect.visible = visible_now
+	if not visible_now:
+		light_count = 0
+		return
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var lights := _collect(sim, main, vs)
 	light_count = lights.size()
-	if mode == "2d":
-		_update_2d(lights, main, visible_now)
-		mat.set_shader_parameter("darkness", 0.0)
-		mat.set_shader_parameter("light_count", 0)
-	else:
-		mat.set_shader_parameter("darkness", darkness)
-		var arr := PackedVector4Array()
-		arr.resize(MAX_LIGHTS)
-		for i in lights.size():
-			arr[i] = lights[i]
-		mat.set_shader_parameter("lights", arr)
-		mat.set_shader_parameter("light_count", lights.size())
+	var arr := PackedVector4Array()
+	arr.resize(MAX_LIGHTS)
+	for i in lights.size():
+		arr[i] = lights[i]
+	mat.set_shader_parameter("lights", arr)
+	mat.set_shader_parameter("light_count", lights.size())
+	mat.set_shader_parameter("darkness", darkness * MAX_DARK)
+	mat.set_shader_parameter("tint", tint_at(sim.day_time))
+	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
+	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
 
-## Lights in viewport px: (x, y, radius px, strength). Campfires first (they matter most).
-func _collect(sim, main) -> Array:
+## Lights in viewport px: (x, y, radius px, strength), flickering. Campfires first (they matter most),
+## then lit windows, then the hero; nearest the screen centre first when over MAX_LIGHTS.
+func _collect(sim, main, size: Vector2) -> Array:
 	var out: Array = []
 	var z: float = main.zoom
-	var size: Vector2 = main.get_viewport().get_visible_rect().size
-	var margin := Defs.LIGHT_RADIUS * Defs.TILE_PX * z
+	var tpx := Defs.TILE_PX * z
+	var margin := (Defs.LIGHT_RADIUS + 1) * tpx
 	var view := Rect2(Vector2(-margin, -margin), size + Vector2(margin, margin) * 2.0)
-	for kind in ["campfire", "shelter"]:
+	var centre := size * 0.5
+	var i := 0
+	for kind in LIT:
+		var spec: Array = LIT[kind]
+		var found: Array = []
 		for b in sim.colony.buildings:
-			if not b.done or b.kind != kind or out.size() >= MAX_LIGHTS - 1:
+			if not b.done or b.kind != kind:
 				continue
-			var p: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y))
-			if kind == "shelter":
-				p += Vector2(0.5, 0.5) * Defs.TILE_PX * z      # centre of the 2x2 footprint
-			if not view.has_point(p):
+			var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
+			var p: Vector2 = tl + (spec[3] as Vector2) * tpx
+			if view.has_point(p):
+				found.append(p)
+		found.sort_custom(func(a, b): return a.distance_squared_to(centre) < b.distance_squared_to(centre))
+		for p: Vector2 in found:
+			if out.size() >= MAX_LIGHTS - 1:
+				break
+			var fl: float = spec[2] * (sin(_t * 11.0 + i * 3.1) * 0.5 + sin(_t * 17.3 + i) * 0.5)
+			# windows only glow when it's dark; a fire glows a little by day too
+			var str_: float = spec[1] if kind == "campfire" else spec[1] * smoothstep(0.05, 0.5, darkness)
+			if str_ <= 0.001:
 				continue
-			if kind == "campfire":
-				out.append(Vector4(p.x, p.y, (Defs.LIGHT_RADIUS + 0.5) * Defs.TILE_PX * z, FIRE_STRENGTH))
-			else:
-				out.append(Vector4(p.x, p.y, SHELTER_LIGHT_TILES * Defs.TILE_PX * z, 0.55))
+			out.append(Vector4(p.x, p.y, spec[0] * tpx * (1.0 + fl * 0.5), clampf(str_ * (1.0 + fl), 0.0, 1.0)))
+			i += 1
 	if sim.hero_down == 0:
-		var hp: Vector2 = main.screen_center() + Vector2(0, -3) * z
-		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * Defs.TILE_PX * z, 0.85))
+		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
+		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out
-
-func _update_2d(lights: Array, main, visible_now: bool) -> void:
-	var dark := darkness if visible_now else 0.0
-	_modulate.color = Color(1, 1, 1).lerp(Color(0.16, 0.18, 0.32), dark * 0.9)
-	while _plights.size() < lights.size():
-		var l := PointLight2D.new()
-		l.texture = _light_tex
-		l.color = Color(1.0, 0.78, 0.5)
-		l.energy = 1.2
-		_world_root.add_child(l)
-		_plights.append(l)
-	var z: float = main.zoom
-	for i in _plights.size():
-		var l: PointLight2D = _plights[i]
-		l.visible = i < lights.size()
-		if not l.visible:
-			continue
-		var v: Vector4 = lights[i]
-		# viewport px -> world_root local px (camera centred)
-		l.position = main.camera.position + (Vector2(v.x, v.y) - main.screen_center()) / z
-		l.texture_scale = (v.z / z) * 2.0 / 128.0
-		l.energy = 1.2 * v.w

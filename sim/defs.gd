@@ -7,7 +7,7 @@ extends RefCounted
 const WORLD_WIDTH_CHUNKS := 640
 const WORLD_HEIGHT_CHUNKS := WORLD_WIDTH_CHUNKS / 2   # pole to pole = half the circumference
 const CHUNK_SIZE := 32                                # tiles per chunk side
-const TILE_PX := 16                                   # pixels per tile (art scale)
+const TILE_PX := 32                                   # art px per tile (art phase 2 world scale; game/art is drawn at 32)
 const WORLD_W := WORLD_WIDTH_CHUNKS * CHUNK_SIZE      # tiles, wraps
 const WORLD_H := WORLD_HEIGHT_CHUNKS * CHUNK_SIZE     # tiles, bounded by ice
 const POLAR_BAND := 96                                # base ice band depth in tiles (+ noise jitter)

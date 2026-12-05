@@ -70,6 +70,23 @@ vec4 ground_px(int layer, vec2 wpx, float lod) {
 	return textureLod(ground, vec3(uv, float(layer)), lod);
 }
 
+// Water: shallows near land, animated foam band, drifting glints (land_d = px to the shore).
+vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time) {
+	float sh = clamp(1.0 - land_d / 14.0, 0.0, 1.0);
+	col = mix(col, shallow_col, step(0.5, sh) * 0.55);
+	float wave = 2.0 + 1.5 * sin(time * 1.7 + (wpx.x + wpx.y) * 0.045);
+	if (land_d < wave) col = foam_col;
+	else if (land_d < wave + 1.0) col = mix(col, foam_col, 0.35);
+	if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
+		float ring = 6.0 + 2.0 * sin(time * 1.1 + wpx.x * 0.03);
+		if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_col, 0.55);
+		vec2 gp = floor((wpx + vec2(time * 6.0, time * 2.0)) / 3.0);
+		float g = hash(gp + floor(time * 0.7));
+		if (g > 0.993) col = mix(col, foam_col, 0.8);
+	}
+	return col;
+}
+
 // Distance in px from local point f (tile units, own tile = [0,1]^2) to neighbour tile o.
 float box_dist(vec2 f, vec2 o) {
 	vec2 d = max(max(o - f, f - (o + 1.0)), vec2(0.0));
@@ -93,9 +110,70 @@ void fragment() {
 	float shade = 0.0;      // drop shadow on the lower terrain under a higher edge
 	float land_d = 1e6;     // water: px to the nearest land edge
 	bool cliff_spill = false;
-	float n1 = vnoise(wpx, 5.0);
-	float n2 = vnoise(wpx + 311.0, 2.5);
+	// Fast path (most pixels): all 8 neighbours are the same terrain -> no edges, no edge noise.
+	bool flat_area = true;
+	bool has_mtn = false;   // mountains keep the square cliff logic below
+	bool rounded = false;
 	for (int dy = -1; dy <= 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			int nb = id_at(t + ivec2(dx, dy));
+			if (nb != own) flat_area = false;
+			if (nb == mountain_id) has_mtn = true;
+		}
+	}
+	float n1 = flat_area ? 0.5 : vnoise(wpx, 5.0);
+	float n2 = flat_area ? 0.5 : vnoise(wpx + 311.0, 2.5);
+	// Rounded transitions (marching-squares style): a terrain X covers a pixel when the bilinear blend of
+	// "tile is X or higher" over the 4 tile centres around it reaches 0.5 - (spread + edge noise) / TILE.
+	// Straight edges spill `spread` px as before; diagonal runs become smooth slopes instead of one-tile
+	// stair steps, convex corners round off and concave corners fill in. Seamless across chunks (it only
+	// reads the 3x3 tiles) and continuous across quadrants.
+	bool has_edge = false;
+	if (!flat_area && !has_mtn) {
+		rounded = true;
+		vec2 g = f - 0.5;
+		ivec2 sq = ivec2(g.x < 0.0 ? -1 : 1, g.y < 0.0 ? -1 : 1);
+		float wx = abs(g.x);
+		float wy = abs(g.y);
+		int q[4] = int[4](own, id_at(t + ivec2(sq.x, 0)), id_at(t + ivec2(0, sq.y)), id_at(t + sq));
+		float pn = n1 * 0.75 + n2 * 0.25 - 0.5;
+		float best_p = -1.0;
+		float land_p = -1.0;
+		for (int i = 0; i < 4; i++) {
+			int X = q[i];
+			float pr = prio[X];
+			float i0 = prio[q[0]] >= pr ? 1.0 : 0.0;
+			float i1 = prio[q[1]] >= pr ? 1.0 : 0.0;
+			float i2 = prio[q[2]] >= pr ? 1.0 : 0.0;
+			float i3 = prio[q[3]] >= pr ? 1.0 : 0.0;
+			float fld = (1.0 - wx) * (1.0 - wy) * i0 + wx * (1.0 - wy) * i1 + (1.0 - wx) * wy * i2 + wx * wy * i3;
+			float dfx = (1.0 - wy) * (i1 - i0) + wy * (i3 - i2);
+			float dfy = (1.0 - wx) * (i2 - i0) + wx * (i3 - i1);
+			float thr = 0.5 - (spread[X] + wobble[X] * pn) / TILE;
+			float dpx = (fld - thr) * TILE / max(length(vec2(dfx, dfy)), 0.25);   // px inside X's edge
+			bool all_x = i0 + i1 + i2 + i3 > 3.5;
+			if (X != water_id && pr > land_p) {
+				// the shore (any land over water) for the foam: distance from the highest land's edge
+				float l0 = q[0] != water_id ? 1.0 : 0.0;
+				float l1 = q[1] != water_id ? 1.0 : 0.0;
+				float l2 = q[2] != water_id ? 1.0 : 0.0;
+				float l3 = q[3] != water_id ? 1.0 : 0.0;
+				float lf = (1.0 - wx) * (1.0 - wy) * l0 + wx * (1.0 - wy) * l1 + (1.0 - wx) * wy * l2 + wx * wy * l3;
+				float lgx = (1.0 - wy) * (l1 - l0) + wy * (l3 - l2);
+				float lgy = (1.0 - wx) * (l2 - l0) + wx * (l3 - l1);
+				land_d = (thr - lf) * TILE / max(length(vec2(lgx, lgy)), 0.25);
+				land_p = pr;
+			}
+			if (all_x || fld >= thr) {
+				if (pr > best_p) { best = X; best_p = pr; depth = dpx; has_edge = !all_x; }
+			} else if (dpx > -3.0 && dfy * float(sq.y) <= 0.0) {
+				shade = max(shade, 1.0 - (-dpx) / 3.0);     // drop shadow under a higher edge above
+			}
+		}
+		if (best == water_id || prio[best] >= 6.5) shade = 0.0;   // no drop shadow on water / high ground
+	}
+	for (int dy = -1; dy <= 1; dy++) {
+		if (flat_area || rounded) break;
 		for (int dx = -1; dx <= 1; dx++) {
 			if (dx == 0 && dy == 0) continue;
 			int n = id_at(t + ivec2(dx, dy));
@@ -121,22 +199,16 @@ void fragment() {
 	}
 
 	vec4 col;
-	if (best == own) {
+	if (rounded) {
+		col = ground_px(layer_of[best], wpx, lod);
+		if (best == water_id) col = water_fx(col, land_d, wpx, lod, TIME);
+		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
+		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
+		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
+	} else if (best == own) {
 		col = ground_px(layer_of[own], wpx, lod);
 		if (own == water_id) {
-			// shallows near land, animated foam band, drifting glints
-			float sh = clamp(1.0 - land_d / 14.0, 0.0, 1.0);
-			col = mix(col, shallow_col, step(0.5, sh) * 0.55);
-			float wave = 2.0 + 1.5 * sin(TIME * 1.7 + (wpx.x + wpx.y) * 0.045);
-			if (land_d < wave) col = foam_col;
-			else if (land_d < wave + 1.0) col = mix(col, foam_col, 0.35);
-			if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
-				float ring = 6.0 + 2.0 * sin(TIME * 1.1 + wpx.x * 0.03);
-				if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_col, 0.55);
-				vec2 gp = floor((wpx + vec2(TIME * 6.0, TIME * 2.0)) / 3.0);
-				float g = hash(gp + floor(TIME * 0.7));
-				if (g > 0.993) col = mix(col, foam_col, 0.8);
-			}
+			col = water_fx(col, land_d, wpx, lod, TIME);
 		} else if (own == mountain_id && id_at(t + ivec2(0, 1)) != mountain_id) {
 			// cliff face on the south edge: plateau above, rock wall below
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;

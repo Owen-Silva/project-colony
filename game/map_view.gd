@@ -12,7 +12,8 @@ extends Control
 ## shared with the minimap (game/minimap.gd).
 
 const Defs = preload("res://sim/defs.gd")
-const TileArt = preload("res://game/tile_art.gd")
+const Art = preload("res://game/art/art.gd")
+const P = preload("res://game/art/palette.gd")
 const REGION := 256                         # tiles per region side (8x8 chunks)
 const REGIONS_X := Defs.WORLD_W / REGION
 const ZOOMS := [0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]   # screen px per tile
@@ -20,17 +21,21 @@ const PLACE_MIN_PPT := 2.0
 const PAN_PX_PER_S := 700.0
 const BUILD_BUDGET_USEC := 3000
 
+## Terrain colours by Defs.Terrain id, all from the art palette (game/art/palette.gd).
 const MAP_COLORS := [
-	Color8(86, 150, 70), Color8(40, 100, 44), Color8(128, 122, 108), Color8(220, 200, 136),
-	Color8(52, 104, 184), Color8(88, 84, 92), Color8(214, 232, 244), Color8(176, 66, 92),
-	Color8(120, 116, 110), Color8(110, 130, 70), Color8(134, 104, 72), Color8(140, 134, 122),
-	Color8(110, 78, 50), Color8(110, 170, 70), Color8(226, 190, 70), Color8(60, 110, 70),
+	P.GRASS[2], P.LEAF[1], P.STONE[2], P.SAND[2],              # grass forest rock sand
+	P.WATER[2], P.MOUNTAIN[2], P.ICE[2], P.BERRY[2],           # water mountain ice bush
+	P.STONE[3], P.WOOD[2], P.DIRT[2], P.GRAVEL[2],             # boulder stump dirt gravel
+	P.FARMLAND[2], P.GRASS[3], P.WHEAT[2], P.LEAF[2],          # farmland crop ripe picked bush
 ]
-const UNEXPLORED := Color8(14, 16, 24)
+const UNEXPLORED := Color("#120f1a")
+## Building colours (small map marks / minimap), from the palette; every Defs.BUILDINGS kind.
 const KIND_COLORS := {
-	"crate": Color8(214, 170, 96), "shelter": Color8(200, 124, 80), "storage": Color8(156, 112, 70),
-	"campfire": Color8(255, 150, 40), "woodcutter": Color8(96, 160, 64), "quarry": Color8(160, 160, 160),
-	"forager": Color8(210, 70, 96), "farm": Color8(230, 196, 80), "sawmill": Color8(190, 146, 100),
+	"crate": P.WOOD[4], "shelter": P.CANVAS[2], "house": P.ROOF[3], "stone_house": P.STONE[4],
+	"storage": P.WOOD[3], "warehouse": P.PLANK[3], "campfire": P.FIRE[3], "woodcutter": P.LEAF[3],
+	"quarry": P.GRAVEL[3], "forager": P.BERRY[2], "farm": P.WHEAT[3], "ranch": P.WOOL[2],
+	"sawmill": P.PLANK[2], "mill": P.THATCH[3], "bakery": P.FIRE[2], "weaver": P.CLOTH_TEAL[3],
+	"mason": P.METAL[3],
 }
 
 var sim
@@ -303,11 +308,18 @@ class Regions extends RefCounted:
 func _draw_terrain() -> void:
 	regions.draw(_terrain, size, mcx, mcy, ppt)
 
-static func _btex(kind: String) -> Texture2D:
-	if not _tex.has(kind):
-		var s: Vector2i = Defs.BUILDINGS[kind].size
-		_tex[kind] = TileArt.build_building(kind, s.x, s.y)
-	return _tex[kind]
+## A building's map mark when zoomed in: its kind colour + its 16 px icon from the art atlas.
+static func _draw_icon(o: CanvasItem, kind: String, rect: Rect2, col: Color, a: float) -> void:
+	o.draw_rect(rect, Color(col.darkened(0.35), a))
+	var art = Art.get_set()
+	var name := "icon/" + kind
+	if not art.has(name):
+		return
+	var side := floorf(minf(rect.size.x, rect.size.y) / 16.0) * 16.0
+	if side < 16.0:
+		side = minf(rect.size.x, rect.size.y)
+	var dst := Rect2(rect.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)).abs()
+	o.draw_texture_rect_region(art.atlas, Rect2(dst.position.round(), dst.size), Rect2(art.regions[name]), Color(1, 1, 1, a))
 
 func _draw_overlay() -> void:
 	var o := _overlay
@@ -338,7 +350,7 @@ static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
 		var rect := building_rect(v, b)
 		var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
 		if ppt >= 4.0:
-			o.draw_texture_rect(_btex(b.kind), rect, false, Color(1, 1, 1, 1.0 if b.done else 0.45))
+			_draw_icon(o, b.kind, rect, col, 1.0 if b.done else 0.45)
 		else:
 			o.draw_rect(rect, col if b.done else Color(col, 0.45))
 			o.draw_rect(rect, Color(0.08, 0.06, 0.05), false, 1.0)
