@@ -85,7 +85,7 @@ func _init() -> void:
 	note = _label(col, NO_PACK_NOTE, 15)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(note, (Vector2(600, 0)) / 2.0)
-	note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	note.add_theme_color_override("font_color", Inventory.HEADING)
 	deposit_all_btn = _button(col, "Deposit all", 22)
 	deposit_all_btn.name = "DepositAll"
 	GameTheme.set_min(deposit_all_btn, (Vector2(0, 52)) / 2.0)
@@ -191,7 +191,7 @@ func _column(parent: Control, head: String, goods: Array, counts: Array, a: Arra
 	GameTheme.set_sep(v, 4)
 	box.add_child(v)
 	var h := _label(v, head, 20)
-	h.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	h.add_theme_color_override("font_color", Inventory.HEADING)
 	var grid := GridContainer.new()
 	grid.columns = 5
 	grid.add_theme_constant_override("h_separation", 8)
