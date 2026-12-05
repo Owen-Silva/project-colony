@@ -1,0 +1,448 @@
+extends CanvasLayer
+## Tech tree screen (stage 3). The research tree laid out from Tech.NODES (col = depth, row = lane;
+## empty rows/cols are squeezed out), one carved-wood card per node:
+##   name, cost ("40 pts" / "12 / 40" / "Done" / "Locked"), the building or effect icon, a thin
+##   progress bar while banked points exist, a "#n" badge when queued; brass ring = researching.
+## Wires between cards follow `req` (brass once the prereq is done). Hover a card: its description,
+## prereqs and unlocks show in the strip under the tree (and as the card's tooltip).
+## Click: research it now (an available node), or queue it with its missing prereqs (a locked one).
+## Shift-click: queue it, or take it out of the queue. Buttons: stop research, clear the queue.
+## Visual only: it never touches the sim; every action is a Command dict (sim/commands.gd) sent
+## through `command` (main enqueues it, same as the storage screen). Part B wiring:
+##   tech_screen = preload("res://ui/tech_screen.gd").new(); add_child(tech_screen)
+##   tech_screen.command.connect(_enqueue_ui_command); tech_screen.open(sim) / close() / refresh(sim)
+## Laid out on the 640x360 art-px HUD canvas (GameTheme: 1280x720 = 2x, 1920x1080 = 3x).
+
+signal command(cmd: Dictionary)
+signal closed
+
+const Tech = preload("res://sim/tech.gd")
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const P = preload("res://game/art/palette.gd")
+
+enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
+
+const CARD := Vector2(108, 36)       # art px per node card
+const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
+const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
+## Card icon for nodes that unlock no building (effect / rule nodes): an existing atlas icon.
+const NODE_ICON := {
+	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
+	"better_tools": "icon/woodcutter", "deep_mining": "icon/iron ore", "blast_furnace": "icon/iron",
+	"long_wires": "icon/power_pole", "maintenance": "icon/parts", "big_storage": "icon/warehouse",
+}
+
+var root: Control
+var panel: PanelContainer
+var title: Label
+var status: Label
+var detail: Label
+var tree: Control                    # holds `wires` (drawn) + the card grid
+var wires: Control
+var grid: GridContainer
+var stop_btn: Button
+var clear_btn: Button
+var cards := {}                      # node id -> Button
+var parts := {}                      # node id -> {"name": Label, "cost": Label, "icon": TextureRect, "badge": Label, "bar": ProgressBar}
+var layout := {}                     # node id -> Vector2i (squeezed col, row)
+var grid_size := Vector2i.ZERO
+var hovered := ""
+var _sim = null
+var _open := false
+
+func _init() -> void:
+	layer = 8
+	_compute_layout()
+	root = Control.new()
+	root.name = "TechRoot"
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _rescale())
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.5)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "TechPanel"
+	panel.theme_type_variation = &"GamePanel"
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 4)
+	panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	col.add_child(top)
+	title = Label.new()
+	title.text = "Research"
+	title.theme_type_variation = &"PanelTitle"
+	top.add_child(title)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	var esc := _label(top, "Esc to close")
+	esc.modulate = Color(1, 1, 1, 0.7)
+	status = _label(col, "")
+	status.name = "Status"
+
+	tree = Control.new()
+	tree.name = "Tree"
+	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(tree)
+	wires = Control.new()
+	wires.name = "Wires"
+	wires.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wires.draw.connect(_draw_wires)
+	tree.add_child(wires)
+	grid = GridContainer.new()
+	grid.name = "Grid"
+	grid.columns = grid_size.x
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tree.add_child(grid)
+	var at := {}
+	for id in layout:
+		at[layout[id]] = id
+	for r in grid_size.y:
+		for c in grid_size.x:
+			var id: String = at.get(Vector2i(c, r), "")
+			if id == "":
+				var hole := Control.new()
+				hole.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				GameTheme.set_min(hole, CARD)
+				grid.add_child(hole)
+			else:
+				grid.add_child(_make_card(id))
+
+	detail = _label(col, "")
+	detail.name = "Detail"
+	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(detail, Vector2(0, 18))
+	var bottom := HBoxContainer.new()
+	GameTheme.set_sep(bottom, 4)
+	col.add_child(bottom)
+	var hint := _label(bottom, "Click: research   Shift-click: queue / unqueue")
+	hint.modulate = Color(1, 1, 1, 0.75)
+	var gap2 := Control.new()
+	gap2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom.add_child(gap2)
+	stop_btn = _button(bottom, "Stop")
+	stop_btn.name = "Stop"
+	stop_btn.pressed.connect(stop_research)
+	clear_btn = _button(bottom, "Clear queue")
+	clear_btn.name = "ClearQueue"
+	clear_btn.pressed.connect(clear_queue)
+	_rescale()
+	root.visible = false
+
+# --- Pure helpers (tests use these) -----------------------------------------------------------------
+
+## Squeezed grid position per node: Tech.NODES col/row with empty columns and rows removed.
+static func compute_layout() -> Dictionary:
+	var cols := {}
+	var rows := {}
+	for n in Tech.NODES:
+		cols[int(n.col)] = true
+		rows[int(n.row)] = true
+	var ck := cols.keys()
+	ck.sort()
+	var rk := rows.keys()
+	rk.sort()
+	var out := {}
+	for n in Tech.NODES:
+		out[String(n.id)] = Vector2i(ck.find(int(n.col)), rk.find(int(n.row)))
+	return out
+
+static func node_state(tech, id: String) -> int:
+	if tech.unlocked(id):
+		return State.DONE
+	if tech.current == id:
+		return State.RESEARCHING
+	if tech.available(id):
+		return State.AVAILABLE
+	return State.LOCKED
+
+## The command a click on node `id` sends ({} = none): click = research now (available) or queue
+## with its prereqs (locked); shift = queue / unqueue. Done nodes and the current one do nothing.
+static func click_command(tech, tick: int, id: String, shift: bool) -> Dictionary:
+	var st := node_state(tech, id)
+	if st == State.DONE:
+		return {}
+	if shift:
+		if tech.queue.has(id):
+			return Commands.research_queue(tick, id, "remove")
+		if st == State.RESEARCHING:
+			return {}
+		return Commands.research_queue(tick, id, "add")
+	if st == State.AVAILABLE:
+		return Commands.research_set(tick, id)
+	if st == State.LOCKED:
+		return Commands.research_queue(tick, id, "add")
+	return {}
+
+## "12 / 40" style cost line for a card.
+static func cost_text(tech, id: String) -> String:
+	match node_state(tech, id):
+		State.DONE:
+			return "Done"
+		State.RESEARCHING:
+			return "%d / %d" % [tech.progress(id), tech.cost(id)]
+	if tech.progress(id) > 0:
+		return "%d / %d" % [tech.progress(id), tech.cost(id)]
+	return "%d pts" % tech.cost(id)
+
+## The hover text: name, cost, description, prereqs, unlocks.
+static func describe(tech, id: String) -> String:
+	var n: Dictionary = tech.node(id)
+	var s := "%s (%d pts): %s" % [n.name, int(n.cost), n.desc]
+	if not n.req.is_empty():
+		var names: Array = []
+		for r in n.req:
+			names.append(tech.name_of(r))
+		s += "  Needs: " + ", ".join(names) + "."
+	if not n.kinds.is_empty():
+		var ks: Array = []
+		for k in n.kinds:
+			ks.append(String(Defs.bdef(k).get("name", k)))
+		s += "  Unlocks: " + ", ".join(ks) + "."
+	return s
+
+static func node_icon(id: String) -> String:
+	var n: Dictionary = Tech.NODES[_index(id)]
+	if not n.kinds.is_empty():
+		return "icon/" + String(n.kinds[0])
+	return NODE_ICON.get(id, "")
+
+static func _index(id: String) -> int:
+	for i in Tech.NODES.size():
+		if Tech.NODES[i].id == id:
+			return i
+	return -1
+
+# --- Public API ---------------------------------------------------------------------------------------
+
+func open(sim) -> void:
+	_sim = sim
+	_open = true
+	root.visible = true
+	refresh(sim)
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+	closed.emit()
+
+func is_open() -> bool:
+	return _open
+
+## Card looks, cost lines, queue badges, the status and detail strips. Cheap: call every frame
+## while open (main does that for the storage screen too).
+func refresh(sim) -> void:
+	_sim = sim
+	if sim == null:
+		return
+	var tech = sim.colony.tech
+	for id in cards:
+		var st := node_state(tech, id)
+		var p: Dictionary = parts[id]
+		(p.cost as Label).text = cost_text(tech, id)
+		var qi: int = tech.queue.find(id)
+		(p.badge as Label).text = "#%d" % (qi + 1) if qi >= 0 else ""
+		var bar: ProgressBar = p.bar
+		bar.max_value = tech.cost(id)
+		bar.value = tech.progress(id)
+		bar.visible = st != State.DONE and tech.progress(id) > 0 or st == State.RESEARCHING
+		var card: Button = cards[id]
+		card.button_pressed = st == State.RESEARCHING
+		match st:
+			State.DONE:
+				card.self_modulate = Color(1.0, 0.92, 0.62)
+				(p.name as Label).modulate = Color(1.0, 0.95, 0.75)
+			State.AVAILABLE, State.RESEARCHING:
+				card.self_modulate = Color.WHITE
+				(p.name as Label).modulate = Color.WHITE
+			_:
+				card.self_modulate = Color(0.62, 0.58, 0.66)
+				(p.name as Label).modulate = Color(1, 1, 1, 0.7)
+		(p.icon as TextureRect).modulate = Color(1, 1, 1, 0.55) if st == State.LOCKED else Color.WHITE
+	var cur: String = tech.current
+	var line := "Researching: nothing. Pick a glowing card." if cur == "" else \
+		"Researching: %s  %d / %d pts" % [tech.name_of(cur), tech.progress(cur), tech.cost(cur)]
+	if not tech.queue.is_empty():
+		var qn: Array = []
+		for q in tech.queue:
+			qn.append(tech.name_of(q))
+		line += "     Next: " + ", ".join(qn)
+	status.text = line
+	var show := hovered if hovered != "" else cur
+	detail.text = describe(tech, show) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
+	stop_btn.disabled = cur == ""
+	clear_btn.disabled = tech.queue.is_empty()
+	wires.queue_redraw()
+
+## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
+func click_node(id: String, shift: bool) -> void:
+	if _sim == null:
+		return
+	var cmd := click_command(_sim.colony.tech, int(_sim.tick), id, shift)
+	if not cmd.is_empty():
+		command.emit(cmd)
+
+func stop_research() -> void:
+	if _sim != null and _sim.colony.tech.current != "":
+		command.emit(Commands.research_set(int(_sim.tick), ""))
+
+func clear_queue() -> void:
+	if _sim != null and not _sim.colony.tech.queue.is_empty():
+		command.emit(Commands.research_queue(int(_sim.tick), "", "clear"))
+
+var _since := 0.0
+
+## Keeps itself current while open (10 Hz), so the caller only opens and closes it.
+func _process(delta: float) -> void:
+	if not _open:
+		return
+	_since += delta
+	if _since >= 0.1:
+		_since = 0.0
+		refresh(_sim)
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if _open and e.is_pressed() and (e as InputEventKey).keycode == KEY_ESCAPE:
+		close()
+		get_viewport().set_input_as_handled()
+
+# --- Building ---------------------------------------------------------------------------------------
+
+func _compute_layout() -> void:
+	layout = compute_layout()
+	grid_size = Vector2i.ZERO
+	for id in layout:
+		grid_size = Vector2i(maxi(grid_size.x, layout[id].x + 1), maxi(grid_size.y, layout[id].y + 1))
+
+func _make_card(id: String) -> Button:
+	var n: Dictionary = Tech.NODES[_index(id)]
+	var b := Button.new()
+	b.name = "Card_" + id
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = n.desc
+	GameTheme.set_min(b, CARD)
+	b.pressed.connect(func(): click_node(id, Input.is_key_pressed(KEY_SHIFT)))
+	b.mouse_entered.connect(func():
+		hovered = id
+		refresh(_sim))
+	b.mouse_exited.connect(func():
+		if hovered == id:
+			hovered = ""
+			refresh(_sim))
+	var box := VBoxContainer.new()
+	box.name = "Box"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(box)
+	var name_l := _light(box, String(n.name))
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(row)
+	var cost_l := _light(row, "")
+	cost_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var badge := _light(row, "")
+	badge.add_theme_color_override(&"font_color", P.BRASS[3])
+	var icon := TextureRect.new()
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.texture = Inventory.art_tex(node_icon(id)) if node_icon(id) != "" else null
+	GameTheme.set_min(icon, Vector2(16, 16))
+	row.add_child(icon)
+	var bar := ProgressBar.new()
+	bar.name = "Bar"
+	bar.show_percentage = false
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(0, 3))
+	box.add_child(bar)
+	cards[id] = b
+	parts[id] = {"name": name_l, "cost": cost_l, "icon": icon, "badge": badge, "bar": bar}
+	return b
+
+## Re-apply the code-placed pieces at the current ui_scale (grid gaps, card insets, tree size).
+func _rescale() -> void:
+	var k := float(GameTheme.ui_scale)
+	grid.add_theme_constant_override(&"h_separation", int(GAP.x * k))
+	grid.add_theme_constant_override(&"v_separation", int(GAP.y * k))
+	for id in cards:
+		var box: Control = (cards[id] as Button).get_node("Box")
+		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		box.offset_left = PAD.x * k
+		box.offset_top = PAD.y * k
+		box.offset_right = -PAD.x * k
+		box.offset_bottom = -2.0 * k
+		box.add_theme_constant_override(&"separation", int(k))
+	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
+	tree.custom_minimum_size = sz * k
+	wires.size = sz * k
+	grid.size = sz * k
+	detail.custom_minimum_size.x = sz.x * k
+	wires.queue_redraw()
+
+## Prereq wires: elbow lines from the prereq card's right edge to the node's left edge, an INK
+## casing with a wood core (brass once the prereq is researched).
+func _draw_wires() -> void:
+	var k := float(GameTheme.ui_scale)
+	var tech = _sim.colony.tech if _sim != null else null
+	for n in Tech.NODES:
+		var to: Vector2i = layout[n.id]
+		for r in n.req:
+			var fr: Vector2i = layout[r]
+			var a := _cell_pos(fr, k) + Vector2(CARD.x, CARD.y * 0.5) * k
+			var b := _cell_pos(to, k) + Vector2(0, CARD.y * 0.5) * k
+			var mx := b.x - GAP.x * 0.5 * k
+			var pts := PackedVector2Array([a, Vector2(mx, a.y), Vector2(mx, b.y), b])
+			var lit: bool = tech != null and tech.unlocked(r)
+			wires.draw_polyline(pts, P.INK, 4.0 * k)
+			wires.draw_polyline(pts, P.BRASS[3] if lit else P.UI_WOOD[3], 2.0 * k)
+	# brass ring round the current project
+	if tech != null and tech.current != "" and layout.has(tech.current):
+		var p := _cell_pos(layout[tech.current], k)
+		wires.draw_rect(Rect2(p - Vector2(2, 2) * k, (CARD + Vector2(4, 4)) * k), P.BRASS[3], false, 2.0 * k)
+
+func _cell_pos(c: Vector2i, k: float) -> Vector2:
+	return Vector2(c.x * (CARD.x + GAP.x), c.y * (CARD.y + GAP.y)) * k
+
+func _label(parent: Control, text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, 1)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+func _light(parent: Control, text: String) -> Label:
+	var l := _label(parent, text)
+	l.add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
+	l.clip_text = true
+	return l
+
+func _button(parent: Control, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.focus_mode = Control.FOCUS_NONE
+	GameTheme.set_font(b, 1)
+	GameTheme.set_min(b, Vector2(0, 17))
+	parent.add_child(b)
+	return b
