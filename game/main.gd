@@ -252,6 +252,7 @@ func _ready() -> void:
 		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
 		b.hudcheck = _arg("bench-hudcheck")
 		b.terraincheck = _arg("bench-terraincheck")
+		b.badgecheck = _arg("bench-badge")
 		b.draws_probe = _arg("bench-draws") != ""
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
@@ -416,6 +417,7 @@ func _process(delta: float) -> void:
 	target.visible = show_hud
 	if minimap != null:
 		minimap.visible = show_hud and not in_map and prefs.minimap
+		hud.set_status_below(minimap.get_global_rect().end.y if minimap.visible and minimap is Control else -1.0)
 		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
 		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
 		_minimap_t -= delta

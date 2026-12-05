@@ -37,6 +37,9 @@ var hudcheck := ""               # --bench-hudcheck=DIR: compare the cached colo
 var _hc_step := 0
 var _hc_wait := 0
 var _hc_img: Image
+var badgecheck := ""             # --bench-badge=DIR: top-right badge vs minimap / resource bar / panel at 720, 768, 1080
+var _bc_step := 0
+const BADGE_SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]
 var terraincheck := ""           # --bench-terraincheck=DIR: art-resolution terrain buffer vs direct drawing
 var _tc_step := 0
 var _tc_img: Image
@@ -121,6 +124,13 @@ func _ready() -> void:
 		if n.contains(":"):
 			var parts := n.split(":")
 			main.get(parts[0]).get(parts[1]).visible = false
+		if n == "async_gen":
+			main.chunks.async_gen = false
+		if n == "terrainbuf":
+			main.chunks.offscreen_on = false
+			main.chunks._set_offscreen(false)
+		if n == "hudcache":
+			main.hud_colony.set_cache(false)
 		if n == "minimap_off":
 			main.prefs.minimap = false
 		if node is CanvasItem or node is CanvasLayer:
@@ -307,6 +317,8 @@ func _process(delta: float) -> void:
 			_save_shot("bench_title")
 	if hudcheck != "" and f >= 0.3:
 		_hud_check()
+	elif badgecheck != "" and f >= 0.3:
+		_badge_check()
 	elif terraincheck != "" and f >= 0.3:
 		_terrain_check()
 	if main.laps != _start_laps:
@@ -363,6 +375,38 @@ func _hud_check() -> void:
 			main.night.visible = true
 			hudcheck = ""
 	_hc_step += 1
+
+func _badge_check() -> void:
+	if _hc_wait > 0:
+		_hc_wait -= 1
+		return
+	var i := _bc_step / 2
+	if i >= BADGE_SIZES.size():
+		DisplayServer.window_set_size(BADGE_SIZES[0])
+		badgecheck = ""
+		return
+	if _bc_step % 2 == 0:
+		DisplayServer.window_set_size(BADGE_SIZES[i])
+		var c = main.sim.colony
+		if not c.buildings.is_empty():
+			main.select_building(int(c.buildings[c.buildings.size() - 1].id))
+		_hc_wait = 8
+	else:
+		var sz: Vector2i = BADGE_SIZES[i]
+		var img := get_viewport().get_texture().get_image()
+		img.save_png(badgecheck.path_join("badge_%dx%d.png" % [sz.x, sz.y]))
+		var badge: Rect2 = main.hud.status_label.get_global_rect()
+		var rects := {"minimap": main.minimap.get_global_rect() if main.minimap != null and main.minimap.visible else Rect2(),
+			"resource_bar": main.hud_colony._res_bar.get_global_rect(),
+			"panel": main.hud_colony.panel.get_global_rect() if main.hud_colony.panel.visible else Rect2()}
+		var hits := PackedStringArray()
+		for k in rects:
+			if rects[k].has_area() and badge.intersects(rects[k]):
+				hits.append(k)
+		var vr := get_viewport().get_visible_rect()
+		print("BENCH badge %dx%d: viewport=%s badge=%s minimap=%s panel=%s on_screen=%s overlaps=%s" % [sz.x, sz.y, str(vr.size),
+			str(badge), str(rects.minimap), str(rects.panel), str(vr.encloses(badge)), ",".join(hits) if not hits.is_empty() else "none"])
+	_bc_step += 1
 
 ## Terrain only (objects, characters, grade and HUD hidden; sim paused): offscreen buffer vs direct.
 ## Animated water still moves between the two captures, so diffs are also reported outside water colours.
@@ -480,7 +524,7 @@ func _record(delta: float) -> void:
 	_last_late = _early.t
 	_rec.append([delta * 1000.0, proc_ms,
 		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()),
-		built - _prev_built, obj - _prev_obj, parts, (mem - _prev_static) / 1024.0])
+		built - _prev_built, obj - _prev_obj, parts, (mem - _prev_static) / 1024.0, main.chunks._task >= 0])
 	_prev_built = built
 	_prev_obj = obj
 	_prev_static = mem
@@ -512,6 +556,16 @@ func _print_spikes() -> void:
 		parts.append("%s-%s:%d" % [str(lo), "inf" if edges[i] > 1e8 else str(edges[i]), cnt[i]])
 		lo = edges[i]
 	print("BENCH hist ms: " + " ".join(parts))
+	var tn := 0
+	var tslow := 0
+	var slow := 0
+	for r in _rec:
+		var bad: bool = r[0] > 10.0
+		slow += int(bad)
+		if r[7]:
+			tn += 1
+			tslow += int(bad)
+	print("BENCH async gen: frames with a gen task running %d of %d; frames > 10 ms: %d with task, %d total" % [tn, n, tslow, slow])
 	var idx := range(n)
 	idx.sort_custom(func(a, b): return ms[a] > ms[b])
 	for j in mini(12, n):

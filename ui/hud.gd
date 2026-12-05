@@ -55,8 +55,18 @@ func _layout() -> void:
 	debug_label.position = Vector2(4, 85) * k      # below the clock card
 	status_label.offset_left = -4 * k               # anchored top-right, grows left from here
 	status_label.offset_right = -4 * k
-	status_label.offset_top = 3 * k
-	status_label.offset_bottom = 3 * k
+	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
+	status_label.offset_top = top
+	status_label.offset_bottom = top
+
+## The badge sits under a top-right box (main's minimap: its bottom edge in px), or at the top when y < 0.
+## At 1080p the minimap is 36 px from the top and the 3x badge text is taller than that: they overlapped.
+var _status_below := -1.0
+func set_status_below(y: float) -> void:
+	if y == _status_below:
+		return
+	_status_below = y
+	_layout()
 
 func _label(pos: Vector2) -> Label:
 	var l := Label.new()
