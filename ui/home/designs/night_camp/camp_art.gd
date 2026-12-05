@@ -133,8 +133,8 @@ static func flame_frames(seed: int) -> Array:
 			for x in FLAME_W:
 				var d := absf(x + 0.5 - cx) / bw
 				var n := Px.noise(x * 1.0, y + f * 4.0, seed + 91, 6.0, 48)
-				var n2 := Px.noise(x * 1.0 + 7.0, y + f * 4.0, seed + 92, 4.0, 48)
-				var heat := (1.0 - d) * (1.3 - h * 0.85) + (n - 0.5) * (0.55 + h * 0.9) + (n2 - 0.5) * 0.25 - h * 0.22
+				var n2 := Px.rand01(x, (y + f * 4) % 48, seed + 92)      # cheap crackle, same period
+				var heat := (1.0 - d) * (1.3 - h * 0.85) + (n - 0.5) * (0.55 + h * 0.9) + (n2 - 0.5) * 0.16 - h * 0.22
 				var col := CLEAR
 				if heat > 1.0:
 					col = P.FIRE[4]
