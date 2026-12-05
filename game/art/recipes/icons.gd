@@ -1,0 +1,386 @@
+extends RefCounted
+## HUD icons, 16x16 (origin = centre): the four resources and one per buildable kind
+## (Defs.BUILD_ORDER). They sit in parchment slot wells at 2-3x, so they must read at 32-48 screen
+## px: bold silhouettes, one INK outline round the whole icon, cel shading lit from the top-left.
+## Art stays inside the 14x14 box (pixels 1..14) so the outline fits. No randomness needed.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+
+const N := 16
+const ORIGIN := Vector2i(8, 8)
+
+static func build(s, seed: int) -> void:
+	var _unused := seed
+	s.add("icon/logs", _ink(_logs()), ORIGIN)
+	s.add("icon/stone", _ink(_stone()), ORIGIN)
+	s.add("icon/food", _ink(_food()), ORIGIN)
+	s.add("icon/planks", _ink(_planks()), ORIGIN)
+	s.add("icon/shelter", _ink(_shelter()), ORIGIN)
+	s.add("icon/storage", _ink(_storage()), ORIGIN)
+	s.add("icon/campfire", _ink(_campfire()), ORIGIN)
+	s.add("icon/woodcutter", _ink(_woodcutter()), ORIGIN)
+	s.add("icon/quarry", _ink(_quarry()), ORIGIN)
+	s.add("icon/forager", _ink(_forager()), ORIGIN)
+	s.add("icon/farm", _ink(_farm()), ORIGIN)
+	s.add("icon/sawmill", _ink(_sawmill()), ORIGIN)
+
+# --- Helpers ---------------------------------------------------------------------------------------
+
+static func _ink(im: Image) -> Image:
+	Px.outline(im, P.INK)
+	return im
+
+static func _pts(a: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in range(0, a.size(), 2):
+		out.append(Vector2(a[i], a[i + 1]))
+	return out
+
+## Paste `src` over `dst`; where src's edge meets pixels dst already has, draw an INK_SOFT seam
+## (inside the silhouette only, so the art never grows past the 14x14 box).
+static func _layer(dst: Image, src: Image) -> void:
+	var u := src.get_used_rect().grow(1).intersection(Rect2i(0, 0, N, N))
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			var c := src.get_pixel(x, y)
+			if c.a > 0.5:
+				dst.set_pixel(x, y, c)
+			elif dst.get_pixel(x, y).a > 0.5 and (Px.get_a(src, x - 1, y) > 0.5 \
+					or Px.get_a(src, x + 1, y) > 0.5 or Px.get_a(src, x, y - 1) > 0.5 \
+					or Px.get_a(src, x, y + 1) > 0.5):
+				dst.set_pixel(x, y, P.INK_SOFT)
+
+## Cel-shade every opaque pixel of a layer as a pseudo-sphere fitted to its bounding box.
+static func _shade(im: Image, ramp: Array, lo: int = 0, hi: int = -1, flat: float = 0.35) -> void:
+	if hi < 0:
+		hi = ramp.size() - 1
+	var u := im.get_used_rect()
+	if u.size.x <= 0:
+		return
+	var cx := u.position.x + u.size.x / 2.0
+	var cy := u.position.y + u.size.y / 2.0
+	var rx := maxf(u.size.x / 2.0, 0.5)
+	var ry := maxf(u.size.y / 2.0, 0.5)
+	var l := Px.LIGHT.normalized()
+	var steps := hi - lo + 1
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			if im.get_pixel(x, y).a < 0.5:
+				continue
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var r2 := minf(nx * nx + ny * ny, 1.0)
+			var n := Vector3(nx, ny, sqrt(1.0 - r2) + flat).normalized()
+			var sh := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999)
+			im.set_pixel(x, y, ramp[clampi(lo + int(sh * steps), lo, hi)])
+
+static func _poly_layer(a: Array, c: Color) -> Image:
+	var im := Px.img(N, N)
+	Px.poly(im, _pts(a), c)
+	return im
+
+## A log lying end-on to the viewer: bark body running back up-right, light end grain in front
+## with one growth ring and a dark heart.
+static func _log(fx: float, fy: float, r: float) -> Image:
+	var im := Px.img(N, N)
+	for t in 2:
+		Px.ellipse(im, fx + t, fy - t, r, r, P.BARK[2])
+	Px.edge_light(im, P.BARK[3], P.BARK[1])
+	Px.ellipse(im, fx, fy, r, r, P.BARK[1])
+	var fr := r - 1.0
+	for y in range(floori(fy - fr), ceili(fy + fr) + 1):
+		for x in range(floori(fx - fr), ceili(fx + fr) + 1):
+			var dx := x + 0.5 - fx
+			var dy := y + 0.5 - fy
+			var d := sqrt(dx * dx + dy * dy)
+			if d > fr + 0.15:
+				continue
+			var c: Color = P.WOOD[4] if dx + dy < 0.8 else P.WOOD[3]
+			if d > 1.0 and d < 1.75:
+				c = P.WOOD[3] if dx + dy < 0.8 else P.WOOD[2]
+			if d < 0.8:
+				c = P.WOOD[2]
+			Px.put(im, x, y, c)
+	return im
+
+## A wooden crate: dark frame, light boards, diagonal brace, metal corner studs.
+static func _crate(x: int, y: int, w: int, h: int) -> Image:
+	var im := Px.img(N, N)
+	Px.rect(im, x, y, w, h, P.WOOD[1])
+	Px.rect(im, x + 1, y + 1, w - 2, h - 2, P.WOOD[3])
+	Px.rect(im, x + 1, y + 1, w - 2, 1, P.WOOD[4])
+	Px.rect(im, x, y, w, 1, P.WOOD[2])
+	Px.line(im, x + 1, y + h - 2, x + w - 2, y + 1, P.WOOD[2])
+	Px.put(im, x, y, P.METAL[3])
+	Px.put(im, x + w - 1, y, P.METAL[2])
+	Px.put(im, x, y + h - 1, P.METAL[2])
+	Px.put(im, x + w - 1, y + h - 1, P.METAL[1])
+	return im
+
+## A board seen from the front-top: light top face, mid front, dark underside, end grain.
+static func _board(x: int, y: int, w: int) -> Image:
+	var im := Px.img(N, N)
+	Px.rect(im, x, y, w, 1, P.PLANK[3])
+	Px.rect(im, x, y + 1, w, 2, P.PLANK[2])
+	Px.rect(im, x, y + 3, w, 1, P.PLANK[1])
+	Px.rect(im, x + w - 2, y, 2, 4, P.PLANK[1])
+	Px.put(im, x + w - 2, y, P.PLANK[2])
+	Px.put(im, x + w - 1, y + 1, P.PLANK[0])
+	# grain
+	Px.rect(im, x + 2, y + 2, 3, 1, P.PLANK[1])
+	Px.rect(im, x + w - 7, y + 1, 2, 1, P.PLANK[1])
+	return im
+
+static func _berry(cx: float, cy: float, r: float) -> Image:
+	var im := Px.img(N, N)
+	Px.shaded_ellipse(im, cx, cy, r, r, P.BERRY, 0, 3)
+	Px.put(im, roundi(cx - r * 0.45) , roundi(cy - r * 0.55), P.WHITE)
+	return im
+
+static func _leaf(a: Array) -> Image:
+	var im := _poly_layer(a, P.LEAF[3])
+	_shade(im, P.LEAF, 1, 4)
+	return im
+
+# --- Resources ---------------------------------------------------------------------------------------
+
+static func _logs() -> Image:
+	var im := Px.img(N, N)
+	_layer(im, _log(4.5, 11.5, 3.5))
+	_layer(im, _log(11.0, 11.5, 3.5))
+	_layer(im, _log(7.5, 6.0, 3.5))
+	return im
+
+static func _stone() -> Image:
+	var im := Px.img(N, N)
+	var big := _poly_layer([1.5, 10, 3, 5, 7, 2, 11, 3, 13, 7, 12, 11, 3, 12], P.STONE[2])
+	_shade(big, P.STONE, 1, 4)
+	Px.line(big, 6, 6, 8, 8, P.STONE[1])
+	Px.line(big, 8, 8, 8, 10, P.STONE[1])
+	_layer(im, big)
+	var small := _poly_layer([7.5, 12, 10, 9, 13.5, 9.5, 15, 12.5, 13, 15, 8.5, 15], P.STONE[2])
+	_shade(small, P.STONE, 1, 4)
+	_layer(im, small)
+	var pebble := _poly_layer([1, 13, 2.5, 11.5, 5, 12, 6, 15, 1.5, 15], P.STONE[2])
+	_shade(pebble, P.STONE, 1, 4)
+	_layer(im, pebble)
+	return im
+
+static func _food() -> Image:
+	var im := Px.img(N, N)
+	var stem := Px.img(N, N)
+	Px.line(stem, 8, 2, 8, 6, P.LEAF[1])
+	Px.put(stem, 9, 2, P.LEAF[1])
+	_layer(im, stem)
+	_layer(im, _leaf([8.5, 3.5, 11, 1, 14.5, 1.5, 13, 4.5, 10, 5]))
+	_layer(im, _berry(8.0, 7.5, 3.2))
+	_layer(im, _berry(4.5, 11.0, 3.2))
+	_layer(im, _berry(11.5, 11.0, 3.2))
+	return im
+
+static func _planks() -> Image:
+	var im := Px.img(N, N)
+	_layer(im, _board(1, 11, 12))
+	_layer(im, _board(3, 7, 12))
+	_layer(im, _board(2, 3, 11))
+	return im
+
+# --- Buildings ---------------------------------------------------------------------------------------
+
+static func _shelter() -> Image:
+	var im := Px.img(N, N)
+	var walls := Px.img(N, N)
+	Px.rect(walls, 3, 8, 10, 7, P.WOOD[3])
+	Px.rect(walls, 9, 8, 4, 7, P.WOOD[2])
+	Px.rect(walls, 3, 14, 10, 1, P.WOOD[1])
+	Px.rect(walls, 3, 9, 10, 1, P.WOOD[1])     # eave shadow
+	Px.rect(walls, 6, 10, 3, 5, P.WOOD[0])     # door
+	Px.rect(walls, 6, 10, 3, 1, P.WOOD[1])
+	Px.put(walls, 8, 12, P.BRASS[3])           # knob
+	Px.rect(walls, 10, 11, 2, 2, P.FIRE[3])    # lit window
+	_layer(im, walls)
+	var roof := _poly_layer([1, 9.5, 8, 1, 15, 9.5], P.ROOF[2])
+	for y in N:
+		for x in N:
+			if roof.get_pixel(x, y).a < 0.5:
+				continue
+			var c: Color = P.ROOF[3] if x < 8 else P.ROOF[2]
+			if (y % 3) == 0 and y > 2:
+				c = P.ROOF[2] if x < 8 else P.ROOF[1]
+			roof.set_pixel(x, y, c)
+	Px.rect(roof, 1, 8, 14, 2, P.ROOF[1])
+	Px.rect(roof, 1, 8, 7, 1, P.ROOF[2])
+	Px.edge_light(roof, P.ROOF[4], Color(0, 0, 0, 0))
+	_layer(im, roof)
+	return im
+
+static func _storage() -> Image:
+	var im := Px.img(N, N)
+	_layer(im, _crate(1, 8, 7, 7))
+	_layer(im, _crate(8, 8, 7, 7))
+	_layer(im, _crate(4, 1, 8, 7))
+	return im
+
+static func _campfire() -> Image:
+	var im := Px.img(N, N)
+	var logs := Px.img(N, N)
+	Px.line(logs, 2, 11, 13, 14, P.BARK[2], 2)
+	Px.line(logs, 2, 14, 13, 11, P.BARK[3], 2)
+	Px.rect(logs, 1, 10, 2, 2, P.WOOD[4])
+	Px.rect(logs, 13, 10, 2, 2, P.WOOD[4])
+	_layer(im, logs)
+	var outer := _poly_layer([8.5, 0.5, 11, 4, 13, 7.5, 12.5, 11, 10.5, 13, 5.5, 13, 3.5, 11, 3.5, 7.5, 5.5, 5, 6.5, 6.5], P.FIRE[1])
+	Px.poly(outer, _pts([8.5, 3, 11, 7, 11.5, 10.5, 10, 12.5, 6, 12.5, 4.5, 10.5, 5, 8, 6.5, 9, 7, 6]), P.FIRE[2])
+	Px.poly(outer, _pts([8.5, 6, 10, 9, 9.5, 12.5, 6.5, 12.5, 6, 10.5, 7.5, 10]), P.FIRE[3])
+	Px.poly(outer, _pts([8, 10, 9, 11, 8.5, 12.5, 7, 12.5]), P.FIRE[4])
+	_layer(im, outer)
+	var stones := Px.img(N, N)
+	Px.shaded_ellipse(stones, 3.0, 13.0, 2.0, 1.6, P.STONE, 1, 4)
+	Px.shaded_ellipse(stones, 13.0, 13.0, 2.0, 1.6, P.STONE, 1, 4)
+	_layer(im, stones)
+	return im
+
+static func _woodcutter() -> Image:
+	var im := Px.img(N, N)
+	var trunk := Px.img(N, N)
+	Px.rect(trunk, 5, 9, 3, 6, P.BARK[2])
+	Px.rect(trunk, 7, 9, 1, 6, P.BARK[1])
+	Px.rect(trunk, 4, 14, 5, 1, P.BARK[1])
+	_layer(im, trunk)
+	var canopy := Px.img(N, N)
+	Px.ellipse(canopy, 6.5, 6.0, 5.5, 5.0, P.LEAF[3])
+	Px.ellipse(canopy, 3.5, 8.5, 2.5, 2.0, P.LEAF[3])
+	Px.ellipse(canopy, 9.5, 8.5, 2.5, 2.0, P.LEAF[3])
+	_shade(canopy, P.LEAF, 1, 4)
+	Px.put(canopy, 4, 4, P.LEAF[4])
+	Px.put(canopy, 9, 9, P.LEAF[1])
+	_layer(im, canopy)
+	var axe := Px.img(N, N)
+	Px.line(axe, 8, 14, 13, 7, P.WOOD[3], 1)
+	Px.line(axe, 9, 14, 14, 7, P.WOOD[2], 1)
+	Px.poly(axe, _pts([10, 5, 13, 4, 15, 3, 15, 9, 13, 8]), P.METAL[2])
+	Px.rect(axe, 14, 3, 1, 6, P.METAL[4])
+	Px.rect(axe, 11, 5, 2, 1, P.METAL[3])
+	Px.put(axe, 12, 7, P.METAL[1])
+	_layer(im, axe)
+	return im
+
+static func _quarry() -> Image:
+	var im := Px.img(N, N)
+	var rock := _poly_layer([4.5, 15, 4.5, 12, 7.5, 9, 11, 8.5, 14, 10, 15, 13, 14, 15], P.STONE[2])
+	_shade(rock, P.STONE, 1, 4)
+	Px.line(rock, 11, 11, 12, 13, P.STONE[1])
+	_layer(im, rock)
+	var pebble := _poly_layer([1, 15, 1.5, 12.5, 3.5, 12, 5, 13.5, 4.5, 15], P.STONE[2])
+	_shade(pebble, P.STONE, 1, 4)
+	_layer(im, pebble)
+	var pick := Px.img(N, N)
+	Px.line(pick, 3, 13, 10, 4, P.WOOD[3], 1)
+	Px.line(pick, 4, 13, 11, 4, P.WOOD[2], 1)
+	Px.put(pick, 3, 14, P.WOOD[1]); Px.put(pick, 4, 14, P.WOOD[1])
+	_layer(im, pick)
+	# crescent head bowed up-right, 2 px thick in the middle, pointed tips
+	var head := Px.img(N, N)
+	Px.line(head, 3, 4, 5, 2, P.METAL[3])
+	Px.line(head, 5, 2, 9, 1, P.METAL[4])
+	Px.line(head, 5, 3, 9, 2, P.METAL[3])
+	Px.line(head, 10, 1, 12, 2, P.METAL[3])
+	Px.line(head, 10, 2, 12, 3, P.METAL[2])
+	Px.line(head, 13, 3, 14, 5, P.METAL[2])
+	Px.line(head, 12, 4, 13, 5, P.METAL[1])
+	Px.put(head, 14, 6, P.METAL[1])
+	Px.put(head, 14, 7, P.METAL[1])
+	Px.rect(head, 10, 3, 2, 2, P.METAL[1])
+	_layer(im, head)
+	return im
+
+static func _forager() -> Image:
+	var im := Px.img(N, N)
+	var handle := Px.img(N, N)
+	Px.ellipse(handle, 8.0, 8.0, 5.0, 6.5, P.ROPE[1])
+	var hole := Px.img(N, N)
+	Px.ellipse(hole, 8.0, 8.0, 3.8, 5.3, Color.WHITE)
+	for y in N:
+		for x in N:
+			if hole.get_pixel(x, y).a > 0.5:
+				handle.set_pixel(x, y, Color(0, 0, 0, 0))
+	Px.edge_light(handle, P.ROPE[2], P.ROPE[0])
+	_layer(im, handle)
+	_layer(im, _berry(5.5, 7.5, 2.3))
+	_layer(im, _berry(10.5, 7.5, 2.3))
+	_layer(im, _berry(8.0, 6.5, 2.4))
+	var basket := _poly_layer([1, 8, 15, 8, 13, 15, 3, 15], P.ROPE[1])
+	for y in range(8, 15):
+		for x in range(1, 15):
+			if basket.get_pixel(x, y).a < 0.5:
+				continue
+			var weave := ((x + (y / 2) * 2) / 2) % 2 == 0
+			var c: Color = P.WHEAT[2] if weave else P.ROPE[1]
+			if x >= 10:
+				c = P.ROPE[1] if weave else P.ROPE[0]
+			basket.set_pixel(x, y, c)
+	Px.rect(basket, 1, 8, 14, 2, P.WHEAT[3])
+	Px.rect(basket, 9, 8, 6, 2, P.WHEAT[2])
+	Px.rect(basket, 1, 9, 14, 1, P.ROPE[1])
+	_layer(im, basket)
+	return im
+
+static func _farm() -> Image:
+	var im := Px.img(N, N)
+	var soil := Px.img(N, N)
+	Px.ellipse(soil, 8.0, 14.0, 6.5, 1.6, P.FARMLAND[2])
+	Px.rect(soil, 3, 13, 4, 1, P.FARMLAND[3])
+	Px.rect(soil, 9, 14, 4, 1, P.FARMLAND[1])
+	_layer(im, soil)
+	var stalks := Px.img(N, N)
+	Px.poly(stalks, _pts([6, 9, 10, 9, 12, 14, 4, 14]), P.WHEAT[1])
+	Px.poly(stalks, _pts([6, 9, 10, 9, 9, 6, 7, 6]), P.WHEAT[1])
+	for x in [5, 7, 9, 11]:
+		Px.line(stalks, 8 + (x - 8) / 2, 10, x, 13, P.WHEAT[2])
+	Px.line(stalks, 7, 6, 7, 8, P.WHEAT[2])
+	Px.rect(stalks, 5, 9, 6, 2, P.ROPE[0])
+	Px.rect(stalks, 5, 9, 5, 1, P.ROPE[2])
+	_layer(im, stalks)
+	# four fanned ears with 1 px gaps so the outline separates them
+	var ears := Px.img(N, N)
+	for e in [[2, 3, 4, 8], [5, 1, 6, 7], [9, 1, 9, 7], [13, 3, 11, 8]]:
+		Px.line(ears, e[0], e[1], e[2], e[3], P.WHEAT[2], 1)
+		Px.line(ears, e[0] + 1, e[1], e[2] + 1, e[3], P.WHEAT[2], 1)
+	for y in N:
+		for x in N:
+			if ears.get_pixel(x, y).a < 0.5:
+				continue
+			var left := Px.get_a(ears, x - 1, y) < 0.5
+			var c: Color
+			if left:
+				c = P.WHEAT[3] if y % 2 == 0 else P.WHEAT[2]
+			else:
+				c = P.WHEAT[2] if y % 2 == 0 else P.WHEAT[1]
+			ears.set_pixel(x, y, c)
+	for e in [[2, 2], [5, 0], [10, 0], [14, 2]]:
+		Px.put(ears, e[0], maxi(e[1], 1), P.WHEAT[3])
+	_layer(im, ears)
+	return im
+
+static func _sawmill() -> Image:
+	var im := Px.img(N, N)
+	var blade := Px.img(N, N)
+	var pts := PackedVector2Array()
+	var cx := 8.0
+	var cy := 7.5
+	for k in 10:
+		var a := TAU * k / 10.0 - 0.3
+		pts.append(Vector2(cx + cos(a) * 6.6, cy + sin(a) * 6.6))
+		pts.append(Vector2(cx + cos(a + 0.12) * 6.6, cy + sin(a + 0.12) * 6.6))
+		pts.append(Vector2(cx + cos(a + 0.45) * 4.6, cy + sin(a + 0.45) * 4.6))
+	Px.poly(blade, pts, P.METAL[2])
+	_shade(blade, P.METAL, 1, 3)
+	Px.ellipse(blade, cx, cy, 3.2, 3.2, P.METAL[3])
+	Px.ellipse(blade, cx + 0.5, cy + 0.5, 2.6, 2.6, P.METAL[2])
+	Px.ellipse(blade, cx, cy, 1.6, 1.6, P.METAL[1])
+	Px.ellipse(blade, cx - 0.3, cy - 0.3, 0.9, 0.9, P.INK_SOFT)
+	Px.put(blade, 6, 5, P.WHITE)
+	_layer(im, blade)
+	_layer(im, _board(1, 10, 14))
+	return im
