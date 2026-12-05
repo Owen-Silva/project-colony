@@ -30,7 +30,7 @@ var night_ticks := 0        # ticks since nightfall (first stalker waits a littl
 var _fires: Array = []      # derived each tick: finished campfire tiles
 
 func step(sim) -> void:
-	_fires = sim.colony.campfire_tiles()
+	refresh(sim)
 	var night: bool = sim.is_night()
 	night_ticks = night_ticks + 1 if night else 0
 	spawn_timer -= 1
@@ -51,6 +51,12 @@ func step(sim) -> void:
 			gone.append(c)
 	for c in gone:
 		list.erase(c)
+
+## Rebuilds the derived light cache from the colony. Sim calls it at the start of every tick
+## (QA-1: the hero's attack runs before step() and used a stale or, after a load, empty cache)
+## and after loading a save.
+func refresh(sim) -> void:
+	_fires = sim.colony.campfire_tiles()
 
 # --- Queries ----------------------------------------------------------------------------
 
@@ -119,7 +125,7 @@ func _spawn(sim, night: bool) -> void:
 		elif away and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
 			_spawn_herd(sim, hero)
 	var per: int = Defs.STALKER_PER_ZONE[sim.difficulty]
-	if not night or per <= 0 or night_ticks < Defs.STALKER_FIRST_SPAWN:
+	if not night or per <= 0 or night_ticks < int(Defs.STALKER_FIRST_SPAWN[sim.difficulty]):
 		return
 	var zones: Array = [hero]
 	if away:
@@ -258,8 +264,8 @@ func _nearest_fire(p: Vector2i) -> Vector2i:
 
 ## Hero (0) or a colonist out in the open, not downed, not in campfire light.
 func _valid_target(sim, tg: int) -> bool:
-	if tg == 0:
-		return sim.hero_down == 0 and not lit(sim.hero_tile())
+	if tg == 0:   # QA-1: a hero just back from a knock-out (hero_guard) is left alone
+		return sim.hero_down == 0 and sim.hero_guard == 0 and not lit(sim.hero_tile())
 	var a = sim.colony.agent(tg)
 	return a != null and not a.inside and not a.down and a.hp > 0 \
 		and not lit(Vector2i(a.x / SUB, a.y / SUB))

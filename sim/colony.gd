@@ -25,6 +25,8 @@ const WANDER_WAIT := 75
 const SKIP_TICKS := 1800         # an unreachable resource tile is ignored for a minute
 const FARM_FIELDS := 12
 const TILLABLE := [T.GRASS, T.DIRT, T.SAND, T.GRAVEL]
+const GATHER_WORDS := {"woodcutter": "trees", "quarry": "rock", "forager": "berry bushes"}
+const REGROWS_INTO := {T.STUMP: T.FOREST, T.BUSH_PICKED: T.BUSH}   # counts as a future resource
 
 var world
 var rng: RandomNumberGenerator   # the sim's RNG (shared, never re-seeded here)
@@ -58,6 +60,7 @@ var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
+var _reach_memo := {}            # derived: placement reachability (_enclosed), cleared on building changes
 
 static var _ring_cache: Array = []
 
@@ -139,6 +142,7 @@ static func _ranch_fields() -> Dictionary:
 	return {"herd": 0, "breed": 0, "fleece": 0, "wool_t": 0, "herd_inc": 0}
 
 func _add_building(b: Dictionary) -> void:
+	_reach_memo.clear()
 	buildings.append(b)
 	_by_id[b.id] = b
 	for t in footprint(b):
@@ -177,6 +181,30 @@ func stock_total() -> int:
 
 func storage_free() -> int:
 	return capacity() - stock_total() - storage_incoming
+
+static func is_food(r: int) -> bool:
+	return int(Defs.MEAL_VALUE[r]) > 0
+
+## Food units in storage (food, meat, bread).
+func food_stored() -> int:
+	var n := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		n += stock[r]
+	return n
+
+## Storage slots kept for food (QA-1): colonists never fill them with other goods, so a store
+## full of planks and stone can't starve the colony. FOOD_ROOM_PER_COLONIST per colonist (at
+## least FOOD_ROOM_MIN), at most half the capacity.
+func food_room() -> int:
+	return mini(capacity() / 2, maxi(Defs.FOOD_ROOM_MIN, agents.size() * Defs.FOOD_ROOM_PER_COLONIST))
+
+## Free storage colonists may fill with resource r: all of it for food; for anything else,
+## what is left after the food room (minus the food already stored in it).
+func room_for(r: int) -> int:
+	var free := storage_free()
+	if not is_food(r):
+		free -= maxi(0, food_room() - food_stored())
+	return maxi(0, free)
 
 func idle_count() -> int:
 	var n := 0
@@ -365,6 +393,14 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "blocked by terrain"
 			if world.blocked.has(Defs.tkey(tx, ty)):
 				return "overlaps a building"
+	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
+	var d := def(kind)
+	if d.has("gather") and gather_tiles(kind, x, y) == 0:
+		return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
+		return "no soil for fields here"
+	if _enclosed(posmod(x, Defs.WORLD_W), y, s):
+		return "colonists can't reach it"
 	return ""
 
 # --- Player actions (called by Sim._apply for commands) ------------------------------------
@@ -379,7 +415,77 @@ func place(kind: String, x: int, y: int) -> int:
 		if reserved.has(t):
 			_drop_task_on_tile(t)
 	_add_building(b)
+	# QA-1: one real path search from the crate (placement only ruled out closed pockets). No
+	# way there (across water): the site is placed but flagged unreachable and skipped.
+	if buildings.size() > 1:
+		var start := Vector2i(-1, -1)
+		for k in _ring_goals(buildings[0]):
+			start = Defs.key_tile(k)
+			break
+		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b)) == null:
+			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
+			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
 	return b.id
+
+## Gatherable tiles (and ones regrowing into them) within a gatherer's radius if its top-left
+## were at (x, y). Read-only (the UI may call it).
+func gather_tiles(kind: String, x: int, y: int) -> int:
+	var d := def(kind)
+	if not d.has("gather"):
+		return 0
+	var types: Array = d.gather
+	var sz: Vector2i = d.size
+	var c := Vector2i(posmod(x + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var n := 0
+	for off: Vector2i in _rings(int(d.radius)):
+		var t: int = world.tile(c.x + off.x, c.y + off.y)
+		if types.has(t) or types.has(REGROWS_INTO.get(t, -1)):
+			n += 1
+	return n
+
+## QA-1: true if the ground around a footprint at (x, y) is a closed pocket (fewer than
+## REACH_FLOOD_TILES tiles, 4-way flood, which equals the pathfinder's 8-way without corner
+## cutting) that doesn't touch the crate. Open ground is assumed reachable here; place() runs
+## the real path search. Memoised until the next building change (only buildings change
+## passability), so the ghost can ask every frame.
+func _enclosed(x: int, y: int, size: Vector2i) -> bool:
+	var key := Defs.tkey(x, y) * 16 + size.x * 4 + size.y
+	if _reach_memo.has(key):
+		return _reach_memo[key]
+	if _reach_memo.size() > 4096:
+		_reach_memo.clear()
+	var foot := {}
+	for oy in size.y:
+		for ox in size.x:
+			foot[Defs.tkey(x + ox, y + oy)] = true
+	var near_crate := {}
+	if not buildings.is_empty():
+		near_crate = _ring_goals(buildings[0])
+	var seen := {}
+	var open: Array = []
+	for oy in range(-1, size.y + 1):
+		for ox in range(-1, size.x + 1):
+			var k := Defs.tkey(x + ox, y + oy)
+			if not foot.has(k) and not seen.has(k) and world.passable(x + ox, y + oy):
+				seen[k] = true
+				open.append(Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy))
+	var i := 0
+	var result := true
+	while i < open.size():
+		var q: Vector2i = open[i]
+		i += 1
+		if near_crate.has(Defs.tkey(q.x, q.y)) or seen.size() >= Defs.REACH_FLOOD_TILES:
+			result = false
+			break
+		for dd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx: int = q.x + dd.x
+			var ny: int = q.y + dd.y
+			var k := Defs.tkey(nx, ny)
+			if not seen.has(k) and not foot.has(k) and world.passable(nx, ny):
+				seen[k] = true
+				open.append(Vector2i(posmod(nx, Defs.WORLD_W), ny))
+	_reach_memo[key] = result
+	return result
 
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
 func cancel(id: int) -> bool:
@@ -387,9 +493,13 @@ func cancel(id: int) -> bool:
 	if b == null or b.done:
 		return false
 	_release_all_for(id)
+	var lost := 0
 	for r in Defs.RES_COUNT:
-		stock[r] += b.delivered[r]
+		var put := deposit(r, b.delivered[r])      # QA-1: never over capacity; the rest is lost
+		lost += b.delivered[r] - put
 	_remove_building(b)
+	if lost > 0:
+		_event("Construction cancelled: %d goods lost (storage full)." % lost)
 	return true
 
 ## Every colonist working on, hauling for/from, or sheltering in building `id` drops it. Goods
@@ -405,9 +515,11 @@ func _release_all_for(id: int) -> void:
 			_release(a)
 			a.wait = 0
 			if carried_for_it and a.carry >= 0:
-				stock[a.carry] += a.amt
-				a.carry = -1
-				a.amt = 0
+				var put := deposit(a.carry, a.amt)   # what fits; the rest stays in hand (hauled later)
+				a.amt -= put
+				if a.amt <= 0:
+					a.carry = -1
+					a.amt = 0
 
 ## Deconstruct (stage 2): a site is cancelled (full refund of what was delivered); a finished
 ## building is removed and DECONSTRUCT_REFUND_PCT of its cost plus the goods in its buffers go
@@ -499,6 +611,7 @@ func _remove_building(b: Dictionary) -> void:
 	buildings.erase(b)
 	_by_id.erase(b.id)
 	_beds_tick = -1
+	_reach_memo.clear()
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -531,6 +644,17 @@ func _tick_food() -> void:
 			meal_credit = int(Defs.MEAL_VALUE[r]) - 1
 			hunger = maxi(0, hunger - 1)
 			return
+	# QA-1: nothing in storage (it may be full of other goods): eat from a basket instead, the
+	# forager's, farm's or ranch's output buffer (unreserved goods only).
+	for b in buildings:
+		if not b.done:
+			continue
+		for r in Defs.FOOD_EAT_ORDER:
+			if b.out[r] - b.out_res[r] > 0:
+				b.out[r] -= 1
+				meal_credit = int(Defs.MEAL_VALUE[r]) - 1
+				hunger = maxi(0, hunger - 1)
+				return
 	hunger = mini(hunger + 1, agents.size() * 10)
 
 ## Once a second: free beds + spare food (and nobody hungry) bank a second toward the next
@@ -596,7 +720,7 @@ func _tick_health() -> void:
 		var cause := "the cold"
 		if cold_now and not warm:
 			a.cold += 1
-			if a.cold > Defs.COLD_GRACE:
+			if a.cold > int(Defs.COLD_GRACE[difficulty]):
 				dmg += Defs.COLD_DMG[difficulty]
 		else:
 			a.cold = maxi(0, a.cold - 3)
@@ -679,11 +803,7 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 
 func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
-		if storage_free() >= a.amt:
-			storage_incoming += a.amt
-			a.task = {"k": "haul", "s": "dst", "from": -1, "to": 0, "r": a.carry, "n": a.amt}
-		else:
-			a.wait = 60
+		_think_carrying(a)
 		return
 	if a.b != 0:
 		var b = building(a.b)
@@ -693,6 +813,34 @@ func _think(a: Dictionary) -> void:
 			_think_worker(a, b)
 			return
 	_think_idle(a)
+
+## Goods in hand and no job (a dropped job, a failed path, a leftover): into storage, as much
+## as fits (QA-1: partial drop-offs, the rest stays in hand); with no room, to a site or a
+## staffed workshop that needs them; else wait for room.
+func _think_carrying(a: Dictionary) -> void:
+	var r: int = a.carry
+	var n := mini(a.amt, room_for(r))
+	if n > 0:
+		storage_incoming += n
+		a.task = {"k": "haul", "s": "dst", "from": -1, "to": 0, "r": r, "n": n}
+		return
+	for b in buildings:
+		if _skip_unreachable(b):
+			continue
+		var want := 0
+		if not b.done:
+			want = int(def(b.kind).cost[r]) - b.delivered[r] - b.incoming[r]
+		elif b.workers > 0 and def(b.kind).has("recipe") and int(def(b.kind).recipe["in"]) == r:
+			want = int(def(b.kind).recipe.get("cap", Defs.SAWMILL_INPUT_CAP)) - b.inp[r] - b.inp_inc[r]
+		n = mini(a.amt, want)
+		if n > 0:
+			if b.done:
+				b.inp_inc[r] += n
+			else:
+				b.incoming[r] += n
+			a.task = {"k": "haul", "s": "dst", "from": -1, "to": b.id, "r": r, "n": n}
+			return
+	a.wait = 60
 
 func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	var d := def(b.kind)
@@ -729,9 +877,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		a.wait = 90
 
 func _think_idle(a: Dictionary) -> void:
-	# 1. Supply construction sites.
+	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	for b in buildings:
-		if b.done:
+		if b.done or _skip_unreachable(b):
 			continue
 		var cost: Array = def(b.kind).cost
 		for r in Defs.RES_COUNT:
@@ -745,18 +893,34 @@ func _think_idle(a: Dictionary) -> void:
 				return
 	# 2. Build supplied sites.
 	for b in buildings:
-		if b.done or not _supplied(b):
+		if b.done or not _supplied(b) or _skip_unreachable(b):
 			continue
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
-	# 3. Empty building outputs into storage (the fullest first).
+	# 3. Empty building outputs into storage: food first (any amount while stored food is
+	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
 	var best_n := 2
+	var room_food := room_for(R.FOOD)
+	var room_other := room_for(R.LOGS)
+	var food_short := food_stored() < agents.size() * 2
 	for b in buildings:
-		if not b.done or int(def(b.kind).cap) == 0:
+		if not b.done or int(def(b.kind).cap) == 0 or _skip_unreachable(b):
 			continue                       # only staffed kinds ever hold output
-		var n := _avail_out_total(b)
+		var nf := 0
+		var no := 0
+		for r in Defs.RES_COUNT:
+			var av: int = b.out[r] - b.out_res[r]
+			if is_food(r):
+				nf += av
+			else:
+				no += av
+		nf = mini(nf, room_food)
+		no = mini(no, room_other)
+		var n := nf + no
+		if nf > 0 and (food_short or nf > 2):
+			n += 1000
 		if n > best_n:
 			best = b
 			best_n = n
@@ -764,7 +928,7 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
-		if b.done and b.workers > 0 and def(b.kind).has("recipe") and _haul_in(a, b, int(def(b.kind).recipe["in"])):
+		if b.done and b.workers > 0 and def(b.kind).has("recipe") and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
@@ -850,15 +1014,21 @@ func _avail_out_total(b: Dictionary) -> int:
 	return n
 
 ## Haul from a building's output to storage. False if nothing to take or no room.
+## QA-1: only what storage has room for (room_for: food keeps its room), food first, and a
+## partial load when only part fits.
 func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 	var best_r := -1
 	var best_n := 0
+	var room_food := room_for(R.FOOD)
+	var room_other := room_for(R.LOGS)
 	for r in Defs.RES_COUNT:
-		var n: int = b.out[r] - b.out_res[r]
-		if n > best_n:
+		var n: int = mini(b.out[r] - b.out_res[r], room_food if is_food(r) else room_other)
+		if n <= 0:
+			continue
+		if best_r < 0 or (is_food(r) and not is_food(best_r)) or (is_food(r) == is_food(best_r) and n > best_n):
 			best_r = r
 			best_n = n
-	var n := mini(Defs.CARRY_MAX, mini(best_n, storage_free()))
+	var n := mini(Defs.CARRY_MAX, best_n)
 	if best_r < 0 or n < min_n:
 		return false
 	b.out_res[best_r] += n
@@ -1007,6 +1177,7 @@ func _go(a: Dictionary) -> void:
 		t.w = true
 		return
 	if path == null:
+		_mark_unreachable(a)
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
@@ -1018,11 +1189,64 @@ func _go(a: Dictionary) -> void:
 		_abort(a)
 		a.wait = 30
 		return
+	var tb = _target_building(a)
+	if tb != null and int(tb.get("unreach", 0)) != 0:
+		tb.unreach = 0                 # a way there again: clear the flag
 	if path.is_empty():
 		_arrive(a)
 	else:
 		a.path = path
 		t.mv = true
+
+## The building the current leg of a task walks to (null for tiles, creatures, wandering).
+func _target_building(a: Dictionary):
+	var t: Dictionary = a.task
+	match t.k:
+		"haul":
+			var bid: int = t.from if t.s == "src" else t.to
+			return _nearest_storage(a) if bid == 0 else building(bid)
+		"build", "mill", "tend", "shelter":
+			return building(int(t.get("b", t.get("dest", 0))))
+		"gather", "farm", "herd":
+			return building(t.b) if t.s != "go" else null
+	return null
+
+## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
+## is_unreachable / building_status) and skipped by planning for UNREACH_RETRY_TICKS, then
+## tried again. The colonist keeps what it carries and takes it back (_think_carrying).
+func _mark_unreachable(a: Dictionary) -> void:
+	var b = _target_building(a)
+	if b != null and b.kind != "crate":
+		b.unreach = tick + Defs.UNREACH_RETRY_TICKS
+
+## True while colonists can't reach the building (until a path succeeds again).
+func is_unreachable(b: Dictionary) -> bool:
+	return int(b.get("unreach", 0)) != 0
+
+func _skip_unreachable(b: Dictionary) -> bool:
+	return int(b.get("unreach", 0)) > tick
+
+## One-word status for the UI (QA-1 hooks): "unreachable" (no path for colonists), "storage
+## full" (its output has nowhere to go), "nothing in range" (a gatherer with nothing to
+## gather), "no fields" (a farm without soil), else "".
+func building_status(b: Dictionary) -> String:
+	if is_unreachable(b):
+		return "unreachable"
+	if not b.done:
+		return ""
+	var d := def(b.kind)
+	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
+		var room := false
+		for r in Defs.RES_COUNT:
+			if b.out[r] - b.out_res[r] > 0 and room_for(r) > 0:
+				room = true
+		if not room:
+			return "storage full"
+	if d.has("gather") and gather_tiles(b.kind, b.x, b.y) == 0:
+		return "nothing in range"
+	if b.kind == "farm" and b.field.is_empty():
+		return "no fields"
+	return ""
 
 func _arrive(a: Dictionary) -> void:
 	var t: Dictionary = a.task
@@ -1281,8 +1505,9 @@ func _pickup(a: Dictionary) -> void:
 func _deliver(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var r: int = t.r
+	var put := mini(a.amt, int(t.n))   # a partial load (QA-1) drops t.n and keeps the rest
 	if t.to == 0:
-		stock[r] += a.amt
+		stock[r] += put
 		storage_incoming -= t.n
 	else:
 		var b = building(t.to)
@@ -1290,13 +1515,15 @@ func _deliver(a: Dictionary) -> void:
 			_end(a)
 			return
 		if b.done:
-			b.inp[r] += a.amt
+			b.inp[r] += put
 			b.inp_inc[r] -= t.n
 		else:
-			b.delivered[r] += a.amt
+			b.delivered[r] += put
 			b.incoming[r] -= t.n
-	a.carry = -1
-	a.amt = 0
+	a.amt -= put
+	if a.amt <= 0:
+		a.carry = -1
+		a.amt = 0
 	_end(a)
 
 func _unreserve_dest(t: Dictionary, n: int) -> void:
@@ -1381,6 +1608,8 @@ func _nearest_storage(a: Dictionary):
 	for b in buildings:
 		if b.done and def(b.kind).has("store"):
 			var d := Defs.tile_dist(at, center(b))
+			if _skip_unreachable(b):
+				d += 1 << 20               # unreachable storage: only if there is no other
 			if d < best_d:
 				best = b
 				best_d = d
@@ -1473,6 +1702,7 @@ func from_dict(d0: Dictionary) -> void:
 		if b.kind == "ranch":
 			b.merge(_ranch_fields(), false)
 	_beds_tick = -1
+	_reach_memo.clear()
 	_by_id.clear()
 	world.blocked.clear()
 	for b in buildings:

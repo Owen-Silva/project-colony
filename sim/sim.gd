@@ -40,6 +40,8 @@ var hero_calm: int = 0                    # ticks since the hero last took damag
 var hero_cold: int = 0                    # seconds the hero has been out in the night cold
 var hero_cd: int = 0                      # ticks until the hero can swing again
 var hero_swing: int = 0                   # ticks left of the current swing (view)
+var hero_guard: int = 0                   # QA-1: ticks of respawn protection left (no damage, no stalker target)
+var hero_stuck: int = 0                   # QA-1: ticks the hero has pushed without moving (unstick check)
 var attack_on: bool = false               # attack intent (held), from the "attack" command
 var attack_id: int = 0                    # preferred target creature (0 = nearest in reach)
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
@@ -93,6 +95,8 @@ func _reset_survival() -> void:
 	hero_cold = 0
 	hero_cd = 0
 	hero_swing = 0
+	hero_guard = 0
+	hero_stuck = 0
 	attack_on = false
 	attack_id = 0
 	game_over = false
@@ -103,8 +107,11 @@ func _reset_survival() -> void:
 static func _rng_seed(s: int) -> int:
 	return (s * 2654435761 + 0x5bd1e995) & 0x7fffffffffff
 
-## Nearest tile (square rings outward) whose 3x3 neighbourhood is all passable.
+## Nearest tile (square rings outward) whose 3x3 neighbourhood is all passable and which
+## opens onto at least LANDING_MIN_AREA reachable tiles including forest (QA-1: no landing in
+## a tiny pocket with nothing to gather). Tiles of a pocket that failed are skipped after.
 func find_landing(sx: int, sy: int) -> Vector2i:
+	var bad := {}
 	for r in 400:
 		for oy in range(-r, r + 1):
 			for ox in range(-r, r + 1):
@@ -112,9 +119,37 @@ func find_landing(sx: int, sy: int) -> Vector2i:
 					continue
 				var x := posmod(sx + ox, Defs.WORLD_W)
 				var y := sy + oy
-				if _clear3(x, y):
+				if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
+					continue
+				if _open_land(x, y, bad):
 					return Vector2i(x, y)
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## True if a 4-way flood from (x, y) reaches LANDING_MIN_AREA tiles and a forest tile, or
+## LANDING_FLOOD_MAX tiles (open land); otherwise (a closed pocket) its tiles go into `bad`.
+func _open_land(x: int, y: int, bad: Dictionary) -> bool:
+	var seen := {Defs.tkey(x, y): true}
+	var open: Array = [Vector2i(x, y)]
+	var forest: bool = world.tile(x, y) == Defs.Terrain.FOREST
+	var i := 0
+	while i < open.size() and seen.size() < Defs.LANDING_FLOOD_MAX:
+		if forest and seen.size() >= Defs.LANDING_MIN_AREA:
+			return true
+		var q: Vector2i = open[i]
+		i += 1
+		for dd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx := posmod(q.x + dd.x, Defs.WORLD_W)
+			var ny: int = q.y + dd.y
+			var k := Defs.tkey(nx, ny)
+			if seen.has(k) or not world.passable(nx, ny):
+				continue
+			seen[k] = true
+			forest = forest or world.tile(nx, ny) == Defs.Terrain.FOREST
+			open.append(Vector2i(nx, ny))
+	if seen.size() >= Defs.LANDING_FLOOD_MAX or (forest and seen.size() >= Defs.LANDING_MIN_AREA):
+		return true                   # open land (forest somewhere), or a big enough valley with forest
+	bad.merge(seen)                   # a closed pocket: none of its tiles will do
+	return false
 
 ## A row near the middle of the map with open land across the seam (x = W-half .. half-1),
 ## for tests and the bench that need the colony right on the seam.
@@ -213,14 +248,19 @@ func _apply(cmd: Dictionary) -> void:
 
 func step() -> void:
 	apply_due()
+	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
 	prev_x = hero_x
 	prev_y = hero_y
 	if hero_down == 0:
+		if hero_guard > 0:
+			hero_guard -= 1
 		_move_hero()
+		_check_stuck()
 		_tick_hero_gather()
 		_tick_hero_attack()
 	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
 	_tick_clock()
+	_night_warnings()
 	_tick_weather()
 	_tick_hero_health()
 	colony.night_call = shelter_call()
@@ -257,6 +297,26 @@ func _tick_clock() -> void:
 	if day_time >= Defs.DAY_TICKS:
 		day_time = 0
 		day += 1
+
+## QA-1: a minute before the dusk call, if some colonists would have no bed and there is no
+## campfire, say so (every difficulty); at nightfall on Hard, say what the night does.
+func _night_warnings() -> void:
+	var short: int = colony.population() - colony.shelter_capacity()
+	if short <= 0 or not colony.campfire_tiles().is_empty():
+		return
+	if day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN:
+		event("Night falls in a minute: %d colonist%s without a bed. Build a shelter, or a campfire to keep them warm." % [short, "" if short == 1 else "s"])
+	elif day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD:
+		event("Night: colonists outside a shelter or campfire light will freeze and be hunted.")
+
+## QA-1 hook for the HUD: the hero is losing health to the weather right now (night cold away
+## from a campfire or shelter, or a Hard storm away from a shelter).
+func hero_exposed() -> bool:
+	if hero_down > 0:
+		return false
+	if storm_t > 0 and Defs.STORM_DMG[difficulty] > 0 and not hero_near_shelter():
+		return true
+	return is_night() and Defs.HERO_COLD_DMG[difficulty] > 0 and not hero_warm()
 
 func _tick_weather() -> void:
 	if storm_t > 0:
@@ -316,7 +376,7 @@ func _tick_hero_health() -> void:
 		hero_hp += 1
 
 func hurt_hero(dmg: int, cause: String) -> void:
-	if hero_down > 0 or dmg <= 0:
+	if hero_down > 0 or dmg <= 0 or hero_guard > 0:
 		return
 	hero_hp -= dmg
 	hero_calm = 0
@@ -328,22 +388,10 @@ func hurt_hero(dmg: int, cause: String) -> void:
 		hero_cold = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE])
 
-## Back on your feet next to the first shelter/house, else next to the supply crate.
+## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
+## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
 func _respawn() -> void:
-	var at = null
-	for b in colony.buildings:
-		if b.done and Colony.is_housing_kind(b.kind):
-			at = b
-			break
-	if at == null:
-		at = colony.building(colony.buildings[0].id) if not colony.buildings.is_empty() else null
-	var spot: Vector2i = colony.home
-	if at != null:
-		for k in colony._ring_goals(at):
-			var p := Defs.key_tile(k)
-			if hero_free(p.x * Defs.SUB + Defs.SUB / 2, p.y * Defs.SUB + Defs.SUB / 2):
-				spot = p
-				break
+	var spot := _safe_spot()
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 	prev_x = hero_x
@@ -351,7 +399,97 @@ func _respawn() -> void:
 	hero_hp = Defs.HERO_HP
 	hero_calm = 0
 	hero_cold = 0
+	hero_stuck = 0
+	hero_guard = Defs.HERO_RESPAWN_GUARD
 	event("You're back at base.")
+
+## QA-1: a free tile next to a finished campfire (in its light: stalkers never step in), else
+## next to housing (warm), else next to the crate; within the best kind, the tile farthest
+## from any night stalker (ties: building order, then ring order: deterministic).
+func _safe_spot() -> Vector2i:
+	var stalkers: Array = []
+	for c in creatures.list:
+		if c.k == Defs.Creature.STALKER:
+			stalkers.append(Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
+	var best: Vector2i = colony.home
+	var best_score := -1
+	for b in colony.buildings:
+		if not b.done:
+			continue
+		var tier := 0
+		if b.kind == "campfire":
+			tier = 2
+		elif Colony.is_housing_kind(b.kind):
+			tier = 1
+		elif b.kind != "crate":
+			continue
+		for k in colony._ring_goals(b):
+			var p := Defs.key_tile(k)
+			if not hero_free(p.x * Defs.SUB + Defs.SUB / 2, p.y * Defs.SUB + Defs.SUB / 2):
+				continue
+			var dmin := 30
+			for st: Vector2i in stalkers:
+				dmin = mini(dmin, Defs.tile_dist(p, st))
+			var score := tier * 1000 + dmin
+			if score > best_score:
+				best = p
+				best_score = score
+	return best
+
+## QA-1: pushing without moving for HERO_UNSTICK_TICKS inside a small pocket closed off by
+## buildings (walled in by his own colony): moved to the nearest free tile outside it.
+func _check_stuck() -> void:
+	if (move_dx == 0 and move_dy == 0) or hero_x != prev_x or hero_y != prev_y:
+		hero_stuck = 0
+		return
+	hero_stuck += 1
+	if hero_stuck < Defs.HERO_UNSTICK_TICKS:
+		return
+	hero_stuck = 0
+	var h := hero_tile()
+	var pocket := _pocket(h, {})
+	if pocket.is_empty():
+		return
+	for off: Vector2i in Colony._rings(16):
+		var p := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+		if pocket.has(Defs.tkey(p.x, p.y)) or not hero_free(p.x * Defs.SUB + Defs.SUB / 2, p.y * Defs.SUB + Defs.SUB / 2):
+			continue
+		if not _pocket(p, {}).is_empty():
+			continue                  # another closed pocket: keep looking
+		hero_x = p.x * Defs.SUB + Defs.SUB / 2
+		hero_y = p.y * Defs.SUB + Defs.SUB / 2
+		prev_x = hero_x
+		prev_y = hero_y
+		event("You squeezed out between the buildings.")
+		return
+
+## The tiles of the small pocket round `start` (4-way flood over passable tiles, `extra` keys
+## counted as building tiles) if it is closed within HERO_TRAP_TILES and a building is part of
+## its wall; else {} (open ground, or a natural pocket the colony didn't make).
+func _pocket(start: Vector2i, extra: Dictionary) -> Dictionary:
+	var seen := {Defs.tkey(start.x, start.y): true}
+	var open: Array = [start]
+	var walled := false
+	var i := 0
+	while i < open.size():
+		var q: Vector2i = open[i]
+		i += 1
+		for dd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var nx: int = q.x + dd.x
+			var ny: int = q.y + dd.y
+			var k := Defs.tkey(nx, ny)
+			if seen.has(k):
+				continue
+			if extra.has(k) or world.blocked.has(k):
+				walled = true
+				continue
+			if not world.passable(nx, ny):
+				continue
+			seen[k] = true
+			if seen.size() >= Defs.HERO_TRAP_TILES:
+				return {}
+			open.append(Vector2i(posmod(nx, Defs.WORLD_W), ny))
+	return seen if walled else {}
 
 func _tick_hero_attack() -> void:
 	if hero_cd > 0:
@@ -421,6 +559,15 @@ func placement_error(kind: String, x: int, y: int) -> String:
 			var rx := Defs.wrap_dx(tx, x)
 			if rx >= 0 and rx < s.x and ty >= y and ty < y + s.y:
 				return "the hero is standing there"
+	# QA-1: never close the last way out round the hero.
+	var ht := hero_tile()
+	if Defs.tile_dist(ht, Vector2i(posmod(x, Defs.WORLD_W), y)) <= maxi(s.x, s.y) + 8:
+		var foot := {}
+		for oy in s.y:
+			for ox in s.x:
+				foot[Defs.tkey(x + ox, y + oy)] = true
+		if not _pocket(ht, foot).is_empty():
+			return "that would wall the hero in"
 	return ""
 
 func _move_hero() -> void:
@@ -714,7 +861,7 @@ static func _arg_str(v) -> String:
 func state_array() -> Array:
 	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size(),
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
-		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing,
+		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(),
 		JSON.stringify(pack, "", true)]
 
@@ -733,7 +880,7 @@ func to_dict() -> Dictionary:
 		"difficulty": difficulty, "hero_gather": hero_gather, "hero_work": hero_work,
 		"colony": colony.to_dict(), "diffs": world.diffs_to_array(),
 		"day_time": day_time, "day": day, "weather": [storm_t, storm_next],
-		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing],
+		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck],
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
@@ -779,6 +926,8 @@ func from_dict(d: Dictionary) -> void:
 	var hh: Array = d.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
 	hero_hp = int(hh[0]); hero_down = int(hh[1]); hero_calm = int(hh[2])
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
+	hero_guard = int(hh[6]) if hh.size() > 6 else 0     # QA-1 fields (older v4 saves: 0)
+	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
 	var at: Array = d.get("attack", [false, 0])
 	attack_on = bool(at[0]); attack_id = int(at[1])
 	game_over = bool(d.get("game_over", false))
@@ -797,3 +946,4 @@ func from_dict(d: Dictionary) -> void:
 			var r := Defs.res_index(k)
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
+	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
