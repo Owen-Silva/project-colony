@@ -39,6 +39,7 @@ func _init() -> void:
 		"test_colony_landing", "test_colony_determinism", "test_chain_runs_unattended",
 		"test_construction_and_cancel", "test_worker_caps", "test_food_and_hunger",
 		"test_colony_across_seam", "test_hero_gathers", "test_save_v2_roundtrip", "test_save_v1_migrates",
+		"test_landing_to_sawmill_playthrough",
 	]:
 		_cur = t
 		_test_failed = false
@@ -611,6 +612,8 @@ func test_colony_across_seam() -> void:
 		if c.building(id).done:
 			break
 	check(c.building(id).done, "storage across the seam was never built (delivered %s)" % [c.building(id).delivered])
+	for ag in c.agents:
+		check(ag.x >= 0 and ag.x < Defs.WORLD_W_SUB, "colonist %d x %d outside the wrapped range" % [ag.id, ag.x])
 	# A path between both sides goes through the seam (short), not around the planet.
 	var west := Vector2i(Defs.WORLD_W - 6, spot.y + 3)
 	var east := Vector2i(5, spot.y + 3)
@@ -711,8 +714,9 @@ func test_save_v1_migrates() -> void:
 func test_mouse_picking_near_seam() -> void:
 	var m = _new_main()
 	var s = Sim.new()
-	s.new_game(SEED, Defs.WORLD_W - 3)
-	var spot: Vector2i = s.find_landing(Defs.WORLD_W - 2, s.hero_tile().y)
+	var row: int = Sim.seam_row(World.new(SEED))
+	s.new_game(SEED, Defs.WORLD_W - 3, row)
+	var spot := Vector2i(Defs.WORLD_W - 2, row)    # 2 tiles west of the seam: offsets +2.. cross it
 	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 	s.prev_x = s.hero_x
@@ -721,11 +725,14 @@ func test_mouse_picking_near_seam() -> void:
 	m.clock.sim = s
 	m.chunks.setup(s.world)
 	m._reset_view()
-	for origin_case in 3:
+	for origin_case in 4:
 		if origin_case == 1:
 			m.chunks.set_origin(m.render_px.x - 7000.0, m.render_px.y + 3000.0)   # far-shifted floating origin
 		if origin_case == 2:
 			m.chunks.set_origin(snappedf(m.render_px.x + 512.0 * 40, 512.0), m.chunks.origin_y)
+		if origin_case == 3:
+			m._ux += Defs.WORLD_W_SUB     # one lap later: unwrapped coords a world-width east
+			m._seen_x = s.hero_x
 		for z in [1, 3, 6]:
 			m._set_zoom(z)
 			m._process(0.0)
@@ -761,3 +768,56 @@ func test_build_mode_places_via_command() -> void:
 	m._unhandled_input(_key_event(KEY_B))
 	check(m.hud_colony.build_bar.visible == false or m.hud_colony.build_bar.visible == true, "B key crashed")
 	m.queue_free()
+
+## "Done when" in the sim: from landing, with commands only (no instant builds), a scripted
+## player gets woodcutter, storage, forager, quarry and a staffed sawmill within 20 game
+## minutes, and planks keep piling up on their own afterwards.
+func test_landing_to_sawmill_playthrough() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var c = s.colony
+	var h: Vector2i = c.home
+	var plan := [["woodcutter", [Defs.Terrain.FOREST], 2], ["forager", [Defs.Terrain.BUSH], 1],
+		["storage", [], 0], ["quarry", [Defs.Terrain.ROCK, Defs.Terrain.BOULDER], 1], ["sawmill", [], 1]]
+	var ids := {}
+	var staffed := {}
+	var done_tick := -1
+	for checkpoint in 120:                 # 120 x 300 ticks = 20 min at 1x
+		for e in plan:
+			var kind: String = e[0]
+			if not ids.has(kind):
+				var cost: Array = Defs.BUILDINGS[kind].cost
+				var owed := [0, 0, 0, 0]       # what open sites still need
+				for b in c.buildings:
+					if not b.done:
+						for r in 4:
+							owed[r] += Defs.BUILDINGS[b.kind].cost[r] - b.delivered[r]
+				var ok := true
+				for r in 4:
+					ok = ok and c.stock[r] - owed[r] >= cost[r]
+				if ok:
+					var near: Vector2i = h if e[1].is_empty() else _nearest(s, e[1][0], h, 40)
+					if e[1].size() > 1 and near == h:
+						near = _nearest(s, e[1][1], h, 40)
+					var p := _spot(s, kind, near)
+					if p.x >= 0:
+						ids[kind] = c.next_id
+						s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+				break                          # one new site at a time, in plan order
+		for e in plan:
+			var b = c.building(ids.get(e[0], 0))
+			if b != null and b.done and not staffed.has(e[0]) and e[2] > 0:
+				staffed[e[0]] = true
+				s.enqueue(Commands.set_workers(s.tick, b.id, e[2]))
+		_steps(s, 300)
+		var all := ids.size() == plan.size()
+		for k in ids:
+			all = all and c.building(ids[k]) != null and c.building(ids[k]).done
+		if all and staffed.has("sawmill"):
+			done_tick = s.tick
+			break
+	check(done_tick > 0, "not all five buildings done + sawmill staffed in 20 min (placed %s)" % [ids.keys()])
+	var p0: int = c.stock[Defs.Res.PLANKS]
+	_steps(s, 30 * 300)                    # 5 more minutes, no input (before storage fills up)
+	check(c.stock[Defs.Res.PLANKS] > p0 + 10, "planks did not pile up unattended: %d -> %d" % [p0, c.stock[Defs.Res.PLANKS]])
+	print("  playthrough: all built + staffed at %.1f game min; planks %d -> %d; food %d, hunger %d" % [
+		done_tick / 1800.0, p0, c.stock[Defs.Res.PLANKS], c.stock[Defs.Res.FOOD], c.hunger])

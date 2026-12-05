@@ -101,7 +101,7 @@ func _process(delta: float) -> void:
 	var f := _t / seconds
 	for step in ROUTE:
 		if f >= step[0]:
-			main.move_override = step[1]
+			main.move_override = _unstick(step[1], delta)
 			if main.zoom != step[2]:
 				main._set_zoom(step[2])
 	if main.laps != _start_laps:
@@ -118,6 +118,25 @@ func _process(delta: float) -> void:
 		print("BENCH screenshot: " + ProjectSettings.globalize_path(p2))
 	if _t >= seconds:
 		_finish()
+
+## If the hero is stuck against a building/water/mountain, turn (8 headings) so the walk
+## keeps streaming new chunks instead of standing still.
+var _turn := 0
+var _stuck_t := 0.0
+var _last_px := Vector2.ZERO
+func _unstick(dir: Vector2i, delta: float) -> Vector2i:
+	if dir == Vector2i.ZERO:
+		return dir
+	var dirs := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1)]
+	if main.render_px.distance_to(_last_px) < 0.5:
+		_stuck_t += delta
+		if _stuck_t > 0.3:
+			_stuck_t = 0.0
+			_turn += 1
+	else:
+		_stuck_t = 0.0
+	_last_px = main.render_px
+	return dirs[(dirs.find(dir) + _turn) % 8]
 
 func _finish() -> void:
 	set_process(false)

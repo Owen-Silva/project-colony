@@ -106,6 +106,8 @@ func refresh(sim, selected_id: int) -> void:
 	var s: Array = c.stock
 	var t := "Logs %d    Stone %d    Food %d    Planks %d      Colonists %d (%d idle)      Storage %d/%d" % [
 		s[0], s[1], s[2], s[3], c.population(), c.idle_count(), c.stock_total(), c.capacity()]
+	if c.storage_free() <= 0:
+		t += "  FULL: build storage"
 	if c.productivity() < 100:
 		t += "      Hungry: work speed %d%%" % c.productivity()
 	res_label.text = t
