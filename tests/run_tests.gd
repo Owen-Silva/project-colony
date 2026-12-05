@@ -16,10 +16,12 @@ const SEED := 424242
 ## Counts engine/script errors so a test that crashes (and silently stops) counts as FAILED.
 class ErrorCounter extends Logger:
 	var count := 0
-	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String,
+	var messages: Array[String] = []  # every counted error, "file:line: text" (shown for LOAD failures)
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
 		if error_type == ERROR_TYPE_ERROR or error_type == ERROR_TYPE_SCRIPT:
 			count += 1
+			messages.append("%s:%d: %s" % [file, line, rationale if rationale != "" else code])
 
 var _errs := ErrorCounter.new()
 var passed := 0
@@ -88,6 +90,9 @@ func _process(_delta: float) -> bool:
 ## Lane test files: every res://tests/test_*.gd (sorted by name) is loaded once; each method whose
 ## name starts with `prefix` is called with this runner as its only argument (use t.check(cond, msg),
 ## t.root for scene tests). "test_" methods run in _init (pure), "scene_test_" ones on the first frame.
+## A file that fails to parse/load/instantiate counts as ONE failure "<file>:LOAD" (with the errors
+## shown); a file with no test_*/scene_test_* methods counts as one failure "<file>:EMPTY". Either way
+## the remaining files still run. Script errors inside a test are caught by the ErrorCounter.
 var _file_objs := {}
 func _run_files(prefix: String) -> void:
 	var files: Array = []
@@ -97,13 +102,10 @@ func _run_files(prefix: String) -> void:
 	files.sort()
 	for f in files:
 		if not _file_objs.has(f):
-			var scr = load("res://tests/" + f)
-			_file_objs[f] = scr.new() if scr != null else null
+			_file_objs[f] = _load_file(f)
 		var obj = _file_objs[f]
 		if obj == null:
-			failed += 1
-			printerr("FAIL %s: does not load" % f)
-			continue
+			continue  # already counted once as <file>:LOAD or <file>:EMPTY
 		for m in obj.get_script().get_script_method_list():
 			var name: String = m.name
 			if not name.begins_with(prefix):
@@ -119,6 +121,48 @@ func _run_files(prefix: String) -> void:
 			else:
 				passed += 1
 			print(("FAIL " if _test_failed else "PASS ") + _cur)
+
+## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
+## would abort _run_files and silently drop every later file). Returns null after counting a failure.
+func _load_file(f: String) -> Object:
+	var path := "res://tests/" + f
+	var e0 := _errs.count
+	var scr = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REUSE)
+	var obj: Object = null
+	var why := ""
+	if scr == null:
+		why = "load() returned null"
+	elif not (scr is Script):
+		why = "not a script resource"
+	elif not scr.can_instantiate():
+		why = "script does not compile (parse/compile error)"
+	else:
+		obj = scr.new()
+		if obj == null:
+			why = "could not create an instance"
+		elif _errs.count > e0:
+			why = "engine/script error(s) while loading or creating the instance"
+	if why != "":
+		_fail_file(f + ":LOAD", why, e0)
+		return null
+	var n := 0
+	for m in obj.get_script().get_script_method_list():
+		var mname: String = m.name
+		if mname.begins_with("test_") or mname.begins_with("scene_test_"):
+			n += 1
+	if n == 0:
+		_fail_file(f + ":EMPTY", "no test_* or scene_test_* methods found (empty lane file hides nothing)", e0)
+		return null
+	return obj
+
+func _fail_file(name: String, why: String, e0: int) -> void:
+	_cur = name
+	_test_failed = false
+	check(false, why)
+	for i in range(e0, _errs.messages.size()):
+		check(false, _errs.messages[i])
+	failed += 1
+	print("FAIL " + name)
 
 ## Each test counts once; any failed check inside marks it failed (and logs why).
 func check(cond: bool, msg: String) -> void:
