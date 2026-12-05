@@ -15,7 +15,7 @@ const Ambient = preload("res://game/art/ambient.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
-const PEN := Rect2(10, 44, 76, 44)       # ranch pen interior (art px from the footprint's top-left), kept open by the art
+const PEN_DEFAULT := Rect2(10, 44, 76, 44)   # ranch pen interior (art px from the footprint's top-left); buildings.gd RANCH_PEN wins
 const PEN_MAX_SHOWN := 12
 
 var sim
@@ -43,6 +43,7 @@ var _crs := {}                   # creature id -> {"n": AnimatedSprite2D, "sh": 
 var _amb_t := 0.0
 var _amb_anchor := Vector2.INF   # unwrapped world px the ambient node's local (0,0) stands for
 var _mill_hub = null             # Vector2i from buildings.gd MILL_HUB (art lane) or null
+var _pen := PEN_DEFAULT
 var _seen := {}
 var _hero_left := false
 
@@ -53,6 +54,8 @@ func _init() -> void:
 	var consts: Dictionary = load("res://game/art/recipes/buildings.gd").get_script_constant_map()
 	if consts.has("MILL_HUB") and art.has("fx/mill_sails"):
 		_mill_hub = consts["MILL_HUB"]
+	if consts.has("RANCH_PEN"):
+		_pen = Rect2(consts["RANCH_PEN"])
 
 ## Wire the shared world layers (main): sprites go into `p_ysort`, shadows into `p_shadows`,
 ## ambient life into `p_ambient_parent` (above the y-sorted world, under this overlay).
@@ -99,6 +102,10 @@ func _play(n: AnimatedSprite2D, a: String) -> void:
 
 ## Face left/right; flipping must also mirror the foot-point offset.
 func _face(n: AnimatedSprite2D, left: bool) -> void:
+	var key := StringName(String(n.animation) + ("<" if left else ">"))
+	if n.get_meta("face", &"") == key:
+		return                                   # unchanged since last frame (the common case)
+	n.set_meta("face", key)
 	var name := "%s/%s" % [n.get_meta("kind"), n.animation]
 	if not art.has(name):
 		return
@@ -152,12 +159,12 @@ func update_sprites(delta: float) -> void:
 
 func _update_building(b: Dictionary) -> void:
 	_seen[b.id] = true
-	var key := building_sprite_name(b.kind, b.done)
 	var e: Dictionary = _bld.get(b.id, {})
-	if e.is_empty() or e.key != key:
+	if e.is_empty() or e.done != b.done:
 		if not e.is_empty():
 			_free_building(b.id)
-		e = {"key": key, "s": null, "sh": null, "fx": [], "sheep": []}
+		var key := building_sprite_name(b.kind, b.done)
+		e = {"key": key, "done": b.done, "s": null, "sh": null, "fx": [], "sheep": []}
 		if art.has(key):
 			e.s = art.make_sprite(key)
 			ysort.add_child(e.s)
@@ -210,8 +217,8 @@ func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 		var col := i % 4
 		var row := i / 4
 		var h: int = (b.id * 7919 + i * 104729) % 1000
-		var p := Vector2(PEN.position.x + 10 + col * (PEN.size.x - 20) / 3.0 + (h % 9) - 4,
-				PEN.position.y + 12 + row * (PEN.size.y - 14) / 2.0 + ((h / 10) % 5) - 2)
+		var p := Vector2(_pen.position.x + 10 + col * (_pen.size.x - 20) / 3.0 + (h % 9) - 4,
+				_pen.position.y + 14 + row * (_pen.size.y - 18) / 2.0 + ((h / 10) % 5) - 2)
 		(flock[i] as Node2D).position = (top_left + p).round()
 
 func _free_building(id: int) -> void:
@@ -469,10 +476,16 @@ func _draw_building_marks(b: Dictionary) -> void:
 		if d.has("radius"):
 			_draw_radius(Vector2i(b.x, b.y), d.size, int(d.radius), Color(1, 0.95, 0.4, 0.5))
 
+var _icon_src: Array = []        # resource index -> atlas Rect2 of its icon (or an empty Rect2)
+
 func _icon(r: int, at: Vector2) -> void:
-	var name: String = "icon/" + Defs.RES_NAMES[r]
-	if art.has(name):
-		draw_texture_rect_region(art.atlas, Rect2(at, Vector2(16, 16)), Rect2(art.regions[name]))
+	if _icon_src.is_empty():
+		for i in Defs.RES_COUNT:
+			var name: String = "icon/" + Defs.RES_NAMES[i]
+			_icon_src.append(Rect2(art.regions[name]) if art.regions.has(name) else Rect2())
+	var src: Rect2 = _icon_src[r]
+	if src.size.x > 0.0:
+		draw_texture_rect_region(art.atlas, Rect2(at, Vector2(16, 16)), src)
 
 ## Outline of a building's work area (radius in tiles around its centre tile).
 func _draw_radius(top_left: Vector2i, size: Vector2i, radius: int, col: Color) -> void:

@@ -93,9 +93,17 @@ void fragment() {
 	float shade = 0.0;      // drop shadow on the lower terrain under a higher edge
 	float land_d = 1e6;     // water: px to the nearest land edge
 	bool cliff_spill = false;
-	float n1 = vnoise(wpx, 5.0);
-	float n2 = vnoise(wpx + 311.0, 2.5);
+	// Fast path (most pixels): all 8 neighbours are the same terrain -> no edges, no edge noise.
+	bool uniform = true;
 	for (int dy = -1; dy <= 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			if (id_at(t + ivec2(dx, dy)) != own) uniform = false;
+		}
+	}
+	float n1 = uniform ? 0.5 : vnoise(wpx, 5.0);
+	float n2 = uniform ? 0.5 : vnoise(wpx + 311.0, 2.5);
+	for (int dy = -1; dy <= 1; dy++) {
+		if (uniform) break;
 		for (int dx = -1; dx <= 1; dx++) {
 			if (dx == 0 && dy == 0) continue;
 			int n = id_at(t + ivec2(dx, dy));

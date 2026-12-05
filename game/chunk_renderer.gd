@@ -115,36 +115,54 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			return Vector2(a.x + 0.5 - ccx, a.y + 0.5 - ccy).length_squared() < Vector2(b.x + 0.5 - ccx, b.y + 0.5 - ccy).length_squared())
 		var start := Time.get_ticks_usec()
 		for k in missing:
-			_build(k)
+			# Generate the chunk and its 8 neighbours (its apron) one per step, so a new chunk never
+			# pays for several generations in one frame; build it once they all exist.
+			var gen := _next_ungenerated(k)
+			if gen.y != -999999:
+				var t0 := Time.get_ticks_usec()
+				world.get_chunk(gen.x, gen.y)
+				worst_gen_ms = maxf(worst_gen_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+			else:
+				_build(k)
 			if Time.get_ticks_usec() - start >= budget_usec:
 				break
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
 
+## First chunk of k's 3x3 block (inside the world rows) that isn't generated yet, else y = -999999.
+func _next_ungenerated(k: Vector2i) -> Vector2i:
+	for dy in [0, -1, 1]:
+		var cy: int = k.y + dy
+		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+			continue
+		for dx in [0, -1, 1]:
+			if not world.has_chunk(k.x + dx, cy):
+				return Vector2i(k.x + dx, cy)
+	return Vector2i(0, -999999)
+
 ## The 34x34 id map of chunk k: its tiles plus a 1-tile apron from the 8 neighbours (x wraps,
 ## rows above the top / below the bottom of the world are ice, as World.tile says).
 func id_map(k: Vector2i) -> PackedByteArray:
 	var n := Defs.CHUNK_SIZE
+	var ice := PackedByteArray()
+	ice.resize(MAP)
+	ice.fill(Defs.Terrain.ICE)
 	var ids := PackedByteArray()
-	ids.resize(MAP * MAP)
-	ids.fill(Defs.Terrain.ICE)
 	for dy in range(-1, 2):
 		var cy := k.y + dy
 		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+			ids.append_array(ice)                        # above the top / below the bottom: ice
 			continue
-		for dx in range(-1, 2):
-			var c: PackedByteArray = world.get_chunk(k.x + dx, cy)
-			# Source tile range inside the neighbour that lands in the map (map coords = local + 1).
-			var sx0 := 0 if dx == 0 else (n - 1 if dx < 0 else 0)
-			var sx1 := n - 1 if dx == 0 else sx0
-			var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
-			var sy1 := n - 1 if dy == 0 else sy0
-			for sy in range(sy0, sy1 + 1):
-				var my := sy + dy * n + 1
-				var row := sy * n
-				var mrow := my * MAP + dx * n + 1
-				for sx in range(sx0, sx1 + 1):
-					ids[mrow + sx] = c[row + sx]
+		var w: PackedByteArray = world.get_chunk(k.x - 1, cy)
+		var c: PackedByteArray = world.get_chunk(k.x, cy)
+		var e: PackedByteArray = world.get_chunk(k.x + 1, cy)
+		var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
+		var sy1 := n - 1 if dy == 0 else sy0
+		for sy in range(sy0, sy1 + 1):
+			var row := sy * n
+			ids.append(w[row + n - 1])
+			ids.append_array(c.slice(row, row + n))
+			ids.append(e[row])
 	return ids
 
 func _build(k: Vector2i) -> void:

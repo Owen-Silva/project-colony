@@ -17,6 +17,9 @@ const T = Defs.Terrain
 var main
 var seconds := 40.0
 var shot := false
+var _proc_ms := 0.0
+var _draws := 0.0
+var _canvas := 0.0
 var fixed_zoom := 0.0          # --bench-zoom=Z: whole run at one zoom, no map phase (per-zoom FPS)
 var _t := 0.0
 var _deltas := PackedFloat32Array()
@@ -137,6 +140,9 @@ func _process(delta: float) -> void:
 	_t += delta
 	if _t > WARMUP:
 		_deltas.append(delta)
+		_proc_ms += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+		_draws += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
+		_canvas += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
 	var f := _t / seconds
 	for step in ROUTE:
 		if f >= step[0]:
@@ -238,9 +244,10 @@ func _finish() -> void:
 		str(c.stock), c.hunger, main.sim.world.diff_count()])
 	var art = load("res://game/art/art.gd").get_set()
 	var ch = main.chunks
-	print("BENCH art2: zoom=%s art_build_ms=%.0f objects_drawn=%d worst_object_build_ms=%.2f avg_chunk_build_ms=%.2f buildings=%s" % [
+	var nf := maxf(1.0, _deltas.size())
+	print("BENCH art2: zoom=%s art_build_ms=%.0f objects_drawn=%d worst_object_chunk_ms=%.2f avg_terrain_chunk_ms=%.2f avg_process_ms=%.2f avg_draw_calls=%.0f buildings=%s" % [
 		str(main.zoom), float(art.ms.get("total", 0.0)), main.objects.objects_drawn, main.objects.worst_build_ms,
-		ch.build_ms_total / maxf(1.0, ch.built_total), JSON.stringify(_kinds(c))])
+		ch.build_ms_total / maxf(1.0, ch.built_total), _proc_ms / nf, _draws / nf, JSON.stringify(_kinds(c))])
 	print("BENCH 1B: lights_mode=%s max_lights=%d max_creatures=%d max_stalkers=%d storm_frames=%d map_frames=%d map_chunks=%d night=%s colonists=%d sheltered=%d downed=%d hero_hp=%d" % [
 		main.night.mode, _max_lights, _max_creatures, _max_stalkers, _storm_frames, _map_frames, main.map_view.chunks_built,
 		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), main.sim.hero_hp])
