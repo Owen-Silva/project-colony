@@ -7,12 +7,14 @@ extends RefCounted
 ## v1 (foundation): hero only. v2: + colony, world diffs, difficulty, hero gathering.
 ## v3 (stage 1B): + time of day, weather, creatures, hero health/combat, explored chunks,
 ## colonist health/cold/downed/shelter fields.
+## v4 (stage 2): + hero pack, 11 resources (Res arrays padded), houses/ranches/new chains,
+## population growth timer, meal credit; hunting and hand-gathering fill the pack.
 ## Older versions are migrated in _migrate(), never rejected.
 
 const Defs = preload("res://sim/defs.gd")
 
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -59,6 +61,13 @@ static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 		s3["game_over"] = false
 		s3["creatures"] = null
 		d["version"] = 3
+	if from_version < 4:
+		# v3 had 4 resources and no pack: Colony.from_dict pads every resource array with zeros
+		# (new resources start empty), growth/meal credit start at 0, and the hero's pack starts
+		# empty (stage 1 hand-gathering went straight to storage, so nothing was being carried).
+		var s4: Dictionary = d["sim"]
+		s4["pack"] = {}
+		d["version"] = 4
 	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:

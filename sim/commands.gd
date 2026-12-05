@@ -1,7 +1,8 @@
 extends RefCounted
 ## Command constructors. A command is a plain Dictionary (JSON/network friendly):
 ##   { "type": String, "tick": int, ...payload }
-## Types: move, pause, speed, place, cancel, workers, gather, difficulty, attack.
+## Types: move, pause, speed, place, cancel, workers, gather, difficulty, attack,
+## deconstruct, pack_deposit, pack_withdraw, cheat (stage 2).
 ## "tick" is the sim tick the command takes effect on. The input layer stamps it with the
 ## sim's current tick; a future network layer would stamp current + input delay. The sim
 ## applies each command at the start of that tick, so results never depend on frame timing.
@@ -38,3 +39,28 @@ static func set_difficulty(tick: int, value: int) -> Dictionary:
 ## else the nearest creature in reach (id 0 = nearest). Held like the move intent.
 static func attack(tick: int, on: bool, id: int = 0) -> Dictionary:
 	return {"type": "attack", "tick": tick, "on": on, "id": id}
+
+# --- Stage 2 (contract with the controls UI: exact shapes) -------------------------------------
+
+## Remove a finished building (or cancel a site); its build cost comes back into storage
+## (what fits). The supply crate can't be removed. The UI's hold-to-break sends this once.
+static func deconstruct(tick: int, id: int) -> Dictionary:
+	return {"type": "deconstruct", "tick": tick, "id": id}
+
+## Hero pack -> storage. res "" = everything in the pack; n -1 = all of that resource.
+## res is a resource id ("cut_stone"; Defs.RES_IDS). The hero must be within HERO_USE_REACH of
+## storage building `storage_id` (crate, storage, warehouse); capped by free storage space.
+static func pack_deposit(tick: int, storage_id: int, res: String = "", n: int = -1) -> Dictionary:
+	return {"type": "pack_deposit", "tick": tick, "storage_id": storage_id, "res": res, "n": n}
+
+## Storage -> hero pack. n -1 = as much as fits. Capped by the pack limit and unreserved stock.
+static func pack_withdraw(tick: int, storage_id: int, res: String, n: int) -> Dictionary:
+	return {"type": "pack_withdraw", "tick": tick, "storage_id": storage_id, "res": res, "n": n}
+
+## Console cheats (deterministic, replayable). name / args:
+##   time_set ["day"|"noon"|"night"|"midnight"|ticks]   weather ["clear"|"storm", seconds?]
+##   give [res, n] (into storage, what fits; n < 0 removes)   tp [x, y] (tiles)
+##   spawn [kind ("grazer"|"stalker"), n = 1] (near the hero)   difficulty [name or 0..2]
+##   speed [1..3]
+static func cheat(tick: int, name: String, args: Array = []) -> Dictionary:
+	return {"type": "cheat", "tick": tick, "name": name, "args": args}
