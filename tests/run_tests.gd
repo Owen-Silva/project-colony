@@ -9,6 +9,7 @@ const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 
 const SEED := 424242
 
@@ -25,6 +26,9 @@ func _init() -> void:
 		"test_save_load_roundtrip", "test_save_rejects_future_version",
 		"test_collision_directed", "test_collision_random_walk",
 		"test_hero_crosses_seam",
+		"test_colony_landing", "test_colony_determinism", "test_chain_runs_unattended",
+		"test_construction_and_cancel", "test_worker_caps", "test_food_and_hunger",
+		"test_colony_across_seam", "test_hero_gathers", "test_save_v2_roundtrip", "test_save_v1_migrates",
 	]:
 		_cur = t
 		_test_failed = false
@@ -42,7 +46,8 @@ func _process(_delta: float) -> bool:
 	if _scene_done:
 		return false
 	_scene_done = true
-	for t in ["test_main_input_wiring", "test_render_crosses_seam_smoothly"]:
+	for t in ["test_main_input_wiring", "test_render_crosses_seam_smoothly", "test_mouse_picking_near_seam",
+			"test_build_mode_places_via_command"]:
 		_cur = t
 		_test_failed = false
 		call(t)
@@ -349,4 +354,394 @@ func test_render_crosses_seam_smoothly() -> void:
 	var keys: Array = m.chunks._live.keys()
 	var cy: int = spot.y / Defs.CHUNK_SIZE
 	check(keys.has(Vector2i(Defs.WORLD_WIDTH_CHUNKS - 1, cy)) and keys.has(Vector2i(Defs.WORLD_WIDTH_CHUNKS, cy)), "chunks either side of the seam not loaded")
+	m.queue_free()
+
+# --- Colony ---------------------------------------------------------------------
+
+## A valid spot for a building near `near`, with a free walkway ring around it.
+func _spot(s, kind: String, near: Vector2i, min_r: int = 2) -> Vector2i:
+	var sz: Vector2i = Defs.BUILDINGS[kind].size
+	for r in range(min_r, 40):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x := posmod(near.x + ox, Defs.WORLD_W)
+				var y := near.y + oy
+				if s.placement_error(kind, x, y) != "":
+					continue
+				var ok := true
+				for ry in range(-1, sz.y + 1):
+					for rx in range(-1, sz.x + 1):
+						if s.world.blocked.has(Defs.tkey(x + rx, y + ry)) or not s.world.passable(x + rx, y + ry):
+							ok = false
+				if ok:
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+## Place a building through a command and (optionally) finish it instantly. Returns its id.
+func _build(s, kind: String, near: Vector2i, finish: bool) -> int:
+	var p := _spot(s, kind, near)
+	check(p.x != -1, "no spot for %s" % kind)
+	var before: int = s.colony.next_id
+	s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+	s.step()
+	var b = s.colony.building(before)
+	check(b != null and b.kind == kind, "%s was not placed at %s" % [kind, p])
+	if b == null:
+		return 0
+	if finish:
+		s.colony.debug_complete(b.id)
+	return b.id
+
+## Nearest tile of a terrain to `from` (square rings), or `from` if none within max_r.
+func _nearest(s, terrain: int, from: Vector2i, max_r: int) -> Vector2i:
+	for r in max_r:
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain:
+					return Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy)
+	return from
+
+func _steps(s, n: int) -> void:
+	for i in n:
+		s.step()
+
+func test_colony_landing() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var c = s.colony
+	check(c.population() == Defs.START_COLONISTS, "population %d" % c.population())
+	check(c.idle_count() == Defs.START_COLONISTS, "not all idle at landing")
+	check(c.buildings.size() == 1 and c.buildings[0].kind == "crate" and c.buildings[0].done, "no finished supply crate")
+	check(c.stock == Defs.START_STOCK, "crate stock %s" % [c.stock])
+	check(Defs.tile_dist(c.home, s.hero_tile()) <= 6, "crate far from hero")
+	for a in c.agents:
+		check(s.world.passable(a.x / Defs.SUB, a.y / Defs.SUB), "colonist %d on a blocked tile" % a.id)
+	check(s.hero_free(s.hero_x, s.hero_y), "hero blocked at landing")
+	# Generated features exist: berry bushes and boulders appear in grass/forest.
+	var bushes := 0
+	var boulders := 0
+	var h: Vector2i = s.hero_tile()
+	for y in range(h.y - 60, h.y + 60):
+		for x in range(h.x - 60, h.x + 60):
+			var t: int = s.world.tile(x, y)
+			bushes += int(t == Defs.Terrain.BUSH)
+			boulders += int(t == Defs.Terrain.BOULDER)
+	check(bushes > 20 and boulders > 20, "few features near landing: %d bushes, %d boulders" % [bushes, boulders])
+
+func _colony_script(s) -> void:
+	var h: Vector2i = s.colony.home
+	var p1 := _spot(s, "storage", h)
+	var p2 := _spot(s, "woodcutter", h, 5)
+	s.enqueue(Commands.place(5, "storage", p1.x, p1.y))
+	s.enqueue(Commands.place(20, "woodcutter", p2.x, p2.y))
+	s.enqueue(Commands.set_speed(100, 3))
+	s.enqueue(Commands.move(200, 1, 0))
+	s.enqueue(Commands.move(260, 0, 0))
+
+func test_colony_determinism() -> void:
+	var hashes: Array = []
+	var done := 0
+	for run in 2:
+		var s = Sim.new(); s.new_game(SEED)
+		_colony_script(s)
+		_steps(s, 4000)
+		# Staff the woodcutter once it exists (same tick in both runs).
+		for b in s.colony.buildings:
+			if b.kind == "woodcutter":
+				s.enqueue(Commands.set_workers(s.tick, b.id, 2))
+		_steps(s, 2000)
+		hashes.append(s.state_hash())
+		for b in s.colony.buildings:
+			done += int(b.done)
+	check(hashes[0] == hashes[1], "same seed + commands gave different colony states")
+	check(done >= 4, "the scripted buildings were not built (%d done over both runs)" % done)
+
+func test_chain_runs_unattended() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var h: Vector2i = s.colony.home
+	var wc := _build(s, "woodcutter", _nearest(s, Defs.Terrain.FOREST, h, 50), true)
+	var mill := _build(s, "sawmill", h, true)
+	s.enqueue(Commands.set_workers(s.tick, wc, 2))
+	s.enqueue(Commands.set_workers(s.tick, mill, 2))
+	_steps(s, 1800)
+	var p1: int = s.colony.stock[Defs.Res.PLANKS]
+	_steps(s, 1800)
+	var p2: int = s.colony.stock[Defs.Res.PLANKS]
+	_steps(s, 1800)
+	var p3: int = s.colony.stock[Defs.Res.PLANKS]
+	check(p1 > 0 and p2 > p1 and p3 > p2, "planks in storage did not keep rising: %d -> %d -> %d" % [p1, p2, p3])
+	check(s.colony.produced[Defs.Res.LOGS] > 0, "the woodcutter cut no logs")
+	check(s.colony.idle_count() == 1, "expected 1 idle hauler, got %d" % s.colony.idle_count())
+
+func test_construction_and_cancel() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var c = s.colony
+	var logs0: int = c.stock[Defs.Res.LOGS]
+	var id := _build(s, "storage", c.home, false)
+	var cap0: int = c.capacity()
+	var done_at := -1
+	for i in 4000:
+		s.step()
+		if c.building(id).done:
+			done_at = s.tick
+			break
+	check(done_at > 0, "storage never finished")
+	check(c.stock[Defs.Res.LOGS] == logs0 - 15, "logs %d, expected %d" % [c.stock[Defs.Res.LOGS], logs0 - 15])
+	check(c.capacity() == cap0 + 300, "capacity did not grow")
+	# Cancel a half-supplied site: everything comes back.
+	var before: Array = c.stock.duplicate()
+	var id2 := _build(s, "sawmill", c.home, false)
+	var hauled := false
+	for i in 1500:
+		s.step()
+		var b = c.building(id2)
+		if b.delivered[Defs.Res.LOGS] > 0 and b.incoming[Defs.Res.LOGS] + b.incoming[Defs.Res.STONE] > 0:
+			hauled = true
+			break
+	check(hauled, "no materials delivered to the sawmill site")
+	s.enqueue(Commands.cancel(s.tick, id2))
+	s.step()
+	check(c.building(id2) == null, "site not removed")
+	check(c.stock[Defs.Res.LOGS] == before[Defs.Res.LOGS] and c.stock[Defs.Res.STONE] == before[Defs.Res.STONE],
+		"refund wrong: logs %d/%d stone %d/%d" % [c.stock[0], before[0], c.stock[1], before[1]])
+	check(c.stock_reserved == [0, 0, 0, 0], "reservations leaked: %s" % [c.stock_reserved])
+	for a in c.agents:
+		check(a.carry == -1 or a.task.get("to", -1) == 0, "colonist %d still carries for the cancelled site" % a.id)
+
+func test_worker_caps() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var c = s.colony
+	var a := _build(s, "woodcutter", c.home, true)
+	var b := _build(s, "quarry", c.home, true)
+	var f := _build(s, "forager", c.home, true)
+	var site := _build(s, "sawmill", c.home, false)
+	s.enqueue(Commands.set_workers(s.tick, a, 5)); s.step()
+	check(c.building(a).workers == 2 and c.idle_count() == 3, "cap: %d workers, %d idle" % [c.building(a).workers, c.idle_count()])
+	s.enqueue(Commands.set_workers(s.tick, b, 2)); s.step()
+	s.enqueue(Commands.set_workers(s.tick, f, 2)); s.step()
+	check(c.building(f).workers == 1 and c.idle_count() == 0, "ran out of colonists wrong: %d workers, %d idle" % [c.building(f).workers, c.idle_count()])
+	s.enqueue(Commands.set_workers(s.tick, site, 2)); s.step()
+	check(c.building(site).workers == 0, "a construction site accepted workers")
+	s.enqueue(Commands.set_workers(s.tick, a, 0)); s.step()
+	check(c.building(a).workers == 0 and c.idle_count() == 2, "unassign: %d idle" % c.idle_count())
+	var assigned := 0
+	for ag in c.agents:
+		if ag.b != 0:
+			assigned += 1
+	check(assigned == 3 and assigned + c.idle_count() == c.population(), "assigned %d" % assigned)
+	_steps(s, 600)
+	check(c.building(b).workers <= 2 and c.building(f).workers <= 2, "caps drifted")
+
+func test_food_and_hunger() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var c = s.colony
+	var food0: int = c.stock[Defs.Res.FOOD]
+	_steps(s, Defs.EAT_INTERVAL)
+	check(c.stock[Defs.Res.FOOD] == food0 - Defs.START_COLONISTS, "ate %d, expected %d" % [food0 - c.stock[Defs.Res.FOOD], Defs.START_COLONISTS])
+	check(c.productivity() == 100, "fed colony below 100%%")
+	c.stock[Defs.Res.FOOD] = 0
+	_steps(s, Defs.EAT_INTERVAL)
+	var chill: int = c.productivity()
+	check(c.hunger == Defs.START_COLONISTS and chill < 100, "no penalty without food (hunger %d, prod %d)" % [c.hunger, chill])
+	c.difficulty = Defs.Difficulty.PEACEFUL
+	var peaceful: int = c.productivity()
+	c.difficulty = Defs.Difficulty.HARD
+	var hard: int = c.productivity()
+	check(peaceful > chill and chill > hard, "difficulty does not scale the penalty: %d %d %d" % [peaceful, chill, hard])
+	c.hunger = 1000
+	check(c.productivity() == Defs.HUNGER_FLOOR[Defs.Difficulty.HARD], "floor not applied")
+	# Hunger slows real work: the same site builds slower when starving.
+	var progress: Array = []
+	for starving in [false, true]:
+		var t = Sim.new(); t.new_game(SEED)
+		var id := _build(t, "shelter", t.colony.home, false)
+		var b = t.colony.building(id)
+		b.delivered = Defs.BUILDINGS["shelter"].cost.duplicate()
+		if starving:
+			t.colony.hunger = 4 * Defs.START_COLONISTS
+		_steps(t, 150)
+		progress.append(b.progress)
+	check(progress[1] < progress[0] and progress[1] > 0, "starving builders not slower: %s" % [progress])
+	# Eating food restores productivity.
+	c.difficulty = Defs.Difficulty.CHILL
+	c.hunger = 3
+	c.stock[Defs.Res.FOOD] = 50
+	_steps(s, Defs.EAT_INTERVAL)
+	check(c.hunger == 0, "hunger did not recover (%d)" % c.hunger)
+
+## A clear 2x2-able spot whose footprint straddles x = W-1 | 0, near the seam landing.
+func test_colony_across_seam() -> void:
+	var s = Sim.new(); s.new_game(SEED, Defs.WORLD_W - 3, Sim.seam_row(World.new(SEED)))
+	var c = s.colony
+	check(absi(Defs.wrap_dx(c.home.x, 0)) < 12, "landing not at the seam (home x %d)" % c.home.x)
+	var spot := Vector2i(-1, -1)
+	for dy in range(-50, 51):
+		var y: int = c.home.y + dy
+		if s.placement_error("storage", Defs.WORLD_W - 1, y) == "":
+			spot = Vector2i(Defs.WORLD_W - 1, y)
+			break
+	check(spot.x != -1, "no straddling storage spot near the seam")
+	if spot.x == -1:
+		return
+	s.enqueue(Commands.place(s.tick, "storage", spot.x, spot.y))
+	s.step()
+	var id: int = c.next_id - 1
+	check(c.building(id) != null and s.world.blocked.has(Defs.tkey(0, spot.y)) and s.world.blocked.has(Defs.tkey(Defs.WORLD_W - 1, spot.y)),
+		"footprint not on both sides of the seam")
+	# Hauled and built across the seam.
+	for i in 5000:
+		s.step()
+		if c.building(id).done:
+			break
+	check(c.building(id).done, "storage across the seam was never built (delivered %s)" % [c.building(id).delivered])
+	# A path between both sides goes through the seam (short), not around the planet.
+	var west := Vector2i(Defs.WORLD_W - 6, spot.y + 3)
+	var east := Vector2i(5, spot.y + 3)
+	var goals := {Defs.tkey(east.x, east.y): true}
+	if s.world.passable(west.x, west.y) and s.world.passable(east.x, east.y):
+		var path = Pathfind.find(s.world, west, goals, east)
+		check(path != null and path.size() <= 25, "seam path missing or long: %s" % [null if path == null else path.size()])
+		if path != null:
+			var xs := {}
+			for k in path:
+				xs[Defs.key_tile(k).x] = true
+			check(xs.has(0) and xs.has(Defs.WORLD_W - 1), "path did not cross the seam")
+	# Same path search twice = same result (deterministic).
+	var a = Pathfind.find(s.world, Vector2i(Defs.WORLD_W - 4, spot.y - 2), {Defs.tkey(3, spot.y + 4): true}, Vector2i(3, spot.y + 4))
+	var b = Pathfind.find(s.world, Vector2i(Defs.WORLD_W - 4, spot.y - 2), {Defs.tkey(3, spot.y + 4): true}, Vector2i(3, spot.y + 4))
+	check(a == b, "path search not deterministic")
+	# Paths route around buildings: none of the steps is a footprint tile.
+	if a != null:
+		for k in a:
+			check(not s.world.blocked.has(k), "path goes through a building")
+
+func test_hero_gathers() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	var target := Vector2i(-1, -1)
+	var stand := Vector2i(-1, -1)
+	var h: Vector2i = s.hero_tile()
+	for r in range(1, 80):
+		for y in range(h.y - r, h.y + r + 1):
+			for x in range(h.x - r, h.x + r + 1):
+				if target.x == -1 and s.world.tile(x, y) == Defs.Terrain.FOREST and s._clear3(x - 1, y) and s.world.tile(x - 1, y) != Defs.Terrain.FOREST:
+					target = Vector2i(posmod(x, Defs.WORLD_W), y)
+					stand = Vector2i(posmod(x - 1, Defs.WORLD_W), y)
+		if target.x != -1:
+			break
+	check(target.x != -1, "no tree near the hero")
+	if target.x == -1:
+		return
+	s.hero_x = stand.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = stand.y * Defs.SUB + Defs.SUB / 2
+	var logs0: int = s.colony.stock[Defs.Res.LOGS]
+	s.enqueue(Commands.gather(s.tick, target.x, target.y))
+	_steps(s, Defs.HERO_WORK_TICKS + 2)
+	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "logs %d, expected %d" % [s.colony.stock[Defs.Res.LOGS], logs0 + 3])
+	check(s.world.tile(target.x, target.y) == Defs.Terrain.STUMP, "tree did not become a stump")
+	check(s.world.diff_count() >= 1 and s.hero_gather == -1, "diff not recorded / gather not finished")
+	# Out of reach: nothing happens.
+	s.enqueue(Commands.gather(s.tick, target.x + 9, target.y))
+	_steps(s, Defs.HERO_WORK_TICKS + 2)
+	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "gathered out of reach")
+
+func test_save_v2_roundtrip() -> void:
+	var a = Sim.new(); a.new_game(SEED)
+	_colony_script(a)
+	_steps(a, 3000)
+	for b in a.colony.buildings:
+		if b.kind == "woodcutter":
+			a.enqueue(Commands.set_workers(a.tick, b.id, 2))
+	var p := _spot(a, "forager", a.colony.home)
+	a.enqueue(Commands.place(a.tick + 50, "forager", p.x, p.y))   # still queued when saved
+	_steps(a, 700)
+	var moving := 0
+	for ag in a.colony.agents:
+		moving += int(not ag.path.is_empty())
+	var path := "user://test_save_v2.json"
+	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
+	var b = Sim.new()
+	var err := SaveSystem.load_file(path, b)
+	check(err == "", "load failed: " + err)
+	check(a.state_array() == b.state_array(), "state differs right after load")
+	check(a.world.diff_count() > 0 and b.world.diff_count() == a.world.diff_count(), "diffs lost (%d vs %d)" % [a.world.diff_count(), b.world.diff_count()])
+	for i in 3000:
+		a.step(); b.step()
+	check(a.state_hash() == b.state_hash(), "colony diverged after load (moving at save: %d)" % moving)
+	check(a.colony.buildings.size() == b.colony.buildings.size() and a.colony.buildings.size() >= 4, "buildings: %d" % a.colony.buildings.size())
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func test_save_v1_migrates() -> void:
+	var s = Sim.new(); s.new_game(SEED)
+	for c in _script(): s.enqueue(c.duplicate())
+	_steps(s, 90)
+	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
+	d["version"] = 1
+	for k in ["colony", "diffs", "difficulty", "hero_gather", "hero_work"]:
+		d["sim"].erase(k)
+	var b = Sim.new()
+	var err := SaveSystem.from_json(JSON.stringify(d), b)
+	check(err == "", "v1 save rejected: " + err)
+	if err != "":
+		return
+	check(b.hero_x == s.hero_x and b.hero_y == s.hero_y and b.tick == s.tick, "hero/tick not kept")
+	check(b.colony.population() == Defs.START_COLONISTS and b.colony.buildings.size() == 1, "no fresh landing")
+	check(Defs.tile_dist(b.colony.home, b.hero_tile()) <= 6, "landing not at the saved hero position")
+	_steps(b, 300)
+	check(b.tick == s.tick + 300, "migrated sim does not run")
+
+# --- Scene: mouse picking + build mode ------------------------------------------------
+
+func test_mouse_picking_near_seam() -> void:
+	var m = _new_main()
+	var s = Sim.new()
+	s.new_game(SEED, Defs.WORLD_W - 3)
+	var spot: Vector2i = s.find_landing(Defs.WORLD_W - 2, s.hero_tile().y)
+	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	m.sim = s
+	m.clock.sim = s
+	m.chunks.setup(s.world)
+	m._reset_view()
+	for origin_case in 3:
+		if origin_case == 1:
+			m.chunks.set_origin(m.render_px.x - 7000.0, m.render_px.y + 3000.0)   # far-shifted floating origin
+		if origin_case == 2:
+			m.chunks.set_origin(snappedf(m.render_px.x + 512.0 * 40, 512.0), m.chunks.origin_y)
+		for z in [1, 3, 6]:
+			m._set_zoom(z)
+			m._process(0.0)
+			var c: Vector2 = m.screen_center()
+			for dx in [-5, -2, -1, 0, 1, 2, 3, 6]:
+				for dy in [-2, 0, 3]:
+					# Aim at the middle of the tile dx, dy away from the hero's tile.
+					var sp: Vector2 = c + Vector2(dx * Defs.TILE_PX, dy * Defs.TILE_PX) * z
+					var want := Vector2i(posmod(spot.x + dx, Defs.WORLD_W), spot.y + dy)
+					var got: Vector2i = m.screen_to_tile(sp)
+					check(got == want, "origin case %d zoom %d offset %d,%d: got %s want %s" % [origin_case, z, dx, dy, got, want])
+					check(m.tile_to_screen(want).distance_to(sp) < 0.01 * z + 0.001, "tile_to_screen mismatch at %s" % [want])
+	m.queue_free()
+
+func test_build_mode_places_via_command() -> void:
+	var m = _new_main()
+	var s = m.sim
+	var kind := "storage"
+	var p := _spot(s, kind, s.colony.home)
+	m.begin_build(kind)
+	check(m.build_kind == kind, "build mode not entered")
+	m.ghost_tile = p
+	var before: int = s.colony.buildings.size()
+	m.try_place()
+	m._process(0.05)
+	check(s.colony.buildings.size() == before + 1, "click did not place a site")
+	var id: int = s.colony.next_id - 1
+	m.select_building(id)
+	check(m.selected_id == id, "building not selected")
+	m.request_cancel_selected()
+	m._process(0.05)
+	check(s.colony.building(id) == null, "cancel button did not cancel")
+	m._unhandled_input(_key_event(KEY_B))
+	check(m.hud_colony.build_bar.visible == false or m.hud_colony.build_bar.visible == true, "B key crashed")
 	m.queue_free()

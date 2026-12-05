@@ -15,10 +15,14 @@ var _river := FastNoiseLite.new()
 var _moist := FastNoiseLite.new()
 var _polar := FastNoiseLite.new()
 var _radius: float
+var _salt_cell: int
+var _salt_tile: int
 
 func _init(world_seed: int) -> void:
 	seed = world_seed
 	_radius = float(Defs.WORLD_W) / TAU
+	_salt_cell = _mix(seed, 5)
+	_salt_tile = _mix(seed, 6)
 	_setup(_elev, 1, 1.0 / 320.0, 5)
 	_setup(_river, 2, 1.0 / 260.0, 2)
 	_setup(_moist, 3, 1.0 / 70.0, 3)
@@ -56,7 +60,7 @@ func terrain_at(x: int, y: int) -> int:
 	var a := TAU * float(posmod(x, Defs.WORLD_W)) / float(Defs.WORLD_W)
 	var px := _radius * cos(a)
 	var pz := _radius * sin(a)
-	return _classify(px, pz, y, _polar_depth(px, pz))
+	return _feature(_classify(px, pz, y, _polar_depth(px, pz)), posmod(x, Defs.WORLD_W), y)
 
 ## Tiles of one chunk, row-major (index = ly * CHUNK_SIZE + lx). cx wraps; cy must be in range.
 func generate_chunk(cx: int, cy: int) -> PackedByteArray:
@@ -78,9 +82,31 @@ func generate_chunk(cx: int, cy: int) -> PackedByteArray:
 	for ly in n:
 		var y := y0 + ly
 		for lx in n:
-			out[i] = _classify(pxs[lx], pzs[lx], y, polar[lx])
+			out[i] = _feature(_classify(pxs[lx], pzs[lx], y, polar[lx]), x0 + lx, y)
 			i += 1
 	return out
+
+## Generated features on grass/forest: berry bushes and boulders, mostly in patches.
+## Patches live on an 8x8-tile cell grid (WORLD_W is a multiple of 8, so cells wrap cleanly).
+## Pure integer hashing of the wrapped tile, so it is deterministic and seam-safe.
+func _feature(t: int, x: int, y: int) -> int:
+	if t != T.GRASS and t != T.FOREST:
+		return t
+	var cell := _ihash(x >> 3, y >> 3, _salt_cell)
+	var h := _ihash(x, y, _salt_tile) % 1000
+	var bush_p := 110 if cell % 5 == 0 else 8
+	if h < bush_p:
+		return T.BUSH
+	var boulder_p := 160 if (cell / 5) % 6 == 0 else 6
+	if h >= 1000 - boulder_p:
+		return T.BOULDER
+	return t
+
+static func _ihash(a: int, b: int, salt: int) -> int:
+	var h := (a * 374761393 + b * 668265263 + salt) & 0xffffffff
+	h = ((h ^ (h >> 15)) * 0x2c1b3c6d) & 0xffffffff
+	h = ((h ^ (h >> 12)) * 0x297a2d39) & 0xffffffff
+	return (h ^ (h >> 15)) & 0x7fffffff
 
 func _polar_depth(px: float, pz: float) -> int:
 	return Defs.POLAR_BAND + int(_polar.get_noise_3d(px, pz, 0.0) * 48.0)

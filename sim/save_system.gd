@@ -2,11 +2,13 @@ extends RefCounted
 ## Versioned saves. Format: JSON object
 ##   { "format": "project-colony-save", "version": SAVE_VERSION, "settings_version": N,
 ##     "saved_at": unix, "sim": Sim.to_dict() }
-## The world itself is never saved: it regenerates from the seed. Later versions add
-## "changes" (player edits) and bump SAVE_VERSION with a migration in _migrate().
+## The world itself is never saved: it regenerates from the seed; "sim" carries the player's
+## changes on top (sim.diffs) and the colony (sim.colony).
+## v1 (foundation): hero only. v2: + colony, world diffs, difficulty, hero gathering.
+## Older versions are migrated in _migrate(), never rejected.
 
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -31,8 +33,14 @@ static func from_json(text: String, sim) -> String:
 	sim.from_dict(d["sim"])
 	return ""
 
-static func _migrate(d: Dictionary, _from_version: int) -> Dictionary:
-	return d   # v1 is the first format; add steps here as versions bump
+static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
+	if from_version < 2:
+		# v1 had no colony or world changes: load as a fresh landing at the saved hero position.
+		var s: Dictionary = d["sim"]
+		s["colony"] = null
+		s["diffs"] = []
+		d["version"] = 2
+	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())

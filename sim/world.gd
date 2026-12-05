@@ -1,6 +1,8 @@
 extends RefCounted
-## The sim's view of the planet: generated chunks, cached on demand.
-## Later, player changes (built/mined tiles) layer on top of this; a save stores seed + changes.
+## The sim's view of the planet: generated chunks, cached on demand, plus the world-change
+## layer: player/colony edits (felled trees, mined rock, farmland, cleared footprints) are diffs
+## over the generated terrain. A save stores seed + diffs; cached chunks have diffs applied.
+## Building footprints also block movement through `blocked` (rebuilt from the colony on load).
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -11,6 +13,10 @@ var gen
 var _cache := {}          # key (int) -> PackedByteArray of terrain ids
 var gen_count := 0        # chunks generated (debug)
 var last_gen_usec := 0    # time of the most recent generation (debug/bench)
+var _diff := {}           # tile key -> terrain id (only where it differs from generation)
+var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
+var blocked := {}         # tile key -> building id (footprints are impassable)
+var dirty_chunks: Array = []   # chunk keys whose tiles changed; the renderer drains this (view only)
 
 func _init(world_seed: int) -> void:
 	gen = WorldGen.new(world_seed)
@@ -31,6 +37,10 @@ func get_chunk(cx: int, cy: int) -> PackedByteArray:
 		var t0 := Time.get_ticks_usec()
 		c = gen.generate_chunk(cx, cy)
 		last_gen_usec = Time.get_ticks_usec() - t0
+		var dk = _diff_by_chunk.get(k)
+		if dk != null:
+			for tk in dk:
+				c[_local_index(tk)] = _diff[tk]
 		gen_count += 1
 		_cache[k] = c
 	return c
@@ -48,4 +58,59 @@ func tile(x: int, y: int) -> int:
 	return c[(y % n) * n + (wx % n)]
 
 func passable(x: int, y: int) -> bool:
-	return Defs.is_passable(tile(x, y))
+	return Defs.is_passable(tile(x, y)) and not blocked.has(Defs.tkey(x, y))
+
+## Generated terrain ignoring diffs (cost: one noise sample; for rare edits only).
+func base_tile(x: int, y: int) -> int:
+	return gen.terrain_at(x, y)
+
+static func _local_index(tk: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	return ((tk / Defs.WORLD_W) % n) * n + (tk % Defs.WORLD_W) % n
+
+static func _chunk_of(tk: int) -> int:
+	var n := Defs.CHUNK_SIZE
+	return chunk_key((tk % Defs.WORLD_W) / n, (tk / Defs.WORLD_W) / n)
+
+## Change a tile (the world-change layer). Setting it back to the generated terrain drops the diff.
+func set_tile(x: int, y: int, t: int) -> void:
+	if y < 0 or y >= Defs.WORLD_H:
+		return
+	var tk := Defs.tkey(x, y)
+	var ck := _chunk_of(tk)
+	if t == base_tile(x, y):
+		_diff.erase(tk)
+		if _diff_by_chunk.has(ck):
+			_diff_by_chunk[ck].erase(tk)
+	else:
+		_diff[tk] = t
+		if not _diff_by_chunk.has(ck):
+			_diff_by_chunk[ck] = {}
+		_diff_by_chunk[ck][tk] = true
+	if _cache.has(ck):
+		var c: PackedByteArray = _cache[ck]
+		c[_local_index(tk)] = t
+		_cache[ck] = c
+	dirty_chunks.append(ck)
+
+func diff_count() -> int:
+	return _diff.size()
+
+## Diffs as [[tile key, terrain], ...] in a stable order (saves, state hash).
+func diffs_to_array() -> Array:
+	var out: Array = []
+	for tk in _diff:
+		out.append([tk, _diff[tk]])
+	return out
+
+func diffs_from_array(a: Array) -> void:
+	_diff.clear()
+	_diff_by_chunk.clear()
+	_cache.clear()
+	for e in a:
+		var tk := int(e[0])
+		var ck := _chunk_of(tk)
+		_diff[tk] = int(e[1])
+		if not _diff_by_chunk.has(ck):
+			_diff_by_chunk[ck] = {}
+		_diff_by_chunk[ck][tk] = true

@@ -4,6 +4,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
+const Colony = preload("res://sim/colony.gd")
 
 var seed: int = 0
 var tick: int = 0
@@ -22,16 +23,21 @@ var move_dy: int = 0
 var paused: bool = false
 var speed: int = 1
 
+var difficulty: int = Defs.Difficulty.CHILL   # part B's new-game picker sets it (command "difficulty")
+var colony                                    # sim/colony.gd: stockpile, buildings, colonists
+var hero_gather: int = -1                     # tile key the hero is gathering by hand, -1 = none
+var hero_work: int = 0                        # ticks spent on it
+
 var _queue: Array = []   # pending command dictionaries, in arrival order
 
-## Start a fresh world. spawn_x >= 0 picks the column to search for a landing spot (bench/tests).
-func new_game(world_seed: int, spawn_x: int = -1) -> void:
+## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
+func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	seed = world_seed
 	tick = 0
 	world = World.new(seed)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
-	var sy := Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
+	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
 	var spot := find_landing(sx, sy)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
@@ -42,6 +48,11 @@ func new_game(world_seed: int, spawn_x: int = -1) -> void:
 	paused = false
 	speed = 1
 	_queue.clear()
+	hero_gather = -1
+	hero_work = 0
+	colony = Colony.new(world, rng)
+	colony.difficulty = difficulty
+	colony.land(hero_tile())
 
 static func _rng_seed(s: int) -> int:
 	return (s * 2654435761 + 0x5bd1e995) & 0x7fffffffffff
@@ -58,6 +69,22 @@ func find_landing(sx: int, sy: int) -> Vector2i:
 				if _clear3(x, y):
 					return Vector2i(x, y)
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## A row near the middle of the map with open land across the seam (x = W-half .. half-1),
+## for tests and the bench that need the colony right on the seam.
+static func seam_row(w, half: int = 8, rows: int = 10) -> int:
+	for y in range(Defs.WORLD_H / 2, Defs.WORLD_H - Defs.POLAR_BAND - 200):
+		var ok := true
+		for dy in rows:
+			for x in range(-half, half):
+				if not w.passable(x, y + dy):
+					ok = false
+					break
+			if not ok:
+				break
+		if ok:
+			return y + rows / 2
+	return Defs.WORLD_H / 2
 
 func _clear3(x: int, y: int) -> bool:
 	for oy in range(-1, 2):
@@ -96,6 +123,26 @@ func _apply(cmd: Dictionary) -> void:
 			paused = bool(cmd.get("on", false))
 		"speed":
 			speed = clampi(int(cmd.get("value", 1)), 1, 3)
+		"place":
+			var kind := String(cmd.get("kind", ""))
+			var x := int(cmd.get("x", 0))
+			var y := int(cmd.get("y", 0))
+			if placement_error(kind, x, y) == "":
+				colony.place(kind, x, y)
+		"cancel":
+			colony.cancel(int(cmd.get("id", 0)))
+		"workers":
+			colony.set_workers(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
+		"gather":
+			var gx := int(cmd.get("x", -1))
+			var gy := int(cmd.get("y", 0))
+			var gk := -1 if gx < 0 else Defs.tkey(gx, gy)
+			if gk != hero_gather:
+				hero_gather = gk
+				hero_work = 0
+		"difficulty":
+			difficulty = clampi(int(cmd.get("value", 1)), 0, Defs.DIFFICULTY_NAMES.size() - 1)
+			colony.difficulty = difficulty
 		_:
 			push_warning("Sim: unknown command %s" % [cmd])
 
@@ -106,7 +153,47 @@ func step() -> void:
 	prev_x = hero_x
 	prev_y = hero_y
 	_move_hero()
+	_tick_hero_gather()
+	# Part B plugs in here, in this order: day/night clock, hazards (cold, storms), creatures.
+	colony.step(tick)
 	tick += 1
+
+## Hand gathering: the hero works the target tile while it stays in reach and gatherable.
+func _tick_hero_gather() -> void:
+	if hero_gather < 0:
+		return
+	var p := Defs.key_tile(hero_gather)
+	if not can_hero_gather(p):
+		hero_gather = -1
+		hero_work = 0
+		return
+	hero_work += 1
+	if hero_work >= Defs.HERO_WORK_TICKS:
+		colony.hero_harvest(p)
+		hero_gather = -1
+		hero_work = 0
+
+func can_hero_gather(p: Vector2i) -> bool:
+	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH \
+		and Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(Defs.tkey(p.x, p.y))
+
+## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
+func placement_error(kind: String, x: int, y: int) -> String:
+	var e: String = colony.placement_error(kind, x, y)
+	if e != "":
+		return e
+	var s: Vector2i = Defs.BUILDINGS[kind].size
+	var h := Defs.HERO_HALF
+	var hx0 := _fdiv(hero_x - h, Defs.SUB)
+	var hx1 := _fdiv(hero_x + h - 1, Defs.SUB)
+	var hy0 := _fdiv(hero_y - h, Defs.SUB)
+	var hy1 := _fdiv(hero_y + h - 1, Defs.SUB)
+	for ty in range(hy0, hy1 + 1):
+		for tx in range(hx0, hx1 + 1):
+			var rx := Defs.wrap_dx(tx, x)
+			if rx >= 0 and rx < s.x and ty >= y and ty < y + s.y:
+				return "the hero is standing there"
+	return ""
 
 func _move_hero() -> void:
 	if move_dx == 0 and move_dy == 0:
@@ -162,7 +249,8 @@ func hero_tile() -> Vector2i:
 
 ## Everything that defines the game state, in a fixed order (used by tests and saves).
 func state_array() -> Array:
-	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size()]
+	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size(),
+		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array()]
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -176,6 +264,8 @@ func to_dict() -> Dictionary:
 		"seed": str(seed), "tick": tick,
 		"hero": [hero_x, hero_y], "prev": [prev_x, prev_y], "move": [move_dx, move_dy],
 		"paused": paused, "speed": speed, "rng_state": str(rng.state), "queue": q,
+		"difficulty": difficulty, "hero_gather": hero_gather, "hero_work": hero_work,
+		"colony": colony.to_dict(), "diffs": world.diffs_to_array(),
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -193,7 +283,17 @@ func from_dict(d: Dictionary) -> void:
 	for c in d.get("queue", []):
 		var cmd: Dictionary = c.duplicate()
 		cmd["tick"] = int(cmd.get("tick", 0))
-		for k in ["dx", "dy", "value"]:
+		for k in ["dx", "dy", "value", "x", "y", "id", "n"]:
 			if cmd.has(k):
 				cmd[k] = int(cmd[k])
 		_queue.append(cmd)
+	difficulty = int(d.get("difficulty", Defs.Difficulty.CHILL))
+	hero_gather = int(d.get("hero_gather", -1))
+	hero_work = int(d.get("hero_work", 0))
+	world.diffs_from_array(d.get("diffs", []))
+	colony = Colony.new(world, rng)
+	colony.difficulty = difficulty
+	if typeof(d.get("colony")) == TYPE_DICTIONARY:
+		colony.from_dict(d["colony"])
+	else:
+		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
