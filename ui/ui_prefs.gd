@@ -1,0 +1,25 @@
+extends RefCounted
+## UI-only preferences, persisted to user://ui_prefs.cfg. Kept apart from ui/settings.gd (its save_cfg
+## rewrites settings.cfg from scratch, so keys added there by others would be lost).
+
+const PATH := "user://ui_prefs.cfg"
+const VERSION := 1
+
+var path := PATH
+var home_design := ""     # "" = HomeLoader.default_design()
+var minimap := true
+
+func load_cfg() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(path) != OK:
+		return
+	home_design = str(cf.get_value("home", "design", ""))
+	minimap = bool(cf.get_value("hud", "minimap", true))
+
+func save_cfg() -> void:
+	var cf := ConfigFile.new()
+	cf.load(path)             # keep keys we don't know about
+	cf.set_value("meta", "version", VERSION)
+	cf.set_value("home", "design", home_design)
+	cf.set_value("hud", "minimap", minimap)
+	cf.save(path)

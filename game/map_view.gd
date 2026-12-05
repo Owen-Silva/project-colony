@@ -8,6 +8,8 @@ extends Control
 ## (the World's own 32x32 byte arrays) are blitted into 256x256-tile R8 region images (one
 ## texel per tile), uploaded once, and drawn as a handful of textured rects through a palette
 ## shader (map.gdshader). Edits re-blit only the touched chunk (World.map_dirty).
+## The region cache (`regions`, class Regions below) and the marks layer (`draw_marks`) are
+## shared with the minimap (game/minimap.gd).
 
 const Defs = preload("res://sim/defs.gd")
 const TileArt = preload("res://game/tile_art.gd")
@@ -38,37 +40,38 @@ var mcy := 0.0
 var selected_id := 0
 var ghost: Array = []          # [kind, top-left tile, ok] while placing (set by main)
 
+var regions := Regions.new()   # terrain region cache, shared with the minimap
+var chunks_built: int:         # debug/bench
+	get:
+		return regions.chunks_built
+
 var _zi := 3
 var _terrain: Control
 var _overlay: Control
 var _hint: Label
-var _regions := {}             # Vector2i(region x wrapped, region y) -> [Image, ImageTexture]
-var _built := {}               # chunk key -> true
-var _pending: Array = []       # chunk keys waiting to be blitted
-var _queued := {}              # the same keys, for O(1) lookups
-var _explored_seen := -1
-var _tex := {}
-var chunks_built := 0          # debug/bench
+static var _tex := {}
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Anchors AND offsets: set_anchors_preset() alone keeps the current rect (zero here, as the
+	# node is already in the tree), which left the whole map view 0x0 and drew nothing (stage 1B).
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE     # main.gd routes all map input
 	var bg := ColorRect.new()
 	bg.color = UNEXPLORED
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	_terrain = Control.new()
-	_terrain.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_terrain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_terrain.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://game/map.gdshader")
-	mat.set_shader_parameter("palette", _palette())
+	mat.set_shader_parameter("palette", palette_texture())
 	_terrain.material = mat
 	_terrain.draw.connect(_draw_terrain)
 	add_child(_terrain)
 	_overlay = Control.new()
-	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
@@ -79,25 +82,27 @@ func _ready() -> void:
 	_hint.add_theme_constant_override("outline_size", 3)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	# Top right, under the resource bar (the build bar covers the bottom edge).
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	_hint.offset_top = 36
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
-static func _palette() -> ImageTexture:
-	var img := Image.create_empty(256, 1, false, Image.FORMAT_RGBA8)
-	img.fill(UNEXPLORED)
-	for i in MAP_COLORS.size():
-		img.set_pixel(i, 0, MAP_COLORS[i])
-	return ImageTexture.create_from_image(img)
+static var _palette_tex: ImageTexture
+
+## The 256x1 terrain palette (id -> colour, 255 and unknown ids = UNEXPLORED), built once.
+static func palette_texture() -> ImageTexture:
+	if _palette_tex == null:
+		var img := Image.create_empty(256, 1, false, Image.FORMAT_RGBA8)
+		img.fill(UNEXPLORED)
+		for i in MAP_COLORS.size():
+			img.set_pixel(i, 0, MAP_COLORS[i])
+		_palette_tex = ImageTexture.create_from_image(img)
+	return _palette_tex
 
 ## New world (new game / load): drop every cached region.
 func reset(p_sim) -> void:
 	sim = p_sim
-	_regions.clear()
-	_built.clear()
-	_pending.clear()
-	_queued.clear()
-	_explored_seen = -1
+	regions.reset(p_sim)
 
 func open(p_sim, center_x: float, center_y: float) -> void:
 	if p_sim != sim:
@@ -173,8 +178,12 @@ func pick_building(sp: Vector2) -> int:
 	return best
 
 func _building_rect(b: Dictionary) -> Rect2:
-	var p := tile_pos_to_screen(b.x, b.y)
-	var s := Vector2(b.w, b.h) * ppt
+	return building_rect(self, b)
+
+## A building's screen rect in view `v` (at least 5x5 px so tiny icons stay visible/clickable).
+static func building_rect(v, b: Dictionary) -> Rect2:
+	var p: Vector2 = v.tile_pos_to_screen(b.x, b.y)
+	var s := Vector2(b.w, b.h) * float(v.ppt)
 	if s.x < 5.0:                     # tiny at low zoom: keep icons clickable
 		var c := p + s * 0.5
 		return Rect2(c - Vector2(2.5, 2.5), Vector2(5, 5))
@@ -182,87 +191,119 @@ func _building_rect(b: Dictionary) -> Rect2:
 
 # --- Per frame ------------------------------------------------------------------------------
 
-func update_frame(delta: float) -> void:
-	_queue_new_chunks()
-	_build_some()
+func update_frame(_delta: float) -> void:
+	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
 
-func _queue_new_chunks() -> void:
-	var wd: Dictionary = sim.world.map_dirty
-	if not wd.is_empty():
-		for ck in wd:
-			if _built.has(ck):
-				_built.erase(ck)
-				_queued[ck] = true
-				_pending.push_front(ck)
-		wd.clear()
-	if sim.explored.size() == _explored_seen:
-		return
-	_explored_seen = sim.explored.size()
-	var add: Array = []
-	for ck in sim.explored:
-		if not _built.has(ck) and not _queued.has(ck):
-			add.append(ck)
-			_queued[ck] = true
-	var wc := Defs.WORLD_WIDTH_CHUNKS
-	var ccx := posmod(floori(mcx / Defs.CHUNK_SIZE), wc)
-	var ccy := floori(mcy / Defs.CHUNK_SIZE)
-	add.sort_custom(func(a, b):
-		var ax := absi(posmod(a % wc - ccx + wc / 2, wc) - wc / 2) + absi(a / wc - ccy)
-		var bx := absi(posmod(b % wc - ccx + wc / 2, wc) - wc / 2) + absi(b / wc - ccy)
-		return ax < bx)
-	_pending.append_array(add)
+## Terrain region cache: 256x256-tile R8 images (one texel per tile, terrain ids straight from
+## World.get_chunk, 255 = not explored) and their textures. Owned by the map view, shared with
+## the minimap; whoever is on screen calls update() (it drains World.map_dirty, so keep one per sim).
+class Regions extends RefCounted:
+	var sim
+	var regions := {}          # Vector2i(region x wrapped, region y) -> [Image, ImageTexture]
+	var built := {}            # chunk key -> true
+	var pending: Array = []    # chunk keys waiting to be blitted
+	var queued := {}           # the same keys, for O(1) lookups
+	var explored_seen := -1
+	var chunks_built := 0
 
-func _build_some() -> void:
-	if _pending.is_empty():
-		return
-	var t0 := Time.get_ticks_usec()
-	var touched := {}
-	var n := Defs.CHUNK_SIZE
-	var wc := Defs.WORLD_WIDTH_CHUNKS
-	while not _pending.is_empty() and Time.get_ticks_usec() - t0 < BUILD_BUDGET_USEC:
-		var ck: int = _pending.pop_front()
-		_queued.erase(ck)
-		var cx := ck % wc
-		var cy := ck / wc
-		var data: PackedByteArray = sim.world.get_chunk(cx, cy)
-		var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, data)
-		var rk := Vector2i(cx * n / REGION, cy * n / REGION)
-		var reg = _regions.get(rk)
-		if reg == null:
-			var ri := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
-			ri.fill(Color(1, 0, 0))                     # id 255: unexplored
-			reg = [ri, null]
-			_regions[rk] = reg
-		(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
-		touched[rk] = true
-		_built[ck] = true
-		chunks_built += 1
-	for rk in touched:
-		var reg: Array = _regions[rk]
-		if reg[1] == null:
-			reg[1] = ImageTexture.create_from_image(reg[0])
-		else:
-			(reg[1] as ImageTexture).update(reg[0])
+	func reset(p_sim) -> void:
+		sim = p_sim
+		regions.clear()
+		built.clear()
+		pending.clear()
+		queued.clear()
+		explored_seen = -1
+
+	## Queue newly explored / edited chunks (nearest tile (cx, cy) first) and blit some of them
+	## within budget_usec (at least one chunk).
+	func update(cx: float, cy: float, budget_usec: int) -> void:
+		if sim == null:
+			return
+		_queue_new_chunks(cx, cy)
+		_build_some(budget_usec)
+
+	func _queue_new_chunks(mcx: float, mcy: float) -> void:
+		var wd: Dictionary = sim.world.map_dirty
+		if not wd.is_empty():
+			for ck in wd:
+				if built.has(ck):
+					built.erase(ck)
+					queued[ck] = true
+					pending.push_front(ck)
+			wd.clear()
+		if sim.explored.size() == explored_seen:
+			return
+		explored_seen = sim.explored.size()
+		var add: Array = []
+		for ck in sim.explored:
+			if not built.has(ck) and not queued.has(ck):
+				add.append(ck)
+				queued[ck] = true
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		var ccx := posmod(floori(mcx / Defs.CHUNK_SIZE), wc)
+		var ccy := floori(mcy / Defs.CHUNK_SIZE)
+		add.sort_custom(func(a, b):
+			var ax := absi(posmod(a % wc - ccx + wc / 2, wc) - wc / 2) + absi(a / wc - ccy)
+			var bx := absi(posmod(b % wc - ccx + wc / 2, wc) - wc / 2) + absi(b / wc - ccy)
+			return ax < bx)
+		pending.append_array(add)
+
+	func _build_some(budget_usec: int) -> void:
+		if pending.is_empty():
+			return
+		var t0 := Time.get_ticks_usec()
+		var touched := {}
+		var n := Defs.CHUNK_SIZE
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		while not pending.is_empty() and (touched.is_empty() or Time.get_ticks_usec() - t0 < budget_usec):
+			var ck: int = pending.pop_front()
+			queued.erase(ck)
+			var cx := ck % wc
+			var cy := ck / wc
+			var data: PackedByteArray = sim.world.get_chunk(cx, cy)
+			var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, data)
+			var rk := Vector2i(cx * n / REGION, cy * n / REGION)
+			var reg = regions.get(rk)
+			if reg == null:
+				var ri := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
+				ri.fill(Color(1, 0, 0))                     # id 255: unexplored
+				reg = [ri, null]
+				regions[rk] = reg
+			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
+			touched[rk] = true
+			built[ck] = true
+			chunks_built += 1
+		for rk in touched:
+			var reg: Array = regions[rk]
+			if reg[1] == null:
+				reg[1] = ImageTexture.create_from_image(reg[0])
+			else:
+				(reg[1] as ImageTexture).update(reg[0])
+
+	## Draw the regions that overlap a view of `view_size` px centred on tile (mcx, mcy) at ppt px
+	## per tile, onto `ci` (whose material is map.gdshader). One textured rect per region.
+	func draw(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float) -> void:
+		var c := view_size * 0.5
+		var x0 := mcx - c.x / ppt
+		var x1 := mcx + c.x / ppt
+		var y0 := maxf(0.0, mcy - c.y / ppt)
+		var y1 := minf(float(Defs.WORLD_H), mcy + c.y / ppt)
+		for ry in range(floori(y0 / REGION), floori(y1 / REGION) + 1):
+			for rx in range(floori(x0 / REGION), floori(x1 / REGION) + 1):
+				var reg = regions.get(Vector2i(posmod(rx, REGIONS_X), ry))
+				if reg == null or reg[1] == null:
+					continue
+				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
+				ci.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
 
 # --- Drawing ------------------------------------------------------------------------------
 
 func _draw_terrain() -> void:
-	var c := _c()
-	var x0 := mcx - c.x / ppt
-	var x1 := mcx + c.x / ppt
-	var y0 := maxf(0.0, mcy - c.y / ppt)
-	var y1 := minf(float(Defs.WORLD_H), mcy + c.y / ppt)
-	for ry in range(floori(y0 / REGION), floori(y1 / REGION) + 1):
-		for rx in range(floori(x0 / REGION), floori(x1 / REGION) + 1):
-			var reg = _regions.get(Vector2i(posmod(rx, REGIONS_X), ry))
-			if reg == null or reg[1] == null:
-				continue
-			var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
-			_terrain.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
+	regions.draw(_terrain, size, mcx, mcy, ppt)
 
-func _btex(kind: String) -> Texture2D:
+static func _btex(kind: String) -> Texture2D:
 	if not _tex.has(kind):
 		var s: Vector2i = Defs.BUILDINGS[kind].size
 		_tex[kind] = TileArt.build_building(kind, s.x, s.y)
@@ -274,13 +315,27 @@ func _draw_overlay() -> void:
 	var r := float(Defs.COLONY_RADIUS)
 	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
 	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
+	draw_marks(o, self, sim, selected_id)
+	if not ghost.is_empty():
+		var d: Dictionary = Defs.BUILDINGS[ghost[0]]
+		var gp := tile_pos_to_screen(ghost[1].x, ghost[1].y)
+		var gr := Rect2(gp, Vector2(d.size) * ppt)
+		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
+		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
+
+## The marks layer, shared with the minimap: campfire light circles, buildings (icons from 4 px per
+## tile, else kind-coloured rects), colonist / creature dots and the hero. `v` is the view: it has
+## `ppt` and `tile_pos_to_screen(tx, ty)` (MapView or Minimap). Draws onto `o` inside its _draw.
+static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
+	var c = sim.colony
+	var ppt: float = v.ppt
 	# Campfire light = where night creatures won't go.
 	for b in c.buildings:
 		if b.done and b.kind == "campfire":
-			var fp := tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
+			var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
 			o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
 	for b in c.buildings:
-		var rect := _building_rect(b)
+		var rect := building_rect(v, b)
 		var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
 		if ppt >= 4.0:
 			o.draw_texture_rect(_btex(b.kind), rect, false, Color(1, 1, 1, 1.0 if b.done else 0.45))
@@ -289,37 +344,31 @@ func _draw_overlay() -> void:
 			o.draw_rect(rect, Color(0.08, 0.06, 0.05), false, 1.0)
 		if not b.done:
 			o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
-		if b.id == selected_id:
+		if b.id == selected:
 			o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
 			var d: Dictionary = Defs.BUILDINGS[b.kind]
 			if d.has("radius"):
 				var rr := float(d.radius)
-				var tl := tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
+				var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
 				o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
 	var dot := maxf(2.0, ppt * 0.8)
 	for a in c.agents:
 		if a.inside:
 			continue
-		var p := tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
+		var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
 		var col := Color(0.95, 0.3, 0.25) if a.down else Color(0.55, 0.8, 1.0)
 		o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
 	for cr in sim.creatures.list:
-		var p := tile_pos_to_screen(cr.x / float(Defs.SUB), cr.y / float(Defs.SUB))
+		var p: Vector2 = v.tile_pos_to_screen(cr.x / float(Defs.SUB), cr.y / float(Defs.SUB))
 		if cr.k == Defs.Creature.STALKER:
 			o.draw_circle(p, dot * 0.9 + 1.0, Color(0, 0, 0))
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
 	# The hero: an orange diamond (grey when knocked out).
-	var hp := tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
+	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	var hs := maxf(5.0, ppt * 1.2)
 	var pts := PackedVector2Array([hp + Vector2(0, -hs), hp + Vector2(hs, 0), hp + Vector2(0, hs), hp + Vector2(-hs, 0)])
 	o.draw_colored_polygon(pts, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
 	pts.append(pts[0])
 	o.draw_polyline(pts, Color(0.1, 0.06, 0.04), 1.5)
-	if not ghost.is_empty():
-		var d: Dictionary = Defs.BUILDINGS[ghost[0]]
-		var gp := tile_pos_to_screen(ghost[1].x, ghost[1].y)
-		var gr := Rect2(gp, Vector2(d.size) * ppt)
-		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
-		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)

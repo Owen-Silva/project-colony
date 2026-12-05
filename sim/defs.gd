@@ -40,9 +40,18 @@ const PASSABLE := [true, true, true, true, false, false, false, true, true,
 	true, true, true, true, true, true, true]
 
 # --- Resources --------------------------------------------------------------
-enum Res { LOGS, STONE, FOOD, PLANKS }
-const RES_COUNT := 4
-const RES_NAMES := ["logs", "stone", "food", "planks"]
+## Every per-resource Array in the sim (stock, costs, building buffers) is RES_COUNT long, in
+## this order. Stage 2 added WHEAT..CUT_STONE (saves v4 pad older 4-long arrays).
+enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE }
+const RES_COUNT := 11
+const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone"]
+## Machine ids (no spaces): the hero pack's keys, the catalog's cost keys, command/cheat "res" args.
+## Defs.res_index() also accepts the display name or the index.
+const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone"]
+## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
+## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
+const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0]
+const FOOD_EAT_ORDER := [Res.FOOD, Res.MEAT, Res.BREAD]
 
 ## What gathering a tile gives and what it turns into. terrain -> [res, amount, becomes, work ticks]
 const GATHER := {
@@ -62,7 +71,7 @@ const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
-const START_STOCK := [40, 10, 30, 0]    # logs, stone, food, planks in the supply crate
+const START_STOCK := [40, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order)
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
@@ -70,28 +79,99 @@ const COLONIST_SPEED_DIAG := 17
 const HERO_REACH := 1                   # tiles (Chebyshev) the hero can gather at
 const HERO_WORK_TICKS := 36             # hero gathers faster than a worker (1.2 s per tree)
 
-## Building kinds. size = footprint (tiles), cost = [logs, stone, food, planks], cap = max workers,
-## build = work ticks (one builder), store = storage capacity it adds, radius = work area (tiles).
-const BUILDINGS := {
-	"crate":      {"name": "Supply crate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0], "cap": 0, "build": 0, "store": 150, "buildable": false},
-	"shelter":    {"name": "Shelter", "size": Vector2i(2, 2), "cost": [12, 0, 0, 0], "cap": 0, "build": 240},
-	"storage":    {"name": "Storage", "size": Vector2i(2, 2), "cost": [15, 0, 0, 0], "cap": 0, "build": 240, "store": 300},
-	"campfire":   {"name": "Campfire", "size": Vector2i(1, 1), "cost": [4, 4, 0, 0], "cap": 0, "build": 120},
-	"woodcutter": {"name": "Woodcutter", "size": Vector2i(2, 2), "cost": [10, 0, 0, 0], "cap": 2, "build": 240, "radius": 10, "gather": [Terrain.FOREST]},
-	"quarry":     {"name": "Quarry", "size": Vector2i(2, 2), "cost": [12, 0, 0, 0], "cap": 2, "build": 300, "radius": 12, "gather": [Terrain.ROCK, Terrain.BOULDER]},
-	"forager":    {"name": "Forager", "size": Vector2i(2, 2), "cost": [8, 0, 0, 0], "cap": 2, "build": 200, "radius": 12, "gather": [Terrain.BUSH]},
-	"farm":       {"name": "Farm", "size": Vector2i(2, 2), "cost": [10, 0, 0, 0], "cap": 2, "build": 240, "radius": 3},
-	"sawmill":    {"name": "Sawmill", "size": Vector2i(2, 2), "cost": [15, 8, 0, 0], "cap": 2, "build": 360},
-}
-const BUILD_ORDER := ["shelter", "storage", "campfire", "woodcutter", "quarry", "forager", "farm", "sawmill"]
+## Production recipes (stage 2 generalised the stage 1A sawmill): a worker takes `in_n` of `in`
+## from the building's input buffer, works `ticks` (x productivity), and adds `out_n` of `out`
+## to its output buffer. Input buffers hold up to `cap`; idle colonists keep them topped up.
 const OUTPUT_CAP := 12                  # goods a building holds before its workers stop
-const SAWMILL_INPUT_CAP := 8
+const SAWMILL_INPUT_CAP := 8            # default input buffer for every recipe building
 const SAWMILL_TICKS := 90               # one log -> two planks per 3 s per worker
 const SAWMILL_PLANKS_PER_LOG := 2
+const MILL_TICKS := 60                  # one wheat -> one flour per 2 s
+const BAKERY_TICKS := 90                # one flour -> one bread per 3 s
+const WEAVER_TICKS := 120               # two wool -> one cloth per 4 s
+const MASON_TICKS := 120                # two stone -> one cut stone per 4 s
 const FARM_PLANT_TICKS := 30
 const FARM_HARVEST_TICKS := 30
 const CROP_GROW_TICKS := 30 * 180       # 3 min from planting to ripe
-const CROP_YIELD := 3
+const CROP_YIELD := 3                   # food per harvest
+const WHEAT_YIELD := 3                  # wheat per harvest (when the farm grows wheat)
+## Farms grow wheat instead of food while the colony has a staffed mill AND a staffed bakery
+## and holds less than this much wheat (so a half-built chain never starves anyone).
+const WHEAT_TARGET := 30
+
+## Building kinds. size = footprint (tiles); cost = Array in Res order (see COST_ORDER);
+## cap = max workers; build = work ticks (one builder); store = storage capacity it adds;
+## radius = work area (tiles); beds = colonists it houses (counts as shelter at night and as
+## housing for growth); recipe = see above; pen = max sheep (ranch); cat/desc = catalog text.
+## COST_ORDER: [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone]
+const BUILDINGS := {
+	"crate":       {"name": "Supply crate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 0, "store": 150, "buildable": false,
+		"cat": "Storage", "desc": "Your landing supplies. Holds 150 goods; can't be moved or removed."},
+	"shelter":     {"name": "Shelter", "size": Vector2i(2, 2), "cost": [12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 240, "beds": 4,
+		"cat": "Housing", "desc": "Sleeps 4 colonists through cold nights and storms."},
+	"house":       {"name": "House", "size": Vector2i(2, 2), "cost": [10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 360, "beds": 6,
+		"cat": "Housing", "desc": "Homes 6 colonists. Free beds plus spare food bring new settlers."},
+	"stone_house": {"name": "Stone house", "size": Vector2i(3, 3), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 4, 0, 16], "cap": 0, "build": 600, "beds": 12,
+		"cat": "Housing", "desc": "Homes 12 colonists. Needs cut stone and cloth."},
+	"storage":     {"name": "Storage", "size": Vector2i(2, 2), "cost": [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 240, "store": 300,
+		"cat": "Storage", "desc": "Holds 300 more goods. Colonists and the hero drop goods off here."},
+	"warehouse":   {"name": "Warehouse", "size": Vector2i(3, 3), "cost": [10, 0, 0, 20, 0, 0, 0, 0, 0, 0, 12], "cap": 0, "build": 600, "store": 800,
+		"cat": "Storage", "desc": "Holds 800 more goods. Needs cut stone."},
+	"campfire":    {"name": "Campfire", "size": Vector2i(1, 1), "cost": [4, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 120,
+		"cat": "Survival", "desc": "Warmth and light at night. Night creatures stay out of its light."},
+	"woodcutter":  {"name": "Woodcutter", "size": Vector2i(2, 2), "cost": [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 240, "radius": 10, "gather": [Terrain.FOREST],
+		"cat": "Gathering", "desc": "Workers chop nearby trees into logs."},
+	"quarry":      {"name": "Quarry", "size": Vector2i(2, 2), "cost": [12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300, "radius": 12, "gather": [Terrain.ROCK, Terrain.BOULDER],
+		"cat": "Gathering", "desc": "Workers mine nearby rock and boulders for stone."},
+	"forager":     {"name": "Forager", "size": Vector2i(2, 2), "cost": [8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 200, "radius": 12, "gather": [Terrain.BUSH],
+		"cat": "Food", "desc": "Workers pick berries from nearby bushes."},
+	"farm":        {"name": "Farm", "size": Vector2i(2, 2), "cost": [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 240, "radius": 3,
+		"cat": "Food", "desc": "Workers till, plant and harvest 12 fields. Grows wheat once a mill and a bakery are staffed."},
+	"ranch":       {"name": "Ranch", "size": Vector2i(3, 3), "cost": [20, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300, "radius": 40, "pen": 12,
+		"cat": "Food", "desc": "A sheep pen. Workers bring in wild grazers, shear wool and butcher spare sheep for meat. Sheep breed slowly."},
+	"sawmill":     {"name": "Sawmill", "size": Vector2i(2, 2), "cost": [15, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 360,
+		"recipe": {"in": Res.LOGS, "in_n": 1, "out": Res.PLANKS, "out_n": SAWMILL_PLANKS_PER_LOG, "ticks": SAWMILL_TICKS},
+		"cat": "Industry", "desc": "Saws logs into planks (1 log = 2 planks)."},
+	"mill":        {"name": "Mill", "size": Vector2i(2, 2), "cost": [12, 8, 0, 8, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 360,
+		"recipe": {"in": Res.WHEAT, "in_n": 1, "out": Res.FLOUR, "out_n": 1, "ticks": MILL_TICKS},
+		"cat": "Food", "desc": "Grinds wheat into flour."},
+	"bakery":      {"name": "Bakery", "size": Vector2i(2, 2), "cost": [0, 6, 0, 10, 0, 0, 0, 0, 0, 0, 4], "cap": 2, "build": 360,
+		"recipe": {"in": Res.FLOUR, "in_n": 1, "out": Res.BREAD, "out_n": 1, "ticks": BAKERY_TICKS},
+		"cat": "Food", "desc": "Bakes flour into bread: 3 meals a loaf. Needs cut stone."},
+	"weaver":      {"name": "Weaver", "size": Vector2i(2, 2), "cost": [10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+		"recipe": {"in": Res.WOOL, "in_n": 2, "out": Res.CLOTH, "out_n": 1, "ticks": WEAVER_TICKS},
+		"cat": "Industry", "desc": "Weaves wool into cloth (2 wool = 1 cloth)."},
+	"mason":       {"name": "Mason", "size": Vector2i(2, 2), "cost": [10, 10, 0, 6, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+		"recipe": {"in": Res.STONE, "in_n": 2, "out": Res.CUT_STONE, "out_n": 1, "ticks": MASON_TICKS},
+		"cat": "Industry", "desc": "Cuts stone into building blocks (2 stone = 1 cut stone)."},
+}
+## Build menu / catalog order (every buildable kind).
+const BUILD_ORDER := ["shelter", "house", "stone_house", "storage", "warehouse", "campfire", "woodcutter", "quarry",
+	"forager", "farm", "ranch", "sawmill", "mill", "bakery", "weaver", "mason"]
+
+# --- Stage 2: housing and population growth -----------------------------------------------
+## A new settler arrives after this many seconds of free beds + a food surplus, by difficulty.
+const GROWTH_SECONDS := [60, 90, 150]
+const GROWTH_MEALS_PER_COLONIST := 4    # surplus = stored meals >= population x this (and no hunger)
+const POP_MAX := 200                    # hard ceiling (perf guard)
+
+# --- Stage 2: ranching ------------------------------------------------------------------------
+const RANCH_CAPTURE_UNTIL := 4          # workers bring in wild grazers while the pen holds fewer
+const RANCH_CAPTURE_REACH := 2          # tiles: how close a worker must get to lead a grazer away
+const BREED_SECONDS := 240              # per breeding pair: 2 sheep = a lamb every 4 min, 8 = every 1 min
+const WOOL_GROW_SECONDS := 120          # each sheep grows a fleece every 2 min
+const FLEECE_CAP := 12                  # unshorn fleeces a pen holds
+const SHEAR_TICKS := 60
+const WOOL_PER_SHEAR := 2
+const RANCH_BUTCHER_AT := 8             # butcher one sheep (keeping 7) when the pen holds this many
+const BUTCHER_TICKS := 90
+const MEAT_PER_SHEEP := 4               # 4 meat = 8 meals
+const GRAZER_MEAT := 4                  # a hunted grazer: 4 meat into the hero's pack
+
+# --- Stage 2: hero pack, deconstruct ---------------------------------------------------------
+const HERO_PACK_LIMIT := 40             # total items the hero can carry (DESIGN "Hero carrying")
+const HERO_USE_REACH := 8               # tiles from the hero to a storage building to deposit/withdraw
+const DECONSTRUCT_REFUND_PCT := 100     # of the build cost, back into storage (what fits)
 
 # --- Day / night (stage 1B) ------------------------------------------------------
 const DAY_TICKS := 30 * 600             # one full day = 10 game min (10 real min at 1x)
@@ -194,3 +274,39 @@ static func tkey(x: int, y: int) -> int:
 
 static func key_tile(k: int) -> Vector2i:
 	return Vector2i(k % WORLD_W, k / WORLD_W)
+
+# --- Stage 2 helpers ---------------------------------------------------------------------
+
+## A fresh per-resource Array (RES_COUNT zeros).
+static func zeros() -> Array:
+	var a: Array = []
+	a.resize(RES_COUNT)
+	a.fill(0)
+	return a
+
+## Resource index from an id ("cut_stone"), a display name ("cut stone"), any case, or an
+## int/numeric string index. -1 if unknown.
+static func res_index(v) -> int:
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		var i := int(v)
+		return i if i >= 0 and i < RES_COUNT else -1
+	var s := str(v).strip_edges().to_lower().replace(" ", "_").replace("-", "_")
+	if s.is_valid_int():
+		return res_index(s.to_int())
+	var j := RES_IDS.find(s)
+	if j < 0 and s.ends_with("s"):
+		j = RES_IDS.find(s.trim_suffix("s"))   # "breads", "cut_stones"
+	return j
+
+## Data-driven building catalog (hotbar + inventory UI): every buildable kind in BUILD_ORDER.
+## Each entry: {id, name, category, cost: {res_id: n} (non-zero only), size: Vector2i, desc}.
+static func catalog() -> Array:
+	var out: Array = []
+	for kind in BUILD_ORDER:
+		var d: Dictionary = BUILDINGS[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc})
+	return out

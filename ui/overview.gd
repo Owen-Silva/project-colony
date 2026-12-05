@@ -1,0 +1,248 @@
+extends CanvasLayer
+## Colony overview (Tab toggles; main calls open/close/refresh). Read-only: people, stock vs capacity,
+## food and productivity, buildings by kind (built, sites, workers/cap), day and time, difficulty and the
+## creatures around. Never writes the sim.
+
+const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
+
+const AMBER := Color(1.0, 0.82, 0.45)
+const WARN := Color(1.0, 0.55, 0.45)
+
+var root: Control
+var panel: PanelContainer
+var clock_label: Label
+var values := {}                 # key -> value Label (tests read these)
+var _stock: Array = []
+var _bld_grid: GridContainer
+var _open := false
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "OverviewRoot"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 16)
+	col.add_child(top)
+	_label(top, "Colony overview", 28)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	clock_label = _label(top, "", 20)
+	clock_label.add_theme_color_override("font_color", AMBER)
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 12)
+	col.add_child(cards)
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 12)
+	cards.add_child(left)
+
+	var people := _card(left, "People")
+	for k in ["Colonists", "Working", "Idle", "Beds", "Sheltered", "Downed"]:
+		values[k] = _kv(people, k)
+	var food := _card(left, "Food & work")
+	for k in ["Food", "Productivity"]:
+		values[k] = _kv(food, k)
+	var around := _card(left, "Around you")
+	for k in ["Grazers", "Night stalkers"]:
+		values[k] = _kv(around, k)
+
+	var mid := VBoxContainer.new()
+	mid.add_theme_constant_override("separation", 12)
+	cards.add_child(mid)
+	var stock := _card(mid, "Stock")
+	var sg := GridContainer.new()          # two resources per row; empty ones hidden (basics always show)
+	sg.columns = 2
+	sg.add_theme_constant_override("h_separation", 16)
+	sg.add_theme_constant_override("v_separation", 4)
+	stock.add_child(sg)
+	for r in Defs.RES_COUNT:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		h.custom_minimum_size = Vector2(140, 0)
+		sg.add_child(h)
+		var ic := TextureRect.new()
+		ic.texture = Inventory.good_icon(r)
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.custom_minimum_size = Vector2(22, 22)
+		h.add_child(ic)
+		var nm := _label(h, String(Defs.RES_NAMES[r]).capitalize(), 15)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var v := _label(h, "0", 16)
+		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_stock.append(v)
+	values["Stored"] = _kv(stock, "Stored")
+	var game := _card(mid, "Game")
+	for k in ["Difficulty", "Speed"]:
+		values[k] = _kv(game, k)
+
+	var bcard := _card(cards, "Buildings")
+	_bld_grid = GridContainer.new()
+	_bld_grid.columns = 4
+	_bld_grid.add_theme_constant_override("h_separation", 14)
+	_bld_grid.add_theme_constant_override("v_separation", 5)
+	bcard.add_child(_bld_grid)
+	_label(col, "Tab or Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
+	root.visible = false
+
+# --- Public API --------------------------------------------------------------------------------
+
+func open(sim) -> void:
+	_open = true
+	root.visible = true
+	refresh(sim)
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+
+func is_open() -> bool:
+	return _open
+
+func refresh(sim) -> void:
+	if sim == null:
+		return
+	var c = sim.colony
+	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
+	var pop := int(c.population())
+	var idle := int(c.idle_count())
+	_put("Colonists", str(pop))
+	_put("Working", str(pop - idle))
+	_put("Idle", str(idle))
+	_put("Beds", "%d / %d" % [pop, int(c.housing_capacity())] if c.has_method("housing_capacity") else "-")
+	_put("Sheltered", "%d / %d places" % [int(c.sheltered_count()), int(c.shelter_capacity())])
+	var down := int(c.downed_count())
+	_put("Downed", str(down), WARN if down > 0 else Color.WHITE)
+	var stored := int(c.stock_total())
+	var cap := int(c.capacity())
+	for r in Defs.RES_COUNT:
+		var n := int(c.stock[r])
+		(_stock[r] as Label).text = str(n)
+		(_stock[r] as Label).get_parent().visible = n > 0 or r < 4
+	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
+	var food := int(c.stock[Defs.Res.FOOD])
+	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)
+	var prod := int(c.productivity())
+	_put("Productivity", "%d%%" % prod, WARN if prod < 100 else Color.WHITE)
+	var grazers := 0
+	var stalkers := 0
+	if sim.creatures != null:
+		for cr in sim.creatures.list:
+			if int(cr.get("k", -1)) == Defs.Creature.GRAZER:
+				grazers += 1
+			elif int(cr.get("k", -1)) == Defs.Creature.STALKER:
+				stalkers += 1
+	_put("Grazers", str(grazers))
+	_put("Night stalkers", str(stalkers), WARN if stalkers > 0 else Color.WHITE)
+	var d := int(sim.difficulty)
+	_put("Difficulty", String(Defs.DIFFICULTY_NAMES[d]) if d >= 0 and d < Defs.DIFFICULTY_NAMES.size() else str(d))
+	_put("Speed", ("%dx" % int(sim.speed)) + ("  (paused)" if bool(sim.paused) else ""))
+	_fill_buildings(c)
+
+## kind -> [built, sites, workers, worker cap] for every kind present.
+static func building_counts(colony) -> Dictionary:
+	var out := {}
+	for b in colony.buildings:
+		var kind := String(b.kind)
+		if not out.has(kind):
+			out[kind] = [0, 0, 0, 0]
+		var row: Array = out[kind]
+		if bool(b.get("done", true)):
+			row[0] += 1
+			row[2] += int(b.get("workers", 0))
+			row[3] += int(Defs.BUILDINGS[kind].cap) if Defs.BUILDINGS.has(kind) else 0
+		else:
+			row[1] += 1
+	return out
+
+# --- Internals ---------------------------------------------------------------------------------
+
+func _fill_buildings(colony) -> void:
+	for ch in _bld_grid.get_children():
+		_bld_grid.remove_child(ch)
+		ch.queue_free()
+	for h in ["Building", "Built", "Sites", "Workers"]:
+		_label(_bld_grid, h, 15).add_theme_color_override("font_color", AMBER)
+	var counts := building_counts(colony)
+	var order: Array = ["crate"] + Defs.BUILD_ORDER
+	for k in counts:
+		if not order.has(k):
+			order.append(k)
+	var any := false
+	for kind in order:
+		if not counts.has(kind):
+			continue
+		any = true
+		var row: Array = counts[kind]
+		_label(_bld_grid, String(Defs.BUILDINGS[kind].name) if Defs.BUILDINGS.has(kind) else String(kind), 17)
+		_num(str(row[0]))
+		_num(str(row[1]) if row[1] > 0 else "-")
+		_num("%d / %d" % [row[2], row[3]] if row[3] > 0 else "-")
+	if not any:
+		_label(_bld_grid, "Nothing built yet", 16)
+
+func _num(text: String) -> void:
+	var l := _label(_bld_grid, text, 17)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+func _put(key: String, text: String, color: Color = Color.WHITE) -> void:
+	var l: Label = values[key]
+	l.text = text
+	l.modulate = color
+
+func _card(parent: Control, head: String) -> VBoxContainer:
+	var box := PanelContainer.new()
+	box.theme_type_variation = &"ResourceBar"
+	parent.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 5)
+	box.add_child(v)
+	_label(v, head, 20).add_theme_color_override("font_color", AMBER)
+	return v
+
+func _kv(parent: Control, key: String) -> Label:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	parent.add_child(h)
+	var k := _label(h, key, 17)
+	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	k.custom_minimum_size = Vector2(120, 0)
+	k.modulate = Color(1, 1, 1, 0.8)
+	var v := _label(h, "-", 18)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	v.name = "Value_" + key.replace(" ", "_")
+	return v
+
+func _label(parent: Control, text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	parent.add_child(l)
+	return l

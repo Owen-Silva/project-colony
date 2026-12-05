@@ -14,7 +14,8 @@ extends RefCounted
 ## interpolation), hp, s (state: idle/walk/flee for grazers, hunt/leave/gone for stalkers),
 ## tx, ty (walk target, SUB), t (state timer), ax, ay (herd anchor tile), cd (bite cooldown),
 ## hit (hit-flash ticks), stun, sd (sideways-slide direction), tg (target: -1 none, 0 hero,
-## else a colonist id).
+## else a colonist id), held (stage 2: id of the ranch worker coming to lead this grazer to a
+## pen, 0 = wild; a held grazer stands still unless it is spooked into fleeing).
 
 const Defs = preload("res://sim/defs.gd")
 const T = Defs.Terrain
@@ -174,7 +175,7 @@ func spawn(kind: int, p: Vector2i) -> Dictionary:
 	var c := {"id": next_id, "k": kind, "x": x, "y": y, "px": x, "py": y,
 		"hp": Defs.GRAZER_HP if kind == C.GRAZER else Defs.STALKER_HP,
 		"s": "idle" if kind == C.GRAZER else "hunt", "tx": x, "ty": y, "t": 0,
-		"ax": posmod(p.x, Defs.WORLD_W), "ay": p.y, "cd": 0, "hit": 0, "stun": 0, "sd": 0, "tg": -1}
+		"ax": posmod(p.x, Defs.WORLD_W), "ay": p.y, "cd": 0, "hit": 0, "stun": 0, "sd": 0, "tg": -1, "held": 0}
 	next_id += 1
 	list.append(c)
 	return c
@@ -182,6 +183,8 @@ func spawn(kind: int, p: Vector2i) -> Dictionary:
 # --- Behaviour ------------------------------------------------------------------------------
 
 func _tick_grazer(sim, c: Dictionary) -> void:
+	if int(c.get("held", 0)) != 0 and c.s != "flee":
+		return                  # stage 2: a ranch worker is coming to lead it away; it waits
 	match c.s:
 		"idle":
 			c.t -= 1
@@ -296,8 +299,10 @@ func hit(sim, c: Dictionary, dmg: int) -> void:
 	c.hit = 6
 	if c.k == C.GRAZER:
 		if c.hp <= 0:
-			var got: int = sim.colony.add_food(Defs.GRAZER_FOOD)
-			sim.event("Hunted a grazer: +%d food%s" % [got, "" if got == Defs.GRAZER_FOOD else " (storage full)"])
+			# Stage 2: the kill goes into the hero's pack as meat (DESIGN "Hero carrying").
+			var got: int = sim.pack_add(Defs.Res.MEAT, Defs.GRAZER_MEAT)
+			sim.colony.produced[Defs.Res.MEAT] += Defs.GRAZER_MEAT
+			sim.event("Hunted a grazer: +%d meat in your pack%s" % [got, "" if got == Defs.GRAZER_MEAT else " (pack full)"])
 			return
 		var here := tile_of(c)
 		for o in list:
