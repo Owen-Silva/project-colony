@@ -20,6 +20,7 @@ var help: Label
 var game_over_panel: PanelContainer
 var planet_label: Label
 var root: Control
+var _card: PanelContainer
 var _help_t := 0.0
 
 var _sim
@@ -35,32 +36,32 @@ func _ready() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	GameTheme.apply(root)
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _layout())
 	add_child(root)
 	var card := PanelContainer.new()
 	card.theme_type_variation = &"ResourceBar"
-	card.position = Vector2(8, 6)
+	_card = card
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(card)
 	var top := VBoxContainer.new()
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(top)
 	planet_label = _label(top, 13)
-	planet_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
 	clock_bar = Control.new()
-	clock_bar.custom_minimum_size = Vector2(170, 14)
+	GameTheme.set_min(clock_bar, (Vector2(170, 14)) / 2.0)
 	clock_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN   # not stretched to the label width
 	clock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_bar.draw.connect(_draw_clock)
 	top.add_child(clock_bar)
 	clock_label = _label(top, 14)
 	weather_label = _label(top, 14)
-	weather_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.35))
+	weather_label.add_theme_color_override("font_color", Color(0.66, 0.12, 0.08))   # dark red on the light chip
 
 	help = _label(root, 13)
 	help.text = HELP_TEXT
 	help.modulate = Color(1, 1, 1, 0.85)
-	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	help.theme_type_variation = &"HudLabel"
 	help.visible = false
 
 	# Health: a themed bar just left of the hotbar's top edge (the hotbar is ~520 px wide, centred).
@@ -70,32 +71,44 @@ func _ready() -> void:
 	hp.max_value = Defs.HERO_HP
 	hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hp)
-	hp.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hp.offset_left = -262
-	hp.offset_right = -12
-	hp.offset_bottom = -(8 + 52 + 44)
-	hp.offset_top = hp.offset_bottom - 26
 	hp_bar = hp
 	hp_label = _label(hp, 13)
+	hp_label.theme_type_variation = &"HudLabel"
 	hp_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, 3, 6, 10.0)
-	banner.add_theme_stylebox_override("panel", sb)
 	banner_label = _label(banner, 15)
+	banner_label.theme_type_variation = &"HudLabel"
 	banner.visible = false
 	root.add_child(banner)
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 52)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
 	_build_game_over()
+	_layout()
+
+## Code-placed pieces, in art px (re-run when the window's ui scale changes).
+func _layout() -> void:
+	var k := GameTheme.ui_scale
+	_card.position = Vector2(4, 3) * k
+	help.reset_size()
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
+	# Health: just left of the hotbar's top edge (the hotbar is ~234 art px wide, centred).
+	hp_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	hp_bar.offset_left = -131 * k
+	hp_bar.offset_right = -6 * k
+	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
+	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
+	banner.add_theme_stylebox_override("panel", sb)
+	banner.reset_size()
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 34 * k)
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
-	l.add_theme_font_size_override("font_size", size)
+	GameTheme.set_font(l, 1 if size < 22 else 2)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
@@ -110,7 +123,7 @@ func _build_game_over() -> void:
 		m.add_theme_constant_override("margin_" + side, 24)
 	game_over_panel.add_child(m)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(v, 6)
 	m.add_child(v)
 	var t := _label(v, 26)
 	t.text = "The colony is lost"
@@ -187,12 +200,20 @@ func refresh(sim) -> void:
 		hp_label.text = "Health %d/%d%s" % [sim.hero_hp, Defs.HERO_HP, "   Cold!" if sim.hero_cold > 0 else ""]
 	if c.storage_free() <= 0:
 		banner.visible = true
-		banner_label.text = "STORAGE FULL (%d/%d): gathering and the sawmill have stopped. Build a Storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
+		var bt := storage_full_text(c)
+		if banner_label.text != bt:
+			banner_label.text = bt
+			banner.reset_size()
+			banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 34 * GameTheme.ui_scale)
 	else:
 		banner.visible = false
 	game_over_panel.visible = sim.game_over
 	(hp_bar as ProgressBar).value = sim.hero_hp
 	clock_bar.queue_redraw()
+
+## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
+static func storage_full_text(c) -> String:
+	return "STORAGE FULL (%d/%d): gathering and production have stopped. Build more storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
 
 func _draw_clock() -> void:
 	if _sim == null:
@@ -200,14 +221,15 @@ func _draw_clock() -> void:
 	var w := clock_bar.size.x
 	var h := clock_bar.size.y
 	var nf := float(Defs.NIGHT_START) / Defs.DAY_TICKS
-	clock_bar.draw_rect(Rect2(0, 3, w, h - 6), Color(0, 0, 0, 0.6))
-	clock_bar.draw_rect(Rect2(1, 4, (w - 2) * nf, h - 8), Color(0.55, 0.75, 0.95))
-	clock_bar.draw_rect(Rect2(1 + (w - 2) * nf, 4, (w - 2) * (1.0 - nf), h - 8), Color(0.12, 0.14, 0.32))
-	var x := 1 + (w - 2) * float(_sim.day_time) / Defs.DAY_TICKS
+	var k := GameTheme.px(0.5)       # geometry below was tuned in 720p screen px (= art px x 2)
+	clock_bar.draw_rect(Rect2(0, 3 * k, w, h - 6 * k), Color(0, 0, 0, 0.6))
+	clock_bar.draw_rect(Rect2(k, 4 * k, (w - 2 * k) * nf, h - 8 * k), Color(0.55, 0.75, 0.95))
+	clock_bar.draw_rect(Rect2(k + (w - 2 * k) * nf, 4 * k, (w - 2 * k) * (1.0 - nf), h - 8 * k), Color(0.12, 0.14, 0.32))
+	var x := k + (w - 2 * k) * float(_sim.day_time) / Defs.DAY_TICKS
 	if _sim.is_night():
-		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0, Color(0.92, 0.94, 1.0))
-		clock_bar.draw_circle(Vector2(x + 2, h * 0.5 - 1), 4.0, Color(0.12, 0.14, 0.32))
+		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0 * k, Color(0.92, 0.94, 1.0))
+		clock_bar.draw_circle(Vector2(x + 2 * k, h * 0.5 - k), 4.0 * k, Color(0.12, 0.14, 0.32))
 	else:
-		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0, Color(1.0, 0.85, 0.25))
+		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0 * k, Color(1.0, 0.85, 0.25))
 	if _sim.storm_t > 0 or _sim.storm_warning() >= 0:
-		clock_bar.draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.7, 0.3), false, 1.0)
+		clock_bar.draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.7, 0.3), false, k)
