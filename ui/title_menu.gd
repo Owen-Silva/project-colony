@@ -15,6 +15,9 @@ const Names = preload("res://sim/names.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
+const WorldStore = preload("res://game/world_store.gd")
+
+const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)
 
 const DIFF_TEXT := [
 	"No night creatures. Cold nights and storms only slow people down.",
@@ -133,7 +136,8 @@ func _home_planet() -> String:
 	if store != null:
 		var w: Array = store.list_worlds()
 		if not w.is_empty():
-			return String(w[0].get("planet_name", DEFAULT_PLANET))
+			var p := WorldStore.clean_text(String(w[0].get("planet_name", "")))
+			return p if p != "" else DEFAULT_PLANET
 	return DEFAULT_PLANET
 
 ## While a sub-page is open the design keeps animating but can't take keyboard focus.
@@ -194,12 +198,12 @@ func show_page(name: String) -> void:
 			_open_create()
 		"rename":
 			var m := _sel_meta()
-			_rename_edit.text = String(m.get("name", ""))
+			_rename_edit.text = row_name(m)
 			_rename_edit.grab_focus()
 			_rename_edit.select_all()
 		"delete":
 			var m2 := _sel_meta()
-			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % String(m2.get("name", ""))
+			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % row_name(m2)
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
@@ -325,10 +329,8 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	right.alignment = BoxContainer.ALIGNMENT_CENTER
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(right)
-	var diff := int(m.get("difficulty", 1))
-	var dname: String = Defs.DIFFICULTY_NAMES[clampi(diff, 0, Defs.DIFFICULTY_NAMES.size() - 1)]
-	_row_label(left, String(m.get("name", id)), 20, HORIZONTAL_ALIGNMENT_LEFT)
-	_row_label(left, "Planet %s  ·  %s" % [String(m.get("planet_name", "")), dname], 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
+	_row_label(left, row_name(m), 20, HORIZONTAL_ALIGNMENT_LEFT)
+	_row_label(left, row_detail(m), 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	_row_label(right, "Last played " + fmt_date(int(m.get("last_played", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT)
 	_row_label(right, "Played " + fmt_duration(int(m.get("play_time", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT).modulate = Color(1, 1, 1, 0.75)
 	b.pressed.connect(func(): select_world(id))
@@ -339,6 +341,16 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 			play_selected())
 	return b
 
+## World-list row text, only glyphs the pixel font has (old saves may hold any Unicode).
+static func row_name(m: Dictionary) -> String:
+	var n := WorldStore.clean_text(String(m.get("name", "")))
+	return n if n != "" else String(m.get("id", "World"))
+
+static func row_detail(m: Dictionary) -> String:
+	var diff := int(m.get("difficulty", 1))
+	var dname: String = Defs.DIFFICULTY_NAMES[clampi(diff, 0, Defs.DIFFICULTY_NAMES.size() - 1)]
+	return "Planet %s%s%s" % [WorldStore.clean_text(String(m.get("planet_name", ""))), SEP, dname]
+
 func _row_label(parent: Node, text: String, size: int, align: HorizontalAlignment) -> Label:
 	var l := _label(parent, text, size)
 	l.horizontal_alignment = align
@@ -346,6 +358,7 @@ func _row_label(parent: Node, text: String, size: int, align: HorizontalAlignmen
 	if align == HORIZONTAL_ALIGNMENT_LEFT:      # long names trim; the right column keeps its width
 		l.clip_text = true
 		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.ellipsis_char = "."      # the default U+2026 is not in the pixel font
 	return l
 
 static func fmt_date(unix: int) -> String:

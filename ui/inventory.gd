@@ -13,10 +13,18 @@ const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Art = preload("res://game/art/art.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const P = preload("res://game/art/palette.gd")
 
 const SLOTS := 9
-const TILE := Vector2(96, 82)    # catalog tile
-const AMBER := Color(1.0, 0.82, 0.45)
+const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min width, long names widen it)
+## Section headings on parchment: palette BRASS[0], dark brown, ~7.6:1 on the cream (the old pale amber was ~1:1).
+const HEADING := Color("#5e3424")
+const SEP := "  |  "             # ASCII separator: the pixel font has no middle dot (it drew as tofu)
+const MARGIN := Vector2(16, 10)  # art px kept clear around the panel
+const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
+const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
+const SLOT_NAME_W := 30          # art px a hotbar slot name may use (slot 34, frame 2 each side)
 
 var hotbar: Array = ["", "", "", "", "", "", "", "", ""]:
 	set(v):
@@ -27,6 +35,7 @@ var selected := -1               # optional: main may set the selected hotbar sl
 var root: Control
 var panel: PanelContainer
 var catalog_box: HFlowContainer
+var scroll: ScrollContainer      # the catalog viewport (fills the panel; scrollbar when it overflows)
 var slots: Array = []            # PanelContainer per hotbar slot
 var tiles := {}                  # building id -> its catalog tile
 var tip: PanelContainer
@@ -43,6 +52,7 @@ var _tip_desc: Label
 var _hover_id := ""
 var _open := false
 var _sim = null
+var _flows: Array = []           # per-category tile flows (separations rescaled in fit_to)
 
 static var _icons := {}
 static var _goods: Array = []
@@ -86,21 +96,24 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
-	var hint := _label(top, "Drag onto the hotbar  ·  Shift-click: first free slot  ·  E to close", 14)
+	var hint := _label(top, "Drag onto the hotbar" + SEP + "Shift-click: first free slot" + SEP + "E to close", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
 
 	var mid := HBoxContainer.new()
 	GameTheme.set_sep(mid, 7)
+	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	col.add_child(mid)
-	var scroll := ScrollContainer.new()
-	GameTheme.set_min(scroll, (Vector2(760, 430)) / 2.0)
+	scroll = ScrollContainer.new()             # fills what the panel has left; fit_to() sizes the panel to the screen
+	scroll.name = "CatalogScroll"
+	GameTheme.set_min(scroll, Vector2(120, 60))
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)
 	mid.add_child(scroll)
 	catalog_box = HFlowContainer.new()       # category blocks flow side by side, then wrap
 	catalog_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	catalog_box.add_theme_constant_override("h_separation", 22)
-	catalog_box.add_theme_constant_override("v_separation", 12)
 	scroll.add_child(catalog_box)
 	_build_catalog()
 
@@ -110,7 +123,7 @@ func _init() -> void:
 	mid.add_child(side)
 	var goods: Array = []          # icons: good_icon(r)
 	var stock_box := _side_box(side)
-	_label(stock_box, "Colony stock", 20).add_theme_color_override("font_color", AMBER)
+	_label(stock_box, "Colony stock", 20).add_theme_color_override("font_color", HEADING)
 	var stock_grid := _res_grid(stock_box)
 	for r in Defs.RES_COUNT:
 		_stock_labels.append(_res_row(stock_grid, goods, r))
@@ -119,7 +132,7 @@ func _init() -> void:
 	var pack_panel := _side_box(side)
 	_pack_box = pack_panel.get_parent() as Control
 	_pack_head = _label(pack_panel, "Pack", 20)
-	_pack_head.add_theme_color_override("font_color", AMBER)
+	_pack_head.add_theme_color_override("font_color", HEADING)
 	var pack_grid := _res_grid(pack_panel)
 	for r in Defs.RES_COUNT:
 		_pack_labels.append(_res_row(pack_grid, goods, r))
@@ -145,18 +158,48 @@ func _init() -> void:
 	GameTheme.set_sep(tv, 2)
 	tip.add_child(tv)
 	_tip_name = _label(tv, "", 18)
-	_tip_name.add_theme_color_override("font_color", AMBER)
+	_tip_name.add_theme_color_override("font_color", HEADING)
 	_tip_cost = _label(tv, "", 15)
 	_tip_desc = _label(tv, "", 14)
 	_tip_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(_tip_desc, (Vector2(250, 0)) / 2.0)
 	root.visible = false
 	_sync_hotbar()
+	fit_to(Vector2(1280, 720))
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_on_viewport_resized)
+	_on_viewport_resized()
+
+func _on_viewport_resized() -> void:
+	fit_to(get_viewport().get_visible_rect().size)
+
+## Size the panel to the screen `vp` (minus MARGIN, capped at MAX_ART) so the catalog fills it, and set
+## the art-px spacings that the theme scaler doesn't cover. The catalog scrolls (themed bar) when it overflows.
+func fit_to(vp: Vector2) -> void:
+	var k := GameTheme.scale_for(vp)
+	var art := (vp / float(k) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
+	panel.custom_minimum_size = (art * k).floor()
+	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
+	catalog_box.add_theme_constant_override("h_separation", 11 * k)
+	catalog_box.add_theme_constant_override("v_separation", 6 * k)
+	for f: HFlowContainer in _flows:
+		f.add_theme_constant_override("h_separation", 4 * k)
+		f.add_theme_constant_override("v_separation", 4 * k)
+	for i in _slot_names.size():
+		var ic := _slot_icons[i] as TextureRect
+		ic.offset_left = 3 * k; ic.offset_top = 2 * k; ic.offset_right = -3 * k; ic.offset_bottom = -6 * k
+		var nm := _slot_names[i] as Label
+		var pad := 2       # the slot content box is 26 art wide; the name may also use the frame inner edge (SLOT_NAME_W = 30)
+		nm.offset_left = -pad * k; nm.offset_right = pad * k
+		nm.offset_top = -9 * k; nm.offset_bottom = k
 
 # --- Public API --------------------------------------------------------------------------------
 
 func open(sim) -> void:
 	_open = true
+	if is_inside_tree():
+		_on_viewport_resized()
 	root.visible = true
 	tip.visible = false
 	_hover_id = ""
@@ -312,9 +355,10 @@ func _sync_hotbar() -> void:
 		var id := String(hotbar[i])
 		(_slot_icons[i] as TextureRect).texture = icon(id) if id != "" else null
 		var e := Contract.entry(id) if id != "" else {}
-		(_slot_names[i] as Label).text = String(e.get("name", id))
+		var full := String(e.get("name", id))
+		(_slot_names[i] as Label).text = short_label(full)
 		(slots[i] as PanelContainer).theme_type_variation = &"SlotSelected" if i == selected else &"Slot"
-		(slots[i] as Control).tooltip_text = ""
+		(slots[i] as Control).tooltip_text = full if short_label(full) != full else ""
 
 func _focus_in_screen() -> Control:
 	if not root.is_inside_tree():
@@ -342,12 +386,15 @@ func _build_catalog() -> void:
 		GameTheme.set_sep(block, 2)
 		catalog_box.add_child(block)
 		var h := _label(block, c, 19)
-		h.add_theme_color_override("font_color", AMBER)
+		h.name = "Heading_" + c
+		h.add_theme_color_override("font_color", HEADING)
 		var flow := HFlowContainer.new()
-		flow.add_theme_constant_override("h_separation", 8)
-		flow.add_theme_constant_override("v_separation", 8)
+		_flows.append(flow)
 		var n: int = mini(by_cat[c].size(), 5)
-		GameTheme.set_min(flow, (Vector2(n * TILE.x + (n - 1) * 8, 0)) / 2.0)
+		var w := 0.0                       # the block is as wide as its first 5 tiles, so tiles never wrap early
+		for j in n:
+			w += tile_width(String(by_cat[c][j].get("name", by_cat[c][j].id)))
+		GameTheme.set_min(flow, Vector2(w + (n - 1) * 4, 0))
 		block.add_child(flow)
 		for e in by_cat[c]:
 			flow.add_child(_make_tile(e))
@@ -357,7 +404,7 @@ func _make_tile(e: Dictionary) -> Control:
 	var t := PanelContainer.new()
 	t.name = "Tile_" + id
 	t.theme_type_variation = &"Slot"
-	GameTheme.set_min(t, (TILE) / 2.0)
+	GameTheme.set_min(t, Vector2(tile_width(String(e.get("name", id))), TILE.y / 2.0))
 	t.focus_mode = Control.FOCUS_ALL
 	t.mouse_filter = Control.MOUSE_FILTER_STOP
 	t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -384,6 +431,27 @@ func _make_tile(e: Dictionary) -> Control:
 	t.focus_exited.connect(_unhover.bind(id))
 	tiles[id] = t
 	return t
+
+## Width a Label really takes for `text` in art px at the 1x font (each glyph advances its width + 1).
+static func label_width(text: String) -> int:
+	return PixelFont.text_width(text) + 1
+
+## Catalog tile width in art px: TILE, or wider so the whole name shows (Slot frame 4 + 1 px air each side).
+static func tile_width(name: String) -> float:
+	return maxf(TILE.x / 2.0, label_width(name) + 9)
+
+## A hotbar-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
+## The slot's tooltip carries the full name. Default 1 px under SLOT_NAME_W: a name that fills the label
+## exactly loses its last pixel column to the clip.
+static func short_label(name: String, max_w: int = SLOT_NAME_W - 1) -> String:
+	if label_width(name) <= max_w:
+		return name
+	var word := name.split(" ")[0]
+	if label_width(word) <= max_w:
+		return word
+	while word.length() > 1 and label_width(word + ".") > max_w:
+		word = word.left(-1)
+	return word + "."
 
 func _make_slot(i: int) -> Control:
 	var s := PanelContainer.new()
@@ -430,7 +498,7 @@ func _hover(id: String, t: Control) -> void:
 	var sz = e.get("size", null)
 	var size_txt := ""
 	if sz is Vector2i:
-		size_txt = "  ·  %dx%d tiles" % [sz.x, sz.y]
+		size_txt = SEP + "%dx%d tiles" % [sz.x, sz.y]
 	_tip_cost.text += size_txt
 	_tip_desc.text = String(e.get("desc", ""))
 	_tip_desc.visible = _tip_desc.text != ""

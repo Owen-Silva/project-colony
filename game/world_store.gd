@@ -8,6 +8,7 @@ extends RefCounted
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Names = preload("res://sim/names.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const ROOT := "user://worlds/"
 const META_VERSION := 1
@@ -115,11 +116,60 @@ static func slug(name: String) -> String:
 		s = "world-" + s
 	return s
 
+## Accented Latin letters -> their plain letter (the pixel font is ASCII only).
+const _FOLD := {"a": "àáâãäåāăą", "c": "çćč", "d": "ďđ",
+	"e": "èéêëēėęě", "g": "ğ", "i": "ìíîïīı",
+	"l": "ł", "n": "ñńň", "o": "òóôõöøōő",
+	"r": "ř", "s": "śšş", "t": "ť", "u": "ùúûüūůű",
+	"y": "ýÿ", "z": "źżž"}
+const _FOLD_PAIRS := {"ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE"}
+
+## Text the pixel font can draw: accented letters lose their accent, other glyphs the font lacks are
+## dropped, runs of spaces collapse. Used on every stored world / planet name and on display (old saves).
+static func clean_text(text: String) -> String:
+	var out := ""
+	for ch in text:
+		if PixelFont.GLYPHS.has(ch):
+			out += ch
+		elif _FOLD_PAIRS.has(ch):
+			out += _FOLD_PAIRS[ch]
+		else:
+			var low := ch.to_lower()
+			var hit := ""
+			for base in _FOLD:
+				if String(_FOLD[base]).contains(low):
+					hit = base.to_upper() if low != ch else base
+					break
+			out += hit if hit != "" else (" " if ch == "	" else "")
+	while out.contains("  "):
+		out = out.replace("  ", " ")
+	return out.strip_edges()
+
+## `name` made unique among the other worlds (case-insensitive): "Alpha" -> "Alpha (2)", "Alpha (3)"...
+## `except_id` = the world being renamed (its own current name never counts as taken).
+func unique_name(name: String, except_id: String = "") -> String:
+	var taken := {}
+	for m in list_worlds():
+		if String(m.get("id", "")) != except_id:
+			taken[String(m.get("name", "")).to_lower()] = true
+	if not taken.has(name.to_lower()):
+		return name
+	var base := name
+	var rx := RegEx.create_from_string(r"^(.*\S) \((\d+)\)$")   # "Alpha (2)" -> base "Alpha"
+	var hit := rx.search(name)
+	if hit != null:
+		base = hit.get_string(1)
+	var n := 2
+	while taken.has(("%s (%d)" % [base, n]).to_lower()):
+		n += 1
+	return "%s (%d)" % [base, n]
+
 func create_world(name: String, seed: int, difficulty: int, planet_name: String) -> Dictionary:
-	name = name.strip_edges()
+	name = clean_text(name)
 	if name == "":
 		name = "New World"
-	planet_name = planet_name.strip_edges()
+	name = unique_name(name)
+	planet_name = clean_text(planet_name)
 	if planet_name == "":
 		planet_name = Names.planet_name(seed)
 	var base := slug(name)
@@ -137,12 +187,13 @@ func create_world(name: String, seed: int, difficulty: int, planet_name: String)
 		return {}
 	return meta
 
+## Blank (after clean_text) is refused; a name another world uses gets a " (2)" suffix.
 func rename_world(id: String, name: String) -> bool:
-	name = name.strip_edges()
+	name = clean_text(name)
 	var m := world_meta(id)
 	if m.is_empty() or name == "":
 		return false
-	m["name"] = name
+	m["name"] = unique_name(name, id)
 	return save_meta(m)
 
 func delete_world(id: String) -> bool:
