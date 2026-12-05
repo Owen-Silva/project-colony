@@ -1248,28 +1248,30 @@ func test_map_view_picks_building() -> void:
 	m.queue_free()
 
 func test_title_new_game_continue_game_over() -> void:
+	# Controls lane: the title is now home screen -> world list -> Create New World / Play (one folder per world).
 	var m = load("res://game/main.gd").new()
 	m.save_dir = "user://test_saves/"
+	m.worlds_dir = "user://test_worlds_title/"
 	m.quick_path = "user://test_saves/quick.json"
 	root.add_child(m)
 	check(m.title.visible and not m.playing, "no title screen")
 	var t0: int = m.sim.tick
 	m._process(0.2)
 	check(m.sim.tick == t0, "the backdrop world ran behind the title")
-	m.title.show_page("new")
-	m.title._seed_edit.text = "12345"
-	m.title.set_difficulty(Defs.Difficulty.HARD)
-	m.title.start()
-	check(m.playing and not m.title.visible and m.sim.seed == 12345, "New Game did not start seed 12345")
+	var id: String = m.title.create_from_form("Title Test", "12345", Defs.Difficulty.HARD, "Veyra Prime")
+	check(m.playing and not m.title.visible and m.sim.seed == 12345, "Create New World did not start seed 12345")
 	m._process(0.05)
 	check(m.sim.difficulty == Defs.Difficulty.HARD and m.sim.colony.difficulty == Defs.Difficulty.HARD, "difficulty not set by command")
+	check(m.planet_name == "Veyra Prime" and m.world_id == id, "world/planet not entered (%s, %s)" % [m.world_id, m.planet_name])
 	_steps(m.sim, 30)
 	m.quit_to_title()
-	check(m.title.visible and FileAccess.file_exists("user://test_saves/auto_0.json"), "quit to title did not autosave")
-	var entries: Array = m.save_entries()
-	check(entries.size() == 1 and String(entries[0].label).contains("Hard"), "save list: %s" % [entries])
-	m.title._on_continue()
-	check(m.playing and m.sim.seed == 12345 and m.sim.difficulty == Defs.Difficulty.HARD and m.sim.tick >= 30, "Continue did not load the autosave")
+	check(m.title.visible and m.world_store.has_save(id), "quit to title did not save the world")
+	var worlds: Array = m.world_store.list_worlds()
+	check(worlds.size() == 1 and worlds[0].name == "Title Test" and int(worlds[0].difficulty) == Defs.Difficulty.HARD, "world list: %s" % [worlds])
+	m.title.show_page("worlds")             # Singleplayer -> world list
+	m.title.select_world(id)
+	m.title.play_selected()
+	check(m.playing and m.sim.seed == 12345 and m.sim.difficulty == Defs.Difficulty.HARD and m.sim.tick >= 30, "Play did not load the world")
 	m.sim.game_over = true
 	m._update_hud()
 	check(m.hud_survival.game_over_panel.visible, "no game-over screen")
@@ -1278,6 +1280,7 @@ func test_title_new_game_continue_game_over() -> void:
 	check(m.sim.tick == tk, "the sim kept running under the game-over screen")
 	m.load_latest()
 	check(not m.sim.game_over and m.playing, "Load last save did not restore a running game")
+	m.playing = false
 	m.queue_free()
-	for f in ["auto_0.json", "auto_1.json", "auto_2.json", "quick.json"]:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_saves/" + f))
+	m.world_store.delete_world(id)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_worlds_title/"))

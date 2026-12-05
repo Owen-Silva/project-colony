@@ -197,6 +197,7 @@ func scene_test_old_keys_are_gone(t) -> void:
 	_tap(m, KEY_F9)
 	# E no longer gathers: holding it next to a bush sends no gather.
 	var p := _gather_tile(s)
+	m._process(0.016)
 	m.mouse_override = m.tile_to_screen(p)
 	m._input(_key(KEY_E))
 	for i in 10:
@@ -252,6 +253,7 @@ func scene_test_hold_to_break_timing(t) -> void:
 	var s = m.sim
 	var p := _gather_tile(s)
 	var before: int = s.world.tile(p.x, p.y)
+	m._process(0.016)                 # camera on the hero before mapping tiles to the screen
 	var sp: Vector2 = m.tile_to_screen(p)
 	m.mouse_override = sp
 	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, sp))
@@ -391,3 +393,34 @@ func scene_test_hotbar_assign_and_world_save(t) -> void:
 	t.check(m.hotbar[8] == "sawmill" and m.slot == 8 and m.planet_name == "Tessan", "world reload lost hotbar/planet")
 	m.world_store.delete_world(meta.id)
 	m.queue_free()
+
+## QA-1 HIGH: a save written while walking/attacking must not replay that held input after loading.
+func scene_test_load_drops_held_input(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	m._process(0.016)
+	var key := KEY_W
+	var at0 := Vector2i(s.hero_x, s.hero_y)
+	for k in [KEY_W, KEY_S, KEY_A, KEY_D]:          # a direction the hero can actually walk
+		key = k
+		m._input(_key(k))
+		for i in 6:
+			m._process(1.0 / 30.0)
+		if Vector2i(s.hero_x, s.hero_y) != at0:
+			break
+		m._input(_key(k, false))
+	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, Vector2(5, 5)))    # swing at nothing
+	for i in 3:
+		m._process(1.0 / 30.0)
+	t.check(Vector2i(s.hero_x, s.hero_y) != at0 and s.attack_on, "setup: not walking + swinging")
+	m.quick_save()
+	m._input(_key(key, false))
+	m._input(_mouse(MOUSE_BUTTON_LEFT, false))
+	m.quick_load()                    # the loaded sim still carries the move / attack intents from the save
+	var at := Vector2i(m.sim.hero_x, m.sim.hero_y)
+	for i in 30:
+		m._process(1.0 / 30.0)
+	t.check(Vector2i(m.sim.hero_x, m.sim.hero_y) == at, "hero walked on after load with no key held")
+	t.check(not m.sim.attack_on and m.sim.hero_gather < 0, "hero kept attacking/gathering after load")
+	m.queue_free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(m.quick_path))

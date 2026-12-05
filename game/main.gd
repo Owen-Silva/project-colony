@@ -91,7 +91,7 @@ var _left_mode := ""          # "", "gather", "attack" (a creature), "swing" (ne
 var _decon_id := 0
 var decon_t := 0.0            # seconds held on the building being taken down
 var _right_held := false
-var _last_place := Vector2i(-1 << 30, 0)
+var _last_place := Vector2i(-1000000000, 0)
 var hud_hidden := false
 var screenshot_dir := "user://screenshots/"
 var shots_requested := 0
@@ -637,6 +637,9 @@ func toggle_minimap() -> void:
 func take_screenshot() -> String:
 	shots_requested += 1
 	last_screenshot = ""
+	if DisplayServer.get_name() == "headless":
+		hud.toast("Screenshot needs a window")
+		return ""
 	var tex := get_viewport().get_texture()
 	var img: Image = tex.get_image() if tex != null else null
 	if img == null or img.is_empty():
@@ -880,7 +883,11 @@ func _update_hud() -> void:
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
 	if storage_screen.is_open():
-		storage_screen.refresh(sim)
+		var sb = sim.colony.building(storage_screen.storage_id)
+		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or sim.hero_down > 0:
+			storage_screen.close()          # knocked out, teleported or the building is gone
+		else:
+			storage_screen.refresh(sim)
 	if inventory.is_open():
 		inventory.refresh(sim)
 	if overview.is_open():
