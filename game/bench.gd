@@ -26,6 +26,7 @@ var off := PackedStringArray()   # --bench-off=night,chunks,ysort,...: hide thes
 var ab := ""                     # --bench-ab=<node>: hide it every other second; prints avg frame ms shown vs hidden
 var _ab_ms := [0.0, 0.0]
 var _ab_n := [0, 0]
+var _ab_gpu := [0.0, 0.0]
 var fixed_zoom := 0.0          # --bench-zoom=Z: whole run at one zoom, no map phase (per-zoom FPS)
 var _t := 0.0
 var _deltas := PackedFloat32Array()
@@ -36,8 +37,41 @@ var hudcheck := ""               # --bench-hudcheck=DIR: compare the cached colo
 var _hc_step := 0
 var _hc_wait := 0
 var _hc_img: Image
+var terraincheck := ""           # --bench-terraincheck=DIR: art-resolution terrain buffer vs direct drawing
+var _tc_step := 0
+var _tc_img: Image
+
+func _tc_hide(a: float) -> void:
+	for c in main.world_root.get_children():
+		if c is CanvasItem and c != main.chunks and c.name != "TerrainView":
+			c.modulate.a = a
 # Spike hunt: one record per measured frame (the delta that ended it + main._process parts of the frame before).
 var _rec: Array = []
+# Frame phases: an early and a late process node bracket every _process call of the frame; the gap from
+# the late stamp to the next early stamp = redraw flush (_draw callbacks) + physics + render + swap.
+class Stamp extends Node:
+	var t := 0
+	var t_flush := 0                     # late stamp only: end of the deferred-call flush (redraws) after it
+	var flush := false
+	func _process(_d: float) -> void:
+		t = Time.get_ticks_usec()
+		if flush:
+			_after_flush.call_deferred()
+	func t_flush_start() -> int:
+		return t
+	func _after_flush() -> void:
+		t_flush = Time.get_ticks_usec()
+var _early: Stamp
+var _late: Stamp
+var _last_late := 0
+var _ph_proc := 0.0
+var _ph_post := 0.0
+var _ph_n := 0
+var _ph_flush := 0.0
+var draws_probe := false         # --bench-draws: which CanvasItems redraw each frame and roughly how long (gap since the previous draw signal)
+var _dp_hooked := false
+var _dp_last := 0
+var _dp_cost := {}               # path -> [usec, count]
 var _prev_prof := {}
 var _prev_built := 0
 var _prev_obj := 0
@@ -71,6 +105,13 @@ var _storm_frames := 0
 func _ready() -> void:
 	_start_laps = main.laps
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	_early = Stamp.new()
+	_early.process_priority = -1000000
+	_late = Stamp.new()
+	_late.process_priority = 1000000
+	_late.flush = true
+	main.add_child(_early)
+	main.add_child(_late)
 	for n in off:
 		var node = main.get(n)
 		if n == "hud_hidden":
@@ -168,6 +209,8 @@ static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _ab_node():
+	if ab.begins_with("~"):                 # ~member: toggled by modulate alpha 0 (main resets .visible every frame)
+		return main.get(ab.substr(1))
 	if ab.contains(":"):
 		var parts := ab.split(":")
 		return main.get(parts[0]).get(parts[1])
@@ -185,13 +228,32 @@ func _process(delta: float) -> void:
 	_t += delta
 	if _t > WARMUP:
 		_deltas.append(delta)
-		if ab != "":
+		if ab == "hudcache" or ab == "terrainbuf":             # A/B of a perf path: shown = on, hidden = off
+			var on: bool = main.hud_colony.cache_on if ab == "hudcache" else main.chunks.offscreen
+			var bin_c := 0 if on else 1
+			_ab_ms[bin_c] += delta * 1000.0
+			_ab_n[bin_c] += 1
+			_ab_gpu[bin_c] += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+			var want := int(_t * 2.0) % 2 == 0
+			if on != want:
+				if ab == "hudcache":
+					main.hud_colony.set_cache(want)
+				else:
+					main.chunks._set_offscreen(want)
+		elif ab != "":
 			var node = _ab_node()
 			if node != null:
-				var bin := 0 if node.visible else 1          # the state the frame just timed was drawn in
+				var by_alpha := ab.begins_with("~")
+				var shown: bool = node.modulate.a > 0.0 if by_alpha else node.visible
+				var bin := 0 if shown else 1                   # the state the frame just timed was drawn in
 				_ab_ms[bin] += delta * 1000.0
 				_ab_n[bin] += 1
-				node.visible = int(_t * 2.0) % 2 == 0          # flip every half second
+				_ab_gpu[bin] += RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid())
+				var want := int(_t * 2.0) % 2 == 0             # flip every half second
+				if by_alpha:
+					node.modulate.a = 1.0 if want else 0.0
+				else:
+					node.visible = want
 		_proc_ms += Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
 		_draws += Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)
 		var vp := get_viewport().get_viewport_rid()
@@ -199,6 +261,9 @@ func _process(delta: float) -> void:
 		_rgpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 		_canvas += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
 		_record(delta)
+		if draws_probe and not _dp_hooked:
+			_dp_hooked = true
+			_hook_draws(get_tree().root)
 	var f := _t / seconds
 	for step in ROUTE:
 		if f >= step[0]:
@@ -242,6 +307,8 @@ func _process(delta: float) -> void:
 			_save_shot("bench_title")
 	if hudcheck != "" and f >= 0.3:
 		_hud_check()
+	elif terraincheck != "" and f >= 0.3:
+		_terrain_check()
 	if main.laps != _start_laps:
 		_crossed = true
 	if _t >= seconds:
@@ -265,9 +332,16 @@ func _hud_check() -> void:
 			_hc_wait = 4
 		1:
 			_hc_img = get_viewport().get_texture().get_image()
+			print("BENCH hudcheck draws cached=%d" % Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			hc._cache_view.visible = false
+			_hc_wait = 3
+		2:
+			get_viewport().get_texture().get_image().save_png(hudcheck.path_join("hud_cached_viewhidden.png"))
+			print("BENCH hudcheck draws view_hidden=%d" % Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 			hc.set_cache(false)
 			_hc_wait = 4
-		2:
+		3:
+			print("BENCH hudcheck draws live=%d" % Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 			var live := get_viewport().get_texture().get_image()
 			var diff := 0
 			var maxd := 0.0
@@ -289,6 +363,56 @@ func _hud_check() -> void:
 			main.night.visible = true
 			hudcheck = ""
 	_hc_step += 1
+
+## Terrain only (objects, characters, grade and HUD hidden; sim paused): offscreen buffer vs direct.
+## Animated water still moves between the two captures, so diffs are also reported outside water colours.
+func _terrain_check() -> void:
+	if _hc_wait > 0:
+		_hc_wait -= 1
+		return
+	var ch = main.chunks
+	match _tc_step:
+		0:
+			main.sim.paused = true
+			_tc_hide(0.0)
+			main.hud_hidden = true
+			main.night.visible = false
+			main.target.visible = false
+			_hc_wait = 4
+		1:
+			_tc_img = get_viewport().get_texture().get_image()
+			print("BENCH terraincheck offscreen=%s draws=%d" % [str(ch.offscreen), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+			ch._set_offscreen(false)
+			_hc_wait = 4
+		2:
+			var b := get_viewport().get_texture().get_image()
+			var mask := Image.create(b.get_width(), b.get_height(), false, Image.FORMAT_RGB8)
+			var diff := 0
+			var land := 0
+			var maxd := 0.0
+			for y in b.get_height():
+				for x in b.get_width():
+					var ca := _tc_img.get_pixel(x, y)
+					var cb := b.get_pixel(x, y)
+					var d := maxf(maxf(absf(ca.r - cb.r), absf(ca.g - cb.g)), absf(ca.b - cb.b)) * 255.0
+					if d > 0.5:
+						diff += 1
+						maxd = maxf(maxd, d)
+						var watery := cb.b > cb.r + 0.08 or ca.b > ca.r + 0.08      # water / foam / glints
+						if not watery:
+							land += 1
+						mask.set_pixel(x, y, Color(1, 0, 0) if not watery else Color(0, 0.5, 1))
+			_tc_img.save_png(terraincheck.path_join("terrain_offscreen.png"))
+			b.save_png(terraincheck.path_join("terrain_direct.png"))
+			mask.save_png(terraincheck.path_join("terrain_diff_mask.png"))
+			print("BENCH terraincheck: zoom=%s differing_px=%d non_water_px=%d max_channel_diff=%.0f/255" % [str(main.zoom), diff, land, maxd])
+			ch._set_offscreen(ch.offscreen_on and main.zoom >= ch.OFFSCREEN_ZOOM)
+			main.sim.paused = false
+			_tc_hide(1.0)
+			main.hud_hidden = false
+			main.night.visible = true
+			terraincheck = ""
+	_tc_step += 1
 
 func _save_shot(name: String) -> void:
 	var p := "user://%s.png" % name
@@ -320,6 +444,20 @@ static func _kinds(c) -> Dictionary:
 		out[b.kind] = int(out.get(b.kind, 0)) + 1
 	return out
 
+func _hook_draws(n: Node) -> void:
+	if n is CanvasItem and n != self:
+		var path := str(main.get_path_to(n)) if main.is_ancestor_of(n) else str(n.get_path())
+		n.draw.connect(func():
+			var now := Time.get_ticks_usec()
+			var gap := now - _dp_last if _dp_last >= _late.t else now - _late.t_flush_start()
+			_dp_last = now
+			var e: Array = _dp_cost.get(path, [0, 0])
+			e[0] += gap
+			e[1] += 1
+			_dp_cost[path] = e)
+	for c in n.get_children():
+		_hook_draws(c)
+
 ## Per frame: which parts of main._process ran long (usec since the last frame), chunk / object builds, process + render ms.
 func _record(delta: float) -> void:
 	var parts := {}
@@ -331,7 +469,16 @@ func _record(delta: float) -> void:
 	var built: int = main.chunks.built_total
 	var obj: int = int(main.objects.get("rebuilds")) if main.objects.get("rebuilds") != null else 0
 	var mem := Performance.get_monitor(Performance.MEMORY_STATIC)
-	_rec.append([delta * 1000.0, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+	var proc_ms := 0.0
+	if _last_late > 0:                          # _late.t is still last frame's stamp here (it runs after us)
+		proc_ms = (_late.t - _last_late) / 1000.0   # last frame's process phase (_last_late = its early stamp)
+		var post := (_early.t - _late.t) / 1000.0   # last frame's flush + render + swap
+		_ph_proc += proc_ms
+		_ph_post += post
+		_ph_flush += maxf(0.0, (_late.t_flush - _late.t) / 1000.0)
+		_ph_n += 1
+	_last_late = _early.t
+	_rec.append([delta * 1000.0, proc_ms,
 		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()),
 		built - _prev_built, obj - _prev_obj, parts, (mem - _prev_static) / 1024.0])
 	_prev_built = built
@@ -377,6 +524,12 @@ func _print_spikes() -> void:
 
 func _finish() -> void:
 	_print_spikes()
+	if draws_probe:
+		var keys := _dp_cost.keys()
+		keys.sort_custom(func(a, b): return _dp_cost[a][0] > _dp_cost[b][0])
+		var nf := maxf(1.0, _deltas.size())
+		for k in keys.slice(0, 12):
+			print("BENCH draws %s: %.3f ms/frame, %.2f redraws/frame" % [k, _dp_cost[k][0] / 1000.0 / nf, _dp_cost[k][1] / nf])
 	set_process(false)
 	var n := _deltas.size()
 	var total := 0.0
@@ -408,10 +561,13 @@ func _finish() -> void:
 	pr["render_cpu"] = snappedf(_rcpu / nf, 0.001)
 	pr["render_gpu"] = snappedf(_rgpu / nf, 0.001)
 	pr["frame"] = snappedf(1000.0 * _t_meas() / nf, 0.001)
+	pr["all_process"] = snappedf(_ph_proc / maxf(1, _ph_n), 0.001)
+	pr["flush_render_swap"] = snappedf(_ph_post / maxf(1, _ph_n), 0.001)
+	pr["flush_redraws"] = snappedf(_ph_flush / maxf(1, _ph_n), 0.001)
 	print("BENCH prof (ms per frame): " + JSON.stringify(pr))
 	if ab != "":
-		print("BENCH ab %s: shown %.3f ms (%d frames), hidden %.3f ms (%d frames)" % [ab, _ab_ms[0] / maxf(1, _ab_n[0]), _ab_n[0],
-			_ab_ms[1] / maxf(1, _ab_n[1]), _ab_n[1]])
+		print("BENCH ab %s: shown %.3f ms (%d frames), hidden %.3f ms (%d frames); gpu shown %.3f hidden %.3f ms" % [ab, _ab_ms[0] / maxf(1, _ab_n[0]), _ab_n[0],
+			_ab_ms[1] / maxf(1, _ab_n[1]), _ab_n[1], _ab_gpu[0] / maxf(1, _ab_n[0]), _ab_gpu[1] / maxf(1, _ab_n[1])])
 	print("BENCH art2: zoom=%s art_build_ms=%.0f objects_drawn=%d worst_object_chunk_ms=%.2f avg_terrain_chunk_ms=%.2f avg_process_ms=%.2f avg_draw_calls=%.0f buildings=%s" % [
 		str(main.zoom), float(art.ms.get("total", 0.0)), main.objects.objects_drawn, main.objects.worst_build_ms,
 		ch.build_ms_total / maxf(1.0, ch.built_total), _proc_ms / nf, _draws / nf, JSON.stringify(_kinds(c))])

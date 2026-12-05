@@ -107,6 +107,8 @@ var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
 var playing := false          # a real game is running (not the title)
 var bench_on := false
+const MINIMAP_HZ := 30.0
+var _minimap_t := 0.0
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
@@ -249,6 +251,8 @@ func _ready() -> void:
 		b.off = _arg("bench-off").split(",", false)
 		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
 		b.hudcheck = _arg("bench-hudcheck")
+		b.terraincheck = _arg("bench-terraincheck")
+		b.draws_probe = _arg("bench-draws") != ""
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()
@@ -276,8 +280,10 @@ func _add_minimap() -> void:
 	minimap = load(MINIMAP_PATH).new()
 	if minimap is Control:
 		hud_colony.root.add_child(minimap)
+		hud_colony.cache_extra(minimap)        # perf: drawn from a cached texture, re-rendered when it redraws
 	else:
 		add_child(minimap)
+	minimap.set_process(false)                 # perf: main runs its _process at MINIMAP_HZ (see _process)
 	_setup_minimap()
 	minimap.visible = prefs.minimap
 
@@ -410,6 +416,12 @@ func _process(delta: float) -> void:
 	target.visible = show_hud
 	if minimap != null:
 		minimap.visible = show_hud and not in_map and prefs.minimap
+		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
+		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
+		_minimap_t -= delta
+		if _minimap_t <= 0.0:
+			_minimap_t = 1.0 / MINIMAP_HZ
+			minimap._process(delta)
 
 	if playing and not frozen and not bench_on:
 		_autosave_t += delta

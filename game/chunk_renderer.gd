@@ -34,6 +34,18 @@ var worst_gen_ms := 0.0        # terrain generation only
 var built_total := 0
 var build_ms_total := 0.0
 
+# Art-resolution terrain (perf lane): at zoom >= OFFSCREEN_ZOOM the terrain shader quantises every screen
+# pixel to its art pixel, so at 2x four screen pixels (nine at 3x) computed the same colour. Instead this
+# node's canvas item is re-parented (RenderingServer) into _tvp, a SubViewport at 1 texel per art px
+# covering the view, and _tview (a Sprite2D right above this node in the world) draws it back through the
+# camera with nearest filtering: the same pixels for a quarter of the shader work. Below that zoom the
+# chunks draw straight to the screen as before (mip-sampled, no quantising).
+const OFFSCREEN_ZOOM := 1.5
+var offscreen_on := true       # false: always draw direct (A/B, tests)
+var offscreen := false         # currently drawing through _tvp
+var _tvp: SubViewport
+var _tview: Sprite2D
+
 func setup(p_world) -> void:
 	world = p_world
 	if _base == null:
@@ -58,6 +70,7 @@ func set_origin(ox: float, oy: float) -> void:
 
 func set_zoom(z: float) -> void:
 	zoom = z
+	_set_offscreen(offscreen_on and z >= OFFSCREEN_ZOOM)
 	_base.set_shader_parameter("zoom", z)
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
@@ -128,6 +141,42 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				break
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
+	if offscreen:
+		_place_offscreen(Vector2(center_x - origin_x, center_y - origin_y), view)
+
+func _set_offscreen(on: bool) -> void:
+	if on == offscreen or not is_inside_tree():
+		return
+	if on and _tvp == null:
+		_tview = Sprite2D.new()
+		_tview.name = "TerrainView"
+		_tview.centered = false
+		_tview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tvp = SubViewport.new()
+		_tvp.name = "TerrainBuffer"
+		_tvp.transparent_bg = true                 # outside the world rows: the window's clear colour, as before
+		_tvp.disable_3d = true
+		_tvp.gui_disable_input = true
+		_tvp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+		_tvp.render_target_update_mode = SubViewport.UPDATE_WHEN_PARENT_VISIBLE   # not while the map / title hides the world
+		_tview.add_child(_tvp)
+		_tview.texture = _tvp.get_texture()
+		get_parent().add_child(_tview)
+		get_parent().move_child(_tview, get_index() + 1)
+	offscreen = on
+	_tview.visible = on
+	var parent: RID = _tvp.find_world_2d().canvas if on else get_parent().get_canvas_item()
+	RenderingServer.canvas_item_set_parent(get_canvas_item(), parent)
+
+## Buffer = the view (world px, local to the floating origin) + 2 px each side, snapped to whole art px,
+## so buffer texel (i, j) is art px tl + (i, j) and the sprite puts it back at exactly that spot.
+func _place_offscreen(center: Vector2, view: Vector2) -> void:
+	var tl := (center - view * 0.5).floor() - Vector2(2, 2)
+	var sz := Vector2i(view.ceil()) + Vector2i(5, 5)
+	if _tvp.size != sz:
+		_tvp.size = sz
+	_tvp.canvas_transform = Transform2D(0.0, -tl)
+	_tview.position = tl
 
 ## First chunk of k's 3x3 block (inside the world rows) that isn't generated yet, else y = -999999.
 func _next_ungenerated(k: Vector2i) -> Vector2i:
