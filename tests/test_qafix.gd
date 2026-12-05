@@ -365,3 +365,64 @@ func test_qafix_hard_night_has_grace(t) -> void:
 		s.events.clear()
 	t.check(warned, "no warning before the first night")
 	t.check(s.colony.population() == pop0 and not s.game_over, "deaths in the first minute of night (%d of %d left)" % [s.colony.population(), pop0])
+
+# --- Controls contract (lead, 12-05): reach 5, walk / sprint / sneak --------------------------
+
+## A row of 14 open tiles near the crate (3 rows high), for clean movement measurements.
+func _open_row(s) -> Vector2i:
+	var h: Vector2i = s.colony.home
+	for off: Vector2i in Colony._rings(40):
+		var ok := Defs.tile_dist(Vector2i(h.x + off.x, h.y + off.y), h) > 3
+		for dx in 14:
+			for dy in range(-1, 2):
+				var x: int = h.x + off.x + dx
+				if not s.world.passable(x, h.y + off.y + dy):
+					ok = false
+		if ok:
+			return Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+	return Vector2i(-1, -1)
+
+## Sprint = 150 %, sneak = 40 % of the walk (integer math); the gait survives a save/load and
+## old saves without it walk.
+func test_qafix_gait_sprint_sneak(t) -> void:
+	var dist := {}
+	for g in ["walk", "sprint", "sneak"]:
+		var s = _sim(Defs.Difficulty.PEACEFUL)
+		var row := _open_row(s)
+		t.check(row.x != -1, "no open row")
+		_put_hero(s, Vector2i(row.x + 1, row.y))
+		s.enqueue(Commands.move(s.tick, 1, 0, g))
+		s.step()
+		var x0: int = s.hero_x
+		_steps(s, 10)
+		dist[g] = Defs.wrap_delta_sub(s.hero_x, x0)
+		if g == "sprint":
+			var b = Sim.new()
+			t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), b) == "" and b.gait == "sprint", "gait lost on load")
+			var d: Dictionary = s.to_dict()
+			d.erase("gait")
+			var c = Sim.new()
+			c.from_dict(JSON.parse_string(JSON.stringify(d)))
+			t.check(c.gait == "walk", "old save without a gait: %s" % c.gait)
+	t.check(dist.walk == 10 * Defs.HERO_SPEED, "walk %d" % dist.walk)
+	t.check(dist.sprint == 10 * (Defs.HERO_SPEED * 150 / 100), "sprint %d" % dist.sprint)
+	t.check(dist.sneak == 10 * (Defs.HERO_SPEED * 40 / 100), "sneak %d" % dist.sneak)
+
+## The hero breaks and gathers up to 5 tiles away (was 1), not 6.
+func test_qafix_reach_five(t) -> void:
+	var s = _sim(Defs.Difficulty.PEACEFUL)
+	t.check(Defs.HERO_REACH == 5, "HERO_REACH %d" % Defs.HERO_REACH)
+	var h: Vector2i = s.hero_tile()
+	var near := Vector2i(-1, -1)
+	var far := Vector2i(-1, -1)
+	for off: Vector2i in Colony._rings(12):
+		var p := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+		if not Defs.GATHER.has(s.world.tile(p.x, p.y)) or s.world.blocked.has(Defs.tkey(p.x, p.y)):
+			continue
+		var d := maxi(absi(off.x), absi(off.y))
+		if d >= 3 and d <= 5 and near.x < 0:
+			near = p
+		elif d >= 6 and far.x < 0:
+			far = p
+	t.check(near.x >= 0 and s.can_hero_gather(near), "a tile %s within 5 not gatherable" % [near])
+	t.check(far.x >= 0 and not s.can_hero_gather(far), "a tile %s 6+ away gatherable" % [far])

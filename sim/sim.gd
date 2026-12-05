@@ -19,6 +19,7 @@ var prev_x: int = 0      # position at the start of the last tick (for render in
 var prev_y: int = 0
 var move_dx: int = 0     # current movement intent, -1..1 per axis
 var move_dy: int = 0
+var gait := "walk"       # "walk" / "sprint" / "sneak" (from the move command; HERO_GAIT_PCT)
 
 # Time controls are sim state too (set via commands) so they replay identically.
 var paused: bool = false
@@ -70,6 +71,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	prev_y = hero_y
 	move_dx = 0
 	move_dy = 0
+	gait = "walk"
 	paused = false
 	speed = 1
 	_queue.clear()
@@ -200,6 +202,9 @@ func _apply(cmd: Dictionary) -> void:
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
 			move_dy = clampi(int(cmd.get("dy", 0)), -1, 1)
+			gait = String(cmd.get("gait", "walk"))
+			if not Defs.HERO_GAIT_PCT.has(gait):
+				gait = "walk"
 		"pause":
 			paused = bool(cmd.get("on", false))
 		"speed":
@@ -574,6 +579,7 @@ func _move_hero() -> void:
 	if move_dx == 0 and move_dy == 0:
 		return
 	var v := Defs.HERO_SPEED if (move_dx == 0 or move_dy == 0) else Defs.HERO_SPEED_DIAG
+	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
 	if storm_t > 0:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
@@ -862,7 +868,7 @@ func state_array() -> Array:
 	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size(),
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
-		attack_on, attack_id, game_over, creatures.canonical(), explored.size(),
+		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
 		JSON.stringify(pack, "", true)]
 
 func state_hash() -> int:
@@ -875,7 +881,7 @@ func to_dict() -> Dictionary:
 		q.append(c.duplicate())
 	return {
 		"seed": str(seed), "tick": tick,
-		"hero": [hero_x, hero_y], "prev": [prev_x, prev_y], "move": [move_dx, move_dy],
+		"hero": [hero_x, hero_y], "prev": [prev_x, prev_y], "move": [move_dx, move_dy], "gait": gait,
 		"paused": paused, "speed": speed, "rng_state": str(rng.state), "queue": q,
 		"difficulty": difficulty, "hero_gather": hero_gather, "hero_work": hero_work,
 		"colony": colony.to_dict(), "diffs": world.diffs_to_array(),
@@ -895,6 +901,9 @@ func from_dict(d: Dictionary) -> void:
 	hero_x = int(d["hero"][0]); hero_y = int(d["hero"][1])
 	prev_x = int(d["prev"][0]); prev_y = int(d["prev"][1])
 	move_dx = int(d["move"][0]); move_dy = int(d["move"][1])
+	gait = String(d.get("gait", "walk"))      # older saves: walking
+	if not Defs.HERO_GAIT_PCT.has(gait):
+		gait = "walk"
 	paused = bool(d["paused"])
 	speed = int(d["speed"])
 	_queue.clear()

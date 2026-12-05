@@ -7,8 +7,9 @@ extends RefCounted
 ## sim's current tick; a future network layer would stamp current + input delay. The sim
 ## applies each command at the start of that tick, so results never depend on frame timing.
 
-static func move(tick: int, dx: int, dy: int) -> Dictionary:
-	return {"type": "move", "tick": tick, "dx": dx, "dy": dy}
+## gait: "walk", "sprint" (150 %) or "sneak" (40 %).
+static func move(tick: int, dx: int, dy: int, gait: String = "walk") -> Dictionary:
+	return {"type": "move", "tick": tick, "dx": dx, "dy": dy, "gait": gait}
 
 static func set_paused(tick: int, on: bool) -> Dictionary:
 	return {"type": "pause", "tick": tick, "on": on}

@@ -25,6 +25,7 @@ const WORLD_H_SUB := WORLD_H * SUB
 
 # --- Hero -------------------------------------------------------------------
 const HERO_SPEED := 64                                # SUB units per tick = 0.25 tile/tick = 7.5 tiles/s
+const HERO_GAIT_PCT := {"walk": 100, "sprint": 150, "sneak": 40}   # move command "gait": speed in percent
 const HERO_SPEED_DIAG := 45                           # round(64 / sqrt(2))
 const HERO_HALF := 80                                 # half the hero hitbox in SUB units (10 px box)
 
@@ -76,7 +77,7 @@ const COLONY_RADIUS := 64               # tiles from the landing crate where you
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
 const COLONIST_SPEED_DIAG := 17
-const HERO_REACH := 1                   # tiles (Chebyshev) the hero can gather at
+const HERO_REACH := 5                   # tiles (Chebyshev) the hero can gather at
 const HERO_WORK_TICKS := 36             # hero gathers faster than a worker (1.2 s per tree)
 
 ## Production recipes (stage 2 generalised the stage 1A sawmill): a worker takes `in_n` of `in`
