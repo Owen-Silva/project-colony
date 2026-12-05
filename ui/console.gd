@@ -57,8 +57,8 @@ func _init() -> void:
 	box.anchor_bottom = 1.0
 	box.offset_left = 12
 	box.offset_right = 12 + 600
-	box.offset_bottom = -96          # clears the hotbar row at the bottom centre on narrow windows
-	box.offset_top = -96
+	box.offset_bottom = -132         # clears the hotbar and the health/pack row above it
+	box.offset_top = -132
 	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(box)
 	var col := VBoxContainer.new()

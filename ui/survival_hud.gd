@@ -73,7 +73,7 @@ func _ready() -> void:
 	hp.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hp.offset_left = -262
 	hp.offset_right = -12
-	hp.offset_bottom = -(8 + 52 + 22)
+	hp.offset_bottom = -(8 + 52 + 44)
 	hp.offset_top = hp.offset_bottom - 26
 	hp_bar = hp
 	hp_label = _label(hp, 13)

@@ -20,6 +20,9 @@ const NAME_SHOW_S := 2.0             # the selected slot's name fades after this
 var root: Control                    # every HUD control lives under this (one theme owner)
 var res_label: Label
 var _res_counts: Array = []          # one Label per resource
+var _res_icons: Array = []
+var _res_bar: PanelContainer
+const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once you have some
 var hotbar_box: PanelContainer
 var slots: Array = []                # PanelContainer per slot
 var _slot_icons: Array = []
@@ -85,6 +88,7 @@ func _button(parent: Node, text: String) -> Button:
 
 func _build_resource_bar() -> void:
 	var bar := PanelContainer.new()
+	_res_bar = bar
 	bar.theme_type_variation = &"ResourceBar"
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bar)
@@ -101,6 +105,7 @@ func _build_resource_bar() -> void:
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		ic.tooltip_text = Defs.RES_NAMES[r].capitalize()
 		row.add_child(ic)
+		_res_icons.append(ic)
 		var l := _label(row, 16)
 		l.custom_minimum_size = Vector2(34, 0)
 		_res_counts.append(l)
@@ -165,7 +170,7 @@ func _build_hotbar() -> void:
 	pack_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	pack_box.offset_left = 12
 	pack_box.offset_right = 12 + 250
-	pack_box.offset_bottom = -(8 + SLOT_PX + 20)
+	pack_box.offset_bottom = -(8 + SLOT_PX + 40)
 	pack_box.offset_top = pack_box.offset_bottom - 34
 	pack_box.visible = false
 
@@ -203,8 +208,13 @@ static func cost_text(cost) -> String:
 func refresh(sim, selected_id: int) -> void:
 	var c = sim.colony
 	var s: Array = c.stock
+	var relayout := false
 	for r in Defs.RES_COUNT:
 		_res_counts[r].text = str(s[r])
+		var show: bool = r < BASIC_RES or int(s[r]) > 0
+		relayout = relayout or show != _res_counts[r].visible
+		_res_counts[r].visible = show
+		_res_icons[r].visible = show
 	var t := "   Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
@@ -213,7 +223,12 @@ func refresh(sim, selected_id: int) -> void:
 		res_label.remove_theme_color_override("font_color")
 	if c.productivity() < 100:
 		t += "   Hungry: work %d%%" % c.productivity()
+	if res_label.text != t:
+		relayout = true
 	res_label.text = t
+	if relayout:                     # shrink/grow the bar to its content, kept centred
+		_res_bar.reset_size()
+		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 6)
 	pack_box.visible = Contract.has_pack(sim)
 	if pack_box.visible:
 		var tot := Contract.pack_total(sim)
