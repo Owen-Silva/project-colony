@@ -32,6 +32,7 @@ func _ready() -> void:
 	add_child(top)
 	clock_bar = Control.new()
 	clock_bar.custom_minimum_size = Vector2(170, 14)
+	clock_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN   # not stretched to the help text width
 	clock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_bar.draw.connect(_draw_clock)
 	top.add_child(clock_bar)
