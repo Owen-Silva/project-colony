@@ -106,11 +106,15 @@ func _process(delta: float) -> void:
 				main._set_zoom(step[2])
 	if main.laps != _start_laps:
 		_crossed = true
+	if shot and not _shot_done and f >= 0.38 and main.selected_id == 0 and _ids.has("sawmill"):
+		main.select_building(_ids["sawmill"])     # show the building panel in the colony shot
 	if shot and not _shot_done and f >= 0.4:
 		_shot_done = true
 		var p := "user://bench_colony.png"
 		get_viewport().get_texture().get_image().save_png(p)
 		print("BENCH screenshot: " + ProjectSettings.globalize_path(p))
+	if shot and _shot_done and main.selected_id != 0 and f >= 0.45:
+		main.deselect()
 	if shot and not _zoom_shot_done and f >= 0.8:
 		_zoom_shot_done = true
 		var p2 := "user://bench_zoom1.png"
