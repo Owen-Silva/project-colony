@@ -134,7 +134,7 @@ static func _wants_inputs(c, b: Dictionary, p: int) -> bool:
 		return false
 	if d.has("recipe"):
 		return p != 1                     # normal-priority recipe buildings: the colony's step 4
-	if d.has("craft") and String(d.craft.out) == "research" and c.tech.current == "":
+	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
 		return false
 	return true
 
@@ -196,6 +196,6 @@ static func _can_work(c, b: Dictionary) -> bool:
 		return false
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return false
-	if d.has("craft") and String(d.craft.out) == "research" and c.tech.current == "":
+	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
 		return false
 	return true
