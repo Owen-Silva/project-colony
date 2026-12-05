@@ -696,9 +696,14 @@ func test_construction_and_cancel() -> void:
 			done_at = s.tick
 			break
 	check(done_at > 0, "storage never finished")
-	check(c.stock[Defs.Res.LOGS] == logs0 - 15, "logs %d, expected %d" % [c.stock[Defs.Res.LOGS], logs0 - 15])
+	# The cost is charged (balance 12-05: storage 15 -> 40 logs; the number lives in Defs, not here).
+	var st_logs := int(Defs.BUILDINGS.storage.cost[Defs.Res.LOGS])
+	check(c.stock[Defs.Res.LOGS] == logs0 - st_logs, "logs %d, expected %d" % [c.stock[Defs.Res.LOGS], logs0 - st_logs])
 	check(c.capacity() == cap0 + 300, "capacity did not grow")
-	# Cancel a half-supplied site: everything comes back.
+	# Cancel a half-supplied site: everything comes back. Balance 12-05: the storage now takes all the landing logs,
+	# so top the stock up with the sawmill's cost (this tests the refund, not the economy).
+	for r in [Defs.Res.LOGS, Defs.Res.STONE]:
+		c.stock[r] += int(Defs.BUILDINGS.sawmill.cost[r])
 	var before: Array = c.stock.duplicate()
 	var id2 := _build(s, "sawmill", c.home, false)
 	var hauled := false
@@ -1104,9 +1109,11 @@ func test_cold_shelter_campfire_difficulty() -> void:
 		cold += int(a.cold > 0)
 		check(a.hp == Defs.COLONIST_HP and not a.down, "Peaceful: cold hurt a colonist (hp %d)" % a.hp)
 	check(cold == 7 - Defs.SHELTER_CAP, "Peaceful: %d cold colonists, want %d" % [cold, 7 - Defs.SHELTER_CAP])
-	# Hard: the ones left outside die; the sheltered ones live.
+	# Hard: the ones left outside die; the sheltered ones live. Balance 12-05: Hard gives ~2 min before real danger
+	# (COLD_GRACE 90 s), so the deadline is grace + the time cold needs to take 100 hp + 10 s, not a fixed 100 s.
 	s = _night_colony(Defs.Difficulty.HARD, 1, 0)
-	_cold_steps(s, into_night)
+	var hard_kill_s: int = int(Defs.COLD_GRACE[Defs.Difficulty.HARD]) + ceili(float(Defs.COLONIST_HP) / Defs.COLD_DMG[Defs.Difficulty.HARD]) + 10
+	_cold_steps(s, Defs.DUSK_CALL + 30 + 30 * hard_kill_s)
 	check(s.colony.population() == Defs.SHELTER_CAP, "Hard: %d alive, want %d" % [s.colony.population(), Defs.SHELTER_CAP])
 
 func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
@@ -1132,7 +1139,8 @@ func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	var seen := {}
 	var closest := 1 << 30
 	var bad := 0
-	for i in 3000:
+	# Balance 12-05: Hard's first stalker comes 100 s after nightfall (was 75): watch until 60 s after it.
+	for i in int(Defs.STALKER_FIRST_SPAWN[Defs.Difficulty.HARD]) + 30 * 60:
 		s.step()
 		for c in s.creatures.list:
 			if c.k != STALKER:
