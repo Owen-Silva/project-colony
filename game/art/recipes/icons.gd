@@ -1,5 +1,5 @@
 extends RefCounted
-## HUD icons, 16x16 (origin = centre): the four resources and one per buildable kind
+## HUD icons, 16x16 (origin = centre): every resource (Defs.RES_NAMES) and one per buildable kind
 ## (Defs.BUILD_ORDER). They sit in parchment slot wells at 2-3x, so they must read at 32-48 screen
 ## px: bold silhouettes, one INK outline round the whole icon, cel shading lit from the top-left.
 ## Art stays inside the 14x14 box (pixels 1..14) so the outline fits. No randomness needed.
@@ -24,6 +24,22 @@ static func build(s, seed: int) -> void:
 	s.add("icon/forager", _ink(_forager()), ORIGIN)
 	s.add("icon/farm", _ink(_farm()), ORIGIN)
 	s.add("icon/sawmill", _ink(_sawmill()), ORIGIN)
+	# stage 2
+	s.add("icon/wheat", _ink(_wheat()), ORIGIN)
+	s.add("icon/flour", _ink(_flour()), ORIGIN)
+	s.add("icon/bread", _ink(_bread()), ORIGIN)
+	s.add("icon/wool", _ink(_wool()), ORIGIN)
+	s.add("icon/cloth", _ink(_cloth()), ORIGIN)
+	s.add("icon/meat", _ink(_meat()), ORIGIN)
+	s.add("icon/cut stone", _ink(_cut_stone()), ORIGIN)
+	s.add("icon/house", _ink(_house()), ORIGIN)
+	s.add("icon/stone_house", _ink(_stone_house()), ORIGIN)
+	s.add("icon/warehouse", _ink(_warehouse()), ORIGIN)
+	s.add("icon/ranch", _ink(_ranch()), ORIGIN)
+	s.add("icon/mill", _ink(_mill()), ORIGIN)
+	s.add("icon/bakery", _ink(_bakery()), ORIGIN)
+	s.add("icon/weaver", _ink(_weaver()), ORIGIN)
+	s.add("icon/mason", _ink(_mason()), ORIGIN)
 
 # --- Helpers ---------------------------------------------------------------------------------------
 
@@ -383,4 +399,314 @@ static func _sawmill() -> Image:
 	Px.put(blade, 6, 5, P.WHITE)
 	_layer(im, blade)
 	_layer(im, _board(1, 10, 14))
+	return im
+
+# --- Stage 2 resources -------------------------------------------------------------------------------
+
+## Wheat: three loose ears on straight stems (the farm icon is a tied sheaf on soil).
+static func _wheat() -> Image:
+	var im := Px.img(N, N)
+	for e in [[3, 3, -1], [8, 1, 0], [13, 3, 1]]:
+		var st := Px.img(N, N)
+		var cx: int = e[0]
+		var ty: int = e[1]
+		Px.line(st, cx, ty + 9, cx - e[2], 15, P.WHEAT[1])
+		Px.rect(st, cx, ty, 1, 9, P.WHEAT[2])
+		for j in 4:
+			Px.rect(st, cx - 1, ty + 1 + j * 2, 1, 2, P.WHEAT[3])
+			Px.rect(st, cx + 1, ty + 2 + j * 2, 1, 2, P.WHEAT[1])
+			Px.put(st, cx, ty + 1 + j * 2, P.WHEAT[3])
+		Px.put(st, cx, ty - 1, P.WHEAT[3])
+		_layer(im, st)
+	return im
+
+## Flour: a tied canvas sack with a wheat ear printed on it and a little heap of flour spilled.
+static func _flour() -> Image:
+	var im := Px.img(N, N)
+	var sack := Px.img(N, N)
+	Px.ellipse(sack, 7.5, 10.0, 6.0, 5.0, P.CANVAS[2])
+	Px.poly(sack, _pts([4, 7, 5.5, 3, 9.5, 3, 11, 7]), P.CANVAS[2])
+	_shade(sack, P.CANVAS, 0, 3)
+	Px.poly(sack, _pts([5, 1, 7.5, 3, 10, 1, 9.5, 3.5, 5.5, 3.5]), P.CANVAS[3])
+	Px.rect(sack, 5, 4, 6, 1, P.ROPE[1])
+	Px.rect(sack, 7, 7, 1, 6, P.WHEAT[1])
+	for j in 2:
+		Px.put(sack, 6, 8 + j * 2, P.WHEAT[2])
+		Px.put(sack, 8, 8 + j * 2, P.WHEAT[2])
+	_layer(im, sack)
+	var heap := Px.img(N, N)
+	Px.ellipse(heap, 13.0, 14.0, 2.5, 1.5, P.CLOTH_CREAM[3])
+	Px.put(heap, 12, 13, P.WHITE)
+	_layer(im, heap)
+	return im
+
+## Bread: a big scored loaf with a small roll behind it.
+static func _bread() -> Image:
+	var im := Px.img(N, N)
+	var roll := Px.img(N, N)
+	Px.ellipse(roll, 11.5, 5.5, 3.5, 3.0, P.PLANK[2])
+	_shade(roll, P.PLANK, 0, 3)
+	_layer(im, roll)
+	var loaf := Px.img(N, N)
+	Px.ellipse(loaf, 7.0, 10.0, 6.5, 4.5, P.PLANK[2])
+	_shade(loaf, P.PLANK, 0, 3)
+	for sx in [4, 7, 10]:
+		Px.line(loaf, sx - 1, 11, sx + 1, 8, P.WHEAT[3])
+	Px.rect(loaf, 2, 13, 10, 1, P.PLANK[0])
+	_layer(im, loaf)
+	return im
+
+## Wool: a fluffy fleece puff (clustered curls).
+static func _wool() -> Image:
+	var im := Px.img(N, N)
+	var f := Px.img(N, N)
+	for c in [[5.0, 6.0, 3.6], [10.0, 5.5, 3.6], [8.0, 9.0, 4.4], [3.8, 10.5, 3.0], [12.2, 10.0, 3.0]]:
+		Px.ellipse(f, c[0], c[1], c[2], c[2] * 0.9, P.WOOL[2])
+	_shade(f, P.WOOL, 0, 3, 0.6)
+	for c in [[5, 5], [10, 4], [7, 9], [3, 11], [12, 9], [9, 12]]:
+		Px.rect(f, c[0], c[1], 2, 1, P.WOOL[1])
+		Px.put(f, c[0], c[1] - 1, P.WOOL[3])
+	_layer(im, f)
+	return im
+
+## Cloth: a teal bolt with its end unrolled down to the left.
+static func _cloth() -> Image:
+	var im := Px.img(N, N)
+	var tail := _poly_layer([2, 9, 9, 9, 6, 15, 0.5, 15], P.CLOTH_TEAL[2])
+	Px.rect(tail, 2, 9, 6, 1, P.CLOTH_TEAL[3])
+	Px.line(tail, 3, 14, 6, 10, P.CLOTH_TEAL[1])
+	Px.rect(tail, 1, 13, 5, 1, P.CLOTH_CREAM[2])
+	_layer(im, tail)
+	var roll := Px.img(N, N)
+	Px.rect(roll, 2, 3, 10, 7, P.CLOTH_TEAL[2])
+	Px.rect(roll, 2, 3, 10, 2, P.CLOTH_TEAL[3])
+	Px.rect(roll, 2, 9, 10, 1, P.CLOTH_TEAL[1])
+	Px.rect(roll, 5, 3, 1, 7, P.CLOTH_CREAM[2])
+	Px.ellipse(roll, 12.0, 6.5, 2.8, 3.5, P.CLOTH_TEAL[1])
+	Px.ellipse(roll, 12.0, 6.5, 1.6, 2.2, P.CLOTH_TEAL[3])
+	Px.put(roll, 12, 6, P.CLOTH_TEAL[0])
+	_layer(im, roll)
+	return im
+
+## Meat: a red drumstick with a pale bone.
+static func _meat() -> Image:
+	var im := Px.img(N, N)
+	var bone := Px.img(N, N)
+	Px.line(bone, 9, 9, 12, 12, P.CLOTH_CREAM[2], 2)
+	Px.ellipse(bone, 13.5, 12.0, 1.6, 1.6, P.CLOTH_CREAM[3])
+	Px.ellipse(bone, 12.0, 13.6, 1.6, 1.6, P.CLOTH_CREAM[2])
+	Px.put(bone, 13, 11, P.WHITE)
+	_layer(im, bone)
+	var m := Px.img(N, N)
+	Px.ellipse(m, 6.5, 6.5, 5.5, 5.0, P.CLOTH_RED[2])
+	Px.poly(m, _pts([6, 10, 11, 7, 11.5, 10, 9, 11.5]), P.CLOTH_RED[2])
+	_shade(m, P.CLOTH_RED, 0, 3)
+	Px.put(m, 4, 4, P.WHITE)
+	Px.line(m, 4, 9, 7, 6, P.CLOTH_RED[1])
+	_layer(im, m)
+	return im
+
+static func _block(x: int, y: int, w: int, h: int, top: int) -> Image:
+	var im := Px.img(N, N)
+	Px.rect(im, x, y, w, top, P.STONE[4])
+	Px.rect(im, x, y + top, w, h - top, P.STONE[2])
+	Px.rect(im, x, y + top, 1, h - top, P.STONE[3])
+	Px.rect(im, x + w - 2, y + top, 2, h - top, P.STONE[1])
+	Px.rect(im, x + w - 2, y, 2, top, P.STONE[3])
+	Px.rect(im, x + 2, y + h - 2, 3, 1, P.STONE[1])
+	return im
+
+## Cut stone: two squared blocks, pale tops (the raw stone icon is lumpy rocks).
+static func _cut_stone() -> Image:
+	var im := Px.img(N, N)
+	_layer(im, _block(5, 1, 10, 7, 3))
+	_layer(im, _block(1, 7, 11, 8, 3))
+	return im
+
+# --- Stage 2 buildings ---------------------------------------------------------------------------------
+
+## House: plaster cottage, teal roof (the shelter's roof is red).
+static func _house() -> Image:
+	var im := Px.img(N, N)
+	var walls := Px.img(N, N)
+	Px.rect(walls, 2, 8, 12, 7, P.CANVAS[2])
+	Px.rect(walls, 10, 8, 4, 7, P.CANVAS[1])
+	Px.rect(walls, 2, 9, 12, 1, P.WOOD[2])
+	Px.rect(walls, 2, 14, 12, 1, P.WOOD[1])
+	Px.rect(walls, 7, 10, 3, 5, P.CLOTH_TEAL[1])
+	Px.put(walls, 9, 12, P.BRASS[3])
+	Px.rect(walls, 3, 11, 2, 2, P.FIRE[3])
+	Px.rect(walls, 11, 11, 2, 2, P.FIRE[2])
+	_layer(im, walls)
+	var roof := _poly_layer([0.5, 9.5, 4, 2, 12, 2, 15.5, 9.5], P.CLOTH_TEAL[2])
+	for y in N:
+		for x in N:
+			if roof.get_pixel(x, y).a > 0.5 and y % 3 == 1:
+				roof.set_pixel(x, y, P.CLOTH_TEAL[1])
+	Px.rect(roof, 1, 8, 14, 2, P.CLOTH_TEAL[1])
+	Px.edge_light(roof, P.CLOTH_TEAL[3], Color(0, 0, 0, 0))
+	_layer(im, roof)
+	var ch := Px.img(N, N)
+	Px.rect(ch, 10, 0, 3, 3, P.STONE[3])
+	_layer(im, ch)
+	return im
+
+## Stone house: wide stone walls, red hip roof, two lit windows, chimney.
+static func _stone_house() -> Image:
+	var im := Px.img(N, N)
+	var walls := Px.img(N, N)
+	Px.rect(walls, 1, 8, 14, 7, P.STONE[2])
+	for y in [10, 12]:
+		Px.rect(walls, 1, y, 14, 1, P.STONE[1])
+	for p in [[3, 8], [9, 8], [6, 10], [12, 10], [4, 12], [10, 12]]:
+		Px.put(walls, p[0], p[1] + 1, P.STONE[1])
+	Px.rect(walls, 1, 8, 1, 7, P.STONE[3])
+	Px.rect(walls, 7, 10, 3, 5, P.WOOD[1])
+	Px.rect(walls, 3, 10, 2, 2, P.FIRE[3])
+	Px.rect(walls, 12, 10, 2, 2, P.FIRE[2])
+	_layer(im, walls)
+	var roof := _poly_layer([0.5, 9, 4, 2, 12, 2, 15.5, 9], P.ROOF[2])
+	for y in N:
+		for x in N:
+			if roof.get_pixel(x, y).a > 0.5 and (x + (y / 2) * 2) % 4 == 0:
+				roof.set_pixel(x, y, P.ROOF[1])
+	Px.rect(roof, 1, 8, 14, 1, P.ROOF[1])
+	Px.edge_light(roof, P.ROOF[4], Color(0, 0, 0, 0))
+	_layer(im, roof)
+	var ch := Px.img(N, N)
+	Px.rect(ch, 3, 0, 3, 3, P.STONE[3])
+	Px.rect(ch, 10, 0, 3, 3, P.STONE[3])
+	_layer(im, ch)
+	return im
+
+## Warehouse: a big front-gabled barn with an open dark doorway and a crate inside.
+static func _warehouse() -> Image:
+	var im := Px.img(N, N)
+	var face := _poly_layer([1, 15, 1, 7, 8, 1, 15, 7, 15, 15], P.WOOD[2])
+	for x in range(3, 15, 3):
+		for y in range(1, 15):
+			Px.tint(face, x, y, P.WOOD[1])
+	for y in range(7, 15):
+		Px.tint(face, 1, y, P.WOOD[3])
+	Px.rect(face, 4, 8, 8, 7, P.INK_SOFT)
+	Px.rect(face, 5, 11, 4, 4, P.WOOD[3])
+	Px.rect(face, 5, 11, 4, 1, P.WOOD[4])
+	Px.rect(face, 7, 4, 2, 2, P.INK_SOFT)
+	_layer(im, face)
+	var eaves := Px.img(N, N)
+	Px.line(eaves, 0, 8, 8, 0, P.PLANK[3], 1)
+	Px.line(eaves, 0, 9, 8, 1, P.PLANK[2], 1)
+	Px.line(eaves, 8, 0, 15, 7, P.PLANK[2], 1)
+	Px.line(eaves, 9, 1, 15, 8, P.PLANK[1], 1)
+	_layer(im, eaves)
+	return im
+
+## Ranch: a sheep behind a fence.
+static func _ranch() -> Image:
+	var im := Px.img(N, N)
+	var sheep := Px.img(N, N)
+	Px.ellipse(sheep, 9.0, 6.5, 5.5, 4.0, P.WOOL[2])
+	Px.ellipse(sheep, 6.5, 4.5, 3.0, 2.5, P.WOOL[2])
+	_shade(sheep, P.WOOL, 0, 3, 0.6)
+	_layer(im, sheep)
+	var head := Px.img(N, N)
+	Px.ellipse(head, 3.0, 6.5, 2.5, 2.2, P.SHEEP_FACE[1])
+	Px.put(head, 2, 6, P.WHITE)
+	Px.put(head, 1, 5, P.SHEEP_FACE[2])
+	_layer(im, head)
+	var fence := Px.img(N, N)
+	for x in [1, 7, 13]:
+		Px.rect(fence, x, 8, 2, 7, P.PLANK[2])
+		Px.put(fence, x, 8, P.PLANK[3])
+	Px.rect(fence, 0, 10, 16, 2, P.PLANK[2])
+	Px.rect(fence, 0, 10, 16, 1, P.PLANK[3])
+	Px.rect(fence, 0, 13, 16, 1, P.PLANK[1])
+	_layer(im, fence)
+	return im
+
+## Mill: whitewashed tower, dark cap, four lattice sails in an X.
+static func _mill() -> Image:
+	var im := Px.img(N, N)
+	var tw := _poly_layer([5.5, 7, 10.5, 7, 12, 15, 4, 15], P.CANVAS[2])
+	_shade(tw, P.CANVAS, 1, 3)
+	Px.rect(tw, 7, 11, 2, 4, P.WOOD[1])
+	_layer(im, tw)
+	var cap := Px.img(N, N)
+	Px.ellipse(cap, 8.0, 7.0, 3.5, 2.5, P.WOOD[2])
+	Px.rect(cap, 4, 7, 8, 1, P.WOOD[1])
+	_layer(im, cap)
+	var sails := Px.img(N, N)
+	Px.line(sails, 1, 0, 14, 12, P.WOOD[2], 1)
+	Px.line(sails, 14, 0, 2, 12, P.WOOD[2], 1)
+	for s in [[1, 1, 1], [12, 1, -1]]:
+		for i in 4:
+			Px.rect(sails, s[0] + s[2] * i, s[1] + i, 2, 1, P.CANVAS[3])
+	for s in [[11, 9, 1], [3, 9, -1]]:
+		for i in 3:
+			Px.rect(sails, s[0] + s[2] * i, s[1] + i, 2, 1, P.CANVAS[3])
+	Px.rect(sails, 7, 4, 2, 2, P.BRASS[3])
+	_layer(im, sails)
+	return im
+
+## Bakery: brick dome oven with a glowing mouth and a loaf in front.
+static func _bakery() -> Image:
+	var im := Px.img(N, N)
+	var ov := Px.img(N, N)
+	Px.ellipse(ov, 7.5, 9.0, 6.5, 6.5, P.ROOF[2])
+	Px.rect(ov, 1, 9, 13, 5, P.ROOF[2])
+	_shade(ov, P.ROOF, 1, 4)
+	Px.rect(ov, 1, 13, 13, 2, P.STONE[2])
+	Px.rect(ov, 1, 13, 13, 1, P.STONE[3])
+	Px.ellipse(ov, 7.5, 10.0, 3.0, 2.5, P.INK)
+	Px.rect(ov, 5, 10, 6, 3, P.INK)
+	Px.rect(ov, 6, 11, 4, 2, P.FIRE[2])
+	Px.put(ov, 7, 11, P.FIRE[4])
+	Px.rect(ov, 6, 1, 3, 2, P.ROOF[1])
+	_layer(im, ov)
+	var loaf := Px.img(N, N)
+	Px.ellipse(loaf, 12.0, 13.0, 3.5, 2.5, P.PLANK[2])
+	_shade(loaf, P.PLANK, 0, 3)
+	Px.put(loaf, 11, 12, P.WHEAT[3])
+	Px.put(loaf, 13, 12, P.WHEAT[3])
+	_layer(im, loaf)
+	return im
+
+## Weaver: a wooden spool wound with red thread, loose end trailing.
+static func _weaver() -> Image:
+	var im := Px.img(N, N)
+	var th := Px.img(N, N)
+	Px.rect(th, 4, 4, 8, 8, P.CLOTH_RED[2])
+	Px.rect(th, 4, 4, 2, 8, P.CLOTH_RED[3])
+	Px.rect(th, 10, 4, 2, 8, P.CLOTH_RED[1])
+	for y in [5, 7, 9]:
+		Px.rect(th, 6, y, 4, 1, P.CLOTH_RED[1])
+	Px.line(th, 12, 9, 14, 13, P.CLOTH_RED[2])
+	Px.put(th, 15, 14, P.CLOTH_RED[2])
+	_layer(im, th)
+	for fy in [2.5, 12.5]:
+		var fl := Px.img(N, N)
+		Px.ellipse(fl, 8.0, fy, 6.0, 1.8, P.WOOD[2])
+		Px.rect(fl, 3, int(fy) - 1, 6, 1, P.WOOD[3])
+		Px.rect(fl, 9, int(fy) + 1, 4, 1, P.WOOD[1])
+		_layer(im, fl)
+	return im
+
+## Mason: a squared block with a mallet and chisel on it.
+static func _mason() -> Image:
+	var im := Px.img(N, N)
+	_layer(im, _block(1, 8, 14, 7, 3))
+	var ch := Px.img(N, N)
+	Px.line(ch, 11, 2, 9, 8, P.METAL[3], 1)
+	Px.line(ch, 12, 2, 10, 8, P.METAL[1], 1)
+	Px.rect(ch, 11, 0, 2, 2, P.WOOD[2])
+	_layer(im, ch)
+	var mal := Px.img(N, N)
+	Px.line(mal, 4, 7, 7, 4, P.WOOD[2], 1)
+	_layer(im, mal)
+	var head := Px.img(N, N)
+	Px.rect(head, 1, 1, 6, 4, P.WOOD[3])
+	Px.rect(head, 1, 1, 6, 1, P.WOOD[4])
+	Px.rect(head, 1, 4, 6, 1, P.WOOD[1])
+	Px.rect(head, 6, 1, 1, 4, P.WOOD[1])
+	_layer(im, head)
 	return im
