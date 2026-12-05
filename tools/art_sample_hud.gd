@@ -239,7 +239,7 @@ func _build_hud() -> void:
 	var con := _panel(&"ConsoleBox")
 	con.custom_minimum_size.x = 168 * k
 	var cv := _vbox(2)
-	cv.add_child(_label("Ada joined the colony.", &"HudLabel"))
+	cv.add_child(_label("A settler joined the colony.", &"HudLabel"))
 	cv.add_child(_label("Sawmill finished building!", &"HudLabel", P.BRASS[4]))
 	var le := LineEdit.new()
 	le.text = "/give planks 10"
