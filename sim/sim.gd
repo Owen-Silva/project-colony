@@ -47,6 +47,10 @@ var explored := {}                        # chunk key -> true (map view)
 var creatures                             # sim/creatures.gd
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 
+# Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
+# non-zero entries. Hand-gathering and hunting fill it; deposit/withdraw at storage buildings.
+var pack := {}
+
 var _queue: Array = []   # pending command dictionaries, in arrival order
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
@@ -73,7 +77,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
+	colony.creatures = creatures
 	colony.land(hero_tile())
+	pack = {}
 	_reveal()
 
 func _reset_survival() -> void:
@@ -177,6 +183,9 @@ func _apply(cmd: Dictionary) -> void:
 			var gx := int(cmd.get("x", -1))
 			var gy := int(cmd.get("y", 0))
 			var gk := -1 if gx < 0 else Defs.tkey(gx, gy)
+			if gk >= 0 and pack_total() >= pack_limit():
+				gk = -1
+				_pack_full_msg()
 			if gk != hero_gather:
 				hero_gather = gk
 				hero_work = 0
@@ -186,6 +195,17 @@ func _apply(cmd: Dictionary) -> void:
 		"attack":
 			attack_on = bool(cmd.get("on", false))
 			attack_id = int(cmd.get("id", 0))
+		"deconstruct":
+			var why: String = colony.deconstruct(int(cmd.get("id", 0)))
+			if why != "":
+				event("Can't remove that: %s." % why)
+		"pack_deposit":
+			_pack_deposit(int(cmd.get("storage_id", 0)), String(cmd.get("res", "")), int(cmd.get("n", -1)))
+		"pack_withdraw":
+			_pack_withdraw(int(cmd.get("storage_id", 0)), String(cmd.get("res", "")), int(cmd.get("n", -1)))
+		"cheat":
+			var args = cmd.get("args", [])
+			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
 		_:
 			push_warning("Sim: unknown command %s" % [cmd])
 
@@ -263,7 +283,7 @@ func event(msg: String) -> void:
 func hero_near_shelter() -> bool:
 	var h := hero_tile()
 	for b in colony.buildings:
-		if b.done and b.kind == "shelter" and Defs.tile_dist(h, colony.center(b)) <= Defs.SHELTER_WARM_RADIUS:
+		if b.done and Colony.is_housing_kind(b.kind) and Defs.tile_dist(h, colony.center(b)) <= Defs.SHELTER_WARM_RADIUS:
 			return true
 	return false
 
@@ -308,11 +328,11 @@ func hurt_hero(dmg: int, cause: String) -> void:
 		hero_cold = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE])
 
-## Back on your feet next to the first shelter, else next to the supply crate.
+## Back on your feet next to the first shelter/house, else next to the supply crate.
 func _respawn() -> void:
 	var at = null
 	for b in colony.buildings:
-		if b.done and b.kind == "shelter":
+		if b.done and Colony.is_housing_kind(b.kind):
 			at = b
 			break
 	if at == null:
@@ -366,11 +386,20 @@ func _tick_hero_gather() -> void:
 		hero_gather = -1
 		hero_work = 0
 		return
-	hero_work += 1
-	if hero_work >= Defs.HERO_WORK_TICKS:
-		colony.hero_harvest(p)
+	if pack_total() >= pack_limit():
 		hero_gather = -1
 		hero_work = 0
+		_pack_full_msg()
+		return
+	hero_work += 1
+	if hero_work >= Defs.HERO_WORK_TICKS:
+		var y: Array = colony.hero_harvest(p)
+		hero_gather = -1
+		hero_work = 0
+		if not y.is_empty():
+			var got := pack_add(y[0], y[1])
+			if got < int(y[1]) or pack_total() >= pack_limit():
+				_pack_full_msg()
 
 func can_hero_gather(p: Vector2i) -> bool:
 	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH \
@@ -448,6 +477,237 @@ func hero_free(x: int, y: int) -> bool:
 func hero_tile() -> Vector2i:
 	return Vector2i(hero_x / Defs.SUB, hero_y / Defs.SUB)
 
+# --- Stage 2: hero pack ---------------------------------------------------------------
+
+func pack_limit() -> int:
+	return Defs.HERO_PACK_LIMIT
+
+func pack_total() -> int:
+	var n := 0
+	for k in pack:
+		n += int(pack[k])
+	return n
+
+## How many of resource r (index) the pack holds.
+func pack_count(r: int) -> int:
+	return int(pack.get(Defs.RES_IDS[r], 0))
+
+## Add up to n of resource r (index) to the pack, as much as fits. Returns what went in.
+func pack_add(r: int, n: int) -> int:
+	var got := mini(n, maxi(0, pack_limit() - pack_total()))
+	if got > 0:
+		var k: String = Defs.RES_IDS[r]
+		pack[k] = int(pack.get(k, 0)) + got
+	return got
+
+## Remove up to n of resource r (index) from the pack. Returns what came out.
+func pack_take(r: int, n: int) -> int:
+	var k: String = Defs.RES_IDS[r]
+	var got := mini(n, int(pack.get(k, 0)))
+	if got > 0:
+		pack[k] = int(pack[k]) - got
+		if int(pack[k]) == 0:
+			pack.erase(k)
+	return got
+
+var _pack_msg_tick := -1000   # view-only: throttles the "pack full" toast (not saved/hashed)
+func _pack_full_msg() -> void:
+	if tick - _pack_msg_tick >= Defs.TICK_RATE * 2:
+		_pack_msg_tick = tick
+		event("Pack full (%d/%d): deposit at storage or the crate." % [pack_total(), pack_limit()])
+
+## The storage building the hero is using, or null (with a toast saying why).
+func _use_storage(storage_id: int):
+	if hero_down > 0:
+		return null
+	var b = colony.storage_building(storage_id)
+	if b == null:
+		event("That isn't a finished storage building.")
+		return null
+	if colony.dist_to_building(hero_tile(), b) > Defs.HERO_USE_REACH:
+		event("Too far away: walk up to the %s." % Defs.BUILDINGS[b.kind].name.to_lower())
+		return null
+	return b
+
+## Pack -> storage. res "" = everything; n -1 = all of it. Capped by free storage.
+func _pack_deposit(storage_id: int, res: String, n: int) -> void:
+	if _use_storage(storage_id) == null:
+		return
+	var list: Array = []
+	if res == "":
+		for r in Defs.RES_COUNT:
+			list.append(r)
+		n = -1
+	else:
+		var r := Defs.res_index(res)
+		if r < 0:
+			return
+		list.append(r)
+	var moved := 0
+	var full := false
+	for r in list:
+		var want := pack_count(r) if n < 0 else mini(n, pack_count(r))
+		if want <= 0:
+			continue
+		var got: int = colony.deposit(r, want)
+		pack_take(r, got)
+		moved += got
+		if got < want:
+			full = true
+	if full:
+		event("Storage full: %s." % ("nothing fit" if moved == 0 else "only %d went in" % moved))
+
+## Storage -> pack. n -1 = as much as fits. Capped by the pack limit and unreserved stock.
+func _pack_withdraw(storage_id: int, res: String, n: int) -> void:
+	if _use_storage(storage_id) == null:
+		return
+	var r := Defs.res_index(res)
+	if r < 0:
+		return
+	var room := pack_limit() - pack_total()
+	var want := room if n < 0 else mini(n, room)
+	if want <= 0:
+		if room <= 0:
+			_pack_full_msg()
+		return
+	var got: int = colony.withdraw(r, want)
+	pack_add(r, got)
+
+# --- Stage 2: console cheats (deterministic commands) -------------------------------------
+
+func _cheat(name: String, args: Array) -> void:
+	var a0 = args[0] if args.size() > 0 else null
+	var a1 = args[1] if args.size() > 1 else null
+	match name.to_lower():
+		"time_set", "time":
+			var t := -1
+			var key := _arg_str(a0)
+			match key:
+				"day", "morning": t = Defs.START_DAY_TIME
+				"noon": t = Defs.NIGHT_START / 2
+				"night": t = Defs.NIGHT_START
+				"midnight": t = Defs.NIGHT_START + (Defs.DAY_TICKS - Defs.NIGHT_START) / 2
+				_:
+					if key.is_valid_int() or key.is_valid_float():
+						t = posmod(_arg_int(a0, 0), Defs.DAY_TICKS)
+			if t < 0:
+				event("Usage: /time set day|noon|night|midnight|<ticks>")
+				return
+			day_time = t
+			event("Time set to %s." % ("night" if is_night() else "day"))
+		"weather":
+			match _arg_str(a0):
+				"clear":
+					storm_t = 0
+					storm_next = tick + Defs.STORM_GAP[0]
+					event("The sky clears.")
+				"storm", "rain":
+					var secs := _arg_int(a1, 0)
+					storm_t = secs * Defs.TICK_RATE if secs > 0 else rng.randi_range(Defs.STORM_LEN[0], Defs.STORM_LEN[1])
+					storm_next = tick
+					event("A storm hits! Everyone slows down; colonists take shelter.")
+				_:
+					event("Usage: /weather clear|storm")
+		"give":
+			var r := Defs.res_index(a0) if a0 != null else -1
+			var n := _arg_int(a1, 1)
+			if r < 0:
+				event("Usage: /give <resource> <n>  (%s)" % ", ".join(Defs.RES_IDS))
+				return
+			if n >= 0:
+				var got: int = colony.deposit(r, n)
+				event("Gave %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
+			else:
+				var took: int = colony.withdraw(r, -n)
+				event("Took %d %s." % [took, Defs.RES_NAMES[r]])
+		"tp", "teleport":
+			if a0 == null or a1 == null:
+				event("Usage: /tp <x> <y>")
+				return
+			var tx := posmod(_arg_int(a0, 0), Defs.WORLD_W)
+			var ty := clampi(_arg_int(a1, 0), 0, Defs.WORLD_H - 1)
+			var spot := Vector2i(tx, ty)
+			for off: Vector2i in Colony._rings(8):
+				var q := Vector2i(posmod(tx + off.x, Defs.WORLD_W), ty + off.y)
+				if hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+					spot = q
+					break
+			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+			prev_x = hero_x
+			prev_y = hero_y
+			hero_gather = -1
+			hero_work = 0
+			_reveal()
+			event("Teleported to %d, %d." % [spot.x, spot.y])
+		"spawn":
+			var kind := -1
+			var ks := _arg_str(a0).replace("_", " ")
+			for i in Defs.CREATURE_NAMES.size():
+				if ks == Defs.CREATURE_NAMES[i] or Defs.CREATURE_NAMES[i].ends_with(ks) and ks != "" or ks == str(i):
+					kind = i
+					break
+			if ks == "sheep":
+				kind = Defs.Creature.GRAZER
+			if kind < 0:
+				event("Usage: /spawn grazer|stalker [n]")
+				return
+			var n := clampi(_arg_int(a1, 1), 1, 50)
+			var made := 0
+			var h := hero_tile()
+			for i in n * 12:
+				if made >= n:
+					break
+				var p := Vector2i(posmod(h.x + rng.randi_range(-6, 6), Defs.WORLD_W), h.y + rng.randi_range(-6, 6))
+				if Defs.tile_dist(p, h) < 2 or not world.passable(p.x, p.y):
+					continue
+				var c: Dictionary = creatures.spawn(kind, p)
+				c.t = rng.randi_range(10, 120)
+				made += 1
+			event("Spawned %d %s." % [made, Defs.CREATURE_NAMES[kind]])
+		"difficulty":
+			var v := -1
+			var ds := _arg_str(a0)
+			for i in Defs.DIFFICULTY_NAMES.size():
+				if ds == Defs.DIFFICULTY_NAMES[i].to_lower() or ds == str(i):
+					v = i
+			if v < 0:
+				event("Usage: /difficulty peaceful|chill|hard")
+				return
+			difficulty = v
+			colony.difficulty = v
+			event("Difficulty: %s." % Defs.DIFFICULTY_NAMES[v])
+		"speed":
+			var v := _arg_int(a0, 0)
+			if v < 1 or v > 3:
+				event("Usage: /speed 1|2|3")
+				return
+			speed = v
+			event("Speed %dx." % v)
+		_:
+			event("Unknown command: %s" % name)
+
+## An int from a cheat argument (int, float after JSON, or numeric string), else `fallback`.
+static func _arg_int(v, fallback: int) -> int:
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT:
+			return int(v)
+		TYPE_STRING, TYPE_STRING_NAME:
+			var s := str(v).strip_edges()
+			if s.is_valid_int():
+				return s.to_int()
+			if s.is_valid_float():
+				return int(s.to_float())
+	return fallback
+
+## A cheat argument as trimmed lower-case text ("" if missing). Ints from JSON (floats) lose ".0".
+static func _arg_str(v) -> String:
+	if v == null:
+		return ""
+	if typeof(v) == TYPE_FLOAT and v == floorf(v):
+		return str(int(v))
+	return str(v).strip_edges().to_lower()
+
 # --- State ----------------------------------------------------------------------
 
 ## Everything that defines the game state, in a fixed order (used by tests and saves).
@@ -455,7 +715,8 @@ func state_array() -> Array:
 	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size(),
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing,
-		attack_on, attack_id, game_over, creatures.canonical(), explored.size()]
+		attack_on, attack_id, game_over, creatures.canonical(), explored.size(),
+		JSON.stringify(pack, "", true)]
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -475,6 +736,7 @@ func to_dict() -> Dictionary:
 		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing],
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
+		"pack": pack.duplicate(),
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -492,7 +754,7 @@ func from_dict(d: Dictionary) -> void:
 	for c in d.get("queue", []):
 		var cmd: Dictionary = c.duplicate()
 		cmd["tick"] = int(cmd.get("tick", 0))
-		for k in ["dx", "dy", "value", "x", "y", "id", "n"]:   # (bools like "on" survive JSON)
+		for k in ["dx", "dy", "value", "x", "y", "id", "n", "storage_id"]:   # (bools like "on" survive JSON)
 			if cmd.has(k):
 				cmd[k] = int(cmd[k])
 		_queue.append(cmd)
@@ -504,6 +766,7 @@ func from_dict(d: Dictionary) -> void:
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
+	colony.creatures = creatures
 	if typeof(d.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(d["colony"])
 	else:
@@ -526,3 +789,11 @@ func from_dict(d: Dictionary) -> void:
 			explored[int(k)] = true
 	else:
 		_reveal()
+	# v4 (stage 2): the hero's pack. Older saves: empty.
+	pack = {}
+	var pk = d.get("pack", {})
+	if typeof(pk) == TYPE_DICTIONARY:
+		for k in pk:
+			var r := Defs.res_index(k)
+			if r >= 0 and int(pk[k]) > 0:
+				pack[Defs.RES_IDS[r]] = int(pk[k])

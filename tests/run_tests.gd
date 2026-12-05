@@ -16,10 +16,12 @@ const SEED := 424242
 ## Counts engine/script errors so a test that crashes (and silently stops) counts as FAILED.
 class ErrorCounter extends Logger:
 	var count := 0
-	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String,
+	var messages: Array[String] = []  # every counted error, "file:line: text" (shown for LOAD failures)
+	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
 		if error_type == ERROR_TYPE_ERROR or error_type == ERROR_TYPE_SCRIPT:
 			count += 1
+			messages.append("%s:%d: %s" % [file, line, rationale if rationale != "" else code])
 
 var _errs := ErrorCounter.new()
 var passed := 0
@@ -88,6 +90,9 @@ func _process(_delta: float) -> bool:
 ## Lane test files: every res://tests/test_*.gd (sorted by name) is loaded once; each method whose
 ## name starts with `prefix` is called with this runner as its only argument (use t.check(cond, msg),
 ## t.root for scene tests). "test_" methods run in _init (pure), "scene_test_" ones on the first frame.
+## A file that fails to parse/load/instantiate counts as ONE failure "<file>:LOAD" (with the errors
+## shown); a file with no test_*/scene_test_* methods counts as one failure "<file>:EMPTY". Either way
+## the remaining files still run. Script errors inside a test are caught by the ErrorCounter.
 var _file_objs := {}
 func _run_files(prefix: String) -> void:
 	var files: Array = []
@@ -97,13 +102,10 @@ func _run_files(prefix: String) -> void:
 	files.sort()
 	for f in files:
 		if not _file_objs.has(f):
-			var scr = load("res://tests/" + f)
-			_file_objs[f] = scr.new() if scr != null else null
+			_file_objs[f] = _load_file(f)
 		var obj = _file_objs[f]
 		if obj == null:
-			failed += 1
-			printerr("FAIL %s: does not load" % f)
-			continue
+			continue  # already counted once as <file>:LOAD or <file>:EMPTY
 		for m in obj.get_script().get_script_method_list():
 			var name: String = m.name
 			if not name.begins_with(prefix):
@@ -119,6 +121,48 @@ func _run_files(prefix: String) -> void:
 			else:
 				passed += 1
 			print(("FAIL " if _test_failed else "PASS ") + _cur)
+
+## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
+## would abort _run_files and silently drop every later file). Returns null after counting a failure.
+func _load_file(f: String) -> Object:
+	var path := "res://tests/" + f
+	var e0 := _errs.count
+	var scr = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REUSE)
+	var obj: Object = null
+	var why := ""
+	if scr == null:
+		why = "load() returned null"
+	elif not (scr is Script):
+		why = "not a script resource"
+	elif not scr.can_instantiate():
+		why = "script does not compile (parse/compile error)"
+	else:
+		obj = scr.new()
+		if obj == null:
+			why = "could not create an instance"
+		elif _errs.count > e0:
+			why = "engine/script error(s) while loading or creating the instance"
+	if why != "":
+		_fail_file(f + ":LOAD", why, e0)
+		return null
+	var n := 0
+	for m in obj.get_script().get_script_method_list():
+		var mname: String = m.name
+		if mname.begins_with("test_") or mname.begins_with("scene_test_"):
+			n += 1
+	if n == 0:
+		_fail_file(f + ":EMPTY", "no test_* or scene_test_* methods found (empty lane file hides nothing)", e0)
+		return null
+	return obj
+
+func _fail_file(name: String, why: String, e0: int) -> void:
+	_cur = name
+	_test_failed = false
+	check(false, why)
+	for i in range(e0, _errs.messages.size()):
+		check(false, _errs.messages[i])
+	failed += 1
+	print("FAIL " + name)
 
 ## Each test counts once; any failed check inside marks it failed (and logs why).
 func check(cond: bool, msg: String) -> void:
@@ -572,7 +616,7 @@ func test_construction_and_cancel() -> void:
 	check(c.building(id2) == null, "site not removed")
 	check(c.stock[Defs.Res.LOGS] == before[Defs.Res.LOGS] and c.stock[Defs.Res.STONE] == before[Defs.Res.STONE],
 		"refund wrong: logs %d/%d stone %d/%d" % [c.stock[0], before[0], c.stock[1], before[1]])
-	check(c.stock_reserved == [0, 0, 0, 0], "reservations leaked: %s" % [c.stock_reserved])
+	check(c.stock_reserved == Defs.zeros(), "reservations leaked: %s" % [c.stock_reserved])   # stage 2: RES_COUNT long
 	for a in c.agents:
 		check(a.carry == -1 or a.task.get("to", -1) == 0, "colonist %d still carries for the cancelled site" % a.id)
 
@@ -703,16 +747,19 @@ func test_hero_gathers() -> void:
 		return
 	s.hero_x = stand.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = stand.y * Defs.SUB + Defs.SUB / 2
-	var logs0: int = s.colony.stock[Defs.Res.LOGS]
+	# Stage 2 (DESIGN "Hero carrying"): hand-gathered goods go into the hero's pack, not storage.
+	var logs0: int = s.pack_count(Defs.Res.LOGS)
+	var stock0: int = s.colony.stock[Defs.Res.LOGS]
 	s.enqueue(Commands.gather(s.tick, target.x, target.y))
 	_steps(s, Defs.HERO_WORK_TICKS + 2)
-	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "logs %d, expected %d" % [s.colony.stock[Defs.Res.LOGS], logs0 + 3])
+	check(s.pack_count(Defs.Res.LOGS) == logs0 + 3, "pack logs %d, expected %d" % [s.pack_count(Defs.Res.LOGS), logs0 + 3])
+	check(s.colony.stock[Defs.Res.LOGS] == stock0, "hand-gathered logs went into storage")
 	check(s.world.tile(target.x, target.y) == Defs.Terrain.STUMP, "tree did not become a stump")
 	check(s.world.diff_count() >= 1 and s.hero_gather == -1, "diff not recorded / gather not finished")
 	# Out of reach: nothing happens.
 	s.enqueue(Commands.gather(s.tick, target.x + 9, target.y))
 	_steps(s, Defs.HERO_WORK_TICKS + 2)
-	check(s.colony.stock[Defs.Res.LOGS] == logs0 + 3, "gathered out of reach")
+	check(s.pack_count(Defs.Res.LOGS) == logs0 + 3, "gathered out of reach")
 
 func test_save_v2_roundtrip() -> void:
 	var a = Sim.new(); a.new_game(SEED)
@@ -1024,7 +1071,7 @@ func test_hunting_grazer() -> void:
 	var ht: Vector2i = s.hero_tile()
 	var g: Dictionary = s.creatures.spawn(GRAZER, Vector2i(ht.x + 1, ht.y))
 	g.t = 1000                                   # standing still, grazing
-	var food0: int = s.colony.produced[Defs.Res.FOOD]
+	var food0: int = s.colony.produced[Defs.Res.MEAT]   # stage 2: a kill = meat in the hero's pack
 	s.enqueue(Commands.attack(s.tick, true, g.id))
 	s.step()
 	check(g.hp == Defs.GRAZER_HP - Defs.HERO_DMG and g.s == "flee", "hit grazer: hp %d state %s" % [g.hp, g.s])
@@ -1038,7 +1085,8 @@ func test_hunting_grazer() -> void:
 	s.enqueue(Commands.attack(s.tick, true))
 	_steps(s, Defs.HERO_ATTACK_TICKS + 2)
 	check(s.creatures.by_id(g.id) == null, "grazer survived two hits (hp %d)" % g.hp)
-	check(s.colony.produced[Defs.Res.FOOD] - food0 == Defs.GRAZER_FOOD, "hunting gave %d food" % (s.colony.produced[Defs.Res.FOOD] - food0))
+	check(s.colony.produced[Defs.Res.MEAT] - food0 == Defs.GRAZER_MEAT and s.pack_count(Defs.Res.MEAT) == Defs.GRAZER_MEAT,
+		"hunting gave %d meat, pack %d" % [s.colony.produced[Defs.Res.MEAT] - food0, s.pack_count(Defs.Res.MEAT)])
 
 func test_hero_death_and_respawn() -> void:
 	var s = _sim_on(Defs.Difficulty.CHILL)
@@ -1094,7 +1142,7 @@ func test_save_v3_roundtrip() -> void:
 	var path := "user://test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
-	check(text.contains("\"version\": 3"), "not a v3 save")
+	check(text.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
 	check(err == "", "load failed: " + err)
