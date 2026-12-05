@@ -1,6 +1,7 @@
 extends RefCounted
 ## Home screen flow + multiple world saves (lane: controls/home). Auto-discovered by tests/run_tests.gd.
-## Uses only user://worlds_test_controls*/ and user://ui_prefs_test_controls.cfg, removed afterwards.
+## Uses only user://test_tmp/<pid>/ (worlds_test_controls*/, ui_prefs_test_controls.cfg), removed afterwards.
+## Per process: every worktree shares one user:// folder, and two suites at once used to delete each other's worlds.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -11,15 +12,21 @@ const HomeLoader = preload("res://ui/home/home_loader.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 
-const ROOT := "user://worlds_test_controls/"
-const LEGACY := "user://worlds_test_controls_legacy/"
-const PREFS := "user://ui_prefs_test_controls.cfg"
+var TMP := "user://test_tmp/%d/" % OS.get_process_id()   # same folder as the runner's t.tmp_dir
+var ROOT := TMP + "worlds_test_controls/"
+var LEGACY := TMP + "worlds_test_controls_legacy/"
+var PREFS := TMP + "ui_prefs_test_controls.cfg"
+
+func _init() -> void:
+	DirAccess.make_dir_recursive_absolute(TMP)
 
 static func _rm(dir: String) -> void:
 	if DirAccess.dir_exists_absolute(dir):
 		WorldStore._remove_tree(dir)
 
-func _fresh(dir: String = ROOT):
+func _fresh(dir: String = ""):
+	if dir == "":
+		dir = ROOT
 	_rm(dir)
 	return WorldStore.new(dir)
 
@@ -146,7 +153,7 @@ func test_home_store_migrate_legacy(t) -> void:
 		t.check(not FileAccess.file_exists(LEGACY + fname) and FileAccess.file_exists(LEGACY + "migrated/" + fname), "moved " + fname)
 	t.check(FileAccess.file_exists(LEGACY + "auto_2.json"), "unreadable file left alone")
 	t.check(st.migrate_legacy(LEGACY) == 0 and st.list_worlds().size() == 2, "idempotent")
-	t.check(st.migrate_legacy("user://worlds_test_controls_none/") == 0, "missing dir -> 0")
+	t.check(st.migrate_legacy(TMP + "worlds_test_controls_none/") == 0, "missing dir -> 0")
 	_rm(ROOT)
 	_rm(LEGACY)
 

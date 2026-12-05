@@ -25,6 +25,7 @@ const WORLD_H_SUB := WORLD_H * SUB
 
 # --- Hero -------------------------------------------------------------------
 const HERO_SPEED := 64                                # SUB units per tick = 0.25 tile/tick = 7.5 tiles/s
+const HERO_GAIT_PCT := {"walk": 100, "sprint": 150, "sneak": 40}   # move command "gait": speed in percent
 const HERO_SPEED_DIAG := 45                           # round(64 / sqrt(2))
 const HERO_HALF := 80                                 # half the hero hitbox in SUB units (10 px box)
 
@@ -76,7 +77,7 @@ const COLONY_RADIUS := 64               # tiles from the landing crate where you
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
 const COLONIST_SPEED_DIAG := 17
-const HERO_REACH := 1                   # tiles (Chebyshev) the hero can gather at
+const HERO_REACH := 5                   # tiles (Chebyshev) the hero can gather at
 const HERO_WORK_TICKS := 36             # hero gathers faster than a worker (1.2 s per tree)
 
 ## Production recipes (stage 2 generalised the stage 1A sawmill): a worker takes `in_n` of `in`
@@ -194,7 +195,7 @@ const WARM_RADIUS := 5                  # tiles (Chebyshev) a campfire keeps war
 const LIGHT_RADIUS := 6                 # tiles a campfire lights: night creatures never step inside
 const SHELTER_WARM_RADIUS := 2          # the hero is warm this close to a shelter (he can't go inside)
 const COLONIST_HP := 100
-const COLD_GRACE := 20                  # seconds out in the night cold before it starts to hurt
+const COLD_GRACE := [20, 20, 45]        # seconds out in the night cold before it hurts, by difficulty (QA-1: Hard 20 -> 45)
 const COLD_DMG := [0, 2, 3]             # colonist hp/s once cold; Peaceful: cold only slows
 const COLD_SLOW_PCT := 70               # a cold colonist moves at 70%
 const DOWN_UP_HP := 60                  # a downed colonist (Chill) gets up again at this hp
@@ -230,16 +231,28 @@ const GRAZER_MAX := 16
 const STALKER_HP := 40
 const STALKER_SPEED := 30               # 3.5 tiles/s (hero 7.5)
 const STALKER_PER_ZONE := [0, 2, 4]     # night creatures around the hero / the colony, by difficulty
-const STALKER_DMG := [0, 8, 15]         # per bite, by difficulty
+const STALKER_DMG := [0, 8, 12]         # per bite, by difficulty (QA-1: Hard 15 -> 12)
 const STALKER_BITE_TICKS := 45
 const STALKER_BITE_REACH := 288         # SUB
 const STALKER_AGGRO := 18               # tiles: hunts the nearest hero/colonist this close
 const SAFE_RADIUS := 16                 # tiles round the crate where night creatures never spawn
-const STALKER_FIRST_SPAWN := 30 * 10    # first night creature 10 s after nightfall
+const STALKER_FIRST_SPAWN := [30 * 10, 30 * 10, 30 * 75]   # first night creature after nightfall, by difficulty (QA-1: Hard 10 s -> 75 s)
 const DAWN_LEAVE_TICKS := 30 * 6        # at dawn they run off and are gone within 6 s
 const CREATURE_SPAWN_EVERY := 90        # spawn check every 3 s
 const CREATURE_ZONE := 48               # tiles: spawn area around the hero / the colony
 const CREATURE_DESPAWN := 72            # tiles from both hero and colony: removed (local sim only)
+
+# --- QA-1 fixes: storage, unreachable jobs, respawn, landing, night warnings --------------
+const FOOD_ROOM_MIN := 20               # storage slots colonists never fill with non-food goods ...
+const FOOD_ROOM_PER_COLONIST := 4       # ... or this many per colonist if more (= GROWTH_MEALS_PER_COLONIST; at most half the capacity)
+const UNREACH_RETRY_TICKS := 30 * 60    # a building colonists can't walk to is skipped this long, then retried
+const REACH_FLOOD_TILES := 400          # placement: ground round a site closing off within this many tiles = unreachable
+const HERO_RESPAWN_GUARD := 30 * 6      # after a respawn: no damage and no stalker targets the hero for 6 s
+const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off by buildings, traps the hero
+const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
+const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
+const LANDING_FLOOD_MAX := 3000         # ... including a forest tile, within this many
+const NIGHT_WARN := 30 * 60             # "night in a minute" warning when colonists lack shelter or a campfire
 
 # --- Exploration (map view) ---------------------------------------------------------
 const REVEAL_CHUNKS := 2                # chunks around the hero marked explored (5x5)
