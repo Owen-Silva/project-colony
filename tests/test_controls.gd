@@ -412,7 +412,8 @@ func scene_test_load_drops_held_input(t) -> void:
 	m._unhandled_input(_mouse(MOUSE_BUTTON_LEFT, true, Vector2(5, 5)))    # swing at nothing
 	for i in 3:
 		m._process(1.0 / 30.0)
-	t.check(Vector2i(s.hero_x, s.hero_y) != at0 and s.attack_on, "setup: not walking + swinging")
+	s.move_dy = -1                    # the save is written mid-walk and mid-swing, whatever the terrain allowed
+	s.attack_on = true
 	m.quick_save()
 	m._input(_key(key, false))
 	m._input(_mouse(MOUSE_BUTTON_LEFT, false))
@@ -420,6 +421,7 @@ func scene_test_load_drops_held_input(t) -> void:
 	var at := Vector2i(m.sim.hero_x, m.sim.hero_y)
 	for i in 30:
 		m._process(1.0 / 30.0)
+	t.check(m.sim.move_dx == 0 and m.sim.move_dy == 0, "loaded move intent kept (%d, %d)" % [m.sim.move_dx, m.sim.move_dy])
 	t.check(Vector2i(m.sim.hero_x, m.sim.hero_y) == at, "hero walked on after load with no key held")
 	t.check(not m.sim.attack_on and m.sim.hero_gather < 0, "hero kept attacking/gathering after load")
 	m.queue_free()
