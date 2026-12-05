@@ -19,10 +19,10 @@ const FIRE_FLICKER := 0.10
 ## biggest, strongest light. Kinds other than campfire must match buildings.gd LIT_KINDS.
 const LIT := {
 	"campfire":    [Defs.LIGHT_RADIUS + 0.5, 1.0, FIRE_FLICKER, Vector2(0.5, 0.55)],
-	"shelter":     [2.1, 0.62, 0.03, Vector2(1.0, 2.05)],
-	"house":       [2.4, 0.66, 0.03, Vector2(1.0, 2.05)],
-	"stone_house": [3.0, 0.72, 0.03, Vector2(1.5, 3.05)],
-	"bakery":      [2.2, 0.62, 0.05, Vector2(1.0, 2.05)],
+	"shelter":     [2.4, 0.80, 0.03, Vector2(1.0, 2.05)],
+	"house":       [2.7, 0.85, 0.03, Vector2(1.0, 2.05)],
+	"stone_house": [3.3, 0.90, 0.03, Vector2(1.5, 3.05)],
+	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
 }
 const MAX_WINDOWS := 24
 
@@ -109,6 +109,7 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("windows", wa)
 	mat.set_shader_parameter("window_count", wins.size())
 	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
+	mat.set_shader_parameter("win_px", float(main.zoom))
 	mat.set_shader_parameter("tint", tint_at(sim.day_time))
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)

@@ -49,7 +49,7 @@ func _run() -> void:
 	for k in ["mill", "ranch"]:
 		if ids.has(k):
 			var b = sim.colony.building(ids[k])
-			_tp(Vector2i(b.x + b.w + 1, b.y + b.h))
+			_tp(Vector2i(b.x + b.w + 1, b.y + b.h) if k == "mill" else Vector2i(b.x + b.w + 1, b.y + 1))
 			await _wait(1.0)
 			await _shot(k + "_3x", 3.0)
 			if k == "mill":
@@ -110,7 +110,7 @@ func _empty_hand() -> void:
 		main.set_slot_item(i, "")
 	main.select_slot(i)
 
-## A free tile right above (north of) a tree near home: standing there puts the hero behind the canopy.
+## A free tile right above (north of) a row of 3 trees near home: the hero stands behind their canopies.
 func _tree_spot(h: Vector2i) -> Vector2i:
 	var sim = main.sim
 	for r in range(3, 30):
@@ -118,7 +118,9 @@ func _tree_spot(h: Vector2i) -> Vector2i:
 			for dx in [-r, r] if absi(dy) != r else range(-r, r + 1):
 				var x := posmod(h.x + dx, Defs.WORLD_W)
 				var y: int = h.y + dy
-				if sim.world.tile(x, y) == Defs.Terrain.FOREST and sim.world.tile(x, y + 1) == Defs.Terrain.FOREST \
+				var f := Defs.Terrain.FOREST
+				if sim.world.tile(x, y) == f and sim.world.tile(x, y + 1) == f \
+						and sim.world.tile(posmod(x - 1, Defs.WORLD_W), y) == f and sim.world.tile(posmod(x + 1, Defs.WORLD_W), y) == f \
 						and sim.hero_free(x * Defs.SUB + Defs.SUB / 2, (y - 1) * Defs.SUB + Defs.SUB / 2) \
 						and main.building_at(Vector2i(x, y - 1)) == 0:
 					return Vector2i(x, y - 1)

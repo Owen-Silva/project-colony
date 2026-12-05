@@ -233,7 +233,9 @@ func _update_building(b: Dictionary) -> void:
 	if b.kind == "ranch" and b.done:
 		_update_pen(b, e, foot)
 
-## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid.
+## Penned sheep: one sprite per head (up to PEN_MAX_SHOWN), placed on a stable jittered grid. They are
+## children of the ranch sprite (drawn right after it): as y-sorted siblings they sorted BEHIND the ranch,
+## whose foot line is the footprint's bottom edge, so the opaque pen floor hid the whole flock.
 func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 	var want := mini(int(b.get("herd", 0)), PEN_MAX_SHOWN)
 	var flock: Array = e.sheep
@@ -242,7 +244,7 @@ func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 		var n := _anim("sheep", "graze" if i % 3 != 1 else "idle")
 		n.speed_scale = 0.8 + 0.1 * (i % 4)
 		n.frame = (i * 2) % 6
-		ysort.add_child(n)
+		e.s.add_child(n)
 		_face(n, (b.id + i) % 2 == 0)
 		flock.append(n)
 	while flock.size() > want:
@@ -254,7 +256,7 @@ func _update_pen(b: Dictionary, e: Dictionary, foot: Vector2) -> void:
 		var h: int = (b.id * 7919 + i * 104729) % 1000
 		var p := Vector2(_pen.position.x + 10 + col * (_pen.size.x - 20) / 3.0 + (h % 9) - 4,
 				_pen.position.y + 14 + row * (_pen.size.y - 18) / 2.0 + ((h / 10) % 5) - 2)
-		(flock[i] as Node2D).position = (top_left + p).round()
+		(flock[i] as Node2D).position = (top_left + p).round() - foot   # local to the ranch sprite (at foot)
 
 func _free_building(id: int) -> void:
 	var e: Dictionary = _bld[id]

@@ -426,7 +426,7 @@ func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.position = tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
 
 ## Where the placement tip goes: below-right of the cursor, kept fully on screen, and never over the
-## hotbar (near the bottom it sits just above the hotbar instead of hanging off the screen edge).
+## bottom HUD cluster `hotbar` (near the bottom it sits just above it instead of hanging off the edge).
 static func tip_position(at: Vector2, sz: Vector2, view: Vector2, hotbar: Rect2) -> Vector2:
 	var m := float(GameTheme.px(2))
 	var p := at + Vector2(GameTheme.px(9), GameTheme.px(7))
@@ -438,5 +438,13 @@ static func tip_position(at: Vector2, sz: Vector2, view: Vector2, hotbar: Rect2)
 	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
 	return p
 
+## The bottom HUD cluster the tip must not cover: the hotbar column (item name + slots), the pack box on
+## its right and the health bar mirrored on its left (survival HUD, same row as the pack box).
 func _hotbar_rect() -> Rect2:
-	return hotbar_box.get_global_rect() if hotbar_box != null and hotbar_box.is_visible_in_tree() else Rect2()
+	if _hotbar_col == null or not _hotbar_col.is_visible_in_tree():
+		return Rect2()
+	var r := _hotbar_col.get_global_rect()
+	var pr := pack_box.get_global_rect()
+	var cx := r.get_center().x
+	r = r.merge(pr).merge(Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size))
+	return r
