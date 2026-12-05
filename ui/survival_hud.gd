@@ -7,6 +7,7 @@ signal load_last_pressed
 signal title_pressed
 
 const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 var clock_bar: Control
 var clock_label: Label
@@ -17,55 +18,77 @@ var banner: PanelContainer
 var banner_label: Label
 var help: Label
 var game_over_panel: PanelContainer
+var planet_label: Label
+var root: Control
+var _help_t := 0.0
 
 var _sim
 
-const HELP_TEXT := "WASD move   E / hold-click: gather   F / click a creature: attack\n" \
-	+ "B build   click a building: workers   M map   Space pause   1-3 speed\n" \
-	+ "F5 quick-save   F9 quick-load   Esc menu   F1 hide this help"
+const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
+" 	+ "Left click (hold): gather, attack, take down your building   Right click: place / open
+" 	+ "1-9 / wheel: hotbar   E inventory   Q clear slot   M map   Tab colony   T or / console
+" 	+ "Esc menu   P pause   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
+const HELP_SECONDS := 45.0
 
 func _ready() -> void:
 	layer = 6
+	root = Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(root)
+	add_child(root)
+	var card := PanelContainer.new()
+	card.theme_type_variation = &"ResourceBar"
+	card.position = Vector2(8, 6)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(card)
 	var top := VBoxContainer.new()
-	top.position = Vector2(10, 8)
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(top)
+	card.add_child(top)
+	planet_label = _label(top, 13)
+	planet_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
 	clock_bar = Control.new()
 	clock_bar.custom_minimum_size = Vector2(170, 14)
-	clock_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN   # not stretched to the help text width
+	clock_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN   # not stretched to the label width
 	clock_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_bar.draw.connect(_draw_clock)
 	top.add_child(clock_bar)
 	clock_label = _label(top, 14)
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.35))
-	help = _label(top, 12)
-	help.text = HELP_TEXT
-	help.modulate = Color(1, 1, 1, 0.8)
 
-	var bottom := VBoxContainer.new()
-	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bottom)
-	hp_label = _label(bottom, 13)
-	hp_bar = Control.new()
-	hp_bar.custom_minimum_size = Vector2(170, 10)
-	hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hp_bar.draw.connect(_draw_hp)
-	bottom.add_child(hp_bar)
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 10)
-	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	help = _label(root, 13)
+	help.text = HELP_TEXT
+	help.modulate = Color(1, 1, 1, 0.85)
+	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	help.visible = false
+
+	# Health: a themed bar just left of the hotbar's top edge (the hotbar is ~520 px wide, centred).
+	var hp := ProgressBar.new()
+	hp.theme_type_variation = &"HealthBar"
+	hp.show_percentage = false
+	hp.max_value = Defs.HERO_HP
+	hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(hp)
+	hp.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	hp.offset_left = -262
+	hp.offset_right = -12
+	hp.offset_bottom = -(8 + 52 + 22)
+	hp.offset_top = hp.offset_bottom - 26
+	hp_bar = hp
+	hp_label = _label(hp, 13)
+	hp_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.55, 0.08, 0.06, 0.92)
-	sb.set_content_margin_all(6)
-	sb.set_corner_radius_all(3)
+	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, 3, 6, 10.0)
 	banner.add_theme_stylebox_override("panel", sb)
 	banner_label = _label(banner, 15)
 	banner.visible = false
-	add_child(banner)
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 40)
+	root.add_child(banner)
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 52)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
 	_build_game_over()
@@ -73,16 +96,15 @@ func _ready() -> void:
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
 	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_outline_color", Color.BLACK)
-	l.add_theme_constant_override("outline_size", 3)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
 
 func _build_game_over() -> void:
 	game_over_panel = PanelContainer.new()
+	game_over_panel.theme_type_variation = &"GamePanel"
 	game_over_panel.visible = false
-	add_child(game_over_panel)
+	root.add_child(game_over_panel)
 	var m := MarginContainer.new()
 	for side in ["left", "right", "top", "bottom"]:
 		m.add_theme_constant_override("margin_" + side, 24)
@@ -98,11 +120,13 @@ func _build_game_over() -> void:
 	var b1 := Button.new()
 	b1.text = "Load last save"
 	b1.focus_mode = Control.FOCUS_NONE
+	b1.theme_type_variation = &"GameButton"
 	b1.pressed.connect(func(): load_last_pressed.emit())
 	v.add_child(b1)
 	var b2 := Button.new()
 	b2.text = "Back to title"
 	b2.focus_mode = Control.FOCUS_NONE
+	b2.theme_type_variation = &"GameButton"
 	b2.pressed.connect(func(): title_pressed.emit())
 	v.add_child(b2)
 	game_over_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
@@ -119,6 +143,22 @@ static func clock_text(day: int, t: int) -> String:
 	var h := int(hours) % 24
 	var mins := int((hours - floorf(hours)) * 60.0)
 	return "Day %d  %02d:%02d" % [day, h, mins]
+
+## The planet's name in the corner card (set by main when a world starts).
+func set_planet(name: String) -> void:
+	planet_label.text = name
+	planet_label.visible = name != ""
+
+## The controls card: shown when a world starts, hides itself after HELP_SECONDS.
+func show_help() -> void:
+	help.visible = true
+	_help_t = HELP_SECONDS
+
+func _process(delta: float) -> void:
+	if help.visible and _help_t > 0.0:
+		_help_t -= delta
+		if _help_t <= 0.0:
+			help.visible = false
 
 func refresh(sim) -> void:
 	_sim = sim
@@ -147,12 +187,12 @@ func refresh(sim) -> void:
 		hp_label.text = "Health %d/%d%s" % [sim.hero_hp, Defs.HERO_HP, "   Cold!" if sim.hero_cold > 0 else ""]
 	if c.storage_free() <= 0:
 		banner.visible = true
-		banner_label.text = "STORAGE FULL (%d/%d): gathering and the sawmill have stopped. Build a Storage (B)." % [c.stock_total(), c.capacity()]
+		banner_label.text = "STORAGE FULL (%d/%d): gathering and the sawmill have stopped. Build a Storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
 	else:
 		banner.visible = false
 	game_over_panel.visible = sim.game_over
+	(hp_bar as ProgressBar).value = sim.hero_hp
 	clock_bar.queue_redraw()
-	hp_bar.queue_redraw()
 
 func _draw_clock() -> void:
 	if _sim == null:
@@ -171,12 +211,3 @@ func _draw_clock() -> void:
 		clock_bar.draw_circle(Vector2(x, h * 0.5), 5.0, Color(1.0, 0.85, 0.25))
 	if _sim.storm_t > 0 or _sim.storm_warning() >= 0:
 		clock_bar.draw_rect(Rect2(0, 0, w, h), Color(1.0, 0.7, 0.3), false, 1.0)
-
-func _draw_hp() -> void:
-	if _sim == null:
-		return
-	var w := hp_bar.size.x
-	var f := float(_sim.hero_hp) / Defs.HERO_HP
-	hp_bar.draw_rect(Rect2(0, 0, w, 10), Color(0, 0, 0, 0.7))
-	var col := Color(0.35, 0.85, 0.4) if f > 0.5 else (Color(0.95, 0.75, 0.2) if f > 0.25 else Color(0.95, 0.3, 0.25))
-	hp_bar.draw_rect(Rect2(1, 1, (w - 2) * f, 8), col)

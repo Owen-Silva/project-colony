@@ -331,18 +331,22 @@ func _new_main():
 
 func test_main_input_wiring() -> void:
 	var m = _new_main()
-	m._unhandled_input(_key_event(KEY_SPACE))
+	# Controls lane (Minecraft-like keys): P pauses, - / = change speed, Ctrl+wheel zooms (plain wheel = hotbar),
+	# F5/F9 quick-save/load keys are gone (Save & Quit + autosave), so the save round trip calls quick_save/quick_load.
+	m._unhandled_input(_key_event(KEY_P))
 	m._process(0.05)   # commands land at the next tick boundary (one tick = 33 ms)
-	check(m.sim.paused, "Space did not pause")
-	m._unhandled_input(_key_event(KEY_3))
+	check(m.sim.paused, "P did not pause")
+	m._unhandled_input(_key_event(KEY_EQUAL))
+	m._unhandled_input(_key_event(KEY_EQUAL))
 	m._process(0.016)
-	check(m.sim.speed == 3, "3 did not set speed 3 (got %d)" % m.sim.speed)
-	m._unhandled_input(_key_event(KEY_SPACE))
+	check(m.sim.speed == 3, "= = did not set speed 3 (got %d)" % m.sim.speed)
+	m._unhandled_input(_key_event(KEY_P))
 	m._process(0.016)
-	check(not m.sim.paused, "Space did not unpause")
-	m._unhandled_input(_key_event(KEY_1))
-	# F5 save, walk away, F9 load -> back where we saved.
-	m._unhandled_input(_key_event(KEY_F5))
+	check(not m.sim.paused, "P did not unpause")
+	m._unhandled_input(_key_event(KEY_MINUS))
+	m._unhandled_input(_key_event(KEY_MINUS))
+	# Save, walk away, load -> back where we saved.
+	m.quick_save()
 	var saved := Vector2i(m.sim.hero_x, m.sim.hero_y)
 	var saved_tick: int = m.sim.tick
 	m.move_override = Vector2i(1, 1)
@@ -351,15 +355,16 @@ func test_main_input_wiring() -> void:
 	m.move_override = Vector2i.ZERO
 	m._process(1.0 / 60.0)
 	check(Vector2i(m.sim.hero_x, m.sim.hero_y) != saved or m.sim.tick != saved_tick, "nothing changed after walking")
-	m._unhandled_input(_key_event(KEY_F9))
-	check(Vector2i(m.sim.hero_x, m.sim.hero_y) == saved and m.sim.tick == saved_tick, "F9 did not restore the F5 state")
-	# Zoom, settings panel, debug overlay.
+	m.quick_load()
+	check(Vector2i(m.sim.hero_x, m.sim.hero_y) == saved and m.sim.tick == saved_tick, "quick_load did not restore the quick_save state")
+	# Zoom (Ctrl+wheel), pause menu, debug overlay.
 	var z: int = m.zoom
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.ctrl_pressed = true
 	wheel.pressed = true
 	m._unhandled_input(wheel)
-	check(m.zoom == z - 1, "wheel down did not zoom out")
+	check(m.zoom == z - 1, "Ctrl+wheel down did not zoom out")
 	for i in 10:
 		m._unhandled_input(wheel)
 	check(m.zoom == m.ZOOM_MIN, "zoom-out cap not enforced")
@@ -810,8 +815,8 @@ func test_build_mode_places_via_command() -> void:
 	m.request_cancel_selected()
 	m._process(0.05)
 	check(s.colony.building(id) == null, "cancel button did not cancel")
-	m._unhandled_input(_key_event(KEY_B))
-	check(m.hud_colony.build_bar.visible == false or m.hud_colony.build_bar.visible == true, "B key crashed")
+	m._unhandled_input(_key_event(KEY_Q))   # controls lane: the B build bar is gone; Q clears the hotbar slot
+	check(m.build_kind == "" and m.hotbar[m.slot] == "", "Q did not clear the selected hotbar slot")
 	m.queue_free()
 
 ## "Done when" in the sim: from landing, with commands only (no instant builds), a scripted
