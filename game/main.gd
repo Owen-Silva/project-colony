@@ -36,6 +36,7 @@ var _worst_frame_ms := 0.0
 var _hud_timer := 0.0
 var render_px := Vector2.ZERO   # last drawn hero position in unwrapped world px (debug/bench)
 var laps := 0
+var quick_path: String = SaveSystem.QUICK_PATH   # tests point this elsewhere
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -176,12 +177,12 @@ func _pause_target() -> bool:
 	return p
 
 func quick_save() -> void:
-	var err := SaveSystem.save_file(SaveSystem.QUICK_PATH, sim, Settings.VERSION)
+	var err := SaveSystem.save_file(quick_path, sim, Settings.VERSION)
 	hud.toast("Saved" if err == "" else "Save failed: " + err)
 
 func quick_load() -> void:
 	var s = Sim.new()
-	var err := SaveSystem.load_file(SaveSystem.QUICK_PATH, s)
+	var err := SaveSystem.load_file(quick_path, s)
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return

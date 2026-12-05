@@ -34,8 +34,26 @@ func _init() -> void:
 		else:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t)
+	# Scene-level tests need the tree running; they run on the first frame (_process below).
+
+var _scene_done := false
+
+func _process(_delta: float) -> bool:
+	if _scene_done:
+		return false
+	_scene_done = true
+	for t in ["test_main_input_wiring", "test_render_crosses_seam_smoothly"]:
+		_cur = t
+		_test_failed = false
+		call(t)
+		if _test_failed:
+			failed += 1
+		else:
+			passed += 1
+		print(("FAIL " if _test_failed else "PASS ") + t)
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
+	return false
 
 ## Each test counts once; any failed check inside marks it failed (and logs why).
 func check(cond: bool, msg: String) -> void:
@@ -228,3 +246,107 @@ func test_hero_crosses_seam() -> void:
 	check(travelled > 0 and s.hero_x >= 0 and s.hero_x < Defs.WORLD_W_SUB, "bad x after walking: %d" % s.hero_x)
 	if spot.x >= Defs.WORLD_W - 3 and travelled >= 20 * Defs.HERO_SPEED:
 		check(s.hero_x < start_x, "hero did not wrap past x=0 (x=%d)" % s.hero_x)
+
+# --- Scene-level (main.gd wiring) --------------------------------------------------
+
+func _key_event(k: Key) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = true
+	return e
+
+func _new_main():
+	var m = load("res://game/main.gd").new()
+	root.add_child(m)
+	m.quick_path = "user://test_quick.json"
+	return m
+
+func test_main_input_wiring() -> void:
+	var m = _new_main()
+	m._unhandled_input(_key_event(KEY_SPACE))
+	m._process(0.05)   # commands land at the next tick boundary (one tick = 33 ms)
+	check(m.sim.paused, "Space did not pause")
+	m._unhandled_input(_key_event(KEY_3))
+	m._process(0.016)
+	check(m.sim.speed == 3, "3 did not set speed 3 (got %d)" % m.sim.speed)
+	m._unhandled_input(_key_event(KEY_SPACE))
+	m._process(0.016)
+	check(not m.sim.paused, "Space did not unpause")
+	m._unhandled_input(_key_event(KEY_1))
+	# F5 save, walk away, F9 load -> back where we saved.
+	m._unhandled_input(_key_event(KEY_F5))
+	var saved := Vector2i(m.sim.hero_x, m.sim.hero_y)
+	var saved_tick: int = m.sim.tick
+	m.move_override = Vector2i(1, 1)
+	for i in 60:
+		m._process(1.0 / 60.0)
+	m.move_override = Vector2i.ZERO
+	m._process(1.0 / 60.0)
+	check(Vector2i(m.sim.hero_x, m.sim.hero_y) != saved or m.sim.tick != saved_tick, "nothing changed after walking")
+	m._unhandled_input(_key_event(KEY_F9))
+	check(Vector2i(m.sim.hero_x, m.sim.hero_y) == saved and m.sim.tick == saved_tick, "F9 did not restore the F5 state")
+	# Zoom, settings panel, debug overlay.
+	var z: int = m.zoom
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	m._unhandled_input(wheel)
+	check(m.zoom == z - 1, "wheel down did not zoom out")
+	for i in 10:
+		m._unhandled_input(wheel)
+	check(m.zoom == m.ZOOM_MIN, "zoom-out cap not enforced")
+	m._unhandled_input(_key_event(KEY_ESCAPE))
+	check(m.hud.panel.visible, "Esc did not open settings")
+	m._unhandled_input(_key_event(KEY_ESCAPE))
+	check(not m.hud.panel.visible, "Esc did not close settings")
+	m._unhandled_input(_key_event(KEY_F3))
+	check(m.hud.debug_label.visible, "F3 did not show the overlay")
+	m.queue_free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_quick.json"))
+
+func test_render_crosses_seam_smoothly() -> void:
+	var m = _new_main()
+	var s = Sim.new()
+	s.new_game(SEED, Defs.WORLD_W - 3)
+	# A row with a clear 3-tile-high corridor from x = W-4 to x = 4, so the walk really crosses.
+	var spot := Vector2i(-1, -1)
+	for y in range(Defs.WORLD_H / 2, Defs.WORLD_H / 2 + 3000):
+		var clear := true
+		for x in range(Defs.WORLD_W - 4, Defs.WORLD_W + 5):
+			if not s._clear3(x, y):
+				clear = false
+				break
+		if clear:
+			spot = Vector2i(Defs.WORLD_W - 3, y)
+			break
+	check(spot.x != -1, "no clear corridor across the seam found")
+	if spot.x == -1:
+		return
+	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	m.sim = s
+	m.clock.sim = s
+	m.chunks.setup(s.world)
+	m._reset_view()
+	m.move_override = Vector2i(1, 0)
+	var last_x: float = INF
+	var worst_jump := 0.0
+	var start_tile := spot.x
+	for i in 240:
+		m._process(1.0 / 120.0)
+		var x: float = m.render_px.x
+		if last_x != INF:
+			worst_jump = maxf(worst_jump, absf(x - last_x))
+		last_x = x
+	# 7.5 tiles/s * 16 px at 120 fps = 1 px per frame; anything near a world width = a teleport.
+	check(worst_jump < 8.0, "render x jumped %.1f px in one frame" % worst_jump)
+	check(s.hero_tile().x < start_tile, "hero did not wrap to the east side (tile x %d)" % s.hero_tile().x)
+	check(m.laps == 1 and m.render_px.x > Defs.WORLD_W * Defs.TILE_PX, "render x did not continue past W (laps %d, x %.1f)" % [m.laps, m.render_px.x])
+	# Chunks on both sides of the seam are drawn (unwrapped keys W-1 and W).
+	var keys: Array = m.chunks._live.keys()
+	var cy: int = spot.y / Defs.CHUNK_SIZE
+	check(keys.has(Vector2i(Defs.WORLD_WIDTH_CHUNKS - 1, cy)) and keys.has(Vector2i(Defs.WORLD_WIDTH_CHUNKS, cy)), "chunks either side of the seam not loaded")
+	m.queue_free()
