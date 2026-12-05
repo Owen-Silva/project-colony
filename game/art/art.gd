@@ -57,7 +57,8 @@ static func terrain_sprite(t: int) -> String:
 static func ground_name(t: int) -> String:
 	match t:
 		Defs.Terrain.GRASS, Defs.Terrain.BUSH, Defs.Terrain.BUSH_PICKED, Defs.Terrain.BOULDER: return "grass"
-		Defs.Terrain.FOREST, Defs.Terrain.STUMP: return "forest"
+		Defs.Terrain.STUMP: return "grass"     # a chopped tree leaves a little clearing
+		Defs.Terrain.FOREST: return "forest"
 		Defs.Terrain.ROCK: return "rock"
 		Defs.Terrain.SAND: return "sand"
 		Defs.Terrain.WATER: return "water"

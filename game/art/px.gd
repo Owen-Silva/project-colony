@@ -33,6 +33,8 @@ static func rng(seed: int, variant: int = 0) -> RandomNumberGenerator:
 
 ## Smooth value noise in [0,1]; `cell` = feature size in px. `period` (px, 0 = none) makes it tile.
 static func noise(x: float, y: float, seed: int, cell: float, period: int = 0) -> float:
+	if period > 0:
+		cell = float(period) / maxi(roundi(period / cell), 1)   # whole cells per period -> seamless
 	var fx := x / cell
 	var fy := y / cell
 	var ix := floori(fx)
@@ -41,7 +43,7 @@ static func noise(x: float, y: float, seed: int, cell: float, period: int = 0) -
 	var ty := fy - iy
 	tx = tx * tx * (3.0 - 2.0 * tx)
 	ty = ty * ty * (3.0 - 2.0 * ty)
-	var pc := int(period / cell) if period > 0 else 0
+	var pc := roundi(period / cell) if period > 0 else 0
 	var x1 := ix + 1
 	var y1 := iy + 1
 	var x0 := ix

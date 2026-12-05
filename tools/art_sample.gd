@@ -237,7 +237,7 @@ func _place_objects() -> void:
 				f.sprite_frames = art.sprite_frames({"burn": "fx/flame"})
 				f.centered = false
 				f.offset = -Vector2(art.origin("fx/flame"))
-				f.position = Vector2(0, -11)
+				f.position = Vector2(0, -15)
 				f.play("burn")
 				s.add_child(f)
 			ambient.add_embers(foot + Vector2(0, -14))

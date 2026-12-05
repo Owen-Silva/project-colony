@@ -105,6 +105,7 @@ void fragment() {
 			}
 			if (prio[n] <= prio[own]) continue;
 			float reach = spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5);
+			if (n == mountain_id && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
 			float inside = reach - d;
 			if (inside > 0.0) {
 				if (prio[n] > bp) {
@@ -129,26 +130,28 @@ void fragment() {
 			float wave = 2.0 + 1.5 * sin(TIME * 1.7 + (wpx.x + wpx.y) * 0.045);
 			if (land_d < wave) col = foam_col;
 			else if (land_d < wave + 1.0) col = mix(col, foam_col, 0.35);
-			float ring = 6.0 + 2.0 * sin(TIME * 1.1 + wpx.x * 0.03);
-			if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_col, 0.55);
-			vec2 gp = floor((wpx + vec2(TIME * 6.0, TIME * 2.0)) / 3.0);
-			float g = hash(gp + floor(TIME * 0.7));
-			if (g > 0.993) col = mix(col, foam_col, 0.8);
+			if (lod <= 0.0) {   // strategy zoom: calm water (glints would turn into noise)
+				float ring = 6.0 + 2.0 * sin(TIME * 1.1 + wpx.x * 0.03);
+				if (abs(land_d - ring) < 0.5 && hash(floor(wpx / 2.0)) > 0.35) col = mix(col, foam_col, 0.55);
+				vec2 gp = floor((wpx + vec2(TIME * 6.0, TIME * 2.0)) / 3.0);
+				float g = hash(gp + floor(TIME * 0.7));
+				if (g > 0.993) col = mix(col, foam_col, 0.8);
+			}
 		} else if (own == mountain_id && id_at(t + ivec2(0, 1)) != mountain_id) {
 			// cliff face on the south edge: plateau above, rock wall below
-			float top = 10.0 + 4.0 * (n1 - 0.5) * 2.0;
+			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
 			float y = f.y * TILE;
 			if (y > top + 1.0) {
 				col = ground_px(cliff_layer, wpx, lod);
-				col.rgb *= mix(1.0, 0.78, clamp((y - top) / 22.0, 0.0, 1.0));
+				col.rgb *= mix(1.0, 0.74, clamp((y - top) / 24.0, 0.0, 1.0));
 			} else if (y > top) col = ink;
-			else if (y > top - 1.0) col = cliff_top_col;
+			else if (y > top - 2.0) col = cliff_top_col;
 		}
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else {
 		if (cliff_spill) {
 			col = ground_px(cliff_layer, wpx, lod);
-			col.rgb *= 0.72;
+			col.rgb *= mix(0.74, 0.6, clamp(f.y * 2.0, 0.0, 1.0));
 		} else {
 			col = ground_px(layer_of[best], wpx, lod);
 		}

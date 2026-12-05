@@ -48,14 +48,14 @@ static func _wput(im: Image, x: int, y: int, c: Color) -> void:
 
 static func _grass(seed: int) -> Image:
 	var g := P.GRASS
-	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.2, 0.5, 0.82], 9.0)
+	var im := _base(seed, [g[1], g[2], g[2], g[3]], [0.12, 0.5, 0.9], 9.0)
 	# Leafy clumps everywhere (lit top, shaded bottom): the lawn texture.
-	_scatter(im, seed + 4, 4, 0.92, func(m: Image, x: int, y: int, h: int) -> void:
-		var hi: Color = g[3] if h % 5 else g[4]
+	_scatter(im, seed + 4, 5, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		var hi: Color = g[3]
 		_wput(m, x, y, hi); _wput(m, x + 1, y, hi)
 		_wput(m, x - 1, y + 1, g[1]); _wput(m, x, y + 1, g[2]); _wput(m, x + 1, y + 1, g[1]))
 	# Taller blades here and there.
-	_scatter(im, seed, 8, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+	_scatter(im, seed, 10, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
 		_wput(m, x, y, g[4]); _wput(m, x + 2, y + 1, g[3]); _wput(m, x, y + 1, g[3])
 		_wput(m, x + 1, y + 2, g[0]); _wput(m, x, y + 2, g[1]))
 	# Rare flower pairs.
@@ -109,12 +109,21 @@ static func _water(seed: int) -> Image:
 	return im
 
 static func _mountain(seed: int) -> Image:
+	# Rocky highland: ridged crack network (dark seam, lit lip above), tone patches, loose rocks.
 	var m := P.MOUNTAIN
-	var im := _base(seed, [m[2], m[3], m[3], m[4]], [0.3, 0.58, 0.8], 10.0)
-	_scatter(im, seed, 8, 0.85, func(img: Image, x: int, y: int, h: int) -> void:
-		# small rock chunk: lit top, dark base
+	var im := _base(seed, [m[2], m[3], m[3], m[4]], [0.28, 0.6, 0.86], 12.0)
+	for y in N:
+		for x in N:
+			var r := absf(Px.noise(x, y, seed + 11, 14.0, N) - 0.5)
+			if r < 0.035:
+				im.set_pixel(x, y, m[0])
+				im.set_pixel(x, posmod(y - 1, N), m[4])
+			elif r < 0.07:
+				im.set_pixel(x, y, m[1])
+	_scatter(im, seed, 9, 0.75, func(img: Image, x: int, y: int, h: int) -> void:
 		_wput(img, x, y, m[4]); _wput(img, x + 1, y, m[4]); _wput(img, x + 2, y, m[3])
-		_wput(img, x, y + 1, m[2]); _wput(img, x + 1, y + 1, m[1]); _wput(img, x + 2, y + 1, m[1]))
+		_wput(img, x, y + 1, m[2]); _wput(img, x + 1, y + 1, m[1]); _wput(img, x + 2, y + 1, m[1])
+		_wput(img, x + 1, y + 2, m[0]))
 	return im
 
 static func _cliff(seed: int) -> Image:
