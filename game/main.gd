@@ -248,6 +248,7 @@ func _ready() -> void:
 		b.fixed_zoom = _arg("bench-zoom").to_float()
 		b.off = _arg("bench-off").split(",", false)
 		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
+		b.hudcheck = _arg("bench-hudcheck")
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()

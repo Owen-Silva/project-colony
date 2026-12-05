@@ -32,6 +32,16 @@ var _deltas := PackedFloat32Array()
 var _start_laps := 0
 var _crossed := false
 var _ids := {}
+var hudcheck := ""               # --bench-hudcheck=DIR: compare the cached colony HUD with live drawing (pixels + PNGs)
+var _hc_step := 0
+var _hc_wait := 0
+var _hc_img: Image
+# Spike hunt: one record per measured frame (the delta that ended it + main._process parts of the frame before).
+var _rec: Array = []
+var _prev_prof := {}
+var _prev_built := 0
+var _prev_obj := 0
+var _prev_static := 0.0
 
 const WARMUP := 2.0
 const COLONISTS := 12
@@ -188,6 +198,7 @@ func _process(delta: float) -> void:
 		_rcpu += RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu()
 		_rgpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
 		_canvas += Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)
+		_record(delta)
 	var f := _t / seconds
 	for step in ROUTE:
 		if f >= step[0]:
@@ -229,10 +240,55 @@ func _process(delta: float) -> void:
 		if _shots_done.has("bench_title") and not _shots_done.has("bench_title_saved") and f >= 0.995:
 			_shots_done["bench_title_saved"] = true
 			_save_shot("bench_title")
+	if hudcheck != "" and f >= 0.3:
+		_hud_check()
 	if main.laps != _start_laps:
 		_crossed = true
 	if _t >= seconds:
 		_finish()
+
+## Cached vs live colony HUD, same frame content: world + grade hidden and the sim paused (so nothing
+## behind or inside the HUD moves), 4 frames each way, then the two images are compared pixel by pixel.
+func _hud_check() -> void:
+	var hc = main.hud_colony
+	if _hc_wait > 0:
+		_hc_wait -= 1
+		return
+	match _hc_step:
+		0:
+			var full := get_viewport().get_texture().get_image()
+			full.save_png(hudcheck.path_join("hud_ingame_cached.png"))
+			main.sim.paused = true
+			main.world_root.modulate.a = 0.0
+			main.night.visible = false
+			hc.set_cache(true)
+			_hc_wait = 4
+		1:
+			_hc_img = get_viewport().get_texture().get_image()
+			hc.set_cache(false)
+			_hc_wait = 4
+		2:
+			var live := get_viewport().get_texture().get_image()
+			var diff := 0
+			var maxd := 0.0
+			for y in live.get_height():
+				for x in live.get_width():
+					var a := _hc_img.get_pixel(x, y)
+					var b := live.get_pixel(x, y)
+					var d := maxf(maxf(absf(a.r - b.r), absf(a.g - b.g)), absf(a.b - b.b)) * 255.0
+					if d > 0.5:
+						diff += 1
+						maxd = maxf(maxd, d)
+			_hc_img.save_png(hudcheck.path_join("hud_cached.png"))
+			live.save_png(hudcheck.path_join("hud_live.png"))
+			print("BENCH hudcheck: size=%dx%d differing_px=%d max_channel_diff=%.0f/255 cache_renders=%d" % [
+				live.get_width(), live.get_height(), diff, maxd, hc.cache_renders])
+			hc.set_cache(true)
+			main.sim.paused = false
+			main.world_root.modulate.a = 1.0
+			main.night.visible = true
+			hudcheck = ""
+	_hc_step += 1
 
 func _save_shot(name: String) -> void:
 	var p := "user://%s.png" % name
@@ -264,7 +320,63 @@ static func _kinds(c) -> Dictionary:
 		out[b.kind] = int(out.get(b.kind, 0)) + 1
 	return out
 
+## Per frame: which parts of main._process ran long (usec since the last frame), chunk / object builds, process + render ms.
+func _record(delta: float) -> void:
+	var parts := {}
+	for k in main.prof:
+		var v: int = int(main.prof[k]) - int(_prev_prof.get(k, 0))
+		if v > 500:
+			parts[k] = v
+	_prev_prof = main.prof.duplicate()
+	var built: int = main.chunks.built_total
+	var obj: int = int(main.objects.get("rebuilds")) if main.objects.get("rebuilds") != null else 0
+	var mem := Performance.get_monitor(Performance.MEMORY_STATIC)
+	_rec.append([delta * 1000.0, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()),
+		built - _prev_built, obj - _prev_obj, parts, (mem - _prev_static) / 1024.0])
+	_prev_built = built
+	_prev_obj = obj
+	_prev_static = mem
+
+## Frame-time distribution (percentiles + buckets) and the 12 worst frames with what ran in the frame before them.
+func _print_spikes() -> void:
+	var ms := PackedFloat32Array()
+	for r in _rec:
+		ms.append(r[0])
+	var s := ms.duplicate()
+	s.sort()
+	var n := s.size()
+	if n == 0:
+		return
+	var pc := func(p: float) -> float: return s[clampi(int(p * n), 0, n - 1)]
+	print("BENCH dist ms: p50=%.2f p90=%.2f p99=%.2f p99.9=%.2f max=%.2f" % [pc.call(0.5), pc.call(0.9), pc.call(0.99), pc.call(0.999), s[n - 1]])
+	var edges := [4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 33.0, 1e9]
+	var cnt := []
+	cnt.resize(edges.size())
+	cnt.fill(0)
+	for v in s:
+		for i in edges.size():
+			if v < edges[i]:
+				cnt[i] += 1
+				break
+	var parts := PackedStringArray()
+	var lo := 0.0
+	for i in edges.size():
+		parts.append("%s-%s:%d" % [str(lo), "inf" if edges[i] > 1e8 else str(edges[i]), cnt[i]])
+		lo = edges[i]
+	print("BENCH hist ms: " + " ".join(parts))
+	var idx := range(n)
+	idx.sort_custom(func(a, b): return ms[a] > ms[b])
+	for j in mini(12, n):
+		var i: int = idx[j]
+		var r: Array = _rec[i]
+		var before: Array = _rec[i - 1] if i > 0 else r
+		print("BENCH spike #%d frame=%d dt=%.2f ms | prev: proc=%.2f gpu=%.2f chunks+%d obj+%d parts_us=%s | this: proc=%.2f gpu=%.2f chunks+%d obj+%d parts_us=%s mem_kb=%+.0f" % [
+			j + 1, i, r[0], before[1], before[2], before[3], before[4], JSON.stringify(before[5]),
+			r[1], r[2], r[3], r[4], JSON.stringify(r[5]), r[6]])
+
 func _finish() -> void:
+	_print_spikes()
 	set_process(false)
 	var n := _deltas.size()
 	var total := 0.0
