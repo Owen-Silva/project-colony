@@ -1,0 +1,108 @@
+extends Control
+## Minimap: a small top-right map around the hero, drawn the same cheap way as the map view
+## (region textures through map.gdshader, one textured rect per visible region, plus one
+## _draw for campfire light, building marks, colonist / creature dots and the hero).
+##
+## Self-contained; the caller only does:
+##   const Minimap = preload("res://game/minimap.gd")
+##   minimap = Minimap.new()
+##   some_canvas_layer.add_child(minimap)       # anchors itself top-right (MARGIN, TOP_OFFSET)
+##   minimap.setup(sim, map_view)               # again after a new game / load (or it follows map_view.sim)
+## With a map view it shares the map's region cache (one cache per sim: World.map_dirty is drained
+## by whoever updates it). It refreshes that cache itself while the map view is closed, within
+## BUILD_BUDGET_USEC per frame. map_view may be null: it then keeps its own cache.
+## Visual only: never writes sim state; mouse input passes through (MOUSE_FILTER_IGNORE).
+
+const Defs = preload("res://sim/defs.gd")
+const MapView = preload("res://game/map_view.gd")
+
+const SIZE := Vector2(208, 156)     # px
+const MARGIN := 8.0                 # from the right edge
+const TOP_OFFSET := 36.0            # under the resource bar
+const BUILD_BUDGET_USEC := 1000     # while the map view is closed (gameplay frames)
+
+var sim
+var ppt := 2.0                      # screen px per tile (104 x 78 tiles at SIZE)
+var mcx := 0.0                      # view centre in tiles (follows the hero)
+var mcy := 0.0
+var regions                         # MapView.Regions (shared or own)
+
+var _map_view
+var _own_regions
+var _terrain: Control
+var _overlay: Control
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip_contents = true
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	offset_left = -SIZE.x - MARGIN
+	offset_right = -MARGIN
+	offset_top = TOP_OFFSET
+	offset_bottom = TOP_OFFSET + SIZE.y
+	var bg := ColorRect.new()
+	bg.color = MapView.UNEXPLORED
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_terrain = Control.new()
+	_terrain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://game/map.gdshader")
+	mat.set_shader_parameter("palette", MapView.palette_texture())
+	_terrain.material = mat
+	_terrain.draw.connect(_draw_terrain)
+	add_child(_terrain)
+	_terrain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_overlay = Control.new()
+	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlay.draw.connect(_draw_overlay)
+	add_child(_overlay)
+	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+## sim: the game's Sim. map_view: the MapView (shares its region cache), or null (own cache).
+func setup(p_sim, map_view = null) -> void:
+	sim = p_sim
+	_map_view = map_view
+	if map_view != null:
+		regions = map_view.regions
+		if regions.sim != p_sim:
+			map_view.reset(p_sim)
+	else:
+		if _own_regions == null:
+			_own_regions = MapView.Regions.new()
+		regions = _own_regions
+		regions.reset(p_sim)
+	if sim != null:
+		mcx = sim.hero_x / float(Defs.SUB)
+		mcy = sim.hero_y / float(Defs.SUB)
+
+func _process(_delta: float) -> void:
+	if _map_view != null and _map_view.sim != sim and _map_view.sim != null:
+		setup(_map_view.sim, _map_view)          # main reset the map view for a new game / load
+	if sim == null or not is_visible_in_tree():
+		return
+	mcx = sim.hero_x / float(Defs.SUB)
+	mcy = sim.hero_y / float(Defs.SUB)
+	if _map_view == null or not _map_view.visible:
+		regions.update(mcx, mcy, BUILD_BUDGET_USEC)
+	_terrain.queue_redraw()
+	_overlay.queue_redraw()
+
+## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.
+func tile_pos_to_screen(tx: float, ty: float) -> Vector2:
+	var w := float(Defs.WORLD_W)
+	var d := fposmod(tx - mcx + w * 0.5, w) - w * 0.5
+	var c := size * 0.5
+	return Vector2(c.x + d * ppt, c.y + (ty - mcy) * ppt)
+
+func _draw_terrain() -> void:
+	if regions != null:
+		regions.draw(_terrain, size, mcx, mcy, ppt)
+
+func _draw_overlay() -> void:
+	if sim == null:
+		return
+	MapView.draw_marks(_overlay, self, sim)
+	_overlay.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.85), false, 2.0)
+	_overlay.draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), Color(1, 1, 1, 0.18), false, 1.0)
