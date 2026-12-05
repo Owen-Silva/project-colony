@@ -29,7 +29,102 @@ var failed := 0
 var _cur := ""
 var _test_failed := false
 
+# --- Isolation across worktrees -------------------------------------------------------------------------------------
+# Every worktree of this project shares ONE user:// folder (same project name), so suites running at the same time
+# collided on each other's test files (QA-1 flake: test_controls_home failed 2 runs in 4). Two rules:
+#  1. The suite holds an exclusive lock for its whole run: LOCK_DIR, created atomically (mkdir fails if it exists).
+#     The owner rewrites a heartbeat (pid, unix time, project path) before every test. A lock whose heartbeat is older
+#     than LOCK_STALE_S (crashed or killed run) is broken. Godot's OS.is_process_running only knows child processes,
+#     hence the heartbeat. COLONY_TEST_LOCK=0 skips the lock (used once to prove rule 2 alone).
+#  2. Tests write files only under `t.tmp_dir` (user://test_tmp/<pid>/), removed at the end; leftovers of other PIDs
+#     are swept while the lock is held (only lock holders use test_tmp, so they are dead runs).
+const LOCK_DIR := "user://test_suite.lock"
+const LOCK_FILE := "user://test_suite.lock/owner.txt"
+const LOCK_STALE_S := 120      # the slowest single test is ~10 s even under load
+const TMP_ROOT := "user://test_tmp/"
+var tmp_dir := ""
+var _lock_held := false
+
+func _take_lock() -> void:
+	if OS.get_environment("COLONY_TEST_LOCK") == "0":
+		print("test lock: skipped (COLONY_TEST_LOCK=0)")
+		return
+	var t0 := Time.get_ticks_msec()
+	var said := false
+	var no_owner_since := -1
+	DirAccess.make_dir_recursive_absolute(TMP_ROOT)
+	while true:
+		if DirAccess.make_dir_absolute(LOCK_DIR) == OK:
+			_lock_held = true
+			_beat()
+			if said:
+				print("test lock: acquired after %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+			return
+		var owner := FileAccess.get_file_as_string(LOCK_FILE).split("\n")
+		var now := int(Time.get_unix_time_from_system())
+		var stale := false
+		if owner.size() < 2 or owner[1] == "":
+			# Just created (owner file not written yet) or a crash between the two steps.
+			if no_owner_since < 0:
+				no_owner_since = now
+			stale = now - no_owner_since > 10
+		else:
+			no_owner_since = -1
+			stale = now - owner[1].to_int() > LOCK_STALE_S
+		if stale:
+			print("test lock: breaking a stale lock (%s)" % " ".join(owner).strip_edges())
+			# Rename first (atomic): of two waiters that both saw it stale, only one moves it.
+			var gone := "user://test_suite.lock.stale.%d" % OS.get_process_id()
+			if DirAccess.rename_absolute(LOCK_DIR, gone) == OK:
+				_rm_tree(gone)
+			continue
+		if not said:
+			said = true
+			print("test lock: waiting for pid %s (%s)" % [owner[0], owner[2] if owner.size() > 2 else "?"])
+		OS.delay_msec(250)
+
+## Heartbeat: "<pid>\n<unix time>\n<project path>". Called before every test.
+func _beat() -> void:
+	if not _lock_held:
+		return
+	var f := FileAccess.open(LOCK_FILE, FileAccess.WRITE)
+	if f != null:
+		f.store_string("%d\n%d\n%s\n" % [OS.get_process_id(), int(Time.get_unix_time_from_system()),
+				ProjectSettings.globalize_path("res://")])
+		f.close()
+
+func _release_lock() -> void:
+	if tmp_dir != "":
+		_rm_tree(tmp_dir)
+	if _lock_held:
+		_lock_held = false
+		_rm_tree(LOCK_DIR)
+
+func _sweep_tmp() -> void:
+	if not _lock_held:
+		return
+	for d in DirAccess.get_directories_at(TMP_ROOT):
+		if d != str(OS.get_process_id()):
+			_rm_tree(TMP_ROOT + d + "/")
+
+static func _rm_tree(dir: String) -> void:
+	dir = dir if dir.ends_with("/") else dir + "/"
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir + f)
+	for d in DirAccess.get_directories_at(dir):
+		_rm_tree(dir + d)
+	DirAccess.remove_absolute(dir)
+
+func _finalize() -> void:
+	_release_lock()
+
 func _init() -> void:
+	_take_lock()
+	_sweep_tmp()
+	tmp_dir = TMP_ROOT + "%d/" % OS.get_process_id()
+	DirAccess.make_dir_recursive_absolute(tmp_dir)
 	OS.add_logger(_errs)
 	for t in [
 		"test_determinism_same_seed", "test_different_seeds_differ",
@@ -48,6 +143,7 @@ func _init() -> void:
 		"test_save_v3_roundtrip", "test_save_v2_migrates_to_v3",
 	]:
 		_cur = t
+		_beat()
 		_test_failed = false
 		var e0 := _errs.count
 		var t0 := Time.get_ticks_msec()
@@ -72,6 +168,7 @@ func _process(_delta: float) -> bool:
 			"test_build_mode_places_via_command", "test_map_view_picks_building",
 		"test_title_new_game_continue_game_over"]:
 		_cur = t
+		_beat()
 		_test_failed = false
 		var e0 := _errs.count
 		call(t)
@@ -111,6 +208,7 @@ func _run_files(prefix: String) -> void:
 			if not name.begins_with(prefix):
 				continue
 			_cur = f + ":" + name
+			_beat()
 			_test_failed = false
 			var e0 := _errs.count
 			obj.call(name, self)
@@ -281,7 +379,7 @@ func test_save_load_roundtrip() -> void:
 	a.rng.randi()   # advance the RNG so its state matters
 	for c in _script(): a.enqueue(c.duplicate())
 	for i in 100: a.step()
-	var path := "user://test_save.json"
+	var path := tmp_dir + "test_save.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
@@ -368,9 +466,9 @@ func _key_event(k: Key) -> InputEventKey:
 func _new_main():
 	var m = load("res://game/main.gd").new()
 	m.show_title = false                   # straight into a game, like --no-title
-	m.save_dir = "user://test_saves/"
+	m.save_dir = tmp_dir + "test_saves/"
 	root.add_child(m)
-	m.quick_path = "user://test_quick.json"
+	m.quick_path = tmp_dir + "test_quick.json"
 	return m
 
 func test_main_input_wiring() -> void:
@@ -419,7 +517,7 @@ func test_main_input_wiring() -> void:
 	m._unhandled_input(_key_event(KEY_F3))
 	check(m.hud.debug_label.visible, "F3 did not show the overlay")
 	m.queue_free()
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_quick.json"))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_dir + "test_quick.json"))
 
 func test_render_crosses_seam_smoothly() -> void:
 	var m = _new_main()
@@ -774,7 +872,7 @@ func test_save_v2_roundtrip() -> void:
 	var moving := 0
 	for ag in a.colony.agents:
 		moving += int(not ag.path.is_empty())
-	var path := "user://test_save_v2.json"
+	var path := tmp_dir + "test_save_v2.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
@@ -1139,7 +1237,7 @@ func test_save_v3_roundtrip() -> void:
 	a.enqueue(Commands.attack(a.tick + 20, true))
 	a.enqueue(Commands.move(a.tick + 40, -1, 0))   # still queued when saved
 	check(a.storm_t > 0 and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
-	var path := "user://test_save_v3.json"
+	var path := tmp_dir + "test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
 	check(text.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4
@@ -1250,9 +1348,9 @@ func test_map_view_picks_building() -> void:
 func test_title_new_game_continue_game_over() -> void:
 	# Controls lane: the title is now home screen -> world list -> Create New World / Play (one folder per world).
 	var m = load("res://game/main.gd").new()
-	m.save_dir = "user://test_saves/"
-	m.worlds_dir = "user://test_worlds_title/"
-	m.quick_path = "user://test_saves/quick.json"
+	m.save_dir = tmp_dir + "test_saves/"
+	m.worlds_dir = tmp_dir + "test_worlds_title/"
+	m.quick_path = tmp_dir + "test_saves/quick.json"
 	root.add_child(m)
 	check(m.title.visible and not m.playing, "no title screen")
 	var t0: int = m.sim.tick
@@ -1283,4 +1381,4 @@ func test_title_new_game_continue_game_over() -> void:
 	m.playing = false
 	m.queue_free()
 	m.world_store.delete_world(id)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_worlds_title/"))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_dir + "test_worlds_title/"))
