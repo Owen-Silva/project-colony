@@ -57,6 +57,7 @@ func _init() -> void:
 		else:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t + "  (%d ms)" % (Time.get_ticks_msec() - t0))
+	_run_files("test_")
 	# Scene-level tests need the tree running; they run on the first frame (_process below).
 
 var _scene_done := false
@@ -79,9 +80,45 @@ func _process(_delta: float) -> bool:
 		else:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t)
+	_run_files("scene_test_")
 	print("%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 	return false
+
+## Lane test files: every res://tests/test_*.gd (sorted by name) is loaded once; each method whose
+## name starts with `prefix` is called with this runner as its only argument (use t.check(cond, msg),
+## t.root for scene tests). "test_" methods run in _init (pure), "scene_test_" ones on the first frame.
+var _file_objs := {}
+func _run_files(prefix: String) -> void:
+	var files: Array = []
+	for f in DirAccess.get_files_at("res://tests"):
+		if f.begins_with("test_") and f.ends_with(".gd"):
+			files.append(f)
+	files.sort()
+	for f in files:
+		if not _file_objs.has(f):
+			var scr = load("res://tests/" + f)
+			_file_objs[f] = scr.new() if scr != null else null
+		var obj = _file_objs[f]
+		if obj == null:
+			failed += 1
+			printerr("FAIL %s: does not load" % f)
+			continue
+		for m in obj.get_script().get_script_method_list():
+			var name: String = m.name
+			if not name.begins_with(prefix):
+				continue
+			_cur = f + ":" + name
+			_test_failed = false
+			var e0 := _errs.count
+			obj.call(name, self)
+			if _errs.count > e0:
+				check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
+			if _test_failed:
+				failed += 1
+			else:
+				passed += 1
+			print(("FAIL " if _test_failed else "PASS ") + _cur)
 
 ## Each test counts once; any failed check inside marks it failed (and logs why).
 func check(cond: bool, msg: String) -> void:

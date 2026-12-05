@@ -1,4 +1,7 @@
 extends Node
+## Stage 1B: the run is at NIGHT (starts at dusk) on Hard with 3 shelters + 3 campfires lit,
+## grazer herds, natural night stalkers, a storm from 35% to ~68%, and the map view open from
+## 55% to 70% (panning, zooming). --shot saves night/storm/creature/map/title screenshots.
 ## --bench[=seconds]: a scripted colony on the east-west seam (storage, woodcutter, quarry,
 ## forager, sawmill, all staffed, 12 colonists) running at 3x. The hero watches it for the
 ## first half, then walks the old streaming route (east, zoomed out) while the colony keeps
@@ -16,8 +19,6 @@ var seconds := 40.0
 var shot := false
 var _t := 0.0
 var _deltas := PackedFloat32Array()
-var _shot_done := false
-var _zoom_shot_done := false
 var _start_laps := 0
 var _crossed := false
 var _ids := {}
@@ -29,19 +30,34 @@ const COLONISTS := 12
 const ROUTE := [
 	[0.00, Vector2i(0, 0), 3],
 	[0.25, Vector2i(0, 0), 2],      # colony in view, zoomed out a step
-	[0.55, Vector2i(1, 0), 2],      # walk east (3x speed), colony keeps running off-screen
-	[0.70, Vector2i(1, -1), 1],     # zoomed all the way out: most chunks on screen
-	[0.85, Vector2i(-1, 1), 1],
+	[0.70, Vector2i(1, 0), 2],      # (after the map view) walk east at 3x, colony keeps running
+	[0.80, Vector2i(1, -1), 1],     # zoomed all the way out: most chunks on screen
+	[0.90, Vector2i(-1, 1), 1],
 	[1.00, Vector2i(0, 0), 1],
 ]
+const MAP_FROM := 0.55
+const MAP_TO := 0.70
+const STORM_AT := 0.35
+const SHOTS := [[0.30, "bench_night"], [0.45, "bench_storm"], [0.53, "bench_creature"], [0.66, "bench_map"], [0.985, "bench_title"]]
+var _shots_done := {}
+var _storm_done := false
+var _stalker_done := false
+var _max_creatures := 0
+var _max_stalkers := 0
+var _max_lights := 0
+var _map_frames := 0
+var _storm_frames := 0
 
 func _ready() -> void:
 	_start_laps = main.laps
 	var sim = main.sim
 	var c = sim.colony
 	var h: Vector2i = c.home
+	sim.enqueue(Commands.set_difficulty(sim.tick, Defs.Difficulty.HARD))
 	var plan := [
 		["storage", h],
+		["shelter", h], ["shelter", h], ["shelter", h],
+		["campfire", h], ["campfire", h + Vector2i(8, 4)], ["campfire", h + Vector2i(-6, -6)],
 		["sawmill", h],
 		["woodcutter", _nearest(sim, [T.FOREST], h)],
 		["quarry", _nearest(sim, [T.ROCK, T.BOULDER], h)],
@@ -57,11 +73,17 @@ func _ready() -> void:
 		sim.step()
 		if c.building(id) != null:
 			c.debug_complete(id)
-			_ids[e[0]] = id
+			if Defs.BUILDINGS[e[0]].cap > 0:
+				_ids[e[0]] = id
 	c.add_colonists(COLONISTS - c.population())
 	for k in _ids:
 		sim.enqueue(Commands.set_workers(sim.tick, _ids[k], 2))
 	sim.enqueue(Commands.set_speed(sim.tick, 3))
+	sim.day_time = Defs.NIGHT_START - 30 * 12          # dusk: the whole run is night
+	var gp := _nearest(sim, [T.GRASS], h + Vector2i(10, -8))
+	for i in 3:                                      # two herds close by (on top of natural ones)
+		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(i, 0))
+		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(-12 + i, 14))
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
 
 ## Nearest tile of any of these terrains within 40 tiles (else `from`).
@@ -104,24 +126,49 @@ func _process(delta: float) -> void:
 			main.move_override = _unstick(step[1], delta)
 			if main.zoom != step[2]:
 				main._set_zoom(step[2])
+	var sim = main.sim
+	if not _storm_done and f >= STORM_AT:
+		_storm_done = true
+		sim.debug_storm(30 * 40)                       # 40 game s = ~13 s at 3x
+	if not _stalker_done and f >= 0.5:
+		_stalker_done = true                           # one guaranteed on screen for the shot
+		var ht: Vector2i = sim.hero_tile()
+		sim.creatures.spawn(Defs.Creature.STALKER, _nearest(sim, [T.GRASS, T.FOREST], ht + Vector2i(9, -3)))
+	if f >= MAP_FROM and f < MAP_TO and not main.map_view.visible:
+		main.open_map()
+	if f >= MAP_TO and main.map_view.visible:
+		main.close_map()
+	if main.map_view.visible:
+		_map_frames += 1
+		main.map_view.drag(Vector2(-40.0 * delta, 12.0 * delta))
+		if f >= 0.62 and main.map_view.ppt > 2.0:
+			main.map_view.zoom_at(main.map_view.size * 0.5, -1)
+	if sim.storm_t > 0:
+		_storm_frames += 1
+	_max_creatures = maxi(_max_creatures, sim.creatures.list.size())
+	_max_stalkers = maxi(_max_stalkers, sim.creatures.count(Defs.Creature.STALKER))
+	_max_lights = maxi(_max_lights, main.night.light_count)
+	if shot:
+		for e in SHOTS:
+			if f >= e[0] and not _shots_done.has(e[1]):
+				_shots_done[e[1]] = true
+				if e[1] == "bench_title":
+					main.title.open()
+					main.playing = false
+					continue
+				_save_shot(e[1])
+		if _shots_done.has("bench_title") and not _shots_done.has("bench_title_saved") and f >= 0.995:
+			_shots_done["bench_title_saved"] = true
+			_save_shot("bench_title")
 	if main.laps != _start_laps:
 		_crossed = true
-	if shot and not _shot_done and f >= 0.38 and main.selected_id == 0 and _ids.has("sawmill"):
-		main.select_building(_ids["sawmill"])     # show the building panel in the colony shot
-	if shot and not _shot_done and f >= 0.4:
-		_shot_done = true
-		var p := "user://bench_colony.png"
-		get_viewport().get_texture().get_image().save_png(p)
-		print("BENCH screenshot: " + ProjectSettings.globalize_path(p))
-	if shot and _shot_done and main.selected_id != 0 and f >= 0.45:
-		main.deselect()
-	if shot and not _zoom_shot_done and f >= 0.8:
-		_zoom_shot_done = true
-		var p2 := "user://bench_zoom1.png"
-		get_viewport().get_texture().get_image().save_png(p2)
-		print("BENCH screenshot: " + ProjectSettings.globalize_path(p2))
 	if _t >= seconds:
 		_finish()
+
+func _save_shot(name: String) -> void:
+	var p := "user://%s.png" % name
+	get_viewport().get_texture().get_image().save_png(p)
+	print("BENCH screenshot: " + ProjectSettings.globalize_path(p))
 
 ## If the hero is stuck against a building/water/mountain, turn (8 headings) so the walk
 ## keeps streaming new chunks instead of standing still.
@@ -165,4 +212,7 @@ func _finish() -> void:
 	print("BENCH colony: colonists=%d buildings=%d produced logs=%d stone=%d food=%d planks=%d stock=%s hunger=%d diffs=%d" % [
 		c.population(), c.buildings.size(), c.produced[0], c.produced[1], c.produced[2], c.produced[3],
 		str(c.stock), c.hunger, main.sim.world.diff_count()])
+	print("BENCH 1B: lights_mode=%s max_lights=%d max_creatures=%d max_stalkers=%d storm_frames=%d map_frames=%d map_chunks=%d night=%s colonists=%d sheltered=%d downed=%d hero_hp=%d" % [
+		main.night.mode, _max_lights, _max_creatures, _max_stalkers, _storm_frames, _map_frames, main.map_view.chunks_built,
+		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), main.sim.hero_hp])
 	get_tree().quit()
