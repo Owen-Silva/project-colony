@@ -138,11 +138,16 @@ func refresh(sim) -> void:
 		var row: HBoxContainer = rows[rule]
 		row.visible = st != "n/a"
 		var locked := st == "locked"
-		row.modulate = Color(1, 1, 1, 0.55) if locked else Color.WHITE
-		(lock_notes[rule] as Label).text = lock_text(sim, rule) if locked else ""
+		# locked: the row keeps its name and says what to research in place of its controls (keeps
+		# the building panel narrow); the controls stay disabled too
+		var note: Label = lock_notes[rule]
+		note.text = (("Auto-assign: " if rule == "auto_assign" else "") + lock_text(sim, rule)) if locked else ""
+		note.visible = locked
 		for ch in row.get_children():
 			if ch is Button:
 				(ch as Button).disabled = locked
+			if ch != note and ch != row.get_child(0) or (rule == "auto_assign" and ch != note):
+				(ch as Control).visible = not locked
 	# target
 	var r := Automation.output_res(c, b)
 	if r >= 0:
@@ -154,7 +159,6 @@ func refresh(sim) -> void:
 	# restock
 	var rv := _shown("restock", int(b.get("restock", 0)))
 	(values.restock as Label).text = "auto %d" % _default_cap(b) if rv <= 0 else str(rv)
-	minus.restock.disabled = minus.restock.disabled or rv <= 0
 	# priority
 	var pv := _shown("prio", Automation.prio(b))
 	for i in 3:
@@ -231,6 +235,7 @@ func _row(rule: String, text: String) -> HBoxContainer:
 	var note := _label(row, "")
 	note.name = "Lock"
 	note.add_theme_color_override(&"font_color", P.ROOF[1])
+	note.visible = false
 	rows[rule] = row
 	lock_notes[rule] = note
 	return row

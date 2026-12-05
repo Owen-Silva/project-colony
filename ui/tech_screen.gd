@@ -264,16 +264,21 @@ func refresh(sim) -> void:
 		bar.visible = st != State.DONE and tech.progress(id) > 0 or st == State.RESEARCHING
 		var card: Button = cards[id]
 		card.button_pressed = st == State.RESEARCHING
+		# available = the plain carved card (the inviting one); done = calmer, green-tinted with a green
+		# "Done"; locked = dark and faded; researching = pressed + the brass ring (drawn in _draw_wires)
 		match st:
 			State.DONE:
-				card.self_modulate = Color(1.0, 0.92, 0.62)
-				(p.name as Label).modulate = Color(1.0, 0.95, 0.75)
+				card.self_modulate = Color(0.72, 0.86, 0.66)
+				(p.name as Label).modulate = Color(1, 1, 1, 0.85)
+				(p.cost as Label).add_theme_color_override(&"font_color", P.STAMINA[3])
 			State.AVAILABLE, State.RESEARCHING:
 				card.self_modulate = Color.WHITE
 				(p.name as Label).modulate = Color.WHITE
+				(p.cost as Label).add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
 			_:
-				card.self_modulate = Color(0.62, 0.58, 0.66)
-				(p.name as Label).modulate = Color(1, 1, 1, 0.7)
+				card.self_modulate = Color(0.55, 0.5, 0.6)
+				(p.name as Label).modulate = Color(1, 1, 1, 0.65)
+				(p.cost as Label).add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
 		(p.icon as TextureRect).modulate = Color(1, 1, 1, 0.55) if st == State.LOCKED else Color.WHITE
 	var cur: String = tech.current
 	var line := "Researching: nothing. Pick a glowing card." if cur == "" else \
@@ -359,6 +364,7 @@ func _make_card(id: String) -> Button:
 	var cost_l := _light(row, "")
 	cost_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var badge := _light(row, "")
+	badge.clip_text = false
 	badge.add_theme_color_override(&"font_color", P.BRASS[3])
 	var icon := TextureRect.new()
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE

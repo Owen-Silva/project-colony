@@ -443,6 +443,8 @@ static func _draw_icon(o: CanvasItem, kind: String, rect: Rect2, col: Color, a: 
 	o.draw_texture_rect_region(art.atlas, Rect2(dst.position.round(), dst.size), Rect2(art.regions[name]), Color(1, 1, 1, a))
 
 func _draw_overlay() -> void:
+	if sim == null:                 # drawn before the first open (e.g. added visible by a tool)
+		return
 	var o := _overlay
 	var c = sim.colony
 	var r := float(Defs.COLONY_RADIUS)

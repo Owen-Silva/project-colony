@@ -103,7 +103,7 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 		var col: Color = colour.get(nid, OFF_COL if Power.is_consumer(b) else IDLE_COL)
 		o.draw_rect(rect.grow(1.0), P.INK, false, lw + 2.0)
 		o.draw_rect(rect.grow(1.0), col, false, lw)
-		if font != null and ppt >= 2.0:
+		if font != null and ppt >= 6.0:
 			var t := ""
 			if Power.is_generator(b):
 				t = "+%d" % c.power.output_of(b)
@@ -116,25 +116,32 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 		var b: Dictionary = f[0]
 		var rect: Rect2 = _rect(v, b)
 		var col := OFF_COL if f[1] == "no power" else LOW_COL
-		var p := rect.position + Vector2(rect.size.x, 0)
+		var p := rect.end                      # bottom-right corner: clear of the -N label above
 		var r := maxf(4.0, minf(rect.size.x, rect.size.y) * 0.22)
 		o.draw_circle(p, r + 1.5, P.INK)
 		o.draw_circle(p, r, col)
 		if font != null and r >= 5.0:
 			_text(o, font, font_size, p + Vector2(0, font_size * 0.35), "!" if f[1] == "no power" else "~", P.INK, false)
-	# supply / demand chip per network, on its first pole (else first member)
+	# supply / demand chip per network, centred under the box round all its members (clear of the
+	# per-building numbers above them)
 	if font != null and ppt >= 1.0:
 		for n in c.power.networks:
-			var at = null
-			for pid in (n.poles if not n.poles.is_empty() else n.members):
-				at = c.building(int(pid))
-				if at != null:
-					break
-			if at == null:
+			var box := Rect2()
+			var first := true
+			for mid in n.members + n.poles:
+				var mb = c.building(int(mid))
+				if mb == null:
+					continue
+				var r2: Rect2 = _rect(v, mb)
+				box = r2 if first else box.merge(r2)
+				first = false
+			if first:
 				continue
-			var rect: Rect2 = _rect(v, at)
-			_text(o, font, font_size, rect.get_center() + Vector2(0, rect.size.y * 0.5 + font_size),
-				"%d / %d" % [int(n.supply), int(n.demand)], colour.get(int(n.id), IDLE_COL))
+			var at := Vector2(box.get_center().x, box.end.y + font_size + 2.0)
+			var t := "%d / %d" % [int(n.supply), int(n.demand)]
+			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			o.draw_rect(Rect2(at - Vector2(w * 0.5 + 3.0, font_size * 0.85), Vector2(w + 6.0, font_size * 1.1)), Color(P.INK, 0.85))
+			_text(o, font, font_size, at, t, colour.get(int(n.id), IDLE_COL), false)
 
 static func _rect(v, b: Dictionary) -> Rect2:
 	var p: Vector2 = v.tile_pos_to_screen(b.x, b.y)
