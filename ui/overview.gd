@@ -41,11 +41,11 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	center.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(col, 6)
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 16)
+	GameTheme.set_sep(top, 8)
 	col.add_child(top)
 	_label(top, "Colony overview", 28)
 	var gap := Control.new()
@@ -55,10 +55,10 @@ func _init() -> void:
 	clock_label.add_theme_color_override("font_color", AMBER)
 
 	var cards := HBoxContainer.new()
-	cards.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(cards, 6)
 	col.add_child(cards)
 	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(left, 6)
 	cards.add_child(left)
 
 	var people := _card(left, "People")
@@ -72,7 +72,7 @@ func _init() -> void:
 		values[k] = _kv(around, k)
 
 	var mid := VBoxContainer.new()
-	mid.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(mid, 6)
 	cards.add_child(mid)
 	var stock := _card(mid, "Stock")
 	var sg := GridContainer.new()          # two resources per row; empty ones hidden (basics always show)
@@ -82,14 +82,14 @@ func _init() -> void:
 	stock.add_child(sg)
 	for r in Defs.RES_COUNT:
 		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 6)
-		h.custom_minimum_size = Vector2(140, 0)
+		GameTheme.set_sep(h, 3)
+		GameTheme.set_min(h, (Vector2(140, 0)) / 2.0)
 		sg.add_child(h)
 		var ic := TextureRect.new()
 		ic.texture = Inventory.good_icon(r)
 		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.custom_minimum_size = Vector2(22, 22)
+		GameTheme.set_min(ic, (Vector2(22, 22)) / 2.0)
 		h.add_child(ic)
 		var nm := _label(h, String(Defs.RES_NAMES[r]).capitalize(), 15)
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -222,18 +222,18 @@ func _card(parent: Control, head: String) -> VBoxContainer:
 	box.theme_type_variation = &"ResourceBar"
 	parent.add_child(box)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 5)
+	GameTheme.set_sep(v, 2)
 	box.add_child(v)
 	_label(v, head, 20).add_theme_color_override("font_color", AMBER)
 	return v
 
 func _kv(parent: Control, key: String) -> Label:
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(h, 6)
 	parent.add_child(h)
 	var k := _label(h, key, 17)
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	k.custom_minimum_size = Vector2(120, 0)
+	GameTheme.set_min(k, (Vector2(120, 0)) / 2.0)
 	k.modulate = Color(1, 1, 1, 0.8)
 	var v := _label(h, "-", 18)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -243,6 +243,6 @@ func _kv(parent: Control, key: String) -> Label:
 func _label(parent: Control, text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	GameTheme.set_font(l, 1 if size < 22 else 2)
 	parent.add_child(l)
 	return l

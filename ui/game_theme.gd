@@ -8,7 +8,8 @@ extends RefCounted
 ##   HealthBar -> ProgressBar ("background" / "fill")
 ##   TitleLogo -> Label
 ## Usage: GameTheme.apply(control) on every top-level Control (CanvasLayers break theme inheritance),
-## then control.theme_type_variation = &"GamePanel" etc.
+## then control.theme_type_variation = &"GamePanel" etc. The theme follows the window: scale_for(viewport)
+## (720p -> 2, 1080p -> 3) and a resize re-themes + re-applies set_font / set_min / set_sep tags.
 
 const ART_THEME_PATH := "res://ui/theme/game_theme.tres"   # first choice; any Theme .tres/.res in ui/theme/ also works
 const THEME_DIR := "res://ui/theme/"
@@ -27,23 +28,126 @@ const PAPER := Color(1.0, 0.96, 0.88)
 const AMBER := Color(0.93, 0.66, 0.29)
 const PLUM := Color(0.18, 0.14, 0.2)
 
-static var _theme: Theme
-static var _fallback := false
+const ART_THEME_SCRIPT := "res://ui/theme/game_theme.gd"   # builds the art theme at any integer ui_scale
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
-static func get_theme() -> Theme:
-	if _theme == null:
-		_theme = _load_art()
-		_fallback = _theme == null
-		if _fallback:
-			_theme = build_fallback()
-	return _theme
+static var _themes := {}          # ui_scale -> Theme
+static var _fallback := false
+## The HUD's current integer scale (art px -> screen px). Set by every Scaler on resize, so code
+## that lays out in art px can multiply by it. 720p -> 2, 1080p -> 3 (see scale_for).
+static var ui_scale := 2
+
+## floor(viewport height / 360), clamped 1..8: the HUD is laid out on a 640x360 art-px canvas.
+static func scale_for(viewport_size: Vector2) -> int:
+	return clampi(int(viewport_size.y / 360.0), 1, 8)
+
+## The UI theme for `scale` (art theme built in code when present, else the fallback; cached).
+static func get_theme(scale: int = -1) -> Theme:
+	if scale < 1:
+		scale = ui_scale
+	if _themes.has(scale):
+		return _themes[scale]
+	var t: Theme = null
+	if ResourceLoader.exists(ART_THEME_SCRIPT):
+		var sc = load(ART_THEME_SCRIPT)
+		if sc is Script and sc.has_method("get_theme"):   # static methods show up on the Script
+			t = sc.get_theme(scale)
+	if t == null:
+		t = _load_art()
+	_fallback = t == null
+	if _fallback:
+		t = build_fallback()
+	_themes[scale] = t
+	return t
 
 static func is_fallback() -> bool:
 	get_theme()
 	return _fallback
 
-static func apply(c: Control) -> void:
-	c.theme = get_theme()
+## Give `c` the theme for its viewport's scale, and keep it right on window resize: adds a Scaler
+## child that re-themes `c` and re-applies every scale-tagged font size / min size / separation
+## under it (set_font / set_min / set_sep). Returns the Scaler (signal `rescaled(scale)` for
+## code-placed offsets). Safe to call before `c` is in the tree.
+static func apply(c: Control) -> Node:
+	c.theme = get_theme(_guess_scale())
+	for ch in c.get_children():
+		if ch is Scaler:
+			return ch
+	var s := Scaler.new()
+	s.name = "ThemeScaler"
+	c.add_child(s)
+	return s
+
+## Font size = k x the pixel font's base size at the current scale (always a PixelFont multiple).
+static func set_font(c: Control, k: int = 1) -> void:
+	c.set_meta(&"gt_fs", k)
+	c.add_theme_font_size_override(&"font_size", PixelFont.size_for(ui_scale, k))
+
+## Minimum size in ART px (x ui_scale on screen).
+static func set_min(c: Control, art: Vector2) -> void:
+	c.set_meta(&"gt_min", art)
+	c.custom_minimum_size = art * ui_scale
+
+## Box separation in ART px (GridContainer: both h_ and v_separation).
+static func set_sep(c: Control, art: int) -> void:
+	c.set_meta(&"gt_sep", art)
+	_sep(c, art * ui_scale)
+
+static func _sep(c: Control, v: int) -> void:
+	if c is GridContainer:
+		c.add_theme_constant_override(&"h_separation", v)
+		c.add_theme_constant_override(&"v_separation", v)
+	else:
+		c.add_theme_constant_override(&"separation", v)
+
+## Art px -> screen px at the current scale.
+static func px(art: float) -> float:
+	return art * ui_scale
+
+static func _guess_scale() -> int:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		ui_scale = scale_for(tree.root.get_visible_rect().size)
+	return ui_scale
+
+## Re-apply every scale tag under `n` (fonts, min sizes, separations).
+static func rescale_tree(n: Node) -> void:
+	if n is Control:
+		var c := n as Control
+		if c.has_meta(&"gt_fs"):
+			c.add_theme_font_size_override(&"font_size", PixelFont.size_for(ui_scale, int(c.get_meta(&"gt_fs"))))
+		if c.has_meta(&"gt_min"):
+			c.custom_minimum_size = Vector2(c.get_meta(&"gt_min")) * ui_scale
+		if c.has_meta(&"gt_sep"):
+			_sep(c, int(c.get_meta(&"gt_sep")) * ui_scale)
+	for ch in n.get_children():
+		rescale_tree(ch)
+
+const _GT = preload("res://ui/game_theme.gd")   # self, for the inner class
+
+## Lives under a themed root Control; follows the viewport size.
+class Scaler extends Node:
+	signal rescaled(scale: int)
+	var scale := 0
+
+	func _ready() -> void:
+		get_viewport().size_changed.connect(_check)
+		_check.call_deferred()      # after the owner built its children
+
+	func _check() -> void:
+		var vp := get_viewport()
+		if vp == null:
+			return
+		var s := _GT.scale_for(vp.get_visible_rect().size)
+		_GT.ui_scale = s
+		if s == scale:
+			return
+		scale = s
+		var c := get_parent() as Control
+		if c != null:
+			c.theme = _GT.get_theme(s)
+			_GT.rescale_tree(c)
+		rescaled.emit(s)
 
 static func _load_art() -> Theme:
 	if ResourceLoader.exists(ART_THEME_PATH):

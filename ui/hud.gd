@@ -28,16 +28,17 @@ func _ready() -> void:
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	GameTheme.apply(root)
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _layout())
 	add_child(root)
-	debug_label = _label(Vector2(8, 170))      # below the clock card
+	debug_label = _label(Vector2.ZERO)
 	debug_label.visible = false
-	status_label = _label(Vector2(8, 6))
+	status_label = _label(Vector2.ZERO)
 	status_label.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	status_label.position = Vector2(-8, 6)
 	status_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_build_menu()
+	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
 		options = load(OPTIONS_PATH).new()
 		options.visible = false
@@ -48,10 +49,20 @@ func _ready() -> void:
 		if options.has_signal("closed"):
 			options.closed.connect(close_options)
 
+## Code-placed labels, in art px (re-run when the window's ui scale changes).
+func _layout() -> void:
+	var k := GameTheme.ui_scale
+	debug_label.position = Vector2(4, 85) * k      # below the clock card
+	status_label.offset_left = -4 * k               # anchored top-right, grows left from here
+	status_label.offset_right = -4 * k
+	status_label.offset_top = 3 * k
+	status_label.offset_bottom = 3 * k
+
 func _label(pos: Vector2) -> Label:
 	var l := Label.new()
+	l.theme_type_variation = &"HudLabel"        # reads over the world
 	l.position = pos
-	l.add_theme_font_size_override("font_size", 14)
+	GameTheme.set_font(l, 1)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(l)
 	return l
@@ -60,7 +71,7 @@ func _button(parent: Node, text: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.theme_type_variation = &"GameButton"
-	b.custom_minimum_size = Vector2(260, 40)
+	GameTheme.set_min(b, (Vector2(260, 40)) / 2.0)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
@@ -71,18 +82,18 @@ func _build_menu() -> void:
 	panel.visible = false
 	root.add_child(panel)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 22)
+	GameTheme.set_sep(h, 11)
 	panel.add_child(h)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)
+	GameTheme.set_sep(v, 5)
 	h.add_child(v)
 	var title := Label.new()
 	title.text = "Paused"
-	title.add_theme_font_size_override("font_size", 28)
+	title.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(title, 2)
 	v.add_child(title)
 	planet_label = Label.new()
-	planet_label.add_theme_font_size_override("font_size", 15)
-	planet_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	GameTheme.set_font(planet_label, 1)
 	v.add_child(planet_label)
 	_resume = _button(v, "Resume", func(): resume_pressed.emit())
 	_button(v, "Options", open_options)
@@ -91,7 +102,7 @@ func _build_menu() -> void:
 		quit_to_title.emit())
 	var keys := Label.new()
 	keys.text = "Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")
-	keys.add_theme_font_size_override("font_size", 12)
+	GameTheme.set_font(keys, 1)
 	keys.modulate = Color(1, 1, 1, 0.8)
 	h.add_child(keys)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)

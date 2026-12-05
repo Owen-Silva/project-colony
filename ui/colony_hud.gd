@@ -10,19 +10,22 @@ signal close_pressed
 signal slot_clicked(index: int)
 
 const Defs = preload("res://sim/defs.gd")
-const TileArt = preload("res://game/tile_art.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 
-const SLOT_PX := 52
 const NAME_SHOW_S := 2.0             # the selected slot's name fades after this long
+const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
+const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
+const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 
 var root: Control                    # every HUD control lives under this (one theme owner)
-var res_label: Label
-var _res_counts: Array = []          # one Label per resource
-var _res_icons: Array = []
+var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
+var _res_counts: Array = []          # one Label per resource (Res order)
+var _res_icons: Array = []           # one TextureRect per resource
+var _res_chips: Array = []           # icon + count box per resource
+var _res_seen: Array = []            # the colony has held some of it (stays shown after)
 var _res_bar: PanelContainer
-const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once you have some
 var hotbar_box: PanelContainer
 var slots: Array = []                # PanelContainer per slot
 var _slot_icons: Array = []
@@ -42,23 +45,21 @@ var _hint: Label
 var _items: Array = []
 var _selected := 0
 var _name_t := 0.0
+var _hotbar_col: VBoxContainer
 
-static var _icons := {}
-
+## A building kind's 16x16 UI icon (ArtSet; placeholder until the art lands).
 static func icon(kind: String) -> Texture2D:
 	if kind == "" or not Defs.BUILDINGS.has(kind):
 		return null
-	if not _icons.has(kind):
-		var s: Vector2i = Defs.BUILDINGS[kind].size
-		_icons[kind] = TileArt.build_building(kind, s.x, s.y)
-	return _icons[kind]
+	return Inventory.icon(kind)
 
 func _ready() -> void:
 	layer = 5
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	GameTheme.apply(root)
+	var scaler := GameTheme.apply(root)      # first: sets GameTheme.ui_scale for the build below
+	scaler.rescaled.connect(func(_s): _layout())
 	add_child(root)
 	_build_resource_bar()
 	_build_hotbar()
@@ -69,10 +70,26 @@ func _ready() -> void:
 	_tip_box.visible = false
 	root.add_child(_tip_box)
 	tip = _label(_tip_box, 13)
+	_layout()
+
+## Places everything that sits at code offsets (in art px, so 720p and 1080p look the same).
+func _layout() -> void:
+	var k := GameTheme.ui_scale
+	_res_bar.reset_size()
+	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * k)
+	_hotbar_col.reset_size()
+	_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * k)
+	pack_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	pack_box.offset_left = 6 * k
+	pack_box.offset_right = (6 + 125) * k
+	pack_box.offset_bottom = -(4 + 24 + 10 + 20) * k
+	pack_box.offset_top = pack_box.offset_bottom - 17 * k
+	panel.reset_size()
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 5 * k)
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
-	l.add_theme_font_size_override("font_size", size)
+	GameTheme.set_font(l, 1 if size < 22 else 2)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(l)
 	return l
@@ -82,62 +99,84 @@ func _button(parent: Node, text: String) -> Button:
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	b.theme_type_variation = &"GameButton"
-	b.add_theme_font_size_override("font_size", 14)
+	GameTheme.set_font(b, 1)
 	parent.add_child(b)
 	return b
 
+## Top strip: one chip (16x16 icon + count) per resource in a grid of RES_COLUMNS, colony status
+## below. Never-had stage 2 goods stay hidden until the colony first holds some (a young colony
+## shows one row of 4); with all 11 it is 2 rows, ~240 art px wide (~480 px at 720p), so it clears
+## the clock card on the left and the status text on the right at any ui scale.
 func _build_resource_bar() -> void:
 	var bar := PanelContainer.new()
 	_res_bar = bar
 	bar.theme_type_variation = &"ResourceBar"
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bar)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_sep(col, 1)
+	bar.add_child(col)
+	var row := GridContainer.new()               # two rows of up to RES_COLUMNS chips
+	row.columns = RES_COLUMNS
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_sep(row, 4)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.add_child(row)
-	var goods: Array = TileArt.build_goods()
+	col.add_child(row)
 	for r in Defs.RES_COUNT:
+		var chip := HBoxContainer.new()
+		GameTheme.set_sep(chip, 1)
+		chip.tooltip_text = String(Defs.RES_NAMES[r]).capitalize()
+		chip.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(chip)
 		var ic := TextureRect.new()
-		ic.texture = goods[r]
-		ic.custom_minimum_size = Vector2(24, 24)
+		ic.texture = Inventory.good_icon(r)
+		GameTheme.set_min(ic, Vector2(16, 16))
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.tooltip_text = Defs.RES_NAMES[r].capitalize()
-		row.add_child(ic)
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.mouse_filter = Control.MOUSE_FILTER_PASS
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.add_child(ic)
+		var l := _label(chip, 16)
+		l.text = "0"
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		_res_chips.append(chip)
 		_res_icons.append(ic)
-		var l := _label(row, 16)
-		l.custom_minimum_size = Vector2(34, 0)
 		_res_counts.append(l)
-	res_label = _label(row, 14)
-	bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 6)
-	bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_res_seen.append(r < BASIC_RES)
+		chip.visible = r < BASIC_RES
+	res_label = _label(col, 14)
+	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 func _build_hotbar() -> void:
 	var col := VBoxContainer.new()
+	_hotbar_col = col
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.alignment = BoxContainer.ALIGNMENT_END
-	col.add_theme_constant_override("separation", 4)
+	GameTheme.set_sep(col, 2)
 	root.add_child(col)
 	item_name = _label(col, 16)
+	item_name.theme_type_variation = &"HudLabel"
 	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hotbar_box = PanelContainer.new()
 	hotbar_box.theme_type_variation = &"SlotBar"
 	hotbar_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	col.add_child(hotbar_box)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
+	GameTheme.set_sep(row, 1)
 	hotbar_box.add_child(row)
 	for i in 9:
 		var s := PanelContainer.new()
 		s.theme_type_variation = &"Slot"
-		s.custom_minimum_size = Vector2(SLOT_PX, SLOT_PX)
 		s.mouse_filter = Control.MOUSE_FILTER_STOP
 		s.gui_input.connect(_on_slot_input.bind(i))
 		row.add_child(s)
 		var ic := TextureRect.new()
+		GameTheme.set_min(ic, Vector2(16, 16))
 		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		s.add_child(ic)
 		var n := _label(s, 12)
@@ -146,7 +185,6 @@ func _build_hotbar() -> void:
 		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		slots.append(s)
 		_slot_icons.append(ic)
-	col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 8)
 	col.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	col.grow_vertical = Control.GROW_DIRECTION_BEGIN
 
@@ -159,19 +197,13 @@ func _build_hotbar() -> void:
 	pr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pack_box.add_child(pr)
 	pack_label = _label(pr, 14)
-	_pack_bar = ProgressBar.new()
-	_pack_bar.theme_type_variation = &"HealthBar"
+	_pack_bar = ProgressBar.new()                 # the theme's slim carved bar
 	_pack_bar.show_percentage = false
-	_pack_bar.custom_minimum_size = Vector2(90, 14)
+	GameTheme.set_min(_pack_bar, Vector2(45, 7))
+	_pack_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pack_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_pack_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_pack_bar.add_theme_stylebox_override("fill", GameTheme._box(Color(0.93, 0.66, 0.29), GameTheme.INK, 3, 6, 0.0))
 	pr.add_child(_pack_bar)
-	pack_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	pack_box.offset_left = 12
-	pack_box.offset_right = 12 + 250
-	pack_box.offset_bottom = -(8 + SLOT_PX + 40)
-	pack_box.offset_top = pack_box.offset_bottom - 34
 	pack_box.visible = false
 
 func _on_slot_input(e: InputEvent, i: int) -> void:
@@ -210,25 +242,27 @@ func refresh(sim, selected_id: int) -> void:
 	var s: Array = c.stock
 	var relayout := false
 	for r in Defs.RES_COUNT:
-		_res_counts[r].text = str(s[r])
-		var show: bool = r < BASIC_RES or int(s[r]) > 0
-		relayout = relayout or show != _res_counts[r].visible
-		_res_counts[r].visible = show
-		_res_icons[r].visible = show
-	var t := "   Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.idle_count(), c.stock_total(), c.capacity()]
+		var n := int(s[r])
+		var txt := str(n)
+		relayout = relayout or _res_counts[r].text.length() != txt.length()
+		_res_counts[r].text = txt
+		_res_chips[r].modulate.a = 1.0 if n > 0 else 0.5      # empty but known: dimmed, still there
+		if n > 0:
+			_res_seen[r] = true
+		if _res_chips[r].visible != _res_seen[r]:
+			_res_chips[r].visible = _res_seen[r]
+			relayout = true
+	var t := status_text(c)
 	if c.storage_free() <= 0:
-		t += "  FULL!"
-		res_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+		res_label.add_theme_color_override("font_color", WARN)
 	else:
 		res_label.remove_theme_color_override("font_color")
-	if c.productivity() < 100:
-		t += "   Hungry: work %d%%" % c.productivity()
 	if res_label.text != t:
-		relayout = true
-	res_label.text = t
+		relayout = relayout or res_label.text.length() != t.length()
+		res_label.text = t
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
-		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 6)
+		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
 	pack_box.visible = Contract.has_pack(sim)
 	if pack_box.visible:
 		var tot := Contract.pack_total(sim)
@@ -236,21 +270,34 @@ func refresh(sim, selected_id: int) -> void:
 		pack_label.text = "Pack %d/%d " % [tot, lim]
 		_pack_bar.max_value = lim
 		_pack_bar.value = tot
-		pack_label.add_theme_color_override("font_color", Color(1.0, 0.6, 0.5) if tot >= lim else GameTheme.PAPER)
+		if tot >= lim:
+			pack_label.add_theme_color_override("font_color", WARN)
+		else:
+			pack_label.remove_theme_color_override("font_color")
 	if panel.visible:
 		show_building(sim, selected_id)
+
+## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
+static func status_text(c) -> String:
+	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.idle_count(), c.stock_total(), c.capacity()]
+	if c.storage_free() <= 0:
+		t += "  FULL!"
+	if c.productivity() < 100:
+		t += "   Hungry: work %d%%" % c.productivity()
+	return t
 
 func _build_panel() -> void:
 	panel = PanelContainer.new()
 	panel.theme_type_variation = &"GamePanel"
 	panel.visible = false
-	panel.custom_minimum_size = Vector2(250, 0)
+	GameTheme.set_min(panel, Vector2(125, 0))
 	root.add_child(panel)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
+	GameTheme.set_sep(v, 3)
 	panel.add_child(v)
 	_title = _label(v, 18)
-	_title.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
+	_title.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(_title, 2)
 	_info = _label(v, 13)
 	_workers_row = HBoxContainer.new()
 	v.add_child(_workers_row)
@@ -263,7 +310,6 @@ func _build_panel() -> void:
 	_hint = _label(v, 12)
 	_hint.modulate = Color(1, 1, 1, 0.75)
 	_button(v, "Close (Esc)").pressed.connect(func(): close_pressed.emit())
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
@@ -275,52 +321,8 @@ func show_building(sim, id: int) -> void:
 		return
 	panel.visible = true
 	var d: Dictionary = Defs.BUILDINGS[b.kind]
-	var lines: Array = []
-	if not b.done:
-		_title.text = d.name + " (construction site)"
-		var parts: Array = []
-		for r in Defs.RES_COUNT:
-			if d.cost[r] > 0:
-				parts.append("%d/%d %s" % [b.delivered[r], d.cost[r], Defs.RES_NAMES[r]])
-		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
-		lines.append("Built: %d%%" % int(100.0 * b.progress / (int(d.build) * 100)))
-		lines.append("Idle colonists haul and build.")
-	else:
-		_title.text = d.name
-		match b.kind:
-			"crate", "storage":
-				lines.append("Stores %d goods. Colony: %d/%d" % [int(d.store), c.stock_total(), c.capacity()])
-			"shelter":
-				lines.append("Sleeps %d colonists through cold nights and storms." % Defs.SHELTER_CAP)
-				var n := 0
-				for a in c.agents:
-					n += int(a.sh == b.id)
-				if sim.shelter_call():
-					lines.append("Tonight: %d/%d" % [n, Defs.SHELTER_CAP])
-			"campfire":
-				lines.append("Keeps colonists within %d tiles warm at night." % Defs.WARM_RADIUS)
-				lines.append("Night creatures won't enter its light (%d tiles)." % Defs.LIGHT_RADIUS)
-			"woodcutter", "quarry", "forager":
-				lines.append("Gathers within %d tiles." % int(d.radius))
-			"farm":
-				var grow := 0
-				var ripe := 0
-				for tk in b.field:
-					var p := Defs.key_tile(tk)
-					var tt: int = sim.world.tile(p.x, p.y)
-					grow += int(tt == Defs.Terrain.CROP)
-					ripe += int(tt == Defs.Terrain.RIPE)
-				lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
-			"sawmill":
-				lines.append("Logs waiting: %d (+%d coming)" % [b.inp[Defs.Res.LOGS], b.inp_inc[Defs.Res.LOGS]])
-				lines.append("1 log -> %d planks" % Defs.SAWMILL_PLANKS_PER_LOG)
-		var held: Array = []
-		for r in Defs.RES_COUNT:
-			if b.out[r] > 0:
-				held.append("%d %s" % [b.out[r], Defs.RES_NAMES[r]])
-		if not held.is_empty():
-			lines.append("Waiting for haulers: " + ", ".join(held))
-	_info.text = "\n".join(lines)
+	_title.text = d.name + ("" if b.done else " (construction site)")
+	_info.text = "\n".join(building_lines(sim, b))
 	var cap := int(d.cap)
 	_workers_row.visible = b.done and cap > 0
 	_workers_label.text = " %d / %d " % [b.workers, cap]
@@ -328,9 +330,90 @@ func show_building(sim, id: int) -> void:
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click on it to take it down (refund)." if b.done else "Or hold left click on it to cancel."
 
+static func _rname(r: int) -> String:
+	return String(Defs.RES_NAMES[r])
+
+## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
+## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.
+## Farm and campfire have no data key (the sim special-cases them by kind too).
+static func building_lines(sim, b: Dictionary) -> Array:
+	var c = sim.colony
+	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var lines: Array = []
+	if not b.done:
+		var parts: Array = []
+		for r in Defs.RES_COUNT:
+			if d.cost[r] > 0:
+				parts.append("%d/%d %s" % [b.delivered[r], d.cost[r], _rname(r)])
+		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
+		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, int(d.build) * 100)))
+		lines.append("Idle colonists haul and build.")
+		return lines
+	if d.has("store"):
+		lines.append("Holds %d goods. Colony storage: %d/%d%s" % [int(d.store), c.stock_total(), c.capacity(),
+			"  FULL" if c.storage_free() <= 0 else ""])
+	if d.has("beds"):
+		var beds := int(d.beds)
+		var used := 0
+		for a in c.agents:
+			used += int(a.sh == b.id)
+		lines.append("Beds used: %d/%d%s" % [used, beds, "  (sheltering now)" if sim.shelter_call() else "  (nights and storms)"])
+		lines.append("Colony: %d colonists, %d beds" % [c.population(), c.housing_capacity()])
+	if d.has("gather"):
+		var got: Array = []
+		for tt in d.gather:
+			if Defs.GATHER.has(tt):
+				var nm := _rname(int(Defs.GATHER[tt][0]))
+				if not got.has(nm):
+					got.append(nm)
+		lines.append("Gathers %s within %d tiles." % [" and ".join(got), int(d.get("radius", 0))])
+	if b.kind == "farm":
+		var grow := 0
+		var ripe := 0
+		for tk in b.field:
+			var p := Defs.key_tile(tk)
+			var tt: int = sim.world.tile(p.x, p.y)
+			grow += int(tt == Defs.Terrain.CROP)
+			ripe += int(tt == Defs.Terrain.RIPE)
+		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
+		if c.grows_wheat():
+			lines.append("Harvests: wheat (mill + bakery staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
+		else:
+			lines.append("Harvests: food (wheat needs a staffed mill + bakery)")
+	if b.kind == "campfire":
+		lines.append("Keeps colonists within %d tiles warm at night." % Defs.WARM_RADIUS)
+		lines.append("Night creatures won't enter its light (%d tiles)." % Defs.LIGHT_RADIUS)
+	if d.has("recipe"):
+		var rc: Dictionary = d.recipe
+		var i_r := int(rc["in"])
+		var o_r := int(rc["out"])
+		lines.append("%s waiting: %d/%d (+%d coming)" % [_rname(i_r).capitalize(), int(b.inp[i_r]),
+			int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)), int(b.inp_inc[i_r])])
+		lines.append("%d %s -> %d %s (%.0f s per worker)" % [int(rc.in_n), _rname(i_r), int(rc.out_n), _rname(o_r),
+			float(rc.ticks) / Defs.TICK_RATE])
+		if int(b.inp[i_r]) + int(b.inp_inc[i_r]) < int(rc.in_n) and int(c.stock[i_r]) < int(rc.in_n):
+			lines.append("Needs %s in storage." % _rname(i_r))
+	if d.has("pen"):
+		var herd := int(b.get("herd", 0))
+		var pen := int(d.pen)
+		var inc := int(b.get("herd_inc", 0))
+		lines.append("Sheep: %d/%d in the pen%s" % [herd, pen, "  (+%d being led in)" % inc if inc > 0 else ""])
+		lines.append("Fleeces ready: %d/%d" % [int(b.get("fleece", 0)), Defs.FLEECE_CAP])
+		if herd >= 2 and herd + inc < pen:
+			lines.append("Next lamb in ~%d s" % ceili(float(Defs.BREED_SECONDS - int(b.get("breed", 0))) / (herd / 2)))
+		if herd > 0 and int(b.get("fleece", 0)) < Defs.FLEECE_CAP:
+			lines.append("Next fleece in ~%d s" % ceili(float(Defs.WOOL_GROW_SECONDS - int(b.get("wool_t", 0))) / herd))
+	var held: Array = []
+	for r in Defs.RES_COUNT:
+		if b.out[r] > 0:
+			held.append("%d %s" % [b.out[r], _rname(r)])
+	if not held.is_empty():
+		lines.append("Waiting for haulers: " + ", ".join(held))
+	return lines
+
 func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
 	tip.text = text
 	_tip_box.reset_size()
-	_tip_box.position = at + Vector2(18, 14)
-	tip.add_theme_color_override("font_color", Color(0.75, 1.0, 0.75) if ok else Color(1.0, 0.6, 0.55))
+	_tip_box.position = at + Vector2(GameTheme.px(9), GameTheme.px(7))
+	tip.add_theme_color_override("font_color", Color(0.2, 0.42, 0.12) if ok else WARN)

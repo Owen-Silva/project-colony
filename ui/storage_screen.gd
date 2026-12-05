@@ -54,7 +54,7 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	center.add_child(panel)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(col, 6)
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
@@ -66,7 +66,7 @@ func _init() -> void:
 	_label(top, "Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
 
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 14)
+	GameTheme.set_sep(cols, 7)
 	col.add_child(cols)
 	var goods: Array = []          # icons come from Inventory.good_icon (placeholders for undrawn goods)
 	pack_head = _column(cols, "Pack", goods, pack_count, dep1, dep_all, "Deposit 1", "Deposit all", "Pack_")
@@ -84,11 +84,11 @@ func _init() -> void:
 
 	note = _label(col, NO_PACK_NOTE, 15)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size = Vector2(600, 0)
+	GameTheme.set_min(note, (Vector2(600, 0)) / 2.0)
 	note.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
 	deposit_all_btn = _button(col, "Deposit all", 22)
 	deposit_all_btn.name = "DepositAll"
-	deposit_all_btn.custom_minimum_size = Vector2(0, 52)
+	GameTheme.set_min(deposit_all_btn, (Vector2(0, 52)) / 2.0)
 	deposit_all_btn.pressed.connect(deposit_everything)
 	root.visible = false
 
@@ -188,7 +188,7 @@ func _column(parent: Control, head: String, goods: Array, counts: Array, a: Arra
 	box.mouse_filter = Control.MOUSE_FILTER_STOP
 	parent.add_child(box)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
+	GameTheme.set_sep(v, 4)
 	box.add_child(v)
 	var h := _label(v, head, 20)
 	h.add_theme_color_override("font_color", Color(1.0, 0.82, 0.45))
@@ -206,12 +206,12 @@ func _column(parent: Control, head: String, goods: Array, counts: Array, a: Arra
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.custom_minimum_size = Vector2(28, 28)
+		GameTheme.set_min(icon, (Vector2(28, 28)) / 2.0)
 		grid.add_child(icon)
 		var nm := _label(grid, String(Defs.RES_NAMES[r]).capitalize(), 17)
-		nm.custom_minimum_size = Vector2(92, 0)
+		GameTheme.set_min(nm, (Vector2(92, 0)) / 2.0)
 		var c := _label(grid, "0", 19)
-		c.custom_minimum_size = Vector2(44, 0)
+		GameTheme.set_min(c, (Vector2(44, 0)) / 2.0)
 		c.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		c.name = prefix + String(Defs.RES_IDS[r])
 		counts.append(c)
@@ -224,7 +224,7 @@ func _column(parent: Control, head: String, goods: Array, counts: Array, a: Arra
 func _label(parent: Control, text: String, size: int) -> Label:
 	var l := Label.new()
 	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	GameTheme.set_font(l, 1 if size < 22 else 2)
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	parent.add_child(l)
 	return l
@@ -233,7 +233,7 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.theme_type_variation = &"GameButton"
-	b.add_theme_font_size_override("font_size", size)
-	b.custom_minimum_size = Vector2(0, 34)
+	GameTheme.set_font(b, 1 if size < 22 else 2)
+	GameTheme.set_min(b, (Vector2(0, 34)) / 2.0)
 	parent.add_child(b)
 	return b
