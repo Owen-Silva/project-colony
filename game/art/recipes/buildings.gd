@@ -74,10 +74,16 @@ static func _outline(im: Image, ink: Color) -> void:
 	out.blend_rect(im, r, Vector2i.ZERO)
 	im.copy_from(out)
 
-## Outline a part layer in INK and paste it onto `dst`.
+## Outline a part layer in INK and paste it onto `dst`. Works on the layer's used rect (+1 px for the
+## outline) only: same pixels as outlining the whole canvas, a fraction of the work on big canvases.
 static func _stamp(dst: Image, lay: Image) -> void:
-	_outline(lay, P.INK)
-	Px.paste(dst, lay, 0, 0)
+	var u := lay.get_used_rect()
+	if u.size.x <= 0 or u.size.y <= 0:
+		return
+	u = u.grow(1).intersection(Rect2i(Vector2i.ZERO, lay.get_size()))
+	var sub := lay.get_region(u)
+	_outline(sub, P.INK)
+	dst.blend_rect(sub, Rect2i(Vector2i.ZERO, u.size), u.position)
 
 static func _pv(a: Array) -> PackedVector2Array:
 	var out := PackedVector2Array()
