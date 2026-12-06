@@ -14,7 +14,6 @@ const INFL_OFF_BP := 500
 const DEFL_ON_BP := -200             # DEFLATION news under -2 %/yr, cleared above 0
 const MIN_DAYS_NEWS := 6
 const CONF_EMA_BP := 2500
-const U_NAT_BP := 500
 
 ## Extra indicators (model 6.1) not in DE.Ind yet (PROPOSED additions; ids are stats-local, >= 100).
 const X_VAC_BP := 100                # open jobs / (jobs + open jobs)
@@ -232,7 +231,7 @@ func _extras(e, k: int) -> void:
 	xind[X_HOUSING_VAC_BP - 100] = F.ratio_bp(beds - e.households.pop_total(), beds) if beds > 0 else 0
 	var l_then: int = loans_r[_slot(k)] if dn > k else 0
 	xind[X_CREDIT_BP - 100] = F.ratio_bp(e.ledger.loans_total - l_then, l_then) if l_then > 0 else 0
-	var full: int = lf * (DE.BP - U_NAT_BP) / DE.BP
+	var full: int = lf * (DE.BP - DE.U_NAT_BP) / DE.BP
 	xind[X_GAP_BP - 100] = F.ratio_bp(emp - full, full) if full > 0 else 0
 	# Confidence: income growth, unemployment trend and tier 1-2 satisfaction, 0..100.
 	var u: int = F.ratio_bp(lf - emp, lf) if lf > 0 else 0
@@ -240,7 +239,7 @@ func _extras(e, k: int) -> void:
 	for c in DE.WORK_CLS:
 		s12 += (e.households.sat[c * DE.TIERS] + e.households.sat[c * DE.TIERS + 1]) / 2
 	s12 /= DE.WORK_CLS
-	var raw: int = clampi(50 + ind[DE.Ind.GDP_GROWTH_BP] / 100 - (u - u_prev) / 20 - (u - U_NAT_BP) / 100 + (s12 - 9000) / 200, 0, 100)
+	var raw: int = clampi(50 + ind[DE.Ind.GDP_GROWTH_BP] / 100 - (u - u_prev) / 20 - (u - DE.U_NAT_BP) / 100 + (s12 - 9000) / 200, 0, 100)
 	xind[X_CONF - 100] = F.ema(xind[X_CONF - 100], raw, CONF_EMA_BP)
 	u_prev = u
 
@@ -309,7 +308,7 @@ func why(id: int) -> Array:
 			var r: int = e.bank.rate_bp()
 			items = [[DE.Cause.RATE, r - 400, {"rate_bp": r, "neutral_bp": 400}],
 				[DE.Cause.DEMAND_UP if ind[DE.Ind.INFL_BP] > 200 else DE.Cause.DEMAND_DOWN, ind[DE.Ind.INFL_BP] - 200, {"infl_bp": ind[DE.Ind.INFL_BP]}],
-				[DE.Cause.DEMAND_DOWN, e.indicator(DE.Ind.U_BP) - U_NAT_BP, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
+				[DE.Cause.DEMAND_DOWN, e.indicator(DE.Ind.U_BP) - DE.U_NAT_BP, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
 		DE.Ind.TREASURY, DE.Ind.GOV_DEBT, DE.Ind.DEBT_GDP_BP:
 			items = _why_budget(e)
 			if id == DE.Ind.DEBT_GDP_BP:
@@ -344,7 +343,7 @@ func why(id: int) -> Array:
 			items.append([DE.Cause.CREDIT_EASY, -e.ledger.flow(DE.Tag.LEND, DE.PER_QUARTER), {"tag": "lend"}])
 		X_CONF:
 			items = [[DE.Cause.EARNINGS, ind[DE.Ind.GDP_GROWTH_BP] / 100, {"growth_bp": ind[DE.Ind.GDP_GROWTH_BP]}],
-				[DE.Cause.DEMAND_DOWN, -(e.indicator(DE.Ind.U_BP) - U_NAT_BP) / 100, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
+				[DE.Cause.DEMAND_DOWN, -(e.indicator(DE.Ind.U_BP) - DE.U_NAT_BP) / 100, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
 			items.append_array(_why_unemployment(e))
 		X_RENT:
 			return e.market.why_price(DE.good("shelter"))

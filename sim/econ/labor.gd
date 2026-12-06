@@ -6,18 +6,6 @@ extends "res://sim/econ/econ_module.gd"
 ## market wage moves on a Phillips rule: tight market (vacancies over unemployment) up, slack down (sticky), cost of
 ## living passed through, minimum wage as a floor. Every hire, layoff and wage move is logged with its cause.
 
-# --- L2 tunables. PROPOSED for defs_econ.gd (L1 owns DE; exact lines in the L2 report).
-const QUIT_BP := 80                   # base turnover per day (0.8 % of workers look around)
-const U_NAT_BP := 500                 # unemployment where wages are flat with no vacancies
-const K_WAGE_BP := 800                # daily wage move per 100 % labour-market tightness (0.08)
-const K_INDEX_BP := 3000              # share of the day's CPI change passed into wages
-const WAGE_UP_MAX_BP := 100           # per day
-const WAGE_DOWN_MAX_BP := 15          # per day (wages are sticky down)
-const DOWN_STICKY_BP := 2000          # downward pressure counts a fifth ...
-const U_CUT_BP := 800                 # ... and only once unemployment is above 8 %
-const WAGE_LOG_BP := 200              # WAGE_MOVE news once a class's unlogged drift reaches 2 %
-const WEEK_KEEP_BP := 8571            # decaying weekly tallies keep 6/7 a day
-
 const W := DE.WORK_CLS
 
 # --- Saved state -----------------------------------------------------------------------------------------------
@@ -134,7 +122,7 @@ func match_day(_d: int) -> void:
 			if wk <= 0:
 				continue
 			var f_bp: int = clampi(DE.BP + 3 * (mk - em_wage[i]) * DE.BP / mk, 2000, 30000)
-			var q: int = wk * QUIT_BP * f_bp / (DE.BP * DE.BP)
+			var q: int = wk * DE.QUIT_BP * f_bp / (DE.BP * DE.BP)
 			em_work[i] = wk - q
 			quits += q
 		pool += quits
@@ -164,15 +152,15 @@ func match_day(_d: int) -> void:
 		hh.emp_c[c] = mini(emp, hh.lf_c[c])
 		vac_c[c] = vsum - hires
 		# Weekly tallies (why) and the day's news.
-		quit_w[c] = quit_w[c] * WEEK_KEEP_BP / DE.BP + quits
-		hire_w[c * 2] = hire_w[c * 2] * WEEK_KEEP_BP / DE.BP + (hires - pub_h)
-		hire_w[c * 2 + 1] = hire_w[c * 2 + 1] * WEEK_KEEP_BP / DE.BP + pub_h
+		quit_w[c] = quit_w[c] * DE.WEEK_KEEP_BP / DE.BP + quits
+		hire_w[c * 2] = hire_w[c * 2] * DE.WEEK_KEEP_BP / DE.BP + (hires - pub_h)
+		hire_w[c * 2 + 1] = hire_w[c * 2 + 1] * DE.WEEK_KEEP_BP / DE.BP + pub_h
 		var lay_tot := 0
 		var lay_top := DE.Cause.NONE
 		var lay_best := 0
 		for k in DE.CAUSE_COUNT:
 			var x: int = lay_d[c * DE.CAUSE_COUNT + k]
-			lay_w[c * DE.CAUSE_COUNT + k] = lay_w[c * DE.CAUSE_COUNT + k] * WEEK_KEEP_BP / DE.BP + x
+			lay_w[c * DE.CAUSE_COUNT + k] = lay_w[c * DE.CAUSE_COUNT + k] * DE.WEEK_KEEP_BP / DE.BP + x
 			lay_d[c * DE.CAUSE_COUNT + k] = 0
 			lay_tot += x
 			if x > lay_best:
@@ -191,13 +179,13 @@ func match_day(_d: int) -> void:
 func _move_wage(e, c: int, lf: int, emp: int, unfilled: int, cpi_bp: int) -> void:
 	var u_bp := F.ratio_bp(lf - emp, lf)
 	var v_bp := F.ratio_bp(unfilled, lf)
-	var tight := F.mulbp(v_bp - u_bp + U_NAT_BP, K_WAGE_BP)
+	var tight := F.mulbp(v_bp - u_bp + DE.U_NAT_BP, DE.K_WAGE_BP)
 	if tight < 0:
-		tight = F.mulbp(mini(0, v_bp - u_bp + U_CUT_BP), K_WAGE_BP)
-		tight = F.mulbp(tight, DOWN_STICKY_BP)
+		tight = F.mulbp(mini(0, v_bp - u_bp + DE.U_CUT_BP), DE.K_WAGE_BP)
+		tight = F.mulbp(tight, DE.DOWN_STICKY_BP)
 	# Cost of living: workers ask for raises when prices rise; nobody takes a cut because prices fell.
-	var index := F.mulbp(maxi(0, cpi_bp), K_INDEX_BP)
-	var mv: int = clampi(tight + index, -WAGE_DOWN_MAX_BP, WAGE_UP_MAX_BP)
+	var index := F.mulbp(maxi(0, cpi_bp), DE.K_INDEX_BP)
+	var mv: int = clampi(tight + index, -DE.WAGE_DOWN_MAX_BP, DE.WAGE_UP_MAX_BP)
 	var old: int = wage_c[c]
 	var nw: int = maxi(1, F.mulbp(old, DE.BP + mv))
 	var floor_term := 0
@@ -207,13 +195,13 @@ func _move_wage(e, c: int, lf: int, emp: int, unfilled: int, cpi_bp: int) -> voi
 			floor_term = F.ratio_bp(mw - nw, maxi(1, nw))
 			nw = mw
 	wage_c[c] = nw
-	wterm_w[c * 3] = wterm_w[c * 3] * WEEK_KEEP_BP / DE.BP + tight
-	wterm_w[c * 3 + 1] = wterm_w[c * 3 + 1] * WEEK_KEEP_BP / DE.BP + index
-	wterm_w[c * 3 + 2] = wterm_w[c * 3 + 2] * WEEK_KEEP_BP / DE.BP + floor_term
+	wterm_w[c * 3] = wterm_w[c * 3] * DE.WEEK_KEEP_BP / DE.BP + tight
+	wterm_w[c * 3 + 1] = wterm_w[c * 3 + 1] * DE.WEEK_KEEP_BP / DE.BP + index
+	wterm_w[c * 3 + 2] = wterm_w[c * 3 + 2] * DE.WEEK_KEEP_BP / DE.BP + floor_term
 	if nw == old:
 		return
 	wdrift[c] += F.ratio_bp(nw - old, old)
-	if absi(wdrift[c]) >= WAGE_LOG_BP:
+	if absi(wdrift[c]) >= DE.WAGE_LOG_BP:
 		var why := DE.Cause.POLICY
 		if floor_term == 0:
 			if absi(index) > absi(tight):

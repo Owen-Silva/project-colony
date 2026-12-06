@@ -7,29 +7,6 @@ extends "res://sim/econ/econ_module.gd"
 ## shelter, clothing -> household goods -> luxury, leisure). Participation follows the wage over the reservation
 ## wage; migration (bounded) follows satisfaction, jobs and free beds. Every pop move is logged with its cause.
 
-# --- L2 tunables. PROPOSED for defs_econ.gd (L1 owns DE; exact lines in the L2 report).
-const BASE_SAVE_BP := [500, 800, 1200, 3000]   # saving rate out of income by class
-const K_RATE_SAVE_BP := 5000          # +0.5 bp saving per bp of policy rate above neutral
-const R_NEUTRAL_BP := 400
-const K_UNC_SAVE_BP := 5000           # +0.5 bp saving per bp of the class's unemployment above U_NAT
-const SAVE_MIN_BP := 0
-const SAVE_MAX_BP := 6000
-const BUFFER_DAYS := 6                # deposits kept back: 6 days of tier 1-2 needs
-const MPC_WEALTH_BP := [300, 300, 300, 20]   # share of deposits above the buffer spent per day (owners invest)
-const LUX_MAX_X := 30                 # tier 4 absorbs leftover budget up to 30 x its base per-capita need
-const INC_EMA_BP := 5000
-const K_PART_BP := 2000               # participation moves 0.2 bp per bp of (wage / reservation - 1)
-const PART_STEP_BP := 50              # participation moves at most 0.5 pt a day
-const RESERV_DEP := 18000             # reservation wage covers tier 1-2 needs for 1.8 people (dependants)
-const RESERV_BENEFIT_BP := 12000      # ... and at least 1.2 x the unemployment benefit
-const MIGR_MAX_BP := 30               # net migration at most 0.3 % of a class a day (contract bound: 2 %)
-const MIGR_SAT_OK_BP := 9000          # tier 1-2 satisfaction above this pulls people in
-const K_MIGR_SAT_BP := 100            # migration bp per bp of satisfaction gap ...
-const K_MIGR_U_BP := 300              # ... and per bp of unemployment gap (U_NAT - u)
-const U_NAT_BP := 500
-const MIGR_PUSH_U_BP := 800          # unemployment pushes people out only above this (= labor.U_CUT_BP: pay is being cut)
-const TRAIN_MAX_BP := 20              # class mobility: at most 0.2 % of the source class a day (at least 1 worker)
-
 const W := DE.WORK_CLS
 const NEED_N := 6                     # DE.NEEDS rows
 
@@ -209,7 +186,7 @@ func consume_hour(h: int) -> void:
 		spent_d[c] += bal0[c] - led.bal(DE.ACC_HH + c)
 
 ## Engel curve: once the waterfall is funded, what is left of the hour's budget goes to tier 4 (luxury, leisure) in
-## proportion to their base value, up to LUX_MAX_X times the base need. Richer towns buy more, not save everything.
+## proportion to their base value, up to DE.LUX_MAX_X times the base need. Richer towns buy more, not save everything.
 ## Spillover (substitution under rationing): the share meant for a tier-4 good that is sold out this hour goes to the
 ## tier-4 goods still on offer, in a second pass. Without it, a vanished good (whose price climbs while nobody can
 ## supply it) would draw an ever larger share of every budget into money that is never spent.
@@ -239,7 +216,7 @@ func _luxury_hour(m, hr: int, mult: int, left: PackedInt64Array, value: PackedIn
 			var vbp: int = F.muldiv(int(DE.NEEDS[n].per_cap_mu) * m.prices[g], DE.BP, tot_v)
 			var any := false
 			for c in DE.CLS_COUNT:
-				var day_cap: int = pop_c[c] * int(DE.NEEDS[n].per_cap_mu) * (LUX_MAX_X - 1)
+				var day_cap: int = pop_c[c] * int(DE.NEEDS[n].per_cap_mu) * (DE.LUX_MAX_X - 1)
 				var cap_h: int = (day_cap * (hr + 1) / 24 - day_cap * hr / 24) / 1000 - bought[n * DE.CLS_COUNT + c]
 				qty[c] = maxi(0, mini(cap_h, F.mulbp(share[c], vbp) / maxi(1, unit)))
 				any = any or qty[c] > 0
@@ -271,7 +248,7 @@ func day_close(_d: int) -> void:
 	for c in DE.CLS_COUNT:
 		var bal: int = led.bal(DE.ACC_HH + c)
 		var inc: int = bal - dep_open[c] + spent_d[c]
-		inc_ema[c] = F.ema(inc_ema[c], maxi(0, inc), INC_EMA_BP)
+		inc_ema[c] = F.ema(inc_ema[c], maxi(0, inc), DE.INC_EMA_BP)
 		dep_open[c] = bal
 		spent_d[c] = 0
 		for t in DE.TIERS:
@@ -292,11 +269,11 @@ func _participation(e) -> void:
 	for c in W:
 		if pop_c[c] <= 0:
 			continue
-		var reserv: int = maxi(need2 * RESERV_DEP / DE.BP, benefit * RESERV_BENEFIT_BP / DE.BP)
+		var reserv: int = maxi(need2 * DE.RESERV_DEP / DE.BP, benefit * DE.RESERV_BENEFIT_BP / DE.BP)
 		var w: int = e.labor.wage(c)
 		var gap := F.ratio_bp(w - reserv, maxi(1, reserv))
-		var target: int = clampi(DE.PARTICIPATION_BP + F.mulbp(gap, K_PART_BP), DE.PARTICIPATION_MIN_BP, DE.PARTICIPATION_MAX_BP)
-		part_bp[c] = clampi(target, part_bp[c] - PART_STEP_BP, part_bp[c] + PART_STEP_BP)
+		var target: int = clampi(DE.PARTICIPATION_BP + F.mulbp(gap, DE.K_PART_BP), DE.PARTICIPATION_MIN_BP, DE.PARTICIPATION_MAX_BP)
+		part_bp[c] = clampi(target, part_bp[c] - DE.PART_STEP_BP, part_bp[c] + DE.PART_STEP_BP)
 		lf_c[c] = clampi(pop_c[c] * part_bp[c] / DE.BP, emp_c[c], pop_c[c])
 
 ## Class mobility (model 3.2 LAB -> SKL -> PRO by training): while a class has more unfilled vacancies than
@@ -314,12 +291,12 @@ func _train(e) -> void:
 			var src := c - 1
 			if unemp(src) <= 0:
 				src = DE.Cls.LAB
-			var k: int = mini(gap, mini(unemp(src), maxi(1, pop_c[src] * TRAIN_MAX_BP / DE.BP)))
+			var k: int = mini(gap, mini(unemp(src), maxi(1, pop_c[src] * DE.TRAIN_MAX_BP / DE.BP)))
 			if k > 0:
 				_move_cls(e, src, c, k, DE.Cause.SHORTAGE)
 		elif gap < 0 and prem < base:
-			var surplus: int = unemp(c) - lf_c[c] * U_NAT_BP / DE.BP
-			var k: int = mini(surplus, maxi(1, pop_c[c] * TRAIN_MAX_BP / DE.BP))
+			var surplus: int = unemp(c) - lf_c[c] * DE.U_NAT_BP / DE.BP
+			var k: int = mini(surplus, maxi(1, pop_c[c] * DE.TRAIN_MAX_BP / DE.BP))
 			if k > 0:
 				_move_cls(e, c, c - 1, k, DE.Cause.DEMAND_DOWN)
 
@@ -346,22 +323,22 @@ func _migrate(e) -> void:
 		if pop_c[c] <= 0:
 			continue
 		var s12: int = (sat[c * DE.TIERS] + sat[c * DE.TIERS + 1]) / 2
-		var t_sat := F.mulbp(s12 - MIGR_SAT_OK_BP, K_MIGR_SAT_BP)
+		var t_sat := F.mulbp(s12 - DE.MIGR_SAT_OK_BP, DE.K_MIGR_SAT_BP)
 		var t_u := 0
 		if c < W and lf_c[c] > 0:
 			# Labour-market pull: unfilled vacancies draw people in as unemployment pushes them out (a boomtown with
 			# jobs going begging fills up; keyed on unemployment alone, a shortage pulled no harder than 0 % jobless).
-			# Same two-sided form as the wage rule (labor.gd): shortage pulls below U_NAT_BP; slack pushes only once it
-			# passes MIGR_PUSH_U_BP, where pay starts being cut; in between, jobs are normal and only satisfaction moves
+			# Same two-sided form as the wage rule (labor.gd): shortage pulls below DE.U_NAT_BP; slack pushes only once it
+			# passes DE.U_CUT_BP, where pay starts being cut; in between, jobs are normal and only satisfaction moves
 			# people. (Pushing from 5 % while the cycle averages ~10 % made the colony shrink forever: jobs scale with
 			# pop, so leaving never brought unemployment down to 5 %.)
 			var u_bp := F.ratio_bp(lf_c[c] - emp_c[c], lf_c[c])
 			var v_bp := F.ratio_bp(e.labor.vacancies(c), lf_c[c])
-			var gap: int = U_NAT_BP - u_bp + v_bp
+			var gap: int = DE.U_NAT_BP - u_bp + v_bp
 			if gap < 0:
-				gap = mini(0, MIGR_PUSH_U_BP - u_bp + v_bp)
-			t_u = F.mulbp(gap, K_MIGR_U_BP)
-		var mbp: int = clampi(t_sat + t_u, -MIGR_MAX_BP, MIGR_MAX_BP)
+				gap = mini(0, DE.U_CUT_BP - u_bp + v_bp)
+			t_u = F.mulbp(gap, DE.K_MIGR_U_BP)
+		var mbp: int = clampi(t_sat + t_u, -DE.MIGR_MAX_BP, DE.MIGR_MAX_BP)
 		# People move whole; the fraction carries to the next day (a class under 334 people moved 0 a day at the cap).
 		migr_carry[c] += pop_c[c] * mbp
 		var dn: int = migr_carry[c] / DE.BP
@@ -397,11 +374,11 @@ func _plan_budgets(e) -> void:
 		var dep: int = maxi(0, e.ledger.bal(DE.ACC_HH + c))
 		var u_gap := 0
 		if c < W and lf_c[c] > 0:
-			u_gap = maxi(0, F.ratio_bp(lf_c[c] - emp_c[c], lf_c[c]) - U_NAT_BP)
-		var save: int = clampi(int(BASE_SAVE_BP[c]) + F.mulbp(rate - R_NEUTRAL_BP, K_RATE_SAVE_BP)
-			+ F.mulbp(u_gap, K_UNC_SAVE_BP), SAVE_MIN_BP, SAVE_MAX_BP)
-		var buffer: int = need2 * pop_c[c] * BUFFER_DAYS
-		var draw: int = clampi(F.mulbp(dep - buffer, int(MPC_WEALTH_BP[c])), 0, dep / 4)
+			u_gap = maxi(0, F.ratio_bp(lf_c[c] - emp_c[c], lf_c[c]) - DE.U_NAT_BP)
+		var save: int = clampi(int(DE.BASE_SAVE_BP[c]) + F.mulbp(rate - DE.R_NEUTRAL_BP, DE.K_RATE_SAVE_BP)
+			+ F.mulbp(u_gap, DE.K_UNC_SAVE_BP), DE.SAVE_MIN_BP, DE.SAVE_MAX_BP)
+		var buffer: int = need2 * pop_c[c] * DE.BUFFER_DAYS
+		var draw: int = clampi(F.mulbp(dep - buffer, int(DE.MPC_WEALTH_BP[c])), 0, dep / 4)
 		var b: int = F.mulbp(inc_ema[c], DE.BP - save) + draw
 		# Food first: savings are spent on meals before anyone goes hungry.
 		b = maxi(b, mini(dep, need1 * pop_c[c]))
