@@ -1,8 +1,9 @@
 extends RefCounted
 ## Civilizations: every tunable constant (lane civs, 2026-12-05). Kept here, not in sim/defs.gd.
 ## DESIGN rows "Everything exists from day 1" + "Civilizations": civs are placed from the seed when the
-## world is created and grow all game as a pure function of (seed, civ id, sim tick). Until stage 6
-## everyone keeps to themselves (no attacks, no trade, no diplomacy): nothing here acts on the player.
+## world is created; their sites and tech schedule are pure functions of (seed, civ id), their life is the
+## daily macro sim (sim/civs/civ_life.gd, lane civs2): they trade with each other and send emigrants to
+## each other and to the player's families. No attacks or diplomacy before stage 6.
 ## Shared by the sim (sim/civs/*) and the view (game/civ_layer.gd, game/art/civ_art.gd).
 
 # --- Placement (sim/civs/civ_gen.gd) ----------------------------------------------------------
