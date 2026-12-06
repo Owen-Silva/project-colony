@@ -313,7 +313,10 @@ func _classify() -> void:
 		var sx := 0
 		var sy := 0
 		for w in m:
-			sx += Defs.wrap_delta_sub(x[w], x[a])
+			var ddx := x[w] - x[a]
+			if ddx > HALF_W or ddx <= -HALF_W:
+				ddx = Defs.wrap_delta_sub(x[w], x[a])
+			sx += ddx
 			sy += y[w] - y[a]
 		var cx := posmod(x[a] + sx / m.size(), Defs.WORLD_W_SUB)
 		var cy := y[a] + sy / m.size()
@@ -406,7 +409,9 @@ func _think(u: int) -> void:
 		return
 	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.RETREAT or op == AD.Op.ATTACK):
 		_order_goal(u, sq)
-		var dx := Defs.wrap_delta_sub(gx[u], x[u])
+		var dx := gx[u] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
 	else:
@@ -441,7 +446,9 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 	var s := slot[u]
 	if s >= 0 and (mmask[v] & (1 << s)) == 0:
 		return false     # the row was reused or the slot was taken back
-	var dx := Defs.wrap_delta_sub(x[v], x[u])
+	var dx := x[v] - x[u]
+	if dx > HALF_W or dx <= -HALF_W:
+		dx = Defs.wrap_delta_sub(x[v], x[u])
 	var dy := y[v] - y[u]
 	var d2 := dx * dx + dy * dy
 	if op != AD.Op.ATTACK:
@@ -725,7 +732,9 @@ func _act(u: int, dt: int) -> void:
 		if brk[u] >= 0:
 			_act_break(u, dt)
 			return
-		var dx := Defs.wrap_delta_sub(x[v], x[u])
+		var dx := x[v] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(x[v], x[u])
 		var dy := y[v] - y[u]
 		var d2 := dx * dx + dy * dy
 		var fl := flags[u]
