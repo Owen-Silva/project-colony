@@ -246,6 +246,7 @@ static var _warm_calls := 0
 const WARM_EVERY := 8           # one warm-up look per this many searches
 static var relabels := 0             # debug/bench
 static var border_calls := 0         # debug/tests (simfix4): `_border` asks
+static var reach_calls := 0          # debug/tests (simfix4): reach_area floods
 ## The check only speeds the search up (the area rule alone decides the answer): it labels at most ORACLE_LABELS
 ## chunks per call and never generates terrain; short of either it says "don't know" and A* goes on (it asks
 ## again at 4x, 8x and 16x ORACLE_AT nodes). Keeps a cold cache (a new game, a herd check far out) from costing
@@ -578,19 +579,16 @@ static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int) -> Arra
 ## neighbours, `Colony._tile_goals(p, false)`). Full labelling, so a pure function of the world (the cache only saves
 ## time). Empty starts or a region over REGION_MAX: all 1 (unknown counts as reachable, the old rule).
 static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
+	reach_calls += 1
 	var w := rect.size.x
 	var h := rect.size.y
 	var out := PackedByteArray()
 	out.resize(w * h)
-	var s0: Vector2i = starts[0] if not starts.is_empty() else Vector2i.ZERO
-	var box := {Defs.tkey(rect.position.x - 1, rect.position.y - 1): true, Defs.tkey(rect.end.x, rect.end.y): true,
-		Defs.tkey(rect.position.x - 1, rect.end.y): true, Defs.tkey(rect.end.x, rect.position.y - 1): true}
-	for st: Vector2i in starts:
-		box[Defs.tkey(st.x, st.y)] = true
-	var reg := _region(s0, box)
-	if starts.is_empty() or reg.size.x == 0:
+	var reg := _area_region(starts, rect)
+	if reg.size.x == 0:
 		out.fill(1)
 		return out
+	var s0: Vector2i = starts[0]
 	_sync(world)
 	_short = false
 	_full = true
@@ -600,35 +598,91 @@ static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 	var n := Defs.CHUNK_SIZE
 	var scx := posmod(s0.x, Defs.WORLD_W) / n
 	var scy := floori(float(s0.y) / n)
+	# Per chunk: its labels and a table label -> reached (packed lookups per tile, not dictionary ones).
 	var w2 := w + 2
 	var on := PackedByteArray()
 	on.resize(w2 * (h + 2))
-	var labs := {}
+	var tabs := {}
 	for yy in h + 2:
 		var y := rect.position.y - 1 + yy
 		if y < 0 or y >= Defs.WORLD_H:
 			continue
 		var dcy := y / n - scy
-		for xx in w2:
+		var row := (y % n) * n
+		var xx := 0
+		while xx < w2:
 			var x := posmod(rect.position.x - 1 + xx, Defs.WORLD_W)
 			var dcx := _wrap_c(x / n - scx)
 			var lk := (dcx + 64) * 128 + dcy + 64
-			var lab = labs.get(lk)
-			if lab == null:
-				lab = _labels(world, scx + dcx, scy + dcy)
-				labs[lk] = lab
-			if lab.is_empty():
-				continue
-			var l: int = lab[(y % n) * n + x % n]
-			if l > 0 and seen.has(_cnode(dcx, dcy, l)):
-				on[yy * w2 + xx] = 1
+			var tab = tabs.get(lk)
+			if tab == null:
+				tab = _reach_tab(world, scx, scy, dcx, dcy, seen)
+				tabs[lk] = tab
+			var lab: PackedInt32Array = tab[0]
+			var hit: PackedByteArray = tab[1]
+			var run := mini(n - x % n, w2 - xx)     # tiles of this row left in this chunk
+			if not lab.is_empty():
+				for k in run:
+					on[yy * w2 + xx + k] = hit[lab[row + x % n + k]]
+			xx += run
 	for yy in h:
 		for xx in w:
 			var c := (yy + 1) * w2 + xx + 1
-			if on[c - w2 - 1] + on[c - w2] + on[c - w2 + 1] + on[c - 1] + on[c + 1] + on[c + w2 - 1] + on[c + w2] \
-					+ on[c + w2 + 1] > 0:
+			if on[c - w2 - 1] + on[c - w2] + on[c - w2 + 1] + on[c - 1] + on[c + 1] + on[c + w2 - 1] + on[c + w2] 					+ on[c + w2 + 1] > 0:
 				out[yy * w + xx] = 1
 	return out
+
+## [labels, label -> 1 if its node was reached] for chunk (scx + dx, scy + dy).
+static func _reach_tab(world, scx: int, scy: int, dx: int, dy: int, seen: Dictionary) -> Array:
+	var hit := PackedByteArray()
+	var lv = _labels(world, scx + dx, scy + dy)
+	if lv.is_empty():
+		return [PackedInt32Array(), hit]
+	var lab: PackedInt32Array = lv
+	var m: int = (_adj[_ckey(scx + dx, scy + dy)] as Array).size()
+	hit.resize(m)
+	for l in range(1, m):
+		if seen.has(_cnode(dx, dy, l)):
+			hit[l] = 1
+	return [lab, hit]
+
+## The region `reach_area` floods: the blocks of the starts and the rect (grown by 1) + REGION_MARGIN, relative to the
+## first start's block. Empty (size 0) for no starts or a region over REGION_MAX.
+static func _area_region(starts: Array, rect: Rect2i) -> Rect2i:
+	if starts.is_empty():
+		return Rect2i()
+	var box := {Defs.tkey(rect.position.x - 1, rect.position.y - 1): true, Defs.tkey(rect.end.x, rect.end.y): true,
+		Defs.tkey(rect.position.x - 1, rect.end.y): true, Defs.tkey(rect.end.x, rect.position.y - 1): true}
+	for st: Vector2i in starts:
+		box[Defs.tkey(st.x, st.y)] = true
+	return _region(starts[0], box)
+
+## simfix4: a stamp of what `reach_area(world, starts, rect)` depends on: the relabel serials of every chunk its region
+## touches (each checked and relabelled if its passability or buildings changed). Equal stamps, equal answers, so a
+## gatherer's reach is recomputed only when a building lands near it, not after every building anywhere (2-9 ms
+## steps on the cloud runner when it was).
+static func area_sig(world, starts: Array, rect: Rect2i) -> int:
+	var reg := _area_region(starts, rect)
+	if reg.size.x == 0:
+		return -1
+	_sync(world)
+	_short = false
+	_full = true
+	_lbudget = 1 << 30
+	var s0: Vector2i = starts[0]
+	var n := Defs.CHUNK_SIZE
+	var bx := posmod(s0.x, Defs.WORLD_W) / BLOCK
+	var by := floori(float(s0.y) / BLOCK)
+	var cx0 := floori(float((bx + reg.position.x) * BLOCK) / n)
+	var cx1 := floori(float((bx + reg.end.x) * BLOCK - 1) / n)
+	var cy0 := floori(float((by + reg.position.y) * BLOCK) / n)
+	var cy1 := floori(float((by + reg.end.y) * BLOCK - 1) / n)
+	var sig := (cx0 * 7919 + cy0) & 0xffffffffffff
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			_labels(world, cx, cy)
+			sig = (sig * 1000003 + int(_ser.get(_ckey(cx, cy), -1)) + 7) & 0xffffffffffff
+	return sig
 
 static func _wrap_c(d: int) -> int:
 	return wrapi(d + Defs.WORLD_WIDTH_CHUNKS / 2, 0, Defs.WORLD_WIDTH_CHUNKS) - Defs.WORLD_WIDTH_CHUNKS / 2
