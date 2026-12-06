@@ -646,8 +646,9 @@ func _process(delta: float) -> void:
 		var t0 := Time.get_ticks_usec()
 		if _seen_ver != orders.version or _views.size() != orders.areas.size():
 			_sync_views()
-		_scan(delta)                      # (on-screen as of last frame) first: a count it publishes is drawn this frame
-		_update_views(away)
+		_update_views(away)               # positions, on screen or not (the recount only runs for those on screen)
+		_scan(delta)
+		_update_views(away)               # a count published just now is drawn this frame (else returns at once)
 		if _menu_area != 0:
 			_refresh_menu()
 		area_usec = Time.get_ticks_usec() - t0
