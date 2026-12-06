@@ -12,6 +12,10 @@ extends Control
 ## by whoever updates it). It refreshes that cache itself while the map view is closed, within
 ## BUILD_BUDGET_USEC per frame. map_view may be null: it then keeps its own cache.
 ## Visual only: never writes sim state; mouse input passes through (MOUSE_FILTER_IGNORE).
+## Fog: the same passes as the map (parchment backdrop, terrain, fog over it; see map_view.gd).
+## Size follows the HUD scale (GameTheme.scale_for): SIZE / MARGIN / TOP_OFFSET / ppt are the 720p values,
+## x1.5 at 1080p, so the minimap grows with the HUD and stays clear of the top-right speed/zoom badge
+## (at 1080p the badge is ~45 px tall: a fixed 36 px top had it drawn over the minimap's top edge).
 
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -20,6 +24,7 @@ const SIZE := Vector2(208, 156)     # px
 const MARGIN := 8.0                 # from the right edge
 const TOP_OFFSET := 36.0            # under the resource bar
 const BUILD_BUDGET_USEC := 1000     # while the map view is closed (gameplay frames)
+const GameTheme = preload("res://ui/game_theme.gd")
 
 var sim
 var ppt := 2.0                      # screen px per tile (104 x 78 tiles at SIZE)
@@ -31,20 +36,29 @@ var _map_view
 var _own_regions
 var _terrain: Control
 var _overlay: Control
+var _fogbg: Control
+var _fog: Control
+var _fog_mat: ShaderMaterial
+var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
+var _laid_for := Vector2(-1, -1)    # viewport size the layout was made for
+var scale_f := 1.0                  # 1 up to 768p, 1.5 at 1080p, 2 at 1440p (HUD scale / 2)
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
-	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	offset_left = -SIZE.x - MARGIN
-	offset_right = -MARGIN
-	offset_top = TOP_OFFSET
-	offset_bottom = TOP_OFFSET + SIZE.y
+	_layout()
 	var bg := ColorRect.new()
-	bg.color = MapView.UNEXPLORED
+	bg.color = MapView.VOID
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fog_mat = MapView.make_fog_material()
+	_fogbg = Control.new()
+	_fogbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fogbg.material = _fog_mat
+	_fogbg.draw.connect(_draw_fogbg)
+	add_child(_fogbg)
+	_fogbg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_terrain = Control.new()
 	_terrain.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
@@ -54,11 +68,30 @@ func _ready() -> void:
 	_terrain.draw.connect(_draw_terrain)
 	add_child(_terrain)
 	_terrain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fog = Control.new()
+	_fog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fog.material = _fog_mat
+	_fog.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_fog.draw.connect(_draw_fog)
+	add_child(_fog)
+	_fog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay = Control.new()
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+## Top right, sized for the HUD scale (re-run when the window size changes).
+func _layout() -> void:
+	var vs := get_viewport_rect().size
+	_laid_for = vs
+	scale_f = maxf(1.0, GameTheme.scale_for(vs) / 2.0)
+	ppt = 2.0 * scale_f
+	set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	offset_left = -(SIZE.x + MARGIN) * scale_f
+	offset_right = -MARGIN * scale_f
+	offset_top = TOP_OFFSET * scale_f
+	offset_bottom = (TOP_OFFSET + SIZE.y) * scale_f
 
 ## sim: the game's Sim. map_view: the MapView (shares its region cache), or null (own cache).
 func setup(p_sim, map_view = null) -> void:
@@ -82,11 +115,16 @@ func _process(_delta: float) -> void:
 		setup(_map_view.sim, _map_view)          # main reset the map view for a new game / load
 	if sim == null or not is_visible_in_tree():
 		return
+	if get_viewport_rect().size != _laid_for:
+		_layout()
 	mcx = sim.hero_x / float(Defs.SUB)
 	mcy = sim.hero_y / float(Defs.SUB)
 	if _map_view == null or not _map_view.visible:
 		regions.update(mcx, mcy, BUILD_BUDGET_USEC)
+	MapView.set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, 1.0)
+	_fogbg.queue_redraw()
 	_terrain.queue_redraw()
+	_fog.queue_redraw()
 	_overlay.queue_redraw()
 
 ## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.
@@ -99,6 +137,13 @@ func tile_pos_to_screen(tx: float, ty: float) -> Vector2:
 func _draw_terrain() -> void:
 	if regions != null:
 		regions.draw(_terrain, size, mcx, mcy, ppt)
+
+func _draw_fogbg() -> void:
+	MapView.draw_fog_backdrop(_fogbg, size, mcy, ppt)
+
+func _draw_fog() -> void:
+	if regions != null:
+		regions.draw_fog(_fog, size, mcx, mcy, ppt)
 
 func _draw_overlay() -> void:
 	if sim == null:
