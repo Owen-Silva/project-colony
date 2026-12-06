@@ -28,6 +28,7 @@ const Console = preload("res://ui/console.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
 const Contract = preload("res://ui/contract.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
@@ -135,6 +136,7 @@ var console                   # ui/console.gd
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
+var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var minimap                   # game/minimap.gd (map lane) or null
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
 
@@ -270,6 +272,10 @@ func _add_screens() -> void:
 	storage_screen.command.connect(_enqueue_ui_command)
 	overview = Overview.new()
 	add_child(overview)
+	econ_screen = EconScreen.new()
+	add_child(econ_screen)
+	econ_screen.command.connect(_enqueue_ui_command)
+	econ_screen.sim_getter = func(): return sim
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -427,7 +433,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open()
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or econ_screen.is_open()
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -549,7 +555,7 @@ func _screen_key(e: InputEventKey) -> bool:
 			storage_screen.close()
 			return true
 		return false
-	if hud.menu_open():
+	if hud.menu_open() or econ_screen.is_open():
 		return false
 	if k >= KEY_1 and k <= KEY_9:
 		select_slot(k - KEY_1)
@@ -567,6 +573,9 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_M: toggle_map()
 		KEY_N: toggle_minimap()
 		KEY_TAB: toggle_overview()
+		KEY_G:
+			_release_hands()
+			econ_screen.toggle(sim)
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
@@ -591,6 +600,8 @@ func escape() -> void:
 		storage_screen.close()
 	elif overview.is_open():
 		overview.close()
+	elif econ_screen.is_open():
+		econ_screen.close()
 	elif hud.menu_open():
 		if hud.back():
 			close_menu()
@@ -815,7 +826,7 @@ func _attach(s) -> void:
 	_attack_click_id = 0
 	_release_hands()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview]:
+	for scr in [console, inventory, storage_screen, overview, econ_screen]:
 		if scr.is_open():
 			scr.close()
 	title.visible = false
@@ -849,7 +860,7 @@ func quit_to_title() -> void:
 	deselect()
 	hud.close_menu()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview]:
+	for scr in [console, inventory, storage_screen, overview, econ_screen]:
 		if scr.is_open():
 			scr.close()
 	title.open()
