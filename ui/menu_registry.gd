@@ -37,6 +37,10 @@ const HINT_TRADE := "Meet another civilization to trade"
 const HINT_ARMY := "Unlocks at stage 5: Army"
 
 var entries: Array = []              # one Dictionary per slot, ORDER order
+## Lane sandbox: () -> bool, true in a sandbox world. Then every slot is unlocked: a slot with a screen opens it
+## whatever its own unlock rule says; a slot whose screen isn't built yet shows HINT_BUILDING, never a padlock.
+var sandbox: Callable = Callable()
+const HINT_BUILDING := "This screen is being built"
 
 func _init() -> void:
 	for id in ORDER:
@@ -64,19 +68,29 @@ func entry(i: int) -> Dictionary:
 	return entries[i] if i >= 0 and i < entries.size() else {}
 
 func is_unlocked(i: int) -> bool:
+	if sandbox_on():
+		return true                       # lane sandbox: nothing is locked
 	var e := entry(i)
-	if not (e.get("open") is Callable) or not (e.open as Callable).is_valid():
+	if not _has_screen(e):
 		return false
 	var u = e.get("unlocked")
 	return bool(u.call()) if u is Callable and u.is_valid() else true
 
 ## What unlocks slot i ("" when it is unlocked).
 func hint(i: int) -> String:
+	if sandbox_on() and not _has_screen(entry(i)):
+		return HINT_BUILDING
 	if is_unlocked(i):
 		return ""
 	var h = entry(i).get("hint", HINT_COMING)
 	var s := String(h.call()) if h is Callable and h.is_valid() else String(h)
 	return s if s != "" else HINT_COMING
+
+func sandbox_on() -> bool:
+	return sandbox.is_valid() and bool(sandbox.call())
+
+static func _has_screen(e: Dictionary) -> bool:
+	return e.get("open") is Callable and (e.open as Callable).is_valid()
 
 func is_open(i: int) -> bool:
 	var f = entry(i).get("is_open")
@@ -96,6 +110,8 @@ func press(i: int) -> String:
 		return ""
 	if not is_unlocked(i):
 		return "locked"
+	if not _has_screen(entry(i)):
+		return "building"                 # lane sandbox: unlocked, but its screen isn't in the game yet (hint() says so)
 	if is_open(i):
 		close(i)
 		return "closed"

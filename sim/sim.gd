@@ -14,6 +14,7 @@ const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory +
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 const Families = preload("res://sim/families.gd")   # lane families
+const Sandbox = preload("res://sim/sandbox.gd")     # lane sandbox: unlimited stock, all unlocked, instant build, developed town
 const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, automatic barter (coin from stage 4)
 
 var seed: int = 0
@@ -269,7 +270,13 @@ func apply_due() -> void:
 
 func _apply(cmd: Dictionary) -> void:
 	view_rev += 1   # mapfog
-	match String(cmd.get("type", "")):
+	var ty := String(cmd.get("type", ""))
+	if ty.begins_with("econ_"):     # stage 4 (ECON_CONTRACT 10 item 6): the economy validates and applies its own commands
+		var why: String = Sandbox.econ_command(self, cmd)
+		if why != "":
+			event(why)
+		return
+	match ty:
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
 			move_dy = clampi(int(cmd.get("dy", 0)), -1, 1)
@@ -285,7 +292,9 @@ func _apply(cmd: Dictionary) -> void:
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
 			if placement_error(kind, x, y) == "":
-				colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
+				var pid: int = colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
+				if colony.sandbox and colony.instant_build and pid != 0:
+					colony.debug_complete(pid)   # lane sandbox: Instant build
 		"cancel":
 			colony.cancel(int(cmd.get("id", 0)))
 		"workers":
@@ -403,6 +412,10 @@ func step() -> void:
 		prof[4] = Time.get_ticks_usec() - pt
 		pt += prof[4]
 	colony.step(tick)
+	if colony.econ != null:
+		colony.econ.tick(self, tick)   # stage 4 (ECON_CONTRACT 10 item 5): null until the charter
+	if colony.sandbox and tick % Defs.TICK_RATE == 0:
+		Sandbox.top_up(self)           # lane sandbox: the stock never runs out
 	if prof_on:
 		prof[5] = Time.get_ticks_usec() - pt
 		pt += prof[5]
@@ -1072,6 +1085,8 @@ func _cheat(name: String, args: Array) -> void:
 				event("Usage: /wear <building id> <0..100>")
 				return
 			wb.wear = clampi(_arg_int(a1, 50), 0, 100)
+		"sandbox", "instant", "unlockall", "unlock_all", "charter":
+			Sandbox.cheat(self, name.to_lower(), args)   # lane sandbox: /sandbox on|off, /instant on|off, /unlockall, /charter
 		_:
 			event("Unknown command: %s" % name)
 

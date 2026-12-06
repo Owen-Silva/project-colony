@@ -24,8 +24,11 @@ const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Families = preload("res://sim/families.gd")   # lane families: ages, children, old age, migrants
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
+const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
 
 const PATHS_PER_TICK := 4
+const SANDBOX_CAPACITY := 1000000   # lane sandbox: storage room in a sandbox world
+const ECON_SCALE := 5              # citizens per colonist in the economy (ECON_CONTRACT 3.1 "colonists x SCALE")
 const MAX_BUILDERS := 3
 const BUILD_SHIFT := 60          # builders re-think every 2 s so new priorities get picked up
 const WANDER_WAIT := 75
@@ -75,6 +78,13 @@ var mined := {}
 var auto_assign := false
 var fx: Array = []
 var ground = Hauling.new()        # lane hauling: piles on the ground (saved by Sim as the optional "ground" key)
+# Lane sandbox (sim/sandbox.gd): a sandbox world never runs out (Sim tops stock up, capacity is unlimited) and sites
+# finish at once while instant_build is on. Saved as the optional key "sandbox" (absent = a survival world).
+var sandbox := false
+var instant_build := true
+# Stage 4 economy facade (ECON_CONTRACT 10): null until the town is chartered (survival play pays one null check a
+# tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
+var econ = null
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
@@ -190,6 +200,8 @@ func center(b: Dictionary) -> Vector2i:
 	return Vector2i(posmod(b.x + b.w / 2, Defs.WORLD_W), b.y + b.h / 2)
 
 func capacity() -> int:
+	if sandbox:
+		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
 	var c := 0
 	for b in buildings:
 		if b.done:
@@ -2053,7 +2065,7 @@ func to_dict() -> Dictionary:
 	var rs: Array = []
 	for k in reserved:
 		rs.append([k, reserved[k]])
-	return {
+	var out := {
 		"stock": stock.duplicate(), "stock_reserved": stock_reserved.duplicate(),
 		"storage_incoming": storage_incoming, "buildings": buildings.duplicate(true),
 		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
@@ -2061,6 +2073,11 @@ func to_dict() -> Dictionary:
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
 	}
+	if sandbox:
+		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
+	if econ != null and econ.chartered():
+		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
+	return out
 
 func from_dict(d0: Dictionary) -> void:
 	var d: Dictionary = _ints(d0)
@@ -2092,6 +2109,12 @@ func from_dict(d0: Dictionary) -> void:
 	for e in d.get("mined", []):
 		mined[int(e[0])] = int(e[1])
 	auto_assign = bool(d.get("auto_assign", false))
+	sandbox = typeof(d.get("sandbox")) == TYPE_DICTIONARY        # lane sandbox: absent = survival
+	instant_build = bool(d["sandbox"].get("instant", true)) if sandbox else true
+	econ = null                                                  # stage 4: absent = unchartered
+	if typeof(d0.get("econ")) == TYPE_DICTIONARY:
+		econ = Econ.new()
+		econ.from_dict(d0["econ"])
 	for a in agents:
 		a.merge(_agent_v3(), false)     # v2 saves: colonists come back healthy and outside
 	for b in buildings:                 # v3 saves: 4-long resource arrays -> RES_COUNT
@@ -2132,6 +2155,43 @@ static func _ints(v):
 				out[k] = _ints(v[k])
 			return out
 	return v
+
+# --- Stage 4 economy host API (ECON_CONTRACT 3.2; same shape as sim/econ/host_stub.gd) ---------------------------
+
+## Charter input (ECON_CONTRACT 3.1). Every adult colonist works for the camp, so the ones without a building
+## (haulers, builders) count as jobs at the crate (contract section 10 item 4); children are dependants.
+func econ_charter_input() -> Dictionary:
+	var rows: Array = []
+	var spare := 0
+	for a in agents:
+		if int(a.b) == 0 and not a.get("down", false) and Families.can_work(a):
+			spare += 1
+	for b in buildings:
+		var w := int(b.workers) * ECON_SCALE
+		var cap := int(def(b.kind).get("cap", 0)) * ECON_SCALE
+		if b.kind == "crate":
+			w += spare * ECON_SCALE
+			cap += spare * ECON_SCALE
+		rows.append({"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)})
+	var reserve := Defs.zeros()
+	for r in Defs.FOOD_EAT_ORDER:
+		reserve[r] = agents.size() * 2
+	return {"seed": int(world.gen.seed), "tick": tick, "difficulty": difficulty,
+		"pop": agents.size() * ECON_SCALE, "beds": housing_capacity() * ECON_SCALE,
+		"stock": stock.duplicate(), "reserve": reserve, "buildings": rows}
+
+func econ_stock(r: int) -> int:
+	return int(stock[r]) if r >= 0 and r < stock.size() else 0
+
+func econ_remove(r: int, n: int) -> int:
+	if r < 0 or r >= stock.size() or n <= 0:
+		return 0
+	return withdraw(r, n)
+
+func econ_add(r: int, n: int) -> int:
+	if r < 0 or r >= stock.size() or n <= 0:
+		return 0
+	return deposit(r, n)
 
 ## Canonical text of the state (sorted keys) for hashing.
 func canonical() -> String:

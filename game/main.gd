@@ -758,6 +758,7 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 func _setup_menus() -> void:
 	menu_bar = hud_colony.menu_bar
 	menus = MenuRegistry.new()
+	menus.sandbox = func(): return sim != null and sim.colony != null and sim.colony.sandbox   # lane sandbox: nothing locked
 	menus.register("build", {"open": open_build, "close": inventory.close, "is_open": inventory.is_open})
 	menus.register("command", {"open": command.enter, "close": command.leave, "is_open": command.is_active})   # slot 2 = command mode (V too)
 	menus.register("map", {"open": open_map, "close": close_map, "is_open": func(): return map_view.visible})
@@ -781,7 +782,7 @@ func press_menu(i: int) -> void:
 	if storage_screen.is_open():
 		storage_screen.close()                  # not a bar menu: a menu key replaces it
 	var r: String = menus.press(i)
-	if r == "locked":
+	if r == "locked" or r == "building":       # lane sandbox: "building" = unlocked, screen not in the game yet
 		menu_bar.show_hint(i)
 	elif r == "opened" or r == "ran":
 		menu_bar.flash_name(i)                  # integ4: the menu's name over its slot (icons alone read poorly at 720p)
@@ -951,6 +952,10 @@ func _on_new_world(id: String) -> void:
 		hud.toast("World not found")
 		return
 	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)))
+	if String(meta.get("world_type", "")) == "sandbox":   # lane sandbox: rules on (+ the developed town) at creation
+		var t0 := Time.get_ticks_usec()
+		preload("res://sim/sandbox.gd").setup_new(sim, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
+		print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 	_enter_world(id, meta)
 	save_world()
 
@@ -982,6 +987,10 @@ func save_world() -> String:
 	var meta: Dictionary = world_store.world_meta(world_id)
 	meta["recent"] = recent.duplicate()
 	meta["hand"] = build_kind
+	if sim.colony.sandbox:
+		meta["world_type"] = "sandbox"          # lane sandbox: the world list tag follows /sandbox on|off
+	else:
+		meta.erase("world_type")
 	meta.erase("hotbar")                       # pre-menu-bar keys (read once by recent_from_meta)
 	meta.erase("slot")
 	world_store.save_meta(meta)
