@@ -13,6 +13,9 @@ extends Control
 ## BUILD_BUDGET_USEC per frame. map_view may be null: it then keeps its own cache.
 ## Visual only: never writes sim state; mouse input passes through (MOUSE_FILTER_IGNORE).
 ## Fog: the same passes as the map (parchment backdrop, terrain, fog over it; see map_view.gd).
+## Waypoints: small pins (MapView.draw_waypoints); off-minimap ones sit on its edge with an arrow outward.
+## Redraws only when _signature() changes (the view moved a whole minimap px, fog / waypoints / buildings /
+## dots changed): the canvas items' draw signals are what a cache of the minimap listens to.
 ## Size follows the HUD scale (GameTheme.scale_for): SIZE / MARGIN / TOP_OFFSET / ppt are the 720p values,
 ## x1.5 at 1080p, so the minimap grows with the HUD and stays clear of the top-right speed/zoom badge
 ## (at 1080p the badge is ~45 px tall: a fixed 36 px top had it drawn over the minimap's top edge).
@@ -42,6 +45,8 @@ var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _laid_for := Vector2(-1, -1)    # viewport size the layout was made for
 var scale_f := 1.0                  # 1 up to 768p, 1.5 at 1080p, 2 at 1440p (HUD scale / 2)
+var _sig := 0                       # signature of what was last drawn (_signature); redraw only when it changes
+var _sig_valid := false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -117,15 +122,53 @@ func _process(_delta: float) -> void:
 		return
 	if get_viewport_rect().size != _laid_for:
 		_layout()
-	mcx = sim.hero_x / float(Defs.SUB)
-	mcy = sim.hero_y / float(Defs.SUB)
+	# Centre snapped to whole minimap px: terrain, fog and marks move together, one px at a time.
+	mcx = floorf(sim.hero_x / float(Defs.SUB) * ppt) / ppt
+	mcy = floorf(sim.hero_y / float(Defs.SUB) * ppt) / ppt
 	if _map_view == null or not _map_view.visible:
 		regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	MapView.set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, 1.0)
+	var h := _signature()
+	if _sig_valid and h == _sig:
+		return
+	_sig = h
+	_sig_valid = true
 	_fogbg.queue_redraw()
 	_terrain.queue_redraw()
 	_fog.queue_redraw()
 	_overlay.queue_redraw()
+
+## Cheap int hash of everything the minimap draws (no allocation): the view (centre in minimap px,
+## size), explore.version (fog + waypoints), region texture uploads, used-up deposits, buildings (count,
+## done), the hero's state and every drawn dot in minimap px (colonists outside; creatures in live vision,
+## the same test as MapView.draw_marks). The four canvas items redraw only when it changes, so a cache
+## of the minimap (lane perf: a SubViewport re-rendered on their redraws) stays still while nothing moves.
+func _signature() -> int:
+	var h := floori(mcx * ppt) * 92821 + floori(mcy * ppt)
+	h = h * 31 + int(size.x) * 7919 + int(size.y)
+	var ex = MapView.sim_explore(sim)
+	if ex != null:
+		h = h * 31 + int(ex.version)
+	if regions != null:
+		h = h * 31 + int(regions.chunks_built) * 7919 + int(regions.fog_updates)
+		h = h * 31 + regions.spent.size()
+	var c = sim.colony
+	var done := 0
+	for b in c.buildings:
+		if b.done:
+			done += 1
+	h = h * 31 + c.buildings.size() * 7919 + done
+	h = h * 31 + (1 if sim.hero_down > 0 else 0)
+	var q := ppt / float(Defs.SUB)
+	for a in c.agents:
+		if a.inside:
+			continue
+		h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
+	for cr in sim.creatures.list:
+		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
+			continue
+		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
+	return h
 
 ## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.
 func tile_pos_to_screen(tx: float, ty: float) -> Vector2:
@@ -148,6 +191,9 @@ func _draw_fog() -> void:
 func _draw_overlay() -> void:
 	if sim == null:
 		return
-	MapView.draw_marks(_overlay, self, sim)
-	_overlay.draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.85), false, 2.0)
-	_overlay.draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), Color(1, 1, 1, 0.18), false, 1.0)
+	# Waypoints: smaller pins, the ones off the minimap pinned to its edge with an arrow (no names).
+	var px := maxi(1, GameTheme.scale_for(get_viewport_rect().size) - 1)
+	MapView.draw_marks(_overlay, self, sim, 0, false, px, Rect2(Vector2.ZERO, size))
+	# Frame last (over the edge pins). Inset so clip_contents keeps all of the 2 px line.
+	_overlay.draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), Color(0, 0, 0, 0.85), false, 2.0)
+	_overlay.draw_rect(Rect2(Vector2(2.5, 2.5), size - Vector2(5, 5)), Color(1, 1, 1, 0.18), false, 1.0)

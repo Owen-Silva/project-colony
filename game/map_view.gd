@@ -17,6 +17,12 @@ extends Control
 ## burnt, ink-lined, dithered edge; remembered = washed toward the paper; live = full colour. A third
 ## draw (the backdrop) puts the same parchment under everything, so regions never built need nothing.
 ## Changes arrive as chunk keys (explore.fog_dirty / view_chunks) and only those cells / chunks are redone.
+##
+## Waypoints (sim/explore.gd, DESIGN "Waypoints"): a pixel-art pin per visible waypoint (draw_waypoints, in the
+## shared marks layer under the hero; the minimap pins off-rect ones to its edge with an arrow), names next to
+## the pins from 1 px per tile, and a list on the left (WaypointPanel: colour, name, distance, hide, edit,
+## click = centre on it). main.gd sets `wp_dialog` (ui/waypoint_dialog.gd) and calls waypoint_right_click.
+## Left column (below the HUD's clock card): power toggle, its legend, the waypoint list (_layout_ui).
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -57,6 +63,7 @@ const DEP_NONE := 39                        # deposit layer "no ore" = a transpa
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
+const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
 const FOG_N := FOG_CELLS + 2                # + a 1-cell apron each side (neighbours' edge cells)
@@ -87,6 +94,32 @@ var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label
 static var _tex := {}
+
+# --- Waypoints UI ---
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const WP_PANEL_W := 150.0           # art px (x HUD scale), clamped left of the health bar
+const WP_ROW_H := 13.0              # art px per list row
+const WP_ROW_SEP := 1.0             # art px between rows
+## ui/waypoint_dialog.gd (set by main.gd): open_new(sim, x, y) / open_edit(sim, id). null = New / Edit do nothing.
+var wp_dialog = null
+var _wp_panel: PanelContainer
+var _wp_scroll: ScrollContainer
+var _wp_rows: VBoxContainer         # one Button per waypoint (name "WaypointRows"; waypoint_rows() counts them)
+var _wp_empty: Label
+var _wp_ver := -1                   # explore.version the rows were checked against
+var _wp_sim = null
+var _row_ids := PackedInt32Array()
+var _row_cols := PackedInt32Array()
+var _row_x := PackedInt32Array()
+var _row_y := PackedInt32Array()
+var _row_hidden := PackedByteArray()
+var _row_names := PackedStringArray()
+var _row_dist := PackedInt32Array()
+var _row_parts: Array = []          # per row: [row Button, swatch Control, name Label, distance Label, eye TextureButton]
+var _laid_for := Vector2(-1, -1)    # viewport size the left column / hint were laid out for
+var _laid_top := -1.0
+var _laid_legend := false
+var _hud_card: Control              # the survival HUD's clock card (found duck-typed via main)
 
 func _ready() -> void:
 	# Anchors AND offsets: set_anchors_preset() alone keeps the current rect (zero here, as the
@@ -133,12 +166,11 @@ func _ready() -> void:
 	_hint.add_theme_constant_override("outline_size", 3)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
-	# Top right, under the resource bar (the build bar covers the bottom edge).
+	# Top right, under the resource bar and the speed/zoom badge (offset_top in _layout_ui).
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
-	_hint.offset_top = 36
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	# Stage 3: power overlay toggle (top left, under the resource bar) + its legend line, in a
-	# full-screen holder that lets every other click through to main's map input.
+	# Left column below the HUD's clock card (_layout_ui): power overlay toggle + its legend line, then
+	# the waypoint list, in a full-screen holder that lets every other click through to main's map input.
 	var pui := Control.new()
 	pui.name = "PowerUI"
 	pui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -151,7 +183,6 @@ func _ready() -> void:
 	_power_btn.focus_mode = Control.FOCUS_NONE
 	_power_btn.theme = GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 	_power_btn.theme_type_variation = &"GameButton"
-	_power_btn.position = Vector2(8, 36)
 	_power_btn.toggled.connect(set_power_overlay)
 	pui.add_child(_power_btn)
 	_power_legend = Label.new()
@@ -162,6 +193,50 @@ func _ready() -> void:
 	_power_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_power_legend.visible = false
 	pui.add_child(_power_legend)
+	_build_wp_panel(pui)
+	_layout_ui()
+
+## The waypoint list (left column): header + "+ New (B)", then one row per waypoint in a ScrollContainer.
+func _build_wp_panel(holder: Control) -> void:
+	_wp_panel = PanelContainer.new()
+	_wp_panel.name = "WaypointPanel"
+	GameTheme.apply(_wp_panel)
+	_wp_panel.theme_type_variation = &"GamePanel"
+	_wp_panel.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the list never reach the map
+	holder.add_child(_wp_panel)
+	var vb := VBoxContainer.new()
+	GameTheme.set_sep(vb, 3)
+	_wp_panel.add_child(vb)
+	var head := HBoxContainer.new()
+	GameTheme.set_sep(head, 2)
+	vb.add_child(head)
+	var title := Label.new()
+	title.text = "Waypoints"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	head.add_child(title)
+	var nb := Button.new()
+	nb.name = "NewWaypoint"
+	nb.text = "+ New (B)"
+	nb.theme_type_variation = &"GameButton"
+	nb.focus_mode = Control.FOCUS_NONE
+	nb.pressed.connect(_on_wp_new)
+	head.add_child(nb)
+	_wp_empty = Label.new()
+	_wp_empty.text = "None yet.
+Right-click the map."     # two fixed lines (no autowrap: exact min height)
+	_wp_empty.modulate = Color(1, 1, 1, 0.7)
+	vb.add_child(_wp_empty)
+	_wp_scroll = ScrollContainer.new()
+	_wp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_wp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(_wp_scroll)
+	_wp_rows = VBoxContainer.new()
+	_wp_rows.name = "WaypointRows"
+	_wp_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(_wp_rows, int(WP_ROW_SEP))
+	_wp_scroll.add_child(_wp_rows)
+	_wp_scroll.visible = false
 
 static var _palette_tex: ImageTexture
 static var _fog_zero: ImageTexture
@@ -333,9 +408,290 @@ func update_frame(_delta: float) -> void:
 	_fog.queue_redraw()
 	if power_overlay and _power_legend != null and sim != null and "power" in sim.colony:
 		_power_legend.text = PowerOverlay.summary(sim)
-		_power_legend.position = Vector2(8, 36 + _power_btn.size.y + 4)
+	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
+		_layout_ui()
+	_update_wp_list()
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
+
+# --- Left column, hint, waypoint list --------------------------------------------------------
+
+## Top of the left column: 4 art px below the survival HUD's clock card (main.hud_survival._card, found
+## duck-typed: map_view -> map_layer -> main; the card is ~145-150 px tall and covers the old y = 36),
+## else 80 art px.
+func _left_top() -> float:
+	var k := float(GameTheme.scale_for(get_viewport_rect().size))
+	if _hud_card != null and not is_instance_valid(_hud_card):
+		_hud_card = null
+	if _hud_card == null:
+		var layer := get_parent()
+		var m = layer.get_parent() if layer != null else null
+		var hud = m.get(&"hud_survival") if m != null else null
+		var card = hud.get(&"_card") if hud != null else null
+		if card is Control:
+			_hud_card = card
+	if _hud_card != null:
+		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
+	return 80.0 * k
+
+## Lays out the hint (top right, 40 art px down: below the resource bar and the speed/zoom badge) and
+## the left column at x = 8: the power toggle, its legend when shown, then the waypoint list down to
+## the bottom margin (8 art px), never wider than the gap left of the health bar (centre - 131 art px - 8).
+## Re-run by update_frame when the viewport size, the legend's visibility or the card's bottom changes.
+func _layout_ui() -> void:
+	var vs := get_viewport_rect().size
+	var ki := GameTheme.scale_for(vs)
+	var k := float(ki)
+	_laid_for = vs
+	_laid_legend = _power_legend.visible
+	_laid_top = _left_top()
+	_hint.offset_top = 40.0 * k
+	_hint.offset_bottom = _hint.offset_top
+	var x := 8.0
+	var y := _laid_top
+	_power_btn.theme = GameTheme.get_theme(ki)
+	_power_btn.position = Vector2(x, y)
+	_power_btn.reset_size()
+	y += _power_btn.size.y + 4.0 * k
+	if _power_legend.visible:
+		_power_legend.position = Vector2(x, y)
+		_power_legend.reset_size()
+		y += _power_legend.size.y + 4.0 * k
+	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
+	var n := _wp_rows.get_child_count()
+	_wp_empty.visible = n == 0
+	_wp_scroll.visible = n > 0
+	_wp_scroll.custom_minimum_size = Vector2.ZERO
+	var chrome := _wp_panel.get_combined_minimum_size().y
+	var sh := 0.0
+	if n > 0:
+		sh = clampf(_wp_rows.get_combined_minimum_size().y, 0.0, maxf(0.0, vs.y - 8.0 * k - y - chrome))
+	_wp_scroll.custom_minimum_size = Vector2(0, sh)
+	_wp_panel.position = Vector2(x, y)
+	_wp_panel.size = Vector2(w, chrome + sh)
+
+## Rows follow sim.explore.waypoints: nothing happens unless explore.version moved (then rows are compared
+## field by field and only a changed id list rebuilds them); distances re-text only when the rounded value changes.
+func _update_wp_list() -> void:
+	var ex = sim_explore(sim)
+	if ex == null:
+		if _wp_rows.get_child_count() > 0:
+			_rebuild_rows([])
+		return
+	if ex.version != _wp_ver or sim != _wp_sim:
+		_wp_ver = ex.version
+		_wp_sim = sim
+		_sync_rows(ex.waypoints)
+	if _row_ids.is_empty():
+		return
+	var hx := floorf(sim.hero_x / float(Defs.SUB)) + 0.5
+	var hy := floorf(sim.hero_y / float(Defs.SUB)) + 0.5
+	var wps: Array = ex.waypoints
+	for i in _row_ids.size():
+		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
+		if d != _row_dist[i]:
+			_row_dist[i] = d
+			(_row_parts[i][3] as Label).text = "%d t" % d
+
+func _sync_rows(wps: Array) -> void:
+	var n := wps.size()
+	if n != _row_ids.size():
+		_rebuild_rows(wps)
+		return
+	for i in n:
+		if int(wps[i].id) != _row_ids[i]:
+			_rebuild_rows(wps)
+			return
+	for i in n:
+		var w: Dictionary = wps[i]
+		var parts: Array = _row_parts[i]
+		if w.name != _row_names[i]:
+			_row_names[i] = w.name
+			(parts[2] as Label).text = w.name
+		if int(w.color) != _row_cols[i]:
+			_row_cols[i] = int(w.color)
+			(parts[1] as Control).set_meta(&"col", int(w.color))
+			(parts[1] as Control).queue_redraw()
+		var hid := 1 if w.hidden else 0
+		if hid != _row_hidden[i]:
+			_row_hidden[i] = hid
+			_style_row_hidden(parts, w.hidden)
+		if int(w.x) != _row_x[i] or int(w.y) != _row_y[i]:
+			_row_x[i] = int(w.x)
+			_row_y[i] = int(w.y)
+			_row_dist[i] = -1
+
+func _rebuild_rows(wps: Array) -> void:
+	for ch in _wp_rows.get_children():
+		_wp_rows.remove_child(ch)
+		ch.queue_free()
+	var n := wps.size()
+	_row_ids.resize(n)
+	_row_cols.resize(n)
+	_row_x.resize(n)
+	_row_y.resize(n)
+	_row_dist.resize(n)
+	_row_hidden.resize(n)
+	_row_names.resize(n)
+	_row_parts.resize(n)
+	for i in n:
+		var w: Dictionary = wps[i]
+		_row_ids[i] = int(w.id)
+		_row_cols[i] = int(w.color)
+		_row_x[i] = int(w.x)
+		_row_y[i] = int(w.y)
+		_row_dist[i] = -1
+		_row_hidden[i] = 1 if w.hidden else 0
+		_row_names[i] = w.name
+		_row_parts[i] = _make_row(w)
+	_layout_ui()
+
+## One list row: a WorldListItem button (click = centre the map on the waypoint) holding the colour pin,
+## the name (ellipsis), the distance from the hero, the hide/show eye and the edit pencil.
+func _make_row(w: Dictionary) -> Array:
+	var id := int(w.id)
+	var row := Button.new()
+	row.theme_type_variation = &"WorldListItem"
+	row.focus_mode = Control.FOCUS_NONE
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(row, Vector2(0, WP_ROW_H))
+	row.pressed.connect(_on_wp_row.bind(id))
+	_wp_rows.add_child(row)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.anchor_right = 1.0
+	hb.anchor_bottom = 1.0
+	GameTheme.set_sep(hb, 2)
+	row.add_child(hb)
+	var pad := Control.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(pad, Vector2(1, 0))
+	hb.add_child(pad)
+	var sw := Control.new()
+	sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_min(sw, _WP_SMALL_SIZE)
+	sw.set_meta(&"col", int(w.color))
+	sw.draw.connect(_draw_swatch.bind(sw))
+	hb.add_child(sw)
+	var nm := Label.new()
+	nm.text = w.name
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hb.add_child(nm)
+	var dl := Label.new()
+	dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dl.modulate = Color(1, 1, 1, 0.7)
+	hb.add_child(dl)
+	var eye := _glyph_button(id, "Eye")
+	eye.pressed.connect(_on_wp_eye.bind(id))
+	hb.add_child(eye)
+	var ed := _glyph_button(id, "Edit")
+	ed.texture_normal = _glyph(4)
+	ed.texture_hover = _glyph(5)
+	ed.texture_pressed = _glyph(5)
+	ed.tooltip_text = "Edit"
+	ed.pressed.connect(_on_wp_edit.bind(id))
+	hb.add_child(ed)
+	var parts := [row, sw, nm, dl, eye]
+	_style_row_hidden(parts, w.hidden)
+	return parts
+
+func _glyph_button(_id: int, nm: String) -> TextureButton:
+	var b := TextureButton.new()
+	b.name = nm
+	b.focus_mode = Control.FOCUS_NONE
+	b.ignore_texture_size = true
+	b.stretch_mode = TextureButton.STRETCH_SCALE
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_min(b, Vector2(_glyph(0).get_size()) if nm == "Eye" else Vector2(_glyph(4).get_size()))
+	return b
+
+func _style_row_hidden(parts: Array, hid: bool) -> void:
+	var dim := Color(1, 1, 1, 0.45 if hid else 1.0)
+	(parts[1] as Control).modulate = dim
+	(parts[2] as Control).modulate = dim
+	var eye: TextureButton = parts[4]
+	eye.texture_normal = _glyph(2 if hid else 0)
+	eye.texture_hover = _glyph(3 if hid else 1)
+	eye.texture_pressed = eye.texture_hover
+	eye.tooltip_text = "Show on the map" if hid else "Hide from the map"
+
+func _draw_swatch(sw: Control) -> void:
+	var tex := _wp_atlas()
+	var src: Rect2 = _wp_src[2]
+	var s := maxf(1.0, floorf(sw.size.y / src.size.y))
+	var r := Rect2(((sw.size - src.size * s) * 0.5).round(), src.size * s)
+	sw.draw_texture_rect_region(tex, r, src, _wp_color(int(sw.get_meta(&"col", 0))))
+	sw.draw_texture_rect_region(tex, r, _wp_src[3], Color.WHITE)
+
+func _on_wp_new() -> void:
+	if wp_dialog != null and sim != null:
+		wp_dialog.open_new(sim, posmod(floori(sim.hero_x / float(Defs.SUB)), Defs.WORLD_W), floori(sim.hero_y / float(Defs.SUB)))
+
+func _on_wp_row(id: int) -> void:
+	var ex = sim_explore(sim)
+	var w: Dictionary = ex.waypoint(id) if ex != null else {}
+	if not w.is_empty():
+		center_on(mcx + Explore.wp_offset(mcx, mcy, w).x, float(w.y) + 0.5)
+
+func _on_wp_eye(id: int) -> void:
+	var ex = sim_explore(sim)
+	var w: Dictionary = ex.waypoint(id) if ex != null else {}
+	if not w.is_empty():
+		sim.enqueue(Commands.waypoint_hide(sim.tick, id, not w.hidden))
+
+func _on_wp_edit(id: int) -> void:
+	if wp_dialog != null and sim != null:
+		wp_dialog.open_edit(sim, id)
+
+# --- Waypoint API (main.gd, tests) ----------------------------------------------------------
+
+## Rows in the waypoint list (= children of the "WaypointRows" VBoxContainer; hidden waypoints included).
+func waypoint_rows() -> int:
+	return _wp_rows.get_child_count() if _wp_rows != null else 0
+
+## Screen px per pin pixel on the map: 1 up to 1079p, 2 at 1080p (the fog's pixel size).
+func _wp_px() -> int:
+	return maxi(1, GameTheme.scale_for(get_viewport_rect().size) - 1)
+
+## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
+## 3 px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+func waypoint_at(sp: Vector2) -> int:
+	var ex = sim_explore(sim)
+	if ex == null:
+		return 0
+	var s := float(_wp_px())
+	var best := 0
+	var best_d := INF
+	for w in ex.waypoints:
+		if w.hidden:
+			continue
+		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s).grow(3.0)
+		if not r.has_point(sp):
+			continue
+		var d := sp.distance_squared_to(r.get_center())
+		if d <= best_d:
+			best_d = d
+			best = int(w.id)
+	return best
+
+## Right-click on the map (main.gd): edit the waypoint under sp, else a new one on the tile under sp.
+## Does nothing while wp_dialog is null.
+func waypoint_right_click(sp: Vector2) -> void:
+	if wp_dialog == null or sim == null:
+		return
+	var id := waypoint_at(sp)
+	if id != 0:
+		wp_dialog.open_edit(sim, id)
+		return
+	var t := screen_to_tile(sp)
+	wp_dialog.open_new(sim, t.x, t.y)
 
 ## Terrain region cache: 256x256-tile R8 images (one texel per tile, terrain ids straight from
 ## World.get_chunk, 255 = not explored) and their textures. Owned by the map view, shared with
@@ -706,7 +1062,7 @@ func _draw_overlay() -> void:
 	var r := float(Defs.COLONY_RADIUS)
 	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
 	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
-	draw_marks(o, self, sim, selected_id)
+	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px())
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
@@ -755,7 +1111,8 @@ static func sim_explore(s):
 ## (`o` is untyped so tests can pass a recorder with the same draw_* methods).
 ## Fog: your own things (colonists, buildings, the hero) always show; creatures only inside live
 ## vision; ore deposits only where explored (draw_deposit_icons; the deposit tiles are under the fog).
-static func draw_marks(o, v, sim, selected: int = 0) -> void:
+## wp_labels / wp_px / wp_edge: passed to draw_waypoints (map: labels from 1 px per tile; minimap: its rect).
+static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2()) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
@@ -802,6 +1159,7 @@ static func draw_marks(o, v, sim, selected: int = 0) -> void:
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
+	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge)
 	# The hero: an orange diamond (grey when knocked out).
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	var hs := maxf(5.0, ppt * 1.2)
@@ -809,3 +1167,173 @@ static func draw_marks(o, v, sim, selected: int = 0) -> void:
 	o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
 	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 1.5 / hs)
 	o.draw_set_transform(Vector2.ZERO)
+
+# --- Waypoint marks (static: shared with the minimap) ----------------------------------------
+
+## Pixel-art bitmaps ('#' INK outline, 'o' fill = the waypoint colour, 'h' light highlight, 's' shade,
+## '.' clear). The pin's tip is the bottom row's middle pixel; it sits on the waypoint's tile centre.
+const WP_PIN := ["..#####..", ".#hhooo#.", "#hhooooo#", "#hoooooo#", "#oooooos#", "#oooooos#",
+	".#oooss#.", "..#oos#..", "..#oos#..", "...#o#...", "...#s#...", "....#...."]
+const WP_PIN_SMALL := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oos#.", "..#o#..",
+	"..#s#..", "...#..."]
+const WP_DISC := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oss#.", "..###.."]
+const _WP_SMALL_SIZE := Vector2(7, 9)
+## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
+const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
+	"....###...."]
+const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#..", "..#yy#...", ".#ww#....",
+	".#w#.....", ".##......"]
+const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
+static var _wp_tex: ImageTexture
+static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink
+static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
+static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
+## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
+static var _wp_arrow_poly := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8), Vector2(0, 0.8)])
+static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8), Vector2(0, 0.8), Vector2(1, 0)])
+
+## One atlas for every waypoint mark: per bitmap a white fill mask (tinted by the colour) and its ink /
+## highlight layer drawn over it untinted. Built once.
+static func _wp_atlas() -> ImageTexture:
+	if _wp_tex != null:
+		return _wp_tex
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC]
+	var iw := 0
+	for bm in bms:
+		iw += 2 * (String(bm[0]).length() + 1)
+	var img := Image.create(iw, WP_PIN.size(), false, Image.FORMAT_RGBA8)
+	var x := 0
+	_wp_src.clear()
+	for bm in bms:
+		var bw := String(bm[0]).length()
+		for yy in bm.size():
+			var row: String = bm[yy]
+			for xx in bw:
+				var ch := row[xx]
+				if ch == ".":
+					continue
+				if ch != "#":
+					img.set_pixel(x + xx, yy, Color.WHITE)
+				var oc := Color(0, 0, 0, 0)
+				if ch == "#":
+					oc = P.INK
+				elif ch == "h":
+					oc = Color(P.WHITE, 0.55)
+				elif ch == "s":
+					oc = Color(P.INK, 0.3)
+				if oc.a > 0.0:
+					img.set_pixel(x + bw + 1 + xx, yy, oc)
+		_wp_src.append(Rect2(x, 0, bw, bm.size()))
+		_wp_src.append(Rect2(x + bw + 1, 0, bw, bm.size()))
+		x += 2 * (bw + 1)
+	_wp_tex = ImageTexture.create_from_image(img)
+	return _wp_tex
+
+static func _wp_color(i: int) -> Color:
+	if _wp_cols.is_empty():
+		for h in Explore.WP_COLORS:
+			_wp_cols.append(Color(h))
+	return _wp_cols[posmod(i, _wp_cols.size())]
+
+## The list's eye / pencil glyphs (1 px clear border = a bigger click target). Built once.
+static func _glyph(i: int) -> ImageTexture:
+	if _glyphs.is_empty():
+		for g in 6:
+			var hover := g % 2 == 1
+			var shut := g == 2 or g == 3
+			var bm: Array = WP_PENCIL if g >= 4 else WP_EYE
+			var ink: Color = P.ROOF[1] if hover else P.UI_TEXT
+			var img := Image.create(String(bm[0]).length() + 2, bm.size() + 2, false, Image.FORMAT_RGBA8)
+			for yy in bm.size():
+				var row: String = bm[yy]
+				for xx in row.length():
+					var ch := row[xx]
+					var c := Color(0, 0, 0, 0)
+					if ch == "#":
+						c = Color(ink, 0.35 if shut else 1.0)
+					elif ch == "y":
+						c = P.WHEAT[2]
+					elif ch == "r":
+						c = P.BERRY[2]
+					elif ch == "w":
+						c = P.SAND[3]
+					if c.a > 0.0:
+						img.set_pixel(xx + 1, yy + 1, c)
+			if shut:                            # slash, bottom left to top right
+				var h := img.get_height()
+				for t in h:
+					img.set_pixel(2 + t, h - 1 - t, ink)
+			_glyphs.append(ImageTexture.create_from_image(img))
+	return _glyphs[i]
+
+## A big pin's screen rect for tip point p (its tip pixel's bottom centre on p), `s` px per pin pixel.
+static func pin_rect(p: Vector2, s: float) -> Rect2:
+	var sz := Vector2(String(WP_PIN[0]).length(), WP_PIN.size())
+	return Rect2((p - Vector2(sz.x * 0.5, sz.y) * s).round(), sz * s)
+
+## Waypoint marks (sim/explore.gd waypoints), shared by the map and the minimap; draw_marks calls it after
+## the buildings and dots, before the hero (the hero stays on top). Each visible waypoint = a pixel-art
+## map pin in its colour (INK outline, light highlight) whose tip sits on the tile centre; px = screen px
+## per pin pixel. labels: the name right of the pin (the HUD's outlined pixel font at px). edge (the
+## minimap: a rect with area) = smaller pins, and waypoints outside the rect become a disc pinned to its
+## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
+## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
+static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2()) -> void:
+	var ex = sim_explore(sim)
+	if ex == null or ex.waypoints.is_empty():
+		return
+	var tex := _wp_atlas()
+	var s := float(maxi(1, px))
+	var small := edge.has_area()
+	var fsrc: Rect2 = _wp_src[2 if small else 0]
+	var osrc: Rect2 = _wp_src[3 if small else 1]
+	var half := Vector2(fsrc.size.x * 0.5, fsrc.size.y) * s
+	var view := Rect2(-1e9, -1e9, 2e9, 2e9)
+	if o is Control:
+		view = Rect2(Vector2.ZERO, (o as Control).size).grow(fsrc.size.y * s)
+	var font: Font = null
+	var fs := 0
+	if labels and not small:
+		font = GameTheme.get_theme(maxi(1, px)).get_font(&"font", &"HudLabel")
+		fs = PixelFont.size_for(maxi(1, px))
+	var centre := edge.get_center()
+	for w in ex.waypoints:
+		if w.hidden:
+			continue
+		var col := _wp_color(int(w.color))
+		var p: Vector2
+		if small:
+			var off: Vector2 = Explore.wp_offset(v.mcx, v.mcy, w) * float(v.ppt)
+			p = centre + off
+			if not edge.has_point(p):
+				_draw_wp_edge(o, tex, centre, off, edge, col, s)
+				continue
+		else:
+			p = v.tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5)
+			if not view.has_point(p):
+				continue
+		var r := Rect2((p - half).round(), fsrc.size * s)
+		o.draw_texture_rect_region(tex, r, fsrc, col)
+		o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
+		if font != null:     # caps (7 font px) centred on the pin's head
+			o.draw_string(font, Vector2(r.end.x + s, r.position.y + 7.0 * s), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+
+## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
+## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
+static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rect2, col: Color, s: float) -> void:
+	var dsrc: Rect2 = _wp_src[4]
+	var r := dsrc.size.x * s * 0.5
+	var al := 4.0 * s + 1.0                # arrow length (5 px at 720p)
+	var inset := 4.0 + al + r + 1.0
+	var hx := maxf(1.0, edge.size.x * 0.5 - inset)
+	var hy := maxf(1.0, edge.size.y * 0.5 - inset)
+	var t := minf(hx / maxf(absf(off.x), 0.001), hy / maxf(absf(off.y), 0.001))
+	var q := c + off * t
+	var dn := off.normalized()
+	var dr := Rect2((q - Vector2(r, r)).round(), dsrc.size * s)
+	o.draw_set_transform(q + dn * (r + 0.5), dn.angle(), Vector2(al, al))
+	o.draw_colored_polygon(_wp_arrow_poly, col)
+	o.draw_polyline(_wp_arrow_line, P.INK, 1.0 / al)
+	o.draw_set_transform(Vector2.ZERO)
+	o.draw_texture_rect_region(tex, dr, dsrc, col)
+	o.draw_texture_rect_region(tex, dr, _wp_src[5], Color.WHITE)
