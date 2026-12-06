@@ -281,7 +281,10 @@ func _load_prev() -> bool:
 		acts[k] = [int(acts[k][0]), int(acts[k][1])]
 	ff_ticks = int(d.get("ff_ticks", 0))
 	ff_uses = d.get("ff_uses", [])
-	tour_res = d.get("tour", [])
+	tour_res = []
+	for r in d.get("tour", []):          # road / trade SKIPs written at the end of a chunk: the steps may still run now
+		if not (String(r.result) == "SKIP" and ["road", "trade"].has(String(r.step))):
+			tour_res.append(r)
 	got = cy.get("got", {})
 	_tech_seen = int(cy.get("tech_seen", 0))
 	tour_done = bool(cy.get("tour_done", false))
