@@ -67,6 +67,7 @@ econ.chartered() -> bool
 econ.tick(sim, t: int) -> void                # call EVERY sim tick with the sim tick; runs slot (t % 750) when it is the
                                               # next due slot 0..7, else returns after one modulo (section 4)
 econ.hour(sim) -> void                         # runs all 8 slots of one hour back to back (harness/tests; needs slot 0 due)
+econ.run_next_slot(sim) -> int                 # runs only the next due slot (profilers); returns it
 econ.charter(inp: Dictionary, t: int) -> String  # "" or a refusal reason; inp = charter input (section 3.1)
 econ.apply_command(cmd: Dictionary, sim) -> String  # validates (CE.validate) and applies an econ_* command; "" or reason
 econ.push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> void   # from the colony (fire, storm, raid...)
@@ -85,6 +86,8 @@ econ.inv_fail: int, econ.inv_first: String     # count + first failure since cha
 econ.ledger, econ.market, econ.households, econ.labor, econ.stats, econ.firms, econ.bank, econ.entry,
 econ.zoning, econ.construction, econ.gov, econ.contracts, econ.news, econ.exchange, econ.currency, econ.fx, econ.officials
 econ.apply_official(role: int, cmd: Dictionary) -> String   # an official issues a lever command (section 11)
+econ.lever_owner(cmd: Dictionary) -> Dictionary # {} = the player holds this lever, else the role refusal dict (section 6)
+econ.refusals: Array                           # view-only queue of role refusals for the UI (section 6)
 # During a tick only: econ.sim (the Sim or the harness host; null otherwise) and econ.host() (= sim.colony).
 econ.h: int, econ.world_seed: int, econ.difficulty: int, econ.charter_tick: int
 ```
@@ -321,6 +324,9 @@ kind's namespace (good index for PRICE_MOVE, fid for FIRM_*, class for WAGE_MOVE
 3. `sim/colony.gd` `from_dict()`: after `meal_credit = ...`: `econ = Econ.new()` then
    `if typeof(d.get("econ")) == TYPE_DICTIONARY: econ.from_dict(d["econ"])` (v5 saves have no key -> unchartered).
 4. `sim/colony.gd`: add the host API of section 3.2 (`econ_charter_input`, `econ_stock`, `econ_remove`, `econ_add`).
+   In `econ_charter_input`, count every working colonist as a public job (assigned workers AND haulers/builders, i.e.
+   all non-downed colonists x SCALE minus dependants), else the town starts at ~40 % unemployment: the charter's
+   labour force is 55 % of pop and only `buildings[].workers` become jobs.
 5. `sim/sim.gd` `step()`: after `colony.step(tick)` and before `tick += 1`: `colony.econ.tick(self, tick)`.
 6. `sim/sim.gd` `_apply()`: before the `match`: `var ty := String(cmd.get("type", ""))` and
    `if ty.begins_with("econ_"): var why: String = colony.econ.apply_command(cmd, self); if why != "": event(why); return`.
