@@ -366,7 +366,7 @@ func checkout(buyers: PackedInt64Array, value: PackedInt64Array) -> void:
 
 func update_prices_day(_d: int) -> void:
 	var e = econ()
-	var w_lab: int = e.labor.wage(DE.Cls.LAB)
+	var w_now := class_wages(e)
 	var rg := DE.good("retail")
 	for g in _chain:
 		sales_ema[g] = F.ema(sales_ema[g], sold_d[g], SALES_EMA_BP)
@@ -377,12 +377,13 @@ func update_prices_day(_d: int) -> void:
 		if DE.GOOD_SERVICE[g]:
 			_expire(g)
 		short_bp[g] = F.ema(short_bp[g], unmet, SHORT_EMA_BP)
-		# Cost anchor at today's wages and input prices (inputs are earlier in chain order, so already updated).
+		# Cost anchor at today's class wages (the payroll the sector actually meets, not the base class multiples: when
+		# the skilled premium widens, skilled-heavy goods cost more) and input prices (earlier in chain order, so updated).
 		var lab := 0
 		var mat := 0
 		var si: int = _sec[g]
 		if si >= 0:
-			lab = DE.sector_wage(si, w_lab) / upd(si)
+			lab = sector_wage_now(si, w_now) / upd(si)
 			for pair in DE.sector_inputs(si):
 				if int(pair[0]) >= 0:
 					mat += prices[int(pair[0])] * int(pair[1]) / 1000
@@ -412,6 +413,22 @@ func update_prices_day(_d: int) -> void:
 		val_d[c] = 0
 	_compact()
 	_push_ph()
+
+## Today's market wage per working class (mills/day).
+static func class_wages(e) -> PackedInt64Array:
+	var w := F.zeros(DE.WORK_CLS)
+	for c in DE.WORK_CLS:
+		w[c] = e.labor.wage(c)
+	return w
+
+## Daily wage of one worker of sector si at the given class wages, mixed by the sector's cls_bp. DE.sector_wage prices
+## every class at its base multiple of the labour wage; this one uses the premiums the labour market actually pays.
+static func sector_wage_now(si: int, w: PackedInt64Array) -> int:
+	var mix: Array = DE.SECTORS[si].cls_bp
+	var out := 0
+	for c in DE.WORK_CLS:
+		out += int(mix[c]) * w[c] / DE.BP
+	return out
 
 ## A service cannot be stored: what was not sold today expires (the idle share is its glut signal).
 func _expire(g: int) -> void:

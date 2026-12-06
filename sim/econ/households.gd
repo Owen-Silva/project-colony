@@ -27,6 +27,7 @@ const MIGR_SAT_OK_BP := 9000          # tier 1-2 satisfaction above this pulls p
 const K_MIGR_SAT_BP := 100            # migration bp per bp of satisfaction gap ...
 const K_MIGR_U_BP := 300              # ... and per bp of unemployment gap (U_NAT - u)
 const U_NAT_BP := 500
+const MIGR_PUSH_U_BP := 800          # unemployment pushes people out only above this (= labor.U_CUT_BP: pay is being cut)
 const TRAIN_MAX_BP := 20              # class mobility: at most 0.2 % of the source class a day (at least 1 worker)
 
 const W := DE.WORK_CLS
@@ -47,6 +48,7 @@ var need_d := PackedInt64Array()      # today's need per class x tier (mu)
 var got_d := PackedInt64Array()       # today's bought per class x tier (mu)
 var beds := 0                         # housing capacity (charter input; housing firms add beds later)
 var migr_w := PackedInt64Array()      # decaying weekly net migration by cause (flat CAUSE_COUNT)
+var migr_carry := PackedInt64Array()  # per class: migrants not yet moved, in 1/10000 of a person (sign = direction)
 
 # --- Derived -------------------------------------------------------------------------------------------------------
 var _meal_g := PackedInt64Array()     # meal goods and their meal value
@@ -70,6 +72,7 @@ func reset() -> void:
 	got_d = F.zeros(DE.CLS_COUNT * DE.TIERS)
 	beds = 0
 	migr_w = F.zeros(DE.CAUSE_COUNT)
+	migr_carry = F.zeros(DE.CLS_COUNT)
 	_derive()
 
 func _derive() -> void:
@@ -207,34 +210,46 @@ func consume_hour(h: int) -> void:
 
 ## Engel curve: once the waterfall is funded, what is left of the hour's budget goes to tier 4 (luxury, leisure) in
 ## proportion to their base value, up to LUX_MAX_X times the base need. Richer towns buy more, not save everything.
+## Spillover (substitution under rationing): the share meant for a tier-4 good that is sold out this hour goes to the
+## tier-4 goods still on offer, in a second pass. Without it, a vanished good (whose price climbs while nobody can
+## supply it) would draw an ever larger share of every budget into money that is never spent.
 func _luxury_hour(m, hr: int, mult: int, left: PackedInt64Array, value: PackedInt64Array, qty: PackedInt64Array) -> void:
-	var tot_v := 0
-	for n in NEED_N:
-		if int(DE.NEEDS[n].tier) == DE.TIERS:
-			tot_v += int(DE.NEEDS[n].per_cap_mu) * m.prices[_need_g[n]]
-	if tot_v <= 0:
-		return
-	var share := F.zeros(DE.CLS_COUNT)
-	for c in DE.CLS_COUNT:
-		share[c] = left[c]
-	for n in NEED_N:
-		if int(DE.NEEDS[n].tier) != DE.TIERS:
-			continue
-		var g: int = _need_g[n]
-		var unit: int = m.prices[g] * mult / DE.BP
-		var vbp: int = F.muldiv(int(DE.NEEDS[n].per_cap_mu) * m.prices[g], DE.BP, tot_v)
-		var any := false
+	var bought := F.zeros(NEED_N * DE.CLS_COUNT)
+	for p in 2:
+		var tot_v := 0
+		for n in NEED_N:
+			if int(DE.NEEDS[n].tier) == DE.TIERS and (p == 0 or m.supply(_need_g[n]) > 0):
+				tot_v += int(DE.NEEDS[n].per_cap_mu) * m.prices[_need_g[n]]
+		if tot_v <= 0:
+			return
+		var share := F.zeros(DE.CLS_COUNT)
+		var any_left := false
 		for c in DE.CLS_COUNT:
-			var day_cap: int = pop_c[c] * int(DE.NEEDS[n].per_cap_mu) * (LUX_MAX_X - 1)
-			var cap_h: int = (day_cap * (hr + 1) / 24 - day_cap * hr / 24) / 1000
-			qty[c] = mini(cap_h, F.mulbp(share[c], vbp) / maxi(1, unit))
-			any = any or qty[c] > 0
-		if not any:
-			continue
-		var got: PackedInt64Array = m.clear_batch(g, _buyers, qty, DE.CAT_HOUSEHOLD)
-		for c in DE.CLS_COUNT:
-			left[c] -= got[c] * unit
-			value[c] += got[c] * m.prices[g]
+			share[c] = left[c]
+			any_left = any_left or left[c] > 0
+		if not any_left:
+			return
+		for n in NEED_N:
+			if int(DE.NEEDS[n].tier) != DE.TIERS:
+				continue
+			var g: int = _need_g[n]
+			if p == 1 and m.supply(g) <= 0:
+				continue
+			var unit: int = m.prices[g] * mult / DE.BP
+			var vbp: int = F.muldiv(int(DE.NEEDS[n].per_cap_mu) * m.prices[g], DE.BP, tot_v)
+			var any := false
+			for c in DE.CLS_COUNT:
+				var day_cap: int = pop_c[c] * int(DE.NEEDS[n].per_cap_mu) * (LUX_MAX_X - 1)
+				var cap_h: int = (day_cap * (hr + 1) / 24 - day_cap * hr / 24) / 1000 - bought[n * DE.CLS_COUNT + c]
+				qty[c] = maxi(0, mini(cap_h, F.mulbp(share[c], vbp) / maxi(1, unit)))
+				any = any or qty[c] > 0
+			if not any:
+				continue
+			var got: PackedInt64Array = m.clear_batch(g, _buyers, qty, DE.CAT_HOUSEHOLD)
+			for c in DE.CLS_COUNT:
+				left[c] -= got[c] * unit
+				value[c] += got[c] * m.prices[g]
+				bought[n * DE.CLS_COUNT + c] += got[c]
 
 func _meal_order(m) -> PackedInt64Array:
 	var ord := PackedInt64Array([0, 1, 2])
@@ -334,14 +349,30 @@ func _migrate(e) -> void:
 		var t_sat := F.mulbp(s12 - MIGR_SAT_OK_BP, K_MIGR_SAT_BP)
 		var t_u := 0
 		if c < W and lf_c[c] > 0:
-			t_u = F.mulbp(U_NAT_BP - F.ratio_bp(lf_c[c] - emp_c[c], lf_c[c]), K_MIGR_U_BP)
+			# Labour-market pull: unfilled vacancies draw people in as unemployment pushes them out (a boomtown with
+			# jobs going begging fills up; keyed on unemployment alone, a shortage pulled no harder than 0 % jobless).
+			# Same two-sided form as the wage rule (labor.gd): shortage pulls below U_NAT_BP; slack pushes only once it
+			# passes MIGR_PUSH_U_BP, where pay starts being cut; in between, jobs are normal and only satisfaction moves
+			# people. (Pushing from 5 % while the cycle averages ~10 % made the colony shrink forever: jobs scale with
+			# pop, so leaving never brought unemployment down to 5 %.)
+			var u_bp := F.ratio_bp(lf_c[c] - emp_c[c], lf_c[c])
+			var v_bp := F.ratio_bp(e.labor.vacancies(c), lf_c[c])
+			var gap: int = U_NAT_BP - u_bp + v_bp
+			if gap < 0:
+				gap = mini(0, MIGR_PUSH_U_BP - u_bp + v_bp)
+			t_u = F.mulbp(gap, K_MIGR_U_BP)
 		var mbp: int = clampi(t_sat + t_u, -MIGR_MAX_BP, MIGR_MAX_BP)
-		var dn: int = F.mulbp(pop_c[c], mbp)
+		# People move whole; the fraction carries to the next day (a class under 334 people moved 0 a day at the cap).
+		migr_carry[c] += pop_c[c] * mbp
+		var dn: int = migr_carry[c] / DE.BP
+		migr_carry[c] -= dn * DE.BP
 		if dn > 0:
 			dn = mini(dn, room)
 			room -= dn
 		elif dn < 0:
 			dn = -mini(-dn, pop_c[c] - emp_c[c])
+		if mbp == 0 or (dn == 0 and migr_carry[c] * mbp < 0):
+			migr_carry[c] = 0
 		if dn == 0:
 			continue
 		var why := DE.Cause.MIGRATION
@@ -390,7 +421,7 @@ func to_dict() -> Dictionary:
 	return {"pop": F.unpack(pop_c), "lf": F.unpack(lf_c), "emp": F.unpack(emp_c), "sat": F.unpack(sat),
 		"part": F.unpack(part_bp), "inc": F.unpack(inc_ema), "budget": F.unpack(budget_d), "dep_open": F.unpack(dep_open),
 		"spent": F.unpack(spent_d), "carry": F.unpack(carry), "need_d": F.unpack(need_d), "got_d": F.unpack(got_d),
-		"beds": beds, "migr_w": F.unpack(migr_w)}
+		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry)}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -408,6 +439,7 @@ func from_dict(d: Dictionary) -> void:
 	got_d = F.pack(d.get("got_d", []), DE.CLS_COUNT * DE.TIERS)
 	beds = int(d.get("beds", 0))
 	migr_w = F.pack(d.get("migr_w", []), DE.CAUSE_COUNT)
+	migr_carry = F.pack(d.get("migr_carry", []), DE.CLS_COUNT)
 
 func snapshot_part() -> Dictionary:
 	var e = econ()
