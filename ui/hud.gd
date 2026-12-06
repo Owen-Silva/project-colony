@@ -68,6 +68,18 @@ func set_status_below(y: float) -> void:
 	_status_below = y
 	_layout()
 
+## The badge is on layer 10, above the full screens (layer 8: inventory, storage, overview, tech), so it hides while a
+## reason is on: "f1" (main), one per open screen (main hooks each screen root's visibility_changed). Acts on change only.
+var _status_off := {}
+func status_off(reason: String, off: bool) -> void:
+	if off == _status_off.has(reason):
+		return
+	if off:
+		_status_off[reason] = true
+	else:
+		_status_off.erase(reason)
+	status_label.visible = _status_off.is_empty()
+
 func _label(pos: Vector2) -> Label:
 	var l := Label.new()
 	l.theme_type_variation = &"HudLabel"        # reads over the world

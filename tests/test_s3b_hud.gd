@@ -349,3 +349,48 @@ func scene_test_s3b_cache_idle_with_panel_open(t) -> void:
 	_frames(m, 60)
 	t.check(hc.cache_renders == before, "cache re-rendering after the coal change (%d)" % (hc.cache_renders - before))
 	m.queue_free()
+
+# --- the speed/zoom badge under the full screens ------------------------------------------
+
+## The HUD badge ("Speed 1x  Zoom 2x", layer 10) drew over the inventory / storage / overview / tech screen
+## (layer 8). It hides while any of them is open, comes back on close, stays hidden under F1, and its
+## visibility does not change per frame while a screen stays open.
+func scene_test_s3b_badge_hides_under_screens(t) -> void:
+	var m = t._new_main()
+	_hand(m)
+	var badge: Label = m.hud.status_label
+	m._process(0.016)
+	t.check(badge.visible, "badge hidden at start")
+	var crate := 0
+	for b in m.sim.colony.buildings:
+		if String(b.kind) == "crate":
+			crate = int(b.id)
+	var flips := [0]
+	badge.visibility_changed.connect(func(): flips[0] += 1)
+	var screens := [["inventory (E)", func(): _tap(m, KEY_E), func(): _tap(m, KEY_E), m.inventory],
+		["tech (R)", func(): _tap(m, KEY_R), func(): _tap(m, KEY_R), m.tech_screen],
+		["overview (Tab)", func(): _tap(m, KEY_TAB), func(): _tap(m, KEY_TAB), m.overview],
+		["storage", func(): m.open_storage(crate), func(): m.escape(), m.storage_screen]]
+	for sc in screens:
+		(sc[1] as Callable).call()
+		t.check(sc[3].is_open(), "%s did not open" % sc[0])
+		t.check(not badge.visible, "badge still drawn over the %s" % sc[0])
+		var f0: int = flips[0]
+		for i in 20:
+			m._process(0.016)
+		t.check(flips[0] == f0 and not badge.visible, "badge visibility changed per frame under the %s (%d)" % [sc[0], flips[0] - f0])
+		(sc[2] as Callable).call()
+		t.check(not sc[3].is_open(), "%s did not close" % sc[0])
+		m._process(0.016)
+		t.check(badge.visible, "badge not back after closing the %s" % sc[0])
+	_tap(m, KEY_F1)
+	m._process(0.016)
+	t.check(not badge.visible, "F1 did not hide the badge")
+	_tap(m, KEY_R)
+	_tap(m, KEY_R)
+	m._process(0.016)
+	t.check(not badge.visible, "closing a screen showed the badge while F1 hides the HUD")
+	_tap(m, KEY_F1)
+	m._process(0.016)
+	t.check(badge.visible, "badge not back after F1")
+	m.queue_free()

@@ -283,6 +283,10 @@ func _add_screens() -> void:
 	tech_screen = TechScreen.new()
 	add_child(tech_screen)
 	tech_screen.command.connect(_enqueue_ui_command)
+	# The speed/zoom badge (hud, layer 10) drew over these screens (layer 8): it hides while one is open.
+	for scr in [inventory, storage_screen, overview, tech_screen]:
+		var r: Control = scr.root
+		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -423,7 +427,7 @@ func _process(delta: float) -> void:
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
-	hud.status_label.visible = not hud_hidden
+	hud.status_off("f1", hud_hidden)
 	target.visible = show_hud
 	if minimap != null:
 		minimap.visible = show_hud and not in_map and prefs.minimap
