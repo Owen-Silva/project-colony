@@ -1082,7 +1082,8 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else [])   # lane orders, lane hauling
+		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
+		+ ([families.canonical()] if families != null and families.has_state() else [])   # lane orders, lane hauling, lane families
 
 func state_hash() -> int:
 	return hash(state_array())

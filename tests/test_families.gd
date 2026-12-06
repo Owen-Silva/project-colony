@@ -358,3 +358,77 @@ func test_families_old_save_everyone_adult(t) -> void:
 	for i in 60:
 		s2.step()
 	t.check(s2.colony.population() == s.colony.population(), "the old save runs on")
+
+# --- With hauling and the determinism hash (integration with main 7da3644) -------------------
+
+## A passable tile near the crate, not the crate's own square (for a ground pile).
+func _free_near_home(s) -> Vector2i:
+	var c = s.colony
+	for off: Vector2i in c._rings(8):
+		if maxi(absi(off.x), absi(off.y)) < 3:
+			continue
+		var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+		if c.world.passable(p.x, p.y):
+			return p
+	return Vector2i(-1, -1)
+
+func test_families_children_never_haul(t) -> void:
+	var s = _sim(21)
+	var c = s.colony
+	for a in c.agents:
+		a.ls = Families.CHILD
+	var p := _free_near_home(s)
+	t.check(p.x >= 0, "a free tile near the crate (test setup)")
+	if p.x < 0:
+		return
+	c.ground.drop(c, R.COAL, 6, p)
+	var coal0: int = c.stock[R.COAL]
+	var bad := ""
+	for i in 900:
+		s.step()
+		for a in c.agents:
+			if int(a.carry) >= 0 or String(a.task.get("k", "")) == "haul":
+				bad = "agent %d carry %d task %s" % [a.id, a.carry, a.task]
+	t.check(bad == "", "a child took a haul job / carried a ground item: " + bad)
+	t.check(c.stock[R.COAL] == coal0 and c.ground.unit_count() >= 6, "the pile waits for an adult")
+	# Control: one adult carries it in (proves the setup could catch a child hauling).
+	c.agents[0].ls = Families.ADULT
+	var done := false
+	for i in 2400:
+		s.step()
+		if c.stock[R.COAL] >= coal0 + 6:
+			done = true
+			break
+	t.check(done, "an adult hauls the pile in (coal %d, want %d)" % [c.stock[R.COAL], coal0 + 6])
+
+func test_families_elders_buck_and_haul_slower(t) -> void:
+	var s = _sim(22)
+	var c = s.colony
+	var a: Dictionary = c.agents[0]
+	var spent := []
+	for ls in [Families.ADULT, Families.ELDER]:
+		a.ls = ls
+		a.task = {"k": "haul", "s": "work", "w": true, "g": -1, "buck": true}   # cutting a trunk where it lay
+		a.work = 1000000
+		c._work(a)
+		spent.append(1000000 - int(a.work))
+	t.check(spent[0] > 0 and spent[1] == spent[0] * Families.ELDER_WORK_PCT / 100,
+		"elder bucks at %d%% (adult %d, elder %d)" % [Families.ELDER_WORK_PCT, spent[0], spent[1]])
+	a.task = {}
+	a.ls = Families.ADULT
+
+func test_families_state_in_hash(t) -> void:
+	var s1 = _sim(23)
+	var s2 = _sim(23)
+	t.check(not s1.families.has_state(), "a fresh landing has no families state (old hash shape)")
+	t.check(s1.state_array().size() == s2.state_array().size(), "same shape")
+	for i in 90:
+		s1.step()
+		s2.step()
+	t.check(s1.families.has_state(), "the families pass ran (state now in the hash)")
+	t.check(s1.state_hash() == s2.state_hash(), "same seed, same hash")
+	s2.families.births_total += 1
+	t.check(s1.state_hash() != s2.state_hash(), "families state is part of the hash")
+	s2.families.births_total -= 1
+	s2.families.policy = "closed"
+	t.check(s1.state_hash() != s2.state_hash(), "the immigration policy is part of the hash")

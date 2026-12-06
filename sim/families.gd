@@ -543,6 +543,15 @@ func _from_save(d: Dictionary) -> void:
 	_mig_day = int(d.get("mig_day", -1))
 	_mig_today = int(d.get("mig_today", 0))
 
+## True once anything has happened (a day ticked, a birth due, a count, a policy change). Sim.state_array adds
+## canonical() only then, so a colony-less run (and its hash) is unchanged from before families. The caches
+## (_pull, _pull_day) are derived at setup, so they don't count on their own.
+func has_state() -> bool:
+	return policy != "open" or not pregnant.is_empty() or year != 0 or births_year != 0 or deaths_year != 0 \
+		or migrants_year != 0 or births_prev != 0 or deaths_prev != 0 or births_total != 0 or deaths_old_total != 0 \
+		or migrants_total != 0 or not _bad.is_empty() or not _raids.is_empty() or _acc != 0 or _cur != 0 \
+		or _mig_day != -1 or _mig_today != 0
+
 ## Canonical text (sorted keys) for determinism checks.
 func canonical() -> String:
 	return JSON.stringify(to_save(), "", true)
