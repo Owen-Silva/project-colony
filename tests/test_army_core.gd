@@ -442,6 +442,31 @@ func test_army_melee_slots_cap(t) -> void:
 	t.check(full > 0, "the slots never filled (contact never happened)")
 
 ## The same small fight run WARM (dt = WARM_K) gives the same winner as HOT, and no warm hit beats the cap.
+## WARM rows closing in run hot for the rest of their window (army._close, closing): a save taken while some are
+## mid-window loads and resumes exactly like the uninterrupted fight, and closing rows really occur.
+func test_army_warm_closing_save_load(t) -> void:
+	var a = _arena(BX, BY, AD.Lod.WARM)
+	var s0: int = _squad_of(a, 0, "militia", 6, BX - 5, BY - 1, 2)
+	var s1: int = _squad_of(a, 1, "bandit_thug", 4, BX + 4, BY - 1, 2)
+	_engage(a, s0, BX + 4, BY)
+	_engage(a, s1, BX - 5, BY)
+	var b = null
+	var seen := 0
+	for i in 900:
+		a.tick(null)
+		if b != null:
+			b.tick(null)
+		elif a._close.size() > 0:
+			seen += 1
+			if seen >= 3:    # a few ticks into a closing window
+				b = _arena(BX, BY, AD.Lod.WARM)
+				b.from_dict(_json_roundtrip(a.to_dict()))
+				t.check(b.canonical() == a.canonical(), "canonical differs right after load")
+	t.check(b != null, "no WARM row closed in for 3 ticks (seen %d)" % seen)
+	if b != null:
+		t.check(b.clock == a.clock and b.canonical() == a.canonical(), "resumed WARM fight differs from the uninterrupted one")
+		t.check(_standing(a, 0) + _standing(a, 1) < 10, "no casualties: the fight never happened")
+
 func test_army_warm_lod_cap_and_winner(t) -> void:
 	var out := []
 	for lod in [AD.Lod.HOT, AD.Lod.WARM]:

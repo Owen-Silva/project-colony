@@ -6,7 +6,8 @@ extends "res://sim/army/morale.gd"
 ## <- morale.gd (morale, fatigue, routing) <- army.gd (think, move, LOD, commands, save).
 ## Determinism: no floats, no RNG, ascending ids, ties to the lower id, Dictionaries only as sets/lookups.
 ## Level of detail: squads near a focus point (hero, colony home, army_focus commands) are HOT (every
-## tick); the rest are WARM: the SAME code with dt = WARM_K ticks, spread by id, so every rule (counters,
+## tick); the rest are WARM: the SAME code with dt = WARM_K ticks, spread by id (a unit closing in on its target
+## runs hot for the rest of that window, so contact starts on the tick it would hot), so every rule (counters,
 ## terrain, walls, flanks, ambush, fatigue, ammo, supply, morale) holds in far fights too. COLD (no unit
 ## rows; marching forces and abstract battles) belongs to lane A4 and uses Army.side_power().
 
@@ -36,6 +37,7 @@ var fac_n := PackedInt32Array()     # live rows per faction (derived)
 var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (refreshed each tick)
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
+var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
 
 func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
@@ -169,10 +171,14 @@ func _clear_attackers(v: int) -> void:
 					ws.append(w)
 				w = nxt[w]
 	# its attackers look for the next foe at once (not at their next think slice): hot and warm units alike, so
-	# the side that is winning does not stand idle for a slice after every kill
+	# the side that is winning does not stand idle for a slice after every kill; each thinks at its own detail
+	# (a kill can come from the hot loop, a closing row or the warm pass; closing rows think as hot ones)
+	var wd := _wide
 	for w in ws:
 		if state[w] == AD.St.FIGHT:
+			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
 			_think(w)
+	_wide = wd
 
 ## The leader: highest rank, then the man nearest the squad's middle (model 4.4: he holds the centre, where a
 ## line's ends and corners do not expose him), ties to the HIGHER id (the back rank: target ties go to lower ids).
@@ -414,6 +420,8 @@ func tick(s) -> void:
 				_step(u, gx[u], gy[u], 1)
 			continue
 		_act(u, 1)
+	if _close.size() > 0:
+		_closing_tick()
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
 	var odd := (now / AD.WARM_K) & 1
@@ -446,6 +454,45 @@ func tick(s) -> void:
 		if dt_us > prof_worst_us:
 			prof_worst_us = dt_us
 
+## Warm rows closing in (_act) run as hot rows for the rest of their window: think on the hot slice and act every
+## tick, exactly as the hot loop (the warm pass acted the window's first tick; morale stays on the warm step). A row
+## leaves on its own warm step (it thinks there and _act decides anew), or once it is down, freed or no longer WARM.
+func _closing_tick() -> void:
+	var b := now % AD.WARM_K
+	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
+	var j := 0
+	for i in _close.size():
+		var u := _close[i]
+		var st := state[u]
+		if closing[u] == 0 or st == AD.St.FREE or st == AD.St.DOWNED or lod[u] != AD.Lod.WARM or u % AD.WARM_K == b:
+			closing[u] = 0
+			continue
+		_close[j] = u
+		j += 1
+		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
+			_think(u)
+			st = state[u]
+		if st == AD.St.IDLE or st == AD.St.GARRISON:
+			continue
+		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
+			continue
+		if st == AD.St.ROUT or st == AD.St.MOVE:
+			if st == AD.St.MOVE:
+				if _step(u, gx[u], gy[u], 1):
+					state[u] = AD.St.IDLE
+			elif x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
+		_act(u, 1)
+	_close.resize(j)
+
+## Mark warm row u closing (the list stays ascending, so a loaded game acts the rows in the same order).
+func _set_closing(u: int) -> void:
+	closing[u] = 1
+	var i := _close.bsearch(u)
+	if i >= _close.size() or _close[i] != u:
+		_close.insert(i, u)
+
 func _rebuild_lists() -> void:
 	_lists_dirty = false
 	if _hot.size() < n:
@@ -455,9 +502,12 @@ func _rebuild_lists() -> void:
 		_warm[b] = PackedInt32Array()
 	n_hot = 0
 	n_warm = 0
+	_close = PackedInt32Array()
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
+		if closing[u] != 0:
+			_close.append(u)
 		if lod[u] == AD.Lod.HOT:
 			_hot[_hot_n] = u
 			_hot_n += 1
@@ -960,6 +1010,14 @@ func _act(u: int, dt: int) -> void:
 		if can:
 			_strikes(u, v, d2, fallback, dt)
 			return
+		if dt > 1:
+			# warm, can't strike yet but within one window's walk of v (or of the press round it): the rest of the window
+			# runs hot (_closing_tick), so contact starts and the first blow lands on the tick a hot unit's would (a
+			# whole-window step let it take its slot tile and strike at the window's start, up to WARM_K - 1 ticks early)
+			var near := maxi(reach, WAIT_DIST) + spe[u] * dt
+			if d2 <= near * near:
+				_set_closing(u)
+				dt = 1
 		stand[u] = 0
 		if (fl & AD.F_FIXED) != 0:
 			return
@@ -967,8 +1025,6 @@ func _act(u: int, dt: int) -> void:
 			return        # holding ground: never step out of position toward a target (re-picks one in reach)
 		var tx := x[v]
 		var ty := y[v]
-		var stop := reach      # warm: the radius round v where a hot unit would stop walking
-		var waits := false     # ... to wait for a slot (not to strike)
 		if melee:
 			var s := slot[u]
 			if s >= 0:
@@ -977,17 +1033,8 @@ func _act(u: int, dt: int) -> void:
 			elif gx[u] != x[u] or gy[u] != y[u]:
 				tx = gx[u]    # no slot yet: first to the wall opening on the way
 				ty = gy[u]
-				stop = 0
 			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
 				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
-			elif reach < AD.SECOND_RANK_REACH:
-				stop = WAIT_DIST
-				waits = true
-		if dt > 1 and stop > 0:
-			var near := stop + spe[u] * dt
-			if d2 <= near * near:
-				_close_in(u, v, tx, ty, stop, waits, melee or fallback, dt, melee and slot[u] >= 0 and reach < AD.SECOND_RANK_REACH)
-				return
 		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
@@ -1005,34 +1052,6 @@ func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
 		guard += 1
 		if guard >= 8:
 			break
-
-## Warm only: the last stretch before v comes within `stop` is walked tick by tick, ending the tick a hot unit
-## would stop (in reach: the rest of the window goes to strikes, the cooldown counted from the tick after it got
-## there, as a hot unit strikes; no slot: it waits out of the press), never overshooting to the slot tile.
-func _close_in(u: int, v: int, tx: int, ty: int, stop: int, waits: bool, close: bool, dt: int, slotted: bool) -> void:
-	var fallback := close and (flags[u] & AD.F_RANGED) != 0
-	for i in dt:
-		var arrived := _step(u, tx, ty, 1)
-		var dx := Defs.wrap_delta_sub(x[v], x[u])
-		var dy := y[v] - y[u]
-		var d2 := dx * dx + dy * dy
-		if d2 <= stop * stop and (not slotted or stuck[u] > 0 or _at_slot(u, v)):
-			if waits:
-				if _slots_full(v):
-					return
-			elif close or _los_now(u, v):
-				if i + 1 < dt:
-					if ready[u] < now + i + 1:
-						ready[u] = now + i + 1
-					_strikes(u, v, d2, fallback, dt)
-				return
-		if stuck[u] > 0:
-			stuck[u] += dt - i - 1    # blocked: a hot unit fails every remaining tick of the window
-			break
-		if arrived:
-			break
-	if stuck[u] >= AD.STUCK_TICKS:
-		_unstick(u, v)
 
 ## Warm only: walk toward (tx, ty) one tick at a time until within r of it, as a hot unit would; returns the
 ## tick offset (1..dt) it got there, 0 when it did not this window.

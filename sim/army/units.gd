@@ -12,7 +12,7 @@ const FIELDS := ["kind", "faction", "squad", "cls", "flags", "dom", "x", "y", "g
 	"hp", "hpf", "hpmax", "arm", "dmg", "cdmax", "rng", "pen", "hitb", "spd", "sps", "slots", "sight", "threat", "strc",
 	"state", "target", "ready", "morale", "supp", "ammo", "ammomax", "xp", "rank", "loyalty", "fat", "mvt",
 	"aware", "fired", "flank_t", "down_t", "slot", "mmask", "stuck", "los_ok", "los_a", "los_b", "run", "lod",
-	"wait_t", "elev", "conc", "tk", "brk", "spe", "stand"]
+	"wait_t", "elev", "conc", "tk", "brk", "spe", "stand", "closing"]
 
 var n := 0                 # high-water mark: rows 0..n-1 exist (live or free)
 var live := 0              # rows not FREE
@@ -78,6 +78,7 @@ var tk := PackedInt32Array()        # its tile key (cached on tile change)
 var brk := PackedInt32Array()       # wall tile key it is breaking, -1 none
 var spe := PackedInt32Array()       # effective speed SUB/tick (wounds, fatigue, formation; updated once a second)
 var stand := PackedInt32Array()     # 1 = standing in reach of its target (skips the per-tick check while cooling down)
+var closing := PackedInt32Array()   # 1 = WARM, closing in on its target: acts every tick until its next warm step
 
 func _grow(want: int) -> void:
 	if want <= cap:
@@ -115,7 +116,7 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 	xp[u] = 0; rank[u] = 0; loyalty[u] = AD.LOYALTY_START; fat[u] = 0; mvt[u] = 0
 	aware[u] = 0; fired[u] = -AD.REVEAL_TICKS - 1; flank_t[u] = -AD.FLANK_MEMORY - 1; down_t[u] = 0
 	slot[u] = -1; mmask[u] = 0; stuck[u] = 0; los_ok[u] = 0; los_a[u] = -1; los_b[u] = -1; run[u] = 0
-	lod[u] = AD.Lod.HOT; stand[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
+	lod[u] = AD.Lod.HOT; stand[u] = 0; closing[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
 	live += 1
 	return u
 
