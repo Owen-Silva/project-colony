@@ -3624,8 +3624,10 @@ static func _ruin_v(c: Dictionary, A: Dictionary, v: int, burnt: bool, name: Str
 			_burnt_chimney(c, A, t, fy, hc, left_hi, hv0)
 	elif round:
 		_ruin_ring(c, pos.x + fx0, pos.x + fx1 + 1, fy, mats, hc, t, salt, shape, left_hi, burnt)
-	else:
-		_ruin_patch(c, pos.x + fx0, pos.x + fx1 + 1, fy, salt, mats, shape, burnt)
+	else:   # (the dead ground stays on the footprint even where the building overhung it)
+		var lo := ML - 2
+		var hi := ML + int((A["sz"] as Vector2i).x) * 32 + 2
+		_ruin_patch(c, clampi(pos.x + fx0, lo, hi - 8), clampi(pos.x + fx1 + 1, lo + 8, hi), fy, salt, mats, shape, burnt)
 	c["im"].blend_rect(kept, Rect2i(0, 0, w, h - top), pos + Vector2i(0, top))
 	var ur := kept.get_used_rect()            # the sprite is only as big as what is left
 	if ur.has_area():
