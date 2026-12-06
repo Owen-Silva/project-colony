@@ -1052,8 +1052,12 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	# does not change the answer)
 	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)
 	var o: int = occ.get(nk, 0)
-	if o != 0 and (o >> 16) != f + 1:
-		return false
+	if o != 0:
+		if (o >> 16) != f + 1:
+			return false
+		if _narrow(ntx, nty, f) and state[u] != AD.St.ROUT and (state[u] == AD.St.FIGHT or stuck[u] < AD.GAP_SQUEEZE):
+			return false     # a 1-tile gap holds one man: the rest queue (routers push through; a marcher stuck
+			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
 	if not los.walkable(ntx, nty, f):
 		return false
 	var otx := x[u] >> 8
@@ -1069,6 +1073,13 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	conc[u] = los.conceal(ntx, nty)
 	spatial.move(u, nx, ny)
 	return true
+
+## A 1-tile gap for `fac`: blocked (wall, terrain, building) on both sides along x or along y. One fighting man
+## fills it (_enter), so a gap in a wall really is held by whoever stands in it.
+func _narrow(tx: int, ty: int, fac: int) -> bool:
+	if not los.walkable(tx - 1, ty, fac) and not los.walkable(tx + 1, ty, fac):
+		return true
+	return not los.walkable(tx, ty - 1, fac) and not los.walkable(tx, ty + 1, fac)
 
 # --- Adapters ----------------------------------------------------------------------------------------
 

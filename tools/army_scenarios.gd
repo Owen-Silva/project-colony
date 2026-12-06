@@ -263,6 +263,16 @@ static func build(name: String, lod: int) -> Dictionary:
 			for k in 2:
 				var t := squad(a, SIDE_B, "bandit_thug", 9, AX - 4 + k * 8, AY - 14, 3, 1, -1, S_FACE)
 				order(a, t, AD.Op.ENGAGE, AX, AY + 2, AD.Stance.AGGRESSIVE)
+			# a 1-tile gap holds one man: count the standing men in it every tick (sweep_check: never more than 1)
+			var gk := Defs.tkey(AX, AY)
+			c.watch = func(ar, st: Dictionary) -> void:
+				var k := 0
+				for u in ar.n:
+					var s0: int = ar.state[u]
+					if s0 != AD.St.FREE and s0 != AD.St.DOWNED and ar.tk[u] == gk:
+						k += 1
+				if k > int(st.get("gap_max", 0)):
+					st.gap_max = k
 			c.expect = 0
 			c.note = "2 guards + 4 archers at a wall gap vs 18 thugs"
 		"control":
@@ -309,12 +319,16 @@ static func run_ctx(c: Dictionary, max_ticks: int = 0, offset: int = 0) -> Dicti
 	var ei := 0
 	var t := 0
 	var up := count_up(a)
+	var stats := {}
+	var watch = c.get("watch")
 	while t < limit:
 		while ei < ev.size() and int(ev[ei][0]) <= t:
 			(ev[ei][1] as Callable).call(a)
 			ei += 1
 		a.tick(null)
 		t += 1
+		if watch != null:
+			(watch as Callable).call(a, stats)
 		if trace > 0 and t % trace == 0:
 			print(trace_line(a, t))
 		if t % 30 == 0:
@@ -334,7 +348,7 @@ static func run_ctx(c: Dictionary, max_ticks: int = 0, offset: int = 0) -> Dicti
 		winner = 0 if fa > fb else (1 if fb > fa else -1)
 	return {"name": c.name, "lod": a.lod_force, "winner": winner, "expect": c.expect, "ok": winner == int(c.expect),
 		"up": [up[0], up[1]], "alive": [sides[2], sides[3]], "initial": [init[0], init[1]], "ticks": t, "note": c.note,
-		"walls_broken": c.walls.broken if c.walls != null else 0, "offset": offset}
+		"walls_broken": c.walls.broken if c.walls != null else 0, "offset": offset, "stats": stats}
 
 ## The scenario at start offsets 0..n-1 (see the header): wins per side, mean alive and mean downed per side.
 static func sweep(name: String, lod: int, n: int = OFFSETS) -> Dictionary:
@@ -352,11 +366,44 @@ static func sweep(name: String, lod: int, n: int = OFFSETS) -> Dictionary:
 	var init: Array = r.initial
 	var ex := int(r.expect)
 	var nn := maxi(1, n)
-	return {"name": name, "lod": lod, "expect": ex, "n": n, "wins": wins, "ok": wins[ex] == n,
+	var sw := {"name": name, "lod": lod, "expect": ex, "n": n, "wins": wins, "ok": wins[ex] == n,
 		"winner": 0 if wins[0] > wins[1] else (1 if wins[1] > wins[0] else -1),
 		"mean10": [sum[0] * 10 / nn, sum[1] * 10 / nn],
 		"down10": [(int(init[0]) * n - sum[0]) * 10 / nn, (int(init[1]) * n - sum[1]) * 10 / nn],
 		"initial": init, "runs": runs}
+	sw.why = sweep_check(sw)
+	if sw.why != "":
+		sw.ok = false
+	return sw
+
+## A scenario's own rule over its sweep beyond "the expected side won every run": "" = passes, else the reason.
+##   gap: never more than one man in the 1-tile gap at once (a gap holds one); militia12: the militia lose 4-5
+##   (model 5.3; mean downed or dead over the offsets); flank / flank_front: the hammer decides clearly (the winner
+##   keeps at least CLEAR_PCT % of its men standing on average, so the result is no knife edge).
+const CLEAR_PCT := 40
+static func sweep_check(sw: Dictionary) -> String:
+	var why := ""
+	match String(sw.name):
+		"gap":
+			var most := 0
+			for q in sw.runs:
+				most = maxi(most, int(q.stats.get("gap_max", 0)))
+			if most > 1:
+				why = "the gap held %d men at once (one fits)" % most
+		"militia12":
+			var d: int = sw.down10[0]
+			if d < 40 or d > 50:
+				why = "militia lost %d.%d (model: 4-5)" % [d / 10, d % 10]
+		"flank", "flank_front":
+			var ex := int(sw.expect)
+			var up := 0
+			for q in sw.runs:
+				up += int(q.up[ex])
+			var need: int = int(sw.initial[ex]) * CLEAR_PCT * int(sw.n)
+			if up * 100 < need:
+				why = "no clear win: %s kept %d.%d of %d standing (need %d %%)" % ["A" if ex == 0 else "B", up * 10 / maxi(1, sw.n) / 10,
+					up * 10 / maxi(1, sw.n) % 10, int(sw.initial[ex]), CLEAR_PCT]
+	return why
 
 ## Debug picture of both sides: standing / routing / down-or-dead, mean morale, hp left, fighting, in reach.
 static func trace_line(a, t: int) -> String:

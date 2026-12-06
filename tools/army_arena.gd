@@ -81,7 +81,7 @@ func _scenarios(list: PackedStringArray, lodn: String, verbose: bool, n: int) ->
 			print("SWP %-9s %s wins A%d B%d draw%d of %d, mean alive %d.%d/%d.%d, mean down %d.%d/%d.%d |%s | %dms %s" % [nm,
 				"HOT " if l == AD.Lod.HOT else "WARM", sw.wins[0], sw.wins[1], sw.wins[2], sw.n, sw.mean10[0] / 10, sw.mean10[0] % 10,
 				sw.mean10[1] / 10, sw.mean10[1] % 10, sw.down10[0] / 10, sw.down10[0] % 10, sw.down10[1] / 10, sw.down10[1] % 10, per,
-				Time.get_ticks_msec() - t0, "PASS" if sw.ok else "FAIL (expected %s in every run)" % _side(sw.expect)])
+				Time.get_ticks_msec() - t0, "PASS" if sw.ok else ("FAIL (%s)" % sw.why if sw.why != "" else "FAIL (expected %s in every run)" % _side(sw.expect))])
 		if swp.has(AD.Lod.HOT) and swp.has(AD.Lod.WARM):
 			var h: Dictionary = swp[AD.Lod.HOT]
 			var w: Dictionary = swp[AD.Lod.WARM]

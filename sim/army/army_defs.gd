@@ -212,6 +212,7 @@ const WAIT_RETHINK := 16
 const MORALE_TICKS := 30         # morale, fatigue and suppression decay once a second per unit
 const GAP_SCAN := 8               # tiles along a wall run searched for an opening before a melee unit breaks it
 const STUCK_TICKS := 45          # melee unit blocked this long attacks the wall piece in its way / drops its slot
+const GAP_SQUEEZE := 4 * STUCK_TICKS   # a 1-tile gap holds one man; a marcher waiting this long squeezes by
 const DOWNED_LIMIT_HARD := 180 * TPS
 const AWARE_TICKS := 300
 const ENGAGE_MELEE_GAP := 64     # SUB: melee stops this far inside reach
