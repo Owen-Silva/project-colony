@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # QA C2-1 repro on cloud (cloudtest, Linux + xvfb + llvmpipe, windowed): the real-input checklist sections that ran
-# before the failure (hud, mouse_actions, orders) and then sandbox_title (Esc > Save & Quit, the world list, Rename,
+# in QA run 2's r1280b before the failure (hud ... options) and then sandbox_title (Esc > Save & Quit, the world list, Rename,
 # Play Selected World), RUNS times in a row, each in a fresh user dir. Copies every save the run left (the
 # checklist's save_evidence_* copies of world.json / world.prev.json / meta.json, plus the worlds folder) to
 # qa_out/save_repro/run<N>/ and prints the save / load lines and the Play Selected World check of every run.
@@ -11,7 +11,7 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 RUNS="${RUNS:-3}"
-ONLY="${ONLY:-hud,mouse_actions,orders,sandbox_title}"
+ONLY="${ONLY:-hud,mouse_actions,orders,waypoints,map_extra,options,sandbox_title}"   # r1280b sections up to the world list
 UD="$HOME/.local/share/godot/app_userdata/Project Colony"
 mkdir -p qa_out/save_repro
 
