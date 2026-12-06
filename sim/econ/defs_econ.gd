@@ -7,7 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 
 # --- Time (model 2) ------------------------------------------------------------------------------------------
 const HOUR_TICKS := 750                 # Defs.DAY_TICKS / 24: one econ hour = 25 real s at 1x
-const SLOTS := 8                        # an hour's work is sliced over ticks 0..7 of the hour
+const SLOTS := 13                       # an hour's work is sliced over ticks 0..12 of the hour (one slot per tick)
 const HOURS_PER_DAY := 24
 const QUARTER_DAYS := 3
 const YEAR_DAYS := 12                   # (unsure) 12 days = 2 real hours at 1x
@@ -34,6 +34,7 @@ const OFFICIAL_SLOTS := 32
 const ACC_FIRM := 48                    # + fid
 const ACC_FIXED := 48                   # accounts below this always exist
 const JOURNAL_CAP := 1024               # ledger journal ring (view/debug only, never saved)
+const ACC_BATCH := -2                   # journal only: a market batch (many buyers -> many sellers, one cleared good)
 
 ## Flow periods for ledger.flow(tag, period).
 const PER_DAY := 0
@@ -84,12 +85,17 @@ const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expa
 const NEWS_RING := 512                  # saved cause/news ring entries
 const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
 
-## Indicators (econ.indicator(id), snapshot "ind").
+## Indicators (econ.indicator(id), snapshot "ind"). After POP, the model 6.1 extras stats computes at day end:
+## VAC_BP open jobs / (jobs + open jobs), VELOCITY GDP_Y / money x 100, CONFIDENCE 0..100, RENT price of a bed-day,
+## HOUSING_VAC_BP free beds / beds, CREDIT_GROWTH_BP loan growth over the window, OUTPUT_GAP_BP employment gap at U_NAT.
 enum Ind { GDP_Y, GDP_GROWTH_BP, CPI, INFL_BP, U_BP, RATE_BP, TREASURY, GOV_DEBT, MONEY, FIRMS, BANKRUPT_Y,
-	DEBT_GDP_BP, STOCK_INDEX, WAGE_INDEX, POP }
+	DEBT_GDP_BP, STOCK_INDEX, WAGE_INDEX, POP, VAC_BP, VELOCITY, CONFIDENCE, RENT, HOUSING_VAC_BP, CREDIT_GROWTH_BP,
+	OUTPUT_GAP_BP }
 const IND_IDS := ["gdp_y", "gdp_growth_bp", "cpi", "infl_bp", "u_bp", "rate_bp", "treasury", "gov_debt", "money",
-	"firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop"]
-const IND_COUNT := 15
+	"firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop", "vac_bp", "velocity_x100", "confidence",
+	"rent", "housing_vac_bp", "credit_growth_bp", "output_gap_bp"]
+const IND_COUNT := 22
+const IND_COUNT_V1 := 15                # saves before the extras joined DE.Ind (stats "xind" key, 15-wide history rows)
 const INDEX_BASE := 10000               # CPI / wage index / stock index base value
 
 ## Exogenous shocks pushed by the colony (econ.push_shock); each is logged with its cause.
@@ -257,6 +263,63 @@ const CHARTER_HH_DAYS := 5              # each working class = 5 days of subsist
 ## Public-job class mix for stage 1-3 buildings that are not in SECTORS (storage, research...).
 const PUBLIC_DEFAULT_CLS_BP := [7000, 3000, 0]
 
+# --- Market (market.gd: price update, retail margin, price history) ------------------------------------------------
+const COVER_TARGET_D := 3             # days of sales the market wants on offer
+const K_SHORT_BP := 400               # move_bp per 100 % unmet demand (model 0.04)
+const K_GLUT_BP := 200                # move_bp per 100 % glut (model 0.02)
+const K_COST_BP := 2500               # share of the cost gap closed per day (model 0.25)
+const K_COMP_BP := 500                # competition: share of the excess margin given back per day
+const MIN_MARGIN_BP := 1000           # cost push aims at ref_cost x 1.10
+const COMP_MARGIN_BP := 5000          # competition bites above ref_cost x 1.50 when there is no shortage
+const COMP_SHORT_MAX_BP := 500
+const MAX_STEP_BP := [150, 200, 200, 100]   # per day by DE.GOOD_CHAIN (raw, intermediate, final, service)
+const GUARD_LO_BP := 5000             # price stays in [ref_cost x 0.5, ref_cost x 5] (loose guardrail)
+const GUARD_HI_BP := 50000
+const REF_COST_EMA_BP := 1500         # ref_cost follows the unit cost anchor (daily EMA)
+const SALES_EMA_BP := 3333
+const SHORT_EMA_BP := 5000
+const PRICE_LOG_BP := 200             # PRICE_MOVE news once a good's unlogged drift reaches 2 %
+const RETAIL_MIN_BP := 800
+const RETAIL_MAX_BP := 3500
+const RETAIL_STEP_BP := 25
+const IDLE_OK_BP := 2000              # services: up to 20 % of the day's capacity unsold is normal (no glut)
+const PH_DAYS := 32                   # daily close price ring (charts, 7-day moves, CPI attribution)
+
+# --- Labour market (labor.gd: quits, hires, Phillips wage rule) ----------------------------------------------------
+const QUIT_BP := 80                   # base turnover per day (0.8 % of workers look around)
+const U_NAT_BP := 500                 # unemployment where wages are flat with no vacancies (shared: wages, migration,
+                                      # saving, class mobility, confidence)
+const K_WAGE_BP := 800                # daily wage move per 100 % labour-market tightness (0.08)
+const K_INDEX_BP := 3000              # share of the day's CPI change passed into wages
+const WAGE_UP_MAX_BP := 100           # per day
+const WAGE_DOWN_MAX_BP := 15          # per day (wages are sticky down)
+const DOWN_STICKY_BP := 2000          # downward pressure counts a fifth ...
+const U_CUT_BP := 800                 # ... and only once unemployment is above 8 % (shared: above it pay is cut AND
+                                      # people leave, households.gd migration)
+const WAGE_LOG_BP := 200              # WAGE_MOVE news once a class's unlogged drift reaches 2 %
+const WEEK_KEEP_BP := 8571            # decaying weekly tallies keep 6/7 a day
+
+# --- Households (households.gd: saving, participation, migration; U_NAT_BP, U_CUT_BP above) ---------------------
+const BASE_SAVE_BP := [500, 800, 1200, 3000]   # saving rate out of income by class
+const K_RATE_SAVE_BP := 5000          # +0.5 bp saving per bp of policy rate above neutral
+const R_NEUTRAL_BP := 400
+const K_UNC_SAVE_BP := 5000           # +0.5 bp saving per bp of the class's unemployment above U_NAT_BP
+const SAVE_MIN_BP := 0
+const SAVE_MAX_BP := 6000
+const BUFFER_DAYS := 6                # deposits kept back: 6 days of tier 1-2 needs
+const MPC_WEALTH_BP := [300, 300, 300, 20]   # share of deposits above the buffer spent per day (owners invest)
+const LUX_MAX_X := 30                 # tier 4 absorbs leftover budget up to 30 x its base per-capita need
+const INC_EMA_BP := 5000
+const K_PART_BP := 2000               # participation moves 0.2 bp per bp of (wage / reservation - 1)
+const PART_STEP_BP := 50              # participation moves at most 0.5 pt a day
+const RESERV_DEP := 18000             # reservation wage covers tier 1-2 needs for 1.8 people (dependants)
+const RESERV_BENEFIT_BP := 12000      # ... and at least 1.2 x the unemployment benefit
+const MIGR_MAX_BP := 30               # net migration at most 0.3 % of a class a day (contract bound: 2 %)
+const MIGR_SAT_OK_BP := 9000          # tier 1-2 satisfaction above this pulls people in
+const K_MIGR_SAT_BP := 100            # migration bp per bp of satisfaction gap ...
+const K_MIGR_U_BP := 300              # ... and per bp of unemployment gap (U_NAT - u)
+const TRAIN_MAX_BP := 20              # class mobility: at most 0.2 % of the source class a day (at least 1 worker)
+
 # --- Lookups -----------------------------------------------------------------------------------------------------
 
 static func good(id: String) -> int:
@@ -289,6 +352,9 @@ static func chain_order() -> PackedInt32Array:
 				out.append(g)
 	return out
 
+## A stage-1..3 recipe makes ~200 planks a worker-day (a hand-run workshop); the economy scales it to this share.
+const RECIPE_UPD_SCALE_BP := 2500
+
 ## Units one worker makes per day in sector si: from the Defs recipe when the building has one, else the table.
 static func units_per_worker_day(si: int) -> int:
 	var s: Dictionary = SECTORS[si]
@@ -297,7 +363,7 @@ static func units_per_worker_day(si: int) -> int:
 		var rc: Dictionary = b.recipe
 		var ticks := int(rc.get("ticks", 0))
 		if ticks > 0:
-			return maxi(1, Defs.DAY_TICKS * int(rc.get("out_n", 1)) / ticks)
+			return maxi(1, Defs.DAY_TICKS * int(rc.get("out_n", 1)) / ticks * RECIPE_UPD_SCALE_BP / BP)
 	return int(s.upd)
 
 ## Inputs of sector si as [[good, mu per unit out]]: from the Defs recipe (single input) when there is one.
@@ -322,6 +388,16 @@ static func sector_wage(si: int, w_lab: int) -> int:
 	for c in WORK_CLS:
 		w += int(mix[c]) * int(CLS_WAGE_MULT_BP[c]) / BP * w_lab / BP
 	return w
+
+## Daily wage of one worker of sector si at the given per-class wages (mills/day, wages[c] for c < WORK_CLS), mixed
+## by the sector's cls_bp. sector_wage prices every class at its base multiple of the labour wage; this one takes the
+## premiums the labour market actually pays (market.sector_wage_now delegates here).
+static func sector_wage_at(si: int, wages: PackedInt64Array) -> int:
+	var mix: Array = SECTORS[si].cls_bp
+	var out := 0
+	for c in WORK_CLS:
+		out += int(mix[c]) * wages[c] / BP
+	return out
 
 ## Base prices from valued recipes (model 11.1): (labour + materials) * (1 + MARKUP), in chain order, floored at
 ## PRICE_MIN; goods no sector makes keep GOOD_BASE. Pure function of the tunables and Defs.

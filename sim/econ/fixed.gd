@@ -106,19 +106,20 @@ static func alloc_largest_remainder(total: int, weights: PackedInt64Array) -> Pa
 	var left := total - given
 	if left <= 0:
 		return out
-	var idx: Array = []
+	# The `left` largest remainders get one unit more, ties to the lower index. sum(rem) == left * wsum and every
+	# rem < wsum, so at least left + 1 remainders are positive: the cut-off thr (the left-th largest) is > 0 and a
+	# zero weight (rem 0) never qualifies. Native sort of a copy + one pass: no per-element script callbacks.
+	var srt := rem.duplicate()
+	srt.sort()
+	var thr: int = srt[n - left]
+	var at_thr: int = left - (n - srt.bsearch(thr, false))   # units left for remainders equal to thr
 	for i in n:
-		if weights[i] > 0:
-			idx.append(i)
-	idx.sort_custom(func(x: int, y: int) -> bool:
-		if rem[x] != rem[y]:
-			return rem[x] > rem[y]
-		return x < y)
-	var k := 0
-	while left > 0:
-		out[idx[k % idx.size()]] += 1
-		left -= 1
-		k += 1
+		var r: int = rem[i]
+		if r > thr:
+			out[i] += 1
+		elif r == thr and at_thr > 0:
+			out[i] += 1
+			at_thr -= 1
 	return out
 
 ## A PackedInt64Array of n zeros.

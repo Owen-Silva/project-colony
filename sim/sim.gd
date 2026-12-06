@@ -10,6 +10,7 @@ const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
+const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 
@@ -52,11 +53,13 @@ var hero_stuck: int = 0                   # QA-1: ticks the hero has pushed with
 var attack_on: bool = false               # attack intent (held), from the "attack" command
 var attack_id: int = 0                    # preferred target creature (0 = nearest in reach)
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
-var explored := {}                        # chunk key -> true (map view)
+var explored := {}                        # chunk key -> explored cell bits (= explore.masks; map view)
+var explore                               # mapfog: sim/explore.gd (vision, last-seen terrain, waypoints)
 var creatures                             # sim/creatures.gd
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
+var view_rev := 0                         # mapfog: +1 per applied command; view caches (minimap) skip work while tick and this stand (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
 # non-zero entries. Hand-gathering and hunting fill it; deposit/withdraw at storage buildings.
@@ -120,7 +123,8 @@ func _reset_survival() -> void:
 	attack_on = false
 	attack_id = 0
 	game_over = false
-	explored = {}
+	explore = Explore.new()                  # mapfog
+	explored = explore.masks
 	creatures = Creatures.new()
 	events.clear()
 
@@ -250,6 +254,7 @@ func apply_due() -> void:
 	_queue = keep
 
 func _apply(cmd: Dictionary) -> void:
+	view_rev += 1   # mapfog
 	match String(cmd.get("type", "")):
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
@@ -326,6 +331,8 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"waypoint":
+			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
 			orders.apply(self, cmd)
 		"cheat":
@@ -359,10 +366,9 @@ func step() -> void:
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
 	colony.step(tick)
+	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-	if tick % 15 == 0:
-		_reveal()
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.")
@@ -479,6 +485,7 @@ func hurt_hero(dmg: int, cause: String) -> void:
 		hero_work = 0
 		hero_cold = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE])
+		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
 ## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
 ## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
@@ -597,15 +604,7 @@ func _tick_hero_attack() -> void:
 		creatures.hit(self, c, Defs.HERO_DMG)
 
 func _reveal() -> void:
-	var cx := hero_x / Defs.SUB / Defs.CHUNK_SIZE
-	var cy := hero_y / Defs.SUB / Defs.CHUNK_SIZE
-	var r := Defs.REVEAL_CHUNKS
-	for dy in range(-r, r + 1):
-		var y := cy + dy
-		if y < 0 or y >= Defs.WORLD_HEIGHT_CHUNKS:
-			continue
-		for dx in range(-r, r + 1):
-			explored[World.chunk_key(cx + dx, y)] = true
+	explore.reveal_now(self)    # mapfog: every vision source at its cell now (was: REVEAL_CHUNKS squares)
 
 ## Hand gathering: the hero works the target tile while it stays in reach and gatherable.
 func _tick_hero_gather() -> void:
@@ -1077,7 +1076,7 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else [])   # lane orders, lane hauling
+		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else [])   # lane orders, lane hauling
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1096,8 +1095,9 @@ func to_dict() -> Dictionary:
 		"day_time": day_time, "day": day, "weather": [storm_t, storm_next],
 		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck],
 		"attack": [attack_on, attack_id], "game_over": game_over,
-		"creatures": creatures.to_dict(), "explored": explored.keys(),
+		"creatures": creatures.to_dict(),   # mapfog: "explored" (chunk keys) now lives in "explore"
 		"pack": pack.duplicate(),
+		"explore": explore.to_dict(),     # mapfog (optional key; older saves get a fallback reveal)
 		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
 		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
 		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
@@ -1158,11 +1158,7 @@ func from_dict(d: Dictionary) -> void:
 	game_over = bool(d.get("game_over", false))
 	if typeof(d.get("creatures")) == TYPE_DICTIONARY:
 		creatures.from_dict(d["creatures"])
-	if d.has("explored"):
-		for k in d["explored"]:
-			explored[int(k)] = true
-	else:
-		_reveal()
+	explore.load_dict(self, d)    # mapfog: exploration + waypoints; saves without them get the fallback reveal
 	# v4 (stage 2): the hero's pack. Older saves: empty.
 	pack = {}
 	var pk = d.get("pack", {})
