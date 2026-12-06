@@ -683,7 +683,7 @@ func _draw_fog() -> void:
 	regions.draw_fog(_fog, size, mcx, mcy, ppt)
 
 ## A building's map mark when zoomed in: its kind colour + its 16 px icon from the art atlas.
-static func _draw_icon(o: CanvasItem, kind: String, rect: Rect2, col: Color, a: float) -> void:
+static func _draw_icon(o, kind: String, rect: Rect2, col: Color, a: float) -> void:
 	o.draw_rect(rect, Color(col.darkened(0.35), a))
 	var art = Art.get_set()
 	var name: String = _ICON_NAMES.get(kind, "")
@@ -727,7 +727,7 @@ const DEP_ICONS := ["", "icon/iron ore", "icon/coal"]     # by Defs.Deposit kind
 
 ## An ore icon (16 px, x2 from 8 px per tile) on every explored deposit's centre tile in view (the
 ## centre's vision cell explored); used-up deposits are drawn faded and grey.
-static func draw_deposit_icons(o: CanvasItem, v, regs) -> void:
+static func draw_deposit_icons(o, v, regs) -> void:
 	var art = Art.get_set()
 	var ex = sim_explore(regs.sim)
 	var side := 16.0 * maxf(1.0, floorf(float(v.ppt) / 8.0))
@@ -751,10 +751,11 @@ static func sim_explore(s):
 
 ## The marks layer, shared with the minimap: campfire light circles, buildings (icons from 4 px per
 ## tile, else kind-coloured rects), colonist / creature dots and the hero. `v` is the view: it has
-## `ppt` and `tile_pos_to_screen(tx, ty)` (MapView or Minimap). Draws onto `o` inside its _draw.
+## `ppt` and `tile_pos_to_screen(tx, ty)` (MapView or Minimap). Draws onto `o` inside its _draw
+## (`o` is untyped so tests can pass a recorder with the same draw_* methods).
 ## Fog: your own things (colonists, buildings, the hero) always show; creatures only inside live
 ## vision; ore deposits only where explored (draw_deposit_icons; the deposit tiles are under the fog).
-static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
+static func draw_marks(o, v, sim, selected: int = 0) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
