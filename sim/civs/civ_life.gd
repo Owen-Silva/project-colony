@@ -596,7 +596,7 @@ func _emigrate(c: CS, t: int, amount: int, reason: String, colony) -> void:
 	c.emig_acc = maxi(0, c.emig_acc - (ad + ch + el) * 1000)
 	c.emig = c.emig + (ad + ch + el) * 1000
 	var to: int = d[0]
-	var dest_name := "the newcomers' colony" if to == PLAYER else String(civ[to].name)
+	var dest_name := "your colony" if to == PLAYER else String(civ[to].name)
 	_event(c, t, "emigrants", "%d people left %s for %s: %s" % [ad + ch + el, c.name, dest_name, reason if reason != "famine" else String(c.famine_cause)])
 	_launch({"from": c.id, "to": to, "adults": ad, "children": ch, "elders": el, "reason": reason,
 		"x": c.x, "y": c.y, "tried": [c.id, to], "home": false}, t, int(d[1]))
