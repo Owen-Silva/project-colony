@@ -116,6 +116,7 @@ func test_civ_life_births_ageing_deaths_on_one_clock(t) -> void:
 func test_civ_life_famine_has_cause_and_sends_emigrants(t) -> void:
 	var l := _life([_info("Dry", 1000, 1, 300, 150, 70)])
 	l.rain_civ[0] = 15
+	l.frontier = false                         # lane civlife: crisis migration only (frontier: test_civlife)
 	var col := Colony.new()
 	col.home = Vector2i(2400, 5000)            # 1400 tiles away: within PLAYER_MIGRATION_RANGE
 	var fam := Fam.new()
@@ -197,6 +198,7 @@ func test_civ_life_trade_moves_surplus_to_shortage_order_independent(t) -> void:
 func test_civ_life_migrants_travel_and_families_return_value_honoured(t) -> void:
 	var l := _life([_info("Dry", 1000, 1, 300, 200, 70), _info("Roomy", 1500, 1, 900, 100)])
 	l.rain_civ[0] = 10
+	l.frontier = false                         # lane civlife: crisis migration only (frontier: test_civlife)
 	var col := Colony.new()
 	col.home = Vector2i(2800, 5000)
 	var fam := Fam.new()
