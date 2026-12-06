@@ -137,6 +137,12 @@ var fund_px := {}                    # fund: fid -> [serial, share price at its 
 var _dec_left := 0                   # derived: lever moves left this day end (reset in day())
 var ind_crony: Array = [-1, -1]      # industry: the corrupt minister's favoured firm [fid, serial] this term
 var _tc: Array = []                  # derived, not saved: traits of the holder per role (rebuilt on demand)
+# Lever moves decided at a day end wait here and go through the facade one an hour (hour(), slot 4), so no tick carries a
+# day's moves (each runs a module: ~150 us). Entries: [day decided, role, cmd, cause, value, change, b1, b2, post].
+var pending: Array = []
+var _queue_on := false               # derived: day() is deciding (moves queue instead of applying)
+const QUEUED := "queued"             # _decide's answer for a queued move
+const POST_AWARD := 1                # post action of an award that goes through: [POST_AWARD, win fid, best fid, kick bp, price]
 var _tc_key := PackedInt64Array()    # cand + 1 the cache was built for (0 = none)
 
 func reset() -> void:
@@ -160,6 +166,8 @@ func reset() -> void:
 		record.append([])
 		skim_log.append([])
 	seen = []
+	pending = []
+	_queue_on = false
 	plan_pid = -1
 	fund_px = {}
 	ind_crony = [-1, -1]
@@ -309,6 +317,12 @@ func _clear_term(role: int) -> void:
 	anomaly_n[role] = 0
 	record[role] = []
 	skim_log[role] = []
+	# A term ends (or starts): its moves still queued are dropped (they were the old holder's decisions).
+	var keep: Array = []
+	for x in pending:
+		if int(x[1]) != role:
+			keep.append(x)
+	pending = keep
 
 ## The official leaves (fired or caught): savings go to the professional class, the shortlist refreshes.
 func _vacate(role: int, cause: int) -> void:
@@ -411,6 +425,8 @@ func day(d: int) -> void:
 	var e = econ()
 	if e == null:
 		return
+	if not pending.is_empty():
+		flush()            # yesterday's moves not applied yet (hour() not called: tests, a harness without slots)
 	var any := false
 	var infl := 0
 	var u := 0
@@ -435,6 +451,7 @@ func day(d: int) -> void:
 	_dec_left = DEC_PER_DAY
 	if filled(R_GOV) and e.bank.auto:
 		_decide(R_GOV, CE.set_rate_auto(0, false), DE.Cause.OFFICIAL, 0, 0, 0, 0)
+	_queue_on = true
 	var rr := int(REVIEWS[d % REVIEW_DAYS])
 	if filled(rr):
 		_review(e, rr)
@@ -442,8 +459,23 @@ func day(d: int) -> void:
 		_works_day(e, d)
 	if filled(R_PLAN):
 		_planning_day(e, d)
+	_queue_on = false
 	if filled(R_AC) and (d + 1) % DE.QUARTER_DAYS == 0:
 		_chief_scan(d)
+
+## Slot 4 every hour (interim: called from construction.work_hour): the oldest queued lever move goes through.
+## Timing: a day end's moves (at most DEC_PER_DAY) apply in the first hours of the next day (was: at the day end).
+func hour(_h: int) -> void:
+	if not pending.is_empty():
+		_apply_entry(pending.pop_front())
+
+## Every queued move goes through now, oldest first (day() calls it if hour() has not; tests).
+func flush() -> void:
+	while not pending.is_empty():
+		_apply_entry(pending.pop_front())
+
+func _apply_entry(x: Array) -> void:
+	_apply(int(x[0]), int(x[1]), x[2], int(x[3]), int(x[4]), int(x[5]), int(x[6]), int(x[7]), x[8])
 
 ## Slot 4 at quarter end, before bank.quarter_meeting: the governor's rate decision. The other ministers review on
 ## their own days (day(): REVIEWS, one a day), so no day end carries more than one review.
@@ -499,18 +531,31 @@ func _gain(r: int) -> int:
 func _style(r: int) -> int:
 	return int(_t(r).style)
 
-## Pull a lever through the facade (same validators and code path as the player) and log WHY with the cause.
-func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int) -> String:
-	var e = econ()
+## Pull a lever through the facade (same validators and code path as the player) and log WHY with the cause. Inside
+## day()'s decisions the move is queued (QUEUED; hour() applies it); post = what follows a move that goes through.
+func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int, post: Array = []) -> String:
 	_dec_left -= 1
+	if _queue_on:
+		pending.append([_day(), r, cmd, cause, value, change, b1, b2, post])
+		return QUEUED
+	return _apply(_day(), r, cmd, cause, value, change, b1, b2, post)
+
+func _apply(dd: int, r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int, post: Array) -> String:
+	var e = econ()
 	var res: String = e.apply_official(r, cmd)
 	var ti := CE.TYPES.find(String(cmd.type))
 	if res == "":
 		e.news.log(DE.NewsKind.OFFICIAL_DECISION, r, cause, change, ti, value)
 	var rec: Array = record[r]
-	rec.append([_day(), ti, value, change, cause, b1, b2, 1 if res == "" else 0])
+	rec.append([dd, ti, value, change, cause, b1, b2, 1 if res == "" else 0])
 	if rec.size() > REC_CAP:
 		rec.remove_at(0)
+	if res == "" and not post.is_empty() and int(post[0]) == POST_AWARD:
+		# The award went through: a steered one is an anomaly; a corrupt minister takes his kickback from the winner.
+		if int(post[1]) != int(post[2]):
+			anomaly_n[r] += 1
+		if int(post[3]) > 0:
+			_skim(r, e.ledger.firm_acct(int(post[1])), F.mulbp(int(post[4]), int(post[3])), DE.Cause.CONTRACT)
 	return res
 
 ## Apply a rule's moves [priority, cmd, cause, value, change, b1, b2], biggest priority first, while today's budget lasts.
@@ -651,7 +696,11 @@ func _first_seen(cid: int, d: int) -> int:
 func _works_day(e, d: int) -> void:
 	var r := R_WORKS
 	if e.contracts.auto_on:
+		# Taking the lever over goes through now (before today's contracts.day would auto-award); moves queue.
+		var qo := _queue_on
+		_queue_on = false
 		_decide(r, CE.auto_award(0, false, String(e.contracts.auto_mode)), DE.Cause.OFFICIAL, 0, 0, 0, 0)
+		_queue_on = qo
 	var open := _open_contracts(e)
 	var keep: Array = []
 	for c in open:
@@ -689,12 +738,11 @@ func _works_day(e, d: int) -> void:
 			for b in bids:
 				if int(b.fid) == cf and int(b.price) * DE.BP <= int(best.price) * (DE.BP + eff * STEER_PER_EFF_BP):
 					win = b
-		if _decide(r, CE.award(0, cid, int(win.fid)), DE.Cause.CONTRACT, int(win.fid), 0, int(win.price), int(best.price)) == "":
+		# Steering anomaly and kickback follow once the award goes through (_apply, POST_AWARD). Queued: the contract
+		# stays in seen until it is no longer open (the next review drops it).
+		if _decide(r, CE.award(0, cid, int(win.fid)), DE.Cause.CONTRACT, int(win.fid), 0, int(win.price), int(best.price),
+				[POST_AWARD, int(win.fid), int(best.fid), kb, int(win.price)]) == "":
 			keep.resize(keep.size() - 2)
-			if int(win.fid) != int(best.fid):
-				anomaly_n[r] += 1
-			if kb > 0:
-				_skim(r, e.ledger.firm_acct(int(win.fid)), F.mulbp(int(win.price), kb), DE.Cause.CONTRACT)
 	seen = keep
 
 ## Works (each review): counter-cyclical public works when unemployment is high and the treasury can carry them: a build
@@ -765,7 +813,8 @@ func _planning_day(e, _d: int) -> void:
 			if _skim(r, owner, F.mulbp(cost, kb / 2), DE.Cause.POLICY) > 0 and not yes:
 				yes = true
 				anomaly_n[r] += 1
-		if _decide(r, CE.approve_project(0, pid, yes), cause, 1 if yes else 0, 0, cost, backlog) == "" and yes:
+		var res := _decide(r, CE.approve_project(0, pid, yes), cause, 1 if yes else 0, 0, cost, backlog)
+		if (res == "" or res == QUEUED) and yes:
 			backlog += int(p.work_h)
 
 ## Industry (each review): subsidies toward goods in shortage, withdrawn as the shortage eases; at most IND_MAX_MOVES
@@ -907,7 +956,7 @@ func to_dict() -> Dictionary:
 		"p_def": F.unpack(p_def), "skim_total": F.unpack(skim_total), "skim_n": F.unpack(skim_n),
 		"anomaly_n": F.unpack(anomaly_n), "inv_n": F.unpack(inv_n), "inv_d": F.unpack(inv_d),
 		"record": record.duplicate(true), "skims": skim_log.duplicate(true), "seen": seen.duplicate(), "plan_pid": plan_pid,
-		"fund_px": _fund_flat(), "ind_crony": ind_crony.duplicate()}
+		"fund_px": _fund_flat(), "ind_crony": ind_crony.duplicate(), "pending": pending.duplicate(true)}
 
 ## fund_px as a flat [fid, serial, price, ...] in fid order (JSON keeps it; int keys would turn into strings).
 func _fund_flat() -> Array:
@@ -947,6 +996,11 @@ func from_dict(d0: Dictionary) -> void:
 	var sn = d.get("seen", [])
 	seen = sn.duplicate() if typeof(sn) == TYPE_ARRAY else []
 	plan_pid = int(d.get("plan_pid", -1))
+	var pq = d.get("pending", [])
+	if typeof(pq) == TYPE_ARRAY:
+		for x in pq:
+			if typeof(x) == TYPE_ARRAY and x.size() == 9 and typeof(x[2]) == TYPE_DICTIONARY:
+				pending.append(x.duplicate(true))
 	var ic = d.get("ind_crony", [-1, -1])
 	if typeof(ic) == TYPE_ARRAY and ic.size() == 2:
 		ind_crony = [int(ic[0]), int(ic[1])]

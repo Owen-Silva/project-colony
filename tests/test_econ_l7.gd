@@ -49,7 +49,13 @@ func _hire_where(e, host, role_id: String, pmin: int, pmax: int) -> int:
 func _quarter(e, q: int) -> void:
 	e.officials.quarter(q)
 	for k in 6:
-		e.officials.day((q + 1) * 6 + k)
+		_oday(e, (q + 1) * 6 + k)
+
+## One day end of the officials plus its queued lever moves (the facade applies those one an hour, officials.hour in
+## slot 4; these tests check a day's decisions at once).
+func _oday(e, d: int) -> void:
+	e.officials.day(d)
+	e.officials.flush()
 
 func _decisions(e, role: int, from_seq: int) -> Array:
 	var out: Array = []
@@ -133,7 +139,7 @@ func _governor_case(t, infl: int, unemployed_bp: int, want_up: bool, want_cause:
 	var rate0: int = e.bank.rate_bp()
 	var seq0: int = e.news.seq()
 	for d in 3:
-		e.officials.day(d)
+		_oday(e, d)
 	e.officials.quarter(0)
 	var rate1: int = e.bank.rate_bp()
 	t.check((rate1 > rate0) if want_up else (rate1 < rate0), "infl %d u %d: rate %d -> %d (%s)" % [infl, unemployed_bp, rate0, rate1, "up" if want_up else "down"])
@@ -186,7 +192,7 @@ func test_l7_salaries_conserve_and_unpaid_is_said(t) -> void:
 	var g0: int = e.ledger.bal(DE.ACC_GOV)
 	var o0: int = e.ledger.bal(acct)
 	var m0: int = e.ledger.money_supply()
-	e.officials.day(0)
+	_oday(e, 0)
 	t.check(int(c0.salary) > 0 and e.ledger.bal(acct) - o0 == int(c0.salary) and g0 - e.ledger.bal(DE.ACC_GOV) == int(c0.salary),
 		"salary %d moved GOV -> official" % int(c0.salary))
 	t.check(e.ledger.money_supply() == m0 and e.check_invariants().is_empty(), "money conserved: %s" % [e.check_invariants()])
@@ -197,7 +203,7 @@ func test_l7_salaries_conserve_and_unpaid_is_said(t) -> void:
 	# treasury empty: the salary is not paid and the official says so
 	e.ledger.transfer(DE.ACC_GOV, DE.ACC_HH + DE.Cls.LAB, maxi(0, e.ledger.bal(DE.ACC_GOV)), DE.Tag.MISC, DE.Cause.NONE)
 	var o1: int = e.ledger.bal(acct)
-	e.officials.day(10)
+	_oday(e, 10)
 	var o: Dictionary = e.officials.snapshot_part().roles[GOVERNOR].official
 	t.check(e.ledger.bal(acct) <= o1 and int(o.get("unpaid_days", 0)) >= 1, "unpaid salary counted: %s" % [o.get("unpaid_days", -1)])
 	var said := false
@@ -260,7 +266,7 @@ func _works_case(t, corrupt: bool) -> void:
 	var firms0: int = e.ledger.bal(e.ledger.firm_acct(f1)) + e.ledger.bal(e.ledger.firm_acct(f2))
 	var seq0: int = e.news.seq()
 	for d in 4:
-		e.officials.day(d)
+		_oday(e, d)
 	var item := _item(e, int(cids[0]))
 	t.check(String(item.state) == "awarded", "contract awarded by the minister: %s" % [item.state])
 	var awards := 0
@@ -326,13 +332,59 @@ func test_l7_day_end_moves_capped(t) -> void:
 	var per_day: Array = []
 	for d in 3:
 		var seq0: int = e.news.seq()
-		e.officials.day(d)
+		_oday(e, d)
 		per_day.append(_decisions(e, WORKS, seq0).size())
 	t.check(per_day == [0, cap, mini(cap, 4 - cap)], "awards per day %s (cap %d)" % [per_day, cap])
 	var all_awarded := true
 	for c in cids:
 		all_awarded = all_awarded and String(_item(e, int(c)).state) == "awarded"
 	t.check(all_awarded, "every tender awarded in the end")
+
+## A day end's moves queue and go through one an hour (officials.hour, slot 4: no tick carries a day's moves): each
+## keeps its decision day, the queue survives a save, and a fired minister's queued moves are dropped.
+func test_l7_moves_queue_one_an_hour(t) -> void:
+	var r: Array = _new_econ(57)
+	var e = r[0]
+	var host = r[1]
+	_mill(e, 1, 9000)
+	_mill(e, 2, 9000)
+	var cids: Array = []
+	for _k in 4:
+		cids.append(e.contracts.post({"kind": "supply", "budget": e.ledger.bal(DE.ACC_GOV) / 10, "good": "planks", "qty": 500, "days": 6}))
+	t.check(_hire_where(e, host, "works", 0, 0) >= 0, "honest works minister hired")
+	var cap: int = e.officials.DEC_PER_DAY
+	_oday(e, 0)
+	var seq0: int = e.news.seq()
+	e.h = DE.HOURS_PER_DAY + 23            # decided at day 1's end (the econ clock; this test calls the hooks itself)
+	e.officials.day(1)
+	t.check(e.officials.pending.size() == cap and _decisions(e, WORKS, seq0).is_empty(),
+		"day 1: %d awards queued, none applied yet (%d decisions logged)" % [e.officials.pending.size(), _decisions(e, WORKS, seq0).size()])
+	var d1: Dictionary = e.officials.to_dict()
+	var o2 = load("res://sim/econ/officials.gd").new()
+	o2.bind(e)
+	o2.from_dict(JSON.parse_string(JSON.stringify(d1)))
+	t.check(JSON.stringify(o2.to_dict(), "", true) == JSON.stringify(d1, "", true) and o2.pending.size() == cap,
+		"the queue survives a save (to_dict identical, %d queued)" % o2.pending.size())
+	var awarded := func() -> int:
+		var n := 0
+		for c in cids:
+			n += 1 if String(_item(e, int(c)).state) == "awarded" else 0
+		return n
+	e.h = 2 * DE.HOURS_PER_DAY             # applied in day 2's first hours
+	e.officials.hour(e.h)
+	t.check(e.officials.pending.size() == cap - 1 and _decisions(e, WORKS, seq0).size() == 1 and awarded.call() == 1,
+		"one move an hour: %d left, %d logged, %d awarded" % [e.officials.pending.size(), _decisions(e, WORKS, seq0).size(), awarded.call()])
+	e.officials.hour(e.h + 1)
+	t.check(e.officials.pending.is_empty() and awarded.call() == cap, "the second hour applies the second (%d awarded)" % awarded.call())
+	var rec: Array = e.officials.record[WORKS]
+	t.check(not rec.is_empty() and int(rec[rec.size() - 1][0]) == 1 and int(rec[rec.size() - 1][7]) == 1,
+		"recorded with the decision day 1 and ok: %s" % [rec.back() if not rec.is_empty() else []])
+	e.officials.day(2)
+	t.check(e.officials.pending.size() == mini(cap, 4 - cap), "day 2: the rest queued (%d)" % e.officials.pending.size())
+	t.check(e.apply_command(CE.fire_official(0, "works"), host) == "", "works minister fired")
+	t.check(e.officials.pending.is_empty(), "a fired minister's queued moves are dropped (%d left)" % e.officials.pending.size())
+	e.officials.hour(e.h + 2)
+	t.check(awarded.call() == cap, "nothing awarded after the firing (%d)" % awarded.call())
 
 ## The minister takes the tender lever from the auto-award rule and cancels a tender nobody can bid on.
 func test_l7_works_takes_auto_award_and_cancels_unbid(t) -> void:
@@ -344,10 +396,10 @@ func test_l7_works_takes_auto_award_and_cancels_unbid(t) -> void:
 	t.check(cid >= 0 and e.contracts.bids(cid).is_empty(), "a tender no firm can fill: %s" % e.contracts.last_error())
 	t.check(_hire_where(e, host, "works", 0, 100) >= 0, "works minister hired")
 	var seq0: int = e.news.seq()
-	e.officials.day(0)
+	_oday(e, 0)
 	t.check(not e.contracts.auto_on, "auto-award handed to the minister")
 	for d in range(1, 5):
-		e.officials.day(d)
+		_oday(e, d)
 	t.check(String(_item(e, cid).state) == "cancelled", "unbid tender cancelled: %s" % [_item(e, cid).get("state")])
 	var why := false
 	for n in _decisions(e, WORKS, seq0):
@@ -429,7 +481,7 @@ func test_l7_planning_minister_reviews_projects(t) -> void:
 		e.hour(host)
 	t.check(int(cs.status(int(pids[0])).done_mh) == 0 and String(cs.status(int(pids[0])).state) == "queued", "no work before the permit")
 	var seq0: int = e.news.seq()
-	e.officials.day(0)
+	_oday(e, 0)
 	var pr: Dictionary = cs.status(int(pids[0]))
 	var pp: Dictionary = cs.status(int(pids[1]))
 	t.check(String(pr.state) == "queued" and bool(pr.approved), "funded project approved: %s" % [pr.state])
@@ -439,7 +491,7 @@ func test_l7_planning_minister_reviews_projects(t) -> void:
 	t.check(_logged(e, 5, seq0, "econ_approve_project", DE.Cause.DEMAND_UP), "approval logged with cause DEMAND_UP")
 	t.check(_logged(e, 5, seq0, "econ_approve_project", DE.Cause.CREDIT_TIGHT), "refusal logged with cause CREDIT_TIGHT")
 	var n1: int = e.news.seq()
-	e.officials.day(1)
+	_oday(e, 1)
 	t.check(_decisions(e, 5, n1).is_empty(), "each project reviewed once")
 	t.check(String(cs.status(old).state) == "queued", "a project posted before the minister arrived is not his to review")
 	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
@@ -509,7 +561,7 @@ func test_l7_anticorruption_chief_investigates_anomalies(t) -> void:
 	t.check(_hire_where(e, host, "planning", 0, 100) >= 0, "planning minister hired")
 	e.officials.anomaly_n[5] = 2
 	var seq0: int = e.news.seq()
-	e.officials.day(DE.QUARTER_DAYS - 1)
+	_oday(e, DE.QUARTER_DAYS - 1)
 	var inv := false
 	for n in e.news.since(seq0):
 		inv = inv or (int(n.kind) == DE.NewsKind.INVESTIGATION and int(n.subject) == 5)
@@ -527,7 +579,7 @@ func test_l7_statistics_chief_sharpens_readings(t) -> void:
 			t.check(_hire_where(e, host, "statistics", 0, 100) >= 0, "statistics chief hired")
 		var p0: int = e.officials.p_infl[GOVERNOR]
 		e.stats.ind[DE.Ind.INFL_BP] = p0 + 2000
-		e.officials.day(0)
+		_oday(e, 0)
 		moved.append(e.officials.p_infl[GOVERNOR] - p0)
 	t.check(moved[1] > moved[0] and moved[0] > 0, "reading moved %d without, %d with the chief" % [moved[0], moved[1]])
 
@@ -573,6 +625,8 @@ func test_l7_determinism(t) -> void:
 
 # --- CPU (judge on cloudtest; the laptop is often busy) -----------------------------------------------------------
 
+const Prof = preload("res://tools/econ_prof_rest.gd")   # calib_mix_us / scaled_budget: wall-clock budgets scale with the runner
+
 ## Every role that can be filled is filled; officials.day/quarter cost per econ hour stays under L7's 30 us budget.
 func test_l7_cpu_all_roles_filled(t) -> void:
 	var r: Array = _new_econ(81, 50000)
@@ -586,14 +640,19 @@ func test_l7_cpu_all_roles_filled(t) -> void:
 		if list.size() > 0 and e.apply_command(CE.hire_official(0, rid, int(list[0].cand)), host) == "":
 			hired += 1
 	var days := 120
+	var cal0: int = Prof.calib_mix_us()
 	var t0 := Time.get_ticks_usec()
 	for d in days:
 		e.officials.day(d)
 		if (d + 1) % DE.QUARTER_DAYS == 0:
 			e.officials.quarter(d / DE.QUARTER_DAYS)
+	e.officials.flush()        # the last day end's queued moves (the next day() flushed the others)
 	var us: int = Time.get_ticks_usec() - t0
 	var per_h: int = us / (days * DE.HOURS_PER_DAY)
-	print("PROFILE L7 officials avg_us_per_econ_hour=%d (%d roles filled, %d days, %d us total)" % [per_h, hired, days, us])
+	var cal: int = mini(cal0, Prof.calib_mix_us())
+	var b: int = Prof.scaled_budget(30, cal)
+	print("PROFILE L7 officials avg_us_per_econ_hour=%d (%d roles filled, %d days, %d us total; calib_mix_us=%d budget %d)" % [
+		per_h, hired, days, us, cal, b])
 	t.check(hired >= 10, "most roles hireable: %d" % hired)
-	t.check(per_h <= 30, "officials <= 30 us per econ hour: %d" % per_h)
+	t.check(per_h <= b, "officials <= %d us per econ hour (30 x runner calibration %d / %d): %d" % [b, cal, Prof.CALIB_MIX_REF_US, per_h])
 	t.check(e.check_invariants().is_empty(), "invariants hold: %s" % [e.check_invariants()])

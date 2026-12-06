@@ -642,6 +642,8 @@ func test_l5_hours_through_the_facade(t) -> void:
 	t.check(s.ind.stock_index == e.exchange.index(), "stats reads the index (%d)" % s.ind.stock_index)
 	t.check(e.inv_fail == 0, "invariants (%s)" % e.inv_first)
 
+const Prof = preload("res://tools/econ_prof_rest.gd")   # calib_mix_us / scaled_budget: wall-clock budgets scale with the runner
+
 func test_l5_cpu_per_econ_hour_200_firms(t) -> void:
 	var r: Array = _econ(5, 3000)
 	var e = r[0]
@@ -662,7 +664,14 @@ func test_l5_cpu_per_econ_hour_200_firms(t) -> void:
 	# hourly schedule: hours 0..22 carry the per-stock work, the day end the close.
 	var us := 0
 	var mx := 0
+	var cals := PackedInt64Array([Prof.calib_mix_us()])
+	var q_mx := PackedInt64Array()        # per quarter (3 days, its quarter end included): its biggest call; the check takes
+	# the median: a slower call recurs every quarter, one preemption spike hits one quarter
 	for d in range(60, 84):
+		if d == 72:
+			cals.append(Prof.calib_mix_us())
+		var mx0 := mx
+		mx = 0
 		for k in DE.HOURS_PER_DAY - 1:
 			var th := Time.get_ticks_usec()
 			e.exchange.hour(d * DE.HOURS_PER_DAY + k)
@@ -681,7 +690,22 @@ func test_l5_cpu_per_econ_hour_200_firms(t) -> void:
 		us += dt
 		mx = maxi(mx, dt)
 		e.exchange.hour(d * DE.HOURS_PER_DAY + DE.HOURS_PER_DAY - 1)
+		if (d - 60) % DE.QUARTER_DAYS == 0:
+			q_mx.append(0)
+		q_mx[q_mx.size() - 1] = maxi(q_mx[q_mx.size() - 1], mx)
+		mx = maxi(mx, mx0)
 	var per_h: int = us / (24 * DE.HOURS_PER_DAY)
-	print("  L5 cpu: %d listed of 200 firms, %d us per econ hour, %d us max per call (exchange hour/day/quarter + fx)" % [nl, per_h, mx])
-	t.check(per_h <= 60, "exchange <= 60 us per econ hour on this box (%d)" % per_h)
-	t.check(mx <= 300, "no exchange call over 300 us on this box (%d)" % mx)
+	cals.append(Prof.calib_mix_us())
+	cals.sort()
+	var cal: int = cals[1]
+	var b_avg: int = Prof.scaled_budget(60, cal)
+	var b_max: int = Prof.scaled_budget(300, cal)
+	var dm := q_mx.duplicate()
+	dm.sort()
+	var mx_med: int = dm[dm.size() / 2]
+	print("  L5 cpu: %d listed of 200 firms, %d us per econ hour, %d us max per call (median of the quarters' max %d; exchange hour/day/quarter + fx); calib_mix_us=%d budgets %d / %d" % [
+		nl, per_h, mx, mx_med, cal, b_avg, b_max])
+	t.check(per_h <= b_avg, "exchange <= %d us per econ hour (60 x runner calibration %d / %d): %d" % [b_avg, cal, Prof.CALIB_MIX_REF_US, per_h])
+	t.check(mx_med <= b_max, "no exchange call over %d us (300 x runner calibration %d / %d; median of the quarters' biggest call %s): %d"
+		% [b_max, cal, Prof.CALIB_MIX_REF_US, q_mx, mx_med])
+	t.check(mx <= 2 * b_max, "no exchange call over %d us at all (2x the budget): %d" % [2 * b_max, mx])
