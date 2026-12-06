@@ -1,6 +1,6 @@
 extends SceneTree
 ## Lane hauling: one hour of play on the bench colony (game/bench.gd build_colony: every building kind, staffed,
-## 12 colonists; seed 77, Chill, 1x) run headless, no view. Prints the per-tick sim cost every 10 game minutes,
+## 24 colonists so the gatherers are staffed and some idle haulers remain; seed 77, Chill, 1x) run headless, no view. Prints the per-tick sim cost every 10 game minutes,
 ## what lies on the ground (when the hauling layer exists) and, at the end, the save size (SaveSystem.to_json).
 ## godot --headless --path . -s tools/haul_measure.gd [-- --minutes=60 --seed=77]
 ## Relative numbers only: compare before/after on the same machine type (tools/cloud_haul_measure.sh).
@@ -21,7 +21,7 @@ func _init() -> void:
 	var s = Sim.new()
 	s.new_game(seed)
 	s.difficulty = Defs.Difficulty.CHILL
-	Bench.build_colony(s, 12)
+	Bench.build_colony(s, 24)
 	var total := minutes * 60 * 30
 	var win_us := 0
 	var win_n := 0
