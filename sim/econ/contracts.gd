@@ -219,12 +219,23 @@ func _bids(it: Dictionary) -> Array:
 	var over := -1
 	var over_p := 0
 	var excl := int(it.excl)
-	# Plain reads of firms' packed arrays (no call per slot): the scan runs over every fid ever used.
+	# Only the sectors that make g (firms' per-sector ACTIVE + DISTRESS lists), in fid order as a scan over every fid
+	# would visit them; a build tender's busy builder-hours per firm are summed once, not once per bidder.
 	var st: PackedInt64Array = fi.status
-	var kd: PackedInt64Array = fi.kind
 	var sg: PackedInt64Array = fi.s_g
-	for fid in int(fi.n):
-		if st[fid] != DE.FS_ACTIVE or sg[kd[fid]] != g or fid == excl:
+	var cand := PackedInt32Array()
+	var nsec := 0
+	for si in sg.size():
+		if sg[si] == g:
+			cand.append_array(fi.sector_ids(si))
+			nsec += 1
+	if nsec > 1:
+		cand.sort()
+	var busy_h := {}
+	if int(it.kind) == 1:
+		busy_h = _build_hours_all()
+	for fid in cand:
+		if st[fid] != DE.FS_ACTIVE or fid == excl:
 			continue
 		makers += 1
 		var cap: int = maxi(0, int(fi.capacity_day(fid)))
@@ -244,7 +255,7 @@ func _bids(it: Dictionary) -> Array:
 				idle = clampi(F.ratio_bp(free - qty, cap * days), 0, DE.BP)
 			price = qty * unit
 		else:
-			var busy := _build_hours(fid)
+			var busy: int = busy_h.get(fid, 0)
 			if cap <= 0 or (busy + wh + cap - 1) / cap > days:
 				continue
 			dd = maxi(1, (busy + wh + cap - 1) / cap)
@@ -481,6 +492,15 @@ func _today() -> int:
 
 func _fmt(mills: int) -> String:
 	return econ().currency.format(mills)
+
+## _build_hours for every firm at once: {fid: hours} (firms with no awarded build absent).
+func _build_hours_all() -> Dictionary:
+	var out := {}
+	for it in items:
+		if it.state == "awarded" and int(it.kind) == 1:
+			var fid := int(it.fid)
+			out[fid] = int(out.get(fid, 0)) + maxi(0, int(it.get("work_h", econ().construction.work_hours_for(String(it.spec.bkind), 1))) - int(it.delivered))
+	return out
 
 ## Builder-hours firm fid still has to work on its signed build contracts.
 func _build_hours(fid: int) -> int:
