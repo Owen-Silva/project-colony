@@ -85,9 +85,10 @@ func scene_test_civs_layer_builds_first_settlement(t) -> void:
 	var rb0: int = layer.rebuilds
 	layer.update_view(float(st.x) * 32.0, float(st.y) * 32.0, VP, CivLayer.LAYOUT_S + 0.01)
 	t.check(layer.rebuilds == rb0 and layer.pending() == 0 and tw.key == key0, "same layout key: no rebuild")
-	s.tick = 12 * HOURS
+	s.civs.life.rain_override = 100                 # lane civs2: growth is the civs' macro life now
+	s.civs.advance_to(3 * HOURS + 4 * 216000)       # four good years
 	var lay2: Dictionary = s.civs.layout(sid)
-	t.check(int(lay2.key) != key0, "the settlement grew between 3 h and 12 h (key %d)" % key0)
+	t.check(int(lay2.key) != key0, "the settlement grew over four good years (key %d)" % key0)
 	var n0: int = tw.count
 	layer.update_view(float(st.x) * 32.0, float(st.y) * 32.0, VP, CivLayer.LAYOUT_S + 0.01)
 	t.check(layer.rebuilds == rb0 + 1, "grown layout queued one rebuild")

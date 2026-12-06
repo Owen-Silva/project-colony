@@ -13,6 +13,7 @@ const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the g
 const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 const Civs = preload("res://sim/civs/civs.gd")   # lane civs
+const Families = preload("res://sim/families.gd")   # lane families
 
 var seed: int = 0
 var tick: int = 0
@@ -68,11 +69,12 @@ var pack := {}
 var _queue: Array = []   # pending command dictionaries, in arrival order
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
 static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step,
-static var prof_cmd := ""     # colony.step, explore.step + orders.tick]; prof_cmd: the slowest command applied ("type usec")
+static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
 var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
 	get:
 		return colony.ground if colony != null else null
 var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
+var families                # lane families (sim/families.gd): ages, births, migrants; = colony.families; optional "families" key
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
@@ -107,6 +109,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
 	colony.civs = civs
+	families = Families.new().setup(self)   # lane families
 	pack = {}
 	_reveal()
 
@@ -343,6 +346,8 @@ func _apply(cmd: Dictionary) -> void:
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
 			orders.apply(self, cmd)
+		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
+			if families != null: families.apply_policy(self, cmd)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -356,6 +361,7 @@ func step() -> void:
 	if prof_on:
 		prof_cmd = ""
 	apply_due()
+	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
 	if prof_on:
 		prof[0] = Time.get_ticks_usec() - pt
 		pt += prof[0]
@@ -396,8 +402,11 @@ func step() -> void:
 		prof[5] = Time.get_ticks_usec() - pt
 		pt += prof[5]
 	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
+	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		civs.step(tick)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
+		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
@@ -1107,7 +1116,8 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else [])   # lane orders, lane hauling
+		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
+		+ ([families.canonical()] if families != null and families.has_state() else [])   # lane orders, lane hauling, lane families
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1132,6 +1142,7 @@ func to_dict() -> Dictionary:
 		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
 		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
 		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
+		"families": families.to_save() if families != null else null,   # lane families (optional key)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1204,3 +1215,4 @@ func from_dict(d: Dictionary) -> void:
 	if not civs.from_save(d.get("civs"), seed, world, self):
 		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	colony.civs = civs
+	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages

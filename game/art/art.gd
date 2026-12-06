@@ -22,6 +22,7 @@ const RECIPES := [
 	"res://game/art/haul_art.gd",
 	# lane breakfx: chips, dust, leaves, logs, rubble, cracks + axe notches (needs plants.gd first)
 	"res://game/art/break_art.gd",
+	"res://game/art/family_art.gd",   # lane families: child/* + elder/* looks (colony_view dresses colonists by a.ls)
 ]
 
 ## Kinds merged without art yet (empty since phase 2 drew stage 2). tests/test_art.gd fails for any
