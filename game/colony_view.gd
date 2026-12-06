@@ -296,6 +296,7 @@ func _update_agent(a: Dictionary) -> void:
 		ysort.add_child(e.n)
 		_ags[a.id] = e
 	var n: AnimatedSprite2D = e.n
+	preload("res://game/art/family_art.gd").dress(art, n, a)   # lane families: child / elder look from a.ls (no-op unless it changed)
 	var vis: bool = not a.inside
 	n.visible = vis
 	e.sh.visible = vis and not a.down
