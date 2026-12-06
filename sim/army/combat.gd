@@ -23,6 +23,28 @@ var fx_head := 0
 var log_why: Array = []        # recent causes (dicts) for Army.why() and news; bounded, view/report only
 var _qbuf := PackedInt32Array()
 const FX_RING := 256
+const HALF_W := Defs.WORLD_W_SUB / 2
+
+## Exact lookup copies of army_defs functions for the hot loops (built once when the script loads):
+## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
+static var CTR := _mk_ctr()
+static var HOS := _mk_hos()
+
+static func _mk_ctr() -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.CLS_COUNT * AD.CLS_COUNT)
+	for a in AD.CLS_COUNT:
+		for d in AD.CLS_COUNT:
+			t[a * AD.CLS_COUNT + d] = AD.counter(a, d)
+	return t
+
+static func _mk_hos() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(AD.FACTION_MAX * AD.FACTION_MAX)
+	for a in AD.FACTION_MAX:
+		for b in AD.FACTION_MAX:
+			t[a * AD.FACTION_MAX + b] = 1 if AD.hostile(a, b) else 0
+	return t
 
 ## The damage of one attack in 1/1024 milli-hp. Pure; the order of operations is part of the spec:
 ##   m = counter% x 10  -> x 100 / (100 + armour_eff)  -> x mult / 1000  -> at least MULT_FLOOR

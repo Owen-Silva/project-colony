@@ -8,6 +8,7 @@ extends "res://sim/army/combat.gd"
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
+var _mbd := PackedInt32Array()     # morale_tick: squared distance of each _mbuf row
 
 func morale_tick(u: int, secs: int) -> void:
 	var st := state[u]
@@ -42,47 +43,66 @@ func morale_tick(u: int, secs: int) -> void:
 	if (flags[u] & AD.F_NO_ROUT) != 0:
 		morale[u] = AD.MORALE_MAX
 		return
-	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy
+	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
+	# 3 x 3 hash cells keeps the standing rows within LOCAL_R (ids in _mbuf, squared distances in _mbd) and finds
+	# the nearest enemy; the sums run over those rows only.
 	var fu := faction[u]
-	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
+	var xu := x[u]
+	var yu := y[u]
+	var coh2 := AD.COHESION_R * AD.COHESION_R
+	var loc2 := AD.LOCAL_R * AD.LOCAL_R
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := xu >> sh
+	var cy := yu >> sh
+	var hrow := fu * AD.FACTION_MAX
+	if _mbuf.size() < n:
+		_mbuf.resize(n)
+		_mbd.resize(n)
+	var nb := 0
+	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
+	var cf := -1
+	var cbest := loc2 + 1
+	for oy in 3:
+		var row := ((cy + oy - 1) & msk) << bt
+		for ox in 3:
+			var o := head[row | ((cx + ox - 1) & msk)]
+			while o >= 0:
+				var so := state[o]
+				if so != AD.St.FREE and so != AD.St.DOWNED:
+					var dx := x[o] - xu
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[o], xu)
+					var dy := y[o] - yu
+					var d2 := dx * dx + dy * dy
+					if d2 <= loc2:
+						_mbuf[nb] = o
+						_mbd[nb] = d2
+						nb += 1
+						if HOS[hrow + faction[o]] != 0 and (d2 < cbest or (d2 == cbest and o < cf)):
+							cbest = d2
+							cf = o
+				o = nxt[o]
 	var friends := 0
 	var own := 0
 	var foe := 0
 	var foe_near := false
-	var coh2 := AD.COHESION_R * AD.COHESION_R
-	var loc2 := AD.LOCAL_R * AD.LOCAL_R
-	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
-	var cf := -1
-	var cbest := loc2 + 1
-	for i in cnt:
-		var o := _mbuf[i]
-		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(fu, faction[o]):
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		var d2 := dx * dx + dy * dy
-		if d2 < cbest or (d2 == cbest and o < cf):
-			cbest = d2
-			cf = o
 	var cu := cls[u]
 	var fcl := cls[cf] if cf >= 0 else cu
-	for i in cnt:
+	for i in nb:
 		var o := _mbuf[i]
-		var so := state[o]
-		if so == AD.St.FREE or so == AD.St.DOWNED:
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		var d2 := dx * dx + dy * dy
-		if d2 > loc2:
-			continue
-		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / maxi(1, cdmax[o])
-		if faction[o] == fu:
-			own += p * AD.counter(cls[o], fcl) / 100
-			if o != u and d2 <= coh2:
+		var cd := cdmax[o]
+		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+		var fo := faction[o]
+		if fo == fu:
+			own += p * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+			if o != u and _mbd[i] <= coh2:
 				friends += 1
-		elif AD.hostile(fu, faction[o]):
-			foe += p * AD.counter(cls[o], cu) / 100
+		elif HOS[hrow + fo] != 0:
+			foe += p * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
 			foe_near = true
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
