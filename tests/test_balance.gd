@@ -54,6 +54,9 @@ const REST_TICKS := 30 * 60
 ## failed path search for the same aim.
 const REACH_R := 46
 const FAIL_BACKOFF := 90
+## simfix4: a gatherer that ran dry is rebuilt where at least this many of its tiles are in range (Player._gather_spot);
+## 40 rock/boulder tiles = 80-120 stone, about what the rest of the PLAN needs after the first quarry.
+const REBUILD_MIN_TILES := 40
 
 func _quick_only() -> bool:
 	return OS.get_environment("COLONY_BALANCE") != "1"
@@ -118,7 +121,7 @@ func test_balance_matrix(t) -> void:
 		print("BALANCE hunter seed=%d %s" % [sd, m])
 		t.check(m.hunt_ratio >= HUNT_RATIO_WIN[0] and m.hunt_ratio <= HUNT_RATIO_WIN[1], "seed %d hunter ratio %s" % [sd, m.hunt_ratio])
 
-## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b, or a list a,b,c.
+## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b, a list a,b,c, or one seed n.
 static func _seeds() -> Array:
 	var spec := OS.get_environment("COLONY_BALANCE_SEEDS")
 	if spec.contains(","):            # a list: 7,11,14
@@ -131,6 +134,9 @@ static func _seeds() -> Array:
 	if spec.contains("-"):
 		lo = spec.get_slice("-", 0).to_int()
 		hi = spec.get_slice("-", 1).to_int()
+	elif spec.is_valid_int():         # simfix4: one seed (SEEDS=2 used to run 1-16)
+		lo = spec.to_int()
+		hi = lo
 	return range(lo, hi + 1)
 
 static func _in(v, win: Array) -> bool:
@@ -431,18 +437,15 @@ class Player extends RefCounted:
 				if p.x >= 0:
 					_place(i, kind, p)
 					break
-		# QA-2 (simfix2): a gatherer that posted "has run out" is replaced by one at the nearest untouched patch,
-		# if there is a spot for it (seed 2's quarry ran dry and stone stayed at 20 for good). Looked at once.
+		# QA-2 (simfix2): a gatherer that posted "has run out" is replaced, if there is a spot for it (seed 2's quarry
+		# ran dry and stone stayed at 20 for good). Looked at once per building. simfix4: where it has plenty in
+		# range (_gather_spot), not by the nearest tile of its goods.
 		for i in PLAN.size():
 			var g = c.building(ids.get(i, 0))
 			if g == null or not g.done or int(g.get("dry", 0)) != 1 or gave_up.has(g.id):
 				continue
 			gave_up[g.id] = true
-			var terr: Array = PLAN[i][1]
-			var n := _nearest_terrain(terr[0], c.home, 60) if not terr.is_empty() else Vector2i(-1, -1)
-			if terr.size() > 1 and n.x < 0:
-				n = _nearest_terrain(terr[1], c.home, 60)
-			var p := _spot(PLAN[i][0], n) if n.x >= 0 else Vector2i(-1, -1)
+			var p := _gather_spot(PLAN[i][0])
 			if p.x < 0:
 				continue
 			s.enqueue(Commands.deconstruct(s.tick, g.id))
@@ -778,6 +781,98 @@ class Player extends RefCounted:
 					# to the far bank, 8 tiles away but a 202-tile walk round).
 					if ok and _reachable_near(Vector2i(x + sz.x / 2, y + sz.y / 2), maxi(sz.x, sz.y)):
 						return Vector2i(x, y)
+		return Vector2i(-1, -1)
+
+	## simfix4: where a sensible player rebuilds a gatherer that ran dry: the spot with at least REBUILD_MIN_TILES of
+	## its goods in range that colonists walk to soonest (a 4-way flood from the crate over the colony radius), else
+	## the spot with the most (at least GATHER_MIN_TILES). Seed 2's landing has no rock within 50 tiles, only scattered
+	## boulders: the old pick (next to the nearest boulder) gave a 5-boulder quarry, then no spot at all, so stone
+	## stayed at 0 and the bakery (20 stone + 6 cut stone) never went up. Rare (a gatherer ran dry): a full scan, with
+	## a summed-area table of the goods' tiles for the in-range counts.
+	func _gather_spot(kind: String) -> Vector2i:
+		var c = s.colony
+		var d: Dictionary = Defs.bdef(kind)
+		var types: Array = d.gather
+		var rad := int(d.radius)
+		var sz: Vector2i = d.size
+		var home: Vector2i = c.home
+		var cr := Defs.COLONY_RADIUS
+		var r0 := cr + rad + 2
+		var w := 2 * r0 + 1
+		var regrows := {T.STUMP: T.FOREST, T.BUSH_PICKED: T.BUSH}   # as Colony.gather_tiles: regrowing tiles count
+		var sat := PackedInt32Array()
+		sat.resize((w + 1) * (w + 1))
+		var walk := PackedInt32Array()
+		walk.resize(w * w)
+		walk.fill(-1)
+		var open: Array = []
+		for j in w:
+			var row := 0
+			for i in w:
+				var x := posmod(home.x - r0 + i, Defs.WORLD_W)
+				var y := home.y - r0 + j
+				var tt: int = s.world.tile(x, y)
+				if types.has(tt) or types.has(regrows.get(tt, -1)):
+					row += 1
+				sat[(j + 1) * (w + 1) + i + 1] = sat[j * (w + 1) + i + 1] + row
+				if absi(i - r0) <= 2 and absi(j - r0) <= 2 and s.world.passable(x, y):
+					walk[j * w + i] = 0
+					open.append(j * w + i)
+		var k := 0
+		while k < open.size():
+			var q: int = open[k]
+			k += 1
+			for dd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var ni: int = q % w + dd.x
+				var nj: int = q / w + dd.y
+				if ni < 0 or nj < 0 or ni >= w or nj >= w or walk[nj * w + ni] >= 0 \
+						or not s.world.passable(posmod(home.x - r0 + ni, Defs.WORLD_W), home.y - r0 + nj):
+					continue
+				walk[nj * w + ni] = walk[q] + 1
+				open.append(nj * w + ni)
+		var good: Array = []          # [walk, -tiles, ox, oy]
+		var weak: Array = []          # [-tiles, walk, ox, oy]
+		for oy in range(-cr, cr - sz.y + 2):
+			for ox in range(-cr, cr - sz.x + 2):
+				var i0 := ox + sz.x / 2 + r0 - rad
+				var j0 := oy + sz.y / 2 + r0 - rad
+				var i1 := i0 + 2 * rad + 1
+				var j1 := j0 + 2 * rad + 1
+				var n: int = sat[j1 * (w + 1) + i1] - sat[j0 * (w + 1) + i1] - sat[j1 * (w + 1) + i0] + sat[j0 * (w + 1) + i0]
+				if n < Defs.GATHER_MIN_TILES:
+					continue
+				var best := -1
+				for ry in range(-1, sz.y + 1):
+					for rx in range(-1, sz.x + 1):
+						var v: int = walk[(oy + ry + r0) * w + ox + rx + r0]
+						if v >= 0 and (best < 0 or v < best):
+							best = v
+				if best < 0:
+					continue
+				if n >= REBUILD_MIN_TILES:
+					good.append([best, -n, ox, oy])
+				else:
+					weak.append([-n, best, ox, oy])
+		var lex := func(a: Array, b: Array) -> bool:
+			for e in 4:
+				if a[e] != b[e]:
+					return a[e] < b[e]
+			return false
+		good.sort_custom(lex)
+		weak.sort_custom(lex)
+		for lst in [good, weak]:
+			for e in lst:
+				var x := posmod(home.x + int(e[2]), Defs.WORLD_W)
+				var y := home.y + int(e[3])
+				if s.placement_error(kind, x, y) != "":
+					continue
+				var ok := true
+				for ry in range(-1, sz.y + 1):
+					for rx in range(-1, sz.x + 1):
+						if not s.world.passable(posmod(x + rx, Defs.WORLD_W), y + ry):
+							ok = false
+				if ok:
+					return Vector2i(x, y)
 		return Vector2i(-1, -1)
 
 	## The nearest tile of `terrain` the colonists can walk up to (simfix3: seeds 7 and 14 put the quarry by rock
