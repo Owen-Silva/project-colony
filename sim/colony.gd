@@ -1614,8 +1614,8 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	return -1
 
 ## perf5 (QA run 2 S2-1): indices into `_rings(radius)` round `c` whose terrain is in `tab`, in ring order. Kept per
-## `key` (a building id, or gather_count's kind + spot) until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is
-## replaced (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
+## `key` (a building id: + for _find_gather, - for _gather_tiles_at) until a tile in the range's chunks is edited
+## (World.edit_ver, bumped by every set_tile) or every edit is replaced (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
 func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
