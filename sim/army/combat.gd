@@ -29,6 +29,21 @@ const HALF_W := Defs.WORLD_W_SUB / 2
 ## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
 static var CTR := _mk_ctr()
 static var HOS := _mk_hos()
+static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
+
+static func _mk_pop8() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(256)
+	for m in 256:
+		t[m] = _popcount(m)
+	return t
+
+static func _popcount(m: int) -> int:
+	var c := 0
+	while m != 0:
+		m &= m - 1
+		c += 1
+	return c
 
 static func _mk_ctr() -> PackedInt32Array:
 	var t := PackedInt32Array()

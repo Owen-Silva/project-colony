@@ -467,58 +467,97 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var msk: int = spatial.mask
 	var bt: int = spatial.bits
 	var rc := (det + (1 << sh) - 1) >> sh
-	var cx := x[u] >> sh
-	var cy := y[u] >> sh
+	var xu := x[u]
+	var yu := y[u]
+	var cx := xu >> sh
+	var cy := yu >> sh
+	var fx := xu - (cx << sh)     # u's offset inside its own cell (cells whose nearest edge is beyond det are skipped)
+	var fy := yu - (cy << sh)
 	var fu := faction[u]
+	var hrow := fu * AD.FACTION_MAX
 	var cu := cls[u]
+	var crow := cu * AD.CLS_COUNT
+	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := _can_finish(u)
 	var acq2 := acq * acq
 	var see2 := det * det
 	var det2 := AD.CONCEAL_DETECT * AD.CONCEAL_DETECT
+	var mr4 := MELEE_REACH * MELEE_REACH * 4
 	var best := -1
 	var best_s := -1
 	var seen := false
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
 	for oy in range(-rc, rc + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
+		ey *= ey
+		if ey > see2:
+			continue
 		var row := ((cy + oy) & msk) << bt
 		for ox in range(-rc, rc + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
+			if ex * ex + ey > see2:
+				continue
 			var w := head[row | ((cx + ox) & msk)]
 			while w >= 0:
-				var nw := nxt[w]
 				var fw := faction[w]
-				if fw != fu and AD.hostile(fu, fw):
+				if fw != fu and HOS[hrow + fw] != 0:
 					var sw := state[w]
 					if sw != AD.St.FREE and (sw != AD.St.DOWNED or fin):
-						var dx := Defs.wrap_delta_sub(x[w], x[u])
-						var dy := y[w] - y[u]
+						var dx := x[w] - xu
+						if dx > HALF_W or dx <= -HALF_W:
+							dx = Defs.wrap_delta_sub(x[w], xu)
+						var dy := y[w] - yu
 						var d2 := dx * dx + dy * dy
 						if d2 <= see2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
 							seen = true
-						if d2 <= acq2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
-							var dt := (maxi(absi(dx), absi(dy)) >> 8)
-							var sc := AD.counter(cu, cls[w]) * threat[w] * 1024 / (8 + dt)
-							if sw == AD.St.DOWNED:
-								sc /= 8
-							elif stand[w] == 1 and target[w] != u and ((Los.dir8(-dx, -dy) - face[w]) & 7) - 3 <= 2 and ((Los.dir8(-dx, -dy) - face[w]) & 7) >= 3:
-								sc *= 2      # it is busy fighting someone else and we are in its rear arc: take the flank
-							if ranged:
-								if d2 <= MELEE_REACH * MELEE_REACH * 4:
-									sc *= 2
-							elif w != target[u] and _slots_full(w):
-								sc /= 4
-							if walled:
-								if _cw.size() <= nc:
-									_cw.resize(nc + 32)
-									_cs.resize(nc + 32)
-								_cw[nc] = w
-								_cs[nc] = sc
-								nc += 1
-							elif sc > best_s or (sc == best_s and w < best):
-								best_s = sc
-								best = w
-				w = nw
+							if d2 <= acq2:
+								var adx := dx if dx >= 0 else -dx
+								var ady := dy if dy >= 0 else -dy
+								var sc := CTR[crow + cls[w]] * threat[w] * 1024 / (8 + ((adx if adx > ady else ady) >> 8))
+								if sw == AD.St.DOWNED:
+									sc /= 8
+								elif stand[w] == 1 and target[w] != u:
+									# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+									var d8 := 0
+									if adx * 5 > ady * 12:
+										d8 = 0 if dx <= 0 else 4
+									elif ady * 5 > adx * 12:
+										d8 = 2 if dy <= 0 else 6
+									elif dx <= 0:
+										d8 = 1 if dy <= 0 else 7
+									else:
+										d8 = 3 if dy <= 0 else 5
+									var rel := (d8 - face[w]) & 7
+									if rel >= 3 and rel <= 5:
+										sc *= 2      # take the flank
+								if ranged:
+									if d2 <= mr4:
+										sc *= 2
+								elif w != tu:
+									var mm := mmask[w]
+									if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+										sc /= 4    # every melee slot on it taken (_slots_full)
+								if walled:
+									if _cw.size() <= nc:
+										_cw.resize(nc + 32)
+										_cs.resize(nc + 32)
+									_cw[nc] = w
+									_cs[nc] = sc
+									nc += 1
+								elif sc > best_s or (sc == best_s and w < best):
+									best_s = sc
+									best = w
+				w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
