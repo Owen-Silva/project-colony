@@ -151,7 +151,7 @@ const MAX_TRIES := 3                 # destinations a refused group tries before
 # Frontier (lane civlife, 12-05): the player's colony is new land. While its pull (families.pull_score) is over
 # FRONTIER_MIN_PULL, each civ within PLAYER_MIGRATION_RANGE that has no trouble of its own sends young adults
 # ("opportunity"): FRONTIER_PER_10K per 10,000 adults a day at pull 100 next door, scaled down linearly to 0 at
-# FRONTIER_MIN_PULL and to 0 at the range's edge. They gather into groups of MIN_GROUP and walk to the colony only;
+# FRONTIER_MIN_PULL and to 0 at the range's edge. Groups of MIN_GROUP..FRONTIER_GROUP_MAX adults walk to the colony only;
 # refused, they walk home. Measured (tools/civlife_migrants.gd): see NOTES "Civ life + trade API (lane civlife)".
 const FRONTIER_MIN_PULL := 50
 const FRONTIER_PER_10K := 150

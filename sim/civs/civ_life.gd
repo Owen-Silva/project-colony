@@ -630,7 +630,8 @@ func _frontier_leave(c: CS, colony) -> int:
 	var pp := clampi(int(fam.pull_score()), 0, 100)
 	if pp <= CD.FRONTIER_MIN_PULL:
 		return 0
-	return c.ad * CD.FRONTIER_PER_10K / 10000 * (pp - CD.FRONTIER_MIN_PULL) / (100 - CD.FRONTIER_MIN_PULL) 		* (CD.PLAYER_MIGRATION_RANGE - d) / CD.PLAYER_MIGRATION_RANGE
+	var per_day := c.ad * CD.FRONTIER_PER_10K / 10000 * (pp - CD.FRONTIER_MIN_PULL) / (100 - CD.FRONTIER_MIN_PULL)
+	return per_day * (CD.PLAYER_MIGRATION_RANGE - d) / CD.PLAYER_MIGRATION_RANGE
 
 ## Frontier group: the gathered adults (MIN_GROUP+) walk to the player's colony (nowhere else; refused, home).
 func _frontier(c: CS, t: int, colony) -> void:
