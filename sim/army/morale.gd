@@ -43,9 +43,9 @@ func morale_tick(u: int, secs: int) -> void:
 		morale[u] = AD.MORALE_MAX
 		return
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
-	# fine hash cells that reach the LOCAL_R disc counts the friends within COHESION_R, sums the enemy strength and
-	# finds the nearest enemy; the standing friends within LOCAL_R are kept in _mbuf for the own sum, which needs
-	# the nearest enemy's class (every sum is of per-row terms, so the walk order never matters).
+	# fine hash cells that reach the LOCAL_R disc, the hostile factions' chains first: it sums the enemy strength and
+	# finds the nearest enemy, then (u's own faction's chains) counts the friends within COHESION_R and sums the own
+	# strength, which needs the nearest enemy's class (every sum is of per-row terms, so the walk order never matters).
 	var fu := faction[u]
 	var xu := x[u]
 	var yu := y[u]
@@ -62,9 +62,8 @@ func morale_tick(u: int, secs: int) -> void:
 	var fx := xu - (cx << sh)
 	var fy := yu - (cy << sh)
 	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
-	var hrow := fu * AD.FACTION_MAX
-	# the fine chains of u's own faction and of the hostile ones with rows (bases in _hb), each over the disc rows
-	var hm: int = spatial.fpres & (HOSM[fu] | (1 << fu))
+	# the fine chains of the hostile factions with rows, then of u's own faction (bases in _hb), each over the disc rows
+	var hm: int = spatial.fpres & HOSM[fu]
 	var nf := 0
 	var g := 0
 	while hm != 0:
@@ -73,13 +72,13 @@ func morale_tick(u: int, secs: int) -> void:
 			nf += 1
 		hm >>= 1
 		g += 1
+	_hb[nf] = fu << fbt
+	nf += 1
 	var nr := rr * 2 + 1
+	var jown := (nf - 1) * nr     # the first row of u's own faction
 	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
 	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
 	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
-	if _mbuf.size() < n:
-		_mbuf.resize(n)
-	var nb := 0
 	var friends := 0
 	var foe := 0
 	var foe_near := false
@@ -87,7 +86,14 @@ func morale_tick(u: int, secs: int) -> void:
 	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
 	var cf := -1
 	var cbest := loc2 + 1
+	var own := 0
+	var fcl := cu
+	var mine := false
 	for j in nf * nr:
+		if j == jown:
+			mine = true
+			if cf >= 0:
+				fcl = cls[cf]
 		var oy := j % nr - rr
 		var ey := 0
 		if oy > 0:
@@ -108,21 +114,22 @@ func morale_tick(u: int, secs: int) -> void:
 		for ox in range(lo, hi + 1):
 			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
-				var so := state[o]
-				if so != AD.St.FREE and so != AD.St.DOWNED:
+				if state[o] != AD.St.DOWNED:     # rows in the hash are never FREE (_die unlinks before free_row)
 					var dx := x[o] - xu
 					if seam and (dx > HALF_W or dx <= -HALF_W):
 						dx = Defs.wrap_delta_sub(x[o], xu)
 					var dy := y[o] - yu
 					var d2 := dx * dx + dy * dy
 					if d2 <= loc2:
-						var fo := faction[o]
-						if fo == fu:
-							_mbuf[nb] = o
-							nb += 1
+						if mine:
+							# every term is >= 0 (a standing row has hp > 0): once own reaches foe, `foe > own` below
+							# is false whatever the rest adds, so the rest is not summed
+							if own < foe:
+								var cd := cdmax[o]
+								own += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
 							if d2 <= coh2 and o != u:
 								friends += 1
-						elif HOS[hrow + fo] != 0:
+						else:
 							var cd := cdmax[o]
 							foe += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
 							foe_near = true
@@ -130,12 +137,6 @@ func morale_tick(u: int, secs: int) -> void:
 								cbest = d2
 								cf = o
 				o = nxt[o]
-	var own := 0
-	var fcl := cls[cf] if cf >= 0 else cu
-	for i in nb:
-		var o := _mbuf[i]
-		var cd := cdmax[o]
-		own += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
