@@ -74,6 +74,7 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
+var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # building in the selected hotbar slot ("" = hand)
 var ghost_tile := Vector2i.ZERO
@@ -180,6 +181,10 @@ func _ready() -> void:
 	colony_view.attach(ysort, shadow_layer, ambient_layer)
 	world_root.add_child(colony_view)
 	hero_sprite = colony_view.hero_node
+	break_fx = preload("res://game/break_fx.gd").new()   # lane breakfx: things break realistically (view only)
+	world_root.add_child(break_fx)
+	world_root.move_child(break_fx, colony_view.get_index())
+	break_fx.setup(colony_view, objects, ysort)
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
