@@ -11,7 +11,9 @@ extends "res://sim/econ/econ_module.gd"
 ## (gov.receive) and the state pays the delivered share of the price (GOV -> firm CONTRACT_PAY; unpaid = arrears,
 ## owed until paid). Build: construction.post(ACC_GOV, ...) + construction.assign(pid, fid): the firm's crew works
 ## the project (L3 must not also bill the owner for builder-hours of an assigned project; the contractor buys the
-## materials, they are in its price); pay = ADVANCE_BP at award, the rest pro rata to construction.status(pid).done_h.
+## materials, they are in its price); pay = ADVANCE_BP at award, the rest pro rata to construction.status(pid).done_mh
+## (the last builder-hour is paid when the building stands). The builder-hours owed count in backlog(fid), so the
+## builder keeps its "constr" output back for the project.
 ## Late: LATE_FEE_BP of the price per day (firm -> GOV CONTRACT_PENALTY, up to LATE_CAP_BP); FAIL_AFTER_DAYS late
 ## (or the contractor closes) = failed: the unfinished part is re-tendered with the unspent budget, the failed firm
 ## excluded. Reputation per founding serial: +REP_ON_TIME on time, -REP_LATE when late, -REP_FAIL on failure.
@@ -38,6 +40,12 @@ const KEEP_FINISHED := 16            # finished contracts kept for the UI after 
 const NOBID_COOLDOWN_D := 3          # the state office does not re-tender a good for 3 days after no bids
 const NS_BID := 211                  # hash namespace of the per-firm bid spread
 
+## Why nobody bid (CONTRACT_FAILED with a = -1 carries it in b): nobody in the colony makes it, no maker can deliver
+## in time (stock + capacity x days - backlog, or builder-days), every offer was over the budget.
+const NB_NO_MAKER := 0
+const NB_NO_CAPACITY := 1
+const NB_OVER_BUDGET := 2
+
 var items: Array = []                # Dictionaries in cid order (see _new_item)
 var next_cid := 0
 var auto_on := false
@@ -48,6 +56,8 @@ var nobid_d := PackedInt64Array()    # per good: day of the state office's last 
 var _err := ""
 var _bl := PackedInt64Array()        # derived: units owed per fid on awarded supply contracts
 var _bl_dirty := true
+var _nb_why := 0                     # why the last _bids() call found no bid: NB_* (derived, not saved)
+var _nb_fid := -1                    # NB_OVER_BUDGET: the firm with the cheapest offer over the budget
 
 func reset() -> void:
 	items = []
@@ -169,6 +179,7 @@ func _award(it: Dictionary, fid: int, cause: int) -> String:
 		var s: Dictionary = it.spec
 		var wh := int(e.construction.work_hours_for(s.bkind, 1))
 		it.pid = int(e.construction.post(DE.ACC_GOV, s.bkind, int(s.cell), wh, e.construction.materials_for(s.bkind, 1)))
+		it["work_h"] = maxi(1, wh)
 		e.construction.assign(int(it.pid), fid)
 	_bl_dirty = true
 	e.news.log(DE.NewsKind.CONTRACT_AWARDED, int(it.cid), cause, 0, fid, int(it.price))
@@ -189,7 +200,8 @@ func set_auto_award(on: bool, mode: String, cause: int = DE.Cause.PLAYER) -> voi
 
 ## Deterministic bids from every eligible firm. Supply: active producers of the good that can deliver the quantity
 ## in time (stock + capacity x days - backlog). Build: active builder firms whose free builder-days fit the work.
-## Price = cost x (1 + margin); margin falls from MARGIN_MAX_BP (no spare capacity) to MARGIN_MIN_BP (all idle).
+## Price = cost x (1 + margin), cost = units x unit cost (build: builder-hours x unit cost + materials at market);
+## margin falls from MARGIN_MAX_BP (no spare capacity) to MARGIN_MIN_BP (all idle).
 func _bids(it: Dictionary) -> Array:
 	var e = econ()
 	var fi = e.firms
@@ -201,13 +213,20 @@ func _bids(it: Dictionary) -> Array:
 	var cost := 0
 	if int(it.kind) == 1:
 		wh = int(e.construction.work_hours_for(s.bkind, 1))
-		cost = int(e.construction.cost_estimate(s.bkind, 1))
-		if cost <= 0:
-			for pair in e.construction.materials_for(s.bkind, 1):
-				cost += e.market.price(int(pair[0])) * int(pair[1])
+		for pair in e.construction.materials_for(s.bkind, 1):
+			cost += e.market.price(int(pair[0])) * int(pair[1])
+	var makers := 0
+	var over := -1
+	var over_p := 0
+	var excl := int(it.excl)
+	# Plain reads of firms' packed arrays (no call per slot): the scan runs over every fid ever used.
+	var st: PackedInt64Array = fi.status
+	var kd: PackedInt64Array = fi.kind
+	var sg: PackedInt64Array = fi.s_g
 	for fid in int(fi.n):
-		if fi.status[fid] != DE.FS_ACTIVE or fid == int(it.excl) or fi.out_good(fid) != g:
+		if st[fid] != DE.FS_ACTIVE or sg[kd[fid]] != g or fid == excl:
 			continue
+		makers += 1
 		var cap: int = maxi(0, int(fi.capacity_day(fid)))
 		var unit: int = maxi(1, int(fi.unit_cost(fid)))
 		var price := 0
@@ -235,9 +254,21 @@ func _bids(it: Dictionary) -> Array:
 			+ F.hash_range(int(e.world_seed), _serial(fid), NS_BID, 0, MARGIN_SPREAD_BP)
 		price = price * (DE.BP + margin) / DE.BP
 		if price > int(s.budget):
+			if over < 0 or price < over_p:
+				over = fid
+				over_p = price
 			continue
 		out.append({"fid": fid, "price": price, "days": maxi(1, dd), "rep": rep_of(fid)})
+	_nb_why = NB_NO_MAKER if makers == 0 else (NB_OVER_BUDGET if over >= 0 else NB_NO_CAPACITY)
+	_nb_fid = over
 	return out
+
+## Cause of a tender nobody bid on: SHORTAGE (nobody makes it, or no spare capacity), else what drives the cheapest
+## offer over the budget (wages or inputs, the market's own split).
+func _nb_cause(e) -> int:
+	if _nb_why != NB_OVER_BUDGET or _nb_fid < 0:
+		return DE.Cause.SHORTAGE
+	return DE.Cause.WAGE_COST if int(e.firms.vc_lab[_nb_fid]) * 2 > int(e.firms.vc_mat[_nb_fid]) else DE.Cause.INPUT_COST
 
 ## Index into bids of the winner: "cheapest" = lowest price, then fewer days, then lower fid; "best_value" = price
 ## weighted by reputation and delivery days.
@@ -285,10 +316,12 @@ func day(_d: int) -> void:
 			if not bool(it.late):
 				_rep_add(it, REP_ON_TIME)
 			e.news.log(DE.NewsKind.CONTRACT_DONE, int(it.cid), DE.Cause.CONTRACT, 0, int(it.fid), int(it.paid))
-	for it in items:
+	for i in items.size():
+		var it: Dictionary = items[i]
 		if it.state != "open":
 			continue
-		it.bids = _bids(it)
+		if i < n0 or it.bids.is_empty():               # a re-tender posted just now already has fresh bids
+			it.bids = _bids(it)
 		var auto := bool(it.by_state) or auto_on
 		if it.bids.is_empty():
 			if auto:
@@ -298,7 +331,7 @@ func day(_d: int) -> void:
 					nobid_d[DE.good(String(it.spec.good))] = today
 			if auto or not bool(it.nb):
 				it.nb = true
-				e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), DE.Cause.SHORTAGE, 0, -1, 0)
+				e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), _nb_cause(e), 0, -1, _nb_why)
 			continue
 		if auto:
 			var k := _pick(it.bids, "cheapest" if bool(it.by_state) else auto_mode)
@@ -325,10 +358,12 @@ func _work(e, it: Dictionary, today: int) -> void:
 		if ps.is_empty() or String(ps.get("state", "")) in ["cancelled", "failed"]:
 			_fail(e, it, today, DE.Cause.CONTRACT)
 			return
-		it.delivered = mini(int(ps.get("done_h", 0)), maxi(1, int(ps.get("work_h", 1))))
-		it["work_h"] = maxi(1, int(ps.get("work_h", 1)))
+		var wh := maxi(1, int(ps.get("work_h", 1)))
+		it["work_h"] = wh
 		if String(ps.get("state", "")) == "done":
-			it.delivered = int(it.work_h)
+			it.delivered = wh
+		else:
+			it.delivered = mini(int(ps.get("done_mh", 0)) / 1000, wh - 1)
 	if _complete(it) or today <= int(it.due_d):
 		return
 	if not bool(it.late):
@@ -459,8 +494,9 @@ func _rebuild_backlog() -> void:
 	var n := int(econ().firms.n)
 	_bl = F.zeros(maxi(1, n))
 	for it in items:
-		if it.state == "awarded" and int(it.kind) == 0 and int(it.fid) >= 0 and int(it.fid) < n:
-			_bl[int(it.fid)] += maxi(0, int(it.spec.qty) - int(it.delivered))
+		if it.state == "awarded" and int(it.fid) >= 0 and int(it.fid) < n:
+			var owe := int(it.spec.qty) if int(it.kind) == 0 else int(it.get("work_h", 0))
+			_bl[int(it.fid)] += maxi(0, owe - int(it.delivered))
 	_bl_dirty = false
 
 # --- Save / snapshot -----------------------------------------------------------------------------------------------
@@ -510,7 +546,8 @@ func snapshot_part() -> Dictionary:
 ## "qty": units (supply), "days": deadline in days, "bkind": building kind String (build), "cell": int (build, -1 = any)}.
 const KINDS := ["supply", "build"]
 
-## Units firm fid still owes on its awarded supply contracts (firms add it to planned output).
+## Units firm fid still owes on its awarded contracts (firms add it to planned output and keep it back from the
+## market): supply units, or builder-hours ("constr" units) of build contracts.
 func backlog(fid: int) -> int:
 	if _bl_dirty:
 		_rebuild_backlog()

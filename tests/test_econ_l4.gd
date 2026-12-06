@@ -266,6 +266,34 @@ func test_l4_state_office_keeps_reserves_with_host_stock(t) -> void:
 		"a big shortfall posts a supply tender for the gap (90 stone): %s" % [po])
 	t.check(e.check_invariants().is_empty(), "stock and money invariants: %s" % [e.check_invariants()])
 
+## The state's day close alone (the facade hands the host to the modules only inside hour()).
+func _day_close(e, host) -> void:
+	e.sim = host
+	e.gov.day_close(e.h / DE.HOURS_PER_DAY)
+	e.sim = null
+
+## Model 3.5 default policy: the office sells the colony's surplus at market, never below the reference cost.
+func test_l4_state_office_never_sells_below_ref_cost(t) -> void:
+	var p := _new()
+	var e = p[0]
+	_api(t, e)
+	var host = p[1]
+	var g := DE.good("planks")
+	var r := Defs.RES_IDS.find("planks")
+	_days(e, host, 1)
+	var off: int = e.market.offered(DE.ACC_GOV, g)
+	var st1: int = host.colony.econ_stock(r)
+	t.check(off > 0 and e.market.price(g) >= int(e.market.ref_cost[g]), "surplus on sale while the price covers the reference cost")
+	var p0: int = e.market.prices[g]
+	e.market.prices[g] = int(e.market.ref_cost[g]) - 1          # a glut pushed planks under the reference cost
+	_day_close(e, host)
+	t.check(e.market.offered(DE.ACC_GOV, g) == 0 and host.colony.econ_stock(r) == st1 + off,
+		"under the reference cost the office takes its offer back into storage: offer %d, stock %d -> %d" % [e.market.offered(DE.ACC_GOV, g), st1, host.colony.econ_stock(r)])
+	e.market.prices[g] = p0
+	_day_close(e, host)
+	t.check(e.market.offered(DE.ACC_GOV, g) > 0, "back above it, the surplus goes on sale again")
+	t.check(e.check_invariants().is_empty(), "stock and money invariants: %s" % [e.check_invariants()])
+
 # --- Land tax, subsidies -------------------------------------------------------------------------------------------
 
 func test_l4_land_tax_and_subsidy(t) -> void:

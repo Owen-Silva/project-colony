@@ -63,6 +63,7 @@ var repaid_py := 0
 var bal_y0 := 0                      # treasury at the start of this year
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
+var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
 
 func reset() -> void:
 	tax = F.pack(DE.TAX_START_BP)
@@ -119,12 +120,12 @@ func revenue(tag: int) -> int:
 # --- Bills, borrowing, arrears -------------------------------------------------------------------------------------
 
 ## Make sure the treasury holds amt: borrow the gap from the bank (the bank may refuse or lend part). Returns the
-## treasury balance afterwards.
+## treasury balance afterwards. cause < 0: the deficit's own cause (why_treasury), worked out only when borrowing.
 func ensure_cash(amt: int, cause: int) -> int:
 	var led = econ().ledger
 	var bal: int = led.bal(DE.ACC_GOV)
 	if amt > bal:
-		_borrow(amt - bal, cause)
+		_borrow(amt - bal, cause if cause >= 0 else _deficit_cause())
 		bal = led.bal(DE.ACC_GOV)
 	return bal
 
@@ -381,7 +382,7 @@ func day_payroll_tax(_d: int) -> void:
 		total += wb[c] + bb[c]
 	if total <= 0:
 		return
-	ensure_cash(total, _deficit_cause())
+	ensure_cash(total, -1)
 	for c in DE.WORK_CLS:
 		var paid := pay_bill(DE.ACC_HH + c, wb[c], DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
 		owed_w[c] = wb[c] - paid
@@ -426,16 +427,20 @@ func _land_tax(e, d: int) -> void:
 	if tax[3] <= 0:
 		return
 	var fi = e.firms
+	var led = e.ledger
 	var w: int = e.labor.wage(0)
+	var bill := PackedInt64Array()               # per level: one site's bill (same for every firm of that level)
+	for lv in DE.LEVEL_MULT.size():
+		bill.append(F.mulbp(LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lv]), tax[3]) * LAND_STAGGER / DE.YEAR_DAYS)
+	var sta: PackedInt64Array = fi.status
+	var lva: PackedInt64Array = fi.level
 	for fid in range(d % LAND_STAGGER, int(fi.n), LAND_STAGGER):
-		var st: int = fi.status[fid]
+		var st: int = sta[fid]
 		if st != DE.FS_ACTIVE and st != DE.FS_MOTHBALL and st != DE.FS_DISTRESS:
 			continue
-		var lvl := clampi(int(fi.level[fid]), 1, DE.LEVEL_MULT.size())
-		var value: int = LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lvl - 1])
-		var amt: int = F.mulbp(value, tax[3]) * LAND_STAGGER / DE.YEAR_DAYS
+		var amt: int = bill[clampi(int(lva[fid]), 1, bill.size()) - 1]
 		if amt > 0:
-			collect(DE.ACC_FIRM + fid, amt, DE.Tag.TAX_LAND, DE.Cause.TAX)
+			led.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, amt, DE.Tag.TAX_LAND, DE.Cause.TAX)
 
 ## Subsidies: bp of each producing firm's sales of the last closed day, for subsidised goods.
 func _subsidies(e) -> void:
@@ -475,12 +480,17 @@ func _subsidies(e) -> void:
 ## State trading office (model 3.5): keep colony stock at the reserve targets. Goods bought earlier arrive first;
 ## a shortfall takes back the office's own unsold offer, then buys on the open market (half the gap a day) or, when
 ## it is big, posts a supply tender (contracts, auto-awarded to the cheapest); a surplus above reserve + 10 % goes on
-## sale a quarter at a time. No purchases while the state is in arrears.
+## sale a quarter at a time, at market but never below the reference cost (model 3.5 default policy: while the price is
+## under market.ref_cost the office's offer comes back to storage). No purchases while the state is in arrears.
 func _state_office(e, hst) -> void:
 	var m = e.market
 	var ct = e.contracts
+	if _g_of_r.size() != Defs.RES_COUNT:
+		_g_of_r = F.zeros(Defs.RES_COUNT)
+		for r in Defs.RES_COUNT:
+			_g_of_r[r] = DE.good_of_res(r)
 	for r in Defs.RES_COUNT:
-		var g := DE.good_of_res(r)
+		var g: int = _g_of_r[r]
 		if g < 0:
 			continue
 		var got: int = m.take_filled(DE.ACC_GOV, g)
@@ -505,6 +515,11 @@ func _state_office(e, hst) -> void:
 					continue
 			m.bid(DE.ACC_GOV, g, maxi(1, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
 		elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
+			if m.price(g) < int(m.ref_cost[g]):
+				var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
+				if back2 > 0:
+					_store(m, hst, r, g, back2)
+				continue
 			var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
 			var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
 			if add > 0:

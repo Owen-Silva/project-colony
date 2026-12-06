@@ -238,7 +238,9 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s finished contract #%d (%s) and was paid %s." % [_firm(a), s, _contract(s), _money(b)]
 		DE.NewsKind.CONTRACT_FAILED:
 			if a < 0:
-				t = "No firm bid on contract #%d (%s): nobody can deliver it in time within the budget." % [s, _contract(s)]
+				var nb := ["nobody in the colony makes it", "no producer can deliver it in time",
+					"every offer was over the budget (%s)" % c]
+				t = "No firm bid on contract #%d (%s): %s." % [s, _contract(s), nb[clampi(b, 0, 2)]]
 			elif m > 0:
 				t = "Contract #%d (%s) is late: %s pays a %s fee a day; %s." % [s, _contract(s), _firm(a), _pct(m), c]
 			else:
