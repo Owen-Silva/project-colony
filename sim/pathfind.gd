@@ -13,11 +13,51 @@ const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
 const OFF := 32768
 
 static var last_expanded := 0   # debug/bench
+static var calls := 0           # debug/bench (simfix3): searches run, failed, nodes expanded, total usec
+static var fails := 0
+static var expanded_total := 0
+static var usec_total := 0
 
 ## Path from start to any tile in goals ({tile key: true}), aiming the heuristic at aim.
 ## Returns an Array of tile keys REVERSED (next step last, so callers pop_back), [] if start is
 ## already a goal, or null if no path within the budget. The start tile itself may be blocked.
 static func find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int = MAX_EXPAND):
+	var t0 := Time.get_ticks_usec()
+	var out = _find(world, start, goals, aim, max_expand)
+	calls += 1
+	fails += int(out == null)
+	expanded_total += last_expanded
+	usec_total += Time.get_ticks_usec() - t0
+	if diag and out == null:
+		var t1 := Time.get_ticks_usec()
+		fail_log.append([start, aim, goals.size(), max_expand, _flood_size(world, goals.keys(), 6001),
+			_flood_size(world, [Defs.tkey(start.x, start.y)], 6001)])
+		diag_usec += Time.get_ticks_usec() - t1
+	return out
+
+static var diag := false        # tests: log each failed search [start, aim, goals, budget, goal-side area, start-side area]
+static var fail_log: Array = []
+static var diag_usec := 0
+
+static func _flood_size(world, keys: Array, cap: int) -> int:
+	var seen := {}
+	var open: Array = []
+	for k in keys:
+		seen[k] = true
+		open.append(Defs.key_tile(k))
+	var i := 0
+	while i < open.size() and seen.size() < cap:
+		var q: Vector2i = open[i]
+		i += 1
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var k := Defs.tkey(q.x + d.x, q.y + d.y)
+			if not seen.has(k) and world.passable(q.x + d.x, q.y + d.y):
+				seen[k] = true
+				open.append(Defs.key_tile(k))
+	return seen.size()
+
+static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int):
+	last_expanded = 0
 	if goals.is_empty():
 		return null
 	if goals.has(Defs.tkey(start.x, start.y)):

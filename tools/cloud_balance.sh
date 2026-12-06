@@ -10,5 +10,5 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 $G --headless --path . --import >/dev/null 2>&1
-COLONY_TEST_ONLY=test_balance COLONY_BALANCE_SEEDS=${SEEDS:-1-16} COLONY_BALANCE=1 $G --headless --path . -s tests/run_tests.gd 2>&1 \
-	| grep -E "^(PASS|FAIL|SKIP)|passed,|  \[|BALANCE|SCRIPT ERROR|script errors|test lock" | head -300
+COLONY_BALANCE_DIAG=${DIAG:-0} COLONY_TEST_ONLY=test_balance COLONY_BALANCE_SEEDS=${SEEDS:-1-16} COLONY_BALANCE=1 $G --headless --path . -s tests/run_tests.gd 2>&1 \
+	| grep --line-buffered -E "^(PASS|FAIL|SKIP)|passed,|  \[|BALANCE|SCRIPT ERROR|script errors|test lock" | head -300
