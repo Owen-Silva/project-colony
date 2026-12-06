@@ -315,10 +315,27 @@ func hero_local(hero_px: Vector2) -> Vector2:
 
 ## Releases over the card never reach _unhandled_input: catch them here too (a second call is a no-op).
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and _esc_here():
+		# T-2 (QA run 1): entered by a click on menu slot 2, the first Esc never reached main's _unhandled_input (the
+		# mouse still rests on the slot, whose GUI took the key: its tooltip), so it took two. Esc is taken here,
+		# before the GUI, and runs main's own Esc order (dialogs / screens / menu first, then this mode).
+		main.escape()
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseMotion:
 		_mouse_in = true
 	elif e is InputEventMouseButton and not e.pressed:
 		_release(e.button_index, e.position)
+
+## Esc goes through _input only while this mode is on, no control holds the keyboard (a LineEdit keeps its own Esc
+## path) and no modal screen is up (main.escape still decides what closes first).
+func _esc_here() -> bool:
+	if not active or main.title.visible:
+		return false
+	var vp := get_viewport()
+	if vp != null and vp.gui_get_focus_owner() != null:
+		return false
+	return not (main.has_method("_modal") and main._modal())
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
