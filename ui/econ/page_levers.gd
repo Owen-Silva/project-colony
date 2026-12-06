@@ -1,0 +1,686 @@
+extends "res://ui/econ/econ_page.gd"
+## Taxes & levers page (lane econui): every policy lever the player (or an official) pulls.
+##   Budget strip (a year: revenue, spending, interest, balance, debt), then a scroll area:
+##   left  Taxes: income tax for all classes / per class, profit, sales, land (caps DE.TAX_CAP_BP)
+##   right Interest rate (+ Auto toggle) and Wages & benefit (minimum wage, benefit, public wages per class)
+##   below Subsidies & reserves: a carved-button good picker, subsidy (bp) and state reserve (units) for it
+##   and an "Expected" strip with the instant estimate for the lever being changed.
+## Each lever: EconStepper -> pending value (brass plaque) -> estimate worked out at once from the snapshot ->
+## Apply sends the CE command through send() (the host offers "Take back control" when an official runs it).
+## A lever group run by an official shows a brass line "Run by <name>, <role> (<style>)" + "Take back control".
+
+const SCROLL_H := 196        # art px of the scrolling lever area
+const COL_W := 290           # art px of each lever column
+const NAME_W := 64
+const MONEY_NAME_W := 74
+const PCT_PLAQUE := 44
+const MONEY_PLAQUE := 46
+
+const TAX_STEP := [50, 50, 50, 10]       # bp per click: income, profit, sales, land
+const RATE_STEP := 25
+const MONEY_STEP := 500                  # mills per click (0.50 coin)
+const MONEY_HI := 500 * DE.MILLS         # stepper ceiling for wages / benefit (validator allows far more)
+const SUB_STEP := 250
+const RES_STEP := 10
+const RES_HI := 99990
+
+## Short names for the good picker (DE.GOOD_NAMES are too long for the grid).
+const PICK_NAMES := {"household": "Household", "luxury": "Luxury", "constr": "Building"}
+const PICK_COLS := 7
+
+var lv := {}                 # key -> lever dict {key, ty, st, ap, dl, cur, dirty, make, fx, ctx}
+var locks := {}              # group -> {row, label, btn, role_id}
+var budget_cells := {}       # rev / spend / interest / balance / debt -> Label
+var budget_head: Label
+var fx_a: Label
+var fx_b: Label
+var auto_btn: Button
+var pick_buttons: Array = []
+var picked := 6              # DE good index shown in the subsidy / reserve rows (bread)
+var sub_title: Label
+var res_title: Label
+var last_key := ""           # the lever the Expected strip describes
+var wage_note: Label
+
+func build() -> void:
+	_build_budget()
+	var body := EUI.scroll(self, Vector2(0, SCROLL_H))
+	body.name = "Levers"
+	GameTheme.set_sep(body, 4)
+	var cols := EUI.hbox(body, 6)
+	_build_taxes(_col(cols))
+	_build_money(_col(cols))
+	_build_goods(body)
+	_build_effect()
+
+func _col(parent: Control) -> VBoxContainer:
+	var v := EUI.vbox(parent, 2)
+	GameTheme.set_min(v, Vector2(COL_W, 0))
+	return v
+
+# --- Build ------------------------------------------------------------------------------------------------------
+
+func _build_budget() -> void:
+	var c := EUI.card(self)
+	var h := EUI.hbox(c, 4)
+	budget_head = EUI.hover_label(h, "Budget a year")
+	budget_head.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(budget_head, 1)
+	for k in [["rev", 96], ["spend", 100], ["interest", 102], ["balance", 102], ["debt", 88]]:
+		var l := EUI.cell(h, "", int(k[1]))
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		budget_cells[String(k[0])] = l
+
+func _build_taxes(col: VBoxContainer) -> void:
+	var h := EUI.hbox(col, 3)
+	EUI.heading(h, "Taxes")
+	EUI.spacer(h)
+	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
+	caps.add_theme_color_override(&"font_color", EUI.MUTED)
+	_lock_row(col, h, "tax", "econ_set_tax")
+	EUI.note(col, "Income tax, share of each class's income")
+	_lever(col, "inc_all", "All classes", "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
+		func(v): return CE.set_tax(tick(), "income", -1, v), _fx_income_all,
+		"One rate for every class (replaces the per-class rates).")
+	for c in DE.CLS_COUNT:
+		var cc: int = c
+		_lever(col, "inc%d" % c, EUI.class_name_of(c), "econ_set_tax", _pct_fmt(), TAX_STEP[0], 0, int(DE.TAX_CAP_BP[0]),
+			func(v): return CE.set_tax(tick(), "income", cc, v), func(v): return _fx_income(cc, v),
+			"Income tax on %s %s." % [EUI.class_name_of(c), "wages" if c < DE.WORK_CLS else "income (profits, dividends, rent)"])
+	var names := {"profit": "Profit tax", "sales": "Sales tax", "land": "Land tax"}
+	var tips := {"profit": "Share of business profits.", "sales": "Added to shop prices of goods.",
+		"land": "Yearly share of land and building value."}
+	for i in range(1, 4):
+		var which: String = DE.TAX_WHICH[i]
+		var wi: int = i
+		_lever(col, which, String(names[which]), "econ_set_tax", _pct_fmt(), int(TAX_STEP[i]), 0, int(DE.TAX_CAP_BP[i]),
+			func(v): return CE.set_tax(tick(), which, -1, v), func(v): return _fx_tax(wi, v),
+			"%s Cap %s." % [tips[which], EUI.pct(int(DE.TAX_CAP_BP[i]))])
+
+func _build_money(col: VBoxContainer) -> void:
+	var h := EUI.hbox(col, 3)
+	EUI.heading(h, "Interest rate")
+	EUI.spacer(h)
+	_lock_row(col, h, "rate", "econ_set_rate")
+	auto_btn = EUI.button(h, "Auto", 15)
+	auto_btn.name = "AutoRate"
+	auto_btn.toggle_mode = true
+	auto_btn.pressed.connect(_toggle_auto)
+	_lever(col, "rate", "Bank rate", "econ_set_rate", _pct_fmt(), RATE_STEP, 0, DE.RATE_MAX_BP,
+		func(v): return CE.set_rate(tick(), v), _fx_rate, "The central bank's rate: the price of every loan.")
+	var h2 := EUI.hbox(col, 3)
+	EUI.heading(h2, "Wages & benefit")
+	EUI.spacer(h2)
+	wage_note = EUI.note(h2, "a day")
+	_lock_row(col, h2, "wages", "econ_set_min_wage")
+	_lever(col, "min_wage", "Minimum wage", "econ_set_min_wage", _money_fmt(true), MONEY_STEP, 0, MONEY_HI,
+		func(v): return CE.set_min_wage(tick(), v), _fx_min_wage, "No business may pay less (0 = off).", MONEY_PLAQUE, MONEY_NAME_W)
+	_lever(col, "benefit", "Benefit", "econ_set_benefit", _money_fmt(false), MONEY_STEP, 0, MONEY_HI,
+		func(v): return CE.set_benefit(tick(), v), _fx_benefit, "Paid to each person out of work.", MONEY_PLAQUE, MONEY_NAME_W)
+	for c in DE.WORK_CLS:
+		var cc: int = c
+		_lever(col, "pub%d" % c, "Public %s" % ["Labour", "Skilled", "Prof."][c], "econ_set_pub_wage", _money_fmt(false),
+			MONEY_STEP, 0, MONEY_HI, func(v): return CE.set_pub_wage(tick(), cc, v), func(v): return _fx_pub(cc, v),
+			"Wage of %s public jobs." % EUI.class_name_of(c), MONEY_PLAQUE, MONEY_NAME_W)
+
+func _build_goods(body: VBoxContainer) -> void:
+	var h := EUI.hbox(body, 3)
+	EUI.heading(h, "Subsidies & reserves")
+	EUI.spacer(h)
+	EUI.note(h, "pick a good")
+	var g := EUI.grid(body, PICK_COLS, 2)
+	for i in DE.G:
+		var b := EUI.button(g, String(PICK_NAMES.get(DE.GOOD_IDS[i], DE.GOOD_NAMES[i])), 15)
+		b.name = "Pick_" + String(DE.GOOD_IDS[i])
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var gi: int = i
+		b.pressed.connect(func(): pick(gi))
+		pick_buttons.append(b)
+	var cols := EUI.hbox(body, 6)
+	var left := _col(cols)
+	var sh := EUI.hbox(left, 3)
+	sub_title = EUI.cell(sh, "", 60)
+	sub_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lock_row(left, sh, "subsidy", "econ_set_subsidy")
+	_lever(left, "subsidy", "Subsidy", "econ_set_subsidy", _pct_fmt(), SUB_STEP, 0, DE.SUBSIDY_MAX_BP,
+		func(v): return CE.set_subsidy(tick(), String(DE.GOOD_IDS[picked]), v), _fx_subsidy,
+		"The treasury pays producers this share of the price of every unit sold.")
+	var right := _col(cols)
+	var rh := EUI.hbox(right, 3)
+	res_title = EUI.cell(rh, "", 60)
+	res_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lock_row(right, rh, "reserve", "econ_set_reserve")
+	_lever(right, "reserve", "Reserve", "econ_set_reserve", func(v): return EUI.num(v), RES_STEP, 0, RES_HI,
+		func(v): return CE.set_reserve(tick(), String(DE.GOOD_IDS[picked]), v), _fx_reserve,
+		"The state office keeps this many in the colony's stock: it sells only the surplus and buys when short.")
+
+func _build_effect() -> void:
+	var c := EUI.card(self)
+	var h := EUI.hbox(c, 4)
+	var t := EUI.label(h, "Expected")
+	t.add_theme_color_override(&"font_color", P.BRASS[1])
+	GameTheme.set_min(t, Vector2(42, 0))
+	var v := EUI.vbox(h, 1)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fx_a = EUI.cell(v, "", 60)
+	fx_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fx_b = EUI.cell(v, "", 60)
+	fx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fx_b.add_theme_color_override(&"font_color", EUI.MUTED)
+	_idle_effect()
+
+func _idle_effect() -> void:
+	fx_a.text = "Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it."
+	fx_b.text = "Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters."
+
+## One lever row: [name] [- plaque +] [Apply] [estimate].
+func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callable, step: int, lo: int, hi: int,
+		make: Callable, fx: Callable, tip: String, plaque_w := PCT_PLAQUE, name_w := NAME_W) -> Dictionary:
+	var row := EUI.hbox(parent, 3)
+	row.name = "Row_" + key
+	var nl := EUI.cell(row, label, name_w)
+	nl.mouse_filter = Control.MOUSE_FILTER_PASS
+	nl.tooltip_text = tip
+	var st = EconStepper.new()
+	st.name = "Step_" + key
+	st.setup(0, step, lo, hi, fmt)
+	st.set_plaque_width(plaque_w)
+	row.add_child(st)
+	var ap := EUI.button(row, "Apply", 15)
+	ap.name = "Apply_" + key
+	ap.disabled = true
+	var dl := EUI.cell(row, "", 40, true)
+	dl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dl.mouse_filter = Control.MOUSE_FILTER_PASS
+	var d := {"key": key, "ty": ty, "st": st, "ap": ap, "dl": dl, "cur": 0, "dirty": false, "make": make, "fx": fx}
+	st.changed.connect(func(v): _changed(d, v))
+	ap.pressed.connect(func(): _apply(d))
+	lv[key] = d
+	return d
+
+## Brass "Run by ..." line (full column width, under the group heading) + "Take back control" at the end of the
+## heading row `head`. Both hidden while the player holds the lever.
+func _lock_row(parent: Control, head: HBoxContainer, group: String, ty: String) -> void:
+	var pc := PanelContainer.new()
+	pc.name = "Lock_" + group
+	pc.theme_type_variation = &"SlotSelected"
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.mouse_filter = Control.MOUSE_FILTER_PASS
+	parent.add_child(pc)
+	var row := pc
+	var l := EUI.cell(pc, "", 40)
+	var b := EUI.button(head, "Take back control", 15)
+	b.name = "TakeBack_" + group
+	var lk := {"row": row, "pc": pc, "label": l, "btn": b, "role_id": "", "ty": ty}
+	b.pressed.connect(func():
+		if String(lk.role_id) != "":
+			take_back(String(lk.role_id)))
+	row.visible = false
+	b.visible = false
+	locks[group] = lk
+
+func _pct_fmt() -> Callable:
+	return func(v): return EUI.pct(v)
+
+func _money_fmt(off_at_zero: bool) -> Callable:
+	return func(v): return "off" if off_at_zero and v == 0 else _bare(money(v))
+
+## Money text without the currency symbol (tight cells; the heading names the currency).
+func _bare(t: String) -> String:
+	var sy := EUI.sym(snap)
+	return t.trim_suffix(" " + sy) if sy != "" else t
+
+# --- Update -----------------------------------------------------------------------------------------------------
+
+func update(s: Dictionary) -> void:
+	_update_budget(s)
+	var tax := _tax()
+	var cls: Array = tax.get("income_cls", [])
+	_set_cur("inc_all", int(tax.get("income", 0)))
+	for c in DE.CLS_COUNT:
+		_set_cur("inc%d" % c, int(cls[c]) if c < cls.size() else 0)
+	for i in range(1, 4):
+		_set_cur(String(DE.TAX_WHICH[i]), int(tax.get(DE.TAX_WHICH[i], 0)))
+	var bank: Dictionary = s.get("bank", {})
+	_set_cur("rate", int(bank.get("rate_bp", (s.get("ind", {}) as Dictionary).get("rate_bp", 0))))
+	var on := bool(bank.get("auto", false))
+	auto_btn.set_pressed_no_signal(on)
+	auto_btn.text = "Auto: on" if on else "Auto: off"
+	auto_btn.tooltip_text = ("The central bank sets the rate itself, following inflation and jobs. Press to set it yourself."
+		if on else "You set the rate. Press to let the central bank set it (auto).")
+	var gov: Dictionary = s.get("gov", {})
+	_set_cur("min_wage", int(gov.get("min_wage", 0)))
+	_set_cur("benefit", int(gov.get("benefit", 0)))
+	var pw: Array = gov.get("pub_wage", [])
+	for c in DE.WORK_CLS:
+		_set_cur("pub%d" % c, int(pw[c]) if c < pw.size() else 0)
+	wage_note.text = ("%s a day" % EUI.sym(s)) if EUI.sym(s) != "" else "a day"
+	_update_goods()
+	for g in locks:
+		_update_lock(g)
+	if last_key != "" and lv.has(last_key) and bool(lv[last_key].dirty):
+		_show_effect(lv[last_key])
+	else:
+		last_key = ""
+		_idle_effect()
+
+## New snapshot value for a lever: a pending (not yet applied) edit survives; everything else shows the snapshot.
+func _set_cur(key: String, v: int) -> void:
+	var d: Dictionary = lv[key]
+	d.cur = v
+	if not bool(d.dirty):
+		d.st.set_value(v)
+	_mark(d)
+
+func _mark(d: Dictionary) -> void:
+	d.dirty = int(d.st.value) != int(d.cur)
+	(d.ap as Button).disabled = not bool(d.dirty)
+	var pl: Label = d.st.plaque
+	if bool(d.dirty):
+		pl.add_theme_color_override(&"font_color", P.BRASS[1])
+	else:
+		pl.remove_theme_color_override(&"font_color")
+	var r: Array = (d.fx as Callable).call(int(d.st.value))
+	var dl: Label = d.dl
+	dl.text = String(r[0]).replace(" " + EUI.sym(snap), "") if EUI.sym(snap) != "" else String(r[0])
+	dl.tooltip_text = String(r[1]) + "\n" + String(r[2])
+	dl.add_theme_color_override(&"font_color", P.BRASS[1] if bool(d.dirty) else EUI.MUTED)
+
+func _changed(d: Dictionary, _v: int) -> void:
+	_mark(d)
+	last_key = String(d.key)
+	_show_effect(d)
+
+func _show_effect(d: Dictionary) -> void:
+	var r: Array = (d.fx as Callable).call(int(d.st.value))
+	fx_a.text = String(r[1])
+	var own := owner_of((d.make as Callable).call(int(d.st.value)))
+	fx_b.text = String(r[2]) + (("  Run by the %s: Apply asks to take back control first." % String(own.role_name).to_lower())
+		if not own.is_empty() else "")
+	fx_a.tooltip_text = fx_a.text
+	fx_b.tooltip_text = fx_b.text
+
+func _apply(d: Dictionary) -> void:
+	if not bool(d.dirty):
+		return
+	var cmd: Dictionary = (d.make as Callable).call(int(d.st.value))
+	var free := owner_of(cmd).is_empty()
+	send(cmd)
+	d.dirty = false
+	(d.ap as Button).disabled = true
+	if free:
+		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
+
+func _toggle_auto() -> void:
+	var on := not bool((snap.get("bank", {}) as Dictionary).get("auto", false))
+	auto_btn.set_pressed_no_signal(on)
+	fx_a.text = ("Auto rate on: the central bank sets the rate each meeting, following inflation and jobs." if on
+		else "Auto rate off: the rate stays where you set it.")
+	fx_b.text = "The bank's moves show in the news."
+	send(CE.set_rate_auto(tick(), on))
+
+func _update_lock(group: String) -> void:
+	var lk: Dictionary = locks[group]
+	var row: Dictionary = EUI.owner_row(snap, String(lk.ty))
+	if group == "reserve":
+		row = {}
+		var own := owner_of(CE.set_reserve(0, String(DE.GOOD_IDS[picked]), 0))
+		if not own.is_empty():
+			row = _role_row(int(own.role))
+	(lk.row as Control).visible = not row.is_empty()
+	(lk.btn as Control).visible = not row.is_empty()
+	if row.is_empty():
+		lk.role_id = ""
+		return
+	var off: Dictionary = row.get("official", {})
+	var r := int(row.get("role", -1))
+	lk.role_id = String(row.get("id", DE.ROLE_IDS[r] if r >= 0 and r < DE.ROLE_COUNT else ""))
+	var role_name := String(row.get("name", EUI.role_name(r)))
+	var style := String(off.get("style", ""))
+	var t := "Run by %s, %s%s" % [String(off.get("name", "an official")), role_name, (" (%s)" % style) if style != "" else ""]
+	(lk.label as Label).text = t
+	(lk.pc as Control).tooltip_text = t + "\nThe levers still work: Apply asks to take back control (the official is fired) first."
+	(lk.btn as Button).tooltip_text = "Fire the %s now; the levers return to you." % role_name.to_lower()
+
+func _role_row(r: int) -> Dictionary:
+	for row in (snap.get("officials", {}) as Dictionary).get("roles", []):
+		if int(row.get("role", -1)) == r:
+			return row
+	return {}
+
+## Budget strip: gov.budget (a year) when the sim gives it, else yesterday's ledger flows x YEAR_DAYS.
+func _update_budget(s: Dictionary) -> void:
+	var gov: Dictionary = s.get("gov", {})
+	var b: Dictionary = gov.get("budget", {})
+	var rev := {}
+	var spend := {}
+	var interest := 0
+	var est := false
+	if b.has("rev") and b.has("spend"):
+		rev = b.rev
+		spend = b.spend
+		interest = int(b.get("interest", 0))
+	else:
+		est = true
+		for k in _flows():
+			var v := int(_flows()[k]) * DE.YEAR_DAYS
+			if String(k).begins_with("tax_"):
+				rev[k] = v
+			elif String(k) == "interest_loan":
+				interest = v
+			elif String(k) in ["wage_public", "benefit", "contract_pay", "subsidy", "official_salary"]:
+				spend[k] = v
+	var rt := _sum_d(rev)
+	var st := _sum_d(spend)
+	var bal := rt - st - interest
+	var debt := int(gov.get("debt", (s.get("ind", {}) as Dictionary).get("gov_debt", 0)))
+	budget_cells.rev.text = "Revenue " + money_short(rt)
+	budget_cells.rev.tooltip_text = "Revenue a year:\n" + _lines(rev)
+	budget_cells.spend.text = "Spending " + money_short(st)
+	budget_cells.spend.tooltip_text = "Spending a year:\n" + _lines(spend)
+	budget_cells.interest.text = "Interest " + money_short(interest)
+	budget_cells.interest.tooltip_text = "Interest on the government's debt, a year."
+	budget_cells.balance.text = "Balance " + ("+" if bal > 0 else "") + money_short(bal)
+	budget_cells.balance.add_theme_color_override(&"font_color", EUI.trend_color(bal))
+	budget_cells.balance.tooltip_text = "Revenue - spending - interest, a year. Treasury now: %s." % money(int(gov.get("cash",
+		(s.get("ind", {}) as Dictionary).get("treasury", 0))))
+	budget_cells.debt.text = "Debt " + money_short(debt)
+	budget_cells.debt.tooltip_text = "Government debt: %s." % money(debt)
+	budget_head.tooltip_text = ("Estimated from yesterday's flows x %d days." % DE.YEAR_DAYS) if est else "This year's budget so far, a year's worth."
+
+const FLOW_NAMES := {"tax_income": "Income tax", "tax_profit": "Profit tax", "tax_sales": "Sales tax", "tax_land": "Land tax",
+	"state_sale": "State sales", "wage_public": "Public wages", "benefit": "Benefit", "contract_pay": "Contracts",
+	"subsidy": "Subsidies", "official_salary": "Officials' pay", "sale_gov": "State purchases", "interest_loan": "Interest"}
+
+func _lines(d: Dictionary) -> String:
+	var out: Array = []
+	for k in d:
+		out.append("  %s: %s" % [String(FLOW_NAMES.get(k, String(k).capitalize())), money(int(d[k]))])
+	return "\n".join(out) if not out.is_empty() else "  (none yet)"
+
+static func _sum_d(d: Dictionary) -> int:
+	var t := 0
+	for k in d:
+		t += int(d[k])
+	return t
+
+## Show the subsidy / reserve rows for good g (the picker's carved buttons call this).
+func pick(g: int) -> void:
+	picked = clampi(g, 0, DE.G - 1)
+	lv.subsidy.dirty = false
+	lv.reserve.dirty = false
+	_update_goods()
+	_update_lock("subsidy")
+	_update_lock("reserve")
+	if last_key in ["subsidy", "reserve"]:
+		last_key = ""
+		_idle_effect()
+
+func _update_goods() -> void:
+	var gov: Dictionary = snap.get("gov", {})
+	var sub: Array = gov.get("subsidy", [])
+	var res: Array = gov.get("reserve", [])
+	for i in pick_buttons.size():
+		var b: Button = pick_buttons[i]
+		b.set_pressed_no_signal(i == picked)
+		var sv := int(sub[i]) if i < sub.size() else 0
+		var r := DE.res_of(i)
+		var rv := int(res[r]) if r >= 0 and r < res.size() else 0
+		b.text = String(PICK_NAMES.get(DE.GOOD_IDS[i], DE.GOOD_NAMES[i])) + ("*" if sv > 0 or rv > 0 else "")
+		b.tooltip_text = "%s: price %s, subsidy %s, reserve %s" % [DE.GOOD_NAMES[i], money(_price(i)), EUI.pct(sv),
+			EUI.num(rv) if r >= 0 else "-"]
+	var nm := String(DE.GOOD_NAMES[picked])
+	sub_title.text = "%s: price %s" % [nm, money(_price(picked))]
+	var rr := DE.res_of(picked)
+	_set_cur("subsidy", int(sub[picked]) if picked < sub.size() else 0)
+	_set_cur("reserve", int(res[rr]) if rr >= 0 and rr < res.size() else 0)
+	if rr < 0:
+		lv.reserve.st.set_disabled(true)
+		lv.reserve.ap.disabled = true
+	res_title.text = ("%s in stock: the state keeps a reserve" % nm) if rr >= 0 else ("%s is a service: no stock to reserve" % nm)
+
+# --- Snapshot reads -----------------------------------------------------------------------------------------------
+
+func _tax() -> Dictionary:
+	return (snap.get("gov", {}) as Dictionary).get("tax", {})
+
+func _flows() -> Dictionary:
+	return (snap.get("ledger", {}) as Dictionary).get("flows_prev_day", {})
+
+func _flow(tag: String) -> float:
+	return float(_flows().get(tag, 0))
+
+func _ai(part: String, key: String, i: int) -> int:
+	var a: Array = (snap.get(part, {}) as Dictionary).get(key, [])
+	return int(a[i]) if i >= 0 and i < a.size() else 0
+
+func _price(g: int) -> int:
+	return _ai("market", "price", g)
+
+## Taxable income a day of class c (mills): market wage x employed; owners: income x members (hh.income ext).
+func _cls_base(c: int) -> float:
+	if c < DE.WORK_CLS:
+		return float(_ai("labor", "wage", c)) * float(_ai("hh", "emp", c))
+	return float(_ai("hh", "income", c)) * float(_ai("hh", "pop", c))
+
+## Scale so the per-class split adds up to yesterday's income tax (1.0 when unknown).
+func _income_k() -> float:
+	var cls: Array = _tax().get("income_cls", [])
+	var w := 0.0
+	for c in DE.CLS_COUNT:
+		w += float(int(cls[c]) if c < cls.size() else 0) * _cls_base(c) / 10000.0
+	var f := _flow("tax_income")
+	return f / w if w > 0.0 and f > 0.0 else 1.0
+
+func _ms(m: float, signed := true) -> String:
+	var v := int(roundf(m))
+	return ("+" if signed and v > 0 else "") + money_short(v)
+
+func _unemployed() -> int:
+	var t := 0
+	for c in DE.CLS_COUNT:
+		t += maxi(0, _ai("hh", "lf", c) - _ai("hh", "emp", c))
+	return t
+
+# --- Instant estimates: fx(v) -> [short cell, line 1, line 2] -----------------------------------------------------
+
+func _fx_income(c: int, v: int) -> Array:
+	var d: Dictionary = lv["inc%d" % c]
+	var old := int(d.cur)
+	var cname := EUI.class_name_of(c)
+	var k := _income_k()
+	var rev := _cls_base(c) * k * float(old) / 10000.0
+	if v == old:
+		return ["%s/day" % _ms(rev, false), "%s pay %s income tax: about %s a day." % [cname, EUI.pct(old), _ms(rev, false)],
+			"Raise it for revenue; cut it to leave %s more to spend." % cname]
+	var dd := _cls_base(c) * k * float(v - old) / 10000.0
+	var n := _ai("hh", "emp", c) if c < DE.WORK_CLS else _ai("hh", "pop", c)
+	var per := _cls_base(c) / maxf(1.0, float(n)) * float(absi(v - old)) / 10000.0
+	return ["%s/day" % _ms(dd), "%s income tax %s -> %s: %s a day for the treasury." % [cname, EUI.pct(old), EUI.pct(v), _ms(dd)],
+		"Each %s %s keeps %s %s a day; their spending reacts within a day." % [cname, "worker" if c < DE.WORK_CLS else "household",
+			money(int(per)), "less" if v > old else "more"]]
+
+func _fx_income_all(v: int) -> Array:
+	var cls: Array = _tax().get("income_cls", [])
+	var k := _income_k()
+	var dd := 0.0
+	var parts: Array = []
+	for c in DE.CLS_COUNT:
+		var o := int(cls[c]) if c < cls.size() else 0
+		dd += _cls_base(c) * k * float(v - o) / 10000.0
+		parts.append("%s %s" % [EUI.class_name_of(c), EUI.pct(o)])
+	if v == int(lv.inc_all.cur):
+		return ["sets all 4", "Rates now: %s (headline %s)." % [", ".join(parts), EUI.pct(v)], "Apply one rate here to make income tax the same for every class."]
+	return ["%s/day" % _ms(dd), "Income tax %s for every class: %s a day for the treasury." % [EUI.pct(v), _ms(dd)],
+		"Replaces today's rates (%s); spending reacts within a day." % ", ".join(parts)]
+
+func _fx_tax(i: int, v: int) -> Array:
+	var which: String = DE.TAX_WHICH[i]
+	var old := int(lv[which].cur)
+	var rev := _flow("tax_" + which)
+	var nm := String({"profit": "Profit tax", "sales": "Sales tax", "land": "Land tax"}[which])
+	if v == old:
+		return ["%s/day" % _ms(rev, false), "%s %s brings about %s a day." % [nm, EUI.pct(old), _ms(rev, false)], _tax_note(which, 0, 0.0)]
+	var dd := 0.0
+	if old > 0:
+		dd = rev * float(v - old) / float(old)
+	elif which == "profit":
+		var pq := 0.0
+		for p in (snap.get("firms", {}) as Dictionary).get("profit_q", []):
+			pq += maxf(0.0, float(p))
+		dd = pq / DE.QUARTER_DAYS * float(v) / 10000.0
+	return ["%s/day" % _ms(dd), "%s %s -> %s: %s a day for the treasury." % [nm, EUI.pct(old), EUI.pct(v), _ms(dd)],
+		_tax_note(which, v - old, dd)]
+
+func _tax_note(which: String, dv: int, dd: float) -> String:
+	var more := dv > 0
+	match which:
+		"profit":
+			if dv == 0:
+				return "Higher profit tax leaves businesses less to expand and hire with."
+			return "Businesses keep %s %s a day: %s over the next quarters." % [_ms(absf(dd), false), "less" if more else "more",
+				"fewer expansions and new firms" if more else "more room to expand and hire"]
+		"sales":
+			var old := int(lv.sales.cur)
+			if dv == 0:
+				return "Sales tax is added to shop prices: everyone pays it, the poor most of their income."
+			var pb := dv * 10000 / (10000 + old)
+			return "Shop prices about %s; households pay %s %s a day, so they buy a little %s." % [EUI.pct_signed(pb),
+				_ms(absf(dd), false), "more" if more else "less", "less" if more else "more"]
+		_:
+			return "Paid by owners of land and buildings; rents and costs follow slowly."
+
+func _fx_rate(v: int) -> Array:
+	var old := int(lv.rate.cur)
+	var led: Dictionary = snap.get("ledger", {})
+	var lf := float(led.get("loans_firm", 0))
+	var lg := float(led.get("loans_gov", 0))
+	var auto := bool((snap.get("bank", {}) as Dictionary).get("auto", false))
+	var infl := int((snap.get("ind", {}) as Dictionary).get("infl_bp", 0))
+	if v == old:
+		return ["real %s" % EUI.pct(old - infl), "Rate %s, inflation %s: real rate %s (%s)." % [EUI.pct(old), EUI.pct(infl),
+			EUI.pct(old - infl), "auto" if auto else "manual"],
+			"Raise it to cool prices; cut it to get businesses borrowing and hiring."]
+	var df := lf * float(v - old) / 10000.0
+	var dg := lg * float(v - old) / 10000.0
+	return ["firms %s/yr" % _ms(df), "Rate %s -> %s: loans %s; businesses pay %s a year on %s of loans." % [EUI.pct(old), EUI.pct(v),
+		"dearer" if v > old else "cheaper", _ms(df), money_short(int(lf))],
+		"The treasury pays %s a year on its debt. Borrowing and building react first; inflation follows in about 2 quarters.%s" % [
+			_ms(dg), " Auto is on: the bank may move it again at its next meeting." if auto else ""]]
+
+func _fx_min_wage(v: int) -> Array:
+	var w0 := _ai("labor", "wage", 0)
+	var emp := _ai("hh", "emp", 0)
+	if v == 0:
+		return ["off" if int(lv.min_wage.cur) == 0 else "off: no floor", "Minimum wage off: the market sets every wage (Labour earns %s)." % money(w0),
+			"A floor above the market wage raises Labour pay but makes hiring dearer."]
+	if v <= w0:
+		return ["below market", "Minimum wage %s: below the Labour wage (%s), no effect today." % [money(v), money(w0)],
+			"It becomes a floor if wages fall in a slump."]
+	var extra := float(emp) * float(v - w0)
+	return ["pay %s/day" % _ms(extra), "Minimum wage %s: %s above the Labour wage (%s)." % [money(v), EUI.pct((v - w0) * 10000 / maxi(1, w0)), money(w0)],
+		"Labour pay rises by up to %s a day in total; businesses that can't afford it hire fewer or lay off." % _ms(extra, false)]
+
+func _fx_benefit(v: int) -> Array:
+	var old := int(lv.benefit.cur)
+	var u := _unemployed()
+	var cost := float(u) * float(v)
+	if v == old:
+		return ["%s/day" % _ms(cost, false), "%s out of work: the benefit costs about %s a day." % [EUI.num(u), _ms(cost, false)],
+			"It keeps spending up in a slump; it is paid from the treasury."]
+	return ["cost %s/day" % _ms(float(u) * float(v - old)), "Benefit %s -> %s a day: %s people out of work cost %s a day (%s)." % [money(old), money(v),
+		EUI.num(u), _ms(cost, false), _ms(float(u) * float(v - old))],
+		"A higher benefit keeps spending up when jobs are scarce; a lower one saves the treasury."]
+
+func _fx_pub(c: int, v: int) -> Array:
+	var old := int(lv["pub%d" % c].cur)
+	var n := _ai("labor", "public", c)
+	var mkt := _ai("labor", "wage", c)
+	var cname := EUI.class_name_of(c)
+	if v == old:
+		return ["market %s" % money(mkt), "%s public jobs at %s a day (market wage %s)." % [EUI.num(n), money(old), money(mkt)],
+			"Businesses must pay close to the public wage to keep %s workers." % cname]
+	return ["payroll %s/day" % _ms(float(n) * float(v - old)), "Public %s wage %s -> %s: payroll %s a day (%s jobs)." % [cname, money(old), money(v),
+		_ms(float(n) * float(v - old)), EUI.num(n)],
+		"Market %s wage is %s: %s" % [cname, money(mkt), "businesses must raise pay to keep staff." if v > mkt else "public jobs pay less than businesses."]]
+
+func _units(g: int) -> float:
+	var m: Dictionary = snap.get("market", {})
+	var a: Array = m.get("sales_ema", m.get("supply", []))
+	return float(a[g]) if g < a.size() else 0.0
+
+func _fx_subsidy(v: int) -> Array:
+	var old := int(lv.subsidy.cur)
+	var nm := String(DE.GOOD_NAMES[picked])
+	var day := float(_price(picked)) * _units(picked)
+	if v == old:
+		return ["%s/day" % _ms(day * float(old) / 10000.0, false) if old > 0 else "none",
+			"%s subsidy %s: costs about %s a day at today's sales." % [nm, EUI.pct(old), _ms(day * float(old) / 10000.0, false)],
+			"Producers get a share of the price back on each unit: they make more and the price eases."]
+	return ["cost %s/day" % _ms(day * float(v - old) / 10000.0), "%s subsidy %s -> %s: about %s a day at today's sales." % [nm, EUI.pct(old), EUI.pct(v),
+		_ms(day * float(v) / 10000.0, false)],
+		"Producers %s; the price %s over the next days." % ["make more" if v > old else "make less", "eases" if v > old else "firms up"]]
+
+func _fx_reserve(v: int) -> Array:
+	var old := int(lv.reserve.cur)
+	var nm := String(DE.GOOD_NAMES[picked]).to_lower()
+	if DE.res_of(picked) < 0:
+		return ["-", "%s can't be stored." % String(DE.GOOD_NAMES[picked]), "Reserves are for goods the colony keeps in stock."]
+	if v == old:
+		return ["keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
+			"It sells only the surplus and buys when stock falls below the reserve."]
+	var dv := v - old
+	return ["%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))], "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
+		EUI.num(old), EUI.num(v), "buys" if dv > 0 else "releases", EUI.num(absi(dv)), nm, money(absi(dv) * _price(picked))],
+		"Held back from the market until a shortage; %s" % ("a bigger reserve can raise the price now." if dv > 0 else "the extra goes on sale.")]
+
+# --- Tests ------------------------------------------------------------------------------------------------------
+
+## Drives the real controls: stepper +1 then Apply (or a toggle / picker / take-back button). Values follow
+## tools/econ_ui_fake.gd ("early": no officials; "crash": finance, governor, works and labour filled).
+func test_actions() -> Array:
+	var step := func(key: String) -> void:
+		lv[key].st.nudge(1)
+		(lv[key].ap as Button).pressed.emit()
+	return [
+		{"name": "income tax Labour", "scenario": "early", "do": func(): step.call("inc0"),
+			"expect": [{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1050}]},
+		{"name": "income tax all classes", "scenario": "early", "do": func(): step.call("inc_all"),
+			"expect": [{"type": "econ_set_tax", "which": "income", "cls": -1, "bp": 1550}]},
+		{"name": "profit tax", "scenario": "early", "do": func(): step.call("profit"),
+			"expect": [{"type": "econ_set_tax", "which": "profit", "bp": 2050}]},
+		{"name": "sales tax", "scenario": "early", "do": func(): step.call("sales"),
+			"expect": [{"type": "econ_set_tax", "which": "sales", "bp": 550}]},
+		{"name": "land tax", "scenario": "early", "do": func(): step.call("land"),
+			"expect": [{"type": "econ_set_tax", "which": "land", "bp": 60}]},
+		{"name": "interest rate", "scenario": "early", "do": func(): step.call("rate"),
+			"expect": [{"type": "econ_set_rate", "bp": 425}]},
+		{"name": "auto rate off", "scenario": "early", "do": func(): auto_btn.pressed.emit(),
+			"expect": [{"type": "econ_set_rate_auto", "on": false}]},
+		{"name": "minimum wage", "scenario": "early", "do": func(): step.call("min_wage"),
+			"expect": [{"type": "econ_set_min_wage", "n": 500}]},
+		{"name": "benefit", "scenario": "early", "do": func(): step.call("benefit"),
+			"expect": [{"type": "econ_set_benefit", "n": 5300}]},
+		{"name": "public wage Skilled", "scenario": "early", "do": func(): step.call("pub1"),
+			"expect": [{"type": "econ_set_pub_wage", "cls": 1, "n": 22100}]},
+		{"name": "subsidy bread", "scenario": "early", "do": func():
+			(pick_buttons[DE.good("bread")] as Button).pressed.emit()
+			step.call("subsidy"),
+			"expect": [{"type": "econ_set_subsidy", "good": "bread", "bp": 250}]},
+		{"name": "reserve planks", "scenario": "early", "do": func():
+			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
+			step.call("reserve"),
+			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": 30}]},
+		{"name": "locked income tax (finance minister)", "scenario": "crash", "do": func():
+			step.call("inc0")
+			screen.confirm_take_back(),
+			"expect": [{"type": "econ_fire_official", "role": "finance"},
+				{"type": "econ_set_tax", "which": "income", "cls": 0, "bp": 1250}]},
+		{"name": "locked rate (governor)", "scenario": "crash", "do": func():
+			step.call("rate")
+			screen.confirm_take_back(),
+			"expect": [{"type": "econ_fire_official", "role": "governor"}, {"type": "econ_set_rate", "bp": 925}]},
+		{"name": "take back taxes", "scenario": "crash", "do": func(): (locks.tax.btn as Button).pressed.emit(),
+			"expect": [{"type": "econ_fire_official", "role": "finance"}]},
+	]

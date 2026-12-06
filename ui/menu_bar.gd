@@ -6,9 +6,11 @@ extends VBoxContainer
 ## slot's corner, name (+ what unlocks it) on hover. The open menu's slot wears the brass SlotSelected frame;
 ## a locked slot is dimmed with a small padlock and never opens (a press shows its hint above the slot).
 ##
-## Column, bottom to top: the bar, the recent-buildings strip (only while a building is in your hand: up to 9,
-## most recently picked first, the one in hand framed; click one to hold it, the wheel cycles them), the name of
-## the building in hand (fades after NAME_SHOW_S).
+## Column, bottom to top: the bar, the name of the building in hand (fades after NAME_SHOW_S).
+## The recent-buildings strip (only while a building is in your hand: up to 9, most recently picked first, the
+## one in hand framed; click one to hold it, the wheel cycles them) is NOT in the column (lane hudfix2, 12-05):
+## stacked above the health / pack row it covered the tiles 4-6 below the hero at 720p, zoom 1. It is a block of
+## up to RECENT_COLS x 2 wells on the bar's row, left of it (place_recent); its owner (ColonyHud) parents it.
 ## Two live (uncached) siblings go under `popup_parent`: the More popup (Options / Save / Controls / Console /
 ## Overview, above slot 9) and the locked-hint bubble.
 ##
@@ -38,16 +40,18 @@ const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Control
 ## Art px kept free at the bottom of the screen for the bar (bottom margin 4 + bar 26 + gap 4): full screens
 ## that should leave the bar usable fit above it (fit_above).
 const RESERVE_ART := 34
-## Top of the health / pack row (art px above the screen bottom; ColonyHud._layout puts the pack box at
-## 4 + 24 + 10 + 20 .. + 17, survival_hud mirrors the health bar): the recent strip floats above that row.
-const SIDE_ROW_TOP_ART := 75
+## The recent strip: wells per row (9 = 5 + 4), and its right edge in art px left of the screen centre: clear of
+## the bar (~117 art px each side of the centre) and of the health bar above the bar's row (survival_hud: 131 ..
+## 6 art px left of the centre, 58 .. 76 art px above the bottom; the 2-row strip is 63 tall). Left end at most
+## 135 + 134 = 269 art px from the centre: on screen down to the 640-art-px-wide canvas (720p / 1080p).
+const RECENT_COLS := 5
+const RECENT_RIGHT_ART := 135
 
 var registry                             # ui/menu_registry.gd
 var popup_parent: Control                # where the More popup and the hint bubble live (the HUD root)
 var on_modulate: Callable                # called when a modulate changes (no redraw signal: the cache owner re-renders)
 var item_name: Label
-var recent_box: PanelContainer
-var _gap: Control                        # keeps the recent strip above the health / pack row (shown with the strip)
+var recent_box: PanelContainer          # the recent strip (not a child of the column: the owner places it)
 var bar: PanelContainer
 var slots: Array = []                    # PanelContainer per menu slot
 var _icons: Array = []
@@ -84,7 +88,10 @@ func _init() -> void:
 	item_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	item_name.visible = false
 	add_child(item_name)
-	recent_box = _tray()
+	recent_box = _tray(RECENT_COLS)
+	recent_box.name = "RecentStrip"
+	recent_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	recent_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var rrow := recent_box.get_child(0)
 	for i in RECENT_MAX:
 		var s := _well(rrow)
@@ -92,11 +99,8 @@ func _init() -> void:
 		_recent_slots.append(s)
 		_recent_icons.append(_icon(s))
 	recent_box.visible = false
-	_gap = Control.new()
-	_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_gap.visible = false
-	add_child(_gap)
 	bar = _tray()
+	add_child(bar)
 	bar.name = "Bar"
 	var row := bar.get_child(0)
 	for i in SLOTS:
@@ -151,13 +155,16 @@ func _on_registry_changed() -> void:
 		_tips[i] = ""
 	refresh_locks()
 
-func _tray() -> PanelContainer:
+## A SlotBar tray holding a row of wells (cols 0) or a grid of `cols` columns. Not parented here.
+func _tray(cols := 0) -> PanelContainer:
 	var t := PanelContainer.new()
 	t.theme_type_variation = &"SlotBar"
 	t.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(t)
-	var row := HBoxContainer.new()
+	var row: Container = HBoxContainer.new()
+	if cols > 0:
+		row = GridContainer.new()
+		row.columns = cols
 	GameTheme.set_sep(row, 1)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	t.add_child(row)
@@ -258,17 +265,35 @@ func set_hand(kind: String, recent_ids: Array) -> void:
 		var v: StringName = &"SlotSelected" if sel else &"Slot"
 		if _recent_slots[i].theme_type_variation != v:
 			_recent_slots[i].theme_type_variation = v
-	recent_box.visible = hand != "" and not recent.is_empty()
-	if _gap.visible != recent_box.visible:
-		if recent_box.visible:      # art px: (row top + 2) - (bottom margin 4 + bar + two separations of 2)
-			var bar_h := bar.get_combined_minimum_size().y / float(GameTheme.ui_scale)
-			GameTheme.set_min(_gap, Vector2(0, maxf(0.0, SIDE_ROW_TOP_ART + 2 - (4 + bar_h + 4))))
-		_gap.visible = recent_box.visible
+	var show := hand != "" and not recent.is_empty()
+	if show != recent_box.visible or (show and recent.size() != _placed_n):
+		recent_box.visible = show
+		place_recent()
 	if changed:
 		var e := Contract.entry(hand)
 		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, Contract.cost_text(e.cost)]
 		_name_t = NAME_SHOW_S
 		item_name.visible = true
+
+## The recent strip's spot: on the bar's row (bottom-aligned with it), its right edge RECENT_RIGHT_ART left of
+## the screen centre, growing left and up (1 row up to RECENT_COLS buildings, then 2). Called on a show / count
+## change and by the owner's layout (a rescale changes the wells' size).
+var _placed_n := -1
+func place_recent() -> void:
+	_placed_n = recent.size()
+	if not recent_box.is_inside_tree():
+		return
+	var k := GameTheme.ui_scale
+	recent_box.reset_size()
+	var sz := recent_box.get_combined_minimum_size()
+	recent_box.anchor_left = 0.5
+	recent_box.anchor_right = 0.5
+	recent_box.anchor_top = 1.0
+	recent_box.anchor_bottom = 1.0
+	recent_box.offset_right = -RECENT_RIGHT_ART * k
+	recent_box.offset_left = recent_box.offset_right - sz.x
+	recent_box.offset_bottom = -4 * k
+	recent_box.offset_top = recent_box.offset_bottom - sz.y
 
 ## Locks + tooltips of the menu slots and the dimming of recent buildings still to research. Touches a
 ## control only when its state changed (main's 4 Hz HUD refresh calls it).

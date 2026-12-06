@@ -1207,14 +1207,27 @@ static func _draw_icon(o, kind: String, rect: Rect2, col: Color, a: float) -> vo
 	var dst := Rect2(rect.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)).abs()
 	o.draw_texture_rect_region(art.atlas, Rect2(dst.position.round(), dst.size), Rect2(art.regions[name]), Color(1, 1, 1, a))
 
+## The colony's build radius on the map (screen rect, whole px), or an empty rect: shown only while a building
+## is being placed (ghost set). Drawn always, its 1 px edges ran straight across the map, the edge of a
+## 2 x COLONY_RADIUS square (384 px at the default 3 px per tile, 1024 at 8): at most zooms only one or two
+## of its sides are on screen, a stray 1 px vertical line (lane hudfix2, 12-05).
+func colony_outline_rect() -> Rect2:
+	if sim == null or ghost.is_empty():
+		return Rect2()
+	var c = sim.colony
+	var r := float(Defs.COLONY_RADIUS)
+	var p0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r).round()
+	var p1 := tile_pos_to_screen(c.home.x + 0.5 + r, c.home.y + 0.5 + r).round()
+	return Rect2(p0 + Vector2(0.5, 0.5), p1 - p0)
+
 func _draw_overlay() -> void:
 	if sim == null:                 # drawn before the first open (e.g. added visible by a tool)
 		return
 	var o := _overlay
 	var c = sim.colony
-	var r := float(Defs.COLONY_RADIUS)
-	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
-	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
+	var cr := colony_outline_rect()
+	if cr.has_area():
+		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
 	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false)
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
