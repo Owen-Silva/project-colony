@@ -9,7 +9,13 @@ extends "res://sim/econ/econ_module.gd"
 ## The first entry runs at the end of quarter 1: the market's demand and shortage EMAs start from zero at the charter
 ## and need one quarter to mean something.
 ## A sector whose input nobody makes or sells (and nobody is building) is input-blocked: no entrant there, but its gap
-## still reaches the input's sector, so the chain fills from raw materials up.
+## still reaches the input's sector, so the chain fills from raw materials up. Derived demand is priced at what the
+## downstream can pay (_wtp): a ranch is founded for the weaver that will buy its wool at what cloth sells for, less the
+## weaver's wages and capital charge, not at today's price of wool nobody buys yet. Once an upstream firm is founded,
+## its downstream is unblocked in the same quarter (its capacity in the pipeline is input the downstream can count on).
+## Only flows count as spare input: a stock on offer (the state selling a charter reserve) is worth stock / STOCK_SPREAD_D
+## a day, so a weaver is not founded on wool that runs out in a week.
+## An entrant must beat the hurdle (expected after-tax return > hurdle); the best scores enter first.
 ## Builders: while founding projects are built by in-house crews (construction.gd BOOTSTRAP) nobody bids for "constr",
 ## so the crews' remaining builder-hours (per CREW_SPREAD_D days) count as unmet construction demand: that is what
 ## founds the first builder firm in a town that starts with none. That latent demand is priced at what the owners pay
@@ -23,6 +29,7 @@ const INVEST_SHARE_BP := 400         # owners invest up to 4 % of their deposits
 const PIPELINE_SEEN_BP := 7500
 const STEAL_BP := 15000              # no gap: enter only when price > unit cost x 1.5 (take a share)
 const P_EXP_CAP_BP := 15000          # expected price at most unit cost x 1.5
+const SHORT_SEEN_BP := 2500          # a market this short (25 % of demand unmet) is expected to rise to that cap
 const SPREAD_BP := 300
 const RISK_PREMIUM_BP := 500
 const RISK_LOW_BP := 300             # rental housing: a steady tenant market, 3 % less risk premium
@@ -42,7 +49,7 @@ const EXP_MARGIN_BP := 3000
 const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
 const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
-const SPARE_SPREAD_D := 3            # input on offer and unsold counts as offer / 3 units a day an entrant could buy
+const STOCK_SPREAD_D := 30           # input on offer (a stock, not a flow) counts as offer / 30 units a day an entrant could buy
 const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: only builders are founded (they self-build)
 
 var last_q := -1
@@ -61,6 +68,7 @@ var _cg := -1                        # "constr" good
 var _capx := PackedInt64Array()     # this quarter: founding capex per sector x level, filled on first use (0 = not yet)
 var _crew_px := 0                    # this quarter: crews' cost per builder-hour while crews build (0 = none)
 var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
+var _wtp := PackedInt64Array()       # per good, this quarter: what the downstream gap could pay a unit (derived demand)
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -92,10 +100,11 @@ func quarter(q: int) -> void:
 	var fm = e.firms
 	var m = e.market
 	var ns := DE.SECTORS.size()
-	# Capacity in the pipeline and producers per sector.
+	# Capacity in the pipeline, producers and their idle capacity per sector.
 	var pipe := F.zeros(ns)
 	var prod_n := F.zeros(ns)
 	var build_n := F.zeros(ns)
+	var idle := F.zeros(ns)
 	var f_st: PackedInt64Array = fm.status
 	var f_kind: PackedInt64Array = fm.kind
 	var f_proj: PackedInt64Array = fm.proj
@@ -107,8 +116,16 @@ func quarter(q: int) -> void:
 			build_n[si] += 1
 		elif st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
 			prod_n[si] += 1
+			idle[si] += maxi(0, fm.cap_units(si, fm.level[fid]) - fm.rate_mu[fid] * DE.HOURS_PER_DAY / 1000)
 			if f_proj[fid] >= 0:
 				pipe[si] += fm.cap_units(si, fm.proj_lvl[fid]) - fm.cap_units(si, fm.level[fid])
+	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP 		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
+	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW; computed when first needed: prices do not
+	# move during this call), payroll mix per sector.
+	_capx = F.zeros(ns * 4)
+	var wmx := F.zeros(ns)
+	for si in ns:
+		wmx[si] = _wage_mix(e, si)
 	# Gaps: unmet demand plus downstream input demand, minus the pipeline (reverse chain order).
 	var unmet := F.zeros(DE.G)
 	for g in DE.G:
@@ -124,6 +141,7 @@ func quarter(q: int) -> void:
 	if backlog > 0:
 		_crew_px = _wage_mix(e, _sec_of[cg]) * int(fm.CREW_WAGE_BP) / DE.BP / maxi(1, int(e.construction.CREW_H_PER_DAY))
 	var derived := F.zeros(DE.G)
+	_wtp = F.zeros(DE.G)
 	var order := DE.chain_order()
 	for i in range(order.size() - 1, -1, -1):
 		var g: int = order[i]
@@ -136,50 +154,25 @@ func quarter(q: int) -> void:
 			for k in fm.s_nin[si]:
 				var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
 				derived[gi] += gp * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
-	for si in ns:
-		blocked[si] = 0
-		for k in fm.s_nin[si]:
-			var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
-			var sj: int = _sec_of[gi]
-			var makers: int = (prod_n[sj] + build_n[sj]) if sj >= 0 else 0
-			if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and makers == 0:
-				blocked[si] = 1
+			_pass_wtp(e, si, g, wmx[si], prod_n, build_n)
+	blocked = F.zeros(ns)
 	# The builders' order book: founding into a queue of months only ties the owners' money up in a stalled site (and
 	# the founder gives up after construction.QUEUE_D days). Builders themselves self-build; with no builder firm yet
 	# every founding project gets an in-house crew, so nothing waits.
 	var bsi: int = _sec_of[cg]
+	var bk := false
 	if bsi >= 0 and fm.active_in(bsi) > 0:
 		var book_d: int = e.construction.queue_h() / maxi(1, fm.sector_rate_h(bsi) * DE.HOURS_PER_DAY)
 		if book_d > BOOK_MAX_D:
-			for si in ns:
-				if si != bsi and blocked[si] == 0:
-					blocked[si] = 2
+			bk = true
 			booked += 1
-	# Spare input (on offer unsold, a surplus of supply over sales, upstream capacity being built) caps what an entrant
-	# could make: a weaver is not founded on the hope of wool nobody sells or makes (its gap still reaches the ranch).
-	_in_units = F.filled(ns, 1 << 40)
-	for si in ns:
-		for k in fm.s_nin[si]:
-			var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
-			var sj: int = _sec_of[gi]
-			var spare: int = m.supply(gi) / SPARE_SPREAD_D + maxi(0, m.supply_ema[gi] - m.sales_ema[gi])
-			if sj >= 0:
-				spare += pipe[sj] * PIPELINE_SEEN_BP / DE.BP
-			_in_units[si] = mini(_in_units[si], spare * 1000 / maxi(1, fm.s_in_mu[si * DE.MAX_INPUTS + k]))
-	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP \
-		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
+	_inputs(e, pipe, idle, prod_n, build_n, bk, bsi)
 	var tax_bp: int = int(e.gov.tax_bp("profit", -1))
 	var pool: int = F.mulbp(maxi(0, e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)), INVEST_SHARE_BP)
 	var left := gap.duplicate()
 	var chosen := F.zeros(ns)
 	for si in ns:
 		roi[si] = 0
-	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW; computed when _eval first needs it: prices
-	# do not move during this call), payroll mix per sector.
-	_capx = F.zeros(ns * 4)
-	var wmx := F.zeros(ns)
-	for si in ns:
-		wmx[si] = _wage_mix(e, si)
 	var entries := 0
 	var guard := 0
 	while entries < MAX_ENTRIES and guard < ns:
@@ -197,7 +190,7 @@ func quarter(q: int) -> void:
 			if best < 0 or ev[0] > best_ev[0]:
 				best = si
 				best_ev = ev
-		if best < 0:
+		if best < 0 or best_ev[0] <= 0:
 			break
 		var cellk := _site(e, best, prod_n[best] + build_n[best])
 		if cellk == -2:
@@ -213,7 +206,72 @@ func quarter(q: int) -> void:
 		chosen[best] += 1
 		build_n[best] += 1
 		entries += 1
+		# The new firm's capacity is input its downstream can count on: unblock it this quarter.
+		pipe[best] += fm.cap_units(best, int(best_ev[1]))
+		_inputs(e, pipe, idle, prod_n, build_n, bk, bsi)
 	_expansions(e, left, prod_n, tax_bp)
+
+## Input availability per sector (blocked: 1 = an input nobody makes, sells or builds; 2 = builders booked beyond
+## BOOK_MAX_D days, every sector but the builders) and _in_units: the output a day an entrant's spare input allows.
+## Spare input = the unsold flow (supply EMA over sales EMA), idle producer capacity, the pipeline (PIPELINE_SEEN_BP)
+## and a stock on offer spread over STOCK_SPREAD_D days.
+func _inputs(e, pipe: PackedInt64Array, idle: PackedInt64Array, prod_n: PackedInt64Array, build_n: PackedInt64Array,
+		bk: bool, bsi: int) -> void:
+	var fm = e.firms
+	var m = e.market
+	var ns := DE.SECTORS.size()
+	_in_units = F.filled(ns, 1 << 40)
+	for si in ns:
+		var ib := false
+		for k in fm.s_nin[si]:
+			var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+			var sj: int = _sec_of[gi]
+			var makers: int = (prod_n[sj] + build_n[sj]) if sj >= 0 else 0
+			if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and makers == 0:
+				ib = true
+			var spare: int = m.supply(gi) / STOCK_SPREAD_D + maxi(0, m.supply_ema[gi] - m.sales_ema[gi])
+			if sj >= 0:
+				spare += pipe[sj] * PIPELINE_SEEN_BP / DE.BP + idle[sj]
+			_in_units[si] = mini(_in_units[si], spare * 1000 / maxi(1, fm.s_in_mu[si * DE.MAX_INPUTS + k]))
+		blocked[si] = 1 if ib else (2 if bk and si != bsi else 0)
+
+## Derived demand (model 7.1): what sector si (making good g, its gap open) could pay per unit of each input and still
+## cover its wages, its other inputs at market and its capital charge (depreciation + the hurdle on a level-1 build):
+## its own price is the market's, or what its downstream could pay for it (reverse chain order: finals first).
+func _pass_wtp(e, si: int, g: int, wmix: int, prod_n: PackedInt64Array, build_n: PackedInt64Array) -> void:
+	var fm = e.firms
+	var m = e.market
+	var nin: int = fm.s_nin[si]
+	if nin == 0:
+		return
+	var p_d: int = maxi(m.prices[g], _wtp[g])
+	var cap_u_d: int = maxi(1, fm.cap_units(si, 1) * DE.YEAR_DAYS)
+	var capex: int = _capx[si * 4 + 1]
+	if capex == 0:
+		capex = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), 1))
+		_capx[si * 4 + 1] = capex
+	var rest: int = p_d - wmix / maxi(1, fm.s_upd[si]) - capex * (4 * fm.dep_q_bp(si) + maxi(0, hurdle)) / DE.BP / cap_u_d
+	for k in nin:
+		rest -= m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
+	# A two-input maker (smelter, workshop, atelier) pays for one input only when the other is made or sold: no wtp
+	# for parts while nobody makes cloth (the atelier could not run on parts alone).
+	var miss := -1
+	for k in nin:
+		var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+		var sj: int = _sec_of[gi]
+		if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and (sj < 0 or prod_n[sj] + build_n[sj] == 0):
+			if miss >= 0:
+				return
+			miss = k
+	for k in nin:
+		if miss >= 0 and k != miss:
+			continue
+		var j := si * DE.MAX_INPUTS + k
+		var gi: int = fm.s_in_g[j]
+		var mu: int = maxi(1, fm.s_in_mu[j])
+		var w: int = (rest + m.prices[gi] * mu / 1000) * 1000 / mu
+		if w > _wtp[gi]:
+			_wtp[gi] = w
 
 ## Expected after-tax return of an entrant in sector si: [score, level, capex, total, loan, cause, roi] or [].
 func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven: bool, wmix: int) -> PackedInt64Array:
@@ -223,10 +281,15 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	var price: int = m.prices[g]
 	if _crew_px > price and g == _cg:
 		price = _crew_px
+	if not _wtp.is_empty() and _wtp[g] > price:
+		price = _wtp[g]
 	var vc: int = wmix / maxi(1, fm.s_upd[si])
 	for k in fm.s_nin[si]:
 		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
-	if price <= vc:
+	# A market short of supply bids its price up (model 4.1: up to the price guard over the unit cost anchor): the
+	# founder expects the capped price, not the price of a market that has not caught up with its shortage yet.
+	var short_seen: bool = gp > 0 and m.short_bp[g] >= SHORT_SEEN_BP
+	if price <= vc and not short_seen:
 		return PackedInt64Array()
 	var steal := gp <= 0
 	if steal and price * DE.BP <= vc * STEAL_BP:
@@ -251,7 +314,10 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		var dq: int = fm.dep_q_bp(si)
 		var hs: int = hurdle - (RISK_LOW_BP if String(DE.SECTORS[si].kind) in RISK_LOW_KINDS else 0)
 		var full: int = vc + capex * (4 * dq + maxi(0, hs)) / DE.BP / maxi(1, cap_u_d)
-		var margin: int = mini(price, full * P_EXP_CAP_BP / DE.BP) - vc
+		var p_exp: int = full * P_EXP_CAP_BP / DE.BP
+		if short_seen:
+			p_exp = mini(p_exp, F.mulbp(m.ref_cost[g], DE.GUARD_HI_BP))
+		var margin: int = (p_exp if short_seen else mini(price, p_exp)) - vc
 		if margin <= 0:
 			continue
 		var total: int = capex + fm.jobs_at(si, lvl) * wmix * PAYROLL_DAYS
