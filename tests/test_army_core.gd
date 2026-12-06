@@ -114,6 +114,12 @@ static func _json_roundtrip(d: Dictionary) -> Dictionary:
 
 # --- T1: exact maths ---------------------------------------------------------------------------------------
 
+## The fine-hash scans (morale's local power within LOCAL_R, suppression within SUPP_RADIUS) see exactly the
+## units in range only out to 8 tiles; Army._init asserts the same.
+func test_army_scan_radii_fit_fine_hash(t) -> void:
+	t.check(AD.LOCAL_R <= 8 * AD.SUB, "LOCAL_R %d is beyond 8 tiles (%d)" % [AD.LOCAL_R, 8 * AD.SUB])
+	t.check(AD.SUPP_RADIUS <= 8 * AD.SUB, "SUPP_RADIUS %d is beyond 8 tiles (%d)" % [AD.SUPP_RADIUS, 8 * AD.SUB])
+
 ## Hand-computed damage_q cases (results in 1/1024 milli-hp; the order of operations is part of the spec).
 func test_army_damage_q_hand_cases(t) -> void:
 	# armour 0: 10 hp x 75 % x 100 % = 7500 milli = 7 680 000 q

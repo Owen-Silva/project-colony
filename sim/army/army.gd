@@ -38,6 +38,8 @@ var _fmask := -1                    # bit g: faction g had rows when _foe was la
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 
 func _init() -> void:
+	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
+	assert(AD.LOCAL_R <= 8 * AD.SUB and AD.SUPP_RADIUS <= 8 * AD.SUB, "LOCAL_R / SUPP_RADIUS beyond the fine hash's 8 tiles")
 	los = Los.new()
 	spatial = Spatial.new(11, 8)
 	squads = Squads.new()
