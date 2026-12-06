@@ -827,16 +827,22 @@ func _cheat(name: String, args: Array) -> void:
 					storm_next = tick + Defs.STORM_GAP[0]
 					event("The sky clears.")
 				"storm", "rain":
-					var secs := _arg_int(a1, 0)
+					# QA-2: a length must be a positive number of seconds, at most CHEAT_STORM_MAX_S
+					# ("/weather storm 999999" was an 8-hour storm; "-5" a silent random one).
+					if a1 != null and (not _is_num(a1) or _arg_int(a1, 0) <= 0):
+						event("Usage: /weather storm [seconds 1-%d]" % Defs.CHEAT_STORM_MAX_S)
+						return
+					var secs := mini(_arg_int(a1, 0), Defs.CHEAT_STORM_MAX_S)
 					storm_t = secs * Defs.TICK_RATE if secs > 0 else rng.randi_range(Defs.STORM_LEN[0], Defs.STORM_LEN[1])
 					storm_next = tick
-					event("A storm hits! Everyone slows down; colonists take shelter.")
+					event("A storm hits! Everyone slows down; colonists take shelter.%s" % [
+						" (Length capped at %d s.)" % Defs.CHEAT_STORM_MAX_S if a1 != null and _arg_int(a1, 0) > secs else ""])
 				_:
 					event("Usage: /weather clear|storm")
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
-			if r < 0:
+			if r < 0 or (a1 != null and not _is_num(a1)):   # QA-2: "/give food abc" gave 1
 				event("Usage: /give <resource> <n>  (%s)" % ", ".join(Defs.RES_IDS))
 				return
 			if n >= 0:
@@ -846,17 +852,22 @@ func _cheat(name: String, args: Array) -> void:
 				var took: int = colony.withdraw(r, -n)
 				event("Took %d %s." % [took, Defs.RES_NAMES[r]])
 		"tp", "teleport":
-			if a0 == null or a1 == null:
-				event("Usage: /tp <x> <y>")
+			if a0 == null or a1 == null or not _is_num(a0) or not _is_num(a1):
+				event("Usage: /tp <x> <y>  (numbers)")
 				return
+			# QA-2: y is kept out of the polar ice, and the nearest free tile is searched up to
+			# CHEAT_TP_SEARCH rings; none = refused (the hero used to land stuck in the ice).
 			var tx := posmod(_arg_int(a0, 0), Defs.WORLD_W)
-			var ty := clampi(_arg_int(a1, 0), 0, Defs.WORLD_H - 1)
-			var spot := Vector2i(tx, ty)
-			for off: Vector2i in Colony._rings(8):
+			var ty := clampi(_arg_int(a1, 0), Defs.POLAR_BAND, Defs.WORLD_H - 1 - Defs.POLAR_BAND)
+			var spot := Vector2i(-1, -1)
+			for off: Vector2i in Colony._rings(Defs.CHEAT_TP_SEARCH):
 				var q := Vector2i(posmod(tx + off.x, Defs.WORLD_W), ty + off.y)
 				if hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
 					spot = q
 					break
+			if spot.x < 0:
+				event("No free ground near %d, %d: try somewhere else." % [tx, ty])
+				return
 			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 			prev_x = hero_x
@@ -944,17 +955,36 @@ func _cheat(name: String, args: Array) -> void:
 			event("Unknown command: %s" % name)
 
 ## An int from a cheat argument (int, float after JSON, or numeric string), else `fallback`.
+## QA-2: every value is clamped to +-CHEAT_ARG_MAX before it becomes an int (a 20-digit
+## "/give logs 99999999999999999999" printed an engine overflow error; "1e300" would too).
 static func _arg_int(v, fallback: int) -> int:
+	var m := Defs.CHEAT_ARG_MAX
 	match typeof(v):
-		TYPE_INT, TYPE_FLOAT:
-			return int(v)
+		TYPE_INT:
+			return clampi(v, -m, m)
+		TYPE_FLOAT:
+			return int(clampf(v, -m, m)) if not is_nan(v) else fallback
 		TYPE_STRING, TYPE_STRING_NAME:
 			var s := str(v).strip_edges()
 			if s.is_valid_int():
-				return s.to_int()
+				var digits := s.trim_prefix("-").trim_prefix("+").lstrip("0")
+				if digits.length() > 12:
+					return -m if s.begins_with("-") else m
+				return clampi(s.to_int(), -m, m)
 			if s.is_valid_float():
-				return int(s.to_float())
+				var f := s.to_float()
+				return int(clampf(f, -m, m)) if not is_nan(f) else fallback
 	return fallback
+
+## True if a cheat argument reads as a number (ints, floats, numeric strings).
+static func _is_num(v) -> bool:
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT:
+			return true
+		TYPE_STRING, TYPE_STRING_NAME:
+			var s := str(v).strip_edges()
+			return s.is_valid_int() or s.is_valid_float()
+	return false
 
 ## A cheat argument as trimmed lower-case text ("" if missing). Ints from JSON (floats) lose ".0".
 static func _arg_str(v) -> String:
