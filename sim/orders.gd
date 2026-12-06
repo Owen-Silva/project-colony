@@ -217,14 +217,39 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", ope
 		_assign(c, id, {"k": "area", "area": int(ar.id)})
 		ar.members.append(id)
 
-## Every tile of the rect (x wraps across the seam) that fits the kind, in row order.
+## Every tile of the rect (x wraps across the seam) that fits the kind, in row order (the same list as calling
+## fits() per tile). Perf (lane command bench: three 64 x 64 scans were one ~29 ms cloud tick): reads each chunk
+## row run straight from World.get_chunk instead of World.tile + key_tile per tile.
 static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String) -> Array:
+	var ok := {}
+	if KIND_TILES.has(kind):
+		for t in KIND_TILES[kind]:
+			ok[t] = true
+	else:
+		for t in Defs.GATHER:
+			ok[t] = true
+		ok[T.RIPE] = true
+	var world = c.world
+	var blocked: Dictionary = world.blocked
+	var n := Defs.CHUNK_SIZE
 	var left: Array = []
 	for yy in range(y0, y0 + h):
-		for xx in range(x0, x0 + w):
-			var k := Defs.tkey(xx, yy)     # wraps across the seam
-			if fits(c, k, kind):
-				left.append(k)
+		if yy < 0 or yy >= Defs.WORLD_H:
+			continue
+		var row := (yy % n) * n
+		var xx := x0
+		var end := x0 + w
+		while xx < end:
+			var wx := posmod(xx, Defs.WORLD_W)
+			var off := wx % n
+			var run := mini(end - xx, n - off)
+			var ch: PackedByteArray = world.get_chunk(wx / n, yy / n)
+			for i in run:
+				if ok.has(ch[row + off + i]):
+					var k := Defs.tkey(wx + i, yy)
+					if not blocked.has(k):
+						left.append(k)
+			xx += run
 	return left
 
 # --- Area operations (lane command) ------------------------------------------------------------------
