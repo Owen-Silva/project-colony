@@ -44,20 +44,23 @@ func morale_tick(u: int, secs: int) -> void:
 		morale[u] = AD.MORALE_MAX
 		return
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
-	# 3 x 3 hash cells keeps the standing rows within LOCAL_R (ids in _mbuf, squared distances in _mbd) and finds
-	# the nearest enemy; the sums run over those rows only.
+	# fine hash cells that reach the LOCAL_R disc keeps the standing rows within LOCAL_R (ids in _mbuf, squared
+	# distances in _mbd) and finds the nearest enemy; the sums run over those rows only.
 	var fu := faction[u]
 	var xu := x[u]
 	var yu := y[u]
 	var coh2 := AD.COHESION_R * AD.COHESION_R
 	var loc2 := AD.LOCAL_R * AD.LOCAL_R
-	var head: PackedInt32Array = spatial.head
-	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
+	var head: PackedInt32Array = spatial.fhead
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
 	var cx := xu >> sh
 	var cy := yu >> sh
+	var fx := xu - (cx << sh)
+	var fy := yu - (cy << sh)
+	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
 	var hrow := fu * AD.FACTION_MAX
 	if _mbuf.size() < n:
 		_mbuf.resize(n)
@@ -66,10 +69,25 @@ func morale_tick(u: int, secs: int) -> void:
 	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
 	var cf := -1
 	var cbest := loc2 + 1
-	for oy in 3:
-		var row := ((cy + oy - 1) & msk) << bt
-		for ox in 3:
-			var o := head[row | ((cx + ox - 1) & msk)]
+	for oy in range(-rr, rr + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
+		ey *= ey
+		if ey > loc2:
+			continue
+		var row := ((cy + oy) & msk) << bt
+		for ox in range(-rr, rr + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
+			if ex * ex + ey > loc2:
+				continue
+			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
 				var so := state[o]
 				if so != AD.St.FREE and so != AD.St.DOWNED:
