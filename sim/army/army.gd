@@ -540,6 +540,11 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var seen := false
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
+	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
+	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
+	var mshift := 2 if ranged else 1
+	# away from the east-west seam x[w] - xu is the wrapped delta of every row within det (see morale_tick)
+	var seam := xu < det or xu >= Defs.WORLD_W_SUB - det
 	for oy in range(-rc, rc + 1):
 		var ey := 0
 		if oy > 0:
@@ -565,7 +570,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 					var sw := state[w]
 					if sw != AD.St.FREE and (sw != AD.St.DOWNED or fin):
 						var dx := x[w] - xu
-						if dx > HALF_W or dx <= -HALF_W:
+						if seam and (dx > HALF_W or dx <= -HALF_W):
 							dx = Defs.wrap_delta_sub(x[w], xu)
 						var dy := y[w] - yu
 						var d2 := dx * dx + dy * dy
@@ -575,39 +580,40 @@ func _pick(u: int, acq: int, det: int) -> int:
 								var adx := dx if dx >= 0 else -dx
 								var ady := dy if dy >= 0 else -dy
 								var sc := CTR[crow + cls[w]] * threat[w] * 1024 / (8 + ((adx if adx > ady else ady) >> 8))
-								if sw == AD.St.DOWNED:
-									sc /= 8
-								elif stand[w] == 1 and target[w] != u:
-									# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
-									var d8 := 0
-									if adx * 5 > ady * 12:
-										d8 = 0 if dx <= 0 else 4
-									elif ady * 5 > adx * 12:
-										d8 = 2 if dy <= 0 else 6
-									elif dx <= 0:
-										d8 = 1 if dy <= 0 else 7
-									else:
-										d8 = 3 if dy <= 0 else 5
-									var rel := (d8 - face[w]) & 7
-									if rel >= 3 and rel <= 5:
-										sc *= 2      # take the flank
-								if ranged:
-									if d2 <= mr4:
-										sc *= 2
-								elif w != tu:
-									var mm := mmask[w]
-									if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-										sc /= 4    # every melee slot on it taken (_slots_full)
-								if walled:
-									if _cw.size() <= nc:
-										_cw.resize(nc + 32)
-										_cs.resize(nc + 32)
-									_cw[nc] = w
-									_cs[nc] = sc
-									nc += 1
-								elif sc > best_s or (sc == best_s and w < best):
-									best_s = sc
-									best = w
+								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
+									if sw == AD.St.DOWNED:
+										sc /= 8
+									elif stand[w] == 1 and target[w] != u:
+										# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+										var d8 := 0
+										if adx * 5 > ady * 12:
+											d8 = 0 if dx <= 0 else 4
+										elif ady * 5 > adx * 12:
+											d8 = 2 if dy <= 0 else 6
+										elif dx <= 0:
+											d8 = 1 if dy <= 0 else 7
+										else:
+											d8 = 3 if dy <= 0 else 5
+										var rel := (d8 - face[w]) & 7
+										if rel >= 3 and rel <= 5:
+											sc *= 2      # take the flank
+									if ranged:
+										if d2 <= mr4:
+											sc *= 2
+									elif w != tu:
+										var mm := mmask[w]
+										if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+											sc /= 4    # every melee slot on it taken (_slots_full)
+									if walled:
+										if _cw.size() <= nc:
+											_cw.resize(nc + 32)
+											_cs.resize(nc + 32)
+										_cw[nc] = w
+										_cs[nc] = sc
+										nc += 1
+									elif sc > best_s or (sc == best_s and w < best):
+										best_s = sc
+										best = w
 				w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
