@@ -8,6 +8,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
+const Industry = preload("res://sim/industry.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 
 # --- helpers ---------------------------------------------------------------------------
@@ -243,22 +244,30 @@ func _deposit_near(s) -> Dictionary:
 
 # --- road tool --------------------------------------------------------------------------------
 
-## Two neighbouring passable, unblocked, non-road tiles 2..4 from the hero (same row).
-func _road_tiles(s) -> Array:
+## Fixed world for the road tool test (lane hudfix2): _new_main() lands on a random seed, and the old pick
+## (passable + unblocked only) sometimes chose a tree / bush / boulder tile, where road_error says "clear the
+## tree first": the test flaked. ROAD_SEED is checked to give two clear tiles (tests/test_hudfix2.gd too).
+const ROAD_SEED := 77
+
+## True if the road tool can pave tile p with the rule unlocked and stone in stock: the same ground rule as
+## main.road_error (passable, nothing standing on it, not blocked, not a road yet, inside the colony radius).
+static func _road_clear(s, p: Vector2i) -> bool:
+	return Industry.road_ground(s.world, p.x, p.y) and not s.world.blocked.has(Defs.tkey(p.x, p.y)) 		and not s.colony.is_road(p.x, p.y) and Defs.tile_dist(p, s.colony.home) <= Defs.COLONY_RADIUS
+
+## Two neighbouring clear road tiles (_road_clear) 2..4 from the hero (same row), or [].
+static func _road_tiles(s) -> Array:
 	var h: Vector2i = s.hero_tile()
 	for dy in [2, -2, 3, -3]:
 		for dx in range(-3, 3):
 			var a := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
 			var b := Vector2i(posmod(h.x + dx + 1, Defs.WORLD_W), h.y + dy)
-			var ok := true
-			for p: Vector2i in [a, b]:
-				ok = ok and Defs.is_passable(s.world.tile(p.x, p.y)) and not s.world.blocked.has(Defs.tkey(p.x, p.y))
-			if ok:
+			if _road_clear(s, a) and _road_clear(s, b):
 				return [a, b]
 	return []
 
 func scene_test_s3b_road_tool_lays_and_removes(t) -> void:
 	var m = t._new_main()
+	m.start_new_game(ROAD_SEED, Defs.Difficulty.CHILL)   # fixed world: the same two tiles every run
 	var s = m.sim
 	m.set_hand(Contract.ROAD)
 	t.check(m.build_kind == Contract.ROAD, "road not holdable")

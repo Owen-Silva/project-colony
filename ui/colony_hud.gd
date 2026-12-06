@@ -34,6 +34,7 @@ const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parc
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
 const PANEL_MAX := 210               # art px: it widens up to this into the free column right of the resource bar
+const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
 
 var root: Control                    # every HUD control lives under this (one theme owner)
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
@@ -113,6 +114,7 @@ func _layout() -> void:
 	_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * k)
 	_hotbar_col.reset_size()
 	_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * k)
+	menu_bar.place_recent()
 	pack_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	pack_box.offset_left = 6 * k
 	pack_box.offset_right = (6 + 125) * k
@@ -188,6 +190,7 @@ func _build_hotbar() -> void:
 	menu_bar.on_modulate = mark_dirty     # modulate changes (fade, locks) send no redraw signal
 	_hotbar_col = menu_bar
 	root.add_child(menu_bar)
+	root.add_child(menu_bar.recent_box)   # the recent strip: left of the bar on its row (menu_bar.place_recent)
 	item_name = menu_bar.item_name
 	hotbar_box = menu_bar.bar
 	slots = menu_bar.slots
@@ -600,7 +603,8 @@ static func tip_position(at: Vector2, sz: Vector2, view: Vector2, hotbar: Rect2)
 	return p
 
 ## The bottom HUD cluster the tip must not cover: the hotbar column (item name + slots), the pack box on
-## its right and the health bar mirrored on its left (survival HUD, same row as the pack box).
+## its right and the health bar mirrored on its left (survival HUD, same row as the pack box), and the recent
+## strip left of the bar while it shows.
 func _hotbar_rect() -> Rect2:
 	if _hotbar_col == null or not _hotbar_col.is_visible_in_tree():
 		return Rect2()
@@ -608,12 +612,14 @@ func _hotbar_rect() -> Rect2:
 	var pr := pack_box.get_global_rect()
 	var cx := r.get_center().x
 	r = r.merge(pr).merge(Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size))
+	if menu_bar.recent_box.is_visible_in_tree():
+		r = r.merge(menu_bar.recent_box.get_global_rect())
 	return r
 
 # --- draw cache -------------------------------------------------------------------------------
 
 func _cached_items() -> Array:
-	return [_res_bar, _hotbar_col, pack_box]
+	return [_res_bar, _hotbar_col, pack_box, menu_bar.recent_box]
 
 func _setup_cache() -> void:
 	_cache_vp = _new_cache_vp("HudCache")
@@ -649,8 +655,17 @@ func _new_cache_vp(n: String) -> SubViewport:
 	add_child(vp)
 	return vp
 
-## Any redraw / move / resize / show-hide below `n` calls `on_change`.
+## Any redraw / move / resize / show-hide below `n` calls `on_change`. Each node is wired once per on_change
+## (lane hudfix2): a subtree entering under a watched node reached here twice (its parent's child_entered_tree
+## fires before its own children enter, so they came again one by one), and a node re-entering the tree came
+## again too; each repeat logged "Signal 'draw' is already connected ... mark_dirty" and stacked one more
+## child_entered_tree hook. The everyday case was a tooltip: Godot adds the tooltip popup (a Window holding a
+## label) as a child of the hovered control (a resource chip, a menu or recent slot), so every tooltip shown
+## logged 3 errors. Windows are skipped altogether: a popup renders itself, never into this cache.
 func _watch(n: Node, on_change: Callable) -> void:
+	if n is Window or n.get_meta(WATCH_META, Callable()) == on_change:
+		return
+	n.set_meta(WATCH_META, on_change)
 	if n is CanvasItem:
 		n.draw.connect(on_change)
 		n.visibility_changed.connect(on_change)
