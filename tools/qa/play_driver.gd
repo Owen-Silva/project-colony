@@ -251,6 +251,7 @@ func _play() -> void:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
 			await _brain(p._think)
 		await _brain(p._hero)
+		await _steer()
 		await _hold_upkeep()
 		if int(cfg.ff) == 1:
 			await _ff()
@@ -316,6 +317,30 @@ func _set_dir(d: Vector2i) -> void:
 	if p != null:
 		p.dir = d          # the brain re-sends a move only when its own dir changes: keep it in sync
 	await qa.frames(1)
+
+## Frame-rate-aware steering of the brain's path. The brain steers per sim tick with a 40-sub window, but the
+## driver sees it once per frame (2-3 ticks at 2-3x = 128-192 sub of travel), so it overshot waypoints and
+## oscillated. Here waypoints within the per-frame travel count as reached and the keys aim at the next one.
+var _tpf := 1.0
+var _tick_seen := 0
+func _steer() -> void:
+	var s = main.sim
+	_tpf = lerpf(_tpf, clampf(float(s.tick - _tick_seen), 0.0, 12.0), 0.2)
+	_tick_seen = s.tick
+	if held_dir == Vector2i.ZERO or not (p.path is Array) or (p.path as Array).is_empty():
+		return
+	var tol := maxf(40.0, 36.0 * _tpf + 8.0)
+	var path: Array = p.path
+	while not path.is_empty():
+		var w := Defs.key_tile(path.back())
+		var dx := Defs.wrap_delta_sub(w.x * Defs.SUB + Defs.SUB / 2, s.hero_x)
+		var dy: int = w.y * Defs.SUB + Defs.SUB / 2 - s.hero_y
+		if absf(dx) <= tol and absf(dy) <= tol:
+			path.pop_back()
+			continue
+		await _set_dir(Vector2i(signi(dx) if absf(dx) > tol else 0, signi(dy) if absf(dy) > tol else 0))
+		return
+	await _set_dir(Vector2i.ZERO)
 
 ## Hold left on a tile until the sim's hero gathers it (the player watches s.hero_gather to know when it's done).
 func _gather(x: int, y: int) -> void:
@@ -399,6 +424,7 @@ func _approach(t: Vector2i, r: int, why: String) -> bool:
 		for c in _intercept(func(): ok[0] = p._walk_to_goals(goals)):
 			if String(c.type) == "move":
 				await _set_dir(Vector2i(int(c.dx), int(c.dy)))
+		await _steer()
 		no_path = 0 if ok[0] else no_path + 1
 		if no_path >= 3:
 			break
@@ -516,6 +542,14 @@ func _place(kind: String, x: int, y: int) -> bool:
 	# Point the ghost (footprint centred on the cursor) at the target; nudge until main.ghost_tile matches.
 	var px: float = Defs.TILE_PX * float(main.zoom)
 	var pos: Vector2 = main.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * px
+	if not via_map and qa.ui_at(pos) != null:
+		# The spot is under a HUD panel (e.g. the hand / recent strip above the menu bar): note it, walk closer
+		# so the spot comes near the screen centre, as a player would.
+		_anomaly("place", "placement spot %s for %s is under the HUD (%s); walking closer" % [target, kind, qa.ui_at(pos).name], "LOW")
+		await _approach(mid, 1, "place %s (spot under HUD)" % kind)
+		await _set_dir(Vector2i.ZERO)
+		await _step_off(kind, target, sz)
+		pos = main.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * px
 	if via_map:
 		var mp = await _map_point(x + sz.x * 0.5, y + sz.y * 0.5, true)
 		if mp == null:
@@ -534,7 +568,7 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if main.ghost_tile != target:
 		_anomaly("place", "ghost at %s, wanted %s (%s)" % [main.ghost_tile, target, kind], "MED")
 	if qa.ui_at(pos) != null:
-		_anomaly("place", "placement point %s for %s is under the HUD (%s)" % [pos, kind, qa.ui_at(pos)], "LOW")
+		_anomaly("place", "placement point %s for %s is still under the HUD (%s)" % [pos, kind, qa.ui_at(pos).name], "MED")
 	var n0: int = s.colony.buildings.size()
 	await qa.click(pos, MOUSE_BUTTON_RIGHT)
 	var ok: bool = await qa.until(func(): return _building_at_xy(kind, x, y) != null, 2.0)
