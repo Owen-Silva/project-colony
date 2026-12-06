@@ -1,6 +1,10 @@
 extends SceneTree
 ## Headless test runner. Usage: godot --headless --path . -s tests/run_tests.gd
-## Prints one summary line "N passed, M failed" and exits 1 on any failure.
+## Prints one summary line "N passed, M failed" and right after it "script errors: N" (every engine/script error
+## logged over the WHOLE run: inside tests, between them, on the frames after the scene tests, and up to exit; the
+## first distinct messages follow as "  error x<count>: file:line: text"). Exits 1 on any failed test OR any error.
+## Single file: COLONY_TEST_ONLY=<substring of a tests/test_*.gd file name> (e.g. COLONY_TEST_ONLY=test_stage2) runs
+## only the matching lane file(s), skipping the built-in tests and built-in scene tests; the summary counts those only.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -13,15 +17,20 @@ const Pathfind = preload("res://sim/pathfind.gd")
 
 const SEED := 424242
 
-## Counts engine/script errors so a test that crashes (and silently stops) counts as FAILED.
+## Counts engine/script errors so a test that crashes (and silently stops) counts as FAILED, and so any error
+## anywhere in the run (outside a test window too) fails the run ("script errors: N"). May be called from any thread.
 class ErrorCounter extends Logger:
 	var count := 0
 	var messages: Array[String] = []  # every counted error, "file:line: text" (shown for LOAD failures)
+	var _mx := Mutex.new()
 	func _log_error(_function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
 		if error_type == ERROR_TYPE_ERROR or error_type == ERROR_TYPE_SCRIPT:
+			var msg := "%s:%d: %s" % [file, line, rationale if rationale != "" else code]
+			_mx.lock()
 			count += 1
-			messages.append("%s:%d: %s" % [file, line, rationale if rationale != "" else code])
+			messages.append(msg)
+			_mx.unlock()
 
 var _errs := ErrorCounter.new()
 var passed := 0
@@ -119,6 +128,12 @@ static func _rm_tree(dir: String) -> void:
 
 func _finalize() -> void:
 	_release_lock()
+	# Errors logged after the summary (quit() lets the frame finish; nodes and the tree are torn down after it)
+	# still fail the run. quit() here only sets the exit code; the process is already on its way out.
+	if _summary_errs >= 0 and _errs.count > _summary_errs:
+		print("script errors after the summary: %d" % (_errs.count - _summary_errs))
+		_print_errors(_summary_errs)
+		quit(1)
 
 func _init() -> void:
 	_take_lock()
@@ -126,7 +141,10 @@ func _init() -> void:
 	tmp_dir = TMP_ROOT + "%d/" % OS.get_process_id()
 	DirAccess.make_dir_recursive_absolute(tmp_dir)
 	OS.add_logger(_errs)
-	for t in [
+	_only = OS.get_environment("COLONY_TEST_ONLY")
+	if _only != "":
+		print("test filter: COLONY_TEST_ONLY=%s (built-in tests skipped)" % _only)
+	for t in ([] if _only != "" else [
 		"test_determinism_same_seed", "test_different_seeds_differ",
 		"test_seam_noise_continuous", "test_seam_tiles_continuous",
 		"test_poles_are_ice", "test_framerate_independence",
@@ -141,7 +159,7 @@ func _init() -> void:
 		"test_stalkers_night_only_avoid_light_leave_at_dawn", "test_hunting_grazer",
 		"test_hero_death_and_respawn", "test_game_over_only_on_hard",
 		"test_save_v3_roundtrip", "test_save_v2_migrates_to_v3",
-	]:
+	]):
 		_cur = t
 		_beat()
 		_test_failed = false
@@ -156,17 +174,27 @@ func _init() -> void:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t + "  (%d ms)" % (Time.get_ticks_msec() - t0))
 	_run_files("test_")
+	if _only != "" and _file_objs.is_empty():
+		failed += 1
+		print("FAIL COLONY_TEST_ONLY=%s matched no tests/test_*.gd file" % _only)
 	# Scene-level tests need the tree running; they run on the first frame (_process below).
 
 var _scene_done := false
+var _only := ""             # COLONY_TEST_ONLY filter ("" = everything)
+var _settle := 0            # frames run after the scene tests, before the summary
+const SETTLE_FRAMES := 10   # lets nodes the scene tests left in the tree run; their errors count too
+var _summary_errs := -1     # _errs.count when the summary printed (-1 = not yet)
 
 func _process(_delta: float) -> bool:
 	if _scene_done:
+		_settle += 1
+		if _settle == SETTLE_FRAMES:
+			_summary()
 		return false
 	_scene_done = true
-	for t in ["test_main_input_wiring", "test_render_crosses_seam_smoothly", "test_mouse_picking_near_seam",
-			"test_build_mode_places_via_command", "test_map_view_picks_building",
-		"test_title_new_game_continue_game_over"]:
+	for t in ([] if _only != "" else ["test_main_input_wiring", "test_render_crosses_seam_smoothly",
+			"test_mouse_picking_near_seam", "test_build_mode_places_via_command", "test_map_view_picks_building",
+			"test_title_new_game_continue_game_over"]):
 		_cur = t
 		_beat()
 		_test_failed = false
@@ -180,9 +208,31 @@ func _process(_delta: float) -> bool:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t)
 	_run_files("scene_test_")
-	print("%d passed, %d failed" % [passed, failed])
-	quit(1 if failed > 0 else 0)
 	return false
+
+## The summary: "N passed, M failed" (format fixed, other tools grep it), then "script errors: N" for the whole run
+## so far; any error fails the run even if every test passed.
+func _summary() -> void:
+	var n := _errs.count
+	_summary_errs = n
+	print("%d passed, %d failed" % [passed, failed])
+	print("script errors: %d" % n)
+	_print_errors(0)
+	quit(1 if failed > 0 or n > 0 else 0)
+
+## Prints the first few distinct error messages logged since index `from` with their counts.
+func _print_errors(from: int) -> void:
+	var counts := {}
+	for i in range(from, _errs.messages.size()):
+		var msg: String = _errs.messages[i]
+		counts[msg] = int(counts.get(msg, 0)) + 1
+	var shown := 0
+	for msg in counts:
+		if shown == 8:
+			print("  error ... %d more distinct message(s)" % (counts.size() - shown))
+			break
+		print("  error x%d: %s" % [counts[msg], msg])
+		shown += 1
 
 ## Lane test files: every res://tests/test_*.gd (sorted by name) is loaded once; each method whose
 ## name starts with `prefix` is called with this runner as its only argument (use t.check(cond, msg),
@@ -194,7 +244,7 @@ var _file_objs := {}
 func _run_files(prefix: String) -> void:
 	var files: Array = []
 	for f in DirAccess.get_files_at("res://tests"):
-		if f.begins_with("test_") and f.ends_with(".gd"):
+		if f.begins_with("test_") and f.ends_with(".gd") and (_only == "" or f.contains(_only)):
 			files.append(f)
 	files.sort()
 	for f in files:
