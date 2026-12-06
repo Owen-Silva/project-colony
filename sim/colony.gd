@@ -541,9 +541,9 @@ func gather_count(kind: String, x: int, y: int, reachable_only: bool) -> int:
 ## Memoised in `_reach_memo` (cleared on every building change) per world.pass_ver (terrain edits that change
 ## passability: none in play today, every Colony set_tile turns open ground into open ground; tests and future
 ## bridges/terraforming do).
-func _gather_reach(kind: String, x: int, y: int) -> PackedByteArray:
+func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByteArray:
 	var d := def(kind)
-	var r := int(d.radius)
+	var r := int(d.radius) if radius < 0 else radius
 	var sz: Vector2i = d.size
 	var xm := posmod(x, Defs.WORLD_W)
 	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, world.pass_ver)
@@ -1276,7 +1276,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 			skip[e[0]] = true
 			keep.append(e)
 	b.skip = keep
-	var reach := _gather_reach(b.kind, b.x, b.y)
+	var reach := _gather_reach(b.kind, b.x, b.y, radius)
 	var w2 := 2 * radius + 1
 	for off: Vector2i in _rings(radius):
 		var x := c.x + off.x
