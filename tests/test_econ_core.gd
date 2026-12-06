@@ -466,9 +466,9 @@ func test_econ_commands(t) -> void:
 	t.check(e.apply_command(CE.zone_paint(0, 0, 0, 500, 500, DE.Z_RES), host) != "", "zone area cap")
 	t.check(e.apply_command(CE.set_reserve(0, "planks", 80), host) == "", "reserve by Defs res id")
 	t.check(e.apply_command(CE.set_reserve(0, "unobtainium", 80), host) != "", "unknown good refused")
-	t.check(e.apply_command(CE.post_contract(0, {"kind": "road", "budget": 50000}), host) == "" and e.contracts.items.size() == 1, "post contract")
+	t.check(e.apply_command(CE.post_contract(0, {"kind": "supply", "budget": 50000, "good": "planks", "qty": 10, "days": 6}), host) == "" and e.contracts.items.size() == 1, "post contract")
 	t.check(e.apply_command(CE.post_contract(0, {"kind": "road"}), host) != "", "contract without budget refused")
-	t.check(e.apply_command(CE.hire_official(0, "governor", 0), host) != "", "officials stub refuses politely")
+	t.check(e.apply_command(CE.hire_official(0, "governor", 99), host) != "", "a candidate not on the shortlist is refused")
 	t.check(e.apply_command(CE.hire_official(0, "emperor", 0), host) != "", "unknown role refused")
 	t.check(e.apply_command({"type": "econ_teleport", "tick": 0}, host) != "", "unknown type refused")
 	# JSON-shaped command (ints as floats) still validates.
