@@ -39,6 +39,8 @@ static func from_json(text: String, sim) -> String:
 	var v := int(d.get("version", 0))
 	if v < 1 or v > SAVE_VERSION:
 		return "unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION]
+	if typeof(d.get("sim")) != TYPE_DICTIONARY:
+		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	sim.from_dict(d["sim"])
 	return ""
