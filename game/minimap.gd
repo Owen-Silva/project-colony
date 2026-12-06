@@ -47,6 +47,9 @@ var _laid_for := Vector2(-1, -1)    # viewport size the layout was made for
 var scale_f := 1.0                  # 1 up to 768p, 1.5 at 1080p, 2 at 1440p (HUD scale / 2)
 var _sig := 0                       # signature of what was last drawn (_signature); redraw only when it changes
 var _sig_valid := false
+var _dk := [-1, -1, -1, -1, -1, -1]  # what the dots hash was computed for (_dots_hash); same key = same dots
+var _dots_sim = null
+var _dots_h := 0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -139,9 +142,8 @@ func _process(_delta: float) -> void:
 	_overlay.queue_redraw()
 
 ## Cheap int hash of everything the minimap draws (no allocation): the view (centre in minimap px,
-## size), explore.version (fog + waypoints), region texture uploads, used-up deposits, buildings (count,
-## done), the hero's state and every drawn dot in minimap px (colonists outside; creatures in live vision,
-## the same test as MapView.draw_marks). The four canvas items redraw only when it changes, so a cache
+## size), explore.version (fog + waypoints), region texture uploads, used-up deposits, and _dots_hash()
+## (buildings, the hero's state, the dots). The four canvas items redraw only when it changes, so a cache
 ## of the minimap (lane perf: a SubViewport re-rendered on their redraws) stays still while nothing moves.
 func _signature() -> int:
 	var h := floori(mcx * ppt) * 92821 + floori(mcy * ppt)
@@ -152,7 +154,26 @@ func _signature() -> int:
 	if regions != null:
 		h = h * 31 + int(regions.chunks_built) * 7919 + int(regions.fog_updates)
 		h = h * 31 + regions.spent.size()
+	return h * 31 + _dots_hash(ex)
+
+## Buildings (count, done), the hero's state and every dot on the minimap in minimap px (colonists
+## outside; creatures in live vision, the same test as MapView.draw_marks). Sim state only changes in a
+## tick or an applied command (sim.view_rev), so with the same tick, commands, view and counts the last
+## hash stands (frames between ticks, paused games): no scan. Dots off the minimap (clipped, never seen)
+## are left out, and the live test runs only for creatures on it.
+func _dots_hash(ex) -> int:
 	var c = sim.colony
+	var k0: int = sim.tick
+	var k1: int = sim.view_rev
+	var k2: int = floori(mcx * ppt) * 92821 + floori(mcy * ppt)
+	var k3: int = int(ex.version) if ex != null else 0
+	var k4: int = c.buildings.size() * 92821 + c.agents.size() * 7919 + sim.creatures.list.size()
+	var k5: int = int(ppt * 64.0) * 92821 + int(size.x) * 7919 + int(size.y)
+	if _dots_sim == sim and _dk[0] == k0 and _dk[1] == k1 and _dk[2] == k2 and _dk[3] == k3 and _dk[4] == k4 and _dk[5] == k5:
+		return _dots_h
+	_dots_sim = sim
+	_dk[0] = k0; _dk[1] = k1; _dk[2] = k2; _dk[3] = k3; _dk[4] = k4; _dk[5] = k5
+	var h := 0
 	var done := 0
 	for b in c.buildings:
 		if b.done:
@@ -160,14 +181,24 @@ func _signature() -> int:
 	h = h * 31 + c.buildings.size() * 7919 + done
 	h = h * 31 + (1 if sim.hero_down > 0 else 0)
 	var q := ppt / float(Defs.SUB)
+	# The minimap's extent in sub-tile units round its centre (+ a dot's margin), and the world period.
+	var hw := (size.x * 0.5 / ppt + 2.0) * Defs.SUB
+	var hh := (size.y * 0.5 / ppt + 2.0) * Defs.SUB
+	var cxs := mcx * Defs.SUB
+	var cys := mcy * Defs.SUB
+	var ws := float(Defs.WORLD_W * Defs.SUB)
+	var half := ws * 0.5
 	for a in c.agents:
-		if a.inside:
+		if a.inside or absf(a.y - cys) > hh or absf(fposmod(a.x - cxs + half, ws) - half) > hw:
 			continue
 		h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
 	for cr in sim.creatures.list:
+		if absf(cr.y - cys) > hh or absf(fposmod(cr.x - cxs + half, ws) - half) > hw:
+			continue
 		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
 			continue
 		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
+	_dots_h = h
 	return h
 
 ## Screen point (local to the minimap) of a tile position, at the wrapped copy nearest the centre.

@@ -200,3 +200,52 @@ func scene_test_mapfog_markers_redraw_only_on_change(t) -> void:
 	mk._process(0.016)
 	t.check(mk.canvas.visible, "markers did not come back after the map")
 	m.queue_free()
+
+static func _rclick(m, sp: Vector2) -> void:
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_RIGHT
+		e.pressed = down
+		e.position = sp
+		m._unhandled_input(e)
+
+static func _cmds(s, typ: String) -> Array:
+	var out: Array = []
+	for c in s._queue:
+		if c.get("type") == typ:
+			out.append(c)
+	return out
+
+## Merge check (lane orders): with colonists selected, a right click on the map still edits the waypoint
+## under it, else places the hotbar building, else starts a new waypoint; never an order, selection kept.
+func scene_test_mapfog_map_right_click_with_selection(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	m._process(0.016)
+	var h: Vector2i = s.hero_tile()
+	var id := _add_wp(s, h.x + 6, h.y, "Pin", 1)
+	t.check(m.selection != null and not s.colony.agents.is_empty(), "no selection layer or no colonists")
+	var cid: int = int(s.colony.agents[0].id)
+	m.selection.selected[cid] = true
+	m.build_kind = ""          # the hotbar may hold a building: the place branch is checked last
+	m.open_map()
+	m.map_view.update_frame(0.016)
+	var mv = m.map_view
+	var w: Dictionary = s.explore.waypoint(id)
+	var pin: Vector2 = mv.pin_rect(mv.tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), float(mv._wp_px())).get_center()
+	_rclick(m, pin)
+	t.check(m.wp_dialog.is_open() and m.wp_dialog.wp_id == id, "right click on the pin did not edit it (open %s, id %d)" % [m.wp_dialog.is_open(), m.wp_dialog.wp_id])
+	m.wp_dialog.close()
+	var empty: Vector2 = mv.tile_pos_to_screen(float(h.x) - 30.5, float(h.y) + 20.5)
+	_rclick(m, empty)
+	t.check(m.wp_dialog.is_open() and m.wp_dialog.wp_id == 0, "right click on empty land did not start a new waypoint")
+	t.check(m.wp_dialog.tile == mv.screen_to_tile(empty), "new waypoint tile %s, clicked %s" % [m.wp_dialog.tile, mv.screen_to_tile(empty)])
+	m.wp_dialog.close()
+	m.build_kind = "campfire"
+	_rclick(m, empty)
+	t.check(not m.wp_dialog.is_open(), "with a building picked the right click opened the waypoint dialog")
+	m.build_kind = ""
+	t.check(_cmds(s, "order").is_empty(), "a map right click sent a colonist order: %s" % [_cmds(s, "order")])
+	t.check(m.selection.selected.has(cid), "a map right click cleared the colonist selection")
+	m.close_map()
+	m.queue_free()

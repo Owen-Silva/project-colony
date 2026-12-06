@@ -290,6 +290,32 @@ func test_mapfog_old_save_fallback(t) -> void:
 			legacy_ok = false
 	t.check(legacy_ok, "every legacy explored chunk is explored")
 
+## Merge check: "explore" sits beside lane orders' "orders" and lane civs' "civs"; all three optional, no
+## version bump; a save without any of them still loads (civs then placed outside the explored land).
+func test_mapfog_save_keys_beside_orders_civs(t) -> void:
+	var s = _played(t)[0]
+	var h: Vector2i = s.hero_tile()
+	var cid: int = int(s.colony.agents[0].id)
+	s.enqueue(_C().order(s.tick, "target", [cid], h.x + 3, h.y))
+	s.step()
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(d.has("explore") and d.has("orders") and d.has("civs"), "keys: %s" % [d.keys()])
+	var b = Sim.new()
+	b.from_dict(d)
+	t.check(not s.orders.is_empty() and not b.orders.is_empty(), "orders round-trip beside explore")
+	t.check(b.state_hash() == s.state_hash(), "state hash equal after load (explore + orders + civs)")
+	for i in 120:
+		s.step()
+		b.step()
+	t.check(b.state_hash() == s.state_hash(), "lockstep after 120 more ticks")
+	var d2: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	for k in ["explore", "orders", "civs"]:
+		d2.erase(k)
+	var c = Sim.new()
+	c.from_dict(d2)
+	t.check(c.explore != null and c.orders != null and c.civs != null, "old save without the three keys loads")
+	t.check(c.explored.size() > 0 and c.explored == c.explore.masks, "civs got the explore masks as the explored set")
+
 # --- Cost -----------------------------------------------------------------------------
 
 func test_mapfog_tick_cost(t) -> void:

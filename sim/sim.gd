@@ -58,6 +58,7 @@ var creatures                             # sim/creatures.gd
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
+var view_rev := 0                         # mapfog: +1 per applied command; view caches (minimap) skip work while tick and this stand (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
 # non-zero entries. Hand-gathering and hunting fill it; deposit/withdraw at storage buildings.
@@ -249,6 +250,7 @@ func apply_due() -> void:
 	_queue = keep
 
 func _apply(cmd: Dictionary) -> void:
+	view_rev += 1   # mapfog
 	match String(cmd.get("type", "")):
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)

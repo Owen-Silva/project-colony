@@ -1138,7 +1138,7 @@ class Regions extends RefCounted:
 	## under = true: the underlay, drawn before the terrain: deep parchment under the mixed runs only. Their
 	## coast noise reaches into chunks never blitted (transparent terrain), where the explored side of the
 	## edge must show paper, not the void (the old full-screen backdrop did that everywhere).
-	func draw_fog(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float, under: bool = false) -> void:
+	func draw_fog(ci, view_size: Vector2, mcx: float, mcy: float, ppt: float, under: bool = false) -> void:
 		var c := view_size * 0.5
 		var x0 := mcx - c.x / ppt
 		var x1 := mcx + c.x / ppt
@@ -1153,6 +1153,12 @@ class Regions extends RefCounted:
 				if reg == null or reg[5] == null:
 					if not under:
 						ci.draw_texture_rect(fog_flat(FOG_DEEP), Rect2(p, Vector2(REGION, REGION) * ppt), false)
+					continue
+				if under and not pending.is_empty():
+					# Explored chunks still waiting to be blitted are transparent terrain; under a live or
+					# remembered run (no parchment drawn there) they showed the void. While anything is
+					# pending, paper goes under the whole region (one rect); the steady state is unchanged.
+					ci.draw_texture_rect(fog_flat(FOG_DEEP), Rect2(p, Vector2(REGION, REGION) * ppt), false)
 					continue
 				if reg[7] == null:
 					reg[7] = fog_runs(reg[6])
