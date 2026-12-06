@@ -2295,6 +2295,20 @@ func _world_list_ops(row: Control) -> void:
 	if not _meta_name(id).begins_with("QA check "):
 		check("-", "world list ops target", "a 'QA check ' world", "'%s' (id %s): skipped for safety" % [_meta_name(id), id], false)
 		return
+	# Evidence: the files Save & Quit wrote (copied before the load / delete below).
+	var wdir := ProjectSettings.globalize_path(String(main.worlds_dir).path_join(id))
+	var ev := ProjectSettings.globalize_path(qa.out).path_join("save_evidence_" + res)
+	DirAccess.make_dir_recursive_absolute(ev)
+	var ticks := []
+	for fn in ["world.json", "world.prev.json", "meta.json"]:
+		if FileAccess.file_exists(wdir.path_join(fn)):
+			DirAccess.copy_absolute(wdir.path_join(fn), ev.path_join(fn))
+			if fn != "meta.json":
+				var d = JSON.parse_string(FileAccess.get_file_as_string(wdir.path_join(fn)))
+				ticks.append("%s %s" % [fn, ("tick " + str((d.get("sim", {}) as Dictionary).get("tick", "?"))) if d is Dictionary else "UNPARSEABLE"])
+	check("-", "Save & Quit wrote a readable world.json at the quit tick", "world.json parses, tick >= %d" % _quit_tick,
+		"%s; toast '%s'" % [", ".join(ticks), main.hud._toast], ticks.size() > 0 and String(ticks[0]).begins_with("world.json tick") and
+		String(ticks[0]).get_slice(" ", 2).to_int() >= _quit_tick - 2)
 	await qa.click(row)
 	await qa.frames(2)
 	check("click", "click a world row selects it", "selected %s" % id, String(main.title._selected), String(main.title._selected) == id)
