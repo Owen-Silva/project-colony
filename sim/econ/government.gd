@@ -138,3 +138,27 @@ func snapshot_part() -> Dictionary:
 	return {"tax": {"income": tax[0], "profit": tax[1], "sales": tax[2], "land": tax[3], "income_cls": tax_cls.duplicate()},
 		"benefit": benefit, "min_wage": min_wage, "pub_wage": pub_wage.duplicate(),
 		"cash": e.ledger.bal(DE.ACC_GOV), "debt": e.ledger.loan(DE.ACC_GOV), "payroll_day": public_payroll_day()}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L4a fills them.
+## Effective tax rate, bp. which in DE.TAX_WHICH; cls -1 = the headline rate, 0..3 = that class's income rate.
+## (L2's market already calls tax_bp("sales", -1) when present.)
+func tax_bp(which: String, cls: int) -> int:
+	var i := DE.TAX_WHICH.find(which)
+	if i < 0:
+		return 0
+	if i == 0 and cls >= 0 and cls < DE.CLS_COUNT:
+		return tax_cls[cls]
+	return tax[i]
+
+## Minimum wage in force today, mills/day (L2's labour calls it when present). 0 = off.
+func min_wage_now() -> int:
+	return min_wage
+
+## This year's and last year's budget for the UI: {"rev": {tag_id: int}, "spend": {tag_id: int}, "rev_prev", "spend_prev",
+## "balance", "debt", "interest"} (mills).
+func budget() -> Dictionary:
+	return {}
+
+## Why the treasury moved: [{cause, pct_bp, evidence}], top 3.
+func why_treasury() -> Array:
+	return []

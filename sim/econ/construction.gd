@@ -47,3 +47,25 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"projects": projects.duplicate(true)}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L3b fills them.
+## Materials a build of `kind` at level lvl needs: [[good index, units], ...].
+func materials_for(_kind: String, _lvl: int) -> Array:
+	return []
+
+## Builder-hours a build of `kind` at level lvl needs.
+func work_hours_for(kind: String, lvl: int) -> int:
+	var si := DE.sector(kind)
+	return (int(DE.SECTORS[si].build_h) if si >= 0 else 24) * int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+
+## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
+func cost_estimate(_kind: String, _lvl: int) -> int:
+	return 0
+
+## A government contract hands project pid to builder firm fid (its crew works it; the owner pays per contract).
+func assign(_pid: int, _fid: int) -> void:
+	pass
+
+## Drop a project (owner gave up, firm went bankrupt). Owner callbacks run (firms.on_project_failed).
+func cancel(_pid: int, _cause: int) -> void:
+	pass

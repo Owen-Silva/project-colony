@@ -59,3 +59,24 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"rate_bp": rate, "auto": auto, "credit_cond": credit_cond}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L3b fills them.
+## Annual loan rate this borrower would pay now (policy rate + spread / gov premium), bp.
+func loan_rate_bp(_acct: int) -> int:
+	return rate
+
+## How much more the bank would lend this borrower now, mills (0 = no credit).
+func credit_limit(_acct: int) -> int:
+	return 0
+
+## Bank equity, mills (derived: bal(BANK) - written-off losses not yet absorbed; see ECON_CONTRACT 9).
+func equity() -> int:
+	return econ().ledger.bal(DE.ACC_BANK)
+
+## Lending standard, bp 3000..12000 (10000 = normal).
+func credit_cond_bp() -> int:
+	return credit_cond
+
+## Why the policy rate / credit conditions are where they are: [{cause, pct_bp, evidence}], top 3.
+func why_rate() -> Array:
+	return []

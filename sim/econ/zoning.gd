@@ -38,3 +38,19 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"tiles": _zone.size()}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L3b fills them.
+## A free site for a new firm of sector si (zone DE.SECTORS[si].zone): a cell key, or -1 = abstract (no map site;
+## allowed only while the player has painted no zone of that type). Deterministic (ascending cell order).
+func pick_site(_si: int) -> int:
+	return -1
+
+## A firm takes / gives back a site (pick_site never returns a claimed cell).
+func claim(_cell: int) -> void:
+	pass
+func release(_cell: int) -> void:
+	pass
+
+## Painted tiles per zone, DE.Z_COUNT long.
+func zone_counts() -> PackedInt64Array:
+	return F.zeros(DE.Z_COUNT)

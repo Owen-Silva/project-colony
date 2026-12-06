@@ -56,3 +56,16 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"items": items.duplicate(true), "auto_on": auto_on, "auto_mode": auto_mode}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L4b fills them.
+## spec keys (econ_post_contract): {"kind": "supply"|"build", "budget": mills, "good": DE good id String (supply),
+## "qty": units (supply), "days": deadline in days, "bkind": building kind String (build), "cell": int (build, -1 = any)}.
+const KINDS := ["supply", "build"]
+
+## Units firm fid still owes on its awarded supply contracts (firms add it to planned output).
+func backlog(_fid: int) -> int:
+	return 0
+
+## Why the last post() returned -1 ("" when it did not).
+func last_error() -> String:
+	return ""

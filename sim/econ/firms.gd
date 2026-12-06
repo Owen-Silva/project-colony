@@ -166,3 +166,85 @@ func snapshot_part() -> Dictionary:
 		k.append(kind[fid]); st.append(status[fid]); lv.append(level[fid])
 		cash.append(e.ledger.bal(DE.ACC_FIRM + fid)); debt.append(e.ledger.loan(DE.ACC_FIRM + fid))
 	return {"fid": ids, "kind": k, "status": st, "level": lv, "cash": cash, "debt": debt}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L3a fills them.
+# Directive kinds (exchange.set_directive -> firms.set_directive; only while the government holds control, >= 5000 bp).
+const DIR_NONE := 0
+const DIR_JOBS := 1          # keep at least arg workers employed (a jobs programme), even at a loss
+const DIR_FULL_OUTPUT := 2   # produce at full capacity regardless of price (supply guarantee)
+const DIR_EXPAND := 3        # expand whenever financing allows (hurdle ignored)
+const DIR_PAYOUT := 4        # pay out arg bp of quarterly profit as dividends
+const DIR_IDS := ["none", "jobs", "full_output", "expand", "payout"]
+
+## Founding serial: unique forever (fids are reused, serials never). Other modules key per-firm memory by it.
+func serial_of(_fid: int) -> int:
+	return -1
+
+## Generated firm name (hash of world seed + serial), shown in news and the UI.
+func name_of(fid: int) -> String:
+	return "Firm %d" % fid
+
+## DE good index of the firm's output.
+func out_good(fid: int) -> int:
+	return DE.good(String(DE.SECTORS[kind[fid]].out)) if fid >= 0 and fid < n and status[fid] != DE.FS_FREE else -1
+
+## BUILDING -> ACTIVE at level lvl (privatised building, or a test/harness firm that skips construction).
+func activate(fid: int, lvl: int) -> void:
+	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE:
+		status[fid] = DE.FS_ACTIVE
+		level[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+
+## Construction finished project pid owned by this firm (first build -> ACTIVE; expansion -> level + 1).
+func on_project_done(_fid: int, _pid: int) -> void:
+	pass
+
+## Construction dropped project pid (refused approval, cancelled): the firm unwinds it.
+func on_project_failed(_fid: int, _pid: int, _cause: int) -> void:
+	pass
+
+## Variable cost per unit of output, mills (wages + inputs, EMA). Contracts bid from it.
+func unit_cost(fid: int) -> int:
+	var g := out_good(fid)
+	return econ().market.price(g) if g >= 0 else 0
+
+## Units per day at full staffing at the current level.
+func capacity_day(_fid: int) -> int:
+	return 0
+
+## Take up to qty units of the firm's output out of inv_out for a contract delivery; returns units taken.
+func deliver(_fid: int, _qty: int) -> int:
+	return 0
+
+## Profit / revenue of a closed quarter, mills (back 0 = the last closed quarter .. 3).
+func profit_q(_fid: int, _back: int) -> int:
+	return 0
+func rev_q(_fid: int, _back: int) -> int:
+	return 0
+
+## Sales revenue of the last closed day, mills.
+func sales_day(_fid: int) -> int:
+	return 0
+
+## Book capital (capex sunk, depreciated) and book equity (cash + inventory at market + capital - loan), mills.
+func capital(_fid: int) -> int:
+	return 0
+func equity(fid: int) -> int:
+	return econ().ledger.bal(DE.ACC_FIRM + fid) - econ().ledger.loan(DE.ACC_FIRM + fid)
+
+## Government stake, bp 0..10000 (dividends split by it; control at >= 5000). Set by exchange and gov.nationalize.
+func gov_stake(_fid: int) -> int:
+	return 0
+func set_gov_stake(_fid: int, _bp: int, _cause: int) -> void:
+	pass
+
+## Directive {"kind": DIR_*, "arg": int}.
+func directive(_fid: int) -> Dictionary:
+	return {"kind": DIR_NONE, "arg": 0}
+func set_directive(_fid: int, _kind: int, _arg: int) -> void:
+	pass
+
+## Totals of the last pay day (for income tax): wages paid by all firms to class c; dividends paid to private owners.
+func wages_paid_day(_c: int) -> int:
+	return 0
+func dividends_paid_day() -> int:
+	return 0

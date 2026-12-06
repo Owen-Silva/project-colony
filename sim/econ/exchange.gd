@@ -44,3 +44,16 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"open": is_open, "stocks": []}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L5 fills them.
+## Stock index, base DE.INDEX_BASE (L2's stats reads it when present), and why it moved.
+func index() -> int:
+	return DE.INDEX_BASE
+func why_index() -> Array:
+	return []
+
+func listed(_fid: int) -> bool:
+	return false
+## Share price, mills per share (0 = not listed).
+func share_price(_fid: int) -> int:
+	return 0

@@ -74,3 +74,25 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	return {"items": headlines(20)}
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L4b fills them.
+## POLICY_CHANGE subjects (news.log(POLICY_CHANGE, POL_*, cause, mag_bp, a = new value, b = detail)).
+const POL_BENEFIT := 0       # a = mills/day
+const POL_MIN_WAGE := 1      # a = mills/day
+const POL_PUB_WAGE := 2      # a = mills/day, b = class
+const POL_JOBS := 3          # a = jobs, b = bldg id
+const POL_RESERVE := 4       # a = units, b = Defs res index
+const POL_SUBSIDY := 5       # a = bp, b = good index
+const POL_ZONE := 6          # a = tiles painted, b = zone
+const POL_AUTO_AWARD := 7    # a = 1 on / 0 off, b = 0 cheapest / 1 best value
+const POL_RATE_AUTO := 8     # a = 1 on / 0 off
+const POL_PROJECT := 9       # a = pid, b = 1 approved / 0 refused
+const POL_DIRECTIVE := 10    # a = fid, b = firms.DIR_*
+const POL_ARREARS := 11      # a = mills unpaid, b = DE.Tag of the bill (the state could not pay)
+const POL_BORROW := 12       # a = mills borrowed, b = debt after
+const POL_IDS := ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy", "zone", "auto_award", "rate_auto",
+	"project", "directive", "arrears", "borrow"]
+
+## Text of one record dict (8.1) from the kind's template, with names (firms.name_of, currency.format...).
+func text_of(_rec: Dictionary) -> String:
+	return ""
