@@ -6,3 +6,5 @@ export.cfg
 export_credentials.cfg
 *.tmp
 # *.import files ARE committed (they record import settings).
+/build/
+/dist/
