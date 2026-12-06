@@ -35,6 +35,8 @@ const TENDER_DAYS := 3               # delivery deadline of a state tender
 const TENDER_BUDGET_BP := 13000      # tender budget = units x market price x 1.3
 const PRIV_WORKING_DAYS := 20        # a privatised firm starts with 20 days of its payroll as owners' equity
 const NAT_PREMIUM_BP := 1500         # nationalisation pays fair value + 15 % (bounded: a fixed share, never more)
+const PUB_LAG_BP := 2500             # public posts are refilled only while public pay >= 75 % of the class market wage;
+const PUB_ATTRITION_BP := 0          # below that the posts freeze at today's headcount (+ this bp a day left unfilled)
 
 ## Arrears groups (bit k of arrears_on) and the ledger tag each group's bill carries.
 const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY]
@@ -372,6 +374,8 @@ func day_payroll_tax(_d: int) -> void:
 	var dv := int(fi.dividends_paid_day())
 	if dv > 0:
 		collect(DE.ACC_HH + DE.Cls.OWN, F.mulbp(dv, tax_cls[DE.Cls.OWN]), DE.Tag.TAX_INCOME, DE.Cause.TAX)
+	for c in DE.WORK_CLS:
+		_pub_posts(lab, c)
 	var wb := F.zeros(DE.WORK_CLS)
 	var bb := F.zeros(DE.WORK_CLS)
 	var total := 0
@@ -389,6 +393,23 @@ func day_payroll_tax(_d: int) -> void:
 			collect(DE.ACC_HH + c, F.mulbp(paid, tax_cls[c]), DE.Tag.TAX_INCOME, DE.Cause.TAX)
 	for c in DE.WORK_CLS:
 		pay_bill(DE.ACC_HH + c, bb[c], DE.Tag.BENEFIT, DE.Cause.GOV_SPEND)
+
+## Public posts of class c on today's labour board (before the match). While public pay keeps up with the market the
+## state refills every post of its buildings; once it falls PUB_LAG_BP below the class market wage nobody takes a
+## public job but for lack of anything else, and the state stops refilling: PUB_ATTRITION_BP of the class's posts a
+## day go (layoff cause WAGE_COST: the market outbid public pay). Raising public pay (set_pub_wage) refills them.
+## Without this the state re-hired its own leavers every day, so lf stayed == emp (u 0) and its unfillable vacancies
+## counted as labour-market tightness: wages rose at the 1 %/day cap and pushed prices ~12 %/yr (econint-diag).
+func _pub_posts(lab, c: int) -> void:
+	var auth := 0
+	for row in pub_jobs:
+		auth += int(row[2 + c])
+	var want := auth
+	var have: int = lab.workers_at(DE.ACC_GOV, c)
+	if pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
+		want = mini(auth, have - (have * PUB_ATTRITION_BP + DE.BP - 1) / DE.BP)
+	if want != int(lab.wanted_at(DE.ACC_GOV, c)):
+		lab.post(DE.ACC_GOV, c, want, pub_wage[c], DE.Cause.WAGE_COST)
 
 ## Slot 7 at day end: land tax, subsidies, the state trading office, borrowing / repaying, arrears bookkeeping.
 func day_close(d: int) -> void:
