@@ -86,8 +86,8 @@ func _process(d: float) -> bool:
 		var p := out.path_join(String(SHOTS[_i][0]) + ".png")
 		img.save_png(p)
 		var cl = main.civ_layer
-		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
-			(" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
+		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f layer worst frame %.2f ms derelict up %s%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
+			cl.worst_frame_ms, str(cl.get("dart_up_ms")), (" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
 		_i += 1
 		if _i >= SHOTS.size():
 			return true
@@ -115,6 +115,7 @@ func _start(i: int) -> void:
 		off = Vector2i(Defs.wrap_dx(int(b[1]), int(st.x)), int(b[2]) - int(st.y)) * 3 / 4
 	_hover = Vector2.INF
 	main.civ_layer.mouse_local = Vector2.INF
+	main.civ_layer.worst_frame_ms = 0.0               # (lane ruins: the layer's worst frame per shot, incl. a fall's swap)
 	if state.ends_with("hover"):
 		# 6 tiles east, 1 south of the centre, unwrapped on the hero's side (the camera starts on the hero)
 		_hover = Vector2(float(posmod(int(st.x) + off.x, Defs.WORLD_W) - off.x) + 6.5, float(st.y) + 1.5)
