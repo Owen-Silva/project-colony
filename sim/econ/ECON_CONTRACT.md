@@ -205,6 +205,7 @@ currency.generate(seed) ; currency.name() -> String ; currency.symbol() -> Strin
 fx.rate_bp(other: String) -> int ; fx.day(d)
 # officials.gd (L7) - role = index into DE.ROLE_IDS
 officials.owner_role(cmd) -> int (-1 = the player) ; officials.filled(role) -> bool ; officials.candidates(role) -> Array
+officials.official_name(role) -> String ("" when vacant)
 officials.hire(role, cand) -> String ; officials.fire(role) -> String ; officials.investigate(role) -> String
 officials.day(d) ; officials.quarter(q)
 # government.gd also gives L7: gov.public_payroll_day() -> int (mills/day of public jobs at pub_wage; used by the charter)
@@ -250,6 +251,15 @@ command (DE.ROLES `cmds`, narrowed by `goods`) and the command does not carry `"
 "The <role name> runs this. Fire them to take control back." Officials issue commands only through
 `econ.apply_official(role, cmd)`, which sets `cmd.by = role` and takes the same validate + dispatch path, so every lever
 has one code path whoever pulls it. The three officials commands themselves are always the player's.
+
+**Refusals carry the role (never a dead end).** Owen can take control back any time, so a refusal is structured:
+- `econ.lever_owner(cmd) -> Dictionary` (read-only, UI calls it BEFORE enqueuing): `{}` when the player holds the lever,
+  else `{"role": int, "role_id": String, "role_name": String, "official": String (name), "reason": String}`.
+  The UI shows "Run by <official>. Take back control?" and on yes enqueues `CE.fire_official(t, role_id)` and then the
+  player's command at the same tick (the queue keeps order, so the fire lands first).
+- If a role-owned command still arrives (queued before a hire), `apply_command` returns the reason String (for
+  `sim.event`) AND appends the same dict plus `"cmd": cmd` to `econ.refusals` (view-only like `Sim.events`: not saved,
+  not hashed, never read by sim logic; the UI drains it and offers the same one-click take-back).
 
 ## 7. Save [model 11.2]
 

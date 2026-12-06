@@ -24,6 +24,10 @@ func filled(role: int) -> bool:
 func owner_role(_cmd: Dictionary) -> int:
 	return -1
 
+## Name of the official holding role ("" when vacant). STUB: "".
+func official_name(_role: int) -> String:
+	return ""
+
 ## Shortlist for a role: [{role, cand, name, skill, style, salary}] (salary mills/day). STUB: empty.
 func candidates(_role: int) -> Array:
 	return []
