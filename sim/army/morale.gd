@@ -8,7 +8,6 @@ extends "res://sim/army/combat.gd"
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
-var _mbd := PackedInt32Array()     # morale_tick: squared distance of each _mbuf row
 
 func morale_tick(u: int, secs: int) -> void:
 	var st := state[u]
@@ -44,8 +43,9 @@ func morale_tick(u: int, secs: int) -> void:
 		morale[u] = AD.MORALE_MAX
 		return
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
-	# fine hash cells that reach the LOCAL_R disc keeps the standing rows within LOCAL_R (ids in _mbuf, squared
-	# distances in _mbd) and finds the nearest enemy; the sums run over those rows only.
+	# fine hash cells that reach the LOCAL_R disc counts the friends within COHESION_R, sums the enemy strength and
+	# finds the nearest enemy; the standing friends within LOCAL_R are kept in _mbuf for the own sum, which needs
+	# the nearest enemy's class (every sum is of per-row terms, so the walk order never matters).
 	var fu := faction[u]
 	var xu := x[u]
 	var yu := y[u]
@@ -62,10 +62,16 @@ func morale_tick(u: int, secs: int) -> void:
 	var fy := yu - (cy << sh)
 	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
 	var hrow := fu * AD.FACTION_MAX
+	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
+	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
+	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
 	if _mbuf.size() < n:
 		_mbuf.resize(n)
-		_mbd.resize(n)
 	var nb := 0
+	var friends := 0
+	var foe := 0
+	var foe_near := false
+	var cu := cls[u]
 	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
 	var cf := -1
 	var cbest := loc2 + 1
@@ -92,36 +98,31 @@ func morale_tick(u: int, secs: int) -> void:
 				var so := state[o]
 				if so != AD.St.FREE and so != AD.St.DOWNED:
 					var dx := x[o] - xu
-					if dx > HALF_W or dx <= -HALF_W:
+					if seam and (dx > HALF_W or dx <= -HALF_W):
 						dx = Defs.wrap_delta_sub(x[o], xu)
 					var dy := y[o] - yu
 					var d2 := dx * dx + dy * dy
 					if d2 <= loc2:
-						_mbuf[nb] = o
-						_mbd[nb] = d2
-						nb += 1
-						if HOS[hrow + faction[o]] != 0 and (d2 < cbest or (d2 == cbest and o < cf)):
-							cbest = d2
-							cf = o
+						var fo := faction[o]
+						if fo == fu:
+							_mbuf[nb] = o
+							nb += 1
+							if d2 <= coh2 and o != u:
+								friends += 1
+						elif HOS[hrow + fo] != 0:
+							var cd := cdmax[o]
+							foe += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
+							foe_near = true
+							if d2 < cbest or (d2 == cbest and o < cf):
+								cbest = d2
+								cf = o
 				o = nxt[o]
-	var friends := 0
 	var own := 0
-	var foe := 0
-	var foe_near := false
-	var cu := cls[u]
 	var fcl := cls[cf] if cf >= 0 else cu
 	for i in nb:
 		var o := _mbuf[i]
 		var cd := cdmax[o]
-		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
-		var fo := faction[o]
-		if fo == fu:
-			own += p * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
-			if o != u and _mbd[i] <= coh2:
-				friends += 1
-		elif HOS[hrow + fo] != 0:
-			foe += p * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
-			foe_near = true
+		own += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
