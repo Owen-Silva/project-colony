@@ -394,3 +394,104 @@ func scene_test_s3b_badge_hides_under_screens(t) -> void:
 	m._process(0.016)
 	t.check(badge.visible, "badge not back after F1")
 	m.queue_free()
+
+# --- building panel placement --------------------------------------------------------------
+
+## Every container under `n` lays out now (a synchronous test gets no frame for the deferred sorts).
+static func _sort(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort(c)
+
+## Sorts, re-shapes the panel's wrapping labels (in a game the frame's draw does it) and places the panel.
+static func _settle(hc) -> void:
+	for i in 3:
+		_sort(hc.root)
+		for l: Label in hc.panel.find_children("*", "Label", true, false):
+			l.get_minimum_size()
+		hc._place_panel()
+
+## The tallest stage 3 panel (a machine shop with its automation, on a power network, on fire, worn) stood over
+## the resource bar's second row, and the speed/toast badge drew inside it. At 1280x720, 1366x768 and 1920x1080
+## the panel now clears the resource bar, the bottom cluster (hotbar + pack box + health bar) and the minimap
+## (hidden while the panel is open; N still shows it, the panel then sits under it), and the badge (with a toast)
+## sits outside the panel.
+func scene_test_s3b_panel_clear_of_hud(t) -> void:
+	var keep: int = ColonyHud.GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]:
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
+		var m = load("res://game/main.gd").new()
+		m.show_title = false
+		m.save_dir = t.tmp_dir + "test_saves/"
+		sv.add_child(m)
+		m.quick_path = t.tmp_dir + "test_quick.json"
+		for sc in m.find_children("ThemeScaler", "", true, false):
+			sc._check()                               # the ui scale follows this viewport now, not a frame later
+		var k: int = ColonyHud.GameTheme.ui_scale
+		t.check(k == ColonyHud.GameTheme.scale_for(Vector2(vp)), "%s: ui scale %d" % [vp, k])
+		_hand(m)
+		var s = m.sim
+		var c = s.colony
+		c.tech.unlock_all()
+		for r in Defs.RES_COUNT:
+			c.stock[r] = 40                           # every good known: the resource bar's two chip rows
+		var h: Vector2i = s.hero_tile()
+		var shop := 0
+		for dd in range(4, 240):
+			if shop != 0:
+				break
+			var bx := posmod(h.x + dd % 60, Defs.WORLD_W)
+			var by: int = h.y + [-8, 8, -16, 16][dd / 60]
+			if c.placement_error("coal_generator", bx, by) == "" and c.placement_error("power_pole", bx + 3, by + 2) == "" \
+					and c.placement_error("machine_shop", bx + 5, by) == "":
+				for e in [["coal_generator", 0, 0], ["power_pole", 3, 2], ["machine_shop", 5, 0]]:
+					var id: int = c.place(e[0], bx + e[1], by + e[2])
+					c.debug_complete(id)
+					shop = id
+		if shop == 0:
+			shop = _building(s, "machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 20).id
+			print("  note: no room for a powered block at %s (loose machine shop)" % vp)
+		var b: Dictionary = c.building(shop)
+		b["wear"] = 90
+		b["fire"] = 12
+		c.power.refresh(c)
+		s.enqueue(Commands.set_target(s.tick, shop, 10))
+		_ticks(m, 2)
+		m.select_building(shop)
+		m.hud.toast("Teleported to 17873, 4557.")
+		var hc = m.hud_colony
+		for i in 3:
+			m._process(0.3)                           # HUD refresh + badge placement
+			_settle(hc)
+		t.check(hc.panel.visible and hc.auto.visible and hc.auto.values.target.text == "10", "%s: machine shop panel + automation (Stop at 10) not shown" % vp)
+		t.check(not m.minimap.visible, "%s: minimap still shown under the open panel" % vp)
+		var pr: Rect2 = hc.panel.get_global_rect()
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		t.check(view.encloses(pr), "%s: panel %s off screen" % [vp, pr])
+		t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: panel %s over the resource bar %s" % [vp, pr, hc._res_bar.get_global_rect()])
+		t.check(not pr.intersects(hc._hotbar_rect()), "%s: panel %s over the hotbar / pack box %s" % [vp, pr, hc._hotbar_rect()])
+		var badge: Label = m.hud.status_label
+		t.check(badge.text.contains("Teleported") and badge.visible, "%s: badge lost the toast: '%s'" % [vp, badge.text])
+		var bs: Vector2 = badge.get_combined_minimum_size()
+		var br := Rect2(Vector2(badge.get_global_rect().end.x - bs.x, badge.get_global_rect().position.y), bs)
+		t.check(not br.intersects(pr), "%s: badge %s inside the panel %s" % [vp, br, pr])
+		t.check(not br.intersects(hc._res_bar.get_global_rect()), "%s: badge %s over the resource bar" % [vp, br])
+		# N with the panel open shows the minimap; the panel moves under it
+		m.toggle_minimap()
+		for i in 2:
+			m._process(0.3)
+			_settle(hc)
+		t.check(m.minimap.visible, "%s: N did not show the minimap over an open panel" % vp)
+		pr = hc.panel.get_global_rect()
+		var mm: Rect2 = m.minimap.get_global_rect()
+		t.check(view.encloses(pr), "%s: panel %s off screen under the minimap" % [vp, pr])
+		if mm.end.y + 7 * k + pr.size.y <= vp.y:     # room for it under the minimap (else it stays on screen)
+			t.check(not pr.intersects(mm), "%s: panel %s over the minimap %s" % [vp, pr, mm])
+		m.deselect()
+		m._process(0.3)
+		t.check(m.minimap.visible == m.prefs.minimap, "%s: minimap state after closing the panel" % vp)
+		sv.queue_free()
+	ColonyHud.GameTheme.ui_scale = keep

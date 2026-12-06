@@ -33,6 +33,8 @@ const NAME_SHOW_S := 2.0             # the selected slot's name fades after this
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
+const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
+const PANEL_MAX := 210               # art px: it widens up to this into the free column right of the resource bar
 
 var root: Control                    # every HUD control lives under this (one theme owner)
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
@@ -120,8 +122,7 @@ func _layout() -> void:
 	pack_box.offset_right = (6 + 125) * k
 	pack_box.offset_bottom = -(4 + 24 + 10 + 20) * k
 	pack_box.offset_top = pack_box.offset_bottom - 17 * k
-	panel.reset_size()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 5 * k)
+	_place_panel()
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
@@ -357,12 +358,22 @@ func _build_panel() -> void:
 	GameTheme.set_min(panel, Vector2(125, 0))
 	root.add_child(panel)
 	var v := VBoxContainer.new()
-	GameTheme.set_sep(v, 3)
+	GameTheme.set_sep(v, 2)                      # 2, not 3: the tallest stage 3 panel fits above the pack box at 360 art px
 	panel.add_child(v)
-	_title = _label(v, 18)
+	var head := HBoxContainer.new()              # title + a small close button (saves the panel a row)
+	GameTheme.set_sep(head, 3)
+	v.add_child(head)
+	_title = _label(head, 18)
 	_title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(_title, 2)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wrap(_title, PANEL_WRAP - 30)
+	var x := _button(head, "x")
+	x.tooltip_text = "Close (Esc)"
+	x.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	x.pressed.connect(func(): close_pressed.emit())
 	_info = _label(v, 13)
+	_wrap(_info)
 	_workers_row = HBoxContainer.new()
 	v.add_child(_workers_row)
 	_label(_workers_row, 15).text = "Workers "
@@ -376,9 +387,62 @@ func _build_panel() -> void:
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
 	_hint.modulate = Color(1, 1, 1, 0.75)
-	_button(v, "Close (Esc)").pressed.connect(func(): close_pressed.emit())
+	_wrap(_hint)
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_END
+	panel.resized.connect(_place_panel)
+
+## A long panel line wraps at the panel's width (set by its widest control, at least PANEL_WRAP art px)
+## instead of widening the panel: the hint alone made it ~240 art px wide, into the resource bar's column.
+func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(l, Vector2(w, 0))
+
+## Right edge, top-aligned under the resource bar / minimap where it would overlap them, kept above the
+## bottom cluster (hotbar, pack box, health bar) where it would overlap that. Acts on change only.
+func _place_panel() -> void:
+	if panel == null or not panel.visible:
+		return
+	var sz := panel.get_combined_minimum_size()
+	# as wide as the column right of the resource bar allows (fewer wrapped lines), never past PANEL_MAX
+	var room := floorf(root.size.x - GameTheme.px(7) - _res_bar.get_global_rect().end.x)
+	sz.x = maxf(sz.x, minf(room, GameTheme.px(PANEL_MAX)))
+	var tops: Array = [_res_bar.get_global_rect()]
+	if _extra != null and _extra.is_visible_in_tree():   # the extra cached control is main's minimap (top-right)
+		tops.append(_extra.get_global_rect())
+	var p := panel_spot(root.size, sz, tops, _hotbar_rect())
+	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
+	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
+		return
+	panel.offset_left = off.x
+	panel.offset_top = off.y
+	panel.offset_right = off.z
+	panel.offset_bottom = off.w
+
+## Top-left of a `sz` panel at the right edge of `view`: below every rect in `tops` it would overlap
+## horizontally (resource bar, minimap), above `bottom` (the bottom HUD cluster) if it overlaps that.
+## If it can't clear both it stays below the tops (on screen) and the bottom cluster is what it covers.
+static func panel_spot(view: Vector2, sz: Vector2, tops: Array, bottom: Rect2) -> Vector2:
+	var gap := GameTheme.px(2)
+	var x := view.x - GameTheme.px(5) - sz.x
+	var y := GameTheme.px(3)
+	for t: Rect2 in tops:
+		if t.has_area() and x < t.end.x + gap and x + sz.x > t.position.x - gap:
+			y = maxf(y, t.end.y + gap)
+	var y_max := view.y - GameTheme.px(5) - sz.y
+	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:
+		y_max = minf(y_max, bottom.position.y - gap - sz.y)
+	return Vector2(x, maxf(minf(y, view.y - GameTheme.px(2) - sz.y), 0.0) if y > y_max else y)
+
+## Where main puts the speed/toast badge (hud.set_status_right / set_status_below) while the panel is open:
+## right-aligned just left of the panel, level with its top and under the resource bar. (-1, -1) = closed.
+func status_spot() -> Vector2:
+	if not panel.is_visible_in_tree():
+		return Vector2(-1, -1)
+	var r := panel.get_global_rect()
+	var gap := GameTheme.px(2)
+	return Vector2(r.position.x - gap, maxf(r.position.y - gap, _res_bar.get_global_rect().end.y))
 
 func show_building(sim, id: int) -> void:
 	var c = sim.colony
@@ -396,12 +460,17 @@ func show_building(sim, id: int) -> void:
 	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
+	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
+	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
+	if auto.out_name.visible and auto.out_name.text != "":
+		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	_workers_row.visible = b.done and cap > 0
 	_workers_label.text = " %d / %d " % [b.workers, cap]
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
-	_hint.text = "Hold left click on it to take it down (refund)." if b.done else "Or hold left click on it to cancel."
+	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	_place_panel()
 
 static func _rname(r: int) -> String:
 	return String(Defs.RES_NAMES[r])
@@ -668,6 +737,7 @@ func cache_extra(c: Control) -> void:
 	_extra = c
 	_extra_vp = _new_cache_vp("HudCacheExtra")
 	_watch(c, func(): _extra_dirty = true)
+	c.visibility_changed.connect(_place_panel)     # main hides it under an open building panel: the panel moves up
 	c.tree_entered.connect(func(): if cache_on: _attach.call_deferred(c, _extra_vp, true))
 	_attach(c, _extra_vp, cache_on)
 	_extra_dirty = true
