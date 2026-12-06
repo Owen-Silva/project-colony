@@ -40,6 +40,12 @@ const KEEP_FINISHED := 16            # finished contracts kept for the UI after 
 const NOBID_COOLDOWN_D := 3          # the state office does not re-tender a good for 3 days after no bids
 const NS_BID := 211                  # hash namespace of the per-firm bid spread
 
+## Why nobody bid (CONTRACT_FAILED with a = -1 carries it in b): nobody in the colony makes it, no maker can deliver
+## in time (stock + capacity x days - backlog, or builder-days), every offer was over the budget.
+const NB_NO_MAKER := 0
+const NB_NO_CAPACITY := 1
+const NB_OVER_BUDGET := 2
+
 var items: Array = []                # Dictionaries in cid order (see _new_item)
 var next_cid := 0
 var auto_on := false
@@ -50,6 +56,8 @@ var nobid_d := PackedInt64Array()    # per good: day of the state office's last 
 var _err := ""
 var _bl := PackedInt64Array()        # derived: units owed per fid on awarded supply contracts
 var _bl_dirty := true
+var _nb_why := 0                     # why the last _bids() call found no bid: NB_* (derived, not saved)
+var _nb_fid := -1                    # NB_OVER_BUDGET: the firm with the cheapest offer over the budget
 
 func reset() -> void:
 	items = []
@@ -207,9 +215,18 @@ func _bids(it: Dictionary) -> Array:
 		wh = int(e.construction.work_hours_for(s.bkind, 1))
 		for pair in e.construction.materials_for(s.bkind, 1):
 			cost += e.market.price(int(pair[0])) * int(pair[1])
+	var makers := 0
+	var over := -1
+	var over_p := 0
+	var excl := int(it.excl)
+	# Plain reads of firms' packed arrays (no call per slot): the scan runs over every fid ever used.
+	var st: PackedInt64Array = fi.status
+	var kd: PackedInt64Array = fi.kind
+	var sg: PackedInt64Array = fi.s_g
 	for fid in int(fi.n):
-		if fi.status[fid] != DE.FS_ACTIVE or fid == int(it.excl) or fi.out_good(fid) != g:
+		if st[fid] != DE.FS_ACTIVE or sg[kd[fid]] != g or fid == excl:
 			continue
+		makers += 1
 		var cap: int = maxi(0, int(fi.capacity_day(fid)))
 		var unit: int = maxi(1, int(fi.unit_cost(fid)))
 		var price := 0
@@ -237,9 +254,21 @@ func _bids(it: Dictionary) -> Array:
 			+ F.hash_range(int(e.world_seed), _serial(fid), NS_BID, 0, MARGIN_SPREAD_BP)
 		price = price * (DE.BP + margin) / DE.BP
 		if price > int(s.budget):
+			if over < 0 or price < over_p:
+				over = fid
+				over_p = price
 			continue
 		out.append({"fid": fid, "price": price, "days": maxi(1, dd), "rep": rep_of(fid)})
+	_nb_why = NB_NO_MAKER if makers == 0 else (NB_OVER_BUDGET if over >= 0 else NB_NO_CAPACITY)
+	_nb_fid = over
 	return out
+
+## Cause of a tender nobody bid on: SHORTAGE (nobody makes it, or no spare capacity), else what drives the cheapest
+## offer over the budget (wages or inputs, the market's own split).
+func _nb_cause(e) -> int:
+	if _nb_why != NB_OVER_BUDGET or _nb_fid < 0:
+		return DE.Cause.SHORTAGE
+	return DE.Cause.WAGE_COST if int(e.firms.vc_lab[_nb_fid]) * 2 > int(e.firms.vc_mat[_nb_fid]) else DE.Cause.INPUT_COST
 
 ## Index into bids of the winner: "cheapest" = lowest price, then fewer days, then lower fid; "best_value" = price
 ## weighted by reputation and delivery days.
@@ -300,7 +329,7 @@ func day(_d: int) -> void:
 					nobid_d[DE.good(String(it.spec.good))] = today
 			if auto or not bool(it.nb):
 				it.nb = true
-				e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), DE.Cause.SHORTAGE, 0, -1, 0)
+				e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), _nb_cause(e), 0, -1, _nb_why)
 			continue
 		if auto:
 			var k := _pick(it.bids, "cheapest" if bool(it.by_state) else auto_mode)

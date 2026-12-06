@@ -164,6 +164,32 @@ func test_l4c_late_fee_failure_and_retender(t) -> void:
 	t.check(not bidders.has(fid) and bidders.has(other), "the failed firm cannot bid again, the other mill does: %s" % [bidders])
 	t.check(e.check_invariants().is_empty(), "invariants (firm never overdrawn by fees): %s" % [e.check_invariants()])
 
+## Nobody bid: the news says why (b = NB_*) with a cause: nobody makes it / no capacity in time (SHORTAGE), or every
+## offer was over the budget (what drives the cheapest offer's cost: wages or inputs).
+func test_l4c_no_bids_say_why(t) -> void:
+	var p := _new()
+	var e = p[0]
+	_api(t, e)
+	var fid := _firm(e, "sawmill", 1, 0)
+	var ct = e.contracts
+	ct.set_auto_award(true, "cheapest")
+	var none: int = ct.post({"kind": "supply", "budget": 10000000, "good": "iron", "qty": 10, "days": 3})
+	var slow: int = ct.post(_supply(e.firms.capacity_day(fid) * 3 + 1, 3, 1000000000))
+	var dear: int = ct.post(_supply(10, 3, 10 * int(e.firms.unit_cost(fid)) - 1))
+	var s0: int = e.news.seq()
+	e.h = 23
+	ct.day(0)
+	var why := {}
+	for r in _logged(e, s0, DE.NewsKind.CONTRACT_FAILED):
+		if int(r.a) == -1:
+			why[int(r.subject)] = [int(r.b), int(r.cause), String(r.text)]
+	var vc_cause: int = DE.Cause.WAGE_COST if int(e.firms.vc_lab[fid]) * 2 > int(e.firms.vc_mat[fid]) else DE.Cause.INPUT_COST
+	t.check(why.size() == 3 and why[none][0] == ct.NB_NO_MAKER and why[none][1] == DE.Cause.SHORTAGE, "nobody makes iron: %s" % [why.get(none)])
+	t.check(why.size() == 3 and why[slow][0] == ct.NB_NO_CAPACITY and why[slow][1] == DE.Cause.SHORTAGE, "the mill cannot make it in time: %s" % [why.get(slow)])
+	t.check(why.size() == 3 and why[dear][0] == ct.NB_OVER_BUDGET and why[dear][1] == vc_cause, "the only offer is over the budget: %s" % [why.get(dear)])
+	for c in [none, slow, dear]:
+		t.check(String(ct.items[c].state) == "no_bids", "contract %d closed with no bids" % c)
+
 ## One hour of a contract build outside the facade: construction works (fills taken, the contractor's crew hands over
 ## constr, progress), then the market clears the materials bids.
 func _build_hour(e, h: int) -> void:
