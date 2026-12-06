@@ -46,12 +46,14 @@ const RECHECK := 30           # ticks between looks while waiting / standing
 const SPOT_RINGS := 6         # formation spots come from this many rings around the target
 const PROBE_EXPAND := 150     # orders2: A* expansions per tick for every ordered search together (~1.6 ms on the laptop)
 const SPREAD_RINGS := 4       # orders2: extra people on one tree / rock take a free one of that kind this near
+const PICK_VISITS := 1024     # orders2: listed tiles all area picks may go through per tick (the first pick always runs)
 
 var by_agent := {}            # colonist id -> order Dictionary (see the header)
 var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids}
 var next_area := 1
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
 var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
+var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
 var _probes := {}             # id -> live search state (not saved: rebuilt from the order's "pr" on load)
 var _probe_tick := -1
 var _ready := {}              # id -> [start tile key, task, path]: a finished search, taken by Colony._go (path_for)
@@ -264,6 +266,9 @@ func think(c, a: Dictionary) -> bool:
 		"area":
 			var ar = areas.get(int(o.area))
 			if ar != null:
+				_budget_tick(c)
+				if pick_spent >= PICK_VISITS:
+					return true                  # this tick's picks are used up (big area, many people): next tick
 				var tk := _pick(c, a, ar)
 				if tk >= 0:
 					return _launch(c, a, o, _gather_task(c, tk))
@@ -320,24 +325,30 @@ func _build(c, a: Dictionary, o: Dictionary, b: Dictionary) -> bool:
 
 ## The nearest listed tile that is still gatherable and not taken by someone else (ties: list order).
 ## Tiles already gathered (or built over) drop off the list here: one pass per pick, never per tick.
+## orders2: only tiles nearer than the best so far are checked (gatherable / taken), so a pick costs about one
+## distance per listed tile; the same tile comes out as checking all of them. A tile found gone is dropped.
 func _pick(c, a: Dictionary, ar: Dictionary) -> int:
+	_budget_tick(c)
+	pick_spent += ar.left.size()
 	var at := Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
 	var keep: Array = []
 	var best := -1
 	var best_d := 1 << 30
 	for tk in ar.left:
+		var p := Defs.key_tile(tk)
+		var dx := absi(Defs.wrap_dx(p.x, at.x))
+		var dy := absi(p.y - at.y)
+		var d := maxi(dx, dy) * 10 + mini(dx, dy) * 4
+		if d >= best_d:
+			keep.append(tk)                  # not nearer: not checked now
+			continue
 		if not gatherable(c, tk):
 			continue
 		keep.append(tk)
 		if int(c.reserved.get(tk, a.id)) != int(a.id):
 			continue
-		var p := Defs.key_tile(tk)
-		var dx := absi(Defs.wrap_dx(p.x, at.x))
-		var dy := absi(p.y - at.y)
-		var d := maxi(dx, dy) * 10 + mini(dx, dy) * 4
-		if d < best_d:
-			best_d = d
-			best = tk
+		best_d = d
+		best = tk
 	ar.left = keep
 	return best
 
@@ -376,6 +387,13 @@ func _go_spot(c, a: Dictionary, o: Dictionary) -> bool:
 	return _launch(c, a, o, {"k": "wander", "s": "go", "t": sp})
 
 # --- Sliced path searches (orders2) ------------------------------------------------------------------
+
+## A new tick: the per-tick budgets start again (not saved: a save sits between ticks).
+func _budget_tick(c) -> void:
+	if _probe_tick != int(c.tick):
+		_probe_tick = int(c.tick)
+		probe_spent = 0
+		pick_spent = 0
 
 static func _here(a: Dictionary) -> int:
 	return Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
@@ -431,9 +449,7 @@ func _wanted(c, id: int, o: Dictionary, task: Dictionary) -> bool:
 ## target is dropped as Colony._go's failure would (unreachable). Pending: stand still, go on next tick.
 func _advance(c, a: Dictionary, o: Dictionary) -> bool:
 	var id := int(a.id)
-	if _probe_tick != int(c.tick):
-		_probe_tick = int(c.tick)
-		probe_spent = 0
+	_budget_tick(c)
 	var st: Dictionary = _probes[id]
 	var room := PROBE_EXPAND - probe_spent
 	if room <= 0:
@@ -609,7 +625,7 @@ func _unreach(c, a: Dictionary, o: Dictionary, t: Dictionary) -> void:
 			if mine:
 				var ar = areas.get(int(o.area))
 				if ar != null:
-					_drop_cluster(ar, int(t.t))
+					_drop_cluster(c, ar, int(t.t))
 					c._event("Part of that work area can't be reached")
 		"gather":
 			if mine or k == "wander":          # the target, or the spot to wait by it
@@ -626,10 +642,13 @@ func _unreach(c, a: Dictionary, o: Dictionary, t: Dictionary) -> void:
 
 ## One failed path to an area tile drops every listed tile 8-connected to it (the same patch: past the same
 ## river or wall, or beyond the path search), so an unreachable patch costs ONE failed search, not one per tile.
-static func _drop_cluster(ar: Dictionary, tk: int) -> void:
+## Only tiles still gatherable link the patch (orders2: picks no longer check every listed tile, so gone ones
+## can still be listed; they must not join a reachable patch to an unreachable one).
+static func _drop_cluster(c, ar: Dictionary, tk: int) -> void:
 	var listed := {}
 	for k in ar.left:
-		listed[k] = true
+		if gatherable(c, k):
+			listed[k] = true
 	var gone := {tk: true}
 	var todo: Array = [tk]
 	while not todo.is_empty():
