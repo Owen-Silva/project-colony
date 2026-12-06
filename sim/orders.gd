@@ -84,8 +84,16 @@ var _ready := {}              # id -> [start tile key, task, path]: a finished s
 ## Who the player may order. Everyone for now. After the economy's town charter (DESIGN "Population": the job
 ## market) orders apply to government workers only: the econ lane wires that rule here (apply() and the
 ## selection layer both call it). `colony` is passed so the rule can read buildings / jobs.
-static func can_order(colonist: Dictionary, _colony = null) -> bool:
-	return not colonist.is_empty()
+static func can_order(colonist: Dictionary, colony = null) -> bool:
+	return not colonist.is_empty() and can_work(colonist, colony)
+
+## Lane command (for lane families: children who can't work): false for someone the colony's families say
+## can't work. Safe before families lands (no `families` on the colony = everyone can work).
+static func can_work(colonist: Dictionary, colony) -> bool:
+	if colony == null:
+		return true
+	var fam = colony.get("families")
+	return fam == null or not fam.has_method("can_work") or fam.can_work(colonist)
 
 func is_empty() -> bool:
 	return by_agent.is_empty() and areas.is_empty() and free.is_empty()
@@ -486,7 +494,7 @@ func free_pick(c, a: Dictionary, min_prio: int = 0) -> bool:
 	if _open.is_empty():
 		return false
 	var id := int(a.id)
-	if by_agent.has(id) or free.has(id):
+	if by_agent.has(id) or free.has(id) or not can_work(a, c):
 		return false
 	for aid in _open:
 		var ar = areas.get(aid)
@@ -862,6 +870,8 @@ static func _search_run(st: Dictionary, world, stop_at: int) -> int:
 func idle_count(c) -> int:
 	var n := 0
 	for a in c.agents:
+		if not can_work(a, c):
+			continue                             # (lane command / families: children are not idle workers)
 		var o = by_agent.get(int(a.id))
 		if o == null:
 			if int(a.b) == 0 and int(a.task.get("ar", 0)) == 0 and not free.has(int(a.id)):

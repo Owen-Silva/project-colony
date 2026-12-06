@@ -1291,3 +1291,19 @@ func _click_release(m, button: MouseButton, at: Vector2) -> void:
 	m.selection._input(rel)
 	m._input(rel)
 	m._unhandled_input(rel)
+
+# --- 18. (lane command, for lane families) people who can't work are never ordered or picked ----------------
+
+class _FakeFamilies:
+	func can_work(a: Dictionary) -> bool:
+		return int(a.get("id", 0)) != 2           # id 2 = a child
+
+class _FakeColony:
+	var families = _FakeFamilies.new()
+
+func test_command_cannot_work_guard(t) -> void:
+	var fc := _FakeColony.new()
+	t.check(Orders.can_work({"id": 1}, fc) and not Orders.can_work({"id": 2}, fc), "families.can_work is not asked")
+	t.check(Orders.can_order({"id": 1}, fc) and not Orders.can_order({"id": 2}, fc), "can_order lets a child be ordered")
+	var s = _new_sim()
+	t.check(Orders.can_work(s.colony.agents[0], s.colony) and Orders.can_order(s.colony.agents[0], s.colony), "without families everyone must still work")
