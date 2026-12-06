@@ -1015,8 +1015,8 @@ func test_build_mode_places_via_command() -> void:
 	m.request_cancel_selected()
 	m._process(0.05)
 	check(s.colony.building(id) == null, "cancel button did not cancel")
-	m._unhandled_input(_key_event(KEY_Q))   # controls lane: the B build bar is gone; Q clears the hotbar slot
-	check(m.build_kind == "" and m.hotbar[m.slot] == "", "Q did not clear the selected hotbar slot")
+	m._unhandled_input(_key_event(KEY_Q))   # menu bar: Q empties the hand; the recent strip keeps the building
+	check(m.build_kind == "" and m.recent.has(kind), "Q did not empty the hand (or the recent strip lost it)")
 	m.queue_free()
 
 ## "Done when" in the sim: from landing, with commands only (no instant builds), a scripted

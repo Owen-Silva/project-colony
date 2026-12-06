@@ -94,7 +94,15 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 		var col: Color = colour.get(c.power.net_of(a.id), IDLE_COL)
 		o.draw_line(pa, pb, P.INK, lw + 2.0)
 		o.draw_line(pa, pb, col, lw)
+	# Text never runs into other text: the network chips and the short-machine flags are placed first, then each
+	# +N / -N goes above its building, else below it, else is left out (its network's chip still sums it up).
+	var fl := flags(sim)
+	var chips: Array = _chips(v, c, colour, font, font_size) if font != null and ppt >= 1.0 else []
+	var taken: Array = []                  # screen rects already holding text, a chip or a flag
+	for ch in chips:
+		taken.append(ch[3])
 	# member rings + generator / consumer numbers
+	var nums: Array = []                   # [building rect, text, colour, generator?]
 	for b in c.buildings:
 		if not b.done or not Power.is_node(b):
 			continue
@@ -110,9 +118,9 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 			elif Power.is_consumer(b):
 				t = "-%d" % int(Defs.bdef(b.kind).get("power_use", 0))
 			if t != "":
-				_text(o, font, font_size, rect.get_center() + Vector2(0, -rect.size.y * 0.5 - 3), t, col)
+				nums.append([rect, t, col, Power.is_generator(b)])
 	# flags on consumers that are short
-	for f in flags(sim):
+	for f in fl:
 		var b: Dictionary = f[0]
 		var rect: Rect2 = _rect(v, b)
 		var col := OFF_COL if f[1] == "no power" else LOW_COL
@@ -120,28 +128,54 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 		var r := maxf(4.0, minf(rect.size.x, rect.size.y) * 0.22)
 		o.draw_circle(p, r + 1.5, P.INK)
 		o.draw_circle(p, r, col)
+		taken.append(Rect2(p - Vector2(r + 1.5, r + 1.5), Vector2(r + 1.5, r + 1.5) * 2.0))
 		if font != null and r >= 5.0:
 			_text(o, font, font_size, p + Vector2(0, font_size * 0.35), "!" if f[1] == "no power" else "~", P.INK, false)
-	# supply / demand chip per network, centred under the box round all its members (clear of the
-	# per-building numbers above them)
-	if font != null and ppt >= 1.0:
-		for n in c.power.networks:
-			var box := Rect2()
-			var first := true
-			for mid in n.members + n.poles:
-				var mb = c.building(int(mid))
-				if mb == null:
-					continue
-				var r2: Rect2 = _rect(v, mb)
-				box = r2 if first else box.merge(r2)
-				first = false
-			if first:
+	for gen: bool in [true, false]:        # generators claim their spot first
+		for n in nums:
+			if n[3] != gen:
 				continue
-			var at := Vector2(box.get_center().x, box.end.y + font_size + 2.0)
-			var t := "%d / %d" % [int(n.supply), int(n.demand)]
-			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-			o.draw_rect(Rect2(at - Vector2(w * 0.5 + 3.0, font_size * 0.85), Vector2(w + 6.0, font_size * 1.1)), Color(P.INK, 0.85))
-			_text(o, font, font_size, at, t, colour.get(int(n.id), IDLE_COL), false)
+			var rect: Rect2 = n[0]
+			for at: Vector2 in [Vector2(rect.get_center().x, rect.position.y - 3.0),
+					Vector2(rect.get_center().x, rect.end.y + 3.0 + font.get_ascent(font_size))]:
+				var tr := text_rect(font, font_size, at, n[1])
+				if not taken.any(func(q: Rect2) -> bool: return q.intersects(tr)):
+					_text(o, font, font_size, at, n[1], n[2])
+					taken.append(tr)
+					break
+	# supply / demand chip per network, centred under the box round all its members
+	for ch in chips:
+		o.draw_rect(ch[3], Color(P.INK, 0.85))
+		_text(o, font, font_size, ch[0], ch[1], ch[2], false)
+
+## One chip per network: [baseline centre, "supply / demand", colour, its rect], under the box round all its members.
+static func _chips(v, c, colour: Dictionary, font: Font, font_size: int) -> Array:
+	var out: Array = []
+	for n in c.power.networks:
+		var box := Rect2()
+		var first := true
+		for mid in n.members + n.poles:
+			var mb = c.building(int(mid))
+			if mb == null:
+				continue
+			var r2: Rect2 = _rect(v, mb)
+			box = r2 if first else box.merge(r2)
+			first = false
+		if first:
+			continue
+		var at := Vector2(box.get_center().x, box.end.y + font_size + 2.0)
+		var t := "%d / %d" % [int(n.supply), int(n.demand)]
+		var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		out.append([at, t, colour.get(int(n.id), IDLE_COL),
+			Rect2(at - Vector2(w * 0.5 + 3.0, font_size * 0.85), Vector2(w + 6.0, font_size * 1.1))])
+	return out
+
+## Screen rect of `_text(.., at, t)` incl. its outline (baseline at at.y, centred on at.x).
+static func text_rect(font: Font, size: int, at: Vector2, t: String) -> Rect2:
+	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var pad := maxf(2.0, size / 6.0) * 0.5
+	return Rect2(at.x - w * 0.5 - pad, at.y - font.get_ascent(size) - pad, w + pad * 2.0,
+		font.get_ascent(size) + font.get_descent(size) + pad * 2.0)
 
 static func _rect(v, b: Dictionary) -> Rect2:
 	var p: Vector2 = v.tile_pos_to_screen(b.x, b.y)

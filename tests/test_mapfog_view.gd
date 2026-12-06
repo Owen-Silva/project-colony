@@ -323,7 +323,7 @@ func test_mapfog_view_creature_marks_only_where_live(t) -> void:
 			miss_a += 1
 	t.check(out > 0 and miss_a == 0, "colonists drawn (%d of %d missing)" % [miss_a, out])
 	var hp: Vector2 = v.tile_pos_to_screen(s.hero_x / float(Defs.SUB), s.hero_y / float(Defs.SUB))
-	t.check(o.polys == 1 and _has_point(o.xforms, hp), "hero diamond drawn at the hero")
+	t.check(o.polys == 2 and _has_point(o.xforms, hp), "hero diamond drawn at the hero")   # integ4: light rim + diamond
 
 # --- e) waypoints on the map view (scene tests: waypoint_at reads the viewport, the list needs _ready) ----
 

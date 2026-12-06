@@ -68,6 +68,9 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
+static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step,
+static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
 var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
 	get:
 		return colony.ground if colony != null else null
@@ -252,9 +255,14 @@ func apply_due() -> void:
 	if _queue.is_empty():
 		return
 	var keep: Array = []
+	var worst := -1
 	for cmd in _queue:
 		if int(cmd.get("tick", 0)) <= tick:
+			var t0 := Time.get_ticks_usec() if prof_on else 0
 			_apply(cmd)
+			if prof_on and Time.get_ticks_usec() - t0 > worst:
+				worst = Time.get_ticks_usec() - t0
+				prof_cmd = "%s %d" % [String(cmd.get("type", "")), worst]
 		else:
 			keep.append(cmd)
 	_queue = keep
@@ -277,7 +285,7 @@ func _apply(cmd: Dictionary) -> void:
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
 			if placement_error(kind, x, y) == "":
-				colony.place(kind, x, y)
+				colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
 		"cancel":
 			colony.cancel(int(cmd.get("id", 0)))
 		"workers":
@@ -354,8 +362,18 @@ func _apply(cmd: Dictionary) -> void:
 # --- Tick -----------------------------------------------------------------------
 
 func step() -> void:
+	var pt := Time.get_ticks_usec() if prof_on else 0
+	if prof_on:
+		prof_cmd = ""
 	apply_due()
+	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
+	if prof_on:
+		prof[0] = Time.get_ticks_usec() - pt
+		pt += prof[0]
 	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
+	if prof_on:
+		prof[1] = Time.get_ticks_usec() - pt
+		pt += prof[1]
 	prev_x = hero_x
 	prev_y = hero_y
 	if hero_down == 0:
@@ -365,6 +383,9 @@ func step() -> void:
 		_check_stuck()
 		_tick_hero_gather()
 		_tick_hero_attack()
+	if prof_on:
+		prof[2] = Time.get_ticks_usec() - pt
+		pt += prof[2]
 	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
 	_tick_clock()
 	_night_warnings()
@@ -374,8 +395,17 @@ func step() -> void:
 	colony.cold_now = is_night()
 	colony.storm_now = storm_t > 0
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if prof_on:
+		prof[3] = Time.get_ticks_usec() - pt
+		pt += prof[3]
 	creatures.step(self)
+	if prof_on:
+		prof[4] = Time.get_ticks_usec() - pt
+		pt += prof[4]
 	colony.step(tick)
+	if prof_on:
+		prof[5] = Time.get_ticks_usec() - pt
+		pt += prof[5]
 	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		civs.step(tick)
@@ -384,6 +414,8 @@ func step() -> void:
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+	if prof_on:
+		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.")

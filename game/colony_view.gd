@@ -12,11 +12,14 @@ extends Node2D
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Ambient = preload("res://game/art/ambient.gd")
+const IndustryView = preload("res://game/industry_view.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
 const PEN_DEFAULT := Rect2(10, 44, 76, 44)   # ranch pen interior (art px from the footprint's top-left); buildings.gd RANCH_PEN wins
 const PEN_MAX_SHOWN := 12
+const HEAVY_LOADS := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.IRON_ORE, Defs.Res.COAL, Defs.Res.CUT_STONE, Defs.Res.IRON]   # = ground_items_layer HEAVY
+const CHILD_SHADOW := 0.62   # lane families: a child's ground shadow scale
 
 var sim
 var origin := Vector2.ZERO       # floating origin (px), same as the chunk renderer's
@@ -30,6 +33,7 @@ var selected_id := 0
 var hero_pos := Vector2.ZERO     # hero position (local px), set by main every frame
 var hero_face := Vector2.RIGHT   # last direction the hero moved/aimed (swing arc, facing)
 var objects                      # game/object_layer.gd (falling-leaf sources) or null
+var industry                     # game/industry_view.gd: stage 3 FX, power wires, sim.fx (made in attach)
 
 var art
 var hero_node: AnimatedSprite2D
@@ -67,6 +71,9 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 	ambient = Ambient.new()
 	ambient.setup(art, 11)
 	p_ambient_parent.add_child(ambient)
+	industry = IndustryView.new()
+	industry.setup(self)
+	add_child(industry)
 
 ## Drop every pooled sprite (new game / load: sim ids start over).
 func reset() -> void:
@@ -77,6 +84,8 @@ func reset() -> void:
 	for id in _crs.keys():
 		_free_entry(_crs, id)
 	_amb_anchor = Vector2.INF
+	if industry != null:
+		industry.reset()
 
 func set_zoom(z: float) -> void:
 	zoom = z
@@ -121,7 +130,7 @@ func _shadow(size: String) -> Sprite2D:
 func building_sprite_name(kind: String, done: bool) -> String:
 	if done:
 		return Art.building_sprite(kind)
-	var sz: Vector2i = Defs.BUILDINGS[kind].size
+	var sz: Vector2i = Defs.bdef(kind).size
 	var site := "site/%dx%d" % [sz.x, sz.y]
 	return site if art.has(site) else "site/2x2"
 
@@ -168,6 +177,8 @@ func update_sprites(delta: float) -> void:
 	for id in _crs.keys():
 		if not _seen.has(id):
 			_free_entry(_crs, id)
+	if industry != null:
+		industry.update(delta)
 	_update_hero()
 	_update_ambient(delta)
 	_update_canopy_fade()
@@ -283,7 +294,7 @@ func _free_entry(d: Dictionary, id: int) -> void:
 static func colonist_anim(a: Dictionary, moving: bool) -> String:
 	var k: String = a.task.get("k", "") if a.task is Dictionary else ""
 	if moving:
-		return "carry" if a.carry >= 0 else "walk"
+		return "walk" if a.carry < 0 or (a.task is Dictionary and a.task.get("cart", false) and k == "haul") else "carry"   # lane hauling: cart pushers walk
 	if a.task is Dictionary and a.task.get("w", false) and k != "shelter" and k != "wander":
 		return "chop"
 	return "idle"
@@ -314,6 +325,9 @@ func _update_agent(a: Dictionary) -> void:
 	e.still = 0.0 if moving else e.still + 1.0
 	n.position = p
 	e.sh.position = p
+	var shs: float = CHILD_SHADOW if int(a.get("ls", 0)) == 1 else 1.0   # lane families: child-size shadow (ls 1 = Families.CHILD)
+	if e.sh.scale.x != shs:
+		e.sh.scale = Vector2(shs, shs)
 	if a.down:
 		_play(n, "idle")
 		n.rotation = PI * 0.5
@@ -324,7 +338,7 @@ func _update_agent(a: Dictionary) -> void:
 		n.modulate = Color(0.72, 0.86, 1.0) if a.cold > 0 else Color.WHITE
 	_face(n, e.left)
 	# goods other than logs ride above the head as their icon (the carry pose holds a log)
-	var show_ico: bool = not a.down and a.carry >= 0 and a.carry != Defs.Res.LOGS
+	var show_ico: bool = not a.down and a.carry >= 0 and not HEAVY_LOADS.has(a.carry)   # lane hauling: the pile layer draws heavy loads
 	if show_ico:
 		var icon: String = "icon/" + Defs.RES_NAMES[a.carry]
 		if e.ico == null or e.ico.get_meta("icon", "") != icon:
@@ -454,7 +468,7 @@ func _draw() -> void:
 		draw_rect(Rect2(tp + Vector2(2, -8), Vector2(28, 6)), Color(0.11, 0.09, 0.16, 0.8))
 		draw_rect(Rect2(tp + Vector2(4, -6), Vector2(24.0 * f, 2)), Color(1.0, 0.85, 0.3))
 	if ghost_kind != "":
-		var d: Dictionary = Defs.BUILDINGS[ghost_kind]
+		var d: Dictionary = Defs.bdef(ghost_kind)
 		var gp := _tile_pos(ghost_tile.x, ghost_tile.y)
 		var size := Vector2(d.size) * TPX
 		if d.has("radius"):
@@ -486,7 +500,7 @@ func _draw_hero_extras() -> void:
 func _draw_building_marks(b: Dictionary) -> void:
 	var p := _tile_pos(b.x, b.y)
 	var size := Vector2(b.w, b.h) * TPX
-	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var d: Dictionary = Defs.bdef(b.kind)
 	if not b.done:
 		var cost: Array = d.cost
 		var need := 0

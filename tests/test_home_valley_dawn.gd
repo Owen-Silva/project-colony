@@ -17,7 +17,7 @@ func scene_test_valley_dawn_contract_and_loop(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(n.has_signal(s), "signal %s" % s)
 	t.check(n.get("planet_name") == "Veyra", "planet_name default Veyra")
-	t.check(n.get("version_text") == "stage 2 preview", "version_text default")
+	t.check(n.get("version_text") == "stage 3 preview", "version_text default")
 	t.root.add_child(n)
 	# contract values reach the screen
 	n.planet_name = "Tessaly"

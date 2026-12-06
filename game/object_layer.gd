@@ -42,6 +42,7 @@ var art
 var atlas: Texture2D
 var mat: ShaderMaterial
 var lod_decor := true           # tufts + flowers (off at the far strategy zoom)
+var roads = null                # colony.roads (tile key -> 1; chunk_renderer sets it): no tufts/flowers on a road
 
 var _live := {}                 # Vector2i key -> {"decor": Items, "rows": Node2D, "ready", "count"}
 var _jobs := {}                 # Vector2i key -> pending build {ly, rows, decor, count} (insertion order = nearest first)
@@ -335,6 +336,8 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 			T.CROP, T.RIPE:
 				_put(row, "crop/young" if t == T.CROP else "crop/ripe", Vector2(fx, 5), false, _sway(wx, wy, 1.0, 30.0, 5.0))
 			T.GRASS:
+				if roads != null and roads.has(Defs.tkey(wx, wy)):
+					continue                     # roads are paved: no grass decor on them
 				var r := Px.rand01(wx, wy, 7)
 				if r < TUFT_CHANCE:
 					# tufts sort with the row (grass in front of feet) and sway; flowers lie flat

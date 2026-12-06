@@ -8,7 +8,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 
-const AMBER := Color(1.0, 0.82, 0.45)
+const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
 
 var root: Control
@@ -100,6 +100,7 @@ func _init() -> void:
 	var game := _card(mid, "Game")
 	for k in ["Difficulty", "Speed"]:
 		values[k] = _kv(game, k)
+	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
 	_bld_grid = GridContainer.new()
@@ -132,7 +133,7 @@ func refresh(sim) -> void:
 	var c = sim.colony
 	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
 	var pop := int(c.population())
-	var idle := int(c.idle_count())
+	var idle := int(c.orders.idle_count(c) if c.orders != null else c.idle_count())   # ordered people are not idle (lane orders2)
 	_put("Colonists", str(pop))
 	_put("Working", str(pop - idle))
 	_put("Idle", str(idle))
@@ -177,7 +178,7 @@ static func building_counts(colony) -> Dictionary:
 		if bool(b.get("done", true)):
 			row[0] += 1
 			row[2] += int(b.get("workers", 0))
-			row[3] += int(Defs.BUILDINGS[kind].cap) if Defs.BUILDINGS.has(kind) else 0
+			row[3] += int(Defs.bdef(kind).get("cap", 0)) if Defs.has_kind(kind) else 0
 		else:
 			row[1] += 1
 	return out
@@ -191,7 +192,7 @@ func _fill_buildings(colony) -> void:
 	for h in ["Building", "Built", "Sites", "Workers"]:
 		_label(_bld_grid, h, 15).add_theme_color_override("font_color", AMBER)
 	var counts := building_counts(colony)
-	var order: Array = ["crate"] + Defs.BUILD_ORDER
+	var order: Array = ["crate"] + Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3
 	for k in counts:
 		if not order.has(k):
 			order.append(k)
@@ -201,7 +202,7 @@ func _fill_buildings(colony) -> void:
 			continue
 		any = true
 		var row: Array = counts[kind]
-		_label(_bld_grid, String(Defs.BUILDINGS[kind].name) if Defs.BUILDINGS.has(kind) else String(kind), 17)
+		_label(_bld_grid, String(Defs.bdef(kind).name) if Defs.has_kind(kind) else String(kind), 17)
 		_num(str(row[0]))
 		_num(str(row[1]) if row[1] > 0 else "-")
 		_num("%d / %d" % [row[2], row[3]] if row[3] > 0 else "-")

@@ -29,13 +29,13 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-# ==== LIFE CLOCK (shared with lane civs2's sim/civs/life_constants.gd; the lead points both at one file) ====
-const YEAR_DAYS := 12              # one game year = 12 game days = 2 h at 1x (Defs.DAY_TICKS = 10 game min)
-const ADULT_AGE_DAYS := 24         # children grow up into working adults at 2 game years (~4 h at 1x)
-const ELDER_AGE_DAYS := 84         # elders from 7 game years: work and walk slower, no more children
-const OLD_AGE_HAZARD := 25         # old-age death chance per day, in 1/10000, per day past ELDER_AGE_DAYS (a linear
-                                   # ramp, Gompertz-like): median death ~108 days (9 game years, ~18 h at 1x)
-const MAX_AGE_DAYS := 144          # nobody lives past 12 game years (the hazard is certain from here)
+# ==== LIFE CLOCK: read from sim/civs/life_constants.gd, the one source shared with lane civs2's civ_life ====
+const LC = preload("res://sim/civs/life_constants.gd")
+const YEAR_DAYS := LC.YEAR_DAYS              # one game year = 12 game days = 2 h at 1x
+const ADULT_AGE_DAYS := LC.ADULT_AGE_DAYS    # children grow up into working adults at 2 game years
+const ELDER_AGE_DAYS := LC.ELDER_AGE_DAYS    # elders from 7 game years: work and walk slower, no more children
+const OLD_AGE_HAZARD := LC.OLD_AGE_HAZARD    # old-age death chance per day past ELDER_AGE_DAYS, in 1/10000 (linear ramp)
+const MAX_AGE_DAYS := LC.MAX_AGE_DAYS        # nobody lives past 12 game years
 # ==== end LIFE CLOCK ====
 
 const ADULT := 0
@@ -48,9 +48,9 @@ const ARRIVAL_AGE_MIN_DAYS := 24
 const ARRIVAL_AGE_SPAN_DAYS := 46
 const MIGRANT_ELDER_SPAN_DAYS := 18     # migrant elders arrive aged ELDER_AGE_DAYS .. +18 days
 # Children and elders
-const CHILD_MEAL_PCT := 50              # a child eats half an adult's meals
-const ELDER_WORK_PCT := 70              # elders work at 70 % speed ...
-const ELDER_WALK_PCT := 75              # ... and walk at 75 %
+const CHILD_MEAL_PCT := LC.CHILD_FOOD_PCT  # a child eats half an adult's meals (life clock)
+const ELDER_WORK_PCT := LC.ELDER_WORK_PCT  # elders work at 70 % speed ... (life clock)
+const ELDER_WALK_PCT := LC.ELDER_WALK_PCT  # ... and walk at 75 % (life clock)
 const PLAY_RADIUS := 3                  # children play within 3 tiles of their home
 # Births: chance per fertile adult per daily check (1/10000) at full wellbeing. Each partner rolls, so a
 # couple conceives ~8 % of days: ~0.9 births per couple-year (12 days) when beds and food allow.

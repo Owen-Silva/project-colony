@@ -6,9 +6,15 @@ extends CanvasLayer
 ## screen texture. Visual only: reads the sim, never writes it. Hidden under the map view and the title.
 ## (Phase 2 merged the old night.gdshader mask and the art sample's grade layer; the --lights=2d
 ## PointLight2D comparison path was retired with it.)
+## Stage 3 (lane s3b-view): smelter + coal generator lights (Industry.LIGHTS, merged into LIT) shine only while
+## colony_view.industry says they work; their `.glow` sprites (emissive pixels) are drawn OVER the grade at
+## night by `_glow_root` (pooled sprites in world space, same canvas transform); burning buildings light up
+## like campfires; a lightning strike flashes the screen (industry.flash).
 
 const Defs = preload("res://sim/defs.gd")
 const P = preload("res://game/art/palette.gd")
+const Art = preload("res://game/art/art.gd")
+const Industry = preload("res://game/art/recipes/industry.gd")
 const MAX_LIGHTS := 32
 const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
 const HERO_LIGHT_TILES := 3.5
@@ -23,7 +29,12 @@ const LIT := {
 	"house":       [2.7, 0.85, 0.03, Vector2(1.0, 2.05)],
 	"stone_house": [3.3, 0.90, 0.03, Vector2(1.5, 3.05)],
 	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
+	"smelter":        Industry.LIGHTS["smelter"],          # stage 3: only while working (colony_view.industry.lit)
+	"coal_generator": Industry.LIGHTS["coal_generator"],   # stage 3: only while fuelled
 }
+## A burning building: [radius tiles added to half its size, strength, flicker]; light point = footprint centre.
+const FIRE_LIGHT := [2.0, 0.95, 0.16]
+const FLASH_ALPHA := 0.45           # lightning: white over the whole screen at the strike, fading fast
 const MAX_WINDOWS := 24
 
 var mode := "grade"
@@ -33,7 +44,11 @@ var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_a
 var rain := 0.0
 var light_count := 0              # lights drawn last frame (debug/bench)
 var window_count := 0             # lit window boxes sent last frame (debug/tests)
+var glow_count := 0               # stage 3 glow sprites drawn last frame (debug/tests)
 var _t := 0.0
+var _glow_root: Node2D            # world-space glow sprites over the grade (canvas transform copied per frame)
+var _glows: Array = []            # pooled Sprite2D
+var _flash: ColorRect
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
 	layer = 1
@@ -48,6 +63,14 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	mat.set_shader_parameter("win_key2", P.FIRE[4])
 	rect.material = mat
 	add_child(rect)
+	_glow_root = Node2D.new()
+	add_child(_glow_root)
+	_flash = ColorRect.new()
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash.color = Color(0.9, 0.95, 1.0, 0.0)
+	_flash.visible = false
+	add_child(_flash)
 
 ## How dark it is (0 day .. 1 night) at a time of day: dusk fades in from 40 s before nightfall,
 ## dawn fades out over the last 25 s of night and the first 15 s of day.
@@ -87,11 +110,18 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	var want_rain := 1.0 if sim.storm_t > 0 else 0.0
 	rain = move_toward(rain, want_rain, delta * 0.5)       # ~2 s fade in/out
 	rect.visible = visible_now
+	var iv = _industry(main)
+	_update_glows(main, iv, visible_now)
+	var fl: float = iv.flash * FLASH_ALPHA if iv != null and visible_now else 0.0
+	if _flash.visible != (fl > 0.0):
+		_flash.visible = fl > 0.0
+	if fl > 0.0:
+		_flash.color.a = fl
 	if not visible_now:
 		light_count = 0
 		return
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
-	var lights := _collect(sim, main, vs)
+	var lights := _collect(sim, main, vs, iv)
 	light_count = lights.size()
 	var arr := PackedVector4Array()
 	arr.resize(MAX_LIGHTS)
@@ -145,7 +175,7 @@ static func _mid(r: Vector4) -> Vector2:
 
 ## Lights in viewport px: (x, y, radius px, strength), flickering. Campfires first (they matter most),
 ## then lit windows, then the hero; nearest the screen centre first when over MAX_LIGHTS.
-func _collect(sim, main, size: Vector2) -> Array:
+func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	var out: Array = []
 	var z: float = main.zoom
 	var tpx := Defs.TILE_PX * z
@@ -158,6 +188,8 @@ func _collect(sim, main, size: Vector2) -> Array:
 		var found: Array = []
 		for b in sim.colony.buildings:
 			if not b.done or b.kind != kind:
+				continue
+			if iv != null and Industry.LIGHTS.has(kind) and not iv.lit(b.id):
 				continue
 			var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
 			var p: Vector2 = tl + (spec[3] as Vector2) * tpx
@@ -174,7 +206,58 @@ func _collect(sim, main, size: Vector2) -> Array:
 				continue
 			out.append(Vector4(p.x, p.y, spec[0] * tpx * (1.0 + fl * 0.5), clampf(str_ * (1.0 + fl), 0.0, 1.0)))
 			i += 1
+	for b in sim.colony.buildings:          # fires: a light per burning building, by day a little too
+		if out.size() >= MAX_LIGHTS - 1:
+			break
+		if int(b.get("fire", 0)) <= 0:
+			continue
+		var c: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) + (Vector2(b.w, b.h) * 0.5 - Vector2(0.5, 0.75)) * tpx
+		if not view.has_point(c):
+			continue
+		var ff: float = FIRE_LIGHT[2] * (sin(_t * 13.0 + b.id * 1.7) * 0.5 + sin(_t * 19.1 + b.id) * 0.5)
+		var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx
+		out.append(Vector4(c.x, c.y, rad * (1.0 + ff * 0.5), clampf(FIRE_LIGHT[1] * (1.0 + ff), 0.0, 1.0)))
 	if sim.hero_down == 0:
 		var hp: Vector2 = main.screen_center() + Vector2(0, -14) * z
 		out.append(Vector4(hp.x, hp.y, HERO_LIGHT_TILES * tpx, 0.55 * darkness))
 	return out
+
+## colony_view's stage 3 view (game/industry_view.gd) or null (no colony view: art sample, tools).
+static func _industry(main):
+	var cv = main.get("colony_view")
+	return cv.get("industry") if cv != null else null
+
+## Glow sprites (building/<kind>.glow: emissive pixels only) over the grade on working smelters and fuelled
+## generators, fading in with the dark like lit windows. Pooled; nothing allocates once warm.
+func _update_glows(main, iv, visible_now: bool) -> void:
+	var n := 0
+	var a := smoothstep(0.05, 0.5, darkness)
+	if visible_now and iv != null and a > 0.001 and iv.glow_n > 0:
+		var art = Art.get_set()
+		_glow_root.transform = main.get_viewport().get_canvas_transform()
+		var filt := CanvasItem.TEXTURE_FILTER_NEAREST if float(main.zoom) >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		if _glow_root.texture_filter != filt:
+			_glow_root.texture_filter = filt
+		for i in iv.glow_n:
+			var host = iv.glow_hosts[i]
+			if not is_instance_valid(host) or not host.is_inside_tree():
+				continue
+			if n == _glows.size():
+				var sp := Sprite2D.new()
+				sp.centered = false
+				_glow_root.add_child(sp)
+				_glows.append(sp)
+			var s: Sprite2D = _glows[n]
+			var name: String = iv.glow_names[i]
+			if s.get_meta("g", "") != name:
+				s.set_meta("g", name)
+				s.texture = art.tex(name)
+				s.offset = -Vector2(art.origin(name))
+			s.position = host.global_position
+			if s.modulate.a != a:
+				s.modulate = Color(1, 1, 1, a)
+			s.visible = true
+			n += 1
+	for j in range(n, _glows.size()):
+		_glows[j].visible = false
+	glow_count = n

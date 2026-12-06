@@ -20,7 +20,7 @@ func scene_test_night_camp_contract(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(d.has_signal(s), "signal " + s)
 	t.check(d.planet_name == "Veyra", "planet_name default Veyra")
-	t.check(d.version_text == "stage 2 preview", "version_text default")
+	t.check(d.version_text == "stage 3 preview", "version_text default")
 	t.check(d.buttons.size() == 3, "three buttons")
 	var labels := []
 	for b: Button in d.buttons:

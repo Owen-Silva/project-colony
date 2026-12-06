@@ -20,7 +20,17 @@ extends Node2D
 ##  - cosmetic walkers (pooled, CD.PEOPLE_MAX_VIEW, nearest settlements first) walk between doors,
 ##    fields and the plaza along the roads (BFS over road tiles from the plaza); hidden below 0.5x.
 ## Every LAYOUT_S the layout is re-asked (cached in sim.civs); a new layout.key rebuilds in the background
-## and swaps in. Settlements leaving range (LEAVE_MARGIN) are released to the pools.
+## and swaps in (growth, a shrink, a fall). Settlements leaving range (LEAVE_MARGIN) are released to the pools.
+## Lane civs2 (shrink + fall): buildings[layout.occupied..] are ABANDONED (their "<role>/<tech>/a" sprite:
+## same size and place, derelict; no glass glow, no smoke, no walker uses their doors); a fallen civ
+## (layout.ruins) draws every building as its ruin ("<role>/<tech>/r"), its wall ring broken in runs
+## ("wall/<k>/hr|vr|postr|rubble"), fire pits / crates / hay / banners as "prop/rubble", its streets
+## overgrown in patches; no fields, smoke, glow or walkers.
+## Hover: the mouse over a site in range (circle x, y, r in tiles, as sim.civs.owner_at) shows ONE line,
+## settlement(sid).line, in a GameTooltip note above-right of the cursor, drawn in this layer's own
+## screen-space CanvasLayer (HOVER_LAYER: above the night grade, under the map/HUD; the HUD's own tip,
+## below-right of the cursor, stays clear of it). The site hit-test runs when the mouse changes tile; the
+## text is re-asked at most every REFRESH_S. Hidden off-site and whenever the world is hidden (map, title).
 ## Positions: each settlement is anchored at the unwrapped tile x of its site centre nearest the camera
 ## (seam-safe), minus the floating origin (main.chunks.origin_x/y).
 
@@ -28,6 +38,7 @@ const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const GameTheme = preload("res://ui/game_theme.gd")   # the HUD's theme: the hover note matches its tooltips
 const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
 
 const TPX := Defs.TILE_PX
@@ -41,6 +52,8 @@ const LAYOUT_S := 2.0            # layout re-ask (growth)
 const SMOKE_HZ := 15.0
 const VIEW_PAD := 160.0          # px round the view for culling (roofs above the foot, smoke)
 const GLOW_LAYER := 2            # CanvasLayer: above the night grade (1), under the map (3) and HUD (4+)
+const HOVER_LAYER := 2           # the hover note's screen-space CanvasLayer (added after the glow: drawn above it)
+const ABANDONED_MOD := Color(0.62, 0.6, 0.66, 1.0)   # an abandoned building without its own sprite: darkened
 const PEOPLE_MIN_ZOOM := 0.5
 const WALK_SPEED := 22.0         # px/s
 const WALK_DWELL0 := 2.0         # s at the start of a route (indoors when it starts at a door)
@@ -109,7 +122,7 @@ class Town extends RefCounted:
 	var warm: Array = []         # chunk Vector2i (wrapped) still to generate
 	var art := {}
 	var key := -1
-	var nb := 0                  # buildings in the installed layout
+	var nb := 0                  # lived-in buildings in the installed layout (walker quota)
 	var job = null               # pending build (Dictionary) or null
 	var ground: Batch
 	var rows: Node2D
@@ -178,6 +191,7 @@ var origin_y := 0.0
 var zoom := 2.0
 var darkness := 0.0
 var budget_usec := 1500          # per-frame build budget (pre-warm chunks are ~6 ms each: one per frame, at most)
+var mouse_local := Vector2.INF   # tests / tools: the hover point in layer-local px (INF = the real mouse)
 
 # counters (bench / tests)
 var settlements_drawn := 0
@@ -218,6 +232,13 @@ var _gen_skips := 0
 var _glow_s := -1.0
 var _zoom_seen := -1.0
 var _setup := false
+var _hover_layer: CanvasLayer
+var _hover_box: PanelContainer
+var _hover_label: Label
+var _hover_sid := -1             # settlement under the mouse (-1 none)
+var _hover_tile := Vector2i(1 << 30, 0)
+var _hover_t := 99.0             # s since the text was last asked
+var _hover_at := Vector2.INF     # last screen point the note was placed for
 static var _art_jobs := {}       # style -> ArtJob in flight (shared by every layer)
 
 func _ready() -> void:
@@ -254,6 +275,24 @@ func _setup_once() -> void:
 		var w := Walker.new()
 		_walkers.append(w)
 		_free_walkers.append(w)
+	# the hover note: the HUD's GameTooltip parchment + its pixel font, screen space, above the glow
+	_hover_layer = CanvasLayer.new()
+	_hover_layer.layer = HOVER_LAYER
+	_hover_layer.visible = false
+	add_child(_hover_layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(root)
+	_hover_layer.add_child(root)
+	_hover_box = PanelContainer.new()
+	_hover_box.theme_type_variation = &"GameTooltip"
+	_hover_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_hover_box)
+	_hover_label = Label.new()
+	GameTheme.set_font(_hover_label, 1)
+	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_box.add_child(_hover_label)
 
 ## Lit window glass at its daylight colour (the grade's emissive path for the colony's windows): the
 ## vertex colour is the gain, alpha x strength the blend.
@@ -340,12 +379,17 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, delta: float) -> void
 				tw.smoke.t = _vt
 				tw.smoke.queue_redraw()
 	_update_glow()
+	_update_hover(delta)
 	worst_frame_ms = maxf(worst_frame_ms, (Time.get_ticks_usec() - t0) / 1000.0)
 
 func _process(_d: float) -> void:
-	# Under the map / title main stops calling update_view and hides the world: hide our CanvasLayer too.
+	# Under the map / title main stops calling update_view and hides the world: hide our CanvasLayers too.
 	if _glow_layer != null and _glow_layer.visible and not is_visible_in_tree():
 		_glow_layer.visible = false
+	if _hover_layer != null and _hover_layer.visible and not is_visible_in_tree():
+		_hover_layer.visible = false
+		_hover_sid = -1
+		_hover_tile = Vector2i(1 << 30, 0)
 
 func set_origin(ox: float, oy: float) -> void:
 	origin_x = ox
@@ -455,6 +499,10 @@ func reset() -> void:
 	_last_cam = Vector2i(1 << 30, 0)
 	settlements_drawn = 0
 	items_drawn = 0
+	_hover_sid = -1
+	_hover_tile = Vector2i(1 << 30, 0)
+	if _hover_layer != null:
+		_hover_layer.visible = false
 
 # --- Art ------------------------------------------------------------------------------------------------
 
@@ -666,12 +714,13 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 					_next(job)
 					continue
 				var sp2: Dictionary = sprites.get("ground/road2" if int(lay.tech) >= 3 else "ground/road", {}) if lay.get("roads_drawn", true) else {}   # camps: walk routes only
+				var ruins := bool(lay.get("ruins", false))
 				var e := mini(i + 32, roads.size())
 				for j in range(i, e):
 					var rd: Array = roads[j]
 					var l2 := _local(tw, int(rd[0]), int(rd[1]))
 					job.roads[l2] = true
-					if not sp2.is_empty():
+					if not sp2.is_empty() and not (ruins and _overgrown(tw, l2)):
 						_ground(job, sp2, Vector2(l2 * TPX))
 				job.i = e
 			2:   # plaza
@@ -685,7 +734,7 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 							job.roads[pt] = true
 							job.par[pt] = pt
 							job.q.append(pt)
-							if not sp3.is_empty():
+							if not sp3.is_empty() and not (bool(lay.get("ruins", false)) and _overgrown(tw, pt)):
 								_ground(job, sp3, Vector2(pt * TPX))
 				_next(job)
 			3:   # walls (one tile each; posts join their neighbours' halves)
@@ -701,20 +750,27 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 					_next(job)
 					continue
 				var e2 := mini(i + 24, walls.size())
+				var broken := bool(lay.get("ruins", false))
 				for j in range(i, e2):
-					_wall(tw, job, walls[j], wk)
+					if broken:
+						_wall_ruin(tw, job, walls[j], wk)
+					else:
+						_wall(tw, job, walls[j], wk)
 				job.i = e2
 			4:   # buildings
 				if i >= lay.buildings.size():
 					_next(job)
 					continue
-				_building(tw, job, lay.buildings[i], int(lay.tech))
+				_building(tw, job, lay.buildings[i], int(lay.tech), i)
 				job.i = i + 1
 			5:   # props
 				if i >= lay.props.size():
 					_next(job)
 					continue
-				_prop(tw, job, lay.props[i])
+				if bool(lay.get("ruins", false)):
+					_prop_ruin(tw, job, lay.props[i])
+				else:
+					_prop(tw, job, lay.props[i])
 				job.i = i + 1
 			6:   # BFS over the road tiles from the plaza (walker routes)
 				var q: Array = job.q
@@ -769,19 +825,19 @@ func _ground(job: Dictionary, sp: Dictionary, tl: Vector2) -> void:
 
 ## One standing sprite sorted at the foot line `fy` (settlement-local px; a tile row's is
 ## row * TPX + ROW_FOOT): recorded relative to that line, one batch per distinct line.
-func _stand(job: Dictionary, fy: int, src: Rect2, dst: Rect2) -> void:
+func _stand(job: Dictionary, fy: int, src: Rect2, dst: Rect2, col: Color = WHITE) -> void:
 	var rr = job.rows.get(fy)
 	if rr == null:
 		rr = []
 		job.rows[fy] = rr
-	rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), WHITE])
+	rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), col])
 	job.count += 1
 	_grow_box(job, dst)
 
-func _sprite(job: Dictionary, row: int, sp: Dictionary, foot: Vector2, fy_add: int = 0) -> Rect2:
+func _sprite(job: Dictionary, row: int, sp: Dictionary, foot: Vector2, fy_add: int = 0, col: Color = WHITE) -> Rect2:
 	var rect: Rect2i = sp.rect
 	var dst := Rect2(foot - Vector2(sp.origin), Vector2(rect.size))
-	_stand(job, row * TPX + ROW_FOOT + fy_add, Rect2(rect), dst)
+	_stand(job, row * TPX + ROW_FOOT + fy_add, Rect2(rect), dst, col)
 	return dst
 
 func _wall(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
@@ -815,16 +871,35 @@ func _wall(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
 	if not sp.is_empty():
 		_sprite(job, l.y, sp, foot)
 
-func _building(tw: Town, job: Dictionary, b: Array, tech: int) -> void:
+## Building `idx` of the layout: lived in (door = walker routes, glass glow, smoke), abandoned (index >=
+## layout.occupied: its derelict "/a" sprite at the same place; nothing lit, nobody home) or a ruin.
+func _building(tw: Town, job: Dictionary, b: Array, tech: int, idx: int) -> void:
+	var lay: Dictionary = job.lay
 	var role := String(b[0])
-	var sp: Dictionary = tw.art.sprites.get("%s/%d" % [role, tech], {})
+	var name := "%s/%d" % [role, tech]
+	var sprites: Dictionary = tw.art.sprites
 	var sz: Vector2i = CD.ROLE_SIZE.get(role, Vector2i(2, 2))
 	var l := _local(tw, int(b[1]), int(b[2]))
 	var foot := Vector2((l.x + sz.x * 0.5) * TPX, (l.y + sz.y) * TPX)
+	var row := l.y + sz.y - 1
+	var ruins := bool(lay.get("ruins", false))
+	if ruins:
+		var sr: Dictionary = sprites.get(name + "/r", {})
+		if not sr.is_empty():
+			_sprite(job, row, sr, foot)
+			return
+	var sp: Dictionary = sprites.get(name, {})
+	if ruins or idx >= int(lay.get("occupied", 1 << 30)):
+		var sa: Dictionary = sprites.get(name + "/a", {})
+		if not sa.is_empty():
+			_sprite(job, row, sa, foot)
+		elif not sp.is_empty():
+			_sprite(job, row, sp, foot, 0, ABANDONED_MOD)
+		return
 	job.doors.append([foot, Vector2i(l.x + sz.x / 2, l.y + sz.y)])
 	if sp.is_empty():
 		return
-	var dst := _sprite(job, l.y + sz.y - 1, sp, foot)
+	var dst := _sprite(job, row, sp, foot)
 	_lights_of(tw, job, sp, dst, foot)
 
 func _prop(tw: Town, job: Dictionary, p: Array) -> void:
@@ -835,6 +910,52 @@ func _prop(tw: Town, job: Dictionary, p: Array) -> void:
 	var foot := Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX)
 	var dst := _sprite(job, l.y, sp, foot)
 	_lights_of(tw, job, sp, dst, Vector2.INF)
+
+## A fallen town's prop: stone things (well, totem) still stand, unlit; what burned or rotted (fire pit,
+## crates, hay, banner) is a rubble heap or gone.
+func _prop_ruin(tw: Town, job: Dictionary, p: Array) -> void:
+	var kind := String(p[0])
+	var l := _local(tw, int(p[1]), int(p[2]))
+	var name := "prop/" + kind
+	if kind != "well" and kind != "totem":
+		if Px.hash3(l.x, l.y, tw.sid * 7 + 2) % 3 == 0:
+			return
+		name = "prop/rubble"
+	var sp: Dictionary = tw.art.sprites.get(name, {})
+	if not sp.is_empty():
+		_sprite(job, l.y, sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX))
+
+## A fallen town's wall tile: the ring is broken in runs of 3 tiles along the wall (hashed): a run still
+## stands (a tile in four broken), stands broken (a tile in four a rubble heap), lies in rubble, or is gone.
+func _wall_ruin(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
+	var l := _local(tw, int(w[0]), int(w[1]))
+	var part := String(w[2])
+	var base := "wall/%d/" % wk
+	var run := Px.hash3(floori(l.x / 3.0) if part == "h" else l.x, floori(l.y / 3.0) if part == "v" else l.y, tw.sid * 7 + 1) % 8
+	var one := Px.hash3(l.x, l.y, tw.sid * 7 + 3) % 4 == 0
+	var name := ""
+	if part == "post":
+		name = "post" if run >= 6 else ("postr" if run < 5 else "rubble")
+	elif run < 3:
+		name = "rubble" if one else part + "r"
+	elif run < 5:
+		name = "rubble"
+	elif run == 5:
+		return
+	else:
+		name = part + "r" if one else part
+	var sp: Dictionary = tw.art.sprites.get(base + name, {})
+	if sp.is_empty():
+		sp = tw.art.sprites.get(base + part, {}) if name != "rubble" else {}
+		if sp.is_empty():
+			return
+	# a post over a run going south sorts just after that run's first tile (as _wall does)
+	var below: bool = part == "post" and (job.walls as Dictionary).has(l + Vector2i(0, 1))
+	_sprite(job, l.y + (1 if below else 0), sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX), 1 if below else 0)
+
+## Ruins: grass takes back a street tile in patches (2x2 blocks, about one in three).
+func _overgrown(tw: Town, t: Vector2i) -> bool:
+	return Px.hash3(floori(t.x / 2.0), floori(t.y / 2.0), tw.sid * 7 + 4) % 3 == 0
 
 ## Night glow of one placed sprite: lit glass (emissive redraw + halo), a pool at the door when it has
 ## windows, flickering pools at its fires; smoke sources.
@@ -1038,7 +1159,8 @@ func _install(tw: Town) -> void:
 		b2.queue_redraw()
 	tw.box = (job.box as Rect2).grow(8.0)
 	tw.count = int(job.count) + job.emis.size() + job.lit.size() + job.fire.size()
-	tw.nb = job.lay.buildings.size()
+	var lay: Dictionary = job.lay
+	tw.nb = 0 if bool(lay.get("ruins", false)) else mini(int(lay.get("occupied", lay.buildings.size())), lay.buildings.size())
 	tw.routes = job.routes
 	if tw.people.is_empty():
 		for k in 6:
@@ -1123,6 +1245,66 @@ func _update_glow() -> void:
 	if zoom != _zoom_seen:
 		_zoom_seen = zoom
 		_glow_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+# --- Hover line -------------------------------------------------------------------------------------------
+
+## Per frame: hit-test the sites in range when the mouse changes tile (or every REFRESH_S: towns move in
+## and out, the camera wraps), re-ask the line at most every REFRESH_S, follow the cursor.
+func _update_hover(delta: float) -> void:
+	_hover_t += delta
+	var vp := get_viewport()
+	var scr := Vector2.ZERO          # screen px (the note) and layer-local px (the hit-test)
+	var mp := mouse_local
+	if mouse_local != Vector2.INF:
+		scr = get_global_transform_with_canvas() * mouse_local
+	else:
+		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
+		mp = get_global_transform_with_canvas().affine_inverse() * scr
+	var tile := Vector2i(floori((mp.x + origin_x) / TPX), floori((mp.y + origin_y) / TPX))
+	var due := _hover_t >= REFRESH_S
+	if tile != _hover_tile or due:
+		_hover_tile = tile
+		var sid := -1
+		if mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr):   # the real mouse: inside the window
+			for tw: Town in _order:
+				var dx := tile.x - tw.ux
+				var dy := tile.y - tw.sy
+				if dx * dx + dy * dy <= tw.r * tw.r:
+					sid = tw.sid
+					break
+		if sid != _hover_sid or (sid >= 0 and due):
+			_hover_sid = sid
+			_hover_t = 0.0
+			var line := ""
+			if sid >= 0:
+				line = String(sim.civs.settlement(sid).get("line", ""))
+			if line != _hover_label.text:
+				_hover_label.text = line
+				_hover_box.reset_size()
+				_hover_at = Vector2.INF
+	var show := _hover_sid >= 0 and _hover_label.text != ""
+	if _hover_layer.visible != show:
+		_hover_layer.visible = show
+	if show and scr != _hover_at:
+		_hover_at = scr
+		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
+
+## Above-right of the cursor (the HUD's placement tip sits below-right), below it near the top, on screen.
+static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
+	var m := GameTheme.px(2)
+	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
+	if p.y < m:
+		p.y = at.y + GameTheme.px(12)
+	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
+	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
+	return p.round()
+
+## The line shown now ("" when hidden). Tests / tools.
+func hover_text() -> String:
+	return _hover_label.text if hover_shown() else ""
+
+func hover_shown() -> bool:
+	return _hover_layer != null and _hover_layer.visible and _hover_sid >= 0
 
 # --- People -------------------------------------------------------------------------------------------------
 
