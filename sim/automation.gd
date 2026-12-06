@@ -24,7 +24,7 @@ static func output_res(c, b: Dictionary) -> int:
 		var out = d.craft.out
 		if typeof(out) == TYPE_INT:
 			return int(out)
-		if String(out) == "deposit":
+		if str(out) == "deposit":
 			return int(b.get("ore", -1))
 		return -1
 	match b.kind:
