@@ -10,10 +10,19 @@ extends SceneTree
 ## Prints build ms per style, building-footprint overlaps / missing streets, and sprites clipped by
 ## their cell (layout problems), and any sprite name the art does not have yet (skipped).
 ## --dump=STYLES writes every sprite of those styles (one sheet per style) instead of the sample sheets.
-## --ruins[=STYLES] (lane civs2) writes ruins_<id>.png per style (default all): one row per role, one cell per
-## tech 0..4 holding intact | abandoned ("/a") | ruin ("/r") side by side, then one row per wall kind
-## (h h hr hr h | rubble | v over v, vr over v | post, postr | prop/rubble). --roles=a,b (role names, or
-## "walls" for the wall rows) and --techs=0,2 narrow it (zoomed detail views with --scale=2).
+## --ruins[=STYLES] (lane civs2, reworked lane ruins) writes ruins_<id>.png per style (default all). The
+## derelict sprites live in their own per-(style, tech) atlas (CA.build_derelict), so the sheet renders from
+## two atlases: live sprites from build_style, derelict ones carry their own image. Per style it prints the
+## live build ms, then per tech "DERELICT <id> tech <t>: ms, atlas WxH, MB (mipmapped RGBA8 bytes), sprites";
+## at the end "DERELICT SUMMARY: n sets, ms min/max, MB min/max". Rows:
+##   one per (role, tech): intact | a | r0..r(RUIN_SHAPES-1) | rb0..rb(RUIN_BURNT-1) side by side, one slot
+##     (footprint + 1) tiles wide each, on a common baseline;
+##   from the first built tech's set: one per wall kind (h h hr hr h | rubble | v over v, vr over v | post,
+##     postr | prop/rubble), then debris + weeds (prop/debris/* then prop/weeds/* on a road strip);
+##   ground wear, one per road | road2 | plaza: live tile | w0.. | o0.., each tiled 3x3 on grass (gaps in the
+##     worn tiles show the grass).
+## --roles=a,b (role names, "walls" for the wall + debris rows, "ground" for the wear rows) and --techs=0,2
+## narrow it (zoomed detail views with --scale=2).
 
 const CA = preload("res://game/art/civ_art.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
@@ -53,6 +62,7 @@ func _init() -> void:
 		var sts: Array = range(CD.STYLES.size()) if ruins == "all" else Array(ruins.split(",", false)).map(func(v): return int(v))
 		for st: int in sts:
 			_ruin_sheet(st, out, k, roles, techs)
+		_derelict_summary()
 		quit(0)
 		return
 	if not dump.is_empty():
@@ -108,7 +118,8 @@ func _samples(out: String, k: int) -> void:
 	if not _missing.is_empty():
 		print("missing sprites (skipped): ", ", ".join(PackedStringArray(_missing.keys())))
 
-func _use(st: int) -> void:
+## Makes style `st` current (atlas copy without mipmaps); returns build_style's dict (mipmapped image).
+func _use(st: int) -> Dictionary:
 	var d := CA.build_style(st)
 	var img: Image = (d["image"] as Image).duplicate()
 	img.clear_mipmaps()
@@ -116,6 +127,7 @@ func _use(st: int) -> void:
 		img.convert(Image.FORMAT_RGBA8)
 	_style = {"img": img, "sprites": d["sprites"], "id": CD.STYLES[st]["id"]}
 	print("style %d %s: build %.1f ms, %d sprites" % [st, CD.STYLES[st]["id"], d["ms"], d["sprites"].size()])
+	return d
 
 func _save(sheet: Image, path: String, k: int) -> void:
 	var im := Px.scaled(sheet, k) if k > 1 else sheet
@@ -353,12 +365,14 @@ func _render(c: Dictionary, label: String) -> Image:
 	for g: Array in c["ground"]:
 		var n: String = g[0]
 		if not _has(n): continue
-		im.blend_rect(atlas, sp[n]["rect"], off + Vector2i(g[1] * T, g[2] * T) - (sp[n]["origin"] as Vector2i))
+		var gsrc: Image = sp[n].get("img", atlas)   # derelict sprites carry their own atlas
+		im.blend_rect(gsrc, sp[n]["rect"], off + Vector2i(g[1] * T, g[2] * T) - (sp[n]["origin"] as Vector2i))
 	var items: Array = c["draw"].duplicate()
 	items.sort_custom(func(a, b): return a["at"].y < b["at"].y or (a["at"].y == b["at"].y and a["seq"] < b["seq"]))
 	for it: Dictionary in items:
 		var n: String = it["name"]
 		if not _has(n): continue
+		var src: Image = sp[n].get("img", atlas)
 		var r: Rect2i = sp[n]["rect"]
 		var o: Vector2i = sp[n]["origin"]
 		var dst: Vector2i = off + (it["at"] as Vector2i) - o
@@ -373,7 +387,7 @@ func _render(c: Dictionary, label: String) -> Image:
 		var over := maxi(maxi(-dst.x, -dst.y), maxi(dst.x + r.size.x - w, dst.y + r.size.y - h))
 		if over > 2 and not n.begins_with("tower/") or over > 6:
 			print("  CLIP %s: %s at %s cut by %d px (%s)" % [_style["id"], n, it["at"], over, label])
-		im.blend_rect(atlas, r, dst)
+		im.blend_rect(src, r, dst)
 	return _labelled(im, label)
 
 func _has(n: String) -> bool:
@@ -409,51 +423,124 @@ func _labelled(cell: Image, label: String) -> Image:
 		x += g.get_width() + 1
 	return im
 
-# --- Ruins sheets (lane civs2) -------------------------------------------------------------------------
 
+# --- Ruins sheets (lane civs2; lane ruins: two atlases) ------------------------------------------------
+
+var _dstats: Array = []          # [ms, MB] of every derelict set built (DERELICT SUMMARY)
+
+## One style: the live atlas plus one derelict set per tech (CA.build_derelict), merged into one sprites
+## dict for _render (derelict entries carry their own "img"). Rows: (role, tech) cells, wall kinds,
+## debris + weeds, ground wear (see the header).
 func _ruin_sheet(st: int, out: String, k: int, roles: PackedStringArray, techs: PackedStringArray) -> void:
-	_use(st)
-	var sp: Dictionary = _style["sprites"]
-	var grid: Array = []
+	_missing.clear()
+	var live := _use(st)
+	var live_sp: Dictionary = _style["sprites"]
+	var id: String = _style["id"]
 	var ts: Array = []
 	for t in CD.TECH_MAX + 1:
 		if techs.is_empty() or techs.has(str(t)):
 			ts.append(t)
+	var sets := {}               # tech -> live sprites + that tech's derelict sprites (with "img")
+	for t: int in ts:
+		var d := CA.build_derelict(st, t, live)
+		var dsrc: Image = d["image"]
+		var mb := dsrc.get_data().size() / 1048576.0
+		print("DERELICT %s tech %d: %.1f ms, atlas %dx%d, %.2f MB, %d sprites" % [id, t, d["ms"], dsrc.get_width(), dsrc.get_height(), mb, d["sprites"].size()])
+		_dstats.append([float(d["ms"]), mb])
+		var dimg: Image = dsrc.duplicate()
+		dimg.clear_mipmaps()
+		if dimg.get_format() != Image.FORMAT_RGBA8:
+			dimg.convert(Image.FORMAT_RGBA8)
+		var merged: Dictionary = live_sp.duplicate()
+		for n: String in d["sprites"]:
+			var e: Dictionary = (d["sprites"][n] as Dictionary).duplicate()
+			e["img"] = dimg
+			merged[n] = e
+		sets[t] = merged
+	var grid: Array = []
+	# (role, tech) rows: intact | a | r0.. | rb0.., one slot (sz.x + 1) tiles wide each, common baseline.
+	var shapes: Array = ["", "/a"]
+	var rs: PackedStringArray = []
+	var rbs: PackedStringArray = []
+	for v in CA.RUIN_SHAPES:
+		shapes.append("/r%d" % v)
+		rs.append("r%d" % v)
+	for v in CA.RUIN_BURNT:
+		shapes.append("/rb%d" % v)
+		rbs.append("rb%d" % v)
+	var tail := "intact | a | %s | %s" % [" ".join(rs), " ".join(rbs)]
 	for role: String in CD.ROLES:
 		if not roles.is_empty() and not roles.has(role):
 			continue
 		var sz: Vector2i = CD.ROLE_SIZE[role]
-		var top := 0       # px above the footprint's bottom the tallest sprite of the row reaches
 		for t: int in ts:
-			for v in ["", "/a", "/r"]:
+			var sp: Dictionary = sets[t]
+			_style["sprites"] = sp
+			var top := 0       # px above the footprint's bottom the tallest sprite of the row reaches
+			for v: String in shapes:
 				var n := "%s/%d%s" % [role, t, v]
 				if sp.has(n):
 					top = maxi(top, (sp[n]["origin"] as Vector2i).y)
-		var row: Array = []
-		for t: int in ts:
-			var c := _cell(3 * (sz.x + 1), top + 12, 6, 0)
-			for i in 3:
-				var n2 := "%s/%d%s" % [role, t, ["", "/a", "/r"][i]]
-				_put(c, n2, Vector2i(i * (sz.x + 1) * T + sz.x * T / 2, top + 4))
-			row.append(_render(c, "%s %d: intact | abandoned | ruin" % [role, t]))
-		grid.append(row)
-	if roles.is_empty() or roles.has("walls"):
-		for kind in range(1, CD.WALL_KINDS + 1):
-			var c := _cell(16, 4 * T + 8, 6, 40)
-			_w(c, kind, "h", 0, 2)
-			_w(c, kind, "h", 1, 2)
-			_w(c, kind, "hr", 2, 2)
-			_w(c, kind, "hr", 3, 2)
-			_w(c, kind, "h", 4, 2)
-			_w(c, kind, "rubble", 6, 2)
-			_w(c, kind, "v", 8, 1)
-			_w(c, kind, "v", 8, 2)
-			_w(c, kind, "vr", 10, 1)
-			_w(c, kind, "v", 10, 2)
-			_w(c, kind, "post", 12, 2)
-			_w(c, kind, "postr", 13, 2)
-			_p(c, "rubble", 15, 2)
-			grid.append([_render(c, "wall %d: h h hr hr h | rubble | v/v vr/v | post postr | prop rubble" % kind)])
-	_save(_assemble(grid), out.path_join("ruins_%s.png" % _style["id"]), k)
+			var c := _cell(shapes.size() * (sz.x + 1), top + 12, 6, 0)
+			for i in shapes.size():
+				_put(c, "%s/%d%s" % [role, t, shapes[i]], Vector2i(i * (sz.x + 1) * T + sz.x * T / 2, top + 4))
+			grid.append([_render(c, "%s %d: %s" % [role, t, tail])])
+	if not ts.is_empty():
+		_style["sprites"] = sets[ts[0]]   # walls, debris, weeds and ground wear: the first built tech's set
+		if roles.is_empty() or roles.has("walls"):
+			for kind in range(1, CD.WALL_KINDS + 1):
+				var c := _cell(16, 4 * T + 8, 6, 40)
+				_w(c, kind, "h", 0, 2)
+				_w(c, kind, "h", 1, 2)
+				_w(c, kind, "hr", 2, 2)
+				_w(c, kind, "hr", 3, 2)
+				_w(c, kind, "h", 4, 2)
+				_w(c, kind, "rubble", 6, 2)
+				_w(c, kind, "v", 8, 1)
+				_w(c, kind, "v", 8, 2)
+				_w(c, kind, "vr", 10, 1)
+				_w(c, kind, "v", 10, 2)
+				_w(c, kind, "post", 12, 2)
+				_w(c, kind, "postr", 13, 2)
+				_p(c, "rubble", 15, 2)
+				grid.append([_render(c, "wall %d: h h hr hr h | rubble | v/v vr/v | post postr | prop rubble" % kind)])
+			var np: int = CA.DEBRIS_N + CA.WEEDS_N
+			var c2 := _cell(2 * np + 1, 3 * T + 4, 6, 0)
+			_g(c2, "ground/road", 0, 2, 2 * np + 1, 1)
+			for i in np:
+				var pn := ("debris/%d" % i) if i < CA.DEBRIS_N else ("weeds/%d" % (i - CA.DEBRIS_N))
+				_p(c2, pn, 1 + 2 * i, 2)
+			grid.append([_render(c2, "debris 0-%d | weeds 0-%d on road (tech %d set)" % [CA.DEBRIS_N - 1, CA.WEEDS_N - 1, ts[0]])])
+		if roles.is_empty() or roles.has("ground"):
+			for g: String in ["road", "road2", "plaza"]:
+				var names: Array = ["ground/" + g]
+				var ws: PackedStringArray = []
+				var ovs: PackedStringArray = []
+				for v in CA.WEAR_N:
+					names.append("ground/%s/w%d" % [g, v])
+					ws.append("w%d" % v)
+				for v in CA.WEAR_N:
+					names.append("ground/%s/o%d" % [g, v])
+					ovs.append("o%d" % v)
+				var c3 := _cell(4 * names.size() - 1, 3 * T, 6, 0)
+				for i in names.size():
+					_g(c3, names[i], 4 * i, 0, 3, 3)
+				grid.append([_render(c3, "ground %s: live | %s | %s" % [g, " ".join(ws), " ".join(ovs)])])
+	_save(_assemble(grid), out.path_join("ruins_%s.png" % id), k)
 	if not _missing.is_empty():
 		print("missing sprites (skipped): ", ", ".join(PackedStringArray(_missing.keys())))
+
+func _derelict_summary() -> void:
+	if _dstats.is_empty():
+		print("DERELICT SUMMARY: 0 sets")
+		return
+	var ms_lo := INF
+	var ms_hi := 0.0
+	var mb_lo := INF
+	var mb_hi := 0.0
+	for s: Array in _dstats:
+		ms_lo = minf(ms_lo, s[0])
+		ms_hi = maxf(ms_hi, s[0])
+		mb_lo = minf(mb_lo, s[1])
+		mb_hi = maxf(mb_hi, s[1])
+	print("DERELICT SUMMARY: %d sets, ms min/max %.1f/%.1f, MB min/max %.2f/%.2f" % [_dstats.size(), ms_lo, ms_hi, mb_lo, mb_hi])
