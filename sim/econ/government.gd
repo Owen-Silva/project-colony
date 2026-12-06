@@ -119,12 +119,12 @@ func revenue(tag: int) -> int:
 # --- Bills, borrowing, arrears -------------------------------------------------------------------------------------
 
 ## Make sure the treasury holds amt: borrow the gap from the bank (the bank may refuse or lend part). Returns the
-## treasury balance afterwards.
+## treasury balance afterwards. cause < 0: the deficit's own cause (why_treasury), worked out only when borrowing.
 func ensure_cash(amt: int, cause: int) -> int:
 	var led = econ().ledger
 	var bal: int = led.bal(DE.ACC_GOV)
 	if amt > bal:
-		_borrow(amt - bal, cause)
+		_borrow(amt - bal, cause if cause >= 0 else _deficit_cause())
 		bal = led.bal(DE.ACC_GOV)
 	return bal
 
@@ -381,7 +381,7 @@ func day_payroll_tax(_d: int) -> void:
 		total += wb[c] + bb[c]
 	if total <= 0:
 		return
-	ensure_cash(total, _deficit_cause())
+	ensure_cash(total, -1)
 	for c in DE.WORK_CLS:
 		var paid := pay_bill(DE.ACC_HH + c, wb[c], DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
 		owed_w[c] = wb[c] - paid
@@ -426,16 +426,20 @@ func _land_tax(e, d: int) -> void:
 	if tax[3] <= 0:
 		return
 	var fi = e.firms
+	var led = e.ledger
 	var w: int = e.labor.wage(0)
+	var bill := PackedInt64Array()               # per level: one site's bill (same for every firm of that level)
+	for lv in DE.LEVEL_MULT.size():
+		bill.append(F.mulbp(LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lv]), tax[3]) * LAND_STAGGER / DE.YEAR_DAYS)
+	var sta: PackedInt64Array = fi.status
+	var lva: PackedInt64Array = fi.level
 	for fid in range(d % LAND_STAGGER, int(fi.n), LAND_STAGGER):
-		var st: int = fi.status[fid]
+		var st: int = sta[fid]
 		if st != DE.FS_ACTIVE and st != DE.FS_MOTHBALL and st != DE.FS_DISTRESS:
 			continue
-		var lvl := clampi(int(fi.level[fid]), 1, DE.LEVEL_MULT.size())
-		var value: int = LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lvl - 1])
-		var amt: int = F.mulbp(value, tax[3]) * LAND_STAGGER / DE.YEAR_DAYS
+		var amt: int = bill[clampi(int(lva[fid]), 1, bill.size()) - 1]
 		if amt > 0:
-			collect(DE.ACC_FIRM + fid, amt, DE.Tag.TAX_LAND, DE.Cause.TAX)
+			led.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, amt, DE.Tag.TAX_LAND, DE.Cause.TAX)
 
 ## Subsidies: bp of each producing firm's sales of the last closed day, for subsidised goods.
 func _subsidies(e) -> void:
