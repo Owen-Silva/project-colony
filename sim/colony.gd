@@ -1048,7 +1048,7 @@ func _find_grazer(b: Dictionary):
 	b.skip = keep
 	for c in creatures.list:
 		if c.k != Defs.Creature.GRAZER or c.hp <= 0 or c.s == "flee" or int(c.get("held", 0)) != 0 \
-				or skip.has(-int(c.id)):
+				or skip.has(-int(c.id)) or int(c.get("wall", 0)) > tick:
 			continue
 		var d := Defs.tile_dist(c0, Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
 		if d <= r and d < best_d:
@@ -1271,6 +1271,9 @@ func _go(a: Dictionary) -> void:
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([-int(t.c), tick + SKIP_TICKS])
+			var gz = creatures.by_id(t.c) if creatures != null else null
+			if gz != null:
+				gz["wall"] = tick + Defs.GRAZER_WALL_TICKS   # QA-2: any ranch skips it; a new herd may spawn
 		_abort(a)
 		a.wait = 30
 		return

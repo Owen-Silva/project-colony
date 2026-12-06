@@ -21,6 +21,10 @@ const Defs = preload("res://sim/defs.gd")
 const T = Defs.Terrain
 const C = Defs.Creature
 const SUB := Defs.SUB
+const Pathfind = preload("res://sim/pathfind.gd")
+
+static var reach_checks := 0      # debug/bench: herd-spot reach checks run (QA-2)
+static var reach_usec := 0        # ... and their total cost in microseconds
 
 var list: Array = []
 var next_id := 1
@@ -77,6 +81,31 @@ func count_near(kind: int, at: Vector2i, r: int) -> int:
 			n += 1
 	return n
 
+## count_near without grazers a ranch worker found walled off (QA-2: `wall` = tick until which a
+## colonist found no path to it). Walled herds no longer stop a reachable one spawning by the colony.
+func count_near_open(kind: int, at: Vector2i, r: int, now: int) -> int:
+	var n := 0
+	for c in list:
+		if c.k == kind and int(c.get("wall", 0)) <= now and Defs.tile_dist(tile_of(c), at) <= r:
+			n += 1
+	return n
+
+## QA-2 cheap path check: a bounded A* (GRAZER_REACH_EXPAND nodes) from a herd spot to the crate.
+## Runs only when a herd is about to spawn by the colony (at most once per CREATURE_SPAWN_EVERY,
+## and only while fewer than GRAZER_HOME_MIN reachable grazers are near). Measured (laptop, warm):
+## ~0.7-1.0 ms for a walled spot, ~2.1-2.4 ms for an open one; a pocket flood was slower (5.8 ms).
+## Anything it misses is caught by the ranch: a rancher's failed path marks the grazer `wall`.
+func _reaches_colony(sim, p: Vector2i) -> bool:
+	var col = sim.colony
+	if col.buildings.is_empty():
+		return true
+	var t0 := Time.get_ticks_usec()
+	var crate: Dictionary = col.buildings[0]
+	var ok: bool = Pathfind.find(sim.world, p, col._ring_goals(crate), col.center(crate), Defs.GRAZER_REACH_EXPAND) != null
+	reach_checks += 1
+	reach_usec += Time.get_ticks_usec() - t0
+	return ok
+
 func by_id(id: int):
 	for c in list:
 		if c.id == id:
@@ -120,7 +149,7 @@ func _spawn(sim, night: bool) -> void:
 	var home: Vector2i = sim.colony.home
 	var away: bool = Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE
 	if count(C.GRAZER) < Defs.GRAZER_MAX:
-		if count_near(C.GRAZER, home, Defs.CREATURE_ZONE) < Defs.GRAZER_HOME_MIN:
+		if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) < Defs.GRAZER_HOME_MIN:
 			_spawn_herd(sim, home)
 		elif away and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
 			_spawn_herd(sim, hero)
@@ -140,6 +169,8 @@ func _spawn_herd(sim, around: Vector2i) -> void:
 	var p := _find_spot(sim, around, 16, 40, C.GRAZER)
 	if p.x < 0:
 		return
+	if around == sim.colony.home and not _reaches_colony(sim, p):
+		return                  # QA-2: a herd by the colony must be one its ranch can walk to (seed 2)
 	var n: int = sim.rng.randi_range(2, 4)
 	var made := 0
 	for off in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 1)]:
