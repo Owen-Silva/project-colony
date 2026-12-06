@@ -215,14 +215,18 @@ func _grow(need: int) -> void:
 	if need <= old:
 		return
 	var cap := maxi(need, maxi(DE.FIRMS_CAP_START, old * 2))
+	# Each field is taken out of the member before it is written (set(f, empty)): the local is then the only
+	# reference, so the write does not copy the whole array first (copy-on-write).
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
+		set(f, PackedInt64Array())
 		a.resize(cap)
 		for i in range(old, cap):
 			a[i] = 0
 		set(f, a)
 	for p in _STRIDED:
 		var a2: PackedInt64Array = get(p[0])
+		set(p[0], PackedInt64Array())
 		var st: int = int(p[1])
 		a2.resize(cap * st)
 		for i in range(old * st, cap * st):
@@ -231,14 +235,16 @@ func _grow(need: int) -> void:
 	while _names.size() < cap:
 		_names.append("")
 
-## Zero every field of a (re)used fid.
+## Zero every field of a (re)used fid (each array taken out of its member first, as in _grow: no whole-array copy).
 func _clear(fid: int) -> void:
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
+		set(f, PackedInt64Array())
 		a[fid] = 0
 		set(f, a)
 	for p in _STRIDED:
 		var a2: PackedInt64Array = get(p[0])
+		set(p[0], PackedInt64Array())
 		var st: int = int(p[1])
 		for k in st:
 			a2[fid * st + k] = 0
@@ -282,7 +288,8 @@ func create(p_kind: String, p_cell: int, p_owner_pool: int) -> int:
 	proj[fid] = -1
 	q_seen[fid] = q_closed
 	_names[fid] = ""
-	_dirty = true
+	# No _dirty: a BUILDING firm is in none of the rebuilt lists (buckets, by sector, alive by sector), and neither
+	# was the FREE fid it may reuse, so a rebuild would give the same lists (it used to run once per founding).
 	return fid
 
 func workers(fid: int, c: int) -> int:
@@ -320,17 +327,25 @@ func _rebuild() -> void:
 	for si in ns:
 		_by_sec.append(PackedInt32Array())
 	_alive_sec = F.zeros(ns)
+	# Filled as plain Arrays (appends in place), packed once at the end: appending to a PackedInt32Array read out
+	# of _buckets / _by_sec copied it on every append.
+	var bl: Array = []
+	for b in BATCH_H:
+		bl.append([])
+	var sl: Array = []
+	for si in ns:
+		sl.append([])
 	for fid in n:
 		var st: int = status[fid]
 		if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS:
-			var b: PackedInt32Array = _buckets[fid % BATCH_H]
-			b.append(fid)
-			_buckets[fid % BATCH_H] = b
-			var s: PackedInt32Array = _by_sec[kind[fid]]
-			s.append(fid)
-			_by_sec[kind[fid]] = s
+			(bl[fid % BATCH_H] as Array).append(fid)
+			(sl[kind[fid]] as Array).append(fid)
 		if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
 			_alive_sec[kind[fid]] += 1
+	for b in BATCH_H:
+		_buckets[b] = PackedInt32Array(bl[b])
+	for si in ns:
+		_by_sec[si] = PackedInt32Array(sl[si])
 	_dirty = false
 
 # --- Phase hooks (ECON_CONTRACT 4) ----------------------------------------------------------------------------------
