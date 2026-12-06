@@ -12,7 +12,10 @@ extends "res://sim/econ/econ_module.gd"
 ## still reaches the input's sector, so the chain fills from raw materials up.
 ## Builders: while founding projects are built by in-house crews (construction.gd BOOTSTRAP) nobody bids for "constr",
 ## so the crews' remaining builder-hours (per CREW_SPREAD_D days) count as unmet construction demand: that is what
-## founds the first builder firm in a town that starts with none.
+## founds the first builder firm in a town that starts with none. That latent demand is priced at what the owners pay
+## for it now, their crews' cost per builder-hour (wage x firms.CREW_WAGE_BP / construction.CREW_H_PER_DAY): with no
+## trade in "constr" its market price never moves (no bids, no shortage), so wages would outgrow it and no builder
+## would ever see a margin.
 
 # --- tunables (move to defs_econ)
 const ENTRY_FIRST_Q := 1
@@ -49,6 +52,8 @@ var expanded := 0                    # expansions started
 var no_site := 0                     # entries skipped: zoned land full / no deposit
 
 var _sec_of := PackedInt64Array()    # good -> first sector making it, -1
+var _cg := -1                        # "constr" good
+var _crew_px := 0                    # this quarter: crews' cost per builder-hour while crews build (0 = none)
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -61,6 +66,8 @@ func reset() -> void:
 	bought = 0
 	expanded = 0
 	no_site = 0
+	_crew_px = 0
+	_cg = DE.good("constr")
 	if _sec_of.is_empty():
 		_sec_of = F.filled(DE.G, -1)
 		for si in ns:
@@ -100,7 +107,11 @@ func quarter(q: int) -> void:
 		unmet[g] = dsum * m.short_bp[g] / DE.BP
 	# Work the in-house crews are doing is latent demand for a builder firm (spread over CREW_DAYS).
 	var cg := DE.good("constr")
-	unmet[cg] += e.construction.crew_backlog_h() / CREW_SPREAD_D
+	var backlog: int = e.construction.crew_backlog_h()
+	unmet[cg] += backlog / CREW_SPREAD_D
+	_crew_px = 0
+	if backlog > 0:
+		_crew_px = _wage_mix(e, _sec_of[cg]) * int(fm.CREW_WAGE_BP) / DE.BP / maxi(1, int(e.construction.CREW_H_PER_DAY))
 	var derived := F.zeros(DE.G)
 	var order := DE.chain_order()
 	for i in range(order.size() - 1, -1, -1):
@@ -178,6 +189,8 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	var m = e.market
 	var g: int = fm.s_g[si]
 	var price: int = m.prices[g]
+	if _crew_px > price and g == _cg:
+		price = _crew_px
 	var vc: int = wmix / maxi(1, fm.s_upd[si])
 	for k in fm.s_nin[si]:
 		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
