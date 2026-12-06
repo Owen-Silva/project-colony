@@ -137,6 +137,7 @@ var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var minimap                   # game/minimap.gd (map lane) or null
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -183,6 +184,9 @@ func _ready() -> void:
 	hero_sprite = colony_view.hero_node
 	selection = preload("res://game/selection_layer.gd").new()   # lane orders
 	selection.setup(self)
+	ground_items = preload("res://game/ground_items_layer.gd").new()   # lane hauling: piles + carriers (view only)
+	ground_items.setup(self)
+	# HOOK breakfx: world_root.move_child(break_fx, ground_items.get_index()); ground_items.hide_trunk = func(t: Vector2i) -> bool: return break_fx.handle_at(t) != 0; break_fx.felled.connect(func(t: Vector2i, h: int) -> void: break_fx.release(h); ground_items.refresh_tile(t))
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
