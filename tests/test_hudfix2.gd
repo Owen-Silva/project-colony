@@ -94,7 +94,7 @@ func scene_test_hudfix2_recent_strip_on_bar_row(t) -> void:
 	t.check(left <= 320.0 - 2.0, "strip left end %.1f art px left of the centre: off a 640-art-px screen" % left)
 	t.check(right >= 117.0, "strip right edge %.1f" % right)
 	# the column above the bar holds only the hand's name now: below the side row
-	var col_top := (vp.y - hc._hotbar_col.get_global_rect().position.y) / k
+	var col_top: float = (vp.y - hc._hotbar_col.get_global_rect().position.y) / k
 	t.check(col_top <= 58.0, "bottom column reaches %.1f art px up (into / over the side row)" % col_top)
 	# readable: the same 24-art-px wells as the bar
 	var w0: Rect2 = hc.menu_bar._recent_slots[0].get_global_rect()
@@ -103,4 +103,24 @@ func scene_test_hudfix2_recent_strip_on_bar_row(t) -> void:
 	t.check(hc._hotbar_rect().encloses(sr), "the HUD's bottom-cluster rect leaves the strip out")
 	m.set_hand("")
 	t.check(not hc.menu_bar.recent_box.visible, "strip shown with an empty hand")
+	m.queue_free()
+
+# --- bug 3: the map's 1 px vertical line ----------------------------------------------------------------
+
+## The line was the colony's build-radius square (white 25 %, 1 px), drawn on every map frame: 2 x 64 tiles
+## across, so at 3..8 px per tile only one or two of its sides were on screen (cloud shots: x = 960 +- 64 x ppt
+## at 1080p). It now shows only while a building is being placed from the map, on whole pixels.
+func scene_test_hudfix2_map_colony_outline_only_when_placing(t) -> void:
+	var m = t._new_main()
+	m.open_map()
+	var v = m.map_view
+	v.ghost = []
+	t.check(not v.colony_outline_rect().has_area(), "colony outline drawn with nothing being placed")
+	v.ghost = ["campfire", m.sim.colony.home, true]
+	var r: Rect2 = v.colony_outline_rect()
+	t.check(r.has_area(), "no colony outline while placing")
+	t.check(is_equal_approx(r.size.x, roundf(2.0 * Defs.COLONY_RADIUS * v.ppt)) and is_equal_approx(fposmod(r.position.x, 1.0), 0.5),
+		"outline %s not the radius square on whole px (ppt %s)" % [r, v.ppt])
+	v.ghost = []
+	m.close_map()
 	m.queue_free()

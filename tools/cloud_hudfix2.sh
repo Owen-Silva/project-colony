@@ -10,6 +10,6 @@ $G --headless --path . --import >/dev/null 2>&1
 for R in 1280x720 1366x768 1920x1080; do
 	H=${R#*x}
 	$G --path . --rendering-driver opengl3 --resolution $R -s tools/hudfix2_shots.gd -- --no-title --seed=${SEED:-77} --out=shots --tag=${TAG}_$H 2>&1 \
-		| grep -E "HUDFIX2|SCRIPT ERROR|already connected" | head -40
+		> run_$H.log 2>&1; grep -E "HUDFIX2|SCRIPT ERROR" run_$H.log | grep -v "SHOT shots/map" | head -40; echo "HUDFIX2 already-connected lines ($H): $(grep -c "already connected" run_$H.log)"
 done
 ls shots | head -80
