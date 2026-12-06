@@ -198,7 +198,7 @@ func land_of(id: int) -> Array:
 			f += int(_FOOD_SCORE[tt])
 			m += int(_MAT_SCORE[tt])
 			n += 1
-	return [50 + f * 80 / (n * 100), 40 + m * 100 / (n * 100)]
+	return [40 + f * 75 / (n * 100), 40 + m * 100 / (n * 100)]
 
 func summary(id: int) -> Dictionary:
 	return life.summary(id, now()) if life != null else {}

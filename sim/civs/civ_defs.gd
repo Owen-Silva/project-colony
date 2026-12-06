@@ -97,9 +97,14 @@ const PEOPLE_PER_BUILDING_PCT := 25  # walkers per visible building (percent), b
 ## sim/civs/life_constants.gd). Units inside the macro sim: people x1000 ("pm"), food in milli-rations
 ## (one ration = an adult's food for a day), goods in milli-units, wealth in milli-coins.
 const LIFE_PHASE0 := 600             # tick within the day of the first civ's step; the rest spread evenly
-const TECH_YIELD := [175, 195, 215, 240, 265]   # rations x100 one farmer makes a day (land 100, rain 100)
+## Rations x100 one farmer makes a day (land 100, rain 100): normal years need ~85% of the workforce on
+## the fields in the stone age, ~50% in early industry, so droughts bite early tiers hardest.
+const TECH_YIELD := [161, 175, 196, 228, 274]
+const TECH_POP := [0, 20, 50, 120, 250]          # people a civ needs before its next tier can come
 const SEASON_FOOD_PCT := [90, 115, 145, 30]     # spring, summer, autumn (harvest), winter
-const DROUGHT_SENS := [100, 90, 75, 60, 45]     # % of a rain shortfall that reaches the harvest (irrigation)
+## % of a rain shortfall that reaches the harvest: foragers have many foods (60), early farmers live
+## or die by one crop (90), irrigation dampens it from the iron age on.
+const DROUGHT_SENS := [60, 90, 75, 60, 45]
 const WET_GAIN_DIV := 4              # rain above 100% adds (rain - 100) / this % to the harvest
 const GOODS_YIELD := [70, 90, 110, 135, 160]    # goods x100 one crafter makes a day (materials 100)
 const GOODS_NEED := [6, 9, 13, 17, 22]          # goods x100 a person uses a day (tools, cloth, pots)
@@ -111,8 +116,8 @@ const LAND_WORKERS_PCT := 60         # farmers the land feeds at full yield = ro
 const CROWD_YIELD_PCT := 20          # what a farmer beyond that adds (crowded land)
 const ROOM_PER_TECH_PCT := 20        # room (homes + land) gained per tech tier since the start
 const FARM_SHARE_MIN := 30           # % of the workforce on food (rest make goods)
-const FARM_SHARE_MAX := 95
-const FARM_SHARE_STEP := 15          # how far the share moves in a day
+const FARM_SHARE_MAX := 90
+const FARM_SHARE_STEP := 5           # how far the share moves in a day (crops are planted: slow)
 const FAMINE_DEATH_PCT := 8          # adults dying per day at 100% unmet food (elders, children: x2)
 const COLLAPSE_POP := 6              # below this many people a civ falls: its settlements become ruins
 const RUIN_FADE_DAYS := 72           # abandoned buildings of a shrunk town fade over ~6 years
@@ -138,11 +143,12 @@ const MIGRATION_RANGE := 3000        # tiles a group will walk to another civ
 const MIGRATION_DESTS := 8           # nearest civs a group weighs (plus the player)
 const PLAYER_MIGRATION_RANGE := 2600 # tiles from the player's colony a civ must be to send it people
 const MIGRANT_TILES_PER_DAY := 600
-const MIN_GROUP := 4                 # people: emigrants gather until a group this big sets off
+const MIN_GROUP := 3                 # people: emigrants gather until a group this big sets off
 const MIN_PULL := 35                 # destination pull (0..100) needed; also must beat home by PULL_MARGIN
 const PULL_MARGIN := 10
 const MAX_TRIES := 3                 # destinations a refused group tries before it walks home
 const EMIG_PERMILLE := {"famine": 40, "crash": 15, "unrest": 15}   # of the population a day
-const CROWD_LEAVE_PCT := 20          # of the people over room, a day
+const CROWD_PCT := 90                # population over this % of room: the young look for room elsewhere
+const CROWD_LEAVE_PCT := 10          # of the people over that line, a day (only if somewhere is better)
 const CIV_EVENTS_KEEP := 6
 const NEWS_KEEP := 48

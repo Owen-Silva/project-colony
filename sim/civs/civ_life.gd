@@ -9,7 +9,7 @@ extends RefCounted
 ## step(tick, colony) only when a civ's day or a migrant group's arrival is due.
 ##
 ## A civ's day, in order (integer maths only; ids sorted wherever order matters; no sim.rng):
-##  1 tech from its fixed schedule; season and the region's rain (weather: a hash of region, year,
+##  1 tech: the next tier on its fixed schedule once the civ has TECH_POP people; season and the region's rain (weather: a hash of region, year,
 ##    season: the one outside cause; everything else follows from it).
 ##  2 labour: workers = adults + elders at half pace; the farm share moves toward what feeds everyone
 ##    plus a seasonal reserve (fills up for winter), the rest make goods.
@@ -56,6 +56,7 @@ var next_due := 0                # earliest tick with work (a civ's day or an ar
 var steps := 0                   # civ-days run (tests, bench)
 var trades := 0                  # caravans that moved something
 var player_received := 0         # people the player's families accepted
+var event_counts := {}           # kind -> events since this object was made (stats, soaks; not saved)
 var rain_override := -1          # tests only: force every region's rain (%); -1 = weather
 var rain_civ := {}               # tests only: civ id -> forced rain (%) over that civ
 var _gid := 0
@@ -145,7 +146,7 @@ func add_civ(id: int, info: Dictionary) -> void:
 	c.wealth = pop * (1 + c.tech0)
 	c.peak = pop
 	civ[id] = c
-	c.tech = _tech_at(c, 0)
+	c.tech = c.tech0
 	var need := _food_need(c)
 	c.need = need
 	c.gneed = _goods_need(c)
@@ -252,10 +253,13 @@ func _day(c: CS, t: int, colony) -> void:
 		c.peak = maxi(0, c.peak - c.peak / CD.RUIN_FADE_DAYS)   # ruins crumble (view)
 		return
 	# 1 tech, season, weather
-	var tech := _tech_at(c, t)
-	if tech > c.tech:
-		_event(c, t, "tech", "%s entered the %s" % [c.name, CD.TECH_NAMES[tech]])
-	c.tech = tech
+	# a new tier comes on its schedule (CivGen tech steps) once there are enough people to carry it
+	var tech := c.tech
+	var k := tech - c.tech0
+	if tech < CD.TECH_MAX and k < c.steps_at.size() and t >= int(c.steps_at[k]) and _pop(c) >= int(CD.TECH_POP[tech + 1]) * 1000:
+		tech += 1
+		c.tech = tech
+		_event(c, t, "tech", "%s became a kingdom" % c.name if tech == 3 else "%s reached %s" % [c.name, ["the stone age", "early farming", "the iron age", "", "early industry"][tech]])
 	var season := LC.season_of(t)
 	var rain := int(rain_civ[c.id]) if rain_civ.has(c.id) else rain_pct(t, c.x, c.y)
 	var rain_eff := 100 - (100 - rain) * int(CD.DROUGHT_SENS[tech]) / 100 if rain < 100 else 100 + (rain - 100) / CD.WET_GAIN_DIV
@@ -370,9 +374,9 @@ func _day(c: CS, t: int, colony) -> void:
 	if short > 0:
 		reason = "famine"
 		leave = pop * int(CD.EMIG_PERMILLE.famine) / 1000
-	elif pop > room:
-		reason = "overcrowding"
-		leave = (pop - room) * CD.CROWD_LEAVE_PCT / 100
+	elif pop > room * CD.CROWD_PCT / 100:
+		reason = "overcrowding"          # no land or homes for the young: they look for room elsewhere
+		leave = (pop - room * CD.CROWD_PCT / 100) * CD.CROWD_LEAVE_PCT / 100
 	elif t - c.crash_t < CD.CRASH_DAYS * LC.DAY_TICKS:
 		reason = "crash"
 		leave = pop * int(CD.EMIG_PERMILLE.crash) / 1000
@@ -380,7 +384,7 @@ func _day(c: CS, t: int, colony) -> void:
 		reason = "unrest"
 		leave = pop * int(CD.EMIG_PERMILLE.unrest) / 1000
 	if reason == "":
-		c.emig_acc = 0
+		c.emig_acc /= 2                  # the push has passed: most of those ready to go stay
 	else:
 		c.emig_acc = c.emig_acc + leave
 		c.emig_reason = reason
@@ -552,7 +556,7 @@ func _check_crash(c: CS, t: int) -> void:
 		var why := "no one had a surplus to sell"
 		if c.partner >= 0:
 			var p: CS = civ[c.partner]
-			why = "%s %s" % [p.name, "has fallen" if not p.alive else ("is starving" if p.short > 0 else "has nothing left to sell")]
+			why = "%s %s" % [p.name, "has fallen" if not p.alive else ("is starving" if p.short > 0 else "had no surplus to spare")]
 		_event(c, t, "crash", "Crash in %s: its imports stopped (%s)" % [c.name, why])
 	c.imp_avg = c.imp_avg + (c.imp - c.imp_avg) / 4
 
@@ -743,13 +747,6 @@ func _collapse(c: CS, t: int, colony) -> void:
 
 # --- State helpers ----------------------------------------------------------------------------
 
-func _tech_at(c: CS, t: int) -> int:
-	var tech := c.tech0
-	for at in c.steps_at:
-		if t >= int(at):
-			tech += 1
-	return mini(tech, CD.TECH_MAX)
-
 static func _pop(c: CS) -> int:
 	return c.ch + c.ad + c.el
 
@@ -788,6 +785,7 @@ func _event(c: CS, t: int, kind: String, text: String) -> void:
 	ev.append([t, kind, text])
 	if ev.size() > CD.CIV_EVENTS_KEEP:
 		ev.pop_front()
+	event_counts[kind] = int(event_counts.get(kind, 0)) + 1
 	news.append([t, c.id, kind, text])
 	if news.size() > CD.NEWS_KEEP:
 		news.pop_front()
