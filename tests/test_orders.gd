@@ -1503,3 +1503,41 @@ func test_integ3_merged_state_deterministic_and_saves(t) -> void:
 	var cs := JSON.stringify(s.civs.to_save())
 	t.check(cs == JSON.stringify(o.civs.to_save()) and cs == JSON.stringify(l.civs.to_save()), "civs (with life) differ between runs / after load")
 	t.check(stepped and JSON.stringify(s.civs.to_save().get("life")) != life0, "civ life never stepped in the run (test setup: due %d, tick %d)" % [due0, s.tick])
+
+## Lane integ3: three 64 x 64 areas made in one tick list their tiles over a few ticks (SCAN_TILES a tick), end with
+## exactly the one-shot scan's lists, and a save taken mid-listing loads and finishes the same.
+func test_integ3_big_areas_listed_over_ticks(t) -> void:
+	var s = _new_sim()
+	var h: Vector2i = s.colony.home
+	var cs := Defs.CHUNK_SIZE
+	var rects: Array = []
+	for i in 3:
+		var x0 := posmod(h.x - 96 + i * 64, Defs.WORLD_W)
+		var y0 := clampi(h.y - 32, 0, Defs.WORLD_H - 64)
+		rects.append(Vector2i(x0, y0))
+		for cy in range(y0 / cs, (y0 + 63) / cs + 1):
+			for cx in range(x0 / cs, (x0 + 63) / cs + 1):
+				s.explore.masks[cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)] = -1
+		s.enqueue(Orders.cmd_area(s.tick, ["chop", "mine", "clear"][i], x0, y0, x0 + 63, y0 + 63))
+	for i in 3:
+		s.enqueue(Orders.cmd_edit(s.tick, "area_pause", i + 1, 1))   # (nobody takes a tile: the lists stay whole)
+	s.step()
+	t.check(s.orders.scan_spent <= Orders.SCAN_TILES, "the creation tick scanned %d tiles (cap %d)" % [s.orders.scan_spent, Orders.SCAN_TILES])
+	var listing := 0
+	for id in s.orders.areas:
+		if s.orders.areas[id].has("sy"):
+			listing += 1
+	t.check(listing >= 2, "big areas were listed in one tick (%d still listing)" % listing)
+	var d = JSON.parse_string(JSON.stringify(s.to_dict()))
+	var l = Sim.new()
+	l.from_dict(d)
+	var n := 0
+	while n < 20 and (s.orders._scanning or l.orders._scanning):
+		s.step(); l.step()
+		n += 1
+	t.check(not s.orders._scanning and n <= 7, "listing took %d more ticks" % n)
+	t.check(l.state_hash() == s.state_hash(), "a game saved mid-listing finished differently")
+	for i in 3:
+		var ar: Dictionary = s.orders.areas.get(i + 1, {})
+		var want := Orders._scan(s.colony, rects[i].x, rects[i].y, 64, 64, ["chop", "mine", "clear"][i], s.explore, {})
+		t.check(not ar.is_empty() and ar.left == want and not ar.has("sy") and not ar.has("why"), "area %d list differs from a one-shot scan (%d vs %d tiles)" % [i + 1, ar.get("left", []).size(), want.size()])

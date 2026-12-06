@@ -350,6 +350,7 @@ func _apply(cmd: Dictionary) -> void:
 
 func step() -> void:
 	apply_due()
+	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
 	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
 	prev_x = hero_x
 	prev_y = hero_y

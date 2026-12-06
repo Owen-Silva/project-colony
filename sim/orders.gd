@@ -65,6 +65,8 @@ const SPOT_RINGS := 6         # formation spots come from this many rings around
 const PROBE_EXPAND := 150     # orders2: A* expansions per tick for every ordered search together (~1.6 ms on the laptop)
 const SPREAD_RINGS := 4       # orders2: extra people on one tree / rock take a free one of that kind this near
 const PICK_VISITS := 1024     # orders2: listed tiles all area picks may go through per tick (the first pick always runs)
+const SCAN_TILES := 2048      # lane integ3: rect tiles new areas may scan per tick (three 64 x 64 at once were one ~13 ms
+                              # cloud tick even with the fast scan); the rest is listed over the next ticks (scan_more)
 const KINDS := ["chop", "mine", "gather", "clear"]          # lane command: area kinds
 const KIND_TILES := {"chop": [T.FOREST], "mine": [T.ROCK, T.BOULDER], "gather": [T.BUSH, T.RIPE]}   # clear = every gatherable
 const KIND_VERB := {"chop": "chop", "mine": "mine", "gather": "gather", "clear": "gather"}
@@ -79,6 +81,8 @@ var _open_dirty := true
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
 var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
 var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
+var scan_spent := 0           # lane integ3: rect tiles new areas scanned this tick (SCAN_TILES caps it)
+var _scanning := false        # lane integ3: some area is still listing its tiles (an "sy" key; derived, not saved)
 var _probes := {}             # id -> live search state (not saved: rebuilt from the order's "pr" on load)
 var _probe_tick := -1
 var _ready := {}              # id -> [start tile key, task, path]: a finished search, taken by Colony._go (path_for)
@@ -219,20 +223,67 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", ope
 	var h := mini(y1 - y0 + 1, AREA_MAX)
 	x0 = posmod(x0, Defs.WORLD_W)
 	var why := {}
-	var left := _scan(c, x0, y0, w, h, kind, _ex, why)
-	if left.is_empty():
+	var rows := _scan_rows(c, w, h)            # lane integ3: a big area lists the rest of its rows in scan_more
+	var left := _scan(c, x0, y0, w, rows, kind, _ex, why)
+	if rows >= h and left.is_empty():
 		c._event(_nothing_msg(c, kind, why))
 		return
-	if why.has("fog"):
-		c._event("Unexplored land left out of the area")
 	var ar := {"id": next_area, "x": x0, "y": y0, "w": w, "h": h, "left": left, "members": [],
 		"kind": kind, "prio": prio, "paused": 0, "open": 1 if open else 0}
+	if rows < h:
+		ar["sy"] = rows                        # next row offset to list (saved; absent = fully listed)
+		ar["why"] = why
+		_scanning = true
+	elif why.has("fog"):
+		c._event("Unexplored land left out of the area")
 	areas[next_area] = ar
 	next_area += 1
 	_open_dirty = true
 	for id in ids:
 		_assign(c, id, {"k": "area", "area": int(ar.id)})
 		ar.members.append(id)
+
+## Lane integ3: rows of a w-wide rect this tick's scan budget allows (0 when spent; at most h).
+func _scan_rows(c, w: int, h: int) -> int:
+	_budget_tick(c)
+	var rows := mini(h, maxi(0, SCAN_TILES - scan_spent) / maxi(1, w))
+	scan_spent += rows * w
+	return rows
+
+## Lane integ3 (Sim.step, every tick after the commands): areas still listing their tiles go on, oldest first,
+## within this tick's SCAN_TILES. When one is done: nothing listed = the message and the area goes (its people
+## back to their jobs); unexplored tiles left out = a message. Deterministic (sorted ids, tick budget).
+func scan_more(sim) -> void:
+	if not _scanning:
+		return
+	var c = sim.colony
+	_ex = sim.get("explore")
+	var any := false
+	for id in _sorted(areas):
+		var ar = areas.get(id)
+		if ar == null or not ar.has("sy"):
+			continue
+		var sy := int(ar.sy)
+		var rows := _scan_rows(c, int(ar.w), int(ar.h) - sy)
+		if rows <= 0:
+			any = true
+			break
+		var why: Dictionary = ar.get("why", {})
+		ar.left.append_array(_scan(c, int(ar.x), int(ar.y) + sy, int(ar.w), rows, String(ar.kind), _ex, why))
+		if sy + rows < int(ar.h):
+			ar.sy = sy + rows
+			ar.why = why
+			any = true
+			continue
+		ar.erase("sy")
+		ar.erase("why")
+		version += 1
+		if ar.left.is_empty():
+			c._event(_nothing_msg(c, String(ar.kind), why))
+			_remove(c, ar)
+		elif why.has("fog"):
+			c._event("Unexplored land left out of the area")
+	_scanning = any
 
 ## Every tile of the rect (x wraps across the seam) that fits the kind, in row order (the same list as calling
 ## fits() per tile). Perf (lane command bench: three 64 x 64 scans were one ~29 ms cloud tick): reads each chunk
@@ -342,6 +393,8 @@ func _set_kind(c, ar: Dictionary, kind: String) -> void:
 	ar.kind = kind
 	ar.left = left
 	ar.erase("full")
+	ar.erase("sy")                             # (lane integ3: the new kind's list is complete)
+	ar.erase("why")
 	_cancel(c, ar, true)
 
 ## Stop the searches and walks on this area (only those on tiles that no longer fit its kind when `misfits`).
@@ -459,7 +512,7 @@ func tick(c) -> void:
 			i += 1
 		if i > 0:
 			ar.left = left.slice(i)
-		if ar.left.is_empty():
+		if ar.left.is_empty() and not ar.has("sy"):   # (lane integ3: not while it is still listing its tiles)
 			_finish(c, ar)
 
 # --- Deciding (Colony._think) -----------------------------------------------------------------------
@@ -511,7 +564,7 @@ func think(c, a: Dictionary) -> bool:
 					var task := _gather_task(c, tk)
 					task["ar"] = int(ar.id)          # lane command: Remove / Change type find the people on it
 					return _launch(c, a, o, task)
-				if not ar.left.is_empty():   # the last ones are being worked by the others
+				if not ar.left.is_empty() or ar.has("sy"):   # the last ones are being worked by the others (or still listing)
 					a.wait = RECHECK
 					return true
 				_finish(c, ar)
@@ -727,6 +780,7 @@ func _budget_tick(c) -> void:
 		_probe_tick = int(c.tick)
 		probe_spent = 0
 		pick_spent = 0
+		scan_spent = 0
 
 static func _here(a: Dictionary) -> int:
 	return Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
@@ -1117,6 +1171,9 @@ func from_dict(d) -> void:
 		areas[int(ar.id)] = ar
 	for e in d.get("free", []):
 		free[int(e[0])] = _ints(e[1])
+	_scanning = false
+	for id in areas:
+		_scanning = _scanning or areas[id].has("sy")
 
 func canonical() -> String:
 	return JSON.stringify(to_dict(), "", true)
