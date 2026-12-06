@@ -343,7 +343,7 @@ static func _warn(l: Label, on: bool) -> void:
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
 static func status_text(c) -> String:
-	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.idle_count(), c.stock_total(), c.capacity()]
+	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
 	if c.productivity() < 100:

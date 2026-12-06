@@ -132,7 +132,7 @@ func refresh(sim) -> void:
 	var c = sim.colony
 	clock_label.text = SurvivalHud.clock_text(int(sim.day), int(sim.day_time))
 	var pop := int(c.population())
-	var idle := int(c.idle_count())
+	var idle := int(c.orders.idle_count(c) if c.orders != null else c.idle_count())   # ordered people are not idle (lane orders2)
 	_put("Colonists", str(pop))
 	_put("Working", str(pop - idle))
 	_put("Idle", str(idle))
