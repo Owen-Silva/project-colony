@@ -26,6 +26,7 @@ const PRICE_LOG_BP := 200             # PRICE_MOVE news once a good's unlogged d
 const RETAIL_MIN_BP := 800
 const RETAIL_MAX_BP := 3500
 const RETAIL_STEP_BP := 25
+const IDLE_OK_BP := 2000              # services: up to 20 % of the day's capacity unsold is normal (no glut)
 const PH_DAYS := 32                   # daily close price ring (charts, 7-day moves, CPI attribution)
 
 const _CAT_TAG := [DE.Tag.SALE_CONSUMER, DE.Tag.SALE_B2B, DE.Tag.SALE_B2B, DE.Tag.SALE_GOV, DE.Tag.SALE_EXPORT]
@@ -61,6 +62,7 @@ var bq := PackedInt64Array()          # queued B2B bids, flat [g, buyer, qty, ca
 var fl := PackedInt64Array()          # filled bids waiting for take_filled, flat [buyer, g, qty]
 
 # --- Derived (rebuilt on load; never saved) ----------------------------------------------------------------------
+var idle_bp := PackedInt64Array()     # services: share of today's capacity that went unsold (then expired)
 var terms := PackedInt64Array()       # last daily terms per good, flat g * 4: short, glut, cost, comp (bp)
 var anchor_lab := PackedInt64Array()  # labour part of the cost anchor per unit
 var anchor_mat := PackedInt64Array()  # materials part
@@ -101,6 +103,7 @@ func reset() -> void:
 	_derive()
 
 func _derive() -> void:
+	idle_bp = F.zeros(DE.G)
 	terms = F.zeros(DE.G * 4)
 	anchor_lab = F.zeros(DE.G)
 	anchor_mat = F.zeros(DE.G)
@@ -365,6 +368,8 @@ func update_prices_day(_d: int) -> void:
 		for k in DE.CAT_COUNT:
 			dem_cat[g * DE.CAT_COUNT + k] = F.ema(dem_cat[g * DE.CAT_COUNT + k], dcat_d[g * DE.CAT_COUNT + k], SALES_EMA_BP)
 		var unmet := F.ratio_bp(ordered_d[g] - sold_d[g], ordered_d[g]) if ordered_d[g] > 0 else 0
+		if DE.GOOD_SERVICE[g]:
+			_expire(g)
 		short_bp[g] = F.ema(short_bp[g], unmet, SHORT_EMA_BP)
 		# Cost anchor at today's wages and input prices (inputs are earlier in chain order, so already updated).
 		var lab := 0
@@ -391,7 +396,7 @@ func update_prices_day(_d: int) -> void:
 	var old_r := retail_bp
 	if short_bp[rg] > 500:
 		retail_bp = mini(RETAIL_MAX_BP, retail_bp + RETAIL_STEP_BP)
-	elif _cover(rg) > COVER_TARGET_D * 100:
+	elif idle_bp[rg] > IDLE_OK_BP:
 		retail_bp = maxi(RETAIL_MIN_BP, retail_bp - RETAIL_STEP_BP)
 	if retail_bp != old_r and (retail_bp % 250 == 0):
 		e.news.log(DE.NewsKind.PRICE_MOVE, rg, DE.Cause.SHORTAGE if retail_bp > old_r else DE.Cause.GLUT,
@@ -402,6 +407,16 @@ func update_prices_day(_d: int) -> void:
 	_compact()
 	_push_ph()
 
+## A service cannot be stored: what was not sold today expires (the idle share is its glut signal).
+func _expire(g: int) -> void:
+	idle_bp[g] = F.ratio_bp(sup_tot[g], added_d[g]) if added_d[g] > 0 else 0
+	idle_bp[g] = mini(idle_bp[g], DE.BP)
+	var q: PackedInt64Array = selq[g]
+	for j in q.size():
+		q[j] = 0
+	selq[g] = q
+	sup_tot[g] = 0
+
 ## Days of sales on offer x 100.
 func _cover(g: int) -> int:
 	return sup_tot[g] * 100 / maxi(1, sales_ema[g])
@@ -411,6 +426,8 @@ func _move_price(e, g: int) -> void:
 	var cov := _cover(g)
 	var tgt := COVER_TARGET_D * 100
 	var glut: int = clampi((cov - tgt) * DE.BP / tgt, 0, DE.BP) if sup_tot[g] > 0 else 0
+	if DE.GOOD_SERVICE[g]:
+		glut = clampi((idle_bp[g] - IDLE_OK_BP) * DE.BP / (DE.BP - IDLE_OK_BP), 0, DE.BP)
 	var t_short := F.mulbp(short_bp[g], K_SHORT_BP)
 	var t_glut := -F.mulbp(glut, K_GLUT_BP)
 	var aim: int = F.mulbp(ref_cost[g], DE.BP + MIN_MARGIN_BP)
