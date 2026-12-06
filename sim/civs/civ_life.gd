@@ -57,6 +57,7 @@ var steps := 0                   # civ-days run (tests, bench)
 var trades := 0                  # caravans that moved something
 var player_received := 0         # people the player's families accepted
 var event_counts := {}           # kind -> events since this object was made (stats, soaks; not saved)
+var player_trades := 0           # player_trade calls since this object was made (tests; not saved)
 var rain_override := -1          # tests only: force every region's rain (%); -1 = weather
 var rain_civ := {}               # tests only: civ id -> forced rain (%) over that civ
 var _gid := 0
@@ -792,6 +793,26 @@ func _event(c: CS, t: int, kind: String, text: String) -> void:
 	news.append([t, c.id, kind, text])
 	if news.size() > CD.NEWS_KEEP:
 		news.pop_front()
+
+# --- Player trade (lane trade's caravans; civs.player_trade wraps this) ------------------------
+
+## The player's trade with civ `id` lands in its macro stocks: food_pm / goods_pm (pm of the civ's food /
+## goods: + what it received from the player, - what it gave) and coin_mills (its wealth: + received, - paid).
+## Each stock floors at 0; a 0 amount leaves its stock untouched. Integer only, no dice, no event, nothing
+## else changes: the civ's next day (prices, hunger, its own trade) sees the new stocks. `_t` = the tick of
+## the swap (kept in the signature for later bookkeeping). false = no such civ (nothing changed).
+func player_trade(id: int, food_pm: int, goods_pm: int, coin_mills: int, _t: int) -> bool:
+	if not civ.has(id):
+		return false
+	var c: CS = civ[id]
+	if food_pm != 0:
+		c.food = maxi(0, c.food + food_pm)
+	if goods_pm != 0:
+		c.goods = maxi(0, c.goods + goods_pm)
+	if coin_mills != 0:
+		c.wealth = maxi(0, c.wealth + coin_mills)
+	player_trades += 1
+	return true
 
 # --- Read API (civs.gd wraps these) -----------------------------------------------------------
 

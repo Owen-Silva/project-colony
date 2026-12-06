@@ -22,6 +22,8 @@ extends RefCounted
 ##   summary(id) -> CivLife.summary (population by band, food/goods stock, surplus/shortage lists, wealth,
 ##       stability, mood + cause line, prices, recent events with causes, totals)
 ##   prices(id) -> {"food": coins per 100, "goods": coins per 100, "money": bool (coin; else barter)}
+##   player_trade(id, food_pm, goods_pm, coin_mills, tick) -> bool: the player's trade lands in the civ's stocks
+##       (the only way sim/trade.gd changes a civ)
 ##   news(n) -> last n events, every civ: [{tick, civ, kind, text}], newest last
 ##   groups_on_road() -> migrant groups walking now: [{from, to (-1 = the player), adults, children,
 ##       elders, reason, arrive (tick), home (walking back)}]
@@ -202,6 +204,15 @@ func land_of(id: int) -> Array:
 
 func summary(id: int) -> Dictionary:
 	return life.summary(id, now()) if life != null else {}
+
+## The player's trade with civ `id` (lane trade's caravans call this at each swap; trade never writes
+## civs.life itself): food_pm / goods_pm = pm of the civ's food / goods it received (+) or gave (-),
+## coin_mills = coin it received (+) or paid (-). Lands in its macro stocks (each floors at 0) through
+## CivLife.player_trade. false = no life yet or no such civ (nothing changed).
+func player_trade(id: int, food_pm: int, goods_pm: int, coin_mills: int, tick: int) -> bool:
+	if life == null:
+		return false
+	return life.player_trade(id, food_pm, goods_pm, coin_mills, tick)
 
 func prices(id: int) -> Dictionary:
 	var s := summary(id)
