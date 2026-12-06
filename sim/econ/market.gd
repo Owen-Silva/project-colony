@@ -61,7 +61,7 @@ var sel: Array = []                   # per good: PackedInt64Array of seller acc
 var selq: Array = []                  # per good: PackedInt64Array of units on offer, parallel to sel[g]
 var sup_tot := PackedInt64Array()     # per good: units on offer (sum of selq[g])
 var bq := PackedInt64Array()          # queued B2B bids, flat [g, buyer, qty, cat] (cleared in slot 2)
-var fl := PackedInt64Array()          # filled bids waiting for take_filled, flat [buyer, g, qty]
+var fl := PackedInt64Array()          # filled bids waiting for take_filled, dense buyer * G + g (units)
 
 # --- Derived (rebuilt on load; never saved) ----------------------------------------------------------------------
 var idle_bp := PackedInt64Array()     # services: share of today's capacity that went unsold (then expired)
@@ -233,15 +233,12 @@ func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:
-	var i := 0
-	while i < fl.size():
-		if fl[i] == buyer_acct and fl[i + 1] == g:
-			var x: int = fl[i + 2]
-			for k in 3:
-				fl.remove_at(i)
-			return x
-		i += 3
-	return 0
+	var i := buyer_acct * DE.G + g
+	if buyer_acct < 0 or g < 0 or g >= DE.G or i >= fl.size():
+		return 0
+	var x: int = fl[i]
+	fl[i] = 0
+	return x
 
 ## Slot 2: queued bids cleared good by good in DE.chain_order() (raw -> final), all bidders of a good rationed together.
 func clear_b2b_hour(_h: int) -> void:
@@ -249,13 +246,18 @@ func clear_b2b_hour(_h: int) -> void:
 		return
 	var queue := bq
 	bq = PackedInt64Array()
+	var by_g: Array = []
+	for g in DE.G:
+		by_g.append(PackedInt64Array())
+	for i in range(0, queue.size(), 4):
+		var lst: PackedInt64Array = by_g[queue[i]]
+		lst.append(i)
+		by_g[queue[i]] = lst
 	for g in _chain:
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
-		for i in range(0, queue.size(), 4):
-			if queue[i] != g:
-				continue
+		for i in by_g[g]:
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
 			var k := buyers.size()
@@ -272,11 +274,13 @@ func clear_b2b_hour(_h: int) -> void:
 				_fill(buyers[j], g, got[j])
 
 func _fill(acct: int, g: int, x: int) -> void:
-	for i in range(0, fl.size(), 3):
-		if fl[i] == acct and fl[i + 1] == g:
-			fl[i + 2] += x
-			return
-	fl.append_array(PackedInt64Array([acct, g, x]))
+	var i := acct * DE.G + g
+	if fl.size() <= i:
+		var old := fl.size()
+		fl.resize((acct + 1) * DE.G)
+		for k in range(old, fl.size()):
+			fl[k] = 0
+	fl[i] += x
 
 ## Units buyer can pay for at unit mills (GOV and FOREIGN may overdraw; everyone else stops at zero).
 func _afford(acct: int, qty: int, unit: int) -> int:
@@ -546,14 +550,20 @@ func to_dict() -> Dictionary:
 		var a: PackedInt64Array = sel[g]
 		var q: PackedInt64Array = selq[g]
 		for i in a.size():
-			off.append_array([g, a[i], q[i]])
+			if q[i] > 0:
+				off.append_array([g, a[i], q[i]])
+	var fills: Array = []
+	for i in fl.size():
+		if fl[i] != 0:
+			fills.append_array([i / DE.G, i % DE.G, fl[i]])
 	return {"price": F.unpack(prices), "ref_cost": F.unpack(ref_cost), "short_bp": F.unpack(short_bp),
 		"sales_ema": F.unpack(sales_ema), "supply_ema": F.unpack(supply_ema), "dem_cat": F.unpack(dem_cat),
 		"sold_d": F.unpack(sold_d), "ordered_d": F.unpack(ordered_d), "added_d": F.unpack(added_d),
 		"hh_d": F.unpack(hh_d), "dcat_d": F.unpack(dcat_d), "sold_pd": F.unpack(sold_pd), "hh_pd": F.unpack(hh_pd),
 		"val_pd": F.unpack(val_pd), "val_d": F.unpack(val_d), "drift": F.unpack(drift_bp), "cause": F.unpack(cause),
 		"move": F.unpack(move_bp), "retail_bp": retail_bp, "ph": F.unpack(ph), "ph_head": ph_head, "ph_n": ph_n,
-		"off": off, "bq": F.unpack(bq), "fl": F.unpack(fl)}
+		"off": off, "bq": F.unpack(bq), "fl": fills, "terms": F.unpack(terms), "a_lab": F.unpack(anchor_lab),
+		"a_mat": F.unpack(anchor_mat), "idle": F.unpack(idle_bp)}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -584,7 +594,13 @@ func from_dict(d: Dictionary) -> void:
 		supply_add(int(off[i + 1]), int(off[i]), int(off[i + 2]))
 	added_d = F.pack(d.get("added_d", []), DE.G)
 	bq = F.pack(d.get("bq", []))
-	fl = F.pack(d.get("fl", []))
+	var fills: Array = d.get("fl", [])
+	for i in range(0, fills.size() - 2, 3):
+		_fill(int(fills[i]), int(fills[i + 1]), int(fills[i + 2]))
+	terms = F.pack(d.get("terms", []), DE.G * 4)
+	anchor_lab = F.pack(d.get("a_lab", []), DE.G)
+	anchor_mat = F.pack(d.get("a_mat", []), DE.G)
+	idle_bp = F.pack(d.get("idle", []), DE.G)
 
 func snapshot_part() -> Dictionary:
 	var cover := PackedInt64Array()

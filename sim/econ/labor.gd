@@ -134,7 +134,7 @@ func match_day(_d: int) -> void:
 			if wk <= 0:
 				continue
 			var f_bp: int = clampi(DE.BP + 3 * (mk - em_wage[i]) * DE.BP / mk, 2000, 30000)
-			var q: int = wk * QUIT_BP / DE.BP * f_bp / DE.BP
+			var q: int = wk * QUIT_BP * f_bp / (DE.BP * DE.BP)
 			em_work[i] = wk - q
 			quits += q
 		pool += quits
