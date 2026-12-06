@@ -8,6 +8,7 @@ extends "res://sim/army/combat.gd"
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
+var _mbd := PackedInt32Array()     # morale_tick: squared distance of each _mbuf row
 
 func morale_tick(u: int, secs: int) -> void:
 	var st := state[u]
@@ -38,56 +39,93 @@ func morale_tick(u: int, secs: int) -> void:
 	spe[u] = spd[u] * int(AD.WOUND_SPEED_PCT[w]) / 100 * (20000 - fat[u]) / 20000
 	var sq := squad[u]
 	if sq >= 0:
-		spe[u] = spe[u] * int(AD.FORMS[squads.form[sq]].speed_pct) / 100
+		spe[u] = spe[u] * FORM_T[squads.form[sq] * FT_N + FT_SPEED] / 100
 	if (flags[u] & AD.F_NO_ROUT) != 0:
 		morale[u] = AD.MORALE_MAX
 		return
-	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy
+	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
+	# fine hash cells that reach the LOCAL_R disc keeps the standing rows within LOCAL_R (ids in _mbuf, squared
+	# distances in _mbd) and finds the nearest enemy; the sums run over those rows only.
 	var fu := faction[u]
-	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
+	var xu := x[u]
+	var yu := y[u]
+	var coh2 := AD.COHESION_R * AD.COHESION_R
+	var loc2 := AD.LOCAL_R * AD.LOCAL_R
+	var head: PackedInt32Array = spatial.fhead
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
+	var bt: int = spatial.bits
+	var cx := xu >> sh
+	var cy := yu >> sh
+	var fx := xu - (cx << sh)
+	var fy := yu - (cy << sh)
+	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
+	var hrow := fu * AD.FACTION_MAX
+	if _mbuf.size() < n:
+		_mbuf.resize(n)
+		_mbd.resize(n)
+	var nb := 0
+	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
+	var cf := -1
+	var cbest := loc2 + 1
+	for oy in range(-rr, rr + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
+		ey *= ey
+		if ey > loc2:
+			continue
+		var row := ((cy + oy) & msk) << bt
+		for ox in range(-rr, rr + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
+			if ex * ex + ey > loc2:
+				continue
+			var o := head[row | ((cx + ox) & msk)]
+			while o >= 0:
+				var so := state[o]
+				if so != AD.St.FREE and so != AD.St.DOWNED:
+					var dx := x[o] - xu
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[o], xu)
+					var dy := y[o] - yu
+					var d2 := dx * dx + dy * dy
+					if d2 <= loc2:
+						_mbuf[nb] = o
+						_mbd[nb] = d2
+						nb += 1
+						if HOS[hrow + faction[o]] != 0 and (d2 < cbest or (d2 == cbest and o < cf)):
+							cbest = d2
+							cf = o
+				o = nxt[o]
 	var friends := 0
 	var own := 0
 	var foe := 0
 	var foe_near := false
-	var coh2 := AD.COHESION_R * AD.COHESION_R
-	var loc2 := AD.LOCAL_R * AD.LOCAL_R
-	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
-	var cf := -1
-	var cbest := loc2 + 1
-	for i in cnt:
-		var o := _mbuf[i]
-		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(fu, faction[o]):
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		var d2 := dx * dx + dy * dy
-		if d2 < cbest or (d2 == cbest and o < cf):
-			cbest = d2
-			cf = o
 	var cu := cls[u]
 	var fcl := cls[cf] if cf >= 0 else cu
-	for i in cnt:
+	for i in nb:
 		var o := _mbuf[i]
-		var so := state[o]
-		if so == AD.St.FREE or so == AD.St.DOWNED:
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		var d2 := dx * dx + dy * dy
-		if d2 > loc2:
-			continue
-		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / maxi(1, cdmax[o])
-		if faction[o] == fu:
-			own += p * AD.counter(cls[o], fcl) / 100
-			if o != u and d2 <= coh2:
+		var cd := cdmax[o]
+		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+		var fo := faction[o]
+		if fo == fu:
+			own += p * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+			if o != u and _mbd[i] <= coh2:
 				friends += 1
-		elif AD.hostile(fu, faction[o]):
-			foe += p * AD.counter(cls[o], cu) / 100
+		elif HOS[hrow + fo] != 0:
+			foe += p * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
 			foe_near = true
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
-		t += int(AD.FORMS[squads.form[sq]].coh)
+		t += FORM_T[squads.form[sq] * FT_N + FT_COH]
 		var ld: int = squads.leader[sq]
 		if ld >= 0 and ld != u and state[ld] != AD.St.DOWNED and state[ld] != AD.St.FREE:
 			var lx := Defs.wrap_delta_sub(x[ld], x[u])
@@ -112,7 +150,7 @@ func morale_tick(u: int, secs: int) -> void:
 	t -= fl_pen
 	if own > 0 and foe > own:
 		var pen := mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / AD.OUTNUMBER_DIV)
-		if elev[u] > 0 or (los.walls != null and _by_wall(u)) or (sq >= 0 and int(AD.FORMS[squads.form[sq]].all_round) != 0):
+		if elev[u] > 0 or (los.walls != null and _by_wall(u)) or (sq >= 0 and FORM_T[squads.form[sq] * FT_N + FT_ALLR] != 0):
 			pen = pen * AD.FORTIFIED_OUTNUMBER_PCT / 100    # on high ground, at a wall or in closed ranks: numbers frighten less
 		t -= pen
 	t -= supp[u] * AD.SUPP_MORALE
@@ -147,19 +185,45 @@ func _by_wall(u: int) -> bool:
 	return false
 
 ## u breaks: drops its target and runs away from the nearest enemies (or to its squad's rally point).
+## One walk over the 3 x 3 hash cells sums the enemy offsets and applies the contagion to friends.
 func rout(u: int) -> void:
 	release_target(u)
 	state[u] = AD.St.ROUT
 	var sq := squad[u]
 	var ax := 0
 	var ay := 0
-	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
-	for i in cnt:
-		var o := _mbuf[i]
-		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(faction[u], faction[o]):
-			continue
-		ax += Defs.wrap_delta_sub(x[o], x[u]) >> 4
-		ay += (y[o] - y[u]) >> 4
+	var fu := faction[u]
+	var hrow := fu * AD.FACTION_MAX
+	var xu := x[u]
+	var yu := y[u]
+	# contagion: friends within 5 tiles lose 500 (once per break)
+	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := xu >> sh
+	var cy := yu >> sh
+	for oy in 3:
+		var row := ((cy + oy - 1) & msk) << bt
+		for ox in 3:
+			var o := head[row | ((cx + ox - 1) & msk)]
+			while o >= 0:
+				var so := state[o]
+				if so != AD.St.FREE and so != AD.St.DOWNED:
+					var fo := faction[o]
+					var dx := x[o] - xu
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[o], xu)
+					var dy := y[o] - yu
+					if fo == fu:
+						if o != u and dx * dx + dy * dy <= c2 and (flags[o] & AD.F_NO_ROUT) == 0:
+							morale[o] = maxi(0, morale[o] - AD.CONTAGION)
+					elif HOS[hrow + fo] != 0:
+						ax += dx >> 4
+						ay += dy >> 4
+				o = nxt[o]
 	var d := maxi(absi(ax), absi(ay)) + (mini(absi(ax), absi(ay)) * 106 >> 8)
 	if sq >= 0 and squads.rally_x[sq] >= 0:
 		gx[u] = squads.rally_x[sq]
@@ -170,16 +234,6 @@ func rout(u: int) -> void:
 	else:
 		gx[u] = x[u]
 		gy[u] = y[u]
-	# contagion: friends within 5 tiles lose 500 (once per break)
-	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
-	for i in cnt:
-		var o := _mbuf[i]
-		if o == u or faction[o] != faction[u] or state[o] == AD.St.FREE or state[o] == AD.St.DOWNED:
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		if dx * dx + dy * dy <= c2 and (flags[o] & AD.F_NO_ROUT) == 0:
-			morale[o] = maxi(0, morale[o] - AD.CONTAGION)
 	if sq >= 0:
 		_why("rout", sq, morale[u], "a %s broke at morale %d" % [AD.UNITS[kind[u]].id, morale[u]])
 

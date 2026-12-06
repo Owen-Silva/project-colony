@@ -34,6 +34,7 @@ var _lists_dirty := true
 var _pbuf := PackedInt32Array()
 var fac_n := PackedInt32Array()     # live rows per faction (derived)
 var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (refreshed each tick)
+var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 
 func _init() -> void:
@@ -141,14 +142,24 @@ func _down(v: int, by: int) -> void:
 ## Everyone targeting v drops it (melee attackers are adjacent, shooters within 2 cells = 16+ tiles; a far
 ## chaser notices at its next think because the slot check below fails).
 func _clear_attackers(v: int) -> void:
-	var cnt: int = spatial.query(x[v], y[v], 2, _pbuf)
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := x[v] >> sh
+	var cy := y[v] >> sh
 	var ws := PackedInt32Array()
-	for i in cnt:
-		var w := _pbuf[i]
-		if target[w] == v:
-			release_target(w)
-			stand[w] = 0
-			ws.append(w)
+	for oy in 5:
+		var row := ((cy + oy - 2) & msk) << bt
+		for ox in 5:
+			var w := head[row | ((cx + ox - 2) & msk)]
+			while w >= 0:
+				if target[w] == v:
+					release_target(w)
+					stand[w] = 0
+					ws.append(w)
+				w = nxt[w]
 	# its attackers look for the next foe at once (not at their next think slice): hot and warm units alike, so
 	# the side that is winning does not stand idle for a slice after every kill
 	for w in ws:
@@ -196,13 +207,20 @@ func tick(s) -> void:
 		now = clock
 	clock = now + 1
 	los.begin_tick()
-	for f in AD.FACTION_MAX:
-		var any := 0
-		for g in AD.FACTION_MAX:
-			if fac_n[g] > 0 and AD.hostile(f, g):
-				any = 1
-				break
-		_foe[f] = any
+	var fm := 0
+	for g in AD.FACTION_MAX:
+		if fac_n[g] > 0:
+			fm |= 1 << g
+	if fm != _fmask:
+		# _foe depends only on which factions have rows: recomputed when that set changes
+		_fmask = fm
+		for f in AD.FACTION_MAX:
+			var any := 0
+			for g in AD.FACTION_MAX:
+				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+					any = 1
+					break
+			_foe[f] = any
 	if now % AD.LOD_TICKS == 0:
 		_classify()
 	if _lists_dirty:
@@ -226,6 +244,14 @@ func tick(s) -> void:
 			continue
 		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
 			continue
+		if st == AD.St.ROUT or st == AD.St.MOVE:
+			# _act's MOVE / ROUT case, inline; a router already at its goal would change nothing
+			if st == AD.St.MOVE:
+				if _step(u, gx[u], gy[u], 1):
+					state[u] = AD.St.IDLE
+			elif x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
 		_act(u, 1)
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
@@ -239,6 +265,8 @@ func tick(s) -> void:
 			st = state[u]
 		if st == AD.St.DOWNED or st == AD.St.FREE:
 			continue
+		if st == AD.St.ROUT and x[u] == gx[u] and y[u] == gy[u]:
+			continue     # a router at its goal: _think returns at once and _act would change nothing
 		_think(u)
 		if state[u] != AD.St.IDLE:
 			_act(u, AD.WARM_K)
@@ -290,19 +318,25 @@ func _classify() -> void:
 	var changed := false
 	var cand: Array = []
 	var want := PackedInt32Array()
-	want.resize(squads.n)
-	for sq in squads.n:
+	var sn: int = squads.n
+	var s_alive: PackedInt32Array = squads.alive
+	var s_mem: Array = squads.members
+	want.resize(sn)
+	for sq in sn:
 		want[sq] = AD.Lod.HOT if lod_force < 0 else lod_force
-		if squads.alive[sq] == 0 or lod_force >= 0 or pts.size() == 0:
+		if s_alive[sq] == 0 or lod_force >= 0 or pts.size() == 0:
 			continue
-		var m: PackedInt32Array = squads.members[sq]
+		var m: PackedInt32Array = s_mem[sq]
 		if m.size() == 0:
 			continue
 		var a := m[0]
 		var sx := 0
 		var sy := 0
 		for w in m:
-			sx += Defs.wrap_delta_sub(x[w], x[a])
+			var ddx := x[w] - x[a]
+			if ddx > HALF_W or ddx <= -HALF_W:
+				ddx = Defs.wrap_delta_sub(x[w], x[a])
+			sx += ddx
 			sy += y[w] - y[a]
 		var cx := posmod(x[a] + sx / m.size(), Defs.WORLD_W_SUB)
 		var cy := y[a] + sy / m.size()
@@ -321,20 +355,22 @@ func _classify() -> void:
 		var budget := AD.HOT_MAX_UNITS
 		for c in cand:
 			var sq: int = c[1]
-			var sz: int = squads.size(sq)
+			var sz: int = (s_mem[sq] as PackedInt32Array).size()
 			if sz <= budget:
 				budget -= sz
 				want[sq] = AD.Lod.HOT
-	for sq in squads.n:
-		if squads.alive[sq] != 0 and squads.lod[sq] != want[sq]:
-			squads.lod[sq] = want[sq]
+	var s_lod: PackedInt32Array = squads.lod
+	for sq in sn:
+		if s_alive[sq] != 0 and s_lod[sq] != want[sq]:
+			s_lod[sq] = want[sq]
 			changed = true
+	squads.lod = s_lod
 	# rows follow their squad; unsquadded rows are HOT unless forced
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
 		var sq := squad[u]
-		var l: int = squads.lod[sq] if sq >= 0 else (lod_force if lod_force >= 0 else AD.Lod.HOT)
+		var l: int = s_lod[sq] if sq >= 0 else (lod_force if lod_force >= 0 else AD.Lod.HOT)
 		if lod[u] != l:
 			lod[u] = l
 			changed = true
@@ -399,7 +435,9 @@ func _think(u: int) -> void:
 		return
 	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.RETREAT or op == AD.Op.ATTACK):
 		_order_goal(u, sq)
-		var dx := Defs.wrap_delta_sub(gx[u], x[u])
+		var dx := gx[u] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
 	else:
@@ -411,7 +449,7 @@ func _order_goal(u: int, sq: int) -> void:
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
 	var cnt := m.size()
-	var sp: int = int(AD.FORMS[squads.form[sq]].spacing) * AD.SUB
+	var sp: int = FORM_T[squads.form[sq] * FT_N + FT_SPACING] * AD.SUB
 	var off := (idx - (cnt - 1) / 2) * sp
 	var ld: int = squads.leader[sq]
 	var ref := ld if ld >= 0 and is_live(ld) else u
@@ -434,7 +472,9 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 	var s := slot[u]
 	if s >= 0 and (mmask[v] & (1 << s)) == 0:
 		return false     # the row was reused or the slot was taken back
-	var dx := Defs.wrap_delta_sub(x[v], x[u])
+	var dx := x[v] - x[u]
+	if dx > HALF_W or dx <= -HALF_W:
+		dx = Defs.wrap_delta_sub(x[v], x[u])
 	var dy := y[v] - y[u]
 	var d2 := dx * dx + dy * dy
 	if op != AD.Op.ATTACK:
@@ -472,64 +512,103 @@ func _set_target(u: int, v: int) -> void:
 func _pick(u: int, acq: int, det: int) -> int:
 	if det < acq:
 		det = acq
-	var head: PackedInt32Array = spatial.head
-	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
+	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
 	var rc := (det + (1 << sh) - 1) >> sh
-	var cx := x[u] >> sh
-	var cy := y[u] >> sh
+	var xu := x[u]
+	var yu := y[u]
+	var cx := xu >> sh
+	var cy := yu >> sh
+	var fx := xu - (cx << sh)     # u's offset inside its own cell (cells whose nearest edge is beyond det are skipped)
+	var fy := yu - (cy << sh)
 	var fu := faction[u]
+	var hrow := fu * AD.FACTION_MAX
 	var cu := cls[u]
+	var crow := cu * AD.CLS_COUNT
+	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := _can_finish(u)
 	var acq2 := acq * acq
 	var see2 := det * det
 	var det2 := AD.CONCEAL_DETECT * AD.CONCEAL_DETECT
+	var mr4 := MELEE_REACH * MELEE_REACH * 4
 	var best := -1
 	var best_s := -1
 	var seen := false
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
 	for oy in range(-rc, rc + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
+		ey *= ey
+		if ey > see2:
+			continue
 		var row := ((cy + oy) & msk) << bt
 		for ox in range(-rc, rc + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
+			if ex * ex + ey > see2:
+				continue
 			var w := head[row | ((cx + ox) & msk)]
 			while w >= 0:
-				var nw := nxt[w]
 				var fw := faction[w]
-				if fw != fu and AD.hostile(fu, fw):
+				if fw != fu and HOS[hrow + fw] != 0:
 					var sw := state[w]
 					if sw != AD.St.FREE and (sw != AD.St.DOWNED or fin):
-						var dx := Defs.wrap_delta_sub(x[w], x[u])
-						var dy := y[w] - y[u]
+						var dx := x[w] - xu
+						if dx > HALF_W or dx <= -HALF_W:
+							dx = Defs.wrap_delta_sub(x[w], xu)
+						var dy := y[w] - yu
 						var d2 := dx * dx + dy * dy
 						if d2 <= see2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
 							seen = true
-						if d2 <= acq2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
-							var dt := (maxi(absi(dx), absi(dy)) >> 8)
-							var sc := AD.counter(cu, cls[w]) * threat[w] * 1024 / (8 + dt)
-							if sw == AD.St.DOWNED:
-								sc /= 8
-							elif stand[w] == 1 and target[w] != u and ((Los.dir8(-dx, -dy) - face[w]) & 7) - 3 <= 2 and ((Los.dir8(-dx, -dy) - face[w]) & 7) >= 3:
-								sc *= 2      # it is busy fighting someone else and we are in its rear arc: take the flank
-							if ranged:
-								if d2 <= MELEE_REACH * MELEE_REACH * 4:
-									sc *= 2
-							elif w != target[u] and _slots_full(w):
-								sc /= 4
-							if walled:
-								if _cw.size() <= nc:
-									_cw.resize(nc + 32)
-									_cs.resize(nc + 32)
-								_cw[nc] = w
-								_cs[nc] = sc
-								nc += 1
-							elif sc > best_s or (sc == best_s and w < best):
-								best_s = sc
-								best = w
-				w = nw
+							if d2 <= acq2:
+								var adx := dx if dx >= 0 else -dx
+								var ady := dy if dy >= 0 else -dy
+								var sc := CTR[crow + cls[w]] * threat[w] * 1024 / (8 + ((adx if adx > ady else ady) >> 8))
+								if sw == AD.St.DOWNED:
+									sc /= 8
+								elif stand[w] == 1 and target[w] != u:
+									# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+									var d8 := 0
+									if adx * 5 > ady * 12:
+										d8 = 0 if dx <= 0 else 4
+									elif ady * 5 > adx * 12:
+										d8 = 2 if dy <= 0 else 6
+									elif dx <= 0:
+										d8 = 1 if dy <= 0 else 7
+									else:
+										d8 = 3 if dy <= 0 else 5
+									var rel := (d8 - face[w]) & 7
+									if rel >= 3 and rel <= 5:
+										sc *= 2      # take the flank
+								if ranged:
+									if d2 <= mr4:
+										sc *= 2
+								elif w != tu:
+									var mm := mmask[w]
+									if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+										sc /= 4    # every melee slot on it taken (_slots_full)
+								if walled:
+									if _cw.size() <= nc:
+										_cw.resize(nc + 32)
+										_cs.resize(nc + 32)
+									_cw[nc] = w
+									_cs[nc] = sc
+									nc += 1
+								elif sc > best_s or (sc == best_s and w < best):
+									best_s = sc
+									best = w
+				w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
@@ -679,7 +758,9 @@ func _act(u: int, dt: int) -> void:
 		if brk[u] >= 0:
 			_act_break(u, dt)
 			return
-		var dx := Defs.wrap_delta_sub(x[v], x[u])
+		var dx := x[v] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(x[v], x[u])
 		var dy := y[v] - y[u]
 		var d2 := dx * dx + dy * dy
 		var fl := flags[u]
@@ -905,29 +986,37 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		return false
 	var moved := 0
 	var arrived := false
+	var ptx := posmod(tx, Defs.WORLD_W_SUB)
 	while budget > 0:
-		var dx := Defs.wrap_delta_sub(tx, x[u])
+		var dx := tx - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(tx, x[u])
 		var dy := ty - y[u]
-		var adx := absi(dx)
-		var ady := absi(dy)
+		var adx := dx if dx >= 0 else -dx
+		var ady := dy if dy >= 0 else -dy
 		if adx == 0 and ady == 0:
 			arrived = true
 			break
-		var dist := maxi(adx, ady) + (mini(adx, ady) * 106 >> 8)
-		var s := mini(budget, 192)
+		var dist := (adx if adx > ady else ady) + ((ady if adx > ady else adx) * 106 >> 8)
+		var s := budget if budget < 192 else 192
 		var nx: int
 		var ny: int
+		var ox0 := x[u]
+		var oy0 := y[u]
 		if dist <= s:
 			nx = tx
 			ny = ty
 			s = dist
 		else:
-			nx = x[u] + dx * s / dist
-			ny = y[u] + dy * s / dist
+			nx = ox0 + dx * s / dist
+			ny = oy0 + dy * s / dist
 		budget -= s
-		var ox0 := x[u]
-		var oy0 := y[u]
-		if _enter(u, nx, ny):
+		var pnx := nx if nx >= 0 and nx < Defs.WORLD_W_SUB else posmod(nx, Defs.WORLD_W_SUB)
+		if ny >= 0 and ny < Defs.WORLD_H_SUB and (pnx >> 8) == (ox0 >> 8) and (ny >> 8) == (oy0 >> 8):
+			x[u] = pnx      # _enter's same-tile case, inline
+			y[u] = ny
+			moved += s
+		elif _enter(u, nx, ny):
 			moved += s
 		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _enter(u, nx, oy0):
 			moved += s
@@ -936,7 +1025,7 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		else:
 			stuck[u] += dt
 			break
-		if x[u] == posmod(tx, Defs.WORLD_W_SUB) and y[u] == ty:
+		if x[u] == ptx and y[u] == ty:
 			arrived = true
 			break
 	if moved > 0:
@@ -959,16 +1048,18 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		y[u] = ny
 		return true
 	var f := faction[u]
+	# enemy-held tile first (the common refusal in a press; every check here is a pure read, so the order
+	# does not change the answer)
+	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)
+	var o: int = occ.get(nk, 0)
+	if o != 0 and (o >> 16) != f + 1:
+		return false
 	if not los.walkable(ntx, nty, f):
 		return false
 	var otx := x[u] >> 8
 	var oty := y[u] >> 8
 	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
 		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
-	var nk := Defs.tkey(ntx, nty)
-	var o: int = occ.get(nk, 0)
-	if o != 0 and (o >> 16) != f + 1:
-		return false
 	_occ_dec(tk[u])
 	_occ_inc(nk, f)
 	x[u] = nx

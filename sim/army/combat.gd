@@ -23,6 +23,63 @@ var fx_head := 0
 var log_why: Array = []        # recent causes (dicts) for Army.why() and news; bounded, view/report only
 var _qbuf := PackedInt32Array()
 const FX_RING := 256
+const HALF_W := Defs.WORLD_W_SUB / 2
+
+## Exact lookup copies of army_defs functions for the hot loops (built once when the script loads):
+## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
+static var CTR := _mk_ctr()
+static var HOS := _mk_hos()
+static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
+## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
+const FT_FIELDS := ["all_round", "def_hit", "def_melee", "att_hit", "supp_pct", "speed_pct", "coh", "spacing"]
+const FT_N := 8
+const FT_ALLR := 0
+const FT_DEFHIT := 1
+const FT_DEFMEL := 2
+const FT_ATTHIT := 3
+const FT_SUPP := 4
+const FT_SPEED := 5
+const FT_COH := 6
+const FT_SPACING := 7
+static var FORM_T := _mk_form_t()
+
+static func _mk_form_t() -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.FORMS.size() * FT_N)
+	for f in AD.FORMS.size():
+		for k in FT_N:
+			t[f * FT_N + k] = int(AD.FORMS[f][FT_FIELDS[k]])
+	return t
+
+static func _mk_pop8() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(256)
+	for m in 256:
+		t[m] = _popcount(m)
+	return t
+
+static func _popcount(m: int) -> int:
+	var c := 0
+	while m != 0:
+		m &= m - 1
+		c += 1
+	return c
+
+static func _mk_ctr() -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.CLS_COUNT * AD.CLS_COUNT)
+	for a in AD.CLS_COUNT:
+		for d in AD.CLS_COUNT:
+			t[a * AD.CLS_COUNT + d] = AD.counter(a, d)
+	return t
+
+static func _mk_hos() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(AD.FACTION_MAX * AD.FACTION_MAX)
+	for a in AD.FACTION_MAX:
+		for b in AD.FACTION_MAX:
+			t[a * AD.FACTION_MAX + b] = 1 if AD.hostile(a, b) else 0
+	return t
 
 ## The damage of one attack in 1/1024 milli-hp. Pure; the order of operations is part of the spec:
 ##   m = counter% x 10  -> x 100 / (100 + armour_eff)  -> x mult / 1000  -> at least MULT_FLOOR
@@ -67,7 +124,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	var rear := rel >= 3 and rel <= 5
 	var front := rel <= 1 or rel == 7
 	var sv0 := squad[v]
-	if (flags[v] & AD.F_FIXED) != 0 or (sv0 >= 0 and int(AD.FORMS[squads.form[sv0]].all_round) != 0):
+	if (flags[v] & AD.F_FIXED) != 0 or (sv0 >= 0 and FORM_T[squads.form[sv0] * FT_N + FT_ALLR] != 0):
 		rear = false     # closed ranks (tight) and emplacements (they turn): no rear arc, every side is a front
 		front = true
 	var de := elev[u] - elev[v]
@@ -83,11 +140,11 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		hit -= env_ranged_hit
 		var sv := squad[v]
 		if sv >= 0:
-			hit += int(AD.FORMS[squads.form[sv]].def_hit)
+			hit += FORM_T[squads.form[sv] * FT_N + FT_DEFHIT]
 	else:
 		var sm := squad[v]
 		if sm >= 0:
-			hit += int(AD.FORMS[squads.form[sm]].def_melee)
+			hit += FORM_T[squads.form[sm] * FT_N + FT_DEFMEL]
 		if de < 0:
 			for i in -de:
 				mult = mult * AD.ELEV_MELEE_PCT / 100
@@ -103,7 +160,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	hit -= int(AD.WOUND_HIT[wound(u)])
 	var su := squad[u]
 	if su >= 0:
-		hit += int(AD.FORMS[squads.form[su]].att_hit)
+		hit += FORM_T[squads.form[su] * FT_N + FT_ATTHIT]
 	# Spears standing against cavalry in their front arc: a braced pike wall (no charge, spear hits better).
 	if cu == AD.Cls.CAVALRY and cv == AD.Cls.SPEAR and front and mvt[v] == 0:
 		hit -= AD.BRACE_HIT
@@ -231,22 +288,53 @@ func shock_squad(sq: int, amount: int) -> void:
 
 func _suppress(v: int, amount: int) -> void:
 	var sv := squad[v]
-	var pct := 100 if sv < 0 else int(AD.FORMS[squads.form[sv]].supp_pct)
+	var pct := 100 if sv < 0 else FORM_T[squads.form[sv] * FT_N + FT_SUPP]
 	var add := amount * pct / 100
 	if add <= 0:
 		return
 	var fv := faction[v]
-	var cnt: int = spatial.query(x[v], y[v], 1, _sbuf)
+	var xv := x[v]
+	var yv := y[v]
 	var r2 := AD.SUPP_RADIUS * AD.SUPP_RADIUS
-	for i in cnt:
-		var w := _sbuf[i]
-		if faction[w] != fv or state[w] == AD.St.DOWNED:
+	# the fine hash cells (4 tiles) that reach the SUPP_RADIUS disc around v
+	var head: PackedInt32Array = spatial.fhead
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
+	var bt: int = spatial.bits
+	var cx := xv >> sh
+	var cy := yv >> sh
+	var fx := xv - (cx << sh)
+	var fy := yv - (cy << sh)
+	var rr := (AD.SUPP_RADIUS + (1 << sh) - 1) >> sh
+	for oy in range(-rr, rr + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
+		ey *= ey
+		if ey > r2:
 			continue
-		var dx := Defs.wrap_delta_sub(x[w], x[v])
-		var dy := y[w] - y[v]
-		if dx * dx + dy * dy <= r2:
-			supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
-var _sbuf := PackedInt32Array()
+		var row := ((cy + oy) & msk) << bt
+		for ox in range(-rr, rr + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
+			if ex * ex + ey > r2:
+				continue
+			var w := head[row | ((cx + ox) & msk)]
+			while w >= 0:
+				if faction[w] == fv and state[w] != AD.St.DOWNED:
+					var dx := x[w] - xv
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[w], xv)
+					var dy := y[w] - yv
+					if dx * dx + dy * dy <= r2:
+						supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
+				w = nxt[w]
 
 func _alert_squad(sq: int) -> void:
 	var mem: PackedInt32Array = squads.members[sq]
