@@ -82,6 +82,7 @@ func test_balance_matrix(t) -> void:
 	for sd in seeds:
 		# Chill, every seed: the PLAN's gates (header).
 		var p := Player.new(sd, Defs.Difficulty.CHILL)
+		p.trace_every = OS.get_environment("COLONY_BALANCE_TRACE").to_int()   # tuning: a timeline row every N ticks
 		var t0 := Time.get_ticks_msec()
 		p.run(30 * 60 * 50, "")
 		var m: Dictionary = p.metrics()
@@ -316,9 +317,13 @@ class Player extends RefCounted:
 			done += int(b.done)
 			if not b.done:
 				site = b.kind
-		print("  t=%4.1f L=%3d S=%3d meals=%3d P=%3d pop=%d/%d hero_L=%d wood_L=%d done=%d site=%s %s pk=%d tg=%s" % [s.tick / 1800.0,
-			c.stock[R.LOGS], c.stock[R.STONE], c.food_meals(), c.stock[R.PLANKS], c.population(), c.housing_capacity(), hero_logs,
-			c.produced[R.LOGS] - hero_logs, done, site, mode, s.pack_total(), target])
+		var st: Array = []
+		for b in c.buildings:
+			if int(Defs.bdef(b.kind).get("cap", 0)) > 0 and (b.workers > 0 or c.building_status(b) != ""):
+				st.append("%s%d%s" % [b.kind.left(4), b.workers, ("/" + c.building_status(b)) if c.building_status(b) != "" else ""])
+		print("  t=%4.1f L=%3d S=%3d CS=%d meals=%3d P=%3d pop=%d/%d done=%d site=%s %s pk=%s tg=%s %s" % [s.tick / 1800.0,
+			c.stock[R.LOGS], c.stock[R.STONE], c.stock[R.CUT_STONE], c.food_meals(), c.stock[R.PLANKS], c.population(),
+			c.housing_capacity(), done, site, mode, s.pack_total(), target, " ".join(st)])
 
 	## One line for a stalled run: the next unbuilt PLAN item, stock, and every producer's workers and status.
 	func end_state() -> String:

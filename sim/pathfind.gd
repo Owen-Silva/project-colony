@@ -63,10 +63,10 @@ static func _flood_size(world, keys: Array, cap: int) -> int:
 ## 60-240 ms on the cloud runner (QA-2's 167 ms step on seed 11; a quarry across a river on seeds 7 and 14, retried
 ## every UNREACH_RETRY_TICKS). A search that reaches the window's edge first falls back to the dictionary version
 ## below (identical result).
-## Rule (deterministic, a pure function of the world, whatever the cache holds): the search stays inside the chunks
-## of the start and goals plus one chunk all round (`_region`): a detour that would leave them (32-63 tiles past
-## the start and goals) counts as no way (seed 11: a 202-tile walk round a river to a tile 8 tiles away), and the
-## component check answers exactly that question.
+## Rule (deterministic, a pure function of the world, whatever the cache holds): the search stays inside the 8x8
+## blocks of the start and goals plus REGION_MARGIN blocks all round (`_region`): a detour that would leave them
+## (24-31 tiles past the start and goals) counts as no way (seed 11: a 202-tile walk round a river to a tile 8
+## tiles away), and the component check answers exactly that question.
 const WIN := 320
 const HALF := 160
 const ORACLE_AT := 256
@@ -116,14 +116,13 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 	# The check's area (`_region`) in window coordinates. The search stays inside it, so "no open ground joins them
 	# in the area" and "no path" agree exactly, whatever the label cache holds. Too big or past the window: no area,
 	# the plain search.
-	var n := Defs.CHUNK_SIZE
 	var sxm := posmod(sx, Defs.WORLD_W)
-	var scy := floori(float(sy) / n)
+	var sby := floori(float(sy) / BLOCK)
 	var reg := _region(start, goals)
-	var rx0 := (sxm / n + reg.position.x) * n - sxm + HALF
-	var rx1 := (sxm / n + reg.end.x) * n - 1 - sxm + HALF
-	var ry0 := (scy + reg.position.y) * n - sy + HALF
-	var ry1 := (scy + reg.end.y) * n - 1 - sy + HALF
+	var rx0 := (sxm / BLOCK + reg.position.x) * BLOCK - sxm + HALF
+	var rx1 := (sxm / BLOCK + reg.end.x) * BLOCK - 1 - sxm + HALF
+	var ry0 := (sby + reg.position.y) * BLOCK - sy + HALF
+	var ry1 := (sby + reg.end.y) * BLOCK - 1 - sy + HALF
 	var boxed := reg.size.x > 0 and rx0 >= 1 and rx1 <= WIN - 2 and ry0 >= 1 and ry1 <= WIN - 2
 	var any_open := false
 	for k: int in goals:
@@ -217,11 +216,14 @@ static func _unwind_win(node: int, i0: int, start: Vector2i) -> Array:
 ## relabels that chunk (exact; caching only saves time). Components join across chunk borders.
 
 const ORACLE_RC := 3                 # warm-up: chunks around the start's chunk kept labelled ahead of need
-const REGION_MARGIN := 1             # the check's area: chunks of start and goals + this margin (see _region)
-const REGION_MAX := 7                # ... at most this many chunks wide or tall, else no check
+const BLOCK := 8                     # component blocks (tiles a side; CHUNK_SIZE is a multiple)
+const REGION_MARGIN := 3             # the check's area: blocks of start and goals + this margin (24-31 tiles)
+const REGION_MAX := 36               # ... at most this many blocks wide or tall, else no check
 const WARM_PER_FIND := 1             # stale chunks near the start relabelled ahead of need per search (time only)
 static var _ow := 0                  # world instance the caches belong to
 static var _lab := {}                # chunk key -> PackedInt32Array labels (0 closed, 1..n components)
+static var _lblk := {}               # chunk key -> PackedInt32Array label -> its block in the chunk
+static var _adj := {}                # chunk key -> Array label -> PackedInt32Array labels joined inside the chunk
 static var _snap := {}               # chunk key -> PackedByteArray the labels were made from
 static var _sblk := {}               # chunk key -> PackedInt32Array building tiles (local index) they were made with
 static var _ser := {}                # chunk key -> relabel serial
@@ -264,6 +266,8 @@ static func _sync_world(world) -> void:
 	if id != _ow or _lab.size() >= LAB_MAX:   # (time only: a long game's far-flung chunks, herd checks by the hero)
 		_ow = id
 		_lab.clear()
+		_lblk.clear()
+		_adj.clear()
 		_snap.clear()
 		_sblk.clear()
 		_ser.clear()
@@ -283,6 +287,8 @@ static func _ckey(cx: int, cy: int) -> int:
 	return cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
 
 ## Labels of chunk (cx, cy), relabelled if its tiles or buildings changed; [] above/below the world (closed).
+## Components are per BLOCK x BLOCK block (numbered 1..m across the chunk), so the check's area can be cut at block
+## edges; `_lblk[ck][l]` is label l's block (0..15), `_adj[ck][l]` its neighbours inside the chunk.
 static func _labels(world, cx: int, cy: int):
 	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 		return _EMPTY_I
@@ -299,31 +305,59 @@ static func _labels(world, cx: int, cy: int):
 	for i in bl:
 		lab[i] = 0
 	var m := 0
+	var lblk := PackedInt32Array([0])
 	var stack := PackedInt32Array()
 	for i in n * n:
 		if lab[i] != -1:
 			continue
 		m += 1
 		lab[i] = m
+		lblk.append(((i / n) / BLOCK) * (n / BLOCK) + (i % n) / BLOCK)
 		stack.append(i)
 		while not stack.is_empty():
 			var q: int = stack[stack.size() - 1]
 			stack.resize(stack.size() - 1)
 			var qx := q % n
-			if qx > 0 and lab[q - 1] == -1:
+			var qy := q / n
+			if qx % BLOCK != 0 and lab[q - 1] == -1:
 				lab[q - 1] = m
 				stack.append(q - 1)
-			if qx < n - 1 and lab[q + 1] == -1:
+			if qx % BLOCK != BLOCK - 1 and lab[q + 1] == -1:
 				lab[q + 1] = m
 				stack.append(q + 1)
-			if q >= n and lab[q - n] == -1:
+			if qy % BLOCK != 0 and lab[q - n] == -1:
 				lab[q - n] = m
 				stack.append(q - n)
-			if q < n * n - n and lab[q + n] == -1:
+			if qy % BLOCK != BLOCK - 1 and lab[q + n] == -1:
 				lab[q + n] = m
 				stack.append(q + n)
+	# Joins between blocks inside the chunk.
+	var adj: Array = []
+	adj.resize(m + 1)
+	for l in m + 1:
+		adj[l] = PackedInt32Array()
+	var seen := {}
+	for y in n:
+		for x in n:
+			var a: int = lab[y * n + x]
+			if a <= 0:
+				continue
+			if x % BLOCK == BLOCK - 1 and x < n - 1:
+				var b: int = lab[y * n + x + 1]
+				if b > 0 and not seen.has(a * 4096 + b):
+					seen[a * 4096 + b] = true
+					adj[a].append(b)
+					adj[b].append(a)
+			if y % BLOCK == BLOCK - 1 and y < n - 1:
+				var b: int = lab[(y + 1) * n + x]
+				if b > 0 and not seen.has(a * 4096 + b):
+					seen[a * 4096 + b] = true
+					adj[a].append(b)
+					adj[b].append(a)
 	_serial += 1
 	_lab[ck] = lab
+	_lblk[ck] = lblk
+	_adj[ck] = adj
 	_snap[ck] = bytes.duplicate()     # the world edits its chunk arrays in place: keep our own copy
 	_sblk[ck] = bl
 	_ser[ck] = _serial
@@ -354,26 +388,23 @@ static func _border(world, cx: int, cy: int, side: int) -> Array:
 	_edges[ek] = [_ser[ka], _ser[kb], pairs]
 	return pairs
 
-## 1: some goal is on open ground joined to the start inside the chunks around it; 0: none is; -1: a goal lies
-## outside those chunks (no answer: the search goes on).
-## The check's area for a request, in chunks relative to the start's chunk: the chunks holding the start and the
-## goals, plus REGION_MARGIN chunks all round (32-63 tiles past them). Empty if wider or taller than REGION_MAX.
+## The check's area for a request, in BLOCK x BLOCK blocks relative to the start's block: the blocks holding the
+## start and the goals plus REGION_MARGIN blocks all round. Empty if wider or taller than REGION_MAX blocks.
 static func _region(start: Vector2i, goals: Dictionary) -> Rect2i:
-	var n := Defs.CHUNK_SIZE
-	var scx := posmod(start.x, Defs.WORLD_W) / n
-	var scy := floori(float(start.y) / n)
+	var sbx := posmod(start.x, Defs.WORLD_W) / BLOCK
+	var sby := floori(float(start.y) / BLOCK)
 	var x0 := 0
 	var x1 := 0
 	var y0 := 0
 	var y1 := 0
 	for k: int in goals:
 		var t := Defs.key_tile(k)
-		var dcx := _wrap_c(t.x / n - scx)
-		var dcy: int = floori(float(t.y) / n) - scy
-		x0 = mini(x0, dcx)
-		x1 = maxi(x1, dcx)
-		y0 = mini(y0, dcy)
-		y1 = maxi(y1, dcy)
+		var dbx := _wrap_b(t.x / BLOCK - sbx)
+		var dby: int = floori(float(t.y) / BLOCK) - sby
+		x0 = mini(x0, dbx)
+		x1 = maxi(x1, dbx)
+		y0 = mini(y0, dby)
+		y1 = maxi(y1, dby)
 	x0 -= REGION_MARGIN
 	y0 -= REGION_MARGIN
 	x1 += REGION_MARGIN
@@ -382,14 +413,18 @@ static func _region(start: Vector2i, goals: Dictionary) -> Rect2i:
 		return Rect2i()
 	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
 
+## 1: some goal is on open ground joined to the start inside `_region`; 0: none is; -1: no region (too big).
 static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 	var reg := _region(start, goals)
 	if reg.size.x == 0:
 		return -1
 	_sync(world)
 	var n := Defs.CHUNK_SIZE
+	var per := n / BLOCK
 	var scx := posmod(start.x, Defs.WORLD_W) / n
 	var scy := floori(float(start.y) / n)
+	var sbx := (posmod(start.x, Defs.WORLD_W) / BLOCK) % per        # the start's block inside its chunk
+	var sby := posmod(floori(float(start.y) / BLOCK), per)
 	var want := {}                     # node (chunk dx, chunk dy, label) as int -> true
 	for k: int in goals:
 		var t := Defs.key_tile(k)
@@ -425,31 +460,35 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 		i += 1
 		if want.has(_cnode(v.x, v.y, v.z)):
 			return 1
-		# East/south borders of this chunk, and the west/south... borders seen from the neighbours.
+		var ck := _ckey(scx + v.x, scy + v.y)
+		# Inside the chunk: neighbouring blocks' components.
+		var lblk: PackedInt32Array = _lblk[ck]
+		for nl: int in _adj[ck][v.z]:
+			var b: int = lblk[nl]
+			if reg.has_point(Vector2i(v.x * per + b % per - sbx, v.y * per + b / per - sby)):
+				var nk := _cnode(v.x, v.y, nl)
+				if not seen.has(nk):
+					seen[nk] = true
+					open.append(Vector3i(v.x, v.y, nl))
+		# Across the chunk's four borders.
 		for side in 4:
-			var ox := v.x
-			var oy := v.y
-			var s := 0
-			var mine := 0                 # which end of the pair is this chunk
-			match side:
-				0: s = 0
-				1: s = 1
-				2:
-					ox = v.x - 1
-					s = 0
-					mine = 1
-				3:
-					oy = v.y - 1
-					s = 1
-					mine = 1
+			var ox := v.x - (1 if side == 2 else 0)
+			var oy := v.y - (1 if side == 3 else 0)
+			var s := 0 if side == 0 or side == 2 else 1
+			var mine := 1 if side >= 2 else 0
 			var tx := v.x + (1 if side == 0 else (-1 if side == 2 else 0))
 			var ty := v.y + (1 if side == 1 else (-1 if side == 3 else 0))
-			if not reg.has_point(Vector2i(tx, ty)):
+			var pairs := _border(world, scx + ox, scy + oy, s)
+			if pairs.is_empty():
 				continue
-			for p: Array in _border(world, scx + ox, scy + oy, s):
+			var tblk: PackedInt32Array = _lblk[_ckey(scx + tx, scy + ty)]
+			for p: Array in pairs:
 				if p[mine] != v.z:
 					continue
 				var nl: int = p[1 - mine]
+				var b: int = tblk[nl]
+				if not reg.has_point(Vector2i(tx * per + b % per - sbx, ty * per + b / per - sby)):
+					continue
 				var nk := _cnode(tx, ty, nl)
 				if not seen.has(nk):
 					seen[nk] = true
@@ -458,6 +497,10 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 
 static func _wrap_c(d: int) -> int:
 	return wrapi(d + Defs.WORLD_WIDTH_CHUNKS / 2, 0, Defs.WORLD_WIDTH_CHUNKS) - Defs.WORLD_WIDTH_CHUNKS / 2
+
+static func _wrap_b(d: int) -> int:
+	var nb := Defs.WORLD_W / BLOCK
+	return wrapi(d + nb / 2, 0, nb) - nb / 2
 
 static func _cnode(dcx: int, dcy: int, l: int) -> int:
 	return ((dcx + 64) * 128 + (dcy + 64)) * 4096 + l
