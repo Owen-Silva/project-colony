@@ -30,6 +30,26 @@ const HALF_W := Defs.WORLD_W_SUB / 2
 static var CTR := _mk_ctr()
 static var HOS := _mk_hos()
 static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
+## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
+const FT_FIELDS := ["all_round", "def_hit", "def_melee", "att_hit", "supp_pct", "speed_pct", "coh", "spacing"]
+const FT_N := 8
+const FT_ALLR := 0
+const FT_DEFHIT := 1
+const FT_DEFMEL := 2
+const FT_ATTHIT := 3
+const FT_SUPP := 4
+const FT_SPEED := 5
+const FT_COH := 6
+const FT_SPACING := 7
+static var FORM_T := _mk_form_t()
+
+static func _mk_form_t() -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.FORMS.size() * FT_N)
+	for f in AD.FORMS.size():
+		for k in FT_N:
+			t[f * FT_N + k] = int(AD.FORMS[f][FT_FIELDS[k]])
+	return t
 
 static func _mk_pop8() -> PackedByteArray:
 	var t := PackedByteArray()
@@ -104,7 +124,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	var rear := rel >= 3 and rel <= 5
 	var front := rel <= 1 or rel == 7
 	var sv0 := squad[v]
-	if sv0 >= 0 and int(AD.FORMS[squads.form[sv0]].all_round) != 0:
+	if sv0 >= 0 and FORM_T[squads.form[sv0] * FT_N + FT_ALLR] != 0:
 		rear = false     # closed ranks (tight): no rear arc, and every side is a front
 		front = true
 	var de := elev[u] - elev[v]
@@ -120,11 +140,11 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		hit -= env_ranged_hit
 		var sv := squad[v]
 		if sv >= 0:
-			hit += int(AD.FORMS[squads.form[sv]].def_hit)
+			hit += FORM_T[squads.form[sv] * FT_N + FT_DEFHIT]
 	else:
 		var sm := squad[v]
 		if sm >= 0:
-			hit += int(AD.FORMS[squads.form[sm]].def_melee)
+			hit += FORM_T[squads.form[sm] * FT_N + FT_DEFMEL]
 		if de < 0:
 			for i in -de:
 				mult = mult * AD.ELEV_MELEE_PCT / 100
@@ -139,7 +159,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	hit -= int(AD.WOUND_HIT[wound(u)])
 	var su := squad[u]
 	if su >= 0:
-		hit += int(AD.FORMS[squads.form[su]].att_hit)
+		hit += FORM_T[squads.form[su] * FT_N + FT_ATTHIT]
 	# Spears standing against cavalry in their front arc: a braced pike wall (no charge, spear hits better).
 	if cu == AD.Cls.CAVALRY and cv == AD.Cls.SPEAR and front and mvt[v] == 0:
 		hit -= AD.BRACE_HIT
@@ -244,7 +264,7 @@ func shock_squad(sq: int, amount: int) -> void:
 
 func _suppress(v: int, amount: int) -> void:
 	var sv := squad[v]
-	var pct := 100 if sv < 0 else int(AD.FORMS[squads.form[sv]].supp_pct)
+	var pct := 100 if sv < 0 else FORM_T[squads.form[sv] * FT_N + FT_SUPP]
 	var add := amount * pct / 100
 	if add <= 0:
 		return

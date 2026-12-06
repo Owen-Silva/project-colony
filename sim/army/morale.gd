@@ -39,7 +39,7 @@ func morale_tick(u: int, secs: int) -> void:
 	spe[u] = spd[u] * int(AD.WOUND_SPEED_PCT[w]) / 100 * (20000 - fat[u]) / 20000
 	var sq := squad[u]
 	if sq >= 0:
-		spe[u] = spe[u] * int(AD.FORMS[squads.form[sq]].speed_pct) / 100
+		spe[u] = spe[u] * FORM_T[squads.form[sq] * FT_N + FT_SPEED] / 100
 	if (flags[u] & AD.F_NO_ROUT) != 0:
 		morale[u] = AD.MORALE_MAX
 		return
@@ -125,7 +125,7 @@ func morale_tick(u: int, secs: int) -> void:
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
-		t += int(AD.FORMS[squads.form[sq]].coh)
+		t += FORM_T[squads.form[sq] * FT_N + FT_COH]
 		var ld: int = squads.leader[sq]
 		if ld >= 0 and ld != u and state[ld] != AD.St.DOWNED and state[ld] != AD.St.FREE:
 			var lx := Defs.wrap_delta_sub(x[ld], x[u])

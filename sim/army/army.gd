@@ -432,7 +432,7 @@ func _order_goal(u: int, sq: int) -> void:
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
 	var cnt := m.size()
-	var sp: int = int(AD.FORMS[squads.form[sq]].spacing) * AD.SUB
+	var sp: int = FORM_T[squads.form[sq] * FT_N + FT_SPACING] * AD.SUB
 	var off := (idx - (cnt - 1) / 2) * sp
 	var ld: int = squads.leader[sq]
 	var ref := ld if ld >= 0 and is_live(ld) else u
