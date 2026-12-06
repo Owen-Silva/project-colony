@@ -817,8 +817,8 @@ static func icon(id: String) -> Texture2D:
 		var sz = e.get("size", null)
 		if sz is Vector2i:
 			w = sz.x; h = sz.y
-		elif Defs.BUILDINGS.has(id):
-			w = Defs.BUILDINGS[id].size.x; h = Defs.BUILDINGS[id].size.y
+		elif Defs.has_kind(id):
+			w = Defs.bdef(id).size.x; h = Defs.bdef(id).size.y
 		tex = _placeholder_building(id, w, h)
 	_icons[id] = tex
 	return tex
