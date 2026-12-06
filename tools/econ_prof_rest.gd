@@ -86,25 +86,33 @@ class TConstruction extends "res://sim/econ/construction.gd":
 	func work_hour(h: int) -> void:
 		var t := Time.get_ticks_usec(); super(h); P.add("construction", Time.get_ticks_usec() - t)
 class TGov extends "res://sim/econ/government.gd":
+	func hour(h: int) -> void:
+		var t := Time.get_ticks_usec(); super(h)
+		var dt := Time.get_ticks_usec() - t
+		P.add("gov", dt); P.add("nested_hour", dt)
 	func day_payroll_tax(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("gov", Time.get_ticks_usec() - t)
 	func day_close(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("gov", Time.get_ticks_usec() - t)
 class TContracts extends "res://sim/econ/contracts.gd":
+	func hour(h: int) -> void:
+		var t := Time.get_ticks_usec(); super(h)
+		var dt := Time.get_ticks_usec() - t
+		P.add("contracts", dt); P.add("nested_hour", dt)
 	func day(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("contracts", Time.get_ticks_usec() - t)
 	func quarter(q: int) -> void:
 		var t := Time.get_ticks_usec(); super(q); P.add("contracts", Time.get_ticks_usec() - t)
 class TNews extends "res://sim/econ/news.gd":
 	func scan_hour(h: int) -> void:
-		var x0 := int(P.tot.get("exchange_hour", 0))
+		var x0 := int(P.tot.get("nested_hour", 0))
 		var t := Time.get_ticks_usec(); super(h)
-		P.add("news", Time.get_ticks_usec() - t - (int(P.tot.get("exchange_hour", 0)) - x0))   # less a nested exchange.hour
+		P.add("news", Time.get_ticks_usec() - t - (int(P.tot.get("nested_hour", 0)) - x0))   # less nested hourly hooks
 class TExchange extends "res://sim/econ/exchange.gd":
 	func hour(h: int) -> void:
 		var t := Time.get_ticks_usec(); super(h)
 		var dt := Time.get_ticks_usec() - t
-		P.add("exchange", dt); P.add("exchange_hour", dt)
+		P.add("exchange", dt); P.add("exchange_hour", dt); P.add("nested_hour", dt)
 	func day(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("exchange", Time.get_ticks_usec() - t)
 	func quarter(q: int) -> void:
@@ -149,12 +157,12 @@ class TConstructionD extends TConstruction:
 	func _reindex() -> void:
 		var t := Time.get_ticks_usec(); super(); P.add("k._reindex", Time.get_ticks_usec() - t)
 class TGovD extends TGov:
-	func _land_tax(e, d: int) -> void:
-		var t := Time.get_ticks_usec(); super(e, d); P.add("g.land", Time.get_ticks_usec() - t)
+	func _land_tax(e, d: int, sk: int) -> void:
+		var t := Time.get_ticks_usec(); super(e, d, sk); P.add("g.land", Time.get_ticks_usec() - t)
 	func _subsidies(e) -> void:
 		var t := Time.get_ticks_usec(); super(e); P.add("g.subsidy", Time.get_ticks_usec() - t)
-	func _state_office(e, hst) -> void:
-		var t := Time.get_ticks_usec(); super(e, hst); P.add("g.office", Time.get_ticks_usec() - t)
+	func _state_office(e, hst, r: int) -> void:
+		var t := Time.get_ticks_usec(); super(e, hst, r); P.add("g.office", Time.get_ticks_usec() - t)
 	func _treasury(e) -> void:
 		var t := Time.get_ticks_usec(); super(e); P.add("g.treasury", Time.get_ticks_usec() - t)
 	func why_treasury() -> Array:
@@ -223,7 +231,7 @@ func _n(us: int, cal: int) -> int:
 
 ## The biggest parts of one slot's time: "key:us,key:us" (top 4).
 func _who(cur: Dictionary) -> String:
-	var ks: Array = cur.keys()
+	var ks: Array = cur.keys().filter(func(k): return not String(k).ends_with("_hour"))
 	ks.sort_custom(func(a, b): return int(cur[a]) > int(cur[b]))
 	var out := PackedStringArray()
 	for i in mini(4, ks.size()):
