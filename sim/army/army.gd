@@ -237,8 +237,14 @@ func tick(s) -> void:
 			continue
 		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
 			continue
-		if st == AD.St.ROUT and x[u] == gx[u] and y[u] == gy[u]:
-			continue     # a router already at its goal: _act would change nothing
+		if st == AD.St.ROUT or st == AD.St.MOVE:
+			# _act's MOVE / ROUT case, inline; a router already at its goal would change nothing
+			if st == AD.St.MOVE:
+				if _step(u, gx[u], gy[u], 1):
+					state[u] = AD.St.IDLE
+			elif x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
 		_act(u, 1)
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
