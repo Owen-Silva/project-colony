@@ -1,0 +1,609 @@
+extends Node
+## Command mode (lane command, 2026-12-05; DESIGN "Orders (direct control)", last part). V switches to a
+## zoomed-out LIVE world view: the camera leaves the hero (who stands still but keeps any action), pans with
+## WASD / arrows (Shift faster), middle-drag, left-drag on empty ground and the screen edge, and zooms with the
+## wheel through main.ZOOM_PRESETS within 0.25..2 (anchored at the cursor). The world keeps running below.
+## A top-centre "COMMAND" card holds the area tools (Chop Z, Mine X, Gather F, Clear all K; the digits belong to
+## the menu bar, where 2 = command mode): an armed tool + left drag marks an open, standalone work area
+## (Orders.cmd_area); the tool stays armed until right-click / Esc / its key again.
+## Selecting and ordering people (and the right-click area menu) stay with game/selection_layer.gd.
+## V or Esc leaves: the camera glides back to the hero and the player's zoom comes back.
+## API (stable; the menu bar calls it too): active, is_active(), tool, enter(), leave(instant), toggle(),
+## steering(), camera_px(), hero_local(), handle_input(), handle_key(), escape().
+##
+## main.gd hooks (each tagged "# lane command:"): _ready (setup), _process (camera_px while steering, hero
+## drawn where it stands), _unhandled_input (handle_input first while active), _screen_key (V toggles; the
+## tool keys via handle_key), escape(), _send_move_intent (no move intents while steering).
+## Cost: nothing per frame while off (no _process; _input only while on); the card / frame redraw only on
+## change; the area preview draws only while a drag is open.
+
+const Defs = preload("res://sim/defs.gd")
+const Orders = preload("res://sim/orders.gd")
+const AreaStyle = preload("res://game/area_style.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const P = preload("res://game/art/palette.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const TPX := Defs.TILE_PX
+
+const ZOOM_MIN := 0.25           # command-mode wheel range (inside main.ZOOM_PRESETS)
+const ZOOM_MAX := 2.0
+const ENTER_ZOOM := 0.5          # entering zooms out to this (kept if the player is already further out)
+const ENTER_ZOOM_S := 0.3
+const WHEEL_ZOOM_S := 0.18
+const GLIDE_S := 0.4             # leaving: back to the hero, ease-out
+const PAN_SPEED := 1.1           # key / edge pan, viewport heights per second (screen space)
+const PAN_FAST := 2.5            # x PAN_SPEED with Shift
+const PAN_SMOOTH := 16.0         # velocity easing (1/s): starts and stops in ~0.1 s
+const EDGE_PX := 10.0            # screen-edge scroll band (x ui scale)
+const DRAG_PX := 6.0             # screen px before a left press on the ground becomes a pan
+## Tool keys in AreaStyle.KINDS order (chop, mine, gather, clear); only while on and the map is shut.
+const TOOL_KEYS := [KEY_Z, KEY_X, KEY_F, KEY_K]       # no digit, no letter another control uses
+const TOOL_KEY_NAMES := ["Z", "X", "F", "K"]
+const HINT_IDLE := "Z X F K: area tools  Drag: pan  Shift+drag: select  Right-click area: menu  V/Esc: leave"
+const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
+
+var main
+var active := false
+var tool := ""                   # "" or an area kind (Orders.KINDS)
+
+var _sim                         # the sim command mode started in (a new game / load drops the mode)
+var _cx := 0.0                   # camera centre, unwrapped world px (64-bit)
+var _cy := 0.0
+var _fresh := false              # the next camera_px starts exactly on the hero
+var _vx := 0.0                   # key / edge pan velocity, screen px per second
+var _vy := 0.0
+var _restore_zoom := 2.0
+# Zoom tween (wheel / enter): the screen point _z_anchor keeps the world point under it.
+var _z_from := 1.0
+var _z_to := 1.0
+var _z_t := 1.0                  # 0..1, 1 = idle
+var _z_dur := WHEEL_ZOOM_S
+var _z_anchor := Vector2.ZERO
+# Glide back to the hero.
+var _gliding := false
+var _g_t := 0.0
+var _g_x0 := 0.0
+var _g_y0 := 0.0
+var _g_z0 := 1.0
+# Pan drag (left on the ground / middle): the grabbed world point follows the cursor.
+var _drag := 0                   # MOUSE_BUTTON_LEFT / MOUSE_BUTTON_MIDDLE, 0 = none
+var _press := Vector2.INF
+var _panning := false
+var _grab_x := 0.0
+var _grab_y := 0.0
+# Area tool drag.
+var _area_on := false
+var _area_from := Vector2i.ZERO
+var _area_to := Vector2i.ZERO
+var _drew_zoom := 0.0
+var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
+
+var preview: Node2D              # the area-tool rectangle (world_root, local px)
+var ui: CanvasLayer
+var card: PanelContainer
+var frame: Control
+var buttons := {}                # kind -> Button
+var _hint_text := ""
+
+func setup(m) -> void:
+	main = m
+	name = "CommandMode"
+	m.add_child(self)
+	preview = Node2D.new()
+	preview.name = "CommandPreview"
+	preview.draw.connect(_draw_preview)
+	m.world_root.add_child(preview)
+	_build_ui()
+	set_process(false)
+	set_process_input(false)
+	var win: Window = m.get_window()
+	if win != null:
+		win.mouse_exited.connect(func(): _mouse_in = false)
+
+# --- API ------------------------------------------------------------------------------------------------
+
+## True while the free camera drives the view (on, or gliding back to the hero).
+func steering() -> bool:
+	if not (active or _gliding):
+		return false
+	if main.sim != _sim or main.title.visible:
+		leave(true)                       # a new game / load / quit to title drops the mode at once
+		return false
+	return true
+
+func is_active() -> bool:
+	return active
+
+func toggle() -> void:
+	if active:
+		leave()
+	else:
+		enter()
+
+func enter() -> void:
+	if active or main.sim == null or main.title.visible:
+		return
+	if main.map_view.visible:
+		main.close_map()
+	_sim = main.sim
+	if not _gliding:                      # (V again mid-glide: carry on from where the camera is)
+		_restore_zoom = main.zoom
+		_fresh = true
+		_cx = main.render_px.x
+		_cy = main.render_px.y
+	_gliding = false
+	active = true
+	tool = ""
+	_vx = 0.0
+	_vy = 0.0
+	_mouse_in = false
+	_end_drags()
+	_zoom_to(minf(_restore_zoom, ENTER_ZOOM), main.screen_center(), ENTER_ZOOM_S)
+	set_process_input(true)
+	_layout()
+	_sync_tools()
+	_sync_ui()
+
+## Leave command mode: glide back to the hero and restore the zoom (instant: at once, no glide).
+## The selection and every order stay (no Stop).
+func leave(instant := false) -> void:
+	if not active and not _gliding:
+		return
+	var was := active
+	active = false
+	tool = ""
+	_end_drags()
+	_close_menu()
+	set_process_input(false)
+	_z_t = 1.0
+	_vx = 0.0
+	_vy = 0.0
+	if instant or not was:
+		_gliding = false
+		main._set_zoom(_restore_zoom)
+	else:
+		_gliding = true
+		_g_t = 0.0
+		_g_x0 = _cx
+		_g_y0 = _cy
+		_g_z0 = main.zoom
+	_sync_tools()
+	_sync_ui()
+
+## Esc while on: close the area menu, else drop a drag / the armed tool, else leave. False = off.
+func escape() -> bool:
+	if not active:
+		return false
+	if _close_menu():
+		return true
+	if _area_on or _drag != 0:
+		_end_drags()
+		return true
+	if tool != "":
+		_arm("")
+		return true
+	leave()
+	return true
+
+## Keys while on (from main._screen_key, before the digits): Z X F K arm a tool (its key again puts it away).
+## Never while the map is open (the map has its own keys); the digits are the menu bar's.
+func handle_key(e: InputEventKey) -> bool:
+	if not active or main.map_view.visible:
+		return false
+	var i := TOOL_KEYS.find(e.physical_keycode)
+	if i < 0 or i >= AreaStyle.KINDS.size():
+		return false
+	var kind: String = AreaStyle.KINDS[i]
+	_arm("" if tool == kind else kind)
+	return true
+
+## Mouse while on (main._unhandled_input calls it first). Every button / wheel event is used, so the hero's
+## own controls never act; selecting / ordering / the area menu go through main.selection.
+func handle_input(e: InputEvent) -> bool:
+	if not active or not (e is InputEventMouseButton):
+		return false
+	var sel = main.selection
+	if not e.pressed:
+		if sel != null:
+			sel.handle_input(e)               # releases: the selection layer sees them too
+		_release(e.button_index, e.position)
+		return true
+	match e.button_index:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+			_wheel(e.button_index == MOUSE_BUTTON_WHEEL_UP, e.position)
+		MOUSE_BUTTON_MIDDLE:
+			_start_pan(MOUSE_BUTTON_MIDDLE, e.position)
+		MOUSE_BUTTON_LEFT:
+			if tool != "":
+				_close_menu()
+				_area_from = _tile_under(e.position)
+				_area_to = _area_from
+				_area_on = true
+				preview.queue_redraw()
+			elif sel == null or not sel.handle_input(e):
+				_start_pan(MOUSE_BUTTON_LEFT, e.position)
+		MOUSE_BUTTON_RIGHT:
+			if tool != "":
+				_arm("")                      # right-click puts the tool away (and drops its drag)
+			elif sel != null:
+				sel.handle_input(e)
+	return true
+
+## main._process: the camera centre (unwrapped world px) for this frame while steering().
+func camera_px(hero_px: Vector2, delta: float) -> Vector2:
+	if _fresh:
+		_fresh = false
+		_cx = hero_px.x
+		_cy = hero_px.y
+	if _gliding:
+		_g_t = minf(_g_t + delta / GLIDE_S, 1.0)
+		var e := 1.0 - pow(1.0 - _g_t, 3.0)
+		var wpx := float(Defs.WORLD_W * TPX)
+		var hx := _g_x0 + (fposmod(hero_px.x - _g_x0 + wpx * 0.5, wpx) - wpx * 0.5)   # the hero copy nearest
+		_cx = lerpf(_g_x0, hx, e)
+		_cy = lerpf(_g_y0, hero_px.y, e)
+		if _g_t >= 1.0:
+			_gliding = false
+			main._set_zoom(_restore_zoom)
+			return hero_px
+		main._set_zoom(lerpf(_g_z0, _restore_zoom, e))
+		return Vector2(_cx, _cy)
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var c := vs * 0.5
+	var mp: Vector2 = main._mouse_pos()
+	var can_pan: bool = not (main._modal() or main.map_view.visible)
+	# Keys / screen edge -> a smoothed pan velocity (screen px/s, so it feels the same at every zoom).
+	var wx := 0.0
+	var wy := 0.0
+	if can_pan:
+		wx = float(int(main._key(KEY_D) or main._key(KEY_RIGHT)) - int(main._key(KEY_A) or main._key(KEY_LEFT)))
+		wy = float(int(main._key(KEY_S) or main._key(KEY_DOWN)) - int(main._key(KEY_W) or main._key(KEY_UP)))
+		if wx == 0.0 and wy == 0.0 and _mouse_in and _drag == 0 and main.get_window().has_focus():
+			var band := EDGE_PX * GameTheme.ui_scale * 0.5
+			if mp.x >= 0.0 and mp.y >= 0.0 and mp.x < vs.x and mp.y < vs.y:
+				wx = float(int(mp.x > vs.x - band)) - float(int(mp.x < band))
+				wy = float(int(mp.y > vs.y - band)) - float(int(mp.y < band))
+		if wx != 0.0 and wy != 0.0:
+			wx *= 0.7071
+			wy *= 0.7071
+		var speed := PAN_SPEED * vs.y * (PAN_FAST if main._key(KEY_SHIFT) else 1.0)
+		wx *= speed
+		wy *= speed
+	var k := 1.0 - exp(-delta * PAN_SMOOTH)
+	_vx = lerpf(_vx, wx, k)
+	_vy = lerpf(_vy, wy, k)
+	if absf(_vx) < 0.5 and wx == 0.0:
+		_vx = 0.0
+	if absf(_vy) < 0.5 and wy == 0.0:
+		_vy = 0.0
+	var z: float = main.zoom
+	_cx += _vx * delta / z
+	_cy += _vy * delta / z
+	# Zoom tween: the world point under the anchor stays under it.
+	if _z_t < 1.0:
+		_z_t = minf(_z_t + delta / _z_dur, 1.0)
+		var ez := 1.0 - (1.0 - _z_t) * (1.0 - _z_t)
+		var z1 := lerpf(_z_from, _z_to, ez)
+		if _z_t >= 1.0:
+			z1 = _z_to
+		_cx += (_z_anchor.x - c.x) * (1.0 / z - 1.0 / z1)
+		_cy += (_z_anchor.y - c.y) * (1.0 / z - 1.0 / z1)
+		main._set_zoom(z1)
+		z = z1
+	# Pan drag: the grabbed world point sits under the cursor.
+	if _drag != 0:
+		if not _panning and mp.distance_to(_press) > DRAG_PX:
+			_panning = true
+		if _panning:
+			_cx = _grab_x - (mp.x - c.x) / z
+			_cy = _grab_y - (mp.y - c.y) / z
+	_cy = clampf(_cy, 0.0, float(Defs.WORLD_H * TPX))
+	if _area_on:
+		var t := _tile_at(mp, c, z)
+		if t != _area_to or z != _drew_zoom:
+			_area_to = t
+			preview.queue_redraw()
+	_sync_ui()
+	return Vector2(_cx, _cy)
+
+## Where the hero is drawn while steering (local px): its copy nearest the camera.
+func hero_local(hero_px: Vector2) -> Vector2:
+	var cv = main.colony_view
+	return Vector2(cv.near_x(hero_px.x), hero_px.y) - cv.origin
+
+# --- Input helpers ------------------------------------------------------------------------------------------
+
+## Releases over the card never reach _unhandled_input: catch them here too (a second call is a no-op).
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		_mouse_in = true
+	elif e is InputEventMouseButton and not e.pressed:
+		_release(e.button_index, e.position)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_mouse_in = false
+		if _drag != 0:
+			_drag = 0
+			_panning = false
+
+func _release(button: int, pos: Vector2) -> void:
+	if button == MOUSE_BUTTON_LEFT and _area_on:
+		_area_on = false
+		_finish_area(_tile_under(pos))
+		preview.queue_redraw()
+	elif button == _drag and _drag != 0:
+		var click: bool = button == MOUSE_BUTTON_LEFT and not _panning and pos.distance_to(_press) <= DRAG_PX
+		_drag = 0
+		_panning = false
+		_press = Vector2.INF
+		if click and main.selection != null:
+			main.selection.clear()            # a plain click on open ground: nobody selected, menu shut
+			_close_menu()
+
+func _start_pan(button: int, sp: Vector2) -> void:
+	_drag = button
+	_press = sp
+	_panning = button == MOUSE_BUTTON_MIDDLE
+	var c: Vector2 = main.screen_center()
+	_grab_x = _cx + (sp.x - c.x) / main.zoom
+	_grab_y = _cy + (sp.y - c.y) / main.zoom
+
+func _end_drags() -> void:
+	_drag = 0
+	_panning = false
+	_press = Vector2.INF
+	if _area_on:
+		_area_on = false
+		preview.queue_redraw()
+
+func _wheel(zoom_in: bool, at: Vector2) -> void:
+	var cur: float = _z_to if _z_t < 1.0 else main.zoom
+	var nz := cur
+	if zoom_in:
+		nz = ZOOM_MAX
+		for z: float in main.ZOOM_PRESETS:
+			if z > cur + 0.001 and z <= ZOOM_MAX:
+				nz = z
+				break
+		nz = maxf(nz, minf(cur, ZOOM_MAX))
+	else:
+		nz = ZOOM_MIN
+		for z: float in main.ZOOM_PRESETS:
+			if z < cur - 0.001 and z >= ZOOM_MIN:
+				nz = z
+		nz = minf(nz, maxf(cur, ZOOM_MIN))
+	if absf(nz - cur) > 0.0001:
+		_zoom_to(nz, at, WHEEL_ZOOM_S)
+
+func _zoom_to(z: float, anchor: Vector2, dur: float) -> void:
+	if absf(z - main.zoom) < 0.0001:
+		_z_t = 1.0
+		return
+	_z_from = main.zoom
+	_z_to = z
+	_z_t = 0.0
+	_z_dur = dur
+	_z_anchor = anchor
+
+func _arm(kind: String) -> void:
+	if _area_on:
+		_area_on = false
+		preview.queue_redraw()
+	tool = kind
+	_sync_tools()
+
+## The selection layer's area menu (lane command-areas): true = a menu was open and is now shut.
+func _close_menu() -> bool:
+	var sel = main.selection
+	if sel == null or not sel.has_method("close_menu"):
+		return false
+	return sel.close_menu() == true
+
+func _tile_under(sp: Vector2) -> Vector2i:
+	return _tile_at(sp, main.screen_center(), main.zoom)
+
+func _tile_at(sp: Vector2, c: Vector2, z: float) -> Vector2i:
+	var wx := _cx + (sp.x - c.x) / z
+	var wy := _cy + (sp.y - c.y) / z
+	return Vector2i(posmod(floori(wx / TPX), Defs.WORLD_W), clampi(floori(wy / TPX), 0, Defs.WORLD_H - 1))
+
+## The dragged rectangle, x the short way round the seam, at most AREA_MAX a side: [x0, y0, w, h, dx<0?].
+func _rect(a: Vector2i, b: Vector2i) -> Array:
+	var dx := Defs.wrap_dx(b.x, a.x)
+	var w := mini(absi(dx) + 1, Orders.AREA_MAX)
+	var h := mini(absi(b.y - a.y) + 1, Orders.AREA_MAX)
+	var x0 := a.x if dx >= 0 else a.x - w + 1
+	var y0 := a.y if b.y >= a.y else a.y - h + 1
+	return [x0, y0, w, h, dx < 0, b.y < a.y]
+
+## Release: one open area of the armed kind from the press corner to the (clamped) dragged corner.
+func _finish_area(b: Vector2i) -> void:
+	if tool == "" or main.sim == null:
+		return
+	var a := _area_from
+	var r := _rect(a, b)
+	var x2 := posmod(a.x + (1 - int(r[2]) if r[4] else int(r[2]) - 1), Defs.WORLD_W)
+	var y2 := a.y + (1 - int(r[3]) if r[5] else int(r[3]) - 1)
+	main.sim.enqueue(Orders.cmd_area(main.sim.tick, tool, a.x, a.y, x2, y2))
+
+# --- Drawing --------------------------------------------------------------------------------------------------
+
+func _draw_preview() -> void:
+	if not _area_on or tool == "":
+		return
+	var cv = main.colony_view
+	var z: float = main.zoom
+	_drew_zoom = z
+	var r := _rect(_area_from, _area_to)
+	var w: int = r[2]
+	var h: int = r[3]
+	var rect := Rect2(cv._tile_pos(int(r[0]), int(r[1])), Vector2(w, h) * TPX)
+	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
+	var col := AreaStyle.color(tool)
+	preview.draw_rect(rect, Color(col, 0.16))
+	_dashed(preview, rect, k, col)
+	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
+	_tag(preview, rect.position, "%s %d x %d%s" % [AreaStyle.name_of(tool), w, h, " (max)" if maxed else ""], k)
+
+## Dashed outline with an ink edge (as the selection layer's work areas).
+static func _dashed(ci: CanvasItem, r: Rect2, k: float, col: Color) -> void:
+	var dash := 6.0 * k
+	var gap := 4.0 * k
+	var th := 2.0 * k
+	var sides := [[r.position, Vector2(1, 0), r.size.x], [r.position + Vector2(0, r.size.y - th), Vector2(1, 0), r.size.x],
+		[r.position, Vector2(0, 1), r.size.y], [r.position + Vector2(r.size.x - th, 0), Vector2(0, 1), r.size.y]]
+	for s in sides:
+		var at: Vector2 = s[0]
+		var dir: Vector2 = s[1]
+		var length: float = s[2]
+		var d := 0.0
+		while d < length:
+			var l := minf(dash, length - d)
+			var rr := Rect2(at + dir * d, dir * l + Vector2(dir.y, dir.x) * th)
+			ci.draw_rect(rr.grow(k), P.INK)
+			ci.draw_rect(rr, col)
+			d += dash + gap
+
+## A parchment tag with ink text above a point.
+static func _tag(ci: CanvasItem, at: Vector2, text: String, k: float) -> void:
+	var s := int(ceil(k))
+	var w := float(PixelFont.text_width(text) * s)
+	var h := float(PixelFont.SIZE * s)
+	var box := Rect2(at + Vector2(0, -h - 5.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
+	ci.draw_rect(box.grow(s), P.INK)
+	ci.draw_rect(box, P.PARCHMENT[3])
+	ci.draw_string(PixelFont.get_font(), box.position + Vector2(3.0 * s, 8.0 * s), text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.SIZE * s, P.UI_TEXT)
+
+# --- Card + frame ---------------------------------------------------------------------------------------------
+
+func _build_ui() -> void:
+	ui = CanvasLayer.new()
+	ui.name = "CommandUI"
+	ui.layer = 5
+	ui.visible = false
+	main.add_child(ui)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _layout())
+	ui.add_child(root)
+	frame = Control.new()                     # thin brass frame around the screen edge (drawn on resize only)
+	frame.name = "Frame"
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.draw.connect(_draw_frame)
+	frame.resized.connect(frame.queue_redraw)
+	root.add_child(frame)
+	card = PanelContainer.new()
+	card.theme_type_variation = &"GamePanel"
+	card.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the card never reach the world
+	root.add_child(card)
+	# One compact row (Owen comes here to SEE the map): "COMMAND" | Chop Z | Mine X | Gather F | Clear all K.
+	# The how-to lives in the tooltips (card + buttons), not on screen.
+	var row := HBoxContainer.new()
+	GameTheme.set_sep(row, 3)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var title := Label.new()
+	GameTheme.set_font(title, 1)
+	title.text = "COMMAND"
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(title)
+	var bar := ColorRect.new()                # brass divider
+	bar.color = P.BRASS[1]
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(1, 0))
+	row.add_child(bar)
+	for i in AreaStyle.KINDS.size():
+		var kind: String = AreaStyle.KINDS[i]
+		var b := Button.new()
+		b.theme_type_variation = &"GameButton"
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.text = "%s %s" % [AreaStyle.name_of(kind), TOOL_KEY_NAMES[i]]
+		b.icon = AreaStyle.icon(kind)
+		b.expand_icon = true                  # the icon fills the spare width set_min leaves for it
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		# text + icon (~13) + gap (~3) + the 5 + 5 side margins _layout sets (art px)
+		GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+		b.tooltip_text = "Mark %s areas (key %s): drag on the ground.\n%s again, right-click or Esc puts the tool away." % [
+			AreaStyle.name_of(kind).to_lower(), TOOL_KEY_NAMES[i], TOOL_KEY_NAMES[i]]
+		GameTheme.set_font(b, 1)
+		b.pressed.connect(func(): _arm("" if tool == kind else kind))
+		var strip := ColorRect.new()          # the kind's colour along the button's foot
+		strip.color = AreaStyle.color(kind)
+		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		b.add_child(strip)
+		row.add_child(b)
+		buttons[kind] = b
+	_sync_tools()
+	_layout()
+
+func _layout() -> void:
+	if card == null:
+		return
+	var k := GameTheme.ui_scale
+	# Compact: the theme's panel / button boxes with tighter content margins (re-made at each ui scale).
+	card.remove_theme_stylebox_override(&"panel")
+	var psb: StyleBox = card.get_theme_stylebox(&"panel")
+	if psb != null:
+		psb = psb.duplicate()
+		psb.content_margin_top = 4 * k
+		psb.content_margin_bottom = 4 * k
+		psb.content_margin_left = 6 * k
+		psb.content_margin_right = 6 * k
+		card.add_theme_stylebox_override(&"panel", psb)
+	for kind in buttons:
+		var b: Button = buttons[kind]
+		for st: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+			b.remove_theme_stylebox_override(st)
+			var s: StyleBox = b.get_theme_stylebox(st)
+			if s != null:
+				s = s.duplicate()
+				s.content_margin_left = 5 * k
+				s.content_margin_right = 5 * k
+				b.add_theme_stylebox_override(st, s)
+		var strip: ColorRect = b.get_child(0)
+		strip.offset_left = 4 * k
+		strip.offset_right = -4 * k
+		strip.offset_top = -3 * k
+		strip.offset_bottom = -2 * k
+	card.reset_size()
+	var top := 6.0 * k
+	var bar = main.hud_colony.get("_res_bar") if main.hud_colony != null else null
+	if bar is Control and bar.visible:
+		top = maxf(top, bar.get_global_rect().end.y + 3.0 * k)   # under the resource bar (also top centre)
+	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
+	card.offset_top = top
+	card.offset_bottom = top + card.size.y
+	frame.queue_redraw()
+
+func _draw_frame() -> void:
+	var k := float(GameTheme.ui_scale)
+	var r := Rect2(Vector2.ZERO, frame.size)
+	frame.draw_rect(r.grow(-0.5 * k), P.INK, false, k)
+	frame.draw_rect(r.grow(-2.0 * k), P.BRASS[2], false, 2.0 * k)
+	frame.draw_rect(r.grow(-3.5 * k), Color(P.INK, 0.6), false, k)
+	var c := 7.0 * k                          # brass corner plates
+	for p in [r.position, Vector2(r.end.x - c, 0), Vector2(0, r.end.y - c), r.end - Vector2(c, c)]:
+		frame.draw_rect(Rect2(p, Vector2(c, c)), P.INK)
+		frame.draw_rect(Rect2(p + Vector2(k, k), Vector2(c - 2 * k, c - 2 * k)), P.BRASS[3])
+
+## The armed tool's button sinks; the card's tooltip says what a drag does now.
+func _sync_tools() -> void:
+	for kind in buttons:
+		buttons[kind].set_pressed_no_signal(kind == tool)
+	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
+	if text != _hint_text and card != null:
+		_hint_text = text
+		card.tooltip_text = text.replace("  ", "\n")
+
+## Card + frame only while on and the world is on screen (not the map, title or F1).
+func _sync_ui() -> void:
+	var show: bool = active and not main.map_view.visible and not main.title.visible and not main.hud_hidden
+	if ui.visible != show:
+		ui.visible = show

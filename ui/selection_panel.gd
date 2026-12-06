@@ -2,6 +2,7 @@ extends CanvasLayer
 ## Selection panel (lane orders, 2026-12-05): bottom-left parchment card while colonists are selected.
 ## "N selected", what they are doing (a count per activity; colonists stay unnamed), the order hints and Stop.
 ## Owned by game/selection_layer.gd, which calls refresh() every frame (the text is rebuilt at most 5x a second).
+## The hint lines follow the mode: command mode (lane command-areas) says what right-click does there.
 
 signal stop_pressed
 
@@ -12,6 +13,8 @@ const T = Defs.Terrain
 const ORDER := ["Chopping", "Mining", "Picking berries", "Harvesting", "Carrying", "Hauling", "Building",
 	"Walking", "Waiting", "Area cleared", "Idle (done)", "At their job", "Farming", "Working", "Wandering", "Idle", "Sheltering", "Hurt"]
 const REFRESH_S := 0.2
+const HINT := "Right-click: order\nRight-drag: work area\nEsc: stop + deselect"
+const HINT_COMMAND := "Right-click: order\nRight-drag: area for them\nRight-click an area: menu"
 
 var root: Control
 var card: PanelContainer
@@ -21,6 +24,7 @@ var hint: Label
 var stop_button: Button
 var _next := 0.0
 var _last_text := ""
+var _command := false            # the hint shows command mode's lines
 
 func _ready() -> void:
 	layer = 5
@@ -41,7 +45,7 @@ func _ready() -> void:
 	title.theme_type_variation = &"PanelTitle"
 	lines = _label(col)
 	hint = _label(col)
-	hint.text = "Right-click: order\nRight-drag: work area\nEsc: stop + deselect"
+	hint.text = HINT
 	hint.modulate = Color(1, 1, 1, 0.75)
 	stop_button = Button.new()
 	stop_button.text = "Stop"
@@ -67,14 +71,19 @@ func _layout() -> void:
 	card.reset_size()
 	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
 
-## ids = the selected colonists (sorted); show = the HUD is up (not the map, title or F1).
-func refresh(sim, ids: Array, show: bool, now: float) -> void:
+## ids = the selected colonists (sorted); show = the HUD is up (not the map, title or F1); command = command mode
+## is on (its hint lines).
+func refresh(sim, ids: Array, show: bool, now: float, command := false) -> void:
 	if card == null:
 		return
 	var on := show and not ids.is_empty()
 	if card.visible != on:
 		card.visible = on
 		_next = 0.0
+	if command != _command:
+		_command = command
+		hint.text = HINT_COMMAND if command else HINT
+		_layout()
 	if not on or now < _next:
 		return
 	_next = now + REFRESH_S
