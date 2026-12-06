@@ -272,7 +272,9 @@ class Synth extends RefCounted:
 	const DE = preload("res://sim/econ/defs_econ.gd")
 	const F = preload("res://sim/econ/fixed.gd")
 	const Market = preload("res://sim/econ/market.gd")
-	const SKIP := ["quarry", "mason", "builder"]   # goods only construction buys (L3)
+	const SKIP: Array = []
+	const INV_GOODS := ["constr", "planks", "cut_stone", "iron"]   # what owners' investment buys
+	const INV_SHARE_BP := [4000, 2000, 2000, 2000]
 	var acct := PackedInt64Array()
 	var sec := PackedInt64Array()
 	var good := PackedInt64Array()
@@ -404,6 +406,7 @@ class Synth extends RefCounted:
 			var extra: int = led.bal(acct[i]) - pay_tot * 10 - 1000000
 			if extra > 0:
 				led.transfer(acct[i], DE.ACC_HH + DE.Cls.OWN, extra / 2, DE.Tag.DIVIDEND, DE.Cause.EARNINGS)
+		_invest(e)
 		for c in DE.WORK_CLS:
 			var pw: int = e.labor.workers_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
 			gv.pay(DE.ACC_HH + c, pw, DE.Tag.WAGE_PUBLIC, DE.Cause.NONE)
@@ -418,7 +421,9 @@ class Synth extends RefCounted:
 	func _quarter(e) -> void:
 		var gv = e.gov
 		var tre: int = e.ledger.bal(DE.ACC_GOV)
-		var payroll: int = maxi(1, gv.public_payroll_day())
+		var payroll := 1
+		for c in DE.WORK_CLS:
+			payroll += e.labor.wanted_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
 		var bp := 0
 		var why := DE.Cause.NONE
 		if tre < payroll * 10:
@@ -430,7 +435,30 @@ class Synth extends RefCounted:
 		if bp != 0:
 			for c in DE.WORK_CLS:
 				var w: int = e.labor.wanted_at(DE.ACC_GOV, c)
-				e.labor.post(DE.ACC_GOV, c, maxi(0, w + F.mulbp(w, bp)), int(gv.pub_wage[c]), why)
+				var cap: int = e.households.lf(c) / 2
+				e.labor.post(DE.ACC_GOV, c, clampi(w + F.mulbp(w, bp), 0, maxi(w if bp < 0 else 0, cap)), int(gv.pub_wage[c]), why)
+		return
+
+	## Daily owners' investment (stand-in for L3 entry/expansion): a share of deposits above a buffer buys construction
+	## and capital goods (CAT_CONSTRUCTION = CAPEX). Accelerator: more when consumer goods are short; the policy rate
+	## scales it (neutral 4 %).
+	func _invest(e) -> void:
+		var m = e.market
+		var own: int = e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)
+		var buf: int = DE.needs_cost(m.prices, 4) * e.households.pop_total() * 30
+		if own <= buf:
+			return
+		var sh := 0
+		for id in ["food", "bread", "cloth", "household", "luxury", "shelter", "leisure"]:
+			sh += m.short_bp[DE.good(id)]
+		var budget: int = F.mulbp(own - buf, 100) * (DE.BP + sh * 2 / 7) / DE.BP * 400 / maxi(100, e.bank.rate_bp())
+		for k in INV_GOODS.size():
+			var g := DE.good(INV_GOODS[k])
+			var units: int = F.mulbp(budget, int(INV_SHARE_BP[k])) / maxi(1, m.prices[g])
+			if units > 0:
+				m.order(DE.ACC_HH + DE.Cls.OWN, g, units, DE.CAT_CONSTRUCTION)
+
+	func _unused_equity(e) -> void:
 		var own: int = e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)
 		var buf: int = DE.needs_cost(e.market.prices, 4) * e.households.pop_total() * 30
 		var inv: int = (own - buf) / 10

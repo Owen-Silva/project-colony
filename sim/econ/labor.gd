@@ -12,8 +12,9 @@ const U_NAT_BP := 500                 # unemployment where wages are flat with n
 const K_WAGE_BP := 800                # daily wage move per 100 % labour-market tightness (0.08)
 const K_INDEX_BP := 3000              # share of the day's CPI change passed into wages
 const WAGE_UP_MAX_BP := 100           # per day
-const WAGE_DOWN_MAX_BP := 30          # per day (wages are sticky down)
-const DOWN_STICKY_BP := 3333          # downward pressure counts a third
+const WAGE_DOWN_MAX_BP := 15          # per day (wages are sticky down)
+const DOWN_STICKY_BP := 2000          # downward pressure counts a fifth ...
+const U_CUT_BP := 800                 # ... and only once unemployment is above 8 %
 const WAGE_LOG_BP := 200              # WAGE_MOVE news once a class's unlogged drift reaches 2 %
 const WEEK_KEEP_BP := 8571            # decaying weekly tallies keep 6/7 a day
 
@@ -192,8 +193,10 @@ func _move_wage(e, c: int, lf: int, emp: int, unfilled: int, cpi_bp: int) -> voi
 	var v_bp := F.ratio_bp(unfilled, lf)
 	var tight := F.mulbp(v_bp - u_bp + U_NAT_BP, K_WAGE_BP)
 	if tight < 0:
+		tight = F.mulbp(mini(0, v_bp - u_bp + U_CUT_BP), K_WAGE_BP)
 		tight = F.mulbp(tight, DOWN_STICKY_BP)
-	var index := F.mulbp(cpi_bp, K_INDEX_BP)
+	# Cost of living: workers ask for raises when prices rise; nobody takes a cut because prices fell.
+	var index := F.mulbp(maxi(0, cpi_bp), K_INDEX_BP)
 	var mv: int = clampi(tight + index, -WAGE_DOWN_MAX_BP, WAGE_UP_MAX_BP)
 	var old: int = wage_c[c]
 	var nw: int = maxi(1, F.mulbp(old, DE.BP + mv))

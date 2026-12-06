@@ -29,7 +29,9 @@ const RETAIL_STEP_BP := 25
 const IDLE_OK_BP := 2000              # services: up to 20 % of the day's capacity unsold is normal (no glut)
 const PH_DAYS := 32                   # daily close price ring (charts, 7-day moves, CPI attribution)
 
-const _CAT_TAG := [DE.Tag.SALE_CONSUMER, DE.Tag.SALE_B2B, DE.Tag.SALE_B2B, DE.Tag.SALE_GOV, DE.Tag.SALE_EXPORT]
+## CAT_CONSTRUCTION buys are capital formation (CAPEX, counted in GDP as investment). A builder that bills its client
+## under CONSTRUCTION should buy its materials as CAT_INPUT so nothing is counted twice.
+const _CAT_TAG := [DE.Tag.SALE_CONSUMER, DE.Tag.SALE_B2B, DE.Tag.CAPEX, DE.Tag.SALE_GOV, DE.Tag.SALE_EXPORT]
 const _CAT_CAUSE := [DE.Cause.DEMAND_UP, DE.Cause.DEMAND_UP, DE.Cause.DEMAND_UP, DE.Cause.GOV_SPEND, DE.Cause.TRADE]
 
 # --- Saved state -----------------------------------------------------------------------------------------------
