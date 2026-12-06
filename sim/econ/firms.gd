@@ -523,7 +523,10 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 	return paid
 
 ## A BUILDING firm with a project: pays its in-house crew (wages are capex), borrows when short, interest is
-## capitalised; an unpaid crew walks off after CREW_UNPAID_D days (the project then stalls).
+## capitalised; an unpaid crew walks off after CREW_UNPAID_D days (the project then stalls). A project bought from the
+## builders draws its construction loan as it goes: when the cash no longer covers what the build still needs at today's
+## prices (a long queue, inflation, materials made do with builder-hours), the firm borrows the shortfall within its
+## credit line (collateral = the work done + the project's value), so a site is not abandoned an hour from completion.
 func _crew_day(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var si: int = kind[fid]
@@ -531,6 +534,10 @@ func _crew_day(e, fid: int) -> void:
 	var lg = e.ledger
 	if pr[0] > 0 and lg.bal(acct) < pr[0] * 2:
 		e.bank.lend_to(acct, pr[0] * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
+	elif crew_n[fid] <= 0:
+		var left: int = e.construction.remaining_cost(proj[fid])
+		if left > lg.bal(acct):
+			e.bank.lend_to(acct, left - lg.bal(acct), proj_cause[fid])
 	var paid := _pay(e, acct, pr, DE.Cause.NONE)
 	cap_book[fid] += paid
 	pay_d[fid] = pr[0]

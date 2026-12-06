@@ -704,6 +704,18 @@ func _cost_of(kind: String, mult: int) -> int:
 		c += int(mt[1]) * m.prices[int(mt[0])]
 	return c
 
+## What project pid still needs at today's prices (builder-hours left + materials not yet on site), mills; 0 when
+## it is not live. The owner of a firm project without a crew draws its construction loan against it (firms._crew_day).
+func remaining_cost(pid: int) -> int:
+	var p = _find(pid)
+	if p == null or not _live(p):
+		return 0
+	var m = econ().market
+	var c: int = maxi(0, int(p.work_h) * 1000 - int(p.done_mh)) * m.prices[_cg] / 1000
+	for mt in p.mats:
+		c += maxi(0, int(mt[1]) - int(mt[2])) * m.prices[int(mt[0])]
+	return c
+
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
 func cost_estimate(kind: String, lvl: int) -> int:
 	return _cost_of(kind, _mult(lvl))
