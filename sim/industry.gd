@@ -144,7 +144,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 				var r := int(b.get("ore", -1))
 				if take > 0 and r >= 0:
 					c.mined[dep] = int(c.mined.get(dep, 0)) + take
-					b.out[r] += take
+					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
 						c._event("A deposit is used up: the mine has nothing left to dig.")

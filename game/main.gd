@@ -1049,7 +1049,7 @@ func _left_press(sp: Vector2) -> void:
 			_left_mode = "decon"
 			_decon_id = bid
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and _dist(t) <= break_reach():
+	if sim.hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
 
 func _left_released() -> void:
@@ -1207,10 +1207,10 @@ func _update_target() -> void:
 		var b = sim.colony.building(bid)
 		target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "use")
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and d <= break_reach():
+	if sim.hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
 		if sim.hero_gather == Defs.tkey(t.x, t.y):
-			crack = float(sim.hero_work) / Defs.HERO_WORK_TICKS
+			crack = sim.hero_work_frac()
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)

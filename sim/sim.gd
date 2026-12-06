@@ -9,6 +9,7 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 
 var seed: int = 0
@@ -60,6 +61,9 @@ var events: Array = []                    # view-only messages for toasts (not s
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
+	get:
+		return colony.ground if colony != null else null
 var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
@@ -266,7 +270,7 @@ func _apply(cmd: Dictionary) -> void:
 			var gx := int(cmd.get("x", -1))
 			var gy := int(cmd.get("y", 0))
 			var gk := -1 if gx < 0 else Defs.tkey(gx, gy)
-			if gk >= 0 and pack_total() >= pack_limit():
+			if gk >= 0 and pack_total() >= pack_limit() and _hero_needs_room(Vector2i(gx, gy)):   # lane hauling
 				gk = -1
 				_pack_full_msg()
 			if gk != hero_gather:
@@ -603,28 +607,82 @@ func _tick_hero_gather() -> void:
 	if hero_gather < 0:
 		return
 	var p := Defs.key_tile(hero_gather)
-	if not can_hero_gather(p):
+	var step := hero_step(p)
+	if step == "" or not can_hero_gather(p):
 		hero_gather = -1
 		hero_work = 0
 		return
-	if pack_total() >= pack_limit():
+	if pack_total() >= pack_limit() and _hero_needs_room(p):
 		hero_gather = -1
 		hero_work = 0
 		_pack_full_msg()
 		return
 	hero_work += 1
-	if hero_work >= Defs.HERO_WORK_TICKS * 100 / colony.tech.bonus_pct("tools"):   # stage 3: better tools
-		var y: Array = colony.hero_harvest(p)
-		hero_gather = -1
-		hero_work = 0
-		if not y.is_empty():
-			var got := pack_add(y[0], y[1])
-			if got < int(y[1]) or pack_total() >= pack_limit():
+	if hero_work < hero_work_need(step):
+		return
+	hero_work = 0
+	match step:
+		"cut":
+			var y: Array = colony.hero_harvest(p, hero_tile())
+			if not y.is_empty():                 # light things (berries) go straight into the pack
+				hero_gather = -1
+				var got := pack_add(y[0], y[1])
+				if got < int(y[1]) or pack_total() >= pack_limit():
+					_pack_full_msg()
+			# else lane hauling: a trunk / stone chunks lie there now; keep working the spot (buck, pick up)
+		"buck":
+			colony.ground.buck(hero_gather)
+		"take":
+			hero_gather = -1
+			var g = colony.ground.get_pile(Defs.tkey(p.x, p.y))
+			var r := Hauling.res_of(int(g[Hauling.K]))
+			var want: int = colony.ground.free_units(Defs.tkey(p.x, p.y))
+			var got: int = pack_add(r, colony.ground.take(Defs.tkey(p.x, p.y), mini(want, pack_limit() - pack_total())))
+			if got < want:
 				_pack_full_msg()
 
+## Lane hauling: what working tile p by hand does next: "cut" (a tree, rock, boulder or bush), "buck" (cut a
+## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
+func hero_step(p: Vector2i) -> String:
+	var tk := Defs.tkey(p.x, p.y)
+	if Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(tk):
+		return "cut"
+	if colony == null or colony.ground.is_empty():
+		return ""
+	var g = colony.ground.get_pile(tk)
+	if g == null:
+		return ""
+	if int(g[Hauling.K]) == Hauling.TRUNK:
+		return "buck"
+	return "take" if colony.ground.free_units(tk) > 0 else ""
+
+## Ticks of work the hero's next step on a tile takes (better tools speed up cutting and bucking).
+func hero_work_need(step: String) -> int:
+	match step:
+		"buck":
+			return Hauling.HERO_BUCK_TICKS * 100 / colony.tech.bonus_pct("tools")
+		"take":
+			return Hauling.HERO_PICKUP_TICKS
+	return Defs.HERO_WORK_TICKS * 100 / colony.tech.bonus_pct("tools")   # stage 3: better tools
+
+## View: 0..1 progress of the hero's current step (break cracks).
+func hero_work_frac() -> float:
+	if hero_gather < 0:
+		return 0.0
+	return float(hero_work) / maxi(1, hero_work_need(hero_step(Defs.key_tile(hero_gather))))
+
+## True if the hero's next step on p puts something into the pack (picking a pile up, berries), so a full
+## pack stops it. Trees and rocks can still be cut with a full pack: they land on the ground.
+func _hero_needs_room(p: Vector2i) -> bool:
+	var step := hero_step(p)
+	if step == "take":
+		return true
+	if step == "cut":
+		return not Hauling.is_ground_res(int(Defs.GATHER[world.tile(p.x, p.y)][0]))
+	return false
+
 func can_hero_gather(p: Vector2i) -> bool:
-	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH \
-		and Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(Defs.tkey(p.x, p.y))
+	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p) != ""
 
 ## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
 func placement_error(kind: String, x: int, y: int) -> String:
@@ -664,6 +722,8 @@ func _move_hero() -> void:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
 		v = v * Defs.HERO_COLD_SLOW_PCT / 100
+	if not pack.is_empty():
+		v = v * Hauling.hero_pct(pack) / 100         # lane hauling: a heavy pack slows the hero
 	if move_dx != 0:
 		_move_axis(move_dx * v, 0)
 	if move_dy != 0:
@@ -1010,7 +1070,7 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else [])   # lane orders
+		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else [])   # lane orders, lane hauling
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1032,6 +1092,7 @@ func to_dict() -> Dictionary:
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
 		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
+		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1070,6 +1131,7 @@ func from_dict(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
+	colony.ground.from_dict(d.get("ground", []))   # lane hauling: optional key
 	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
 	orders.from_dict(d.get("orders", {}))
 	colony.orders = orders

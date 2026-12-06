@@ -22,6 +22,7 @@ const Power = preload("res://sim/power.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 
 const PATHS_PER_TICK := 4
 const MAX_BUILDERS := 3
@@ -70,6 +71,7 @@ var roads := {}
 var mined := {}
 var auto_assign := false
 var fx: Array = []
+var ground = Hauling.new()        # lane hauling: piles on the ground (saved by Sim as the optional "ground" key)
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
@@ -461,6 +463,7 @@ func place(kind: String, x: int, y: int) -> int:
 		if reserved.has(t):
 			_drop_task_on_tile(t)
 	_add_building(b)
+	ground.displace(self, footprint(b))    # lane hauling: piles under the new footprint move aside
 	Industry.on_place(self, b)
 	# QA-1: one real path search from the crate (placement only ruled out closed pockets). No
 	# way there (across water): the site is placed but flagged unreachable and skipped.
@@ -665,6 +668,7 @@ func _remove_building(b: Dictionary) -> void:
 	_by_id.erase(b.id)
 	_beds_tick = -1
 	_reach_memo.clear()
+	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -757,6 +761,9 @@ func _tick_regrow() -> void:
 		var e: Array = regrow[k]
 		regrow.erase(k)
 		var p := Defs.key_tile(k)
+		if ground.piles > 0 and ground.has_pile(k):   # lane hauling: no tree grows through a pile of logs
+			regrow[k] = [tick + Hauling.REGROW_DELAY, e[1], e[2]]
+			continue
 		if world.tile(p.x, p.y) == e[1] and not world.blocked.has(k):
 			world.set_tile(p.x, p.y, e[2])
 
@@ -847,6 +854,8 @@ func _move(a: Dictionary) -> void:
 		pct = pct * Defs.COLD_SLOW_PCT / 100
 	if a.down:
 		pct = pct * Defs.DOWN_SPEED_PCT / 100
+	if a.carry >= 0:
+		pct = pct * Hauling.carry_pct(a) / 100   # lane hauling: heavy loads slow the carrier
 	if pct < 100:
 		sp = maxi(1, sp * pct / 100)
 	a.x = posmod(a.x + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
@@ -902,15 +911,23 @@ func _think_carrying(a: Dictionary) -> void:
 				b.incoming[r] += n
 			a.task = {"k": "haul", "s": "dst", "from": -1, "to": b.id, "r": r, "n": n}
 			return
+	if Hauling.is_ground_res(r):      # lane hauling: nowhere takes it: set it down, it waits on the ground
+		ground.drop(self, r, a.amt, _agent_tile(a))
+		a.carry = -1
+		a.amt = 0
+		return
 	a.wait = 60
 
 func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	var d := def(b.kind)
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
-	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
+	var on_ground: int = ground.owned_free(b.id) if ground.by_owner.has(b.id) else 0   # lane hauling
+	if _avail_out_total(b) + on_ground >= Defs.OUTPUT_CAP:
 		if not _haul_out(a, b, 1):
-			a.wait = 60
+			var gk: int = ground.find_haul(self, a, b.id) if on_ground > 0 else -1   # carry our own piles in
+			if gk < 0 or not ground.start_haul(self, a, gk):
+				a.wait = 60
 		return
 	if d.has("craft"):
 		Industry.think_craft(self, a, b)
@@ -1001,6 +1018,10 @@ func _think_idle(a: Dictionary) -> void:
 			best = b
 			best_n = n
 	if best != null and _haul_out(a, best, 1):
+		return
+	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
+	var gk: int = ground.find_haul(self, a)
+	if gk >= 0 and ground.start_haul(self, a, gk):
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
@@ -1197,13 +1218,17 @@ func _go(a: Dictionary) -> void:
 	var aim := Vector2i.ZERO
 	match t.k:
 		"haul":
-			var bid: int = t.from if t.s == "src" else t.to
-			var b = _nearest_storage(a) if bid == 0 else building(bid)
-			if b == null:
-				_abort(a)
-				return
-			goals = _ring_goals(b)
-			aim = center(b)
+			if t.s == "src" and int(t.from) == -2:     # lane hauling: a pile on the ground
+				aim = Defs.key_tile(t.g)
+				goals = _tile_goals(aim, true)
+			else:
+				var bid: int = t.from if t.s == "src" else t.to
+				var b = _nearest_storage(a) if bid == 0 else building(bid)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
 		"gather", "farm":
 			if t.s == "go":
 				var p := Defs.key_tile(t.t)
@@ -1272,6 +1297,8 @@ func _go(a: Dictionary) -> void:
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([t.t, tick + SKIP_TICKS])
+		elif t.k == "haul" and t.s == "src" and int(t.from) == -2:
+			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
 		elif t.k == "herd" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
@@ -1486,6 +1513,9 @@ func _work(a: Dictionary) -> void:
 	t.w = false
 	match t.k:
 		"gather":
+			if t.s == "buck":                   # lane hauling: the felled trunk is cut into logs
+				_buck_done(a)
+				return
 			var p := Defs.key_tile(t.t)
 			var cur: int = world.tile(p.x, p.y)
 			var g = Defs.GATHER.get(cur)
@@ -1494,9 +1524,23 @@ func _work(a: Dictionary) -> void:
 				_end(a)
 				return
 			_harvest_tile(p, cur)
+			produced[g[0]] += g[1]
+			if Hauling.is_ground_res(int(g[0])):   # lane hauling: too big for the hands: it lands on the ground
+				var trunk: bool = cur == T.FOREST
+				var gk: int = ground.drop(self, Hauling.TRUNK if trunk else int(g[0]), int(g[1]), p, int(t.b),
+					Hauling.fall_dir(_agent_tile(a), p))
+				t.g = gk
+				if trunk:
+					ground.reserve(gk, int(g[1]))  # ours to cut: a few more hits
+					t.rs = int(g[1])
+					t.s = "buck"
+					t.w = true
+					a.work = Hauling.BUCK_TICKS * 100
+				else:
+					_take_yield(a)
+				return
 			a.carry = g[0]
 			a.amt = g[1]
-			produced[g[0]] += g[1]
 			t.s = "back"
 		"farm":
 			var p := Defs.key_tile(t.t)
@@ -1545,6 +1589,13 @@ func _work(a: Dictionary) -> void:
 		"douse":
 			Hazards.douse(self, a, building(t.b))
 			_end(a)
+		"haul":                                # lane hauling: a trunk cut where it lay; now pick the logs up
+			if t.get("buck", false):
+				t.buck = false
+				ground.buck(int(t.g))
+				ground.pickup(self, a)
+			else:
+				_end(a)
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
 
@@ -1570,7 +1621,9 @@ func _harvest_tile(p: Vector2i, cur: int) -> void:
 
 ## The hero gathered a tile by hand: changes the tile and returns the yield [res, n] (stage 2:
 ## the Sim puts it in the hero's pack, not the stockpile). [] if nothing there.
-func hero_harvest(p: Vector2i) -> Array:
+## Lane hauling: trees, rock and boulders land on the ground instead (a trunk falling away from `from`, stone
+## chunks) and this returns [] (Sim._tick_hero_gather goes on to cut the trunk and pick the pile up).
+func hero_harvest(p: Vector2i, from: Vector2i = Vector2i(-1, -1)) -> Array:
 	var cur: int = world.tile(p.x, p.y)
 	var g = Defs.GATHER.get(cur)
 	if g == null:
@@ -1580,10 +1633,51 @@ func hero_harvest(p: Vector2i) -> Array:
 		_drop_task_on_tile(tk)
 	_harvest_tile(p, cur)
 	produced[g[0]] += int(g[1])
+	if Hauling.is_ground_res(int(g[0])):
+		ground.drop(self, Hauling.TRUNK if cur == T.FOREST else int(g[0]), int(g[1]), p, 0,
+			Hauling.fall_dir(from if from.x >= 0 else p, p))
+		return []
 	return [int(g[0]), int(g[1])]
+
+## Lane hauling: what a gatherer just cut or mined lies at task.g. Ordered people (b 0) pick it up by hand
+## and carry it to storage as before (Orders: "haul it as normal"); workers leave it on the ground as their
+## building's output (they haul it at OUTPUT_CAP; idle colonists haul it any time).
+func _take_yield(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var gk: int = int(t.get("g", -1))
+	var gp = ground.get_pile(gk)
+	if int(t.b) != 0 or gp == null:
+		_end(a)
+		return
+	var r := Hauling.res_of(int(gp[Hauling.K]))
+	var got := ground.take(gk, mini(Defs.CARRY_MAX, ground.free_units(gk)))
+	if got <= 0:
+		_end(a)
+		return
+	a.carry = r
+	a.amt = got
+	t.s = "back"
+
+## Lane hauling: a gatherer finished cutting its felled trunk into logs.
+func _buck_done(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var gk: int = int(t.get("g", -1))
+	ground.unreserve(gk, int(t.get("rs", 0)))
+	t.rs = 0
+	t.s = "cut"
+	ground.buck(gk)
+	_take_yield(a)
 
 func _pickup(a: Dictionary) -> void:
 	var t: Dictionary = a.task
+	if int(t.from) == -2:                      # lane hauling: off the ground; a trunk is cut into logs first
+		var gp = ground.get_pile(int(t.g))
+		if t.get("buck", false) and gp != null and int(gp[Hauling.K]) == Hauling.TRUNK:
+			t.w = true
+			a.work = Hauling.BUCK_TICKS * 100
+			return
+		ground.pickup(self, a)
+		return
 	var r: int = t.r
 	var n: int = t.n
 	var take := 0
@@ -1653,6 +1747,8 @@ func _release(a: Dictionary) -> void:
 				if t.s == "src" and t.from != -1:
 					if t.from == 0:
 						stock_reserved[t.r] -= t.n
+					elif t.from == -2:
+						ground.unreserve(int(t.g), int(t.get("rs", 0)))   # lane hauling
 					else:
 						var b = building(t.from)
 						if b != null:
@@ -1661,6 +1757,8 @@ func _release(a: Dictionary) -> void:
 			"gather", "farm":
 				if t.has("t") and reserved.get(t.t, -1) == a.id:
 					reserved.erase(t.t)
+				if t.get("s", "") == "buck":
+					ground.unreserve(int(t.g), int(t.get("rs", 0)))   # lane hauling: the trunk waits for anyone
 			"mill":
 				if t.get("w", false):
 					var b = building(t.b)
