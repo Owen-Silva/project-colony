@@ -255,6 +255,7 @@ func scene_test_hold_to_break_timing(t) -> void:
 	var s = m.sim
 	var p := _gather_tile(s)
 	var before: int = s.world.tile(p.x, p.y)
+	var want: int = s.hero_work_need("cut", p)   # lane hauling: a tree falls / a rock breaks at its fell step (then buck, pick up)
 	m._process(0.016)                 # camera on the hero before mapping tiles to the screen
 	var sp: Vector2 = m.tile_to_screen(p)
 	m.mouse_override = sp
@@ -271,7 +272,7 @@ func scene_test_hold_to_break_timing(t) -> void:
 			break
 	t.check(done_tick >= 0, "holding left never broke the tile")
 	var took: int = done_tick - t0
-	t.check(took >= Defs.HERO_WORK_TICKS and took <= Defs.HERO_WORK_TICKS + 4, "break took %d ticks, want ~%d" % [took, Defs.HERO_WORK_TICKS])
+	t.check(took >= want and took <= want + 4, "break took %d ticks, want ~%d" % [took, want])
 	t.check(stages.size() >= 5, "crack stages shown: %s" % [stages.keys()])
 	# Letting go early stops it.
 	var q := _gather_tile(s)
