@@ -12,7 +12,10 @@ extends "res://sim/econ/econ_module.gd"
 ## still reaches the input's sector, so the chain fills from raw materials up.
 ## Builders: while founding projects are built by in-house crews (construction.gd BOOTSTRAP) nobody bids for "constr",
 ## so the crews' remaining builder-hours (per CREW_SPREAD_D days) count as unmet construction demand: that is what
-## founds the first builder firm in a town that starts with none.
+## founds the first builder firm in a town that starts with none. That latent demand is priced at what the owners pay
+## for it now, their crews' cost per builder-hour (wage x firms.CREW_WAGE_BP / construction.CREW_H_PER_DAY): with no
+## trade in "constr" its market price never moves (no bids, no shortage), so wages would outgrow it and no builder
+## would ever see a margin.
 
 # --- tunables (move to defs_econ)
 const ENTRY_FIRST_Q := 1
@@ -49,6 +52,9 @@ var expanded := 0                    # expansions started
 var no_site := 0                     # entries skipped: zoned land full / no deposit
 
 var _sec_of := PackedInt64Array()    # good -> first sector making it, -1
+var _cg := -1                        # "constr" good
+var _capx := PackedInt64Array()     # this quarter: founding capex per sector x level, filled on first use (0 = not yet)
+var _crew_px := 0                    # this quarter: crews' cost per builder-hour while crews build (0 = none)
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -61,6 +67,8 @@ func reset() -> void:
 	bought = 0
 	expanded = 0
 	no_site = 0
+	_crew_px = 0
+	_cg = DE.good("constr")
 	if _sec_of.is_empty():
 		_sec_of = F.filled(DE.G, -1)
 		for si in ns:
@@ -81,15 +89,18 @@ func quarter(q: int) -> void:
 	var pipe := F.zeros(ns)
 	var prod_n := F.zeros(ns)
 	var build_n := F.zeros(ns)
+	var f_st: PackedInt64Array = fm.status
+	var f_kind: PackedInt64Array = fm.kind
+	var f_proj: PackedInt64Array = fm.proj
 	for fid in fm.n:
-		var st: int = fm.status[fid]
-		var si: int = fm.kind[fid]
-		if st == DE.FS_BUILDING and fm.proj[fid] >= 0:
+		var st: int = f_st[fid]
+		var si: int = f_kind[fid]
+		if st == DE.FS_BUILDING and f_proj[fid] >= 0:
 			pipe[si] += fm.cap_units(si, fm.proj_lvl[fid])
 			build_n[si] += 1
 		elif st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
 			prod_n[si] += 1
-			if fm.proj[fid] >= 0:
+			if f_proj[fid] >= 0:
 				pipe[si] += fm.cap_units(si, fm.proj_lvl[fid]) - fm.cap_units(si, fm.level[fid])
 	# Gaps: unmet demand plus downstream input demand, minus the pipeline (reverse chain order).
 	var unmet := F.zeros(DE.G)
@@ -100,7 +111,11 @@ func quarter(q: int) -> void:
 		unmet[g] = dsum * m.short_bp[g] / DE.BP
 	# Work the in-house crews are doing is latent demand for a builder firm (spread over CREW_DAYS).
 	var cg := DE.good("constr")
-	unmet[cg] += e.construction.crew_backlog_h() / CREW_SPREAD_D
+	var backlog: int = e.construction.crew_backlog_h()
+	unmet[cg] += backlog / CREW_SPREAD_D
+	_crew_px = 0
+	if backlog > 0:
+		_crew_px = _wage_mix(e, _sec_of[cg]) * int(fm.CREW_WAGE_BP) / DE.BP / maxi(1, int(e.construction.CREW_H_PER_DAY))
 	var derived := F.zeros(DE.G)
 	var order := DE.chain_order()
 	for i in range(order.size() - 1, -1, -1):
@@ -130,13 +145,12 @@ func quarter(q: int) -> void:
 	var chosen := F.zeros(ns)
 	for si in ns:
 		roi[si] = 0
-	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW), payroll mix per sector.
-	var capx := F.zeros(ns * 4)
+	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW; computed when _eval first needs it: prices
+	# do not move during this call), payroll mix per sector.
+	_capx = F.zeros(ns * 4)
 	var wmx := F.zeros(ns)
 	for si in ns:
 		wmx[si] = _wage_mix(e, si)
-		for lvl in range(1, LEVEL_MAX_NEW + 1):
-			capx[si * 4 + lvl] = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), lvl))
 	var entries := 0
 	var guard := 0
 	while entries < MAX_ENTRIES and guard < ns:
@@ -146,7 +160,7 @@ func quarter(q: int) -> void:
 		for si in ns:
 			if chosen[si] >= MAX_PER_SECTOR or blocked[si] == 1:
 				continue
-			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, capx, wmx[si])
+			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, wmx[si])
 			if ev.is_empty():
 				continue
 			if roi[si] == 0:
@@ -173,11 +187,13 @@ func quarter(q: int) -> void:
 	_expansions(e, left, prod_n, tax_bp)
 
 ## Expected after-tax return of an entrant in sector si: [score, level, capex, total, loan, cause, roi] or [].
-func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven: bool, capx: PackedInt64Array, wmix: int) -> PackedInt64Array:
+func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven: bool, wmix: int) -> PackedInt64Array:
 	var fm = e.firms
 	var m = e.market
 	var g: int = fm.s_g[si]
 	var price: int = m.prices[g]
+	if _crew_px > price and g == _cg:
+		price = _crew_px
 	var vc: int = wmix / maxi(1, fm.s_upd[si])
 	for k in fm.s_nin[si]:
 		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
@@ -195,7 +211,10 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		var units: int = mini(cap_u, m.sales_ema[g] / (nprod + 2)) if steal else mini(gp, cap_u)
 		if units <= 0:
 			continue
-		var capex: int = capx[si * 4 + lvl]
+		var capex: int = _capx[si * 4 + lvl]
+		if capex == 0:
+			capex = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), lvl))
+			_capx[si * 4 + lvl] = capex
 		var total: int = capex + fm.jobs_at(si, lvl) * wmix * PAYROLL_DAYS
 		var loan: int = mini(e.bank.project_limit(capex), total * LOAN_SHARE_BP / DE.BP)
 		if total - loan > pool:
@@ -291,23 +310,45 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 	var lg = e.ledger
 	var cand_s := PackedInt64Array()
 	var cand_f := PackedInt64Array()
+	var xcost := {}                  # si * 8 + level -> expansion capex (prices do not move during this call)
+	# Local views of the firm / market arrays (read-only here; member lookups on another object cost per access).
+	var f_st: PackedInt64Array = fm.status
+	var f_proj: PackedInt64Array = fm.proj
+	var f_lvl: PackedInt64Array = fm.level
+	var f_dir: PackedInt64Array = fm.dir_kind
+	var f_gov: PackedInt64Array = fm.gov_bp
+	var f_age: PackedInt64Array = fm.age_d
+	var f_util: PackedInt64Array = fm.util_ema
+	var f_prof: PackedInt64Array = fm.profit_ema
+	var f_kind: PackedInt64Array = fm.kind
+	var f_vc: PackedInt64Array = fm.vc_unit
+	var s_g: PackedInt64Array = fm.s_g
+	var m_px: PackedInt64Array = m.prices
+	var m_sh: PackedInt64Array = m.short_bp
+	var lv_max: int = DE.LEVEL_MULT.size()
+	var dir_exp: int = fm.DIR_EXPAND
+	var ctl_bp: int = fm.CONTROL_BP
 	for fid in fm.n:
-		if fm.status[fid] != DE.FS_ACTIVE or fm.proj[fid] >= 0 or fm.level[fid] >= DE.LEVEL_MULT.size():
+		if f_st[fid] != DE.FS_ACTIVE or f_proj[fid] >= 0 or f_lvl[fid] >= lv_max:
 			continue
-		var forced: bool = fm.dir_kind[fid] == fm.DIR_EXPAND and fm.gov_bp[fid] >= fm.CONTROL_BP
-		if fm.age_d[fid] < DE.QUARTER_DAYS or (not forced and (fm.util_ema[fid] < EXP_UTIL_BP or fm.profit_ema[fid] <= 0)):
+		var forced: bool = f_dir[fid] == dir_exp and f_gov[fid] >= ctl_bp
+		if f_age[fid] < DE.QUARTER_DAYS or (not forced and (f_util[fid] < EXP_UTIL_BP or f_prof[fid] <= 0)):
 			continue
-		var si: int = fm.kind[fid]
-		var g: int = fm.s_g[si]
-		var price: int = m.prices[g]
-		var vc: int = maxi(1, fm.vc_unit[fid])
+		var si: int = f_kind[fid]
+		var g: int = s_g[si]
+		var price: int = m_px[g]
+		var vc: int = maxi(1, f_vc[fid])
 		var margin_bp: int = (price - vc) * DE.BP / vc
-		if not forced and m.short_bp[g] <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
+		if not forced and m_sh[g] <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
 			continue
-		var lv: int = fm.level[fid]
+		var lv: int = f_lvl[fid]
 		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		var units: int = mini(extra, left[si]) if left[si] > 0 else (mini(extra, m.sales_ema[g] / (prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
-		var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+		var xk := si * 8 + lv
+		var capex: int = int(xcost.get(xk, 0))
+		if capex == 0:
+			capex = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+			xcost[xk] = capex
 		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
 		var profit_d: int = units * (p_exp - vc) - capex * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
 		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
@@ -333,7 +374,9 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 		var si: int = fm.kind[fid]
 		var lv: int = fm.level[fid]
 		var kind_s := String(DE.SECTORS[si].kind)
-		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
+		var capex: int = int(xcost.get(si * 8 + lv, 0))
+		if capex == 0:
+			capex = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
 		var acct := DE.ACC_FIRM + fid
 		var need: int = capex - maxi(0, lg.bal(acct) - fm.reserve(fid))
 		var cz: int = DE.Cause.SHORTAGE if m.short_bp[fm.s_g[si]] > EXP_SHORT_BP else DE.Cause.DEMAND_UP

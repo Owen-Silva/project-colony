@@ -349,10 +349,7 @@ func test_econ_l3_bank_interest_conserves(t) -> void:
 
 func _set_macro(e, infl_bp: int, gap_bp: int) -> void:
 	e.stats.ind[DE.Ind.INFL_BP] = infl_bp
-	var gi: int = e.stats.X_GAP_BP - 100
-	if e.stats.xind.size() <= gi:
-		e.stats.xind.resize(gi + 1)
-	e.stats.xind[gi] = gap_bp
+	e.stats.ind[DE.Ind.OUTPUT_GAP_BP] = gap_bp
 
 func test_econ_l3_taylor_rule_direction(t) -> void:
 	var r := _new_econ(15, 2000)
