@@ -34,7 +34,8 @@ const BID_SPREAD_H := 36             # a project bids at most work_h / 36 + 1 bu
 const SHORT_BID_DIV := 4             # beyond the colony's capacity a project still bids a quarter of its hourly need
 const MAT_EVERY_H := 12              # materials are (re)bid at the start and every 12 h
 const MAKE_DO_H := 24
-const STALL_D := 8
+const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
+const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
 ## Material mix by zone (value shares, bp).
@@ -125,11 +126,19 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 	_by_pid[pid] = p
 	_touch[pid] = p
 	_dirty = true
-	# Bootstrap: a founding project with no builder firm in the colony gets an in-house crew.
+	# Bootstrap: a founding project with no builder firm in the colony gets an in-house crew; so does a new builder
+	# firm (its yard is put up by its own hired crew, as builders do: else the builders' capacity could only grow
+	# through the builders already there, booked by everyone else's projects).
 	if owner_acct >= DE.ACC_FIRM:
 		var fid := owner_acct - DE.ACC_FIRM
-		if e.firms.status_of(fid) == DE.FS_BUILDING and e.firms.active_in(_si_builder) == 0:
+		var own_b: bool = int(e.firms.kind[fid]) == _si_builder
+		if e.firms.status_of(fid) == DE.FS_BUILDING and (e.firms.active_in(_si_builder) == 0 or own_b):
 			var n: int = clampi((maxi(1, work_hours) + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
+			if own_b:
+				# A builder's yard is put up by its own future workforce (the jobs of the level it builds), not by a
+				# crew sized to finish in CREW_DAYS: else every new builder hired dozens and starved the labour market.
+				var bh: int = int(DE.SECTORS[_si_builder].build_h) * BUILD_H_MULT
+				n = clampi(work_hours * int(e.firms.s_jobs[_si_builder]) / maxi(1, bh), 1, CREW_MAX)
 			p["crew"] = n
 			if bool(p.approved):
 				e.firms.set_crew(fid, n)   # else hired when the permit comes (approve)
@@ -142,8 +151,20 @@ static func _no_permit(e, owner_acct: int) -> bool:
 ## Builder-hours still to do on projects worked by in-house crews (entry reads it as latent demand for builders).
 func crew_backlog_h() -> int:
 	var t := 0
+	var fm = econ().firms
 	for p in projects:
+		var own := int(p.owner)
+		if own >= DE.ACC_FIRM and int(fm.kind[own - DE.ACC_FIRM]) == _si_builder:
+			continue   # a builder's own yard is not work another builder could sell
 		if _live(p) and int(p.crew) > 0:
+			t += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
+	return t
+
+## Builder-hours still to do on approved live projects that buy them (no in-house crew): the builders' order book.
+func queue_h() -> int:
+	var t := 0
+	for p in projects:
+		if _live(p) and int(p.crew) == 0 and bool(p.approved):
 			t += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
 	return t
 
@@ -407,10 +428,17 @@ func _stall_scan(e, h: int, pc: int) -> void:
 		else:
 			nxt = mini(nxt, at)
 	_stall_at = nxt
+	# Idle STALL_D days with a payer who cannot buy a builder-hour: given up. One who can waits in the builders' queue
+	# (or for its materials) up to QUEUE_D days, then gives up for the shortage.
 	for p in due:
 		if _live(p):
 			var py := _payer(p)
-			cancel(int(p.pid), DE.Cause.CREDIT_TIGHT if e.ledger.bal(py) < pc else DE.Cause.SHORTAGE)
+			if e.ledger.bal(py) < pc:
+				cancel(int(p.pid), DE.Cause.CREDIT_TIGHT)
+			elif h >= int(p.last_h) + QUEUE_D * DE.HOURS_PER_DAY:
+				cancel(int(p.pid), DE.Cause.SHORTAGE)
+			else:
+				_stall_at = mini(_stall_at, h + DE.HOURS_PER_DAY)   # look again tomorrow
 
 ## Last hour's builder-hour bids, grouped by payer (pid order within a payer): each payer takes its "constr" fills once
 ## and shares them in pid order up to each project's bid. Builder-hours that arrive are progress (the stall clock
