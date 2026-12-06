@@ -316,10 +316,12 @@ func day(_d: int) -> void:
 			if not bool(it.late):
 				_rep_add(it, REP_ON_TIME)
 			e.news.log(DE.NewsKind.CONTRACT_DONE, int(it.cid), DE.Cause.CONTRACT, 0, int(it.fid), int(it.paid))
-	for it in items:
+	for i in items.size():
+		var it: Dictionary = items[i]
 		if it.state != "open":
 			continue
-		it.bids = _bids(it)
+		if i < n0 or it.bids.is_empty():               # a re-tender posted just now already has fresh bids
+			it.bids = _bids(it)
 		var auto := bool(it.by_state) or auto_on
 		if it.bids.is_empty():
 			if auto:

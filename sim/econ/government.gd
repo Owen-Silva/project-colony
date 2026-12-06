@@ -63,6 +63,7 @@ var repaid_py := 0
 var bal_y0 := 0                      # treasury at the start of this year
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
+var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
 
 func reset() -> void:
 	tax = F.pack(DE.TAX_START_BP)
@@ -484,8 +485,12 @@ func _subsidies(e) -> void:
 func _state_office(e, hst) -> void:
 	var m = e.market
 	var ct = e.contracts
+	if _g_of_r.size() != Defs.RES_COUNT:
+		_g_of_r = F.zeros(Defs.RES_COUNT)
+		for r in Defs.RES_COUNT:
+			_g_of_r[r] = DE.good_of_res(r)
 	for r in Defs.RES_COUNT:
-		var g := DE.good_of_res(r)
+		var g: int = _g_of_r[r]
 		if g < 0:
 			continue
 		var got: int = m.take_filled(DE.ACC_GOV, g)
