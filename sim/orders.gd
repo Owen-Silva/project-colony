@@ -348,11 +348,11 @@ func unreachable(c, a: Dictionary) -> void:
 				if ar != null:
 					ar.left.erase(int(t.t))
 		"gather":
-			if mine:
+			if mine or k == "wander":          # the target, or the spot to wait by it
 				_done(o)
 				c._event("Can't reach that")
 		"build":
-			if k == "build":
+			if k == "build" or k == "wander":  # (a fetch leg that fails is the colony's normal unreachable logic)
 				_done(o)
 				c._event("Can't reach that site")
 		"walk", "hold":

@@ -1148,7 +1148,7 @@ func try_place() -> bool:
 	return true
 
 func _update_ghost() -> void:
-	if selection != null and selection.has_selection() and not map_view.visible:
+	if selection != null and selection.hides_ghost() and not map_view.visible:
 		end_build()                   # lane orders: right click orders while people are selected
 		return
 	if build_kind == "" or title.visible or _modal() or hud_hidden:

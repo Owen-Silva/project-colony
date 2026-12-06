@@ -73,6 +73,10 @@ func setup(m) -> void:
 func has_selection() -> bool:
 	return not selected.is_empty()
 
+## main._update_ghost: no placement ghost while people are selected or a box is being drawn.
+func hides_ghost() -> bool:
+	return not selected.is_empty() or _boxing
+
 ## Selected ids that still exist and may be ordered, sorted (the command's id list).
 func ids() -> Array:
 	var out: Array = []
@@ -333,6 +337,8 @@ func _draw_under() -> void:
 		under.draw_texture(_ring_tex, cv._lerp_pos(a).round() - off)
 
 func _draw() -> void:
+	if sim == null:
+		return                            # the first draw on entering the tree comes before any game
 	var cv = main.colony_view
 	# Idle markers: people whose order is done, standing by.
 	for id in sim.orders.by_agent:
@@ -354,7 +360,7 @@ func _draw() -> void:
 	var k := _k()
 	if _boxing:
 		var r := Rect2(_to_local(_lpress), Vector2.ZERO).expand(_to_local(main._mouse_pos()))
-		draw_rect(r, Color(P.WHITE, 0.10))
+		draw_rect(r, Color(P.WHITE, 0.18))
 		draw_rect(r.grow(k), P.INK, false, k)
 		draw_rect(r, P.WHITE, false, k)
 	if _rdrag:
@@ -371,6 +377,8 @@ func _draw() -> void:
 		_tag(self, r.position, "%d x %d" % [w, h], k)
 
 func _draw_areas() -> void:
+	if sim == null:
+		return                            # the first draw on entering the tree comes before any game
 	var cv = main.colony_view
 	var k := _k()
 	for id in sim.orders.areas:
