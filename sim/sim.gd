@@ -355,6 +355,8 @@ func step() -> void:
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
 	colony.step(tick)
+	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		civs.step(tick)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 	if tick % 15 == 0:

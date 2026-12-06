@@ -91,3 +91,58 @@ const TERRITORY_MAX := 140
 # --- View (game/civ_layer.gd) -----------------------------------------------------------------
 const PEOPLE_MAX_VIEW := 28          # cosmetic walkers alive at once (pooled), nearest settlements first
 const PEOPLE_PER_BUILDING_PCT := 25  # walkers per visible building (percent), before the cap
+
+# --- Macro life (sim/civs/civ_life.gd, lane civs2) ---------------------------------------------
+## Every civ lives by the player's rules on one coarse step per game day (life clock:
+## sim/civs/life_constants.gd). Units inside the macro sim: people x1000 ("pm"), food in milli-rations
+## (one ration = an adult's food for a day), goods in milli-units, wealth in milli-coins.
+const LIFE_PHASE0 := 600             # tick within the day of the first civ's step; the rest spread evenly
+const TECH_YIELD := [175, 195, 215, 240, 265]   # rations x100 one farmer makes a day (land 100, rain 100)
+const SEASON_FOOD_PCT := [90, 115, 145, 30]     # spring, summer, autumn (harvest), winter
+const DROUGHT_SENS := [100, 90, 75, 60, 45]     # % of a rain shortfall that reaches the harvest (irrigation)
+const WET_GAIN_DIV := 4              # rain above 100% adds (rain - 100) / this % to the harvest
+const GOODS_YIELD := [70, 90, 110, 135, 160]    # goods x100 one crafter makes a day (materials 100)
+const GOODS_NEED := [6, 9, 13, 17, 22]          # goods x100 a person uses a day (tools, cloth, pots)
+const FOOD_TARGET_DAYS := [3, 4, 6, 3] # stock a civ keeps by season (fills up for winter): buys below, sells above
+const GOODS_TARGET_DAYS := 5
+const STORE_DAYS := [7, 8, 10, 12, 14]          # granary size (days of food) by tech; more spoils
+const GOODS_STORE_DAYS := 30
+const LAND_WORKERS_PCT := 60         # farmers the land feeds at full yield = room x this %
+const CROWD_YIELD_PCT := 20          # what a farmer beyond that adds (crowded land)
+const ROOM_PER_TECH_PCT := 20        # room (homes + land) gained per tech tier since the start
+const FARM_SHARE_MIN := 30           # % of the workforce on food (rest make goods)
+const FARM_SHARE_MAX := 95
+const FARM_SHARE_STEP := 15          # how far the share moves in a day
+const FAMINE_DEATH_PCT := 8          # adults dying per day at 100% unmet food (elders, children: x2)
+const COLLAPSE_POP := 6              # below this many people a civ falls: its settlements become ruins
+const RUIN_FADE_DAYS := 72           # abandoned buildings of a shrunk town fade over ~6 years
+## Weather: regions of RAIN_CELL tiles share each season's rain (WORLD_W is a multiple of it).
+## Per region and season: [roll below, rain min, rain max] (roll = hash % 100); the last row is wet.
+const RAIN_CELL := 2048
+const RAIN_TABLE := [[8, 25, 45], [22, 50, 72], [82, 80, 120], [100, 121, 150]]
+const BAD_HARVEST_RAIN_EFF := 75     # rain effect (%) at or under which a harvest counts as failed
+# Trade between civs (caravans): buyer-led on the buyer's day, nearest partners first.
+const TRADE_RANGE := 3000            # tiles between capitals
+const TRADE_PARTNERS := 6            # nearest partners a civ's caravans visit (bounds the cost)
+const TRADE_LOSS_TILES := 150        # 1% of a caravan lost per this many tiles (max 40%)
+const MONEY_TECH := 2                # both sides at least this tier: coin; else barter
+const BASE_PRICE := [100, 300]       # coins per 100 units: [food, goods]
+const PRICE_MIN_PCT := 40            # price range round BASE_PRICE as stock goes full -> empty
+const PRICE_MAX_PCT := 400
+const WEALTH_SHARE_PCT := 5          # share of home craft output that becomes coin
+const WEALTH_UPKEEP_PERMILLE := 10   # coin spent on upkeep a day
+const CRASH_DEP_PCT := 15            # imports (value) >= this % of daily food value = trade-dependent
+const CRASH_DAYS := 6                # a crash weighs on stability this long (and can't repeat sooner)
+# Migration (cause-driven: famine, crash, crowding, unrest, collapse).
+const MIGRATION_RANGE := 3000        # tiles a group will walk to another civ
+const MIGRATION_DESTS := 8           # nearest civs a group weighs (plus the player)
+const PLAYER_MIGRATION_RANGE := 2600 # tiles from the player's colony a civ must be to send it people
+const MIGRANT_TILES_PER_DAY := 600
+const MIN_GROUP := 4                 # people: emigrants gather until a group this big sets off
+const MIN_PULL := 35                 # destination pull (0..100) needed; also must beat home by PULL_MARGIN
+const PULL_MARGIN := 10
+const MAX_TRIES := 3                 # destinations a refused group tries before it walks home
+const EMIG_PERMILLE := {"famine": 40, "crash": 15, "unrest": 15}   # of the population a day
+const CROWD_LEAVE_PCT := 20          # of the people over room, a day
+const CIV_EVENTS_KEEP := 6
+const NEWS_KEEP := 48
