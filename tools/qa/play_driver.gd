@@ -432,9 +432,11 @@ func _approach(t: Vector2i, r: int, why: String) -> bool:
 		if s.hero_down > 0:
 			break
 	await _set_dir(Vector2i.ZERO)
-	p.path = null
 	_anomaly("approach", "could not walk within %d of %s for %s (%s; hero %s -> %s, %d goal tiles)" % [r, t, why,
-		"no path" if no_path >= 3 else "60 game s timeout", h0, s.hero_tile(), goals.size()], "LOW")
+		"no path" if no_path >= 3 else "60 game s timeout", h0, s.hero_tile(), goals.size()]
+		+ " [diag: path %s, brain dir %s, keys %s, still %d, tpf %.1f, night %s]" % [
+		(p.path as Array).size() if p.path is Array else -1, p.dir, held_dir, p.still, _tpf, s.shelter_call()], "LOW")
+	p.path = null
 	return false
 
 ## Map route (a human's way to reach far buildings): M opens the map, the camera map centres on the hero (C = home);
