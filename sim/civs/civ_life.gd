@@ -25,7 +25,9 @@ extends RefCounted
 ##  8 push: famine / crash / crowding / unrest send emigrants; they gather into a group of MIN_GROUP+
 ##    that walks (MIGRANT_TILES_PER_DAY) to the best-pull destination among civs in MIGRATION_RANGE and
 ##    the player (families contract below) if within PLAYER_MIGRATION_RANGE. A refused remainder tries
-##    the next best (MAX_TRIES) or walks home (or scatters if home has fallen).
+##    the next best (MAX_TRIES) or walks home (or scatters if home has fallen). Frontier (lane civlife): a civ
+##    with none of those troubles, within PLAYER_MIGRATION_RANGE of a colony whose pull is over FRONTIER_MIN_PULL,
+##    sends a few young adults a day ("opportunity", _frontier_leave); their groups walk to the colony only.
 ##  9 collapse below COLLAPSE_POP: the civ falls, its settlements become ruins, the rest leave.
 ## Every event (bad harvest, famine, famine over, crash, collapse, growth, decline, tech, emigrants)
 ## carries a cause string, kept per civ (CIV_EVENTS_KEEP) and in `news` (NEWS_KEEP).
@@ -33,7 +35,8 @@ extends RefCounted
 ## Families contract (lane families, sim/families.gd; keep exactly): colony.families with
 ##   pull_score() -> int (0..100) and accept_migrants(group: Dictionary) -> int (accepted count), group =
 ##   {"from": civ id, "adults": int, "children": int, "elders": int, "reason": String}; reason is one of
-##   "famine", "crash", "overcrowding", "unrest", "collapse" (the cause text: civs.summary(from).cause).
+##   "famine", "crash", "overcrowding", "unrest", "collapse" (the cause text: civs.summary(from).cause), or
+##   "opportunity" (frontier: adults only, drawn by the colony's pull; lane civlife).
 ## No colony.families (or no such methods) -> the player is never a destination and gets nobody.
 
 const CD = preload("res://sim/civs/civ_defs.gd")
@@ -57,8 +60,10 @@ var steps := 0                   # civ-days run (tests, bench)
 var trades := 0                  # caravans that moved something
 var player_received := 0         # people the player's families accepted
 var event_counts := {}           # kind -> events since this object was made (stats, soaks; not saved)
+var player_trades := 0           # player_trade calls since this object was made (tests; not saved)
 var rain_override := -1          # tests only: force every region's rain (%); -1 = weather
 var rain_civ := {}               # tests only: civ id -> forced rain (%) over that civ
+var frontier := true             # tests only: false = no frontier draw to the player (isolates the crisis rules)
 var _gid := 0
 var _elder_days := LC.elder_mean_days()
 var _near := {}                  # id -> [[other id, dist]] within TRADE_RANGE, nearest TRADE_PARTNERS
@@ -386,13 +391,20 @@ func _day(c: CS, t: int, colony) -> void:
 	elif c.stab < 25:
 		reason = "unrest"
 		leave = pop * int(CD.EMIG_PERMILLE.unrest) / 1000
+	else:
+		leave = _frontier_leave(c, colony)
+		if leave > 0:
+			reason = "opportunity"       # no trouble at home: young adults drawn to the player's thriving colony
 	if reason == "":
 		c.emig_acc /= 2                  # the push has passed: most of those ready to go stay
 	else:
 		c.emig_acc = c.emig_acc + leave
 		c.emig_reason = reason
 		if c.emig_acc >= CD.MIN_GROUP * 1000:
-			_emigrate(c, t, c.emig_acc, reason, colony)
+			if reason == "opportunity":
+				_frontier(c, t, colony)
+			else:
+				_emigrate(c, t, c.emig_acc, reason, colony)
 	# view: peak (abandoned buildings fade), size tier changes
 	pop = _pop(c)
 	c.peak = maxi(pop, c.peak - c.peak / CD.RUIN_FADE_DAYS)
@@ -604,6 +616,36 @@ func _emigrate(c: CS, t: int, amount: int, reason: String, colony) -> void:
 	_launch({"from": c.id, "to": to, "adults": ad, "children": ch, "elders": el, "reason": reason,
 		"x": c.x, "y": c.y, "tried": [c.id, to], "home": false}, t, int(d[1]))
 
+## Frontier (lane civlife): pm of adults a day drawn to the player's colony from a civ with no trouble of its own:
+## FRONTIER_PER_10K per 10,000 adults at pull 100 next door, linear to 0 at FRONTIER_MIN_PULL and at
+## PLAYER_MIGRATION_RANGE. 0 without families, out of range, or at a low pull (hungry: quartered; closed: 0).
+func _frontier_leave(c: CS, colony) -> int:
+	var fam = _families(colony) if frontier else null
+	if fam == null:
+		return 0
+	var home: Vector2i = colony.home
+	var d := dist(c.x, c.y, home.x, home.y)
+	if d >= CD.PLAYER_MIGRATION_RANGE:
+		return 0
+	var pp := clampi(int(fam.pull_score()), 0, 100)
+	if pp <= CD.FRONTIER_MIN_PULL:
+		return 0
+	var per_day := c.ad * CD.FRONTIER_PER_10K / 10000 * (pp - CD.FRONTIER_MIN_PULL) / (100 - CD.FRONTIER_MIN_PULL)
+	return per_day * (CD.PLAYER_MIGRATION_RANGE - d) / CD.PLAYER_MIGRATION_RANGE
+
+## Frontier group: the gathered adults (MIN_GROUP+) walk to the player's colony (nowhere else; refused, home).
+func _frontier(c: CS, t: int, colony) -> void:
+	var n := mini(mini(c.emig_acc, c.ad) / 1000, CD.FRONTIER_GROUP_MAX)
+	if n < CD.MIN_GROUP or _families(colony) == null:
+		return
+	var home: Vector2i = colony.home
+	c.ad = c.ad - n * 1000
+	c.emig_acc = maxi(0, c.emig_acc - n * 1000)
+	c.emig = c.emig + n * 1000
+	_event(c, t, "emigrants", "%d people left %s for your colony: looking for land and work" % [n, c.name])
+	_launch({"from": c.id, "to": PLAYER, "adults": n, "children": 0, "elders": 0, "reason": "opportunity",
+		"x": c.x, "y": c.y, "tried": [c.id, PLAYER], "home": false}, t, dist(c.x, c.y, home.x, home.y))
+
 ## [dest id (PLAYER = the colony), distance] with the best pull from (x, y), or []. Candidates: living
 ## civs in MIGRATION_RANGE not in `tried`, and the player's colony within PLAYER_MIGRATION_RANGE of the
 ## group's home civ when the colony has families. Pull >= MIN_PULL and >= home_pull + PULL_MARGIN.
@@ -698,7 +740,7 @@ func _arrive(g: Dictionary, t: int, colony) -> void:
 	g.y = here.y
 	var tried: Array = g.tried
 	var nd: Array = []
-	if tried.size() <= CD.MAX_TRIES:
+	if tried.size() <= CD.MAX_TRIES and String(g.reason) != "opportunity":   # frontier people came for you only
 		nd = _best_dest(here.x, here.y, int(g.from), tried, 0, colony, to if to >= 0 else -2)
 	if not nd.is_empty():
 		g.to = int(nd[0])
@@ -792,6 +834,26 @@ func _event(c: CS, t: int, kind: String, text: String) -> void:
 	news.append([t, c.id, kind, text])
 	if news.size() > CD.NEWS_KEEP:
 		news.pop_front()
+
+# --- Player trade (lane trade's caravans; civs.player_trade wraps this) ------------------------
+
+## The player's trade with civ `id` lands in its macro stocks: food_pm / goods_pm (pm of the civ's food /
+## goods: + what it received from the player, - what it gave) and coin_mills (its wealth: + received, - paid).
+## Each stock floors at 0; a 0 amount leaves its stock untouched. Integer only, no dice, no event, nothing
+## else changes: the civ's next day (prices, hunger, its own trade) sees the new stocks. `_t` = the tick of
+## the swap (kept in the signature for later bookkeeping). false = no such civ (nothing changed).
+func player_trade(id: int, food_pm: int, goods_pm: int, coin_mills: int, _t: int) -> bool:
+	if not civ.has(id):
+		return false
+	var c: CS = civ[id]
+	if food_pm != 0:
+		c.food = maxi(0, c.food + food_pm)
+	if goods_pm != 0:
+		c.goods = maxi(0, c.goods + goods_pm)
+	if coin_mills != 0:
+		c.wealth = maxi(0, c.wealth + coin_mills)
+	player_trades += 1
+	return true
 
 # --- Read API (civs.gd wraps these) -----------------------------------------------------------
 
