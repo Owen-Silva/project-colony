@@ -20,7 +20,8 @@ extends RefCounted
 ## run out, so there is no starvation spiral.
 ##
 ## Immigration CONTRACT (lane civs2 calls it; keep it exactly):
-##   pull_score() -> int 0..100 (free beds, food per head, jobs, recent deaths/raids; cached per day)
+##   pull_score() -> int 0..100 (free beds, food per head, jobs, recent deaths/raids; cached per day; quartered while
+##       anyone is hungry, 0 while the policy is closed; lane civlife)
 ##   policy: "open" / "limited" / "closed" (Command {"type": "set_immigration_policy", "policy": ...}; saved; default "open")
 ##   accept_migrants({"from": civ_id, "adults": n, "children": n, "elders": n[, "reason": String]}) -> int accepted
 ## Saved under the Sim's optional "families" key (no save version bump); older saves load with everyone
@@ -61,7 +62,8 @@ const BIRTH_MEALS_FULL := 20            # ... and full wellbeing from this many 
 # Immigration
 const POLICIES := ["open", "limited", "closed"]
 const REASON_WORDS := {"famine": "fleeing famine", "crash": "fleeing an economic crash", "overcrowding": "fleeing overcrowding",
-	"unrest": "fleeing unrest", "collapse": "after their home collapsed", "war": "fleeing war"}   # civs2's reasons; others: "fleeing <reason>"
+	"unrest": "fleeing unrest", "collapse": "after their home collapsed", "war": "fleeing war",
+	"opportunity": "looking for land and work"}   # civs2's reasons; others: "fleeing <reason>"
 const MIGRANT_OVERFLOW := 3             # open: up to 3 people beyond the beds sleep rough
 const LIMITED_PER_DAY := 4              # limited: free beds only, at most 4 people a day
 const MIGRANT_EDGE_TILES := 28          # migrants walk in from this far out, on the side of their civ
@@ -71,6 +73,7 @@ const PULL_BEDS := 30                   # full at 6 free beds
 const PULL_FOOD := 30                   # full at 20 stored meals per head (0 while anyone is hungry)
 const PULL_JOBS := 25                   # full at 5 open job slots beyond the idle adults
 const PULL_SAFETY := 15                 # -5 per recent death, -10 per recent raid
+const PULL_HUNGRY_DIV := 4              # lane civlife: anyone hungry quarters the whole pull (as famine does a civ's)
 
 const SALT_AGE := 0x51a7
 const SALT_OLD := 0x0ad1
@@ -260,6 +263,9 @@ func apply_policy(sim, cmd: Dictionary) -> void:
 		return
 	if p != policy:
 		policy = p
+		var c = _colony.get_ref() if _colony != null else null
+		if c != null:
+			_pull = _compute_pull(c)      # lane civlife: the new policy counts from now, not from tomorrow
 		sim.event("Immigration policy: %s." % p)
 
 ## CONTRACT: a group of migrants asks to move in. Returns how many were accepted: open = up to the free
@@ -451,7 +457,12 @@ func _compute_pull(c) -> int:
 			open += maxi(0, int(c.def(b.kind).get("cap", 0)) - int(b.workers))
 	var jobs := mini(PULL_JOBS, maxi(0, open - int(c.idle_count())) * PULL_JOBS / 5)
 	var safety := maxi(0, PULL_SAFETY - 5 * _bad.size() - 10 * _raids.size())
-	return clampi(beds + food + jobs + safety, 0, 100)
+	var p := beds + food + jobs + safety
+	if c.hunger > 0:
+		p /= PULL_HUNGRY_DIV          # lane civlife: a hungry colony draws almost nobody (was: only its food part 0)
+	if policy == "closed":
+		p = 0                         # lane civlife: closed = not a destination at all (no group walks here to be refused)
+	return clampi(p, 0, 100)
 
 ## Where migrants appear: MIGRANT_EDGE_TILES out towards their civ (else a seeded direction), on a tile
 ## with a walkable way to the crate (one bounded A* per try); closer in if the far edge is cut off.
