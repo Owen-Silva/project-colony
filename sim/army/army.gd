@@ -1038,7 +1038,22 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		mvt[u] += dt if dt == 1 else mini(dt, (moved + spe[u] - 1) / spe[u])   # warm: the ticks it really walked
 		run[u] += moved
 		stuck[u] = 0
-		face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]) if not arrived else face[u]
+		if not arrived:
+			# face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]), inline
+			var fdx := tx - x[u]
+			if fdx > HALF_W or fdx <= -HALF_W:
+				fdx = Defs.wrap_delta_sub(tx, x[u])
+			var fdy := ty - y[u]
+			var fax := fdx if fdx >= 0 else -fdx
+			var fay := fdy if fdy >= 0 else -fdy
+			if fax * 5 > fay * 12:
+				face[u] = 0 if fdx >= 0 else 4
+			elif fay * 5 > fax * 12:
+				face[u] = 2 if fdy >= 0 else 6
+			elif fdx >= 0:
+				face[u] = 1 if fdy >= 0 else 7
+			else:
+				face[u] = 3 if fdy >= 0 else 5
 	return arrived
 
 ## Put u at SUB (nx, ny) if it may stand there. Tile changes check terrain, buildings, walls and enemy-held

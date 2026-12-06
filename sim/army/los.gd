@@ -43,9 +43,22 @@ func tile(tx: int, ty: int) -> int:
 
 ## Can a unit of `fac` enter tile (tx, ty)? Terrain, building footprints and walls (gates pass owners).
 func walkable(tx: int, ty: int, fac: int) -> bool:
-	if not Defs.PASSABLE[tile(tx, ty)]:
+	var wx := posmod(tx, Defs.WORLD_W)
+	var t := T.ICE
+	if ty >= 0 and ty < Defs.WORLD_H:
+		# tile(tx, ty), inline (this runs for every tile a unit steps into and every melee slot it weighs)
+		var cx := wx >> 5
+		var cy := ty >> 5
+		var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+		if _ck[s] != cy * Defs.WORLD_WIDTH_CHUNKS + cx or _cg[s] != _gen:
+			_ca[s] = world.get_chunk(cx, cy)
+			_ck[s] = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+			_cg[s] = _gen
+		var c: PackedByteArray = _ca[s]
+		t = c[((ty & 31) << 5) | (wx & 31)]
+	if not Defs.PASSABLE[t]:
 		return false
-	if world.blocked.has(Defs.tkey(tx, ty)):
+	if world.blocked.has(ty * Defs.WORLD_W + wx):     # Defs.tkey(tx, ty)
 		return false
 	if walls != null and walls.blocks_move(tx, ty, fac):
 		return false
@@ -54,12 +67,29 @@ func walkable(tx: int, ty: int, fac: int) -> bool:
 ## Elevation level of a tile: hills (rock) and tiles next to a mountain are high ground (1); towers and
 ## other raised structures from the walls layer can be higher.
 func elev(tx: int, ty: int) -> int:
-	var t := tile(tx, ty)
 	var e := 0
-	if t == T.ROCK:
-		e = 1
-	elif tile(tx + 1, ty) == T.MOUNTAIN or tile(tx - 1, ty) == T.MOUNTAIN or tile(tx, ty + 1) == T.MOUNTAIN or tile(tx, ty - 1) == T.MOUNTAIN:
-		e = 1
+	var wx := posmod(tx, Defs.WORLD_W)
+	var lx := wx & 31
+	var ly := ty & 31
+	if ty >= 0 and ty < Defs.WORLD_H and lx > 0 and lx < 31 and ly > 0 and ly < 31:
+		# the tile and its 4 neighbours lie in one chunk: read them from it at once (same answer as below)
+		var cx := wx >> 5
+		var cy := ty >> 5
+		var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+		if _ck[s] != cy * Defs.WORLD_WIDTH_CHUNKS + cx or _cg[s] != _gen:
+			_ca[s] = world.get_chunk(cx, cy)
+			_ck[s] = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+			_cg[s] = _gen
+		var c: PackedByteArray = _ca[s]
+		var i := (ly << 5) | lx
+		if c[i] == T.ROCK or c[i + 1] == T.MOUNTAIN or c[i - 1] == T.MOUNTAIN or c[i + 32] == T.MOUNTAIN or c[i - 32] == T.MOUNTAIN:
+			e = 1
+	else:
+		var t := tile(tx, ty)
+		if t == T.ROCK:
+			e = 1
+		elif tile(tx + 1, ty) == T.MOUNTAIN or tile(tx - 1, ty) == T.MOUNTAIN or tile(tx, ty + 1) == T.MOUNTAIN or tile(tx, ty - 1) == T.MOUNTAIN:
+			e = 1
 	if walls != null:
 		e = maxi(e, walls.elev_at(tx, ty))
 	return e

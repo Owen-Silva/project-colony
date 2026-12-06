@@ -111,10 +111,26 @@ func _fremove(i: int) -> void:
 ## Relink i if (px, py) is in another cell. Returns true when it moved cells (of the main level).
 func move(i: int, px: int, py: int) -> bool:
 	var f := (((py >> fshift) & fmask) << bits) | ((px >> fshift) & fmask)
-	if f != fcel[i]:
-		_fremove(i)
-		_finsert(i, f)
-	var c := cell_of(px, py)
+	var of := fcel[i]
+	if f != of:
+		# _fremove(i) then _finsert(i, f), inline (same links)
+		if of >= 0:
+			var p := fprv[i]
+			var q := fnxt[i]
+			if p >= 0:
+				fnxt[p] = q
+			else:
+				fhead[of] = q
+			if q >= 0:
+				fprv[q] = p
+		var fh := fhead[f]
+		fnxt[i] = fh
+		fprv[i] = -1
+		if fh >= 0:
+			fprv[fh] = i
+		fhead[f] = i
+		fcel[i] = f
+	var c := (((py >> shift) & mask) << bits) | ((px >> shift) & mask)     # cell_of(px, py)
 	if c == cel[i]:
 		return false
 	remove_main(i)
