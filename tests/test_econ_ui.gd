@@ -1,0 +1,344 @@
+extends RefCounted
+## Economy screens (lane econui): every page builds from every fake snapshot (tools/econ_ui_fake.gd) without errors
+## and fits 1280x720 and 1920x1080; every page's controls emit the right, valid Command dicts (each page lists its
+## own actions in test_actions(): {name, scenario, do: Callable, expect: [{type, field: value...}]}); locked levers
+## name the official and the take-back flow sends fire_official then the command; closed screens do no work;
+## open screens rewrite a page only when the snapshot instance changes; charts redraw only on new data.
+
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const EconChart = preload("res://ui/econ/econ_chart.gd")
+const EconPage = preload("res://ui/econ/econ_page.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+
+const Econ = preload("res://sim/econ/econ.gd")
+const Host = preload("res://sim/econ/host_stub.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
+
+## Stand-in for the game's Sim once L1b lands: .tick and .colony.econ (the real facade).
+class LiveColony extends RefCounted:
+	var econ
+class LiveSim extends RefCounted:
+	var colony := LiveColony.new()
+	var tick := 0
+
+const SECTION8 := ["chartered", "h", "day", "quarter", "year", "hour_of_day", "currency", "ind", "ledger", "market", "hh",
+	"labor", "stats", "firms", "bank", "construction", "gov", "contracts", "news", "exch", "cur", "officials"]
+
+func _screen(t, scenario: String):
+	var s = EconScreen.new()
+	if t != null and "root" in t and t.root != null:
+		t.root.add_child(s)
+	s.use_fake(Fake.make(scenario))
+	return s
+
+func _free(s) -> void:
+	if s.get_parent() != null:
+		s.get_parent().remove_child(s)
+	s.free()
+
+# --- Fake snapshots -------------------------------------------------------------------------------------------
+
+func test_econ_ui_fakes_have_section8_shape(t) -> void:
+	for sc in Fake.SCENARIOS:
+		var s: Dictionary = Fake.make(sc)
+		for k in SECTION8:
+			t.check(s.has(k), "%s: snapshot lacks %s" % [sc, k])
+		for k in DE.IND_IDS:
+			t.check((s.ind as Dictionary).has(k), "%s: ind lacks %s" % [sc, k])
+		for k in ["fid", "kind", "status", "level", "cash", "debt"]:
+			t.check((s.firms[k] as Array).size() == (s.firms.fid as Array).size(), "%s: firms.%s not parallel" % [sc, k])
+		t.check((s.officials.roles as Array).size() == DE.ROLE_COUNT, "%s: one officials row per role" % sc)
+		t.check(Fake.make(sc).hash() == s.hash(), "%s: fake is deterministic" % sc)
+
+func test_econ_ui_number_text(t) -> void:
+	t.check(EUI.num(1234567) == "1,234,567", "num: " + EUI.num(1234567))
+	t.check(EUI.num(-1200) == "-1,200", "num neg: " + EUI.num(-1200))
+	t.check(EUI.pct(1250) == "12.5%" and EUI.pct(1200) == "12%" and EUI.pct(-80) == "-0.8%", "pct")
+	t.check(EUI.pct_signed(120) == "+1.2%", "pct_signed: " + EUI.pct_signed(120))
+	var s := {"currency": {"name": "Veloran", "symbol": "VEL"}}
+	t.check(EUI.money(s, 12340) == "12.34 VEL", "small money: " + EUI.money(s, 12340))
+	t.check(EUI.money(s, 384000000) == "384,000 VEL", "big money: " + EUI.money(s, 384000000))
+	t.check(EUI.money_short(s, 4200000000) == "4.2M VEL", "short money: " + EUI.money_short(s, 4200000000))
+
+func test_econ_ui_lever_owner_from_snapshot(t) -> void:
+	var s: Dictionary = Fake.make("crash")       # governor, finance, works, labour filled
+	var own := EUI.lever_owner_snap(s, CE.set_rate(0, 500))
+	t.check(own.get("role_id", "") == "governor" and String(own.get("official", "")) != "", "rate run by the governor: %s" % own)
+	t.check(not EUI.lever_owner_snap(s, CE.set_tax(0, "income", 0, 900)).is_empty(), "tax run by finance")
+	t.check(EUI.lever_owner_snap(s, CE.set_subsidy(0, "bread", 500)).is_empty(), "subsidy is the player's (industry vacant)")
+	t.check(EUI.lever_owner_snap(s, CE.fire_official(0, "governor")).is_empty(), "officials commands are always the player's")
+	var b: Dictionary = Fake.make("big")          # food minister filled: owns food-chain reserves only
+	t.check(not EUI.lever_owner_snap(b, CE.set_reserve(0, "food", 10)).is_empty(), "food reserve run by the food minister")
+	t.check(EUI.lever_owner_snap(b, CE.set_reserve(0, "planks", 10)).is_empty(), "plank reserve is the player's")
+
+# --- Building, fitting, drawing -----------------------------------------------------------------------------------
+
+func scene_test_econ_ui_every_page_builds_from_every_fake(t) -> void:
+	var s = _screen(t, "early")
+	s.open(null)
+	for sc in Fake.SCENARIOS:
+		s.use_fake(Fake.make(sc))
+		for id in s.pages:
+			s.show_page(id)
+			t.check(s.pages[id].visible, "%s/%s visible" % [sc, id])
+			t.check(is_same(s.pages[id].snap, s._snap), "%s/%s shows the current snapshot" % [sc, id])
+	s.use_fake(Fake.unchartered())
+	t.check(s.charter_box.visible and not s.tabs.visible, "unchartered: charter message, no tabs")
+	_free(s)
+
+## The live path: a chartered facade (main's L1 stubs + whatever lanes merged) after a day of hours; its snapshot
+## carries only the section 8 minimum keys, so every page must build without the fake's extension keys.
+func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
+	for i in 6:
+		e.firms.create(DE.SECTORS[i].kind, i, DE.ACC_HH + DE.Cls.OWN)
+	for i in 24:
+		e.hour(host)
+	var live := LiveSim.new()
+	live.colony.econ = e
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.open(live)
+	t.check(s.source.chartered() and is_same(s._snap, e.snapshot()), "live snapshot shown")
+	for id in s.pages:
+		s.show_page(id)
+		if s.source.layer_running(id):
+			t.check(is_same(s.pages[id].snap, s._snap) and s.pages[id].visible and not s.idle_box.visible, "live/%s built" % id)
+		else:
+			t.check(not s.pages[id].visible and s.idle_box.visible and s.idle_text.text != "", "live/%s: clean 'not running yet'" % id)
+	s.submit(CE.set_rate(0, 500))
+	t.check(s.sent.size() == 1 or s.confirm.visible, "live submit goes through the facade's lever_owner")
+	_free(s)
+
+func scene_test_econ_ui_fits_720_and_1080(t) -> void:
+	var s = _screen(t, "big")
+	s.open(null)
+	var old := GameTheme.ui_scale
+	for sc in ["early", "boom", "crash", "big"]:
+		s.use_fake(Fake.make(sc))
+		for vp: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+			var k := GameTheme.scale_for(vp)
+			GameTheme.ui_scale = k
+			s.root.theme = GameTheme.get_theme(k)
+			GameTheme.rescale_tree(s.root)
+			for id in s.pages:
+				s.show_page(id)
+				s.pages[id].refresh(s._snap)
+				var got: Vector2 = s.panel.get_combined_minimum_size()
+				t.check(got.x <= vp.x and got.y <= vp.y, "%s %s/%s: panel %s bigger than the screen" % [vp, sc, id, got])
+				var pg: Vector2 = s.pages[id].get_combined_minimum_size()
+				var room: Vector2 = EconPage.PAGE_SIZE * k
+				t.check(pg.x <= room.x + 0.5 and pg.y <= room.y + 0.5, "%s %s/%s: page needs %s, has %s" % [vp, sc, id, pg, room])
+	GameTheme.ui_scale = old
+	s.root.theme = GameTheme.get_theme(old)
+	GameTheme.rescale_tree(s.root)
+	_free(s)
+
+func test_econ_ui_chart_redraws_only_on_new_data(t) -> void:
+	var ch = EconChart.new()
+	ch.art_size = Vector2i(120, 40)
+	var a := [10, 20, 15, 30]
+	ch.set_data([a], [EconChart.LINE_BRASS], {"fill": true})
+	ch.set_data([a.duplicate()], [EconChart.LINE_BRASS], {"fill": true})
+	t.check(ch.redraws == 1, "same data -> no redraw (%d)" % ch.redraws)
+	ch.set_data([[10, 20, 15, 31]], [EconChart.LINE_BRASS], {"fill": true})
+	t.check(ch.redraws == 2, "new data -> one redraw (%d)" % ch.redraws)
+	t.check(ch._tex != null and ch._tex.get_size() == Vector2(120, 40), "texture at art size")
+	ch.free()
+
+# --- Work only when open and changed -----------------------------------------------------------------------------
+
+func test_econ_ui_closed_screen_does_no_work(t) -> void:
+	var s = _screen(null, "boom")
+	s._process(1.0)
+	s.use_fake(Fake.make("crash"))
+	s._process(1.0)
+	var total := 0
+	for id in s.pages:
+		total += int(s.pages[id].updates)
+	t.check(s.polls == 0 and total == 0, "closed: polls %d, page updates %d" % [s.polls, total])
+	t.check(not s.is_processing(), "closed: no _process")
+	s.open(null)
+	t.check(s.is_processing(), "open: processing")
+	s.close()
+	var after: int = s.pages[s.current].updates
+	s.use_fake(Fake.make("boom"))
+	s._process(1.0)
+	t.check(s.pages[s.current].updates == after and not s.is_processing(), "closed again: no updates")
+	s.free()
+
+func test_econ_ui_open_screen_rewrites_only_on_new_snapshot(t) -> void:
+	var s = _screen(null, "boom")
+	s.open(null)
+	var pg = s.pages[s.current]
+	var n: int = pg.updates
+	for i in 5:
+		s._poll()
+	t.check(pg.updates == n, "same snapshot: no rewrite (%d -> %d)" % [n, pg.updates])
+	s.use_fake(Fake.make("boom"))       # new instance, same content: one rewrite
+	t.check(pg.updates == n + 1, "new snapshot: one rewrite (%d)" % pg.updates)
+	t.check(s.polls >= 5, "polled while open")
+	s.free()
+
+# --- Commands -------------------------------------------------------------------------------------------------
+
+func test_econ_ui_take_back_flow(t) -> void:
+	var s = _screen(null, "crash")                # finance minister holds taxes
+	s.open(null)
+	var cmd := CE.set_tax(0, "income", 0, 900)
+	s.submit(cmd)
+	t.check(s.sent.is_empty(), "locked lever: nothing sent before yes")
+	t.check(s.confirm.visible, "locked lever: take-back box shown")
+	var off := ""
+	for row in s._snap.officials.roles:
+		if row.id == "finance":
+			off = row.official.name
+	t.check(off != "" and s.confirm_text.text.contains(off), "box names the official: " + s.confirm_text.text)
+	s.confirm_take_back()
+	t.check(s.sent.size() == 2, "fire + command sent: %s" % [s.sent])
+	if s.sent.size() == 2:
+		t.check(s.sent[0].type == "econ_fire_official" and s.sent[0].role == "finance", "fire first: %s" % s.sent[0])
+		t.check(s.sent[1] == cmd, "then the command: %s" % s.sent[1])
+		t.check(int(s.sent[0].tick) == int(s.sent[1].tick), "same tick")
+		t.check(CE.validate(s.sent[0]) == "" and CE.validate(s.sent[1]) == "", "both valid")
+	s.sent.clear()
+	s.submit(cmd)
+	s.cancel_take_back()
+	t.check(s.sent.is_empty() and not s.confirm.visible, "cancel sends nothing")
+	s.submit(CE.set_subsidy(0, "bread", 500))     # the player's lever: straight through
+	t.check(s.sent.size() == 1 and s.sent[0].type == "econ_set_subsidy", "free lever sent at once")
+	s.free()
+
+## Every page lists its controls in test_actions(); each must emit exactly the expected, valid commands.
+func scene_test_econ_ui_every_control_emits_its_command(t) -> void:
+	var s = _screen(t, "boom")
+	s.open(null)
+	var n := 0
+	for id in s.pages:
+		var pg = s.pages[id]
+		if not pg.has_method("test_actions"):
+			t.check(false, "%s has no test_actions()" % id)
+			continue
+		var acts: Array = pg.test_actions()
+		t.check(acts.size() > 0 or id == "news" or id == "overview", "%s lists its actions" % id)
+		for a in acts:
+			s.use_fake(Fake.make(String(a.get("scenario", "boom"))))
+			s.show_page(id)
+			s.cancel_take_back()
+			s.sent.clear()
+			(a.do as Callable).call()
+			var want: Array = a.expect
+			t.check(s.sent.size() == want.size(), "%s/%s: sent %d commands, want %d: %s" % [id, a.name, s.sent.size(), want.size(), s.sent])
+			for i in mini(want.size(), s.sent.size()):
+				var got: Dictionary = s.sent[i]
+				t.check(CE.validate(got) == "", "%s/%s: invalid command %s (%s)" % [id, a.name, got, CE.validate(got)])
+				for k in want[i]:
+					t.check(got.has(k) and str(got[k]) == str(want[i][k]), "%s/%s: %s = %s, want %s" % [id, a.name, k, got.get(k), want[i][k]])
+			n += 1
+	t.check(n >= 12, "at least 12 control actions covered (%d)" % n)
+	_free(s)
+
+func test_econ_ui_toast_on_big_news_only(t) -> void:
+	var s = _screen(null, "boom")
+	var snap: Dictionary = Fake.make("boom")
+	t.check(s.scan_news(snap) == "", "first scan only records the newest seq")
+	var later := snap.duplicate(true)
+	later.news.items.push_front({"seq": 999, "h": 99, "kind": DE.NewsKind.PRICE_MOVE, "subject": 3, "cause": 1, "mag_bp": 900, "a": 0, "b": 0, "text": "Planks up 9%"})
+	t.check(s.scan_news(later) == "", "small news: no toast")
+	var crash := later.duplicate(true)
+	crash.news.items.push_front({"seq": 1000, "h": 100, "kind": DE.NewsKind.FIN_CRISIS, "subject": 0, "cause": 11, "mag_bp": -3000, "a": 0, "b": 0, "text": "Market crash"})
+	t.check(s.scan_news(crash) == "Market crash" and s.toast.visible, "crash toasts")
+	t.check(s.scan_news(crash) == "", "same news never toasts twice")
+	s.free()
+
+# --- Layers not in the build yet + menu slot 6 -----------------------------------------------------------------
+
+## A page whose economy layer is missing (the L1 stub: no probe method) shows "Not running yet" and is never
+## refreshed; with the layer present it shows its data. Live facade: whatever this branch has (main today: stubs).
+func scene_test_econ_ui_missing_layers_show_not_running(t) -> void:
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
+	e.hour(host)
+	var live := LiveSim.new()
+	live.colony.econ = e
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.open(live)
+	for id in s.source.LAYERS:
+		var l: Array = s.source.LAYERS[id]
+		var want: bool = e.get(String(l[0])).has_method(String(l[1]))
+		t.check(s.source.layer_running(id) == want, "live %s: running %s, want %s" % [id, s.source.layer_running(id), want])
+		var before: int = s.pages[id].updates
+		s.show_page(id)
+		t.check(s.idle_box.visible == (not want) and s.pages[id].visible == want, "live %s: idle box / page visibility" % id)
+		if not want:
+			t.check(s.pages[id].updates == before, "live %s: idle page was refreshed" % id)
+	for id in ["overview", "levers", "news"]:
+		t.check(s.source.layer_running(id), "%s needs only the core" % id)
+	_free(s)
+	# Fake: every layer runs, unless the snapshot lists the page in "_missing".
+	var f = _screen(t, "early")
+	f.open(null)
+	for id in f.source.LAYERS:
+		f.show_page(id)
+		t.check(f.pages[id].visible and not f.idle_box.visible, "fake %s runs" % id)
+	var snap: Dictionary = Fake.make("early").duplicate()
+	snap["_missing"] = f.source.LAYERS.keys()
+	f.use_fake(snap)
+	for id in f.source.LAYERS:
+		f.show_page(id)
+		t.check(not f.pages[id].visible and f.idle_box.visible and f.idle_text.text.length() > 10, "fake %s missing: not running" % id)
+	f.show_page("overview")
+	t.check(f.pages["overview"].visible and not f.idle_box.visible, "overview unaffected")
+	_free(f)
+
+func _key(k: Key, down := true) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = down
+	return e
+
+func _tap(m, k: Key) -> void:
+	m._input(_key(k))
+	m._unhandled_input(_key(k))
+	m._input(_key(k, false))
+
+## Menu slot 6 = the economy window: locked before the charter (hint names the Town Hall), G and 6 show the hint
+## and open nothing; once unlocked (charter, or a sandbox override through the registry) 6 / G open and close it.
+func scene_test_econ_ui_menu_slot_6(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "econui_saves/"
+	m.worlds_dir = t.tmp_dir + "econui_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var i: int = m.menus.slot_of("economy")
+	t.check(i == 5, "economy is slot 6")
+	t.check(not m.econ_chartered() and not m.menus.is_unlocked(i), "locked before the charter")
+	t.check(m.menus.hint(i) == MenuRegistry.HINT_ECONOMY and "Town Hall" in m.menus.hint(i), "hint: %s" % m.menus.hint(i))
+	_tap(m, KEY_6)
+	t.check(not m.econ_screen.is_open() and m.menu_bar.hint_box.visible, "6 while locked: hint, nothing opens")
+	_tap(m, KEY_G)
+	t.check(not m.econ_screen.is_open(), "G while locked opens nothing")
+	m.menus.entries[i]["unlocked"] = func(): return true    # what the charter (or a sandbox override) does
+	_tap(m, KEY_6)
+	t.check(m.econ_screen.is_open() and m.menus.open_slot() == i, "6 opens the economy window")
+	_tap(m, KEY_6)
+	t.check(not m.econ_screen.is_open(), "6 again closes it")
+	_tap(m, KEY_G)
+	t.check(m.econ_screen.is_open(), "G opens it")
+	m.econ_screen._unhandled_key_input(_key(KEY_G))
+	t.check(not m.econ_screen.is_open(), "G closes it")
+	_tap(m, KEY_5)
+	_tap(m, KEY_6)
+	t.check(m.econ_screen.is_open() and not m.tech_screen.is_open(), "one menu at a time (tech closed)")
+	_tap(m, KEY_ESCAPE)
+	m.queue_free()

@@ -274,7 +274,10 @@ func scene_test_locked_menus_show_hint(t) -> void:
 	for pair in [[1, "command"], [5, "econ_screen"]]:
 		var i: int = pair[0]
 		var there: bool = String(pair[1]) in m and m.get(String(pair[1])) != null
-		if there:
+		if there and i == 5:   # lane econui: the economy window locks until the colony is chartered (stage 4)
+			t.check(m.menus.is_unlocked(i) == m.econ_chartered() and (m.econ_chartered() or m.menus.hint(i) == MenuRegistry.HINT_ECONOMY),
+				"slot 6: economy lock follows the charter (hint '%s')" % m.menus.hint(i))
+		elif there:
 			t.check(m.menus.is_unlocked(i), "slot %d: %s is merged but locked" % [i + 1, pair[1]])
 		else:
 			t.check(not m.menus.is_unlocked(i) and m.menus.hint(i) == "Coming soon" and m.menus.press(i) == "locked",
