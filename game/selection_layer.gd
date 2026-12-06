@@ -44,6 +44,7 @@ var _area_t := 0.0
 var _counts := {}                # area id -> gatherable tiles left (view count, 4 Hz)
 var _ring_tex: ImageTexture
 var _idle_tex: ImageTexture
+var _done_tex: ImageTexture      # orders2: the idle bubble with a tick (their work area is cleared)
 var _flag_tex: ImageTexture
 var _mark_tex: ImageTexture
 
@@ -51,6 +52,7 @@ func setup(m) -> void:
 	main = m
 	_ring_tex = _make_ring()
 	_idle_tex = _make_idle()
+	_done_tex = _make_idle(true)
 	_flag_tex = _make_flag()
 	_mark_tex = _make_mark()
 	m.world_root.add_child(self)
@@ -349,13 +351,23 @@ func _draw() -> void:
 	if sim == null:
 		return                            # the first draw on entering the tree comes before any game
 	var cv = main.colony_view
-	# Idle markers: people whose order is done, standing by.
+	# Idle markers: people whose order is done, standing by. A cleared work area: a tick bubble, and one
+	# "Area cleared" tag per group standing together (4 x 4 tile cells), so it reads as finished, not stuck.
+	var tagged := {}
 	for id in sim.orders.by_agent:
 		var o: Dictionary = sim.orders.by_agent[id]
 		var a = _alive.get(id)
 		if a == null or a.inside or String(o.k) != "hold" or not a.task.is_empty() or not a.path.is_empty():
 			continue
-		draw_texture(_idle_tex, cv._lerp_pos(a).round() + Vector2(-6, -42))
+		var at: Vector2 = cv._lerp_pos(a).round()
+		if String(o.get("done", "")) != "area":
+			draw_texture(_idle_tex, at + Vector2(-6, -42))
+			continue
+		draw_texture(_done_tex, at + Vector2(-6, -42))
+		var cell := Vector2i(int(a.x) / (Defs.SUB * 4), int(a.y) / (Defs.SUB * 4))
+		if not tagged.has(cell):
+			tagged[cell] = true
+			_tag(self, at + Vector2(-24, -44), "Area cleared", _k())
 	# Walk flags (fade) and target marks.
 	for f in _flags:
 		var t: Vector2i = f[0]
@@ -454,8 +466,9 @@ static func _make_ring() -> ImageTexture:
 				img.set_pixel(x, y, Color(P.INK, 0.8))
 	return _tex(img)
 
-## Idle marker: a parchment speech bubble with three ink dots and a tail (13 x 10).
-static func _make_idle() -> ImageTexture:
+## Idle marker: a parchment speech bubble with three ink dots and a tail (13 x 10); `done` = an ink tick instead
+## of the dots (orders2: the work area is cleared).
+static func _make_idle(done := false) -> ImageTexture:
 	var img := Image.create_empty(13, 10, false, Image.FORMAT_RGBA8)
 	for y in 8:
 		for x in 13:
@@ -464,7 +477,11 @@ static func _make_idle() -> ImageTexture:
 			if corner:
 				continue
 			img.set_pixel(x, y, P.INK if edge else P.PARCHMENT[3])
-	for dx in [3, 6, 9]:
+	if done:
+		for p in [Vector2i(3, 4), Vector2i(4, 5), Vector2i(5, 6), Vector2i(6, 5), Vector2i(7, 4), Vector2i(8, 3), Vector2i(9, 2)]:
+			img.set_pixel(p.x, p.y, P.INK)
+			img.set_pixel(p.x, p.y - 1, P.INK)   # 2 px thick, readable at 1x
+	for dx in ([] if done else [3, 6, 9]):
 		img.set_pixel(dx, 3, P.INK)
 		img.set_pixel(dx + 1, 3, P.INK)
 		img.set_pixel(dx, 4, P.INK)

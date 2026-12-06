@@ -24,18 +24,39 @@ extends RefCounted
 ## Ordered people KEEP their building job (a.b) and its slot (b.workers is unchanged): they just don't work it
 ## until Stop, then they go back to it. Night, storms and injuries still come first (Colony._tick_agent); the
 ## order resumes afterwards. Saved as the optional "orders" key of Sim.to_dict (no save version bump).
+##
+## Lane orders2 (2026-12-05):
+##   Sliced path searches. Every walk an order starts (to a tree / rock / bush / crop, a site, a spot) first runs
+##   its A* here, at most PROBE_EXPAND node expansions per tick for ALL ordered people together, continued next
+##   tick (the person stands still meanwhile; the order holds "pr" = {task, at, n} so a save mid-search replays
+##   the n expansions on load). Same algorithm and result as Pathfind.find; Colony._go takes the finished path
+##   through path_for() instead of searching again. A target nobody can reach therefore costs ~1.6 ms/tick for
+##   ~40 ticks instead of one ~64 ms tick. A failed search drops the target exactly like Colony._go's failure did.
+##   Spread: several people ordered onto ONE tree / rock / bush / crop: the extras take the nearest free tile of
+##   the same kind within SPREAD_RINGS of it (rock and boulder are one kind); none -> they wait by it as before.
+##   A finished work area leaves its people holding with "done": "area" (panel: "Area cleared: N idle").
+##   idle_count(colony) = the HUD's idle number (ordered people at work are not idle; holding people are).
 
 const Defs = preload("res://sim/defs.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const T = Defs.Terrain
 
 const AREA_MAX := 64          # tiles per side of a work area (the scan at order time is at most 64 x 64)
 const RECHECK := 30           # ticks between looks while waiting / standing
 const SPOT_RINGS := 6         # formation spots come from this many rings around the target
+const PROBE_EXPAND := 150     # orders2: A* expansions per tick for every ordered search together (~1.6 ms on the laptop)
+const SPREAD_RINGS := 4       # orders2: extra people on one tree / rock take a free one of that kind this near
+const PICK_VISITS := 1024     # orders2: listed tiles all area picks may go through per tick (the first pick always runs)
 
 var by_agent := {}            # colonist id -> order Dictionary (see the header)
 var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids}
 var next_area := 1
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
+var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
+var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
+var _probes := {}             # id -> live search state (not saved: rebuilt from the order's "pr" on load)
+var _probe_tick := -1
+var _ready := {}              # id -> [start tile key, task, path]: a finished search, taken by Colony._go (path_for)
 
 ## Who the player may order. Everyone for now. After the economy's town charter (DESIGN "Population": the job
 ## market) orders apply to government workers only: the econ lane wires that rule here (apply() and the
@@ -148,6 +169,7 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int) -> void:
 ## Give one person a new order: leave the old one, drop the current task now (what they carry they keep and
 ## drop off first), think again next tick.
 func _assign(c, id: int, o: Dictionary) -> void:
+	_drop_probe(c, id)
 	_leave(id)
 	by_agent[id] = o
 	var a = c.agent(id)
@@ -158,6 +180,7 @@ func _assign(c, id: int, o: Dictionary) -> void:
 func _stop(c, id: int) -> void:
 	if not by_agent.has(id):
 		return
+	_drop_probe(c, id)
 	_leave(id)
 	by_agent.erase(id)
 	var a = c.agent(id)
@@ -167,6 +190,7 @@ func _stop(c, id: int) -> void:
 
 ## Right-click on a building with a free slot: a real job change (like the panel's +/-, for this person).
 func _hire(c, a: Dictionary, b: Dictionary) -> void:
+	_drop_probe(c, int(a.id))
 	_leave(int(a.id))
 	by_agent.erase(int(a.id))
 	c._release(a)
@@ -199,6 +223,7 @@ func _prune(c) -> void:
 		if c.agent(int(id)) == null:
 			gone.append(int(id))
 	for id in gone:
+		_drop_probe(c, id)
 		_leave(id)
 		by_agent.erase(id)
 
@@ -217,29 +242,36 @@ func think(c, a: Dictionary) -> bool:
 	var o = by_agent.get(int(a.id))
 	if o == null:
 		return false
+	if o.has("pr") and _resume(c, a, o):
+		return true                          # a sliced path search is still running (or just ended)
 	match String(o.k):
 		"gather":
 			var tk := int(o.t)
 			if gatherable(c, tk):
-				if int(c.reserved.get(tk, a.id)) == int(a.id):
-					_start(c, a, tk)
-					return true
-				return _go_spot(c, a, o)      # someone else is on it: wait by it
+				if int(c.reserved.get(tk, a.id)) != int(a.id):
+					tk = _spread(c, tk)          # someone else is on it: the nearest free one of that kind
+					if tk >= 0:
+						o.t = tk
+				if tk >= 0:
+					return _launch(c, a, o, _gather_task(c, tk))
+				return _go_spot(c, a, o)      # nothing like it near: wait by it
 			_done(o)
 		"build":
 			var b = c.building(int(o.b))
 			if b != null and not b.done:
-				if _build(c, a, b):
+				if _build(c, a, o, b):
 					return true
 				return _go_spot(c, a, o)      # waiting for materials by the site
 			_done(o)
 		"area":
 			var ar = areas.get(int(o.area))
 			if ar != null:
+				_budget_tick(c)
+				if pick_spent >= PICK_VISITS:
+					return true                  # this tick's picks are used up (big area, many people): next tick
 				var tk := _pick(c, a, ar)
 				if tk >= 0:
-					_start(c, a, tk)
-					return true
+					return _launch(c, a, o, _gather_task(c, tk))
 				if not ar.left.is_empty():   # the last ones are being worked by the others
 					a.wait = RECHECK
 					return true
@@ -248,21 +280,37 @@ func think(c, a: Dictionary) -> bool:
 				_done(o)
 	return _go_spot(c, a, by_agent[int(a.id)])
 
-func _start(c, a: Dictionary, tk: int) -> void:
-	c.reserved[tk] = int(a.id)
+static func _gather_task(c, tk: int) -> Dictionary:
 	var p := Defs.key_tile(tk)
 	if c.world.tile(p.x, p.y) == T.RIPE:
-		a.task = {"k": "farm", "s": "go", "b": 0, "t": tk, "op": "harvest"}
-	else:
-		a.task = {"k": "gather", "s": "go", "b": 0, "t": tk}   # b 0 = ordered: the yield goes to storage
+		return {"k": "farm", "s": "go", "b": 0, "t": tk, "op": "harvest"}
+	return {"k": "gather", "s": "go", "b": 0, "t": tk}   # b 0 = ordered: the yield goes to storage
+
+## Rock and boulder are one kind (both mined); everything else is its own terrain.
+static func _kind_of(c, tk: int) -> int:
+	var p := Defs.key_tile(tk)
+	var cur: int = c.world.tile(p.x, p.y)
+	return T.ROCK if cur == T.BOULDER else cur
+
+## The nearest free gatherable tile of the same kind as tk within SPREAD_RINGS of it (never tk), or -1.
+func _spread(c, tk: int) -> int:
+	var kind := _kind_of(c, tk)
+	var p := Defs.key_tile(tk)
+	for off: Vector2i in c._rings(SPREAD_RINGS):
+		var y := p.y + off.y
+		if off == Vector2i.ZERO or y < 0 or y >= Defs.WORLD_H:
+			continue
+		var k := Defs.tkey(p.x + off.x, y)
+		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind:
+			return k
+	return -1
 
 ## An ordered builder: fetch the site's missing materials from storage (as idle colonists do), then build.
-func _build(c, a: Dictionary, b: Dictionary) -> bool:
+func _build(c, a: Dictionary, o: Dictionary, b: Dictionary) -> bool:
 	if c._skip_unreachable(b):
 		return false
 	if c._supplied(b):
-		a.task = {"k": "build", "s": "go", "b": int(b.id)}
-		return true
+		return _launch(c, a, o, {"k": "build", "s": "go", "b": int(b.id)})
 	var cost: Array = c.def(b.kind).cost
 	for r in Defs.RES_COUNT:
 		var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
@@ -277,24 +325,30 @@ func _build(c, a: Dictionary, b: Dictionary) -> bool:
 
 ## The nearest listed tile that is still gatherable and not taken by someone else (ties: list order).
 ## Tiles already gathered (or built over) drop off the list here: one pass per pick, never per tick.
+## orders2: only tiles nearer than the best so far are checked (gatherable / taken), so a pick costs about one
+## distance per listed tile; the same tile comes out as checking all of them. A tile found gone is dropped.
 func _pick(c, a: Dictionary, ar: Dictionary) -> int:
+	_budget_tick(c)
+	pick_spent += ar.left.size()
 	var at := Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
 	var keep: Array = []
 	var best := -1
 	var best_d := 1 << 30
 	for tk in ar.left:
+		var p := Defs.key_tile(tk)
+		var dx := absi(Defs.wrap_dx(p.x, at.x))
+		var dy := absi(p.y - at.y)
+		var d := maxi(dx, dy) * 10 + mini(dx, dy) * 4
+		if d >= best_d:
+			keep.append(tk)                  # not nearer: not checked now
+			continue
 		if not gatherable(c, tk):
 			continue
 		keep.append(tk)
 		if int(c.reserved.get(tk, a.id)) != int(a.id):
 			continue
-		var p := Defs.key_tile(tk)
-		var dx := absi(Defs.wrap_dx(p.x, at.x))
-		var dy := absi(p.y - at.y)
-		var d := maxi(dx, dy) * 10 + mini(dx, dy) * 4
-		if d < best_d:
-			best_d = d
-			best = tk
+		best_d = d
+		best = tk
 	ar.left = keep
 	return best
 
@@ -305,6 +359,7 @@ func _finish(c, ar: Dictionary) -> void:
 		if String(o.get("k", "")) == "area" and int(o.area) == int(ar.id):
 			o.erase("area")
 			_done(o)
+			o["done"] = "area"               # the panel and the idle marker say "Area cleared"
 	areas.erase(int(ar.id))
 	c._event("Work area cleared")
 
@@ -329,8 +384,230 @@ func _go_spot(c, a: Dictionary, o: Dictionary) -> bool:
 			o.k = "hold"
 		a.wait = RECHECK
 		return true
-	a.task = {"k": "wander", "s": "go", "t": sp}
+	return _launch(c, a, o, {"k": "wander", "s": "go", "t": sp})
+
+# --- Sliced path searches (orders2) ------------------------------------------------------------------
+
+## A new tick: the per-tick budgets start again (not saved: a save sits between ticks).
+func _budget_tick(c) -> void:
+	if _probe_tick != int(c.tick):
+		_probe_tick = int(c.tick)
+		probe_spent = 0
+		pick_spent = 0
+
+static func _here(a: Dictionary) -> int:
+	return Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
+
+## Start the walk for `task`: reserve its tile, then search for the way there in slices (_advance). The task is
+## handed to the colonist only once a path is found. Always returns true (the order decided).
+func _launch(c, a: Dictionary, o: Dictionary, task: Dictionary) -> bool:
+	var id := int(a.id)
+	_drop_probe(c, id)
+	if task.k == "gather" or task.k == "farm":
+		c.reserved[int(task.t)] = id
+	var here := _here(a)
+	o["pr"] = {"task": task, "at": here, "n": 0}
+	_probes[id] = _search_new(c, here, task)
+	return _advance(c, a, o)
+
+## Continue a search saved in the order, if it still fits (same spot, same target, still wanted).
+## False = dropped (the caller decides afresh).
+func _resume(c, a: Dictionary, o: Dictionary) -> bool:
+	var id := int(a.id)
+	var pr: Dictionary = o.pr
+	if int(pr.at) != _here(a) or not _wanted(c, id, o, pr.task):
+		_drop_probe(c, id)
+		return false
+	if not _probes.has(id):              # loaded mid-search: replay the expansions already done (one-off)
+		var st := _search_new(c, int(pr.at), pr.task)
+		_search_run(st, c.world, int(pr.n))
+		_probes[id] = st
+	return _advance(c, a, o)
+
+## Is the task of a running search still what the order wants?
+func _wanted(c, id: int, o: Dictionary, task: Dictionary) -> bool:
+	match String(task.k):
+		"gather", "farm":
+			var tk := int(task.t)
+			if not gatherable(c, tk) or int(c.reserved.get(tk, id)) != id:
+				return false
+			if String(o.k) == "gather":
+				return int(o.t) == tk
+			if String(o.k) == "area":
+				var ar = areas.get(int(o.area))
+				return ar != null and ar.left.has(tk)
+			return false
+		"build":
+			var b = c.building(int(task.b))
+			return String(o.k) == "build" and int(o.b) == int(task.b) and b != null and not b.done and c._supplied(b)
+		"wander":
+			var p := Defs.key_tile(int(task.t))
+			return int(o.get("spot", -1)) == int(task.t) and c.world.passable(p.x, p.y)
+	return false
+
+## Run this tick's slice. Found: the colonist gets the task, Colony._go takes the path (path_for). Failed: the
+## target is dropped as Colony._go's failure would (unreachable). Pending: stand still, go on next tick.
+func _advance(c, a: Dictionary, o: Dictionary) -> bool:
+	var id := int(a.id)
+	_budget_tick(c)
+	var st: Dictionary = _probes[id]
+	var room := PROBE_EXPAND - probe_spent
+	if room <= 0:
+		return true                          # this tick's budget is used: on next tick
+	var before := int(st.n)
+	var r := _search_run(st, c.world, before + room)
+	probe_spent += int(st.n) - before
+	o.pr.n = int(st.n)
+	if r == 0:
+		return true
+	var task: Dictionary = o.pr.task.duplicate()
+	var at := int(o.pr.at)
+	o.erase("pr")
+	_probes.erase(id)
+	if r == 1:
+		a.task = task
+		_ready[id] = [at, task, st.path]
+		if task.k == "build":
+			var b = c.building(int(task.b))
+			if b != null and int(b.get("unreach", 0)) != 0:
+				b.unreach = 0                  # a way there again (as Colony._go does)
+		return true
+	if task.k == "gather" or task.k == "farm":
+		if int(c.reserved.get(int(task.t), -1)) == id:
+			c.reserved.erase(int(task.t))
+	elif task.k == "build":
+		var b = c.building(int(task.b))
+		if b != null:
+			b.unreach = int(c.tick) + Defs.UNREACH_RETRY_TICKS   # as Colony._mark_unreachable
+	_unreach(c, a, o, task)
+	a.wait = 30
 	return true
+
+## Forget a running search (and its tile reservation) and any finished path not yet taken.
+func _drop_probe(c, id: int) -> void:
+	_probes.erase(id)
+	_ready.erase(id)
+	var o = by_agent.get(id)
+	if o == null or not o.has("pr"):
+		return
+	var task: Dictionary = o.pr.task
+	if (task.k == "gather" or task.k == "farm") and int(c.reserved.get(int(task.t), -1)) == id:
+		c.reserved.erase(int(task.t))
+	o.erase("pr")
+
+## Colony._go hook: the path this colonist's finished search found for its current task (same start tile),
+## else a normal search.
+func path_for(c, a: Dictionary, goals: Dictionary, aim: Vector2i):
+	if not _ready.is_empty():
+		var r = _ready.get(int(a.id))
+		if r != null:
+			_ready.erase(int(a.id))
+			if is_same(r[1], a.task) and int(r[0]) == _here(a):
+				return r[2]
+	return Pathfind.find(c.world, Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB), goals, aim)
+
+## Goals + aim of a task's walk (as Colony._go builds them).
+static func _goals(c, task: Dictionary) -> Array:
+	match String(task.k):
+		"gather", "farm":
+			var p := Defs.key_tile(int(task.t))
+			return [c._tile_goals(p, task.k == "farm"), p]
+		"wander":
+			var p := Defs.key_tile(int(task.t))
+			return [{int(task.t): true} if c.world.passable(p.x, p.y) else {}, p]
+		"build":
+			var b = c.building(int(task.b))
+			if b != null:
+				return [c._ring_goals(b), c.center(b)]
+	return [{}, Vector2i.ZERO]
+
+## A resumable copy of Pathfind.find (same order of work, same result): state for a search from tile `at`.
+static func _search_new(c, at: int, task: Dictionary) -> Dictionary:
+	var start := Defs.key_tile(at)
+	var ga := _goals(c, task)
+	var aim: Vector2i = ga[1]
+	var ax := Defs.wrap_dx(aim.x, start.x)
+	var ay := aim.y - start.y
+	var n0 := Pathfind._node(0, 0)
+	var st := {"start": start, "goals": ga[0], "ax": ax, "ay": ay, "n0": n0, "g": {n0: 0}, "parent": {},
+		"closed": {}, "heap": [], "seq": PackedInt64Array([n0]), "n": 0, "path": null}
+	Pathfind._push(st.heap, (Pathfind._h(0, 0, ax, ay) << 24) | 0)
+	return st
+
+## Runs the search until `stop_at` expansions in total. 0 = not done yet, 1 = found (st.path, reversed as
+## Pathfind.find returns it), 2 = no path (or over Pathfind.MAX_EXPAND).
+static func _search_run(st: Dictionary, world, stop_at: int) -> int:
+	var goals: Dictionary = st.goals
+	if goals.is_empty():
+		return 2
+	var start: Vector2i = st.start
+	var ax: int = st.ax
+	var ay: int = st.ay
+	var g: Dictionary = st.g
+	var parent: Dictionary = st.parent
+	var closed: Dictionary = st.closed
+	var heap: Array = st.heap
+	var seq: PackedInt64Array = st.seq
+	var expanded: int = st.n
+	var r := 0
+	while true:
+		if heap.is_empty():
+			r = 2
+			break
+		if expanded >= stop_at:
+			break
+		var key: int = Pathfind._pop(heap)
+		var node: int = seq[key & 0xffffff]
+		if closed.has(node):
+			continue
+		closed[node] = true
+		var dx := (node >> 16) - Pathfind.OFF
+		var dy := (node & 0xffff) - Pathfind.OFF
+		if goals.has(Defs.tkey(start.x + dx, start.y + dy)):
+			st.path = Pathfind._unwind(parent, node, int(st.n0), start)
+			r = 1
+			break
+		expanded += 1
+		if expanded > Pathfind.MAX_EXPAND:
+			r = 2
+			break
+		var gc: int = g[node]
+		for i in 8:
+			var d: Vector2i = Pathfind.DIRS[i]
+			var nx := dx + d.x
+			var ny := dy + d.y
+			var nn := Pathfind._node(nx, ny)
+			if closed.has(nn):
+				continue
+			if not world.passable(start.x + nx, start.y + ny):
+				continue
+			if i >= 4 and (not world.passable(start.x + nx, start.y + dy) or not world.passable(start.x + dx, start.y + ny)):
+				continue
+			var ng := gc + (14 if i >= 4 else 10)
+			if g.has(nn) and g[nn] <= ng:
+				continue
+			g[nn] = ng
+			parent[nn] = node
+			seq.append(nn)
+			Pathfind._push(heap, ((ng + Pathfind._h(nx, ny, ax, ay)) << 24) | (seq.size() - 1))
+	st.n = expanded
+	st.seq = seq
+	return r
+
+# --- HUD ----------------------------------------------------------------------------------------------
+
+## The HUD's "(N idle)": jobless people without an order, plus people holding after an order is done. People
+## working an order are busy. (Colony.idle_count() stays the jobless count: the automation uses it.)
+func idle_count(c) -> int:
+	var n := 0
+	for a in c.agents:
+		var o = by_agent.get(int(a.id))
+		if o == null:
+			if int(a.b) == 0:
+				n += 1
+		elif String(o.k) == "hold":
+			n += 1
+	return n
 
 ## Colony._go found no path for this colonist's current leg (hook). An ordered target nobody can reach is
 ## dropped: an area tile leaves the list, a one-target order stops, a walk ends where the colonist stands.
@@ -338,7 +615,9 @@ func unreachable(c, a: Dictionary) -> void:
 	var o = by_agent.get(int(a.id))
 	if o == null:
 		return
-	var t: Dictionary = a.task
+	_unreach(c, a, o, a.task)
+
+func _unreach(c, a: Dictionary, o: Dictionary, t: Dictionary) -> void:
 	var k := String(t.get("k", ""))
 	var mine: bool = (k == "gather" or k == "farm") and int(t.get("b", -1)) == 0 and t.get("s", "") == "go"
 	match String(o.k):
@@ -346,7 +625,7 @@ func unreachable(c, a: Dictionary) -> void:
 			if mine:
 				var ar = areas.get(int(o.area))
 				if ar != null:
-					_drop_cluster(ar, int(t.t))
+					_drop_cluster(c, ar, int(t.t))
 					c._event("Part of that work area can't be reached")
 		"gather":
 			if mine or k == "wander":          # the target, or the spot to wait by it
@@ -363,10 +642,13 @@ func unreachable(c, a: Dictionary) -> void:
 
 ## One failed path to an area tile drops every listed tile 8-connected to it (the same patch: past the same
 ## river or wall, or beyond the path search), so an unreachable patch costs ONE failed search, not one per tile.
-static func _drop_cluster(ar: Dictionary, tk: int) -> void:
+## Only tiles still gatherable link the patch (orders2: picks no longer check every listed tile, so gone ones
+## can still be listed; they must not join a reachable patch to an unreachable one).
+static func _drop_cluster(c, ar: Dictionary, tk: int) -> void:
 	var listed := {}
 	for k in ar.left:
-		listed[k] = true
+		if gatherable(c, k):
+			listed[k] = true
 	var gone := {tk: true}
 	var todo: Array = [tk]
 	while not todo.is_empty():

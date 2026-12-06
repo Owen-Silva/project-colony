@@ -1259,7 +1259,7 @@ func _go(a: Dictionary) -> void:
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
-	var path = Pathfind.find(world, _agent_tile(a), goals, aim)
+	var path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
 	if path == null and t.k == "shelter":
 		a.sh = 0                 # can't get there: huddle where you are until the call ends
 		t.w = true
