@@ -36,6 +36,23 @@ extends RefCounted
 ##   the same kind within SPREAD_RINGS of it (rock and boulder are one kind); none -> they wait by it as before.
 ##   A finished work area leaves its people holding with "done": "area" (panel: "Area cleared: N idle").
 ##   idle_count(colony) = the HUD's idle number (ordered people at work are not idle; holding people are).
+##
+## Lane command (2026-12-05; DESIGN "Orders", its "Command mode" part): work areas are standalone, typed jobs.
+##   Area dict: id, x, y, w, h, left, members + "kind" (chop | mine | gather | clear: which gatherables it lists),
+##   "prio" (0 low / 1 normal / 2 high, as the stage 3 building priorities), "paused" (0/1: nobody starts a new
+##   tile there), "open" (1 = a standalone area made with command mode's area tool: free workers pick it up and it
+##   stays until done or removed; 0 = the selection's area, the old right-drag: only its members work it and it is
+##   dropped when they all leave, exactly as before), optional "full" (tick: free pickups skip it until then, every
+##   listed tile being taken). Old saves: missing keys = clear / normal / running / the selection's area.
+##   Free workers = idle colonists (Colony._think_idle: high areas right after the high-priority buildings, the
+##   rest after all hauling) and workers whose own job has nothing to do (Colony._think). free_pick() gives them
+##   ONE tile (nearest listed, PICK_VISITS budget); its walk is searched sliced like an order's while the person
+##   waits in `free[id]` = {"k": "free", "area", "pr"} (saved); the task carries "ar" = the area id (members'
+##   tasks too), so Remove / Change type find the people on it. One tile done, they think again as normal.
+##   Ops on an area (cmd_edit): area_remove (members back to their jobs, searches and walks on it cancelled,
+##   carried goods still delivered), area_pause (v 1/0), area_kind (rescan for the new kind; refused when the
+##   rect holds none of it), area_prio, area_assign (ids work only there until done). tick() (once a second)
+##   drops gone tiles off the front of each list (amortised: each tile once) and ends an area whose list ran out.
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
@@ -47,10 +64,16 @@ const SPOT_RINGS := 6         # formation spots come from this many rings around
 const PROBE_EXPAND := 150     # orders2: A* expansions per tick for every ordered search together (~1.6 ms on the laptop)
 const SPREAD_RINGS := 4       # orders2: extra people on one tree / rock take a free one of that kind this near
 const PICK_VISITS := 1024     # orders2: listed tiles all area picks may go through per tick (the first pick always runs)
+const KINDS := ["chop", "mine", "gather", "clear"]          # lane command: area kinds
+const KIND_TILES := {"chop": [T.FOREST], "mine": [T.ROCK, T.BOULDER], "gather": [T.BUSH, T.RIPE]}   # clear = every gatherable
+const KIND_VERB := {"chop": "chop", "mine": "mine", "gather": "gather", "clear": "gather"}
 
 var by_agent := {}            # colonist id -> order Dictionary (see the header)
-var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids}
+var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids, "kind", "prio", "paused", "open"}
+var free := {}                # lane command: colonist id -> {"k": "free", "area", "pr"}: a free worker's sliced search for an open-area tile
 var next_area := 1
+var _open: Array = []         # lane command: open area ids, highest priority first, then oldest (derived, not saved)
+var _open_dirty := true
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
 var probe_spent := 0          # bench / tests only: expansions the sliced searches used in the last tick that ran one
 var pick_spent := 0           # listed tiles the area picks went through this tick (PICK_VISITS caps it)
@@ -65,7 +88,7 @@ static func can_order(colonist: Dictionary, _colony = null) -> bool:
 	return not colonist.is_empty()
 
 func is_empty() -> bool:
-	return by_agent.is_empty() and areas.is_empty()
+	return by_agent.is_empty() and areas.is_empty() and free.is_empty()
 
 func has(id: int) -> bool:
 	return by_agent.has(id)
@@ -79,6 +102,30 @@ static func gatherable(c, tk: int) -> bool:
 	var cur: int = c.world.tile(p.x, p.y)
 	return (Defs.GATHER.has(cur) or cur == T.RIPE) and not c.world.blocked.has(tk)
 
+## Lane command: still gatherable AND of the area kind's terrain (the view counts "N left" with this).
+static func fits(c, tk: int, kind: String) -> bool:
+	if not gatherable(c, tk):
+		return false
+	if not KIND_TILES.has(kind):
+		return true                          # clear: everything gatherable
+	var p := Defs.key_tile(tk)
+	return KIND_TILES[kind].has(c.world.tile(p.x, p.y))
+
+static func _kind(v) -> String:
+	var k := String(v) if typeof(v) == TYPE_STRING or typeof(v) == TYPE_STRING_NAME else ""
+	return k if KINDS.has(k) else "clear"
+
+## Lane command: an open (standalone) area of `kind` from (x, y) to (x2, y2), corners inclusive. ids (may be
+## empty) are assigned to it at once. Built here because sim/commands.gd belongs to another lane.
+static func cmd_area(tick: int, kind: String, x: int, y: int, x2: int, y2: int, ids: Array = [], prio: int = 1) -> Dictionary:
+	return {"type": "order", "tick": tick, "op": "area", "ids": ids.duplicate(), "x": x, "y": y, "x2": x2, "y2": y2,
+		"kind": kind, "open": 1, "prio": prio}
+
+## Lane command: an operation on area `area_id`: "area_remove", "area_pause" (v 1 pause / 0 resume),
+## "area_kind" (v = kind), "area_prio" (v 0..2), "area_assign" (ids work only there until it is done).
+static func cmd_edit(tick: int, op: String, area_id: int, v = 0, ids: Array = []) -> Dictionary:
+	return {"type": "order", "tick": tick, "op": op, "ids": ids.duplicate(), "area": area_id, "v": v}
+
 # --- Commands --------------------------------------------------------------------------------------
 
 func apply(sim, cmd: Dictionary) -> void:
@@ -90,18 +137,25 @@ func apply(sim, cmd: Dictionary) -> void:
 		if a != null and can_order(a, c) and not ids.has(int(a.id)):
 			ids.append(int(a.id))
 	ids.sort()
-	if ids.is_empty():
+	var op := String(cmd.get("op", ""))
+	if op.begins_with("area_"):                  # lane command: an operation on one area (nobody need be selected)
+		_edit(c, op, int(cmd.get("area", 0)), cmd.get("v", 0), ids)
+		version += 1
+		return
+	var open: bool = op == "area" and int(cmd.get("open", 0)) != 0
+	if ids.is_empty() and not open:
 		return
 	var x := int(cmd.get("x", 0))
 	var y := int(cmd.get("y", 0))
-	match String(cmd.get("op", "")):
+	match op:
 		"stop":
 			for id in ids:
 				_stop(c, id)
 		"target":
 			_target(c, ids, x, y)
 		"area":
-			_area(c, ids, x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y)))
+			_area(c, ids, x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y)), _kind(cmd.get("kind", "clear")), open,
+				clampi(int(cmd.get("prio", 1)), 0, 2))
 	version += 1
 
 func _target(c, ids: Array, x: int, y: int) -> void:
@@ -142,7 +196,7 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 			o["t"] = tk
 		_assign(c, ids[i], o)
 
-func _area(c, ids: Array, x: int, y: int, x2: int, y2: int) -> void:
+func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", open := false, prio := 1) -> void:
 	var dx := Defs.wrap_dx(x2, x)
 	var x0 := x2 if dx < 0 else x
 	var w := mini(absi(dx) + 1, AREA_MAX)
@@ -150,21 +204,105 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int) -> void:
 	var y1 := clampi(maxi(y, y2), 0, Defs.WORLD_H - 1)
 	var h := mini(y1 - y0 + 1, AREA_MAX)
 	x0 = posmod(x0, Defs.WORLD_W)
+	var left := _scan(c, x0, y0, w, h, kind)
+	if left.is_empty():
+		c._event("Nothing to %s in that area" % KIND_VERB[kind])
+		return
+	var ar := {"id": next_area, "x": x0, "y": y0, "w": w, "h": h, "left": left, "members": [],
+		"kind": kind, "prio": prio, "paused": 0, "open": 1 if open else 0}
+	areas[next_area] = ar
+	next_area += 1
+	_open_dirty = true
+	for id in ids:
+		_assign(c, id, {"k": "area", "area": int(ar.id)})
+		ar.members.append(id)
+
+## Every tile of the rect (x wraps across the seam) that fits the kind, in row order.
+static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String) -> Array:
 	var left: Array = []
 	for yy in range(y0, y0 + h):
 		for xx in range(x0, x0 + w):
 			var k := Defs.tkey(xx, yy)     # wraps across the seam
-			if gatherable(c, k):
+			if fits(c, k, kind):
 				left.append(k)
-	if left.is_empty():
-		c._event("Nothing to gather in that area")
+	return left
+
+# --- Area operations (lane command) ------------------------------------------------------------------
+
+func _edit(c, op: String, aid: int, v, ids: Array) -> void:
+	var ar = areas.get(aid)
+	if ar == null:
 		return
-	var ar := {"id": next_area, "x": x0, "y": y0, "w": w, "h": h, "left": left, "members": []}
-	areas[next_area] = ar
-	next_area += 1
-	for id in ids:
-		_assign(c, id, {"k": "area", "area": int(ar.id)})
-		ar.members.append(id)
+	match op:
+		"area_remove":
+			_remove(c, ar)
+		"area_pause":
+			ar.paused = 1 if int(v) != 0 else 0
+		"area_prio":
+			ar.prio = clampi(int(v), 0, 2)
+			_open_dirty = true
+		"area_kind":
+			_set_kind(c, ar, _kind(v))
+		"area_assign":
+			for id in ids:
+				if ar.members.has(id):
+					continue
+				_assign(c, id, {"k": "area", "area": aid})   # (their old area may end: never this one, they weren't on it)
+				ar.members.append(id)
+
+## Remove: assigned people go back to their normal work, searches and walks on it stop (what anyone carries is
+## still delivered: Colony._think_carrying), the area is gone.
+func _remove(c, ar: Dictionary) -> void:
+	var aid := int(ar.id)
+	for id in ar.members.duplicate():
+		_stop(c, id)
+	_cancel(c, ar, false)
+	areas.erase(aid)
+	_open_dirty = true
+
+## Change type: the rect is listed again for the new kind; people on tiles of the old kind pick again.
+func _set_kind(c, ar: Dictionary, kind: String) -> void:
+	if kind == String(ar.kind):
+		return
+	var left := _scan(c, int(ar.x), int(ar.y), int(ar.w), int(ar.h), kind)
+	if left.is_empty():
+		c._event("Nothing to %s in that area" % KIND_VERB[kind])
+		return
+	ar.kind = kind
+	ar.left = left
+	ar.erase("full")
+	_cancel(c, ar, true)
+
+## Stop the searches and walks on this area (only those on tiles that no longer fit its kind when `misfits`).
+## Deterministic: ids in sorted order, agents in list order.
+func _cancel(c, ar: Dictionary, misfits: bool) -> void:
+	var aid := int(ar.id)
+	var kind := String(ar.kind)
+	for id in _sorted(free):
+		var f: Dictionary = free[id]
+		if int(f.area) == aid and (not misfits or not f.has("pr") or not fits(c, int(f.pr.task.t), kind)):
+			_drop_probe(c, id)
+	for id in ar.members:
+		var o: Dictionary = by_agent.get(id, {})
+		if o.has("pr") and (not misfits or not fits(c, int(o.pr.task.get("t", -1)), kind)):
+			_drop_probe(c, id)
+	for a in c.agents:
+		var t: Dictionary = a.task
+		if int(t.get("ar", 0)) == aid and t.get("s", "") == "go" and (not misfits or not fits(c, int(t.t), kind)):
+			c._release(a)
+			a.wait = 0
+
+## Open area ids, highest priority first, then oldest (free_pick's order).
+func _rebuild_open() -> void:
+	_open_dirty = false
+	_open.clear()
+	for id in _sorted(areas):
+		if int(areas[id].get("open", 0)) != 0:
+			_open.append(id)
+	_open.sort_custom(func(p, q):
+		var pp := int(areas[p].prio)
+		var qp := int(areas[q].prio)
+		return pp > qp or (pp == qp and p < q))
 
 ## Give one person a new order: leave the old one, drop the current task now (what they carry they keep and
 ## drop off first), think again next tick.
@@ -202,7 +340,7 @@ func _hire(c, a: Dictionary, b: Dictionary) -> void:
 	a.b = int(b.id)
 	b.workers += 1
 
-## Leave an area (an area nobody works any more is dropped).
+## Leave an area (the selection's area is dropped when nobody works it any more; an open one stays).
 func _leave(id: int) -> void:
 	var o: Dictionary = by_agent.get(id, {})
 	if String(o.get("k", "")) != "area":
@@ -211,8 +349,9 @@ func _leave(id: int) -> void:
 	if ar == null:
 		return
 	ar.members.erase(id)
-	if ar.members.is_empty():
+	if ar.members.is_empty() and int(ar.get("open", 0)) == 0:
 		areas.erase(int(ar.id))
+		_open_dirty = true
 
 ## Forget people who no longer exist (Hard: deaths). Deterministic: called at fixed points only.
 func _prune(c) -> void:
@@ -222,23 +361,47 @@ func _prune(c) -> void:
 	for id in by_agent:
 		if c.agent(int(id)) == null:
 			gone.append(int(id))
+	for id in free:
+		if c.agent(int(id)) == null and not gone.has(int(id)):
+			gone.append(int(id))
 	for id in gone:
 		_drop_probe(c, id)
 		_leave(id)
 		by_agent.erase(id)
 
-## Once a second from Sim.step (cheap: nothing to do without orders).
+## Once a second from Sim.step (cheap: nothing to do without orders). Lane command: gone tiles leave the front of
+## each area's list (each tile once over the area's life), and an area whose list ran out ends here, so an open
+## area nobody is assigned to still ends when its last tile is done.
 func tick(c) -> void:
-	if not is_empty():
-		_prune(c)
+	if is_empty():
+		return
+	_prune(c)
+	if areas.is_empty():
+		return
+	for id in _sorted(areas):
+		var ar = areas.get(id)
+		if ar == null:
+			continue
+		var left: Array = ar.left
+		var i := 0
+		while i < left.size() and not gatherable(c, left[i]):
+			i += 1
+		if i > 0:
+			ar.left = left.slice(i)
+		if ar.left.is_empty():
+			_finish(c, ar)
 
 # --- Deciding (Colony._think) -----------------------------------------------------------------------
 
 ## Called by Colony._think for a colonist with nothing in hand and no task. Returns true when the order
 ## decided (a task, or a wait); false = no order, the colony's normal job logic runs.
 func think(c, a: Dictionary) -> bool:
-	if by_agent.is_empty():
+	if by_agent.is_empty() and free.is_empty():
 		return false
+	if not free.is_empty() and free.has(int(a.id)):   # lane command: a free worker's search for an open-area tile
+		if _resume(c, a, free[int(a.id)]):
+			return true
+		# (dropped: the tile went or they moved) normal thinking goes on; they may pick again
 	var o = by_agent.get(int(a.id))
 	if o == null:
 		return false
@@ -266,12 +429,17 @@ func think(c, a: Dictionary) -> bool:
 		"area":
 			var ar = areas.get(int(o.area))
 			if ar != null:
+				if int(ar.get("paused", 0)) != 0:
+					a.wait = RECHECK             # lane command: paused: they stand by until it resumes
+					return true
 				_budget_tick(c)
 				if pick_spent >= PICK_VISITS:
 					return true                  # this tick's picks are used up (big area, many people): next tick
 				var tk := _pick(c, a, ar)
 				if tk >= 0:
-					return _launch(c, a, o, _gather_task(c, tk))
+					var task := _gather_task(c, tk)
+					task["ar"] = int(ar.id)          # lane command: Remove / Change type find the people on it
+					return _launch(c, a, o, task)
 				if not ar.left.is_empty():   # the last ones are being worked by the others
 					a.wait = RECHECK
 					return true
@@ -279,6 +447,52 @@ func think(c, a: Dictionary) -> bool:
 			else:
 				_done(o)
 	return _go_spot(c, a, by_agent[int(a.id)])
+
+## Lane command, Colony hooks: a free worker (an idle colonist, or a worker whose own job has nothing to do)
+## takes ONE tile of an open area: areas of priority >= min_prio, highest first then oldest, the nearest listed
+## tile that is free; not paused ones, not ones whose every tile is taken (rechecked after RECHECK ticks), not
+## while storage has no room for what it yields. The walk is searched sliced (free[id]; think() resumes it).
+## True = they took work (they may stand for a few ticks while the path search runs).
+func free_pick(c, a: Dictionary, min_prio: int = 0) -> bool:
+	if areas.is_empty():
+		return false
+	if _open_dirty:
+		_rebuild_open()
+	if _open.is_empty():
+		return false
+	var id := int(a.id)
+	if by_agent.has(id) or free.has(id):
+		return false
+	for aid in _open:
+		var ar = areas.get(aid)
+		if ar == null:
+			continue
+		if int(ar.prio) < min_prio:
+			break
+		if int(ar.paused) != 0 or int(ar.get("full", 0)) > int(c.tick) or not _room(c, String(ar.kind)):
+			continue
+		_budget_tick(c)
+		if pick_spent >= PICK_VISITS:
+			return false                     # this tick's picks are used up: their normal work, try again later
+		var tk := _pick(c, a, ar)
+		if tk < 0:
+			if not ar.left.is_empty():
+				ar["full"] = int(c.tick) + RECHECK   # every listed tile is being worked (an empty list ends in tick())
+			continue
+		var task := _gather_task(c, tk)
+		task["ar"] = int(aid)
+		a.wait = 0
+		return _launch(c, a, {"k": "free", "area": int(aid)}, task)
+	return false
+
+## Storage has room for what an area of this kind yields (food keeps its own room; see Colony.room_for).
+static func _room(c, kind: String) -> bool:
+	match kind:
+		"gather":
+			return c.room_for(Defs.Res.FOOD) > 0
+		"clear":
+			return c.room_for(Defs.Res.FOOD) > 0 or c.room_for(Defs.Res.LOGS) > 0
+	return c.room_for(Defs.Res.LOGS) > 0
 
 static func _gather_task(c, tk: int) -> Dictionary:
 	var p := Defs.key_tile(tk)
@@ -353,15 +567,23 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 	return best
 
 ## The work list is empty: everyone in the area stops (where they are after their last drop-off).
+## Lane command: free workers still searching for a tile of it stop searching; the event names the kind.
 func _finish(c, ar: Dictionary) -> void:
 	for id in ar.members:
 		var o: Dictionary = by_agent.get(id, {})
 		if String(o.get("k", "")) == "area" and int(o.area) == int(ar.id):
+			_drop_probe(c, id)
 			o.erase("area")
 			_done(o)
 			o["done"] = "area"               # the panel and the idle marker say "Area cleared"
+	for id in _sorted(free):
+		if int(free[id].area) == int(ar.id):
+			_drop_probe(c, id)
 	areas.erase(int(ar.id))
-	c._event("Work area cleared")
+	_open_dirty = true
+	version += 1
+	var kind := String(ar.get("kind", "clear"))
+	c._event("Work area cleared" if kind == "clear" else "%s area cleared" % String(kind).capitalize())
 
 static func _done(o: Dictionary) -> void:
 	o.k = "hold"
@@ -403,6 +625,8 @@ static func _here(a: Dictionary) -> int:
 func _launch(c, a: Dictionary, o: Dictionary, task: Dictionary) -> bool:
 	var id := int(a.id)
 	_drop_probe(c, id)
+	if String(o.k) == "free":
+		free[id] = o                         # lane command: a free worker's search lives in free[id]
 	if task.k == "gather" or task.k == "farm":
 		c.reserved[int(task.t)] = id
 	var here := _here(a)
@@ -436,6 +660,9 @@ func _wanted(c, id: int, o: Dictionary, task: Dictionary) -> bool:
 			if String(o.k) == "area":
 				var ar = areas.get(int(o.area))
 				return ar != null and ar.left.has(tk)
+			if String(o.k) == "free":            # lane command: the area is still there and the tile still its kind
+				var ar = areas.get(int(o.area))
+				return ar != null and fits(c, tk, String(ar.kind))
 			return false
 		"build":
 			var b = c.building(int(task.b))
@@ -464,6 +691,8 @@ func _advance(c, a: Dictionary, o: Dictionary) -> bool:
 	var at := int(o.pr.at)
 	o.erase("pr")
 	_probes.erase(id)
+	if String(o.k) == "free":
+		free.erase(id)                       # lane command: search over: the task (or the failure) takes it from here
 	if r == 1:
 		a.task = task
 		_ready[id] = [at, task, st.path]
@@ -487,13 +716,20 @@ func _advance(c, a: Dictionary, o: Dictionary) -> bool:
 func _drop_probe(c, id: int) -> void:
 	_probes.erase(id)
 	_ready.erase(id)
+	var f = free.get(id)                     # lane command: a free worker's search goes with its entry
+	if f != null:
+		free.erase(id)
+		if f.has("pr"):
+			_unreserve(c, id, f.pr.task)
 	var o = by_agent.get(id)
 	if o == null or not o.has("pr"):
 		return
-	var task: Dictionary = o.pr.task
+	_unreserve(c, id, o.pr.task)
+	o.erase("pr")
+
+static func _unreserve(c, id: int, task: Dictionary) -> void:
 	if (task.k == "gather" or task.k == "farm") and int(c.reserved.get(int(task.t), -1)) == id:
 		c.reserved.erase(int(task.t))
-	o.erase("pr")
 
 ## Colony._go hook: the path this colonist's finished search found for its current task (same start tile),
 ## else a normal search.
@@ -614,6 +850,8 @@ func idle_count(c) -> int:
 func unreachable(c, a: Dictionary) -> void:
 	var o = by_agent.get(int(a.id))
 	if o == null:
+		if int(a.task.get("ar", 0)) != 0:    # lane command: a free worker's open-area tile (a re-plan that failed)
+			_unreach(c, a, {"k": "free", "area": int(a.task.ar)}, a.task)
 		return
 	_unreach(c, a, o, a.task)
 
@@ -621,7 +859,7 @@ func _unreach(c, a: Dictionary, o: Dictionary, t: Dictionary) -> void:
 	var k := String(t.get("k", ""))
 	var mine: bool = (k == "gather" or k == "farm") and int(t.get("b", -1)) == 0 and t.get("s", "") == "go"
 	match String(o.k):
-		"area":
+		"area", "free":
 			if mine:
 				var ar = areas.get(int(o.area))
 				if ar != null:
@@ -694,6 +932,40 @@ func _ring_spots(c, b: Dictionary, n: int) -> Array:
 		out.append(int(ring[i % ring.size()]))
 	return out
 
+# --- View queries (lane command) -----------------------------------------------------------------------
+
+## The newest area whose rect holds tile (tx, ty) (x wraps), 0 = none.
+func area_at(tx: int, ty: int) -> int:
+	var best := 0
+	for id in areas:
+		var ar: Dictionary = areas[id]
+		if posmod(tx - int(ar.x), Defs.WORLD_W) < int(ar.w) and ty >= int(ar.y) and ty < int(ar.y) + int(ar.h):
+			best = maxi(best, int(id))
+	return best
+
+## Area id -> Array of the colonist ids working it: assigned members not done yet, free workers searching for,
+## walking to or working one of its tiles. One pass over the colonists (the view calls it a few times a second).
+func workers_by_area(c) -> Dictionary:
+	var out := {}
+	if areas.is_empty():
+		return out
+	for a in c.agents:
+		var id := int(a.id)
+		var aid := 0
+		var o = by_agent.get(id)
+		if o != null:
+			if String(o.k) == "area":
+				aid = int(o.area)
+		elif free.has(id):
+			aid = int(free[id].area)
+		else:
+			aid = int(a.task.get("ar", 0))
+		if aid != 0 and areas.has(aid):
+			if not out.has(aid):
+				out[aid] = []
+			out[aid].append(id)
+	return out
+
 # --- Save / hash ------------------------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
@@ -703,11 +975,19 @@ func to_dict() -> Dictionary:
 	var ar: Array = []
 	for id in _sorted(areas):
 		ar.append(areas[id].duplicate(true))
-	return {"agents": ag, "areas": ar, "next_area": next_area}
+	var d := {"agents": ag, "areas": ar, "next_area": next_area}
+	if not free.is_empty():                  # lane command: optional (older saves and games without it: no key)
+		var fr: Array = []
+		for id in _sorted(free):
+			fr.append([id, free[id].duplicate(true)])
+		d["free"] = fr
+	return d
 
 func from_dict(d) -> void:
 	by_agent.clear()
 	areas.clear()
+	free.clear()
+	_open_dirty = true
 	next_area = 1
 	if typeof(d) != TYPE_DICTIONARY:
 		return
@@ -716,7 +996,14 @@ func from_dict(d) -> void:
 		by_agent[int(e[0])] = _ints(e[1])
 	for e in d.get("areas", []):
 		var ar: Dictionary = _ints(e)
+		# lane command: areas saved before typed areas are the selection's "clear" areas, normal priority, running
+		ar["kind"] = _kind(ar.get("kind", "clear"))
+		ar["prio"] = clampi(int(ar.get("prio", 1)), 0, 2)
+		ar["paused"] = int(ar.get("paused", 0))
+		ar["open"] = int(ar.get("open", 0))
 		areas[int(ar.id)] = ar
+	for e in d.get("free", []):
+		free[int(e[0])] = _ints(e[1])
 
 func canonical() -> String:
 	return JSON.stringify(to_dict(), "", true)
