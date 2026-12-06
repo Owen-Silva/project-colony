@@ -22,6 +22,7 @@ var fx := PackedInt32Array()   # view-only ring of recent hits: [tick, attacker,
 var fx_head := 0
 var log_why: Array = []        # recent causes (dicts) for Army.why() and news; bounded, view/report only
 var _qbuf := PackedInt32Array()
+var _hb := PackedInt32Array()    # fine-chain bases (faction << fbits) of the factions a scan walks
 const FX_RING := 256
 const HALF_W := Defs.WORLD_W_SUB / 2
 
@@ -29,6 +30,8 @@ const HALF_W := Defs.WORLD_W_SUB / 2
 ## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
 static var CTR := _mk_ctr()
 static var HOS := _mk_hos()
+static var HOSM := _mk_hosm()       # HOSM[a] bit b: b != a and AD.hostile(a, b) (the factions a target scan walks)
+static var CTR1K := _mk_ctr1k()     # CTR x 1024 (the target score's numerator)
 static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
 ## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
 const FT_FIELDS := ["all_round", "def_hit", "def_melee", "att_hit", "supp_pct", "speed_pct", "coh", "spacing"]
@@ -79,6 +82,21 @@ static func _mk_hos() -> PackedByteArray:
 	for a in AD.FACTION_MAX:
 		for b in AD.FACTION_MAX:
 			t[a * AD.FACTION_MAX + b] = 1 if AD.hostile(a, b) else 0
+	return t
+
+static func _mk_hosm() -> PackedInt32Array:
+	var t := PackedInt32Array()
+	t.resize(AD.FACTION_MAX)
+	for a in AD.FACTION_MAX:
+		for b in AD.FACTION_MAX:
+			if b != a and AD.hostile(a, b):
+				t[a] |= 1 << b
+	return t
+
+static func _mk_ctr1k() -> PackedInt32Array:
+	var t := _mk_ctr()
+	for i in t.size():
+		t[i] *= 1024
 	return t
 
 ## The damage of one attack in 1/1024 milli-hp. Pure; the order of operations is part of the spec:
@@ -302,6 +320,7 @@ func _suppress(v: int, amount: int) -> void:
 	var sh: int = spatial.fshift
 	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
+	var fb: int = fv << spatial.fbits     # only v's own faction's fine chains
 	var cx := xv >> sh
 	var cy := yv >> sh
 	var fx := xv - (cx << sh)
@@ -316,18 +335,18 @@ func _suppress(v: int, amount: int) -> void:
 		ey *= ey
 		if ey > r2:
 			continue
-		var row := ((cy + oy) & msk) << bt
-		# the cells of this row that reach the disc form one run of ox (ex grows away from ox = 0): find its ends
-		var hi := rr
-		while hi > 0 and ((hi << sh) - fx) * ((hi << sh) - fx) + ey > r2:
-			hi -= 1
-		var lo := -rr
-		while lo < 0 and (fx - ((lo + 1) << sh) + 1) * (fx - ((lo + 1) << sh) + 1) + ey > r2:
-			lo += 1
+		var row := fb | (((cy + oy) & msk) << bt)
+		# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(r2 - ey) (see _pick)
+		var s := int(sqrt(float(r2 - ey)))
+		var hi := (s + fx) >> sh
+		if hi > rr:
+			hi = rr
+		var lo := ((s - fx - 1) >> sh) + 1
+		lo = -rr if lo > rr else -lo
 		for ox in range(lo, hi + 1):
 			var w := head[row | ((cx + ox) & msk)]
 			while w >= 0:
-				if faction[w] == fv and state[w] != AD.St.DOWNED:
+				if state[w] != AD.St.DOWNED:
 					var dx := x[w] - xv
 					if dx > HALF_W or dx <= -HALF_W:
 						dx = Defs.wrap_delta_sub(x[w], xv)

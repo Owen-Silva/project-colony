@@ -56,12 +56,24 @@ func morale_tick(u: int, secs: int) -> void:
 	var sh: int = spatial.fshift
 	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
+	var fbt: int = spatial.fbits
 	var cx := xu >> sh
 	var cy := yu >> sh
 	var fx := xu - (cx << sh)
 	var fy := yu - (cy << sh)
 	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
 	var hrow := fu * AD.FACTION_MAX
+	# the fine chains of u's own faction and of the hostile ones with rows (bases in _hb), each over the disc rows
+	var hm: int = spatial.fpres & (HOSM[fu] | (1 << fu))
+	var nf := 0
+	var g := 0
+	while hm != 0:
+		if (hm & 1) != 0:
+			_hb[nf] = g << fbt
+			nf += 1
+		hm >>= 1
+		g += 1
+	var nr := rr * 2 + 1
 	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
 	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
 	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
@@ -75,7 +87,8 @@ func morale_tick(u: int, secs: int) -> void:
 	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
 	var cf := -1
 	var cbest := loc2 + 1
-	for oy in range(-rr, rr + 1):
+	for j in nf * nr:
+		var oy := j % nr - rr
 		var ey := 0
 		if oy > 0:
 			ey = (oy << sh) - fy
@@ -84,14 +97,14 @@ func morale_tick(u: int, secs: int) -> void:
 		ey *= ey
 		if ey > loc2:
 			continue
-		var row := ((cy + oy) & msk) << bt
-		# the cells of this row that reach the disc form one run of ox (ex grows away from ox = 0): find its ends
-		var hi := rr
-		while hi > 0 and ((hi << sh) - fx) * ((hi << sh) - fx) + ey > loc2:
-			hi -= 1
-		var lo := -rr
-		while lo < 0 and (fx - ((lo + 1) << sh) + 1) * (fx - ((lo + 1) << sh) + 1) + ey > loc2:
-			lo += 1
+		var row := _hb[j / nr] | (((cy + oy) & msk) << bt)
+		# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(loc2 - ey) (see _pick)
+		var s := int(sqrt(float(loc2 - ey)))
+		var hi := (s + fx) >> sh
+		if hi > rr:
+			hi = rr
+		var lo := ((s - fx - 1) >> sh) + 1
+		lo = -rr if lo > rr else -lo
 		for ox in range(lo, hi + 1):
 			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
