@@ -1062,7 +1062,7 @@ func _draw_overlay() -> void:
 	var r := float(Defs.COLONY_RADIUS)
 	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
 	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
-	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px())
+	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false)
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
@@ -1112,7 +1112,8 @@ static func sim_explore(s):
 ## Fog: your own things (colonists, buildings, the hero) always show; creatures only inside live
 ## vision; ore deposits only where explored (draw_deposit_icons; the deposit tiles are under the fog).
 ## wp_labels / wp_px / wp_edge: passed to draw_waypoints (map: labels from 1 px per tile; minimap: its rect).
-static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2()) -> void:
+## hero = false: the caller draws the hero itself (draw_hero) after its own layers (the map's ghost).
+static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
@@ -1160,7 +1161,12 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge)
-	# The hero: an orange diamond (grey when knocked out).
+	if hero:
+		draw_hero(o, v, sim)
+
+## The hero: an orange diamond (grey when knocked out), in its exact colour over everything below it.
+static func draw_hero(o, v, sim) -> void:
+	var ppt: float = v.ppt
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	var hs := maxf(5.0, ppt * 1.2)
 	o.draw_set_transform(hp, 0.0, Vector2(hs, hs))
@@ -1218,6 +1224,9 @@ static func _wp_atlas() -> ImageTexture:
 				if ch == "#":
 					oc = P.INK
 				elif ch == "h":
+	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
+	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
+	draw_hero(o, self, sim)
 					oc = Color(P.WHITE, 0.55)
 				elif ch == "s":
 					oc = Color(P.INK, 0.3)
