@@ -167,3 +167,16 @@ Each script's header is its manual (args, output, judge line). Results of run 1:
   (cloud: `cloud_soak.sh`). Game mode creates a world "QA soak s<seed>" in `user://` (delete it after a local run).
 - `screens.gd` (windowed only, Q2-lite): every screen at 1280x720, 1366x768, 1920x1080 for `--world=s1|s3|sandbox`
   (cloud: `cloud_screens.sh`). Creates a world "QA Stage1" / "QA Stage3" / "QA Sandbox" in `user://`.
+
+## perf.gd
+
+Windowed frame times on the real GPU for what `game/bench.gd` does not cover (run it on an idle laptop, one Godot at
+a time; through the local test queue, the job name must contain `perf` so it runs alone):
+`<godot> --path . --position 3200,0 -s tools/qa/perf.gd -- --world=s3|sandbox --out=<dir> [--secs=12] [--settle=2]
+[--cap=1080] [--s3real=600] [--pop=16] [--cases=play,cmd,map]`. `s3` = a new "QA perf S3" world played by the
+S3Player (as `screens.gd`) to a powered machine shop, then direct top-ups (colonists to `--pop`, roads by
+`Commands.road`, the hero onto the base); `sandbox` = "QA perf Sandbox", Developed town. At 3x speed (= key): play
+view at 2x / 1x / 0.5x / 0.25x (Ctrl+wheel), command mode (V + wheel to 0.25x) still and panning (D held), the map (M)
+at its default zoom and wheeled out. Per window: `PERF case=... avg_fps mean_ms p50 p99 worst low1_fps ge33/50/100
+open_worst cpu gpu draws autosave`; `perf_<world>.json`; a PNG per case taken after its window. Delete the "QA perf"
+worlds afterwards.
