@@ -362,6 +362,7 @@ func layout(sid: int, tick: int = -1) -> Dictionary:
 	var key := (skey * 512 + occ) * 2 + (1 if ruins else 0)
 	var st = _stages.get(sid)
 	if st != null and int(st[0]) == key:
+		st[1]["pop"] = pop                                        # people change more often than the key
 		return st[1]
 	if st != null and int(st[0]) / 1024 == skey:                # only occupancy changed: same stage
 		var re: Dictionary = (st[1] as Dictionary).duplicate()

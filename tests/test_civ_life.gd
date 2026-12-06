@@ -99,11 +99,16 @@ func test_civ_life_births_ageing_deaths_on_one_clock(t) -> void:
 	l.civ[1].ch = 0
 	l.civ[1].ad = 50000
 	l.civ[1].el = 100000
-	l.advance_to(LC.CHILD_YEARS * YEAR, Colony.new())
+	var days := LC.ADULT_AGE_DAYS
+	l.advance_to(days * DAY, Colony.new())
 	var grown := int(l.civ[0].grown) / 1000
-	t.check(grown >= 60 and grown <= 100, "most of 100 children grew up within %d years (%d, newborns included)" % [LC.CHILD_YEARS, grown])
+	t.check(grown >= 60 and grown <= 100, "most of 100 children grew up within %d days (%d, newborns included)" % [days, grown])
+	# elders die at elders / elder_mean_days a day (the shared hazard's mean, OLD_AGE_HAZARD); 50 adults turn old too
+	var m := LC.elder_mean_days()
+	var want := 100.0 * (1.0 - pow(1.0 - 1.0 / m, days))
 	var od := int(l.civ[1].old_deaths) / 1000
-	t.check(od >= 28 and od <= 45, "of 100 elders ~1/3 died of old age in %d years (mean elder span %d years): %d" % [LC.CHILD_YEARS, LC.ELDER_YEARS, od])
+	t.check(m >= 20 and m <= 30, "mean elder span from the hazard: %d days (typical lifespan ~%d days)" % [m, LC.ELDER_AGE_DAYS + m])
+	t.check(absf(od - want) <= 8.0, "elders die of old age on the shared clock: %d of 100 in %d days (want ~%.0f)" % [od, days, want])
 	t.check(int(l.civ[0].born) > 0 and int(l.civ[1].aged) > 0, "births, and adults growing old")
 
 # --- Famine with a cause -> decline -> emigrants ----------------------------------------------

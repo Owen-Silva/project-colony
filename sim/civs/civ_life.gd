@@ -60,6 +60,7 @@ var event_counts := {}           # kind -> events since this object was made (st
 var rain_override := -1          # tests only: force every region's rain (%); -1 = weather
 var rain_civ := {}               # tests only: civ id -> forced rain (%) over that civ
 var _gid := 0
+var _elder_days := LC.elder_mean_days()
 var _near := {}                  # id -> [[other id, dist]] within TRADE_RANGE, nearest TRADE_PARTNERS
 var _mig := {}                   # id -> [[other id, dist]] within MIGRATION_RANGE, nearest MIGRATION_DESTS
 var _ring: Array = []            # civ ids in the order of their next day (a fixed cycle: O(1) per tick)
@@ -330,12 +331,14 @@ func _day(c: CS, t: int, colony) -> void:
 	# 6 births, ageing, deaths
 	var stock_f := 0 if short > 0 else mini(100, 40 + c.food * 60 / maxi(1, target))
 	var room_f := clampi((room - pop) * 200 / maxi(1, room), 0, 100)
-	var births := c.ad * LC.BIRTHS_PER_100_ADULTS_YEAR / 100 / LC.DAYS_PER_YEAR * stock_f / 100 * room_f / 100 * (50 + c.stab / 2) / 100
-	var grow := c.ch / (LC.CHILD_YEARS * LC.DAYS_PER_YEAR)
-	var old := c.ad / (LC.ADULT_YEARS * LC.DAYS_PER_YEAR)
-	var die_old := c.el / (LC.ELDER_YEARS * LC.DAYS_PER_YEAR)
-	var die_ch := c.ch * LC.CHILD_DEATHS_PER_100_YEAR / 100 / LC.DAYS_PER_YEAR
-	var die_ad := c.ad * LC.ADULT_DEATHS_PER_100_YEAR / 100 / LC.DAYS_PER_YEAR
+	# couples ~ adults / 2; the bands have no per-person ages: flows are band / days-in-band, and elders die
+	# at elders / LC.elder_mean_days() (the mean of the shared old-age hazard, ~25 days)
+	var births := c.ad / 2 * LC.BIRTHS_PER_100_COUPLES_YEAR / 100 / LC.YEAR_DAYS * stock_f / 100 * room_f / 100 * (50 + c.stab / 2) / 100
+	var grow := c.ch / LC.ADULT_AGE_DAYS
+	var old := c.ad / (LC.ELDER_AGE_DAYS - LC.ADULT_AGE_DAYS)
+	var die_old := c.el / _elder_days
+	var die_ch := c.ch * LC.CHILD_DEATHS_PER_100_YEAR / 100 / LC.YEAR_DAYS
+	var die_ad := c.ad * LC.ADULT_DEATHS_PER_100_YEAR / 100 / LC.YEAR_DAYS
 	var ch := maxi(0, c.ch + births - grow - die_ch - fam_ch)
 	var ad := maxi(0, c.ad + grow - old - die_ad - fam_ad)
 	var el := maxi(0, c.el + old - die_old - fam_el)
