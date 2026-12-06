@@ -3617,15 +3617,17 @@ static func _ruin_v(c: Dictionary, A: Dictionary, v: int, burnt: bool, name: Str
 	var fy := pos.y + (base[mid] if base[mid] >= 0 else o.y - 3)
 	var mats := _mat_of(c, t) if not alien else []
 	if burnt:
-		_scorch_ground(c, pos.x + fx0 - 2, pos.x + fx1 + 3, fy)
+		_scorch_ground(c, maxi(pos.x + fx0 - 2, ML - 2), mini(pos.x + fx1 + 3, ML + int((A["sz"] as Vector2i).x) * 32 + 2), fy)
 	if boxy:
 		_ruin_room(c, pos.x + fx0, pos.x + fx1 + 1, fy, int(A["D"]), mats, hc, salt, shape, left_hi, burnt)
 		if chimney:
 			_burnt_chimney(c, A, t, fy, hc, left_hi, hv0)
 	elif round:
 		_ruin_ring(c, pos.x + fx0, pos.x + fx1 + 1, fy, mats, hc, t, salt, shape, left_hi, burnt)
-	else:
-		_ruin_patch(c, pos.x + fx0, pos.x + fx1 + 1, fy, salt, mats, shape, burnt)
+	else:   # (the dead ground stays on the footprint even where the building overhung it)
+		var lo := ML - 2
+		var hi := ML + int((A["sz"] as Vector2i).x) * 32 + 2
+		_ruin_patch(c, clampi(pos.x + fx0, lo, hi - 8), clampi(pos.x + fx1 + 1, lo + 8, hi), fy, salt, mats, shape, burnt)
 	c["im"].blend_rect(kept, Rect2i(0, 0, w, h - top), pos + Vector2i(0, top))
 	var ur := kept.get_used_rect()            # the sprite is only as big as what is left
 	if ur.has_area():
@@ -4445,22 +4447,20 @@ static func _wear_paving(src: Image, plaza: bool, s: int, over: bool) -> Image:
 		if kept == 0:
 			_wrap_blit(im, src, Rect2i(cells[s % n], Vector2i(cell, cell)))
 	else:
+		# worn keeps most of its paving: ONE clustered gap (a stone or two side by side; plaza: a corner of a
+		# slab broken off, below), the heavy loss is the overgrown tiles'
 		im = src.duplicate()
 		if not plaza:
-			var gone := 0
-			for i in n:
-				if Px.hash3(i, s, 811) % 100 < 18:
-					_wrap_fill(im, cells[i].x, cells[i].y, cell, cell, CLEAR)
-					gone += 1
-			if gone == 0:
-				_wrap_fill(im, cells[s % n].x, cells[s % n].y, cell, cell, CLEAR)
-	# bites: corners broken off the slabs, a stone or two's worth of gap
-	for k in (2 if plaza else 1) + (1 if over else 0):
+			var hv0 := Px.hash3(s, 7, 811)
+			var cl := cells[hv0 % n]
+			_wrap_fill(im, cl.x, cl.y, cell * (1 + (hv0 >> 7) % 2), cell, CLEAR)
+	# bites: corners broken off the slabs
+	for k in (((2 if plaza else 1) + 1) if over else (1 if plaza else 0)):
 		var hv := Px.hash3(k, s, 821)
 		var bx := hv % 32
 		var by := (hv >> 5) % 32
-		var bw := 4 + (hv >> 10) % 5
-		var bh := 3 + (hv >> 13) % 4
+		var bw := 6 + (hv >> 10) % 4
+		var bh := 4 + (hv >> 13) % 3
 		_wrap_fill(im, bx, by, bw, bh, CLEAR)
 		_wrap_fill(im, bx + 2, by + bh, maxi(bw - 3, 1), 2, CLEAR)
 		_wrap_fill(im, bx - 2, by + 1, 2, maxi(bh - 2, 1), CLEAR)
@@ -4498,12 +4498,12 @@ static func _wear_track(src: Image, s: int, over: bool) -> Image:
 	else:
 		# grass has taken bits of it back
 		im = src.duplicate()
-		for k in 3:
+		for k in 1:                           # one clustered patch, not a scatter of holes
 			var hv := Px.hash3(k, s, 881)
 			var bx := hv % 32
 			var by := (hv >> 5) % 32
-			var bw := 4 + (hv >> 10) % 4
-			var bh := 2 + (hv >> 13) % 3
+			var bw := 6 + (hv >> 10) % 4
+			var bh := 3 + (hv >> 13) % 3
 			_wrap_fill(im, bx, by, bw, bh, CLEAR)
 			_wrap_fill(im, bx + 1, by - 1, bw - 2, 1, CLEAR)
 			_wrap_fill(im, bx + 1, by + bh, bw - 2, 1, CLEAR)
