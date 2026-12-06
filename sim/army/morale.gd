@@ -145,6 +145,8 @@ func morale_tick(u: int, secs: int) -> void:
 	# flanked: a blow from behind in the last 2 s. The struck man feels all of it; his squad-mates feel a share that
 	# grows with how many of them were struck (a hammer on the squad's back, not one man caught in a brawl)
 	var fl_pen := AD.FLANKED_MORALE if now - flank_t[u] <= AD.FLANK_MEMORY else 0
+	if sq >= 0 and squads.flank[sq] != 0:
+		fl_pen = AD.TWO_FIRES_MORALE    # the whole squad: pinned in front, foes on its back
 	if sq >= 0 and fl_pen < AD.FLANKED_MORALE:
 		fl_pen = maxi(fl_pen, mini(AD.FLANKED_MORALE, AD.FLANKED_MORALE * AD.FLANK_SHARE * _flanked_n(sq) / maxi(1, squads.size(sq))))
 	t -= fl_pen

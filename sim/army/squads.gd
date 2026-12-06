@@ -8,7 +8,7 @@ extends RefCounted
 const AD = preload("res://sim/army/army_defs.gd")
 
 const FIELDS := ["alive", "faction", "leader", "form", "stance", "op", "ox", "oy", "otarget", "lod", "cas", "shock",
-	"hungry", "food", "rally_x", "rally_y", "post_x", "post_y", "post_r", "auto"]
+	"hungry", "food", "rally_x", "rally_y", "post_x", "post_y", "post_r", "auto", "lead_t", "front", "front_x", "front_y", "flank", "mid_x", "mid_y", "span", "rear_t"]
 
 var n := 0
 var free_ids := PackedInt32Array()     # DESCENDING
@@ -32,6 +32,15 @@ var post_x := PackedInt32Array()       # post (A2)
 var post_y := PackedInt32Array()
 var post_r := PackedInt32Array()
 var auto := PackedInt32Array()         # auto-defend on (A2)
+var lead_t := PackedInt32Array()       # tick an ACTING leader took over after the last one fell, -1 = established
+var front := PackedInt32Array()        # Los.dir8 the squad faces: toward the foes its members fight; -1 not yet known
+var front_x := PackedInt32Array()      # the front as a raw SUB vector (its direction is what counts)
+var front_y := PackedInt32Array()
+var flank := PackedInt32Array()        # 1 = caught between two fires: foes in melee with it in front AND behind its line
+var mid_x := PackedInt32Array()        # middle of its fighting men (SUB) and the line's half-width across `front`
+var mid_y := PackedInt32Array()        # (front-vector units), as of the last second it had men fighting
+var span := PackedInt32Array()
+var rear_t := PackedInt32Array()       # tick a foe squad on its back (middle behind its line) last closed on its men
 var members: Array = []                # PackedInt32Array of unit ids per squad, ascending
 
 func _grow(want: int) -> void:
@@ -55,7 +64,8 @@ func create(fac: int) -> int:
 		n += 1
 		_grow(n)
 	alive[s] = 1; faction[s] = fac; leader[s] = -1; form[s] = AD.Form.LINE; stance[s] = AD.Stance.DEFENSIVE
-	op[s] = AD.Op.IDLE; ox[s] = -1; oy[s] = -1; otarget[s] = -1; lod[s] = AD.Lod.HOT; cas[s] = 0; shock[s] = 0
+	op[s] = AD.Op.IDLE; ox[s] = -1; oy[s] = -1; otarget[s] = -1; lod[s] = AD.Lod.HOT; cas[s] = 0; shock[s] = 0; lead_t[s] = -1; front[s] = -1; flank[s] = 0
+	mid_x[s] = -1; mid_y[s] = -1; span[s] = -1; rear_t[s] = -AD.FLANK_MEMORY - 1
 	hungry[s] = 0; food[s] = 300; rally_x[s] = -1; rally_y[s] = -1; post_x[s] = -1; post_y[s] = -1; post_r[s] = 0
 	auto[s] = 1
 	members[s] = PackedInt32Array()

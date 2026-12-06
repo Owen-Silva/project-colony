@@ -1,6 +1,7 @@
 extends RefCounted
 ## Army tactical rules (stage 5): small fights that pin one rule each. A 1-tile gap holds one man (fighters queue
-## for it, marchers squeeze by only after a long wait, so files never lock).
+## for it, marchers squeeze by only after a long wait, so files never lock); a squad is caught between two fires
+## only by a foe squad on its back, never by its own head-on foes wrapping round its line.
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -71,3 +72,32 @@ func test_army_gap_marchers_never_lock(t) -> void:
 				break
 		t.check(ok, "lod %d: the two marchers locked in the pass (north-goer at row %d, south-goer at row %d)" % [lod,
 			(a.y[un] >> 8) - BY, (a.y[us] >> 8) - BY])
+
+## Head on, a longer line wraps round a shorter one's ends: no "two fires" for either. A second foe squad
+## closing on a line's back while it fights in front: two fires (squads.flank) for that line.
+func test_army_two_fires_only_from_a_squad_on_the_back(t) -> void:
+	var a = Core._arena(BX, BY)
+	var sa: int = Core._squad_of(a, AD.Faction.PLAYER, "swordsman", 6, BX - 3, BY, 6)
+	var sb: int = Core._squad_of(a, AD.Faction.BANDIT, "swordsman", 9, BX - 4, BY - 3, 9)
+	Core._engage(a, sa, BX, BY - 3)
+	Core._engage(a, sb, BX, BY)
+	var two := [0, 0]
+	for i in 240:
+		a.tick(null)
+		two[0] = maxi(two[0], a.squads.flank[sa])
+		two[1] = maxi(two[1], a.squads.flank[sb])
+	t.check(two[0] == 0 and two[1] == 0, "head-on fight flagged two fires (A %d, B %d)" % [two[0], two[1]])
+	var b = Core._arena(BX, BY)
+	var la: int = Core._squad_of(b, AD.Faction.PLAYER, "swordsman", 6, BX - 3, BY, 6)
+	var lb: int = Core._squad_of(b, AD.Faction.BANDIT, "swordsman", 6, BX - 3, BY - 3, 6)
+	var hm: int = Core._squad_of(b, AD.Faction.BANDIT, "swordsman", 3, BX - 1, BY + 5, 3)
+	Core._engage(b, la, BX, BY - 3)
+	b.set_order(lb, AD.Op.HOLD, BX, BY - 3)
+	Core._engage(b, hm, BX, BY)
+	var hit := false
+	for i in 360:
+		b.tick(null)
+		if b.squads.alive[la] != 0 and b.squads.flank[la] != 0:
+			hit = true
+			break
+	t.check(hit, "a line pinned in front with a foe squad on its back was never caught between two fires")

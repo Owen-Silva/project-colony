@@ -179,8 +179,11 @@ const AURA_R := 10 * SUB
 const CASUALTY_MORALE := 400     # per squad-mate down; decays over 10 s
 const CASUALTY_DECAY := 40       # per second
 const FLANKED_MORALE := 2500
+const TWO_FIRES_SHOCK := 2500    # squad shock when it first finds itself between two fires (as an ambush)
+const TWO_FIRES_MORALE := 4000   # every man of a squad caught between two fires (foes in melee before AND behind its line)
 const FLANK_SHARE := 4            # squad-mates of flanked men: FLANKED_MORALE x 4 x (share struck from behind), capped
 const FLANK_MEMORY := 60         # ticks a rear hit counts as "flanked"
+const REAR_NEAR := 2 * SUB       # a foe squad on a line's back counts once its men are this close to the line's men
 const OUTNUMBER_MAX := 3000
 const OUTNUMBER_DIV := 2          # penalty = (local enemy power / own power - 1) x 10000 / DIV, capped
 const FORTIFIED_OUTNUMBER_PCT := 50   # on high ground or next to a wall piece
@@ -191,6 +194,7 @@ const HUNGRY_MORALE := 1500
 const FATIGUE_MORALE_DIV := 5
 const SHOCK_DECAY := 100         # per second
 const LEADER_DEATH_SHOCK := 2000
+const LEADER_SETTLE := 10 * TPS  # an acting leader (took over when the last fell) counts as THE leader after this
 const MORALE_UP := 150           # per second toward target
 const MORALE_DOWN := 1000
 const WAVER := 4000
@@ -232,7 +236,7 @@ enum Form { LINE, COLUMN, TIGHT, LOOSE }
 const FORMS := [
 	{"id": "line", "spacing": 2, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
 	{"id": "column", "spacing": 1, "speed_pct": 110, "att_hit": -2000, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
-	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100, "all_round": 1, "def_melee": -2500},
+	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100, "all_round": 1, "def_melee": -1000},
 	{"id": "loose", "spacing": 3, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": -500, "supp_pct": 50, "all_round": 0, "def_melee": 0},
 ]
 enum Stance { HOLD_FIRE, DEFENSIVE, AGGRESSIVE }

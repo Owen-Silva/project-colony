@@ -45,9 +45,13 @@ const N_FACE := 6         # Los octants: 0 E, 2 S, 4 W, 6 N
 const S_FACE := 2
 
 static var trace := 0     # > 0: run_ctx prints a state line every `trace` ticks (debugging)
+static var trace_squads := true   # trace lines also show each squad's casualty / shock penalty and leader
+const ANVIL_N := 6        # flank / flank_front: men in the holding line (tight); the hammer is 3 more
+const HAMMER_T := 30      # flank / flank_front: the 3 are sent in as the lines meet, so they land while the anvil
+                          # still holds (sent at 90 they arrived after the 6 had fallen: a late reserve, not a flank)
 const OFFSETS := 8        # sweep(): start-tick offsets 0..7 (the think slice is 8 ticks)
 
-const NAMES := ["ridge", "brace", "flank", "ambush", "gap", "control", "weak3", "militia12"]
+const NAMES := ["ridge", "brace", "flank", "flank_front", "ambush", "gap", "control", "weak3", "militia12"]
 
 static func names() -> PackedStringArray:
 	return PackedStringArray(NAMES)
@@ -215,20 +219,36 @@ static func build(name: String, lod: int) -> Dictionary:
 			c.expect = 0
 			c.note = "8 braced spears vs 12 riders"
 		"flank":
-			# (d)+(j)+(e): 12 swordsmen attack 8 holding in tight order (the anvil); 3 more hit their rear (the hammer).
+			# (d)+(j)+(e): 12 swordsmen attack ANVIL_N (6) holding in tight order (the anvil); 3 more hit their rear (the hammer).
 			arena(w, AX, AY, 20, 26)
 			var m := squad(a, SIDE_A, "swordsman", 12, AX, AY, 12, 1, 1, N_FACE)
 			order(a, m, AD.Op.ENGAGE, AX, AY - 3, AD.Stance.AGGRESSIVE)
-			var f1 := squad(a, SIDE_B, "swordsman", 8, AX, AY - 4, 8, 1, -1, S_FACE)
+			var f1 := squad(a, SIDE_B, "swordsman", ANVIL_N, AX, AY - 4, ANVIL_N, 1, -1, S_FACE)
 			order(a, f1, AD.Op.HOLD, -1, -1, AD.Stance.DEFENSIVE, AD.Form.TIGHT)     # the anvil: pins them
 			var f2 := squad(a, SIDE_B, "swordsman", 3, AX, AY + 7, 3, 1, 1, N_FACE)    # the hammer
 			order(a, f2, AD.Op.HOLD, -1, -1, AD.Stance.HOLD_FIRE)
 			# the hammer moves once the anvil has pinned them (3 s in), so it lands on their backs, not their front
-			c.events = [[90, func(ar) -> void:
+			c.events = [[HAMMER_T, func(ar) -> void:
 				ar.squads.stance[f2] = AD.Stance.AGGRESSIVE
 				ar.set_order(f2, AD.Op.ENGAGE, AX, AY - 2)]]
 			c.expect = 1
-			c.note = "12 swordsmen vs 8 front (tight, holding) + 3 rear"
+			c.note = "12 swordsmen vs %d front (tight, holding) + 3 rear" % ANVIL_N
+		"flank_front":
+			# Control for "flank": the same 3 join the anvil's FRONT (extending its line) at the same moment. No blow
+			# lands from behind, so it is 12 against 11 head on and the bigger side wins: the flank, not the extra
+			# three men, decides "flank".
+			arena(w, AX, AY, 20, 26)
+			var m := squad(a, SIDE_A, "swordsman", 12, AX, AY, 12, 1, 1, N_FACE)
+			order(a, m, AD.Op.ENGAGE, AX, AY - 3, AD.Stance.AGGRESSIVE)
+			var f1 := squad(a, SIDE_B, "swordsman", ANVIL_N, AX, AY - 4, ANVIL_N, 1, -1, S_FACE)
+			order(a, f1, AD.Op.HOLD, -1, -1, AD.Stance.DEFENSIVE, AD.Form.TIGHT)
+			var f2 := squad(a, SIDE_B, "swordsman", 3, AX + 5, AY - 4, 3, 1, -1, S_FACE)   # beside the anvil, same row
+			order(a, f2, AD.Op.HOLD, -1, -1, AD.Stance.HOLD_FIRE)
+			c.events = [[HAMMER_T, func(ar) -> void:
+				ar.squads.stance[f2] = AD.Stance.AGGRESSIVE
+				ar.set_order(f2, AD.Op.ENGAGE, AX + 5, AY - 1)]]
+			c.expect = 0
+			c.note = "12 swordsmen vs %d front (tight, holding) + 3 more at the front" % ANVIL_N
 		"ambush":
 			# (g): 8 archers hidden in a forest edge vs 12 swordsmen marching past.
 			arena(w, AX, AY, 30, 16)
@@ -429,11 +449,16 @@ static func trace_line(a, t: int) -> String:
 			if a.brk[u] >= 0:
 				brk += 1
 		var shock := 0
+		var sqs := ""
 		for sq in a.squads.n:
 			if a.squads.alive[sq] != 0 and a.squads.faction[sq] == f:
 				shock = maxi(shock, a.squads.shock[sq] + a.squads.cas[sq])
+				if trace_squads:
+					var ld: int = a.squads.leader[sq]
+					sqs += " [sq%d cas=%d shock=%d ld=%d%s fr=%d sp=%d 2f=%d]" % [sq, a.squads.cas[sq], a.squads.shock[sq], ld, "" if ld < 0 else ("/st%d" % a.state[ld]),
+						a.squads.front[sq], a.squads.span[sq], a.squads.flank[sq]]
 		out += " | %s up=%d rout=%d hp=%d mor=%d supp=%d fight=%d reach=%d brk=%d pen=%d flk=%d" % ["A" if f == SIDE_A else "B",
-			up, rout, hp, mor / maxi(1, up), supp / maxi(1, up), fight, reach, brk, shock, flk]
+			up, rout, hp, mor / maxi(1, up), supp / maxi(1, up), fight, reach, brk, shock, flk] + sqs
 	return out
 
 ## THE LOD metric: same majority winner over the offsets and mean alive per side within max(1, initial x 15 %).

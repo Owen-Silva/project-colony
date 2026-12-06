@@ -105,11 +105,14 @@ func _die(u: int, by: int, cause: String) -> void:
 	spatial.remove(u)
 	var sq := squad[u]
 	if sq >= 0:
+		var led: bool = squads.leader[sq] == u
 		squads.remove(sq, u)
 		if squads.size(sq) == 0:
 			squads.destroy(sq)
 		else:
 			_pick_leader(sq)
+			if led:
+				squads.lead_t[sq] = now
 		_why("dead", sq, 0, "a %s died (%s)" % [AD.UNITS[kind[u]].id, cause])
 	if by >= 0 and is_live(by):
 		xp[by] += 10
@@ -120,7 +123,9 @@ func _down(v: int, by: int) -> void:
 	var sq := squad[v]
 	if sq >= 0:
 		squads.cas[sq] += AD.CASUALTY_MORALE
-		if squads.leader[sq] == v:
+		# losing the leader shakes the squad; the man who only just took over from a fallen one is not yet "the
+		# leader" to them (his fall is one more casualty), so a line whose end keeps losing leaders does not cascade
+		if squads.leader[sq] == v and (squads.lead_t[sq] < 0 or now - squads.lead_t[sq] >= AD.LEADER_SETTLE):
 			shock_squad(sq, AD.LEADER_DEATH_SHOCK)
 			_why("leader", sq, AD.LEADER_DEATH_SHOCK, "squad %d lost its leader" % sq)
 	if faction[v] == AD.Faction.PLAYER and state[v] != AD.St.DOWNED:
@@ -135,6 +140,7 @@ func _down(v: int, by: int) -> void:
 		if sq >= 0:
 			if squads.leader[sq] == v:
 				_pick_leader(sq)
+				squads.lead_t[sq] = now
 			_why("down", sq, 0, "a %s was knocked out" % AD.UNITS[kind[v]].id)
 	else:
 		_die(v, by, "killed")
@@ -166,13 +172,38 @@ func _clear_attackers(v: int) -> void:
 		if state[w] == AD.St.FIGHT:
 			_think(w)
 
+## The leader: highest rank, then the man nearest the squad's middle (model 4.4: he holds the centre, where a
+## line's ends and corners do not expose him), ties to the HIGHER id (the back rank: target ties go to lower ids).
 func _pick_leader(sq: int) -> void:
-	var best := -1
-	for w in squads.members[sq]:
+	var mem: PackedInt32Array = squads.members[sq]
+	var top := -1
+	var cnt := 0
+	var sx := 0
+	var sy := 0
+	var x0 := -1
+	for w in mem:
 		if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE:
 			continue
-		if best < 0 or rank[w] >= rank[best]:
-			best = w     # highest rank; ties to the HIGHER id (the back rank: target ties go to lower ids)
+		if x0 < 0:
+			x0 = x[w]
+		top = maxi(top, rank[w])
+		sx += Defs.wrap_delta_sub(x[w], x0)
+		sy += y[w]
+		cnt += 1
+	var best := -1
+	if cnt > 0:
+		var mx := x0 + sx / cnt
+		var my := sy / cnt
+		var bd := 0
+		for w in mem:
+			if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE or rank[w] != top:
+				continue
+			var dx := Defs.wrap_delta_sub(x[w], mx)
+			var dy := y[w] - my
+			var d := dx * dx + dy * dy
+			if best < 0 or d <= bd:
+				best = w
+				bd = d
 	squads.leader[sq] = best
 
 func _occ_inc(k: int, fac: int) -> void:
@@ -190,6 +221,134 @@ func _occ_dec(k: int) -> void:
 		occ[k] = o
 
 # --- Tick ---------------------------------------------------------------------------------------------
+
+## The squad's front (once a second): from the middle of its fighting men toward the middle of the foes they fight
+## (front_x/front_y, a raw SUB vector; `front` is its Los.dir8, -1 = not met a foe yet). Unchanged while nobody
+## fights. From it: where the line's back is (_behind_line), which foe squads stand on another squad's back, and
+## whether this squad is caught between two fires.
+func _squad_front(sq: int) -> void:
+	var cnt := 0
+	var sx := 0
+	var sy := 0
+	var tx := 0       # targets of all fighting men
+	var ty := 0
+	var tn := 0
+	var ax := 0       # targets ahead of the men facing them (the current front), when it is known
+	var ay := 0
+	var an := 0
+	var x0 := -1
+	var known: bool = squads.front[sq] >= 0
+	var hx: int = squads.front_x[sq]
+	var hy: int = squads.front_y[sq]
+	for w in squads.members[sq]:
+		var v := target[w]
+		if state[w] != AD.St.FIGHT or v < 0:
+			continue
+		if x0 < 0:
+			x0 = x[w]
+		var wx := Defs.wrap_delta_sub(x[w], x0)
+		var vx := Defs.wrap_delta_sub(x[v], x0)
+		sx += wx
+		sy += y[w]
+		tx += vx
+		ty += y[v]
+		tn += 1
+		if known and (vx - wx) * hx + (y[v] - y[w]) * hy > 0:
+			ax += vx
+			ay += y[v]
+			an += 1
+		cnt += 1
+	if cnt == 0:
+		squads.span[sq] = -1
+		squads.flank[sq] = 0
+		return
+	if an > 0:
+		tx = ax     # the foes it faces: a hammer on its back does not turn its front round
+		ty = ay
+		tn = an
+	# the front turns only while those foes stand clearly on one side of it (a tile or more from its middle): a
+	# squad that has wrapped round its foes keeps the front it had, so it never takes the foes it surrounds for a back
+	var ddx := tx / tn - sx / cnt
+	var ddy := ty / tn - sy / cnt
+	if ddx * ddx + ddy * ddy >= AD.SUB * AD.SUB:
+		squads.front[sq] = Los.dir8(ddx, ddy)
+		squads.front_x[sq] = ddx
+		squads.front_y[sq] = ddy
+	var mx := posmod(x0 + sx / cnt, Defs.WORLD_W_SUB)
+	var my := sy / cnt
+	squads.mid_x[sq] = mx
+	squads.mid_y[sq] = my
+	# this squad as a body on a foe squad's back (its middle behind that squad's line) with its men closing on that
+	# squad's men: the foe squad knows it has enemies at its back (two fires below). A few men of the squad it fights
+	# head on who slipped round an end or through its ranks are not that (their squad's middle is in front).
+	for w in squads.members[sq]:
+		var v := target[w]
+		if state[w] != AD.St.FIGHT or v < 0:
+			continue
+		var t := squad[v]
+		if t < 0 or t == sq or now - squads.rear_t[t] < AD.MORALE_TICKS:
+			continue
+		var dvx := Defs.wrap_delta_sub(x[v], x[w])
+		var dvy := y[v] - y[w]
+		if dvx * dvx + dvy * dvy <= AD.REAR_NEAR * AD.REAR_NEAR and _behind_line(t, x[w], y[w], v) and _behind_line(t, mx, my, v):
+			squads.rear_t[t] = now
+	if squads.front[sq] < 0:
+		return
+	var fx: int = squads.front_x[sq]
+	var fy: int = squads.front_y[sq]
+	var f2 := fx * fx + fy * fy
+	var half2 := (AD.SUB / 2) * (AD.SUB / 2) * f2     # half a tile, squared, in the front vector's scale
+	var span := 0
+	for w in squads.members[sq]:
+		if state[w] == AD.St.FIGHT:
+			span = maxi(span, absi(Defs.wrap_delta_sub(x[w], mx) * -fy + (y[w] - my) * fx))
+	# a line has a back only while the foes it fights stand ahead of its middle (over half a tile)
+	var ahead := ddx * fx + ddy * fy
+	squads.span[sq] = span if ahead > 0 and ahead * ahead > half2 else -1
+	# caught between two fires: its men fight foes ahead of its line (within REAR_NEAR) while a foe squad is on its
+	# back (above) or one of its men was lately struck from behind the line by such a squad (combat.gd strike sets
+	# rear_t too; a blow on a man's back before the squad has a front is his alone). Closed ranks face every way
+	# and are never caught so.
+	var two := 0
+	if squads.span[sq] >= 0 and FORM_T[squads.form[sq] * FT_N + FT_ALLR] == 0:
+		var fore := false
+		for w in squads.members[sq]:
+			if state[w] != AD.St.FIGHT:
+				continue
+			var v := target[w]
+			if v >= 0:
+				var dvx := Defs.wrap_delta_sub(x[v], x[w])
+				var dvy := y[v] - y[w]
+				var p := Defs.wrap_delta_sub(x[v], mx) * fx + (y[v] - my) * fy
+				fore = p > 0 and p * p > half2 and dvx * dvx + dvy * dvy <= AD.REAR_NEAR * AD.REAR_NEAR
+				if fore:
+					break
+		two = 1 if fore and now - squads.rear_t[sq] <= AD.FLANK_MEMORY else 0
+	if two != 0 and squads.flank[sq] == 0:
+		shock_squad(sq, AD.TWO_FIRES_SHOCK)     # the moment it finds foes on its back while pinned in front
+		_why("flanked", sq, AD.TWO_FIRES_SHOCK, "squad %d caught between two fires" % sq)
+	squads.flank[sq] = two
+
+## Is a foe at SUB (ax, ay) behind squad sq's line, for its member w? On w's far side from the squad's front,
+## behind the line's middle by over half a tile, and across the line within its width plus half a tile (round its
+## back, not round one end of it, nor ahead of a man who pushed past the enemy's line). False while the line has no
+## back (squads.span < 0: it has not met a foe, or the foes it fights are not ahead of it).
+func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
+	var sp: int = squads.span[sq]
+	if sp < 0:
+		return false
+	var fx: int = squads.front_x[sq]
+	var fy: int = squads.front_y[sq]
+	if Defs.wrap_delta_sub(ax, x[w]) * fx + (ay - y[w]) * fy >= 0:
+		return false
+	var px := Defs.wrap_delta_sub(ax, squads.mid_x[sq])
+	var py: int = ay - squads.mid_y[sq]
+	var half2 := (AD.SUB / 2) * (AD.SUB / 2) * (fx * fx + fy * fy)
+	var p := px * fx + py * fy
+	if p >= 0 or p * p <= half2:
+		return false
+	var c := absi(px * -fy + py * fx) - sp
+	return c <= 0 or c * c <= half2
 
 func tick(s) -> void:
 	if live == 0:
@@ -275,6 +434,7 @@ func tick(s) -> void:
 	for sq in range(sph, squads.n, AD.MORALE_TICKS):
 		if squads.alive[sq] != 0:
 			squads.second(sq, 1)
+			_squad_front(sq)
 			if orders != null:
 				orders.squad_second(self, sq)
 	if profile:

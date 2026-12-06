@@ -213,10 +213,12 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 		if sps[u] > 0:
 			_suppress(v, sps[u])
 	var sv := squad[v]
-	if (fl & 1) != 0:
+	if _from_behind(u, v, fl):
 		if sv >= 0 and not _flanked(sv):
 			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad (once per attack)
 		flank_t[v] = now
+		if sv >= 0 and squads.front[sv] >= 0:
+			squads.rear_t[sv] = now     # from behind its line (not just the man's back): the squad has foes at its back
 	if (fl & 2) != 0 and sv >= 0:
 		shock_squad(sv, AD.AMBUSH_SHOCK)
 		_alert_squad(sv)
@@ -230,6 +232,22 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	if hp[v] <= 0:
 		xp[u] += 10
 		_down(v, u)
+
+## Does u's blow on v come from behind v's SQUAD (morale: flanked, rear shock)? From behind its line (army.gd
+## _behind_line), struck by a man whose own squad, as a body, stands on that side too (its middle behind the line):
+## a flank. A man of the squad it fights head on who slipped round an end or through its ranks is not one, nor a
+## man who turned to fight a neighbour's foe in the brawl. Closed ranks and emplacements have no back. A lone man,
+## or a squad that has not met its foe yet, uses the man's own facing (strike_terms' rear bit, fl & 1).
+func _from_behind(u: int, v: int, fl: int) -> bool:
+	var sv := squad[v]
+	if sv < 0 or squads.front[sv] < 0:
+		return (fl & 1) != 0
+	if (flags[v] & AD.F_FIXED) != 0 or FORM_T[squads.form[sv] * FT_N + FT_ALLR] != 0:
+		return false
+	if not _behind_line(sv, x[u], y[u], v):
+		return false
+	var su := squad[u]
+	return su < 0 or squads.mid_x[su] < 0 or _behind_line(sv, squads.mid_x[su], squads.mid_y[su], v)
 
 ## True when a member of squad sq took a blow from behind in the last FLANK_MEMORY ticks: the squad already
 ## knows it is flanked, so a further rear blow adds no new squad shock (the struck members still feel FLANKED).
@@ -354,6 +372,10 @@ func _why(cause: String, sq: int, bp: int, evidence: String) -> void:
 	log_why.append({"cause": cause, "sq": sq, "bp": bp, "evidence": evidence, "tick": now})
 	if log_why.size() > 64:
 		log_why.pop_front()
+
+## Is a foe at SUB (ax, ay) behind squad sq's line, for its member w? Overridden by army.gd (squad geometry).
+func _behind_line(_sq: int, _ax: int, _ay: int, _w: int) -> bool:
+	return false
 
 ## v reached 0 hp: player soldiers go down (knocked out), everyone else dies. Overridden by army.gd.
 func _down(_v: int, _by: int) -> void:
