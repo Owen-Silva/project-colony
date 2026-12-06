@@ -16,11 +16,18 @@ signal workers_delta(delta: int)
 signal cancel_pressed
 signal close_pressed
 signal slot_clicked(index: int)
+signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
+const AutomationPanel = preload("res://ui/automation_panel.gd")
+const Power = preload("res://sim/power.gd")
+## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
+const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
+	"no research set", "worn"]
+const LOCKED_ALPHA := 0.4            # a hotbar slot whose building still needs research
 
 const NAME_SHOW_S := 2.0             # the selected slot's name fades after this long
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
@@ -51,6 +58,7 @@ var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
 var _hint: Label
+var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var _items: Array = []
 var _selected := 0
 var _name_t := 0.0
@@ -76,7 +84,7 @@ class CacheView extends Control:
 
 ## A building kind's 16x16 UI icon (ArtSet; placeholder until the art lands).
 static func icon(kind: String) -> Texture2D:
-	if kind == "" or not Defs.BUILDINGS.has(kind):
+	if kind == "" or not (Defs.has_kind(kind) or kind == Contract.ROAD):
 		return null
 	return Inventory.icon(kind)
 
@@ -306,6 +314,12 @@ func refresh(sim, selected_id: int) -> void:
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
+	for i in _slot_icons.size():         # a building that still needs research: dimmed slot (cache: on change only)
+		var id: String = String(_items[i]) if i < _items.size() else ""
+		var a := LOCKED_ALPHA if id != "" and not Contract.is_unlocked(sim, id) else 1.0
+		if _slot_icons[i].modulate.a != a:
+			_slot_icons[i].modulate.a = a
+			mark_dirty()
 	pack_box.visible = Contract.has_pack(sim)
 	if pack_box.visible:
 		var tot := Contract.pack_total(sim)
@@ -355,6 +369,9 @@ func _build_panel() -> void:
 	_button(_workers_row, " - ").pressed.connect(func(): workers_delta.emit(-1))
 	_workers_label = _label(_workers_row, 15)
 	_button(_workers_row, " + ").pressed.connect(func(): workers_delta.emit(1))
+	auto = AutomationPanel.new()
+	v.add_child(auto)
+	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
@@ -369,8 +386,14 @@ func show_building(sim, id: int) -> void:
 	if b == null:
 		panel.visible = false
 		return
+	if auto.building_id != id or not panel.visible:
+		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
+	else:
+		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
+	if not b.done:
+		auto.visible = false
 	panel.visible = true
-	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
 	var cap := int(d.cap)
@@ -388,7 +411,7 @@ static func _rname(r: int) -> String:
 ## Farm and campfire have no data key (the sim special-cases them by kind too).
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = sim.colony
-	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var d: Dictionary = Defs.bdef(b.kind)
 	var lines: Array = []
 	if not b.done:
 		var parts: Array = []
@@ -427,9 +450,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			ripe += int(tt == Defs.Terrain.RIPE)
 		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
 		if c.grows_wheat():
-			lines.append("Harvests: wheat (mill + bakery staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
+			lines.append("Harvests: wheat (mill staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
 		else:
-			lines.append("Harvests: food (wheat needs a staffed mill + bakery)")
+			lines.append("Harvests: food (wheat needs a staffed mill)")
 	if b.kind == "campfire":
 		lines.append("Keeps colonists within %d tiles warm at night." % Defs.WARM_RADIUS)
 		lines.append("Night creatures won't enter its light (%d tiles)." % Defs.LIGHT_RADIUS)
@@ -453,12 +476,70 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append("Next lamb in ~%d s" % ceili(float(Defs.BREED_SECONDS - int(b.get("breed", 0))) / (herd / 2)))
 		if herd > 0 and int(b.get("fleece", 0)) < Defs.FLEECE_CAP:
 			lines.append("Next fleece in ~%d s" % ceili(float(Defs.WOOL_GROW_SECONDS - int(b.get("wool_t", 0))) / herd))
+	lines.append_array(s3_lines(sim, b, d))
 	var held: Array = []
 	for r in Defs.RES_COUNT:
 		if b.out[r] > 0:
 			held.append("%d %s" % [b.out[r], _rname(r)])
 	if not held.is_empty():
 		lines.append("Waiting for haulers: " + ", ".join(held))
+	return lines
+
+## Stage 3 state of a finished building in a few compact lines: fire, the craft (mine deposit, research
+## project, generator fuel, recipe + waiting inputs), power (output + wind, or the consumer's share),
+## the network, wear and the stage 3 status. Nothing for a plain stage 1-2 building that isn't burning.
+static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
+	var c = sim.colony
+	var lines: Array = []
+	var fire := int(b.get("fire", 0))
+	if fire > 0:
+		lines.append("ON FIRE (%d s): colonists come to douse it" % fire)
+	if d.has("craft"):
+		var cr: Dictionary = d.craft
+		var ins: Array = []
+		var waiting: Array = []
+		for p in cr.ins:
+			var r := int(p[0])
+			ins.append("%d %s" % [int(p[1]), _rname(r)])
+			var inc := int(b.inp_inc[r])
+			waiting.append("%d %s%s" % [int(b.inp[r]), _rname(r), " (+%d)" % inc if inc > 0 else ""])
+		var secs := float(cr.ticks) / Defs.TICK_RATE
+		match str(cr.out):
+			"deposit":
+				var ore := int(b.get("ore", -1))
+				var dep := int(b.get("dep", -1))
+				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it")
+				lines.append("1 per %.0f s per worker" % secs)
+			"research":
+				var cur: String = c.tech.current
+				lines.append("Research: %s  %d / %d pts" % [c.tech.name_of(cur), c.tech.progress(cur), c.tech.cost(cur)] if cur != "" 					else "Research: none set (R opens the tech tree)")
+				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), secs])
+			"fuel":
+				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
+			_:
+				lines.append("%s -> %d %s (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), _rname(int(cr.out)), secs])
+		if not waiting.is_empty():
+			lines.append("Waiting: " + ", ".join(waiting))
+	if Power.is_node(b):
+		var pw = c.power
+		var net: int = pw.net_of(b.id)
+		if Power.is_generator(b):
+			lines.append("Output %d power%s" % [pw.output_of(b), "" if d.has("craft") else "   Wind %d %%" % pw.wind_pct(c)])
+		var use := int(d.get("power_use", 0))
+		if use > 0:
+			var r: int = pw.ratio_of(b)
+			lines.append("No power line in reach (uses %d)" % use if net == 0 else 				("Power %d %%  (uses %d)" % [r, use] if r > 0 else "No power  (uses %d)" % use))
+		if net != 0:
+			var n: Dictionary = pw.network(net)
+			lines.append("Network: %d supply / %d demand" % [int(n.get("supply", 0)), int(n.get("demand", 0))])
+		elif not Power.is_consumer(b):
+			lines.append("Not connected: needs a power pole in reach")
+	if d.get("wears", false):
+		var w := int(b.get("wear", 0))
+		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
+	var st: String = c.building_status(b)
+	if S3_STATUS.has(st):
+		lines.append("Status: " + st)
 	return lines
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour

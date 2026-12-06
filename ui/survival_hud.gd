@@ -27,8 +27,8 @@ var _sim
 
 const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
 " 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
-" 	+ "1-9 / wheel: hotbar   E inventory   Q clear slot   M map   Tab colony   T or / console
-" 	+ "Esc menu   P pause   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
+" 	+ "1-9 / wheel: hotbar   E inventory   Q clear slot   R tech tree   M map   Tab colony   T or / console
+" 	+ "Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
 const HELP_SECONDS := 45.0
 
 func _ready() -> void:

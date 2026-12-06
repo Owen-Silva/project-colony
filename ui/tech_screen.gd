@@ -52,6 +52,7 @@ var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
 var _open := false
+var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 
 func _init() -> void:
 	layer = 8
@@ -252,6 +253,7 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	var tech = sim.colony.tech
+	var restyled := false
 	for id in cards:
 		var st := node_state(tech, id)
 		var p: Dictionary = parts[id]
@@ -264,6 +266,10 @@ func refresh(sim) -> void:
 		bar.visible = st != State.DONE and tech.progress(id) > 0 or st == State.RESEARCHING
 		var card: Button = cards[id]
 		card.button_pressed = st == State.RESEARCHING
+		if int(_drawn.get(id, -1)) == st:
+			continue                     # perf: a colour override re-themes the label (10 Hz refresh)
+		_drawn[id] = st
+		restyled = true
 		# available = the plain carved card (the inviting one); done = calmer, green-tinted with a green
 		# "Done"; locked = dark and faded; researching = pressed + the brass ring (drawn in _draw_wires)
 		match st:
@@ -293,7 +299,8 @@ func refresh(sim) -> void:
 	detail.text = describe(tech, show) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
-	wires.queue_redraw()
+	if restyled:                         # wires + the brass ring only change with a card's state
+		wires.queue_redraw()
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
