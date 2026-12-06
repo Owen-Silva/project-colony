@@ -37,6 +37,8 @@ const PRIV_WORKING_DAYS := 20        # a privatised firm starts with 20 days of 
 const NAT_PREMIUM_BP := 1500         # nationalisation pays fair value + 15 % (bounded: a fixed share, never more)
 const PUB_LAG_BP := 2500             # public posts are refilled only while public pay >= 75 % of the class market wage;
 const PUB_ATTRITION_BP := 0          # below that the posts freeze at today's headcount (+ this bp a day left unfilled)
+const PUB_LF_MAX_BP := 10000         # the state never staffs more than a class's whole natural labour force (pop x participation)
+const PUB_SHED_BP := 100             # above it, 1 % of the class's public headcount a day is not kept on (cause POLICY)
 
 ## Arrears groups (bit k of arrears_on) and the ledger tag each group's bill carries.
 const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY]
@@ -51,6 +53,7 @@ var tax_cls := PackedInt64Array()    # income tax bp per class (progressive sche
 var benefit := 0                     # mills/day per unemployed
 var min_wage := 0                    # mills/day, labour class; 0 = off
 var pub_wage := PackedInt64Array()   # mills/day per class for public jobs
+var pub_cpi := 0                     # CPI at the last public pay review (pay follows the cost of living; 0 = none yet)
 var reserve := PackedInt64Array()    # per Defs resource: the state office keeps this much in colony stock
 var subsidy := PackedInt64Array()    # bp per good
 var pub_jobs: Array = []             # [bldg_id, sector_index, lab, skl, pro] per public building, id order
@@ -69,6 +72,7 @@ var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-
 
 func reset() -> void:
 	tax = F.pack(DE.TAX_START_BP)
+	pub_cpi = 0
 	tax_cls = F.pack(DE.TAX_INCOME_CLS_START_BP)
 	benefit = 0
 	min_wage = 0
@@ -405,14 +409,34 @@ func day_payroll_tax(_d: int) -> void:
 ## post of the buildings (_pub_auth).
 ## Without this the state re-hired its own leavers every day, so lf stayed == emp (u 0) and its unfillable vacancies
 ## counted as labour-market tightness: wages rose at the 1 %/day cap and pushed prices ~12 %/yr (econint-diag).
+## A state that keeps more than PUB_LF_MAX_BP of a class's natural labour force (its posts were set for a bigger town,
+## or the private sector grew) lets PUB_SHED_BP of that headcount go each day down to the cap: without it a shrinking
+## town's public posts outgrew its labour force, households clamp lf to employment, and u read 0 for decades.
 func _pub_posts(lab, c: int) -> void:
 	var posted: int = lab.wanted_at(DE.ACC_GOV, c)
 	var have: int = lab.workers_at(DE.ACC_GOV, c)
 	var want := posted
-	if pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
+	var cause := DE.Cause.WAGE_COST
+	var hh = econ().households
+	var cap: int = int(hh.pop(c)) * int(hh.part_bp[c]) / DE.BP * PUB_LF_MAX_BP / DE.BP
+	if have > cap:
+		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
+		cause = DE.Cause.POLICY
+	elif pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
 		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
 	if want != posted:
-		lab.post(DE.ACC_GOV, c, want, pub_wage[c], DE.Cause.WAGE_COST)
+		lab.post(DE.ACC_GOV, c, want, pub_wage[c], cause)
+
+## Quarterly public pay review: public pay follows the cost of living (raises only, cause INPUT_COST): pay fixed at the
+## charter level fell to a tenth of market pay within decades, and the state's posts drained away.
+func _pay_review(e) -> void:
+	var cpi: int = e.stats.indicator(DE.Ind.CPI)
+	if pub_cpi > 0 and cpi > pub_cpi:
+		var lab = e.labor
+		for c in DE.WORK_CLS:
+			pub_wage[c] = F.muldiv(pub_wage[c], cpi, pub_cpi)
+			lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), pub_wage[c], DE.Cause.INPUT_COST)
+	pub_cpi = maxi(pub_cpi, cpi)
 
 ## Public posts of class c at the public buildings (pub_jobs).
 func _pub_auth(c: int) -> int:
@@ -426,6 +450,8 @@ func day_close(d: int) -> void:
 	var e = econ()
 	_land_tax(e, d)
 	_subsidies(e)
+	if (d + 1) % DE.QUARTER_DAYS == 0:
+		_pay_review(e)
 	var hst = e.host()
 	if hst != null:
 		_state_office(e, hst)
@@ -710,7 +736,7 @@ func to_dict() -> Dictionary:
 		"pub_wage": F.unpack(pub_wage), "reserve": F.unpack(reserve), "subsidy": F.unpack(subsidy),
 		"pub_jobs": pub_jobs.duplicate(true), "owed_w": F.unpack(owed_w), "arrears_on": arrears_on,
 		"arrears_cause": arrears_cause, "tax_q": tax_q, "borrowed_y": borrowed_y, "repaid_y": repaid_y,
-		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0}
+		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -731,6 +757,7 @@ func from_dict(d: Dictionary) -> void:
 	borrowed_py = int(d.get("borrowed_py", 0))
 	repaid_py = int(d.get("repaid_py", 0))
 	bal_y0 = int(d.get("bal_y0", 0))
+	pub_cpi = int(d.get("pub_cpi", 0))
 
 func snapshot_part() -> Dictionary:
 	var e = econ()
