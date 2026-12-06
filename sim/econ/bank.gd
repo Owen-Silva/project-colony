@@ -33,7 +33,9 @@ const LTV_PROJ_BP := 7000            # project finance: capex x LTV
 const PROFIT_DAYS := 60              # firm credit: + 60 days of positive profit
 const DEP_SPREAD_BP := 200           # deposit rate = policy rate - this
 const PAYOUT_ABOVE_BP := 15000       # pay out half the equity above 1.5 x target capital
-const DEP_PASS_BP := 9000            # deposit interest <= 90 % of the day's loan interest income
+const DEP_PASS_BP := 9000            # deposit interest <= 90 % of the day's loan interest income (at the capital target;
+                                     # below it the bank keeps more: pro rata to equity / target, 0 at equity <= 0)
+const LOSS_PRICE_MAX_BP := 1500      # firm loans carry the bank's loss rate (write-offs of the last 4 quarters / loans)
 
 var rate := DE.RATE_START_BP         # policy rate, bp per year
 var auto := false                    # Taylor mode
@@ -75,13 +77,13 @@ func reset() -> void:
 func rate_bp() -> int:
 	return rate
 
-## The player's rate decision (an official's goes the same way).
-func set_rate(bp: int) -> void:
+## The player's rate decision (an official's goes the same way, cause OFFICIAL).
+func set_rate(bp: int, cause: int = DE.Cause.PLAYER) -> void:
 	var old := rate
 	rate = clampi(bp, 0, DE.RATE_MAX_BP)
 	if rate != old:
-		last_cause = DE.Cause.PLAYER
-		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, DE.Cause.PLAYER, rate - old, old, rate)
+		last_cause = cause
+		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, cause, rate - old, old, rate)
 
 func set_rate_auto(on: bool) -> void:
 	auto = on
@@ -170,7 +172,7 @@ func day_close(_d: int) -> void:
 			int_day += due
 	# Deposit interest on positive household deposits, split by balance, capped by the day's interest income.
 	var dr: int = dep_rate_bp()
-	var income: int = int_day * DEP_PASS_BP / DE.BP
+	var income: int = int_day * dep_pass_bp() / DE.BP
 	int_day = 0
 	if dr > 0 and income > 0:
 		var w := PackedInt64Array()
@@ -237,6 +239,19 @@ func snapshot_part() -> Dictionary:
 func dep_rate_bp() -> int:
 	return maxi(0, rate - DEP_SPREAD_BP)
 
+## Share of the day's loan interest the bank may pass on as deposit interest, bp: DEP_PASS_BP at or above its capital
+## target (equity CAP_TARGET_BP of the loans), pro rata below, 0 while equity <= 0. A bank short of capital retains
+## its margin (and pays no dividend, day_close) until its equity is rebuilt: the hands-off way out of a banking crisis.
+func dep_pass_bp() -> int:
+	var loans: int = econ().ledger.loans_total
+	var eq := equity()
+	if loans <= 0:
+		return DEP_PASS_BP
+	if eq <= 0:
+		return 0
+	var cap_t: int = maxi(1, F.mulbp(loans, CAP_TARGET_BP))
+	return DEP_PASS_BP if eq >= cap_t else F.muldiv(DEP_PASS_BP, eq, cap_t)
+
 ## Write-offs of the last 4 quarters as an annual share of the loan book, bp.
 func loss_bp() -> int:
 	var lg = econ().ledger
@@ -282,7 +297,7 @@ func loan_rate_bp(acct: int) -> int:
 		var prem: int = 0
 		if lev > LEVER_FREE_BP:
 			prem = mini(LEVER_PREM_MAX_BP, (lev - LEVER_FREE_BP) * LEVER_PREM_MAX_BP / LEVER_FREE_BP)
-		return rate + FIRM_SPREAD_BP + prem + (DE.BP - credit_cond) / 10
+		return rate + FIRM_SPREAD_BP + prem + (DE.BP - credit_cond) / 10 + mini(LOSS_PRICE_MAX_BP, loss_bp())
 	if acct == DE.ACC_GOV:
 		return rate + clampi((_debt_gdp_bp() - GOV_DEBT_FREE_BP) / 20, 0, GOV_PREM_MAX_BP)
 	return rate

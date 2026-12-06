@@ -35,7 +35,9 @@ const FILL_LOW_BP := 9000
 const FILL_HIGH_BP := 9900
 const U_SLACK_BP := 900
 const INPUT_DAYS := 2
-const DEPREC_Q_BP := 250             # capital depreciates 2.5 % per quarter
+const DEPREC_Q_BP := 250             # capital depreciates 2.5 % per quarter (10 %/yr: plant, tools, the building)
+const DEPREC_SLOW_Q_BP := 75         # rental housing is the building alone: 0.75 % per quarter (3 %/yr)
+const SLOW_DEPREC_KINDS := ["housing"]
 const EMA_BP := 3333
 const PAYOUT_BP := 5000
 const EXCESS_DAYS := 20
@@ -141,6 +143,7 @@ const _FIELDS := ["status", "kind", "level", "cell", "owner_pool", "trait_eff", 
 const _STRIDED := [["workers_c", 4], ["want_c", 4], ["wage_c", 4], ["inv_in", 3], ["prof_q", 4], ["rev_qr", 4]]
 
 # Derived (never saved): per-sector static tables, producer buckets, name cache.
+var s_dep := PackedInt64Array()      # depreciation bp per quarter (dep_q_bp)
 var s_upd := PackedInt64Array()      # units per worker-day
 var s_jobs := PackedInt64Array()
 var s_g := PackedInt64Array()        # output good
@@ -183,8 +186,15 @@ func reset() -> void:
 	if s_upd.is_empty():
 		_build_tables()
 
+## Depreciation of sector si's capital, bp per quarter (entry prices new firms with the same rate).
+static func dep_q_bp(si: int) -> int:
+	return DEPREC_SLOW_Q_BP if si >= 0 and si < DE.SECTORS.size() and String(DE.SECTORS[si].kind) in SLOW_DEPREC_KINDS else DEPREC_Q_BP
+
 func _build_tables() -> void:
 	var ns := DE.SECTORS.size()
+	s_dep = F.zeros(ns)
+	for si in ns:
+		s_dep[si] = dep_q_bp(si)
 	s_upd = F.zeros(ns)
 	s_jobs = F.zeros(ns)
 	s_g = F.zeros(ns)
@@ -603,7 +613,7 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	int_d[fid] = it
 	# 5 profit
 	var bal: int = lg.bal(acct)
-	var dep: int = cap_book[fid] * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
+	var dep: int = cap_book[fid] * s_dep[si] / DE.BP / DE.QUARTER_DAYS
 	cap_book[fid] -= dep
 	var profit: int = bal - cash_mark[fid] - fin_since[fid] - dep
 	profit_ema[fid] = F.ema(profit_ema[fid], profit, EMA_BP)
@@ -845,13 +855,14 @@ func _finish_liq(e, fid: int) -> void:
 		free.append(fid)
 		_dirty = true
 
-## Bankruptcy money: the bank covers an overdraft, the loan is repaid from cash and the rest written off, what is left
-## goes to the owners (government stake to the treasury).
+## Bankruptcy money: an overdraft is an unpaid loan (booked as one, then written off with the rest: the bank's loss
+## rate and loan pricing see it), the loan is repaid from cash and the rest written off, what is left goes to the
+## owners (government stake to the treasury).
 func _settle(e, fid: int, acct: int) -> void:
 	var lg = e.ledger
 	var b: int = lg.bal(acct)
 	if b < 0:
-		lg.transfer(DE.ACC_BANK, acct, -b, DE.Tag.MISC, DE.Cause.BANKRUPTCY)
+		lg.lend(acct, -b, DE.Cause.BANKRUPTCY)
 	if lg.loan(acct) > 0:
 		lg.repay(acct, lg.loan(acct), DE.Cause.BANKRUPTCY)
 	if lg.loan(acct) > 0:
@@ -1264,6 +1275,14 @@ func deliver(fid: int, qty: int) -> int:
 		return 0
 	var x: int = mini(qty, inv_out[fid])
 	inv_out[fid] -= x
+	# Short in the store: take the rest back from the firm's own market offer (not a sale: the sales sync must not
+	# count the withdrawn units as sold, so the offer bookkeeping drops by the same amount).
+	if x < qty and status[fid] != DE.FS_FREE:
+		var w: int = econ().market.withdraw(DE.ACC_FIRM + fid, s_g[kind[fid]], qty - x)
+		var dl: int = mini(w, last_off[fid])
+		last_off[fid] -= dl
+		cons_since[fid] = maxi(0, cons_since[fid] - (w - dl))
+		x += w
 	keep_q[fid] = maxi(0, keep_q[fid] - x)
 	return x
 

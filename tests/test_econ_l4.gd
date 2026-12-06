@@ -364,6 +364,27 @@ func test_l4_privatize_and_nationalize(t) -> void:
 	# needs L3: the stake itself (firms.set_gov_stake / gov_stake are stubs at the base).
 	t.check(int(e.firms.gov_stake(fid)) == DE.BP, "needs L3: the state holds 100 %% after nationalising (gov_stake %d)" % int(e.firms.gov_stake(fid)))
 
+## The buyers' working capital is financing, not the new firm's first-day profit (else the first quarter shows a
+## windfall, pays profit tax and dividends on it, and the exchange's earnings read it as income).
+func test_l4_privatized_capital_not_profit(t) -> void:
+	var p := _new()
+	var e = p[0]
+	var host = p[1]
+	_api(t, e)
+	var led = e.ledger
+	var row: Array = e.gov.pub_jobs[0].duplicate()
+	var s0: int = e.news.seq()
+	t.check(e.gov.privatize(int(row[0])) == "", "privatise building %d" % int(row[0]))
+	var pr := _logged(e, s0, DE.NewsKind.PRIVATIZED, int(row[0]))
+	var fid := int(pr[0].a) if pr.size() == 1 else -1
+	var work: int = led.bal(DE.ACC_FIRM + fid) if fid >= 0 else 0
+	t.check(fid >= 0 and work > 0, "the firm holds the owners' working capital (%d)" % work)
+	t.check(fid >= 0 and int(e.firms.fin_since[fid]) == work, "booked as financing (fin_since %d)" % (int(e.firms.fin_since[fid]) if fid >= 0 else 0))
+	_days(e, host, 2)
+	var pe: int = int(e.firms.profit_ema[fid]) if fid >= 0 else 0
+	t.check(fid >= 0 and pe < work / 10, "two days later the profit EMA (%d) holds no share of the capital (%d)" % [pe, work])
+	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
+
 # --- News ----------------------------------------------------------------------------------------------------------
 
 func test_l4_news_text_every_kind(t) -> void:
