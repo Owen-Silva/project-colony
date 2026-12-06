@@ -10,6 +10,9 @@ const Hazards = preload("res://sim/hazards.gd")
 const R = Defs.Res
 
 const ROAD_RUN_MAX := 160
+## Tiles a road refuses (the object layer draws them on top of the road): terrain -> what to clear first.
+const ROAD_COVER := {Defs.Terrain.BUSH: "bush", Defs.Terrain.BUSH_PICKED: "bush", Defs.Terrain.BOULDER: "boulder",
+	Defs.Terrain.FOREST: "tree", Defs.Terrain.STUMP: "stump", Defs.Terrain.CROP: "crop", Defs.Terrain.RIPE: "crop"}
 
 # --- Placement -----------------------------------------------------------------------------
 
@@ -144,7 +147,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 				var r := int(b.get("ore", -1))
 				if take > 0 and r >= 0:
 					c.mined[dep] = int(c.mined.get(dep, 0)) + take
-					b.out[r] += take
+					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
 						c._event("A deposit is used up: the mine has nothing left to dig.")
@@ -252,6 +255,10 @@ static func store_bonus(c, b: Dictionary) -> int:
 
 # --- Roads ---------------------------------------------------------------------------------------
 
+## True if a road can go on tile (x, y) as far as the ground goes (passable, nothing standing on it).
+static func road_ground(world, x: int, y: int) -> bool:
+	return world.passable(x, y) and not ROAD_COVER.has(world.tile(x, y))
+
 ## Tiles of an L-shaped run: along x from (x, y) to x2, then along y to y2 (wrap-safe, capped).
 static func road_run(x: int, y: int, x2: int, y2: int) -> Array:
 	var out: Array = []
@@ -279,6 +286,10 @@ static func road(c, x: int, y: int, x2: int, y2: int) -> String:
 			continue
 		if not Defs.is_passable(c.world.tile(p.x, p.y)) or c.world.blocked.has(k):
 			why = "blocked"
+			continue
+		var cover: String = ROAD_COVER.get(c.world.tile(p.x, p.y), "")
+		if cover != "":
+			why = "clear the %s first" % cover   # a bush, rock, tree or crop would draw over the road
 			continue
 		if c.withdraw(R.STONE, Defs.ROAD_COST) < Defs.ROAD_COST and c.withdraw(R.CUT_STONE, Defs.ROAD_COST) < Defs.ROAD_COST:
 			return "out of stone for roads"

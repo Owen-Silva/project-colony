@@ -20,7 +20,25 @@ extends Node2D
 ##  - cosmetic walkers (pooled, CD.PEOPLE_MAX_VIEW, nearest settlements first) walk between doors,
 ##    fields and the plaza along the roads (BFS over road tiles from the plaza); hidden below 0.5x.
 ## Every LAYOUT_S the layout is re-asked (cached in sim.civs); a new layout.key rebuilds in the background
-## and swaps in. Settlements leaving range (LEAVE_MARGIN) are released to the pools.
+## and swaps in (growth, a shrink, a fall). Settlements leaving range (LEAVE_MARGIN) are released to the pools.
+## Lane civs2 (shrink + fall): buildings[layout.occupied..] are ABANDONED (their "<role>/<tech>/a" sprite:
+## same size and place, derelict; no glass glow, no smoke, no walker uses their doors); a fallen civ
+## (layout.ruins) draws every building as its ruin ("<role>/<tech>/r"), its wall ring broken in runs
+## ("wall/<k>/hr|vr|postr|rubble"), fire pits / crates / hay / banners as "prop/rubble", its streets
+## overgrown in patches; no fields, smoke, glow or walkers.
+## Lane ruins: those derelict sprites are a separate, small atlas per (style, tech) (civ_art.build_derelict),
+## built on the same worker path only when a settlement first needs one: a fallen civ's settlement within
+## ART_MARGIN asks for it ahead; a layout that shrank or fell holds its build job (the old draws stay up)
+## until the set is ready, so it swaps in whole, never popping. Batches draw from two textures (items with a
+## 4th element come from the derelict atlas). Variants come from the settlement / building / tile id: each
+## ruin's collapse shape, burned ruins round 0-2 hashed fire spots, worn / overgrown / gone street tiles with
+## weeds and debris on them (all streets of a ruin; a shrunk town's streets near its empty houses only,
+## three tiles in five). At most DART_KEEP sets stay cached (least recently used, unused ones dropped).
+## Hover: the mouse over a site in range (circle x, y, r in tiles, as sim.civs.owner_at) shows ONE line,
+## settlement(sid).line, in a GameTooltip note above-right of the cursor, drawn in this layer's own
+## screen-space CanvasLayer (HOVER_LAYER: above the night grade, under the map/HUD; the HUD's own tip,
+## below-right of the cursor, stays clear of it). The site hit-test runs when the mouse changes tile; the
+## text is re-asked at most every REFRESH_S. Hidden off-site and whenever the world is hidden (map, title).
 ## Positions: each settlement is anchored at the unwrapped tile x of its site centre nearest the camera
 ## (seam-safe), minus the floating origin (main.chunks.origin_x/y).
 
@@ -28,6 +46,7 @@ const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const GameTheme = preload("res://ui/game_theme.gd")   # the HUD's theme: the hover note matches its tooltips
 const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
 
 const TPX := Defs.TILE_PX
@@ -41,6 +60,10 @@ const LAYOUT_S := 2.0            # layout re-ask (growth)
 const SMOKE_HZ := 15.0
 const VIEW_PAD := 160.0          # px round the view for culling (roofs above the foot, smoke)
 const GLOW_LAYER := 2            # CanvasLayer: above the night grade (1), under the map (3) and HUD (4+)
+const HOVER_LAYER := 2           # the hover note's screen-space CanvasLayer (added after the glow: drawn above it)
+const DART_KEEP := 4             # lane ruins: derelict sets kept cached; beyond, the least recently used
+                                 # that no town in range uses is dropped (rebuilt in ~30 ms if needed again)
+const ABANDONED_MOD := Color(0.62, 0.6, 0.66, 1.0)   # an abandoned building without its own sprite: darkened
 const PEOPLE_MIN_ZOOM := 0.5
 const WALK_SPEED := 22.0         # px/s
 const WALK_DWELL0 := 2.0         # s at the start of a route (indoors when it starts at a door)
@@ -58,13 +81,18 @@ enum { S_ART, S_WARM, S_LAYOUT, S_BUILD, S_LIVE }
 ## the UVs half a texel (atlas regions: no bleeding); light quads turn it off so UV spans 0..1.
 class Batch extends Node2D:
 	var tex: Texture2D
+	var tex2: Texture2D          # lane ruins: the derelict atlas (items [src, dst, col, 1])
 	var items: Array = []
 	var clip := true
 	func _draw() -> void:
 		if tex == null:
 			return
 		for it in items:
-			draw_texture_rect_region(tex, it[1], it[0], it[2], false, clip)
+			if it.size() > 3:
+				if tex2 != null:
+					draw_texture_rect_region(tex2, it[1], it[0], it[2], false, clip)
+			else:
+				draw_texture_rect_region(tex, it[1], it[0], it[2], false, clip)
 
 ## Chimney / fire smoke of one settlement: PUFFS rising, growing, fading puffs per source.
 class Smoke extends Node2D:
@@ -97,6 +125,17 @@ class ArtJob extends RefCounted:
 	func run() -> void:
 		out = art.build_style(style)
 
+## Lane ruins: one (style, tech) derelict set built on a worker thread from the style's live art.
+class DArtJob extends RefCounted:
+	var art
+	var style := 0
+	var tech := 0
+	var live := {}
+	var out := {}
+	var task := -1
+	func run() -> void:
+		out = art.build_derelict(style, tech, live)
+
 ## One settlement in range.
 class Town extends RefCounted:
 	var sid := -1
@@ -108,8 +147,10 @@ class Town extends RefCounted:
 	var state := 0
 	var warm: Array = []         # chunk Vector2i (wrapped) still to generate
 	var art := {}
+	var dart := {}               # lane ruins: the derelict set in use ({} none), key style * 8 + tech
+	var dkey := -1
 	var key := -1
-	var nb := 0                  # buildings in the installed layout
+	var nb := 0                  # lived-in buildings in the installed layout (walker quota)
 	var job = null               # pending build (Dictionary) or null
 	var ground: Batch
 	var rows: Node2D
@@ -178,6 +219,7 @@ var origin_y := 0.0
 var zoom := 2.0
 var darkness := 0.0
 var budget_usec := 1500          # per-frame build budget (pre-warm chunks are ~6 ms each: one per frame, at most)
+var mouse_local := Vector2.INF   # tests / tools: the hover point in layer-local px (INF = the real mouse)
 
 # counters (bench / tests)
 var settlements_drawn := 0
@@ -189,6 +231,9 @@ var worst_frame_ms := 0.0        # worst single frame of this layer's work (budg
 var builds := 0                  # first-sight builds installed
 var rebuilds := 0                # rebuilds queued because a settlement's layout.key changed (growth)
 var art_ms := {}                 # style -> worker build ms
+var dart_ms := {}                # lane ruins: style * 8 + tech -> derelict set worker build ms
+var dart_up_ms := {}             # ... and its main-thread texture upload ms
+var dart_waits := 0              # frames a build job waited for its derelict set
 var chunks_warmed := 0
 
 var _art_script = null
@@ -218,7 +263,18 @@ var _gen_skips := 0
 var _glow_s := -1.0
 var _zoom_seen := -1.0
 var _setup := false
+var _hover_layer: CanvasLayer
+var _hover_box: PanelContainer
+var _hover_label: Label
+var _hover_sid := -1             # settlement under the mouse (-1 none)
+var _hover_tile := Vector2i(1 << 30, 0)
+var _hover_t := 99.0             # s since the text was last asked
+var _hover_at := Vector2.INF     # last screen point the note was placed for
 static var _art_jobs := {}       # style -> ArtJob in flight (shared by every layer)
+static var _dart_jobs := {}      # style * 8 + tech -> DArtJob in flight (shared by every layer)
+static var _dart_lru: Array = [] # derelict set keys this layer type built or used, least recent first
+var _dart_asked := {}            # sid -> true: a fallen settlement's derelict set was asked for ahead
+var _counts := {}                # civ_art variant counts (RUIN_SHAPES ...), read once
 
 func _ready() -> void:
 	set_process(true)
@@ -254,6 +310,24 @@ func _setup_once() -> void:
 		var w := Walker.new()
 		_walkers.append(w)
 		_free_walkers.append(w)
+	# the hover note: the HUD's GameTooltip parchment + its pixel font, screen space, above the glow
+	_hover_layer = CanvasLayer.new()
+	_hover_layer.layer = HOVER_LAYER
+	_hover_layer.visible = false
+	add_child(_hover_layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(root)
+	_hover_layer.add_child(root)
+	_hover_box = PanelContainer.new()
+	_hover_box.theme_type_variation = &"GameTooltip"
+	_hover_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_hover_box)
+	_hover_label = Label.new()
+	GameTheme.set_font(_hover_label, 1)
+	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hover_box.add_child(_hover_label)
 
 ## Lit window glass at its daylight colour (the grade's emissive path for the colony's windows): the
 ## vertex colour is the gain, alpha x strength the blend.
@@ -340,12 +414,17 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, delta: float) -> void
 				tw.smoke.t = _vt
 				tw.smoke.queue_redraw()
 	_update_glow()
+	_update_hover(delta)
 	worst_frame_ms = maxf(worst_frame_ms, (Time.get_ticks_usec() - t0) / 1000.0)
 
 func _process(_d: float) -> void:
-	# Under the map / title main stops calling update_view and hides the world: hide our CanvasLayer too.
+	# Under the map / title main stops calling update_view and hides the world: hide our CanvasLayers too.
 	if _glow_layer != null and _glow_layer.visible and not is_visible_in_tree():
 		_glow_layer.visible = false
+	if _hover_layer != null and _hover_layer.visible and not is_visible_in_tree():
+		_hover_layer.visible = false
+		_hover_sid = -1
+		_hover_tile = Vector2i(1 << 30, 0)
 
 func set_origin(ox: float, oy: float) -> void:
 	origin_x = ox
@@ -381,7 +460,13 @@ func _refresh(vp: Vector2) -> void:
 		if not keep.has(sid):
 			_release(_towns[sid])
 	for sid in civs.settlements_in_rect(x0 - ART_MARGIN, y0 - ART_MARGIN, mini(vw + 2 * ART_MARGIN, Defs.WORLD_W), vh + 2 * ART_MARGIN):
-		_request_art(int(civs.civs[civs.sets[sid].civ].style))
+		var civ := int(civs.sets[sid].civ)
+		var style := int(civs.civs[civ].style)
+		_request_art(style)
+		# lane ruins: a fallen civ's settlement asks for its derelict set ahead (once the live art is in)
+		if not _dart_asked.has(sid) and civs.life != null and not civs.life.alive(civ):
+			if _request_dart(style, int(civs.settlement(sid).tech)):
+				_dart_asked[sid] = true
 	for sid in civs.settlements_in_rect(x0 - ENTER_MARGIN, y0 - ENTER_MARGIN, mini(vw + 2 * ENTER_MARGIN, Defs.WORLD_W), vh + 2 * ENTER_MARGIN):
 		if not _towns.has(sid):
 			_add(sid)
@@ -429,6 +514,7 @@ func _release(tw: Town) -> void:
 	if tw.ground != null:
 		tw.ground.visible = false
 		tw.ground.tex = null
+		tw.ground.tex2 = null
 		_pool_ground.append(tw.ground)
 		tw.ground = null
 	if tw.rows != null:
@@ -451,10 +537,15 @@ func reset() -> void:
 		_release(tw)
 	_towns.clear()
 	_order.clear()
+	_dart_asked.clear()
 	_refresh_t = 99.0
 	_last_cam = Vector2i(1 << 30, 0)
 	settlements_drawn = 0
 	items_drawn = 0
+	_hover_sid = -1
+	_hover_tile = Vector2i(1 << 30, 0)
+	if _hover_layer != null:
+		_hover_layer.visible = false
 
 # --- Art ------------------------------------------------------------------------------------------------
 
@@ -509,6 +600,144 @@ func _art_wait() -> void:
 			art_ms[style] = d.get("ms", 0.0)
 			_art_lib()._cache[style] = d
 
+# --- Derelict art (lane ruins) ---------------------------------------------------------------------------
+
+## Start the (style, tech) derelict set on a worker. False while the style's live art is not in yet (it is
+## the input) or civ_art has no derelict sets; true when cached, in flight or started.
+func _request_dart(style: int, tech: int) -> bool:
+	var lib = _art_lib()
+	if lib == null or not _lib_has("build_derelict"):
+		return false
+	tech = clampi(tech, 0, CD.TECH_MAX)
+	var k := style * 8 + tech
+	if lib._dcache.has(k) or _dart_jobs.has(k):
+		return true
+	if not lib._cache.has(style):
+		_request_art(style)
+		return false
+	var j := DArtJob.new()
+	j.art = lib
+	j.style = style
+	j.tech = tech
+	j.live = lib._cache[style]
+	j.task = WorkerThreadPool.add_task(j.run, false, "civ derelict art")
+	_dart_jobs[k] = j
+	return true
+
+## The (style * 8 + tech) derelict set when ready ({} while it builds): uploaded here, on the main thread.
+func _dart_ready(k: int) -> Dictionary:
+	var lib = _art_lib()
+	if lib == null:
+		return {}
+	if lib._dcache.has(k):
+		return _adopt(lib._dcache[k])
+	var j: DArtJob = _dart_jobs.get(k)
+	if j == null:
+		_request_dart(k / 8, k % 8)
+		return {}
+	if not WorkerThreadPool.is_task_completed(j.task):
+		return {}
+	WorkerThreadPool.wait_for_task_completion(j.task)
+	_dart_jobs.erase(k)
+	return _dart_take(k, j.out)
+
+func _dart_take(k: int, d: Dictionary) -> Dictionary:
+	if d.is_empty() or not d.has("image"):
+		return {}
+	var tu := Time.get_ticks_usec()
+	d["tex"] = ImageTexture.create_from_image(d["image"])
+	dart_up_ms[k] = (Time.get_ticks_usec() - tu) / 1000.0
+	dart_ms[k] = d.get("ms", 0.0)
+	_art_lib()._dcache[k] = d
+	_dart_touch(k)
+	_dart_trim()
+	return _adopt(d)
+
+func _dart_touch(k: int) -> void:
+	_dart_lru.erase(k)
+	_dart_lru.append(k)
+
+## Keep at most DART_KEEP derelict sets cached: drop the least recently used ones no town in range uses
+## (towns hold their own reference, so nothing drawn ever loses its texture).
+func _dart_trim() -> void:
+	var cache: Dictionary = _art_lib()._dcache
+	if cache.size() <= DART_KEEP:
+		return
+	var used := {}
+	for tw: Town in _order:
+		used[tw.dkey] = true
+		if tw.job != null:
+			used[int(tw.job.dk)] = true
+	var i := 0
+	while cache.size() > DART_KEEP and i < _dart_lru.size():
+		var k: int = _dart_lru[i]
+		if used.has(k) or not cache.has(k):
+			i += 1
+			continue
+		cache.erase(k)
+		_dart_lru.remove_at(i)
+
+## Mark a derelict set's sprites (the layer draws them from its second texture).
+static func _adopt(d: Dictionary) -> Dictionary:
+	if not d.has("tagged"):
+		for n: String in d.sprites:
+			d.sprites[n]["d"] = true
+		d["tagged"] = true
+	return d
+
+## Block until every requested derelict set is built (tests, screenshots).
+func _dart_wait() -> void:
+	for k in _dart_jobs.keys():
+		var j: DArtJob = _dart_jobs[k]
+		WorkerThreadPool.wait_for_task_completion(j.task)
+		_dart_jobs.erase(k)
+		_dart_take(k, j.out)
+
+## The job's derelict set is in place (or none is needed): the job may run. Otherwise it waits (the old
+## draws stay up) and the set is asked for.
+func _dart_for(tw: Town) -> bool:
+	var dk: int = tw.job.dk
+	if dk < 0 or tw.dkey == dk:
+		return true
+	var d := _dart_ready(dk)
+	if d.is_empty():
+		dart_waits += 1
+		return false
+	tw.dart = d
+	tw.dkey = dk
+	_dart_touch(dk)
+	return true
+
+## A sprite by name: the derelict set first (its names never clash with the live atlas), then the live art.
+func _sp(tw: Town, name: String) -> Dictionary:
+	if not tw.dart.is_empty():
+		var d = tw.dart.sprites.get(name)
+		if d != null:
+			return d
+	return tw.art.sprites.get(name, {})
+
+## civ_art has static func `name` (read once).
+func _lib_has(name: String) -> bool:
+	var k := "fn:" + name
+	if not _counts.has(k):
+		var ok := false
+		var lib = _art_lib()
+		if lib != null:
+			for m: Dictionary in lib.get_script_method_list():
+				if String(m.name) == name:
+					ok = true
+					break
+		_counts[k] = ok
+	return _counts[k]
+
+## civ_art's variant count `name` (>= 1; 1 when civ_art has none).
+func _count(name: String) -> int:
+	if not _counts.has(name):
+		var lib = _art_lib()
+		var v = lib.get(name) if lib != null else null
+		_counts[name] = maxi(int(v), 1) if v != null else 1
+	return _counts[name]
+
 # --- Work (budgeted) ------------------------------------------------------------------------------------
 
 ## One step at a time, nearest settlement first, until the budget is spent. Generating a chunk (~6 ms)
@@ -555,10 +784,17 @@ func _work(t_frame: int) -> void:
 					tw.state = S_LIVE
 					continue
 				tw.key = int(lay.key)
-				tw.job = _new_job(lay)
+				tw.job = _new_job(tw, lay)
 				tw.state = S_BUILD
 			S_BUILD, S_LIVE:
 				if tw.job == null:
+					continue
+				if int(tw.job.dk) >= 0 and tw.dkey != int(tw.job.dk):
+					# the derelict set's upload is this frame's one heavy step (never stacked on a chunk,
+					# a layout or another upload); the job's build steps start next frame
+					if heavy_done or not _dart_for(tw):
+						continue
+					heavy_done = true
 					continue
 				var done := _step_job(tw, t_frame)
 				tw.nodes_ms += (Time.get_ticks_usec() - t1) / 1000.0
@@ -605,6 +841,7 @@ func flush() -> void:
 							continue
 					tw.state = S_LAYOUT
 		_work(Time.get_ticks_usec())
+		_dart_wait()
 		budget_usec = saved
 	_cull()
 	_assign_people()
@@ -625,15 +862,37 @@ func _reask() -> void:
 		var lay: Dictionary = sim.civs.layout(tw.sid)
 		if not lay.is_empty() and int(lay.key) != tw.key:
 			tw.key = int(lay.key)
-			tw.job = _new_job(lay)
+			tw.job = _new_job(tw, lay)
 			rebuilds += 1
 
 # --- Build jobs ---------------------------------------------------------------------------------------
 
-func _new_job(lay: Dictionary) -> Dictionary:
+func _new_job(tw: Town, lay: Dictionary) -> Dictionary:
+	var ruins := bool(lay.get("ruins", false))
+	var shrunk: bool = not ruins and int(lay.get("occupied", lay.buildings.size())) < lay.buildings.size()
+	var tech := clampi(int(lay.get("tech", 0)), 0, CD.TECH_MAX)
+	var dk := tw.style * 8 + tech if (ruins or shrunk) and _lib_has("build_derelict") else -1
+	if dk >= 0:
+		_request_dart(tw.style, tech)
 	return {"lay": lay, "phase": 0, "i": 0, "ground": [], "rows": {}, "emis": [], "lit": [], "fire": [],
 		"smoke": PackedVector2Array(), "sph": PackedFloat32Array(), "box": Rect2(), "boxed": false,
-		"roads": {}, "walls": {}, "doors": [], "par": {}, "q": [], "qh": 0, "routes": [], "count": 0}
+		"roads": {}, "walls": {}, "doors": [], "par": {}, "q": [], "qh": 0, "routes": [], "count": 0,
+		"dk": dk, "ruins": ruins, "shrunk": shrunk, "wear": {}, "lived": {}, "burn": _burn_spots(tw, lay) if ruins else []}
+
+## A fallen town burned round 0-2 spots (hashed buildings of its layout): [local tile centre, radius^2].
+func _burn_spots(tw: Town, lay: Dictionary) -> Array:
+	var out := []
+	var n: int = lay.buildings.size()
+	if n == 0:
+		return out
+	var k := Px.hash3(tw.sid, 11, 9137) % 5                  # 0: no fire, 1-2: one spot, 3-4: two
+	for f in (0 if k == 0 else (1 if k < 3 else 2)):
+		var h := Px.hash3(tw.sid, f, 9151)
+		var b: Array = lay.buildings[h % n]
+		var sz: Vector2i = CD.ROLE_SIZE.get(String(b[0]), Vector2i(2, 2))
+		var r := 3 + (h >> 12) % 4                                # 3..6 tiles
+		out.append([Vector2(_local(tw, int(b[1]), int(b[2]))) + Vector2(sz) * 0.5, float(r * r)])
+	return out
 
 func _local(tw: Town, tx: int, ty: int) -> Vector2i:
 	return Vector2i(Defs.wrap_dx(tx, tw.sx), ty - tw.sy)
@@ -648,7 +907,28 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 			return false
 		var i: int = job.i
 		match int(job.phase):
-			0:   # fields (4x3 tiles each)
+			0:   # lane ruins: a shrunk town's streets wear near its empty houses (lived-in ones keep theirs)
+				if not bool(job.shrunk) or i >= lay.buildings.size():
+					_next(job)
+					continue
+				var occ := int(lay.occupied)
+				var wear: Dictionary = job.wear
+				var lived: Dictionary = job.lived
+				var e0 := mini(i + 16, lay.buildings.size())
+				for j in range(i, e0):                 # (lived-in buildings are a prefix: marked first)
+					var b: Array = lay.buildings[j]
+					var bsz: Vector2i = CD.ROLE_SIZE.get(String(b[0]), Vector2i(2, 2))
+					var bl := _local(tw, int(b[1]), int(b[2]))
+					var g := 1 if j < occ else 2
+					for yy in range(bl.y - g, bl.y + bsz.y + g):
+						for xx in range(bl.x - g, bl.x + bsz.x + g):
+							var pt0 := Vector2i(xx, yy)
+							if j < occ:
+								lived[pt0] = true
+							elif not lived.has(pt0):
+								wear[pt0] = true
+				job.i = e0
+			1:   # fields (4x3 tiles each)
 				if i >= lay.fields.size():
 					_next(job)
 					continue
@@ -660,21 +940,22 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 						for xx in CD.FIELD_SIZE.x:
 							_ground(job, sp, Vector2((l.x + xx) * TPX, (l.y + yy) * TPX))
 				job.i = i + 1
-			1:   # roads (a slice per step)
+			2:   # roads (a slice per step)
 				var roads: Array = lay.roads
 				if i >= roads.size():
 					_next(job)
 					continue
-				var sp2: Dictionary = sprites.get("ground/road2" if int(lay.tech) >= 3 else "ground/road", {}) if lay.get("roads_drawn", true) else {}   # camps: walk routes only
+				var rbase := "ground/road2" if int(lay.tech) >= 3 else "ground/road"
+				var sp2: Dictionary = sprites.get(rbase, {}) if lay.get("roads_drawn", true) else {}   # camps: walk routes only
 				var e := mini(i + 32, roads.size())
 				for j in range(i, e):
 					var rd: Array = roads[j]
 					var l2 := _local(tw, int(rd[0]), int(rd[1]))
 					job.roads[l2] = true
 					if not sp2.is_empty():
-						_ground(job, sp2, Vector2(l2 * TPX))
+						_street(tw, job, sp2, rbase, l2)
 				job.i = e
-			2:   # plaza
+			3:   # plaza
 				var pz: Array = lay.get("plaza", [])
 				if pz.size() >= 4:
 					var sp3: Dictionary = sprites.get("ground/plaza", {}) if lay.get("plaza_paved", true) else {}
@@ -686,9 +967,9 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 							job.par[pt] = pt
 							job.q.append(pt)
 							if not sp3.is_empty():
-								_ground(job, sp3, Vector2(pt * TPX))
+								_street(tw, job, sp3, "ground/plaza", pt)
 				_next(job)
-			3:   # walls (one tile each; posts join their neighbours' halves)
+			4:   # walls (one tile each; posts join their neighbours' halves)
 				var walls: Array = lay.walls
 				var wk := int(lay.get("wall_kind", 0))
 				if walls.is_empty() or wk <= 0:
@@ -701,22 +982,29 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 					_next(job)
 					continue
 				var e2 := mini(i + 24, walls.size())
+				var broken := bool(lay.get("ruins", false))
 				for j in range(i, e2):
-					_wall(tw, job, walls[j], wk)
+					if broken:
+						_wall_ruin(tw, job, walls[j], wk)
+					else:
+						_wall(tw, job, walls[j], wk)
 				job.i = e2
-			4:   # buildings
+			5:   # buildings
 				if i >= lay.buildings.size():
 					_next(job)
 					continue
-				_building(tw, job, lay.buildings[i], int(lay.tech))
+				_building(tw, job, lay.buildings[i], int(lay.tech), i)
 				job.i = i + 1
-			5:   # props
+			6:   # props
 				if i >= lay.props.size():
 					_next(job)
 					continue
-				_prop(tw, job, lay.props[i])
+				if bool(lay.get("ruins", false)):
+					_prop_ruin(tw, job, lay.props[i])
+				else:
+					_prop(tw, job, lay.props[i])
 				job.i = i + 1
-			6:   # BFS over the road tiles from the plaza (walker routes)
+			7:   # BFS over the road tiles from the plaza (walker routes)
 				var q: Array = job.q
 				var par: Dictionary = job.par
 				var roads2: Dictionary = job.roads
@@ -733,7 +1021,7 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 				job.qh = qh
 				if qh >= q.size():
 					_next(job)
-			7:   # routes: doors and fields to the plaza
+			8:   # routes: doors and fields to the plaza
 				var doors: Array = job.doors
 				var nd := mini(doors.size(), MAX_ROUTES_DOOR)
 				var nf := mini(lay.fields.size(), MAX_ROUTES_FIELD)
@@ -763,25 +1051,70 @@ func _grow_box(job: Dictionary, r: Rect2) -> void:
 func _ground(job: Dictionary, sp: Dictionary, tl: Vector2) -> void:
 	var rect: Rect2i = sp.rect
 	var dst := Rect2(tl, Vector2(TPX, TPX))
-	job.ground.append([Rect2(Vector2(rect.position), Vector2(TPX, TPX)), dst, WHITE])
+	if sp.has("d"):
+		job.ground.append([Rect2(Vector2(rect.position), Vector2(TPX, TPX)), dst, WHITE, 1])
+	else:
+		job.ground.append([Rect2(Vector2(rect.position), Vector2(TPX, TPX)), dst, WHITE])
 	job.count += 1
 	_grow_box(job, dst)
 
+## One street tile (lane ruins): live; or, on a ruin's streets and a shrunk town's streets near its empty
+## houses, worn ("<g>/w<v>": cracks, gaps, grass in the joints), on a ruin's overgrown patches overgrown
+## ("<g>/o<v>") or gone; now and then a weed / young tree or debris standing on it. All hashed from the tile.
+func _street(tw: Town, job: Dictionary, sp: Dictionary, base: String, l: Vector2i) -> void:
+	var ruins: bool = job.ruins
+	if not ruins and not (job.wear as Dictionary).has(l):
+		_ground(job, sp, Vector2(l * TPX))
+		return
+	var h := Px.hash3(l.x, l.y, tw.sid * 7 + 6)
+	if not ruins and (h >> 21) % 5 < 2:        # a shrunk town's wear zone: two tiles in five still clean
+		_ground(job, sp, Vector2(l * TPX))     # (a ragged edge, not a line)
+		return
+	var v := (h >> 4) % _count("WEAR_N")
+	var plant := 7                             # % of tiles with a weed, then % with debris
+	var junk := 4
+	var name := base + "/w%d" % v
+	if ruins and _overgrown(tw, l):
+		name = "" if h % 5 < 2 else base + "/o%d" % v     # grass took it all / a few stones left
+		plant = 30
+	elif ruins:
+		plant = 9
+		junk = 9
+	if name != "":
+		var sw := _sp(tw, name)
+		if not sw.is_empty():
+			_ground(job, sw, Vector2(l * TPX))
+		elif name.contains("/w"):
+			_ground(job, sp, Vector2(l * TPX))  # (a civ_art without wear tiles: the live street)
+	var r := (h >> 10) % 100
+	var prop := ""
+	if r < plant:
+		prop = "prop/weeds/%d" % ((h >> 17) % _count("WEEDS_N"))
+	elif r < plant + junk:
+		prop = "prop/debris/%d" % ((h >> 17) % _count("DEBRIS_N"))
+	if prop != "":
+		var ps := _sp(tw, prop)
+		if not ps.is_empty():
+			_sprite(job, l.y, ps, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX))
+
 ## One standing sprite sorted at the foot line `fy` (settlement-local px; a tile row's is
 ## row * TPX + ROW_FOOT): recorded relative to that line, one batch per distinct line.
-func _stand(job: Dictionary, fy: int, src: Rect2, dst: Rect2) -> void:
+func _stand(job: Dictionary, fy: int, src: Rect2, dst: Rect2, col: Color = WHITE, derelict: bool = false) -> void:
 	var rr = job.rows.get(fy)
 	if rr == null:
 		rr = []
 		job.rows[fy] = rr
-	rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), WHITE])
+	if derelict:
+		rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), col, 1])
+	else:
+		rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), col])
 	job.count += 1
 	_grow_box(job, dst)
 
-func _sprite(job: Dictionary, row: int, sp: Dictionary, foot: Vector2, fy_add: int = 0) -> Rect2:
+func _sprite(job: Dictionary, row: int, sp: Dictionary, foot: Vector2, fy_add: int = 0, col: Color = WHITE) -> Rect2:
 	var rect: Rect2i = sp.rect
 	var dst := Rect2(foot - Vector2(sp.origin), Vector2(rect.size))
-	_stand(job, row * TPX + ROW_FOOT + fy_add, Rect2(rect), dst)
+	_stand(job, row * TPX + ROW_FOOT + fy_add, Rect2(rect), dst, col, sp.has("d"))
 	return dst
 
 func _wall(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
@@ -815,17 +1148,54 @@ func _wall(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
 	if not sp.is_empty():
 		_sprite(job, l.y, sp, foot)
 
-func _building(tw: Town, job: Dictionary, b: Array, tech: int) -> void:
+## Building `idx` of the layout: lived in (door = walker routes, glass glow, smoke), abandoned (index >=
+## layout.occupied: its derelict "/a" sprite at the same place; nothing lit, nobody home) or a ruin.
+func _building(tw: Town, job: Dictionary, b: Array, tech: int, idx: int) -> void:
+	var lay: Dictionary = job.lay
 	var role := String(b[0])
-	var sp: Dictionary = tw.art.sprites.get("%s/%d" % [role, tech], {})
+	var name := "%s/%d" % [role, tech]
+	var sprites: Dictionary = tw.art.sprites
 	var sz: Vector2i = CD.ROLE_SIZE.get(role, Vector2i(2, 2))
 	var l := _local(tw, int(b[1]), int(b[2]))
 	var foot := Vector2((l.x + sz.x * 0.5) * TPX, (l.y + sz.y) * TPX)
+	var row := l.y + sz.y - 1
+	var ruins := bool(lay.get("ruins", false))
+	if ruins:
+		var sr := _ruin_sprite(tw, job, name, l, sz)
+		if not sr.is_empty():
+			_sprite(job, row, sr, foot)
+			return
+	var sp: Dictionary = sprites.get(name, {})
+	if ruins or idx >= int(lay.get("occupied", 1 << 30)):
+		var sa := _sp(tw, name + "/a")
+		if not sa.is_empty():
+			_sprite(job, row, sa, foot)
+		elif not sp.is_empty():
+			_sprite(job, row, sp, foot, 0, ABANDONED_MOD)
+		return
 	job.doors.append([foot, Vector2i(l.x + sz.x / 2, l.y + sz.y)])
 	if sp.is_empty():
 		return
-	var dst := _sprite(job, l.y + sz.y - 1, sp, foot)
+	var dst := _sprite(job, row, sp, foot)
 	_lights_of(tw, job, sp, dst, foot)
+
+## A ruin's sprite (lane ruins): its collapse shape hashed from its tile; burned ("/rb<v>") within a fire
+## spot's radius of the town (_burn_spots), a ragged edge hashed per building.
+func _ruin_sprite(tw: Town, job: Dictionary, name: String, l: Vector2i, sz: Vector2i) -> Dictionary:
+	var h := Px.hash3(l.x, l.y, tw.sid * 7 + 5)
+	var c := Vector2(l) + Vector2(sz) * 0.5
+	for f: Array in job.burn:
+		if c.distance_squared_to(f[0]) <= float(f[1]) + float(h % 7):
+			var sb := _sp(tw, name + "/rb%d" % ((h >> 5) % _count("RUIN_BURNT")))
+			if not sb.is_empty():
+				return sb
+			break
+	var sr := _sp(tw, name + "/r%d" % ((h >> 9) % _count("RUIN_SHAPES")))
+	if sr.is_empty():
+		sr = _sp(tw, name + "/r0")
+	if sr.is_empty():
+		sr = _sp(tw, name + "/r")
+	return sr
 
 func _prop(tw: Town, job: Dictionary, p: Array) -> void:
 	var sp: Dictionary = tw.art.sprites.get("prop/" + String(p[0]), {})
@@ -835,6 +1205,52 @@ func _prop(tw: Town, job: Dictionary, p: Array) -> void:
 	var foot := Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX)
 	var dst := _sprite(job, l.y, sp, foot)
 	_lights_of(tw, job, sp, dst, Vector2.INF)
+
+## A fallen town's prop: stone things (well, totem) still stand, unlit; what burned or rotted (fire pit,
+## crates, hay, banner) is a rubble heap or gone.
+func _prop_ruin(tw: Town, job: Dictionary, p: Array) -> void:
+	var kind := String(p[0])
+	var l := _local(tw, int(p[1]), int(p[2]))
+	var name := "prop/" + kind
+	if kind != "well" and kind != "totem":
+		if Px.hash3(l.x, l.y, tw.sid * 7 + 2) % 3 == 0:
+			return
+		name = "prop/rubble"
+	var sp := _sp(tw, name)
+	if not sp.is_empty():
+		_sprite(job, l.y, sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX))
+
+## A fallen town's wall tile: the ring is broken in runs of 3 tiles along the wall (hashed): a run still
+## stands (a tile in four broken), stands broken (a tile in four a rubble heap), lies in rubble, or is gone.
+func _wall_ruin(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
+	var l := _local(tw, int(w[0]), int(w[1]))
+	var part := String(w[2])
+	var base := "wall/%d/" % wk
+	var run := Px.hash3(floori(l.x / 3.0) if part == "h" else l.x, floori(l.y / 3.0) if part == "v" else l.y, tw.sid * 7 + 1) % 8
+	var one := Px.hash3(l.x, l.y, tw.sid * 7 + 3) % 4 == 0
+	var name := ""
+	if part == "post":
+		name = "post" if run >= 6 else ("postr" if run < 5 else "rubble")
+	elif run < 3:
+		name = "rubble" if one else part + "r"
+	elif run < 5:
+		name = "rubble"
+	elif run == 5:
+		return
+	else:
+		name = part + "r" if one else part
+	var sp := _sp(tw, base + name)
+	if sp.is_empty():
+		sp = tw.art.sprites.get(base + part, {}) if name != "rubble" else {}
+		if sp.is_empty():
+			return
+	# a post over a run going south sorts just after that run's first tile (as _wall does)
+	var below: bool = part == "post" and (job.walls as Dictionary).has(l + Vector2i(0, 1))
+	_sprite(job, l.y + (1 if below else 0), sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX), 1 if below else 0)
+
+## Ruins: grass takes back a street tile in patches (2x2 blocks, about one in three).
+func _overgrown(tw: Town, t: Vector2i) -> bool:
+	return Px.hash3(floori(t.x / 2.0), floori(t.y / 2.0), tw.sid * 7 + 4) % 3 == 0
 
 ## Night glow of one placed sprite: lit glass (emissive redraw + halo), a pool at the door when it has
 ## windows, flickering pools at its fires; smoke sources.
@@ -953,11 +1369,12 @@ func _add_route(job: Dictionary, pts: PackedVector2Array, hide_start: bool, dwel
 
 # --- Install / release nodes ----------------------------------------------------------------------------
 
-func _take_batch(tex: Texture2D) -> Batch:
+func _take_batch(tex: Texture2D, tex2: Texture2D = null) -> Batch:
 	var b: Batch = _pool_batches.pop_back() if not _pool_batches.is_empty() else null
 	if b == null:
 		b = Batch.new()
 	b.tex = tex
+	b.tex2 = tex2
 	b.visible = true
 	return b
 
@@ -966,6 +1383,7 @@ func _install(tw: Town) -> void:
 	var job: Dictionary = tw.job
 	tw.job = null
 	var tex: Texture2D = tw.art.tex
+	var tex2: Texture2D = tw.dart.get("tex") if int(job.dk) >= 0 else null   # lane ruins: the derelict atlas
 	_clear_nodes(tw)
 	if tw.ground == null:
 		tw.ground = _pool_ground.pop_back() if not _pool_ground.is_empty() else null
@@ -973,6 +1391,7 @@ func _install(tw: Town) -> void:
 			tw.ground = Batch.new()
 			add_child(tw.ground)
 	tw.ground.tex = tex
+	tw.ground.tex2 = tex2
 	tw.ground.visible = true
 	tw.ground.items = job.ground
 	tw.ground.queue_redraw()
@@ -990,7 +1409,7 @@ func _install(tw: Town) -> void:
 			tw.smoke = pr[1]
 	tw.rows.visible = true
 	for fy: int in job.rows:
-		var b := _take_batch(tex)
+		var b := _take_batch(tex, tex2)
 		b.position = Vector2(0, fy)
 		b.items = job.rows[fy]
 		tw.rows.add_child(b)
@@ -1038,7 +1457,8 @@ func _install(tw: Town) -> void:
 		b2.queue_redraw()
 	tw.box = (job.box as Rect2).grow(8.0)
 	tw.count = int(job.count) + job.emis.size() + job.lit.size() + job.fire.size()
-	tw.nb = job.lay.buildings.size()
+	var lay: Dictionary = job.lay
+	tw.nb = 0 if bool(lay.get("ruins", false)) else mini(int(lay.get("occupied", lay.buildings.size())), lay.buildings.size())
 	tw.routes = job.routes
 	if tw.people.is_empty():
 		for k in 6:
@@ -1066,6 +1486,7 @@ func _clear_nodes(tw: Town) -> void:
 		for c in tw.rows.get_children():
 			if c is Batch:
 				(c as Batch).items = []
+				(c as Batch).tex2 = null
 				tw.rows.remove_child(c)
 				_pool_batches.append(c)
 	if tw.glow != null:
@@ -1123,6 +1544,66 @@ func _update_glow() -> void:
 	if zoom != _zoom_seen:
 		_zoom_seen = zoom
 		_glow_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+# --- Hover line -------------------------------------------------------------------------------------------
+
+## Per frame: hit-test the sites in range when the mouse changes tile (or every REFRESH_S: towns move in
+## and out, the camera wraps), re-ask the line at most every REFRESH_S, follow the cursor.
+func _update_hover(delta: float) -> void:
+	_hover_t += delta
+	var vp := get_viewport()
+	var scr := Vector2.ZERO          # screen px (the note) and layer-local px (the hit-test)
+	var mp := mouse_local
+	if mouse_local != Vector2.INF:
+		scr = get_global_transform_with_canvas() * mouse_local
+	else:
+		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
+		mp = get_global_transform_with_canvas().affine_inverse() * scr
+	var tile := Vector2i(floori((mp.x + origin_x) / TPX), floori((mp.y + origin_y) / TPX))
+	var due := _hover_t >= REFRESH_S
+	if tile != _hover_tile or due:
+		_hover_tile = tile
+		var sid := -1
+		if mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr):   # the real mouse: inside the window
+			for tw: Town in _order:
+				var dx := tile.x - tw.ux
+				var dy := tile.y - tw.sy
+				if dx * dx + dy * dy <= tw.r * tw.r:
+					sid = tw.sid
+					break
+		if sid != _hover_sid or (sid >= 0 and due):
+			_hover_sid = sid
+			_hover_t = 0.0
+			var line := ""
+			if sid >= 0:
+				line = String(sim.civs.settlement(sid).get("line", ""))
+			if line != _hover_label.text:
+				_hover_label.text = line
+				_hover_box.reset_size()
+				_hover_at = Vector2.INF
+	var show := _hover_sid >= 0 and _hover_label.text != ""
+	if _hover_layer.visible != show:
+		_hover_layer.visible = show
+	if show and scr != _hover_at:
+		_hover_at = scr
+		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
+
+## Above-right of the cursor (the HUD's placement tip sits below-right), below it near the top, on screen.
+static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
+	var m := GameTheme.px(2)
+	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
+	if p.y < m:
+		p.y = at.y + GameTheme.px(12)
+	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
+	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
+	return p.round()
+
+## The line shown now ("" when hidden). Tests / tools.
+func hover_text() -> String:
+	return _hover_label.text if hover_shown() else ""
+
+func hover_shown() -> bool:
+	return _hover_layer != null and _hover_layer.visible and _hover_sid >= 0
 
 # --- People -------------------------------------------------------------------------------------------------
 

@@ -1,0 +1,162 @@
+extends PanelContainer
+## Lane families: the "Families" card (age bands, births/deaths/migrants, the immigration policy lever,
+## the pull score in words). Same look as ui/overview.gd's cards (ResourceBar box, amber head, key/value rows).
+## API: setup(sim) once, refresh(sim) as often as you like (labels are rewritten only when their text changes).
+## It also refreshes itself 4x a second while visible, from the nearest ancestor with a `sim` (main), so
+## adding it to a container is the whole hook (ui/overview.gd: one add_child line).
+## Both are safe when sim.get("families") is null: the card shows "No family data".
+## The policy buttons only ENQUEUE {"type": "set_immigration_policy"}; the highlight follows
+## sim.families.policy on refresh (the command applies on the next sim.step()).
+## Test hooks (find_child(name, true, false)): Policy_open / Policy_limited / Policy_closed (Buttons),
+## Band_children / Band_adults / Band_elders (value Labels, count only), Pull (Label).
+
+const GameTheme = preload("res://ui/game_theme.gd")
+const Families = preload("res://sim/families.gd")
+
+const P = preload("res://game/art/palette.gd")
+const TITLE := P.BRASS[1]                 # overview's amber head is too faint on the parchment ResourceBar
+const POLICY_NAMES := {"open": "Open", "limited": "Limited", "closed": "Closed"}
+
+var _sim = null
+var _body: VBoxContainer
+var _none: Label
+var _bands := {}                 # "children"/"adults"/"elders" -> value Label
+var _births: Label
+var _deaths: Label
+var _migrants: Label
+var _pull: Label
+var _buttons := {}               # policy -> Button
+var _tick := 0.0
+
+func _init() -> void:
+	name = "FamiliesPanel"
+	theme_type_variation = &"ResourceBar"
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, 2)
+	add_child(v)
+	_label(v, "Families", 20).add_theme_color_override("font_color", TITLE)
+	_none = _label(v, "No family data", 17)
+	_none.modulate = Color(1, 1, 1, 0.8)
+	_body = VBoxContainer.new()
+	GameTheme.set_sep(_body, 2)
+	v.add_child(_body)
+	for k in ["children", "adults", "elders"]:
+		_bands[k] = _kv(_body, String(k).capitalize(), "Band_" + k)
+	_births = _kv(_body, "Births", "Births")
+	_deaths = _kv(_body, "Deaths", "Deaths")
+	_migrants = _kv(_body, "Migrants", "Migrants")
+	var lever_head := _label(_body, "Immigration", 17)
+	lever_head.modulate = Color(1, 1, 1, 0.8)
+	var row := HBoxContainer.new()
+	GameTheme.set_sep(row, 3)
+	_body.add_child(row)
+	for p in Families.POLICIES:
+		var b := Button.new()
+		b.name = "Policy_" + String(p)
+		b.text = String(POLICY_NAMES.get(p, String(p).capitalize()))
+		b.theme_type_variation = &"GameButton"
+		b.toggle_mode = true                   # pressed look = the current policy (sunk + brass text)
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		GameTheme.set_font(b, 1)
+		b.pressed.connect(_on_policy.bind(String(p)))
+		row.add_child(b)
+		_buttons[String(p)] = b
+	_pull = _label(_body, "", 17)
+	_pull.name = "Pull"
+	_body.visible = false
+
+# --- Public API --------------------------------------------------------------------------------
+
+func setup(sim) -> void:
+	_sim = sim
+	refresh(sim)
+
+func refresh(sim) -> void:
+	_sim = sim
+	var f = sim.get("families") if sim != null else null
+	var has := f != null
+	if _none.visible == has:
+		_none.visible = not has
+	if _body.visible != has:
+		_body.visible = has
+	if not has:
+		return
+	var b: Dictionary = f.bands(sim.colony)
+	for k in _bands:
+		_put_text(_bands[k], str(int(b.get(k, 0))))
+	_put_text(_births, "%d (last year %d)" % [int(f.births_year), int(f.births_prev)])
+	_put_text(_deaths, "%d (last year %d)" % [int(f.deaths_year), int(f.deaths_prev)])
+	_put_text(_migrants, str(int(f.migrants_year)))
+	_put_text(_pull, "People want to move here: " + Families.pull_words(int(f.pull_score())))
+	_sync_policy(String(f.policy))
+
+## The policy the buttons currently show (for tests / the lead).
+func shown_policy() -> String:
+	for p in _buttons:
+		if (_buttons[p] as Button).button_pressed:
+			return p
+	return ""
+
+# --- Internals ---------------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	_tick -= delta
+	if _tick > 0.0:
+		return
+	_tick = 0.25
+	var s = _find_sim()
+	refresh(s if s != null else _sim)
+
+## The game's sim from the nearest ancestor that has one (main owns the overview that holds this card).
+func _find_sim():
+	var n := get_parent()
+	while n != null:
+		var s = n.get("sim")
+		if s != null and s is Object:
+			return s
+		n = n.get_parent()
+	return null
+
+func _on_policy(p: String) -> void:
+	var f = _sim.get("families") if _sim != null else null
+	if f == null:
+		return
+	# Keep showing the sim's policy until the command applies (no local fake).
+	_sync_policy(String(f.policy))
+	if String(f.policy) == p:
+		return
+	_sim.enqueue({"type": "set_immigration_policy", "policy": p, "tick": int(_sim.tick)})
+
+func _sync_policy(current: String) -> void:
+	for p in _buttons:
+		var btn: Button = _buttons[p]
+		var on: bool = p == current
+		if btn.button_pressed != on:
+			btn.set_pressed_no_signal(on)
+
+func _put_text(l: Label, text: String) -> void:
+	if l.text != text:
+		l.text = text
+
+func _kv(parent: Control, key: String, value_name: String) -> Label:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 6)
+	parent.add_child(h)
+	var k := _label(h, key, 17)
+	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(k, (Vector2(120, 0)) / 2.0)
+	k.modulate = Color(1, 1, 1, 0.8)
+	var v := _label(h, "-", 18)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	v.name = value_name
+	return v
+
+func _label(parent: Control, text: String, size: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, 1 if size < 22 else 2)
+	parent.add_child(l)
+	return l

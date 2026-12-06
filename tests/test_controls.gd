@@ -1,6 +1,6 @@
 extends RefCounted
 ## Controls lane tests: Minecraft-like input mapping on main.gd (synthetic events), hold-to-break and
-## hold-to-deconstruct timing, hotbar, the guarded stage-2 contract, worlds/names/home (lane parts below).
+## hold-to-deconstruct timing, hand + recent strip, the guarded stage-2 contract, worlds/names/home (lane parts below).
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -103,27 +103,33 @@ func test_crack_stages(t) -> void:
 func scene_test_keys_do_their_jobs(t) -> void:
 	var m = _new_main(t)
 	var s = m.sim
-	# Hotbar: 1-9, the wheel (down = next, wraps), Ctrl+wheel zooms instead.
-	_tap(m, KEY_4)
-	t.check(m.slot == 3, "4 did not select slot 4 (slot %d)" % m.slot)
+	# Hand + recent strip: a new game starts empty-handed; the wheel cycles the recent strip (down = next,
+	# wraps, no reorder) only while a building is in hand; Ctrl+wheel zooms instead; Q empties the hand.
+	t.check(m.build_kind == "", "a new game does not start with an empty hand (%s)" % m.build_kind)
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true))
-	t.check(m.slot == 4, "wheel down did not select the next slot")
-	_tap(m, KEY_1)
+	t.check(m.build_kind == "", "the wheel picked a building with an empty hand (%s)" % m.build_kind)
+	m.set_hand("shelter")
+	m.set_hand("storage")
+	m.begin_build("campfire")
+	t.check(m.build_kind == "campfire" and m.recent.slice(0, 3) == ["campfire", "storage", "shelter"], "recent not newest first: %s" % [m.recent])
+	var order: Array = m.recent.duplicate()
+	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true))
+	t.check(m.build_kind == "storage", "wheel down did not hold the next recent building (%s)" % m.build_kind)
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true))
-	t.check(m.slot == 8, "wheel up from slot 1 did not wrap to slot 9 (%d)" % m.slot)
+	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true))
+	t.check(m.build_kind == String(order[-1]), "wheel up from the first did not wrap to the last (%s)" % m.build_kind)
+	t.check(m.recent == order, "the wheel reordered the recent strip: %s" % [m.recent])
+	var held: String = m.build_kind
 	var z: int = m.zoom
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO, true))
-	t.check(m.zoom == z - 1 and m.slot == 8, "Ctrl+wheel did not zoom (zoom %d slot %d)" % [m.zoom, m.slot])
-	t.check(m.build_kind == "", "slot 9 is not the bare hand")
-	_tap(m, KEY_2)
-	t.check(m.build_kind == m.hotbar[1] and m.build_kind != "", "slot 2 has no building")
+	t.check(m.zoom == z - 1 and m.build_kind == held, "Ctrl+wheel did not zoom (zoom %d hand %s)" % [m.zoom, m.build_kind])
 	_tap(m, KEY_Q)
-	t.check(m.hotbar[1] == "" and m.build_kind == "", "Q did not clear the slot")
+	t.check(m.build_kind == "" and m.recent.has(held), "Q did not empty the hand (or the recent strip lost it)")
 	# Screens.
 	_tap(m, KEY_E)
-	t.check(m.inventory.is_open(), "E did not open the inventory")
+	t.check(m.inventory.is_open(), "E did not open the Build picker")
 	_tap(m, KEY_E)
-	t.check(not m.inventory.is_open(), "E did not close the inventory")
+	t.check(not m.inventory.is_open(), "E did not close the Build picker")
 	_tap(m, KEY_TAB)
 	t.check(m.overview.is_open(), "Tab did not open the overview")
 	_tap(m, KEY_TAB)
@@ -188,9 +194,11 @@ func scene_test_old_keys_are_gone(t) -> void:
 	_tap(m, KEY_SPACE)
 	m._process(0.05)
 	t.check(not s.paused, "Space still pauses")
-	_tap(m, KEY_3)
+	_tap(m, KEY_3)                    # 3 = the Map menu now, never the speed
 	m._process(0.05)
-	t.check(s.speed == 1 and m.slot == 2, "3 still sets the speed (speed %d)" % s.speed)
+	t.check(s.speed == 1 and m.menus.is_open(2), "3 still sets the speed (speed %d) / did not open the map" % s.speed)
+	_tap(m, KEY_3)
+	t.check(not m.menus.is_open(2), "3 again did not close the map")
 	_tap(m, KEY_B)
 	t.check(not ("build_bar" in m.hud_colony), "the B build bar still exists")
 	var before := FileAccess.file_exists(m.quick_path)
@@ -255,6 +263,7 @@ func scene_test_hold_to_break_timing(t) -> void:
 	var s = m.sim
 	var p := _gather_tile(s)
 	var before: int = s.world.tile(p.x, p.y)
+	var want: int = s.hero_work_need("cut", p)   # lane hauling: a tree falls / a rock breaks at its fell step (then buck, pick up)
 	m._process(0.016)                 # camera on the hero before mapping tiles to the screen
 	var sp: Vector2 = m.tile_to_screen(p)
 	m.mouse_override = sp
@@ -271,7 +280,7 @@ func scene_test_hold_to_break_timing(t) -> void:
 			break
 	t.check(done_tick >= 0, "holding left never broke the tile")
 	var took: int = done_tick - t0
-	t.check(took >= Defs.HERO_WORK_TICKS and took <= Defs.HERO_WORK_TICKS + 4, "break took %d ticks, want ~%d" % [took, Defs.HERO_WORK_TICKS])
+	t.check(took >= want and took <= want + 4, "break took %d ticks, want ~%d" % [took, want])
 	t.check(stages.size() >= 5, "crack stages shown: %s" % [stages.keys()])
 	# Letting go early stops it.
 	var q := _gather_tile(s)
@@ -363,8 +372,8 @@ func scene_test_right_click_place_and_use(t) -> void:
 		t.check(m.selected_id == shelter and m.hud_colony.panel.visible, "right-click on a shelter did not open its panel")
 		_tap(m, KEY_ESCAPE)
 	# Right click with a building in hand places it (within reach); holding keeps placing on fresh ground.
-	_tap(m, KEY_3)                    # campfire (1x1)
-	t.check(m.build_kind == "campfire", "slot 3 is %s" % m.build_kind)
+	m.set_hand("campfire")            # campfire (1x1)
+	t.check(m.build_kind == "campfire", "hand is %s" % m.build_kind)
 	var h: Vector2i = s.hero_tile()
 	var spots := _campfire_spots(m, h)
 	if spots.size() >= 2:
@@ -386,23 +395,25 @@ func scene_test_right_click_place_and_use(t) -> void:
 	t.check(_queued(m, "place").size() == n, "placed beyond reach")
 	m.queue_free()
 
-func scene_test_hotbar_assign_and_world_save(t) -> void:
+func scene_test_hand_recent_and_world_save(t) -> void:
 	var m = _new_main(t)
-	m.inventory.slot_assigned.emit(8, "sawmill")
-	t.check(m.hotbar[8] == "sawmill", "inventory drag did not fill slot 9")
-	m.set_slot_item(0, "not_a_building")
-	t.check(m.hotbar[0] == "", "an unknown id went into the hotbar")
-	# Save into a test world; the hotbar comes back with it.
-	var meta: Dictionary = m.world_store.create_world("Hotbar Test", m.sim.seed, 1, "Tessan")
+	m.set_hand("sawmill")
+	t.check(m.build_kind == "sawmill" and m.recent[0] == "sawmill", "set_hand did not hold sawmill at the front of recent: %s" % [m.recent])
+	m.set_hand("not_a_building")
+	t.check(m.build_kind == "" and not m.recent.has("not_a_building"), "an unknown id went into the hand/recent: %s" % [m.recent])
+	# Save into a test world; the recent strip and the hand come back with it.
+	var meta: Dictionary = m.world_store.create_world("Hand Test", m.sim.seed, 1, "Tessan")
 	m._enter_world(meta.id, meta)
-	m.set_slot_item(8, "sawmill")
-	_tap(m, KEY_9)
+	m.set_hand("storage")
+	m.set_hand("sawmill")
+	var want: Array = m.recent.duplicate()
 	t.check(m.save_world() == "", "save_world failed")
 	var back: Dictionary = m.world_store.world_meta(meta.id)
-	t.check(back.get("hotbar", [])[8] == "sawmill" and int(back.get("slot", -1)) == 8, "hotbar not saved: %s" % [back.get("hotbar")])
-	m.hotbar = m.DEFAULT_HOTBAR.duplicate()
+	t.check(back.get("recent", []) == want and String(back.get("hand", "")) == "sawmill", "recent/hand not saved: %s %s" % [back.get("recent"), back.get("hand")])
+	m.set_hand("")
+	m.recent = []
 	t.check(m.play_world(meta.id), "play_world failed")
-	t.check(m.hotbar[8] == "sawmill" and m.slot == 8 and m.planet_name == "Tessan", "world reload lost hotbar/planet")
+	t.check(m.recent == want and m.build_kind == "sawmill" and m.planet_name == "Tessan", "world reload lost recent/hand/planet: %s %s" % [m.recent, m.build_kind])
 	m.world_store.delete_world(meta.id)
 	m.queue_free()
 

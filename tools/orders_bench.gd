@@ -38,6 +38,8 @@ func _initialize() -> void:
 	var scenarios := ["base"]
 	if has_orders:
 		scenarios += ["ordered_half", "ordered_sparse", "idle_hold", "unreach_area"]
+		if probe.get("orders") != null and probe.orders.has_method("free_pick"):
+			scenarios += ["three_areas"]    # lane integ3: three open 64 x 64 areas (chop, mine, clear) made in one tick
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			var keep: Array = []
@@ -81,6 +83,24 @@ func _run(sc: String, pop: int) -> Array:
 		var w := _moat(s)
 		s.enqueue(_order(s.tick, "area", ids, w.x + 1, w.y + 1, w.x + 4, w.y + 4))
 		info = " ordered=%d moat=%d,%d" % [ids.size(), w.x, w.y]
+	elif sc == "three_areas":
+		var h: Vector2i = c.home
+		var kinds := ["chop", "mine", "clear"]
+		var cs := Defs.CHUNK_SIZE
+		for i in 3:
+			var x0 := posmod(h.x - 96 + i * 64, Defs.WORLD_W)
+			var y0 := clampi(h.y - 32, 0, Defs.WORLD_H - 64)
+			var ex = s.get("explore")
+			if ex != null:                    # all explored: the scan lists every fitting tile (worst case)
+				for cy in range(y0 / cs, (y0 + 63) / cs + 1):
+					for cx in range(x0 / cs, (x0 + 63) / cs + 1):
+						ex.masks[cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)] = -1
+			var cmd := _order(s.tick, "area", [], x0, y0, x0 + 63, y0 + 63)
+			cmd["kind"] = kinds[i]
+			cmd["open"] = 1
+			cmd["prio"] = 1
+			s.enqueue(cmd)
+		info = " areas=3x64x64"
 	elif sc == "idle_hold":
 		var ids: Array = []
 		for a in c.agents:
@@ -90,16 +110,24 @@ func _run(sc: String, pop: int) -> Array:
 		info = " ordered=%d ground=%d,%d" % [ids.size(), g.x, g.y]
 	var worst := 0
 	var slow := 0
+	var first := -1
 	var t0 := Time.get_ticks_usec()
 	for i in TIMED:
 		var t1 := Time.get_ticks_usec()
 		s.step()
 		var dt := Time.get_ticks_usec() - t1
+		if first < 0:
+			first = dt                        # the tick the enqueued orders apply in
 		worst = maxi(worst, dt)
 		if dt > SLOW_US:
 			slow += 1
 	var avg := float(Time.get_ticks_usec() - t0) / float(TIMED)
-	info += " slow_ticks=%d" % slow
+	info += " slow_ticks=%d first_tick_us=%d" % [slow, first]
+	if sc == "three_areas":
+		var listed := 0
+		for id in s.orders.areas:
+			listed += s.orders.areas[id].left.size()
+		info += " areas_left=%d listed_now=%d" % [s.orders.areas.size(), listed]
 	if sc != "base":
 		var kinds := {}
 		for id in s.orders.by_agent:

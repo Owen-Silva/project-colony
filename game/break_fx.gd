@@ -325,9 +325,8 @@ func fx_live() -> int:
 func _poll() -> void:
 	var c = sim.colony
 	var tick: int = sim.tick
-	if sim.hero_gather >= 0 and sim.hero_work > 0:
-		var need := float(Defs.HERO_WORK_TICKS * 100 / maxi(1, int(c.tech.bonus_pct("tools"))))
-		_mark(int(sim.hero_gather), float(sim.hero_work) / need, -1.0, sim.hero_x, sim.hero_y, tick)
+	if sim.hero_gather >= 0 and sim.hero_work > 0 and sim.hero_step(Defs.key_tile(int(sim.hero_gather))) == "cut":
+		_mark(int(sim.hero_gather), sim.hero_work_frac(), -1.0, sim.hero_x, sim.hero_y, tick)   # hauling: the fell step only (buck / pick up come after)
 	var asum := 0
 	for a in c.agents:
 		asum += int(a.id) * 7 + 1

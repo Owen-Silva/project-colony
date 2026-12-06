@@ -31,7 +31,7 @@ var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
 var prefs                        # ui/ui_prefs.gd (main calls load_cfg)
 var seed_hint := ""              # --seed pre-fills the Create New World seed box
-var version_text := "stage 2 preview"
+var version_text := "stage 3 preview"
 var design: Node                 # the current design root
 
 var _design_id := ""
@@ -59,6 +59,24 @@ var _difficulty := Defs.Difficulty.CHILL
 var _random_seed_pick := 0
 var _variant := 0
 var _planet_custom := false
+# Lane sandbox: World type (Survival / Sandbox); sandbox start (Empty land / Developed town) + Instant build.
+# Saved in meta.json as optional keys: world_type "sandbox", sandbox_start "empty"|"town", instant_build.
+var world_type := "survival"
+var sandbox_start := "town"
+var instant_build := true
+var _type_buttons: Array = []
+var _start_buttons: Array = []
+var _sandbox_box: VBoxContainer
+var _instant_btn: Button
+var _type_label: Label
+const WORLD_TYPES := ["survival", "sandbox"]
+const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
+const SANDBOX_STARTS := ["empty", "town"]
+const SANDBOX_START_NAMES := ["Empty land", "Developed town"]
+const TYPE_TEXT := {
+	"survival": "The real game: gather, build and research your way up.",
+	"sandbox": "Test world: unlimited resources, every tech researched, every menu open. People still live as usual.",
+}
 # Rename / delete
 var _rename_edit: LineEdit
 var _delete_label: Label
@@ -333,7 +351,16 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	right.alignment = BoxContainer.ALIGNMENT_CENTER
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(right)
-	_row_label(left, row_name(m), 20, HORIZONTAL_ALIGNMENT_LEFT)
+	var nrow := HBoxContainer.new()
+	nrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nrow.add_theme_constant_override("separation", 10)
+	left.add_child(nrow)
+	var nl := _row_label(nrow, row_name(m), 20, HORIZONTAL_ALIGNMENT_LEFT)
+	nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if is_sandbox(m):                            # lane sandbox: a small tag after the name
+		nl.size_flags_horizontal = Control.SIZE_FILL
+		var tag := _sandbox_tag(nrow)
+		tag.name = "SandboxTag"
 	_row_label(left, row_detail(m), 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	_row_label(right, "Last played " + fmt_date(int(m.get("last_played", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT)
 	_row_label(right, "Played " + fmt_duration(int(m.get("play_time", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT).modulate = Color(1, 1, 1, 0.75)
@@ -349,6 +376,30 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 static func row_name(m: Dictionary) -> String:
 	var n := WorldStore.clean_text(String(m.get("name", "")))
 	return n if n != "" else String(m.get("id", "World"))
+
+static func is_sandbox(m: Dictionary) -> bool:
+	return String(m.get("world_type", "")) == "sandbox"
+
+## The "Sandbox" tag on a world-list row: a small amber chip.
+func _sandbox_tag(parent: Node) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = GameTheme.AMBER
+	sb.border_color = GameTheme.PAPER
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	sb.anti_aliasing = false
+	p.add_theme_stylebox_override("panel", sb)
+	parent.add_child(p)
+	var l := _label(p, "Sandbox", 13)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
 
 static func row_detail(m: Dictionary) -> String:
 	var diff := int(m.get("difficulty", 1))
@@ -408,6 +459,27 @@ func _page_create() -> Control:
 	var v := _panel("Create New World", 620)
 	_name_edit = _field(v, "World name", "New World")
 	_name_edit.name = "WorldName"
+	var trow := _field_row(v, "World type")          # lane sandbox
+	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))
+	_type_label = _label(v, "", 15)
+	_type_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sandbox_box = VBoxContainer.new()
+	_sandbox_box.name = "SandboxOptions"
+	_sandbox_box.add_theme_constant_override("separation", 10)
+	v.add_child(_sandbox_box)
+	var strow := _field_row(_sandbox_box, "Start")
+	_start_buttons = _choice_buttons(strow, "Start_", SANDBOX_START_NAMES, func(i: int): set_sandbox_start(SANDBOX_STARTS[i]))
+	var irow := _field_row(_sandbox_box, "Building")
+	_instant_btn = Button.new()
+	_instant_btn.name = "InstantBuild"
+	_instant_btn.theme_type_variation = &"GameButton"
+	_instant_btn.toggle_mode = true
+	_instant_btn.custom_minimum_size = Vector2(0, 40)
+	_instant_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mark_selected_style(_instant_btn)
+	_instant_btn.toggled.connect(func(on: bool): set_instant_build(on))
+	irow.add_child(_instant_btn)
+	set_world_type("survival")
 	var srow := _field_row(v, "Seed")
 	_seed_edit = LineEdit.new()
 	_seed_edit.name = "Seed"
@@ -456,6 +528,45 @@ func _page_create() -> Control:
 	_button(brow, "Cancel", back)
 	return _page_root(v)
 
+## Lane sandbox: a row of toggle buttons in one group (the difficulty buttons' look); cb(index) on press.
+func _choice_buttons(row: HBoxContainer, prefix: String, names: Array, cb: Callable) -> Array:
+	var group := ButtonGroup.new()
+	var out: Array = []
+	for i in names.size():
+		var b := Button.new()
+		b.text = names[i]
+		b.name = prefix + String(names[i]).replace(" ", "")
+		b.theme_type_variation = &"GameButton"
+		b.toggle_mode = true
+		b.button_group = group
+		b.custom_minimum_size = Vector2(0, 40)
+		_mark_selected_style(b)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var idx := i
+		b.pressed.connect(func(): cb.call(idx))
+		row.add_child(b)
+		out.append(b)
+	return out
+
+func set_world_type(t: String) -> void:
+	world_type = t if WORLD_TYPES.has(t) else "survival"
+	for j in _type_buttons.size():
+		_type_buttons[j].set_pressed_no_signal(WORLD_TYPES[j] == world_type)
+	_type_label.text = TYPE_TEXT[world_type]
+	_sandbox_box.visible = world_type == "sandbox"
+	set_sandbox_start(sandbox_start)
+	set_instant_build(instant_build)
+
+func set_sandbox_start(st: String) -> void:
+	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
+	for j in _start_buttons.size():
+		_start_buttons[j].set_pressed_no_signal(SANDBOX_STARTS[j] == sandbox_start)
+
+func set_instant_build(on: bool) -> void:
+	instant_build = on
+	_instant_btn.set_pressed_no_signal(on)
+	_instant_btn.text = "Instant build: On" if on else "Instant build: Off"
+
 ## Toggle buttons: the chosen one gets a light fill and a thick paper border (the theme's pressed amber is too subtle).
 static func _mark_selected_style(b: Button) -> void:
 	var sb := StyleBoxFlat.new()
@@ -491,6 +602,9 @@ func _open_create() -> void:
 	_variant = 0
 	_planet_custom = false
 	set_difficulty(Defs.Difficulty.CHILL)
+	sandbox_start = "town"
+	instant_build = true
+	set_world_type("survival")
 	_update_preview()
 	_name_edit.grab_focus()
 	_name_edit.select_all()
@@ -532,16 +646,25 @@ func create_from_page() -> String:
 	if meta.is_empty():
 		_seed_note.text = "Couldn't create the world folder."
 		return ""
+	if world_type == "sandbox":                  # lane sandbox: optional meta keys
+		meta["world_type"] = "sandbox"
+		meta["sandbox_start"] = sandbox_start
+		meta["instant_build"] = instant_build
+		store.save_meta(meta)
 	new_world.emit(String(meta.id))
 	return String(meta.id)
 
 ## Test hook: fill the Create New World form and press Create. planet "" = keep the generated one.
-func create_from_form(name: String, seed_text: String, difficulty: int, planet: String = "") -> String:
+func create_from_form(name: String, seed_text: String, difficulty: int, planet: String = "", type: String = "survival",
+		start: String = "town", instant: bool = true) -> String:
 	show_page("create")
 	_name_edit.text = name
 	_seed_edit.text = seed_text
 	_seed_changed()
 	set_difficulty(difficulty)
+	set_world_type(type)
+	set_sandbox_start(start)
+	set_instant_build(instant)
 	if planet != "":
 		_planet_edit.text = planet
 		_planet_custom = true

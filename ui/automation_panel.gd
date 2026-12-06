@@ -59,7 +59,8 @@ func _init() -> void:
 	out_name = _label(rows.target, "")
 	rows.target.move_child(lock_notes.target, -1)
 	_value_row("restock", "Keep")
-	_label(rows.restock, "of each input")
+	_label(rows.restock, "each")                 # short: keeps the building panel narrow (it sits right of the resource bar)
+	rows.restock.tooltip_text = "Haulers keep this many of each input here (auto = the building's default)"
 	rows.restock.move_child(lock_notes.restock, -1)
 
 	var pr := _row("prio", "Priority")
@@ -153,6 +154,7 @@ func refresh(sim) -> void:
 	if r >= 0:
 		out_icon.texture = Inventory.good_icon(r)
 		out_name.text = String(Defs.RES_NAMES[r])
+		rows.target.tooltip_text = "Workers stop while the colony holds this many %s" % out_name.text
 	var tv := _shown("target", int(b.get("target", 0)))
 	(values.target as Label).text = "off" if tv <= 0 else str(tv)
 	minus.target.disabled = minus.target.disabled or tv <= 0
