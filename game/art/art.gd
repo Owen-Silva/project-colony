@@ -23,6 +23,7 @@ const RECIPES := [
 	# lane breakfx: chips, dust, leaves, logs, rubble, cracks + axe notches (needs plants.gd first)
 	"res://game/art/break_art.gd",
 	"res://game/art/family_art.gd",   # lane families: child/* + elder/* looks (colony_view dresses colonists by a.ls)
+	"res://game/art/caravan_art.gd",   # lane trade: caravans (traders, pack animals, carts)
 ]
 
 ## Kinds merged without art yet (empty since phase 2 drew stage 2). tests/test_art.gd fails for any
