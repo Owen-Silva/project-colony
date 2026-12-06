@@ -43,9 +43,22 @@ func tile(tx: int, ty: int) -> int:
 
 ## Can a unit of `fac` enter tile (tx, ty)? Terrain, building footprints and walls (gates pass owners).
 func walkable(tx: int, ty: int, fac: int) -> bool:
-	if not Defs.PASSABLE[tile(tx, ty)]:
+	var wx := posmod(tx, Defs.WORLD_W)
+	var t := T.ICE
+	if ty >= 0 and ty < Defs.WORLD_H:
+		# tile(tx, ty), inline (this runs for every tile a unit steps into and every melee slot it weighs)
+		var cx := wx >> 5
+		var cy := ty >> 5
+		var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+		if _ck[s] != cy * Defs.WORLD_WIDTH_CHUNKS + cx or _cg[s] != _gen:
+			_ca[s] = world.get_chunk(cx, cy)
+			_ck[s] = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+			_cg[s] = _gen
+		var c: PackedByteArray = _ca[s]
+		t = c[((ty & 31) << 5) | (wx & 31)]
+	if not Defs.PASSABLE[t]:
 		return false
-	if world.blocked.has(Defs.tkey(tx, ty)):
+	if world.blocked.has(ty * Defs.WORLD_W + wx):     # Defs.tkey(tx, ty)
 		return false
 	if walls != null and walls.blocks_move(tx, ty, fac):
 		return false
@@ -54,12 +67,29 @@ func walkable(tx: int, ty: int, fac: int) -> bool:
 ## Elevation level of a tile: hills (rock) and tiles next to a mountain are high ground (1); towers and
 ## other raised structures from the walls layer can be higher.
 func elev(tx: int, ty: int) -> int:
-	var t := tile(tx, ty)
 	var e := 0
-	if t == T.ROCK:
-		e = 1
-	elif tile(tx + 1, ty) == T.MOUNTAIN or tile(tx - 1, ty) == T.MOUNTAIN or tile(tx, ty + 1) == T.MOUNTAIN or tile(tx, ty - 1) == T.MOUNTAIN:
-		e = 1
+	var wx := posmod(tx, Defs.WORLD_W)
+	var lx := wx & 31
+	var ly := ty & 31
+	if ty >= 0 and ty < Defs.WORLD_H and lx > 0 and lx < 31 and ly > 0 and ly < 31:
+		# the tile and its 4 neighbours lie in one chunk: read them from it at once (same answer as below)
+		var cx := wx >> 5
+		var cy := ty >> 5
+		var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+		if _ck[s] != cy * Defs.WORLD_WIDTH_CHUNKS + cx or _cg[s] != _gen:
+			_ca[s] = world.get_chunk(cx, cy)
+			_ck[s] = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+			_cg[s] = _gen
+		var c: PackedByteArray = _ca[s]
+		var i := (ly << 5) | lx
+		if c[i] == T.ROCK or c[i + 1] == T.MOUNTAIN or c[i - 1] == T.MOUNTAIN or c[i + 32] == T.MOUNTAIN or c[i - 32] == T.MOUNTAIN:
+			e = 1
+	else:
+		var t := tile(tx, ty)
+		if t == T.ROCK:
+			e = 1
+		elif tile(tx + 1, ty) == T.MOUNTAIN or tile(tx - 1, ty) == T.MOUNTAIN or tile(tx, ty + 1) == T.MOUNTAIN or tile(tx, ty - 1) == T.MOUNTAIN:
+			e = 1
 	if walls != null:
 		e = maxi(e, walls.elev_at(tx, ty))
 	return e
@@ -117,10 +147,22 @@ func line(ax: int, ay: int, bx: int, by: int, raised: bool) -> bool:
 		if e2 < adx:
 			err += adx
 			cy += sy
-		var t := tile(cx, cy)
+		# tile(cx, cy) and Defs.tkey(cx, cy), inline (a row off the world is ice: blocked before the key is needed)
+		if cy < 0 or cy >= Defs.WORLD_H:
+			return false
+		var wx := posmod(cx, Defs.WORLD_W)
+		var kx := wx >> 5
+		var ky := cy >> 5
+		var sl := (kx * 7 + ky * 13) & (SLOTS - 1)
+		if _ck[sl] != ky * Defs.WORLD_WIDTH_CHUNKS + kx or _cg[sl] != _gen:
+			_ca[sl] = world.get_chunk(kx, ky)
+			_ck[sl] = ky * Defs.WORLD_WIDTH_CHUNKS + kx
+			_cg[sl] = _gen
+		var ch: PackedByteArray = _ca[sl]
+		var t: int = ch[((cy & 31) << 5) | (wx & 31)]
 		if t == T.MOUNTAIN or t == T.ICE:
 			return false
-		if blocked.has(Defs.tkey(cx, cy)):
+		if blocked.has(cy * Defs.WORLD_W + wx):
 			return false
 		if t == T.FOREST and not raised:
 			forest += 1

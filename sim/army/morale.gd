@@ -8,7 +8,6 @@ extends "res://sim/army/combat.gd"
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
-var _mbd := PackedInt32Array()     # morale_tick: squared distance of each _mbuf row
 
 func morale_tick(u: int, secs: int) -> void:
 	var st := state[u]
@@ -44,8 +43,9 @@ func morale_tick(u: int, secs: int) -> void:
 		morale[u] = AD.MORALE_MAX
 		return
 	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy. One walk over the
-	# fine hash cells that reach the LOCAL_R disc keeps the standing rows within LOCAL_R (ids in _mbuf, squared
-	# distances in _mbd) and finds the nearest enemy; the sums run over those rows only.
+	# fine hash cells that reach the LOCAL_R disc, the hostile factions' chains first: it sums the enemy strength and
+	# finds the nearest enemy, then (u's own faction's chains) counts the friends within COHESION_R and sums the own
+	# strength, which needs the nearest enemy's class (every sum is of per-row terms, so the walk order never matters).
 	var fu := faction[u]
 	var xu := x[u]
 	var yu := y[u]
@@ -56,20 +56,49 @@ func morale_tick(u: int, secs: int) -> void:
 	var sh: int = spatial.fshift
 	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
+	var fbt: int = spatial.fbits
 	var cx := xu >> sh
 	var cy := yu >> sh
 	var fx := xu - (cx << sh)
 	var fy := yu - (cy << sh)
 	var rr := (AD.LOCAL_R + (1 << sh) - 1) >> sh
-	var hrow := fu * AD.FACTION_MAX
-	if _mbuf.size() < n:
-		_mbuf.resize(n)
-		_mbd.resize(n)
-	var nb := 0
+	# the fine chains of the hostile factions with rows, then of u's own faction (bases in _hb), each over the disc rows
+	var hm: int = spatial.fpres & HOSM[fu]
+	var nf := 0
+	var g := 0
+	while hm != 0:
+		if (hm & 1) != 0:
+			_hb[nf] = g << fbt
+			nf += 1
+		hm >>= 1
+		g += 1
+	_hb[nf] = fu << fbt
+	nf += 1
+	var nr := rr * 2 + 1
+	var jown := (nf - 1) * nr     # the first row of u's own faction
+	# away from the east-west seam a row within LOCAL_R has x[o] - xu as its wrapped delta, and a row beyond it has
+	# |x[o] - xu| >= its wrapped |delta| (so it fails the disc test either way): no wrap check needed per row
+	var seam := xu < AD.LOCAL_R or xu >= Defs.WORLD_W_SUB - AD.LOCAL_R
+	var friends := 0
+	var foe := 0
+	var foe_near := false
+	var cu := cls[u]
 	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
 	var cf := -1
 	var cbest := loc2 + 1
-	for oy in range(-rr, rr + 1):
+	var own := 0
+	var fcl := cu
+	var mine := false
+	# cohesion stops growing at fcap friends: once there are that many and own has reached foe, the rest of u's own
+	# chains can change nothing below, and the walk stops
+	var fcap := (AD.COHESION_MAX + AD.COHESION_PER - 1) / AD.COHESION_PER
+	var stop := false
+	for j in nf * nr:
+		if j == jown:
+			mine = true
+			if cf >= 0:
+				fcl = cls[cf]
+		var oy := j % nr - rr
 		var ey := 0
 		if oy > 0:
 			ey = (oy << sh) - fy
@@ -78,50 +107,58 @@ func morale_tick(u: int, secs: int) -> void:
 		ey *= ey
 		if ey > loc2:
 			continue
-		var row := ((cy + oy) & msk) << bt
-		for ox in range(-rr, rr + 1):
-			var ex := 0
-			if ox > 0:
-				ex = (ox << sh) - fx
-			elif ox < 0:
-				ex = fx - ((ox + 1) << sh) + 1
-			if ex * ex + ey > loc2:
-				continue
+		var row := _hb[j / nr] | (((cy + oy) & msk) << bt)
+		# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(loc2 - ey) (see _pick)
+		var s := int(sqrt(float(loc2 - ey)))
+		var hi := (s + fx) >> sh
+		if hi > rr:
+			hi = rr
+		var lo := ((s - fx - 1) >> sh) + 1
+		lo = -rr if lo > rr else -lo
+		for ox in range(lo, hi + 1):
 			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
-				var so := state[o]
-				if so != AD.St.FREE and so != AD.St.DOWNED:
+				if state[o] != AD.St.DOWNED:     # rows in the hash are never FREE (_die unlinks before free_row)
 					var dx := x[o] - xu
-					if dx > HALF_W or dx <= -HALF_W:
+					if seam and (dx > HALF_W or dx <= -HALF_W):
 						dx = Defs.wrap_delta_sub(x[o], xu)
 					var dy := y[o] - yu
 					var d2 := dx * dx + dy * dy
 					if d2 <= loc2:
-						_mbuf[nb] = o
-						_mbd[nb] = d2
-						nb += 1
-						if HOS[hrow + faction[o]] != 0 and (d2 < cbest or (d2 == cbest and o < cf)):
-							cbest = d2
-							cf = o
+						if mine:
+							# every term is >= 0 (a standing row has hp > 0): once own reaches foe, `foe > own` below
+							# is false whatever the rest adds, so the rest is not summed
+							if own < foe:
+								var hv := hp[o]
+								if strh[o] != hv:     # (hp >> 10) x dmg x TPS / max(cd, 1), cached per hp (units.gd)
+									var cd := cdmax[o]
+									strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+									strh[o] = hv
+								own += strv[o] * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+								if own >= foe and friends >= fcap:
+									stop = true
+									break
+							if d2 <= coh2 and o != u:
+								friends += 1
+								if friends >= fcap and own >= foe:
+									stop = true
+									break
+						else:
+							var hv := hp[o]
+							if strh[o] != hv:
+								var cd := cdmax[o]
+								strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+								strh[o] = hv
+							foe += strv[o] * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
+							foe_near = true
+							if d2 < cbest or (d2 == cbest and o < cf):
+								cbest = d2
+								cf = o
 				o = nxt[o]
-	var friends := 0
-	var own := 0
-	var foe := 0
-	var foe_near := false
-	var cu := cls[u]
-	var fcl := cls[cf] if cf >= 0 else cu
-	for i in nb:
-		var o := _mbuf[i]
-		var cd := cdmax[o]
-		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
-		var fo := faction[o]
-		if fo == fu:
-			own += p * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
-			if o != u and _mbd[i] <= coh2:
-				friends += 1
-		elif HOS[hrow + fo] != 0:
-			foe += p * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
-			foe_near = true
+			if stop:
+				break
+		if stop:
+			break
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:

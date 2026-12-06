@@ -49,6 +49,7 @@ func _init() -> void:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)
 	fac_n.fill(0)
+	_hb.resize(AD.FACTION_MAX)
 	_foe.resize(AD.FACTION_MAX)
 	_foe.fill(0)
 
@@ -78,7 +79,7 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	px = posmod(px, Defs.WORLD_W_SUB)
 	var u := alloc(ki, fac, px, py)
 	spatial.ensure(n)
-	spatial.insert(u, px, py)
+	spatial.insert(u, px, py, fac)
 	var tx := px >> 8
 	var ty := py >> 8
 	tk[u] = Defs.tkey(tx, ty)
@@ -402,24 +403,27 @@ func tick(s) -> void:
 		if u % AD.MORALE_TICKS == mph:
 			morale_tick(u, 1)
 			st = state[u]
+		if st == AD.St.ROUT:
+			# _think returns at once for a router; _act's ROUT case, inline (one already at its goal changes nothing)
+			if x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
 		if st == AD.St.DOWNED or st == AD.St.FREE:
 			continue
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
-		if st == AD.St.IDLE or st == AD.St.GARRISON:
-			continue
-		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
-			continue
-		if st == AD.St.ROUT or st == AD.St.MOVE:
-			# _act's MOVE / ROUT case, inline; a router already at its goal would change nothing
-			if st == AD.St.MOVE:
-				if _step(u, gx[u], gy[u], 1):
-					state[u] = AD.St.IDLE
-			elif x[u] != gx[u] or y[u] != gy[u]:
-				_step(u, gx[u], gy[u], 1)
-			continue
-		_act(u, 1)
+		# IDLE and GARRISON rows do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
+		if st == AD.St.FIGHT:
+			if stand[u] == 1 and ready[u] > now:
+				continue
+			_act(u, 1)
+		elif st == AD.St.MOVE:
+			# _act's MOVE case, inline
+			if _step(u, gx[u], gy[u], 1):
+				state[u] = AD.St.IDLE
+		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
+			_step(u, gx[u], gy[u], 1)
 	if _close.size() > 0:
 		_closing_tick()
 	_wide = true
@@ -736,6 +740,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var sh: int = spatial.fshift
 	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
+	var fbt: int = spatial.fbits
 	var rc := (det + (1 << sh) - 1) >> sh
 	var xu := x[u]
 	var yu := y[u]
@@ -744,12 +749,22 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var fx := xu - (cx << sh)     # u's offset inside its own cell (cells whose nearest edge is beyond det are skipped)
 	var fy := yu - (cy << sh)
 	var fu := faction[u]
-	var hrow := fu * AD.FACTION_MAX
+	# the hostile factions with rows in the hash: only their fine chains are walked (chain bases in _hb)
+	var hm: int = spatial.fpres & HOSM[fu]
+	var nh := 0
+	var g := 0
+	while hm != 0:
+		if (hm & 1) != 0:
+			_hb[nh] = g << fbt
+			nh += 1
+		hm >>= 1
+		g += 1
 	var cu := cls[u]
 	var crow := cu * AD.CLS_COUNT
 	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := _can_finish(u)
+	var dn := -1 if fin else AD.St.DOWNED     # a downed enemy counts only for a finisher
 	var acq2 := acq * acq
 	var see2 := det * det
 	var det2 := AD.CONCEAL_DETECT * AD.CONCEAL_DETECT
@@ -759,32 +774,43 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var seen := false
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
-	for oy in range(-rc, rc + 1):
-		var ey := 0
-		if oy > 0:
-			ey = (oy << sh) - fy
-		elif oy < 0:
-			ey = fy - ((oy + 1) << sh) + 1
-		ey *= ey
-		if ey > see2:
-			continue
-		var row := ((cy + oy) & msk) << bt
-		for ox in range(-rc, rc + 1):
-			var ex := 0
-			if ox > 0:
-				ex = (ox << sh) - fx
-			elif ox < 0:
-				ex = fx - ((ox + 1) << sh) + 1
-			if ex * ex + ey > see2:
+	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
+	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
+	var mshift := 2 if ranged else 1
+	# away from the east-west seam x[w] - xu is the wrapped delta of every row within det (see morale_tick)
+	var seam := xu < det or xu >= Defs.WORLD_W_SUB - det
+	# rows nearest first (oy = 0, -1, 1, -2, 2, ...): the best score rises early, so more rows skip the flank and
+	# slot checks (the result does not depend on the order: ties go to the lower id)
+	for hk in nh:
+		var fb := _hb[hk]
+		for j in rc * 2 + 1:
+			var oy := (j + 1) >> 1
+			if (j & 1) != 0:
+				oy = -oy
+			var ey := 0
+			if oy > 0:
+				ey = (oy << sh) - fy
+			elif oy < 0:
+				ey = fy - ((oy + 1) << sh) + 1
+			ey *= ey
+			if ey > see2:
 				continue
-			var w := head[row | ((cx + ox) & msk)]
-			while w >= 0:
-				var fw := faction[w]
-				if fw != fu and HOS[hrow + fw] != 0:
+			var row := fb | (((cy + oy) & msk) << bt)
+			# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(see2 - ey)
+			# (exact: see2 < 2^52, so the float root floors right)
+			var s := int(sqrt(float(see2 - ey)))
+			var hi := (s + fx) >> sh
+			if hi > rc:
+				hi = rc
+			var lo := ((s - fx - 1) >> sh) + 1
+			lo = -rc if lo > rc else -lo
+			for ox in range(lo, hi + 1):
+				var w := head[row | ((cx + ox) & msk)]
+				while w >= 0:
 					var sw := state[w]
-					if sw != AD.St.FREE and (sw != AD.St.DOWNED or fin):
+					if sw != dn:     # rows in the hash are never FREE (_die unlinks before free_row)
 						var dx := x[w] - xu
-						if dx > HALF_W or dx <= -HALF_W:
+						if seam and (dx > HALF_W or dx <= -HALF_W):
 							dx = Defs.wrap_delta_sub(x[w], xu)
 						var dy := y[w] - yu
 						var d2 := dx * dx + dy * dy
@@ -793,41 +819,42 @@ func _pick(u: int, acq: int, det: int) -> int:
 							if d2 <= acq2:
 								var adx := dx if dx >= 0 else -dx
 								var ady := dy if dy >= 0 else -dy
-								var sc := CTR[crow + cls[w]] * threat[w] * 1024 / (8 + ((adx if adx > ady else ady) >> 8))
-								if sw == AD.St.DOWNED:
-									sc /= 8
-								elif stand[w] == 1 and target[w] != u:
-									# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
-									var d8 := 0
-									if adx * 5 > ady * 12:
-										d8 = 0 if dx <= 0 else 4
-									elif ady * 5 > adx * 12:
-										d8 = 2 if dy <= 0 else 6
-									elif dx <= 0:
-										d8 = 1 if dy <= 0 else 7
-									else:
-										d8 = 3 if dy <= 0 else 5
-									var rel := (d8 - face[w]) & 7
-									if rel >= 3 and rel <= 5:
-										sc *= 2      # take the flank
-								if ranged:
-									if d2 <= mr4:
-										sc *= 2
-								elif w != tu:
-									var mm := mmask[w]
-									if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-										sc /= 4    # every melee slot on it taken (_slots_full)
-								if walled:
-									if _cw.size() <= nc:
-										_cw.resize(nc + 32)
-										_cs.resize(nc + 32)
-									_cw[nc] = w
-									_cs[nc] = sc
-									nc += 1
-								elif sc > best_s or (sc == best_s and w < best):
-									best_s = sc
-									best = w
-				w = nxt[w]
+								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
+								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
+									if sw == AD.St.DOWNED:
+										sc /= 8
+									elif stand[w] == 1 and target[w] != u:
+										# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+										var d8 := 0
+										if adx * 5 > ady * 12:
+											d8 = 0 if dx <= 0 else 4
+										elif ady * 5 > adx * 12:
+											d8 = 2 if dy <= 0 else 6
+										elif dx <= 0:
+											d8 = 1 if dy <= 0 else 7
+										else:
+											d8 = 3 if dy <= 0 else 5
+										var rel := (d8 - face[w]) & 7
+										if rel >= 3 and rel <= 5:
+											sc *= 2      # take the flank
+									if ranged:
+										if d2 <= mr4:
+											sc *= 2
+									elif w != tu:
+										var mm := mmask[w]
+										if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+											sc /= 4    # every melee slot on it taken (_slots_full)
+									if walled:
+										if _cw.size() <= nc:
+											_cw.resize(nc + 32)
+											_cs.resize(nc + 32)
+										_cw[nc] = w
+										_cs[nc] = sc
+										nc += 1
+									elif sc > best_s or (sc == best_s and w < best):
+										best_s = sc
+										best = w
+					w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
@@ -893,12 +920,14 @@ func _slots_full(v: int) -> bool:
 ## slot of v is reachable at all (v is walled in), u breaks the first wall piece on the line to v.
 func _take_slot(u: int, v: int) -> void:
 	var full := _slots_full(v)
+	var walled: bool = los.walls != null
+	if full and not walled:
+		return     # no slot to take, and only walls make the count of reachable slots below matter
 	var d0 := Los.dir8(Defs.wrap_delta_sub(x[u], x[v]), y[u] - y[v])
 	var vx := x[v] >> 8
 	var vy := y[v] >> 8
 	var ux := x[u] >> 8
 	var uy := y[u] >> 8
-	var walled: bool = los.walls != null
 	var reachable := 0
 	for k in 8:
 		var off := (k + 1) / 2 * (1 if (k & 1) == 1 else -1)
@@ -1003,7 +1032,7 @@ func _act(u: int, dt: int) -> void:
 		if can and melee and reach < AD.SECOND_RANK_REACH:
 			if slot[u] < 0:
 				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
-			elif not holds and stuck[u] == 0 and not _at_slot(u, v):
+			elif not holds and stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)):
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
@@ -1033,7 +1062,7 @@ func _act(u: int, dt: int) -> void:
 			elif gx[u] != x[u] or gy[u] != y[u]:
 				tx = gx[u]    # no slot yet: first to the wall opening on the way
 				ty = gy[u]
-			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
+			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and (POP8[mmask[v]] if mmask[v] < 256 else _popcount(mmask[v])) >= slots[v]:
 				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
 		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
@@ -1068,11 +1097,6 @@ func _walk_in(u: int, tx: int, ty: int, r: int, dt: int) -> int:
 		if arrived:
 			break
 	return 0
-
-## True when u stands in the tile of its melee slot on v.
-func _at_slot(u: int, v: int) -> bool:
-	var s := slot[u]
-	return (x[u] >> 8) == (posmod(x[v] + Los.DX8[s] * AD.SUB, Defs.WORLD_W_SUB) >> 8) and (y[u] >> 8) == ((y[v] + Los.DY8[s] * AD.SUB) >> 8)
 
 ## Line of sight to v, cached per (own tile, target tile) pair; recomputed only when either tile changed.
 func _los_now(u: int, v: int) -> bool:
@@ -1225,7 +1249,22 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		mvt[u] += dt if dt == 1 else mini(dt, (moved + spe[u] - 1) / spe[u])   # warm: the ticks it really walked
 		run[u] += moved
 		stuck[u] = 0
-		face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]) if not arrived else face[u]
+		if not arrived:
+			# face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]), inline
+			var fdx := tx - x[u]
+			if fdx > HALF_W or fdx <= -HALF_W:
+				fdx = Defs.wrap_delta_sub(tx, x[u])
+			var fdy := ty - y[u]
+			var fax := fdx if fdx >= 0 else -fdx
+			var fay := fdy if fdy >= 0 else -fdy
+			if fax * 5 > fay * 12:
+				face[u] = 0 if fdx >= 0 else 4
+			elif fay * 5 > fax * 12:
+				face[u] = 2 if fdy >= 0 else 6
+			elif fdx >= 0:
+				face[u] = 1 if fdy >= 0 else 7
+			else:
+				face[u] = 3 if fdy >= 0 else 5
 	return arrived
 
 ## Put u at SUB (nx, ny) if it may stand there. Tile changes check terrain, buildings, walls and enemy-held
@@ -1428,7 +1467,7 @@ func _rebuild_derived() -> void:
 		if state[u] == AD.St.FREE:
 			continue
 		fac_n[faction[u]] += 1
-		spatial.insert(u, x[u], y[u])
+		spatial.insert(u, x[u], y[u], faction[u])
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true

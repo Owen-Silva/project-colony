@@ -15,12 +15,18 @@ var prv := PackedInt32Array()
 var cel := PackedInt32Array()   # cell index of entity i, -1 = not linked
 ## A second, finer level (cells of half the size, same table size) for radius queries in dense crowds: the army's
 ## morale, target and suppression scans walk it with a disc test per cell. Kept in step by insert / remove / move.
+## One chain per (faction, cell): fhead[(faction << fbits) | cell], so a scan walks only the factions it wants (the
+## table grows by one faction's block on that faction's first insert). Its order never decides anything.
 var fshift := 10
 var fmask := 255
+var fbits := 16
 var fhead := PackedInt32Array()
 var fnxt := PackedInt32Array()
 var fprv := PackedInt32Array()
-var fcel := PackedInt32Array()
+var fcel := PackedInt32Array()   # (faction << fbits) | fine cell of entity i, -1 = not linked
+var ffb := PackedInt32Array()    # faction << fbits of entity i (set by insert)
+var fcount := PackedInt32Array() # linked entities per faction
+var fpres := 0                   # bit f: faction f has linked entities
 
 func _init(cell_shift: int = 11, grid_bits: int = 8) -> void:
 	shift = cell_shift
@@ -30,7 +36,8 @@ func _init(cell_shift: int = 11, grid_bits: int = 8) -> void:
 	head.fill(-1)
 	fshift = cell_shift - 1
 	fmask = mask
-	fhead.resize(1 << (bits * 2))
+	fbits = bits * 2
+	fhead.resize(1 << fbits)
 	fhead.fill(-1)
 
 func clear() -> void:
@@ -38,6 +45,8 @@ func clear() -> void:
 	cel.fill(-1)
 	fhead.fill(-1)
 	fcel.fill(-1)
+	fcount.fill(0)
+	fpres = 0
 
 func ensure(count: int) -> void:
 	if cel.size() >= count:
@@ -52,6 +61,7 @@ func ensure(count: int) -> void:
 	fnxt.resize(c)
 	fprv.resize(c)
 	fcel.resize(c)
+	ffb.resize(c)
 	for i in range(old, c):
 		cel[i] = -1
 		fcel[i] = -1
@@ -59,7 +69,7 @@ func ensure(count: int) -> void:
 func cell_of(px: int, py: int) -> int:
 	return (((py >> shift) & mask) << bits) | ((px >> shift) & mask)
 
-func insert(i: int, px: int, py: int) -> void:
+func insert(i: int, px: int, py: int, fac: int = 0) -> void:
 	var c := cell_of(px, py)
 	var h := head[c]
 	nxt[i] = h
@@ -68,7 +78,16 @@ func insert(i: int, px: int, py: int) -> void:
 		prv[h] = i
 	head[c] = i
 	cel[i] = c
-	_finsert(i, (((py >> fshift) & fmask) << bits) | ((px >> fshift) & fmask))
+	var fb := fac << fbits
+	while fhead.size() <= fb:
+		var blk := PackedInt32Array()
+		blk.resize(1 << fbits)
+		blk.fill(-1)
+		fhead.append_array(blk)
+	if fcount.size() <= fac:
+		fcount.resize(fac + 1)
+	ffb[i] = fb
+	_finsert(i, fb | (((py >> fshift) & fmask) << bits) | ((px >> fshift) & fmask))
 
 func remove(i: int) -> void:
 	_fremove(i)
@@ -93,6 +112,9 @@ func _finsert(i: int, f: int) -> void:
 		fprv[h] = i
 	fhead[f] = i
 	fcel[i] = f
+	var g := f >> fbits
+	fcount[g] += 1
+	fpres |= 1 << g
 
 func _fremove(i: int) -> void:
 	var f := fcel[i]
@@ -107,14 +129,37 @@ func _fremove(i: int) -> void:
 	if q >= 0:
 		fprv[q] = p
 	fcel[i] = -1
+	var g := f >> fbits
+	fcount[g] -= 1
+	if fcount[g] == 0:
+		fpres &= ~(1 << g)
 
 ## Relink i if (px, py) is in another cell. Returns true when it moved cells (of the main level).
 func move(i: int, px: int, py: int) -> bool:
-	var f := (((py >> fshift) & fmask) << bits) | ((px >> fshift) & fmask)
-	if f != fcel[i]:
-		_fremove(i)
-		_finsert(i, f)
-	var c := cell_of(px, py)
+	var f := ffb[i] | (((py >> fshift) & fmask) << bits) | ((px >> fshift) & fmask)
+	var of := fcel[i]
+	if f != of:
+		# _fremove(i) then _finsert(i, f), inline (same links)
+		if of >= 0:
+			var p := fprv[i]
+			var q := fnxt[i]
+			if p >= 0:
+				fnxt[p] = q
+			else:
+				fhead[of] = q
+			if q >= 0:
+				fprv[q] = p
+		else:
+			fcount[f >> fbits] += 1
+			fpres |= 1 << (f >> fbits)
+		var fh := fhead[f]
+		fnxt[i] = fh
+		fprv[i] = -1
+		if fh >= 0:
+			fprv[fh] = i
+		fhead[f] = i
+		fcel[i] = f
+	var c := (((py >> shift) & mask) << bits) | ((px >> shift) & mask)     # cell_of(px, py)
 	if c == cel[i]:
 		return false
 	remove_main(i)
