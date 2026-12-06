@@ -567,6 +567,8 @@ func test_econ_l3_same_seed_determinism(t) -> void:
 
 # --- 11. CPU at 200 firms / 50k pop -------------------------------------------------------------------------------------
 
+const Prof = preload("res://tools/econ_prof_rest.gd")   # calib_mix_us / scaled_budget: wall-clock budgets scale with the runner
+
 func test_econ_l3_cpu_200_firms_50k(t) -> void:
 	var r := _new_econ(51, 50000, false)
 	var e = r[0]
@@ -582,6 +584,7 @@ func test_econ_l3_cpu_200_firms_50k(t) -> void:
 	var slot_sum := F.zeros(DE.SLOTS)
 	var slot_max := F.zeros(DE.SLOTS)
 	var hours := H * 2
+	var cal0: int = Prof.calib_mix_us()
 	for hh in hours:
 		for k in DE.SLOTS:
 			var t0 := Time.get_ticks_usec()
@@ -608,4 +611,7 @@ func test_econ_l3_cpu_200_firms_50k(t) -> void:
 	t.check(made == 200, "200 firms created and activated (%d)" % made)
 	t.check(int(e.ledger.flow(DE.Tag.WAGE, DE.PER_YEAR)) > w0, "firms paid wages during the profile")
 	t.check(e.check_invariants().is_empty(), "invariants after the profile run: %s" % str(e.check_invariants()))
-	t.check(avg < 1500, "econ hour avg %d us >= 1500 us (max slot %d us at slot %d)" % [avg, mx, mx_s])
+	var cal: int = mini(cal0, Prof.calib_mix_us())
+	var b: int = Prof.scaled_budget(1500, cal)
+	t.check(avg < b, "econ hour avg %d us >= %d us (1500 x runner calibration %d / %d; max slot %d us at slot %d)"
+		% [avg, b, cal, Prof.CALIB_MIX_REF_US, mx, mx_s])
