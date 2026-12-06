@@ -841,26 +841,20 @@ static func _ckey(cx: int, cy: int) -> int:
 static func _labels(world, cx: int, cy: int):
 	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 		return _EMPTY_I
-	var ck := cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)   # (= _ckey = World.chunk_key)
-	# perf5-pf: the world's chunk table read directly: World.has_chunk and, for a cached chunk, World.get_chunk do
-	# just this (two script calls each before); get_chunk still makes a missing one (full checks only).
-	var got = (world._cache as Dictionary).get(ck)
-	if got == null:
-		if not _full:
-			_short = true               # never generate terrain here: the search itself will if it gets there
-			orc_res[3] += 1
-			return _EMPTY_I
-		got = world.get_chunk(cx, cy)
-	var bytes: PackedByteArray = got
-	var bl: PackedInt32Array = _blk.get(ck, _EMPTY_P)
-	var have = _lab.get(ck)
-	if have != null and _sblk[ck] == bl:
+	var ck := _ckey(cx, cy)
+	if not _full and not world.has_chunk(cx, cy):
+		_short = true                   # never generate terrain here: the search itself will if it gets there
+		orc_res[3] += 1
+		return _EMPTY_I
+	var bytes: PackedByteArray = world.get_chunk(cx, cy)
+	var bl: PackedInt32Array = _blk.get(ck, PackedInt32Array())
+	if _lab.has(ck) and _sblk[ck] == bl:
 		var old: PackedByteArray = _snap[ck]
 		if old == bytes:
-			return have
+			return _lab[ck]
 		if _same_pass(old, bytes):      # simfix4: tiles changed, passability didn't: same labels
 			_snap[ck] = bytes.duplicate()
-			return have
+			return _lab[ck]
 	if _lbudget <= 0:
 		_short = true                   # out of labelling budget: the caller can't answer "no way" this time
 		orc_res[4] += 1
@@ -988,20 +982,9 @@ static func _label_chunk(bytes: PackedByteArray, bl: PackedInt32Array) -> Array:
 ## search passed ORACLE_AT). Exact: a chunk whose passability did change is relabelled as before.
 static func _same_pass(a: PackedByteArray, b: PackedByteArray) -> bool:
 	var pa: Array = Defs.PASSABLE
-	var sz := a.size()
-	if sz != b.size() or sz % 8 != 0:
-		for i in sz:
-			if a[i] != b[i] and pa[a[i]] != pa[b[i]]:
-				return false
-		return true
-	# perf5-pf: 8 bytes compared at a time, tile by tile only where they differ (a felled tree: one group).
-	var i := 0
-	while i < sz:
-		if a.decode_u64(i) != b.decode_u64(i):
-			for j in range(i, i + 8):
-				if a[j] != b[j] and pa[a[j]] != pa[b[j]]:
-					return false
-		i += 8
+	for i in a.size():
+		if a[i] != b[i] and pa[a[i]] != pa[b[i]]:
+			return false
 	return true
 
 ## Component pairs joined across the east (side 0) or south (side 1) border of chunk (cx, cy), flat: [a, b, a, b, ...]
@@ -1072,13 +1055,10 @@ static func _region(start: Vector2i, goals: Dictionary) -> Rect2i:
 	var x1 := 0
 	var y0 := 0
 	var y1 := 0
-	var ww := Defs.WORLD_W
-	var nb := ww / BLOCK
 	for k: int in goals:
-		var tx := k % ww                # (Defs.key_tile and _wrap_b inline: perf5-pf)
-		var ty := k / ww
-		var dbx := wrapi(tx / BLOCK - sbx + nb / 2, 0, nb) - nb / 2
-		var dby: int = floori(float(ty) / BLOCK) - sby
+		var t := Defs.key_tile(k)
+		var dbx := _wrap_b(t.x / BLOCK - sbx)
+		var dby: int = floori(float(t.y) / BLOCK) - sby
 		x0 = mini(x0, dbx)
 		x1 = maxi(x1, dbx)
 		y0 = mini(y0, dby)
@@ -1188,7 +1168,13 @@ static func _flood(world, starts: Array, reg: Rect2i, want: Dictionary, seen: Di
 				var dx := (ok >> 7) - 64
 				var dy := (ok & 127) - 64
 				var ck := (scy + dy) * wc + posmod(scx + dx, wc)
-				rec = [_lblk[ck], _adj[ck], _bmask(dx, dy, reg, sbx, sby), _cross(world, scx, scy, dx, dy, ck, reg, sbx, sby)]
+				var m := 0                 # blocks of this chunk inside reg (bit b: block b)
+				for b in per * per:
+					var bx := dx * per + b % per - sbx
+					var by := dy * per + b / per - sby
+					if bx >= rx0 and bx < rx1 and by >= ry0 and by < ry1:
+						m |= 1 << b
+				rec = [_lblk[ck], _adj[ck], m, _cross(world, scx, scy, dx, dy, ck, reg, sbx, sby)]
 				recs[ok] = rec
 			rk = ok
 			lblk = rec[0]
@@ -1217,98 +1203,39 @@ const _FLOOD_D := [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1
 
 ## Per label of chunk (scx + dx, scy + dy) (key ck, labelled): its neighbours across the four borders (side 0 east,
 ## 1 south, 2 west, 3 north, each in `_border`'s pair order) that lie inside `reg`, as `_cnode` ints (null: none).
-## perf5-pf: `_border`'s work inline (the same `_labm` calls in the same order, memo hits read directly; the same
-## border_calls count; cached pairs from `_edges`), and the neighbour's blocks inside `reg` as a bit mask.
 static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int, reg: Rect2i, sbx: int, sby: int) -> Array:
 	var m: int = (_adj[ck] as Array).size()
 	var out: Array = []
 	out.resize(m)
 	var per := Defs.CHUNK_SIZE / BLOCK
 	var wc := Defs.WORLD_WIDTH_CHUNKS
-	var hc := Defs.WORLD_HEIGHT_CHUNKS
-	var gc: int = world.gen_count       # the memo is valid while this equals _lm_gc (only `_labm` misses change it)
 	for side in 4:
+		var ox := dx - (1 if side == 2 else 0)
+		var oy := dy - (1 if side == 3 else 0)
 		var s := 0 if side == 0 or side == 2 else 1
 		var mine := 1 if side >= 2 else 0
-		# `_border(world, acx, acy, s)`, inline.
-		border_calls += 1
-		var acx := scx + dx - (1 if side == 2 else 0)
-		var acy := scy + dy - (1 if side == 3 else 0)
-		var bcx := acx + 1 if s == 0 else acx
-		var bcy := acy if s == 0 else acy + 1
-		var ka := acy * wc + posmod(acx, wc)
-		var kb := bcy * wc + posmod(bcx, wc)
-		var la = _lm.get(ka) if gc == _lm_gc and acy >= 0 and acy < hc else null
-		if la == null:
-			la = _labm(world, acx, acy)
-			gc = world.gen_count
-		var lb = _lm.get(kb) if gc == _lm_gc and bcy >= 0 and bcy < hc else null
-		if lb == null:
-			lb = _labm(world, bcx, bcy)
-			gc = world.gen_count
-		if la.is_empty() or lb.is_empty():
-			continue
-		var pairs: PackedInt32Array
-		var e = _edges.get(ka * 2 + s)
-		if e != null and e[0] == _ser[ka] and e[1] == _ser[kb]:
-			pairs = e[2]
-		else:
-			pairs = _pairs(la, lb, ka, kb, s)
+		var pairs := _border(world, scx + ox, scy + oy, s)
 		if pairs.is_empty():
 			continue
 		var tx := dx + (1 if side == 0 else (-1 if side == 2 else 0))
 		var ty := dy + (1 if side == 1 else (-1 if side == 3 else 0))
 		var tblk: PackedInt32Array = _lblk[(scy + ty) * wc + posmod(scx + tx, wc)]
-		var mt := _bmask(tx, ty, reg, sbx, sby)
-		if mt == 0:
-			continue
+		var x0 := tx * per - sbx
+		var y0 := ty * per - sby
 		var base := ((tx + 64) * 128 + (ty + 64)) * 4096
 		var j := 0
 		while j < pairs.size():
+			var a: int = pairs[j + mine]
 			var nl: int = pairs[j + 1 - mine]
-			if (mt >> tblk[nl]) & 1 == 1:
-				var a: int = pairs[j + mine]
+			j += 2
+			var b: int = tblk[nl]
+			if reg.has_point(Vector2i(x0 + b % per, y0 + b / per)):
 				var lst = out[a]
 				if lst == null:
 					lst = PackedInt32Array()
 				lst.append(base + nl)
 				out[a] = lst
-			j += 2
 	return out
-
-## The pairs `_border` makes on a miss in `_edges` (stored there): [a, b, a, b, ...] across the east (side 0) or south
-## (side 1) border of chunk key ka (labels la) with chunk key kb (labels lb), in border order.
-static func _pairs(la: PackedInt32Array, lb: PackedInt32Array, ka: int, kb: int, side: int) -> PackedInt32Array:
-	var n := Defs.CHUNK_SIZE
-	var seen := {}
-	var pairs := PackedInt32Array()
-	for j in n:
-		var a: int = la[j * n + n - 1] if side == 0 else la[(n - 1) * n + j]
-		var b: int = lb[j * n] if side == 0 else lb[j]
-		if a > 0 and b > 0 and not seen.has(a * 4096 + b):
-			seen[a * 4096 + b] = true
-			pairs.append(a)
-			pairs.append(b)
-	_edges[ka * 2 + side] = [_ser[ka], _ser[kb], pairs]
-	return pairs
-
-## Chunk (dx, dy)'s blocks (relative to the flood's first chunk) inside `reg` (block coordinates relative to the
-## first start's block sbx, sby inside its chunk), as bits: bit by * per + bx for block (bx, by) of the chunk.
-static func _bmask(dx: int, dy: int, reg: Rect2i, sbx: int, sby: int) -> int:
-	var per := Defs.CHUNK_SIZE / BLOCK
-	var x0 := dx * per - sbx
-	var y0 := dy * per - sby
-	var c0 := maxi(reg.position.x - x0, 0)
-	var c1 := mini(reg.end.x - 1 - x0, per - 1)
-	var r0 := maxi(reg.position.y - y0, 0)
-	var r1 := mini(reg.end.y - 1 - y0, per - 1)
-	if c0 > c1 or r0 > r1:
-		return 0
-	var row := (1 << (c1 + 1)) - (1 << c0)
-	var m := 0
-	for r in range(r0, r1 + 1):
-		m |= row << (per * r)
-	return m
 
 ## simfix4 (gatherers): for each tile of `rect` (row-major; x may cross the seam), 1 if a colonist can stand on one of
 ## its 8 neighbours on open ground joined to any of `starts` (a building's ring) inside the region of the starts and
@@ -1440,9 +1367,8 @@ static func _area_region(starts: Array, rect: Rect2i) -> Rect2i:
 		return Rect2i()
 	var box := {Defs.tkey(rect.position.x - 1, rect.position.y - 1): true, Defs.tkey(rect.end.x, rect.end.y): true,
 		Defs.tkey(rect.position.x - 1, rect.end.y): true, Defs.tkey(rect.end.x, rect.position.y - 1): true}
-	var ww := Defs.WORLD_W
 	for st: Vector2i in starts:
-		box[st.y * ww + posmod(st.x, ww)] = true      # (Defs.tkey inline)
+		box[Defs.tkey(st.x, st.y)] = true
 	return _region(starts[0], box)
 
 ## simfix4: a stamp of what `reach_area(world, starts, rect)` depends on: the relabel serials of every chunk its region
