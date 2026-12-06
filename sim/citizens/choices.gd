@@ -233,6 +233,22 @@ func _values() -> void:
 	var m_food := _food_mult()
 	for r in RES:
 		v[r] = _value_of(r, m_food)
+	# TUNING (cit0, shadow run): a good the open project still lacks is worth at least the project's payback spread
+	# over the units still missing (the same sum the build option uses: gain_day x PAYBACK_DAYS). With the flat x2
+	# alone, a family 1 log short of its forager valued that log at 40 vp while food (70 % covered) beat it, so it
+	# never fetched the log and its project held a colony-wide slot for the whole hour.
+	var pk: String = _c.hh.plan_kind[hid]
+	if pk == "":
+		return
+	var tl := 0
+	for r in RES:
+		tl += lack[r]
+	if tl <= 0:
+		return
+	var pu: int = maxi(_gain_day(pk), DC.cost_vp(pk) / DC.PAYBACK_DAYS + 1) * DC.PAYBACK_DAYS / tl
+	for r in RES:
+		if lack[r] > 0 and int(DC.GOOD_TIER[r]) != DC.Tier.FOOD:
+			v[r] = maxi(v[r], pu)
 
 ## Per person in the work pass: only the food-tier goods change value with whose output is left out.
 func _values_food() -> void:
@@ -259,8 +275,11 @@ func _value_of(r: int, m_food: int) -> int:
 		m = m_food
 	elif lack[r] > 0:
 		m = maxi(need_mult(tier if tier >= 0 else DC.Tier.SHELTER), BP) * DC.PROJECT_BONUS_BP / BP
-	elif _c.hh.claim(hid, r) >= DC.SURPLUS_KEEP:
-		m = 0     # TUNING (cit0): spare goods past a market day's worth are worth nothing (see _food_mult)
+	elif _c.hh.claim(hid, r) >= DC.SURPLUS_KEEP or _c.short_days[r] <= 0:
+		# TUNING (cit0): spare goods past a market day's worth are worth nothing (see _food_mult); and (shadow run) a
+		# spare good fetches its 30 % only while the market wants it (short at the last market day): unwanted stone
+		# and logs gathered "to sell" filled the crate, and a full crate pauses all output, food included.
+		m = 0
 	var sb: int = _c.short_bp[r]
 	if sb > 0:
 		m = m * mini(DC.SHORT_CAP_BP, BP + sb) / BP
@@ -381,7 +400,7 @@ func _work_pass(tick: int) -> int:
 			made += 1
 			var who := "elder" if ls == 2 else "adult"
 			if _bj == DC.Job.NONE:
-				_c.note(hid, "%s #%d rests: nothing they could make is worth anything to the family now (stores full). Food %d%% covered." % [
+				_c.note(hid, "%s #%d rests: needs met, and nothing they could make is short at market. Food %d%% covered." % [
 					who, aid, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 			else:
 				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
@@ -473,7 +492,11 @@ func _unlocked(kind: String) -> bool:
 func _choose_project(tick: int) -> bool:
 	var hh = _c.hh
 	var limit: int = (hh.count() + DC.PROJECTS_DIV - 1) / DC.PROJECTS_DIV
-	if _c.active_projects() >= limit:
+	# TUNING (cit0, shadow run): a homeless family's first home is exempt from the colony-wide limit and does not count
+	# toward it (citizens.active_projects); plan 1.4 "roofs before the first night". Counted, the two granted families
+	# finished their shelters in seconds, took both slots for foragers and four families stayed homeless all hour.
+	var limit_hit: bool = _c.active_projects() >= limit
+	if limit_hit and home_bid != 0:
 		return false
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
@@ -503,6 +526,8 @@ func _choose_project(tick: int) -> bool:
 						why = "%d people, %d beds" % [n_members, beds]
 			if home_bid == 0 and best != "":
 				return _start(best, why, tick)
+	if limit_hit:
+		return false
 	# 2. Food: its own food buildings make less than it eats.
 	var own_food := 0
 	var food_site := false

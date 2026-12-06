@@ -499,7 +499,8 @@ func active_projects() -> int:
 	var n := 0
 	for h in hh.ids():
 		var st: int = hh.plan_state[h]
-		if st == DC.Plan.SITING or st == DC.Plan.SUPPLYING:
+		# a homeless family's first home is exempt (choices._choose_project; TUNING cit0)
+		if (st == DC.Plan.SITING or st == DC.Plan.SUPPLYING) and not (hh.home[h] == 0 and DC.is_home(hh.plan_kind[h])):
 			n += 1
 	return n
 

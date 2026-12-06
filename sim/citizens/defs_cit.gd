@@ -26,6 +26,7 @@ const SURPLUS_BP := 3000            # a good held beyond its keep target is wort
 ## TUNING (cit0): a spare good (no need, no project lacks it) is worth SURPLUS_BP only until the family holds this
 ## many (about what one market day takes off its hands); beyond it nothing, so idle hands rest instead of filling the
 ## colony's depots (full depots pause ALL output in the stub, food included). Food's keep is FOOD_DAYS_FULL days held.
+## And only while the good was short at the last market day (nobody pays for what nobody wants): choices._value_of.
 const SURPLUS_KEEP := 20
 const PROJECT_BONUS_BP := 20000     # goods the open project still lacks: x2
 const SHORT_CAP_BP := 20000         # shortage-list signal caps at x2
