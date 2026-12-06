@@ -100,6 +100,7 @@ func _init() -> void:
 	var game := _card(mid, "Game")
 	for k in ["Difficulty", "Speed"]:
 		values[k] = _kv(game, k)
+	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
 	_bld_grid = GridContainer.new()

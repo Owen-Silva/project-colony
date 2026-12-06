@@ -18,6 +18,8 @@ const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
 const PEN_DEFAULT := Rect2(10, 44, 76, 44)   # ranch pen interior (art px from the footprint's top-left); buildings.gd RANCH_PEN wins
 const PEN_MAX_SHOWN := 12
+const HEAVY_LOADS := [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.IRON_ORE, Defs.Res.COAL, Defs.Res.CUT_STONE, Defs.Res.IRON]   # = ground_items_layer HEAVY
+const CHILD_SHADOW := 0.62   # lane families: a child's ground shadow scale
 
 var sim
 var origin := Vector2.ZERO       # floating origin (px), same as the chunk renderer's
@@ -292,7 +294,7 @@ func _free_entry(d: Dictionary, id: int) -> void:
 static func colonist_anim(a: Dictionary, moving: bool) -> String:
 	var k: String = a.task.get("k", "") if a.task is Dictionary else ""
 	if moving:
-		return "carry" if a.carry >= 0 else "walk"
+		return "walk" if a.carry < 0 or (a.task is Dictionary and a.task.get("cart", false) and k == "haul") else "carry"   # lane hauling: cart pushers walk
 	if a.task is Dictionary and a.task.get("w", false) and k != "shelter" and k != "wander":
 		return "chop"
 	return "idle"
@@ -323,6 +325,9 @@ func _update_agent(a: Dictionary) -> void:
 	e.still = 0.0 if moving else e.still + 1.0
 	n.position = p
 	e.sh.position = p
+	var shs: float = CHILD_SHADOW if int(a.get("ls", 0)) == 1 else 1.0   # lane families: child-size shadow (ls 1 = Families.CHILD)
+	if e.sh.scale.x != shs:
+		e.sh.scale = Vector2(shs, shs)
 	if a.down:
 		_play(n, "idle")
 		n.rotation = PI * 0.5
@@ -333,7 +338,7 @@ func _update_agent(a: Dictionary) -> void:
 		n.modulate = Color(0.72, 0.86, 1.0) if a.cold > 0 else Color.WHITE
 	_face(n, e.left)
 	# goods other than logs ride above the head as their icon (the carry pose holds a log)
-	var show_ico: bool = not a.down and a.carry >= 0 and a.carry != Defs.Res.LOGS
+	var show_ico: bool = not a.down and a.carry >= 0 and not HEAVY_LOADS.has(a.carry)   # lane hauling: the pile layer draws heavy loads
 	if show_ico:
 		var icon: String = "icon/" + Defs.RES_NAMES[a.carry]
 		if e.ico == null or e.ico.get_meta("icon", "") != icon:

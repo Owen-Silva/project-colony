@@ -8,6 +8,7 @@ const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
 const Commands = preload("res://sim/commands.gd")
+const Industry = preload("res://sim/industry.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const PerfGate = preload("res://tests/test_perf_gate.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
@@ -246,7 +247,7 @@ func scene_test_s3b_road_layer_follows_commands(t) -> void:
 		var xe := (floori(float(h.x) / 32.0) + (1 if dy % 2 == 0 else 0)) * 32 - 1
 		var ok := true
 		for x in range(xe - 2, xe + 4):
-			if not s.world.passable(x, y) or Defs.tile_dist(Vector2i(x, y), h) > Defs.COLONY_RADIUS - 2:
+			if not Industry.road_ground(s.world, x, y) or Defs.tile_dist(Vector2i(x, y), h) > Defs.COLONY_RADIUS - 2:
 				ok = false
 				break
 		if ok:
@@ -283,7 +284,7 @@ func scene_test_s3b_road_layer_follows_commands(t) -> void:
 		r._check_ground()
 	t.check(ga.queued == qa + 1 and gb.queued == qb + 1, "road layers re-record with nothing changed")
 	# a 1-tile spur north of the run's second tile: the other chunk's joins don't change, it doesn't re-record
-	if s.world.passable(run.x + 1, run.y - 1):
+	if Industry.road_ground(s.world, run.x + 1, run.y - 1):
 		_apply(m, Commands.road(0, run.x + 1, run.y - 1))
 		r.refresh_dirty()
 		t.check(ga.queued == qa + 2 and gb.queued == qb + 1, "spur: queued %d / %d (want 2 / 1)" % [ga.queued - qa, gb.queued - qb])

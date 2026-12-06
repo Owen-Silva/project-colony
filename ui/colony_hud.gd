@@ -405,6 +405,13 @@ func show_building(sim, id: int) -> void:
 static func _rname(r: int) -> String:
 	return String(Defs.RES_NAMES[r])
 
+## "n name" with the singular for one ("1 part", "1 log", "2 parts"); mass nouns (stone, iron) stay as they are.
+static func _nres(n: int, r: int) -> String:
+	var nm := _rname(r)
+	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+
+const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part"}
+
 ## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
 ## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.
 ## Farm and campfire have no data key (the sim special-cases them by kind too).
@@ -461,7 +468,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		var o_r := int(rc["out"])
 		lines.append("%s waiting: %d/%d (+%d coming)" % [_rname(i_r).capitalize(), int(b.inp[i_r]),
 			int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)), int(b.inp_inc[i_r])])
-		lines.append("%d %s -> %d %s (%.0f s per worker)" % [int(rc.in_n), _rname(i_r), int(rc.out_n), _rname(o_r),
+		lines.append("%s -> %s (%.0f s per worker)" % [_nres(int(rc.in_n), i_r), _nres(int(rc.out_n), o_r),
 			float(rc.ticks) / Defs.TICK_RATE])
 		if int(b.inp[i_r]) + int(b.inp_inc[i_r]) < int(rc.in_n) and int(c.stock[i_r]) < int(rc.in_n):
 			lines.append("Needs %s in storage." % _rname(i_r))
@@ -479,7 +486,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 	var held: Array = []
 	for r in Defs.RES_COUNT:
 		if b.out[r] > 0:
-			held.append("%d %s" % [b.out[r], _rname(r)])
+			held.append(_nres(int(b.out[r]), r))
 	if not held.is_empty():
 		lines.append("Waiting for haulers: " + ", ".join(held))
 	return lines
@@ -499,9 +506,9 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var waiting: Array = []
 		for p in cr.ins:
 			var r := int(p[0])
-			ins.append("%d %s" % [int(p[1]), _rname(r)])
+			ins.append(_nres(int(p[1]), r))
 			var inc := int(b.inp_inc[r])
-			waiting.append("%d %s%s" % [int(b.inp[r]), _rname(r), " (+%d)" % inc if inc > 0 else ""])
+			waiting.append(_nres(int(b.inp[r]), r) + (" (+%d)" % inc if inc > 0 else ""))
 		var secs := float(cr.ticks) / Defs.TICK_RATE
 		match str(cr.out):
 			"deposit":
@@ -516,7 +523,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 			"fuel":
 				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
 			_:
-				lines.append("%s -> %d %s (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), _rname(int(cr.out)), secs])
+				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n), int(cr.out)), secs])
 		if not waiting.is_empty():
 			lines.append("Waiting: " + ", ".join(waiting))
 	if Power.is_node(b):

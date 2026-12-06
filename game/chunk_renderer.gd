@@ -421,6 +421,8 @@ func _find_colony() -> void:
 					colony = s.colony
 					break
 			n = n.get_parent()
+	if objects != null:
+		objects.roads = colony.roads if colony != null and "roads" in colony else null   # grass decor skips road tiles
 	_road_idx_n = -1
 	_spent.clear()
 	_blocked_n = -1

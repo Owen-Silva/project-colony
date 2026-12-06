@@ -32,6 +32,7 @@ const RECENT_MAX := 9
 const LOCKED_ALPHA := 0.4                # a locked menu / a recent building that still needs research
 const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
 const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
+const FLASH_S := 1.2                     # an opened menu's name flashes over its slot this long
 const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["console", "Console  (T)"],
 	["overview", "Overview  (Tab)"]]
 ## Art px kept free at the bottom of the screen for the bar (bottom margin 4 + bar 26 + gap 4): full screens
@@ -326,6 +327,18 @@ func show_hint(i: int) -> void:
 	hint_box.reset_size()
 	_hint_slot = i
 	_hint_t = HINT_S
+	hint_box.visible = true
+	_place_popups()
+
+## A press that opened (or ran) menu `i`: its key and name in the hint bubble over the slot for FLASH_S
+## (names otherwise show on hover only; the bubble is outside the draw cache, so nothing re-renders).
+func flash_name(i: int) -> void:
+	if registry == null or i < 0 or i >= SLOTS:
+		return
+	hint_label.text = "%d  %s" % [i + 1, String(registry.entry(i).get("name", ""))]
+	hint_box.reset_size()
+	_hint_slot = i
+	_hint_t = FLASH_S
 	hint_box.visible = true
 	_place_popups()
 

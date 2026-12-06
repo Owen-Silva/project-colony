@@ -1231,6 +1231,8 @@ func _draw_overlay() -> void:
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
+const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
+const HERO_HALO_PX := 3.0   # light rim around it
 const HERO_PTS := [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 static var _hero_poly := PackedVector2Array(HERO_PTS.slice(0, 4))
 static var _hero_line := PackedVector2Array(HERO_PTS)
@@ -1323,10 +1325,13 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 static func draw_hero(o, v, sim) -> void:
 	var ppt: float = v.ppt
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
-	var hs := maxf(5.0, ppt * 1.2)
+	var hs := maxf(HERO_MIN_PX, ppt * 1.2)     # integ4: never the old 5 px speck at far zooms
+	var hh := hs + HERO_HALO_PX
+	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
+	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water
 	o.draw_set_transform(hp, 0.0, Vector2(hs, hs))
 	o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
-	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 1.5 / hs)
+	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / hs)
 	o.draw_set_transform(Vector2.ZERO)
 
 # --- Waypoint marks (static: shared with the minimap) ----------------------------------------

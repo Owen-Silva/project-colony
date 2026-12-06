@@ -61,6 +61,8 @@ func _area(s, w: int, h: int, near = null) -> Vector2i:
 					return Vector2i(posmod(n.x + dx, Defs.WORLD_W), n.y + dy)
 	return Vector2i(-1, -1)
 
+var _road_only := false   # _area: only ground a road can go on
+
 func _clear(s, x: int, y: int, w: int, h: int, ht: Vector2i) -> bool:
 	var c = s.colony
 	for oy in h:
@@ -68,6 +70,8 @@ func _clear(s, x: int, y: int, w: int, h: int, ht: Vector2i) -> bool:
 			var p := Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy)
 			if not s.world.passable(p.x, p.y) or c.is_road(p.x, p.y):
 				return false
+			if _road_only and not Industry.road_ground(s.world, p.x, p.y):
+				return false                 # integ4: roads refuse bushes, rocks, trees, stumps, crops
 			if Defs.tile_dist(p, c.home) > Defs.COLONY_RADIUS - 2 or Defs.tile_dist(p, ht) <= 3:
 				return false
 	return true
@@ -608,7 +612,9 @@ func test_s3_roads_speed_up_walking_and_cost_stone(t) -> void:
 	var s = _sim(D.PEACEFUL, ["mining", "roads"])
 	var c = s.colony
 	_cheat(s, "give", ["stone", 60])
+	_road_only = true
 	var p := _area(s, 16, 1, c.home + Vector2i(14, 6))
+	_road_only = false
 	t.check(p.x != -1, "no straight stretch")
 	if p.x == -1:
 		return
@@ -634,7 +640,9 @@ func test_s3_roads_speed_up_walking_and_cost_stone(t) -> void:
 	# A building placed over road takes it up (refunded).
 	s.hero_x = c.home.x * Defs.SUB
 	s.hero_y = c.home.y * Defs.SUB
+	_road_only = true
 	var q := _area(s, 2, 2, c.home + Vector2i(-10, 6))
+	_road_only = false
 	_cmd(s, Commands.road(s.tick, q.x, q.y, q.x + 1, q.y + 1))   # L: 3 tiles, 2 under the footprint
 	t.check(c.roads.size() == 3, "L run %d tiles" % c.roads.size())
 	var stone1: int = c.stock[R.STONE]

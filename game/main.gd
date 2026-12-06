@@ -30,6 +30,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const Contract = preload("res://ui/contract.gd")
+const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
 const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")   # mapfog
 const TechScreen = preload("res://ui/tech_screen.gd")   # stage 3 research tree (R)
@@ -747,8 +748,11 @@ func press_menu(i: int) -> void:
 	_release_hands()
 	if storage_screen.is_open():
 		storage_screen.close()                  # not a bar menu: a menu key replaces it
-	if menus.press(i) == "locked":
+	var r: String = menus.press(i)
+	if r == "locked":
 		menu_bar.show_hint(i)
+	elif r == "opened" or r == "ran":
+		menu_bar.flash_name(i)                  # integ4: the menu's name over its slot (icons alone read poorly at 720p)
 	menu_bar.sync_open()
 
 ## More (slot 9): Options, Save, Controls, Console, Overview.
@@ -1390,6 +1394,8 @@ func road_error(t: Vector2i) -> String:
 		return "too far from the colony"
 	if not Defs.is_passable(sim.world.tile(t.x, t.y)) or sim.world.blocked.has(Defs.tkey(t.x, t.y)):
 		return "blocked"
+	if Industry.ROAD_COVER.has(sim.world.tile(t.x, t.y)):
+		return "clear the %s first" % Industry.ROAD_COVER[sim.world.tile(t.x, t.y)]
 	if int(c.stock[Defs.Res.STONE]) < Defs.ROAD_COST and int(c.stock[Defs.Res.CUT_STONE]) < Defs.ROAD_COST:
 		return "out of stone for roads"
 	return ""
