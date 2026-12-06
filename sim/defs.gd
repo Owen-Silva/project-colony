@@ -363,8 +363,9 @@ const DEPOSIT_AMOUNT_VAR := [0, 300, 400]                # ... plus up to this m
 ## ticks), power_use / power_gen (units), pole, well, deposit (must sit on a deposit), wood (burns),
 ## wears (machine wear). Cost arrays are RES_COUNT long:
 ## [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron, parts]
-const RESEARCH_TICKS := 900             # research hut: 2 planks + 1 cloth -> RESEARCH_PER_CYCLE points per 30 s
-const RESEARCH_PER_CYCLE := 5
+const RESEARCH_TICKS := 900             # research hut: 2 planks (+ 1 cloth, optional) -> RESEARCH_PER_CYCLE(_PLANKS) points per 30 s
+const RESEARCH_PER_CYCLE := 5               # ... with the optional cloth (the normal rate)
+const RESEARCH_PER_CYCLE_PLANKS := 3        # simfix2 (lead decision): planks alone research at this lower rate (seed 2 has no cloth)
 const MINE_TICKS := 180                 # one ore or coal per 6 s per miner
 const SMELT_TICKS := 150                # 1 iron ore + 1 coal -> 1 iron per 5 s
 const MACHINE_TICKS := 240              # 2 iron -> 1 part per 8 s (powered)
@@ -374,7 +375,7 @@ const GEN_FUEL_MAX := 180               # stokers stop at this many seconds of f
 const BUILDINGS_S3 := {
 	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
 		"tech": "", "wood": true,
-		"craft": {"ins": [[Res.PLANKS, 2], [Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "ticks": RESEARCH_TICKS},
+		"craft": {"ins": [[Res.PLANKS, 2]], "opt": [[Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "out_n_plain": RESEARCH_PER_CYCLE_PLANKS, "ticks": RESEARCH_TICKS},
 		"cat": "Industry", "desc": "Workers turn planks and cloth into research points for the current project."},
 	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
 		"tech": "mining", "wood": true, "deposit": true,
