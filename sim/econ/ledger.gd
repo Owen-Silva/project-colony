@@ -123,17 +123,132 @@ func _book(from: int, to: int, amt: int, tag: int, cause: int) -> void:
 ## Move exactly amt (>= 0) from one account to another. Balances may go negative (DISTRESS firms, the foreign
 ## account, an overdrawn treasury); callers that must not overdraw use pay_upto. Returns amt (0 if refused).
 func transfer(from: int, to: int, amt: int, tag: int, cause: int) -> int:
-	if amt < 0:
-		push_error("Ledger: negative transfer %d" % amt)
+	if amt <= 0 or from == to:
+		if amt < 0:
+			push_error("Ledger: negative transfer %d" % amt)
 		return 0
-	if amt == 0 or from == to:
-		return 0
-	if not _ok(from) or not _ok(to) or tag < 0 or tag >= DE.TAG_COUNT:
+	if from < 0 or to < 0 or from >= _open.size() or to >= _open.size() or _open[from] != 1 or _open[to] != 1 			or tag < 0 or tag >= DE.TAG_COUNT:
+		if _ok(from):
+			_ok(to)
 		return 0
 	_bal[from] -= amt
 	_bal[to] += amt
 	_book(from, to, amt, tag, cause)
 	return amt
+
+## One cleared good's payments in a single call (the market's hot path): buyer i owes pay[i], seller j is owed recv[j]
+## (equal sums; both lists ascending). Same balances and flows as calling transfer(buyer, seller, amt, tag, cause) pair
+## by pair in account order, each posting closing one side's amount. Fast path (every account open, nobody on both
+## sides): each buyer is debited and each seller credited once, flows booked per buyer, and the journal gets one
+## batch entry (from = to = DE.ACC_BATCH). Otherwise the pairwise walk runs (a buyer that is also a seller pays
+## itself nothing; a closed account moves nothing). Tag/cause: per buyer from tags/causes when given, else tag/cause.
+func settle(buyers: PackedInt64Array, pay: PackedInt64Array, sellers: PackedInt64Array, recv: PackedInt64Array,
+		tag: int, cause: int, tags: PackedInt64Array = PackedInt64Array(), causes: PackedInt64Array = PackedInt64Array()) -> void:
+	var nb := buyers.size()
+	var ns := sellers.size()
+	if nb == 0 or ns == 0:
+		return
+	var per_buyer := not tags.is_empty()
+	var nacc := _open.size()
+	const FD := DE.PER_DAY * DE.TAG_COUNT
+	const FQ := DE.PER_QUARTER * DE.TAG_COUNT
+	const FY := DE.PER_YEAR * DE.TAG_COUNT
+	var fast := per_buyer or (tag >= 0 and tag < DE.TAG_COUNT)
+	var total := 0
+	for i in nb:
+		var x: int = pay[i]
+		if x == 0:
+			continue
+		var acct: int = buyers[i]
+		var k := sellers.bsearch(acct)
+		if x < 0 or acct < 0 or acct >= nacc or _open[acct] != 1 or (k < ns and sellers[k] == acct) 				or (per_buyer and (tags[i] < 0 or tags[i] >= DE.TAG_COUNT)):
+			fast = false
+			break
+		total += x
+	if fast:
+		for j in ns:
+			var acct: int = sellers[j]
+			if recv[j] != 0 and (recv[j] < 0 or acct < 0 or acct >= nacc or _open[acct] != 1):
+				fast = false
+				break
+	if fast:
+		if total == 0:
+			return
+		for i in nb:
+			var x: int = pay[i]
+			if x == 0:
+				continue
+			_bal[buyers[i]] -= x
+			if per_buyer:
+				var tg: int = tags[i]
+				_flow[FD + tg] += x
+				_flow[FQ + tg] += x
+				_flow[FY + tg] += x
+		if not per_buyer:
+			_flow[FD + tag] += total
+			_flow[FQ + tag] += total
+			_flow[FY + tag] += total
+		for j in ns:
+			_bal[sellers[j]] += recv[j]
+		var jx := _jhead * JF
+		journal[jx] = now_h
+		journal[jx + 1] = DE.ACC_BATCH
+		journal[jx + 2] = DE.ACC_BATCH
+		journal[jx + 3] = total
+		journal[jx + 4] = tags[0] if per_buyer else tag
+		journal[jx + 5] = causes[0] if per_buyer else cause
+		_jhead += 1
+		if _jhead == DE.JOURNAL_CAP:
+			_jhead = 0
+		if _jn < DE.JOURNAL_CAP:
+			_jn += 1
+		return
+	var i := 0
+	var j := 0
+	var bi: int = pay[0]
+	var sj: int = recv[0]
+	while i < nb and j < ns:
+		if bi == 0:
+			i += 1
+			if i < nb:
+				bi = pay[i]
+			continue
+		if sj == 0:
+			j += 1
+			if j < ns:
+				sj = recv[j]
+			continue
+		var amt: int = mini(bi, sj)
+		bi -= amt
+		sj -= amt
+		var from: int = buyers[i]
+		var to: int = sellers[j]
+		if from == to or amt < 0:
+			if amt < 0:
+				push_error("Ledger: negative transfer %d" % amt)
+			continue
+		var tg: int = tags[i] if per_buyer else tag
+		if from < 0 or to < 0 or from >= nacc or to >= nacc or _open[from] != 1 or _open[to] != 1 or tg < 0 or tg >= DE.TAG_COUNT:
+			if _ok(from):
+				_ok(to)
+			continue
+		_bal[from] -= amt
+		_bal[to] += amt
+		_flow[FD + tg] += amt
+		_flow[FQ + tg] += amt
+		_flow[FY + tg] += amt
+		var jx := _jhead * JF
+		journal[jx] = now_h
+		journal[jx + 1] = from
+		journal[jx + 2] = to
+		journal[jx + 3] = amt
+		journal[jx + 4] = tg
+		journal[jx + 5] = causes[i] if per_buyer else cause
+		_jhead += 1
+		if _jhead == DE.JOURNAL_CAP:
+			_jhead = 0
+		if _jn < DE.JOURNAL_CAP:
+			_jn += 1
 
 ## Move up to amt, never taking the payer below zero. Returns the amount moved.
 func pay_upto(from: int, to: int, amt: int, tag: int, cause: int) -> int:
@@ -198,7 +313,7 @@ func money_supply() -> int:
 func flow(tag: int, period: int) -> int:
 	return _flow[period * DE.TAG_COUNT + tag]
 
-## Close a period: copy the running row into its "previous" row and zero it. The facade calls these at slot 7.
+## Close a period: copy the running row into its "previous" row and zero it. The facade calls these at slot 10.
 func roll(period: int) -> void:
 	var base := period * DE.TAG_COUNT
 	var prev := (period + 1) * DE.TAG_COUNT

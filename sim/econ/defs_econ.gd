@@ -7,7 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 
 # --- Time (model 2) ------------------------------------------------------------------------------------------
 const HOUR_TICKS := 750                 # Defs.DAY_TICKS / 24: one econ hour = 25 real s at 1x
-const SLOTS := 8                        # an hour's work is sliced over ticks 0..7 of the hour
+const SLOTS := 11                       # an hour's work is sliced over ticks 0..10 of the hour (one slot per tick)
 const HOURS_PER_DAY := 24
 const QUARTER_DAYS := 3
 const YEAR_DAYS := 12                   # (unsure) 12 days = 2 real hours at 1x
@@ -34,6 +34,7 @@ const OFFICIAL_SLOTS := 32
 const ACC_FIRM := 48                    # + fid
 const ACC_FIXED := 48                   # accounts below this always exist
 const JOURNAL_CAP := 1024               # ledger journal ring (view/debug only, never saved)
+const ACC_BATCH := -2                   # journal only: a market batch (many buyers -> many sellers, one cleared good)
 
 ## Flow periods for ledger.flow(tag, period).
 const PER_DAY := 0
@@ -289,6 +290,9 @@ static func chain_order() -> PackedInt32Array:
 				out.append(g)
 	return out
 
+## A stage-1..3 recipe makes ~200 planks a worker-day (a hand-run workshop); the economy scales it to this share.
+const RECIPE_UPD_SCALE_BP := 2500
+
 ## Units one worker makes per day in sector si: from the Defs recipe when the building has one, else the table.
 static func units_per_worker_day(si: int) -> int:
 	var s: Dictionary = SECTORS[si]
@@ -297,7 +301,7 @@ static func units_per_worker_day(si: int) -> int:
 		var rc: Dictionary = b.recipe
 		var ticks := int(rc.get("ticks", 0))
 		if ticks > 0:
-			return maxi(1, Defs.DAY_TICKS * int(rc.get("out_n", 1)) / ticks)
+			return maxi(1, Defs.DAY_TICKS * int(rc.get("out_n", 1)) / ticks * RECIPE_UPD_SCALE_BP / BP)
 	return int(s.upd)
 
 ## Inputs of sector si as [[good, mu per unit out]]: from the Defs recipe (single input) when there is one.

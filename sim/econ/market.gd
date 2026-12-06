@@ -7,7 +7,6 @@ extends "res://sim/econ/econ_module.gd"
 ## each price by shortage, glut, cost push and competition, every term traced to a DE.Cause. No floats, no RNG.
 
 # --- L2 tunables. PROPOSED for defs_econ.gd (L1 owns DE); kept here until L1 moves them (exact lines in the L2 report).
-const RECIPE_UPD_SCALE_BP := 2500     # recipe-derived units per worker-day x this (stage recipes give ~200 planks/day)
 const COVER_TARGET_D := 3             # days of sales the market wants on offer
 const K_SHORT_BP := 400               # move_bp per 100 % unmet demand (model 0.04)
 const K_GLUT_BP := 200                # move_bp per 100 % glut (model 0.02)
@@ -46,7 +45,7 @@ var ordered_d := PackedInt64Array()   # today: units wanted
 var added_d := PackedInt64Array()     # today: units consigned
 var hh_d := PackedInt64Array()        # today: units sold to households
 var dcat_d := PackedInt64Array()      # today: units wanted by category
-var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 7 after the slot-6 roll)
+var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 10 after the slot-7 roll)
 var hh_pd := PackedInt64Array()
 var val_pd := PackedInt64Array()      # previous day: household spend by class on goods (mills)
 var val_d := PackedInt64Array()
@@ -116,7 +115,8 @@ func _derive() -> void:
 		if g >= 0 and _sec[g] < 0:
 			_sec[g] = si
 
-## Charter prices = valued recipes at the scaled output (DE.base_prices with RECIPE_UPD_SCALE_BP applied).
+## Charter prices = valued recipes at the scaled output (DE.base_prices; the recipe scale lives in
+## DE.units_per_worker_day).
 func charter_init(_inp: Dictionary) -> void:
 	prices = base_prices(DE.WAGE_LAB_START)
 	ref_cost = F.zeros(DE.G)
@@ -124,35 +124,13 @@ func charter_init(_inp: Dictionary) -> void:
 		ref_cost[g] = maxi(DE.PRICE_MIN, prices[g] * DE.BP / (DE.BP + DE.MARKUP_BP))
 	_push_ph()
 
-## Units one worker makes per day in sector si (recipe-derived ones scaled by RECIPE_UPD_SCALE_BP).
-## When L1 applies the scale inside DE.units_per_worker_day, drop the scaling here.
+## Units one worker makes per day in sector si (= DE.units_per_worker_day; kept for callers of the L2 name).
 static func upd(si: int) -> int:
-	var u := DE.units_per_worker_day(si)
-	var b = DE.Defs.BUILDINGS.get(DE.SECTORS[si].kind)
-	if typeof(b) == TYPE_DICTIONARY and typeof(b.get("recipe")) == TYPE_DICTIONARY:
-		u = maxi(1, u * RECIPE_UPD_SCALE_BP / DE.BP)
-	return u
+	return DE.units_per_worker_day(si)
 
 ## Valued recipes (labour + materials) x (1 + MARKUP) at labour wage w_lab, in chain order (model 11.1).
 static func base_prices(w_lab: int) -> PackedInt64Array:
-	var p := PackedInt64Array()
-	p.resize(DE.G)
-	for g in DE.G:
-		p[g] = int(DE.GOOD_BASE[g])
-	for g in DE.chain_order():
-		var si := -1
-		for i in DE.SECTORS.size():
-			if DE.SECTORS[i].out == DE.GOOD_IDS[g]:
-				si = i
-				break
-		if si < 0:
-			continue
-		var cost := DE.sector_wage(si, w_lab) / upd(si)
-		for pair in DE.sector_inputs(si):
-			if int(pair[0]) >= 0:
-				cost += p[int(pair[0])] * int(pair[1]) / 1000
-		p[g] = maxi(DE.PRICE_MIN, cost * (DE.BP + DE.MARKUP_BP) / DE.BP)
-	return p
+	return DE.base_prices(w_lab)
 
 # --- Public API ----------------------------------------------------------------------------------------------------
 
@@ -246,28 +224,49 @@ func clear_b2b_hour(_h: int) -> void:
 		return
 	var queue := bq
 	bq = PackedInt64Array()
-	var by_g: Array = []
+	var led = econ().ledger
+	var nq := queue.size() / 4
+	# Bids grouped by good, queue order kept within a good (counting sort: no per-good array copies).
+	var start := F.zeros(DE.G + 1)
+	for k in nq:
+		start[queue[k * 4] + 1] += 1
 	for g in DE.G:
-		by_g.append(PackedInt64Array())
-	for i in range(0, queue.size(), 4):
-		var lst: PackedInt64Array = by_g[queue[i]]
-		lst.append(i)
-		by_g[queue[i]] = lst
+		start[g + 1] += start[g]
+	var pos := start.duplicate()
+	var ord := PackedInt64Array()
+	ord.resize(nq)
+	for k in nq:
+		var g: int = queue[k * 4]
+		ord[pos[g]] = k * 4
+		pos[g] += 1
 	for g in _chain:
+		var lo: int = start[g]
+		var hi: int = start[g + 1]
+		if hi <= lo:
+			continue
+		var p: int = prices[g]
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
-		for i in by_g[g]:
+		for k in range(lo, hi):
+			var i: int = ord[k]
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
-			var k := buyers.size()
-			while k > 0 and buyers[k - 1] > acct:
-				k -= 1
-			buyers.insert(k, acct)
-			qty.insert(k, _afford(acct, queue[i + 2], prices[g]))
-			cats.insert(k, queue[i + 3])
-		if buyers.is_empty():
-			continue
+			var want: int = queue[i + 2]
+			if acct != DE.ACC_GOV and acct != DE.ACC_FOREIGN and p > 0:      # _afford with the ledger cached
+				want = clampi(led.bal(acct) / p, 0, want)
+			var n := buyers.size()
+			var at := n
+			while at > 0 and buyers[at - 1] > acct:
+				at -= 1
+			if at == n:
+				buyers.append(acct)
+				qty.append(want)
+				cats.append(queue[i + 3])
+			else:
+				buyers.insert(at, acct)
+				qty.insert(at, want)
+				cats.insert(at, queue[i + 3])
 		var got := clear_batch(g, buyers, qty, -1, cats)
 		for j in buyers.size():
 			if got[j] > 0:
@@ -310,33 +309,31 @@ func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: i
 	var a: PackedInt64Array = sel[g]
 	var q: PackedInt64Array = selq[g]
 	var out: PackedInt64Array = q.duplicate() if sold == S else F.alloc_largest_remainder(sold, q)
-	for j in q.size():
+	var p: int = prices[g]
+	var ns := q.size()
+	var recv := PackedInt64Array()
+	recv.resize(ns)
+	for j in ns:
 		q[j] -= out[j]
+		recv[j] = out[j] * p
 	selq[g] = q
 	sup_tot[g] -= sold
-	# Net the payments: walk buyers and sellers in account order, each transfer closes one side's amount.
-	var led = econ().ledger
-	var p: int = prices[g]
-	var i := 0
-	var j := 0
-	var bi: int = got[0] * p
-	var sj: int = out[0] * p
-	while i < nb and j < a.size():
-		if bi == 0:
-			i += 1
-			if i < nb:
-				bi = got[i] * p
-			continue
-		if sj == 0:
-			j += 1
-			if j < a.size():
-				sj = out[j] * p
-			continue
-		var amt: int = mini(bi, sj)
-		var ci2: int = cat if cat >= 0 else cats[i]
-		led.transfer(buyers[i], a[j], amt, _CAT_TAG[ci2], _CAT_CAUSE[ci2])
-		bi -= amt
-		sj -= amt
+	var pay := PackedInt64Array()
+	pay.resize(nb)
+	for i in nb:
+		pay[i] = got[i] * p
+	# Net the payments: buyers and sellers in account order, each posting closes one side's amount (ledger.settle).
+	if cat >= 0:
+		econ().ledger.settle(buyers, pay, a, recv, _CAT_TAG[cat], _CAT_CAUSE[cat])
+	else:
+		var tags := PackedInt64Array()
+		var causes := PackedInt64Array()
+		tags.resize(nb)
+		causes.resize(nb)
+		for i in nb:
+			tags[i] = _CAT_TAG[cats[i]]
+			causes[i] = _CAT_CAUSE[cats[i]]
+		econ().ledger.settle(buyers, pay, a, recv, -1, -1, tags, causes)
 	return got
 
 ## Household checkout for a batch of class accounts with the goods value each just bought: the retail margin is

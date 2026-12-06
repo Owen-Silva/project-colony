@@ -1,6 +1,6 @@
 extends RefCounted
 ## Economy facade (ECON_CONTRACT 3-4). One instance per colony (`colony.econ`). Owns the module instances, the hour
-## schedule sliced over sim ticks 0..7 of each econ hour, the charter, commands, save/load, the state hash, the UI
+## schedule sliced over sim ticks 0..DE.SLOTS-1 of each econ hour, the charter, commands, save/load, the state hash, the UI
 ## snapshot and the invariant checks. Pure function of (state, commands, tick): no floats, no RNG, no wall clock.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -52,7 +52,7 @@ var _mods: Array = []
 # Saved state.
 var _chartered := false
 var h := 0                       # econ hours completed since the charter
-var phase_next := 0              # next slot (0..7) of the current hour
+var phase_next := 0              # next slot (0..DE.SLOTS-1) of the current hour
 var world_seed := 0
 var difficulty := 1
 var charter_tick := 0
@@ -147,7 +147,7 @@ func _derive_jobs(x: Dictionary) -> void:
 
 # --- Tick and schedule (ECON_CONTRACT 4) -------------------------------------------------------------------------
 
-## Call every sim tick with the sim tick. Runs slot t % 750 when it is the next due slot (0..7), else returns.
+## Call every sim tick with the sim tick. Runs slot t % 750 when it is the next due slot (0..DE.SLOTS-1), else returns.
 func tick(p_sim, t: int) -> void:
 	if not _chartered:
 		return
@@ -158,7 +158,7 @@ func tick(p_sim, t: int) -> void:
 	_run_slot(s)
 	sim = null
 
-## Run one whole hour (all 8 slots) back to back: the harness and tests. Needs slot 0 to be due.
+## Run one whole hour (all DE.SLOTS slots) back to back: the harness and tests. Needs slot 0 to be due.
 func hour(p_sim) -> void:
 	if not _chartered:
 		return
@@ -188,6 +188,8 @@ func _run_slot(s: int) -> void:
 	var d := h / DE.HOURS_PER_DAY
 	var q := h / DE.HOURS_PER_QUARTER
 	ledger.now_h = h
+	# One slot per sim tick (ticks 0..SLOTS-1 of the hour); the day-end work is spread so no tick carries it all.
+	# The call order is the model's (4.1): splitting it over ticks changes no result.
 	match s:
 		0:
 			_drain_shocks()
@@ -215,12 +217,16 @@ func _run_slot(s: int) -> void:
 		6:
 			if day_end:
 				labor.match_day(d)
+		7:
+			if day_end:
 				market.update_prices_day(d)
+		8:
+			if day_end:
 				households.day_close(d)
 				contracts.day(d)
 			if q_end:
 				contracts.quarter(q)
-		7:
+		9:
 			if day_end:
 				bank.day_close(d)
 				gov.day_close(d)
@@ -231,6 +237,7 @@ func _run_slot(s: int) -> void:
 				exchange.quarter(q)
 			if y_end:
 				stats.year_close(h / DE.HOURS_PER_YEAR)
+		10:
 			stats.hour_close(h)
 			news.scan_hour(h)
 			if day_end:
@@ -389,7 +396,7 @@ func why(id: int) -> Array:
 	return stats.why(id)
 
 ## Read-only dict for the UI (ECON_CONTRACT 8). Rebuilt at most once per econ hour (lazily, on the first read after
-## slot 7, a charter, a command or a load). Never mutate it.
+## slot 10, a charter, a command or a load). Never mutate it.
 func snapshot() -> Dictionary:
 	if _snap_dirty:
 		_snap = _build_snapshot()

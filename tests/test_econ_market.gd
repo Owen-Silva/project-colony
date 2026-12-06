@@ -653,9 +653,15 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 		for c in DE.WORK_CLS:
 			want.append(int(DE.SECTORS[si].jobs) * 4 * int(mix[c]) / DE.BP)
 		jobs.append(want)
+	# Every slot (= one sim tick) is timed on its own: the hour's cost is their sum, the worst tick is the max.
 	var samples := PackedInt64Array()
+	var slot_max := F.zeros(DE.SLOTS)
+	var slot_sum := F.zeros(DE.SLOTS)
+	var worst_tick := 0
 	var ct: int = e.ledger.charter_total
-	for hh in H * 4:
+	const WARM := H * 2
+	const HOURS := H * 8
+	for hh in HOURS:
 		if hh % H == 0:
 			_payroll(e)
 			for i in accts.size():
@@ -668,17 +674,29 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 			for pair in ins[i]:
 				m.take_filled(accts[i], int(pair[0]))
 				m.bid(accts[i], int(pair[0]), 20 + i % 15, DE.CAT_INPUT)
-		var t0 := Time.get_ticks_usec()
-		e.hour(host)
-		var dt := Time.get_ticks_usec() - t0
-		if hh >= H * 2:
-			samples.append(dt)
+		var tot := 0
+		for sl in DE.SLOTS:
+			var t0 := Time.get_ticks_usec()
+			e.run_next_slot(host)
+			var dt := Time.get_ticks_usec() - t0
+			tot += dt
+			if hh >= WARM:
+				slot_max[sl] = maxi(slot_max[sl], dt)
+				slot_sum[sl] += dt
+				worst_tick = maxi(worst_tick, dt)
+		if hh >= WARM:
+			samples.append(tot)
 	var s := samples.duplicate()
 	s.sort()
 	var avg := F.sum(s) / maxi(1, s.size())
 	var p99: int = s[(s.size() - 1) * 99 / 100]
 	var mx: int = s[s.size() - 1]
-	print("PROFILE L2 avg_us=%d p99_us=%d max_us=%d (n=%d hours, 200 firms, pop %d)" % [avg, p99, mx, s.size(), e.households.pop_total()])
+	var per_slot := ""
+	for k in DE.SLOTS:
+		per_slot += " %d:%d/%d" % [k, slot_sum[k] / maxi(1, s.size()), slot_max[k]]
+	print("PROFILE L2 avg_us=%d p99_us=%d max_us=%d worst_tick_us=%d (n=%d hours, 200 firms, pop %d) slot avg/max us:%s hash=%d" % [
+		avg, p99, mx, worst_tick, s.size(), e.households.pop_total(), per_slot, e.state_hash()])
 	t.check(e.check_invariants().is_empty() and e.ledger.money_supply() == ct, "invariants after the profile run: %s" % str(e.check_invariants()))
 	t.check(e.ledger.flow(DE.Tag.SALE_B2B, DE.PER_YEAR) > 0 and e.ledger.flow(DE.Tag.SALE_CONSUMER, DE.PER_YEAR) > 0, "goods traded")
 	t.check(avg < 1000, "econ hour avg %d us >= 1000 us budget (p99 %d, max %d)" % [avg, p99, mx])
+	t.check(worst_tick < 500, "worst single econ tick %d us >= 500 us budget (slot avg/max:%s)" % [worst_tick, per_slot])

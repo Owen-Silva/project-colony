@@ -37,7 +37,7 @@ func set_auto_award(on: bool, mode: String) -> void:
 	auto_on = on
 	auto_mode = mode
 
-## Slot 6 at day end (deliveries) / quarter end (awards). STUB: nothing.
+## Slot 8 at day end (deliveries) / quarter end (awards). STUB: nothing.
 func day(_d: int) -> void:
 	pass
 
