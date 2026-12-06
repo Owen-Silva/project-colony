@@ -21,7 +21,33 @@ func _new_econ(seed: int = 7, pop: int = 2000, checks: bool = true) -> Array:
 	var e = Econ.new()
 	e.debug_checks = checks
 	var why: String = e.charter(host.colony.econ_charter_input(), 0)
+	_passive_state(e, host)
 	return [e, host, why]
+
+## These scenarios consign every unit and pay a synthetic payroll themselves: they were written against L2's stub
+## state, so the real state (L4) stays passive here: the charter's public posts stay on the labour board at the charter
+## wage, no public wages or benefits are paid, no public post is re-offered, and the state office keeps the stub
+## colony's stock (L4 is tested in test_econ_l4*.gd). F7 (zero public wages and benefit, reserve = stock) did this
+## until the real state re-offered its posts at the zeroed wage (_pub_posts, _pay_review) and labour's "a job paying ~0
+## draws nobody" emptied them: the two labour scenarios then saw no quits from the low payer.
+class PassiveGov extends "res://sim/econ/government.gd":
+	func day_payroll_tax(_d: int) -> void:
+		pass
+	func day_close(_d: int) -> void:
+		pass
+	func hour(_h: int) -> void:
+		pass
+
+func _passive_state(e, _host = null) -> void:
+	var real = e.gov
+	var g = PassiveGov.new()
+	g.bind(e)
+	g.reset()
+	g.from_dict(real.to_dict())
+	var i: int = e._mods.find(real)
+	if i >= 0:
+		e._mods[i] = g
+	e.gov = g
 
 ## Opens a firm of `kind` and returns its ledger account.
 func _firm(e, kind: String) -> int:
@@ -640,6 +666,7 @@ func _det_hour(e, host, accts: Array, hh: int) -> void:
 func _reload(e):
 	var e2 = Econ.new()
 	e2.from_dict(JSON.parse_string(JSON.stringify(e.to_dict())))
+	_passive_state(e2)
 	return e2
 
 func test_econ_market_determinism_and_reload(t) -> void:
@@ -785,6 +812,10 @@ func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 	var over_msg := ""
 	var bad_i1 := 0
 	var interest := 0
+	# FIN_CRISIS records are read as they come: with the real modules the town logs ~17 records a day, so a 60-day
+	# run overruns the 512-record news ring and the first quarter's crisis line is gone by the end.
+	var crisis := 0
+	var seen: int = news0
 	for hh in H * 60:
 		syn.before_hour(e)
 		e.hour(host)
@@ -804,10 +835,10 @@ func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 			bad_i1 += 1
 		if hh % H == 0:
 			interest += lg.flow(DE.Tag.INTEREST_LOAN, DE.PER_PREV_DAY)
-	var crisis := 0
-	for n in _news(e, DE.NewsKind.FIN_CRISIS, 0, news0):
-		if int(n.cause) == DE.Cause.CREDIT_TIGHT:
-			crisis += 1
+			for n in _news(e, DE.NewsKind.FIN_CRISIS, 0, seen):
+				if int(n.cause) == DE.Cause.CREDIT_TIGHT:
+					crisis += 1
+			seen = e.news.seq()
 	t.check(first_bond_h > 0, "the deficit is financed by bonds (first issue at hour %d)" % first_bond_h)
 	t.check(over == 0, "no bond issued past 150 %% of GDP (%d times; %s)" % [over, over_msg])
 	t.check(bad_i1 == 0 and e.inv_fail == 0, "I1 after every stand-in hour (%d bad, inv_fail %d %s)" % [bad_i1, e.inv_fail, e.inv_first])
