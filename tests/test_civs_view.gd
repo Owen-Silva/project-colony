@@ -495,7 +495,17 @@ const DERELICT_NAME := "^(.*/(a|r\\d*|rb\\d+|hr|vr|postr|rubble|[wo]\\d+)|prop/(
 func scene_test_civs_layer_derelict_art_lazy(t) -> void:
 	var s = Sim.new()
 	s.new_game(77)
-	var sid := _town_sid(s)
+	var sid := -1                                   # a settlement every building of which is lived in
+	var ks: Array = s.civs.sets.keys()
+	ks.sort()
+	for k in ks:
+		var l0: Dictionary = s.civs.layout(k)
+		if not l0.is_empty() and l0.buildings.size() >= 4 and not bool(l0.ruins) and int(l0.occupied) >= l0.buildings.size():
+			sid = k
+			break
+	t.check(sid >= 0, "seed 77 has a fully lived-in settlement")
+	if sid < 0:
+		return
 	var st: Dictionary = s.civs.sets[sid]
 	var m := _make(t, s)
 	var layer = m[0]
