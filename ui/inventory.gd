@@ -25,7 +25,7 @@ const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min wi
 ## Section headings on parchment: palette BRASS[0], dark brown, ~7.6:1 on the cream (the old pale amber was ~1:1).
 const HEADING := Color("#5e3424")
 const SEP := "  |  "             # ASCII separator: the pixel font has no middle dot (it drew as tofu)
-const MARGIN := Vector2(16, 10)  # art px kept clear around the panel
+const MARGIN := Vector2(8, 10)   # art px kept clear around the panel (8 at the sides: room for 7 category blocks)
 const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
 const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
 const BLOCK_GAP := 8             # art px between category blocks side by side (tiles in a block: 4)
@@ -68,8 +68,8 @@ var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
 var _blocks: Array = []          # per category: {"flow": HFlowContainer, "w": Array of tile widths (art px)}
 var _packed_w := -1.0            # catalog width (art px) the block shapes were packed for
-var _packed_h := -1.0
 var _packed_k := 0
+var _fit_k := 0                  # the ui scale fit_to last sized the panel for (the scroll's px size follows it)
 
 static var _icons := {}
 static var _goods: Array = []
@@ -207,6 +207,7 @@ func _on_viewport_resized() -> void:
 ## the art-px spacings that the theme scaler doesn't cover. The catalog scrolls (themed bar) when it overflows.
 func fit_to(vp: Vector2) -> void:
 	var k := GameTheme.scale_for(vp)
+	_fit_k = k
 	var art := (vp / float(k) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
 	panel.custom_minimum_size = (art * k).floor()
 	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
@@ -221,7 +222,7 @@ func fit_to(vp: Vector2) -> void:
 	var sb := panel.get_theme_stylebox(&"panel")
 	if sb != null:
 		frame = (sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)) / float(k)
-	_pack_blocks(art.x - frame - maxf(150.0, _side.get_combined_minimum_size().x / float(k)) - 7 - SCROLLBAR_W, INF, k)
+	_pack_blocks(art.x - frame - maxf(150.0, _side.get_combined_minimum_size().x / float(k)) - 7 - SCROLLBAR_W, k)
 	for i in _slot_names.size():
 		var ic := _slot_icons[i] as TextureRect
 		ic.offset_left = 3 * k; ic.offset_top = 2 * k; ic.offset_right = -3 * k; ic.offset_bottom = -6 * k
@@ -478,20 +479,18 @@ func _build_catalog() -> void:
 			flow.add_child(_make_tile(e))
 
 func _on_scroll_resized() -> void:
-	var k := float(maxi(1, GameTheme.ui_scale))
-	_pack_blocks((scroll.size.x - scroll.get_v_scroll_bar().custom_minimum_size.x) / k, scroll.size.y / k, int(k))
+	var k := float(maxi(1, _fit_k if _fit_k > 0 else GameTheme.ui_scale))   # not ui_scale: main may update it later in a resize
+	_pack_blocks((scroll.size.x - scroll.get_v_scroll_bar().custom_minimum_size.x) / k, int(k))
 
-## Shape the category blocks for a catalog `cw` x `ch` art px: each block picks how many tiles a row holds
-## (all, 5 or half; never one per row) so the blocks, flowing like the HFlowContainer does, fit without
-## scrolling with the fewest extra tile rows; if nothing fits, the shortest stack (it scrolls). ch INF =
-## not laid out yet. Runs from fit_to and the scroll's resized signal only, cached by size and scale.
-func _pack_blocks(cw: float, ch: float, k: int) -> void:
+## Shape the category blocks for a catalog `cw` art px wide: each block picks how many tiles a row holds
+## (all, 5 or half; never one per row) so the blocks, flowing like the HFlowContainer does, stack as short
+## as possible (ties: fewest tile rows, i.e. the natural shapes). Depends on the width only, so the
+## estimate in fit_to and the real size (scroll resized) agree. Cached by width and scale.
+func _pack_blocks(cw: float, k: int) -> void:
 	cw = floorf(cw)
-	ch = floorf(ch) if ch < INF else 1.0e9
-	if cw <= 0.0 or (cw == _packed_w and ch == _packed_h and k == _packed_k) or _blocks.is_empty():
+	if cw <= 0.0 or (cw == _packed_w and k == _packed_k) or _blocks.is_empty():
 		return
 	_packed_w = cw
-	_packed_h = ch
 	_packed_k = k
 	var opts: Array = []                       # per block: Array of [width, rows]
 	for b in _blocks:
@@ -516,7 +515,6 @@ func _pack_blocks(cw: float, ch: float, k: int) -> void:
 	var best: Array = pick.duplicate()
 	var best_h := INF
 	var best_r := 1 << 30
-	var best_fit := false
 	while true:
 		var h := 0.0
 		var x := -1.0
@@ -534,16 +532,7 @@ func _pack_blocks(cw: float, ch: float, k: int) -> void:
 				x = float(o[0])
 				line_r = int(o[1])
 		h += _block_h(line_r)
-		var fit := h <= ch + 0.5
-		var better := false
-		if fit != best_fit:
-			better = fit
-		elif fit:
-			better = rows < best_r or (rows == best_r and h < best_h - 0.5)
-		else:
-			better = h < best_h - 0.5 or (absf(h - best_h) <= 0.5 and rows < best_r)
-		if better:
-			best_fit = fit
+		if h < best_h - 0.5 or (absf(h - best_h) <= 0.5 and rows < best_r):
 			best_h = h
 			best_r = rows
 			best = pick.duplicate()

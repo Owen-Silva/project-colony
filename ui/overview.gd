@@ -8,7 +8,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 
-const AMBER := Color(1.0, 0.82, 0.45)
+const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
 
 var root: Control

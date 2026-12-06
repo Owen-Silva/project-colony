@@ -31,6 +31,9 @@ var take10: Array = []
 var row_cells: Array = []        # per resource: every cell of its row in both columns (hidden when empty)
 var _sim = null
 var _open := false
+var rows_scroll: ScrollContainer  # the two columns; scrolls when every resource row is shown on a short screen
+var _cols: Control
+var _fit_key := ""                # visible rows + viewport the scroll height was fitted for
 
 func _init() -> void:
 	layer = 8
@@ -65,9 +68,16 @@ func _init() -> void:
 	top.add_child(gap)
 	_label(top, "Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
 
+	rows_scroll = ScrollContainer.new()
+	rows_scroll.name = "RowsScroll"
+	rows_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rows_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	col.add_child(rows_scroll)
 	var cols := HBoxContainer.new()
+	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(cols, 7)
-	col.add_child(cols)
+	rows_scroll.add_child(cols)
+	_cols = cols
 	var goods: Array = []          # icons come from Inventory.good_icon (placeholders for undrawn goods)
 	pack_head = _column(cols, "Pack", goods, pack_count, dep1, dep_all, "Deposit 1", "Deposit all", "Pack_")
 	store_head = _column(cols, "Storage", goods, store_count, take1, take10, "Take 1", "Take 10", "Store_")
@@ -144,6 +154,7 @@ func refresh(sim) -> void:
 		(take1[r] as Button).disabled = not has or s <= 0 or room <= 0
 		(take10[r] as Button).disabled = not has or s <= 0 or room <= 0
 	deposit_all_btn.disabled = not has or total <= 0
+	_fit_rows()
 	for arr in [dep1, dep_all, take1, take10, [deposit_all_btn]]:
 		for btn in arr:
 			(btn as Button).focus_mode = Control.FOCUS_NONE if (btn as Button).disabled else Control.FOCUS_ALL
@@ -237,3 +248,19 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	GameTheme.set_min(b, (Vector2(0, 34)) / 2.0)
 	parent.add_child(b)
 	return b
+
+## Height of the rows' scroll: all rows when they fit the screen, else what's left of it (15 resources
+## no longer fit 720p). Recomputed only when the visible rows or the screen size change.
+func _fit_rows() -> void:
+	if not root.is_inside_tree():
+		return
+	var vp := root.get_viewport_rect().size
+	var key := "%s|%d" % [vp, _cols.get_combined_minimum_size().y]
+	if key == _fit_key:
+		return
+	_fit_key = key
+	var want := _cols.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - rows_scroll.custom_minimum_size.y
+	var avail := vp.y - other - GameTheme.px(8)
+	rows_scroll.custom_minimum_size = Vector2(0, maxf(GameTheme.px(40), minf(want, avail)))
+	rows_scroll.get_v_scroll_bar().custom_minimum_size.x = GameTheme.px(Inventory.SCROLLBAR_W)   # themed bar, as the inventory
