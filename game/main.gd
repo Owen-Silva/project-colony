@@ -139,6 +139,7 @@ var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var minimap                   # game/minimap.gd (map lane) or null
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var command                   # lane command: game/command_mode.gd (V: free camera, area tools)
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -185,6 +186,8 @@ func _ready() -> void:
 	hero_sprite = colony_view.hero_node
 	selection = preload("res://game/selection_layer.gd").new()   # lane orders
 	selection.setup(self)
+	command = preload("res://game/command_mode.gd").new()   # lane command:
+	command.setup(self)
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -373,6 +376,8 @@ func _process(delta: float) -> void:
 	render_px = Vector2(rx / SUB_PER_PX, ry / SUB_PER_PX)   # (float32 only for the debug copy)
 	var px := rx / SUB_PER_PX
 	var py := ry / SUB_PER_PX
+	if command != null and command.steering():   # lane command: the free camera (origin, chunks, cam_ux follow it)
+		var cp: Vector2 = command.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -390,6 +395,8 @@ func _process(delta: float) -> void:
 	colony_view.cam_ux = px
 	colony_view.alpha = alpha
 	colony_view.hero_pos = local
+	if command != null and command.steering():   # lane command: the hero is drawn where it stands
+		colony_view.hero_pos = command.hero_local(render_px)
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if not in_map and not title.visible:
@@ -456,6 +463,8 @@ func _send_move_intent() -> void:
 	_w_down = w
 	if move_override != null:
 		m = move_override
+	elif command != null and command.steering():   # lane command: the hero stands while the camera is free
+		pass
 	elif not (_modal() or map_view.visible or title.visible):
 		m.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
 		m.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(w)
@@ -523,6 +532,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
+	if command != null and command.handle_input(e):   # lane command: every click / wheel while on
+		get_viewport().set_input_as_handled()
+		return
 	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
 		get_viewport().set_input_as_handled()
 		return
@@ -566,6 +578,8 @@ func _screen_key(e: InputEventKey) -> bool:
 		return false
 	if hud.menu_open():
 		return false
+	if command != null and command.handle_key(e):   # lane command: Z X C F area tools while on
+		return true
 	if k >= KEY_1 and k <= KEY_9:
 		select_slot(k - KEY_1)
 		return true
@@ -582,6 +596,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_M: toggle_map()
 		KEY_N: toggle_minimap()
 		KEY_TAB: toggle_overview()
+		KEY_V: command.toggle()   # lane command: command mode
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
@@ -613,6 +628,8 @@ func escape() -> void:
 		deselect()
 	elif map_view.visible:
 		close_map()
+	elif command != null and command.escape():   # lane command: menu > tool / drag > leave
+		pass
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
 	else:
