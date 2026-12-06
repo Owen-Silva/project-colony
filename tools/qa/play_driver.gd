@@ -106,6 +106,21 @@ func _initialize() -> void:
 			var k: String = kv[0]
 			if cfg.has(k):
 				cfg[k] = type_convert(kv[1], typeof(cfg[k])) if typeof(cfg[k]) != TYPE_STRING else kv[1]
+	# Lane qanight-play: a queued job can be cut short or skipped after it was queued: k=v lines in the worktree's
+	# .qa_override (read at start) override the args; "skip=1" quits at once (no world is made).
+	var ov: String = ProjectSettings.globalize_path("res://").path_join(".qa_override")
+	if FileAccess.file_exists(ov):
+		for line: String in FileAccess.get_file_as_string(ov).split(String.chr(10), false):
+			var kv: PackedStringArray = line.strip_edges().split("=", true, 1)
+			if kv.size() != 2:
+				continue
+			if kv[0] == "skip" and kv[1] == "1":
+				print("PLAY SKIP (.qa_override skip=1)")
+				quit(0)
+				return
+			if cfg.has(kv[0]):
+				cfg[kv[0]] = type_convert(kv[1], typeof(cfg[kv[0]])) if typeof(cfg[kv[0]]) != TYPE_STRING else kv[1]
+				print("PLAY OVERRIDE %s=%s" % [kv[0], kv[1]])
 	if String(cfg.name) == "":
 		cfg.name = "QA s%d %s" % [cfg.seed, cfg.diff]
 	main = load("res://main.tscn").instantiate()
@@ -281,7 +296,10 @@ func _load_prev() -> bool:
 		acts[k] = [int(acts[k][0]), int(acts[k][1])]
 	ff_ticks = int(d.get("ff_ticks", 0))
 	ff_uses = d.get("ff_uses", [])
-	tour_res = d.get("tour", [])
+	tour_res = []
+	for r in d.get("tour", []):          # road / trade SKIPs written at the end of a chunk: the steps may still run now
+		if not (String(r.result) == "SKIP" and ["road", "trade"].has(String(r.step))):
+			tour_res.append(r)
 	got = cy.get("got", {})
 	_tech_seen = int(cy.get("tech_seen", 0))
 	tour_done = bool(cy.get("tour_done", false))
