@@ -701,12 +701,14 @@ func _slots_full(v: int) -> bool:
 ## slot of v is reachable at all (v is walled in), u breaks the first wall piece on the line to v.
 func _take_slot(u: int, v: int) -> void:
 	var full := _slots_full(v)
+	var walled: bool = los.walls != null
+	if full and not walled:
+		return     # no slot to take, and only walls make the count of reachable slots below matter
 	var d0 := Los.dir8(Defs.wrap_delta_sub(x[u], x[v]), y[u] - y[v])
 	var vx := x[v] >> 8
 	var vy := y[v] >> 8
 	var ux := x[u] >> 8
 	var uy := y[u] >> 8
-	var walled: bool = los.walls != null
 	var reachable := 0
 	for k in 8:
 		var off := (k + 1) / 2 * (1 if (k & 1) == 1 else -1)
