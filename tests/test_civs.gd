@@ -221,8 +221,9 @@ func test_civs_world_wrap_seam(t) -> void:
 	var same := true
 	var cleared_ok := true
 	for dx in range(-r + 3, r - 2):
-		same = same and w.tile(dx, y) == w.tile(dx + Defs.WORLD_W, y)
-		var tt: int = w.tile(dx, y)
+		var x := 3 + dx                  # relative to the site centre (x = 3): inside r - 3, never the ragged edge
+		same = same and w.tile(x, y) == w.tile(x + Defs.WORLD_W, y)
+		var tt: int = w.tile(x, y)
 		cleared_ok = cleared_ok and tt != T.FOREST and tt != T.BUSH and tt != T.BOULDER
 	t.check(same and cleared_ok, "tiles agree across the seam and the site is cleared on both sides")
 	var lay: Dictionary = cv.layout(sid, 30 * 3600 * 4)
