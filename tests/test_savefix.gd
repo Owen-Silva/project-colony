@@ -223,3 +223,50 @@ func scene_test_savefix_quit_then_play_selected(t) -> void:
 	m.playing = false
 	m.queue_free()
 	WorldStore._remove_tree(SCENE_ROOT)
+
+## Play Selected World after a fallback load says so on screen (held longer than a toast), never "Welcome back".
+func scene_test_savefix_play_shows_fallback_note(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.save_dir = SAVES
+	m.worlds_dir = SCENE_ROOT
+	m.quick_path = SAVES + "quick.json"
+	if DirAccess.dir_exists_absolute(SCENE_ROOT):
+		WorldStore._remove_tree(SCENE_ROOT)
+	t.root.add_child(m)
+	var id: String = m.title.create_from_form("Savefix note", "7", Defs.Difficulty.CHILL)
+	for i in 40:
+		m.sim.step()
+	m.quit_to_title()
+	var f := FileAccess.open(m.world_store.world_dir(id) + "world.json", FileAccess.WRITE)
+	f.store_string("{ broken")
+	f.close()
+	t.check(m.play_world(id) and m.sim.tick == 0, "play_world did not fall back to the creation save (tick %d)" % m.sim.tick)
+	t.check(String(m.hud._toast).begins_with("Latest save unreadable") and not String(m.hud._toast).contains("Welcome back"),
+		"no fallback message on screen: '%s'" % m.hud._toast)
+	t.check(int(m.hud._toast_until) - Time.get_ticks_msec() > 5000, "the fallback message is a plain 2.5 s toast")
+	m.playing = false
+	m.queue_free()
+	WorldStore._remove_tree(SCENE_ROOT)
+
+## Save & Quit whose save fails stays in the world and says so; Save & Quit again leaves without saving.
+func scene_test_savefix_failed_quit_save_stays(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.save_dir = SAVES
+	m.worlds_dir = SCENE_ROOT
+	m.quick_path = SAVES + "quick.json"
+	if DirAccess.dir_exists_absolute(SCENE_ROOT):
+		WorldStore._remove_tree(SCENE_ROOT)
+	t.root.add_child(m)
+	var id: String = m.title.create_from_form("Savefix fail", "7", Defs.Difficulty.CHILL)
+	for i in 20:
+		m.sim.step()
+	m.world_store.delete_world(id)          # the folder is gone: save_sim fails ("no world")
+	m.open_menu()
+	m.hud.quit_to_title.emit()
+	t.check(m.playing and not m.title.visible, "a failed Save & Quit left the world anyway")
+	t.check(String(m.hud._toast).begins_with("Save failed"), "no save failure message: '%s'" % m.hud._toast)
+	t.check(not m.hud.menu_open() and not m._menu_paused, "the pause menu state was left half open")
+	m.hud.quit_to_title.emit()
+	t.check(not m.playing and m.title.visible, "a second Save & Quit did not leave")
+	m.queue_free()
+	WorldStore._remove_tree(SCENE_ROOT)

@@ -2,7 +2,8 @@ extends RefCounted
 ## Multiple world saves: one folder per world under `root` (default user://worlds/).
 ##   <root>/<id>/meta.json        name, planet name, seed, difficulty, dates, play time (+ any keys main adds, e.g. "hotbar")
 ##   <root>/<id>/world.json       the sim save (sim/save_system.gd format), written via a tmp file
-##   <root>/<id>/world.prev.json  the previous good save (load falls back to it)
+##   <root>/<id>/world.prev.json  the previous good save (load falls back to it and sets load_note for the player)
+##   <root>/<id>/world.unread-<unix>.json / world.unsaved-<unix>.json  newer files a fallback load kept (never deleted here)
 ## The id is the folder name: a filesystem-safe slug of the world's first name (+ "-2", "-3"... if taken).
 ## Renaming changes the display name only. Every function returns quietly on bad input (no engine errors).
 
@@ -23,6 +24,7 @@ const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "
 
 var root: String
 var _frac := {}          # id -> fractional play seconds not yet written
+var load_note := ""      # set by load_sim: "" or what the player must be told (an older save was loaded, files kept)
 
 func _init(dir: String = ROOT) -> void:
 	root = dir if dir.ends_with("/") else dir + "/"
@@ -251,18 +253,51 @@ func save_sim(id: String, sim, settings_version: int) -> String:
 	save_meta(m)
 	return ""
 
-## "" = ok. world.json first; if it is missing or unreadable, world.prev.json.
+## "" = ok. world.json first; if it is missing or unreadable, world.prev.json. Never silent: after any load, load_note
+## is "" (world.json loaded, nothing newer on disk) or the message the player must see (the previous save was used,
+## or a newer save never landed). Newer files are never overwritten: an unreadable world.json is moved aside to
+## world.unread-<unix>.json and a leftover world.tmp.json (a save that failed before its swap) to
+## world.unsaved-<unix>.json when it is newer than what loaded, both kept in the world folder (the next save would otherwise rotate the bad
+## world.json over the good world.prev.json and write over the tmp).
 func load_sim(id: String, sim) -> String:
+	load_note = ""
 	if not _valid_id(id):
 		return "bad world id"
 	var dir := world_dir(id)
 	var err := _load_checked(dir + SAVE_FILE, sim)
-	if err == "":
-		return ""
-	var err2 := _load_checked(dir + PREV_FILE, sim)
-	if err2 == "":
-		return ""
-	return "%s; previous save: %s" % [err, err2]
+	var notes: Array = []
+	if err != "":
+		var err2 := _load_checked(dir + PREV_FILE, sim)
+		if err2 != "":
+			return "%s; previous save: %s" % [err, err2]
+		var why := "missing" if not FileAccess.file_exists(dir + SAVE_FILE) else "unreadable (%s)" % err.get_slice(" at ", 0)
+		notes.append("Latest save %s: loaded the one before it (day %d)." % [why, int(sim.day)])
+		if FileAccess.file_exists(dir + SAVE_FILE):
+			notes.append(_keep_aside(dir, SAVE_FILE, "world.unread-%d.json" % _now(), "Bad file"))
+	# A leftover tmp newer than what loaded is a save that never landed (an older or unparseable one is
+	# a failed write the save already reported; the next save writes over it).
+	if FileAccess.file_exists(dir + TMP_FILE) and _save_tick(dir + TMP_FILE) > int(sim.tick):
+		notes.append(_keep_aside(dir, TMP_FILE, "world.unsaved-%d.json" % _now(), "An unfinished newer save"))
+	load_note = " ".join(notes)
+	if load_note != "":
+		push_warning("WorldStore '%s': %s" % [id, load_note])
+	return ""
+
+## Moves dir/file to dir/kept (a copy if the move fails) and says where it went, for load_note.
+static func _keep_aside(dir: String, file: String, kept: String, what: String) -> String:
+	if DirAccess.rename_absolute(dir + file, dir + kept) == OK:
+		return "%s kept as %s." % [what, kept]
+	if DirAccess.copy_absolute(dir + file, dir + kept) == OK:
+		return "%s copied to %s." % [what, kept]
+	return "%s (%s) could not be kept: copy it out of the world folder before saving." % [what, file]
+
+## The sim tick inside a save file, or -1 (missing / not a save).
+static func _save_tick(path: String) -> int:
+	var j := JSON.new()
+	if j.parse(FileAccess.get_file_as_string(path)) != OK or typeof(j.data) != TYPE_DICTIONARY:
+		return -1
+	var s = (j.data as Dictionary).get("sim")
+	return int((s as Dictionary).get("tick", -1)) if s is Dictionary else -1
 
 ## Pre-checks the JSON with a JSON instance (no engine error on garbage) before handing it to SaveSystem.
 static func _load_checked(path: String, sim) -> String:

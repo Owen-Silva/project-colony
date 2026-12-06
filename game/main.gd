@@ -52,6 +52,8 @@ const ORIGIN_SHIFT_PX := 8192.0
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const AUTOSAVE_SECONDS := 180.0   # real seconds between autosaves (and one on quit)
 const AUTOSAVE_SLOTS := 3         # dev games without a world (--no-title): auto_0..auto_2 in save_dir
+const LOAD_NOTE_MS := 12000       # how long a load fallback note / a failed Save & Quit stays on screen (a toast is 2.5 s)
+const QUIT_RETRY_MS := 20000      # a failed Save & Quit keeps you in the world; pressing it again within this leaves
 const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a building (capped by Defs.HERO_REACH)
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
@@ -134,6 +136,7 @@ var hud_survival              # ui/survival_hud.gd
 var title                     # ui/title_menu.gd
 var save_dir := "user://saves/"   # legacy 1B saves (migrated into worlds) and dev autosaves
 var _autosave_t := 0.0
+var _quit_fail_ms := -1000000     # Time.get_ticks_msec() of the last Save & Quit whose save failed
 var _sent_attack := [false, 0]
 var _attack_click_id := 0     # creature clicked with the left button (held = keep swinging)
 var _map_press := Vector2.ZERO
@@ -990,7 +993,15 @@ func play_world(id: String) -> bool:
 		return false
 	_attach(s)
 	_enter_world(id, world_store.world_meta(id))
-	hud.toast("Welcome back to " + planet_name)
+	var note: String = world_store.load_note
+	if note == "":
+		hud.toast("Welcome back to " + planet_name)
+	else:
+		# An older save was loaded (or a newer one never landed): never silent, and held longer than a normal toast.
+		hud.toast(note)
+		if "_toast_until" in hud:
+			hud._toast_until = Time.get_ticks_msec() + LOAD_NOTE_MS
+		print("Project Colony: world '%s': %s" % [id, note])
 	return true
 
 func _enter_world(id: String, meta: Dictionary) -> void:
@@ -1075,7 +1086,19 @@ func quit_to_title() -> void:
 	if _menu_paused:
 		sim.paused = false          # the Esc menu's pause is not game state: never save it (QA-2: worlds loaded frozen)
 	if playing and not sim.game_over:
-		autosave()
+		_autosave_t = 0.0
+		var err := save_world()
+		if err != "" and Time.get_ticks_msec() - _quit_fail_ms > QUIT_RETRY_MS:
+			# Save & Quit never leaves on a failed save without saying so (the title would hide the toast): stay in
+			# the world, say why; a second Save & Quit soon after leaves without saving.
+			_quit_fail_ms = Time.get_ticks_msec()
+			close_menu()
+			hud.toast("Save failed (%s): still playing. Save & Quit again to leave WITHOUT saving." % err)
+			if "_toast_until" in hud:
+				hud._toast_until = Time.get_ticks_msec() + LOAD_NOTE_MS
+			print("Project Colony: Save & Quit could not save world '%s': %s" % [world_id, err])
+			return
+		hud.toast("Autosaved" if err == "" else "Left without saving: " + err)
 	playing = false
 	close_map()
 	end_build()
