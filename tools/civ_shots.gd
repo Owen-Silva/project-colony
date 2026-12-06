@@ -6,6 +6,7 @@ extends SceneTree
 ##     DIR/civ2_overview_<day|night>.png at 1x; then (lane civs2) the hover line over the living town, the town
 ##     shrunk to a third of its peak (outer houses abandoned: overview + its edge by day and night), then every
 ##     shot civ fallen into ruins (civ 2 day/night/overview + the hover line, the camp, the aliens). Then quits.
+##     --only=civ2_ruins_day,... takes just the named shots (lane ruins: short local runs).
 ##   <godot> --headless --path . -s tools/civ_shots.gd -- --perf
 ##     no main: a layer on its own (seed 77, 3 game hours in): first-sight build per settlement (budgeted
 ##     frames: warm + layout + nodes), worst frame, items / nodes, memory, then the steady state at the
@@ -45,6 +46,7 @@ const SHOTS := [
 
 var out := "shots"
 var perf := false
+var _shots: Array = SHOTS        # --only=name,name: just those shots (their states still apply in order)
 var main
 var _t := 0.0
 var _i := -1
@@ -57,6 +59,9 @@ func _initialize() -> void:
 			out = a.substr(6)
 		if a == "--perf":
 			perf = true
+		if a.begins_with("--only="):
+			var want := a.substr(7).split(",")
+			_shots = SHOTS.filter(func(sh: Array) -> bool: return want.has(String(sh[0])))
 	if perf:
 		_perf_init()
 		return
@@ -75,21 +80,21 @@ func _process(d: float) -> bool:
 			_i = 0
 			_start(_i)
 		return false
-	main.sim.day_time = _day_time(SHOTS[_i][3])       # hold the hour while the shot settles
+	main.sim.day_time = _day_time(_shots[_i][3])       # hold the hour while the shot settles
 	main.sim.storm_t = 0                              # clear weather (the 3 h jump skipped the first storm's date)
 	main.sim.storm_next = main.sim.tick + 30 * 3600
 	var cl0 = main.civ_layer
 	if _hover != Vector2.INF:                         # the mouse on the site (layer-local px; the origin floats)
 		cl0.mouse_local = Vector2(_hover.x * Defs.TILE_PX - cl0.origin_x, _hover.y * Defs.TILE_PX - cl0.origin_y)
-	if _t > SETTLE_S and main.civ_layer.pending() == 0:
+	if _t > SETTLE_S and (main.civ_layer.pending() == 0 or _t > 30.0):   # (30 s: never hang a local queue)
 		var img: Image = root.get_texture().get_image()
-		var p := out.path_join(String(SHOTS[_i][0]) + ".png")
+		var p := out.path_join(String(_shots[_i][0]) + ".png")
 		img.save_png(p)
 		var cl = main.civ_layer
 		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f layer worst frame %.2f ms derelict up %s%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
 			cl.worst_frame_ms, str(cl.get("dart_up_ms")), (" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
 		_i += 1
-		if _i >= SHOTS.size():
+		if _i >= _shots.size():
 			return true
 		_start(_i)
 	return false
@@ -98,7 +103,7 @@ static func _day_time(night: bool) -> int:
 	return Defs.NIGHT_START + 30 * 45 if night else Defs.DAY_TICKS * 35 / 100
 
 func _start(i: int) -> void:
-	var sh: Array = SHOTS[i]
+	var sh: Array = _shots[i]
 	var s = main.sim
 	var state := String(sh[5])
 	var id := int(sh[1])
