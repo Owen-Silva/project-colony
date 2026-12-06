@@ -1,0 +1,231 @@
+extends CanvasLayer
+## In-world waypoint markers (lane mapfog; DESIGN "Waypoints", Minecraft waypoint-mod style). Screen
+## space, between the world (night overlay = 1) and the HUD (5+). Per visible waypoint: on screen = a
+## pixel-art pin in its colour with the name and the distance ("128 t"); off screen = pinned to the
+## screen edge with an arrow pointing the way and the distance, clear of the resource bar, the hotbar
+## and the minimap. Offsets use Explore.wp_offset (shortest way round the wrap).
+## Perf: redraws only when the hero/camera, zoom, explore.version, the view size or the HUD layout
+## changed; pin textures are built once per colour; label widths are cached per waypoint.
+
+const Defs = preload("res://sim/defs.gd")
+const Explore = preload("res://sim/explore.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const P = preload("res://game/art/palette.gd")
+
+## The pin, art px (tip = bottom centre). '#' ink, h highlight, c colour, d shade, w light dot.
+const PIN := ["..#####..", ".#hhccc#.", "#hhccccd#", "#hcwwccd#", "#hcwwccd#", "#hccccdd#",
+	".#ccccd#.", ".#cccdd#.", "..#cdd#..", "...#d#...", "....#...."]
+const PIN_W := 9
+const PIN_H := 11
+const EDGE_ART := 10.0        # pinned markers: art px from the safe-area edge
+const NAME_COL := Color(1.0, 0.96, 0.88)
+const DIST_COL := Color(0.9, 0.86, 0.78)
+
+var main                      # game/main.gd
+var canvas: Control
+var redraws := 0              # how often the layer actually drew (needs a renderer)
+var requests := 0             # how often _process asked for a redraw (tests: unchanged state = no request)
+
+static var _pins := {}        # colour index -> ImageTexture
+
+# Last drawn state (redraw only when one of these changed).
+var _k_hero := Vector2(INF, INF)
+var _k_zoom := -1.0
+var _k_ver := -1
+var _k_view := Vector2.ZERO
+var _k_safe := Rect2()
+var _k_mm := Rect2()
+var _k_scale := 0
+var _label_w := {}            # waypoint id -> [name, width px, font size]
+var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
+
+func _init() -> void:
+	layer = 2
+	canvas = Control.new()
+	canvas.name = "WaypointMarkers"
+	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	canvas.draw.connect(_draw_markers)
+	add_child(canvas)
+
+## Off-screen test + edge pin for one waypoint. hero_screen: the hero on screen (px); hero_tile: the
+## hero in tiles (float, any lap); ppt: screen px per tile. Pinned markers sit `margin` px inside the view.
+static func layout(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt: float, view_size: Vector2, margin: float) -> Dictionary:
+	return layout_in(hero_screen, hero_tile, wp, ppt, Rect2(Vector2(margin, margin), view_size - Vector2(margin, margin) * 2.0))
+
+## layout() against any safe rectangle (screen px): inside it = on screen, else pinned to its edge.
+static func layout_in(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt: float, safe: Rect2) -> Dictionary:
+	var off := Explore.wp_offset(hero_tile.x, hero_tile.y, wp)
+	var dist := off.length()
+	var dir := off / dist if dist > 0.0001 else Vector2.UP
+	var pos := hero_screen + off * ppt
+	if safe.has_point(pos):
+		return {"pos": pos, "pinned": false, "dir": dir, "dist": dist}
+	var o := Vector2(clampf(hero_screen.x, safe.position.x, safe.end.x), clampf(hero_screen.y, safe.position.y, safe.end.y))
+	var t := INF
+	if dir.x > 0.0001:
+		t = minf(t, (safe.end.x - o.x) / dir.x)
+	elif dir.x < -0.0001:
+		t = minf(t, (safe.position.x - o.x) / dir.x)
+	if dir.y > 0.0001:
+		t = minf(t, (safe.end.y - o.y) / dir.y)
+	elif dir.y < -0.0001:
+		t = minf(t, (safe.position.y - o.y) / dir.y)
+	if t == INF:
+		t = 0.0
+	var p := o + dir * maxf(t, 0.0)
+	p = Vector2(clampf(p.x, safe.position.x, safe.end.x), clampf(p.y, safe.position.y, safe.end.y))
+	return {"pos": p, "pinned": true, "dir": dir, "dist": dist}
+
+func _process(_delta: float) -> void:
+	var show := _should_show()
+	if canvas.visible != show:
+		canvas.visible = show
+		if show:
+			_k_ver = -1       # force one redraw on the way back
+	if not show:
+		return
+	var s = main.sim
+	var hero: Vector2 = main.render_px
+	var z: float = main.zoom
+	var view := canvas.get_viewport_rect().size
+	var ver: int = s.explore.version
+	var safe := _safe_rect(view)
+	var mm := _minimap_rect()
+	if hero == _k_hero and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm \
+			and GameTheme.ui_scale == _k_scale:
+		return
+	_k_hero = hero
+	_k_zoom = z
+	_k_ver = ver
+	_k_view = view
+	_k_safe = safe
+	_k_mm = mm
+	_k_scale = GameTheme.ui_scale
+	requests += 1
+	canvas.queue_redraw()
+
+func _should_show() -> bool:
+	if main == null or main.sim == null or main.sim.get("explore") == null:
+		return false
+	if not main.playing or main.title.visible or main.map_view.visible or main.hud_hidden:
+		return false
+	return not main.hud.menu_open()
+
+## The view minus the resource bar (top) and the hotbar / pack bar (bottom), inset EDGE_ART art px.
+func _safe_rect(view: Vector2) -> Rect2:
+	var top := 0.0
+	var bottom := view.y
+	var hc = main.hud_colony
+	if hc != null and hc.visible:
+		var rb = hc.get("_res_bar")
+		if rb is Control and rb.is_visible_in_tree():
+			top = maxf(top, (rb as Control).get_global_rect().end.y)
+		for n in ["_hotbar_col", "hotbar_box", "pack_box"]:
+			var c = hc.get(n)
+			if c is Control and c.is_visible_in_tree():
+				bottom = minf(bottom, (c as Control).get_global_rect().position.y)
+	var e := GameTheme.px(EDGE_ART)
+	var r := Rect2(e, top + e, view.x - 2.0 * e, bottom - top - 2.0 * e)
+	if r.size.y < view.y * 0.25:                    # a HUD that eats the screen: fall back to the plain edge
+		r = Rect2(e, e, view.x - 2.0 * e, view.y - 2.0 * e)
+	return r
+
+func _minimap_rect() -> Rect2:
+	var mm = main.minimap
+	if mm is Control and (mm as Control).is_visible_in_tree():
+		return (mm as Control).get_global_rect()
+	return Rect2()
+
+func _draw_markers() -> void:
+	var s = main.sim
+	if s == null:
+		return
+	redraws += 1
+	var k := GameTheme.ui_scale
+	var sc := float(k)
+	var font := PixelFont.get_font_outlined()
+	var fs := PixelFont.size_for(k, 1)
+	var hero_screen: Vector2 = _k_view * 0.5
+	var hero_tile: Vector2 = _k_hero / float(Defs.TILE_PX)
+	var ppt := float(Defs.TILE_PX) * _k_zoom
+	var pin_r := Vector2(PIN_W, PIN_H) * sc * 0.5
+	var mm_pad := _k_mm.grow(pin_r.y + sc * 4.0) if _k_mm.size != Vector2.ZERO else Rect2()
+	for wp in s.explore.waypoints:
+		if wp.hidden:
+			continue
+		var lay := layout_in(hero_screen, hero_tile, wp, ppt, _k_safe)
+		var p: Vector2 = lay.pos
+		var tex := _pin_tex(int(wp.color))
+		var id: int = wp.id
+		var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
+		if not lay.pinned:
+			# Pin with its tip on the tile centre; name above, distance below the tip.
+			var tl := (p - Vector2(PIN_W * sc * 0.5, PIN_H * sc)).round()
+			canvas.draw_rect(Rect2((p + Vector2(-2.5 * sc, -0.5 * sc)).round(), Vector2(5 * sc, sc * 1.5)), Color(P.INK, 0.45))
+			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * sc), false)
+			var nw := _name_width(id, String(wp.name), font, fs)
+			canvas.draw_string(font, Vector2(roundf(p.x - nw * 0.5), tl.y - 3.0 * sc), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
+			canvas.draw_string(font, Vector2(roundf(p.x - float(dist[2]) * 0.5), p.y + fs + sc), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+			continue
+		# Pinned: keep clear of the minimap, then pin + arrow pointing the way + the distance.
+		if mm_pad.has_point(p):
+			if absf(p.x - _k_safe.end.x) < absf(p.y - _k_safe.position.y):
+				p.y = mm_pad.end.y
+			else:
+				p.x = mm_pad.position.x
+		var c := (p - Vector2(0, pin_r.y * 0.25)).round()
+		var dir: Vector2 = lay.dir
+		_arrow(c + dir * (pin_r.y + 4.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
+		canvas.draw_texture_rect(tex, Rect2(c - pin_r, pin_r * 2.0), false)
+		var below := c + Vector2(0, pin_r.y + fs + sc)
+		if dir.y > 0.5:
+			below = c - Vector2(0, pin_r.y + 3.0 * sc)       # at the bottom edge: the label goes above
+		var lx := clampf(below.x - float(dist[2]) * 0.5, 2.0, _k_view.x - float(dist[2]) - 2.0)
+		canvas.draw_string(font, Vector2(roundf(lx), roundf(below.y)), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+
+## A chunky arrowhead at `at`, pointing along `dir` (ink outline, waypoint colour fill).
+func _arrow(at: Vector2, dir: Vector2, sc: float, col: Color) -> void:
+	var n := Vector2(-dir.y, dir.x)
+	var tip := at + dir * 4.0 * sc
+	var a := at + n * 4.0 * sc - dir * sc
+	var b := at - n * 4.0 * sc - dir * sc
+	var ink := PackedVector2Array([tip + dir * sc * 1.5, a + (a - tip).normalized() * sc * 1.5 + n * sc * 0.5,
+		b + (b - tip).normalized() * sc * 1.5 - n * sc * 0.5])
+	canvas.draw_colored_polygon(ink, P.INK)
+	canvas.draw_colored_polygon(PackedVector2Array([tip, a, b]), col)
+
+func _name_width(id: int, nm: String, font: Font, fs: int) -> float:
+	var c = _label_w.get(id)
+	if c == null or c[0] != nm or c[2] != fs:
+		c = [nm, font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
+		_label_w[id] = c
+	return c[1]
+
+func _dist_label(id: int, d: int, font: Font, fs: int) -> Array:
+	var c = _dist_s.get(id)
+	if c == null or c[0] != d or c[3] != fs:
+		var t := "%d t" % d
+		c = [d, t, font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
+		_dist_s[id] = c
+	return c
+
+## The pin for colour index i (built once, nearest-filtered when drawn scaled).
+static func _pin_tex(i: int) -> Texture2D:
+	i = posmod(i, Explore.WP_COLORS.size())
+	if _pins.has(i):
+		return _pins[i]
+	var base := Color(Explore.WP_COLORS[i])
+	var cols := {"#": P.INK, "h": base.lightened(0.35), "c": base, "d": base.darkened(0.3), "w": Color(1.0, 0.98, 0.9)}
+	var img := Image.create(PIN_W, PIN_H, false, Image.FORMAT_RGBA8)
+	for y in PIN_H:
+		var row: String = PIN[y]
+		for x in PIN_W:
+			var ch := row[x]
+			if cols.has(ch):
+				img.set_pixel(x, y, cols[ch])
+	var tex := ImageTexture.create_from_image(img)
+	_pins[i] = tex
+	return tex
