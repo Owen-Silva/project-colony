@@ -1,6 +1,6 @@
 extends RefCounted
-## Lane civs (2026-12-05): other civilizations exist from day 1. Placement from the seed, lazy growth as a
-## pure function of the tick, site clearing + build refusal + gatherers skipping settlement land, old
+## Lane civs (2026-12-05): other civilizations exist from day 1. Placement from the seed, growth from
+## their macro life (lane civs2), site clearing + build refusal + gatherers skipping settlement land, old
 ## saves (placed only in unexplored land), the E-W seam, and zero work for far civs.
 
 const Defs = preload("res://sim/defs.gd")
@@ -43,31 +43,34 @@ func test_civs_same_seed_same_civs(t) -> void:
 	t.check(techs.has(0) and (techs.has(3) or techs.has(4)), "tech tiers range from stone age to beyond the start: %s" % [techs.keys()])
 	t.check(species.has("human") and species.has("alien"), "humans and aliens: %s" % [species.keys()])
 
-func test_civs_growth_is_pure_function_of_time(t) -> void:
-	var a = _game(77)
-	var t1 := 30 * 60 * 30
-	var t2 := 30 * 60 * 400
-	var direct = Civs.new()
-	direct.from_save(a.civs.to_save(), a.seed, a.world)
+## Lane civs2: growth is the civs' macro life (sim/civs/civ_life.gd). A settlement's layout follows its
+## people; a saved-and-reloaded copy gives the same layouts; buildings never move as a town grows.
+func test_civs_growth_follows_life_buildings_stay_put(t) -> void:
+	var a = Sim.new()
+	a.new_game(77)
+	a.civs.life.rain_override = 100
+	var l1 := {}
 	for sid in a.civs.sets:
-		var l1: Dictionary = a.civs.layout(sid, t1)          # at t, then t2 ...
-		var l2: Dictionary = a.civs.layout(sid, t2)
-		var d2: Dictionary = direct.layout(sid, t2)           # ... equals t2 directly
-		t.check(JSON.stringify(l2) == JSON.stringify(d2), "settlement %d: layout at t2 via t1 == direct" % sid)
-		t.check(int(l2.pop) >= int(l1.pop) and l2.buildings.size() >= l1.buildings.size(), "settlement %d grows" % sid)
-		# Buildings never move: the earlier stage is a prefix of the later one (towers aside).
+		l1[sid] = a.civs.layout(sid)
+	a.civs.advance_to(3 * 216000)                   # three good years
+	var direct = Civs.new()
+	direct.from_save(JSON.parse_string(JSON.stringify(a.civs.to_save())), a.seed, a.world)
+	var grew := false
+	for sid in a.civs.sets:
+		var l2: Dictionary = a.civs.layout(sid)
+		var d2: Dictionary = direct.layout(sid)
+		t.check(JSON.stringify(l2) == JSON.stringify(d2), "settlement %d: layout == reloaded copy's" % sid)
+		var b1: Array = l1[sid].buildings
+		t.check(l2.buildings.size() >= b1.size(), "settlement %d keeps its buildings (%d -> %d)" % [sid, b1.size(), l2.buildings.size()])
+		grew = grew or int(l2.pop) > int(l1[sid].pop)
 		var k := 0
-		for b in l1.buildings:
-			if b[0] != "tower":
+		for b in b1:
+			if b[0] != "tower" and k < l2.buildings.size():
 				t.check(JSON.stringify(b) == JSON.stringify(l2.buildings[k]), "settlement %d building %d stays put" % [sid, k])
 				k += 1
 	for id in a.civs.civ_ids():
-		t.check(JSON.stringify(a.civs.civ(id, t2)) == JSON.stringify(direct.civ(id, t2)), "civ %d state at t2" % id)
-	var big := -1
-	for sid in a.civs.sets:
-		if big < 0 or int(a.civs.sets[sid].cap) > int(a.civs.sets[big].cap):
-			big = sid
-	t.check(int(a.civs.settlement(big, 0).pop) < int(a.civs.settlement(big, 30 * 3600 * 100).pop), "populations grow over time")
+		t.check(JSON.stringify(a.civs.civ(id)) == JSON.stringify(direct.civ(id)), "civ %d state == reloaded copy's" % id)
+	t.check(grew, "populations grow in good years")
 
 func test_civs_never_near_landing_and_never_overlap(t) -> void:
 	for seed in [77, 4242, 9001]:
@@ -232,7 +235,8 @@ func test_civs_world_wrap_seam(t) -> void:
 		ok = ok and int(b[1]) >= 0 and int(b[1]) < Defs.WORLD_W
 	t.check(ok and lay.buildings.size() > 0, "layout x wrapped into the world")
 
-## Far civs cost nothing: the sim never ticks them, view queries away from them evaluate no growth.
+## Far civs cost nothing in the view: the sim runs only their daily macro life (lane civs2: one civ-day
+## per due tick), view queries away from them evaluate nothing.
 func test_civs_zero_work_for_far_civs(t) -> void:
 	var a = Sim.new()
 	a.new_game(77)
@@ -240,6 +244,7 @@ func test_civs_zero_work_for_far_civs(t) -> void:
 	for i in 900:
 		a.step()
 	t.check(a.civs.work_count == w0, "900 ticks: %d civ evaluations (want 0)" % (a.civs.work_count - w0))
+	t.check(a.civs.life.steps <= 1, "900 ticks: %d civ-days of macro life (the first is due at tick %d)" % [a.civs.life.steps, CD.LIFE_PHASE0])
 	var h: Vector2i = a.hero_tile()
 	var near: Array = a.civs.settlements_in_rect(h.x - 60, h.y - 40, 120, 80)
 	t.check(near.is_empty() and a.civs.work_count == w0 and a.civs.plan_count == 0, "nothing near the landing; no plans built")
