@@ -115,9 +115,11 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		_adopt(_task_key.x, _task_key.y, _task_out)
+		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
+			_adopt(_task_key.x, _task_key.y, _task_out)
 	if _agen == null:
 		_agen = world.gen.get_script().new(world.gen.seed)
+	_agen.civ_sites = world.gen.civ_sites   # lane civs: clear settlement land like the sim's WorldGen (same read-only dict, no task running)
 	var x0 := floori((cx - half.x) / CHUNK_PX) - PREFETCH
 	var x1 := floori((cx + half.x) / CHUNK_PX) + PREFETCH
 	var y0 := maxi(floori((cy - half.y) / CHUNK_PX) - PREFETCH, 0)
@@ -161,7 +163,8 @@ func drain_async() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		_adopt(_task_key.x, _task_key.y, _task_out)
+		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs (see _pump_async)
+			_adopt(_task_key.x, _task_key.y, _task_out)
 
 func _exit_tree() -> void:
 	if _task >= 0:
