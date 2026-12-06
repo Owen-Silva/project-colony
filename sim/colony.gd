@@ -61,6 +61,7 @@ var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
+var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
@@ -262,14 +263,29 @@ func food_meals() -> int:
 ## Seconds until the next settler arrives, or -1 if growth is stalled (no free bed, hungry or
 ## not enough spare food). For the HUD.
 func growth_eta() -> int:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return -1
-	return maxi(0, int(Defs.GROWTH_SECONDS[difficulty]) - growth)
+	return maxi(0, (growth_target() - growth + rate - 1) / rate)
+
+## Growth points banked per second (lead decision 12-05, HYBRID growth): 0 when growth is stalled
+## (no free bed, or anyone hungry); GROWTH_RATE_FED for a fed colony (the fallback timer, so a
+## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
+## GROWTH_MEALS_PER_COLONIST per colonist).
+func growth_rate() -> int:
+	var pop := agents.size()
+	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
+		return 0
+	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
+		return Defs.GROWTH_RATE_SURPLUS
+	return Defs.GROWTH_RATE_FED
+
+## Growth points per settler: GROWTH_SECONDS at the surplus rate.
+func growth_target() -> int:
+	return int(Defs.GROWTH_SECONDS[difficulty]) * Defs.GROWTH_RATE_SURPLUS
 
 func _can_grow() -> bool:
-	var pop := agents.size()
-	return pop < Defs.POP_MAX and housing_capacity() > pop and hunger == 0 \
-		and food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST
+	return growth_rate() > 0
 
 ## True if a tile is within warmth range of a finished campfire.
 func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
@@ -327,6 +343,15 @@ func add_food(n: int) -> int:
 ## Put n of resource r into storage, as much as fits. Returns what went in.
 func deposit(r: int, n: int) -> int:
 	var got := mini(n, maxi(0, storage_free()))
+	if got > 0:
+		stock[r] += got
+	return got
+
+## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
+## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
+## full to the last slot, food stuck below the growth threshold). Returns what went in.
+func deposit_goods(r: int, n: int) -> int:
+	var got := mini(n, room_for(r))
 	if got > 0:
 		stock[r] += got
 	return got
@@ -412,8 +437,12 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "overlaps a building"
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
-	if d.has("gather") and gather_tiles(kind, x, y) == 0:
-		return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+	if d.has("gather"):
+		var n := gather_tiles(kind, x, y)
+		if n == 0:
+			return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+		if n < Defs.GATHER_MIN_TILES:   # QA-2: seed 8's woodcutter went down with 1 tree in range
+			return "only %d %s in range (needs %d)" % [n, GATHER_WORDS.get(kind, "resources"), Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s):
@@ -554,6 +583,12 @@ func deconstruct(id: int) -> String:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
 		return ""
+	# QA-2: housing with colonists in it at night (or in a storm) stays: removing it put six
+	# colonists out into the cold, all downed within 2 min.
+	if is_housing_kind(b.kind) and (night_call or cold_now):
+		var inside := _slots_used(id)
+		if inside > 0:
+			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
 	var store := int(def(b.kind).get("store", 0))
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
@@ -676,14 +711,16 @@ func _tick_food() -> void:
 				return
 	hunger = mini(hunger + 1, agents.size() * 10)
 
-## Once a second: free beds + spare food (and nobody hungry) bank a second toward the next
-## settler; GROWTH_SECONDS[difficulty] banked = one arrives at the crate. Stalls (keeps the
-## banked time) whenever the conditions fail.
+## Once a second: free beds and nobody hungry bank growth_rate() points toward the next settler
+## (more with a food surplus); growth_target() banked = one arrives at the crate. Stalls (keeps
+## the banked points) whenever the conditions fail. `growth` is in points since simfix2 (an older
+## save's banked seconds read as points: a little progress lost, nothing breaks).
 func _tick_growth() -> void:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return
-	growth += 1
-	if growth < int(Defs.GROWTH_SECONDS[difficulty]):
+	growth += rate
+	if growth < growth_target():
 		return
 	growth = 0
 	var before := agents.size()
@@ -826,6 +863,8 @@ func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
 		return
+	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
+		return
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
@@ -880,7 +919,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		var tk := _find_gather(b, d.gather, int(d.radius))
 		if tk < 0:
 			a.wait = 90
+			_check_exhausted(b)
 			return
+		b.erase("dry")
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
@@ -1010,7 +1051,7 @@ func _find_grazer(b: Dictionary):
 	b.skip = keep
 	for c in creatures.list:
 		if c.k != Defs.Creature.GRAZER or c.hp <= 0 or c.s == "flee" or int(c.get("held", 0)) != 0 \
-				or skip.has(-int(c.id)):
+				or skip.has(-int(c.id)) or int(c.get("wall", 0)) > tick:
 			continue
 		var d := Defs.tile_dist(c0, Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
 		if d <= r and d < best_d:
@@ -1084,6 +1125,16 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	b.inp_inc[r] += n
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 	return true
+
+## QA-2: a gatherer whose radius holds nothing left to gather, not even regrowing stumps or bushes
+## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
+## Called only when a worker found nothing (at most once per 3 s per worker).
+func _check_exhausted(b: Dictionary) -> void:
+	if int(b.get("dry", 0)) == 1 or gather_tiles(b.kind, b.x, b.y) > 0:
+		return
+	b["dry"] = 1
+	_event("The %s has run out of %s in range: build a new one elsewhere." % [
+		String(def(b.kind).name).to_lower(), GATHER_WORDS.get(b.kind, "resources")])
 
 ## Nearest gatherable, unreserved tile around a building (fixed ring order = deterministic).
 func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
@@ -1214,6 +1265,8 @@ func _go(a: Dictionary) -> void:
 		t.w = true
 		return
 	if path == null:
+		if orders != null:
+			orders.unreachable(self, a)    # lane orders: drop an ordered target nobody can reach
 		_mark_unreachable(a)
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
@@ -1223,6 +1276,9 @@ func _go(a: Dictionary) -> void:
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([-int(t.c), tick + SKIP_TICKS])
+			var gz = creatures.by_id(t.c) if creatures != null else null
+			if gz != null:
+				gz["wall"] = tick + Defs.GRAZER_WALL_TICKS   # QA-2: any ranch skips it; a new herd may spawn
 		_abort(a)
 		a.wait = 30
 		return
@@ -1302,7 +1358,7 @@ func _arrive(a: Dictionary) -> void:
 				var cur: int = world.tile(p.x, p.y)
 				var g = Defs.GATHER.get(cur)
 				var b = building(t.b)
-				if g == null or b == null or not def(b.kind).gather.has(cur):
+				if g == null or (t.b != 0 and (b == null or not def(b.kind).gather.has(cur))):   # b 0 = ordered
 					_abort(a)
 					return
 				t.w = true
@@ -1497,15 +1553,10 @@ func _work(a: Dictionary) -> void:
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
-	var mill := false
-	var bakery := false
 	for b in buildings:
-		if b.done and b.workers > 0:
-			if b.kind == "mill":
-				mill = true
-			elif b.kind == "bakery":
-				bakery = true
-	return mill and bakery
+		if b.done and b.workers > 0 and b.kind == "mill":
+			return true   # QA-2: a staffed mill alone (bread was never made: the bakery came 10th)
+	return false
 
 ## A gatherable tile was used up: change it and schedule regrowth where it applies.
 func _harvest_tile(p: Vector2i, cur: int) -> void:
