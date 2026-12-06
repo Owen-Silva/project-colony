@@ -17,6 +17,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 signal command(cmd: Dictionary)
 
@@ -25,11 +26,13 @@ const DIM := Color("#7d5c47")           # secondary text on parchment
 const STEP := 5                          # "keep at least" step per click (Shift: STEP_BIG)
 const STEP_BIG := 25
 const DEAL_ROWS := 5
+const FIT_MARGIN := 4                    # art px kept clear above and below the panel (and above the menu bar)
 const PANEL_W := 620                     # art px (the canvas is 640 wide)
 const ICON := 11                         # icon size in art px (as the inventory's stock rows)
 const ROW_H := 11                        # one text line with an icon
 const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
 const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, the rest on the right
+const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
 
 var sim                                  # main sets it at creation and on a new world / load
 var root: Control
@@ -41,6 +44,8 @@ var civ_box: VBoxContainer
 var empty_label: Label                   # "not met anyone yet" (tests)
 var _empty_card: Control
 var deals_box: VBoxContainer
+var deals_scroll: ScrollContainer        # the deal rows: DEAL_ROWS tall when the panel fits above the menu bar, else less (scrolls)
+var _fit_key := ""
 var no_deals_label: Label
 var defaults_button: Button
 var civ_cards: Array = []                # one Control per met civ, met_ids() order (tests)
@@ -74,6 +79,7 @@ func _init() -> void:
 	root.name = "TradeRoot"
 	var scaler = GameTheme.apply(root)
 	scaler.connect("rescaled", _restyle)
+	scaler.connect("rescaled", func(_s): _fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
@@ -105,6 +111,30 @@ func _init() -> void:
 	_reset_caches()
 	root.visible = false
 	_restyle(GameTheme.ui_scale)
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	_fit()
+
+## Keep the panel on screen above the menu bar at every size: the root stops at the bar's reserve (as
+## GameMenuBar.fit_above) and the deal list gets the height the rest of the panel leaves (all DEAL_ROWS when it fits,
+## else it scrolls). Cheap when nothing changed (refresh calls it).
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var reserve := GameMenuBar.reserve_px(vp)
+	var want := deals_box.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y
+	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	if key == _fit_key:
+		return
+	_fit_key = key
+	root.offset_bottom = -reserve
+	deals_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
+	deals_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, 2 * ROW_H * k), want)))
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -155,6 +185,15 @@ func refresh(p_sim) -> void:
 	var ds: Array = tr.deals
 	if ds.size() != _deal_n or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
+	_fit()
+
+## The Have column: exact up to 5 digits, then "123k" (the column is as wide as "99999").
+static func have_text(n: int) -> String:
+	return str(n) if n < 100000 else Inventory.short_num(n)
+
+## A keep level: at most 4 characters (9999, then "10k"; the column is as wide as "auto (9999)").
+static func keep_text(n: int) -> String:
+	return Inventory.short_num(n)
 
 ## "Day 3  14:20" for a past tick, from the sim clock now (ticks and the day clock advance together).
 static func when_text(p_sim, tick: int) -> String:
@@ -247,14 +286,14 @@ func _sync_levers(s, tr) -> void:
 		_c_buy[r] = bu
 		var L: Dictionary = levers[r]
 		var hl: Label = L.have
-		hl.text = str(have)
+		hl.text = have_text(have)
 		hl.modulate.a = 0.55 if have == 0 else 1.0
 		var kl: Label = L.keep
 		if raw < 0:
-			kl.text = "auto (%d)" % k
+			kl.text = "auto (%s)" % keep_text(k)
 			kl.add_theme_color_override(&"font_color", DIM)
 		else:
-			kl.text = str(raw)
+			kl.text = keep_text(raw)
 			kl.add_theme_color_override(&"font_color", HEADING)
 		(L.auto as Button).visible = raw >= 0
 		(L.minus as Button).disabled = k <= 0
@@ -415,10 +454,12 @@ func _measure() -> void:
 	for r in Defs.RES_COUNT:
 		nm = maxi(nm, PixelFont.text_width(_res_name(r)))
 	_w["name"] = nm + 2
-	_w["have"] = PixelFont.text_width("9999") + 3
+	# QA V-10: fixed columns wide enough for every number the table shows (have_text / keep_text cap them), so 5-digit
+	# stock (the sandbox) no longer widens its row and the columns stay straight
+	_w["have"] = PixelFont.text_width("99999") + 3
 	_w["pm"] = 12
 	_w["auto"] = PixelFont.text_width("auto") + 4
-	_w["keep"] = maxi(PixelFont.text_width("auto (999)"), PixelFont.text_width("999") + 2 + int(_w.auto)) + 1
+	_w["keep"] = maxi(PixelFont.text_width("auto (9999)"), PixelFont.text_width("9999") + 2 + int(_w.auto)) + 1
 	_w["tog"] = PixelFont.text_width("Sell") + 3
 	_w["when"] = PixelFont.text_width("Day 99  23:59") + 2
 	_w["who"] = 70
@@ -503,6 +544,7 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	var have := _label(h, "Have", DIM)
 	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	GameTheme.set_min(have, Vector2(_w.have, 0))
+	_gap(h, NUM_GAP)
 	var keep := _label(h, "Keep at least", DIM)
 	keep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	GameTheme.set_min(keep, Vector2(int(_w.pm) * 2 + int(_w.keep) + 4, 0))
@@ -532,6 +574,7 @@ func _lever_row(parent: Control, r: int) -> void:
 	var have := _label(h, "0")
 	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	GameTheme.set_min(have, Vector2(_w.have, 0))
+	_gap(h, NUM_GAP)
 	var minus := _small_button(h, "-", Vector2(_w.pm, 0))
 	minus.pressed.connect(_on_step.bind(r, -1))
 	var cell := HBoxContainer.new()
@@ -555,6 +598,13 @@ func _lever_row(parent: Control, r: int) -> void:
 	buy.pressed.connect(_on_buy.bind(r))
 	levers.append({"minus": minus, "plus": plus, "auto": auto, "sell": sell, "buy": buy, "keep": keep, "have": have, "row": h})
 
+## A fixed blank `art` px wide in a table row (the row's separation still applies on both sides).
+func _gap(parent: Control, art: int) -> void:
+	var g := Control.new()
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(g, Vector2(art, 0))
+	parent.add_child(g)
+
 func _build_deals(col: Control) -> void:
 	var card := PanelContainer.new()
 	card.theme_type_variation = &"ResourceBar"
@@ -563,10 +613,16 @@ func _build_deals(col: Control) -> void:
 	GameTheme.set_sep(v, 2)
 	card.add_child(v)
 	_label(v, "Recent deals", HEADING)
+	deals_scroll = ScrollContainer.new()
+	deals_scroll.name = "DealsScroll"
+	deals_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	deals_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	v.add_child(deals_scroll)
 	deals_box = VBoxContainer.new()
+	deals_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(deals_box, 1)
 	GameTheme.set_min(deals_box, Vector2(0, DEAL_ROWS * ROW_H + DEAL_ROWS - 1))
-	v.add_child(deals_box)
+	deals_scroll.add_child(deals_box)
 	no_deals_label = _label(deals_box, "No deals yet. Each civilization in reach checks once a day for a swap worth the trip.", DIM)
 
 func _icon_line(parent: Control, head: String) -> Array:
