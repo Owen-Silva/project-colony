@@ -81,7 +81,6 @@ var _mouse_in := false           # the mouse moved inside the window since enter
 var preview: Node2D              # the area-tool rectangle (world_root, local px)
 var ui: CanvasLayer
 var card: PanelContainer
-var hint: Label
 var frame: Control
 var buttons := {}                # kind -> Button
 var _hint_text := ""
@@ -501,19 +500,23 @@ func _build_ui() -> void:
 	card.theme_type_variation = &"GamePanel"
 	card.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the card never reach the world
 	root.add_child(card)
-	var col := VBoxContainer.new()
-	GameTheme.set_sep(col, 2)
-	card.add_child(col)
-	var title := Label.new()
-	title.theme_type_variation = &"PanelTitle"
-	title.text = "COMMAND"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(title)
+	# One compact row (Owen comes here to SEE the map): "COMMAND" | Chop Z | Mine X | Gather F | Clear all K.
+	# The how-to lives in the tooltips (card + buttons), not on screen.
 	var row := HBoxContainer.new()
 	GameTheme.set_sep(row, 3)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_child(row)
+	card.add_child(row)
+	var title := Label.new()
+	GameTheme.set_font(title, 1)
+	title.text = "COMMAND"
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(title)
+	var bar := ColorRect.new()                # brass divider
+	bar.color = P.BRASS[1]
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(1, 0))
+	row.add_child(bar)
 	for i in AreaStyle.KINDS.size():
 		var kind: String = AreaStyle.KINDS[i]
 		var b := Button.new()
@@ -522,8 +525,12 @@ func _build_ui() -> void:
 		b.focus_mode = Control.FOCUS_NONE
 		b.text = "%s %s" % [AreaStyle.name_of(kind), TOOL_KEY_NAMES[i]]
 		b.icon = AreaStyle.icon(kind)
-		b.expand_icon = true
-		b.tooltip_text = "Mark %s areas (key %s)" % [AreaStyle.name_of(kind).to_lower(), TOOL_KEY_NAMES[i]]
+		b.expand_icon = true                  # the icon fills the spare width set_min leaves for it
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		# text + icon (~13) + gap (~3) + the 5 + 5 side margins _layout sets (art px)
+		GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+		b.tooltip_text = "Mark %s areas (key %s): drag on the ground.\n%s again, right-click or Esc puts the tool away." % [
+			AreaStyle.name_of(kind).to_lower(), TOOL_KEY_NAMES[i], TOOL_KEY_NAMES[i]]
 		GameTheme.set_font(b, 1)
 		b.pressed.connect(func(): _arm("" if tool == kind else kind))
 		var strip := ColorRect.new()          # the kind's colour along the button's foot
@@ -533,12 +540,6 @@ func _build_ui() -> void:
 		b.add_child(strip)
 		row.add_child(b)
 		buttons[kind] = b
-	hint = Label.new()
-	GameTheme.set_font(hint, 1)
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.modulate = Color(1, 1, 1, 0.75)
-	col.add_child(hint)
 	_sync_tools()
 	_layout()
 
@@ -546,8 +547,27 @@ func _layout() -> void:
 	if card == null:
 		return
 	var k := GameTheme.ui_scale
+	# Compact: the theme's panel / button boxes with tighter content margins (re-made at each ui scale).
+	card.remove_theme_stylebox_override(&"panel")
+	var psb: StyleBox = card.get_theme_stylebox(&"panel")
+	if psb != null:
+		psb = psb.duplicate()
+		psb.content_margin_top = 4 * k
+		psb.content_margin_bottom = 4 * k
+		psb.content_margin_left = 6 * k
+		psb.content_margin_right = 6 * k
+		card.add_theme_stylebox_override(&"panel", psb)
 	for kind in buttons:
-		var strip: ColorRect = buttons[kind].get_child(0)
+		var b: Button = buttons[kind]
+		for st: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+			b.remove_theme_stylebox_override(st)
+			var s: StyleBox = b.get_theme_stylebox(st)
+			if s != null:
+				s = s.duplicate()
+				s.content_margin_left = 5 * k
+				s.content_margin_right = 5 * k
+				b.add_theme_stylebox_override(st, s)
+		var strip: ColorRect = b.get_child(0)
 		strip.offset_left = 4 * k
 		strip.offset_right = -4 * k
 		strip.offset_top = -3 * k
@@ -573,15 +593,14 @@ func _draw_frame() -> void:
 		frame.draw_rect(Rect2(p, Vector2(c, c)), P.INK)
 		frame.draw_rect(Rect2(p + Vector2(k, k), Vector2(c - 2 * k, c - 2 * k)), P.BRASS[3])
 
-## The armed tool's button sinks; the hint says what a drag does now.
+## The armed tool's button sinks; the card's tooltip says what a drag does now.
 func _sync_tools() -> void:
 	for kind in buttons:
 		buttons[kind].set_pressed_no_signal(kind == tool)
 	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
-	if text != _hint_text and hint != null:
+	if text != _hint_text and card != null:
 		_hint_text = text
-		hint.text = text
-		_layout()
+		card.tooltip_text = text.replace("  ", "\n")
 
 ## Card + frame only while on and the world is on screen (not the map, title or F1).
 func _sync_ui() -> void:
