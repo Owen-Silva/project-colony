@@ -1,6 +1,6 @@
 extends RefCounted
-## Lane perf5 (QA run 2 S2-1, the dawn burst): Colony._find_gather reads only the cached gatherable ring positions
-## (`_gather_cands`, kept until a tile in range is edited). Pinned against the full scan it replaced, in the sandbox
+## Lane perf5 (QA run 2 S2-1, the dawn burst): Colony._find_gather and _check_exhausted's count read only the cached
+## gatherable ring positions (`_gather_cands`, kept until a tile in range is edited). Pinned against the full scan it replaced, in the sandbox
 ## Developed town while its workers fell trees and pick rock (terrain edits in range) and the dawn comes.
 
 const Defs = preload("res://sim/defs.gd")
@@ -33,6 +33,10 @@ func test_perf5_gather_cands_match_full_scan(t) -> void:
 			found += int(want >= 0)
 			if got != want and bad.size() < 5:
 				bad.append([s.tick, b.kind, got, want])
+			var n_at: int = c._gather_tiles_at(b)          # _check_exhausted's count from the cached positions
+			var n_scan: int = c.gather_tiles(b.kind, b.x, b.y)
+			if n_at != n_scan and bad.size() < 5:
+				bad.append([s.tick, b.kind, "count", n_at, n_scan])
 	t.check(checked > 20 and found > 0, "gatherers checked %d, with a tile %d" % [checked, found])
 	t.check(c.world.edit_ver.size() > edits0, "no terrain edits in the run (the cache was never invalidated)")
 	t.check(bad.is_empty(), "cached candidates differ from the full scan: %s" % [bad])

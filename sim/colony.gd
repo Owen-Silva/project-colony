@@ -1567,7 +1567,7 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 ## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
 ## Called only when a worker found nothing (at most once per 3 s per worker).
 func _check_exhausted(b: Dictionary) -> void:
-	if int(b.get("dry", 0)) != 0 or gather_tiles(b.kind, b.x, b.y) > 0:
+	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
 		return
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
 	var nm := String(def(b.kind).name).to_lower()
@@ -1600,7 +1600,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	# cached until a tile in range is edited), so a worker whose range is mostly cut no longer reads every tile.
 	# Same tiles in the same ring order, the same tests: the same first match.
 	var rings := _rings(radius)
-	for j: int in _gather_cands(b, c, radius, tab):
+	for j: int in _gather_cands(b.id, c, radius, tab):
 		var off: Vector2i = rings[j]
 		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
 			continue
@@ -1614,12 +1614,12 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	return -1
 
 ## perf5 (QA run 2 S2-1): indices into `_rings(radius)` round `c` whose terrain is in `tab`, in ring order. Kept per
-## building until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is
+## `key` (a building id, or gather_count's kind + spot) until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is
 ## replaced (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
-func _gather_cands(b: Dictionary, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
+func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
-	var e = _gcand.get(b.id)
+	var e = _gcand.get(key)
 	if e != null and e[0] == c and e[1] == radius and e[2] == sig and e[3] == tab:
 		return e[4]
 	var rings := _rings(radius)
@@ -1628,8 +1628,30 @@ func _gather_cands(b: Dictionary, c: Vector2i, radius: int, tab: PackedByteArray
 		var off: Vector2i = rings[j]
 		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
 			out.append(j)
-	_gcand[b.id] = [c, radius, sig, tab, out]
+	if _gcand.size() > 512:
+		_gcand.clear()
+	_gcand[key] = [c, radius, sig, tab, out]
 	return out
+
+## perf5 (S2-1): gather_tiles(b.kind, b.x, b.y) for a standing gatherer, whose worker asks at every think that finds
+## nothing (_check_exhausted): the count over its cached gatherable-or-regrowing positions (gather_count's square and
+## tests; a count doesn't depend on order). Placement keeps the plain scan (one-off spots: nothing to reuse).
+func _gather_tiles_at(b: Dictionary) -> int:
+	var d := def(b.kind)
+	var r := int(d.radius)
+	if r > RING_MAX:
+		return gather_tiles(b.kind, b.x, b.y)
+	var sz: Vector2i = d.size
+	var c := Vector2i(posmod(int(b.x) + sz.x / 2, Defs.WORLD_W), int(b.y) + sz.y / 2)
+	var reach := _gather_reach(b.kind, b.x, b.y)
+	var w2 := 2 * r + 1
+	var rings := _rings(r)
+	var n := 0
+	for j: int in _gather_cands(-int(b.id), c, r, _gather_tab(b.kind, true)):
+		var off: Vector2i = rings[j]
+		if reach[(off.y + r) * w2 + off.x + r] == 1:
+			n += 1
+	return n
 
 ## perf5: a stamp of the terrain edits in the chunks a (2r+1)^2 square round `c` touches: the sum of their
 ## World.edit_ver counters (each only grows, so any edit there changes the sum) plus World.load_ver above them.
