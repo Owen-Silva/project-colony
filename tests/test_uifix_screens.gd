@@ -28,15 +28,26 @@ static func _sort(n: Node) -> void:
 		_sort(c)
 
 ## Lays a screen out the way frames would (several passes: a resize can change what a scroll or flow wants).
-## Each pass also re-measures every Label: a word-wrapped label keeps the height it measured at its first (tiny)
-## width until asked again, which a frame does but a synchronous test does not.
+## Each pass also re-measures every Label (a word-wrapped label keeps the height it measured at its first, tiny,
+## width until asked again) and re-sizes every anchored Control outside a container (a Control shrinks back to a
+## smaller minimum size in a deferred call): frames do both, a synchronous test does not.
 static func _layout(n: Node) -> void:
 	for i in 3:
 		_sort(n)
 		for l: Label in n.find_children("*", "Label", true, false):
 			l.get_minimum_size()
 			l.update_minimum_size()
+		_resize(n)
 	_sort(n)
+
+static func _resize(n: Node) -> void:
+	if n is Control and not (n.get_parent() is Container):
+		var c := n as Control
+		var b := c.offset_bottom
+		c.offset_bottom = b + 1.0
+		c.offset_bottom = b
+	for ch in n.get_children():
+		_resize(ch)
 
 ## The sandbox's stock: every good at 5 digits, capacity 1,000,000.
 static func _rich_sim():
