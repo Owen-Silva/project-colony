@@ -9,6 +9,9 @@ extends "res://sim/econ/econ_module.gd"
 ## Deposit interest (policy rate - 200 bp on positive household balances) is capped at DEP_PASS_BP of the interest
 ## the bank earned that day: a monopoly bank cannot pay out more than its loans earn, so the charter's large deposit
 ## float (owners hold ~80 days of the town's needs) cannot bleed the bank into a permanent credit crunch.
+## The rate rule (Taylor) is ON from the charter (lead decision A); a hand-set rate (set_rate) switches it off.
+
+const News = preload("res://sim/econ/news.gd")
 
 # --- tunables (move to defs_econ)
 const R_STAR_BP := 200               # neutral real rate (Taylor)
@@ -38,7 +41,7 @@ const DEP_PASS_BP := 9000            # deposit interest <= 90 % of the day's loa
 const LOSS_PRICE_MAX_BP := 1500      # firm loans carry the bank's loss rate (write-offs of the last 4 quarters / loans)
 
 var rate := DE.RATE_START_BP         # policy rate, bp per year
-var auto := false                    # Taylor mode
+var auto := true                     # Taylor mode (ON by default; set_rate switches it off)
 var credit_cond := DE.BP             # lending standard bp 3000..12000
 var wo_ring := PackedInt64Array()    # write-offs per quarter (4-ring)
 var wo_head := 0
@@ -57,7 +60,7 @@ var int_pq := 0
 
 func reset() -> void:
 	rate = DE.RATE_START_BP
-	auto = false
+	auto = true
 	credit_cond = DE.BP
 	wo_ring = F.zeros(4)
 	wo_head = 0
@@ -77,16 +80,24 @@ func reset() -> void:
 func rate_bp() -> int:
 	return rate
 
-## The player's rate decision (an official's goes the same way, cause OFFICIAL).
+## The player's rate decision (an official's goes the same way, cause OFFICIAL). A hand-set rate switches the rule
+## off (lead decision A): the meeting then leaves the rate where it was set.
 func set_rate(bp: int, cause: int = DE.Cause.PLAYER) -> void:
+	set_rate_auto(false, cause)
 	var old := rate
 	rate = clampi(bp, 0, DE.RATE_MAX_BP)
 	if rate != old:
 		last_cause = cause
 		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, cause, rate - old, old, rate)
 
-func set_rate_auto(on: bool) -> void:
+## The rate rule on / off (news POLICY_CHANGE POL_RATE_AUTO on a change, a = 1 on / 0 off).
+func set_rate_auto(on: bool, cause: int = DE.Cause.PLAYER) -> void:
+	if on == auto:
+		return
 	auto = on
+	var e = econ()
+	if e != null:
+		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_RATE_AUTO, cause, 0, 1 if on else 0, rate)
 
 ## Lend up to amt to account acct within its credit limit (ledger.lend mints it). Returns the amount lent.
 func lend_to(acct: int, amt: int, cause: int) -> int:
@@ -213,7 +224,7 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	reset()
 	rate = int(d.get("rate", rate))
-	auto = bool(d.get("auto", false))
+	auto = bool(d.get("auto", true))
 	credit_cond = int(d.get("credit_cond", credit_cond))
 	wo_ring = F.pack(d.get("wo_ring", []), 4)
 	wo_head = int(d.get("wo_head", 0))
