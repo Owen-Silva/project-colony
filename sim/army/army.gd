@@ -788,7 +788,7 @@ func _act(u: int, dt: int) -> void:
 		if can and melee and reach < AD.SECOND_RANK_REACH:
 			if slot[u] < 0:
 				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
-			elif not holds and stuck[u] == 0 and not _at_slot(u, v):
+			elif not holds and stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)):
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
@@ -813,7 +813,7 @@ func _act(u: int, dt: int) -> void:
 				tx = gx[u]    # no slot yet: first to the wall opening on the way
 				ty = gy[u]
 				stop = 0
-			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
+			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and (POP8[mmask[v]] if mmask[v] < 256 else _popcount(mmask[v])) >= slots[v]:
 				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
 			elif reach < AD.SECOND_RANK_REACH:
 				stop = WAIT_DIST
