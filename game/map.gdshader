@@ -67,8 +67,8 @@ float bayer4(ivec2 p) {
 
 vec3 parchment(vec2 w, ivec2 pix, float dith) {
 	// big soft blotches, two tones, dithered
-	float m = vnoise(w, 48.0) * 0.65 + vnoise(w, 13.0) * 0.35;
-	vec3 col = mix(paper.rgb, paper_dark.rgb, step(dith, smoothstep(0.52, 0.78, m)));
+	float m = vnoise(w, 64.0) * 0.6 + vnoise(w, 17.0) * 0.4;
+	vec3 col = mix(paper.rgb, mix(paper.rgb, paper_dark.rgb, 0.55), step(dith, smoothstep(0.5, 0.85, m) * 0.8));
 	// grain: sparse darker specks
 	float g = hashf(pix + ivec2(7, 3));
 	col = mix(col, paper_dark.rgb, step(0.94, g) * 0.8);
@@ -89,11 +89,15 @@ void fragment() {
 		vec2 bp = floor(wpos * ppt / px);
 		ivec2 pix = ivec2(int(bp.x), int(bp.y));
 		vec2 ws = (bp + 0.5) * px / ppt;
-		vec2 f = texture(TEXTURE, UV + (ws - wpos) * uv_per_tile).rg;
+		// 4 LINEAR taps half a cell apart, averaged: a rounder field than plain bilinear (no cell sawtooth)
+		vec2 uv = UV + (ws - wpos) * uv_per_tile;
+		vec2 h = vec2(0.5 / 66.0);
+		vec2 f = (texture(TEXTURE, uv + vec2(-h.x, -h.y)).rg + texture(TEXTURE, uv + vec2(h.x, -h.y)).rg
+			+ texture(TEXTURE, uv + vec2(-h.x, h.y)).rg + texture(TEXTURE, uv + h).rg) * 0.25;
 		float dith = bayer4(pix);
 		// explored edge: the cell field nudged by world noise so it reads as a drawn coast, not 4-tile cells.
 		// Distances are in field units (0 -> 1 over one 4-tile cell): rim widths in px, capped to the field.
-		float e = f.r + (vnoise(ws, 7.0) - 0.5) * 0.45;
+		float e = f.r + (vnoise(ws, 11.0) - 0.5) * 0.36 + (vnoise(ws, 3.0) - 0.5) * 0.14;
 		float d = 0.5 - e;                                   // > 0 on the fog side
 		if (d > 0.0) {
 			float fpx = 1.0 / (4.0 * ppt);                   // field units per screen px

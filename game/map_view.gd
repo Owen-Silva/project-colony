@@ -177,7 +177,7 @@ static func make_fog_material() -> ShaderMaterial:
 	m.set_shader_parameter(&"paper_dark", P.PARCHMENT[1])
 	m.set_shader_parameter(&"paper_burn", P.PARCHMENT[0])
 	m.set_shader_parameter(&"ink", P.INK_SOFT)
-	m.set_shader_parameter(&"faded", Color(P.CANVAS[2], 0.46))
+	m.set_shader_parameter(&"faded", Color(P.CANVAS[2], 0.34))
 	return m
 
 ## Per frame: where the view is (the fog's patterns are anchored to the world). px = dither block size.
