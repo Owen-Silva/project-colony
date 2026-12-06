@@ -168,15 +168,18 @@ func _ready() -> void:
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
 	_hint = Label.new()
-	_hint.text = "MAP   WASD / drag: pan   wheel: zoom   click: open building   right-click: place / waypoint   B: waypoint   C: colony   H: hero   M / Esc: close"
+	_hint.text = HINT_TEXT
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hint.add_theme_font_size_override("font_size", 13)
 	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hint.add_theme_constant_override("outline_size", 3)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
-	# Top right, under the resource bar and the speed/zoom badge (offset_top in _layout_ui).
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	# Bottom right, three short lines right of the pack box (integ4: top right it ran under the resource bar
+	# at 720p and 1080p and could not be read).
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	# Left column below the HUD's clock card (_layout_ui): power overlay toggle + its legend line, then
 	# the waypoint list, in a full-screen holder that lets every other click through to main's map input.
 	var pui := Control.new()
@@ -441,8 +444,8 @@ func _left_top() -> float:
 		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
 	return 80.0 * k
 
-## Lays out the hint (top right, 40 art px down: below the resource bar and the speed/zoom badge) and
-## the left column at x = 8: the power toggle, its legend when shown, then the waypoint list down to
+## Lays out the left column (the hint sits bottom right by its anchors) at x = 8:
+## the power toggle, its legend when shown, then the waypoint list down to
 ## the bottom margin (8 art px), never wider than the gap left of the health bar (centre - 131 art px - 8).
 ## Re-run by update_frame when the viewport size, the legend's visibility or the card's bottom changes.
 func _layout_ui() -> void:
@@ -452,8 +455,6 @@ func _layout_ui() -> void:
 	_laid_for = vs
 	_laid_legend = _power_legend.visible
 	_laid_top = _left_top()
-	_hint.offset_top = 40.0 * k
-	_hint.offset_bottom = _hint.offset_top
 	var x := 8.0
 	var y := _laid_top
 	_power_btn.theme = GameTheme.get_theme(ki)
@@ -1231,6 +1232,9 @@ func _draw_overlay() -> void:
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
+const HINT_TEXT := "MAP   WASD / drag: pan   wheel: zoom   M / Esc: close
+click: open building   right-click: place / waypoint
+B: waypoint   C: colony   H: hero   P: power overlay"
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it
 const HERO_PTS := [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]

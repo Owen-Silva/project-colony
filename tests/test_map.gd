@@ -22,8 +22,8 @@ func scene_test_map_view_fills_screen(t) -> void:
 		if ch is Control and not ch is Label:
 			t.check((ch as Control).size == vs, "map view child %s is %s, screen %s" % [ch.get_class(), ch.size, vs])
 		elif ch is Label:
-			var r: Rect2 = (ch as Label).get_global_rect()          # top right, grows left
-			t.check(absf(r.end.x - (vs.x - 8.0)) < 1.0 and r.position.y >= 0.0, "map hint not at the top right: %s in %s" % [r, vs])
+			var r: Rect2 = (ch as Label).get_global_rect()          # bottom right, grows left and up (integ4)
+			t.check(absf(r.end.x - (vs.x - 8.0)) < 1.0 and absf(r.end.y - (vs.y - 8.0)) < 1.0, "map hint not at the bottom right: %s in %s" % [r, vs])
 	m.queue_free()
 
 ## The region images hold the World's terrain ids at the right texels (one texel per tile), checked

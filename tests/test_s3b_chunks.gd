@@ -303,7 +303,12 @@ func scene_test_s3b_no_redraws_while_idle(t) -> void:
 	var h: Vector2i = s.colony.home
 	_apply(m, Commands.cheat(0, "unlock_tech", ["roads"]))
 	_apply(m, Commands.cheat(0, "give", ["stone", 200]))
-	_apply(m, Commands.road(0, h.x + 3, h.y + 4, h.x + 9, h.y + 8))
+	var laid := 0                                     # integ4: up to 12 tiles on roadable ground near home (roads refuse bushes, trees, rocks)
+	for y in range(h.y - 10, h.y + 11):
+		for x in range(h.x - 10, h.x + 11):
+			if laid < 12 and Industry.road_ground(s.world, x, y) and not s.world.blocked.has(Defs.tkey(x, y)):
+				_apply(m, Commands.road(0, x, y))
+				laid = s.colony.roads.size()
 	var c := Vector2((h.x + 0.5) * Defs.TILE_PX, (h.y + 0.5) * Defs.TILE_PX)
 	var view := Vector2(1920, 1080) / 1.0
 	for i in 400:
