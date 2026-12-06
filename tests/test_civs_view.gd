@@ -66,7 +66,8 @@ func scene_test_civs_layer_builds_first_settlement(t) -> void:
 		if c is CivLayer.Batch:
 			standing += (c as CivLayer.Batch).items.size()
 	t.check(standing >= lay.buildings.size() + lay.props.size(), "standing draws %d >= buildings %d + props %d" % [standing, lay.buildings.size(), lay.props.size()])
-	t.check(tw.ground.items.size() >= lay.roads.size(), "ground draws %d >= roads %d" % [tw.ground.items.size(), lay.roads.size()])
+	var drawn_roads: int = lay.roads.size() if lay.get("roads_drawn", true) else 0   # camps only wear their paths
+	t.check(tw.ground.items.size() >= drawn_roads, "ground draws %d >= drawn roads %d" % [tw.ground.items.size(), drawn_roads])
 	t.check(tw.rows.get_parent() == ys and tw.rows.y_sort_enabled, "rows live in the y-sort parent")
 	t.check(tw.ground.get_parent() == layer, "ground drawn in the layer itself (under the y-sort)")
 	t.check(tw.on, "on screen at the camera")
