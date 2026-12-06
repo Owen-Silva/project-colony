@@ -367,6 +367,8 @@ func step() -> void:
 	creatures.step(self)
 	colony.step(tick)
 	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
+	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		civs.step(tick)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
