@@ -1264,6 +1264,14 @@ func deliver(fid: int, qty: int) -> int:
 		return 0
 	var x: int = mini(qty, inv_out[fid])
 	inv_out[fid] -= x
+	# Short in the store: take the rest back from the firm's own market offer (not a sale: the sales sync must not
+	# count the withdrawn units as sold, so the offer bookkeeping drops by the same amount).
+	if x < qty and status[fid] != DE.FS_FREE:
+		var w: int = econ().market.withdraw(DE.ACC_FIRM + fid, s_g[kind[fid]], qty - x)
+		var dl: int = mini(w, last_off[fid])
+		last_off[fid] -= dl
+		cons_since[fid] = maxi(0, cons_since[fid] - (w - dl))
+		x += w
 	keep_q[fid] = maxi(0, keep_q[fid] - x)
 	return x
 
