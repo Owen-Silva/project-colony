@@ -48,7 +48,7 @@ var planet_name := "Veyra":
 		planet_name = v
 		if _planet_label:
 			_planet_label.text = "PLANET  %s" % v.to_upper()
-var version_text := "stage 2 preview":
+var version_text := "stage 3 preview":
 	set(v):
 		version_text = v
 		if _version_label:

@@ -53,8 +53,9 @@ func _ready() -> void:
 func _layout() -> void:
 	var k := GameTheme.ui_scale
 	debug_label.position = Vector2(4, 85) * k      # below the clock card
-	status_label.offset_left = -4 * k               # anchored top-right, grows left from here
-	status_label.offset_right = -4 * k
+	var right := -4.0 * k if _status_right < 0.0 else _status_right - root.size.x
+	status_label.offset_left = right                # anchored top-right, grows left from here
+	status_label.offset_right = right
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
 	status_label.offset_top = top
 	status_label.offset_bottom = top
@@ -67,6 +68,27 @@ func set_status_below(y: float) -> void:
 		return
 	_status_below = y
 	_layout()
+
+## While the building panel is open the badge right-aligns to x (the panel's left edge minus a gap, so it never
+## draws inside the panel; toasts keep showing there); x < 0 = back at the right edge. Acts on change only.
+var _status_right := -1.0
+func set_status_right(x: float) -> void:
+	if x == _status_right:
+		return
+	_status_right = x
+	_layout()
+
+## The badge is on layer 10, above the full screens (layer 8: inventory, storage, overview, tech), so it hides while a
+## reason is on: "f1" (main), one per open screen (main hooks each screen root's visibility_changed). Acts on change only.
+var _status_off := {}
+func status_off(reason: String, off: bool) -> void:
+	if off == _status_off.has(reason):
+		return
+	if off:
+		_status_off[reason] = true
+	else:
+		_status_off.erase(reason)
+	status_label.visible = _status_off.is_empty()
 
 func _label(pos: Vector2) -> Label:
 	var l := Label.new()

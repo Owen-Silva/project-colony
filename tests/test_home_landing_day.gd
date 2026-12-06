@@ -46,7 +46,7 @@ func scene_test_landing_day_contract_and_frames(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(d.has_signal(s), "signal " + s)
 	t.check(d.get("planet_name") == "Veyra", "planet_name default Veyra")
-	t.check(d.get("version_text") == "stage 2 preview", "version_text default")
+	t.check(d.get("version_text") == "stage 3 preview", "version_text default")
 	t.root.add_child(d)
 	d.planet_name = "Tessa"
 	d.version_text = "test build"

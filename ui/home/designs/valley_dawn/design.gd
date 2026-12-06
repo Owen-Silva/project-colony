@@ -36,7 +36,7 @@ var planet_name := "Veyra":
 		planet_name = v
 		if _chip_label:
 			_chip_label.text = _chip_text()
-var version_text := "stage 2 preview":
+var version_text := "stage 3 preview":
 	set(v):
 		version_text = v
 		if _version_label:

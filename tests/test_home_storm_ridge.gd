@@ -29,7 +29,7 @@ func scene_test_storm_ridge_contract(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(d.has_signal(s), "has signal " + s)
 	t.check(d.get("planet_name") == "Veyra", "planet_name default Veyra")
-	t.check(d.get("version_text") == "stage 2 preview", "version_text default")
+	t.check(d.get("version_text") == "stage 3 preview", "version_text default")
 	d.planet_name = "Kestrel"
 	d.version_text = "v test"
 	t.check(d.get_node("Column/Panel/Buttons/Planet").text.contains("KESTREL"), "planet label follows planet_name")

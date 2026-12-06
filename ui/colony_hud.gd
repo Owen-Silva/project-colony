@@ -16,16 +16,25 @@ signal workers_delta(delta: int)
 signal cancel_pressed
 signal close_pressed
 signal slot_clicked(index: int)
+signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
+const AutomationPanel = preload("res://ui/automation_panel.gd")
+const Power = preload("res://sim/power.gd")
+## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
+const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
+	"no research set", "worn"]
+const LOCKED_ALPHA := 0.4            # a hotbar slot whose building still needs research
 
 const NAME_SHOW_S := 2.0             # the selected slot's name fades after this long
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
+const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
+const PANEL_MAX := 210               # art px: it widens up to this into the free column right of the resource bar
 
 var root: Control                    # every HUD control lives under this (one theme owner)
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
@@ -51,6 +60,7 @@ var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
 var _hint: Label
+var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
 var _items: Array = []
 var _selected := 0
 var _name_t := 0.0
@@ -76,7 +86,7 @@ class CacheView extends Control:
 
 ## A building kind's 16x16 UI icon (ArtSet; placeholder until the art lands).
 static func icon(kind: String) -> Texture2D:
-	if kind == "" or not Defs.BUILDINGS.has(kind):
+	if kind == "" or not (Defs.has_kind(kind) or kind == Contract.ROAD):
 		return null
 	return Inventory.icon(kind)
 
@@ -112,8 +122,7 @@ func _layout() -> void:
 	pack_box.offset_right = (6 + 125) * k
 	pack_box.offset_bottom = -(4 + 24 + 10 + 20) * k
 	pack_box.offset_top = pack_box.offset_bottom - 17 * k
-	panel.reset_size()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 5 * k)
+	_place_panel()
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
@@ -306,6 +315,12 @@ func refresh(sim, selected_id: int) -> void:
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
+	for i in _slot_icons.size():         # a building that still needs research: dimmed slot (cache: on change only)
+		var id: String = String(_items[i]) if i < _items.size() else ""
+		var a := LOCKED_ALPHA if id != "" and not Contract.is_unlocked(sim, id) else 1.0
+		if _slot_icons[i].modulate.a != a:
+			_slot_icons[i].modulate.a = a
+			mark_dirty()
 	pack_box.visible = Contract.has_pack(sim)
 	if pack_box.visible:
 		var tot := Contract.pack_total(sim)
@@ -329,7 +344,7 @@ static func _warn(l: Label, on: bool) -> void:
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
 static func status_text(c) -> String:
-	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.idle_count(), c.stock_total(), c.capacity()]
+	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
 	if c.productivity() < 100:
@@ -343,25 +358,91 @@ func _build_panel() -> void:
 	GameTheme.set_min(panel, Vector2(125, 0))
 	root.add_child(panel)
 	var v := VBoxContainer.new()
-	GameTheme.set_sep(v, 3)
+	GameTheme.set_sep(v, 2)                      # 2, not 3: the tallest stage 3 panel fits above the pack box at 360 art px
 	panel.add_child(v)
-	_title = _label(v, 18)
+	var head := HBoxContainer.new()              # title + a small close button (saves the panel a row)
+	GameTheme.set_sep(head, 3)
+	v.add_child(head)
+	_title = _label(head, 18)
 	_title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(_title, 2)
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wrap(_title, PANEL_WRAP - 30)
+	var x := _button(head, "x")
+	x.tooltip_text = "Close (Esc)"
+	x.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	x.pressed.connect(func(): close_pressed.emit())
 	_info = _label(v, 13)
+	_wrap(_info)
 	_workers_row = HBoxContainer.new()
 	v.add_child(_workers_row)
 	_label(_workers_row, 15).text = "Workers "
 	_button(_workers_row, " - ").pressed.connect(func(): workers_delta.emit(-1))
 	_workers_label = _label(_workers_row, 15)
 	_button(_workers_row, " + ").pressed.connect(func(): workers_delta.emit(1))
+	auto = AutomationPanel.new()
+	v.add_child(auto)
+	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
 	_hint.modulate = Color(1, 1, 1, 0.75)
-	_button(v, "Close (Esc)").pressed.connect(func(): close_pressed.emit())
+	_wrap(_hint)
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_END
+	panel.resized.connect(_place_panel)
+
+## A long panel line wraps at the panel's width (set by its widest control, at least PANEL_WRAP art px)
+## instead of widening the panel: the hint alone made it ~240 art px wide, into the resource bar's column.
+func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(l, Vector2(w, 0))
+
+## Right edge, top-aligned under the resource bar / minimap where it would overlap them, kept above the
+## bottom cluster (hotbar, pack box, health bar) where it would overlap that. Acts on change only.
+func _place_panel() -> void:
+	if panel == null or not panel.visible:
+		return
+	var sz := panel.get_combined_minimum_size()
+	# as wide as the column right of the resource bar allows (fewer wrapped lines), never past PANEL_MAX
+	var room := floorf(root.size.x - GameTheme.px(7) - _res_bar.get_global_rect().end.x)
+	sz.x = maxf(sz.x, minf(room, GameTheme.px(PANEL_MAX)))
+	var tops: Array = [_res_bar.get_global_rect()]
+	if _extra != null and _extra.is_visible_in_tree():   # the extra cached control is main's minimap (top-right)
+		tops.append(_extra.get_global_rect())
+	var p := panel_spot(root.size, sz, tops, _hotbar_rect())
+	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
+	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
+		return
+	panel.offset_left = off.x
+	panel.offset_top = off.y
+	panel.offset_right = off.z
+	panel.offset_bottom = off.w
+
+## Top-left of a `sz` panel at the right edge of `view`: below every rect in `tops` it would overlap
+## horizontally (resource bar, minimap), above `bottom` (the bottom HUD cluster) if it overlaps that.
+## If it can't clear both it stays below the tops (on screen) and the bottom cluster is what it covers.
+static func panel_spot(view: Vector2, sz: Vector2, tops: Array, bottom: Rect2) -> Vector2:
+	var gap := GameTheme.px(2)
+	var x := view.x - GameTheme.px(5) - sz.x
+	var y := GameTheme.px(3)
+	for t: Rect2 in tops:
+		if t.has_area() and x < t.end.x + gap and x + sz.x > t.position.x - gap:
+			y = maxf(y, t.end.y + gap)
+	var y_max := view.y - GameTheme.px(5) - sz.y
+	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:
+		y_max = minf(y_max, bottom.position.y - gap - sz.y)
+	return Vector2(x, maxf(minf(y, view.y - GameTheme.px(2) - sz.y), 0.0) if y > y_max else y)
+
+## Where main puts the speed/toast badge (hud.set_status_right / set_status_below) while the panel is open:
+## right-aligned just left of the panel, level with its top and under the resource bar. (-1, -1) = closed.
+func status_spot() -> Vector2:
+	if not panel.is_visible_in_tree():
+		return Vector2(-1, -1)
+	var r := panel.get_global_rect()
+	var gap := GameTheme.px(2)
+	return Vector2(r.position.x - gap, maxf(r.position.y - gap, _res_bar.get_global_rect().end.y))
 
 func show_building(sim, id: int) -> void:
 	var c = sim.colony
@@ -369,16 +450,27 @@ func show_building(sim, id: int) -> void:
 	if b == null:
 		panel.visible = false
 		return
+	if auto.building_id != id or not panel.visible:
+		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
+	else:
+		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
+	if not b.done:
+		auto.visible = false
 	panel.visible = true
-	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
+	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
+	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
+	if auto.out_name.visible and auto.out_name.text != "":
+		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
 	_workers_row.visible = b.done and cap > 0
 	_workers_label.text = " %d / %d " % [b.workers, cap]
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
-	_hint.text = "Hold left click on it to take it down (refund)." if b.done else "Or hold left click on it to cancel."
+	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	_place_panel()
 
 static func _rname(r: int) -> String:
 	return String(Defs.RES_NAMES[r])
@@ -388,7 +480,7 @@ static func _rname(r: int) -> String:
 ## Farm and campfire have no data key (the sim special-cases them by kind too).
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = sim.colony
-	var d: Dictionary = Defs.BUILDINGS[b.kind]
+	var d: Dictionary = Defs.bdef(b.kind)
 	var lines: Array = []
 	if not b.done:
 		var parts: Array = []
@@ -427,9 +519,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			ripe += int(tt == Defs.Terrain.RIPE)
 		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
 		if c.grows_wheat():
-			lines.append("Harvests: wheat (mill + bakery staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
+			lines.append("Harvests: wheat (mill staffed, colony wheat %d/%d)" % [int(c.stock[Defs.Res.WHEAT]), Defs.WHEAT_TARGET])
 		else:
-			lines.append("Harvests: food (wheat needs a staffed mill + bakery)")
+			lines.append("Harvests: food (wheat needs a staffed mill)")
 	if b.kind == "campfire":
 		lines.append("Keeps colonists within %d tiles warm at night." % Defs.WARM_RADIUS)
 		lines.append("Night creatures won't enter its light (%d tiles)." % Defs.LIGHT_RADIUS)
@@ -453,12 +545,70 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append("Next lamb in ~%d s" % ceili(float(Defs.BREED_SECONDS - int(b.get("breed", 0))) / (herd / 2)))
 		if herd > 0 and int(b.get("fleece", 0)) < Defs.FLEECE_CAP:
 			lines.append("Next fleece in ~%d s" % ceili(float(Defs.WOOL_GROW_SECONDS - int(b.get("wool_t", 0))) / herd))
+	lines.append_array(s3_lines(sim, b, d))
 	var held: Array = []
 	for r in Defs.RES_COUNT:
 		if b.out[r] > 0:
 			held.append("%d %s" % [b.out[r], _rname(r)])
 	if not held.is_empty():
 		lines.append("Waiting for haulers: " + ", ".join(held))
+	return lines
+
+## Stage 3 state of a finished building in a few compact lines: fire, the craft (mine deposit, research
+## project, generator fuel, recipe + waiting inputs), power (output + wind, or the consumer's share),
+## the network, wear and the stage 3 status. Nothing for a plain stage 1-2 building that isn't burning.
+static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
+	var c = sim.colony
+	var lines: Array = []
+	var fire := int(b.get("fire", 0))
+	if fire > 0:
+		lines.append("ON FIRE (%d s): colonists come to douse it" % fire)
+	if d.has("craft"):
+		var cr: Dictionary = d.craft
+		var ins: Array = []
+		var waiting: Array = []
+		for p in cr.ins:
+			var r := int(p[0])
+			ins.append("%d %s" % [int(p[1]), _rname(r)])
+			var inc := int(b.inp_inc[r])
+			waiting.append("%d %s%s" % [int(b.inp[r]), _rname(r), " (+%d)" % inc if inc > 0 else ""])
+		var secs := float(cr.ticks) / Defs.TICK_RATE
+		match str(cr.out):
+			"deposit":
+				var ore := int(b.get("ore", -1))
+				var dep := int(b.get("dep", -1))
+				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it")
+				lines.append("1 per %.0f s per worker" % secs)
+			"research":
+				var cur: String = c.tech.current
+				lines.append("Research: %s  %d / %d pts" % [c.tech.name_of(cur), c.tech.progress(cur), c.tech.cost(cur)] if cur != "" 					else "Research: none set (R opens the tech tree)")
+				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), secs])
+			"fuel":
+				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
+			_:
+				lines.append("%s -> %d %s (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n), _rname(int(cr.out)), secs])
+		if not waiting.is_empty():
+			lines.append("Waiting: " + ", ".join(waiting))
+	if Power.is_node(b):
+		var pw = c.power
+		var net: int = pw.net_of(b.id)
+		if Power.is_generator(b):
+			lines.append("Output %d power%s" % [pw.output_of(b), "" if d.has("craft") else "   Wind %d %%" % pw.wind_pct(c)])
+		var use := int(d.get("power_use", 0))
+		if use > 0:
+			var r: int = pw.ratio_of(b)
+			lines.append("No power line in reach (uses %d)" % use if net == 0 else 				("Power %d %%  (uses %d)" % [r, use] if r > 0 else "No power  (uses %d)" % use))
+		if net != 0:
+			var n: Dictionary = pw.network(net)
+			lines.append("Network: %d supply / %d demand" % [int(n.get("supply", 0)), int(n.get("demand", 0))])
+		elif not Power.is_consumer(b):
+			lines.append("Not connected: needs a power pole in reach")
+	if d.get("wears", false):
+		var w := int(b.get("wear", 0))
+		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
+	var st: String = c.building_status(b)
+	if S3_STATUS.has(st):
+		lines.append("Status: " + st)
 	return lines
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour
@@ -587,6 +737,7 @@ func cache_extra(c: Control) -> void:
 	_extra = c
 	_extra_vp = _new_cache_vp("HudCacheExtra")
 	_watch(c, func(): _extra_dirty = true)
+	c.visibility_changed.connect(_place_panel)     # main hides it under an open building panel: the panel moves up
 	c.tree_entered.connect(func(): if cache_on: _attach.call_deferred(c, _extra_vp, true))
 	_attach(c, _extra_vp, cache_on)
 	_extra_dirty = true
