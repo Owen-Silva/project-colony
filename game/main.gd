@@ -112,6 +112,7 @@ var playing := false          # a real game is running (not the title)
 var bench_on := false
 const MINIMAP_HZ := 30.0
 var _minimap_t := 0.0
+var _minimap_over_panel := false   # N pressed with a building panel open: the minimap shows over it until it closes
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
@@ -435,14 +436,23 @@ func _process(delta: float) -> void:
 	hud.status_off("f1", hud_hidden)
 	target.visible = show_hud
 	if minimap != null:
-		minimap.visible = show_hud and not in_map and prefs.minimap
-		hud.set_status_below(minimap.get_global_rect().end.y if minimap.visible and minimap is Control else -1.0)
+		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.
+		_minimap_over_panel = _minimap_over_panel and hud_colony.panel.visible
+		minimap.visible = show_hud and not in_map and prefs.minimap and (_minimap_over_panel or not hud_colony.panel.visible)
 		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
 		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
 		_minimap_t -= delta
 		if _minimap_t <= 0.0:
 			_minimap_t = 1.0 / MINIMAP_HZ
 			minimap._process(delta)
+	# The speed/toast badge: under the minimap, under the map's help line in the map, left of an open building panel.
+	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
+	var map_hint = map_view.get("_hint") if in_map else null
+	if map_hint is Control and map_hint.visible:
+		badge_below = maxf(badge_below, map_hint.get_global_rect().end.y)
+	var badge_spot: Vector2 = hud_colony.status_spot()
+	hud.set_status_right(badge_spot.x)
+	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
 	if playing and not frozen and not bench_on:
 		_autosave_t += delta
@@ -818,7 +828,9 @@ func toggle_minimap() -> void:
 	if minimap == null:
 		hud.toast("No minimap yet")
 		return
-	prefs.minimap = not prefs.minimap
+	var on: bool = not minimap.visible if hud_colony.panel.visible else not prefs.minimap
+	_minimap_over_panel = on and hud_colony.panel.visible
+	prefs.minimap = on
 	prefs.save_cfg()
 
 func take_screenshot() -> String:
