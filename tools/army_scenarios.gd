@@ -11,11 +11,18 @@ extends RefCounted
 ##       -> {name, lod, winner, expect, ok, up: [a, b], alive: [a, b], initial: [a, b], ticks, note, walls_broken}
 ##       winner 0 = side A, 1 = side B, -1 = draw (timeout with equal surviving fractions)
 ##   build(name, lod) -> Dictionary              {army, world, walls, expect, max_ticks, events, initial, note}
-##   run_ctx(ctx, max_ticks = 0) -> Dictionary   run a built scenario (same result dict as run)
+##   run_ctx(ctx, max_ticks = 0, offset = 0)     run a built scenario (same result dict as run); `offset` starts the
+##                                               army clock there, so the think / morale / warm slices run in another phase
+##   sweep(name, lod, n = OFFSETS) -> Dictionary the scenario at start offsets 0..n-1 (one run is chaotic: a slice phase
+##       can flip a close fight) -> {name, lod, expect, n, wins: [a, b, draw], ok (expected side won every run),
+##       winner (side that won most runs), mean10: [a, b] (mean alive x 10), down10: [a, b] (mean downed or dead x 10),
+##       initial, runs: [result per offset]}
+##   lod_close_mean(hot_sweep, warm_sweep) -> bool THE LOD METRIC: same majority winner, and the MEAN alive per side over
+##       the offsets within max(1, initial x 15 / 100) of each other (single runs differ by chance, means must not)
 ##   count_up(army) -> PackedInt32Array          [side A, side B] units standing (not downed, routed or dead)
 ##   count_sides(army) -> PackedInt32Array      [standing A, standing B, alive A, alive B] (alive: not downed/dead)
-##   lod_close(hot, warm) -> bool                same winner, survivors (alive) per side within 15 % of its
-##                                               initial size (at least 1 unit)
+##   lod_close(hot, warm) -> bool                one run each: same winner, survivors (alive) per side within 15 % of
+##                                               its initial size (at least 1 unit); a report line, lod_close_mean decides
 ##   hit_table() -> Dictionary                   static pair check: fewest hits any attacker kind needs to drop
 ##       any defender kind with every bonus stacked {min_hits, min_pair, min_back_pct, back_pair}
 ##   make_world(seed) -> World ; paint(world, x0, y0, w, h, terrain) ; arena(world, cx, cy, hw, hh)
@@ -38,8 +45,9 @@ const N_FACE := 6         # Los octants: 0 E, 2 S, 4 W, 6 N
 const S_FACE := 2
 
 static var trace := 0     # > 0: run_ctx prints a state line every `trace` ticks (debugging)
+const OFFSETS := 8        # sweep(): start-tick offsets 0..7 (the think slice is 8 ticks)
 
-const NAMES := ["ridge", "brace", "flank", "ambush", "gap", "control", "weak3"]
+const NAMES := ["ridge", "brace", "flank", "ambush", "gap", "control", "weak3", "militia12"]
 
 static func names() -> PackedStringArray:
 	return PackedStringArray(NAMES)
@@ -215,7 +223,8 @@ static func build(name: String, lod: int) -> Dictionary:
 			order(a, f1, AD.Op.HOLD, -1, -1, AD.Stance.DEFENSIVE, AD.Form.TIGHT)     # the anvil: pins them
 			var f2 := squad(a, SIDE_B, "swordsman", 3, AX, AY + 7, 3, 1, 1, N_FACE)    # the hammer
 			order(a, f2, AD.Op.HOLD, -1, -1, AD.Stance.HOLD_FIRE)
-			c.events = [[1, func(ar) -> void:
+			# the hammer moves once the anvil has pinned them (3 s in), so it lands on their backs, not their front
+			c.events = [[90, func(ar) -> void:
 				ar.squads.stance[f2] = AD.Stance.AGGRESSIVE
 				ar.set_order(f2, AD.Op.ENGAGE, AX, AY - 2)]]
 			c.expect = 1
@@ -292,8 +301,9 @@ static func run(name: String, lod: int, max_ticks: int = 0) -> Dictionary:
 	return run_ctx(build(name, lod), max_ticks)
 
 ## Tick until one side has nobody standing (checked once a second) or the limit; events fire at their tick.
-static func run_ctx(c: Dictionary, max_ticks: int = 0) -> Dictionary:
+static func run_ctx(c: Dictionary, max_ticks: int = 0, offset: int = 0) -> Dictionary:
 	var a = c.army
+	a.clock = offset
 	var limit: int = max_ticks if max_ticks > 0 else int(c.max_ticks)
 	var ev: Array = c.events
 	var ei := 0
@@ -324,7 +334,29 @@ static func run_ctx(c: Dictionary, max_ticks: int = 0) -> Dictionary:
 		winner = 0 if fa > fb else (1 if fb > fa else -1)
 	return {"name": c.name, "lod": a.lod_force, "winner": winner, "expect": c.expect, "ok": winner == int(c.expect),
 		"up": [up[0], up[1]], "alive": [sides[2], sides[3]], "initial": [init[0], init[1]], "ticks": t, "note": c.note,
-		"walls_broken": c.walls.broken if c.walls != null else 0}
+		"walls_broken": c.walls.broken if c.walls != null else 0, "offset": offset}
+
+## The scenario at start offsets 0..n-1 (see the header): wins per side, mean alive and mean downed per side.
+static func sweep(name: String, lod: int, n: int = OFFSETS) -> Dictionary:
+	var wins := [0, 0, 0]
+	var sum := [0, 0]
+	var runs := []
+	var r := {}
+	for o in n:
+		r = run_ctx(build(name, lod), 0, o)
+		runs.append(r)
+		var w := int(r.winner)
+		wins[w if w >= 0 else 2] += 1
+		sum[0] += int(r.alive[0])
+		sum[1] += int(r.alive[1])
+	var init: Array = r.initial
+	var ex := int(r.expect)
+	var nn := maxi(1, n)
+	return {"name": name, "lod": lod, "expect": ex, "n": n, "wins": wins, "ok": wins[ex] == n,
+		"winner": 0 if wins[0] > wins[1] else (1 if wins[1] > wins[0] else -1),
+		"mean10": [sum[0] * 10 / nn, sum[1] * 10 / nn],
+		"down10": [(int(init[0]) * n - sum[0]) * 10 / nn, (int(init[1]) * n - sum[1]) * 10 / nn],
+		"initial": init, "runs": runs}
 
 ## Debug picture of both sides: standing / routing / down-or-dead, mean morale, hp left, fighting, in reach.
 static func trace_line(a, t: int) -> String:
@@ -356,6 +388,16 @@ static func trace_line(a, t: int) -> String:
 		out += " | %s up=%d rout=%d hp=%d mor=%d supp=%d fight=%d reach=%d brk=%d pen=%d flk=%d" % ["A" if f == SIDE_A else "B",
 			up, rout, hp, mor / maxi(1, up), supp / maxi(1, up), fight, reach, brk, shock, flk]
 	return out
+
+## THE LOD metric: same majority winner over the offsets and mean alive per side within max(1, initial x 15 %).
+static func lod_close_mean(hot: Dictionary, warm: Dictionary) -> bool:
+	if int(hot.winner) != int(warm.winner):
+		return false
+	for s in 2:
+		var tol := maxi(1, int(hot.initial[s]) * 15 / 100)
+		if absi(int(hot.mean10[s]) - int(warm.mean10[s])) > tol * 10:
+			return false
+	return true
 
 static func lod_close(hot: Dictionary, warm: Dictionary) -> bool:
 	if int(hot.winner) != int(warm.winner):

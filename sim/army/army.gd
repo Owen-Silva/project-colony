@@ -84,7 +84,7 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	if sq >= 0 and squads.is_live(sq):
 		squad[u] = sq
 		squads.add(sq, u)
-		lod[u] = squads.lod[sq]
+		lod[u] = squads.lod[sq] if lod_force < 0 else lod_force    # forced (tests, arena): from the first tick
 		_pick_leader(sq)
 	_lists_dirty = true
 	return u
@@ -142,11 +142,18 @@ func _down(v: int, by: int) -> void:
 ## chaser notices at its next think because the slot check below fails).
 func _clear_attackers(v: int) -> void:
 	var cnt: int = spatial.query(x[v], y[v], 2, _pbuf)
+	var ws := PackedInt32Array()
 	for i in cnt:
 		var w := _pbuf[i]
 		if target[w] == v:
 			release_target(w)
 			stand[w] = 0
+			ws.append(w)
+	# its attackers look for the next foe at once (not at their next think slice): hot and warm units alike, so
+	# the side that is winning does not stand idle for a slice after every kill
+	for w in ws:
+		if state[w] == AD.St.FIGHT:
+			_think(w)
 
 func _pick_leader(sq: int) -> void:
 	var best := -1
@@ -347,6 +354,7 @@ func _think(u: int) -> void:
 		op = squads.op[sq]
 		stn = squads.stance[sq]
 	var v := target[u]
+	var lost := st == AD.St.FIGHT   # still fighting but its target fell or got away: look for the next one now
 	if v >= 0 and not _target_ok(u, v, op):
 		release_target(u)
 		stand[u] = 0
@@ -367,10 +375,13 @@ func _think(u: int) -> void:
 		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and AD.hostile(faction[u], faction[ot]):
 			_set_target(u, ot)
 			v = ot
-	var scan := v != -1 or (_foe[faction[u]] != 0 and (_wide or ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)))
+	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
+	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
+	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
+	var scan := v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0))
 	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
 		var best := _pick(u, acq, sight[u] * env_sight_pct / 100)
-		wait_t[u] = now + AD.RETARGET_TICKS
+		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != v and best != -1:
 			_set_target(u, best)
 			v = best
@@ -682,29 +693,27 @@ func _act(u: int, dt: int) -> void:
 			else:
 				reach = reach_of(u, elev[v])
 		var can := d2 <= reach * reach
-		if can and melee and slot[u] < 0 and reach < AD.SECOND_RANK_REACH:
-			can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
+		var hs := squad[u]
+		var holds: bool = hs >= 0 and squads.op[hs] == AD.Op.HOLD
+		if can and melee and reach < AD.SECOND_RANK_REACH:
+			if slot[u] < 0:
+				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
+			elif not holds and stuck[u] == 0 and not _at_slot(u, v):
+				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
 		if can:
-			stand[u] = 1
-			var guard := 0
-			while ready[u] < now + dt and target[u] == v and state[v] != AD.St.FREE:
-				if state[v] == AD.St.DOWNED and not _can_finish(u):
-					break
-				strike(u, v, d2, fallback)
-				guard += 1
-				if guard >= 8:
-					break
+			_strikes(u, v, d2, fallback, dt)
 			return
 		stand[u] = 0
 		if (fl & AD.F_FIXED) != 0:
 			return
-		var hs := squad[u]
-		if hs >= 0 and squads.op[hs] == AD.Op.HOLD:
+		if holds:
 			return        # holding ground: never step out of position toward a target (re-picks one in reach)
 		var tx := x[v]
 		var ty := y[v]
+		var stop := reach      # warm: the radius round v where a hot unit would stop walking
+		var waits := false     # ... to wait for a slot (not to strike)
 		if melee:
 			var s := slot[u]
 			if s >= 0:
@@ -713,13 +722,83 @@ func _act(u: int, dt: int) -> void:
 			elif gx[u] != x[u] or gy[u] != y[u]:
 				tx = gx[u]    # no slot yet: first to the wall opening on the way
 				ty = gy[u]
-			elif d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
-				return    # every slot taken: wait out of the press
+				stop = 0
+			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
+				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
+			elif reach < AD.SECOND_RANK_REACH:
+				stop = WAIT_DIST
+				waits = true
+		if dt > 1 and stop > 0:
+			var near := stop + spe[u] * dt
+			if d2 <= near * near:
+				_close_in(u, v, tx, ty, stop, waits, melee or fallback, dt, melee and slot[u] >= 0 and reach < AD.SECOND_RANK_REACH)
+				return
 		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
 		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
 			state[u] = AD.St.IDLE
+
+## u strikes v for every cooldown that ends inside this act's window [now, now + dt) (hot: dt = 1).
+func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
+	stand[u] = 1
+	var guard := 0
+	while ready[u] < now + dt and target[u] == v and state[v] != AD.St.FREE:
+		if state[v] == AD.St.DOWNED and not _can_finish(u):
+			break
+		strike(u, v, d2, fallback)
+		guard += 1
+		if guard >= 8:
+			break
+
+## Warm only: the last stretch before v comes within `stop` is walked tick by tick, ending the tick a hot unit
+## would stop (in reach: the rest of the window goes to strikes, the cooldown counted from the tick after it got
+## there, as a hot unit strikes; no slot: it waits out of the press), never overshooting to the slot tile.
+func _close_in(u: int, v: int, tx: int, ty: int, stop: int, waits: bool, close: bool, dt: int, slotted: bool) -> void:
+	var fallback := close and (flags[u] & AD.F_RANGED) != 0
+	for i in dt:
+		var arrived := _step(u, tx, ty, 1)
+		var dx := Defs.wrap_delta_sub(x[v], x[u])
+		var dy := y[v] - y[u]
+		var d2 := dx * dx + dy * dy
+		if d2 <= stop * stop and (not slotted or stuck[u] > 0 or _at_slot(u, v)):
+			if waits:
+				if _slots_full(v):
+					return
+			elif close or _los_now(u, v):
+				if i + 1 < dt:
+					if ready[u] < now + i + 1:
+						ready[u] = now + i + 1
+					_strikes(u, v, d2, fallback, dt)
+				return
+		if stuck[u] > 0:
+			stuck[u] += dt - i - 1    # blocked: a hot unit fails every remaining tick of the window
+			break
+		if arrived:
+			break
+	if stuck[u] >= AD.STUCK_TICKS:
+		_unstick(u, v)
+
+## Warm only: walk toward (tx, ty) one tick at a time until within r of it, as a hot unit would; returns the
+## tick offset (1..dt) it got there, 0 when it did not this window.
+func _walk_in(u: int, tx: int, ty: int, r: int, dt: int) -> int:
+	for i in dt:
+		var arrived := _step(u, tx, ty, 1)
+		var dx := Defs.wrap_delta_sub(tx, x[u])
+		var dy := ty - y[u]
+		if dx * dx + dy * dy <= r * r:
+			return i + 1
+		if stuck[u] > 0:
+			stuck[u] += dt - i - 1
+			break
+		if arrived:
+			break
+	return 0
+
+## True when u stands in the tile of its melee slot on v.
+func _at_slot(u: int, v: int) -> bool:
+	var s := slot[u]
+	return (x[u] >> 8) == (posmod(x[v] + Los.DX8[s] * AD.SUB, Defs.WORLD_W_SUB) >> 8) and (y[u] >> 8) == ((y[v] + Los.DY8[s] * AD.SUB) >> 8)
 
 ## Line of sight to v, cached per (own tile, target tile) pair; recomputed only when either tile changed.
 func _los_now(u: int, v: int) -> bool:
@@ -744,7 +823,17 @@ func _act_hero(u: int, dt: int) -> void:
 			strike_hero(u)
 		return
 	stand[u] = 0
-	_step(u, sim.hero_x, sim.hero_y, dt)
+	var near := reach + spe[u] * dt
+	if dt == 1 or dx * dx + dy * dy > near * near:
+		_step(u, sim.hero_x, sim.hero_y, dt)
+		return
+	var k := _walk_in(u, sim.hero_x, sim.hero_y, reach, dt)
+	if k > 0 and k < dt:
+		stand[u] = 1
+		if ready[u] < now + k:
+			ready[u] = now + k
+		if ready[u] < now + dt:
+			strike_hero(u)
 
 ## Breaking a wall piece in the way (melee units blocked for STUCK_TICKS by a hostile wall).
 func _act_break(u: int, dt: int) -> void:
@@ -763,8 +852,15 @@ func _act_break(u: int, dt: int) -> void:
 	var r := maxi(rng[u], MELEE_REACH) + AD.SUB / 2
 	if dx * dx + dy * dy > r * r:
 		stand[u] = 0
-		_step(u, px, py, dt)
-		return
+		var near := r + spe[u] * dt
+		if dt == 1 or dx * dx + dy * dy > near * near:
+			_step(u, px, py, dt)
+			return
+		var k := _walk_in(u, px, py, r, dt)
+		if k == 0 or k >= dt:
+			return
+		if ready[u] < now + k:
+			ready[u] = now + k
 	stand[u] = 1
 	var guard := 0
 	while ready[u] < now + dt and guard < 8:
@@ -775,6 +871,13 @@ func _act_break(u: int, dt: int) -> void:
 ## the slot back and pick again next think.
 func _unstick(u: int, v: int) -> void:
 	stuck[u] = 0
+	# the way is blocked by a man within reach (a guard plugging a gap): cut through him instead of waiting
+	var r := maxi(rng[u], MELEE_REACH)
+	var e := _pick(u, r, r)
+	if e >= 0 and e != v:
+		_set_target(u, e)
+		_take_slot(u, e)
+		return
 	var w = los.walls
 	if w != null:
 		var d := Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
@@ -837,7 +940,7 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 			arrived = true
 			break
 	if moved > 0:
-		mvt[u] += dt
+		mvt[u] += dt if dt == 1 else mini(dt, (moved + spe[u] - 1) / spe[u])   # warm: the ticks it really walked
 		run[u] += moved
 		stuck[u] = 0
 		face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]) if not arrived else face[u]
@@ -996,7 +1099,7 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 			if op != AD.Op.MOVE or squads.stance[sq] != AD.Stance.AGGRESSIVE:
 				release_target(u)
 				stand[u] = 0
-		wait_t[u] = now
+		wait_t[u] = -1      # a new order: every member looks round at its next think (not at its scan phase)
 		if target[u] == -1:
 			state[u] = AD.St.IDLE
 			if squads.ox[sq] >= 0 and op != AD.Op.IDLE and op != AD.Op.HOLD:

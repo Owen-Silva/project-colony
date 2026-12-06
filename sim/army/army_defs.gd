@@ -64,7 +64,7 @@ const UNITS := [
 		"spd": 200, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG},
 	{"id": "medic", "cls": Cls.MEDIC, "hp": 90, "arm": 20, "dmg": 4, "cd": 30, "rng": 10, "pen": 0, "hit": 7000,
 		"spd": 110, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 1, "struct": 200, "flags": F_HEALER},
-	{"id": "bandit_thug", "cls": Cls.BLADE, "hp": 90, "arm": 0, "dmg": 10, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
+	{"id": "bandit_thug", "cls": Cls.BLADE, "hp": 100, "arm": 0, "dmg": 15, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
 		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
 	{"id": "bandit_archer", "cls": Cls.ARCHER, "hp": 80, "arm": 0, "dmg": 8, "cd": 36, "rng": 80, "pen": 5, "hit": 6500,
 		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED},
@@ -88,7 +88,7 @@ const KIND_COUNT := 16   # == UNITS.size() (checked by tests)
 ## Structures that are military things but not unit rows (A3 walls.gd stores pieces; these are their stats).
 ## hp whole hp, arm armour, cover bp given to a unit adjacent behind it, los: blocks sight past the adjacent tile.
 const STRUCTS := {
-	"palisade": {"hp": 400, "arm": 30, "cover": 5000, "los": false, "elev": 0},
+	"palisade": {"hp": 600, "arm": 30, "cover": 5000, "los": false, "elev": 0},
 	"stone_wall": {"hp": 800, "arm": 60, "cover": 7500, "los": true, "elev": 0},
 	"gate": {"hp": 600, "arm": 50, "cover": 5000, "los": true, "elev": 0},
 	"tower": {"hp": 900, "arm": 60, "cover": 7500, "los": false, "elev": 2},
@@ -122,6 +122,7 @@ const FALLOFF_HIT := 150         # bp per tile beyond half range (ranged)
 const MOVING_HIT := 1000         # ranged vs a moving target
 const SUPP_HIT := 2000           # shooter suppressed (>= SUPP_SUPPRESSED)
 const REAR_HIT := 1500           # attacker in the target's rear arc
+const REAR_PCT := 150            # a blow from behind lands unparried: damage x 150 % (no shield, no guard)
 const ELEV_HIT := 1000           # bp per elevation level (shooter above: +, below: -)
 const ELEV_RANGE := 2 * SUB      # range per level above the target (ranged)
 const ELEV_MELEE_PCT := 85       # melee attacker below the defender: damage x 85 % per level
@@ -131,7 +132,7 @@ const AMBUSH_SHOCK := 2500       # morale shock to the ambushed squad
 const CHARGE_PCT := 150          # cavalry hit after a run-up of CHARGE_RUN SUB
 const CHARGE_RUN := 4 * SUB
 const CHARGE_SHOCK := 800
-const REAR_SHOCK := 800            # squad shock from a fresh blow in a member's rear arc (once per member per FLANK_MEMORY)
+const REAR_SHOCK := 800            # squad shock from a fresh blow from behind (once per attack: not while the squad is already flanked)
 const SHOCK_NOW_PCT := 60         # share of a new shock that drops current morale at once (the rest via the target)
 const SECOND_RANK_REACH := 2 * SUB   # melee reach that strikes past a friend without a slot (spears)
 const BRACE_HIT := 1500          # spears standing, cavalry in their front arc: spear +, rider -
@@ -177,7 +178,8 @@ const HERO_AURA := 1500
 const AURA_R := 10 * SUB
 const CASUALTY_MORALE := 400     # per squad-mate down; decays over 10 s
 const CASUALTY_DECAY := 40       # per second
-const FLANKED_MORALE := 1500
+const FLANKED_MORALE := 2500
+const FLANK_SHARE := 4            # squad-mates of flanked men: FLANKED_MORALE x 4 x (share struck from behind), capped
 const FLANK_MEMORY := 60         # ticks a rear hit counts as "flanked"
 const OUTNUMBER_MAX := 3000
 const OUTNUMBER_DIV := 2          # penalty = (local enemy power / own power - 1) x 10000 / DIV, capped
@@ -190,7 +192,7 @@ const FATIGUE_MORALE_DIV := 5
 const SHOCK_DECAY := 100         # per second
 const LEADER_DEATH_SHOCK := 2000
 const MORALE_UP := 150           # per second toward target
-const MORALE_DOWN := 400
+const MORALE_DOWN := 1000
 const WAVER := 4000
 const ROUT := 2000
 const RALLY := 4500
@@ -229,7 +231,7 @@ enum Form { LINE, COLUMN, TIGHT, LOOSE }
 const FORMS := [
 	{"id": "line", "spacing": 2, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
 	{"id": "column", "spacing": 1, "speed_pct": 110, "att_hit": -2000, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
-	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100, "all_round": 1, "def_melee": -1000},
+	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100, "all_round": 1, "def_melee": -2500},
 	{"id": "loose", "spacing": 3, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": -500, "supp_pct": 50, "all_round": 0, "def_melee": 0},
 ]
 enum Stance { HOLD_FIRE, DEFENSIVE, AGGRESSIVE }

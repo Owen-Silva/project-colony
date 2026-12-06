@@ -4,7 +4,7 @@ extends "res://sim/army/combat.gd"
 ##   target = 3000 + loyalty/4 + rank*800 + cohesion + leader/hero aura + formation + high ground or cover
 ##            - squad casualties - squad shock - flanked - outnumbered - suppression - no ammo - hungry
 ##            - fatigue/5 - wounds
-##   morale moves toward target by at most 150/s up and 400/s down; < 4000 wavers, < 2000 routs (contagion
+##   morale moves toward target by at most 150/s up and 1000/s down; < 4000 wavers, < 2000 routs (contagion
 ##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
 
 var _mbuf := PackedInt32Array()
@@ -104,12 +104,16 @@ func morale_tick(u: int, secs: int) -> void:
 			t += AD.HERO_AURA
 	if elev[u] > 0 or conc[u] != 0:
 		t += 500
-	if now - flank_t[u] <= AD.FLANK_MEMORY:
-		t -= AD.FLANKED_MORALE
+	# flanked: a blow from behind in the last 2 s. The struck man feels all of it; his squad-mates feel a share that
+	# grows with how many of them were struck (a hammer on the squad's back, not one man caught in a brawl)
+	var fl_pen := AD.FLANKED_MORALE if now - flank_t[u] <= AD.FLANK_MEMORY else 0
+	if sq >= 0 and fl_pen < AD.FLANKED_MORALE:
+		fl_pen = maxi(fl_pen, mini(AD.FLANKED_MORALE, AD.FLANKED_MORALE * AD.FLANK_SHARE * _flanked_n(sq) / maxi(1, squads.size(sq))))
+	t -= fl_pen
 	if own > 0 and foe > own:
 		var pen := mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / AD.OUTNUMBER_DIV)
-		if elev[u] > 0 or (los.walls != null and _by_wall(u)):
-			pen = pen * AD.FORTIFIED_OUTNUMBER_PCT / 100    # on high ground or at a wall: numbers frighten less
+		if elev[u] > 0 or (los.walls != null and _by_wall(u)) or (sq >= 0 and int(AD.FORMS[squads.form[sq]].all_round) != 0):
+			pen = pen * AD.FORTIFIED_OUTNUMBER_PCT / 100    # on high ground, at a wall or in closed ranks: numbers frighten less
 		t -= pen
 	t -= supp[u] * AD.SUPP_MORALE
 	if ammomax[u] > 0 and ammo[u] == 0:

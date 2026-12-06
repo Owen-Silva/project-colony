@@ -67,8 +67,8 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	var rear := rel >= 3 and rel <= 5
 	var front := rel <= 1 or rel == 7
 	var sv0 := squad[v]
-	if sv0 >= 0 and int(AD.FORMS[squads.form[sv0]].all_round) != 0:
-		rear = false     # closed ranks (tight): no rear arc, and every side is a front
+	if (flags[v] & AD.F_FIXED) != 0 or (sv0 >= 0 and int(AD.FORMS[squads.form[sv0]].all_round) != 0):
+		rear = false     # closed ranks (tight) and emplacements (they turn): no rear arc, every side is a front
 		front = true
 	var de := elev[u] - elev[v]
 	if ranged:
@@ -97,6 +97,7 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		hit -= AD.SUPP_HIT
 	if rear:
 		hit += AD.REAR_HIT
+		mult = mult * AD.REAR_PCT / 100
 		fl |= 1
 	hit -= fat[u] * AD.FATIGUE_HIT / AD.FATIGUE_MAX
 	hit -= int(AD.WOUND_HIT[wound(u)])
@@ -111,9 +112,13 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		fl |= 4
 	if cu == AD.Cls.SPEAR and cv == AD.Cls.CAVALRY and mvt[u] == 0:
 		hit += AD.BRACE_HIT
-	# ambush: the target is unaware, or the attacker shoots from concealment it has not yet given away (each
-	# hidden shooter's first shot of a volley is unseen, even after the first one alerted the squad)
-	if aware[v] < now or (ranged and conc[u] != 0 and now - fired[u] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT):
+	# ambush: the attacker is unseen. It strikes from concealment it has not yet given away (each hidden shooter's
+	# first shot of a volley is unseen, even after the first one alerted the squad), or the target has spotted no
+	# enemy yet and the attacker is hidden or beyond its sight. A foe in the open within sight is never a surprise,
+	# however late the target's last look round was (scan phases must not decide fights).
+	var hidden := conc[u] != 0 and now - fired[u] > AD.REVEAL_TICKS
+	var sv2 := sight[v] * env_sight_pct / 100
+	if (aware[v] < now and (hidden or d2 > sv2 * sv2)) or (ranged and hidden and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT):
 		hit += AD.AMBUSH_HIT
 		mult = mult * AD.AMBUSH_PCT / 100
 		fl |= 2
@@ -152,8 +157,8 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 			_suppress(v, sps[u])
 	var sv := squad[v]
 	if (fl & 1) != 0:
-		if now - flank_t[v] > AD.FLANK_MEMORY and sv >= 0:
-			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad
+		if sv >= 0 and not _flanked(sv):
+			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad (once per attack)
 		flank_t[v] = now
 	if (fl & 2) != 0 and sv >= 0:
 		shock_squad(sv, AD.AMBUSH_SHOCK)
@@ -162,10 +167,28 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 	elif (fl & 4) != 0 and sv >= 0:
 		shock_squad(sv, AD.CHARGE_SHOCK)
 	aware[v] = now + AD.AWARE_TICKS
+	if target[v] == -1:
+		wait_t[v] = -1     # struck with no target: it looks round at its next think
 	_fx(u, v, lost)
 	if hp[v] <= 0:
 		xp[u] += 10
 		_down(v, u)
+
+## True when a member of squad sq took a blow from behind in the last FLANK_MEMORY ticks: the squad already
+## knows it is flanked, so a further rear blow adds no new squad shock (the struck members still feel FLANKED).
+func _flanked(sq: int) -> bool:
+	for w in squads.members[sq]:
+		if now - flank_t[w] <= AD.FLANK_MEMORY:
+			return true
+	return false
+
+## How many members of squad sq took a blow from behind in the last FLANK_MEMORY ticks.
+func _flanked_n(sq: int) -> int:
+	var c := 0
+	for w in squads.members[sq]:
+		if now - flank_t[w] <= AD.FLANK_MEMORY:
+			c += 1
+	return c
 
 ## Strike a wall piece at tile (tx, ty) through the walls hook (breaching). Same maths with struct multiplier.
 func strike_wall(u: int, tx: int, ty: int) -> void:
@@ -178,6 +201,7 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	w.damage(tx, ty, q >> AD.FRAC_BITS)
 	ready[u] = maxi(ready[u], now) + cdmax[u]
 	fired[u] = now
+	face[u] = Los.dir8(Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u]), ty * AD.SUB + AD.SUB / 2 - y[u])   # it faces the piece it hacks
 
 ## u hits the hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
 func strike_hero(u: int) -> void:
