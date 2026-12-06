@@ -30,6 +30,8 @@ const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const Contract = preload("res://ui/contract.gd")
 const TechScreen = preload("res://ui/tech_screen.gd")   # stage 3 research tree (R)
+const MenuRegistry = preload("res://ui/menu_registry.gd")   # lane menubar: the 9 menus behind keys 1-9
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
@@ -47,8 +49,7 @@ const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
-const HOTBAR_SIZE := 9
-const DEFAULT_HOTBAR := ["shelter", "storage", "campfire", "woodcutter", "quarry", "forager", "farm", "sawmill", ""]
+const RECENT_MAX := 9             # menu bar: recent-buildings strip length
 
 var sim
 var clock
@@ -76,16 +77,17 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
 var hud_colony
-var build_kind := ""          # building in the selected hotbar slot ("" = hand)
+var build_kind := ""          # the building in hand ("" = empty hand); picked in Build (1 / E)
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 var selected_id := 0
 var _sent_gather := -1
 var _sent_gather_tick := -10
 
-# Hotbar / hands (Minecraft-like).
-var hotbar: Array = DEFAULT_HOTBAR.duplicate()
-var slot := 0
+# Hands + the menu bar (lane menubar: keys 1-9 open menus; buildings come from the Build picker).
+var recent: Array = []        # recently picked buildings, newest first (<= RECENT_MAX; saved in meta.json)
+var menus                     # ui/menu_registry.gd: what each of the 9 bar slots opens
+var menu_bar                  # ui/menu_bar.gd (= hud_colony.menu_bar)
 var gait := "walk"            # walk / sprint / sneak (sent with the move intent)
 var _held := {}               # physical keycode -> pressed (tracked from events; tests can feed _input)
 var _w_down := false
@@ -217,7 +219,6 @@ func _ready() -> void:
 	hud_colony.workers_delta.connect(_on_workers_delta)
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
-	hud_colony.slot_clicked.connect(select_slot)
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
@@ -225,6 +226,7 @@ func _ready() -> void:
 	hud_survival.title_pressed.connect(quit_to_title)
 	_add_screens()
 	_add_minimap()
+	_setup_menus()
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -236,7 +238,7 @@ func _ready() -> void:
 	title.play_world.connect(play_world)
 	title.quit_pressed.connect(func(): get_tree().quit())
 	_reset_view()
-	select_slot(0)
+	_sync_hand()
 	if show_title:
 		var n: int = world_store.migrate_legacy(save_dir)
 		if n > 0:
@@ -274,7 +276,8 @@ func _add_screens() -> void:
 	console.command.connect(_enqueue_ui_command)
 	inventory = Inventory.new()
 	add_child(inventory)
-	inventory.slot_assigned.connect(set_slot_item)
+	inventory.picked.connect(_on_picked)
+	inventory.reserve_art = GameMenuBar.RESERVE_ART     # the Build picker sits above the menu bar
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
@@ -283,6 +286,8 @@ func _add_screens() -> void:
 	tech_screen = TechScreen.new()
 	add_child(tech_screen)
 	tech_screen.command.connect(_enqueue_ui_command)
+	GameMenuBar.fit_above(overview.root)               # menu bar screens stop above the bar (it stays clickable)
+	GameMenuBar.fit_above(tech_screen.root)
 	# The speed/zoom badge (hud, layer 10) drew over these screens (layer 8): it hides while one is open.
 	for scr in [inventory, storage_screen, overview, tech_screen]:
 		var r: Control = scr.root
@@ -544,7 +549,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if e.ctrl_pressed or _key(KEY_CTRL):
 					step_zoom(up)
 				else:
-					select_slot(posmod(slot + (-1 if up else 1), HOTBAR_SIZE))   # wheel down = next slot
+					cycle_hand(-1 if up else 1)   # menu bar: cycles the recent strip while a building is in hand
 			MOUSE_BUTTON_LEFT:
 				_left_press(e.position)
 			MOUSE_BUTTON_RIGHT:
@@ -565,6 +570,10 @@ func _screen_key(e: InputEventKey) -> bool:
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
+	# Menu bar: 1-9 open/close the 9 menus from anywhere but the console (above) and the pause menu.
+	if k >= KEY_1 and k <= KEY_9 and not hud.menu_open():
+		press_menu(k - KEY_1)
+		return true
 	if inventory.is_open():
 		if k == KEY_E:
 			inventory.close()
@@ -582,27 +591,24 @@ func _screen_key(e: InputEventKey) -> bool:
 		return false
 	if hud.menu_open():
 		return false
-	if k >= KEY_1 and k <= KEY_9:
-		select_slot(k - KEY_1)
-		return true
 	match k:
-		KEY_Q: set_slot_item(slot, "")
-		KEY_E: open_inventory()
+		KEY_Q: set_hand("")                         # empty the hand (the recent strip keeps it)
+		KEY_E: press_menu(menus.slot_of("build"))   # E = Build (the old inventory is the Build picker)
 		KEY_P:
 			if map_view.visible:
 				map_view.toggle_power_overlay()       # stage 3: the map's power overlay (P outside the map pauses)
 			else:
 				sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
-		KEY_R: open_tech()
+		KEY_R: press_menu(menus.slot_of("tech"))
 		KEY_MINUS, KEY_KP_SUBTRACT: change_speed(-1)
 		KEY_EQUAL, KEY_KP_ADD: change_speed(1)
 		KEY_F1: hud_hidden = not hud_hidden
 		KEY_F2: take_screenshot()
 		KEY_F3: hud.debug_label.visible = not hud.debug_label.visible
 		KEY_F5: cycle_zoom()
-		KEY_M: toggle_map()
+		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
-		KEY_TAB: toggle_overview()
+		KEY_TAB: press_menu(menus.slot_of("people"))
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
@@ -621,6 +627,8 @@ func _screen_key(e: InputEventKey) -> bool:
 func escape() -> void:
 	if console.is_open():
 		console.close()
+	elif menu_bar != null and menu_bar.more_open():
+		menu_bar.close_more()
 	elif inventory.is_open():
 		inventory.close()
 	elif storage_screen.is_open():
@@ -676,39 +684,113 @@ func change_speed(d: int) -> void:
 func _enqueue_ui_command(cmd: Dictionary) -> void:
 	sim.enqueue(cmd)
 
-# --- Hotbar ---------------------------------------------------------------------------
+# --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
-func select_slot(i: int) -> void:
-	slot = clampi(i, 0, HOTBAR_SIZE - 1)
-	var id: String = String(hotbar[slot])
-	build_kind = id if Contract.is_buildable(id) else ""
-	if build_kind != "" and selection != null:
-		selection.clear()             # lane orders: picking a building leaves command mode
-	if build_kind == "":
+## The 9 fixed menus (Owen 12-05): 1 Build, 2 Command mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army,
+## 9 More. Lanes not merged yet plug in through MenuRegistry.member_entry (locked "Coming soon" until main has
+## the member); a new screen registers itself: menus.register(id, {...}).
+func _setup_menus() -> void:
+	menu_bar = hud_colony.menu_bar
+	menus = MenuRegistry.new()
+	menus.register("build", {"open": open_build, "close": inventory.close, "is_open": inventory.is_open})
+	menus.register("command", MenuRegistry.member_entry(self, "command_mode", MenuRegistry.HINT_COMING, func(): return self))
+	menus.register("map", {"open": open_map, "close": close_map, "is_open": func(): return map_view.visible})
+	menus.register("people", {"open": func(): overview.open(sim), "close": overview.close, "is_open": overview.is_open})
+	menus.register("tech", {"open": open_tech, "close": tech_screen.close, "is_open": tech_screen.is_open})
+	menus.register("economy", MenuRegistry.member_entry(self, "econ_screen", MenuRegistry.HINT_COMING, func(): return sim))
+	menus.register("trade", MenuRegistry.member_entry(self, "trade_screen", MenuRegistry.HINT_TRADE, func(): return sim))
+	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
+	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
+	menu_bar.setup(menus, hud_colony.root)
+	menu_bar.slot_pressed.connect(press_menu)
+	menu_bar.recent_pressed.connect(func(k: String): set_hand(k, false))
+	menu_bar.more_pressed.connect(_more_action)
+
+## Key i + 1 or a click on menu slot i: opens it (closing any other menu), the same again closes it; a locked
+## slot shows what unlocks it. Menu keys never touch the colonist selection.
+func press_menu(i: int) -> void:
+	_release_hands()
+	if storage_screen.is_open():
+		storage_screen.close()                  # not a bar menu: a menu key replaces it
+	if menus.press(i) == "locked":
+		menu_bar.show_hint(i)
+	menu_bar.sync_open()
+
+## More (slot 9): Options, Save, Controls, Console, Overview.
+func _more_action(a: String) -> void:
+	match a:
+		"options":
+			open_menu()
+			hud.open_options()
+		"save":
+			var err := save_world()
+			hud.toast("Saved" if err == "" else "Save failed: " + err)
+		"help":
+			hud_survival.show_help()
+		"console":
+			open_console("")
+		"overview":
+			if not overview.is_open():
+				press_menu(menus.slot_of("people"))
+
+## Hold `kind` ("" = empty hand). remember = move it to the front of the recent strip (a pick); the wheel and a
+## click on the strip don't reorder it. Holding a building leaves command mode (lane orders: right-click places).
+func set_hand(kind: String, remember := true) -> void:
+	build_kind = kind if Contract.is_buildable(kind) else ""
+	if build_kind != "":
+		if remember:
+			recent.erase(build_kind)
+			recent.push_front(build_kind)
+			if recent.size() > RECENT_MAX:
+				recent.resize(RECENT_MAX)
+		if selection != null:
+			selection.clear()
+	else:
 		end_build()
-	hud_colony.set_hotbar(hotbar, slot)
+	_sync_hand()
 
-## Put a building in a hotbar slot ("" = empty hand). Q clears the selected one; the inventory drags.
-func set_slot_item(i: int, id: String) -> void:
-	if i < 0 or i >= HOTBAR_SIZE:
-		return
-	hotbar[i] = id if Contract.is_buildable(id) else ""
+func _sync_hand() -> void:
+	hud_colony.set_hand(build_kind, recent)
 	if inventory != null:
-		inventory.hotbar = hotbar
-	select_slot(slot)
+		inventory.hand = build_kind
+		inventory.recent = recent
 
-static func valid_hotbar(a) -> Array:
-	var out: Array = DEFAULT_HOTBAR.duplicate()
-	if a is Array and a.size() == HOTBAR_SIZE:
-		for i in HOTBAR_SIZE:
-			out[i] = String(a[i]) if Contract.is_buildable(String(a[i])) else ""
+## Wheel: the next (+1) / previous (-1) building of the recent strip, wrapping. Nothing with an empty hand.
+func cycle_hand(d: int) -> void:
+	if build_kind == "" or recent.is_empty():
+		return
+	set_hand(String(recent[posmod(recent.find(build_kind) + d, recent.size())]), false)
+
+## A building clicked in the Build picker: hold it, close the picker.
+func _on_picked(kind: String) -> void:
+	inventory.close()
+	set_hand(kind)
+
+## meta.json -> the recent strip: "recent" (this lane), else an old save's 9-slot "hotbar" (its selected slot
+## first, then slot order). Unknown / duplicate ids dropped, <= RECENT_MAX.
+static func recent_from_meta(meta: Dictionary) -> Array:
+	var src: Array = []
+	if meta.get("recent") is Array:
+		src = meta.recent
+	elif meta.get("hotbar") is Array:
+		var hb: Array = meta.hotbar
+		var sel := int(meta.get("slot", 0))
+		if sel >= 0 and sel < hb.size():
+			src.append(hb[sel])
+		src.append_array(hb)
+	var out: Array = []
+	for v in src:
+		var id := String(v) if v is String else ""
+		if Contract.is_buildable(id) and not out.has(id) and out.size() < RECENT_MAX:
+			out.append(id)
 	return out
 
 # --- Screens ----------------------------------------------------------------------------
 
-func open_inventory() -> void:
+## Build picker (menu slot 1, E): the catalog; a click holds the building (_on_picked).
+func open_build() -> void:
 	_release_hands()
-	inventory.hotbar = hotbar
+	_sync_hand()
 	inventory.open(sim)
 
 ## R: the research tree (modal like the inventory: the sim keeps running; R or Esc closes it).
@@ -814,8 +896,9 @@ func play_world(id: String) -> bool:
 func _enter_world(id: String, meta: Dictionary) -> void:
 	world_id = id
 	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
-	hotbar = valid_hotbar(meta.get("hotbar"))
-	select_slot(int(meta.get("slot", 0)))
+	recent = recent_from_meta(meta)                # old saves: the hotbar becomes the recent strip
+	var h: String = String(meta.get("hand", "")) if meta.get("hand") is String else ""
+	set_hand(h if recent.has(h) else "", false)    # old saves load with an empty hand
 	hud_survival.set_planet(planet_name)
 	_play_t = 0.0
 
@@ -824,8 +907,10 @@ func save_world() -> String:
 	if world_id == "":
 		return _dev_autosave()
 	var meta: Dictionary = world_store.world_meta(world_id)
-	meta["hotbar"] = hotbar.duplicate()
-	meta["slot"] = slot
+	meta["recent"] = recent.duplicate()
+	meta["hand"] = build_kind
+	meta.erase("hotbar")                       # pre-menu-bar keys (read once by recent_from_meta)
+	meta.erase("slot")
 	world_store.save_meta(meta)
 	world_store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
@@ -943,7 +1028,7 @@ func close_map() -> void:
 	_map_dragging = false
 
 ## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) opens a building,
-## right click places the selected hotbar building anywhere in the build zone.
+## right click places the building in hand anywhere in the build zone.
 func _map_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -1016,7 +1101,7 @@ func _update_hud() -> void:
 		"Chunks %d drawn, %d cached   worst build %.2f ms" % [chunks.loaded_count(), sim.world.cached_count(), chunks.worst_build_ms],
 		"Seed %d   zoom %sx   %s" % [sim.seed, str(zoom), renderer_name()],
 		"Creatures %d   lights %d (%s)   map chunks %d   day_time %d" % [sim.creatures.list.size(), night.light_count, night.mode, map_view.chunks_built, sim.day_time],
-		"World %s   planet %s   slot %d (%s)   hand %s" % [world_id if world_id != "" else "(dev)", planet_name, slot + 1, build_kind if build_kind != "" else "hand", _left_mode],
+		"World %s   planet %s   hand %s   left %s" % [world_id if world_id != "" else "(dev)", planet_name, build_kind if build_kind != "" else "empty", _left_mode],
 	])
 	_worst_frame_ms = 0.0
 
@@ -1169,15 +1254,11 @@ func _hold_place() -> void:
 
 # --- Build placement, selection, gathering ----------------------------------------------
 
-## Select (or put into the current slot) a building to place. Kept for scripts and tests.
+## Hold a building to place (as a pick). Kept for scripts and tests.
 func begin_build(kind: String) -> void:
-	var i := hotbar.find(kind)
-	if i < 0:
-		hotbar[slot] = kind
-		i = slot
-	select_slot(i)
+	set_hand(kind)
 
-## Clears the placement ghost and tip (the hotbar keeps the building).
+## Clears the placement ghost and tip (the recent strip keeps the building).
 func end_build() -> void:
 	ghost_ok = false
 	if colony_view != null:
@@ -1255,7 +1336,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
 
-# --- Road tool (hotbar item Contract.ROAD): right press/hold paves, left on a road removes it ----------
+# --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
 
 ## Why the road tool can't pave tile t ("" = it can). A read-only mirror of sim/industry.gd road(); the
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.

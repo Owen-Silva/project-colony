@@ -767,8 +767,8 @@ func scene_test_orders_selection_input(t) -> void:
 		t.check(m.storage_screen.is_open() and m.storage_screen.storage_id == store, "no selection: right-click on a storage did not open it")
 		_tap(m, KEY_ESCAPE)
 		t.check(not m.storage_screen.is_open(), "Esc did not close the storage screen")
-	_tap(m, KEY_3)
-	t.check(m.build_kind == "campfire", "slot 3 is %s" % m.build_kind)
+	m.set_hand("campfire")
+	t.check(m.build_kind == "campfire", "hand is %s" % m.build_kind)
 	var spots := _fire_spots(m)
 	t.check(spots.size() >= 2, "fewer than 2 campfire spots near the hero (test setup)")
 	if spots.size() >= 2:
@@ -902,12 +902,12 @@ func scene_test_orders_selection_input(t) -> void:
 	_tap(m, KEY_ESCAPE)
 	t.check(m.hud.menu_open(), "Esc without a selection no longer opens the menu")
 	_tap(m, KEY_ESCAPE)
-	# Picking a building in the hotbar leaves command mode (clears the selection).
+	# Holding a building (picked from the Build picker) leaves command mode (clears the selection).
 	var p2 := _body_point(m, s.colony.agent(c2))
 	if p2 != Vector2.INF and not m.hud.menu_open():
 		_click(m, MOUSE_BUTTON_LEFT, p2)
 		t.check(sel.selected.keys() == [c2], "could not select %d again: %s" % [c2, sel.selected.keys()])
-		_tap(m, KEY_3)
+		m.set_hand("campfire")
 		t.check(sel.selected.is_empty() and m.build_kind == "campfire", "picking a building kept the selection %s" % [sel.selected.keys()])
 	m.queue_free()
 

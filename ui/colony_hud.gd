@@ -1,10 +1,11 @@
 extends CanvasLayer
-## Colony HUD: resource bar (top), the 9-slot hotbar (bottom centre) with the selected item's name,
+## Colony HUD: resource bar (top), the menu bar (bottom centre, ui/menu_bar.gd: keys 1-9 open the game's
+## menus; above it the recent-buildings strip and the name of the building in hand; lane menubar 12-05),
 ## the compact pack display, the building panel (right-click a building: workers - / +) and the
 ## placement tip. Look = our own theme (ui/game_theme.gd type variations), not Minecraft's.
 ## Buttons are FOCUS_NONE so game keys stay with main.gd. Signals -> main -> commands.
 ##
-## Draw cache (perf lane): the resource bar, hotbar column and pack box are ~120 draw calls (icon atlas,
+## Draw cache (perf lane): the resource bar, menu bar column (`_hotbar_col`) and pack box are ~120 draw calls (icon atlas,
 ## font and stylebox textures alternate, so nothing batches): ~1.3 ms a frame on the Intel UHD. Their
 ## RenderingServer canvas items are re-parented into an off-screen SubViewport (`_cache_vp`) that only
 ## re-renders when something in them changes (redraw / resize / visibility signals, refresh(), the name
@@ -15,7 +16,6 @@ extends CanvasLayer
 signal workers_delta(delta: int)
 signal cancel_pressed
 signal close_pressed
-signal slot_clicked(index: int)
 signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
 
 const Defs = preload("res://sim/defs.gd")
@@ -27,9 +27,8 @@ const Power = preload("res://sim/power.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
-const LOCKED_ALPHA := 0.4            # a hotbar slot whose building still needs research
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
-const NAME_SHOW_S := 2.0             # the selected slot's name fades after this long
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
@@ -41,11 +40,10 @@ var _res_icons: Array = []           # one TextureRect per resource
 var _res_chips: Array = []           # icon + count box per resource
 var _res_seen: Array = []            # the colony has held some of it (stays shown after)
 var _res_bar: PanelContainer
-var hotbar_box: PanelContainer
-var slots: Array = []                # PanelContainer per slot
-var _slot_icons: Array = []
-var _slot_keys: Array = []          # the 1-9 key-hint labels
-var item_name: Label
+var menu_bar                         # ui/menu_bar.gd: the bottom column (bar + recent strip + hand name); = _hotbar_col
+var hotbar_box: PanelContainer       # the bar's tray (menu_bar.bar)
+var slots: Array = []                # the 9 menu slots (menu_bar.slots)
+var item_name: Label                 # the hand's name (menu_bar.item_name)
 var pack_box: PanelContainer
 var pack_label: Label
 var _pack_bar: ProgressBar
@@ -59,10 +57,7 @@ var _workers_label: Label
 var _cancel: Button
 var _hint: Label
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
-var _items: Array = []
-var _selected := 0
-var _name_t := 0.0
-var _hotbar_col: VBoxContainer
+var _hotbar_col: VBoxContainer       # = menu_bar (name kept: the cache and the panel/tip placement read it)
 var cache_on := false                # the static parts render through _cache_vp (see the header)
 var cache_renders := 0               # cache re-renders so far (tests / bench)
 var _cache_vp: SubViewport
@@ -185,50 +180,15 @@ func _build_resource_bar() -> void:
 	res_label = _label(col, 14)
 	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
+## The bottom column is the menu bar (ui/menu_bar.gd); main wires its registry (menu_bar.setup) and signals.
 func _build_hotbar() -> void:
-	var col := VBoxContainer.new()
-	_hotbar_col = col
-	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.alignment = BoxContainer.ALIGNMENT_END
-	GameTheme.set_sep(col, 2)
-	root.add_child(col)
-	item_name = _label(col, 16)
-	item_name.theme_type_variation = &"HudLabel"
-	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hotbar_box = PanelContainer.new()
-	hotbar_box.theme_type_variation = &"SlotBar"
-	hotbar_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(hotbar_box)
-	var row := HBoxContainer.new()
-	GameTheme.set_sep(row, 1)
-	hotbar_box.add_child(row)
-	for i in 9:
-		var s := PanelContainer.new()
-		s.theme_type_variation = &"Slot"
-		s.mouse_filter = Control.MOUSE_FILTER_STOP
-		s.gui_input.connect(_on_slot_input.bind(i))
-		row.add_child(s)
-		var ic := TextureRect.new()
-		GameTheme.set_min(ic, Vector2(16, 16))
-		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		s.add_child(ic)
-		# Key hint (1-9): light outlined digit in the slot's top-left corner, drawn over the icon, so it
-		# reads the same on every slot (it used to be an ink digit under the icons: only the empty slot 9
-		# showed it, as a stray "P"-like glyph).
-		var n := _label(s, 12)
-		n.theme_type_variation = &"HudLabel"
-		n.text = str(i + 1)
-		n.modulate = Color(1, 1, 1, 0.9)
-		n.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		_slot_keys.append(n)
-		slots.append(s)
-		_slot_icons.append(ic)
-	col.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	col.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	menu_bar = GameMenuBar.new()
+	menu_bar.on_modulate = mark_dirty     # modulate changes (fade, locks) send no redraw signal
+	_hotbar_col = menu_bar
+	root.add_child(menu_bar)
+	item_name = menu_bar.item_name
+	hotbar_box = menu_bar.bar
+	slots = menu_bar.slots
 
 	# Compact pack display: just right of the hotbar's top edge (health sits on the left, survival HUD).
 	pack_box = PanelContainer.new()
@@ -248,41 +208,16 @@ func _build_hotbar() -> void:
 	pr.add_child(_pack_bar)
 	pack_box.visible = false
 
-func _on_slot_input(e: InputEvent, i: int) -> void:
-	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		slot_clicked.emit(i)
-		root.accept_event()
+## The building in hand + the recent strip (main). The column hugs its content again when the strip hides.
+func set_hand(kind: String, recent: Array) -> void:
+	var was: bool = menu_bar.recent_box.visible
+	menu_bar.set_hand(kind, recent)
+	if menu_bar.recent_box.visible != was:
+		_hotbar_col.reset_size()
+		_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * GameTheme.ui_scale)
 
-## Show the hotbar contents (9 building ids, "" = empty hand) and the selected slot.
-func set_hotbar(items: Array, selected: int) -> void:
-	var changed := selected != _selected or items != _items
-	_items = items.duplicate()
-	_selected = selected
-	for i in slots.size():
-		var id: String = String(items[i]) if i < items.size() else ""
-		slots[i].theme_type_variation = &"SlotSelected" if i == selected else &"Slot"
-		_slot_icons[i].texture = icon(id)
-		var e := Contract.entry(id)
-		slots[i].tooltip_text = "" if e.is_empty() else "%s\n%s\n%s" % [e.name, cost_text(e.cost), e.get("desc", "")]
-	if changed:
-		var cur: String = String(items[selected]) if selected < items.size() else ""
-		var e := Contract.entry(cur)
-		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, cost_text(e.cost)]
-		_name_t = NAME_SHOW_S
-
-func _process(delta: float) -> void:
-	_fade_name(delta)
+func _process(_delta: float) -> void:
 	_update_cache()
-
-func _fade_name(delta: float) -> void:
-	if _name_t <= 0.0 and not item_name.visible:
-		return                       # faded out: nothing to do (and nothing drawn)
-	_name_t -= delta
-	var a := clampf(_name_t / 0.5, 0.0, 1.0)
-	if item_name.modulate.a != a:
-		item_name.modulate.a = a
-		mark_dirty()                 # a modulate change sends no redraw signal; only the 0.5 s fade re-renders
-	item_name.visible = a > 0.0      # hidden, not drawn at alpha 0 (it sits in the hotbar column: keep its space)
 
 static func cost_text(cost) -> String:
 	return Contract.cost_text(cost)
@@ -314,12 +249,7 @@ func refresh(sim, selected_id: int) -> void:
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
-	for i in _slot_icons.size():         # a building that still needs research: dimmed slot (cache: on change only)
-		var id: String = String(_items[i]) if i < _items.size() else ""
-		var a := LOCKED_ALPHA if id != "" and not Contract.is_unlocked(sim, id) else 1.0
-		if _slot_icons[i].modulate.a != a:
-			_slot_icons[i].modulate.a = a
-			mark_dirty()
+	menu_bar.refresh_locks(sim)          # menu locks/hints + recent buildings still to research (on change only)
 	pack_box.visible = Contract.has_pack(sim)
 	if pack_box.visible:
 		var tot := Contract.pack_total(sim)

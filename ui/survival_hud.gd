@@ -27,7 +27,8 @@ var _sim
 
 const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
 " 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
-" 	+ "1-9 / wheel: hotbar   E inventory   Q clear slot   R tech tree   M map   Tab colony   T or / console
+" 	+ "1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
+" 	+ "E build   Q empty hand   wheel: recent buildings   R tech   M map   Tab people   T or / console
 " 	+ "Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
 const HELP_SECONDS := 45.0
 
@@ -220,7 +221,7 @@ func refresh(sim) -> void:
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
 static func storage_full_text(c) -> String:
-	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (E: inventory, right-click to place)." % [c.stock_total(), c.capacity()]
+	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
 
 func _draw_clock() -> void:
 	if _sim == null:

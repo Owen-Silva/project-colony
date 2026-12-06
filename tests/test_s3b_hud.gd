@@ -2,7 +2,7 @@ extends RefCounted
 ## Lane s3b-hud: stage 3 wired into the playing game through main.gd + the colony HUD. Real input path
 ## (synthetic events + mouse_override, like test_controls): R tech tree (modal, Esc), a tech card click
 ## reaching the sim, the building panel's automation controls landing in the sim, P on the map = power
-## overlay, every stage 3 kind through hotbar + ghost + panel, the road tool (lay by right drag, remove
+## overlay, every stage 3 kind through hand + ghost + panel, the road tool (lay by right drag, remove
 ## by left), and the HUD draw cache staying idle with the panel open.
 
 const Defs = preload("res://sim/defs.gd")
@@ -67,8 +67,7 @@ func _building(s, kind: String, x: int, y: int) -> Dictionary:
 	return b
 
 func _hand(m) -> void:
-	m.set_slot_item(8, "")
-	m.select_slot(8)
+	m.set_hand("")
 
 # --- tech screen ------------------------------------------------------------------------
 
@@ -179,9 +178,9 @@ func scene_test_s3b_every_s3_kind_hotbar_ghost_panel(t) -> void:
 	m._process(0.016)                             # places the camera (tile_to_screen needs it)
 	# locked first: the ghost is red with the sim's reason
 	m.begin_build("smelter")
-	t.check(m.build_kind == "smelter", "smelter not selectable on the hotbar")
+	t.check(m.build_kind == "smelter", "smelter not holdable while locked")
 	m.hud_colony.refresh(s, 0)
-	t.check(m.hud_colony._slot_icons[m.slot].modulate.a < 1.0, "locked smelter slot not dimmed")
+	t.check(m.menu_bar._recent_icons[m.recent.find("smelter")].modulate.a < 1.0, "locked smelter recent icon not dimmed")
 	m.mouse_override = m.tile_to_screen(Vector2i(posmod(h.x + 3, Defs.WORLD_W), h.y))
 	m._process(0.016)
 	var why: String = s.placement_error("smelter", m.ghost_tile.x, m.ghost_tile.y)
@@ -191,12 +190,12 @@ func scene_test_s3b_every_s3_kind_hotbar_ghost_panel(t) -> void:
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.IRON, Defs.Res.COAL]:
 		s.colony.stock[r] = 60
 	m.hud_colony.refresh(s, 0)
-	t.check(m.hud_colony._slot_icons[m.slot].modulate.a == 1.0, "unlocked smelter slot still dimmed")
+	t.check(m.menu_bar._recent_icons[m.recent.find("smelter")].modulate.a == 1.0, "unlocked smelter recent icon still dimmed")
 	var i := 0
 	for kind: String in Defs.BUILD_ORDER_S3:
 		m.begin_build(kind)
-		t.check(m.build_kind == kind, "%s: hotbar did not select it" % kind)
-		t.check(ColonyHud.icon(kind) != null, "%s: no hotbar icon" % kind)
+		t.check(m.build_kind == kind, "%s: begin_build did not hold it" % kind)
+		t.check(ColonyHud.icon(kind) != null, "%s: no building icon" % kind)
 		m._process(0.016)
 		t.check(m.colony_view.ghost_kind == kind or m.colony_view.ghost_kind == "", "%s: ghost kind '%s'" % [kind, m.colony_view.ghost_kind])
 		if m.colony_view.ghost_kind == kind:
@@ -261,9 +260,8 @@ func _road_tiles(s) -> Array:
 func scene_test_s3b_road_tool_lays_and_removes(t) -> void:
 	var m = t._new_main()
 	var s = m.sim
-	m.set_slot_item(8, Contract.ROAD)
-	m.select_slot(8)
-	t.check(m.build_kind == Contract.ROAD, "road not selectable on the hotbar")
+	m.set_hand(Contract.ROAD)
+	t.check(m.build_kind == Contract.ROAD, "road not holdable")
 	var tiles := _road_tiles(s)
 	t.check(not tiles.is_empty(), "no road tiles near the hero")
 	if tiles.is_empty():
@@ -322,7 +320,7 @@ func scene_test_s3b_cache_idle_with_panel_open(t) -> void:
 	s.paused = true                               # nothing in the sim changes
 	var hc = m.hud_colony
 	_frames(m, 4)
-	hc._name_t = 0.0
+	hc.menu_bar._name_t = 0.0                     # the hand-name fade lives in the menu bar now
 	_frames(m, 40, 0.05)                          # the item-name fade finishes; panel refreshes run
 	t.check(hc.panel.visible and hc.auto.visible, "panel + automation not open")
 	var before: int = hc.cache_renders
