@@ -62,9 +62,17 @@ var _dirty := true                   # the lists below need a rebuild
 var _work: Array = []                # live projects worked by a crew or a contractor, pid order
 var _buy: Array = []                 # live projects that buy builder-hours (no crew, no contractor), pid order
 var _matb: Array = []                # MAT_EVERY_H buckets: live projects by h0 % MAT_EVERY_H, pid order
-var _bidders := PackedInt64Array()   # pids with bids out since the last work_hour (their fills are taken next hour)
+var _bidders := PackedInt64Array()   # bids out since the last work_hour: pid * PY_SPAN + the payer that bid
 var _touch := {}                     # pid -> project whose work / materials changed since its last finish check
-var _bid_was := {}                   # pid -> payer of bids still out when the project changed hands (assign)
+## Rows of `_buy` (same order) with what its builder-hour bid reads, kept equal to the project's fields (_row_sync).
+var _rb_pid := PackedInt64Array()
+var _rb_py := PackedInt64Array()     # payer (= owner: no contractor)
+var _rb_ok := PackedInt64Array()     # approved
+var _rb_top := PackedInt64Array()    # milli builder-hours the materials on site allow (work_h x max(materials, head start))
+var _rb_done := PackedInt64Array()   # done_mh
+var _rb_max := PackedInt64Array()    # builder-hours it bids at most per hour (work_h / BID_SPREAD_H + 1)
+var _rb_row := {}                    # pid -> row
+const PY_SPAN := 1 << 24             # payer accounts stay below this
 var _prune_at := NEVER               # first hour a finished / cancelled project is due to leave `projects`
 var _stall_at := NEVER               # no firm-owned project can have stalled before this hour
 
@@ -75,7 +83,6 @@ func reset() -> void:
 	_by_pid = {}
 	_bidders = PackedInt64Array()
 	_touch = {}
-	_bid_was = {}
 	_dirty = true
 	if _bp.is_empty():
 		_bp = Market.base_prices(DE.WAGE_LAB_START)
@@ -138,6 +145,7 @@ func approve(pid: int, yes: bool) -> void:
 		return
 	if yes:
 		p.approved = true
+		_dirty = true
 	else:
 		cancel(pid, DE.Cause.PLAYER)
 
@@ -172,6 +180,13 @@ func _reindex() -> void:
 	_dirty = false
 	_work = []
 	_buy = []
+	_rb_pid = PackedInt64Array()
+	_rb_py = PackedInt64Array()
+	_rb_ok = PackedInt64Array()
+	_rb_top = PackedInt64Array()
+	_rb_done = PackedInt64Array()
+	_rb_max = PackedInt64Array()
+	_rb_row = {}
 	_matb = []
 	for i in MAT_EVERY_H:
 		_matb.append([])
@@ -184,10 +199,28 @@ func _reindex() -> void:
 		if int(p.crew) > 0 or int(p.contractor) >= 0:
 			_work.append(p)
 		else:
+			_rb_row[int(p.pid)] = _buy.size()
 			_buy.append(p)
+			_rb_pid.append(int(p.pid))
+			_rb_py.append(int(p.owner))
+			_rb_ok.append(1 if bool(p.approved) else 0)
+			_rb_top.append(0)
+			_rb_done.append(0)
+			_rb_max.append(0)
+			_row_sync(p)
 		(_matb[int(p.h0) % MAT_EVERY_H] as Array).append(p)
 		if int(p.owner) >= DE.ACC_FIRM:
 			_stall_at = mini(_stall_at, int(p.last_h) + STALL_D * DE.HOURS_PER_DAY)
+
+## Keep a buying project's row equal to its fields (after done_mh / work_h / materials change).
+func _row_sync(p: Dictionary) -> void:
+	var i = _rb_row.get(int(p.pid))
+	if i == null:
+		return
+	var wh: int = int(p.work_h)
+	_rb_top[i] = wh * 1000 * maxi(int(p.materials_bp), MAT_HEADSTART_BP) / DE.BP
+	_rb_done[i] = int(p.done_mh)
+	_rb_max[i] = wh / BID_SPREAD_H + 1
 
 ## Slot 4 every hour.
 func work_hour(h: int) -> void:
@@ -243,17 +276,17 @@ func work_hour(h: int) -> void:
 	var cap: int = m.supply(_cg) + fm.sector_rate_h(_si_builder)
 	var committed := {}
 	var bids := PackedInt64Array()
-	for p in _buy:
-		if not bool(p.approved) or not _live(p):
+	var lg = e.ledger
+	for i in _buy.size():
+		if _rb_ok[i] == 0:
 			continue
-		var top_mh: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
-		var need_h: int = (top_mh - int(p.done_mh) + 999) / 1000
+		var need_h: int = (_rb_top[i] - _rb_done[i] + 999) / 1000
 		if need_h <= 0:
 			continue
-		var py := int(p.owner)
-		var want: int = mini(need_h, int(p.work_h) / BID_SPREAD_H + 1)
+		var py: int = _rb_py[i]
+		var want: int = mini(need_h, _rb_max[i])
 		if py != DE.ACC_GOV:
-			var cash: int = e.ledger.bal(py) - int(committed.get(py, 0))
+			var cash: int = lg.bal(py) - int(committed.get(py, 0))
 			want = mini(want, maxi(0, cash) / pc)
 		var q := 0
 		if cap > 0:
@@ -263,16 +296,17 @@ func work_hour(h: int) -> void:
 			q = maxi(1, want / SHORT_BID_DIV)
 		if q > 0:
 			m.bid(py, _cg, q, DE.CAT_CONSTRUCTION)
-			p.bid_c = q
+			_buy[i].bid_c = q
 			committed[py] = int(committed.get(py, 0)) + q * pc
-			bids.append(int(p.pid))
+			bids.append(_rb_pid[i] * PY_SPAN + py)
 	if mat_turn:
 		var mb: Array = _matb[h % MAT_EVERY_H]
 		for p in mb:
 			if not _live(p) or not bool(p.approved):
 				continue
-			if _materials(e, p, _payer(p), h):
-				bids.append(int(p.pid))
+			var py := _payer(p)
+			if _materials(e, p, py, h):
+				bids.append(int(p.pid) * PY_SPAN + py)
 	_bidders = bids
 	# (7) Stalled firm projects are dropped.
 	if h >= _stall_at:
@@ -336,22 +370,19 @@ func _take_fills(e, h: int) -> void:
 	_bidders = PackedInt64Array()
 	ids.sort()
 	var last := -1
-	for pid in ids:
-		if pid == last:
+	for key in ids:
+		if key == last:
 			continue
-		last = pid
-		var p = _by_pid.get(pid)
+		last = key
+		var p = _by_pid.get(key / PY_SPAN)
 		if p == null or not _live(p):
 			continue
-		var py := _payer(p)
-		if not _bid_was.is_empty():
-			py = int(_bid_was.get(pid, py))
+		var py: int = key % PY_SPAN
 		if not groups.has(py):
 			groups[py] = [p]
 			order.append(py)
 		else:
 			(groups[py] as Array).append(p)
-	_bid_was = {}
 	for py in order:
 		var ps: Array = groups[py]
 		var mixed := false
@@ -380,6 +411,7 @@ func _take_fills(e, h: int) -> void:
 						p.last_h = h
 						p.state = "active"
 						_touch[int(p.pid)] = p
+						_row_sync(p)
 				var mat_in := false
 				for mt in p.mats:
 					if int(mt[0]) != g or int(mt[3]) <= 0:
@@ -394,6 +426,7 @@ func _take_fills(e, h: int) -> void:
 				if mat_in:
 					p.materials_bp = _mat_calc(p)
 					_touch[int(p.pid)] = p
+					_row_sync(p)
 				if mixed and int(p.owner) != py:
 					capex -= (x0 - x) * pr
 			if capex > 0 and py >= DE.ACC_FIRM:
@@ -417,6 +450,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 			p.made = int(p.made) + extra
 			p.materials_bp = _mat_calc(p)
 			_touch[int(p.pid)] = p
+			_row_sync(p)
 			var own := int(p.owner)
 			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
 				var left_h: int = int(p.work_h) - int(p.done_mh) / 1000
@@ -462,7 +496,7 @@ func from_dict(d: Dictionary) -> void:
 			for mt in p.mats:
 				out = out or int(mt[3]) > 0
 			if out:
-				bids.append(int(p.pid))
+				bids.append(int(p.pid) * PY_SPAN + _payer(p))
 	_bidders = bids
 	_dirty = true
 
@@ -542,13 +576,7 @@ func assign(pid: int, fid: int) -> void:
 	var p = _find(pid)
 	if p == null or not _live(p):
 		return
-	var was := _payer(p)
-	var out := int(p.bid_c) > 0
-	for mt in p.mats:
-		out = out or int(mt[3]) > 0
-	if out and was != DE.ACC_FIRM + fid:
-		_bid_was[pid] = was           # bids already out were the old payer's: its fills come to this site
-	p.contractor = fid
+	p.contractor = fid             # bids already out stay the old payer's (each bid carries its payer)
 	p.crew = 0
 	_dirty = true
 
