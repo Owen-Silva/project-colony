@@ -588,7 +588,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		return false
 	if hud.menu_open():
 		return false
-	if command != null and command.handle_key(e):   # lane command: Z X C F area tools while on
+	if command != null and command.handle_key(e):   # lane command: Z X F K area tools while on
 		return true
 	if k >= KEY_1 and k <= KEY_9:
 		select_slot(k - KEY_1)

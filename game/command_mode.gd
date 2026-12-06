@@ -3,7 +3,7 @@ extends Node
 ## zoomed-out LIVE world view: the camera leaves the hero (who stands still but keeps any action), pans with
 ## WASD / arrows (Shift faster), middle-drag, left-drag on empty ground and the screen edge, and zooms with the
 ## wheel through main.ZOOM_PRESETS within 0.25..2 (anchored at the cursor). The world keeps running below.
-## A top-centre "COMMAND" card holds the area tools (Chop Z, Mine X, Gather C, Clear all F; the digits belong to
+## A top-centre "COMMAND" card holds the area tools (Chop Z, Mine X, Gather F, Clear all K; the digits belong to
 ## the menu bar, where 2 = command mode): an armed tool + left drag marks an open, standalone work area
 ## (Orders.cmd_area); the tool stays armed until right-click / Esc / its key again.
 ## Selecting and ordering people (and the right-click area menu) stay with game/selection_layer.gd.
@@ -37,10 +37,10 @@ const PAN_SMOOTH := 16.0         # velocity easing (1/s): starts and stops in ~0
 const EDGE_PX := 10.0            # screen-edge scroll band (x ui scale)
 const DRAG_PX := 6.0             # screen px before a left press on the ground becomes a pan
 ## Tool keys in AreaStyle.KINDS order (chop, mine, gather, clear); only while on and the map is shut.
-const TOOL_KEYS := [KEY_Z, KEY_X, KEY_C, KEY_F]
-const TOOL_KEY_NAMES := ["Z", "X", "C", "F"]
-const HINT_IDLE :="Drag: pan  Shift+drag: select  Right-click area: menu  V/Esc: leave"
-const HINT_TOOL := "Drag: mark a %s area  Right-click/Esc: put the tool away  V: leave"
+const TOOL_KEYS := [KEY_Z, KEY_X, KEY_F, KEY_K]       # no digit, no letter another control uses
+const TOOL_KEY_NAMES := ["Z", "X", "F", "K"]
+const HINT_IDLE := "Z X F K: area tools  Drag: pan  Shift+drag: select  Right-click area: menu  V/Esc: leave"
+const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
 
 var main
 var active := false
@@ -186,8 +186,8 @@ func escape() -> bool:
 	leave()
 	return true
 
-## Keys while on (from main._screen_key, before the digits): Z X C F arm a tool (its key again puts it away).
-## Never while the map is open (C centres the map there); the digits are the menu bar's.
+## Keys while on (from main._screen_key, before the digits): Z X F K arm a tool (its key again puts it away).
+## Never while the map is open (the map has its own keys); the digits are the menu bar's.
 func handle_key(e: InputEventKey) -> bool:
 	if not active or main.map_view.visible:
 		return false
@@ -577,7 +577,7 @@ func _draw_frame() -> void:
 func _sync_tools() -> void:
 	for kind in buttons:
 		buttons[kind].set_pressed_no_signal(kind == tool)
-	var text := HINT_IDLE if tool == "" else HINT_TOOL % AreaStyle.name_of(tool)
+	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
 	if text != _hint_text and hint != null:
 		_hint_text = text
 		hint.text = text
