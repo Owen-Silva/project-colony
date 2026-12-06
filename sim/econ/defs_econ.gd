@@ -85,12 +85,17 @@ const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expa
 const NEWS_RING := 512                  # saved cause/news ring entries
 const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
 
-## Indicators (econ.indicator(id), snapshot "ind").
+## Indicators (econ.indicator(id), snapshot "ind"). After POP, the model 6.1 extras stats computes at day end:
+## VAC_BP open jobs / (jobs + open jobs), VELOCITY GDP_Y / money x 100, CONFIDENCE 0..100, RENT price of a bed-day,
+## HOUSING_VAC_BP free beds / beds, CREDIT_GROWTH_BP loan growth over the window, OUTPUT_GAP_BP employment gap at U_NAT.
 enum Ind { GDP_Y, GDP_GROWTH_BP, CPI, INFL_BP, U_BP, RATE_BP, TREASURY, GOV_DEBT, MONEY, FIRMS, BANKRUPT_Y,
-	DEBT_GDP_BP, STOCK_INDEX, WAGE_INDEX, POP }
+	DEBT_GDP_BP, STOCK_INDEX, WAGE_INDEX, POP, VAC_BP, VELOCITY, CONFIDENCE, RENT, HOUSING_VAC_BP, CREDIT_GROWTH_BP,
+	OUTPUT_GAP_BP }
 const IND_IDS := ["gdp_y", "gdp_growth_bp", "cpi", "infl_bp", "u_bp", "rate_bp", "treasury", "gov_debt", "money",
-	"firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop"]
-const IND_COUNT := 15
+	"firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop", "vac_bp", "velocity_x100", "confidence",
+	"rent", "housing_vac_bp", "credit_growth_bp", "output_gap_bp"]
+const IND_COUNT := 22
+const IND_COUNT_V1 := 15                # saves before the extras joined DE.Ind (stats "xind" key, 15-wide history rows)
 const INDEX_BASE := 10000               # CPI / wage index / stock index base value
 
 ## Exogenous shocks pushed by the colony (econ.push_shock); each is logged with its cause.

@@ -484,6 +484,9 @@ func from_dict(d0: Dictionary) -> void:
 	_chartered = true
 	h = int(d.get("h", 0))
 	phase_next = int(d.get("phase_next", 0))
+	var st = d.get("stats", {})
+	if typeof(st) == TYPE_DICTIONARY and st.has("xind") and phase_next > 6:
+		phase_next += 2                # an 11-slot save (labour in one slot 6): later slots moved up by 2
 	world_seed = int(d.get("seed", 0))
 	difficulty = int(d.get("difficulty", 1))
 	charter_tick = int(d.get("charter_tick", 0))

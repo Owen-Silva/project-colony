@@ -62,6 +62,9 @@ Shared `DE` entries other files lean on (one line each):
   U_CUT; households migrate out only above U_CUT (pay is being cut) and saving, mobility and confidence measure from U_NAT.
 - `DE.sector_wage_at(si, wages) -> int`: one sector-si worker's daily wage at per-class wages (cls_bp mix);
   `Market.sector_wage_now` delegates to it.
+- `DE.Ind` (IND_COUNT 22): after POP come the model 6.1 extras VAC_BP, VELOCITY, CONFIDENCE, RENT, HOUSING_VAC_BP,
+  CREDIT_GROWTH_BP, OUTPUT_GAP_BP (ids = the old stats `X_IDS` names; `stats.X_*` stay as aliases); they live in
+  `stats.ind`, so `indicator`, `series`, the yearly history and the snapshot carry them. Old saves' "xind" loads into them.
 - `DE.SLOTS` = 13: the labour match runs one working class per slot (6, 7, 8); later slots moved up by 2 (section 4).
 
 ## 3. Facade: `econ.gd` (instance lives at `colony.econ`)
@@ -310,7 +313,8 @@ The state hash covers econ through `colony.canonical()` once L1b adds the key.
 { "chartered": bool, "h": int, "day": int, "quarter": int, "year": int, "hour_of_day": int,
   "currency": {"name": String, "symbol": String},
   "ind": {"gdp_y", "gdp_growth_bp", "cpi", "infl_bp", "u_bp", "rate_bp", "treasury", "gov_debt", "money",
-          "firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop"} (ints, DE.IND_IDS order),
+          "firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop", "vac_bp", "velocity_x100",
+          "confidence", "rent", "housing_vac_bp", "credit_growth_bp", "output_gap_bp"} (ints, DE.IND_IDS order),
   "ledger": {"gov": int, "bank": int, "hh_dep": [4], "loans_firm": int, "loans_gov": int, "flows_prev_day": {tag_id: int}},
   "market": {...}, "hh": {...}, "labor": {...}, "stats": {...}, "firms": {...}, "bank": {...}, "construction": {...},
   "gov": {...}, "contracts": {...}, "news": {...}, "exch": {...}, "cur": {...}, "officials": {...} }
