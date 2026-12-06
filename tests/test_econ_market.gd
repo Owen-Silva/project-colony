@@ -812,5 +812,6 @@ func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 	t.check(over == 0, "no bond issued past 150 %% of GDP (%d times; %s)" % [over, over_msg])
 	t.check(bad_i1 == 0 and e.inv_fail == 0, "I1 after every stand-in hour (%d bad, inv_fail %d %s)" % [bad_i1, e.inv_fail, e.inv_first])
 	t.check(interest > 0, "bond interest paid to the bank (%d)" % interest)
-	t.check(cap_h > first_bond_h, "the cap binds and payroll prorates (hour %d, debt %d, GDP %d)" % [cap_h, lg.loan(DE.ACC_GOV), e.indicator(DE.Ind.GDP_Y)])
+	# (With a benefit this large the first bonds can reach the cap on the same payday.)
+	t.check(cap_h >= 0 and cap_h >= first_bond_h, "the cap binds and payroll prorates (hour %d, first bond hour %d, debt %d, GDP %d)" % [cap_h, first_bond_h, lg.loan(DE.ACC_GOV), e.indicator(DE.Ind.GDP_Y)])
 	t.check(crisis > 0, "FIN_CRISIS news with cause CREDIT_TIGHT logged (%d)" % crisis)

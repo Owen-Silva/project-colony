@@ -595,8 +595,15 @@ class Synth extends RefCounted:
 		if spare <= 0:
 			return
 		var dep := F.zeros(DE.CLS_COUNT)
+		var tot := 0
 		for c in DE.CLS_COUNT:
 			dep[c] = maxi(0, led.bal(DE.ACC_HH + c))
+			tot += dep[c]
+		if tot <= 0:
+			return
+		# Shares in bp: raw deposits x the payout would overflow int64 inside the allocation.
+		for c in DE.CLS_COUNT:
+			dep[c] = F.ratio_bp(dep[c], tot)
 		var split := F.alloc_largest_remainder(spare, dep)
 		for c in DE.CLS_COUNT:
 			if split[c] > 0:
