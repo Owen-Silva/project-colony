@@ -16,7 +16,8 @@ const MAX_LINES := 8
 const FADE_DELAY := 5.0      # seconds the log stays after closing / the last line
 const FADE_TIME := 1.0
 const HISTORY_MAX := 50
-const COMMANDS := ["time", "weather", "give", "tp", "spawn", "difficulty", "speed", "seed", "help"]
+const COMMANDS := ["time", "weather", "give", "tp", "spawn", "difficulty", "speed", "sandbox", "instant", "unlockall",
+	"charter", "seed", "help"]
 const USAGE := {
 	"time": "/time set day|night|<tick>",
 	"weather": "/weather clear|storm",
@@ -25,6 +26,10 @@ const USAGE := {
 	"spawn": "/spawn <grazer|stalker> [1-20]",
 	"difficulty": "/difficulty peaceful|chill|hard",
 	"speed": "/speed <1-3>",
+	"sandbox": "/sandbox on|off",            # lane sandbox (sim/sandbox.gd)
+	"instant": "/instant on|off",
+	"unlockall": "/unlockall",
+	"charter": "/charter",
 	"seed": "/seed",
 	"help": "/help",
 }
@@ -248,6 +253,15 @@ static func parse(line: String, tick: int, seed: int) -> Dictionary:
 				return _usage(name)
 			var n: int = a[0].to_int()
 			return _ok(Contract.cheat(tick, "speed", [n]), "Speed set to %dx" % n)
+		"sandbox", "instant":                  # lane sandbox: through the sim command queue like every cheat
+			if a.size() != 1 or not ["on", "off"].has(a[0].to_lower()):
+				return _usage(name)
+			var v: String = a[0].to_lower()
+			return _ok(Contract.cheat(tick, name, [v]), "%s %s" % ["Sandbox" if name == "sandbox" else "Instant build", v])
+		"unlockall", "charter":
+			if not a.is_empty():
+				return _usage(name)
+			return _ok(Contract.cheat(tick, name, []), "Unlocking everything" if name == "unlockall" else "Chartering the town")
 		"seed":
 			if not a.is_empty():
 				return _usage(name)
@@ -292,6 +306,7 @@ static func complete(text: String) -> String:
 			"give": options = Defs.RES_IDS if pos == 0 else []
 			"spawn": options = creature_kinds() if pos == 0 else []
 			"difficulty": options = difficulty_names() if pos == 0 else []
+			"sandbox", "instant": options = ["on", "off"] if pos == 0 else []
 	var word := String(w[w.size() - 1]).to_lower()
 	var hits: Array = []
 	for o in options:
