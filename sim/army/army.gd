@@ -141,12 +141,22 @@ func _down(v: int, by: int) -> void:
 ## Everyone targeting v drops it (melee attackers are adjacent, shooters within 2 cells = 16+ tiles; a far
 ## chaser notices at its next think because the slot check below fails).
 func _clear_attackers(v: int) -> void:
-	var cnt: int = spatial.query(x[v], y[v], 2, _pbuf)
-	for i in cnt:
-		var w := _pbuf[i]
-		if target[w] == v:
-			release_target(w)
-			stand[w] = 0
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := x[v] >> sh
+	var cy := y[v] >> sh
+	for oy in 5:
+		var row := ((cy + oy - 2) & msk) << bt
+		for ox in 5:
+			var w := head[row | ((cx + ox - 2) & msk)]
+			while w >= 0:
+				if target[w] == v:
+					release_target(w)
+					stand[w] = 0
+				w = nxt[w]
 
 func _pick_leader(sq: int) -> void:
 	var best := -1

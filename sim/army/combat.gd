@@ -249,17 +249,40 @@ func _suppress(v: int, amount: int) -> void:
 	if add <= 0:
 		return
 	var fv := faction[v]
-	var cnt: int = spatial.query(x[v], y[v], 1, _sbuf)
+	var xv := x[v]
+	var yv := y[v]
 	var r2 := AD.SUPP_RADIUS * AD.SUPP_RADIUS
-	for i in cnt:
-		var w := _sbuf[i]
-		if faction[w] != fv or state[w] == AD.St.DOWNED:
+	# the 3 x 3 hash cells around v, minus those whose nearest edge is beyond SUPP_RADIUS
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := xv >> sh
+	var cy := yv >> sh
+	var fx := xv - (cx << sh)
+	var fy := yv - (cy << sh)
+	var cs := 1 << sh
+	for oy in 3:
+		var ey := 0 if oy == 1 else (fy + 1 if oy == 0 else cs - fy)
+		ey *= ey
+		if ey > r2:
 			continue
-		var dx := Defs.wrap_delta_sub(x[w], x[v])
-		var dy := y[w] - y[v]
-		if dx * dx + dy * dy <= r2:
-			supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
-var _sbuf := PackedInt32Array()
+		var row := ((cy + oy - 1) & msk) << bt
+		for ox in 3:
+			var ex := 0 if ox == 1 else (fx + 1 if ox == 0 else cs - fx)
+			if ex * ex + ey > r2:
+				continue
+			var w := head[row | ((cx + ox - 1) & msk)]
+			while w >= 0:
+				if faction[w] == fv and state[w] != AD.St.DOWNED:
+					var dx := x[w] - xv
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[w], xv)
+					var dy := y[w] - yv
+					if dx * dx + dy * dy <= r2:
+						supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
+				w = nxt[w]
 
 func _alert_squad(sq: int) -> void:
 	var mem: PackedInt32Array = squads.members[sq]
