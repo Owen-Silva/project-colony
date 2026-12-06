@@ -264,4 +264,6 @@ func test_simfix4_reach_recomputed_only_for_nearby_buildings(t) -> void:
 	t.check(Pathfind.reach_calls == n0, "re-flooded after a building 60 tiles away: %d" % (Pathfind.reach_calls - n0))
 	_place(t, s, "campfire", Vector2i(q.x - 2, q.y))
 	c.gather_tiles("quarry", b.x, b.y)
-	t.check(Pathfind.reach_calls == n0 + 1, "re-flooded once after a building beside it: %d" % (Pathfind.reach_calls - n0))
+	# perf5-co: at most once (a building whose ring of 8-neighbours is open ground can't move the reach: kept, see
+	# Colony._still; tests/test_perf5_co.gd checks every kept answer against a fresh one).
+	t.check(Pathfind.reach_calls <= n0 + 1, "re-flooded at most once after a building beside it: %d" % (Pathfind.reach_calls - n0))

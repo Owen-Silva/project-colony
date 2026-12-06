@@ -37,7 +37,7 @@ for sd in $LIST; do
 		dir=.
 		[ "$side" = "base" ] && dir=../p5base
 		PERF5_TAG=$side $G --headless --path "$dir" -s tools/perf5_bench.gd -- --seeds="$sd" --reps="$REPS" --minutes="$MIN" 2>&1 \
-			| grep -E "^P5 (run|seed|top)|SCRIPT ERROR|ERROR:" | head -40
+			| grep -E "^P5 (run|seed|top|memo)|SCRIPT ERROR|ERROR:" | head -60
 	done
 done
 echo "P5 job done"
