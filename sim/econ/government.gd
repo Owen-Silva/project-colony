@@ -236,7 +236,7 @@ func set_pub_wage(cls: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 	pub_wage[cls] = maxi(0, n)
 	if cls < DE.WORK_CLS:
 		var lab = econ().labor
-		lab.post(DE.ACC_GOV, cls, lab.wanted_at(DE.ACC_GOV, cls), pub_wage[cls],
+		lab.post(DE.ACC_GOV, cls, maxi(lab.wanted_at(DE.ACC_GOV, cls), _pub_auth(cls)), pub_wage[cls],
 			DE.Cause.GOV_CUT if pub_wage[cls] < old else DE.Cause.GOV_SPEND)
 	_policy(News.POL_PUB_WAGE, cause, old, pub_wage[cls], cls)
 
@@ -397,19 +397,25 @@ func day_payroll_tax(_d: int) -> void:
 ## Public posts of class c on today's labour board (before the match). While public pay keeps up with the market the
 ## state refills every post of its buildings; once it falls PUB_LAG_BP below the class market wage nobody takes a
 ## public job but for lack of anything else, and the state stops refilling: PUB_ATTRITION_BP of the class's posts a
-## day go (layoff cause WAGE_COST: the market outbid public pay). Raising public pay (set_pub_wage) refills them.
+## day go (layoff cause WAGE_COST: the market outbid public pay). Raising public pay (set_pub_wage) re-posts every
+## post of the buildings (_pub_auth).
 ## Without this the state re-hired its own leavers every day, so lf stayed == emp (u 0) and its unfillable vacancies
 ## counted as labour-market tightness: wages rose at the 1 %/day cap and pushed prices ~12 %/yr (econint-diag).
 func _pub_posts(lab, c: int) -> void:
+	var posted: int = lab.wanted_at(DE.ACC_GOV, c)
+	var have: int = lab.workers_at(DE.ACC_GOV, c)
+	var want := posted
+	if pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
+		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
+	if want != posted:
+		lab.post(DE.ACC_GOV, c, want, pub_wage[c], DE.Cause.WAGE_COST)
+
+## Public posts of class c at the public buildings (pub_jobs).
+func _pub_auth(c: int) -> int:
 	var auth := 0
 	for row in pub_jobs:
 		auth += int(row[2 + c])
-	var want := auth
-	var have: int = lab.workers_at(DE.ACC_GOV, c)
-	if pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
-		want = mini(auth, have - (have * PUB_ATTRITION_BP + DE.BP - 1) / DE.BP)
-	if want != int(lab.wanted_at(DE.ACC_GOV, c)):
-		lab.post(DE.ACC_GOV, c, want, pub_wage[c], DE.Cause.WAGE_COST)
+	return auth
 
 ## Slot 7 at day end: land tax, subsidies, the state trading office, borrowing / repaying, arrears bookkeeping.
 func day_close(d: int) -> void:
