@@ -16,6 +16,9 @@ const RECIPES := [
 	"res://game/art/recipes/characters.gd",
 	"res://game/art/recipes/icons.gd",
 	"res://game/art/recipes/fx.gd",
+	# stage 3 (lane s3view): industry buildings; industry icons, fx and ore deposit decals
+	"res://game/art/recipes/industry.gd",
+	"res://game/art/recipes/industry_fx.gd",
 ]
 
 ## Kinds merged without art yet (empty since phase 2 drew stage 2). tests/test_art.gd fails for any

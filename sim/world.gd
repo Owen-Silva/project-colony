@@ -18,6 +18,7 @@ var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a c
 var blocked := {}         # tile key -> building id (footprints are impassable)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)
+var _dep_cache := {}      # deposit cell key -> [deposit dict or {}, {tile key: true}]
 
 func _init(world_seed: int) -> void:
 	gen = WorldGen.new(world_seed)
@@ -116,3 +117,75 @@ func diffs_from_array(a: Array) -> void:
 		if not _diff_by_chunk.has(ck):
 			_diff_by_chunk[ck] = {}
 		_diff_by_chunk[ck][tk] = true
+
+# --- Ore deposits (generated layer, read-only; see WorldGen.deposit_cell) ---------------------
+const DEP_CACHE_MAX := 8192   # deposit cells; cleared wholesale when exceeded
+const _DEP_NONE := [{}, {}]
+
+## [deposit dict or {}, tile-key set] for a deposit cell; cached. ccx wraps.
+func _dep_entry(ccx: int, ccy: int) -> Array:
+	var c := Defs.DEPOSIT_CELL
+	var cw := Defs.WORLD_W / c
+	if ccy < 0 or ccy >= Defs.WORLD_H / c:
+		return _DEP_NONE
+	var k := ccy * cw + posmod(ccx, cw)
+	var e = _dep_cache.get(k)
+	if e == null:
+		if _dep_cache.size() >= DEP_CACHE_MAX:
+			_dep_cache.clear()
+		var d: Dictionary = gen.deposit_cell(ccx, ccy)
+		var keys := {}
+		if not d.is_empty():
+			for p in d.tiles:
+				keys[Defs.tkey(p.x, p.y)] = true
+		e = [d, keys]
+		_dep_cache[k] = e
+	return e
+
+## Deposit kind on a tile (Defs.Deposit; NONE = 0). x wraps.
+func deposit_at(x: int, y: int) -> int:
+	if y < 0 or y >= Defs.WORLD_H:
+		return Defs.Deposit.NONE
+	var wx := posmod(x, Defs.WORLD_W)
+	var e := _dep_entry(wx / Defs.DEPOSIT_CELL, y / Defs.DEPOSIT_CELL)
+	if e[1].has(Defs.tkey(wx, y)):
+		return int(e[0].kind)
+	return Defs.Deposit.NONE
+
+## Id of the deposit on a tile, or -1. x wraps.
+func deposit_id_at(x: int, y: int) -> int:
+	if y < 0 or y >= Defs.WORLD_H:
+		return -1
+	var wx := posmod(x, Defs.WORLD_W)
+	var e := _dep_entry(wx / Defs.DEPOSIT_CELL, y / Defs.DEPOSIT_CELL)
+	if e[1].has(Defs.tkey(wx, y)):
+		return int(e[0].id)
+	return -1
+
+## The deposit with this id ({} if none). The dict is the cached one: read it, don't mutate it.
+func deposit(id: int) -> Dictionary:
+	var cw := Defs.WORLD_W / Defs.DEPOSIT_CELL
+	if id < 0 or id >= cw * (Defs.WORLD_H / Defs.DEPOSIT_CELL):
+		return {}
+	return _dep_entry(id % cw, id / cw)[0]
+
+## Deposits whose cell overlaps the tile rect (x may be negative or past WORLD_W; wraps).
+## Each deposit once; order: cell rows top to bottom, cells west to east from the rect's x.
+func deposits_in_rect(x: int, y: int, w: int, h: int) -> Array:
+	var out: Array = []
+	if w <= 0 or h <= 0:
+		return out
+	var c := Defs.DEPOSIT_CELL
+	var cw := Defs.WORLD_W / c
+	var cx0 := (x - posmod(x, c)) / c
+	var cx1 := (x + w - 1 - posmod(x + w - 1, c)) / c
+	if cx1 - cx0 >= cw:
+		cx1 = cx0 + cw - 1
+	var cy0 := maxi(0, (y - posmod(y, c)) / c)
+	var cy1 := mini(Defs.WORLD_H / c - 1, (y + h - 1 - posmod(y + h - 1, c)) / c)
+	for ccy in range(cy0, cy1 + 1):
+		for ccx in range(cx0, cx1 + 1):
+			var d: Dictionary = _dep_entry(ccx, ccy)[0]
+			if not d.is_empty():
+				out.append(d)
+	return out

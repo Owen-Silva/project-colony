@@ -65,3 +65,35 @@ static func pack_withdraw(tick: int, storage_id: int, res: String, n: int) -> Di
 ##   speed [1..3]
 static func cheat(tick: int, name: String, args: Array = []) -> Dictionary:
 	return {"type": "cheat", "tick": tick, "name": name, "args": args}
+
+# --- Stage 3 (NOTES "Stage 3 contract") ---------------------------------------------------
+
+## Research project ("" = stop). The id goes in "node" (saved commands cast "id" to int).
+static func research_set(tick: int, node: String) -> Dictionary:
+	return {"type": "research_set", "tick": tick, "node": node}
+
+## op "add" (also queues missing prereqs first), "remove" or "clear".
+static func research_queue(tick: int, node: String, op: String = "add") -> Dictionary:
+	return {"type": "research_queue", "tick": tick, "node": node, "op": op}
+
+## Production target: workers stop while storage holds >= n of the output (0 = off).
+static func set_target(tick: int, id: int, n: int) -> Dictionary:
+	return {"type": "set_target", "tick": tick, "id": id, "n": n}
+
+## Auto-restock: haulers keep n of each input in the building (0 = the default 8).
+static func set_restock(tick: int, id: int, n: int) -> Dictionary:
+	return {"type": "set_restock", "tick": tick, "id": id, "n": n}
+
+## Priority for haulers and auto-assign: 0 low, 1 normal, 2 high.
+static func set_priority(tick: int, id: int, value: int) -> Dictionary:
+	return {"type": "set_priority", "tick": tick, "id": id, "value": value}
+
+static func auto_assign(tick: int, on: bool) -> Dictionary:
+	return {"type": "auto_assign", "tick": tick, "on": on}
+
+## Road on an L-shaped run (along x first, then y); one tile when x2/y2 are left out.
+static func road(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "road", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "road_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}

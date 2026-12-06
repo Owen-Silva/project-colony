@@ -6,6 +6,9 @@ const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
 const Colony = preload("res://sim/colony.gd")
 const Creatures = preload("res://sim/creatures.gd")
+const Industry = preload("res://sim/industry.gd")
+const Automation = preload("res://sim/automation.gd")
+const Hazards = preload("res://sim/hazards.gd")
 
 var seed: int = 0
 var tick: int = 0
@@ -48,6 +51,7 @@ var attack_id: int = 0                    # preferred target creature (0 = neare
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
 var explored := {}                        # chunk key -> true (map view)
 var creatures                             # sim/creatures.gd
+var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
@@ -81,6 +85,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
+	colony.fx = fx
 	colony.creatures = creatures
 	colony.land(hero_tile())
 	pack = {}
@@ -243,6 +248,37 @@ func _apply(cmd: Dictionary) -> void:
 			_pack_deposit(int(cmd.get("storage_id", 0)), String(cmd.get("res", "")), int(cmd.get("n", -1)))
 		"pack_withdraw":
 			_pack_withdraw(int(cmd.get("storage_id", 0)), String(cmd.get("res", "")), int(cmd.get("n", -1)))
+		# Stage 3 (NOTES "Stage 3 contract"): research, automation rules, roads.
+		"research_set":
+			var e: String = colony.tech.set_current(String(cmd.get("node", "")))
+			if e != "":
+				event("Can't research that: %s." % e)
+		"research_queue":
+			var node := String(cmd.get("node", ""))
+			match String(cmd.get("op", "add")):
+				"add":
+					var e: String = colony.tech.queue_add(node)
+					if e != "":
+						event("Can't queue that: %s." % e)
+				"remove":
+					colony.tech.queue_remove(node)
+				"clear":
+					colony.tech.queue_clear()
+		"set_target", "set_restock", "set_priority":
+			var rule: String = {"set_target": "target", "set_restock": "restock", "set_priority": "prio"}[String(cmd.type)]
+			var e: String = Automation.set_rule(colony, int(cmd.get("id", 0)), rule, int(cmd.get("value" if rule == "prio" else "n", 0)))
+			if e != "":
+				event("Can't set that: %s." % e)
+		"auto_assign":
+			var e: String = Automation.set_auto_assign(colony, bool(cmd.get("on", false)))
+			if e != "":
+				event("Can't auto-assign: %s." % e)
+		"road":
+			var e: String = Industry.road(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+			if e != "":
+				event("Can't lay road: %s." % e)
+		"road_remove":
+			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -535,7 +571,7 @@ func _tick_hero_gather() -> void:
 		_pack_full_msg()
 		return
 	hero_work += 1
-	if hero_work >= Defs.HERO_WORK_TICKS:
+	if hero_work >= Defs.HERO_WORK_TICKS * 100 / colony.tech.bonus_pct("tools"):   # stage 3: better tools
 		var y: Array = colony.hero_harvest(p)
 		hero_gather = -1
 		hero_work = 0
@@ -553,7 +589,7 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	var e: String = colony.placement_error(kind, x, y)
 	if e != "":
 		return e
-	var s: Vector2i = Defs.BUILDINGS[kind].size
+	var s: Vector2i = Defs.bdef(kind).size
 	var h := Defs.HERO_HALF
 	var hx0 := _fdiv(hero_x - h, Defs.SUB)
 	var hx1 := _fdiv(hero_x + h - 1, Defs.SUB)
@@ -580,6 +616,8 @@ func _move_hero() -> void:
 		return
 	var v := Defs.HERO_SPEED if (move_dx == 0 or move_dy == 0) else Defs.HERO_SPEED_DIAG
 	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
+	if not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
+		v = v * Defs.ROAD_SPEED_PCT / 100            # stage 3: roads
 	if storm_t > 0:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
@@ -678,7 +716,7 @@ func _use_storage(storage_id: int):
 		event("That isn't a finished storage building.")
 		return null
 	if colony.dist_to_building(hero_tile(), b) > Defs.HERO_USE_REACH:
-		event("Too far away: walk up to the %s." % Defs.BUILDINGS[b.kind].name.to_lower())
+		event("Too far away: walk up to the %s." % Defs.bdef(b.kind).name.to_lower())
 		return null
 	return b
 
@@ -837,6 +875,37 @@ func _cheat(name: String, args: Array) -> void:
 				return
 			speed = v
 			event("Speed %dx." % v)
+		"unlock_tech":
+			var id := _arg_str(a0)
+			if id == "all":
+				colony.tech.unlock_all()
+			elif colony.tech.node(id).is_empty():
+				event("Usage: /unlock_tech <id>|all")
+				return
+			else:
+				colony.tech.unlock(id)
+			event("Unlocked %s." % ("everything" if id == "all" else colony.tech.name_of(id)))
+		"research":
+			var done: Array = colony.tech.add_points(maxi(0, _arg_int(a0, 50)))
+			for id in done:
+				event("Research complete: %s." % colony.tech.name_of(id))
+		"start_fire":
+			var target = colony.building(_arg_int(a0, 0)) if a0 != null else null
+			if target == null:
+				var best_d := 1 << 30
+				for b in colony.buildings:
+					var dd := Defs.tile_dist(hero_tile(), colony.center(b))
+					if b.done and Defs.burns(b.kind) and int(b.get("fire", 0)) == 0 and dd < best_d:
+						target = b
+						best_d = dd
+			if target == null or not Hazards.ignite(colony, target):
+				event("Nothing wooden to set alight.")
+		"wear":
+			var wb = colony.building(_arg_int(a0, 0))
+			if wb == null or not Defs.bdef(wb.kind).get("wears", false):
+				event("Usage: /wear <building id> <0..100>")
+				return
+			wb.wear = clampi(_arg_int(a1, 50), 0, 100)
 		_:
 			event("Unknown command: %s" % name)
 
@@ -910,7 +979,7 @@ func from_dict(d: Dictionary) -> void:
 	for c in d.get("queue", []):
 		var cmd: Dictionary = c.duplicate()
 		cmd["tick"] = int(cmd.get("tick", 0))
-		for k in ["dx", "dy", "value", "x", "y", "id", "n", "storage_id"]:   # (bools like "on" survive JSON)
+		for k in ["dx", "dy", "value", "x", "y", "id", "n", "storage_id", "x2", "y2"]:   # (bools like "on" survive JSON)
 			if cmd.has(k):
 				cmd[k] = int(cmd[k])
 		_queue.append(cmd)
@@ -922,6 +991,7 @@ func from_dict(d: Dictionary) -> void:
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
+	colony.fx = fx
 	colony.creatures = creatures
 	if typeof(d.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(d["colony"])

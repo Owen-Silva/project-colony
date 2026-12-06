@@ -17,6 +17,11 @@ const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const T = Defs.Terrain
 const R = Defs.Res
+const Tech = preload("res://sim/tech.gd")
+const Power = preload("res://sim/power.gd")
+const Industry = preload("res://sim/industry.gd")
+const Automation = preload("res://sim/automation.gd")
+const Hazards = preload("res://sim/hazards.gd")
 
 const PATHS_PER_TICK := 4
 const MAX_BUILDERS := 3
@@ -56,6 +61,14 @@ var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
+# Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
+# mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
+var tech = Tech.new()
+var power = Power.new()
+var roads := {}
+var mined := {}
+var auto_assign := false
+var fx: Array = []
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
@@ -125,7 +138,7 @@ static func _agent_v3() -> Dictionary:
 	return {"hp": Defs.COLONIST_HP, "cold": 0, "down": false, "sh": 0, "inside": false}
 
 func _new_building(kind: String, x: int, y: int) -> Dictionary:
-	var d: Dictionary = Defs.BUILDINGS[kind]
+	var d: Dictionary = Defs.bdef(kind)
 	var b := {"id": next_id, "kind": kind, "x": posmod(x, Defs.WORLD_W), "y": y,
 		"w": d.size.x, "h": d.size.y, "done": false, "progress": 0,
 		"delivered": Defs.zeros(), "incoming": Defs.zeros(),
@@ -154,7 +167,7 @@ func building(id: int):
 	return _by_id.get(id)
 
 static func def(kind: String) -> Dictionary:
-	return Defs.BUILDINGS[kind]
+	return Defs.bdef(kind)
 
 func footprint(b: Dictionary) -> Array:
 	var out: Array = []
@@ -171,6 +184,7 @@ func capacity() -> int:
 	for b in buildings:
 		if b.done:
 			c += int(def(b.kind).get("store", 0))
+			c += Industry.store_bonus(self, b)
 	return c
 
 func stock_total() -> int:
@@ -236,7 +250,7 @@ func housing_capacity() -> int:
 	return n
 
 static func is_housing_kind(kind: String) -> bool:
-	return Defs.BUILDINGS[kind].has("beds")
+	return Defs.bdef(kind).has("beds")
 
 ## Meals the stored food would feed (bread 3, meat 2, plain food 1), plus the meal in hand.
 func food_meals() -> int:
@@ -380,8 +394,11 @@ func _kill(a: Dictionary, cause: String) -> void:
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
 func placement_error(kind: String, x: int, y: int) -> String:
-	if not Defs.BUILDINGS.has(kind) or not def(kind).get("buildable", true):
+	if not Defs.has_kind(kind) or not def(kind).get("buildable", true):
 		return "unknown building"
+	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
+	if e3 != "":
+		return e3
 	var s: Vector2i = def(kind).size
 	for oy in s.y:
 		for ox in s.x:
@@ -415,6 +432,7 @@ func place(kind: String, x: int, y: int) -> int:
 		if reserved.has(t):
 			_drop_task_on_tile(t)
 	_add_building(b)
+	Industry.on_place(self, b)
 	# QA-1: one real path search from the crate (placement only ruled out closed pockets). No
 	# way there (across water): the site is placed but flagged unreachable and skipped.
 	if buildings.size() > 1:
@@ -623,6 +641,7 @@ func step(now: int) -> void:
 		_tick_health()
 		_tick_ranches()
 		_tick_growth()
+		_tick_s3()
 	_tick_food()
 	for a in agents:
 		_tick_agent(a)
@@ -784,6 +803,8 @@ func _move(a: Dictionary) -> void:
 	var dx := Defs.wrap_delta_sub(tx, a.x)
 	var dy: int = ty - a.y
 	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	if not roads.is_empty() and roads.has(Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)):
+		sp = sp * Defs.ROAD_SPEED_PCT / 100
 	var pct := move_pct
 	if a.cold > 0:
 		pct = pct * Defs.COLD_SLOW_PCT / 100
@@ -831,7 +852,9 @@ func _think_carrying(a: Dictionary) -> void:
 		if not b.done:
 			want = int(def(b.kind).cost[r]) - b.delivered[r] - b.incoming[r]
 		elif b.workers > 0 and def(b.kind).has("recipe") and int(def(b.kind).recipe["in"]) == r:
-			want = int(def(b.kind).recipe.get("cap", Defs.SAWMILL_INPUT_CAP)) - b.inp[r] - b.inp_inc[r]
+			want = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
+		elif b.workers > 0 and def(b.kind).has("craft") and _takes_input(b, r):
+			want = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
 		n = mini(a.amt, want)
 		if n > 0:
 			if b.done:
@@ -844,9 +867,14 @@ func _think_carrying(a: Dictionary) -> void:
 
 func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	var d := def(b.kind)
+	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
+		return
 	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
 		if not _haul_out(a, b, 1):
 			a.wait = 60
+		return
+	if d.has("craft"):
+		Industry.think_craft(self, a, b)
 		return
 	if d.has("gather"):
 		var tk := _find_gather(b, d.gather, int(d.radius))
@@ -877,6 +905,8 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		a.wait = 90
 
 func _think_idle(a: Dictionary) -> void:
+	if Hazards.think_douse(self, a):          # stage 3: fires first
+		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	for b in buildings:
 		if b.done or _skip_unreachable(b):
@@ -898,6 +928,9 @@ func _think_idle(a: Dictionary) -> void:
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
 			return
+	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
+	if Automation.idle_first(self, a):
+		return
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -908,6 +941,8 @@ func _think_idle(a: Dictionary) -> void:
 	for b in buildings:
 		if not b.done or int(def(b.kind).cap) == 0 or _skip_unreachable(b):
 			continue                       # only staffed kinds ever hold output
+		if Automation.prio(b) != 1:
+			continue                       # high / low priority: Automation.idle_first / idle_last
 		var nf := 0
 		var no := 0
 		for r in Defs.RES_COUNT:
@@ -928,8 +963,10 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
-		if b.done and b.workers > 0 and def(b.kind).has("recipe") and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
+		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
+	if Automation.idle_last(self, a):
+		return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
 	if world.passable(p.x, p.y):
@@ -1038,7 +1075,7 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 
 ## Haul a resource from storage into a building's input (a recipe building's raw goods).
 func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
-	var space: int = int(def(b.kind).recipe.get("cap", Defs.SAWMILL_INPUT_CAP)) - b.inp[r] - b.inp_inc[r]
+	var space: int = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
 	var avail: int = stock[r] - stock_reserved[r]
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
@@ -1128,7 +1165,7 @@ func _go(a: Dictionary) -> void:
 					return
 				goals = _ring_goals(b)
 				aim = center(b)
-		"build", "mill", "tend":
+		"build", "mill", "tend", "craft", "douse":
 			var b = building(t.b)
 			if b == null:
 				_abort(a)
@@ -1205,7 +1242,7 @@ func _target_building(a: Dictionary):
 		"haul":
 			var bid: int = t.from if t.s == "src" else t.to
 			return _nearest_storage(a) if bid == 0 else building(bid)
-		"build", "mill", "tend", "shelter":
+		"build", "mill", "tend", "shelter", "craft", "douse":
 			return building(int(t.get("b", t.get("dest", 0))))
 		"gather", "farm", "herd":
 			return building(t.b) if t.s != "go" else null
@@ -1234,6 +1271,9 @@ func building_status(b: Dictionary) -> String:
 		return "unreachable"
 	if not b.done:
 		return ""
+	var s3 := Industry.status(self, b)
+	if s3 != "":
+		return s3
 	var d := def(b.kind)
 	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
 		var room := false
@@ -1322,6 +1362,15 @@ func _arrive(a: Dictionary) -> void:
 					b.herd += 1
 					b.herd_inc -= 1
 				_end(a)
+		"craft":
+			Industry.arrive_craft(self, a)
+		"douse":
+			var b = building(t.b)
+			if b == null or int(b.get("fire", 0)) <= 0:
+				_end(a)
+				return
+			t.w = true
+			a.work = Defs.DOUSE_TICKS * 100
 		"wander":
 			_end(a)
 			a.wait = WANDER_WAIT + rng.randi_range(0, 60)
@@ -1364,6 +1413,7 @@ func _work(a: Dictionary) -> void:
 	if t.k == "shelter":
 		return                     # sitting it out
 	var prod := productivity()
+	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:
@@ -1433,6 +1483,11 @@ func _work(a: Dictionary) -> void:
 				var n := Defs.WOOL_PER_SHEAR if t.op == "shear" else Defs.MEAT_PER_SHEEP
 				b.out[r] += n
 				produced[r] += n
+			_end(a)
+		"craft":
+			Industry.finish_craft(self, a)
+		"douse":
+			Hazards.douse(self, a, building(t.b))
 			_end(a)
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
@@ -1579,6 +1634,8 @@ func _release(a: Dictionary) -> void:
 				elif creatures != null:
 					var g: Dictionary = creatures.spawn(Defs.Creature.GRAZER, _agent_tile(a))   # it wanders off
 					g.t = 45
+			"craft":
+				Industry.release_craft(self, a)
 			"shelter":
 				a.sh = 0
 				a.inside = false
@@ -1657,6 +1714,45 @@ static func _rings(radius: int) -> Array:
 	var n := (2 * radius + 1) * (2 * radius + 1)
 	return _ring_cache.slice(0, mini(n, _ring_cache.size()))
 
+# --- Stage 3 (lane s3sim) ------------------------------------------------------------------
+
+## Once a second: power (writes `pw`, burns fuel), hazards (fire, wear), auto-assign.
+func _tick_s3() -> void:
+	var run := Industry.running(self)
+	var gens: Dictionary = power.tick_second(self, run)
+	Hazards.tick_second(self, run, gens)
+	if auto_assign and tick % Defs.AUTO_ASSIGN_TICKS == 0:
+		Automation.tick(self)
+
+## Units left in a deposit (0 = used up or no such deposit).
+func deposit_left(id: int) -> int:
+	if id < 0:
+		return 0
+	var d: Dictionary = world.deposit(id)
+	if d.is_empty():
+		return 0
+	return maxi(0, int(d.amount) - int(mined.get(id, 0)))
+
+func is_road(x: int, y: int) -> bool:
+	return roads.has(Defs.tkey(x, y))
+
+func _takes_input(b: Dictionary, r: int) -> bool:
+	for e in Automation.inputs(b):
+		if int(e[0]) == r:
+			return true
+	return false
+
+static func _sorted_keys(d: Dictionary) -> Array:
+	var k: Array = d.keys()
+	k.sort()
+	return k
+
+static func _pairs(d: Dictionary) -> Array:
+	var out: Array = []
+	for k in _sorted_keys(d):
+		out.append([k, d[k]])
+	return out
+
 # --- Save / hash ----------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
@@ -1672,6 +1768,7 @@ func to_dict() -> Dictionary:
 		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
 		"regrow": rg, "reserved": rs, "eat_timer": eat_timer, "hunger": hunger,
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
+		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
 	}
 
 func from_dict(d0: Dictionary) -> void:
@@ -1694,6 +1791,16 @@ func from_dict(d0: Dictionary) -> void:
 	produced = _pad(d.produced)
 	growth = int(d.get("growth", 0))
 	meal_credit = int(d.get("meal_credit", 0))
+	# v5 (stage 3): older saves start with nothing researched, no roads, nothing mined.
+	tech = Tech.new()
+	tech.from_dict(d.tech if typeof(d.get("tech")) == TYPE_DICTIONARY else {})
+	roads.clear()
+	for k in d.get("roads", []):
+		roads[int(k)] = 1
+	mined.clear()
+	for e in d.get("mined", []):
+		mined[int(e[0])] = int(e[1])
+	auto_assign = bool(d.get("auto_assign", false))
 	for a in agents:
 		a.merge(_agent_v3(), false)     # v2 saves: colonists come back healthy and outside
 	for b in buildings:                 # v3 saves: 4-long resource arrays -> RES_COUNT
@@ -1709,6 +1816,7 @@ func from_dict(d0: Dictionary) -> void:
 		_by_id[b.id] = b
 		for t in footprint(b):
 			world.blocked[t] = b.id
+	power.refresh(self)
 
 ## A per-resource Array padded with zeros to RES_COUNT (older saves had fewer resources).
 static func _pad(a: Array) -> Array:
