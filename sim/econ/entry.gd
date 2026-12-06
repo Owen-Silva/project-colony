@@ -1,8 +1,371 @@
 extends "res://sim/econ/econ_module.gd"
-## L3 (firms) owns this file. STUB from L1: binding signatures, trivial bodies.
-## Firm entry and expansion (model 7.1): unmet demand + expected return vs the hurdle rate -> new firms / level-ups,
-## built through construction.post with the colony's builders. Quarterly.
+## L3 (firms) owns this file.
+## Firm entry and expansion (model 7.1), quarterly (slot 5 at quarter end). Per sector: the gap = unmet demand
+## (market demand EMA x shortage) + the input demand of downstream gaps (propagated raw-ward in reverse chain order)
+## - the capacity already being built (firms under construction, expansions in flight). A candidate entrant's expected
+## return (units it would sell x margin - depreciation, after profit tax) must beat the hurdle (policy rate + spread +
+## credit conditions + risk premium + the founder's own appetite, a hash of the next firm serial). Funding: owners'
+## equity from the owners' deposits (a share of ACC_HH + OWN each quarter) plus project finance from the bank.
+## The first entry runs at the end of quarter 1: the market's demand and shortage EMAs start from zero at the charter
+## and need one quarter to mean something.
+## A sector whose input nobody makes or sells (and nobody is building) is input-blocked: no entrant there, but its gap
+## still reaches the input's sector, so the chain fills from raw materials up.
+## Builders: while founding projects are built by in-house crews (construction.gd BOOTSTRAP) nobody bids for "constr",
+## so the crews' remaining builder-hours (per CREW_SPREAD_D days) count as unmet construction demand: that is what
+## founds the first builder firm in a town that starts with none.
 
-## Slot 5 at quarter end. STUB: no entry.
-func quarter(_q: int) -> void:
-	pass
+# --- tunables (move to defs_econ)
+const ENTRY_FIRST_Q := 1
+const INVEST_SHARE_BP := 400         # owners invest up to 4 % of their deposits per quarter
+const PIPELINE_SEEN_BP := 7500
+const STEAL_BP := 15000              # no gap: enter only when price > unit cost x 1.5 (take a share)
+const P_EXP_CAP_BP := 15000          # expected price at most unit cost x 1.5
+const SPREAD_BP := 300
+const RISK_PREMIUM_BP := 500
+const RISK_SHIFT_BP := 300
+const LEVEL_MAX_NEW := 3
+const LEVEL_FILL_BP := 8000          # a level is chosen only if the gap fills 80 % of its capacity
+const PAYROLL_DAYS := 10             # founding budget = capex + 10 days of payroll
+const LOAN_SHARE_BP := 7000
+const MAX_ENTRIES := 3
+const MAX_PER_SECTOR := 2
+const MAX_EXPANSIONS := 8
+const DEPOSIT_MAX_FIRMS := 4
+const EXP_UTIL_BP := 8000
+const EXP_SHORT_BP := 300
+const EXP_MARGIN_BP := 3000
+const VACANT_PRICE_BP := 5000
+const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
+const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
+
+var last_q := -1
+var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
+var roi := PackedInt64Array()        # per sector, expected after-tax return bp (0 = not evaluated)
+var blocked := PackedInt64Array()    # per sector, 1 = input-blocked
+var hurdle := 0
+var born := 0                        # firms founded (new builds)
+var bought := 0                      # vacant assets bought back
+var expanded := 0                    # expansions started
+var no_site := 0                     # entries skipped: zoned land full / no deposit
+
+var _sec_of := PackedInt64Array()    # good -> first sector making it, -1
+
+func reset() -> void:
+	var ns := DE.SECTORS.size()
+	last_q = -1
+	gap = F.zeros(ns)
+	roi = F.zeros(ns)
+	blocked = F.zeros(ns)
+	hurdle = 0
+	born = 0
+	bought = 0
+	expanded = 0
+	no_site = 0
+	if _sec_of.is_empty():
+		_sec_of = F.filled(DE.G, -1)
+		for si in ns:
+			var g := DE.good(String(DE.SECTORS[si].out))
+			if g >= 0 and _sec_of[g] < 0:
+				_sec_of[g] = si
+
+## Slot 5 at quarter end.
+func quarter(q: int) -> void:
+	if q < ENTRY_FIRST_Q:
+		return
+	last_q = q
+	var e = econ()
+	var fm = e.firms
+	var m = e.market
+	var ns := DE.SECTORS.size()
+	# Capacity in the pipeline and producers per sector.
+	var pipe := F.zeros(ns)
+	var prod_n := F.zeros(ns)
+	var build_n := F.zeros(ns)
+	for fid in fm.n:
+		var st: int = fm.status[fid]
+		var si: int = fm.kind[fid]
+		if st == DE.FS_BUILDING and fm.proj[fid] >= 0:
+			pipe[si] += fm.cap_units(si, fm.proj_lvl[fid])
+			build_n[si] += 1
+		elif st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
+			prod_n[si] += 1
+			if fm.proj[fid] >= 0:
+				pipe[si] += fm.cap_units(si, fm.proj_lvl[fid]) - fm.cap_units(si, fm.level[fid])
+	# Gaps: unmet demand plus downstream input demand, minus the pipeline (reverse chain order).
+	var unmet := F.zeros(DE.G)
+	for g in DE.G:
+		var dsum := 0
+		for k in DE.CAT_COUNT:
+			dsum += m.dem_cat[g * DE.CAT_COUNT + k]
+		unmet[g] = dsum * m.short_bp[g] / DE.BP
+	# Work the in-house crews are doing is latent demand for a builder firm (spread over CREW_DAYS).
+	var cg := DE.good("constr")
+	unmet[cg] += e.construction.crew_backlog_h() / CREW_SPREAD_D
+	var derived := F.zeros(DE.G)
+	var order := DE.chain_order()
+	for i in range(order.size() - 1, -1, -1):
+		var g: int = order[i]
+		var si: int = _sec_of[g]
+		if si < 0:
+			continue
+		var gp: int = unmet[g] + derived[g] - pipe[si] * PIPELINE_SEEN_BP / DE.BP
+		gap[si] = gp
+		if gp > 0:
+			for k in fm.s_nin[si]:
+				var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+				derived[gi] += gp * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
+	for si in ns:
+		blocked[si] = 0
+		for k in fm.s_nin[si]:
+			var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+			var sj: int = _sec_of[gi]
+			var makers: int = (prod_n[sj] + build_n[sj]) if sj >= 0 else 0
+			if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and makers == 0:
+				blocked[si] = 1
+	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP \
+		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
+	var tax_bp: int = int(e.gov.tax_bp("profit", -1))
+	var pool: int = F.mulbp(maxi(0, e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)), INVEST_SHARE_BP)
+	var left := gap.duplicate()
+	var chosen := F.zeros(ns)
+	for si in ns:
+		roi[si] = 0
+	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW), payroll mix per sector.
+	var capx := F.zeros(ns * 4)
+	var wmx := F.zeros(ns)
+	for si in ns:
+		wmx[si] = _wage_mix(e, si)
+		for lvl in range(1, LEVEL_MAX_NEW + 1):
+			capx[si * 4 + lvl] = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), lvl))
+	var entries := 0
+	var guard := 0
+	while entries < MAX_ENTRIES and guard < ns:
+		guard += 1
+		var best := -1
+		var best_ev := PackedInt64Array()
+		for si in ns:
+			if chosen[si] >= MAX_PER_SECTOR or blocked[si] == 1:
+				continue
+			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, capx, wmx[si])
+			if ev.is_empty():
+				continue
+			if roi[si] == 0:
+				roi[si] = ev[6]
+			if best < 0 or ev[0] > best_ev[0]:
+				best = si
+				best_ev = ev
+		if best < 0:
+			break
+		var cellk := _site(e, best, prod_n[best] + build_n[best])
+		if cellk == -2:
+			chosen[best] = MAX_PER_SECTOR
+			no_site += 1
+			continue
+		var used := _enter(e, best, best_ev, cellk, pool)
+		if used <= 0:
+			chosen[best] = MAX_PER_SECTOR
+			continue
+		pool -= used
+		left[best] -= fm.cap_units(best, int(best_ev[1])) * PIPELINE_SEEN_BP / DE.BP
+		chosen[best] += 1
+		build_n[best] += 1
+		entries += 1
+	_expansions(e, left, prod_n, tax_bp)
+
+## Expected after-tax return of an entrant in sector si: [score, level, capex, total, loan, cause, roi] or [].
+func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven: bool, capx: PackedInt64Array, wmix: int) -> PackedInt64Array:
+	var fm = e.firms
+	var m = e.market
+	var g: int = fm.s_g[si]
+	var price: int = m.prices[g]
+	var vc: int = wmix / maxi(1, fm.s_upd[si])
+	for k in fm.s_nin[si]:
+		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
+	var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+	var margin: int = p_exp - vc
+	if margin <= 0:
+		return PackedInt64Array()
+	var steal := gp <= 0
+	if steal and price * DE.BP <= vc * STEAL_BP:
+		return PackedInt64Array()
+	for lvl in range(LEVEL_MAX_NEW, 0, -1):
+		var cap_u: int = fm.cap_units(si, lvl)
+		if not steal and lvl > 1 and cap_u * LEVEL_FILL_BP / DE.BP > gp:
+			continue
+		var units: int = mini(cap_u, m.sales_ema[g] / (nprod + 2)) if steal else mini(gp, cap_u)
+		if units <= 0:
+			continue
+		var capex: int = capx[si * 4 + lvl]
+		var total: int = capex + fm.jobs_at(si, lvl) * wmix * PAYROLL_DAYS
+		var loan: int = mini(e.bank.project_limit(capex), total * LOAN_SHARE_BP / DE.BP)
+		if total - loan > pool:
+			continue
+		var profit_d: int = units * margin - capex * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
+		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
+		var cz: int = DE.Cause.SHORTAGE if unmet_driven and not steal else DE.Cause.DEMAND_UP
+		return PackedInt64Array([r - hurdle, lvl, capex, total, loan, cz, r])
+	return PackedInt64Array()
+
+func _wage_mix(e, si: int) -> int:
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += e.firms.s_cls[si * DE.WORK_CLS + c] * e.labor.wage(c) / DE.BP
+	return w
+
+## A site for a sector-si entrant: a cell, -1 (abstract) or -2 (none available: skip).
+func _site(e, si: int, makers: int) -> int:
+	if bool(DE.SECTORS[si].deposit):
+		var ho = e.host()
+		if ho != null and ho.has_method("econ_deposit_sites"):
+			var sites: Array = ho.econ_deposit_sites(String(DE.SECTORS[si].kind))
+			var best := -1
+			for c in sites:
+				var k := int(c)
+				if k >= 0 and not e.zoning.is_claimed(k) and (best < 0 or k < best):
+					best = k
+			return best if best >= 0 else -2
+		if makers >= DEPOSIT_MAX_FIRMS:
+			return -2
+	return e.zoning.pick_site(si)
+
+## Found (or buy back a vacant asset of) sector si. Returns the owners' equity used (0 = nothing happened).
+func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
+	var fm = e.firms
+	var lg = e.ledger
+	var kind_s := String(DE.SECTORS[si].kind)
+	var cause: int = int(ev[5])
+	var own := DE.ACC_HH + DE.Cls.OWN
+	for i in fm.vacant.size():
+		var a: Array = fm.vacant[i]
+		if int(a[0]) != si:
+			continue
+		var lv := int(a[2])
+		var price: int = e.construction.cost_estimate(kind_s, lv) * VACANT_PRICE_BP / DE.BP
+		var total: int = price + fm.jobs_at(si, lv) * _wage_mix(e, si) * PAYROLL_DAYS
+		var loan: int = mini(e.bank.project_limit(price), total * LOAN_SHARE_BP / DE.BP)
+		var eq: int = total - loan
+		if eq > pool:
+			break
+		var fid: int = fm.create(kind_s, int(a[1]), own)
+		if fid < 0:
+			return 0
+		fm.vacant.remove_at(i)
+		var acct := DE.ACC_FIRM + fid
+		lg.transfer(own, acct, eq, DE.Tag.EQUITY_IN, cause)
+		fm.note_capex(fid, price)
+		e.bank.lend_to(acct, loan, cause)
+		lg.pay_upto(acct, DE.ACC_BANK, price, DE.Tag.CAPEX, cause)
+		fm.activate(fid, lv)
+		e.news.log(DE.NewsKind.FIRM_OPEN, fid, cause, 0, si, lv)
+		bought += 1
+		return maxi(1, eq)
+	var lvl: int = int(ev[1])
+	var fid2: int = fm.create(kind_s, cellk, own)
+	if fid2 < 0:
+		return 0
+	var acct2 := DE.ACC_FIRM + fid2
+	if cellk >= 0:
+		e.zoning.claim(cellk)
+	var eq2: int = int(ev[3]) - int(ev[4])
+	lg.transfer(own, acct2, eq2, DE.Tag.EQUITY_IN, cause)
+	var pid: int = e.construction.post(acct2, kind_s, cellk, e.construction.work_hours_for(kind_s, lvl),
+		e.construction.materials_for(kind_s, lvl))
+	fm.start_project(fid2, pid, lvl, cause, int(ev[2]))
+	var got2: int = e.bank.lend_to(acct2, int(ev[4]), cause)
+	if got2 < int(ev[4]):
+		# The bank gave less than the pre-check: the owners top up what they can.
+		var extra: int = mini(int(ev[4]) - got2, maxi(0, pool - eq2))
+		if extra > 0:
+			lg.transfer(own, acct2, extra, DE.Tag.EQUITY_IN, cause)
+			fm.note_capital(fid2, extra)
+			eq2 += extra
+	e.news.log(DE.NewsKind.FIRM_OPEN, fid2, cause, 0, si, lvl)
+	born += 1
+	return maxi(1, eq2)
+
+## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
+## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
+func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: int) -> void:
+	var fm = e.firms
+	var m = e.market
+	var lg = e.ledger
+	var cand_s := PackedInt64Array()
+	var cand_f := PackedInt64Array()
+	for fid in fm.n:
+		if fm.status[fid] != DE.FS_ACTIVE or fm.proj[fid] >= 0 or fm.level[fid] >= DE.LEVEL_MULT.size():
+			continue
+		var forced: bool = fm.dir_kind[fid] == fm.DIR_EXPAND and fm.gov_bp[fid] >= fm.CONTROL_BP
+		if fm.age_d[fid] < DE.QUARTER_DAYS or (not forced and (fm.util_ema[fid] < EXP_UTIL_BP or fm.profit_ema[fid] <= 0)):
+			continue
+		var si: int = fm.kind[fid]
+		var g: int = fm.s_g[si]
+		var price: int = m.prices[g]
+		var vc: int = maxi(1, fm.vc_unit[fid])
+		var margin_bp: int = (price - vc) * DE.BP / vc
+		if not forced and m.short_bp[g] <= EXP_SHORT_BP and margin_bp <= EXP_MARGIN_BP:
+			continue
+		var lv: int = fm.level[fid]
+		var extra: int = fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+		var units: int = mini(extra, left[si]) if left[si] > 0 else (mini(extra, m.sales_ema[g] / (prod_n[si] + 2)) if margin_bp > EXP_MARGIN_BP else 0)
+		var capex: int = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
+		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
+		var profit_d: int = units * (p_exp - vc) - capex * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
+		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
+		var score: int = r - hurdle
+		if forced:
+			score = maxi(score, 1)
+		if score <= 0:
+			continue
+		var free_cash: int = maxi(0, lg.bal(DE.ACC_FIRM + fid) - fm.reserve(fid))
+		if free_cash + e.bank.project_limit(capex) < capex:
+			continue
+		# Insert sorted: best score first, ties to the lower fid (fids arrive ascending).
+		var k := cand_s.size()
+		while k > 0 and cand_s[k - 1] < score:
+			k -= 1
+		cand_s.insert(k, score)
+		cand_f.insert(k, fid)
+	var done := 0
+	for i in cand_f.size():
+		if done >= MAX_EXPANSIONS:
+			break
+		var fid: int = cand_f[i]
+		var si: int = fm.kind[fid]
+		var lv: int = fm.level[fid]
+		var kind_s := String(DE.SECTORS[si].kind)
+		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
+		var acct := DE.ACC_FIRM + fid
+		var need: int = capex - maxi(0, lg.bal(acct) - fm.reserve(fid))
+		var cz: int = DE.Cause.SHORTAGE if m.short_bp[fm.s_g[si]] > EXP_SHORT_BP else DE.Cause.DEMAND_UP
+		if need > 0 and e.bank.lend_to(acct, need, cz) < need:
+			continue
+		var pid: int = e.construction.post(acct, kind_s, fm.cell[fid], e.construction.expansion_hours(kind_s, lv, lv + 1),
+			e.construction.expansion_materials(kind_s, lv, lv + 1))
+		fm.start_project(fid, pid, lv + 1, cz, capex)
+		left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+		expanded += 1
+		done += 1
+
+func to_dict() -> Dictionary:
+	return {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
+		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site}
+
+func from_dict(d: Dictionary) -> void:
+	reset()
+	var ns := DE.SECTORS.size()
+	last_q = int(d.get("last_q", -1))
+	gap = F.pack(d.get("gap", []), ns)
+	roi = F.pack(d.get("roi", []), ns)
+	blocked = F.pack(d.get("blocked", []), ns)
+	hurdle = int(d.get("hurdle", 0))
+	born = int(d.get("born", 0))
+	bought = int(d.get("bought", 0))
+	expanded = int(d.get("expanded", 0))
+	no_site = int(d.get("no_site", 0))
+
+func snapshot_part() -> Dictionary:
+	var sec: Array = []
+	for si in DE.SECTORS.size():
+		sec.append({"kind": DE.SECTORS[si].kind, "gap": gap[si], "roi": roi[si], "blocked": blocked[si] == 1})
+	return {"sectors": sec, "hurdle_bp": hurdle, "last_q": last_q, "born": born, "bought": bought,
+		"expanded": expanded, "no_site": no_site}
