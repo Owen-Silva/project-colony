@@ -235,24 +235,27 @@ func tick(s) -> void:
 		if u % AD.MORALE_TICKS == mph:
 			morale_tick(u, 1)
 			st = state[u]
+		if st == AD.St.ROUT:
+			# _think returns at once for a router; _act's ROUT case, inline (one already at its goal changes nothing)
+			if x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
 		if st == AD.St.DOWNED or st == AD.St.FREE:
 			continue
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
-		if st == AD.St.IDLE or st == AD.St.GARRISON:
-			continue
-		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
-			continue
-		if st == AD.St.ROUT or st == AD.St.MOVE:
-			# _act's MOVE / ROUT case, inline; a router already at its goal would change nothing
-			if st == AD.St.MOVE:
-				if _step(u, gx[u], gy[u], 1):
-					state[u] = AD.St.IDLE
-			elif x[u] != gx[u] or y[u] != gy[u]:
-				_step(u, gx[u], gy[u], 1)
-			continue
-		_act(u, 1)
+		# IDLE and GARRISON rows do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
+		if st == AD.St.FIGHT:
+			if stand[u] == 1 and ready[u] > now:
+				continue
+			_act(u, 1)
+		elif st == AD.St.MOVE:
+			# _act's MOVE case, inline
+			if _step(u, gx[u], gy[u], 1):
+				state[u] = AD.St.IDLE
+		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
+			_step(u, gx[u], gy[u], 1)
 	_wide = true
 	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
 	var odd := (now / AD.WARM_K) & 1
