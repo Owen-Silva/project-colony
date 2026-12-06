@@ -473,11 +473,8 @@ func _process(delta: float) -> void:
 		if _minimap_t <= 0.0:
 			_minimap_t = 1.0 / MINIMAP_HZ
 			minimap._process(delta)
-	# The speed/toast badge: under the minimap, under the map's help line in the map, left of an open building panel.
+	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
 	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
-	var map_hint = map_view.get("_hint") if in_map else null
-	if map_hint is Control and map_hint.visible:
-		badge_below = maxf(badge_below, map_hint.get_global_rect().end.y)
 	var badge_spot: Vector2 = hud_colony.status_spot()
 	hud.set_status_right(badge_spot.x)
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
