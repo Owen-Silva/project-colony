@@ -34,6 +34,29 @@ extends RefCounted
 ##   "wall/<k>/hr|vr|postr|rubble"  broken h tile (full-height ends: meets an intact h cleanly), v tile
 ##                    breached at its south end (end face + rubble), post stub, 1-tile heap of the wall.
 ##   "prop/rubble"    1 tile debris heap of the style's main material (where a ruin's prop stood).
+## Lane ruins (lazy derelict art): the names above marked civs2 are NOT in build_style's atlas any more. They
+## live in a separate, much smaller "derelict set" per (style, tech), built only when a settlement of that
+## style and tech first needs one (it shrank or fell), from the live atlas, on the same worker path:
+##   build_derelict(style, tech, live) -> same dict shape as build_style (own atlas "image", "sprites", "ms",
+##     + "tech"); live = build_style(style)'s dict (its "image" + "sprites": the tech's buildings, walls,
+##     props and ground tiles are cut back out of the live atlas, so nothing is drawn twice). Pure: worker-safe.
+##   get_derelict(style, tech) -> + "tex"; main-thread cache (_dcache, key style * 8 + tech), lazy.
+## A derelict set holds, for its tech t only:
+##   "<role>/<t>/a"     abandoned (as above);
+##   "<role>/<t>/r<v>"  v < RUIN_SHAPES: ruin collapse shapes of the building (as "/r" above; each its own
+##                    break: missing roof, broken walls, stones / timber scattered, weeds and saplings);
+##   "<role>/<t>/rb<v>" v < RUIN_BURNT: burned ruins (darker scorch, charred timber);
+##   "wall/<k>/hr|vr|postr|rubble", "prop/rubble" (as above);
+##   "prop/debris/<v>"  v < DEBRIS_N: scattered stones / timber / broken goods on a street, 1 tile, origin
+##                    bottom-centre (low: lies on the ground);
+##   "prop/weeds/<v>"   v < WEEDS_N: weeds, a bush, a young tree growing through a street, 1 tile, origin
+##                    bottom-centre;
+##   "ground/<g>/w<v>", "ground/<g>/o<v>"  g = road | road2 | plaza, v < WEAR_N: worn street tiles (cracks,
+##                    gaps where the paving is gone (transparent: the terrain shows), grass in the joints,
+##                    grit) and overgrown ones (mostly grass, a few stones of the paving left); 32x32, origin
+##                    (0, 0), same convention as the live ground tiles.
+## civ_layer picks every variant from the settlement / building / tile id (Px.hash3): the same world always
+## looks the same.
 
 const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
@@ -67,7 +90,15 @@ const CAP := [Color("#55201f"), Color("#93441f"), Color("#c46f26"), Color("#e0a0
 const STALK := [Color("#5e4f58"), Color("#9a8a85"), Color("#cdbfa8"), Color("#efe5cd"), Color("#fffaea")]
 const SPORE_GLOW := [Color("#8a5a8a"), Color("#e07ab0"), Color("#ffb0d8"), Color("#ffe8f4")]
 
+# --- Lane ruins: derelict set variant counts (civ_layer reads these) -------------------------------------
+const RUIN_SHAPES := 3   # "<role>/<tech>/r<v>"
+const RUIN_BURNT := 3    # "<role>/<tech>/rb<v>"
+const DEBRIS_N := 4      # "prop/debris/<v>"
+const WEEDS_N := 4       # "prop/weeds/<v>"
+const WEAR_N := 3        # "ground/<road|road2|plaza>/w<v>" and "/o<v>"
+
 static var _cache := {}
+static var _dcache := {}     # style * 8 + tech -> build_derelict dict + "tex" (main-thread cache)
 
 ## Main-thread cache: the style's atlas as an ImageTexture plus build_style()'s dict. Lazy.
 static func get_style(style: int) -> Dictionary:
@@ -83,14 +114,53 @@ static func build_style(style: int) -> Dictionary:
 	var t0 := Time.get_ticks_usec()
 	var c := _ctx(style)
 	_buildings(c)
-	_derelicts(c)
 	_walls(c)
-	_wall_ruins(c)
 	_props(c)
-	_rubble_prop(c)
 	_grounds(c)
 	_people(c)
 	var out := _pack(c)
+	out["ms"] = (Time.get_ticks_usec() - t0) / 1000.0
+	return out
+
+## Main-thread cache of a derelict set (lazy; builds the style's live art first if needed).
+static func get_derelict(style: int, tech: int) -> Dictionary:
+	var key := style * 8 + tech
+	if _dcache.has(key):
+		return _dcache[key]
+	var d := build_derelict(style, tech, get_style(style))
+	d["tex"] = ImageTexture.create_from_image(d["image"])
+	_dcache[key] = d
+	return d
+
+## The derelict set of `style` at `tech` (header): the tech's live buildings, every wall, prop and ground
+## tile are cut back out of the live atlas (`live` = build_style(style)'s dict, read only), the derelict
+## recipes run on them, and only the derelict sprites are packed. Pure + deterministic: worker-safe.
+static func build_derelict(style: int, tech: int, live: Dictionary) -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var c := _ctx(style)
+	tech = clampi(tech, 0, CD.TECH_MAX)
+	var atlas: Image = live["image"]
+	var src: Dictionary = live["sprites"]
+	var tag := "/%d" % tech
+	var seeded := PackedStringArray()
+	for n: String in src:
+		var slash := n.find("/")
+		var head := n.substr(0, slash)
+		if head == "person" or (CD.ROLE_SIZE.has(head) and n.substr(slash) != tag):
+			continue
+		var e: Dictionary = src[n]
+		var r: Rect2i = e["rect"]
+		var img := Image.create_empty(r.size.x, r.size.y, false, Image.FORMAT_RGBA8)
+		img.blit_rect(atlas, r, Vector2i.ZERO)
+		c["out"][n] = {"img": img, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"],
+			"lights": e["lights"], "doors": e.get("doors", []), "fires": e.get("fires", [])}
+		seeded.append(n)
+	_derelict_set(c, tech)
+	for n in seeded:
+		c["out"].erase(n)
+		c["ground"].erase(n)
+	var out := _pack(c)
+	out["tech"] = tech
 	out["ms"] = (Time.get_ticks_usec() - t0) / 1000.0
 	return out
 
@@ -736,7 +806,8 @@ static func _pack(c: Dictionary) -> Dictionary:
 		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
 		if c["ground"].has(n):
 			_wrap_gutter(atlas, img, r.position)
-		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"]}
+		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"],
+			"doors": e.get("doors", []), "fires": e.get("fires", [])}     # (doors / fires: build_derelict's input)
 	atlas.generate_mipmaps()
 	return {"image": atlas, "sprites": sprites}
 
@@ -2839,12 +2910,18 @@ static func _myco(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
 const SOLID_A := 230                 # alpha byte at or above which a pixel is solid (baked shadows are not)
 const HOLE := Color("#281d33")       # inside of a hole / an empty room seen through a gap
 
-## Every building's "/a" and "/r" variant.
-static func _derelicts(c: Dictionary) -> void:
+## The derelict set of tech `t` (header): c["out"] already holds the live "<role>/<t>" buildings, every wall,
+## prop and ground tile (img, origin, windows, smoke, lights, doors, fires), cut from the live atlas.
+static func _derelict_set(c: Dictionary, t: int) -> void:
 	for role: String in CD.ROLES:
-		for t in CD.TECH_MAX + 1:
-			_abandoned(c, "%s/%d" % [role, t], t)
-			_ruin(c, role, t)
+		_abandoned(c, "%s/%d" % [role, t], t)
+		_ruin(c, role, t)
+		var n := "%s/%d/r" % [role, t]
+		if c["out"].has(n):
+			c["out"][n + "0"] = c["out"][n]
+			c["out"].erase(n)
+	_wall_ruins(c)
+	_rubble_prop(c)
 
 static func _cmap(pairs: Array) -> Dictionary:
 	var d := {}
