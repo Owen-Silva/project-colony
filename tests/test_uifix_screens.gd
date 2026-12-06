@@ -27,9 +27,15 @@ static func _sort(n: Node) -> void:
 	for c in n.get_children():
 		_sort(c)
 
-## Lays a screen out the way a frame would (twice: a resize can change what a scroll or flow wants).
+## Lays a screen out the way frames would (several passes: a resize can change what a scroll or flow wants).
+## Each pass also re-measures every Label: a word-wrapped label keeps the height it measured at its first (tiny)
+## width until asked again, which a frame does but a synchronous test does not.
 static func _layout(n: Node) -> void:
-	_sort(n)
+	for i in 3:
+		_sort(n)
+		for l: Label in n.find_children("*", "Label", true, false):
+			l.get_minimum_size()
+			l.update_minimum_size()
 	_sort(n)
 
 ## The sandbox's stock: every good at 5 digits, capacity 1,000,000.
