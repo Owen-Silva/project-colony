@@ -865,26 +865,31 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		if dx > HALF_W or dx <= -HALF_W:
 			dx = Defs.wrap_delta_sub(tx, x[u])
 		var dy := ty - y[u]
-		var adx := absi(dx)
-		var ady := absi(dy)
+		var adx := dx if dx >= 0 else -dx
+		var ady := dy if dy >= 0 else -dy
 		if adx == 0 and ady == 0:
 			arrived = true
 			break
-		var dist := maxi(adx, ady) + (mini(adx, ady) * 106 >> 8)
-		var s := mini(budget, 192)
+		var dist := (adx if adx > ady else ady) + ((ady if adx > ady else adx) * 106 >> 8)
+		var s := budget if budget < 192 else 192
 		var nx: int
 		var ny: int
+		var ox0 := x[u]
+		var oy0 := y[u]
 		if dist <= s:
 			nx = tx
 			ny = ty
 			s = dist
 		else:
-			nx = x[u] + dx * s / dist
-			ny = y[u] + dy * s / dist
+			nx = ox0 + dx * s / dist
+			ny = oy0 + dy * s / dist
 		budget -= s
-		var ox0 := x[u]
-		var oy0 := y[u]
-		if _enter(u, nx, ny):
+		var pnx := nx if nx >= 0 and nx < Defs.WORLD_W_SUB else posmod(nx, Defs.WORLD_W_SUB)
+		if ny >= 0 and ny < Defs.WORLD_H_SUB and (pnx >> 8) == (ox0 >> 8) and (ny >> 8) == (oy0 >> 8):
+			x[u] = pnx      # _enter's same-tile case, inline
+			y[u] = ny
+			moved += s
+		elif _enter(u, nx, ny):
 			moved += s
 		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _enter(u, nx, oy0):
 			moved += s
