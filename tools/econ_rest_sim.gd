@@ -19,12 +19,12 @@ const Defs = preload("res://sim/defs.gd")
 ## has no stage 1-3 sim, so nothing uses colony stock and the state office never runs short (no tender is ever posted).
 ## The layer adds what the real town does: its builders use building materials every day (pop / 100 units of each),
 ## the state keeps reserves of them (WORKS_RESERVE: the office buys small gaps on the market and tenders a big one), and
-## the player posts a public-works build contract each quarter (budget = twice the estimate, auto-award best value).
+## the player posts a public-works build contract once a game year (budget = twice the estimate, auto-award best value).
 ## Contracts posted / awarded / done / failed land in the yearly rows; per seed a "works" line counts them by state.
 const WORKS_MATS := ["planks", "stone", "cut_stone"]
 const WORKS_RESERVE := 150
 const WORKS_BUILD := "storage"
-const WORKS_EVERY_D := 90
+const WORKS_EVERY_D := DE.YEAR_DAYS
 var works_refused := {}
 var works_nb := {}
 
@@ -335,6 +335,6 @@ func _diag(e, y: int, deaths: Dictionary) -> void:
 		if int(e.entry.gap[si]) != 0 or int(e.entry.roi[si]) != 0:
 			en += " %s=%d/%d/%d" % [DE.SECTORS[si].kind, int(e.entry.gap[si]), int(e.entry.roi[si]), int(e.entry.blocked[si])]
 	print(en)
-	print("D y=%d BUILD live=%d crew=%d crew_h_last=%d entry_born=%d bought=%d expanded=%d no_site=%d hurdle=%d" % [y, live,
+	print("D y=%d BUILD live=%d crew=%d crew_h_last=%d entry_born=%d bought=%d expanded=%d no_site=%d booked=%d queue_h=%d hurdle=%d" % [y, live,
 		crew, int(e.construction.crew_h_last), int(e.entry.born), int(e.entry.bought), int(e.entry.expanded),
-		int(e.entry.no_site), int(e.entry.hurdle)])
+		int(e.entry.no_site), int(e.entry.booked), int(e.construction.queue_h()), int(e.entry.hurdle)])
