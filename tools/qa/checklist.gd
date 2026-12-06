@@ -48,6 +48,11 @@ var _sec_done := false
 var _finished := false
 
 func _initialize() -> void:
+	# QA run 2: the night budget ended; queued runs after this time quit before touching worlds or settings.
+	if int(Time.get_unix_time_from_system()) > 1796554080 and not OS.get_cmdline_user_args().has("--late"):
+		print("CHECKLIST NOTE: after the QA run 2 cut-off; quitting without running (pass --late to override)")
+		quit(4)
+		return
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
