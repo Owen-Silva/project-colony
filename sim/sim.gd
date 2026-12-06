@@ -9,6 +9,7 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 
 var seed: int = 0
 var tick: int = 0
@@ -59,6 +60,7 @@ var events: Array = []                    # view-only messages for toasts (not s
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
@@ -87,6 +89,8 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony.events = events
 	colony.fx = fx
 	colony.creatures = creatures
+	orders = Orders.new()        # lane orders
+	colony.orders = orders
 	colony.land(hero_tile())
 	pack = {}
 	_reveal()
@@ -279,6 +283,8 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"order":                     # lane orders
+			orders.apply(self, cmd)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -310,6 +316,8 @@ func step() -> void:
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
 	colony.step(tick)
+	if tick % 30 == 0:
+		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 	if tick % 15 == 0:
 		_reveal()
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
@@ -938,7 +946,7 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)]
+		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else [])   # lane orders
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -959,6 +967,7 @@ func to_dict() -> Dictionary:
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
+		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -997,6 +1006,9 @@ func from_dict(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
+	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
+	orders.from_dict(d.get("orders", {}))
+	colony.orders = orders
 	# v3 (stage 1B). Older saves (migrated) lack these: morning, clear sky, full health.
 	day_time = int(d.get("day_time", Defs.START_DAY_TIME))
 	day = int(d.get("day", 1))

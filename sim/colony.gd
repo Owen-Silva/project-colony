@@ -61,6 +61,7 @@ var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
+var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
@@ -826,6 +827,8 @@ func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
 		return
+	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
+		return
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
@@ -1214,6 +1217,8 @@ func _go(a: Dictionary) -> void:
 		t.w = true
 		return
 	if path == null:
+		if orders != null:
+			orders.unreachable(self, a)    # lane orders: drop an ordered target nobody can reach
 		_mark_unreachable(a)
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
@@ -1302,7 +1307,7 @@ func _arrive(a: Dictionary) -> void:
 				var cur: int = world.tile(p.x, p.y)
 				var g = Defs.GATHER.get(cur)
 				var b = building(t.b)
-				if g == null or b == null or not def(b.kind).gather.has(cur):
+				if g == null or (t.b != 0 and (b == null or not def(b.kind).gather.has(cur))):   # b 0 = ordered
 					_abort(a)
 					return
 				t.w = true

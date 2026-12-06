@@ -136,6 +136,7 @@ var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var minimap                   # game/minimap.gd (map lane) or null
+var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -180,6 +181,8 @@ func _ready() -> void:
 	colony_view.attach(ysort, shadow_layer, ambient_layer)
 	world_root.add_child(colony_view)
 	hero_sprite = colony_view.hero_node
+	selection = preload("res://game/selection_layer.gd").new()   # lane orders
+	selection.setup(self)
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -505,6 +508,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
+	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseButton and e.pressed:
 		match e.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
@@ -592,6 +598,8 @@ func escape() -> void:
 		deselect()
 	elif map_view.visible:
 		close_map()
+	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
+		pass
 	else:
 		open_menu()
 
@@ -636,6 +644,8 @@ func select_slot(i: int) -> void:
 	slot = clampi(i, 0, HOTBAR_SIZE - 1)
 	var id: String = String(hotbar[slot])
 	build_kind = id if Contract.is_buildable(id) else ""
+	if build_kind != "" and selection != null:
+		selection.clear()             # lane orders: picking a building leaves command mode
 	if build_kind == "":
 		end_build()
 	hud_colony.set_hotbar(hotbar, slot)
@@ -1138,6 +1148,9 @@ func try_place() -> bool:
 	return true
 
 func _update_ghost() -> void:
+	if selection != null and selection.has_selection() and not map_view.visible:
+		end_build()                   # lane orders: right click orders while people are selected
+		return
 	if build_kind == "" or title.visible or _modal() or hud_hidden:
 		end_build()
 		return

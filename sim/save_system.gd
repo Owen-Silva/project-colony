@@ -9,6 +9,8 @@ extends RefCounted
 ## colonist health/cold/downed/shelter fields.
 ## v4 (stage 2): + hero pack, 11 resources (Res arrays padded), houses/ranches/new chains,
 ## population growth timer, meal credit; hunting and hand-gathering fill the pack.
+## Orders (lane orders, no version bump): "sim" may carry an optional "orders" key (sim/orders.gd: who is ordered,
+## work areas); saves without it load with no orders, and older builds ignore it.
 ## Older versions are migrated in _migrate(), never rejected.
 
 const Defs = preload("res://sim/defs.gd")
