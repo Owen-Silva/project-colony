@@ -32,7 +32,8 @@ extends Node2D
 ## until the set is ready, so it swaps in whole, never popping. Batches draw from two textures (items with a
 ## 4th element come from the derelict atlas). Variants come from the settlement / building / tile id: each
 ## ruin's collapse shape, burned ruins round 0-2 hashed fire spots, worn / overgrown / gone street tiles with
-## weeds and debris on them (all streets of a ruin; a shrunk town's streets near its empty houses only).
+## weeds and debris on them (all streets of a ruin; a shrunk town's streets near its empty houses only,
+## three tiles in five). At most DART_KEEP sets stay cached (least recently used, unused ones dropped).
 ## Hover: the mouse over a site in range (circle x, y, r in tiles, as sim.civs.owner_at) shows ONE line,
 ## settlement(sid).line, in a GameTooltip note above-right of the cursor, drawn in this layer's own
 ## screen-space CanvasLayer (HOVER_LAYER: above the night grade, under the map/HUD; the HUD's own tip,
@@ -60,6 +61,8 @@ const SMOKE_HZ := 15.0
 const VIEW_PAD := 160.0          # px round the view for culling (roofs above the foot, smoke)
 const GLOW_LAYER := 2            # CanvasLayer: above the night grade (1), under the map (3) and HUD (4+)
 const HOVER_LAYER := 2           # the hover note's screen-space CanvasLayer (added after the glow: drawn above it)
+const DART_KEEP := 4             # lane ruins: derelict sets kept cached; beyond, the least recently used
+                                 # that no town in range uses is dropped (rebuilt in ~30 ms if needed again)
 const ABANDONED_MOD := Color(0.62, 0.6, 0.66, 1.0)   # an abandoned building without its own sprite: darkened
 const PEOPLE_MIN_ZOOM := 0.5
 const WALK_SPEED := 22.0         # px/s
@@ -269,6 +272,7 @@ var _hover_t := 99.0             # s since the text was last asked
 var _hover_at := Vector2.INF     # last screen point the note was placed for
 static var _art_jobs := {}       # style -> ArtJob in flight (shared by every layer)
 static var _dart_jobs := {}      # style * 8 + tech -> DArtJob in flight (shared by every layer)
+static var _dart_lru: Array = [] # derelict set keys this layer type built or used, least recent first
 var _dart_asked := {}            # sid -> true: a fallen settlement's derelict set was asked for ahead
 var _counts := {}                # civ_art variant counts (RUIN_SHAPES ...), read once
 
@@ -645,7 +649,33 @@ func _dart_take(k: int, d: Dictionary) -> Dictionary:
 	dart_up_ms[k] = (Time.get_ticks_usec() - tu) / 1000.0
 	dart_ms[k] = d.get("ms", 0.0)
 	_art_lib()._dcache[k] = d
+	_dart_touch(k)
+	_dart_trim()
 	return _adopt(d)
+
+func _dart_touch(k: int) -> void:
+	_dart_lru.erase(k)
+	_dart_lru.append(k)
+
+## Keep at most DART_KEEP derelict sets cached: drop the least recently used ones no town in range uses
+## (towns hold their own reference, so nothing drawn ever loses its texture).
+func _dart_trim() -> void:
+	var cache: Dictionary = _art_lib()._dcache
+	if cache.size() <= DART_KEEP:
+		return
+	var used := {}
+	for tw: Town in _order:
+		used[tw.dkey] = true
+		if tw.job != null:
+			used[int(tw.job.dk)] = true
+	var i := 0
+	while cache.size() > DART_KEEP and i < _dart_lru.size():
+		var k: int = _dart_lru[i]
+		if used.has(k) or not cache.has(k):
+			i += 1
+			continue
+		cache.erase(k)
+		_dart_lru.remove_at(i)
 
 ## Mark a derelict set's sprites (the layer draws them from its second texture).
 static func _adopt(d: Dictionary) -> Dictionary:
@@ -675,6 +705,7 @@ func _dart_for(tw: Town) -> bool:
 		return false
 	tw.dart = d
 	tw.dkey = dk
+	_dart_touch(dk)
 	return true
 
 ## A sprite by name: the derelict set first (its names never clash with the live atlas), then the live art.
@@ -1029,6 +1060,9 @@ func _street(tw: Town, job: Dictionary, sp: Dictionary, base: String, l: Vector2
 		_ground(job, sp, Vector2(l * TPX))
 		return
 	var h := Px.hash3(l.x, l.y, tw.sid * 7 + 6)
+	if not ruins and (h >> 21) % 5 < 2:        # a shrunk town's wear zone: two tiles in five still clean
+		_ground(job, sp, Vector2(l * TPX))     # (a ragged edge, not a line)
+		return
 	var v := (h >> 4) % _count("WEAR_N")
 	var plant := 7                             # % of tiles with a weed, then % with debris
 	var junk := 4
