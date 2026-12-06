@@ -9,6 +9,10 @@ const Commands = preload("res://sim/commands.gd")
 const T = Defs.Terrain
 const SEED := 4242
 
+## Commands reached at run time (not parse time) so the file loads on a tree without waypoint commands.
+func _C():
+	return load("res://sim/commands.gd")
+
 func _sim(seed: int = SEED):
 	var s = Sim.new()
 	s.new_game(seed)
@@ -172,8 +176,8 @@ func test_mapfog_seam_wraps(t) -> void:
 func test_mapfog_waypoint_commands(t) -> void:
 	var s = _sim()
 	var e = s.explore
-	s.enqueue(Commands.waypoint_add(s.tick, 120, 340, "  Iron hill  ", 3))
-	s.enqueue(Commands.waypoint_add(s.tick, -5, 99999, "", 99))
+	s.enqueue(_C().waypoint_add(s.tick, 120, 340, "  Iron hill  ", 3))
+	s.enqueue(_C().waypoint_add(s.tick, -5, 99999, "", 99))
 	s.step()
 	t.check(e.waypoints.size() == 2, "two waypoints: %d" % e.waypoints.size())
 	var a: Dictionary = e.waypoints[0]
@@ -181,19 +185,19 @@ func test_mapfog_waypoint_commands(t) -> void:
 	t.check(a.name == "Iron hill" and a.color == 3 and a.x == 120 and a.y == 340 and not a.hidden, "added: %s" % [a])
 	t.check(b.name == "Waypoint %d" % b.id and b.x == Defs.WORLD_W - 5 and b.y == Defs.WORLD_H - 1, "defaults/clamps: %s" % [b])
 	t.check(b.color >= 0 and b.color < e.WP_COLORS.size(), "colour index wrapped into the palette")
-	s.enqueue(Commands.waypoint_edit(s.tick, a.id, "Iron", 5))
-	s.enqueue(Commands.waypoint_hide(s.tick, b.id, true))
+	s.enqueue(_C().waypoint_edit(s.tick, a.id, "Iron", 5))
+	s.enqueue(_C().waypoint_hide(s.tick, b.id, true))
 	s.step()
 	t.check(e.waypoint(a.id).name == "Iron" and e.waypoint(a.id).color == 5, "edited")
 	t.check(e.waypoint(b.id).hidden, "hidden")
-	s.enqueue(Commands.waypoint_hide(s.tick, b.id, false))
-	s.enqueue(Commands.waypoint_delete(s.tick, a.id))
-	s.enqueue(Commands.waypoint_delete(s.tick, 777))        # unknown id: ignored
+	s.enqueue(_C().waypoint_hide(s.tick, b.id, false))
+	s.enqueue(_C().waypoint_delete(s.tick, a.id))
+	s.enqueue(_C().waypoint_delete(s.tick, 777))        # unknown id: ignored
 	s.step()
 	t.check(e.waypoint(a.id).is_empty() and e.waypoints.size() == 1, "deleted")
 	t.check(not e.waypoint(b.id).hidden, "shown again")
 	var long := "x".repeat(80)
-	s.enqueue(Commands.waypoint_add(s.tick, 1, 1, long, 0))
+	s.enqueue(_C().waypoint_add(s.tick, 1, 1, long, 0))
 	s.step()
 	t.check(String(e.waypoints[-1].name).length() == e.WP_NAME_MAX, "name capped at %d" % e.WP_NAME_MAX)
 
@@ -232,7 +236,7 @@ func _played(t):
 	var s = _sim()
 	var h: Vector2i = s.hero_tile()
 	_walk(s, h.x, h.y, h.x + 150, h.y + 20, 2)
-	s.enqueue(Commands.waypoint_add(s.tick, h.x + 10, h.y, "Camp", 2))
+	s.enqueue(_C().waypoint_add(s.tick, h.x + 10, h.y, "Camp", 2))
 	s.step()
 	var f := _find(s, h.x + 40, h.y, T.FOREST, 40)
 	_hero_to(s, h.x + 300, h.y, 2)
