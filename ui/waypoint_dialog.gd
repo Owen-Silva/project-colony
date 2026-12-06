@@ -63,14 +63,14 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
-	_label(top, "Enter save   Esc cancel", 1).modulate = Color(1, 1, 1, 0.7)
+	_label(top, "Enter save   Esc cancel", 1).modulate = Color(1, 1, 1, 0.6)
 
 	edit = LineEdit.new()
 	edit.name = "Name"
 	edit.max_length = Explore.WP_NAME_MAX
 	edit.placeholder_text = "Name"
 	GameTheme.set_font(edit, 1)
-	GameTheme.set_min(edit, Vector2(220, 0))
+	GameTheme.set_min(edit, Vector2(270, 0))
 	edit.text_submitted.connect(func(_t): save())
 	edit.gui_input.connect(_on_edit_input)
 	col.add_child(edit)
@@ -101,7 +101,7 @@ func _init() -> void:
 	hide_btn.name = "Hide"
 	hide_btn.pressed.connect(toggle_hidden)
 	confirm_label = _label(btns, "Delete?", 1)
-	confirm_label.add_theme_color_override("font_color", Color("ffb08a"))
+	confirm_label.add_theme_color_override("font_color", Color("b8322a"))
 	delete_btn = _button(btns, "Delete")
 	delete_btn.name = "Delete"
 	delete_btn.pressed.connect(press_delete)

@@ -18,7 +18,7 @@ const PIN := ["..#####..", ".#hhccc#.", "#hhccccd#", "#hcwwccd#", "#hcwwccd#", "
 	".#ccccd#.", ".#cccdd#.", "..#cdd#..", "...#d#...", "....#...."]
 const PIN_W := 9
 const PIN_H := 11
-const EDGE_ART := 10.0        # pinned markers: art px from the safe-area edge
+const EDGE_ART := 8.0         # pinned markers: art px between the pin and the safe-area edge (room for the arrow)
 const NAME_COL := Color(1.0, 0.96, 0.88)
 const DIST_COL := Color(0.9, 0.86, 0.78)
 
@@ -39,6 +39,8 @@ var _k_mm := Rect2()
 var _k_scale := 0
 var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
+var _taken: Array[Rect2] = []  # pinned label boxes drawn this redraw (de-clutter; reused)
+var _pin_s := {}              # waypoint id -> [int distance, name, "Lake  328 t", width px, font size] (pinned)
 
 func _init() -> void:
 	layer = 2
@@ -123,11 +125,17 @@ func _safe_rect(view: Vector2) -> Rect2:
 		var rb = hc.get("_res_bar")
 		if rb is Control and rb.is_visible_in_tree():
 			top = maxf(top, (rb as Control).get_global_rect().end.y)
+		var card = main.hud_survival.get("_card") if main.hud_survival != null else null
+		if card is Control and card.is_visible_in_tree():
+			top = maxf(top, (card as Control).get_global_rect().end.y)
+		var hp = main.hud_survival.get("hp_bar") if main.hud_survival != null else null
+		if hp is Control and hp.is_visible_in_tree():
+			bottom = minf(bottom, (hp as Control).get_global_rect().position.y)
 		for n in ["_hotbar_col", "hotbar_box", "pack_box"]:
 			var c = hc.get(n)
 			if c is Control and c.is_visible_in_tree():
 				bottom = minf(bottom, (c as Control).get_global_rect().position.y)
-	var e := GameTheme.px(EDGE_ART)
+	var e := PIN_H * 0.5 * pin_scale() + GameTheme.px(EDGE_ART)
 	var r := Rect2(e, top + e, view.x - 2.0 * e, bottom - top - 2.0 * e)
 	if r.size.y < view.y * 0.25:                    # a HUD that eats the screen: fall back to the plain edge
 		r = Rect2(e, e, view.x - 2.0 * e, view.y - 2.0 * e)
@@ -151,8 +159,12 @@ func _draw_markers() -> void:
 	var hero_screen: Vector2 = _k_view * 0.5
 	var hero_tile: Vector2 = _k_hero / float(Defs.TILE_PX)
 	var ppt := float(Defs.TILE_PX) * _k_zoom
-	var pin_r := Vector2(PIN_W, PIN_H) * sc * 0.5
+	var ps := pin_scale()
+	var pin_r := Vector2(PIN_W, PIN_H) * ps * 0.5
 	var mm_pad := _k_mm.grow(pin_r.y + sc * 4.0) if _k_mm.size != Vector2.ZERO else Rect2()
+	_taken.clear()
+	if _k_mm.size != Vector2.ZERO:
+		_taken.append(_k_mm)          # labels never hide under the minimap
 	for wp in s.explore.waypoints:
 		if wp.hidden:
 			continue
@@ -160,12 +172,12 @@ func _draw_markers() -> void:
 		var p: Vector2 = lay.pos
 		var tex := _pin_tex(int(wp.color))
 		var id: int = wp.id
-		var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
 		if not lay.pinned:
+			var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			# Pin with its tip on the tile centre; name above, distance below the tip.
-			var tl := (p - Vector2(PIN_W * sc * 0.5, PIN_H * sc)).round()
-			canvas.draw_rect(Rect2((p + Vector2(-2.5 * sc, -0.5 * sc)).round(), Vector2(5 * sc, sc * 1.5)), Color(P.INK, 0.45))
-			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * sc), false)
+			var tl := (p - Vector2(PIN_W * ps * 0.5, PIN_H * ps)).round()
+			canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
+			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
 			var nw := _name_width(id, String(wp.name), font, fs)
 			canvas.draw_string(font, Vector2(roundf(p.x - nw * 0.5), tl.y - 3.0 * sc), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
 			canvas.draw_string(font, Vector2(roundf(p.x - float(dist[2]) * 0.5), p.y + fs + sc), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
@@ -178,13 +190,45 @@ func _draw_markers() -> void:
 				p.x = mm_pad.position.x
 		var c := (p - Vector2(0, pin_r.y * 0.25)).round()
 		var dir: Vector2 = lay.dir
-		_arrow(c + dir * (pin_r.y + 4.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
+		var ext := absf(dir.x) * pin_r.x + absf(dir.y) * pin_r.y
+		_arrow(c + dir * (ext + 2.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
+		var lab := _pin_label(id, roundi(float(lay.dist)), String(wp.name), font, fs)
 		canvas.draw_texture_rect(tex, Rect2(c - pin_r, pin_r * 2.0), false)
 		var below := c + Vector2(0, pin_r.y + fs + sc)
-		if dir.y > 0.5:
-			below = c - Vector2(0, pin_r.y + 3.0 * sc)       # at the bottom edge: the label goes above
-		var lx := clampf(below.x - float(dist[2]) * 0.5, 2.0, _k_view.x - float(dist[2]) - 2.0)
-		canvas.draw_string(font, Vector2(roundf(lx), roundf(below.y)), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+		# Labels of pins close together: try below, then above the pin, else the distance only.
+		var above := c - Vector2(0, pin_r.y + 3.0 * sc)
+		var spots := [above, below] if dir.y > 0.5 else [below, above]
+		var txt := String(lab[2])
+		var w := float(lab[3])
+		var at := Vector2.INF
+		for sp in spots:
+			var box := _label_box(sp, w, fs)
+			if not _overlaps(box):
+				at = box.position
+				_taken.append(box)
+				break
+		if at == Vector2.INF:
+			var dl := _dist_label(id, roundi(float(lay.dist)), font, fs)
+			txt = String(dl[1])
+			var box := _label_box(spots[0], float(dl[2]), fs)
+			at = box.position
+			_taken.append(box)
+		canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+
+## A label's box (baseline point `base`, centred, kept on screen); position = its top-left.
+func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
+	var lx := clampf(base.x - w * 0.5, 2.0, _k_view.x - w - 2.0)
+	return Rect2(Vector2(roundf(lx), roundf(base.y) - fs), Vector2(w, fs))
+
+func _overlaps(r: Rect2) -> bool:
+	for o in _taken:
+		if o.grow(2.0).intersects(r):
+			return true
+	return false
+
+## Screen px per pin art px: one step bigger than the HUD scale (3 at 720p, 4 at 1080p).
+static func pin_scale() -> float:
+	return float(GameTheme.ui_scale + 1)
 
 ## A chunky arrowhead at `at`, pointing along `dir` (ink outline, waypoint colour fill).
 func _arrow(at: Vector2, dir: Vector2, sc: float, col: Color) -> void:
@@ -210,6 +254,14 @@ func _dist_label(id: int, d: int, font: Font, fs: int) -> Array:
 		var t := "%d t" % d
 		c = [d, t, font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
 		_dist_s[id] = c
+	return c
+
+func _pin_label(id: int, d: int, nm: String, font: Font, fs: int) -> Array:
+	var c = _pin_s.get(id)
+	if c == null or c[0] != d or c[1] != nm or c[4] != fs:
+		var t := "%s  %d t" % [nm, d]
+		c = [d, nm, t, font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, fs]
+		_pin_s[id] = c
 	return c
 
 ## The pin for colour index i (built once, nearest-filtered when drawn scaled).
