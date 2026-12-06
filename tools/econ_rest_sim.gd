@@ -129,7 +129,7 @@ func _run(seed: int) -> int:
 	var bk_cause := {}
 	var episodes: Array = []
 	var seq: int = e.news.seq()
-	var header := "seed,year,firms,born,bankrupt,mothball,expand,u_pct,cpi,infl_pct,rate_pct,treasury,gov_debt,loans_firm,bank_eq,index,listed,c_posted,c_awarded,c_done,c_failed,arrears,inv_fail"
+	var header := "seed,year,firms,born,bankrupt,mothball,expand,u_pct,cpi,infl_pct,rate_pct,treasury,gov_debt,loans_firm,bank_eq,index,listed,c_posted,c_awarded,c_done,c_failed,arrears,inv_fail,pop,gdp"
 	var lines: Array = [header]
 	if not opt.quiet:
 		print(header)
@@ -193,13 +193,13 @@ func _run(seed: int) -> int:
 		for fid in e.firms.active_ids():
 			if e.exchange.listed(fid):
 				listed += 1
-		var row := "%d,%d,%d,%d,%d,%d,%d,%s,%d,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d" % [seed, y + 1, e.firms.count(),
+		var row := "%d,%d,%d,%d,%d,%d,%d,%s,%d,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d" % [seed, y + 1, e.firms.count(),
 			int(yt.get(K.FIRM_OPEN, 0)), int(yt.get(K.FIRM_BANKRUPT, 0)), int(yt.get(K.FIRM_MOTHBALL, 0)),
 			int(yt.get(K.FIRM_EXPAND, 0)), _pct(e.indicator(DE.Ind.U_BP)), cpi, _pct(infl),
 			_pct(e.indicator(DE.Ind.RATE_BP)), e.indicator(DE.Ind.TREASURY), e.indicator(DE.Ind.GOV_DEBT),
 			e.bank.loans_firm(), e.bank.equity(), idx, listed, int(yt.get(K.CONTRACT_POSTED, 0)),
 			int(yt.get(K.CONTRACT_AWARDED, 0)), int(yt.get(K.CONTRACT_DONE, 0)), int(yt.get(K.CONTRACT_FAILED, 0)),
-			int(yt.get(K.POLICY_CHANGE, 0)), e.inv_fail]
+			int(yt.get(K.POLICY_CHANGE, 0)), e.inv_fail, e.indicator(DE.Ind.POP), e.indicator(DE.Ind.GDP_Y)]
 		lines.append(row)
 		if int(opt.diag) > 0 and ((y + 1) % int(opt.diag) == 0 or y < 3):
 			_diag(e, y + 1, d_death)
@@ -254,8 +254,8 @@ func _diag(e, y: int, deaths: Dictionary) -> void:
 	var fm = e.firms
 	var s := "D y=%d L" % y
 	for c in DE.WORK_CLS:
-		s += " c%d pop=%d lf=%d emp=%d part=%d pub=%d vac=%d w=%d" % [c, hh.pop(c), hh.lf(c), hh.emp(c), int(hh.part_bp[c]),
-			lb.workers_at(DE.ACC_GOV, c), int(lb.vac_c[c]), lb.wage(c)]
+		s += " c%d pop=%d lf=%d emp=%d part=%d pub=%d vac=%d w=%d pw=%d" % [c, hh.pop(c), hh.lf(c), hh.emp(c), int(hh.part_bp[c]),
+			lb.workers_at(DE.ACC_GOV, c), int(lb.vac_c[c]), lb.wage(c), int(e.gov.pub_wage[c])]
 	s += " own_pop=%d" % hh.pop(DE.Cls.OWN)
 	print(s)
 	var sat := "D y=%d SAT" % y
@@ -301,6 +301,12 @@ func _diag(e, y: int, deaths: Dictionary) -> void:
 			int(m.supply_ema[g]), m.supply(g), int(m.dem_cat[g * DE.CAT_COUNT]), int(m.dem_cat[g * DE.CAT_COUNT + 1]),
 			int(m.dem_cat[g * DE.CAT_COUNT + 2]), int(m.dem_cat[g * DE.CAT_COUNT + 3])]
 	print(gs)
+	var px := "D y=%d PX(p ref short t_short/glut/cost/comp move)" % y
+	for gid in ["food", "shelter", "cloth", "wool", "constr", "leisure"]:
+		var g := DE.good(gid)
+		px += " %s=%d %d %d %d/%d/%d/%d %d" % [gid, int(m.prices[g]), int(m.ref_cost[g]), int(m.short_bp[g]), int(m.terms[g * 4]),
+			int(m.terms[g * 4 + 1]), int(m.terms[g * 4 + 2]), int(m.terms[g * 4 + 3]), int(m.move_bp[g])]
+	print(px)
 	var fb := 0
 	var fl := 0
 	for fid in fm.n:
@@ -330,10 +336,14 @@ func _diag(e, y: int, deaths: Dictionary) -> void:
 				pj += " %s %d %d %d %d %d" % [String(p.kind), int(p.work_h), int(p.done_mh) / 1000, e.construction._mat_frac(p),
 					int(p.crew), e.h - int(p.last_h)]
 	print(pj)
-	var en := "D y=%d ENTRY(gap roi blocked)" % y
+	var en := "D y=%d ENTRY(gap roi blocked wtp in_units)" % y
+	var wtp: PackedInt64Array = e.entry._wtp
+	var inu: PackedInt64Array = e.entry._in_units
 	for si in DE.SECTORS.size():
 		if int(e.entry.gap[si]) != 0 or int(e.entry.roi[si]) != 0:
-			en += " %s=%d/%d/%d" % [DE.SECTORS[si].kind, int(e.entry.gap[si]), int(e.entry.roi[si]), int(e.entry.blocked[si])]
+			var go: int = DE.good(String(DE.SECTORS[si].out))
+			en += " %s=%d/%d/%d/%d/%d" % [DE.SECTORS[si].kind, int(e.entry.gap[si]), int(e.entry.roi[si]), int(e.entry.blocked[si]),
+				wtp[go] if go >= 0 and go < wtp.size() else 0, mini(inu[si], 999999) if si < inu.size() else -1]
 	print(en)
 	print("D y=%d BUILD live=%d crew=%d crew_h_last=%d entry_born=%d bought=%d expanded=%d no_site=%d booked=%d queue_h=%d hurdle=%d" % [y, live,
 		crew, int(e.construction.crew_h_last), int(e.entry.born), int(e.entry.bought), int(e.entry.expanded),

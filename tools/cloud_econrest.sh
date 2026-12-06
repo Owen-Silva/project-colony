@@ -4,7 +4,7 @@
 # private economy grows from zero firms) AND the L3-L7 harness (tools/econ_rest_sim.gd) for YEARS x SEEDS per policy,
 # NP policies in parallel. Judge by the "PROF" lines, econ_sim's per-seed lines + "OK/FAIL N seeds", econ_rest_sim's
 # per-seed summaries + "REST OK/FAIL", and "script errors: N". Logs + CSVs land in econ_out/ (artifacts).
-# Env: YEARS (100), SEEDS (1..4), POLICIES (hands_off taylor hostile_0..hostile_5), NP (4), PROF (1), SIM (1), REST (1),
+# Env: YEARS (100), SEEDS (1..4), POLICIES (all 10: hands_off taylor stimulus austerity hostile_0..hostile_5), NP (4), PROF (1), SIM (1), REST (1),
 # PROF_RUNS (1; N = the plain profile N times), WORKS_PROF (0; 1 = a 2nd profile with contracts flowing), DETAIL_PROF (0; 1 = sub-timers), RELOAD_PROF ("" or "H:S":
 # a works profile saved + loaded at timed hour H slot S, hashes compared with WORKS_PROF's),
 # DIAG (0; N > 0 = econ_rest_sim --diag=N: a state dump every N years, kept in econ_out/rest_<policy>.log),
@@ -15,7 +15,7 @@ set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 YEARS=${YEARS:-100}
 SEEDS=${SEEDS:-1..4}
-POLICIES=${POLICIES:-"hands_off taylor hostile_0 hostile_1 hostile_2 hostile_3 hostile_4 hostile_5"}
+POLICIES=${POLICIES:-"hands_off taylor stimulus austerity hostile_0 hostile_1 hostile_2 hostile_3 hostile_4 hostile_5"}
 NP=${NP:-4}
 mkdir -p econ_out
 $G --headless --path . --import >econ_out/import.log 2>&1
