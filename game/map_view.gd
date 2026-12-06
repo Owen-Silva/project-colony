@@ -179,7 +179,13 @@ func _ready() -> void:
 	_keys_panel.name = "MapKeys"
 	_keys_panel.theme_type_variation = &"GamePanel"
 	_keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_keys_panel)
+	# in a full-screen holder like PowerUI below (every direct child of the map view fills the screen)
+	var kui := Control.new()
+	kui.name = "KeysUI"
+	kui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	kui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(kui)
+	kui.add_child(_keys_panel)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
