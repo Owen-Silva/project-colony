@@ -56,6 +56,12 @@ func _days(e, host, n: int) -> void:
 	for i in n * DE.HOURS_PER_DAY:
 		e.hour(host)
 
+## What firms.pay_day does before the state's payroll: the day's wages and dividends land in the households' accounts.
+func _pay_private(e, ff) -> void:
+	for c in DE.WORK_CLS:
+		e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_HH + c, int(ff.wpd[c]), DE.Tag.WAGE, DE.Cause.NONE)
+	e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_HH + DE.Cls.OWN, int(ff.dpd), DE.Tag.DIVIDEND, DE.Cause.NONE)
+
 func _drain_gov(e, keep: int) -> void:
 	var x: int = e.ledger.bal(DE.ACC_GOV) - keep
 	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FOREIGN, x, DE.Tag.MISC, DE.Cause.NONE)
@@ -79,6 +85,7 @@ func test_l4_payroll_benefits_income_tax_conserve(t) -> void:
 	ff.dpd = 50000
 	var gv = e.gov
 	var led = e.ledger
+	_pay_private(e, ff)
 	var m0: int = led.money_supply()
 	var g0: int = led.bal(DE.ACC_GOV)
 	var hh0 := []
@@ -137,6 +144,7 @@ func test_l4_progressive_schedule_and_tax_news(t) -> void:
 	t.check(r.size() == 2 and int(r[1].b) == 2 and int(r[1].cause) == DE.Cause.OFFICIAL, "an official's change carries cause OFFICIAL")
 	gv.set_tax("sales", -1, 9999)
 	t.check(gv.tax_bp("sales", -1) == 3000, "rates are capped (sales 30 %)")
+	_pay_private(e, ff)
 	var hh0 := []
 	for c in DE.WORK_CLS:
 		hh0.append(e.ledger.bal(DE.ACC_HH + c))
@@ -276,9 +284,10 @@ func test_l4_land_tax_and_subsidy(t) -> void:
 	ff.sales = 200000
 	e.gov.set_subsidy(DE.good("planks"), 1000)
 	var c0: int = e.ledger.bal(DE.ACC_FIRM + fid)
+	var l0: int = e.ledger.flow(DE.Tag.TAX_LAND, DE.PER_DAY)
 	e.gov.day_close(3)
 	t.check(e.ledger.flow(DE.Tag.SUBSIDY, DE.PER_DAY) == 20000, "subsidy = 10 %% of the day's sales: %d" % e.ledger.flow(DE.Tag.SUBSIDY, DE.PER_DAY))
-	t.check(e.ledger.bal(DE.ACC_FIRM + fid) - c0 == 20000 - e.ledger.flow(DE.Tag.TAX_LAND, DE.PER_DAY), "firm cash moved by subsidy - land tax")
+	t.check(e.ledger.bal(DE.ACC_FIRM + fid) - c0 == 20000 - (e.ledger.flow(DE.Tag.TAX_LAND, DE.PER_DAY) - l0), "firm cash moved by subsidy - land tax")
 	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
 
 # --- Privatise / nationalise ---------------------------------------------------------------------------------------
