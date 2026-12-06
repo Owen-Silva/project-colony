@@ -126,17 +126,26 @@ func _one(AS, units: int, giant: bool, ticks: int) -> void:
 				elif st == AD.St.FIGHT and p.stand[u] == 1:
 					hist[15] += 1
 	var tag := "%s%d" % ["giant" if giant else "groups", units]
+	var win := ""     # mean usec per 60-tick window (when in the fight the cost sits)
+	for w0 in range(0, per_tick.size(), 60):
+		var sw := 0
+		var nw := 0
+		for k in range(w0, mini(per_tick.size(), w0 + 60)):
+			sw += int(per_tick[k][0])
+			nw += 1
+		win += " %d" % (sw / maxi(1, nw))
+	print("PROF %s windows of 60 ticks (usec):%s" % [tag, win])
 	_report(tag + " all", per_tick, nm, p)
 	per_tick.sort_custom(func(a, b): return a[0] > b[0])
 	_report(tag + " p99set", per_tick.slice(0, maxi(1, per_tick.size() / 100)), nm, p)
 	var ticks_s := ""
 	for i in mini(10, per_tick.size()):
-		ticks_s += " %d:%d" % [per_tick[i][3] % 30, per_tick[i][0]]
+		ticks_s += " %d:%d" % [per_tick[i][3], per_tick[i][0]]
 	var hs := ""
 	for st in 7:
 		hs += " %s=%.0f/%.0f" % [AD.STATE_NAMES[st], float(hist[st * 2]) / ticks, float(hist[st * 2 + 1]) / ticks]
 	print("PROF %s states hot/warm per tick:%s rout_at_goal=%.0f standing=%.0f" % [tag, hs, float(hist[14]) / ticks, float(hist[15]) / ticks])
-	print("PROF %s calib=%dns/wrapped call  slowest ticks (tick%%30:usec)%s" % [tag, calib_ns, ticks_s])
+	print("PROF %s calib=%dns/wrapped call  slowest ticks (tick:usec)%s" % [tag, calib_ns, ticks_s])
 
 func _report(tag: String, rows: Array, nm: int, p) -> void:
 	var ex := PackedInt64Array(); ex.resize(nm)
