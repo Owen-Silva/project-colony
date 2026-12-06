@@ -20,8 +20,9 @@ extends SceneTree
 ##   research    -> R (or 5), click the card (shift+click = queue), R
 ##   cancel      -> right click the site, "Cancel construction (refund)"      deconstruct -> hold left 2 s on it
 ##   attack      -> hold left on the creature
-## Anything else (automation targets / restock / priority / auto-assign) is passed to the sim unchanged and logged
-## as "ASSIST <type>" (counted in the summary): those panels are not driven yet.
+##   set_target / set_restock -> right click the building, click + / - on its automation row until the rule matches
+##   set_priority -> the Low / Normal / High button     auto_assign -> the "Auto-assign" button (nearest panel with rules)
+## Anything else (research_queue remove/clear, ...) is passed to the sim unchanged and logged as "ASSIST <type>".
 ## When an input action fails (no effect), it is an ANOMALY with a screenshot, then the original command is passed
 ## through as ASSIST so the run can go on and find the next problem.
 ##
@@ -36,13 +37,21 @@ extends SceneTree
 ## Milestones: world_created, first_planks, settler_1, house (first house built), stage2 (first stage 2 building built:
 ## house/farm/mill/ranch/mason/bakery/weaver/research_hut), research (first research points), bread, cloth, stage3
 ## (first tech node researched: the game's own "stage 3 started"), first_iron, power (a network with supply > 0),
-## first_machine (a machine shop built), first_parts, save_reload_ok.
+## first_machine (a machine shop built), first_parts, save_reload_ok; stage 2/3 markers (read from sim state, whoever
+## caused them): first_road (colony.roads), first_rule (a building's target / restock / prio or colony auto_assign),
+## tech_<id> (one per researched node), trade_contact (sim.trade.met), first_caravan, first_trade (a swap done),
+## charter (colony.econ set).
+## --world=survival|sandbox (survival): sandbox clicks "Type_Sandbox" in the create form (developed town, all tech).
+## TOUR (once, --tour): every step prints "TOUR PASS|FAIL|SKIP <step>: expected .. got .." + a tour_<step> shot (FAIL =
+## anomaly). Road and Trade wait ("TOUR WAIT") until the game allows them, then run once; never = SKIP at the end.
 
 const QALib = preload("res://tools/qa/qa_lib.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const S3P = preload("res://tests/test_stage3_pacing.gd")
 const TB = preload("res://tests/test_balance.gd")
+const Automation = preload("res://sim/automation.gd")
+const AutoPanel = preload("res://ui/automation_panel.gd")
 const R = Defs.Res
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
@@ -51,7 +60,7 @@ var qa
 var main
 var p                                    # S3Player (brain)
 var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.0, "stop": "none", "speed": 2,
-	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play"}
+	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival"}
 var milestones: Array = []               # {id, game_min, real_s, shot}
 var got := {}
 var anomalies: Array = []                # {kind, msg, game_min, real_s, shot, severity}
@@ -68,6 +77,10 @@ var progress_sig := -1
 var progress_tick := 0
 var stuck_count := 0
 var tour_done := false
+var tour_res: Array = []                 # {step, result PASS|FAIL|SKIP, expected, got, shot, game_min}
+var road_state := ""                     # tour road step: "" not tried, "wait" (not possible yet), "done"
+var trade_state := ""                    # tour trade step: same
+var road_retry := 0                      # tick of the next try when no free road tiles were near the hero
 var end_reason := ""
 var start_tick := 0
 
@@ -105,6 +118,14 @@ func _end(why: String) -> void:
 	end_reason = why
 	await qa.release_all_keys()
 	await qa.shot("end")
+	if road_state == "wait":
+		await _tres("road", "SKIP", "a road laid with the Build picker's road item", "never possible this run: %s" % (
+			_road_block() if _road_block() != "" else "no 4 free road tiles in reach (see the TOUR WAIT road lines)"), "LOW", false)
+	if trade_state == "wait":
+		await _tres("trade", "SKIP", "the Trade screen (7) after a contact", "no civilization met this run (sim.trade.met empty)", "LOW", false)
+	var tc := {"PASS": 0, "FAIL": 0, "SKIP": 0}
+	for r in tour_res:
+		tc[String(r.result)] = int(tc.get(String(r.result), 0)) + 1
 	var c = main.sim.colony if main.get("sim") != null else null
 	var es := ""
 	if p != null and c != null:
@@ -114,13 +135,14 @@ func _end(why: String) -> void:
 		"milestones": milestones, "anomalies": anomalies, "assists": assists, "actions": acts,
 		"ff_ticks": ff_ticks, "played_ticks": played, "ff_share": (float(ff_ticks) / played) if played > 0 else 0.0,
 		"ff_uses": ff_uses.slice(0, 200), "cursor_fallbacks": qa.cursor_fallbacks, "end_state": es,
-		"pop": c.population() if c != null else 0, "shots": qa.shots}
+		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc}
 	qa.save_json("play.json", summary)
 	var ms: Array = []
 	for m in milestones:
 		ms.append("%s@%.1f" % [m.id, m.game_min])
-	qa.say("PLAY END", "reason=%s game_min=%.1f real_s=%.0f milestones=[%s] anomalies=%d assists=%s ff_share=%.2f cursor_fallbacks=%d" % [
-		why, qa.game_min(), qa.real_s(), " ".join(ms), anomalies.size(), assists, summary.ff_share, qa.cursor_fallbacks])
+	qa.say("PLAY END", "reason=%s game_min=%.1f real_s=%.0f milestones=[%s] anomalies=%d assists=%s ff_share=%.2f cursor_fallbacks=%d tour=%dP/%dF/%dS" % [
+		why, qa.game_min(), qa.real_s(), " ".join(ms), anomalies.size(), assists, summary.ff_share, qa.cursor_fallbacks,
+		int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
 	qa.say("STATE", "end_state %s" % es)
 	qa.save_text("play.log", "\n".join(qa.log_lines))
 	quit(0)
@@ -152,6 +174,15 @@ func _title_new_world() -> bool:
 	await qa.fill(qa.node("WorldName", t), String(cfg.name))
 	await qa.fill(qa.node("Seed", t), str(cfg.seed))
 	await qa.click(qa.node("Diff_" + Defs.DIFFICULTY_NAMES[_diff_index()], t))
+	if String(cfg.world) == "sandbox":
+		var tb := qa.node("Type_Sandbox", t) as Control
+		if tb == null:
+			_anomaly("title", "--world=sandbox: no Type_Sandbox button on the create form", "HIGH")
+			return false
+		await qa.click(tb)
+		if not await qa.until(func(): return qa.node("SandboxOptions", t) != null and str(t.get("world_type")) == "sandbox", 2.0):
+			_anomaly("title", "Type_Sandbox click: world_type '%s', sandbox options shown %s" % [t.get("world_type"), qa.node("SandboxOptions", t) != null], "HIGH")
+			return false
 	await qa.shot("create_form")
 	var name_ok: bool = (qa.node("WorldName", t) as LineEdit).text == String(cfg.name)
 	var seed_ok: bool = (qa.node("Seed", t) as LineEdit).text == str(cfg.seed)
@@ -167,6 +198,8 @@ func _title_new_world() -> bool:
 	world_id = String(ws[0].id) if not ws.is_empty() else ""
 	qa.say("STATE", "world %s seed %d difficulty %d planet %s" % [world_id, int(main.sim.get("seed")) if main.sim.get("seed") != null else int(cfg.seed),
 		main.sim.difficulty if main.sim.get("difficulty") != null else -1, main.planet_name])
+	if String(cfg.world) == "sandbox" and not bool(main.sim.colony.get("sandbox")):
+		_anomaly("title", "created a Sandbox world but colony.sandbox is false", "HIGH")
 	return true
 
 ## The home design's Singleplayer button (by text, any case; else by node name), or null.
@@ -244,6 +277,9 @@ func _play() -> void:
 			tour_done = true
 			await _tour()
 			continue
+		if tour_done:
+			if await _tour_later():
+				continue
 		if qa.modal():
 			_anomaly("modal", "a modal screen is open between actions; Esc", "MED")
 			await qa.esc_clear()
@@ -288,6 +324,8 @@ func _do(c: Dictionary) -> void:
 		"cancel": await _act("cancel", await _cancel(int(c.id)), c)
 		"deconstruct": await _act("deconstruct", await _deconstruct(int(c.id)), c)
 		"attack": await _attack(bool(c.on), int(c.get("id", 0)))
+		"set_target", "set_restock", "set_priority", "auto_assign":
+			await _act("rule_" + String(c.type), await _rule(c), c)
 		_: _assist(c)
 
 ## Records an action result; a failed one goes through as ASSIST so the run continues.
@@ -801,6 +839,7 @@ func _mile(id: String) -> void:
 	_shot_later.append(m.shot.get_basename())
 
 var _shot_later: Array = []
+var _tech_seen := 0
 
 func _milestones() -> void:
 	var c = main.sim.colony
@@ -828,6 +867,28 @@ func _milestones() -> void:
 		if b.kind == "house": _mile("house")
 		if STAGE2_KINDS.has(b.kind): _mile("stage2")
 		if b.kind == "machine_shop": _mile("first_machine")
+	# Stage 2/3 markers (lane qa1-play): sim state, whoever caused it.
+	if not got.has("first_road") and not c.roads.is_empty():
+		_mile("first_road")
+	if not got.has("first_rule"):
+		if bool(c.auto_assign):
+			_mile("first_rule")
+		else:
+			for b in c.buildings:
+				if b.has("target") or b.has("restock") or b.has("prio"):
+					_mile("first_rule")
+					break
+	if c.tech.done.size() > _tech_seen:
+		_tech_seen = c.tech.done.size()
+		for k in c.tech.done:
+			_mile("tech_" + str(k))
+	var tr = main.sim.get("trade")
+	if tr != null:
+		if not got.has("trade_contact") and not tr.met.is_empty(): _mile("trade_contact")
+		if not got.has("first_caravan") and not tr.caravans.is_empty(): _mile("first_caravan")
+		if not got.has("first_trade") and int(tr.trades) > 0: _mile("first_trade")
+	if not got.has("charter") and c.get("econ") != null:
+		_mile("charter")
 	while not _shot_later.is_empty():
 		await qa.shot(_shot_later.pop_front())
 
@@ -898,7 +959,10 @@ func _tour() -> void:
 		await qa.frames(3)
 		var open: bool = reg.is_open(i)
 		var hint = qa.node("MenuHint")
-		if unlocked and not open and reg.entry(i).get("id") != "more":
+		var building: bool = String(reg.hint(i)) == "This screen is being built"   # sandbox: unlocked, no screen yet
+		if building:
+			qa.say("TOUR", "slot %d (%s): no screen in this build, hint '%s' shown %s" % [i + 1, reg.entry(i).id, reg.hint(i), hint != null])
+		elif unlocked and not open and reg.entry(i).get("id") != "more":
 			await _shot_anomaly("menubar", "key %d (%s) did not open" % [i + 1, reg.entry(i).id], "HIGH")
 		elif not unlocked and open:
 			_anomaly("menubar", "locked slot %d opened" % (i + 1), "HIGH")
@@ -911,12 +975,16 @@ func _tour() -> void:
 				_anomaly("menubar", "key %d again did not close %s" % [i + 1, reg.entry(i).id], "HIGH")
 		await qa.esc_clear()
 	for i in 9:
-		if not reg.is_unlocked(i) or reg.entry(i).id == "command":
+		if not reg.is_unlocked(i) or reg.entry(i).id == "command" or String(reg.hint(i)) == "This screen is being built":
 			continue
+		var slot := qa.node("Menu%d" % (i + 1)) as Control
+		var under: Control = qa.ui_at(qa.center_of(slot)) if slot != null else null
 		await qa.click_menu_slot(i + 1)
-		await qa.frames(3)
+		await qa.until(func(): return reg.is_open(i), 1.0)
 		if not reg.is_open(i) and reg.entry(i).id != "more":
-			_anomaly("menubar", "click on slot %d (%s) did not open" % [i + 1, reg.entry(i).id], "HIGH")
+			await _shot_anomaly("menubar", "click on slot %d (%s) did not open (slot node %s at %s, control under its centre before the click: %s, modal %s)" % [
+				i + 1, reg.entry(i).id, slot != null, qa.center_of(slot) if slot != null else Vector2(-1, -1),
+				under.get_path() if under != null else "none", qa.modal()], "HIGH")
 		if not await qa.esc_clear():
 			_anomaly("modal", "Esc did not clear after slot %d" % (i + 1), "HIGH")
 	# Map: M, drag pan, wheel zoom, C centre, Esc.
@@ -933,33 +1001,18 @@ func _tour() -> void:
 	else:
 		_anomaly("map", "M did not open the map", "HIGH")
 	await qa.esc_clear()
-	# Waypoints (B, lane mapfog) and command mode (V, lane command): only if this build has them.
-	var nodes0: int = root.get_child_count(true) + main.get_child_count(true)
-	await qa.tap(KEY_B)
-	await qa.frames(4)
-	var le: LineEdit = null
-	for n in root.find_children("*", "LineEdit", true, false):
-		if (n as LineEdit).is_visible_in_tree() and (n as LineEdit).has_focus():
-			le = n
-	if le != null:
-		await qa.type_text("QA camp")
-		await qa.tap(KEY_ENTER)
-		await qa.shot("tour_waypoint")
-		qa.say("TOUR", "waypoint dialog typed + Enter")
-	else:
-		qa.say("TOUR", "SKIP waypoints: B opened no dialog on this build (lane mapfog not merged?)")
+	# Waypoints (B, lane mapfog): one at the hero, then deleted from the map (right click the pin, Delete, Yes).
+	await _tour_waypoint()
 	await qa.esc_clear()
-	if main.get("command") != null and main.command != null:
-		await qa.tap(KEY_V)
-		await qa.frames(4)
-		await qa.tap(KEY_Z)
-		var c2 := Vector2(root.get_visible_rect().size) * 0.5
-		await qa.drag(c2 - Vector2(60, 40), c2 + Vector2(60, 40))
-		await qa.shot("tour_command")
-		await qa.tap(KEY_V)
-		qa.say("TOUR", "command mode V + Z drag done")
-	else:
-		qa.say("TOUR", "SKIP command mode: main has no 'command' (lane command not merged into this build)")
+	# Command mode (V, lane command): chop area (Z + drag), who takes it, its menu (High, Remove), K, V back.
+	await _tour_command()
+	await _tour_prep()
+	# The hand (Q), a road from the Build picker, a building's automation rows, the Trade screen (7). Road and
+	# Trade wait until the game allows them (roads researched + stone; a civ met), then run once (_tour_later).
+	await _tour_hand_q()
+	await _tour_road()
+	await _tour_automation()
+	await _tour_trade()
 	await qa.esc_clear()
 	# Orders: click a colonist, right-click a gatherable tile near it, Esc (Stop + clear).
 	await _tour_orders()
@@ -1061,3 +1114,641 @@ func _tour_save_reload() -> void:
 		_mile("save_reload_ok")
 	await qa.esc_clear()
 	await _setup_view()
+
+# --- Automation rules through the building panel (ui/automation_panel.gd), lane qa1-play ---------------------
+
+## A brain rule command carried out in the building panel: right click the building (or the map route), click
+## +/- (target, restock), Low/Normal/High (priority) or the Auto-assign button until the sim holds the value.
+func _rule(cmd: Dictionary) -> bool:
+	var t := String(cmd.type)
+	var b = _rules_building(false) if t == "auto_assign" else main.sim.colony.building(int(cmd.get("id", 0)))
+	if b == null or not bool(b.done):
+		return false
+	var id: int = int(b.id)
+	var panel: Control = main.hud_colony.panel
+	if not await _use(id, func(): return panel.visible and main.selected_id == id, "rules"):
+		return false
+	await qa.wait(0.3)                 # the panel refreshes its rows 4x a second
+	var ok := false
+	if not _auto_shown():
+		await _shot_anomaly("rules", "the %s panel shows no automation rows (for %s)" % [b.kind, t], "MED")
+	else:
+		match t:
+			"set_priority": ok = await _ui_prio(b, int(cmd.get("value", 1)))
+			"set_target": ok = await _ui_step(b, "target", int(cmd.get("n", 0)))
+			"set_restock": ok = await _ui_step(b, "restock", int(cmd.get("n", 0)))
+			"auto_assign": ok = await _ui_assign(bool(cmd.get("on", false)))
+	if not got.has("panelshot_rules"):
+		got["panelshot_rules"] = true
+		await qa.shot("panel_rules_%s" % b.kind)
+	await _close_with_esc(func(): return panel.visible, "the %s panel" % b.kind)
+	return ok
+
+func _auto_shown() -> bool:
+	var auto = main.hud_colony.get("auto")
+	return auto != null and (auto as Control).is_visible_in_tree()
+
+## The done building nearest the hero whose panel shows automation rows (with an output when need_output).
+func _rules_building(need_output: bool):
+	var c = main.sim.colony
+	var best = null
+	var bd := 1 << 30
+	for b in c.buildings:
+		if not bool(b.done):
+			continue
+		var has_out: bool = Automation.output_res(c, b) >= 0
+		if need_output and not has_out:
+			continue
+		if not has_out and int(Defs.bdef(b.kind).get("cap", 0)) <= 0 and Automation.inputs(b).is_empty():
+			continue
+		var d: int = main._dist(Vector2i(int(b.x), int(b.y)))
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+func _ui_prio(b: Dictionary, v: int) -> bool:
+	if Automation.prio(b) == v:
+		return true
+	var btn: Button = main.hud_colony.auto.prio_btns[v]
+	if not btn.is_visible_in_tree() or btn.disabled:
+		await _shot_anomaly("rules", "Priority %s on the %s panel is hidden or disabled (work_orders %s)" % [
+			AutoPanel.PRIO_NAMES[v], b.kind, main.sim.colony.tech.rule_unlocked("work_orders")], "MED")
+		return false
+	await qa.click(btn)
+	var ok: bool = await qa.until(func(): return Automation.prio(b) == v, 1.5)
+	if not ok:
+		await _shot_anomaly("rules", "click Priority %s on %s: prio stayed %d" % [AutoPanel.PRIO_NAMES[v], b.kind, Automation.prio(b)], "MED")
+	return ok
+
+## Clicks + / - on the target or restock row until the building's rule is n (restock 0 = auto counts from the
+## recipe's default cap, as the panel does).
+func _ui_step(b: Dictionary, rule: String, n: int) -> bool:
+	var auto = main.hud_colony.auto
+	for i in 16:
+		var cur: int = int(b.get(rule, 0))
+		if cur == n:
+			return true
+		var base: int = int(auto._default_cap(b)) if rule == "restock" and cur <= 0 else cur
+		var up: bool = n > base or (n == base and cur <= 0)
+		var btn: Button = auto.plus[rule] if up else auto.minus[rule]
+		if not btn.is_visible_in_tree() or btn.disabled:
+			await _shot_anomaly("rules", "%s on the %s row of %s is hidden or disabled (at %d, want %d)" % [
+				"+" if up else "-", rule, b.kind, cur, n], "MED")
+			return false
+		await qa.click(btn)
+		if not await qa.until(func(): return int(b.get(rule, 0)) != cur, 1.5):
+			await _shot_anomaly("rules", "%s on the %s row of %s: stayed %d (want %d)" % ["+" if up else "-", rule, b.kind, cur, n], "MED")
+			return false
+	return int(b.get(rule, 0)) == n
+
+func _ui_assign(on: bool) -> bool:
+	var c = main.sim.colony
+	if bool(c.auto_assign) == on:
+		return true
+	var btn: Button = main.hud_colony.auto.assign_btn
+	if btn == null or not btn.is_visible_in_tree() or btn.disabled:
+		await _shot_anomaly("rules", "the Auto-assign button is hidden or disabled (logistics %s)" % c.tech.rule_unlocked("logistics"), "MED")
+		return false
+	var hov: String = await _hovered_at(btn)
+	await qa.click(btn)
+	var ok: bool = await qa.until(func(): return bool(c.auto_assign) == on, 1.5)
+	if not ok:
+		# Diagnose, then one more click after moving away (a click eaten by something over it vs ignored by the game).
+		var after1: bool = bool(c.auto_assign)
+		var subs: int = root.get_embedded_subwindows().size()
+		await qa.point(qa.center_of(btn) + Vector2(0, -120))
+		await qa.wait(0.4)
+		var hov2: String = await _hovered_at(btn)
+		await qa.click(btn)
+		var ok2: bool = await qa.until(func(): return bool(c.auto_assign) == on, 1.5)
+		await _shot_anomaly("rules", "Auto-assign click: auto_assign stayed %s (button '%s' rect %s, hovered before the click %s, embedded subwindows %d); a second click (hovered %s) %s" % [
+			after1, btn.text, qa.rect_of(btn), hov, subs, hov2, "worked" if ok2 else "did nothing either"], "MED")
+		ok = ok2
+	return ok
+
+## Points at a control and returns the GUI-hovered control's path then (what a press there would hit).
+func _hovered_at(ctl: Control) -> String:
+	await qa.point(qa.center_of(ctl))
+	await qa.frames(2)
+	var h = root.call("gui_get_hovered_control") if root.has_method("gui_get_hovered_control") else null
+	return str((h as Node).get_path()) if h is Node else "none"
+
+# --- Tour steps added by lane qa1-play ----------------------------------------------------------------
+
+## One tour step result: "TOUR PASS|FAIL|SKIP <step>: expected <x> got <y>", a tour_<step> shot, and on FAIL an
+## anomaly (kind tour_<step>, severity sev) pointing at that shot.
+func _tres(step: String, result: String, expected: String, got_s: String, sev := "MED", with_shot := true) -> void:
+	var sh := ""
+	if with_shot:
+		sh = await qa.shot("tour_" + step)
+	tour_res.append({"step": step, "result": result, "expected": expected, "got": got_s, "shot": sh,
+		"game_min": snappedf(qa.game_min(), 0.01)})
+	qa.say("TOUR", "%s %s: expected %s got %s" % [result, step, expected, got_s])
+	if result == "FAIL":
+		var a := _anomaly("tour_" + step, "expected %s got %s" % [expected, got_s], sev)
+		a.shot = sh
+
+func _pf(ok: bool) -> String:
+	return "PASS" if ok else "FAIL"
+
+## Before a tour step: nothing held, no screen open, command mode off.
+func _tour_prep() -> void:
+	await qa.release_all_keys()
+	held_dir = Vector2i.ZERO
+	gather_key = -1
+	attack_id = 0
+	if qa.cmd_on():
+		await qa.cmd_set(false)
+	await qa.esc_clear()
+
+func _daytime() -> bool:
+	return p.mode != "night" and not main.sim.shelter_call()
+
+## The tour's late steps (road, trade): each once, when the game first allows it, by day. True when one ran.
+func _tour_later() -> bool:
+	var s = main.sim
+	if road_state == "wait" and s.tick >= road_retry and _road_block() == "" and _daytime():
+		qa.say("TOUR", "late step: road")
+		await _tour_road()
+		return true
+	if trade_state == "wait" and s.get("trade") != null and s.trade.any_met() and _daytime():
+		qa.say("TOUR", "late step: trade")
+		await _tour_trade()
+		return true
+	return false
+
+func _hero_screen() -> Vector2:
+	return main.sub_to_screen(int(main.sim.hero_x), int(main.sim.hero_y))
+
+## B at the hero -> a waypoint; then M, its pin, right click -> edit dialog -> Delete (asks: Yes) -> Yes.
+func _tour_waypoint() -> void:
+	if main.get("wp_dialog") == null or main.wp_dialog == null:
+		await _tres("waypoint", "SKIP", "the B waypoint dialog", "main has no wp_dialog (lane mapfog not on this build)")
+		return
+	var s = main.sim
+	var h: Vector2i = s.hero_tile()
+	h.x = posmod(h.x, Defs.WORLD_W)
+	var w: Dictionary = await qa.wp_create("QA camp")
+	var at := Vector2i(int(w.get("x", -1)), int(w.get("y", -1)))
+	await _tres("waypoint_new", _pf(not w.is_empty() and at == h and not qa.wp_open()),
+		"B, 'QA camp' typed, Enter: a waypoint at the hero %s, dialog closed" % h,
+		"waypoint %s at %s, dialog open %s" % [w.get("id", "none"), at, qa.wp_open()], "HIGH")
+	if w.is_empty():
+		await qa.esc_clear()
+		return
+	var id: int = int(w.get("id", 0))
+	var sp = await qa.wp_map_point(id)
+	if sp == null:
+		await _tres("waypoint_delete", "FAIL", "the pin of waypoint %d on the map (M, C)" % id, "map hit test found no pin near its tile", "MED")
+		await _close_map()
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	var dlg = main.wp_dialog
+	var edit: bool = await qa.until(func(): return dlg.is_open() and int(dlg.wp_id) == id, 1.5)
+	if not edit:
+		await _tres("waypoint_delete", "FAIL", "right click on the pin opens its edit dialog", "dialog open %s for id %s" % [dlg.is_open(), dlg.wp_id], "HIGH")
+		await qa.esc_clear()
+		return
+	var del: Button = dlg.delete_btn
+	var del_ok: bool = del != null and del.is_visible_in_tree()
+	var asked := false
+	var gone := false
+	if del_ok:
+		await qa.click(del)
+		await qa.frames(3)
+		asked = del.text.strip_edges() == "Yes" and dlg.is_open() and not s.explore.waypoint(id).is_empty()
+		await qa.shot("tour_waypoint_confirm")
+		await qa.click(del)
+		gone = await qa.until(func(): return s.explore.waypoint(id).is_empty() and not dlg.is_open(), 2.0)
+	await _tres("waypoint_delete", _pf(del_ok and asked and gone),
+		"map right click on the pin: edit dialog; Delete asks (button 'Yes'), Yes deletes it and closes",
+		"Delete button %s, asked %s, waypoint gone %s, dialog open %s" % [del_ok, asked, s.explore.waypoint(id).is_empty(), dlg.is_open()], "HIGH")
+	await _close_map()
+
+## V; Z + left drag over trees (qa.area_spot / area_drag); who takes the job; right click -> menu -> High (prio 2)
+## -> Remove; K arms clear-all; V leaves and the camera glides back to the hero at the old zoom.
+func _tour_command() -> void:
+	if main.get("command") == null or main.command == null:
+		await _tres("command", "SKIP", "command mode (V)", "main has no 'command' (lane command not on this build)")
+		return
+	var s = main.sim
+	var vc: Vector2 = root.get_visible_rect().get_center()
+	await qa.point(vc)                          # cursor off the screen edges: command mode pans at the edge
+	await qa.frames(2)
+	var z0: float = float(main.zoom)
+	var off0: Vector2 = _hero_screen() - vc
+	var on: bool = await qa.cmd_set(true)
+	await _tres("cmd_enter", _pf(on and float(main.zoom) <= 0.51), "V: command mode on, zoomed out to <= 0.5",
+		"active %s zoom %.2f (was %.2f)" % [qa.cmd_on(), float(main.zoom), z0], "HIGH")
+	if not on:
+		return
+	var armed: bool = await qa.cmd_arm("chop")
+	var spot: Array = qa.area_spot("chop", s.hero_tile(), 4, 4, 3, 28)
+	if not armed or spot.is_empty():
+		if not armed:
+			await _tres("cmd_area", "FAIL", "Z arms the chop tool", "tool '%s'" % qa.cmd_tool(), "HIGH")
+		else:
+			await _tres("cmd_area", "SKIP", "a 4x4 rect with >= 3 trees, on screen, near the hero", "none within 28 tiles")
+		await qa.cmd_set(false)
+		return
+	var a: Vector2i = spot[0]
+	var b: Vector2i = spot[1]
+	var aid: int = await qa.area_drag(a, b)
+	var ar = s.orders.areas.get(aid)
+	var rect_ok: bool = ar != null and int(ar.x) == a.x and int(ar.y) == a.y and int(ar.w) == 4 and int(ar.h) == 4 \
+		and str(ar.get("kind", "")) == "chop" and int(ar.get("open", 0)) == 1
+	await _tres("cmd_area", _pf(rect_ok), "Z + left drag %s..%s: an open chop area 4x4 at %s" % [a, b, a], _area_text(aid), "HIGH")
+	if ar == null:
+		await qa.cmd_set(false)
+		return
+	var w1: Dictionary = await _area_watch(aid, 15.0)
+	if not s.orders.areas.has(aid):
+		# Cleared and ended during the watch (many free workers): a fresh, bigger area for the menu steps.
+		var old_id := aid
+		aid = 0
+		var re_armed: bool = await qa.cmd_arm("chop")
+		var spot2: Array = qa.area_spot("chop", s.hero_tile(), 6, 6, 4, 28) if re_armed else []
+		if not spot2.is_empty():
+			aid = await qa.area_drag(spot2[0], spot2[1])
+		qa.say("TOUR", "area %d was cleared during the watch; for the menu steps: %s" % [old_id, _area_text(aid)])
+	await qa.cmd_arm("")                        # tool away: a right click on an area then opens its menu
+	var mo := false
+	if aid != 0:
+		mo = await qa.open_area_menu(aid)
+	if mo:
+		await qa.shot("tour_cmd_area_menu")
+	if aid == 0:
+		await _tres("cmd_area_menu", "SKIP", "right click on the area: its menu opens", "the area was cleared during the watch and no second one could be marked")
+	else:
+		await _tres("cmd_area_menu", _pf(mo), "right click on the area: its menu opens", "menu open %s (area %d, tool '%s')" % [
+			qa.area_menu_open(), aid, qa.cmd_tool()], "HIGH")
+	var w2 := {}
+	if mo:
+		var hb: Button = qa.area_menu_button("High")
+		var hi := false
+		if hb != null:
+			await qa.click(hb)
+			hi = await qa.until(func(): return int(s.orders.areas.get(aid, {}).get("prio", 1)) == 2, 1.5)
+		await _tres("cmd_area_high", _pf(hi and qa.area_menu_open(aid)), "High on the area menu: area prio 2, menu stays open",
+			"High button %s, prio %s, menu open %s" % [hb != null, s.orders.areas.get(aid, {}).get("prio", "?"), qa.area_menu_open(aid)])
+		if int(w1.people) == 0:
+			w2 = await _area_watch(aid, 15.0)
+	# Who took the job (open areas are picked by free workers: idle colonists, workers with nothing to do).
+	var took: bool = int(w1.people) > 0 or int(w2.get("people", 0)) > 0
+	# "Free" = no building job, can work, and no task at all or only wandering (hauling / building sites come first
+	# in Colony._think_idle); a chop area also needs storage room for logs (Orders._room).
+	var free_seen: int = maxi(int(w1.free_idle_max), int(w2.get("free_idle_max", 0)))
+	var room_seen: bool = bool(w1.room) or bool(w2.get("room", false))
+	var seen := "normal prio: %s | high prio: %s" % [_watch_text(w1), _watch_text(w2) if not w2.is_empty() else "not watched"]
+	if took:
+		await _tres("cmd_area_taken", "PASS", "colonists take the open chop area (members / free pickers / tasks on it)", seen)
+	elif free_seen > 0 and room_seen:
+		await _tres("cmd_area_taken", "FAIL", "free colonists (no job, no task or wandering) take the open chop area while storage has room for logs", seen, "MED")
+	else:
+		await _tres("cmd_area_taken", "SKIP", "colonists take the open chop area", "no free colonist with storage room for logs during the watch (free max %d, log room seen %s): %s" % [
+			free_seen, room_seen, seen])
+	var rb: Button = qa.area_menu_button("Remove") if aid != 0 and qa.area_menu_open(aid) else null
+	if rb == null and aid != 0 and s.orders.areas.has(aid):
+		if await qa.open_area_menu(aid):
+			rb = qa.area_menu_button("Remove")
+	var removed := false
+	if rb != null:
+		await qa.click(rb)
+		removed = await qa.until(func(): return not s.orders.areas.has(aid), 1.5)
+	await qa.frames(2)
+	if aid == 0:
+		await _tres("cmd_area_remove", "SKIP", "Remove on the area menu", "no area left to remove")
+	else:
+		await _tres("cmd_area_remove", _pf(removed and not qa.area_menu_open()), "Remove on the area menu: the area is gone, the menu closes",
+		"Remove button %s, area still there %s, menu open %s" % [rb != null, s.orders.areas.has(aid), qa.area_menu_open()], "HIGH")
+	var k_ok: bool = await qa.cmd_arm("clear")
+	await _tres("cmd_tool_k", _pf(k_ok), "K arms the clear-all tool", "tool '%s'" % qa.cmd_tool())
+	var off: bool = await qa.cmd_set(false)
+	var off1: Vector2 = _hero_screen() - vc
+	var tol: float = Defs.TILE_PX * float(main.zoom)
+	var back: bool = off and absf(float(main.zoom) - z0) < 0.01 and off1.distance_to(off0) <= tol
+	await _tres("cmd_leave", _pf(back), "V leaves; zoom back to %.2f, hero at its old screen offset %s (+-%.0f px)" % [z0, off0.round(), tol],
+		"active %s zoom %.2f hero offset %s" % [qa.cmd_on(), float(main.zoom), off1.round()], "HIGH")
+
+## Watches area aid for game_s game seconds (real cap game_s + 5 s): the most people seen on it (members, free
+## pickers heading there, colonists whose task is on it), tiles left, idle colonists.
+func _area_watch(aid: int, game_s: float) -> Dictionary:
+	var s = main.sim
+	var o = s.orders
+	var t0: int = s.tick
+	var end_tick: int = t0 + int(game_s * 30.0)
+	var real_end: float = qa.real_s() + game_s + 5.0
+	var w := {"people": 0, "members": 0, "free": 0, "tasks": 0, "first_s": -1.0, "left0": -1, "left1": -1, "idle_max": 0,
+		"free_idle_max": 0, "room": false, "jobless_tasks": {}, "game_s": 0.0, "gone": false}
+	while s.tick < end_tick and qa.real_s() < real_end:
+		var ar = o.areas.get(aid)
+		if ar == null:
+			w.gone = true
+			break
+		var m: int = ar.get("members", []).size()
+		var f := 0
+		for k in o.free:
+			var fe = o.free[k]
+			if fe is Dictionary and int(fe.get("area", 0)) == aid:
+				f += 1
+		var tk := 0
+		for ag in s.colony.agents:
+			var task = ag.get("task")
+			if task is Dictionary and int(task.get("ar", 0)) == aid:
+				tk += 1
+		var left: int = ar.get("left", []).size()
+		if int(w.left0) < 0:
+			w.left0 = left
+		w.left1 = left
+		w.members = maxi(int(w.members), m)
+		w.free = maxi(int(w.free), f)
+		w.tasks = maxi(int(w.tasks), tk)
+		var ppl: int = maxi(m, maxi(f, tk))
+		w.people = maxi(int(w.people), ppl)
+		if ppl > 0 and float(w.first_s) < 0.0:
+			w.first_s = snappedf((s.tick - t0) / 30.0, 0.1)
+		w.idle_max = maxi(int(w.idle_max), int(s.colony.idle_count()))
+		if float(w.first_s) >= 0.0 and (s.tick - t0) / 30.0 >= float(w.first_s) + 2.0:
+			break                               # seen; leave the area for the menu steps
+		var fi := 0
+		for ag in s.colony.agents:
+			if int(ag.get("b", 0)) != 0 or not o.can_work(ag, s.colony):
+				continue
+			var task = ag.get("task")
+			var kk: String = str(task.get("k", "")) if task is Dictionary else ""
+			w.jobless_tasks[kk if kk != "" else "none"] = true
+			if kk == "" or kk == "wander":
+				fi += 1
+		w.free_idle_max = maxi(int(w.free_idle_max), fi)
+		if int(s.colony.room_for(R.LOGS)) > 0:
+			w.room = true
+		await qa.wait(0.2)
+	w.game_s = snappedf((s.tick - t0) / 30.0, 0.1)
+	return w
+
+func _watch_text(w: Dictionary) -> String:
+	return "%d on it (members %d, free %d, tasks %d) first after %.1f game s, tiles left %d -> %d, idle max %d (free %d, jobless tasks %s), log room %s, %.1f game s%s" % [
+		int(w.people), int(w.members), int(w.free), int(w.tasks), float(w.first_s), int(w.left0), int(w.left1),
+		int(w.idle_max), int(w.free_idle_max), (w.jobless_tasks as Dictionary).keys(), bool(w.room), float(w.game_s),
+		" (area gone)" if bool(w.gone) else ""]
+
+func _area_text(aid: int) -> String:
+	var ar = main.sim.orders.areas.get(aid)
+	if ar == null:
+		return "no new area (areas now %s)" % [qa.area_ids()]
+	return "area %d at (%s, %s) %sx%s kind %s open %s prio %s tiles %d" % [aid, ar.get("x"), ar.get("y"), ar.get("w"), ar.get("h"),
+		ar.get("kind", "?"), ar.get("open", "?"), ar.get("prio", "?"), ar.get("left", []).size()]
+
+## Build picker: pick an unlocked building (hand holds it), Q: hand empty, nothing placed, the recent strip keeps it.
+func _tour_hand_q() -> void:
+	if not await _open_build():
+		await _tres("hand_q", "FAIL", "1 / E opens the Build picker", "it did not open", "HIGH")
+		return
+	var kind := ""
+	for n in main.inventory.find_children("Tile_*", "", true, false):
+		var k := String(n.name).substr(5)
+		if k != "road" and (n as Control).is_visible_in_tree() and not main.inventory.is_locked(k):
+			kind = k
+			break
+	if kind == "":
+		await _tres("hand_q", "SKIP", "an unlocked building tile in the Build picker", "none found")
+		await qa.esc_clear()
+		return
+	var tile := qa.node("Tile_" + kind, main.inventory) as Control
+	await _show_tile(tile)
+	await qa.click(tile)
+	var held: bool = await qa.until(func(): return main.build_kind == kind and not main.inventory.is_open(), 1.5)
+	var n0: int = main.sim.colony.buildings.size()
+	await qa.point(root.get_visible_rect().get_center() + Vector2(0, -60))   # the ghost over the world
+	await qa.frames(3)
+	await qa.shot("tour_hand_held")
+	await qa.tap(KEY_Q)
+	var emptied: bool = await qa.until(func(): return main.build_kind == "", 1.0)
+	var placed: bool = main.sim.colony.buildings.size() != n0
+	var kept: bool = main.recent.has(kind)
+	await _tres("hand_q", _pf(held and emptied and not placed and kept),
+		"picker click holds %s; Q empties the hand, places nothing, the recent strip keeps it" % kind,
+		"held %s, hand after Q '%s', buildings %d -> %d, in recent %s" % [held, main.build_kind, n0, main.sim.colony.buildings.size(), kept], "MED")
+	if main.build_kind != "":
+		await qa.esc_clear()
+
+## Why no road can be laid now ("" = it can): roads researched and >= 4 stone (or cut stone).
+func _road_block() -> String:
+	var c = main.sim.colony
+	if not c.tech.rule_unlocked("roads"):
+		return "Roads not researched (tech 'roads')"
+	if int(c.stock[R.STONE]) < 4 * Defs.ROAD_COST and int(c.stock[R.CUT_STONE]) < 4 * Defs.ROAD_COST:
+		return "stone %d / cut stone %d (< %d)" % [int(c.stock[R.STONE]), int(c.stock[R.CUT_STONE]), 4 * Defs.ROAD_COST]
+	return ""
+
+## n tiles in a row (left to right or top to bottom) the road tool accepts, nearest the hero first, within `radius`
+## tiles of it: [] if none. The caller walks the hero there.
+func _road_run(n: int, radius: int) -> Array:
+	var h: Vector2i = main.sim.hero_tile()
+	for r in range(0, radius + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				for dv in [Vector2i(1, 0), Vector2i(0, 1)]:
+					var d: Vector2i = dv
+					var run: Array = []
+					for i in n:
+						var t := Vector2i(posmod(h.x + dx + d.x * i, Defs.WORLD_W), h.y + dy + d.y * i)
+						if main.road_error(t) != "" or int(main.building_at(t)) != 0:
+							break
+						run.append(t)
+					if run.size() == n:
+						return run
+	return []
+
+## Why the road tool refuses the tiles around the hero (reason -> count, radius r): for the WAIT line.
+func _road_reasons(r: int) -> Dictionary:
+	var h: Vector2i = main.sim.hero_tile()
+	var why := {}
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var e: String = main.road_error(Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy))
+			why[e if e != "" else "ok"] = int(why.get(e if e != "" else "ok", 0)) + 1
+	return why
+
+## Build picker -> the road item -> right drag across 4 tiles (all paved, roads +4) -> left click on the last one
+## (taken up) -> Q. Not possible yet: road_state "wait" and _tour_later runs it once it is.
+func _tour_road() -> void:
+	var why := _road_block()
+	if why != "":
+		if road_state == "":
+			qa.say("TOUR", "WAIT road: %s; runs once roads can be laid" % why)
+		road_state = "wait"
+		return
+	await _tour_prep()
+	var run := _road_run(4, 24)
+	var near := false
+	if not run.is_empty():
+		var mid: Vector2i = run[1]
+		await _approach(mid, main.PLACE_REACH - 4, "road")
+		await _set_dir(Vector2i.ZERO)
+		await qa.frames(4)
+		near = true
+		for t in run:
+			if int(main._dist(t)) > main.PLACE_REACH or qa.world_point(t) == null:
+				near = false
+	if not near:
+		qa.say("TOUR", "WAIT road: %s near the hero %s (home %s; tile reasons within 8: %s); retry in 2 game min" % [
+			"no 4 free road tiles in a row within 24 tiles" if run.is_empty() else "could not stand within reach of %s..%s with them on screen" % [run[0], run[3]],
+			main.sim.hero_tile(), main.sim.colony.home, _road_reasons(8)])
+		road_state = "wait"
+		road_retry = main.sim.tick + 2 * TPM
+		return
+	road_state = "done"
+	var c = main.sim.colony
+	if not await _open_build():
+		await _tres("road", "FAIL", "1 / E opens the Build picker", "it did not open", "HIGH")
+		return
+	var tile := qa.node("Tile_road", main.inventory) as Control
+	if tile == null:
+		await _tres("road", "FAIL", "a Tile_road item in the Build picker (roads researched)", "none", "HIGH")
+		await qa.esc_clear()
+		return
+	await _show_tile(tile)
+	await qa.click(tile)
+	if not await qa.until(func(): return main.build_kind == "road" and not main.inventory.is_open(), 1.5):
+		await _tres("road", "FAIL", "clicking Tile_road holds the road tool", "hand '%s', picker open %s" % [main.build_kind, main.inventory.is_open()], "HIGH")
+		await qa.esc_clear()
+		return
+	var first: Vector2i = run[0]
+	var last: Vector2i = run[run.size() - 1]
+	var n0: int = c.roads.size()
+	var st0: int = int(c.stock[R.STONE]) + int(c.stock[R.CUT_STONE])
+	var sa: Vector2 = main.tile_to_screen(first)
+	await qa.point(sa)
+	await qa.frames(3)
+	var err0: String = main.road_error(first)
+	await qa.drag(sa, main.tile_to_screen(last), MOUSE_BUTTON_RIGHT, 12)
+	await qa.until(func(): return c.roads.size() >= n0 + run.size(), 2.0)
+	var laid := 0
+	for t in run:
+		if c.is_road(int(t.x), int(t.y)):
+			laid += 1
+	await _tres("road", _pf(laid == run.size()), "road tool + right drag %s..%s: all %d tiles paved" % [first, last, run.size()],
+		"paved %d (roads %d -> %d, stone+cut %d -> %d, ghost %s, road_error at the start '%s')" % [laid, n0, c.roads.size(), st0,
+		int(c.stock[R.STONE]) + int(c.stock[R.CUT_STONE]), main.ghost_tile, err0], "HIGH")
+	if c.is_road(last.x, last.y):
+		await qa.click(main.tile_to_screen(last))
+		var gone: bool = await qa.until(func(): return not c.is_road(last.x, last.y), 1.5)
+		await _tres("road_remove", _pf(gone), "left click on a road with the road tool takes it up", "road at %s still there: %s" % [last, c.is_road(last.x, last.y)])
+	await qa.tap(KEY_Q)
+	if not await qa.until(func(): return main.build_kind == "", 1.0):
+		_anomaly("hand", "Q did not empty the hand after the road (%s)" % main.build_kind, "MED")
+		await qa.esc_clear()
+
+## The nearest done building with an output: right click -> its panel -> each automation row (Priority, Stop at,
+## Auto-assign). Locked = its controls hidden and a "Research ..." note; unlocked = one click changes the rule in
+## the sim, a second puts it back.
+func _tour_automation() -> void:
+	var b = _rules_building(true)
+	if b == null:
+		await _tres("automation", "SKIP", "a finished building with an output", "none built yet")
+		return
+	var id: int = int(b.id)
+	var panel: Control = main.hud_colony.panel
+	if not await _use(id, func(): return panel.visible and main.selected_id == id, "automation"):
+		await _tres("automation", "FAIL", "right click opens the %s panel" % b.kind, "it did not open (anomaly above)", "HIGH")
+		return
+	await qa.wait(0.3)
+	if not _auto_shown():
+		await _tres("automation", "FAIL", "automation rows in the %s panel" % b.kind, "no visible AutomationPanel", "HIGH")
+		await _close_with_esc(func(): return panel.visible, "the %s panel" % b.kind)
+		return
+	await qa.shot("tour_automation_panel")
+	var ok := true
+	var parts: Array = []
+	for rule in ["prio", "target", "auto_assign"]:
+		var r: Array = await _tour_rule(b, rule)
+		ok = ok and bool(r[0])
+		parts.append("%s: %s" % [rule, r[1]])
+	await _tres("automation", _pf(ok), "%s panel: locked rows = controls hidden + 'Research ...' note; unlocked = a click sets the rule, a second restores it" % b.kind,
+		"; ".join(parts))
+	await _close_with_esc(func(): return panel.visible, "the %s panel" % b.kind)
+
+func _tour_rule(b: Dictionary, rule: String) -> Array:
+	var c = main.sim.colony
+	var auto = main.hud_colony.auto
+	var row: Control = auto.rows[rule]
+	var note: Label = auto.lock_notes[rule]
+	var ctl: Control = null
+	if rule == "auto_assign":
+		ctl = auto.assign_btn
+	elif rule == "prio":
+		ctl = auto.prio_btns[2]
+	else:
+		ctl = auto.plus[rule]
+	if not c.tech.rule_unlocked(Automation.RULE_TECH[rule]):
+		var hidden: bool = not ctl.is_visible_in_tree()
+		var says: bool = note.is_visible_in_tree() and note.text.contains("Research")
+		return [hidden and says, "locked, control hidden %s, note '%s'" % [hidden, note.text]]
+	if not row.is_visible_in_tree():
+		return [false, "unlocked but the row is hidden"]
+	if rule == "prio":
+		var p0: int = Automation.prio(b)
+		var to: int = 0 if p0 == 2 else 2
+		var p1: bool = await _ui_prio(b, to)
+		var p2: bool = await _ui_prio(b, p0)
+		return [p1 and p2, "%d -> %d -> %d" % [p0, to, Automation.prio(b)]]
+	if rule == "target":
+		var t0: int = int(b.get("target", 0))
+		var up: int = AutoPanel.stepped("target", t0, 1, false)
+		var u1: bool = await _ui_step(b, "target", up)
+		var shown: String = (auto.values.target as Label).text
+		var u2: bool = await _ui_step(b, "target", t0)
+		return [u1 and u2 and shown.contains(str(up)), "%d -> %d (label '%s') -> %d" % [t0, up, shown, int(b.get("target", 0))]]
+	var on0: bool = bool(c.auto_assign)
+	var a1: bool = await _ui_assign(not on0)
+	var a2: bool = await _ui_assign(on0)
+	return [a1 and a2, "%s -> %s -> %s" % [on0, not on0, c.auto_assign]]
+
+## 7 opens the Trade screen (panel inside the window; a civ card per contact, else the "not met" card), 7 closes
+## it. Before any contact (slot locked) trade_state "wait": _tour_later runs it once sim.trade.any_met().
+func _tour_trade() -> void:
+	var tr = main.sim.get("trade")
+	var ts = main.get("trade_screen")
+	if tr == null or ts == null:
+		trade_state = "done"
+		await _tres("trade", "SKIP", "the Trade screen (7)", "no sim.trade / main.trade_screen on this build")
+		return
+	var reg = main.menus
+	var i: int = reg.slot_of("trade")
+	var met: bool = tr.any_met()
+	var unlocked: bool = reg.is_unlocked(i)
+	if not met and not unlocked:
+		if trade_state == "":
+			qa.say("TOUR", "WAIT trade: no civ met yet (slot %d locked: '%s'); runs once sim.trade.any_met()" % [i + 1, reg.hint(i)])
+		trade_state = "wait"
+		return
+	trade_state = "done"
+	await _tour_prep()
+	if met and not unlocked:
+		await _tres("trade", "FAIL", "slot %d unlocks after a contact (met %s)" % [i + 1, tr.met.keys()], "locked, hint '%s'" % reg.hint(i), "HIGH")
+		return
+	await qa.tap(KEY_1 + i)
+	if not await qa.until(func(): return ts.is_open(), 1.5):
+		await _tres("trade", "FAIL", "key %d opens the Trade screen" % (i + 1), "not open (met %s, slot unlocked %s)" % [met, unlocked], "HIGH")
+		await qa.esc_clear()
+		return
+	await qa.wait(0.4)
+	var vr: Rect2 = root.get_visible_rect()
+	var pr := Rect2()
+	if ts.get("panel") != null:
+		pr = qa.rect_of(ts.panel)
+	var inside: bool = pr.size.x > 0.0 and vr.encloses(pr)
+	var cards: int = ts.civ_box.get_child_count() if ts.get("civ_box") != null else -1
+	var empty_vis: bool = ts.get("empty_label") != null and (ts.empty_label as Control).is_visible_in_tree()
+	var content_ok: bool = cards > 0 if met else empty_vis
+	await _tres("trade", _pf(inside and content_ok), "key %d: Trade screen open, panel inside the window, %s" % [i + 1,
+		"a civ card per contact (%d met)" % tr.met.size() if met else "the 'not met anyone yet' card (slot unlocked without a contact: sandbox)"],
+		"panel %s in %s, civ_box children %d, empty card %s, met %d" % [pr, vr.size, cards, empty_vis, tr.met.size()], "MED")
+	await qa.tap(KEY_1 + i)
+	if not await qa.until(func(): return not ts.is_open(), 1.0):
+		_anomaly("trade", "key %d again did not close the Trade screen" % (i + 1), "HIGH")
+		await qa.esc_clear()
