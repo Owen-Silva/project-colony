@@ -90,6 +90,13 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 				waiting = true
 			elif missing < 0 or b.inp[r] < b.inp[missing]:
 				missing = r
+	# simfix2: optional inputs ("opt", the research hut's cloth): fetched when storage has some,
+	# never waited for; a cycle without them runs at the lower "out_n_plain" rate.
+	if missing < 0 and not waiting:
+		for e in rc.get("opt", []):
+			var r: int = e[0]
+			if b.inp[r] < int(e[1]) and b.inp_inc[r] == 0 and c._haul_in(a, b, r):
+				return
 	if missing < 0 and not waiting:
 		a.task = {"k": "craft", "s": "go", "b": b.id}
 	elif missing >= 0 and c._haul_in(a, b, missing):
@@ -111,6 +118,14 @@ static func arrive_craft(c, a: Dictionary) -> void:
 			return
 	for e in rc.ins:
 		b.inp[e[0]] -= int(e[1])
+	var opt := true
+	for e in rc.get("opt", []):
+		opt = opt and b.inp[e[0]] >= int(e[1])
+	if rc.has("opt"):
+		t.opt = opt
+		if opt:
+			for e in rc.opt:
+				b.inp[e[0]] -= int(e[1])
 	t.w = true
 	a.work = int(rc.ticks) * 100
 
@@ -120,6 +135,8 @@ static func finish_craft(c, a: Dictionary) -> void:
 	if b != null:
 		var rc: Dictionary = Defs.bdef(b.kind).craft
 		var n := int(rc.out_n)
+		if rc.has("opt") and not a.task.get("opt", false):
+			n = int(rc.out_n_plain)
 		match str(rc.out):
 			"deposit":
 				var dep := int(b.get("dep", -1))
@@ -149,8 +166,12 @@ static func release_craft(c, a: Dictionary) -> void:
 		return
 	var b = c.building(t.b)
 	if b != null:
-		for e in Defs.bdef(b.kind).craft.ins:
+		var rc: Dictionary = Defs.bdef(b.kind).craft
+		for e in rc.ins:
 			b.inp[e[0]] += int(e[1])
+		if t.get("opt", false):
+			for e in rc.opt:
+				b.inp[e[0]] += int(e[1])
 
 ## Stage 3 checks for any worker before its normal job: fires come first; a building at its
 ## production target rests. True if it set a task or a wait.
