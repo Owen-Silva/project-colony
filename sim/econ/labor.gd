@@ -226,7 +226,7 @@ func _min_wage() -> int:
 	return int(gv.min_wage)
 
 ## Largest-remainder allocation of total by weights, each item capped at caps[i]; what a capped item cannot take is
-## re-offered to the rest (a few rounds), then handed out in id order. Deterministic, no dice.
+## re-offered to the rest (a few rounds), then handed out in id order to jobs with a positive weight (one paying ~0 draws nobody). No dice.
 static func _alloc_capped(total: int, weights: PackedInt64Array, caps: PackedInt64Array) -> PackedInt64Array:
 	var n := weights.size()
 	var out := F.zeros(n)
@@ -249,6 +249,8 @@ static func _alloc_capped(total: int, weights: PackedInt64Array, caps: PackedInt
 	for i in n:
 		if left <= 0:
 			break
+		if weights[i] <= 0:
+			continue                  # a job whose weight is 0 (pay ~0 vs the market) draws nobody
 		var x: int = mini(left, caps[i] - out[i])
 		if x > 0:
 			out[i] += x
