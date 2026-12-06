@@ -656,6 +656,7 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 	# Every slot (= one sim tick) is timed on its own: the hour's cost is their sum, the worst tick is the max.
 	var samples := PackedInt64Array()
 	var slot_max := F.zeros(DE.SLOTS)
+	var slot_2nd := F.zeros(DE.SLOTS)     # second-highest sample: one OS preemption spike is not the slot's cost
 	var slot_sum := F.zeros(DE.SLOTS)
 	var worst_tick := 0
 	var ct: int = e.ledger.charter_total
@@ -681,9 +682,12 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 			var dt := Time.get_ticks_usec() - t0
 			tot += dt
 			if hh >= WARM:
-				slot_max[sl] = maxi(slot_max[sl], dt)
+				if dt > slot_max[sl]:
+					slot_2nd[sl] = slot_max[sl]
+					slot_max[sl] = dt
+				elif dt > slot_2nd[sl]:
+					slot_2nd[sl] = dt
 				slot_sum[sl] += dt
-				worst_tick = maxi(worst_tick, dt)
 		if hh >= WARM:
 			samples.append(tot)
 	var s := samples.duplicate()
@@ -693,8 +697,9 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 	var mx: int = s[s.size() - 1]
 	var per_slot := ""
 	for k in DE.SLOTS:
+		worst_tick = maxi(worst_tick, slot_2nd[k])
 		per_slot += " %d:%d/%d" % [k, slot_sum[k] / maxi(1, s.size()), slot_max[k]]
-	print("PROFILE L2 avg_us=%d p99_us=%d max_us=%d worst_tick_us=%d (n=%d hours, 200 firms, pop %d) slot avg/max us:%s hash=%d" % [
+	print("PROFILE L2 avg_us=%d p99_us=%d max_us=%d worst_tick_us=%d (2nd-highest per slot; n=%d hours, 200 firms, pop %d) slot avg/max us:%s hash=%d" % [
 		avg, p99, mx, worst_tick, s.size(), e.households.pop_total(), per_slot, e.state_hash()])
 	t.check(e.check_invariants().is_empty() and e.ledger.money_supply() == ct, "invariants after the profile run: %s" % str(e.check_invariants()))
 	t.check(e.ledger.flow(DE.Tag.SALE_B2B, DE.PER_YEAR) > 0 and e.ledger.flow(DE.Tag.SALE_CONSUMER, DE.PER_YEAR) > 0, "goods traded")
