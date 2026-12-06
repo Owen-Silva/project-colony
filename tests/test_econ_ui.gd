@@ -14,6 +14,16 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 
+const Econ = preload("res://sim/econ/econ.gd")
+const Host = preload("res://sim/econ/host_stub.gd")
+
+## Stand-in for the game's Sim once L1b lands: .tick and .colony.econ (the real facade).
+class LiveColony extends RefCounted:
+	var econ
+class LiveSim extends RefCounted:
+	var colony := LiveColony.new()
+	var tick := 0
+
 const SECTION8 := ["chartered", "h", "day", "quarter", "year", "hour_of_day", "currency", "ind", "ledger", "market", "hh",
 	"labor", "stats", "firms", "bank", "construction", "gov", "contracts", "news", "exch", "cur", "officials"]
 
@@ -77,6 +87,29 @@ func scene_test_econ_ui_every_page_builds_from_every_fake(t) -> void:
 			t.check(is_same(s.pages[id].snap, s._snap), "%s/%s shows the current snapshot" % [sc, id])
 	s.use_fake(Fake.unchartered())
 	t.check(s.charter_box.visible and not s.tabs.visible, "unchartered: charter message, no tabs")
+	_free(s)
+
+## The live path: a chartered facade (main's L1 stubs + whatever lanes merged) after a day of hours; its snapshot
+## carries only the section 8 minimum keys, so every page must build without the fake's extension keys.
+func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
+	for i in 6:
+		e.firms.create(DE.SECTORS[i].kind, i, DE.ACC_HH + DE.Cls.OWN)
+	for i in 24:
+		e.hour(host)
+	var live := LiveSim.new()
+	live.colony.econ = e
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.open(live)
+	t.check(s.source.chartered() and is_same(s._snap, e.snapshot()), "live snapshot shown")
+	for id in s.pages:
+		s.show_page(id)
+		t.check(is_same(s.pages[id].snap, s._snap), "live/%s built" % id)
+	s.submit(CE.set_rate(0, 500))
+	t.check(s.sent.size() == 1 or s.confirm.visible, "live submit goes through the facade's lever_owner")
 	_free(s)
 
 func scene_test_econ_ui_fits_720_and_1080(t) -> void:
