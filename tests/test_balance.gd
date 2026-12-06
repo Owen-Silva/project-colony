@@ -558,13 +558,29 @@ class Player extends RefCounted:
 				if s.tick >= rest_until:
 					mode = "gather"
 
+	## Stone the hand-gatherer aims for: 8, or what the next unbuilt PLAN site costs on top of what open sites still
+	## owe (the planner saves up for logs/stone instead of skipping ahead, so the hero has to bring it: seed 11's quarry
+	## only had rock across the river and the stock sat at 8 below the mill's 20 for 30 min).
+	func _stone_wanted() -> int:
+		var c = s.colony
+		var want := 8
+		for i in PLAN.size():
+			if not ids.has(i):
+				var owed := 0
+				for b in c.buildings:
+					if not b.done:
+						owed += int(Defs.bdef(b.kind).cost[R.STONE]) - int(b.delivered[R.STONE])
+				want = maxi(want, owed + int(Defs.bdef(PLAN[i][0]).cost[R.STONE]))
+				break
+		return want
+
 	## What to gather by hand: berries when food is short, stone when the next site lacks it, else wood.
 	func _pick_gather() -> Vector2i:
 		var c = s.colony
 		var want: Array = [T.FOREST]
 		if c.food_meals() < c.population() * 2:
 			want = [T.BUSH]
-		elif int(c.stock[R.STONE]) < 8:
+		elif int(c.stock[R.STONE]) < _stone_wanted():
 			want = [T.BOULDER, T.ROCK]
 		var h: Vector2i = s.hero_tile()
 		for r in range(1, 30):

@@ -210,7 +210,7 @@ func test_s3_mine_digs_its_deposit_until_used_up(t) -> void:
 	t.check(dug >= 4, "mine dug only %d coal in 30 s with 2 miners" % dug)
 	t.check(int(c.mined.get(dep, 0)) == dug, "colony.mined %d != produced %d" % [int(c.mined.get(dep, 0)), dug])
 	t.check(c.deposit_left(dep) == left0 - dug, "deposit_left did not drop by what was dug")
-	t.check(c.stock[R.COAL] + b.out[R.COAL] + _held(c, R.COAL) == dug, "coal went missing")
+	t.check(c.stock[R.COAL] + b.out[R.COAL] + _held(c, R.COAL) + c.ground.count_res(R.COAL) == dug, "coal went missing")   # lane hauling: + on the ground
 	# Leave one unit: the mine digs it, then stops for good.
 	c.mined[dep] = left0 - 1
 	_steps(s, 600)

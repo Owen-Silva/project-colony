@@ -30,6 +30,8 @@ const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const Contract = preload("res://ui/contract.gd")
+const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
+const WaypointMarkers = preload("res://game/waypoint_markers.gd")   # mapfog
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
@@ -141,7 +143,10 @@ var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var minimap                   # game/minimap.gd (map lane) or null
+var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
+var wp_markers                # mapfog: game/waypoint_markers.gd
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -193,6 +198,10 @@ func _ready() -> void:
 	world_root.add_child(break_fx)
 	world_root.move_child(break_fx, colony_view.get_index())
 	break_fx.setup(colony_view, objects, ysort)
+	ground_items = preload("res://game/ground_items_layer.gd").new()   # lane hauling: piles + carriers (view only)
+	ground_items.setup(self)
+	ground_items.hide_trunk = func(t: Vector2i) -> bool: return break_fx.handle_at(t) != 0   # hauling <-> breakfx: a falling tree owns its tile until it lands
+	break_fx.felled.connect(func(t: Vector2i, h: int) -> void: break_fx.release(h); ground_items.refresh_tile(t))
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -229,6 +238,7 @@ func _ready() -> void:
 	hud_survival.title_pressed.connect(quit_to_title)
 	_add_screens()
 	_add_minimap()
+	_add_waypoints()   # mapfog
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -452,7 +462,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open()
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or _wp_open()   # mapfog
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -561,6 +571,8 @@ func _screen_key(e: InputEventKey) -> bool:
 	if k == KEY_ESCAPE:
 		escape()
 		return true
+	if _wp_open():   # mapfog: the waypoint dialog swallows keys (Enter saves)
+		return wp_dialog.key(k)
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
@@ -591,6 +603,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_F5: cycle_zoom()
 		KEY_M: toggle_map()
 		KEY_N: toggle_minimap()
+		KEY_B: open_waypoint_here()   # mapfog
 		KEY_TAB: toggle_overview()
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
@@ -608,7 +621,9 @@ func _screen_key(e: InputEventKey) -> bool:
 
 ## Esc: close the top-most thing (console, inventory, storage, overview, menu, building panel, map), else open the pause menu.
 func escape() -> void:
-	if console.is_open():
+	if _wp_open():   # mapfog
+		wp_dialog.close()
+	elif console.is_open():
 		console.close()
 	elif inventory.is_open():
 		inventory.close()
@@ -943,11 +958,14 @@ func _map_input(e: InputEvent) -> void:
 				_map_pressing = false
 				_map_dragging = false
 		elif e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
-			if build_kind != "":
+			if _wp_edit_at(e.position):   # mapfog: a waypoint under the cursor = edit it
+				pass
+			elif build_kind != "":
 				_update_ghost_at(e.position)
 				try_place()
 			else:
 				deselect()
+				_wp_map_new(e.position)   # mapfog
 	elif e is InputEventMouseMotion:
 		if e.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			map_view.drag(e.relative)
@@ -1074,7 +1092,7 @@ func _left_press(sp: Vector2) -> void:
 			_left_mode = "decon"
 			_decon_id = bid
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and _dist(t) <= break_reach():
+	if sim.hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
 
 func _left_released() -> void:
@@ -1232,10 +1250,10 @@ func _update_target() -> void:
 		var b = sim.colony.building(bid)
 		target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "use")
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and d <= break_reach():
+	if sim.hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
 		if sim.hero_gather == Defs.tkey(t.x, t.y):
-			crack = float(sim.hero_work) / Defs.HERO_WORK_TICKS
+			crack = sim.hero_work_frac()
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)
@@ -1305,3 +1323,40 @@ func _update_gather() -> void:
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
 		sim.enqueue(Commands.gather(sim.tick, p.x, p.y))
+
+# --- Waypoints (lane mapfog) ------------------------------------------------------------
+
+func _add_waypoints() -> void:
+	wp_dialog = WaypointDialog.new()
+	add_child(wp_dialog)
+	wp_markers = WaypointMarkers.new()
+	wp_markers.main = self
+	add_child(wp_markers)
+	if "wp_dialog" in map_view:
+		map_view.wp_dialog = wp_dialog
+
+func _wp_open() -> bool:
+	return wp_dialog != null and wp_dialog.is_open()
+
+## B: a new waypoint at the hero's tile (in the world and on the map).
+func open_waypoint_here() -> void:
+	if sim == null or sim.get("explore") == null:
+		return
+	_release_hands()
+	var t: Vector2i = sim.hero_tile()
+	wp_dialog.open_new(sim, t.x, t.y)
+
+## Map right click on a waypoint mark: edit it. False when there is none (or no map support yet).
+func _wp_edit_at(sp: Vector2) -> bool:
+	if not map_view.has_method("waypoint_at"):
+		return false
+	var id: int = map_view.waypoint_at(sp)
+	if id <= 0:
+		return false
+	wp_dialog.open_edit(sim, id)
+	return true
+
+## Map right click on empty ground with nothing in hand: the map view opens a new waypoint there.
+func _wp_map_new(sp: Vector2) -> void:
+	if map_view.has_method("waypoint_right_click"):
+		map_view.waypoint_right_click(sp)

@@ -19,6 +19,7 @@ const RECIPES := [
 	# stage 3 (lane s3view): industry buildings; industry icons, fx and ore deposit decals
 	"res://game/art/recipes/industry.gd",
 	"res://game/art/recipes/industry_fx.gd",
+	"res://game/art/haul_art.gd",
 	# lane breakfx: chips, dust, leaves, logs, rubble, cracks + axe notches (needs plants.gd first)
 	"res://game/art/break_art.gd",
 	"res://game/art/family_art.gd",   # lane families: child/* + elder/* looks (colony_view dresses colonists by a.ls)

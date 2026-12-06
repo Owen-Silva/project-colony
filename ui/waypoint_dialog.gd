@@ -1,0 +1,280 @@
+extends CanvasLayer
+## Waypoint dialog (lane mapfog): "New waypoint" / "Edit waypoint". Name box (focused, text selected),
+## a row of colour swatches (Explore.WP_COLORS, the picked one ringed), the tile and the distance from
+## the hero, Save (Enter) / Cancel (Esc); edit mode adds Hide/Show and Delete (asks once: "Delete?" Yes).
+## Sends the waypoint commands itself (sim.enqueue). Opened by main (B) and the map view (right click).
+
+signal closed
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Explore = preload("res://sim/explore.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const P = preload("res://game/art/palette.gd")
+
+var root: Control
+var panel: PanelContainer
+var title: Label
+var edit: LineEdit
+var info: Label
+var swatches: Array = []      # Button per colour (drawn by _draw_swatch)
+var save_btn: Button
+var cancel_btn: Button
+var hide_btn: Button
+var delete_btn: Button
+var confirm_label: Label      # "Delete?" (shown while the Delete button is armed)
+
+var sim = null
+var wp_id := 0                # 0 = a new waypoint
+var tile := Vector2i.ZERO
+var color := 0
+var _open := false
+var _armed := false           # Delete pressed once
+var _open_frame := -1
+
+func _init() -> void:
+	layer = 12                 # above the map (3), the HUD (5, 6), the screens (8, 9) and the menu (10)
+	root = Control.new()
+	root.name = "WaypointDialog"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks never reach the world or the map
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.35)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 6)
+	panel.add_child(col)
+
+	var top := HBoxContainer.new()
+	col.add_child(top)
+	title = _label(top, "New waypoint", 2)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	_label(top, "Enter save   Esc cancel", 1).modulate = Color(1, 1, 1, 0.6)
+
+	edit = LineEdit.new()
+	edit.name = "Name"
+	edit.max_length = Explore.WP_NAME_MAX
+	edit.placeholder_text = "Name"
+	GameTheme.set_font(edit, 1)
+	GameTheme.set_min(edit, Vector2(270, 0))
+	edit.text_submitted.connect(func(_t): save())
+	edit.gui_input.connect(_on_edit_input)
+	col.add_child(edit)
+
+	var row := HBoxContainer.new()
+	GameTheme.set_sep(row, 3)
+	col.add_child(row)
+	for i in Explore.WP_COLORS.size():
+		var b := Button.new()
+		b.name = "Color%d" % i
+		b.flat = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "#" + Explore.WP_COLORS[i]
+		GameTheme.set_min(b, Vector2(16, 16))
+		var idx := i
+		b.pressed.connect(func(): pick_color(idx))
+		b.draw.connect(_draw_swatch.bind(b, idx))
+		row.add_child(b)
+		swatches.append(b)
+
+	info = _label(col, "", 1)
+	info.modulate = Color(1, 1, 1, 0.85)
+
+	var btns := HBoxContainer.new()
+	GameTheme.set_sep(btns, 4)
+	col.add_child(btns)
+	hide_btn = _button(btns, "Hide")
+	hide_btn.name = "Hide"
+	hide_btn.pressed.connect(toggle_hidden)
+	confirm_label = _label(btns, "Delete?", 1)
+	confirm_label.add_theme_color_override("font_color", Color("b8322a"))
+	delete_btn = _button(btns, "Delete")
+	delete_btn.name = "Delete"
+	delete_btn.pressed.connect(press_delete)
+	var gap2 := Control.new()
+	gap2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btns.add_child(gap2)
+	cancel_btn = _button(btns, "Cancel")
+	cancel_btn.name = "Cancel"
+	cancel_btn.pressed.connect(close)
+	save_btn = _button(btns, "Save")
+	save_btn.name = "Save"
+	save_btn.pressed.connect(save)
+	root.visible = false
+
+# --- Public API ------------------------------------------------------------------------
+
+## A new waypoint at tile (x, y): name prefilled "Waypoint N", the next colour in turn.
+func open_new(p_sim, x: int, y: int) -> void:
+	sim = p_sim
+	wp_id = 0
+	tile = Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
+	var ex = sim.explore
+	color = posmod(int(ex.wp_next) - 1, Explore.WP_COLORS.size())
+	_show("New waypoint", "Waypoint %d" % int(ex.wp_next))
+
+## Edit waypoint `id` (does nothing if it is gone).
+func open_edit(p_sim, id: int) -> void:
+	var w: Dictionary = p_sim.explore.waypoint(id)
+	if w.is_empty():
+		return
+	sim = p_sim
+	wp_id = id
+	tile = Vector2i(int(w.x), int(w.y))
+	color = int(w.color)
+	_show("Edit waypoint", String(w.name))
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	_armed = false
+	root.visible = false
+	var f: Control = root.get_viewport().gui_get_focus_owner() if root.is_inside_tree() else null
+	if f != null and root.is_ancestor_of(f):
+		f.release_focus()
+	closed.emit()
+
+func is_open() -> bool:
+	return _open
+
+## Save (Enter): add or edit with the typed name and the picked colour, then close.
+func save() -> void:
+	if not _open or sim == null:
+		return
+	var nm := Explore.clean_name(edit.text)
+	if wp_id == 0:
+		sim.enqueue(Commands.waypoint_add(sim.tick, tile.x, tile.y, nm, color))
+	else:
+		var w: Dictionary = sim.explore.waypoint(wp_id)
+		if not w.is_empty() and (nm != "" and nm != String(w.name) or color != int(w.color)):
+			sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color))
+	close()
+
+## Hide / Show (edit mode): keeps any name or colour change, then closes.
+func toggle_hidden() -> void:
+	if not _open or wp_id == 0:
+		return
+	var w: Dictionary = sim.explore.waypoint(wp_id)
+	if w.is_empty():
+		close()
+		return
+	var nm := Explore.clean_name(edit.text)
+	if nm != "" and nm != String(w.name) or color != int(w.color):
+		sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color))
+	sim.enqueue(Commands.waypoint_hide(sim.tick, wp_id, not bool(w.hidden)))
+	close()
+
+## Delete (edit mode): the first press asks ("Delete?" + Yes), the second deletes.
+func press_delete() -> void:
+	if not _open or wp_id == 0:
+		return
+	if not _armed:
+		_armed = true
+		_refresh_delete()
+		return
+	sim.enqueue(Commands.waypoint_delete(sim.tick, wp_id))
+	close()
+
+func pick_color(i: int) -> void:
+	color = posmod(i, Explore.WP_COLORS.size())
+	_armed = false
+	_refresh_delete()
+	for b in swatches:
+		(b as Button).queue_redraw()
+
+## Keys that reach main while the dialog is open (the name box not focused): Enter saves.
+func key(k: Key) -> bool:
+	if k == KEY_ENTER or k == KEY_KP_ENTER:
+		save()
+	return true            # every other key is swallowed while the dialog is up
+
+# --- Internals -------------------------------------------------------------------------
+
+func _show(heading: String, nm: String) -> void:
+	_open = true
+	_armed = false
+	_open_frame = Engine.get_process_frames()
+	title.text = heading
+	edit.text = nm
+	var w: Dictionary = sim.explore.waypoint(wp_id) if wp_id != 0 else {}
+	hide_btn.visible = wp_id != 0
+	delete_btn.visible = wp_id != 0
+	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
+	_refresh_delete()
+	info.text = info_text(sim, tile)
+	root.visible = true
+	for b in swatches:
+		(b as Button).queue_redraw()
+	if edit.is_inside_tree():
+		edit.grab_focus()
+		if edit.has_method("edit"):
+			edit.edit()
+		edit.select_all()
+		edit.caret_column = edit.text.length()
+
+func _refresh_delete() -> void:
+	confirm_label.visible = _armed
+	delete_btn.text = "Yes" if _armed else "Delete"
+
+## "Tile 1234, 567   128 t away" (shortest way round the wrap).
+static func info_text(p_sim, t: Vector2i) -> String:
+	var hx: float = float(p_sim.hero_x) / Defs.SUB
+	var hy: float = float(p_sim.hero_y) / Defs.SUB
+	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
+	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
+
+func _on_edit_input(ev: InputEvent) -> void:
+	var k := ev as InputEventKey
+	if k == null or not k.pressed:
+		return
+	if Engine.get_process_frames() == _open_frame and not k.echo and k.physical_keycode == KEY_B:
+		edit.accept_event()            # the B that opened the dialog never types itself
+		return
+	if k.physical_keycode == KEY_ESCAPE:
+		edit.accept_event()
+		close()
+
+func _draw_swatch(b: Button, i: int) -> void:
+	var s := float(GameTheme.ui_scale)
+	var r := Rect2(Vector2.ZERO, b.size).grow(-s)
+	if i == color:
+		b.draw_rect(Rect2(Vector2.ZERO, b.size), GameTheme.PAPER)
+		b.draw_rect(r, P.INK)
+		r = r.grow(-s)
+	else:
+		b.draw_rect(r.grow(-s), P.INK)
+		r = r.grow(-2.0 * s)
+	b.draw_rect(r, Color(Explore.WP_COLORS[i]))
+	b.draw_rect(Rect2(r.position, Vector2(r.size.x, s)), Color(Explore.WP_COLORS[i]).lightened(0.3))
+
+func _label(parent: Control, text: String, k: int) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, k)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	parent.add_child(l)
+	return l
+
+func _button(parent: Control, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	GameTheme.set_font(b, 1)
+	GameTheme.set_min(b, Vector2(44, 17))
+	parent.add_child(b)
+	return b
