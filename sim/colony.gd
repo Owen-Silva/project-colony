@@ -495,6 +495,16 @@ func place(kind: String, x: int, y: int) -> int:
 ## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
 ## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
 func place_checked(kind: String, x: int, y: int) -> int:
+	# simfix4-spikes: placement_error's _cut_off (memoised until this building is added) found the crate's open ground
+	# joined to this site's ring: the crate -> site search below then skips Pathfind's component check (same answer;
+	# the check only ends a search that can't succeed: 0.5-0.7 ms of the 3-5 ms place-command steps).
+	var s: Vector2i = def(kind).size
+	var joined: bool = _reach_memo.get(-(Defs.tkey(x, y) * 16 + s.x * 4 + s.y) - 1, true) == false
+	var start0 := Vector2i(-1, -1)
+	if joined and not buildings.is_empty():
+		for k in _ring_goals(buildings[0]):
+			start0 = Defs.key_tile(k)
+			break
 	var b := _new_building(kind, x, y)
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
@@ -511,7 +521,8 @@ func place_checked(kind: String, x: int, y: int) -> int:
 		for k in _ring_goals(buildings[0]):
 			start = Defs.key_tile(k)
 			break
-		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b)) == null:
+		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND, false,
+				not (joined and start == start0)) == null:
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
 	return b.id

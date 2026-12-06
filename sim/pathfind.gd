@@ -23,10 +23,13 @@ static var usec_total := 0
 ## already a goal, or null if no path within the budget. The start tile itself may be blocked.
 ## `check_first` (simfix4): ask the component check before expanding anything (a caller that expects many asks to
 ## have no way: the grazer herd-spot check). Same answer; time only.
+## `checks` false (simfix4-spikes): no component check at all, for a caller that already knows the goal is joined
+## (Colony.place's crate -> site search right after placement_error's check). The check only ends a search that
+## can't succeed early, so the answer is the same either way; only a failing search costs more without it.
 static func find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int = MAX_EXPAND,
-		check_first: bool = false):
+		check_first: bool = false, checks: bool = true):
 	var t0 := Time.get_ticks_usec()
-	var out = _find(world, start, goals, aim, max_expand, check_first)
+	var out = _find(world, start, goals, aim, max_expand, check_first, checks)
 	calls += 1
 	fails += int(out == null)
 	expanded_total += last_expanded
@@ -84,19 +87,21 @@ static var oracle_usec := 0                # debug/bench: time in connected
 static var orc_res := PackedInt32Array([0, 0, 0, 0, 0])   # debug/bench (simfix4): A*'s checks answered -1, 0, 1; short for
                                            # want of terrain (no chunk), short for want of labelling budget
 
-static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
+static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false,
+		checks: bool = true):
 	last_expanded = 0
 	if goals.is_empty():
 		return null
 	if goals.has(Defs.tkey(start.x, start.y)):
 		return []
 	_warm(world, start)
-	var out = _find_win(world, start, goals, aim, max_expand, check_first)
+	var out = _find_win(world, start, goals, aim, max_expand, check_first, checks)
 	if out is bool:
 		return _find_dict(world, start, goals, aim, max_expand)
 	return out
 
-static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
+static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false,
+		checks: bool = true):
 	var n2 := WIN * WIN
 	if _gs.size() != n2 or _gen >= 1 << 29:
 		# Packed arrays copy on assignment: resize each static by name.
@@ -138,8 +143,8 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		any_open = any_open or world.passable(gt.x, gt.y)
 	if not any_open:
 		return null                     # every goal is closed ground: A* never steps on one
-	var asked := false                  # the component check said "joined": asking again can't end the search
-	if boxed and check_first:
+	var asked := not checks             # the component check said "joined": asking again can't end the search
+	if boxed and check_first and checks:
 		var t0 := Time.get_ticks_usec()
 		var c0 := connected(world, start, goals)
 		oracle_usec += Time.get_ticks_usec() - t0
