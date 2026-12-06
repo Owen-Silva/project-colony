@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Lane families: headless sim tick cost, lane vs main, on ONE runner (relative numbers only). Fetches main's commit into a
-# side worktree, copies tools/families_simbench.gd there, and alternates lane / main runs 3x each. Judge by the FSIM lines.
+# Lane families: headless sim tick cost, lane vs main, on ONE runner (relative numbers only). Runs main's sim from a
+# side copy, copies tools/families_simbench.gd there, and alternates lane / main runs 3x each. Judge by the FSIM lines.
 # cloudtest --timeout 30 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_families_simbench.sh"
 set -u
 G=$(pwd)/Godot_v4.7.2-stable_linux.x86_64
-BASE=${BASE:-478936d8e06bf5a6ae248c266aacb78f9d78a389}
-git fetch -q --depth=1 origin "$BASE" && git worktree add -q ../mainwt FETCH_HEAD || { echo "FSIM could not fetch main"; exit 1; }
+# main's side: a copy of main's sim/ + project.godot in _mainbench/ (untracked; make it with
+#   rm -rf _mainbench && mkdir _mainbench && git archive <main sha> sim project.godot | tar -x -C _mainbench)
+# moved out of the lane tree before the lane's import (the runner can't fetch from the private repo).
+[ -d _mainbench ] || { echo "FSIM no _mainbench copy of main"; exit 1; }
+mv _mainbench ../mainwt
+mkdir -p ../mainwt/tools
 cp tools/families_simbench.gd ../mainwt/tools/
 $G --headless --path . --import >/dev/null 2>&1
 $G --headless --path ../mainwt --import >/dev/null 2>&1
