@@ -47,3 +47,43 @@ Cloud (Linux + xvfb + llvmpipe; `RES` default all three, `SEED` default 7, `CAP`
     cloudtest --display --timeout 25 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip xvfb >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "qa_out/**" -- "RES=1280x720 bash tools/qa/cloud_checklist.sh"
 
 Results land in `.cloudtest/<id>/artifacts/qa_out/checklist/`.
+
+## play_driver.gd
+
+Windowed playthrough from the TITLE screen through real input (Singleplayer, Create New World, typed name and seed,
+difficulty button, Create), then the whole game played by keys and mouse. The brain is the stage 3 pacing player
+(`tests/test_stage3_pacing.gd` S3Player on top of `tests/test_balance.gd` Player: PLAN order, staffing, parking,
+research, PLAN3 mines / smelter / generator / pole / machine shop). Its `s` is the live sim; each command it enqueues
+is taken back off `sim._queue` and carried out as input: move = W/A/S/D held, gather = left held on the tile,
+place = Build (1 or E, alternating) + click the picker tile + ghost on the tile + right click + Q, workers = right
+click the building + `+`/`-` + Esc, deposit = right click the storage + "Deposit all" + Esc, research = R or 5 +
+click the card (shift = queue) + R, cancel = panel button, deconstruct = hold left 2 s. When the hero can't walk to a
+building (no path / 60 game s), it places or opens the panel FROM THE MAP (M, C, wheel to a placing zoom, right /
+left click). Automation commands (targets, restock, priority, auto-assign) are not driven: they go to the sim
+unchanged and are counted as `ASSIST <type>`; a failed input action is an ANOMALY (+ shot) and then also an ASSIST.
+
+- Local: `<godot> --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/play_driver.gd -- --seed=7 --diff=chill --minutes=60 --real=50 --stop=none --out=qa_out/play`
+  (args: `--seed --diff peaceful|chill|hard --name --minutes` game cap `--real` real cap `--stop <milestone>|none
+  --speed 1-3` (set with `=`) `--zoom` (Ctrl+wheel) `--ff 0|1 --tour <game min>` (-2 = after first planks, -1 off)
+  `--stuck <game min>`). Never run it locally while Owen plays: it shares `user://` (creates a world in his list).
+- Cloud (one job per seed; run several in parallel):
+  `cloudtest --display --timeout 70 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "qa_out/**" -- "SEED=7 DIFF=chill MINUTES=150 REAL=60 SPEED=3 bash tools/qa/cloud_play.sh"`
+  (env: SEED DIFF MINUTES REAL STOP SPEED RES FF EXTRA). Set `--timeout` to REAL + ~10 min (setup + import).
+- Output `qa_out/play_s<SEED>_<DIFF>/`: `play.json` (milestones with game min + real s, anomalies with severity and
+  shot, assists, action ok/fail counts, ff share, end state), `play.log`, `godot.log`, PNGs: `m_NN_<milestone>`,
+  `a_NN_<kind>` (anomalies), `panel_<kind>`, `tour_*`, `title`, `create_form`, `end`.
+- Judge by the `PLAY END` line: `reason=` (cap, `reached <stop>`, `STUCK`, `game over`), `milestones=[id@game_min]`,
+  `anomalies=N`, `assists={}`, `ff_share`, `cursor_fallbacks` (must be 0 for real cursor input).
+- Milestones: world_created, first_planks, settler_1, house, stage2 (first of house/farm/mill/ranch/mason/bakery/
+  weaver/research_hut built), research (first points), bread, cloth, stage3 (first tech node done = the game's own
+  stage 3 start), first_iron, power (a network with supply > 0), first_machine (machine shop built), first_parts,
+  save_reload_ok.
+- STUCK: no new milestone, production, stock high, finished building or colonist for `--stuck` game min (default 6)
+  = a HIGH anomaly with a shot and the brain's end state; 3 windows in a row end the run.
+- Fast-forward (`--ff 1`, `_ff()`): steps the sim directly, no keys held, only while the brain rests after a deposit
+  and while the hero stands at a fire at night; never past the next think (10 game s) or a milestone. Every use is
+  in `ff_uses` (from, to, why); `ff_share` = ff ticks / played ticks.
+- Tour (once, after first planks, by day): keys 1-9 (open, same key closes, locked = hint), clicks on each slot,
+  map (M, drag, wheel, C, Esc), B waypoint dialog and V command mode if the build has them (else `TOUR SKIP`),
+  orders (Shift+click a colonist, right click a gatherable tile, Esc), Esc -> Save & Quit to Title -> Singleplayer ->
+  the world row -> Play Selected World, then checks the loaded tick and that time runs (QA-2's frozen-load bug).

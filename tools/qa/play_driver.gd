@@ -313,6 +313,8 @@ func _set_dir(d: Vector2i) -> void:
 	for k in keys:
 		qa.key(k, keys[k])
 	held_dir = d
+	if p != null:
+		p.dir = d          # the brain re-sends a move only when its own dir changes: keep it in sync
 	await qa.frames(1)
 
 ## Hold left on a tile until the sim's hero gathers it (the player watches s.hero_gather to know when it's done).
@@ -323,6 +325,10 @@ func _gather(x: int, y: int) -> void:
 		return
 	await _set_dir(Vector2i.ZERO)
 	var t := Vector2i(x, y)
+	if not main.sim.can_hero_gather(t):
+		gather_key = -1        # gone since the brain picked it (a colonist took it): let the brain pick again
+		p.skip[Defs.tkey(x, y)] = true
+		return
 	var pos: Vector2 = main.tile_to_screen(t)
 	if qa.ui_at(pos) != null or not root.get_visible_rect().has_point(pos):
 		_anomaly("gather", "tile %s is under the HUD / off screen at %s (%s)" % [t, pos, qa.ui_at(pos)], "LOW")
@@ -500,6 +506,8 @@ func _place(kind: String, x: int, y: int) -> bool:
 			kind, main.build_kind, main.inventory.is_open(), main.inventory.is_locked(kind)], "HIGH")
 		await qa.esc_clear()
 		return false
+	if not via_map:
+		await _step_off(kind, target, sz)
 	# Point the ghost (footprint centred on the cursor) at the target; nudge until main.ghost_tile matches.
 	var px: float = Defs.TILE_PX * float(main.zoom)
 	var pos: Vector2 = main.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * px
@@ -535,6 +543,20 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if main.build_kind != "":
 		_anomaly("hand", "Q did not empty the hand (%s)" % main.build_kind, "MED")
 	return ok
+
+## If the hero stands on the footprint, walk out of it (keys) before placing, as a player would.
+func _step_off(kind: String, target: Vector2i, sz: Vector2i) -> void:
+	var s = main.sim
+	for i in 4:
+		if s.placement_error(kind, target.x, target.y) != "the hero is standing there":
+			break
+		var h: Vector2i = s.hero_tile()
+		var dx: int = Defs.wrap_dx(h.x, target.x)
+		var away := Vector2i(1 if dx >= sz.x / 2 else -1, 1 if h.y - target.y >= sz.y / 2 else -1)
+		await _set_dir(away)
+		await qa.wait(0.35)
+		await _set_dir(Vector2i.ZERO)
+		await qa.frames(2)
 
 func _building_at_xy(kind: String, x: int, y: int):
 	for b in main.sim.colony.buildings:
