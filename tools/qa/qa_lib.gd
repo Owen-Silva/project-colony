@@ -188,10 +188,12 @@ func point(pos: Vector2) -> void:
 	Input.parse_input_event(e)
 	await frames(1)
 	var got: Vector2 = tree.root.get_mouse_position()
-	if main != null:
+	if main != null and tree.root.get_visible_rect().has_point(pos):   # off-window points can't be warped to
 		if got.distance_to(pos) > 1.5:
 			main.mouse_override = pos
 			cursor_fallbacks += 1
+			if cursor_fallbacks <= 3:
+				say("CURSOR", "warp to %s read back %s: using main.mouse_override" % [pos, got])
 		elif main.get("mouse_override") != null:
 			main.mouse_override = null
 

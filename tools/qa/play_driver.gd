@@ -387,9 +387,13 @@ func _approach(t: Vector2i, r: int, why: String) -> bool:
 	var end_tick: int = s.tick + 60 * 30
 	var goals: Dictionary = p._near_goals(t, maxi(1, r - 1))
 	var no_path := 0
+	var h0: Vector2i = s.hero_tile()
+	p.path = null              # the brain's own path leads to its last aim, not here
+	p.still = 0
 	while s.tick < end_tick:
 		if main._dist(t) <= r:
 			await _set_dir(Vector2i.ZERO)
+			p.path = null
 			return true
 		var ok := [true]
 		for c in _intercept(func(): ok[0] = p._walk_to_goals(goals)):
@@ -402,8 +406,9 @@ func _approach(t: Vector2i, r: int, why: String) -> bool:
 		if s.hero_down > 0:
 			break
 	await _set_dir(Vector2i.ZERO)
-	_anomaly("approach", "could not walk within %d of %s for %s (%s; hero %s, %d goal tiles)" % [r, t, why,
-		"no path" if no_path >= 3 else "60 game s timeout", s.hero_tile(), goals.size()], "LOW")
+	p.path = null
+	_anomaly("approach", "could not walk within %d of %s for %s (%s; hero %s -> %s, %d goal tiles)" % [r, t, why,
+		"no path" if no_path >= 3 else "60 game s timeout", h0, s.hero_tile(), goals.size()], "LOW")
 	return false
 
 ## Map route (a human's way to reach far buildings): M opens the map, the camera map centres on the hero (C = home);

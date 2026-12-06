@@ -28,7 +28,7 @@ timeout $(( (REAL + 4) * 60 )) $G --path . --rendering-driver opengl3 --resoluti
 	--seed="$SEED" --diff="$DIFF" --minutes="$MINUTES" --real="$REAL" --stop="$STOP" --speed="$SPEED" --ff="$FF" \
 	--out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
 echo "godot exit: $?"
-grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-400 | head -150
+grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-400 | head -150
 ERRS=$(grep -c "SCRIPT ERROR" "$OUT/godot.log")
 echo "script errors: $ERRS"
 grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -30
