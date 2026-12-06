@@ -39,6 +39,7 @@ const DAY_WEIGHT_BP := 100
 const KEEP_FINISHED := 16            # finished contracts kept for the UI after the quarter prune
 const NOBID_COOLDOWN_D := 3          # the state office does not re-tender a good for 3 days after no bids
 const NS_BID := 211                  # hash namespace of the per-firm bid spread
+const WORK_SPREAD_H := 23            # an awarded contract does its day's work in hour cid % 23 (0..22), not at day end
 
 ## Why nobody bid (CONTRACT_FAILED with a = -1 carries it in b): nobody in the colony makes it, no maker can deliver
 ## in time (stock + capacity x days - backlog, or builder-days), every offer was over the budget.
@@ -309,7 +310,7 @@ func day(_d: int) -> void:
 	var n0 := items.size()
 	for i in n0:
 		var it: Dictionary = items[i]
-		if it.state == "awarded":
+		if it.state == "awarded" and int(it.get("wd", -1)) != today:     # not worked in its hour (hour())
 			_work(e, it, today)
 	var due := 0
 	for it in items:
@@ -331,7 +332,8 @@ func day(_d: int) -> void:
 		var it: Dictionary = items[i]
 		if it.state != "open":
 			continue
-		if i < n0 or it.bids.is_empty():               # a re-tender posted just now already has fresh bids
+		# A re-tender posted just now already has fresh bids; so has a tender re-bid in its hour today (hour()).
+		if (i < n0 and int(it.get("bd", -1)) != today) or it.bids.is_empty():
 			it.bids = _bids(it)
 		var auto := bool(it.by_state) or auto_on
 		if it.bids.is_empty():
@@ -349,8 +351,30 @@ func day(_d: int) -> void:
 			_award(it, int(it.bids[k].fid), DE.Cause.POLICY)
 	_bl_dirty = true
 
+## Every hour (INTERIM: news.scan_hour calls it until the facade does, frozen line F10): the contracts whose turn it
+## is (cid % WORK_SPREAD_H == h % 24) do the day's work (awarded) or get today's bids (open), so the day end carries
+## neither. A contract worked ("wd") or bid on ("bd") today is not done again at day end (both saved); day() does the
+## rest (all of them when nothing calls hour(), as before). The day end still awards from the bids.
+func hour(h: int) -> void:
+	var k := h % DE.HOURS_PER_DAY
+	if k >= WORK_SPREAD_H or items.is_empty():
+		return
+	var e = econ()
+	var today := h / DE.HOURS_PER_DAY
+	var n0 := items.size()
+	for i in n0:
+		var it: Dictionary = items[i]
+		if int(it.cid) % WORK_SPREAD_H != k:
+			continue
+		if it.state == "awarded" and int(it.get("wd", -1)) != today:
+			_work(e, it, today)
+		elif it.state == "open" and int(it.get("bd", -1)) != today:
+			it.bids = _bids(it)
+			it["bd"] = today
+
 ## One awarded contract's day: delivery or progress, then lateness and failure.
 func _work(e, it: Dictionary, today: int) -> void:
+	it["wd"] = today
 	var fid := int(it.fid)
 	var st: int = e.firms.status_of(fid)
 	if st == DE.FS_FREE or st == DE.FS_LIQUIDATING or (it.serial != -1 and int(e.firms.serial_of(fid)) != int(it.serial)):
