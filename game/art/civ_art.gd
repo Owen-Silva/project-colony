@@ -92,7 +92,7 @@ const SPORE_GLOW := [Color("#8a5a8a"), Color("#e07ab0"), Color("#ffb0d8"), Color
 
 # --- Lane ruins: derelict set variant counts (civ_layer reads these) -------------------------------------
 const RUIN_SHAPES := 3   # "<role>/<tech>/r<v>"
-const RUIN_BURNT := 3    # "<role>/<tech>/rb<v>"
+const RUIN_BURNT := 2    # "<role>/<tech>/rb<v>"
 const DEBRIS_N := 4      # "prop/debris/<v>"
 const WEEDS_N := 4       # "prop/weeds/<v>"
 const WEAR_N := 3        # "ground/<road|road2|plaza>/w<v>" and "/o<v>"
@@ -533,6 +533,7 @@ static func _ramp(c: Dictionary, kind: String) -> Array:
 		"teal": return TEAL
 		"wood": return P.WOOD
 		"metal": return P.METAL
+		"char": return CHAR
 	return P.STONE
 
 static func _pat(c: Dictionary, kind: String, tone: int) -> Image:
@@ -703,6 +704,16 @@ static func _tile(c: Dictionary, kind: String, tone: int) -> Image:
 			for i in 6:
 				var h := Px.hash3(i, 4, sd)
 				im.fill_rect(Rect2i(h % 24, (h >> 5) % 12, 2 + h % 3, 1), hi if i % 3 != 0 else lo)
+		"char":
+			# charcoal: alligator cracks, a few grey ash glints
+			im = Px.img(16, 8)
+			im.fill(md)
+			for i in 6:
+				var h := Px.hash3(i, 6, sd)
+				im.fill_rect(Rect2i(h % 16, (h >> 4) % 8, 2 + h % 3, 1), lo)
+			for i in 3:
+				var h := Px.hash3(i, 7, sd)
+				im.set_pixel(h % 16, (h >> 4) % 8, hi)
 		"stalk", "gill":
 			im = Px.img(16, 16)
 			im.fill(md)
@@ -2915,13 +2926,16 @@ const HOLE := Color("#281d33")       # inside of a hole / an empty room seen thr
 static func _derelict_set(c: Dictionary, t: int) -> void:
 	for role: String in CD.ROLES:
 		_abandoned(c, "%s/%d" % [role, t], t)
-		_ruin(c, role, t)
-		var n := "%s/%d/r" % [role, t]
-		if c["out"].has(n):
-			c["out"][n + "0"] = c["out"][n]
-			c["out"].erase(n)
+		var A := _ruin_info(c, role, t)
+		for v in RUIN_SHAPES:
+			_ruin_v(c, A, v, false, "%s/%d/r%d" % [role, t, v])
+		for v in RUIN_BURNT:
+			_ruin_v(c, A, v, true, "%s/%d/rb%d" % [role, t, v])
 	_wall_ruins(c)
 	_rubble_prop(c)
+	_debris_props(c)
+	_weed_props(c)
+	_street_wear(c)
 
 static func _cmap(pairs: Array) -> Dictionary:
 	var d := {}
@@ -3362,12 +3376,14 @@ static func _heap(c: Dictionary, cx: int, by: int, w: int, kinds: Array, salt: i
 		c["bb"] = Rect2i()
 		_heap_draw(c, (w + 8) / 2, 15, w, kinds, salt)
 		cache[key] = c["im"]
+		cache[key + "|u"] = (c["im"] as Image).get_used_rect()
 		c["im"] = im0
 		c["bb"] = bb0
 	var img: Image = cache[key]
 	var p := Vector2i(cx - (w + 8) / 2, by - 15)
 	c["im"].blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), p)
-	_grow(c, Rect2i(p + Vector2i(0, 4), img.get_size() - Vector2i(0, 4)))
+	var ur: Rect2i = cache[key + "|u"]
+	_grow(c, Rect2i(p + ur.position, ur.size))
 
 static func _heap_draw(c: Dictionary, cx: int, by: int, w: int, kinds: Array, salt: int) -> void:
 	var rows := 2 if w < 14 else 3
@@ -3384,25 +3400,26 @@ static func _heap_draw(c: Dictionary, cx: int, by: int, w: int, kinds: Array, sa
 			x += bw + (hv >> 9) % 2
 			i += 1
 
-## Fallen beam: a 2 px pole with an INK rim and a lit upper edge.
-static func _beam(c: Dictionary, x0: int, y0: int, x1: int, y1: int) -> void:
+## Fallen beam: a 2 px pole with an INK rim and a lit upper edge (burnt: charcoal, a grey ash edge).
+static func _beam(c: Dictionary, x0: int, y0: int, x1: int, y1: int, burnt: bool = false) -> void:
 	_mline(c, x0, y0, x1, y1, 2)
-	_paint(c, P.WOOD[1])
-	_ln(c, x0, y0 - 1, x1, y1 - 1, P.WOOD[2])
+	_paint(c, CHAR[2] if burnt else P.WOOD[1])
+	_ln(c, x0, y0 - 1, x1, y1 - 1, CHAR[4] if burnt else P.WOOD[2])
 
-static func _ruin(c: Dictionary, role: String, t: int) -> void:
+## What every ruin variant of "<role>/<t>" shares, measured once on the intact sprite: its main front face
+## (fx0..fx1, sprite px), whether the body is rectangular (boxy: a roofless room behind it) or round, each
+## column's ground row (overhangs and poles dropped), the room depth D.
+static func _ruin_info(c: Dictionary, role: String, t: int) -> Dictionary:
 	var e: Dictionary = c["out"]["%s/%d" % [role, t]]
 	var src: Image = e["img"]
 	var o: Vector2i = e["origin"]
 	var sz: Vector2i = CD.ROLE_SIZE[role]
 	var org := Vector2i(ML + sz.x * 16, GB)
-	var pos := org - o
 	var w := src.get_width()
 	var h := src.get_height()
 	var id: String = c["id"]
 	var alien: bool = c["alien"]
 	var round := not alien and (t == 0 or (t == 1 and (id == "timber" or id == "stone")))
-	var salt := _sh(role) * 7 + t * 131 + int(c["s"]) * 977
 	# the main front face: longest solid run 8 px above the ground (before doors and windows open up)
 	var data0 := src.get_data()
 	var fx0 := w / 4
@@ -3435,9 +3452,7 @@ static func _ruin(c: Dictionary, role: String, t: int) -> void:
 				s2 -= 1
 			boxy = fx1 - s2 >= 20
 			fx0 = s2 if boxy else fx0
-	var stub: Image = src.duplicate()
-	var data := data0
-	var base0 := _bases(data, w, h, o.y + 1, 27)   # higher things (flags, totem wings, platforms) fall
+	var base0 := _bases(data0, w, h, o.y + 1, 27)   # higher things (flags, totem wings, platforms) fall
 	# overhangs (cap brims, eaves) stand on nothing: drop a column whose ground is well above a
 	# neighbour's within 12 px, then slivers under 3 px (poles)
 	var bmin := h
@@ -3463,6 +3478,49 @@ static func _ruin(c: Dictionary, role: String, t: int) -> void:
 				for q in range(x0r, x):
 					base[q] = -1
 			x0r = -1
+	# the room is as deep as the building looked (half its height): a ruin never outgrows it
+	var D := 0
+	if boxy:
+		var mid := clampi((fx0 + fx1) / 2, 0, w - 1)
+		var tall := 0
+		for x in [fx0 + 4, mid, fx1 - 4]:
+			var xc := clampi(x, 0, w - 1)
+			for y in o.y:
+				if data0[(y * w + xc) * 4 + 3] >= SOLID_A:
+					tall = maxi(tall, o.y - y)
+					break
+		D = clampi(tall / 2, 14, sz.y * 32 - 36)
+	return {"e": e, "src": src, "data": data0, "o": o, "sz": sz, "org": org, "pos": org - o, "w": w, "h": h,
+		"round": round, "boxy": boxy, "fx0": fx0, "fx1": fx1, "base": base, "D": D, "role": role, "t": t,
+		"salt": _sh(role) * 7 + t * 131 + int(c["s"]) * 977}
+
+## One ruin of "<role>/<t>" (header "/r<v>", "/rb<v>"). shape = v % 3: 0 the roofless shell (walls broken
+## along a jagged line; a room / ring / dead patch behind; rubble), 1 one end still stands and the rest caved
+## in (the roof slab down across the room, the heap spilling out of the low end; aliens: a big piece toppled),
+## 2 levelled to the foundation with one corner (aliens: a spire / shard / stalk stump) standing and a young
+## tree in the floor. burnt: the same breaks scorched: soot along every broken top and above the openings,
+## charcoal timber, an ash floor, a burn mark round the foot, all of it darker; a burned house that was
+## levelled keeps only its chimney.
+static func _ruin_v(c: Dictionary, A: Dictionary, v: int, burnt: bool, name: String) -> void:
+	var e: Dictionary = A["e"]
+	var data: PackedByteArray = A["data"]
+	var o: Vector2i = A["o"]
+	var pos: Vector2i = A["pos"]
+	var w: int = A["w"]
+	var h: int = A["h"]
+	var role: String = A["role"]
+	var t: int = A["t"]
+	var id: String = c["id"]
+	var alien: bool = c["alien"]
+	var boxy: bool = A["boxy"]
+	var round: bool = A["round"]
+	var fx0: int = A["fx0"]
+	var fx1: int = A["fx1"]
+	var base: PackedInt32Array = A["base"]
+	var shape: int = ([0, 2, 1][v % 3] as int) if burnt else v % 3
+	var salt: int = int(A["salt"]) + v * 7919 + (4001 if burnt else 0)
+	var hv0 := Px.hash3(salt, v, 5309)
+	var left_hi := hv0 % 2 == 0          # caved / levelled: which end still stands
 	var hc: int
 	var jag := 4
 	if boxy:
@@ -3478,15 +3536,47 @@ static func _ruin(c: Dictionary, role: String, t: int) -> void:
 		elif id == "spore":
 			hc += 3
 	var hcol := _jag_heights(w, hc, jag, salt, id == "crystal")
-	if boxy:
-		for x in range(fx0, mini(fx0 + 5, w)):
-			hcol[x] += 6
-		for x in range(maxi(fx1 - 4, 0), fx1 + 1):
-			hcol[x] += 4
+	var span := maxi(fx1 - fx0, 1)
+	var chimney := false
+	match shape:
+		0:
+			if boxy:
+				for x in range(fx0, mini(fx0 + 5, w)):
+					hcol[x] += 6
+				for x in range(maxi(fx1 - 4, 0), fx1 + 1):
+					hcol[x] += 4
+		1:
+			for x in w:
+				var u := clampf(float(x - fx0) / span, 0.0, 1.0)
+				if not left_hi:
+					u = 1.0 - u
+				var f := 1.3 if u < 0.2 else (0.15 if u > 0.7 else lerpf(1.3, 0.15, (u - 0.2) / 0.5))
+				hcol[x] = maxi(roundi(hcol[x] * f), 2)
+			if boxy:
+				var ex := fx0 if left_hi else maxi(fx1 - 4, 0)
+				for x in range(ex, mini(ex + 5, w)):
+					hcol[x] += 5
+		_:
+			for x in w:
+				hcol[x] = 2 + Px.hash3(x / 3, salt, 61) % 3
+			chimney = burnt and boxy and id != "adobe"
+			if not chimney and not (round and t == 0):
+				var cw := (6 + (hv0 >> 2) % 4) if boxy else (5 + (hv0 >> 2) % 3)
+				var k0: int
+				if boxy or round:
+					k0 = fx0 if left_hi else fx1 - cw + 1
+				else:
+					k0 = (fx0 + fx1) / 2 - cw / 2 + ((hv0 >> 5) % 9 - 4) * span / 10
+				k0 = clampi(k0, 0, maxi(w - cw, 0))
+				var sh := (hc + 4 + (hv0 >> 7) % 6) if boxy else (hc + 2 if round else hc + 6)
+				for x in range(k0, mini(k0 + cw, w)):
+					var inner := (x >= k0 + cw - 2) if (left_hi or not (boxy or round)) else (x < k0 + 2)
+					hcol[x] = sh - Px.hash3(x, salt, 67) % 3 - (4 if inner else 0)
 	var cut := PackedInt32Array()
 	cut.resize(w)
 	for x in w:
 		cut[x] = h if base[x] < 0 else base[x] - hcol[x] + 1
+	var stub: Image = (A["src"] as Image).duplicate()
 	var top := _cut(stub, data, cut)
 	# raised units (further back) keep nothing under their own foot: their baked shadow goes too
 	var gx := 0
@@ -3517,56 +3607,154 @@ static func _ruin(c: Dictionary, role: String, t: int) -> void:
 			elif glow_holes.has(int(d[1])):
 				_remap(stub, d[0], {int(d[1]): HOLE})
 	var kept := stub.get_region(Rect2i(0, top, w, h - top))
-	kept.adjust_bcs(0.92, 1.0, 0.55 if id == "crystal" else 0.75)   # weathered
+	if burnt:
+		kept.adjust_bcs(0.86, 1.05, 0.72)
+		_soot(kept, cut, top, e, salt)
+	else:
+		kept.adjust_bcs(0.92, 1.0, 0.55 if id == "crystal" else 0.75)   # weathered
 	# what lies behind the stub
 	var mid := clampi((fx0 + fx1) / 2, 0, w - 1)
 	var fy := pos.y + (base[mid] if base[mid] >= 0 else o.y - 3)
 	var mats := _mat_of(c, t) if not alien else []
+	if burnt:
+		_scorch_ground(c, pos.x + fx0 - 2, pos.x + fx1 + 3, fy)
 	if boxy:
-		# the room is as deep as the building looked (half its height): a ruin never outgrows it
-		var tall := 0
-		for x in [fx0 + 4, mid, fx1 - 4]:
-			var xc := clampi(x, 0, w - 1)
-			for y in o.y:
-				if data0[(y * w + xc) * 4 + 3] >= SOLID_A:
-					tall = maxi(tall, o.y - y)
-					break
-		var D := clampi(tall / 2, 14, sz.y * 32 - 36)
-		_ruin_room(c, pos.x + fx0, pos.x + fx1 + 1, fy, D, mats, hc, salt)
+		_ruin_room(c, pos.x + fx0, pos.x + fx1 + 1, fy, int(A["D"]), mats, hc, salt, shape, left_hi, burnt)
+		if chimney:
+			_burnt_chimney(c, A, t, fy, hc, left_hi, hv0)
 	elif round:
-		_ruin_ring(c, pos.x + fx0, pos.x + fx1 + 1, fy, mats, hc, t, salt)
+		_ruin_ring(c, pos.x + fx0, pos.x + fx1 + 1, fy, mats, hc, t, salt, shape, left_hi, burnt)
 	else:
-		_ruin_patch(c, pos.x + fx0, pos.x + fx1 + 1, fy, salt, mats)
+		_ruin_patch(c, pos.x + fx0, pos.x + fx1 + 1, fy, salt, mats, shape, burnt)
 	c["im"].blend_rect(kept, Rect2i(0, 0, w, h - top), pos + Vector2i(0, top))
-	_grow(c, Rect2i(pos.x, pos.y + top, w, h - top))
-	if id == "spore":
-		_fallen_caps(c, pos, base, salt)
-	# debris in front
-	var span := maxi(fx1 - fx0, 8)
-	if alien:
-		_alien_debris(c, pos.x + fx0, pos.x + fx1 + 1, fy + 2, salt, 3 if id == "spore" else 2)
-	else:
-		var hx := pos.x + fx0 + 4 + Px.hash3(salt, 3, 71) % maxi(span - 8, 1)
-		_heap(c, hx, fy + 3, 9 + Px.hash3(salt, 4, 71) % 5, [mats[0], mats[0], mats[1]], salt + 5)
-	_emit(c, "%s/%d/r" % [role, t], org)
+	var ur := kept.get_used_rect()            # the sprite is only as big as what is left
+	if ur.has_area():
+		_grow(c, Rect2i(pos + Vector2i(0, top) + ur.position, ur.size))
+	if id == "spore" and shape != 1:
+		_fallen_caps(c, pos, base, salt, ML, ML + int((A["sz"] as Vector2i).x) * 32)
+	_ruin_front(c, A, shape, left_hi, burnt, fy, mats, salt)
+	if burnt:
+		_char_all(c)
+	_emit(c, name, A["org"])
 
-## Roofless rectangular building: dirt floor with weeds and rubble, a jagged back wall, the side walls'
-## broken tops, a fallen beam. x0..x1 = the front face, fy = its foot row (all canvas px).
-static func _ruin_room(c: Dictionary, x0: int, x1: int, fy: int, D: int, mats: Array, hc: int, salt: int) -> void:
+## In front of a ruin's face: rubble (caved: the heap spilling out of the low end with a rafter sticking out
+## of it), loose stones, grass at the foot of the walls; aliens: fragments, the big toppled piece.
+static func _ruin_front(c: Dictionary, A: Dictionary, shape: int, left_hi: bool, burnt: bool, fy: int, mats: Array, salt: int) -> void:
+	var pos: Vector2i = A["pos"]
+	var sz: Vector2i = A["sz"]
+	var x0: int = pos.x + int(A["fx0"])
+	var x1: int = pos.x + int(A["fx1"]) + 1
+	var lo := ML                      # the footprint's columns on the canvas
+	var hi := ML + sz.x * 32
+	var span := maxi(x1 - x0, 8)
+	var id: String = c["id"]
+	if c["alien"]:
+		x0 = maxi(x0, lo + 6)                 # fragments stay on the footprint
+		x1 = maxi(mini(x1, hi - 6), x0 + 8)
+		match shape:
+			1:
+				var lx := (x1 - span / 4) if left_hi else (x0 + span / 4)
+				_alien_fall(c, clampi(lx, lo + 10, hi - 10), fy + 1, 1 if left_hi else -1)
+				_alien_debris(c, x0, x1, fy + 2, salt, 2)
+			2:
+				_alien_debris(c, x0, x1, fy + 2, salt, 4 if span > 30 else 3)
+			_:
+				_alien_debris(c, x0, x1, fy + 2, salt, 3 if id == "spore" else 2)
+	else:
+		var wk := _bk(String(mats[0]), burnt)
+		var rk := _bk(String(mats[1]), burnt)
+		match shape:
+			1:
+				var hw := 22 if span >= 44 else 16
+				var lx := (x1 - span / 5) if left_hi else (x0 + span / 5)
+				lx = clampi(lx, lo + (hw + 8) / 2 - 3, hi - (hw + 8) / 2 + 3)
+				var d := 1 if left_hi else -1
+				_beam(c, lx - 6 * d, fy - 8, lx + 9 * d, fy, burnt)      # a rafter end sticking out of the heap
+				_heap(c, lx, fy + 3, hw, [rk, wk, rk], salt + 5)
+				var sa := clampi(lx + 8 * d, lo + 2, hi - 6)
+				var sb := clampi(lx + 20 * d, lo + 2, hi - 6)
+				_stones(c, mini(sa, sb), maxi(sa, sb) + 4, fy + 4, 3, wk, salt + 6)
+			2:
+				_stones(c, x0 + 2, x1 - 2, fy + 4, 3 + span / 24, wk, salt + 6)
+				if span > 30:
+					var hx := x0 + span / 3 + Px.hash3(salt, 3, 71) % maxi(span / 3, 1)
+					_heap(c, clampi(hx, lo + 10, hi - 10), fy + 3, 8, [wk, rk], salt + 5)
+			_:
+				var hx := x0 + 4 + Px.hash3(salt, 3, 71) % maxi(span - 8, 1)
+				_heap(c, hx, fy + 3, 9 + Px.hash3(salt, 4, 71) % 5, [wk, wk, rk], salt + 5)
+	if not burnt:
+		for k in [2, 2, 3][shape]:
+			var hv := Px.hash3(k, salt, 7121)
+			_tuft(c, x0 + 1 + hv % maxi(span - 7, 1), fy + 1 + (hv >> 9) % 2, hv >> 3)
+
+## Roofless rectangular building: dirt floor (burnt: ash), the back wall, the side walls' broken tops (x0..x1 =
+## the front face, fy its foot row, all canvas px). shape 0: walls standing broken, rubble and a fallen beam;
+## 1: the back wall runs from the standing end down to a stub, the roof slab leans from there onto the floor,
+## the heap lies at the low end; 2: only the foundation course, small heaps, a young tree (burnt: charred
+## posts). Grass tufts on the floor unless burnt.
+static func _ruin_room(c: Dictionary, x0: int, x1: int, fy: int, D: int, mats: Array, hc: int, salt: int, shape: int = 0, left_hi: bool = true, burnt: bool = false) -> void:
 	var yb := fy - D
 	var wk: String = mats[0]
-	var rk: String = mats[1]
+	var hk := _bk(wk, burnt)
+	var hr := _bk(String(mats[1]), burnt)
 	var fw := x1 - x0
-	var fl := _floor_tile(c)
+	var fl := _ash_tile(c) if burnt else _floor_tile(c)
 	var ox := Px.hash3(salt, 0, 13) % 40
 	var oy := Px.hash3(salt, 1, 13) % 40
 	c["im"].blit_rect(fl, Rect2i(ox, oy, mini(fw, 160 - ox), mini(D, 120 - oy)), Vector2i(x0, yb))
 	_grow(c, Rect2i(x0, yb, fw, D))
-	_r(c, x0, yb, fw, 3, P.DIRT[1])
-	_jag_wall(c, x0, x1, yb, maxi(hc - 6, 5), hc + 2, wk, salt + 11, true)
-	# side walls: their broken tops run from the back wall to the front face
-	var hs := hc - 2
+	_r(c, x0, yb, fw, 3, P.GRAVEL[0] if burnt else P.DIRT[1])
+	match shape:
+		1:
+			var a := x0 + fw / 3
+			var b := x0 + fw * 2 / 3
+			var hs := [maxi(hc - 2, 5), hc + 6]
+			var ms := [maxi(hc / 2, 3), maxi(hc - 3, 4)]
+			var ls := [2, 4]
+			var segs := [[x0, a] + (hs if left_hi else ls), [a, b] + ms, [b, x1] + (ls if left_hi else hs)]
+			for k in 3:
+				var sg: Array = segs[k]
+				_jag_wall(c, sg[0], sg[1], yb, sg[2], sg[3], wk, salt + 11 + k, int(sg[3]) <= 4)
+			_side_walls(c, x0, x1, yb, fy, hc - 2, wk, salt, 1 if left_hi else 2)
+			_roof_slab(c, x0, x1, yb, fy, hc, hr, left_hi, burnt)
+			var lx := (x1 - fw / 5) if left_hi else (x0 + fw / 5)
+			_heap(c, lx, yb + D * 2 / 3, 16 if fw < 60 else 22, [hr, hr, hk], salt + 1)
+		2:
+			_jag_wall(c, x0, x1, yb, 2, 4, wk, salt + 11, true)
+			_side_walls(c, x0, x1, yb, fy, 2, wk, salt, 3)
+			_heap(c, x0 + fw / 4 + Px.hash3(salt, 2, 9) % 6, yb + D / 2, 8, [hk, hr], salt + 2)
+			if fw > 36:
+				_heap(c, x1 - fw / 4 - Px.hash3(salt, 3, 9) % 6, yb + D * 3 / 4 + 1, 8, [hk, hk], salt + 3)
+			if burnt:
+				for k in 2 + Px.hash3(salt, 4, 9) % 2:
+					var hv := Px.hash3(k, salt, 919)
+					_char_post(c, x0 + 5 + hv % maxi(fw - 10, 1), yb + 6 + (hv >> 8) % maxi(D - 8, 1), 6 + (hv >> 4) % 7)
+			else:
+				var tx := x0 + fw * (35 + Px.hash3(salt, 5, 9) % 30) / 100
+				_sapling(c, tx, yb + D * 3 / 5, mini(9 + D / 3, 18), salt)
+				if fw > 40:
+					_bush(c, (x0 + 9) if tx > x0 + fw / 2 else (x1 - 10), yb + D / 2, 4, salt)
+		_:
+			_jag_wall(c, x0, x1, yb, maxi(hc - 6, 5), hc + 2, wk, salt + 11, true)
+			_side_walls(c, x0, x1, yb, fy, hc - 2, wk, salt, 3)
+			# rubble on the floor and a fallen beam
+			var hx := x0 + fw / 3 + Px.hash3(salt, 1, 9) % maxi(fw / 3, 1)
+			_heap(c, hx, yb + D * 2 / 3, 10 + fw / 8, [hk, hk, hr], salt + 1)
+			if fw > 40:
+				_heap(c, x0 + 8 + Px.hash3(salt, 2, 9) % 6, yb + D / 2, 8, [hk, hr], salt + 2)
+			var bx := x0 + 6 + Px.hash3(salt, 6, 9) % maxi(fw / 2, 1)
+			_beam(c, bx, yb + 6, mini(bx + fw / 3 + 4, x1 - 4), yb + D * 3 / 4, burnt)
+	if not burnt:
+		for k in [2, 1, 3][shape]:
+			var hv := Px.hash3(k, salt, 7127)
+			_tuft(c, x0 + 3 + hv % maxi(fw - 9, 1), yb + 6 + (hv >> 8) % maxi(D - 8, 1), hv >> 4)
+
+## The side walls' broken tops, running from the back wall (yb) to the front face (fy), hs px up; sides = bit
+## 0 the west wall, bit 1 the east one.
+static func _side_walls(c: Dictionary, x0: int, x1: int, yb: int, fy: int, hs: int, wk: String, salt: int, sides: int) -> void:
 	for side in 2:
+		if sides & (1 << side) == 0:
+			continue
 		var sx := x0 if side == 0 else x1 - 3
 		var y := yb - hs
 		var yend := fy - hs
@@ -3580,13 +3768,45 @@ static func _ruin_room(c: Dictionary, x0: int, x1: int, fy: int, D: int, mats: A
 				_pr(c, sx + 2, y, 1, seg, wk, 0)
 			y += seg + 3 + (hv >> 5) % 4
 			k += 1
-	# rubble on the floor and a fallen beam
-	var hx := x0 + fw / 3 + Px.hash3(salt, 1, 9) % maxi(fw / 3, 1)
-	_heap(c, hx, yb + D * 2 / 3, 10 + fw / 8, [wk, wk, rk], salt + 1)
-	if fw > 40:
-		_heap(c, x0 + 8 + Px.hash3(salt, 2, 9) % 6, yb + D / 2, 8, [wk, rk], salt + 2)
-	var bx := x0 + 6 + Px.hash3(salt, 6, 9) % maxi(fw / 2, 1)
-	_beam(c, bx, yb + 6, mini(bx + fw / 3 + 4, x1 - 4), yb + D * 3 / 4)
+
+## Caved roof: a slab of the roof leaning from the standing end's wall top down onto the floor, a rafter
+## beside it (x0..x1 = the room, yb its back row, fy its front foot).
+static func _roof_slab(c: Dictionary, x0: int, x1: int, yb: int, fy: int, hc: int, kind: String, left_hi: bool, burnt: bool) -> void:
+	var fw := x1 - x0
+	var sw := clampi(fw / 5, 8, 15)
+	var d := 1 if left_hi else -1
+	var ex := (x0 + 2) if left_hi else (x1 - 3)
+	var lx := (x0 + fw * 2 / 5) if left_hi else (x1 - 1 - fw * 2 / 5)
+	var ty := yb - hc - 1
+	var by := fy - 7
+	_mpoly(c, _pv([ex, ty, ex + sw * d, ty + 2, lx + sw * d, by - 5, lx + sw / 2 * d, by, lx, by - 1]))
+	_paint(c, kind, 0 if burnt else -1)
+	var R := _ramp(c, kind)
+	_ln(c, ex, ty, ex + (sw - 1) * d, ty + 2, R[mini(3, R.size() - 1)])
+	for k in 2:                               # torn through
+		var u := 0.3 + 0.32 * k
+		var hx := roundi(lerpf(ex + sw * d * 0.5, lx + sw * d * 0.5, u)) + (k * 2 - 1) * d
+		var hy := roundi(lerpf(ty + 1, by - 2, u))
+		_r(c, hx - 1, hy - 1, 3 + k, 1, P.INK)
+		_r(c, hx - 1, hy, 3 + k, 2, HOLE)
+	_beam(c, ex + (sw + 2) * d, ty + 1, lx + (sw + 3) * d, by - 1, burnt)
+
+## A burned house's chimney, still standing at the back of the levelled room (soot-black mouth, the hearth
+## opening at its foot).
+static func _burnt_chimney(c: Dictionary, A: Dictionary, t: int, fy: int, hc: int, left_hi: bool, hv: int) -> void:
+	var pos: Vector2i = A["pos"]
+	var ck := String(_hs(c, maxi(t, 2)).get("chimk", "stone"))
+	var x := (pos.x + int(A["fx0"]) + 5) if left_hi else (pos.x + int(A["fx1"]) - 11)
+	var by := fy - int(A["D"]) + 8
+	var ch := hc + 10 + hv % 6
+	_block(c, x, by - ch, 7, ch, ck)
+	var R := _ramp(c, ck)
+	_ri(c, x - 1, by - ch - 2, 9, 2, R[1])
+	_r(c, x - 1, by - ch - 2, 9, 1, R[3])
+	_r(c, x, by - ch, 7, 4, CHAR[1])
+	_r(c, x + 2, by - ch + 4, 3, 3, CHAR[1])
+	_r(c, x + 1, by - 7, 5, 1, P.INK)
+	_r(c, x + 1, by - 6, 5, 5, HOLE)
 
 ## A ruin's floor: trodden dirt with weeds and grit (160x120, built once per style, cut from at an offset).
 static func _floor_tile(c: Dictionary) -> Image:
@@ -3611,60 +3831,102 @@ static func _floor_tile(c: Dictionary) -> Image:
 	return im
 
 ## Round hut / tent / dome after a fall: a dark floor ring, the back of the ring broken into stones or
-## leaning posts (hide tents: poles and a collapsed hide on the ground).
-static func _ruin_ring(c: Dictionary, x0: int, x1: int, fy: int, mats: Array, hc: int, t: int, salt: int) -> void:
+## leaning posts (hide tents: poles and a collapsed hide on the ground). shape 1: the ring stands only on the
+## high side, the roof lies in a heap on the other with the rafters leaning across; 2: a low ring of stones /
+## post stumps round a cold hearth, a young tree (burnt: a charred pole). burnt: ash floor, charcoal posts.
+static func _ruin_ring(c: Dictionary, x0: int, x1: int, fy: int, mats: Array, hc: int, t: int, salt: int, shape: int = 0, left_hi: bool = true, burnt: bool = false) -> void:
 	var cx := (x0 + x1) / 2.0
 	var rx := maxf((x1 - x0) / 2.0 - 1.0, 6.0)
 	var ry := clampf(rx * 0.42, 5.0, 14.0)
 	var cy := fy - ry + 2.0
 	_mell(c, cx, cy, rx, ry)
-	_paint(c, P.DIRT[1], 0, false)
+	_paint(c, P.GRAVEL[1] if burnt else P.DIRT[1], 0, false)
 	_mell(c, cx + 1.0, cy + 1.0, rx * 0.7, ry * 0.6)
-	_paint(c, P.DIRT[0], 0, false)
+	_paint(c, P.GRAVEL[0] if burnt else P.DIRT[0], 0, false)
 	var wk: String = mats[0]
 	var hide: bool = wk == "hide"
 	var posts: bool = hide or wk == "plaster" or wk == "reed"
+	var pr: Array = CHAR if burnt else (P.THATCH if wk == "reed" else P.WOOD)
+	var bk := _bk(wk, burnt)
+	var rk := _bk(String(mats[1]), burnt)
+	var d := 1 if left_hi else -1
 	var nb := clampi(roundi(rx / 4.0), 5, 12)
 	for k in nb:
 		var hv := Px.hash3(k, salt, 2203)
 		if hv % 5 == 0:
 			continue
-		var a := PI + PI * (k + 0.5) / nb
+		var u := (k + 0.5) / nb
+		if shape == 1 and ((u > 0.55) if left_hi else (u < 0.45)):
+			continue
+		var a := PI + PI * u
 		var px := roundi(cx + rx * cos(a))
 		var py := roundi(cy + ry * sin(a))
 		if posts:
 			var lean := ((hv >> 4) % 7) - 3
-			_pole(c, px, py, px + lean, py - 6 - (hv >> 8) % 6, P.THATCH if wk == "reed" else P.WOOD, 1)
+			var ph := (6 + (hv >> 8) % 6) if shape != 2 else (2 + (hv >> 8) % 2)
+			_pole(c, px, py, px + lean, py - ph, pr, 1)
 		else:
-			var bh := 3 + (hv >> 4) % maxi(hc - 1, 2)
-			_block(c, px - 2, py - bh, 4 + (hv >> 9) % 2, bh, wk)
-	if hide:
-		# the hide lies in folds on the floor
-		var hx := roundi(cx) - roundi(rx * 0.5)
-		var hy := roundi(cy)
-		_mpoly(c, _pv([hx, hy - 3, hx + rx * 0.6, hy - 5, hx + rx * 1.1, hy - 1, hx + rx * 0.8, hy + 3, hx + 2, hy + 2]))
-		_paint(c, "hide", 0)
-		_ln(c, hx + 4, hy - 2, roundi(hx + rx * 0.7), hy + 1, HIDE[1])
-		_pole(c, roundi(cx - rx * 0.6), roundi(cy + 1), roundi(cx + rx * 0.5), roundi(cy - 4), P.WOOD, 1)
-	else:
-		_heap(c, roundi(cx + rx * 0.3), roundi(cy + 2), 9, [wk, mats[1]] if wk != "plaster" else ["logs", mats[1]], salt + 3)
+			var bh := (3 + (hv >> 4) % maxi(hc - 1, 2)) if shape != 2 else (2 + (hv >> 4) % 2)
+			_block(c, px - 2, py - bh, 4 + (hv >> 9) % 2, bh, bk)
+	match shape:
+		1:
+			var lx := roundi(cx + rx * 0.45 * d)
+			if hide:
+				_hide_fold(c, roundi(lx - rx * 0.55), roundi(cy), rx, burnt)
+			else:
+				_heap(c, lx, roundi(cy + 3), 14, [rk, rk, bk] if wk != "plaster" else [rk, "logs", rk], salt + 3)
+			var hx := roundi(cx - rx * 0.6 * d)
+			for k in 3:
+				_pole(c, hx + k * 2 * d, roundi(cy) - hc - 3 + k * 2, lx + (k - 1) * 4, roundi(cy) + 1, pr, 1)
+		2:
+			var hx := roundi(cx) - 2 * d
+			var hy := roundi(cy) + 1
+			_el(c, hx, hy, 3.5, 2.0, P.GRAVEL[3] if burnt else P.GRAVEL[1])
+			for k in 6:
+				var a2 := TAU * k / 6.0
+				_block(c, roundi(hx + 5 * cos(a2)) - 1, roundi(hy + 2.5 * sin(a2)) - 1, 2, 2, "stone")
+			if burnt:
+				_beam(c, roundi(cx - rx * 0.5), roundi(cy) - 1, roundi(cx + rx * 0.3), roundi(cy) + 2, true)
+			else:
+				_sapling(c, roundi(cx + rx * 0.45 * d), roundi(cy) - 1, 9 + Px.hash3(salt, 2, 9) % 5, salt)
+				_tuft(c, roundi(cx - rx * 0.5 * d) - 2, roundi(cy) + 2, salt + 5)
+		_:
+			if hide:
+				# the hide lies in folds on the floor
+				_hide_fold(c, roundi(cx) - roundi(rx * 0.5), roundi(cy), rx, burnt)
+				_pole(c, roundi(cx - rx * 0.6), roundi(cy + 1), roundi(cx + rx * 0.5), roundi(cy - 4), pr, 1)
+			else:
+				_heap(c, roundi(cx + rx * 0.3), roundi(cy + 2), 9, [bk, rk] if wk != "plaster" else ["logs", rk], salt + 3)
 
-## Alien site after a fall: dead ground, then the husks (the stub is drawn over it).
-static func _ruin_patch(c: Dictionary, x0: int, x1: int, fy: int, salt: int, mats: Array = []) -> void:
+## A collapsed hide lying in folds (hx = its west end, hy its middle row).
+static func _hide_fold(c: Dictionary, hx: int, hy: int, rx: float, burnt: bool) -> void:
+	_mpoly(c, _pv([hx, hy - 3, hx + rx * 0.6, hy - 5, hx + rx * 1.1, hy - 1, hx + rx * 0.8, hy + 3, hx + 2, hy + 2]))
+	_paint(c, "char" if burnt else "hide", 0)
+	_ln(c, hx + 4, hy - 2, roundi(hx + rx * 0.7), hy + 1, CHAR[3] if burnt else HIDE[1])
+
+## Alien site after a fall: dead ground (burnt: ash), then the husks (the stub is drawn over it). shape 2
+## (levelled): more fragments, and life comes back (a young tree, grass, the species' own sprouts).
+static func _ruin_patch(c: Dictionary, x0: int, x1: int, fy: int, salt: int, mats: Array = [], shape: int = 0, burnt: bool = false) -> void:
 	var cx := (x0 + x1) / 2.0
 	var rx := maxf((x1 - x0) / 2.0 + 2.0, 8.0)
 	var ry := clampf(rx * 0.32, 4.0, 12.0)
 	_mell(c, cx, fy - ry + 3.0, rx, ry)
-	_paint(c, P.DIRT[1], 0, false)
+	_paint(c, P.GRAVEL[1] if burnt else P.DIRT[1], 0, false)
 	_mell(c, cx - 2.0, fy - ry + 3.0, rx * 0.6, ry * 0.6)
-	_paint(c, P.DIRT[0], 0, false)
+	_paint(c, P.GRAVEL[0] if burnt else P.DIRT[0], 0, false)
 	if mats.is_empty():
-		_alien_debris(c, x0, x1, roundi(fy - ry * 1.2), salt + 9, 2)
+		_alien_debris(c, x0, x1, roundi(fy - ry * 1.2), salt + 9, 3 if shape == 2 else 2)
 	else:
-		_heap(c, roundi(cx - rx * 0.3), roundi(fy - ry * 0.8), 10, [mats[0], mats[1]], salt + 9)
+		_heap(c, roundi(cx - rx * 0.3), roundi(fy - ry * 0.8), 10, [_bk(String(mats[0]), burnt), _bk(String(mats[1]), burnt)], salt + 9)
+	if burnt:
+		return
+	if shape == 2:
+		_sapling(c, roundi(cx + rx * 0.4), roundi(fy - ry * 0.9), 10 + Px.hash3(salt, 7, 9) % 4, salt)
+		_sprouts(c, x0 + 3, x1 - 3, roundi(fy - ry * 0.6), salt)
+	_tuft(c, roundi(cx - rx * 0.6), roundi(fy - ry * 0.4), salt + 7)
 
 ## Spore ruins: each stalk stump's cap lies rotting on the ground beside it.
-static func _fallen_caps(c: Dictionary, pos: Vector2i, base: PackedInt32Array, salt: int) -> void:
+static func _fallen_caps(c: Dictionary, pos: Vector2i, base: PackedInt32Array, salt: int, lo: int = -BIG, hi: int = BIG) -> void:
 	var w := base.size()
 	var x0r := -1
 	var n := 0
@@ -3678,7 +3940,7 @@ static func _fallen_caps(c: Dictionary, pos: Vector2i, base: PackedInt32Array, s
 				var hv := Px.hash3(x0r, salt, 4447)
 				var r := clampi(rw * 8 / 10 + 3, 6, 15)
 				var side := -1 if hv % 2 == 0 else 1
-				var cx := pos.x + (x0r + x) / 2 + side * (rw / 2 + r / 2)
+				var cx := clampi(pos.x + (x0r + x) / 2 + side * (rw / 2 + r / 2), lo + r - 3, hi - r + 3)   # stays on the footprint
 				var by := pos.y + base[(x0r + x) / 2] + 2 - (hv >> 3) % 3
 				_mhalf(c, cx, by, r, 4 + r / 5)
 				_paint(c, "cap", -1)
@@ -3830,3 +4092,485 @@ static func _rubble_prop(c: Dictionary) -> void:
 	else:
 		_alien_debris(c, x - 8, x + 8, by, int(c["s"]) * 13 + 7, 1)
 	_emit(c, "prop/rubble", Vector2i(x, GB))
+
+# --- Burned ruins ---------------------------------------------------------------------------------------------
+
+const CHAR := [Color("#0d0a10"), Color("#1c1519"), Color("#2e2328"), Color("#463a3c"), Color("#675a58")]   # charcoal
+const SOOT := Color(0.06, 0.04, 0.07)
+const BURNS := ["logs", "planks", "shingle", "dshingle", "thatch", "reed", "hide", "turf"]   # burn to charcoal
+
+## Material of a burned heap / slab: timber, thatch and hide are charcoal now.
+static func _bk(kind: String, burnt: bool) -> String:
+	return "char" if burnt and BURNS.has(kind) else kind
+
+## Soot on a burned stub (kept = the stub's rows from `top` down): black along every column's broken top,
+## fading down the wall, plumes above every opening. Blended through the stub's own alpha (no soot in the air).
+static func _soot(kept: Image, cut: PackedInt32Array, top: int, e: Dictionary, salt: int) -> void:
+	var w := kept.get_width()
+	var h := kept.get_height()
+	var ov := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var a1 := Color(SOOT, 0.85)
+	var a2 := Color(SOOT, 0.55)
+	var a3 := Color(SOOT, 0.3)
+	for x in w:
+		var y0 := cut[x] - top
+		if y0 >= h:
+			continue
+		var hv := Px.hash3(x / 2, salt, 1201)
+		var l1 := 2 + hv % 2
+		var l2 := 3 + (hv >> 3) % 6
+		ov.fill_rect(Rect2i(x, y0, 1, l1), a1)
+		ov.fill_rect(Rect2i(x, y0 + l1, 1, l2), a2)
+		ov.fill_rect(Rect2i(x, y0 + l1 + l2, 1, 2 + (hv >> 7) % 4), a3)
+	var rs: Array = (e["windows"] as Array).duplicate()
+	for d: Array in e["doors"]:
+		rs.append(d[0])
+	for r: Rect2i in rs:
+		if r.end.y <= top:
+			continue
+		var ry := r.position.y - top
+		ov.fill_rect(Rect2i(r.position.x - 1, ry - 5, r.size.x + 2, 5), a2)
+		ov.fill_rect(Rect2i(r.position.x, ry - 9, r.size.x, 4), a3)
+		ov.fill_rect(Rect2i(r.position.x - 1, ry - 1, r.size.x + 2, 1), a1)
+	kept.blend_rect_mask(ov, kept.duplicate(), Rect2i(0, 0, w, h), Vector2i.ZERO)
+
+## Burn mark on the ground round a burned ruin's foot (translucent; drawn first, under everything).
+static func _scorch_ground(c: Dictionary, x0: int, x1: int, fy: int) -> void:
+	_mell(c, (x0 + x1) / 2.0, fy - 2.0, (x1 - x0) / 2.0, 5.0)
+	_paint(c, Color(0.1, 0.06, 0.09, 0.42), 0, false)
+
+## The whole burned ruin a step darker and greyer (one native pass over what was drawn).
+static func _char_all(c: Dictionary) -> void:
+	var im: Image = c["im"]
+	var u: Rect2i = (c["bb"] as Rect2i).intersection(Rect2i(0, 0, im.get_width(), im.get_height()))
+	if not u.has_area():
+		return
+	var sub := im.get_region(u)
+	sub.adjust_bcs(0.88, 1.03, 0.75)
+	im.blit_rect(sub, Rect2i(Vector2i.ZERO, u.size), u.position)
+
+## A burned ruin's floor: grey ash, charcoal bits, cinders (160x120, built once per set like _floor_tile).
+static func _ash_tile(c: Dictionary) -> Image:
+	if c["pats"].has("ashfloor"):
+		return c["pats"]["ashfloor"]
+	var im := Px.img(160, 120)
+	im.fill(P.GRAVEL[2])
+	for k in 560:
+		var hv := Px.hash3(k, 23, c["seed"])
+		var x := hv % 156
+		var y := (hv >> 8) % 118
+		match (hv >> 16) % 8:
+			0, 1: im.fill_rect(Rect2i(x, y, 3, 1), P.GRAVEL[1])
+			2: im.fill_rect(Rect2i(x, y, 2, 1), P.GRAVEL[3])
+			3, 4:
+				im.fill_rect(Rect2i(x, y, 3 + (hv >> 20) % 3, 1), CHAR[1])
+				im.fill_rect(Rect2i(x + 1, y + 1, 2, 1), CHAR[2])
+			5: im.fill_rect(Rect2i(x, y, 2, 1), P.DIRT[1])
+			6: im.fill_rect(Rect2i(x, y, 2, 2), P.GRAVEL[1])
+			_: im.set_pixel(x, y, P.INK_SOFT)
+	c["pats"]["ashfloor"] = im
+	return im
+
+## A charred post still standing in the ashes.
+static func _char_post(c: Dictionary, x: int, by: int, hgt: int) -> void:
+	_ri(c, x, by - hgt, 2, hgt, CHAR[2])
+	_r(c, x, by - hgt + 1, 1, hgt - 2, CHAR[3])
+	_px(c, x + 1, by - hgt, CHAR[1])
+	_px(c, x, by - hgt - 1, P.INK)
+
+# --- Ruin dressing: loose stones, grass, bushes, young trees ----------------------------------------------------
+
+## n loose stones (small blocks of `kind`) scattered over x0..x1, their feet a row or three above by.
+static func _stones(c: Dictionary, x0: int, x1: int, by: int, n: int, kind: String, salt: int) -> void:
+	for k in n:
+		var hv := Px.hash3(k, salt, 2909)
+		var sw := 2 + hv % 3
+		var x := x0 + (hv >> 3) % maxi(x1 - x0 - sw, 1)
+		_block(c, x, by - 3 - (hv >> 9) % 3, sw, 2, kind)
+
+## Grass tuft standing on row by: 3-5 blades side by side, ragged top, lit on the west half, INK rim.
+static func _tuft(c: Dictionary, x: int, by: int, salt: int) -> void:
+	var n := 3 + absi(salt) % 3
+	var hs: Array[int] = []
+	for i in n:
+		var hh := 2 + Px.hash3(i, salt, 73) % 3
+		if i == 0 or i == n - 1:
+			hh = maxi(hh - 1, 2)
+		hs.append(hh)
+		_r(c, x + i - 1, by - hh - 1, 3, hh + 2, P.INK)
+	for i in n:
+		var hh := hs[i]
+		var lit := i < (n + 1) / 2
+		_r(c, x + i, by - hh, 1, hh, P.GRASS[3] if lit else P.GRASS[2])
+		_px(c, x + i, by - 1, P.GRASS[1])
+		if lit:
+			_px(c, x + i, by - hh, P.GRASS[4])
+
+## Young tree: a thin trunk (leaning a little) and a small round crown lit from the top-left, INK rim.
+static func _sapling(c: Dictionary, x: int, by: int, hgt: int, salt: int) -> void:
+	var hv := Px.hash3(salt, hgt, 3557)
+	var r := 4 + hv % 3
+	var lean := (hv >> 3) % 3 - 1
+	_pole(c, x, by, x + lean, by - hgt, P.BARK, 2)
+	var cx := x + lean + 1
+	var cy := by - hgt - r + 3
+	_mell(c, cx, cy, r, r - 1.0)
+	_mell(c, cx + (2 if hv % 2 == 0 else -2), cy + 2.0, r - 1.0, r - 2.0)
+	_paint(c, P.LEAF[2])
+	_el(c, cx - 1.5, cy - 1.0, r - 2.5, r - 3.0, P.LEAF[3])
+	_px(c, cx - 2, cy - 2, P.LEAF[4])
+	_px(c, cx + 1, cy - 1, P.LEAF[4])
+	_r(c, cx - r + 3, cy + r - 3, 2 * r - 5, 1, P.LEAF[1])
+
+## Round bush of three lobes (r ~ 4..6), lit top-left, INK rim; now and then a few flowers.
+static func _bush(c: Dictionary, x: int, by: int, r: int, salt: int) -> void:
+	var hv := Px.hash3(salt, r, 3571)
+	_mell(c, x - r * 0.5, by - r + 1.0, r * 0.8, r - 1.0)
+	_mell(c, x + r * 0.5, by - r + 1.5, r * 0.8, r - 1.5)
+	_mell(c, x + (hv % 3 - 1), by - r - 1.0, r * 0.75, r - 1.0)
+	_paint(c, P.LEAF[2])
+	_el(c, x - r * 0.5 - 0.5, by - r - 0.5, r * 0.45, r * 0.35, P.LEAF[3])
+	_px(c, x - r / 2 - 1, by - r - 1, P.LEAF[4])
+	_r(c, x - r + 2, by - 1, 2 * r - 3, 1, P.LEAF[1])
+	if hv % 3 == 0:
+		_px(c, x + 1, by - r, P.FLOWER[1])
+		_px(c, x + r / 2 + 1, by - 3, P.FLOWER[1])
+		_px(c, x - r / 2, by - 3, P.FLOWER[3])
+
+## New growth on an alien site: young caps (spore), crystal buds (crystal), grass tufts (hive).
+static func _sprouts(c: Dictionary, x0: int, x1: int, by: int, salt: int) -> void:
+	for k in 3:
+		var hv := Px.hash3(k, salt, 3643)
+		var x := x0 + hv % maxi(x1 - x0, 1)
+		var y := by + (hv >> 8) % 4
+		match c["id"]:
+			"spore":
+				_ri(c, x, y - 2, 1, 2, STALK[3])
+				_mhalf(c, x + 0.5, y - 2, 2.5, 2.0)
+				_paint(c, CAP[3])
+				_px(c, x - 1, y - 4, CAP[4])
+			"crystal":
+				_mpoly(c, _pv([x, y - 5, x + 2, y - 1, x, y, x - 2, y - 1]))
+				_paint(c, CRYSTAL[3])
+				_px(c, x - 1, y - 2, CRYSTAL[5])
+			_:
+				_tuft(c, x, y, hv >> 5)
+
+## A big piece of an alien building lying where it fell (hive: a curved shell plate, crystal: a toppled
+## shard, spore: a cap on its side and a length of stalk); d = +1: it fell toward the east.
+static func _alien_fall(c: Dictionary, x: int, by: int, d: int) -> void:
+	match c["id"]:
+		"hive":
+			_mpoly(c, _pv([x - 9 * d, by, x - 7 * d, by - 6, x + d, by - 9, x + 8 * d, by - 6, x + 10 * d, by - 1, x + 2 * d, by + 1]))
+			_paint(c, "plates", 0)
+			_ln(c, x - 6 * d, by - 6, x + d, by - 8, CHITIN[3])
+			_ln(c, x - 4 * d, by - 3, x + 6 * d, by - 4, CHITIN[1])
+			_ln(c, x + 3 * d, by - 7, x + 4 * d, by - 2, P.INK)
+		"crystal":
+			_mpoly(c, _pv([x - 12 * d, by - 1, x - 10 * d, by - 6, x + 9 * d, by - 5, x + 12 * d, by - 1, x + 8 * d, by + 1]))
+			_paint(c, CRYSTAL[1].lerp(ROCK[2], 0.4))
+			_ln(c, x - 9 * d, by - 5, x + 8 * d, by - 4, CRYSTAL[3].lerp(ROCK[3], 0.35))
+			_ln(c, x - 10 * d, by - 2, x + 9 * d, by - 2, CRYSTAL[1].lerp(ROCK[1], 0.5))
+			_px(c, x + 10 * d, by - 3, CRYSTAL[4])
+		_:
+			_block(c, (x - 12) if d > 0 else (x + 4), by - 4, 9, 4, "stalk")
+			_mell(c, x + 3 * d, by - 5, 6, 5)
+			_paint(c, "cap", 0)
+			_el(c, x + 6 * d, by - 5, 2, 3.5, STALK[2])
+			_ln(c, x + 6 * d, by - 8, x + 6 * d, by - 2, STALK[1])
+			_px(c, x + d, by - 8, CAP[3])
+
+# --- Derelict street props -------------------------------------------------------------------------------------
+
+## "prop/debris/<v>" (header): what lies on an abandoned street, low. 0 loose stones, 1 timber (aliens: a big
+## fallen piece), 2 broken goods (a smashed crate, a broken jar, spilled grain; aliens: a split husk), 3 a low
+## heap with a piece of roof on it.
+static func _debris_props(c: Dictionary) -> void:
+	var x := WX + 16
+	var by := GB - 2
+	var id: String = c["id"]
+	var alien: bool = c["alien"]
+	var wk := "stone"
+	var rk := "stone"
+	match id:
+		"hive":
+			wk = "chitin"
+			rk = "plates"
+		"crystal":
+			wk = "rock"
+			rk = "rock"
+		"spore":
+			wk = "stalk"
+			rk = "cap"
+		_:
+			var o := _hs(c, 2)
+			wk = String(o["wall"])
+			rk = String(o.get("roof", "adobe"))
+	for v in DEBRIS_N:
+		var s := int(c["s"]) * 131 + v * 17 + 3
+		var hv := Px.hash3(v, s, 4001)
+		match v % 4:
+			0:
+				_shadow(c, x - 9, x + 9, by + 1, 2)
+				_stones(c, x - 6, x + 8, by - 1, 2, rk if not alien else wk, s + 1)
+				_stones(c, x - 11, x + 11, by + 2, 5, wk, s)
+			1:
+				_shadow(c, x - 10, x + 10, by + 1, 2)
+				if alien:
+					_alien_fall(c, x, by, 1 if hv % 2 == 0 else -1)
+				else:
+					_beam(c, x - 11, by - 2, x + 9, by - 5)
+					_beam(c, x - 6, by - 7, x + 11, by - 1)
+					_stones(c, x - 4, x + 6, by + 2, 2, wk, s)
+			2:
+				_shadow(c, x - 9, x + 9, by + 1, 3)
+				if alien:
+					_husk(c, x - 1, by, s)
+					_alien_debris(c, x - 10, x + 10, by - 1, s, 1)
+				else:
+					_smashed_crate(c, x - 3, by, s)
+			_:
+				_shadow(c, x - 10, x + 10, by + 1, 3)
+				_heap(c, x - 1, by + 1, 12, [wk, wk, rk], s)
+				_mpoly(c, _pv([x + 3, by - 6, x + 9, by - 8, x + 11, by - 5, x + 5, by - 3]))
+				_paint(c, rk, 0)
+				_stones(c, x - 12, x - 6, by + 2, 1, wk, s + 2)
+		_emit(c, "prop/debris/%d" % v, Vector2i(x, GB))
+
+## A smashed crate (lid gone, dark inside, plank ends sticking up), loose planks, a broken jar, spilled grain.
+static func _smashed_crate(c: Dictionary, x: int, by: int, s: int) -> void:
+	_block(c, x - 5, by - 6, 10, 6, "planks")
+	_r(c, x - 4, by - 6, 7, 2, HOLE)
+	_r(c, x + 1, by - 6, 3, 1, P.INK)
+	_px(c, x - 3, by - 7, P.PLANK[3])
+	_px(c, x + 2, by - 7, P.PLANK[2])
+	_ri(c, x + 7, by - 2, 6, 1, P.PLANK[2])
+	_ri(c, x - 13, by - 3, 5, 1, P.PLANK[1])
+	_ri(c, x + 8, by - 6, 2, 2, TERRA[2])
+	_ri(c, x + 11, by - 5, 2, 1, TERRA[1])
+	for k in 5:
+		var hv := Px.hash3(k, s, 4013)
+		_px(c, x - 10 + k * 2 + hv % 2, by - 1 + (hv >> 3) % 2, P.WHEAT[2])
+
+## Alien debris: a pod / geode / puffball split open (dark inside), lit on the west.
+static func _husk(c: Dictionary, x: int, by: int, s: int) -> void:
+	var id: String = c["id"]
+	var k := "chitin" if id == "hive" else ("crystal" if id == "crystal" else "cap")
+	_mhalf(c, x, by, 7, 7)
+	_paint(c, k, 0)
+	_mpoly(c, _pv([x - 2, by - 7, x + 3, by - 7, x + 1, by - 2]))
+	_paint(c, HOLE)
+	var R := _ramp(c, k)
+	_ln(c, x - 5, by - 4, x - 3, by - 6, R[3])
+	if Px.hash3(s, 1, 4017) % 2 == 0:
+		_ln(c, x + 3, by - 5, x + 5, by - 2, P.INK)
+
+## "prop/weeds/<v>" (header): 0 a clump of grass tufts, 1 a bush, 2 a young tree, 3 tall weeds in flower
+## (spore / crystal: young caps / crystal buds among the grass).
+static func _weed_props(c: Dictionary) -> void:
+	var x := WX + 16
+	var by := GB - 3
+	for v in WEEDS_N:
+		var s := int(c["s"]) * 211 + v * 29 + 7
+		var hv := Px.hash3(v, s, 4003)
+		match v % 4:
+			0:
+				_tuft(c, x - 2, by - 3, s + 2)
+				_tuft(c, x - 7, by, s)
+				_tuft(c, x + 1, by + 1, s + 1)
+			1:
+				_shadow(c, x - 7, x + 7, by + 2, 3)
+				_bush(c, x, by + 1, 5 + hv % 2, s)
+				_tuft(c, x + 5, by + 2, s + 1)
+			2:
+				_shadow(c, x - 5, x + 5, by + 2, 2)
+				_sapling(c, x - 1, by + 1, 13 + hv % 5, s)
+				_tuft(c, x - 7, by + 2, s + 1)
+				_tuft(c, x + 2, by + 2, s + 2)
+			_:
+				_tall_weeds(c, x, by + 1, s)
+		_emit(c, "prop/weeds/%d" % v, Vector2i(x, GB))
+
+static func _tall_weeds(c: Dictionary, x: int, by: int, s: int) -> void:
+	var id: String = c["id"]
+	if id == "spore" or id == "crystal":
+		_tuft(c, x - 7, by, s + 3)
+		_sprouts(c, x - 5, x + 6, by - 1, s)
+		_tuft(c, x + 3, by + 1, s + 4)
+		return
+	for k in 3:
+		var hv := Px.hash3(k, s, 4007)
+		var sx := x - 5 + k * 4 + hv % 2
+		var sh := 7 + (hv >> 3) % 5
+		_r(c, sx, by - sh, 1, sh, P.LEAF[1])
+		_px(c, sx - 1, by - sh / 2, P.LEAF[2])
+		_px(c, sx + 1, by - sh / 2 - 2, P.LEAF[2])
+		_ri(c, sx - 1, by - sh - 2, 3, 2, P.FLOWER[(hv >> 6) % 3] if k != 1 else P.BERRY[2])
+	_tuft(c, x - 4, by + 1, s + 3)
+
+# --- Worn and overgrown streets ---------------------------------------------------------------------------------
+
+## Worn ("/w<v>") and overgrown ("/o<v>") copies of the live street tiles (header): paving gone in places
+## (transparent: the terrain shows through), cracks, grass in the joints, grit; overgrown = only a few stones
+## of the paving (patches of the track) left among grass tufts. Every feature wraps mod 32 (tileable).
+static func _street_wear(c: Dictionary) -> void:
+	for g: String in ["road", "road2", "plaza"]:
+		var src: Image = c["out"]["ground/" + g]["img"]
+		if c["id"] == "crystal" and g == "plaza":     # the glowing joints are dead
+			src = src.duplicate()
+			_remap(src, Rect2i(0, 0, 32, 32), _cmap([CRYSTAL_GLOW[0], ROCK[0]]))
+		for v in WEAR_N:
+			for over: bool in [false, true]:
+				var s: int = _sh(g) * 31 + v * 7907 + (3301 if over else 0) + int(c["seed"])
+				var im := _wear_track(src, s, over) if g == "road" else _wear_paving(src, g == "plaza", s, over)
+				_emit_ground(c, "ground/%s/%s%d" % [g, "o" if over else "w", v], im)
+
+static func _wear_paving(src: Image, plaza: bool, s: int, over: bool) -> Image:
+	var cell := 16 if plaza else 8
+	var cells: Array[Vector2i] = []
+	for gy in range(0, 32, cell):
+		for gx in range(0, 32, cell):
+			var ox := (cell / 2) if (gy / cell) % 2 == 1 and not plaza else 0
+			cells.append(Vector2i((gx + ox) % 32, gy))
+	var n := cells.size()
+	var im: Image
+	if over:
+		# a few stones left: copied out of the live tile onto a clear one
+		im = Px.img(32, 32)
+		var kept := 0
+		for i in n:
+			if Px.hash3(i, s, 811) % 100 < (35 if plaza else 24) and kept < n / 3:
+				_wrap_blit(im, src, Rect2i(cells[i], Vector2i(cell, cell)))
+				kept += 1
+		if kept == 0:
+			_wrap_blit(im, src, Rect2i(cells[s % n], Vector2i(cell, cell)))
+	else:
+		im = src.duplicate()
+		if not plaza:
+			var gone := 0
+			for i in n:
+				if Px.hash3(i, s, 811) % 100 < 18:
+					_wrap_fill(im, cells[i].x, cells[i].y, cell, cell, CLEAR)
+					gone += 1
+			if gone == 0:
+				_wrap_fill(im, cells[s % n].x, cells[s % n].y, cell, cell, CLEAR)
+	# bites: corners broken off the slabs, a stone or two's worth of gap
+	for k in (2 if plaza else 1) + (1 if over else 0):
+		var hv := Px.hash3(k, s, 821)
+		var bx := hv % 32
+		var by := (hv >> 5) % 32
+		var bw := 4 + (hv >> 10) % 5
+		var bh := 3 + (hv >> 13) % 4
+		_wrap_fill(im, bx, by, bw, bh, CLEAR)
+		_wrap_fill(im, bx + 2, by + bh, maxi(bw - 3, 1), 2, CLEAR)
+		_wrap_fill(im, bx - 2, by + 1, 2, maxi(bh - 2, 1), CLEAR)
+	for k in (3 if plaza else 2):
+		var hv := Px.hash3(k, s, 831)
+		_wrap_crack(im, hv % 32, (hv >> 5) % 32, 5 + (hv >> 10) % 6, hv >> 14)
+	# grass in the joints (each cell's bottom row / east column is joint)
+	for k in (12 if over else 7):
+		var hv := Px.hash3(k, s, 841)
+		var cl := cells[hv % n]
+		var along := (hv >> 6) % (cell - 1)
+		if (hv >> 4) % 2 == 0:
+			_gblade(im, cl.x + along, cl.y + cell - 1, hv >> 11)
+		else:
+			_gblade(im, cl.x + cell - 1, cl.y + along, hv >> 11)
+	for k in 6:
+		var hv := Px.hash3(k, s, 851)
+		_wrap_px(im, hv % 32, (hv >> 5) % 32, P.GRAVEL[2] if k % 2 == 1 else P.DIRT[1], true)
+	for k in (7 if over else 2):
+		var hv := Px.hash3(k, s, 861)
+		_gtuft(im, hv % 32, (hv >> 5) % 32, hv >> 10)
+	return im
+
+static func _wear_track(src: Image, s: int, over: bool) -> Image:
+	var im: Image
+	if over:
+		# a few patches of the track left in the grass
+		im = Px.img(32, 32)
+		for k in 4:
+			var hv := Px.hash3(k, s, 871)
+			var r := Rect2i(hv % 32, (hv >> 5) % 32, 5 + (hv >> 10) % 6, 3 + (hv >> 13) % 3)
+			_wrap_blit(im, src, r)
+			_wrap_blit(im, src, Rect2i(r.position + Vector2i(1 + (hv >> 16) % 3, r.size.y), Vector2i(maxi(r.size.x - 3, 2), 2)))
+			_wrap_blit(im, src, Rect2i(r.position + Vector2i(1, -1), Vector2i(maxi(r.size.x - 2, 2), 1)))
+	else:
+		# grass has taken bits of it back
+		im = src.duplicate()
+		for k in 3:
+			var hv := Px.hash3(k, s, 881)
+			var bx := hv % 32
+			var by := (hv >> 5) % 32
+			var bw := 4 + (hv >> 10) % 4
+			var bh := 2 + (hv >> 13) % 3
+			_wrap_fill(im, bx, by, bw, bh, CLEAR)
+			_wrap_fill(im, bx + 1, by - 1, bw - 2, 1, CLEAR)
+			_wrap_fill(im, bx + 1, by + bh, bw - 2, 1, CLEAR)
+		for k in 5:
+			var hv := Px.hash3(k, s, 891)
+			_wrap_px(im, hv % 32, (hv >> 5) % 32, P.GRAVEL[2] if k % 2 == 1 else P.GRAVEL[1], true)
+	for k in (6 if over else 3):
+		var hv := Px.hash3(k, s, 861)
+		_gtuft(im, hv % 32, (hv >> 5) % 32, hv >> 10)
+	return im
+
+## fill_rect on a 32x32 tile, wrapping round its edges.
+static func _wrap_fill(im: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+	x = posmod(x, 32)
+	y = posmod(y, 32)
+	for oy in [0, -32]:
+		for ox in [0, -32]:
+			var r := Rect2i(x + ox, y + oy, w, h).intersection(Rect2i(0, 0, 32, 32))
+			if r.has_area():
+				im.fill_rect(r, col)
+
+## Copy rect r of the tileable src to the same place on dst, wrapping round the edges.
+static func _wrap_blit(dst: Image, src: Image, r: Rect2i) -> void:
+	var p := Vector2i(posmod(r.position.x, 32), posmod(r.position.y, 32))
+	for oy in [0, -32]:
+		for ox in [0, -32]:
+			var q := Rect2i(p + Vector2i(ox, oy), r.size).intersection(Rect2i(0, 0, 32, 32))
+			if q.has_area():
+				dst.blit_rect(src, q, q.position)
+
+## One pixel on a 32x32 tile (wrapped); solid_only: only where the tile is not transparent.
+static func _wrap_px(im: Image, x: int, y: int, col: Color, solid_only: bool = false) -> void:
+	x = x & 31
+	y = y & 31
+	if solid_only and im.get_pixel(x, y).a < 0.5:
+		return
+	im.set_pixel(x, y, col)
+
+## A crack wandering east across the paving (only over solid pixels), its lower lip lit.
+static func _wrap_crack(im: Image, x: int, y: int, n: int, hv: int) -> void:
+	for i in n:
+		var px := x & 31
+		var py := y & 31
+		if im.get_pixel(px, py).a > 0.5:
+			im.set_pixel(px, py, P.INK_SOFT)
+			var below := im.get_pixel(px, (py + 1) & 31)
+			if below.a > 0.5 and not _is_ink(below):
+				im.set_pixel(px, (py + 1) & 31, below.lightened(0.12))
+		x += 1
+		match (hv >> (i * 2)) & 3:
+			0: y -= 1
+			1: y += 1
+
+## Grass blade in a joint (2-3 px, dark foot, lit tip).
+static func _gblade(im: Image, x: int, y: int, hv: int) -> void:
+	_wrap_px(im, x, y, P.GRASS[1])
+	_wrap_px(im, x, y - 1, P.GRASS[2] if hv % 2 == 0 else P.GRASS[3])
+	if hv % 3 == 0:
+		_wrap_px(im, x + 1, y, P.GRASS[2])
+
+## Small grass tuft drawn into a ground tile (no rim: ground decoration), wrapped.
+static func _gtuft(im: Image, x: int, y: int, hv: int) -> void:
+	var n := 3 + hv % 2
+	for i in n:
+		var hh := 1 + Px.hash3(i, hv, 73) % 3
+		if i == 0 or i == n - 1:
+			hh = mini(hh, 2)
+		_wrap_px(im, x + i, y, P.GRASS[0])
+		for k in range(1, hh + 1):
+			_wrap_px(im, x + i, y - k, P.GRASS[3] if (k == hh and i < n / 2 + 1) else (P.GRASS[2] if i % 2 == 0 else P.GRASS[1]))
