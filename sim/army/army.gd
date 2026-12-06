@@ -34,6 +34,7 @@ var _lists_dirty := true
 var _pbuf := PackedInt32Array()
 var fac_n := PackedInt32Array()     # live rows per faction (derived)
 var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (refreshed each tick)
+var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 
 func _init() -> void:
@@ -199,13 +200,20 @@ func tick(s) -> void:
 		now = clock
 	clock = now + 1
 	los.begin_tick()
-	for f in AD.FACTION_MAX:
-		var any := 0
-		for g in AD.FACTION_MAX:
-			if fac_n[g] > 0 and AD.hostile(f, g):
-				any = 1
-				break
-		_foe[f] = any
+	var fm := 0
+	for g in AD.FACTION_MAX:
+		if fac_n[g] > 0:
+			fm |= 1 << g
+	if fm != _fmask:
+		# _foe depends only on which factions have rows: recomputed when that set changes
+		_fmask = fm
+		for f in AD.FACTION_MAX:
+			var any := 0
+			for g in AD.FACTION_MAX:
+				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+					any = 1
+					break
+			_foe[f] = any
 	if now % AD.LOD_TICKS == 0:
 		_classify()
 	if _lists_dirty:
