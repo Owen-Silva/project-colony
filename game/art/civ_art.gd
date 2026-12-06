@@ -24,6 +24,16 @@ extends RefCounted
 ##   "ground/road|road2|plaza|field/0|field/1|field/2"  32x32 tileable, origin (0, 0); the atlas
 ##                    gutter round them repeats the tile (mipmaps stay seamless).
 ##   "person/<v>/<f>" v 0..2 variants, f 0..1 walk frames, ~13x20, facing right, origin = feet.
+## Lane civs2 (shrinking towns, fallen civs; windows / smoke / lights always empty):
+##   "<role>/<tech>/a"  ABANDONED "<role>/<tech>": same size and origin (swapped in pixel for pixel), darker and
+##                    greyer, glass dark (humans: boarded; aliens: dead, cracked), doors boarded / sealed,
+##                    holes in the roof (aliens: punctures and cracks), fires out.
+##   "<role>/<tech>/r"  RUIN of it after the civ fell: same footprint and origin convention, roofless broken
+##                    walls of the tier's materials (rectangular buildings: floor, back + side wall stubs),
+##                    rubble, fallen beams; aliens: cracked husks / shattered shards / rotted caps.
+##   "wall/<k>/hr|vr|postr|rubble"  broken h tile (full-height ends: meets an intact h cleanly), v tile
+##                    breached at its south end (end face + rubble), post stub, 1-tile heap of the wall.
+##   "prop/rubble"    1 tile debris heap of the style's main material (where a ruin's prop stood).
 
 const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
@@ -73,8 +83,11 @@ static func build_style(style: int) -> Dictionary:
 	var t0 := Time.get_ticks_usec()
 	var c := _ctx(style)
 	_buildings(c)
+	_derelicts(c)
 	_walls(c)
+	_wall_ruins(c)
 	_props(c)
+	_rubble_prop(c)
 	_grounds(c)
 	_people(c)
 	var out := _pack(c)
@@ -90,7 +103,7 @@ static func _ctx(style: int) -> Dictionary:
 		"acc": _ramp_from(int(st["map"])),
 		"im": Px.img(CW, CH), "sl": _filled(BIG), "sr": _filled(-BIG), "sy": [BIG, -1] as Array[int],
 		"bb": Rect2i(), "pats": {},
-		"win": [], "smoke": [], "lights": [], "out": {}, "ground": {},
+		"win": [], "smoke": [], "lights": [], "doors": [], "fires": [], "out": {}, "ground": {},
 	}
 
 static func _filled(v: int) -> Array[int]:
@@ -673,36 +686,52 @@ static func _emit(c: Dictionary, name: String, origin: Vector2i) -> void:
 	var lights := []
 	for p: Vector2i in c["lights"]:
 		lights.append((p - off).clamp(Vector2i.ZERO, u.size - Vector2i.ONE))
-	c["out"][name] = {"img": spr, "origin": origin - off, "windows": win, "smoke": smoke, "lights": lights}
+	var doors := []
+	for d: Array in c["doors"]:
+		doors.append([Rect2i(d[0].position - off, d[0].size), d[1]])
+	var fires := []
+	for r: Rect2i in c["fires"]:
+		fires.append(Rect2i(r.position - off, r.size))
+	c["out"][name] = {"img": spr, "origin": origin - off, "windows": win, "smoke": smoke, "lights": lights,
+		"doors": doors, "fires": fires}
 	im.fill_rect(u, CLEAR)
 	c["bb"] = Rect2i()
 	c["win"] = []
 	c["smoke"] = []
 	c["lights"] = []
+	c["doors"] = []
+	c["fires"] = []
 
 ## Shelf-pack every sprite (tallest first, then by name) into one atlas, width chosen for the least area.
 static func _pack(c: Dictionary) -> Dictionary:
 	var out: Dictionary = c["out"]
-	var names: Array = out.keys()
-	names.sort_custom(func(a, b):
-		var ha: int = out[a]["img"].get_height()
-		var hb: int = out[b]["img"].get_height()
-		return ha > hb if ha != hb else a < b)
+	# tallest first, then by name: one native sort of "<9999 - height>|<name>" keys
+	var keyed := PackedStringArray()
+	for n: String in out:
+		keyed.append("%04d|%s" % [9999 - (out[n]["img"] as Image).get_height(), n])
+	keyed.sort()
+	var names := PackedStringArray()
+	var sizes: Array[Vector2i] = []
+	for k: String in keyed:
+		var n := k.substr(5)
+		names.append(n)
+		sizes.append((out[n]["img"] as Image).get_size())
 	var best_w := 512
 	var best_area := 1 << 40
-	for aw in [512, 640, 768, 1024]:
-		var hgt := _shelf(out, names, aw, {})
+	var spots: Array[Vector2i] = []
+	for aw in [512, 576, 640, 704, 768, 832, 896, 960, 1024, 1152, 1280, 1536]:
+		var hgt := _shelf(sizes, aw, spots)
 		if aw * hgt < best_area:
 			best_area = aw * hgt
 			best_w = aw
-	var regions := {}
-	var h := _shelf(out, names, best_w, regions)
+	var h := _shelf(sizes, best_w, spots)
 	h = (h + 3) / 4 * 4
 	var atlas := Px.img(best_w, h)
 	var sprites := {}
-	for n: String in names:
+	for i in names.size():
+		var n := names[i]
 		var e: Dictionary = out[n]
-		var r: Rect2i = regions[n]
+		var r := Rect2i(spots[i], sizes[i])
 		var img: Image = e["img"]
 		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
 		if c["ground"].has(n):
@@ -711,17 +740,19 @@ static func _pack(c: Dictionary) -> Dictionary:
 	atlas.generate_mipmaps()
 	return {"image": atlas, "sprites": sprites}
 
-static func _shelf(out: Dictionary, names: Array, aw: int, regions: Dictionary) -> int:
+## Shelf layout of `sizes` (in order) at atlas width aw: fills `spots` with each top-left, returns the height.
+static func _shelf(sizes: Array[Vector2i], aw: int, spots: Array[Vector2i]) -> int:
+	spots.resize(sizes.size())
 	var x := PAD
 	var y := PAD
 	var row_h := 0
-	for n in names:
-		var s: Vector2i = out[n]["img"].get_size()
+	for i in sizes.size():
+		var s := sizes[i]
 		if x + s.x + PAD > aw:
 			x = PAD
 			y += row_h + PAD
 			row_h = 0
-		regions[n] = Rect2i(x, y, s.x, s.y)
+		spots[i] = Vector2i(x, y)
 		x += s.x + PAD
 		row_h = maxi(row_h, s.y)
 	return y + row_h + PAD
@@ -793,6 +824,7 @@ static func _door(c: Dictionary, cx: int, by: int, w: int, h: int, ramp: Array =
 	_r(c, x, top + (w / 3 if arch else 0), 1, h - (w / 3 if arch else 0), ramp[2])
 	if w >= 6:
 		_px(c, x + w - 3, by - h / 2, P.BRASS[3])
+	c["doors"].append([Rect2i(x, top, w, h), 0])
 
 ## Dark doorway with a round top (huts, tents, domes).
 static func _hole(c: Dictionary, cx: int, by: int, w: int, h: int, col: Color = P.INK_SOFT) -> void:
@@ -801,6 +833,7 @@ static func _hole(c: Dictionary, cx: int, by: int, w: int, h: int, col: Color = 
 	_mell(c, x + w / 2.0, by - h + w / 2.0, w / 2.0, w / 2.0)
 	_paint(c, col)
 	_r(c, x + 1, by - h + w / 2, w - 2, 1, P.INK)
+	c["doors"].append([Rect2i(x, by - h, w, h), col.to_rgba32()])
 
 ## Chimney stack with a cap; smoke rises from its top.
 static func _chim(c: Dictionary, x: int, top: int, w: int, h: int, kind: String) -> void:
@@ -847,6 +880,7 @@ static func _fire(c: Dictionary, cx: int, by: int, big: bool = false) -> void:
 	_mpoly(c, _pv([cx - 2, by - 2, cx - 1, by - fh / 2, cx, by - fh + 3, cx + 2, by - 2]))
 	_paint(c, P.FIRE[3], 0, false)
 	_r(c, cx - 1, by - 4, 2, 2, P.FIRE[4])
+	c["fires"].append(Rect2i(cx - 4, by - fh, 9, fh - 1))
 	for k in [-1, 1]:
 		var sx: int = cx + roundi(rx) * k
 		_ri(c, sx - 1, by - 1, 3, 2, P.STONE[2])
@@ -2795,3 +2829,928 @@ static func _myco(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
 	_el(c, x + 3, by - 15, 1.2, 1, STALK[3])
 	if v == 1:
 		_lantern(c, x + 5, by - 9, 2)
+
+# === DERELICT (lane civs2): abandoned houses of a shrinking town, ruins of a fallen civ ====================
+# Built from the emitted sprites (c.out) after each family is drawn: abandoned = a recoloured copy (native
+# Image ops; per-pixel work only inside recorded windows / doors / fires and a few roof holes); ruins = the
+# building cut low along a jagged line (each column measured from its own ground, so back units keep a
+# stub too), the cut edge re-inked and lit, composed on the canvas over a floor / back wall / rubble.
+
+const SOLID_A := 230                 # alpha byte at or above which a pixel is solid (baked shadows are not)
+const HOLE := Color("#281d33")       # inside of a hole / an empty room seen through a gap
+
+## Every building's "/a" and "/r" variant.
+static func _derelicts(c: Dictionary) -> void:
+	for role: String in CD.ROLES:
+		for t in CD.TECH_MAX + 1:
+			_abandoned(c, "%s/%d" % [role, t], t)
+			_ruin(c, role, t)
+
+static func _cmap(pairs: Array) -> Dictionary:
+	var d := {}
+	for i in range(0, pairs.size(), 2):
+		d[(pairs[i] as Color).to_rgba32()] = pairs[i + 1]
+	return d
+
+## Recolour the pixels of `im` inside `r` whose exact colour is a key of `m` (rgba32 -> Color).
+static func _remap(im: Image, r: Rect2i, m: Dictionary) -> void:
+	r = r.intersection(Rect2i(Vector2i.ZERO, im.get_size()))
+	if not r.has_area():
+		return
+	var sub := im.get_region(r)
+	var d := sub.get_data()
+	var hit := false
+	for i in range(0, d.size(), 4):
+		var k := d[i] << 24 | d[i + 1] << 16 | d[i + 2] << 8 | d[i + 3]
+		if m.has(k):
+			var col: Color = m[k]
+			d[i] = col.r8
+			d[i + 1] = col.g8
+			d[i + 2] = col.b8
+			d[i + 3] = col.a8
+			hit = true
+	if hit:
+		im.blit_rect(Image.create_from_data(r.size.x, r.size.y, false, Image.FORMAT_RGBA8, d), Rect2i(Vector2i.ZERO, r.size), r.position)
+
+## Glass and glow colours -> dead ones (humans: a dark room; aliens: dull shell / crystal / rock).
+static func _dead_map(c: Dictionary) -> Dictionary:
+	var g := _glass(c)
+	var d: Array
+	match c["id"]:
+		"hive": d = [CHITIN[0], CHITIN[0], CHITIN[1], CHITIN[2]]
+		"crystal": d = [CRYSTAL[0], CRYSTAL[0], CRYSTAL[1], CRYSTAL[2]]
+		"spore": d = [ROCK[0], ROCK[0], ROCK[1], ROCK[2]]
+		_: d = [P.INK, P.INK, HOLE, P.INK_SOFT]
+	var pairs := [g[0], d[0], g[1], d[1], g[2], d[2], g[3], d[3]]
+	if not c["alien"]:
+		pairs.append_array([P.FIRE[0], P.INK, P.EMBER, P.INK_SOFT, P.GLOW, P.INK_SOFT])
+	return _cmap(pairs)
+
+## Put out a fire pit: the flame above the logs goes, the embers turn to ash.
+static func _douse(im: Image, f: Rect2i) -> void:
+	var gone := {}
+	var ash := {}
+	for k in P.FIRE.size():
+		gone[(P.FIRE[k] as Color).to_rgba32()] = CLEAR
+		ash[(P.FIRE[k] as Color).to_rgba32()] = P.GRAVEL[1] if k < 3 else P.GRAVEL[2]
+	_remap(im, Rect2i(f.position, Vector2i(f.size.x, maxi(f.size.y - 3, 0))), gone)
+	_remap(im, Rect2i(f.position.x, f.end.y - 3, f.size.x, 3), ash)
+
+static func _sol(data: PackedByteArray, w: int, x: int, y: int) -> bool:
+	return data[(y * w + x) * 4 + 3] >= SOLID_A
+
+static func _is_ink(col: Color) -> bool:
+	var k := col.to_rgba32()
+	return k == P.INK.to_rgba32() or k == P.INK_SOFT.to_rgba32()
+
+## Area all solid, no outline (9 samples): room for a roof hole.
+static func _solid_area(data: PackedByteArray, w: int, h: int, r: Rect2i, ink: int) -> bool:
+	if r.position.x < 1 or r.position.y < 1 or r.end.x >= w - 1 or r.end.y >= h - 1:
+		return false
+	for sy in 3:
+		for sx in 3:
+			var x := r.position.x + (r.size.x - 1) * sx / 2
+			var y := r.position.y + (r.size.y - 1) * sy / 2
+			var i := (y * w + x) * 4
+			if data[i + 3] < SOLID_A:
+				return false
+			if (data[i] << 24 | data[i + 1] << 16 | data[i + 2] << 8 | data[i + 3]) == ink:
+				return false
+	return true
+
+# --- Abandoned ----------------------------------------------------------------------------------------------
+
+static func _abandoned(c: Dictionary, name: String, t: int) -> void:
+	var e: Dictionary = c["out"][name]
+	var im: Image = (e["img"] as Image).duplicate()
+	var w := im.get_width()
+	var h := im.get_height()
+	var alien: bool = c["alien"]
+	var dead := _dead_map(c)
+	for f: Rect2i in e["fires"]:
+		_douse(im, f)
+	for p: Vector2i in e["lights"]:
+		_remap(im, Rect2i(p - Vector2i(5, 7), Vector2i(11, 10)), dead)
+	for r: Rect2i in e["windows"]:
+		if alien or r.size.y >= 2 * r.size.x:
+			_remap(im, r, dead)
+		else:
+			im.fill_rect(r, HOLE)
+			im.fill_rect(Rect2i(r.position.x + r.size.x / 2, r.position.y, r.size.x - r.size.x / 2, r.size.y), P.INK)
+	var seal: Color = {"hive": CHITIN[2], "crystal": CRYSTAL[1], "spore": STALK[1]}.get(c["id"], HOLE)
+	for d: Array in e["doors"]:
+		if int(d[1]) != 0 and (alien or int(d[1]) != P.INK_SOFT.to_rgba32()):
+			_remap(im, d[0], {int(d[1]): seal})
+	# roof holes: chosen on the original colours (above every window and door), drawn after the grading
+	var holes := _roof_spots(c, im, e, t)
+	im.adjust_bcs(0.8, 1.0, 0.58)
+	for r: Rect2i in e["windows"]:
+		if alien:
+			if r.size.x >= 4 and r.size.y >= 4:
+				_crack_line(im, r.position + Vector2i(1, 0), r.end - Vector2i(2, 1))
+		else:
+			_stamp(c, im, r, false)
+	for d: Array in e["doors"]:
+		var r: Rect2i = d[0]
+		if alien:
+			_crack_line(im, Vector2i(r.position.x + r.size.x / 2, r.position.y + 2), Vector2i(r.position.x + r.size.x / 2 - 1, r.end.y - 1))
+		elif t > 0:
+			_stamp(c, im, r, true)
+	var k := 0
+	for r: Rect2i in holes:
+		if alien:
+			_puncture(im, r.get_center(), Px.hash3(k, w, c["seed"]))
+		else:
+			_roof_hole(im, r, Px.hash3(k, h, c["seed"]), t)
+		k += 1
+	c["out"][name + "/a"] = {"img": im, "origin": e["origin"], "windows": [], "smoke": [], "lights": [], "doors": [], "fires": []}
+
+## 1-2 hole rects on the roof: above every window and door, on solid non-outline pixels.
+static func _roof_spots(c: Dictionary, im: Image, e: Dictionary, t: int) -> Array:
+	var w := im.get_width()
+	var h := im.get_height()
+	var data := im.get_data()
+	var zb := h * 11 / 20
+	for r: Rect2i in e["windows"]:
+		zb = mini(zb, r.position.y - 3)
+	for d: Array in e["doors"]:
+		zb = mini(zb, (d[0] as Rect2i).position.y - 3)
+	var out := []
+	var want := 1 if w < 64 else 2
+	var ink := P.INK.to_rgba32()
+	var small: bool = c["alien"] or t == 0
+	for k in 16:
+		if out.size() >= want:
+			break
+		var hv := Px.hash3(k, w * 131 + h, c["seed"] + 77)
+		var hw := (4 + hv % 3) if small else (6 + hv % 4)
+		var hh := (4 + (hv >> 3) % 3) if small else (4 + (hv >> 3) % 2)
+		if zb - hh - 4 <= 2:
+			break
+		var r := Rect2i(2 + (hv >> 5) % maxi(w - hw - 4, 1), 2 + (hv >> 12) % maxi(zb - hh - 4, 1), hw, hh)
+		if not _solid_area(data, w, h, r.grow(1), ink):
+			continue
+		var clash := false
+		for o: Rect2i in out:
+			if o.grow(4).intersects(r):
+				clash = true
+		if not clash:
+			out.append(r)
+	return out
+
+## Hole in a roof: dark gap, INK upper rim, the broken edge below it catching the light, rafters across
+## (tier 0 tents: a tear with a pole behind it).
+static func _roof_hole(im: Image, r: Rect2i, salt: int, t: int) -> void:
+	var x := r.position.x
+	var y := r.position.y
+	var w := r.size.x
+	var h := r.size.y
+	for yy in h:
+		var hv := Px.hash3(yy, salt, 5)
+		var mid := yy > 0 and yy < h - 1
+		var l: int = [2, 1, 0, 0, 1, 1][mini(yy, 5)] + (hv % 2 if mid else 0)
+		var rr: int = [1, 0, 0, 1, 2, 2][mini(yy, 5)] + ((hv >> 2) % 2 if mid else 0)
+		if yy == h - 1:
+			l += 1
+		var a := x + l
+		var b := x + w - rr
+		if b <= a:
+			continue
+		Px.rect(im, a, y + yy, b - a, 1, P.INK if yy == 0 else HOLE)
+		Px.put(im, a - 1, y + yy, P.INK)
+		if yy == h - 1:
+			for xx in range(a, b):
+				if Px.inside(im, xx, y + h):
+					var col := im.get_pixel(xx, y + h)
+					if col.a > 0.9 and not _is_ink(col):
+						im.set_pixel(xx, y + h, col.lightened(0.28))
+	var beam: Color = P.WOOD[1].darkened(0.15)
+	if t == 0:
+		Px.line(im, x + w / 2, y, x + w / 2 - 1, y + h - 1, beam)
+	else:
+		Px.line(im, x + w / 2, y, x + w / 2 - 1, y + h - 1, beam)
+		if w >= 8:
+			Px.line(im, x + 1, y + h / 2, x + w / 2 - 1, y + h / 2, beam)
+
+## Alien shell puncture: a dark core with cracks running out of it.
+static func _puncture(im: Image, p: Vector2i, salt: int) -> void:
+	Px.rect(im, p.x - 1, p.y - 1, 3, 2, P.INK)
+	Px.put(im, p.x, p.y + 1, HOLE)
+	if Px.inside(im, p.x, p.y + 2):
+		var col := im.get_pixel(p.x, p.y + 2)
+		if col.a > 0.9:
+			im.set_pixel(p.x, p.y + 2, col.lightened(0.3))
+	var dirs := [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(-1, 1), Vector2i(-1, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1)]
+	for k in 3:
+		var hv := Px.hash3(k, salt, 911)
+		var d: Vector2i = dirs[(hv + k * 3) % 8]
+		var q := p + d * 2
+		for s in 3 + (hv >> 4) % 4:
+			if not Px.inside(im, q.x, q.y) or im.get_pixel(q.x, q.y).a < 0.9:
+				break
+			im.set_pixel(q.x, q.y, P.INK)
+			q += d
+			if (hv >> (6 + s)) & 1 == 1:
+				q += Vector2i(d.y, d.x) if s % 2 == 0 else -Vector2i(d.y, d.x)
+
+## A 1 px crack between two points, only over solid pixels.
+static func _crack_line(im: Image, a: Vector2i, b: Vector2i) -> void:
+	var n := maxi(absi(b.x - a.x), absi(b.y - a.y))
+	for i in n + 1:
+		var x := a.x + roundi(float(b.x - a.x) * i / maxf(n, 1))
+		var y := a.y + roundi(float(b.y - a.y) * i / maxf(n, 1))
+		if i % 3 == 1:
+			x += 1
+		if Px.inside(im, x, y) and im.get_pixel(x, y).a > 0.9:
+			im.set_pixel(x, y, P.INK)
+
+## Boards over a window / door of size r.size: drawn once per (kind, size) on a clear stamp with a 2 px margin,
+## then copied on (blit_rect_mask: the planks' exact pixels, the rest untouched).
+static func _stamp(c: Dictionary, im: Image, r: Rect2i, door: bool) -> void:
+	var key := "%s|%d|%d" % ["bdoor" if door else "bwin", r.size.x, r.size.y]
+	var cache: Dictionary = c["pats"]
+	var st: Image = cache.get(key)
+	if st == null:
+		st = Image.create_empty(r.size.x + 4, r.size.y + 4, false, Image.FORMAT_RGBA8)
+		if door:
+			_board_door(st, Rect2i(Vector2i(2, 2), r.size))
+		else:
+			_board_window(st, Rect2i(Vector2i(2, 2), r.size))
+		cache[key] = st
+	im.blit_rect_mask(st, st, Rect2i(Vector2i.ZERO, st.get_size()), r.position - Vector2i(2, 2))
+
+## Window boarded up: a diagonal plank (and a cross plank on tall windows), small ones a flat plank.
+static func _board_window(im: Image, r: Rect2i) -> void:
+	var lo: Color = P.WOOD[1]
+	var hi: Color = P.WOOD[2].darkened(0.08)
+	var x := r.position.x
+	var y := r.position.y
+	if r.size.x >= 5 and r.size.y >= 5:
+		Px.line(im, x - 1, y + 1, r.end.x, r.end.y - 2, hi)
+		Px.line(im, x - 1, y + 2, r.end.x, r.end.y - 1, lo)
+		if r.size.y >= 9:
+			Px.rect(im, x - 1, y + r.size.y - 4, r.size.x + 2, 1, hi)
+			Px.rect(im, x - 1, y + r.size.y - 3, r.size.x + 2, 1, lo)
+	else:
+		Px.rect(im, x - 1, y + r.size.y / 2 - 1, r.size.x + 2, 1, hi)
+		Px.rect(im, x - 1, y + r.size.y / 2, r.size.x + 2, 1, lo)
+
+## Door boarded up: planks across (the lower one aslant), nail heads.
+static func _board_door(im: Image, r: Rect2i) -> void:
+	var lo: Color = P.WOOD[1]
+	var hi: Color = P.WOOD[2].darkened(0.08)
+	var x := r.position.x - 1
+	var w := r.size.x + 2
+	var y1 := r.position.y + maxi(r.size.y / 4, 2)
+	Px.rect(im, x - 1, y1 - 1, w + 2, 1, P.INK)
+	Px.rect(im, x, y1, w, 1, hi)
+	Px.rect(im, x, y1 + 1, w, 1, lo)
+	Px.rect(im, x - 1, y1 + 2, w + 2, 1, P.INK)
+	var y2 := r.end.y - maxi(r.size.y / 3, 3)
+	Px.line(im, x, y2 + 1, x + w - 1, y2 - 2, hi)
+	Px.line(im, x, y2 + 2, x + w - 1, y2 - 1, lo)
+	Px.line(im, x, y2 + 3, x + w - 1, y2, P.INK)
+	Px.put(im, x + 1, y1, P.METAL[2])
+	Px.put(im, x + w - 2, y1, P.METAL[2])
+
+# --- Ruins --------------------------------------------------------------------------------------------------
+
+## Wall / roof material of a human building at a tier (what its ruin is made of).
+static func _mat_of(c: Dictionary, t: int) -> Array:
+	if t >= 2:
+		var o := _hs(c, t)
+		return [String(o["wall"]), String(o.get("roof", "adobe"))]
+	if t == 1:
+		var o1 := _o1(c)
+		return [String(o1["wall"]), String(o1.get("roof", _hroof(c, 1)))]
+	return [_hwall(c, 0), _hroof(c, 0)]
+
+## Per column: the lowest solid row within `depth` rows above row `from` (-1: nothing stands there).
+static func _bases(data: PackedByteArray, w: int, h: int, from: int, depth: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(w)
+	var y0 := mini(from, h - 1)
+	var ylo := maxi(from - depth, 0)
+	var w4 := w * 4
+	for x in w:
+		out[x] = -1
+		var i := (y0 * w + x) * 4 + 3
+		var y := y0
+		while y >= ylo:
+			if data[i] >= SOLID_A:
+				out[x] = y
+				break
+			y -= 1
+			i -= w4
+	return out
+
+## max(a[x - r .. x + r]) for every x (van Herk / Gil-Werman: blocks of 2r + 1, prefix and suffix maxima).
+static func _win_max(a: PackedInt32Array, r: int) -> PackedInt32Array:
+	var n := a.size()
+	var k := 2 * r + 1
+	var m := n + 2 * r
+	var pre := PackedInt32Array()
+	var suf := PackedInt32Array()
+	pre.resize(m)
+	suf.resize(m)
+	for i in m:
+		var v := a[i - r] if i >= r and i - r < n else -1
+		pre[i] = v if i % k == 0 else maxi(pre[i - 1], v)
+	for i in range(m - 1, -1, -1):
+		var v := a[i - r] if i >= r and i - r < n else -1
+		suf[i] = v if i % k == k - 1 or i == m - 1 else maxi(suf[i + 1], v)
+	var out := PackedInt32Array()
+	out.resize(n)
+	for x in n:
+		out[x] = maxi(suf[x], pre[mini(x + k - 1, m - 1)])
+	return out
+
+## Jagged heights: groups of 2-4 columns at hc +- jag, a deep notch now and then; slope != 0 tilts the
+## groups (shattered crystal).
+static func _jag_heights(w: int, hc: int, jag: int, salt: int, slope: bool = false) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(w)
+	var x := 0
+	var g := 0
+	while x < w:
+		var hv := Px.hash3(g, salt, 3301)
+		var gw := 2 + hv % 3
+		var gh := hc + (hv >> 4) % (2 * jag + 1) - jag
+		if (hv >> 9) % 9 == 0:
+			gh = maxi(hc / 2, 2)
+		var sl := ((hv >> 13) % 5) - 2 if slope else 0
+		for k in gw:
+			if x + k < w:
+				out[x + k] = maxi(gh + sl * k, 2)
+		x += gw
+		g += 1
+	return out
+
+## Cut `im` (in place) to `cut[x]` = first kept row per column; re-ink the cut edge (top and steps) and
+## light the broken top. `data` = im's bytes before the cut. Returns the topmost kept row.
+static func _cut(im: Image, data: PackedByteArray, cut: PackedInt32Array) -> int:
+	var w := im.get_width()
+	var h := im.get_height()
+	var top := h
+	var gx := 0
+	for x in w + 1:
+		if x < w:
+			cut[x] = clampi(cut[x], 0, h)
+			top = mini(top, cut[x])
+		if x == w or cut[x] != cut[gx]:
+			if cut[gx] > 0:
+				im.fill_rect(Rect2i(gx, 0, x - gx, cut[gx]), CLEAR)
+			gx = x
+	var ink := P.INK
+	var w4 := w * 4
+	for x in w:
+		var cy := cut[x]
+		if cy <= 0 or cy >= h:
+			continue
+		var i := (cy * w + x) * 4
+		if data[i + 3] >= SOLID_A and data[i + 3 - w4] >= SOLID_A:
+			im.set_pixel(x, cy - 1, ink)
+			if data[i] != 0x1d or data[i + 1] != 0x17:          # not INK: the broken top catches the light
+				im.set_pixel(x, cy, Color8(data[i], data[i + 1], data[i + 2]).lightened(0.22))
+			var j := i + w4
+			if cy + 1 < h and data[j + 3] >= SOLID_A and (data[j] != 0x1d or data[j + 1] != 0x17):
+				im.set_pixel(x, cy + 1, Color8(data[j], data[j + 1], data[j + 2]).lightened(0.08))
+		if x > 0 and cut[x - 1] < cy:
+			for y in range(maxi(cut[x - 1], 0), cy):
+				var k := (y * w + x) * 4 + 3
+				if data[k - 4] >= SOLID_A and data[k] >= SOLID_A:
+					im.set_pixel(x, y, ink)
+		if x + 1 < w and cut[x + 1] < cy:
+			for y in range(maxi(cut[x + 1], 0), cy):
+				var k := (y * w + x) * 4 + 3
+				if data[k + 4] >= SOLID_A and data[k] >= SOLID_A:
+					im.set_pixel(x, y, ink)
+	return mini(top, h - 1)
+
+## Jagged wall face standing on row `by` (INK below it), lit broken top, grime at the foot, a gap or two.
+static func _jag_wall(c: Dictionary, x0: int, x1: int, by: int, hlo: int, hhi: int, kind: String, salt: int, gaps: bool) -> void:
+	var xs: Array[int] = []
+	var hs: Array[int] = []
+	var x := x0
+	var g := 0
+	while x < x1:
+		var hv := Px.hash3(g, salt, 4241)
+		var gw := mini(2 + hv % 4, x1 - x)
+		var gh := hlo + (hv >> 3) % maxi(hhi - hlo + 1, 1)
+		if gaps and g > 1 and x + gw < x1 - 4 and (hv >> 8) % 6 == 0:
+			gh = 0
+		elif (hv >> 11) % 6 == 0:
+			gh = maxi(hlo / 2, 2)
+		xs.append(x)
+		hs.append(gh)
+		x += gw
+		g += 1
+	xs.append(x1)
+	# INK silhouette (each group's box grown by 1), then the face, carved down to each group's height
+	var im: Image = c["im"]
+	for i in hs.size():
+		if hs[i] > 0:                  # (the bounds grow once, below: they cover every box)
+			im.fill_rect(Rect2i(xs[i] - 1, by - hs[i] - 3, xs[i + 1] - xs[i] + 2, hs[i] + 4), P.INK)
+	var hmax := 0
+	for v in hs:
+		hmax = maxi(hmax, v)
+	var pf := _pat(c, kind, 0)
+	var pl := _pat(c, kind, 1)
+	var ytop := by - hmax - 2
+	var face := Image.create_empty(x1 - x0, hmax + 2, false, Image.FORMAT_RGBA8)
+	face.blit_rect(pf, Rect2i(x0, ytop, x1 - x0, hmax + 2), Vector2i.ZERO)
+	face.blit_rect(_pat(c, kind, -1), Rect2i(x0, by - 2, x1 - x0, 2), Vector2i(0, hmax))
+	for i in hs.size():
+		var gx := xs[i] - x0
+		var gw := xs[i + 1] - xs[i]
+		var gh := hs[i]
+		if gh <= 0:
+			face.fill_rect(Rect2i(gx, 0, gw, hmax + 2), CLEAR)
+			continue
+		face.fill_rect(Rect2i(gx, 0, gw, hmax - gh), CLEAR)
+		face.blit_rect(pl, Rect2i(xs[i], ytop, gw, 2), Vector2i(gx, hmax - gh))
+	im.blend_rect(face, Rect2i(0, 0, x1 - x0, hmax + 2), Vector2i(x0, ytop))
+	_grow(c, Rect2i(x0 - 1, ytop - 1, x1 - x0 + 2, hmax + 4))
+
+## Mound of small blocks (rubble) centred on cx standing on by; kinds = materials mixed in. Drawn once per
+## (kinds, width class, variant) on a scratch canvas and stamped after that.
+static func _heap(c: Dictionary, cx: int, by: int, w: int, kinds: Array, salt: int) -> void:
+	w = 8 if w < 10 else (12 if w < 14 else (16 if w < 19 else 22))
+	var key := "heap|%s|%d|%d" % [",".join(PackedStringArray(kinds)), w, absi(salt) % 3]
+	var cache: Dictionary = c["pats"]
+	if not cache.has(key):
+		var im0: Image = c["im"]
+		var bb0: Rect2i = c["bb"]
+		c["im"] = Px.img(w + 8, 16)
+		c["bb"] = Rect2i()
+		_heap_draw(c, (w + 8) / 2, 15, w, kinds, salt)
+		cache[key] = c["im"]
+		c["im"] = im0
+		c["bb"] = bb0
+	var img: Image = cache[key]
+	var p := Vector2i(cx - (w + 8) / 2, by - 15)
+	c["im"].blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), p)
+	_grow(c, Rect2i(p + Vector2i(0, 4), img.get_size() - Vector2i(0, 4)))
+
+static func _heap_draw(c: Dictionary, cx: int, by: int, w: int, kinds: Array, salt: int) -> void:
+	var rows := 2 if w < 14 else 3
+	for r in rows:
+		var rw := w - r * w / (rows + 1)
+		var y := by - 3 - r * 2
+		var x := cx - rw / 2
+		var i := 0
+		while x < cx + rw / 2:
+			var hv := Px.hash3(r * 17 + i, salt, 607)
+			var bw := mini(3 + hv % 3, cx + rw / 2 - x + 1)
+			var kind: String = kinds[(hv >> 4) % kinds.size()]
+			_block(c, x, y - (hv >> 7) % 2, maxi(bw, 2), 3, kind)
+			x += bw + (hv >> 9) % 2
+			i += 1
+
+## Fallen beam: a 2 px pole with an INK rim and a lit upper edge.
+static func _beam(c: Dictionary, x0: int, y0: int, x1: int, y1: int) -> void:
+	_mline(c, x0, y0, x1, y1, 2)
+	_paint(c, P.WOOD[1])
+	_ln(c, x0, y0 - 1, x1, y1 - 1, P.WOOD[2])
+
+static func _ruin(c: Dictionary, role: String, t: int) -> void:
+	var e: Dictionary = c["out"]["%s/%d" % [role, t]]
+	var src: Image = e["img"]
+	var o: Vector2i = e["origin"]
+	var sz: Vector2i = CD.ROLE_SIZE[role]
+	var org := Vector2i(ML + sz.x * 16, GB)
+	var pos := org - o
+	var w := src.get_width()
+	var h := src.get_height()
+	var id: String = c["id"]
+	var alien: bool = c["alien"]
+	var round := not alien and (t == 0 or (t == 1 and (id == "timber" or id == "stone")))
+	var salt := _sh(role) * 7 + t * 131 + int(c["s"]) * 977
+	# the main front face: longest solid run 8 px above the ground (before doors and windows open up)
+	var data0 := src.get_data()
+	var fx0 := w / 4
+	var fx1 := w * 3 / 4
+	var ry := clampi(o.y - 8, 0, h - 1)
+	var run := 0
+	var best := 0
+	for x in w + 1:
+		if x < w and _sol(data0, w, x, ry):
+			run += 1
+		else:
+			if run > best:
+				best = run
+				fx0 = x - run
+				fx1 = x - 1
+			run = 0
+	# a rectangular body (straight walls 18 px up at both ends of the face) gets a roofless room
+	var ry2 := clampi(o.y - 18, 0, h - 1)
+	var boxy := false
+	if not alien and not round and best >= 20:
+		if _sol(data0, w, fx0 + 2, ry2):           # walls straight up from the left end: as far as they go
+			var e2 := fx0 + 2
+			while e2 < fx1 and _sol(data0, w, e2 + 1, ry2):
+				e2 += 1
+			boxy = e2 - fx0 >= 20
+			fx1 = e2 if boxy else fx1
+		elif _sol(data0, w, fx1 - 2, ry2):
+			var s2 := fx1 - 2
+			while s2 > fx0 and _sol(data0, w, s2 - 1, ry2):
+				s2 -= 1
+			boxy = fx1 - s2 >= 20
+			fx0 = s2 if boxy else fx0
+	var stub: Image = src.duplicate()
+	var data := data0
+	var base0 := _bases(data, w, h, o.y + 1, 27)   # higher things (flags, totem wings, platforms) fall
+	# overhangs (cap brims, eaves) stand on nothing: drop a column whose ground is well above a
+	# neighbour's within 12 px, then slivers under 3 px (poles)
+	var bmin := h
+	var bmax := -1
+	for v in base0:
+		if v >= 0:
+			bmin = mini(bmin, v)
+			bmax = maxi(bmax, v)
+	var base := base0
+	if bmax - bmin > 5:                       # something stands higher than the rest: check overhangs
+		var lo := _win_max(base0, 12)
+		base = PackedInt32Array()
+		base.resize(w)
+		for x in w:
+			base[x] = base0[x] if base0[x] >= 0 and lo[x] - base0[x] <= 5 else -1
+	var x0r := -1
+	for x in w + 1:
+		if x < w and base[x] >= 0:
+			if x0r < 0:
+				x0r = x
+		elif x0r >= 0:
+			if x - x0r < 3:
+				for q in range(x0r, x):
+					base[q] = -1
+			x0r = -1
+	var hc: int
+	var jag := 4
+	if boxy:
+		hc = {"hut": 13, "house": 13, "hall": 16, "store": 11, "work": 12, "temple": 18, "tower": 22}[role]
+	elif round:
+		hc = 7 if t == 0 else 9
+		jag = 3
+	else:
+		hc = {"hut": 10, "house": 10, "hall": 13, "store": 9, "work": 10, "temple": 14, "tower": 16}[role]
+		if id == "crystal":
+			hc += 3
+			jag = 6
+		elif id == "spore":
+			hc += 3
+	var hcol := _jag_heights(w, hc, jag, salt, id == "crystal")
+	if boxy:
+		for x in range(fx0, mini(fx0 + 5, w)):
+			hcol[x] += 6
+		for x in range(maxi(fx1 - 4, 0), fx1 + 1):
+			hcol[x] += 4
+	var cut := PackedInt32Array()
+	cut.resize(w)
+	for x in w:
+		cut[x] = h if base[x] < 0 else base[x] - hcol[x] + 1
+	var top := _cut(stub, data, cut)
+	# raised units (further back) keep nothing under their own foot: their baked shadow goes too
+	var gx := 0
+	for x in w + 1:
+		if x == w or base[x] != base[gx]:
+			if base[gx] >= 0 and base[gx] < o.y - 4:
+				stub.fill_rect(Rect2i(gx, base[gx] + 3, x - gx, h - base[gx] - 3), CLEAR)
+			gx = x
+	# what survives of windows, doors, fires: open (rooms) or dead
+	var dead := _dead_map(c)
+	for f: Rect2i in e["fires"]:
+		if f.end.y > top:
+			_douse(stub, f)
+	for p: Vector2i in e["lights"]:
+		if p.y + 3 > top:
+			_remap(stub, Rect2i(p - Vector2i(5, 7), Vector2i(11, 10)), dead)
+	for r: Rect2i in e["windows"]:
+		if r.end.y > top:
+			if boxy:
+				stub.fill_rect(r, CLEAR)
+			else:
+				_remap(stub, r, dead)
+	var glow_holes := [P.FIRE[1].to_rgba32(), CHITIN_GLOW[0].to_rgba32()]
+	for d: Array in e["doors"]:
+		if (d[0] as Rect2i).end.y > top:
+			if boxy:
+				stub.fill_rect(d[0], CLEAR)
+			elif glow_holes.has(int(d[1])):
+				_remap(stub, d[0], {int(d[1]): HOLE})
+	var kept := stub.get_region(Rect2i(0, top, w, h - top))
+	kept.adjust_bcs(0.92, 1.0, 0.55 if id == "crystal" else 0.75)   # weathered
+	# what lies behind the stub
+	var mid := clampi((fx0 + fx1) / 2, 0, w - 1)
+	var fy := pos.y + (base[mid] if base[mid] >= 0 else o.y - 3)
+	var mats := _mat_of(c, t) if not alien else []
+	if boxy:
+		# the room is as deep as the building looked (half its height): a ruin never outgrows it
+		var tall := 0
+		for x in [fx0 + 4, mid, fx1 - 4]:
+			var xc := clampi(x, 0, w - 1)
+			for y in o.y:
+				if data0[(y * w + xc) * 4 + 3] >= SOLID_A:
+					tall = maxi(tall, o.y - y)
+					break
+		var D := clampi(tall / 2, 14, sz.y * 32 - 36)
+		_ruin_room(c, pos.x + fx0, pos.x + fx1 + 1, fy, D, mats, hc, salt)
+	elif round:
+		_ruin_ring(c, pos.x + fx0, pos.x + fx1 + 1, fy, mats, hc, t, salt)
+	else:
+		_ruin_patch(c, pos.x + fx0, pos.x + fx1 + 1, fy, salt, mats)
+	c["im"].blend_rect(kept, Rect2i(0, 0, w, h - top), pos + Vector2i(0, top))
+	_grow(c, Rect2i(pos.x, pos.y + top, w, h - top))
+	if id == "spore":
+		_fallen_caps(c, pos, base, salt)
+	# debris in front
+	var span := maxi(fx1 - fx0, 8)
+	if alien:
+		_alien_debris(c, pos.x + fx0, pos.x + fx1 + 1, fy + 2, salt, 3 if id == "spore" else 2)
+	else:
+		var hx := pos.x + fx0 + 4 + Px.hash3(salt, 3, 71) % maxi(span - 8, 1)
+		_heap(c, hx, fy + 3, 9 + Px.hash3(salt, 4, 71) % 5, [mats[0], mats[0], mats[1]], salt + 5)
+	_emit(c, "%s/%d/r" % [role, t], org)
+
+## Roofless rectangular building: dirt floor with weeds and rubble, a jagged back wall, the side walls'
+## broken tops, a fallen beam. x0..x1 = the front face, fy = its foot row (all canvas px).
+static func _ruin_room(c: Dictionary, x0: int, x1: int, fy: int, D: int, mats: Array, hc: int, salt: int) -> void:
+	var yb := fy - D
+	var wk: String = mats[0]
+	var rk: String = mats[1]
+	var fw := x1 - x0
+	var fl := _floor_tile(c)
+	var ox := Px.hash3(salt, 0, 13) % 40
+	var oy := Px.hash3(salt, 1, 13) % 40
+	c["im"].blit_rect(fl, Rect2i(ox, oy, mini(fw, 160 - ox), mini(D, 120 - oy)), Vector2i(x0, yb))
+	_grow(c, Rect2i(x0, yb, fw, D))
+	_r(c, x0, yb, fw, 3, P.DIRT[1])
+	_jag_wall(c, x0, x1, yb, maxi(hc - 6, 5), hc + 2, wk, salt + 11, true)
+	# side walls: their broken tops run from the back wall to the front face
+	var hs := hc - 2
+	for side in 2:
+		var sx := x0 if side == 0 else x1 - 3
+		var y := yb - hs
+		var yend := fy - hs
+		var k := 0
+		while y < yend:
+			var hv := Px.hash3(side * 31 + k, salt, 1777)
+			var seg := mini(7 + hv % 12, yend - y)
+			if k == 0 or hv % 4 != 0:
+				_r(c, sx - 1, y - 1, 5, seg + 2, P.INK)
+				_pr(c, sx, y, 3, seg, wk, 1)
+				_pr(c, sx + 2, y, 1, seg, wk, 0)
+			y += seg + 3 + (hv >> 5) % 4
+			k += 1
+	# rubble on the floor and a fallen beam
+	var hx := x0 + fw / 3 + Px.hash3(salt, 1, 9) % maxi(fw / 3, 1)
+	_heap(c, hx, yb + D * 2 / 3, 10 + fw / 8, [wk, wk, rk], salt + 1)
+	if fw > 40:
+		_heap(c, x0 + 8 + Px.hash3(salt, 2, 9) % 6, yb + D / 2, 8, [wk, rk], salt + 2)
+	var bx := x0 + 6 + Px.hash3(salt, 6, 9) % maxi(fw / 2, 1)
+	_beam(c, bx, yb + 6, mini(bx + fw / 3 + 4, x1 - 4), yb + D * 3 / 4)
+
+## A ruin's floor: trodden dirt with weeds and grit (160x120, built once per style, cut from at an offset).
+static func _floor_tile(c: Dictionary) -> Image:
+	if c["pats"].has("ruinfloor"):
+		return c["pats"]["ruinfloor"]
+	var im := Px.img(160, 120)
+	im.fill(P.DIRT[2])
+	for k in 420:
+		var hv := Px.hash3(k, 17, c["seed"])
+		var x := hv % 159
+		var y := (hv >> 8) % 119
+		match (hv >> 16) % 5:
+			0: im.fill_rect(Rect2i(x, y, 2, 1), P.DIRT[1])
+			1: im.fill_rect(Rect2i(x, y, 2, 1), P.DIRT[3])
+			2, 3:
+				im.fill_rect(Rect2i(x, y, 1, 2), P.GRASS[1])
+				im.set_pixel(x + 1, y + 1, P.GRASS[2])
+			_:
+				im.fill_rect(Rect2i(x, y, 1, 2), P.GRASS[2])
+				im.set_pixel(x, y, P.GRASS[3])
+	c["pats"]["ruinfloor"] = im
+	return im
+
+## Round hut / tent / dome after a fall: a dark floor ring, the back of the ring broken into stones or
+## leaning posts (hide tents: poles and a collapsed hide on the ground).
+static func _ruin_ring(c: Dictionary, x0: int, x1: int, fy: int, mats: Array, hc: int, t: int, salt: int) -> void:
+	var cx := (x0 + x1) / 2.0
+	var rx := maxf((x1 - x0) / 2.0 - 1.0, 6.0)
+	var ry := clampf(rx * 0.42, 5.0, 14.0)
+	var cy := fy - ry + 2.0
+	_mell(c, cx, cy, rx, ry)
+	_paint(c, P.DIRT[1], 0, false)
+	_mell(c, cx + 1.0, cy + 1.0, rx * 0.7, ry * 0.6)
+	_paint(c, P.DIRT[0], 0, false)
+	var wk: String = mats[0]
+	var hide: bool = wk == "hide"
+	var posts: bool = hide or wk == "plaster" or wk == "reed"
+	var nb := clampi(roundi(rx / 4.0), 5, 12)
+	for k in nb:
+		var hv := Px.hash3(k, salt, 2203)
+		if hv % 5 == 0:
+			continue
+		var a := PI + PI * (k + 0.5) / nb
+		var px := roundi(cx + rx * cos(a))
+		var py := roundi(cy + ry * sin(a))
+		if posts:
+			var lean := ((hv >> 4) % 7) - 3
+			_pole(c, px, py, px + lean, py - 6 - (hv >> 8) % 6, P.THATCH if wk == "reed" else P.WOOD, 1)
+		else:
+			var bh := 3 + (hv >> 4) % maxi(hc - 1, 2)
+			_block(c, px - 2, py - bh, 4 + (hv >> 9) % 2, bh, wk)
+	if hide:
+		# the hide lies in folds on the floor
+		var hx := roundi(cx) - roundi(rx * 0.5)
+		var hy := roundi(cy)
+		_mpoly(c, _pv([hx, hy - 3, hx + rx * 0.6, hy - 5, hx + rx * 1.1, hy - 1, hx + rx * 0.8, hy + 3, hx + 2, hy + 2]))
+		_paint(c, "hide", 0)
+		_ln(c, hx + 4, hy - 2, roundi(hx + rx * 0.7), hy + 1, HIDE[1])
+		_pole(c, roundi(cx - rx * 0.6), roundi(cy + 1), roundi(cx + rx * 0.5), roundi(cy - 4), P.WOOD, 1)
+	else:
+		_heap(c, roundi(cx + rx * 0.3), roundi(cy + 2), 9, [wk, mats[1]] if wk != "plaster" else ["logs", mats[1]], salt + 3)
+
+## Alien site after a fall: dead ground, then the husks (the stub is drawn over it).
+static func _ruin_patch(c: Dictionary, x0: int, x1: int, fy: int, salt: int, mats: Array = []) -> void:
+	var cx := (x0 + x1) / 2.0
+	var rx := maxf((x1 - x0) / 2.0 + 2.0, 8.0)
+	var ry := clampf(rx * 0.32, 4.0, 12.0)
+	_mell(c, cx, fy - ry + 3.0, rx, ry)
+	_paint(c, P.DIRT[1], 0, false)
+	_mell(c, cx - 2.0, fy - ry + 3.0, rx * 0.6, ry * 0.6)
+	_paint(c, P.DIRT[0], 0, false)
+	if mats.is_empty():
+		_alien_debris(c, x0, x1, roundi(fy - ry * 1.2), salt + 9, 2)
+	else:
+		_heap(c, roundi(cx - rx * 0.3), roundi(fy - ry * 0.8), 10, [mats[0], mats[1]], salt + 9)
+
+## Spore ruins: each stalk stump's cap lies rotting on the ground beside it.
+static func _fallen_caps(c: Dictionary, pos: Vector2i, base: PackedInt32Array, salt: int) -> void:
+	var w := base.size()
+	var x0r := -1
+	var n := 0
+	for x in w + 1:
+		if x < w and base[x] >= 0:
+			if x0r < 0:
+				x0r = x
+		elif x0r >= 0:
+			var rw := x - x0r
+			if rw >= 5 and n < 3:
+				var hv := Px.hash3(x0r, salt, 4447)
+				var r := clampi(rw * 8 / 10 + 3, 6, 15)
+				var side := -1 if hv % 2 == 0 else 1
+				var cx := pos.x + (x0r + x) / 2 + side * (rw / 2 + r / 2)
+				var by := pos.y + base[(x0r + x) / 2] + 2 - (hv >> 3) % 3
+				_mhalf(c, cx, by, r, 4 + r / 5)
+				_paint(c, "cap", -1)
+				_r(c, cx - r + 2, by, 2 * r - 3, 1, STALK[1])
+				_r(c, cx - r + 3, by + 1, 2 * r - 6, 1, P.INK)
+				_px(c, cx - r / 3, by - 3, CAP[2])
+				_px(c, cx + r / 4, by - 2, CAP[2])
+				n += 1
+			x0r = -1
+
+## Shell shards (hive), crystal fragments (crystal), fallen caps (spore) scattered over x0..x1 at by.
+static func _alien_debris(c: Dictionary, x0: int, x1: int, by: int, salt: int, n: int) -> void:
+	var span := maxi(x1 - x0 - 8, 1)
+	for k in n:
+		var hv := Px.hash3(k, salt, 3907)
+		var x := x0 + 4 + hv % span
+		var y := by + (hv >> 8) % 4
+		match c["id"]:
+			"hive":
+				var s := 4 + (hv >> 12) % 4
+				_mpoly(c, _pv([x - s, y, x - s / 2, y - s + 1, x + s / 2, y - s, x + s, y - 1, x, y + 1]))
+				_paint(c, "chitin", 0)
+				_ln(c, x - s / 2, y - s + 2, x + s / 2 - 1, y - s + 1, CHITIN[3])
+			"crystal":
+				var s2 := 3 + (hv >> 12) % 3
+				var lean := ((hv >> 15) % 3) - 1
+				_mpoly(c, _pv([x - s2 * 2, y, x - s2 + lean, y - s2, x + s2 * 2, y - s2 + 1, x + s2, y + 1]))
+				_paint(c, CRYSTAL[1].lerp(ROCK[2], 0.45))
+				_ln(c, x - s2, y - s2 + 1, x + s2, y - s2 + 2, CRYSTAL[2].lerp(ROCK[3], 0.4))
+			_:
+				var r := 6 + (hv >> 12) % 5
+				_mhalf(c, x, y, r, 3 + (hv >> 15) % 2)
+				_paint(c, "cap", -1)
+				_r(c, x - r + 2, y, 2 * r - 4, 1, STALK[1])
+				_px(c, x - r / 3, y - 2, CAP[3])
+
+# --- Broken walls, rubble -----------------------------------------------------------------------------------
+
+## Cut copy of an emitted sprite, cropped to what is left: column x keeps `keep[x]` of the sprite's height
+## above its ground (the lowest solid row); overhangs (caps) above the line go.
+static func _cut_sprite(c: Dictionary, name: String, keep: PackedFloat32Array, out_name: String) -> void:
+	var e: Dictionary = c["out"][name]
+	var im: Image = (e["img"] as Image).duplicate()
+	var w := im.get_width()
+	var h := im.get_height()
+	var data := im.get_data()
+	var cut := PackedInt32Array()
+	cut.resize(w)
+	var gnd := -1
+	var tp := h
+	for x in w:
+		for y in range(h - 1, -1, -1):
+			if data[(y * w + x) * 4 + 3] >= SOLID_A:
+				gnd = maxi(gnd, y)
+				break
+		for y in h:
+			if data[(y * w + x) * 4 + 3] >= SOLID_A:
+				tp = mini(tp, y)
+				break
+	for x in w:
+		cut[x] = h if gnd < 0 else gnd - roundi((gnd - tp + 1) * keep[x]) + 1
+	var top := _cut(im, data, cut)
+	var o: Vector2i = e["origin"]
+	var left := im.get_region(Rect2i(0, top, w, h - top))
+	left.adjust_bcs(0.92, 1.0, 0.55 if c["id"] == "crystal" else 0.75)   # weathered like the ruins
+	c["out"][out_name] = {"img": left, "origin": o - Vector2i(0, top),
+		"windows": [], "smoke": [], "lights": [], "doors": [], "fires": []}
+
+static func _wall_ruins(c: Dictionary) -> void:
+	for k in range(1, CD.WALL_KINDS + 1):
+		var d := _wspec(c, k)
+		var salt := k * 613 + int(c["s"]) * 37
+		# hr: ends at full height (an intact neighbour meets it cleanly), a jagged break between
+		var wh: int = (c["out"]["wall/%d/h" % k]["img"] as Image).get_width()
+		var keep := PackedFloat32Array()
+		keep.resize(wh)
+		var jh := _jag_heights(wh, 50, 14, salt)
+		for x in wh:
+			keep[x] = 1.0 if x < 3 or x >= wh - 3 else clampf(jh[x] / 100.0, 0.22, 0.72)
+		_cut_sprite(c, "wall/%d/h" % k, keep, "wall/%d/hr" % k)
+		# postr: a stub
+		var pw: int = (c["out"]["wall/%d/post" % k]["img"] as Image).get_width()
+		var kp := PackedFloat32Array()
+		kp.resize(pw)
+		var jp := _jag_heights(pw, 45, 10, salt + 1)
+		for x in pw:
+			kp[x] = clampf(jp[x] / 100.0, 0.25, 0.6)
+		_cut_sprite(c, "wall/%d/post" % k, kp, "wall/%d/postr" % k)
+		_wall_vr(c, d, k, salt)
+		# rubble: a heap of the wall where it stood (tile centre line)
+		var cx := WX + 16
+		var by := GB - 16 + int(d["t"]) / 2 + 4
+		_shadow_strip(c, cx - 11, by - 1, 24, 3)
+		_wall_heap(c, d, cx, by, 22, salt + 2)
+		_emit(c, "wall/%d/rubble" % k, Vector2i(cx, GB))
+
+## The wall's own debris: blocks of its face and cap (solid), logs and a stake stump (rail / stakes),
+## shell / crystal / stalk pieces (aliens).
+static func _wall_heap(c: Dictionary, d: Dictionary, cx: int, by: int, w: int, salt: int) -> void:
+	match d["type"]:
+		"rail", "stakes":
+			for i in 3:
+				var hv := Px.hash3(i, salt, 51)
+				var lw := 9 + hv % 6
+				var lx := cx - w / 2 + (hv >> 4) % maxi(w - lw, 1)
+				var ly := by - 2 - i * 2
+				_ri(c, lx, ly, lw, 2, P.WOOD[2])
+				_r(c, lx, ly, lw, 1, P.WOOD[3])
+				_px(c, lx + lw - 1, ly, P.WOOD[4])
+			if d["type"] == "stakes":
+				_ri(c, cx + w / 2 - 5, by - 7, 3, 6, P.WOOD[2])
+				_r(c, cx + w / 2 - 5, by - 7, 1, 6, P.WOOD[3])
+		"spikes":
+			_heap(c, cx, by, w - 6, ["chitin"], salt)
+			_alien_debris(c, cx - w / 2, cx + w / 2, by, salt + 3, 1)
+		"shards":
+			_heap(c, cx, by, w - 6, ["rock"], salt)
+			_alien_debris(c, cx - w / 2, cx + w / 2, by, salt + 3, 2)
+		"shrooms":
+			_heap(c, cx, by, w - 8, ["stalk"], salt)
+			_alien_debris(c, cx - w / 2, cx + w / 2, by, salt + 3, 1)
+		_:
+			_heap(c, cx, by, w, [d["mat"], d["mat"], d["cap"]], salt)
+
+## vr: a breach in a N-S run. Nothing of the strip is left: the tile to the north shows its own end face
+## (the face a v tile normally hides under the next one), the ground shows to the next strip, rubble on it.
+static func _wall_vr(c: Dictionary, d: Dictionary, k: int, salt: int) -> void:
+	var e: Dictionary = c["out"]["wall/%d/v" % k]
+	var org := Vector2i(WX + 16, GB)
+	var pos := org - (e["origin"] as Vector2i)
+	c["bb"] = Rect2i()
+	_wall_heap(c, d, org.x - 1, pos.y + 31, 12, salt + 4)
+	_emit(c, "wall/%d/vr" % k, org)
+
+## A small debris heap of the style's main material where a prop stood.
+static func _rubble_prop(c: Dictionary) -> void:
+	var x := WX + 16
+	var by := GB - 2
+	var kinds: Array
+	match c["id"]:
+		"hive": kinds = ["chitin", "chitin", "plates"]
+		"crystal": kinds = ["rock", "rock", "crystal"]
+		"spore": kinds = ["stalk", "stalk", "cap"]
+		_: kinds = [String(_hs(c, 2)["wall"]), "planks", String(_hs(c, 2).get("roof", "adobe"))]
+	_shadow(c, x - 9, x + 9, by + 1, 4)
+	_heap(c, x, by, 16, kinds, int(c["s"]) * 13 + 5)
+	if not c["alien"]:
+		_beam(c, x - 8, by - 3, x + 6, by - 7)
+	else:
+		_alien_debris(c, x - 8, x + 8, by, int(c["s"]) * 13 + 7, 1)
+	_emit(c, "prop/rubble", Vector2i(x, GB))
+
