@@ -539,6 +539,11 @@ func _classify() -> void:
 
 # --- Think (every 8th tick per hot unit, every warm step) -------------------------------------------
 
+## Wavering (model 4.5): a man whose morale is under WAVER stops advancing and starts no new fight; he still
+## strikes or shoots what is already in his reach, and still obeys a retreat. Fixed-morale kinds never waver.
+func _wavers(u: int) -> bool:
+	return morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0
+
 func _think(u: int) -> void:
 	var st := state[u]
 	if st == AD.St.ROUT or st == AD.St.DOWNED or st == AD.St.FREE:
@@ -566,6 +571,8 @@ func _think(u: int) -> void:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
 		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
 			acq = mini(acq, reach_of(u, 0) + 2 * AD.SUB)
+		if _wavers(u):
+			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
 	if op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
 		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and AD.hostile(faction[u], faction[ot]):
@@ -593,7 +600,7 @@ func _think(u: int) -> void:
 	if (flags[u] & AD.F_FIXED) != 0:
 		state[u] = AD.St.IDLE
 		return
-	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.RETREAT or op == AD.Op.ATTACK):
+	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not _wavers(u))):
 		_order_goal(u, sq)
 		var dx := gx[u] - x[u]
 		if dx > HALF_W or dx <= -HALF_W:
@@ -915,7 +922,12 @@ func _act(u: int, dt: int) -> void:
 		if v < 0 or state[v] == AD.St.FREE:
 			stand[u] = 0
 			return
+		var wav := _wavers(u)
 		if brk[u] >= 0:
+			if wav:
+				brk[u] = -1     # wavering: no more hacking at the wall in its way
+				stuck[u] = 0
+				return
 			_act_break(u, dt)
 			return
 		var dx := x[v] - x[u]
@@ -935,7 +947,7 @@ func _act(u: int, dt: int) -> void:
 				reach = reach_of(u, elev[v])
 		var can := d2 <= reach * reach
 		var hs := squad[u]
-		var holds: bool = hs >= 0 and squads.op[hs] == AD.Op.HOLD
+		var holds: bool = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)   # wavering men hold where they stand
 		if can and melee and reach < AD.SECOND_RANK_REACH:
 			if slot[u] < 0:
 				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
