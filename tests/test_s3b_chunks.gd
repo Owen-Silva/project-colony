@@ -339,13 +339,15 @@ func scene_test_s3b_ground_items_cost(t) -> void:
 	r._road_idx_n = -1
 	var cal := PerfGate.calibrate()
 	var best := INF
-	for rep in 3:
+	for rep in 5:                                     # best of 5 x 20 (was 3 x 10: ~3 ms of work, too noisy)
 		var t0 := Time.get_ticks_usec()
-		for i in 10:                                  # the road index is rebuilt once per dirty frame, not per chunk
+		for i in 20:                                  # the road index is rebuilt once per dirty frame, not per chunk
 			r._deposit_items(k, spr.get_child(0))
 			r._road_items(k)
-		best = minf(best, (Time.get_ticks_usec() - t0) / 10000.0)
+		best = minf(best, (Time.get_ticks_usec() - t0) / 20000.0)
 	var ratio := best / cal
 	print("PERF ratio ground items: %.4f (%.3f ms per chunk, %d decals + %d road tiles)" % [ratio, best, spr.get_child(0).items.size(), 60])
-	t.check(ratio <= 0.02, "ground items %.3f ms = %.4f x calibration > 0.02" % [best, ratio])
+	# Budget 0.04 (lane s3b-proof, 12-06): with the code unchanged the ratio measured 0.0088..0.0200 over 6 runs
+	# (random seed: 37..42 decals; laptop + cloud), and 0.0200 failed the old 0.02 on cloud. ~2x the worst seen.
+	t.check(ratio <= 0.04, "ground items %.3f ms = %.4f x calibration > 0.04" % [best, ratio])
 	m.queue_free()
