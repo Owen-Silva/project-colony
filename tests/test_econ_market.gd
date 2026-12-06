@@ -586,7 +586,8 @@ func _tier4_run(skip_lux: bool) -> Array:
 		if hh % H == 0:
 			lg.transfer(DE.ACC_GOV, DE.ACC_HH + LAB, _full_need_cost(e, LAB) * 3, DE.Tag.WAGE_PUBLIC, DE.Cause.NONE)
 		e.hour(host)
-	return [added[gl] - e.market.offered(int(sellers["leisure"]), gl), added[gx] - e.market.offered(int(sellers["luxury"]), gx)]
+	return [added[gl] - e.market.offered(int(sellers["leisure"]), gl), added[gx] - e.market.offered(int(sellers["luxury"]), gx),
+		e.market.price(gl), e.market.price(gx)]
 
 func test_econ_market_sold_out_tier4_spills_over(t) -> void:
 	var a := _tier4_run(false)
@@ -594,7 +595,10 @@ func test_econ_market_sold_out_tier4_spills_over(t) -> void:
 	var msg := "leisure/luxury bought: luxury on offer %d/%d, luxury sold out %d/%d" % [a[0], a[1], b[0], b[1]]
 	t.check(a[1] > 0, msg + ": luxury sells when on offer")
 	t.check(b[1] == 0, msg + ": none when sold out")
-	t.check(b[0] > a[0] * 3 / 2, msg + ": the luxury share goes to leisure")
+	# Without the spillover, B's leisure is only its own first-pass share (no more than A's).
+	var extra: int = (b[0] - a[0]) * int(b[2])
+	var lux: int = a[1] * int(a[3])
+	t.check(extra * 4 >= lux * 3, msg + ": at least 3/4 of the luxury money (%d) went to leisure (%d)" % [lux, extra])
 
 # --- 7. Determinism and save/load (I4, I13) --------------------------------------------------------------------------
 
