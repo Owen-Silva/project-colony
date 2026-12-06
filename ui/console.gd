@@ -62,9 +62,8 @@ func _init() -> void:
 	box.anchor_bottom = 1.0
 	box.offset_left = 12
 	box.offset_right = 12 + 600
-	box.offset_bottom = -132         # clears the hotbar and the health/pack row above it
-	box.offset_top = -132
 	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_place()
 	add_child(box)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 4)
@@ -87,6 +86,19 @@ func _init() -> void:
 	edit.visible = false
 	box.visible = false
 
+func _ready() -> void:
+	get_viewport().size_changed.connect(_place)
+	_place()
+
+## Bottom edge above the health bar / pack box row (QA run 1 V-6: the fixed 132 px put the input line over the
+## health bar at 1280x720 and 1366x768). That row's top is BOTTOM_ART art px up (survival_hud / colony_hud
+## _layout: 4 + 24 + 10 + 20 + 18), at the HUD's scale for this viewport.
+const BOTTOM_ART := 4 + 24 + 10 + 20 + 18 + 4
+func _place() -> void:
+	var k := GameTheme.scale_for(get_viewport().get_visible_rect().size) if is_inside_tree() else GameTheme.ui_scale
+	box.offset_bottom = -BOTTOM_ART * k
+	box.offset_top = box.offset_bottom
+
 func _process(delta: float) -> void:
 	if _open:
 		box.modulate.a = 1.0
@@ -96,13 +108,26 @@ func _process(delta: float) -> void:
 		return
 	_fade -= delta
 	box.modulate.a = clampf((_fade + FADE_TIME) / FADE_TIME, 0.0, 1.0) if _fade < 0.0 else 1.0
-	box.visible = _fade > -FADE_TIME
+	# The fading log (layer 9) drew over the full screens (layer 8: People, Tech, Build, storage...; QA run 1
+	# V-7): it hides while one is open and comes back for the rest of its time when it closes.
+	box.visible = _fade > -FADE_TIME and not _screen_open()
+
+## A full screen is open: a sibling CanvasLayer at layer >= 8 (the screens' layer) with is_open() true.
+func _screen_open() -> bool:
+	var p := get_parent()
+	if p == null:
+		return false
+	for c in p.get_children():
+		if c != self and c is CanvasLayer and c.layer >= 8 and c.has_method("is_open") and c.is_open():
+			return true
+	return false
 
 # --- Public API --------------------------------------------------------------------------------
 
 func open(prefix: String = "") -> void:
 	_open = true
 	_open_frame = Engine.get_process_frames()
+	_place()
 	box.visible = true
 	box.modulate.a = 1.0
 	box.mouse_filter = Control.MOUSE_FILTER_STOP

@@ -481,7 +481,9 @@ func scene_test_s3b_panel_clear_of_hud(t) -> void:
 		t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: panel %s over the resource bar %s" % [vp, pr, hc._res_bar.get_global_rect()])
 		t.check(not pr.intersects(hc._hotbar_rect()), "%s: panel %s over the hotbar / pack box %s" % [vp, pr, hc._hotbar_rect()])
 		var badge: Label = m.hud.status_label
-		t.check(badge.text.contains("Teleported") and badge.visible, "%s: badge lost the toast: '%s'" % [vp, badge.text])
+		t.check(badge.visible, "%s: speed/zoom badge hidden" % vp)
+		# QA V-13: the toast is its own bubble (hud.toast_box), no longer the badge's text
+		t.check(m.hud.toast_box.visible and m.hud._toast_label.text.contains("Teleported"), "%s: toast lost: '%s'" % [vp, m.hud._toast_label.text])
 		var bs: Vector2 = badge.get_combined_minimum_size()
 		var br := Rect2(Vector2(badge.get_global_rect().end.x - bs.x, badge.get_global_rect().position.y), bs)
 		t.check(not br.intersects(pr), "%s: badge %s inside the panel %s" % [vp, br, pr])
