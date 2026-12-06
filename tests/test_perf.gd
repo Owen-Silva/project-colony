@@ -26,7 +26,7 @@ func scene_test_perf_hud_cache_renders_only_on_change(t) -> void:
 	hud.refresh(s, 0)
 	for i in 4:
 		hud._process(0.016)
-	hud._name_t = 0.0
+	hud.menu_bar._name_t = 0.0                     # the hand-name fade lives in the menu bar now
 	for i in 40:                                   # let the item-name fade finish
 		hud._process(0.05)
 	var before: int = hud.cache_renders

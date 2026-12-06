@@ -1,6 +1,6 @@
 extends RefCounted
 ## Controls lane, UI screens: console parsing/history/completion, storage screen commands (with and
-## without the stage-2 pack API), inventory hotbar assignment, overview numbers.
+## without the stage-2 pack API), the Build picker's pick contract + recent row, overview numbers.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -248,31 +248,40 @@ func test_storage_without_pack_api(t) -> void:
 
 # --- Inventory ---------------------------------------------------------------------------------
 
-func test_inventory_hotbar_assign(t) -> void:
+func test_inventory_picker_contract(t) -> void:
 	var inv = Inventory.new()
 	var got: Array = []
-	inv.slot_assigned.connect(func(slot: int, id: String): got.append([slot, id]))
-	inv.hotbar = ["shelter", "", "", "", "", "", "", "", ""]
+	inv.picked.connect(func(id: String): got.append(id))
 	for e in Contract.catalog():
 		t.check(inv.tiles.has(String(e.id)), "catalog tile for %s" % e.id)
-	inv.drop_on_slot(2, {"from": "catalog", "id": "sawmill"})
-	t.check(same(got, [[2, "sawmill"]]) and inv.hotbar[2] == "sawmill", "drag catalog -> slot 3: %s" % [got])
-	t.check(inv._can_drop_slot(Vector2.ZERO, {"from": "catalog", "id": "farm"}), "slots accept catalog tiles")
-	t.check(not inv._can_drop_clear(Vector2.ZERO, {"from": "catalog", "id": "farm"}), "catalog only clears hotbar drags")
+	# pick(id): unlocked catalog ids emit picked; unknown / empty ids emit nothing.
+	inv.pick("sawmill")
+	t.check(same(got, ["sawmill"]), "pick(sawmill) -> picked: %s" % [got])
 	got.clear()
-	inv.drop_on_slot(5, {"from": "hotbar", "slot": 0, "id": "shelter"})
-	t.check(same(got, [[5, "shelter"], [0, ""]]), "drag slot 1 -> empty slot 6 moves it: %s" % [got])
+	inv.pick("not_a_building")
+	inv.pick("")
+	t.check(got.is_empty(), "an unknown id was picked: %s" % [got])
+	# A left click on a catalog tile = pick.
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	inv._on_tile_input(click, "farm")
+	t.check(same(got, ["farm"]), "tile click -> picked: %s" % [got])
 	got.clear()
-	inv.drop_on_catalog({"from": "hotbar", "slot": 2, "id": "sawmill"})
-	t.check(same(got, [[2, ""]]) and inv.hotbar[2] == "", "drag slot off the bar clears it")
+	# The bottom row shows main's recent strip (newest first; "" slots hidden); a click on a recent slot = pick.
+	inv.recent = ["storage", "shelter"]
+	t.check(inv.recent.size() == 9 and inv.recent[0] == "storage" and inv.recent[1] == "shelter" and inv.recent[2] == "", "recent not padded to 9: %s" % [inv.recent])
+	t.check(inv.slots[0].visible and inv.slots[1].visible and not inv.slots[2].visible, "recent row does not show inv.recent")
+	t.check(inv._slot_icons[0].texture != null and inv._slot_icons[2].texture == null, "recent row icons do not follow inv.recent")
+	inv._on_slot_input(click, 1)
+	t.check(same(got, ["shelter"]), "recent slot click -> picked: %s" % [got])
 	got.clear()
-	t.check(inv.quick_assign("farm") == 0 and same(got, [[0, "farm"]]), "shift-click -> first empty slot")
-	inv.hotbar = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
-	t.check(inv.quick_assign("farm") == -1, "full bar -> -1")
-	var mine: Array = ["", "", "", "", "", "", "", "", ""]
-	inv.hotbar = mine
-	inv.drop_on_slot(0, {"from": "catalog", "id": "farm"})
-	t.check(mine[0] == "", "the screen never writes main's own hotbar array")
+	inv._on_slot_input(click, 5)
+	t.check(got.is_empty(), "an empty recent slot was picked: %s" % [got])
+	var mine: Array = ["farm", "", "", "", "", "", "", "", ""]
+	inv.recent = mine
+	inv.recent = ["sawmill"]
+	t.check(mine[0] == "farm", "the screen never writes main's own recent array")
 	t.check(Inventory.cost_text([15, 8, 0, 0]) == "15 logs, 8 stone", "cost text (Array)")
 	t.check(Inventory.cost_text({"cut_stone": 4}) == "4 cut stone", "cost text (catalog Dict): %s" % Inventory.cost_text({"cut_stone": 4}))
 	inv.free()

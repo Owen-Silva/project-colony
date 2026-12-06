@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane s3b-menu: the build menu (inventory, E) lists stage 3 kinds + the road tool, locked ones dimmed with a
-## lock mark, a "Research X first" tooltip and no drag; research unlocks them on the next open. Overview and
+## lock mark, a "Research X first" tooltip and no pick; research unlocks them on the next open. Overview and
 ## the storage screen read stage 3 buildings and resources; the title says "stage 3 preview".
 
 const Defs = preload("res://sim/defs.gd")
@@ -44,10 +44,13 @@ func test_no_sim_locks_stage3(t) -> void:
 	var inv = Inventory.new()          # built with no sim: nothing researched
 	t.check(inv.is_locked("mine") and inv.is_locked("smelter") and inv.is_locked(Contract.ROAD), "locked without research")
 	t.check(not inv.is_locked("research_hut") and not inv.is_locked("shelter"), "research hut + stage 1-2 never locked")
-	t.check(inv.quick_assign("mine") == -1 and inv.hotbar[0] == "", "quick assign refuses a locked item")
-	inv.drop_on_slot(1, {"from": "catalog", "id": "smelter"})
-	t.check(inv.hotbar[1] == "", "dropping a locked item does nothing")
-	t.check(inv.quick_assign("research_hut") == 0, "research hut assignable")
+	var got: Array = []
+	inv.picked.connect(func(id: String): got.append(id))
+	inv.pick("mine")
+	inv.pick("smelter")
+	t.check(got.is_empty(), "picking a locked item does nothing: %s" % [got])
+	inv.pick("research_hut")
+	t.check(got == ["research_hut"], "research hut pickable: %s" % [got])
 	inv.free()
 
 func scene_test_locked_items_unlock_after_research(t) -> void:
@@ -55,11 +58,16 @@ func scene_test_locked_items_unlock_after_research(t) -> void:
 	var inv = Inventory.new()
 	t.root.add_child(inv)
 	inv.open(s)
+	var got: Array = []
+	inv.picked.connect(func(id: String): got.append(id))
 	for k in ["mine", "smelter", Contract.ROAD]:
 		t.check(inv.is_locked(k), "%s locked before research" % k)
-		t.check(inv._drag_catalog(Vector2.ZERO, k) == null, "%s not draggable while locked" % k)
+		inv.pick(k)
+		t.check(got.is_empty(), "%s not pickable while locked" % k)
 		t.check(inv._lock_marks[k].visible and inv._tile_bodies[k].modulate.a < 0.9, "%s shows dimmed + lock mark" % k)
-	t.check(not inv.is_locked("research_hut") and inv._drag_catalog(Vector2.ZERO, "research_hut") != null, "research hut draggable")
+	inv.pick("research_hut")
+	t.check(not inv.is_locked("research_hut") and got == ["research_hut"], "research hut pickable")
+	got.clear()
 	t.check(not inv._lock_marks["research_hut"].visible, "no lock mark on the research hut")
 	inv._hover("mine", inv.tiles["mine"])
 	t.check(inv._tip_lock.visible and inv._tip_lock.text == "Research Mining first", "mine tooltip: '%s'" % inv._tip_lock.text)
@@ -73,11 +81,10 @@ func scene_test_locked_items_unlock_after_research(t) -> void:
 	_cheat(s, "unlock_tech", ["mining"])
 	t.check(s.colony.tech.unlocked("mining"), "unlock_tech mining landed")
 	inv.open(s)
-	t.check(not inv.is_locked("mine") and inv._drag_catalog(Vector2.ZERO, "mine") != null, "mine unlocked + draggable")
+	inv.pick("mine")
+	t.check(not inv.is_locked("mine") and got == ["mine"], "mine unlocked + pickable: %s" % [got])
 	t.check(not inv._lock_marks["mine"].visible and inv._tile_bodies["mine"].modulate == Color.WHITE, "mine tile normal again")
 	t.check(inv.is_locked("smelter") and inv.is_locked(Contract.ROAD), "smelter + road still locked")
-	inv.drop_on_slot(4, {"from": "catalog", "id": "mine"})
-	t.check(inv.hotbar[4] == "mine", "mine goes on the hotbar: %s" % [inv.hotbar])
 	# Research finishing while the screen is open shows on the next refresh (no reopen).
 	_cheat(s, "unlock_tech", ["roads"])
 	inv.refresh(s)
@@ -86,18 +93,19 @@ func scene_test_locked_items_unlock_after_research(t) -> void:
 	t.root.remove_child(inv)
 	inv.free()
 
-## The real game: main's inventory, its hotbar and the E screen agree on locks.
+## The real game: main's Build picker, its hand and the E screen agree on locks.
 func scene_test_main_inventory_locks(t) -> void:
 	var m = t._new_main()
-	m.open_inventory()
-	t.check(m.inventory.is_open() and m.inventory.is_locked("smelter"), "main's inventory: smelter locked")
-	m.inventory.drop_on_slot(6, {"from": "catalog", "id": "smelter"})
-	t.check(String(m.hotbar[6]) != "smelter", "a locked item never reaches main's hotbar")
+	m.open_build()
+	t.check(m.inventory.is_open() and m.inventory.is_locked("smelter"), "main's Build picker: smelter locked")
+	m.inventory.pick("smelter")
+	t.check(m.build_kind != "smelter" and not m.recent.has("smelter"), "a locked item never reaches main's hand")
 	m.inventory.close()
 	_cheat(m.sim, "unlock_tech", ["smelting"])
-	m.open_inventory()
-	m.inventory.drop_on_slot(6, {"from": "catalog", "id": "smelter"})
-	t.check(String(m.hotbar[6]) == "smelter", "unlocked smelter reaches main's hotbar: %s" % [m.hotbar])
+	m.open_build()
+	m.inventory.pick("smelter")
+	t.check(m.build_kind == "smelter" and m.recent[0] == "smelter", "unlocked smelter reaches main's hand: %s" % [m.build_kind])
+	t.check(not m.inventory.is_open(), "picking did not close the Build picker")
 	m.inventory.close()
 	m.queue_free()
 

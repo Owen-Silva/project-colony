@@ -1,15 +1,15 @@
 extends CanvasLayer
-## Inventory (E): every building in the catalog, grouped by category, plus the colony stock, the hero's
-## pack (once the stage-2 pack API exists) and the 9-slot hotbar. Drag a catalog tile onto a hotbar slot to
-## assign it; drag a slot onto another to swap; drag a slot off the bar (onto the catalog or the
-## backdrop) to clear it. Shift-click, double-click or Enter on a tile = first empty slot; hovering (or
-## focusing) a tile and pressing 1-9 puts it in that slot. Never writes the sim: main listens to
-## slot_assigned and owns the real hotbar.
-## Stage 3: the catalog is Contract.catalog_all() (stage 1-2 + stage 3 kinds + the road tool). Items whose
-## tech node isn't researched show dimmed with a lock mark and "Research <Node> first" in the tooltip, and
-## can't go on the hotbar. Lock states are recomputed on open() and when the researched count changes.
+## Build picker (menu bar slot 1, also E; lane menubar 2026-12-05). It was the inventory (E) with a 9-slot hotbar to
+## drag buildings onto; the bar at the bottom now opens menus (ui/menu_bar.gd), so this screen PICKS: every building
+## in the catalog, grouped by category (packing from lane s3b's fd04fd2, fits 1280x720..1920x1080 unscrolled), the
+## colony stock and the hero's pack beside it, and a "recent" row (main's recent strip, the one in hand framed).
+## A click (or Enter) on a building emits picked(id): main puts it in the hand and closes the picker. Locked
+## items (tech not researched) show dimmed with a lock mark and "Research <Node> first" in the tooltip; they can't
+## be picked. Lock states are recomputed on open() and when the researched count changes. The root stops
+## `reserve_art` art px above the screen bottom so the menu bar stays visible and clickable under the picker.
+## Never writes the sim.
 
-signal slot_assigned(slot: int, id: String)    # id "" = cleared
+signal picked(id: String)      # a building was clicked (main: hold it, close the picker)
 signal closed
 
 const Defs = preload("res://sim/defs.gd")
@@ -29,21 +29,23 @@ const MARGIN := Vector2(8, 10)   # art px kept clear around the panel (8 at the 
 const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
 const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
 const BLOCK_GAP := 8             # art px between category blocks side by side (tiles in a block: 4)
-const SLOT_NAME_W := 30          # art px a hotbar slot name may use (slot 34, frame 2 each side)
+const SLOT_NAME_W := 30          # art px a recent-slot name may use (slot 34, frame 2 each side)
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 
-var hotbar: Array = ["", "", "", "", "", "", "", "", ""]:
+var recent: Array = ["", "", "", "", "", "", "", "", ""]:   # main's recent buildings ("" = none), newest first
 	set(v):
-		hotbar = _norm(v)
-		_sync_hotbar()
-var selected := -1               # optional: main may set the selected hotbar slot (highlighted)
+		recent = _norm(v)
+		_sync_recent()
+var hand := ""                   # the building in hand (its recent slot is framed)
+var reserve_art := 0             # art px kept free at the screen bottom (main: MenuBar.RESERVE_ART)
+var _recent_row: Control
 
 var root: Control
 var panel: PanelContainer
 var catalog_box: HFlowContainer
 var scroll: ScrollContainer      # the catalog viewport (fills the panel; scrollbar when it overflows)
-var slots: Array = []            # PanelContainer per hotbar slot
+var slots: Array = []            # PanelContainer per recent slot (the row under the catalog)
 var tiles := {}                  # building id -> its catalog tile
 var tip: PanelContainer
 var _slot_icons: Array = []
@@ -89,7 +91,6 @@ func _init() -> void:
 	GameTheme.apply(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)   # drag a slot off the bar = clear
 	add_child(root)
 	var dim := ColorRect.new()
 	dim.color = Color(0.05, 0.03, 0.06, 0.45)
@@ -103,7 +104,6 @@ func _init() -> void:
 	panel = PanelContainer.new()
 	panel.theme_type_variation = &"GamePanel"
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)
 	center.add_child(panel)
 	var col := VBoxContainer.new()
 	GameTheme.set_sep(col, 6)
@@ -111,11 +111,11 @@ func _init() -> void:
 
 	var top := HBoxContainer.new()
 	col.add_child(top)
-	_label(top, "Inventory", 28)
+	_label(top, "Build", 28)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
-	var hint := _label(top, "Drag onto the hotbar" + SEP + "Shift-click: first free slot" + SEP + "E to close", 14)
+	var hint := _label(top, "Click a building to hold it" + SEP + "Right-click places it" + SEP + "1, E or Esc closes", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
 
 	var mid := HBoxContainer.new()
@@ -129,7 +129,6 @@ func _init() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.set_drag_forwarding(Callable(), _can_drop_clear, _drop_clear)
 	scroll.resized.connect(_on_scroll_resized)
 	mid.add_child(scroll)
 	catalog_box = HFlowContainer.new()       # category blocks flow side by side, then wrap
@@ -163,6 +162,7 @@ func _init() -> void:
 		_pack_labels.append(_res_row(pack_grid, goods, r))
 
 	var bar_row := CenterContainer.new()
+	_recent_row = bar_row
 	col.add_child(bar_row)
 	var bar := PanelContainer.new()
 	bar.theme_type_variation = &"SlotBar"
@@ -193,7 +193,7 @@ func _init() -> void:
 	GameTheme.set_min(_tip_desc, (Vector2(250, 0)) / 2.0)
 	root.visible = false
 	_apply_locks(null)
-	_sync_hotbar()
+	_sync_recent()
 	fit_to(Vector2(1280, 720))
 
 func _ready() -> void:
@@ -208,7 +208,8 @@ func _on_viewport_resized() -> void:
 func fit_to(vp: Vector2) -> void:
 	var k := GameTheme.scale_for(vp)
 	_fit_k = k
-	var art := (vp / float(k) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
+	root.offset_bottom = -reserve_art * k        # the menu bar stays visible + clickable below the picker
+	var art := (vp / float(k) - Vector2(0, reserve_art) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
 	panel.custom_minimum_size = (art * k).floor()
 	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
 	catalog_box.add_theme_constant_override("h_separation", BLOCK_GAP * k)
@@ -241,7 +242,7 @@ func open(sim) -> void:
 	tip.visible = false
 	_hover_id = ""
 	_apply_locks(sim)
-	_sync_hotbar()
+	_sync_recent()
 	refresh(sim)
 
 func close() -> void:
@@ -275,38 +276,11 @@ func refresh(sim) -> void:
 		for r in Defs.RES_COUNT:
 			_show_amount(_pack_labels[r], r, Contract.pack_amount(sim, r))
 
-## Drop handler for hotbar slot `slot`. data = {"from": "catalog", "id"} or {"from": "hotbar", "slot", "id"}.
-func drop_on_slot(slot: int, data) -> void:
-	if not (data is Dictionary) or slot < 0 or slot >= SLOTS:
+## Hold `id` (a click or Enter on its tile, or on a recent slot). Locked items can't be picked.
+func pick(id: String) -> void:
+	if id == "" or is_locked(id) or not tiles.has(id):
 		return
-	match String(data.get("from", "")):
-		"catalog":
-			var id := String(data.get("id", ""))
-			if not is_locked(id):
-				_assign(slot, id)
-		"hotbar":
-			var from := int(data.get("slot", -1))
-			if from < 0 or from >= SLOTS or from == slot:
-				return
-			var a := String(hotbar[from])
-			var b := String(hotbar[slot])
-			_assign(slot, a)
-			_assign(from, b)
-
-## Drop handler for everything that is not a slot (catalog, panel, backdrop): a slot dragged here is cleared.
-func drop_on_catalog(data) -> void:
-	if data is Dictionary and String(data.get("from", "")) == "hotbar":
-		_assign(int(data.get("slot", -1)), "")
-
-## Puts `id` in the first empty slot; returns the slot, or -1 when the bar is full.
-func quick_assign(id: String) -> int:
-	if is_locked(id):
-		return -1
-	for i in SLOTS:
-		if String(hotbar[i]) == "":
-			_assign(i, id)
-			return i
-	return -1
+	picked.emit(id)
 
 # --- Input -------------------------------------------------------------------------------------
 
@@ -323,71 +297,20 @@ func _input(ev: InputEvent) -> void:
 					first.grab_focus()
 					get_viewport().set_input_as_handled()
 				return
-	if _hover_id == "":
-		return
-	var k := ev as InputEventKey
-	if k != null and k.pressed and not k.echo and k.keycode >= KEY_1 and k.keycode <= KEY_9:
-		if not is_locked(_hover_id):
-			_assign(int(k.keycode - KEY_1), _hover_id)
-		get_viewport().set_input_as_handled()
 
 func _on_tile_input(ev: InputEvent, id: String) -> void:
 	var mb := ev as InputEventMouseButton
-	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and (mb.double_click or mb.shift_pressed):
-		quick_assign(id)
-		root.accept_event()
-		return
-	if ev.is_action_pressed("ui_accept"):
-		quick_assign(id)
+	if (mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT) or ev.is_action_pressed("ui_accept"):
+		pick(id)
 		root.accept_event()
 
 func _on_slot_input(ev: InputEvent, i: int) -> void:
-	var k := ev as InputEventKey
-	if k != null and k.pressed and (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE):
-		_assign(i, "")
-		root.accept_event()
-		return
 	var mb := ev as InputEventMouseButton
-	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
-		_assign(i, "")       # right-click a slot clears it too
+	if (mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT) or ev.is_action_pressed("ui_accept"):
+		pick(String(recent[i]))
 		root.accept_event()
-
-# --- Drag and drop -----------------------------------------------------------------------------
-
-func _drag_catalog(_at: Vector2, id: String):
-	if is_locked(id):
-		return null                      # locked: not draggable onto the hotbar
-	var t: Control = tiles.get(id)
-	if t != null and t.is_inside_tree() and t.get_viewport().gui_is_dragging():   # a real drag (tests call this directly)
-		t.set_drag_preview(_preview(id))
-	tip.visible = false
-	return {"from": "catalog", "id": id}
-
-func _drag_slot(_at: Vector2, i: int):
-	var id := String(hotbar[i])
-	if id == "":
-		return null
-	(slots[i] as Control).set_drag_preview(_preview(id))
-	tip.visible = false
-	return {"from": "hotbar", "slot": i, "id": id}
-
-func _can_drop_slot(_at: Vector2, data) -> bool:
-	return data is Dictionary and ["catalog", "hotbar"].has(String(data.get("from", "")))
-
-func _can_drop_clear(_at: Vector2, data) -> bool:
-	return data is Dictionary and String(data.get("from", "")) == "hotbar"
-
-func _drop_clear(_at: Vector2, data) -> void:
-	drop_on_catalog(data)
 
 # --- Internals ---------------------------------------------------------------------------------
-
-func _assign(slot: int, id: String) -> void:
-	if slot < 0 or slot >= SLOTS:
-		return
-	hotbar[slot] = id
-	_sync_hotbar()
-	slot_assigned.emit(slot, id)
 
 func _norm(v) -> Array:
 	var out: Array = []
@@ -395,16 +318,19 @@ func _norm(v) -> Array:
 		out.append(String(v[i]) if v is Array and i < v.size() and v[i] != null else "")
 	return out
 
-func _sync_hotbar() -> void:
+func _sync_recent() -> void:
 	if slots.size() < SLOTS:
 		return
+	if _recent_row != null:
+		_recent_row.visible = String(recent[0]) != ""
 	for i in SLOTS:
-		var id := String(hotbar[i])
+		var id := String(recent[i])
+		(slots[i] as Control).visible = id != ""
 		(_slot_icons[i] as TextureRect).texture = icon(id) if id != "" else null
 		var e := Contract.entry(id) if id != "" else {}
 		var full := String(e.get("name", id))
 		(_slot_names[i] as Label).text = short_label(full)
-		(slots[i] as PanelContainer).theme_type_variation = &"SlotSelected" if i == selected else &"Slot"
+		(slots[i] as PanelContainer).theme_type_variation = &"SlotSelected" if id != "" and id == hand else &"Slot"
 		(slots[i] as Control).tooltip_text = full if short_label(full) != full else ""
 
 ## True if catalog item `id` is locked (its tech node isn't researched) as of the last lock update.
@@ -619,7 +545,6 @@ func _make_tile(e: Dictionary) -> Control:
 	lock.visible = false
 	t.add_child(lock)
 	_lock_marks[id] = lock
-	t.set_drag_forwarding(_drag_catalog.bind(id), _can_drop_clear, _drop_clear)
 	t.gui_input.connect(_on_tile_input.bind(id))
 	t.mouse_entered.connect(_hover.bind(id, t))
 	t.focus_entered.connect(_hover.bind(id, t))
@@ -636,7 +561,7 @@ static func label_width(text: String) -> int:
 static func tile_width(name: String) -> float:
 	return maxf(TILE.x / 2.0, label_width(name) + 9)
 
-## A hotbar-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
+## A recent-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
 ## The slot's tooltip carries the full name. Default 1 px under SLOT_NAME_W: a name that fills the label
 ## exactly loses its last pixel column to the clip.
 static func short_label(name: String, max_w: int = SLOT_NAME_W - 1) -> String:
@@ -668,16 +593,12 @@ func _make_slot(i: int) -> Control:
 	ic.offset_left = 3 * k; ic.offset_top = 2 * k; ic.offset_right = -3 * k; ic.offset_bottom = -6 * k
 	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stack.add_child(ic)
-	var num := _label(stack, str(i + 1), 14)
-	num.position = Vector2(2 * k, -k)
-	num.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var nm := _label(stack, "", 11)
 	nm.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	nm.offset_top = -9 * k; nm.offset_bottom = k
 	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	nm.clip_text = true
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	s.set_drag_forwarding(_drag_slot.bind(i), _can_drop_slot, func(_at: Vector2, data): drop_on_slot(i, data))
 	s.gui_input.connect(_on_slot_input.bind(i))
 	_slot_icons.append(ic)
 	_slot_names.append(nm)
@@ -720,19 +641,6 @@ func _unhover(id: String) -> void:
 	if _hover_id == id:
 		_hover_id = ""
 		tip.visible = false
-
-func _preview(id: String) -> Control:
-	var p := TextureRect.new()
-	p.texture = icon(id)
-	p.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	p.size = Vector2(28, 28) * GameTheme.px(1)
-	p.position = -p.size / 2.0
-	p.modulate = Color(1, 1, 1, 0.85)
-	var holder := Control.new()
-	holder.add_child(p)
-	return holder
 
 func _side_box(parent: Control) -> VBoxContainer:
 	var box := PanelContainer.new()
