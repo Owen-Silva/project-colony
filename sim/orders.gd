@@ -864,8 +864,8 @@ func idle_count(c) -> int:
 	for a in c.agents:
 		var o = by_agent.get(int(a.id))
 		if o == null:
-			if int(a.b) == 0:
-				n += 1
+			if int(a.b) == 0 and int(a.task.get("ar", 0)) == 0 and not free.has(int(a.id)):
+				n += 1                           # (lane command: a jobless free worker on an open area is busy)
 		elif String(o.k) == "hold":
 			n += 1
 	return n
