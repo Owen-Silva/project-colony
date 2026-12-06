@@ -268,7 +268,7 @@ func refresh(sim) -> void:
 		_apply_locks(sim)
 	for r in Defs.RES_COUNT:
 		_show_amount(_stock_labels[r], r, int(sim.colony.stock[r]), true)
-	_cap_label.text = "%d / %d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
+	_cap_label.text = "%s / %s" % [short_num(int(sim.colony.stock_total())), short_num(int(sim.colony.capacity()))]
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
 	if has:
@@ -664,10 +664,22 @@ func _res_grid(parent: Control) -> GridContainer:
 ## Pack: resources you carry none of are hidden (the four basics always show). Colony stock (`all`): every
 ## resource always shows, zero dimmed, so the box lists the whole economy.
 func _show_amount(l: Label, r: int, n: int, all: bool = false) -> void:
-	l.text = str(n)
+	l.text = short_num(n)
 	var row := l.get_parent() as Control
 	row.visible = all or n > 0 or r < 4
 	row.modulate.a = 0.5 if all and n == 0 else 1.0
+
+## A count in at most 4 characters (9999, 10k, 999k, 1.2M, 12M): the stock column keeps the width it has with
+## 4-digit stock, so a sandbox's 5- and 6-digit stock doesn't squeeze the catalog and push a group below the
+## fold (QA V-3). Exact numbers: the Storage screen and the Overview.
+static func short_num(n: int) -> String:
+	if n < 10000:
+		return str(n)
+	if n < 1000000:
+		return "%dk" % (n / 1000)
+	if n < 10000000:
+		return "%d.%dM" % [n / 1000000, (n / 100000) % 10]
+	return "%dM" % (n / 1000000)
 
 func _res_row(parent: Control, goods: Array, r: int) -> Label:
 	var h := HBoxContainer.new()
