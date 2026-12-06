@@ -32,7 +32,8 @@ const PAGES := [
 	["officials", "Officials", "res://ui/econ/page_officials.gd"],
 	["news", "News", "res://ui/econ/page_news.gd"],
 ]
-const PANEL_ART := Vector2(632, 350)
+const PANEL_ART := Vector2(632, 340)
+const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD speed badge (hud.gd, layer 10) clears its frame
 const POLL_S := 0.25
 const TOAST_S := 6.0
 
@@ -46,6 +47,7 @@ var tabs: HBoxContainer
 var tab_buttons := {}              # page id -> Button
 var pages := {}                    # page id -> page node
 var stack: Control                 # holds the pages
+var center: CenterContainer
 var charter_box: VBoxContainer     # shown before the charter
 var status_label: Label
 var confirm: PanelContainer
@@ -80,7 +82,7 @@ func _init() -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(dim)
-	var center := CenterContainer.new()
+	center = CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(center)
@@ -400,6 +402,8 @@ func scan_news(s: Dictionary) -> String:
 	return txt
 
 func _rescale() -> void:
+	if center != null:
+		center.offset_top = GameTheme.px(TOP_ART)
 	if toast != null and toast.visible:
 		toast.reset_size()
 

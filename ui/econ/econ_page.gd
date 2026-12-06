@@ -14,7 +14,7 @@ const P = preload("res://game/art/palette.gd")
 const EconChart = preload("res://ui/econ/econ_chart.gd")
 const EconStepper = preload("res://ui/econ/econ_stepper.gd")
 
-const PAGE_SIZE := Vector2(608, 268)
+const PAGE_SIZE := Vector2(608, 258)
 
 var screen = null          # the host (econ_screen.gd)
 var page_id := ""
