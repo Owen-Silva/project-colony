@@ -164,3 +164,21 @@ func test_simfix3_unreachable_site_no_spike(t) -> void:
 	t.check(worst_nodes <= MAX_NODES_STEP,
 		"worst sim step expanded %d path nodes (want <= %d)" % [worst_nodes, MAX_NODES_STEP])
 	print("  simfix3 unreachable site: worst step %d path nodes, %.1f ms" % [worst_nodes, worst_us / 1000.0])
+
+## Seed 11 (the QA-2 167 ms step): the crate sits on a river bank; the far bank 8 tiles east is joined only by a
+## 202-tile walk round the river, past the A* budget. That counts as no way now: placement refuses the far bank
+## (the balance player's storage there was placed, flagged and retried 13 times) and a search ends at the check.
+func test_simfix3_seed11_far_bank(t) -> void:
+	var s = _sim(11)
+	var far := Vector2i(654, 5611)
+	t.check(s.colony.home == Vector2i(648, 5605), "seed 11 landing moved (%s): update this test" % s.colony.home)
+	var err: String = s.placement_error("storage", far.x, far.y)
+	t.check(err == "colonists can't reach it", "storage on seed 11's far bank: placement says '%s'" % err)
+	var goals := {}
+	for oy in range(-1, 3):
+		for ox in range(-1, 3):
+			if s.world.passable(far.x + ox, far.y + oy):
+				goals[Defs.tkey(far.x + ox, far.y + oy)] = true
+	var p = Pathfind.find(s.world, Vector2i(647, 5604), goals, far)
+	t.check(p == null and Pathfind.last_expanded <= MAX_NODES_NO_WAY,
+		"far bank search: %s after %d nodes (want none within %d)" % [p, Pathfind.last_expanded, MAX_NODES_NO_WAY])

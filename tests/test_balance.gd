@@ -195,7 +195,8 @@ class Player extends RefCounted:
 	var rebuilt := 0             # gatherers rebuilt after running dry
 	var gave_up := {}            # building id -> true: a dry gatherer already looked at
 	var extra_storage := 0
-	var cancelled := 0           # unreachable sites taken down       # storages added because storage filled up
+	var cancelled := 0           # unreachable sites taken down
+	var pend := {}               # plan index -> [kind, x, y] placed this think (id looked up at the next)       # storages added because storage filled up
 	var us_think := 0            # profile (usec): the player's planning, the hero's control, the sim step, worst step
 	var us_hero := 0
 	var us_step := 0
@@ -360,7 +361,25 @@ class Player extends RefCounted:
 
 	# --- Building (the player's decisions) ---
 
+	## simfix3: places plan item i; its building id is looked up by kind and spot at the next think. Predicting it
+	## from `next_id` gave two items the same id when a plan site and a rebuilt gatherer went down in one think (seed
+	## 7: the new quarry was never staffed, stone stuck at 8, no mill).
+	func _place(i: int, kind: String, p: Vector2i) -> void:
+		ids[i] = 0
+		pend[i] = [kind, p.x, p.y]
+		s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+
+	func _resolve_pending() -> void:
+		for i in pend.keys():
+			var want: Array = pend[i]
+			pend.erase(i)
+			ids.erase(i)
+			for b in s.colony.buildings:
+				if b.kind == want[0] and b.x == want[1] and b.y == want[2]:
+					ids[i] = b.id
+
 	func _think() -> void:
+		_resolve_pending()
 		var c = s.colony
 		var open_sites := 0
 		for b in c.buildings:
@@ -405,8 +424,7 @@ class Player extends RefCounted:
 						break
 				var p := _spot(kind, near)
 				if p.x >= 0:
-					ids[i] = c.next_id
-					s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+					_place(i, kind, p)
 					break
 		# QA-2 (simfix2): a gatherer that posted "has run out" is replaced by one at the nearest untouched patch,
 		# if there is a spot for it (seed 2's quarry ran dry and stone stayed at 20 for good). Looked at once.
@@ -423,10 +441,9 @@ class Player extends RefCounted:
 			if p.x < 0:
 				continue
 			s.enqueue(Commands.deconstruct(s.tick, g.id))
-			ids[i] = c.next_id
 			staffed.erase(i)
 			parked.erase(i)
-			s.enqueue(Commands.place(s.tick, PLAN[i][0], p.x, p.y))
+			_place(i, PLAN[i][0], p)
 			rebuilt += 1
 		# A sensible player picks a research project once a research hut stands, and takes its worker off once
 		# the project is done (an idle researcher kept the weaver unstaffed on seed 13).
@@ -736,7 +753,9 @@ class Player extends RefCounted:
 						for rx in range(-1, sz.x + 1):
 							if s.world.blocked.has(Defs.tkey(x + rx, y + ry)) or not s.world.passable(x + rx, y + ry):
 								ok = false
-					if ok:
+					# simfix3: and the hero can walk up to it (seed 11's crate sits on a river bank: the storage went
+					# to the far bank, 8 tiles away but a 202-tile walk round).
+					if ok and _reachable_near(Vector2i(x + sz.x / 2, y + sz.y / 2), maxi(sz.x, sz.y)):
 						return Vector2i(x, y)
 		return Vector2i(-1, -1)
 

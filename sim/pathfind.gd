@@ -63,9 +63,10 @@ static func _flood_size(world, keys: Array, cap: int) -> int:
 ## 60-240 ms on the cloud runner (QA-2's 167 ms step on seed 11; a quarry across a river on seeds 7 and 14, retried
 ## every UNREACH_RETRY_TICKS). A search that reaches the window's edge first falls back to the dictionary version
 ## below (identical result).
-## Rule (deterministic, a pure function of the world, whatever the cache holds): when every goal lies inside the
-## (2 * ORACLE_RC + 1)^2 chunks around the start's chunk, the search stays inside them (a path that would have to
-## leave that area, >= 96 tiles out, counts as none), and the component check answers exactly that question.
+## Rule (deterministic, a pure function of the world, whatever the cache holds): the search stays inside the chunks
+## of the start and goals plus one chunk all round (`_region`): a detour that would leave them (32-63 tiles past
+## the start and goals) counts as no way (seed 11: a 202-tile walk round a river to a tile 8 tiles away), and the
+## component check answers exactly that question.
 const WIN := 320
 const HALF := 160
 const ORACLE_AT := 256
@@ -112,16 +113,18 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 	var gen := _gen
 	var sx := start.x
 	var sy := start.y
-	# The check's area: the chunks within ORACLE_RC of the start's chunk, in window coordinates. When every goal is
-	# inside it, the search stays inside it too, so "no open ground joins them in the area" and "no path" agree
-	# exactly, whatever the label cache holds.
+	# The check's area (`_region`) in window coordinates. The search stays inside it, so "no open ground joins them
+	# in the area" and "no path" agree exactly, whatever the label cache holds. Too big or past the window: no area,
+	# the plain search.
 	var n := Defs.CHUNK_SIZE
 	var sxm := posmod(sx, Defs.WORLD_W)
-	var rx0 := (sxm / n - ORACLE_RC) * n - sxm + HALF
-	var rx1 := (sxm / n + ORACLE_RC + 1) * n - 1 - sxm + HALF
-	var ry0 := (floori(float(sy) / n) - ORACLE_RC) * n - sy + HALF
-	var ry1 := (floori(float(sy) / n) + ORACLE_RC + 1) * n - 1 - sy + HALF
-	var boxed := true
+	var scy := floori(float(sy) / n)
+	var reg := _region(start, goals)
+	var rx0 := (sxm / n + reg.position.x) * n - sxm + HALF
+	var rx1 := (sxm / n + reg.end.x) * n - 1 - sxm + HALF
+	var ry0 := (scy + reg.position.y) * n - sy + HALF
+	var ry1 := (scy + reg.end.y) * n - 1 - sy + HALF
+	var boxed := reg.size.x > 0 and rx0 >= 1 and rx1 <= WIN - 2 and ry0 >= 1 and ry1 <= WIN - 2
 	var any_open := false
 	for k: int in goals:
 		var gt := Defs.key_tile(k)
@@ -131,7 +134,6 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 			return false                # a goal outside the window: the dictionary search
 		var gi := gy * WIN + gx
 		_goal[gi] = gen
-		boxed = boxed and gx >= rx0 and gx <= rx1 and gy >= ry0 and gy <= ry1
 		any_open = any_open or world.passable(gt.x, gt.y)
 	if not any_open:
 		return null                     # every goal is closed ground: A* never steps on one
@@ -214,7 +216,9 @@ static func _unwind_win(node: int, i0: int, start: Vector2i) -> Array:
 ## corner cutting), cached with the chunk bytes and building tiles they were made from: any change to either
 ## relabels that chunk (exact; caching only saves time). Components join across chunk borders.
 
-const ORACLE_RC := 3                 # chunks around the start's chunk the check covers
+const ORACLE_RC := 3                 # warm-up: chunks around the start's chunk kept labelled ahead of need
+const REGION_MARGIN := 1             # the check's area: chunks of start and goals + this margin (see _region)
+const REGION_MAX := 7                # ... at most this many chunks wide or tall, else no check
 const WARM_PER_FIND := 1             # stale chunks near the start relabelled ahead of need per search (time only)
 static var _ow := 0                  # world instance the caches belong to
 static var _lab := {}                # chunk key -> PackedInt32Array labels (0 closed, 1..n components)
@@ -229,6 +233,7 @@ static var _warm_i := 0
 static var _warm_calls := 0
 const WARM_EVERY := 8           # one warm-up look per this many searches
 static var relabels := 0             # debug/bench
+const LAB_MAX := 1024                # labelled chunks kept (~5 KB each)
 const _EMPTY_I := []
 
 static func _sync(world) -> void:
@@ -256,7 +261,7 @@ static func _sync(world) -> void:
 
 static func _sync_world(world) -> void:
 	var id: int = world.get_instance_id()
-	if id != _ow:
+	if id != _ow or _lab.size() >= LAB_MAX:   # (time only: a long game's far-flung chunks, herd checks by the hero)
 		_ow = id
 		_lab.clear()
 		_snap.clear()
@@ -351,7 +356,36 @@ static func _border(world, cx: int, cy: int, side: int) -> Array:
 
 ## 1: some goal is on open ground joined to the start inside the chunks around it; 0: none is; -1: a goal lies
 ## outside those chunks (no answer: the search goes on).
+## The check's area for a request, in chunks relative to the start's chunk: the chunks holding the start and the
+## goals, plus REGION_MARGIN chunks all round (32-63 tiles past them). Empty if wider or taller than REGION_MAX.
+static func _region(start: Vector2i, goals: Dictionary) -> Rect2i:
+	var n := Defs.CHUNK_SIZE
+	var scx := posmod(start.x, Defs.WORLD_W) / n
+	var scy := floori(float(start.y) / n)
+	var x0 := 0
+	var x1 := 0
+	var y0 := 0
+	var y1 := 0
+	for k: int in goals:
+		var t := Defs.key_tile(k)
+		var dcx := _wrap_c(t.x / n - scx)
+		var dcy: int = floori(float(t.y) / n) - scy
+		x0 = mini(x0, dcx)
+		x1 = maxi(x1, dcx)
+		y0 = mini(y0, dcy)
+		y1 = maxi(y1, dcy)
+	x0 -= REGION_MARGIN
+	y0 -= REGION_MARGIN
+	x1 += REGION_MARGIN
+	y1 += REGION_MARGIN
+	if x1 - x0 + 1 > REGION_MAX or y1 - y0 + 1 > REGION_MAX:
+		return Rect2i()
+	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
 static func connected(world, start: Vector2i, goals: Dictionary) -> int:
+	var reg := _region(start, goals)
+	if reg.size.x == 0:
+		return -1
 	_sync(world)
 	var n := Defs.CHUNK_SIZE
 	var scx := posmod(start.x, Defs.WORLD_W) / n
@@ -361,8 +395,6 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 		var t := Defs.key_tile(k)
 		var dcx := _wrap_c(t.x / n - scx)
 		var dcy: int = floori(float(t.y) / n) - scy
-		if absi(dcx) > ORACLE_RC or absi(dcy) > ORACLE_RC:
-			return -1
 		var lab = _labels(world, scx + dcx, scy + dcy)
 		if lab.is_empty():
 			continue
@@ -412,7 +444,7 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 					mine = 1
 			var tx := v.x + (1 if side == 0 else (-1 if side == 2 else 0))
 			var ty := v.y + (1 if side == 1 else (-1 if side == 3 else 0))
-			if absi(tx) > ORACLE_RC or absi(ty) > ORACLE_RC:
+			if not reg.has_point(Vector2i(tx, ty)):
 				continue
 			for p: Array in _border(world, scx + ox, scy + oy, s):
 				if p[mine] != v.z:
