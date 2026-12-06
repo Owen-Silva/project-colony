@@ -89,12 +89,23 @@ var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
-var _reach_memo := {}            # derived: placement reachability (_enclosed), cleared on building changes
+var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
+## perf5 (derived): the building changes the memo above has not checked yet, oldest first, each [x, y, w, h,
+## added, local, crate] (`_note_change`); `_chg_base` = the change number of _chg[0]. Before, every building change
+## cleared the whole memo, so the next worker of every gatherer re-flooded its range (2-4 ms steps) and the place
+## command's own site was cold whenever another building went down first.
+var _chg: Array = []
+var _chg_base := 0
+static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
+                                  # recomputed from scratch and compared (reach_stats[3] counts mismatches)
+static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
+                                  # after a change, misses (no entry), verify mismatches, gather entries patched]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
+static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
 
 # --- Setup ---------------------------------------------------------------------------
 
@@ -175,11 +186,17 @@ static func _ranch_fields() -> Dictionary:
 	return {"herd": 0, "breed": 0, "fleece": 0, "wool_t": 0, "herd_inc": 0}
 
 func _add_building(b: Dictionary) -> void:
-	_reach_memo.clear()
+	var was_open := true
+	for t in footprint(b):
+		var p := Defs.key_tile(t)
+		if not world.passable(p.x, p.y):
+			was_open = false
+	var crate0 = buildings[0] if not buildings.is_empty() else null
 	buildings.append(b)
 	_by_id[b.id] = b
 	for t in footprint(b):
 		world.blocked[t] = b.id
+	_note_change(b, true, was_open, crate0)
 
 # --- Queries (also used by the UI; read-only) ---------------------------------------------
 
@@ -488,18 +505,31 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	if buildings.is_empty():
 		return false
 	var key := -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
-	if _reach_memo.has(key):
-		return _reach_memo[key]
+	var e = _reach_memo.get(key)
+	if e != null and _still(e, 2):
+		if reach_verify and _cut_off_calc(x, y, size)[0] != e[0]:
+			_verify_fail("_cut_off", Vector2i(x, y))
+		return e[0]
+	if e == null:
+		reach_stats[2] += 1
+	var got := _cut_off_calc(x, y, size)
+	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1], Rect2i(x - 1, y - 1, size.x + 2, size.y + 2)]
+	return got[0]
+
+## [cut off?, the region (tiles) Pathfind.connected floods for it (size 0: the answer reads no ground)].
+func _cut_off_calc(x: int, y: int, size: Vector2i) -> Array:
 	var start := Vector2i(-1, -1)
 	for k in _ring_goals(buildings[0]):
 		start = Defs.key_tile(k)
 		break
 	var result := false
+	var reg := Rect2i()
 	if start.x >= 0:
 		var ring := _ring_goals({"x": x, "y": y, "w": size.x, "h": size.y})
 		result = not ring.is_empty() and Pathfind.connected(world, start, ring, true) == 0
-	_reach_memo[key] = result
-	return result
+		if not ring.is_empty():
+			reg = _region_tiles(start, ring.keys())
+	return [result, reg]
 
 # --- Player actions (called by Sim._apply for commands) ------------------------------------
 
@@ -515,7 +545,8 @@ func place_checked(kind: String, x: int, y: int) -> int:
 	# joined to this site's ring: the crate -> site search below then skips Pathfind's component check (same answer;
 	# the check only ends a search that can't succeed: 0.5-0.7 ms of the 3-5 ms place-command steps).
 	var s: Vector2i = def(kind).size
-	var joined: bool = _reach_memo.get(-(Defs.tkey(x, y) * 16 + s.x * 4 + s.y) - 1, true) == false
+	var cut = _reach_memo.get(-(Defs.tkey(x, y) * 16 + s.x * 4 + s.y) - 1)
+	var joined: bool = cut != null and _still(cut, 2) and cut[0] == false
 	var start0 := Vector2i(-1, -1)
 	if joined and not buildings.is_empty():
 		for k in _ring_goals(buildings[0]):
@@ -549,39 +580,103 @@ func gather_tiles(kind: String, x: int, y: int) -> int:
 	return gather_count(kind, x, y, true)
 
 ## simfix4: the same count; `reachable_only` false counts every such tile in range, walkable or not.
+## perf5: row runs straight from the chunk arrays and a per-kind table of the counted terrain (the same tiles as the
+## ring loop over `world.tile` it replaces: the count doesn't depend on order; 0.45-0.7 ms a call on the cloud runner).
 func gather_count(kind: String, x: int, y: int, reachable_only: bool) -> int:
 	var d := def(kind)
 	if not d.has("gather"):
 		return 0
-	var types: Array = d.gather
+	var tab := _gather_tab(kind, true)
 	var sz: Vector2i = d.size
-	var c := Vector2i(posmod(x + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var cx := posmod(x + sz.x / 2, Defs.WORLD_W)
+	var cy := y + sz.y / 2
 	var r := int(d.radius)
 	var w2 := 2 * r + 1
+	var re := mini(r, RING_MAX)           # _rings covers at most RING_MAX
 	var reach := _gather_reach(kind, x, y) if reachable_only else PackedByteArray()
 	var n := 0
-	for off: Vector2i in _rings(r):
-		var t: int = world.tile(c.x + off.x, c.y + off.y)
-		if (types.has(t) or types.has(REGROWS_INTO.get(t, -1))) and (not reachable_only or reach[(off.y + r) * w2 + off.x + r] == 1):
-			n += 1
+	var cs := Defs.CHUNK_SIZE
+	for dy in range(-re, re + 1):
+		var ty := cy + dy
+		var ri := (dy + r) * w2 + r
+		if ty < 0 or ty >= Defs.WORLD_H:
+			if tab[T.ICE] == 1:            # (world.tile: ice off the map)
+				for dx in range(-re, re + 1):
+					if not reachable_only or reach[ri + dx] == 1:
+						n += 1
+			continue
+		var row := (ty % cs) * cs
+		var cyk := ty / cs
+		var dx := -re
+		while dx <= re:
+			var wx := posmod(cx + dx, Defs.WORLD_W)
+			var lx := wx % cs
+			var run := mini(cs - lx, re - dx + 1)
+			var ch: PackedByteArray = world.get_chunk(wx / cs, cyk)
+			var i0 := row + lx
+			if reachable_only:
+				var rj := ri + dx
+				for k in run:
+					if tab[ch[i0 + k]] == 1 and reach[rj + k] == 1:
+						n += 1
+			else:
+				for k in run:
+					n += tab[ch[i0 + k]]
+			dx += run
 	return n
+
+const RING_MAX := 20                  # _rings' widest square (its cache is 41 x 41)
+static var _gtabs := {}               # perf5 (derived): "kind" / "kind+" -> PackedByteArray terrain id -> 1 if it counts
+
+## perf5: terrain id -> 1 for a gatherer's goods (`regrow`: and tiles regrowing into them), as `types.has(t)` /
+## `types.has(t) or types.has(REGROWS_INTO.get(t, -1))`.
+static func _gather_tab(kind: String, regrow: bool) -> PackedByteArray:
+	var key := kind + ("+" if regrow else "")
+	var got = _gtabs.get(key)
+	if got != null:
+		return got
+	var types: Array = Defs.bdef(kind).gather
+	var tab := PackedByteArray()
+	tab.resize(256)
+	for t in 256:
+		if types.has(t) or (regrow and types.has(REGROWS_INTO.get(t, -1))):
+			tab[t] = 1
+	_gtabs[key] = tab
+	return tab
 
 ## simfix4: which tiles of a gatherer's range (top-left at (x, y)) colonists can work from ground joined to the
 ## building's ring: Pathfind.reach_area over the (2r+1)^2 square round its centre (row-major, 1 = yes). Before, the
 ## range counted rock across a river (seed 11's quarry at (654, 5591) had only that), placement allowed it, and each
 ## worker re-ran a failing path search for every such tile each SKIP_TICKS (193 failed searches, 27 ms steps).
-## Memoised in `_reach_memo` (cleared on every building change) per world.pass_ver (terrain edits that change
-## passability: none in play today, every Colony set_tile turns open ground into open ground; tests and future
-## bridges/terraforming do).
+## Memoised in `_reach_memo` per world.pass_ver (terrain edits that change passability: none in play today, every
+## Colony set_tile turns open ground into open ground; tests and future bridges/terraforming do) until a building
+## change can move the answer (`_still`).
 func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByteArray:
 	var d := def(kind)
 	var r := int(d.radius) if radius < 0 else radius
 	var sz: Vector2i = d.size
 	var xm := posmod(x, Defs.WORLD_W)
 	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, world.pass_ver)
-	var got = _reach_memo.get(key)
-	if got != null:
-		return got
+	var e = _reach_memo.get(key)
+	var redo := false
+	if e != null:
+		if _still(e, 0):
+			if reach_verify:
+				var st: Array = []
+				for k in _ring_goals({"x": xm, "y": y, "w": sz.x, "h": sz.y}):
+					st.append(Defs.key_tile(k))
+				var c0 := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+				var fresh := PackedByteArray()
+				if st.is_empty():
+					fresh.resize((2 * r + 1) * (2 * r + 1))
+				else:
+					fresh = Pathfind.reach_area(world, st, Rect2i(c0.x - r, c0.y - r, 2 * r + 1, 2 * r + 1))
+				if fresh != e[0]:
+					_verify_fail("_gather_reach", Vector2i(xm, y))
+			return e[0]
+		redo = true                  # a change inside its region: the stamp below would differ too
+	else:
+		reach_stats[2] += 1
 	if _reach_memo.size() > 4096:
 		_reach_memo.clear()
 	var starts: Array = []
@@ -590,20 +685,30 @@ func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByte
 	var c := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
 	var rect := Rect2i(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
 	var out := PackedByteArray()
+	var reg := Rect2i()
 	if starts.is_empty():
 		out.resize((2 * r + 1) * (2 * r + 1))      # boxed in: nothing is workable
 	else:
+		reg = _region_tiles(starts[0], [Vector2i(rect.position.x - 1, rect.position.y - 1), Vector2i(rect.end.x, rect.end.y),
+			Vector2i(rect.position.x - 1, rect.end.y), Vector2i(rect.end.x, rect.position.y - 1)] + starts)
 		# A building change elsewhere leaves this range's chunks as they were: same stamp, same answer.
-		var sig := Pathfind.area_sig(world, starts, rect)
-		var old = _reach_area_memo.get(key)
-		if old != null and old[0] == sig and old[1] == starts:
-			out = old[2]
-		else:
+		# (After a change inside its region, `redo`, the stamp would differ: straight to the flood.)
+		if redo:
+			_reach_area_memo.erase(key)
 			out = Pathfind.reach_area(world, starts, rect)
-			if _reach_area_memo.size() > 1024:
-				_reach_area_memo.clear()
-			_reach_area_memo[key] = [sig, starts, out]
-	_reach_memo[key] = out
+		else:
+			var sig := Pathfind.area_sig(world, starts, rect)
+			var old = _reach_area_memo.get(key)
+			if old != null and old[0] == sig and old[1] == starts:
+				out = old[2]
+			else:
+				out = Pathfind.reach_area(world, starts, rect)
+				if _reach_area_memo.size() > 1024:
+					_reach_area_memo.clear()
+				_reach_area_memo[key] = [sig, starts, out]
+	# [answer, change no., pass_ver, region (tiles), the building and its ring, the range, volatile]
+	_reach_memo[key] = [out, _chg_base + _chg.size(), world.pass_ver, reg, Rect2i(xm - 1, y - 1, sz.x + 2, sz.y + 2), rect,
+		rect.position.y < 1]
 	return out
 
 ## simfix4: a mark of the buildings standing (= of passability) for "until the world changes" memories, from saved
@@ -615,14 +720,25 @@ func world_mark() -> int:
 ## QA-1: true if the ground around a footprint at (x, y) is a closed pocket (fewer than
 ## REACH_FLOOD_TILES tiles, 4-way flood, which equals the pathfinder's 8-way without corner
 ## cutting) that doesn't touch the crate. Open ground is assumed reachable here; place() runs
-## the real path search. Memoised until the next building change (only buildings change
-## passability), so the ghost can ask every frame.
+## the real path search. Memoised until a building change touches the ground it read (`_still`), so the ghost can
+## ask every frame.
 func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 	var key := Defs.tkey(x, y) * 16 + size.x * 4 + size.y
-	if _reach_memo.has(key):
-		return _reach_memo[key]
+	var e = _reach_memo.get(key)
+	if e != null and _still(e, 1):
+		if reach_verify and _enclosed_calc(x, y, size)[0] != e[0]:
+			_verify_fail("_enclosed", Vector2i(x, y))
+		return e[0]
+	if e == null:
+		reach_stats[2] += 1
 	if _reach_memo.size() > 4096:
 		_reach_memo.clear()
+	var got := _enclosed_calc(x, y, size)
+	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1]]
+	return got[0]
+
+## [enclosed?, the box of every tile whose passability it read (x from `x`, may run past the seam)].
+func _enclosed_calc(x: int, y: int, size: Vector2i) -> Array:
 	var foot := {}
 	for oy in size.y:
 		for ox in size.x:
@@ -640,12 +756,21 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 				open.append(Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy))
 	var i := 0
 	var result := true
+	var x0 := -1                      # read box, x relative to `x`
+	var x1 := size.x
+	var y0 := y - 1
+	var y1 := y + size.y
 	while i < open.size():
 		var q: Vector2i = open[i]
 		i += 1
 		if near_crate.has(Defs.tkey(q.x, q.y)) or seen.size() >= Defs.REACH_FLOOD_TILES:
 			result = false
 			break
+		var qx := Defs.wrap_dx(q.x, x)
+		x0 = mini(x0, qx - 1)
+		x1 = maxi(x1, qx + 1)
+		y0 = mini(y0, q.y - 1)
+		y1 = maxi(y1, q.y + 1)
 		for dd: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			var nx: int = q.x + dd.x
 			var ny: int = q.y + dd.y
@@ -653,8 +778,142 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 			if not seen.has(k) and not foot.has(k) and world.passable(nx, ny):
 				seen[k] = true
 				open.append(Vector2i(posmod(nx, Defs.WORLD_W), ny))
-	_reach_memo[key] = result
-	return result
+	return [result, Rect2i(x + x0, y0, x1 - x0 + 1, y1 - y0 + 1)]
+
+## perf5: whether memo entry `e` ([answer, change no., pass_ver, ...]; `kind` 0 _gather_reach, 1 _enclosed,
+## 2 _cut_off) still holds after the building changes logged since it was made or last checked. A change keeps it
+## only when it provably can't move the answer:
+## - it lies outside the ground the answer read (_enclosed: the box of tiles its flood looked at; _gather_reach and
+##   _cut_off: Pathfind's flood region, `_region_tiles`; nothing outside it is ever read), and doesn't touch the
+##   crate's ring (_enclosed, _cut_off: the flood's goal / start) or the asking footprint's ring (the starts/goals);
+## - or (_gather_reach, _cut_off) it lies inside the region with its whole ring of 8-neighbours open just after the
+##   change and inside the region too (`local`). Then the footprint plus ring is one open 4-connected patch before
+##   (placed) or after (removed) the change, so it is all joined to the starts or none of it is, and any way through
+##   the footprint goes round the ring instead: the ground joined to the starts only loses (placed) or gains
+##   (removed) the footprint's own tiles. So _cut_off's goals (off the footprint) are joined exactly as before, and
+##   _gather_reach's "a neighbour is joined" moves only on footprint tiles with all 8 neighbours inside the
+##   footprint: placed, they become 0 (patched here); removed, the entry is recomputed.
+## Terrain passability edits (world.pass_ver) since the entry: recomputed at the next building change, as when every
+## building change cleared the memo. Patches `e` in place and stamps it with the current change number.
+func _still(e: Array, kind: int) -> bool:
+	var now := _chg_base + _chg.size()
+	var seq: int = e[1]
+	if seq == now:
+		return true
+	if seq < _chg_base or int(e[2]) != world.pass_ver or (kind == 0 and e[6]):
+		reach_stats[1] += 1
+		return false
+	for j in range(seq - _chg_base, _chg.size()):
+		var c: Array = _chg[j]
+		var fx: int = c[0]
+		var fy: int = c[1]
+		var fw: int = c[2]
+		var fh: int = c[3]
+		if kind == 1:
+			if c[6] or _hits(e[3], fx, fy, fw, fh):
+				reach_stats[1] += 1
+				return false
+			continue
+		var own: Rect2i = e[4]
+		if (kind == 2 and c[6]) or _hits(own, fx, fy, fw, fh):
+			reach_stats[1] += 1
+			return false
+		var reg: Rect2i = e[3]
+		if reg.size.x == 0 or not _hits(reg, fx, fy, fw, fh):
+			continue
+		if not c[5] or not _inside(reg, fx - 1, fy - 1, fw + 2, fh + 2):
+			reach_stats[1] += 1
+			return false
+		if kind == 0 and fw > 2 and fh > 2:
+			var rect: Rect2i = e[5]
+			var out: PackedByteArray = e[0]
+			var w2 := rect.size.x
+			var hit := false
+			for ty in range(maxi(fy + 1, rect.position.y), mini(fy + fh - 1, rect.end.y)):
+				for tx in range(fx + 1, fx + fw - 1):
+					var rx := posmod(tx - rect.position.x, Defs.WORLD_W)
+					if rx < w2:
+						if not c[4]:
+							reach_stats[1] += 1
+							return false
+						out[(ty - rect.position.y) * w2 + rx] = 0
+						hit = true
+			if hit:
+				e[0] = out
+				reach_stats[4] += 1
+	e[1] = now
+	reach_stats[0] += 1
+	return true
+
+## perf5: logs a building change for `_still` (b just added, `added`, or just removed). `open`: its footprint tiles
+## were open just before it went down (added) / are open now (removed). `crate0`: buildings[0] before the change.
+func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
+	var x: int = b.x
+	var y: int = b.y
+	var w: int = b.w
+	var h: int = b.h
+	var local := open
+	if local:
+		for oy in range(-1, h + 1):
+			for ox in range(-1, w + 1):
+				if (ox < 0 or ox >= w or oy < 0 or oy >= h) and not world.passable(x + ox, y + oy):
+					local = false
+	var crate1 = buildings[0] if not buildings.is_empty() else null
+	var crate := not is_same(crate0, crate1)
+	if not crate and crate1 != null:
+		crate = _hits(Rect2i(int(crate1.x) - 1, int(crate1.y) - 1, int(crate1.w) + 2, int(crate1.h) + 2), x, y, w, h)
+	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate])
+	if _chg.size() > 256:
+		_chg = _chg.slice(128)
+		_chg_base += 128
+
+## perf5: true if footprint (x, y, w, h) (x on the map) overlaps `r` (tiles; r's x may run past the seam).
+static func _hits(r: Rect2i, x: int, y: int, w: int, h: int) -> bool:
+	if r.size.x <= 0 or y + h <= r.position.y or y >= r.end.y:
+		return false
+	var fx := r.position.x + posmod(x - r.position.x, Defs.WORLD_W)   # the copy of x at or right of r's left edge
+	return fx < r.end.x or fx - Defs.WORLD_W + w > r.position.x
+
+## perf5: true if box (x, y, w, h) lies wholly inside `r` (same frames as `_hits`).
+static func _inside(r: Rect2i, x: int, y: int, w: int, h: int) -> bool:
+	if y < r.position.y or y + h > r.end.y:
+		return false
+	var fx := r.position.x + posmod(x - r.position.x, Defs.WORLD_W)
+	return fx + w <= r.end.x
+
+## perf5: the tiles Pathfind floods for a request from `s0` that must cover `pts` (its `_region`: the blocks of s0
+## and pts plus REGION_MARGIN blocks all round), x from s0's block (may run past the seam); size 0 when wider or
+## taller than REGION_MAX blocks (Pathfind then reads no ground). Same arithmetic as Pathfind._region over
+## Defs.tkey/key_tile of the points (`pts`: Vector2i or tile keys).
+static func _region_tiles(s0: Vector2i, pts: Array) -> Rect2i:
+	var bk: int = Pathfind.BLOCK
+	var nb := Defs.WORLD_W / bk
+	var sbx := posmod(s0.x, Defs.WORLD_W) / bk
+	var sby := floori(float(s0.y) / bk)
+	var x0 := 0
+	var x1 := 0
+	var y0 := 0
+	var y1 := 0
+	for p in pts:
+		var t: Vector2i = Defs.key_tile(p) if p is int else Defs.key_tile(Defs.tkey(p.x, p.y))
+		var dbx := wrapi(t.x / bk - sbx + nb / 2, 0, nb) - nb / 2
+		var dby: int = floori(float(t.y) / bk) - sby
+		x0 = mini(x0, dbx)
+		x1 = maxi(x1, dbx)
+		y0 = mini(y0, dby)
+		y1 = maxi(y1, dby)
+	x0 -= Pathfind.REGION_MARGIN
+	y0 -= Pathfind.REGION_MARGIN
+	x1 += Pathfind.REGION_MARGIN
+	y1 += Pathfind.REGION_MARGIN
+	if x1 - x0 + 1 > Pathfind.REGION_MAX or y1 - y0 + 1 > Pathfind.REGION_MAX:
+		return Rect2i()
+	return Rect2i((sbx + x0) * bk, (sby + y0) * bk, (x1 - x0 + 1) * bk, (y1 - y0 + 1) * bk)
+
+## perf5 (reach_verify): a kept answer differed from a fresh one.
+func _verify_fail(what: String, at: Vector2i) -> void:
+	reach_stats[3] += 1
+	push_error("perf5 reach memo: %s at %s kept a stale answer (tick %d)" % [what, at, tick])
 
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
 func cancel(id: int) -> bool:
@@ -775,6 +1034,7 @@ func debug_complete(id: int) -> void:
 	complete(b)
 
 func _remove_building(b: Dictionary) -> void:
+	var crate0 = buildings[0] if not buildings.is_empty() else null
 	for t in footprint(b):
 		world.blocked.erase(t)
 	for a in agents:
@@ -786,7 +1046,12 @@ func _remove_building(b: Dictionary) -> void:
 	buildings.erase(b)
 	_by_id.erase(b.id)
 	_beds_tick = -1
-	_reach_memo.clear()
+	var now_open := true
+	for t in footprint(b):
+		var p := Defs.key_tile(t)
+		if not world.passable(p.x, p.y):
+			now_open = false
+	_note_change(b, false, now_open, crate0)
 	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
 
 # --- Tick ---------------------------------------------------------------------------
@@ -1320,15 +1585,29 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	b.skip = keep
 	var reach := _gather_reach(b.kind, b.x, b.y, radius)
 	var w2 := 2 * radius + 1
+	# perf5: the same tests, cheapest first (packed reach and terrain-table reads before the dictionary ones).
+	var tab: PackedByteArray = _gather_tab(b.kind, false) if types == def(b.kind).gather else _types_tab(types)
 	for off: Vector2i in _rings(radius):
+		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
+			continue
 		var x := c.x + off.x
 		var y := c.y + off.y
-		var tk := Defs.tkey(x, y)
-		if reserved.has(tk) or skip.has(tk) or reach[(off.y + radius) * w2 + off.x + radius] == 0:
+		if tab[world.tile(x, y)] == 0:
 			continue
-		if types.has(world.tile(x, y)) and not world.blocked.has(tk) and (civs == null or civs.owner_at(x, y) < 0):   # lane civs
+		var tk := Defs.tkey(x, y)
+		if reserved.has(tk) or skip.has(tk) or world.blocked.has(tk):
+			continue
+		if civs == null or civs.owner_at(x, y) < 0:   # lane civs
 			return tk
 	return -1
+
+## perf5: terrain id -> 1 if `types` has it.
+static func _types_tab(types: Array) -> PackedByteArray:
+	var tab := PackedByteArray()
+	tab.resize(256)
+	for t in types:
+		tab[int(t)] = 1
+	return tab
 
 ## Next farm job: [tile key, "harvest"|"plant"|"till"] or [].
 func _farm_job(b: Dictionary) -> Array:
@@ -2014,8 +2293,12 @@ static func _rings(radius: int) -> Array:
 			if p.y != q.y: return p.y < q.y
 			return p.x < q.x)
 		_ring_cache = all
-	var n := (2 * radius + 1) * (2 * radius + 1)
-	return _ring_cache.slice(0, mini(n, _ring_cache.size()))
+	var got = _ring_sl.get(radius)       # perf5: one slice per radius (callers only read it)
+	if got == null:
+		var n := (2 * radius + 1) * (2 * radius + 1)
+		got = _ring_cache.slice(0, mini(n, _ring_cache.size()))
+		_ring_sl[radius] = got
+	return got
 
 # --- Stage 3 (lane s3sim) ------------------------------------------------------------------
 
@@ -2124,6 +2407,7 @@ func from_dict(d0: Dictionary) -> void:
 			b.merge(_ranch_fields(), false)
 	_beds_tick = -1
 	_reach_memo.clear()
+	_chg.clear()
 	_by_id.clear()
 	world.blocked.clear()
 	for b in buildings:

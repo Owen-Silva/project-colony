@@ -21,7 +21,8 @@ const SUB_NAMES := {0: "placement_error", 1: "gather_count", 2: "_enclosed", 3: 
 	5: "_gather_reach", 6: "_find_gather", 7: "_think", 8: "_move", 9: "_think_idle", 10: "_think_worker", 11: "_arrive",
 	12: "_work", 13: "_tick_s3", 14: "_tick_health", 15: "_tick_regrow", 16: "_tick_ranches", 17: "_tick_growth",
 	20: "pf_labels", 21: "pf_reach_area", 22: "pf_area_sig", 23: "pf_connected", 24: "pf_warm", 25: "pf_find_dict",
-	26: "pf_border", 27: "pf_flood", 30: "find_haul"}
+	26: "pf_border", 27: "pf_flood", 30: "find_haul", 31: "explore_step", 32: "trade_step", 33: "families_step",
+	34: "orders_tick", 35: "civs_step", 36: "creatures_reach"}
 var prof_script = null
 
 func _initialize() -> void:
@@ -46,6 +47,8 @@ func _initialize() -> void:
 		prof_script = load("res://tools/p5prof.gd")
 		prof_script.on = true
 		prof_script.add(0, 0)
+	if OS.get_environment("PERF5_VERIFY") == "1":   # lane perf5-co: Colony re-checks every memo answer kept across a change
+		_script_obj("res://sim/colony.gd").set("reach_verify", true)
 	print("P5 start tag=%s seeds=%s reps=%d minutes=%d calib_us=%d" % [tag, seeds, reps, minutes, TB.Player._calib()])
 	for sd in seeds:
 		var runs: Array = []
@@ -55,6 +58,8 @@ func _initialize() -> void:
 			var st := _stats(res.us)
 			print("P5 run tag=%s seed=%d rep=%d worst=%d t=%d p99=%d p999=%d mean=%.2f hash=%d q=%s calib_us=%d ms=%d" % [tag, sd, r,
 				st.worst, st.worst_t, st.p99, st.p999, st.mean, res.hash, res.qh, TB.Player._calib(), res.ms])
+			if res.has("memo"):
+				print("P5 memo tag=%s seed=%d rep=%d stats=%s extra=%s" % [tag, sd, r, res.memo, res.get("extra", {})])
 		if reps < 2:
 			continue
 		# Per tick: the fastest of the reps (the work the tick really has).
@@ -116,6 +121,9 @@ static func _stats(u: PackedInt32Array) -> Dictionary:
 ## Player.run's loop (tests/test_balance.gd), minus its metrics, plus per-tick timing of Sim.step.
 func _run(sd: int, ticks: int) -> Dictionary:
 	var t_start := Time.get_ticks_msec()
+	var memo0 = _script_obj("res://sim/colony.gd").get("reach_stats")
+	if memo0 != null:
+		memo0 = memo0.duplicate()
 	var p = TB.Player.new(sd, Defs.Difficulty.CHILL)
 	var s: Sim = p.s
 	var us := PackedInt32Array()
@@ -131,6 +139,9 @@ func _run(sd: int, ticks: int) -> Dictionary:
 		var pf0 := [Pathfind.calls, Pathfind.fails, Pathfind.expanded_total, Pathfind.usec_total, s.world.gen_count,
 			Creatures.reach_usec, Pathfind.oracle_usec, Pathfind.relabels]
 		var a0: PackedInt64Array = prof_script.acc.duplicate() if prof_script != null else PackedInt64Array()
+		var m0 = _script_obj("res://sim/colony.gd").get("reach_stats")
+		if m0 != null:
+			m0 = m0.duplicate()
 		var u0 := Time.get_ticks_usec()
 		s.step()
 		var d := Time.get_ticks_usec() - u0
@@ -138,7 +149,8 @@ func _run(sd: int, ticks: int) -> Dictionary:
 		if d >= KEEP_US:
 			info[i] = {"paths": Pathfind.calls - pf0[0], "fails": Pathfind.fails - pf0[1], "exp": Pathfind.expanded_total - pf0[2],
 				"path_us": Pathfind.usec_total - pf0[3], "gen": s.world.gen_count - pf0[4], "reach_us": Creatures.reach_usec - pf0[5],
-				"orc_us": Pathfind.oracle_usec - pf0[6], "relab": Pathfind.relabels - pf0[7], "sim": Array(Sim.prof),
+				"orc_us": Pathfind.oracle_usec - pf0[6], "relab": Pathfind.relabels - pf0[7], "memo": _delta(m0, _script_obj("res://sim/colony.gd").get("reach_stats")),
+				"sim": Array(Sim.prof),
 				"col": Array(Colony.prof), "cmd": Sim.prof_cmd, "t30": i % 30, "night": s.is_night(), "pop": s.colony.population(),
 				"nb": s.colony.buildings.size()}
 			if prof_script != null:
@@ -154,4 +166,25 @@ func _run(sd: int, ticks: int) -> Dictionary:
 		p._note()
 		if (i + 1) % (ticks / 4) == 0:
 			qh.append(s.state_hash())
-	return {"us": us, "info": info, "hash": s.state_hash(), "qh": qh, "ms": Time.get_ticks_msec() - t_start}
+	var res := {"us": us, "info": info, "hash": s.state_hash(), "qh": qh, "ms": Time.get_ticks_msec() - t_start}
+	var ms = _script_obj("res://sim/colony.gd").get("reach_stats")
+	if ms != null:
+		res.memo = _delta(memo0, ms)
+	var hx = _script_obj("res://sim/creatures.gd").get("dbg_herd")      # (a temporary diagnosis patch, if present)
+	if hx != null:
+		res.extra = hx.duplicate()
+		hx.clear()
+	return res
+
+## A script as a plain Object: `get`/`set` of a static var that one side of an A/B may not have (null / no-op).
+static func _script_obj(path: String) -> Object:
+	return load(path)
+
+## b - a per element ([] when either is missing).
+static func _delta(a, b) -> Array:
+	if a == null or b == null:
+		return []
+	var out: Array = []
+	for i in mini(a.size(), b.size()):
+		out.append(b[i] - a[i])
+	return out
