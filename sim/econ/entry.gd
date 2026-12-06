@@ -45,6 +45,9 @@ const MAX_EXPANSIONS := 8
 const DEPOSIT_MAX_FIRMS := 4
 const EXP_UTIL_BP := 8000
 const EXP_SHORT_BP := 300
+const RECAP_SHORT_BP := 2000         # owners refinance a producer in distress whose good is >= 20 % short ...
+const RECAP_MARGIN_BP := 1000        # ... and sells >= 10 % over its unit cost (L2b stand-in _recap, lead decision C)
+const RECAP_DAYS := 20               # equity for 20 days of its payroll, at most a quarter of the pool left per firm
 const EXP_MARGIN_BP := 3000
 const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
@@ -344,6 +347,34 @@ func _round(e) -> void:
 	if _ent >= MAX_ENTRIES or _guard >= ns * MAX_PER_SECTOR:
 		_st = 3
 
+## Owners refinance producers in distress whose price covers cost (lead decision C, from L2b's stand-in _recap): the
+## good is RECAP_SHORT_BP short and sells RECAP_MARGIN_BP over the firm's unit cost, so it lacks cash, not customers.
+## Owners put in equity for RECAP_DAYS of its payroll (EQUITY_IN, cause SHORTAGE) from this quarter's pool, at most a
+## quarter of what is left per firm (firm id order). Without it such a firm went bankrupt after GRACE_DAYS and its good
+## stayed short until an entrant bought the vacant site. Returns the equity used.
+func _recaps(e, pool: int) -> int:
+	var fm = e.firms
+	var m = e.market
+	var lg = e.ledger
+	var used := 0
+	for fid in fm.n:
+		if pool - used <= 0:
+			break
+		if fm.status[fid] != DE.FS_DISTRESS or fm.vc_unit[fid] <= 0:
+			continue
+		var si: int = fm.kind[fid]
+		var g: int = DE.good(String(DE.SECTORS[si].out))
+		if m.short_bp[g] < RECAP_SHORT_BP or m.prices[g] * DE.BP < fm.vc_unit[fid] * (DE.BP + RECAP_MARGIN_BP):
+			continue
+		var acct: int = DE.ACC_FIRM + fid
+		var amt: int = mini(maxi(1, fm.pay_d[fid]) * RECAP_DAYS - lg.bal(acct), (pool - used) / 4)
+		if amt <= 0:
+			continue
+		lg.transfer(DE.ACC_HH + DE.Cls.OWN, acct, amt, DE.Tag.EQUITY_IN, DE.Cause.SHORTAGE)
+		fm.note_capital(fid, amt)
+		used += amt
+	return used
+
 ## Input availability per sector (blocked: 1 = an input nobody makes, sells or builds; 3 = its producers are
 ## understaffed; builders booked beyond BOOK_MAX_D days limit the quarter to BOOKED_ENTRIES non-builders) and _in_units: the output a day an entrant's spare input allows.
 ## Spare input = the unsold flow (supply EMA over sales EMA), idle producer capacity, the pipeline (PIPELINE_SEEN_BP)
@@ -544,6 +575,7 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
 func _exp_scan(e) -> void:
+	_pool -= _recaps(e, _pool)     # owners refinance producers in distress whose price covers cost (lead decision C)
 	var left := _left
 	var prod_n := _prod_n
 	var tax_bp := _tax
