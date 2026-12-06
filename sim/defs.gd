@@ -143,7 +143,7 @@ static var BUILDINGS := {   # static var (stage 3): _static_init pads every cost
 	"mill":        {"name": "Mill", "size": Vector2i(2, 2), "cost": [45, 20, 0, 30, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"recipe": {"in": Res.WHEAT, "in_n": 1, "out": Res.FLOUR, "out_n": 1, "ticks": MILL_TICKS},
 		"cat": "Food", "desc": "Grinds wheat into flour."},
-	"bakery":      {"name": "Bakery", "size": Vector2i(2, 2), "cost": [0, 20, 0, 40, 0, 0, 0, 0, 0, 0, 15], "cap": 2, "build": 900,
+	"bakery":      {"name": "Bakery", "size": Vector2i(2, 2), "cost": [0, 20, 0, 40, 0, 0, 0, 0, 0, 0, 6], "cap": 2, "build": 900,
 		"recipe": {"in": Res.FLOUR, "in_n": 1, "out": Res.BREAD, "out_n": 1, "ticks": BAKERY_TICKS},
 		"cat": "Food", "desc": "Bakes flour into bread: 3 meals a loaf. Needs cut stone."},
 	"weaver":      {"name": "Weaver", "size": Vector2i(2, 2), "cost": [40, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 750,
@@ -259,6 +259,10 @@ const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off
 const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
 const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
 const LANDING_FLOOD_MAX := 3000         # ... including a forest tile, within this many
+const LANDING_FOREST_RADIUS := 15       # QA-2: forest tiles counted in this square radius round the landing ...
+const LANDING_FOREST_MIN := 12          # ... at least this many (a grove a woodcutter beside the crate can use)
+const LANDING_CRATE_SLACK := 6          # the crate lands up to 6 tiles from the landing tile: forest is counted that much closer
+const LANDING_SEARCH_STAGES := [48, 160, 400]  # find_landing ring radii per forest-table stage (cheap first)
 const NIGHT_WARN := 30 * 60             # "night in a minute" warning when colonists lack shelter or a campfire
 
 # --- Exploration (map view) ---------------------------------------------------------

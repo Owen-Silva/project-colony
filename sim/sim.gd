@@ -117,20 +117,54 @@ static func _rng_seed(s: int) -> int:
 ## Nearest tile (square rings outward) whose 3x3 neighbourhood is all passable and which
 ## opens onto at least LANDING_MIN_AREA reachable tiles including forest (QA-1: no landing in
 ## a tiny pocket with nothing to gather). Tiles of a pocket that failed are skipped after.
+## QA-2: the landing also needs LANDING_FOREST_MIN forest tiles within LANDING_FOREST_RADIUS (a woodcutter
+## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
+## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 func find_landing(sx: int, sy: int) -> Vector2i:
 	var bad := {}
-	for r in 400:
-		for oy in range(-r, r + 1):
-			for ox in range(-r, r + 1):
-				if maxi(absi(ox), absi(oy)) != r:
-					continue
-				var x := posmod(sx + ox, Defs.WORLD_W)
-				var y := sy + oy
-				if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
-					continue
-				if _open_land(x, y, bad):
-					return Vector2i(x, y)
+	var r0 := 0
+	for r_end: int in Defs.LANDING_SEARCH_STAGES:
+		var box := r_end + Defs.LANDING_FOREST_RADIUS
+		var sat := _forest_sat(sx, sy, box)
+		for r in range(r0, r_end):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(sx + ox, Defs.WORLD_W)
+					var y := sy + oy
+					if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
+						continue
+					if _sat_count(sat, box, ox, oy, Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK) < Defs.LANDING_FOREST_MIN:
+						continue
+					if _open_land(x, y, bad):
+						return Vector2i(x, y)
+		r0 = r_end
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## Summed-area table of forest tiles over the square of radius `box` round (sx, sy): (2*box+2)^2 ints,
+## row-major, entry [j][i] = forest tiles in local rows < j and columns < i.
+func _forest_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
+	var w := 2 * box + 2
+	var sat := PackedInt32Array()
+	sat.resize(w * w)
+	for j in range(1, w):
+		var row := 0
+		var y := sy - box + j - 1
+		for i in range(1, w):
+			if world.tile(sx - box + i - 1, y) == Defs.Terrain.FOREST:
+				row += 1
+			sat[j * w + i] = sat[(j - 1) * w + i] + row
+	return sat
+
+## Forest tiles in the square of radius `rad` round offset (ox, oy) from the table's centre.
+static func _sat_count(sat: PackedInt32Array, box: int, ox: int, oy: int, rad: int) -> int:
+	var w := 2 * box + 2
+	var x0 := clampi(ox - rad + box, 0, w - 1)
+	var x1 := clampi(ox + rad + box + 1, 0, w - 1)
+	var y0 := clampi(oy - rad + box, 0, w - 1)
+	var y1 := clampi(oy + rad + box + 1, 0, w - 1)
+	return sat[y1 * w + x1] - sat[y0 * w + x1] - sat[y1 * w + x0] + sat[y0 * w + x0]
 
 ## True if a 4-way flood from (x, y) reaches LANDING_MIN_AREA tiles and a forest tile, or
 ## LANDING_FLOOD_MAX tiles (open land); otherwise (a closed pocket) its tiles go into `bad`.
@@ -740,7 +774,7 @@ func _pack_deposit(storage_id: int, res: String, n: int) -> void:
 		var want := pack_count(r) if n < 0 else mini(n, pack_count(r))
 		if want <= 0:
 			continue
-		var got: int = colony.deposit(r, want)
+		var got: int = colony.deposit_goods(r, want)   # QA-2: keeps the food room free
 		pack_take(r, got)
 		moved += got
 		if got < want:
@@ -806,7 +840,7 @@ func _cheat(name: String, args: Array) -> void:
 				event("Usage: /give <resource> <n>  (%s)" % ", ".join(Defs.RES_IDS))
 				return
 			if n >= 0:
-				var got: int = colony.deposit(r, n)
+				var got: int = colony.deposit_goods(r, n)   # QA-2: keeps the food room free
 				event("Gave %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
 			else:
 				var took: int = colony.withdraw(r, -n)

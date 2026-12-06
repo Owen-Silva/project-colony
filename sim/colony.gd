@@ -331,6 +331,15 @@ func deposit(r: int, n: int) -> int:
 		stock[r] += got
 	return got
 
+## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
+## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
+## full to the last slot, food stuck below the growth threshold). Returns what went in.
+func deposit_goods(r: int, n: int) -> int:
+	var got := mini(n, room_for(r))
+	if got > 0:
+		stock[r] += got
+	return got
+
 ## Take up to n of resource r out of storage (unreserved goods only). Returns what came out.
 func withdraw(r: int, n: int) -> int:
 	var got := mini(n, maxi(0, stock[r] - stock_reserved[r]))
@@ -1497,15 +1506,10 @@ func _work(a: Dictionary) -> void:
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
-	var mill := false
-	var bakery := false
 	for b in buildings:
-		if b.done and b.workers > 0:
-			if b.kind == "mill":
-				mill = true
-			elif b.kind == "bakery":
-				bakery = true
-	return mill and bakery
+		if b.done and b.workers > 0 and b.kind == "mill":
+			return true   # QA-2: a staffed mill alone (bread was never made: the bakery came 10th)
+	return false
 
 ## A gatherable tile was used up: change it and schedule regrowth where it applies.
 func _harvest_tile(p: Vector2i, cur: int) -> void:
