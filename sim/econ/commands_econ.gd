@@ -1,0 +1,207 @@
+extends RefCounted
+## Economy Command constructors, shape validators and the JSON int recast (ECON_CONTRACT 6).
+## A command is {"type": "econ_<name>", "tick": t, ...}; it goes through sim.enqueue like every player action and is
+## applied by econ.apply_command (validate -> lever ownership -> module call). The UI never writes econ state.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const F = preload("res://sim/econ/fixed.gd")
+const Defs = preload("res://sim/defs.gd")
+
+const INT_FIELDS := ["tick", "cls", "bp", "n", "bldg", "x", "y", "x2", "y2", "z", "pid", "cid", "fid", "cand", "by"]
+const AUTO_MODES := ["cheapest", "best_value"]
+
+static func charter(t: int) -> Dictionary:
+	return {"type": "econ_charter", "tick": t}
+
+static func set_tax(t: int, which: String, cls: int, bp: int) -> Dictionary:
+	return {"type": "econ_set_tax", "tick": t, "which": which, "cls": cls, "bp": bp}
+
+static func set_rate(t: int, bp: int) -> Dictionary:
+	return {"type": "econ_set_rate", "tick": t, "bp": bp}
+
+static func set_rate_auto(t: int, on: bool) -> Dictionary:
+	return {"type": "econ_set_rate_auto", "tick": t, "on": on}
+
+static func set_benefit(t: int, n: int) -> Dictionary:
+	return {"type": "econ_set_benefit", "tick": t, "n": n}
+
+static func set_min_wage(t: int, n: int) -> Dictionary:
+	return {"type": "econ_set_min_wage", "tick": t, "n": n}
+
+static func set_pub_wage(t: int, cls: int, n: int) -> Dictionary:
+	return {"type": "econ_set_pub_wage", "tick": t, "cls": cls, "n": n}
+
+static func set_jobs(t: int, bldg: int, n: int) -> Dictionary:
+	return {"type": "econ_set_jobs", "tick": t, "bldg": bldg, "n": n}
+
+static func zone_paint(t: int, x: int, y: int, x2: int, y2: int, z: int) -> Dictionary:
+	return {"type": "econ_zone_paint", "tick": t, "x": x, "y": y, "x2": x2, "y2": y2, "z": z}
+
+static func approve_project(t: int, pid: int, yes: bool) -> Dictionary:
+	return {"type": "econ_approve_project", "tick": t, "pid": pid, "yes": yes}
+
+static func post_contract(t: int, spec: Dictionary) -> Dictionary:
+	return {"type": "econ_post_contract", "tick": t, "spec": spec.duplicate(true)}
+
+static func award(t: int, cid: int, fid: int) -> Dictionary:
+	return {"type": "econ_award", "tick": t, "cid": cid, "fid": fid}
+
+static func auto_award(t: int, on: bool, mode: String = "cheapest") -> Dictionary:
+	return {"type": "econ_auto_award", "tick": t, "on": on, "mode": mode}
+
+static func cancel_contract(t: int, cid: int) -> Dictionary:
+	return {"type": "econ_cancel_contract", "tick": t, "cid": cid}
+
+static func privatize(t: int, bldg: int) -> Dictionary:
+	return {"type": "econ_privatize", "tick": t, "bldg": bldg}
+
+static func nationalize(t: int, fid: int) -> Dictionary:
+	return {"type": "econ_nationalize", "tick": t, "fid": fid}
+
+static func buy_shares(t: int, fid: int, n: int) -> Dictionary:
+	return {"type": "econ_buy_shares", "tick": t, "fid": fid, "n": n}
+
+static func sell_shares(t: int, fid: int, n: int) -> Dictionary:
+	return {"type": "econ_sell_shares", "tick": t, "fid": fid, "n": n}
+
+static func set_directive(t: int, fid: int, d: Dictionary) -> Dictionary:
+	return {"type": "econ_set_directive", "tick": t, "fid": fid, "d": d.duplicate(true)}
+
+static func set_reserve(t: int, good: String, n: int) -> Dictionary:
+	return {"type": "econ_set_reserve", "tick": t, "good": good, "n": n}
+
+static func set_subsidy(t: int, good: String, bp: int) -> Dictionary:
+	return {"type": "econ_set_subsidy", "tick": t, "good": good, "bp": bp}
+
+static func hire_official(t: int, role: String, cand: int) -> Dictionary:
+	return {"type": "econ_hire_official", "tick": t, "role": role, "cand": cand}
+
+static func fire_official(t: int, role: String) -> Dictionary:
+	return {"type": "econ_fire_official", "tick": t, "role": role}
+
+static func investigate(t: int, role: String) -> Dictionary:
+	return {"type": "econ_investigate", "tick": t, "role": role}
+
+## Every econ command type (the validators below cover exactly these).
+const TYPES := ["econ_charter", "econ_set_tax", "econ_set_rate", "econ_set_rate_auto", "econ_set_benefit",
+	"econ_set_min_wage", "econ_set_pub_wage", "econ_set_jobs", "econ_zone_paint", "econ_approve_project",
+	"econ_post_contract", "econ_award", "econ_auto_award", "econ_cancel_contract", "econ_privatize",
+	"econ_nationalize", "econ_buy_shares", "econ_sell_shares", "econ_set_directive", "econ_set_reserve",
+	"econ_set_subsidy", "econ_hire_official", "econ_fire_official", "econ_investigate"]
+
+## A copy with every int field recast (JSON makes ints doubles) and nested dicts recast too.
+static func normalize(cmd: Dictionary) -> Dictionary:
+	var c: Dictionary = cmd.duplicate(true)
+	for k in INT_FIELDS:
+		if c.has(k) and (typeof(c[k]) == TYPE_FLOAT or typeof(c[k]) == TYPE_INT):
+			c[k] = int(c[k])
+	for k in ["spec", "d"]:
+		if c.has(k):
+			c[k] = F.ints(c[k])
+	return c
+
+static func _int(c: Dictionary, k: String) -> bool:
+	return c.has(k) and typeof(c[k]) == TYPE_INT
+
+static func _str(c: Dictionary, k: String) -> bool:
+	return c.has(k) and typeof(c[k]) == TYPE_STRING
+
+static func _bool(c: Dictionary, k: String) -> bool:
+	return c.has(k) and typeof(c[k]) == TYPE_BOOL
+
+static func _range(c: Dictionary, k: String, lo: int, hi: int) -> bool:
+	return _int(c, k) and int(c[k]) >= lo and int(c[k]) <= hi
+
+## "" if the command is well formed, else a reason the sim can show. Shape and ranges only; state checks
+## (does the firm exist, is there money) are the owning module's.
+static func validate(c: Dictionary) -> String:
+	var ty := String(c.get("type", ""))
+	if not TYPES.has(ty):
+		return "Unknown economy command."
+	if not _int(c, "tick"):
+		return "Bad command tick."
+	match ty:
+		"econ_charter":
+			pass
+		"econ_set_tax":
+			var i := DE.TAX_WHICH.find(String(c.get("which", "")))
+			if i < 0:
+				return "Unknown tax."
+			if not _range(c, "cls", -1, DE.CLS_COUNT - 1):
+				return "Bad class."
+			if not _range(c, "bp", 0, int(DE.TAX_CAP_BP[i])):
+				return "That %s tax is out of range (0-%d %%)." % [DE.TAX_WHICH[i], int(DE.TAX_CAP_BP[i]) / 100]
+		"econ_set_rate":
+			if not _range(c, "bp", 0, DE.RATE_MAX_BP):
+				return "The rate must be 0-%d %%." % [DE.RATE_MAX_BP / 100]
+		"econ_set_rate_auto":
+			if not _bool(c, "on"):
+				return "Bad switch."
+		"econ_set_benefit", "econ_set_min_wage":
+			if not _range(c, "n", 0, DE.MAX_DAILY_MONEY):
+				return "Amount out of range."
+		"econ_set_pub_wage":
+			if not _range(c, "cls", 0, DE.WORK_CLS - 1):
+				return "Bad class."
+			if not _range(c, "n", 0, DE.MAX_DAILY_MONEY):
+				return "Amount out of range."
+		"econ_set_jobs":
+			if not _range(c, "bldg", 0, 1 << 40) or not _range(c, "n", 0, 1 << 30):
+				return "Bad jobs."
+		"econ_zone_paint":
+			for k in ["x", "y", "x2", "y2"]:
+				if not _int(c, k):
+					return "Bad area."
+			if not _range(c, "z", 0, DE.Z_COUNT - 1):
+				return "Unknown zone."
+			var area: int = (absi(int(c.x2) - int(c.x)) + 1) * (absi(int(c.y2) - int(c.y)) + 1)
+			if area > DE.ZONE_PAINT_MAX:
+				return "That area is too big to zone at once."
+		"econ_approve_project":
+			if not _range(c, "pid", 0, 1 << 40) or not _bool(c, "yes"):
+				return "Bad project."
+		"econ_post_contract":
+			var sp = c.get("spec")
+			if typeof(sp) != TYPE_DICTIONARY or not sp.has("kind") or not sp.has("budget"):
+				return "A contract needs a kind and a budget."
+			if typeof(sp.budget) != TYPE_INT or int(sp.budget) <= 0 or int(sp.budget) >= DE.MONEY_LIMIT:
+				return "Bad contract budget."
+		"econ_award":
+			if not _range(c, "cid", 0, 1 << 40) or not _range(c, "fid", 0, 1 << 40):
+				return "Bad award."
+		"econ_auto_award":
+			if not _bool(c, "on") or not AUTO_MODES.has(String(c.get("mode", ""))):
+				return "Bad auto-award setting."
+		"econ_cancel_contract":
+			if not _range(c, "cid", 0, 1 << 40):
+				return "Bad contract."
+		"econ_privatize":
+			if not _range(c, "bldg", 0, 1 << 40):
+				return "Bad building."
+		"econ_nationalize":
+			if not _range(c, "fid", 0, 1 << 40):
+				return "Bad company."
+		"econ_buy_shares", "econ_sell_shares":
+			if not _range(c, "fid", 0, 1 << 40) or not _range(c, "n", 1, 1 << 40):
+				return "Bad share order."
+		"econ_set_directive":
+			if not _range(c, "fid", 0, 1 << 40) or typeof(c.get("d")) != TYPE_DICTIONARY:
+				return "Bad directive."
+		"econ_set_reserve":
+			if not _str(c, "good") or Defs.RES_IDS.find(String(c.good)) < 0:
+				return "Unknown good."
+			if not _range(c, "n", 0, 1 << 40):
+				return "Bad amount."
+		"econ_set_subsidy":
+			if not _str(c, "good") or DE.good(String(c.good)) < 0:
+				return "Unknown good."
+			if not _range(c, "bp", 0, DE.SUBSIDY_MAX_BP):
+				return "Subsidy out of range."
+		"econ_hire_official", "econ_fire_official", "econ_investigate":
+			if not _str(c, "role") or DE.ROLE_IDS.find(String(c.role)) < 0:
+				return "Unknown role."
+			if ty == "econ_hire_official" and not _range(c, "cand", 0, 1 << 30):
+				return "Unknown candidate."
+	if c.has("by") and not _range(c, "by", 0, DE.ROLE_COUNT - 1):
+		return "Bad official."
+	return ""

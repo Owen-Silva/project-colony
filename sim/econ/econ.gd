@@ -1,0 +1,495 @@
+extends RefCounted
+## Economy facade (ECON_CONTRACT 3-4). One instance per colony (`colony.econ`). Owns the module instances, the hour
+## schedule sliced over sim ticks 0..7 of each econ hour, the charter, commands, save/load, the state hash, the UI
+## snapshot and the invariant checks. Pure function of (state, commands, tick): no floats, no RNG, no wall clock.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const F = preload("res://sim/econ/fixed.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Defs = preload("res://sim/defs.gd")
+const Ledger = preload("res://sim/econ/ledger.gd")
+const Market = preload("res://sim/econ/market.gd")
+const Households = preload("res://sim/econ/households.gd")
+const Labor = preload("res://sim/econ/labor.gd")
+const Stats = preload("res://sim/econ/stats.gd")
+const Firms = preload("res://sim/econ/firms.gd")
+const Bank = preload("res://sim/econ/bank.gd")
+const Entry = preload("res://sim/econ/entry.gd")
+const Zoning = preload("res://sim/econ/zoning.gd")
+const Construction = preload("res://sim/econ/construction.gd")
+const Government = preload("res://sim/econ/government.gd")
+const Contracts = preload("res://sim/econ/contracts.gd")
+const News = preload("res://sim/econ/news.gd")
+const Exchange = preload("res://sim/econ/exchange.gd")
+const Currency = preload("res://sim/econ/currency.gd")
+const Fx = preload("res://sim/econ/fx.gd")
+const Officials = preload("res://sim/econ/officials.gd")
+
+const SAVE_V := 1
+## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
+const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
+	"contracts", "news", "stats", "exch", "fx", "officials"]
+
+var ledger = Ledger.new()
+var currency = Currency.new()
+var market = Market.new()
+var labor = Labor.new()
+var households = Households.new()
+var gov = Government.new()
+var bank = Bank.new()
+var firms = Firms.new()
+var entry = Entry.new()
+var zoning = Zoning.new()
+var construction = Construction.new()
+var contracts = Contracts.new()
+var news = News.new()
+var stats = Stats.new()
+var exchange = Exchange.new()
+var fx = Fx.new()
+var officials = Officials.new()
+var _mods: Array = []
+
+# Saved state.
+var _chartered := false
+var h := 0                       # econ hours completed since the charter
+var phase_next := 0              # next slot (0..7) of the current hour
+var world_seed := 0
+var difficulty := 1
+var charter_tick := 0
+var shocks: Array = []           # pending [kind, subject, mag_bp, days, cause], drained at slot 0
+
+# Transient (never saved or hashed).
+var sim = null                   # the Sim (or host stub) during tick/apply_command only
+var debug_checks := false        # check invariants every hour (tests/harness)
+var inv_fail := 0
+var inv_first := ""
+var refusals: Array = []         # view-only: role-owned commands refused (UI drains; never read by logic)
+var _snap := {}
+var _snap_dirty := true
+
+func _init() -> void:
+	_mods = [currency, market, labor, households, gov, bank, firms, entry, zoning, construction, contracts, news,
+		stats, exchange, fx, officials]
+	for m in _mods:
+		m.bind(self)
+	_reset_all()
+
+func _reset_all() -> void:
+	ledger.reset()
+	for m in _mods:
+		m.reset()
+	_chartered = false
+	h = 0
+	phase_next = 0
+	charter_tick = 0
+	shocks = []
+	inv_fail = 0
+	inv_first = ""
+	_snap_dirty = true
+
+func chartered() -> bool:
+	return _chartered
+
+## The colony host (has econ_stock/econ_remove/econ_add) during a tick, else null.
+func host():
+	return sim.colony if sim != null else null
+
+# --- Charter (ECON_CONTRACT 3.1) ------------------------------------------------------------------------------------
+
+## Switch the economy on from the colony's stage 1-3 state. Returns "" or a refusal reason.
+func charter(inp: Dictionary, t: int) -> String:
+	if _chartered:
+		return "The town already has a charter."
+	var x: Dictionary = F.ints(inp.duplicate(true))
+	if int(x.get("pop", 0)) <= 0:
+		return "A town needs citizens."
+	_reset_all()
+	world_seed = int(x.get("seed", 0))
+	difficulty = int(x.get("difficulty", 1))
+	charter_tick = t
+	_derive_jobs(x)
+	for m in _mods:
+		m.charter_init(x)
+	_chartered = true
+	# Opening money (model 11.1): explicit, logged mints.
+	var p: PackedInt64Array = market.prices
+	var gov_grant: int = gov.public_payroll_day() * DE.CHARTER_GOV_DAYS
+	var own_grant: int = DE.needs_cost(p, 3) * households.pop_total() * DE.CHARTER_OWN_DAYS * DE.CHARTER_OWN_MULT
+	var subsist: int = DE.needs_cost(p, 1)
+	ledger.now_h = 0
+	ledger.charter_grant(DE.ACC_GOV, gov_grant, DE.Cause.CHARTER)
+	ledger.charter_grant(DE.ACC_HH + DE.Cls.OWN, own_grant, DE.Cause.CHARTER)
+	for c in DE.WORK_CLS:
+		ledger.charter_grant(DE.ACC_HH + c, subsist * households.pop(c) * DE.CHARTER_HH_DAYS, DE.Cause.CHARTER)
+	news.log(DE.NewsKind.CHARTER, 0, DE.Cause.CHARTER, 0, households.pop_total(), gov_grant)
+	_snap_dirty = true
+	return ""
+
+## Adds "pub_jobs" [[bldg, sector, lab, skl, pro]] and "jobs_cls" [lab, skl, pro] to the charter input copy.
+func _derive_jobs(x: Dictionary) -> void:
+	var rows: Array = []
+	var tot := F.zeros(DE.WORK_CLS)
+	var bl: Array = x.get("buildings", [])
+	var order: Array = []
+	for b in bl:
+		if bool(b.get("done", true)) and int(b.get("workers", 0)) > 0:
+			order.append(b)
+	order.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
+	for b in order:
+		var si := DE.sector(String(b.kind))
+		var mix: Array = DE.SECTORS[si].cls_bp if si >= 0 else DE.PUBLIC_DEFAULT_CLS_BP
+		var split := F.alloc_largest_remainder(int(b.workers), F.pack(mix))
+		rows.append([int(b.id), si, split[0], split[1], split[2]])
+		for c in DE.WORK_CLS:
+			tot[c] += split[c]
+	x["pub_jobs"] = rows
+	x["jobs_cls"] = F.unpack(tot)
+
+# --- Tick and schedule (ECON_CONTRACT 4) -------------------------------------------------------------------------
+
+## Call every sim tick with the sim tick. Runs slot t % 750 when it is the next due slot (0..7), else returns.
+func tick(p_sim, t: int) -> void:
+	if not _chartered:
+		return
+	var s := t % DE.HOUR_TICKS
+	if s != phase_next:
+		return
+	sim = p_sim
+	_run_slot(s)
+	sim = null
+
+## Run one whole hour (all 8 slots) back to back: the harness and tests. Needs slot 0 to be due.
+func hour(p_sim) -> void:
+	if not _chartered:
+		return
+	if phase_next != 0:
+		push_error("Econ.hour: an hour is half done (slot %d due)" % phase_next)
+		return
+	sim = p_sim
+	for s in DE.SLOTS:
+		_run_slot(s)
+	sim = null
+
+## Run the next due slot only (profilers time slots one by one). Returns the slot run.
+func run_next_slot(p_sim) -> int:
+	if not _chartered:
+		return -1
+	var s := phase_next
+	sim = p_sim
+	_run_slot(s)
+	sim = null
+	return s
+
+func _run_slot(s: int) -> void:
+	var nh := h + 1
+	var day_end := nh % DE.HOURS_PER_DAY == 0
+	var q_end := nh % DE.HOURS_PER_QUARTER == 0
+	var y_end := nh % DE.HOURS_PER_YEAR == 0
+	var d := h / DE.HOURS_PER_DAY
+	var q := h / DE.HOURS_PER_QUARTER
+	ledger.now_h = h
+	match s:
+		0:
+			_drain_shocks()
+			firms.refresh_capacity(h)
+		1:
+			firms.produce_hour(h)
+		2:
+			market.clear_b2b_hour(h)
+		3:
+			households.consume_hour(h)
+		4:
+			construction.work_hour(h)
+			if day_end:
+				officials.day(d)
+			if q_end:
+				officials.quarter(q)
+				bank.quarter_meeting(q)
+		5:
+			if day_end:
+				firms.pay_day(d)
+				gov.day_payroll_tax(d)
+			firms.daily_slice(h % DE.HOURS_PER_DAY)
+			if q_end:
+				entry.quarter(q)
+		6:
+			if day_end:
+				labor.match_day(d)
+				market.update_prices_day(d)
+				households.day_close(d)
+				contracts.day(d)
+			if q_end:
+				contracts.quarter(q)
+		7:
+			if day_end:
+				bank.day_close(d)
+				gov.day_close(d)
+				exchange.day(d)
+				fx.day(d)
+			if q_end:
+				firms.quarter_close(q)
+				exchange.quarter(q)
+			if y_end:
+				stats.year_close(h / DE.HOURS_PER_YEAR)
+			stats.hour_close(h)
+			news.scan_hour(h)
+			if day_end:
+				ledger.roll(DE.PER_DAY)
+			if q_end:
+				ledger.roll(DE.PER_QUARTER)
+			if y_end:
+				ledger.roll(DE.PER_YEAR)
+			if debug_checks:
+				_check_hour()
+			_snap_dirty = true
+			h = nh
+	phase_next = (s + 1) % DE.SLOTS
+
+## Exogenous shock from the colony (fire, storm, raid, depletion ...), applied at the next slot 0 in arrival order.
+func push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> void:
+	if not _chartered:
+		return
+	shocks.append([kind, subject, mag_bp, days, cause])
+
+func _drain_shocks() -> void:
+	for sh in shocks:
+		firms.apply_shock(int(sh[0]), int(sh[1]), int(sh[2]), int(sh[3]), int(sh[4]))
+		news.log(DE.NewsKind.SHOCK, int(sh[1]), int(sh[4]), int(sh[2]), int(sh[0]), int(sh[3]))
+	shocks.clear()
+
+# --- Commands (ECON_CONTRACT 6) ----------------------------------------------------------------------------------
+
+## Who holds the lever this command pulls: {} = the player, else {role, role_id, role_name, official, reason}.
+func lever_owner(cmd: Dictionary) -> Dictionary:
+	var r: int = officials.owner_role(cmd)
+	if r < 0:
+		return {}
+	var who: String = officials.official_name(r)
+	return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": DE.ROLES[r].name, "official": who,
+		"reason": "The %s%s runs this. Fire them to take control back." % [DE.ROLES[r].name.to_lower(),
+			(" (" + who + ")") if who != "" else ""]}
+
+## Validate and apply an econ_* command. Returns "" or a reason the sim shows (sim.event).
+func apply_command(cmd: Dictionary, p_sim) -> String:
+	var c := CE.normalize(cmd)
+	var why := CE.validate(c)
+	if why != "":
+		return why
+	var ty := String(c.type)
+	if ty == "econ_charter":
+		if _chartered:
+			return "The town already has a charter."
+		if p_sim == null or p_sim.colony == null or not p_sim.colony.has_method("econ_charter_input"):
+			return "There is no colony to charter."
+		return charter(p_sim.colony.econ_charter_input(), int(p_sim.tick))
+	if not _chartered:
+		return "The town has no charter yet."
+	if not ty.ends_with("_official") and ty != "econ_investigate":
+		var own := lever_owner(c)
+		if not own.is_empty() and int(c.get("by", -1)) != int(own.role):
+			var rf := own.duplicate()
+			rf["cmd"] = c
+			refusals.append(rf)
+			return String(own.reason)
+	var prev_sim = sim                  # officials call this mid-tick: keep the tick's host
+	if p_sim != null:
+		sim = p_sim
+	var r := _dispatch(ty, c)
+	sim = prev_sim
+	if c.has("by") and r == "":
+		news.log(DE.NewsKind.OFFICIAL_DECISION, int(c.by), DE.Cause.OFFICIAL, 0, CE.TYPES.find(ty), 0)
+	return r
+
+## An official pulls a lever it owns (same validate + dispatch path as the player). Called from officials.day/quarter.
+func apply_official(role: int, cmd: Dictionary) -> String:
+	var c: Dictionary = cmd.duplicate(true)
+	c["by"] = role
+	if not c.has("tick"):
+		c["tick"] = 0
+	return apply_command(c, sim)
+
+func _dispatch(ty: String, c: Dictionary) -> String:
+	match ty:
+		"econ_set_tax":
+			gov.set_tax(String(c.which), int(c.cls), int(c.bp))
+		"econ_set_rate":
+			bank.set_rate(int(c.bp))
+		"econ_set_rate_auto":
+			bank.set_rate_auto(bool(c.on))
+		"econ_set_benefit":
+			gov.set_benefit(int(c.n))
+		"econ_set_min_wage":
+			gov.set_min_wage(int(c.n))
+		"econ_set_pub_wage":
+			gov.set_pub_wage(int(c.cls), int(c.n))
+		"econ_set_jobs":
+			gov.set_jobs(int(c.bldg), int(c.n))
+		"econ_zone_paint":
+			zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
+		"econ_approve_project":
+			construction.approve(int(c.pid), bool(c.yes))
+		"econ_post_contract":
+			contracts.post(c.spec)
+		"econ_award":
+			return contracts.award(int(c.cid), int(c.fid))
+		"econ_auto_award":
+			contracts.set_auto_award(bool(c.on), String(c.mode))
+		"econ_cancel_contract":
+			contracts.cancel(int(c.cid))
+		"econ_privatize":
+			return gov.privatize(int(c.bldg))
+		"econ_nationalize":
+			return gov.nationalize(int(c.fid))
+		"econ_buy_shares":
+			return exchange.buy_shares(int(c.fid), int(c.n))
+		"econ_sell_shares":
+			return exchange.sell_shares(int(c.fid), int(c.n))
+		"econ_set_directive":
+			return exchange.set_directive(int(c.fid), c.d)
+		"econ_set_reserve":
+			gov.set_reserve(Defs.RES_IDS.find(String(c.good)), int(c.n))
+		"econ_set_subsidy":
+			gov.set_subsidy(DE.good(String(c.good)), int(c.bp))
+		"econ_hire_official":
+			return officials.hire(DE.ROLE_IDS.find(String(c.role)), int(c.cand))
+		"econ_fire_official":
+			return officials.fire(DE.ROLE_IDS.find(String(c.role)))
+		"econ_investigate":
+			return officials.investigate(DE.ROLE_IDS.find(String(c.role)))
+	_snap_dirty = true
+	return ""
+
+# --- Indicators and UI ---------------------------------------------------------------------------------------------
+
+## Current value of indicator id (DE.Ind). Exact ones are read here; the rest come from stats.
+func indicator(id: int) -> int:
+	match id:
+		DE.Ind.U_BP:
+			var lf := 0
+			var emp := 0
+			for c in DE.WORK_CLS:
+				lf += households.lf(c)
+				emp += households.emp(c)
+			return F.ratio_bp(lf - emp, lf)
+		DE.Ind.RATE_BP:
+			return bank.rate_bp()
+		DE.Ind.TREASURY:
+			return ledger.bal(DE.ACC_GOV)
+		DE.Ind.GOV_DEBT:
+			return ledger.loan(DE.ACC_GOV)
+		DE.Ind.MONEY:
+			return ledger.money_supply()
+		DE.Ind.FIRMS:
+			return firms.count()
+		DE.Ind.POP:
+			return households.pop_total()
+	return stats.indicator(id)
+
+func why(id: int) -> Array:
+	return stats.why(id)
+
+## Read-only dict for the UI (ECON_CONTRACT 8). Rebuilt at most once per econ hour (lazily, on the first read after
+## slot 7, a charter, a command or a load). Never mutate it.
+func snapshot() -> Dictionary:
+	if _snap_dirty:
+		_snap = _build_snapshot()
+		_snap_dirty = false
+	return _snap
+
+func _build_snapshot() -> Dictionary:
+	var s := {"chartered": _chartered, "h": h, "day": h / DE.HOURS_PER_DAY, "quarter": h / DE.HOURS_PER_QUARTER,
+		"year": h / DE.HOURS_PER_YEAR, "hour_of_day": h % DE.HOURS_PER_DAY,
+		"currency": {"name": currency.name(), "symbol": currency.symbol()}}
+	if not _chartered:
+		return s
+	var ind := {}
+	for i in DE.IND_COUNT:
+		ind[DE.IND_IDS[i]] = indicator(i)
+	s["ind"] = ind
+	var dep: Array = []
+	for c in DE.CLS_COUNT:
+		dep.append(ledger.bal(DE.ACC_HH + c))
+	var flows := {}
+	for k in DE.TAG_COUNT:
+		var v: int = ledger.flow(k, DE.PER_PREV_DAY)
+		if v != 0:
+			flows[DE.TAG_IDS[k]] = v
+	s["ledger"] = {"gov": ledger.bal(DE.ACC_GOV), "bank": ledger.bal(DE.ACC_BANK), "hh_dep": dep,
+		"loans_firm": bank.loans_firm(), "loans_gov": bank.loans_gov(), "flows_prev_day": flows}
+	for i in MOD_KEYS.size():
+		s[MOD_KEYS[i]] = _mods[i].snapshot_part()
+	return s
+
+# --- Invariants (ECON_CONTRACT 9) ----------------------------------------------------------------------------------
+
+## I1 (money), I2 (no negative stock; negative cash only in DISTRESS), I3 (0 <= emp <= lf <= pop). [] = OK.
+func check_invariants() -> Array:
+	var out: Array = ledger.check()
+	for fid in firms.n:
+		var st: int = firms.status[fid]
+		if st == DE.FS_FREE:
+			continue
+		if firms.inv_out[fid] < 0:
+			out.append("I2 firm %d inv_out %d" % [fid, firms.inv_out[fid]])
+		for k in DE.MAX_INPUTS:
+			if firms.inv_in[fid * DE.MAX_INPUTS + k] < 0:
+				out.append("I2 firm %d inv_in[%d] %d" % [fid, k, firms.inv_in[fid * DE.MAX_INPUTS + k]])
+		var cash: int = ledger.bal(DE.ACC_FIRM + fid)
+		if cash < 0 and st != DE.FS_DISTRESS:
+			out.append("I2 firm %d cash %d while not in distress" % [fid, cash])
+	var ho = host()
+	if ho != null:
+		for r in Defs.RES_COUNT:
+			if ho.econ_stock(r) < 0:
+				out.append("I2 colony stock %s %d" % [Defs.RES_IDS[r], ho.econ_stock(r)])
+	for c in DE.CLS_COUNT:
+		var p: int = households.pop(c)
+		var l: int = households.lf(c)
+		var e: int = households.emp(c)
+		if e < 0 or e > l or l > p:
+			out.append("I3 class %s emp %d lf %d pop %d" % [DE.CLS_IDS[c], e, l, p])
+	return out
+
+func _check_hour() -> void:
+	var f := check_invariants()
+	if not f.is_empty():
+		inv_fail += 1
+		if inv_first == "":
+			inv_first = "h=%d %s" % [h, f[0]]
+
+# --- Save, load, hash (ECON_CONTRACT 7) ---------------------------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	if not _chartered:
+		return {"v": SAVE_V, "chartered": false}
+	var d := {"v": SAVE_V, "chartered": true, "h": h, "phase_next": phase_next, "seed": world_seed,
+		"difficulty": difficulty, "charter_tick": charter_tick, "shocks": shocks.duplicate(true),
+		"ledger": ledger.to_dict()}
+	for i in MOD_KEYS.size():
+		d[MOD_KEYS[i]] = _mods[i].to_dict()
+	return d
+
+func from_dict(d0: Dictionary) -> void:
+	var d: Dictionary = F.ints(d0)
+	_reset_all()
+	if not bool(d.get("chartered", false)):
+		return
+	_chartered = true
+	h = int(d.get("h", 0))
+	phase_next = int(d.get("phase_next", 0))
+	world_seed = int(d.get("seed", 0))
+	difficulty = int(d.get("difficulty", 1))
+	charter_tick = int(d.get("charter_tick", 0))
+	shocks = d.get("shocks", []).duplicate(true)
+	ledger.from_dict(d.get("ledger", {}))
+	for i in MOD_KEYS.size():
+		var md = d.get(MOD_KEYS[i], {})
+		_mods[i].from_dict(md if typeof(md) == TYPE_DICTIONARY else {})
+	_snap_dirty = true
+
+## Sorted-key JSON of the saved state (what the hash covers).
+func canonical() -> String:
+	return JSON.stringify(to_dict(), "", true)
+
+func state_hash() -> int:
+	return canonical().hash()
