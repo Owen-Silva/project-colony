@@ -11,8 +11,10 @@ extends RefCounted
 
 const LOOP := 19.0
 const FADE := 2.5
-const START_H := 300.0                 # altitude (art px) at t = -FADE, the start of the fade-in
-const START_OFF := Vector2(230, -42)   # ground offset from G at t = -FADE (comes in from the upper right)
+const START_H := 260.0                 # altitude (art px) at t = -FADE, the start of the fade-in
+const START_OFF := Vector2(300, 30)    # ground offset from G at t = -FADE (comes in from the right)
+const LIFT := 0.55                     # 3/4 view: the craft is drawn h * LIFT above its ground point...
+const ZOOM := 0.55                     # ...and 1 + ZOOM * h / START_H times bigger (closer to the camera)
 const T_ARRIVE := 4.6                  # glide ends over the pad at HOVER_H
 const HOVER_H := 36.0
 const T_TOUCH := 7.0
@@ -70,6 +72,11 @@ static func craft_alt(t: float) -> float:
 		return HOVER_H * (1.0 - smoothstep(0.0, 1.0, v)) + bob
 	var k := clampf((t - T_TOUCH) / 0.4, 0.0, 1.0)
 	return -2.0 * sin(PI * k)
+
+## Where the craft is drawn (offset from G) and how big, at t.
+static func craft_draw(t: float) -> Array:
+	var h := craft_alt(t)
+	return [craft_ground(t) + Vector2(0, -h * (LIFT if h > 0.0 else 1.0)), 1.0 + ZOOM * maxf(h, 0.0) / START_H]
 
 ## Engine power 0..1 (flame length, nozzle heat drive).
 static func power(t: float) -> float:

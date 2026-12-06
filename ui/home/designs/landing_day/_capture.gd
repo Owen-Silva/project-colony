@@ -24,6 +24,20 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	# 1. Startup: the design straight in the window, like the menu would show it.
 	var t0 := Time.get_ticks_msec()
+	if _args.has("profile"):
+		var a := Time.get_ticks_usec()
+		load("res://game/art/art.gd").get_set()
+		var b := Time.get_ticks_usec()
+		var LA = load("res://ui/home/designs/landing_day/lander_art.gd")
+		var s = LA.build()
+		var c := Time.get_ticks_usec()
+		print("CAPTURE profile: game art %.0f ms, lander art %.0f ms" % [(b - a) / 1000.0, (c - b) / 1000.0])
+		for k in s.ms:
+			print("  ", k, " ", s.ms[k])
+		var ui := Time.get_ticks_usec()
+		load("res://ui/theme/game_theme.gd").get_theme(2)
+		print("CAPTURE profile: theme(2) %.0f ms" % ((Time.get_ticks_usec() - ui) / 1000.0))
+		t0 = Time.get_ticks_msec()
 	var d: Control = load(DESIGN).instantiate()
 	add_child(d)
 	await RenderingServer.frame_post_draw

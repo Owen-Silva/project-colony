@@ -254,6 +254,8 @@ func _populate() -> void:
 		var p := cc + Vector2(cos(a) * cr.x * r, sin(a) * cr.y * r)
 		if ((p - _pad) / Vector2(150, 76)).length() < 1.0:
 			continue
+		if p.y < _canvas.y * 0.34 and absf(p.x - _canvas.x * 0.5) < 150.0:
+			continue      # nothing hides under the logo
 		var kind: String = kinds[placed % kinds.size()]
 		if kind.begins_with("boulder") or kind.begins_with("bush"):
 			if ((p - _pad) / Vector2(200, 100)).length() < 1.0:

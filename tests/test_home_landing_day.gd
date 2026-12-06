@@ -18,12 +18,12 @@ func test_landing_day_timeline_is_seamless(t) -> void:
 	t.check(absf(TL.craft_alt(-eps) - TL.craft_alt(0.0)) < 0.1, "altitude continuous at the loop point")
 	t.check(TL.ground_thrust(TL.LOOP - TL.FADE) < 0.001, "engines off before the crossfade starts")
 	# continuity everywhere in the cycle (no pops): small steps never jump far
-	var prev := TL.craft_ground(-TL.FADE) + Vector2(0, -TL.craft_alt(-TL.FADE))
+	var prev: Vector2 = TL.craft_draw(-TL.FADE)[0]
 	var worst := 0.0
 	var x := -TL.FADE
 	while x < TL.LOOP:
 		x += 1.0 / 120.0
-		var p := TL.craft_ground(x) + Vector2(0, -TL.craft_alt(x))
+		var p: Vector2 = TL.craft_draw(x)[0]
 		worst = maxf(worst, p.distance_to(prev))
 		prev = p
 	t.check(worst < 3.5, "craft never moves more than 3.5 art px per 1/120 s (max %.2f)" % worst)

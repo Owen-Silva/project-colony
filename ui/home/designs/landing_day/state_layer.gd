@@ -10,7 +10,7 @@ const LA = preload("res://ui/home/designs/landing_day/lander_art.gd")
 const D = preload("res://ui/home/designs/landing_day/draw_util.gd")
 const P = preload("res://game/art/palette.gd")
 
-const DUST_DT := 0.028          # one dust puff slot per this many seconds
+const DUST_DT := 0.018          # one dust puff slot per this many seconds
 const DUST_LIFE := 1.1
 const BURST := 30               # puffs in the touchdown burst
 const STEAM_DT := 0.11
@@ -22,9 +22,30 @@ var pad := Vector2(256, 236)    # landing point G in art px
 var art                         # the game's ArtSet (colonists, hero, shadows)
 var mine                        # LanderArt set
 
+var _glow_node: Node2D
+
+func _ready() -> void:
+	# Thruster light pool: its own child so it can be drawn additively (it brightens the grass).
+	_glow_node = Node2D.new()
+	_glow_node.show_behind_parent = true
+	var m := CanvasItemMaterial.new()
+	m.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_glow_node.material = m
+	add_child(_glow_node)
+	_glow_node.draw.connect(_draw_glow)
+
+func _draw_glow() -> void:
+	var thrust := TL.ground_thrust(t)
+	if thrust < 0.02 or mine == null:
+		return
+	var fl := 0.85 + 0.15 * sin(t * 53.0)
+	D.spr(_glow_node, mine, "glow", pad + TL.craft_ground(t) + Vector2(0, -6), 1, Color(1, 1, 1, 0.55 * thrust * fl))
+
 func show_at(time: float) -> void:
 	t = time
 	queue_redraw()
+	if _glow_node:
+		_glow_node.queue_redraw()
 
 func _draw() -> void:
 	if art == null or mine == null:
@@ -37,9 +58,7 @@ func _draw() -> void:
 	var flat := TL.flattened(t)
 	if flat > 0.01:
 		D.spr(self, mine, "flat", g + Vector2(0, -5), 1, Color(1, 1, 1, flat))
-	if thrust > 0.02:
-		var fl := 0.85 + 0.15 * sin(t * 53.0)
-		D.spr(self, mine, "glow", ground + Vector2(0, -6), 1, Color(1, 1, 1, thrust * fl))
+	_glow_node.queue_redraw()
 	# 2. Shadows: craft (grows and darkens as it comes down), crates, people.
 	var hn := clampf(h / TL.START_H, 0.0, 1.0)
 	var sh_scale := lerpf(1.0, 0.55, hn)
@@ -69,7 +88,7 @@ func _draw() -> void:
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	for it in items:
 		match it[1]:
-			"craft": _draw_craft(it[2][0], it[2][1])
+			"craft": _draw_craft(it[2][1])
 			"crate": _draw_crate(it[2])
 			"person": _draw_person(it[2])
 			"puff": D.spr(self, mine, it[2][0], it[2][1], 1, it[2][2])
@@ -79,38 +98,40 @@ func _draw() -> void:
 
 # --- Craft -------------------------------------------------------------------------------------
 
-func _draw_craft(ground: Vector2, h: float) -> void:
-	var base := (ground + Vector2(0, -h)).round()
+func _draw_craft(h: float) -> void:
+	var cd := TL.craft_draw(t)
+	var base: Vector2 = (pad + cd[0]).round()
+	var sc: float = cd[1]
 	var pw := TL.power(t)
 	var heat := TL.heat(t)
 	var fr := int(floor(fposmod(t, 60.0) * 24.0)) % LA.FLAME_FLICKER
 	# Jets first (they hang below the nozzles; the hull's pods cover their tops).
 	if pw > 0.03:
 		for sx: int in [-1, 1]:
-			var noz := base + Vector2(sx * LA.POD_DX, LA.NOZZLE_Y)
+			var noz := base + Vector2(sx * LA.POD_DX, LA.NOZZLE_Y) * sc
 			var want := pw * (26.0 + 5.0 * sin(t * 37.0 + sx))
 			var room := float(LA.POD_GROUND_Y - LA.NOZZLE_Y) + maxf(h, 0.0) + 3.0
 			var L := int(clampf(minf(want, room), 0.0, LA.FLAME_MAX)) / LA.FLAME_STEP * LA.FLAME_STEP
 			if L >= LA.FLAME_STEP:
-				D.spr(self, mine, "flame/%d/%d" % [L, (fr + (1 if sx > 0 else 0)) % LA.FLAME_FLICKER], noz)
-	D.spr(self, mine, "lander", base)
+				D.spr(self, mine, "flame/%d/%d" % [L, (fr + (1 if sx > 0 else 0)) % LA.FLAME_FLICKER], noz, 1, Color.WHITE, sc)
+	D.spr(self, mine, "lander", base, 1, Color.WHITE, sc)
 	# Hatch / ramp.
 	var rp := TL.ramp(t)
 	var hf := clampi(int(round(rp * (LA.HATCH_FRAMES - 1))), 0, LA.HATCH_FRAMES - 1)
-	D.spr(self, mine, "hatch/%d" % hf, base)
+	D.spr(self, mine, "hatch/%d" % hf, base, 1, Color.WHITE, sc)
 	# Nozzle heat: white-yellow while firing, cooling through orange to dull red.
 	if heat > 0.02:
 		var c: Color = P.FIRE[1].lerp(P.FIRE[3], clampf(pw * 1.2, 0.0, 1.0)) if pw < 0.9 else P.FIRE[4]
 		c.a = clampf(heat * 1.3, 0.0, 1.0)
 		for sx: int in [-1, 1]:
-			var n := base + Vector2(sx * LA.POD_DX, LA.NOZZLE_Y)
-			draw_rect(Rect2(n + Vector2(-6, -1), Vector2(13, 1)), c)
-			draw_rect(Rect2(n + Vector2(-5, -2), Vector2(11, 1)), Color(c, c.a * 0.7))
+			var n := base + Vector2(sx * LA.POD_DX, LA.NOZZLE_Y) * sc
+			draw_rect(Rect2(n + Vector2(-6, -1) * sc, Vector2(13, 1) * sc), c)
+			draw_rect(Rect2(n + Vector2(-5, -2) * sc, Vector2(11, 1) * sc), Color(c, c.a * 0.7))
 	# Antenna beacon: amber while flying, green once down. Blinks.
 	var on := fposmod(t, 1.0) < 0.3
 	if on:
 		var bc: Color = P.STAMINA[3] if t >= TL.T_TOUCH + 0.4 else P.BRASS[3]
-		var a := base + Vector2(LA.ANTENNA)
+		var a := (base + Vector2(LA.ANTENNA) * sc).round()
 		draw_rect(Rect2(a + Vector2(-2, -1), Vector2(5, 3)), Color(bc, 0.35))
 		draw_rect(Rect2(a + Vector2(-1, -1), Vector2(3, 2)), bc)
 		draw_rect(Rect2(a + Vector2(-1, -1), Vector2(1, 1)), P.WHITE)
@@ -190,8 +211,8 @@ func _collect_dust(items: Array, g: Vector2) -> void:
 			_puff(items, p, age, 0.2)
 
 func _puff(items: Array, p: Vector2, age: float, size_r: float) -> void:
-	var r := clampi(int(2.0 + age * 3.5 + size_r * 2.0), 2, 7)
-	var a := pow(1.0 - age, 1.2)
+	var r := clampi(int(3.0 + age * 5.0 + size_r * 2.0), 2, 9)
+	var a := pow(1.0 - age, 1.1)
 	items.append([p.y, "puff", ["puff/%d" % r, p, Color(1, 1, 1, a)]])
 
 func _draw_steam(g: Vector2) -> void:

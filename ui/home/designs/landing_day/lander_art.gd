@@ -41,16 +41,20 @@ static func get_set():
 
 static func build():
 	var s = ArtSet.new()
+	var t0 := Time.get_ticks_usec()
 	s.add("lander", _lander(), LANDER_ORIGIN)
+	s.ms["lander"] = (Time.get_ticks_usec() - t0) / 1000.0
 	s.add("lander.shadow", _lander_shadow(), LANDER_ORIGIN)
+	s.ms["shadow"] = (Time.get_ticks_usec() - t0) / 1000.0
 	for i in HATCH_FRAMES:
 		s.add("hatch/%d" % i, _hatch(i / float(HATCH_FRAMES - 1)), Vector2i(14, 38))
 	for L in range(FLAME_STEP, FLAME_MAX + 1, FLAME_STEP):
 		for f in FLAME_FLICKER:
 			s.add("flame/%d/%d" % [L, f], _flame(L, f), Vector2i(6, 0))
-	for r in range(2, 8):
+	for r in range(2, 10):
 		var w := r * 2 + 4
 		s.add("puff/%d" % r, _puff(r), Vector2i(w / 2, w / 2))
+	s.ms["fx"] = (Time.get_ticks_usec() - t0) / 1000.0
 	s.add("crate", _crate(), Vector2i(8, 15))
 	s.add("barrel", _barrel(), Vector2i(7, 17))
 	s.add("sack", _sack(), Vector2i(7, 12))
@@ -58,17 +62,31 @@ static func build():
 		for lean in range(-3, 4):
 			for v in 2:
 				s.add("blade/%d/%d/%d" % [h, lean, v], _blade(h, lean, v), Vector2i(7, 9))
+	s.ms["blades"] = (Time.get_ticks_usec() - t0) / 1000.0
 	s.add("flat", _flat(), Vector2i(72, 30))
 	s.add("glow", _glow(), Vector2i(60, 22))
 	for n in 3:
 		var c := _cloud(n)
 		s.add("cloud/%d" % n, c, Vector2i(c.get_width() / 2, c.get_height() / 2))
+	s.ms["clouds"] = (Time.get_ticks_usec() - t0) / 1000.0
 	_stretch(s, "colonist")
 	_stretch(s, "hero")
+	s.ms["stretch"] = (Time.get_ticks_usec() - t0) / 1000.0
 	s.pack(false)
+	s.ms["total"] = (Time.get_ticks_usec() - t0) / 1000.0
 	return s
 
 # --- The landing craft --------------------------------------------------------------------------
+
+## Px.outline on just the used part of a full-size layer (a whole-layer pass costs ~6x more).
+static func _ink(L: Image) -> void:
+	var r := L.get_used_rect().grow(1).intersection(Rect2i(Vector2i.ZERO, L.get_size()))
+	if r.size.x <= 0:
+		return
+	var sub := L.get_region(r)
+	Px.outline(sub, P.INK)
+	L.blit_rect(sub, Rect2i(Vector2i.ZERO, r.size), r.position)
+
 
 static func _lander() -> Image:
 	var im := Px.img(LANDER_W, LANDER_H)
@@ -78,7 +96,7 @@ static func _lander() -> Image:
 	for sx: int in [-1, 1]:
 		Px.line(L, cx + sx * 24, 66, cx + sx * 28, 79, P.METAL[1], 2)
 		Px.ellipse(L, cx + sx * 28 + 0.5, 79.5, 4.0, 1.6, P.METAL[2])
-	Px.outline(L, P.INK)
+	_ink(L)
 	Characters._layer_on(im, L)
 	# Hull: top deck (chamfered) + front face.
 	L = Px.img(LANDER_W, LANDER_H)
@@ -114,7 +132,7 @@ static func _lander() -> Image:
 			Vector2i(cx - 24, 18), Vector2i(cx + 23, 18)]:
 		L.set_pixel(p.x, p.y, P.METAL[4]); L.set_pixel(p.x + 1, p.y + 1, P.METAL[1])
 	Px.edge_light(L, P.METAL[4], Color(0, 0, 0, 0))
-	Px.outline(L, P.INK)
+	_ink(L)
 	Characters._layer_on(im, L)
 	# Hatch frame on the face (the door itself is drawn by hatch/N, closed = frame 0).
 	Px.rect(im, cx - 11, 53, 22, 19, P.INK)
@@ -156,7 +174,7 @@ static func _lander() -> Image:
 		L.set_pixel(foot.x - 2, foot.y - 9, P.BRASS[4])
 		Px.ellipse(L, foot.x + 0.5, foot.y + 0.5, 5.0, 2.0, P.METAL[2])
 		Px.rect(L, foot.x - 3, foot.y - 1, 6, 1, P.METAL[3])
-		Px.outline(L, P.INK)
+		_ink(L)
 		Characters._layer_on(im, L)
 	return im
 
@@ -190,7 +208,7 @@ static func _pod(px: int) -> Image:
 		Px.rect(L, int(px - hw), y, int(hw * 2.0) + 1, 1, P.METAL[0])
 		L.set_pixel(int(px - hw), y, P.METAL[1])
 	Px.ellipse(L, px + 0.5, 74.5, 8.0, 2.2, P.INK_SOFT)
-	Px.outline(L, P.INK)
+	_ink(L)
 	return L
 
 static func _deck_crate() -> Image:
