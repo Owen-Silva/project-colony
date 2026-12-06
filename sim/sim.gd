@@ -14,6 +14,7 @@ const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory +
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
 const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 const Families = preload("res://sim/families.gd")   # lane families
+const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, automatic barter (coin from stage 4)
 
 var seed: int = 0
 var tick: int = 0
@@ -72,6 +73,7 @@ var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); sa
 		return colony.ground if colony != null else null
 var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
 var families                # lane families (sim/families.gd): ages, births, migrants; = colony.families; optional "families" key
+var trade                   # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
@@ -107,6 +109,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	civs.setup_new(seed, world, colony.home, self)
 	colony.civs = civs
 	families = Families.new().setup(self)   # lane families
+	trade = Trade.new().setup(self)   # lane trade
 	pack = {}
 	_reveal()
 
@@ -338,6 +341,8 @@ func _apply(cmd: Dictionary) -> void:
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
 			orders.apply(self, cmd)
+		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
+			if trade != null: trade.apply_cmd(self, cmd)
 		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
 			if families != null: families.apply_policy(self, cmd)
 		"cheat":
@@ -374,6 +379,8 @@ func step() -> void:
 	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		civs.step(tick)
+	if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
+		trade.step(self)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
@@ -1085,7 +1092,8 @@ func state_array() -> Array:
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
 		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
-		+ ([families.canonical()] if families != null and families.has_state() else [])   # lane orders, lane hauling, lane families
+		+ ([families.canonical()] if families != null and families.has_state() else []) \
+		+ ([trade.canonical()] if trade != null and trade.has_state() else [])   # lane orders, lane hauling, lane families, lane trade
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1111,6 +1119,7 @@ func to_dict() -> Dictionary:
 		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
 		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
 		"families": families.to_save() if families != null else null,   # lane families (optional key)
+		"trade": trade.to_save() if trade != null else null,   # lane trade (optional key; absent = nothing met yet)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1184,3 +1193,4 @@ func from_dict(d: Dictionary) -> void:
 		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	colony.civs = civs
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
+	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
