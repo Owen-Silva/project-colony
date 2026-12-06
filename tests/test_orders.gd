@@ -535,8 +535,8 @@ func test_orders_build_site_supplied_and_built(t) -> void:
 
 ## Only a walled-off patch in the area: the ordered colonist's search for it fails, but no single tick may run
 ## a full failed A* (6000 expansions, ~64 ms on the laptop). The search is sliced (Orders.PROBE_EXPAND per tick);
-## the result is the same: the patch is dropped with one event and the area ends. Everyone else is parked so
-## Pathfind.last_expanded (reset before every step) only sees the ordered colonist's searches.
+## the result is the same: the patch is dropped with one event and the area ends. Everyone else is parked so no
+## colonist search hides a full failed one (Pathfind.last_expanded is reset before every step).
 func test_orders_unreachable_area_search_is_sliced(t) -> void:
 	var s = _new_sim()
 	_clear(s, -4, -6, 11, 6)
@@ -576,7 +576,9 @@ func test_orders_unreachable_area_search_is_sliced(t) -> void:
 	t.check(l != null, "no search running 5 ticks in (sliced search not saved in the order)")
 	if l != null:
 		t.check(l.state_hash() == s.state_hash(), "a game saved mid-search diverged after load")
-	t.check(worst <= 1000, "one tick ran a path search of %d expansions for the unreachable area (want <= 1000: sliced)" % worst)
+	# Pathfind.last_expanded also sees the sim's own bounded checks (simfix2: the grazer-spot reach check fails at
+	# GRAZER_REACH_EXPAND + 1 = 1001), so the bar is "no FULL failed search" (MAX_EXPAND + 1 = 6001 before slicing).
+	t.check(worst <= Pathfind.MAX_EXPAND, "one tick ran a full failed path search (%d expansions) for the unreachable area (want sliced)" % worst)
 	t.check("probe_spent" in s.orders and worst_probe <= int(s.orders.PROBE_EXPAND), "the sliced search spent %d expansions in one tick" % worst_probe)
 	t.check(s.orders.areas.is_empty(), "the unreachable area never ended")
 	t.check(_has_event(s, "can't be reached"), "no 'can't be reached' event: %s" % [s.events])
