@@ -64,6 +64,7 @@ var _buy: Array = []                 # live projects that buy builder-hours (no 
 var _matb: Array = []                # MAT_EVERY_H buckets: live projects by h0 % MAT_EVERY_H, pid order
 var _bidders := PackedInt64Array()   # pids with bids out since the last work_hour (their fills are taken next hour)
 var _touch := {}                     # pid -> project whose work / materials changed since its last finish check
+var _bid_was := {}                   # pid -> payer of bids still out when the project changed hands (assign)
 var _prune_at := NEVER               # first hour a finished / cancelled project is due to leave `projects`
 var _stall_at := NEVER               # no firm-owned project can have stalled before this hour
 
@@ -74,6 +75,7 @@ func reset() -> void:
 	_by_pid = {}
 	_bidders = PackedInt64Array()
 	_touch = {}
+	_bid_was = {}
 	_dirty = true
 	if _bp.is_empty():
 		_bp = Market.base_prices(DE.WAGE_LAB_START)
@@ -200,7 +202,7 @@ func work_hour(h: int) -> void:
 	var pc: int = maxi(1, m.prices[_cg])
 	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid.
 	if not _bidders.is_empty():
-		_take_fills(e)
+		_take_fills(e, h)
 	if h >= _prune_at:
 		_prune(h)
 	# (2)-(4) Crews and contractors work; progress is capped by materials; finished projects close. Visited: the
@@ -323,8 +325,10 @@ func _stall_scan(e, h: int, pc: int) -> void:
 			var py := _payer(p)
 			cancel(int(p.pid), DE.Cause.CREDIT_TIGHT if e.ledger.bal(py) < pc else DE.Cause.SHORTAGE)
 
-## Last hour's bidders (pid order), grouped by payer: each payer takes each good it bid for once, shared in pid order.
-func _take_fills(e) -> void:
+## Last hour's bidders (pid order), grouped by the payer that bid: each payer takes each good it bid for once, shared
+## in pid order. Builder-hours that arrive are progress (the stall clock restarts). Only what a firm buys for its own
+## project is its capex; a contractor's materials for a contract build are a cost of the contract (in its price).
+func _take_fills(e, h: int) -> void:
 	var m = e.market
 	var order := PackedInt64Array()
 	var groups := {}
@@ -340,13 +344,19 @@ func _take_fills(e) -> void:
 		if p == null or not _live(p):
 			continue
 		var py := _payer(p)
+		if not _bid_was.is_empty():
+			py = int(_bid_was.get(pid, py))
 		if not groups.has(py):
 			groups[py] = [p]
 			order.append(py)
 		else:
 			(groups[py] as Array).append(p)
+	_bid_was = {}
 	for py in order:
 		var ps: Array = groups[py]
+		var mixed := false
+		for p in ps:
+			mixed = mixed or int(p.owner) != py
 		var goods := PackedInt64Array()
 		for p in ps:
 			if int(p.bid_c) > 0 and not goods.has(_cg):
@@ -357,9 +367,9 @@ func _take_fills(e) -> void:
 		for g in goods:
 			var x: int = m.take_filled(py, g)
 			var pr: int = m.prices[g]
-			if x > 0 and py >= DE.ACC_FIRM:
-				e.firms.note_capex(py - DE.ACC_FIRM, x * pr)
+			var capex: int = x * pr
 			for p in ps:
+				var x0 := x
 				if g == _cg:
 					var y: int = mini(x, int(p.bid_c))
 					p.bid_c = 0
@@ -367,6 +377,8 @@ func _take_fills(e) -> void:
 						x -= y
 						_set_done(p, int(p.done_mh) + y * 1000)
 						p.spent = int(p.spent) + y * pr
+						p.last_h = h
+						p.state = "active"
 						_touch[int(p.pid)] = p
 				var mat_in := false
 				for mt in p.mats:
@@ -382,6 +394,10 @@ func _take_fills(e) -> void:
 				if mat_in:
 					p.materials_bp = _mat_calc(p)
 					_touch[int(p.pid)] = p
+				if mixed and int(p.owner) != py:
+					capex -= (x0 - x) * pr
+			if capex > 0 and py >= DE.ACC_FIRM:
+				e.firms.note_capex(py - DE.ACC_FIRM, capex)
 
 ## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
 ## Returns true when a bid went out.
@@ -526,6 +542,12 @@ func assign(pid: int, fid: int) -> void:
 	var p = _find(pid)
 	if p == null or not _live(p):
 		return
+	var was := _payer(p)
+	var out := int(p.bid_c) > 0
+	for mt in p.mats:
+		out = out or int(mt[3]) > 0
+	if out and was != DE.ACC_FIRM + fid:
+		_bid_was[pid] = was           # bids already out were the old payer's: its fills come to this site
 	p.contractor = fid
 	p.crew = 0
 	_dirty = true
