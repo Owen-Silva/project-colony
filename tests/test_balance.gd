@@ -219,6 +219,12 @@ class Player extends RefCounted:
 	var fail_cats := {}        # simfix3: the 3 slowest sim steps, each with what ran in it (paths, chunks generated, ...)
 	var _pop := 0
 
+	static func _delta(now: PackedInt32Array, was: PackedInt32Array) -> Array:
+		var out: Array = []
+		for i in now.size():
+			out.append(now[i] - was[i])
+		return out
+
 	func _init(sd: int, diff: int) -> void:
 		seed_v = sd
 		s = Sim.new()
@@ -226,6 +232,7 @@ class Player extends RefCounted:
 		s.enqueue(Commands.set_difficulty(0, diff))
 		Pathfind.diag = OS.get_environment("COLONY_BALANCE_DIAG") == "1"
 		Colony.prof_on = true       # simfix4: worst steps say which part of colony.step ran long
+		Sim.prof_on = true          # simfix4-spikes: ... and which part of Sim.step
 		_pop = s.colony.population()
 
 	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
@@ -245,7 +252,8 @@ class Player extends RefCounted:
 			var pop0: int = s.colony.population()
 			var meat0: int = s.pack_count(R.MEAT)
 			var pf0 := [Pathfind.calls, Pathfind.fails, Pathfind.expanded_total, Pathfind.usec_total, s.world.gen_count,
-				Creatures.reach_usec, s.colony.buildings.size(), Pathfind.oracle_usec, Pathfind.relabels]
+				Creatures.reach_usec, s.colony.buildings.size(), Pathfind.oracle_usec, Pathfind.relabels,
+				Pathfind.orc_res.duplicate()]
 			for f in Pathfind.fail_log:
 				_fail_cat("hero", f)
 			Pathfind.fail_log.clear()
@@ -264,6 +272,7 @@ class Player extends RefCounted:
 					"exp": Pathfind.expanded_total - pf0[2], "path_us": Pathfind.usec_total - pf0[3], "gen": s.world.gen_count - pf0[4],
 					"reach_us": Creatures.reach_usec - pf0[5], "nb": s.colony.buildings.size() - pf0[6], "night": s.is_night(),
 					"orc_us": Pathfind.oracle_usec - pf0[7], "relab": Pathfind.relabels - pf0[8], "col": Array(Colony.prof),
+					"sim": Array(Sim.prof), "cmd": Sim.prof_cmd, "orc": _delta(Pathfind.orc_res, pf0[9]),
 					"t30": (s.tick - 1) % 30 == 0,
 					"fail_log": Pathfind.fail_log.duplicate()})
 				worst.sort_custom(func(a, b): return a.us > b.us)

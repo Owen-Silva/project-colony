@@ -74,15 +74,15 @@ const WIN := 320
 const HALF := 160
 const ORACLE_AT := 256
 static var _gen := 0
-static var _seen := PackedInt32Array()     # == _gen: _g/_par valid this search
+static var _gs := PackedInt64Array()      # (_gen << 32) + g: reached this search with cost g (_par valid)
 static var _closed := PackedInt32Array()   # == _gen: expanded
-static var _pseen := PackedInt32Array()    # == _gen: _pval cached
-static var _pval := PackedByteArray()      # 1 passable, 0 not
+static var _pv := PackedInt32Array()       # 2 * _gen + 1 passable, 2 * _gen closed ground (this search's read)
 static var _goal := PackedInt32Array()     # == _gen: a goal tile
-static var _g := PackedInt32Array()
 static var _par := PackedInt32Array()
 static var proved := 0                     # debug/bench: searches the component check ended early
 static var oracle_usec := 0                # debug/bench: time in connected
+static var orc_res := PackedInt32Array([0, 0, 0, 0, 0])   # debug/bench (simfix4): A*'s checks answered -1, 0, 1; short for
+                                           # want of terrain (no chunk), short for want of labelling budget
 
 static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
 	last_expanded = 0
@@ -98,19 +98,18 @@ static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_
 
 static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
 	var n2 := WIN * WIN
-	if _seen.size() != n2 or _gen >= 1 << 30:
+	if _gs.size() != n2 or _gen >= 1 << 29:
 		# Packed arrays copy on assignment: resize each static by name.
-		_seen.resize(n2)
-		_seen.fill(0)
+		_gs.resize(n2)
+		_gs.fill(0)
 		_closed.resize(n2)
 		_closed.fill(0)
-		_pseen.resize(n2)
-		_pseen.fill(0)
+		_pv.resize(n2)
+		_pv.fill(0)
 		_goal.resize(n2)
 		_goal.fill(0)
-		_g.resize(n2)
 		_par.resize(n2)
-		_pval.resize(n2)
+		_bkg.fill(0)
 		_gen = 0
 	_gen += 1
 	var gen := _gen
@@ -139,26 +138,54 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		any_open = any_open or world.passable(gt.x, gt.y)
 	if not any_open:
 		return null                     # every goal is closed ground: A* never steps on one
+	var asked := false                  # the component check said "joined": asking again can't end the search
 	if boxed and check_first:
 		var t0 := Time.get_ticks_usec()
 		var c0 := connected(world, start, goals)
 		oracle_usec += Time.get_ticks_usec() - t0
+		orc_res[c0 + 1] += 1
+		asked = c0 == 1
 		if c0 == 0:
 			proved += 1
 			return null
 	var ax := Defs.wrap_dx(aim.x, sx)
 	var ay := aim.y - sy
-	var heap: Array = []
-	var seq_node := PackedInt32Array()
+	# simfix4-spikes: the open list is a bucket queue (f -> window nodes in push order) instead of the binary heap:
+	# the heap popped the least (f, push number), and a bucket read front to back gives the same node in the same
+	# order (a bucket only gets later pushes appended). Passability is read from the chunk bytes and `blocked`
+	# directly (world.passable's own reads, without its five calls per tile). Same expansions, same paths
+	# (tests/test_simfix4_spikes.gd checks it against the old search); ~1.6x faster per node (laptop).
+	if _bkg.size() < 1024:
+		_bk.resize(1024)
+		_bkg.resize(1024)
+		_bkh.resize(1024)
+		_bkg.fill(0)
 	var i0 := HALF * WIN + HALF
-	_seen[i0] = gen
-	_g[i0] = 0
-	seq_node.append(i0)
-	_push(heap, (_h(0, 0, ax, ay) << 24) | 0)
+	var gb := gen << 32
+	var g2 := gen * 2
+	_gs[i0] = gb
+	var cur := _h(0, 0, ax, ay)
+	_bpush(cur, i0, gen)
+	var live := 1
 	var expanded := 0
-	while not heap.is_empty():
-		var key: int = _pop(heap)
-		var node: int = seq_node[key & 0xffffff]
+	var n := Defs.CHUNK_SIZE
+	var ww := Defs.WORLD_W
+	var wh := Defs.WORLD_H
+	var pa: Array = Defs.PASSABLE
+	var wb: Dictionary = world.blocked
+	var ckx := -1
+	var cky := -1
+	var cb := PackedByteArray()
+	var ox0 := sx - HALF
+	var oy0 := sy - HALF
+	while live > 0:
+		var bh: int = _bkh[cur] if _bkg[cur] == gen else 0
+		while _bkg[cur] != gen or bh >= (_bk[cur] as Array).size():
+			cur += 1
+			bh = _bkh[cur] if _bkg[cur] == gen else 0
+		var node: int = _bk[cur][bh]
+		_bkh[cur] = bh + 1
+		live -= 1
 		if _closed[node] == gen:
 			continue
 		_closed[node] = gen
@@ -169,10 +196,13 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		if expanded > max_expand:
 			last_expanded = expanded
 			return null
-		if boxed and (expanded == ORACLE_AT or expanded == 4 * ORACLE_AT or expanded == 8 * ORACLE_AT or expanded == 16 * ORACLE_AT):
+		if boxed and not asked and (expanded == ORACLE_AT or expanded == 4 * ORACLE_AT or expanded == 8 * ORACLE_AT 				or expanded == 16 * ORACLE_AT):
 			var t0 := Time.get_ticks_usec()
 			var c := connected(world, start, goals)
 			oracle_usec += Time.get_ticks_usec() - t0
+			orc_res[c + 1] += 1
+			ckx = -1                    # (the check may have read chunks: fetch again through get_chunk)
+			asked = c == 1
 			if c == 0:
 				last_expanded = expanded
 				proved += 1
@@ -181,36 +211,81 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		var cy := node / WIN
 		if cx < 1 or cx >= WIN - 1 or cy < 1 or cy >= WIN - 1:
 			return false                # the search reached the window's edge
-		var gc: int = _g[node]
-		# Neighbours' passability, once per search per tile.
-		for oy in range(-1, 2):
-			for ox in range(-1, 2):
-				var ni := node + oy * WIN + ox
-				if _pseen[ni] != gen:
-					_pseen[ni] = gen
-					var wx := cx + ox
-					var wy := cy + oy
-					if boxed and (wx < rx0 or wx > rx1 or wy < ry0 or wy > ry1):
-						_pval[ni] = 0
-					else:
-						_pval[ni] = 1 if world.passable(sx + wx - HALF, sy + wy - HALF) else 0
+		var gc: int = _gs[node] - gb
 		for i in 8:
-			var d: Vector2i = DIRS[i]
-			var nn := node + d.y * WIN + d.x
-			if _closed[nn] == gen or _pval[nn] == 0:
+			var nn: int = node + _NB8[i]
+			# The neighbour's passability, read once per search (world.passable's reads, inline). All 8 are read
+			# for every node (as the old 3x3 pass did): a diagonal's two corners are this node's straight
+			# neighbours, read in i = 0..3.
+			var pv: int = _pv[nn]
+			if pv < g2:
+				var wx: int = cx + _DX8[i]
+				var wy: int = cy + _DY8[i]
+				var y := oy0 + wy
+				if boxed and (wx < rx0 or wx > rx1 or wy < ry0 or wy > ry1):
+					pv = g2
+				elif y < 0 or y >= wh:
+					pv = g2                 # ice beyond the poles
+				else:
+					var x := posmod(ox0 + wx, ww)
+					var kx := x / n
+					var ky := y / n
+					if kx != ckx or ky != cky:
+						cb = world.get_chunk(kx, ky)
+						ckx = kx
+						cky = ky
+					pv = g2 + 1 if pa[cb[(y % n) * n + x % n]] and not wb.has(y * ww + x) else g2
+				_pv[nn] = pv
+			if pv == g2:
 				continue
-			if i >= 4 and (_pval[node + d.x] == 0 or _pval[node + d.y * WIN] == 0):
+			if i >= 4 and (_pv[node + _DX8[i]] == g2 or _pv[node + _DY8[i] * WIN] == g2):
 				continue
+			# A closed neighbour needs no test of its own: the heuristic is consistent, so its cost is already
+			# the least and the cost test below skips it.
 			var ng := gc + (14 if i >= 4 else 10)
-			if _seen[nn] == gen and _g[nn] <= ng:
+			var gv: int = _gs[nn]
+			if gv >= gb and gv <= gb + ng:
 				continue
-			_seen[nn] = gen
-			_g[nn] = ng
+			_gs[nn] = gb + ng
 			_par[nn] = node
-			seq_node.append(nn)
-			_push(heap, ((ng + _h(cx + d.x - HALF, cy + d.y - HALF, ax, ay)) << 24) | (seq_node.size() - 1))
+			var hx := absi(ax - (cx + _DX8[i] - HALF))
+			var hy := absi(ay - (cy + _DY8[i] - HALF))
+			var f := ng + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+			_bpush(f, nn, gen)
+			live += 1
+			if f < cur:
+				cur = f
 	last_expanded = expanded
 	return null
+
+## simfix4-spikes: the bucket queue behind _find_win. _bk[f] = window nodes pushed with that f this search (valid
+## while _bkg[f] == the search's _gen), read from _bkh[f] on.
+static var _bk: Array = []
+static var _bkg := PackedInt32Array()
+static var _bkh := PackedInt32Array()
+const _NB8 := [1, -1, WIN, -WIN, WIN + 1, WIN - 1, 1 - WIN, -1 - WIN]   # DIRS as window offsets, same order
+const _DX8 := [1, -1, 0, 0, 1, -1, 1, -1]
+const _DY8 := [0, 0, 1, -1, 1, 1, -1, -1]
+
+static func _bpush(f: int, node: int, gen: int) -> void:
+	if f >= _bkg.size():
+		var m := _bkg.size()
+		while m <= f:
+			m *= 2
+		var was := _bkg.size()
+		_bk.resize(m)
+		_bkg.resize(m)
+		_bkh.resize(m)
+		for i in range(was, m):
+			_bkg[i] = 0
+	if _bkg[f] != gen:
+		_bkg[f] = gen
+		_bkh[f] = 0
+		if _bk[f] == null:
+			_bk[f] = []
+		else:
+			(_bk[f] as Array).clear()
+	(_bk[f] as Array).append(node)
 
 static func _unwind_win(node: int, i0: int, start: Vector2i) -> Array:
 	var out: Array = []
@@ -314,6 +389,7 @@ static func _labels(world, cx: int, cy: int):
 	var ck := _ckey(cx, cy)
 	if not _full and not world.has_chunk(cx, cy):
 		_short = true                   # never generate terrain here: the search itself will if it gets there
+		orc_res[3] += 1
 		return _EMPTY_I
 	var bytes: PackedByteArray = world.get_chunk(cx, cy)
 	var bl: PackedInt32Array = _blk.get(ck, PackedInt32Array())
@@ -326,6 +402,7 @@ static func _labels(world, cx: int, cy: int):
 			return _lab[ck]
 	if _lbudget <= 0:
 		_short = true                   # out of labelling budget: the caller can't answer "no way" this time
+		orc_res[4] += 1
 		return _EMPTY_I
 	_lbudget -= 1
 	var n := Defs.CHUNK_SIZE
