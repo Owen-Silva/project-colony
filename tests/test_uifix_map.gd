@@ -122,7 +122,7 @@ func scene_test_uifix_map_waypoint_label_size(t) -> void:
 	t.check(mv.has_method("wp_label_scale"), "map_view.wp_label_scale() exists")
 	if mv.has_method("wp_label_scale"):
 		var o := Recorder.new()
-		MapView.callv(&"draw_waypoints", [o, mv, s, true, mv._wp_px(), Rect2(), mv.wp_label_scale()])   # (callv: parses on old code)
+		mv.callv(&"draw_waypoints", [o, mv, s, true, mv._wp_px(), Rect2(), mv.wp_label_scale()])   # (callv: parses on old code)
 		var i: int = o.texts.find("QA camp")
 		t.check(i >= 0 and int(o.sizes[i]) >= floor_px, "map waypoint name at %s px (floor %d)" % [o.sizes, floor_px])
 	mv.queue_free()

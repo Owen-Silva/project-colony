@@ -316,9 +316,10 @@ func hero_local(hero_px: Vector2) -> Vector2:
 ## Releases over the card never reach _unhandled_input: catch them here too (a second call is a no-op).
 func _input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE and _esc_here():
-		# T-2 (QA run 1): entered by a click on menu slot 2, the first Esc never reached main's _unhandled_input (the
-		# mouse still rests on the slot, whose GUI took the key: its tooltip), so it took two. Esc is taken here,
-		# before the GUI, and runs main's own Esc order (dialogs / screens / menu first, then this mode).
+		# T-2 (QA run 1): entered by a click on menu slot 2, the first Esc did not leave the mode; it took two. Why the
+		# first one went missing is not proven (one guess: the slot under the mouse, or its tooltip, takes the key).
+		# Taking Esc here, before the GUI, and running main's own Esc order (dialogs / screens / menu first, then this
+		# mode) makes one Esc enough whatever the cause.
 		main.escape()
 		get_viewport().set_input_as_handled()
 		return
