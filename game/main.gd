@@ -16,6 +16,7 @@ const Bench = preload("res://game/bench.gd")
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
+const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -74,6 +75,7 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
+var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # building in the selected hotbar slot ("" = hand)
 var ghost_tile := Vector2i.ZERO
@@ -107,9 +109,12 @@ var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
 var playing := false          # a real game is running (not the title)
 var bench_on := false
+const MINIMAP_HZ := 30.0
+var _minimap_t := 0.0
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
+var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
@@ -136,6 +141,7 @@ var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var minimap                   # game/minimap.gd (map lane) or null
+var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -164,6 +170,7 @@ func _ready() -> void:
 	world_root.add_child(chunks)
 	objects = ObjectLayer.new()
 	world_root.add_child(objects)
+	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -180,6 +187,12 @@ func _ready() -> void:
 	colony_view.attach(ysort, shadow_layer, ambient_layer)
 	world_root.add_child(colony_view)
 	hero_sprite = colony_view.hero_node
+	selection = preload("res://game/selection_layer.gd").new()   # lane orders
+	selection.setup(self)
+	break_fx = preload("res://game/break_fx.gd").new()   # lane breakfx: things break realistically (view only)
+	world_root.add_child(break_fx)
+	world_root.move_child(break_fx, colony_view.get_index())
+	break_fx.setup(colony_view, objects, ysort)
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -248,6 +261,10 @@ func _ready() -> void:
 		b.fixed_zoom = _arg("bench-zoom").to_float()
 		b.off = _arg("bench-off").split(",", false)
 		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
+		b.hudcheck = _arg("bench-hudcheck")
+		b.terraincheck = _arg("bench-terraincheck")
+		b.badgecheck = _arg("bench-badge")
+		b.draws_probe = _arg("bench-draws") != ""
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()
@@ -275,8 +292,10 @@ func _add_minimap() -> void:
 	minimap = load(MINIMAP_PATH).new()
 	if minimap is Control:
 		hud_colony.root.add_child(minimap)
+		hud_colony.cache_extra(minimap)        # perf: drawn from a cached texture, re-rendered when it redraws
 	else:
 		add_child(minimap)
+	minimap.set_process(false)                 # perf: main runs its _process at MINIMAP_HZ (see _process)
 	_setup_minimap()
 	minimap.visible = prefs.minimap
 
@@ -303,6 +322,7 @@ func _reset_view() -> void:
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
+	civ_layer.reset()   # lane civs
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -374,6 +394,7 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		civ_layer.update_view(px, py, vp, delta)   # lane civs
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -409,6 +430,13 @@ func _process(delta: float) -> void:
 	target.visible = show_hud
 	if minimap != null:
 		minimap.visible = show_hud and not in_map and prefs.minimap
+		hud.set_status_below(minimap.get_global_rect().end.y if minimap.visible and minimap is Control else -1.0)
+		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
+		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
+		_minimap_t -= delta
+		if _minimap_t <= 0.0:
+			_minimap_t = 1.0 / MINIMAP_HZ
+			minimap._process(delta)
 
 	if playing and not frozen and not bench_on:
 		_autosave_t += delta
@@ -505,6 +533,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
+	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
+		get_viewport().set_input_as_handled()
+		return
 	if e is InputEventMouseButton and e.pressed:
 		match e.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
@@ -592,6 +623,8 @@ func escape() -> void:
 		deselect()
 	elif map_view.visible:
 		close_map()
+	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
+		pass
 	else:
 		open_menu()
 
@@ -636,6 +669,8 @@ func select_slot(i: int) -> void:
 	slot = clampi(i, 0, HOTBAR_SIZE - 1)
 	var id: String = String(hotbar[slot])
 	build_kind = id if Contract.is_buildable(id) else ""
+	if build_kind != "" and selection != null:
+		selection.clear()             # lane orders: picking a building leaves command mode
 	if build_kind == "":
 		end_build()
 	hud_colony.set_hotbar(hotbar, slot)
@@ -1138,6 +1173,9 @@ func try_place() -> bool:
 	return true
 
 func _update_ghost() -> void:
+	if selection != null and selection.hides_ghost() and not map_view.visible:
+		end_build()                   # lane orders: right click orders while people are selected
+		return
 	if build_kind == "" or title.visible or _modal() or hud_hidden:
 		end_build()
 		return

@@ -1,13 +1,27 @@
 extends RefCounted
 ## Balance targets (DESIGN pillar 1, "chill but rewarding"), measured with a scripted player at human pacing.
+##
+## THE PLAN (lead, 12-05 after QA-2; game minutes at 1x, Chill, the scripted sensible player below):
+##   milestone        target                       checked
+##   first planks     ~10-11 min (window 8-12)     every seed 1-16
+##   first settler    15-25 min                    every seed 1-16 (hybrid growth: fed = fallback timer, surplus = faster)
+##   first bread      reachable within 50 min      every seed 1-16 (wheat needs only a staffed mill; bakery 6 cut stone)
+##   first cloth      reachable within 50 min      every seed 1-16 (ranch herds must be reachable)
+##   first research   reachable within 50 min      every seed 1-16 (planks alone research, cloth is optional)
+##   first chain      bread or cloth, 30-45 min    printed (DESIGN chain window), not a gate
+##   Hard, nobody sheltered: first death 100-150 s after nightfall (seeds 1-3); hunter feeds 1-3x the colony (seeds 1, 3).
+##   Peaceful and Hard (seeds 1-3): no deaths, never hungry.
+##
 ## Quick run (default, a few seconds): seed 1 Chill from landing to the first planks, and the Hard first night with
-## nobody sheltered. Full matrix (seeds 1-3 x Peaceful/Chill/Hard, 50 game min each, + the hunter yield):
-## COLONY_BALANCE=1, or tools/cloud_balance.sh through cloudtest (about 3 min of CPU). One "BALANCE ..." line per run.
+## nobody sheltered. Full matrix (Chill seeds 1-16 + Peaceful/Hard seeds 1-3, 50 game min each, + the hunter yield):
+## COLONY_BALANCE=1, or tools/cloud_balance.sh through cloudtest. COLONY_BALANCE_SEEDS=a-b runs only seeds a..b (split
+## the matrix over parallel cloud jobs). One "BALANCE ..." line per run.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Creatures = preload("res://sim/creatures.gd")
 const T = Defs.Terrain
 const R = Defs.Res
 
@@ -22,8 +36,8 @@ const HUNT_RATIO_WIN := [1.0, 3.0]    # a full-time daytime hunter feeds this ma
 const PLAN := [
 	["woodcutter", [T.FOREST], 1], ["forager", [T.BUSH], 1], ["shelter", [], 0], ["shelter", [], 0],
 	["campfire", [], 0], ["quarry", [T.ROCK, T.BOULDER], 1], ["storage", [], 0], ["sawmill", [], 1],
-	["house", [], 0], ["farm", [], 1], ["ranch", [], 1], ["weaver", [], 1], ["mason", [], 1],
-	["mill", [], 1], ["bakery", [], 1], ["campfire", [], 0], ["storage", [], 0], ["house", [], 0],
+	["house", [], 0], ["farm", [], 1], ["research_hut", [], 1], ["mill", [], 1], ["ranch", [], 1], ["mason", [], 1],
+	["bakery", [], 1], ["weaver", [], 1], ["campfire", [], 0], ["storage", [], 0], ["house", [], 0],
 ]
 ## Human pacing: the player re-plans every THINK s and places the first affordable of the next LOOKAHEAD plan items
 ## (one site at a time); after each pack deposit the hero idles REST s (reading panels, placing, looking around), so
@@ -31,8 +45,15 @@ const PLAN := [
 const THINK_TICKS := 30 * 10
 const LOOKAHEAD := 3
 ## Workers come off these buildings while their goods pile up: kind -> [res, park at, restaff below].
-const PARK := {"quarry": [R.STONE, 60, 20], "sawmill": [R.PLANKS, 100, 40]}
+## simfix2: a sensible player with ~8 colonists and 11 producers also rests the woodcutter, weaver and mason once
+## their goods pile up (logs filled storage; nobody was left for the mill and bakery).
+const PARK := {"quarry": [R.STONE, 60, 20], "sawmill": [R.PLANKS, 100, 40], "woodcutter": [R.LOGS, 150, 60],
+	"weaver": [R.CLOTH, 10, 4], "mason": [R.CUT_STONE, 12, 4]}
 const REST_TICKS := 30 * 60
+## The hero's walkable-ground flood: radius around home (gather targets stay within 40), and the retry pause after a
+## failed path search for the same aim.
+const REACH_R := 46
+const FAIL_BACKOFF := 90
 
 func _quick_only() -> bool:
 	return OS.get_environment("COLONY_BALANCE") != "1"
@@ -57,27 +78,60 @@ func test_balance_matrix(t) -> void:
 	if _quick_only():
 		print("SKIP test_balance.gd:test_balance_matrix (COLONY_BALANCE=1 or tools/cloud_balance.sh runs it)")
 		return
+	var seeds := _seeds()
+	for sd in seeds:
+		# Chill, every seed: the PLAN's gates (header).
+		var p := Player.new(sd, Defs.Difficulty.CHILL)
+		p.trace_every = OS.get_environment("COLONY_BALANCE_TRACE").to_int()   # tuning: a timeline row every N ticks
+		var t0 := Time.get_ticks_msec()
+		p.run(30 * 60 * 50, "")
+		var m: Dictionary = p.metrics()
+		m["ms"] = Time.get_ticks_msec() - t0
+		print("BALANCE seed=%d diff=Chill %s" % [sd, m])
+		print("BALANCE end seed=%d %s" % [sd, p.end_state()])
+		var tag := "seed %d Chill" % sd
+		t.check(_in(m.planks, PLANKS_WIN), "%s: planks %s, want %s" % [tag, m.planks, PLANKS_WIN])
+		t.check(_in(m.settler, SETTLER_WIN), "%s: settler %s, want %s" % [tag, m.settler, SETTLER_WIN])
+		for k in ["bread", "cloth", "research"]:
+			t.check(m[k] is float, "%s: no %s in 50 min" % [tag, k])
+		t.check(m.deaths == 0 and m.hunger_max == 0, "%s: deaths %d hunger %d" % [tag, m.deaths, m.hunger_max])
 	for sd in [1, 2, 3]:
+		if not seeds.has(sd):
+			continue
 		var r := _hard_night(sd)
 		print("BALANCE hard_night seed=%d %s" % [sd, r])
 		t.check(r.death_s >= HARD_DANGER_WIN[0] and r.death_s <= HARD_DANGER_WIN[1], "seed %d Hard night: %s" % [sd, r])
-		for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+		for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.HARD]:
 			var p := Player.new(sd, diff)
 			p.run(30 * 60 * 50, "")
 			var m: Dictionary = p.metrics()
 			print("BALANCE seed=%d diff=%s %s" % [sd, Defs.DIFFICULTY_NAMES[diff], m])
 			var tag := "seed %d %s" % [sd, Defs.DIFFICULTY_NAMES[diff]]
-			t.check(_in(m.planks, PLANKS_WIN), "%s: planks %s" % [tag, m.planks])
-			t.check(_in(m.chain, CHAIN_WIN), "%s: chain %s" % [tag, m.chain])
-			t.check(_in(m.settler, SETTLER_WIN), "%s: settler %s" % [tag, m.settler])
 			t.check(m.deaths == 0 and m.hunger_max == 0, "%s: deaths %d hunger %d" % [tag, m.deaths, m.hunger_max])
 	for sd in [1, 3]:   # seed 2's grazers sit behind a wall the straight-line chase can't pass (QA-1)
+		if not seeds.has(sd):
+			continue
 		var h := Player.new(sd, Defs.Difficulty.PEACEFUL)
 		h.hunter = true
 		h.run(30 * 60 * 30, "")
 		var m: Dictionary = h.metrics()
 		print("BALANCE hunter seed=%d %s" % [sd, m])
 		t.check(m.hunt_ratio >= HUNT_RATIO_WIN[0] and m.hunt_ratio <= HUNT_RATIO_WIN[1], "seed %d hunter ratio %s" % [sd, m.hunt_ratio])
+
+## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b, or a list a,b,c.
+static func _seeds() -> Array:
+	var spec := OS.get_environment("COLONY_BALANCE_SEEDS")
+	if spec.contains(","):            # a list: 7,11,14
+		var out: Array = []
+		for part in spec.split(","):
+			out.append(part.to_int())
+		return out
+	var lo := 1
+	var hi := 16
+	if spec.contains("-"):
+		lo = spec.get_slice("-", 0).to_int()
+		hi = spec.get_slice("-", 1).to_int()
+	return range(lo, hi + 1)
 
 static func _in(v, win: Array) -> bool:
 	return v is float and v >= win[0] and v <= win[1]
@@ -139,6 +193,29 @@ class Player extends RefCounted:
 	var day_ticks := 0           # daylight ticks (hunter ratio)
 	var hero_logs := 0           # logs the hero gathered by hand (income split)
 	var trace_every := 0         # > 0: print a timeline row every this many ticks (tuning)
+	var rebuilt := 0             # gatherers rebuilt after running dry
+	var gave_up := {}            # building id -> true: a dry gatherer already looked at
+	var extra_storage := 0
+	var cancelled := 0           # unreachable sites taken down
+	var pend := {}               # plan index -> [kind, x, y] placed this think (id looked up at the next)       # storages added because storage filled up
+	var us_think := 0            # profile (usec): the player's planning, the hero's control, the sim step, worst step
+	var us_hero := 0
+	var us_step := 0
+	var us_step_max := 0
+	var hero_paths := 0          # the hero's A* searches, failed ones, and their usec
+	var hero_fails := 0
+	var us_hero_path := 0
+	# simfix3: the hero's walking was most of a run's time (seed 11: 124 s hero vs 11 s sim), nearly all of it A*
+	# searches that failed (6000 nodes each) for targets behind water or walls, re-run every tick. Now the hero only
+	# aims at tiles next to ground he can walk to (`reach`, a flood around the colony refreshed each THINK or when
+	# buildings change), and a failed search for an aim is not retried for FAIL_BACKOFF ticks.
+	var reach := {}              # tile key -> true: open ground connected to the hero (within REACH_R of home)
+	var reach_tick := -(1 << 40)
+	var reach_nb := -1
+	var fail_aim := -1
+	var fail_until := 0
+	var worst: Array = []
+	var fail_cats := {}        # simfix3: the 3 slowest sim steps, each with what ran in it (paths, chunks generated, ...)
 	var _pop := 0
 
 	func _init(sd: int, diff: int) -> void:
@@ -146,17 +223,48 @@ class Player extends RefCounted:
 		s = Sim.new()
 		s.new_game(sd)
 		s.enqueue(Commands.set_difficulty(0, diff))
+		Pathfind.diag = OS.get_environment("COLONY_BALANCE_DIAG") == "1"
 		_pop = s.colony.population()
 
 	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
 	func run(ticks: int, stop: String) -> void:
 		for i in ticks:
+			var u0 := Time.get_ticks_usec()
 			if i % THINK_TICKS == 0:
 				_think()
+			var u1 := Time.get_ticks_usec()
+			var hp0 := [Pathfind.calls, Pathfind.fails, Pathfind.usec_total]
+			Pathfind.fail_log.clear()
 			_hero()
+			var u2 := Time.get_ticks_usec()
+			hero_paths += Pathfind.calls - hp0[0]
+			hero_fails += Pathfind.fails - hp0[1]
+			us_hero_path += Pathfind.usec_total - hp0[2]
 			var pop0: int = s.colony.population()
 			var meat0: int = s.pack_count(R.MEAT)
+			var pf0 := [Pathfind.calls, Pathfind.fails, Pathfind.expanded_total, Pathfind.usec_total, s.world.gen_count,
+				Creatures.reach_usec, s.colony.buildings.size()]
+			for f in Pathfind.fail_log:
+				_fail_cat("hero", f)
+			Pathfind.fail_log.clear()
+			var dg0 := Pathfind.diag_usec
+			var u2b := Time.get_ticks_usec()
 			s.step()
+			var u3 := Time.get_ticks_usec() - (Pathfind.diag_usec - dg0)
+			for f in Pathfind.fail_log:
+				_fail_cat("sim", f)
+			us_think += u1 - u0
+			us_hero += u2 - u1
+			us_step += u3 - u2b
+			us_step_max = maxi(us_step_max, u3 - u2b)
+			if worst.size() < 3 or u3 - u2b > int(worst.back().us):
+				worst.append({"t": s.tick - 1, "us": u3 - u2b, "paths": Pathfind.calls - pf0[0], "fails": Pathfind.fails - pf0[1],
+					"exp": Pathfind.expanded_total - pf0[2], "path_us": Pathfind.usec_total - pf0[3], "gen": s.world.gen_count - pf0[4],
+					"reach_us": Creatures.reach_usec - pf0[5], "nb": s.colony.buildings.size() - pf0[6], "night": s.is_night(),
+					"fail_log": Pathfind.fail_log.duplicate()})
+				worst.sort_custom(func(a, b): return a.us > b.us)
+				if worst.size() > 3:
+					worst.pop_back()
 			if s.pack_count(R.MEAT) > meat0:
 				meat_in += s.pack_count(R.MEAT) - meat0
 			if s.tick % 64 == 0:
@@ -172,6 +280,17 @@ class Player extends RefCounted:
 			if stop != "" and first.has(stop):
 				return
 
+	## Diagnostics: failed searches by cause: the goals sit in a pocket (goal-side area < 6001), the start does, or both
+	## sides are big (a river or wall splits two large regions).
+	func _fail_cat(who: String, f: Array) -> void:
+		var cat := "both_big"
+		if int(f[4]) < 6001:
+			cat = "goal_pocket"
+		elif int(f[5]) < 6001:
+			cat = "start_pocket"
+		var k := who + ":" + cat
+		fail_cats[k] = int(fail_cats.get(k, 0)) + 1
+
 	func _note() -> void:
 		var c = s.colony
 		hunger_max = maxi(hunger_max, int(c.hunger))
@@ -185,6 +304,10 @@ class Player extends RefCounted:
 			first["chain"] = s.tick
 		if not first.has("settler") and c.population() > Defs.START_COLONISTS:
 			first["settler"] = s.tick
+		if not first.has("research") and s.tick % 30 == 0:
+			for id in c.tech.points:
+				if int(c.tech.points[id]) > 0 or c.tech.unlocked(id):
+					first["research"] = s.tick
 
 	func _trace() -> void:
 		var c = s.colony
@@ -194,19 +317,47 @@ class Player extends RefCounted:
 			done += int(b.done)
 			if not b.done:
 				site = b.kind
-		print("  t=%4.1f L=%3d S=%3d meals=%3d P=%3d pop=%d/%d hero_L=%d wood_L=%d done=%d site=%s %s pk=%d tg=%s" % [s.tick / 1800.0,
-			c.stock[R.LOGS], c.stock[R.STONE], c.food_meals(), c.stock[R.PLANKS], c.population(), c.housing_capacity(), hero_logs,
-			c.produced[R.LOGS] - hero_logs, done, site, mode, s.pack_total(), target])
+		var st: Array = []
+		for b in c.buildings:
+			if int(Defs.bdef(b.kind).get("cap", 0)) > 0 and (b.workers > 0 or c.building_status(b) != ""):
+				st.append("%s%d%s" % [b.kind.left(4), b.workers, ("/" + c.building_status(b)) if c.building_status(b) != "" else ""])
+		print("  t=%4.1f L=%3d S=%3d CS=%d meals=%3d P=%3d pop=%d/%d done=%d site=%s %s pk=%s tg=%s %s" % [s.tick / 1800.0,
+			c.stock[R.LOGS], c.stock[R.STONE], c.stock[R.CUT_STONE], c.food_meals(), c.stock[R.PLANKS], c.population(),
+			c.housing_capacity(), done, site, mode, s.pack_total(), target, " ".join(st)])
+
+	## One line for a stalled run: the next unbuilt PLAN item, stock, and every producer's workers and status.
+	func end_state() -> String:
+		var c = s.colony
+		var next := ""
+		for i in PLAN.size():
+			if not ids.has(i):
+				next = PLAN[i][0]
+				break
+		var parts: Array = []
+		for b in c.buildings:
+			if int(Defs.bdef(b.kind).get("cap", 0)) > 0:
+				parts.append("%s w%d %s" % [b.kind, b.workers, c.building_status(b)])
+		var sites: Array = []
+		for b in c.buildings:
+			if not b.done:
+				sites.append("%s(%d,%d) dlv=%s %s" % [b.kind, b.x, b.y, b.delivered.slice(0, 11), c.building_status(b)])
+		return "next=%s stock=%s %s sites=%s cancelled=%d worst=%s" % [next, c.stock.slice(0, 11), ", ".join(parts), sites,
+			cancelled, worst]
 
 	func metrics() -> Dictionary:
 		var out := {"seed": seed_v}
-		for k in ["planks", "settler", "chain", "bread", "cloth"]:
+		for k in ["planks", "settler", "chain", "bread", "cloth", "research"]:
 			out[k] = snappedf(first[k] / 1800.0, 0.1) if first.has(k) else "never"
 		out["deaths"] = deaths
 		out["hunger_max"] = hunger_max
 		out["pop"] = s.colony.population()
 		out["built"] = ids.size()
 		out["food"] = s.colony.food_meals()
+		out["rebuilt"] = rebuilt
+		out["xstore"] = extra_storage
+		out["prof_ms"] = [us_think / 1000, us_hero / 1000, us_step / 1000, us_step_max / 1000]
+		out["hero_pf"] = [hero_paths, hero_fails, us_hero_path / 1000]
+		out["fail_cats"] = fail_cats
 		# Hunter: meals hunted per daylight minute / meals the starting colony eats per minute.
 		var need_per_min := float(Defs.START_COLONISTS) * 1800.0 / Defs.EAT_INTERVAL
 		var hunted_per_min := meat_in * float(Defs.MEAL_VALUE[R.MEAT]) / maxf(1.0, day_ticks / 1800.0)
@@ -215,11 +366,38 @@ class Player extends RefCounted:
 
 	# --- Building (the player's decisions) ---
 
+	## simfix3: places plan item i; its building id is looked up by kind and spot at the next think. Predicting it
+	## from `next_id` gave two items the same id when a plan site and a rebuilt gatherer went down in one think (seed
+	## 7: the new quarry was never staffed, stone stuck at 8, no mill).
+	func _place(i: int, kind: String, p: Vector2i) -> void:
+		ids[i] = 0
+		pend[i] = [kind, p.x, p.y]
+		s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+
+	func _resolve_pending() -> void:
+		for i in pend.keys():
+			var want: Array = pend[i]
+			pend.erase(i)
+			ids.erase(i)
+			for b in s.colony.buildings:
+				if b.kind == want[0] and b.x == want[1] and b.y == want[2]:
+					ids[i] = b.id
+
 	func _think() -> void:
+		_resolve_pending()
 		var c = s.colony
 		var open_sites := 0
 		for b in c.buildings:
 			open_sites += int(not b.done)
+		# simfix3: a site the colonists can't reach (the "can't find a way" event) is taken down and the plan item
+		# placed again elsewhere; it used to hold the one-site-at-a-time player forever (seeds 7, 14).
+		for i in PLAN.size():
+			var site = c.building(ids.get(i, 0))
+			if site != null and not site.done and c.is_unreachable(site):
+				s.enqueue(Commands.cancel(s.tick, site.id))
+				ids.erase(i)
+				cancelled += 1
+				open_sites -= 1
 		var tried := 0
 		for i in PLAN.size():
 			if open_sites > 0 or tried >= LOOKAHEAD:
@@ -228,12 +406,12 @@ class Player extends RefCounted:
 				continue
 			tried += 1
 			var kind: String = PLAN[i][0]
-			var cost: Array = Defs.BUILDINGS[kind].cost
+			var cost: Array = Defs.bdef(kind).cost
 			var owed: Array = Defs.zeros()
 			for b in c.buildings:
 				if not b.done:
 					for r in Defs.RES_COUNT:
-						owed[r] += int(Defs.BUILDINGS[b.kind].cost[r]) - int(b.delivered[r])
+						owed[r] += int(Defs.bdef(b.kind).cost[r]) - int(b.delivered[r])
 			var ok := true
 			var raw_only := true      # short only on logs/stone: save up for it rather than skip ahead
 			for r in Defs.RES_COUNT:
@@ -245,15 +423,53 @@ class Player extends RefCounted:
 			if ok:
 				var near: Vector2i = c.home
 				for terr in PLAN[i][1]:
-					var n := _nearest_terrain(terr, c.home, 40)
+					var n := _nearest_terrain(terr, c.home, 60)
 					if n.x >= 0:
 						near = n
 						break
 				var p := _spot(kind, near)
 				if p.x >= 0:
-					ids[i] = c.next_id
-					s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+					_place(i, kind, p)
 					break
+		# QA-2 (simfix2): a gatherer that posted "has run out" is replaced by one at the nearest untouched patch,
+		# if there is a spot for it (seed 2's quarry ran dry and stone stayed at 20 for good). Looked at once.
+		for i in PLAN.size():
+			var g = c.building(ids.get(i, 0))
+			if g == null or not g.done or int(g.get("dry", 0)) != 1 or gave_up.has(g.id):
+				continue
+			gave_up[g.id] = true
+			var terr: Array = PLAN[i][1]
+			var n := _nearest_terrain(terr[0], c.home, 60) if not terr.is_empty() else Vector2i(-1, -1)
+			if terr.size() > 1 and n.x < 0:
+				n = _nearest_terrain(terr[1], c.home, 60)
+			var p := _spot(PLAN[i][0], n) if n.x >= 0 else Vector2i(-1, -1)
+			if p.x < 0:
+				continue
+			s.enqueue(Commands.deconstruct(s.tick, g.id))
+			staffed.erase(i)
+			parked.erase(i)
+			_place(i, PLAN[i][0], p)
+			rebuilt += 1
+		# A sensible player picks a research project once a research hut stands, and takes its worker off once
+		# the project is done (an idle researcher kept the weaver unstaffed on seed 13).
+		for i in PLAN.size():
+			var hut = c.building(ids.get(i, 0))
+			if hut == null or not hut.done or hut.kind != "research_hut":
+				continue
+			if c.tech.current == "" and not c.tech.unlocked("mining"):
+				s.enqueue(Commands.research_set(s.tick, "mining"))
+			elif c.tech.current == "" and staffed.has(i):
+				staffed.erase(i)
+				parked[i] = true
+				s.enqueue(Commands.set_workers(s.tick, hut.id, 0))
+		# A sensible player adds storage when it fills up (seeds 11, 12, 14 stalled with every producer "storage
+		# full"): one more storage near the crate whenever fewer than 40 slots are left for goods.
+		if open_sites == 0 and c.room_for(R.LOGS) < 40 and int(c.stock[R.LOGS]) >= int(Defs.bdef("storage").cost[R.LOGS]):
+			var sp := _spot("storage", c.home)
+			if sp.x >= 0:
+				s.enqueue(Commands.place(s.tick, "storage", sp.x, sp.y))
+				extra_storage += 1
+				open_sites += 1
 		# A sensible player moves a worker away once its goods pile up, and back when they run low (PARK).
 		for i in PLAN.size():
 			var q = c.building(ids.get(i, 0))
@@ -360,7 +576,9 @@ class Player extends RefCounted:
 					var y := h.y + oy
 					if want.has(s.world.tile(x, y)) and not skip.has(Defs.tkey(x, y)) and not s.world.blocked.has(Defs.tkey(x, y)) \
 							and Defs.tile_dist(Vector2i(x, y), c.home) <= 40:
-						return Vector2i(x, y)
+						if _reachable_near(Vector2i(x, y), Defs.HERO_REACH - 1):
+							return Vector2i(x, y)
+						skip[Defs.tkey(x, y)] = true
 		return Vector2i(-1, -1)
 
 	func _hunt() -> void:
@@ -422,8 +640,22 @@ class Player extends RefCounted:
 		last = hp
 		if path == null or (path as Array).is_empty() or still >= 20:
 			still = 0
-			path = Pathfind.find(s.world, h, goals, Defs.key_tile(goals.keys()[0]) if not goals.is_empty() else h)
+			_refresh_reach()
+			var open := {}
+			for k in goals:
+				if reach.has(k):
+					open[k] = true
+			var aim: int = goals.keys()[0] if not goals.is_empty() else Defs.tkey(h.x, h.y)
+			if open.is_empty() or (aim == fail_aim and s.tick < fail_until):
+				path = null
+				fails += 1
+				_move(Vector2i.ZERO)
+				return false
+			path = Pathfind.find(s.world, h, open, Defs.key_tile(aim))
 			if path == null:
+				fail_aim = aim
+				fail_until = s.tick + FAIL_BACKOFF
+				reach_tick = -(1 << 40)     # the flood was stale: redo it before the next search
 				fails += 1
 				_move(Vector2i.ZERO)
 				return false
@@ -437,6 +669,42 @@ class Player extends RefCounted:
 			(path as Array).pop_back()
 		_move(Vector2i(signi(dx) if absi(dx) > 40 else 0, signi(dy) if absi(dy) > 40 else 0))
 		return true
+
+	## Floods the open ground connected to the hero's tile (4-way = the pathfinder's 8-way without corner cutting),
+	## within REACH_R of home. Redone each THINK, when a building appears or goes, or when the hero left it.
+	func _refresh_reach() -> void:
+		var h: Vector2i = s.hero_tile()
+		var nb: int = s.colony.buildings.size()
+		if s.tick - reach_tick < THINK_TICKS and nb == reach_nb and reach.has(Defs.tkey(h.x, h.y)):
+			return
+		reach_tick = s.tick
+		reach_nb = nb
+		reach = {}
+		var home: Vector2i = s.colony.home
+		var lim := maxi(REACH_R, Defs.tile_dist(h, home) + 6)   # a hunter far out still floods back home
+		var open: Array = [h]
+		reach[Defs.tkey(h.x, h.y)] = true
+		var i := 0
+		while i < open.size():
+			var q: Vector2i = open[i]
+			i += 1
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var nx := posmod(q.x + d.x, Defs.WORLD_W)
+				var ny := q.y + d.y
+				var k := Defs.tkey(nx, ny)
+				if reach.has(k) or Defs.tile_dist(Vector2i(nx, ny), home) > lim or not s.world.passable(nx, ny):
+					continue
+				reach[k] = true
+				open.append(Vector2i(nx, ny))
+
+	## True if open ground the hero can walk to lies within r tiles of p.
+	func _reachable_near(p: Vector2i, r: int) -> bool:
+		_refresh_reach()
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if reach.has(Defs.tkey(posmod(p.x + ox, Defs.WORLD_W), p.y + oy)):
+					return true
+		return false
 
 	func _near_goals(center: Vector2i, r: int) -> Dictionary:
 		var g := {}
@@ -467,7 +735,7 @@ class Player extends RefCounted:
 		var best = null
 		var bd := 1 << 30
 		for b in s.colony.buildings:
-			if b.done and Defs.BUILDINGS[b.kind].has("store") and int(Defs.BUILDINGS[b.kind].store) > 0:
+			if b.done and Defs.bdef(b.kind).has("store") and int(Defs.bdef(b.kind).store) > 0:
 				var d := Defs.tile_dist(s.hero_tile(), Vector2i(b.x, b.y))
 				if d < bd:
 					bd = d
@@ -475,7 +743,7 @@ class Player extends RefCounted:
 		return best
 
 	func _spot(kind: String, near: Vector2i) -> Vector2i:
-		var sz: Vector2i = Defs.BUILDINGS[kind].size
+		var sz: Vector2i = Defs.bdef(kind).size
 		for r in range(2, 40):
 			for oy in range(-r, r + 1):
 				for ox in range(-r, r + 1):
@@ -490,14 +758,18 @@ class Player extends RefCounted:
 						for rx in range(-1, sz.x + 1):
 							if s.world.blocked.has(Defs.tkey(x + rx, y + ry)) or not s.world.passable(x + rx, y + ry):
 								ok = false
-					if ok:
+					# simfix3: and the hero can walk up to it (seed 11's crate sits on a river bank: the storage went
+					# to the far bank, 8 tiles away but a 202-tile walk round).
+					if ok and _reachable_near(Vector2i(x + sz.x / 2, y + sz.y / 2), maxi(sz.x, sz.y)):
 						return Vector2i(x, y)
 		return Vector2i(-1, -1)
 
+	## The nearest tile of `terrain` the colonists can walk up to (simfix3: seeds 7 and 14 put the quarry by rock
+	## across a river, where nobody could reach it).
 	func _nearest_terrain(terrain: int, from: Vector2i, max_r: int) -> Vector2i:
 		for r in max_r:
 			for oy in range(-r, r + 1):
 				for ox in range(-r, r + 1):
-					if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain:
+					if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain 							and _reachable_near(Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy), 1):
 						return Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy)
 		return Vector2i(-1, -1)
