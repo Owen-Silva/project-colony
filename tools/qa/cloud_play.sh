@@ -2,10 +2,15 @@
 # QA night: one windowed playthrough (tools/qa/play_driver.gd) on cloud (cloudtest, Linux + xvfb + llvmpipe, opengl3).
 # Real input from the title screen on; screenshots + play.json + play.log land in qa_out/play_s<SEED>_<DIFF>/.
 # Params (env): SEED (7), DIFF (chill|peaceful|hard), MINUTES (game-minute cap, 60), REAL (real-minute cap, 50),
-#               STOP (milestone id that ends the run, or none), SPEED (1-3, 2), RES (1280x720), FF (1), EXTRA (more args).
+#               STOP (milestone id that ends the run, or none), SPEED (1-3, 2), RES (1280x720), FF (1),
+#               WORLD (survival|sandbox: sandbox = Type_Sandbox on the create form, developed town, all tech),
+#               TOUR (game minute of the one-time tour; -2 = after first planks (default), -1 off, 0 = at once),
+#               EXTRA (more args).
 # Fan out one job per seed (each its own cloudtest call, run them in parallel):
 #   cloudtest --display --timeout 70 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "qa_out/**" -- "SEED=7 DIFF=chill MINUTES=150 REAL=60 bash tools/qa/cloud_play.sh"
 # Proof run (first planks, seed 7): ... -- "SEED=7 STOP=first_planks MINUTES=25 REAL=20 bash tools/qa/cloud_play.sh"
+# Tour proof (tour after first planks, ends after its save + reload): ... -- "SEED=7 STOP=save_reload_ok MINUTES=30 REAL=20 bash tools/qa/cloud_play.sh"
+# Every tour step at once (sandbox: roads, automation rows, Trade slot unlocked): ... -- "WORLD=sandbox TOUR=0 STOP=save_reload_ok MINUTES=10 REAL=12 bash tools/qa/cloud_play.sh"
 # Judge by the "PLAY END" line (reason, milestones with game minutes, anomaly count) and the ANOMALY lines.
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
@@ -17,18 +22,21 @@ STOP=${STOP:-none}
 SPEED=${SPEED:-2}
 RES=${RES:-1280x720}
 FF=${FF:-1}
+WORLD=${WORLD:-survival}
+TOUR=${TOUR:--2}
 EXTRA=${EXTRA:-}
 OUT="qa_out/play_s${SEED}_${DIFF}"
+[ "$WORLD" != survival ] && OUT="${OUT}_${WORLD}"
 mkdir -p "$OUT"
 echo "== import"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
-echo "== play seed=$SEED diff=$DIFF minutes=$MINUTES real=$REAL stop=$STOP speed=$SPEED res=$RES ff=$FF"
+echo "== play seed=$SEED diff=$DIFF world=$WORLD tour=$TOUR minutes=$MINUTES real=$REAL stop=$STOP speed=$SPEED res=$RES ff=$FF"
 # The driver caps itself at REAL minutes; the outer timeout is a backstop (+4 min).
 timeout $(( (REAL + 4) * 60 )) $G --path . --rendering-driver opengl3 --resolution "$RES" -s tools/qa/play_driver.gd -- \
 	--seed="$SEED" --diff="$DIFF" --minutes="$MINUTES" --real="$REAL" --stop="$STOP" --speed="$SPEED" --ff="$FF" \
-	--out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
+	--world="$WORLD" --tour="$TOUR" --out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
 echo "godot exit: $?"
-grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-400 | head -150
+grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-500 | head -220
 ERRS=$(grep -c "SCRIPT ERROR" "$OUT/godot.log")
 echo "script errors: $ERRS"
 grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -30
