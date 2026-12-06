@@ -159,8 +159,8 @@ func _signature() -> int:
 ## Buildings (count, done), the hero's state and every dot on the minimap in minimap px (colonists
 ## outside; creatures in live vision, the same test as MapView.draw_marks). Sim state only changes in a
 ## tick or an applied command (sim.view_rev), so with the same tick, commands, view and counts the last
-## hash stands (frames between ticks, paused games): no scan. Dots off the minimap (clipped, never seen)
-## are left out, and the live test runs only for creatures on it.
+## hash stands (frames between ticks, paused games): no scan. The scan itself is the one it always was
+## (a per-dot on-minimap test measured slower than hashing every dot: 55 vs 32 us at pop 60).
 func _dots_hash(ex) -> int:
 	var c = sim.colony
 	var k0: int = sim.tick
@@ -181,20 +181,11 @@ func _dots_hash(ex) -> int:
 	h = h * 31 + c.buildings.size() * 7919 + done
 	h = h * 31 + (1 if sim.hero_down > 0 else 0)
 	var q := ppt / float(Defs.SUB)
-	# The minimap's extent in sub-tile units round its centre (+ a dot's margin), and the world period.
-	var hw := (size.x * 0.5 / ppt + 2.0) * Defs.SUB
-	var hh := (size.y * 0.5 / ppt + 2.0) * Defs.SUB
-	var cxs := mcx * Defs.SUB
-	var cys := mcy * Defs.SUB
-	var ws := float(Defs.WORLD_W * Defs.SUB)
-	var half := ws * 0.5
 	for a in c.agents:
-		if a.inside or absf(a.y - cys) > hh or absf(fposmod(a.x - cxs + half, ws) - half) > hw:
+		if a.inside:
 			continue
 		h = h * 31 + floori(a.x * q) * 7919 + floori(a.y * q) * 2 + (1 if a.down else 0)
 	for cr in sim.creatures.list:
-		if absf(cr.y - cys) > hh or absf(fposmod(cr.x - cxs + half, ws) - half) > hw:
-			continue
 		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
 			continue
 		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
