@@ -1,0 +1,160 @@
+extends RefCounted
+## Power overlay for the map view (stage 3; P toggles it in the map, part B binds the key). Drawn on
+## top of the map marks: the world dims, every power network is coloured by supply against demand
+## (green = enough, amber = brownout, red = no supply), wires are drawn pole-pole and pole-building
+## (sim `colony.power.links`), members get a ring in their network's colour, generators show their
+## output (+N) and consumers their draw (-N), each network gets a "supply / demand" chip on its first
+## pole, and consumers off every network or browned out get a flag (red "!" / amber "~").
+## Visual only: reads colony.power (derived, rebuilt every second by the sim). `v` is the view (has
+## `ppt` and `tile_pos_to_screen(tx, ty)`), `o` the CanvasItem being drawn (inside its _draw).
+
+const Defs = preload("res://sim/defs.gd")
+const Power = preload("res://sim/power.gd")
+const P = preload("res://game/art/palette.gd")
+
+const OK_COL := Color("#6fd27c")       # enough power (palette STAMINA, a touch brighter for the dark map)
+const LOW_COL := Color("#ffd86b")      # brownout (BRASS[3])
+const OFF_COL := Color("#ff6a5a")      # no supply / not connected (HEALTH)
+const IDLE_COL := Color("#c9d2df")     # a network with no demand yet (METAL[3])
+const DIM := Color(0.04, 0.03, 0.07, 0.5)
+
+## Network colour by its supply/demand ratio (percent; demand 0 = idle).
+static func net_color(net: Dictionary) -> Color:
+	if int(net.get("demand", 0)) <= 0:
+		return OK_COL if int(net.get("supply", 0)) > 0 else IDLE_COL
+	var r := int(net.get("ratio", 0))
+	if r >= 100:
+		return OK_COL
+	return LOW_COL if r > 0 else OFF_COL
+
+## Finished consumers that don't run at full power: Array of [building, "no power" | "low power"].
+static func flags(sim) -> Array:
+	var c = sim.colony
+	var out: Array = []
+	for b in c.buildings:
+		if not b.done or not Power.is_consumer(b):
+			continue
+		var nid: int = c.power.net_of(b.id)
+		if nid == 0:
+			out.append([b, "no power"])
+			continue
+		var n: Dictionary = c.power.network(nid)
+		var demand := int(n.get("demand", 0))
+		var r := int(n.get("ratio", 100))
+		if demand > 0 and r <= 0:
+			out.append([b, "no power"])
+		elif demand > 0 and r < 100:
+			out.append([b, "low power"])
+	return out
+
+## One-line summary for the map's legend chip.
+static func summary(sim) -> String:
+	var c = sim.colony
+	var sup := 0
+	var dem := 0
+	for n in c.power.networks:
+		sup += int(n.supply)
+		dem += int(n.demand)
+	var fl := flags(sim)
+	var s := "POWER  %d network%s   supply %d / demand %d" % [c.power.networks.size(),
+		"" if c.power.networks.size() == 1 else "s", sup, dem]
+	if not fl.is_empty():
+		s += "   %d machine%s short" % [fl.size(), "" if fl.size() == 1 else "s"]
+	return s + "   (green enough, amber brownout, red none)"
+
+static func centre(v, b: Dictionary) -> Vector2:
+	return v.tile_pos_to_screen(b.x + b.w * 0.5, b.y + b.h * 0.5)
+
+static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16) -> void:
+	var c = sim.colony
+	var ppt: float = v.ppt
+	o.draw_rect(Rect2(Vector2.ZERO, view_size), DIM)
+	var colour := {}                      # network id -> Color
+	for n in c.power.networks:
+		colour[int(n.id)] = net_color(n)
+	var max_len := 48.0 * ppt             # longer = drawn across the world seam: skip
+	var lw := clampf(ppt * 0.35, 1.0, 3.0)
+	# reach of each pole (only when zoomed in enough to plan with it)
+	if ppt >= 3.0:
+		var reach := float(Power.reach_range(c))
+		for b in c.buildings:
+			if b.done and Power.is_pole(b):
+				var col: Color = colour.get(c.power.net_of(b.id), IDLE_COL)
+				o.draw_circle(centre(v, b), (reach + 0.5) * ppt, Color(col, 0.07))
+	# wires
+	for l in c.power.links:
+		var a = c.building(int(l[0]))
+		var b = c.building(int(l[1]))
+		if a == null or b == null:
+			continue
+		var pa := centre(v, a)
+		var pb := centre(v, b)
+		if pa.distance_to(pb) > max_len:
+			continue
+		var col: Color = colour.get(c.power.net_of(a.id), IDLE_COL)
+		o.draw_line(pa, pb, P.INK, lw + 2.0)
+		o.draw_line(pa, pb, col, lw)
+	# member rings + generator / consumer numbers
+	for b in c.buildings:
+		if not b.done or not Power.is_node(b):
+			continue
+		var rect: Rect2 = _rect(v, b)
+		var nid: int = c.power.net_of(b.id)
+		var col: Color = colour.get(nid, OFF_COL if Power.is_consumer(b) else IDLE_COL)
+		o.draw_rect(rect.grow(1.0), P.INK, false, lw + 2.0)
+		o.draw_rect(rect.grow(1.0), col, false, lw)
+		if font != null and ppt >= 6.0:
+			var t := ""
+			if Power.is_generator(b):
+				t = "+%d" % c.power.output_of(b)
+			elif Power.is_consumer(b):
+				t = "-%d" % int(Defs.bdef(b.kind).get("power_use", 0))
+			if t != "":
+				_text(o, font, font_size, rect.get_center() + Vector2(0, -rect.size.y * 0.5 - 3), t, col)
+	# flags on consumers that are short
+	for f in flags(sim):
+		var b: Dictionary = f[0]
+		var rect: Rect2 = _rect(v, b)
+		var col := OFF_COL if f[1] == "no power" else LOW_COL
+		var p := rect.end                      # bottom-right corner: clear of the -N label above
+		var r := maxf(4.0, minf(rect.size.x, rect.size.y) * 0.22)
+		o.draw_circle(p, r + 1.5, P.INK)
+		o.draw_circle(p, r, col)
+		if font != null and r >= 5.0:
+			_text(o, font, font_size, p + Vector2(0, font_size * 0.35), "!" if f[1] == "no power" else "~", P.INK, false)
+	# supply / demand chip per network, centred under the box round all its members (clear of the
+	# per-building numbers above them)
+	if font != null and ppt >= 1.0:
+		for n in c.power.networks:
+			var box := Rect2()
+			var first := true
+			for mid in n.members + n.poles:
+				var mb = c.building(int(mid))
+				if mb == null:
+					continue
+				var r2: Rect2 = _rect(v, mb)
+				box = r2 if first else box.merge(r2)
+				first = false
+			if first:
+				continue
+			var at := Vector2(box.get_center().x, box.end.y + font_size + 2.0)
+			var t := "%d / %d" % [int(n.supply), int(n.demand)]
+			var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			o.draw_rect(Rect2(at - Vector2(w * 0.5 + 3.0, font_size * 0.85), Vector2(w + 6.0, font_size * 1.1)), Color(P.INK, 0.85))
+			_text(o, font, font_size, at, t, colour.get(int(n.id), IDLE_COL), false)
+
+static func _rect(v, b: Dictionary) -> Rect2:
+	var p: Vector2 = v.tile_pos_to_screen(b.x, b.y)
+	var s := Vector2(b.w, b.h) * float(v.ppt)
+	if s.x < 5.0:
+		var cc := p + s * 0.5
+		return Rect2(cc - Vector2(2.5, 2.5), Vector2(5, 5))
+	return Rect2(p, s)
+
+## Centred text with an INK outline (reads on the dimmed map).
+static func _text(o: CanvasItem, font: Font, size: int, at: Vector2, t: String, col: Color, outline := true) -> void:
+	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var p := (at - Vector2(w * 0.5, 0)).round()
+	if outline:
+		o.draw_string_outline(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, maxi(2, size / 6), P.INK)
+	o.draw_string(font, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
