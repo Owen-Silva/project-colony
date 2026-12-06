@@ -14,6 +14,14 @@ signal closed
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const AreaStyle = preload("res://game/area_style.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+
+## QA V-5: the card never covers the menu bar (GameMenuBar.reserve_px at the bottom) nor the bottom HUD cluster over it,
+## in art px from the screen's bottom centre: the recent-buildings strip (menu_bar: up to 269 .. 135 left of the
+## centre, 2 rows), the health bar (survival_hud: 131 .. 6 left) and the pack bar (colony_hud: ~7 .. 130 right), all
+## within ~77 art px of the bottom.
+const CLUSTER_ART := Rect2(-272, -80, 408, 80)
+const EDGE := 2                  # art px between the card and the screen edge / the bar / the cluster
 
 var root: Control
 var card: PanelContainer
@@ -176,21 +184,27 @@ func _pick_prio(i: int) -> void:
 	if i != prio:
 		chose.emit("area_prio", i)
 
-## At the cursor (a little right / below it; flipped to the other side near an edge), kept on screen.
+## At the cursor (a little right / below it; flipped to the other side near an edge), kept on screen and clear of
+## the menu bar and the HUD cluster over it (CLUSTER_ART): flipped above the cursor, else pushed up.
 func _place() -> void:
 	if card == null or not card.visible:
 		return
 	card.reset_size()
 	var vp := root.get_viewport_rect().size
-	var k := float(GameTheme.ui_scale)
+	var k := float(GameTheme.scale_for(vp))
 	var sz := card.size
 	var x := _at.x + 2.0 * k
-	var y := _at.y + 2.0 * k
 	if x + sz.x > vp.x:
 		x = _at.x - sz.x - 2.0 * k
-	if y + sz.y > vp.y:
+	x = clampf(x, 0.0, maxf(0.0, vp.x - sz.x))
+	var low := vp.y - GameMenuBar.reserve_px(vp) - EDGE * k          # the card's lowest bottom edge: above the bar
+	var cl := Rect2(Vector2(vp.x * 0.5, vp.y) + CLUSTER_ART.position * k, CLUSTER_ART.size * k)
+	if x < cl.end.x and x + sz.x > cl.position.x:
+		low = minf(low, cl.position.y - EDGE * k)                  # over the cluster: above it
+	var y := _at.y + 2.0 * k
+	if y + sz.y > low:
 		y = _at.y - sz.y - 2.0 * k
-	card.position = Vector2(clampf(x, 0.0, maxf(0.0, vp.x - sz.x)), clampf(y, 0.0, maxf(0.0, vp.y - sz.y)))
+	card.position = Vector2(x, clampf(y, 0.0, maxf(0.0, low - sz.y)))
 
 ## Esc shuts the menu first (before main's own Esc chain sees it).
 func _input(e: InputEvent) -> void:
