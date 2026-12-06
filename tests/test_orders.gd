@@ -1469,3 +1469,37 @@ func test_integ3_children_never_ordered_or_picked(t) -> void:
 	var n_adult: int = s.orders.idle_count(s.colony)
 	kid.ls = Families.CHILD
 	t.check(n_adult == n_child + 1, "idle_count counts the child (as a child %d, as an adult %d)" % [n_child, n_adult])
+
+## Lane integ3 (d) + (c): orders with open areas, ground piles (hauling), map fog and civ life together: two runs
+## of the same game and commands stay identical (state hash + civs' save incl. "life"); a save taken mid-run
+## (keys "orders" with areas, "explore", "ground", "civs" with "life") loads and runs on identically.
+func test_integ3_merged_state_deterministic_and_saves(t) -> void:
+	var runs: Array = []
+	for k in 2:
+		var r := _open_sim("clear")
+		runs.append(r[0])
+	var s = runs[0]
+	var o = runs[1]
+	var life0 = JSON.stringify(s.civs.to_save().get("life"))
+	var due0: int = s.civs.next_due
+	for i in 600:
+		s.step(); o.step()
+	t.check(s.state_hash() == o.state_hash(), "two identical runs differ after 600 ticks")
+	t.check(not s.colony.ground.is_empty() or s.colony.stock[R.LOGS] > 0, "no ground / logs activity (test setup)")
+	var d = JSON.parse_string(JSON.stringify(s.to_dict()))
+	for key in ["orders", "explore", "ground", "civs"]:
+		t.check(d.has(key), "save has no '%s' key" % key)
+	t.check(typeof(d.get("civs")) == TYPE_DICTIONARY and d.civs.has("life"), "civs save has no 'life'")
+	t.check(typeof(d.get("orders")) == TYPE_DICTIONARY and not JSON.stringify(d.orders).is_empty() and s.orders.areas.size() <= 1, "orders save")
+	var l = Sim.new()
+	l.from_dict(d)
+	t.check(l.state_hash() == s.state_hash(), "state hash differs right after load")
+	var stepped: bool = due0 <= int(s.tick)
+	var target: int = maxi(s.tick + 300, mini(s.civs.next_due + 2, s.tick + 20000))
+	while s.tick < target:
+		s.step(); o.step(); l.step()
+		stepped = stepped or s.civs.next_due != due0
+	t.check(s.state_hash() == o.state_hash() and l.state_hash() == s.state_hash(), "runs diverged by tick %d (two runs / loaded)" % s.tick)
+	var cs := JSON.stringify(s.civs.to_save())
+	t.check(cs == JSON.stringify(o.civs.to_save()) and cs == JSON.stringify(l.civs.to_save()), "civs (with life) differ between runs / after load")
+	t.check(stepped and JSON.stringify(s.civs.to_save().get("life")) != life0, "civ life never stepped in the run (test setup: due %d, tick %d)" % [due0, s.tick])
