@@ -531,6 +531,133 @@ func test_orders_build_site_supplied_and_built(t) -> void:
 	for id in ids:
 		t.check(String(s.orders.get_order(id).get("k", "")) == "hold", "builder %d not holding: %s" % [id, s.orders.get_order(id)])
 
+# --- 13. (orders2) an unreachable work area never costs one big path search in a tick ---------------------
+
+## Only a walled-off patch in the area: the ordered colonist's search for it fails, but no single tick may run
+## a full failed A* (6000 expansions, ~64 ms on the laptop). The search is sliced (Orders.PROBE_EXPAND per tick);
+## the result is the same: the patch is dropped with one event and the area ends. Everyone else is parked so
+## Pathfind.last_expanded (reset before every step) only sees the ordered colonist's searches.
+func test_orders_unreachable_area_search_is_sliced(t) -> void:
+	var s = _new_sim()
+	_clear(s, -4, -6, 11, 6)
+	var walled: Array = []
+	for dy in range(1, 5):                           # water ring x 7..10, y 1..4 round a 2 x 2 patch
+		for dx in range(7, 11):
+			var p := _at(s, dx, dy)
+			var inner := dx >= 8 and dx <= 9 and dy >= 2 and dy <= 3
+			s.world.set_tile(p.x, p.y, T.FOREST if inner else T.WATER)
+			if inner:
+				walled.append(p)
+	var ids := _ids(s)
+	var id: int = ids[0]
+	for a in s.colony.agents:
+		if int(a.id) != id:
+			a.wait = 100000                          # parked: no searches of their own
+	var c0 := _at(s, 8, 2)
+	var c1 := _at(s, 9, 3)
+	s.enqueue(Commands.order(s.tick, "area", [id], c0.x, c0.y, c1.x, c1.y))
+	var Pathfind = load("res://sim/pathfind.gd")
+	var worst := 0
+	var worst_probe := 0
+	var l = null                                     # a copy saved + loaded mid-search (replays the search on load)
+	for i in 400:
+		Pathfind.last_expanded = 0
+		s.step()
+		worst = maxi(worst, int(Pathfind.last_expanded))
+		if "probe_spent" in s.orders:
+			worst_probe = maxi(worst_probe, int(s.orders.probe_spent))
+		if l != null:
+			l.step()
+		elif i == 5 and s.orders.get_order(id).has("pr"):
+			l = Sim.new()
+			l.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		if s.orders.areas.is_empty() and i > 0:
+			break
+	t.check(l != null, "no search running 5 ticks in (sliced search not saved in the order)")
+	if l != null:
+		t.check(l.state_hash() == s.state_hash(), "a game saved mid-search diverged after load")
+	t.check(worst <= 1000, "one tick ran a path search of %d expansions for the unreachable area (want <= 1000: sliced)" % worst)
+	t.check("probe_spent" in s.orders and worst_probe <= int(s.orders.PROBE_EXPAND), "the sliced search spent %d expansions in one tick" % worst_probe)
+	t.check(s.orders.areas.is_empty(), "the unreachable area never ended")
+	t.check(_has_event(s, "can't be reached"), "no 'can't be reached' event: %s" % [s.events])
+	t.check(_stumps(s, walled) == 0, "the walled patch was cut?")
+	t.check(String(s.orders.get_order(id).get("k", "")) == "hold", "the member is not holding: %s" % [s.orders.get_order(id)])
+
+# --- 14. (orders2) several people on one tree spread to the trees next to it ------------------------------
+
+func test_orders_several_on_one_tree_take_nearby_trees(t) -> void:
+	var s = _new_sim()
+	_clear(s, -4, -5, 9, 5)
+	var trees := _plant(s, [Vector2i(5, 0), Vector2i(6, -2), Vector2i(7, 1), Vector2i(4, 3)])
+	var far: Vector2i = _plant(s, [Vector2i(-4, -5)])[0]       # outside the small radius: never taken
+	var ids := _ids(s)
+	var who: Array = [ids[0], ids[1], ids[2]]
+	var logs0: int = s.colony.stock[R.LOGS]
+	s.enqueue(Commands.order(s.tick, "target", who, trees[0].x, trees[0].y))
+	var n := _until(s, 3000, func():
+		for id in who:
+			if String(s.orders.get_order(id).get("k", "")) != "hold":
+				return false
+		return _settled(s, who))
+	t.check(n > 0, "the three choppers did not all finish + hold in 3000 ticks: %s" % [who.map(func(id): return s.orders.get_order(id))])
+	t.check(s.world.tile(trees[0].x, trees[0].y) == T.STUMP, "the ordered tree was not cut")
+	t.check(_stumps(s, trees) == 3, "%d trees cut for 3 people on one tree (want 3: the extras take the nearest others)" % _stumps(s, trees))
+	t.check(s.world.tile(far.x, far.y) == T.FOREST, "a tree outside the radius was taken")
+	t.check(s.colony.stock[R.LOGS] == logs0 + 3 * int(Defs.GATHER[T.FOREST][1]), "logs %d, want %d + 3 trees" % [s.colony.stock[R.LOGS], logs0])
+	# Nothing else of that kind near: the extra one waits by it as before (then holds when it is gone).
+	var s2 = _new_sim()
+	_clear(s2, -4, -5, 9, 5)
+	var lone: Vector2i = _plant(s2, [Vector2i(5, 0)])[0]
+	var two: Array = _ids(s2).slice(0, 2)
+	s2.enqueue(Commands.order(s2.tick, "target", two, lone.x, lone.y))
+	var m := _until(s2, 2000, func():
+		return String(s2.orders.get_order(two[0]).get("k", "")) == "hold" and String(s2.orders.get_order(two[1]).get("k", "")) == "hold" and _settled(s2, two))
+	t.check(m > 0 and s2.world.tile(lone.x, lone.y) == T.STUMP, "two on a lone tree: not cut + both holding")
+
+# --- 15. (orders2) a finished work area says so (panel line + per-person flag) -----------------------------
+
+func test_orders_area_cleared_is_shown(t) -> void:
+	var SelectionPanel = load("res://ui/selection_panel.gd")
+	var r := _area_sim()
+	var s = r[0]
+	var members: Array = r[2]
+	t.check(_until(s, 4000, func(): return s.orders.areas.is_empty()) > 0, "work area not finished in 4000 ticks")
+	_until(s, 800, func(): return _settled(s, members))
+	for id in members:
+		var a = s.colony.agent(id)
+		t.check(String(s.orders.get_order(id).get("done", "")) == "area", "%d: the hold does not record the cleared area: %s" % [id, s.orders.get_order(id)])
+		t.check(SelectionPanel.activity(s, a) == "Area cleared", "%d: panel activity '%s', want 'Area cleared'" % [id, SelectionPanel.activity(s, a)])
+	var has_line: bool = SelectionPanel.get_script_method_list().any(func(m): return String(m.name) == "line")
+	t.check(has_line and SelectionPanel.line("Area cleared", 3) == "Area cleared: 3 idle","the panel line for a cleared area is not 'Area cleared: 3 idle'")
+	# A plain walk that arrives is still the ordinary idle.
+	var w: int = _ids(s)[4]
+	var dest := _at(s, 0, -4)
+	s.enqueue(Commands.order(s.tick, "target", [w], dest.x, dest.y))
+	_until(s, 1500, func(): return String(s.orders.get_order(w).get("k", "")) == "hold" and _settled(s, [w]))
+	t.check(SelectionPanel.activity(s, s.colony.agent(w)) == "Idle (done)", "a finished walk reads '%s'" % SelectionPanel.activity(s, s.colony.agent(w)))
+
+# --- 16. (orders2) HUD idle count: ordered people are working ---------------------------------------------
+
+func test_orders_hud_idle_counts_ordered_as_working(t) -> void:
+	var r := _area_sim()
+	var s = r[0]
+	var members: Array = r[2]
+	var c = s.colony
+	_steps(s, 60)
+	t.check(s.orders.has_method("idle_count"), "orders has no idle_count(colony) for the HUD")
+	if not s.orders.has_method("idle_count"):
+		return
+	var free := 0
+	for a in c.agents:
+		if int(a.b) == 0 and not members.has(int(a.id)):
+			free += 1
+	t.check(not s.orders.areas.is_empty(), "the area already ended (test setup)")
+	t.check(s.orders.idle_count(c) == free, "HUD idle %d while 3 of %d jobless people work an area (want %d)" % [s.orders.idle_count(c), c.idle_count(), free])
+	t.check(c.idle_count() == free + 3, "colony.idle_count changed meaning (%d): the automation relies on it" % c.idle_count())
+	_until(s, 4000, func(): return s.orders.areas.is_empty())
+	_until(s, 800, func(): return _settled(s, members))
+	t.check(s.orders.idle_count(c) == free + 3, "after the area, holding people are idle again: %d, want %d" % [s.orders.idle_count(c), free + 3])
+
 # --- 9. scene: selection + right click + Esc (main.gd input path) --------------------------------------
 
 static func _mouse(button: MouseButton, pressed: bool, at: Vector2, shift := false) -> InputEventMouseButton:
