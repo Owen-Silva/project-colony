@@ -22,6 +22,7 @@ var planet_label: Label
 var root: Control
 var _card: PanelContainer
 var _help_t := 0.0
+var help_close: Button            # the card's x (tooltip "Close (Esc)")
 
 var _sim
 
@@ -34,6 +35,7 @@ const HELP_SECONDS := 45.0
 
 func _ready() -> void:
 	layer = 6
+	process_mode = Node.PROCESS_MODE_ALWAYS   # helpfix: the controls card's timer also runs while paused
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -65,10 +67,22 @@ func _ready() -> void:
 	help.theme_type_variation = &"GamePanel"
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help)
-	var hl := _label(help, 13)
+	var hrow := HBoxContainer.new()               # helpfix: the text + a small close button in its top-right corner
+	hrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	help.add_child(hrow)
+	var hl := _label(hrow, 13)
 	hl.text = "Controls
 " + HELP_TEXT.replace("   ", "
 ")
+	help_close = Button.new()
+	help_close.text = "x"
+	help_close.tooltip_text = "Close (Esc)"
+	help_close.focus_mode = Control.FOCUS_NONE
+	help_close.theme_type_variation = &"GameButton"
+	GameTheme.set_font(help_close, 1)
+	help_close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	help_close.pressed.connect(close_help)
+	hrow.add_child(help_close)
 	help.visible = false
 
 	# Health: a themed bar just left of the hotbar's top edge (the hotbar is ~520 px wide, centred).
@@ -170,10 +184,23 @@ func set_planet(name: String) -> void:
 	planet_label.text = name
 	planet_label.visible = name != ""
 
-## The controls card: shown when a world starts, hides itself after HELP_SECONDS.
-func show_help() -> void:
+## The controls card. seconds > 0 (the world-start show): hides itself after that long, paused or not;
+## 0 (More > Controls): stays until closed (Esc, More > Controls again, its x, any menu-bar key).
+func show_help(seconds := HELP_SECONDS) -> void:
 	help.visible = true
-	_help_t = HELP_SECONDS
+	_help_t = seconds
+
+## More > Controls: opens the card with no timer, or closes it if it is up.
+func toggle_help() -> void:
+	if not close_help():
+		show_help(0.0)
+
+## Hides the card. True if it was up on screen (so Esc stops there).
+func close_help() -> bool:
+	var was: bool = help.visible and visible
+	help.visible = false
+	_help_t = 0.0
+	return was
 
 func _process(delta: float) -> void:
 	if help.visible and _help_t > 0.0:
