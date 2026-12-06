@@ -28,6 +28,8 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Colony = preload("res://sim/colony.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Hazards = preload("res://sim/hazards.gd")
+const Automation = preload("res://sim/automation.gd")
 const Families = preload("res://sim/families.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -314,8 +316,83 @@ func _dawn_probe(s, json: String) -> void:
 		"buildings": c.buildings.size(), "warm_ms": snappedf(warm / 1000.0, 0.01), "warm_relabels": warm_rl,
 		"warm_reach": warm_rc, "woke": per.size(), "think_ms": snappedf(total / 1000.0, 0.01), "by": by,
 		"top": per.slice(0, 6)}
+	r["idle_split"] = _idle_split(c)
 	dawns.append(r)
 	print("SOAK dawn %s" % JSON.stringify(r))
+
+## Colony._think_idle's steps timed one by one (usec summed over up to 6 jobless adults that found nothing: wander /
+## wait), on the clone after the wake-up above; each helper is called the way _think_idle calls it.
+func _idle_split(c) -> Dictionary:
+	var parts := {"douse": 0, "sites_supply": 0, "sites_build": 0, "idle_first": 0, "orders_hi": 0, "outputs_scan": 0,
+		"orders_vs_haul": 0, "ground_find_haul": 0, "feed_scan": 0, "idle_last": 0, "orders_any": 0, "think_idle_whole": 0}
+	var n := 0
+	for a in c.agents:
+		if n >= 6:
+			break
+		if int(a.b) != 0 or int(a.get("ls", 0)) != 0 or int(a.carry) >= 0:
+			continue
+		var tk := String(a.task.get("k", ""))
+		if tk != "" and tk != "wander":
+			continue
+		n += 1
+		var u := 0
+		a.task = {}
+		u = Time.get_ticks_usec(); Hazards.think_douse(c, a); parts.douse += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done or c._skip_unreachable(b):
+				continue
+		parts.sites_supply += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done or not c._supplied(b) or c._skip_unreachable(b):
+				continue
+		parts.sites_build += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec(); Automation.idle_first(c, a); parts.idle_first += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick(c, a, 2)
+		parts.orders_hi += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		var best = null
+		var best_n := 2
+		for b in c.buildings:
+			if not b.done or int(Defs.bdef(b.kind).cap) == 0 or c._skip_unreachable(b):
+				continue
+			if Automation.prio(b) != 1:
+				continue
+			var nn := 0
+			for rr in Defs.RES_COUNT:
+				nn += int(b.out[rr]) - int(b.out_res[rr])
+			if nn > best_n:
+				best = b
+				best_n = nn
+		c.room_for(Defs.Res.FOOD)
+		c.food_stored()
+		parts.outputs_scan += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick_vs_haul(c, a, best)
+		parts.orders_vs_haul += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec(); c.ground.find_haul(c, a); parts.ground_find_haul += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done and b.workers > 0 and Defs.bdef(b.kind).has("recipe") and Automation.prio(b) == 1:
+				c._skip_unreachable(b)
+		parts.feed_scan += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec(); Automation.idle_last(c, a); parts.idle_last += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick(c, a)
+		parts.orders_any += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec(); c._think_idle(a); parts.think_idle_whole += Time.get_ticks_usec() - u
+	parts["agents"] = n
+	return parts
 
 ## One tick: the player thinks every THINK_TICKS and steers every tick (like Player.run), then the sim steps.
 ## Returns [step usec, player usec].
