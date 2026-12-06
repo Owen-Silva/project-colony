@@ -10,6 +10,7 @@ const Sim = preload("res://sim/sim.gd")
 const World = preload("res://sim/world.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Orders = preload("res://sim/orders.gd")
 const T = Defs.Terrain
 const R = Defs.Res
 
@@ -659,6 +660,341 @@ func test_orders_hud_idle_counts_ordered_as_working(t) -> void:
 	_until(s, 4000, func(): return s.orders.areas.is_empty())
 	_until(s, 800, func(): return _settled(s, members))
 	t.check(s.orders.idle_count(c) == free + 3, "after the area, holding people are idle again: %d, want %d" % [s.orders.idle_count(c), free + 3])
+
+# --- 17. (lane command) standalone typed work areas -----------------------------------------------------
+## Open areas are made with command mode's area tool (Orders.cmd_area: nobody selected); free workers (idle
+## colonists, workers whose job is idle) take one tile at a time by priority; area ops via Orders.cmd_edit.
+
+## The block at crate + (dx0..dx0+2, -1..1) as offsets.
+static func _block(dx0: int) -> Array:
+	var out: Array = []
+	for dy in range(-1, 2):
+		for dx in range(dx0, dx0 + 3):
+			out.append(Vector2i(dx, dy))
+	return out
+
+## Open chop area over the planted 3 x 3 BLOCK (crate + 4..6, -1..1), nobody selected. Returns [sim, trees, area cmd corners].
+func _open_sim(kind := "chop", prio := 1) -> Array:
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	var trees := _plant(s, BLOCK)
+	var a := _at(s, 4, -1)
+	var b := _at(s, 6, 1)
+	s.enqueue(Orders.cmd_area(s.tick, kind, a.x, a.y, b.x, b.y, [], prio))
+	return [s, trees, a, b]
+
+## Every agent's area tile work this tick: [id, area id, tile key] (searching or holding a task on it).
+static func _area_work(s) -> Array:
+	var out: Array = []
+	for a in s.colony.agents:
+		var id := int(a.id)
+		var f = s.orders.free.get(id)
+		if f != null and f.has("pr"):
+			out.append([id, int(f.area), int(f.pr.task.t)])
+		elif int(a.task.get("ar", 0)) != 0:
+			out.append([id, int(a.task.ar), int(a.task.get("t", -1))])
+	return out
+
+static func _only_area(s) -> Dictionary:
+	return s.orders.areas.values()[0] if s.orders.areas.size() == 1 else {}
+
+func test_command_open_area_done_by_free_workers(t) -> void:
+	var r := _open_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var logs0: int = s.colony.stock[R.LOGS]
+	s.step()
+	var ar := _only_area(s)
+	t.check(not ar.is_empty() and int(ar.open) == 1 and String(ar.kind) == "chop" and ar.members.is_empty() \
+		and ar.left.size() == trees.size(), "open chop area not made as asked: %s" % [ar])
+	var workers := {}
+	var n := _until(s, 4000, func():
+		for w in _area_work(s):
+			workers[w[0]] = true
+		return s.orders.areas.is_empty())
+	t.check(n > 0, "the open area was not done by free workers in 4000 ticks (%d of %d cut)" % [_stumps(s, trees), trees.size()])
+	t.check(_stumps(s, trees) == trees.size(), "%d of %d trees cut" % [_stumps(s, trees), trees.size()])
+	t.check(workers.size() >= 2, "only %d free workers took tiles" % workers.size())
+	t.check(s.orders.by_agent.is_empty(), "free workers got orders: %s" % [s.orders.by_agent])
+	t.check(_has_event(s, "Chop area cleared"), "no 'Chop area cleared' event")
+	_until(s, 900, func(): return _settled(s, workers.keys()) or s.colony.stock[R.LOGS] == logs0 + trees.size() * 3)
+	t.check(s.colony.stock[R.LOGS] == logs0 + trees.size() * int(Defs.GATHER[T.FOREST][1]), "logs %d, want %d + %d" % [s.colony.stock[R.LOGS], logs0, trees.size() * 3])
+	t.check(s.orders.free.is_empty() and s.orders.is_empty(), "orders left behind: %s" % s.orders.canonical())
+
+func test_command_assigned_work_only_their_area(t) -> void:
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	var trees_a := _plant(s, BLOCK)
+	var trees_b := _plant(s, _block(-8))
+	var ids := _ids(s)
+	var mine: Array = [ids[0], ids[1]]
+	var a0 := _at(s, 4, -1)
+	var a1 := _at(s, 6, 1)
+	var b0 := _at(s, -8, -1)
+	var b1 := _at(s, -6, 1)
+	s.enqueue(Orders.cmd_area(s.tick, "chop", b0.x, b0.y, b1.x, b1.y))           # area 1: open, anyone
+	s.enqueue(Orders.cmd_area(s.tick, "chop", a0.x, a0.y, a1.x, a1.y, mine))     # area 2: open, the two assigned
+	s.step()
+	t.check(s.orders.areas.size() == 2 and s.orders.areas.has(2) and s.orders.areas[2].members == mine, "areas not made: %s" % s.orders.canonical())
+	if not s.orders.areas.has(2):
+		return
+	var strays: Array = []
+	var a_done := -1
+	for i in 4000:
+		s.step()
+		for w in _area_work(s):
+			if mine.has(w[0]) and int(w[1]) != 2:
+				strays.append(w)
+		for id in mine:
+			var tk := int(s.colony.agent(id).task.get("t", -1))
+			if String(s.colony.agent(id).task.get("k", "")) == "gather" and tk >= 0 and not _has_tile(trees_a, tk):
+				strays.append([id, "task", tk])
+		if a_done < 0 and not s.orders.areas.has(2):
+			a_done = i
+		if a_done >= 0 and s.orders.areas.is_empty():
+			break
+	t.check(strays.is_empty(), "assigned people worked outside their area: %s" % [strays.slice(0, 4)])
+	t.check(a_done >= 0, "their area was never done (%d of %d)" % [_stumps(s, trees_a), trees_a.size()])
+	t.check(_stumps(s, trees_a) == trees_a.size(), "their area: %d of %d cut" % [_stumps(s, trees_a), trees_a.size()])
+	for id in mine:
+		var o: Dictionary = s.orders.get_order(id)
+		t.check(String(o.get("k", "")) == "hold" and String(o.get("done", "")) == "area", "%d not idle with 'Area cleared': %s" % [id, o])
+	t.check(_stumps(s, trees_b) == trees_b.size(), "the other open area: %d of %d cut by free workers" % [_stumps(s, trees_b), trees_b.size()])
+
+static func _has_tile(tiles: Array, tk: int) -> bool:
+	var p := Defs.key_tile(tk)
+	return tiles.has(p)
+
+func test_command_remove_cancels_cleanly(t) -> void:
+	var r := _open_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var ids := _ids(s)
+	var logs0: int = s.colony.stock[R.LOGS]
+	s.enqueue(Orders.cmd_edit(s.tick + 1, "area_assign", 1, 0, [ids[0]]))
+	var busy := _until(s, 1500, func(): return _area_work(s).size() >= 3 and _stumps(s, trees) >= 1)
+	t.check(busy > 0, "never 3 people on the area with a tree down (test setup)")
+	s.enqueue(Orders.cmd_edit(s.tick, "area_remove", 1))
+	s.step()
+	t.check(s.orders.areas.is_empty(), "the area is still there after Remove")
+	t.check(_area_work(s).is_empty(), "people still on the removed area: %s" % [_area_work(s)])
+	t.check(s.orders.free.is_empty() and not s.orders.has(ids[0]), "searches / the assigned order outlived Remove: free %s, order %s" % [s.orders.free, s.orders.get_order(ids[0])])
+	var held := 0
+	for p in trees:
+		if s.colony.reserved.has(Defs.tkey(p.x, p.y)):
+			held += 1
+	t.check(held == 0, "%d tree tiles still reserved after Remove" % held)
+	var cut := _stumps(s, trees)
+	_until(s, 900, func(): return _settled(s, ids) or _carrying(s) == 0 and s.colony.stock[R.LOGS] == logs0 + cut * 3)
+	t.check(_stumps(s, trees) == cut, "trees were still cut after Remove: %d -> %d" % [cut, _stumps(s, trees)])
+	t.check(_carrying(s) == 0 and s.colony.stock[R.LOGS] == logs0 + cut * 3, "carried logs not delivered: stock %d, want %d (+%d cut), %d still carrying" % [s.colony.stock[R.LOGS], logs0, cut * 3, _carrying(s)])
+
+static func _carrying(s) -> int:
+	var n := 0
+	for a in s.colony.agents:
+		if int(a.carry) >= 0:
+			n += 1
+	return n
+
+func test_command_pause_stops_new_pickups(t) -> void:
+	var r := _open_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var ids := _ids(s)
+	s.enqueue(Orders.cmd_edit(s.tick + 1, "area_assign", 1, 0, [ids[0]]))
+	t.check(_until(s, 1500, func(): return _area_work(s).size() >= 2) > 0, "nobody took the area (test setup)")
+	s.enqueue(Orders.cmd_edit(s.tick, "area_pause", 1, 1))
+	s.step()
+	t.check(int(_only_area(s).get("paused", 0)) == 1, "the area is not paused")
+	var before := {}
+	for w in _area_work(s):
+		before["%d:%d" % [w[0], w[2]]] = true
+	var started: Array = []
+	for i in 900:
+		s.step()
+		for w in _area_work(s):
+			if not before.has("%d:%d" % [w[0], w[2]]):
+				started.append(w)
+	t.check(started.is_empty(), "%d new pickups on a paused area, e.g. %s" % [started.size(), started.slice(0, 2)])
+	var cut := _stumps(s, trees)
+	t.check(cut < trees.size(), "the paused area got finished anyway")
+	s.enqueue(Orders.cmd_edit(s.tick, "area_pause", 1, 0))
+	t.check(_until(s, 4000, func(): return s.orders.areas.is_empty()) > 0 and _stumps(s, trees) == trees.size(), "after Resume the area was not finished (%d of %d)" % [_stumps(s, trees), trees.size()])
+
+func test_command_change_type(t) -> void:
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	var trees := _plant(s, [Vector2i(4, -1), Vector2i(5, -1), Vector2i(6, -1)])
+	var rocks: Array = []
+	for off in [Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0)]:
+		var p := _at(s, off.x, off.y)
+		s.world.set_tile(p.x, p.y, T.ROCK)
+		rocks.append(p)
+	var a := _at(s, 4, -1)
+	var b := _at(s, 6, 1)
+	s.enqueue(Orders.cmd_area(s.tick, "chop", a.x, a.y, b.x, b.y))
+	s.enqueue(Orders.cmd_edit(s.tick, "area_kind", 1, "gather"))       # no bushes there: refused, stays chop
+	s.step()
+	var ar := _only_area(s)
+	t.check(String(ar.get("kind", "")) == "chop" and ar.get("left", []).size() == 3, "chop area over 3 trees + 3 rocks lists %s" % [ar])
+	t.check(_has_event(s, "Nothing to gather"), "a change to a kind the area does not hold was not refused")
+	_until(s, 2000, func(): return _stumps(s, trees) >= 1)
+	s.enqueue(Orders.cmd_edit(s.tick, "area_kind", 1, "mine"))
+	s.step()
+	ar = _only_area(s)
+	t.check(String(ar.get("kind", "")) == "mine" and ar.get("left", []).size() == 3, "after Change type to mine: %s" % [ar])
+	var on_trees := 0
+	for w in _area_work(s):
+		if s.world.tile(Defs.key_tile(w[2]).x, Defs.key_tile(w[2]).y) == T.FOREST:
+			on_trees += 1
+	t.check(on_trees == 0, "%d people still on trees after the area became Mine" % on_trees)
+	var cut := _stumps(s, trees)
+	t.check(_until(s, 4000, func(): return s.orders.areas.is_empty()) > 0, "the mine area never finished")
+	var mined := 0
+	for p in rocks:
+		if s.world.tile(p.x, p.y) == T.GRAVEL:
+			mined += 1
+	t.check(mined == 3, "%d of 3 rocks mined" % mined)
+	t.check(_stumps(s, trees) == cut, "trees were cut after the change to Mine (%d -> %d)" % [cut, _stumps(s, trees)])
+	t.check(_has_event(s, "Mine area cleared"), "no 'Mine area cleared' event")
+
+func test_command_priority_order(t) -> void:
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	_plant(s, BLOCK)
+	_plant(s, _block(-8))
+	var h0 := _at(s, 4, -1)
+	var h1 := _at(s, 6, 1)
+	var l0 := _at(s, -8, -1)
+	var l1 := _at(s, -6, 1)
+	s.enqueue(Orders.cmd_area(s.tick, "chop", l0.x, l0.y, l1.x, l1.y, [], 0))    # area 1: low, older
+	s.enqueue(Orders.cmd_area(s.tick, "chop", h0.x, h0.y, h1.x, h1.y, [], 2))    # area 2: high
+	s.step()
+	var seen := {}
+	var order: Array = []
+	var early_low := false
+	for i in 600:
+		if order.size() >= 4:
+			break                                # a few pickups seen: swap before the high area runs out
+		s.step()
+		for w in _area_work(s):
+			var key := "%d:%d" % [w[0], w[2]]
+			if not seen.has(key):
+				seen[key] = true
+				order.append(int(w[1]))
+				if int(w[1]) == 1 and _free_tiles(s, 2) > 0:
+					early_low = true
+	t.check(not order.is_empty() and order[0] == 2, "the first pickup was not on the high area: %s" % [order.slice(0, 6)])
+	t.check(not early_low, "a low area tile was taken while the high area had free tiles: %s" % [order.slice(0, 12)])
+	# Swap: the old low area becomes high.
+	s.enqueue(Orders.cmd_edit(s.tick, "area_prio", 1, 2))
+	s.enqueue(Orders.cmd_edit(s.tick, "area_prio", 2, 0))
+	s.step()
+	t.check(int(s.orders.areas.get(1, {}).get("prio", -1)) == 2 and int(s.orders.areas.get(2, {}).get("prio", -1)) == 0, "Priority edits not applied")
+	var after: Array = []
+	for i in 600:
+		s.step()
+		for w in _area_work(s):
+			var key := "%d:%d" % [w[0], w[2]]
+			if not seen.has(key):
+				seen[key] = true
+				after.append([int(w[1]), _free_tiles(s, 1)])
+	var bad := 0
+	for e in after:
+		if e[0] == 2 and e[1] > 0:
+			bad += 1
+	t.check(not after.is_empty() and bad == 0, "after the swap %d pickups went to the now-low area while the high one had free tiles: %s" % [bad, after.slice(0, 8)])
+
+## Listed tiles of area `aid` still gatherable and not reserved.
+static func _free_tiles(s, aid: int) -> int:
+	var ar = s.orders.areas.get(aid)
+	if ar == null:
+		return 0
+	var n := 0
+	for tk in ar.left:
+		if Orders.gatherable(s.colony, tk) and not s.colony.reserved.has(tk):
+			n += 1
+	return n
+
+func test_command_save_load_mid_open_area(t) -> void:
+	var r := _open_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var ids := _ids(s)
+	for dy in range(-6, 6):                      # a water wall west of the trees (gap at the bottom): long, sliced searches
+		var w := _at(s, 2, dy)
+		if not s.world.blocked.has(Defs.tkey(w.x, w.y)):
+			s.world.set_tile(w.x, w.y, T.WATER)
+	s.enqueue(Orders.cmd_edit(s.tick + 1, "area_assign", 1, 0, [ids[0]]))
+	var n := _until(s, 1500, func(): return not s.orders.free.is_empty())
+	t.check(n > 0, "never caught a free worker mid-search (test setup)")
+	var d = JSON.parse_string(JSON.stringify(s.to_dict()))
+	var l = Sim.new()
+	l.from_dict(d)
+	t.check(l.orders.canonical() == s.orders.canonical(), "orders differ after load")
+	t.check(l.state_hash() == s.state_hash(), "state hash differs right after load")
+	var ran := 0
+	for k in [50, 300]:
+		while ran < k:
+			s.step(); l.step()
+			ran += 1
+		t.check(l.state_hash() == s.state_hash(), "loaded run diverged %d ticks after load" % k)
+	t.check(_until(l, 4000, func(): return l.orders.areas.is_empty()) > 0 and _stumps(l, trees) == trees.size(), "the loaded game never finished the open area")
+
+func test_command_old_style_orders_load(t) -> void:
+	var r := _area_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var members: Array = r[2]
+	_steps(s, 200)
+	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
+	var od: Dictionary = d["sim"]["orders"]
+	t.check(od.get("areas", []).size() == 1, "no area to age (test setup)")
+	for ar in od.get("areas", []):           # as orders / orders2 wrote them: no kind / prio / paused / open
+		for k in ["kind", "prio", "paused", "open", "full"]:
+			ar.erase(k)
+	od.erase("free")
+	var l = Sim.new()
+	var err := SaveSystem.from_json(JSON.stringify(d), l)
+	t.check(err == "", "an old-style orders save failed to load: " + err)
+	var ar := _only_area(l)
+	t.check(String(ar.get("kind", "")) == "clear" and int(ar.get("open", -1)) == 0 and int(ar.get("prio", -1)) == 1 \
+		and int(ar.get("paused", -1)) == 0 and ar.get("members", []) == members, "old area loaded as %s" % [ar])
+	t.check(_until(l, 4000, func(): return l.orders.areas.is_empty()) > 0 and _stumps(l, trees) == trees.size(), "the old-style area never finished")
+	for id in members:
+		t.check(String(l.orders.get_order(id).get("k", "")) == "hold", "%d not holding after the old area" % id)
+
+func _cmd_det_run(with_areas: bool):
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	_plant(s, BLOCK)
+	_plant(s, _block(-8))
+	var p := _at(s, 2, 3)
+	s.world.set_tile(p.x, p.y, T.ROCK)
+	if with_areas:
+		var ids := _ids(s)
+		var a0 := _at(s, 4, -1)
+		var a1 := _at(s, 6, 1)
+		var b0 := _at(s, -8, -1)
+		var b1 := _at(s, -6, 3)
+		s.enqueue(Orders.cmd_area(0, "chop", a0.x, a0.y, a1.x, a1.y))
+		s.enqueue(Orders.cmd_area(0, "clear", b0.x, b0.y, b1.x, b1.y, [], 2))
+		s.enqueue(Orders.cmd_edit(40, "area_assign", 1, 0, [ids[0], ids[1]]))
+		s.enqueue(Orders.cmd_edit(150, "area_pause", 2, 1))
+		s.enqueue(Orders.cmd_edit(300, "area_pause", 2, 0))
+		s.enqueue(Orders.cmd_area(320, "mine", p.x, p.y, p.x, p.y, [], 0))
+		s.enqueue(Orders.cmd_edit(500, "area_remove", 2))
+	return s
+
+func test_command_deterministic(t) -> void:
+	var a = _cmd_det_run(true)
+	var b = _cmd_det_run(true)
+	var c = _cmd_det_run(false)
+	for n in [120, 400, 900]:
+		while a.tick < n:
+			a.step(); b.step(); c.step()
+		t.check(a.state_hash() == b.state_hash(), "same area commands, different state at tick %d" % n)
+	t.check(a.state_hash() != c.state_hash(), "open areas did not change the state (or are not hashed)")
 
 # --- 9. scene: selection + right click + Esc (main.gd input path) --------------------------------------
 
