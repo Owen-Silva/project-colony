@@ -79,7 +79,32 @@ class ErrLog extends Logger:
 		return out
 
 var cfg := {"mode": "sim", "seed": 7, "days": 10, "sandbox": 0, "tpf": 60, "out": "qa_out/soak", "tour": 1, "keeper": 1,
-	"popcap": 60, "real": 40.0, "save": 1}
+	"popcap": 60, "real": 40.0, "save": 1, "prof": 0}
+var worst_ticks: Array = []            # --prof=1: the 6 slowest steps with Sim.prof / Colony.prof and what was due
+var civ_news: Array = []               # civ life events that matter (famine, collapse, migrants...), with text
+var _news_tick := -1
+var group_dest := {}                   # migrant groups seen on the road, by destination ("player" or civ id)
+var _groups_seen := {}
+var civ_table_start: Array = []
+var civ_table_end: Array = []
+
+## Per civ: tech, people, alive, road tiles capital -> crate (trade.dist_of), in trade reach, met, Chebyshev tiles
+## capital -> landing crate (x wraps).
+func _civ_table(s) -> Array:
+	var out: Array = []
+	if s.civs == null or s.civs.life == null:
+		return out
+	var home: Vector2i = s.colony.home
+	for id in s.civs.life.ids:
+		var cs = s.civs.life.civ[id]
+		var dx := absi(int(cs.x) - home.x)
+		dx = mini(dx, Defs.WORLD_W - dx)
+		var cheb := maxi(dx, absi(int(cs.y) - home.y))
+		var tr = s.trade
+		out.append("civ%d tech=%d pop=%d alive=%d cheb=%d road=%d reach=%d met=%d" % [int(id), int(cs.tech), s.civs.life.pop_of(id),
+			int(bool(cs.alive)), cheb, tr.dist_of(id) if tr != null else -1, int(tr.in_reach(id)) if tr != null else -1,
+			int(tr.is_met(id)) if tr != null else -1])
+	return out
 var errlog: ErrLog
 var world := ""                        # "s7" / "sb7"
 var rows: Array = []
@@ -122,6 +147,8 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(String(cfg.out))
 	errlog = ErrLog.new()
 	OS.add_logger(errlog)
+	Colony.prof_on = int(cfg.prof) == 1
+	Sim.prof_on = int(cfg.prof) == 1
 	t_real0 = Time.get_ticks_msec()
 	print("SOAK start world=%s cfg=%s display=%s adapter=%s" % [world, cfg, DisplayServer.get_name(),
 		RenderingServer.get_video_adapter_name()])
@@ -148,8 +175,8 @@ func _new_sandbox_sim():
 
 func _new_player() -> void:
 	p = S3P.S3Player.new(int(cfg.seed), Defs.Difficulty.CHILL)
-	Colony.prof_on = false              # the balance player's profilers: off, the soak times the step itself
-	Sim.prof_on = false
+	Colony.prof_on = int(cfg.prof) == 1  # the balance player's profilers: only with --prof=1 (worst-tick breakdown)
+	Sim.prof_on = int(cfg.prof) == 1
 
 func _bind(s) -> void:
 	if p != null and p.s != s:
@@ -198,9 +225,19 @@ func _step_once(s) -> Array:
 			p._think()
 		p._hero()
 		pu = Time.get_ticks_usec() - p0
+	var flags := ""
+	if int(cfg.prof) == 1:              # what was due this tick (worst-tick attribution)
+		flags = "sec=%d civ=%d trade=%d econ_slot=%d" % [int(s.tick % 30 == 0), int(s.civs != null and s.tick >= s.civs.next_due),
+			int(s.trade != null and s.tick >= s.trade.next_due), s.tick % DE.HOUR_TICKS]
 	var u0 := Time.get_ticks_usec()
 	s.step()
 	var dt := Time.get_ticks_usec() - u0
+	if int(cfg.prof) == 1 and (worst_ticks.size() < 6 or dt > int(worst_ticks.back().us)):
+		worst_ticks.append({"us": dt, "tick": s.tick - 1, "day": (s.tick - 1 - start_tick) / DAY, "pop": s.colony.population(),
+			"sim": Array(Sim.prof), "col": Array(Colony.prof), "cmd": Sim.prof_cmd, "due": flags})
+		worst_ticks.sort_custom(func(a, b): return int(a.us) > int(b.us))
+		if worst_ticks.size() > 6:
+			worst_ticks.pop_back()
 	if p != null:
 		var p1 := Time.get_ticks_usec()
 		p._note()
@@ -259,6 +296,11 @@ func _watch_migrants(s) -> void:
 		return
 	var now := {}
 	for g in s.civs.life.groups:
+		var gk := "%d:%d:%d" % [int(g.from), int(g.to), int(g.arrive)]
+		if not _groups_seen.has(gk):
+			_groups_seen[gk] = true
+			var dk := "home" if bool(g.get("home", false)) else ("player" if int(g.to) == PLAYER_DEST else "civ%d" % int(g.to))
+			group_dest[dk] = int(group_dest.get(dk, 0)) + 1
 		if int(g.to) == PLAYER_DEST and not bool(g.get("home", false)):
 			now["%d:%d" % [int(g.from), int(g.arrive)]] = int(g.adults) + int(g.children) + int(g.elders)
 	for k in _mig_pending:
@@ -615,9 +657,18 @@ func _row(s, day: int, us: PackedInt32Array, pl_us: int, extra: Dictionary) -> v
 			r["civ_" + k] = int(ec.get(k, 0))
 		r["civ_steps"] = int(L.steps)
 		r["player_received"] = int(L.player_received)
+		for nw in L.news:
+			if int(nw[0]) > _news_tick and String(nw[2]) in ["famine", "collapse", "crash", "emigrants", "immigrants", "scattered", "decline"]:
+				if civ_news.size() < 120:
+					civ_news.append("d%.1f civ%d %s: %s" % [(int(nw[0]) - start_tick) / float(DAY), int(nw[1]), nw[2], String(nw[3]).left(140)])
+		if not L.news.is_empty():
+			_news_tick = maxi(_news_tick, int(L.news.back()[0]))
 	r["civs_alive"] = alive
 	r["civ_pop"] = cpop
 	r["civ_moods"] = moods
+	civ_table_end = _civ_table(s)
+	if day == 0:
+		civ_table_start = civ_table_end
 	# trade
 	if s.trade != null:
 		var T = s.trade
@@ -673,6 +724,11 @@ func _row(s, day: int, us: PackedInt32Array, pl_us: int, extra: Dictionary) -> v
 			r["m_" + k] = snappedf(int(p.first[k]) / float(TPM), 0.1) if p.first.has(k) else -1
 		r["keeper_house"] = keeper_built.house
 		r["keeper_farm"] = keeper_built.farm
+		var st := ""
+		for nm in S3P.PLAN3:
+			var pb = c.building(p.ids3.get(nm[0], 0))
+			st += "%s:%s/%d;" % [nm[0], (str(c.building_status(pb)) if pb.done else "site") if pb != null else "-", int(pb.workers) if pb != null else 0]
+		r["s3"] = st.replace(",", " ")
 	r["errors"] = errlog.counts["ERROR"]
 	r["script_errors"] = errlog.counts["SCRIPT ERROR"]
 	r["warnings"] = errlog.counts["WARNING"]
@@ -827,6 +883,11 @@ func _finish() -> void:
 		for k in p.first:
 			ms[k] = snappedf(int(p.first[k]) / float(TPM), 0.1)
 		sm["milestones"] = ms
+	sm["group_dest"] = group_dest
+	sm["civ_table_start"] = civ_table_start
+	sm["civ_table_end"] = civ_table_end
+	sm["civ_news"] = civ_news
+	sm["worst_ticks"] = worst_ticks
 	var errs := errlog.sorted()
 	for e in errs:
 		e["first_min"] = snappedf((int(e.first_tick) - start_tick) / float(TPM), 0.1) if int(e.first_tick) >= 0 else -1.0

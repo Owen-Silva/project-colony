@@ -10,6 +10,7 @@
 #   TPF     extra sim ticks the soak steps per frame in game mode, on top of main's own 3x (default 60)
 #   TOUR    1 = once a game day open/close every menu-bar screen + the map (default 1); KEEPER 1 = housing keeper
 #   REAL    real-minute cap per Godot process (default 40)
+#   PROF    1 = worst-tick breakdown (Sim.prof / Colony.prof + what was due) in the json summary (default 0)
 # Out: qa_out/soak/<world>_<mode>.{csv,json,log}, <world>_<mode>.errors.txt (raw-log ERROR/WARNING tally with at: lines).
 # Fan out one cloudtest job per world (each its own call, run them in parallel):
 #   cloudtest --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip xvfb >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "qa_out/**" -- "SEEDS=7 SANDBOX=0 DAYS=30 GDAYS=10 bash tools/qa/cloud_soak.sh"
@@ -26,6 +27,7 @@ RENDER=${RENDER:-xvfb}
 TPF=${TPF:-60}
 TOUR=${TOUR:-1}
 KEEPER=${KEEPER:-1}
+PROF=${PROF:-0}
 REAL=${REAL:-40}
 OUT=qa_out/soak
 mkdir -p "$OUT"
@@ -62,14 +64,14 @@ run_one() {   # world_label mode extra-args...
 	local T0=$(date +%s)
 	if [ "$M" = "sim" ]; then
 		timeout $(( REAL * 60 + 240 )) $G --headless --path . -s tools/qa/soak.gd -- --mode=sim --days="$D" \
-			--keeper="$KEEPER" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
+			--keeper="$KEEPER" --prof="$PROF" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
 	elif [ "$RENDER" = "headless" ]; then
 		timeout $(( REAL * 60 + 240 )) $G --headless --path . -s tools/qa/soak.gd -- --mode=game --days="$D" --tpf="$TPF" \
-			--tour="$TOUR" --keeper="$KEEPER" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
+			--tour="$TOUR" --keeper="$KEEPER" --prof="$PROF" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
 	else
 		timeout $(( REAL * 60 + 240 )) xvfb-run -a -s "-screen 0 1280x720x24" $G --path . --rendering-driver opengl3 \
 			--resolution 1280x720 -s tools/qa/soak.gd -- --mode=game --days="$D" --tpf="$TPF" --tour="$TOUR" \
-			--keeper="$KEEPER" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
+			--keeper="$KEEPER" --prof="$PROF" --real="$REAL" --out="$OUT" "$@" >"$LOG" 2>&1
 	fi
 	local RC=$?
 	local T1=$(date +%s)
