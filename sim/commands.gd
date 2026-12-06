@@ -110,3 +110,10 @@ static func waypoint_hide(tick: int, id: int, on: bool) -> Dictionary:
 
 static func waypoint_delete(tick: int, id: int) -> Dictionary:
 	return {"type": "waypoint", "tick": tick, "op": "delete", "id": id}
+
+## Orders (lane orders; sim/orders.gd): the player's selected colonists `ids`. op "target" = right-click on
+## tile (x, y) (the sim decides chop / mine / pick / harvest / build / work / walk from what is there);
+## "area" = a work area from (x, y) to (x2, y2), corners inclusive; "stop" = back to normal work.
+static func order(tick: int, op: String, ids: Array, x: int = 0, y: int = 0, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "order", "tick": tick, "op": op, "ids": ids.duplicate(), "x": x, "y": y,
+		"x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}

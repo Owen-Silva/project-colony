@@ -155,8 +155,9 @@ func test_stage2_growth_needs_housing_and_food(t) -> void:
 		_run_day(s, 300)
 	t.check(c.hunger == 0, "still hungry: %d" % c.hunger)
 	var pop0: int = c.population()
-	var g0: int = c.growth
-	_run_day(s, (secs - g0 + 2) * Defs.TICK_RATE)
+	var eta: int = c.growth_eta()            # simfix2: growth is in points (hybrid rate), eta in seconds
+	t.check(eta >= 0 and eta <= secs, "growth eta %d with a surplus (<= %d s)" % [eta, secs])
+	_run_day(s, (eta + 2) * Defs.TICK_RATE)
 	t.check(c.population() == pop0 + 1, "one settler expected after %d s: %d -> %d" % [secs, pop0, c.population()])
 	_cheat(s, "give", ["bread", 100])
 	_run_day(s, (c.housing_capacity() - c.population() + 1) * (secs + 1) * Defs.TICK_RATE)
@@ -367,11 +368,13 @@ func test_stage2_pack_deposit_withdraw_exact(t) -> void:
 	t.check(s.pack_total() == s.pack_limit(), "deposited from out of reach")
 	# Storage nearly full: only what fits goes in; the rest stays in the pack.
 	_hero_next_to(s, crate)
-	var free: int = c.storage_free()
+	# QA-2 (simfix2): the pack fills room_for(r), so the colony's food room stays free of logs.
+	var free: int = c.room_for(R.LOGS)
 	c.stock[R.STONE] += free - 5
 	s.enqueue(Commands.pack_deposit(s.tick, crate, "logs", -1))
 	s.step()
-	t.check(s.pack_count(R.LOGS) == s.pack_limit() - 5 and c.storage_free() == 0, "partial deposit: pack %d free %d" % [s.pack_count(R.LOGS), c.storage_free()])
+	t.check(s.pack_count(R.LOGS) == s.pack_limit() - 5 and c.room_for(R.LOGS) == 0, "partial deposit: pack %d room %d" % [s.pack_count(R.LOGS), c.room_for(R.LOGS)])
+	t.check(c.room_for(R.FOOD) > 0, "pack deposit filled the food room")
 	# The command shapes are the contract.
 	t.check(Commands.pack_deposit(3, 9, "", -1) == {"type": "pack_deposit", "tick": 3, "storage_id": 9, "res": "", "n": -1}, "pack_deposit shape")
 	t.check(Commands.pack_withdraw(3, 9, "wool", 2) == {"type": "pack_withdraw", "tick": 3, "storage_id": 9, "res": "wool", "n": 2}, "pack_withdraw shape")
@@ -460,7 +463,7 @@ func test_stage2_cheats(t) -> void:
 	_cheat(s, "give", ["wool", 12])
 	t.check(c.stock[R.WOOL] == w0 + 12, "give wool: %d" % c.stock[R.WOOL])
 	_cheat(s, "give", ["cut stone", 100000])
-	t.check(c.storage_free() == 0 and c.stock_total() <= c.capacity(), "give is capped by storage")
+	t.check(c.room_for(R.CUT_STONE) == 0 and c.stock_total() <= c.capacity(), "give is capped by storage (QA-2: up to the food room)")
 	var cs0: int = c.stock[R.CUT_STONE]
 	_cheat(s, "give", ["cut_stone", -5])
 	t.check(c.stock[R.CUT_STONE] == cs0 - 5, "negative give removes")
