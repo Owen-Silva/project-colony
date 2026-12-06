@@ -10,6 +10,7 @@ const F = preload("res://sim/econ/fixed.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Market = preload("res://sim/econ/market.gd")
 
 const H := 24                                    # hours per day (DE.HOURS_PER_DAY)
 const MEAL_V := {"food": 1, "meat": 2, "bread": 3}   # Defs.MEAL_VALUE of the meal goods
@@ -543,6 +544,61 @@ func test_econ_market_why_names_cause(t) -> void:
 	var wu: Array = e.why(DE.Ind.U_BP)
 	t.check(not wu.is_empty() and int(wu[0].cause) == DE.Cause.BANKRUPTCY and int(wu[0].evidence.get("layoffs_week", 0)) == n,
 		"why(U) top = bankruptcy layoffs of %d: %s" % [n, str(wu)])
+
+# --- 6b. No dead ends for money (econ2-diag) ------------------------------------------------------------------------
+
+## The cost anchor prices labour at the class wages the market actually pays: when the skilled premium is far above
+## its base multiple, a skilled-heavy good's anchor follows it (an anchor at base multiples left the atelier selling
+## under its payroll until its cash ran out).
+func test_econ_market_cost_anchor_uses_class_wages(t) -> void:
+	var r := _new_econ(5, 2000)
+	var e = r[0]
+	var host = r[1]
+	t.check(r[2] == "", "charter: %s" % r[2])
+	e.labor.wage_c[DE.Cls.SKL] = e.labor.wage(DE.Cls.LAB) * 4
+	e.labor.wage_c[DE.Cls.PRO] = e.labor.wage(DE.Cls.LAB) * 6
+	_run_day(e, host)
+	var si := DE.sector("atelier")
+	var g := _out("atelier")
+	var now: int = Market.sector_wage_now(si, Market.class_wages(e)) / Market.upd(si)
+	var base: int = DE.sector_wage(si, e.labor.wage(DE.Cls.LAB)) / Market.upd(si)
+	t.check(e.market.anchor_lab[g] == now, "luxury labour anchor %d = class-wage cost %d" % [e.market.anchor_lab[g], now])
+	t.check(now > base * 3 / 2, "class-wage cost %d well above the base-multiple cost %d" % [now, base])
+
+## Spillover: with luxury sold out, the tier-4 share meant for it is spent on leisure (still on offer) instead of
+## sitting in deposits.
+func _tier4_run(skip_lux: bool) -> Array:
+	var LAB := DE.Cls.LAB
+	var r := _new_econ(9, 2000)
+	var e = r[0]
+	var host = r[1]
+	var sellers := _steady_sellers(e)
+	var lg = e.ledger
+	var gl := DE.good("leisure")
+	var gx := DE.good("luxury")
+	var added := {gl: 0, gx: 0}
+	var skip: Array = ["leisure", "luxury"]
+	for hh in H * 4:
+		_steady_hour(e, sellers, 200, skip)
+		added[gl] += _top_up(e, int(sellers["leisure"]), gl, _day_need(e, "leisure") * 40)
+		if not skip_lux:
+			added[gx] += _top_up(e, int(sellers["luxury"]), gx, _day_need(e, "luxury") * 40)
+		if hh % H == 0:
+			lg.transfer(DE.ACC_GOV, DE.ACC_HH + LAB, _full_need_cost(e, LAB) * 3, DE.Tag.WAGE_PUBLIC, DE.Cause.NONE)
+		e.hour(host)
+	return [added[gl] - e.market.offered(int(sellers["leisure"]), gl), added[gx] - e.market.offered(int(sellers["luxury"]), gx),
+		e.market.price(gl), e.market.price(gx)]
+
+func test_econ_market_sold_out_tier4_spills_over(t) -> void:
+	var a := _tier4_run(false)
+	var b := _tier4_run(true)
+	var msg := "leisure/luxury bought: luxury on offer %d/%d, luxury sold out %d/%d" % [a[0], a[1], b[0], b[1]]
+	t.check(a[1] > 0, msg + ": luxury sells when on offer")
+	t.check(b[1] == 0, msg + ": none when sold out")
+	# Without the spillover, B's leisure is only its own first-pass share (no more than A's).
+	var extra: int = (b[0] - a[0]) * int(b[2])
+	var lux: int = a[1] * int(a[3])
+	t.check(extra * 4 >= lux * 3, msg + ": at least 3/4 of the luxury money (%d) went to leisure (%d)" % [lux, extra])
 
 # --- 7. Determinism and save/load (I4, I13) --------------------------------------------------------------------------
 

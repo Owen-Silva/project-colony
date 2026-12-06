@@ -16,7 +16,7 @@ const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
 
 var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "firms": 0, "out": "", "profile": false,
-	"checks": true, "quiet": false, "synth": 0}
+	"checks": true, "quiet": false, "synth": 0, "diag": false}
 
 func _init() -> void:
 	_parse(OS.get_cmdline_user_args())
@@ -60,6 +60,8 @@ func _parse(args: PackedStringArray) -> void:
 				opt.checks = false
 			"quiet":
 				opt.quiet = true
+			"diag":
+				opt.diag = true
 			"synth":
 				opt.synth = int(v) if v != "" else 2
 
@@ -113,7 +115,7 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 	_policy(e, host)
 	var syn: Synth = Synth.new(e, int(opt.synth)) if int(opt.synth) > 0 else null
 	var ext := L2Ext.new()
-	var header := "seed,year,gdp,u_pct,cpi,infl_pct,rate_pct,treasury,money,firms,bankrupt_y,debt_gdp_pct,stock_index,pop," + L2Ext.HEADER
+	var header := "seed,year,gdp,u_pct,cpi,infl_pct,rate_pct,treasury,money,firms,bankrupt_y,debt_gdp_pct,stock_index,pop," + L2Ext.HEADER + (("," + L2Ext.DIAG_HEADER) if opt.diag else "")
 	var lines: Array = [header]
 	if not opt.quiet:
 		print(header)
@@ -160,8 +162,10 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 		var row := "%d,%d,%d,%s,%d,%s,%s,%d,%d,%d,%d,%s,%d,%d" % [seed, y + 1, gdp, _pct(u), cpi, _pct(infl),
 			_pct(e.indicator(DE.Ind.RATE_BP)), e.indicator(DE.Ind.TREASURY), e.indicator(DE.Ind.MONEY),
 			e.indicator(DE.Ind.FIRMS), e.indicator(DE.Ind.BANKRUPT_Y), _pct(debt_gdp), e.indicator(DE.Ind.STOCK_INDEX),
-			e.indicator(DE.Ind.POP)] + "," + ext.row(e)
+			e.indicator(DE.Ind.POP)] + "," + ext.row(e) + (("," + ext.diag_row(e, syn)) if opt.diag else "")
 		lines.append(row)
+		if opt.diag and ((y + 1) % 12 == 0 or (y + 1 >= 24 and y + 1 <= 36)):
+			_diag_goods(e, syn, seed, y + 1)
 		if not opt.quiet:
 			print(row)
 	# A final full check even when hourly checks were off (profiling).
@@ -218,6 +222,33 @@ func _report_profile(hours: PackedInt64Array, slot_max: PackedInt64Array) -> voi
 # --- L2 additions: indicator columns and the synthetic economy shim (harness only, never shipped) -----------------
 
 ## L2 indicators per year (CSV columns) and their ranges over the run (summary line).
+## --diag: per-good and per-class state at this year's end (stdout, lines start with "G " / "C ").
+func _diag_goods(e, syn, seed: int, yr: int) -> void:
+	var m = e.market
+	for g in DE.G:
+		var w := 0
+		var wn := 0
+		var cash := 0
+		if syn != null:
+			for i in syn.acct.size():
+				if syn.good[i] == g:
+					for c in DE.WORK_CLS:
+						w += e.labor.workers_at(syn.acct[i], c)
+						wn += e.labor.wanted_at(syn.acct[i], c)
+					cash += e.ledger.bal(syn.acct[i])
+		var dem := 0
+		for k in DE.CAT_COUNT:
+			dem += m.dem_cat[g * DE.CAT_COUNT + k]
+		print("G s=%d y=%d %s p=%d ref=%d sales=%d dem=%d hh=%d sup=%d short=%d idle=%d work=%d want=%d cashK=%d" % [seed, yr,
+			DE.GOOD_IDS[g], m.prices[g], m.ref_cost[g], m.sales_ema[g], dem, m.hh_pd[g], m.sup_tot[g], m.short_bp[g],
+			m.idle_bp[g], w, wn, cash / 1000])
+	var hh = e.households
+	for c in DE.CLS_COUNT:
+		print("C s=%d y=%d c=%d pop=%d lf=%d emp=%d inc=%d bud=%d spentpd=%d dep=%d sat=%d,%d,%d,%d wage=%d" % [seed, yr, c,
+			hh.pop(c), hh.lf(c), hh.emp(c), hh.inc_ema[c], hh.budget_d[c], m.val_pd[c], e.ledger.bal(DE.ACC_HH + c),
+			hh.sat[c * DE.TIERS], hh.sat[c * DE.TIERS + 1], hh.sat[c * DE.TIERS + 2], hh.sat[c * DE.TIERS + 3],
+			e.labor.wage(c) if c < DE.WORK_CLS else 0])
+
 class L2Ext extends RefCounted:
 	const DE = preload("res://sim/econ/defs_econ.gd")
 	const HEADER := "wage_lab,wage_index,p_food,p_bread,p_planks,p_cloth,p_shelter,sat1_lab,sat2_lab,vac_pct,confidence,retail_pct,emp_private,emp_public,dep_lab,dep_own"
@@ -229,8 +260,24 @@ class L2Ext extends RefCounted:
 		lo[k] = mini(int(lo.get(k, v)), v)
 		hi[k] = maxi(int(hi.get(k, v)), v)
 
+	var tsum := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0])
+	var cpi_up := 0
+	var cpi_dn := 0
+	var cpi_last := 0
+
 	## Hourly: ranges after the first year (the charter's opening adjustment is excluded).
 	func sample(e) -> void:
+		if e.h % DE.HOURS_PER_DAY == 0:
+			for k in 9:
+				tsum[k] += e.labor.wterm_w[k]
+			var cp: int = e.indicator(DE.Ind.CPI)
+			if cpi_last > 0:
+				var d: int = (cp - cpi_last) * 10000 / cpi_last
+				if d > 0:
+					cpi_up += d
+				else:
+					cpi_dn += d
+			cpi_last = cp
 		if e.h < DE.HOURS_PER_YEAR or e.h % DE.HOURS_PER_DAY != 0:
 			return
 		_put("cpi", e.indicator(DE.Ind.CPI))
@@ -257,6 +304,51 @@ class L2Ext extends RefCounted:
 			e.stats.indicator(e.stats.X_CONF), e.market.retail_bp / 100.0, emp - pub, pub,
 			e.ledger.bal(DE.ACC_HH + DE.Cls.LAB), e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)]
 
+	## --diag: per-class people and deposits, the stand-in's firm cash and job plans, and last year's flows (mills).
+	const DIAG_HEADER := "pop_lab,pop_skl,pop_pro,pop_own,u_lab,u_skl,u_pro,part_lab,dep_skl,dep_pro,firm_cash,firm_want,firm_work,gov_want,f_wage,f_wpub,f_ben,f_tax,f_div,f_sale_c,f_capex,f_b2b,f_eq,inc_lab,bud_lab,inc_own,bud_own,inv_buf,wt_lab,wi_lab,wm_lab,wt_skl,wi_skl,wm_skl,wt_pro,wi_pro,wm_pro,cpi_up,cpi_dn"
+	func diag_row(e, syn) -> String:
+		var hh = e.households
+		var led = e.ledger
+		var cols: Array = []
+		for c in DE.CLS_COUNT:
+			cols.append(hh.pop(c))
+		for c in DE.WORK_CLS:
+			cols.append(hh.unemp(c) * 10000 / maxi(1, hh.lf(c)))
+		cols.append(hh.part_bp[0])
+		cols.append(led.bal(DE.ACC_HH + DE.Cls.SKL))
+		cols.append(led.bal(DE.ACC_HH + DE.Cls.PRO))
+		var cash := 0
+		var want := 0
+		var work := 0
+		if syn != null:
+			for i in syn.acct.size():
+				cash += led.bal(syn.acct[i])
+				for c in DE.WORK_CLS:
+					want += e.labor.wanted_at(syn.acct[i], c)
+					work += e.labor.workers_at(syn.acct[i], c)
+		cols.append(cash)
+		cols.append(want)
+		cols.append(work)
+		var gw := 0
+		for c in DE.WORK_CLS:
+			gw += e.labor.wanted_at(DE.ACC_GOV, c)
+		cols.append(gw)
+		for t in [DE.Tag.WAGE, DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.TAX_INCOME, DE.Tag.DIVIDEND, DE.Tag.SALE_CONSUMER, DE.Tag.CAPEX, DE.Tag.SALE_B2B, DE.Tag.EQUITY_IN]:
+			cols.append(led.flow(t, DE.PER_PREV_YEAR))
+		cols.append(hh.inc_ema[0])
+		cols.append(hh.budget_d[0])
+		cols.append(hh.inc_ema[3])
+		cols.append(hh.budget_d[3])
+		cols.append(DE.needs_cost(e.market.prices, 4) * hh.pop_total() * 30)
+		for k in 9:
+			cols.append(tsum[k] / 7)
+			tsum[k] = 0
+		cols.append(cpi_up)
+		cols.append(cpi_dn)
+		cpi_up = 0
+		cpi_dn = 0
+		return ",".join(cols.map(func(x): return str(x)))
+
 	func summary() -> String:
 		var parts: Array = []
 		for k in KEYS:
@@ -275,6 +367,12 @@ class Synth extends RefCounted:
 	const SKIP: Array = []
 	const INV_GOODS := ["constr", "planks", "cut_stone", "iron"]   # what owners' investment buys
 	const INV_SHARE_BP := [4000, 2000, 2000, 2000]
+	const GOV_RESERVE_D := 30         # stand-in budget rule: the treasury keeps 30 days of spending ...
+	const GOV_CLOSE_D := 36           # ... and closes the gap to it over 36 days (3 years)
+	const GOV_SMOOTH_Q := 20          # revenue and benefits averaged over 20 quarters (5 years)
+	const RECAP_SHORT_BP := 2000      # re-entry needs at least 20 % of the good's demand unmet ...
+	const RECAP_MARGIN_BP := 1000     # ... and its price at least 10 % over unit cost
+	const RECAP_DAYS := 20            # equity for 20 days of the payroll its demand calls for (= start-up equity)
 	var acct := PackedInt64Array()
 	var sec := PackedInt64Array()
 	var good := PackedInt64Array()
@@ -284,6 +382,9 @@ class Synth extends RefCounted:
 	var inv_in := PackedInt64Array()      # flat i * MAX_INPUTS + k
 	var nprod := PackedInt64Array()       # producers per good
 	var inputs: Array = []
+	var inv_budget := 0                   # owners' investment budget for the day (mills), ordered hour by hour
+	var rev_ema := -1                     # stand-in government: income tax per day, ~5-year average
+	var ben_ema := 0                      # ... and benefits per day
 
 	func _init(e, k: int) -> void:
 		nprod = F.zeros(DE.G)
@@ -347,6 +448,7 @@ class Synth extends RefCounted:
 				var want: int = rate_h * 6 * int(ins[k][1]) / 1000 - inv_in[i * DE.MAX_INPUTS + k]
 				if want > 0:
 					m.bid(acct[i], int(ins[k][0]), want, DE.CAT_INPUT)
+		_invest_hour(e, hr)
 
 	func after_hour(e) -> void:
 		var m = e.market
@@ -372,7 +474,8 @@ class Synth extends RefCounted:
 			target = target * maxi(5000, DE.BP - (cover - 300) * 10) / DE.BP
 			why = DE.Cause.GLUT
 		var si: int = sec[i]
-		var unit_cost: int = DE.sector_wage(si, e.labor.wage(0)) / maxi(1, upd[i])
+		var sw: int = Market.sector_wage_now(si, Market.class_wages(e))
+		var unit_cost: int = sw / maxi(1, upd[i])
 		for pair in inputs[i]:
 			unit_cost += m.prices[int(pair[0])] * int(pair[1]) / 1000
 		var w_now := _workers(e, i)
@@ -381,7 +484,7 @@ class Synth extends RefCounted:
 			want = w_now * 9 / 10
 			why = DE.Cause.WAGE_COST
 		want = clampi(want, w_now - maxi(1, w_now / 10), w_now + maxi(2, w_now / 5))
-		var payroll: int = maxi(1, DE.sector_wage(si, e.labor.wage(0)) * maxi(1, want))
+		var payroll: int = maxi(1, sw * maxi(1, want))
 		var cash: int = e.ledger.bal(acct[i])
 		if cash < payroll * 2:
 			want = mini(want, maxi(0, cash / 2) * maxi(1, want) / payroll)
@@ -416,28 +519,77 @@ class Synth extends RefCounted:
 				gv.pay(DE.ACC_HH + c, un * int(gv.benefit), DE.Tag.BENEFIT, DE.Cause.NONE)
 			gv.collect(DE.ACC_HH + c, F.mulbp(wage_in[c], int(gv.tax_cls[c])), DE.Tag.TAX_INCOME, DE.Cause.TAX)
 
-	## Quarterly: the government resizes public jobs to its treasury; owners invest deposits above a buffer into the
-	## producers of the most short goods (equity), which lets them hire.
+	## Quarterly: the government resizes public jobs by a budget rule over the cycle (it spends its income tax less
+	## benefits, both averaged over ~5 years, plus the treasury above a reserve of GOV_RESERVE_D days of spending run
+	## down over GOV_CLOSE_D days; a slump's deficit is an overdraft paid back the same way), at least one job a class
+	## per quarter, at most 5 %. Averaging keeps public jobs steady through a slump instead of cutting into it. A rule keyed
+	## on the treasury level alone let a surplus pile up idle (taxes taken out of the circular flow and never spent) and
+	## a 5 % step rounds to zero under 20 jobs. Then owners re-enter short producers (_recap).
 	func _quarter(e) -> void:
 		var gv = e.gov
-		var tre: int = e.ledger.bal(DE.ACC_GOV)
-		var payroll := 1
+		var led = e.ledger
+		var tre: int = led.bal(DE.ACC_GOV)
+		var payroll := 0
 		for c in DE.WORK_CLS:
 			payroll += e.labor.wanted_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
-		var bp := 0
+		var rq: int = led.flow(DE.Tag.TAX_INCOME, DE.PER_PREV_QUARTER) / DE.QUARTER_DAYS
+		var bq: int = led.flow(DE.Tag.BENEFIT, DE.PER_PREV_QUARTER) / DE.QUARTER_DAYS
+		if rev_ema < 0:
+			rev_ema = rq
+			ben_ema = bq
+		rev_ema += (rq - rev_ema) / GOV_SMOOTH_Q
+		ben_ema += (bq - ben_ema) / GOV_SMOOTH_Q
+		var target: int = rev_ema - ben_ema + (tre - (payroll + ben_ema) * GOV_RESERVE_D) / GOV_CLOSE_D
+		var dir := 0
 		var why := DE.Cause.NONE
-		if tre < payroll * 10:
-			bp = -500
+		if target * 100 < payroll * 95:
+			dir = -1
 			why = DE.Cause.GOV_CUT
-		elif tre > payroll * 90:
-			bp = 500
+		elif target * 100 > payroll * 105:
+			dir = 1
 			why = DE.Cause.GOV_SPEND
-		if bp != 0:
+		if dir != 0:
 			for c in DE.WORK_CLS:
 				var w: int = e.labor.wanted_at(DE.ACC_GOV, c)
 				var cap: int = e.households.lf(c) / 2
-				e.labor.post(DE.ACC_GOV, c, clampi(w + F.mulbp(w, bp), 0, maxi(w if bp < 0 else 0, cap)), int(gv.pub_wage[c]), why)
-		return
+				var nw: int = w + dir * maxi(1, F.mulbp(w, 500))
+				e.labor.post(DE.ACC_GOV, c, clampi(nw, 0, maxi(w if dir < 0 else 0, cap)), int(gv.pub_wage[c]), why)
+		_recap(e)
+
+	## Quarterly re-entry (stand-in for L3 entry and credit): a producer too short of cash to meet the payroll its demand
+	## calls for, whose good is short and sells above its unit cost by RECAP_MARGIN_BP, gets owners' equity for
+	## RECAP_DAYS of that payroll, out of owners' deposits above their buffer (the same pool as _invest). Without it a
+	## producer whose cash reaches zero can never hire again, and its good is gone for good however high its price.
+	func _recap(e) -> void:
+		var m = e.market
+		var led = e.ledger
+		var own: int = led.bal(DE.ACC_HH + DE.Cls.OWN)
+		var buf: int = DE.needs_cost(m.prices, 4) * e.households.pop_total() * 30
+		var pool: int = own - buf
+		if pool <= 0:
+			return
+		var w_now: PackedInt64Array = Market.class_wages(e)
+		for i in acct.size():
+			var g: int = good[i]
+			if m.short_bp[g] < RECAP_SHORT_BP:
+				continue
+			var si: int = sec[i]
+			var sw: int = Market.sector_wage_now(si, w_now)
+			var unit_cost: int = sw / maxi(1, upd[i])
+			for pair in inputs[i]:
+				unit_cost += m.prices[int(pair[0])] * int(pair[1]) / 1000
+			if m.prices[g] < F.mulbp(unit_cost, DE.BP + RECAP_MARGIN_BP):
+				continue
+			var dem := 0
+			for k in DE.CAT_COUNT:
+				dem += m.dem_cat[g * DE.CAT_COUNT + k]
+			var want: int = maxi(int(DE.SECTORS[si].jobs), (dem / maxi(1, nprod[g]) * DE.BP / maxi(1, eff[i]) + upd[i] - 1) / maxi(1, upd[i]))
+			var need: int = sw * want * RECAP_DAYS - led.bal(acct[i])
+			var amt: int = mini(need, pool / 4)
+			if amt <= 0 or led.bal(acct[i]) >= sw * want * 2:
+				continue
+			led.transfer(DE.ACC_HH + DE.Cls.OWN, acct[i], amt, DE.Tag.EQUITY_IN, DE.Cause.SHORTAGE)
+			pool -= amt
 
 	## Daily owners' investment (stand-in for L3 entry/expansion): a share of deposits above a buffer buys construction
 	## and capital goods (CAT_CONSTRUCTION = CAPEX). Accelerator: more when consumer goods are short; the policy rate
@@ -446,30 +598,24 @@ class Synth extends RefCounted:
 		var m = e.market
 		var own: int = e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)
 		var buf: int = DE.needs_cost(m.prices, 4) * e.households.pop_total() * 30
+		inv_budget = 0
 		if own <= buf:
 			return
 		var sh := 0
 		for id in ["food", "bread", "cloth", "household", "luxury", "shelter", "leisure"]:
 			sh += m.short_bp[DE.good(id)]
-		var budget: int = F.mulbp(own - buf, 100) * (DE.BP + sh * 2 / 7) / DE.BP * 400 / maxi(100, e.bank.rate_bp())
+		inv_budget = F.mulbp(own - buf, 100) * (DE.BP + sh * 2 / 7) / DE.BP * 400 / maxi(100, e.bank.rate_bp())
+
+	## Hourly: a 24th of the day's investment budget is ordered each hour, after the hour's output is on offer.
+	## (Ordered once at day start, construction - a service that expires unsold at day end - was never there to buy:
+	## builders worked all day for nothing and 40 % of owners' investment never happened.)
+	func _invest_hour(e, hr: int) -> void:
+		if inv_budget <= 0:
+			return
+		var m = e.market
 		for k in INV_GOODS.size():
 			var g := DE.good(INV_GOODS[k])
-			var units: int = F.mulbp(budget, int(INV_SHARE_BP[k])) / maxi(1, m.prices[g])
+			var day: int = F.mulbp(inv_budget, int(INV_SHARE_BP[k]))
+			var units: int = (day * (hr + 1) / 24 - day * hr / 24) / maxi(1, m.prices[g])
 			if units > 0:
 				m.order(DE.ACC_HH + DE.Cls.OWN, g, units, DE.CAT_CONSTRUCTION)
-
-	func _unused_equity(e) -> void:
-		var own: int = e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)
-		var buf: int = DE.needs_cost(e.market.prices, 4) * e.households.pop_total() * 30
-		var inv: int = (own - buf) / 10
-		if inv <= 0:
-			return
-		var best := -1
-		var best_s := 0
-		for i in acct.size():
-			var s: int = e.market.short_bp[good[i]]
-			if s > best_s:
-				best_s = s
-				best = i
-		if best >= 0:
-			e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, acct[best], inv, DE.Tag.EQUITY_IN, DE.Cause.SHORTAGE)
