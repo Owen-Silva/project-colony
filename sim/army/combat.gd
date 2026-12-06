@@ -317,14 +317,14 @@ func _suppress(v: int, amount: int) -> void:
 		if ey > r2:
 			continue
 		var row := ((cy + oy) & msk) << bt
-		for ox in range(-rr, rr + 1):
-			var ex := 0
-			if ox > 0:
-				ex = (ox << sh) - fx
-			elif ox < 0:
-				ex = fx - ((ox + 1) << sh) + 1
-			if ex * ex + ey > r2:
-				continue
+		# the cells of this row that reach the disc form one run of ox (ex grows away from ox = 0): find its ends
+		var hi := rr
+		while hi > 0 and ((hi << sh) - fx) * ((hi << sh) - fx) + ey > r2:
+			hi -= 1
+		var lo := -rr
+		while lo < 0 and (fx - ((lo + 1) << sh) + 1) * (fx - ((lo + 1) << sh) + 1) + ey > r2:
+			lo += 1
+		for ox in range(lo, hi + 1):
 			var w := head[row | ((cx + ox) & msk)]
 			while w >= 0:
 				if faction[w] == fv and state[w] != AD.St.DOWNED:

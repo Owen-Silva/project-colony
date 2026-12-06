@@ -85,14 +85,14 @@ func morale_tick(u: int, secs: int) -> void:
 		if ey > loc2:
 			continue
 		var row := ((cy + oy) & msk) << bt
-		for ox in range(-rr, rr + 1):
-			var ex := 0
-			if ox > 0:
-				ex = (ox << sh) - fx
-			elif ox < 0:
-				ex = fx - ((ox + 1) << sh) + 1
-			if ex * ex + ey > loc2:
-				continue
+		# the cells of this row that reach the disc form one run of ox (ex grows away from ox = 0): find its ends
+		var hi := rr
+		while hi > 0 and ((hi << sh) - fx) * ((hi << sh) - fx) + ey > loc2:
+			hi -= 1
+		var lo := -rr
+		while lo < 0 and (fx - ((lo + 1) << sh) + 1) * (fx - ((lo + 1) << sh) + 1) + ey > loc2:
+			lo += 1
+		for ox in range(lo, hi + 1):
 			var o := head[row | ((cx + ox) & msk)]
 			while o >= 0:
 				var so := state[o]
