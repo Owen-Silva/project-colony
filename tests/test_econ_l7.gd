@@ -234,8 +234,11 @@ func _works_case(t, corrupt: bool) -> void:
 	var f2: int = e.firms.create(DE.SECTORS[0].kind, 2, DE.ACC_HH + DE.Cls.OWN)
 	for f in [f1, f2]:
 		e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, e.ledger.firm_acct(f), 5000000, DE.Tag.EQUITY_IN, DE.Cause.NONE)
-	var cid: int = fc.add_open({"kind": "supply", "budget": 2000000, "good": "planks", "qty": 1000, "days": 6},
-		[{"fid": f1, "price": 1500000, "days": 4}, {"fid": f2, "price": 1600000, "days": 4}])
+	var cid := -1
+	for _k in 3:   # a pattern: three tenders the same week
+		var c: int = fc.add_open({"kind": "supply", "budget": 2000000, "good": "planks", "qty": 1000, "days": 6},
+			[{"fid": f1, "price": 1500000, "days": 4}, {"fid": f2, "price": 1600000, "days": 4}])
+		cid = c if cid < 0 else cid
 	var cand := _hire_where(e, host, "works", 60, 100) if corrupt else _hire_where(e, host, "works", 0, 0)
 	t.check(cand >= 0, "found a %s works minister" % ("corrupt" if corrupt else "honest"))
 	if cand < 0:
@@ -331,3 +334,30 @@ func test_l7_determinism(t) -> void:
 		if int(n.kind) == DE.NewsKind.OFFICIAL_DECISION and int(n.cause) != DE.Cause.OFFICIAL:
 			made += 1
 	t.check(made > 0, "officials made decisions over 4 days: %d" % made)
+
+# --- CPU (judge on cloudtest; the laptop is often busy) -----------------------------------------------------------
+
+## Every role that can be filled is filled; officials.day/quarter cost per econ hour stays under L7's 30 us budget.
+func test_l7_cpu_all_roles_filled(t) -> void:
+	var r: Array = _new_econ(81, 50000)
+	var e = r[0]
+	var host = r[1]
+	for i in 200:
+		e.firms.create(DE.SECTORS[i % DE.SECTORS.size()].kind, i, DE.ACC_HH + DE.Cls.OWN)
+	var hired := 0
+	for rid in DE.ROLE_IDS:
+		var list: Array = e.officials.candidates(DE.ROLE_IDS.find(rid))
+		if list.size() > 0 and e.apply_command(CE.hire_official(0, rid, int(list[0].cand)), host) == "":
+			hired += 1
+	var days := 120
+	var t0 := Time.get_ticks_usec()
+	for d in days:
+		e.officials.day(d)
+		if (d + 1) % DE.QUARTER_DAYS == 0:
+			e.officials.quarter(d / DE.QUARTER_DAYS)
+	var us: int = Time.get_ticks_usec() - t0
+	var per_h: int = us / (days * DE.HOURS_PER_DAY)
+	print("PROFILE L7 officials avg_us_per_econ_hour=%d (%d roles filled, %d days, %d us total)" % [per_h, hired, days, us])
+	t.check(hired >= 10, "most roles hireable: %d" % hired)
+	t.check(per_h <= 30, "officials <= 30 us per econ hour: %d" % per_h)
+	t.check(e.check_invariants().is_empty(), "invariants hold: %s" % [e.check_invariants()])
