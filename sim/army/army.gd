@@ -859,8 +859,11 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		return false
 	var moved := 0
 	var arrived := false
+	var ptx := posmod(tx, Defs.WORLD_W_SUB)
 	while budget > 0:
-		var dx := Defs.wrap_delta_sub(tx, x[u])
+		var dx := tx - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(tx, x[u])
 		var dy := ty - y[u]
 		var adx := absi(dx)
 		var ady := absi(dy)
@@ -890,7 +893,7 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		else:
 			stuck[u] += dt
 			break
-		if x[u] == posmod(tx, Defs.WORLD_W_SUB) and y[u] == ty:
+		if x[u] == ptx and y[u] == ty:
 			arrived = true
 			break
 	if moved > 0:
