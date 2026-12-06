@@ -177,7 +177,7 @@ func test_ruin_art_ruin_footprint_bounds(t) -> void:
 						bad.append("%s %s/%s size %s origin %s (live %s %s, half %d)" % [_id(s[0], s[1]), role, v, rs, o, big_s, big_o, half])
 	t.check(n_bad == 0, "%d ruins leave their footprint bounds: %s" % [n_bad, "; ".join(bad)])
 
-## (d) Worn ground tiles have gaps but keep most paving; overgrown ones have more gaps (> 40 %).
+## (d) Worn ground tiles have a gap but keep most paving (< 40 % gone); overgrown ones have more gaps (> 40 %).
 func test_ruin_art_ground_wear(t) -> void:
 	var bad := PackedStringArray()
 	var n_bad := 0
@@ -199,8 +199,8 @@ func test_ruin_art_ground_wear(t) -> void:
 				else:
 					var tw := _transparent(img, rw)
 					var to := _transparent(img, ro)
-					if tw <= 1024 * 0.02 or tw >= 1024 * 0.6:
-						why = "w%d transparent %d of 1024 (want 21..613)" % [v, tw]
+					if tw < 8 or tw >= 1024 * 0.4:          # (85b0cc8: one clustered gap, most paving kept)
+						why = "w%d transparent %d of 1024 (want 8..409)" % [v, tw]
 					elif to <= tw or to <= 1024 * 0.4:
 						why = "o%d transparent %d of 1024 (w%d %d; want > both it and 410)" % [v, to, v, tw]
 				if why != "":
