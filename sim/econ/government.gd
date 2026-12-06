@@ -475,7 +475,8 @@ func _subsidies(e) -> void:
 ## State trading office (model 3.5): keep colony stock at the reserve targets. Goods bought earlier arrive first;
 ## a shortfall takes back the office's own unsold offer, then buys on the open market (half the gap a day) or, when
 ## it is big, posts a supply tender (contracts, auto-awarded to the cheapest); a surplus above reserve + 10 % goes on
-## sale a quarter at a time. No purchases while the state is in arrears.
+## sale a quarter at a time, at market but never below the reference cost (model 3.5 default policy: while the price is
+## under market.ref_cost the office's offer comes back to storage). No purchases while the state is in arrears.
 func _state_office(e, hst) -> void:
 	var m = e.market
 	var ct = e.contracts
@@ -505,6 +506,11 @@ func _state_office(e, hst) -> void:
 					continue
 			m.bid(DE.ACC_GOV, g, maxi(1, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
 		elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
+			if m.price(g) < int(m.ref_cost[g]):
+				var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
+				if back2 > 0:
+					_store(m, hst, r, g, back2)
+				continue
 			var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
 			var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
 			if add > 0:
