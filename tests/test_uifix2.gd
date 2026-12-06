@@ -114,7 +114,7 @@ func test_hotbar_slot_names_fit(t) -> void:
 		ids.append(String(e.id))
 		var s := Inventory.short_label(String(e.name))
 		t.check(Inventory.label_width(s) < Inventory.SLOT_NAME_W and s.length() >= 3, "slot label '%s' for %s" % [s, e.name])
-	inv.hotbar = ids.slice(0, 9)
+	inv.recent = ids.slice(0, 9)          # the recent row (bottom of the Build picker)
 	for i in 9:
 		var full := String(Contract.entry(ids[i]).get("name", ""))
 		var shown: String = inv._slot_names[i].text

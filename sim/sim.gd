@@ -9,7 +9,11 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
+const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
+const Civs = preload("res://sim/civs/civs.gd")   # lane civs
+const Families = preload("res://sim/families.gd")   # lane families
 
 var seed: int = 0
 var tick: int = 0
@@ -50,17 +54,27 @@ var hero_stuck: int = 0                   # QA-1: ticks the hero has pushed with
 var attack_on: bool = false               # attack intent (held), from the "attack" command
 var attack_id: int = 0                    # preferred target creature (0 = nearest in reach)
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
-var explored := {}                        # chunk key -> true (map view)
+var explored := {}                        # chunk key -> explored cell bits (= explore.masks; map view)
+var explore                               # mapfog: sim/explore.gd (vision, last-seen terrain, waypoints)
 var creatures                             # sim/creatures.gd
+var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
+var view_rev := 0                         # mapfog: +1 per applied command; view caches (minimap) skip work while tick and this stand (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
 # non-zero entries. Hand-gathering and hunting fill it; deposit/withdraw at storage buildings.
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
+static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step,
+static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
+var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
+	get:
+		return colony.ground if colony != null else null
 var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
+var families                # lane families (sim/families.gd): ages, births, migrants; = colony.families; optional "families" key
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
@@ -92,6 +106,10 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	orders = Orders.new()        # lane orders
 	colony.orders = orders
 	colony.land(hero_tile())
+	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
+	civs.setup_new(seed, world, colony.home, self)
+	colony.civs = civs
+	families = Families.new().setup(self)   # lane families
 	pack = {}
 	_reveal()
 
@@ -111,7 +129,8 @@ func _reset_survival() -> void:
 	attack_on = false
 	attack_id = 0
 	game_over = false
-	explored = {}
+	explore = Explore.new()                  # mapfog
+	explored = explore.masks
 	creatures = Creatures.new()
 	events.clear()
 
@@ -121,20 +140,54 @@ static func _rng_seed(s: int) -> int:
 ## Nearest tile (square rings outward) whose 3x3 neighbourhood is all passable and which
 ## opens onto at least LANDING_MIN_AREA reachable tiles including forest (QA-1: no landing in
 ## a tiny pocket with nothing to gather). Tiles of a pocket that failed are skipped after.
+## QA-2: the landing also needs LANDING_FOREST_MIN forest tiles within LANDING_FOREST_RADIUS (a woodcutter
+## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
+## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 func find_landing(sx: int, sy: int) -> Vector2i:
 	var bad := {}
-	for r in 400:
-		for oy in range(-r, r + 1):
-			for ox in range(-r, r + 1):
-				if maxi(absi(ox), absi(oy)) != r:
-					continue
-				var x := posmod(sx + ox, Defs.WORLD_W)
-				var y := sy + oy
-				if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
-					continue
-				if _open_land(x, y, bad):
-					return Vector2i(x, y)
+	var r0 := 0
+	for r_end: int in Defs.LANDING_SEARCH_STAGES:
+		var box := r_end + Defs.LANDING_FOREST_RADIUS
+		var sat := _forest_sat(sx, sy, box)
+		for r in range(r0, r_end):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(sx + ox, Defs.WORLD_W)
+					var y := sy + oy
+					if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
+						continue
+					if _sat_count(sat, box, ox, oy, Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK) < Defs.LANDING_FOREST_MIN:
+						continue
+					if _open_land(x, y, bad):
+						return Vector2i(x, y)
+		r0 = r_end
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## Summed-area table of forest tiles over the square of radius `box` round (sx, sy): (2*box+2)^2 ints,
+## row-major, entry [j][i] = forest tiles in local rows < j and columns < i.
+func _forest_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
+	var w := 2 * box + 2
+	var sat := PackedInt32Array()
+	sat.resize(w * w)
+	for j in range(1, w):
+		var row := 0
+		var y := sy - box + j - 1
+		for i in range(1, w):
+			if world.tile(sx - box + i - 1, y) == Defs.Terrain.FOREST:
+				row += 1
+			sat[j * w + i] = sat[(j - 1) * w + i] + row
+	return sat
+
+## Forest tiles in the square of radius `rad` round offset (ox, oy) from the table's centre.
+static func _sat_count(sat: PackedInt32Array, box: int, ox: int, oy: int, rad: int) -> int:
+	var w := 2 * box + 2
+	var x0 := clampi(ox - rad + box, 0, w - 1)
+	var x1 := clampi(ox + rad + box + 1, 0, w - 1)
+	var y0 := clampi(oy - rad + box, 0, w - 1)
+	var y1 := clampi(oy + rad + box + 1, 0, w - 1)
+	return sat[y1 * w + x1] - sat[y0 * w + x1] - sat[y1 * w + x0] + sat[y0 * w + x0]
 
 ## True if a 4-way flood from (x, y) reaches LANDING_MIN_AREA tiles and a forest tile, or
 ## LANDING_FLOOD_MAX tiles (open land); otherwise (a closed pocket) its tiles go into `bad`.
@@ -199,14 +252,20 @@ func apply_due() -> void:
 	if _queue.is_empty():
 		return
 	var keep: Array = []
+	var worst := -1
 	for cmd in _queue:
 		if int(cmd.get("tick", 0)) <= tick:
+			var t0 := Time.get_ticks_usec() if prof_on else 0
 			_apply(cmd)
+			if prof_on and Time.get_ticks_usec() - t0 > worst:
+				worst = Time.get_ticks_usec() - t0
+				prof_cmd = "%s %d" % [String(cmd.get("type", "")), worst]
 		else:
 			keep.append(cmd)
 	_queue = keep
 
 func _apply(cmd: Dictionary) -> void:
+	view_rev += 1   # mapfog
 	match String(cmd.get("type", "")):
 		"move":
 			move_dx = clampi(int(cmd.get("dx", 0)), -1, 1)
@@ -223,7 +282,7 @@ func _apply(cmd: Dictionary) -> void:
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
 			if placement_error(kind, x, y) == "":
-				colony.place(kind, x, y)
+				colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
 		"cancel":
 			colony.cancel(int(cmd.get("id", 0)))
 		"workers":
@@ -232,7 +291,7 @@ func _apply(cmd: Dictionary) -> void:
 			var gx := int(cmd.get("x", -1))
 			var gy := int(cmd.get("y", 0))
 			var gk := -1 if gx < 0 else Defs.tkey(gx, gy)
-			if gk >= 0 and pack_total() >= pack_limit():
+			if gk >= 0 and pack_total() >= pack_limit() and _hero_needs_room(Vector2i(gx, gy)):   # lane hauling
 				gk = -1
 				_pack_full_msg()
 			if gk != hero_gather:
@@ -283,8 +342,12 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"waypoint":
+			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
 			orders.apply(self, cmd)
+		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
+			if families != null: families.apply_policy(self, cmd)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -294,8 +357,18 @@ func _apply(cmd: Dictionary) -> void:
 # --- Tick -----------------------------------------------------------------------
 
 func step() -> void:
+	var pt := Time.get_ticks_usec() if prof_on else 0
+	if prof_on:
+		prof_cmd = ""
 	apply_due()
+	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
+	if prof_on:
+		prof[0] = Time.get_ticks_usec() - pt
+		pt += prof[0]
 	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
+	if prof_on:
+		prof[1] = Time.get_ticks_usec() - pt
+		pt += prof[1]
 	prev_x = hero_x
 	prev_y = hero_y
 	if hero_down == 0:
@@ -305,6 +378,9 @@ func step() -> void:
 		_check_stuck()
 		_tick_hero_gather()
 		_tick_hero_attack()
+	if prof_on:
+		prof[2] = Time.get_ticks_usec() - pt
+		pt += prof[2]
 	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
 	_tick_clock()
 	_night_warnings()
@@ -314,12 +390,25 @@ func step() -> void:
 	colony.cold_now = is_night()
 	colony.storm_now = storm_t > 0
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if prof_on:
+		prof[3] = Time.get_ticks_usec() - pt
+		pt += prof[3]
 	creatures.step(self)
+	if prof_on:
+		prof[4] = Time.get_ticks_usec() - pt
+		pt += prof[4]
 	colony.step(tick)
+	if prof_on:
+		prof[5] = Time.get_ticks_usec() - pt
+		pt += prof[5]
+	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
+	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		civs.step(tick)
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-	if tick % 15 == 0:
-		_reveal()
+		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+	if prof_on:
+		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.")
@@ -436,6 +525,7 @@ func hurt_hero(dmg: int, cause: String) -> void:
 		hero_work = 0
 		hero_cold = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE])
+		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
 ## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
 ## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
@@ -554,43 +644,91 @@ func _tick_hero_attack() -> void:
 		creatures.hit(self, c, Defs.HERO_DMG)
 
 func _reveal() -> void:
-	var cx := hero_x / Defs.SUB / Defs.CHUNK_SIZE
-	var cy := hero_y / Defs.SUB / Defs.CHUNK_SIZE
-	var r := Defs.REVEAL_CHUNKS
-	for dy in range(-r, r + 1):
-		var y := cy + dy
-		if y < 0 or y >= Defs.WORLD_HEIGHT_CHUNKS:
-			continue
-		for dx in range(-r, r + 1):
-			explored[World.chunk_key(cx + dx, y)] = true
+	explore.reveal_now(self)    # mapfog: every vision source at its cell now (was: REVEAL_CHUNKS squares)
 
 ## Hand gathering: the hero works the target tile while it stays in reach and gatherable.
 func _tick_hero_gather() -> void:
 	if hero_gather < 0:
 		return
 	var p := Defs.key_tile(hero_gather)
-	if not can_hero_gather(p):
+	var step := hero_step(p)
+	if step == "" or not can_hero_gather(p):
 		hero_gather = -1
 		hero_work = 0
 		return
-	if pack_total() >= pack_limit():
+	if pack_total() >= pack_limit() and _hero_needs_room(p):
 		hero_gather = -1
 		hero_work = 0
 		_pack_full_msg()
 		return
 	hero_work += 1
-	if hero_work >= Defs.HERO_WORK_TICKS * 100 / colony.tech.bonus_pct("tools"):   # stage 3: better tools
-		var y: Array = colony.hero_harvest(p)
-		hero_gather = -1
-		hero_work = 0
-		if not y.is_empty():
-			var got := pack_add(y[0], y[1])
-			if got < int(y[1]) or pack_total() >= pack_limit():
+	if hero_work < hero_work_need(step, p):
+		return
+	hero_work = 0
+	match step:
+		"cut":
+			var y: Array = colony.hero_harvest(p, hero_tile())
+			if not y.is_empty():                 # light things (berries) go straight into the pack
+				hero_gather = -1
+				var got := pack_add(y[0], y[1])
+				if got < int(y[1]) or pack_total() >= pack_limit():
+					_pack_full_msg()
+			# else lane hauling: a trunk / stone chunks lie there now; keep working the spot (buck, pick up)
+		"buck":
+			colony.ground.buck(hero_gather)
+		"take":
+			hero_gather = -1
+			var g = colony.ground.get_pile(Defs.tkey(p.x, p.y))
+			var r := Hauling.res_of(int(g[Hauling.K]))
+			var want: int = colony.ground.free_units(Defs.tkey(p.x, p.y))
+			var got: int = pack_add(r, colony.ground.take(Defs.tkey(p.x, p.y), mini(want, pack_limit() - pack_total())))
+			if got < want:
 				_pack_full_msg()
 
+## Lane hauling: what working tile p by hand does next: "cut" (a tree, rock, boulder or bush), "buck" (cut a
+## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
+func hero_step(p: Vector2i) -> String:
+	var tk := Defs.tkey(p.x, p.y)
+	if Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(tk):
+		return "cut"
+	if colony == null or colony.ground.is_empty():
+		return ""
+	var g = colony.ground.get_pile(tk)
+	if g == null:
+		return ""
+	if int(g[Hauling.K]) == Hauling.TRUNK:
+		return "buck"
+	return "take" if colony.ground.free_units(tk) > 0 else ""
+
+## Ticks of work the hero's next step on tile p takes (better tools speed up cutting and bucking). Lane hauling:
+## felling + bucking + picking up a tree (mining + picking up a rock) adds up to HERO_WORK_TICKS, as one cut did.
+func hero_work_need(step: String, p: Vector2i) -> int:
+	var tools: int = colony.tech.bonus_pct("tools")
+	match step:
+		"buck":
+			return Hauling.HERO_BUCK_TICKS * 100 / tools
+		"take":
+			return Hauling.HERO_PICKUP_TICKS
+	var cut := Defs.HERO_WORK_TICKS
+	var g = Defs.GATHER.get(world.tile(p.x, p.y))
+	if g != null and Hauling.is_ground_res(int(g[0])):
+		cut -= Hauling.HERO_PICKUP_TICKS + (Hauling.HERO_BUCK_TICKS if world.tile(p.x, p.y) == Defs.Terrain.FOREST else 0)
+	return cut * 100 / tools   # stage 3: better tools
+
+## View: 0..1 progress of the hero's current step (break cracks).
+func hero_work_frac() -> float:
+	if hero_gather < 0:
+		return 0.0
+	var p := Defs.key_tile(hero_gather)
+	return float(hero_work) / maxi(1, hero_work_need(hero_step(p), p))
+
+## True if a full pack stops the hero's next step on p (DESIGN "Hero carrying": gathering stops with "Pack
+## full"): cutting anything and picking a pile up do; cutting a trunk lying there into logs does not.
+func _hero_needs_room(p: Vector2i) -> bool:
+	return hero_step(p) != "buck"
+
 func can_hero_gather(p: Vector2i) -> bool:
-	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH \
-		and Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(Defs.tkey(p.x, p.y))
+	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p) != ""
 
 ## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
 func placement_error(kind: String, x: int, y: int) -> String:
@@ -630,6 +768,8 @@ func _move_hero() -> void:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
 		v = v * Defs.HERO_COLD_SLOW_PCT / 100
+	if not pack.is_empty():
+		v = v * Hauling.hero_pct(pack) / 100         # lane hauling: a heavy pack slows the hero
 	if move_dx != 0:
 		_move_axis(move_dx * v, 0)
 	if move_dy != 0:
@@ -748,7 +888,7 @@ func _pack_deposit(storage_id: int, res: String, n: int) -> void:
 		var want := pack_count(r) if n < 0 else mini(n, pack_count(r))
 		if want <= 0:
 			continue
-		var got: int = colony.deposit(r, want)
+		var got: int = colony.deposit_goods(r, want)   # QA-2: keeps the food room free
 		pack_take(r, got)
 		moved += got
 		if got < want:
@@ -801,36 +941,47 @@ func _cheat(name: String, args: Array) -> void:
 					storm_next = tick + Defs.STORM_GAP[0]
 					event("The sky clears.")
 				"storm", "rain":
-					var secs := _arg_int(a1, 0)
+					# QA-2: a length must be a positive number of seconds, at most CHEAT_STORM_MAX_S
+					# ("/weather storm 999999" was an 8-hour storm; "-5" a silent random one).
+					if a1 != null and (not _is_num(a1) or _arg_int(a1, 0) <= 0):
+						event("Usage: /weather storm [seconds 1-%d]" % Defs.CHEAT_STORM_MAX_S)
+						return
+					var secs := mini(_arg_int(a1, 0), Defs.CHEAT_STORM_MAX_S)
 					storm_t = secs * Defs.TICK_RATE if secs > 0 else rng.randi_range(Defs.STORM_LEN[0], Defs.STORM_LEN[1])
 					storm_next = tick
-					event("A storm hits! Everyone slows down; colonists take shelter.")
+					event("A storm hits! Everyone slows down; colonists take shelter.%s" % [
+						" (Length capped at %d s.)" % Defs.CHEAT_STORM_MAX_S if a1 != null and _arg_int(a1, 0) > secs else ""])
 				_:
 					event("Usage: /weather clear|storm")
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
-			if r < 0:
+			if r < 0 or (a1 != null and not _is_num(a1)):   # QA-2: "/give food abc" gave 1
 				event("Usage: /give <resource> <n>  (%s)" % ", ".join(Defs.RES_IDS))
 				return
 			if n >= 0:
-				var got: int = colony.deposit(r, n)
+				var got: int = colony.deposit_goods(r, n)   # QA-2: keeps the food room free
 				event("Gave %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
 			else:
 				var took: int = colony.withdraw(r, -n)
 				event("Took %d %s." % [took, Defs.RES_NAMES[r]])
 		"tp", "teleport":
-			if a0 == null or a1 == null:
-				event("Usage: /tp <x> <y>")
+			if a0 == null or a1 == null or not _is_num(a0) or not _is_num(a1):
+				event("Usage: /tp <x> <y>  (numbers)")
 				return
+			# QA-2: y is kept out of the polar ice, and the nearest free tile is searched up to
+			# CHEAT_TP_SEARCH rings; none = refused (the hero used to land stuck in the ice).
 			var tx := posmod(_arg_int(a0, 0), Defs.WORLD_W)
-			var ty := clampi(_arg_int(a1, 0), 0, Defs.WORLD_H - 1)
-			var spot := Vector2i(tx, ty)
-			for off: Vector2i in Colony._rings(8):
+			var ty := clampi(_arg_int(a1, 0), Defs.POLAR_BAND, Defs.WORLD_H - 1 - Defs.POLAR_BAND)
+			var spot := Vector2i(-1, -1)
+			for off: Vector2i in Colony._rings(Defs.CHEAT_TP_SEARCH):
 				var q := Vector2i(posmod(tx + off.x, Defs.WORLD_W), ty + off.y)
 				if hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
 					spot = q
 					break
+			if spot.x < 0:
+				event("No free ground near %d, %d: try somewhere else." % [tx, ty])
+				return
 			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 			prev_x = hero_x
@@ -918,17 +1069,36 @@ func _cheat(name: String, args: Array) -> void:
 			event("Unknown command: %s" % name)
 
 ## An int from a cheat argument (int, float after JSON, or numeric string), else `fallback`.
+## QA-2: every value is clamped to +-CHEAT_ARG_MAX before it becomes an int (a 20-digit
+## "/give logs 99999999999999999999" printed an engine overflow error; "1e300" would too).
 static func _arg_int(v, fallback: int) -> int:
+	var m := Defs.CHEAT_ARG_MAX
 	match typeof(v):
-		TYPE_INT, TYPE_FLOAT:
-			return int(v)
+		TYPE_INT:
+			return clampi(v, -m, m)
+		TYPE_FLOAT:
+			return int(clampf(v, -m, m)) if not is_nan(v) else fallback
 		TYPE_STRING, TYPE_STRING_NAME:
 			var s := str(v).strip_edges()
 			if s.is_valid_int():
-				return s.to_int()
+				var digits := s.trim_prefix("-").trim_prefix("+").lstrip("0")
+				if digits.length() > 12:
+					return -m if s.begins_with("-") else m
+				return clampi(s.to_int(), -m, m)
 			if s.is_valid_float():
-				return int(s.to_float())
+				var f := s.to_float()
+				return int(clampf(f, -m, m)) if not is_nan(f) else fallback
 	return fallback
+
+## True if a cheat argument reads as a number (ints, floats, numeric strings).
+static func _is_num(v) -> bool:
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT:
+			return true
+		TYPE_STRING, TYPE_STRING_NAME:
+			var s := str(v).strip_edges()
+			return s.is_valid_int() or s.is_valid_float()
+	return false
 
 ## A cheat argument as trimmed lower-case text ("" if missing). Ints from JSON (floats) lose ".0".
 static func _arg_str(v) -> String:
@@ -946,7 +1116,8 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else [])   # lane orders
+		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
+		+ ([families.canonical()] if families != null and families.has_state() else [])   # lane orders, lane hauling, lane families
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -965,9 +1136,13 @@ func to_dict() -> Dictionary:
 		"day_time": day_time, "day": day, "weather": [storm_t, storm_next],
 		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck],
 		"attack": [attack_on, attack_id], "game_over": game_over,
-		"creatures": creatures.to_dict(), "explored": explored.keys(),
+		"creatures": creatures.to_dict(),   # mapfog: "explored" (chunk keys) now lives in "explore"
 		"pack": pack.duplicate(),
+		"explore": explore.to_dict(),     # mapfog (optional key; older saves get a fallback reveal)
 		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
+		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
+		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
+		"families": families.to_save() if families != null else null,   # lane families (optional key)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1006,6 +1181,7 @@ func from_dict(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
+	colony.ground.from_dict(d.get("ground", []))   # lane hauling: optional key
 	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
 	orders.from_dict(d.get("orders", {}))
 	colony.orders = orders
@@ -1024,11 +1200,7 @@ func from_dict(d: Dictionary) -> void:
 	game_over = bool(d.get("game_over", false))
 	if typeof(d.get("creatures")) == TYPE_DICTIONARY:
 		creatures.from_dict(d["creatures"])
-	if d.has("explored"):
-		for k in d["explored"]:
-			explored[int(k)] = true
-	else:
-		_reveal()
+	explore.load_dict(self, d)    # mapfog: exploration + waypoints; saves without them get the fallback reveal
 	# v4 (stage 2): the hero's pack. Older saves: empty.
 	pack = {}
 	var pk = d.get("pack", {})
@@ -1038,3 +1210,9 @@ func from_dict(d: Dictionary) -> void:
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
+	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
+	civs = Civs.new()
+	if not civs.from_save(d.get("civs"), seed, world, self):
+		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
+	colony.civs = civs
+	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages

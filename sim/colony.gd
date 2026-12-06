@@ -22,6 +22,8 @@ const Power = preload("res://sim/power.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Families = preload("res://sim/families.gd")   # lane families: ages, children, old age, migrants
+const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 
 const PATHS_PER_TICK := 4
 const MAX_BUILDERS := 3
@@ -62,6 +64,8 @@ var events: Array = []           # the sim's event list (view-only messages)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
+var civs = null                  # lane civs: sim/civs/civs.gd (settlement land: no building, no gathering); set by Sim
+var families = null              # lane families: sim/families.gd (life stages, births, migrants); set by Families.setup
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
@@ -70,11 +74,15 @@ var roads := {}
 var mined := {}
 var auto_assign := false
 var fx: Array = []
+var ground = Hauling.new()        # lane hauling: piles on the ground (saved by Sim as the optional "ground" key)
 var _paths_left := 0
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _reach_memo := {}            # derived: placement reachability (_enclosed), cleared on building changes
+var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
+static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
+static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
 
@@ -130,6 +138,7 @@ func _new_agent(p: Vector2i) -> Dictionary:
 	var a := {"id": next_id, "x": x, "y": y, "px": x, "py": y, "b": 0, "carry": -1, "amt": 0,
 		"path": [], "task": {}, "work": 0, "wait": 0}
 	a.merge(_agent_v3(), true)
+	a.merge(Families.arrival_fields(tick, a.id), true)   # lane families: "born" tick + life stage "ls" (arrives an adult)
 	next_id += 1
 	return a
 
@@ -224,7 +233,7 @@ func room_for(r: int) -> int:
 func idle_count() -> int:
 	var n := 0
 	for a in agents:
-		if a.b == 0:
+		if a.b == 0 and Families.can_work(a):   # lane families: children are not free workers
 			n += 1
 	return n
 
@@ -263,14 +272,29 @@ func food_meals() -> int:
 ## Seconds until the next settler arrives, or -1 if growth is stalled (no free bed, hungry or
 ## not enough spare food). For the HUD.
 func growth_eta() -> int:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return -1
-	return maxi(0, int(Defs.GROWTH_SECONDS[difficulty]) - growth)
+	return maxi(0, (growth_target() - growth + rate - 1) / rate)
+
+## Growth points banked per second (lead decision 12-05, HYBRID growth): 0 when growth is stalled
+## (no free bed, or anyone hungry); GROWTH_RATE_FED for a fed colony (the fallback timer, so a
+## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
+## GROWTH_MEALS_PER_COLONIST per colonist).
+func growth_rate() -> int:
+	var pop := agents.size()
+	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
+		return 0
+	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
+		return Defs.GROWTH_RATE_SURPLUS
+	return Defs.GROWTH_RATE_FED
+
+## Growth points per settler: GROWTH_SECONDS at the surplus rate.
+func growth_target() -> int:
+	return int(Defs.GROWTH_SECONDS[difficulty]) * Defs.GROWTH_RATE_SURPLUS
 
 func _can_grow() -> bool:
-	var pop := agents.size()
-	return pop < Defs.POP_MAX and housing_capacity() > pop and hunger == 0 \
-		and food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST
+	return growth_rate() > 0
 
 ## True if a tile is within warmth range of a finished campfire.
 func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
@@ -328,6 +352,15 @@ func add_food(n: int) -> int:
 ## Put n of resource r into storage, as much as fits. Returns what went in.
 func deposit(r: int, n: int) -> int:
 	var got := mini(n, maxi(0, storage_free()))
+	if got > 0:
+		stock[r] += got
+	return got
+
+## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
+## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
+## full to the last slot, food stuck below the growth threshold). Returns what went in.
+func deposit_goods(r: int, n: int) -> int:
+	var got := mini(n, room_for(r))
 	if got > 0:
 		stock[r] += got
 	return got
@@ -391,6 +424,7 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
@@ -411,21 +445,70 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "blocked by terrain"
 			if world.blocked.has(Defs.tkey(tx, ty)):
 				return "overlaps a building"
+			if civs != null and civs.owner_at(tx, ty) >= 0:   # lane civs
+				return "belongs to %s" % civs.civ_name(civs.owner_at(tx, ty))
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
-	if d.has("gather") and gather_tiles(kind, x, y) == 0:
-		return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+	if d.has("gather"):
+		var n := gather_tiles(kind, x, y)     # simfix4: only tiles colonists can walk to from the building count
+		if n < Defs.GATHER_MIN_TILES:   # QA-2: seed 8's woodcutter went down with 1 tree in range
+			var what: String = GATHER_WORDS.get(kind, "resources")
+			var all := gather_count(kind, x, y, false)
+			if all == 0:
+				return "no %s in range" % what
+			if n == 0:
+				return "colonists can't reach the %s in range" % what
+			if all > n:
+				return "only %d reachable %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
+			return "only %d %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
-	if _enclosed(posmod(x, Defs.WORLD_W), y, s):
+	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
 	return ""
+
+## simfix3: true if no open ground joins the crate to the ground around a footprint at (x, y) (across a river or
+## a mountain wall: both sides too big for `_enclosed`'s pocket flood). Before, such a site was placed, flagged
+## unreachable and retried by colonists every UNREACH_RETRY_TICKS with a 6000-node path search (60-240 ms sim
+## steps; the balance player's quarry on seeds 7 and 14). Pathfind's cached chunk components answer it in about
+## a millisecond. Memoised with `_enclosed` (until the next building change).
+func _cut_off(x: int, y: int, size: Vector2i) -> bool:
+	if buildings.is_empty():
+		return false
+	var key := -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+	if _reach_memo.has(key):
+		return _reach_memo[key]
+	var start := Vector2i(-1, -1)
+	for k in _ring_goals(buildings[0]):
+		start = Defs.key_tile(k)
+		break
+	var result := false
+	if start.x >= 0:
+		var ring := _ring_goals({"x": x, "y": y, "w": size.x, "h": size.y})
+		result = not ring.is_empty() and Pathfind.connected(world, start, ring, true) == 0
+	_reach_memo[key] = result
+	return result
 
 # --- Player actions (called by Sim._apply for commands) ------------------------------------
 
 func place(kind: String, x: int, y: int) -> int:
 	if placement_error(kind, x, y) != "":
 		return 0
+	return place_checked(kind, x, y)
+
+## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
+## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
+func place_checked(kind: String, x: int, y: int) -> int:
+	# simfix4-spikes: placement_error's _cut_off (memoised until this building is added) found the crate's open ground
+	# joined to this site's ring: the crate -> site search below then skips Pathfind's component check (same answer;
+	# the check only ends a search that can't succeed: 0.5-0.7 ms of the 3-5 ms place-command steps).
+	var s: Vector2i = def(kind).size
+	var joined: bool = _reach_memo.get(-(Defs.tkey(x, y) * 16 + s.x * 4 + s.y) - 1, true) == false
+	var start0 := Vector2i(-1, -1)
+	if joined and not buildings.is_empty():
+		for k in _ring_goals(buildings[0]):
+			start0 = Defs.key_tile(k)
+			break
 	var b := _new_building(kind, x, y)
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
@@ -433,6 +516,7 @@ func place(kind: String, x: int, y: int) -> int:
 		if reserved.has(t):
 			_drop_task_on_tile(t)
 	_add_building(b)
+	ground.displace(self, footprint(b))    # lane hauling: piles under the new footprint move aside
 	Industry.on_place(self, b)
 	# QA-1: one real path search from the crate (placement only ruled out closed pockets). No
 	# way there (across water): the site is placed but flagged unreachable and skipped.
@@ -441,26 +525,80 @@ func place(kind: String, x: int, y: int) -> int:
 		for k in _ring_goals(buildings[0]):
 			start = Defs.key_tile(k)
 			break
-		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b)) == null:
+		if start.x >= 0 and Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND, false,
+				not (joined and start == start0)) == null:
 			b.unreach = tick + Defs.UNREACH_RETRY_TICKS
 			_event("Colonists can't find a way to that %s." % String(def(kind).name).to_lower())
 	return b.id
 
 ## Gatherable tiles (and ones regrowing into them) within a gatherer's radius if its top-left
-## were at (x, y). Read-only (the UI may call it).
+## were at (x, y) that colonists can walk to from it (simfix4). Read-only (the UI may call it).
 func gather_tiles(kind: String, x: int, y: int) -> int:
+	return gather_count(kind, x, y, true)
+
+## simfix4: the same count; `reachable_only` false counts every such tile in range, walkable or not.
+func gather_count(kind: String, x: int, y: int, reachable_only: bool) -> int:
 	var d := def(kind)
 	if not d.has("gather"):
 		return 0
 	var types: Array = d.gather
 	var sz: Vector2i = d.size
 	var c := Vector2i(posmod(x + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var r := int(d.radius)
+	var w2 := 2 * r + 1
+	var reach := _gather_reach(kind, x, y) if reachable_only else PackedByteArray()
 	var n := 0
-	for off: Vector2i in _rings(int(d.radius)):
+	for off: Vector2i in _rings(r):
 		var t: int = world.tile(c.x + off.x, c.y + off.y)
-		if types.has(t) or types.has(REGROWS_INTO.get(t, -1)):
+		if (types.has(t) or types.has(REGROWS_INTO.get(t, -1))) and (not reachable_only or reach[(off.y + r) * w2 + off.x + r] == 1):
 			n += 1
 	return n
+
+## simfix4: which tiles of a gatherer's range (top-left at (x, y)) colonists can work from ground joined to the
+## building's ring: Pathfind.reach_area over the (2r+1)^2 square round its centre (row-major, 1 = yes). Before, the
+## range counted rock across a river (seed 11's quarry at (654, 5591) had only that), placement allowed it, and each
+## worker re-ran a failing path search for every such tile each SKIP_TICKS (193 failed searches, 27 ms steps).
+## Memoised in `_reach_memo` (cleared on every building change) per world.pass_ver (terrain edits that change
+## passability: none in play today, every Colony set_tile turns open ground into open ground; tests and future
+## bridges/terraforming do).
+func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByteArray:
+	var d := def(kind)
+	var r := int(d.radius) if radius < 0 else radius
+	var sz: Vector2i = d.size
+	var xm := posmod(x, Defs.WORLD_W)
+	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, world.pass_ver)
+	var got = _reach_memo.get(key)
+	if got != null:
+		return got
+	if _reach_memo.size() > 4096:
+		_reach_memo.clear()
+	var starts: Array = []
+	for k in _ring_goals({"x": xm, "y": y, "w": sz.x, "h": sz.y}):
+		starts.append(Defs.key_tile(k))
+	var c := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var rect := Rect2i(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
+	var out := PackedByteArray()
+	if starts.is_empty():
+		out.resize((2 * r + 1) * (2 * r + 1))      # boxed in: nothing is workable
+	else:
+		# A building change elsewhere leaves this range's chunks as they were: same stamp, same answer.
+		var sig := Pathfind.area_sig(world, starts, rect)
+		var old = _reach_area_memo.get(key)
+		if old != null and old[0] == sig and old[1] == starts:
+			out = old[2]
+		else:
+			out = Pathfind.reach_area(world, starts, rect)
+			if _reach_area_memo.size() > 1024:
+				_reach_area_memo.clear()
+			_reach_area_memo[key] = [sig, starts, out]
+	_reach_memo[key] = out
+	return out
+
+## simfix4: a mark of the buildings standing (= of passability) for "until the world changes" memories, from saved
+## state only, so a loaded game remembers the same. Every placement brings a new last id (ids only grow) and every
+## removal lowers the count; both back to an earlier mark only when the same buildings stand again.
+func world_mark() -> int:
+	return (int(buildings.back().id) * 4096 + buildings.size()) if not buildings.is_empty() else 0
 
 ## QA-1: true if the ground around a footprint at (x, y) is a closed pocket (fewer than
 ## REACH_FLOOD_TILES tiles, 4-way flood, which equals the pathfinder's 8-way without corner
@@ -555,6 +693,12 @@ func deconstruct(id: int) -> String:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
 		return ""
+	# QA-2: housing with colonists in it at night (or in a storm) stays: removing it put six
+	# colonists out into the cold, all downed within 2 min.
+	if is_housing_kind(b.kind) and (night_call or cold_now):
+		var inside := _slots_used(id)
+		if inside > 0:
+			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
 	var store := int(def(b.kind).get("store", 0))
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
@@ -584,7 +728,7 @@ func set_workers(id: int, n: int) -> void:
 	while b.workers < want:
 		var pick = null
 		for a in agents:
-			if a.b == 0:
+			if a.b == 0 and Families.can_work(a):   # lane families: children don't take jobs
 				pick = a
 				break
 		if pick == null:
@@ -631,21 +775,35 @@ func _remove_building(b: Dictionary) -> void:
 	_by_id.erase(b.id)
 	_beds_tick = -1
 	_reach_memo.clear()
+	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
 
 # --- Tick ---------------------------------------------------------------------------
 
 func step(now: int) -> void:
 	tick = now
 	_paths_left = PATHS_PER_TICK
+	var t0 := 0
+	if prof_on:
+		t0 = Time.get_ticks_usec()
+		prof[0] = 0
+		prof[1] = 0
 	if now % 30 == 0:
 		_tick_regrow()
 		_tick_health()
 		_tick_ranches()
 		_tick_growth()
+		if prof_on:
+			prof[0] = Time.get_ticks_usec() - t0
 		_tick_s3()
+		if prof_on:
+			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
 	_tick_food()
+	var t1 := Time.get_ticks_usec() if prof_on else 0
 	for a in agents:
 		_tick_agent(a)
+	if prof_on:
+		prof[2] = Time.get_ticks_usec() - t1
+		prof[3] = Time.get_ticks_usec() - t0
 
 func _tick_food() -> void:
 	if agents.is_empty():
@@ -653,7 +811,7 @@ func _tick_food() -> void:
 	eat_timer -= 1
 	if eat_timer > 0:
 		return
-	eat_timer = maxi(1, Defs.EAT_INTERVAL / agents.size())
+	eat_timer = maxi(1, Defs.EAT_INTERVAL * 100 / (families.eat_weight(self) if families != null else agents.size() * 100))   # lane families: children eat less
 	if meal_credit > 0:
 		meal_credit -= 1          # the rest of a loaf / a cut of meat
 		hunger = maxi(0, hunger - 1)
@@ -677,14 +835,16 @@ func _tick_food() -> void:
 				return
 	hunger = mini(hunger + 1, agents.size() * 10)
 
-## Once a second: free beds + spare food (and nobody hungry) bank a second toward the next
-## settler; GROWTH_SECONDS[difficulty] banked = one arrives at the crate. Stalls (keeps the
-## banked time) whenever the conditions fail.
+## Once a second: free beds and nobody hungry bank growth_rate() points toward the next settler
+## (more with a food surplus); growth_target() banked = one arrives at the crate. Stalls (keeps
+## the banked points) whenever the conditions fail. `growth` is in points since simfix2 (an older
+## save's banked seconds read as points: a little progress lost, nothing breaks).
 func _tick_growth() -> void:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return
-	growth += 1
-	if growth < int(Defs.GROWTH_SECONDS[difficulty]):
+	growth += rate
+	if growth < growth_target():
 		return
 	growth = 0
 	var before := agents.size()
@@ -721,6 +881,9 @@ func _tick_regrow() -> void:
 		var e: Array = regrow[k]
 		regrow.erase(k)
 		var p := Defs.key_tile(k)
+		if ground.piles > 0 and ground.has_pile(k):   # lane hauling: no tree grows through a pile of logs
+			regrow[k] = [tick + Hauling.REGROW_DELAY, e[1], e[2]]
+			continue
 		if world.tile(p.x, p.y) == e[1] and not world.blocked.has(k):
 			world.set_tile(p.x, p.y, e[2])
 
@@ -811,6 +974,9 @@ func _move(a: Dictionary) -> void:
 		pct = pct * Defs.COLD_SLOW_PCT / 100
 	if a.down:
 		pct = pct * Defs.DOWN_SPEED_PCT / 100
+	if a.get("ls", 0) == Families.ELDER: pct = pct * Families.ELDER_WALK_PCT / 100   # lane families: elders walk slower
+	if a.carry >= 0:
+		pct = pct * Hauling.carry_pct(a) / 100   # lane hauling: heavy loads slow the carrier
 	if pct < 100:
 		sp = maxi(1, sp * pct / 100)
 	a.x = posmod(a.x + clampi(dx, -sp, sp), Defs.WORLD_W_SUB)
@@ -827,6 +993,7 @@ func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
 		return
+	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
 	if a.b != 0:
@@ -835,6 +1002,8 @@ func _think(a: Dictionary) -> void:
 			a.b = 0
 		else:
 			_think_worker(a, b)
+			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
+				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
 	_think_idle(a)
 
@@ -866,15 +1035,23 @@ func _think_carrying(a: Dictionary) -> void:
 				b.incoming[r] += n
 			a.task = {"k": "haul", "s": "dst", "from": -1, "to": b.id, "r": r, "n": n}
 			return
+	if Hauling.is_ground_res(r):      # lane hauling: nowhere takes it: set it down, it waits on the ground
+		ground.drop(self, r, a.amt, _agent_tile(a))
+		a.carry = -1
+		a.amt = 0
+		return
 	a.wait = 60
 
 func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	var d := def(b.kind)
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
-	if _avail_out_total(b) >= Defs.OUTPUT_CAP:
+	var on_ground: int = ground.owned_free(b.id) if ground.by_owner.has(b.id) else 0   # lane hauling
+	if _avail_out_total(b) + on_ground >= Defs.OUTPUT_CAP:
 		if not _haul_out(a, b, 1):
-			a.wait = 60
+			var gk: int = ground.find_haul(self, a, b.id) if on_ground > 0 else -1   # carry our own piles in
+			if gk < 0 or not ground.start_haul(self, a, gk):
+				a.wait = 60
 		return
 	if d.has("craft"):
 		Industry.think_craft(self, a, b)
@@ -883,7 +1060,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		var tk := _find_gather(b, d.gather, int(d.radius))
 		if tk < 0:
 			a.wait = 90
+			_check_exhausted(b)
 			return
+		b.erase("dry")
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
@@ -934,6 +1113,8 @@ func _think_idle(a: Dictionary) -> void:
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
+	if orders != null and orders.free_pick(self, a, 2):   # lane command: high-priority open work areas
+		return
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -962,13 +1143,21 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
+	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
+		return
 	if best != null and _haul_out(a, best, 1):
+		return
+	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
+	var gk: int = ground.find_haul(self, a)
+	if gk >= 0 and ground.start_haul(self, a, gk):
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	if Automation.idle_last(self, a):
+		return
+	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
@@ -1013,7 +1202,7 @@ func _find_grazer(b: Dictionary):
 	b.skip = keep
 	for c in creatures.list:
 		if c.k != Defs.Creature.GRAZER or c.hp <= 0 or c.s == "flee" or int(c.get("held", 0)) != 0 \
-				or skip.has(-int(c.id)):
+				or skip.has(-int(c.id)) or int(c.get("wall", 0)) > tick:
 			continue
 		var d := Defs.tile_dist(c0, Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
 		if d <= r and d < best_d:
@@ -1088,23 +1277,44 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 	return true
 
+## QA-2: a gatherer whose radius holds nothing left to gather, not even regrowing stumps or bushes
+## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
+## Called only when a worker found nothing (at most once per 3 s per worker).
+func _check_exhausted(b: Dictionary) -> void:
+	if int(b.get("dry", 0)) != 0 or gather_tiles(b.kind, b.x, b.y) > 0:
+		return
+	var what: String = GATHER_WORDS.get(b.kind, "resources")
+	var nm := String(def(b.kind).name).to_lower()
+	if gather_count(b.kind, b.x, b.y, false) > 0:
+		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
+		_event("Colonists can't reach any more %s around the %s: build a new one elsewhere." % [what, nm])
+		return
+	b["dry"] = 1
+	_event("The %s has run out of %s in range: build a new one elsewhere." % [nm, what])
+
 ## Nearest gatherable, unreserved tile around a building (fixed ring order = deterministic).
+## simfix4: tiles colonists can't walk to from the building (`_gather_reach`) are never tried; a tile whose search
+## failed anyway (a detour past the search area from where the worker stood) is skipped until the world changes
+## (`world_mark`, saved as a negative expiry), not retried every SKIP_TICKS.
 func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	var c := center(b)
 	var skip := {}
 	var keep: Array = []
+	var mark := -world_mark()
 	for e in b.skip:
-		if e[1] > tick:
+		if e[1] > tick or e[1] == mark:
 			skip[e[0]] = true
 			keep.append(e)
 	b.skip = keep
+	var reach := _gather_reach(b.kind, b.x, b.y, radius)
+	var w2 := 2 * radius + 1
 	for off: Vector2i in _rings(radius):
 		var x := c.x + off.x
 		var y := c.y + off.y
 		var tk := Defs.tkey(x, y)
-		if reserved.has(tk) or skip.has(tk):
+		if reserved.has(tk) or skip.has(tk) or reach[(off.y + radius) * w2 + off.x + radius] == 0:
 			continue
-		if types.has(world.tile(x, y)) and not world.blocked.has(tk):
+		if types.has(world.tile(x, y)) and not world.blocked.has(tk) and (civs == null or civs.owner_at(x, y) < 0):   # lane civs
 			return tk
 	return -1
 
@@ -1149,13 +1359,17 @@ func _go(a: Dictionary) -> void:
 	var aim := Vector2i.ZERO
 	match t.k:
 		"haul":
-			var bid: int = t.from if t.s == "src" else t.to
-			var b = _nearest_storage(a) if bid == 0 else building(bid)
-			if b == null:
-				_abort(a)
-				return
-			goals = _ring_goals(b)
-			aim = center(b)
+			if t.s == "src" and int(t.from) == -2:     # lane hauling: a pile on the ground
+				aim = Defs.key_tile(t.g)
+				goals = _tile_goals(aim, true)
+			else:
+				var bid: int = t.from if t.s == "src" else t.to
+				var b = _nearest_storage(a) if bid == 0 else building(bid)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
 		"gather", "farm":
 			if t.s == "go":
 				var p := Defs.key_tile(t.t)
@@ -1211,7 +1425,7 @@ func _go(a: Dictionary) -> void:
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
-	var path = Pathfind.find(world, _agent_tile(a), goals, aim)
+	var path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
 	if path == null and t.k == "shelter":
 		a.sh = 0                 # can't get there: huddle where you are until the call ends
 		t.w = true
@@ -1223,11 +1437,16 @@ func _go(a: Dictionary) -> void:
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
-				b.skip.append([t.t, tick + SKIP_TICKS])
+				b.skip.append([t.t, -world_mark()])     # simfix4: until the world changes (see _find_gather)
+		elif t.k == "haul" and t.s == "src" and int(t.from) == -2:
+			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
 		elif t.k == "herd" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
 				b.skip.append([-int(t.c), tick + SKIP_TICKS])
+			var gz = creatures.by_id(t.c) if creatures != null else null
+			if gz != null:
+				gz["wall"] = tick + Defs.GRAZER_WALL_TICKS   # QA-2: any ranch skips it; a new herd may spawn
 		_abort(a)
 		a.wait = 30
 		return
@@ -1288,7 +1507,7 @@ func building_status(b: Dictionary) -> String:
 		if not room:
 			return "storage full"
 	if d.has("gather") and gather_tiles(b.kind, b.x, b.y) == 0:
-		return "nothing in range"
+		return "unreachable" if gather_count(b.kind, b.x, b.y, false) > 0 else "nothing in range"   # simfix4
 	if b.kind == "farm" and b.field.is_empty():
 		return "no fields"
 	return ""
@@ -1311,7 +1530,7 @@ func _arrive(a: Dictionary) -> void:
 					_abort(a)
 					return
 				t.w = true
-				a.work = int(g[3]) * 100
+				a.work = (int(g[3]) - (Hauling.BUCK_TICKS if cur == T.FOREST else 0)) * 100   # lane hauling: then buck
 			else:
 				var b = building(t.b)
 				if b != null and a.carry >= 0:
@@ -1419,6 +1638,7 @@ func _work(a: Dictionary) -> void:
 		return                     # sitting it out
 	var prod := productivity()
 	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
+	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:
@@ -1435,6 +1655,9 @@ func _work(a: Dictionary) -> void:
 	t.w = false
 	match t.k:
 		"gather":
+			if t.s == "buck":                   # lane hauling: the felled trunk is cut into logs
+				_buck_done(a)
+				return
 			var p := Defs.key_tile(t.t)
 			var cur: int = world.tile(p.x, p.y)
 			var g = Defs.GATHER.get(cur)
@@ -1443,9 +1666,23 @@ func _work(a: Dictionary) -> void:
 				_end(a)
 				return
 			_harvest_tile(p, cur)
+			produced[g[0]] += g[1]
+			if Hauling.is_ground_res(int(g[0])):   # lane hauling: too big for the hands: it lands on the ground
+				var trunk: bool = cur == T.FOREST
+				var gk: int = ground.drop(self, Hauling.TRUNK if trunk else int(g[0]), int(g[1]), p, int(t.b),
+					Hauling.fall_dir(_agent_tile(a), p))
+				t.g = gk
+				if trunk:
+					ground.reserve(gk, int(g[1]))  # ours to cut: a few more hits
+					t.rs = int(g[1])
+					t.s = "buck"
+					t.w = true
+					a.work = Hauling.BUCK_TICKS * 100
+				else:
+					_take_yield(a)
+				return
 			a.carry = g[0]
 			a.amt = g[1]
-			produced[g[0]] += g[1]
 			t.s = "back"
 		"farm":
 			var p := Defs.key_tile(t.t)
@@ -1494,6 +1731,13 @@ func _work(a: Dictionary) -> void:
 		"douse":
 			Hazards.douse(self, a, building(t.b))
 			_end(a)
+		"haul":                                # lane hauling: a trunk cut where it lay; now pick the logs up
+			if t.get("buck", false):
+				t.buck = false
+				ground.buck(int(t.g))
+				ground.pickup(self, a)
+			else:
+				_end(a)
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
 
@@ -1502,15 +1746,10 @@ func _work(a: Dictionary) -> void:
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
-	var mill := false
-	var bakery := false
 	for b in buildings:
-		if b.done and b.workers > 0:
-			if b.kind == "mill":
-				mill = true
-			elif b.kind == "bakery":
-				bakery = true
-	return mill and bakery
+		if b.done and b.workers > 0 and b.kind == "mill":
+			return true   # QA-2: a staffed mill alone (bread was never made: the bakery came 10th)
+	return false
 
 ## A gatherable tile was used up: change it and schedule regrowth where it applies.
 func _harvest_tile(p: Vector2i, cur: int) -> void:
@@ -1524,7 +1763,9 @@ func _harvest_tile(p: Vector2i, cur: int) -> void:
 
 ## The hero gathered a tile by hand: changes the tile and returns the yield [res, n] (stage 2:
 ## the Sim puts it in the hero's pack, not the stockpile). [] if nothing there.
-func hero_harvest(p: Vector2i) -> Array:
+## Lane hauling: trees, rock and boulders land on the ground instead (a trunk falling away from `from`, stone
+## chunks) and this returns [] (Sim._tick_hero_gather goes on to cut the trunk and pick the pile up).
+func hero_harvest(p: Vector2i, from: Vector2i = Vector2i(-1, -1)) -> Array:
 	var cur: int = world.tile(p.x, p.y)
 	var g = Defs.GATHER.get(cur)
 	if g == null:
@@ -1534,10 +1775,51 @@ func hero_harvest(p: Vector2i) -> Array:
 		_drop_task_on_tile(tk)
 	_harvest_tile(p, cur)
 	produced[g[0]] += int(g[1])
+	if Hauling.is_ground_res(int(g[0])):
+		ground.drop(self, Hauling.TRUNK if cur == T.FOREST else int(g[0]), int(g[1]), p, 0,
+			Hauling.fall_dir(from if from.x >= 0 else p, p))
+		return []
 	return [int(g[0]), int(g[1])]
+
+## Lane hauling: what a gatherer just cut or mined lies at task.g. Ordered people (b 0) pick it up by hand
+## and carry it to storage as before (Orders: "haul it as normal"); workers leave it on the ground as their
+## building's output (they haul it at OUTPUT_CAP; idle colonists haul it any time).
+func _take_yield(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var gk: int = int(t.get("g", -1))
+	var gp = ground.get_pile(gk)
+	if int(t.b) != 0 or gp == null:
+		_end(a)
+		return
+	var r := Hauling.res_of(int(gp[Hauling.K]))
+	var got := ground.take(gk, mini(Defs.CARRY_MAX, ground.free_units(gk)))
+	if got <= 0:
+		_end(a)
+		return
+	a.carry = r
+	a.amt = got
+	t.s = "back"
+
+## Lane hauling: a gatherer finished cutting its felled trunk into logs.
+func _buck_done(a: Dictionary) -> void:
+	var t: Dictionary = a.task
+	var gk: int = int(t.get("g", -1))
+	ground.unreserve(gk, int(t.get("rs", 0)))
+	t.rs = 0
+	t.s = "cut"
+	ground.buck(gk)
+	_take_yield(a)
 
 func _pickup(a: Dictionary) -> void:
 	var t: Dictionary = a.task
+	if int(t.from) == -2:                      # lane hauling: off the ground; a trunk is cut into logs first
+		var gp = ground.get_pile(int(t.g))
+		if t.get("buck", false) and gp != null and int(gp[Hauling.K]) == Hauling.TRUNK:
+			t.w = true
+			a.work = Hauling.BUCK_TICKS * 100
+			return
+		ground.pickup(self, a)
+		return
 	var r: int = t.r
 	var n: int = t.n
 	var take := 0
@@ -1607,6 +1889,8 @@ func _release(a: Dictionary) -> void:
 				if t.s == "src" and t.from != -1:
 					if t.from == 0:
 						stock_reserved[t.r] -= t.n
+					elif t.from == -2:
+						ground.unreserve(int(t.g), int(t.get("rs", 0)))   # lane hauling
 					else:
 						var b = building(t.from)
 						if b != null:
@@ -1615,6 +1899,8 @@ func _release(a: Dictionary) -> void:
 			"gather", "farm":
 				if t.has("t") and reserved.get(t.t, -1) == a.id:
 					reserved.erase(t.t)
+				if t.get("s", "") == "buck":
+					ground.unreserve(int(t.g), int(t.get("rs", 0)))   # lane hauling: the trunk waits for anyone
 			"mill":
 				if t.get("w", false):
 					var b = building(t.b)

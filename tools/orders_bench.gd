@@ -9,7 +9,9 @@ extends SceneTree
 ##   ORDERS BENCH <scenario> pop=<N> avg_us=<x> worst_us=<y> median      (median of the runs' avg and worst)
 ## Scenarios: base (no orders), ordered_half (half the colonists get one "area" order over the forest/rock
 ## patch near home with the most gatherable tiles), ordered_sparse (the same over a ~35%-gatherable patch), idle_hold (everyone ordered to walk to a plain ground tile
-## near home, then standing in hold). Orders are enqueued once, right after warm-up. Per-run lines also give
+## near home, then standing in hold), unreach_area (lane orders2: half the colonists get an "area" order over a 4 x 4
+## forest patch ringed by water near home, so the only search fails: before the sliced search that was one
+## ~64 ms tick). `-- --only=<scenario>[,<scenario>]` runs just those (base always available). Orders are enqueued once, right after warm-up. Per-run lines also give
 ## slow_ticks= (ticks over SLOW_US) and, for area orders, open_side= (patch tiles with a passable neighbour). Wall-clock numbers are
 ## only good for relative comparison on the same machine.
 
@@ -35,7 +37,16 @@ func _initialize() -> void:
 	print("ORDERS BENCH tree has_orders=%s" % str(has_orders))
 	var scenarios := ["base"]
 	if has_orders:
-		scenarios += ["ordered_half", "ordered_sparse", "idle_hold"]
+		scenarios += ["ordered_half", "ordered_sparse", "idle_hold", "unreach_area"]
+		if probe.get("orders") != null and probe.orders.has_method("free_pick"):
+			scenarios += ["three_areas"]    # lane integ3: three open 64 x 64 areas (chop, mine, clear) made in one tick
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			var keep: Array = []
+			for sc in arg.substr(7).split(","):
+				if scenarios.has(sc):
+					keep.append(sc)
+			scenarios = keep
 	for pop in POPS:
 		for sc in scenarios:
 			var avgs: Array = []
@@ -65,6 +76,31 @@ func _run(sc: String, pop: int) -> Array:
 		# _order: Commands.order does not exist on the base tree (a direct call would not parse there).
 		s.enqueue(_order(s.tick, "area", ids, a.x, a.y, a.x + AREA_SIDE - 1, a.y + AREA_SIDE - 1))
 		info = " ordered=%d area=%d,%d gatherable=%d open_side=%d reach=%s" % [ids.size(), a.x, a.y, a.z, _open_side(s, a), str(_reach(s, a))]
+	elif sc == "unreach_area":
+		var ids: Array = []
+		for i in c.agents.size() / 2:
+			ids.append(int(c.agents[i].id))
+		var w := _moat(s)
+		s.enqueue(_order(s.tick, "area", ids, w.x + 1, w.y + 1, w.x + 4, w.y + 4))
+		info = " ordered=%d moat=%d,%d" % [ids.size(), w.x, w.y]
+	elif sc == "three_areas":
+		var h: Vector2i = c.home
+		var kinds := ["chop", "mine", "clear"]
+		var cs := Defs.CHUNK_SIZE
+		for i in 3:
+			var x0 := posmod(h.x - 96 + i * 64, Defs.WORLD_W)
+			var y0 := clampi(h.y - 32, 0, Defs.WORLD_H - 64)
+			var ex = s.get("explore")
+			if ex != null:                    # all explored: the scan lists every fitting tile (worst case)
+				for cy in range(y0 / cs, (y0 + 63) / cs + 1):
+					for cx in range(x0 / cs, (x0 + 63) / cs + 1):
+						ex.masks[cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)] = -1
+			var cmd := _order(s.tick, "area", [], x0, y0, x0 + 63, y0 + 63)
+			cmd["kind"] = kinds[i]
+			cmd["open"] = 1
+			cmd["prio"] = 1
+			s.enqueue(cmd)
+		info = " areas=3x64x64"
 	elif sc == "idle_hold":
 		var ids: Array = []
 		for a in c.agents:
@@ -74,22 +110,35 @@ func _run(sc: String, pop: int) -> Array:
 		info = " ordered=%d ground=%d,%d" % [ids.size(), g.x, g.y]
 	var worst := 0
 	var slow := 0
+	var first := -1
 	var t0 := Time.get_ticks_usec()
 	for i in TIMED:
 		var t1 := Time.get_ticks_usec()
 		s.step()
 		var dt := Time.get_ticks_usec() - t1
+		if first < 0:
+			first = dt                        # the tick the enqueued orders apply in
 		worst = maxi(worst, dt)
 		if dt > SLOW_US:
 			slow += 1
 	var avg := float(Time.get_ticks_usec() - t0) / float(TIMED)
-	info += " slow_ticks=%d" % slow
+	info += " slow_ticks=%d first_tick_us=%d" % [slow, first]
+	if sc == "three_areas":
+		var listed := 0
+		for id in s.orders.areas:
+			listed += s.orders.areas[id].left.size()
+		info += " areas_left=%d listed_now=%d" % [s.orders.areas.size(), listed]
 	if sc != "base":
 		var kinds := {}
 		for id in s.orders.by_agent:
 			var k := String(s.orders.by_agent[id].get("k", "?"))
 			kinds[k] = int(kinds.get(k, 0)) + 1
 		info += " end_orders=%s" % str(kinds)
+	if sc == "unreach_area":
+		var dropped := false
+		for e in s.events:
+			dropped = dropped or String(e).findn("can't be reached") >= 0
+		info += " dropped=%s areas_left=%d" % [str(dropped), s.orders.areas.size()]
 	return [avg, worst, c.population(), info]
 
 # --- Setup (the busy colony of tests/test_stage2.gd _pop_cost) --------------------------------------
@@ -221,6 +270,33 @@ func _ground(s) -> Vector2i:
 		var cur: int = s.world.tile(x, y)
 		if s.world.passable(x, y) and not Defs.GATHER.has(cur) and cur != T.RIPE:
 			return Vector2i(posmod(x, Defs.WORLD_W), y)
+	return h
+
+## A 6 x 6 window 10+ tiles from home with no building and nobody in it, made into a water ring round a 4 x 4
+## forest patch (nobody can reach it). Returns the window's top-left.
+func _moat(s) -> Vector2i:
+	var h: Vector2i = s.colony.home
+	var at := {}
+	for a in s.colony.agents:
+		at[Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)] = true
+	for off: Vector2i in Colony._rings(40):
+		if maxi(absi(off.x), absi(off.y)) < 10:
+			continue
+		var ok := true
+		for y in range(h.y + off.y - 1, h.y + off.y + 7):
+			for x in range(h.x + off.x - 1, h.x + off.x + 7):
+				var k := Defs.tkey(x, y)
+				if s.world.blocked.has(k) or at.has(k):
+					ok = false
+		if not ok:
+			continue
+		var x0: int = h.x + off.x
+		var y0: int = h.y + off.y
+		for y in range(y0, y0 + 6):
+			for x in range(x0, x0 + 6):
+				var inner := x > x0 and x < x0 + 5 and y > y0 and y < y0 + 5
+				s.world.set_tile(x, y, Defs.Terrain.FOREST if inner else Defs.Terrain.WATER)
+		return Vector2i(posmod(x0, Defs.WORLD_W), y0)
 	return h
 
 ## Commands.order through an untyped reference, so this file still parses on a tree without orders.

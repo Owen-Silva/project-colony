@@ -3,6 +3,7 @@ extends RefCounted
 ## Pure data + rules: no nodes, no RNG, no wall-clock. Saved through to_dict / from_dict (JSON-safe).
 
 const Defs = preload("res://sim/defs.gd")
+const Hauling = preload("res://sim/hauling.gd")
 
 ## Ordered so every node's prereqs come earlier. col = depth in the tree screen, row = lane.
 const NODES := [
@@ -12,6 +13,8 @@ const NODES := [
 		"desc": "Wells help colonists put out fires nearby.", "col": 0, "row": 5},
 	{"id": "work_orders", "name": "Work orders", "cost": 30, "req": [], "kinds": [], "rule": "work_orders", "effect": "",
 		"desc": "Set production targets and priorities for buildings.", "col": 0, "row": 3},
+	{"id": "carts", "name": "Hand carts", "cost": 20, "req": [], "kinds": [], "rule": "", "effect": "carts",
+		"desc": "Haulers push hand carts: three times the load per trip off the ground, and it feels lighter.", "col": 0, "row": 4},
 	{"id": "smelting", "name": "Smelting", "cost": 40, "req": ["mining"], "kinds": ["smelter"], "rule": "", "effect": "",
 		"desc": "Smelt iron ore with coal into iron.", "col": 1, "row": 0},
 	{"id": "better_tools", "name": "Better tools", "cost": 40, "req": ["mining"], "kinds": [], "rule": "", "effect": "tools",
@@ -42,6 +45,7 @@ const EFFECT_PCT := {
 	"tools": Defs.TOOLS_PCT, "deep_mining": Defs.DEEP_MINING_PCT, "blast_furnace": Defs.BLAST_FURNACE_PCT,
 	"long_wires": Defs.LONG_WIRES_PCT, "big_storage": Defs.BIG_STORAGE_PCT,
 	"maintenance": 200,   # wear builds at 100/200 = half speed
+	"carts": Hauling.CART_PCT,   # lane hauling: carry per trip off the ground (sim/hauling.gd carry_cap)
 }
 
 var done: Dictionary = {}       # id -> true (researched); read it through unlocked(id)

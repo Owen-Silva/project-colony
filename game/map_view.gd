@@ -10,6 +10,21 @@ extends Control
 ## shader (map.gdshader). Edits re-blit only the touched chunk (World.map_dirty).
 ## The region cache (`regions`, class Regions below) and the marks layer (`draw_marks`) are
 ## shared with the minimap (game/minimap.gd).
+##
+## Fog of exploration (sim/explore.gd, DESIGN "Map: explored only"): only explored land is drawn, as it
+## looked when last seen. Each region also holds an RG8 fog image (one texel per 4x4-tile vision cell:
+## explored, live) drawn by a second pass of map.gdshader over the terrain: unexplored = parchment with a
+## burnt, ink-lined, dithered edge; remembered = washed toward the paper; live = full colour. That pass
+## shades each pixel once outside the coast: unbuilt regions in view get one deep-fog rect, built ones
+## their chunk runs (Regions.fog_runs: uniform chunks as flat 1x1 textures, fully live ones skipped); a
+## parchment underlay goes under the terrain of mixed runs only (the coast can uncover unblitted tiles).
+## Changes arrive as chunk keys (explore.fog_dirty / view_chunks) and only those cells / chunks are redone.
+##
+## Waypoints (sim/explore.gd, DESIGN "Waypoints"): a pixel-art pin per visible waypoint (draw_waypoints, in the
+## shared marks layer under the hero; the minimap pins off-rect ones to its edge with an arrow), names next to
+## the pins from 1 px per tile, and a list on the left (WaypointPanel: colour, name, distance, hide, edit,
+## click = centre on it). main.gd sets `wp_dialog` (ui/waypoint_dialog.gd) and calls waypoint_right_click.
+## Left column (below the HUD's clock card): power toggle, its legend, the waypoint list (_layout_ui).
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -49,6 +64,19 @@ const DEP_ID := 40
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
+const Explore = preload("res://sim/explore.gd")
+const Commands = preload("res://sim/commands.gd")
+const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
+const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
+const FOG_N := FOG_CELLS + 2                # + a 1-cell apron each side (neighbours' edge cells)
+const FOG_SRC := Rect2(1, 1, FOG_CELLS, FOG_CELLS)
+## Fog draw kinds of a region's chunks (Regions.fog_runs, cached in reg[7]), from the chunk bits in reg[6].
+const FOG_DEEP := 0                         # no explored cell within reach: flat parchment
+const FOG_MIXED := 1                        # anything else: the shader filters the region's fog image
+const FOG_LIVE := 2                         # every cell within reach explored and live (alpha 0: not drawn)
+const FOG_REM := 3                          # every cell within reach explored, none live (a flat wash)
+const FOG_ST_W := CHUNKS_PER_REGION + 2     # chunk-bits grid side (the region's chunks + a 1-chunk ring)
+const VOID := Color("#2a1f26")              # beyond the poles (the map clamps its centre to the world's rows)
 
 var sim
 var ppt := 3.0                 # screen px per tile
@@ -68,8 +96,38 @@ var _power_legend: Label
 var _zi := 3
 var _terrain: Control
 var _overlay: Control
+var _fogbg: Control
+var _fog: Control
+var _fog_mat: ShaderMaterial
+var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
 var _hint: Label
 static var _tex := {}
+
+# --- Waypoints UI ---
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const WP_PANEL_W := 150.0           # art px (x HUD scale), clamped left of the health bar
+const WP_ROW_H := 13.0              # art px per list row
+const WP_ROW_SEP := 1.0             # art px between rows
+## ui/waypoint_dialog.gd (set by main.gd): open_new(sim, x, y) / open_edit(sim, id). null = New / Edit do nothing.
+var wp_dialog = null
+var _wp_panel: PanelContainer
+var _wp_scroll: ScrollContainer
+var _wp_rows: VBoxContainer         # one Button per waypoint (name "WaypointRows"; waypoint_rows() counts them)
+var _wp_empty: Label
+var _wp_ver := -1                   # explore.version the rows were checked against
+var _wp_sim = null
+var _row_ids := PackedInt32Array()
+var _row_cols := PackedInt32Array()
+var _row_x := PackedInt32Array()
+var _row_y := PackedInt32Array()
+var _row_hidden := PackedByteArray()
+var _row_names := PackedStringArray()
+var _row_dist := PackedInt32Array()
+var _row_parts: Array = []          # per row: [row Button, swatch Control, name Label, distance Label, eye TextureButton]
+var _laid_for := Vector2(-1, -1)    # viewport size the left column / hint were laid out for
+var _laid_top := -1.0
+var _laid_legend := false
+var _hud_card: Control              # the survival HUD's clock card (found duck-typed via main)
 
 func _ready() -> void:
 	# Anchors AND offsets: set_anchors_preset() alone keeps the current rect (zero here, as the
@@ -77,10 +135,17 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE     # main.gd routes all map input
 	var bg := ColorRect.new()
-	bg.color = UNEXPLORED
+	bg.color = VOID
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
+	_fog_mat = make_fog_material()
+	_fogbg = Control.new()          # parchment under the terrain of mixed chunks (Regions.draw_fog under)
+	_fogbg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fogbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fogbg.material = _fog_mat
+	_fogbg.draw.connect(_draw_fogbg)
+	add_child(_fogbg)
 	_terrain = Control.new()
 	_terrain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_terrain.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -90,24 +155,33 @@ func _ready() -> void:
 	_terrain.material = mat
 	_terrain.draw.connect(_draw_terrain)
 	add_child(_terrain)
+	_fog = Control.new()
+	_fog.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_fog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fog.material = _fog_mat
+	_fog.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR     # smooth cell edges
+	_fog.draw.connect(_draw_fog)
+	add_child(_fog)
 	_overlay = Control.new()
 	_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
 	_hint = Label.new()
-	_hint.text = "MAP   WASD / drag: pan   wheel: zoom   click a building: open it   B: build (zoomed in)   C: colony   H: hero   M / Esc: close"
+	_hint.text = HINT_TEXT
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hint.add_theme_font_size_override("font_size", 13)
 	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hint.add_theme_constant_override("outline_size", 3)
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_hint)
-	# Top right, under the resource bar (the build bar covers the bottom edge).
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
-	_hint.offset_top = 36
+	# Bottom right, three short lines right of the pack box (integ4: top right it ran under the resource bar
+	# at 720p and 1080p and could not be read).
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	# Stage 3: power overlay toggle (top left, under the resource bar) + its legend line, in a
-	# full-screen holder that lets every other click through to main's map input.
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	# Left column below the HUD's clock card (_layout_ui): power overlay toggle + its legend line, then
+	# the waypoint list, in a full-screen holder that lets every other click through to main's map input.
 	var pui := Control.new()
 	pui.name = "PowerUI"
 	pui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -120,7 +194,6 @@ func _ready() -> void:
 	_power_btn.focus_mode = Control.FOCUS_NONE
 	_power_btn.theme = GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 	_power_btn.theme_type_variation = &"GameButton"
-	_power_btn.position = Vector2(8, 36)
 	_power_btn.toggled.connect(set_power_overlay)
 	pui.add_child(_power_btn)
 	_power_legend = Label.new()
@@ -131,8 +204,93 @@ func _ready() -> void:
 	_power_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_power_legend.visible = false
 	pui.add_child(_power_legend)
+	_build_wp_panel(pui)
+	_layout_ui()
+
+## The waypoint list (left column): header + "+ New (B)", then one row per waypoint in a ScrollContainer.
+func _build_wp_panel(holder: Control) -> void:
+	_wp_panel = PanelContainer.new()
+	_wp_panel.name = "WaypointPanel"
+	GameTheme.apply(_wp_panel)
+	_wp_panel.theme_type_variation = &"GamePanel"
+	_wp_panel.mouse_filter = Control.MOUSE_FILTER_STOP     # clicks on the list never reach the map
+	holder.add_child(_wp_panel)
+	var vb := VBoxContainer.new()
+	GameTheme.set_sep(vb, 3)
+	_wp_panel.add_child(vb)
+	var head := HBoxContainer.new()
+	GameTheme.set_sep(head, 2)
+	vb.add_child(head)
+	var title := Label.new()
+	title.text = "Waypoints"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	head.add_child(title)
+	var nb := Button.new()
+	nb.name = "NewWaypoint"
+	nb.text = "+ New (B)"
+	nb.theme_type_variation = &"GameButton"
+	nb.focus_mode = Control.FOCUS_NONE
+	nb.pressed.connect(_on_wp_new)
+	head.add_child(nb)
+	_wp_empty = Label.new()
+	_wp_empty.text = "None yet.
+Right-click the map."     # two fixed lines (no autowrap: exact min height)
+	_wp_empty.modulate = Color(1, 1, 1, 0.7)
+	vb.add_child(_wp_empty)
+	_wp_scroll = ScrollContainer.new()
+	_wp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_wp_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(_wp_scroll)
+	_wp_rows = VBoxContainer.new()
+	_wp_rows.name = "WaypointRows"
+	_wp_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(_wp_rows, int(WP_ROW_SEP))
+	_wp_scroll.add_child(_wp_rows)
+	_wp_scroll.visible = false
 
 static var _palette_tex: ImageTexture
+
+## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
+static func make_fog_material() -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://game/map.gdshader")
+	m.set_shader_parameter(&"mode", 1)
+	m.set_shader_parameter(&"world_w", float(Defs.WORLD_W))
+	m.set_shader_parameter(&"uv_per_tile", float(FOG_CELLS) / float(FOG_N) / float(REGION))
+	m.set_shader_parameter(&"paper", P.PARCHMENT[2])
+	m.set_shader_parameter(&"paper_dark", P.PARCHMENT[1])
+	m.set_shader_parameter(&"paper_burn", P.PARCHMENT[0])
+	m.set_shader_parameter(&"ink", P.INK_SOFT)
+	m.set_shader_parameter(&"faded", Color(P.CANVAS[2], 0.34))
+	return m
+
+## Per frame: where the view is (the fog's patterns are anchored to the world). px = dither block size.
+## Only changed values are sent: `last` = the caller's PackedFloat32Array(4) of what it sent last
+static func set_fog_view(m: ShaderMaterial, last: PackedFloat32Array, view_size: Vector2, cx: float, cy: float, p_ppt: float, px: float) -> void:
+	var ox := cx - view_size.x * 0.5 / p_ppt
+	var oy := cy - view_size.y * 0.5 / p_ppt
+	if ox != last[0] or oy != last[1] or p_ppt != last[2] or px != last[3]:
+		m.set_shader_parameter(&"block0", Vector2(roundf(ox * p_ppt / px), roundf(oy * p_ppt / px)))
+	if ox != last[0] or oy != last[1]:
+		last[0] = ox
+		last[1] = oy
+		m.set_shader_parameter(&"origin", Vector2(ox, oy))
+	if p_ppt != last[2]:
+		last[2] = p_ppt
+		m.set_shader_parameter(&"ppt", p_ppt)
+	if px != last[3]:
+		last[3] = px
+		m.set_shader_parameter(&"px", px)
+
+## The parchment backdrop: one rect over the world's rows in view (fog texture of zeros = unexplored).
+## Only for a view without a region cache (the minimap before setup); Regions.draw_fog covers every
+## region in view itself (unbuilt ones as deep fog), so the fog is shaded once per pixel.
+static func draw_fog_backdrop(ci: CanvasItem, view_size: Vector2, cy: float, p_ppt: float) -> void:
+	var top := maxf(0.0, view_size.y * 0.5 - cy * p_ppt)
+	var bottom := minf(view_size.y, view_size.y * 0.5 + (Defs.WORLD_H - cy) * p_ppt)
+	if bottom > top:
+		ci.draw_texture_rect(Regions.fog_flat(FOG_DEEP), Rect2(0.0, top, view_size.x, bottom - top), false)
 
 ## The 256x1 terrain palette (id -> colour, 255 and unknown ids = UNEXPLORED), built once.
 static func palette_texture() -> ImageTexture:
@@ -144,6 +302,7 @@ static func palette_texture() -> ImageTexture:
 		for i in DEP_COLORS.size():
 			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
 		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
+		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
 		_palette_tex = ImageTexture.create_from_image(img)
 	return _palette_tex
 
@@ -254,18 +413,301 @@ func toggle_power_overlay() -> void:
 
 func update_frame(_delta: float) -> void:
 	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
+	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
+	_fogbg.queue_redraw()
+	_fog.queue_redraw()
 	if power_overlay and _power_legend != null and sim != null and "power" in sim.colony:
 		_power_legend.text = PowerOverlay.summary(sim)
-		_power_legend.position = Vector2(8, 36 + _power_btn.size.y + 4)
+	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
+		_layout_ui()
+	_update_wp_list()
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
+
+# --- Left column, hint, waypoint list --------------------------------------------------------
+
+## Top of the left column: 4 art px below the survival HUD's clock card (main.hud_survival._card, found
+## duck-typed: map_view -> map_layer -> main; the card is ~145-150 px tall and covers the old y = 36),
+## else 80 art px.
+func _left_top() -> float:
+	var k := float(GameTheme.scale_for(get_viewport_rect().size))
+	if _hud_card != null and not is_instance_valid(_hud_card):
+		_hud_card = null
+	if _hud_card == null:
+		var layer := get_parent()
+		var m = layer.get_parent() if layer != null else null
+		var hud = m.get(&"hud_survival") if m != null else null
+		var card = hud.get(&"_card") if hud != null else null
+		if card is Control:
+			_hud_card = card
+	if _hud_card != null:
+		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
+	return 80.0 * k
+
+## Lays out the left column (the hint sits bottom right by its anchors) at x = 8:
+## the power toggle, its legend when shown, then the waypoint list down to
+## the bottom margin (8 art px), never wider than the gap left of the health bar (centre - 131 art px - 8).
+## Re-run by update_frame when the viewport size, the legend's visibility or the card's bottom changes.
+func _layout_ui() -> void:
+	var vs := get_viewport_rect().size
+	var ki := GameTheme.scale_for(vs)
+	var k := float(ki)
+	_laid_for = vs
+	_laid_legend = _power_legend.visible
+	_laid_top = _left_top()
+	var x := 8.0
+	var y := _laid_top
+	_power_btn.theme = GameTheme.get_theme(ki)
+	_power_btn.position = Vector2(x, y)
+	_power_btn.reset_size()
+	y += _power_btn.size.y + 4.0 * k
+	if _power_legend.visible:
+		_power_legend.position = Vector2(x, y)
+		_power_legend.reset_size()
+		y += _power_legend.size.y + 4.0 * k
+	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
+	var n := _wp_rows.get_child_count()
+	_wp_empty.visible = n == 0
+	_wp_scroll.visible = n > 0
+	_wp_scroll.custom_minimum_size = Vector2.ZERO
+	var chrome := _wp_panel.get_combined_minimum_size().y
+	var sh := 0.0
+	if n > 0:
+		sh = clampf(_wp_rows.get_combined_minimum_size().y, 0.0, maxf(0.0, vs.y - 8.0 * k - y - chrome))
+	_wp_scroll.custom_minimum_size = Vector2(0, sh)
+	_wp_panel.position = Vector2(x, y)
+	_wp_panel.size = Vector2(w, chrome + sh)
+
+## Rows follow sim.explore.waypoints: nothing happens unless explore.version moved (then rows are compared
+## field by field and only a changed id list rebuilds them); distances re-text only when the rounded value changes.
+func _update_wp_list() -> void:
+	var ex = sim_explore(sim)
+	if ex == null:
+		if _wp_rows.get_child_count() > 0:
+			_rebuild_rows([])
+		return
+	if ex.version != _wp_ver or sim != _wp_sim:
+		_wp_ver = ex.version
+		_wp_sim = sim
+		_sync_rows(ex.waypoints)
+	if _row_ids.is_empty():
+		return
+	var hx := floorf(sim.hero_x / float(Defs.SUB)) + 0.5
+	var hy := floorf(sim.hero_y / float(Defs.SUB)) + 0.5
+	var wps: Array = ex.waypoints
+	for i in _row_ids.size():
+		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
+		if d != _row_dist[i]:
+			_row_dist[i] = d
+			(_row_parts[i][3] as Label).text = "%d t" % d
+
+func _sync_rows(wps: Array) -> void:
+	var n := wps.size()
+	if n != _row_ids.size():
+		_rebuild_rows(wps)
+		return
+	for i in n:
+		if int(wps[i].id) != _row_ids[i]:
+			_rebuild_rows(wps)
+			return
+	for i in n:
+		var w: Dictionary = wps[i]
+		var parts: Array = _row_parts[i]
+		if w.name != _row_names[i]:
+			_row_names[i] = w.name
+			(parts[2] as Label).text = w.name
+		if int(w.color) != _row_cols[i]:
+			_row_cols[i] = int(w.color)
+			(parts[1] as Control).set_meta(&"col", int(w.color))
+			(parts[1] as Control).queue_redraw()
+		var hid := 1 if w.hidden else 0
+		if hid != _row_hidden[i]:
+			_row_hidden[i] = hid
+			_style_row_hidden(parts, w.hidden)
+		if int(w.x) != _row_x[i] or int(w.y) != _row_y[i]:
+			_row_x[i] = int(w.x)
+			_row_y[i] = int(w.y)
+			_row_dist[i] = -1
+
+func _rebuild_rows(wps: Array) -> void:
+	for ch in _wp_rows.get_children():
+		_wp_rows.remove_child(ch)
+		ch.queue_free()
+	var n := wps.size()
+	_row_ids.resize(n)
+	_row_cols.resize(n)
+	_row_x.resize(n)
+	_row_y.resize(n)
+	_row_dist.resize(n)
+	_row_hidden.resize(n)
+	_row_names.resize(n)
+	_row_parts.resize(n)
+	for i in n:
+		var w: Dictionary = wps[i]
+		_row_ids[i] = int(w.id)
+		_row_cols[i] = int(w.color)
+		_row_x[i] = int(w.x)
+		_row_y[i] = int(w.y)
+		_row_dist[i] = -1
+		_row_hidden[i] = 1 if w.hidden else 0
+		_row_names[i] = w.name
+		_row_parts[i] = _make_row(w)
+	_layout_ui()
+
+## One list row: a WorldListItem button (click = centre the map on the waypoint) holding the colour pin,
+## the name (ellipsis), the distance from the hero, the hide/show eye and the edit pencil.
+func _make_row(w: Dictionary) -> Array:
+	var id := int(w.id)
+	var row := Button.new()
+	row.theme_type_variation = &"WorldListItem"
+	row.focus_mode = Control.FOCUS_NONE
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(row, Vector2(0, WP_ROW_H))
+	row.pressed.connect(_on_wp_row.bind(id))
+	_wp_rows.add_child(row)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.anchor_right = 1.0
+	hb.anchor_bottom = 1.0
+	GameTheme.set_sep(hb, 2)
+	row.add_child(hb)
+	var pad := Control.new()
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(pad, Vector2(1, 0))
+	hb.add_child(pad)
+	var sw := Control.new()
+	sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_min(sw, _WP_SMALL_SIZE)
+	sw.set_meta(&"col", int(w.color))
+	sw.draw.connect(_draw_swatch.bind(sw))
+	hb.add_child(sw)
+	var nm := Label.new()
+	nm.text = w.name
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hb.add_child(nm)
+	var dl := Label.new()
+	dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	dl.modulate = Color(1, 1, 1, 0.7)
+	hb.add_child(dl)
+	var eye := _glyph_button(id, "Eye")
+	eye.pressed.connect(_on_wp_eye.bind(id))
+	hb.add_child(eye)
+	var ed := _glyph_button(id, "Edit")
+	ed.texture_normal = _glyph(4)
+	ed.texture_hover = _glyph(5)
+	ed.texture_pressed = _glyph(5)
+	ed.tooltip_text = "Edit"
+	ed.pressed.connect(_on_wp_edit.bind(id))
+	hb.add_child(ed)
+	var parts := [row, sw, nm, dl, eye]
+	_style_row_hidden(parts, w.hidden)
+	return parts
+
+func _glyph_button(_id: int, nm: String) -> TextureButton:
+	var b := TextureButton.new()
+	b.name = nm
+	b.focus_mode = Control.FOCUS_NONE
+	b.ignore_texture_size = true
+	b.stretch_mode = TextureButton.STRETCH_SCALE
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_min(b, Vector2(_glyph(0).get_size()) if nm == "Eye" else Vector2(_glyph(4).get_size()))
+	return b
+
+func _style_row_hidden(parts: Array, hid: bool) -> void:
+	var dim := Color(1, 1, 1, 0.45 if hid else 1.0)
+	(parts[1] as Control).modulate = dim
+	(parts[2] as Control).modulate = dim
+	var eye: TextureButton = parts[4]
+	eye.texture_normal = _glyph(2 if hid else 0)
+	eye.texture_hover = _glyph(3 if hid else 1)
+	eye.texture_pressed = eye.texture_hover
+	eye.tooltip_text = "Show on the map" if hid else "Hide from the map"
+
+func _draw_swatch(sw: Control) -> void:
+	var tex := _wp_atlas()
+	var src: Rect2 = _wp_src[2]
+	var s := maxf(1.0, floorf(sw.size.y / src.size.y))
+	var r := Rect2(((sw.size - src.size * s) * 0.5).round(), src.size * s)
+	sw.draw_texture_rect_region(tex, r, src, _wp_color(int(sw.get_meta(&"col", 0))))
+	sw.draw_texture_rect_region(tex, r, _wp_src[3], Color.WHITE)
+
+func _on_wp_new() -> void:
+	if wp_dialog != null and sim != null:
+		wp_dialog.open_new(sim, posmod(floori(sim.hero_x / float(Defs.SUB)), Defs.WORLD_W), floori(sim.hero_y / float(Defs.SUB)))
+
+func _on_wp_row(id: int) -> void:
+	var ex = sim_explore(sim)
+	var w: Dictionary = ex.waypoint(id) if ex != null else {}
+	if not w.is_empty():
+		center_on(mcx + Explore.wp_offset(mcx, mcy, w).x, float(w.y) + 0.5)
+
+func _on_wp_eye(id: int) -> void:
+	var ex = sim_explore(sim)
+	var w: Dictionary = ex.waypoint(id) if ex != null else {}
+	if not w.is_empty():
+		sim.enqueue(Commands.waypoint_hide(sim.tick, id, not w.hidden))
+
+func _on_wp_edit(id: int) -> void:
+	if wp_dialog != null and sim != null:
+		wp_dialog.open_edit(sim, id)
+
+# --- Waypoint API (main.gd, tests) ----------------------------------------------------------
+
+## Rows in the waypoint list (= children of the "WaypointRows" VBoxContainer; hidden waypoints included).
+func waypoint_rows() -> int:
+	return _wp_rows.get_child_count() if _wp_rows != null else 0
+
+## Screen px per pin pixel on the map: 1 up to 1079p, 2 at 1080p (the fog's pixel size).
+func _wp_px() -> int:
+	return maxi(1, GameTheme.scale_for(get_viewport_rect().size) - 1)
+
+## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
+## 3 px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+func waypoint_at(sp: Vector2) -> int:
+	var ex = sim_explore(sim)
+	if ex == null:
+		return 0
+	var s := float(_wp_px())
+	var best := 0
+	var best_d := INF
+	for w in ex.waypoints:
+		if w.hidden:
+			continue
+		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s).grow(3.0)
+		if not r.has_point(sp):
+			continue
+		var d := sp.distance_squared_to(r.get_center())
+		if d <= best_d:
+			best_d = d
+			best = int(w.id)
+	return best
+
+## Right-click on the map (main.gd): edit the waypoint under sp, else a new one on the tile under sp.
+## Does nothing while wp_dialog is null.
+func waypoint_right_click(sp: Vector2) -> void:
+	if wp_dialog == null or sim == null:
+		return
+	var id := waypoint_at(sp)
+	if id != 0:
+		wp_dialog.open_edit(sim, id)
+		return
+	var t := screen_to_tile(sp)
+	wp_dialog.open_new(sim, t.x, t.y)
 
 ## Terrain region cache: 256x256-tile R8 images (one texel per tile, terrain ids straight from
 ## World.get_chunk, 255 = not explored) and their textures. Owned by the map view, shared with
 ## the minimap; whoever is on screen calls update() (it drains World.map_dirty, so keep one per sim).
 class Regions extends RefCounted:
 	var sim
-	var regions := {}          # Vector2i(region x wrapped, region y) -> [Image, ImageTexture]
+	var regions := {}          # Vector2i(region x wrapped, region y) -> [terrain Image, its texture, deposit Image,
+	                           # its texture, fog Image, its texture, chunk bits (_fog_build), fog runs (null = redo)]
 	var built := {}            # chunk key -> true
 	var pending: Array = []    # chunk keys waiting to be blitted
 	var queued := {}           # the same keys, for O(1) lookups
@@ -274,6 +716,16 @@ class Regions extends RefCounted:
 	var spent := {}            # deposit id -> true once drawn as used up
 	var dep_marks := {}        # deposit id -> [Vector2 centre (tiles), kind] for explored deposit centres
 	var _spent_tick := 0
+	var ex                     # sim.explore (null: a sim without exploration = everything shown)
+	var fog_updates := 0       # fog texture uploads (debug/bench)
+	var _fog_touched := {}
+	var _cell_buf := PackedByteArray()
+	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
+	static var _flat: Array = []   # 1x1 RG8 fog textures by draw kind (fog_flat)
+	static var _reach := PackedInt64Array()   # _reach_masks
+
+	func _init() -> void:
+		_cell_buf.resize(Explore.CPC * Explore.CPC * 2)
 
 	## Paint the ore deposit tiles of the n x n chunk at world tile (x0, y0) into `dep` (the region's
 	## deposit layer, chunk at texel (ox, oy)): DEP_NONE everywhere, DEP_ID + kind - 1 on ore tiles
@@ -327,6 +779,7 @@ class Regions extends RefCounted:
 
 	func reset(p_sim) -> void:
 		sim = p_sim
+		ex = p_sim.get("explore") if p_sim != null else null
 		regions.clear()
 		built.clear()
 		pending.clear()
@@ -334,17 +787,77 @@ class Regions extends RefCounted:
 		explored_seen = -1
 		spent.clear()
 		dep_marks.clear()
+		fog_updates = 0
+		if ex != null:              # a fresh cache: every region's fog is built from the explore state
+			ex.fog_dirty.clear()
+			ex.view_chunks.clear()
 
-	## Queue newly explored / edited chunks (nearest tile (cx, cy) first) and blit some of them
-	## within budget_usec (at least one chunk).
+	## Queue newly explored / edited chunks (nearest tile (cx, cy) first), blit some of them within
+	## budget_usec (at least one chunk), and repaint the fog cells that changed (sim.explore.fog_dirty).
 	func update(cx: float, cy: float, budget_usec: int) -> void:
 		if sim == null:
 			return
-		_queue_new_chunks(cx, cy)
+		var fresh := _drain_explore()
+		_queue_new_chunks(cx, cy, fresh)
 		_queue_spent()
 		_build_some(budget_usec)
 
-	func _queue_new_chunks(mcx: float, mcy: float) -> void:
+	## Drains sim.explore: re-blits chunks whose remembered terrain changed (view_chunks), repaints the
+	## fog cells of changed chunks in every built region whose window holds them (fog_dirty), and queues
+	## chunks that just got their first explored cells (nearest first). Returns how many were queued.
+	func _drain_explore() -> int:
+		if ex == null:
+			return 0
+		var vc: Dictionary = ex.view_chunks
+		if not vc.is_empty():
+			for ck in vc:
+				if built.has(ck):
+					built.erase(ck)
+					queued[ck] = true
+					pending.push_front(ck)
+			vc.clear()
+		var fd: Dictionary = ex.fog_dirty
+		if fd.is_empty():
+			return 0
+		var fresh := 0
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		for ck in fd:
+			if not built.has(ck) and not queued.has(ck) and ex.masks.has(ck):
+				queued[ck] = true
+				pending.push_front(ck)
+				fresh += 1
+			var bits: Array = ex.chunk_bits(ck)
+			var e: int = bits[0]
+			var l: int = bits[1]
+			var ccx: int = ck % wc
+			var ccy: int = ck / wc
+			var rx := ccx / CHUNKS_PER_REGION
+			var ry := ccy / CHUNKS_PER_REGION
+			var lcx := ccx % CHUNKS_PER_REGION
+			var lcy := ccy % CHUNKS_PER_REGION
+			# its own region, plus the neighbours whose 1-cell apron it borders
+			for dy in range(-1, 2):
+				if (dy == -1 and lcy != 0) or (dy == 1 and lcy != CHUNKS_PER_REGION - 1):
+					continue
+				for dx in range(-1, 2):
+					if (dx == -1 and lcx != 0) or (dx == 1 and lcx != CHUNKS_PER_REGION - 1):
+						continue
+					var rk := Vector2i(posmod(rx + dx, REGIONS_X), ry + dy)
+					var reg = regions.get(rk)
+					if reg != null:
+						_fog_paint(reg[4], rk, ck, e, l)
+						_fog_state(reg, rk, ck, e, l)
+						_fog_touched[rk] = true
+		fd.clear()
+		for rk in _fog_touched:
+			var reg: Array = regions[rk]
+			if reg[5] != null:
+				(reg[5] as ImageTexture).update(reg[4])
+				fog_updates += 1
+		_fog_touched.clear()
+		return fresh
+
+	func _queue_new_chunks(mcx: float, mcy: float, fresh: int) -> void:
 		var wd: Dictionary = sim.world.map_dirty
 		if not wd.is_empty():
 			for ck in wd:
@@ -353,9 +866,15 @@ class Regions extends RefCounted:
 					queued[ck] = true
 					pending.push_front(ck)
 			wd.clear()
-		if sim.explored.size() == explored_seen:
+		# Chunks explored through sim.explore were queued by _drain_explore; a full scan only when
+		# something else added explored chunks (old code / tests set sim.explored[ck] = true directly).
+		var n: int = sim.explored.size()
+		if n == explored_seen:
 			return
-		explored_seen = sim.explored.size()
+		if explored_seen >= 0 and n == explored_seen + fresh:
+			explored_seen = n
+			return
+		explored_seen = n
 		var add: Array = []
 		for ck in sim.explored:
 			if not built.has(ck) and not queued.has(ck):
@@ -380,18 +899,27 @@ class Regions extends RefCounted:
 		while not pending.is_empty() and (touched.is_empty() or Time.get_ticks_usec() - t0 < budget_usec):
 			var ck: int = pending.pop_front()
 			queued.erase(ck)
+			if not sim.explored.has(ck):      # never explored (e.g. an edit next to the fog): not generated
+				continue
 			var cx := ck % wc
 			var cy := ck / wc
 			var data: PackedByteArray = sim.world.get_chunk(cx, cy)
+			if ex != null:                    # remembered tiles show what was last seen there
+				var patch: PackedInt32Array = ex.seen_patch(sim.world, ck)
+				if not patch.is_empty():
+					data = data.duplicate()
+					for i in range(0, patch.size(), 2):
+						data[patch[i]] = patch[i + 1]
 			var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, data)
 			var rk := Vector2i(cx * n / REGION, cy * n / REGION)
 			var reg = regions.get(rk)
 			if reg == null:
 				var ri := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
-				ri.fill(Color(1, 0, 0))                     # id 255: unexplored
+				ri.fill(Color(1, 0, 0))                     # id 255: not blitted (transparent: fog shows)
 				var di := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
 				di.fill(Color(DEP_NONE / 255.0, 0, 0))
-				reg = [ri, null, di, null]
+				reg = [ri, null, di, null, null, null, null, null]
+				_fog_build(rk, reg)                         # fog image (reg[4]) + chunk bits (reg[6])
 				regions[rk] = reg
 			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
 			stamp_deposits(reg[2], cx * n, cy * n, n, (cx * n) % REGION, (cy * n) % REGION)
@@ -403,18 +931,198 @@ class Regions extends RefCounted:
 			if reg[1] == null:
 				reg[1] = ImageTexture.create_from_image(reg[0])
 				reg[3] = ImageTexture.create_from_image(reg[2])
+				reg[5] = ImageTexture.create_from_image(reg[4])
 			else:
 				(reg[1] as ImageTexture).update(reg[0])
 				(reg[3] as ImageTexture).update(reg[2])
 
+	# --- Fog (sim.explore) ----------------------------------------------------------------
+	# Each region has an RG8 fog image at vision-cell resolution (4x4 tiles a texel) with a 1-cell apron
+	# copied from its neighbours, so the LINEAR-filtered edge is smooth across region borders:
+	# FOG_N x FOG_N texels, texel (1, 1) = the region's first cell. R = explored, G = live (0 / 255).
+	# Built whole when the region is made; afterwards only the cells of chunks in explore.fog_dirty.
+
+	## Fills reg[4] (the fog image) and reg[6] (explored / live bits of the region's chunks and the ring
+	## round them: PackedInt64Array, [e, l] per chunk, FOG_ST_W x FOG_ST_W; outside the world = 0).
+	func _fog_build(rk: Vector2i, reg: Array) -> void:
+		var img := Image.create_empty(FOG_N, FOG_N, false, Image.FORMAT_RG8)
+		var g := PackedInt64Array()
+		g.resize(FOG_ST_W * FOG_ST_W * 2)
+		reg[7] = null
+		if ex == null:                  # no exploration in this sim: everything explored and live
+			img.fill(Color(1, 1, 0))
+			g.fill(-1)
+			reg[4] = img
+			reg[6] = g
+			return
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		for dy in range(-1, CHUNKS_PER_REGION + 1):
+			var cy := rk.y * CHUNKS_PER_REGION + dy
+			if cy < 0 or cy >= Defs.WORLD_H / Defs.CHUNK_SIZE:
+				continue
+			for dx in range(-1, CHUNKS_PER_REGION + 1):
+				var ck := cy * wc + posmod(rk.x * CHUNKS_PER_REGION + dx, wc)
+				if not ex.masks.has(ck) and not ex.live.has(ck):
+					continue
+				var bits: Array = ex.chunk_bits(ck)
+				_fog_paint(img, rk, ck, bits[0], bits[1])
+				var gi := 2 * ((dy + 1) * FOG_ST_W + dx + 1)
+				g[gi] = bits[0]
+				g[gi + 1] = bits[1]
+		reg[4] = img
+		reg[6] = g
+
+	## Record chunk ck's bits in region rk's grid (when ck is one of its chunks or in the ring round
+	## them) and drop the region's cached draw runs.
+	func _fog_state(reg: Array, rk: Vector2i, ck: int, e: int, l: int) -> void:
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		var gx := posmod(ck % wc - rk.x * CHUNKS_PER_REGION + 1, wc)
+		var gy := ck / wc - rk.y * CHUNKS_PER_REGION + 1
+		if gx >= FOG_ST_W or gy < 0 or gy >= FOG_ST_W:
+			return
+		var g: PackedInt64Array = reg[6]
+		g[2 * (gy * FOG_ST_W + gx)] = e
+		g[2 * (gy * FOG_ST_W + gx) + 1] = l
+		reg[6] = g                      # packed arrays copy on write: store the edited one back
+		reg[7] = null
+
+	## The region's fog as runs of chunks along each chunk row, [kind, x0, x1, y0, y1] in chunks (runs
+	## with the same span on consecutive rows merged; FOG_LIVE chunks left out). The fog pass reads the
+	## field at most ~2.25 cells from a pixel (4 taps of +-1.5 texels round the dither block's centre,
+	## itself < 0.75 cell away up to px 3 at 0.5 px per tile), so a chunk's kind looks at its own 8x8
+	## cells and the 3 nearest cell rows / columns of its 8 neighbours (`g` = reg[6]).
+	static func fog_runs(g: PackedInt64Array) -> PackedInt32Array:
+		var n := CHUNKS_PER_REGION
+		var out := PackedInt32Array()
+		var open := {}                  # (kind, x0, x1) -> index in out of the run ending on the row above
+		for y in n:
+			var row_open := {}
+			var x := 0
+			while x < n:
+				var k := chunk_kind(g, x, y)
+				var x1 := x + 1
+				while x1 < n and chunk_kind(g, x1, y) == k:
+					x1 += 1
+				if k != FOG_LIVE:
+					var key := Vector3i(k, x, x1)
+					var at: int = open.get(key, -1)
+					if at >= 0:
+						out[at + 4] = y + 1
+					else:
+						at = out.size()
+						out.append_array(PackedInt32Array([k, x, x1, y, y + 1]))
+					row_open[key] = at
+				x = x1
+			open = row_open
+		return out
+
+	## Masks of the cells within reach of a chunk in each chunk of its 3x3 block (bit = y * 8 + x),
+	## index (dy + 1) * 3 + dx + 1: the chunk itself whole, neighbours their 3 nearest rows / columns.
+	static func _reach_masks() -> PackedInt64Array:
+		if _reach.is_empty():
+			var cpc := Explore.CPC
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var m := 0
+					for cy in cpc:
+						for cx in cpc:
+							var in_y := dy == 0 or (dy == -1 and cy >= cpc - 3) or (dy == 1 and cy < 3)
+							var in_x := dx == 0 or (dx == -1 and cx >= cpc - 3) or (dx == 1 and cx < 3)
+							if in_x and in_y:
+								m |= 1 << (cy * cpc + cx)
+					_reach.append(m)
+		return _reach
+
+	## Draw kind of chunk (x, y) of a region (FOG_DEEP, FOG_MIXED, FOG_LIVE, FOG_REM) from its bits grid.
+	static func chunk_kind(g: PackedInt64Array, x: int, y: int) -> int:
+		var rm := _reach_masks()
+		var any_e := false
+		var all_e := true
+		var any_l := false
+		var all_l := true
+		for dy in 3:
+			var row := (y + dy) * FOG_ST_W + x
+			for dx in 3:
+				var m: int = rm[dy * 3 + dx]
+				var e: int = g[2 * (row + dx)] & m
+				var l: int = g[2 * (row + dx) + 1] & m
+				any_e = any_e or e != 0
+				all_e = all_e and e == m
+				any_l = any_l or l != 0
+				all_l = all_l and l == m
+		if not any_e:
+			return FOG_DEEP
+		if all_e and all_l:
+			return FOG_LIVE
+		if all_e and not any_l:
+			return FOG_REM
+		return FOG_MIXED
+
+	## A 1x1 fog texture of one uniform field (FOG_DEEP, FOG_REM): the shader reads it with one tap
+	## (TEXTURE_PIXEL_SIZE 1) instead of filtering a region's fog image.
+	static func fog_flat(state: int) -> ImageTexture:
+		if _flat.is_empty():
+			for k in 4:
+				var img := Image.create_empty(1, 1, false, Image.FORMAT_RG8)
+				img.fill(Color(0.0 if k == FOG_DEEP else 1.0, 1.0 if k == FOG_LIVE else 0.0, 0.0))
+				_flat.append(ImageTexture.create_from_image(img))
+		return _flat[state]
+
+	## Paint chunk ck's cells (explored bits e, live bits l) where they fall in region rk's fog window.
+	func _fog_paint(img: Image, rk: Vector2i, ck: int, e: int, l: int) -> void:
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		var cpc := Explore.CPC
+		var lx0 := posmod((ck % wc) * cpc - (rk.x * FOG_CELLS - 1), Explore.CELLS_W)
+		if lx0 > Explore.CELLS_W - cpc:      # the chunk just left of the window (wrapped)
+			lx0 -= Explore.CELLS_W
+		var ly0 := (ck / wc) * cpc - (rk.y * FOG_CELLS - 1)
+		var x0 := maxi(lx0, 0)
+		var x1 := mini(lx0 + cpc, FOG_N)
+		var y0 := maxi(ly0, 0)
+		var y1 := mini(ly0 + cpc, FOG_N)
+		if x0 >= x1 or y0 >= y1:
+			return
+		if (e == 0 or e == -1) and (l == 0 or l == -1):      # uniform chunk: one fill
+			img.fill_rect(Rect2i(x0, y0, x1 - x0, y1 - y0), Color(1.0 if e != 0 else 0.0, 1.0 if l != 0 else 0.0, 0.0))
+			return
+		# mixed chunk: its 8x8 cells as RG8 bytes into a reused scratch image, then one blit
+		var buf := _cell_buf
+		for i in cpc * cpc:
+			var bit := 1 << i
+			buf[2 * i] = 255 if e & bit != 0 else 0
+			buf[2 * i + 1] = 255 if l & bit != 0 else 0
+		_cell_img.set_data(cpc, cpc, false, Image.FORMAT_RG8, buf)
+		img.blit_rect(_cell_img, Rect2i(x0 - lx0, y0 - ly0, x1 - x0, y1 - y0), Vector2i(x0, y0))
+
+	## Fog state drawn for a tile: 0 unexplored, 1 remembered, 2 live (reads the region's fog image;
+	## -1 when the tile's region isn't built). For tests and tools.
+	func fog_texel(x: int, y: int) -> int:
+		var wx := posmod(x, Defs.WORLD_W)
+		var reg = regions.get(Vector2i(wx / REGION, y / REGION))
+		if reg == null:
+			return -1
+		var c: Color = (reg[4] as Image).get_pixel(1 + (wx % REGION) / Explore.CELL, 1 + (y % REGION) / Explore.CELL)
+		if c.r < 0.5:
+			return 0
+		return 2 if c.g >= 0.5 else 1
+
+	## Terrain id drawn for a tile (255 = not blitted; -1 = region not built). For tests and tools.
+	func terrain_texel(x: int, y: int) -> int:
+		var wx := posmod(x, Defs.WORLD_W)
+		var reg = regions.get(Vector2i(wx / REGION, y / REGION))
+		if reg == null:
+			return -1
+		return roundi((reg[0] as Image).get_pixel(wx % REGION, y % REGION).r * 255.0)
+
 	## Draw the regions that overlap a view of `view_size` px centred on tile (mcx, mcy) at ppt px
-	## per tile, onto `ci` (whose material is map.gdshader). One textured rect per region.
+	## per tile, onto `ci` (whose material is map.gdshader, mode 0). One textured rect per region
+	## (+ one for its ore deposits).
 	func draw(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float) -> void:
 		var c := view_size * 0.5
 		var x0 := mcx - c.x / ppt
 		var x1 := mcx + c.x / ppt
 		var y0 := maxf(0.0, mcy - c.y / ppt)
-		var y1 := minf(float(Defs.WORLD_H), mcy + c.y / ppt)
+		var y1 := minf(float(Defs.WORLD_H) - 0.001, mcy + c.y / ppt)
 		for ry in range(floori(y0 / REGION), floori(y1 / REGION) + 1):
 			for rx in range(floori(x0 / REGION), floori(x1 / REGION) + 1):
 				var reg = regions.get(Vector2i(posmod(rx, REGIONS_X), ry))
@@ -424,16 +1132,73 @@ class Regions extends RefCounted:
 				ci.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
 				ci.draw_texture_rect(reg[3], Rect2(p, Vector2(REGION, REGION) * ppt), false)   # ore deposits
 
+	## The fog pass over the terrain (material map.gdshader mode 1, LINEAR filter), the only fog layer:
+	## every region in view. A built region = its fog runs (fog_runs): mixed chunks show their part of
+	## the region's fog image (inner 64x64 cells over the region; the apron only feeds the filter),
+	## uniform ones a flat 1x1 texture, fully live ones nothing. An unbuilt region = one deep-fog rect.
+	## under = true: the underlay, drawn before the terrain: deep parchment under the mixed runs only. Their
+	## coast noise reaches into chunks never blitted (transparent terrain), where the explored side of the
+	## edge must show paper, not the void (the old full-screen backdrop did that everywhere).
+	func draw_fog(ci, view_size: Vector2, mcx: float, mcy: float, ppt: float, under: bool = false) -> void:
+		var c := view_size * 0.5
+		var x0 := mcx - c.x / ppt
+		var x1 := mcx + c.x / ppt
+		var y0 := maxf(0.0, mcy - c.y / ppt)
+		var y1 := minf(float(Defs.WORLD_H) - 0.001, mcy + c.y / ppt)
+		var cs := Defs.CHUNK_SIZE * ppt
+		var cpc := float(Explore.CPC)
+		for ry in range(floori(y0 / REGION), floori(y1 / REGION) + 1):
+			for rx in range(floori(x0 / REGION), floori(x1 / REGION) + 1):
+				var reg = regions.get(Vector2i(posmod(rx, REGIONS_X), ry))
+				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
+				if reg == null or reg[5] == null:
+					if not under:
+						ci.draw_texture_rect(fog_flat(FOG_DEEP), Rect2(p, Vector2(REGION, REGION) * ppt), false)
+					continue
+				if under and not pending.is_empty():
+					# Explored chunks still waiting to be blitted are transparent terrain; under a live or
+					# remembered run (no parchment drawn there) they showed the void. While anything is
+					# pending, paper goes under the whole region (one rect); the steady state is unchanged.
+					ci.draw_texture_rect(fog_flat(FOG_DEEP), Rect2(p, Vector2(REGION, REGION) * ppt), false)
+					continue
+				if reg[7] == null:
+					reg[7] = fog_runs(reg[6])
+				var runs: PackedInt32Array = reg[7]
+				for i in range(0, runs.size(), 5):
+					var k: int = runs[i]
+					var ax := p.x + runs[i + 1] * cs
+					var ay := p.y + runs[i + 3] * cs
+					var r := Rect2(ax, ay, p.x + runs[i + 2] * cs - ax, p.y + runs[i + 4] * cs - ay)
+					if under:
+						if k == FOG_MIXED:
+							ci.draw_texture_rect(fog_flat(FOG_DEEP), r, false)
+					elif k == FOG_MIXED:
+						# clip_uv off: it clamps UV half a texel inside the source rect, which bent the field
+						# (and so the coast) near every rect edge; the shader's taps read past the rect on purpose
+						ci.draw_texture_rect_region(reg[5], r, Rect2(1.0 + runs[i + 1] * cpc, 1.0 + runs[i + 3] * cpc,
+							(runs[i + 2] - runs[i + 1]) * cpc, (runs[i + 4] - runs[i + 3]) * cpc), Color.WHITE, false, false)
+					else:
+						ci.draw_texture_rect(fog_flat(k), r, false)
+
 # --- Drawing ------------------------------------------------------------------------------
 
 func _draw_terrain() -> void:
 	regions.draw(_terrain, size, mcx, mcy, ppt)
 
+func _draw_fogbg() -> void:
+	regions.draw_fog(_fogbg, size, mcx, mcy, ppt, true)
+
+func _draw_fog() -> void:
+	regions.draw_fog(_fog, size, mcx, mcy, ppt)
+
 ## A building's map mark when zoomed in: its kind colour + its 16 px icon from the art atlas.
-static func _draw_icon(o: CanvasItem, kind: String, rect: Rect2, col: Color, a: float) -> void:
+static func _draw_icon(o, kind: String, rect: Rect2, col: Color, a: float) -> void:
 	o.draw_rect(rect, Color(col.darkened(0.35), a))
 	var art = Art.get_set()
-	var name := "icon/" + kind
+	var name: String = _ICON_NAMES.get(kind, "")
+	if name == "":
+		name = "icon/" + kind                 # once per kind (no string building per frame)
+		_ICON_NAMES[kind] = name
 	if not art.has(name):
 		return
 	var side := floorf(minf(rect.size.x, rect.size.y) / 16.0) * 16.0
@@ -450,7 +1215,7 @@ func _draw_overlay() -> void:
 	var r := float(Defs.COLONY_RADIUS)
 	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
 	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
-	draw_marks(o, self, sim, selected_id)
+	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false)
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
@@ -460,14 +1225,28 @@ func _draw_overlay() -> void:
 		var gr := Rect2(gp, Vector2(d.size) * ppt)
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
+	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
+	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
+	draw_hero(o, self, sim)
 
 const DEP_ICON_PPT := 3.0
+static var _ICON_NAMES := {}
+## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
+const HINT_TEXT := "MAP   WASD / drag: pan   wheel: zoom   M / Esc: close
+click: open building   right-click: place / waypoint
+B: waypoint   C: colony   H: hero   P: power overlay"
+const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
+const HERO_HALO_PX := 3.0   # light rim around it
+const HERO_PTS := [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
+static var _hero_poly := PackedVector2Array(HERO_PTS.slice(0, 4))
+static var _hero_line := PackedVector2Array(HERO_PTS)
 const DEP_ICONS := ["", "icon/iron ore", "icon/coal"]     # by Defs.Deposit kind
 
-## An ore icon (16 px, x2 from 8 px per tile) on every explored deposit's centre tile in view;
-## used-up deposits are drawn faded and grey.
-static func draw_deposit_icons(o: CanvasItem, v, regs) -> void:
+## An ore icon (16 px, x2 from 8 px per tile) on every explored deposit's centre tile in view (the
+## centre's vision cell explored); used-up deposits are drawn faded and grey.
+static func draw_deposit_icons(o, v, regs) -> void:
 	var art = Art.get_set()
+	var ex = sim_explore(regs.sim)
 	var side := 16.0 * maxf(1.0, floorf(float(v.ppt) / 8.0))
 	var view := Rect2(Vector2(-side, -side), (o as Control).size + Vector2(side, side) * 2.0) if o is Control else Rect2(-1e9, -1e9, 2e9, 2e9)
 	for id in regs.dep_marks:
@@ -478,14 +1257,24 @@ static func draw_deposit_icons(o: CanvasItem, v, regs) -> void:
 		var p: Vector2 = v.tile_pos_to_screen(m[0].x, m[0].y)
 		if not view.has_point(p):
 			continue
+		if ex != null and not ex.is_explored(floori(m[0].x), floori(m[0].y)):
+			continue
 		var used: bool = regs.spent.has(id)
 		var dst := Rect2((p - Vector2(side, side) * 0.5).round(), Vector2(side, side))
 		o.draw_texture_rect_region(art.atlas, dst, Rect2(art.regions[name]), Color(0.6, 0.6, 0.66, 0.6) if used else Color.WHITE)
 
+static func sim_explore(s):
+	return s.get(&"explore") if s != null else null
+
 ## The marks layer, shared with the minimap: campfire light circles, buildings (icons from 4 px per
 ## tile, else kind-coloured rects), colonist / creature dots and the hero. `v` is the view: it has
-## `ppt` and `tile_pos_to_screen(tx, ty)` (MapView or Minimap). Draws onto `o` inside its _draw.
-static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
+## `ppt` and `tile_pos_to_screen(tx, ty)` (MapView or Minimap). Draws onto `o` inside its _draw
+## (`o` is untyped so tests can pass a recorder with the same draw_* methods).
+## Fog: your own things (colonists, buildings, the hero) always show; creatures only inside live
+## vision; ore deposits only where explored (draw_deposit_icons; the deposit tiles are under the fog).
+## wp_labels / wp_px / wp_edge: passed to draw_waypoints (map: labels from 1 px per tile; minimap: its rect).
+## hero = false: the caller draws the hero itself (draw_hero) after its own layers (the map's ghost).
+static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
@@ -520,17 +1309,201 @@ static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
 		var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
 		var col := Color(0.95, 0.3, 0.25) if a.down else Color(0.55, 0.8, 1.0)
 		o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
+	var ex = sim_explore(sim)
+	# Foreign things (creatures now; other civilizations' units, buildings and borders in later lanes)
+	# show only where the player sees them now: check ex.is_live(tile) for every foreign mark.
 	for cr in sim.creatures.list:
+		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
+			continue
 		var p: Vector2 = v.tile_pos_to_screen(cr.x / float(Defs.SUB), cr.y / float(Defs.SUB))
 		if cr.k == Defs.Creature.STALKER:
 			o.draw_circle(p, dot * 0.9 + 1.0, Color(0, 0, 0))
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
-	# The hero: an orange diamond (grey when knocked out).
+	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge)
+	if hero:
+		draw_hero(o, v, sim)
+
+## The hero: an orange diamond (grey when knocked out), in its exact colour over everything below it.
+static func draw_hero(o, v, sim) -> void:
+	var ppt: float = v.ppt
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
-	var hs := maxf(5.0, ppt * 1.2)
-	var pts := PackedVector2Array([hp + Vector2(0, -hs), hp + Vector2(hs, 0), hp + Vector2(0, hs), hp + Vector2(-hs, 0)])
-	o.draw_colored_polygon(pts, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
-	pts.append(pts[0])
-	o.draw_polyline(pts, Color(0.1, 0.06, 0.04), 1.5)
+	var hs := maxf(HERO_MIN_PX, ppt * 1.2)     # integ4: never the old 5 px speck at far zooms
+	var hh := hs + HERO_HALO_PX
+	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
+	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water
+	o.draw_set_transform(hp, 0.0, Vector2(hs, hs))
+	o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
+	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / hs)
+	o.draw_set_transform(Vector2.ZERO)
+
+# --- Waypoint marks (static: shared with the minimap) ----------------------------------------
+
+## Pixel-art bitmaps ('#' INK outline, 'o' fill = the waypoint colour, 'h' light highlight, 's' shade,
+## '.' clear). The pin's tip is the bottom row's middle pixel; it sits on the waypoint's tile centre.
+const WP_PIN := ["..#####..", ".#hhooo#.", "#hhooooo#", "#hoooooo#", "#oooooos#", "#oooooos#",
+	".#oooss#.", "..#oos#..", "..#oos#..", "...#o#...", "...#s#...", "....#...."]
+const WP_PIN_SMALL := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oos#.", "..#o#..",
+	"..#s#..", "...#..."]
+const WP_DISC := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oss#.", "..###.."]
+const _WP_SMALL_SIZE := Vector2(7, 9)
+## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
+const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
+	"....###...."]
+const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#..", "..#yy#...", ".#ww#....",
+	".#w#.....", ".##......"]
+const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
+static var _wp_tex: ImageTexture
+static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink
+static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
+static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
+## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
+static var _wp_arrow_poly := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8), Vector2(0, 0.8)])
+static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8), Vector2(0, 0.8), Vector2(1, 0)])
+
+## One atlas for every waypoint mark: per bitmap a white fill mask (tinted by the colour) and its ink /
+## highlight layer drawn over it untinted. Built once.
+static func _wp_atlas() -> ImageTexture:
+	if _wp_tex != null:
+		return _wp_tex
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC]
+	var iw := 0
+	for bm in bms:
+		iw += 2 * (String(bm[0]).length() + 1)
+	var img := Image.create(iw, WP_PIN.size(), false, Image.FORMAT_RGBA8)
+	var x := 0
+	_wp_src.clear()
+	for bm in bms:
+		var bw := String(bm[0]).length()
+		for yy in bm.size():
+			var row: String = bm[yy]
+			for xx in bw:
+				var ch := row[xx]
+				if ch == ".":
+					continue
+				if ch != "#":
+					img.set_pixel(x + xx, yy, Color.WHITE)
+				var oc := Color(0, 0, 0, 0)
+				if ch == "#":
+					oc = P.INK
+				elif ch == "h":
+					oc = Color(P.WHITE, 0.55)
+				elif ch == "s":
+					oc = Color(P.INK, 0.3)
+				if oc.a > 0.0:
+					img.set_pixel(x + bw + 1 + xx, yy, oc)
+		_wp_src.append(Rect2(x, 0, bw, bm.size()))
+		_wp_src.append(Rect2(x + bw + 1, 0, bw, bm.size()))
+		x += 2 * (bw + 1)
+	_wp_tex = ImageTexture.create_from_image(img)
+	return _wp_tex
+
+static func _wp_color(i: int) -> Color:
+	if _wp_cols.is_empty():
+		for h in Explore.WP_COLORS:
+			_wp_cols.append(Color(h))
+	return _wp_cols[posmod(i, _wp_cols.size())]
+
+## The list's eye / pencil glyphs (1 px clear border = a bigger click target). Built once.
+static func _glyph(i: int) -> ImageTexture:
+	if _glyphs.is_empty():
+		for g in 6:
+			var hover := g % 2 == 1
+			var shut := g == 2 or g == 3
+			var bm: Array = WP_PENCIL if g >= 4 else WP_EYE
+			var ink: Color = P.ROOF[1] if hover else P.UI_TEXT
+			var img := Image.create(String(bm[0]).length() + 2, bm.size() + 2, false, Image.FORMAT_RGBA8)
+			for yy in bm.size():
+				var row: String = bm[yy]
+				for xx in row.length():
+					var ch := row[xx]
+					var c := Color(0, 0, 0, 0)
+					if ch == "#":
+						c = Color(ink, 0.35 if shut else 1.0)
+					elif ch == "y":
+						c = P.WHEAT[2]
+					elif ch == "r":
+						c = P.BERRY[2]
+					elif ch == "w":
+						c = P.SAND[3]
+					if c.a > 0.0:
+						img.set_pixel(xx + 1, yy + 1, c)
+			if shut:                            # slash, bottom left to top right
+				var h := img.get_height()
+				for t in h:
+					img.set_pixel(2 + t, h - 1 - t, ink)
+			_glyphs.append(ImageTexture.create_from_image(img))
+	return _glyphs[i]
+
+## A big pin's screen rect for tip point p (its tip pixel's bottom centre on p), `s` px per pin pixel.
+static func pin_rect(p: Vector2, s: float) -> Rect2:
+	var sz := Vector2(String(WP_PIN[0]).length(), WP_PIN.size())
+	return Rect2((p - Vector2(sz.x * 0.5, sz.y) * s).round(), sz * s)
+
+## Waypoint marks (sim/explore.gd waypoints), shared by the map and the minimap; draw_marks calls it after
+## the buildings and dots, before the hero (the hero stays on top). Each visible waypoint = a pixel-art
+## map pin in its colour (INK outline, light highlight) whose tip sits on the tile centre; px = screen px
+## per pin pixel. labels: the name right of the pin (the HUD's outlined pixel font at px). edge (the
+## minimap: a rect with area) = smaller pins, and waypoints outside the rect become a disc pinned to its
+## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
+## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
+static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2()) -> void:
+	var ex = sim_explore(sim)
+	if ex == null or ex.waypoints.is_empty():
+		return
+	var tex := _wp_atlas()
+	var s := float(maxi(1, px))
+	var small := edge.has_area()
+	var fsrc: Rect2 = _wp_src[2 if small else 0]
+	var osrc: Rect2 = _wp_src[3 if small else 1]
+	var half := Vector2(fsrc.size.x * 0.5, fsrc.size.y) * s
+	var view := Rect2(-1e9, -1e9, 2e9, 2e9)
+	if o is Control:
+		view = Rect2(Vector2.ZERO, (o as Control).size).grow(fsrc.size.y * s)
+	var font: Font = null
+	var fs := 0
+	if labels and not small:
+		font = GameTheme.get_theme(maxi(1, px)).get_font(&"font", &"HudLabel")
+		fs = PixelFont.size_for(maxi(1, px))
+	var centre := edge.get_center()
+	for w in ex.waypoints:
+		if w.hidden:
+			continue
+		var col := _wp_color(int(w.color))
+		var p: Vector2
+		if small:
+			var off: Vector2 = Explore.wp_offset(v.mcx, v.mcy, w) * float(v.ppt)
+			p = centre + off
+			if not edge.has_point(p):
+				_draw_wp_edge(o, tex, centre, off, edge, col, s)
+				continue
+		else:
+			p = v.tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5)
+			if not view.has_point(p):
+				continue
+		var r := Rect2((p - half).round(), fsrc.size * s)
+		o.draw_texture_rect_region(tex, r, fsrc, col)
+		o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
+		if font != null:     # caps (7 font px) centred on the pin's head
+			o.draw_string(font, Vector2(r.end.x + s, r.position.y + 7.0 * s), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+
+## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
+## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
+static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rect2, col: Color, s: float) -> void:
+	var dsrc: Rect2 = _wp_src[4]
+	var r := dsrc.size.x * s * 0.5
+	var al := 4.0 * s + 1.0                # arrow length (5 px at 720p)
+	var inset := 4.0 + al + r + 1.0
+	var hx := maxf(1.0, edge.size.x * 0.5 - inset)
+	var hy := maxf(1.0, edge.size.y * 0.5 - inset)
+	var t := minf(hx / maxf(absf(off.x), 0.001), hy / maxf(absf(off.y), 0.001))
+	var q := c + off * t
+	var dn := off.normalized()
+	var dr := Rect2((q - Vector2(r, r)).round(), dsrc.size * s)
+	o.draw_set_transform(q + dn * (r + 0.5), dn.angle(), Vector2(al, al))
+	o.draw_colored_polygon(_wp_arrow_poly, col)
+	o.draw_polyline(_wp_arrow_line, P.INK, 1.0 / al)
+	o.draw_set_transform(Vector2.ZERO)
+	o.draw_texture_rect_region(tex, dr, dsrc, col)
+	o.draw_texture_rect_region(tex, dr, _wp_src[5], Color.WHITE)

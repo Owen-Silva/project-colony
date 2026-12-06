@@ -104,7 +104,7 @@ func _build_map() -> void:
 			row.append(_tile(x, y))
 		map.append(row)
 	for b in BUILDINGS:
-		var sz: Vector2i = Defs.BUILDINGS[b[0]]["size"]
+		var sz: Vector2i = Defs.bdef(b[0])["size"]
 		for dy in sz.y:
 			for dx in sz.x:
 				map[b[2] + dy][b[1] + dx] = T.DIRT
@@ -226,7 +226,7 @@ func _place_objects() -> void:
 					elif r < 0.27 and not flowers.is_empty():
 						_add_sprite(flowers[h % flowers.size()], Vector2(x * TILE + 6 + h % 20, y * TILE + 10 + (h >> 5) % 18))
 	for b in BUILDINGS:
-		var sz: Vector2i = Defs.BUILDINGS[b[0]]["size"]
+		var sz: Vector2i = Defs.bdef(b[0])["size"]
 		var foot := Vector2((b[1] + sz.x / 2.0) * TILE, (b[2] + sz.y) * TILE - 1)
 		var s := _add_sprite(Art.building_sprite(b[0]), foot)
 		if s and not art.has(Art.building_sprite(b[0]) + ".shadow"):

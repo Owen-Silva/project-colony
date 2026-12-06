@@ -55,7 +55,7 @@ func headlines(n: int) -> Array:
 		out.append(_entry((head - 1 - i + DE.NEWS_RING) % DE.NEWS_RING))
 	return out
 
-## Slot 7 every hour: scan indicators for headline-worthy moves. STUB: nothing.
+## Slot 12 every hour: scan indicators for headline-worthy moves. STUB: nothing.
 func scan_hour(_h: int) -> void:
 	pass
 

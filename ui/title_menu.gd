@@ -31,7 +31,7 @@ var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
 var prefs                        # ui/ui_prefs.gd (main calls load_cfg)
 var seed_hint := ""              # --seed pre-fills the Create New World seed box
-var version_text := "stage 2 preview"
+var version_text := "stage 3 preview"
 var design: Node                 # the current design root
 
 var _design_id := ""

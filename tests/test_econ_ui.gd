@@ -16,6 +16,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
 
 ## Stand-in for the game's Sim once L1b lands: .tick and .colony.econ (the real facade).
 class LiveColony extends RefCounted:
@@ -107,7 +108,10 @@ func scene_test_econ_ui_pages_build_from_live_econ(t) -> void:
 	t.check(s.source.chartered() and is_same(s._snap, e.snapshot()), "live snapshot shown")
 	for id in s.pages:
 		s.show_page(id)
-		t.check(is_same(s.pages[id].snap, s._snap), "live/%s built" % id)
+		if s.source.layer_running(id):
+			t.check(is_same(s.pages[id].snap, s._snap) and s.pages[id].visible and not s.idle_box.visible, "live/%s built" % id)
+		else:
+			t.check(not s.pages[id].visible and s.idle_box.visible and s.idle_text.text != "", "live/%s: clean 'not running yet'" % id)
 	s.submit(CE.set_rate(0, 500))
 	t.check(s.sent.size() == 1 or s.confirm.visible, "live submit goes through the facade's lever_owner")
 	_free(s)
@@ -252,3 +256,89 @@ func test_econ_ui_toast_on_big_news_only(t) -> void:
 	t.check(s.scan_news(crash) == "Market crash" and s.toast.visible, "crash toasts")
 	t.check(s.scan_news(crash) == "", "same news never toasts twice")
 	s.free()
+
+# --- Layers not in the build yet + menu slot 6 -----------------------------------------------------------------
+
+## A page whose economy layer is missing (the L1 stub: no probe method) shows "Not running yet" and is never
+## refreshed; with the layer present it shows its data. Live facade: whatever this branch has (main today: stubs).
+func scene_test_econ_ui_missing_layers_show_not_running(t) -> void:
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
+	e.hour(host)
+	var live := LiveSim.new()
+	live.colony.econ = e
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.open(live)
+	for id in s.source.LAYERS:
+		var l: Array = s.source.LAYERS[id]
+		var want: bool = e.get(String(l[0])).has_method(String(l[1]))
+		t.check(s.source.layer_running(id) == want, "live %s: running %s, want %s" % [id, s.source.layer_running(id), want])
+		var before: int = s.pages[id].updates
+		s.show_page(id)
+		t.check(s.idle_box.visible == (not want) and s.pages[id].visible == want, "live %s: idle box / page visibility" % id)
+		if not want:
+			t.check(s.pages[id].updates == before, "live %s: idle page was refreshed" % id)
+	for id in ["overview", "levers", "news"]:
+		t.check(s.source.layer_running(id), "%s needs only the core" % id)
+	_free(s)
+	# Fake: every layer runs, unless the snapshot lists the page in "_missing".
+	var f = _screen(t, "early")
+	f.open(null)
+	for id in f.source.LAYERS:
+		f.show_page(id)
+		t.check(f.pages[id].visible and not f.idle_box.visible, "fake %s runs" % id)
+	var snap: Dictionary = Fake.make("early").duplicate()
+	snap["_missing"] = f.source.LAYERS.keys()
+	f.use_fake(snap)
+	for id in f.source.LAYERS:
+		f.show_page(id)
+		t.check(not f.pages[id].visible and f.idle_box.visible and f.idle_text.text.length() > 10, "fake %s missing: not running" % id)
+	f.show_page("overview")
+	t.check(f.pages["overview"].visible and not f.idle_box.visible, "overview unaffected")
+	_free(f)
+
+func _key(k: Key, down := true) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = down
+	return e
+
+func _tap(m, k: Key) -> void:
+	m._input(_key(k))
+	m._unhandled_input(_key(k))
+	m._input(_key(k, false))
+
+## Menu slot 6 = the economy window: locked before the charter (hint names the Town Hall), G and 6 show the hint
+## and open nothing; once unlocked (charter, or a sandbox override through the registry) 6 / G open and close it.
+func scene_test_econ_ui_menu_slot_6(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "econui_saves/"
+	m.worlds_dir = t.tmp_dir + "econui_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var i: int = m.menus.slot_of("economy")
+	t.check(i == 5, "economy is slot 6")
+	t.check(not m.econ_chartered() and not m.menus.is_unlocked(i), "locked before the charter")
+	t.check(m.menus.hint(i) == MenuRegistry.HINT_ECONOMY and "Town Hall" in m.menus.hint(i), "hint: %s" % m.menus.hint(i))
+	_tap(m, KEY_6)
+	t.check(not m.econ_screen.is_open() and m.menu_bar.hint_box.visible, "6 while locked: hint, nothing opens")
+	_tap(m, KEY_G)
+	t.check(not m.econ_screen.is_open(), "G while locked opens nothing")
+	m.menus.entries[i]["unlocked"] = func(): return true    # what the charter (or a sandbox override) does
+	_tap(m, KEY_6)
+	t.check(m.econ_screen.is_open() and m.menus.open_slot() == i, "6 opens the economy window")
+	_tap(m, KEY_6)
+	t.check(not m.econ_screen.is_open(), "6 again closes it")
+	_tap(m, KEY_G)
+	t.check(m.econ_screen.is_open(), "G opens it")
+	m.econ_screen._unhandled_key_input(_key(KEY_G))
+	t.check(not m.econ_screen.is_open(), "G closes it")
+	_tap(m, KEY_5)
+	_tap(m, KEY_6)
+	t.check(m.econ_screen.is_open() and not m.tech_screen.is_open(), "one menu at a time (tech closed)")
+	_tap(m, KEY_ESCAPE)
+	m.queue_free()

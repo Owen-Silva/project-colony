@@ -16,6 +16,9 @@ extends Node2D
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const TM = preload("res://game/art/terrain_material.gd")
+const IndustryDraw = preload("res://game/art/industry_draw.gd")
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
 const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
@@ -34,8 +37,74 @@ var worst_gen_ms := 0.0        # terrain generation only
 var built_total := 0
 var build_ms_total := 0.0
 
+# Art-resolution terrain (perf lane): at zoom >= OFFSCREEN_ZOOM the terrain shader quantises every screen
+# pixel to its art pixel, so at 2x four screen pixels (nine at 3x) computed the same colour. Instead this
+# node's canvas item is re-parented (RenderingServer) into _tvp, a SubViewport at 1 texel per art px
+# covering the view, and _tview (a Sprite2D right above this node in the world) draws it back through the
+# camera with nearest filtering: the same pixels for a quarter of the shader work. Below that zoom the
+# chunks draw straight to the screen as before (mip-sampled, no quantising).
+const OFFSCREEN_ZOOM := 1.5
+var offscreen_on := true       # false: always draw direct (A/B, tests)
+var offscreen := false         # currently drawing through _tvp
+var _tvp: SubViewport
+var _tview: Sprite2D
+
+# Background terrain generation (perf lane): World.get_chunk generates on the main thread (2.5-6 ms on the
+# laptop, the biggest single frame spike while walking). The renderer pre-generates the chunks it will need
+# (the view + PREFETCH chunks around it) one at a time on a WorkerThreadPool task with its OWN WorldGen
+# (same seed = same bytes; nothing shared with the sim), then hands the bytes to the World on the main
+# thread exactly as World.get_chunk would cache them (diffs re-applied). A chunk the view needs right now
+# that isn't ready yet is still generated synchronously, as before.
+const PREFETCH := 2
+var async_gen := true
+var _agen                      # WorldGen owned by the worker task (one task at a time)
+var _task := -1
+var _task_key := Vector2i.ZERO
+var _task_out := PackedByteArray()
+var adopted_total := 0
+
+# Ground overlay (lane s3b-chunks): ore deposits and roads, drawn in world px into two retained canvas
+# items per chunk (Ground nodes, children of the chunk sprite at scale 1/TILE_PX, so they pool, move and
+# hide with it and render through the TerrainBuffer like the terrain). Their draw lists are recorded only
+# when a chunk (re)builds and its deposits/roads changed, a deposit is used up, or a building footprint
+# covers/uncovers deposit tiles; never per frame (nor on zoom: the road art is mipmapped, not re-drawn).
+# Under a building footprint (a mine's own ore pile, a house) and under a road no deposit decal is drawn.
+# A mountain's cliff face hangs ~17 px into the tile below it (terrain.gdshader: spread 4 + 12 + wobble):
+# decals and road beds there start below it, so the cliff stays in front.
+const SPENT_CHECK_FRAMES := 30          # used-up deposits are looked for every N update_view calls
+const CLIFF_PX := 17
+const ROAD_M := 4                       # paving inset from a tile side with no road neighbour (the shoulder)
+const ROAD_STONES := 22                 # flagstones per pattern side (~12 px each, ~2-3 across a road)
+const ROAD_R := 6.0                     # radius of a road end's / outer corner's rounding (px)
+const ROAD_VAR := 3                     # edge variants per neighbour shape (picked per tile by hash)
+const COBBLE_PX := 256                  # paving pattern side (8x8 tiles; divides the world px width: seamless)
+# Road neighbour mask bits (_road_items): 1 N, 2 E, 4 S, 8 W, 16 NE, 32 SE, 64 SW, 128 NW.
+var colony                     # sim Colony (read-only: deposit_left, roads); main may set it, else found via an ancestor's `sim`
+var ground_redraws := 0        # Ground _draw calls (tests, bench)
+var _art
+var _colony_world = null       # world the colony lookup ran for
+var _road_idx := {}            # chunk key -> Array of road tile keys (from colony.roads)
+var _road_idx_n := -1          # roads.size() when indexed; -1 = stale
+var _spent := {}               # deposit ids already seen used up
+var _blocked_n := -1           # world.blocked.size() at the last look
+var _spent_tick := 0
+static var _road_tex: ImageTexture     # paving + edge atlas (_road_image), made at the first road draw; shared
+static var _road_img: Image            # built once per run on a worker thread from the first setup()
+static var _road_task := -1
+static var _road_slot := PackedInt32Array()   # neighbour mask -> edge atlas slot (-1: inside, no edge)
+var _dep_tex := {}             # deposit sprite name -> [AtlasTexture, origin, size] (ArtSet lookups cost ~10 us)
+var _dep_names: Array = []     # [kind][variant] -> sprite name (IndustryDraw.deposit_sprite's rule)
+var ground_draw_usec := 0      # time spent in Ground _draw callbacks (bench)
+var road_draw_usec := 0        # the road part of it
+
 func setup(p_world) -> void:
+	if world != p_world:
+		drain_async()
+		_agen = null                              # new world (new game / load): new seed
 	world = p_world
+	_find_colony()
+	if _road_tex == null and _road_img == null and _road_task < 0:
+		_road_task = WorkerThreadPool.add_task(func(): _road_img = _road_image(), false, "road paving")
 	if _base == null:
 		_base = TM.make(Art.get_set(), zoom)
 	if objects != null:
@@ -58,6 +127,7 @@ func set_origin(ox: float, oy: float) -> void:
 
 func set_zoom(z: float) -> void:
 	zoom = z
+	_set_offscreen(offscreen_on and z >= OFFSCREEN_ZOOM)
 	_base.set_shader_parameter("zoom", z)
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
@@ -71,11 +141,77 @@ func _chunk_pos(k: Vector2i) -> Vector2:
 
 ## Rebuild live chunks whose tiles the sim changed (felled trees, farmland, footprints...).
 ## A changed edge tile also changes the neighbours' aprons, so the 8 neighbours are rebuilt too.
+## Chunk k overlaps the visible rect (unwrapped world px).
+func _on_screen(k: Vector2i, cx: float, cy: float, half: Vector2) -> bool:
+	var x0 := k.x * CHUNK_PX
+	var y0 := k.y * CHUNK_PX
+	return x0 < cx + half.x and x0 + CHUNK_PX > cx - half.x and y0 < cy + half.y and y0 + CHUNK_PX > cy - half.y
+
+## One background generation at a time: collect a finished one, then start the nearest chunk (view +
+## PREFETCH ring, plus the 1-chunk apron the builds read) that the World doesn't have yet.
+func _pump_async(cx: float, cy: float, half: Vector2) -> void:
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
+			_adopt(_task_key.x, _task_key.y, _task_out)
+	if _agen == null:
+		_agen = world.gen.get_script().new(world.gen.seed)
+	_agen.civ_sites = world.gen.civ_sites   # lane civs: clear settlement land like the sim's WorldGen (same read-only dict, no task running)
+	var x0 := floori((cx - half.x) / CHUNK_PX) - PREFETCH
+	var x1 := floori((cx + half.x) / CHUNK_PX) + PREFETCH
+	var y0 := maxi(floori((cy - half.y) / CHUNK_PX) - PREFETCH, 0)
+	var y1 := mini(floori((cy + half.y) / CHUNK_PX) + PREFETCH, Defs.WORLD_HEIGHT_CHUNKS - 1)
+	var ccx := cx / CHUNK_PX - 0.5
+	var ccy := cy / CHUNK_PX - 0.5
+	var best := Vector2i(0, -999999)
+	var best_d := INF
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			if world.has_chunk(x, y):
+				continue
+			var d := Vector2(x - ccx, y - ccy).length_squared()
+			if d < best_d:
+				best_d = d
+				best = Vector2i(x, y)
+	if best.y == -999999:
+		return
+	_task_key = best
+	var g = _agen
+	_task = WorkerThreadPool.add_task(func(): _task_out = g.generate_chunk(best.x, best.y), false, "chunk gen")
+
+## Hand bytes generated off the main thread to the World: World.adopt_chunk is get_chunk's own caching
+## step (diffs re-applied, cache cap), so the two can't diverge (tests/test_perf.gd: byte-identical).
+func _adopt(cx: int, cy: int, c: PackedByteArray) -> void:
+	if world.has_chunk(cx, cy) or c.is_empty():
+		return                                     # the sim generated it meanwhile
+	world.adopt_chunk(cx, cy, c)
+	adopted_total += 1
+
+## Finish a running background task (new world / tests): never leave a task writing into a stale buffer.
+func drain_async() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs (see _pump_async)
+			_adopt(_task_key.x, _task_key.y, _task_out)
+
+func _exit_tree() -> void:
+	if _road_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_road_task)
+		_road_task = -1
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
 func refresh_dirty() -> void:
 	if world.dirty_chunks.is_empty():
 		return
 	var dirty: Dictionary = world.dirty_chunks.duplicate()
 	world.dirty_chunks.clear()
+	_road_idx_n = -1                               # roads change only through dirty chunks (sim/industry.gd _dirty)
 	for k: Vector2i in _live.keys():
 		var hit := false
 		var own := false
@@ -88,11 +224,19 @@ func refresh_dirty() -> void:
 			_rebuild_terrain(k)
 			if own and objects != null:
 				objects.rebuild(k)
+			# A road on a chunk edge changes the joins drawn by the neighbour chunk: every hit chunk
+			# re-checks its roads (redrawn only if they changed); deposits change only with their own tiles.
+			_ground_refresh(k, _live[k], own)
 
 ## center_*: camera centre in unwrapped world px. view: visible size in world px.
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
+	if _colony_world != world or (colony != null and colony.world != world):
+		_find_colony()
 	refresh_dirty()
+	_check_ground()
 	var half := view * 0.5
+	if async_gen:
+		_pump_async(center_x, center_y, half)
 	var x0 := floori((center_x - half.x) / CHUNK_PX) - 1
 	var x1 := floori((center_x + half.x) / CHUNK_PX) + 1
 	var y0 := maxi(floori((center_y - half.y) / CHUNK_PX) - 1, 0)
@@ -118,6 +262,8 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			# Generate the chunk and its 8 neighbours (its apron) one per step, so a new chunk never
 			# pays for several generations in one frame; build it once they all exist.
 			var gen := _next_ungenerated(k)
+			if gen.y != -999999 and async_gen and not _on_screen(k, center_x, center_y, half):
+				continue                           # off screen: the background task will generate it
 			if gen.y != -999999:
 				var t0 := Time.get_ticks_usec()
 				world.get_chunk(gen.x, gen.y)
@@ -128,6 +274,42 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				break
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
+	if offscreen:
+		_place_offscreen(Vector2(center_x - origin_x, center_y - origin_y), view)
+
+func _set_offscreen(on: bool) -> void:
+	if on == offscreen or not is_inside_tree():
+		return
+	if on and _tvp == null:
+		_tview = Sprite2D.new()
+		_tview.name = "TerrainView"
+		_tview.centered = false
+		_tview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tvp = SubViewport.new()
+		_tvp.name = "TerrainBuffer"
+		_tvp.transparent_bg = true                 # outside the world rows: the window's clear colour, as before
+		_tvp.disable_3d = true
+		_tvp.gui_disable_input = true
+		_tvp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+		_tvp.render_target_update_mode = SubViewport.UPDATE_WHEN_PARENT_VISIBLE   # not while the map / title hides the world
+		_tview.add_child(_tvp)
+		_tview.texture = _tvp.get_texture()
+		get_parent().add_child(_tview)
+		get_parent().move_child(_tview, get_index() + 1)
+	offscreen = on
+	_tview.visible = on
+	var parent: RID = _tvp.find_world_2d().canvas if on else get_parent().get_canvas_item()
+	RenderingServer.canvas_item_set_parent(get_canvas_item(), parent)
+
+## Buffer = the view (world px, local to the floating origin) + 2 px each side, snapped to whole art px,
+## so buffer texel (i, j) is art px tl + (i, j) and the sprite puts it back at exactly that spot.
+func _place_offscreen(center: Vector2, view: Vector2) -> void:
+	var tl := (center - view * 0.5).floor() - Vector2(2, 2)
+	var sz := Vector2i(view.ceil()) + Vector2i(5, 5)
+	if _tvp.size != sz:
+		_tvp.size = sz
+	_tvp.canvas_transform = Transform2D(0.0, -tl)
+	_tview.position = tl
 
 ## First chunk of k's 3x3 block (inside the world rows) that isn't generated yet, else y = -999999.
 func _next_ungenerated(k: Vector2i) -> Vector2i:
@@ -180,12 +362,21 @@ func _build(k: Vector2i) -> void:
 		spr.scale = Vector2(Defs.TILE_PX, Defs.TILE_PX)
 		spr.material = _base.duplicate()
 		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
+		for road in [false, true]:                 # child 0 = deposits, child 1 = roads (drawn over them)
+			var g := Ground.new()
+			g.r = self
+			g.road = road
+			g.scale = Vector2.ONE / Defs.TILE_PX       # world px inside the chunk sprite (scale TILE_PX)
+			g.texture_repeat = CanvasItem.TEXTURE_REPEAT_DISABLED if road else CanvasItem.TEXTURE_REPEAT_PARENT_NODE
+			g.visible = false
+			spr.add_child(g)
 		add_child(spr)
 	else:
 		spr = _pool.pop_back()
 		spr.visible = true
 	_live[k] = spr
 	_fill(k, spr)
+	_ground_refresh(k, spr, true)
 	spr.position = _chunk_pos(k)
 	if objects != null:
 		objects.build(k)
@@ -213,3 +404,514 @@ func _release(k: Vector2i) -> void:
 	_pool.append(spr)
 	if objects != null:
 		objects.release(k)
+
+# --- Ground overlay: ore deposits + roads ---------------------------------------------------------
+
+## The colony whose deposits/roads to draw: `colony` if main set it for this world, else the `sim` of the
+## nearest ancestor that has one (main). Without one (bare renderer in tests) deposits draw fresh, no roads.
+func _find_colony() -> void:
+	_colony_world = world
+	if colony == null or colony.world != world:
+		colony = null
+		var n := get_parent()
+		while n != null:
+			if "sim" in n:
+				var s = n.get("sim")
+				if s != null and "colony" in s and s.colony != null and s.colony.world == world:
+					colony = s.colony
+					break
+			n = n.get_parent()
+	if objects != null:
+		objects.roads = colony.roads if colony != null and "roads" in colony else null   # grass decor skips road tiles
+	_road_idx_n = -1
+	_spent.clear()
+	_blocked_n = -1
+
+## Cheap per-update look for deposit changes that mark no chunk dirty: a building footprint placed or
+## removed (world.blocked size, every call) and deposits used up (colony.mined, every SPENT_CHECK_FRAMES).
+## Only chunks whose deposit state really changed re-record their deposit layer.
+func _check_ground() -> void:
+	var bn: int = world.blocked.size()
+	var blocked_changed := bn != _blocked_n
+	_blocked_n = bn
+	var fresh := {}
+	_spent_tick += 1
+	if _spent_tick >= SPENT_CHECK_FRAMES and colony != null:
+		_spent_tick = 0
+		for id in colony.mined:
+			if not _spent.has(id) and colony.deposit_left(int(id)) == 0:
+				_spent[id] = true
+				fresh[int(id)] = true
+	if not blocked_changed and fresh.is_empty():
+		return
+	for k: Vector2i in _live:
+		var g: Ground = _live[k].get_child(0)
+		if g.dep_ids.is_empty():
+			continue
+		var redo := false
+		for id in g.dep_ids:
+			if fresh.has(id):
+				redo = true
+				break
+		if not redo and blocked_changed:
+			var hits := 0
+			for tk in g.dep_keys:
+				if world.blocked.has(tk):
+					hits += 1
+			redo = hits != g.blocked_hits
+		if redo:
+			_ground_set(g, _deposit_items(k, g))
+
+## Recompute chunk k's ground items (deposits too when `deps`); a layer re-records only if they changed.
+func _ground_refresh(k: Vector2i, spr: Sprite2D, deps: bool) -> void:
+	if spr.get_child_count() < 2:
+		return
+	if deps:
+		var gd: Ground = spr.get_child(0)
+		_ground_set(gd, _deposit_items(k, gd))
+	_ground_set(spr.get_child(1), _road_items(k))
+
+func _ground_set(g: Ground, items: Array) -> void:
+	if items == g.items:
+		return
+	g.items = items
+	g.visible = not items.is_empty()
+	if items.is_empty():
+		g.drawn = 0
+	else:
+		g.queued += 1
+		g.queue_redraw()
+
+## Deposit tiles of chunk k to draw: [kind, wx, y, lx, ly, spent, clip]. Deposit cells (16x16) sit inside
+## one chunk, but tiles are filtered to the chunk anyway. Skips tiles under a building footprint or a road.
+## Also records on `g` the deposit ids, tile keys and covered-tile count _check_ground compares.
+func _deposit_items(k: Vector2i, g: Ground) -> Array:
+	var n := Defs.CHUNK_SIZE
+	var x0 := k.x * n
+	var y0 := k.y * n
+	var out: Array = []
+	var ids: Array = []
+	var keys: Array = []
+	var hits := 0
+	var roads: Dictionary = colony.roads if colony != null else {}
+	var deps: Array = world.deposits_in_rect(x0, y0, n, n)
+	if deps.is_empty():
+		g.dep_ids = ids
+		g.dep_keys = keys
+		g.blocked_hits = 0
+		return out
+	var above := _rows_above(k)
+	var row0 := y0 * Defs.WORLD_W
+	for d: Dictionary in deps:
+		var id := int(d.id)
+		var kind := int(d.kind)
+		var spent: bool = colony != null and colony.deposit_left(id) == 0
+		var any := false
+		for t: Vector2i in d.tiles:
+			var lx := posmod(t.x - x0, Defs.WORLD_W)
+			var ly := t.y - y0
+			if lx >= n or ly < 0 or ly >= n:
+				continue
+			any = true
+			var tk: int = row0 + ly * Defs.WORLD_W + t.x       # Defs.tkey (t.x is wrapped)
+			keys.append(tk)
+			if world.blocked.has(tk):
+				hits += 1
+				continue
+			if roads.has(tk):
+				continue
+			out.append([kind, t.x, t.y, lx, ly, spent, CLIFF_PX if above[ly * n + lx] == Defs.Terrain.MOUNTAIN else 0])
+		if any:
+			ids.append(id)
+	g.dep_ids = ids
+	g.dep_keys = keys
+	g.blocked_hits = hits
+	return out
+
+## Road tiles of chunk k: [lx, ly, wx, y, neighbour mask (NB_* bits, across chunk edges), clip].
+func _road_items(k: Vector2i) -> Array:
+	if colony == null or colony.roads.is_empty():
+		return []
+	var roads: Dictionary = colony.roads
+	if _road_idx_n != roads.size():
+		_road_idx.clear()
+		for tk: int in roads:
+			var ck: int = world.chunk_key((tk % Defs.WORLD_W) / Defs.CHUNK_SIZE, (tk / Defs.WORLD_W) / Defs.CHUNK_SIZE)
+			if not _road_idx.has(ck):
+				_road_idx[ck] = []
+			_road_idx[ck].append(tk)
+		_road_idx_n = roads.size()
+	var lst = _road_idx.get(world.chunk_key(k.x, k.y))
+	if lst == null:
+		return []
+	var n := Defs.CHUNK_SIZE
+	var ww := Defs.WORLD_W
+	var x0 := posmod(k.x * n, ww)
+	var y0 := k.y * n
+	var above := _rows_above(k)
+	var out: Array = []
+	for tk: int in lst:
+		var x := tk % ww
+		var y := tk / ww
+		var lx := x - x0
+		var ly := y - y0
+		var row := tk - x                          # neighbour keys inline (Defs.tkey; x wraps)
+		var xw := posmod(x - 1, ww)
+		var xe := posmod(x + 1, ww)
+		var mask := 0
+		if roads.has(row - ww + x): mask |= 1
+		if roads.has(row + xe): mask |= 2
+		if roads.has(row + ww + x): mask |= 4
+		if roads.has(row + xw): mask |= 8
+		if roads.has(row - ww + xe): mask |= 16
+		if roads.has(row + ww + xe): mask |= 32
+		if roads.has(row + ww + xw): mask |= 64
+		if roads.has(row - ww + xw): mask |= 128
+		out.append([lx, ly, x, y, mask, CLIFF_PX if above[ly * n + lx] == Defs.Terrain.MOUNTAIN else 0])
+	return out
+
+## Terrain of the tile above each tile of chunk k (row-major 32x32: the chunk's rows shifted down one,
+## the first row from the chunk above; ice above the world). For the cliff check, no per-tile lookups.
+func _rows_above(k: Vector2i) -> PackedByteArray:
+	var n := Defs.CHUNK_SIZE
+	var c: PackedByteArray = world.get_chunk(k.x, k.y)
+	var top := PackedByteArray()
+	if k.y > 0:
+		var cn: PackedByteArray = world.get_chunk(k.x, k.y - 1)
+		top = cn.slice((n - 1) * n, n * n)
+	else:
+		top.resize(n)
+		top.fill(Defs.Terrain.ICE)
+	top.append_array(c.slice(0, (n - 1) * n))
+	return top
+
+## Draw callback of a deposit layer: the IndustryDraw decal of each tile (IndustryDraw.draw_deposit's
+## variant rule, size, origin and SPENT modulate, with the name and ArtSet lookups cached: they cost
+## ~15 us a decal); under a cliff only the part below the cliff face. Returns the tiles drawn.
+func _draw_deposits(g: Ground) -> int:
+	var t0 := Time.get_ticks_usec()
+	if _dep_names.is_empty():
+		_dep_cache_names()
+	var tp := Defs.TILE_PX
+	var n := 0
+	for it: Array in g.items:
+		var kind: int = it[0]
+		if kind <= 0 or kind >= _dep_names.size():
+			continue
+		var e = _dep_tex.get(_dep_names[kind][Px.hash3(it[1], it[2], 7717 + kind) % IndustryDraw.DEPOSIT_VARIANTS])
+		if e == null:
+			continue
+		var tl: Vector2 = Vector2(it[3] * tp + tp / 2, it[4] * tp + tp / 2) - e[1]
+		var sz: Vector2 = e[2]
+		var mod := IndustryDraw.SPENT if it[5] else Color.WHITE
+		var cut := 0.0
+		if it[6] > 0:
+			cut = clampf(float(it[4] * tp + it[6]) - tl.y, 0.0, sz.y)
+		if cut <= 0.0:
+			g.draw_texture_rect(e[0], Rect2(tl, sz), false, mod)
+		elif cut < sz.y:
+			g.draw_texture_rect_region(e[0], Rect2(tl.x, tl.y + cut, sz.x, sz.y - cut), Rect2(0.0, cut, sz.x, sz.y - cut), mod)
+		else:
+			continue
+		n += 1
+	ground_draw_usec += Time.get_ticks_usec() - t0
+	return n
+
+## Sprite names by [kind][variant] exactly as IndustryDraw.deposit_sprite builds them, plus their ArtSet
+## texture/origin/size (tests/test_s3b_chunks.gd checks the names against deposit_sprite).
+func _dep_cache_names() -> void:
+	if _art == null:
+		_art = Art.get_set()
+	_dep_names = []
+	for kind in IndustryDraw.DEPOSIT_PREFIX.size():
+		var names: Array = []
+		for v in IndustryDraw.DEPOSIT_VARIANTS:
+			var nm: String = IndustryDraw.DEPOSIT_PREFIX[kind] + str(v)
+			names.append(nm)
+			if kind > 0 and _art.has(nm):
+				_dep_tex[nm] = [_art.tex(nm), Vector2(_art.origin(nm)), Vector2(_art.size(nm))]
+		_dep_names.append(names)
+
+## Draw callback of a road layer. Each tile: the paving (flagstones, _paving) inset ROAD_M px from sides
+## with no road neighbour and out to the edge where one joins (a corner filled only when the diagonal is
+## road too, so a 2x2 block is one paved square), at the tile's world position (mod COBBLE_PX) so stones
+## run on across tiles, chunks and the E-W seam: 1..3 rects (top band, middle, bottom band; merged where
+## they line up). Then ONE edge piece for the tile's neighbour shape (_edge_atlas; none when fully inside):
+## worn rim, dirt shoulder and ragged fringe in the inset, rounded ends and corners, one of ROAD_VAR looks
+## by tile hash. Paving and edges are one mipmapped texture (one batch; nothing re-drawn on zoom). Under a
+## cliff the paving starts at its foot, in its shadow. Returns the tiles drawn.
+func _draw_roads(g: Ground) -> int:
+	var t0 := Time.get_ticks_usec()
+	var tex := _road_texture()
+	var lut := _road_slot
+	var tp := Defs.TILE_PX
+	var m := ROAD_M
+	for it: Array in g.items:
+		var ox: int = it[0] * tp
+		var oy: int = it[1] * tp
+		var cx := posmod(int(it[2]) * tp, COBBLE_PX)
+		var cy := posmod(int(it[3]) * tp, COBBLE_PX)
+		var mask: int = it[4]
+		var clip: int = it[5]
+		var x0 := 0 if mask & 8 else m             # middle band [x0, x1) x [ya, yb)
+		var x1 := tp if mask & 2 else tp - m
+		var ya := clip if clip > 0 else m
+		var yb := tp - m
+		if mask & 1:                               # top band, or the middle runs up to the edge
+			var bx0 := 0 if mask & 136 == 136 else m
+			var bx1 := tp if mask & 18 == 18 else tp - m
+			if bx0 == x0 and bx1 == x1:
+				ya = 0
+			else:
+				g.draw_texture_rect_region(tex, Rect2(ox + bx0, oy, bx1 - bx0, m), Rect2(cx + bx0, cy, bx1 - bx0, m))
+		if mask & 4:                               # bottom band
+			var bx0 := 0 if mask & 72 == 72 else m
+			var bx1 := tp if mask & 34 == 34 else tp - m
+			if bx0 == x0 and bx1 == x1:
+				yb = tp
+			else:
+				g.draw_texture_rect_region(tex, Rect2(ox + bx0, oy + tp - m, bx1 - bx0, m), Rect2(cx + bx0, cy + tp - m, bx1 - bx0, m))
+		g.draw_texture_rect_region(tex, Rect2(ox + x0, oy + ya, x1 - x0, yb - ya), Rect2(cx + x0, cy + ya, x1 - x0, yb - ya))
+		var s := lut[mask]
+		if s >= 0:
+			var ay := COBBLE_PX + (Px.hash3(int(it[2]), int(it[3]), 9151) % ROAD_VAR * 6 + s / 8) * tp
+			g.draw_texture_rect_region(tex, Rect2(ox, oy + clip, tp, tp - clip), Rect2(s % 8 * tp, ay + clip, tp, tp - clip))
+		if clip > 0:                               # the cliff's shadow on the paving at its foot
+			g.draw_rect(Rect2(ox + x0, oy + clip, x1 - x0, 2), P.SHADOW)
+	ground_draw_usec += Time.get_ticks_usec() - t0
+	road_draw_usec += Time.get_ticks_usec() - t0
+	return g.items.size()
+
+## The road texture, made at the first road draw (waits for the worker build if it is still running).
+func _road_texture() -> ImageTexture:
+	if _road_tex == null:
+		if _road_task >= 0:
+			WorkerThreadPool.wait_for_task_completion(_road_task)
+			_road_task = -1
+		_road_tex = ImageTexture.create_from_image(_road_img if _road_img != null else _road_image())
+		_road_img = null
+	if _road_slot.is_empty():
+		_road_slot = _edge_slots()[0]
+	return _road_tex
+
+## Paving (COBBLE_PX square) with the edge atlas below it (ROAD_VAR blocks of 8x6 tile cells), one
+## mipmapped RGBA image so a road layer draws from one texture. ~0.1 s, on a worker thread, once a run.
+static func _road_image() -> Image:
+	var tp := Defs.TILE_PX
+	var n := COBBLE_PX
+	var img := Image.create(n, n + ROAD_VAR * 6 * tp, false, Image.FORMAT_RGBA8)
+	img.blit_rect(_paving(), Rect2i(0, 0, n, n), Vector2i.ZERO)
+	img.fill_rect(Rect2i(0, n, n, ROAD_VAR * 6 * tp), Color(P.DIRT[2], 0.0))
+	_edge_atlas(img, n)
+	img.generate_mipmaps()
+	return img
+
+## The paving alone, mipmapped (tests).
+static func _cobble_image() -> Image:
+	var img := _paving()
+	img.generate_mipmaps()
+	return img
+
+## The tileable flagstone paving (COBBLE_PX square): ROAD_STONES^2 stones on a jittered grid (Voronoi
+## cells, the grid wrapped so it tiles), 1 px soft joints (MOUNTAIN[3]); each stone one of 3 close warm
+## tones (warm grey 65 %, rose grey 25 %, beige) with a 1 px light rim on its top-left (low relief).
+## Deterministic (fixed hashes). ~0.1 s (9 distance tests a pixel).
+static func _paving() -> Image:
+	var n := COBBLE_PX
+	var k := ROAD_STONES
+	var cs := float(n) / k
+	var w := k + 2                                 # the grid's points plus a 1-cell wrapped apron
+	var ptx := PackedFloat32Array()
+	var pty := PackedFloat32Array()
+	var ramp := PackedInt32Array()
+	ptx.resize(w * w)
+	pty.resize(w * w)
+	ramp.resize(w * w)
+	for j in w:
+		for i in w:
+			var id := posmod(j - 1, k) * k + posmod(i - 1, k)
+			ptx[j * w + i] = (i - 0.5 + (Px.rand01(id, 0, 4411) - 0.5) * 0.6) * cs
+			pty[j * w + i] = (j - 0.5 + (Px.rand01(id, 1, 4411) - 0.5) * 0.6) * cs
+			var hv := Px.hash3(id, 2, 4411) % 100
+			ramp[j * w + i] = 0 if hv < 65 else (2 if hv < 90 else 4)
+	var cols: Array = [P.GRAVEL[3], P.CANVAS[2], P.MOUNTAIN[4], P.CANVAS[2], P.CANVAS[1], P.CANVAS[2], P.MOUNTAIN[3]]
+	var tb := PackedByteArray()
+	for c: Color in cols:
+		tb.append_array(PackedByteArray([c.r8, c.g8, c.b8, 255]))
+	var data := PackedByteArray()
+	data.resize(n * n * 4)
+	var o := 0
+	for y in n:
+		var fy := y + 0.5
+		var cj := int(fy / cs) + 1
+		for x in n:
+			var fx := x + 0.5
+			var ci := int(fx / cs) + 1
+			var d1 := 1e9
+			var d2 := 1e9
+			var b := 0
+			for jj in range(cj - 1, cj + 2):
+				for ii in range(jj * w + ci - 1, jj * w + ci + 2):
+					var dx := ptx[ii] - fx
+					var dy := pty[ii] - fy
+					var dd := dx * dx + dy * dy
+					if dd < d1:
+						d2 = d1
+						d1 = dd
+						b = ii
+					elif dd < d2:
+						d2 = dd
+			var e := sqrt(d2) - sqrt(d1)
+			var t := 6                             # joint
+			if e >= 1.0:
+				t = ramp[b]
+				if e < 2.4 and ptx[b] - fx + pty[b] - fy > 1.5:   # the stone's top-left rim
+					t += 1
+			t *= 4
+			data[o] = tb[t]
+			data[o + 1] = tb[t + 1]
+			data[o + 2] = tb[t + 2]
+			data[o + 3] = 255
+			o += 4
+	return Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data)
+
+## Edge atlas slots: each tile quadrant takes one of 5 shapes from its two side neighbours and the
+## diagonal between them (_qcase); a neighbour mask's 4 quadrant shapes = one slot (46 of them, the
+## fully inside one has none). Returns [PackedInt32Array mask -> slot or -1, Array of [nw, ne, se, sw]].
+static func _edge_slots() -> Array:
+	var lut := PackedInt32Array()
+	lut.resize(256)
+	var combos: Array = []
+	var seen := {}
+	for mask in 256:
+		var n := mask & 1 != 0
+		var e := mask & 2 != 0
+		var s := mask & 4 != 0
+		var w := mask & 8 != 0
+		var c := [_qcase(n, w, mask & 128 != 0), _qcase(n, e, mask & 16 != 0), _qcase(s, e, mask & 32 != 0),
+			_qcase(s, w, mask & 64 != 0)]
+		var key: int = c[0] + 5 * c[1] + 25 * c[2] + 125 * c[3]
+		if key == 624:
+			lut[mask] = -1
+			continue
+		if not seen.has(key):
+			seen[key] = combos.size()
+			combos.append(c)
+		lut[mask] = seen[key]
+	return [lut, combos]
+
+## Quadrant shape from its N/S neighbour `v`, W/E neighbour `h` and the diagonal `d`: 0 open corner
+## (rounded), 1 edge on the W/E side, 2 edge on the N/S side, 3 inner corner, 4 inside.
+static func _qcase(v: bool, h: bool, d: bool) -> int:
+	if not v:
+		return 2 if h else 0
+	if not h:
+		return 1
+	return 4 if d else 3
+
+## Writes the edge pieces into `img` from row `top`: per variant, 8x6 tile cells (slot order), each the
+## 4 quadrant pieces of its shape (_edge_piece), inside quadrants left clear.
+static func _edge_atlas(img: Image, top: int) -> void:
+	var tp := Defs.TILE_PX
+	var h := tp / 2
+	var combos: Array = _edge_slots()[1]
+	for v in ROAD_VAR:
+		var pieces := {}
+		for q in 4:
+			for c in 4:
+				pieces[q * 5 + c] = _edge_piece(q, c, v)
+		for s in combos.size():
+			var cq: Array = combos[s]
+			var ax := s % 8 * tp
+			var ay := top + (v * 6 + s / 8) * tp
+			for q in 4:
+				if cq[q] < 4:
+					img.blit_rect(pieces[q * 5 + cq[q]], Rect2i(0, 0, h, h), Vector2i(ax + (h if q == 1 or q == 2 else 0), ay + (h if q >= 2 else 0)))
+
+## One 16x16 quadrant piece (q 0 NW, 1 NE, 2 SE, 3 SW; shape c; variant v), by the signed distance to
+## the paving's edge (_edge_d in the NW frame, + inside): a ragged see-through dirt fringe and a dirt
+## shoulder outside it, a worn rim on it (DIRT[1] on the top/left rims, which face away from the light,
+## DIRT[2] on the others), and the first stones inside, shaded on the top/left, a few worn to dirt. Paved
+## pixels outside the rounded edge are covered opaque. Ragged bits are 2x2 clumps.
+static func _edge_piece(q: int, c: int, v: int) -> Image:
+	var tp := Defs.TILE_PX
+	var h := tp / 2
+	var m := ROAD_M
+	var fx := q == 1 or q == 2
+	var fy := q >= 2
+	var d := P.DIRT
+	var im := Image.create(h, h, false, Image.FORMAT_RGBA8)
+	im.fill(Color(d[2], 0.0))
+	for py in h:
+		for px in h:
+			var x := px + (h if fx else 0)
+			var y := py + (h if fy else 0)
+			var lx := tp - 1 - x if fx else x
+			var ly := tp - 1 - y if fy else y
+			var e := _edge_d(lx + 0.5, ly + 0.5, c)
+			var paved := (lx >= m and ly >= m) if c == 0 else (lx >= m if c == 1 else (ly >= m if c == 2 else (lx >= m or ly >= m)))
+			if not paved:
+				e = minf(e, -0.6)
+			var gx := _edge_d(lx + 1.5, ly + 0.5, c) - _edge_d(lx - 0.5, ly + 0.5, c)
+			var gy := _edge_d(lx + 0.5, ly + 1.5, c) - _edge_d(lx + 0.5, ly - 0.5, c)
+			var shade := (-gx if fx else gx) + (-gy if fy else gy) > 0.5   # the paving lies right/below: a top/left rim
+			var r := Px.rand01(x >> 1, y >> 1, 7301 + 31 * v + 7 * c)
+			var ee := e + (r - 0.5) * 1.8              # ragged outer bands (2x2 clumps)
+			var col := Color(d[2], 0.0)
+			if e < -0.5 and paved:
+				col = d[2]
+			elif e < -0.5:
+				if ee < -3.0:
+					pass
+				elif ee < -2.0:
+					col = Color(d[2], 0.45)
+				else:
+					col = Color(d[3], 0.8) if Px.rand01(x, y, 7302 + v) > 0.85 else Color(d[2], 0.7)
+			elif e < 0.5:
+				col = d[2] if shade else d[3]
+			elif e < 1.5:
+				if r < 0.12:
+					col = d[2]
+				elif shade:
+					col = P.SHADOW
+			else:
+				continue
+			im.set_pixel(px, py, col)
+	return im
+
+## Signed distance (px, + inside) from a pixel centre to the paving's edge in a NW quadrant of shape c:
+## 0 corner rounded by ROAD_R, 1/2 straight edge ROAD_M in from the W/N side, 3 inner corner (a quarter
+## circle of radius ROAD_M round the tile corner, so it meets the neighbours' straight edges), 4 inside.
+static func _edge_d(px: float, py: float, c: int) -> float:
+	var m := float(ROAD_M)
+	if c == 1:
+		return px - m
+	if c == 2:
+		return py - m
+	if c == 3:
+		return sqrt(px * px + py * py) - m
+	if c == 0:
+		var qx := m + ROAD_R - px
+		var qy := m + ROAD_R - py
+		if qx > 0.0 and qy > 0.0:
+			return ROAD_R - sqrt(qx * qx + qy * qy)
+		return minf(px - m, py - m)
+	return 99.0
+
+## One retained ground canvas item of a chunk (deposits or roads). Its draw list is recorded only on
+## queue_redraw: items changed, road LOD changed, or Godot re-showing it (pooled sprite back in view).
+class Ground extends Node2D:
+	var r                        # the ChunkRenderer
+	var road := false
+	var items: Array = []        # what is drawn now (compared to skip redraws)
+	var drawn := 0               # tiles drawn by the last _draw (tests)
+	var draws := 0               # _draw calls (tests)
+	var queued := 0              # re-records requested by the renderer (tests: a frame loop can't run inside one)
+	var dep_ids: Array = []      # deposits with tiles in this chunk
+	var dep_keys: Array = []     # their tile keys in this chunk
+	var blocked_hits := 0        # how many of those were under a footprint at the last look
+
+	func _draw() -> void:
+		draws += 1
+		r.ground_redraws += 1
+		drawn = r._draw_roads(self) if road else r._draw_deposits(self)

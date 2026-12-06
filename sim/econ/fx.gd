@@ -6,6 +6,6 @@ extends "res://sim/econ/econ_module.gd"
 func rate_bp(_other: String) -> int:
 	return DE.BP
 
-## Slot 7 at day end. STUB: nothing.
+## Slot 11 at day end. STUB: nothing.
 func day(_d: int) -> void:
 	pass

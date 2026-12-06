@@ -92,7 +92,7 @@ func _run() -> void:
 		if main.zoom != v[1]:
 			main._set_zoom(v[1])
 			await _wait(1.0)
-		main.select_slot(0)
+		main.set_hand("shelter")
 		main.mouse_override = _free_bottom_point(Vector2(v[0]))
 		await _wait(0.5)
 		await _shot("tip_%d" % v[0].y, v[1])
@@ -110,13 +110,9 @@ func _run() -> void:
 func _tp(t: Vector2i) -> void:
 	main.sim.enqueue(Commands.cheat(main.sim.tick, "tp", [t.x, t.y]))
 
-## Select an empty hotbar slot (clearing slot 9 if every slot holds a building).
+## Empty the hand (Q).
 func _empty_hand() -> void:
-	var i: int = main.hotbar.find("")
-	if i < 0:
-		i = 8                            # slot 9
-		main.set_slot_item(i, "")
-	main.select_slot(i)
+	main.set_hand("")
 
 ## A free tile right above (north of) a row of 3 trees near home: the hero stands behind their canopies.
 func _tree_spot(h: Vector2i) -> Vector2i:

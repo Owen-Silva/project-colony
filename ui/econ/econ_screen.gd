@@ -35,6 +35,17 @@ const PAGES := [
 const PANEL_ART := Vector2(632, 340)
 const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD speed badge (hud.gd, layer 10) clears its frame
 const POLL_S := 0.25
+## "Not running yet" text per page (EconSource.LAYERS: the layer is not in this build yet).
+const IDLE_TEXT := {
+	"business": "Businesses are not part of this build's economy yet.
+This tab fills in by itself once firms are running.",
+	"contracts": "Public contracts are not part of this build's economy yet.
+This tab fills in by itself once they are running.",
+	"exchange": "The stock exchange is not part of this build's economy yet.
+This tab fills in by itself once it is running.",
+	"officials": "Officials are not part of this build's economy yet.
+This tab fills in by itself once they are running.",
+}
 const TOAST_S := 6.0
 
 var source := EconSource.new()
@@ -49,6 +60,8 @@ var pages := {}                    # page id -> page node
 var stack: Control                 # holds the pages
 var center: CenterContainer
 var charter_box: VBoxContainer     # shown before the charter
+var idle_box: VBoxContainer        # shown instead of a page whose economy layer is not in the build yet
+var idle_text: Label
 var status_label: Label
 var confirm: PanelContainer
 var confirm_text: Label
@@ -136,6 +149,17 @@ func _init() -> void:
 	var t1 := EUI.label(charter_box, "Money, taxes, businesses and the job market start when the camp becomes a town:\nbuild the Town Hall and sign the charter. Until then the camp shares everything, as before.")
 	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	charter_box.visible = false
+	idle_box = EUI.vbox(null, 4)
+	idle_box.name = "NotRunning"
+	idle_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	idle_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_child(idle_box)
+	var h2 := EUI.heading(idle_box, "Not running yet")
+	h2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	idle_text = EUI.label(idle_box, "")
+	idle_text.name = "IdleText"
+	idle_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	idle_box.visible = false
 
 	status_label = EUI.note(col, "")
 	status_label.name = "Status"
@@ -240,8 +264,12 @@ func show_page(id: String) -> void:
 	if id != "":
 		current = id
 	var on := bool(_snap.get("chartered", false))
+	var idle: bool = on and not source.layer_running(current)
+	idle_box.visible = idle
+	if idle:
+		idle_text.text = IDLE_TEXT.get(current, "This part of the economy is not in this build yet.")
 	for pid in pages:
-		var vis: bool = on and pid == current
+		var vis: bool = on and pid == current and not idle
 		pages[pid].visible = vis
 		(tab_buttons[pid] as Button).set_pressed_no_signal(pid == current)
 		if vis and _stale.get(pid, true) and _open:
@@ -250,7 +278,7 @@ func show_page(id: String) -> void:
 
 ## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
 func refresh_current() -> void:
-	if _open and pages.has(current) and bool(_snap.get("chartered", false)):
+	if _open and pages.has(current) and bool(_snap.get("chartered", false)) and source.layer_running(current):
 		pages[current].refresh(_snap)
 
 # --- Commands --------------------------------------------------------------------------------------------------

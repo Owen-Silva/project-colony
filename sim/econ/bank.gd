@@ -44,7 +44,7 @@ func loans_firm() -> int:
 func quarter_meeting(_q: int) -> void:
 	pass
 
-## Slot 7 at day end: interest accrual, credit conditions. STUB: nothing.
+## Slot 11 at day end: interest accrual, credit conditions. STUB: nothing.
 func day_close(_d: int) -> void:
 	pass
 

@@ -39,7 +39,7 @@ var planet_name := "Veyra":
 		if _name_label:
 			_name_label.text = _spaced(v)
 			_layout.call_deferred()
-var version_text := "stage 2 preview":
+var version_text := "stage 3 preview":
 	set(v):
 		version_text = v
 		if _version_label:

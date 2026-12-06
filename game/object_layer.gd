@@ -42,6 +42,7 @@ var art
 var atlas: Texture2D
 var mat: ShaderMaterial
 var lod_decor := true           # tufts + flowers (off at the far strategy zoom)
+var roads = null                # colony.roads (tile key -> 1; chunk_renderer sets it): no tufts/flowers on a road
 
 var _live := {}                 # Vector2i key -> {"decor": Items, "rows": Node2D, "ready", "count"}
 var _jobs := {}                 # Vector2i key -> pending build {ly, rows, decor, count} (insertion order = nearest first)
@@ -58,6 +59,8 @@ var _pool_rows: Array = []      # Node2D row holders (each with Items children)
 var _pool_items: Array = []
 var _names := {}                # prefix -> sorted sprite names
 var objects_drawn := 0          # objects + decor recorded in live chunks (bench)
+var _hidden := {}               # wrapped tile key -> true: lifted out by game/break_fx.gd (drawn there while worked)
+var _hide_n := 0
 var worst_build_ms := 0.0
 
 func setup(p_world) -> void:
@@ -256,6 +259,8 @@ func _notification(what: int) -> void:
 		_pool_items.clear()
 
 func clear() -> void:
+	_hidden.clear()
+	_hide_n = 0
 	for k in _live.keys():
 		release(k)
 
@@ -273,11 +278,16 @@ func _put(out: Array, name: String, foot: Vector2, flip: bool, data: Color) -> v
 	if sp.is_empty():
 		return
 	var src: Rect2 = sp[0]
-	var o: Vector2 = sp[1]
+	out.append([src, dst_rect(foot, sp[1], src.size, flip), data])
+
+## Where a sprite with origin `o` (pixels from its top-left to its foot) and `size` draws for a foot at `foot`;
+## flip mirrors it about the foot. Godot draws a negative-width rect over [x, x + |w|] mirrored (it does not
+## normalize it to [x - |w|, x]), so the mirrored rect starts at foot.x + o.x - w. Shared with game/break_fx.gd
+## so a lifted object draws exactly where the static layer drew it.
+static func dst_rect(foot: Vector2, o: Vector2, size: Vector2, flip: bool) -> Rect2:
 	if flip:
-		out.append([src, Rect2(foot.x + o.x, foot.y - o.y, -src.size.x, src.size.y), data])
-	else:
-		out.append([src, Rect2(foot - o, src.size), data])
+		return Rect2(foot.x + o.x - size.x, foot.y - o.y, -size.x, size.y)
+	return Rect2(foot - o, size)
 
 ## One tile row of chunk k into the job: y-sorted objects (row-relative) + shadows/flowers (chunk-relative).
 func _fill_row(k: Vector2i, job: Dictionary) -> void:
@@ -298,6 +308,8 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 		if t == T.GRASS and not lod_decor:
 			continue
 		var wx := wx0 + lx
+		if _hide_n > 0 and _hidden.has(Defs.tkey(wx, wy)):
+			continue
 		var h := Px.hash3(wx, wy, 99)
 		var fx := float(lx * TPX + 16)
 		var fy := row_y
@@ -324,6 +336,8 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 			T.CROP, T.RIPE:
 				_put(row, "crop/young" if t == T.CROP else "crop/ripe", Vector2(fx, 5), false, _sway(wx, wy, 1.0, 30.0, 5.0))
 			T.GRASS:
+				if roads != null and roads.has(Defs.tkey(wx, wy)):
+					continue                     # roads are paved: no grass decor on them
 				var r := Px.rand01(wx, wy, 7)
 				if r < TUFT_CHANCE:
 					# tufts sort with the row (grass in front of feet) and sway; flowers lie flat
@@ -348,9 +362,100 @@ func canopies_in(view: Rect2, max_n: int) -> Array:
 				var dst: Rect2 = d[1]
 				if dst.size.y < 60.0:
 					continue
-				var p: Vector2 = e.rows.position + it.position + Vector2(dst.position.x + dst.size.x * 0.5, dst.position.y + 18.0)
+				var p: Vector2 = e.rows.position + it.position + Vector2(dst.position.x + absf(dst.size.x) * 0.5, dst.position.y + 18.0)
 				if view.has_point(p):
 					out.append(p)
 					if out.size() >= max_n:
 						return out
 	return out
+
+# --- Lifting one object out (game/break_fx.gd draws it while it is being worked / breaks) ----------
+
+## The sprite the static layer draws for terrain t at wrapped tile (wx, wy): [name, foot offset from the tile's
+## top-left (art px), flip], or [] for none. Same hashes and offsets as _fill_row (tests keep them in sync).
+func object_sprite(wx: int, wy: int, t: int) -> Array:
+	var h := Px.hash3(posmod(wx, Defs.WORLD_W), wy, 99)
+	match t:
+		T.FOREST:
+			if _trees.is_empty():
+				return []
+			return [_trees[h % _trees.size()], Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
+		T.BUSH, T.BUSH_PICKED:
+			return ["bush/berries" if t == T.BUSH else "bush/picked", Vector2(16, ROW_FOOT + 2), h % 2 == 0]
+		T.BOULDER:
+			if _boulders.is_empty():
+				return []
+			return [_boulders[h % _boulders.size()], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
+		T.STUMP:
+			if _stumps.is_empty():
+				return []
+			return [_stumps[h % _stumps.size()], Vector2(16, ROW_FOOT), false]
+		T.CROP, T.RIPE:
+			return ["crop/young" if t == T.CROP else "crop/ripe", Vector2(16, ROW_FOOT + 5), false]
+	return []
+
+## Stop (on = true) or resume drawing the object on wrapped tile (wx, wy). Re-records just that tile row in
+## every live copy of its chunk now (~0.1-0.4 ms), and patches a pending rebuild that already passed the row.
+func set_hidden(wx: int, wy: int, on: bool) -> void:
+	wx = posmod(wx, Defs.WORLD_W)
+	var key := Defs.tkey(wx, wy)
+	if on == _hidden.has(key):
+		return
+	if on:
+		_hidden[key] = true
+	else:
+		_hidden.erase(key)
+	_hide_n = _hidden.size()
+	var cx := wx / Defs.CHUNK_SIZE
+	var cy := floori(float(wy) / Defs.CHUNK_SIZE)
+	var ly := wy - cy * Defs.CHUNK_SIZE
+	for k: Vector2i in _live:
+		if k.y == cy and posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) == cx:
+			_refill_row(k, ly)
+
+func is_hidden(wx: int, wy: int) -> bool:
+	return _hidden.has(Defs.tkey(posmod(wx, Defs.WORLD_W), wy))
+
+func hidden_count() -> int:
+	return _hide_n
+
+func _refill_row(k: Vector2i, ly: int) -> void:
+	var job := {"ly": ly, "rows": {}, "decor": [], "count": 0}
+	_fill_row(k, job)
+	var row: Array = job.rows.get(ly, [])
+	if _jobs.has(k):
+		var pj: Dictionary = _jobs[k]
+		if int(pj.ly) > ly:
+			pj.count = int(pj.count) - (pj.rows[ly] as Array).size() if pj.rows.has(ly) else int(pj.count)
+			if row.is_empty():
+				pj.rows.erase(ly)
+			else:
+				pj.rows[ly] = row
+				pj.count = int(pj.count) + row.size()
+	var e: Dictionary = _live[k]
+	if not e.get("ready", false):
+		return
+	var rows: Node2D = e.rows
+	var y := float(ly * TPX + ROW_FOOT)
+	for c in rows.get_children():
+		var it: Items = c
+		if it.position.y == y:
+			var diff := row.size() - it.items.size()
+			it.items = row
+			it.queue_redraw()
+			objects_drawn += diff
+			e.count = int(e.get("count", 0)) + diff
+			return
+	if row.is_empty():
+		return
+	var items: Items = _pool_items.pop_back() if not _pool_items.is_empty() else null
+	if items == null:
+		items = Items.new()
+		items.tex = atlas
+		items.material = mat
+	items.position = Vector2(0, y)
+	items.items = row
+	rows.add_child(items)
+	items.queue_redraw()
+	objects_drawn += row.size()
+	e.count = int(e.get("count", 0)) + row.size()

@@ -66,3 +66,29 @@ func drain_refusals() -> Array:
 	var out := r.duplicate()
 	r.clear()
 	return out
+
+## Pages that need an economy layer beyond the core (ECON_CONTRACT section 2): page id -> [facade member, a
+## method only the real layer has (the L1 stub lacks it)]. Until that layer is in the build the page shows
+## "Not running yet" instead of empty data; it lights up on its own once the layer lands.
+const LAYERS := {
+	"business": ["firms", "why_firm"],          # L3
+	"contracts": ["contracts", "backlog"],      # L4
+	"exchange": ["exchange", "listed_ids"],     # L5
+	"officials": ["officials", "traits"],       # L7
+}
+
+## True when the layer behind page `page_id` runs (pages without an entry always do). A fake snapshot runs
+## every layer unless it lists the page id in its "_missing" Array (tests).
+func layer_running(page_id: String) -> bool:
+	if not LAYERS.has(page_id):
+		return true
+	if not fake.is_empty():
+		return not (page_id in fake.get("_missing", []))
+	var e = econ()
+	if e == null:
+		return false
+	var l: Array = LAYERS[page_id]
+	if not String(l[0]) in e:
+		return false
+	var m = e.get(String(l[0]))
+	return m is Object and is_instance_valid(m) and m.has_method(String(l[1]))

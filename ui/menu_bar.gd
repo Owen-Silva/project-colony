@@ -1,0 +1,428 @@
+extends VBoxContainer
+## The menu bar (lane menubar, 2026-12-05): the 9-slot bar at the bottom centre. It used to hold buildings; now
+## keys 1-9 / clicks open the game's menus (Owen 12-05, fixed order in ui/menu_registry.gd): 1 Build, 2 Command
+## mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army, 9 More. Look = our own parchment/brass theme
+## (SlotBar tray, Slot / SlotSelected wells; icons drawn in code by game/art/menu_icons.gd), key digit in each
+## slot's corner, name (+ what unlocks it) on hover. The open menu's slot wears the brass SlotSelected frame;
+## a locked slot is dimmed with a small padlock and never opens (a press shows its hint above the slot).
+##
+## Column, bottom to top: the bar, the recent-buildings strip (only while a building is in your hand: up to 9,
+## most recently picked first, the one in hand framed; click one to hold it, the wheel cycles them), the name of
+## the building in hand (fades after NAME_SHOW_S).
+## Two live (uncached) siblings go under `popup_parent`: the More popup (Options / Save / Controls / Console /
+## Overview, above slot 9) and the locked-hint bubble.
+##
+## Perf: this column sits in ColonyHud's draw cache (ColonyHud._hotbar_col): it only re-renders when a control
+## here changes. Per frame: one open-slot poll (<= 9 bool callables, no allocation) and the name fade; locks,
+## tooltips and recent dimming change only from refresh_locks() (main's 4 Hz HUD refresh) and only on a change.
+
+signal slot_pressed(index: int)          # left click on menu slot `index` (main: menus.press)
+signal recent_pressed(kind: String)      # left click on a building in the recent strip (main: hold it)
+signal more_pressed(action: String)      # a More row: "options", "save", "help", "console", "overview"
+
+const MenuIcons = preload("res://game/art/menu_icons.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Contract = preload("res://ui/contract.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+
+const SLOTS := 9
+const RECENT_MAX := 9
+const LOCKED_ALPHA := 0.4                # a locked menu / a recent building that still needs research
+const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
+const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
+const FLASH_S := 1.2                     # an opened menu's name flashes over its slot this long
+const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["console", "Console  (T)"],
+	["overview", "Overview  (Tab)"]]
+## Art px kept free at the bottom of the screen for the bar (bottom margin 4 + bar 26 + gap 4): full screens
+## that should leave the bar usable fit above it (fit_above).
+const RESERVE_ART := 34
+## Top of the health / pack row (art px above the screen bottom; ColonyHud._layout puts the pack box at
+## 4 + 24 + 10 + 20 .. + 17, survival_hud mirrors the health bar): the recent strip floats above that row.
+const SIDE_ROW_TOP_ART := 75
+
+var registry                             # ui/menu_registry.gd
+var popup_parent: Control                # where the More popup and the hint bubble live (the HUD root)
+var on_modulate: Callable                # called when a modulate changes (no redraw signal: the cache owner re-renders)
+var item_name: Label
+var recent_box: PanelContainer
+var _gap: Control                        # keeps the recent strip above the health / pack row (shown with the strip)
+var bar: PanelContainer
+var slots: Array = []                    # PanelContainer per menu slot
+var _icons: Array = []
+var _keys: Array = []
+var _locks: Array = []
+var _recent_slots: Array = []
+var _recent_icons: Array = []
+var more: PanelContainer                 # the More popup
+var more_buttons := {}                   # action -> Button
+var hint_box: PanelContainer
+var hint_label: Label
+var _hint_t := 0.0
+var _hint_slot := -1
+var _open := -2                          # slot drawn as open (-1 none; -2 = not synced yet)
+var _locked: Array = []                  # per slot, as drawn
+var _tips: Array = []                    # per slot tooltip, as set
+var recent: Array = []                   # building ids shown in the strip
+var hand := ""                           # the building in hand ("" = empty hand)
+var _name_t := 0.0
+var _recent_tech := -1                   # researched count the recent dimming was computed for
+var _recent_dimmed: Array = []           # the strip it was computed for
+
+static var _lock_tex: Texture2D
+
+func _init() -> void:
+	name = "MenuBar"
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	alignment = BoxContainer.ALIGNMENT_END
+	GameTheme.set_sep(self, 2)
+	item_name = Label.new()
+	GameTheme.set_font(item_name, 1)
+	item_name.theme_type_variation = &"HudLabel"
+	item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	item_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item_name.visible = false
+	add_child(item_name)
+	recent_box = _tray()
+	var rrow := recent_box.get_child(0)
+	for i in RECENT_MAX:
+		var s := _well(rrow)
+		s.gui_input.connect(_on_recent_input.bind(i))
+		_recent_slots.append(s)
+		_recent_icons.append(_icon(s))
+	recent_box.visible = false
+	_gap = Control.new()
+	_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_gap.visible = false
+	add_child(_gap)
+	bar = _tray()
+	bar.name = "Bar"
+	var row := bar.get_child(0)
+	for i in SLOTS:
+		var s := _well(row)
+		s.name = "Menu%d" % (i + 1)
+		s.gui_input.connect(_on_slot_input.bind(i))
+		_icons.append(_icon(s))
+		var n := Label.new()                       # key hint: light outlined digit, top-left (as the old hotbar)
+		GameTheme.set_font(n, 1)
+		n.theme_type_variation = &"HudLabel"
+		n.text = str(i + 1)
+		n.modulate = Color(1, 1, 1, 0.9)
+		n.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		n.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		s.add_child(n)
+		_keys.append(n)
+		var lk := TextureRect.new()                # padlock, bottom-right, only while locked
+		lk.texture = lock_icon()
+		lk.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		lk.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		lk.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		GameTheme.set_min(lk, Vector2(9, 10))
+		lk.size_flags_horizontal = Control.SIZE_SHRINK_END
+		lk.size_flags_vertical = Control.SIZE_SHRINK_END
+		lk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lk.visible = false
+		s.add_child(lk)
+		_locks.append(lk)
+		slots.append(s)
+		_locked.append(false)
+		_tips.append("")
+	grow_horizontal = Control.GROW_DIRECTION_BOTH
+	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_build_more()
+	_build_hint()
+
+## Wire the bar to its registry and put the popups under `parent` (live, outside the draw cache).
+func setup(reg, parent: Control) -> void:
+	registry = reg
+	popup_parent = parent
+	parent.add_child(more)
+	parent.add_child(hint_box)
+	if not reg.changed.is_connected(_on_registry_changed):
+		reg.changed.connect(_on_registry_changed)
+	_on_registry_changed()
+
+func _on_registry_changed() -> void:
+	for i in SLOTS:
+		var e: Dictionary = registry.entry(i) if registry != null else {}
+		_icons[i].texture = MenuIcons.texture(String(e.get("icon", e.get("id", ""))))
+		_tips[i] = ""
+	refresh_locks()
+
+func _tray() -> PanelContainer:
+	var t := PanelContainer.new()
+	t.theme_type_variation = &"SlotBar"
+	t.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(t)
+	var row := HBoxContainer.new()
+	GameTheme.set_sep(row, 1)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.add_child(row)
+	return t
+
+func _well(row: Node) -> PanelContainer:
+	var s := PanelContainer.new()
+	s.theme_type_variation = &"Slot"
+	s.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.add_child(s)
+	return s
+
+func _icon(s: Control) -> TextureRect:
+	var ic := TextureRect.new()
+	GameTheme.set_min(ic, Vector2(16, 16))
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	s.add_child(ic)
+	return ic
+
+func _build_more() -> void:
+	more = PanelContainer.new()
+	more.name = "MorePopup"
+	more.theme_type_variation = &"GamePanel"
+	more.mouse_filter = Control.MOUSE_FILTER_STOP
+	more.visible = false
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 2)
+	more.add_child(col)
+	for it in MORE_ITEMS:
+		var b := Button.new()
+		b.theme_type_variation = &"GameButton"
+		b.text = String(it[1])
+		b.focus_mode = Control.FOCUS_NONE
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		GameTheme.set_font(b, 1)
+		b.pressed.connect(_on_more.bind(String(it[0])))
+		col.add_child(b)
+		more_buttons[String(it[0])] = b
+
+func _build_hint() -> void:
+	hint_box = PanelContainer.new()
+	hint_box.name = "MenuHint"
+	hint_box.theme_type_variation = &"GameTooltip"
+	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_box.visible = false
+	hint_label = Label.new()
+	GameTheme.set_font(hint_label, 1)
+	hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hint_box.add_child(hint_label)
+
+# --- Input ----------------------------------------------------------------------------------------------
+
+func _on_slot_input(e: InputEvent, i: int) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		slot_pressed.emit(i)
+		accept_event()
+
+func _on_recent_input(e: InputEvent, i: int) -> void:
+	if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and i < recent.size():
+		recent_pressed.emit(String(recent[i]))
+		accept_event()
+
+func _on_more(action: String) -> void:
+	close_more()
+	more_pressed.emit(action)
+
+# --- More popup ----------------------------------------------------------------------------------------
+
+func open_more() -> void:
+	more.visible = true
+	_place_popups()
+
+func close_more() -> void:
+	more.visible = false
+
+func more_open() -> bool:
+	return more.visible
+
+# --- State from main ------------------------------------------------------------------------------------
+
+## The building in hand and the recent strip (main owns both; ids are validated there).
+func set_hand(kind: String, recent_ids: Array) -> void:
+	var changed := kind != hand
+	hand = kind
+	if recent_ids != recent:
+		recent = recent_ids.duplicate()
+		for i in RECENT_MAX:
+			var id: String = String(recent[i]) if i < recent.size() else ""
+			_recent_slots[i].visible = id != ""
+			_recent_icons[i].texture = Inventory.icon(id) if id != "" else null
+			var e := Contract.entry(id)
+			_recent_slots[i].tooltip_text = "" if e.is_empty() else "%s\n%s" % [e.name, Contract.cost_text(e.cost)]
+	for i in RECENT_MAX:
+		var sel := i < recent.size() and String(recent[i]) == hand and hand != ""
+		var v: StringName = &"SlotSelected" if sel else &"Slot"
+		if _recent_slots[i].theme_type_variation != v:
+			_recent_slots[i].theme_type_variation = v
+	recent_box.visible = hand != "" and not recent.is_empty()
+	if _gap.visible != recent_box.visible:
+		if recent_box.visible:      # art px: (row top + 2) - (bottom margin 4 + bar + two separations of 2)
+			var bar_h := bar.get_combined_minimum_size().y / float(GameTheme.ui_scale)
+			GameTheme.set_min(_gap, Vector2(0, maxf(0.0, SIDE_ROW_TOP_ART + 2 - (4 + bar_h + 4))))
+		_gap.visible = recent_box.visible
+	if changed:
+		var e := Contract.entry(hand)
+		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, Contract.cost_text(e.cost)]
+		_name_t = NAME_SHOW_S
+		item_name.visible = true
+
+## Locks + tooltips of the menu slots and the dimming of recent buildings still to research. Touches a
+## control only when its state changed (main's 4 Hz HUD refresh calls it).
+func refresh_locks(sim = null) -> void:
+	if registry == null:
+		return
+	for i in SLOTS:
+		var lk: bool = not registry.is_unlocked(i)
+		if lk == _locked[i] and _open != -2 and _tips[i] != "":
+			continue                     # unchanged: no string work (tooltip + hint rebuild on a lock change)
+		_locked[i] = lk
+		_icons[i].modulate.a = LOCKED_ALPHA if lk else 1.0
+		_locks[i].visible = lk
+		_modulated()
+		var e: Dictionary = registry.entry(i)
+		var t := "%s  (%d)" % [String(e.get("name", "")), i + 1]
+		if lk:
+			t += "\n" + String(registry.hint(i))
+		_tips[i] = t
+		slots[i].tooltip_text = t
+	if sim != null:
+		var tn := Inventory._tech_count(sim)
+		if tn != _recent_tech or recent != _recent_dimmed:   # research or the strip changed: re-dim
+			_recent_tech = tn
+			_recent_dimmed = recent.duplicate()
+			for i in mini(recent.size(), RECENT_MAX):
+				var a := LOCKED_ALPHA if not Contract.is_unlocked(sim, String(recent[i])) else 1.0
+				if _recent_icons[i].modulate.a != a:
+					_recent_icons[i].modulate.a = a
+					_modulated()
+	sync_open()
+
+## Draw the open menu's slot framed (called every frame: one poll of the registry, a change restyles 2 slots).
+func sync_open() -> void:
+	if registry == null:
+		return
+	var o: int = registry.open_slot()
+	if o == _open:
+		return
+	_open = o
+	for i in SLOTS:
+		var v: StringName = &"SlotSelected" if i == o else &"Slot"
+		if slots[i].theme_type_variation != v:
+			slots[i].theme_type_variation = v
+	_modulated()                         # explicit re-render too (the draw signal only comes with the next frame)
+
+func open_index() -> int:
+	return _open if _open >= 0 else -1
+
+## A locked slot was pressed: its hint in a bubble above it for HINT_S.
+func show_hint(i: int) -> void:
+	if registry == null or i < 0 or i >= SLOTS:
+		return
+	var e: Dictionary = registry.entry(i)
+	hint_label.text = "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))]
+	hint_box.reset_size()
+	_hint_slot = i
+	_hint_t = HINT_S
+	hint_box.visible = true
+	_place_popups()
+
+## A press that opened (or ran) menu `i`: its key and name in the hint bubble over the slot for FLASH_S
+## (names otherwise show on hover only; the bubble is outside the draw cache, so nothing re-renders).
+func flash_name(i: int) -> void:
+	if registry == null or i < 0 or i >= SLOTS:
+		return
+	hint_label.text = "%d  %s" % [i + 1, String(registry.entry(i).get("name", ""))]
+	hint_box.reset_size()
+	_hint_slot = i
+	_hint_t = FLASH_S
+	hint_box.visible = true
+	_place_popups()
+
+func _process(delta: float) -> void:
+	# Opens come through main.press_menu (it syncs); per frame only the open slot is re-checked (a screen can
+	# close itself), and refresh_locks re-polls every slot at 4 Hz.
+	if _open >= 0 and not registry.is_open(_open):
+		sync_open()
+	if _hint_t > 0.0:
+		_hint_t -= delta
+		if _hint_t <= 0.0:
+			hint_box.visible = false
+	_fade_name(delta)
+
+func _fade_name(delta: float) -> void:
+	if _name_t <= 0.0 and not item_name.visible:
+		return
+	_name_t -= delta
+	var a := clampf(_name_t / 0.5, 0.0, 1.0)
+	if item_name.modulate.a != a:
+		item_name.modulate.a = a
+		_modulated()                     # a modulate change sends no redraw signal
+	item_name.visible = a > 0.0
+
+func _modulated() -> void:
+	if on_modulate.is_valid():
+		on_modulate.call()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_place_popups.call_deferred()
+
+## The More popup sits above slot 9 (right edges aligned), the hint above the pressed slot; both kept on screen.
+func _place_popups() -> void:
+	if not is_inside_tree() or popup_parent == null:
+		return
+	var view := get_viewport_rect().size
+	var m := GameTheme.px(2)
+	var br := bar.get_global_rect()
+	if more.visible:
+		more.reset_size()
+		var p := Vector2(br.end.x - more.size.x, br.position.y - more.size.y - m)
+		more.global_position = p.clamp(Vector2(m, m), (view - more.size - Vector2(m, m)).max(Vector2(m, m)))
+	if hint_box.visible and _hint_slot >= 0:
+		hint_box.reset_size()
+		var sr: Rect2 = slots[_hint_slot].get_global_rect()
+		var p := Vector2(sr.get_center().x - hint_box.size.x * 0.5, br.position.y - hint_box.size.y - m)
+		hint_box.global_position = p.clamp(Vector2(m, m), (view - hint_box.size - Vector2(m, m)).max(Vector2(m, m)))
+
+## The bar itself (screen rect).
+func bar_rect() -> Rect2:
+	return bar.get_global_rect()
+
+## Screen px kept free at the bottom for the bar at viewport size `vp`.
+static func reserve_px(vp: Vector2) -> float:
+	return float(RESERVE_ART * GameTheme.scale_for(vp))
+
+## Keep a full-screen menu's root above the bar (so the bar stays visible and clickable while it is open):
+## sets the bottom offset now and on every resize.
+static func fit_above(c: Control) -> void:
+	var fit := func():
+		if is_instance_valid(c) and c.is_inside_tree():
+			c.offset_bottom = -reserve_px(c.get_viewport().get_visible_rect().size)
+	if c.is_inside_tree():
+		fit.call()
+		c.get_viewport().size_changed.connect(fit)
+	else:
+		c.tree_entered.connect(func():
+			fit.call()
+			if not c.get_viewport().size_changed.is_connected(fit):
+				c.get_viewport().size_changed.connect(fit), CONNECT_ONE_SHOT)
+
+## Small padlock for a locked slot (9x10, cached).
+static func lock_icon() -> Texture2D:
+	if _lock_tex != null:
+		return _lock_tex
+	var im := Px.img(9, 10)
+	Px.rect(im, 3, 2, 1, 3, P.METAL[3])           # shackle
+	Px.rect(im, 5, 2, 1, 3, P.METAL[2])
+	Px.put(im, 4, 1, P.METAL[3])
+	Px.rect(im, 2, 4, 5, 4, P.BRASS[2])           # body
+	Px.rect(im, 2, 4, 5, 1, P.BRASS[3])
+	Px.rect(im, 2, 7, 5, 1, P.BRASS[1])
+	Px.put(im, 4, 5, P.INK)                       # keyhole
+	Px.outline(im, P.INK)
+	_lock_tex = ImageTexture.create_from_image(im)
+	return _lock_tex

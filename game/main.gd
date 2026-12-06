@@ -16,6 +16,7 @@ const Bench = preload("res://game/bench.gd")
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
+const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -30,6 +31,12 @@ const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
 const Contract = preload("res://ui/contract.gd")
+const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
+const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
+const WaypointMarkers = preload("res://game/waypoint_markers.gd")   # mapfog
+const TechScreen = preload("res://ui/tech_screen.gd")   # stage 3 research tree (R)
+const MenuRegistry = preload("res://ui/menu_registry.gd")   # lane menubar: the 9 menus behind keys 1-9
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
@@ -47,8 +54,7 @@ const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
-const HOTBAR_SIZE := 9
-const DEFAULT_HOTBAR := ["shelter", "storage", "campfire", "woodcutter", "quarry", "forager", "farm", "sawmill", ""]
+const RECENT_MAX := 9             # menu bar: recent-buildings strip length
 
 var sim
 var clock
@@ -75,17 +81,19 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
+var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
-var build_kind := ""          # building in the selected hotbar slot ("" = hand)
+var build_kind := ""          # the building in hand ("" = empty hand); picked in Build (1 / E)
 var ghost_tile := Vector2i.ZERO
 var ghost_ok := false
 var selected_id := 0
 var _sent_gather := -1
 var _sent_gather_tick := -10
 
-# Hotbar / hands (Minecraft-like).
-var hotbar: Array = DEFAULT_HOTBAR.duplicate()
-var slot := 0
+# Hands + the menu bar (lane menubar: keys 1-9 open menus; buildings come from the Build picker).
+var recent: Array = []        # recently picked buildings, newest first (<= RECENT_MAX; saved in meta.json)
+var menus                     # ui/menu_registry.gd: what each of the 9 bar slots opens
+var menu_bar                  # ui/menu_bar.gd (= hud_colony.menu_bar)
 var gait := "walk"            # walk / sprint / sneak (sent with the move intent)
 var _held := {}               # physical keycode -> pressed (tracked from events; tests can feed _input)
 var _w_down := false
@@ -108,9 +116,13 @@ var _menu_paused := false     # the Esc menu paused the sim (so Resume unpauses)
 var show_title := true        # false: straight into a game (tests, --bench, --no-title)
 var playing := false          # a real game is running (not the title)
 var bench_on := false
+const MINIMAP_HZ := 30.0
+var _minimap_t := 0.0
+var _minimap_over_panel := false   # N pressed with a building panel open: the minimap shows over it until it closes
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
+var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
@@ -138,7 +150,13 @@ var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var minimap                   # game/minimap.gd (map lane) or null
+var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
+var wp_markers                # mapfog: game/waypoint_markers.gd
+var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
+var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_view draws building ghosts)
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
+var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
+var command                   # lane command: game/command_mode.gd (V: free camera, area tools)
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -167,6 +185,7 @@ func _ready() -> void:
 	world_root.add_child(chunks)
 	objects = ObjectLayer.new()
 	world_root.add_child(objects)
+	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -185,6 +204,16 @@ func _ready() -> void:
 	hero_sprite = colony_view.hero_node
 	selection = preload("res://game/selection_layer.gd").new()   # lane orders
 	selection.setup(self)
+	command = preload("res://game/command_mode.gd").new()   # lane command:
+	command.setup(self)
+	break_fx = preload("res://game/break_fx.gd").new()   # lane breakfx: things break realistically (view only)
+	world_root.add_child(break_fx)
+	world_root.move_child(break_fx, colony_view.get_index())
+	break_fx.setup(colony_view, objects, ysort)
+	ground_items = preload("res://game/ground_items_layer.gd").new()   # lane hauling: piles + carriers (view only)
+	ground_items.setup(self)
+	ground_items.hide_trunk = func(t: Vector2i) -> bool: return break_fx.handle_at(t) != 0   # hauling <-> breakfx: a falling tree owns its tile until it lands
+	break_fx.felled.connect(func(t: Vector2i, h: int) -> void: break_fx.release(h); ground_items.refresh_tile(t))
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -214,13 +243,15 @@ func _ready() -> void:
 	hud_colony.workers_delta.connect(_on_workers_delta)
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
-	hud_colony.slot_clicked.connect(select_slot)
+	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
 	hud_survival.load_last_pressed.connect(load_latest)
 	hud_survival.title_pressed.connect(quit_to_title)
 	_add_screens()
 	_add_minimap()
+	_add_waypoints()   # mapfog
+	_setup_menus()
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -232,7 +263,7 @@ func _ready() -> void:
 	title.play_world.connect(play_world)
 	title.quit_pressed.connect(func(): get_tree().quit())
 	_reset_view()
-	select_slot(0)
+	_sync_hand()
 	if show_title:
 		var n: int = world_store.migrate_legacy(save_dir)
 		if n > 0:
@@ -253,6 +284,10 @@ func _ready() -> void:
 		b.fixed_zoom = _arg("bench-zoom").to_float()
 		b.off = _arg("bench-off").split(",", false)
 		b.ab = _arg("bench-ab")   # profiling: main members to hide (night, chunks, ysort, ...)
+		b.hudcheck = _arg("bench-hudcheck")
+		b.terraincheck = _arg("bench-terraincheck")
+		b.badgecheck = _arg("bench-badge")
+		b.draws_probe = _arg("bench-draws") != ""
 		add_child(b)
 	if _arg("game-shots") != "" and ResourceLoader.exists("res://tools/game_shots.gd"):
 		var gs = load("res://tools/game_shots.gd").new()
@@ -266,16 +301,26 @@ func _add_screens() -> void:
 	console.command.connect(_enqueue_ui_command)
 	inventory = Inventory.new()
 	add_child(inventory)
-	inventory.slot_assigned.connect(set_slot_item)
+	inventory.picked.connect(_on_picked)
+	inventory.reserve_art = GameMenuBar.RESERVE_ART     # the Build picker sits above the menu bar
 	storage_screen = StorageScreen.new()
 	add_child(storage_screen)
 	storage_screen.command.connect(_enqueue_ui_command)
 	overview = Overview.new()
 	add_child(overview)
+	tech_screen = TechScreen.new()
+	add_child(tech_screen)
+	tech_screen.command.connect(_enqueue_ui_command)
 	econ_screen = EconScreen.new()
 	add_child(econ_screen)
 	econ_screen.command.connect(_enqueue_ui_command)
 	econ_screen.sim_getter = func(): return sim
+	GameMenuBar.fit_above(overview.root)               # menu bar screens stop above the bar (it stays clickable)
+	GameMenuBar.fit_above(tech_screen.root)
+	# The speed/zoom badge (hud, layer 10) drew over these screens (layer 8): it hides while one is open.
+	for scr in [inventory, storage_screen, overview, tech_screen, econ_screen]:
+		var r: Control = scr.root
+		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -284,8 +329,10 @@ func _add_minimap() -> void:
 	minimap = load(MINIMAP_PATH).new()
 	if minimap is Control:
 		hud_colony.root.add_child(minimap)
+		hud_colony.cache_extra(minimap)        # perf: drawn from a cached texture, re-rendered when it redraws
 	else:
 		add_child(minimap)
+	minimap.set_process(false)                 # perf: main runs its _process at MINIMAP_HZ (see _process)
 	_setup_minimap()
 	minimap.visible = prefs.minimap
 
@@ -312,6 +359,7 @@ func _reset_view() -> void:
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
+	civ_layer.reset()   # lane civs
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -371,6 +419,8 @@ func _process(delta: float) -> void:
 	render_px = Vector2(rx / SUB_PER_PX, ry / SUB_PER_PX)   # (float32 only for the debug copy)
 	var px := rx / SUB_PER_PX
 	var py := ry / SUB_PER_PX
+	if command != null and command.steering():   # lane command: the free camera (origin, chunks, cam_ux follow it)
+		var cp: Vector2 = command.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -383,11 +433,14 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		civ_layer.update_view(px, py, vp, delta)   # lane civs
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
 	colony_view.alpha = alpha
 	colony_view.hero_pos = local
+	if command != null and command.steering():   # lane command: the hero is drawn where it stands
+		colony_view.hero_pos = command.hero_local(render_px)
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if not in_map and not title.visible:
@@ -414,10 +467,23 @@ func _process(delta: float) -> void:
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
-	hud.status_label.visible = not hud_hidden
+	hud.status_off("f1", hud_hidden)
 	target.visible = show_hud
 	if minimap != null:
-		minimap.visible = show_hud and not in_map and prefs.minimap
+		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.
+		_minimap_over_panel = _minimap_over_panel and hud_colony.panel.visible
+		minimap.visible = show_hud and not in_map and prefs.minimap and (_minimap_over_panel or not hud_colony.panel.visible)
+		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
+		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
+		_minimap_t -= delta
+		if _minimap_t <= 0.0:
+			_minimap_t = 1.0 / MINIMAP_HZ
+			minimap._process(delta)
+	# The speed/toast badge: under the minimap (top right in the map: its help line sits bottom right), left of an open building panel.
+	var badge_below: float = minimap.get_global_rect().end.y if minimap is Control and minimap.visible else -1.0
+	var badge_spot: Vector2 = hud_colony.status_spot()
+	hud.set_status_right(badge_spot.x)
+	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
 	if playing and not frozen and not bench_on:
 		_autosave_t += delta
@@ -433,7 +499,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or econ_screen.is_open()
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open()   # mapfog
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -447,6 +513,8 @@ func _send_move_intent() -> void:
 	_w_down = w
 	if move_override != null:
 		m = move_override
+	elif command != null and command.steering():   # lane command: the hero stands while the camera is free
+		pass
 	elif not (_modal() or map_view.visible or title.visible):
 		m.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
 		m.y = int(_key(KEY_S) or _key(KEY_DOWN)) - int(w)
@@ -514,6 +582,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	if map_view.visible and (e is InputEventMouseButton or e is InputEventMouseMotion):
 		_map_input(e)
 		return
+	if command != null and command.handle_input(e):   # lane command: every click / wheel while on
+		get_viewport().set_input_as_handled()
+		return
 	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
 		get_viewport().set_input_as_handled()
 		return
@@ -524,7 +595,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if e.ctrl_pressed or _key(KEY_CTRL):
 					step_zoom(up)
 				else:
-					select_slot(posmod(slot + (-1 if up else 1), HOTBAR_SIZE))   # wheel down = next slot
+					cycle_hand(-1 if up else 1)   # menu bar: cycles the recent strip while a building is in hand
 			MOUSE_BUTTON_LEFT:
 				_left_press(e.position)
 			MOUSE_BUTTON_RIGHT:
@@ -542,9 +613,15 @@ func _screen_key(e: InputEventKey) -> bool:
 	if k == KEY_ESCAPE:
 		escape()
 		return true
+	if _wp_open():   # mapfog: the waypoint dialog swallows keys (Enter saves)
+		return wp_dialog.key(k)
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
+	# Menu bar: 1-9 open/close the 9 menus from anywhere but the console (above) and the pause menu.
+	if k >= KEY_1 and k <= KEY_9 and not hud.menu_open():
+		press_menu(k - KEY_1)
+		return true
 	if inventory.is_open():
 		if k == KEY_E:
 			inventory.close()
@@ -555,27 +632,36 @@ func _screen_key(e: InputEventKey) -> bool:
 			storage_screen.close()
 			return true
 		return false
+	if tech_screen.is_open():
+		if k == KEY_R:
+			tech_screen.close()
+			return true
+		return false
 	if hud.menu_open() or econ_screen.is_open():
 		return false
-	if k >= KEY_1 and k <= KEY_9:
-		select_slot(k - KEY_1)
+	if command != null and command.handle_key(e):   # lane command: Z X F K area tools while on
 		return true
 	match k:
-		KEY_Q: set_slot_item(slot, "")
-		KEY_E: open_inventory()
-		KEY_P: sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
+		KEY_Q: set_hand("")                         # empty the hand (the recent strip keeps it)
+		KEY_E: press_menu(menus.slot_of("build"))   # E = Build (the old inventory is the Build picker)
+		KEY_P:
+			if map_view.visible:
+				map_view.toggle_power_overlay()       # stage 3: the map's power overlay (P outside the map pauses)
+			else:
+				sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
+		KEY_R: press_menu(menus.slot_of("tech"))
 		KEY_MINUS, KEY_KP_SUBTRACT: change_speed(-1)
 		KEY_EQUAL, KEY_KP_ADD: change_speed(1)
 		KEY_F1: hud_hidden = not hud_hidden
 		KEY_F2: take_screenshot()
 		KEY_F3: hud.debug_label.visible = not hud.debug_label.visible
 		KEY_F5: cycle_zoom()
-		KEY_M: toggle_map()
+		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
-		KEY_TAB: toggle_overview()
-		KEY_G:
-			_release_hands()
-			econ_screen.toggle(sim)
+		KEY_B: open_waypoint_here()   # mapfog
+		KEY_TAB: press_menu(menus.slot_of("people"))
+		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
+		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
@@ -592,12 +678,18 @@ func _screen_key(e: InputEventKey) -> bool:
 
 ## Esc: close the top-most thing (console, inventory, storage, overview, menu, building panel, map), else open the pause menu.
 func escape() -> void:
-	if console.is_open():
+	if _wp_open():   # mapfog
+		wp_dialog.close()
+	elif console.is_open():
 		console.close()
+	elif menu_bar != null and menu_bar.more_open():
+		menu_bar.close_more()
 	elif inventory.is_open():
 		inventory.close()
 	elif storage_screen.is_open():
 		storage_screen.close()
+	elif tech_screen.is_open():
+		tech_screen.close()
 	elif overview.is_open():
 		overview.close()
 	elif econ_screen.is_open():
@@ -609,6 +701,8 @@ func escape() -> void:
 		deselect()
 	elif map_view.visible:
 		close_map()
+	elif command != null and command.escape():   # lane command: menu > tool / drag > leave
+		pass
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
 	else:
@@ -649,40 +743,135 @@ func change_speed(d: int) -> void:
 func _enqueue_ui_command(cmd: Dictionary) -> void:
 	sim.enqueue(cmd)
 
-# --- Hotbar ---------------------------------------------------------------------------
+# --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
-func select_slot(i: int) -> void:
-	slot = clampi(i, 0, HOTBAR_SIZE - 1)
-	var id: String = String(hotbar[slot])
-	build_kind = id if Contract.is_buildable(id) else ""
-	if build_kind != "" and selection != null:
-		selection.clear()             # lane orders: picking a building leaves command mode
-	if build_kind == "":
+## The 9 fixed menus (Owen 12-05): 1 Build, 2 Command mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army,
+## 9 More. Lanes not merged yet plug in through MenuRegistry.member_entry (locked "Coming soon" until main has
+## the member); a new screen registers itself: menus.register(id, {...}).
+func _setup_menus() -> void:
+	menu_bar = hud_colony.menu_bar
+	menus = MenuRegistry.new()
+	menus.register("build", {"open": open_build, "close": inventory.close, "is_open": inventory.is_open})
+	menus.register("command", {"open": command.enter, "close": command.leave, "is_open": command.is_active})   # slot 2 = command mode (V too)
+	menus.register("map", {"open": open_map, "close": close_map, "is_open": func(): return map_view.visible})
+	menus.register("people", {"open": func(): overview.open(sim), "close": overview.close, "is_open": overview.is_open})
+	menus.register("tech", {"open": open_tech, "close": tech_screen.close, "is_open": tech_screen.is_open})
+	# lane econui: slot 6 = the economy window (G too). Lock rule lives HERE: open once the colony is chartered
+	# (stage 4 Town Hall). The sandbox lane overrides locks for sandbox worlds through the registry.
+	menus.register("economy", {"open": open_econ, "close": econ_screen.close,
+		"is_open": econ_screen.is_open, "unlocked": econ_chartered, "hint": MenuRegistry.HINT_ECONOMY})
+	menus.register("trade", MenuRegistry.member_entry(self, "trade_screen", MenuRegistry.HINT_TRADE, func(): return sim))
+	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
+	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
+	menu_bar.setup(menus, hud_colony.root)
+	menu_bar.slot_pressed.connect(press_menu)
+	menu_bar.recent_pressed.connect(func(k: String): set_hand(k, false))
+	menu_bar.more_pressed.connect(_more_action)
+
+## Key i + 1 or a click on menu slot i: opens it (closing any other menu), the same again closes it; a locked
+## slot shows what unlocks it. Menu keys never touch the colonist selection.
+func press_menu(i: int) -> void:
+	_release_hands()
+	if storage_screen.is_open():
+		storage_screen.close()                  # not a bar menu: a menu key replaces it
+	var r: String = menus.press(i)
+	if r == "locked":
+		menu_bar.show_hint(i)
+	elif r == "opened" or r == "ran":
+		menu_bar.flash_name(i)                  # integ4: the menu's name over its slot (icons alone read poorly at 720p)
+	menu_bar.sync_open()
+
+## More (slot 9): Options, Save, Controls, Console, Overview.
+func _more_action(a: String) -> void:
+	match a:
+		"options":
+			open_menu()
+			hud.open_options()
+		"save":
+			var err := save_world()
+			hud.toast("Saved" if err == "" else "Save failed: " + err)
+		"help":
+			hud_survival.show_help()
+		"console":
+			open_console("")
+		"overview":
+			if not overview.is_open():
+				press_menu(menus.slot_of("people"))
+
+## Hold `kind` ("" = empty hand). remember = move it to the front of the recent strip (a pick); the wheel and a
+## click on the strip don't reorder it. Holding a building leaves command mode (lane orders: right-click places).
+func set_hand(kind: String, remember := true) -> void:
+	build_kind = kind if Contract.is_buildable(kind) else ""
+	if build_kind != "":
+		if remember:
+			recent.erase(build_kind)
+			recent.push_front(build_kind)
+			if recent.size() > RECENT_MAX:
+				recent.resize(RECENT_MAX)
+		if selection != null:
+			selection.clear()
+	else:
 		end_build()
-	hud_colony.set_hotbar(hotbar, slot)
+	_sync_hand()
 
-## Put a building in a hotbar slot ("" = empty hand). Q clears the selected one; the inventory drags.
-func set_slot_item(i: int, id: String) -> void:
-	if i < 0 or i >= HOTBAR_SIZE:
-		return
-	hotbar[i] = id if Contract.is_buildable(id) else ""
+func _sync_hand() -> void:
+	hud_colony.set_hand(build_kind, recent)
 	if inventory != null:
-		inventory.hotbar = hotbar
-	select_slot(slot)
+		inventory.hand = build_kind
+		inventory.recent = recent
 
-static func valid_hotbar(a) -> Array:
-	var out: Array = DEFAULT_HOTBAR.duplicate()
-	if a is Array and a.size() == HOTBAR_SIZE:
-		for i in HOTBAR_SIZE:
-			out[i] = String(a[i]) if Contract.is_buildable(String(a[i])) else ""
+## Wheel: the next (+1) / previous (-1) building of the recent strip, wrapping. Nothing with an empty hand.
+func cycle_hand(d: int) -> void:
+	if build_kind == "" or recent.is_empty():
+		return
+	set_hand(String(recent[posmod(recent.find(build_kind) + d, recent.size())]), false)
+
+## A building clicked in the Build picker: hold it, close the picker.
+func _on_picked(kind: String) -> void:
+	inventory.close()
+	set_hand(kind)
+
+## meta.json -> the recent strip: "recent" (this lane), else an old save's 9-slot "hotbar" (its selected slot
+## first, then slot order). Unknown / duplicate ids dropped, <= RECENT_MAX.
+static func recent_from_meta(meta: Dictionary) -> Array:
+	var src: Array = []
+	if meta.get("recent") is Array:
+		src = meta.recent
+	elif meta.get("hotbar") is Array:
+		var hb: Array = meta.hotbar
+		var sel := int(meta.get("slot", 0))
+		if sel >= 0 and sel < hb.size():
+			src.append(hb[sel])
+		src.append_array(hb)
+	var out: Array = []
+	for v in src:
+		var id := String(v) if v is String else ""
+		if Contract.is_buildable(id) and not out.has(id) and out.size() < RECENT_MAX:
+			out.append(id)
 	return out
 
 # --- Screens ----------------------------------------------------------------------------
 
-func open_inventory() -> void:
+## Build picker (menu slot 1, E): the catalog; a click holds the building (_on_picked).
+func open_build() -> void:
 	_release_hands()
-	inventory.hotbar = hotbar
+	_sync_hand()
 	inventory.open(sim)
+
+## R: the research tree (modal like the inventory: the sim keeps running; R or Esc closes it).
+func open_econ() -> void:
+	_release_hands()
+	econ_screen.open(sim)
+
+## Menu slot 6's lock rule: the colony has a chartered economy (colony.econ from the econ core, stage 4).
+func econ_chartered() -> bool:
+	if sim == null or sim.colony == null or not "econ" in sim.colony or sim.colony.econ == null:
+		return false
+	return bool(sim.colony.econ.chartered())
+
+func open_tech() -> void:
+	_release_hands()
+	tech_screen.open(sim)
 
 func open_storage(id: int) -> void:
 	_release_hands()
@@ -704,7 +893,9 @@ func toggle_minimap() -> void:
 	if minimap == null:
 		hud.toast("No minimap yet")
 		return
-	prefs.minimap = not prefs.minimap
+	var on: bool = not minimap.visible if hud_colony.panel.visible else not prefs.minimap
+	_minimap_over_panel = on and hud_colony.panel.visible
+	prefs.minimap = on
 	prefs.save_cfg()
 
 func take_screenshot() -> String:
@@ -782,8 +973,9 @@ func play_world(id: String) -> bool:
 func _enter_world(id: String, meta: Dictionary) -> void:
 	world_id = id
 	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
-	hotbar = valid_hotbar(meta.get("hotbar"))
-	select_slot(int(meta.get("slot", 0)))
+	recent = recent_from_meta(meta)                # old saves: the hotbar becomes the recent strip
+	var h: String = String(meta.get("hand", "")) if meta.get("hand") is String else ""
+	set_hand(h if recent.has(h) else "", false)    # old saves load with an empty hand
 	hud_survival.set_planet(planet_name)
 	_play_t = 0.0
 
@@ -792,8 +984,10 @@ func save_world() -> String:
 	if world_id == "":
 		return _dev_autosave()
 	var meta: Dictionary = world_store.world_meta(world_id)
-	meta["hotbar"] = hotbar.duplicate()
-	meta["slot"] = slot
+	meta["recent"] = recent.duplicate()
+	meta["hand"] = build_kind
+	meta.erase("hotbar")                       # pre-menu-bar keys (read once by recent_from_meta)
+	meta.erase("slot")
 	world_store.save_meta(meta)
 	world_store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
@@ -826,7 +1020,7 @@ func _attach(s) -> void:
 	_attack_click_id = 0
 	_release_hands()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview, econ_screen]:
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen]:
 		if scr.is_open():
 			scr.close()
 	title.visible = false
@@ -860,7 +1054,7 @@ func quit_to_title() -> void:
 	deselect()
 	hud.close_menu()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview, econ_screen]:
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen]:
 		if scr.is_open():
 			scr.close()
 	title.open()
@@ -911,7 +1105,7 @@ func close_map() -> void:
 	_map_dragging = false
 
 ## Map mode mouse: wheel zooms, left/middle drag pans, a left click (no drag) opens a building,
-## right click places the selected hotbar building anywhere in the build zone.
+## right click places the building in hand anywhere in the build zone.
 func _map_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
@@ -929,11 +1123,14 @@ func _map_input(e: InputEvent) -> void:
 				_map_pressing = false
 				_map_dragging = false
 		elif e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
-			if build_kind != "":
+			if _wp_edit_at(e.position):   # mapfog: a waypoint under the cursor = edit it
+				pass
+			elif build_kind != "":
 				_update_ghost_at(e.position)
 				try_place()
 			else:
 				deselect()
+				_wp_map_new(e.position)   # mapfog
 	elif e is InputEventMouseMotion:
 		if e.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			map_view.drag(e.relative)
@@ -984,7 +1181,7 @@ func _update_hud() -> void:
 		"Chunks %d drawn, %d cached   worst build %.2f ms" % [chunks.loaded_count(), sim.world.cached_count(), chunks.worst_build_ms],
 		"Seed %d   zoom %sx   %s" % [sim.seed, str(zoom), renderer_name()],
 		"Creatures %d   lights %d (%s)   map chunks %d   day_time %d" % [sim.creatures.list.size(), night.light_count, night.mode, map_view.chunks_built, sim.day_time],
-		"World %s   planet %s   slot %d (%s)   hand %s" % [world_id if world_id != "" else "(dev)", planet_name, slot + 1, build_kind if build_kind != "" else "hand", _left_mode],
+		"World %s   planet %s   hand %s   left %s" % [world_id if world_id != "" else "(dev)", planet_name, build_kind if build_kind != "" else "empty", _left_mode],
 	])
 	_worst_frame_ms = 0.0
 
@@ -1056,11 +1253,15 @@ func _left_press(sp: Vector2) -> void:
 	var bid := building_at(t)
 	if bid != 0:
 		var b = sim.colony.building(bid)
-		if b != null and bool(Defs.BUILDINGS[b.kind].get("buildable", true)) and _dist(t) <= BREAK_REACH:
+		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
 			_left_mode = "decon"
 			_decon_id = bid
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and _dist(t) <= break_reach():
+	if build_kind == Contract.ROAD and sim.colony.is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
+		sim.enqueue(Commands.road_remove(sim.tick, t.x, t.y))   # road tool: left on a road takes it up (refund)
+		_left_mode = ""
+		return
+	if sim.hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
 		_left_mode = "gather"
 
 func _left_released() -> void:
@@ -1105,6 +1306,8 @@ func _right_press(sp: Vector2) -> void:
 		_update_ghost_at(sp)
 		if _dist(t) <= PLACE_REACH:
 			try_place()
+		elif build_kind == Contract.ROAD:
+			_last_place = t                 # nothing laid out of reach; a drag paves from here
 		return
 	deselect()
 
@@ -1117,24 +1320,25 @@ func use_building(id: int) -> void:
 
 ## Holding right keeps placing as the cursor moves to fresh, valid ground.
 func _hold_place() -> void:
-	if not _right_held or build_kind == "" or not ghost_ok or map_view.visible or _modal():
+	if not _right_held or build_kind == "" or map_view.visible or _modal():
 		return
-	var s: Vector2i = Defs.BUILDINGS[build_kind].size
+	if build_kind == Contract.ROAD:
+		_hold_road()
+		return
+	if not ghost_ok:
+		return
+	var s: Vector2i = Defs.bdef(build_kind).size
 	if absi(Defs.wrap_dx(ghost_tile.x, _last_place.x)) < s.x and absi(ghost_tile.y - _last_place.y) < s.y:
 		return
 	try_place()
 
 # --- Build placement, selection, gathering ----------------------------------------------
 
-## Select (or put into the current slot) a building to place. Kept for scripts and tests.
+## Hold a building to place (as a pick). Kept for scripts and tests.
 func begin_build(kind: String) -> void:
-	var i := hotbar.find(kind)
-	if i < 0:
-		hotbar[slot] = kind
-		i = slot
-	select_slot(i)
+	set_hand(kind)
 
-## Clears the placement ghost and tip (the hotbar keeps the building).
+## Clears the placement ghost and tip (the recent strip keeps the building).
 func end_build() -> void:
 	ghost_ok = false
 	if colony_view != null:
@@ -1143,10 +1347,14 @@ func end_build() -> void:
 		map_view.ghost = []
 	if hud_colony != null and hud_colony.tip != null:
 		hud_colony.set_tip("", Vector2.ZERO, true)
+	if _road_ghost != null:
+		_road_ghost.visible = false
 
 func try_place() -> bool:
 	if build_kind == "":
 		return false
+	if build_kind == Contract.ROAD:
+		return _lay_road(ghost_tile, true)
 	if map_view.visible and not map_view.can_place():
 		hud.toast("Zoom the map in to place buildings")
 		return false
@@ -1171,10 +1379,17 @@ func _update_ghost() -> void:
 		if building_at(t) != 0 or _dist(t) > PLACE_REACH:
 			end_build()
 			return
+	elif build_kind == Contract.ROAD:          # roads are laid in the world view (reach 8), not from the map
+		end_build()
+		return
 	_update_ghost_at(mp)
 
 func _update_ghost_at(mp: Vector2) -> void:
-	var size: Vector2i = Defs.BUILDINGS[build_kind].size
+	if build_kind == Contract.ROAD:
+		_update_road_ghost(mp)
+		return
+	var bd: Dictionary = Defs.bdef(build_kind)
+	var size: Vector2i = bd.size
 	var fx: float
 	var fy: float
 	if map_view.visible:
@@ -1196,10 +1411,93 @@ func _update_ghost_at(mp: Vector2) -> void:
 	colony_view.ghost_kind = build_kind
 	colony_view.ghost_tile = ghost_tile
 	colony_view.ghost_ok = ghost_ok
-	var text := "%s: %s" % [Defs.BUILDINGS[build_kind].name, ColonyHud.cost_text(Defs.BUILDINGS[build_kind].cost)]
+	var text := "%s: %s" % [bd.name, ColonyHud.cost_text(bd.cost)]
 	if err != "":
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok)
+
+# --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
+
+## Why the road tool can't pave tile t ("" = it can). A read-only mirror of sim/industry.gd road(); the
+## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
+func road_error(t: Vector2i) -> String:
+	var c = sim.colony
+	if not c.tech.rule_unlocked("roads"):
+		return Contract.locked_text(sim, Contract.ROAD)
+	if c.is_road(t.x, t.y):
+		return "already a road (left click removes it)"
+	if Defs.tile_dist(t, c.home) > Defs.COLONY_RADIUS:
+		return "too far from the colony"
+	if not Defs.is_passable(sim.world.tile(t.x, t.y)) or sim.world.blocked.has(Defs.tkey(t.x, t.y)):
+		return "blocked"
+	if Industry.ROAD_COVER.has(sim.world.tile(t.x, t.y)):
+		return "clear the %s first" % Industry.ROAD_COVER[sim.world.tile(t.x, t.y)]
+	if int(c.stock[Defs.Res.STONE]) < Defs.ROAD_COST and int(c.stock[Defs.Res.CUT_STONE]) < Defs.ROAD_COST:
+		return "out of stone for roads"
+	return ""
+
+## One road command for tile t (loud = toast why not). Remembers t as the drag's last tile either way.
+func _lay_road(t: Vector2i, loud: bool) -> bool:
+	_last_place = t
+	var err := "lay roads in the world view" if map_view.visible else road_error(t)
+	if err != "":
+		if loud:
+			hud.toast("Can't lay road: " + err)
+		return false
+	sim.enqueue(Commands.road(sim.tick, t.x, t.y))
+	return true
+
+## Holding right paves each new tile the cursor reaches (a fast drag fills the tiles it skipped).
+func _hold_road() -> void:
+	if _road_ghost == null or not _road_ghost.visible or ghost_tile == _last_place:
+		return
+	var from := _last_place
+	_last_place = ghost_tile
+	var dx := Defs.wrap_dx(ghost_tile.x, from.x)
+	var dy := ghost_tile.y - from.y
+	var steps := maxi(absi(dx), absi(dy))
+	for i in range(1 if steps <= 2 * PLACE_REACH else steps, steps + 1):   # a stale start: just this tile
+		var p := Vector2i(posmod(from.x + roundi(float(dx * i) / steps), Defs.WORLD_W), from.y + roundi(float(dy * i) / steps))
+		if _dist(p) <= PLACE_REACH and road_error(p) == "":
+			sim.enqueue(Commands.road(sim.tick, p.x, p.y))
+
+var _road_err := "-"
+var _road_tip := ""
+
+func _update_road_ghost(mp: Vector2) -> void:
+	colony_view.ghost_kind = ""
+	map_view.ghost = []
+	if map_view.visible:
+		ghost_ok = false
+		return
+	ghost_tile = screen_to_tile(mp)
+	var err := road_error(ghost_tile)
+	ghost_ok = err == ""
+	if _road_ghost == null:
+		_road_ghost = RoadGhost.new()
+		_road_ghost.px = Defs.TILE_PX
+		world_root.add_child(_road_ghost)
+	_road_ghost.show_at(camera.position + (tile_to_screen(ghost_tile) - screen_center()) / float(zoom) - Vector2.ONE * (Defs.TILE_PX * 0.5), ghost_ok)
+	if err != _road_err:                       # the tip text only changes with the reason
+		_road_err = err
+		_road_tip = "Road: %d stone a tile (cut stone when out)%s" % [Defs.ROAD_COST, "" if ghost_ok else "
+" + err]
+	hud_colony.set_tip(_road_tip, mp, ghost_ok)
+
+## The road tool's ghost: one tile, green = can pave, red = can't (redraws only when that flips).
+class RoadGhost extends Node2D:
+	var ok := true
+	var px := 32.0
+	func show_at(p: Vector2, can: bool) -> void:
+		position = p
+		visible = true
+		if can != ok:
+			ok = can
+			queue_redraw()
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, Vector2(px, px))
+		draw_rect(r, Color(0.3, 1.0, 0.4, 0.22) if ok else Color(1.0, 0.25, 0.2, 0.35))
+		draw_rect(r, Color(0.3, 1.0, 0.4) if ok else Color(1.0, 0.3, 0.2), false, 2.0)
 
 ## Outline the target under the cursor (within reach) and show crack stages while holding left.
 func _update_target() -> void:
@@ -1209,19 +1507,19 @@ func _update_target() -> void:
 	if _left_mode == "decon" and _decon_id != 0:
 		var b = sim.colony.building(_decon_id)
 		if b != null:
-			target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "decon", decon_t / DECON_HOLD_S)
+			target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "decon", decon_t / DECON_HOLD_S)
 			return
 	var t := screen_to_tile(_mouse_pos())
 	var d := _dist(t)
 	var bid := building_at(t)
 	if bid != 0 and d <= PLACE_REACH:
 		var b = sim.colony.building(bid)
-		target.set_target(true, Vector2i(b.x, b.y), Defs.BUILDINGS[b.kind].size, "use")
+		target.set_target(true, Vector2i(b.x, b.y), Defs.bdef(b.kind).size, "use")
 		return
-	if Defs.GATHER.has(sim.world.tile(t.x, t.y)) and d <= break_reach():
+	if sim.hero_step(t) != "" and d <= break_reach():   # lane hauling: trunks and piles too
 		var crack := -1.0
 		if sim.hero_gather == Defs.tkey(t.x, t.y):
-			crack = float(sim.hero_work) / Defs.HERO_WORK_TICKS
+			crack = sim.hero_work_frac()
 		target.set_target(true, t, Vector2i.ONE, "break", crack)
 		return
 	target.set_target(false)
@@ -1291,3 +1589,40 @@ func _update_gather() -> void:
 		_sent_gather_tick = sim.tick
 		var p := Defs.key_tile(want) if want >= 0 else Vector2i(-1, 0)
 		sim.enqueue(Commands.gather(sim.tick, p.x, p.y))
+
+# --- Waypoints (lane mapfog) ------------------------------------------------------------
+
+func _add_waypoints() -> void:
+	wp_dialog = WaypointDialog.new()
+	add_child(wp_dialog)
+	wp_markers = WaypointMarkers.new()
+	wp_markers.main = self
+	add_child(wp_markers)
+	if "wp_dialog" in map_view:
+		map_view.wp_dialog = wp_dialog
+
+func _wp_open() -> bool:
+	return wp_dialog != null and wp_dialog.is_open()
+
+## B: a new waypoint at the hero's tile (in the world and on the map).
+func open_waypoint_here() -> void:
+	if sim == null or sim.get("explore") == null:
+		return
+	_release_hands()
+	var t: Vector2i = sim.hero_tile()
+	wp_dialog.open_new(sim, t.x, t.y)
+
+## Map right click on a waypoint mark: edit it. False when there is none (or no map support yet).
+func _wp_edit_at(sp: Vector2) -> bool:
+	if not map_view.has_method("waypoint_at"):
+		return false
+	var id: int = map_view.waypoint_at(sp)
+	if id <= 0:
+		return false
+	wp_dialog.open_edit(sim, id)
+	return true
+
+## Map right click on empty ground with nothing in hand: the map view opens a new waypoint there.
+func _wp_map_new(sp: Vector2) -> void:
+	if map_view.has_method("waypoint_right_click"):
+		map_view.waypoint_right_click(sp)

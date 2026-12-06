@@ -40,7 +40,7 @@ func scene_test_timelapse_contract_and_frames(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(n.has_signal(s), "signal %s" % s)
 	t.check(n.get("planet_name") == "Veyra", "planet_name default Veyra")
-	t.check(n.get("version_text") == "stage 2 preview", "version_text default")
+	t.check(n.get("version_text") == "stage 3 preview", "version_text default")
 	t.root.add_child(n)
 	t.check(not n._standalone, "hosted design is not standalone (Quit must not close the game)")
 	n.planet_name = "Ostra"

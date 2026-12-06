@@ -176,7 +176,12 @@ static func _ind(c: Dictionary, firms: Dictionary) -> Dictionary:
 		"u_bp": int(c.u), "rate_bp": int(c.rate), "treasury": int(c.treasury) * M, "gov_debt": int(c.debt) * M,
 		"money": gdp * 6 / 10, "firms": (firms.fid as Array).size(), "bankrupt_y": int(c.bankrupt),
 		"debt_gdp_bp": int(c.debt) * 10000 / maxi(1, int(c.gdp)), "stock_index": int(c.idx_to) if bool(c.exch) else DE.INDEX_BASE,
-		"wage_index": 10000 + int(c.day) * 8, "pop": int(c.pop)}
+		"wage_index": 10000 + int(c.day) * 8, "pop": int(c.pop),
+		# DE.IND_IDS extras (main 12-05): vacancies, velocity, confidence, rent, housing vacancy, credit, output gap
+		"vac_bp": maxi(100, 900 - int(c.u) / 2), "velocity_x100": 180 + int(c.growth) / 20,
+		"confidence": clampi(55 + int(c.growth) / 40 - int(c.u) / 200, 5, 95), "rent": 40 + int(c.day) / 8,
+		"housing_vac_bp": clampi(int(c.u) / 2, 150, 1500), "credit_growth_bp": int(c.growth) / 2,
+		"output_gap_bp": int(c.growth) / 3 - int(c.u) / 10}
 
 static func _stats(c: Dictionary, s: Dictionary) -> Dictionary:
 	var ind: Dictionary = s.ind
