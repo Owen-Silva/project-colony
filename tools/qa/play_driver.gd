@@ -1013,7 +1013,12 @@ func _tour_save_reload() -> void:
 		_anomaly("pause", "Esc did not open the pause menu", "HIGH")
 		return
 	await qa.shot("tour_pause")
+	var ta: int = main.sim.tick
+	await qa.wait(1.0)
 	var tick0: int = main.sim.tick
+	qa.say("TOUR", "pause menu open: %d ticks in 1 s (paused=%s)" % [tick0 - ta, main.sim.paused])
+	if tick0 - ta > 3:
+		await _shot_anomaly("pause", "the sim kept running for %d ticks with the pause menu open" % (tick0 - ta), "MED")
 	var sq: Button = qa.button("Save & Quit to Title")
 	if sq == null:
 		_anomaly("pause", "no Save & Quit to Title button", "HIGH")
@@ -1045,7 +1050,7 @@ func _tour_save_reload() -> void:
 	var moving: bool = main.sim.tick > tick1
 	qa.say("TOUR", "reloaded: saved at tick %d, loaded at %d, %d ticks in 2 s, paused=%s" % [tick0, tick1, main.sim.tick - tick1, main.sim.paused])
 	await qa.shot("tour_reloaded")
-	if absi(tick1 - tick0) > 60:
+	if tick1 < tick0 - 5 or tick1 > tick0 + 90:
 		_anomaly("save", "loaded tick %d differs from the save tick %d" % [tick1, tick0], "HIGH")
 	if not moving:
 		await _shot_anomaly("save", "the reloaded world is frozen (paused=%s); pressing P" % main.sim.paused, "HIGH")
