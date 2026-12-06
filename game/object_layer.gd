@@ -359,7 +359,7 @@ func canopies_in(view: Rect2, max_n: int) -> Array:
 				var dst: Rect2 = d[1]
 				if dst.size.y < 60.0:
 					continue
-				var p: Vector2 = e.rows.position + it.position + Vector2(dst.position.x + dst.size.x * 0.5, dst.position.y + 18.0)
+				var p: Vector2 = e.rows.position + it.position + Vector2(dst.position.x + absf(dst.size.x) * 0.5, dst.position.y + 18.0)
 				if view.has_point(p):
 					out.append(p)
 					if out.size() >= max_n:
