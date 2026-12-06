@@ -33,6 +33,13 @@ func test_perf5_gather_cands_match_full_scan(t) -> void:
 			found += int(want >= 0)
 			if got != want and bad.size() < 5:
 				bad.append([s.tick, b.kind, got, want])
+			# A stand-in dictionary with no id (test_civs builds one): same answer, nothing kept for it.
+			var stand: Dictionary = b.duplicate(true)
+			stand.erase("id")
+			var nk: int = c._gcand.size()
+			var got2: int = c._find_gather(stand, d.gather, r)
+			if (got2 != want or c._gcand.size() != nk or c._gcand.has(null)) and bad.size() < 5:
+				bad.append([s.tick, b.kind, "no id", got2, want])
 			var n_at: int = c._gather_tiles_at(b)          # _check_exhausted's count from the cached positions
 			var n_scan: int = c.gather_tiles(b.kind, b.x, b.y)
 			if n_at != n_scan and bad.size() < 5:

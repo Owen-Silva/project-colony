@@ -105,7 +105,7 @@ static var prof_on := false       # simfix4 (balance tooling): time step()'s par
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
-var _gcand := {}                 # perf5 (derived, never saved): building id -> [centre, radius, range stamp, tab, ring indices]
+var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
 
 # --- Setup ---------------------------------------------------------------------------
@@ -1600,7 +1600,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	# cached until a tile in range is edited), so a worker whose range is mostly cut no longer reads every tile.
 	# Same tiles in the same ring order, the same tests: the same first match.
 	var rings := _rings(radius)
-	for j: int in _gather_cands(b.id, c, radius, tab):
+	for j: int in _gather_cands(2 * int(b.id) if b.has("id") else null, c, radius, tab):
 		var off: Vector2i = rings[j]
 		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
 			continue
@@ -1614,8 +1614,10 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	return -1
 
 ## perf5 (QA run 2 S2-1): indices into `_rings(radius)` round `c` whose terrain is in `tab`, in ring order. Kept per
-## `key` (a building id: + for _find_gather, - for _gather_tiles_at) until a tile in the range's chunks is edited
-## (World.edit_ver, bumped by every set_tile) or every edit is replaced (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
+## `key` (2 * building id for _find_gather, 2 * id + 1 for _gather_tiles_at; null = a dictionary with no id, e.g. a
+## test's stand-in building: built fresh, never kept; the stored centre/radius/stamp/tab still guard every reuse)
+## until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is replaced
+## (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
 func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
@@ -1628,6 +1630,8 @@ func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> Packe
 		var off: Vector2i = rings[j]
 		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
 			out.append(j)
+	if key == null:
+		return out
 	if _gcand.size() > 512:
 		_gcand.clear()
 	_gcand[key] = [c, radius, sig, tab, out]
@@ -1647,7 +1651,7 @@ func _gather_tiles_at(b: Dictionary) -> int:
 	var w2 := 2 * r + 1
 	var rings := _rings(r)
 	var n := 0
-	for j: int in _gather_cands(-int(b.id), c, r, _gather_tab(b.kind, true)):
+	for j: int in _gather_cands(2 * int(b.id) + 1 if b.has("id") else null, c, r, _gather_tab(b.kind, true)):
 		var off: Vector2i = rings[j]
 		if reach[(off.y + r) * w2 + off.x + r] == 1:
 			n += 1
