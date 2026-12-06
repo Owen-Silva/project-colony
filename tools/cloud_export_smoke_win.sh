@@ -37,10 +37,12 @@ echo "EXPORT OK $(stat -c %s build/ProjectColony.exe) $(sha256sum build/ProjectC
 mkdir -p run && cp build/ProjectColony.exe run/
 BAD=0
 check() {   # $1 = label, $2 = log file, $3 = exit code
+# Not game faults: no audio device on the runner (WASAPI), and shutdown noise when the 40 s timebox kills the window run.
+NOISE="WASAPI|HRESULT|Unreferenced static string|leaked at exit|PagedAllocator"
 	local n
-	n=$(grep -ciE "SCRIPT ERROR|^ERROR:|USER ERROR|crash|Failed to load|Cannot open file|Resource file not found|No loader found|Parse Error" "$2")
+	n=$(grep -iE "SCRIPT ERROR|^ERROR:|USER ERROR|crash|Failed to load|Cannot open file|Resource file not found|No loader found|Parse Error" "$2" | grep -vcE "$NOISE")
 	echo "[$1] exit=$3 bad_lines=$n log_lines=$(wc -l <"$2")"
-	grep -iE "SCRIPT ERROR|^ERROR:|USER ERROR|crash|Failed to load|Cannot open file|Resource file not found|No loader found|Parse Error" "$2" | head -15
+	grep -iE "SCRIPT ERROR|^ERROR:|USER ERROR|crash|Failed to load|Cannot open file|Resource file not found|No loader found|Parse Error" "$2" | grep -vE "$NOISE" | head -15
 	tail -6 "$2"
 	if [ "$n" != "0" ]; then BAD=1; fi
 }
