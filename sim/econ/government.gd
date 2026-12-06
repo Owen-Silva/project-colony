@@ -322,6 +322,7 @@ func privatize(bldg: int, cause: int = DE.Cause.PLAYER) -> String:
 	e.firms.activate(fid, lvl)
 	led.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_GOV, price, DE.Tag.STATE_SALE, cause)
 	led.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_FIRM + fid, work, DE.Tag.EQUITY_IN, cause)
+	e.firms.note_capital(fid, work)   # the buyers' working capital is financing, not the firm's first-day profit
 	pub_jobs.remove_at(i)
 	var lab = e.labor
 	for c in DE.WORK_CLS:
@@ -330,6 +331,8 @@ func privatize(bldg: int, cause: int = DE.Cause.PLAYER) -> String:
 			lab.post(DE.ACC_GOV, c, maxi(0, lab.wanted_at(DE.ACC_GOV, c) - n), pub_wage[c], DE.Cause.POLICY)
 			lab.post(DE.ACC_FIRM + fid, c, n, lab.wage(c), DE.Cause.POLICY)
 	e.news.log(DE.NewsKind.PRIVATIZED, bldg, cause, 0, fid, price)
+	if e.exchange.open():
+		e.exchange.request_listing(fid)   # a privatised company floats at the next quarter (exchange's own checks)
 	return ""
 
 ## Fair value of firm fid: share price x shares when listed, else book equity (never below 0).
