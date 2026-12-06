@@ -445,9 +445,31 @@ func placement_error(kind: String, x: int, y: int) -> String:
 			return "only %d %s in range (needs %d)" % [n, GATHER_WORDS.get(kind, "resources"), Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
-	if _enclosed(posmod(x, Defs.WORLD_W), y, s):
+	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
 	return ""
+
+## simfix3: true if no open ground joins the crate to the ground around a footprint at (x, y) (across a river or
+## a mountain wall: both sides too big for `_enclosed`'s pocket flood). Before, such a site was placed, flagged
+## unreachable and retried by colonists every UNREACH_RETRY_TICKS with a 6000-node path search (60-240 ms sim
+## steps; the balance player's quarry on seeds 7 and 14). Pathfind's cached chunk components answer it in about
+## a millisecond. Memoised with `_enclosed` (until the next building change).
+func _cut_off(x: int, y: int, size: Vector2i) -> bool:
+	if buildings.is_empty():
+		return false
+	var key := -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+	if _reach_memo.has(key):
+		return _reach_memo[key]
+	var start := Vector2i(-1, -1)
+	for k in _ring_goals(buildings[0]):
+		start = Defs.key_tile(k)
+		break
+	var result := false
+	if start.x >= 0:
+		var ring := _ring_goals({"x": x, "y": y, "w": size.x, "h": size.y})
+		result = not ring.is_empty() and Pathfind.connected(world, start, ring, true) == 0
+	_reach_memo[key] = result
+	return result
 
 # --- Player actions (called by Sim._apply for commands) ------------------------------------
 
