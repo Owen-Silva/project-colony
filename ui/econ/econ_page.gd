@@ -12,6 +12,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const EconChart = preload("res://ui/econ/econ_chart.gd")
+const EconStepper = preload("res://ui/econ/econ_stepper.gd")
 
 const PAGE_SIZE := Vector2(608, 268)
 
