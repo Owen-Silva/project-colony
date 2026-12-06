@@ -4447,22 +4447,20 @@ static func _wear_paving(src: Image, plaza: bool, s: int, over: bool) -> Image:
 		if kept == 0:
 			_wrap_blit(im, src, Rect2i(cells[s % n], Vector2i(cell, cell)))
 	else:
+		# worn keeps most of its paving: ONE clustered gap (a stone or two side by side; plaza: a corner of a
+		# slab broken off, below), the heavy loss is the overgrown tiles'
 		im = src.duplicate()
 		if not plaza:
-			var gone := 0
-			for i in n:
-				if Px.hash3(i, s, 811) % 100 < 18:
-					_wrap_fill(im, cells[i].x, cells[i].y, cell, cell, CLEAR)
-					gone += 1
-			if gone == 0:
-				_wrap_fill(im, cells[s % n].x, cells[s % n].y, cell, cell, CLEAR)
-	# bites: corners broken off the slabs, a stone or two's worth of gap
-	for k in (2 if plaza else 1) + (1 if over else 0):
+			var hv0 := Px.hash3(s, 7, 811)
+			var cl := cells[hv0 % n]
+			_wrap_fill(im, cl.x, cl.y, cell * (1 + (hv0 >> 7) % 2), cell, CLEAR)
+	# bites: corners broken off the slabs
+	for k in (((2 if plaza else 1) + 1) if over else (1 if plaza else 0)):
 		var hv := Px.hash3(k, s, 821)
 		var bx := hv % 32
 		var by := (hv >> 5) % 32
-		var bw := 4 + (hv >> 10) % 5
-		var bh := 3 + (hv >> 13) % 4
+		var bw := 6 + (hv >> 10) % 4
+		var bh := 4 + (hv >> 13) % 3
 		_wrap_fill(im, bx, by, bw, bh, CLEAR)
 		_wrap_fill(im, bx + 2, by + bh, maxi(bw - 3, 1), 2, CLEAR)
 		_wrap_fill(im, bx - 2, by + 1, 2, maxi(bh - 2, 1), CLEAR)
@@ -4500,12 +4498,12 @@ static func _wear_track(src: Image, s: int, over: bool) -> Image:
 	else:
 		# grass has taken bits of it back
 		im = src.duplicate()
-		for k in 3:
+		for k in 1:                           # one clustered patch, not a scatter of holes
 			var hv := Px.hash3(k, s, 881)
 			var bx := hv % 32
 			var by := (hv >> 5) % 32
-			var bw := 4 + (hv >> 10) % 4
-			var bh := 2 + (hv >> 13) % 3
+			var bw := 6 + (hv >> 10) % 4
+			var bh := 3 + (hv >> 13) % 3
 			_wrap_fill(im, bx, by, bw, bh, CLEAR)
 			_wrap_fill(im, bx + 1, by - 1, bw - 2, 1, CLEAR)
 			_wrap_fill(im, bx + 1, by + bh, bw - 2, 1, CLEAR)
