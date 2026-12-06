@@ -29,7 +29,7 @@ default), `prio` (0 low / 1 normal / 2 high; default 1), `ore` (mine: res index 
 
 **Deposits** (a layer over the terrain; terrain ids and old seeds' terrain are unchanged): `Defs.Deposit` {NONE 0, IRON 1, COAL 2},
 `Defs.DEPOSIT_NAMES`, `Defs.DEPOSIT_RES` (kind -> res a mine makes). One possible deposit per 16x16 cell (`Defs.DEPOSIT_CELL`), mostly
-on rock and near mountains, 13..37 tiles each. Queries on `sim.world` (pure, cached, wrap-safe; x wraps):
+on rock and near mountains, 8..37 tiles each. Queries on `sim.world` (pure, cached, wrap-safe; x wraps):
 `deposit_at(x, y) -> int` kind; `deposit_id_at(x, y) -> int` (-1 none); `deposit(id) -> Dictionary` {id, kind, cx, cy (centre tile),
 tiles: Array[Vector2i] (wrapped), amount} ({} if none); `deposits_in_rect(x, y, w, h) -> Array` of those dicts (for chunks / map /
 minimap). Depletion lives on the colony: `colony.deposit_left(id) -> int` (amount minus mined; 0 = used up).
@@ -89,3 +89,10 @@ into the current project), `start_fire [id?]` (that building, or the wooden one 
 
 **Saves**: v5. Colony dict adds `tech`, `roads`, `mined` ([deposit id, n] pairs), `auto_assign`. v4 -> v5: nothing researched, no roads,
 nothing mined, auto-assign off.
+
+**Changes after the first contract commit (a0bee40), as built:**
+- Deposits: 8..37 tiles each (fewer than 8 = no deposit). Per-cell chance: 45 % on rock, 30 % at a hill edge, 15 % on plain ground (raised from 10 % so 20/20 seeds have iron and coal within 48 tiles of the crate). By count, most deposits sit on plain ground (grass dominates); per cell, rock is 3x as likely. `deposit()` / `deposits_in_rect()` return the cached dicts: read-only.
+- Tech: the researched set is the var `done` (id -> true); read it through `unlocked(id)`. Points added with no current project are lost.
+- Power: the sim reads only `b.pw` (consumers: the percent they run at; generators: output now), written once a second and SAVED with the building, so a loaded game runs on exactly like an unbroken one. `networks` / `links` stay derived (rebuilt after a load). Also `b.wear_t` (seconds toward the next 1 % of wear).
+- Hazards only run once any tech node is researched (stage 1-2 play and the balance numbers are unchanged until stage 3 starts), and never on Peaceful. Chance rolls hash the tick and the crate tile (no draws from the sim RNG).
+- A refused `place` of a locked kind adds no `sim.events` line (same as stage 1-2); the reason comes from `sim.placement_error()` for the ghost.
