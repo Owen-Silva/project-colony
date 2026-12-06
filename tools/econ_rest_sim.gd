@@ -5,15 +5,30 @@ extends SceneTree
 ## summary: bankruptcy causes, crash episodes (RECESSION / FIN_CRISIS news with the year and cause), the stock index
 ## path (min / max / final / worst one-year fall), invariant failures (checked every hour).
 ##   <console exe> --headless --path . -s tools/econ_rest_sim.gd -- --seeds=1..4 --years=100 --policy=hands_off
-## Policies as tools/econ_sim.gd: hands_off taylor stimulus austerity hostile_0..hostile_5. --quiet: summary only.
+## Policies as tools/econ_sim.gd: hands_off taylor stimulus austerity hostile_0..hostile_5, plus works (hands_off with
+## the works layer). --works=1: the works layer on top of any policy (see WORKS_*). --quiet: summary only.
 ## Long runs go through cloudtest (tools/cloud_econrest.sh), not Owen's laptop.
 
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
+const Defs = preload("res://sim/defs.gd")
 
-var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "quiet": false, "out": "", "diag": 0}
+## Works layer (--works=1, on by default in tools/cloud_econrest.sh; policy "works" = hands_off + works): the stub town
+## has no stage 1-3 sim, so nothing uses colony stock and the state office never runs short (no tender is ever posted).
+## The layer adds what the real town does: its builders use building materials every day (pop / 100 units of each),
+## the state keeps reserves of them (WORKS_RESERVE: the office buys small gaps on the market and tenders a big one), and
+## the player posts a public-works build contract each quarter (budget = twice the estimate, auto-award best value).
+## Contracts posted / awarded / done / failed land in the yearly rows; per seed a "works" line counts them by state.
+const WORKS_MATS := ["planks", "stone", "cut_stone"]
+const WORKS_RESERVE := 150
+const WORKS_BUILD := "storage"
+const WORKS_EVERY_D := 90
+var works_refused := {}
+var works_nb := {}
+
+var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "quiet": false, "out": "", "diag": 0, "works": 0}
 
 func _init() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -30,7 +45,7 @@ func _init() -> void:
 					for x in s.split(","):
 						out.append(int(x))
 				opt.seeds = out
-			"years", "pop", "diag":
+			"years", "pop", "diag", "works":
 				opt[kv[0]] = int(kv[1])
 			"policy", "out":
 				opt[kv[0]] = kv[1]
@@ -72,10 +87,28 @@ func _policy(e, host) -> void:
 			cmds = [CE.set_benefit(0, 0)]
 		"hostile_5":
 			cmds = [CE.set_benefit(0, DE.WAGE_LAB_START * 5)]
+	if _works():
+		cmds.append(CE.auto_award(0, true, "best_value"))
+		for id in WORKS_MATS:
+			cmds.append(CE.set_reserve(0, id, WORKS_RESERVE))
 	for c in cmds:
 		var why: String = e.apply_command(c, host)
 		if why != "":
 			print("policy %s: command %s refused: %s" % [p, c.type, why])
+
+func _works() -> bool:
+	return int(opt.works) != 0 or opt.policy == "works"
+
+func _works_day(e, host, d: int) -> void:
+	for id in WORKS_MATS:
+		host.colony.econ_remove(Defs.RES_IDS.find(id), maxi(1, int(opt.pop) / 100))
+	if d % WORKS_EVERY_D == 0:
+		var spec := {"kind": "build", "budget": int(e.construction.cost_estimate(WORKS_BUILD, 1)) * 2, "bkind": WORKS_BUILD,
+			"cell": -1, "days": 20}
+		e.apply_command(CE.post_contract(0, spec), host)
+		var why: String = e.contracts.last_error()
+		if why != "":
+			works_refused[why] = int(works_refused.get(why, 0)) + 1
 
 func _pct(bp: int) -> String:
 	return "%s%d.%02d" % ["-" if bp < 0 else "", absi(bp) / 100, absi(bp) % 100]
@@ -110,10 +143,13 @@ func _run(seed: int) -> int:
 	var exch_open_y := -1
 	var d_open := {}      # --diag: fid -> 1 founded (building) / 2 built
 	var d_death := {}     # --diag: "built|building/sector/cause" -> deaths since the last dump
+	var works := _works()
 	for y in int(opt.years):
 		var yt := {}
 		for hr in DE.HOURS_PER_YEAR:
 			e.hour(host)
+			if works and hr % DE.HOURS_PER_DAY == 0:
+				_works_day(e, host, (y * DE.HOURS_PER_YEAR + hr) / DE.HOURS_PER_DAY)
 			for rec in e.news.since(seq):
 				var k: int = int(rec.kind)
 				seq = maxi(seq, int(rec.seq) + 1)     # since(s) returns seq >= s: never re-read the last record
@@ -124,6 +160,9 @@ func _run(seed: int) -> int:
 							continue
 					yt[key] = int(yt.get(key, 0)) + 1
 					tot[key] = int(tot.get(key, 0)) + 1
+				if k == K.CONTRACT_FAILED and works:
+					var nk: String = ("nobid%d:" % int(rec.b) if int(rec.a) < 0 else ("late:" if int(rec.mag_bp) > 0 else "failed:")) + DE.CAUSE_IDS[int(rec.cause)]
+					works_nb[nk] = int(works_nb.get(nk, 0)) + 1
 				if k == K.FIRM_OPEN:
 					d_open[int(rec.subject)] = 1
 				elif k == K.FIRM_EXPAND and int(rec.a) == 0:
@@ -181,6 +220,22 @@ func _run(seed: int) -> int:
 	bk.sort()
 	print("seed=%d bankrupt_causes %s" % [seed, " ".join(bk)])
 	print("seed=%d episodes %s" % [seed, " ".join(episodes.slice(0, 40))])
+	if works:
+		var ct = e.contracts
+		var st := {}
+		for it in ct.items:
+			var k := "%s_%s" % [ct.KINDS[int(it.kind)], String(it.state)]
+			st[k] = int(st.get(k, 0)) + 1
+		var pen := 0
+		var pay := 0
+		for it in ct.items:
+			pen += int(it.penalty)
+			pay += int(it.paid)
+		print("seed=%d works items_kept=%s refused=%s pay_kept=%d penalty_kept=%d owed=%d committed=%d next_cid=%d" % [seed, st,
+			works_refused, pay, pen, ct.owed_total(), ct.committed(), ct.next_cid])
+		works_refused = {}
+		print("seed=%d works failed_by_reason=%s" % [seed, works_nb])
+		works_nb = {}
 	if String(opt.out) != "":
 		DirAccess.make_dir_recursive_absolute(String(opt.out))
 		var f := FileAccess.open(String(opt.out).path_join("rest_seed_%d_%s.csv" % [seed, opt.policy]), FileAccess.WRITE)
