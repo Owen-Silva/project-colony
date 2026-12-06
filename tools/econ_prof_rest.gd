@@ -35,9 +35,13 @@ class P:
 	static var cnt := {}
 	static var ours := 0
 	static var cur := {}             # this slot's time per key (who made a slot's maximum)
+	static var now_h := 0            # econ hour of the slot being timed
+	static var mx_at := {}           # key -> econ hour of its maximum call
 	static func add(k: String, dt: int) -> void:
 		tot[k] = int(tot.get(k, 0)) + dt
-		mx[k] = maxi(int(mx.get(k, 0)), dt)
+		if dt > int(mx.get(k, -1)):
+			mx[k] = dt
+			mx_at[k] = now_h
 		cnt[k] = int(cnt.get(k, 0)) + 1
 		cur[k] = int(cur.get(k, 0)) + dt
 		if OURS.has(k):
@@ -65,7 +69,9 @@ class TFirms extends "res://sim/econ/firms.gd":
 	func apply_shock(k: int, s: int, m: int, d: int, c: int) -> void:
 		var t := Time.get_ticks_usec(); super(k, s, m, d, c); P.add("firms", Time.get_ticks_usec() - t)
 	func refresh_capacity(h: int) -> void:
-		var t := Time.get_ticks_usec(); super(h); P.add("firms", Time.get_ticks_usec() - t)
+		var x0 := int(P.tot.get("nested_hour", 0))
+		var t := Time.get_ticks_usec(); super(h)
+		P.add("firms", Time.get_ticks_usec() - t - (int(P.tot.get("nested_hour", 0)) - x0))   # less entry.hour (interim)
 	func produce_hour(h: int) -> void:
 		var t := Time.get_ticks_usec(); super(h); P.add("firms", Time.get_ticks_usec() - t)
 	func daily_slice(s: int) -> void:
@@ -82,9 +88,15 @@ class TBank extends "res://sim/econ/bank.gd":
 class TEntry extends "res://sim/econ/entry.gd":
 	func quarter(q: int) -> void:
 		var t := Time.get_ticks_usec(); super(q); P.add("entry", Time.get_ticks_usec() - t)
+	func hour(h: int) -> void:
+		var t := Time.get_ticks_usec(); super(h)
+		var dt := Time.get_ticks_usec() - t
+		P.add("entry", dt); P.add("nested_hour", dt)
 class TConstruction extends "res://sim/econ/construction.gd":
 	func work_hour(h: int) -> void:
-		var t := Time.get_ticks_usec(); super(h); P.add("construction", Time.get_ticks_usec() - t)
+		var x0 := int(P.tot.get("nested_hour", 0))
+		var t := Time.get_ticks_usec(); super(h)
+		P.add("construction", Time.get_ticks_usec() - t - (int(P.tot.get("nested_hour", 0)) - x0))   # less officials.hour
 class TGov extends "res://sim/econ/government.gd":
 	func hour(h: int) -> void:
 		var t := Time.get_ticks_usec(); super(h)
@@ -121,6 +133,10 @@ class TFx extends "res://sim/econ/fx.gd":
 	func day(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("fx", Time.get_ticks_usec() - t)
 class TOfficials extends "res://sim/econ/officials.gd":
+	func hour(h: int) -> void:
+		var t := Time.get_ticks_usec(); super(h)
+		var dt := Time.get_ticks_usec() - t
+		P.add("officials", dt); P.add("nested_hour", dt)
 	func day(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("officials", Time.get_ticks_usec() - t)
 	func quarter(q: int) -> void:
@@ -139,8 +155,14 @@ class TFirmsD extends TFirms:
 	func _bankrupt(e, fid: int, cause: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, fid, cause); P.add("f._bankrupt", Time.get_ticks_usec() - t)
 class TEntryD extends TEntry:
-	func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: int) -> void:
-		var t := Time.get_ticks_usec(); super(e, left, prod_n, tax_bp); P.add("n._expansions", Time.get_ticks_usec() - t)
+	func _scan(e) -> void:
+		var t := Time.get_ticks_usec(); super(e); P.add("n._scan", Time.get_ticks_usec() - t)
+	func _round(e) -> void:
+		var t := Time.get_ticks_usec(); super(e); P.add("n._round", Time.get_ticks_usec() - t)
+	func _exp_scan(e) -> void:
+		var t := Time.get_ticks_usec(); super(e); P.add("n._exp_scan", Time.get_ticks_usec() - t)
+	func _exp_run(e) -> void:
+		var t := Time.get_ticks_usec(); super(e); P.add("n._exp_run", Time.get_ticks_usec() - t)
 	func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 		var t := Time.get_ticks_usec(); var r := super(e, si, ev, cellk, pool); P.add("n._enter", Time.get_ticks_usec() - t); return r
 class TConstructionD extends TConstruction:
@@ -175,9 +197,9 @@ class TContractsD extends TContracts:
 	func _award(it: Dictionary, fid: int, cause: int) -> String:
 		var t := Time.get_ticks_usec(); var r := super(it, fid, cause); P.add("c.award", Time.get_ticks_usec() - t); return r
 class TOfficialsD extends TOfficials:
-	func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int) -> String:
-		var t := Time.get_ticks_usec(); var x := super(r, cmd, cause, value, change, b1, b2)
-		P.add("o._decide", Time.get_ticks_usec() - t); return x
+	func _apply(dd: int, r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int, post: Array) -> String:
+		var t := Time.get_ticks_usec(); var x := super(dd, r, cmd, cause, value, change, b1, b2, post)
+		P.add("o._apply", Time.get_ticks_usec() - t); return x
 	func _review(e, r: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, r); P.add("o._review", Time.get_ticks_usec() - t)
 	func _works_day(e, d: int) -> void:
@@ -226,6 +248,35 @@ func _calib() -> int:
 		best = mini(best, Time.get_ticks_usec() - t + (x & 0))
 	return best
 
+## A fixed workload of the economy's own kind (packed-array reads and writes, dictionary lookups, small calls), best of
+## 5, us: the runner's speed for GDScript like ours (the integer loop above tracks it poorly across CPU types). The
+## economy's CPU tests scale their wall-clock budgets by it (never below the budget). CALIB_MIX_REF_US = an idle Linux
+## cloud runner (2026-12-06, four profile runs: medians 4232..4343 us).
+const CALIB_MIX_REF_US := 4300
+static func calib_mix_us() -> int:
+	var a := PackedInt64Array()
+	a.resize(1024)
+	var dd := {}
+	for i in 256:
+		dd[i] = i * 3
+	var best := 1 << 40
+	for rep in 5:
+		var t := Time.get_ticks_usec()
+		var x := 0
+		for i in 20000:
+			var k: int = (i * 7) & 1023
+			a[k] = a[(k + 1) & 1023] + (i & 255)
+			x += int(dd.get(i & 255, 0)) + _calib_step(x, k)
+		best = mini(best, Time.get_ticks_usec() - t + (x & 0))
+	return best
+
+static func _calib_step(x: int, k: int) -> int:
+	return (x ^ k) & 7
+
+## A wall-clock budget scaled to this runner: budget x max(1, calib / CALIB_MIX_REF_US).
+static func scaled_budget(budget_us: int, calib_us: int) -> int:
+	return budget_us * maxi(CALIB_MIX_REF_US, calib_us) / CALIB_MIX_REF_US
+
 func _n(us: int, cal: int) -> int:
 	return us * CAL_REF / maxi(1, cal)
 
@@ -258,6 +309,7 @@ func _init() -> void:
 		if kv.size() == 2 and opt.has(kv[0]):
 			opt[kv[0]] = int(kv[1])
 	var cals := PackedInt64Array([_calib()])
+	var mix := PackedInt64Array([calib_mix_us()])
 	var host = Host.new(int(opt.seed), int(opt.pop))
 	var e = Econ.new()
 	_install(e, int(opt.detail) > 0)
@@ -309,6 +361,7 @@ func _init() -> void:
 	P.tot = {}
 	P.mx = {}
 	P.cnt = {}
+	P.mx_at = {}
 	var slot_max := 0
 	var hour_max := 0
 	var all := 0
@@ -333,6 +386,7 @@ func _init() -> void:
 			_works_day(e, host, (int(opt.warm) + hr) / 24, int(opt.pop))
 		if hr % 48 == 47:
 			cals.append(_calib())
+			mix.append(calib_mix_us())
 		var tot := 0
 		for s in NS:
 			if hr == int(opt.reload_at) and s == int(opt.reload_slot) and not reloaded:
@@ -341,6 +395,7 @@ func _init() -> void:
 				x = e.exchange
 			P.ours = 0
 			P.cur = {}
+			P.now_h = e.h
 			var t0 := Time.get_ticks_usec()
 			e.run_next_slot(host)
 			var dt := Time.get_ticks_usec() - t0
@@ -367,6 +422,8 @@ func _init() -> void:
 		all += tot
 		listed_min = mini(listed_min, x.listed_ids().size())
 	cals.append(_calib())
+	mix.append(calib_mix_us())
+	mix.sort()
 	var cs := cals.duplicate()
 	cs.sort()
 	cal = cs[cs.size() / 2]
@@ -376,15 +433,16 @@ func _init() -> void:
 		var v: int = int(P.tot.get(k, 0))
 		if k in L3_L7:
 			l37 += v
-		print("PROF %-12s avg_us_per_hour=%d max_us_per_call=%d | n= %d %d" % [k, v / hrs, int(P.mx.get(k, 0)),
-			_n(v / hrs, cal), _n(int(P.mx.get(k, 0)), cal)])
+		print("PROF %-12s avg_us_per_hour=%d max_us_per_call=%d | n= %d %d at h%%72=%d" % [k, v / hrs, int(P.mx.get(k, 0)),
+			_n(v / hrs, cal), _n(int(P.mx.get(k, 0)), cal), int(P.mx_at.get(k, 0)) % DE.HOURS_PER_QUARTER])
 	print("PROF L3-L7 avg_us_per_hour=%d | n= %d" % [l37 / hrs, _n(l37 / hrs, cal)])
 	var subs: Array = P.tot.keys()
 	subs.sort()
 	for k in subs:
 		if String(k).contains("."):
-			print("PROF %-16s avg_us_per_hour=%d max_us_per_call=%d calls=%d | n= %d %d" % [k, int(P.tot[k]) / hrs,
-				int(P.mx.get(k, 0)), int(P.cnt.get(k, 0)), _n(int(P.tot[k]) / hrs, cal), _n(int(P.mx.get(k, 0)), cal)])
+			print("PROF %-16s avg_us_per_hour=%d max_us_per_call=%d calls=%d | n= %d %d at h%%72=%d" % [k, int(P.tot[k]) / hrs,
+				int(P.mx.get(k, 0)), int(P.cnt.get(k, 0)), _n(int(P.tot[k]) / hrs, cal), _n(int(P.mx.get(k, 0)), cal),
+				int(P.mx_at.get(k, 0)) % DE.HOURS_PER_QUARTER])
 	for s in NS:
 		print("PROF slot %2d n= avg %d max %d 2nd %d over500 %d | L2 avg %d max %d | ours avg %d max %d (h%%72=%d) | raw max %d at h%%72=%d %s" % [s,
 			_n(s_sum[s] / hrs, cal), _n(s_max[s], cal), _n(s_max2[s], cal), s_over[s], _n(l_sum[s] / hrs, cal),
@@ -394,6 +452,8 @@ func _init() -> void:
 		x.listed_ids().size(), x.open(), int(P.tot.get("exchange_hour", 0))])
 	print("PROF calib_us=%d (median of %d samples %d..%d; 200k-step integer loop, best of 7; n= x %d / calib)" % [cal,
 		cs.size(), cs[0], cs[cs.size() - 1], CAL_REF])
+	print("PROF calib_mix_us=%d (median of %d samples %d..%d; the CPU tests' scale, ref %d)" % [mix[mix.size() / 2], mix.size(),
+		mix[0], mix[mix.size() - 1], CALIB_MIX_REF_US])
 	print("PROF total avg_us_per_hour=%d max_hour_us=%d slot_max_us=%d hours=%d firms_alive=%d pop=%d | n= %d %d %d" % [
 		all / hrs, hour_max, slot_max, hrs, e.firms.count(), e.households.pop_total(), _n(all / hrs, cal),
 		_n(hour_max, cal), _n(slot_max, cal)])

@@ -61,6 +61,25 @@ var _cg := -1                        # "constr" good
 var _capx := PackedInt64Array()     # this quarter: founding capex per sector x level, filled on first use (0 = not yet)
 var _crew_px := 0                    # this quarter: crews' cost per builder-hour while crews build (0 = none)
 var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
+# The quarter's work runs as a pipeline, one stage per hour in slot 0 (hour()), so no tick carries it all (one call at the
+# quarter end was ~1000 us): 1 = scan due (gaps, blocks, hurdle), 2 = founding rounds (one entrant a round), 3 = the
+# expansion scan, 4 = expansions (EXP_PER_HOUR an hour). Its state is saved (to_dict "run") while it runs.
+const EXP_PER_HOUR := 2
+var _st := 0
+var _left := PackedInt64Array()      # per sector: the gap left after this quarter's entrants (and expansions)
+var _prod_n := PackedInt64Array()    # per sector: producing firms at the scan
+var _build_n := PackedInt64Array()   # per sector: firms being built (+ this quarter's entrants)
+var _drv := PackedInt64Array()       # per sector: 1 = its good has unmet demand at the scan (a shortage-driven entry)
+var _wmx := PackedInt64Array()       # per sector: payroll mix at the scan
+var _chosen := PackedInt64Array()    # per sector: entrants this quarter (MAX_PER_SECTOR = closed)
+var _pool := 0                       # owners' equity left to invest this quarter
+var _tax := 0                        # profit tax bp at the scan
+var _ent := 0                        # entrants founded this quarter
+var _guard := 0                      # founding rounds run
+var _cand := PackedInt64Array()      # expansion candidates, best first: fid, serial, fid, serial ...
+var _ci := 0                         # next candidate (pairs index)
+var _done := 0                       # expansions started this quarter
+var _capx_d := -1                    # day _capx was filled (prices and wages move only at day ends)
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -75,6 +94,22 @@ func reset() -> void:
 	no_site = 0
 	booked = 0
 	_crew_px = 0
+	_in_units = PackedInt64Array()
+	_st = 0
+	_left = PackedInt64Array()
+	_prod_n = PackedInt64Array()
+	_build_n = PackedInt64Array()
+	_drv = PackedInt64Array()
+	_wmx = PackedInt64Array()
+	_chosen = PackedInt64Array()
+	_pool = 0
+	_tax = 0
+	_ent = 0
+	_guard = 0
+	_cand = PackedInt64Array()
+	_ci = 0
+	_done = 0
+	_capx_d = -1
 	_cg = DE.good("constr")
 	if _sec_of.is_empty():
 		_sec_of = F.filled(DE.G, -1)
@@ -83,12 +118,37 @@ func reset() -> void:
 			if g >= 0 and _sec_of[g] < 0:
 				_sec_of[g] = si
 
-## Slot 5 at quarter end.
+## Slot 5 at quarter end: starts the quarter's entry pipeline (its stages run in the next hours, hour()).
 func quarter(q: int) -> void:
 	if q < ENTRY_FIRST_Q:
 		return
-	last_q = q
 	var e = econ()
+	while _st != 0:        # last quarter's pipeline still running (it ends hours after it starts): finish it first
+		_step(e)
+	last_q = q
+	_st = 1
+
+## Slot 0 every hour (interim: called from firms.refresh_capacity): one stage of the entry pipeline, if one is running.
+## Timing: the scan reads the state of the first hour after the quarter end (was: the quarter-end hour, before its day
+## end), the founding rounds run one an hour from the second hour, then the expansion scan, then EXP_PER_HOUR
+## expansions an hour (a quarter's work ends within about 3 + MAX_ENTRIES + MAX_EXPANSIONS / 2 hours).
+func hour(_h: int) -> void:
+	if _st != 0:
+		_step(econ())
+
+func _step(e) -> void:
+	match _st:
+		1:
+			_scan(e)
+		2:
+			_round(e)
+		3:
+			_exp_scan(e)
+		_:
+			_exp_run(e)
+
+## Stage 1: pipeline, gaps, input blocks, the builders' book, spare input, hurdle, the owners' pool.
+func _scan(e) -> void:
 	var fm = e.firms
 	var m = e.market
 	var ns := DE.SECTORS.size()
@@ -170,50 +230,73 @@ func quarter(q: int) -> void:
 		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
 	var tax_bp: int = int(e.gov.tax_bp("profit", -1))
 	var pool: int = F.mulbp(maxi(0, e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)), INVEST_SHARE_BP)
-	var left := gap.duplicate()
-	var chosen := F.zeros(ns)
+	_left = gap.duplicate()
+	_chosen = F.zeros(ns)
 	for si in ns:
 		roi[si] = 0
-	# Per quarter: founding capex per sector and level (1..LEVEL_MAX_NEW; computed when _eval first needs it: prices
-	# do not move during this call), payroll mix per sector.
-	_capx = F.zeros(ns * 4)
-	var wmx := F.zeros(ns)
+	# Per quarter: payroll mix and shortage flag per sector (founding capex per sector and level: _capx, filled when
+	# _eval first needs it, kept for the day).
+	_wmx = F.zeros(ns)
+	_drv = F.zeros(ns)
 	for si in ns:
-		wmx[si] = _wage_mix(e, si)
-	var entries := 0
-	var guard := 0
-	while entries < MAX_ENTRIES and guard < ns:
-		guard += 1
-		var best := -1
-		var best_ev := PackedInt64Array()
-		for si in ns:
-			if chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
-				continue
-			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, wmx[si])
-			if ev.is_empty():
-				continue
-			if roi[si] == 0:
-				roi[si] = ev[6]
-			if best < 0 or ev[0] > best_ev[0]:
-				best = si
-				best_ev = ev
-		if best < 0:
-			break
-		var cellk := _site(e, best, prod_n[best] + build_n[best])
-		if cellk == -2:
-			chosen[best] = MAX_PER_SECTOR
-			no_site += 1
+		_wmx[si] = _wage_mix(e, si)
+		_drv[si] = 1 if unmet[fm.s_g[si]] > 0 else 0
+	_prod_n = prod_n
+	_build_n = build_n
+	_pool = pool
+	_tax = tax_bp
+	_ent = 0
+	_guard = 0
+	_st = 2
+
+## The founding capex cache holds for one day (prices move at day ends); a fresh one after a load (same prices).
+func _capx_today(e) -> void:
+	var d: int = e.h / DE.HOURS_PER_DAY
+	if _capx_d != d or _capx.size() != DE.SECTORS.size() * 4:
+		_capx = F.zeros(DE.SECTORS.size() * 4)
+		_capx_d = d
+
+## Stage 2, one round an hour: the best-scoring sector gets one entrant (or is closed for the quarter: no site, no money).
+func _round(e) -> void:
+	var fm = e.firms
+	var ns := DE.SECTORS.size()
+	if _ent >= MAX_ENTRIES or _guard >= ns:
+		_st = 3
+		return
+	_capx_today(e)
+	_guard += 1
+	var best := -1
+	var best_ev := PackedInt64Array()
+	for si in ns:
+		if _chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
 			continue
-		var used := _enter(e, best, best_ev, cellk, pool)
+		var ev := _eval(e, si, _left[si], _prod_n[si], _pool, _tax, _drv[si] != 0, _wmx[si])
+		if ev.is_empty():
+			continue
+		if roi[si] == 0:
+			roi[si] = ev[6]
+		if best < 0 or ev[0] > best_ev[0]:
+			best = si
+			best_ev = ev
+	if best < 0:
+		_st = 3
+		return
+	var cellk := _site(e, best, _prod_n[best] + _build_n[best])
+	if cellk == -2:
+		_chosen[best] = MAX_PER_SECTOR
+		no_site += 1
+	else:
+		var used := _enter(e, best, best_ev, cellk, _pool)
 		if used <= 0:
-			chosen[best] = MAX_PER_SECTOR
-			continue
-		pool -= used
-		left[best] -= fm.cap_units(best, int(best_ev[1])) * PIPELINE_SEEN_BP / DE.BP
-		chosen[best] += 1
-		build_n[best] += 1
-		entries += 1
-	_expansions(e, left, prod_n, tax_bp)
+			_chosen[best] = MAX_PER_SECTOR
+		else:
+			_pool -= used
+			_left[best] -= fm.cap_units(best, int(best_ev[1])) * PIPELINE_SEEN_BP / DE.BP
+			_chosen[best] += 1
+			_build_n[best] += 1
+			_ent += 1
+	if _ent >= MAX_ENTRIES or _guard >= ns:
+		_st = 3
 
 ## Expected after-tax return of an entrant in sector si: [score, level, capex, total, loan, cause, roi] or [].
 func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven: bool, wmix: int) -> PackedInt64Array:
@@ -343,7 +426,11 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 
 ## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
-func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: int) -> void:
+## Stage 3: the candidates, best first (the next hours start them, _exp_run).
+func _exp_scan(e) -> void:
+	var left := _left
+	var prod_n := _prod_n
+	var tax_bp := _tax
 	var fm = e.firms
 	var m = e.market
 	var lg = e.ledger
@@ -405,17 +492,32 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 			k -= 1
 		cand_s.insert(k, score)
 		cand_f.insert(k, fid)
-	var done := 0
-	for i in cand_f.size():
-		if done >= MAX_EXPANSIONS:
-			break
-		var fid: int = cand_f[i]
+	_cand = PackedInt64Array()
+	for fid in cand_f:
+		_cand.append(fid)
+		_cand.append(fm.serial_of(fid))
+	_ci = 0
+	_done = 0
+	_st = 4 if not _cand.is_empty() else 0
+
+## Stage 4: up to EXP_PER_HOUR candidates an hour, best first, MAX_EXPANSIONS a quarter. A candidate that is no longer
+## the same idle active firm (closed, its fid reused, a project started meanwhile) is passed over.
+func _exp_run(e) -> void:
+	var fm = e.firms
+	var m = e.market
+	var lg = e.ledger
+	var tried := 0
+	while _ci < _cand.size() and _done < MAX_EXPANSIONS and tried < EXP_PER_HOUR:
+		var fid: int = _cand[_ci]
+		var ser: int = _cand[_ci + 1]
+		_ci += 2
+		if fm.status_of(fid) != DE.FS_ACTIVE or fm.serial_of(fid) != ser or fm.proj[fid] >= 0:
+			continue
+		tried += 1
 		var si: int = fm.kind[fid]
 		var lv: int = fm.level[fid]
 		var kind_s := String(DE.SECTORS[si].kind)
-		var capex: int = int(xcost.get(si * 8 + lv, 0))
-		if capex == 0:
-			capex = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
+		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
 		var acct := DE.ACC_FIRM + fid
 		var need: int = capex - maxi(0, lg.bal(acct) - fm.reserve(fid))
 		var cz: int = DE.Cause.SHORTAGE if m.short_bp[fm.s_g[si]] > EXP_SHORT_BP else DE.Cause.DEMAND_UP
@@ -424,13 +526,22 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 		var pid: int = e.construction.post(acct, kind_s, fm.cell[fid], e.construction.expansion_hours(kind_s, lv, lv + 1),
 			e.construction.expansion_materials(kind_s, lv, lv + 1))
 		fm.start_project(fid, pid, lv + 1, cz, capex)
-		left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
+		_left[si] -= fm.cap_units(si, lv + 1) - fm.cap_units(si, lv)
 		expanded += 1
-		done += 1
+		_done += 1
+	if _ci >= _cand.size() or _done >= MAX_EXPANSIONS:
+		_st = 0
+		_cand = PackedInt64Array()
 
 func to_dict() -> Dictionary:
-	return {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
+	var d := {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
 		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site, "booked": booked}
+	if _st != 0:
+		d["run"] = {"st": _st, "left": F.unpack(_left), "prod_n": F.unpack(_prod_n), "build_n": F.unpack(_build_n),
+			"drv": F.unpack(_drv), "wmx": F.unpack(_wmx), "chosen": F.unpack(_chosen), "pool": _pool, "tax": _tax,
+			"ent": _ent, "guard": _guard, "in_units": F.unpack(_in_units), "crew_px": _crew_px, "cand": F.unpack(_cand),
+			"ci": _ci, "done": _done}
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -445,6 +556,25 @@ func from_dict(d: Dictionary) -> void:
 	expanded = int(d.get("expanded", 0))
 	no_site = int(d.get("no_site", 0))
 	booked = int(d.get("booked", 0))
+	var r: Dictionary = d.get("run", {})
+	if not r.is_empty():
+		_st = int(r.get("st", 0))
+		_left = F.pack(r.get("left", []), ns)
+		_prod_n = F.pack(r.get("prod_n", []), ns)
+		_build_n = F.pack(r.get("build_n", []), ns)
+		_drv = F.pack(r.get("drv", []), ns)
+		_wmx = F.pack(r.get("wmx", []), ns)
+		_chosen = F.pack(r.get("chosen", []), ns)
+		_pool = int(r.get("pool", 0))
+		_tax = int(r.get("tax", 0))
+		_ent = int(r.get("ent", 0))
+		_guard = int(r.get("guard", 0))
+		_in_units = F.pack(r.get("in_units", []), ns)
+		_crew_px = int(r.get("crew_px", 0))
+		var c: Array = r.get("cand", [])
+		_cand = F.pack(c, c.size())
+		_ci = int(r.get("ci", 0))
+		_done = int(r.get("done", 0))
 
 func snapshot_part() -> Dictionary:
 	var sec: Array = []
