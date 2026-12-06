@@ -368,6 +368,8 @@ static func _contracts(c: Dictionary, firms: Dictionary) -> Dictionary:
 			it.price = win.price
 			it.due_d = day + (2 if st == "awarded" else -2) + i % 3
 			var q := int(sp.get("qty", 10))
+			if String(sp.kind) == "build":
+				it["work_h"] = q      # build progress = delivered / work_h (builder hours), as contracts.gd sets it
 			it.delivered = q if st == "done" else (q * (30 + 15 * i) / 100 if st == "awarded" else q / 4)
 			it.paid = int(win.price) if st == "done" else int(win.price) * it.delivered / maxi(1, q)
 			it.late = st == "failed" or (st == "awarded" and i == 3 and int(c.trend) < 0)
@@ -476,33 +478,56 @@ static func _news(c: Dictionary, s: Dictionary) -> Array:
 	var h := int(s.h)
 	var out: Array = []
 	var lines: Array = []
+	var K: Dictionary = DE.NewsKind
+	var C: Dictionary = DE.Cause
+	# [kind, cause, mag_bp, text, (subject), (a)]; empty text = the UI's fallback words (EUI.news_text)
 	match String(c.shape):
 		"crash":
-			lines = [[DE.NewsKind.FIN_CRISIS, DE.Cause.CREDIT_TIGHT, -3500, "Market crash: the index fell 35% in 20 days after the rate hit 9%"],
-				[DE.NewsKind.FIRM_BANKRUPT, DE.Cause.RATE, 0, "Kestrel Builders went bankrupt: loan costs doubled, 64 jobs lost"],
-				[DE.NewsKind.RECESSION, DE.Cause.DEMAND_DOWN, -910, "Recession: output down 9.1% this year as spending dries up"],
-				[DE.NewsKind.LAYOFF, DE.Cause.DEMAND_DOWN, 0, "Ironside Ironworks lays off 48: construction orders down 45%"],
-				[DE.NewsKind.RATE_CHANGE, DE.Cause.RATE, 50, "Governor raises the rate to 9%: inflation 3.1%"],
-				[DE.NewsKind.PRICE_MOVE, DE.Cause.SHORTAGE, 4000, "Planks up 40%: two sawmills closed (-35% capacity)"],
-				[DE.NewsKind.STOCK_MOVE, DE.Cause.EARNINGS, -900, "Harrow Mill shares -9%: earnings -22%, discount rate up after the hike"]]
+			lines = [[K.FIN_CRISIS, C.CREDIT_TIGHT, -3500, "Market crash: the index fell 35% in 20 days after the rate hit 9%"],
+				[K.FIRM_BANKRUPT, C.RATE, 0, "Kestrel Builders went bankrupt: loan costs doubled, 64 jobs lost"],
+				[K.RECESSION, C.DEMAND_DOWN, -910, "Recession: output down 9.1% this year as spending dries up"],
+				[K.LAYOFF, C.DEMAND_DOWN, 0, "Ironside Ironworks lays off 48: construction orders down 45%", 0, 48],
+				[K.RATE_CHANGE, C.RATE, 50, "Governor raises the rate to 9%: inflation 3.1%"],
+				[K.PRICE_MOVE, C.SHORTAGE, 4000, "Planks up 40%: two sawmills closed (-35% capacity)"],
+				[K.STOCK_MOVE, C.EARNINGS, -900, "Harrow Mill shares -9%: earnings -22%, discount rate up after the hike"],
+				[K.TAX_CHANGE, C.OFFICIAL, 0, "Finance minister raises Skilled income tax to 18%: deficit 1,200 VEL a day"],
+				[K.FIRM_DISTRESS, C.CREDIT_TIGHT, 0, "Fenwick Workshop in distress: the bank called in its loan"],
+				[K.WAGE_MOVE, C.DEMAND_DOWN, -600, "Labour wages down 6%: 214 people chasing 30 jobs", 0],
+				[K.CONTRACT_FAILED, C.BANKRUPTCY, 0, "Road contract failed: Kestrel Builders went under mid-job"],
+				[K.MIGRATION, C.POP_DECLINE, -160, "42 people left for other towns: no work here"],
+				[K.PRICE_MOVE, C.SHORTAGE, 1200, "", 6]]
 		"down":
-			lines = [[DE.NewsKind.RECESSION, DE.Cause.DEMAND_DOWN, -450, "Recession: output down 4.5%, the third quarter in a row"],
-				[DE.NewsKind.FIRM_MOTHBALL, DE.Cause.DEMAND_DOWN, 0, "Cedar Mill closed: 40 jobs lost as orders dried up"],
-				[DE.NewsKind.LAYOFF, DE.Cause.GOV_CUT, 0, "24 public jobs cut to save 1,100 VEL a day"],
-				[DE.NewsKind.PRICE_MOVE, DE.Cause.GLUT, -1800, "Wheat down 18%: unsold harvest piles up"],
-				[DE.NewsKind.OFFICIAL_DECISION, DE.Cause.OFFICIAL, 0, "Labour minister raises the minimum wage to 9.80 VEL"]]
+			lines = [[K.RECESSION, C.DEMAND_DOWN, -450, "Recession: output down 4.5%, the third quarter in a row"],
+				[K.FIRM_MOTHBALL, C.DEMAND_DOWN, 0, "Cedar Mill closed: 40 jobs lost as orders dried up"],
+				[K.LAYOFF, C.GOV_CUT, 0, "24 public jobs cut to save 1,100 VEL a day", 0, 24],
+				[K.PRICE_MOVE, C.GLUT, -1800, "Wheat down 18%: unsold harvest piles up"],
+				[K.OFFICIAL_DECISION, C.OFFICIAL, 0, "Labour minister raises the minimum wage to 9.80 VEL"],
+				[K.LAYOFF, C.DEMAND_DOWN, 0, "Harrow Mill lays off 31: orders down 22%", 0, 31],
+				[K.RATE_CHANGE, C.RATE, -50, "The bank cuts the rate to 3%: unemployment 12.2%"],
+				[K.DEFLATION, C.GLUT, -80, "Prices falling 0.8% a year: shops cut prices to sell"],
+				[K.CONTRACT_POSTED, C.CONTRACT, 0, "Housing contract posted: 12,000 VEL for 20 homes"],
+				[K.PRICE_MOVE, C.GLUT, -900, "", 3]]
 		"up":
-			lines = [[DE.NewsKind.PRICE_MOVE, DE.Cause.DEMAND_UP, 3000, "Planks up 30%: construction boom (+40% orders)"],
-				[DE.NewsKind.FIRM_OPEN, DE.Cause.DEMAND_UP, 0, "Larkspur Bakeries opens: bread short for 6 days"],
-				[DE.NewsKind.LISTING, DE.Cause.EARNINGS, 0, "Orchard Farms lists on the exchange at 41.20 VEL"],
-				[DE.NewsKind.WAGE_MOVE, DE.Cause.SHORTAGE, 800, "Skilled wages up 8%: workshops can't fill 14 jobs"],
-				[DE.NewsKind.RATE_CHANGE, DE.Cause.POLICY, 50, "Governor raises the rate to 6.5%: inflation 6.4%"],
-				[DE.NewsKind.CONTRACT_AWARDED, DE.Cause.CONTRACT, 0, "Housing contract to Stonegate Builders for 15,300 VEL"]]
+			lines = [[K.PRICE_MOVE, C.DEMAND_UP, 3000, "Planks up 30%: construction boom (+40% orders)"],
+				[K.FIRM_OPEN, C.DEMAND_UP, 0, "Larkspur Bakeries opens: bread short for 6 days"],
+				[K.LISTING, C.EARNINGS, 0, "Orchard Farms lists on the exchange at 41.20 VEL"],
+				[K.WAGE_MOVE, C.SHORTAGE, 800, "Skilled wages up 8%: workshops can't fill 14 jobs", 1],
+				[K.RATE_CHANGE, C.POLICY, 50, "Governor raises the rate to 6.5%: inflation 6.4%"],
+				[K.CONTRACT_AWARDED, C.CONTRACT, 0, "Housing contract to Stonegate Builders for 15,300 VEL"],
+				[K.HIRE, C.DEMAND_UP, 0, "Cedar Mill hires 40: plank orders up 40%", 0, 40],
+				[K.FIRM_EXPAND, C.DEMAND_UP, 0, "Harrow Mill expands to level 3"],
+				[K.INFLATION, C.DEMAND_UP, 640, "Inflation 6.4%: the fastest rise since the charter"],
+				[K.TAX_CHANGE, C.OFFICIAL, -50, "Finance minister trims sales tax to 5%"],
+				[K.OFFICIAL_HIRED, C.PLAYER, 0, "A new central bank governor takes office"],
+				[K.PRICE_MOVE, C.DEMAND_UP, 1100, "", 9]]
 		_:
-			lines = [[DE.NewsKind.CHARTER, DE.Cause.CHARTER, 0, "Town charter signed: the Veloran (VEL) is born"],
-				[DE.NewsKind.FIRM_OPEN, DE.Cause.CHARTER, 0, "Cedar Mill opens with the town's first loan"]]
+			lines = [[K.CHARTER, C.CHARTER, 0, "Town charter signed: the Veloran (VEL) is born"],
+				[K.FIRM_OPEN, C.CHARTER, 0, "Cedar Mill opens with the town's first loan"],
+				[K.HIRE, C.CHARTER, 0, "The Town Hall hires 12 clerks", 0, 12],
+				[K.PRICE_MOVE, C.SHORTAGE, 800, "", 6]]
 	for i in lines.size():
 		var l: Array = lines[i]
-		out.append({"seq": 500 - i, "h": h - i * 5, "kind": int(l[0]), "subject": 0, "cause": int(l[1]), "mag_bp": int(l[2]),
-			"a": 64 if int(l[0]) == DE.NewsKind.LAYOFF else 0, "b": 0, "text": String(l[3])})
+		var a := int(l[5]) if l.size() > 5 else (64 if int(l[0]) == K.LAYOFF else 0)
+		out.append({"seq": 500 - i, "h": h - i * 5, "kind": int(l[0]), "subject": int(l[4]) if l.size() > 4 else 0,
+			"cause": int(l[1]), "mag_bp": int(l[2]), "a": a, "b": 0, "text": String(l[3])})
 	return out
