@@ -6,7 +6,7 @@ extends RefCounted
 const P = preload("res://game/art/palette.gd")
 const Art = preload("res://game/art/art.gd")
 
-const KINDS := ["chop", "mine", "gather", "clear"]          # toolbar order (keys 1-4 in command mode)
+const KINDS := ["chop", "mine", "gather", "clear"]          # toolbar order (keys Z X F K in command mode)
 const NAMES := {"chop": "Chop", "mine": "Mine", "gather": "Gather", "clear": "Clear all"}
 ## Dashes / fills: leaf green, stone blue-grey, berry pink, brass (the old work-area colour).
 const COLOR := {"chop": P.LEAF[3], "mine": P.STONE[3], "gather": P.BERRY[3], "clear": P.BRASS[3]}
