@@ -1,7 +1,7 @@
 extends RefCounted
 ## Lane uifix-screens (QA run 1: V-1, V-2, V-3, V-4, V-5, V-10). At 1280x720, 1366x768 and 1920x1080, with a
 ## sandbox-like stock (every good at 5 digits, storage 1,000,000): the Research, Overview, Storage and Trade panels
-## stay on screen and above the menu bar (MenuBar.reserve_px); their long lists scroll and the last row can be
+## stay on screen and above the menu bar (GameMenuBar.reserve_px); their long lists scroll and the last row can be
 ## reached; every Build picker group is visible without scrolling; the area right-click menu opens clear of the
 ## menu bar and the bottom HUD cluster (health + pack bar); the Trade table's numbers sit in aligned columns with
 ## a gap before the -/+ buttons.
@@ -9,7 +9,7 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
-const MenuBar = preload("res://ui/menu_bar.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const TechScreen = preload("res://ui/tech_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
@@ -58,7 +58,7 @@ static func _done(sv: SubViewport, keep: int) -> void:
 
 ## Screen px from the top of the screen to the top of the menu bar's reserve.
 static func _bar_top(vp: Vector2) -> float:
-	return vp.y - MenuBar.reserve_px(vp)
+	return vp.y - GameMenuBar.reserve_px(vp)
 
 static func _check_fits(t, what: String, vp: Vector2, c: Control) -> void:
 	var r := c.get_global_rect()
@@ -166,7 +166,7 @@ func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 	for vp: Vector2i in SIZES:
 		var sv := _viewport(t, vp)
 		var inv = Inventory.new()
-		inv.reserve_art = MenuBar.RESERVE_ART
+		inv.reserve_art = GameMenuBar.RESERVE_ART
 		sv.add_child(inv)
 		_scale(inv)
 		inv.open(s)
