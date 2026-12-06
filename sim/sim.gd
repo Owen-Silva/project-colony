@@ -9,6 +9,7 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 
 var seed: int = 0
 var tick: int = 0
@@ -49,7 +50,8 @@ var hero_stuck: int = 0                   # QA-1: ticks the hero has pushed with
 var attack_on: bool = false               # attack intent (held), from the "attack" command
 var attack_id: int = 0                    # preferred target creature (0 = nearest in reach)
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
-var explored := {}                        # chunk key -> true (map view)
+var explored := {}                        # chunk key -> explored cell bits (= explore.masks; map view)
+var explore                               # mapfog: sim/explore.gd (vision, last-seen terrain, waypoints)
 var creatures                             # sim/creatures.gd
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -107,7 +109,8 @@ func _reset_survival() -> void:
 	attack_on = false
 	attack_id = 0
 	game_over = false
-	explored = {}
+	explore = Explore.new()                  # mapfog
+	explored = explore.masks
 	creatures = Creatures.new()
 	events.clear()
 
@@ -279,6 +282,8 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"waypoint":
+			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -310,8 +315,7 @@ func step() -> void:
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
 	colony.step(tick)
-	if tick % 15 == 0:
-		_reveal()
+	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.")
@@ -428,6 +432,7 @@ func hurt_hero(dmg: int, cause: String) -> void:
 		hero_work = 0
 		hero_cold = 0
 		event("You were knocked out by %s. Back at base in %d s." % [cause, Defs.HERO_RESPAWN_TICKS / Defs.TICK_RATE])
+		explore.knocked_out(hero_x / Defs.SUB, hero_y / Defs.SUB)   # mapfog: "Last knocked out" waypoint
 
 ## Back on your feet at a safe spot (_safe_spot), protected for HERO_RESPAWN_GUARD ticks:
 ## no damage, and night stalkers drop him as a target (QA-1: the knock-out loop).
@@ -546,15 +551,7 @@ func _tick_hero_attack() -> void:
 		creatures.hit(self, c, Defs.HERO_DMG)
 
 func _reveal() -> void:
-	var cx := hero_x / Defs.SUB / Defs.CHUNK_SIZE
-	var cy := hero_y / Defs.SUB / Defs.CHUNK_SIZE
-	var r := Defs.REVEAL_CHUNKS
-	for dy in range(-r, r + 1):
-		var y := cy + dy
-		if y < 0 or y >= Defs.WORLD_HEIGHT_CHUNKS:
-			continue
-		for dx in range(-r, r + 1):
-			explored[World.chunk_key(cx + dx, y)] = true
+	explore.reveal_now(self)    # mapfog: every vision source at its cell now (was: REVEAL_CHUNKS squares)
 
 ## Hand gathering: the hero works the target tile while it stays in reach and gatherable.
 func _tick_hero_gather() -> void:
@@ -938,7 +935,7 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)]
+		JSON.stringify(pack, "", true), explore.canonical()]
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -959,6 +956,7 @@ func to_dict() -> Dictionary:
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
+		"explore": explore.to_dict(),     # mapfog (optional key; older saves get a fallback reveal)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1012,11 +1010,7 @@ func from_dict(d: Dictionary) -> void:
 	game_over = bool(d.get("game_over", false))
 	if typeof(d.get("creatures")) == TYPE_DICTIONARY:
 		creatures.from_dict(d["creatures"])
-	if d.has("explored"):
-		for k in d["explored"]:
-			explored[int(k)] = true
-	else:
-		_reveal()
+	explore.load_dict(self, d)    # mapfog: exploration + waypoints; saves without them get the fallback reveal
 	# v4 (stage 2): the hero's pack. Older saves: empty.
 	pack = {}
 	var pk = d.get("pack", {})

@@ -97,3 +97,16 @@ static func road(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999
 
 static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
 	return {"type": "road_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## Waypoints (lane mapfog; applied by sim/explore.gd). color = index into Explore.WP_COLORS.
+static func waypoint_add(tick: int, x: int, y: int, name: String, color: int) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "add", "x": x, "y": y, "name": name, "color": color}
+
+static func waypoint_edit(tick: int, id: int, name: String, color: int) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "edit", "id": id, "name": name, "color": color}
+
+static func waypoint_hide(tick: int, id: int, on: bool) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "hide", "id": id, "on": on}
+
+static func waypoint_delete(tick: int, id: int) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "delete", "id": id}
