@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Home screen flow. The chosen home design (ui/home/designs/<id>/design.tscn, or the built-in basic one)
+## Home screen flow. The chosen home design (ui/home/designs/<id>/design.tscn; a hidden basic one only if that fails)
 ## fills the screen; its Singleplayer / Options / Quit open the world list, the Options panel, or quit.
 ## Sub-pages sit on a dim overlay above the design: worlds (list + Play / Create New World / Rename /
 ## Delete / Back), create, rename, delete (confirm), options. Esc = back() (sub-page -> parent page).
@@ -90,7 +90,11 @@ func _ready() -> void:
 	var first := ""
 	if prefs != null:
 		first = String(prefs.home_design)
-	_apply_design(first if first != "" else HomeLoader.default_design())
+	var resolved := HomeLoader.resolve(first)    # "basic", a missing design or "" -> the default design
+	if prefs != null and resolved != first:
+		prefs.home_design = resolved
+		prefs.save_cfg()
+	_apply_design(resolved)
 	show_page("home")
 
 # --- Design -----------------------------------------------------------------------
@@ -102,7 +106,7 @@ func design_id() -> String:
 func set_design(id: String) -> void:
 	_apply_design(id)
 	if prefs != null:
-		prefs.home_design = _design_id
+		prefs.home_design = HomeLoader.resolve(id) if _design_id == HomeLoader.FALLBACK_ID else _design_id
 		prefs.save_cfg()
 
 func _apply_design(id: String) -> void:
@@ -110,7 +114,7 @@ func _apply_design(id: String) -> void:
 		remove_child(design)
 		design.queue_free()
 	design = HomeLoader.load_design(id)
-	_design_id = String(design.get_meta("design_id", "basic"))
+	_design_id = String(design.get_meta("design_id", HomeLoader.FALLBACK_ID))
 	_set_if_has(design, "planet_name", _home_planet())
 	_set_if_has(design, "version_text", version_text)
 	design.connect("singleplayer_pressed", func(): show_page("worlds"))
