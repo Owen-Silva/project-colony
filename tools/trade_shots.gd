@@ -44,7 +44,7 @@ func _process(d: float) -> bool:
 				if _a.is_empty():
 					return true
 				_hurry(s, _a)                       # out -> in: on the real path to your storage
-				main.select_slot(8)                 # empty hand: no build ghost in the shots
+				main.set_hand("")                   # empty hand: no build ghost in the shots (Q)
 				var dur := int(_a.t1) - int(_a.t0)
 				var back := int(dur * 0.93)         # the head a few tiles from the door, the column behind it
 				_a.t0 = int(_a.t0) - back
