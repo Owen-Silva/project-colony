@@ -34,7 +34,36 @@ var worst_gen_ms := 0.0        # terrain generation only
 var built_total := 0
 var build_ms_total := 0.0
 
+# Art-resolution terrain (perf lane): at zoom >= OFFSCREEN_ZOOM the terrain shader quantises every screen
+# pixel to its art pixel, so at 2x four screen pixels (nine at 3x) computed the same colour. Instead this
+# node's canvas item is re-parented (RenderingServer) into _tvp, a SubViewport at 1 texel per art px
+# covering the view, and _tview (a Sprite2D right above this node in the world) draws it back through the
+# camera with nearest filtering: the same pixels for a quarter of the shader work. Below that zoom the
+# chunks draw straight to the screen as before (mip-sampled, no quantising).
+const OFFSCREEN_ZOOM := 1.5
+var offscreen_on := true       # false: always draw direct (A/B, tests)
+var offscreen := false         # currently drawing through _tvp
+var _tvp: SubViewport
+var _tview: Sprite2D
+
+# Background terrain generation (perf lane): World.get_chunk generates on the main thread (2.5-6 ms on the
+# laptop, the biggest single frame spike while walking). The renderer pre-generates the chunks it will need
+# (the view + PREFETCH chunks around it) one at a time on a WorkerThreadPool task with its OWN WorldGen
+# (same seed = same bytes; nothing shared with the sim), then hands the bytes to the World on the main
+# thread exactly as World.get_chunk would cache them (diffs re-applied). A chunk the view needs right now
+# that isn't ready yet is still generated synchronously, as before.
+const PREFETCH := 2
+var async_gen := true
+var _agen                      # WorldGen owned by the worker task (one task at a time)
+var _task := -1
+var _task_key := Vector2i.ZERO
+var _task_out := PackedByteArray()
+var adopted_total := 0
+
 func setup(p_world) -> void:
+	if world != p_world:
+		drain_async()
+		_agen = null                              # new world (new game / load): new seed
 	world = p_world
 	if _base == null:
 		_base = TM.make(Art.get_set(), zoom)
@@ -58,6 +87,7 @@ func set_origin(ox: float, oy: float) -> void:
 
 func set_zoom(z: float) -> void:
 	zoom = z
+	_set_offscreen(offscreen_on and z >= OFFSCREEN_ZOOM)
 	_base.set_shader_parameter("zoom", z)
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
@@ -71,6 +101,73 @@ func _chunk_pos(k: Vector2i) -> Vector2:
 
 ## Rebuild live chunks whose tiles the sim changed (felled trees, farmland, footprints...).
 ## A changed edge tile also changes the neighbours' aprons, so the 8 neighbours are rebuilt too.
+## Chunk k overlaps the visible rect (unwrapped world px).
+func _on_screen(k: Vector2i, cx: float, cy: float, half: Vector2) -> bool:
+	var x0 := k.x * CHUNK_PX
+	var y0 := k.y * CHUNK_PX
+	return x0 < cx + half.x and x0 + CHUNK_PX > cx - half.x and y0 < cy + half.y and y0 + CHUNK_PX > cy - half.y
+
+## One background generation at a time: collect a finished one, then start the nearest chunk (view +
+## PREFETCH ring, plus the 1-chunk apron the builds read) that the World doesn't have yet.
+func _pump_async(cx: float, cy: float, half: Vector2) -> void:
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task):
+			return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_adopt(_task_key.x, _task_key.y, _task_out)
+	if _agen == null:
+		_agen = world.gen.get_script().new(world.gen.seed)
+	var x0 := floori((cx - half.x) / CHUNK_PX) - PREFETCH
+	var x1 := floori((cx + half.x) / CHUNK_PX) + PREFETCH
+	var y0 := maxi(floori((cy - half.y) / CHUNK_PX) - PREFETCH, 0)
+	var y1 := mini(floori((cy + half.y) / CHUNK_PX) + PREFETCH, Defs.WORLD_HEIGHT_CHUNKS - 1)
+	var ccx := cx / CHUNK_PX - 0.5
+	var ccy := cy / CHUNK_PX - 0.5
+	var best := Vector2i(0, -999999)
+	var best_d := INF
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			if world.has_chunk(x, y):
+				continue
+			var d := Vector2(x - ccx, y - ccy).length_squared()
+			if d < best_d:
+				best_d = d
+				best = Vector2i(x, y)
+	if best.y == -999999:
+		return
+	_task_key = best
+	var g = _agen
+	_task = WorkerThreadPool.add_task(func(): _task_out = g.generate_chunk(best.x, best.y), false, "chunk gen")
+
+## World.get_chunk's caching step for bytes generated off the main thread (diffs re-applied, cache cap).
+## Kept in step with sim/world.gd get_chunk (tests/test_perf.gd checks the result is byte-identical).
+func _adopt(cx: int, cy: int, c: PackedByteArray) -> void:
+	if world.has_chunk(cx, cy) or c.is_empty():
+		return                                     # the sim generated it meanwhile
+	var k: int = world.chunk_key(cx, cy)
+	if world._cache.size() >= world.CACHE_MAX:
+		world._cache.clear()
+	var dk = world._diff_by_chunk.get(k)
+	if dk != null:
+		for tk in dk:
+			c[world._local_index(tk)] = world._diff[tk]
+	world.gen_count += 1
+	world._cache[k] = c
+	adopted_total += 1
+
+## Finish a running background task (new world / tests): never leave a task writing into a stale buffer.
+func drain_async() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_adopt(_task_key.x, _task_key.y, _task_out)
+
+func _exit_tree() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
 func refresh_dirty() -> void:
 	if world.dirty_chunks.is_empty():
 		return
@@ -93,6 +190,8 @@ func refresh_dirty() -> void:
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	refresh_dirty()
 	var half := view * 0.5
+	if async_gen:
+		_pump_async(center_x, center_y, half)
 	var x0 := floori((center_x - half.x) / CHUNK_PX) - 1
 	var x1 := floori((center_x + half.x) / CHUNK_PX) + 1
 	var y0 := maxi(floori((center_y - half.y) / CHUNK_PX) - 1, 0)
@@ -118,6 +217,8 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			# Generate the chunk and its 8 neighbours (its apron) one per step, so a new chunk never
 			# pays for several generations in one frame; build it once they all exist.
 			var gen := _next_ungenerated(k)
+			if gen.y != -999999 and async_gen and not _on_screen(k, center_x, center_y, half):
+				continue                           # off screen: the background task will generate it
 			if gen.y != -999999:
 				var t0 := Time.get_ticks_usec()
 				world.get_chunk(gen.x, gen.y)
@@ -128,6 +229,42 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				break
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
+	if offscreen:
+		_place_offscreen(Vector2(center_x - origin_x, center_y - origin_y), view)
+
+func _set_offscreen(on: bool) -> void:
+	if on == offscreen or not is_inside_tree():
+		return
+	if on and _tvp == null:
+		_tview = Sprite2D.new()
+		_tview.name = "TerrainView"
+		_tview.centered = false
+		_tview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tvp = SubViewport.new()
+		_tvp.name = "TerrainBuffer"
+		_tvp.transparent_bg = true                 # outside the world rows: the window's clear colour, as before
+		_tvp.disable_3d = true
+		_tvp.gui_disable_input = true
+		_tvp.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+		_tvp.render_target_update_mode = SubViewport.UPDATE_WHEN_PARENT_VISIBLE   # not while the map / title hides the world
+		_tview.add_child(_tvp)
+		_tview.texture = _tvp.get_texture()
+		get_parent().add_child(_tview)
+		get_parent().move_child(_tview, get_index() + 1)
+	offscreen = on
+	_tview.visible = on
+	var parent: RID = _tvp.find_world_2d().canvas if on else get_parent().get_canvas_item()
+	RenderingServer.canvas_item_set_parent(get_canvas_item(), parent)
+
+## Buffer = the view (world px, local to the floating origin) + 2 px each side, snapped to whole art px,
+## so buffer texel (i, j) is art px tl + (i, j) and the sprite puts it back at exactly that spot.
+func _place_offscreen(center: Vector2, view: Vector2) -> void:
+	var tl := (center - view * 0.5).floor() - Vector2(2, 2)
+	var sz := Vector2i(view.ceil()) + Vector2i(5, 5)
+	if _tvp.size != sz:
+		_tvp.size = sz
+	_tvp.canvas_transform = Transform2D(0.0, -tl)
+	_tview.position = tl
 
 ## First chunk of k's 3x3 block (inside the world rows) that isn't generated yet, else y = -999999.
 func _next_ungenerated(k: Vector2i) -> Vector2i:

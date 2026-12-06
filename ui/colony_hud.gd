@@ -3,6 +3,14 @@ extends CanvasLayer
 ## the compact pack display, the building panel (right-click a building: workers - / +) and the
 ## placement tip. Look = our own theme (ui/game_theme.gd type variations), not Minecraft's.
 ## Buttons are FOCUS_NONE so game keys stay with main.gd. Signals -> main -> commands.
+##
+## Draw cache (perf lane): the resource bar, hotbar column and pack box are ~120 draw calls (icon atlas,
+## font and stylebox textures alternate, so nothing batches): ~1.3 ms a frame on the Intel UHD. Their
+## RenderingServer canvas items are re-parented into an off-screen SubViewport (`_cache_vp`) that only
+## re-renders when something in them changes (redraw / resize / visibility signals, refresh(), the name
+## fade); one CanvasItem (`_cache_view`) draws the cached regions back with premultiplied-alpha blending
+## (same pixels as drawing them live). The Control nodes stay where they are, so input, tooltips, layout
+## and every rect are unchanged. The building panel and the placement tip (hover states) are drawn live.
 
 signal workers_delta(delta: int)
 signal cancel_pressed
@@ -47,6 +55,24 @@ var _items: Array = []
 var _selected := 0
 var _name_t := 0.0
 var _hotbar_col: VBoxContainer
+var cache_on := false                # the static parts render through _cache_vp (see the header)
+var cache_renders := 0               # cache re-renders so far (tests / bench)
+var _cache_vp: SubViewport
+var _cache_view: Control
+var _dirty := 0                      # frames left to re-render the cache (2: containers sort a frame late)
+
+## Draws the cached HUD regions (premultiplied: the SubViewport stores colour already times alpha).
+class CacheView extends Control:
+	var tex: Texture2D
+	var rects: Array = []
+	var extra: Array = []            # [texture, screen rect] of the extra group (minimap), drawn on top
+	func _draw() -> void:
+		if tex == null:
+			return
+		for r: Rect2 in rects:
+			draw_texture_rect_region(tex, r, r)
+		if not extra.is_empty():
+			draw_texture_rect_region(extra[0], extra[1], Rect2(Vector2.ZERO, extra[1].size))
 
 ## A building kind's 16x16 UI icon (ArtSet; placeholder until the art lands).
 static func icon(kind: String) -> Texture2D:
@@ -72,6 +98,7 @@ func _ready() -> void:
 	root.add_child(_tip_box)
 	tip = _label(_tip_box, 13)
 	_layout()
+	_setup_cache()
 
 ## Places everything that sits at code offsets (in art px, so 720p and 1080p look the same).
 func _layout() -> void:
@@ -236,11 +263,17 @@ func set_hotbar(items: Array, selected: int) -> void:
 		_name_t = NAME_SHOW_S
 
 func _process(delta: float) -> void:
+	_fade_name(delta)
+	_update_cache()
+
+func _fade_name(delta: float) -> void:
 	if _name_t <= 0.0 and not item_name.visible:
 		return                       # faded out: nothing to do (and nothing drawn)
 	_name_t -= delta
 	var a := clampf(_name_t / 0.5, 0.0, 1.0)
-	item_name.modulate.a = a
+	if item_name.modulate.a != a:
+		item_name.modulate.a = a
+		mark_dirty()                 # a modulate change sends no redraw signal; only the 0.5 s fade re-renders
 	item_name.visible = a > 0.0      # hidden, not drawn at alpha 0 (it sits in the hotbar column: keep its space)
 
 static func cost_text(cost) -> String:
@@ -259,16 +292,14 @@ func refresh(sim, selected_id: int) -> void:
 		var ca := 1.0 if n > 0 else 0.5                        # empty but known: dimmed, still there
 		if _res_chips[r].modulate.a != ca:
 			_res_chips[r].modulate.a = ca
+			mark_dirty()
 		if n > 0:
 			_res_seen[r] = true
 		if _res_chips[r].visible != _res_seen[r]:
 			_res_chips[r].visible = _res_seen[r]
 			relayout = true
 	var t := status_text(c)
-	if c.storage_free() <= 0:
-		res_label.add_theme_color_override("font_color", WARN)
-	else:
-		res_label.remove_theme_color_override("font_color")
+	_warn(res_label, c.storage_free() <= 0)
 	if res_label.text != t:
 		relayout = relayout or res_label.text.length() != t.length()
 		res_label.text = t
@@ -282,12 +313,19 @@ func refresh(sim, selected_id: int) -> void:
 		pack_label.text = "Pack %d/%d " % [tot, lim]
 		_pack_bar.max_value = lim
 		_pack_bar.value = tot
-		if tot >= lim:
-			pack_label.add_theme_color_override("font_color", WARN)
-		else:
-			pack_label.remove_theme_color_override("font_color")
+		_warn(pack_label, tot >= lim)
 	if panel.visible:
 		show_building(sim, selected_id)
+
+## WARN colour on/off, touched only on a change (an override change re-themes the label and its
+## container: a relayout + redraw every refresh, which also re-rendered the cache 4x a second).
+static func _warn(l: Label, on: bool) -> void:
+	if l.has_theme_color_override("font_color") == on:
+		return
+	if on:
+		l.add_theme_color_override("font_color", WARN)
+	else:
+		l.remove_theme_color_override("font_color")
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
 static func status_text(c) -> String:
@@ -423,12 +461,21 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append("Waiting for haulers: " + ", ".join(held))
 	return lines
 
+## Called every frame while building: only real changes touch the controls (re-adding the colour
+## override every frame re-themed and re-shaped the label, and reset_size relaid the box: ~1 ms a frame).
 func set_tip(text: String, at: Vector2, ok: bool) -> void:
 	_tip_box.visible = text != ""
-	tip.text = text
-	_tip_box.reset_size()
-	tip.add_theme_color_override("font_color", Color(0.2, 0.42, 0.12) if ok else WARN)
-	_tip_box.position = tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
+	if text == "":
+		return
+	if tip.text != text:
+		tip.text = text
+		_tip_box.reset_size()
+	var col := Color(0.2, 0.42, 0.12) if ok else WARN
+	if not tip.has_theme_color_override("font_color") or tip.get_theme_color("font_color") != col:
+		tip.add_theme_color_override("font_color", col)
+	var p := tip_position(at, _tip_box.size, root.get_viewport_rect().size, _hotbar_rect())
+	if _tip_box.position != p:
+		_tip_box.position = p
 
 ## Where the placement tip goes: below-right of the cursor, kept fully on screen, and never over the
 ## bottom HUD cluster `hotbar` (near the bottom it sits just above it instead of hanging off the edge).
@@ -453,3 +500,140 @@ func _hotbar_rect() -> Rect2:
 	var cx := r.get_center().x
 	r = r.merge(pr).merge(Rect2(Vector2(2.0 * cx - pr.end.x, pr.position.y), pr.size))
 	return r
+
+# --- draw cache -------------------------------------------------------------------------------
+
+func _cached_items() -> Array:
+	return [_res_bar, _hotbar_col, pack_box]
+
+func _setup_cache() -> void:
+	_cache_vp = _new_cache_vp("HudCache")
+	_cache_vp.size = Vector2i(get_viewport().get_visible_rect().size)
+	_cache_view = CacheView.new()
+	_cache_view.name = "HudCacheView"
+	_cache_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cache_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cache_view.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var m := CanvasItemMaterial.new()
+	m.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_cache_view.material = m
+	_cache_view.tex = _cache_vp.get_texture()
+	root.add_child(_cache_view)
+	root.move_child(_cache_view, 0)              # under the live panel + tip, like the items it replaces
+	get_viewport().size_changed.connect(_on_view_resized)
+	for it: CanvasItem in _cached_items():
+		_watch(it, mark_dirty)
+		it.tree_entered.connect(func(): if cache_on: _attach.call_deferred(it, _cache_vp, true))
+	set_cache(true)
+
+func _new_cache_vp(n: String) -> SubViewport:
+	var vp := SubViewport.new()
+	vp.name = n
+	vp.transparent_bg = true
+	vp.disable_3d = true
+	vp.gui_disable_input = true
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var mv := get_viewport()
+	vp.canvas_item_default_texture_filter = mv.canvas_item_default_texture_filter
+	vp.snap_2d_transforms_to_pixel = mv.snap_2d_transforms_to_pixel
+	vp.snap_2d_vertices_to_pixel = mv.snap_2d_vertices_to_pixel
+	add_child(vp)
+	return vp
+
+## Any redraw / move / resize / show-hide below `n` calls `on_change`.
+func _watch(n: Node, on_change: Callable) -> void:
+	if n is CanvasItem:
+		n.draw.connect(on_change)
+		n.visibility_changed.connect(on_change)
+		if n is Control:
+			n.item_rect_changed.connect(on_change)
+	n.child_entered_tree.connect(func(c: Node): _watch(c, on_change); on_change.call())
+	for c in n.get_children():
+		_watch(c, on_change)
+
+func mark_dirty() -> void:
+	_dirty = 2
+
+## Cache on: the items render into their SubViewports. Off: drawn live under root (A/B, pixel checks).
+func set_cache(on: bool) -> void:
+	cache_on = on
+	for it: CanvasItem in _cached_items():
+		_attach(it, _cache_vp, on)
+	if _extra != null:
+		_attach(_extra, _extra_vp, on)
+	_cache_view.visible = on
+	mark_dirty()
+	_extra_dirty = true
+
+func _attach(it: CanvasItem, vp: SubViewport, cached: bool) -> void:
+	if not it.is_inside_tree():
+		return
+	var parent: RID = vp.find_world_2d().canvas if cached else it.get_parent().get_canvas_item()
+	RenderingServer.canvas_item_set_parent(it.get_canvas_item(), parent)
+
+func _on_view_resized() -> void:
+	_cache_vp.size = Vector2i(get_viewport().get_visible_rect().size)
+	mark_dirty()
+	_extra_dirty = true
+
+## A second, separately cached control under root (main's minimap: its own small SubViewport sized to its
+## rect, re-rendered only when it redraws, so its updates never re-render the resource bar and hotbar).
+var _extra: Control
+var _extra_vp: SubViewport
+var _extra_dirty := false
+var extra_renders := 0
+
+func cache_extra(c: Control) -> void:
+	_extra = c
+	_extra_vp = _new_cache_vp("HudCacheExtra")
+	_watch(c, func(): _extra_dirty = true)
+	c.tree_entered.connect(func(): if cache_on: _attach.call_deferred(c, _extra_vp, true))
+	_attach(c, _extra_vp, cache_on)
+	_extra_dirty = true
+
+func _update_cache() -> void:
+	if not cache_on:
+		return
+	var redraw := false
+	if _dirty > 0:
+		_dirty -= 1
+		cache_renders += 1
+		_cache_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		redraw = true
+	if _extra != null and _extra_dirty:
+		_extra_dirty = false
+		extra_renders += 1
+		var r := _extra.get_global_rect().grow(4.0 * GameTheme.ui_scale).intersection(
+			Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size))
+		var p := r.position.floor()
+		var sz := Vector2i((r.end - p).ceil())
+		if sz.x > 0 and sz.y > 0:
+			if _extra_vp.size != sz:
+				_extra_vp.size = sz
+			_extra_vp.canvas_transform = Transform2D(0.0, -p)
+			_extra_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_cache_view.extra = [_extra_vp.get_texture(), Rect2(p, Vector2(sz))] if _extra.is_visible_in_tree() and sz.x > 0 and sz.y > 0 else []
+		redraw = true
+	if redraw:
+		_cache_view.rects = _cache_rects()
+		_cache_view.queue_redraw()
+
+## Screen regions to copy back: the resource bar and the bottom cluster (hotbar column + pack box),
+## padded for stylebox overhang. Overlapping regions merge (a pixel drawn twice would double its alpha).
+func _cache_rects() -> Array:
+	var pad := 4.0 * GameTheme.ui_scale
+	var view := Rect2(Vector2.ZERO, Vector2(_cache_vp.size))
+	var top := _res_bar.get_global_rect().grow(pad) if _res_bar.visible else Rect2()
+	var bottom := _hotbar_col.get_global_rect()
+	if pack_box.visible:
+		bottom = bottom.merge(pack_box.get_global_rect())
+	bottom = bottom.grow(pad)
+	var out: Array = []
+	if top.has_area() and top.intersects(bottom):
+		out.append(top.merge(bottom).intersection(view))
+	else:
+		for r: Rect2 in [top, bottom]:
+			r = r.intersection(view)
+			if r.has_area():
+				out.append(r)
+	return out
