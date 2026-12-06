@@ -3,6 +3,8 @@ extends SceneTree
 ## seeded with owners' equity), warms up, then times every scheduled hook of every module (thin timing subclasses
 ## installed in the facade before the charter) and every sim-tick slot. Nested calls count to the caller's hook.
 ##   <console exe> --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576
+## --list=N (48): after the warm-up the exchange is opened and lists up to N firms (every 2nd active one; 0 = closed).
+## exchange.hour(h) is timed when something calls it (the facade, or the interim call in news.scan_hour).
 ## Prints "PROF <module> avg_us_per_hour=.. max_us_per_call=.." per module, "PROF total ..." and "PROF slot_max_us=..".
 ## CPU-heavy: run through cloudtest (tools/cloud_econrest.sh), not on Owen's laptop.
 
@@ -71,8 +73,14 @@ class TContracts extends "res://sim/econ/contracts.gd":
 		var t := Time.get_ticks_usec(); super(q); P.add("contracts", Time.get_ticks_usec() - t)
 class TNews extends "res://sim/econ/news.gd":
 	func scan_hour(h: int) -> void:
-		var t := Time.get_ticks_usec(); super(h); P.add("news", Time.get_ticks_usec() - t)
+		var x0 := int(P.tot.get("exchange_hour", 0))
+		var t := Time.get_ticks_usec(); super(h)
+		P.add("news", Time.get_ticks_usec() - t - (int(P.tot.get("exchange_hour", 0)) - x0))   # less a nested exchange.hour
 class TExchange extends "res://sim/econ/exchange.gd":
+	func hour(h: int) -> void:
+		var t := Time.get_ticks_usec(); super(h)
+		var dt := Time.get_ticks_usec() - t
+		P.add("exchange", dt); P.add("exchange_hour", dt)
 	func day(d: int) -> void:
 		var t := Time.get_ticks_usec(); super(d); P.add("exchange", Time.get_ticks_usec() - t)
 	func quarter(q: int) -> void:
@@ -104,7 +112,7 @@ func _install(e) -> void:
 		m.reset()
 
 func _init() -> void:
-	var opt := {"pop": 50000, "firms": 200, "warm": 288, "hours": 576, "seed": 1}
+	var opt := {"pop": 50000, "firms": 200, "warm": 288, "hours": 576, "seed": 1, "list": 48}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=")
 		if kv.size() == 2 and opt.has(kv[0]):
@@ -129,6 +137,20 @@ func _init() -> void:
 			e.firms.activate(fid, 1)
 	for hr in int(opt.warm):
 		e.hour(host)
+	# The exchange never opens in a 1-year warm-up (its gate wants 2 years, a listing record of 4 profitable quarters):
+	# open it now and list every 2nd ACTIVE firm with positive book equity (fid % 2 == 0, at most MAX_LISTED = the
+	# exchange's CPU guard, its worst case), deterministically, through the exchange's own open + IPO path.
+	var x = e.exchange
+	var d0: int = e.h / DE.HOURS_PER_DAY - 1
+	if int(opt.list) > 0:
+		x._open(e, d0)
+		for fid in e.firms.n:
+			if x.listed_ids().size() >= mini(int(opt.list), x.MAX_LISTED):
+				break
+			if fid % 2 == 0 and e.firms.status_of(fid) == DE.FS_ACTIVE and e.firms.equity(fid) > 0:
+				x._ipo(e, fid, d0)
+	var listed0: int = x.listed_ids().size()
+	var listed_min := listed0
 	P.tot = {}
 	P.mx = {}
 	var slot_max := 0
@@ -144,6 +166,7 @@ func _init() -> void:
 			slot_max = maxi(slot_max, dt)
 		hour_max = maxi(hour_max, tot)
 		all += tot
+		listed_min = mini(listed_min, x.listed_ids().size())
 	var hrs := maxi(1, int(opt.hours))
 	var l37 := 0
 	for k in ORDER:
@@ -152,6 +175,8 @@ func _init() -> void:
 			l37 += v
 		print("PROF %-12s avg_us_per_hour=%d max_us_per_call=%d" % [k, v / hrs, int(P.mx.get(k, 0))])
 	print("PROF L3-L7 avg_us_per_hour=%d" % (l37 / hrs))
+	print("PROF exchange_listed start=%d min=%d end=%d open=%s hour_calls_us=%d" % [listed0, listed_min,
+		x.listed_ids().size(), x.open(), int(P.tot.get("exchange_hour", 0))])
 	print("PROF total avg_us_per_hour=%d max_hour_us=%d slot_max_us=%d hours=%d firms_alive=%d pop=%d" % [all / hrs,
 		hour_max, slot_max, hrs, e.firms.count(), e.households.pop_total()])
 	quit(0)
