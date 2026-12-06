@@ -10,7 +10,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const T = Defs.Terrain
 ## Activities in display order (activity() returns one of these).
 const ORDER := ["Chopping", "Mining", "Picking berries", "Harvesting", "Carrying", "Hauling", "Building",
-	"Walking", "Waiting", "Idle (done)", "At their job", "Farming", "Working", "Wandering", "Idle", "Sheltering", "Hurt"]
+	"Walking", "Waiting", "Area cleared", "Idle (done)", "At their job", "Farming", "Working", "Wandering", "Idle", "Sheltering", "Hurt"]
 const REFRESH_S := 0.2
 
 var root: Control
@@ -90,7 +90,7 @@ func refresh(sim, ids: Array, show: bool, now: float) -> void:
 	var text := ""
 	for act in ORDER:
 		if counts.has(act):
-			text += ("\n" if text != "" else "") + "%d %s" % [counts[act], act.to_lower()]
+			text += ("\n" if text != "" else "") + line(act, counts[act])
 	var head := "%d selected" % ids.size()
 	stop_button.disabled = ordered == 0
 	if head + text != _last_text:
@@ -99,6 +99,12 @@ func refresh(sim, ids: Array, show: bool, now: float) -> void:
 		lines.text = text
 		card.reset_size()
 		_layout()
+
+## One panel line: "3 chopping"; a finished work area reads "Area cleared: 3 idle" (orders2).
+static func line(act: String, n: int) -> String:
+	if act == "Area cleared":
+		return "Area cleared: %d idle" % n
+	return "%d %s" % [n, act.to_lower()]
 
 ## What one colonist is doing, in words (one of ORDER).
 static func activity(sim, a: Dictionary) -> String:
@@ -131,6 +137,8 @@ static func activity(sim, a: Dictionary) -> String:
 			return "Sheltering"
 		"":
 			if not o.is_empty():
-				return "Idle (done)" if String(o.k) == "hold" else "Waiting"
+				if String(o.k) == "hold":
+					return "Area cleared" if String(o.get("done", "")) == "area" else "Idle (done)"
+				return "Waiting"
 			return "At their job" if int(a.b) != 0 else "Idle"
 	return "Working"
