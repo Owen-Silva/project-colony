@@ -3753,4 +3753,3 @@ static func _rubble_prop(c: Dictionary) -> void:
 	else:
 		_alien_debris(c, x - 8, x + 8, by, int(c["s"]) * 13 + 7, 1)
 	_emit(c, "prop/rubble", Vector2i(x, GB))
-
