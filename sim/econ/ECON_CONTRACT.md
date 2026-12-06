@@ -123,19 +123,24 @@ econ_add(r: int, n: int) -> int                # put up to n into storage (room 
 
 ## 4. Schedule [model 4.1]
 
-`tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..7); after slot 7, `h += 1`. Flags for the hour being run:
-`D` = day_end, `Q` = quarter_end, `Y` = year_end; `d = h / 24`, `q = h / 72`, `y = h / 288`. Calls run in exactly this order:
+`tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..`DE.SLOTS` - 1 = 0..10); after slot 10, `h += 1`. Flags for the hour being run:
+`D` = day_end, `Q` = quarter_end, `Y` = year_end; `d = h / 24`, `q = h / 72`, `y = h / 288`. Calls run in exactly this order,
+one slot per sim tick so the day-end work never lands on a single tick (budget: <= 1 ms per econ hour on average, <= 0.5 ms
+in any one tick, 200 firms / 50k pop; `tests/test_econ_market.gd` times every slot):
 
 | Slot (tick in hour) | Calls |
 |---|---|
 | 0 | `econ._drain_shocks()` (-> `firms.apply_shock`, `news.log`) ; `firms.refresh_capacity(h)` |
 | 1 | `firms.produce_hour(h)` |
 | 2 | `market.clear_b2b_hour(h)` (firm inputs, construction, gov, export orders; raw -> final chain order) |
-| 3 | `households.consume_hour(h)` (needs waterfall; calls `market.order` for consumer goods) |
+| 3 | `households.consume_hour(h)` (needs waterfall; clears consumer goods for all classes at once) |
 | 4 | `construction.work_hour(h)` ; if D: `officials.day(d)` ; if Q: `officials.quarter(q)`, `bank.quarter_meeting(q)` |
 | 5 | if D: `firms.pay_day(d)`, `gov.day_payroll_tax(d)` ; always `firms.daily_slice(h % 24)` ; if Q: `entry.quarter(q)` |
-| 6 | if D: `labor.match_day(d)`, `market.update_prices_day(d)`, `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
-| 7 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` ; always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
+| 6 | if D: `labor.match_day(d)` |
+| 7 | if D: `market.update_prices_day(d)` |
+| 8 | if D: `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
+| 9 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` |
+| 10 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
 
 ## 5. Module APIs (binding signatures; `e` = `econ()`)
 
@@ -147,6 +152,7 @@ Every module also has: `reset()`, `charter_init(inp: Dictionary)`, `to_dict() ->
 # ACC_FOREIGN 7, ACC_FX + k (8..15), ACC_OFFICIAL + role (16..47), ACC_FIRM + fid (48..)
 ledger.bal(acct) -> int ; ledger.loan(acct) -> int ; ledger.firm_acct(fid) -> int
 ledger.transfer(from, to, amt, tag, cause) -> int      # moves exactly amt >= 0 (balance may go negative), returns amt
+ledger.settle(buyers, pay, sellers, recv, tag, cause, tags = [], causes = [])   # one cleared good: = transfer() pair by pair in account order (journal: one DE.ACC_BATCH entry)
 ledger.pay_upto(from, to, amt, tag, cause) -> int      # moves min(amt, max(0, bal(from))), returns moved
 ledger.lend(borrower, amt, cause) -> int               # MINT: bal += amt, loan += amt (tag LEND)
 ledger.repay(borrower, amt, cause) -> int              # BURN: moves min(amt, loan, max(0,bal)); bal -= x, loan -= x (tag REPAY)
@@ -159,13 +165,24 @@ ledger.check() -> Array                                 # I1 failures
 # market.gd (L2)
 market.price(g) -> int                                  # mills/unit
 market.order(buyer_acct, g, qty, cat) -> int            # units bought now (cat DE.CAT_*); buyer pays seller(s) via ledger
-market.supply_add(seller_acct, g, qty) -> void          # offer units this hour
+market.supply_add(seller_acct, g, qty) -> void          # consign units: they stay on offer (seller's property) until sold or withdrawn
+market.supply(g) -> int ; market.offered(seller_acct, g) -> int   # units on offer: all sellers / one seller
+market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
+market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
+market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry)
+market.consumer_price(g) -> int ; market.sales_tax_bp() -> int   # price x (1 + retail margin + sales tax) ; the tax rate
+market.why_price(g) -> Array ; market.price_ago(g, days_ago) -> int   # top causes of g's last moves ; closing price days ago
 market.clear_b2b_hour(h) ; market.update_prices_day(d)
+# cat DE.CAT_CONSTRUCTION is tagged CAPEX (investment in GDP); a builder that bills CONSTRUCTION buys its materials as CAT_INPUT.
+# DE.units_per_worker_day(si) scales recipe-derived output by DE.RECIPE_UPD_SCALE_BP (2500); DE.base_prices uses it (= charter prices).
 # households.gd (L2): pop/lf/emp/unemp per class; deposits = ledger HH accounts
 households.pop(c) -> int ; households.lf(c) -> int ; households.emp(c) -> int ; households.pop_total() -> int
 households.consume_hour(h) ; households.day_close(d)
 # labor.gd (L2)
 labor.wage(c) -> int (mills/day market wage) ; labor.match_day(d)
+labor.post(acct, c, want, wage, cause) -> void          # employer wants `want` class-c workers at `wage` (0 = market); fewer than employed lays off now under `cause`
+labor.release(acct, cause) -> void                      # lay everyone at acct off (a firm closing)
+labor.workers_at(acct, c) -> int ; labor.wanted_at(acct, c) -> int ; labor.offered_wage(acct, c) -> int ; labor.vacancies(c) -> int
 # stats.gd (L2)
 stats.indicator(id) -> int ; stats.why(id) -> Array ; stats.series(id) -> Array (yearly) ; stats.hour_close(h) ; stats.year_close(y)
 # firms.gd (L3): SoA, fid = array index, free-list reuse; never a Dictionary keyed by fid
