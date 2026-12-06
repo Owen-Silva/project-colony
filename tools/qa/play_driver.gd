@@ -173,7 +173,7 @@ func _end(why: String) -> void:
 		"ff_ticks": ff_ticks, "played_ticks": played, "ff_share": (float(ff_ticks) / played) if played > 0 else 0.0,
 		"ff_uses": ff_uses.slice(0, 400), "cursor_fallbacks": fb, "end_state": es,
 		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc,
-		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs,
+		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs, "extras": extras,
 		"world_id": world_id, "world_name": String(cfg.name),
 		"carry": {"got": got, "tech_seen": _tech_seen, "tour_done": tour_done, "road_state": road_state,
 			"trade_state": trade_state, "start_tick": start_tick, "stuck_count": stuck_count,
@@ -292,6 +292,7 @@ func _load_prev() -> bool:
 	progress_tick = int(cy.get("progress_tick", 0))
 	_stock_hi = int(cy.get("stock_hi", 0))
 	focus_resends = int(cy.get("focus_resends", 0))
+	extras = d.get("extras", {})
 	var pc: Dictionary = d.get("config", {})
 	if pc.has("seed") and int(pc.seed) != int(cfg.seed):
 		qa.say("STATE", "continue: seed %s from the previous chunk (arg %s)" % [pc.seed, cfg.seed])
@@ -439,6 +440,68 @@ func _restore_brain() -> void:
 	qa.say("STATE", "brain restored: ids %s ids3 %s staffed %s parked %s rules %s hand_parked %s queued %s staffed3 %s first %s" % [
 		p.ids, p.ids3, p.staffed.keys(), p.parked, p.rules.keys(), p.hand_parked.keys(), p.queued, p.staffed3.keys(), p.first.keys()])
 
+## Lane qanight-play: two things a human does that the S3Player doesn't, both by real input (log "EXTRA", counts in
+## play.json "extras"): 1) the next stage 3 building is short of a good whose maker the player parked: staff the
+## maker (seed 7 Chill sat at 8 of 10 cut stone for the machine shop with the mason parked, run 1 and run 2);
+## 2) once its own research list is done, queue the rest of the tech tree (shift+click each card) and staff the hut.
+const MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter"}
+const EXTRA_TECH := ["roads", "carts", "fire_safety", "better_tools", "big_storage", "long_wires", "wind_power",
+	"blast_furnace", "deep_mining", "maintenance"]
+var extras := {}
+
+func _extra(k: String, msg: String) -> void:
+	extras[k] = int(extras.get(k, 0)) + 1
+	if int(extras[k]) <= 5:
+		qa.say("EXTRA", msg)
+
+## Goods the next unbuilt PLAN3 building is short of (res -> amount), {} if none is due or it is still locked.
+func _plan3_short() -> Dictionary:
+	var c = main.sim.colony
+	for e in S3P.PLAN3:
+		if p.ids3.has(e[0]):
+			continue
+		if not c.tech.kind_unlocked(String(e[1])):
+			return {}
+		var cost: Array = Defs.bdef(String(e[1])).cost
+		var out := {}
+		for r in Defs.RES_COUNT:
+			if int(c.stock[r]) < int(cost[r]):
+				out[r] = int(cost[r]) - int(c.stock[r])
+		return out
+	return {}
+
+func _brain_extras() -> void:
+	var c = main.sim.colony
+	var short := _plan3_short()
+	for r in short:
+		if not MAKER.has(r) or c.idle_count() < 1:
+			continue
+		for i in p.ids:
+			var b = c.building(p.ids[i])
+			if b == null or not b.done or b.kind != String(MAKER[r]) or int(b.workers) > 0:
+				continue
+			_extra("staff_" + b.kind, "staff the parked %s: the next stage 3 building is %d %s short" % [b.kind, short[r], Defs.RES_NAMES[r]])
+			p.parked.erase(i)
+			p.staffed[i] = true
+			await _act("workers", await _workers(int(b.id), 1), Commands.set_workers(main.sim.tick, int(b.id), 1))
+			break
+	var hut = c.building(p.ids3.get("hut", 0))
+	if hut == null or not hut.done or c.tech.current != "" or not c.tech.queue.is_empty() or not p.staffed3.has("hut_done"):
+		return
+	var left: Array = []
+	for id in EXTRA_TECH:
+		if not c.tech.unlocked(id):
+			left.append(id)
+	for n in TechDefs.NODES:
+		if not c.tech.unlocked(String(n.id)) and not left.has(String(n.id)):
+			left.append(String(n.id))
+	if left.is_empty():
+		return
+	_extra("research_rest", "the player's research list is done: queue the rest of the tree %s and staff the hut" % [left])
+	for id in left:
+		await _act("research_queue", await _research(id, true), Commands.research_queue(main.sim.tick, id, "add"))
+	p.staffed3.erase("hut_done")
+
 ## The game drops held keys and the left button when its window loses focus (main.gd FOCUS_OUT). A real player
 ## presses again; the driver re-sends what it holds whenever the game's own held state disagrees.
 func _focus_guard() -> void:
@@ -540,6 +603,7 @@ func _play() -> void:
 		if s.tick - last_think >= TB.THINK_TICKS:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
 			await _brain(p._think)
+			await _brain_extras()
 		await _brain(p._hero)
 		await _steer()
 		await _hold_upkeep()
@@ -570,10 +634,12 @@ func _do(c: Dictionary) -> void:
 		"place": await _act("place", await _place(String(c.kind), int(c.x), int(c.y)), c)
 		"workers": await _act("workers", await _workers(int(c.id), int(c.n)), c)
 		"pack_deposit": await _act("deposit", await _deposit(int(c.storage_id)), c)
-		"research": await _act("research", await _research(String(c.get("id", "")), false), c)
+		# lane qanight-play: the sim's command is "research_set" and both carry the tech id in "node" (run 2 found
+		# every research pick going through as ASSIST and every queue add failing on "Card_").
+		"research", "research_set": await _act("research", await _research(String(c.get("node", c.get("id", ""))), false), c)
 		"research_queue":
 			if String(c.get("op", "add")) == "add":
-				await _act("research_queue", await _research(String(c.get("id", "")), true), c)
+				await _act("research_queue", await _research(String(c.get("node", c.get("id", ""))), true), c)
 			else:
 				_assist(c)
 		"cancel": await _act("cancel", await _cancel(int(c.id)), c)
@@ -1003,7 +1069,15 @@ func _research(id: String, queue: bool) -> bool:
 	if card == null:
 		_anomaly("research", "no tech card Card_%s" % id, "MED")
 	else:
+		# The card reads Shift from the keyboard (Input.is_key_pressed), as a player holds it: press the key around the
+		# click (lane qanight-play: a shift flag on the mouse event alone was a plain click = research_set).
+		if queue:
+			qa.key(KEY_SHIFT, true)
+			await qa.frames(1)
 		await qa.click(card, MOUSE_BUTTON_LEFT, queue)
+		if queue:
+			qa.key(KEY_SHIFT, false)
+			await qa.frames(1)
 		ok = await qa.until(func(): return tech.current == id or tech.queue.has(id) or tech.unlocked(id), 1.5)
 		if not ok:
 			await _shot_anomaly("research", "%sclick on %s: current '%s' queue %s" % ["shift+" if queue else "", id, tech.current, tech.queue], "MED")
