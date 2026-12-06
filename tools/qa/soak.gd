@@ -14,7 +14,7 @@ extends SceneTree
 ## and a farm when meals per head fall under 6 (staffed), so families can grow past the PLAN's two houses. With
 ## --sandbox=1 the world is the sandbox Developed town (Sandbox.setup_new(sim, "town", instant), as main._on_new_world does),
 ## no player.
-## Game mode creates the world the way the title's Create New World does (world_store.create_world + main._on_new_world),
+## Game mode creates the world "QA sys soak s<seed>" the way the title's Create New World does (world_store.create_world + main._on_new_world),
 ## sets 3x with main.change_speed, then each frame steps the sim --tpf extra ticks itself (the player thinks / steers
 ## per tick like in sim mode); main's own clock still steps its 3x on top. Once a game day (--tour=1) it opens and closes
 ## every menu-bar screen and the map while the sim runs, and saves the world (main.save_world, timed, file size).
@@ -27,6 +27,9 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Colony = preload("res://sim/colony.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+const Hazards = preload("res://sim/hazards.gd")
+const Automation = preload("res://sim/automation.gd")
 const Families = preload("res://sim/families.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -79,7 +82,7 @@ class ErrLog extends Logger:
 		return out
 
 var cfg := {"mode": "sim", "seed": 7, "days": 10, "sandbox": 0, "tpf": 60, "out": "qa_out/soak", "tour": 1, "keeper": 1,
-	"popcap": 60, "real": 40.0, "save": 1, "prof": 0}
+	"popcap": 60, "real": 40.0, "save": 1, "prof": 0, "dawn": 0}
 var worst_ticks: Array = []            # --prof=1: the 6 slowest steps with Sim.prof / Colony.prof and what was due
 var civ_news: Array = []               # civ life events that matter (famine, collapse, migrants...), with text
 var _news_tick := -1
@@ -214,6 +217,183 @@ func _run_sim() -> void:
 			print("SOAK stop: real-time cap %.0f min after day %d" % [float(cfg.real), d + 1])
 			break
 
+## --prof=1 (qanight-sys): every tick over 5 / 10 / 20 ms is counted; for those over 10 ms the biggest part of
+## Sim.prof (colony.step split by Colony.prof) is tallied, plus pathfinding / chunk generation / what was due, and pop.
+const SIM_PARTS := ["commands", "creatures.refresh", "hero", "clock+weather", "creatures.step", "colony.step", "rest"]
+const COL_PARTS := ["colony.1s_block", "colony.tick_s3", "colony.agents"]
+var slow := {"over5": 0, "over10": 0, "over20": 0, "part10": {}, "due10": {}, "pf_heavy10": 0, "chunks10": 0,
+	"by_day10": {}, "pop10": {}}
+
+func _tally_slow(s, dt: int, pfd: Dictionary, flags: String) -> void:
+	if dt <= 5000:
+		return
+	slow.over5 += 1
+	if dt <= 10000:
+		return
+	slow.over10 += 1
+	if dt > 20000:
+		slow.over20 += 1
+	var bi := 0
+	for i in Sim.prof.size():
+		if Sim.prof[i] > Sim.prof[bi]:
+			bi = i
+	var part: String = SIM_PARTS[bi] if bi < SIM_PARTS.size() else str(bi)
+	if part == "colony.step":
+		var ci := 0
+		for i in mini(3, Colony.prof.size()):
+			if Colony.prof[i] > Colony.prof[ci]:
+				ci = i
+		part = COL_PARTS[ci]
+	slow.part10[part] = int(slow.part10.get(part, 0)) + 1
+	var dkey := flags.replace("econ_slot=", "e").left(24) if flags != "" else "-"
+	dkey = dkey.substr(0, dkey.find(" e")) if dkey.find(" e") > 0 else dkey
+	slow.due10[dkey] = int(slow.due10.get(dkey, 0)) + 1
+	if int(pfd.get("pf_us", 0)) * 2 > dt:
+		slow.pf_heavy10 += 1
+	if int(pfd.get("chunks_gen", 0)) > 0:
+		slow.chunks10 += 1
+	var dd := str((s.tick - 1 - start_tick) / DAY)
+	slow.by_day10[dd] = int(slow.by_day10.get(dd, 0)) + 1
+	var pk := str(s.colony.population() / 10 * 10)
+	slow.pop10[pk] = int(slow.pop10.get(pk, 0)) + 1
+
+## --dawn=1 (qanight-sys, S-7): on the last night tick of every 3rd day (pop >= 15) a clone of the sim (save -> load)
+## wakes every sheltering colonist by hand the way Colony._tick_agent does when night_call drops (_release, then
+## _think), timing each one. The clone's derived caches start cold, so first every gather building's reach is warmed
+## (timed separately as warm_ms). Then the real dawn tick runs as usual (its time is the next tick's dt).
+const SaveSystem = preload("res://sim/save_system.gd")
+var dawns: Array = []
+var _dawn_pending := false
+var _dawn_json := ""
+var _skip_until := -1
+
+func _dawn_probe(s, json: String) -> void:
+	var k = Sim.new()
+	if SaveSystem.from_json(json, k) != "":
+		return
+	var c = k.colony
+	var w0 := Time.get_ticks_usec()
+	var rl0 := Pathfind.relabels
+	var rc0 := Pathfind.reach_calls
+	for b in c.buildings:
+		if b.done and Defs.bdef(b.kind).has("radius") and Defs.bdef(b.kind).has("gather"):
+			c._gather_reach(b.kind, b.x, b.y)
+	var warm := Time.get_ticks_usec() - w0
+	var warm_rl := Pathfind.relabels - rl0
+	var warm_rc := Pathfind.reach_calls - rc0
+	c.night_call = false
+	c._paths_left = Colony.PATHS_PER_TICK
+	var per: Array = []
+	var by := {}
+	var total := 0
+	for a in c.agents.duplicate():
+		if String(a.task.get("k", "")) != "shelter":
+			continue
+		var pf := [Pathfind.calls, Pathfind.reach_calls, Pathfind.relabels, Pathfind.usec_total]
+		var u := Time.get_ticks_usec()
+		c._release(a)
+		a.wait = 0
+		if String(a.task.get("k", "")) == "shelter":
+			a.task = {}
+		if a.path.is_empty() and a.task.is_empty():
+			c._think(a)
+		var dt := Time.get_ticks_usec() - u
+		total += dt
+		var bk := ""
+		if int(a.b) != 0 and c.building(int(a.b)) != null:
+			bk = String(c.building(int(a.b)).kind)
+		var key := "%s:%s" % [bk if bk != "" else ("child" if int(a.get("ls", 0)) == 1 else "idle"),
+			String(a.task.get("k", "-")) if a.task is Dictionary else "-"]
+		if not by.has(key):
+			by[key] = [0, 0]
+		by[key][0] += 1
+		by[key][1] += dt
+		per.append({"id": int(a.id), "us": dt, "key": key, "pf": Pathfind.calls - int(pf[0]),
+			"reach": Pathfind.reach_calls - int(pf[1]), "relabel": Pathfind.relabels - int(pf[2]),
+			"pf_us": Pathfind.usec_total - int(pf[3])})
+	per.sort_custom(func(x, y): return int(x.us) > int(y.us))
+	var r := {"day": (s.tick - 1 - start_tick) / DAY, "tick": s.tick - 1, "pop": s.colony.population(),
+		"buildings": c.buildings.size(), "warm_ms": snappedf(warm / 1000.0, 0.01), "warm_relabels": warm_rl,
+		"warm_reach": warm_rc, "woke": per.size(), "think_ms": snappedf(total / 1000.0, 0.01), "by": by,
+		"top": per.slice(0, 6)}
+	r["idle_split"] = _idle_split(c)
+	dawns.append(r)
+	print("SOAK dawn %s" % JSON.stringify(r))
+
+## Colony._think_idle's steps timed one by one (usec summed over up to 6 jobless adults that found nothing: wander /
+## wait), on the clone after the wake-up above; each helper is called the way _think_idle calls it.
+func _idle_split(c) -> Dictionary:
+	var parts := {"douse": 0, "sites_supply": 0, "sites_build": 0, "idle_first": 0, "orders_hi": 0, "outputs_scan": 0,
+		"orders_vs_haul": 0, "ground_find_haul": 0, "feed_scan": 0, "idle_last": 0, "orders_any": 0, "think_idle_whole": 0}
+	var n := 0
+	for a in c.agents:
+		if n >= 6:
+			break
+		if int(a.b) != 0 or int(a.get("ls", 0)) != 0 or int(a.carry) >= 0:
+			continue
+		var tk := String(a.task.get("k", ""))
+		if tk != "" and tk != "wander":
+			continue
+		n += 1
+		var u := 0
+		a.task = {}
+		u = Time.get_ticks_usec(); Hazards.think_douse(c, a); parts.douse += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done or c._skip_unreachable(b):
+				continue
+		parts.sites_supply += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done or not c._supplied(b) or c._skip_unreachable(b):
+				continue
+		parts.sites_build += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec(); Automation.idle_first(c, a); parts.idle_first += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick(c, a, 2)
+		parts.orders_hi += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		var best = null
+		var best_n := 2
+		for b in c.buildings:
+			if not b.done or int(Defs.bdef(b.kind).cap) == 0 or c._skip_unreachable(b):
+				continue
+			if Automation.prio(b) != 1:
+				continue
+			var nn := 0
+			for rr in Defs.RES_COUNT:
+				nn += int(b.out[rr]) - int(b.out_res[rr])
+			if nn > best_n:
+				best = b
+				best_n = nn
+		c.room_for(Defs.Res.FOOD)
+		c.food_stored()
+		parts.outputs_scan += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick_vs_haul(c, a, best)
+		parts.orders_vs_haul += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec(); c.ground.find_haul(c, a); parts.ground_find_haul += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec()
+		for b in c.buildings:
+			if b.done and b.workers > 0 and Defs.bdef(b.kind).has("recipe") and Automation.prio(b) == 1:
+				c._skip_unreachable(b)
+		parts.feed_scan += Time.get_ticks_usec() - u
+		u = Time.get_ticks_usec(); Automation.idle_last(c, a); parts.idle_last += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec()
+		if c.orders != null:
+			c.orders.free_pick(c, a)
+		parts.orders_any += Time.get_ticks_usec() - u
+		a.task = {}
+		u = Time.get_ticks_usec(); c._think_idle(a); parts.think_idle_whole += Time.get_ticks_usec() - u
+	parts["agents"] = n
+	return parts
+
 ## One tick: the player thinks every THINK_TICKS and steers every tick (like Player.run), then the sim steps.
 ## Returns [step usec, player usec].
 func _step_once(s) -> Array:
@@ -229,12 +409,36 @@ func _step_once(s) -> Array:
 	if int(cfg.prof) == 1:              # what was due this tick (worst-tick attribution)
 		flags = "sec=%d civ=%d trade=%d econ_slot=%d" % [int(s.tick % 30 == 0), int(s.civs != null and s.tick >= s.civs.next_due),
 			int(s.trade != null and s.tick >= s.trade.next_due), s.tick % DE.HOUR_TICKS]
+	if int(cfg.dawn) == 1 and int(s.day_time) == DAY - 1 and s.colony.population() >= 15 \
+			and ((s.tick - start_tick) / DAY) % 3 == 0:
+		_dawn_json = SaveSystem.to_json(s, 1)     # the clone is made after the real dawn tick (it resets Pathfind's labels)
+		_dawn_pending = true
+	var pf0 := [Pathfind.calls, Pathfind.usec_total, Pathfind.reach_calls, Pathfind.border_calls, s.world.gen_count,
+		Pathfind.relabels]
 	var u0 := Time.get_ticks_usec()
 	s.step()
 	var dt := Time.get_ticks_usec() - u0
-	if int(cfg.prof) == 1 and (worst_ticks.size() < 6 or dt > int(worst_ticks.back().us)):
+	var skip: bool = int(s.tick) <= _skip_until   # the ticks right after a dawn probe re-label the real world: not counted
+	if _dawn_pending:
+		_dawn_pending = false
+		var col_real := Array(Colony.prof)
+		var rl_real := Pathfind.relabels - int(pf0[5])
+		_dawn_probe(s, _dawn_json)
+		_dawn_json = ""
+		dawns.back()["real_dawn_ms"] = snappedf(dt / 1000.0, 0.01)
+		dawns.back()["real_col"] = col_real
+		dawns.back()["real_relabels"] = rl_real
+		print("SOAK dawn real day %d: %.2f ms (relabels %d)" % [int(dawns.back().day), dt / 1000.0, rl_real])
+		_skip_until = s.tick + 90
+	var pfd := {}
+	if int(cfg.prof) == 1 and not skip:   # qanight-sys: how often slow ticks happen and which part ran long
+		pfd = {"pf_calls": Pathfind.calls - int(pf0[0]), "pf_us": Pathfind.usec_total - int(pf0[1]),
+			"reach_calls": Pathfind.reach_calls - int(pf0[2]), "border_calls": Pathfind.border_calls - int(pf0[3]),
+			"chunks_gen": s.world.gen_count - int(pf0[4]), "relabels": Pathfind.relabels - int(pf0[5])}
+		_tally_slow(s, dt, pfd, flags)
+	if int(cfg.prof) == 1 and not skip and (worst_ticks.size() < 6 or dt > int(worst_ticks.back().us)):
 		worst_ticks.append({"us": dt, "tick": s.tick - 1, "day": (s.tick - 1 - start_tick) / DAY, "pop": s.colony.population(),
-			"sim": Array(Sim.prof), "col": Array(Colony.prof), "cmd": Sim.prof_cmd, "due": flags})
+			"sim": Array(Sim.prof), "col": Array(Colony.prof), "cmd": Sim.prof_cmd, "due": flags, "pf": pfd})
 		worst_ticks.sort_custom(func(a, b): return int(a.us) > int(b.us))
 		if worst_ticks.size() > 6:
 			worst_ticks.pop_back()
@@ -383,7 +587,7 @@ func _run_game() -> void:
 	for i in 5:
 		await process_frame
 	var store = main.world_store
-	var meta: Dictionary = store.create_world("QA soak %s" % world, int(cfg.seed), Defs.Difficulty.CHILL, "")
+	var meta: Dictionary = store.create_world("QA sys soak %s" % world, int(cfg.seed), Defs.Difficulty.CHILL, "")
 	if meta.is_empty():
 		print("SOAK fail: create_world returned nothing")
 		return
@@ -888,6 +1092,10 @@ func _finish() -> void:
 	sm["civ_table_end"] = civ_table_end
 	sm["civ_news"] = civ_news
 	sm["worst_ticks"] = worst_ticks
+	if int(cfg.prof) == 1:
+		sm["slow_ticks"] = slow
+	if int(cfg.dawn) == 1:
+		sm["dawns"] = dawns
 	var errs := errlog.sorted()
 	for e in errs:
 		e["first_min"] = snappedf((int(e.first_tick) - start_tick) / float(TPM), 0.1) if int(e.first_tick) >= 0 else -1.0

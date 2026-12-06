@@ -130,6 +130,7 @@ func test_stage2_catalog_covers_every_building(t) -> void:
 
 func test_stage2_growth_needs_housing_and_food(t) -> void:
 	var s = _sim(Defs.Difficulty.PEACEFUL)
+	s.civs.life.frontier = false     # lane civlife: natural growth only; a thriving colony also draws frontier migrants (test_civlife)
 	var c = s.colony
 	_build(t, s, "storage")
 	var secs: int = Defs.GROWTH_SECONDS[Defs.Difficulty.PEACEFUL]

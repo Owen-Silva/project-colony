@@ -176,6 +176,20 @@ func fill(edit: LineEdit, text: String) -> void:
 # --- Mouse -----------------------------------------------------------------------------------
 
 ## Moves the cursor to `pos` (viewport px): warp the real cursor + a motion event; falls back to mouse_override.
+## Lane qanight-play: a window placed off every screen (the queue's --position 3200,0) can't get the real cursor; warping
+## there only pins the user's own cursor to the screen edge. Then no warp: main.mouse_override stands in (counted in
+## cursor_fallbacks); every event still goes through Input.parse_input_event at its position.
+var _warp_ok := -1
+func _can_warp() -> bool:
+	if _warp_ok < 0:
+		var wr := Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+		_warp_ok = 0
+		for i in DisplayServer.get_screen_count():
+			if Rect2i(DisplayServer.screen_get_position(i), DisplayServer.screen_get_size(i)).intersects(wr):
+				_warp_ok = 1
+		say("CURSOR", "window %s on a screen: %s (off every screen: no cursor warp, main.mouse_override stands in)" % [wr, _warp_ok == 1])
+	return _warp_ok == 1
+
 func point(pos: Vector2) -> void:
 	var e := InputEventMouseMotion.new()
 	e.position = pos
@@ -183,7 +197,7 @@ func point(pos: Vector2) -> void:
 	e.relative = pos - last_pos
 	e.button_mask = _mask
 	last_pos = pos
-	if DisplayServer.get_name() != "headless":
+	if DisplayServer.get_name() != "headless" and _can_warp():
 		Input.warp_mouse(pos)
 	Input.parse_input_event(e)
 	await frames(1)
