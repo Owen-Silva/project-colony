@@ -16,6 +16,7 @@ const Bench = preload("res://game/bench.gd")
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
+const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -110,6 +111,7 @@ var bench_on := false
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
+var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
@@ -164,6 +166,7 @@ func _ready() -> void:
 	world_root.add_child(chunks)
 	objects = ObjectLayer.new()
 	world_root.add_child(objects)
+	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -303,6 +306,7 @@ func _reset_view() -> void:
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
+	civ_layer.reset()   # lane civs
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -374,6 +378,7 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		civ_layer.update_view(px, py, vp, delta)   # lane civs
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px

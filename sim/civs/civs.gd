@@ -230,7 +230,7 @@ func layout(sid: int, tick: int = -1) -> Dictionary:
 		plan_count += 1
 	if _land == null:
 		_land = CivGen.Land.new(world)
-	var lay := CivGen.stage(seed, _land, s, _plans[sid], n, tech, size, nf)
+	var lay := CivGen.stage(seed, _land, s, _plans[sid], n, tech, size, nf, civs[s.civ].species == "alien")
 	lay["sid"] = sid
 	lay["civ"] = s.civ
 	lay["style"] = civs[s.civ].style

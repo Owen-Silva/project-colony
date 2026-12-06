@@ -364,22 +364,23 @@ static func _fit(seed: int, gen, sid: int, role: String, cx: int, cy: int, i: in
 	var dy := j * CELL.y - 1 + jy + (CELL_BUILD.y - sz.y if role == "hall" else 0)
 	if not _all_open(gen, cx + dx, cy + dy, sz):
 		return []
-	# Street tiles of this cell (open land only), read once: own = right column + bottom row; left / top
-	# are the neighbours' streets, paved by this cell only while that neighbour cell is empty.
+	# Street tiles of this cell (open land only), read once: its own right column and bottom row; left /
+	# top are the neighbours' streets, paved by this cell only while that neighbour cell is empty.
 	var ox := i * CELL.x - 2
 	var oy := j * CELL.y - 1
-	var own: Array = []
+	var col: Array = []
+	var row: Array = []
 	var left: Array = []
 	var top: Array = []
 	for t in CELL.y:
-		_street(gen, own, cx + ox + CELL.x - 1, cy + oy + t)
+		_street(gen, col, cx + ox + CELL.x - 1, cy + oy + t)
 	for t in CELL_BUILD.x:
-		_street(gen, own, cx + ox + t, cy + oy + CELL.y - 1)
+		_street(gen, row, cx + ox + t, cy + oy + CELL.y - 1)
 	for t in range(-1, CELL.y):
 		_street(gen, left, cx + ox - 1, cy + oy + t)
 	for t in CELL_BUILD.x:
 		_street(gen, top, cx + ox + t, cy + oy - 1)
-	return [role, posmod(cx + dx, Defs.WORLD_W), cy + dy, dx, dy, i, j, own, left, top]
+	return [role, posmod(cx + dx, Defs.WORLD_W), cy + dy, dx, dy, i, j, col, row, left, top]
 
 static func _street(gen, out: Array, x: int, y: int) -> void:
 	if open_land(gen.terrain_at(x, y)):
@@ -397,8 +398,9 @@ static func _all_open(gen, x0: int, y0: int, sz: Vector2i) -> bool:
 ## cached per box, field land checks are cached per slot.
 ## {"buildings": [[role, x, y]], "walls": [[x, y, part]] (part "h"/"v"/"post"), "wall_kind": k,
 ##  "gates": [[x, y]], "fields": [[x, y, growth 0..2]], "roads": [[x, y]], "props": [[prop, x, y]],
-##  "plaza": [x, y, w, h], "rect": [x0, y0, w, h] (the walled box; unwrapped x0, may be < 0 or >= WORLD_W)}.
-static func stage(seed: int, gen, s: Dictionary, p: Dictionary, n: int, tech: int, size: int, nf: int) -> Dictionary:
+##  "plaza": [x, y, w, h] + "plaza_paved", "roads_drawn" (camps only wear paths; walkers still use them),
+##  "rect": [x0, y0, w, h] (the walled box; unwrapped x0, may be < 0 or >= WORLD_W)}.
+static func stage(seed: int, gen, s: Dictionary, p: Dictionary, n: int, tech: int, size: int, nf: int, alien: bool = false) -> Dictionary:
 	plan_fill(seed, gen, s, p, n)
 	var cx: int = s.x
 	var cy: int = s.y
@@ -453,18 +455,24 @@ static func stage(seed: int, gen, s: Dictionary, p: Dictionary, n: int, tech: in
 			if not fok[fi]:
 				continue
 			fl.append([f[0], f[1], h3(seed, int(s.id), fx * 64 + fy, 110) % 3])
-	# Roads: towns (tech >= 2) pave the streets round every cell; smaller places tread two paths through
-	# the plaza to the gates.
+	# Roads: human towns (tech >= 2) pave streets round blocks of 2x2 cells (even street columns / rows,
+	# through the plaza); villages, camps and aliens tread two paths through the plaza to the gates.
+	# Camps (tech 0) only wear them (roads_drawn false: walk routes, not drawn).
 	var roads: Array = []
-	if tech >= 2:
+	if tech >= 2 and not alien:
 		roads.append_array(_plaza_streets(gen, cx, cy, p))
 		for k in nb:
 			var c: Array = cells[k]
-			roads.append_array(c[7])
-			if not occ.has((int(c[5]) - 1) * 1024 + int(c[6])):
+			var ci: int = c[5]
+			var cj: int = c[6]
+			if posmod(ci, 2) == 0:
+				roads.append_array(c[7])
+			if posmod(cj, 2) == 0:
 				roads.append_array(c[8])
-			if not occ.has(int(c[5]) * 1024 + int(c[6]) - 1):
+			if posmod(ci - 1, 2) == 0 and not occ.has((ci - 1) * 1024 + cj):
 				roads.append_array(c[9])
+			if posmod(cj - 1, 2) == 0 and not occ.has(ci * 1024 + cj - 1):
+				roads.append_array(c[10])
 	else:
 		for x in range(x0 + 1, x1):
 			_street(gen, roads, cx + x, cy + 2)
@@ -490,6 +498,7 @@ static func stage(seed: int, gen, s: Dictionary, p: Dictionary, n: int, tech: in
 				props.append(["hay" if c[0] == "store" else "crates", posmod(cx + px, Defs.WORLD_W), cy + int(c[4]) + sz.y - 1])
 	return {"buildings": blds, "walls": walls, "wall_kind": wk, "gates": gates, "fields": fl, "roads": roads,
 		"props": props, "plaza": [posmod(cx - 2, Defs.WORLD_W), cy - 1, CELL_BUILD.x, CELL_BUILD.y],
+		"plaza_paved": tech >= 2 or (alien and tech >= 1), "roads_drawn": tech >= 1,
 		"rect": [cx + x0, cy + y0, x1 - x0 + 1, y1 - y0 + 1]}
 
 ## The plaza cell's own streets (its right column and bottom row), read once per plan.
