@@ -382,7 +382,7 @@ func _bubble_run(seed: int) -> Dictionary:
 		e.firms.pq[fid].append(p)
 		e.firms.rq[fid].append(rv)
 	for d in range(27, 66):
-		if d == 47:
+		if d == 48:
 			out["seq_miss"] = e.news.seq()
 		_days(e, d, d + 1, on_q)
 		out.px.append(e.exchange.share_price(fid))
@@ -398,7 +398,8 @@ func test_l5_bubble_bursts_on_earnings_miss(t) -> void:
 	var fid: int = r.fid
 	var px: Array = r.px
 	var fair: Array = r.fair
-	var miss_i := 47 - 27              # px[miss_i] = close of day 47, the quarter-15 report (the miss)
+	var miss_i := 48 - 27              # px[miss_i] = close of day 48: the first price after the quarter-15 report (the
+	                                   # miss, filed at day 47's end; reports reach the prices the next day)
 	var peak := 0
 	var peak_i := 0
 	var over := 0
@@ -557,6 +558,60 @@ func test_l5_save_load_idempotent_and_deterministic(t) -> void:
 	_days(e2, 33, 50, grow.bind(e2))
 	t.check(JSON.stringify(e2.exchange.to_dict()) == JSON.stringify(e.exchange.to_dict()) and e2.exchange.index() == e.exchange.index(), "same future after load (index %d / %d)" % [e.exchange.index(), e2.exchange.index()])
 
+## Runs days d0..d1-1 with exchange.hour() every hour the way the facade orders it (hours 0..22, then the day end:
+## day, quarter close, quarter; hour 23 after it, a no-op). Returns the most stocks priced in one hour.
+func _days_hourly(e, d0: int, d1: int, on_q: Callable = Callable(), stop_h: int = -1) -> int:
+	var most := 0
+	for d in range(d0, d1):
+		for k in DE.HOURS_PER_DAY - 1:
+			if stop_h >= 0 and d * DE.HOURS_PER_DAY + k >= stop_h:
+				return most
+			var n0: int = e.exchange.pn if e.exchange.cur_d == d else 0
+			e.exchange.hour(d * DE.HOURS_PER_DAY + k)
+			most = maxi(most, int(e.exchange.pn) - n0)
+		_days(e, d, d + 1, on_q)
+		e.exchange.hour(d * DE.HOURS_PER_DAY + DE.HOURS_PER_DAY - 1)
+	return most
+
+func test_l5_hourly_spread_same_results(t) -> void:
+	# The hours take the per-stock work off the day end; with the inputs fixed during the day (no other module runs
+	# here) the result is identical to the day end doing it all, each stock priced exactly once a day.
+	var a: Array = _open_econ(11)
+	var b: Array = _open_econ(11)
+	var ea = a[0]
+	var eb = b[0]
+	if not _need_open(t, ea):
+		return
+	var grow := func(q: int, ee) -> void:
+		for f in [int(a[1][15]), int(a[1][3])]:
+			ee.firms.pq[f].append(int(ee.firms.pq[f][-1]) * (112 if q % 2 == 0 else 95) / 100)
+			ee.firms.rq[f].append(int(ee.firms.rq[f][-1]) * 105 / 100)
+	ea.bank.set_rate(ea.bank.rate_bp() + 200)
+	eb.bank.set_rate(eb.bank.rate_bp() + 200)
+	_days(ea, 27, 45, grow.bind(ea))
+	var most: int = _days_hourly(eb, 27, 45, grow.bind(eb))
+	var nl: int = _listed_ids(ea).size()
+	t.check(JSON.stringify(eb.exchange.to_dict().stocks) == JSON.stringify(ea.exchange.to_dict().stocks), "same stocks hourly or at the day end")
+	t.check(eb.exchange.index() == ea.exchange.index() and eb.exchange.why_index() == ea.exchange.why_index(), "same index (%d / %d)" % [ea.exchange.index(), eb.exchange.index()])
+	t.check(most <= (nl + 22) / 23 and most > 0, "at most ceil(%d / 23) stocks in one hour (%d)" % [nl, most])
+	var once := true
+	for fid in _listed_ids(eb):
+		once = once and int(eb.exchange.pday[fid]) == 44
+	t.check(once, "every listed stock priced on the last day")
+	# A save between two hours resumes the same day: identical to the uninterrupted run.
+	var c: Array = _open_econ(11)
+	var ec = c[0]
+	ec.bank.set_rate(ec.bank.rate_bp() + 200)
+	_days_hourly(ec, 27, 45, grow.bind(ec), 40 * DE.HOURS_PER_DAY + 9)
+	t.check(int(ec.exchange.pn) > 0 and int(ec.exchange.pn) < nl, "saved mid-day (%d of %d priced)" % [ec.exchange.pn, nl])
+	var sv: Dictionary = JSON.parse_string(JSON.stringify(ec.exchange.to_dict()))
+	ec.exchange.from_dict(sv)
+	for k in range(9, DE.HOURS_PER_DAY - 1):
+		ec.exchange.hour(40 * DE.HOURS_PER_DAY + k)
+	_days(ec, 40, 41, grow.bind(ec))
+	_days_hourly(ec, 41, 45, grow.bind(ec))
+	t.check(JSON.stringify(ec.exchange.to_dict()) == JSON.stringify(eb.exchange.to_dict()), "mid-day save/load: same future")
+
 func test_l5_hours_through_the_facade(t) -> void:
 	# The real schedule (econ.hour): stub/L3 firms with no data never open an exchange and break nothing.
 	var host = Host.new(3, 3000)
@@ -603,18 +658,30 @@ func test_l5_cpu_per_econ_hour_200_firms(t) -> void:
 	_days(e, 0, 60, on_q)
 	var nl: int = _listed_ids(e).size()
 	t.check(nl >= 30, "listed %d" % nl)
-	# Time only the exchange and FX hooks (on_q stands in for L3's quarter close, which is L3's cost).
+	# Time only the exchange and FX hooks (on_q stands in for L3's quarter close, which is L3's cost), on the facade's
+	# hourly schedule: hours 0..22 carry the per-stock work, the day end the close.
 	var us := 0
+	var mx := 0
 	for d in range(60, 84):
+		for k in DE.HOURS_PER_DAY - 1:
+			var th := Time.get_ticks_usec()
+			e.exchange.hour(d * DE.HOURS_PER_DAY + k)
+			var dh := Time.get_ticks_usec() - th
+			us += dh
+			mx = maxi(mx, dh)
 		var t0 := Time.get_ticks_usec()
 		e.exchange.day(d)
 		e.fx.day(d)
-		us += Time.get_ticks_usec() - t0
+		var dt := Time.get_ticks_usec() - t0
 		if (d + 1) % DE.QUARTER_DAYS == 0:
 			on_q.call(d / DE.QUARTER_DAYS)
 			var t1 := Time.get_ticks_usec()
 			e.exchange.quarter(d / DE.QUARTER_DAYS)
-			us += Time.get_ticks_usec() - t1
+			dt += Time.get_ticks_usec() - t1
+		us += dt
+		mx = maxi(mx, dt)
+		e.exchange.hour(d * DE.HOURS_PER_DAY + DE.HOURS_PER_DAY - 1)
 	var per_h: int = us / (24 * DE.HOURS_PER_DAY)
-	print("  L5 cpu: %d listed of 200 firms, %d us per econ hour (exchange day/quarter + fx)" % [nl, per_h])
-	t.check(per_h <= 120, "exchange <= 120 us per econ hour on this box (%d)" % per_h)
+	print("  L5 cpu: %d listed of 200 firms, %d us per econ hour, %d us max per call (exchange hour/day/quarter + fx)" % [nl, per_h, mx])
+	t.check(per_h <= 60, "exchange <= 60 us per econ hour on this box (%d)" % per_h)
+	t.check(mx <= 300, "no exchange call over 300 us on this box (%d)" % mx)
