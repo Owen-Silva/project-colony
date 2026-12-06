@@ -582,6 +582,9 @@ func _complete(b: Dictionary, notify: bool) -> void:
 	if DefsCit.DEPOT_KINDS.has(kind):
 		_depots.append(bid)
 		_capacity += int(b["store"])
+	# Plan 1.2: a finished home adds pantry room (shelter +10, house +20; DefsCit.PANTRY), so families' goods have
+	# somewhere to go. Added in cit0: the stub modelled depots only, while phase 1's colony is meant to do this.
+	_capacity += int(DefsCit.PANTRY.get(kind, 0))
 	if kind == "campfire":
 		_fires.append(bid)
 	if kind == "forager":

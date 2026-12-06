@@ -96,17 +96,18 @@ func zone_at(x: int, y: int) -> int:
 
 ## Paint a rectangle (inclusive corners, any order; x wraps). Zone.OPEN erases.
 func paint(x0: int, y0: int, x1: int, y1: int, zone: int) -> void:
-	var ya := mini(y0, y1)
-	var yb := maxi(y0, y1)
+	# Clipped to the radius square (zones are only read inside it), so a huge rectangle from a command costs at
+	# most _side * _side writes instead of hanging the tick.
+	var ya := maxi(maxi(mini(y0, y1), _cy - _r), 0)
+	var yb := mini(mini(maxi(y0, y1), _cy + _r), Defs.WORLD_H - 1)
 	var xa := mini(x0, x1)
-	var xb := maxi(x0, x1)
-	if xb - xa >= Defs.WORLD_W:
-		xb = xa + Defs.WORLD_W - 1
-	ya = maxi(ya, 0)
-	yb = mini(yb, Defs.WORLD_H - 1)
+	var span := maxi(x0, x1) - xa        # tiles east of xa (x wraps)
 	var z := clampi(zone, 0, DefsCit.ZONE_NAMES.size() - 1)
 	for y in range(ya, yb + 1):
-		for x in range(xa, xb + 1):
+		for dx in range(-_r, _r + 1):
+			var x := _cx + dx
+			if posmod(x - xa, Defs.WORLD_W) > span:
+				continue
 			var k := Defs.tkey(x, y)
 			if z == DefsCit.Zone.OPEN:
 				_zones.erase(k)
@@ -255,9 +256,10 @@ func to_save() -> Dictionary:
 		zv.append(int(_zones[k]))
 	return {"v": 1, "cx": _cx, "cy": _cy, "r": _r, "zk": zk, "zv": zv,
 		"wear": Marshalls.raw_to_base64(_wear), "decay": _decay_pos,
-		"value": Marshalls.raw_to_base64(_value)}
+		"value": Marshalls.raw_to_base64(_value), "phase": _phase, "bpos": _bpos, "cpos": _cpos,
+		"bids": Array(_bids), "acc": Array(_acc), "acc_done": Array(_acc_done)}
 
-## Restores zones, wear and value; the value sweep restarts from its first building (deterministic either way).
+## Restores zones, wear, value and the value sweep where it stood, so a loaded game hashes as the one that saved.
 func from_save(d: Dictionary) -> void:
 	if d.is_empty():
 		return
@@ -280,6 +282,23 @@ func from_save(d: Dictionary) -> void:
 		var v := Marshalls.base64_to_raw(vs)
 		if v.size() == _value.size():
 			_value = v
+	var acc := _i32(d.get("acc", []))
+	var acc_done := _i32(d.get("acc_done", []))
+	if acc.size() == _acc.size() and acc_done.size() == _acc_done.size():
+		_acc = acc
+		_acc_done = acc_done
+		_bids = _i32(d.get("bids", []))
+		_phase = clampi(int(d.get("phase", 0)), 0, 1)
+		_bpos = clampi(int(d.get("bpos", 0)), 0, _bids.size())
+		_cpos = clampi(int(d.get("cpos", 0)), 0, _value.size())
+
+func _i32(a) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if a is Array:
+		var arr: Array = a
+		for v in arr:
+			out.append(int(v))
+	return out
 
 func canonical() -> Array:
 	var out: Array = [_cx, _cy, _r, _decay_pos, _phase, _bpos, _cpos]

@@ -198,11 +198,7 @@ func need_mult(k: int) -> int:
 ## Recompute the six satisfactions; `skip` = a worker index whose own food output is left out (marginal value).
 func _needs(skip: int) -> void:
 	var hh = _c.hh
-	prod_day = _food_prod(skip)
-	var food := BP
-	if need_2d > 0:
-		food = mini(BP, (held_meals + prod_day * DC.FOOD_DAYS_FULL) * BP / need_2d)
-	hh.set_sat(hid, DC.Tier.FOOD, food)
+	_food_sat(skip)
 	var shelter := DC.SAT_ROUGH
 	var fire: bool = _c.has_campfire()
 	if home_bid > 0:
@@ -224,32 +220,67 @@ func _needs(skip: int) -> void:
 	hh.set_sat(hid, DC.Tier.COMFORT, comfort)
 	hh.set_sat(hid, DC.Tier.WANTS, BP)
 
-func _values() -> void:
-	var m_food: int = DC.SURPLUS_BP if _c.hh.get_sat(hid, DC.Tier.FOOD) >= BP else need_mult(DC.Tier.FOOD)
-	for r in RES:
-		var tier: int = DC.GOOD_TIER[r]
-		var m := DC.SURPLUS_BP
-		if tier == DC.Tier.FOOD:
-			m = m_food
-		elif lack[r] > 0:
-			m = maxi(need_mult(tier if tier >= 0 else DC.Tier.SHELTER), BP) * DC.PROJECT_BONUS_BP / BP
-		var sb: int = _c.short_bp[r]
-		if sb > 0:
-			m = m * mini(DC.SHORT_CAP_BP, BP + sb) / BP
-		v[r] = int(DC.BASE_VP[r]) * m / BP
+## Tier 1 alone: the only tier a member's own job moves, so the per-person pass recomputes just this (CPU: the
+## other five tiers and the non-food values cannot change while one household's jobs are being chosen).
+func _food_sat(skip: int) -> void:
+	prod_day = _food_prod(skip)
+	var food := BP
+	if need_2d > 0:
+		food = mini(BP, (held_meals + prod_day * DC.FOOD_DAYS_FULL) * BP / need_2d)
+	_c.hh.set_sat(hid, DC.Tier.FOOD, food)
 
-## Food a day from the members' current jobs (own food buildings, food by hand, crew pay in meals).
+func _values() -> void:
+	var m_food := _food_mult()
+	for r in RES:
+		v[r] = _value_of(r, m_food)
+
+## Per person in the work pass: only the food-tier goods change value with whose output is left out.
+func _values_food() -> void:
+	var m_food := _food_mult()
+	for r in Defs.FOOD_EAT_ORDER:
+		v[r] = _value_of(r, m_food)
+
+## Food's multiplier: steep while tier 1 is short; surplus (what it fetches at market) once covered; nothing once
+## the family holds FOOD_DAYS_FULL days of meals in hand. TUNING (cit0, from the stub's numbers before any run):
+## with spare goods always worth 30 %, a covered family gathers food, logs and stone for ever (any positive value
+## beats resting); the depots fill, ALL output pauses (food included) and logs that nobody eats can fill the store
+## until the town starves. Nobody works for goods it can neither eat, use nor sell, so past the keep it rests.
+func _food_mult() -> int:
+	if _c.hh.get_sat(hid, DC.Tier.FOOD) < BP:
+		return need_mult(DC.Tier.FOOD)
+	if held_meals >= need_2d:
+		return 0
+	return DC.SURPLUS_BP
+
+func _value_of(r: int, m_food: int) -> int:
+	var tier: int = DC.GOOD_TIER[r]
+	var m := DC.SURPLUS_BP
+	if tier == DC.Tier.FOOD:
+		m = m_food
+	elif lack[r] > 0:
+		m = maxi(need_mult(tier if tier >= 0 else DC.Tier.SHELTER), BP) * DC.PROJECT_BONUS_BP / BP
+	elif _c.hh.claim(hid, r) >= DC.SURPLUS_KEEP:
+		m = 0     # TUNING (cit0): spare goods past a market day's worth are worth nothing (see _food_mult)
+	var sb: int = _c.short_bp[r]
+	if sb > 0:
+		m = m * mini(DC.SHORT_CAP_BP, BP + sb) / BP
+	return int(DC.BASE_VP[r]) * m / BP
+
+## Food a day from the members' current jobs (own food buildings, food by hand, crew pay in meals). TUNING (cit0):
+## what they make counts net of the levy (the public's share is not theirs to eat); counted gross, a family's food
+## looked covered while it ate 15 % more than it kept, so its buffer sat at zero and every night ran on rations.
 func _food_prod(skip: int) -> int:
-	var total := 0
+	var made := 0
+	var paid := 0
 	for i in workers.size():
 		if i == skip:
 			continue
 		var job: int = wjob[i]
 		if job == DC.Job.CREW:
-			total += _c.gov.crew_pay
+			paid += _c.gov.crew_pay
 		elif _job_out(job, wjt[i]) == FOOD:
-			total += _job_units(job, wjt[i], wls[i])
-	return total
+			made += _job_units(job, wjt[i], wls[i])
+	return made * (BP - levy) / BP + paid
 
 func _pct(ls: int) -> int:
 	return (DC.ELDER_WORK_PCT if ls == 2 else 100) * wpct / 100
@@ -295,8 +326,8 @@ func _work_pass(tick: int) -> int:
 		var ls: int = wls[i]
 		var cur_job: int = wjob[i]
 		var cur_jt: int = wjt[i]
-		_needs(i)
-		_values()
+		_food_sat(i)
+		_values_food()
 		_bj = DC.Job.NONE
 		_bjt = 0
 		_bv = 0
@@ -327,6 +358,8 @@ func _work_pass(tick: int) -> int:
 		if not same:
 			if _cv < 0 or cur_job == DC.Job.NONE:
 				go = _bj != DC.Job.NONE or cur_job != DC.Job.NONE
+			elif _cv == 0:
+				go = true     # its job is worth nothing to the family now: take the best, or rest (no friction)
 			else:
 				go = _bv * BP > _cv * (BP + DC.SWITCH_BP)
 		if go:
@@ -347,8 +380,12 @@ func _work_pass(tick: int) -> int:
 			wjt[i] = _bjt
 			made += 1
 			var who := "elder" if ls == 2 else "adult"
-			_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered." % [who, aid, _bname,
-				_bv, _sname, _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+			if _bj == DC.Job.NONE:
+				_c.note(hid, "%s #%d rests: nothing they could make is worth anything to the family now (stores full). Food %d%% covered." % [
+					who, aid, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+			else:
+				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
+					aid, _bname, _bv, _sname, _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 	_needs(-1)
 	_values()
 	return made

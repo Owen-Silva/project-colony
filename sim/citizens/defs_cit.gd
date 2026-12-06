@@ -23,6 +23,10 @@ const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300]
 const GOOD_TIER := [Tier.SHELTER, Tier.SHELTER, Tier.FOOD, Tier.SHELTER, -1, -1, Tier.FOOD, -1, Tier.COMFORT,
 	Tier.FOOD, Tier.SHELTER, -1, -1, -1, Tier.TOOLS]
 const SURPLUS_BP := 3000            # a good held beyond its keep target is worth 30 % (what it fetches at market)
+## TUNING (cit0): a spare good (no need, no project lacks it) is worth SURPLUS_BP only until the family holds this
+## many (about what one market day takes off its hands); beyond it nothing, so idle hands rest instead of filling the
+## colony's depots (full depots pause ALL output in the stub, food included). Food's keep is FOOD_DAYS_FULL days held.
+const SURPLUS_KEEP := 20
 const PROJECT_BONUS_BP := 20000     # goods the open project still lacks: x2
 const SHORT_CAP_BP := 20000         # shortage-list signal caps at x2
 const FOOD_DAYS_FULL := 2           # tier 1 full at 2 game days of meals (held + expected own output)
@@ -113,12 +117,22 @@ enum Zone { OPEN, HOMES, FARMS, WORKSHOPS, RESERVE }
 const ZONE_NAMES := ["open", "homes", "farms", "workshops", "reserve"]
 const TRAIL_MAX := 255
 const TRAIL_WORN := 48              # wear at which a tile reads as a trail
-const TRAIL_DECAY_PER_TICK := 256   # tiles visited by the decay slice each tick
+## Tiles visited by the decay slice each tick. TUNING (cit0, CPU): was 256, a 256-step GDScript loop every tick
+## (most of the 0.10 ms average on its own) that also wore a trail away in 65 ticks (277 wear a game day, more than
+## a busy path gets walked). 32: a sweep of the 129 x 129 radius every ~520 ticks, about 35 wear a game day.
+const TRAIL_DECAY_PER_TICK := 32
 const VALUE_CELL := 8               # land value cell size (tiles)
-const VALUE_CELLS_PER_TICK := 16
+## Buildings or cells per value-sweep tick. TUNING (cit0, CPU): was 16 (a cell reads 16 road tiles from the host,
+## so up to 256 host calls a tick and a full refresh every ~1 s); 2 refreshes the whole value map every ~5-10 s.
+const VALUE_CELLS_PER_TICK := 2
 
 # --- Planner budget (plan 1.7) ------------------------------------------------------------------------------
-const PLAN_CHEAP_PER_TICK := 64
+## Planner budget units a tick: one building read, one 8-tile patch row (8 host reads) or one scan candidate
+## (PLAN_SCAN_COST units: its footprint and 1-tile ring, about 60 host reads). TUNING (cit0, CPU): was 64 units with
+## a candidate costing 1, i.e. up to ~4,000 host calls in one tick, ten times the 0.40 ms worst-tick budget. Now
+## <= ~256 host reads a tick; a home search (~840 candidates) takes ~7 s of game time instead of ~0.5 s.
+const PLAN_CHEAP_PER_TICK := 32
+const PLAN_SCAN_COST := 8
 const PLAN_FULL_EVERY := 4
 const ECON_SLOT_TICKS := 750
 const ECON_SLOT_GUARD := 12

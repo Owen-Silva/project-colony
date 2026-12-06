@@ -17,15 +17,19 @@ extends RefCounted
 ##     good returns to the seller of that good that gave the most net value (ties lower index); if it gave too much,
 ##     a unit of its dearest sold good comes back from the buyer of it that received the most. Each move undoes one
 ##     unit, so per-good sums stay 0, caps hold, and it ends. SETTLE_PER_STEP moves a step; the last allowed step
-##     finishes. Total steps <= RES * (MARKET_PASSES + 1).
+##     finishes. Total steps <= MAX_STEPS (RES * MARKET_PASSES + SETTLE_STEPS + 1).
 ## The participants' own values are kept for phase 3 (reservation prices); this clearing prices at market_vp only.
 
 const Defs = preload("res://sim/defs.gd")
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")
 
 const RES := DefsCit.RES
-const SETTLE_PER_STEP := 256
-const MAX_STEPS := DefsCit.RES * (DefsCit.MARKET_PASSES + 1)
+## CPU (cit0): a settle move costs O(n + RES) (cached per-participant max vp); 4 a step keeps a 60-household
+## market day near 0.1 ms a step. Was 256 moves a step at O(n * RES) each (tens of ms in one tick at 60 households).
+const SETTLE_PER_STEP := 4
+const SETTLE_STEPS := 240           # settle steps before the last one, which finishes whatever is left
+const MAX_STEPS := DefsCit.RES * DefsCit.MARKET_PASSES + SETTLE_STEPS + 1
+const KEY_SPAN := 1 << 20           # _share's sort key: remainder * KEY_SPAN + (KEY_SPAN - 1 - index)
 
 var _day := 0
 var _n := 0
@@ -52,6 +56,8 @@ var _w := PackedInt64Array()        # supply per participant (this good)
 var _w2 := PackedInt64Array()       # demand per participant (this good)
 var _out := PackedInt64Array()
 var _rem := PackedInt64Array()
+var _key := PackedInt64Array()      # n: largest-remainder order (native sort, no allocation)
+var _mvp := PackedInt64Array()      # n: largest market_vp of a good the participant traded (cache for _violator)
 
 func _init() -> void:
 	_vp.resize(RES)
@@ -88,6 +94,9 @@ func begin(day: int, ids: PackedInt32Array, offer: PackedInt64Array, want: Packe
 	_w2.resize(_n)
 	_out.resize(_n)
 	_rem.resize(_n)
+	_key.resize(_n)
+	_mvp.resize(_n)
+	_mvp.fill(0)
 	# Prices.
 	for r in RES:
 		var o_t := 0
@@ -209,6 +218,8 @@ func _clear_good(r: int) -> void:
 		if g > 0:
 			_d[i * RES + r] -= g
 			_imb[i] -= g * vp
+			if vp > _mvp[i]:
+				_mvp[i] = vp     # passes only move a trader further from 0 (offer and want are netted)
 	_share(_w2, dem, q)
 	for i in _n:
 		var t: int = _out[i]
@@ -216,29 +227,32 @@ func _clear_good(r: int) -> void:
 			_d[i * RES + r] += t
 			_spent[i] += t * vp
 			_imb[i] += t * vp
+			if vp > _mvp[i]:
+				_mvp[i] = vp
 
 ## Shares q (<= total) over the weights wt (one of the scratch arrays, read only) into _out by largest
 ## remainder, ties to the lower index. Each share is <= its weight.
+## CPU (cit0): the leftover units go by one native sort of (remainder, lower index) keys instead of a rescan per
+## unit (O(n^2), ~1 ms at 60 households); same order: largest remainder first, ties to the lower index, rem > 0 only.
 func _share(wt: PackedInt64Array, total: int, q: int) -> void:
 	var given := 0
 	for i in _n:
 		var num: int = q * wt[i]
 		_out[i] = num / total
-		_rem[i] = num % total
+		var rem: int = num % total
+		_rem[i] = rem
+		_key[i] = rem * KEY_SPAN + (KEY_SPAN - 1 - i) if rem > 0 else -1
 		given += _out[i]
 	var left := q - given
-	while left > 0:
-		var best := -1
-		var best_rem := 0
-		for i in _n:
-			if _rem[i] > best_rem:
-				best_rem = _rem[i]
-				best = i
-		if best < 0:
-			break
-		_out[best] += 1
-		_rem[best] = -1
+	if left <= 0:
+		return
+	_key.sort()
+	var j := _n - 1
+	while left > 0 and j >= 0 and _key[j] >= 0:
+		var i: int = KEY_SPAN - 1 - (_key[j] % KEY_SPAN)
+		_out[i] += 1
 		left -= 1
+		j -= 1
 
 ## Undoes single units until every participant is within one unit of balance. limit < 0 = no limit.
 ## True when settled.
@@ -262,7 +276,7 @@ func _max_vp(i: int) -> int:
 
 func _violator() -> int:
 	for i in _n:
-		if absi(_imb[i]) > _max_vp(i):
+		if absi(_imb[i]) > _mvp[i]:
 			return i
 	return -1
 
@@ -304,6 +318,8 @@ func _undo_one(i: int) -> bool:
 		_d[j * RES + r] -= 1
 		_imb[j] -= vp
 		_spent[j] -= vp
+	_mvp[i] = _max_vp(i)       # a good it no longer trades may have set its bound
+	_mvp[j] = _max_vp(j)
 	return true
 
 # --- Save / hash ----------------------------------------------------------------------------------------------------
@@ -364,6 +380,10 @@ func from_save(d: Dictionary) -> void:
 	_w2.resize(_n)
 	_out.resize(_n)
 	_rem.resize(_n)
+	_key.resize(_n)
+	_mvp.resize(_n)
+	for i in _n:
+		_mvp[i] = _max_vp(i)
 
 func _i64(a) -> PackedInt64Array:
 	var out := PackedInt64Array()

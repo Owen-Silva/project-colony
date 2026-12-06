@@ -102,24 +102,28 @@ func step(tick: int) -> void:
 	var day: int = int(host.cit_day())
 	gov.pay_crew(self, day)
 	var n: int = hh.count()
+	# CPU (plan 1.7 worst-tick budget): one heavy job a tick. A review is the biggest; a tick that ran one leaves the
+	# event queue, the planner slice and the market day's next household to the following tick (a one-tick delay).
+	var heavy := false
 	if n > 0:
 		_acc += n
 		if _acc >= DC.REVIEW_TICKS:
 			_acc -= DC.REVIEW_TICKS
 			if _acc >= DC.REVIEW_TICKS:
 				_acc = DC.REVIEW_TICKS - 1      # at most one clock review a tick
-			_review(_next_hid(), false)
+			heavy = _review(_next_hid(), false)
 	for _i in DC.EVENT_REVIEWS_PER_TICK:
-		if _evq.size() == 0:
+		if heavy or _evq.size() == 0:
 			break
 		var e: int = _evq[0]
 		_evq.remove_at(0)
-		_review(e, true)
-	planner.step(tick)
+		heavy = _review(e, true)
+	if not heavy:
+		planner.step(tick)
 	if _siting.size() > 0:
 		_poll_siting(tick)
 	land.step(tick)
-	_market_step(day)
+	_market_step(day, heavy)
 
 func _next_hid() -> int:
 	var ids: PackedInt32Array = hh.ids()
@@ -134,13 +138,14 @@ func _queue(hid: int) -> void:
 	if hid > 0 and not _evq.has(hid):
 		_evq.append(hid)
 
-func _review(hid: int, event: bool) -> void:
+## One household review; true if it ran (a dead household's queued event is dropped at no cost).
+func _review(hid: int, event: bool) -> bool:
 	if not hh.is_alive(hid):
-		return
+		return false
 	count_stat("event_reviews" if event else "reviews")
 	_pair(hid)
 	if not hh.is_alive(hid):
-		return
+		return true
 	var st: int = hh.plan_state[hid]
 	if st == DC.Plan.SUPPLYING or st == DC.Plan.BUILDING:
 		var sb: Dictionary = host.cit_building(hh.plan_site[hid])
@@ -154,6 +159,7 @@ func _review(hid: int, event: bool) -> void:
 	gov.update_approval(self, hid)
 	gov.update_petition(self, hid)
 	hh.rations[hid] = 0
+	return true
 
 # --- Sites ------------------------------------------------------------------------------------------------------
 
@@ -227,7 +233,7 @@ func _grant(hid: int) -> void:
 
 # --- Market day (plan 1.5) --------------------------------------------------------------------------------------
 
-func _market_step(day: int) -> void:
+func _market_step(day: int, heavy: bool) -> void:
 	if _mk_state == 0:
 		if day >= DC.MARKET_FROM_DAY and day > _mk_day and int(host.cit_day_time()) >= DC.MARKET_TIME and hh.count() > 0:
 			_mk_day = day
@@ -244,6 +250,8 @@ func _market_step(day: int) -> void:
 			_mk_value.fill(0)
 			_mk_escrow.fill(0)
 		return
+	if heavy:
+		return            # one heavy job a tick (see step)
 	if _mk_state == 1:
 		if _mk_i < _mk_ids.size():
 			_mk_prepare(_mk_i)

@@ -8,7 +8,7 @@ const DefsCit = preload("res://sim/citizens/defs_cit.gd")
 const Barter = preload("res://sim/citizens/barter.gd")
 
 const RES := DefsCit.RES
-const MAX_STEPS := DefsCit.RES * (DefsCit.MARKET_PASSES + 1)
+const MAX_STEPS := Barter.MAX_STEPS     # passes, then sliced settle steps (barter.gd)
 
 var steps_used := 0
 
@@ -64,16 +64,18 @@ func _verify(b, n: int, offer: PackedInt64Array, want: PackedInt64Array) -> Stri
 			return "p%d value off by %d (largest traded vp %d)" % [i, bal, mx]
 	return ""
 
-func _set(a: PackedInt64Array, i: int, r: int, v: int) -> void:
+## Returns the array with one cell set (packed arrays are values: callers assign the result back).
+func _put_at(a: PackedInt64Array, i: int, r: int, v: int) -> PackedInt64Array:
 	a[i * RES + r] = v
+	return a
 
 func test_citizens_barter_simple_swap(t) -> void:
 	var offer := _zeros(2)
 	var want := _zeros(2)
-	_set(offer, 0, Defs.Res.LOGS, 10)
-	_set(want, 0, Defs.Res.FOOD, 10)
-	_set(offer, 1, Defs.Res.FOOD, 10)
-	_set(want, 1, Defs.Res.LOGS, 10)
+	offer = _put_at(offer, 0, Defs.Res.LOGS, 10)
+	want = _put_at(want, 0, Defs.Res.FOOD, 10)
+	offer = _put_at(offer, 1, Defs.Res.FOOD, 10)
+	want = _put_at(want, 1, Defs.Res.LOGS, 10)
 	var b = _run(_ids([4, 9]), offer, want)
 	var d: PackedInt64Array = b.delta()
 	t.check(_verify(b, 2, offer, want) == "", "simple swap guarantees: %s" % _verify(b, 2, offer, want))
@@ -87,8 +89,8 @@ func test_citizens_barter_simple_swap(t) -> void:
 func test_citizens_barter_prices_zero_offer_and_want(t) -> void:
 	var offer := _zeros(2)
 	var want := _zeros(2)
-	_set(want, 0, Defs.Res.FOOD, 5)        # food wanted, nobody offers
-	_set(offer, 1, Defs.Res.STONE, 7)      # stone offered, nobody wants
+	want = _put_at(want, 0, Defs.Res.FOOD, 5)        # food wanted, nobody offers
+	offer = _put_at(offer, 1, Defs.Res.STONE, 7)      # stone offered, nobody wants
 	var b = _run(_ids([1, 2]), offer, want)
 	var vp: PackedInt64Array = b.market_vp()
 	t.check(vp[Defs.Res.FOOD] == int(DefsCit.BASE_VP[Defs.Res.FOOD]) * DefsCit.MARKET_MAX_BP / DefsCit.BP,
@@ -108,11 +110,11 @@ func test_citizens_barter_prices_zero_offer_and_want(t) -> void:
 func test_citizens_barter_shortage_order_and_news(t) -> void:
 	var offer := _zeros(3)
 	var want := _zeros(3)
-	_set(want, 0, Defs.Res.LOGS, 80)
-	_set(offer, 1, Defs.Res.LOGS, 30)
-	_set(want, 1, Defs.Res.FOOD, 40)       # deficit 40
-	_set(want, 2, Defs.Res.STONE, 50)      # deficit 50, ties with logs (80 - 30): logs (lower r) first
-	_set(offer, 0, Defs.Res.PLANKS, 60)
+	want = _put_at(want, 0, Defs.Res.LOGS, 80)
+	offer = _put_at(offer, 1, Defs.Res.LOGS, 30)
+	want = _put_at(want, 1, Defs.Res.FOOD, 40)       # deficit 40
+	want = _put_at(want, 2, Defs.Res.STONE, 50)      # deficit 50, ties with logs (80 - 30): logs (lower r) first
+	offer = _put_at(offer, 0, Defs.Res.PLANKS, 60)
 	var b = _run(_ids([1, 2, 3]), offer, want)
 	var sh: Array = b.shortage()
 	var order: Array = []
@@ -126,13 +128,13 @@ func test_citizens_barter_stall_participant(t) -> void:
 	# The public stall (id 0) sells food and buys logs; two families sell logs and want food and planks.
 	var offer := _zeros(3)
 	var want := _zeros(3)
-	_set(offer, 0, Defs.Res.FOOD, 50)
-	_set(want, 0, Defs.Res.LOGS, 40)
-	_set(offer, 1, Defs.Res.LOGS, 25)
-	_set(want, 1, Defs.Res.FOOD, 30)
-	_set(offer, 2, Defs.Res.LOGS, 25)
-	_set(want, 2, Defs.Res.FOOD, 10)
-	_set(want, 2, Defs.Res.PLANKS, 10)
+	offer = _put_at(offer, 0, Defs.Res.FOOD, 50)
+	want = _put_at(want, 0, Defs.Res.LOGS, 40)
+	offer = _put_at(offer, 1, Defs.Res.LOGS, 25)
+	want = _put_at(want, 1, Defs.Res.FOOD, 30)
+	offer = _put_at(offer, 2, Defs.Res.LOGS, 25)
+	want = _put_at(want, 2, Defs.Res.FOOD, 10)
+	want = _put_at(want, 2, Defs.Res.PLANKS, 10)
 	var b = _run(_ids([0, 5, 6]), offer, want)
 	t.check(_verify(b, 3, offer, want) == "", "stall guarantees: %s" % _verify(b, 3, offer, want))
 	var d: PackedInt64Array = b.delta()
@@ -141,11 +143,11 @@ func test_citizens_barter_stall_participant(t) -> void:
 func test_citizens_barter_own_offer_and_want_net(t) -> void:
 	var offer := _zeros(2)
 	var want := _zeros(2)
-	_set(offer, 0, Defs.Res.LOGS, 10)
-	_set(want, 0, Defs.Res.LOGS, 4)        # nets to an offer of 6
-	_set(want, 0, Defs.Res.STONE, 20)
-	_set(offer, 1, Defs.Res.STONE, 20)
-	_set(want, 1, Defs.Res.LOGS, 20)
+	offer = _put_at(offer, 0, Defs.Res.LOGS, 10)
+	want = _put_at(want, 0, Defs.Res.LOGS, 4)        # nets to an offer of 6
+	want = _put_at(want, 0, Defs.Res.STONE, 20)
+	offer = _put_at(offer, 1, Defs.Res.STONE, 20)
+	want = _put_at(want, 1, Defs.Res.LOGS, 20)
 	var b = _run(_ids([1, 2]), offer, want)
 	var d: PackedInt64Array = b.delta()
 	t.check(d[Defs.Res.LOGS] >= -6, "gives at most its net offer: %d" % d[Defs.Res.LOGS])

@@ -20,7 +20,8 @@ extends RefCounted
 ## a building, not a path or road, not in a Reserve, not in a zone that forbids the kind; a farm only on soil; the
 ## 1-tile ring round the footprint holds no building (the gap rule) and the footprint does not plug a 1-tile lane
 ## (impassable ground on two opposite sides).
-## Budget units (<= PLAN_CHEAP_PER_TICK a tick): one building read, one 8-tile patch row or one candidate.
+## Budget units (<= PLAN_CHEAP_PER_TICK a tick): one building read, one 8-tile patch row, or PLAN_SCAN_COST for one
+## candidate (its ~60 host reads).
 ## Save: the whole in-flight state is saved (queue, head scratch, kept candidates), so a loaded game continues the
 ## search exactly where it stopped.
 
@@ -192,11 +193,14 @@ func step(tick: int) -> void:
 			if _pc >= units:
 				_after_patch()
 		elif _state == St.SCAN:
-			while _used < DefsCit.PLAN_CHEAP_PER_TICK and _d <= _dmax:
+			# A candidate costs PLAN_SCAN_COST units (about 60 host reads, vs 8 for a patch row).
+			while _used + DefsCit.PLAN_SCAN_COST <= DefsCit.PLAN_CHEAP_PER_TICK and _d <= _dmax:
 				_scan_one()
-				_used += 1
+				_used += DefsCit.PLAN_SCAN_COST
 			if _d > _dmax:
 				_after_scan()
+			else:
+				break     # this tick's budget is spent
 		else:
 			if not full_ok:
 				break
