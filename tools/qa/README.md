@@ -152,3 +152,18 @@ zoom, right / left click). Only research_queue remove/clear (and unknown types) 
   - orders (Shift+click a colonist, right click a gatherable tile, Esc), Esc -> Save & Quit to Title ->
     Singleplayer -> the world row -> Play Selected World, then checks the loaded tick and that time runs (QA-2's
     frozen-load bug).
+
+## progress.gd, soak.gd, screens.gd (QA run 1, 12-06)
+
+Each script's header is its manual (args, output, judge line). Results of run 1: `~/.claude/engineering/project-colony/qa/QA-run-1.md`.
+
+- `progress.gd` (headless, Q3): new world -> stages 1-3 with the S3Player, a milestone line per event, the whole tech tree,
+  one road, stuck diagnosis, determinism (same seed twice) and a save/load round trip mid stage 3. Judge by `PROGRESS ...`.
+  `<godot> --headless --path . -s tools/qa/progress.gd -- --seeds=1,7,11 --diff=chill --cap=180 --out=qa_out/progress`
+  (cloud: `cloud_progress.sh`). Writes only to `--out`, never to `user://`.
+- `soak.gd` (Q5): `--mode=sim` headless as fast as it steps, or `--mode=game` (main scene, views alive; xvfb + opengl3 or
+  `--headless`) with `--tpf` extra ticks a frame; `--sandbox=1` = Developed town; `--prof=1` = slowest-tick breakdown.
+  Per-day csv/json rows + an error tally of every ERROR / SCRIPT ERROR / WARNING. Judge by `SOAK END ...`
+  (cloud: `cloud_soak.sh`). Game mode creates a world "QA soak s<seed>" in `user://` (delete it after a local run).
+- `screens.gd` (windowed only, Q2-lite): every screen at 1280x720, 1366x768, 1920x1080 for `--world=s1|s3|sandbox`
+  (cloud: `cloud_screens.sh`). Creates a world "QA Stage1" / "QA Stage3" / "QA Sandbox" in `user://`.
