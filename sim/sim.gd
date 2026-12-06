@@ -279,7 +279,7 @@ func _apply(cmd: Dictionary) -> void:
 			var x := int(cmd.get("x", 0))
 			var y := int(cmd.get("y", 0))
 			if placement_error(kind, x, y) == "":
-				colony.place(kind, x, y)
+				colony.place_checked(kind, x, y)   # (Sim.placement_error ran Colony's check: simfix4-spikes)
 		"cancel":
 			colony.cancel(int(cmd.get("id", 0)))
 		"workers":

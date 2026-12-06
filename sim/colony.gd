@@ -490,6 +490,11 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 func place(kind: String, x: int, y: int) -> int:
 	if placement_error(kind, x, y) != "":
 		return 0
+	return place_checked(kind, x, y)
+
+## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
+## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
+func place_checked(kind: String, x: int, y: int) -> int:
 	var b := _new_building(kind, x, y)
 	for t in footprint(b):
 		var p := Defs.key_tile(t)

@@ -154,7 +154,7 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 	# the heap popped the least (f, push number), and a bucket read front to back gives the same node in the same
 	# order (a bucket only gets later pushes appended). Passability is read from the chunk bytes and `blocked`
 	# directly (world.passable's own reads, without its five calls per tile). Same expansions, same paths
-	# (tests/test_simfix4_spikes.gd checks it against the old search); ~1.6x faster per node (laptop).
+	# (tests/test_simfix4_spikes.gd checks it against the old search); ~1.8x faster per node (laptop).
 	if _bkg.size() < 1024:
 		_bk.resize(1024)
 		_bkg.resize(1024)
@@ -178,13 +178,18 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 	var cb := PackedByteArray()
 	var ox0 := sx - HALF
 	var oy0 := sy - HALF
+	var qa: Array = _bk[cur]            # the bucket being read (f = cur) and its read position
+	var qh := 0
 	while live > 0:
-		var bh: int = _bkh[cur] if _bkg[cur] == gen else 0
-		while _bkg[cur] != gen or bh >= (_bk[cur] as Array).size():
+		while qh >= qa.size():
+			_bkh[cur] = qh
 			cur += 1
-			bh = _bkh[cur] if _bkg[cur] == gen else 0
-		var node: int = _bk[cur][bh]
-		_bkh[cur] = bh + 1
+			while _bkg[cur] != gen:
+				cur += 1
+			qa = _bk[cur]
+			qh = _bkh[cur]
+		var node: int = qa[qh]
+		qh += 1
 		live -= 1
 		if _closed[node] == gen:
 			continue
@@ -251,10 +256,16 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 			var hx := absi(ax - (cx + _DX8[i] - HALF))
 			var hy := absi(ay - (cy + _DY8[i] - HALF))
 			var f := ng + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
-			_bpush(f, nn, gen)
+			if f < _bkg.size() and _bkg[f] == gen:
+				(_bk[f] as Array).append(nn)
+			else:
+				_bpush(f, nn, gen)
 			live += 1
-			if f < cur:
+			if f < cur:                     # (never with this heuristic: f never drops along a path)
+				_bkh[cur] = qh
 				cur = f
+				qa = _bk[cur]
+				qh = _bkh[cur]
 	last_expanded = expanded
 	return null
 

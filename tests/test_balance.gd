@@ -225,6 +225,23 @@ class Player extends RefCounted:
 	var fail_cats := {}        # simfix3: the 3 slowest sim steps, each with what ran in it (paths, chunks generated, ...)
 	var _pop := 0
 
+	var calib_us := 0            # simfix4-spikes: a fixed GDScript workload's usec (runner speed: shared runners vary 2x)
+
+	## A fixed mix of the sim's GDScript work (dictionary and array reads/writes, integer math): its time measures
+	## the runner, so worst steps from different cloud jobs can be compared.
+	static func _calib() -> int:
+		var t0 := Time.get_ticks_usec()
+		var d := {}
+		var a := PackedInt32Array()
+		a.resize(4096)
+		var acc := 0
+		for i in 200000:
+			var k := (i * 7919) & 4095
+			d[k] = i
+			a[k] = a[(k + 1) & 4095] + i
+			acc += int(d.get((k * 3) & 4095, 0)) & 7
+		return Time.get_ticks_usec() - t0 + (acc & 0)
+
 	static func _delta(now: PackedInt32Array, was: PackedInt32Array) -> Array:
 		var out: Array = []
 		for i in now.size():
@@ -239,6 +256,7 @@ class Player extends RefCounted:
 		Pathfind.diag = OS.get_environment("COLONY_BALANCE_DIAG") == "1"
 		Colony.prof_on = true       # simfix4: worst steps say which part of colony.step ran long
 		Sim.prof_on = true          # simfix4-spikes: ... and which part of Sim.step
+		calib_us = _calib()
 		_pop = s.colony.population()
 
 	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
@@ -375,6 +393,7 @@ class Player extends RefCounted:
 		out["rebuilt"] = rebuilt
 		out["xstore"] = extra_storage
 		out["prof_ms"] = [us_think / 1000, us_hero / 1000, us_step / 1000, us_step_max / 1000]
+		out["calib_us"] = calib_us
 		out["hero_pf"] = [hero_paths, hero_fails, us_hero_path / 1000]
 		out["fail_cats"] = fail_cats
 		# Hunter: meals hunted per daylight minute / meals the starting colony eats per minute.
