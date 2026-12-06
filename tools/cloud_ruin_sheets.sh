@@ -10,5 +10,7 @@ mkdir -p shots
 $G --headless --path . --import >/dev/null 2>&1
 echo "== ruin sheets (headless)"
 $G --headless --path . -s tools/civ_sheet.gd -- --out=shots --ruins${1:+=$1} "${@:2}" 2>&1 \
-	| grep -E "DERELICT|wrote|missing|SCRIPT ERROR|^ERROR|Parse Error"
+	| grep -E -A2 "DERELICT|AREA|wrote|missing|SCRIPT ERROR|^ERROR|Parse Error" | grep -v "^--$" | head -120
+echo "== tests/test_ruin_art.gd (headless, alone)"
+COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_ruin_art $G --headless --path . -s tests/run_tests.gd 2>&1 	| grep -E -A3 "^(PASS|FAIL|SKIP)|SCRIPT ERROR|passed," | grep -v "^--$" | head -80
 ls -la shots

@@ -446,6 +446,14 @@ func _ruin_sheet(st: int, out: String, k: int, roles: PackedStringArray, techs: 
 		var dsrc: Image = d["image"]
 		var mb := dsrc.get_data().size() / 1048576.0
 		print("DERELICT %s tech %d: %.1f ms, atlas %dx%d, %.2f MB, %d sprites" % [id, t, d["ms"], dsrc.get_width(), dsrc.get_height(), mb, d["sprites"].size()])
+		var area := {}
+		var tot := 0
+		for sn: String in d["sprites"]:
+			var rs: Vector2i = (d["sprites"][sn]["rect"] as Rect2i).size
+			var grp := sn.get_slice("/", 0) if sn.get_slice_count("/") < 3 or not CD.ROLE_SIZE.has(sn.get_slice("/", 0)) else sn.get_slice("/", 2).rstrip("0123456789")
+			area[grp] = int(area.get(grp, 0)) + (rs.x + 4) * (rs.y + 4)
+			tot += (rs.x + 4) * (rs.y + 4)
+		print("  AREA %s tech %d: fill %.0f%% %s" % [id, t, 100.0 * tot / (dsrc.get_width() * dsrc.get_height()), str(area)])
 		_dstats.append([float(d["ms"]), mb])
 		var dimg: Image = dsrc.duplicate()
 		dimg.clear_mipmaps()
