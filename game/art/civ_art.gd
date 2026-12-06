@@ -1,0 +1,2797 @@
+extends RefCounted
+## Other civilizations' art (lane civs, 2026-12-05): one sprite atlas per art style (CD.STYLES).
+## Humans (timber, stone, brick, adobe) differ by building material and roof form; aliens (hive, crystal,
+## spore) by shape and material (chitin pods/domes/termite spires, faceted crystal, fungal caps on stalks).
+## House style (palette.gd header): 32 px per tile, 1 px INK outline round every part (so parts get the
+## Tiny-Swords internal part lines), light from the top-left, 3-4 tone hue-shifted cel ramps, SHADOW.
+##
+## Contract
+##   build_style(style) -> {"image": Image (RGBA8 atlas, mipmaps), "sprites": {name: {"rect": Rect2i (atlas),
+##     "origin": Vector2i, "windows": [Rect2i], "smoke": [Vector2i], "lights": [Vector2i]}}, "ms": float}
+##     Pure + deterministic (Image only, own integer hashing): safe on a worker thread.
+##   get_style(style) -> the same dict + "tex": ImageTexture (mipmapped); main-thread cache, built lazily.
+##   origin / windows / smoke / lights are sprite-local px (the sprite rect's top-left = (0, 0)).
+## Names (every style has all of them):
+##   "<role>/<tech>"  every CD.ROLES role x tech 0..CD.TECH_MAX. Footprint = CD.ROLE_SIZE[role] tiles;
+##                    origin = bottom-centre of the footprint; roofs/spires rise above; soft shadow baked in.
+##   "wall/<k>/h|v|post"  k = 1..CD.WALL_KINDS (fence, palisade, stone wall, great wall). One tile each,
+##                    origin = bottom-centre of the tile. The wall runs along the tile's centre line:
+##                    h = 32 px wide, tiles seamlessly side by side (columns 0-15 / 16-31 are the W / E
+##                    half: draw a half where a run ends at a post); v = narrow, its strip covers the
+##                    tile's 32 rows raised by the wall height plus the end face below (the next tile
+##                    south covers that face), so runs tile seamlessly; post = pillar centred on the tile.
+##   "prop/<p>"       every CD.PROPS prop, 1 tile, origin bottom-centre.
+##   "ground/road|road2|plaza|field/0|field/1|field/2"  32x32 tileable, origin (0, 0); the atlas
+##                    gutter round them repeats the tile (mipmaps stay seamless).
+##   "person/<v>/<f>" v 0..2 variants, f 0..1 walk frames, ~13x20, facing right, origin = feet.
+
+const CD = preload("res://sim/civs/civ_defs.gd")
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+
+const CW := 140          # building canvas (fits the 4x3 hall + margins); sprites are cropped afterwards
+const CH := 200
+const GB := 191          # ground line on the building canvas = the footprint's bottom row
+const ML := 6            # footprint left edge on the building canvas
+const PAD := 4           # atlas gutter (mipmaps never bleed between sprites)
+const SEED := 4219
+const CLEAR := Color(0, 0, 0, 0)
+
+# --- Extra ramps (dark -> light, hue-shifted like palette.gd) --------------------------------------
+const SLATE := [Color("#1f2438"), Color("#323b57"), Color("#4b5878"), Color("#6f83a3"), Color("#a6bad0")]
+const BRICK := [Color("#3d1a2b"), Color("#6c2932"), Color("#9a3c37"), Color("#c25a44"), Color("#e08a62")]
+const TERRA := [Color("#4d2130"), Color("#8a3b2e"), Color("#c4643a"), Color("#e8914c"), Color("#f8c07c")]
+const MUD := [Color("#4a2628"), Color("#7a3f34"), Color("#a86046"), Color("#cc8b5e"), Color("#e8b483")]
+const ADOBE := [Color("#6b4334"), Color("#a26a4b"), Color("#cf9a66"), Color("#e9c189"), Color("#f8e2b2")]
+const WASH := [Color("#7d7488"), Color("#b5adb4"), Color("#e2d9cc"), Color("#faf3e4"), Color("#fffbf2")]
+const HIDE := [Color("#4a2c2c"), Color("#7b5039"), Color("#a97b52"), Color("#d2a772"), Color("#eed39e")]
+const WSTONE := [Color("#3b3445"), Color("#5f5862"), Color("#8a827f"), Color("#b3a99c"), Color("#d8cfbe")]
+const TEAL := [Color("#163448"), Color("#1f5a72"), Color("#2f8a98"), Color("#5cc0b8"), Color("#a8e8d2")]
+const GREEN := [Color("#1e3a34"), Color("#2c5a3a"), Color("#3f7e3e"), Color("#5fa24a"), Color("#9ccc5a")]
+const CHITIN := [Color("#1b1030"), Color("#352052"), Color("#55357e"), Color("#8a5bc4"), Color("#bb98e8")]
+const CHITIN_GLOW := [Color("#2f6a2a"), Color("#6fc040"), Color("#b6f060"), Color("#efffb0")]
+const CRYSTAL := [Color("#15384f"), Color("#1d6580"), Color("#2e9fb0"), Color("#4fd1d9"), Color("#a6f2ee"), Color("#effffb")]
+const CRYSTAL_GLOW := [Color("#2e8fb0"), Color("#6fe3ec"), Color("#c4fbf8"), Color("#ffffff")]
+const ROCK := [Color("#231f33"), Color("#3a3350"), Color("#574d6a"), Color("#7a6e88"), Color("#a596a8")]
+const CAP := [Color("#55201f"), Color("#93441f"), Color("#c46f26"), Color("#e0a030"), Color("#f6d277")]
+const STALK := [Color("#5e4f58"), Color("#9a8a85"), Color("#cdbfa8"), Color("#efe5cd"), Color("#fffaea")]
+const SPORE_GLOW := [Color("#8a5a8a"), Color("#e07ab0"), Color("#ffb0d8"), Color("#ffe8f4")]
+
+static var _cache := {}
+
+## Main-thread cache: the style's atlas as an ImageTexture plus build_style()'s dict. Lazy.
+static func get_style(style: int) -> Dictionary:
+	if _cache.has(style):
+		return _cache[style]
+	var d := build_style(style)
+	d["tex"] = ImageTexture.create_from_image(d["image"])
+	_cache[style] = d
+	return d
+
+## Pure: builds every sprite of one style into one mipmapped atlas (see the header for the contract).
+static func build_style(style: int) -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var c := _ctx(style)
+	_buildings(c)
+	_walls(c)
+	_props(c)
+	_grounds(c)
+	_people(c)
+	var out := _pack(c)
+	out["ms"] = (Time.get_ticks_usec() - t0) / 1000.0
+	return out
+
+# --- Context ------------------------------------------------------------------------------------------
+
+static func _ctx(style: int) -> Dictionary:
+	var st: Dictionary = CD.STYLES[clampi(style, 0, CD.STYLES.size() - 1)]
+	return {
+		"s": style, "id": st["id"], "alien": st["species"] == "alien", "seed": SEED + style * 7919,
+		"acc": _ramp_from(int(st["map"])),
+		"im": Px.img(CW, CH), "sl": _filled(BIG), "sr": _filled(-BIG), "sy": [BIG, -1] as Array[int],
+		"bb": Rect2i(), "pats": {},
+		"win": [], "smoke": [], "lights": [], "out": {}, "ground": {},
+	}
+
+static func _filled(v: int) -> Array[int]:
+	var a: Array[int] = []
+	a.resize(CH)
+	a.fill(v)
+	return a
+
+## 4-tone accent ramp from a 0xRRGGBB colour: darker tones lean cool (purple), lighter ones warm.
+static func _ramp_from(hex: int) -> Array:
+	var b := Color8((hex >> 16) & 255, (hex >> 8) & 255, hex & 255)
+	var out := []
+	for k in [-2, -1, 0, 1]:
+		var h := b.h
+		var s := b.s
+		var v := b.v
+		if k < 0:
+			h = _hue_toward(h, 0.75, 0.05 * -k)
+			v *= 1.0 + 0.24 * k
+			s = minf(s * (1.0 - 0.06 * k), 1.0)
+		elif k > 0:
+			h = _hue_toward(h, 0.14, 0.04)
+			v = minf(v * 1.2, 1.0)
+			s *= 0.78
+		out.append(Color.from_hsv(h, s, v))
+	return out
+
+static func _hue_toward(h: float, target: float, amt: float) -> float:
+	var d := fposmod(target - h + 0.5, 1.0) - 0.5
+	return fposmod(h + clampf(d, -amt, amt), 1.0)
+
+## Own string hash (Godot's hash() may change between versions).
+static func _sh(s: String) -> int:
+	var h := 7
+	for i in s.length():
+		h = (h * 31 + s.unicode_at(i)) & 0xffffff
+	return h
+
+static func _hv(c: Dictionary, a: int, b: int = 0) -> int:
+	return Px.hash3(a, b, c["seed"])
+
+# --- Canvas primitives (all draw on c.im and grow the sprite bounds c.bb) ---------------------------------
+
+static func _grow(c: Dictionary, r: Rect2i) -> void:
+	var b: Rect2i = c["bb"]
+	c["bb"] = r if b.size.x <= 0 else b.merge(r)
+
+static func _r(c: Dictionary, x: int, y: int, w: int, h: int, col: Color) -> void:
+	if w > 0 and h > 0:
+		c["im"].fill_rect(Rect2i(x, y, w, h), col)
+		_grow(c, Rect2i(x, y, w, h))
+
+## Rect with a 1 px INK outline (4-neighbour, like Px.outline).
+static func _ri(c: Dictionary, x: int, y: int, w: int, h: int, col: Color) -> void:
+	_r(c, x - 1, y, w + 2, h, P.INK)
+	_r(c, x, y - 1, w, h + 2, P.INK)
+	_r(c, x, y, w, h, col)
+
+static func _px(c: Dictionary, x: int, y: int, col: Color) -> void:
+	_r(c, x, y, 1, 1, col)
+
+## Line of width w (w > 1 = a parallelogram), one fill per row.
+static func _ln(c: Dictionary, x0: int, y0: int, x1: int, y1: int, col: Color, w: int = 1) -> void:
+	_mline(c, x0, y0, x1, y1, w)
+	_paint(c, col, 0, false)
+
+static func _mline(c: Dictionary, x0: int, y0: int, x1: int, y1: int, w: int = 1) -> void:
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	if y0 > y1:
+		var t := x0
+		x0 = x1
+		x1 = t
+		t = y0
+		y0 = y1
+		y1 = t
+	var h0 := (w - 1) / 2
+	var dx := x1 - x0
+	var dy := y1 - y0
+	var steep := absi(dx) <= dy
+	var ya := maxi(y0 - h0, 0)
+	var yb := mini(y1 + w - h0, CH)
+	var kx := float(dx) / maxi(dy, 1)
+	for y in range(ya, yb):
+		var a: int
+		var b: int
+		if steep:
+			var x := x0 + roundi(kx * (clampi(y, y0, y1) - y0))
+			a = x - h0
+			b = x - h0 + w
+		else:
+			var yc := clampi(y, y0, y1)
+			var lo := mini(x0, x1)
+			var hi := maxi(x0, x1)
+			if dy > 0:
+				var p := x0 + kx * (yc - 0.5 - y0)
+				var q := x0 + kx * (yc + 0.5 - y0)
+				lo = clampi(roundi(minf(p, q)), mini(x0, x1), maxi(x0, x1))
+				hi = clampi(roundi(maxf(p, q)), mini(x0, x1), maxi(x0, x1))
+			a = lo - h0
+			b = hi + 1 + w - 1 - h0
+		if a < L[y]:
+			L[y] = a
+		if b > R[y]:
+			R[y] = b
+	if yb > ya:
+		Y[0] = mini(Y[0], ya)
+		Y[1] = maxi(Y[1], yb - 1)
+
+static func _el(c: Dictionary, cx: float, cy: float, rx: float, ry: float, col: Color) -> void:
+	Px.ellipse(c["im"], cx, cy, rx, ry, col)
+	_grow(c, Rect2i(floori(cx - rx) - 1, floori(cy - ry) - 1, ceili(rx * 2) + 3, ceili(ry * 2) + 3))
+
+## Pattern rect copied straight from the style's pattern sheet (no outline).
+static func _pr(c: Dictionary, x: int, y: int, w: int, h: int, kind: String, tone: int = 0) -> void:
+	if w > 0 and h > 0:
+		c["im"].blit_rect(_pat(c, kind, tone), Rect2i(x, y, w, h), Vector2i(x, y))
+		_grow(c, Rect2i(x, y, w, h))
+
+## Bevelled block of a material: INK outline, mid pattern, lit left column, dark right columns.
+static func _block(c: Dictionary, x: int, y: int, w: int, h: int, kind: String, eave: int = 0) -> void:
+	_r(c, x - 1, y, w + 2, h, P.INK)
+	_r(c, x, y - 1, w, h + 2, P.INK)
+	_pr(c, x, y, w, h, kind, 0)
+	_pr(c, x, y, 1, h, kind, 1)
+	_pr(c, x + w - 2, y, 2, h, kind, -1)
+	if eave > 0:
+		_pr(c, x, y, w, eave, kind, -1)
+
+# --- Shapes as row spans: add shapes (union = per-row min/max), then _paint() fills them -------------------
+# (pattern or colour, optional 1 px INK rim = 4-neighbour dilation). One fill per row: much faster than
+# Px.poly / blit_rect_mask in GDScript. Every shape used is convex per row, or a union that stays so.
+
+const BIG := 1 << 20
+
+## Span state: c.sl / c.sr = per-row [left, right) (Array[int], shared by reference), c.sy = [y0, y1].
+static func _span(c: Dictionary, y: int, a: int, b: int) -> void:
+	if y < 0 or y >= CH or b <= a:
+		return
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	if a < L[y]:
+		L[y] = a
+	if b > R[y]:
+		R[y] = b
+	if y < Y[0]:
+		Y[0] = y
+	if y > Y[1]:
+		Y[1] = y
+
+static func _mrect(c: Dictionary, x: int, y: int, w: int, h: int) -> void:
+	if w <= 0:
+		return
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	var ya := maxi(y, 0)
+	var yb := mini(y + h, CH)
+	for yy in range(ya, yb):
+		if x < L[yy]:
+			L[yy] = x
+		if x + w > R[yy]:
+			R[yy] = x + w
+	if yb > ya:
+		Y[0] = mini(Y[0], ya)
+		Y[1] = maxi(Y[1], yb - 1)
+
+static func _mpoly(c: Dictionary, pts: PackedVector2Array) -> void:
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	var n := pts.size()
+	for i in n:
+		var a := pts[i]
+		var b := pts[(i + 1) % n]
+		if a.y == b.y:
+			continue
+		if a.y > b.y:
+			var t := a
+			a = b
+			b = t
+		var k := (b.x - a.x) / (b.y - a.y)
+		var ya := maxi(ceili(a.y - 0.5), 0)
+		var yb := mini(ceili(b.y - 0.5), CH)
+		var x := a.x + (ya + 0.5 - a.y) * k
+		for y in range(ya, yb):
+			var xi := roundi(x)
+			if xi < L[y]:
+				L[y] = xi
+			if xi > R[y]:
+				R[y] = xi
+			x += k
+		if yb > ya:
+			Y[0] = mini(Y[0], ya)
+			Y[1] = maxi(Y[1], yb - 1)
+
+static func _mell(c: Dictionary, cx: float, cy: float, rx: float, ry: float) -> void:
+	if rx <= 0.0 or ry <= 0.0:
+		return
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	var ya := maxi(floori(cy - ry), 0)
+	var yb := mini(ceili(cy + ry) + 1, CH)
+	for y in range(ya, yb):
+		var dy := (y + 0.5 - cy) / ry
+		if absf(dy) > 1.0:
+			continue
+		var hw := rx * sqrt(1.0 - dy * dy)
+		var a := roundi(cx - hw)
+		var b := roundi(cx + hw)
+		if b <= a:
+			continue
+		L[y] = mini(L[y], a)
+		R[y] = maxi(R[y], b)
+		Y[0] = mini(Y[0], y)
+		Y[1] = maxi(Y[1], y)
+
+## Upper half of an ellipse standing on the line y = by (a dome).
+static func _mhalf(c: Dictionary, cx: float, by: float, rx: float, ry: float) -> void:
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	var ya := maxi(floori(by - ry), 0)
+	var yb := mini(roundi(by), CH)
+	for y in range(ya, yb):
+		var dy := (by - (y + 0.5)) / ry
+		if dy > 1.0:
+			continue
+		var hw := rx * sqrt(1.0 - dy * dy)
+		var a := roundi(cx - hw)
+		var b := roundi(cx + hw)
+		if b <= a:
+			continue
+		L[y] = mini(L[y], a)
+		R[y] = maxi(R[y], b)
+		Y[0] = mini(Y[0], y)
+		Y[1] = maxi(Y[1], y)
+
+## Fill the spans: optional 1 px INK rim, then a pattern kind (String) or a Color. Clears the spans.
+## One pass: row y gets its INK span (rows y-1..y+1 dilated), then its fill; row y-1 is reset after.
+static func _paint(c: Dictionary, src, tone: int = 0, ink: bool = true) -> void:
+	var L: Array[int] = c["sl"]
+	var R: Array[int] = c["sr"]
+	var Y: Array[int] = c["sy"]
+	var y0 := Y[0]
+	var y1 := Y[1]
+	if y1 < y0:
+		return
+	var im: Image = c["im"]
+	var pat: Image = _pat(c, src, tone) if src is String else null
+	var col: Color = P.INK if pat != null else src
+	var xa := BIG
+	var xb := -BIG
+	var ya := maxi(y0 - 1, 0) if ink else y0
+	var yb := mini(y1 + 2, CH) if ink else y1 + 1
+	for y in range(ya, yb):
+		var l := L[y]
+		var r := R[y]
+		if ink:
+			var a := l - 1 if r > l else BIG
+			var b := r + 1 if r > l else -BIG
+			if y > 0 and R[y - 1] > L[y - 1]:
+				a = mini(a, L[y - 1])
+				b = maxi(b, R[y - 1])
+			if y + 1 < CH and R[y + 1] > L[y + 1]:
+				a = mini(a, L[y + 1])
+				b = maxi(b, R[y + 1])
+			if b > a:
+				im.fill_rect(Rect2i(a, y, b - a, 1), P.INK)
+			if y > y0:
+				L[y - 1] = BIG
+				R[y - 1] = -BIG
+		if r > l:
+			if pat != null:
+				im.blit_rect(pat, Rect2i(l, y, r - l, 1), Vector2i(l, y))
+			else:
+				im.fill_rect(Rect2i(l, y, r - l, 1), col)
+			if l < xa:
+				xa = l
+			if r > xb:
+				xb = r
+		if not ink:
+			L[y] = BIG
+			R[y] = -BIG
+	if ink:
+		L[y1] = BIG
+		R[y1] = -BIG
+	Y[0] = BIG
+	Y[1] = -1
+	if xb > xa:
+		_grow(c, Rect2i(xa - 1, y0 - 1, xb - xa + 2, y1 - y0 + 3))
+
+## Ragged straw ends hanging below an eave (thatch / turf / reed): teeth replace the eave's INK line.
+static func _fringe(c: Dictionary, x0: int, x1: int, y: int, kind: String) -> void:
+	var key := "fringe_" + kind
+	if not c["pats"].has(key):
+		var f := Px.img(CW, 3)
+		var lo: Color = _ramp(c, kind)[1]
+		for x in CW:
+			var h := Px.hash3(x, 5, c["seed"]) % 5
+			if h == 0:
+				continue
+			f.set_pixel(x, 0, lo)
+			if h >= 3:
+				f.set_pixel(x, 1, lo)
+				f.set_pixel(x, 2, P.INK)
+			else:
+				f.set_pixel(x, 1, P.INK)
+		c["pats"][key] = f
+	x0 = maxi(x0, 0)
+	x1 = mini(x1, CW)
+	if x1 > x0:
+		c["im"].blend_rect(c["pats"][key], Rect2i(x0, 0, x1 - x0, 3), Vector2i(x0, y))
+		_grow(c, Rect2i(x0, y, x1 - x0, 3))
+
+static func _pv(a: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in range(0, a.size(), 2):
+		out.append(Vector2(a[i], a[i + 1]))
+	return out
+
+## Cone silhouette (apex + the front half of its base ellipse), or a slice of it (u0..u1 in -1..1).
+static func _cone_pts(cx: float, ay: float, by: float, rx: float, ry: float, u0: float = -1.0, u1: float = 1.0) -> PackedVector2Array:
+	var pts := PackedVector2Array([Vector2(cx + (u0 + u1) * 0.5 * rx * 0.08, ay)])
+	for i in 9:
+		var u := lerpf(u0, u1, i / 8.0)
+		pts.append(Vector2(cx + u * rx, by + ry * sqrt(maxf(1.0 - u * u, 0.0))))
+	return pts
+
+# --- Patterns: one canvas-sized sheet per (material, tone), tiled from a small periodic tile -------------
+
+static func _ramp(c: Dictionary, kind: String) -> Array:
+	match kind:
+		"plaster": return P.CANVAS
+		"wash": return WASH
+		"logs": return P.WOOD
+		"planks", "shingle": return P.PLANK
+		"dshingle": return P.WOOD
+		"stone", "ashlar", "cobble": return P.STONE if c["id"] == "stone" else WSTONE
+		"brick": return BRICK
+		"mudbrick", "mud": return MUD
+		"adobe": return ADOBE
+		"thatch", "reed": return P.THATCH
+		"slate": return SLATE
+		"tile": return TERRA
+		"hide": return HIDE
+		"turf": return GREEN
+		"chitin", "plates": return CHITIN
+		"crystal": return CRYSTAL
+		"rock": return ROCK
+		"cap": return CAP
+		"stalk", "gill": return STALK
+		"acc": return c["acc"]
+		"teal": return TEAL
+		"wood": return P.WOOD
+		"metal": return P.METAL
+	return P.STONE
+
+static func _pat(c: Dictionary, kind: String, tone: int) -> Image:
+	var key := "%s%d" % [kind, tone]
+	if c["pats"].has(key):
+		return c["pats"][key]
+	var t := _tile(c, kind, tone)
+	var p := Px.img(CW, CH)
+	var tw := t.get_width()
+	var th := t.get_height()
+	var src := Rect2i(0, 0, tw, th)
+	var row := 0
+	for y in range(0, CH, th):
+		var sx := -((row * 7) % tw) if kind == "stone" or kind == "rock" else 0
+		for x in range(sx, CW, tw):
+			p.blit_rect(t, src, Vector2i(x, y))
+		row += 1
+	c["pats"][key] = p
+	return p
+
+static func _tile(c: Dictionary, kind: String, tone: int) -> Image:
+	var R: Array = _ramp(c, kind)
+	var n := R.size()
+	var b := clampi(2 + tone, 0, n - 1)
+	var hi: Color = R[mini(b + 1, n - 1)]
+	var md: Color = R[b]
+	var lo: Color = R[maxi(b - 1, 0)]
+	var lo2: Color = R[maxi(b - 2, 0)]
+	var sd: int = _sh(kind) + c["seed"]
+	var im: Image
+	match kind:
+		"plaster", "wash", "adobe", "mud":
+			im = Px.img(32, 16)
+			im.fill(md)
+			for i in 7:
+				var h := Px.hash3(i, 1, sd)
+				im.fill_rect(Rect2i(h % 32, (h >> 5) % 16, 2 + (h >> 9) % 4, 1), hi if i < 4 else lo)
+		"logs":
+			im = Px.img(32, 12)
+			im.fill(md)
+			for r in 2:
+				var y := r * 6
+				im.fill_rect(Rect2i(0, y, 32, 1), hi)
+				im.fill_rect(Rect2i(0, y + 1, 32, 1), R[mini(b + 1, n - 1)].lerp(md, 0.5))
+				im.fill_rect(Rect2i(0, y + 4, 32, 1), lo)
+				im.fill_rect(Rect2i(0, y + 5, 32, 1), P.INK_SOFT)
+				var jx := 9 + r * 14
+				im.fill_rect(Rect2i(jx, y, 1, 5), P.INK_SOFT)
+				im.fill_rect(Rect2i(jx + 1, y + 1, 2, 3), hi)
+				im.fill_rect(Rect2i((jx + 12) % 32, y + 2, 2, 1), lo)
+		"planks":
+			im = Px.img(16, 16)
+			im.fill(md)
+			for k in 4:
+				im.fill_rect(Rect2i(k * 4, 0, 1, 16), P.INK_SOFT)
+				im.fill_rect(Rect2i(k * 4 + 1, 0, 1, 16), hi)
+				im.fill_rect(Rect2i(k * 4 + 1, (k * 5 + 3) % 16, 3, 1), lo)
+		"stone", "rock", "cobble":
+			im = Px.img(32, 18)
+			im.fill(lo2 if kind == "cobble" else P.INK_SOFT)
+			for r in 3:
+				var y := r * 6
+				var x := 0
+				var i := 0
+				while x < 32:
+					var h := Px.hash3(i, r, sd)
+					var w := 5 + h % 5
+					if 32 - (x + w) < 4:
+						w = 32 - x
+					var cc: Color = md if h % 5 > 1 else (lo if h % 5 == 0 else hi)
+					im.fill_rect(Rect2i(x, y, w - 1, 5), cc)
+					im.fill_rect(Rect2i(x, y, w - 1, 1), hi if cc != hi else R[mini(b + 2, n - 1)])
+					im.fill_rect(Rect2i(x, y, 1, 4), hi)
+					im.fill_rect(Rect2i(x + w - 2, y + 2, 1, 3), lo)
+					x += w
+					i += 1
+		"ashlar":
+			im = Px.img(32, 12)
+			im.fill(P.INK_SOFT)
+			for r in 2:
+				for k in 3:
+					var x := k * 16 - r * 8
+					var h := Px.hash3(k, r, sd)
+					var cc: Color = md if h % 4 != 0 else hi
+					for xx in [x, x + 24]:
+						im.fill_rect(Rect2i(xx, r * 6, 15, 5), cc)
+						im.fill_rect(Rect2i(xx, r * 6, 15, 1), hi if cc == md else R[mini(b + 2, n - 1)])
+						im.fill_rect(Rect2i(xx, r * 6 + 4, 15, 1), lo)
+		"brick", "mudbrick":
+			var bw := 8
+			var bh := 4 if kind == "brick" else 5
+			im = Px.img(bw * 4, bh * 2)
+			im.fill(lo2 if kind == "brick" else lo)
+			for r in 2:
+				for k in 5:
+					var x := k * bw - r * (bw / 2)
+					var h := Px.hash3(k, r, sd)
+					var cc: Color = md if h % 5 > 1 else (lo if h % 5 == 0 else hi)
+					im.fill_rect(Rect2i(x, r * bh, bw - 1, bh - 1), cc)
+					im.fill_rect(Rect2i(x, r * bh, bw - 1, 1), hi if cc != hi else R[mini(b + 2, n - 1)])
+		"thatch", "reed":
+			im = Px.img(32, 8)
+			im.fill(md)
+			for r in 2:
+				var y := r * 4
+				for k in 8:
+					var h := Px.hash3(k, r, sd)
+					var x := (k * 4 + r * 2 + h % 2) % 32
+					im.fill_rect(Rect2i(x, y + 1, 1, 3), lo)
+					im.fill_rect(Rect2i((x + 2) % 32, y, 1, 2), hi)
+				im.fill_rect(Rect2i(0, y + 3, 32, 1), lo)
+				for k in 5:
+					im.fill_rect(Rect2i((Px.hash3(k, r + 5, sd) % 30), y + 3, 2, 1), lo2)
+		"shingle", "dshingle", "slate", "tile":
+			var sw := 6 if kind != "tile" else 4
+			var rh := 4 if kind != "tile" else 5
+			im = Px.img(sw * 4, rh * 2)
+			im.fill(md)
+			for r in 2:
+				var y := r * rh
+				im.fill_rect(Rect2i(0, y + rh - 1, sw * 4, 1), lo2 if kind != "shingle" else lo)
+				im.fill_rect(Rect2i(0, y, sw * 4, 1), hi)
+				for k in 5:
+					var x := k * sw - (r * sw / 2 if kind != "tile" else 0)
+					var h := Px.hash3(k, r, sd)
+					if kind == "tile":
+						im.fill_rect(Rect2i(x, y, 1, rh - 1), hi)
+						im.fill_rect(Rect2i(x + 3, y, 1, rh - 1), lo)
+					else:
+						im.fill_rect(Rect2i(x, y, 1, rh - 1), lo)
+						if h % 4 == 0:
+							im.fill_rect(Rect2i(x + 1, y + 1, sw - 2, rh - 2), lo if h % 8 == 0 else hi)
+		"hide":
+			im = Px.img(24, 24)
+			im.fill(md)
+			for i in 6:
+				var h := Px.hash3(i, 2, sd)
+				im.fill_rect(Rect2i(h % 24, (h >> 5) % 24, 3 + h % 3, 2), hi if i % 2 == 0 else lo)
+			for k in range(0, 24, 3):
+				im.fill_rect(Rect2i(11, k, 1, 2), lo2)
+				im.fill_rect(Rect2i(k, 15, 2, 1), lo2)
+		"turf":
+			im = Px.img(16, 8)
+			im.fill(md)
+			for i in 8:
+				var h := Px.hash3(i, 3, sd)
+				im.fill_rect(Rect2i(h % 16, (h >> 4) % 8, 1, 2), hi if i % 2 == 0 else lo)
+		"chitin", "plates":
+			im = Px.img(32, 7)
+			im.fill(md)
+			im.fill_rect(Rect2i(0, 0, 32, 1), hi)
+			im.fill_rect(Rect2i(0, 1, 32, 1), md.lerp(hi, 0.5))
+			im.fill_rect(Rect2i(0, 5, 32, 1), lo)
+			im.fill_rect(Rect2i(0, 6, 32, 1), P.INK_SOFT)
+			for k in 3:
+				im.fill_rect(Rect2i(4 + k * 11, 2, 2, 1), hi)
+		"crystal":
+			im = Px.img(32, 32)
+			im.fill(md)
+			for k in 4:
+				Px.line(im, k * 8, 0, k * 8 + 16, 31, hi if k % 2 == 0 else lo)
+				Px.line(im, k * 8 - 32, 0, k * 8 - 16, 31, hi if k % 2 == 0 else lo)
+			im.set_pixel(5, 4, R[n - 1])
+			im.set_pixel(17, 15, R[n - 1])
+		"cap":
+			im = Px.img(24, 12)
+			im.fill(md)
+			for i in 6:
+				var h := Px.hash3(i, 4, sd)
+				im.fill_rect(Rect2i(h % 24, (h >> 5) % 12, 2 + h % 3, 1), hi if i % 3 != 0 else lo)
+		"stalk", "gill":
+			im = Px.img(16, 16)
+			im.fill(md)
+			for k in 4:
+				var x := k * 4 + 1
+				im.fill_rect(Rect2i(x, (k * 5) % 12, 1, 6), lo if kind == "stalk" else lo2)
+				if kind == "stalk":
+					im.fill_rect(Rect2i(x + 1, (k * 7 + 3) % 12, 1, 3), hi)
+		_:
+			im = Px.img(8, 8)
+			im.fill(md)
+			im.fill_rect(Rect2i(0, 0, 8, 1), hi)
+			im.fill_rect(Rect2i(0, 7, 8, 1), lo)
+	return im
+
+# --- Sprite emit + atlas ----------------------------------------------------------------------------------
+
+static func _shadow(c: Dictionary, x0: int, x1: int, by: int, depth: int) -> void:
+	var s := P.SHADOW
+	var a1 := s.a * 0.55
+	_rrect(c["im"], x0 + 3, by - depth, x1 - x0 + 2, depth + 5, 5.0, Color(s.r, s.g, s.b, a1))
+	_rrect(c["im"], x0 + 6, by - depth + 2, x1 - x0 - 4, depth + 1, 4.0, Color(s.r, s.g, s.b, a1 + s.a * 0.6 * (1.0 - a1)))
+	_grow(c, Rect2i(x0 + 3, by - depth, x1 - x0 + 2, depth + 5))
+
+static func _rrect(im: Image, x: int, y: int, w: int, h: int, rad: float, col: Color) -> void:
+	var full := Rect2i(0, 0, im.get_width(), im.get_height())
+	for yy in range(y, y + h):
+		var d := 0.0
+		var k := minf(float(yy - y), float(y + h - 1 - yy))
+		if k < rad:
+			var dy := rad - k - 0.5
+			d = rad - sqrt(maxf(rad * rad - dy * dy, 0.0))
+		var ins := roundi(d)
+		var rr := Rect2i(x + ins, yy, w - 2 * ins, 1).intersection(full)
+		if rr.size.x > 0 and rr.size.y > 0:
+			im.fill_rect(rr, col)
+
+## Crop the canvas to what was drawn, store the sprite (origin/points made sprite-local), reset the canvas.
+static func _emit(c: Dictionary, name: String, origin: Vector2i) -> void:
+	var im: Image = c["im"]
+	var u: Rect2i = c["bb"]
+	u = u.intersection(Rect2i(0, 0, im.get_width(), im.get_height()))
+	var off := u.position
+	var spr := im.get_region(u)
+	var win := []
+	for r: Rect2i in c["win"]:
+		win.append(Rect2i(r.position - off, r.size))
+	var smoke := []
+	for p: Vector2i in c["smoke"]:
+		smoke.append((p - off).clamp(Vector2i.ZERO, u.size - Vector2i.ONE))
+	var lights := []
+	for p: Vector2i in c["lights"]:
+		lights.append((p - off).clamp(Vector2i.ZERO, u.size - Vector2i.ONE))
+	c["out"][name] = {"img": spr, "origin": origin - off, "windows": win, "smoke": smoke, "lights": lights}
+	im.fill_rect(u, CLEAR)
+	c["bb"] = Rect2i()
+	c["win"] = []
+	c["smoke"] = []
+	c["lights"] = []
+
+## Shelf-pack every sprite (tallest first, then by name) into one atlas, width chosen for the least area.
+static func _pack(c: Dictionary) -> Dictionary:
+	var out: Dictionary = c["out"]
+	var names: Array = out.keys()
+	names.sort_custom(func(a, b):
+		var ha: int = out[a]["img"].get_height()
+		var hb: int = out[b]["img"].get_height()
+		return ha > hb if ha != hb else a < b)
+	var best_w := 512
+	var best_area := 1 << 40
+	for aw in [512, 640, 768, 1024]:
+		var hgt := _shelf(out, names, aw, {})
+		if aw * hgt < best_area:
+			best_area = aw * hgt
+			best_w = aw
+	var regions := {}
+	var h := _shelf(out, names, best_w, regions)
+	h = (h + 3) / 4 * 4
+	var atlas := Px.img(best_w, h)
+	var sprites := {}
+	for n: String in names:
+		var e: Dictionary = out[n]
+		var r: Rect2i = regions[n]
+		var img: Image = e["img"]
+		atlas.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), r.position)
+		if c["ground"].has(n):
+			_wrap_gutter(atlas, img, r.position)
+		sprites[n] = {"rect": r, "origin": e["origin"], "windows": e["windows"], "smoke": e["smoke"], "lights": e["lights"]}
+	atlas.generate_mipmaps()
+	return {"image": atlas, "sprites": sprites}
+
+static func _shelf(out: Dictionary, names: Array, aw: int, regions: Dictionary) -> int:
+	var x := PAD
+	var y := PAD
+	var row_h := 0
+	for n in names:
+		var s: Vector2i = out[n]["img"].get_size()
+		if x + s.x + PAD > aw:
+			x = PAD
+			y += row_h + PAD
+			row_h = 0
+		regions[n] = Rect2i(x, y, s.x, s.y)
+		x += s.x + PAD
+		row_h = maxi(row_h, s.y)
+	return y + row_h + PAD
+
+## Fill the gutter round a tileable ground sprite with its wrapped edges.
+static func _wrap_gutter(atlas: Image, img: Image, p: Vector2i) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	for oy in [-1, 0, 1]:
+		for ox in [-1, 0, 1]:
+			if ox == 0 and oy == 0:
+				continue
+			var sx := w - PAD if ox < 0 else 0
+			var sy := h - PAD if oy < 0 else 0
+			var sw := PAD if ox != 0 else w
+			var sh := PAD if oy != 0 else h
+			var dx := p.x - PAD if ox < 0 else (p.x + w if ox > 0 else p.x)
+			var dy := p.y - PAD if oy < 0 else (p.y + h if oy > 0 else p.y)
+			atlas.blit_rect(img, Rect2i(sx, sy, sw, sh), Vector2i(dx, dy))
+
+# === RECIPES ================================================================================================
+
+# --- Shared detail parts ----------------------------------------------------------------------------------
+
+## Glow ramp of the style's windows (dark -> bright): warm lamplight for humans, the alien glow otherwise.
+static func _glass(c: Dictionary) -> Array:
+	match c["id"]:
+		"hive": return CHITIN_GLOW
+		"crystal": return CRYSTAL_GLOW
+		"spore": return SPORE_GLOW
+	return [P.FIRE[1], P.FIRE[2], P.FIRE[3], P.FIRE[4]]
+
+## Window: INK rim, glowing glass (lit left half), cross mullion, sill. Recorded for the night glow.
+static func _win(c: Dictionary, x: int, y: int, w: int, h: int, trim: Array = P.WOOD) -> void:
+	var g := _glass(c)
+	_r(c, x - 1, y - 1, w + 2, h + 2, P.INK)
+	_r(c, x, y, w, h, g[2])
+	_r(c, x + w / 2, y, w - w / 2, h, g[1])
+	_r(c, x, y, w, 1, g[0])
+	_px(c, x + 1, y + 1, g[3])
+	if w >= 5 and h >= 6:
+		_r(c, x + w / 2, y, 1, h, trim[1])
+		_r(c, x, y + h / 2, w, 1, trim[1])
+	_r(c, x - 1, y + h + 1, w + 2, 1, trim[3])
+	c["win"].append(Rect2i(x, y, w, h))
+
+## Tall narrow arched window (temples): lancet with a glowing pane.
+static func _lancet(c: Dictionary, cx: int, y: int, w: int, h: int) -> void:
+	var g := _glass(c)
+	_mrect(c, cx - w / 2, y + w / 2, w, h - w / 2)
+	_mell(c, cx - w / 2 + w / 2.0, y + w / 2.0, w / 2.0, w / 2.0)
+	_paint(c, g[2])
+	_r(c, cx - w / 2 + w / 2, y + 2, w - w / 2, h - 2, g[1])
+	_px(c, cx - w / 2, y + w / 2, g[3])
+	c["win"].append(Rect2i(cx - w / 2, y, w, h))
+
+## Plank door (optionally arched): INK rim, boards with seams, lit left column, brass knob.
+static func _door(c: Dictionary, cx: int, by: int, w: int, h: int, ramp: Array = P.WOOD, arch: bool = false) -> void:
+	var x := cx - w / 2
+	var top := by - h
+	if arch:
+		_mrect(c, x, top + w / 2, w, h - w / 2)
+		_mell(c, x + w / 2.0, top + w / 2.0, w / 2.0, w / 2.0)
+	else:
+		_mrect(c, x, top, w, h)
+	_paint(c, ramp[1])
+	for bx in range(x + 3, x + w - 1, 3):
+		_r(c, bx, top + (w / 3 if arch else 1), 1, h - (w / 3 if arch else 1), P.INK_SOFT)
+	_r(c, x, top + (w / 3 if arch else 0), 1, h - (w / 3 if arch else 0), ramp[2])
+	if w >= 6:
+		_px(c, x + w - 3, by - h / 2, P.BRASS[3])
+
+## Dark doorway with a round top (huts, tents, domes).
+static func _hole(c: Dictionary, cx: int, by: int, w: int, h: int, col: Color = P.INK_SOFT) -> void:
+	var x := cx - w / 2
+	_mrect(c, x, by - h + w / 2, w, h - w / 2)
+	_mell(c, x + w / 2.0, by - h + w / 2.0, w / 2.0, w / 2.0)
+	_paint(c, col)
+	_r(c, x + 1, by - h + w / 2, w - 2, 1, P.INK)
+
+## Chimney stack with a cap; smoke rises from its top.
+static func _chim(c: Dictionary, x: int, top: int, w: int, h: int, kind: String) -> void:
+	_block(c, x, top, w, h, kind)
+	var R := _ramp(c, kind)
+	_ri(c, x - 1, top - 2, w + 2, 2, R[1])
+	_r(c, x - 1, top - 2, w + 2, 1, R[3])
+	c["smoke"].append(Vector2i(x + w / 2, top - 4))
+
+## Upright pole with an INK rim (lines of any angle).
+static func _pole(c: Dictionary, x0: int, y0: int, x1: int, y1: int, ramp: Array = P.WOOD, w: int = 1) -> void:
+	_mline(c, x0, y0, x1, y1, w)
+	_paint(c, ramp[2])
+
+## Flag on a pole in the style colour (swallow-tailed), finial on top.
+static func _banner(c: Dictionary, x: int, top: int, ph: int, fw: int = 12, fh: int = 8) -> void:
+	var A: Array = c["acc"]
+	_ri(c, x, top, 2, ph, P.WOOD[2])
+	_r(c, x, top, 1, ph, P.WOOD[3])
+	_ri(c, x, top - 2, 2, 2, P.BRASS[3])
+	_mpoly(c, _pv([x + 2, top + 1, x + 2 + fw, top + 1, x + fw - 2, top + 1 + fh / 2.0, x + 2 + fw, top + 1 + fh, x + 2, top + 1 + fh]))
+	_paint(c, A[2])
+	_r(c, x + 2, top + 1, fw - 1, 1, A[3])
+	_r(c, x + 2, top + fh, fw - 3, 1, A[1])
+	_r(c, x + 5, top + 3, 3, fh - 4, A[3])
+
+## Fire pit: ring of stones, crossed logs, a small static flame (lights + smoke points).
+static func _fire(c: Dictionary, cx: int, by: int, big: bool = false) -> void:
+	var rx := 8.0 if big else 6.0
+	_el(c, cx, by - 2, rx + 1, 4, P.INK)
+	_el(c, cx, by - 2, rx, 3, P.INK_SOFT)
+	for k in 7:
+		var a := PI * (k / 6.0)
+		var sx := cx + roundi(cos(a) * rx)
+		var sy := by - 2 - roundi(sin(a) * 2.5)
+		if k == 0 or k == 6 or sin(a) > 0.2:
+			_ri(c, sx - 1, sy - 1, 3, 2, P.STONE[2])
+			_px(c, sx - 1, sy - 1, P.STONE[3])
+	_pole(c, cx - 5, by - 1, cx + 4, by - 4, P.WOOD)
+	_pole(c, cx - 4, by - 4, cx + 5, by - 1, P.WOOD)
+	var fh := 11 if big else 8
+	_mpoly(c, _pv([cx - 4, by - 2, cx - 3, by - fh / 2, cx - 1, by - fh + 2, cx, by - fh, cx + 2, by - fh / 2 - 1, cx + 4, by - 2]))
+	_paint(c, P.FIRE[2], 0, false)
+	_mpoly(c, _pv([cx - 2, by - 2, cx - 1, by - fh / 2, cx, by - fh + 3, cx + 2, by - 2]))
+	_paint(c, P.FIRE[3], 0, false)
+	_r(c, cx - 1, by - 4, 2, 2, P.FIRE[4])
+	for k in [-1, 1]:
+		var sx: int = cx + roundi(rx) * k
+		_ri(c, sx - 1, by - 1, 3, 2, P.STONE[2])
+		_px(c, sx - 1, by - 1, P.STONE[3])
+	_ri(c, cx - 2, by, 4, 2, P.STONE[2])
+	_r(c, cx - 2, by, 4, 1, P.STONE[3])
+	c["lights"].append(Vector2i(cx, by - 4))
+	c["smoke"].append(Vector2i(cx, by - fh - 2))
+
+## Crate (3/4 view): lit lid, plank front, frame seam, nails.
+static func _crate(c: Dictionary, x: int, by: int, w: int, h: int) -> void:
+	_ri(c, x, by - h, w, h, P.PLANK[1])
+	_r(c, x, by - h, w, 3, P.PLANK[3])
+	_r(c, x, by - h + 3, w, 1, P.PLANK[0])
+	_r(c, x + w / 2, by - h + 4, 1, h - 4, P.INK_SOFT)
+	_r(c, x, by - h + 4, 1, h - 4, P.PLANK[2])
+	_px(c, x + 1, by - 2, P.METAL[3])
+	_px(c, x + w - 2, by - 2, P.METAL[3])
+
+## Grain sack: lumpy canvas body, tied neck.
+static func _sack(c: Dictionary, cx: int, by: int, w: int, h: int) -> void:
+	_mell(c, cx, by - h / 2.0, w / 2.0, h / 2.0)
+	_mrect(c, cx - 1, by - h - 2, 3, 3)
+	_paint(c, P.CANVAS[2])
+	_el(c, cx + w / 4.0, by - h / 2.0 + 1, w / 4.0, h / 3.0, P.CANVAS[1])
+	_r(c, cx - w / 4, by - h + 2, 2, 2, P.CANVAS[3])
+	_r(c, cx - 1, by - h, 3, 1, P.ROPE[1])
+
+## Storage jar (clay): round belly, neck, rim, painted band.
+static func _jar(c: Dictionary, cx: int, by: int, r: int, kind: String = "mud") -> void:
+	var R := _ramp(c, kind)
+	_mell(c, cx, by - r, r, r)
+	_mrect(c, cx - r / 2, by - 2 * r - 3, r, 4)
+	_paint(c, kind)
+	_el(c, cx + r * 0.35, by - r + 1, r * 0.55, r * 0.75, R[1])
+	_el(c, cx - r * 0.4, by - r * 1.3, r * 0.3, r * 0.3, R[3])
+	_ri(c, cx - r / 2 - 1, by - 2 * r - 4, r + 2, 2, R[3])
+	_r(c, cx - r + 1, by - r - 1, 2 * r - 2, 2, c["acc"][1])
+
+## Hay stack: thatch dome with a rope band.
+static func _haystack(c: Dictionary, cx: int, by: int, rx: int, h: int, kind: String = "thatch") -> void:
+	_dome(c, cx, by, rx, h, kind)
+	_r(c, cx - rx + 2, by - h / 2, 2 * rx - 4, 1, _ramp(c, kind)[0])
+
+# --- Shapes -----------------------------------------------------------------------------------------------
+
+## Dome on the ground line by: dark crescent lower right, lit cap upper left (nested, no gradients).
+static func _dome(c: Dictionary, cx: float, by: float, rx: float, ry: float, kind: String, ink: bool = true) -> void:
+	_mhalf(c, cx, by, rx, ry)
+	_paint(c, kind, -1, ink)
+	_mhalf(c, cx - rx * 0.1, by, rx * 0.86, ry * 0.92)
+	_paint(c, kind, 0, false)
+	_mell(c, cx - rx * 0.32, by - ry * 0.56, rx * 0.4, ry * 0.3)
+	_paint(c, kind, 1, false)
+
+## Cone (tent / round roof): lit left wedge, dark right wedge; `fringe` = ragged thatch eave.
+static func _cone(c: Dictionary, cx: float, ay: float, by: float, rx: float, ry: float, kind: String, fringe: bool = false) -> void:
+	_mpoly(c, _cone_pts(cx, ay, by, rx, ry))
+	_paint(c, kind, 0)
+	if fringe:
+		var n := 7
+		var xs := roundi(cx - rx) + 1
+		var span := roundi(2 * rx) - 2
+		for i in n:
+			var a := xs + span * i / n
+			var b := xs + span * (i + 1) / n
+			var u := ((a + b) * 0.5 - cx) / rx
+			_fringe(c, a, b, roundi(by + ry * sqrt(maxf(1.0 - u * u, 0.0))) - 1, kind)
+	_mpoly(c, _cone_pts(cx, ay + 2, by - 1, rx - 1, ry - 1, -1.0, -0.45))
+	_paint(c, kind, 1, false)
+	_mpoly(c, _cone_pts(cx, ay + 2, by - 1, rx - 1, ry - 1, 0.4, 1.0))
+	_paint(c, kind, -1, false)
+
+## Round wall (cylinder seen from the front): lit left band, dark right band, curved foot.
+static func _cyl(c: Dictionary, cx: int, top: int, by: int, rx: int, kind: String) -> void:
+	_mrect(c, cx - rx, top, 2 * rx, by - top - 3)
+	_mell(c, cx, by - 3, rx, 3)
+	_paint(c, kind, 0)
+	_pr(c, cx - rx, top, maxi(rx / 3, 2), by - top - 4, kind, 1)
+	_pr(c, cx + rx - rx / 3, top, rx / 3, by - top - 4, kind, -1)
+
+## Pointed spire / steep pyramid roof: lit left half, dark right half, eave band, finial.
+static func _spire(c: Dictionary, cx: int, by: int, w: int, h: int, kind: String, finial: bool = true) -> void:
+	var x0 := cx - w / 2
+	_mpoly(c, _pv([x0, by, cx, by - h, x0 + w, by]))
+	_paint(c, kind, 0)
+	_mpoly(c, _pv([cx, by - h + 2, x0 + w - 1, by - 1, cx, by - 1]))
+	_paint(c, kind, -1, false)
+	_mpoly(c, _pv([cx - 1, by - h + 3, x0 + 2, by - 1, x0 + 4, by - 1]))
+	_paint(c, kind, 1, false)
+	_ri(c, x0 - 1, by - 1, w + 2, 2, _ramp(c, kind)[1])
+	if finial:
+		_ri(c, cx, by - h - 5, 1, 5, P.BRASS[2])
+		_ri(c, cx - 1, by - h - 7, 3, 2, P.BRASS[3])
+
+## Crenellated parapet along x0..x1 at y (its foot): merlons every 6 px.
+static func _cren(c: Dictionary, x0: int, x1: int, y: int, kind: String) -> void:
+	_block(c, x0, y - 5, x1 - x0, 5, kind)
+	var x := x0
+	while x + 4 <= x1:
+		_block(c, x, y - 10, 4, 5, kind)
+		x += 7
+
+## Round clock face with brass ring and hands.
+static func _clock(c: Dictionary, cx: int, cy: int, r: int) -> void:
+	_el(c, cx + 0.5, cy + 0.5, r + 1, r + 1, P.INK)
+	_el(c, cx + 0.5, cy + 0.5, r, r, P.BRASS[2])
+	_el(c, cx + 0.5, cy + 0.5, r - 1, r - 1, WASH[3])
+	_r(c, cx, cy - r + 2, 1, r - 1, P.INK)
+	_r(c, cx, cy, r - 2, 1, P.INK)
+
+## Wooden lookout: four legs with braces, a cabin on top under a roof (cone or hip), ladder.
+static func _lookout(c: Dictionary, cx: int, by: int, h: int, w: int, cab: String, roof: String) -> void:
+	var x0 := cx - w / 2
+	var x1 := cx + w / 2
+	var deck := by - h
+	for lx in [x0 + 2, x1 - 4]:
+		_ri(c, lx, deck, 3, h, P.WOOD[2])
+		_r(c, lx, deck, 1, h, P.WOOD[3])
+	_pole(c, x0 + 4, by - 4, x1 - 4, deck + 6, P.WOOD)
+	_pole(c, x1 - 4, by - 4, x0 + 4, deck + 6, P.WOOD)
+	_ri(c, x0 + 3, by - h / 2, x1 - x0 - 6, 2, P.WOOD[1])
+	for k in range(by - 3, deck + 2, -4):
+		_r(c, cx + 2, k, 5, 1, P.WOOD[3])
+	_ri(c, cx + 2, deck, 1, h, P.WOOD[1])
+	_ri(c, cx + 6, deck, 1, h, P.WOOD[1])
+	_block(c, x0 - 1, deck - 3, w + 2, 4, "planks")
+	_block(c, x0 + 1, deck - 15, w - 2, 12, cab, 2)
+	_r(c, x0 + 4, deck - 11, w - 8, 4, P.INK_SOFT)
+	_r(c, x0 + 4, deck - 11, w - 8, 1, P.INK)
+	if roof == "cone":
+		_cone(c, cx, deck - 15 - h / 3, deck - 14, w / 2.0 + 3, 3, _hroof(c, 1), true)
+	else:
+		_spire(c, cx, deck - 13, w + 6, 14, roof, false)
+
+# --- Humans -----------------------------------------------------------------------------------------------
+
+## Roof material of a human style at a tech tier.
+static func _hroof(c: Dictionary, t: int) -> String:
+	match c["id"]:
+		"timber": return ["hide", "thatch", "thatch", "shingle", "dshingle"][t]
+		"stone": return ["turf", "turf", "slate", "slate", "slate"][t]
+		"brick": return ["mud", "thatch", "tile", "tile", "tile"][t]
+	return ["reed", "adobe", "adobe", "wash", "teal"][t]
+
+## Wall material of a human style at a tech tier.
+static func _hwall(c: Dictionary, t: int) -> String:
+	match c["id"]:
+		"timber": return ["hide", "plaster", "logs", "plaster", "plaster"][t]
+		"stone": return ["stone", "stone", "stone", "ashlar", "ashlar"][t]
+		"brick": return ["mud", "mudbrick", "brick", "brick", "brick"][t]
+	return ["reed", "adobe", "adobe", "adobe", "wash"][t]
+
+## House options of a human style at tier >= 2 (see _house).
+static func _hs(c: Dictionary, t: int) -> Dictionary:
+	var A: Array = c["acc"]
+	match c["id"]:
+		"timber":
+			if t == 2:
+				return {"wall": "logs", "roof": "thatch", "shape": "hip", "insk": 0.42, "ov": 4, "plinth": "cobble", "chimk": "stone", "shut": A}
+			return {"wall": "stone" if t == 4 else "plaster", "wall2": "plaster", "beams": true, "jetty": true, "roof": _hroof(c, t),
+				"shape": "hip", "insk": 0.34, "ov": 3, "plinth": "stone", "chimk": "brick" if t == 4 else "stone", "shut": A}
+		"stone":
+			return {"wall": _hwall(c, t), "roof": "slate", "shape": "gable", "rhk": 1.25, "ov": 2, "chimk": "stone",
+				"quoins": t >= 3, "plinth": "stone" if t >= 3 else "", "shut": A}
+		"brick":
+			return {"wall": "brick", "roof": "tile", "shape": "step", "plinth": "stone", "chimk": "brick", "lintel": true, "shut": []}
+	return {"wall": _hwall(c, t), "roof": "adobe", "shape": "flat", "vigas": t <= 3, "dome": _hroof(c, t) if t >= 3 else "",
+		"trim": TEAL, "shut": []}
+
+static func _human(c: Dictionary, role: String, t: int, L: int, R: int, T: int) -> void:
+	if t == 0:
+		_human0(c, role, L, R, T)
+	elif t == 1:
+		_human1(c, role, L, R, T)
+	else:
+		_human2(c, role, t, L, R, T)
+
+## The style's stone-age dwelling: hide tipi / drystone beehive under turf / clay dome / straw dome.
+static func _hut0(c: Dictionary, cx: int, by: int, rx: int, h: int) -> void:
+	var A: Array = c["acc"]
+	match c["id"]:
+		"timber":
+			var ay := by - h
+			_pole(c, cx - 6, ay - 7, cx + 1, ay + 6)
+			_pole(c, cx + 5, ay - 8, cx - 1, ay + 6)
+			_pole(c, cx, ay - 9, cx, ay + 6)
+			_cone(c, cx, ay, by - 3, rx, 3, "hide")
+			for k in [-0.6, 0.0, 0.6]:
+				_ln(c, cx, ay + 4, cx + roundi(k * rx * 0.8), by - 2, HIDE[1])
+			var yb := by - roundi(h * 0.42)
+			var hw := roundi(rx * float(yb - ay) / h) - 1
+			for x in range(cx - hw + 1, cx + hw, 2):
+				_r(c, x, yb + (x / 2) % 2, 2, 2, A[2])
+				_px(c, x, yb + (x / 2) % 2, A[3])
+			_mpoly(c, _pv([cx + 1, by - h * 0.5, cx - 5, by, cx + 8, by]))
+			_paint(c, P.INK_SOFT)
+			_ln(c, cx + 1, roundi(by - h * 0.5) + 2, cx + 6, by - 1, HIDE[4])
+		"stone":
+			_dome(c, cx, by, rx, h, "stone")
+			_mell(c, cx - 1, by - h + 7, rx * 0.62, 7)
+			_paint(c, "turf")
+			for k in 5:
+				_r(c, cx - roundi(rx * 0.5) + k * roundi(rx * 0.25), by - h + 1 + (k % 2), 1, 2, GREEN[4])
+			_hole(c, cx + 2, by, 8, 11)
+			_ri(c, cx - 4, by - 12, 12, 2, P.STONE[3])
+		"brick":
+			_dome(c, cx, by, rx, h, "mud")
+			var yb := by - h / 3
+			var hw := roundi(rx * 0.92)
+			_r(c, cx - hw, yb, 2 * hw, 2, A[1])
+			for x in range(cx - hw + 2, cx + hw - 1, 4):
+				_px(c, x, yb - 2, WASH[3])
+			_hole(c, cx + 1, by, 8, 11)
+			_r(c, cx - 3, by - 11, 8, 2, HIDE[3])
+		_:
+			_dome(c, cx, by, rx, h, "reed")
+			for k in [-0.6, -0.2, 0.2, 0.6]:
+				_ln(c, cx + roundi(k * rx), by - 1, cx + roundi(k * rx * 0.4), by - h + 3, P.THATCH[1])
+			_r(c, cx - rx + 3, by - h / 2, 2 * rx - 6, 1, P.ROPE[0])
+			_hole(c, cx - 2, by, 9, 11)
+
+static func _human0(c: Dictionary, role: String, L: int, R: int, T: int) -> void:
+	var B := GB
+	var cx := (L + R) / 2
+	var w := R - L
+	var A: Array = c["acc"]
+	var id: String = c["id"]
+	match role:
+		"hut":
+			_shadow(c, L + 8, R - 8, B, 20)
+			_hut0(c, cx, B - 4, 24, 46 if id == "timber" else 34)
+		"house":
+			_shadow(c, L + 6, R - 6, B, 22)
+			if id == "timber":
+				# ridge tent of hides on poles (two-family lean-to)
+				var x0 := L + 10
+				var x1 := R - 10
+				var top := B - 4
+				var ay := B - 40
+				_mpoly(c, _pv([x0, top, x0 + 8, top - 18, cx, ay - 14, cx, ay]))
+				_paint(c, "hide", 0)
+				_mpoly(c, _pv([cx, ay, cx, ay - 14, x1 - 8, top - 18, x1, top]))
+				_paint(c, "hide", -1)
+				_mpoly(c, _pv([x0, top, cx, ay, x1, top]))
+				_paint(c, "hide", 1)
+				_mpoly(c, _pv([cx, ay + 10, cx - 9, top, cx + 9, top]))
+				_paint(c, P.INK_SOFT)
+				_pole(c, cx - 4, ay - 18, cx + 4, ay + 4)
+				_pole(c, cx + 4, ay - 18, cx - 4, ay + 4)
+				_r(c, cx - 12, top - 9, 24, 2, A[2])
+				_rack(c, R - 18, B, 14)
+			else:
+				_hut0(c, L + 32, B - 12, 21, 30)
+				_hut0(c, R - 30, B - 3, 18, 26)
+		"hall":
+			_shadow(c, L + 8, R - 8, B, 34)
+			var bigh := 66 if id == "timber" else 46
+			_hut0(c, L + 26, B - 26, 16, bigh * 2 / 3)
+			_hut0(c, R - 26, B - 24, 16, bigh * 2 / 3)
+			_hut0(c, cx, B - 6, 34, bigh)
+			_banner(c, L + 6, B - 52, 50)
+			_fire(c, R - 16, B - 2)
+		"store":
+			_shadow(c, L + 8, R - 8, B, 16)
+			match id:
+				"timber":
+					_cache_platform(c, cx, B - 2, 44, 22)
+				"stone":
+					_mpoly(c, _pv([L + 12, B - 4, L + 16, B - 26, R - 16, B - 26, R - 12, B - 4]))
+					_paint(c, "stone")
+					_ri(c, L + 10, B - 31, w - 20, 5, P.STONE[3])
+					_r(c, L + 10, B - 31, w - 20, 1, P.STONE[4])
+					_hole(c, cx, B - 4, 10, 12)
+					_basket(c, R - 16, B, 10, 8)
+				"brick":
+					_jar(c, cx - 12, B - 10, 9)
+					_jar(c, cx + 13, B - 8, 8)
+					_jar(c, cx, B - 1, 10)
+				_:
+					_granary_basket(c, cx - 10, B - 8, 14, 26)
+					_granary_basket(c, cx + 14, B - 2, 11, 20)
+		"work":
+			_shadow(c, L + 8, R - 8, B, 14)
+			match id:
+				"timber":
+					_rack(c, L + 10, B - 6, 34)
+					_fire(c, R - 22, B - 3)
+					_log(c, cx - 6, B - 2, 16)
+				"stone":
+					_ri(c, cx - 12, B - 14, 18, 12, P.STONE[2])
+					_r(c, cx - 12, B - 14, 18, 3, P.STONE[4])
+					_r(c, cx - 12, B - 11, 18, 1, P.STONE[1])
+					_fire(c, R - 20, B - 3)
+					for k in 5:
+						_ri(c, L + 12 + k * 5, B - 4 - (k % 2) * 2, 2, 2, P.STONE[3])
+				"brick":
+					_dome(c, cx - 8, B - 4, 18, 22, "mud")
+					_hole(c, cx - 6, B - 4, 10, 9, P.FIRE[1])
+					_r(c, cx - 9, B - 8, 6, 3, P.FIRE[3])
+					c["lights"].append(Vector2i(cx - 6, B - 8))
+					_jar(c, R - 16, B - 2, 7)
+				_:
+					_ramada(c, L + 12, R - 12, B - 2, 22)
+					_ri(c, cx - 8, B - 9, 16, 5, WSTONE[2])
+					_r(c, cx - 8, B - 9, 16, 1, WSTONE[4])
+					_fire(c, R - 18, B - 1)
+		"temple":
+			_shadow(c, L + 10, R - 10, B, 30)
+			match id:
+				"timber":
+					_totem(c, cx - 22, B - 14, 44)
+					_totem(c, cx + 22, B - 14, 44)
+					_fire(c, cx, B - 10, true)
+				"stone":
+					for k in 7:
+						var a := PI + TAU * k / 7.0
+						_menhir(c, cx + roundi(cos(a) * 34), B - 30 + roundi(sin(a) * 14) + 14, 7, 20 + k % 3 * 3)
+					_menhir(c, cx, B - 20, 11, 32)
+				"brick":
+					_block(c, cx - 30, B - 18, 60, 14, "mud", 2)
+					_block(c, cx - 20, B - 30, 40, 12, "mud", 2)
+					_r(c, cx - 30, B - 12, 60, 2, A[1])
+					_fire(c, cx, B - 30, true)
+					_r(c, cx - 4, B - 18, 8, 14, P.INK_SOFT)
+				_:
+					_block(c, cx - 14, B - 12, 28, 8, "stone", 1)
+					_pole(c, cx, B - 62, cx, B - 12, P.WOOD, 2)
+					_el(c, cx + 0.5, B - 62, 9, 9, P.INK)
+					_el(c, cx + 0.5, B - 62, 8, 8, A[2])
+					_el(c, cx - 1.5, B - 64, 4, 4, A[3])
+					_fire(c, cx - 22, B - 8)
+					_fire(c, cx + 22, B - 8)
+		"tower":
+			_shadow(c, L + 12, R - 12, B, 12)
+			if id == "stone":
+				_block(c, cx - 14, B - 16, 28, 14, "stone", 2)
+			_lookout(c, cx, B - 2, 36, 30, _hwall(c, 1) if id != "timber" else "hide", "cone")
+
+## Drying rack: two posts, a crossbar, hides hanging.
+static func _rack(c: Dictionary, x: int, by: int, w: int) -> void:
+	_pole(c, x, by - 24, x, by)
+	_pole(c, x + w, by - 24, x + w, by)
+	_pole(c, x - 2, by - 22, x + w + 2, by - 22)
+	for k in range(x + 3, x + w - 5, 9):
+		_mpoly(c, _pv([k, by - 21, k + 7, by - 21, k + 8, by - 9, k + 4, by - 7, k - 1, by - 10]))
+		_paint(c, "hide", 1 if (k / 9) % 2 == 0 else 0)
+
+static func _log(c: Dictionary, x: int, by: int, w: int) -> void:
+	_ri(c, x, by - 5, w, 5, P.BARK[2])
+	_r(c, x, by - 5, w, 1, P.BARK[3])
+	_el(c, x + w, by - 2.5, 3, 3, P.INK)
+	_el(c, x + w, by - 2.5, 2, 2, P.PLANK[3])
+
+## Raised cache platform: four poles, deck, hide-wrapped bundles.
+static func _cache_platform(c: Dictionary, cx: int, by: int, w: int, h: int) -> void:
+	var x0 := cx - w / 2
+	for lx in [x0 + 3, x0 + w - 6]:
+		_ri(c, lx, by - h, 3, h, P.WOOD[2])
+	_block(c, x0, by - h - 3, w, 4, "planks")
+	_mell(c, cx - 8, by - h - 9, 10, 7)
+	_paint(c, "hide", 0)
+	_mell(c, cx + 9, by - h - 8, 9, 6)
+	_paint(c, "hide", 1)
+	_r(c, cx - 8, by - h - 14, 1, 10, P.ROPE[0])
+	_r(c, cx + 9, by - h - 13, 1, 9, P.ROPE[0])
+	_ln(c, cx + 2, by, cx + 12, by - h - 2, P.WOOD[3])
+
+static func _basket(c: Dictionary, cx: int, by: int, w: int, h: int) -> void:
+	_mrect(c, cx - w / 2, by - h, w, h)
+	_paint(c, "reed")
+	_ri(c, cx - w / 2 - 1, by - h - 1, w + 2, 2, P.THATCH[3])
+	_r(c, cx - w / 2 + 1, by - h - 3, w - 2, 2, P.WHEAT[2])
+
+## Big woven granary basket on stones, with a straw lid.
+static func _granary_basket(c: Dictionary, cx: int, by: int, rx: int, h: int) -> void:
+	_ri(c, cx - rx + 2, by - 3, 4, 3, WSTONE[2])
+	_ri(c, cx + rx - 6, by - 3, 4, 3, WSTONE[2])
+	_mell(c, cx, by - h / 2.0 - 2, rx, h / 2.0)
+	_paint(c, "reed", 0)
+	_pr(c, cx + rx / 3, by - h, rx / 2, h - 3, "reed", -1)
+	_cone(c, cx, by - h - 10, by - h + 1, rx + 2, 3, "thatch", true)
+
+## Sun shade: four posts and a flat reed roof.
+static func _ramada(c: Dictionary, x0: int, x1: int, by: int, h: int) -> void:
+	for x in [x0 + 2, x1 - 4]:
+		_ri(c, x, by - h, 2, h, P.WOOD[2])
+	_block(c, x0, by - h - 6, x1 - x0, 6, "reed", 0)
+	_r(c, x0, by - h - 1, x1 - x0, 1, P.THATCH[0])
+	for x in range(x0 + 2, x1 - 2, 5):
+		_r(c, x, by - h, 2, 2, P.THATCH[1])
+
+## Carved totem pole: stacked faces in wood with the style colour, wings on top.
+static func _totem(c: Dictionary, cx: int, by: int, h: int) -> void:
+	var A: Array = c["acc"]
+	_block(c, cx - 4, by - h, 9, h, "logs")
+	for k in range(0, h - 10, 11):
+		var y := by - h + 8 + k
+		_r(c, cx - 3, y, 7, 2, P.INK_SOFT)
+		_r(c, cx - 2, y, 2, 1, WASH[3])
+		_r(c, cx + 2, y, 2, 1, WASH[3])
+		_r(c, cx - 1, y + 4, 3, 2, A[1])
+	_mpoly(c, _pv([cx - 14, by - h + 2, cx - 4, by - h + 4, cx - 4, by - h + 8, cx - 12, by - h + 6]))
+	_paint(c, A[2])
+	_mpoly(c, _pv([cx + 15, by - h + 2, cx + 5, by - h + 4, cx + 5, by - h + 8, cx + 13, by - h + 6]))
+	_paint(c, A[1])
+	_ri(c, cx - 5, by - h - 3, 11, 3, A[2])
+
+## Standing stone.
+static func _menhir(c: Dictionary, cx: int, by: int, w: int, h: int) -> void:
+	_mpoly(c, _pv([cx - w / 2, by, cx - w / 2 + 1, by - h + 3, cx - 1, by - h, cx + w / 2, by - h + 4, cx + w / 2 + 1, by]))
+	_paint(c, "stone", 0)
+	_mpoly(c, _pv([cx + 1, by - h + 2, cx + w / 2, by - h + 5, cx + w / 2, by - 1, cx + 1, by - 1]))
+	_paint(c, "stone", -1, false)
+	_r(c, cx - w / 2 + 1, by - h + 4, 1, h - 6, P.STONE[4])
+	_r(c, cx - 1, by - h / 2, 2, 1, GREEN[3])
+
+static func _human1(c: Dictionary, role: String, L: int, R: int, T: int) -> void:
+	var B := GB
+	var cx := (L + R) / 2
+	var id: String = c["id"]
+	var wall := _hwall(c, 1)
+	var roof := _hroof(c, 1)
+	var round := id == "timber" or id == "stone"
+	match role:
+		"hut":
+			_shadow(c, L + 6, R - 6, B, 22)
+			if round:
+				_roundhouse(c, cx, B - 3, 24, 18, 30, wall, roof)
+			else:
+				_house(c, L + 9, R - 9, B - 3, 20, 22, _o1(c))
+		"house":
+			_shadow(c, L + 6, R - 6, B, 24)
+			if round:
+				_roundhouse(c, L + 30, B - 14, 20, 16, 26, wall, roof)
+				_roundhouse(c, R - 30, B - 3, 22, 17, 28, wall, roof)
+			else:
+				var o := _o1(c)
+				o["doors"] = [0.25, 0.75]
+				o["wx"] = [0.5]
+				_house(c, L + 8, R - 8, B - 3, 21, 24, o)
+		"hall":
+			_shadow(c, L + 6, R - 6, B, 34)
+			if round:
+				_roundhouse(c, cx, B - 4, 44, 22, 46, wall, roof)
+				_ri(c, cx - 9, B - 32, 18, 2, P.WOOD[2])
+			else:
+				var o := _o1(c)
+				o["doors"] = [0.5]
+				o["dw"] = 12
+				o["wx"] = [0.18, 0.82]
+				_house(c, L + 8, R - 8, B - 4, 28, 34, o)
+			_banner(c, L + 4, B - 50, 48)
+			_banner(c, R - 10, B - 50, 48)
+		"store":
+			_shadow(c, L + 8, R - 8, B, 18)
+			if id == "adobe":
+				_dome(c, cx - 4, B - 3, 20, 30, "adobe")
+				_ri(c, cx - 10, B - 36, 12, 4, ADOBE[3])
+				_hole(c, cx - 4, B - 3, 8, 8)
+				_jar(c, R - 12, B - 2, 6)
+			else:
+				for x in [L + 12, cx - 2, R - 16]:
+					_ri(c, x, B - 8, 5, 6, WSTONE[2])
+					_ri(c, x - 1, B - 10, 7, 2, WSTONE[3])
+				var o := _o1(c)
+				o["doors"] = [0.5]
+				o["door"] = "plank"
+				o["wx"] = []
+				_house(c, L + 10, R - 10, B - 10, 16, 24, o)
+		"work":
+			_shadow(c, L + 6, R - 6, B, 18)
+			var k := "stone" if id == "stone" else "mud"
+			_dome(c, R - 26, B - 3, 18, 26, k)
+			_ri(c, R - 30, B - 33, 8, 5, _ramp(c, k)[1])
+			c["smoke"].append(Vector2i(R - 26, B - 36))
+			_hole(c, R - 24, B - 3, 10, 10, P.FIRE[1])
+			_r(c, R - 27, B - 8, 6, 3, P.FIRE[3])
+			c["lights"].append(Vector2i(R - 24, B - 7))
+			_ramada(c, L + 8, cx + 2, B - 2, 18)
+			_jar(c, L + 18, B - 1, 6)
+			_jar(c, L + 32, B - 1, 5)
+		"temple":
+			_shadow(c, L + 8, R - 8, B, 30)
+			match id:
+				"timber":
+					_roundhouse(c, cx, B - 12, 24, 16, 34, wall, roof)
+					_totem(c, L + 14, B - 2, 50)
+					_totem(c, R - 14, B - 2, 50)
+				"stone":
+					for k in 6:
+						var a := PI + TAU * k / 6.0
+						_menhir(c, cx + roundi(cos(a) * 36), B - 16 + roundi(sin(a) * 12), 7, 22 + (k % 2) * 4)
+					_roundhouse(c, cx, B - 18, 18, 14, 24, wall, roof)
+					_menhir(c, cx, B - 2, 10, 26)
+				"brick":
+					_block(c, cx - 34, B - 16, 68, 14, "mudbrick", 2)
+					_block(c, cx - 24, B - 30, 48, 14, "mudbrick", 2)
+					_block(c, cx - 12, B - 46, 24, 16, "mudbrick", 2)
+					_r(c, cx - 4, B - 16, 8, 14, P.INK_SOFT)
+					_r(c, cx - 3, B - 40, 6, 6, P.INK_SOFT)
+					_banner(c, cx - 1, B - 70, 24)
+				_:
+					var o := _o1(c)
+					o["doors"] = [0.5]
+					o["wx"] = []
+					o["dw"] = 10
+					_house(c, L + 16, R - 16, B - 4, 26, 24, o)
+					_steps(c, cx, B - 4, 12)
+					_el(c, cx + 0.5, B - 52, 7, 7, P.INK)
+					_el(c, cx + 0.5, B - 52, 6, 6, c["acc"][2])
+		"tower":
+			_shadow(c, L + 12, R - 12, B, 12)
+			_lookout(c, cx, B - 2, 42, 30, "planks", "cone")
+
+## Tier-1 house options (mudbrick + thatch hip / adobe flat).
+static func _o1(c: Dictionary) -> Dictionary:
+	if c["id"] == "adobe":
+		return {"wall": "adobe", "shape": "flat", "vigas": true, "trim": TEAL, "door": "dark", "wx": [0.25], "doors": [0.7], "ww": 5, "wh": 5}
+	return {"wall": _hwall(c, 1), "roof": _hroof(c, 1), "shape": "hip", "insk": 0.45, "ov": 4, "door": "dark", "wx": [0.25], "doors": [0.68], "ww": 5, "wh": 5}
+
+## Roundhouse: round wall, thatch/turf cone with a ragged eave, dark doorway.
+static func _roundhouse(c: Dictionary, cx: int, by: int, rx: int, wh: int, rh: int, wall: String, roof: String) -> void:
+	_cyl(c, cx, by - wh, by, rx - 2, wall)
+	_hole(c, cx + 2, by, 9, 13)
+	if wall == "plaster":
+		for k in [-0.7, -0.35, 0.35, 0.7]:
+			_r(c, cx + roundi(k * rx), by - wh + 2, 1, wh - 5, P.WOOD[1])
+	_cone(c, cx, by - wh - rh, by - wh + 2, rx + 2, 4, roof, true)
+
+static func _steps(c: Dictionary, cx: int, by: int, w: int) -> void:
+	_block(c, cx - w / 2 - 2, by - 2, w + 4, 3, "stone")
+	_block(c, cx - w / 2, by - 4, w, 2, "stone")
+
+## Rectangular house standing on by. Keys of o (all optional):
+##   wall/wall2 (pattern; wall2 = upper storeys), roof, shape hip|gable|step|front|flat, insk (hip inset
+##   per px of roof height), ov (overhang), st (storeys), doors [x fractions], door plank|arch|dark|double,
+##   dw/dh, wx/wx2 [x fractions] ground/upper windows, ww/wh, chim [x fractions], chimk, beams, jetty,
+##   plinth, quoins, vigas, lintel, shut (shutter ramp), dome (pattern on a flat roof), trim (ramp), d.
+static func _house(c: Dictionary, x0: int, x1: int, by: int, wh: int, rh: int, o: Dictionary) -> void:
+	var w := x1 - x0
+	var cx := (x0 + x1) / 2
+	var wall: String = o.get("wall", "plaster")
+	var wall2: String = o.get("wall2", wall)
+	var roof: String = o.get("roof", "thatch")
+	var shape: String = o.get("shape", "hip")
+	var ov: int = o.get("ov", 3)
+	var st: int = o.get("st", 1)
+	var trim: Array = o.get("trim", P.WOOD)
+	var top := by - wh
+	var RR := _ramp(c, roof)
+	var sh := wh / st
+	# roof planes behind a front gable
+	if shape == "front" or shape == "step":
+		var ay := top - rh
+		var d: int = o.get("d", 9)
+		_mpoly(c, _pv([x0 - 1, top, x0 - 1, top - d, cx, ay - d, cx, ay]))
+		_paint(c, roof, 0)
+		_mpoly(c, _pv([cx, ay, cx, ay - d, x1 + 1, top - d, x1 + 1, top]))
+		_paint(c, roof, -1)
+		_ln(c, cx, ay - d, cx, ay - 1, RR[3])
+	if shape == "flat":
+		var d: int = o.get("d", 8)
+		_block(c, x0, top - d, w, d, wall)
+		_pr(c, x0, top - d, w, 1, wall, 1)
+		_pr(c, x0 + 3, top - d + 3, w - 6, d - 3, wall, -1)
+	# walls, one storey at a time (the ground storey last-drawn on top of a jetty)
+	for k in range(st - 1, -1, -1):
+		var yb := by - k * sh
+		var yt := yb - sh if k < st - 1 else top
+		var kind := wall if k == 0 else wall2
+		var jx := 2 if o.get("jetty", false) and k > 0 else 0
+		_block(c, x0 - jx, yt, w + 2 * jx, yb - yt, kind, 3 if k == st - 1 and shape != "flat" and shape != "step" else 0)
+		if k == st - 1 and shape == "flat":
+			_pr(c, x0, yt, w, 1, kind, 1)
+		if o.get("beams", false) and kind == "plaster":
+			_beams(c, x0 - jx, yt, w + 2 * jx, yb - yt)
+		if k > 0:
+			_ri(c, x0 - jx - 1, yb - 2, w + 2 * jx + 2, 2, P.WOOD[1] if kind == "plaster" else _ramp(c, kind)[3])
+		var wxs: Array = o.get("wx", [0.2, 0.8]) if k == 0 else o.get("wx2", [0.2, 0.5, 0.8] if w > 70 else [0.25, 0.75])
+		var ww: int = o.get("ww", 6)
+		var whh: int = o.get("wh", 7)
+		for f in wxs:
+			var wxp := x0 + roundi(w * float(f)) - ww / 2
+			var wy := yb - sh + maxi((sh - whh) / 2 - 1, 3)
+			if o.get("lintel", false):
+				_ri(c, wxp - 1, wy - 3, ww + 2, 2, WSTONE[4])
+			_win(c, wxp, wy, ww, whh, trim)
+			var sr: Array = o.get("shut", [])
+			if not sr.is_empty():
+				_ri(c, wxp - 3, wy, 2, whh, sr[2])
+				_ri(c, wxp + ww + 1, wy, 2, whh, sr[1])
+	if o.get("quoins", false):
+		for y in range(top + 3, by - 3, 4):
+			var qw := 4 if (y / 4) % 2 == 0 else 3
+			_r(c, x0, y, qw, 3, WSTONE[4] if wall == "ashlar" and c["id"] != "stone" else P.STONE[4])
+			_r(c, x1 - qw, y, qw, 3, P.STONE[3])
+	if o.get("vigas", false):
+		for x in range(x0 + 3, x1 - 3, 8):
+			_ri(c, x, top + 2, 2, 2, P.WOOD[2])
+	var pl: String = o.get("plinth", "")
+	if pl != "":
+		_block(c, x0 - 1, by - 4, w + 2, 4, pl)
+	# doors
+	var dw: int = o.get("dw", 8)
+	var dh: int = o.get("dh", mini(15, sh - 3))
+	for f in o.get("doors", [0.5]):
+		var dx := x0 + roundi(w * float(f))
+		match o.get("door", "plank"):
+			"dark":
+				_hole(c, dx, by, dw, dh)
+			"arch":
+				_door(c, dx, by, dw, dh, trim, true)
+			"double":
+				_door(c, dx - dw / 4, by, dw / 2, dh, trim)
+				_door(c, dx + dw / 4, by, dw / 2, dh, trim)
+			_:
+				_door(c, dx, by, dw, dh, trim)
+	# gable front (plain or crow-stepped) in the wall material
+	if shape == "front" or shape == "step":
+		var ay := top - rh
+		if shape == "step":
+			var n := 4
+			var si := (w / 2 - 3) / n
+			var sth := rh / n
+			for i in n:
+				_mrect(c, x0 + i * si, top - (i + 1) * sth, w - 2 * i * si, sth + 1)
+			_mrect(c, cx - 3, ay - 3, 6, 4)
+			_paint(c, wall, 0)
+			for i in n:
+				var yy := top - (i + 1) * sth
+				_ri(c, x0 + i * si - 1, yy - 1, si + 1, 2, WSTONE[3])
+				_ri(c, x1 - (i + 1) * si, yy - 1, si + 1, 2, WSTONE[2])
+			_ri(c, cx - 4, ay - 5, 8, 2, WSTONE[3])
+			_r(c, x0, top, w, 2, _ramp(c, wall)[1])
+		else:
+			_mpoly(c, _pv([x0, top + 1, cx, ay, x1, top + 1]))
+			_paint(c, wall, 0)
+			_pole(c, x0 - 2, top + 1, cx, ay - 1, trim, 2)
+			_pole(c, x1 + 1, top + 1, cx, ay - 1, trim, 2)
+		var gw := 5
+		_win(c, cx - gw / 2, top - rh / 2 - 2, gw, 6, trim)
+	# hip / side-gable roof over the wall top
+	if shape == "hip" or shape == "gable":
+		var ins: int = o.get("ins", roundi(rh * float(o.get("insk", 0.4))) if shape == "hip" else 2)
+		var ey := top + 2
+		var rt := top - rh
+		var lx := x0 - ov
+		var rx := x1 + ov
+		_mpoly(c, _pv([lx, ey, rx, ey, rx - ins, rt, lx + ins, rt]))
+		_paint(c, roof, 0)
+		if roof == "thatch" or roof == "reed" or roof == "turf":
+			_fringe(c, lx + 1, rx - 1, ey, roof)
+		_mpoly(c, _pv([lx + 1, ey - 1, lx + 5, ey - 1, lx + ins + 4, rt + 1, lx + ins + 1, rt + 1]))
+		_paint(c, roof, 1, false)
+		_mpoly(c, _pv([rx - 5, ey - 1, rx - 1, ey - 1, rx - ins - 1, rt + 1, rx - ins - 4, rt + 1]))
+		_paint(c, roof, -1, false)
+		_pr(c, lx + 2, ey - 2, rx - lx - 4, 2, roof, -1)
+		_ri(c, lx + ins - 1, rt - 2, rx - lx - 2 * ins + 2, 3, RR[1])
+		_r(c, lx + ins - 1, rt - 2, rx - lx - 2 * ins + 2, 1, RR[3])
+		if o.get("dormer", false):
+			for f in [0.3, 0.7]:
+				var dx := x0 + roundi(w * f)
+				_block(c, dx - 5, rt + rh / 2 - 4, 10, 9, wall2)
+				_win(c, dx - 2, rt + rh / 2 - 2, 4, 5, trim)
+				_spire(c, dx, rt + rh / 2 - 4, 14, 7, roof, false)
+	if shape == "flat" and o.get("dome", "") != "":
+		_dome(c, cx + o.get("domex", 0), top - 3, mini(w / 4, 16), mini(w / 4, 16) + 2, o["dome"])
+		_ri(c, cx + o.get("domex", 0), top - 4 - mini(w / 4, 16) - 6, 1, 5, P.BRASS[2])
+	# chimneys rise out of the roof
+	for f in o.get("chim", []):
+		var chx := x0 + roundi(w * float(f)) - 3
+		var cht := top - rh - 6 if shape != "flat" else top - 16
+		_chim(c, chx, cht, 6, (rh / 2 + 6) if shape != "flat" else 10, o.get("chimk", "stone"))
+
+## Half-timber frame over a plaster wall: posts, rails, braces in dark wood.
+static func _beams(c: Dictionary, x: int, y: int, w: int, h: int) -> void:
+	var D: Array = P.WOOD
+	var n := maxi(roundi(w / 13.0), 2)
+	for i in n + 1:
+		var px := x + roundi(float(w - 3) * i / n)
+		_r(c, px, y, 3, h, D[1])
+		_r(c, px, y, 1, h, D[2])
+		if i < n and i % 2 == 0:
+			var nx := x + roundi(float(w - 3) * (i + 1) / n)
+			_ln(c, px + 2, y + h - 2, nx, y + 3, D[1], 2)
+	_r(c, x, y, w, 2, D[1])
+	_r(c, x, y + h - 2, w, 2, D[1])
+	_r(c, x, y + h - 2, w, 1, D[2])
+
+static func _human2(c: Dictionary, role: String, t: int, L: int, R: int, T: int) -> void:
+	var B := GB
+	var cx := (L + R) / 2
+	var id: String = c["id"]
+	var o := _hs(c, t)
+	var step: bool = o["shape"] == "step"
+	var flat: bool = o["shape"] == "flat"
+	var rhk: float = o.get("rhk", 1.0)
+	var st := 1 if t == 2 else (2 if t == 3 else (3 if id == "brick" else 2))
+	var sh := 24 if st == 1 else 21
+	var wh := sh * st
+	var roof: String = o["roof"]
+	match role:
+		"hut":
+			_shadow(c, L + 5, R - 5, B, 24)
+			o["st"] = st
+			o["chim"] = [0.78]
+			o["wx"] = [0.22, 0.78] if t == 2 else [0.2, 0.8]
+			if step:
+				o["wx"] = [0.25, 0.75]
+			_house(c, L + 7, R - 7, B - 3, wh, roundi((24 if step else 28) * rhk) - (4 if st > 1 else 0), o)
+		"house":
+			_shadow(c, L + 5, R - 5, B, 24)
+			o["st"] = st
+			if step:
+				var o2 := o.duplicate()
+				o2["wx"] = [0.25, 0.75]
+				o2["chim"] = [0.8]
+				o["wx"] = [0.25, 0.75]
+				o["chim"] = []
+				_house(c, L + 6, cx - 1, B - 3, wh, 24, o)
+				_house(c, cx + 2, R - 6, B - 3, wh + (6 if t >= 3 else 0), 24, o2)
+			else:
+				o["doors"] = [0.25, 0.75]
+				o["wx"] = [0.08, 0.42, 0.58, 0.92]
+				o["wx2"] = [0.12, 0.37, 0.63, 0.88]
+				o["chim"] = [0.3, 0.72] if not flat else []
+				if flat:
+					o["dome"] = o.get("dome", "")
+					o["domex"] = 22
+				_house(c, L + 7, R - 7, B - 3, wh, roundi(30 * rhk) - (4 if st > 1 else 0), o)
+		"hall":
+			_shadow(c, L + 5, R - 5, B, 40)
+			o["st"] = 1 if t == 2 else 2
+			o["dw"] = 14
+			o["door"] = "double" if t == 2 else "arch"
+			o["wx"] = [0.12, 0.3, 0.7, 0.88]
+			o["wx2"] = [0.12, 0.3, 0.5, 0.7, 0.88]
+			o["chim"] = [0.15, 0.85] if not flat else []
+			var hwh := 28 if t == 2 else 46
+			if step:
+				o["wx"] = [0.2, 0.8]
+				o["wx2"] = [0.2, 0.5, 0.8]
+				var ow := o.duplicate()
+				ow["chim"] = []
+				ow["doors"] = []
+				ow["wx"] = [0.5]
+				ow["wx2"] = [0.5]
+				_house(c, L + 6, L + 40, B - 6, hwh - 4, 22, ow)
+				_house(c, R - 40, R - 6, B - 6, hwh - 4, 22, ow)
+				_house(c, L + 38, R - 38, B - 3, hwh + 10, 30, o)
+			else:
+				if flat:
+					o["dome"] = "wash" if t < 4 else "teal"
+				_house(c, L + 7, R - 7, B - 3, hwh, roundi(40 * rhk) if t == 2 else roundi(34 * rhk), o)
+			_steps(c, cx, B - 3, 18)
+			if t >= 3:
+				var tw := 24
+				var tt := B - 3 - hwh - 44
+				_block(c, cx - tw / 2, tt, tw, B - 3 - hwh - tt + 6, o["wall"] if id != "timber" else "stone")
+				if t == 4:
+					_clock(c, cx, tt + 12, 7)
+				else:
+					_win(c, cx - 3, tt + 8, 6, 8)
+				if flat:
+					_dome(c, cx, tt, 14, 16, roof if t == 4 else "wash")
+				elif step:
+					_spire(c, cx, tt + 1, tw + 6, 30, roof)
+				else:
+					_spire(c, cx, tt + 1, tw + 8, 34 if id == "stone" else 26, roof)
+			_banner(c, L + 3, B - 74, 70)
+			_banner(c, R - 16, B - 74, 70)
+		"store":
+			_shadow(c, L + 5, R - 5, B, 22)
+			o["st"] = 1
+			o["wx"] = []
+			o["wx2"] = []
+			o["doors"] = [0.5]
+			o["door"] = "double"
+			o["dw"] = 18
+			o["dh"] = 16
+			o["chim"] = []
+			o["dormer"] = false
+			if flat:
+				o["dome"] = ""
+			var swh := 24 if t == 2 else 32
+			_house(c, L + 8, R - 8, B - 3, swh, roundi(26 * rhk), o)
+			if t >= 3 and not flat and not step:
+				_ri(c, cx - 4, B - 3 - swh - 2, 8, 7, P.INK_SOFT)
+			_crate(c, R - 13, B, 9, 8)
+			_sack(c, L + 10, B, 7, 8)
+		"work":
+			_shadow(c, L + 5, R - 5, B, 22)
+			o["st"] = 1 if t < 4 else 2
+			o["chim"] = []
+			o["dormer"] = false
+			if flat:
+				o["dome"] = ""
+			if t == 4:
+				# factory: long hall with a sawtooth roof and a tall stack
+				var x0 := L + 6
+				var x1 := R - 18
+				var fwh := 34
+				o["wx"] = [0.15, 0.38, 0.62, 0.85]
+				o["wx2"] = [0.15, 0.38, 0.62, 0.85]
+				o["doors"] = [0.5]
+				o["door"] = "double"
+				o["dw"] = 14
+				o["shape"] = "flat"
+				o["dome"] = ""
+				o["vigas"] = false
+				o["shut"] = []
+				for i in 3:
+					var sx: int = x0 + 2 + i * (x1 - x0 - 4) / 3
+					var sw := (x1 - x0 - 4) / 3
+					_mpoly(c, _pv([sx, B - 3 - fwh - 6, sx, B - 3 - fwh - 20, sx + sw, B - 3 - fwh - 6]))
+					_paint(c, roof if roof != "adobe" else "wash", 0)
+					_r(c, sx + 1, B - 3 - fwh - 18, 2, 11, _glass(c)[1])
+				_house(c, x0, x1, B - 3, fwh, 0, o)
+				_chim(c, R - 15, B - 96, 9, 93, "brick" if id != "stone" else "stone")
+				for y in [B - 90, B - 70]:
+					_r(c, R - 16, y, 11, 2, P.INK_SOFT)
+			else:
+				var x1 := R - 28
+				o["wx"] = [0.25]
+				o["doors"] = [0.65]
+				o["chim"] = [0.75] if not flat else []
+				_house(c, L + 6, x1, B - 3, 24 if t == 2 else 30, roundi(26 * rhk), o)
+				# open forge shed: posts, roof slab, glowing hearth, anvil
+				_ri(c, R - 10, B - 26, 3, 24, P.WOOD[2])
+				_block(c, x1 - 2, B - 32, R - x1 - 2, 6, roof if roof != "adobe" else "reed")
+				_ri(c, x1 + 2, B - 14, 12, 10, _ramp(c, o["wall"])[1])
+				_r(c, x1 + 4, B - 12, 8, 3, P.FIRE[3])
+				_r(c, x1 + 4, B - 10, 8, 1, P.FIRE[2])
+				c["lights"].append(Vector2i(x1 + 8, B - 12))
+				_ri(c, R - 12, B - 8, 8, 3, P.METAL[2])
+				_r(c, R - 12, B - 8, 8, 1, P.METAL[4])
+				_ri(c, R - 10, B - 5, 3, 4, P.METAL[1])
+				var stack := R - 26
+				_chim(c, stack, B - 60, 8, 34, "brick" if id == "brick" else "stone")
+		"temple":
+			_shadow(c, L + 7, R - 7, B, 34)
+			_temple(c, t, L, R, o)
+		"tower":
+			_shadow(c, L + 10, R - 10, B, 14)
+			if t == 2:
+				_lookout(c, cx, B - 2, 44, 30, "planks", roof if not flat else "reed")
+			else:
+				var tk: String = o["wall"] if id != "timber" else "stone"
+				var tw := 34
+				var th := 64 if t == 3 else 80
+				_block(c, cx - tw / 2, B - 3 - th, tw, th, tk, 0)
+				_block(c, cx - tw / 2 - 2, B - 6, tw + 4, 4, "stone")
+				for y in [B - 3 - th + 16, B - 3 - th + 40]:
+					_r(c, cx - 1, y, 2, 8, P.INK)
+				_hole(c, cx, B - 3, 9, 14)
+				if t == 3 or flat:
+					_cren(c, cx - tw / 2 - 2, cx + tw / 2 + 2, B - 3 - th + 2, tk)
+					_banner(c, cx - 1, B - 3 - th - 30, 24)
+				else:
+					_win(c, cx - 3, B - 3 - th + 26, 6, 8)
+					_ri(c, cx - tw / 2 - 2, B - 3 - th, tw + 4, 4, P.WOOD[2])
+					_spire(c, cx, B - 3 - th, tw + 8, 36, roof)
+
+## Temple at tier 2-4: hall + belfry / church + spire tower / cathedral (adobe: domes and minarets).
+static func _temple(c: Dictionary, t: int, L: int, R: int, o: Dictionary) -> void:
+	var B := GB
+	var cx := (L + R) / 2
+	var id: String = c["id"]
+	var wall: String = o["wall"]
+	var roof: String = o["roof"]
+	var flat: bool = o["shape"] == "flat"
+	var tk := wall if id != "timber" else ("planks" if t == 2 else "stone")
+	o["st"] = 1
+	o["wx"] = []
+	o["doors"] = []
+	o["chim"] = []
+	o["dormer"] = false
+	o["shut"] = []
+	if flat:
+		o["dome"] = ""
+		_house(c, L + 10, R - 10, B - 4, 30 + t * 2, 0, o)
+		_dome(c, cx, B - 4 - 32 - t * 2, 22 + t * 2, 26 + t * 3, "wash" if t < 4 else "teal")
+		_ri(c, cx, B - 4 - 32 - t * 2 - 26 - t * 3 - 8, 1, 7, P.BRASS[2])
+		_ri(c, cx - 2, B - 4 - 32 - t * 2 - 26 - t * 3 - 11, 4, 3, P.BRASS[3])
+		for k in [-1, 1]:
+			if t >= 3:
+				var mx: int = cx + k * 40
+				_block(c, mx - 5, B - 74 - t * 6, 10, 70 + t * 6, wall)
+				_ri(c, mx - 7, B - 56 - t * 6, 14, 3, ADOBE[3])
+				_dome(c, mx, B - 74 - t * 6, 6, 9, "teal" if t == 4 else "wash")
+		for f in [-22, -8, 8, 22] if t >= 3 else [-14, 14]:
+			_lancet(c, cx + f, B - 26, 6, 14)
+		_door(c, cx, B - 4, 12, 18, TEAL, true)
+		return
+	_house(c, L + 10, R - 10, B - 4, 30, 34 if id != "stone" else 40, o)
+	for f in [-28, -18, 18, 28]:
+		_lancet(c, cx + f, B - 26, 5, 13)
+	if t == 2:
+		_block(c, cx - 7, B - 4 - 30 - 46, 14, 16, tk)
+		_r(c, cx - 4, B - 4 - 30 - 42, 8, 8, P.INK_SOFT)
+		_el(c, cx, B - 4 - 30 - 37, 2.5, 3, P.BRASS[2])
+		_spire(c, cx, B - 4 - 30 - 46, 20, 20, roof)
+		_door(c, cx, B - 4, 12, 17, P.WOOD, true)
+		_steps(c, cx, B - 4, 16)
+		return
+	var towers := [cx] if t == 3 else [cx - 24, cx + 24]
+	var tw := 24 if t == 3 else 20
+	var th := 74 if t == 3 else 84
+	for tx: int in towers:
+		_block(c, tx - tw / 2, B - 4 - th, tw, th, tk)
+		_lancet(c, tx, B - 4 - th + 8, 6, 12)
+		if t == 4:
+			_win(c, tx - 3, B - 4 - th + 34, 6, 8)
+		_spire(c, tx, B - 4 - th, tw + 6, 40 if id == "stone" else 32, roof)
+	if t == 4:
+		_el(c, cx + 0.5, B - 52, 8, 8, P.INK)
+		_el(c, cx + 0.5, B - 52, 7, 7, _glass(c)[1])
+		_el(c, cx + 0.5, B - 52, 4, 4, _glass(c)[3])
+		c["win"].append(Rect2i(cx - 7, B - 59, 15, 15))
+	else:
+		_clock(c, cx, B - 4 - th + 30, 6)
+	_door(c, cx, B - 4, 12, 18, P.WOOD, true)
+	_steps(c, cx, B - 4, 16)
+
+# --- Dispatch -----------------------------------------------------------------------------------------------
+
+static func _buildings(c: Dictionary) -> void:
+	for role: String in CD.ROLES:
+		var sz: Vector2i = CD.ROLE_SIZE[role]
+		var L := ML
+		var R := ML + sz.x * 32
+		var T := GB + 1 - sz.y * 32
+		for t in CD.TECH_MAX + 1:
+			if c["alien"]:
+				_alien(c, role, t, L, R, T)
+			else:
+				_human(c, role, t, L, R, T)
+			_emit(c, "%s/%d" % [role, t], Vector2i(ML + sz.x * 16, GB))
+
+# --- Aliens -----------------------------------------------------------------------------------------------
+# Hive: chitin pods -> ribbed domes -> termite spires, acid-green pores. Crystal: shard clusters ->
+# faceted geode domes -> prism spires with a floating ring, cyan glow. Spore: small mushrooms -> big
+# mushroom houses -> giant stalk towers, pink glow. Pods -> domes -> spires as the tier rises.
+
+## Shaded ellipse body (pods, puffballs, bulbs): dark rim lower right, lit spot upper left.
+static func _blob(c: Dictionary, cx: float, cy: float, rx: float, ry: float, kind: String, ink: bool = true) -> void:
+	_mell(c, cx, cy, rx, ry)
+	_paint(c, kind, -1, ink)
+	_mell(c, cx - rx * 0.1, cy - ry * 0.1, rx * 0.86, ry * 0.86)
+	_paint(c, kind, 0, false)
+	_mell(c, cx - rx * 0.36, cy - ry * 0.4, rx * 0.36, ry * 0.3)
+	_paint(c, kind, 1, false)
+
+## Glowing pore / round window (recorded for the night glow).
+static func _pore(c: Dictionary, cx: float, cy: float, rx: float, ry: float) -> void:
+	var g := _glass(c)
+	_el(c, cx, cy, rx + 1, ry + 1, P.INK)
+	_el(c, cx, cy, rx, ry, g[1])
+	_el(c, cx - rx * 0.2, cy - ry * 0.2, rx * 0.6, ry * 0.6, g[2])
+	_px(c, roundi(cx - rx * 0.4), roundi(cy - ry * 0.4), g[3])
+	c["win"].append(Rect2i(floori(cx - rx), floori(cy - ry), ceili(rx * 2), ceili(ry * 2)))
+
+## A big glow point (alien braziers, eyes, cores): pore + light.
+static func _eye(c: Dictionary, cx: int, cy: int, r: float) -> void:
+	_pore(c, cx, cy, r, r)
+	c["lights"].append(Vector2i(cx, cy))
+
+## Hive termite spire: stacked bulging segments narrowing upward, ring seams, pores, glowing tip.
+static func _hspire(c: Dictionary, cx: int, by: int, w: int, h: int, pores: bool = true) -> void:
+	var n := maxi(h / 13, 3)
+	var lp := PackedVector2Array()
+	var rp := PackedVector2Array()
+	for i in n + 1:
+		var y := by - h * i / float(n)
+		var f := 1.0 - 0.72 * i / float(n)
+		var bul := 1.5 if i % 2 == 1 else 0.0
+		lp.append(Vector2(cx - w * 0.5 * f - bul, y))
+		rp.append(Vector2(cx + w * 0.5 * f + bul, y))
+	var pts := lp.duplicate()
+	for i in range(n, -1, -1):
+		pts.append(rp[i])
+	_mpoly(c, pts)
+	_mell(c, cx, by - h, w * 0.16 + 2, 4)
+	_paint(c, "chitin", 0)
+	var lit := PackedVector2Array()
+	var drk := PackedVector2Array()
+	for i in n + 1:
+		lit.append(lp[i] + Vector2(1, 0))
+		drk.append(rp[i] - Vector2(1, 0))
+	for i in range(n, -1, -1):
+		lit.append(lp[i] + Vector2(maxf(2.0, w * 0.16 * (1.0 - 0.6 * i / float(n))), 0))
+		drk.append(rp[i] - Vector2(maxf(2.0, w * 0.2 * (1.0 - 0.6 * i / float(n))), 0))
+	_mpoly(c, lit)
+	_paint(c, "chitin", 1, false)
+	_mpoly(c, drk)
+	_paint(c, "chitin", -1, false)
+	for i in range(1, n):
+		var y := roundi(lp[i].y)
+		_r(c, roundi(lp[i].x) + 1, y, roundi(rp[i].x - lp[i].x) - 2, 1, P.INK_SOFT)
+		_r(c, roundi(lp[i].x) + 2, y + 1, roundi(rp[i].x - lp[i].x) - 5, 1, CHITIN[3])
+		if pores and i % 2 == 0 and i < n - 1:
+			_pore(c, cx + (2 if i % 4 == 0 else -2), y + 5, 1.5, 2)
+	if pores:
+		_eye(c, cx, by - h + 1, 2)
+
+## Hive dome: ribbed chitin dome with plate seams and pores.
+static func _hdome(c: Dictionary, cx: int, by: int, rx: int, ry: int, door: bool = true) -> void:
+	_dome(c, cx, by, rx, ry, "chitin")
+	for k in [-0.62, -0.2, 0.25, 0.66]:
+		_ln(c, cx + roundi(k * rx), by - 2, cx + roundi(k * rx * 0.45), by - roundi(ry * 0.86), P.INK_SOFT)
+	if door:
+		_hole(c, cx + 1, by, 9, 12, CHITIN[0])
+		_pore(c, cx + 1, by - 5, 2, 3)
+	if rx >= 18:
+		_pore(c, cx - rx * 0.55, by - ry * 0.35, 2, 2.5)
+		_pore(c, cx + rx * 0.55, by - ry * 0.4, 2, 2.5)
+	_spike(c, cx - roundi(rx * 0.3), by - roundi(ry * 0.92), -1)
+
+## Small curved chitin thorn.
+static func _spike(c: Dictionary, x: int, y: int, d: int) -> void:
+	_mpoly(c, _pv([x - 2, y + 2, x + 2, y + 2, x + d * 3, y - 5]))
+	_paint(c, CHITIN[4])
+
+## Hive pod: an upright chitin egg with a glowing slit door.
+static func _hpod(c: Dictionary, cx: int, by: int, rx: int, ry: int, door: bool = true) -> void:
+	_blob(c, cx, by - ry, rx, ry, "chitin")
+	if door:
+		_mell(c, cx + 1, by - ry * 0.55, 3, ry * 0.45)
+		_paint(c, CHITIN[0])
+		_pore(c, cx + 1, by - ry * 0.5, 1.5, ry * 0.3)
+
+## Crystal prism shard: lit left face, dark right strip, bright tip facet, white edge glint.
+static func _shard(c: Dictionary, cx: int, by: int, w: int, h: int, lean: int = 0, core: bool = false) -> void:
+	var sh := minf(w * 0.8, h * 0.35)
+	var xl := cx - w / 2
+	var xr := cx + w / 2 + (w % 2)
+	var xm := cx - w / 6
+	_mpoly(c, _pv([xl, by, xr, by, xr + lean, by - h + sh, cx + lean, by - h, xl + lean, by - h + sh]))
+	_paint(c, "crystal", 0)
+	_mpoly(c, _pv([xl + 1, by - 1, xm, by - 1, xm + lean, by - h + sh, xl + 1 + lean, by - h + sh]))
+	_paint(c, "crystal", 1, false)
+	_mpoly(c, _pv([xr - maxi(w / 5, 1), by - 1, xr, by - 1, xr + lean, by - h + sh, xr - maxi(w / 5, 1) + lean, by - h + sh]))
+	_paint(c, "crystal", -1, false)
+	_mpoly(c, _pv([xl + 1 + lean, by - h + sh, cx + lean, by - h + 1, xm + lean, by - h + sh]))
+	_paint(c, "crystal", 2, false)
+	_ln(c, xl + 1 + lean, roundi(by - h + sh), xl + 1, by - roundi(h * 0.35), CRYSTAL[5])
+	if core:
+		var g := _glass(c)
+		var cy := by - roundi(h * 0.4)
+		_r(c, cx - 1, cy - 3, 3, 7, P.INK)
+		_r(c, cx, cy - 2, 1, 5, g[2])
+		c["win"].append(Rect2i(cx - 1, cy - 3, 3, 7))
+
+## Faceted crystal dome (geode): lit left facet, bright top facet, mid front facet, dark right.
+static func _cdome(c: Dictionary, cx: float, by: float, rx: float, ry: float, door: bool = true) -> void:
+	_mpoly(c, _pv([cx - rx, by, cx - rx * 0.92, by - ry * 0.5, cx - rx * 0.5, by - ry * 0.94, cx + rx * 0.15, by - ry,
+		cx + rx * 0.72, by - ry * 0.74, cx + rx, by - ry * 0.25, cx + rx, by]))
+	_paint(c, "crystal", -1)
+	_mpoly(c, _pv([cx - rx + 1, by - 1, cx - rx * 0.91, by - ry * 0.5, cx - rx * 0.49, by - ry * 0.92, cx - rx * 0.1, by - ry * 0.56, cx - rx * 0.35, by - 1]))
+	_paint(c, "crystal", 1, false)
+	_mpoly(c, _pv([cx - rx * 0.48, by - ry * 0.93, cx + rx * 0.15, by - ry + 1, cx + rx * 0.7, by - ry * 0.73, cx + rx * 0.2, by - ry * 0.5, cx - rx * 0.1, by - ry * 0.56]))
+	_paint(c, "crystal", 2, false)
+	_mpoly(c, _pv([cx - rx * 0.35, by - 1, cx - rx * 0.1, by - ry * 0.56, cx + rx * 0.2, by - ry * 0.5, cx + rx * 0.45, by - 1]))
+	_paint(c, "crystal", 0, false)
+	_ln(c, roundi(cx - rx * 0.49), roundi(by - ry * 0.9), roundi(cx - rx * 0.88), roundi(by - ry * 0.5), CRYSTAL[5])
+	if door:
+		_hole(c, roundi(cx + rx * 0.05), roundi(by), 9, mini(roundi(ry * 0.5), 13), ROCK[0])
+		_r(c, roundi(cx + rx * 0.05) - 2, roundi(by) - 4, 5, 3, CRYSTAL_GLOW[1])
+	if rx >= 16:
+		_shardwin(c, roundi(cx - rx * 0.6), roundi(by - ry * 0.3))
+		_shardwin(c, roundi(cx + rx * 0.62), roundi(by - ry * 0.32))
+
+## Diamond-shaped glowing facet window.
+static func _shardwin(c: Dictionary, cx: int, cy: int) -> void:
+	var g := _glass(c)
+	_mpoly(c, _pv([cx, cy - 4, cx + 3, cy, cx, cy + 4, cx - 3, cy]))
+	_paint(c, g[1])
+	_r(c, cx - 1, cy - 1, 2, 2, g[2])
+	_px(c, cx - 1, cy - 2, g[3])
+	c["win"].append(Rect2i(cx - 3, cy - 4, 6, 8))
+
+## Rough rock lumps (crystal bases).
+static func _rocks(c: Dictionary, cx: int, by: int, w: int) -> void:
+	for k in 3:
+		var rx := w * (0.22 + 0.06 * (k % 2))
+		_blob(c, cx - w * 0.3 + k * w * 0.3, by - rx * 0.55, rx, rx * 0.6, "rock")
+
+## Floating ring round a spire (one half: back or front), glow band with INK edges.
+static func _ring(c: Dictionary, cx: int, cy: int, rx: int, ry: int, front: bool) -> void:
+	var g := _glass(c)
+	var im: Image = c["im"]
+	var ya := cy if front else cy - ry - 1
+	var yb := cy + ry + 2 if front else cy
+	for y in range(ya, yb):
+		var dy := (y + 0.5 - cy) / (ry + 1.0)
+		if absf(dy) > 1.0:
+			continue
+		var ho := roundi((rx + 1) * sqrt(1.0 - dy * dy))
+		var di := (y + 0.5 - cy) / maxf(ry - 1.5, 0.5)
+		var hi := roundi((rx - 2) * sqrt(maxf(1.0 - di * di, 0.0))) if absf(di) <= 1.0 else 0
+		for sgn in [-1, 1]:
+			var a: int = cx + (sgn * hi if sgn > 0 else -ho)
+			var b: int = cx + (ho if sgn > 0 else -hi)
+			if b > a:
+				im.fill_rect(Rect2i(a, y, b - a, 1), P.INK)
+				if b - a > 2:
+					im.fill_rect(Rect2i(a + 1, y, b - a - 2, 1), g[2] if y < cy else g[1])
+	_grow(c, Rect2i(cx - rx - 2, cy - ry - 2, 2 * rx + 4, 2 * ry + 5))
+
+## Mushroom: flared stalk (door, round windows), gill rim, spotted cap.
+static func _shroom(c: Dictionary, cx: int, by: int, sw: int, sh: int, crx: int, cry: int, door: bool = true, wins: int = 0) -> void:
+	_mpoly(c, _pv([cx - sw / 2 - 2, by, cx + sw / 2 + 2, by, cx + sw / 2, by - sh - 3, cx - sw / 2, by - sh - 3]))
+	_paint(c, "stalk", 0)
+	_mpoly(c, _pv([cx - sw / 2 - 1, by - 1, cx - sw / 2 + 2, by - 1, cx - sw / 2 + 3, by - sh - 2, cx - sw / 2 + 1, by - sh - 2]))
+	_paint(c, "stalk", 1, false)
+	_mpoly(c, _pv([cx + sw / 2 - 2, by - 1, cx + sw / 2 + 1, by - 1, cx + sw / 2, by - sh - 2, cx + sw / 2 - 3, by - sh - 2]))
+	_paint(c, "stalk", -1, false)
+	if door and sh >= 10:
+		_hole(c, cx + 1, by, mini(sw - 4, 9), mini(sh - 2, 12), CAP[0])
+		_px(c, cx + 3, by - 5, SPORE_GLOW[2])
+	for i in wins:
+		_pore(c, cx + (-3 if i % 2 == 0 else 3), by - 16 - i * 9, 2, 2.5)
+	var cb := by - sh
+	_mell(c, cx, cb, crx - 2, 3)
+	_paint(c, "gill", -1)
+	_dome(c, cx, cb, crx, cry, "cap")
+	for k in 5:
+		var h := _hv(c, k + crx * 13, cry)
+		var u := -0.6 + 1.2 * (k / 4.0) + ((h % 7) - 3) * 0.03
+		var v := 0.3 + 0.35 * ((h >> 3) % 3) / 2.0
+		var sr := maxf(1.5, crx * 0.1 + (h % 3) * 0.5)
+		var spx := cx + u * crx * 0.8
+		var spy := cb - cry * v - 1
+		_el(c, spx, spy, sr + 0.5, sr * 0.75, STALK[2])
+		_el(c, spx - 0.5, spy - 0.5, sr * 0.6, sr * 0.45, STALK[4])
+
+## Bracket fungus on a stalk side (d = -1 left, 1 right).
+static func _bracket(c: Dictionary, x: int, y: int, w: int, d: int) -> void:
+	_mhalf(c, x + d * w * 0.5, y, w * 0.6, w * 0.35)
+	_paint(c, CAP[2])
+	_r(c, x + (d * w / 2) - w / 3, y - 2, w / 2, 1, CAP[4])
+
+## Glowing spore lantern hanging from a cap rim.
+static func _lantern(c: Dictionary, x: int, y: int, l: int) -> void:
+	_r(c, x, y, 1, l, STALK[1])
+	_pore(c, x + 0.5, y + l + 2, 2, 2.5)
+	c["lights"].append(Vector2i(x, y + l + 2))
+
+## The style's alien dwelling unit for a tier at scale s (1.0 = hut size).
+static func _aunit(c: Dictionary, cx: int, by: int, t: int, s: float) -> void:
+	match c["id"]:
+		"hive":
+			match t:
+				0: _hpod(c, cx, by, roundi(11 * s), roundi(14 * s))
+				1:
+					_hpod(c, cx - roundi(10 * s), by - 4, roundi(7 * s), roundi(9 * s), false)
+					_hpod(c, cx + roundi(3 * s), by, roundi(13 * s), roundi(16 * s))
+				2: _hdome(c, cx, by, roundi(24 * s), roundi(24 * s))
+				3:
+					_hspire(c, cx + roundi(9 * s), by - 10, roundi(16 * s), roundi(56 * s))
+					_hdome(c, cx - roundi(3 * s), by, roundi(21 * s), roundi(19 * s))
+				_:
+					_hspire(c, cx, by - 6, roundi(30 * s), roundi(82 * s))
+					_hdome(c, cx, by, roundi(22 * s), roundi(15 * s))
+		"crystal":
+			match t:
+				0:
+					_shard(c, cx - roundi(9 * s), by - 2, roundi(8 * s), roundi(22 * s), -3)
+					_shard(c, cx + roundi(9 * s), by - 2, roundi(8 * s), roundi(19 * s), 3)
+					_rocks(c, cx, by, roundi(26 * s))
+					_shard(c, cx, by, roundi(10 * s), roundi(30 * s), 0)
+					_hole(c, cx, by, 7, 9, ROCK[0])
+					_r(c, cx - 1, by - 4, 3, 2, CRYSTAL_GLOW[1])
+				1:
+					_shard(c, cx + roundi(13 * s), by - 4, roundi(8 * s), roundi(26 * s), 3)
+					_cdome(c, cx - roundi(2 * s), by, roundi(18 * s), roundi(18 * s))
+					_shard(c, cx - roundi(17 * s), by, roundi(7 * s), roundi(16 * s), -2)
+				2:
+					_shard(c, cx + roundi(16 * s), by - 8, roundi(9 * s), roundi(34 * s), 2, true)
+					_cdome(c, cx - roundi(2 * s), by, roundi(24 * s), roundi(24 * s))
+				3:
+					_shard(c, cx + roundi(8 * s), by - 12, roundi(18 * s), roundi(62 * s), 0, true)
+					_cdome(c, cx - roundi(6 * s), by, roundi(20 * s), roundi(18 * s))
+				_:
+					var sh := roundi(86 * s)
+					_ring(c, cx, by - sh + 26, roundi(17 * s), 4, false)
+					_shard(c, cx, by - 6, roundi(24 * s), sh, 0, true)
+					_ring(c, cx, by - sh + 26, roundi(17 * s), 4, true)
+					_cdome(c, cx - roundi(12 * s), by, roundi(13 * s), roundi(12 * s), false)
+					_cdome(c, cx + roundi(12 * s), by, roundi(13 * s), roundi(11 * s), true)
+		_:
+			match t:
+				0: _shroom(c, cx, by, roundi(12 * s), roundi(12 * s), roundi(18 * s), roundi(14 * s))
+				1:
+					_shroom(c, cx - roundi(13 * s), by - 6, roundi(7 * s), roundi(9 * s), roundi(10 * s), roundi(8 * s), false)
+					_shroom(c, cx + roundi(4 * s), by, roundi(16 * s), roundi(16 * s), roundi(21 * s), roundi(16 * s))
+				2:
+					_shroom(c, cx, by, roundi(24 * s), roundi(22 * s), roundi(28 * s), roundi(21 * s), true, 1)
+					_bracket(c, cx + roundi(12 * s), by - 10, 7, 1)
+				3:
+					_shroom(c, cx + roundi(8 * s), by - 4, roundi(18 * s), roundi(44 * s), roundi(24 * s), roundi(18 * s), true, 3)
+					_shroom(c, cx - roundi(14 * s), by, roundi(12 * s), roundi(14 * s), roundi(15 * s), roundi(11 * s))
+					_bracket(c, cx + roundi(17 * s), by - 24, 6, 1)
+				_:
+					var sh := roundi(60 * s)
+					_shroom(c, cx, by, roundi(24 * s), sh, roundi(31 * s), roundi(23 * s), true, 4)
+					_bracket(c, cx - roundi(12 * s), by - sh / 2, 8, -1)
+					_bracket(c, cx + roundi(12 * s), by - sh / 3, 7, 1)
+					_lantern(c, cx - roundi(24 * s), by - sh + 1, 6)
+					_lantern(c, cx + roundi(22 * s), by - sh + 1, 9)
+
+## Alien banner: a spike / crystal rod / stalk with a membrane flag in the style colour.
+static func _abanner(c: Dictionary, x: int, top: int, ph: int) -> void:
+	var A: Array = c["acc"]
+	var pr: Array = CHITIN if c["id"] == "hive" else (CRYSTAL if c["id"] == "crystal" else STALK)
+	_ri(c, x, top, 2, ph, pr[2])
+	_r(c, x, top, 1, ph, pr[3])
+	_mpoly(c, _pv([x + 2, top + 1, x + 11, top + 3, x + 9, top + 8, x + 2, top + 12]))
+	_paint(c, A[2])
+	_r(c, x + 3, top + 2, 5, 1, A[3])
+	_r(c, x + 3, top + 10, 4, 1, A[1])
+	if c["id"] == "crystal":
+		_shard(c, x + 1, top, 4, 8)
+	else:
+		_ri(c, x - 1, top - 3, 4, 3, pr[3])
+
+static func _alien(c: Dictionary, role: String, t: int, L: int, R: int, T: int) -> void:
+	var B := GB
+	var cx := (L + R) / 2
+	var id: String = c["id"]
+	match role:
+		"hut":
+			var hw: int = [13, 17, 24, 24, 26][t]
+			_shadow(c, cx - hw, cx + hw, B, 14 + t * 2)
+			_aunit(c, cx, B - 3, t, 1.0)
+		"house":
+			_shadow(c, L + 5, R - 5, B, 22)
+			_aunit(c, L + 30, B - 12, t, 0.85)
+			_aunit(c, R - 32, B - 3, t, 0.95)
+		"hall":
+			_shadow(c, L + 5, R - 5, B, 36)
+			_aunit(c, L + 26, B - 22, maxi(t - 1, 0), 0.8)
+			_aunit(c, R - 26, B - 20, maxi(t - 1, 0), 0.8)
+			_aunit(c, cx, B - 4, t, 1.35 if t < 3 else 1.2)
+			_abanner(c, L + 4, B - 54 - t * 6, 50 + t * 6)
+			_abanner(c, R - 14, B - 54 - t * 6, 50 + t * 6)
+		"store":
+			_shadow(c, L + 7, R - 7, B, 18)
+			_astore(c, cx, B - 2, t)
+		"work":
+			_shadow(c, L + 5, R - 5, B, 18)
+			_awork(c, L, R, B - 2, t)
+		"temple":
+			_shadow(c, L + 7, R - 7, B, 30)
+			_atemple(c, L, R, B - 2, t)
+		"tower":
+			_shadow(c, L + 12, R - 12, B, 12)
+			var th := 40 + t * 10
+			match id:
+				"hive":
+					_hspire(c, cx, B - 3, 14 + t, th, false)
+					_hpod(c, cx, B - 3 - th + 8, 9 + t, 9 + t / 2, false)
+					_eye(c, cx + 1, B - 3 - th, 3)
+				"crystal":
+					_rocks(c, cx, B - 1, 26)
+					_shard(c, cx, B - 4, 12 + t, th + 10, 0, true)
+					_eye(c, cx, B - 4 - th + 2, 2.5)
+					if t >= 3:
+						_ring(c, cx, B - th + 6, 12, 3, true)
+				_:
+					_shroom(c, cx, B - 3, 9 + t, th - 10, 16 + t, 10 + t / 2, false, 1 + t / 2)
+					_ri(c, cx - 14 - t, B - 3 - th + 10, 28 + 2 * t, 2, STALK[2])
+					_lantern(c, cx - 12, B - 3 - th + 12, 5)
+
+static func _astore(c: Dictionary, cx: int, by: int, t: int) -> void:
+	match c["id"]:
+		"hive":
+			if t >= 2:
+				_hdome(c, cx + 8, by - 8, 18 + t * 2, 18 + t * 3, false)
+			# wax comb wall of hex cells
+			var cols := 4 + mini(t, 2)
+			var rows := 2 + t / 2
+			var x0 := cx - cols * 4 - 2
+			_block(c, x0 - 2, by - rows * 7 - 4, cols * 8 + 4, rows * 7 + 4, "chitin")
+			for r in rows:
+				for k in cols:
+					var hx := x0 + k * 8 + (r % 2) * 4
+					var hy := by - rows * 7 + r * 7 - 1
+					if hx + 6 > x0 + cols * 8 + 2:
+						continue
+					_mpoly(c, _pv([hx + 1, hy, hx + 5, hy, hx + 7, hy + 3, hx + 5, hy + 6, hx + 1, hy + 6, hx - 1, hy + 3]))
+					_paint(c, CHITIN_GLOW[1] if (r + k) % 3 != 0 else CHITIN_GLOW[2])
+		"crystal":
+			if t >= 2:
+				_cdome(c, cx + 6, by - 6, 18 + t * 2, 16 + t * 3, false)
+			_rocks(c, cx - 6, by, 30)
+			for k in 3 + t:
+				var h := _hv(c, k, 61)
+				_shard(c, cx - 16 + k * 32 / (3 + t), by - (k % 2) * 3, 5 + h % 3, 10 + h % 9 + t * 2, (h % 5) - 2)
+		_:
+			if t >= 2:
+				_shroom(c, cx + 12, by - 6, 12, 18 + t * 4, 18, 12, true)
+			for k in 3 + t / 2:
+				var h := _hv(c, k, 62)
+				var r := 7 + h % 4
+				_blob(c, cx - 14 + k * 12, by - r * 0.9 - (k % 2) * 3, r, r * 0.85, "stalk")
+				_r(c, cx - 15 + k * 12, by - r * 2 + 1 - (k % 2) * 3, 3, 2, STALK[3])
+
+static func _awork(c: Dictionary, L: int, R: int, by: int, t: int) -> void:
+	var cx := (L + R) / 2
+	match c["id"]:
+		"hive":
+			var h := 26 + t * 8
+			_aunit(c, L + 22, by, maxi(t - 1, 0), 0.75)
+			_mpoly(c, _pv([cx + 4, by, cx + 40, by, cx + 28, by - h, cx + 16, by - h]))
+			_paint(c, "chitin", 0)
+			_mpoly(c, _pv([cx + 30, by - 1, cx + 39, by - 1, cx + 28, by - h + 1, cx + 25, by - h + 1]))
+			_paint(c, "chitin", -1, false)
+			_el(c, cx + 22, by - h, 6, 2, P.INK)
+			_el(c, cx + 22, by - h, 5, 1.5, CHITIN_GLOW[1])
+			_hole(c, cx + 22, by, 10, 10, CHITIN_GLOW[0])
+			_r(c, cx + 19, by - 4, 6, 3, CHITIN_GLOW[2])
+			c["lights"].append(Vector2i(cx + 22, by - 4))
+			if t >= 1:
+				c["smoke"].append(Vector2i(cx + 22, by - h - 3))
+			if t >= 3:
+				_hspire(c, R - 8, by, 10, 40 + t * 6, false)
+				c["smoke"].append(Vector2i(R - 8, by - 44 - t * 6))
+		"crystal":
+			_rocks(c, cx + 6, by, 40)
+			var n := 4 + t
+			for k in n:
+				var a := PI + PI * k / float(n - 1)
+				_shard(c, cx + 6 + roundi(cos(a) * 26), by - 8 - roundi(sin(a) * -6), 6, 14 + t * 3, roundi(cos(a) * -3))
+			_eye(c, cx + 6, by - 14 - t * 2, 4 + t * 0.5)
+			if t >= 1:
+				c["smoke"].append(Vector2i(cx + 6, by - 22 - t * 2))
+			_cdome(c, L + 16, by, 12 + t, 12 + t, true)
+		_:
+			var sh := 30 + t * 8
+			_shroom(c, R - 22, by, 12, sh, 13, 7, false, 1)
+			_el(c, R - 22, by - sh - 7, 4, 2, P.INK)
+			_el(c, R - 22, by - sh - 7, 3, 1, SPORE_GLOW[1])
+			if t >= 1:
+				c["smoke"].append(Vector2i(R - 22, by - sh - 9))
+			for k in 2:
+				var vx := L + 18 + k * 20
+				_block(c, vx - 7, by - 12, 14, 12, "stalk")
+				_el(c, vx, by - 12, 6, 2, P.INK)
+				_el(c, vx, by - 12, 5, 1.5, SPORE_GLOW[2])
+				c["lights"].append(Vector2i(vx, by - 13))
+
+static func _atemple(c: Dictionary, L: int, R: int, by: int, t: int) -> void:
+	var cx := (L + R) / 2
+	match c["id"]:
+		"hive":
+			if t == 0:
+				for k in 5:
+					var a := PI + PI * k / 4.0
+					_spike(c, cx + roundi(cos(a) * 30), by - 6 - roundi(sin(a) * -8), -1 if k < 2 else 1)
+				_hspire(c, cx, by - 2, 16, 34)
+				_hpod(c, cx - 18, by, 6, 8, false)
+				_hpod(c, cx + 18, by, 6, 8, false)
+				return
+			var h := 46 + t * 14
+			if t >= 3:
+				_hspire(c, cx - 26, by - 8, 14, h - 30)
+				_hspire(c, cx + 26, by - 8, 14, h - 34)
+			_hspire(c, cx, by, 24 + t * 2, h)
+			_eye(c, cx, by - h + 14, 3 + t * 0.5)
+			_hdome(c, cx, by, 20, 12, true)
+		"crystal":
+			_rocks(c, cx, by, 46)
+			if t >= 2:
+				for k in [-1, 1]:
+					_shard(c, cx + k * 28, by - 6, 9, 30 + t * 6, k * -3, true)
+			var h := 44 + t * 12
+			if t >= 4:
+				_ring(c, cx, by - h + 22, 20, 5, false)
+			_shard(c, cx, by - 4, 14 + t * 2, h, 0, true)
+			if t >= 4:
+				_ring(c, cx, by - h + 22, 20, 5, true)
+			_block(c, cx - 14, by - 6, 28, 5, "rock")
+			_eye(c, cx, by - h - 4, 2.5)
+		_:
+			if t <= 1:
+				for k in 6:
+					var a := PI + TAU * k / 6.0
+					_shroom(c, cx + roundi(cos(a) * 32), by - 12 + roundi(sin(a) * 12), 4, 8, 7, 5, false)
+				_shroom(c, cx, by - 6, 10, 20 + t * 8, 16, 11, false, 1)
+				_lantern(c, cx - 12, by - 26 - t * 8, 5)
+				return
+			for k in [-1, 1]:
+				_shroom(c, cx + k * 28, by - 6, 10, 18 + t * 5, 14, 10, false, 1)
+			_shroom(c, cx, by, 22, 30 + t * 12, 34 + t, 22 + t, true, 2 + t / 2)
+			for k in [-1, 1]:
+				_lantern(c, cx + k * 26, by - 30 - t * 12 + 1, 6 + t)
+# --- Walls --------------------------------------------------------------------------------------------------
+# Drawn on the canvas with the tile at x WX..WX+31, bottom row GB; the wall's centre line is the tile's
+# centre row. Repeating elements have a period dividing 32, drawn past both tile edges, then the sprite is
+# cropped to exactly 32 columns (h) / 32 strip rows + the end face (v): no INK at the cut, so runs tile.
+
+const WX := 40
+
+## Wall spec of a style and kind: type (rail|stakes|solid|spikes|shards|shrooms), H height, t thickness,
+## mat (face pattern), cap (cap pattern), mer (merlons).
+static func _wspec(c: Dictionary, k: int) -> Dictionary:
+	var id: String = c["id"]
+	var H: int = [0, 11, 20, 18, 24][k]
+	var t: int = [0, 4, 6, 8, 10][k]
+	var d := {"H": H, "t": t, "mer": k == 4}
+	match id:
+		"hive":
+			d["type"] = "spikes" if k <= 2 else "solid"
+			d["mat"] = "chitin"
+			d["cap"] = "chitin"
+		"crystal":
+			d["type"] = "shards" if k <= 2 else "solid"
+			d["mat"] = "rock"
+			d["cap"] = "crystal"
+		"spore":
+			d["type"] = "shrooms" if k <= 2 else "solid"
+			d["mat"] = "stalk"
+			d["cap"] = "cap"
+		_:
+			var stonek := "stone" if id != "brick" else "brick"
+			if id == "stone" and k >= 3:
+				stonek = "ashlar"
+			if id == "adobe":
+				stonek = "adobe"
+			if k == 1:
+				d["type"] = "rail" if id == "timber" or id == "brick" else "solid"
+				d["H"] = 11 if d["type"] == "rail" else 8
+			elif k == 2:
+				d["type"] = "stakes"
+			else:
+				d["type"] = "solid"
+			d["mat"] = stonek if d["type"] == "solid" else "logs"
+			d["cap"] = stonek
+			if id == "stone" and k >= 3:
+				d["cap"] = "slate"
+			if id == "brick" and k >= 3:
+				d["cap"] = "ashlar"
+	return d
+
+static func _walls(c: Dictionary) -> void:
+	for k in range(1, CD.WALL_KINDS + 1):
+		var d := _wspec(c, k)
+		var H: int = d["H"]
+		var t: int = d["t"]
+		var cy := GB - 16
+		var yb := cy + t / 2
+		# h: face from yb - H to yb, cap above it
+		_shadow_strip(c, WX - 8, yb + 1, 48, 3)
+		_wall_run(c, d, WX - 8, WX + 40, yb)
+		var bb: Rect2i = c["bb"]
+		c["bb"] = Rect2i(WX, bb.position.y, 32, bb.size.y)
+		_emit(c, "wall/%d/h" % k, Vector2i(WX + 16, GB))
+		# v: the cap strip over rows GB-31-H .. GB-H, the end face below it
+		_wall_v(c, d, WX + 16, GB - 31 - H, GB - H)
+		_wall_face_end(c, d, WX + 16, GB - 16 + t / 2 + (0 if d["type"] != "solid" else 0), H)
+		bb = c["bb"]
+		var top := GB - 31 - H
+		c["bb"] = Rect2i(bb.position.x, top, bb.size.x, bb.end.y - top)
+		_emit(c, "wall/%d/v" % k, Vector2i(WX + 16, GB))
+		_wall_post(c, d, WX + 16, yb + 2)
+		_emit(c, "wall/%d/post" % k, Vector2i(WX + 16, GB))
+
+static func _shadow_strip(c: Dictionary, x: int, y: int, w: int, h: int) -> void:
+	var s := P.SHADOW
+	c["im"].fill_rect(Rect2i(x, y, w, h), Color(s.r, s.g, s.b, s.a * 0.8))
+	_grow(c, Rect2i(x, y, w, h))
+
+## One horizontal run of wall elements from x0 to x1 with its face standing on yb.
+static func _wall_run(c: Dictionary, d: Dictionary, x0: int, x1: int, yb: int) -> void:
+	var H: int = d["H"]
+	var t: int = d["t"]
+	var mat: String = d["mat"]
+	var cap: String = d["cap"]
+	match d["type"]:
+		"rail":
+			for y in [yb - H + 2, yb - H / 2 + 1]:
+				_ri(c, x0, y, x1 - x0, 2, P.WOOD[2])
+				_r(c, x0, y, x1 - x0, 1, P.WOOD[3])
+			for x in range(x0 + 4, x1, 16):
+				_ri(c, x, yb - H, 3, H, P.WOOD[2])
+				_r(c, x, yb - H, 1, H, P.WOOD[3])
+				_r(c, x, yb - H, 3, 1, P.WOOD[4])
+		"stakes":
+			var A: Array = c["acc"]
+			for x in range(x0, x1, 4):
+				var h := H - (2 if (x / 4) % 2 == 1 else 0)
+				_mpoly(c, _pv([x, yb, x + 4, yb, x + 4, yb - h + 2, x + 2, yb - h, x, yb - h + 2]))
+				_paint(c, P.WOOD[2])
+				_r(c, x, yb - h + 2, 1, h - 2, P.WOOD[3])
+				_r(c, x + 3, yb - h + 3, 1, h - 3, P.WOOD[1])
+			_r(c, x0, yb - H + 6, x1 - x0, 2, P.ROPE[1] if c["id"] != "brick" else A[1])
+			_r(c, x0, yb - 3, x1 - x0, 1, P.WOOD[0])
+		"spikes":
+			_block(c, x0, yb - 5, x1 - x0, 5, "chitin")
+			for x in range(x0, x1, 8):
+				var h := H if (x / 8) % 2 == 0 else H - 5
+				_mpoly(c, _pv([x + 1, yb - 4, x + 7, yb - 4, x + 5, yb - h + 3, x + 2, yb - h]))
+				_paint(c, "chitin", 0)
+				_r(c, x + 2, yb - h + 3, 1, h - 7, CHITIN[4])
+		"shards":
+			_block(c, x0, yb - 5, x1 - x0, 5, "rock")
+			for x in range(x0, x1, 8):
+				var h := H if (x / 8) % 2 == 0 else H - 6
+				_shard(c, x + 4, yb - 3, 5, h - 2, 0)
+		"shrooms":
+			_block(c, x0, yb - 3, x1 - x0, 3, "stalk")
+			for x in range(x0, x1, 8):
+				var h := H - 4 if (x / 8) % 2 == 0 else H - 8
+				_ri(c, x + 3, yb - h, 3, h, STALK[2])
+				_r(c, x + 3, yb - h, 1, h, STALK[3])
+				_mhalf(c, x + 4.5, yb - h + 1, 5, 4)
+				_paint(c, CAP[2] if (x / 8) % 2 == 0 else CAP[3])
+				_px(c, x + 3, yb - h - 2, STALK[3])
+		_:
+			var cd := maxi(t / 2, 3)
+			var top := yb - H
+			_r(c, x0, top - cd - 1, x1 - x0, H + cd + 2, P.INK)
+			_pr(c, x0, top, x1 - x0, H, mat, 0)
+			_pr(c, x0, yb - 3, x1 - x0, 3, mat, -1)
+			_pr(c, x0, top - cd, x1 - x0, cd, cap, 1)
+			_r(c, x0, top - 1, x1 - x0, 1, _ramp(c, cap)[1])
+			if d["mer"]:
+				for x in range(x0, x1, 8):
+					_block(c, x + 1, top - cd - 6, 4, 6, cap)
+				for x in range(x0 + 6, x1, 16):
+					_r(c, x, top + 4, 1, 5, P.INK)
+				if c["alien"]:
+					for x in range(x0 + 14, x1, 16):
+						_r(c, x - 1, top + 5, 3, 3, P.INK)
+						_r(c, x, top + 6, 1, 1, _glass(c)[2])
+
+## The N-S strip seen from above (rows y0..y1, centred on x).
+static func _wall_v(c: Dictionary, d: Dictionary, x: int, y0: int, y1: int) -> void:
+	var t: int = d["t"]
+	var w := t + 2 if d["type"] == "solid" else 4
+	var x0 := x - w / 2
+	match d["type"]:
+		"rail":
+			_r(c, x0 - 1, y0 - 4, w + 2, y1 - y0 + 8, P.INK)
+			_r(c, x0, y0 - 4, w, y1 - y0 + 8, P.WOOD[2])
+			_r(c, x0, y0 - 4, 1, y1 - y0 + 8, P.WOOD[3])
+			for y in range(y0 - 16, y1 + 16, 16):
+				_ri(c, x0 - 1, y + 6, w + 2, 4, P.WOOD[3])
+		"stakes":
+			_r(c, x0 - 1, y0 - 4, w + 2, y1 - y0 + 8, P.INK)
+			for y in range(y0 - 4, y1 + 4, 4):
+				_r(c, x0, y, w, 3, P.WOOD[2])
+				_r(c, x0, y, 2, 1, P.WOOD[4])
+				_r(c, x0, y + 1, 1, 1, P.WOOD[3])
+		"spikes", "shards", "shrooms":
+			var kind: String = {"spikes": "chitin", "shards": "rock", "shrooms": "stalk"}[d["type"]]
+			_r(c, x0 - 1, y0 - 4, w + 2, y1 - y0 + 8, P.INK)
+			_pr(c, x0, y0 - 4, w, y1 - y0 + 8, kind, 0)
+			for y in range(y0 - 8, y1 + 8, 8):
+				match d["type"]:
+					"spikes":
+						_ri(c, x0 - 1, y + 2, w + 2, 3, CHITIN[3])
+						_px(c, x0, y + 2, CHITIN[4])
+					"shards":
+						_ri(c, x0, y + 1, w, 5, CRYSTAL[3])
+						_r(c, x0, y + 1, 1, 3, CRYSTAL[5])
+					_:
+						_el(c, x + 0.5, y + 4, 4, 3, P.INK)
+						_el(c, x + 0.5, y + 4, 3, 2, CAP[3])
+		_:
+			var cap: String = d["cap"]
+			_r(c, x0 - 1, y0 - 8, w + 2, y1 - y0 + 16, P.INK)
+			_pr(c, x0, y0 - 8, w, y1 - y0 + 16, cap, 1)
+			_pr(c, x0 + w - 2, y0 - 8, 2, y1 - y0 + 16, cap, -1)
+			for y in range(y0 - 8, y1 + 8, 8):
+				_r(c, x0, y, w, 1, _ramp(c, cap)[1])
+			if d["mer"]:
+				for y in range(y0 - 8, y1 + 8, 8):
+					_ri(c, x0 - 1, y + 2, 2, 4, _ramp(c, cap)[3])
+					_ri(c, x0 + w - 1, y + 2, 2, 4, _ramp(c, cap)[2])
+
+## The wall's south end face under the v strip (covered by the next tile in a run).
+static func _wall_face_end(c: Dictionary, d: Dictionary, x: int, yb: int, H: int) -> void:
+	var t: int = d["t"]
+	var w := t + 2 if d["type"] == "solid" else 4
+	var x0 := x - w / 2
+	match d["type"]:
+		"rail", "stakes":
+			_ri(c, x0, GB - H + 1, w, H, P.WOOD[2])
+			_r(c, x0, GB - H + 1, 1, H, P.WOOD[3])
+		"spikes", "shards", "shrooms":
+			var kind: String = {"spikes": "chitin", "shards": "rock", "shrooms": "stalk"}[d["type"]]
+			_block(c, x0, GB - H + 1, w, H, kind)
+		_:
+			_block(c, x0, GB - H + 1, w, H, d["mat"])
+	_shadow_strip(c, x0 + w + 1, GB - 31 - H + 2, 2, 31 + H - 2)
+
+## Joint / corner pillar centred on the tile.
+static func _wall_post(c: Dictionary, d: Dictionary, x: int, yb: int) -> void:
+	var H: int = d["H"]
+	var t: int = d["t"]
+	_shadow(c, x - t / 2 - 3, x + t / 2 + 3, yb, maxi(t, 4))
+	match d["type"]:
+		"rail":
+			_ri(c, x - 2, yb - H - 2, 5, H + 2, P.WOOD[2])
+			_r(c, x - 2, yb - H - 2, 1, H + 2, P.WOOD[3])
+			_ri(c, x - 3, yb - H - 4, 7, 2, P.WOOD[4])
+		"stakes":
+			_mpoly(c, _pv([x - 4, yb, x + 4, yb, x + 4, yb - H - 2, x, yb - H - 6, x - 4, yb - H - 2]))
+			_paint(c, "logs")
+			_r(c, x - 4, yb - H + 4, 8, 2, P.ROPE[1])
+		"spikes":
+			_hspire(c, x, yb, 10, H + 10, false)
+		"shards":
+			_rocks(c, x, yb + 1, 14)
+			_shard(c, x, yb - 2, 8, H + 8, 0, true)
+		"shrooms":
+			_shroom(c, x, yb, 6, H, 9, 6, false)
+		_:
+			var w := t + 6
+			var cd := maxi(w / 2, 3)
+			var top := yb - H - 3
+			_block(c, x - w / 2, top, w, H + 3, d["mat"])
+			_ri(c, x - w / 2 - 1, top - cd, w + 2, cd, _ramp(c, d["cap"])[3])
+			_r(c, x - w / 2 - 1, top - cd, w + 2, 1, _ramp(c, d["cap"])[4])
+			if d["mer"]:
+				_block(c, x - w / 2 - 1, top - cd - 6, 4, 6, d["cap"])
+				_block(c, x + w / 2 - 3, top - cd - 6, 4, 6, d["cap"])
+
+# --- Props ----------------------------------------------------------------------------------------------------
+
+static func _props(c: Dictionary) -> void:
+	var x := WX + 16
+	var by := GB - 2
+	var id: String = c["id"]
+	var A: Array = c["acc"]
+	for p: String in CD.PROPS:
+		match p:
+			"well":
+				_shadow(c, x - 11, x + 11, by + 1, 6)
+				if c["alien"]:
+					var k := "chitin" if id == "hive" else ("rock" if id == "crystal" else "stalk")
+					_mell(c, x, by - 4, 12, 6)
+					_paint(c, k, 0)
+					_el(c, x, by - 5, 9, 3.5, P.INK)
+					_el(c, x, by - 5, 8, 2.5, _glass(c)[1])
+					_el(c, x - 2, by - 6, 4, 1, _glass(c)[3])
+					c["lights"].append(Vector2i(x, by - 5))
+					match id:
+						"hive": _spike(c, x - 9, by - 8, -1)
+						"crystal": _shard(c, x + 9, by - 6, 5, 12, 2)
+						_: _shroom(c, x + 9, by - 4, 3, 6, 5, 4, false)
+				else:
+					_cyl(c, x, by - 9, by, 9, "stone" if id != "adobe" else "adobe")
+					_el(c, x, by - 9, 9, 3, P.INK)
+					_el(c, x, by - 9, 8, 2, P.WATER[1])
+					if id == "adobe":
+						_pole(c, x - 8, by - 9, x - 4, by - 24, P.WOOD, 2)
+						_pole(c, x + 8, by - 9, x + 4, by - 24, P.WOOD, 2)
+						_ri(c, x - 6, by - 26, 12, 2, P.WOOD[2])
+					else:
+						_ri(c, x - 8, by - 24, 2, 16, P.WOOD[2])
+						_ri(c, x + 6, by - 24, 2, 16, P.WOOD[2])
+						_spire(c, x, by - 22, 22, 9, _hroof(c, 2), false)
+					_r(c, x, by - 21, 1, 9, P.ROPE[1])
+					_ri(c, x - 1, by - 13, 3, 3, P.WOOD[3])
+			"fire":
+				if c["alien"]:
+					var k := "chitin" if id == "hive" else ("rock" if id == "crystal" else "stalk")
+					_mpoly(c, _pv([x - 7, by - 9, x + 7, by - 9, x + 4, by - 3, x + 2, by, x - 2, by, x - 4, by - 3]))
+					_paint(c, k, 0)
+					_el(c, x, by - 9, 7, 2, P.INK)
+					_el(c, x, by - 9, 6, 1.5, _glass(c)[0])
+					if id == "crystal":
+						_shard(c, x, by - 9, 5, 12, 0, true)
+					else:
+						_pore(c, x, by - 14, 3, 4)
+					c["lights"].append(Vector2i(x, by - 13))
+					c["smoke"].append(Vector2i(x, by - 22))
+				else:
+					_fire(c, x, by, true)
+			"totem":
+				_shadow(c, x - 6, x + 6, by + 1, 5)
+				match id:
+					"timber": _totem(c, x, by, 30)
+					"stone": _menhir(c, x, by, 9, 26)
+					"brick":
+						_block(c, x - 6, by - 6, 12, 6, "ashlar")
+						_mpoly(c, _pv([x - 3, by - 6, x + 3, by - 6, x + 3, by - 20, x, by - 23, x - 3, by - 20]))
+						_paint(c, "stone", 1)
+						_el(c, x, by - 25, 3, 3, P.INK)
+						_el(c, x, by - 25, 2, 2, WSTONE[3])
+					"adobe":
+						_mpoly(c, _pv([x - 4, by, x + 4, by, x + 2, by - 24, x, by - 27, x - 2, by - 24]))
+						_paint(c, "adobe", 1)
+						_el(c, x + 0.5, by - 30, 4, 4, P.INK)
+						_el(c, x + 0.5, by - 30, 3, 3, A[2])
+					"hive": _hspire(c, x, by, 10, 26)
+					"crystal":
+						_rocks(c, x, by + 1, 14)
+						_shard(c, x, by - 2, 8, 28, 0, true)
+					_:
+						_shroom(c, x, by, 5, 16, 8, 6, false)
+						_lantern(c, x - 7, by - 16, 3)
+			"banner":
+				_shadow(c, x - 4, x + 8, by + 1, 4)
+				if c["alien"]:
+					_abanner(c, x - 2, by - 28, 28)
+				else:
+					_banner(c, x - 4, by - 30, 30)
+			"crates":
+				_shadow(c, x - 11, x + 11, by + 1, 7)
+				match id:
+					"hive":
+						for k in 3:
+							_hpod(c, x - 7 + k * 7, by - (k % 2) * 2, 4, 5, false)
+					"crystal":
+						_rocks(c, x, by + 1, 18)
+						_shard(c, x - 5, by - 2, 4, 9, -2)
+						_shard(c, x + 5, by - 1, 5, 11, 2)
+					"spore":
+						for k in 3:
+							_blob(c, x - 7 + k * 7, by - 4 - (k % 2) * 2, 4, 3.5, "stalk")
+					_:
+						_crate(c, x - 11, by, 10, 9)
+						_crate(c, x - 6, by - 7, 9, 8)
+						_crate(c, x + 1, by, 10, 9)
+			"hay":
+				_shadow(c, x - 10, x + 10, by + 1, 6)
+				match id:
+					"hive":
+						_blob(c, x - 3, by - 5, 7, 5, "chitin")
+						_blob(c, x + 5, by - 3, 4, 3, "chitin")
+					"crystal":
+						_rocks(c, x, by + 1, 20)
+						_shard(c, x + 2, by - 4, 4, 8, 1)
+					"spore":
+						for k in 4:
+							_ri(c, x - 9, by - 3 - k * 3, 18, 2, STALK[2 + k % 2])
+						_ri(c, x - 1, by - 13, 2, 12, P.ROPE[1])
+					"adobe":
+						_sack(c, x - 5, by, 8, 9)
+						_sack(c, x + 5, by, 8, 8)
+						_sack(c, x, by - 6, 7, 8)
+					_:
+						_haystack(c, x, by, 10, 14)
+		_emit(c, "prop/" + p, Vector2i(x, GB))
+
+# --- Ground (32x32 tileable, drawn straight into an image; every feature wraps mod 32) ------------------------
+
+static func _grounds(c: Dictionary) -> void:
+	var id: String = c["id"]
+	var h3 := func(a: int, b: int) -> int: return Px.hash3(a, b, c["seed"] + 991)
+	for name: String in ["road", "road2", "plaza", "field/0", "field/1", "field/2"]:
+		var im := Px.img(32, 32)
+		var base: Array = P.DIRT
+		match id:
+			"hive": base = [CHITIN[0], Color("#3b2a40"), Color("#4f3a4e"), Color("#66505c")]
+			"crystal": base = ROCK
+			"spore": base = [Color("#2e2230"), Color("#47333e"), Color("#5f4a4c"), Color("#7a6458")]
+			"adobe": base = P.SAND
+		if name.begins_with("field"):
+			var fr: Array = base if c["alien"] else P.FARMLAND
+			im.fill(fr[2])
+			for y in range(0, 32, 4):
+				im.fill_rect(Rect2i(0, y, 32, 1), fr[3])
+				im.fill_rect(Rect2i(0, y + 2, 32, 2), fr[1])
+			var st := int(name.right(1))
+			if st > 0:
+				for y in range(0, 32, 4):
+					for x in range((y / 4) % 2 * 2, 32, 4):
+						_crop(c, im, x, y + 1, st, h3.call(x, y))
+		elif name == "road":
+			im.fill(base[2])
+			for i in 18:
+				var h: int = h3.call(i, 1)
+				im.fill_rect(Rect2i(h % 32, (h >> 5) % 32, 1 + (h >> 10) % 2, 1), base[1] if i % 3 else base[3])
+			for i in 5:
+				var h: int = h3.call(i, 2)
+				var px := h % 30
+				var py := (h >> 5) % 30
+				im.fill_rect(Rect2i(px, py, 2, 2), P.GRAVEL[2] if not c["alien"] else base[3])
+				im.set_pixel(px, py, P.GRAVEL[3] if not c["alien"] else _glass(c)[1] if id == "crystal" else base[3])
+		else:
+			var plaza := name == "plaza"
+			var R: Array
+			match id:
+				"timber": R = WSTONE
+				"stone": R = P.STONE
+				"brick": R = BRICK if not plaza else WSTONE
+				"adobe": R = ADOBE
+				"hive": R = CHITIN
+				"crystal": R = ROCK
+				_: R = STALK
+			var cell := 16 if plaza else 8
+			im.fill(R[0] if id != "spore" else base[1])
+			for gy in range(0, 32, cell):
+				for gx in range(0, 32, cell):
+					var ox := (cell / 2) if (gy / cell) % 2 == 1 and not plaza else 0
+					var h: int = h3.call(gx, gy)
+					var tone: int = 2 if h % 3 else (1 if h % 2 else 3)
+					var x := (gx + ox) % 32
+					if id == "spore":
+						_wrap_ell(im, x + cell / 2, gy + cell / 2, cell / 2 - 1, R[tone], R[tone + 1])
+						continue
+					for part in [0, 32]:
+						im.fill_rect(Rect2i(x - part, gy, cell - 1, cell - 1), R[tone])
+						im.fill_rect(Rect2i(x - part, gy, cell - 1, 1), R[tone + 1])
+						im.fill_rect(Rect2i(x - part, gy, 1, cell - 1), R[tone + 1])
+						if plaza and id == "crystal":
+							im.fill_rect(Rect2i(x - part + cell - 1, gy, 1, cell), CRYSTAL_GLOW[0])
+			if id == "hive":
+				for gy in range(0, 32, cell):
+					im.fill_rect(Rect2i(0, gy + cell - 1, 32, 1), base[0])
+		_emit_ground(c, "ground/" + name, im)
+
+static func _wrap_ell(im: Image, cx: int, cy: int, r: int, col: Color, hi: Color) -> void:
+	for y in range(-r, r + 1):
+		var hw := roundi(sqrt(maxf(r * r - y * y, 0.0)))
+		for part in [0, 32]:
+			im.fill_rect(Rect2i(cx - hw - part, (cy + y) % 32, 2 * hw + 1, 1), col)
+	im.fill_rect(Rect2i(cx - r / 2, cy - r / 2, 2, 2), hi)
+
+## One crop plant on a furrow (stage 1 sprout, 2 ripe): wheat for humans, glow bulbs / crystals / buttons.
+static func _crop(c: Dictionary, im: Image, x: int, y: int, st: int, h: int) -> void:
+	var id: String = c["id"]
+	var g := _glass(c)
+	if c["alien"]:
+		if st == 1:
+			im.fill_rect(Rect2i(x, y, 1, 2), CHITIN_GLOW[0] if id == "hive" else (CRYSTAL[3] if id == "crystal" else STALK[2]))
+			im.set_pixel(x, y, g[1] if id != "spore" else CAP[3])
+		else:
+			var col: Color = CHITIN_GLOW[1] if id == "hive" else (CRYSTAL[3] if id == "crystal" else CAP[3])
+			if id == "spore":
+				im.fill_rect(Rect2i(x, y & 31, 1, 2), STALK[3])
+				im.fill_rect(Rect2i(x - 1, (y - 1) & 31, 3, 1), col)
+				im.set_pixel(x, (y - 2) & 31, CAP[4])
+			else:
+				im.fill_rect(Rect2i(x, (y - 2) & 31, 2, 3), col)
+				im.set_pixel(x, (y - 2) & 31, g[3])
+				im.set_pixel(x + 1, y & 31, g[0])
+		return
+	if st == 1:
+		im.fill_rect(Rect2i(x, y, 1, 2), P.LEAF[2])
+		im.set_pixel(x + 1 if h % 2 else x, y, P.LEAF[3])
+	else:
+		im.fill_rect(Rect2i(x, (y - 2) & 31, 1, 4), P.WHEAT[1])
+		im.fill_rect(Rect2i(x + 1, (y - 3) & 31, 1, 3), P.WHEAT[2])
+		im.set_pixel(x, (y - 3) & 31, P.WHEAT[3])
+
+static func _emit_ground(c: Dictionary, name: String, im: Image) -> void:
+	c["out"][name] = {"img": im, "origin": Vector2i.ZERO, "windows": [], "smoke": [], "lights": []}
+	c["ground"][name] = true
+
+# --- People ---------------------------------------------------------------------------------------------------
+# ~13x20, facing right, origin = feet. Humans: the culture's clothing; aliens: insect / crystal / mushroom folk.
+
+static func _people(c: Dictionary) -> void:
+	var x := WX + 16
+	for v in 3:
+		for f in 2:
+			match c["id"]:
+				"hive": _bug(c, x, GB, v, f)
+				"crystal": _gem(c, x, GB, v, f)
+				"spore": _myco(c, x, GB, v, f)
+				_: _person(c, x, GB, v, f)
+			_emit(c, "person/%d/%d" % [v, f], Vector2i(x, GB))
+
+static func _person(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
+	var id: String = c["id"]
+	var A: Array = c["acc"]
+	var cloth: Array = {"timber": P.LEAF, "stone": SLATE, "brick": BRICK, "adobe": WASH}[id]
+	var cloth2: Array = [cloth, A, P.LEATHER][v]
+	var sk := 1 if id == "adobe" or v == 1 else 2
+	var skin: Array = [P.SKIN[sk - 1], P.SKIN[sk - 1], P.SKIN[sk], P.SKIN[sk + 1]]
+	var st := 2 if f == 0 else 0
+	# legs
+	_ri(c, x - 3 - st / 2, by - 6, 2, 6, P.LEATHER[1])
+	_ri(c, x + 1 + st / 2, by - 6, 2, 6, P.LEATHER[2])
+	# body (robe for adobe and the v1 dress)
+	var robe := id == "adobe" or v == 1
+	_mpoly(c, _pv([x - 4, by - 14, x + 4, by - 14, x + 5 if robe else x + 4, by - (3 if robe else 6), x - 5 if robe else x - 4, by - (3 if robe else 6)]))
+	_paint(c, cloth2[2])
+	_r(c, x - 4, by - 14, 1, 8, cloth2[3])
+	_r(c, x + 3, by - 13, 1, 7, cloth2[1])
+	_r(c, x - 4, by - 8, 8, 1, P.LEATHER[0] if not robe else A[1])
+	# arm swings with the stride
+	_ri(c, x - 1 + (1 if f == 0 else -1), by - 13, 2, 5, cloth2[1])
+	_px(c, x - 1 + (1 if f == 0 else -1), by - 8, skin[2])
+	# head + hair/hat
+	_ri(c, x - 3, by - 20, 6, 6, skin[2])
+	_r(c, x - 3, by - 20, 1, 5, skin[3])
+	_px(c, x + 1, by - 18, P.INK)
+	match id:
+		"timber": _ri(c, x - 4, by - 22, 7, 3, cloth[1] if v != 1 else P.HAIR[2])
+		"stone": _ri(c, x - 3, by - 22, 6, 2, P.WOOL[1] if v != 2 else P.METAL[2])
+		"brick": _ri(c, x - 4, by - 21, 8, 2, A[1] if v != 1 else P.HAIR[1])
+		_:
+			_ri(c, x - 4, by - 22, 7, 4, TEAL[2] if v != 1 else WASH[3])
+			_r(c, x - 4, by - 22, 7, 1, TEAL[3] if v != 1 else WASH[4])
+	if v == 2:
+		_pole(c, x + 5, by - 1, x + 5, by - 23, P.WOOD)
+		_ri(c, x + 4, by - 26, 3, 3, P.METAL[3])
+
+static func _bug(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
+	var lg := 1 if f == 0 else -1
+	for k in 3:
+		var lx := x - 4 + k * 3
+		_ln(c, lx, by - 6, lx + lg * (1 if k % 2 == 0 else -1) * 2, by, P.INK)
+	_blob(c, x - 4, by - 9, 5, 4, "chitin")
+	_blob(c, x + 1, by - 11, 3, 4, "chitin")
+	_blob(c, x + 4, by - 16 - v, 3.5, 3.5, "chitin")
+	_pore(c, x + 5, by - 16 - v, 1.5, 1.5)
+	_ln(c, x + 4, by - 19 - v, x + 7, by - 23 - v, CHITIN[4])
+	_ln(c, x + 3, by - 19 - v, x + 3, by - 23 - v, CHITIN[3])
+	if v == 2:
+		_mpoly(c, _pv([x - 7, by - 15, x - 2, by - 14, x - 6, by - 10]))
+		_paint(c, c["acc"][3])
+
+static func _gem(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
+	var st := 2 if f == 0 else 0
+	_ri(c, x - 3 - st / 2, by - 6, 2, 6, CRYSTAL[1])
+	_ri(c, x + 1 + st / 2, by - 6, 2, 6, CRYSTAL[2])
+	_mpoly(c, _pv([x - 4, by - 13, x + 4, by - 13, x + 2, by - 5, x - 2, by - 5]))
+	_paint(c, CRYSTAL[3 if v != 1 else 2])
+	_r(c, x - 3, by - 12, 2, 5, CRYSTAL[4])
+	_r(c, x, by - 11, 2, 2, CRYSTAL_GLOW[2])
+	_shard(c, x, by - 14, 6, 9 + v, 1 if v == 2 else 0)
+	_px(c, x + 2, by - 19, CRYSTAL_GLOW[3])
+	_ri(c, x - 1 + (1 if f == 0 else -1), by - 12, 2, 5, CRYSTAL[2])
+
+static func _myco(c: Dictionary, x: int, by: int, v: int, f: int) -> void:
+	var st := 2 if f == 0 else 0
+	_ri(c, x - 3 - st / 2, by - 4, 2, 4, STALK[1])
+	_ri(c, x + 1 + st / 2, by - 4, 2, 4, STALK[2])
+	_blob(c, x, by - 8, 4, 5, "stalk")
+	_px(c, x + 2, by - 11, P.INK)
+	_px(c, x, by - 11, P.INK)
+	var cr := 7 + v
+	_mell(c, x, by - 13, cr - 1, 2)
+	_paint(c, STALK[1])
+	_dome(c, x, by - 13, cr, 6 + v, "cap")
+	_el(c, x - 2, by - 16 - v, 1.5, 1.2, STALK[3])
+	_el(c, x + 3, by - 15, 1.2, 1, STALK[3])
+	if v == 1:
+		_lantern(c, x + 5, by - 9, 2)
