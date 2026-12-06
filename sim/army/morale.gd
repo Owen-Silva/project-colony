@@ -163,19 +163,45 @@ func _by_wall(u: int) -> bool:
 	return false
 
 ## u breaks: drops its target and runs away from the nearest enemies (or to its squad's rally point).
+## One walk over the 3 x 3 hash cells sums the enemy offsets and applies the contagion to friends.
 func rout(u: int) -> void:
 	release_target(u)
 	state[u] = AD.St.ROUT
 	var sq := squad[u]
 	var ax := 0
 	var ay := 0
-	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
-	for i in cnt:
-		var o := _mbuf[i]
-		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(faction[u], faction[o]):
-			continue
-		ax += Defs.wrap_delta_sub(x[o], x[u]) >> 4
-		ay += (y[o] - y[u]) >> 4
+	var fu := faction[u]
+	var hrow := fu * AD.FACTION_MAX
+	var xu := x[u]
+	var yu := y[u]
+	# contagion: friends within 5 tiles lose 500 (once per break)
+	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := xu >> sh
+	var cy := yu >> sh
+	for oy in 3:
+		var row := ((cy + oy - 1) & msk) << bt
+		for ox in 3:
+			var o := head[row | ((cx + ox - 1) & msk)]
+			while o >= 0:
+				var so := state[o]
+				if so != AD.St.FREE and so != AD.St.DOWNED:
+					var fo := faction[o]
+					var dx := x[o] - xu
+					if dx > HALF_W or dx <= -HALF_W:
+						dx = Defs.wrap_delta_sub(x[o], xu)
+					var dy := y[o] - yu
+					if fo == fu:
+						if o != u and dx * dx + dy * dy <= c2 and (flags[o] & AD.F_NO_ROUT) == 0:
+							morale[o] = maxi(0, morale[o] - AD.CONTAGION)
+					elif HOS[hrow + fo] != 0:
+						ax += dx >> 4
+						ay += dy >> 4
+				o = nxt[o]
 	var d := maxi(absi(ax), absi(ay)) + (mini(absi(ax), absi(ay)) * 106 >> 8)
 	if sq >= 0 and squads.rally_x[sq] >= 0:
 		gx[u] = squads.rally_x[sq]
@@ -186,16 +212,6 @@ func rout(u: int) -> void:
 	else:
 		gx[u] = x[u]
 		gy[u] = y[u]
-	# contagion: friends within 5 tiles lose 500 (once per break)
-	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
-	for i in cnt:
-		var o := _mbuf[i]
-		if o == u or faction[o] != faction[u] or state[o] == AD.St.FREE or state[o] == AD.St.DOWNED:
-			continue
-		var dx := Defs.wrap_delta_sub(x[o], x[u])
-		var dy := y[o] - y[u]
-		if dx * dx + dy * dy <= c2 and (flags[o] & AD.F_NO_ROUT) == 0:
-			morale[o] = maxi(0, morale[o] - AD.CONTAGION)
 	if sq >= 0:
 		_why("rout", sq, morale[u], "a %s broke at morale %d" % [AD.UNITS[kind[u]].id, morale[u]])
 
