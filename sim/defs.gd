@@ -159,7 +159,9 @@ const BUILD_ORDER := ["shelter", "house", "stone_house", "storage", "warehouse",
 
 # --- Stage 2: housing and population growth -----------------------------------------------
 ## A new settler arrives after this many seconds of free beds + a food surplus, by difficulty.
-const GROWTH_SECONDS := [480, 600, 720]           # BALANCE 12-05: [P, C, H] (was 60/90/150 s): first settler at ~15-25 min, food-rich maps no sooner than ~13
+const GROWTH_SECONDS := [600, 750, 900]           # BALANCE 12-05 (simfix2 HYBRID): [P, C, H] s per settler WITH a food surplus (was 480/600/720, surplus only): Chill first settler 15-25 min on every seed
+const GROWTH_RATE_SURPLUS := 8                    # growth points per second with a food surplus (GROWTH_SECONDS x this = one settler) ...
+const GROWTH_RATE_FED := 5                        # ... and for a fed colony without one: the fallback timer, 1.6x slower (Chill 20 min)
 const GROWTH_MEALS_PER_COLONIST := 10             # BALANCE 12-05: stored meals per colonist to grow (was 4): growth follows food investment
 const POP_MAX := 200                    # hard ceiling (perf guard)
 

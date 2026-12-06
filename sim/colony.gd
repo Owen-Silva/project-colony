@@ -262,14 +262,29 @@ func food_meals() -> int:
 ## Seconds until the next settler arrives, or -1 if growth is stalled (no free bed, hungry or
 ## not enough spare food). For the HUD.
 func growth_eta() -> int:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return -1
-	return maxi(0, int(Defs.GROWTH_SECONDS[difficulty]) - growth)
+	return maxi(0, (growth_target() - growth + rate - 1) / rate)
+
+## Growth points banked per second (lead decision 12-05, HYBRID growth): 0 when growth is stalled
+## (no free bed, or anyone hungry); GROWTH_RATE_FED for a fed colony (the fallback timer, so a
+## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
+## GROWTH_MEALS_PER_COLONIST per colonist).
+func growth_rate() -> int:
+	var pop := agents.size()
+	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
+		return 0
+	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
+		return Defs.GROWTH_RATE_SURPLUS
+	return Defs.GROWTH_RATE_FED
+
+## Growth points per settler: GROWTH_SECONDS at the surplus rate.
+func growth_target() -> int:
+	return int(Defs.GROWTH_SECONDS[difficulty]) * Defs.GROWTH_RATE_SURPLUS
 
 func _can_grow() -> bool:
-	var pop := agents.size()
-	return pop < Defs.POP_MAX and housing_capacity() > pop and hunger == 0 \
-		and food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST
+	return growth_rate() > 0
 
 ## True if a tile is within warmth range of a finished campfire.
 func near_campfire(t: Vector2i, radius: int = Defs.WARM_RADIUS) -> bool:
@@ -685,14 +700,16 @@ func _tick_food() -> void:
 				return
 	hunger = mini(hunger + 1, agents.size() * 10)
 
-## Once a second: free beds + spare food (and nobody hungry) bank a second toward the next
-## settler; GROWTH_SECONDS[difficulty] banked = one arrives at the crate. Stalls (keeps the
-## banked time) whenever the conditions fail.
+## Once a second: free beds and nobody hungry bank growth_rate() points toward the next settler
+## (more with a food surplus); growth_target() banked = one arrives at the crate. Stalls (keeps
+## the banked points) whenever the conditions fail. `growth` is in points since simfix2 (an older
+## save's banked seconds read as points: a little progress lost, nothing breaks).
 func _tick_growth() -> void:
-	if not _can_grow():
+	var rate := growth_rate()
+	if rate <= 0:
 		return
-	growth += 1
-	if growth < int(Defs.GROWTH_SECONDS[difficulty]):
+	growth += rate
+	if growth < growth_target():
 		return
 	growth = 0
 	var before := agents.size()

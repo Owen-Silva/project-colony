@@ -155,8 +155,9 @@ func test_stage2_growth_needs_housing_and_food(t) -> void:
 		_run_day(s, 300)
 	t.check(c.hunger == 0, "still hungry: %d" % c.hunger)
 	var pop0: int = c.population()
-	var g0: int = c.growth
-	_run_day(s, (secs - g0 + 2) * Defs.TICK_RATE)
+	var eta: int = c.growth_eta()            # simfix2: growth is in points (hybrid rate), eta in seconds
+	t.check(eta >= 0 and eta <= secs, "growth eta %d with a surplus (<= %d s)" % [eta, secs])
+	_run_day(s, (eta + 2) * Defs.TICK_RATE)
 	t.check(c.population() == pop0 + 1, "one settler expected after %d s: %d -> %d" % [secs, pop0, c.population()])
 	_cheat(s, "give", ["bread", 100])
 	_run_day(s, (c.housing_capacity() - c.population() + 1) * (secs + 1) * Defs.TICK_RATE)
