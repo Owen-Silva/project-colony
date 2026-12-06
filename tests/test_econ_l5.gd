@@ -506,6 +506,7 @@ func test_l5_delist_on_bankruptcy_and_fid_reuse(t) -> void:
 	var i0: int = ex.index()
 	var s0: int = e.news.seq()
 	e.firms.dead[a] = DE.FS_LIQUIDATING
+	e.firms.status[a] = DE.FS_LIQUIDATING
 	_days(e, 28, 29)
 	t.check(not ex.listed(a) and ex.stock(a).is_empty() and ex.share_price(a) == 0, "bankrupt firm delisted")
 	t.check(e.ledger.money_supply() == m0 and e.ledger.bal(DE.ACC_GOV) == g0 and e.ledger.bal(DE.ACC_HH + DE.Cls.OWN) == w0, "value vanished, no money moved")
@@ -589,9 +590,18 @@ func test_l5_cpu_per_econ_hour_200_firms(t) -> void:
 	_days(e, 0, 60, on_q)
 	var nl: int = _listed_ids(e).size()
 	t.check(nl >= 30, "listed %d" % nl)
-	var t0 := Time.get_ticks_usec()
-	_days(e, 60, 84, on_q)
-	var us: int = Time.get_ticks_usec() - t0
+	# Time only the exchange and FX hooks (on_q stands in for L3's quarter close, which is L3's cost).
+	var us := 0
+	for d in range(60, 84):
+		var t0 := Time.get_ticks_usec()
+		e.exchange.day(d)
+		e.fx.day(d)
+		us += Time.get_ticks_usec() - t0
+		if (d + 1) % DE.QUARTER_DAYS == 0:
+			on_q.call(d / DE.QUARTER_DAYS)
+			var t1 := Time.get_ticks_usec()
+			e.exchange.quarter(d / DE.QUARTER_DAYS)
+			us += Time.get_ticks_usec() - t1
 	var per_h: int = us / (24 * DE.HOURS_PER_DAY)
 	print("  L5 cpu: %d listed of 200 firms, %d us per econ hour (exchange day/quarter + fx)" % [nl, per_h])
 	t.check(per_h <= 120, "exchange <= 120 us per econ hour on this box (%d)" % per_h)
