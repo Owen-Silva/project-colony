@@ -26,6 +26,7 @@ var got_d := PackedInt64Array()       # today's bought per class x tier (mu)
 var beds := 0                         # housing capacity (charter input; housing firms add beds later)
 var migr_w := PackedInt64Array()      # decaying weekly net migration by cause (flat CAUSE_COUNT)
 var migr_carry := PackedInt64Array()  # per class: migrants not yet moved, in 1/10000 of a person (sign = direction)
+var host_pop := -1                    # the host's citizens as of the last host_sync (-1 = not seen since the load)
 
 # --- Derived -------------------------------------------------------------------------------------------------------
 var _meal_g := PackedInt64Array()     # meal goods and their meal value
@@ -50,6 +51,7 @@ func reset() -> void:
 	beds = 0
 	migr_w = F.zeros(DE.CAUSE_COUNT)
 	migr_carry = F.zeros(DE.CLS_COUNT)
+	host_pop = -1
 	_derive()
 
 func _derive() -> void:
@@ -82,6 +84,7 @@ func charter_init(inp: Dictionary) -> void:
 	pop_c[DE.Cls.PRO] = pro
 	pop_c[DE.Cls.LAB] = working - skl - pro
 	beds = maxi(int(inp.get("beds", 0)), 0)
+	host_pop = pop
 	var e = econ()
 	for c in W:
 		lf_c[c] = pop_c[c] * part / DE.BP
@@ -364,6 +367,43 @@ func _migrate(e) -> void:
 		migr_w[why] = migr_w[why] * 8571 / DE.BP + dn
 		e.news.log(DE.NewsKind.MIGRATION, c, why, F.ratio_bp(dn, p0), p0, pop_c[c])
 
+## Once a day before day_close: the host colony's own people and housing (QA S-3: both were read once, at the
+## charter). Beds follow the host's housing; the host's births, settlers and deaths since the last sync move pop by the
+## same count on top of the economy's own migration. Arrivals split by the class mix and join the labour force
+## unemployed; leavers are never the employed (I3), so a loss larger than the non-employed waits for the next day.
+## Booked in the weekly migration terms as POP_GROWTH / POP_DECLINE (no news: one settler is not a headline).
+func host_sync(p_pop: int, p_beds: int) -> void:
+	beds = maxi(0, p_beds)
+	p_pop = maxi(0, p_pop)
+	if host_pop < 0:
+		host_pop = p_pop
+		return
+	var d := p_pop - host_pop
+	if d == 0:
+		return
+	var room := F.zeros(DE.CLS_COUNT)
+	var tot := 0
+	for c in DE.CLS_COUNT:
+		room[c] = pop_c[c] if d > 0 else pop_c[c] - (emp_c[c] if c < W else 0)
+		tot += room[c]
+	if tot <= 0:
+		if d > 0:
+			room[DE.Cls.LAB] = 1                         # an empty town: settlers arrive as labourers
+		else:
+			return
+	var n: int = d if d > 0 else -mini(-d, tot)
+	var split := F.alloc_largest_remainder(absi(n), room)
+	for c in DE.CLS_COUNT:
+		var k: int = split[c] if n > 0 else -mini(split[c], room[c])
+		if k == 0:
+			continue
+		pop_c[c] += k
+		if c < W:
+			lf_c[c] = clampi(pop_c[c] * part_bp[c] / DE.BP, emp_c[c], pop_c[c])
+	var why: int = DE.Cause.POP_GROWTH if n > 0 else DE.Cause.POP_DECLINE
+	migr_w[why] = migr_w[why] + n
+	host_pop += n
+
 ## Tomorrow's budgets (model 4.5 consumption function).
 func _plan_budgets(e) -> void:
 	var p: PackedInt64Array = e.market.prices
@@ -398,7 +438,7 @@ func to_dict() -> Dictionary:
 	return {"pop": F.unpack(pop_c), "lf": F.unpack(lf_c), "emp": F.unpack(emp_c), "sat": F.unpack(sat),
 		"part": F.unpack(part_bp), "inc": F.unpack(inc_ema), "budget": F.unpack(budget_d), "dep_open": F.unpack(dep_open),
 		"spent": F.unpack(spent_d), "carry": F.unpack(carry), "need_d": F.unpack(need_d), "got_d": F.unpack(got_d),
-		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry)}
+		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry), "host_pop": host_pop}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -417,6 +457,7 @@ func from_dict(d: Dictionary) -> void:
 	beds = int(d.get("beds", 0))
 	migr_w = F.pack(d.get("migr_w", []), DE.CAUSE_COUNT)
 	migr_carry = F.pack(d.get("migr_carry", []), DE.CLS_COUNT)
+	host_pop = int(d.get("host_pop", -1))
 
 func snapshot_part() -> Dictionary:
 	var e = econ()

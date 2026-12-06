@@ -26,6 +26,7 @@ const Fx = preload("res://sim/econ/fx.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 
 const SAVE_V := 1
+const TRADE_KEEP_DAYS := 3       # trade_cash leaves the treasury this many days of public payroll
 ## Save/snapshot key of each module, in the fixed order used for reset, charter, save and load.
 const MOD_KEYS := ["cur", "market", "labor", "hh", "gov", "bank", "firms", "entry", "zoning", "construction",
 	"contracts", "news", "stats", "exch", "fx", "officials"]
@@ -194,6 +195,7 @@ func _run_slot(s: int) -> void:
 		0:
 			_drain_shocks()
 			firms.refresh_capacity(h)
+			entry.hour(h)                        # the entry pipeline's stage (after the firms' rebuild)
 		1:
 			firms.produce_hour(h)
 		2:
@@ -201,6 +203,7 @@ func _run_slot(s: int) -> void:
 		3:
 			households.consume_hour(h)
 		4:
+			officials.hour(h)                    # a queued lever move, before construction's work
 			construction.work_hour(h)
 			if day_end:
 				officials.day(d)
@@ -222,6 +225,7 @@ func _run_slot(s: int) -> void:
 				market.update_prices_day(d)
 		10:
 			if day_end:
+				_host_sync()
 				households.day_close(d)
 				contracts.day(d)
 			if q_end:
@@ -240,6 +244,9 @@ func _run_slot(s: int) -> void:
 		12:
 			stats.hour_close(h)
 			news.scan_hour(h)
+			exchange.hour(h)
+			gov.hour(h)
+			contracts.hour(h)
 			if day_end:
 				ledger.roll(DE.PER_DAY)
 			if q_end:
@@ -251,6 +258,37 @@ func _run_slot(s: int) -> void:
 			_snap_dirty = true
 			h = nh
 	phase_next = (s + 1) % DE.SLOTS
+
+## Day end, before the households' close: the host's people and housing now (QA S-3), read through the charter input
+## the host already builds (colonists x SCALE, housing x SCALE). Hosts without it leave pop and beds to the economy.
+func _host_sync() -> void:
+	var ho = host()
+	if ho == null or not ho.has_method("econ_charter_input"):
+		return
+	var x: Dictionary = ho.econ_charter_input()
+	households.host_sync(int(x.get("pop", 0)), int(x.get("beds", 0)))
+
+## Trade money adapter (sim/trade.gd calls these behind has_method guards; barter until the charter). The colony's
+## stock is the state's (public buildings fill it, the state office sells above reserve), so a caravan's coin side
+## settles with the treasury: exports are paid in from the outside world (ACC_FOREIGN, SALE_EXPORT), imports are paid
+## out to it (IMPORT); both count in GDP's net exports. The foreign account may go negative (net foreign claims).
+func trade_ready() -> bool:
+	return _chartered
+
+## Our mills the treasury can spend on imports now: its cash above TRADE_KEEP_DAYS days of public payroll.
+func trade_cash() -> int:
+	if not _chartered:
+		return 0
+	return maxi(0, ledger.bal(DE.ACC_GOV) - gov.public_payroll_day() * TRADE_KEEP_DAYS)
+
+## One caravan's coin, in our mills (trade.gd converted it with fx.convert): exports in first, then imports out.
+## `civ_key` ("civ:<id>") and `memo` are for the caller's own log; the ledger books the trade cause.
+func trade_settle(_civ_key: String, import_mills: int, export_mills: int, _memo: String) -> void:
+	if not _chartered:
+		return
+	ledger.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, maxi(0, export_mills), DE.Tag.SALE_EXPORT, DE.Cause.TRADE)
+	ledger.transfer(DE.ACC_GOV, DE.ACC_FOREIGN, maxi(0, import_mills), DE.Tag.IMPORT, DE.Cause.TRADE)
+	_snap_dirty = true
 
 ## Exogenous shock from the colony (fire, storm, raid, depletion ...), applied at the next slot 0 in arrival order.
 func push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> void:
@@ -318,35 +356,36 @@ func apply_official(role: int, cmd: Dictionary) -> String:
 func _dispatch(ty: String, c: Dictionary) -> String:
 	match ty:
 		"econ_set_tax":
-			gov.set_tax(String(c.which), int(c.cls), int(c.bp))
+			gov.set_tax(String(c.which), int(c.cls), int(c.bp), _by(c))
 		"econ_set_rate":
-			bank.set_rate(int(c.bp))
+			bank.set_rate(int(c.bp), _by(c))
 		"econ_set_rate_auto":
-			bank.set_rate_auto(bool(c.on))
+			bank.set_rate_auto(bool(c.on), _by(c))
 		"econ_set_benefit":
-			gov.set_benefit(int(c.n))
+			gov.set_benefit(int(c.n), _by(c))
 		"econ_set_min_wage":
-			gov.set_min_wage(int(c.n))
+			gov.set_min_wage(int(c.n), _by(c))
 		"econ_set_pub_wage":
-			gov.set_pub_wage(int(c.cls), int(c.n))
+			gov.set_pub_wage(int(c.cls), int(c.n), _by(c))
 		"econ_set_jobs":
-			gov.set_jobs(int(c.bldg), int(c.n))
+			gov.set_jobs(int(c.bldg), int(c.n), _by(c))
 		"econ_zone_paint":
 			zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
 		"econ_approve_project":
-			construction.approve(int(c.pid), bool(c.yes))
+			construction.approve(int(c.pid), bool(c.yes), _by(c))
 		"econ_post_contract":
-			contracts.post(c.spec)
+			if contracts.post(c.spec, _by(c)) < 0:
+				return contracts.last_error()
 		"econ_award":
-			return contracts.award(int(c.cid), int(c.fid))
+			return contracts.award(int(c.cid), int(c.fid), _by(c))
 		"econ_auto_award":
-			contracts.set_auto_award(bool(c.on), String(c.mode))
+			contracts.set_auto_award(bool(c.on), String(c.mode), _by(c))
 		"econ_cancel_contract":
 			contracts.cancel(int(c.cid))
 		"econ_privatize":
-			return gov.privatize(int(c.bldg))
+			return gov.privatize(int(c.bldg), _by(c))
 		"econ_nationalize":
-			return gov.nationalize(int(c.fid))
+			return gov.nationalize(int(c.fid), _by(c))
 		"econ_buy_shares":
 			return exchange.buy_shares(int(c.fid), int(c.n))
 		"econ_sell_shares":
@@ -354,9 +393,9 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 		"econ_set_directive":
 			return exchange.set_directive(int(c.fid), c.d)
 		"econ_set_reserve":
-			gov.set_reserve(Defs.RES_IDS.find(String(c.good)), int(c.n))
+			gov.set_reserve(Defs.RES_IDS.find(String(c.good)), int(c.n), _by(c))
 		"econ_set_subsidy":
-			gov.set_subsidy(DE.good(String(c.good)), int(c.bp))
+			gov.set_subsidy(DE.good(String(c.good)), int(c.bp), _by(c))
 		"econ_hire_official":
 			return officials.hire(DE.ROLE_IDS.find(String(c.role)), int(c.cand))
 		"econ_fire_official":
@@ -365,6 +404,10 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			return officials.investigate(DE.ROLE_IDS.find(String(c.role)))
 	_snap_dirty = true
 	return ""
+
+## Who pulled a lever: an official (apply_official sets "by") or the player. Logged as the cause of the change.
+func _by(c: Dictionary) -> int:
+	return DE.Cause.OFFICIAL if c.has("by") else DE.Cause.PLAYER
 
 # --- Indicators and UI ---------------------------------------------------------------------------------------------
 

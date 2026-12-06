@@ -1,7 +1,60 @@
 extends "res://sim/econ/econ_module.gd"
-## L3 (firms) owns this file. STUB from L1: binding signatures, SoA storage, create(), trivial phase bodies.
-## Firms are SoA arrays indexed by fid with free-list reuse, never a Dictionary keyed by id (model 3.3).
-## Cash and debt are NOT stored here: they are ledger.bal / ledger.loan of DE.ACC_FIRM + fid.
+## L3 (firms) owns this file. Firm lifecycle (model 3.3, 4.2, 4.3, 7): SoA arrays indexed by fid with free-list reuse,
+## never a Dictionary keyed by id. Cash and debt are NOT stored here: they are ledger.bal / ledger.loan of
+## DE.ACC_FIRM + fid.
+##
+## Life: create() -> FS_BUILDING, INERT (no jobs, no production, no money moves) until its first construction is done
+## (on_project_done) or activate(). ACTIVE firms produce every BATCH_H hours (bucket fid % BATCH_H) and take every daily
+## decision in their own daily slice (fid % 24): sales, payroll (borrowing working capital when short), interest,
+## profit, the quarter review (profit tax, dividends, mothball / shrink), distress, the production plan (jobs, wages,
+## input bids) and repayments. DISTRESS (cash < 0 or wages short) for GRACE_DAYS, or equity far below zero, ends in
+## bankruptcy: the bank absorbs an overdraft, the loan is repaid from what is left and the rest written off, the
+## owners get any remainder, workers are released and a built firm leaves a vacant asset entry can buy back.
+## Profit = change in cash - financing (loans, equity in, capex, repayments made between slices) - depreciation.
+
+const Market = preload("res://sim/econ/market.gd")
+
+# --- tunables (move to defs_econ)
+const BATCH_H := 4                   # production runs every 4 hours per firm
+const RESERVE_DAYS := 5              # working capital the firm keeps / borrows up to (days of costs)
+const COVER_TARGET_D := 3            # goods firms aim for 3 days of sales on offer
+const MAX_COVER_D := 8               # above 8 days of sales in stock: stop (GLUT)
+const SERVICE_SLACK_BP := 1000
+const SHORT_HIRE_BP := 300           # sold out and the market is this short: grow faster
+const NEW_FIRM_DAYS := 3
+const NEW_FIRM_RUN_BP := 6000        # a new firm with no sales yet runs at >= 60 % of capacity
+const SHUTDOWN_TOL_BP := 1000        # price below unit cost by more than 10 % ...
+const SHUTDOWN_RUN_BP := 5000        # ... halves the output plan
+const HIRE_STEP_BP := 2500
+const FIRE_STEP_BP := 1000
+const WAGE_UP := 80
+const WAGE_DOWN := 20
+const WAGE_MULT_MIN := 9000
+const WAGE_MULT_MAX := 20000
+const FILL_LOW_BP := 9000
+const FILL_HIGH_BP := 9900
+const U_SLACK_BP := 900
+const INPUT_DAYS := 2
+const DEPREC_Q_BP := 250             # capital depreciates 2.5 % per quarter (10 %/yr: plant, tools, the building)
+const DEPREC_SLOW_Q_BP := 75         # rental housing is the building alone: 0.75 % per quarter (3 %/yr)
+const SLOW_DEPREC_KINDS := ["housing"]
+const EMA_BP := 3333
+const PAYOUT_BP := 5000
+const EXCESS_DAYS := 20
+const AMORT_DAYS := 60
+const GRACE_DAYS := 6
+const EQUITY_FLOOR_DAYS := 10
+const MOTHBALL_LOSS_Q := 3
+const MOTHBALL_UTIL_BP := 2500
+const SHRINK_UTIL_BP := 4000
+const SHRINK_Q := 2
+const REOPEN_MARGIN_BP := 1000
+const CREW_WAGE_BP := 10000
+const CREW_UNPAID_D := 2
+const VACANT_MAX := 8
+const LOSS_MAX_BP := 9000
+const TECH_MAX_BP := 15000
+const CONTROL_BP := 5000             # directives apply only while the government holds this stake
 
 var n := 0                           # high-water mark: fids 0..n-1 have been used
 var free := PackedInt32Array()       # reusable fids (LIFO)
@@ -15,73 +68,238 @@ var trait_risk := PackedInt64Array() # bp, expansion aggressiveness
 var wage_mult := PackedInt64Array()  # bp relative to the class market wage
 var workers_c := PackedInt64Array()  # flat fid * 4 + class
 var want_c := PackedInt64Array()     # flat fid * 4 + class
-var inv_out := PackedInt64Array()    # units
+var wage_c := PackedInt64Array()     # flat fid * 4 + class: wage offered (mills/day)
+var inv_out := PackedInt64Array()    # units held back (contract deliveries); the rest is on the market
 var inv_in := PackedInt64Array()     # flat fid * DE.MAX_INPUTS + k, units
 var prod_acc := PackedInt64Array()   # milli-units carry
-var rev_d := PackedInt64Array()      # mills today
-var cost_d := PackedInt64Array()     # mills today
-var age_d := PackedInt64Array()      # days
-var distress_d := PackedInt64Array() # days with cash < 0 and no credit
+var rev_d := PackedInt64Array()      # sales revenue of the last closed firm day, mills
+var cost_d := PackedInt64Array()     # costs of the last closed firm day (payroll + interest + inputs planned), mills
+var age_d := PackedInt64Array()      # days since it opened its doors
+var distress_d := PackedInt64Array() # days in distress
+var serial := PackedInt64Array()     # founding serial (never reused)
+var gov_bp := PackedInt64Array()     # government stake bp
+var dir_kind := PackedInt64Array()
+var dir_arg := PackedInt64Array()
+var loss_bp := PackedInt64Array()    # capacity lost to a shock, bp
+var loss_d := PackedInt64Array()     # days left (-1 = permanent)
+var loss_cause := PackedInt64Array()
+var tech_bp := PackedInt64Array()    # productivity multiplier, bp
+var rate_mu := PackedInt64Array()    # planned output, milli-units per hour
+var last_off := PackedInt64Array()   # units on offer at the last sales sync
+var cons_since := PackedInt64Array() # units consigned since the last sync
+var sold_acc := PackedInt64Array()   # units sold since the last firm day
+var rev_acc := PackedInt64Array()    # revenue since the last firm day
+var prod_d := PackedInt64Array()     # units made since the last firm day
+var sales_ema := PackedInt64Array()  # units per day
+var vc_unit := PackedInt64Array()    # variable cost per unit (EMA), mills
+var vc_lab := PackedInt64Array()
+var vc_mat := PackedInt64Array()
+var util_ema := PackedInt64Array()   # output / capacity, bp
+var profit_ema := PackedInt64Array() # mills per day
+var prof_qa := PackedInt64Array()    # profit this quarter so far
+var rev_qa := PackedInt64Array()
+var cap_book := PackedInt64Array()    # book capital (capex sunk, depreciated)
+var cash_mark := PackedInt64Array()  # cash at the end of the last firm day
+var fin_since := PackedInt64Array()  # financing flows since then (loans, equity in, capex as negative)
+var proj := PackedInt64Array()       # pid of its project, -1 none
+var proj_lvl := PackedInt64Array()
+var proj_cause := PackedInt64Array()
+var proj_val := PackedInt64Array()
+var in_pend := PackedInt64Array()    # hour + 1 of the last input bid (0 = none)
+var keep_q := PackedInt64Array()     # units kept back for contract deliveries
+var low_util_q := PackedInt64Array()
+var loss_q := PackedInt64Array()
+var q_seen := PackedInt64Array()     # q_closed at its last quarter review
+var refused_d := PackedInt64Array()  # days in a row it could not pay in full / got no credit
+var ref_sales := PackedInt64Array()  # references from its last profitable quarter (why_firm)
+var ref_price := PackedInt64Array()
+var ref_lab := PackedInt64Array()
+var ref_mat := PackedInt64Array()
+var ref_int := PackedInt64Array()
+var ref_msales := PackedInt64Array()
+var int_d := PackedInt64Array()      # interest charged at the last firm day
+var tax_last := PackedInt64Array()   # profit tax of the last review
+var pay_d := PackedInt64Array()      # payroll due at the last firm day
+var crew_n := PackedInt64Array()     # in-house construction crew size
+var liq_h := PackedInt64Array()      # hour it went into liquidation
+var prof_q := PackedInt64Array()     # flat fid * 4 ring of closed-quarter profits (q_head)
+var rev_qr := PackedInt64Array()
+
+var next_serial := 0
+var q_head := 0
+var q_closed := 0
+var wage_acc := PackedInt64Array()   # wages paid by all firms per class since the last pay day
+var wage_day := PackedInt64Array()   # ... of the last pay day (income tax base)
+var div_acc := 0
+var div_day := 0
+var vacant: Array = []               # [[si, cell, level], ...] built assets of bankrupt firms, oldest first
 
 const _FIELDS := ["status", "kind", "level", "cell", "owner_pool", "trait_eff", "trait_risk", "wage_mult", "inv_out",
-	"prod_acc", "rev_d", "cost_d", "age_d", "distress_d"]
+	"prod_acc", "rev_d", "cost_d", "age_d", "distress_d", "serial", "gov_bp", "dir_kind", "dir_arg", "loss_bp", "loss_d",
+	"loss_cause", "tech_bp", "rate_mu", "last_off", "cons_since", "sold_acc", "rev_acc", "prod_d", "sales_ema", "vc_unit",
+	"vc_lab", "vc_mat", "util_ema", "profit_ema", "prof_qa", "rev_qa", "cap_book", "cash_mark", "fin_since", "proj",
+	"proj_lvl", "proj_cause", "proj_val", "in_pend", "keep_q", "low_util_q", "loss_q", "q_seen", "refused_d", "ref_sales",
+	"ref_price", "ref_lab", "ref_mat", "ref_int", "ref_msales", "int_d", "tax_last", "pay_d", "crew_n", "liq_h"]
+const _STRIDED := [["workers_c", 4], ["want_c", 4], ["wage_c", 4], ["inv_in", 3], ["prof_q", 4], ["rev_qr", 4]]
+
+# Derived (never saved): per-sector static tables, producer buckets, name cache.
+var s_dep := PackedInt64Array()      # depreciation bp per quarter (dep_q_bp)
+var s_upd := PackedInt64Array()      # units per worker-day
+var s_jobs := PackedInt64Array()
+var s_g := PackedInt64Array()        # output good
+var s_nin := PackedInt64Array()
+var s_in_g := PackedInt64Array()     # flat si * MAX_INPUTS + k
+var s_in_mu := PackedInt64Array()
+var s_cls := PackedInt64Array()      # flat si * 3 + c, bp
+var s_service := PackedInt64Array()
+var _buckets: Array = []             # BATCH_H x PackedInt32Array of producing fids (ACTIVE, DISTRESS)
+var _by_sec: Array = []              # per sector: PackedInt32Array of producing fids
+var _alive_sec := PackedInt64Array() # per sector: ACTIVE + DISTRESS + MOTHBALL
+var _names: Array = []
+var _dirty := true
+
+const SURNAMES := ["Ashford", "Barrow", "Calder", "Dunmore", "Ellery", "Fenwick", "Garrow", "Hale", "Ingram", "Jessop",
+	"Kettle", "Lowry", "Marsh", "Norrell", "Oakes", "Pryor", "Quill", "Rowan", "Stroud", "Thorne", "Upton", "Vance",
+	"Wexley", "Yarrow", "Abbott", "Bramble", "Corwin", "Dale", "Everett", "Frost", "Greaves", "Holloway"]
+const NOUNS := ["Timber", "Stoneworks", "Provisions", "Grain", "Wool", "Meats", "Sawmill", "Milling", "Bakery",
+	"Weavers", "Masonry", "Mining", "Collieries", "Ironworks", "Machine", "Furnishers", "Atelier", "Housing",
+	"Builders", "Stores", "Tavern"]
+const SUFFIXES := [" & Sons", " Co.", " Works", " Ltd.", " Brothers", " Guild"]
 
 func reset() -> void:
 	n = 0
 	free = PackedInt32Array()
 	for f in _FIELDS:
 		set(f, PackedInt64Array())
-	workers_c = PackedInt64Array()
-	want_c = PackedInt64Array()
-	inv_in = PackedInt64Array()
+	for p in _STRIDED:
+		set(p[0], PackedInt64Array())
+	next_serial = 0
+	q_head = 0
+	q_closed = 0
+	wage_acc = F.zeros(DE.WORK_CLS)
+	wage_day = F.zeros(DE.WORK_CLS)
+	div_acc = 0
+	div_day = 0
+	vacant = []
+	_names = []
+	_dirty = true
+	if s_upd.is_empty():
+		_build_tables()
+
+## Depreciation of sector si's capital, bp per quarter (entry prices new firms with the same rate).
+static func dep_q_bp(si: int) -> int:
+	return DEPREC_SLOW_Q_BP if si >= 0 and si < DE.SECTORS.size() and String(DE.SECTORS[si].kind) in SLOW_DEPREC_KINDS else DEPREC_Q_BP
+
+func _build_tables() -> void:
+	var ns := DE.SECTORS.size()
+	s_dep = F.zeros(ns)
+	for si in ns:
+		s_dep[si] = dep_q_bp(si)
+	s_upd = F.zeros(ns)
+	s_jobs = F.zeros(ns)
+	s_g = F.zeros(ns)
+	s_nin = F.zeros(ns)
+	s_in_g = F.filled(ns * DE.MAX_INPUTS, -1)
+	s_in_mu = F.zeros(ns * DE.MAX_INPUTS)
+	s_cls = F.zeros(ns * DE.WORK_CLS)
+	s_service = F.zeros(ns)
+	for si in ns:
+		var s: Dictionary = DE.SECTORS[si]
+		s_upd[si] = maxi(1, Market.upd(si))
+		s_jobs[si] = int(s.jobs)
+		s_g[si] = DE.good(String(s.out))
+		s_service[si] = 1 if DE.GOOD_SERVICE[s_g[si]] else 0
+		var ins: Array = DE.sector_inputs(si)
+		var k := 0
+		for pair in ins:
+			if int(pair[0]) >= 0 and k < DE.MAX_INPUTS:
+				s_in_g[si * DE.MAX_INPUTS + k] = int(pair[0])
+				s_in_mu[si * DE.MAX_INPUTS + k] = int(pair[1])
+				k += 1
+		s_nin[si] = k
+		for c in DE.WORK_CLS:
+			s_cls[si * DE.WORK_CLS + c] = int(s.cls_bp[c])
 
 func _grow(need: int) -> void:
 	var old := status.size()
 	if need <= old:
 		return
 	var cap := maxi(need, maxi(DE.FIRMS_CAP_START, old * 2))
+	# Each field is taken out of the member before it is written (set(f, empty)): the local is then the only
+	# reference, so the write does not copy the whole array first (copy-on-write).
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
+		set(f, PackedInt64Array())
 		a.resize(cap)
 		for i in range(old, cap):
 			a[i] = 0
 		set(f, a)
-	workers_c.resize(cap * DE.CLS_COUNT)
-	want_c.resize(cap * DE.CLS_COUNT)
-	inv_in.resize(cap * DE.MAX_INPUTS)
-	for i in range(old * DE.CLS_COUNT, cap * DE.CLS_COUNT):
-		workers_c[i] = 0
-		want_c[i] = 0
-	for i in range(old * DE.MAX_INPUTS, cap * DE.MAX_INPUTS):
-		inv_in[i] = 0
+	for p in _STRIDED:
+		var a2: PackedInt64Array = get(p[0])
+		set(p[0], PackedInt64Array())
+		var st: int = int(p[1])
+		a2.resize(cap * st)
+		for i in range(old * st, cap * st):
+			a2[i] = 0
+		set(p[0], a2)
+	while _names.size() < cap:
+		_names.append("")
+
+## Zero every field of a (re)used fid (each array taken out of its member first, as in _grow: no whole-array copy).
+func _clear(fid: int) -> void:
+	for f in _FIELDS:
+		var a: PackedInt64Array = get(f)
+		set(f, PackedInt64Array())
+		a[fid] = 0
+		set(f, a)
+	for p in _STRIDED:
+		var a2: PackedInt64Array = get(p[0])
+		set(p[0], PackedInt64Array())
+		var st: int = int(p[1])
+		for k in st:
+			a2[fid * st + k] = 0
+		set(p[0], a2)
 
 ## Found a firm of building kind `kind` at map cell `cell`, funded by account owner_pool. Returns fid or -1.
-## STUB: starts ACTIVE at level 1 with no workers (L3 adds BUILDING, capex, the site and the loan).
+## The firm starts in FS_BUILDING and is INERT until on_project_done() or activate() (IFACE B).
 func create(p_kind: String, p_cell: int, p_owner_pool: int) -> int:
 	var si := DE.sector(p_kind)
 	if si < 0:
 		return -1
 	var e = econ()
 	var fid: int
+	var reused := false
 	if free.size() > 0:
 		fid = free[free.size() - 1]
 		free.resize(free.size() - 1)
+		reused = true
 	else:
 		fid = n
 		n += 1
 		_grow(n)
 	if e.ledger.open_firm(fid) < 0:
+		if reused:
+			free.append(fid)
 		return -1
+	_clear(fid)
+	var sr := next_serial
+	next_serial += 1
 	var seed: int = e.world_seed
-	status[fid] = DE.FS_ACTIVE
+	serial[fid] = sr
+	status[fid] = DE.FS_BUILDING
 	kind[fid] = si
 	level[fid] = 1
 	cell[fid] = p_cell
 	owner_pool[fid] = p_owner_pool
-	trait_eff[fid] = F.hash_range(seed, fid, DE.NS_FIRM_TRAIT, DE.TRAIT_EFF_MIN, DE.TRAIT_EFF_MAX)
-	trait_risk[fid] = F.hash_range(seed, fid, DE.NS_FIRM_RISK, 0, DE.BP)
+	trait_eff[fid] = F.hash_range(seed, sr, DE.NS_FIRM_TRAIT, DE.TRAIT_EFF_MIN, DE.TRAIT_EFF_MAX)
+	trait_risk[fid] = F.hash_range(seed, sr, DE.NS_FIRM_RISK, 0, DE.BP)
 	wage_mult[fid] = DE.BP
-	e.news.log(DE.NewsKind.FIRM_OPEN, fid, DE.Cause.NONE, 0, si, 0)
+	tech_bp[fid] = DE.BP
+	proj[fid] = -1
+	q_seen[fid] = q_closed
+	_names[fid] = ""
+	# No _dirty: a BUILDING firm is in none of the rebuilt lists (buckets, by sector, alive by sector), and neither
+	# was the FREE fid it may reuse, so a rebuild would give the same lists (it used to run once per founding).
 	return fid
 
 func workers(fid: int, c: int) -> int:
@@ -90,9 +308,10 @@ func workers(fid: int, c: int) -> int:
 func status_of(fid: int) -> int:
 	return status[fid] if fid >= 0 and fid < n else DE.FS_FREE
 
-## Main cause behind the firm's state (DE.Cause). STUB: NONE.
-func diagnose(_fid: int) -> int:
-	return DE.Cause.NONE
+## Main cause behind the firm's state (DE.Cause): the top of why_firm().
+func diagnose(fid: int) -> int:
+	var w := why_firm(fid)
+	return int(w[0].cause) if not w.is_empty() else DE.Cause.NONE
 
 ## Fids of firms that exist (any status but FREE), ascending.
 func active_ids() -> PackedInt32Array:
@@ -109,31 +328,643 @@ func count() -> int:
 			k += 1
 	return k
 
-## Phase hooks (ECON_CONTRACT 4). STUB: nothing happens.
-func apply_shock(_kind: int, _subject: int, _mag_bp: int, _days: int, _cause: int) -> void:
-	pass
+func _rebuild() -> void:
+	_buckets = []
+	for b in BATCH_H:
+		_buckets.append(PackedInt32Array())
+	_by_sec = []
+	var ns := DE.SECTORS.size()
+	for si in ns:
+		_by_sec.append(PackedInt32Array())
+	_alive_sec = F.zeros(ns)
+	# Filled as plain Arrays (appends in place), packed once at the end: appending to a PackedInt32Array read out
+	# of _buckets / _by_sec copied it on every append.
+	var bl: Array = []
+	for b in BATCH_H:
+		bl.append([])
+	var sl: Array = []
+	for si in ns:
+		sl.append([])
+	for fid in n:
+		var st: int = status[fid]
+		if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS:
+			(bl[fid % BATCH_H] as Array).append(fid)
+			(sl[kind[fid]] as Array).append(fid)
+		if st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
+			_alive_sec[kind[fid]] += 1
+	for b in BATCH_H:
+		_buckets[b] = PackedInt32Array(bl[b])
+	for si in ns:
+		_by_sec[si] = PackedInt32Array(sl[si])
+	_dirty = false
 
-func refresh_capacity(_h: int) -> void:
-	pass
+# --- Phase hooks (ECON_CONTRACT 4) ----------------------------------------------------------------------------------
 
-func produce_hour(_h: int) -> void:
-	pass
+## Exogenous shock: subject >= 0 a firm, -1 every live firm, <= -2 sector -(subject + 2). TECH moves productivity
+## for good; a negative magnitude knocks out capacity for `days` (<= 0 = permanent).
+func apply_shock(p_kind: int, subject: int, mag_bp: int, days: int, cause: int) -> void:
+	if p_kind == DE.SHOCK_POP:
+		return
+	var lo := 0
+	var hi := n
+	var sec := -1
+	if subject >= 0:
+		lo = subject
+		hi = mini(n, subject + 1)
+	elif subject <= -2:
+		sec = -(subject + 2)
+	for fid in range(lo, hi):
+		var st: int = status[fid]
+		if st == DE.FS_FREE or st == DE.FS_LIQUIDATING or (sec >= 0 and kind[fid] != sec):
+			continue
+		if p_kind == DE.SHOCK_TECH:
+			tech_bp[fid] = clampi(tech_bp[fid] + mag_bp, DE.BP / 2, TECH_MAX_BP)
+			continue
+		if mag_bp >= 0:
+			continue
+		var old: int = loss_bp[fid]
+		var nl: int = mini(LOSS_MAX_BP, old + absi(mag_bp))
+		loss_bp[fid] = nl
+		if days <= 0 or loss_d[fid] < 0:
+			loss_d[fid] = -1
+		else:
+			loss_d[fid] = maxi(loss_d[fid], days)
+		loss_cause[fid] = cause
+		rate_mu[fid] = rate_mu[fid] * (DE.BP - nl) / maxi(1, DE.BP - old)
 
-func daily_slice(_slot: int) -> void:
-	pass
+func refresh_capacity(h: int) -> void:
+	if _dirty:
+		_rebuild()
 
+## Slot 1: bucket h % BATCH_H produces BATCH_H hours of output, limited by inputs, and consigns it.
+func produce_hour(h: int) -> void:
+	if _dirty:
+		_rebuild()
+	if _buckets.is_empty():
+		return
+	var b: PackedInt32Array = _buckets[h % BATCH_H]
+	if b.is_empty():
+		return
+	var m = econ().market
+	for fid in b:
+		var si: int = kind[fid]
+		var nin: int = s_nin[si]
+		var acct: int = DE.ACC_FIRM + fid
+		if in_pend[fid] != 0 and h > in_pend[fid]:
+			in_pend[fid] = 0
+			for k in nin:
+				inv_in[fid * DE.MAX_INPUTS + k] += m.take_filled(acct, s_in_g[si * DE.MAX_INPUTS + k])
+		var r: int = rate_mu[fid]
+		if r <= 0:
+			continue
+		var acc: int = prod_acc[fid] + r * BATCH_H
+		var u: int = acc / 1000
+		for k in nin:
+			var mu: int = s_in_mu[si * DE.MAX_INPUTS + k]
+			if mu > 0:
+				u = mini(u, inv_in[fid * DE.MAX_INPUTS + k] * 1000 / mu)
+		prod_acc[fid] = mini(acc - u * 1000, r * BATCH_H)
+		if u <= 0:
+			continue
+		for k in nin:
+			var j: int = fid * DE.MAX_INPUTS + k
+			inv_in[j] = maxi(0, inv_in[j] - (u * s_in_mu[si * DE.MAX_INPUTS + k] + 999) / 1000)
+		prod_d[fid] += u
+		var x: int = inv_out[fid] + u - keep_q[fid]
+		if x > 0:
+			m.supply_add(acct, s_g[si], x)
+			inv_out[fid] += u - x
+			cons_since[fid] += x
+		else:
+			inv_out[fid] += u
+
+## Slot 5 every hour: the firms whose fid % 24 == slot take their daily decisions.
+func daily_slice(slot: int) -> void:
+	if n <= slot:
+		return
+	if _dirty:
+		_rebuild()
+	var e = econ()
+	var ctx := PackedInt64Array()
+	var have_ctx := false
+	var fid := slot
+	while fid < n:
+		var st: int = status[fid]
+		if st == DE.FS_BUILDING:
+			if proj[fid] >= 0:
+				_crew_day(e, fid)
+		elif st == DE.FS_LIQUIDATING:
+			if e.h >= liq_h[fid] + 2:
+				_finish_liq(e, fid)
+		elif st != DE.FS_FREE:
+			if not have_ctx:
+				ctx = _ctx(e)
+				have_ctx = true
+			_firm_day(e, fid, slot, ctx)
+		fid += DE.HOURS_PER_DAY
+
+## Values shared by every firm in one slice: market wages per class, minimum wage, unemployment.
+func _ctx(e) -> PackedInt64Array:
+	var c := PackedInt64Array()
+	c.resize(5)
+	for k in DE.WORK_CLS:
+		c[k] = e.labor.wage(k)
+	c[3] = e.gov.min_wage_now()
+	c[4] = e.indicator(DE.Ind.U_BP)
+	return c
+
+## Units since the last sync = what was on offer + what was consigned - what is still on offer.
+func _sync(m, fid: int, g: int) -> void:
+	var off: int = m.offered(DE.ACC_FIRM + fid, g)
+	var sold: int = maxi(0, last_off[fid] + cons_since[fid] - off)
+	if sold > 0:
+		sold_acc[fid] += sold
+		rev_acc[fid] += sold * m.prices[g]
+	last_off[fid] = off
+	cons_since[fid] = 0
+
+## Payroll due today and pay it (pro rata per class when cash is short). Returns [due, paid, workers].
+func _payroll(e, fid: int, acct: int, si: int) -> PackedInt64Array:
+	var lb = e.labor
+	var due := PackedInt64Array([0, 0, 0])
+	var tot := 0
+	var wk := 0
+	for c in DE.WORK_CLS:
+		var i := fid * DE.CLS_COUNT + c
+		if s_cls[si * DE.WORK_CLS + c] > 0 or workers_c[i] > 0 or want_c[i] > 0:
+			var w: int = lb.workers_at(acct, c)
+			workers_c[i] = w
+			due[c] = w * wage_c[i]
+			tot += due[c]
+			wk += w
+	return PackedInt64Array([tot, wk, due[0], due[1], due[2]])
+
+func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
+	var tot: int = pr[0]
+	if tot <= 0:
+		return 0
+	var lg = e.ledger
+	var cash: int = lg.bal(acct)
+	var due := PackedInt64Array([pr[2], pr[3], pr[4]])
+	if cash < tot:
+		# Shift the weights so cash x weight stays inside int64 (payrolls reach 1e9+ mills after long inflations).
+		var sh := 0
+		while (tot >> sh) > 1 and (tot >> sh) > (1 << 62) / maxi(1, cash):
+			sh += 1
+		for c in DE.WORK_CLS:
+			due[c] = due[c] >> sh
+		due = F.alloc_largest_remainder(maxi(0, cash), due)
+	var paid := 0
+	for c in DE.WORK_CLS:
+		if due[c] > 0:
+			var x: int = lg.pay_upto(acct, DE.ACC_HH + c, due[c], DE.Tag.WAGE, cause)
+			wage_acc[c] += x
+			paid += x
+	return paid
+
+## A BUILDING firm with a project: pays its in-house crew (wages are capex), borrows when short, interest is
+## capitalised; an unpaid crew walks off after CREW_UNPAID_D days (the project then stalls). A project bought from the
+## builders draws its construction loan as it goes: when the cash no longer covers what the build still needs at today's
+## prices (a long queue, inflation, materials made do with builder-hours), the firm borrows the shortfall within its
+## credit line (collateral = the work done + the project's value), so a site is not abandoned an hour from completion.
+func _crew_day(e, fid: int) -> void:
+	var acct := DE.ACC_FIRM + fid
+	var si: int = kind[fid]
+	var pr := _payroll(e, fid, acct, si)
+	var lg = e.ledger
+	if pr[0] > 0 and lg.bal(acct) < pr[0] * 2:
+		e.bank.lend_to(acct, pr[0] * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
+	elif crew_n[fid] <= 0:
+		var left: int = e.construction.remaining_cost(proj[fid])
+		if left > lg.bal(acct):
+			e.bank.lend_to(acct, left - lg.bal(acct), proj_cause[fid])
+	var paid := _pay(e, acct, pr, DE.Cause.NONE)
+	cap_book[fid] += paid
+	pay_d[fid] = pr[0]
+	refused_d[fid] = refused_d[fid] + 1 if paid < pr[0] else 0
+	var it: int = e.bank.charge_interest(acct)
+	int_d[fid] = it
+	cap_book[fid] += it
+	if crew_n[fid] <= 0:
+		return
+	if refused_d[fid] >= CREW_UNPAID_D:
+		crew_n[fid] = 0
+		for c in DE.WORK_CLS:
+			want_c[fid * DE.CLS_COUNT + c] = 0
+			e.labor.post(acct, c, 0, wage_c[fid * DE.CLS_COUNT + c], DE.Cause.CREDIT_TIGHT)
+		return
+	_post_crew(e, fid, crew_n[fid], false)
+
+## Post an in-house crew of n by the builder sector's class mix at the market wage x CREW_WAGE_BP.
+func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
+	var acct := DE.ACC_FIRM + fid
+	var sb := DE.sector("builder")
+	var w := PackedInt64Array()
+	for c in DE.WORK_CLS:
+		w.append(s_cls[sb * DE.WORK_CLS + c])
+	var split := F.alloc_largest_remainder(maxi(0, cnt), w)
+	for c in DE.WORK_CLS:
+		var i := fid * DE.CLS_COUNT + c
+		var wage: int = e.labor.wage(c) * CREW_WAGE_BP / DE.BP
+		if force or split[c] != want_c[i] or absi(wage - wage_c[i]) * 100 > wage_c[i]:
+			want_c[i] = split[c]
+			wage_c[i] = wage
+			e.labor.post(acct, c, split[c], wage, DE.Cause.DEMAND_UP)
+
+## Milli-units one worker makes per day now (trait, technology, shock losses).
+func _upw(fid: int, si: int) -> int:
+	return s_upd[si] * trait_eff[fid] / 10 * tech_bp[fid] / DE.BP * (DE.BP - loss_bp[fid]) / DE.BP
+
+## Wage of one worker at the firm's offered wages, mixed by the sector's class shares.
+func _wage_mix(fid: int, si: int) -> int:
+	var w := 0
+	for c in DE.WORK_CLS:
+		w += s_cls[si * DE.WORK_CLS + c] * wage_c[fid * DE.CLS_COUNT + c] / DE.BP
+	return w
+
+func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
+	var si: int = kind[fid]
+	var g: int = s_g[si]
+	var acct := DE.ACC_FIRM + fid
+	var m = e.market
+	var lg = e.ledger
+	# 1 shocks wear off
+	if loss_d[fid] > 0:
+		loss_d[fid] -= 1
+		if loss_d[fid] == 0:
+			loss_bp[fid] = 0
+			loss_cause[fid] = DE.Cause.NONE
+	# 2 sales of the day (pay_day synced service firms at slot 23 already)
+	if not (s_service[si] == 1 and slot == DE.HOURS_PER_DAY - 1):
+		_sync(m, fid, g)
+	rev_d[fid] = rev_acc[fid]
+	rev_qa[fid] += rev_acc[fid]
+	sales_ema[fid] = F.ema(sales_ema[fid], sold_acc[fid], EMA_BP)
+	sold_acc[fid] = 0
+	rev_acc[fid] = 0
+	var upw := _upw(fid, si)
+	var cap_mu: int = s_jobs[si] * int(DE.LEVEL_MULT[level[fid] - 1]) * upw
+	util_ema[fid] = F.ema(util_ema[fid], mini(DE.BP, F.ratio_bp(prod_d[fid] * 1000, cap_mu)), EMA_BP)
+	prod_d[fid] = 0
+	# 3 payroll (borrow working capital when short)
+	var pr := _payroll(e, fid, acct, si)
+	var payroll: int = pr[0]
+	if payroll > 0 and lg.bal(acct) < payroll * 2:
+		e.bank.lend_to(acct, payroll * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
+	var paid := _pay(e, acct, pr, DE.Cause.NONE)
+	var short := paid < payroll
+	refused_d[fid] = refused_d[fid] + 1 if short else 0
+	pay_d[fid] = payroll
+	# 4 interest (may overdraw: distress below)
+	var it: int = e.bank.charge_interest(acct)
+	int_d[fid] = it
+	# 5 profit
+	var bal: int = lg.bal(acct)
+	var dep: int = cap_book[fid] * s_dep[si] / DE.BP / DE.QUARTER_DAYS
+	cap_book[fid] -= dep
+	var profit: int = bal - cash_mark[fid] - fin_since[fid] - dep
+	profit_ema[fid] = F.ema(profit_ema[fid], profit, EMA_BP)
+	prof_qa[fid] += profit
+	# 6 unit costs
+	var wavg: int = payroll / pr[1] if pr[1] > 0 else _wage_mix(fid, si)
+	vc_lab[fid] = wavg * 1000 / maxi(1, upw)
+	var mat := 0
+	for k in s_nin[si]:
+		mat += m.prices[s_in_g[si * DE.MAX_INPUTS + k]] * s_in_mu[si * DE.MAX_INPUTS + k] / 1000
+	vc_mat[fid] = mat
+	vc_unit[fid] = vc_lab[fid] + mat if vc_unit[fid] == 0 else F.ema(vc_unit[fid], vc_lab[fid] + mat, EMA_BP)
+	# 7 the quarter review, once per closed quarter
+	if q_seen[fid] < q_closed:
+		q_seen[fid] = q_closed
+		_review(e, fid, si, g, acct)
+	# 8 distress
+	var st: int = status[fid]
+	var cash: int = lg.bal(acct)
+	if cash < 0 or short:
+		if st != DE.FS_DISTRESS:
+			status[fid] = DE.FS_DISTRESS
+			_dirty = true
+			e.news.log(DE.NewsKind.FIRM_DISTRESS, fid, diagnose(fid), 0, cash, lg.loan(acct))
+		distress_d[fid] += 1
+	elif st == DE.FS_DISTRESS and cash >= payroll and cash > 0:
+		status[fid] = DE.FS_ACTIVE
+		distress_d[fid] = 0
+		_dirty = true
+	if status[fid] == DE.FS_DISTRESS:
+		var floor_eq: int = -EQUITY_FLOOR_DAYS * maxi(rev_d[fid], payroll)
+		if distress_d[fid] >= GRACE_DAYS or (age_d[fid] >= DE.QUARTER_DAYS and floor_eq < 0 and equity(fid) < floor_eq):
+			_bankrupt(e, fid, diagnose(fid))
+			return
+	# 9 plan
+	_plan(e, fid, si, g, ctx)
+	# 10 finance: repay from cash above the reserve
+	cash = lg.bal(acct)
+	var res := reserve(fid)
+	var ln: int = lg.loan(acct)
+	if status[fid] == DE.FS_ACTIVE and ln > 0 and cash > res:
+		var amt: int = ln / AMORT_DAYS + 1 + maxi(0, cash - 3 * res) / 2
+		lg.repay(acct, mini(amt, cash - res), DE.Cause.EARNINGS)
+	# 11 marks
+	cash_mark[fid] = lg.bal(acct)
+	fin_since[fid] = 0
+	age_d[fid] += 1
+	cost_d[fid] = payroll + it + vc_mat[fid] * rate_mu[fid] * DE.HOURS_PER_DAY / 1000
+
+## Once per closed quarter: profit tax, dividends, the loss / utilisation reviews, mothball or shrink.
+func _review(e, fid: int, si: int, g: int, acct: int) -> void:
+	var lg = e.ledger
+	var pq := profit_q(fid, 0)
+	var tax := 0
+	if pq > 0:
+		tax = e.gov.collect(acct, F.mulbp(pq, int(e.gov.tax_bp("profit", -1))), DE.Tag.TAX_PROFIT, DE.Cause.TAX)
+	tax_last[fid] = tax
+	var after := pq - tax
+	if status[fid] == DE.FS_ACTIVE and after > 0:
+		var cash: int = lg.bal(acct)
+		var res := reserve(fid)
+		if cash * 2 > res * 3:
+			var pbp := PAYOUT_BP
+			if dir_kind[fid] == DIR_PAYOUT and gov_bp[fid] >= CONTROL_BP:
+				pbp = clampi(dir_arg[fid], 0, DE.BP)
+			var div := F.mulbp(after, pbp)
+			if lg.loan(acct) == 0:
+				div += maxi(0, cash - EXCESS_DAYS * maxi(cost_d[fid], 1)) / 2
+			div = mini(div, cash - res)
+			if div > 0:
+				_pay_out(e, fid, acct, div, DE.Tag.DIVIDEND, DE.Cause.EARNINGS)
+	loss_q[fid] = loss_q[fid] + 1 if pq < 0 else 0
+	low_util_q[fid] = low_util_q[fid] + 1 if util_ema[fid] < SHRINK_UTIL_BP else 0
+	if pq > 0:
+		ref_sales[fid] = sales_ema[fid]
+		ref_price[fid] = e.market.prices[g]
+		ref_lab[fid] = vc_lab[fid]
+		ref_mat[fid] = vc_mat[fid]
+		ref_int[fid] = int_d[fid]
+		ref_msales[fid] = e.market.sales_ema[g]
+	if status[fid] == DE.FS_ACTIVE and loss_q[fid] >= MOTHBALL_LOSS_Q and util_ema[fid] < MOTHBALL_UTIL_BP:
+		status[fid] = DE.FS_MOTHBALL
+		_dirty = true
+		var why := diagnose(fid)
+		e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, why, 0, si, 1)
+		e.labor.release(acct, why)
+		for c in DE.WORK_CLS:
+			want_c[fid * DE.CLS_COUNT + c] = 0
+			workers_c[fid * DE.CLS_COUNT + c] = 0
+		rate_mu[fid] = 0
+	elif low_util_q[fid] >= SHRINK_Q and level[fid] > 1 and proj[fid] < 0:
+		var old: int = level[fid]
+		var jo := jobs_at(si, old)
+		var jn := jobs_at(si, old - 1)
+		level[fid] = old - 1
+		cap_book[fid] = cap_book[fid] * jn / maxi(1, jo)
+		low_util_q[fid] = 0
+		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, DE.Cause.DEMAND_DOWN, -(DE.BP - jn * DE.BP / maxi(1, jo)), old, old - 1)
+
+## Money out to the owners (dividends, liquidation): the government's stake to the treasury, the rest to the pool.
+func _pay_out(e, fid: int, acct: int, amt: int, tag: int, cause: int) -> void:
+	var lg = e.ledger
+	var gp: int = F.mulbp(amt, gov_bp[fid])
+	if gp > 0:
+		lg.transfer(acct, DE.ACC_GOV, gp, tag, cause)
+	var pv: int = amt - gp
+	if pv > 0:
+		lg.transfer(acct, owner_pool[fid], pv, tag, cause)
+		if tag == DE.Tag.DIVIDEND:
+			div_acc += pv
+
+## The production plan: output target, jobs (with the hiring/firing steps and the cash limit), wages, input bids.
+func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
+	var m = e.market
+	var lg = e.ledger
+	var acct := DE.ACC_FIRM + fid
+	var price: int = m.prices[g]
+	var st: int = status[fid]
+	if st == DE.FS_MOTHBALL:
+		if price * DE.BP >= vc_unit[fid] * (DE.BP + REOPEN_MARGIN_BP) and m.short_bp[g] > 0:
+			status[fid] = DE.FS_ACTIVE
+			loss_q[fid] = 0
+			_dirty = true
+			e.news.log(DE.NewsKind.FIRM_MOTHBALL, fid, DE.Cause.DEMAND_UP, 0, si, 0)
+		else:
+			rate_mu[fid] = 0
+			return
+	var upw := maxi(1, _upw(fid, si))
+	var jmax := jobs_at(si, level[fid])
+	var cap: int = jmax * upw
+	var S: int = sales_ema[fid]
+	var why := DE.Cause.DEMAND_UP
+	var want := 0
+	var stock: int = last_off[fid] + inv_out[fid]
+	if s_service[si] == 1:
+		want = S * 1000 * (DE.BP + SERVICE_SLACK_BP) / DE.BP
+	else:
+		want = S * 1000 + (COVER_TARGET_D * S - stock) * 1000 / 3
+	var bl: int = e.contracts.backlog(fid)
+	keep_q[fid] = maxi(0, bl)
+	want += maxi(0, bl) * 1000 / 3
+	var sh: int = m.short_bp[g]
+	if last_off[fid] == 0 and sh > SHORT_HIRE_BP:
+		want += S * 1000 * sh / DE.BP + upw
+		why = DE.Cause.SHORTAGE
+	if age_d[fid] <= NEW_FIRM_DAYS and S == 0:
+		want = maxi(want, cap * NEW_FIRM_RUN_BP / DE.BP)
+	if s_service[si] == 0 and S > 0 and stock > MAX_COVER_D * S:
+		want = 0
+		why = DE.Cause.GLUT
+	if vc_unit[fid] > 0 and price * DE.BP < vc_unit[fid] * (DE.BP - SHUTDOWN_TOL_BP):
+		want = want * SHUTDOWN_RUN_BP / DE.BP
+		why = DE.Cause.WAGE_COST if vc_lab[fid] - ref_lab[fid] >= vc_mat[fid] - ref_mat[fid] else DE.Cause.INPUT_COST
+	var ctl: bool = gov_bp[fid] >= CONTROL_BP
+	if ctl and dir_kind[fid] == DIR_FULL_OUTPUT:
+		want = cap
+	want = clampi(want, 0, cap)
+	# Workers
+	var w_now := 0
+	var w_want := 0
+	for c in DE.WORK_CLS:
+		w_now += workers_c[fid * DE.CLS_COUNT + c]
+		w_want += want_c[fid * DE.CLS_COUNT + c]
+	var tgt: int = (want + upw - 1) / upw
+	var up: int = maxi(2, w_now * HIRE_STEP_BP / DE.BP)
+	if age_d[fid] <= NEW_FIRM_DAYS:
+		up = maxi(up, jmax * NEW_FIRM_RUN_BP / DE.BP)
+	tgt = clampi(tgt, maxi(0, w_now - maxi(1, w_now * FIRE_STEP_BP / DE.BP)), w_now + up)
+	# Wage rule (model 4.3)
+	var wm: int = wage_mult[fid]
+	var fill: int = F.ratio_bp(w_now, w_want) if w_want > 0 else DE.BP
+	if fill < FILL_LOW_BP and profit_ema[fid] > 0:
+		wm += WAGE_UP
+	elif fill >= FILL_HIGH_BP and ctx[4] > U_SLACK_BP and profit_ema[fid] < 0:
+		wm -= WAGE_DOWN
+	wm = clampi(wm, WAGE_MULT_MIN, WAGE_MULT_MAX)
+	wage_mult[fid] = wm
+	var wages := PackedInt64Array([0, 0, 0])
+	var wmix := 0
+	for c in DE.WORK_CLS:
+		wages[c] = maxi(ctx[c] * wm / DE.BP, ctx[3])
+		wmix += s_cls[si * DE.WORK_CLS + c] * wages[c] / DE.BP
+	if tgt > w_now:
+		var need: int = tgt * wmix * 2
+		var budget: int = lg.bal(acct)
+		if budget < need:
+			budget += e.bank.credit_limit(acct)
+		if budget < need:
+			tgt = maxi(w_now, budget / maxi(1, 2 * wmix))
+			why = DE.Cause.CREDIT_TIGHT
+	if ctl and dir_kind[fid] == DIR_JOBS:
+		tgt = maxi(tgt, dir_arg[fid])
+	tgt = clampi(tgt, 0, jmax)
+	var wts := PackedInt64Array()
+	for c in DE.WORK_CLS:
+		wts.append(s_cls[si * DE.WORK_CLS + c])
+	var split := F.alloc_largest_remainder(tgt, wts)
+	for c in DE.WORK_CLS:
+		var i := fid * DE.CLS_COUNT + c
+		if split[c] != want_c[i] or absi(wages[c] - wage_c[i]) * 100 > wage_c[i]:
+			want_c[i] = split[c]
+			wage_c[i] = wages[c]
+			e.labor.post(acct, c, split[c], wages[c], why if split[c] < workers_c[i] else DE.Cause.DEMAND_UP)
+	rate_mu[fid] = mini(want, w_now * upw) / DE.HOURS_PER_DAY
+	# Inputs for INPUT_DAYS of planned use, worth at most the cash above one day's payroll. One input bid an hour: the
+	# market caps each queued bid at the firm's whole cash, so a second plan in the same hour (activate() by
+	# construction, entry or a state sale, then the daily slice) bidding again could buy twice its cash (I2).
+	var nin: int = s_nin[si]
+	if nin > 0 and rate_mu[fid] > 0 and in_pend[fid] != e.h + 1:
+		var day_mu: int = rate_mu[fid] * DE.HOURS_PER_DAY
+		var needs := PackedInt64Array([0, 0, 0])
+		var value := 0
+		for k in nin:
+			var j := si * DE.MAX_INPUTS + k
+			needs[k] = maxi(0, INPUT_DAYS * day_mu * s_in_mu[j] / 1000000 + 1 - inv_in[fid * DE.MAX_INPUTS + k])
+			value += needs[k] * m.prices[s_in_g[j]]
+		var budget2: int = lg.bal(acct) - pay_d[fid]
+		if value > budget2:
+			for k in nin:
+				needs[k] = needs[k] * maxi(0, budget2) / maxi(1, value)
+		var any := false
+		for k in nin:
+			if needs[k] > 0:
+				m.bid(acct, s_in_g[si * DE.MAX_INPUTS + k], needs[k], DE.CAT_INPUT)
+				any = true
+		if any:
+			in_pend[fid] = e.h + 1
+
+## LIQUIDATING for two hours: collect late fills, settle the money again, close the account, free the fid.
+func _finish_liq(e, fid: int) -> void:
+	var acct := DE.ACC_FIRM + fid
+	var m = e.market
+	for g in DE.G:
+		m.take_filled(acct, g)
+	var off: int = m.offered(acct, s_g[kind[fid]])
+	if off > 0:
+		m.withdraw(acct, s_g[kind[fid]], off)
+	_settle(e, fid, acct)
+	if e.ledger.close_firm(fid):
+		status[fid] = DE.FS_FREE
+		free.append(fid)
+		_dirty = true
+
+## Bankruptcy money: an overdraft is an unpaid loan (booked as one, then written off with the rest: the bank's loss
+## rate and loan pricing see it), the loan is repaid from cash and the rest written off, what is left goes to the
+## owners (government stake to the treasury).
+func _settle(e, fid: int, acct: int) -> void:
+	var lg = e.ledger
+	var b: int = lg.bal(acct)
+	if b < 0:
+		lg.lend(acct, -b, DE.Cause.BANKRUPTCY)
+	if lg.loan(acct) > 0:
+		lg.repay(acct, lg.loan(acct), DE.Cause.BANKRUPTCY)
+	if lg.loan(acct) > 0:
+		lg.write_off(acct, lg.loan(acct), DE.Cause.BANKRUPTCY)
+	b = lg.bal(acct)
+	if b > 0:
+		_pay_out(e, fid, acct, b, DE.Tag.LIQUIDATION, DE.Cause.BANKRUPTCY)
+
+func _bankrupt(e, fid: int, cause: int) -> void:
+	var si: int = kind[fid]
+	var acct := DE.ACC_FIRM + fid
+	var jobs := 0
+	for c in DE.WORK_CLS:
+		jobs += e.labor.workers_at(acct, c)
+	e.news.log(DE.NewsKind.FIRM_BANKRUPT, fid, cause, 0, si, jobs)
+	var built: bool = status[fid] != DE.FS_BUILDING
+	status[fid] = DE.FS_LIQUIDATING
+	liq_h[fid] = e.h
+	_dirty = true
+	var m = e.market
+	var off: int = m.offered(acct, s_g[si])
+	if off > 0:
+		m.withdraw(acct, s_g[si], off)
+	inv_out[fid] = 0
+	for k in DE.MAX_INPUTS:
+		inv_in[fid * DE.MAX_INPUTS + k] = 0
+	last_off[fid] = 0
+	cons_since[fid] = 0
+	rate_mu[fid] = 0
+	keep_q[fid] = 0
+	e.labor.release(acct, DE.Cause.BANKRUPTCY)
+	for c in DE.WORK_CLS:
+		workers_c[fid * DE.CLS_COUNT + c] = 0
+		want_c[fid * DE.CLS_COUNT + c] = 0
+	crew_n[fid] = 0
+	var p: int = proj[fid]
+	proj[fid] = -1
+	proj_val[fid] = 0
+	if p >= 0:
+		e.construction.cancel(p, DE.Cause.BANKRUPTCY)
+	_settle(e, fid, acct)
+	var c0: int = cell[fid]
+	if built:
+		vacant.append([si, c0, level[fid]])
+		while vacant.size() > VACANT_MAX:
+			var drop: Array = vacant.pop_front()
+			e.zoning.release(int(drop[1]))
+	else:
+		e.zoning.release(c0)
+	cell[fid] = -1
+
+## Slot 5 at day end: publish the day's wage / dividend totals (income tax base); service firms count their sales
+## before the market expires unsold service units (slot 6).
 func pay_day(_d: int) -> void:
-	pass
+	for c in DE.WORK_CLS:
+		wage_day[c] = wage_acc[c]
+		wage_acc[c] = 0
+	div_day = div_acc
+	div_acc = 0
+	if n == 0:
+		return
+	var m = econ().market
+	for fid in n:
+		var st: int = status[fid]
+		if (st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL) and s_service[kind[fid]] == 1:
+			_sync(m, fid, s_g[kind[fid]])
+			last_off[fid] = 0
 
+## Slot 7 at quarter end: closed-quarter rings (array work only; the reviews run in each firm's slice).
 func quarter_close(_q: int) -> void:
-	pass
+	q_head = (q_head + 1) % 4
+	for fid in n:
+		var i := fid * 4 + q_head
+		if status[fid] != DE.FS_FREE:
+			prof_q[i] = prof_qa[fid]
+			rev_qr[i] = rev_qa[fid]
+		else:
+			prof_q[i] = 0
+			rev_qr[i] = 0
+		prof_qa[fid] = 0
+		rev_qa[fid] = 0
+	q_closed += 1
 
 func to_dict() -> Dictionary:
-	var d := {"n": n, "free": Array(free), "workers_c": F.unpack(workers_c.slice(0, n * DE.CLS_COUNT)),
-		"want_c": F.unpack(want_c.slice(0, n * DE.CLS_COUNT)), "inv_in": F.unpack(inv_in.slice(0, n * DE.MAX_INPUTS))}
+	var d := {"n": n, "free": Array(free), "next_serial": next_serial, "q_head": q_head, "q_closed": q_closed,
+		"wage_acc": F.unpack(wage_acc), "wage_day": F.unpack(wage_day), "div_acc": div_acc, "div_day": div_day,
+		"vacant": vacant.duplicate(true)}
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a.slice(0, n))
+	for p in _STRIDED:
+		var a2: PackedInt64Array = get(p[0])
+		d[p[0]] = F.unpack(a2.slice(0, n * int(p[1])))
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -146,23 +977,385 @@ func from_dict(d: Dictionary) -> void:
 		for i in mini(n, src.size()):
 			a[i] = int(src[i])
 		set(f, a)
-	var pairs := [["workers_c", workers_c, DE.CLS_COUNT], ["want_c", want_c, DE.CLS_COUNT], ["inv_in", inv_in, DE.MAX_INPUTS]]
-	for p in pairs:
-		var src: Array = d.get(p[0], [])
-		var a: PackedInt64Array = p[1]
-		for i in mini(n * int(p[2]), src.size()):
-			a[i] = int(src[i])
-		set(p[0], a)
+	for p in _STRIDED:
+		var src2: Array = d.get(p[0], [])
+		var a2: PackedInt64Array = get(p[0])
+		for i in mini(n * int(p[1]), src2.size()):
+			a2[i] = int(src2[i])
+		set(p[0], a2)
 	free = PackedInt32Array()
 	for v in d.get("free", []):
 		free.append(int(v))
+	next_serial = int(d.get("next_serial", 0))
+	q_head = int(d.get("q_head", 0))
+	q_closed = int(d.get("q_closed", 0))
+	wage_acc = F.pack(d.get("wage_acc", []), DE.WORK_CLS)
+	wage_day = F.pack(d.get("wage_day", []), DE.WORK_CLS)
+	div_acc = int(d.get("div_acc", 0))
+	div_day = int(d.get("div_day", 0))
+	vacant = F.ints(d.get("vacant", [])).duplicate(true)
+	_dirty = true
 
 func snapshot_part() -> Dictionary:
 	var e = econ()
 	var ids := active_ids()
 	var k := PackedInt64Array(); var st := PackedInt64Array(); var lv := PackedInt64Array()
 	var cash := PackedInt64Array(); var debt := PackedInt64Array()
+	var names: Array = []; var ser := PackedInt64Array(); var wk := PackedInt64Array(); var wt := PackedInt64Array()
+	var prof := PackedInt64Array(); var sales := PackedInt64Array(); var capd := PackedInt64Array()
+	var gs := PackedInt64Array(); var pj := PackedInt64Array(); var why: Array = []
 	for fid in ids:
 		k.append(kind[fid]); st.append(status[fid]); lv.append(level[fid])
 		cash.append(e.ledger.bal(DE.ACC_FIRM + fid)); debt.append(e.ledger.loan(DE.ACC_FIRM + fid))
-	return {"fid": ids, "kind": k, "status": st, "level": lv, "cash": cash, "debt": debt}
+		names.append(name_of(fid)); ser.append(serial[fid])
+		var w := 0
+		var wn := 0
+		for c in DE.WORK_CLS:
+			w += workers_c[fid * DE.CLS_COUNT + c]
+			wn += want_c[fid * DE.CLS_COUNT + c]
+		wk.append(w); wt.append(wn); prof.append(profit_q(fid, 0)); sales.append(sales_ema[fid])
+		capd.append(capacity_day(fid)); gs.append(gov_bp[fid]); pj.append(proj[fid])
+		var s: int = status[fid]
+		why.append(diagnose(fid) if s == DE.FS_DISTRESS or s == DE.FS_MOTHBALL or s == DE.FS_LIQUIDATING else DE.Cause.NONE)
+	return {"fid": ids, "kind": k, "status": st, "level": lv, "cash": cash, "debt": debt, "name": names,
+		"serial": ser, "workers": wk, "want": wt, "profit": prof, "sales": sales, "cap": capd, "why": why,
+		"gov_stake": gs, "proj": pj, "wages_day": F.unpack(wage_day), "dividends_day": div_day, "vacant": vacant.size()}
+
+# --- L3-internal helpers other L3 files call (entry, construction, bank) ----------------------------------------------
+
+## Jobs of a sector-si firm at level lvl.
+func jobs_at(si: int, lvl: int) -> int:
+	return s_jobs[si] * int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+
+## Units per day a level-lvl firm of sector si makes at full staffing with an average trait (entry's planning).
+func cap_units(si: int, lvl: int) -> int:
+	return jobs_at(si, lvl) * s_upd[si]
+
+## Producing firms (ACTIVE, DISTRESS, MOTHBALL) of sector si.
+func producers(si: int) -> int:
+	if _dirty:
+		_rebuild()
+	return _alive_sec[si] if si >= 0 and si < _alive_sec.size() else 0
+
+## ACTIVE + DISTRESS firms of sector si.
+func active_in(si: int) -> int:
+	if _dirty:
+		_rebuild()
+	return (_by_sec[si] as PackedInt32Array).size() if si >= 0 and si < _by_sec.size() else 0
+
+## ACTIVE + DISTRESS fids of sector si, ascending (shared: read only). Callers scan a sector's firms with it instead
+## of every fid ever used (contracts' bid scan, the state's subsidies).
+func sector_ids(si: int) -> PackedInt32Array:
+	if _dirty:
+		_rebuild()
+	return _by_sec[si] if si >= 0 and si < _by_sec.size() else PackedInt32Array()
+
+## Units per hour the producing firms of sector si plan to make now.
+func sector_rate_h(si: int) -> int:
+	if _dirty:
+		_rebuild()
+	if si < 0 or si >= _by_sec.size():
+		return 0
+	var t := 0
+	for fid in _by_sec[si]:
+		t += rate_mu[fid]
+	return t / 1000
+
+## A firm takes on project pid (its first build or an expansion to level lvl) worth `value` mills.
+func start_project(fid: int, pid: int, lvl: int, cause: int, value: int) -> void:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return
+	proj[fid] = pid
+	proj_lvl[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	proj_cause[fid] = cause
+	proj_val[fid] = maxi(0, value)
+
+## Construction gives a founding firm an in-house crew of cnt workers (construction.gd BOOTSTRAP).
+func set_crew(fid: int, cnt: int) -> void:
+	if fid < 0 or fid >= n or status[fid] != DE.FS_BUILDING:
+		return
+	crew_n[fid] = maxi(0, cnt)
+	_post_crew(econ(), fid, crew_n[fid], true)
+
+## Construction bought amt of capital goods for this firm (capex: capital, not a cost).
+func note_capex(fid: int, amt: int) -> void:
+	if fid >= 0 and fid < n:
+		cap_book[fid] += amt
+		fin_since[fid] -= amt
+
+## Financing came in (bank loan, owners' equity): not profit.
+func note_capital(fid: int, amt: int) -> void:
+	if fid >= 0 and fid < n:
+		fin_since[fid] += amt
+
+## The bank paid amt of dividends to private owners (counted with the firms' for income tax).
+func note_dividend(amt: int) -> void:
+	div_acc += maxi(0, amt)
+
+## What the bank lends against: capital + cash + stock at market + the project's value while BUILDING.
+func collateral(fid: int) -> int:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return 0
+	var e = econ()
+	var c: int = cap_book[fid] + maxi(0, e.ledger.bal(DE.ACC_FIRM + fid))
+	c += (inv_out[fid] + last_off[fid]) * e.market.prices[s_g[kind[fid]]]
+	if status[fid] == DE.FS_BUILDING:
+		c += proj_val[fid]
+	return c
+
+## Cash the firm keeps before repaying, investing or paying out (RESERVE_DAYS of its daily costs).
+func reserve(fid: int) -> int:
+	return RESERVE_DAYS * maxi(cost_d[fid], pay_d[fid]) if fid >= 0 and fid < n else 0
+
+## Another layer overdrew a firm (construction.gd: the fills of a payer's bids, two of them for one good in one clear):
+## it enters distress at once (I2).
+func mark_distress(fid: int, cause: int) -> void:
+	if fid < 0 or fid >= n:
+		return
+	var st: int = status[fid]
+	var e = econ()
+	var cash: int = e.ledger.bal(DE.ACC_FIRM + fid)
+	if cash < 0 and (st == DE.FS_ACTIVE or st == DE.FS_MOTHBALL):
+		status[fid] = DE.FS_DISTRESS
+		_dirty = true
+		e.news.log(DE.NewsKind.FIRM_DISTRESS, fid, cause, 0, cash, e.ledger.loan(DE.ACC_FIRM + fid))
+
+## Why this firm is where it is: [{cause, pct_bp, evidence}] (top 3), from mills/day impacts against the references
+## of its last profitable quarter.
+func why_firm(fid: int) -> Array:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return []
+	var e = econ()
+	var m = e.market
+	var si: int = kind[fid]
+	var g: int = s_g[si]
+	var price: int = m.prices[g]
+	var S: int = sales_ema[fid]
+	var vc: int = vc_unit[fid]
+	var items: Array = []
+	var ds: int = ref_sales[fid] - S
+	if ds > 0:
+		var cz: int = DE.Cause.COMPETITION if m.sales_ema[g] >= ref_msales[fid] and ref_msales[fid] > 0 else DE.Cause.DEMAND_DOWN
+		items.append([cz, ds * maxi(1, ref_price[fid] - ref_lab[fid] - ref_mat[fid]), {"sales": S, "ref_sales": ref_sales[fid]}])
+	if ref_price[fid] > price:
+		items.append([DE.Cause.GLUT, (ref_price[fid] - price) * S, {"price": price, "ref_price": ref_price[fid]}])
+	if vc_lab[fid] > ref_lab[fid] and ref_lab[fid] > 0:
+		items.append([DE.Cause.WAGE_COST, (vc_lab[fid] - ref_lab[fid]) * S, {"unit_wage": vc_lab[fid], "ref": ref_lab[fid]}])
+	if vc_mat[fid] > ref_mat[fid] and ref_mat[fid] > 0:
+		items.append([DE.Cause.INPUT_COST, (vc_mat[fid] - ref_mat[fid]) * S, {"unit_input": vc_mat[fid], "ref": ref_mat[fid]}])
+	if int_d[fid] > ref_int[fid]:
+		items.append([DE.Cause.RATE, int_d[fid] - ref_int[fid], {"interest_day": int_d[fid], "ref": ref_int[fid]}])
+	if tax_last[fid] > 0:
+		items.append([DE.Cause.TAX, tax_last[fid] / DE.QUARTER_DAYS, {"profit_tax": tax_last[fid]}])
+	if refused_d[fid] > 0:
+		items.append([DE.Cause.CREDIT_TIGHT, pay_d[fid] * mini(refused_d[fid], 3) / 3, {"days_short": refused_d[fid]}])
+	if loss_bp[fid] > 0:
+		items.append([loss_cause[fid], S * price * loss_bp[fid] / DE.BP, {"capacity_lost_bp": loss_bp[fid]}])
+	if items.is_empty():
+		if vc > 0 and price < vc:
+			var cz2: int = DE.Cause.WAGE_COST if vc_lab[fid] >= vc_mat[fid] else DE.Cause.INPUT_COST
+			return [{"cause": cz2, "pct_bp": DE.BP, "evidence": {"price": price, "unit_cost": vc}}]
+		return [{"cause": DE.Cause.NONE, "pct_bp": DE.BP, "evidence": {}}]
+	var total := 0
+	for it in items:
+		total += maxi(0, int(it[1]))
+	var out: Array = []
+	var used := PackedInt64Array()
+	used.resize(items.size())
+	used.fill(0)
+	for r in mini(3, items.size()):
+		var best := -1
+		for i in items.size():
+			if used[i] == 1:
+				continue
+			if best < 0 or int(items[i][1]) > int(items[best][1]) or (int(items[i][1]) == int(items[best][1]) and int(items[i][0]) < int(items[best][0])):
+				best = i
+		used[best] = 1
+		out.append({"cause": int(items[best][0]), "pct_bp": F.ratio_bp(maxi(0, int(items[best][1])), total) if total > 0 else DE.BP,
+			"evidence": items[best][2]})
+	return out
+
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L3a.
+# Directive kinds (exchange.set_directive -> firms.set_directive; only while the government holds control, >= 5000 bp).
+const DIR_NONE := 0
+const DIR_JOBS := 1          # keep at least arg workers employed (a jobs programme), even at a loss
+const DIR_FULL_OUTPUT := 2   # produce at full capacity regardless of price (supply guarantee)
+const DIR_EXPAND := 3        # expand whenever financing allows (hurdle ignored)
+const DIR_PAYOUT := 4        # pay out arg bp of quarterly profit as dividends
+const DIR_IDS := ["none", "jobs", "full_output", "expand", "payout"]
+
+## Founding serial: unique forever (fids are reused, serials never). Other modules key per-firm memory by it.
+func serial_of(fid: int) -> int:
+	return serial[fid] if fid >= 0 and fid < n and status[fid] != DE.FS_FREE else -1
+
+## Generated firm name (hash of world seed + serial), shown in news and the UI.
+func name_of(fid: int) -> String:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return "Firm %d" % fid
+	if fid < _names.size() and String(_names[fid]) != "":
+		return _names[fid]
+	var hv: int = F.hash3(econ().world_seed, serial[fid], DE.NS_NAME)
+	var s: String = String(SURNAMES[hv % SURNAMES.size()]) + " " + String(NOUNS[kind[fid] % NOUNS.size()]) + String(SUFFIXES[(hv / SURNAMES.size()) % SUFFIXES.size()])
+	while _names.size() <= fid:
+		_names.append("")
+	_names[fid] = s
+	return s
+
+## DE good index of the firm's output.
+func out_good(fid: int) -> int:
+	return s_g[kind[fid]] if fid >= 0 and fid < n and status[fid] != DE.FS_FREE else -1
+
+## BUILDING -> ACTIVE at level lvl (privatised building, or a test/harness firm that skips construction).
+func activate(fid: int, lvl: int) -> void:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return
+	var e = econ()
+	var si: int = kind[fid]
+	var g: int = s_g[si]
+	var acct := DE.ACC_FIRM + fid
+	status[fid] = DE.FS_ACTIVE
+	level[fid] = clampi(lvl, 1, DE.LEVEL_MULT.size())
+	if cap_book[fid] == 0:
+		cap_book[fid] = e.construction.cost_estimate(String(DE.SECTORS[si].kind), level[fid])
+	cash_mark[fid] = e.ledger.bal(acct)
+	fin_since[fid] = 0
+	q_seen[fid] = q_closed
+	age_d[fid] = 0
+	distress_d[fid] = 0
+	refused_d[fid] = 0
+	crew_n[fid] = 0
+	var ctx := _ctx(e)
+	for c in DE.WORK_CLS:
+		if wage_c[fid * DE.CLS_COUNT + c] == 0:
+			wage_c[fid * DE.CLS_COUNT + c] = ctx[c]
+	var upw := maxi(1, _upw(fid, si))
+	vc_lab[fid] = _wage_mix(fid, si) * 1000 / upw
+	var mat := 0
+	for k in s_nin[si]:
+		mat += e.market.prices[s_in_g[si * DE.MAX_INPUTS + k]] * s_in_mu[si * DE.MAX_INPUTS + k] / 1000
+	vc_mat[fid] = mat
+	vc_unit[fid] = vc_lab[fid] + mat
+	ref_price[fid] = e.market.prices[g]
+	ref_lab[fid] = vc_lab[fid]
+	ref_mat[fid] = mat
+	ref_sales[fid] = 0
+	ref_int[fid] = 0
+	ref_msales[fid] = e.market.sales_ema[g]
+	_dirty = true
+	_plan(e, fid, si, g, ctx)
+
+## Construction finished project pid owned by this firm (first build -> ACTIVE; expansion -> the new level).
+func on_project_done(fid: int, pid: int) -> void:
+	if fid < 0 or fid >= n or proj[fid] != pid:
+		return
+	var e = econ()
+	var lvl: int = proj_lvl[fid]
+	var cs: int = proj_cause[fid]
+	proj[fid] = -1
+	proj_val[fid] = 0
+	if status[fid] == DE.FS_BUILDING:
+		activate(fid, lvl)
+		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, DE.BP, 0, level[fid])
+		return
+	var old: int = level[fid]
+	var si: int = kind[fid]
+	level[fid] = lvl
+	var jo := jobs_at(si, old)
+	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, (jobs_at(si, lvl) - jo) * DE.BP / maxi(1, jo), old, lvl)
+
+## Construction dropped project pid (refused approval, cancelled): the firm unwinds it.
+func on_project_failed(fid: int, pid: int, cause: int) -> void:
+	if fid < 0 or fid >= n or proj[fid] != pid:
+		return
+	proj[fid] = -1
+	proj_val[fid] = 0
+	if status[fid] == DE.FS_BUILDING:
+		_bankrupt(econ(), fid, cause)
+
+## Variable cost per unit of output, mills (wages + inputs, EMA). Contracts bid from it.
+func unit_cost(fid: int) -> int:
+	var g := out_good(fid)
+	if g < 0:
+		return 0
+	return vc_unit[fid] if vc_unit[fid] > 0 else econ().market.price(g)
+
+## Units per day at full staffing at the current level.
+func capacity_day(fid: int) -> int:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
+		return 0
+	var si: int = kind[fid]
+	return jobs_at(si, level[fid]) * _upw(fid, si) / 1000
+
+## Take up to qty units of the firm's output out of inv_out for a contract delivery; returns units taken.
+func deliver(fid: int, qty: int) -> int:
+	if fid < 0 or fid >= n or qty <= 0:
+		return 0
+	var x: int = mini(qty, inv_out[fid])
+	inv_out[fid] -= x
+	# Short in the store: take the rest back from the firm's own market offer (not a sale: the sales sync must not
+	# count the withdrawn units as sold, so the offer bookkeeping drops by the same amount).
+	if x < qty and status[fid] != DE.FS_FREE:
+		var w: int = econ().market.withdraw(DE.ACC_FIRM + fid, s_g[kind[fid]], qty - x)
+		var dl: int = mini(w, last_off[fid])
+		last_off[fid] -= dl
+		cons_since[fid] = maxi(0, cons_since[fid] - (w - dl))
+		x += w
+	keep_q[fid] = maxi(0, keep_q[fid] - x)
+	return x
+
+## Profit / revenue of a closed quarter, mills (back 0 = the last closed quarter .. 3).
+func profit_q(fid: int, back: int) -> int:
+	if fid < 0 or fid >= n or back < 0 or back > 3:
+		return 0
+	return prof_q[fid * 4 + (q_head - back + 4) % 4]
+
+func rev_q(fid: int, back: int) -> int:
+	if fid < 0 or fid >= n or back < 0 or back > 3:
+		return 0
+	return rev_qr[fid * 4 + (q_head - back + 4) % 4]
+
+## Sales revenue of the last closed day, mills.
+func sales_day(fid: int) -> int:
+	return rev_d[fid] if fid >= 0 and fid < n else 0
+
+## Book capital (capex sunk, depreciated) and book equity (cash + inventory at market + capital - loan), mills.
+func capital(fid: int) -> int:
+	return cap_book[fid] if fid >= 0 and fid < n else 0
+
+func equity(fid: int) -> int:
+	if fid < 0 or fid >= n:
+		return 0
+	var e = econ()
+	var m = e.market
+	var si: int = kind[fid]
+	var v: int = e.ledger.bal(DE.ACC_FIRM + fid) - e.ledger.loan(DE.ACC_FIRM + fid) + cap_book[fid]
+	v += (inv_out[fid] + last_off[fid]) * m.prices[s_g[si]]
+	for k in s_nin[si]:
+		v += inv_in[fid * DE.MAX_INPUTS + k] * m.prices[s_in_g[si * DE.MAX_INPUTS + k]]
+	return v
+
+## Government stake, bp 0..10000 (dividends split by it; control at >= 5000). Set by exchange and gov.nationalize.
+func gov_stake(fid: int) -> int:
+	return gov_bp[fid] if fid >= 0 and fid < n else 0
+
+func set_gov_stake(fid: int, bp: int, _cause: int) -> void:
+	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE:
+		gov_bp[fid] = clampi(bp, 0, DE.BP)
+
+## Directive {"kind": DIR_*, "arg": int}.
+func directive(fid: int) -> Dictionary:
+	if fid < 0 or fid >= n:
+		return {"kind": DIR_NONE, "arg": 0}
+	return {"kind": dir_kind[fid], "arg": dir_arg[fid]}
+
+func set_directive(fid: int, p_kind: int, arg: int) -> void:
+	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE:
+		dir_kind[fid] = clampi(p_kind, DIR_NONE, DIR_IDS.size() - 1)
+		dir_arg[fid] = arg
+
+## Totals of the last pay day (for income tax): wages paid by all firms to class c; dividends paid to private owners.
+func wages_paid_day(c: int) -> int:
+	return wage_day[c] if c >= 0 and c < DE.WORK_CLS else 0
+
+func dividends_paid_day() -> int:
+	return div_day

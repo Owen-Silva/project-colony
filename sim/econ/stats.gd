@@ -44,6 +44,8 @@ var bk_r := PackedInt64Array()       # bankruptcies per day
 var loans_r := PackedInt64Array()    # loans outstanding at each day close
 var basket := PackedInt64Array()     # CPI basket: household units per day by good
 var bp0 := PackedInt64Array()        # consumer prices when the basket was set
+const CPI_PROD_MAX := 1 << 62           # _cpi keeps cpi_base x now under this
+const CPI_MIN_THEN := 1 << 20           # _cpi scales its sums down no further than this
 var cpi_base := DE.INDEX_BASE        # CPI when the basket was set (chain link)
 var basket_acc := PackedInt64Array() # household units bought this year (next year's basket)
 var wage0 := PackedInt64Array()      # charter wages and class weights for the wage index
@@ -141,7 +143,17 @@ func _cpi(m) -> int:
 		if basket[g] > 0:
 			now += basket[g] * m.consumer_price(g)
 			then += basket[g] * bp0[g]
-	return F.muldiv(cpi_base, now, then) if then > 0 else cpi_base
+	if then <= 0:
+		return cpi_base
+	# cpi_base x now passes int64 at extreme price levels (a long inflation on a chain-linked base): halve both sums
+	# together until the product fits; then keeps 20+ bits, far more than the index shows. Normal levels: unchanged.
+	while now > 0 and cpi_base > CPI_PROD_MAX / now and then > CPI_MIN_THEN:
+		now >>= 1
+		then >>= 1
+	if now > 0 and cpi_base > CPI_PROD_MAX / now:
+		var q: int = now / then
+		return CPI_PROD_MAX if q > CPI_PROD_MAX / maxi(1, cpi_base) else cpi_base * q
+	return F.muldiv(cpi_base, now, then)
 
 func _slot(days_ago: int) -> int:
 	return (dn - 1 - days_ago + R * 4) % R
