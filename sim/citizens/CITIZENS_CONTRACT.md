@@ -74,7 +74,8 @@ cit_agent(aid: int) -> Dictionary        # read only. Keys used: id, hh, gov, ls
                                          # job, jt (job target), x, y (tile), hunger (missed meals, 0 = fed)
 cit_building_ids() -> PackedInt32Array   # every building and site, ascending
 cit_building(bid: int) -> Dictionary     # read only. Keys used: id, kind, x, y (top-left), own, done (bool),
-                                         # need (units of cost still undelivered), workers (int), cap (int)
+                                         # need (units of cost still undelivered), left (build ticks still
+                                         # to do, 0 when done), beds (0 if none), workers (int), cap (int)
 cit_terrain(x: int, y: int) -> int       # Defs.Terrain
 cit_road(x: int, y: int) -> int          # 0 none, 1 path, 2 road
 cit_blocked(x: int, y: int) -> int       # building id whose footprint covers the tile, else 0
@@ -84,6 +85,7 @@ cit_set_job(aid: int, job: int, target: int) -> void   # DefsCit.Job: NONE / BUI
                                          # (target Res) / SITE (target site bid) / CREW (target 0). Children: refused.
 cit_set_gov(aid: int, on: bool) -> void  # works crew flag (a.gov)
 cit_set_home(aid: int, bid: int) -> void # a.sh (0 = none)
+cit_set_hh(aid: int, hid: int) -> void   # a.hh (the facade owns household membership; the host never sets it)
 cit_place(kind: String, x: int, y: int, owner: int) -> int   # place a site owned by `owner`; returns its id, 0 = refused
 cit_set_owner(bid: int, owner: int) -> void
 cit_news(text: String) -> void           # a toast / news line (view only, never hashed)

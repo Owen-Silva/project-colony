@@ -12,9 +12,9 @@ const RES := Defs.RES_COUNT
 enum Tier { FOOD, SHELTER, WARMTH, TOOLS, COMFORT, WANTS }
 const TIERS := 6
 const TIER_NAMES := ["food", "shelter", "warmth", "tools", "comfort", "wants"]
-## need_mult_bp(k) = BP + MULT_BP[k] * (BP - sat[k]) / BP. Food is steep (x10 when starving) so food work beats
-## everything until a household has its 2 days covered (the starvation guard). Tunable.
-const MULT_BP := [90000, 20000, 10000, 5000, 5000, 3000]
+## need_mult_bp(k) = BP + MULT_BP[k] * (BP - sat[k]) / BP. Food is steep (x30 when starving) so food work beats
+## gathering for a home until about half of a household's 2 days are covered (the starvation guard). Tunable.
+const MULT_BP := [290000, 20000, 10000, 5000, 5000, 3000]
 ## Value of a fully met tier per person per game day (vp): drives the gain of a home / warmth / comfort project.
 const NEED_VP_DAY := [0, 150, 100, 80, 60, 40]
 ## Value points per unit at base (== Trade.CENTS, so caravans and the market day agree; a test pins it).
@@ -42,6 +42,7 @@ const REVIEW_TICKS := 3600          # each household reviews every 2 game minute
 const EVENT_REVIEWS_PER_TICK := 1   # plus at most one queued event review a tick
 const REASONS_KEPT := 8             # reason lines kept per household
 const LOG_KEPT := 64                # town log lines kept
+const SHORT_BP_PER_DAY := 2500      # value signal per market day a good stays short (x1.25, x1.5 ... capped x2)
 const SWITCH_BP := 1500             # a person changes job only for >= 15 % more value
 const PAYBACK_DAYS := 6
 const COMMONS_PCT := 60             # gathering by hand = 60 % of the building's rate
@@ -50,6 +51,7 @@ const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
+const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run out, so food projects become farms
 
 enum Job { NONE, BUILDING, COMMONS, SITE, CREW }
 const JOB_NAMES := ["idle", "work", "gather", "build", "crew"]
@@ -59,6 +61,7 @@ const PLAN_NAMES := ["none", "siting", "supplying", "building"]
 # --- Kinds (plan 2.1) ---------------------------------------------------------------------------------------
 const HOME_KINDS := ["shelter", "house", "stone_house"]
 const HOME_LEVEL := {"shelter": 1, "house": 2, "stone_house": 3}
+const HOME_COMFORT_BP := 2500       # comfort per home level (shelter 1, house 2, stone house 3)
 const PANTRY := {"shelter": 10, "house": 20, "stone_house": 30}   # depot room a finished home adds (phase 1)
 const PRIVATE_KINDS := ["shelter", "house", "stone_house", "farm", "forager", "ranch", "woodcutter", "quarry",
 	"sawmill", "mill", "bakery", "weaver", "mason"]
@@ -74,7 +77,7 @@ const KIND_STAGE := {"shelter": 1, "house": 1, "farm": 1, "forager": 1, "woodcut
 ## logs a day by hand).
 const UNITS_DAY := {
 	"farm": [Defs.Res.FOOD, 15, -1, 0],
-	"forager": [Defs.Res.FOOD, 18, -1, 0],
+	"forager": [Defs.Res.FOOD, 18, -1, 0],      # and capped by bushes: 8 food per bush in reach per day
 	"woodcutter": [Defs.Res.LOGS, 70, -1, 0],
 	"quarry": [Defs.Res.STONE, 40, -1, 0],
 	"sawmill": [Defs.Res.PLANKS, 80, Defs.Res.LOGS, 40],
