@@ -168,12 +168,20 @@ func scene_test_uifix_map_keep_clear_recent_strip(t) -> void:
 	var sr: Rect2 = strip.get_global_rect()
 	var safe: Rect2 = mk._safe_rect(vs)
 	t.check(not safe.intersects(sr), "keep-clear %s overlaps the recent strip %s" % [safe, sr])
-	# Without the health bar above it (the strip alone decides the bottom edge).
-	var hp: Control = m.hud_survival.hp_bar
-	hp.visible = false
+	# Without the health bar, hotbar and pack box above it (the strip alone decides the bottom edge; on the old code
+	# nothing kept the markers off it then).
+	var hidden: Array = [m.hud_survival.hp_bar]
+	for n in ["_hotbar_col", "hotbar_box", "pack_box"]:
+		var c = m.hud_colony.get(n)
+		if c is Control and not (c as Control).is_ancestor_of(strip):
+			hidden.append(c)
+	for c: Control in hidden:
+		c.visible = false
+	t.check(strip.is_visible_in_tree(), "recent strip still shows with the others hidden")
 	safe = mk._safe_rect(vs)
-	t.check(not safe.intersects(sr), "health bar hidden: keep-clear %s overlaps the recent strip %s" % [safe, sr])
-	hp.visible = true
+	t.check(not safe.intersects(sr), "health bar, hotbar, pack box hidden: keep-clear %s overlaps the recent strip %s" % [safe, sr])
+	for c: Control in hidden:
+		c.visible = true
 	m.queue_free()
 	sv.queue_free()
 	GameTheme.ui_scale = keep
