@@ -133,6 +133,14 @@ func land(hero: Vector2i) -> void:
 		stock[r] = Defs.START_STOCK[r]
 	add_colonists(Defs.START_COLONISTS)
 	eat_timer = Defs.EAT_INTERVAL / maxi(1, agents.size())
+	# perf5 (time only): label the ground round the landing now, at game start, not inside tick 0 (the herd-spot
+	# check by the colony, spots 16-40 tiles out, and the first sites' checks relabelled 1-9 chunks there, ~0.3-1 ms
+	# each on the cloud runner). Pathfind's labels are a pure function of the world; this only fills its cache.
+	var st: Array = []
+	for k in _ring_goals(b):
+		st.append(Defs.key_tile(k))
+	if not st.is_empty():
+		Pathfind.area_sig(world, st, Rect2i(home.x - 40, home.y - 40, 81, 81))
 
 ## Adds n colonists on free tiles around the crate (landing; bench).
 func add_colonists(n: int) -> void:

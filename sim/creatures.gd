@@ -101,10 +101,18 @@ func _reaches_colony(sim, p: Vector2i) -> bool:
 		return true
 	var t0 := Time.get_ticks_usec()
 	var crate: Dictionary = col.buildings[0]
+	var goals: Dictionary = col._ring_goals(crate)
 	# simfix4: the component check first (`check_first`): a spot with no way inside the search area was a full
 	# GRAZER_REACH_EXPAND-node search (6-13 ms steps on the cloud runner, seeds 2, 6 and 16). Same answer.
-	var ok: bool = Pathfind.find(sim.world, p, col._ring_goals(crate), col.center(crate), Defs.GRAZER_REACH_EXPAND,
-		true) != null
+	# perf5: that check runs on a budget of ORACLE_LABELS relabels and said "don't know" whenever more chunks were
+	# stale (tick 0, after buildings went down), so the 1000-node search ran anyway (4-7 ms; seed 2 asks from spots
+	# across water 15 times a game). Here the check runs in full first when the search would be boxed in its area
+	# (`_boxed`: then it never leaves it, so "no open ground joins them there" means it fails); "joined" lets the
+	# search skip its own check (that check only ends searches that can't succeed). Same answer either way.
+	var k := Pathfind.connected(sim.world, p, goals, true) if _boxed(col, p, goals) else -1
+	var ok := false
+	if k != 0:
+		ok = Pathfind.find(sim.world, p, goals, col.center(crate), Defs.GRAZER_REACH_EXPAND, k != 1, k != 1) != null
 	reach_checks += 1
 	reach_usec += Time.get_ticks_usec() - t0
 	return ok
@@ -139,6 +147,25 @@ func in_reach(sim, prefer: int):
 			best = c
 			best_d = d
 	return best
+
+## perf5: true if Pathfind.find from `p` to `goals` keeps its search inside the component check's area (the
+## `boxed` test of Pathfind._find_win: every goal and the whole `_region` inside its window, one tile in).
+static func _boxed(col, p: Vector2i, goals: Dictionary) -> bool:
+	if goals.is_empty():
+		return false
+	var reg: Rect2i = col._region_tiles(p, goals.keys())
+	if reg.size.x == 0:
+		return false
+	var sxm := posmod(p.x, Defs.WORLD_W)
+	var h: int = Pathfind.HALF
+	var w: int = Pathfind.WIN
+	for k: int in goals:
+		var gt := Defs.key_tile(k)
+		var gx := Defs.wrap_dx(gt.x, p.x) + h
+		var gy := gt.y - p.y + h
+		if gx < 0 or gx >= w or gy < 0 or gy >= w:
+			return false
+	return reg.position.x - sxm + h >= 1 and reg.end.x - 1 - sxm + h <= w - 2 		and reg.position.y - p.y + h >= 1 and reg.end.y - 1 - p.y + h <= w - 2
 
 func _far(sim, c: Dictionary) -> bool:
 	var p := tile_of(c)
