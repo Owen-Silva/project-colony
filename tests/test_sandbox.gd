@@ -247,6 +247,13 @@ func scene_test_sandbox_main_new_world_and_menus(t) -> void:
 	m.press_menu(eco)
 	t.check(m.menus.is_open(eco) or m.menu_bar.hint_box.visible, "economy slot opens its screen or says it is being built")
 	m.menus.close_all()
+	# Trade (slot 7) opens in a sandbox world even with nobody met yet (survival keeps it locked until a contact).
+	var tr: int = m.menus.slot_of("trade")
+	m.press_menu(tr)
+	t.check(m.trade_screen == null or m.menus.is_open(tr), "sandbox: the Trade slot opens its screen")
+	for i in 3:
+		m._process(0.016)
+	m.menus.close_all()
 	# Load it back: still sandbox, still tagged.
 	t.check(m.play_world(String(meta.id)) and m.sim.colony.sandbox, "reloaded sandbox world")
 	t.check(String(m.world_store.world_meta(String(meta.id)).get("world_type", "")) == "sandbox", "meta keeps the tag")
