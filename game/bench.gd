@@ -9,9 +9,17 @@ extends Node
 ## and quits. --shot also saves a screenshot of the colony and one zoomed out (causes a hitch:
 ## don't use --shot for the numbers). Setup goes through commands like a player; only the
 ## construction is finished instantly (debug_complete) so the chain runs from the start.
+## --bench-s3: the same run plus a powered stage 3 block next to the colony (smelter, coal generator,
+## machine shop, 2 wind turbines, 4 power poles, a mine on the nearest deposit, a road), staffed by 6 extra
+## colonists with inputs seeded and the generator fuelled; the hero is parked on it for the whole run at a
+## fixed 2x (no walk, no map phase). Runs at NOON, not dusk (at night every colonist shelters, so nothing in
+## the block would work); the storm still comes. Prints a BENCH s3 line; --shot adds bench_s3.png early.
+## --bench-off=industry: colony_view's industry view stopped (reset, hidden, detached) and the chunk ground
+## layers (deposit decals + roads) hidden, kept hidden as chunks stream in.
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const ChunkR = preload("res://game/chunk_renderer.gd")
 const T = Defs.Terrain
 
 var main
@@ -43,6 +51,15 @@ const BADGE_SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1
 var terraincheck := ""           # --bench-terraincheck=DIR: art-resolution terrain buffer vs direct drawing
 var _tc_step := 0
 var _tc_img: Image
+var s3 := false                  # --bench-s3 (read here: main does not pass it)
+var _s3 := {}                    # stage 3 block: kind -> [building ids]
+var _s3_base := Vector2i.ZERO
+var _s3_work := {}               # kind -> [samples working, samples] (measured part of the run)
+var _s3_n := 0
+var _ind_off := false            # --bench-off=industry
+var _ind                         # colony_view.industry while it is off (detached)
+var _gnd_sig := -1
+var _gnd_n := 0
 
 func _tc_hide(a: float) -> void:
 	for c in main.world_root.get_children():
@@ -107,6 +124,11 @@ var _storm_frames := 0
 
 func _ready() -> void:
 	_start_laps = main.laps
+	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		if a == "--bench-s3":
+			s3 = true
+	if s3 and fixed_zoom <= 0.0:
+		fixed_zoom = 2.0
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_early = Stamp.new()
 	_early.process_priority = -1000000
@@ -133,6 +155,8 @@ func _ready() -> void:
 			main.hud_colony.set_cache(false)
 		if n == "minimap_off":
 			main.prefs.minimap = false
+		if n == "industry":
+			_industry_off()
 		if node is CanvasItem or node is CanvasLayer:
 			node.visible = false
 			print("BENCH off: " + n)
@@ -147,7 +171,161 @@ func _ready() -> void:
 	for i in 3:                                      # two herds close by (on top of natural ones)
 		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(i, 0))
 		sim.creatures.spawn(Defs.Creature.GRAZER, gp + Vector2i(-12 + i, 14))
+	if s3:
+		_s3_setup(sim)
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
+
+## --bench-off=industry: the stage 3 view does nothing (no FX nodes, no wires, no glows; night_overlay
+## takes a null industry) and the per-chunk ground layers are hidden.
+func _industry_off() -> void:
+	var cv = main.colony_view
+	_ind = cv.industry if cv != null else null
+	if _ind == null:
+		print("BENCH warning: off industry: no colony_view.industry")
+		return
+	_ind.reset()
+	_ind.visible = false
+	cv.industry = null
+	_ind_off = true
+	_hide_ground()
+	print("BENCH off: industry (industry view stopped + hidden, chunk ground layers hidden)")
+
+## Hide every live chunk's Ground layers (deposits, roads). The renderer turns one back on when its items
+## change (new chunk, road, used-up deposit): _process re-hides on those signals, and every 30 frames anyway.
+func _hide_ground() -> void:
+	var lv: Dictionary = main.chunks._live
+	for k in lv:
+		var spr: Node = lv[k]
+		for i in mini(2, spr.get_child_count()):
+			var g := spr.get_child(i)
+			if g is ChunkR.Ground and g.visible:
+				g.visible = false
+
+## Stage 3 block layout (offsets from the block's top-left), as in the s3b view shots.
+const S3_LAYOUT := [["smelter", Vector2i(0, 0)], ["coal_generator", Vector2i(4, 0)], ["power_pole", Vector2i(7, 2)],
+	["machine_shop", Vector2i(9, 0)], ["power_pole", Vector2i(12, 4)], ["wind_turbine", Vector2i(14, 1)],
+	["wind_turbine", Vector2i(16, 3)], ["power_pole", Vector2i(2, 4)], ["power_pole", Vector2i(18, 6)]]
+const S3_STAFF := {"smelter": 2, "coal_generator": 1, "machine_shop": 2, "mine": 1}
+
+## The block between home and the nearest deposit, a mine on that deposit, 6 extra colonists staffing it,
+## inputs and fuel seeded, a road along the block, the hero parked in the middle. Sim-side setup, like
+## build_colony (place + debug_complete); runs after build_colony's queued commands are applied.
+func _s3_setup(sim) -> void:
+	sim.step()                                     # apply build_colony's staffing + stock first
+	var c = sim.colony
+	c.tech.unlock_all()
+	var home: Vector2i = c.home
+	var deps: Array = sim.world.deposits_in_rect(home.x - 40, home.y - 40, 80, 80)
+	deps.sort_custom(func(a, b): return Vector2(a.cx - home.x, a.cy - home.y).length() < Vector2(b.cx - home.x, b.cy - home.y).length())
+	var near: Vector2i = home if deps.is_empty() else Vector2i(int(deps[0].cx), int(deps[0].cy))
+	var mid := (home + near) / 2
+	var base := Vector2i(-9999, 0)
+	for r in 30:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r or base.x != -9999:
+					continue
+				if _s3_fits(c, mid + Vector2i(dx - 8, dy - 2)):
+					base = mid + Vector2i(dx - 8, dy - 2)
+	if base.x == -9999:
+		print("BENCH warning: s3: no room for the block")
+		base = mid
+	_s3_base = base
+	for e in S3_LAYOUT:
+		var id: int = c.place(e[0], base.x + e[1].x, base.y + e[1].y)
+		if id == 0:
+			print("BENCH warning: s3: place %s failed: %s" % [e[0], c.placement_error(e[0], base.x + e[1].x, base.y + e[1].y)])
+			continue
+		c.debug_complete(id)
+		if not _s3.has(e[0]):
+			_s3[e[0]] = []
+		_s3[e[0]].append(id)
+	# mine: the deposit tile nearest the block where the mine fits (the 3 nearest deposits)
+	var best := 1 << 30
+	var at := Vector2i.ZERO
+	for d in deps.slice(0, 3):
+		for tl: Vector2i in d.tiles:
+			for oy in [-1, 0]:
+				for ox in [-1, 0]:
+					var p: Vector2i = tl + Vector2i(ox, oy)
+					var dd := absi(p.x - (base.x + 6)) + absi(p.y - (base.y + 2))
+					if dd < best and c.placement_error("mine", p.x, p.y) == "":
+						best = dd
+						at = p
+	if best < (1 << 30):
+		var mid_id: int = c.place("mine", at.x, at.y)
+		if mid_id != 0:
+			c.debug_complete(mid_id)
+			_s3["mine"] = [mid_id]
+	c.add_colonists(6)
+	for k in S3_STAFF:
+		for id in _s3.get(k, []):
+			c.set_workers(id, S3_STAFF[k])
+	for id in _s3.get("smelter", []):
+		var b = c.building(id)
+		b.inp[Defs.Res.IRON_ORE] = 20
+		b.inp[Defs.Res.COAL] = 20
+	for id in _s3.get("machine_shop", []):
+		c.building(id).inp[Defs.Res.IRON] = 20
+	for id in _s3.get("coal_generator", []):
+		c.building(id).fuel = Defs.GEN_FUEL_MAX
+	for r in [Defs.Res.COAL, Defs.Res.IRON_ORE, Defs.Res.IRON, Defs.Res.STONE]:
+		c.stock[r] = maxi(int(c.stock[r]), 40)
+	# a road under the block (an L: along it, then up to the generator's row); blocked tiles are skipped
+	sim.enqueue(Commands.road(sim.tick, base.x - 2, base.y + 8, base.x + 12, base.y + 6))
+	sim.enqueue(Commands.cheat(sim.tick, "tp", [base.x + 9, base.y + 3]))
+	sim.day_time = Defs.NIGHT_START / 2              # noon: at night every colonist shelters and no crafter works
+	c.power.refresh(c)
+	print("BENCH s3 setup: base %s, nearest deposit %s, placed %s, mine %s, colonists %d, links %d" % [
+		base, near, JSON.stringify(_s3), "at %s" % at if _s3.has("mine") else "no", c.population(), c.power.links.size()])
+
+func _s3_fits(c, base: Vector2i) -> bool:
+	for e in S3_LAYOUT:
+		if c.placement_error(e[0], base.x + e[1].x, base.y + e[1].y) != "":
+			return false
+	return true
+
+## Working now, per stage 3 kind: crafters = a colonist crafting there this tick (as industry_view counts
+## it), generators / turbines = output > 0.
+func _s3_sample() -> void:
+	var c = main.sim.colony
+	var crafting := {}
+	for a in c.agents:
+		var t = a.task
+		if t is Dictionary and t.get("k", "") == "craft" and t.get("w", false):
+			crafting[int(t.b)] = true
+	for k in _s3:
+		if k == "power_pole":
+			continue
+		var w := 0
+		for id in _s3[k]:
+			var b = c.building(id)
+			if b == null:
+				continue
+			if k == "coal_generator" or k == "wind_turbine":
+				w += 1 if int(b.get("pw", 0)) > 0 else 0
+			else:
+				w += 1 if crafting.has(id) else 0
+		var cur: Array = _s3_work.get(k, [0, 0])
+		_s3_work[k] = [cur[0] + w, cur[1] + _s3[k].size()]
+	_s3_n += 1
+
+func _s3_report() -> void:
+	var c = main.sim.colony
+	var nb := 0
+	for k in _s3:
+		nb += _s3[k].size()
+	var nets := []
+	for n in c.power.networks:
+		nets.append("%d/%d %d%%" % [int(n.supply), int(n.demand), int(n.ratio)])
+	var work := {}
+	for k in _s3_work:
+		work[k] = snappedf(float(_s3_work[k][0]) / maxf(1.0, _s3_work[k][1]), 0.01)
+	var iv = _ind if _ind_off else main.colony_view.industry
+	print("BENCH s3: buildings %d (colony %d), links %d, networks [%s], working %s (share of %d samples), mine %s, road tiles %d, wires %d, glows %d, industry_off=%s" % [
+		nb, c.buildings.size(), c.power.links.size(), ", ".join(nets), JSON.stringify(work), _s3_n,
+		"yes" if _s3.has("mine") else "no", c.roads.size(), iv.wire_count if iv != null else -1,
+		iv.glow_n if iv != null else -1, str(_ind_off)])
 
 ## Nearest tile of any of these terrains within 40 tiles (else `from`).
 ## The stage 2 bench colony (also used by tools/game_shots.gd): every building kind, finished,
@@ -282,6 +460,22 @@ func _process(delta: float) -> void:
 			if main.zoom != z:
 				main._set_zoom(z)
 	var sim = main.sim
+	if s3:
+		main.move_override = Vector2i.ZERO             # parked on the block the whole run
+		if _t > WARMUP and Engine.get_process_frames() % 15 == 0:
+			_s3_sample()
+		if shot and f >= 0.12 and not _shots_done.has("bench_s3"):
+			_shots_done["bench_s3"] = true
+			_save_shot("bench_s3")
+	if _ind_off:
+		if not sim.fx.is_empty():
+			sim.fx.clear()                             # nobody drains the view-only effects while the view is off
+		var sig: int = main.chunks.built_total + 7919 * sim.colony.roads.size() + 104729 * sim.world.blocked.size()
+		_gnd_n += 1
+		if sig != _gnd_sig or _gnd_n >= 30:
+			_gnd_sig = sig
+			_gnd_n = 0
+			_hide_ground()
 	if not _storm_done and f >= STORM_AT:
 		_storm_done = true
 		sim.debug_storm(30 * 40)                       # 40 game s = ~13 s at 3x
@@ -628,4 +822,6 @@ func _finish() -> void:
 	print("BENCH 1B: lights_mode=%s max_lights=%d max_creatures=%d max_stalkers=%d storm_frames=%d map_frames=%d map_chunks=%d night=%s colonists=%d sheltered=%d downed=%d hero_hp=%d" % [
 		main.night.mode, _max_lights, _max_creatures, _max_stalkers, _storm_frames, _map_frames, main.map_view.chunks_built,
 		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), main.sim.hero_hp])
+	if s3:
+		_s3_report()
 	get_tree().quit()
