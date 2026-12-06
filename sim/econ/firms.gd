@@ -1034,6 +1034,13 @@ func active_in(si: int) -> int:
 		_rebuild()
 	return (_by_sec[si] as PackedInt32Array).size() if si >= 0 and si < _by_sec.size() else 0
 
+## ACTIVE + DISTRESS fids of sector si, ascending (shared: read only). Callers scan a sector's firms with it instead
+## of every fid ever used (contracts' bid scan, the state's subsidies).
+func sector_ids(si: int) -> PackedInt32Array:
+	if _dirty:
+		_rebuild()
+	return _by_sec[si] if si >= 0 and si < _by_sec.size() else PackedInt32Array()
+
 ## Units per hour the producing firms of sector si plan to make now.
 func sector_rate_h(si: int) -> int:
 	if _dirty:

@@ -32,7 +32,7 @@ const CREW_H_PER_DAY := 6            # builder-hours one crew worker adds per da
 const CREW_MAX := 60
 const BID_SPREAD_H := 36             # a project bids at most work_h / 36 + 1 builder-hours per hour
 const SHORT_BID_DIV := 4             # beyond the colony's capacity a project still bids a quarter of its hourly need
-const MAT_EVERY_H := 12              # materials are (re)bid at the start and every 12 h
+const MAT_EVERY_H := 12              # materials are (re)bid every 12 h, in hour (h0 + pid) % 12
 const MAKE_DO_H := 24
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
@@ -64,7 +64,7 @@ var _by_pid := {}                    # pid -> project (live, and finished / canc
 var _dirty := true                   # the lists below need a rebuild
 var _work: Array = []                # live projects worked by a crew or a contractor, pid order
 var _buy: Array = []                 # live projects that buy builder-hours (no crew, no contractor), pid order
-var _matb: Array = []                # MAT_EVERY_H buckets: live projects by h0 % MAT_EVERY_H, pid order
+var _matb: Array = []                # MAT_EVERY_H buckets: live projects by (h0 + pid) % MAT_EVERY_H, pid order
 var _bidders := PackedInt64Array()   # materials bids out since the last work_hour: pid * PY_SPAN + the payer that bid
 ## Builder-hour bids out since the last work_hour, pid order: pid, payer, units. A project's bid_c field is set when
 ## it bids and zeroed after the next bid pass if it did not bid again (the same values the old per-hour reset gave
@@ -258,7 +258,9 @@ func _reindex() -> void:
 			_rb_done.append(0)
 			_rb_max.append(0)
 			_row_sync(p)
-		(_matb[int(p.h0) % MAT_EVERY_H] as Array).append(p)
+		# Staggered by pid: the projects entry posts together at a quarter end bid their materials in different hours
+		# (one shared turn made a CPU spike every 12 h).
+		(_matb[(int(p.h0) + int(p.pid)) % MAT_EVERY_H] as Array).append(p)
 		if int(p.owner) >= DE.ACC_FIRM:
 			_stall_at = mini(_stall_at, int(p.last_h) + STALL_D * DE.HOURS_PER_DAY)
 

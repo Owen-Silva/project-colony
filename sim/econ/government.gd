@@ -26,6 +26,7 @@ const REPAY_DAYS := 30               # repay debt with cash above this many days
 const REPAY_SHARE_BP := 2500         # ... a quarter of that excess per day
 const LAND_VALUE_DAYS := 60          # land value of a level-1 site = 60 days of the labour wage (x DE.LEVEL_MULT)
 const LAND_STAGGER := 3              # land tax billed to a third of the firms each day (3 days' worth at once)
+const SLICE_H := 23                  # hour() slices: land tax and state office in hours 0..22, what is left at day end
 const STATE_BAND_BP := 1000          # the state office sells only stock above reserve + 10 % (no churn)
 const STATE_SELL_BP := 2500          # and keeps at most a quarter of the surplus on offer at a time
 const STATE_BUY_BP := 5000           # open-market buys cover at most half a shortfall per day
@@ -69,6 +70,8 @@ var bal_y0 := 0                      # treasury at the start of this year
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
 var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
+var land_next := -1                  # next land-tax hour slice to bill (day * 24 + hour; saved)
+var office_next := -1                # next state-office hour slice to run (day * 24 + hour; saved)
 
 func reset() -> void:
 	tax = F.pack(DE.TAX_START_BP)
@@ -448,13 +451,13 @@ func _pub_auth(c: int) -> int:
 ## Slot 7 at day end: land tax, subsidies, the state trading office, borrowing / repaying, arrears bookkeeping.
 func day_close(d: int) -> void:
 	var e = econ()
-	_land_tax(e, d)
+	_land_to(e, d, DE.HOURS_PER_DAY - 1)
 	_subsidies(e)
 	if (d + 1) % DE.QUARTER_DAYS == 0:
 		_pay_review(e)
 	var hst = e.host()
 	if hst != null:
-		_state_office(e, hst)
+		_office_to(e, hst, d, DE.HOURS_PER_DAY - 1)
 	_treasury(e)
 	var owed_c := 0
 	if e.contracts.has_method("owed_total"):
@@ -477,9 +480,45 @@ func day_close(d: int) -> void:
 		repaid_y = 0
 		bal_y0 = e.ledger.bal(DE.ACC_GOV)
 
+## Every hour (INTERIM: news.scan_hour calls it until the facade does, frozen line F11): in hours 0..22 today's
+## land-tax slice (the firms of today's third with fid % 24 == the hour) and state-office slice (resource index == the
+## hour), so the day end carries little; day_close runs the slices not run today (all of them when nothing calls
+## hour(), as before: the same bills and purchases, in the same resource order).
+func hour(h: int) -> void:
+	var k := h % DE.HOURS_PER_DAY
+	if k >= SLICE_H:
+		return
+	var e = econ()
+	var d := h / DE.HOURS_PER_DAY
+	_land_to(e, d, k)
+	var hst = e.host()
+	if hst != null:
+		_office_to(e, hst, d, k)
+
+## Land-tax slices of day d not billed yet, up to hour k.
+func _land_to(e, d: int, k: int) -> void:
+	var a := maxi(land_next, d * DE.HOURS_PER_DAY)
+	var b := d * DE.HOURS_PER_DAY + k
+	land_next = maxi(land_next, b + 1)
+	for sl in range(a, b + 1):
+		var sk := sl % DE.HOURS_PER_DAY
+		if sk % LAND_STAGGER == d % LAND_STAGGER:
+			_land_tax(e, d, sk)
+
+## State-office slices of day d not run yet, up to hour k (slice r = resource r).
+func _office_to(e, hst, d: int, k: int) -> void:
+	var a := maxi(office_next, d * DE.HOURS_PER_DAY)
+	var b := d * DE.HOURS_PER_DAY + k
+	office_next = maxi(office_next, b + 1)
+	for sl in range(a, b + 1):
+		var r := sl % DE.HOURS_PER_DAY
+		if r < Defs.RES_COUNT:
+			_state_office(e, hst, r)
+
 ## Land tax: each site's value (LAND_VALUE_DAYS of the labour wage x the level multiple) x the land rate, a year's
-## rate spread over its days; a third of the firms are billed each day (three days at once).
-func _land_tax(e, d: int) -> void:
+## rate spread over its days; a third of the firms are billed each day (three days at once): slice sk (an hour of the
+## day) bills the firms fid % 24 == sk (sk of today's third, d % LAND_STAGGER).
+func _land_tax(e, d: int, sk: int) -> void:
 	if tax[3] <= 0:
 		return
 	var fi = e.firms
@@ -490,7 +529,7 @@ func _land_tax(e, d: int) -> void:
 		bill.append(F.mulbp(LAND_VALUE_DAYS * w * int(DE.LEVEL_MULT[lv]), tax[3]) * LAND_STAGGER / DE.YEAR_DAYS)
 	var sta: PackedInt64Array = fi.status
 	var lva: PackedInt64Array = fi.level
-	for fid in range(d % LAND_STAGGER, int(fi.n), LAND_STAGGER):
+	for fid in range(sk, int(fi.n), DE.HOURS_PER_DAY):
 		var st: int = sta[fid]
 		if st != DE.FS_ACTIVE and st != DE.FS_MOTHBALL and st != DE.FS_DISTRESS:
 			continue
@@ -511,13 +550,18 @@ func _subsidies(e) -> void:
 	var ids := PackedInt64Array()
 	var amts := PackedInt64Array()
 	var total := 0
-	for fid in int(fi.n):
+	# The ACTIVE + DISTRESS firms of the subsidised goods' sectors, in fid order (as a scan over every fid).
+	var cand := PackedInt32Array()
+	var sg: PackedInt64Array = fi.s_g
+	for si in sg.size():
+		if sg[si] >= 0 and subsidy[sg[si]] > 0:
+			cand.append_array(fi.sector_ids(si))
+	cand.sort()
+	for fid in cand:
 		var st: int = fi.status[fid]
 		if st != DE.FS_ACTIVE and st != DE.FS_DISTRESS:
 			continue
-		var g: int = fi.out_good(fid)
-		if g < 0 or subsidy[g] <= 0:
-			continue
+		var g: int = sg[fi.kind[fid]]
 		var amt := F.mulbp(int(fi.sales_day(fid)), subsidy[g])
 		if amt > 0:
 			ids.append(fid)
@@ -538,50 +582,49 @@ func _subsidies(e) -> void:
 ## it is big, posts a supply tender (contracts, auto-awarded to the cheapest); a surplus above reserve + 10 % goes on
 ## sale a quarter at a time, at market but never below the reference cost (model 3.5 default policy: while the price is
 ## under market.ref_cost the office's offer comes back to storage). No purchases while the state is in arrears.
-func _state_office(e, hst) -> void:
+func _state_office(e, hst, r: int) -> void:
 	var m = e.market
 	var ct = e.contracts
 	if _g_of_r.size() != Defs.RES_COUNT:
 		_g_of_r = F.zeros(Defs.RES_COUNT)
-		for r in Defs.RES_COUNT:
-			_g_of_r[r] = DE.good_of_res(r)
-	for r in Defs.RES_COUNT:
-		var g: int = _g_of_r[r]
-		if g < 0:
-			continue
-		var got: int = m.take_filled(DE.ACC_GOV, g)
-		if got > 0:
-			_store(m, hst, r, g, got)
-		var stock: int = hst.econ_stock(r)
-		var tgt: int = reserve[r]
-		if stock < tgt:
-			var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
-			if back > 0:
-				_store(m, hst, r, g, back)
-				stock = hst.econ_stock(r)
-			var pending := int(ct.state_pending(g)) if ct.has_method("state_pending") else 0
-			var short: int = tgt - stock - pending
-			if short <= 0:
-				continue
-			if in_arrears():
-				_arrears(DE.Tag.STATE_BUY, short * m.price(g))
-				continue
-			if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
-				if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
-					continue
-			m.bid(DE.ACC_GOV, g, maxi(1, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
-		elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
-			if m.price(g) < int(m.ref_cost[g]):
-				var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
-				if back2 > 0:
-					_store(m, hst, r, g, back2)
-				continue
-			var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
-			var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
-			if add > 0:
-				var x: int = hst.econ_remove(r, add)
-				if x > 0:
-					m.supply_add(DE.ACC_GOV, g, x)
+		for ri in Defs.RES_COUNT:
+			_g_of_r[ri] = DE.good_of_res(ri)
+	var g: int = _g_of_r[r]
+	if g < 0:
+		return
+	var got: int = m.take_filled(DE.ACC_GOV, g)
+	if got > 0:
+		_store(m, hst, r, g, got)
+	var stock: int = hst.econ_stock(r)
+	var tgt: int = reserve[r]
+	if stock < tgt:
+		var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
+		if back > 0:
+			_store(m, hst, r, g, back)
+			stock = hst.econ_stock(r)
+		var pending := int(ct.state_pending(g)) if ct.has_method("state_pending") else 0
+		var short: int = tgt - stock - pending
+		if short <= 0:
+			return
+		if in_arrears():
+			_arrears(DE.Tag.STATE_BUY, short * m.price(g))
+			return
+		if pending == 0 and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
+			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
+				return
+		m.bid(DE.ACC_GOV, g, maxi(1, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
+	elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
+		if m.price(g) < int(m.ref_cost[g]):
+			var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
+			if back2 > 0:
+				_store(m, hst, r, g, back2)
+			return
+		var keep: int = maxi(1, F.mulbp(stock - tgt, STATE_SELL_BP))
+		var add: int = mini(keep - int(m.offered(DE.ACC_GOV, g)), stock - tgt)
+		if add > 0:
+			var x: int = hst.econ_remove(r, add)
+			if x > 0:
+				m.supply_add(DE.ACC_GOV, g, x)
 
 ## Goods the state received (purchases, contract deliveries): into colony storage when the good is a stage resource
 ## and there is room, else back on sale (never lost). Goods with no stage resource are used up by public services.
@@ -736,7 +779,8 @@ func to_dict() -> Dictionary:
 		"pub_wage": F.unpack(pub_wage), "reserve": F.unpack(reserve), "subsidy": F.unpack(subsidy),
 		"pub_jobs": pub_jobs.duplicate(true), "owed_w": F.unpack(owed_w), "arrears_on": arrears_on,
 		"arrears_cause": arrears_cause, "tax_q": tax_q, "borrowed_y": borrowed_y, "repaid_y": repaid_y,
-		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi}
+		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi, "land_next": land_next,
+		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d)}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -758,6 +802,10 @@ func from_dict(d: Dictionary) -> void:
 	repaid_py = int(d.get("repaid_py", 0))
 	bal_y0 = int(d.get("bal_y0", 0))
 	pub_cpi = int(d.get("pub_cpi", 0))
+	land_next = int(d.get("land_next", -1))
+	office_next = int(d.get("office_next", -1))
+	if d.has("unpaid_d"):
+		_unpaid_d = F.pack(d.unpaid_d, ARR_TAGS.size())
 
 func snapshot_part() -> Dictionary:
 	var e = econ()

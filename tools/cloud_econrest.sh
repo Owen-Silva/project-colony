@@ -5,6 +5,8 @@
 # NP policies in parallel. Judge by the "PROF" lines, econ_sim's per-seed lines + "OK/FAIL N seeds", econ_rest_sim's
 # per-seed summaries + "REST OK/FAIL", and "script errors: N". Logs + CSVs land in econ_out/ (artifacts).
 # Env: YEARS (100), SEEDS (1..4), POLICIES (hands_off taylor hostile_0..hostile_5), NP (4), PROF (1), SIM (1), REST (1),
+# PROF_RUNS (1; N = the plain profile N times), WORKS_PROF (0; 1 = a 2nd profile with contracts flowing), DETAIL_PROF (0; 1 = sub-timers), RELOAD_PROF ("" or "H:S":
+# a works profile saved + loaded at timed hour H slot S, hashes compared with WORKS_PROF's),
 # DIAG (0; N > 0 = econ_rest_sim --diag=N: a state dump every N years, kept in econ_out/rest_<policy>.log),
 # WORKS (1: econ_rest_sim's works layer on every policy: the town uses building materials, keeps reserves of them and
 # posts a public-works build contract each quarter, so contracts are tendered, bid, awarded and delivered; 0 = off).
@@ -23,6 +25,37 @@ if [ "${PROF:-1}" = "1" ]; then
 	$G --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576 >econ_out/prof.log 2>&1
 	grep -E "^PROF" econ_out/prof.log
 	echo "profile script errors: $(grep -c 'SCRIPT ERROR' econ_out/prof.log)"
+	for i in $(seq 2 "${PROF_RUNS:-1}"); do
+		echo "== profile again (run $i: runner speed and maxima vary; compare the n= numbers)"
+		$G --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576 >econ_out/prof_$i.log 2>&1
+		grep -E "^PROF" econ_out/prof_$i.log | grep -v "^PROF hash"
+	done
+	if [ "${WORKS_PROF:-0}" = "1" ]; then
+		echo "== profile per module with contracts flowing (--works=1)"
+		$G --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576 --works=1 >econ_out/prof_works.log 2>&1
+		grep -E "^PROF" econ_out/prof_works.log
+		echo "profile works script errors: $(grep -c 'SCRIPT ERROR' econ_out/prof_works.log)"
+	fi
+	if [ "${DETAIL_PROF:-0}" = "1" ]; then
+		echo "== profile sub-timers (--works=1 --detail=1; module averages carry the timers' own cost)"
+		$G --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576 --works=1 --detail=1 >econ_out/prof_detail.log 2>&1
+		grep -E "^PROF" econ_out/prof_detail.log | grep -v "^PROF hash"
+		echo "profile detail script errors: $(grep -c 'SCRIPT ERROR' econ_out/prof_detail.log)"
+	fi
+	if [ -n "${RELOAD_PROF:-}" ]; then
+		# RELOAD_PROF="H:S": save + load at timed hour H, slot S (--works=1); its hashes must equal prof_works.log's.
+		echo "== profile with a save/load mid-run (--works=1 --reload_at=${RELOAD_PROF%:*} --reload_slot=${RELOAD_PROF#*:})"
+		$G --headless --path . -s tools/econ_prof_rest.gd -- --pop=50000 --firms=200 --warm=288 --hours=576 --works=1 --reload_at=${RELOAD_PROF%:*} --reload_slot=${RELOAD_PROF#*:} >econ_out/prof_reload.log 2>&1
+		grep -E "^PROF (reload|hash)" econ_out/prof_reload.log
+		echo "profile reload script errors: $(grep -c 'SCRIPT ERROR' econ_out/prof_reload.log)"
+		if [ -f econ_out/prof_works.log ]; then
+			if diff <(grep "^PROF hash" econ_out/prof_works.log) <(grep "^PROF hash" econ_out/prof_reload.log) >/dev/null; then
+				echo "RELOAD SAME hashes as the run without the reload"
+			else
+				echo "RELOAD DIFFERS from the run without the reload"
+			fi
+		fi
+	fi
 fi
 run_policy() {
 	local P=$1

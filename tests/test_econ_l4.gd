@@ -262,12 +262,18 @@ func test_l4_state_office_keeps_reserves_with_host_stock(t) -> void:
 	e.gov.set_reserve(rs, 100)
 	_days(e, host, 1)
 	var po := _logged(e, s0, DE.NewsKind.CONTRACT_POSTED)
-	t.check(po.size() >= 1 and int(po[0].cause) == DE.Cause.SHORTAGE and int(e.contracts.state_pending(DE.good("stone"))) == 90,
+	var tq := 0                     # the tender may have had its first bid round already (posted in the stone hour)
+	for it in e.contracts.items:
+		if bool(it.by_state) and int(it.kind) == 0 and String(it.spec.good) == "stone":
+			tq += int(it.spec.qty)
+	t.check(po.size() >= 1 and int(po[0].cause) == DE.Cause.SHORTAGE and tq == 90,
 		"a big shortfall posts a supply tender for the gap (90 stone): %s" % [po])
 	t.check(e.check_invariants().is_empty(), "stock and money invariants: %s" % [e.check_invariants()])
 
-## The state's day close alone (the facade hands the host to the modules only inside hour()).
+## The state's day close alone (the facade hands the host to the modules only inside hour()), as on a day whose
+## hourly state-office slices did not run (gov.hour): the office does the whole day at the close.
 func _day_close(e, host) -> void:
+	e.gov.office_next = -1
 	e.sim = host
 	e.gov.day_close(e.h / DE.HOURS_PER_DAY)
 	e.sim = null

@@ -124,6 +124,11 @@ func _importance(slot: int) -> int:
 
 ## Slot 7 every hour (works at day end, when the bank and the treasury have closed): financial crises.
 func scan_hour(h: int) -> void:
+	# INTERIM hourly hooks until the facade calls them itself (frozen F5, F10, F11: slot 12 after news.scan_hour).
+	var e0 = econ()
+	e0.exchange.hour(h)
+	e0.gov.hour(h)
+	e0.contracts.hour(h)
 	if (h + 1) % DE.HOURS_PER_DAY != 0:
 		return
 	var e = econ()
