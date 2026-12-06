@@ -828,60 +828,49 @@ func test_econ_market_cpu_200_firms_50k(t) -> void:
 		% [day_worst, worst_med, tick_budget, cal, Prof.CALIB_MIX_REF_US, per_slot])
 	t.check(worst_tick < 2 * tick_budget, "no econ tick over %d us (2x the budget; 2nd-highest per slot): %d" % [2 * tick_budget, worst_tick])
 
-# --- 9. Harness stand-in government: bond-financed deficits and the debt cap (tools/econ_sim.gd Synth) ----------------
+# --- 9. Harness run with the real government: bond-financed deficits under the debt cap (tools/econ_sim.gd Synth) ------
 
 const EconSim = preload("res://tools/econ_sim.gd")
 
-## The harness stand-in for L4/L3 (model 4.6, loop L8, damper "Treasury insolvency"): with a benefit far above revenue
-## the charter treasury runs dry, the deficit is financed by bank bonds (the money stock rises by exactly the loans, I1),
-## bond interest goes to the bank, no bond is issued past 150 % of GDP, and once the cap binds payroll and benefits
-## prorate, logged as FIN_CRISIS with cause CREDIT_TIGHT.
+## The harness drives the private side (Synth) while the real L4 government runs the treasury (Synth.REAL_GOV, frozen
+## line F6: the stand-in _gov_day no longer runs). With a benefit far above revenue the charter treasury runs dry, the
+## deficit is financed by bank bonds (the money stock rises by exactly the loans, I1), bond interest goes to the bank,
+## and no hour ends with new bonds past the bank's 150 % of GDP stop. The stop binding, arrears and the crisis news are
+## the real government's tests: test_econ_l4 debt_stop_and_restructuring, bank_refuses_arrears_with_cause_and_order,
+## fin_crisis_once_per_episode.
 func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 	var host = Host.new(5, 2000, 12, 2000)
 	var e = Econ.new()
 	e.debug_checks = true
 	t.check(e.charter(host.colony.econ_charter_input(), 0) == "", "charter")
 	t.check(e.apply_command(CE.set_benefit(0, DE.WAGE_LAB_START * 20), host) == "", "benefit command accepted")
+	t.check(EconSim.Synth.REAL_GOV, "the harness runs the real government (F6)")
 	var syn = EconSim.Synth.new(e, 1)
 	var lg = e.ledger
-	var news0: int = e.news.seq()
 	var first_bond_h := -1
-	var cap_h := -1
 	var over := 0
 	var over_msg := ""
 	var bad_i1 := 0
 	var interest := 0
-	# FIN_CRISIS records are read as they come: with the real modules the town logs ~17 records a day, so a 60-day
-	# run overruns the 512-record news ring and the first quarter's crisis line is gone by the end.
-	var crisis := 0
-	var seen: int = news0
+	var max_bp := int(e.bank.GOV_DEBT_MAX_BP)
 	for hh in H * 60:
+		var d0: int = lg.loan(DE.ACC_GOV)
 		syn.before_hour(e)
 		e.hour(host)
-		var gdp: int = e.indicator(DE.Ind.GDP_Y)
-		var d0: int = lg.loan(DE.ACC_GOV)
 		syn.after_hour(e)
 		var d1: int = lg.loan(DE.ACC_GOV)
 		if d1 > d0:
 			if first_bond_h < 0:
 				first_bond_h = hh
-			if d1 > F.mulbp(gdp, 15000):
+			var dg: int = e.bank.debt_gdp_bp()
+			if dg > max_bp:
 				over += 1
-				over_msg = "hour %d debt %d > 150 %% of GDP %d" % [hh, d1, gdp]
-		if cap_h < 0 and first_bond_h >= 0 and syn.paid_bp < DE.BP:
-			cap_h = hh
+				over_msg = "hour %d debt %d = %d bp of GDP %d" % [hh, d1, dg, e.bank.gdp_base()]
 		if lg.money_supply() != lg.charter_total + lg.loans_total + lg.written_off_total:
 			bad_i1 += 1
 		if hh % H == 0:
 			interest += lg.flow(DE.Tag.INTEREST_LOAN, DE.PER_PREV_DAY)
-			for n in _news(e, DE.NewsKind.FIN_CRISIS, 0, seen):
-				if int(n.cause) == DE.Cause.CREDIT_TIGHT:
-					crisis += 1
-			seen = e.news.seq()
 	t.check(first_bond_h > 0, "the deficit is financed by bonds (first issue at hour %d)" % first_bond_h)
-	t.check(over == 0, "no bond issued past 150 %% of GDP (%d times; %s)" % [over, over_msg])
-	t.check(bad_i1 == 0 and e.inv_fail == 0, "I1 after every stand-in hour (%d bad, inv_fail %d %s)" % [bad_i1, e.inv_fail, e.inv_first])
+	t.check(over == 0, "no hour adds bonds past %d bp of GDP (%d times; %s)" % [max_bp, over, over_msg])
+	t.check(bad_i1 == 0 and e.inv_fail == 0, "I1 after every hour (%d bad, inv_fail %d %s)" % [bad_i1, e.inv_fail, e.inv_first])
 	t.check(interest > 0, "bond interest paid to the bank (%d)" % interest)
-	# (With a benefit this large the first bonds can reach the cap on the same payday.)
-	t.check(cap_h >= 0 and cap_h >= first_bond_h, "the cap binds and payroll prorates (hour %d, first bond hour %d, debt %d, GDP %d)" % [cap_h, first_bond_h, lg.loan(DE.ACC_GOV), e.indicator(DE.Ind.GDP_Y)])
-	t.check(crisis > 0, "FIN_CRISIS news with cause CREDIT_TIGHT logged (%d)" % crisis)
