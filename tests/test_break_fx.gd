@@ -131,7 +131,7 @@ func _row_has(ol, p: Vector2i, sp: Array) -> bool:
 	var src := Rect2(a.regions[sp[0]])
 	var o := Vector2(a.origins[sp[0]])
 	var foot: Vector2 = Vector2((p.x - k.x * 32) * Defs.TILE_PX, ly * Defs.TILE_PX) + sp[1] - Vector2(0, row_y)
-	var want := Rect2(foot.x + o.x, foot.y - o.y, -src.size.x, src.size.y) if sp[2] else Rect2(foot - o, src.size)
+	var want := ObjectLayer.dst_rect(foot, o, src.size, sp[2])
 	for c in e.rows.get_children():
 		if c.position.y != row_y:
 			continue

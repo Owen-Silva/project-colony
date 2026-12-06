@@ -34,6 +34,7 @@ signal felled(tile: Vector2i, handle: int)
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
+const ObjectLayer = preload("res://game/object_layer.gd")
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -76,21 +77,23 @@ class Piece extends Node2D:
 	var t0 := 0.0
 	func _draw() -> void:
 		var moved := off != Vector2.ZERO or rot != 0.0
+		# pivot = the drawn rect's centre (a flipped dst has a negative width but draws over [x, x + |w|])
+		var c := dst.position + dst.size.abs() * 0.5
 		if moved:
-			draw_set_transform(off + dst.get_center(), rot, Vector2.ONE)
+			draw_set_transform(off + c, rot, Vector2.ONE)
 		if crop > 0.0:
 			var keep := maxf(0.0, dst.size.y - crop)
 			if keep >= 1.0:
 				var d := Rect2(dst.position, Vector2(dst.size.x, keep))
 				var s := Rect2(src.position, Vector2(src.size.x, keep))
 				if moved:
-					d.position -= dst.get_center()
+					d.position -= c
 				draw_texture_rect_region(tex, d, s)
 		else:
-			var d2 := Rect2(dst.position - dst.get_center(), dst.size) if moved else dst
+			var d2 := Rect2(dst.position - c, dst.size) if moved else dst
 			draw_texture_rect_region(tex, d2, src)
 			if two:
-				draw_texture_rect_region(tex, Rect2(dst2.position - dst.get_center(), dst2.size) if moved else dst2, src2)
+				draw_texture_rect_region(tex, Rect2(dst2.position - c, dst2.size) if moved else dst2, src2)
 
 class Work:
 	var key := 0
@@ -1265,7 +1268,7 @@ func _sprite(p: Piece, name: String, flip: bool, lift: float = 0.0) -> void:
 	var r := Rect2(art.regions.get(name, Rect2i()))
 	var o := Vector2(art.origins.get(name, Vector2i.ZERO))
 	p.src = r
-	p.dst = Rect2(o.x, -o.y + lift, -r.size.x, r.size.y) if flip else Rect2(-o.x, -o.y + lift, r.size.x, r.size.y)
+	p.dst = ObjectLayer.dst_rect(Vector2(0.0, lift), o, r.size, flip)
 	p.two = false
 	p.queue_redraw()
 
@@ -1273,7 +1276,7 @@ func _overlay(p: Piece, name: String, flip: bool) -> void:
 	var r := Rect2(art.regions.get(name, Rect2i()))
 	var o := Vector2(art.origins.get(name, Vector2i.ZERO))
 	p.src2 = r
-	p.dst2 = Rect2(o.x, -o.y, -r.size.x, r.size.y) if flip else Rect2(-o.x, -o.y, r.size.x, r.size.y)
+	p.dst2 = ObjectLayer.dst_rect(Vector2.ZERO, o, r.size, flip)
 	p.two = true
 	p.queue_redraw()
 

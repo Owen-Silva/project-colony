@@ -277,11 +277,16 @@ func _put(out: Array, name: String, foot: Vector2, flip: bool, data: Color) -> v
 	if sp.is_empty():
 		return
 	var src: Rect2 = sp[0]
-	var o: Vector2 = sp[1]
+	out.append([src, dst_rect(foot, sp[1], src.size, flip), data])
+
+## Where a sprite with origin `o` (pixels from its top-left to its foot) and `size` draws for a foot at `foot`;
+## flip mirrors it about the foot. Godot draws a negative-width rect over [x, x + |w|] mirrored (it does not
+## normalize it to [x - |w|, x]), so the mirrored rect starts at foot.x + o.x - w. Shared with game/break_fx.gd
+## so a lifted object draws exactly where the static layer drew it.
+static func dst_rect(foot: Vector2, o: Vector2, size: Vector2, flip: bool) -> Rect2:
 	if flip:
-		out.append([src, Rect2(foot.x + o.x, foot.y - o.y, -src.size.x, src.size.y), data])
-	else:
-		out.append([src, Rect2(foot - o, src.size), data])
+		return Rect2(foot.x + o.x - size.x, foot.y - o.y, -size.x, size.y)
+	return Rect2(foot - o, size)
 
 ## One tile row of chunk k into the job: y-sorted objects (row-relative) + shadows/flowers (chunk-relative).
 func _fill_row(k: Vector2i, job: Dictionary) -> void:
