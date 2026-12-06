@@ -313,8 +313,8 @@ func test_army_wrap_seam_fight(t) -> void:
 ## A squad overwhelmed from behind (rear blows + casualties) routs as a whole, and only after a casualty.
 func test_army_rout_from_casualties_and_rear(t) -> void:
 	var a = _arena()
-	var sp: int = _squad_of(a, 0, "militia", 4, BX, BY, 1)        # a column at BX, facing east
-	var se: int = _squad_of(a, 1, "bandit_thug", 8, BX - 6, BY - 1, 2)   # behind them (west)
+	var sp: int = _squad_of(a, 0, "militia", 8, BX, BY, 2)        # two files at BX, facing east, full morale
+	var se: int = _squad_of(a, 1, "bandit_thug", 12, BX - 7, BY - 1, 2)  # behind them (west)
 	a.set_order(sp, AD.Op.HOLD, BX, BY)
 	_engage(a, se, BX, BY + 1)
 	var t_rear := -1
