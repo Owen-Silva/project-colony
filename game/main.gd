@@ -17,6 +17,8 @@ const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
+const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
+const TradeScreen = preload("res://ui/trade_screen.gd")   # lane trade
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -117,6 +119,7 @@ var prof := {}                 # bench profiling: section -> total usec (main._p
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
+var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
@@ -142,6 +145,7 @@ var console                   # ui/console.gd
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
+var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
 var wp_markers                # mapfog: game/waypoint_markers.gd
@@ -176,6 +180,7 @@ func _ready() -> void:
 	objects = ObjectLayer.new()
 	world_root.add_child(objects)
 	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
+	caravan_layer = CaravanLayer.new(); caravan_layer.main = self; world_root.add_child(caravan_layer)   # lane trade (shadows here, walkers in ysort)
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -294,6 +299,14 @@ func _add_screens() -> void:
 	storage_screen.command.connect(_enqueue_ui_command)
 	overview = Overview.new()
 	add_child(overview)
+	trade_screen = TradeScreen.new()   # lane trade
+	trade_screen.sim = sim
+	add_child(trade_screen)
+	trade_screen.command.connect(_enqueue_ui_command)
+	var m = get("menus")   # lane trade: the menu bar lane's registry (ui/menu_registry.gd) when it is merged
+	if m != null and m.has_method("register"):
+		m.register("trade", {"open": func(): trade_screen.open(sim), "close": trade_screen.close, "is_open": trade_screen.is_open,
+			"unlocked": trade_screen.menu_unlocked, "hint": trade_screen.menu_hint})
 
 ## Minimap hook: the map lane's game/minimap.gd joins the HUD when it exists (N toggles it).
 func _add_minimap() -> void:
@@ -333,6 +346,7 @@ func _reset_view() -> void:
 	chunks.clear()
 	colony_view.reset()
 	civ_layer.reset()   # lane civs
+	caravan_layer.reset()   # lane trade
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -405,6 +419,7 @@ func _process(delta: float) -> void:
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
+		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -462,7 +477,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or _wp_open()   # mapfog
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane trade
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -631,6 +646,8 @@ func escape() -> void:
 		storage_screen.close()
 	elif overview.is_open():
 		overview.close()
+	elif trade_screen.is_open():   # lane trade
+		trade_screen.close()
 	elif hud.menu_open():
 		if hud.back():
 			close_menu()
@@ -833,6 +850,7 @@ func _attach(s) -> void:
 	sim.paused = false              # a loaded world always starts running (older saves stored the Esc menu's pause)
 	clock.sim = s
 	clock.reset()
+	trade_screen.sim = s   # lane trade
 	chunks.setup(sim.world)
 	_reset_view()
 	end_build()
@@ -855,7 +873,7 @@ func _attach(s) -> void:
 	_attack_click_id = 0
 	_release_hands()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview]:
+	for scr in [console, inventory, storage_screen, overview, trade_screen]:   # lane trade
 		if scr.is_open():
 			scr.close()
 	title.visible = false
@@ -889,7 +907,7 @@ func quit_to_title() -> void:
 	deselect()
 	hud.close_menu()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview]:
+	for scr in [console, inventory, storage_screen, overview, trade_screen]:   # lane trade
 		if scr.is_open():
 			scr.close()
 	title.open()
@@ -1005,6 +1023,8 @@ func _update_hud() -> void:
 		inventory.refresh(sim)
 	if overview.is_open():
 		overview.refresh(sim)
+	if trade_screen.is_open():   # lane trade
+		trade_screen.refresh(sim)
 	if not hud.debug_label.visible:
 		_worst_frame_ms = 0.0
 		return

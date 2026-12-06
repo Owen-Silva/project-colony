@@ -1,0 +1,704 @@
+extends CanvasLayer
+## Trade screen (lane trade, 2026-12-05). Left: the civilizations you have met (mood and its cause, distance and
+## caravan, what they offer and want, coin or barter; a dead one says so). Right: your levers per good ("keep at
+## least" with -/+ and back to auto, Sell and Buy) plus Defaults. Bottom: the latest deals, newest first.
+## Main creates it once (sets `sim`), opens/closes it and calls refresh(sim) every frame while it is open; the menu
+## bar reads menu_unlocked() / menu_hint(). It never writes the sim: every change is a `command` signal
+## (Trade.cmd_policy / Trade.cmd_reset) that main enqueues, and the screen shows the new state once the sim has it.
+## Cost: built once; refresh compares cached numbers and only sets what changed. Civ cards are rebuilt only when the
+## met set changes (filled again when trade.version moves, or each CIV_REFRESH_TICKS for the caravan times), deal
+## rows only when a deal lands.
+## Layout in art px (640x360 canvas, x3 at 1080p, x2 at 720p): one GamePanel PANEL_W wide, about 330 tall: title
+## row; civ cards (scroll) beside the goods table (two columns, 8 + 7 rows of 16); DEAL_ROWS deal rows; footer.
+
+const Defs = preload("res://sim/defs.gd")
+const Trade = preload("res://sim/trade.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+
+signal command(cmd: Dictionary)
+
+const HEADING := Color("#5e3424")       # same brown as the inventory headings
+const DIM := Color("#7d5c47")           # secondary text on parchment
+const STEP := 5                          # "keep at least" step per click (Shift: STEP_BIG)
+const STEP_BIG := 25
+const DEAL_ROWS := 5
+const PANEL_W := 620                     # art px (the canvas is 640 wide)
+const ICON := 11                         # icon size in art px (as the inventory's stock rows)
+const ROW_H := 11                        # one text line with an icon
+const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
+const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, the rest on the right
+
+var sim                                  # main sets it at creation and on a new world / load
+var root: Control
+var panel: PanelContainer
+var clock_label: Label
+var civ_head: Label
+var civ_scroll: ScrollContainer
+var civ_box: VBoxContainer
+var empty_label: Label                   # "not met anyone yet" (tests)
+var _empty_card: Control
+var deals_box: VBoxContainer
+var no_deals_label: Label
+var defaults_button: Button
+var civ_cards: Array = []                # one Control per met civ, met_ids() order (tests)
+var deal_rows: Array = []                # one Control per shown deal, newest first (tests)
+var levers: Array = []                   # per good r: {minus, plus, auto, sell, buy (Buttons), keep (Label), have, row}
+
+var _open := false
+var _w := {}                             # column widths in art px
+var _small: Array = []                   # buttons drawn with the compact style
+var _flows: Array = []                   # icon rows (HFlowContainer separations follow the scale)
+var _check: Texture2D                   # the "on" mark of the Sell / Buy toggles, at the current scale
+var _parts: Array = []                   # per civ card: {id, name, tag, mood, where, offers, wants, o, w, orow, wrow}
+var _civ_ids: Array = []
+var _for_sim := 0                        # instance ids the caches belong to
+var _for_trade := 0
+var _ver := -1
+var _civ_tick := -1
+var _deal_n := -1
+var _deal_last = null
+var _c_have := PackedInt32Array()
+var _c_raw := PackedInt32Array()
+var _c_keep := PackedInt32Array()
+var _c_res := PackedInt32Array()
+var _c_sell := PackedInt32Array()
+var _c_buy := PackedInt32Array()
+
+func _init() -> void:
+	layer = 11   # above the HUD (10): its Speed/Zoom badge and toasts sat on the full-width panel; Esc closes this before the pause menu
+	_measure()
+	root = Control.new()
+	root.name = "TradeRoot"
+	var scaler = GameTheme.apply(root)
+	scaler.connect("rescaled", _restyle)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	GameTheme.set_min(panel, Vector2(PANEL_W, 0))
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 4)
+	panel.add_child(col)
+	_build_title(col)
+	var mid := HBoxContainer.new()
+	GameTheme.set_sep(mid, 6)
+	col.add_child(mid)
+	_build_civ_column(mid)
+	_build_levers(mid)
+	_build_deals(col)
+	_label(col, "Esc to close", DIM)
+	_reset_caches()
+	root.visible = false
+	_restyle(GameTheme.ui_scale)
+
+# --- Public API --------------------------------------------------------------------------------
+
+func open(p_sim = null) -> void:
+	if p_sim != null:
+		sim = p_sim
+	_open = true
+	root.visible = true
+	refresh(sim)
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+
+func is_open() -> bool:
+	return _open
+
+## The menu bar's Trade slot unlocks at first contact.
+func menu_unlocked() -> bool:
+	return sim != null and sim.trade != null and sim.trade.any_met()
+
+func menu_hint() -> String:
+	return "Meet another civilization to trade"
+
+func refresh(p_sim) -> void:
+	if p_sim == null:
+		return
+	sim = p_sim
+	var tr = p_sim.trade
+	if p_sim.get_instance_id() != _for_sim or (tr != null and tr.get_instance_id() != _for_trade):
+		_reset_caches()                  # new world or load: everything is rebuilt from the new sim
+		_for_sim = p_sim.get_instance_id()
+		_for_trade = tr.get_instance_id() if tr != null else 0
+	clock_label.text = SurvivalHud.clock_text(int(p_sim.day), int(p_sim.day_time))
+	if tr == null:
+		return
+	_sync_levers(p_sim, tr)
+	var t := int(p_sim.tick)
+	if int(tr.version) != _ver or t - _civ_tick >= CIV_REFRESH_TICKS or t < _civ_tick:
+		var ids: Array = tr.met_ids()
+		if ids != _civ_ids:
+			_build_civ_cards(ids)
+		_fill_civ_cards(p_sim)
+		_ver = int(tr.version)
+		_civ_tick = t
+	var ds: Array = tr.deals
+	if ds.size() != _deal_n or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
+		_build_deal_rows(p_sim)
+
+## "Day 3  14:20" for a past tick, from the sim clock now (ticks and the day clock advance together).
+static func when_text(p_sim, tick: int) -> String:
+	var now := (int(p_sim.day) - 1) * Defs.DAY_TICKS + int(p_sim.day_time)
+	var a := maxi(0, now - (int(p_sim.tick) - tick))
+	return SurvivalHud.clock_text(a / Defs.DAY_TICKS + 1, a % Defs.DAY_TICKS)
+
+## "412 tiles away. Caravan on the road (here in ~3m)." from a summary_of() dict.
+static func where_text(d: Dictionary) -> String:
+	var st := String(d.get("state", ""))
+	if st.begins_with("too far"):
+		return _cap(st) + "."
+	return "%d tiles away. %s." % [int(d.get("dist", 0)), _cap(st)]
+
+## Coin amounts are in mills (1000 = 1 coin): "8.40".
+static func coins_text(mills: int) -> String:
+	return "%d.%02d" % [mills / 1000, absi(mills % 1000) / 10]
+
+# --- Commands (the only way this screen changes anything) ---------------------------------------
+
+func _on_step(r: int, dir: int) -> void:
+	if sim == null or sim.trade == null:
+		return
+	var k := int(sim.trade.keep_of(sim.colony, r))
+	var n := maxi(0, k + dir * (STEP_BIG if Input.is_key_pressed(KEY_SHIFT) else STEP))
+	if n == k and int(sim.trade.keep[r]) >= 0:
+		return
+	command.emit(Trade.cmd_policy(r, n))
+
+func _on_auto(r: int) -> void:
+	command.emit(Trade.cmd_policy(r, -1))
+
+func _on_sell(r: int) -> void:
+	if sim == null or sim.trade == null:
+		return
+	var on := bool(sim.trade.sell[r])
+	(levers[r].sell as Button).set_pressed_no_signal(on)    # shows the sim's state; flips when the sim has it
+	command.emit(Trade.cmd_policy(r, null, not on))
+
+func _on_buy(r: int) -> void:
+	if sim == null or sim.trade == null:
+		return
+	var on := bool(sim.trade.buy[r])
+	(levers[r].buy as Button).set_pressed_no_signal(on)
+	command.emit(Trade.cmd_policy(r, null, null, not on))
+
+func _on_defaults() -> void:
+	command.emit(Trade.cmd_reset())
+
+# --- Refresh -----------------------------------------------------------------------------------
+
+func _reset_caches() -> void:
+	_ver = -1
+	_civ_tick = -1
+	_deal_n = -1
+	_deal_last = null
+	_civ_ids = [null]                    # never equal to a real id list: the cards are rebuilt
+	_c_have = _blank()                   # (packed arrays are values: each one is replaced, not resized in a loop)
+	_c_raw = _blank()
+	_c_keep = _blank()
+	_c_res = _blank()
+	_c_sell = _blank()
+	_c_buy = _blank()
+
+static func _blank() -> PackedInt32Array:
+	var a := PackedInt32Array()
+	a.resize(Defs.RES_COUNT)
+	a.fill(-99)
+	return a
+
+func _sync_levers(s, tr) -> void:
+	var c = s.colony
+	var custom := false
+	for r in Defs.RES_COUNT:
+		var have := int(c.stock[r])
+		var raw := int(tr.keep[r])
+		var k := int(tr.keep_of(c, r))
+		var res := int(c.stock_reserved[r])
+		var se := int(bool(tr.sell[r]))
+		var bu := int(bool(tr.buy[r]))
+		if raw >= 0 or bool(se) != Trade.default_sell(r) or bu == 0:   # food is not for sale by default
+			custom = true
+		if have == _c_have[r] and raw == _c_raw[r] and k == _c_keep[r] and res == _c_res[r] and se == _c_sell[r] and bu == _c_buy[r]:
+			continue
+		_c_have[r] = have
+		_c_raw[r] = raw
+		_c_keep[r] = k
+		_c_res[r] = res
+		_c_sell[r] = se
+		_c_buy[r] = bu
+		var L: Dictionary = levers[r]
+		var hl: Label = L.have
+		hl.text = str(have)
+		hl.modulate.a = 0.55 if have == 0 else 1.0
+		var kl: Label = L.keep
+		if raw < 0:
+			kl.text = "auto (%d)" % k
+			kl.add_theme_color_override(&"font_color", DIM)
+		else:
+			kl.text = str(raw)
+			kl.add_theme_color_override(&"font_color", HEADING)
+		(L.auto as Button).visible = raw >= 0
+		(L.minus as Button).disabled = k <= 0
+		_set_toggle(L.sell, se == 1)
+		_set_toggle(L.buy, bu == 1)
+		var spare := maxi(0, have - res - k)
+		var lack := maxi(0, k - have)
+		var tip := "%s: you have %d. Keep at least %d%s." % [_res_name(r), have, k, " (auto)" if raw < 0 else ""]
+		if se == 1:
+			tip += "\nSell yes: traders may take what is above %d (%d now)." % [k, spare]
+		else:
+			tip += "\nSell no: traders never take it."
+		if bu == 1:
+			tip += "\nBuy yes: traders may bring it while you have less than %d (%d short now)." % [k, lack]
+		else:
+			tip += "\nBuy no: traders never bring it."
+		(L.row as Control).tooltip_text = tip
+	defaults_button.disabled = not custom
+
+func _set_toggle(b: Button, on: bool) -> void:
+	b.set_pressed_no_signal(on)
+	b.icon = _check if on else null
+
+func _build_civ_cards(ids: Array) -> void:
+	for c in civ_cards:
+		civ_box.remove_child(c)
+		c.queue_free()
+	civ_cards.clear()
+	_parts.clear()
+	_civ_ids = ids.duplicate()
+	for cid in ids:
+		var card := PanelContainer.new()
+		card.theme_type_variation = &"ResourceBar"
+		card.name = "Civ_%d" % int(cid)
+		civ_box.add_child(card)
+		var v := VBoxContainer.new()
+		GameTheme.set_sep(v, 1)
+		card.add_child(v)
+		var top := HBoxContainer.new()
+		GameTheme.set_sep(top, 4)
+		v.add_child(top)
+		var nm := _label(top, "", HEADING)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nm.clip_text = true
+		var tag := _label(top, "", DIM)
+		var mood := _wrap(v, "")
+		var where := _wrap(v, "", DIM)
+		var o := _icon_line(v, "Offers")
+		var w := _icon_line(v, "Wants")
+		civ_cards.append(card)
+		_parts.append({"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where,
+			"offers": o[1], "wants": w[1], "orow": o[0], "wrow": w[0], "o": null, "w": null})
+	var n := ids.size()
+	civ_head.text = "Civilizations met (%d)" % n if n > 0 else "Civilizations"
+	empty_label.visible = n == 0
+	_empty_card.visible = n == 0
+	civ_scroll.visible = n > 0
+
+func _fill_civ_cards(s) -> void:
+	for p in _parts:
+		var d: Dictionary = s.trade.summary_of(s, int(p.id))
+		var alive := bool(d.get("alive", true))
+		(p.name as Label).text = String(d.get("name", ""))
+		(p.tag as Label).text = ("coin" if bool(d.get("coin", false)) else "barter") if alive else "gone"
+		var cause := String(d.get("cause", ""))
+		if alive:
+			(p.mood as Label).text = cause if cause != "" else _cap(String(d.get("mood", "")))
+			(p.where as Label).text = where_text(d)
+		else:
+			(p.mood as Label).text = "Gone: nobody is left to trade with."
+			(p.where as Label).text = cause
+		(p.orow as Control).visible = alive
+		(p.wrow as Control).visible = alive
+		if alive:
+			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing spare")
+			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing short")
+
+## Icons for `list` (resource indices) in `flow`, rebuilt only when the list changed.
+func _set_icons(p: Dictionary, key: String, flow: Control, list: Array, none: String) -> void:
+	if p[key] != null and p[key] == list:
+		return
+	p[key] = list.duplicate()
+	for ch in flow.get_children():
+		flow.remove_child(ch)
+		ch.queue_free()
+	if list.is_empty():
+		_label(flow, none, DIM)
+		return
+	for r in list:
+		_icon(flow, int(r))
+
+func _build_deal_rows(s) -> void:
+	for row in deal_rows:
+		deals_box.remove_child(row)
+		row.queue_free()
+	deal_rows.clear()
+	var ds: Array = s.trade.deals
+	_deal_n = ds.size()
+	_deal_last = ds.back() if not ds.is_empty() else null
+	for i in mini(DEAL_ROWS, ds.size()):
+		deal_rows.append(_deal_row(s, ds[ds.size() - 1 - i]))
+	no_deals_label.visible = deal_rows.is_empty()
+
+func _deal_row(s, d: Dictionary) -> Control:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 3)
+	GameTheme.set_min(h, Vector2(0, ROW_H))
+	h.clip_contents = true
+	h.mouse_filter = Control.MOUSE_FILTER_PASS
+	deals_box.add_child(h)
+	var who := Trade.civ_name(s, int(d.get("civ", -1)))
+	h.tooltip_text = "%s: %s" % [who, Trade.deal_text(d)]
+	var when := _label(h, when_text(s, int(d.get("tick", 0))), DIM)
+	GameTheme.set_min(when, Vector2(_w.when, 0))
+	var nm := _label(h, who, HEADING)
+	nm.clip_text = true
+	GameTheme.set_min(nm, Vector2(_w.who, 0))
+	var got: Dictionary = d.get("got", {})
+	var gave: Dictionary = d.get("gave", {})
+	var names := got.size() + gave.size() <= 4
+	if String(d.get("how", "barter")) == "coin":
+		if not gave.is_empty():
+			_label(h, "sold", DIM)
+			_chips(h, gave, names)
+			_label(h, "for %s coins" % coins_text(int(d.get("coin_in", 0))), DIM)
+		if not got.is_empty():
+			_label(h, "  bought" if not gave.is_empty() else "bought", DIM)
+			_chips(h, got, names)
+			_label(h, "for %s coins" % coins_text(int(d.get("coin_out", 0))), DIM)
+	else:
+		if not gave.is_empty():
+			_label(h, "gave", DIM)
+			_chips(h, gave, names)
+		if not got.is_empty():
+			_label(h, "  got" if not gave.is_empty() else "got", DIM)
+			_chips(h, got, names)
+	return h
+
+func _chips(parent: Control, m: Dictionary, names: bool) -> void:
+	var keys: Array = []
+	for k in m:
+		keys.append(int(k))
+	keys.sort()
+	for r in keys:
+		var n := int(m[r] if m.has(r) else m.get(str(r), 0))
+		var c := HBoxContainer.new()
+		GameTheme.set_sep(c, 1)
+		c.mouse_filter = Control.MOUSE_FILTER_PASS
+		c.tooltip_text = "%d %s" % [n, Defs.RES_NAMES[r]] if r >= 0 and r < Defs.RES_COUNT else str(n)
+		parent.add_child(c)
+		_icon(c, r)
+		_label(c, ("%d %s" % [n, _res_name(r)]) if names else str(n))
+
+# --- Building ----------------------------------------------------------------------------------
+
+func _measure() -> void:
+	var nm := 0
+	for r in Defs.RES_COUNT:
+		nm = maxi(nm, PixelFont.text_width(_res_name(r)))
+	_w["name"] = nm + 2
+	_w["have"] = PixelFont.text_width("9999") + 3
+	_w["pm"] = 12
+	_w["auto"] = PixelFont.text_width("auto") + 4
+	_w["keep"] = maxi(PixelFont.text_width("auto (999)"), PixelFont.text_width("999") + 2 + int(_w.auto)) + 1
+	_w["tog"] = PixelFont.text_width("Sell") + 3
+	_w["when"] = PixelFont.text_width("Day 99  23:59") + 2
+	_w["who"] = 70
+	_w["label"] = PixelFont.text_width("Offers") + 3
+
+func _build_title(col: Control) -> void:
+	var top := HBoxContainer.new()
+	GameTheme.set_sep(top, 8)
+	col.add_child(top)
+	var title := Label.new()
+	title.text = "Trade"
+	title.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(title, 2)
+	top.add_child(title)
+	var sub := _label(top, "Civilizations you have met send caravans to swap goods. You set the rules.", DIM)
+	sub.size_flags_vertical = Control.SIZE_SHRINK_END
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(gap)
+	clock_label = _label(top, "", HEADING)
+	clock_label.size_flags_vertical = Control.SIZE_SHRINK_END
+
+func _build_civ_column(mid: Control) -> void:
+	var left := VBoxContainer.new()
+	GameTheme.set_sep(left, 2)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_min(left, Vector2(120, 0))
+	mid.add_child(left)
+	civ_head = _label(left, "Civilizations", HEADING)
+	civ_scroll = ScrollContainer.new()
+	civ_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	civ_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(civ_scroll)
+	civ_box = VBoxContainer.new()
+	GameTheme.set_sep(civ_box, 3)
+	civ_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	civ_scroll.add_child(civ_box)
+	_empty_card = PanelContainer.new()
+	_empty_card.theme_type_variation = &"ResourceBar"
+	left.add_child(_empty_card)
+	empty_label = _wrap(_empty_card, "You have not met another civilization yet. Explore, or wait for a caravan to find you.")
+	civ_scroll.visible = false
+
+func _build_levers(mid: Control) -> void:
+	var card := PanelContainer.new()
+	card.theme_type_variation = &"ResourceBar"
+	mid.add_child(card)
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, 2)
+	card.add_child(v)
+	var head := HBoxContainer.new()
+	GameTheme.set_sep(head, 4)
+	v.add_child(head)
+	_label(head, "Your goods", HEADING)
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(gap)
+	defaults_button = _small_button(head, "Defaults", Vector2(0, 0))
+	defaults_button.tooltip_text = "Every good back to auto, Sell yes and Buy yes."
+	defaults_button.pressed.connect(_on_defaults)
+	var hint := _wrap(v, "Traders bring goods you have less of than you keep, and take only the extra.", DIM)
+	hint.tooltip_text = "Goods promised to haulers are never traded. What arrives must fit in your storage."
+	hint.mouse_filter = Control.MOUSE_FILTER_PASS
+	var cols := HBoxContainer.new()
+	GameTheme.set_sep(cols, 0)
+	v.add_child(cols)
+	var a := _lever_table(cols)
+	cols.add_child(VSeparator.new())
+	var b := _lever_table(cols)
+	for r in Defs.RES_COUNT:
+		_lever_row(a if r < SPLIT else b, r)
+
+func _lever_table(parent: Control) -> VBoxContainer:
+	var t := VBoxContainer.new()
+	GameTheme.set_sep(t, 2)
+	parent.add_child(t)
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 2)
+	t.add_child(h)
+	var good := _label(h, "Good", DIM)
+	GameTheme.set_min(good, Vector2(ICON + 2 + int(_w.name), 0))
+	var have := _label(h, "Have", DIM)
+	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	GameTheme.set_min(have, Vector2(_w.have, 0))
+	var keep := _label(h, "Keep at least", DIM)
+	keep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	GameTheme.set_min(keep, Vector2(int(_w.pm) * 2 + int(_w.keep) + 4, 0))
+	keep.mouse_filter = Control.MOUSE_FILTER_PASS
+	keep.tooltip_text = "Traders bring a good only while you have less than this,\nand take only what is above it. Shift-click -/+ for steps of %d." % STEP_BIG
+	var sell := _label(h, "Sell", DIM)
+	sell.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	GameTheme.set_min(sell, Vector2(_w.tog, 0))
+	sell.mouse_filter = Control.MOUSE_FILTER_PASS
+	sell.tooltip_text = "May traders take this good when you have more than you keep?"
+	var buy := _label(h, "Buy", DIM)
+	buy.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	GameTheme.set_min(buy, Vector2(_w.tog, 0))
+	buy.mouse_filter = Control.MOUSE_FILTER_PASS
+	buy.tooltip_text = "May traders bring this good when you have less than you keep?"
+	return t
+
+func _lever_row(parent: Control, r: int) -> void:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 2)
+	h.mouse_filter = Control.MOUSE_FILTER_PASS
+	h.name = "Good_%d" % r
+	parent.add_child(h)
+	_icon(h, r).mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var nm := _label(h, _res_name(r))
+	GameTheme.set_min(nm, Vector2(_w.name, 0))
+	var have := _label(h, "0")
+	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	GameTheme.set_min(have, Vector2(_w.have, 0))
+	var minus := _small_button(h, "-", Vector2(_w.pm, 0))
+	minus.pressed.connect(_on_step.bind(r, -1))
+	var cell := HBoxContainer.new()
+	GameTheme.set_sep(cell, 2)
+	GameTheme.set_min(cell, Vector2(_w.keep, 0))
+	h.add_child(cell)
+	var keep := _label(cell, "")
+	keep.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	keep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var auto := _small_button(cell, "auto", Vector2(_w.auto, 0))
+	auto.tooltip_text = "Back to auto: the game picks the level."
+	auto.visible = false
+	auto.pressed.connect(_on_auto.bind(r))
+	var plus := _small_button(h, "+", Vector2(_w.pm, 0))
+	plus.pressed.connect(_on_step.bind(r, 1))
+	var sell := _toggle(h)
+	sell.tooltip_text = "Sell %s: traders may take what is above your keep level." % _res_name(r).to_lower()
+	sell.pressed.connect(_on_sell.bind(r))
+	var buy := _toggle(h)
+	buy.tooltip_text = "Buy %s: traders may bring it while you have less than your keep level." % _res_name(r).to_lower()
+	buy.pressed.connect(_on_buy.bind(r))
+	levers.append({"minus": minus, "plus": plus, "auto": auto, "sell": sell, "buy": buy, "keep": keep, "have": have, "row": h})
+
+func _build_deals(col: Control) -> void:
+	var card := PanelContainer.new()
+	card.theme_type_variation = &"ResourceBar"
+	col.add_child(card)
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, 2)
+	card.add_child(v)
+	_label(v, "Recent deals", HEADING)
+	deals_box = VBoxContainer.new()
+	GameTheme.set_sep(deals_box, 1)
+	GameTheme.set_min(deals_box, Vector2(0, DEAL_ROWS * ROW_H + DEAL_ROWS - 1))
+	v.add_child(deals_box)
+	no_deals_label = _label(deals_box, "No deals yet. Each civilization in reach checks once a day for a swap worth the trip.", DIM)
+
+func _icon_line(parent: Control, head: String) -> Array:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 2)
+	parent.add_child(h)
+	var l := _label(h, head, DIM)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	GameTheme.set_min(l, Vector2(_w.label, 0))
+	var f := HFlowContainer.new()
+	f.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(f)
+	_flows.append(f)
+	_flow_sep(f)
+	return [h, f]
+
+func _icon(parent: Control, r: int) -> TextureRect:
+	var ic := TextureRect.new()
+	ic.texture = Inventory.good_icon(r)
+	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ic.mouse_filter = Control.MOUSE_FILTER_PASS
+	ic.tooltip_text = _res_name(r)
+	GameTheme.set_min(ic, Vector2(ICON, ICON))
+	parent.add_child(ic)
+	return ic
+
+## A Sell / Buy toggle: sunk with a check mark = yes, raised and empty = no.
+func _toggle(parent: Control) -> Button:
+	var b := _small_button(parent, "", Vector2(_w.tog, 0))
+	b.toggle_mode = true
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.expand_icon = false
+	return b
+
+func _small_button(parent: Control, text: String, art_min: Vector2) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.focus_mode = Control.FOCUS_NONE
+	GameTheme.set_font(b, 1)
+	if art_min != Vector2.ZERO:
+		GameTheme.set_min(b, art_min)
+	parent.add_child(b)
+	_small.append(b)
+	return b
+
+func _label(parent: Control, text: String, color = null) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, 1)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if color != null:
+		l.add_theme_color_override(&"font_color", color)
+	parent.add_child(l)
+	return l
+
+func _wrap(parent: Control, text: String, color = null) -> Label:
+	var l := _label(parent, text, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	return l
+
+## The compact button look (2 art px side margins, 16 art px tall) and the check mark at `scale`; follows
+## window resizes.
+func _restyle(scale: int = -1) -> void:
+	if scale < 1:
+		scale = GameTheme.ui_scale
+	var th: Theme = root.theme
+	if th == null:
+		return
+	var styles := {}
+	for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		var type := &"GameButton" if th.has_stylebox(st, &"GameButton") else &"Button"
+		if not th.has_stylebox(st, type):
+			continue
+		var sb: StyleBox = th.get_stylebox(st, type).duplicate()
+		sb.set_content_margin(SIDE_LEFT, 2 * scale)
+		sb.set_content_margin(SIDE_RIGHT, 2 * scale)
+		sb.set_content_margin(SIDE_TOP, maxf(0.0, sb.get_content_margin(SIDE_TOP) - scale))
+		sb.set_content_margin(SIDE_BOTTOM, maxf(0.0, sb.get_content_margin(SIDE_BOTTOM) - 3 * scale))
+		styles[st] = sb
+	for b in _small:
+		for st in styles:
+			(b as Button).add_theme_stylebox_override(st, styles[st])
+	var c := Color(1.0, 0.93, 0.76)
+	if th.has_color(&"font_pressed_color", &"GameButton"):
+		c = th.get_color(&"font_pressed_color", &"GameButton")
+	var im := check_image(c)
+	im.resize(im.get_width() * scale, im.get_height() * scale, Image.INTERPOLATE_NEAREST)
+	_check = ImageTexture.create_from_image(im)
+	for L in levers:
+		for k in ["sell", "buy"]:
+			var b: Button = L[k]
+			if b.button_pressed:
+				b.icon = _check
+	for f in _flows:
+		_flow_sep(f)
+
+func _flow_sep(f: Control) -> void:
+	f.add_theme_constant_override(&"h_separation", GameTheme.ui_scale)
+	f.add_theme_constant_override(&"v_separation", GameTheme.ui_scale)
+
+## The check mark in art px: a 2 px thick tick in `fill` with a 1 px ink ring (as the outlined font).
+static func check_image(fill: Color) -> Image:
+	var rows := [".....##", "....##.", "##.##..", ".###...", "..#...."]
+	var w: int = rows[0].length() + 2
+	var h: int = rows.size() + 2
+	var im := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var ink := Color(0.07, 0.05, 0.07)
+	for y in rows.size():
+		for x in rows[y].length():
+			if rows[y][x] != "#":
+				continue
+			for dy in [-1, 0, 1]:
+				for dx in [-1, 0, 1]:
+					var px: int = x + 1 + dx
+					var py: int = y + 1 + dy
+					if im.get_pixel(px, py).a < 0.5:
+						im.set_pixel(px, py, ink)
+	for y in rows.size():
+		for x in rows[y].length():
+			if rows[y][x] == "#":
+				im.set_pixel(x + 1, y + 1, fill)
+	return im
+
+static func _res_name(r: int) -> String:
+	if r < 0 or r >= Defs.RES_COUNT:
+		return "?"
+	return String(Defs.RES_NAMES[r]).capitalize()
+
+static func _cap(s: String) -> String:
+	return s if s == "" else s[0].to_upper() + s.substr(1)

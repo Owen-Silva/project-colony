@@ -18,7 +18,8 @@ extends RefCounted
 ## civs.prices(id) (its stock vs target), the colony's from your stock vs your "keep at least" level (same curve as
 ## the civs: 40 %..400 %). Barter: what you get is matched in value by what you give (you never give more than one
 ## unit's value over). Money (stage 4, when the econ adapter is ready and the civ uses coin): both sides in coin.
-## RESERVES. Per resource: keep[r] ("keep at least N", -1 = auto: AUTO_KEEP / food by population), sell[r], buy[r].
+## RESERVES. Per resource: keep[r] ("keep at least N", -1 = auto: AUTO_KEEP / food by population), sell[r] (default
+## on for everything but food: default_sell), buy[r] (default on).
 ## You buy r only below its keep level and only if buy[r]; you give r only above it (and never units promised to
 ## haulers: colony.withdraw takes unreserved stock only) and only if sell[r]. What arrives must fit (room_for).
 ## A civ offers kinds of a commodity it has a surplus of (TIER[r] <= its tech) and takes kinds it has room for
@@ -97,8 +98,13 @@ func _init() -> void:
 	buy = []
 	for r in Defs.RES_COUNT:
 		keep.append(-1)
-		sell.append(true)
+		sell.append(default_sell(r))
 		buy.append(true)
+
+## Defaults: buy anything you lack, sell any non-food surplus. Food is never sold unless you allow it
+## (selling bread starved growth: it is what settlers come for).
+static func default_sell(r: int) -> bool:
+	return int(COM[r]) != FOOD
 
 ## New game or load (d = the saved "trade" dict, null/absent = nothing met yet).
 func setup(sim, d = null):
@@ -1000,7 +1006,7 @@ func has_state() -> bool:
 	if not met.is_empty() or not caravans.is_empty() or not deals.is_empty() or not news.is_empty():
 		return true
 	for r in Defs.RES_COUNT:
-		if int(keep[r]) != -1 or not bool(sell[r]) or not bool(buy[r]):
+		if int(keep[r]) != -1 or bool(sell[r]) != default_sell(r) or not bool(buy[r]):
 			return true
 	return false
 
