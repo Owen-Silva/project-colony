@@ -24,3 +24,6 @@ for rep in $(seq 1 ${BENCH_REPS:-2}); do
 done
 echo "script errors: $(cat bench_out/bench_*.log | grep -c 'SCRIPT ERROR')"
 grep -h -m 5 "SCRIPT ERROR" bench_out/bench_*.log
+ERRS=$(cat bench_out/bench_*.log | grep -c "SCRIPT ERROR")
+MISS=$(grep -L "BENCH result" bench_out/bench_*.log | wc -l)
+[ "$ERRS" = "0" ] && [ "$MISS" = "0" ]

@@ -22,11 +22,15 @@ grep -h "PEACE time" peace_out/base.log peace_out/head.log
 grep -E "save=" peace_out/head.txt
 ERRS=$(cat peace_out/base.log peace_out/head.log | grep -c "SCRIPT ERROR")
 N=$(grep -c "" peace_out/head.txt)
+RC=0
 if grep -q "PEACE DONE" peace_out/head.txt && cmp -s peace_out/base.txt peace_out/head.txt; then
 	echo "PEACE SAME n=$N"
 else
 	echo "PEACE DIFF (base $(grep -c "" peace_out/base.txt) lines, head $N lines)"
 	diff peace_out/base.txt peace_out/head.txt | head -20
+	RC=1
 fi
 echo "script errors: $ERRS"
 grep -h -m 5 "SCRIPT ERROR" peace_out/base.log peace_out/head.log
+[ "$ERRS" = "0" ] || RC=1
+exit $RC
