@@ -100,6 +100,19 @@ func _seed(sd: int, asks: int) -> void:
 	s.new_game(sd)
 	var w = s.world
 	var home: Vector2i = s.colony.home
+	# new_game ran the lane copy (the sim's own Pathfind) for a119193's landing warm-up (Colony: area_sig round the
+	# crate). Run the same call on the base copy so both start with the same labels, serials and counters; without it
+	# every later counter and area_sig value differs by that warm-up alone (pfab/pfab2 bad=7865, answers all equal).
+	var crate: Dictionary = {}
+	for bb in s.colony.buildings:
+		if bb.kind == "crate":
+			crate = bb
+			break
+	var st0: Array = []
+	for k in (s.colony._ring_goals(crate) if not crate.is_empty() else []):
+		st0.append(Defs.key_tile(k))
+	if not crate.is_empty() and not st0.is_empty():
+		B.area_sig(w, st0, Rect2i(home.x - 40, home.y - 40, 81, 81))
 	var n := Defs.CHUNK_SIZE
 	# Every chunk the asks can touch generated up front: neither side generates terrain the other then finds cached.
 	for dy in range(-13, 14):
