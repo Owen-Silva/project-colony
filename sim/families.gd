@@ -13,9 +13,10 @@ extends RefCounted
 ## shared RNG, so the rest of the sim replays exactly as before whenever nobody is born or dies.
 ##
 ## Births are cause-driven: a couple (two adults sharing a home: colonist "sh" = a housing building)
-## conceives only with a free bed in that home, no hunger and stored meals >= BIRTH_MEALS_PER_HEAD per
-## head; the chance scales with wellbeing (food surplus, the parent's health and warmth). The child is
-## born PREGNANCY_DAYS later in that home. Births stop by themselves when food per head falls or beds
+## conceives only with a free bed in the colony (expected babies count), no hunger and stored meals >=
+## BIRTH_MEALS_PER_HEAD per head; the chance scales with wellbeing (food surplus, the parent's health and
+## warmth). The child is born PREGNANCY_DAYS later at that home and sleeps there if it has room (else the
+## night call finds it the nearest free bed, like anyone). Births stop by themselves when food per head falls or beds
 ## run out, so there is no starvation spiral.
 ##
 ## Immigration CONTRACT (lane civs2 calls it; keep it exactly):
@@ -31,9 +32,9 @@ const Pathfind = preload("res://sim/pathfind.gd")
 # ==== LIFE CLOCK (shared with lane civs2's sim/civs/life_constants.gd; the lead points both at one file) ====
 const YEAR_DAYS := 12              # one game year = 12 game days = 2 h at 1x (Defs.DAY_TICKS = 10 game min)
 const ADULT_AGE_DAYS := 24         # children grow up into working adults at 2 game years (~4 h at 1x)
-const ELDER_AGE_DAYS := 72         # elders from 6 game years: work and walk slower, no more children
-const OLD_AGE_HAZARD := 15         # old-age death chance per day, in 1/10000, per day past ELDER_AGE_DAYS (a linear
-                                   # ramp, Gompertz-like): median death ~102 days (8.5 game years, ~17 h at 1x)
+const ELDER_AGE_DAYS := 84         # elders from 7 game years: work and walk slower, no more children
+const OLD_AGE_HAZARD := 25         # old-age death chance per day, in 1/10000, per day past ELDER_AGE_DAYS (a linear
+                                   # ramp, Gompertz-like): median death ~108 days (9 game years, ~18 h at 1x)
 const MAX_AGE_DAYS := 144          # nobody lives past 12 game years (the hazard is certain from here)
 # ==== end LIFE CLOCK ====
 
@@ -41,9 +42,10 @@ const ADULT := 0
 const CHILD := 1
 const ELDER := 2
 
-# Arrivals (landing colonists, settlers, migrant adults): adults aged 26..60 days, so nobody lands old.
-const ARRIVAL_AGE_MIN_DAYS := 26
-const ARRIVAL_AGE_SPAN_DAYS := 34
+# Arrivals (landing colonists, settlers, migrant adults): adults aged 24..70 days, skewed young (the sum of two
+# uniform draws: mean 47), so a few founders grow old within the first game years and most later.
+const ARRIVAL_AGE_MIN_DAYS := 24
+const ARRIVAL_AGE_SPAN_DAYS := 46
 const MIGRANT_ELDER_SPAN_DAYS := 18     # migrant elders arrive aged ELDER_AGE_DAYS .. +18 days
 # Children and elders
 const CHILD_MEAL_PCT := 50              # a child eats half an adult's meals
@@ -121,7 +123,8 @@ func adopt(c, tick: int) -> void:
 
 ## Fields for a person arriving as an adult (Colony._new_agent: landing, settlers, bench).
 static func arrival_fields(tick: int, id: int) -> Dictionary:
-	var days := ARRIVAL_AGE_MIN_DAYS + _hash3(SALT_AGE, id, 0) % (ARRIVAL_AGE_SPAN_DAYS + 1)
+	var half := ARRIVAL_AGE_SPAN_DAYS / 2 + 1
+	var days := ARRIVAL_AGE_MIN_DAYS + _hash3(SALT_AGE, id, 0) % half + _hash3(SALT_AGE, id, 2) % half
 	return {"born": tick - days * Defs.DAY_TICKS - _hash3(SALT_AGE, id, 1) % Defs.DAY_TICKS, "ls": ADULT}
 
 # --- Queries (view, other lanes) ----------------------------------------------------------------
@@ -239,7 +242,9 @@ func think_child(c, a: Dictionary) -> bool:
 	var h := _roll_raw(SALT_PLAY, int(a.id), int(c.tick))
 	var span := PLAY_RADIUS * 2 + 1
 	var p := Vector2i(posmod(centre.x + h % span - PLAY_RADIUS, Defs.WORLD_W), centre.y + (h / 64) % span - PLAY_RADIUS)
-	if c.world.passable(p.x, p.y):
+	# Skip spots walled off from the crate (memoised flood, cleared when buildings change): a failed A* costs a
+	# full MAX_EXPAND search, and children re-pick a spot every few seconds.
+	if c.world.passable(p.x, p.y) and not c._enclosed(p.x, p.y, Vector2i.ONE):
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(p.x, p.y)}
 	else:
 		a.wait = 20
@@ -354,16 +359,15 @@ func _try_conceive(c, a: Dictionary) -> void:
 	var home = c.building(hid)
 	if home == null or not home.done:
 		return
-	var beds := int(c.def(home.kind).get("beds", 0))
+	if int(c.def(home.kind).get("beds", 0)) == 0:
+		return
+	var pop: int = c.population()
+	if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
+		return                                    # no free bed in the colony for a baby (expected ones count)
 	var pend := 0
 	for p in pregnant:
 		if int(p[1]) == hid:
 			pend += 1
-	if beds == 0 or c._slots_used(hid) + pend >= beds:
-		return                                    # no free bed for a baby
-	var pop: int = c.population()
-	if pop + pregnant.size() >= Defs.POP_MAX:
-		return
 	var meals: int = c.food_meals()
 	if meals < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
 		return                                    # not enough food per head: no children
@@ -410,7 +414,8 @@ func _birth(c, p: Array) -> void:
 	var kid: Dictionary = c._new_agent(spot)
 	kid.born = int(c.tick)
 	kid.ls = CHILD
-	kid.sh = int(p[1]) if home != null and c.is_housing_kind(home.kind) else 0
+	var room: bool = home != null and c._slots_used(home.id) < int(c.def(home.kind).get("beds", 0))
+	kid.sh = int(home.id) if room else 0
 	c.agents.append(kid)
 	births_year += 1
 	births_total += 1

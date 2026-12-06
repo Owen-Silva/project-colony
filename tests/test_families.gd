@@ -220,7 +220,7 @@ func test_families_old_age_hazard(t) -> void:
 				died = c2.tick
 				break
 		when.append(died)
-		t.check(int(e.ls) == Families.ELDER, "a 92-day-old is an elder")
+		t.check(int(e.ls) == Families.ELDER, "20 days past elder age is an elder")
 	t.check(when[0] == when[1] and when[0] > 0, "deterministic old-age death tick (%s)" % [when])
 
 # --- Immigration -----------------------------------------------------------------------------
