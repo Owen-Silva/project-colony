@@ -252,28 +252,36 @@ func _suppress(v: int, amount: int) -> void:
 	var xv := x[v]
 	var yv := y[v]
 	var r2 := AD.SUPP_RADIUS * AD.SUPP_RADIUS
-	# the 3 x 3 hash cells around v, minus those whose nearest edge is beyond SUPP_RADIUS
-	var head: PackedInt32Array = spatial.head
-	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
+	# the fine hash cells (4 tiles) that reach the SUPP_RADIUS disc around v
+	var head: PackedInt32Array = spatial.fhead
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
 	var cx := xv >> sh
 	var cy := yv >> sh
 	var fx := xv - (cx << sh)
 	var fy := yv - (cy << sh)
-	var cs := 1 << sh
-	for oy in 3:
-		var ey := 0 if oy == 1 else (fy + 1 if oy == 0 else cs - fy)
+	var rr := (AD.SUPP_RADIUS + (1 << sh) - 1) >> sh
+	for oy in range(-rr, rr + 1):
+		var ey := 0
+		if oy > 0:
+			ey = (oy << sh) - fy
+		elif oy < 0:
+			ey = fy - ((oy + 1) << sh) + 1
 		ey *= ey
 		if ey > r2:
 			continue
-		var row := ((cy + oy - 1) & msk) << bt
-		for ox in 3:
-			var ex := 0 if ox == 1 else (fx + 1 if ox == 0 else cs - fx)
+		var row := ((cy + oy) & msk) << bt
+		for ox in range(-rr, rr + 1):
+			var ex := 0
+			if ox > 0:
+				ex = (ox << sh) - fx
+			elif ox < 0:
+				ex = fx - ((ox + 1) << sh) + 1
 			if ex * ex + ey > r2:
 				continue
-			var w := head[row | ((cx + ox - 1) & msk)]
+			var w := head[row | ((cx + ox) & msk)]
 			while w >= 0:
 				if faction[w] == fv and state[w] != AD.St.DOWNED:
 					var dx := x[w] - xv

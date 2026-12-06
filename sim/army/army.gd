@@ -486,10 +486,10 @@ func _set_target(u: int, v: int) -> void:
 func _pick(u: int, acq: int, det: int) -> int:
 	if det < acq:
 		det = acq
-	var head: PackedInt32Array = spatial.head
-	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
+	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
 	var bt: int = spatial.bits
 	var rc := (det + (1 << sh) - 1) >> sh
 	var xu := x[u]
