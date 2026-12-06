@@ -398,12 +398,21 @@ func status_spot() -> Vector2:
 func _badge_y() -> float:
 	if _extra != null and _extra.is_visible_in_tree():
 		return _extra.get_global_rect().end.y
-	return GameTheme.px(1)
+	return _view_k()
 
-## The badge's line in the right column (screen px; wide enough for "PAUSED   Zoom 0.25x").
+## The badge's line in the right column (screen px; wide enough for "PAUSED   Zoom 0.25x"). Sized with the scale
+## of this HUD's own viewport (the badge's font follows it), not the shared GameTheme.ui_scale, which the last themed
+## root built anywhere sets (in the tests a 1x window): a 1x-tall line let the panel ride up into a 2x badge.
 func badge_rect() -> Rect2:
-	var w := GameTheme.px(112)
-	return Rect2(root.size.x - GameTheme.px(4) - w, _badge_y(), w, GameTheme.px(2 + BADGE_ART))
+	var k := _view_k()
+	var w := 112.0 * k
+	return Rect2(root.size.x - 4.0 * k - w, _badge_y(), w, (2 + BADGE_ART) * k)
+
+## The ui scale of the viewport this HUD is in (GameTheme.scale_for of its size; in the game = GameTheme.ui_scale).
+func _view_k() -> float:
+	if root == null or not root.is_inside_tree():
+		return float(GameTheme.ui_scale)
+	return float(GameTheme.scale_for(root.get_viewport_rect().size))
 
 ## For the pause menu and the toast (ui/hud.gd finds this node by these methods): the resource bar, the bottom
 ## cluster (hotbar column, pack box, health bar, recent strip) and the menu bar itself, as screen rects.
