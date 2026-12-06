@@ -9,6 +9,14 @@ extends "res://sim/econ/econ_module.gd"
 ## Deposit interest (policy rate - 200 bp on positive household balances) is capped at DEP_PASS_BP of the interest
 ## the bank earned that day: a monopoly bank cannot pay out more than its loans earn, so the charter's large deposit
 ## float (owners hold ~80 days of the town's needs) cannot bleed the bank into a permanent credit crunch.
+## The rate rule (Taylor) is ON from the charter (lead decision A); a hand-set rate (set_rate) switches it off.
+## Government bonds: the treasury pays their interest itself after its public wages (government.day_payroll_tax via
+## gov_interest_due / note_gov_interest), so interest never strands the public staff. No new government credit at or
+## above GOV_DEBT_MAX_BP of GDP (model 5.2). A debt restructuring (government) writes bonds off through write_off_gov:
+## the bank's equity takes the loss (depositors get less deposit interest, owners no dividend, credit tightens) and
+## the banking-crisis headline names the state's restructuring (news.scan_hour) when it is most of the bank's losses.
+
+const News = preload("res://sim/econ/news.gd")
 
 # --- tunables (move to defs_econ)
 const R_STAR_BP := 200               # neutral real rate (Taylor)
@@ -38,7 +46,7 @@ const DEP_PASS_BP := 9000            # deposit interest <= 90 % of the day's loa
 const LOSS_PRICE_MAX_BP := 1500      # firm loans carry the bank's loss rate (write-offs of the last 4 quarters / loans)
 
 var rate := DE.RATE_START_BP         # policy rate, bp per year
-var auto := false                    # Taylor mode
+var auto := true                     # Taylor mode (ON by default; set_rate switches it off)
 var credit_cond := DE.BP             # lending standard bp 3000..12000
 var wo_ring := PackedInt64Array()    # write-offs per quarter (4-ring)
 var wo_head := 0
@@ -54,10 +62,11 @@ var int_day := 0                     # loan interest earned since the last day c
 var refused_pq := 0                  # the same, last quarter
 var lent_pq := 0
 var int_pq := 0
+var gov_wo_total := 0                # government bonds written off in restructurings, mills (part of written_off_total)
 
 func reset() -> void:
 	rate = DE.RATE_START_BP
-	auto = false
+	auto = true
 	credit_cond = DE.BP
 	wo_ring = F.zeros(4)
 	wo_head = 0
@@ -73,20 +82,29 @@ func reset() -> void:
 	refused_pq = 0
 	lent_pq = 0
 	int_pq = 0
+	gov_wo_total = 0
 
 func rate_bp() -> int:
 	return rate
 
-## The player's rate decision (an official's goes the same way, cause OFFICIAL).
+## The player's rate decision (an official's goes the same way, cause OFFICIAL). A hand-set rate switches the rule
+## off (lead decision A): the meeting then leaves the rate where it was set.
 func set_rate(bp: int, cause: int = DE.Cause.PLAYER) -> void:
+	set_rate_auto(false, cause)
 	var old := rate
 	rate = clampi(bp, 0, DE.RATE_MAX_BP)
 	if rate != old:
 		last_cause = cause
 		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, cause, rate - old, old, rate)
 
-func set_rate_auto(on: bool) -> void:
+## The rate rule on / off (news POLICY_CHANGE POL_RATE_AUTO on a change, a = 1 on / 0 off).
+func set_rate_auto(on: bool, cause: int = DE.Cause.PLAYER) -> void:
+	if on == auto:
+		return
 	auto = on
+	var e = econ()
+	if e != null:
+		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_RATE_AUTO, cause, 0, 1 if on else 0, rate)
 
 ## Lend up to amt to account acct within its credit limit (ledger.lend mints it). Returns the amount lent.
 func lend_to(acct: int, amt: int, cause: int) -> int:
@@ -162,14 +180,7 @@ func day_close(_d: int) -> void:
 		target -= 2 * maxi(0, F.ratio_bp(loans, money) - LTM_SOFT_BP)
 	target = clampi(target, COND_MIN, COND_MAX)
 	credit_cond = clampi(F.ema(credit_cond, target, COND_EMA_BP), COND_MIN, COND_MAX)
-	# The treasury's bonds pay interest daily (the treasury may overdraw; its debt policy is L4's).
-	var gl: int = lg.loan(DE.ACC_GOV)
-	if gl > 0:
-		var due: int = F.muldiv(gl, loan_rate_bp(DE.ACC_GOV), DE.BP * DE.YEAR_DAYS)
-		if due > 0:
-			lg.transfer(DE.ACC_GOV, DE.ACC_BANK, due, DE.Tag.INTEREST_LOAN, DE.Cause.RATE)
-			int_q += due
-			int_day += due
+	# The treasury's bonds: it pays their interest itself, after its public wages (gov.day_payroll_tax, slot 5).
 	# Deposit interest on positive household deposits, split by balance, capped by the day's interest income.
 	var dr: int = dep_rate_bp()
 	var income: int = int_day * dep_pass_bp() / DE.BP
@@ -208,12 +219,12 @@ func to_dict() -> Dictionary:
 	return {"rate": rate, "auto": auto, "credit_cond": credit_cond, "wo_ring": F.unpack(wo_ring), "wo_head": wo_head,
 		"wo_mark": wo_mark, "last_infl": last_infl, "last_gap": last_gap, "last_target": last_target,
 		"last_cause": last_cause, "refused_q": refused_q, "lent_q": lent_q, "int_q": int_q, "int_day": int_day, "refused_pq": refused_pq,
-		"lent_pq": lent_pq, "int_pq": int_pq}
+		"lent_pq": lent_pq, "int_pq": int_pq, "gov_wo_total": gov_wo_total}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
 	rate = int(d.get("rate", rate))
-	auto = bool(d.get("auto", false))
+	auto = bool(d.get("auto", true))
 	credit_cond = int(d.get("credit_cond", credit_cond))
 	wo_ring = F.pack(d.get("wo_ring", []), 4)
 	wo_head = int(d.get("wo_head", 0))
@@ -229,6 +240,7 @@ func from_dict(d: Dictionary) -> void:
 	refused_pq = int(d.get("refused_pq", 0))
 	lent_pq = int(d.get("lent_pq", 0))
 	int_pq = int(d.get("int_pq", 0))
+	gov_wo_total = int(d.get("gov_wo_total", 0))
 
 func snapshot_part() -> Dictionary:
 	return {"rate_bp": rate, "auto": auto, "credit_cond": credit_cond, "equity": equity(), "loans_firm": loans_firm(),
@@ -285,6 +297,26 @@ func charge_interest(acct: int) -> int:
 func project_limit(capex: int) -> int:
 	return maxi(0, capex) * LTV_PROJ_BP / DE.BP * credit_cond / DE.BP
 
+## Interest due today on the government's bonds (policy rate + the debt premium), mills.
+func gov_interest_due() -> int:
+	var gl: int = econ().ledger.loan(DE.ACC_GOV)
+	return F.muldiv(gl, loan_rate_bp(DE.ACC_GOV), DE.BP * DE.YEAR_DAYS) if gl > 0 else 0
+
+## The treasury paid amt of bond interest (it moved the money itself): count it as the bank's interest income.
+func note_gov_interest(amt: int) -> void:
+	if amt > 0:
+		int_q += amt
+		int_day += amt
+
+## Debt restructuring (government): write amt of the state's bonds off. I1 holds (ledger.write_off: the money stays
+## in circulation, written_off_total rises), the bank's equity falls by the amount. The sovereign loss is kept out of
+## the firm-loan loss rate (loss_bp prices firm risk; the equity hit already tightens credit). Returns the amount.
+func write_off_gov(amt: int, cause: int) -> int:
+	var x: int = econ().ledger.write_off(DE.ACC_GOV, amt, cause)
+	wo_mark += x
+	gov_wo_total += x
+	return x
+
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L3b.
 ## Annual loan rate this borrower would pay now (policy rate + spread / gov premium), bp.
 func loan_rate_bp(acct: int) -> int:
@@ -314,6 +346,14 @@ func _gdp() -> int:
 func _debt_gdp_bp() -> int:
 	return F.ratio_bp(econ().ledger.loan(DE.ACC_GOV), maxi(1, _gdp()))
 
+## Government debt / GDP, bp (GDP = stats' GDP_Y; half the money stock until the first GDP reading).
+func debt_gdp_bp() -> int:
+	return _debt_gdp_bp()
+
+## GDP the bank measures debt against, mills.
+func gdp_base() -> int:
+	return _gdp()
+
 ## How much more the bank would lend this borrower now, mills (0 = no credit).
 func credit_limit(acct: int) -> int:
 	var e = econ()
@@ -331,10 +371,8 @@ func credit_limit(acct: int) -> int:
 		var max_debt: int = (F.mulbp(col, LTV_BP) + maxi(0, e.firms.profit_ema[fid]) * PROFIT_DAYS) * credit_cond / DE.BP
 		lim = max_debt - lg.loan(acct)
 	elif acct == DE.ACC_GOV:
-		if _debt_gdp_bp() > GOV_DEBT_MAX_BP:
-			return 0
-		var base: int = maxi(e.stats.indicator(DE.Ind.GDP_Y), _money(lg) / 2)
-		lim = base * 3 / 2 - lg.loan(DE.ACC_GOV)
+		# Model 5.2: at or above GOV_DEBT_MAX_BP of GDP the bank buys no new bonds (the treasury prorates its payroll).
+		lim = F.mulbp(_gdp(), GOV_DEBT_MAX_BP) - lg.loan(DE.ACC_GOV)
 	return clampi(lim, 0, room)
 
 ## Bank equity, mills (derived: bal(BANK) minus the losses written off; ECON_CONTRACT 9).

@@ -5,7 +5,9 @@ extends "res://sim/econ/econ_module.gd"
 ## RECESSION / RECOVERY / INFLATION / DEFLATION are logged by L2's stats (edge-triggered: a = GDP_Y or CPI, b = 0,
 ## mag_bp = the growth or inflation rate); scan_hour does not log them again. It logs FIN_CRISIS (subject 0 = banking
 ## crisis: a = bank equity, b = credit conditions bp; 1 = fiscal crisis, the state is in arrears: a = mills owed,
-## b = government debt; 2 / 3 = that crisis is over), once per episode with hysteresis.
+## b = government debt; 2 / 3 = that crisis is over), once per episode with hysteresis. A banking crisis whose losses
+## are mostly the state's restructured bonds (bank.gov_wo_total) gives cause POLICY (the state's decision), else
+## BANKRUPTCY (firm write-offs) or CREDIT_TIGHT.
 
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -118,7 +120,7 @@ func _importance(slot: int) -> int:
 			if absi(ring[j + 5]) >= LAYOFF_BIG_BP:
 				imp = 2
 		DE.NewsKind.POLICY_CHANGE:
-			if ring[j + 3] == POL_ARREARS and ring[j + 6] > 0:
+			if (ring[j + 3] == POL_ARREARS and ring[j + 6] > 0) or ring[j + 3] == POL_RESTRUCTURE:
 				imp = 3
 	return clampi(imp, 1, 3)
 
@@ -138,6 +140,8 @@ func scan_hour(h: int) -> void:
 	if fin & 1 == 0 and (eq < 0 or cc <= CRUNCH_ON_BP):
 		fin |= 1
 		var why := DE.Cause.BANKRUPTCY if eq < 0 and e.ledger.written_off_total > 0 else DE.Cause.CREDIT_TIGHT
+		if eq < 0 and int(bk.gov_wo_total) * 2 > int(e.ledger.written_off_total):
+			why = DE.Cause.POLICY
 		self.log(DE.NewsKind.FIN_CRISIS, 0, why, cc - DE.BP, eq, cc)
 	elif fin & 1 != 0 and eq >= 0 and cc >= CRUNCH_OFF_BP:
 		fin &= ~1
@@ -187,9 +191,11 @@ const POL_RATE_AUTO := 8     # a = 1 on / 0 off
 const POL_PROJECT := 9       # a = pid, b = 1 approved / 0 refused
 const POL_DIRECTIVE := 10    # a = fid, b = firms.DIR_*
 const POL_ARREARS := 11      # a = mills unpaid, b = DE.Tag of the bill (the state could not pay); a = 0: cleared
-const POL_BORROW := 12       # a = mills borrowed, b = debt after; a < 0: the debt was paid off (a = last repayment)
+const POL_BORROW := 12       # a = mills borrowed (the state went into debt, or a quarter's net bonds turned to
+                             # deficits), < 0 = repaid (surpluses repay); b = debt after (0: the debt is paid off)
+const POL_RESTRUCTURE := 13  # a = mills written off (bonds + unpaid interest), b = debt after (government._restructure)
 const POL_IDS := ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy", "zone", "auto_award", "rate_auto",
-	"project", "directive", "arrears", "borrow"]
+	"project", "directive", "arrears", "borrow", "restructure"]
 
 ## Text of one record dict (8.1) from the kind's template, with names (firms.name_of, currency.format...).
 func text_of(rec: Dictionary) -> String:
@@ -336,9 +342,13 @@ func _policy_text(s: int, a: int, b: int, c: String) -> String:
 				return "The treasury pays %s in full again." % _tag(b)
 			return "The treasury could not pay %s of %s: the bank would not lend enough; %s." % [_money(a), _tag(b), c]
 		POL_BORROW:
-			if a < 0:
+			if a <= 0 and b == 0:
 				return "The state paid off its debt."
+			if a < 0:
+				return "The state is repaying its debt: %s repaid (debt now %s): %s." % [_money(-a), _money(b), c]
 			return "The state borrowed %s from the bank (debt now %s): %s." % [_money(a), _money(b), c]
+		POL_RESTRUCTURE:
+			return "The state restructured its debt: the bank wrote off %s (debt now %s): %s." % [_money(a), _money(b), c]
 	return "Policy changed: %s." % c
 
 # --- Text helpers ----------------------------------------------------------------------------------------------------
@@ -400,6 +410,8 @@ func _tag(t: int) -> String:
 			return "reserve purchases"
 		DE.Tag.SUBSIDY:
 			return "subsidies"
+		DE.Tag.INTEREST_LOAN:
+			return "interest on its bonds"
 	return String(DE.TAG_IDS[t]).replace("_", " ") if t >= 0 and t < DE.TAG_IDS.size() else "its bills"
 
 ## "40 planks" / "a new sawmill" for contract cid (or "#cid" once it is gone from the list).
