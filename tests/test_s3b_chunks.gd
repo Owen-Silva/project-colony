@@ -129,8 +129,8 @@ func test_s3b_deposit_names_match_industry_draw(t) -> void:
 	t.check(bad == 0, "%d deposit names differ from IndustryDraw.deposit_sprite / have no art" % bad)
 	r.free()
 
-## The cobble pattern tiles: its left column continues its right one (joints and stones line up), and
-## it is deterministic.
+## The paving pattern tiles: its left column continues its right one (joints and stones line up), and
+## it is deterministic; the edge atlas has a cell for every neighbour shape (the fully inside one none).
 func test_s3b_cobble_pattern_tiles(t) -> void:
 	var a: Image = ChunkRenderer._cobble_image()
 	var b: Image = ChunkRenderer._cobble_image()
@@ -141,6 +141,8 @@ func test_s3b_cobble_pattern_tiles(t) -> void:
 		if a.get_pixel(0, y).is_equal_approx(a.get_pixel(a.get_width() - 1, y)):
 			joints += 1
 	t.check(joints < a.get_height(), "pattern edge columns identical everywhere (no stones across the wrap?)")
+	var es: Array = ChunkRenderer._edge_slots()    # every neighbour shape has a cell in the 8x6 edge atlas block
+	t.check(es[1].size() <= 48 and es[0][255] == -1 and es[0][0] >= 0 and es[0][2] != es[0][8], "edge slots %d" % es[1].size())
 
 ## A chunk holding a deposit gets a visible deposit layer with one decal per deposit tile in the chunk
 ## (bare renderer: no colony, nothing used up); cliff clipping only below a mountain; a deposit-free chunk
