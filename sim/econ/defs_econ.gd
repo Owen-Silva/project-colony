@@ -1,0 +1,371 @@
+extends RefCounted
+## Economy definitions and every economy tunable in one place (model sections 2, 3, 6, 8).
+## Values marked (unsure) are starting points for the harness tuning round; never hand-tune them elsewhere.
+## Goods map onto Defs.RES_IDS by id string (works with 11 or 15 stage resources) plus econ-only goods.
+
+const Defs = preload("res://sim/defs.gd")
+
+# --- Time (model 2) ------------------------------------------------------------------------------------------
+const HOUR_TICKS := 750                 # Defs.DAY_TICKS / 24: one econ hour = 25 real s at 1x
+const SLOTS := 8                        # an hour's work is sliced over ticks 0..7 of the hour
+const HOURS_PER_DAY := 24
+const QUARTER_DAYS := 3
+const YEAR_DAYS := 12                   # (unsure) 12 days = 2 real hours at 1x
+const HOURS_PER_QUARTER := HOURS_PER_DAY * QUARTER_DAYS          # 72
+const HOURS_PER_YEAR := HOURS_PER_DAY * YEAR_DAYS                # 288
+
+# --- Money -----------------------------------------------------------------------------------------------------
+const MILLS := 1000                     # mills per coin
+const BP := 10000
+const MONEY_LIMIT := 9007199254740992   # 2^53: every balance, loan and total stays below (JSON-safe)
+const PRICE_MIN := 100                  # cheap goods stay >= 100 mills so a 1 % step is >= 1
+const MAX_DAILY_MONEY := 1000000000     # command validator ceiling for per-day amounts (1M coins)
+
+# --- Ledger accounts (model 2) --------------------------------------------------------------------------------
+const ACC_GOV := 0
+const ACC_BANK := 1
+const ACC_HH := 2                       # + class (2..5)
+const ACC_EXCH := 6                     # exchange settlement
+const ACC_FOREIGN := 7                  # outside world (imports/exports); may go negative = net foreign claims
+const ACC_FX := 8                       # + k, 8 slots (stage 6)
+const FX_SLOTS := 8
+const ACC_OFFICIAL := 16                # + role index (DE.ROLE_IDS): an official's personal account (salary, skims)
+const OFFICIAL_SLOTS := 32
+const ACC_FIRM := 48                    # + fid
+const ACC_FIXED := 48                   # accounts below this always exist
+const JOURNAL_CAP := 1024               # ledger journal ring (view/debug only, never saved)
+
+## Flow periods for ledger.flow(tag, period).
+const PER_DAY := 0
+const PER_PREV_DAY := 1
+const PER_QUARTER := 2
+const PER_PREV_QUARTER := 3
+const PER_YEAR := 4
+const PER_PREV_YEAR := 5
+const PER_COUNT := 6
+
+## Ledger tags: every money move has one. Direction is fixed by the tag (e.g. TAX_* always payer -> GOV).
+enum Tag { CHARTER, LEND, REPAY, WRITE_OFF, INTEREST_LOAN, INTEREST_DEP, WAGE, WAGE_PUBLIC, BENEFIT,
+	TAX_INCOME, TAX_PROFIT, TAX_SALES, TAX_LAND, SALE_CONSUMER, SALE_B2B, SALE_GOV, SALE_EXPORT, IMPORT,
+	STATE_SALE, STATE_BUY, CONSTRUCTION, CAPEX, CONTRACT_PAY, CONTRACT_PENALTY, SUBSIDY, DIVIDEND,
+	SHARE_TRADE, EQUITY_IN, LIQUIDATION, RENT, FX, MISC, OFFICIAL_SALARY, CORRUPTION, SEIZURE }
+const TAG_IDS := ["charter", "lend", "repay", "write_off", "interest_loan", "interest_dep", "wage", "wage_public",
+	"benefit", "tax_income", "tax_profit", "tax_sales", "tax_land", "sale_consumer", "sale_b2b", "sale_gov",
+	"sale_export", "import", "state_sale", "state_buy", "construction", "capex", "contract_pay", "contract_penalty",
+	"subsidy", "dividend", "share_trade", "equity_in", "liquidation", "rent", "fx", "misc",
+	"official_salary", "corruption", "seizure"]
+const TAG_COUNT := 35
+## Officials' money (L7): OFFICIAL_SALARY GOV -> ACC_OFFICIAL+role; CORRUPTION = a skim or bribe into an official's
+## account (from GOV, a contract payment or a favoured firm), its cause = the decision it rode on; SEIZURE = recovered
+## money when one is caught (ACC_OFFICIAL+role -> GOV). Ordinary transfers, so skimming is conserved and traceable.
+
+## Causes: why a thing moved. Every news.log / cap change / price move carries one.
+enum Cause { NONE, DEMAND_UP, DEMAND_DOWN, SHORTAGE, GLUT, INPUT_COST, WAGE_COST, RATE, TAX, GOV_SPEND, GOV_CUT,
+	CREDIT_TIGHT, CREDIT_EASY, FIRE, STORM, RAID, DEPLETION, TECH, POP_GROWTH, POP_DECLINE, TRADE, BANKRUPTCY,
+	COMPETITION, POLICY, CHARTER, CONTRACT, EARNINGS, CONTROL, POWER, MIGRATION, PLAYER, SUBSISTENCE, OFFICIAL,
+	CORRUPTION }
+const CAUSE_IDS := ["none", "demand_up", "demand_down", "shortage", "glut", "input_cost", "wage_cost", "rate", "tax",
+	"gov_spend", "gov_cut", "credit_tight", "credit_easy", "fire", "storm", "raid", "depletion", "tech", "pop_growth",
+	"pop_decline", "trade", "bankruptcy", "competition", "policy", "charter", "contract", "earnings", "control",
+	"power", "migration", "player", "subsistence", "official", "corruption"]
+const CAUSE_COUNT := 34
+
+## News / cause-log record kinds (ECON_CONTRACT 8.1).
+enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOTHBALL, FIRM_DISTRESS, FIRM_BANKRUPT,
+	HIRE, LAYOFF, RATE_CHANGE, TAX_CHANGE, POLICY_CHANGE, SHOCK, CONTRACT_POSTED, CONTRACT_AWARDED, CONTRACT_DONE,
+	CONTRACT_FAILED, LISTING, STOCK_MOVE, CONTROL_STAKE, PRIVATIZED, NATIONALIZED, RECESSION, RECOVERY, INFLATION,
+	DEFLATION, FIN_CRISIS, MIGRATION, EXCHANGE_OPEN, OFFICIAL_HIRED, OFFICIAL_FIRED, OFFICIAL_DECISION,
+	OFFICIAL_CAUGHT, INVESTIGATION }
+const NEWS_IDS := ["charter", "price_move", "wage_move", "firm_open", "firm_expand", "firm_mothball", "firm_distress",
+	"firm_bankrupt", "hire", "layoff", "rate_change", "tax_change", "policy_change", "shock", "contract_posted",
+	"contract_awarded", "contract_done", "contract_failed", "listing", "stock_move", "control_stake", "privatized",
+	"nationalized", "recession", "recovery", "inflation", "deflation", "fin_crisis", "migration", "exchange_open",
+	"official_hired", "official_fired", "official_decision", "official_caught", "investigation"]
+const NEWS_RING := 512                  # saved cause/news ring entries
+const NEWS_FIELDS := 8                  # [seq, h, kind, subject, cause, mag_bp, a, b]
+
+## Indicators (econ.indicator(id), snapshot "ind").
+enum Ind { GDP_Y, GDP_GROWTH_BP, CPI, INFL_BP, U_BP, RATE_BP, TREASURY, GOV_DEBT, MONEY, FIRMS, BANKRUPT_Y,
+	DEBT_GDP_BP, STOCK_INDEX, WAGE_INDEX, POP }
+const IND_IDS := ["gdp_y", "gdp_growth_bp", "cpi", "infl_bp", "u_bp", "rate_bp", "treasury", "gov_debt", "money",
+	"firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop"]
+const IND_COUNT := 15
+const INDEX_BASE := 10000               # CPI / wage index / stock index base value
+
+## Exogenous shocks pushed by the colony (econ.push_shock); each is logged with its cause.
+const SHOCK_FIRE := 0
+const SHOCK_STORM := 1
+const SHOCK_RAID := 2
+const SHOCK_DEPLETION := 3
+const SHOCK_TECH := 4
+const SHOCK_POP := 5
+const SHOCK_CAUSE := [Cause.FIRE, Cause.STORM, Cause.RAID, Cause.DEPLETION, Cause.TECH, Cause.POP_GROWTH]
+
+## Hash namespaces (F.hash3(seed, id, NS_*)): one per use so traits, names and headlines never correlate.
+const NS_FIRM_TRAIT := 101
+const NS_FIRM_RISK := 102
+const NS_NAME := 103
+const NS_HEADLINE := 104
+const NS_CURRENCY := 105
+const NS_OFFICIAL := 106
+
+# --- Officials (DESIGN "Officials (optional)"; L7) -------------------------------------------------------------
+## Each role owns the econ_* command types listed in "cmds". While a role is filled, the player's commands of those
+## types are refused (fire the official to take control back) and the official issues them instead through
+## econ.apply_official(role, cmd). Roles with no commands yet act through later stages (stage 5/6) or non-econ systems.
+## "goods" narrows a command to some goods (the food minister only owns reserves of food-chain goods).
+const ROLES := [
+	{"id": "governor", "name": "Central bank governor", "cmds": ["econ_set_rate", "econ_set_rate_auto"], "stage": 4},
+	{"id": "finance", "name": "Finance minister", "cmds": ["econ_set_tax"], "stage": 4},
+	{"id": "works", "name": "Works minister", "cmds": ["econ_post_contract", "econ_award", "econ_auto_award", "econ_cancel_contract"], "stage": 4},
+	{"id": "labour", "name": "Labour minister", "cmds": ["econ_set_min_wage", "econ_set_benefit", "econ_set_pub_wage", "econ_set_jobs"], "stage": 4},
+	{"id": "trade", "name": "Trade minister", "cmds": [], "stage": 6},
+	{"id": "planning", "name": "Planning and housing minister", "cmds": ["econ_zone_paint", "econ_approve_project"], "stage": 4},
+	{"id": "energy", "name": "Energy minister", "cmds": [], "stage": 4},
+	{"id": "industry", "name": "Industry and research minister", "cmds": ["econ_set_subsidy"], "stage": 4},
+	{"id": "food", "name": "Agriculture and food minister", "cmds": ["econ_set_reserve"], "goods": ["food", "wheat", "flour", "bread", "meat"], "stage": 4},
+	{"id": "transport", "name": "Transport minister", "cmds": [], "stage": 4},
+	{"id": "fund", "name": "Sovereign fund manager", "cmds": ["econ_buy_shares", "econ_sell_shares"], "stage": 4},
+	{"id": "regulator", "name": "Markets regulator", "cmds": [], "stage": 4},
+	{"id": "anticorruption", "name": "Anti-corruption chief", "cmds": [], "stage": 4},
+	{"id": "statistics", "name": "Statistics chief", "cmds": [], "stage": 4},
+	{"id": "defence", "name": "Defence minister", "cmds": [], "stage": 5},
+	{"id": "foreign", "name": "Foreign minister", "cmds": [], "stage": 6},
+]
+const ROLE_IDS := ["governor", "finance", "works", "labour", "trade", "planning", "energy", "industry", "food",
+	"transport", "fund", "regulator", "anticorruption", "statistics", "defence", "foreign"]
+const ROLE_COUNT := 16
+const CANDIDATES_PER_ROLE := 3          # (unsure) shortlist size on the officials screen
+
+# --- Households (model 3.2) ------------------------------------------------------------------------------------
+enum Cls { LAB, SKL, PRO, OWN }
+const CLS_COUNT := 4
+const WORK_CLS := 3                     # LAB, SKL, PRO hold jobs; OWN lives on capital income
+const CLS_IDS := ["lab", "skl", "pro", "own"]
+const CLS_NAMES := ["Labour", "Skilled", "Professional", "Owners"]
+const CLS_WAGE_MULT_BP := [10000, 18000, 30000, 0]
+const OWN_SHARE_BP := 200               # owners = 2 % of pop at the charter
+const PARTICIPATION_BP := 5500          # labour force share at the charter; moves 4500..7500 with real wages
+const PARTICIPATION_MIN_BP := 4500
+const PARTICIPATION_MAX_BP := 7500
+const WAGE_LAB_START := 12000           # (unsure) mills/day: labour-class market wage guess at the charter
+const POP_MAX_DAILY_BP := 200           # migration/births bounded +-2 %/day
+
+# --- Needs (model 3.1): tier t is bought only after tiers < t are funded --------------------------------------
+## Per capita per day in milli-units. Meal goods are substitutes (cheapest meal first) using Defs.MEAL_VALUE.
+const NEEDS := [
+	{"tier": 1, "need": "meals", "goods": ["food", "meat", "bread"], "per_cap_mu": 3000, "meals": true},
+	{"tier": 2, "need": "shelter", "goods": ["shelter"], "per_cap_mu": 1000, "meals": false},
+	{"tier": 2, "need": "clothing", "goods": ["cloth"], "per_cap_mu": 250, "meals": false},
+	{"tier": 3, "need": "household", "goods": ["household"], "per_cap_mu": 100, "meals": false},
+	{"tier": 4, "need": "luxury", "goods": ["luxury"], "per_cap_mu": 50, "meals": false},
+	{"tier": 4, "need": "leisure", "goods": ["leisure"], "per_cap_mu": 200, "meals": false},
+]
+const TIERS := 4
+const RETAIL_MARGIN_BP := 1800          # households pay price * (1 + margin) on tier 1-4 goods
+const SAT_EMA_BP := 3333                # satisfaction EMA over ~3 days
+
+# --- Goods (model 3.1): stage resources first (Defs.RES_IDS ids), then econ-only goods ------------------------
+## chain: 0 raw, 1 intermediate, 2 final, 3 service. base: fallback price in mills when no sector derives one (unsure).
+const GOOD_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone",
+	"coal", "iron_ore", "iron", "parts", "household", "luxury", "shelter", "constr", "retail", "leisure"]
+const GOOD_NAMES := ["Logs", "Stone", "Food", "Planks", "Wheat", "Flour", "Bread", "Wool", "Cloth", "Meat", "Cut stone",
+	"Coal", "Iron ore", "Iron", "Parts", "Household goods", "Luxury goods", "Housing", "Construction", "Retail",
+	"Leisure"]
+const GOOD_CHAIN := [0, 0, 0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 0, 1, 2, 2, 2, 3, 3, 3, 3]
+const GOOD_SERVICE := [false, false, false, false, false, false, false, false, false, false, false,
+	false, false, false, false, false, false, true, true, true, true]
+const GOOD_BASE := [300, 300, 300, 250, 250, 300, 600, 300, 900, 600, 900,
+	400, 400, 1200, 3000, 6000, 15000, 2000, 1500, 500, 1200]
+const G := 21
+const MARKUP_BP := 2000                 # base price = (labour + materials) * 1.2 (model 11.1)
+
+## Market order categories (demand_cat[g][5]).
+const CAT_HOUSEHOLD := 0
+const CAT_INPUT := 1
+const CAT_CONSTRUCTION := 2
+const CAT_GOV := 3
+const CAT_EXPORT := 4
+const CAT_COUNT := 5
+
+# --- Zones (model 7.2) -----------------------------------------------------------------------------------------
+const Z_NONE := 0
+const Z_RES := 1
+const Z_COM := 2
+const Z_IND := 3
+const Z_FARM := 4
+const Z_COUNT := 5
+const Z_IDS := ["none", "res", "com", "ind", "farm"]
+const ZONE_PAINT_MAX := 4096            # tiles per zone_paint command
+
+# --- Firms (model 3.3) -----------------------------------------------------------------------------------------
+const FS_FREE := 0
+const FS_BUILDING := 1
+const FS_ACTIVE := 2
+const FS_MOTHBALL := 3
+const FS_DISTRESS := 4
+const FS_LIQUIDATING := 5
+const FS_IDS := ["free", "building", "active", "mothball", "distress", "liquidating"]
+const MAX_INPUTS := 3                   # input slots per firm (inv_in is flat fid * MAX_INPUTS + k)
+const LEVEL_MULT := [1, 4, 12, 30, 60]  # (unsure) jobs/output/capex multiple by level 1..5
+const TRAIT_EFF_MIN := 8500
+const TRAIT_EFF_MAX := 11500
+const INPUT_COVER_DAYS := 8
+const FIRMS_CAP_START := 64             # SoA arrays grow by doubling
+
+## Sector table (model 3.1). kind = Defs building kind (or econ-only kind), out = good id, inputs = [[good id, mu per
+## unit out]], jobs = workers at level 1, cls_bp = job mix [LAB, SKL, PRO], upd = units per worker-day fallback when the
+## building has no Defs recipe (recipe buildings derive it: DAY_TICKS * out_n / ticks), build_h = build hours.
+const SECTORS := [
+	{"kind": "woodcutter", "out": "logs", "in": [], "jobs": 2, "cls_bp": [10000, 0, 0], "upd": 40, "build_h": 24, "zone": Z_IND, "deposit": false},
+	{"kind": "quarry", "out": "stone", "in": [], "jobs": 2, "cls_bp": [10000, 0, 0], "upd": 40, "build_h": 30, "zone": Z_IND, "deposit": true},
+	{"kind": "forager", "out": "food", "in": [], "jobs": 2, "cls_bp": [10000, 0, 0], "upd": 40, "build_h": 20, "zone": Z_FARM, "deposit": false},
+	{"kind": "farm", "out": "wheat", "in": [], "jobs": 2, "cls_bp": [10000, 0, 0], "upd": 50, "build_h": 24, "zone": Z_FARM, "deposit": false},
+	{"kind": "ranch", "out": "wool", "in": [], "jobs": 2, "cls_bp": [10000, 0, 0], "upd": 20, "build_h": 30, "zone": Z_FARM, "deposit": false},
+	{"kind": "butcher", "out": "meat", "in": [], "jobs": 2, "cls_bp": [8000, 2000, 0], "upd": 20, "build_h": 30, "zone": Z_FARM, "deposit": false},
+	{"kind": "sawmill", "out": "planks", "in": [["logs", 500]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 60, "build_h": 36, "zone": Z_IND, "deposit": false},
+	{"kind": "mill", "out": "flour", "in": [["wheat", 1000]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 60, "build_h": 36, "zone": Z_IND, "deposit": false},
+	{"kind": "bakery", "out": "bread", "in": [["flour", 1000]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 60, "build_h": 36, "zone": Z_COM, "deposit": false},
+	{"kind": "weaver", "out": "cloth", "in": [["wool", 2000]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 30, "build_h": 30, "zone": Z_IND, "deposit": false},
+	{"kind": "mason", "out": "cut_stone", "in": [["stone", 2000]], "jobs": 2, "cls_bp": [5000, 5000, 0], "upd": 30, "build_h": 30, "zone": Z_IND, "deposit": false},
+	{"kind": "mine", "out": "iron_ore", "in": [], "jobs": 3, "cls_bp": [9000, 1000, 0], "upd": 20, "build_h": 48, "zone": Z_IND, "deposit": true},
+	{"kind": "coal_mine", "out": "coal", "in": [], "jobs": 3, "cls_bp": [9000, 1000, 0], "upd": 20, "build_h": 48, "zone": Z_IND, "deposit": true},
+	{"kind": "smelter", "out": "iron", "in": [["iron_ore", 2000], ["coal", 1000]], "jobs": 2, "cls_bp": [3000, 7000, 0], "upd": 10, "build_h": 48, "zone": Z_IND, "deposit": false},
+	{"kind": "machine_shop", "out": "parts", "in": [["iron", 1000]], "jobs": 2, "cls_bp": [0, 8000, 2000], "upd": 5, "build_h": 60, "zone": Z_IND, "deposit": false},
+	{"kind": "workshop", "out": "household", "in": [["planks", 1000], ["cloth", 1000]], "jobs": 3, "cls_bp": [3000, 7000, 0], "upd": 4, "build_h": 40, "zone": Z_IND, "deposit": false},
+	{"kind": "atelier", "out": "luxury", "in": [["parts", 1000], ["cloth", 1000]], "jobs": 3, "cls_bp": [0, 7000, 3000], "upd": 2, "build_h": 60, "zone": Z_COM, "deposit": false},
+	{"kind": "housing", "out": "shelter", "in": [], "jobs": 1, "cls_bp": [10000, 0, 0], "upd": 30, "build_h": 48, "zone": Z_RES, "deposit": false},
+	{"kind": "builder", "out": "constr", "in": [], "jobs": 6, "cls_bp": [7000, 3000, 0], "upd": 8, "build_h": 20, "zone": Z_IND, "deposit": false},
+	{"kind": "shop", "out": "retail", "in": [], "jobs": 3, "cls_bp": [7000, 3000, 0], "upd": 100, "build_h": 30, "zone": Z_COM, "deposit": false},
+	{"kind": "tavern", "out": "leisure", "in": [], "jobs": 3, "cls_bp": [8000, 2000, 0], "upd": 15, "build_h": 30, "zone": Z_COM, "deposit": false},
+]
+
+# --- Government and bank (model 3.4) ---------------------------------------------------------------------------
+const TAX_WHICH := ["income", "profit", "sales", "land"]
+const TAX_CAP_BP := [6000, 5000, 3000, 500]
+const TAX_START_BP := [1500, 2000, 500, 50]          # (unsure)
+const TAX_INCOME_CLS_START_BP := [1000, 1500, 2500, 3000]   # progressive by default (unsure)
+const RATE_START_BP := 400              # policy rate at the charter (unsure)
+const RATE_MAX_BP := 5000
+const SUBSIDY_MAX_BP := 5000
+const BENEFIT_START_BP := 4000          # unemployment benefit = 40 % of the labour wage (ON at charter)
+const CHARTER_GOV_DAYS := 60            # treasury grant = 60 days of public payroll
+const CHARTER_OWN_DAYS := 40            # owners = 40 days of tier 1-3 needs for the whole pop, x 2
+const CHARTER_OWN_MULT := 2
+const CHARTER_HH_DAYS := 5              # each working class = 5 days of subsistence for its members
+
+## Public-job class mix for stage 1-3 buildings that are not in SECTORS (storage, research...).
+const PUBLIC_DEFAULT_CLS_BP := [7000, 3000, 0]
+
+# --- Lookups -----------------------------------------------------------------------------------------------------
+
+static func good(id: String) -> int:
+	return GOOD_IDS.find(id)
+
+## Defs resource index of good g, or -1 if this build has no such stage resource (e.g. coal before stage 3).
+static func res_of(g: int) -> int:
+	if g < 0 or g >= G:
+		return -1
+	return Defs.RES_IDS.find(GOOD_IDS[g])
+
+## Econ good index of Defs resource r, or -1.
+static func good_of_res(r: int) -> int:
+	if r < 0 or r >= Defs.RES_IDS.size():
+		return -1
+	return GOOD_IDS.find(Defs.RES_IDS[r])
+
+static func sector(kind: String) -> int:
+	for i in SECTORS.size():
+		if SECTORS[i].kind == kind:
+			return i
+	return -1
+
+## Goods in chain order (raw -> intermediate -> final -> services), ties by index. Fixed, so computed once per call site.
+static func chain_order() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c in 4:
+		for g in G:
+			if GOOD_CHAIN[g] == c:
+				out.append(g)
+	return out
+
+## Units one worker makes per day in sector si: from the Defs recipe when the building has one, else the table.
+static func units_per_worker_day(si: int) -> int:
+	var s: Dictionary = SECTORS[si]
+	var b = Defs.BUILDINGS.get(s.kind)
+	if typeof(b) == TYPE_DICTIONARY and typeof(b.get("recipe")) == TYPE_DICTIONARY:
+		var rc: Dictionary = b.recipe
+		var ticks := int(rc.get("ticks", 0))
+		if ticks > 0:
+			return maxi(1, Defs.DAY_TICKS * int(rc.get("out_n", 1)) / ticks)
+	return int(s.upd)
+
+## Inputs of sector si as [[good, mu per unit out]]: from the Defs recipe (single input) when there is one.
+static func sector_inputs(si: int) -> Array:
+	var s: Dictionary = SECTORS[si]
+	var b = Defs.BUILDINGS.get(s.kind)
+	if typeof(b) == TYPE_DICTIONARY and typeof(b.get("recipe")) == TYPE_DICTIONARY:
+		var rc: Dictionary = b.recipe
+		var gi := good_of_res(int(rc.get("in", -1)))
+		var out_n := maxi(1, int(rc.get("out_n", 1)))
+		if gi >= 0:
+			return [[gi, int(rc.get("in_n", 1)) * 1000 / out_n]]
+	var out: Array = []
+	for pair in s["in"]:
+		out.append([good(pair[0]), int(pair[1])])
+	return out
+
+## Daily wage of one worker of sector si at labour wage w_lab (mills/day), mixing classes by cls_bp.
+static func sector_wage(si: int, w_lab: int) -> int:
+	var mix: Array = SECTORS[si].cls_bp
+	var w := 0
+	for c in WORK_CLS:
+		w += int(mix[c]) * int(CLS_WAGE_MULT_BP[c]) / BP * w_lab / BP
+	return w
+
+## Base prices from valued recipes (model 11.1): (labour + materials) * (1 + MARKUP), in chain order, floored at
+## PRICE_MIN; goods no sector makes keep GOOD_BASE. Pure function of the tunables and Defs.
+static func base_prices(w_lab: int = WAGE_LAB_START) -> PackedInt64Array:
+	var p := PackedInt64Array()
+	p.resize(G)
+	for g in G:
+		p[g] = int(GOOD_BASE[g])
+	for g in chain_order():
+		var si := -1
+		for i in SECTORS.size():
+			if SECTORS[i].out == GOOD_IDS[g]:
+				si = i
+				break
+		if si < 0:
+			continue
+		var labour := sector_wage(si, w_lab) / maxi(1, units_per_worker_day(si))
+		var mat := 0
+		for pair in sector_inputs(si):
+			if int(pair[0]) >= 0:
+				mat += p[int(pair[0])] * int(pair[1]) / 1000
+		var price := (labour + mat) * (BP + MARKUP_BP) / BP
+		p[g] = maxi(PRICE_MIN, price)
+	return p
+
+## Subsistence cost per person per day at prices p (cheapest meal good, by MEAL_VALUE), in mills.
+static func subsistence_cost(p: PackedInt64Array) -> int:
+	var best := 0
+	for id in NEEDS[0].goods:
+		var g := good(id)
+		var r := res_of(g)
+		var mv: int = int(Defs.MEAL_VALUE[r]) if r >= 0 and r < Defs.MEAL_VALUE.size() else 1
+		mv = maxi(1, mv)
+		var per_meal: int = p[g] / mv
+		if best == 0 or per_meal < best:
+			best = per_meal
+	return best * int(NEEDS[0].per_cap_mu) / 1000
+
+## Cost per person per day of tiers 1..max_tier at prices p (mills), retail margin included.
+static func needs_cost(p: PackedInt64Array, max_tier: int) -> int:
+	var total := subsistence_cost(p)
+	for n in NEEDS:
+		if int(n.tier) <= 1 or int(n.tier) > max_tier:
+			continue
+		var g := good(n.goods[0])
+		total += p[g] * int(n.per_cap_mu) / 1000
+	return total * (BP + RETAIL_MARGIN_BP) / BP
