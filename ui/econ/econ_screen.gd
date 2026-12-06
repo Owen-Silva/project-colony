@@ -1,0 +1,418 @@
+extends CanvasLayer
+## The economy window (stage 4, lane econui): one key (G) opens it on the Overview tab; tabs for Taxes & levers,
+## Contracts, Businesses, Exchange, Officials and News. Every page reads only the ECON_CONTRACT section 8
+## snapshot through `source` (live sim or a fake) and acts only through Command dicts (`command` signal; main
+## enqueues them like the storage screen's). Lever ownership: submit(cmd) asks source.lever_owner(cmd) first;
+## an official's lever opens "Run by <official>. Take back control?" and yes sends CE.fire_official then the
+## command at the same tick (the queue keeps order, so the fire lands first).
+## Cost: closed = nothing (no _process; pages never update). Open = one is_same() snapshot check every
+## POLL_S; a page rewrites itself only when the snapshot instance changed. A 1 s toast watcher reads econ.h
+## (an int) and scans the news only when the hour changed, to toast big events (recession, crash, layoffs).
+## Wiring (game/main.gd): econ_screen = EconScreen.new(); add_child(econ_screen);
+##   econ_screen.command.connect(_enqueue_ui_command); econ_screen.sim_getter = func(): return sim
+##   G: econ_screen.toggle(sim). Tests/shots: econ_screen.use_fake(dict) then open(null).
+
+signal command(cmd: Dictionary)
+signal closed
+
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const P = preload("res://game/art/palette.gd")
+const EconSource = preload("res://ui/econ/econ_source.gd")
+const EconPage = preload("res://ui/econ/econ_page.gd")
+
+const PAGES := [
+	["overview", "Overview", "res://ui/econ/page_overview.gd"],
+	["levers", "Taxes & levers", "res://ui/econ/page_levers.gd"],
+	["contracts", "Contracts", "res://ui/econ/page_contracts.gd"],
+	["business", "Businesses", "res://ui/econ/page_business.gd"],
+	["exchange", "Exchange", "res://ui/econ/page_exchange.gd"],
+	["officials", "Officials", "res://ui/econ/page_officials.gd"],
+	["news", "News", "res://ui/econ/page_news.gd"],
+]
+const PANEL_ART := Vector2(632, 350)
+const POLL_S := 0.25
+const TOAST_S := 6.0
+
+var source := EconSource.new()
+var sim_getter: Callable           # main: func(): return sim (for the toast watcher while closed)
+var root: Control
+var panel: PanelContainer
+var title: Label
+var date_label: Label
+var tabs: HBoxContainer
+var tab_buttons := {}              # page id -> Button
+var pages := {}                    # page id -> page node
+var stack: Control                 # holds the pages
+var charter_box: VBoxContainer     # shown before the charter
+var status_label: Label
+var confirm: PanelContainer
+var confirm_text: Label
+var toast: PanelContainer
+var toast_label: Label
+var current := "overview"
+var polls := 0                     # snapshot checks while open (tests: 0 while closed)
+var sent: Array = []               # every command emitted (tests read it; capped)
+var _open := false
+var _snap: Dictionary = {}
+var _stale := {}                   # page id -> true when the snapshot changed since it last updated
+var _since := 0.0
+var _pending: Dictionary = {}      # command waiting on "take back control"
+var _pending_role := ""
+var _toast_t := 0.0
+var _watch_h := -1
+var _news_seq := -1
+var _watch_timer: Timer
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "EconRoot"
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _rescale())
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.55)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "EconPanel"
+	panel.theme_type_variation = &"GamePanel"
+	GameTheme.set_min(panel, PANEL_ART)
+	center.add_child(panel)
+	var col := EUI.vbox(panel, 3)
+
+	var top := EUI.hbox(col, 6)
+	title = Label.new()
+	title.text = "Economy"
+	title.theme_type_variation = &"PanelTitle"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(title)
+	date_label = EUI.note(top, "")
+	date_label.name = "Date"
+	EUI.spacer(top)
+	EUI.note(top, "G or Esc to close")
+
+	tabs = EUI.hbox(col, 2)
+	tabs.name = "Tabs"
+	for p in PAGES:
+		var b := EUI.button(tabs, String(p[1]), 16)
+		b.name = "Tab_" + String(p[0])
+		b.toggle_mode = true
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var pid: String = p[0]
+		b.pressed.connect(func(): show_page(pid))
+		tab_buttons[pid] = b
+
+	stack = Control.new()
+	stack.name = "Pages"
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(stack, EconPage.PAGE_SIZE)
+	col.add_child(stack)
+	for p in PAGES:
+		var pg = _make_page(String(p[0]), String(p[1]), String(p[2]))
+		pg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		pg.visible = false
+		stack.add_child(pg)
+		pages[String(p[0])] = pg
+	charter_box = EUI.vbox(null, 4)
+	charter_box.name = "NoCharter"
+	charter_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	charter_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	stack.add_child(charter_box)
+	var h1 := EUI.heading(charter_box, "No economy yet")
+	h1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var t1 := EUI.label(charter_box, "Money, taxes, businesses and the job market start when the camp becomes a town:\nbuild the Town Hall and sign the charter. Until then the camp shares everything, as before.")
+	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	charter_box.visible = false
+
+	status_label = EUI.note(col, "")
+	status_label.name = "Status"
+	status_label.clip_text = true
+	_build_confirm()
+	_build_toast()
+	_watch_timer = Timer.new()
+	_watch_timer.wait_time = 1.0
+	_watch_timer.autostart = true
+	_watch_timer.timeout.connect(_watch_news)
+	add_child(_watch_timer)
+	root.visible = false
+	set_process(false)
+
+func _make_page(id: String, ttl: String, path: String):
+	var pg
+	if ResourceLoader.exists(path):
+		pg = load(path).new()
+	else:
+		pg = EconPage.new()
+		EUI.label(pg, ttl + ": coming soon")
+	pg.name = "Page_" + id
+	pg.screen = self
+	pg.page_id = id
+	pg.title = ttl
+	pg.build()
+	return pg
+
+# --- Open / close / data --------------------------------------------------------------------------------------
+
+## Open on the current tab (Overview the first time). sim = the game's Sim (null with a fake).
+func open(sim = null) -> void:
+	if sim != null:
+		source.sim = sim
+	_open = true
+	root.visible = true
+	_since = 0.0
+	_snap = {}
+	for id in pages:
+		_stale[id] = true
+	set_process(true)
+	_poll()
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+	confirm.visible = false
+	_pending = {}
+	set_process(false)
+	closed.emit()
+
+func toggle(sim = null) -> void:
+	if _open:
+		close()
+	else:
+		open(sim)
+
+func is_open() -> bool:
+	return _open
+
+## Show a fake snapshot (tests, screenshots, design review). {} = back to the live sim.
+func use_fake(snap: Dictionary) -> void:
+	source.fake = snap
+	if _open:
+		_poll()
+
+func _process(delta: float) -> void:
+	if not _open:
+		return
+	_since += delta
+	if _since >= POLL_S:
+		_since = 0.0
+		_poll()
+
+## One cheap check: same snapshot instance -> nothing to do.
+func _poll() -> void:
+	polls += 1
+	var s := source.snapshot()
+	if not is_same(s, _snap):
+		_snap = s
+		for id in pages:
+			_stale[id] = true
+		_apply_snapshot()
+	for r in source.drain_refusals():
+		_offer_take_back(r, r.get("cmd", {}))
+
+func _apply_snapshot() -> void:
+	var on := bool(_snap.get("chartered", false))
+	charter_box.visible = not on
+	tabs.visible = on
+	var cn := EUI.cur_name(_snap)
+	date_label.text = (EUI.date_text(_snap) + ("   Currency: %s (%s)" % [cn, EUI.sym(_snap)] if cn != "" else "")) if on else ""
+	var ex: Dictionary = _snap.get("exch", {})
+	(tab_buttons["exchange"] as Button).disabled = false
+	(tab_buttons["exchange"] as Button).tooltip_text = "" if bool(ex.get("open", false)) else "No stock exchange yet"
+	show_page(current if on else "")
+
+## Switch tab; a stale page rewrites itself from the current snapshot first.
+func show_page(id: String) -> void:
+	if id != "":
+		current = id
+	var on := bool(_snap.get("chartered", false))
+	for pid in pages:
+		var vis: bool = on and pid == current
+		pages[pid].visible = vis
+		(tab_buttons[pid] as Button).set_pressed_no_signal(pid == current)
+		if vis and _stale.get(pid, true) and _open:
+			_stale[pid] = false
+			pages[pid].refresh(_snap)
+
+## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
+func refresh_current() -> void:
+	if _open and pages.has(current) and bool(_snap.get("chartered", false)):
+		pages[current].refresh(_snap)
+
+# --- Commands --------------------------------------------------------------------------------------------------
+
+## A page wants to pull a lever: the player holds it -> send now; an official does -> offer to take it back.
+func submit(cmd: Dictionary) -> void:
+	var own: Dictionary = source.lever_owner(cmd)
+	if own.is_empty():
+		_emit(cmd)
+		return
+	_offer_take_back(own, cmd)
+
+## Fire the official in role_id now (no command after it).
+func take_back(role_id: String) -> void:
+	_emit(CE.fire_official(source.tick(), role_id))
+	set_status("Took back control from the %s." % EUI.role_name(EUI.role_index(role_id)).to_lower())
+
+## Yes on the confirm box: fire, then the waiting command, same tick.
+func confirm_take_back() -> void:
+	if _pending_role == "":
+		confirm.visible = false
+		return
+	var cmd := _pending
+	var role := _pending_role
+	_pending = {}
+	_pending_role = ""
+	confirm.visible = false
+	_emit(CE.fire_official(int(cmd.get("tick", source.tick())), role))
+	if not cmd.is_empty():
+		_emit(cmd)
+
+func cancel_take_back() -> void:
+	_pending = {}
+	_pending_role = ""
+	confirm.visible = false
+
+func _offer_take_back(own: Dictionary, cmd: Dictionary) -> void:
+	_pending = cmd
+	_pending_role = String(own.get("role_id", ""))
+	var who := String(own.get("official", ""))
+	confirm_text.text = "Run by %s, the %s.\nTake back control? They are fired and your change goes through." % [
+		who if who != "" else "an official", String(own.get("role_name", "official")).to_lower()]
+	confirm.visible = _open
+
+func _emit(cmd: Dictionary) -> void:
+	sent.append(cmd)
+	if sent.size() > 64:
+		sent.pop_front()
+	command.emit(cmd)
+
+func set_status(text: String) -> void:
+	status_label.text = text
+
+# --- Confirm box and toast ---------------------------------------------------------------------------------------
+
+func _build_confirm() -> void:
+	var c := CenterContainer.new()
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(c)
+	confirm = PanelContainer.new()
+	confirm.name = "TakeBack"
+	confirm.theme_type_variation = &"GamePanel"
+	confirm.mouse_filter = Control.MOUSE_FILTER_STOP
+	c.add_child(confirm)
+	var v := EUI.vbox(confirm, 4)
+	EUI.heading(v, "An official runs this")
+	confirm_text = EUI.label(v, "")
+	var row := EUI.hbox(v, 4)
+	EUI.spacer(row)
+	var yes := EUI.button(row, "Take back control")
+	yes.name = "TakeBackYes"
+	yes.pressed.connect(confirm_take_back)
+	var no := EUI.button(row, "Cancel")
+	no.name = "TakeBackNo"
+	no.pressed.connect(cancel_take_back)
+	confirm.visible = false
+
+func _build_toast() -> void:
+	var holder := Control.new()
+	holder.name = "ToastHolder"
+	GameTheme.apply(holder)
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(holder)
+	toast = PanelContainer.new()
+	toast.name = "Toast"
+	toast.theme_type_variation = &"GameTooltip"
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	holder.add_child(toast)
+	toast_label = Label.new()
+	GameTheme.set_font(toast_label, 1)
+	toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.add_child(toast_label)
+	toast.visible = false
+	_rescale()
+
+## Show a toast now (big news).
+func show_toast(text: String) -> void:
+	toast_label.text = text
+	toast.visible = true
+	toast.reset_size()
+	toast.position = Vector2((toast.get_parent() as Control).size.x * 0.5 - toast.size.x * 0.5, GameTheme.px(40))
+	_toast_t = TOAST_S
+	set_process_internal(true)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_INTERNAL_PROCESS:
+		_toast_t -= get_process_delta_time()
+		toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		if _toast_t <= 0.0:
+			toast.visible = false
+			set_process_internal(false)
+
+## Once a second: the econ hour (an int) changed -> scan the news for big items since the last seen seq.
+## Before the first scan it only records the newest seq (no toasts for old news on load).
+func _watch_news() -> void:
+	if not source.fake.is_empty():
+		return
+	if sim_getter.is_valid():
+		source.sim = sim_getter.call()
+	var e = source.econ()
+	if e == null:
+		_watch_h = -1
+		return
+	var hh := int(e.h)
+	if hh == _watch_h:
+		return
+	_watch_h = hh
+	scan_news(source.snapshot())
+
+## Toast the biggest new item (seq > the last seen); returns its text ("" = none).
+func scan_news(s: Dictionary) -> String:
+	var items: Array = (s.get("news", {}) as Dictionary).get("items", [])
+	var top := -1
+	var best: Dictionary = {}
+	for it in items:
+		top = maxi(top, int(it.get("seq", -1)))
+		if _news_seq >= 0 and int(it.get("seq", -1)) > _news_seq and EUI.is_big(it) and best.is_empty():
+			best = it
+	var first := _news_seq < 0
+	_news_seq = maxi(_news_seq, top)
+	if first or best.is_empty():
+		return ""
+	var txt := EUI.news_text(s, best)
+	show_toast(txt)
+	return txt
+
+func _rescale() -> void:
+	if toast != null and toast.visible:
+		toast.reset_size()
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not _open or not e.is_pressed() or (e as InputEventKey).echo:
+		return
+	var k := (e as InputEventKey).physical_keycode
+	if k == KEY_ESCAPE:
+		if confirm.visible:
+			cancel_take_back()
+		else:
+			close()
+		get_viewport().set_input_as_handled()
+	elif k == KEY_G:
+		close()
+		get_viewport().set_input_as_handled()
