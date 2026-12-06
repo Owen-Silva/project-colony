@@ -52,6 +52,7 @@ const S3P = preload("res://tests/test_stage3_pacing.gd")
 const TB = preload("res://tests/test_balance.gd")
 const Automation = preload("res://sim/automation.gd")
 const AutoPanel = preload("res://ui/automation_panel.gd")
+const TechDefs = preload("res://sim/tech.gd")
 const R = Defs.Res
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
@@ -60,7 +61,21 @@ var qa
 var main
 var p                                    # S3Player (brain)
 var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.0, "stop": "none", "speed": 2,
-	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival"}
+	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
+	"continue": "", "prev": "", "save": 1}
+# Chunking (lane qanight-play): a run is played in chunks of <= ~20 real min. At the end of a chunk the world is saved
+# by real input (Esc, Save & Quit to Title); the next chunk (--continue=<world name> --prev=<previous chunk's
+# play.json>) loads it from the title (Singleplayer, the world's row, Play Selected World), re-derives the brain's
+# memory from the loaded sim (_restore_brain) and carries the earlier chunks' milestones, anomalies, assists, actions,
+# tour results and fast-forward totals, so the last chunk's play.json and PLAY END line span the whole run.
+var chunk := 1
+var real_base := 0.0                     # real seconds of the earlier chunks
+var fb_base := 0                         # cursor fallbacks of the earlier chunks
+var focus_resends := 0                   # held keys / left button re-sent after the game dropped them (focus loss)
+var saved_tick := -1
+var prev: Dictionary = {}
+var focus_outs := 0                      # window focus-out notifications seen
+var _left_dropped := false               # a focus-out since the last guard pass (the game let go of left)
 var milestones: Array = []               # {id, game_min, real_s, shot}
 var got := {}
 var anomalies: Array = []                # {kind, msg, game_min, real_s, shot, severity}
@@ -104,24 +119,45 @@ func _initialize() -> void:
 func _run() -> void:
 	qa.say("STATE", "config %s window %s display %s" % [cfg, root.get_visible_rect().size, DisplayServer.get_name()])
 	await qa.wait(2.0)
-	if not await _title_new_world():
+	qa.say("STATE", "window focused %s" % DisplayServer.window_is_focused())
+	root.focus_exited.connect(func():
+		focus_outs += 1
+		_left_dropped = true
+		if focus_outs <= 5 or focus_outs % 50 == 0:
+			qa.say("FOCUS", "window lost focus [%d]" % focus_outs))
+	if String(cfg.continue) != "":
+		if not _load_prev():
+			await _end("continue: no previous chunk (--prev)")
+			return
+		if not await _title_continue():
+			await _end("continue flow failed")
+			return
+	elif not await _title_new_world():
 		await _end("title flow failed")
 		return
-	start_tick = main.sim.tick
+	else:
+		start_tick = main.sim.tick
 	_mile("world_created")
 	await _setup_view()
 	p = S3P.S3Player.new(int(cfg.seed), _diff_index())
 	_bind()
+	if String(cfg.continue) != "":
+		_restore_brain()
 	await _play()
 
 func _end(why: String) -> void:
 	end_reason = why
 	await qa.release_all_keys()
 	await qa.shot("end")
-	if road_state == "wait":
+	var to_continue := why.begins_with("real-time cap")
+	if int(cfg.save) == 1 and main.playing and main.get("sim") != null and not main.sim.game_over:
+		await _save_quit()
+	if to_continue:
+		pass                  # the next chunk reports road / trade SKIPs if they never ran
+	elif road_state == "wait":
 		await _tres("road", "SKIP", "a road laid with the Build picker's road item", "never possible this run: %s" % (
 			_road_block() if _road_block() != "" else "no 4 free road tiles in reach (see the TOUR WAIT road lines)"), "LOW", false)
-	if trade_state == "wait":
+	if trade_state == "wait" and not to_continue:
 		await _tres("trade", "SKIP", "the Trade screen (7) after a contact", "no civilization met this run (sim.trade.met empty)", "LOW", false)
 	var tc := {"PASS": 0, "FAIL": 0, "SKIP": 0}
 	for r in tour_res:
@@ -130,19 +166,25 @@ func _end(why: String) -> void:
 	var es := ""
 	if p != null and c != null:
 		es = p.end_state()
-	var played: int = (main.sim.tick - start_tick) if c != null else 0
+	var played: int = (int(saved_tick if saved_tick >= 0 else main.sim.tick) - start_tick) if c != null else 0
+	var fb: int = fb_base + qa.cursor_fallbacks
 	var summary := {"config": cfg, "end_reason": why, "game_min": qa.game_min(), "real_s": qa.real_s(),
 		"milestones": milestones, "anomalies": anomalies, "assists": assists, "actions": acts,
 		"ff_ticks": ff_ticks, "played_ticks": played, "ff_share": (float(ff_ticks) / played) if played > 0 else 0.0,
-		"ff_uses": ff_uses.slice(0, 200), "cursor_fallbacks": qa.cursor_fallbacks, "end_state": es,
-		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc}
+		"ff_uses": ff_uses.slice(0, 400), "cursor_fallbacks": fb, "end_state": es,
+		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc,
+		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs,
+		"world_id": world_id, "world_name": String(cfg.name),
+		"carry": {"got": got, "tech_seen": _tech_seen, "tour_done": tour_done, "road_state": road_state,
+			"trade_state": trade_state, "start_tick": start_tick, "stuck_count": stuck_count,
+			"progress_tick": progress_tick, "stock_hi": _stock_hi, "focus_resends": focus_resends}}
 	qa.save_json("play.json", summary)
 	var ms: Array = []
 	for m in milestones:
 		ms.append("%s@%.1f" % [m.id, m.game_min])
-	qa.say("PLAY END", "reason=%s game_min=%.1f real_s=%.0f milestones=[%s] anomalies=%d assists=%s ff_share=%.2f cursor_fallbacks=%d tour=%dP/%dF/%dS" % [
-		why, qa.game_min(), qa.real_s(), " ".join(ms), anomalies.size(), assists, summary.ff_share, qa.cursor_fallbacks,
-		int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
+	qa.say("PLAY END", "reason=%s chunk=%d game_min=%.1f real_s=%.0f real_total=%.0f saved_tick=%d milestones=[%s] anomalies=%d assists=%s ff_share=%.2f cursor_fallbacks=%d focus_resends=%d tour=%dP/%dF/%dS" % [
+		why, chunk, qa.game_min(), qa.real_s(), real_base + qa.real_s(), saved_tick, " ".join(ms), anomalies.size(), assists,
+		summary.ff_share, fb, focus_resends, int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
 	qa.say("STATE", "end_state %s" % es)
 	qa.save_text("play.log", "\n".join(qa.log_lines))
 	quit(0)
@@ -211,6 +253,213 @@ func _singleplayer_button() -> Control:
 		b = qa.node("Singleplayer")
 	return b as Control
 
+# --- Chunks: save at the end of a chunk, continue from the title (lane qanight-play) ----------------------------
+
+## Reads the previous chunk's play.json (--prev) into the carried state. False if it is missing.
+func _load_prev() -> bool:
+	var path := String(cfg.prev)
+	if path == "" or not FileAccess.file_exists(path):
+		_anomaly("continue", "--prev play.json not found: '%s'" % path, "HIGH")
+		return false
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not d is Dictionary or not d.has("carry"):
+		_anomaly("continue", "--prev %s has no carry block" % path, "HIGH")
+		return false
+	prev = d
+	var cy: Dictionary = d.carry
+	chunk = int(d.get("chunk", 1)) + 1
+	real_base = float(d.get("real_s_total", d.get("real_s", 0.0)))
+	fb_base = int(d.get("cursor_fallbacks", 0))
+	saved_tick = -1
+	milestones = d.get("milestones", [])
+	anomalies = d.get("anomalies", [])
+	assists = d.get("assists", {})
+	for k in assists:
+		assists[k] = int(assists[k])
+	acts = d.get("actions", {})
+	for k in acts:
+		acts[k] = [int(acts[k][0]), int(acts[k][1])]
+	ff_ticks = int(d.get("ff_ticks", 0))
+	ff_uses = d.get("ff_uses", [])
+	tour_res = d.get("tour", [])
+	got = cy.get("got", {})
+	_tech_seen = int(cy.get("tech_seen", 0))
+	tour_done = bool(cy.get("tour_done", false))
+	road_state = String(cy.get("road_state", ""))
+	trade_state = String(cy.get("trade_state", ""))
+	start_tick = int(cy.get("start_tick", 0))
+	stuck_count = int(cy.get("stuck_count", 0))
+	progress_tick = int(cy.get("progress_tick", 0))
+	_stock_hi = int(cy.get("stock_hi", 0))
+	focus_resends = int(cy.get("focus_resends", 0))
+	var pc: Dictionary = d.get("config", {})
+	if pc.has("seed") and int(pc.seed) != int(cfg.seed):
+		qa.say("STATE", "continue: seed %s from the previous chunk (arg %s)" % [pc.seed, cfg.seed])
+		cfg.seed = int(pc.seed)
+	if pc.has("diff"):
+		cfg.diff = String(pc.diff)
+	if pc.has("world"):
+		cfg.world = String(pc.world)
+	cfg.name = String(cfg.continue)
+	qa.say("STATE", "continue: chunk %d from %s (saved at tick %s, %d milestones, real %.0f s so far)" % [
+		chunk, path, d.get("saved_tick", -1), milestones.size(), real_base])
+	return true
+
+## Title -> Singleplayer -> the world's row -> Play Selected World, by clicks. Checks the loaded tick against the
+## previous chunk's save tick (the chunk's own save/reload proof).
+func _title_continue() -> bool:
+	var t = main.title
+	if not await qa.until(func(): return t.visible, 10.0):
+		_anomaly("title", "title screen not visible after start", "HIGH")
+		return false
+	await qa.until(func(): return _singleplayer_button() != null, 8.0)
+	var sp := _singleplayer_button()
+	if sp == null:
+		_anomaly("title", "no Singleplayer button on the home screen", "HIGH")
+		return false
+	await qa.click(sp)
+	if not await qa.until(func(): return t.current_page() == "worlds", 3.0):
+		_anomaly("title", "Singleplayer click did not open the world list (page %s)" % t.current_page(), "HIGH")
+		return false
+	for w in main.world_store.list_worlds():
+		if String(w.get("name", "")) == String(cfg.continue):
+			world_id = String(w.id)
+	if world_id == "":
+		_anomaly("continue", "no world named '%s' in the list" % cfg.continue, "HIGH")
+		return false
+	var row := qa.node("World_" + world_id, t) as Control
+	if row == null:
+		_anomaly("continue", "world row World_%s not shown in the list" % world_id, "HIGH")
+		return false
+	await qa.scroll_into_view(row)
+	await qa.click(row)
+	await qa.shot("c%d_worlds" % chunk)
+	await qa.click(qa.node("PlaySelectedWorld", t))
+	if not await qa.until(func(): return main.playing and not t.visible and main.get("sim") != null, 30.0):
+		_anomaly("continue", "Play Selected World did not load '%s'" % cfg.continue, "HIGH")
+		return false
+	await qa.wait(1.0)
+	var want := int(prev.get("saved_tick", -1))
+	var tick1: int = main.sim.tick
+	qa.say("STATE", "continue: loaded '%s' (%s) at tick %d (%.2f game min); previous chunk saved at %d; paused=%s" % [
+		cfg.continue, world_id, tick1, tick1 / 1800.0, want, main.sim.paused])
+	if want >= 0 and (tick1 < want - 5 or tick1 > want + 120):
+		_anomaly("continue", "loaded tick %d differs from the previous chunk's save tick %d" % [tick1, want], "HIGH")
+	return true
+
+## Saves by real input: clear any open screen, Esc (pause menu), "Save & Quit to Title". Checks the world file was
+## written and the title is back. Sets saved_tick.
+func _save_quit() -> void:
+	var t = main.title
+	await qa.esc_clear()
+	var f: String = main.world_store.world_dir(world_id).path_join("world.json") if world_id != "" else ""
+	var mt0: int = FileAccess.get_modified_time(f) if f != "" and FileAccess.file_exists(f) else 0
+	var t_req := int(Time.get_unix_time_from_system())
+	await qa.tap(KEY_ESCAPE)
+	if not await qa.until(func(): return main.hud.menu_open(), 2.0):
+		_anomaly("chunk_save", "Esc did not open the pause menu at the end of the chunk", "HIGH")
+		return
+	var tick0: int = main.sim.tick
+	var sq: Button = qa.button("Save & Quit to Title")
+	if sq == null:
+		_anomaly("chunk_save", "no Save & Quit to Title button", "HIGH")
+		return
+	await qa.click(sq)
+	if not await qa.until(func(): return t.visible and not main.playing, 10.0):
+		_anomaly("chunk_save", "Save & Quit did not reach the title", "HIGH")
+		return
+	await qa.wait(0.5)
+	var mt1: int = FileAccess.get_modified_time(f) if f != "" and FileAccess.file_exists(f) else 0
+	saved_tick = main.sim.tick
+	var ok := mt1 > 0 and (mt1 >= t_req - 1 or mt1 > mt0)
+	qa.say("STATE", "chunk save: Save & Quit at tick %d (%.2f game min), sim tick after %d, world.json mtime %d -> %d (%s)" % [
+		tick0, tick0 / 1800.0, saved_tick, mt0, mt1, "written" if ok else "NOT written"])
+	if not ok:
+		_anomaly("chunk_save", "world.json not rewritten by Save & Quit (%s)" % f, "CRITICAL")
+	await qa.shot("chunk_saved")
+
+## Rebuilds the S3Player's memory from the loaded sim, so a continued chunk neither redoes nor skips work: PLAN and
+## PLAN3 items -> building ids (by kind in id order; mines by ore), staffed / parked from workers, rules sent from
+## the buildings' rule fields, hand-parked mines, research queued, dry gatherers already looked at.
+func _restore_brain() -> void:
+	var c = main.sim.colony
+	var bs: Array = c.buildings.duplicate()
+	bs.sort_custom(func(a, b): return int(a.id) < int(b.id))
+	var used := {}
+	for i in TB.PLAN.size():
+		for b in bs:
+			if b.kind == String(TB.PLAN[i][0]) and not used.has(b.id):
+				used[b.id] = true
+				p.ids[i] = b.id
+				break
+	for e in S3P.PLAN3:
+		var name: String = e[0]
+		for b in bs:
+			if used.has(b.id) or b.kind != String(e[1]):
+				continue
+			if name == "mine_iron" and int(b.get("ore", -1)) != R.IRON_ORE:
+				continue
+			if name == "mine_coal" and int(b.get("ore", -1)) != R.COAL:
+				continue
+			used[b.id] = true
+			p.ids3[name] = b.id
+			break
+	var cloth: bool = int(c.produced[R.CLOTH]) > 0
+	for i in p.ids:
+		var b = c.building(p.ids[i])
+		if b == null or not b.done:
+			continue
+		if int(b.workers) > 0:
+			p.staffed[i] = true
+		elif not cloth and int(TB.PLAN[i][2]) > 0 and (TB.PARK.has(b.kind) or b.kind == "research_hut"):
+			p.parked[i] = true
+	for b in c.buildings:
+		if int(b.get("dry", 0)) == 1:
+			p.gave_up[b.id] = true
+	for name in S3P.TARGETS:
+		var b = c.building(p.ids3.get(name, 0))
+		if b != null and int(b.get("target", 0)) > 0:
+			p.rules["t_" + name] = true
+	for name in ["mine_iron", "mine_coal", "smelter", "shop", "gen"]:
+		var b = c.building(p.ids3.get(name, 0))
+		if b != null and int(b.get("prio", 1)) == 2:
+			p.rules["p_" + name] = true
+	var g = c.building(p.ids3.get("gen", 0))
+	if g != null and int(g.get("restock", 0)) > 0:
+		p.rules["r_gen"] = true
+	for name in ["mine_iron", "mine_coal", "smelter"]:
+		var b = c.building(p.ids3.get(name, 0))
+		if b != null and b.done and int(b.workers) == 0 and not p.rules.has("t_" + name):
+			p.hand_parked[name] = true
+	p.queued = p.ids3.has("hut")
+	var hut = c.building(p.ids3.get("hut", 0))
+	if hut != null and hut.done and int(hut.workers) == 0 and c.tech.current == "" and c.tech.queue.is_empty():
+		p.staffed3["hut_done"] = true
+	p._note()
+	qa.say("STATE", "brain restored: ids %s ids3 %s staffed %s parked %s rules %s hand_parked %s queued %s staffed3 %s first %s" % [
+		p.ids, p.ids3, p.staffed.keys(), p.parked, p.rules.keys(), p.hand_parked.keys(), p.queued, p.staffed3.keys(), p.first.keys()])
+
+## The game drops held keys and the left button when its window loses focus (main.gd FOCUS_OUT). A real player
+## presses again; the driver re-sends what it holds whenever the game's own held state disagrees.
+func _focus_guard() -> void:
+	if held_dir != Vector2i.ZERO:
+		var want := {KEY_A: held_dir.x < 0, KEY_D: held_dir.x > 0, KEY_W: held_dir.y < 0, KEY_S: held_dir.y > 0}
+		for k in want:
+			if bool(want[k]) and not bool(main._held.get(k, false)):
+				qa.key(k, true)
+				focus_resends += 1
+				if focus_resends <= 5 or focus_resends % 100 == 0:
+					qa.say("FOCUS", "key %s re-sent (game dropped it; focused=%s) [%d]" % [OS.get_keycode_string(k), DisplayServer.window_is_focused(), focus_resends])
+	if not _left_dropped:
+		return
+	_left_dropped = false
+	var still: bool = (gather_key >= 0 and main.sim.can_hero_gather(Defs.key_tile(gather_key))) or (attack_id != 0 and main.sim.creatures.by_id(attack_id) != null)
+	if still and not bool(main._left_held) and (qa._mask & 1) != 0 and not qa.modal():
+		qa.button_event(MOUSE_BUTTON_LEFT, true, qa.last_pos)
+		focus_resends += 1
+		if focus_resends <= 5 or focus_resends % 100 == 0:
+			qa.say("FOCUS", "left button re-pressed (game dropped it; focused=%s) [%d]" % [DisplayServer.window_is_focused(), focus_resends])
+
 ## Zoom (Ctrl+wheel) and speed (= key) by real input.
 func _setup_view() -> void:
 	var c := Vector2(root.get_visible_rect().size) * 0.5
@@ -267,7 +516,12 @@ func _play() -> void:
 			await qa.tap(KEY_P)
 		p._note()
 		await _milestones()
-		if String(cfg.stop) != "none" and got.has(String(cfg.stop)):
+		if String(cfg.stop) == "complete":
+			# first parts and the whole tech tree (lane qanight-play)
+			if got.has("first_parts") and s.colony.tech.done.size() >= TechDefs.NODES.size():
+				await _end("reached complete (first_parts + %d/%d techs)" % [s.colony.tech.done.size(), TechDefs.NODES.size()])
+				return
+		elif String(cfg.stop) != "none" and got.has(String(cfg.stop)):
 			await _end("reached " + String(cfg.stop))
 			return
 		if await _stuck_check():
@@ -289,6 +543,7 @@ func _play() -> void:
 		await _brain(p._hero)
 		await _steer()
 		await _hold_upkeep()
+		await _focus_guard()
 		if int(cfg.ff) == 1:
 			await _ff()
 
@@ -832,7 +1087,7 @@ func _mile(id: String) -> void:
 	if got.has(id):
 		return
 	got[id] = true
-	var m := {"id": id, "game_min": snappedf(qa.game_min(), 0.01), "real_s": snappedf(qa.real_s(), 0.1), "shot": ""}
+	var m := {"id": id, "game_min": snappedf(qa.game_min(), 0.01), "real_s": snappedf(real_base + qa.real_s(), 0.1), "shot": "", "chunk": chunk}
 	milestones.append(m)
 	qa.say("MILESTONE", "%s game_min=%.2f real_s=%.1f" % [id, qa.game_min(), qa.real_s()])
 	m.shot = "m_%02d_%s.png" % [milestones.size(), id]
@@ -924,7 +1179,7 @@ func _stuck_check() -> bool:
 	return false
 
 func _anomaly(kind: String, msg: String, sev: String) -> Dictionary:
-	var a := {"kind": kind, "msg": msg, "severity": sev, "game_min": snappedf(qa.game_min(), 0.01), "real_s": snappedf(qa.real_s(), 0.1), "shot": ""}
+	var a := {"kind": kind, "msg": msg, "severity": sev, "game_min": snappedf(qa.game_min(), 0.01), "real_s": snappedf(real_base + qa.real_s(), 0.1), "shot": "", "chunk": chunk}
 	anomalies.append(a)
 	qa.say("ANOMALY", "[%s] %s: %s" % [sev, kind, msg])
 	return a
@@ -1430,6 +1685,25 @@ func _tour_command() -> void:
 	var back: bool = off and absf(float(main.zoom) - z0) < 0.01 and off1.distance_to(off0) <= tol
 	await _tres("cmd_leave", _pf(back), "V leaves; zoom back to %.2f, hero at its old screen offset %s (+-%.0f px)" % [z0, off0.round(), tol],
 		"active %s zoom %.2f hero offset %s" % [qa.cmd_on(), float(main.zoom), off1.round()], "HIGH")
+	# Run-1 T-2 recheck (lane qanight-play): command mode entered by CLICKING menu slot 2 leaves on ONE Esc.
+	if not qa.cmd_on() and await qa.click_menu_slot(2) and await qa.until(func(): return qa.cmd_on(), 2.0):
+		await qa.wait(0.4)
+		await qa.hold_key(KEY_A, 0.5)
+		await qa.tap(KEY_ESCAPE)
+		var one: bool = await qa.until(func(): return not qa.cmd_on(), 1.5)
+		var two := one
+		if not one:
+			await qa.shot("tour_cmd_slot2_after_esc1")
+			await qa.tap(KEY_ESCAPE)
+			two = await qa.until(func(): return not qa.cmd_on(), 1.5)
+		await qa.wait(0.6)
+		await _tres("cmd_slot2_esc", _pf(one), "menu slot 2 click enters command mode; ONE Esc leaves it (run-1 T-2)",
+			"still on after 1 Esc: %s; after 2 Esc: %s" % [not one, not two], "MED", not one)
+		if qa.cmd_on():
+			await qa.cmd_set(false)
+	else:
+		await _tres("cmd_slot2_esc", "SKIP", "menu slot 2 click enters command mode", "slot 2 click did not turn command mode on (on=%s)" % qa.cmd_on(), "LOW", false)
+	await qa.esc_clear()
 
 ## Watches area aid for game_s game seconds (real cap game_s + 5 s): the most people seen on it (members, free
 ## pickers heading there, colonists whose task is on it), tiles left, idle colonists.
