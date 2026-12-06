@@ -30,8 +30,8 @@ extends RefCounted
 ## members(), offers(), wants(), dist_of(), in_reach(). Commands: {"type": "trade", "op": "policy", "res": r,
 ## ["keep": n,] ["sell": bool,] ["buy": bool]} and {"type": "trade", "op": "reset"} (cmd_policy / cmd_reset).
 ##
-## Civ side: this lane may not edit sim/civs, so _civ_add / _civ_coin write the civ's macro stocks through
-## civs.player_trade() when it exists, else straight into civs.life.civ[id] (food / goods / wealth, pm).
+## Civ side: _civ_add / _civ_coin change a civ's macro stocks only through civs.player_trade(id, food_pm,
+## goods_pm, coin_mills, tick) (sim/civs/civs.gd); trade reads civs.life (stocks, needs, groups) but never writes it.
 
 const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
@@ -340,30 +340,14 @@ static func units_of(r: int, pm: int) -> int:
 	return pm * int(CD.BASE_PRICE[int(COM[r])]) / (int(CENTS[r]) * 1000)
 
 func _civ_add(sim, cid: int, com: int, pm: int) -> void:
-	if pm == 0:
+	if pm == 0 or sim.civs == null:
 		return
-	var civs = sim.civs
-	if civs.has_method("player_trade"):
-		civs.player_trade(cid, pm if com == FOOD else 0, pm if com == GOODS else 0, 0, sim.tick)
-		return
-	var c = _cs(sim, cid)
-	if c == null:
-		return
-	if com == FOOD:
-		c.food = maxi(0, int(c.food) + pm)
-	else:
-		c.goods = maxi(0, int(c.goods) + pm)
+	sim.civs.player_trade(cid, pm if com == FOOD else 0, pm if com == GOODS else 0, 0, sim.tick)
 
 func _civ_coin(sim, cid: int, mills: int) -> void:
-	if mills == 0:
+	if mills == 0 or sim.civs == null:
 		return
-	var civs = sim.civs
-	if civs.has_method("player_trade"):
-		civs.player_trade(cid, 0, 0, mills, sim.tick)
-		return
-	var c = _cs(sim, cid)
-	if c != null:
-		c.wealth = maxi(0, int(c.wealth) + mills)
+	sim.civs.player_trade(cid, 0, 0, mills, sim.tick)
 
 ## [surplus pm, room pm] per commodity for a civ now ([[f_sur, g_sur], [f_room, g_room]]).
 func _civ_stock(sim, c, t: int) -> Array:
@@ -424,11 +408,15 @@ func unit_price(colony, r: int, civ_pct: Array) -> int:
 ##   econ.trade_ready() -> bool; econ.trade_cash() -> int (our mills spendable on imports);
 ##   econ.trade_settle(civ_key: String, import_mills: int, export_mills: int, memo: String) -> void;
 ##   econ.fx.convert(mills: int, civ_key: String) -> int (their mills -> ours); civ_key = "civ:<id>".
+## The facade lives at colony.econ (ECON_CONTRACT 3 + 10 item 1; null until the charter). Until the econ lane
+## writes trade_ready / trade_cash / trade_settle (and fx.convert) every call here is behind has_method: barter.
 func _econ(sim):
 	if econ_stub != null:
 		return econ_stub if econ_stub.trade_ready() else null
-	var e = sim.get("econ") if sim != null else null
-	if e == null or not (e is Object) or not e.has_method("trade_ready") or not e.has_method("trade_settle"):
+	var col = sim.get("colony") if sim != null else null
+	var e = col.get("econ") if col != null else null
+	if e == null or not (e is Object) or not e.has_method("trade_ready") or not e.has_method("trade_settle") \
+			or not e.has_method("trade_cash"):
 		return null
 	return e if e.trade_ready() else null
 
@@ -437,8 +425,9 @@ static func civ_key(cid: int) -> String:
 
 ## Our mills for `their` mills of a civ's coin.
 func _to_ours(e, cid: int, their: int) -> int:
-	if e.get("fx") != null and e.fx.has_method("convert"):
-		return int(e.fx.convert(their, civ_key(cid)))
+	var fx = e.get("fx")
+	if fx is Object and fx.has_method("convert"):
+		return int(fx.convert(their, civ_key(cid)))
 	return their
 
 func _to_theirs(e, cid: int, ours: int) -> int:
