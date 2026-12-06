@@ -145,6 +145,8 @@ func _run_seed(seed: int, prof_hours: PackedInt64Array, prof_slot_max: PackedInt
 				if syn != null:
 					syn.after_hour(e)
 				ext.sample(e)
+			if hr % DE.HOURS_PER_DAY == 0 and host.has_method("public_day"):
+				host.public_day(e)                # F8a: the stub's public buildings make their output
 		var gdp: int = e.indicator(DE.Ind.GDP_Y)
 		var u: int = e.indicator(DE.Ind.U_BP)
 		var cpi: int = e.indicator(DE.Ind.CPI)
@@ -368,6 +370,9 @@ class L2Ext extends RefCounted:
 ## sets the rate by the Taylor rule. Owners invest deposits
 ## above a buffer into the producers with the worst shortages each quarter. Every decision reads market data only.
 class Synth extends RefCounted:
+	## F6: the real government (L4) runs in every hour and pays public wages, benefits and its bonds' interest itself
+	## (government.day_payroll_tax), so the L2 stand-in (_gov_day) would pay them twice. Kept for the L2 A/B only.
+	const REAL_GOV := true
 	const DE = preload("res://sim/econ/defs_econ.gd")
 	const F = preload("res://sim/econ/fixed.gd")
 	const Market = preload("res://sim/econ/market.gd")
@@ -529,7 +534,8 @@ class Synth extends RefCounted:
 				led.transfer(acct[i], DE.ACC_HH + DE.Cls.OWN, extra / 2, DE.Tag.DIVIDEND, DE.Cause.EARNINGS)
 			mark[i] = led.bal(acct[i])
 		_invest(e)
-		_gov_day(e, wage_in)
+		if not REAL_GOV:
+			_gov_day(e, wage_in)
 		_bank_day(e)
 
 	## Stand-in for L4's gov.day_payroll_tax + gov.day_close (model 4.6, loop L8, damper "Treasury insolvency"): public

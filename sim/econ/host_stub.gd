@@ -57,3 +57,33 @@ func _init(p_seed: int = 1, p_pop: int = 150, n_public: int = 12, public_jobs_bp
 		var w := jobs / n_public + (1 if i < jobs % n_public else 0)
 		colony.buildings.append({"id": i + 1, "kind": PUBLIC_KINDS[i % PUBLIC_KINDS.size()], "workers": w, "cap": w,
 			"done": true})
+
+## Public buildings make their output into colony stock every day (the stage 1-3 work the economy does not run): the
+## state's headcount now, shared by each building's charter staff, x units per worker-day of its sector; inputs
+## (a sawmill's logs) come out of stock first. The state office sells what is above reserve (government._office_to).
+func public_day(e) -> void:
+	var tot := 0
+	for b in colony.buildings:
+		tot += int(b.workers)
+	if tot <= 0:
+		return
+	var now := 0
+	for c in DE.WORK_CLS:
+		now += int(e.labor.workers_at(DE.ACC_GOV, c))
+	for b in colony.buildings:
+		var si := DE.sector(String(b.kind))
+		if si < 0:
+			continue
+		var r: int = Defs.RES_IDS.find(String(DE.SECTORS[si].out))
+		if r < 0:
+			continue
+		var n: int = now * int(b.workers) / tot * DE.units_per_worker_day(si)
+		for pair in DE.sector_inputs(si):
+			var ri: int = Defs.RES_IDS.find(DE.GOOD_IDS[int(pair[0])])
+			var need: int = n * int(pair[1]) / 1000
+			if ri < 0 or need <= 0:
+				continue
+			var got: int = colony.econ_remove(ri, need)
+			if got < need:
+				n = n * got / need
+		colony.econ_add(r, n)

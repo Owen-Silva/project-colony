@@ -26,7 +26,8 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"credit got tight", "credit got easy", "a fire", "a storm", "a raid", "a deposit ran out", "new technology",
 	"the population grew", "the population shrank", "trade", "bankruptcies", "competition", "a policy change",
 	"the town charter", "a government contract", "earnings", "a change of control", "power shortages", "migration",
-	"your decision", "people living off the land", "an official's decision", "corruption"]
+	"your decision", "people living off the land", "an official's decision", "corruption",
+	"market mood"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
 const TAX_WORDS := ["Income", "Profit", "Sales", "Land"]
 const SHOCK_WORDS := ["fire", "storm", "raid", "depleted deposit", "technology change", "population change"]
@@ -126,11 +127,6 @@ func _importance(slot: int) -> int:
 
 ## Slot 7 every hour (works at day end, when the bank and the treasury have closed): financial crises.
 func scan_hour(h: int) -> void:
-	# INTERIM hourly hooks until the facade calls them itself (frozen F5, F10, F11: slot 12 after news.scan_hour).
-	var e0 = econ()
-	e0.exchange.hour(h)
-	e0.gov.hour(h)
-	e0.contracts.hour(h)
 	if (h + 1) % DE.HOURS_PER_DAY != 0:
 		return
 	var e = econ()

@@ -148,6 +148,8 @@ func _run(seed: int) -> int:
 		var yt := {}
 		for hr in DE.HOURS_PER_YEAR:
 			e.hour(host)
+			if hr % DE.HOURS_PER_DAY == 0 and host.has_method("public_day"):
+				host.public_day(e)                # F8a: the stub's public buildings make their output
 			if works and hr % DE.HOURS_PER_DAY == 0:
 				_works_day(e, host, (y * DE.HOURS_PER_YEAR + hr) / DE.HOURS_PER_DAY)
 			for rec in e.news.since(seq):

@@ -395,10 +395,6 @@ func apply_shock(p_kind: int, subject: int, mag_bp: int, days: int, cause: int) 
 func refresh_capacity(h: int) -> void:
 	if _dirty:
 		_rebuild()
-	# Interim until the facade runs entry.hour(h) in slot 0 itself (FROZEN-LINES F12): the entry pipeline's stage.
-	var e = econ()
-	if e != null:
-		e.entry.hour(h)
 
 ## Slot 1: bucket h % BATCH_H produces BATCH_H hours of output, limited by inputs, and consigns it.
 func produce_hour(h: int) -> void:

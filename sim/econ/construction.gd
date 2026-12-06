@@ -276,10 +276,6 @@ func _row_sync(p: Dictionary) -> void:
 
 ## Slot 4 every hour.
 func work_hour(h: int) -> void:
-	# Interim until the facade runs officials.hour(h) in slot 4 itself (FROZEN-LINES F12): a queued lever move.
-	var e0 = econ()
-	if e0 != null:
-		e0.officials.hour(h)
 	crew_h_last = 0
 	if projects.is_empty():
 		return
