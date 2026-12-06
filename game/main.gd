@@ -16,6 +16,7 @@ const Bench = preload("res://game/bench.gd")
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
+const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -74,6 +75,7 @@ var quick_path: String = SaveSystem.QUICK_PATH   # dev save (no key; tests and s
 
 # Colony view state (client-side only; every change to the colony goes through commands).
 var colony_view
+var break_fx                  # game/break_fx.gd (pooled break / fall / collapse FX)
 var hud_colony
 var build_kind := ""          # building in the selected hotbar slot ("" = hand)
 var ghost_tile := Vector2i.ZERO
@@ -112,6 +114,7 @@ var _minimap_t := 0.0
 var prof := {}                 # bench profiling: section -> total usec (main._process parts)
 var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
+var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var map_layer: CanvasLayer
@@ -168,6 +171,7 @@ func _ready() -> void:
 	world_root.add_child(chunks)
 	objects = ObjectLayer.new()
 	world_root.add_child(objects)
+	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -188,6 +192,10 @@ func _ready() -> void:
 	selection.setup(self)
 	command = preload("res://game/command_mode.gd").new()   # lane command:
 	command.setup(self)
+	break_fx = preload("res://game/break_fx.gd").new()   # lane breakfx: things break realistically (view only)
+	world_root.add_child(break_fx)
+	world_root.move_child(break_fx, colony_view.get_index())
+	break_fx.setup(colony_view, objects, ysort)
 	camera = Camera2D.new()
 	world_root.add_child(camera)
 	camera.make_current()
@@ -317,6 +325,7 @@ func _reset_view() -> void:
 	laps = 0
 	chunks.clear()
 	colony_view.reset()
+	civ_layer.reset()   # lane civs
 	chunks.set_origin(snappedf(sim.hero_x / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(sim.hero_y / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -390,6 +399,7 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		civ_layer.update_view(px, py, vp, delta)   # lane civs
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px

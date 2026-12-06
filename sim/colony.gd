@@ -62,6 +62,7 @@ var events: Array = []           # the sim's event list (view-only messages)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
+var civs = null                  # lane civs: sim/civs/civs.gd (settlement land: no building, no gathering); set by Sim
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
@@ -435,6 +436,8 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "blocked by terrain"
 			if world.blocked.has(Defs.tkey(tx, ty)):
 				return "overlaps a building"
+			if civs != null and civs.owner_at(tx, ty) >= 0:   # lane civs
+				return "belongs to %s" % civs.civ_name(civs.owner_at(tx, ty))
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
 	if d.has("gather"):
@@ -1180,7 +1183,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 		var tk := Defs.tkey(x, y)
 		if reserved.has(tk) or skip.has(tk):
 			continue
-		if types.has(world.tile(x, y)) and not world.blocked.has(tk):
+		if types.has(world.tile(x, y)) and not world.blocked.has(tk) and (civs == null or civs.owner_at(x, y) < 0):   # lane civs
 			return tk
 	return -1
 
