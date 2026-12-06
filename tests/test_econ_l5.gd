@@ -28,6 +28,12 @@ class FirmsD extends "res://sim/econ/firms.gd":
 	var dirs := {}      # fid -> {"kind", "arg"}
 	var next_ser := 1
 	var nm: Array = []
+	var hold := false   # true: the real per-firm day work (payroll, the quarter review with tax and dividends,
+	                    # distress) is skipped, so the doubled profits never leak into the real lifecycle
+
+	func daily_slice(slot: int) -> void:
+		if not hold:
+			super(slot)
 
 	func create(p_kind: String, p_cell: int, p_owner_pool: int) -> int:
 		var fid: int = super(p_kind, p_cell, p_owner_pool)
@@ -324,16 +330,20 @@ func test_l5_price_follows_earnings_and_rate(t) -> void:
 	if not _need_open(t, ea):
 		return
 	var fid: int = int(a[1][15])
+	# Let the IPO discount close first (the price starts IPO_DISC under value and climbs ~2-3 %/day for a week):
+	# a shock on the day after the IPO would net against that climb and test the discount, not the shock.
+	for x in [ea, eb, ec]:
+		_days(x, 27, 33)
 	var p0: int = ea.exchange.share_price(fid)
 	t.check(eb.exchange.share_price(fid) == p0 and ec.exchange.share_price(fid) == p0, "three identical starts")
 	# B: this firm's earnings jump 40 % from the next quarter on. C: the policy rate goes up 4 points.
 	var up := func(q: int) -> void:
 		var p: int = int(eb.firms.pq[fid][-1])
-		eb.firms.pq[fid].append(p * 140 / 100 if q == 9 else p)
+		eb.firms.pq[fid].append(p * 140 / 100 if q == 11 else p)
 		eb.firms.rq[fid].append(int(eb.firms.rq[fid][-1]))
 	ec.bank.set_rate(ec.bank.rate_bp() + 400)
 	var s0: int = ec.news.seq()
-	_days(ec, 27, 28)
+	_days(ec, 33, 34)
 	var why: Array = ec.exchange.explain_move(fid)
 	t.check(why.size() > 0 and int(why[0].cause) == DE.Cause.RATE, "day after the hike: the rate is the top cause %s" % [why])
 	t.check(ec.exchange.share_price(fid) < p0, "rate up: price down the next day (%d < %d)" % [ec.exchange.share_price(fid), p0])
@@ -341,9 +351,9 @@ func test_l5_price_follows_earnings_and_rate(t) -> void:
 	t.check(why_i.size() > 0 and int(why_i[0].cause) == DE.Cause.RATE, "index fell for the rate %s" % [why_i])
 	var moves: Array = _news(ec, DE.NewsKind.STOCK_MOVE, -999, s0)
 	t.check(moves.size() > 0 and int(moves[0].cause) == DE.Cause.RATE and int(moves[0].mag_bp) < 0, "STOCK_MOVE blames the rate %s" % [moves.slice(0, 1)])
-	_days(ea, 27, 45)
-	_days(eb, 27, 45, up)
-	_days(ec, 28, 45)
+	_days(ea, 33, 51)
+	_days(eb, 33, 51, up)
+	_days(ec, 34, 51)
 	var pa: int = ea.exchange.share_price(fid)
 	var pb: int = eb.exchange.share_price(fid)
 	var pc: int = ec.exchange.share_price(fid)
@@ -562,6 +572,9 @@ func test_l5_hours_through_the_facade(t) -> void:
 	var r: Array = _econ(5, 3000)
 	var e = r[0]
 	var h2 = r[1]
+	# The real firms.gd under the double would run its quarter review on the doubled profits (tax and dividends
+	# paid from cash these firms never had) and bankrupt them within days: hold the per-firm day work.
+	e.firms.hold = true
 	for i in 16:
 		_firm(e, KINDS[i % KINDS.size()], 3000000 + 100000 * i, 50000000 + 1000000 * i)
 	e.ledger.lend(DE.ACC_FIRM + 0, 1000000, DE.Cause.NONE)
