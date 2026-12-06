@@ -184,7 +184,7 @@ func day_close(_d: int) -> void:
 			# Weights only matter relative to each other: scale them so total x weight stays inside int64 (deposits
 			# reach 1e12+ mills after decades of inflation; alloc_largest_remainder multiplies them by total).
 			var sh := 0
-			while (dep >> sh) > (1 << 30):
+			while (dep >> sh) > 1 and (dep >> sh) > (1 << 62) / total:
 				sh += 1
 			for c in DE.CLS_COUNT:
 				w[c] = w[c] >> sh

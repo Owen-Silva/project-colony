@@ -482,6 +482,12 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 	var cash: int = lg.bal(acct)
 	var due := PackedInt64Array([pr[2], pr[3], pr[4]])
 	if cash < tot:
+		# Shift the weights so cash x weight stays inside int64 (payrolls reach 1e9+ mills after long inflations).
+		var sh := 0
+		while (tot >> sh) > 1 and (tot >> sh) > (1 << 62) / maxi(1, cash):
+			sh += 1
+		for c in DE.WORK_CLS:
+			due[c] = due[c] >> sh
 		due = F.alloc_largest_remainder(maxi(0, cash), due)
 	var paid := 0
 	for c in DE.WORK_CLS:
