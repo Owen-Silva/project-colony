@@ -103,3 +103,33 @@ func scene_test_menu_slot_2_is_command_mode(t) -> void:
 	t.check(not m.command.is_active(), "opening Tech (5) left command mode on")
 	m.press_menu(m.menus.slot_of("tech"))
 	m.queue_free()
+
+func test_panel_red_line_when_unreachable(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	s.step()
+	var c = s.colony
+	var q: Dictionary = c._new_building("quarry", c.home.x + 6, c.home.y + 6)
+	q.done = true
+	t.check(ColonyHud.alert_line(s, q) == "", "reachable quarry has a red line: '%s'" % ColonyHud.alert_line(s, q))
+	q["unreach"] = s.tick + 10
+	t.check(ColonyHud.alert_line(s, q) == "Workers can't reach anything to gather", "quarry: '%s'" % ColonyHud.alert_line(s, q))
+	q.done = false
+	t.check(ColonyHud.alert_line(s, q) == "Builders can't reach this site", "site: '%s'" % ColonyHud.alert_line(s, q))
+	var st: Dictionary = c._new_building("storage", c.home.x + 9, c.home.y + 6)
+	st.done = true
+	st["unreach"] = s.tick + 10
+	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building", "storage: '%s'" % ColonyHud.alert_line(s, st))
+
+func scene_test_panel_shows_the_red_line(t) -> void:
+	var m = t._new_main()
+	var c = m.sim.colony
+	var b: Dictionary = c.buildings[0] if c.buildings is Array else c.buildings.values()[0]
+	b["unreach"] = m.sim.tick + 100000
+	m.hud_colony.show_building(m.sim, int(b.id))
+	var al = m.hud_colony.panel.find_child("UnreachableLine", true, false)
+	t.check(al != null and al.visible and "can't reach" in al.text, "panel red line: %s" % (al.text if al != null else "missing"))
+	b.erase("unreach")
+	m.hud_colony.show_building(m.sim, int(b.id))
+	t.check(al != null and not al.visible, "red line stayed after the path came back")
+	m.queue_free()

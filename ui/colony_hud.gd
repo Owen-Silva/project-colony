@@ -54,6 +54,7 @@ var tip: Label
 var _tip_box: PanelContainer
 var _title: Label
 var _info: Label
+var _alert: Label                  # red line above the info: colonists can't reach this building (simfix4 "unreachable")
 var _workers_row: HBoxContainer
 var _workers_label: Label
 var _cancel: Button
@@ -302,6 +303,11 @@ func _build_panel() -> void:
 	x.tooltip_text = "Close (Esc)"
 	x.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	x.pressed.connect(func(): close_pressed.emit())
+	_alert = _label(v, 13)
+	_alert.name = "UnreachableLine"
+	_alert.add_theme_color_override("font_color", ALERT_RED)
+	_alert.visible = false
+	_wrap(_alert)
 	_info = _label(v, 13)
 	_wrap(_info)
 	_workers_row = HBoxContainer.new()
@@ -390,6 +396,10 @@ func show_building(sim, id: int) -> void:
 	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
+	var al := alert_line(sim, b)
+	if _alert.text != al:
+		_alert.text = al
+		_alert.visible = al != ""
 	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
 	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
 	if auto.out_name.visible and auto.out_name.text != "":
@@ -415,6 +425,18 @@ const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part"}
 ## The building panel's info lines, driven by the building's data: each BUILDINGS key that a
 ## kind has adds its section (store, beds, gather, recipe, pen), so a new kind needs no UI code.
 ## Farm and campfire have no data key (the sim special-cases them by kind too).
+const ALERT_RED := Color(1.0, 0.36, 0.3)
+
+## The building panel's red line: colonists can't reach it (colony.building_status == "unreachable",
+## lane simfix4; before, only a toast said so). "" = nothing wrong there.
+static func alert_line(sim, b: Dictionary) -> String:
+	var c = sim.colony
+	if not c.has_method("building_status") or c.building_status(b) != "unreachable":
+		return ""
+	if not b.done:
+		return "Builders can't reach this site"
+	return "Workers can't reach anything to gather" if Defs.bdef(b.kind).has("gather") else "Workers can't reach this building"
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = sim.colony
 	var d: Dictionary = Defs.bdef(b.kind)
