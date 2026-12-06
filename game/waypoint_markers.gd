@@ -135,11 +135,24 @@ func _safe_rect(view: Vector2) -> Rect2:
 			var c = hc.get(n)
 			if c is Control and c.is_visible_in_tree():
 				bottom = minf(bottom, (c as Control).get_global_rect().position.y)
+		var rs := recent_rect()
+		if rs.has_area():
+			bottom = minf(bottom, rs.position.y)
 	var e := PIN_H * 0.5 * pin_scale() + GameTheme.px(EDGE_ART)
 	var r := Rect2(e, top + e, view.x - 2.0 * e, bottom - top - 2.0 * e)
 	if r.size.y < view.y * 0.25:                    # a HUD that eats the screen: fall back to the plain edge
 		r = Rect2(e, e, view.x - 2.0 * e, view.y - 2.0 * e)
 	return r
+
+## The menu bar's recent-buildings strip (ui/menu_bar.gd recent_box: on the bar's row, left of it; 1 or 2 rows,
+## so it can stand taller than the bar), read live while it shows, else an empty rect.
+func recent_rect() -> Rect2:
+	var hc = main.hud_colony
+	var mb = hc.get("menu_bar") if hc != null else null
+	var rb = mb.get("recent_box") if mb != null else null
+	if rb is Control and (rb as Control).is_visible_in_tree():
+		return (rb as Control).get_global_rect()
+	return Rect2()
 
 func _minimap_rect() -> Rect2:
 	var mm = main.minimap

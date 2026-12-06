@@ -24,7 +24,8 @@ extends Control
 ## shared marks layer under the hero; the minimap pins off-rect ones to its edge with an arrow), names next to
 ## the pins from 1 px per tile, and a list on the left (WaypointPanel: colour, name, distance, hide, edit,
 ## click = centre on it). main.gd sets `wp_dialog` (ui/waypoint_dialog.gd) and calls waypoint_right_click.
-## Left column (below the HUD's clock card): power toggle, its legend, the waypoint list (_layout_ui).
+## Left column (below the HUD's clock card): power toggle, its legend card, the waypoint list (_layout_ui); the key
+## list (MapKeys) is a parchment card bottom right.
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -100,7 +101,12 @@ var _fogbg: Control
 var _fog: Control
 var _fog_mat: ShaderMaterial
 var _fog_last := PackedFloat32Array([NAN, NAN, NAN, NAN])
-var _hint: Label
+var _hint: Label                    # first label of the key list (MapKeys)
+var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9)
+var _key_labels: Array[Label] = []  # key | action labels, row by row
+var _power_box: PanelContainer      # the power legend's card (holds _power_legend + the colour key)
+var _power_swatches: Array[Control] = []
+var _legend_src := ""               # PowerOverlay.summary the legend was last built from
 static var _tex := {}
 
 # --- Waypoints UI ---
@@ -167,19 +173,27 @@ func _ready() -> void:
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
-	_hint = Label.new()
-	_hint.text = HINT_TEXT
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_hint.add_theme_font_size_override("font_size", 13)
-	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hint.add_theme_constant_override("outline_size", 3)
-	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_hint)
-	# Bottom right, three short lines right of the pack box (integ4: top right it ran under the resource bar
-	# at 720p and 1080p and could not be read).
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
-	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	# The map's key list (uifix-map V-9): a parchment card bottom right (right of the pack box) with two columns,
+	# key | action, in the game's pixel font at the HUD scale (was 13 px default-font text with a black outline).
+	_keys_panel = PanelContainer.new()
+	_keys_panel.name = "MapKeys"
+	_keys_panel.theme_type_variation = &"GamePanel"
+	_keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_keys_panel)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_keys_panel.add_child(grid)
+	for row in MAP_KEYS:
+		for j in 2:
+			var l := Label.new()
+			l.text = row[j]
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			if j == 0:
+				l.add_theme_color_override("font_color", KEY_COL)
+			grid.add_child(l)
+			_key_labels.append(l)
+	_hint = _key_labels[0]
 	# Left column below the HUD's clock card (_layout_ui): power overlay toggle + its legend line, then
 	# the waypoint list, in a full-screen holder that lets every other click through to main's map input.
 	var pui := Control.new()
@@ -196,14 +210,37 @@ func _ready() -> void:
 	_power_btn.theme_type_variation = &"GameButton"
 	_power_btn.toggled.connect(set_power_overlay)
 	pui.add_child(_power_btn)
+	# Its legend (uifix-map V-9): a parchment card under the toggle, the summary in lines + a colour key, in the
+	# game's pixel font (was one long 13 px default-font line over the dimmed map).
+	_power_box = PanelContainer.new()
+	_power_box.name = "PowerLegendBox"
+	_power_box.theme_type_variation = &"GamePanel"
+	_power_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power_box.visible = false
+	pui.add_child(_power_box)
+	var pv := VBoxContainer.new()
+	pv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power_box.add_child(pv)
 	_power_legend = Label.new()
 	_power_legend.name = "PowerLegend"
-	_power_legend.add_theme_font_size_override("font_size", 13)
-	_power_legend.add_theme_color_override("font_outline_color", Color.BLACK)
-	_power_legend.add_theme_constant_override("outline_size", 3)
 	_power_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_power_legend.visible = false
-	pui.add_child(_power_legend)
+	pv.add_child(_power_legend)
+	for it in [[PowerOverlay.OK_COL, "Green: enough"], [PowerOverlay.LOW_COL, "Amber: brownout"], [PowerOverlay.OFF_COL, "Red: no power"]]:
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pv.add_child(hb)
+		var sw := Control.new()
+		sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sw.set_meta(&"col", it[0])
+		sw.draw.connect(_draw_key_swatch.bind(sw))
+		hb.add_child(sw)
+		_power_swatches.append(sw)
+		var kl := Label.new()
+		kl.text = it[1]
+		kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_child(kl)
 	_build_wp_panel(pui)
 	_layout_ui()
 
@@ -405,6 +442,7 @@ func set_power_overlay(on: bool) -> void:
 		_power_btn.set_pressed_no_signal(on)
 	if _power_legend != null:
 		_power_legend.visible = on
+		_power_box.visible = on
 	if _overlay != null:
 		_overlay.queue_redraw()
 
@@ -417,7 +455,11 @@ func update_frame(_delta: float) -> void:
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
 	if power_overlay and _power_legend != null and sim != null and "power" in sim.colony:
-		_power_legend.text = PowerOverlay.summary(sim)
+		var src := PowerOverlay.summary(sim)
+		if src != _legend_src:
+			_legend_src = src
+			_power_legend.text = legend_text(src)
+			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
 	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
 		_layout_ui()
 	_update_wp_list()
@@ -444,7 +486,7 @@ func _left_top() -> float:
 		return floorf(_hud_card.get_global_rect().end.y + 4.0 * k)
 	return 80.0 * k
 
-## Lays out the left column (the hint sits bottom right by its anchors) at x = 8:
+## Lays out the left column (the key list card sits bottom right: _layout_keys) at x = 8:
 ## the power toggle, its legend when shown, then the waypoint list down to
 ## the bottom margin (8 art px), never wider than the gap left of the health bar (centre - 131 art px - 8).
 ## Re-run by update_frame when the viewport size, the legend's visibility or the card's bottom changes.
@@ -457,15 +499,21 @@ func _layout_ui() -> void:
 	_laid_top = _left_top()
 	var x := 8.0
 	var y := _laid_top
-	_power_btn.theme = GameTheme.get_theme(ki)
+	var th := GameTheme.get_theme(ki)
+	_power_btn.theme = th
 	_power_btn.position = Vector2(x, y)
 	_power_btn.reset_size()
 	y += _power_btn.size.y + 4.0 * k
-	if _power_legend.visible:
-		_power_legend.position = Vector2(x, y)
-		_power_legend.reset_size()
-		y += _power_legend.size.y + 4.0 * k
 	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
+	_power_box.theme = th
+	for sw in _power_swatches:
+		sw.custom_minimum_size = Vector2(6, 6) * k
+	if _power_legend.visible:
+		_power_box.position = Vector2(x, y)
+		var pm := _power_box.get_combined_minimum_size()
+		_power_box.size = Vector2(maxf(w, pm.x), pm.y)
+		y += _power_box.size.y + 4.0 * k
+	_layout_keys(vs, th, k)
 	var n := _wp_rows.get_child_count()
 	_wp_empty.visible = n == 0
 	_wp_scroll.visible = n > 0
@@ -477,6 +525,41 @@ func _layout_ui() -> void:
 	_wp_scroll.custom_minimum_size = Vector2(0, sh)
 	_wp_panel.position = Vector2(x, y)
 	_wp_panel.size = Vector2(w, chrome + sh)
+
+## The key list card: bottom right, 4 art px from the edges (right of the pack box at every size).
+func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
+	_keys_panel.theme = th
+	var grid := _keys_panel.get_child(0) as GridContainer
+	grid.add_theme_constant_override("h_separation", int(6.0 * k))
+	grid.add_theme_constant_override("v_separation", 0)
+	_keys_panel.reset_size()
+	var ms := _keys_panel.get_combined_minimum_size()
+	_keys_panel.position = (vs - ms - Vector2(4, 4) * k).floor()
+	_keys_panel.size = ms
+
+## The power legend's lines from PowerOverlay.summary ("POWER  1 network   supply 9 / demand 6   1 machine
+## short   (green enough, ...)"): one fact per line; the colour key is drawn under them (swatches), so the
+## bracketed key is dropped.
+static func legend_text(summary: String) -> String:
+	var out := PackedStringArray()
+	for part in summary.split("   ", false):
+		var p := part.strip_edges()
+		if p.begins_with("("):
+			continue
+		if p.begins_with("supply"):
+			p = "S" + p.substr(1)
+		out.append(p)
+	return "\n".join(out)
+
+func _draw_key_swatch(sw: Control) -> void:
+	var r := Rect2(Vector2.ZERO, sw.size)
+	sw.draw_rect(r, P.INK)
+	sw.draw_rect(r.grow(-maxf(1.0, floorf(sw.size.x / 6.0))), sw.get_meta(&"col"))
+
+## The map's own zoom for the speed / zoom badge: screen px per tile (0.5x .. 8x; 3x when it opens).
+## The badge text is main.status_text(paused, speed, z); while the map is open main should pass this.
+func zoom_readout() -> float:
+	return ppt
 
 ## Rows follow sim.explore.waypoints: nothing happens unless explore.version moved (then rows are compared
 ## field by field and only a changed id list rebuilds them); distances re-text only when the rounded value changes.
@@ -594,8 +677,7 @@ func _make_row(w: Dictionary) -> Array:
 	dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	dl.modulate = Color(1, 1, 1, 0.7)
-	hb.add_child(dl)
+	hb.add_child(dl)                 # full UI_TEXT (V-14: the 0.7 alpha "0 t" read faint on parchment)
 	var eye := _glyph_button(id, "Eye")
 	eye.pressed.connect(_on_wp_eye.bind(id))
 	hb.add_child(eye)
@@ -663,6 +745,11 @@ func _on_wp_edit(id: int) -> void:
 ## Rows in the waypoint list (= children of the "WaypointRows" VBoxContainer; hidden waypoints included).
 func waypoint_rows() -> int:
 	return _wp_rows.get_child_count() if _wp_rows != null else 0
+
+## Font scale of the waypoint names on the map: the HUD's (2 at 720p, 3 at 1080p; V-14: they were drawn at the
+## pin's 1 px = 9 px text at 720p).
+func wp_label_scale() -> int:
+	return GameTheme.scale_for(get_viewport_rect().size)
 
 ## Screen px per pin pixel on the map: 1 up to 1079p, 2 at 1080p (the fog's pixel size).
 func _wp_px() -> int:
@@ -1228,7 +1315,7 @@ func _draw_overlay() -> void:
 	var cr := colony_outline_rect()
 	if cr.has_area():
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
-	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false)
+	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false, wp_label_scale())
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
@@ -1245,9 +1332,11 @@ func _draw_overlay() -> void:
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
 ## Hero mark: a diamond (unit points; drawn with a transform so nothing is allocated per frame).
-const HINT_TEXT := "MAP   WASD / drag: pan   wheel: zoom   M / Esc: close
-click: open building   right-click: place / waypoint
-B: waypoint   C: colony   H: hero   P: power overlay"
+## The map's key list (MapKeys card): key, action.
+const MAP_KEYS := [["WASD, drag", "pan"], ["Wheel", "zoom"], ["Click", "open building"],
+	["Right-click", "place / waypoint"], ["B", "new waypoint"], ["C / H", "colony / hero"],
+	["P", "power overlay"], ["M, Esc", "close the map"]]
+const KEY_COL: Color = P.WOOD[1]        # the key column: warm wood brown on parchment (actions = UI_TEXT)
 const HERO_MIN_PX := 9.0    # half-size floor of the hero diamond (px)
 const HERO_HALO_PX := 3.0   # light rim around it
 const HERO_PTS := [Vector2(0, -1), Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
@@ -1287,7 +1376,7 @@ static func sim_explore(s):
 ## vision; ore deposits only where explored (draw_deposit_icons; the deposit tiles are under the fog).
 ## wp_labels / wp_px / wp_edge: passed to draw_waypoints (map: labels from 1 px per tile; minimap: its rect).
 ## hero = false: the caller draws the hero itself (draw_hero) after its own layers (the map's ghost).
-static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true) -> void:
+static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true, wp_label_k: int = 0) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
@@ -1334,7 +1423,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
-	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge)
+	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
 
@@ -1461,7 +1550,7 @@ static func pin_rect(p: Vector2, s: float) -> Rect2:
 ## minimap: a rect with area) = smaller pins, and waypoints outside the rect become a disc pinned to its
 ## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
 ## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
-static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2()) -> void:
+static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
 	var ex = sim_explore(sim)
 	if ex == null or ex.waypoints.is_empty():
 		return
@@ -1476,9 +1565,10 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 		view = Rect2(Vector2.ZERO, (o as Control).size).grow(fsrc.size.y * s)
 	var font: Font = null
 	var fs := 0
+	var lk := maxi(maxi(1, px), label_k)      # label font scale: the HUD scale on the map (V-14), else the pin's
 	if labels and not small:
-		font = GameTheme.get_theme(maxi(1, px)).get_font(&"font", &"HudLabel")
-		fs = PixelFont.size_for(maxi(1, px))
+		font = GameTheme.get_theme(lk).get_font(&"font", &"HudLabel")
+		fs = PixelFont.size_for(lk)
 	var centre := edge.get_center()
 	for w in ex.waypoints:
 		if w.hidden:
@@ -1498,8 +1588,8 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 		var r := Rect2((p - half).round(), fsrc.size * s)
 		o.draw_texture_rect_region(tex, r, fsrc, col)
 		o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
-		if font != null:     # caps (7 font px) centred on the pin's head
-			o.draw_string(font, Vector2(r.end.x + s, r.position.y + 7.0 * s), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+		if font != null:     # caps (7 font px) centred on the pin's head (head centre ~ 3.5 pin px down)
+			o.draw_string(font, Vector2(r.end.x + 2.0 * lk, roundf(r.position.y + 3.5 * s + 3.5 * lk)), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
 
 ## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
 ## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
