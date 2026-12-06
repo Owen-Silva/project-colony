@@ -203,15 +203,24 @@ func test_home_names_clean_and_shaped(t) -> void:
 
 func test_home_loader_fallback(t) -> void:
 	var l := HomeLoader.list_designs()
-	t.check(not l.is_empty() and l[0] == "basic", "basic first: %s" % [l])
-	t.check(l.has(HomeLoader.default_design()), "default is listed")
-	for id in ["no_such_design_xyz", "", "../evil"]:
+	t.check(not l.is_empty() and not l.has("basic"), "basic never listed: %s" % [l])
+	var def := HomeLoader.default_design()
+	t.check(l.has(def), "default is listed")
+	t.check(def == "valley_dawn" if l.has("valley_dawn") else def == l[0], "default = valley_dawn else first: %s" % def)
+	t.check(HomeLoader.resolve("basic") == def and HomeLoader.resolve("no_such_design_xyz") == def and HomeLoader.resolve("") == def, "stale ids -> default")
+	t.check(HomeLoader.resolve(l[-1]) == l[-1], "listed id kept")
+	for id in ["no_such_design_xyz", "", "../evil", "basic"]:
 		var n := HomeLoader.load_design(id)
-		t.check(n != null and n.get_meta("design_id") == "basic", "'%s' -> basic" % id)
+		t.check(n != null and n.get_meta("design_id") == def, "'%s' -> default %s" % [id, def])
 		for s in HomeLoader.SIGNALS:
 			t.check(n.has_signal(s), "signal " + s)
 		t.check("planet_name" in n and "version_text" in n, "contract vars")
 		n.free()
+	# Hidden last-resort fallback still loads and honours the contract.
+	var b = load(HomeLoader.BASIC).instantiate()
+	for s in HomeLoader.SIGNALS:
+		t.check(b.has_signal(s), "fallback signal " + s)
+	b.free()
 
 func test_home_prefs_roundtrip(t) -> void:
 	DirAccess.remove_absolute(PREFS)
@@ -312,13 +321,43 @@ func scene_test_home_options_swaps_design(t) -> void:
 	var old: Node = m.design
 	var changed := []
 	m._options.design_changed.connect(func(id): changed.append(id))
-	m._options.select_design("basic")
-	t.check(changed == ["basic"], "design_changed emitted")
+	var ids := HomeLoader.list_designs()
+	var pick: String = ids[-1] if ids[-1] != m.design_id() else ids[0]
+	m._options.select_design(pick)
+	t.check(changed == [pick], "design_changed emitted")
 	t.check(m.design != old and is_instance_valid(m.design) and m.design.is_inside_tree(), "design node swapped live")
 	t.check(m.design.get_index() == 0, "design stays under the overlay")
-	t.check(m.design_id() == "basic" and m.prefs.home_design == "basic" and FileAccess.file_exists(PREFS), "prefs saved")
+	t.check(m.design_id() == pick and m.prefs.home_design == pick and FileAccess.file_exists(PREFS), "prefs saved")
 	m.set_design("no_such_design_xyz")
-	t.check(m.design_id() == "basic", "missing design -> basic")
+	var def := HomeLoader.default_design()
+	t.check(m.design_id() == def and m.prefs.home_design == def, "missing design -> default, saved")
+	m.set_design("basic")
+	t.check(m.design_id() == def and m.prefs.home_design == def, "basic -> default, saved")
 	m.back()
 	t.check(m.current_page() == "home", "Esc on options -> home")
+	_done(m)
+
+func scene_test_home_stale_basic_pref_maps_to_default(t) -> void:
+	_rm(ROOT)
+	DirAccess.remove_absolute(PREFS)
+	var p = UiPrefs.new()
+	p.path = PREFS
+	p.home_design = "basic"
+	p.save_cfg()
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(ROOT)
+	var q = UiPrefs.new()
+	q.path = PREFS
+	q.load_cfg()
+	t.check(q.home_design == "basic", "stale pref on disk")
+	m.prefs = q
+	m.version_text = "test build"
+	t.root.add_child(m)
+	m.open()
+	var def := HomeLoader.default_design()
+	t.check(m.design_id() == def and q.home_design == def, "saved 'basic' -> default %s" % def)
+	var r = UiPrefs.new()
+	r.path = PREFS
+	r.load_cfg()
+	t.check(r.home_design == def, "corrected pref saved to disk")
 	_done(m)

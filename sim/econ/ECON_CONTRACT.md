@@ -1,0 +1,355 @@
+# Economy contract (stage 4)
+
+Owner: lane L1 (core). Model: `~/.claude/engineering/project-colony/research/economy-model.md` (sections in brackets below).
+This file is binding: signatures, units, save keys, snapshot keys and the phase schedule only change with
+matching jobs in both lanes, raised to the lead. Everything not listed here is private to the owning file.
+
+## 0. Rules every econ file follows
+
+- **No floats, no RNG, no wall clock** in `sim/econ/*` (enforced by a source-scan test in `tests/test_econ_core.gd`:
+  float literals, `float`, `randf/randi/RandomNumberGenerator`, `Time`, `OS`, `sqrt/pow/exp/sin/cos/lerp`, `Vector2` are refused).
+  Variation between firms comes from `F.hash3(world_seed, id, NS_*)` fixed at creation, never from time-varying noise.
+- **No `class_name`**: `const X = preload("res://sim/econ/x.gd")`.
+- **All money moves go through the ledger** (`e.ledger`). No module keeps its own copy of a balance: household deposits,
+  firm cash, treasury, bank reserves and loan principal ARE ledger numbers (section 2 below).
+- Every state array is a `PackedInt64Array` (or `PackedInt32Array` for small ids) indexed by id, iterated in ascending id order.
+  Never iterate a Dictionary for logic; never key saved state by int (JSON makes keys strings).
+- Proportional allocation = largest remainder, ties to the lower id (`F.alloc_largest_remainder`).
+- Every price, wage, job, firm and share move calls `e.news.log(...)` with a cause **at the moment it happens**.
+- Modules never hold a strong reference to the facade (that would be a RefCounted cycle): they extend
+  `econ_module.gd` and reach the facade with `econ()` (a WeakRef). Cache it once per phase in hot loops.
+- Player actions are Command dicts through `sim.enqueue` (section 5); UI only reads `Econ.snapshot()`.
+
+## 1. Units [model 2]
+
+| Quantity | Unit |
+|---|---|
+| money, balances, prices, wages | int **mills** (1 coin = 1000 mills). Every balance stays below `DE.MONEY_LIMIT` = 2^53 (JSON-safe). |
+| price | mills per whole unit of a good; never below `DE.PRICE_MIN` (100) |
+| wage | mills per worker per **day** |
+| quantity | whole units; production carry in milli-units (`mu`, 1000 = 1 unit) |
+| rates, taxes, shares, margins, satisfaction | basis points `bp` (10000 = 100 %) |
+| indices (CPI, wage index, stock index) | int, base = 10000 |
+| population, jobs, workers | whole citizens |
+| time | econ hour `h` = 750 sim ticks; day = 24 h; quarter = 3 days; year = `DE.YEAR_DAYS` (12) days = 288 h |
+
+`h` counts econ hours completed since the charter (saved). `day = h / 24`, `quarter = h / 72`, `year = h / 288`.
+A day/quarter/year **closes** in the last hour of it: `day_end = (h + 1) % 24 == 0` (so payroll pays for a day worked).
+
+## 2. Files and owners
+
+| File | Lane | What |
+|---|---|---|
+| `fixed.gd` (`F`) | L1 | integer math: `mulbp`, `divr`, `muldiv`, `ema`, `step_toward`, `isqrt`, `clampi`, `hash3`, packs, largest remainder |
+| `ledger.gd` | L1 | accounts, transfers, mint/burn, flows by tag, conservation check |
+| `econ.gd` (`Econ`, facade) | L1 | schedule, charter, commands, save/load, hash, snapshot, invariants, shocks |
+| `econ_module.gd` | L1 | base class of every module (WeakRef to the facade, default save/snapshot hooks) |
+| `defs_econ.gd` (`DE`) | L1 | goods, needs, classes, sectors, zones, tags, causes, news kinds, indicators, every tunable |
+| `commands_econ.gd` (`CE`) | L1 | Command constructors + shape validators + int recast |
+| `host_stub.gd` | L1 | synthetic colony for the harness/tests (same host API L1b adds to colony.gd) |
+| `market.gd`, `households.gd`, `labor.gd`, `stats.gd` | L2 | goods clearing, prices, consumption, labour match, indicators + `why()` |
+| `firms.gd`, `bank.gd`, `entry.gd`, `zoning.gd`, `construction.gd` | L3 | firm lifecycle, loans + rate, entry/expansion, zones, building projects |
+| `government.gd`, `contracts.gd`, `news.gd` | L4 | budget, taxes, payroll, state office, contracts, cause log + headlines |
+| `exchange.gd`, `currency.gd`, `fx.gd` | L5 | stock exchange, currency name, FX (stage 6 plug) |
+| `officials.gd` | L7 | optional named officials who run government levers; salaries, corruption, investigations (section 11) |
+| `tools/econ_sim.gd`, `tests/test_econ_core.gd` | L1 | harness, core tests. Other lanes add `tests/test_econ_<lane>.gd`. |
+
+Each L2-L5 file starts as an L1 stub with the binding signatures and trivial bodies; the owning lane replaces the bodies
+and adds private code. A lane never edits another lane's file.
+
+## 3. Facade: `econ.gd` (instance lives at `colony.econ`)
+
+```
+const Econ = preload("res://sim/econ/econ.gd")
+var econ = Econ.new()                         # unchartered; tick() is a no-op until charter()
+
+econ.chartered() -> bool
+econ.tick(sim, t: int) -> void                # call EVERY sim tick with the sim tick; runs slot (t % 750) when it is the
+                                              # next due slot 0..7, else returns after one modulo (section 4)
+econ.hour(sim) -> void                         # runs all 8 slots of one hour back to back (harness/tests; needs slot 0 due)
+econ.run_next_slot(sim) -> int                 # runs only the next due slot (profilers); returns it
+econ.charter(inp: Dictionary, t: int) -> String  # "" or a refusal reason; inp = charter input (section 3.1)
+econ.apply_command(cmd: Dictionary, sim) -> String  # validates (CE.validate) and applies an econ_* command; "" or reason
+econ.push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> void   # from the colony (fire, storm, raid...)
+econ.snapshot() -> Dictionary                  # read-only, rebuilt once per hour (section 6); never mutate it
+econ.why(indicator_id: int) -> Array           # [{cause, pct_bp, evidence}], top 3 (delegates to stats.why)
+econ.indicator(indicator_id: int) -> int       # current value of a DE.Ind (delegates to stats; U/treasury/rate are exact)
+econ.to_dict() -> Dictionary                   # save (section 7)
+econ.from_dict(d: Dictionary) -> void          # load; recasts ints itself; rebuilds derived caches + snapshot
+econ.canonical() -> String                     # sorted-key JSON of to_dict()
+econ.state_hash() -> int                       # hash(canonical())
+econ.check_invariants() -> Array               # failure strings for I1-I3 (+ money limit); [] = OK
+econ.debug_checks: bool                        # run check_invariants() every hour (tests/harness: true; game: false)
+econ.inv_fail: int, econ.inv_first: String     # count + first failure since charter (not saved)
+
+# Module instances (read their public API, never their private fields):
+econ.ledger, econ.market, econ.households, econ.labor, econ.stats, econ.firms, econ.bank, econ.entry,
+econ.zoning, econ.construction, econ.gov, econ.contracts, econ.news, econ.exchange, econ.currency, econ.fx, econ.officials
+econ.apply_official(role: int, cmd: Dictionary) -> String   # an official issues a lever command (section 11)
+econ.lever_owner(cmd: Dictionary) -> Dictionary # {} = the player holds this lever, else the role refusal dict (section 6)
+econ.refusals: Array                           # view-only queue of role refusals for the UI (section 6)
+# During a tick only: econ.sim (the Sim or the harness host; null otherwise) and econ.host() (= sim.colony).
+econ.h: int, econ.world_seed: int, econ.difficulty: int, econ.charter_tick: int
+```
+
+### 3.1 Charter input (built by L1b's `Colony.econ_charter_input()`; harness: `host_stub.gd`)
+
+```
+{ "seed": int (world seed), "tick": int, "difficulty": int,
+  "pop": int (citizens = colonists x SCALE), "beds": int (housing capacity),
+  "stock": Array[int] (colony stock, Defs.RES_COUNT long), "reserve": Array[int] (keep-in-stock targets, RES_COUNT long),
+  "buildings": Array of {"id": int, "kind": String, "workers": int, "cap": int, "done": bool} }
+```
+
+Before calling the modules the facade adds two derived keys to its copy: `"pub_jobs"`: Array of `[bldg_id, sector_index
+(-1 = not in DE.SECTORS), lab, skl, pro]` (finished buildings with workers, id order; workers split by the sector's
+`cls_bp`, largest remainder) and `"jobs_cls"`: `[lab, skl, pro]` totals.
+
+Charter [model 11.1], in this order (all inside `charter()`; L1 code calls each module's `charter_init(inp)`):
+1. Currency (`currency.generate(seed)`), prices (`market.charter_init`: `DE.base_prices()` = valued recipes, labour + materials + 20 %).
+2. Households split pop into classes (OWN = 2 %), set `lf`, convert building workers into public jobs (`gov.charter_init`).
+3. Mint (`ledger.charter_grant`, tag CHARTER): GOV = 60 days of public payroll; OWN = 40 days of tier 1-3 needs for the whole pop x 2;
+   each working class = 5 days of subsistence for its members. Bank equity starts at 0. Reserve targets from `inp.reserve`.
+4. `news.log(CHARTER, 0, CHARTER, 0)`; snapshot built; `phase_next = 0` (the first hour starts at the next `t % 750 == 0`).
+
+### 3.2 Host API (L1b adds these to `colony.gd`; `host_stub.gd` implements the same)
+
+```
+econ_charter_input() -> Dictionary             # section 3.1
+econ_stock(r: int) -> int                      # colony stock of Defs resource r
+econ_remove(r: int, n: int) -> int             # take up to n out of storage, returns taken
+econ_add(r: int, n: int) -> int                # put up to n into storage (room permitting), returns added
+```
+
+## 4. Schedule [model 4.1]
+
+`tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..7); after slot 7, `h += 1`. Flags for the hour being run:
+`D` = day_end, `Q` = quarter_end, `Y` = year_end; `d = h / 24`, `q = h / 72`, `y = h / 288`. Calls run in exactly this order:
+
+| Slot (tick in hour) | Calls |
+|---|---|
+| 0 | `econ._drain_shocks()` (-> `firms.apply_shock`, `news.log`) ; `firms.refresh_capacity(h)` |
+| 1 | `firms.produce_hour(h)` |
+| 2 | `market.clear_b2b_hour(h)` (firm inputs, construction, gov, export orders; raw -> final chain order) |
+| 3 | `households.consume_hour(h)` (needs waterfall; calls `market.order` for consumer goods) |
+| 4 | `construction.work_hour(h)` ; if D: `officials.day(d)` ; if Q: `officials.quarter(q)`, `bank.quarter_meeting(q)` |
+| 5 | if D: `firms.pay_day(d)`, `gov.day_payroll_tax(d)` ; always `firms.daily_slice(h % 24)` ; if Q: `entry.quarter(q)` |
+| 6 | if D: `labor.match_day(d)`, `market.update_prices_day(d)`, `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
+| 7 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` ; always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
+
+## 5. Module APIs (binding signatures; `e` = `econ()`)
+
+Every module also has: `reset()`, `charter_init(inp: Dictionary)`, `to_dict() -> Dictionary`, `from_dict(d: Dictionary)`,
+`snapshot_part() -> Dictionary`. Phase hooks above take the int shown and return nothing.
+
+```
+# ledger.gd (L1). acct ids (always use the DE constants): ACC_GOV 0, ACC_BANK 1, ACC_HH + cls (2..5), ACC_EXCH 6,
+# ACC_FOREIGN 7, ACC_FX + k (8..15), ACC_OFFICIAL + role (16..47), ACC_FIRM + fid (48..)
+ledger.bal(acct) -> int ; ledger.loan(acct) -> int ; ledger.firm_acct(fid) -> int
+ledger.transfer(from, to, amt, tag, cause) -> int      # moves exactly amt >= 0 (balance may go negative), returns amt
+ledger.pay_upto(from, to, amt, tag, cause) -> int      # moves min(amt, max(0, bal(from))), returns moved
+ledger.lend(borrower, amt, cause) -> int               # MINT: bal += amt, loan += amt (tag LEND)
+ledger.repay(borrower, amt, cause) -> int              # BURN: moves min(amt, loan, max(0,bal)); bal -= x, loan -= x (tag REPAY)
+ledger.write_off(borrower, amt, cause) -> int          # loan -= x, bank loss += x; money stays where it is (tag WRITE_OFF)
+ledger.charter_grant(to, amt, cause) -> int            # MINT, once at charter (tag CHARTER)
+ledger.open_firm(fid) -> int ; ledger.close_firm(fid) -> bool   # close needs bal == 0 and loan == 0
+ledger.flow(tag, period) -> int                        # period DE.PER_DAY/PER_PREV_DAY/PER_QUARTER/PER_PREV_QUARTER/PER_YEAR/PER_PREV_YEAR
+ledger.money_supply() -> int ; ledger.loans_total() -> int ; ledger.charter_total ; ledger.written_off_total
+ledger.check() -> Array                                 # I1 failures
+# market.gd (L2)
+market.price(g) -> int                                  # mills/unit
+market.order(buyer_acct, g, qty, cat) -> int            # units bought now (cat DE.CAT_*); buyer pays seller(s) via ledger
+market.supply_add(seller_acct, g, qty) -> void          # offer units this hour
+market.clear_b2b_hour(h) ; market.update_prices_day(d)
+# households.gd (L2): pop/lf/emp/unemp per class; deposits = ledger HH accounts
+households.pop(c) -> int ; households.lf(c) -> int ; households.emp(c) -> int ; households.pop_total() -> int
+households.consume_hour(h) ; households.day_close(d)
+# labor.gd (L2)
+labor.wage(c) -> int (mills/day market wage) ; labor.match_day(d)
+# stats.gd (L2)
+stats.indicator(id) -> int ; stats.why(id) -> Array ; stats.series(id) -> Array (yearly) ; stats.hour_close(h) ; stats.year_close(y)
+# firms.gd (L3): SoA, fid = array index, free-list reuse; never a Dictionary keyed by fid
+firms.create(kind: String, cell: int, owner_pool: int) -> int   # fid (or -1); opens the ledger account
+firms.workers(fid, c) -> int ; firms.diagnose(fid) -> int (DE.Cause) ; firms.active_ids() -> PackedInt32Array
+firms.count() -> int (alive) ; firms.status_of(fid) -> int (DE.FS_*)
+firms.apply_shock(kind, subject, mag_bp, days, cause) ; firms.refresh_capacity(h) ; firms.produce_hour(h)
+firms.daily_slice(slot) ; firms.pay_day(d) ; firms.quarter_close(q)
+# Read-only SoA fields other files may read: n (high-water), status[], kind[] (DE.SECTORS index), level[],
+# inv_out[], inv_in[] (flat fid * DE.MAX_INPUTS + k), workers_c[] (flat fid * 4 + c). Cash/debt: ledger.
+# bank.gd (L3)
+bank.rate_bp() -> int ; bank.set_rate(bp) ; bank.set_rate_auto(on) ; bank.lend_to(acct, amt, cause) -> int
+bank.loans_firm() -> int ; bank.loans_gov() -> int ; bank.quarter_meeting(q) ; bank.day_close(d)
+# entry.gd (L3)
+entry.quarter(q)
+# zoning.gd (L3)
+zoning.paint(x, y, x2, y2, z) ; zoning.zone_at(x, y) -> int (DE.Z_*)
+# construction.gd (L3)
+construction.post(owner_acct, kind: String, cell: int, work_hours: int, materials: Array) -> int (pid)
+construction.capacity_h() -> int ; construction.status(pid) -> Dictionary ; construction.approve(pid, yes) ; construction.work_hour(h)
+# government.gd (L4)
+gov.pay(to_acct, amt, tag, cause) -> int ; gov.collect(from_acct, amt, tag, cause) -> int ; gov.revenue(tag) -> int (this year)
+gov.state_stock_sell(g, qty) -> int ; gov.state_stock_buy(g, qty) -> int
+gov.set_tax(which: String, cls: int, bp) ; gov.set_benefit(n) ; gov.set_min_wage(n) ; gov.set_pub_wage(cls, n)
+gov.set_jobs(bldg, n) ; gov.set_reserve(r, n) ; gov.set_subsidy(g, bp) ; gov.privatize(bldg) -> String ; gov.nationalize(fid) -> String
+gov.day_payroll_tax(d) ; gov.day_close(d)
+# contracts.gd (L4)
+contracts.post(spec: Dictionary) -> int (cid) ; contracts.bids(cid) -> Array ; contracts.award(cid, fid) -> String
+contracts.cancel(cid) ; contracts.set_auto_award(on, mode) ; contracts.day(d) ; contracts.quarter(q)
+# news.gd (L4)
+news.log(kind, subject, cause, mag_bp, a = 0, b = 0) -> void    # everyone, at the moment it happens
+news.since(seq) -> Array ; news.seq() -> int ; news.headlines(n) -> Array ; news.scan_hour(h)
+# exchange.gd (L5)
+exchange.open() -> bool ; exchange.stock(fid) -> Dictionary ; exchange.explain_move(fid) -> Array
+exchange.buy_shares(fid, n) -> String ; exchange.sell_shares(fid, n) -> String ; exchange.set_directive(fid, d) -> String
+exchange.day(d) ; exchange.quarter(q)
+# currency.gd (L5)
+currency.generate(seed) ; currency.name() -> String ; currency.symbol() -> String ; currency.format(mills) -> String
+# fx.gd (L5, stage 6)
+fx.rate_bp(other: String) -> int ; fx.day(d)
+# officials.gd (L7) - role = index into DE.ROLE_IDS
+officials.owner_role(cmd) -> int (-1 = the player) ; officials.filled(role) -> bool ; officials.candidates(role) -> Array
+officials.official_name(role) -> String ("" when vacant)
+officials.hire(role, cand) -> String ; officials.fire(role) -> String ; officials.investigate(role) -> String
+officials.day(d) ; officials.quarter(q)
+# government.gd also gives L7: gov.public_payroll_day() -> int (mills/day of public jobs at pub_wage; used by the charter)
+```
+
+Section 14 changes made here (raised to the lead): `Econ.tick(sim, t)` takes the sim tick (not `h`) so the facade can
+slice; `Gov.revenue(tag, amt)` became `gov.collect(from, amt, tag, cause)` (money moves need a payer) plus `gov.revenue(tag)` (read).
+
+## 6. Commands [model 14] (`commands_econ.gd`)
+
+All `{"type": "econ_<name>", "tick": t, ...}`. `CE.<name>(t, ...)` builds one; `CE.validate(cmd) -> String` checks shape and
+ranges ("" = OK); `CE.normalize(cmd)` recasts int fields after JSON (so L1b needs no cast-list edit). The facade's
+`apply_command` validates, then calls the owning module; module-level refusals (unknown fid, no money) come back as a String.
+
+| type | fields (units) | validator | handled by |
+|---|---|---|---|
+| `econ_charter` | - | not chartered | facade (`host.econ_charter_input()`) |
+| `econ_set_tax` | `which` in income/profit/sales/land, `cls` -1 or 0..3, `bp` | 0..cap (6000/5000/3000/500) | `gov.set_tax` |
+| `econ_set_rate` | `bp` | 0..5000 | `bank.set_rate` |
+| `econ_set_rate_auto` | `on` bool | - | `bank.set_rate_auto` |
+| `econ_set_benefit` | `n` mills/day per unemployed | 0..DE.MAX_DAILY_MONEY | `gov.set_benefit` |
+| `econ_set_min_wage` | `n` mills/day (0 = off) | 0..DE.MAX_DAILY_MONEY | `gov.set_min_wage` |
+| `econ_set_pub_wage` | `cls` 0..2, `n` mills/day | 0..DE.MAX_DAILY_MONEY | `gov.set_pub_wage` |
+| `econ_set_jobs` | `bldg` id, `n` jobs | n >= 0 | `gov.set_jobs` |
+| `econ_zone_paint` | `x, y, x2, y2` tiles, `z` DE.Z_* | z valid, area <= DE.ZONE_PAINT_MAX | `zoning.paint` |
+| `econ_approve_project` | `pid`, `yes` bool | pid >= 0 | `construction.approve` |
+| `econ_post_contract` | `spec` Dictionary (L4 defines keys; must have `kind`, `budget` mills) | spec is a Dictionary with both | `contracts.post` |
+| `econ_award` | `cid`, `fid` | both >= 0 | `contracts.award` |
+| `econ_auto_award` | `on` bool, `mode` "cheapest"/"best_value" | mode valid | `contracts.set_auto_award` |
+| `econ_cancel_contract` | `cid` | >= 0 | `contracts.cancel` |
+| `econ_privatize` | `bldg` | >= 0 | `gov.privatize` |
+| `econ_nationalize` | `fid` | >= 0 | `gov.nationalize` |
+| `econ_buy_shares` / `econ_sell_shares` | `fid`, `n` shares | n > 0 | `exchange.buy_shares` / `sell_shares` |
+| `econ_set_directive` | `fid`, `d` Dictionary (L5 defines) | Dictionary | `exchange.set_directive` |
+| `econ_set_reserve` | `good` Defs res id String, `n` units | known res, n >= 0 | `gov.set_reserve` |
+| `econ_set_subsidy` | `good` DE good id String, `bp` | known good, 0..5000 | `gov.set_subsidy` |
+| `econ_hire_official` | `role` DE.ROLE_IDS id, `cand` candidate id | known role, cand >= 0 | `officials.hire` |
+| `econ_fire_official` | `role` | known role | `officials.fire` (control returns to the player at once) |
+| `econ_investigate` | `role` | known role | `officials.investigate` |
+
+**Lever ownership.** Before dispatch, `apply_command` asks `officials.owner_role(cmd)`. If a filled role owns the
+command (DE.ROLES `cmds`, narrowed by `goods`) and the command does not carry `"by": <that role index>`, it is refused:
+"The <role name> runs this. Fire them to take control back." Officials issue commands only through
+`econ.apply_official(role, cmd)`, which sets `cmd.by = role` and takes the same validate + dispatch path, so every lever
+has one code path whoever pulls it. The three officials commands themselves are always the player's.
+
+**Refusals carry the role (never a dead end).** Owen can take control back any time, so a refusal is structured:
+- `econ.lever_owner(cmd) -> Dictionary` (read-only, UI calls it BEFORE enqueuing): `{}` when the player holds the lever,
+  else `{"role": int, "role_id": String, "role_name": String, "official": String (name), "reason": String}`.
+  The UI shows "Run by <official>. Take back control?" and on yes enqueues `CE.fire_official(t, role_id)` and then the
+  player's command at the same tick (the queue keeps order, so the fire lands first).
+- If a role-owned command still arrives (queued before a hire), `apply_command` returns the reason String (for
+  `sim.event`) AND appends the same dict plus `"cmd": cmd` to `econ.refusals` (view-only like `Sim.events`: not saved,
+  not hashed, never read by sim logic; the UI drains it and offers the same one-click take-back).
+
+## 7. Save [model 11.2]
+
+`colony.to_dict()["econ"] = econ.to_dict()`; absent = unchartered. Shape (each module key belongs to its lane):
+
+```
+{ "v": 1, "chartered": bool, "h": int, "phase_next": int, "seed": int, "difficulty": int, "charter_tick": int,
+  "shocks": [[kind, subject, mag_bp, days, cause], ...],
+  "ledger": {...}, "market": {...}, "hh": {...}, "labor": {...}, "stats": {...}, "firms": {...}, "bank": {...},
+  "entry": {...}, "zoning": {...}, "construction": {...}, "gov": {...}, "contracts": {...}, "news": {...},
+  "exch": {...}, "cur": {...}, "fx": {...}, "officials": {...} }
+```
+
+Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
+No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.
+The state hash covers econ through `colony.canonical()` once L1b adds the key.
+
+## 8. Snapshot for the UI (`econ.snapshot()`, rebuilt in slot 7 and after charter/load)
+
+```
+{ "chartered": bool, "h": int, "day": int, "quarter": int, "year": int, "hour_of_day": int,
+  "currency": {"name": String, "symbol": String},
+  "ind": {"gdp_y", "gdp_growth_bp", "cpi", "infl_bp", "u_bp", "rate_bp", "treasury", "gov_debt", "money",
+          "firms", "bankrupt_y", "debt_gdp_bp", "stock_index", "wage_index", "pop"} (ints, DE.IND_IDS order),
+  "ledger": {"gov": int, "bank": int, "hh_dep": [4], "loans_firm": int, "loans_gov": int, "flows_prev_day": {tag_id: int}},
+  "market": {...}, "hh": {...}, "labor": {...}, "stats": {...}, "firms": {...}, "bank": {...}, "construction": {...},
+  "gov": {...}, "contracts": {...}, "news": {...}, "exch": {...}, "cur": {...}, "officials": {...} }
+```
+
+Module parts are each lane's `snapshot_part()`. Minimum keys the L1 stubs already provide (lanes may add, never remove):
+`market {ids[], price[], short_bp[]}`, `hh {pop[4], lf[4], emp[4]}`, `labor {wage[4]}`,
+`firms {fid[], kind[], status[], level[], cash[], debt[]}` (parallel arrays, SoA), `bank {rate_bp, auto}`,
+`gov {tax {income, profit, sales, land, income_cls[4]}, benefit, min_wage, pub_wage[4]}`, `news {items[] of the 8.1 dict}`,
+`contracts {items[]}`, `exch {open, stocks[]}`,
+`officials {roles[] of {role, id, name, filled, official {name, skill, style, salary, hired_day, record[], why[]}},
+candidates[] of {role, cand, name, skill, style, salary}}` (`official` is `{}` while vacant).
+
+### 8.1 Cause / news log
+
+`news.log(kind, subject, cause, mag_bp, a, b)` appends one fixed record to a saved ring (`DE.NEWS_RING` entries):
+`[seq, h, kind, subject, cause, mag_bp, a, b]` (all int). `kind` = `DE.NewsKind`, `cause` = `DE.Cause`, `subject` = id in the
+kind's namespace (good index for PRICE_MOVE, fid for FIRM_*, class for WAGE_MOVE, cid for CONTRACT_*, 0 for colony-wide),
+`mag_bp` = signed size (e.g. price change), `a`/`b` = kind-specific ints (e.g. old/new price). As a dict (snapshot, `since`):
+`{"seq", "h", "kind", "subject", "cause", "mag_bp", "a", "b", "text"}`; `text` is filled by L4's templates (stub: "").
+
+## 9. Invariants checked by L1 (tests/test_econ_core.gd, harness every hour)
+
+- I1 money: `ledger.money_supply() == charter_total + loans_total + written_off_total`, `loans_total == sum(loan[])`, no loan < 0.
+  (The model's `bank.equity = deposits - loans` is replaced: L3 derives bank equity from `bal(BANK)`, loans and `written_off_total`.)
+- I2 stock: `inv_out`, `inv_in`, host stock >= 0; firm cash < 0 only when `status == FS_DISTRESS`.
+- I3 people: `0 <= emp[c] <= lf[c] <= pop[c]`.
+- Money limit: every `|balance|`, loan and total < 2^53.
+- I4 determinism and I13 idempotent load: tests (two runs, save/load in the middle, same hash at days 30/60/120).
+
+## 10. L1b hook list (exact; nothing else in existing files needs to change for the core)
+
+1. `sim/colony.gd`: `const Econ = preload("res://sim/econ/econ.gd")`; `var econ = Econ.new()` next to the other state vars.
+2. `sim/colony.gd` `to_dict()`: add `"econ": econ.to_dict(),` to the returned dict.
+3. `sim/colony.gd` `from_dict()`: after `meal_credit = ...`: `econ = Econ.new()` then
+   `if typeof(d.get("econ")) == TYPE_DICTIONARY: econ.from_dict(d["econ"])` (v5 saves have no key -> unchartered).
+4. `sim/colony.gd`: add the host API of section 3.2 (`econ_charter_input`, `econ_stock`, `econ_remove`, `econ_add`).
+   In `econ_charter_input`, count every working colonist as a public job (assigned workers AND haulers/builders, i.e.
+   all non-downed colonists x SCALE minus dependants), else the town starts at ~40 % unemployment: the charter's
+   labour force is 55 % of pop and only `buildings[].workers` become jobs.
+5. `sim/sim.gd` `step()`: after `colony.step(tick)` and before `tick += 1`: `colony.econ.tick(self, tick)`.
+6. `sim/sim.gd` `_apply()`: before the `match`: `var ty := String(cmd.get("type", ""))` and
+   `if ty.begins_with("econ_"): var why: String = colony.econ.apply_command(cmd, self); if why != "": event(why); return`.
+7. `sim/save_system.gd`: `SAVE_VERSION` += 1 with a `_migrate` step that needs no data change (missing `econ` = unchartered).
+8. Shocks: where the colony already detects them (storm start in `Sim._tick_weather`, fire/raid/depletion when they exist):
+   `colony.econ.push_shock(DE.SHOCK_*, subject, mag_bp, days, DE.Cause.*)` (no-op before the charter).
+9. Town Hall / charter trigger: the UI enqueues `CE.charter(t)` when the trigger is met (L1b decides the trigger).
+
+## 11. Officials (optional; L7) [DESIGN "Officials (optional)"]
+
+- `officials.gd` stub now; L7 builds it after L4 (it drives L4's government levers and L3's bank rate).
+- Roles: `DE.ROLES` / `DE.ROLE_IDS` (16: governor, finance, works, labour, trade, planning, energy, industry, food,
+  transport, fund, regulator, anticorruption, statistics, defence, foreign). Each lists the econ_* command types it owns.
+  Roles with no commands yet (energy, transport, regulator, statistics, trade, defence, foreign) gain them when their
+  systems land; adding a type to a role is a contract change.
+- Decisions: `officials.day(d)` (slot 4, day end) and `officials.quarter(q)` (slot 4, quarter end, before the bank
+  meeting) call `econ.apply_official(role, cmd)`. Same validators and module calls as the player; logged with
+  `news.log(OFFICIAL_DECISION, role, cause, mag_bp, a, b)` where `cause` is the state that drove it (e.g. INFLATION ->
+  `Cause.RATE`), so the "why they did that" log reads from the cause log like every other move.
+- Money: salary GOV -> `ACC_OFFICIAL + role` (tag OFFICIAL_SALARY) daily; corruption = a CORRUPTION transfer into
+  the official's account (from GOV, a contract payment or a favoured firm's bribe), cause `Cause.CORRUPTION`;
+  caught = SEIZURE back to GOV + `news.log(OFFICIAL_CAUGHT, role, Cause.CORRUPTION, ...)`. All ordinary ledger transfers,
+  so I1 conservation covers them with no new invariant. An official's account is never closed (it is a fixed account).
+- No dice: skill, style and corruption are traits from `F.hash3(world_seed, role * 1000 + cand, DE.NS_OFFICIAL)`
+  fixed when the candidate is generated; behaviour = rule (e.g. Taylor) + trait-driven bias/lag + game state.
+- Save key `officials`; snapshot key `officials` (section 8). Commands in section 6.
