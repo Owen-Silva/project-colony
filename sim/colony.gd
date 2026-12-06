@@ -78,6 +78,7 @@ var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _reach_memo := {}            # derived: placement reachability (_enclosed), cleared on building changes
+var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
@@ -540,9 +541,9 @@ func gather_count(kind: String, x: int, y: int, reachable_only: bool) -> int:
 ## Memoised in `_reach_memo` (cleared on every building change) per world.pass_ver (terrain edits that change
 ## passability: none in play today, every Colony set_tile turns open ground into open ground; tests and future
 ## bridges/terraforming do).
-func _gather_reach(kind: String, x: int, y: int) -> PackedByteArray:
+func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByteArray:
 	var d := def(kind)
-	var r := int(d.radius)
+	var r := int(d.radius) if radius < 0 else radius
 	var sz: Vector2i = d.size
 	var xm := posmod(x, Defs.WORLD_W)
 	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, world.pass_ver)
@@ -555,11 +556,21 @@ func _gather_reach(kind: String, x: int, y: int) -> PackedByteArray:
 	for k in _ring_goals({"x": xm, "y": y, "w": sz.x, "h": sz.y}):
 		starts.append(Defs.key_tile(k))
 	var c := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var rect := Rect2i(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
 	var out := PackedByteArray()
 	if starts.is_empty():
 		out.resize((2 * r + 1) * (2 * r + 1))      # boxed in: nothing is workable
 	else:
-		out = Pathfind.reach_area(world, starts, Rect2i(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1))
+		# A building change elsewhere leaves this range's chunks as they were: same stamp, same answer.
+		var sig := Pathfind.area_sig(world, starts, rect)
+		var old = _reach_area_memo.get(key)
+		if old != null and old[0] == sig and old[1] == starts:
+			out = old[2]
+		else:
+			out = Pathfind.reach_area(world, starts, rect)
+			if _reach_area_memo.size() > 1024:
+				_reach_area_memo.clear()
+			_reach_area_memo[key] = [sig, starts, out]
 	_reach_memo[key] = out
 	return out
 
@@ -1265,7 +1276,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 			skip[e[0]] = true
 			keep.append(e)
 	b.skip = keep
-	var reach := _gather_reach(b.kind, b.x, b.y)
+	var reach := _gather_reach(b.kind, b.x, b.y, radius)
 	var w2 := 2 * radius + 1
 	for off: Vector2i in _rings(radius):
 		var x := c.x + off.x

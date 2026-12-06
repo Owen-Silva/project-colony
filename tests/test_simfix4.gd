@@ -240,3 +240,28 @@ func test_simfix4_flood_asks_each_border_once_per_chunk(t) -> void:
 	Pathfind.connected(w, start, goals, true)
 	var used: int = Pathfind.border_calls - b0
 	t.check(used <= 4 * chunks, "border asks %d for %d chunks" % [used, chunks])
+
+## A gatherer's reach is flooded again only when a building lands in its area, not after every building anywhere
+## (the first fix's recompute after each placement made 4-9 ms steps on the cloud runner).
+func test_simfix4_reach_recomputed_only_for_nearby_buildings(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var q := _bed(s, true)
+	var id := _place(t, s, "quarry", q)
+	var b = c.building(id)
+	c.gather_tiles("quarry", b.x, b.y)
+	var n0 := Pathfind.reach_calls
+	var h: Vector2i = c.home
+	var far := Vector2i(-1, -1)
+	for off: Vector2i in Colony._rings(20):
+		var p := Vector2i(h.x - 60 + off.x, h.y + off.y)
+		if s.placement_error("campfire", p.x, p.y) == "":
+			far = p
+			break
+	t.check(far.x != -1, "a campfire spot 60 west")
+	_place(t, s, "campfire", far)
+	t.check(c.gather_tiles("quarry", b.x, b.y) == 12, "still 12 reachable")
+	t.check(Pathfind.reach_calls == n0, "re-flooded after a building 60 tiles away: %d" % (Pathfind.reach_calls - n0))
+	_place(t, s, "campfire", Vector2i(q.x - 2, q.y))
+	c.gather_tiles("quarry", b.x, b.y)
+	t.check(Pathfind.reach_calls == n0 + 1, "re-flooded once after a building beside it: %d" % (Pathfind.reach_calls - n0))
