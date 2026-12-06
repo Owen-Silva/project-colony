@@ -12,14 +12,59 @@ const CHEATS := ["time_set", "weather", "give", "tp", "spawn", "difficulty", "sp
 static func catalog() -> Array:
 	return Defs.catalog()
 
+## Any build-menu entry by id (stage 1-2, stage 3 or the road; catalog_all()); {} if unknown.
 static func entry(id: String) -> Dictionary:
-	for e in catalog():
+	for e in catalog_all():
 		if String(e.get("id", "")) == id:
 			return e
 	return {}
 
 static func is_buildable(id: String) -> bool:
-	return id != "" and Defs.BUILD_ORDER.has(id)
+	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or id == ROAD)
+
+# --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
+const Tech = preload("res://sim/tech.gd")
+const ROAD := "road"   # hotbar/catalog pseudo-item: lays road tiles (Commands.road), not a building
+
+## Every entry the build menu can show: catalog() + Defs.catalog_s3() (with "tech" = unlocking node id,
+## "" = always) + the road ({"road": true, "tech": node with rule "roads"}). Locked ones are listed too.
+static func catalog_all() -> Array:
+	var out := catalog()
+	out.append_array(Defs.catalog_s3())
+	out.append({"id": ROAD, "name": "Road", "category": "Industry", "cost": {"stone": Defs.ROAD_COST},
+		"size": Vector2i(1, 1), "tech": _rule_node("roads"), "road": true,
+		"desc": "Paved tiles: everyone walks faster on them. 1 stone a tile (cut stone when out), refunded when removed."})
+	return out
+
+## The tech node `id` still needs ("" = unlocked, or not a stage 3 item).
+static func unlock_node(sim, id: String) -> String:
+	var tech = sim.colony.tech if sim != null and sim.colony != null else null
+	if id == ROAD:
+		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
+	if not Defs.is_s3_kind(id):
+		return ""
+	if tech != null and tech.kind_unlocked(id):
+		return ""
+	return String(Defs.BUILDINGS_S3[id].get("tech", ""))
+
+static func is_unlocked(sim, id: String) -> bool:
+	return unlock_node(sim, id) == ""
+
+## "Research Smelting first" for a locked item, else "".
+static func locked_text(sim, id: String) -> String:
+	var n := unlock_node(sim, id)
+	if n == "":
+		return ""
+	for d in Tech.NODES:
+		if d.id == n:
+			return "Research %s first" % d.name
+	return "Research %s first" % n
+
+static func _rule_node(rule: String) -> String:
+	for d in Tech.NODES:
+		if d.rule == rule:
+			return d.id
+	return ""
 
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:
