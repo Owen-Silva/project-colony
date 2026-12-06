@@ -305,12 +305,15 @@ func _classify() -> void:
 	var changed := false
 	var cand: Array = []
 	var want := PackedInt32Array()
-	want.resize(squads.n)
-	for sq in squads.n:
+	var sn: int = squads.n
+	var s_alive: PackedInt32Array = squads.alive
+	var s_mem: Array = squads.members
+	want.resize(sn)
+	for sq in sn:
 		want[sq] = AD.Lod.HOT if lod_force < 0 else lod_force
-		if squads.alive[sq] == 0 or lod_force >= 0 or pts.size() == 0:
+		if s_alive[sq] == 0 or lod_force >= 0 or pts.size() == 0:
 			continue
-		var m: PackedInt32Array = squads.members[sq]
+		var m: PackedInt32Array = s_mem[sq]
 		if m.size() == 0:
 			continue
 		var a := m[0]
@@ -339,20 +342,22 @@ func _classify() -> void:
 		var budget := AD.HOT_MAX_UNITS
 		for c in cand:
 			var sq: int = c[1]
-			var sz: int = squads.size(sq)
+			var sz: int = (s_mem[sq] as PackedInt32Array).size()
 			if sz <= budget:
 				budget -= sz
 				want[sq] = AD.Lod.HOT
-	for sq in squads.n:
-		if squads.alive[sq] != 0 and squads.lod[sq] != want[sq]:
-			squads.lod[sq] = want[sq]
+	var s_lod: PackedInt32Array = squads.lod
+	for sq in sn:
+		if s_alive[sq] != 0 and s_lod[sq] != want[sq]:
+			s_lod[sq] = want[sq]
 			changed = true
+	squads.lod = s_lod
 	# rows follow their squad; unsquadded rows are HOT unless forced
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
 		var sq := squad[u]
-		var l: int = squads.lod[sq] if sq >= 0 else (lod_force if lod_force >= 0 else AD.Lod.HOT)
+		var l: int = s_lod[sq] if sq >= 0 else (lod_force if lod_force >= 0 else AD.Lod.HOT)
 		if lod[u] != l:
 			lod[u] = l
 			changed = true
