@@ -56,6 +56,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Explore = preload("res://sim/explore.gd")   # lane integ3: areas only on explored land
 const T = Defs.Terrain
 
 const AREA_MAX := 64          # tiles per side of a work area (the scan at order time is at most 64 x 64)
@@ -72,6 +73,7 @@ var by_agent := {}            # colonist id -> order Dictionary (see the header)
 var areas := {}               # area id -> {"id", "x", "y", "w", "h", "left": Array of tile keys, "members": Array of ids, "kind", "prio", "paused", "open"}
 var free := {}                # lane command: colonist id -> {"k": "free", "area", "pr"}: a free worker's sliced search for an open-area tile
 var next_area := 1
+var _ex = null                 # lane integ3: the Sim's explore (set by apply(); not saved) or null = all explored
 var _open: Array = []         # lane command: open area ids, highest priority first, then oldest (derived, not saved)
 var _open_dirty := true
 var version := 0              # view only (not saved or hashed): bumped on every applied order command
@@ -138,6 +140,7 @@ static func cmd_edit(tick: int, op: String, area_id: int, v = 0, ids: Array = []
 
 func apply(sim, cmd: Dictionary) -> void:
 	var c = sim.colony
+	_ex = sim.get("explore")
 	_prune(c)
 	var ids: Array = []
 	for v in cmd.get("ids", []):
@@ -198,6 +201,9 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 		return
 	var spots := _spots(c, Vector2i(x, y), ids.size())
 	var kind := "gather" if gatherable(c, tk) else "walk"
+	if kind == "gather" and _civ_land(c, x, y):   # lane integ3: never on another civ's land (as placement)
+		c._event("That land belongs to %s" % c.civs.civ_name(c.civs.owner_at(x, y)))
+		return
 	for i in ids.size():
 		var o := {"k": kind, "spot": spots[i]}
 		if kind == "gather":
@@ -212,10 +218,13 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", ope
 	var y1 := clampi(maxi(y, y2), 0, Defs.WORLD_H - 1)
 	var h := mini(y1 - y0 + 1, AREA_MAX)
 	x0 = posmod(x0, Defs.WORLD_W)
-	var left := _scan(c, x0, y0, w, h, kind)
+	var why := {}
+	var left := _scan(c, x0, y0, w, h, kind, _ex, why)
 	if left.is_empty():
-		c._event("Nothing to %s in that area" % KIND_VERB[kind])
+		c._event(_nothing_msg(c, kind, why))
 		return
+	if why.has("fog"):
+		c._event("Unexplored land left out of the area")
 	var ar := {"id": next_area, "x": x0, "y": y0, "w": w, "h": h, "left": left, "members": [],
 		"kind": kind, "prio": prio, "paused": 0, "open": 1 if open else 0}
 	areas[next_area] = ar
@@ -228,7 +237,10 @@ func _area(c, ids: Array, x: int, y: int, x2: int, y2: int, kind := "clear", ope
 ## Every tile of the rect (x wraps across the seam) that fits the kind, in row order (the same list as calling
 ## fits() per tile). Perf (lane command bench: three 64 x 64 scans were one ~29 ms cloud tick): reads each chunk
 ## row run straight from World.get_chunk instead of World.tile + key_tile per tile.
-static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String) -> Array:
+## Lane integ3: tiles not yet explored (`ex` = sim/explore.gd; null = all explored) and tiles on another
+## civilization's land (Civs.owner_at, as building placement) are left out; `why` gets "fog" = true and/or
+## "civ" = the first owner id met, for the message.
+static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String, ex = null, why: Dictionary = {}) -> Array:
 	var ok := {}
 	if KIND_TILES.has(kind):
 		for t in KIND_TILES[kind]:
@@ -239,12 +251,15 @@ static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String) -> Array:
 		ok[T.RIPE] = true
 	var world = c.world
 	var blocked: Dictionary = world.blocked
+	var civs = c.get("civs")
 	var n := Defs.CHUNK_SIZE
+	var cell := Explore.CELL
 	var left: Array = []
 	for yy in range(y0, y0 + h):
 		if yy < 0 or yy >= Defs.WORLD_H:
 			continue
 		var row := (yy % n) * n
+		var crow := ((yy % n) / cell) * Explore.CPC   # this row's cell bit offset inside its chunk
 		var xx := x0
 		var end := x0 + w
 		while xx < end:
@@ -252,13 +267,35 @@ static func _scan(c, x0: int, y0: int, w: int, h: int, kind: String) -> Array:
 			var off := wx % n
 			var run := mini(end - xx, n - off)
 			var ch: PackedByteArray = world.get_chunk(wx / n, yy / n)
+			var mask := -1                    # explored cell bits of this chunk (-1 = all)
+			if ex != null:
+				mask = Explore._mask(ex.masks.get((yy / n) * Defs.WORLD_WIDTH_CHUNKS + wx / n, 0))
 			for i in run:
+				if mask != -1 and mask & (1 << (crow + (off + i) / cell)) == 0:
+					why["fog"] = true
+					continue
 				if ok.has(ch[row + off + i]):
 					var k := Defs.tkey(wx + i, yy)
-					if not blocked.has(k):
-						left.append(k)
+					if blocked.has(k):
+						continue
+					if civs != null:
+						var who: int = civs.owner_at(wx + i, yy)
+						if who >= 0:
+							if not why.has("civ"):
+								why["civ"] = who
+							continue
+					left.append(k)
 			xx += run
 	return left
+
+## Lane integ3: why an area (or a new kind for one) lists nothing: another civ's land, unexplored land, or
+## nothing of that kind there.
+static func _nothing_msg(c, kind: String, why: Dictionary) -> String:
+	if why.has("civ"):
+		return "That land belongs to %s" % c.civs.civ_name(int(why.civ))
+	if why.has("fog"):
+		return "That land is not explored yet"
+	return "Nothing to %s in that area" % KIND_VERB[kind]
 
 # --- Area operations (lane command) ------------------------------------------------------------------
 
@@ -297,9 +334,10 @@ func _remove(c, ar: Dictionary) -> void:
 func _set_kind(c, ar: Dictionary, kind: String) -> void:
 	if kind == String(ar.kind):
 		return
-	var left := _scan(c, int(ar.x), int(ar.y), int(ar.w), int(ar.h), kind)
+	var why := {}
+	var left := _scan(c, int(ar.x), int(ar.y), int(ar.w), int(ar.h), kind, _ex, why)
 	if left.is_empty():
-		c._event("Nothing to %s in that area" % KIND_VERB[kind])
+		c._event(_nothing_msg(c, kind, why))
 		return
 	ar.kind = kind
 	ar.left = left
@@ -486,7 +524,9 @@ func think(c, a: Dictionary) -> bool:
 ## tile that is free; not paused ones, not ones whose every tile is taken (rechecked after RECHECK ticks), not
 ## while storage has no room for what it yields. The walk is searched sliced (free[id]; think() resumes it).
 ## True = they took work (they may stand for a few ticks while the path search runs).
-func free_pick(c, a: Dictionary, min_prio: int = 0) -> bool:
+## Lane integ3: `haul_d` >= 0 = a Normal area tile is taken only when it is nearer (tile distance) than the
+## hauling job this colonist would do instead (see free_pick_vs_haul); a tie goes to hauling.
+func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 	if areas.is_empty():
 		return false
 	if _open_dirty:
@@ -512,11 +552,44 @@ func free_pick(c, a: Dictionary, min_prio: int = 0) -> bool:
 			if not ar.left.is_empty():
 				ar["full"] = int(c.tick) + RECHECK   # every listed tile is being worked (an empty list ends in tick())
 			continue
+		if haul_d >= 0 and Defs.tile_dist(Defs.key_tile(tk), _here_tile(a)) >= haul_d:
+			continue                         # lane integ3: the hauling job is nearer (this area waits for later)
 		var task := _gather_task(c, tk)
 		task["ar"] = int(aid)
 		a.wait = 0
 		return _launch(c, a, {"k": "free", "area": int(aid)}, task)
 	return false
+
+## Lane integ3 (lead's rule): High areas beat hauling (Colony._think_idle asks free_pick(.., 2) first), NORMAL
+## areas compete with hauling, nearest job first, LOW areas come after hauling (the last free_pick). Called by
+## Colony._think_idle just before its hauling steps with `best` = the building whose output it would empty (or
+## null): the hauling job is there, else at the nearest ground pile it would carry (Hauling.find_haul), else at
+## storage (feeding production starts there). True = they took a Normal area tile instead.
+func free_pick_vs_haul(c, a: Dictionary, best) -> bool:
+	if areas.is_empty():
+		return false
+	if _open_dirty:
+		_rebuild_open()
+	var any := false
+	for aid in _open:
+		var ar = areas.get(aid)
+		if ar != null and int(ar.prio) == 1:
+			any = true
+			break
+	if not any:
+		return false
+	var at := _here_tile(a)
+	var d := Defs.tile_dist(c.home, at)
+	if best != null:
+		d = Defs.tile_dist(Vector2i(int(best.x), int(best.y)), at)
+	else:
+		var gk: int = c.ground.find_haul(c, a) if c.get("ground") != null else -1
+		if gk >= 0:
+			d = Defs.tile_dist(Defs.key_tile(gk), at)
+	return free_pick(c, a, 1, d)
+
+static func _here_tile(a: Dictionary) -> Vector2i:
+	return Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
 
 ## Storage has room for what an area of this kind yields (food keeps its own room; see Colony.room_for).
 static func _room(c, kind: String) -> bool:
@@ -526,6 +599,11 @@ static func _room(c, kind: String) -> bool:
 		"clear":
 			return c.room_for(Defs.Res.FOOD) > 0 or c.room_for(Defs.Res.LOGS) > 0
 	return c.room_for(Defs.Res.LOGS) > 0
+
+## Lane integ3: (x, y) is a settlement site of another civilization (sim/civs; building placement refuses it too).
+static func _civ_land(c, x: int, y: int) -> bool:
+	var civs = c.get("civs")
+	return civs != null and civs.owner_at(x, y) >= 0
 
 static func _gather_task(c, tk: int) -> Dictionary:
 	var p := Defs.key_tile(tk)
@@ -548,7 +626,7 @@ func _spread(c, tk: int) -> int:
 		if off == Vector2i.ZERO or y < 0 or y >= Defs.WORLD_H:
 			continue
 		var k := Defs.tkey(p.x + off.x, y)
-		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind:
+		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y):
 			return k
 	return -1
 

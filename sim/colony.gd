@@ -1052,6 +1052,8 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
+	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
+		return
 	if best != null and _haul_out(a, best, 1):
 		return
 	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.

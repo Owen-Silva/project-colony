@@ -695,6 +695,16 @@ static func _area_work(s) -> Array:
 			out.append([id, int(a.task.ar), int(a.task.get("t", -1))])
 	return out
 
+## Like _area_work, but only people still searching for or walking to / working an area tile (task stage "go"),
+## not those finishing a tile they already cut (lane hauling: "buck" a felled trunk, then carry it).
+static func _area_heading(s) -> Array:
+	var out: Array = []
+	for w in _area_work(s):
+		var a = s.colony.agent(int(w[0]))
+		if s.orders.free.has(int(w[0])) or String(a.task.get("s", "")) == "go":
+			out.append(w)
+	return out
+
 static func _only_area(s) -> Dictionary:
 	return s.orders.areas.values()[0] if s.orders.areas.size() == 1 else {}
 
@@ -777,7 +787,8 @@ func test_command_remove_cancels_cleanly(t) -> void:
 	s.enqueue(Orders.cmd_edit(s.tick, "area_remove", 1))
 	s.step()
 	t.check(s.orders.areas.is_empty(), "the area is still there after Remove")
-	t.check(_area_work(s).is_empty(), "people still on the removed area: %s" % [_area_work(s)])
+	# (lane integ3: with hauling, whoever already felled a trunk cuts it up and carries the logs: not "on" the area)
+	t.check(_area_heading(s).is_empty(), "people still on the removed area: %s" % [_area_heading(s)])
 	t.check(s.orders.free.is_empty() and not s.orders.has(ids[0]), "searches / the assigned order outlived Remove: free %s, order %s" % [s.orders.free, s.orders.get_order(ids[0])])
 	var held := 0
 	for p in trees:
@@ -1307,3 +1318,154 @@ func test_command_cannot_work_guard(t) -> void:
 	t.check(Orders.can_order({"id": 1}, fc) and not Orders.can_order({"id": 2}, fc), "can_order lets a child be ordered")
 	var s = _new_sim()
 	t.check(Orders.can_work(s.colony.agents[0], s.colony) and Orders.can_order(s.colony.agents[0], s.colony), "without families everyone must still work")
+
+# --- lane integ3: command mode x hauling / civs / map fog / families ------------------------------------
+
+## One free colonist at crate + (dx, dy), task-less, not ordered (the others keep their own business).
+static func _lone(s, dx: int, dy: int) -> Dictionary:
+	var a: Dictionary = s.colony.agents[0]
+	s.orders._stop(s.colony, int(a.id))
+	s.orders._drop_probe(s.colony, int(a.id))
+	s.colony._release(a)
+	a.task = {}
+	a.wait = 0
+	a.b = 0
+	var p := _at(s, dx, dy)
+	a.x = p.x * Defs.SUB + Defs.SUB / 2
+	a.y = p.y * Defs.SUB + Defs.SUB / 2
+	return a
+
+## What a free colonist's _think_idle chose: "area" (an open-area tile), "haul" (a ground pile), or the task kind.
+static func _choice(s, a: Dictionary) -> String:
+	s.colony._think_idle(a)
+	if s.orders.free.has(int(a.id)) or int(a.task.get("ar", 0)) != 0:
+		return "area"
+	if String(a.task.get("k", "")) == "haul" and int(a.task.get("from", 0)) == -2:
+		return "haul"
+	return String(a.task.get("k", "none"))
+
+## [sim, agent] with an open chop area of `prio` (near: crate + 4..6, far: crate - 8..-6) and a log pile
+## (near: crate + (1, 5); far: crate + (-10, 4)); the agent stands at crate + (0, 4).
+func _vs_haul(prio: int, area_near: bool, pile_near: bool) -> Array:
+	var s = _new_sim()
+	_clear(s, -10, -6, 10, 6)
+	var offs: Array = BLOCK if area_near else _block(-8)
+	_plant(s, offs)
+	var a0 := _at(s, offs[0].x, offs[0].y)
+	var a1 := _at(s, offs[8].x, offs[8].y)
+	s.enqueue(Orders.cmd_area(s.tick, "chop", a0.x, a0.y, a1.x, a1.y, [], prio))
+	s.step()
+	var a := _lone(s, 0, 4)
+	s.colony.ground.drop(s.colony, R.LOGS, 3, _at(s, 1, 5) if pile_near else _at(s, -10, 4), 0, 0)
+	return [s, a]
+
+func test_integ3_area_priority_vs_hauling(t) -> void:
+	var cases := [   # [prio, area near, pile near, expected]
+		[1, true, false, "area"],    # Normal competes with hauling: the nearer job (the area) wins
+		[1, false, true, "haul"],    # ... the nearer job (the pile) wins
+		[0, true, false, "haul"],    # Low comes after hauling, however near
+		[2, false, true, "area"],    # High beats hauling, however far
+	]
+	for cs in cases:
+		var r := _vs_haul(cs[0], cs[1], cs[2])
+		var got := _choice(r[0], r[1])
+		t.check(got == cs[3], "prio %d, area %s, pile %s: chose %s, want %s" % [cs[0], "near" if cs[1] else "far",
+			"near" if cs[2] else "far", got, cs[3]])
+
+func test_integ3_chop_area_trunks_hauled(t) -> void:
+	var r := _open_sim()
+	var s = r[0]
+	var trees: Array = r[1]
+	var logs0: int = s.colony.stock[R.LOGS]
+	var piles := [0]                                 # (a lambda captures locals by value: a box)
+	var n := _until(s, 6000, func():
+		piles[0] = maxi(piles[0], s.colony.ground.piles)
+		return s.orders.areas.is_empty() and s.colony.ground.is_empty() and _carrying(s) == 0)
+	t.check(n > 0, "chop area not done and its logs not all in storage in 6000 ticks (%d of %d cut, %d piles, stock %d)" \
+		% [_stumps(s, trees), trees.size(), s.colony.ground.piles, s.colony.stock[R.LOGS] - logs0])
+	t.check(piles[0] > 0, "the area's trees never landed on the ground (lane hauling)")
+	t.check(s.colony.stock[R.LOGS] >= logs0 + trees.size() * 3, "logs in storage %d, want +%d" % [s.colony.stock[R.LOGS] - logs0, trees.size() * 3])
+
+## A settlement of another civ with its land explored and trees planted at its centre: [sim, centre, civ id].
+func _civ_spot() -> Array:
+	var s = _new_sim()
+	var sid: int = s.civs.sets.keys()[0]
+	var st: Dictionary = s.civs.sets[sid]
+	var c := Vector2i(int(st.x), int(st.y))
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var p := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
+			s.world.set_tile(p.x, p.y, T.FOREST)
+			s.explore.masks[(p.y / Defs.CHUNK_SIZE) * Defs.WORLD_WIDTH_CHUNKS + p.x / Defs.CHUNK_SIZE] = -1
+	return [s, c, int(st.civ)]
+
+func test_integ3_civ_land_refused(t) -> void:
+	var r := _civ_spot()
+	var s = r[0]
+	var c: Vector2i = r[1]
+	var want := "That land belongs to %s" % s.civs.civ_name(int(r[2]))
+	t.check(s.civs.owner_at(c.x, c.y) == int(r[2]), "test setup: the centre is not civ land")
+	s.enqueue(Orders.cmd_area(s.tick, "chop", c.x - 1, c.y - 1, c.x + 1, c.y + 1))
+	s.step()
+	t.check(s.orders.areas.is_empty(), "an area was made on civ land: %s" % [s.orders.areas])
+	t.check(s.colony.events.has(want), "no '%s' message: %s" % [want, s.colony.events.slice(-3)])
+	s.colony.events.clear()
+	var ids := _ids(s)
+	s.enqueue(Commands.order(s.tick, "target", [ids[0]], c.x, c.y))
+	s.step()
+	t.check(not s.orders.has(ids[0]), "a right-click gather order on civ land was taken: %s" % [s.orders.get_order(ids[0])])
+	t.check(s.colony.events.has(want), "no '%s' message for the right-click: %s" % [want, s.colony.events.slice(-3)])
+
+func test_integ3_unexplored_land_refused(t) -> void:
+	var s = _new_sim()
+	var h: Vector2i = s.colony.home
+	var cs := Defs.CHUNK_SIZE
+	var p := Vector2i(posmod(h.x + 8 * cs, Defs.WORLD_W) / cs * cs, h.y / cs * cs)   # a chunk corner far east
+	var ck := (p.y / cs) * Defs.WORLD_WIDTH_CHUNKS + p.x / cs
+	var ck2 := (p.y / cs) * Defs.WORLD_WIDTH_CHUNKS + posmod(p.x / cs - 1, Defs.WORLD_WIDTH_CHUNKS)
+	s.explore.masks.erase(ck)
+	s.explore.masks[ck2] = -1                         # the chunk west of it: explored
+	for dx in range(-3, 3):
+		s.world.set_tile(posmod(p.x + dx, Defs.WORLD_W), p.y + 1, T.FOREST)
+	t.check(not s.explore.is_explored(p.x, p.y + 1) and s.explore.is_explored(p.x - 1, p.y + 1), "test setup: fog")
+	s.enqueue(Orders.cmd_area(s.tick, "chop", p.x, p.y + 1, p.x + 2, p.y + 1))
+	s.step()
+	t.check(s.orders.areas.is_empty(), "an area was made on unexplored land")
+	t.check(s.colony.events.has("That land is not explored yet"), "no fog message: %s" % [s.colony.events.slice(-3)])
+	s.enqueue(Orders.cmd_area(s.tick, "chop", p.x - 3, p.y + 1, p.x + 2, p.y + 1))
+	s.step()
+	var ar := _only_area(s)
+	t.check(not ar.is_empty() and ar.left.size() == 3, "a half-explored area should list the 3 explored trees: %s" % [ar.get("left")])
+	t.check(s.colony.events.has("Unexplored land left out of the area"), "no 'left out' message: %s" % [s.colony.events.slice(-3)])
+
+func test_integ3_children_never_ordered_or_picked(t) -> void:
+	const Families = preload("res://sim/families.gd")
+	var r := _open_sim()
+	var s = r[0]
+	t.check(s.colony.families != null, "families is not on the colony (main 43c92fd)")
+	var kid: Dictionary = s.colony.agents[1]
+	kid.born = s.tick
+	kid.ls = Families.CHILD
+	t.check(not Orders.can_work(kid, s.colony) and not Orders.can_order(kid, s.colony), "the real families let a child work / be ordered")
+	t.check(Orders.can_order(s.colony.agents[0], s.colony), "an adult can't be ordered")
+	s.enqueue(Orders.cmd_edit(s.tick + 1, "area_assign", 1, 0, [int(kid.id)]))
+	s.enqueue(Commands.order(s.tick + 1, "target", [int(kid.id)], int(r[2].x), int(r[2].y)))
+	var on := false
+	for i in 900:
+		s.step()
+		kid.ls = Families.CHILD                       # (stays a child for the test)
+		for w in _area_work(s):
+			if int(w[0]) == int(kid.id):
+				on = true
+		if s.orders.has(int(kid.id)):
+			on = true
+	t.check(not on, "the child was assigned / ordered / picked an area tile")
+	s.colony._release(kid)
+	kid.task = {}
+	kid.b = 0
+	t.check(s.orders.free_pick(s.colony, kid) == false, "free_pick took a child")
+	var n_child: int = s.orders.idle_count(s.colony)
+	kid.ls = Families.ADULT
+	var n_adult: int = s.orders.idle_count(s.colony)
+	kid.ls = Families.CHILD
+	t.check(n_adult == n_child + 1, "idle_count counts the child (as a child %d, as an adult %d)" % [n_child, n_adult])
