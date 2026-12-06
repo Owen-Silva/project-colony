@@ -104,8 +104,9 @@ func reset() -> void:
 		_cg = DE.good("constr")
 		_si_builder = DE.sector("builder")
 
-## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid. Auto-approved; the player may
-## refuse it within APPROVE_WINDOW (approve(pid, false)).
+## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid. Approved at once unless a
+## planning minister holds office: then a private project waits for the permit (officials._planning_day decides,
+## approve(pid, yes, cause)); the state's own builds never wait. The player may refuse any project (approve(pid, false)).
 func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: Array) -> int:
 	var e = econ()
 	var pid := next_pid
@@ -117,7 +118,7 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 		if g >= 0 and g < DE.G and q > 0:
 			mats.append([g, q, 0, 0])
 	var p := {"pid": pid, "owner": owner_acct, "kind": kind, "cell": cell, "work_h": maxi(0, work_hours),
-		"done_mh": 0, "done_h": 0, "mats": mats, "materials_bp": 0, "approved": true, "state": "queued",
+		"done_mh": 0, "done_h": 0, "mats": mats, "materials_bp": 0, "approved": _no_permit(e, owner_acct), "state": "queued",
 		"contractor": -1, "spent": 0, "h0": e.h, "crew": 0, "bid_c": 0, "last_h": e.h, "end_h": -1, "made": 0}
 	p.materials_bp = _mat_calc(p)
 	projects.append(p)
@@ -130,8 +131,13 @@ func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: 
 		if e.firms.status_of(fid) == DE.FS_BUILDING and e.firms.active_in(_si_builder) == 0:
 			var n: int = clampi((maxi(1, work_hours) + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
 			p["crew"] = n
-			e.firms.set_crew(fid, n)
+			if bool(p.approved):
+				e.firms.set_crew(fid, n)   # else hired when the permit comes (approve)
 	return pid
+
+## No permit needed: the state's own builds, or no planning minister in office (the town approves everything).
+static func _no_permit(e, owner_acct: int) -> bool:
+	return owner_acct == DE.ACC_GOV or not e.officials.filled(DE.ROLE_IDS.find("planning"))
 
 ## Builder-hours still to do on projects worked by in-house crews (entry reads it as latent demand for builders).
 func crew_backlog_h() -> int:
@@ -154,15 +160,23 @@ func status(pid: int) -> Dictionary:
 	d["materials_bp"] = _mat_frac(p)
 	return d
 
-func approve(pid: int, yes: bool) -> void:
+## Permit decision on project pid (the player's, or the planning minister's with cause OFFICIAL). A project that waited
+## for its permit starts now: its stall clock restarts and a founding project's in-house crew is hired.
+func approve(pid: int, yes: bool, cause: int = DE.Cause.PLAYER) -> void:
 	var p = _find(pid)
 	if p == null or (p.state != "queued" and p.state != "active"):
 		return
 	if yes:
-		p.approved = true
+		if not bool(p.approved):
+			var e = econ()
+			p.approved = true
+			p.last_h = e.h
+			var own := int(p.owner)
+			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
+				e.firms.set_crew(own - DE.ACC_FIRM, int(p.crew))
 		_dirty = true
 	else:
-		cancel(pid, DE.Cause.PLAYER)
+		cancel(pid, cause)
 
 func _find(pid: int):
 	return _by_pid.get(pid)
@@ -279,9 +293,14 @@ func work_hour(h: int) -> void:
 		elif int(p.contractor) >= 0:
 			var cap_mh: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
 			if before < cap_mh:
-				var want_h: int = mini((cap_mh - before + 999) / 1000, int(p.work_h) / BID_SPREAD_H + 1)
-				var got: int = fm.deliver(int(p.contractor), want_h)
-				_set_done(p, mini(cap_mh, before + got * 1000))
+				# Whole builder-hours only while missing materials cap the progress (an hour taken past the cap would
+				# be paid for and lost); the last fraction of a fully supplied project rounds up so it can finish.
+				var room: int = cap_mh - before
+				var whole: bool = cap_mh < int(p.work_h) * 1000
+				var want_h: int = mini(room / 1000 if whole else (room + 999) / 1000, int(p.work_h) / BID_SPREAD_H + 1)
+				if want_h > 0:
+					var got: int = fm.deliver(int(p.contractor), want_h)
+					_set_done(p, mini(cap_mh, before + got * 1000))
 		if int(p.done_mh) > before:
 			p.last_h = h
 			p.state = "active"
@@ -380,8 +399,8 @@ func _stall_scan(e, h: int, pc: int) -> void:
 	var due: Array = []
 	var nxt := NEVER
 	for p in projects:
-		if not _live(p) or int(p.owner) < DE.ACC_FIRM:
-			continue
+		if not _live(p) or int(p.owner) < DE.ACC_FIRM or not bool(p.approved):
+			continue   # a project waiting for its permit is not stalled (approve restarts its clock)
 		var at: int = int(p.last_h) + STALL_D * DE.HOURS_PER_DAY
 		if h >= at:
 			due.append(p)
@@ -553,6 +572,7 @@ func _finish(e, p: Dictionary, h: int) -> void:
 	var own := int(p.owner)
 	if own >= DE.ACC_FIRM:
 		e.firms.on_project_done(own - DE.ACC_FIRM, int(p.pid))
+	# Only a real cell is placed on the map; cell -1 is an abstract site (a firm or public works without a map tile).
 	var ho = e.host()
 	if ho != null and int(p.cell) >= 0 and ho.has_method("econ_place"):
 		ho.econ_place(String(p.kind), int(p.cell), own)
