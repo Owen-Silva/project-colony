@@ -79,6 +79,8 @@ func test_simfix4_spikes_window_astar_matches_the_old_one(t) -> void:
 			if far:
 				budget = 6000
 			var cf := rng.randi_range(0, 1) == 1
+			Ref.last_expanded = 0           # (as Pathfind._find does: an early answer leaves it untouched)
+			Pathfind.last_expanded = 0
 			var u0 := Time.get_ticks_usec()
 			var a = Ref.find_win(w, st, goals, g, budget, cf)
 			var u1 := Time.get_ticks_usec()
@@ -102,3 +104,45 @@ func test_simfix4_spikes_window_astar_matches_the_old_one(t) -> void:
 	t.check(bad == 0, "%d of %d asks differ" % [bad, asks])
 	t.check(found > 100 and nulls > 20 and falses > 0, "the asks cover found / no way / window edge: %d %d %d" % [found,
 		nulls, falses])
+
+## The run-based chunk labelling gives exactly the old flood's labels, label blocks and joins: every chunk round
+## three landings (with the crate's tiles), and 300 random chunks (random terrain mixes, random building tiles).
+func test_simfix4_spikes_chunk_labels_match_the_old_flood(t) -> void:
+	var n := Defs.CHUNK_SIZE
+	var cases: Array = []
+	for sd in [3, 7, 11]:
+		var s = _world(sd)
+		var w = s.world
+		Pathfind._sync(w)
+		var hc := posmod(s.colony.home.x, Defs.WORLD_W) / n
+		var hr: int = s.colony.home.y / n
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				var ck := Pathfind._ckey(hc + dx, hr + dy)
+				cases.append([w.get_chunk(hc + dx, hr + dy), Pathfind._blk.get(ck, PackedInt32Array())])
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	for i in 300:
+		var b := PackedByteArray()
+		b.resize(n * n)
+		var open_pct := rng.randi_range(20, 95)
+		for k in n * n:
+			b[k] = (rng.randi_range(0, 3) if rng.randi_range(0, 99) < open_pct else rng.randi_range(4, 6))
+		var bl := PackedInt32Array()
+		for k in rng.randi_range(0, 40):
+			bl.append(rng.randi_range(0, n * n - 1))
+		bl.sort()
+		cases.append([b, bl])
+	var bad := 0
+	var blocked_tiles := 0
+	for c in cases:
+		var a: Array = Ref.labels_old(c[0], c[1])
+		var b: Array = Pathfind._label_chunk(c[0], c[1])
+		blocked_tiles += (c[1] as PackedInt32Array).size()
+		if a[0] != b[0] or a[1] != b[1] or a[2] != b[2]:
+			bad += 1
+			if bad <= 2:
+				t.check(false, "case %d: labels %s blocks %s joins %s" % [cases.find(c), a[0] == b[0], a[1] == b[1],
+					a[2] == b[2]])
+	t.check(bad == 0, "%d of %d chunks label differently" % [bad, cases.size()])
+	t.check(blocked_tiles > 1000, "building tiles exercised: %d" % blocked_tiles)

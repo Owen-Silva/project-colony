@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane simfix4-spikes: the windowed A* exactly as it was before the bucket queue and the inlined passability
+## Lane simfix4-spikes: the windowed A* and the chunk labelling exactly as they were before the bucket queue and the inlined passability
 ## (Pathfind._find_win at 09725b1, binary heap, world.passable per tile). tests/test_simfix4_spikes.gd checks the
 ## new one returns the same paths and expansion counts. Not a test file itself (the runner loads test_*.gd only).
 
@@ -140,3 +140,56 @@ static func unwind_win(node: int, i0: int, start: Vector2i) -> Array:
 		out.append(Defs.tkey(start.x + n % WIN - HALF, start.y + n / WIN - HALF))
 		n = _par[n]
 	return out
+
+## Pathfind._labels' labelling exactly as it was (tile-by-tile flood), as a pure function: [labels, blocks, joins].
+static func labels_old(bytes: PackedByteArray, bl: PackedInt32Array) -> Array:
+	var n := Defs.CHUNK_SIZE
+	var lab := PackedInt32Array()
+	lab.resize(n * n)
+	for i in n * n:
+		lab[i] = -1 if Defs.PASSABLE[bytes[i]] else 0
+	for i in bl:
+		lab[i] = 0
+	var m := 0
+	var lblk := PackedInt32Array([0])
+	var stack := PackedInt32Array()
+	for i in n * n:
+		if lab[i] != -1:
+			continue
+		m += 1
+		lab[i] = m
+		lblk.append(((i / n) / P.BLOCK) * (n / P.BLOCK) + (i % n) / P.BLOCK)
+		stack.append(i)
+		while not stack.is_empty():
+			var q: int = stack[stack.size() - 1]
+			stack.resize(stack.size() - 1)
+			var qx := q % n
+			var qy := q / n
+			if qx % P.BLOCK != 0 and lab[q - 1] == -1:
+				lab[q - 1] = m
+				stack.append(q - 1)
+			if qx % P.BLOCK != P.BLOCK - 1 and lab[q + 1] == -1:
+				lab[q + 1] = m
+				stack.append(q + 1)
+			if qy % P.BLOCK != 0 and lab[q - n] == -1:
+				lab[q - n] = m
+				stack.append(q - n)
+			if qy % P.BLOCK != P.BLOCK - 1 and lab[q + n] == -1:
+				lab[q + n] = m
+				stack.append(q + n)
+	# Joins between blocks inside the chunk.
+	var adj: Array = []
+	adj.resize(m + 1)
+	for l in m + 1:
+		adj[l] = PackedInt32Array()
+	var seen := {}
+	for k in range(P.BLOCK - 1, n - 1, P.BLOCK):
+		for j in n:
+			for pr in [[lab[j * n + k], lab[j * n + k + 1]], [lab[k * n + j], lab[(k + 1) * n + j]]]:
+				var a: int = pr[0]
+				var b: int = pr[1]
+				if a > 0 and b > 0 and not seen.has(a * 4096 + b):
+					seen[a * 4096 + b] = true
+					adj[a].append(b)
+					adj[b].append(a)
+	return [lab, lblk, adj]

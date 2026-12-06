@@ -406,55 +406,10 @@ static func _labels(world, cx: int, cy: int):
 		orc_res[4] += 1
 		return _EMPTY_I
 	_lbudget -= 1
-	var n := Defs.CHUNK_SIZE
-	var lab := PackedInt32Array()
-	lab.resize(n * n)
-	for i in n * n:
-		lab[i] = -1 if Defs.PASSABLE[bytes[i]] else 0
-	for i in bl:
-		lab[i] = 0
-	var m := 0
-	var lblk := PackedInt32Array([0])
-	var stack := PackedInt32Array()
-	for i in n * n:
-		if lab[i] != -1:
-			continue
-		m += 1
-		lab[i] = m
-		lblk.append(((i / n) / BLOCK) * (n / BLOCK) + (i % n) / BLOCK)
-		stack.append(i)
-		while not stack.is_empty():
-			var q: int = stack[stack.size() - 1]
-			stack.resize(stack.size() - 1)
-			var qx := q % n
-			var qy := q / n
-			if qx % BLOCK != 0 and lab[q - 1] == -1:
-				lab[q - 1] = m
-				stack.append(q - 1)
-			if qx % BLOCK != BLOCK - 1 and lab[q + 1] == -1:
-				lab[q + 1] = m
-				stack.append(q + 1)
-			if qy % BLOCK != 0 and lab[q - n] == -1:
-				lab[q - n] = m
-				stack.append(q - n)
-			if qy % BLOCK != BLOCK - 1 and lab[q + n] == -1:
-				lab[q + n] = m
-				stack.append(q + n)
-	# Joins between blocks inside the chunk.
-	var adj: Array = []
-	adj.resize(m + 1)
-	for l in m + 1:
-		adj[l] = PackedInt32Array()
-	var seen := {}
-	for k in range(BLOCK - 1, n - 1, BLOCK):
-		for j in n:
-			for pr in [[lab[j * n + k], lab[j * n + k + 1]], [lab[k * n + j], lab[(k + 1) * n + j]]]:
-				var a: int = pr[0]
-				var b: int = pr[1]
-				if a > 0 and b > 0 and not seen.has(a * 4096 + b):
-					seen[a * 4096 + b] = true
-					adj[a].append(b)
-					adj[b].append(a)
+	var made := _label_chunk(bytes, bl)
+	var lab: PackedInt32Array = made[0]
+	var lblk: PackedInt32Array = made[1]
+	var adj: Array = made[2]
 	_serial += 1
 	_lab[ck] = lab
 	_lblk[ck] = lblk
@@ -464,6 +419,107 @@ static func _labels(world, cx: int, cy: int):
 	_ser[ck] = _serial
 	relabels += 1
 	return lab
+
+## A chunk's component labels from its terrain bytes and building tiles: [labels (0 closed, 1..m), label -> block,
+## label -> joined labels in neighbouring blocks]. simfix4-spikes: built from runs of open tiles (each row cut at
+## block edges) joined to the overlapping runs above them in the same block, then numbered in order of each
+## component's first tile, as the tile-by-tile flood numbered them: the same three arrays (tests/test_simfix4_spikes.gd
+## checks them against the old flood), ~2.2x faster (laptop). A relabel was ~1 ms on the cloud runner: 3-4 on the
+## landing tick, one or two each time a building is placed.
+static func _label_chunk(bytes: PackedByteArray, bl: PackedInt32Array) -> Array:
+	var n := Defs.CHUNK_SIZE
+	var shut := PackedByteArray()
+	shut.resize(n * n)
+	shut.fill(0)                        # 1 = a building tile
+	for i in bl:
+		shut[i] = 1
+	var pa: Array = Defs.PASSABLE
+	var rs := PackedInt32Array()        # run r: first tile, last tile, union-find parent (a root is its least run)
+	var re := PackedInt32Array()
+	var rp := PackedInt32Array()
+	var lo := 0                         # the row above's runs: lo .. hi - 1
+	var hi := 0
+	for y in n:
+		var row0 := rs.size()
+		var yn := y * n
+		var top := y % BLOCK == 0
+		var x := 0
+		while x < n:
+			if not pa[bytes[yn + x]] or shut[yn + x] == 1:
+				x += 1
+				continue
+			var x0 := x
+			var bend := x - x % BLOCK + BLOCK
+			x += 1
+			while x < bend and pa[bytes[yn + x]] and shut[yn + x] == 0:
+				x += 1
+			var r := rs.size()
+			rs.append(yn + x0)
+			re.append(yn + x - 1)
+			rp.append(r)
+			if top:
+				continue
+			for q in range(lo, hi):
+				var qx0: int = rs[q] - yn + n
+				if qx0 >= x:
+					break
+				if re[q] - yn + n < x0:
+					continue
+				var ra := r
+				while rp[ra] != ra:
+					ra = rp[ra]
+				var rb := q
+				while rp[rb] != rb:
+					rb = rp[rb]
+				if ra < rb:
+					rp[rb] = ra
+				elif rb < ra:
+					rp[ra] = rb
+		lo = row0
+		hi = rs.size()
+	var lab := PackedInt32Array()
+	lab.resize(n * n)
+	lab.fill(0)
+	var lblk := PackedInt32Array([0])
+	var rl := PackedInt32Array()
+	rl.resize(rs.size())
+	var m := 0
+	for r in rs.size():
+		var a := r
+		while rp[a] != a:
+			a = rp[a]
+		var l := 0
+		if a == r:
+			m += 1
+			l = m
+			var f: int = rs[r]
+			lblk.append(((f / n) / BLOCK) * (n / BLOCK) + (f % n) / BLOCK)
+		else:
+			l = rl[a]
+		rl[r] = l
+		for i in range(rs[r], re[r] + 1):
+			lab[i] = l
+	# Joins between blocks inside the chunk (same order as before: per seam column k, row j, east pair then south).
+	var adj: Array = []
+	adj.resize(m + 1)
+	for l in m + 1:
+		adj[l] = PackedInt32Array()
+	var seen := {}
+	for k in range(BLOCK - 1, n - 1, BLOCK):
+		for j in n:
+			var a: int = lab[j * n + k]
+			var b: int = lab[j * n + k + 1]
+			if a > 0 and b > 0 and not seen.has(a * 4096 + b):
+				seen[a * 4096 + b] = true
+				adj[a].append(b)
+				adj[b].append(a)
+			a = lab[k * n + j]
+			b = lab[(k + 1) * n + j]
+			if a > 0 and b > 0 and not seen.has(a * 4096 + b):
+				seen[a * 4096 + b] = true
+				adj[a].append(b)
+				adj[b].append(a)
+	return [lab, lblk, adj]
 
 ## simfix4: true if no tile's passability differs between two snapshots of a chunk. Labels depend on passability
 ## (and buildings) alone, and nearly every terrain edit keeps it (a tree felled, rock broken, a crop growing, a field
