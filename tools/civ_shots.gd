@@ -94,13 +94,9 @@ func _start(i: int) -> void:
 	print("CIV GOTO %s: civ %d (%s, %s) capital %d at (%d, %d), hero tile (%d, %d)" % [sh[0], c.id, c.name, c.tech_name, c.capital, st.x, st.y, tx, ty])
 	_t = 0.0
 
-## An empty hotbar slot in hand (no placement ghost), as tools/game_shots.gd does.
+## An empty hand (no placement ghost), as tools/game_shots.gd does (menu bar: the hotbar is gone).
 func _empty_hand() -> void:
-	var i: int = main.hotbar.find("")
-	if i < 0:
-		i = 8
-		main.set_slot_item(i, "")
-	main.select_slot(i)
+	main.set_hand("")
 
 # --- Perf (headless) ---------------------------------------------------------------------------------------
 

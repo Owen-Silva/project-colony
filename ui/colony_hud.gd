@@ -358,7 +358,7 @@ static func panel_spot(view: Vector2, sz: Vector2, tops: Array, bottom: Rect2) -
 	var x := view.x - GameTheme.px(5) - sz.x
 	var y := GameTheme.px(3)
 	for t: Rect2 in tops:
-		if t.has_area() and x < t.end.x + gap and x + sz.x > t.position.x - gap:
+		if t.has_area() and x < t.end.x and x + sz.x > t.position.x:   # a real overlap (integ4: a 1 px wider panel used to drop below the bar)
 			y = maxf(y, t.end.y + gap)
 	var y_max := view.y - GameTheme.px(5) - sz.y
 	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:

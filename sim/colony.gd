@@ -911,6 +911,8 @@ func _think(a: Dictionary) -> void:
 			a.b = 0
 		else:
 			_think_worker(a, b)
+			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
+				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
 	_think_idle(a)
 
@@ -1020,6 +1022,8 @@ func _think_idle(a: Dictionary) -> void:
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
+	if orders != null and orders.free_pick(self, a, 2):   # lane command: high-priority open work areas
+		return
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -1048,6 +1052,8 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
+	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
+		return
 	if best != null and _haul_out(a, best, 1):
 		return
 	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
@@ -1059,6 +1065,8 @@ func _think_idle(a: Dictionary) -> void:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	if Automation.idle_last(self, a):
+		return
+	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))

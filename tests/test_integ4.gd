@@ -85,3 +85,21 @@ func scene_test_children_small_shadow_and_menu_name_flash(t) -> void:
 	m.colony_view._update_agent(a)
 	t.check(is_equal_approx(sh.scale.x, 1.0), "adult shadow scale %.2f" % sh.scale.x)
 	m.queue_free()
+
+func scene_test_menu_slot_2_is_command_mode(t) -> void:
+	var m = t._new_main()
+	var i: int = m.menus.slot_of("command")
+	t.check(i == 1 and m.menus.is_unlocked(i), "slot 2 = command, unlocked (slot %d)" % i)
+	m.press_menu(i)
+	t.check(m.command.is_active() and m.menus.open_slot() == i, "2 did not enter command mode")
+	m.press_menu(i)
+	t.check(not m.command.is_active(), "2 again did not leave command mode")
+	var v := InputEventKey.new()
+	v.physical_keycode = KEY_V
+	v.pressed = true
+	m._screen_key(v)
+	t.check(m.command.is_active() and m.menus.open_slot() == i, "V did not enter command mode (slot 2 lit)")
+	m.press_menu(m.menus.slot_of("tech"))
+	t.check(not m.command.is_active(), "opening Tech (5) left command mode on")
+	m.press_menu(m.menus.slot_of("tech"))
+	m.queue_free()

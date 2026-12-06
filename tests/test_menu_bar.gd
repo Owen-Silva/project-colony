@@ -271,7 +271,7 @@ func scene_test_locked_menus_show_hint(t) -> void:
 	m.menu_bar.slot_pressed.emit(7)
 	t.check(m.menu_bar.hint_box.visible and m.menus.open_slot() == -1, "click on locked Army")
 	# Command mode / Economy: lanes not on this branch = "Coming soon"; once merged (main has the member) they open.
-	for pair in [[1, "command_mode"], [5, "econ_screen"]]:
+	for pair in [[1, "command"], [5, "econ_screen"]]:
 		var i: int = pair[0]
 		var there: bool = String(pair[1]) in m and m.get(String(pair[1])) != null
 		if there:
