@@ -31,6 +31,18 @@ class RefuseBank extends "res://sim/econ/bank.gd":
 	func lend_to(_acct: int, _amt: int, _cause: int) -> int:
 		return 0
 
+## The real bank, watching every bond it buys: none may take the debt past GOV_DEBT_MAX_BP of GDP (model 5.2).
+class WatchBank extends "res://sim/econ/bank.gd":
+	var over := 0
+	var over_msg := ""
+	func lend_to(acct: int, amt: int, cause: int) -> int:
+		var x: int = super.lend_to(acct, amt, cause)
+		var debt: int = econ().ledger.loan(DE.ACC_GOV)
+		if acct == DE.ACC_GOV and x > 0 and debt > F.mulbp(gdp_base(), GOV_DEBT_MAX_BP):
+			over += 1
+			over_msg = "lent %d, debt %d, GDP %d" % [x, debt, gdp_base()]
+		return x
+
 func _new(seed: int = 7, pop: int = 2000) -> Array:
 	var host = Host.new(seed, pop)
 	var e = Econ.new()
@@ -64,7 +76,10 @@ func _pay_private(e, ff) -> void:
 
 func _drain_gov(e, keep: int) -> void:
 	var x: int = e.ledger.bal(DE.ACC_GOV) - keep
-	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FOREIGN, x, DE.Tag.MISC, DE.Cause.NONE)
+	if x >= 0:
+		e.ledger.transfer(DE.ACC_GOV, DE.ACC_FOREIGN, x, DE.Tag.MISC, DE.Cause.NONE)
+	else:
+		e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, -x, DE.Tag.MISC, DE.Cause.NONE)
 
 ## News records of kind (and subject when >= 0) logged since seq s.
 func _logged(e, s: int, kind: int, subject: int = -1) -> Array:
@@ -171,8 +186,174 @@ func test_l4_low_treasury_borrows_from_the_bank(t) -> void:
 	t.check(r.size() == 1 and int(r[0].a) > 0 and int(r[0].b) == e.ledger.loan(DE.ACC_GOV), "one POL_BORROW record: a = borrowed, b = debt")
 	t.check(_logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_ARREARS).is_empty() and not e.gov.in_arrears(), "no arrears while the bank lends")
 	e.gov.day_close(0)
-	t.check(e.ledger.bal(DE.ACC_GOV) >= e.gov.public_payroll_day() * e.gov.LOW_DAYS, "day close tops the treasury up to its buffer")
+	# Model 4.6 / the L2b stand-in rule: the state borrows what falls due and holds no idle borrowed cash (it used to
+	# borrow ten days of spending ahead: with 12-day years that was most of a year's budget held idle on interest).
+	var spend := 0
+	for tg in e.gov.SPEND_TAGS:
+		spend += e.ledger.flow(tg, DE.PER_DAY)
+	var day_need: int = maxi(spend, e.gov.public_payroll_day()) + int(e.bank.gov_interest_due())
+	var bal: int = e.ledger.bal(DE.ACC_GOV)
+	t.check(bal >= 0 and bal <= day_need * e.gov.CASH_DAYS, "day close: no overdraft, at most %d day(s) of outlays held (%d of %d)" % [e.gov.CASH_DAYS, bal, day_need])
 	t.check(e.gov.budget().get("borrowed", 0) == e.ledger.loan(DE.ACC_GOV) and e.check_invariants().is_empty(), "budget shows the borrowing; I1 holds")
+	# A surplus repays bonds: a windfall lands in the treasury; day close keeps a day of outlays and repays the rest.
+	var debt0: int = e.ledger.loan(DE.ACC_GOV)
+	var m0: int = e.ledger.money_supply()
+	var gift: int = day_need * e.gov.CASH_DAYS + debt0 / 2
+	e.ledger.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, gift, DE.Tag.MISC, DE.Cause.NONE)
+	e.gov.day_close(1)
+	var rep: int = debt0 - e.ledger.loan(DE.ACC_GOV)
+	t.check(rep >= debt0 / 2 and e.gov.budget().get("repaid", 0) == rep and e.ledger.money_supply() == m0 - rep,
+		"the surplus repays bonds (%d of %d; repaying burns the money)" % [rep, debt0])
+	t.check(e.ledger.bal(DE.ACC_GOV) <= day_need * e.gov.CASH_DAYS + 1 and e.check_invariants().is_empty(), "only a day of outlays kept; I1 holds")
+
+## Bills in the order the lead set (decision C): public wages first, then bond interest, then benefits; a short
+## treasury prorates public pay over the classes and the labour board sees the share really paid.
+func test_l4_interest_after_public_wages_and_payroll_prorates(t) -> void:
+	var p := _new()
+	var e = p[0]
+	_api(t, e)
+	var gv = e.gov
+	var led = e.ledger
+	_swap(e, "bank", RefuseBank.new())                 # the bank buys no new bonds (as at the debt stop)
+	var wt := 0
+	for c in DE.WORK_CLS:
+		wt += e.labor.workers_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
+	led.lend(DE.ACC_GOV, wt * 100, DE.Cause.GOV_SPEND)  # bonds outstanding: interest (> the tax withheld) due daily
+	var due: int = e.bank.gov_interest_due()
+	t.check(wt > 0 and due > wt / 3, "public payroll %d and bond interest %d due" % [wt, due])
+	_drain_gov(e, wt)                                  # enough for the wages, nothing for interest or benefits
+	var s0: int = e.news.seq()
+	var bank0: int = led.bal(DE.ACC_BANK)
+	gv.day_payroll_tax(0)
+	var owed := 0
+	for c in DE.CLS_COUNT:
+		owed += int(gv.owed_w[c])
+	t.check(owed == 0 and led.flow(DE.Tag.WAGE_PUBLIC, DE.PER_DAY) == wt and gv.paid_bp == DE.BP, "public wages first, in full")
+	var got: int = led.bal(DE.ACC_BANK) - bank0
+	t.check(int(gv.owed_i) > 0 and got + int(gv.owed_i) == due and got <= led.flow(DE.Tag.TAX_INCOME, DE.PER_DAY),
+		"bond interest waits behind the wages: only the tax withheld on the paid wages reached the bank (%d), %d owed of %d" % [got, gv.owed_i, due])
+	var arr := _logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_ARREARS)
+	var tags := []
+	for r in arr:
+		tags.append(int(r.b))
+	t.check(tags.has(DE.Tag.INTEREST_LOAN) and tags.has(DE.Tag.BENEFIT) and not tags.has(DE.Tag.WAGE_PUBLIC), "arrears: interest and benefits, not wages: %s" % [tags])
+	t.check(e.news.text_of(arr[0]).contains("interest on its bonds") or e.news.text_of(arr[-1]).contains("interest on its bonds"), "interest arrears text names the bonds")
+	# Next day the treasury holds half the wages: every class gets the same share, the board sees the pay really paid.
+	_drain_gov(e, wt / 2)
+	var bank1: int = led.bal(DE.ACC_BANK)
+	gv.day_payroll_tax(1)
+	t.check(led.bal(DE.ACC_BANK) == bank1 and led.bal(DE.ACC_GOV) == 0, "wages short: every mill (the tax withheld on them too) went to the wages, none to the bonds")
+	var ok := true
+	for c in DE.WORK_CLS:
+		if e.labor.workers_at(DE.ACC_GOV, c) > 0:
+			ok = ok and int(e.labor.offered_wage(DE.ACC_GOV, c)) == maxi(1, F.mulbp(int(gv.pub_wage[c]), int(gv.paid_bp)))
+	t.check(gv.paid_bp > 3000 and gv.paid_bp < 7000, "about half the public pay is paid (%d bp)" % gv.paid_bp)
+	t.check(ok, "public posts are offered at the share really paid (pub_wage x %d bp)" % gv.paid_bp)
+	var ow := []
+	var all_owed := true
+	for c in DE.WORK_CLS:
+		ow.append(int(gv.owed_w[c]))
+		if e.labor.workers_at(DE.ACC_GOV, c) > 0:
+			all_owed = all_owed and int(gv.owed_w[c]) > 0 and int(gv.owed_w[c]) < e.labor.workers_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
+	t.check(all_owed, "every class with public staff is paid part and owed part (prorated, not class by class): %s" % [ow])
+	t.check(led.bal(DE.ACC_GOV) >= 0 and int(gv.owed_i) > due, "never overdrawn; interest arrears grow (%d)" % gv.owed_i)
+	# Money comes back: wages owed first, then the interest owed; full pay offered again.
+	led.transfer(DE.ACC_FOREIGN, DE.ACC_GOV, 1000000000, DE.Tag.MISC, DE.Cause.NONE)
+	var b0: int = led.bal(DE.ACC_BANK)
+	var oi: int = int(gv.owed_i) + int(e.bank.gov_interest_due())
+	gv.day_payroll_tax(2)
+	owed = 0
+	for c in DE.CLS_COUNT:
+		owed += int(gv.owed_w[c])
+	t.check(owed == 0 and int(gv.owed_i) == 0 and gv.paid_bp == DE.BP, "wages and interest owed paid back; full pay")
+	t.check(led.bal(DE.ACC_BANK) - b0 == oi and int(e.labor.offered_wage(DE.ACC_GOV, 0)) == int(gv.pub_wage[0]), "the bank got the interest owed + today's (%d of %d); public pay offered in full again" % [led.bal(DE.ACC_BANK) - b0, oi])
+	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
+
+## Lead decision B: a deficit (here an unemployment benefit 20x the labour wage: the player's decision) is financed by
+## bonds up to the bank's stop at 150 % of GDP, public pay prorates there, and once the bond interest is at least half
+## the taxes the state restructures down to 100 % of GDP: the bank takes the loss (I1 holds), a POLICY_CHANGE
+## POL_RESTRUCTURE line gives the cause (RATE), and the state is not stuck at the limit afterwards.
+func test_l4_debt_stop_and_restructuring(t) -> void:
+	var p := _new(5)
+	var e = p[0]
+	var host = p[1]
+	_api(t, e)
+	var gv = e.gov
+	var led = e.ledger
+	var bk = _swap(e, "bank", WatchBank.new())
+	_days(e, host, DE.YEAR_DAYS)                        # a year of GDP on the books
+	led.lend(DE.ACC_GOV, F.mulbp(bk.gdp_base(), 14000), DE.Cause.GOV_SPEND)   # bonds from earlier deficits: 140 % of GDP,
+	_drain_gov(e, 0)                                    # long spent
+	gv.set_benefit(DE.WAGE_LAB_START * 20)              # the player's benefit: a deficit the taxes cannot carry
+	var s0: int = e.news.seq()
+	var stop_d := -1
+	var short_days := 0
+	var int_on_short := 0
+	var restr_d := -1
+	var dg_after := 0
+	var eq0 := 0
+	var debt0 := 0
+	var d := 0
+	while d < 30 and restr_d < 0:
+		for k in DE.HOURS_PER_DAY * DE.SLOTS:
+			var before: int = gv.restructures
+			var eqb: int = bk.equity()
+			var debtb: int = led.loan(DE.ACC_GOV)
+			var oi0: int = gv.owed_i
+			var due: int = bk.gov_interest_due()
+			var sl: int = e.run_next_slot(host)
+			if gv.stop_q and stop_d < 0:
+				stop_d = d
+			if sl == 5 and e.h % DE.HOURS_PER_DAY == DE.HOURS_PER_DAY - 1 and gv.paid_bp < DE.BP:
+				short_days += 1
+				if int(gv.owed_i) != oi0 + due:
+					int_on_short += 1
+			if gv.restructures > before:
+				restr_d = d
+				dg_after = bk.debt_gdp_bp()                # right after the write-off (before stats move GDP)
+				eq0 = eqb
+				debt0 = debtb
+		d += 1
+	t.check(stop_d >= 0, "the deficit is financed by bonds up to the bank's stop (day %d)" % stop_d)
+	t.check(bk.over == 0, "no bond bought past 150 %% of GDP (%d; %s)" % [bk.over, bk.over_msg])
+	t.check(short_days > 0 and int_on_short == 0, "on the %d days public pay was short no bond interest was paid (%d days it was)" % [short_days, int_on_short])
+	t.check(restr_d >= 0, "the state restructures (day %d; debt/GDP %d bp)" % [restr_d, bk.debt_gdp_bp()])
+	var r := _logged(e, s0, DE.NewsKind.POLICY_CHANGE, N.POL_RESTRUCTURE)
+	t.check(r.size() == 1 and int(r[0].cause) == DE.Cause.RATE and int(r[0].a) > 0 and int(r[0].b) == led.loan(DE.ACC_GOV),
+		"one restructuring headline, cause RATE, a = written off, b = debt after: %s" % [r])
+	var x: int = int(bk.gov_wo_total)
+	t.check(x > 0 and x <= debt0 and dg_after >= gv.RESTRUCT_TO_BP - 10 and dg_after <= gv.RESTRUCT_TO_BP + 10,
+		"bonds written off down to 100 %% of GDP (%d bp, %d of %d written off)" % [dg_after, x, debt0])
+	t.check(e.inv_fail == 0 and e.check_invariants().is_empty(), "I1 holds through the write-off: %s" % [e.check_invariants()])
+	t.check(int(bk.equity()) <= eq0 - x / 2, "the bank's equity took the loss (%d -> %d, %d written off)" % [eq0, bk.equity(), x])
+	t.check(int(gv.owed_i) == 0, "unpaid interest forgiven")
+	var tx: String = e.news.text_of(r[0]) if r.size() > 0 else ""
+	t.check(tx.contains("restructured") and tx.ends_with("the interest rate."), "restructuring text: %s" % tx)
+	# Not stuck at the limit: the bank buys bonds again at once; with the benefit back at the charter level (the
+	# player's fix) the state pays in full and stays off the stop for two quarters. (Kept at 20x, the state is back at
+	# the stop within days and restructures again each time interest outweighs half its taxes: the cause is still on.)
+	var room: int = bk.credit_limit(DE.ACC_GOV)
+	var debt1: int = led.loan(DE.ACC_GOV)
+	gv.set_benefit(F.mulbp(DE.WAGE_LAB_START, DE.BENEFIT_START_BP))
+	var full_d := -1
+	for k in 2 * DE.QUARTER_DAYS:
+		_days(e, host, 1)
+		var ow := 0
+		for c in DE.CLS_COUNT:
+			ow += int(gv.owed_w[c])
+		if full_d < 0 and ow == 0 and gv.paid_bp == DE.BP and led.loan(DE.ACC_GOV) > debt1:
+			full_d = k
+	t.check(room > 0 and full_d >= 0, "after the restructuring the bank lends again (room %d) and the state pays all it owes, in full, on new bonds (day %d)" % [room, full_d])
+	if int(bk.equity()) < 0:
+		var bc := _logged(e, s0, DE.NewsKind.FIN_CRISIS, 0)
+		t.check(bc.size() >= 1 and int(bc[-1].cause) == DE.Cause.POLICY, "the bank's crisis names the state's restructuring: %s" % [bc])
+	# Save round-trip of the fiscal state.
+	var g2 = load("res://sim/econ/government.gd").new()
+	g2.from_dict(gv.to_dict())
+	var b2 = load("res://sim/econ/bank.gd").new()
+	b2.from_dict(bk.to_dict())
+	t.check(g2.to_dict() == gv.to_dict() and b2.to_dict() == bk.to_dict(), "gov and bank save round-trip")
+	t.check(e.inv_fail == 0, "no invariant failure (%d %s)" % [e.inv_fail, e.inv_first])
 
 func test_l4_bank_refuses_arrears_with_cause_and_order(t) -> void:
 	var p := _new()

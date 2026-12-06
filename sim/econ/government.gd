@@ -1,17 +1,29 @@
 extends "res://sim/econ/econ_module.gd"
 ## L4 (state) owns this file. Budget, taxes, public payroll, benefits, the state trading office and the debt
-## (model 3.4, 3.5, 4.6, 7.4). The treasury is ledger.bal(ACC_GOV); government debt is ledger.loan(ACC_GOV) (bonds held
-## by the bank: the bank decides in bank.lend_to whether to lend; interest is collected by bank.day_close).
+## (model 3.4, 3.5, 4.6, 5.2, 7.4). The treasury is ledger.bal(ACC_GOV); government debt is ledger.loan(ACC_GOV)
+## (bonds held by the bank: the bank decides in bank.lend_to whether to lend; the treasury pays their interest itself).
 ##
 ## Day end, slot 5 (day_payroll_tax): income tax on the wages firms just paid (firms.wages_paid_day) and on owners'
-## dividends, then public wages (wages owed from earlier days first), income tax withheld on them, then benefits.
-## Day end, slot 7 (day_close): land tax, subsidies, the state trading office, borrowing / repaying, the year roll.
+## dividends, then public wages (wages owed from earlier days first), income tax withheld on them, then the day's bond
+## interest, then benefits.
+## Day end, slot 11 (day_close): land tax, subsidies, the state trading office, borrowing / repaying, the year roll;
+## at quarter end the bond news edge and the restructuring test.
+## Fiscal rules (model 4.6 / 5.2, inherited from L2b's stand-in Synth in tools/econ_sim.gd, lead decision C): a deficit
+## is borrowed from the bank as it falls due (ledger.lend: new money); cash above CASH_DAYS of outlays repays bonds
+## (ledger.repay: money burnt); bonds pay the policy rate + the debt premium (bank.loan_rate_bp); at GOV_DEBT_MAX_BP
+## (150 %) of GDP the bank buys no new bonds and public pay prorates (the labour board sees the share really paid, so
+## unpaid staff can leave for paying jobs). Profit tax is L3's (firms._review, quarterly, at tax_bp("profit")).
+## Debt restructuring (lead decision B): at quarter end, when the state is at the bank's stop and the quarter's bond
+## interest is at least RESTRUCT_INT_BP of its taxes, bonds are written off down to RESTRUCT_TO_BP of GDP
+## (bank.write_off_gov: the bank's equity takes the loss; unpaid interest is forgiven); news POLICY_CHANGE
+## POL_RESTRUCTURE, cause RATE (the interest burden), a = written off, b = debt after.
 ##
 ## Fiscal crisis (no dice, every difficulty): when a bill is due and the treasury is short the state asks the bank for
 ## the gap (one request per phase). If the bank refuses, bills are paid in a fixed order with what is left and the rest
 ## goes into ARREARS, logged at the moment it starts (POLICY_CHANGE POL_ARREARS, a = unpaid, b = the bill's tag, cause
 ## = what drove the deficit, or CREDIT_TIGHT when the bank itself is weak). Paid first .. unpaid first:
-## officials' salaries (L7, slot 4) > public wages (owed, paid first when cash returns) > benefits (lost) >
+## officials' salaries (L7, slot 4) > public wages (owed, paid first when cash returns; prorated over the classes) >
+## bond interest (owed to the bank, paid first from the next cash; forgiven in a restructuring) > benefits (lost) >
 ## contract payments (owed in the contract, contracts.gd) > state office purchases (stop) > subsidies (suspended).
 ## While in arrears no new contracts are accepted and no debt is repaid. Arrears clear (logged, a = 0) the first day
 ## a group is paid in full with nothing still owed.
@@ -20,10 +32,13 @@ const Defs = preload("res://sim/defs.gd")
 const News = preload("res://sim/econ/news.gd")
 
 # --- tunables (move to defs_econ)
-const LOW_DAYS := 5                  # borrow when the treasury holds fewer days of spending than this ...
-const TARGET_DAYS := 10              # ... back up to this many days
-const REPAY_DAYS := 30               # repay debt with cash above this many days of spending ...
-const REPAY_SHARE_BP := 2500         # ... a quarter of that excess per day
+const CASH_DAYS := 1                 # deficits borrow what falls due; cash above this many days of outlays ...
+const REPAY_SHARE_BP := 10000        # ... repays bonds (all of it: model 4.6, the L2b stand-in's rule)
+const RESTRUCT_INT_BP := 5000        # restructure when the quarter's bond interest >= half the quarter's taxes ...
+const RESTRUCT_TO_BP := 10000        # ... at the bank's debt stop: bonds written off down to 100 % of GDP
+const STOP_SLACK_BP := 10            # a refusal with debt within 0.1 point of the stop is "at the stop" (rounding)
+const WAGE_ROUNDS := 32              # bound on the withheld-tax rounds of a short public payroll (each pays its tax rate)
+const BOND_NEWS_BP := 100            # a quarter's net borrowing (or repaying) of >= 1 % of GDP is news when it turns
 const LAND_VALUE_DAYS := 60          # land value of a level-1 site = 60 days of the labour wage (x DE.LEVEL_MULT)
 const LAND_STAGGER := 3              # land tax billed to a third of the firms each day (3 days' worth at once)
 const SLICE_H := 23                  # hour() slices: land tax and state office in hours 0..22, what is left at day end
@@ -42,7 +57,9 @@ const PUB_LF_MAX_BP := 10000         # the state never staffs more than a class'
 const PUB_SHED_BP := 100             # above it, 1 % of the class's public headcount a day is not kept on (cause POLICY)
 
 ## Arrears groups (bit k of arrears_on) and the ledger tag each group's bill carries.
-const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY]
+const ARR_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.CONTRACT_PAY, DE.Tag.STATE_BUY, DE.Tag.SUBSIDY,
+	DE.Tag.INTEREST_LOAN]
+const ARR_INTEREST := 5              # ARR_TAGS index of bond interest
 ## Government-only ledger tags (the budget reads them straight from the ledger's flows).
 const REV_TAGS := [DE.Tag.TAX_INCOME, DE.Tag.TAX_PROFIT, DE.Tag.TAX_SALES, DE.Tag.TAX_LAND, DE.Tag.STATE_SALE,
 	DE.Tag.CONTRACT_PENALTY, DE.Tag.SEIZURE]
@@ -67,6 +84,14 @@ var repaid_y := 0
 var borrowed_py := 0
 var repaid_py := 0
 var bal_y0 := 0                      # treasury at the start of this year
+var owed_i := 0                      # bond interest owed to the bank and not paid yet (arrears), mills
+var paid_bp := DE.BP                 # share of today's public pay the treasury could pay (posted to the labour board)
+var q_bonds := 0                     # bonds issued minus repaid this quarter, mills
+var bond_dir := 0                    # +1 deficits financed by bonds, -1 surpluses repay them, 0 neither (news edge)
+var int_due_q := 0                   # bond interest due this quarter, mills (the restructuring test)
+var stop_q := false                  # the bank refused the state at its debt stop this quarter
+var restructures := 0                # debt restructurings so far
+var restruct_h := -1                 # hour of the last one
 
 var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
 var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
@@ -92,6 +117,14 @@ func reset() -> void:
 	borrowed_py = 0
 	repaid_py = 0
 	bal_y0 = 0
+	owed_i = 0
+	paid_bp = DE.BP
+	q_bonds = 0
+	bond_dir = 0
+	int_due_q = 0
+	stop_q = false
+	restructures = 0
+	restruct_h = -1
 	_unpaid_d = F.zeros(ARR_TAGS.size())
 
 ## Charter: public jobs from the stage 1-3 buildings, public wages = market wage guess, benefit ON (DESIGN default).
@@ -154,9 +187,9 @@ func pay_bill(to_acct: int, amt: int, tag: int, cause: int) -> int:
 func in_arrears() -> bool:
 	return arrears_on != 0
 
-## Everything the state owes and has not paid (public wages + contract payments), mills.
+## Everything the state owes and has not paid (public wages + bond interest + contract payments), mills.
 func arrears_owed() -> int:
-	var s := 0
+	var s := owed_i
 	for c in DE.CLS_COUNT:
 		s += owed_w[c]
 	var ct = econ().contracts
@@ -174,9 +207,15 @@ func _borrow(need: int, cause: int) -> int:
 	var e = econ()
 	var before: int = e.ledger.loan(DE.ACC_GOV)
 	var got: int = maxi(0, int(e.bank.lend_to(DE.ACC_GOV, need, cause)))
+	if got < need and int(e.bank.debt_gdp_bp()) >= int(e.bank.GOV_DEBT_MAX_BP) - STOP_SLACK_BP:
+		stop_q = true
 	if got > 0:
 		borrowed_y += got
-		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, cause, F.ratio_bp(got, before), got, e.ledger.loan(DE.ACC_GOV))
+		q_bonds += got
+		# News when the state goes into debt; after that once a quarter when the direction turns (_bond_news).
+		if before == 0:
+			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, cause, DE.BP, got, e.ledger.loan(DE.ACC_GOV))
+			bond_dir = 1
 	return got
 
 func _arrears(tag: int, amt: int) -> void:
@@ -244,7 +283,7 @@ func set_pub_wage(cls: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 	pub_wage[cls] = maxi(0, n)
 	if cls < DE.WORK_CLS:
 		var lab = econ().labor
-		lab.post(DE.ACC_GOV, cls, maxi(lab.wanted_at(DE.ACC_GOV, cls), _pub_auth(cls)), pub_wage[cls],
+		lab.post(DE.ACC_GOV, cls, maxi(lab.wanted_at(DE.ACC_GOV, cls), _pub_auth(cls)), _pub_pay(cls),
 			DE.Cause.GOV_CUT if pub_wage[cls] < old else DE.Cause.GOV_SPEND)
 	_policy(News.POL_PUB_WAGE, cause, old, pub_wage[cls], cls)
 
@@ -389,21 +428,86 @@ func day_payroll_tax(_d: int) -> void:
 		_pub_posts(lab, c)
 	var wb := F.zeros(DE.WORK_CLS)
 	var bb := F.zeros(DE.WORK_CLS)
-	var total := 0
+	var wt := 0
+	var bt := 0
+	var i_due: int = int(e.bank.gov_interest_due())
+	int_due_q += i_due
+	var it: int = i_due + owed_i
 	for c in DE.WORK_CLS:
 		wb[c] = int(lab.workers_at(DE.ACC_GOV, c)) * pub_wage[c] + owed_w[c]
 		bb[c] = int(hh.unemp(c)) * benefit
-		total += wb[c] + bb[c]
-	if total <= 0:
+		wt += wb[c]
+		bt += bb[c]
+	if wt + it + bt <= 0:
 		return
-	ensure_cash(total, -1)
+	var led = e.ledger
+	ensure_cash(wt + it + bt, -1)
+	# 1. Public wages (owed first), prorated over the classes when the treasury is short (the rest is owed). The income
+	# tax withheld on them comes back to the treasury at once; while wages are still unpaid it goes to the wages too
+	# (rounds shrink by the tax rate; the last one withholds 0 mills), never to the bonds.
+	var wpay := F.zeros(DE.WORK_CLS)
+	var left := wb.duplicate()
+	var lt := wt
+	for rnd in WAGE_ROUNDS:
+		var cash: int = led.bal(DE.ACC_GOV)
+		if lt <= 0 or cash <= 0:
+			break
+		var x := _prorate(left, lt, cash)
+		for c in DE.WORK_CLS:
+			if x[c] > 0:
+				led.transfer(DE.ACC_GOV, DE.ACC_HH + c, x[c], DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
+				collect(DE.ACC_HH + c, F.mulbp(x[c], tax_cls[c]), DE.Tag.TAX_INCOME, DE.Cause.TAX)
+				wpay[c] += x[c]
+				left[c] -= x[c]
+				lt -= x[c]
 	for c in DE.WORK_CLS:
-		var paid := pay_bill(DE.ACC_HH + c, wb[c], DE.Tag.WAGE_PUBLIC, DE.Cause.GOV_SPEND)
-		owed_w[c] = wb[c] - paid
-		if paid > 0:
-			collect(DE.ACC_HH + c, F.mulbp(paid, tax_cls[c]), DE.Tag.TAX_INCOME, DE.Cause.TAX)
+		if left[c] > 0:
+			_arrears(DE.Tag.WAGE_PUBLIC, left[c])
+		owed_w[c] = left[c]
+	_set_paid(lab, DE.BP if lt <= 0 else F.ratio_bp(wt - lt, wt))
+	# 2. Bond interest (after the public wages: interest never strands the public staff); the unpaid rest is owed.
+	if it > 0:
+		var pi: int = pay_bill(DE.ACC_BANK, it, DE.Tag.INTEREST_LOAN, DE.Cause.RATE)
+		e.bank.note_gov_interest(pi)
+		owed_i = it - pi
+	# 3. Benefits, prorated over the classes from what is left (the unpaid rest is lost).
+	var bpay := _prorate(bb, bt, led.bal(DE.ACC_GOV))
 	for c in DE.WORK_CLS:
-		pay_bill(DE.ACC_HH + c, bb[c], DE.Tag.BENEFIT, DE.Cause.GOV_SPEND)
+		if bpay[c] > 0:
+			led.transfer(DE.ACC_GOV, DE.ACC_HH + c, bpay[c], DE.Tag.BENEFIT, DE.Cause.GOV_SPEND)
+		if bpay[c] < bb[c]:
+			_arrears(DE.Tag.BENEFIT, bb[c] - bpay[c])
+
+## Split cash (>= 0) over the bills (total = their sum) pro rata, never more than a bill: largest remainder, no mill
+## lost or made. All bills in full when the cash covers the total.
+static func _prorate(bills: PackedInt64Array, total: int, cash: int) -> PackedInt64Array:
+	if cash >= total:
+		return bills.duplicate()
+	if cash <= 0 or total <= 0:
+		return F.zeros(bills.size())
+	# Weights in bp of the total (bills x cash would overflow int64 at decades of inflation).
+	var w := F.zeros(bills.size())
+	for i in bills.size():
+		w[i] = F.ratio_bp(bills[i], total)
+	var out := F.alloc_largest_remainder(cash, w)
+	for i in bills.size():
+		out[i] = mini(out[i], bills[i])
+	return out
+
+## Public pay actually paid today, as the labour board sees it: the public wage x the share the treasury paid.
+func _pub_pay(c: int) -> int:
+	return pub_wage[c] if paid_bp >= DE.BP else maxi(1, F.mulbp(pub_wage[c], paid_bp))
+
+## The treasury paid share bp of today's public pay: when it changes, every public post is re-offered at the pay
+## really paid (staff who go unpaid leave for paying jobs; full pay again re-offers the public wage).
+func _set_paid(lab, share: int) -> void:
+	share = clampi(share, 0, DE.BP)
+	if share == paid_bp:
+		return
+	paid_bp = share
+	var why := DE.Cause.CREDIT_TIGHT if share < DE.BP else DE.Cause.CREDIT_EASY
+	for c in DE.WORK_CLS:
+		lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), _pub_pay(c), why)
 
 ## Public posts of class c on today's labour board (before the match). While public pay keeps up with the market the
 ## state refills every post of its buildings; once it falls PUB_LAG_BP below the class market wage nobody takes a
@@ -425,10 +529,10 @@ func _pub_posts(lab, c: int) -> void:
 	if have > cap:
 		want = mini(posted, maxi(cap, have - maxi(1, have * PUB_SHED_BP / DE.BP)))
 		cause = DE.Cause.POLICY
-	elif pub_wage[c] * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
+	elif _pub_pay(c) * DE.BP < int(lab.wage(c)) * (DE.BP - PUB_LAG_BP):
 		want = mini(posted, have - have * PUB_ATTRITION_BP / DE.BP)     # freeze (never a cut below headcount at 0)
 	if want != posted:
-		lab.post(DE.ACC_GOV, c, want, pub_wage[c], cause)
+		lab.post(DE.ACC_GOV, c, want, _pub_pay(c), cause)
 
 ## Quarterly public pay review: public pay follows the cost of living (raises only, cause INPUT_COST): pay fixed at the
 ## charter level fell to a tenth of market pay within decades, and the state's posts drained away.
@@ -438,7 +542,7 @@ func _pay_review(e) -> void:
 		var lab = e.labor
 		for c in DE.WORK_CLS:
 			pub_wage[c] = F.muldiv(pub_wage[c], cpi, pub_cpi)
-			lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), pub_wage[c], DE.Cause.INPUT_COST)
+			lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), _pub_pay(c), DE.Cause.INPUT_COST)
 	pub_cpi = maxi(pub_cpi, cpi)
 
 ## Public posts of class c at the public buildings (pub_jobs).
@@ -459,6 +563,9 @@ func day_close(d: int) -> void:
 	if hst != null:
 		_office_to(e, hst, d, DE.HOURS_PER_DAY - 1)
 	_treasury(e)
+	if (d + 1) % DE.QUARTER_DAYS == 0:
+		_bond_news(e)
+		_restructure(e)
 	var owed_c := 0
 	if e.contracts.has_method("owed_total"):
 		owed_c = int(e.contracts.owed_total())
@@ -469,6 +576,8 @@ func day_close(d: int) -> void:
 				still += owed_w[c]
 		elif k == 2:
 			still = owed_c
+		elif k == ARR_INTEREST:
+			still = owed_i
 		if arrears_on & (1 << k) != 0 and _unpaid_d[k] == 0 and still == 0:
 			arrears_on &= ~(1 << k)
 			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_ARREARS, DE.Cause.POLICY, DE.BP, 0, int(ARR_TAGS[k]))
@@ -642,22 +751,81 @@ func _store(m, hst, r: int, g: int, n: int) -> void:
 	if added < n:
 		m.supply_add(DE.ACC_GOV, g, n - added)
 
-## Borrow when the treasury runs low (LOW_DAYS of spending), back up to TARGET_DAYS; repay debt from cash above
-## REPAY_DAYS (never while in arrears).
+## Model 4.6: a treasury overdrawn by the day's other payers borrows back to 0; cash above CASH_DAYS of the day's
+## outlays (spending + bond interest) repays bonds (never while in arrears). The bills of the day borrowed what they
+## needed as they fell due (ensure_cash), so the state carries no idle borrowed cash.
 func _treasury(e) -> void:
 	var led = e.ledger
+	var bal: int = led.bal(DE.ACC_GOV)
+	if bal < 0:
+		_borrow(-bal, _deficit_cause())
+		return
 	var spend := 0
 	for t in SPEND_TAGS:
 		spend += led.flow(t, DE.PER_DAY)
-	var day_need := maxi(1, maxi(spend, public_payroll_day()))
-	var bal: int = led.bal(DE.ACC_GOV)
-	if bal < day_need * LOW_DAYS:
-		_borrow(day_need * TARGET_DAYS - bal, _deficit_cause())
-	elif bal > day_need * REPAY_DAYS and led.loan(DE.ACC_GOV) > 0 and not in_arrears():
-		var x: int = led.repay(DE.ACC_GOV, F.mulbp(bal - day_need * REPAY_DAYS, REPAY_SHARE_BP), DE.Cause.POLICY)
+	var day_need := maxi(1, maxi(spend, public_payroll_day()) + int(e.bank.gov_interest_due()))
+	if bal > day_need * CASH_DAYS and led.loan(DE.ACC_GOV) > 0 and not in_arrears():
+		var x: int = led.repay(DE.ACC_GOV, F.mulbp(bal - day_need * CASH_DAYS, REPAY_SHARE_BP), DE.Cause.TAX)
 		repaid_y += x
+		q_bonds -= x
 		if x > 0 and led.loan(DE.ACC_GOV) == 0:
-			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, DE.Cause.POLICY, -DE.BP, -x, 0)
+			e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, _surplus_cause(), -DE.BP, -x, 0)
+			bond_dir = 0
+
+## Quarter end: news when the budget turns from bond-financed deficits to surpluses that repay bonds, or back (the
+## quarter's net bonds >= BOND_NEWS_BP of GDP; L2b's stand-in edge). POLICY_CHANGE POL_BORROW: a = the quarter's net
+## bonds (< 0 repaid), b = debt after, mag = net bonds / GDP; cause = what drove the deficit, or the surplus.
+func _bond_news(e) -> void:
+	var gdp: int = maxi(1, int(e.bank.gdp_base()))
+	var dir := 0
+	if q_bonds * DE.BP > gdp * BOND_NEWS_BP:
+		dir = 1
+	elif -q_bonds * DE.BP > gdp * BOND_NEWS_BP:
+		dir = -1
+	var debt: int = e.ledger.loan(DE.ACC_GOV)
+	if dir != 0 and dir != bond_dir and debt > 0:
+		e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BORROW, _deficit_cause() if dir > 0 else _surplus_cause(),
+			F.ratio_bp(q_bonds, gdp), q_bonds, debt)
+		bond_dir = dir
+	q_bonds = 0
+
+## Lead decision B: at the bank's debt stop (it refused the state at GOV_DEBT_MAX_BP of GDP this quarter: GDP moves
+## daily, so the debt hovers just under the line once it binds) with the quarter's bond interest at least
+## RESTRUCT_INT_BP of the quarter's taxes, the state restructures: bonds are written off down to RESTRUCT_TO_BP of GDP
+## and unpaid interest is forgiven (the bank's equity takes it, then its depositors and owners through a thinner
+## deposit rate and no dividend). Cause RATE: the interest burden is what makes the debt unpayable.
+func _restructure(e) -> void:
+	var due := int_due_q
+	var at_stop := stop_q
+	int_due_q = 0
+	stop_q = false
+	var led = e.ledger
+	var bk = e.bank
+	var debt: int = led.loan(DE.ACC_GOV)
+	if debt <= 0 or not at_stop:
+		return
+	var taxes := 0
+	for t in [DE.Tag.TAX_INCOME, DE.Tag.TAX_PROFIT, DE.Tag.TAX_SALES, DE.Tag.TAX_LAND]:
+		taxes += led.flow(t, DE.PER_QUARTER)
+	if due <= 0 or due * DE.BP < taxes * RESTRUCT_INT_BP:
+		return
+	var cut: int = debt - F.mulbp(int(bk.gdp_base()), RESTRUCT_TO_BP)
+	var x: int = int(bk.write_off_gov(cut, DE.Cause.RATE)) if cut > 0 else 0
+	var forgiven := owed_i
+	owed_i = 0
+	if x + forgiven <= 0:
+		return
+	restructures += 1
+	restruct_h = e.h
+	e.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_RESTRUCTURE, DE.Cause.RATE, -F.ratio_bp(x, debt), x + forgiven,
+		led.loan(DE.ACC_GOV))
+
+## The budget line that improved the balance most this quarter (why_treasury), else TAX.
+func _surplus_cause() -> int:
+	for w in why_treasury():
+		if int(w.evidence.get("effect", 0)) > 0:
+			return int(w.cause)
+	return DE.Cause.TAX
 
 # --- Budget and why (UI) -------------------------------------------------------------------------------------------
 
@@ -686,7 +854,8 @@ func budget() -> Dictionary:
 	return {"rev": rev, "spend": spend, "rev_prev": rev_p, "spend_prev": spend_p, "balance": bal, "debt": debt,
 		"interest": F.mulbp(debt, int(e.bank.loan_rate_bp(DE.ACC_GOV))), "borrowed": borrowed_y, "repaid": repaid_y,
 		"borrowed_prev": borrowed_py, "repaid_prev": repaid_py,
-		"other": bal - bal_y0 - net - borrowed_y + repaid_y, "arrears": arrears_owed(), "in_arrears": in_arrears()}
+		"other": bal - bal_y0 - net - borrowed_y + repaid_y, "arrears": arrears_owed(), "in_arrears": in_arrears(),
+		"owed_interest": owed_i, "paid_bp": paid_bp, "restructures": restructures}
 
 ## Why the treasury moved: [{cause, pct_bp, evidence}], top 3. Each government-only budget line's daily rate this
 ## quarter vs the last quarter (levels in the first quarter); evidence.effect < 0 = it worsened the balance.
@@ -780,7 +949,9 @@ func to_dict() -> Dictionary:
 		"pub_jobs": pub_jobs.duplicate(true), "owed_w": F.unpack(owed_w), "arrears_on": arrears_on,
 		"arrears_cause": arrears_cause, "tax_q": tax_q, "borrowed_y": borrowed_y, "repaid_y": repaid_y,
 		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi, "land_next": land_next,
-		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d)}
+		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d), "owed_i": owed_i, "paid_bp": paid_bp,
+		"q_bonds": q_bonds, "bond_dir": bond_dir, "int_due_q": int_due_q, "stop_q": stop_q, "restructures": restructures,
+		"restruct_h": restruct_h}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -806,6 +977,14 @@ func from_dict(d: Dictionary) -> void:
 	office_next = int(d.get("office_next", -1))
 	if d.has("unpaid_d"):
 		_unpaid_d = F.pack(d.unpaid_d, ARR_TAGS.size())
+	owed_i = int(d.get("owed_i", 0))
+	paid_bp = int(d.get("paid_bp", DE.BP))
+	q_bonds = int(d.get("q_bonds", 0))
+	bond_dir = int(d.get("bond_dir", 0))
+	int_due_q = int(d.get("int_due_q", 0))
+	stop_q = bool(d.get("stop_q", false))
+	restructures = int(d.get("restructures", 0))
+	restruct_h = int(d.get("restruct_h", -1))
 
 func snapshot_part() -> Dictionary:
 	var e = econ()
