@@ -31,6 +31,7 @@ const Console = preload("res://ui/console.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
 const Contract = preload("res://ui/contract.gd")
 const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
 const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
@@ -150,6 +151,7 @@ var console                   # ui/console.gd
 var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
+var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
@@ -318,11 +320,15 @@ func _add_screens() -> void:
 	tech_screen = TechScreen.new()
 	add_child(tech_screen)
 	tech_screen.command.connect(_enqueue_ui_command)
+	econ_screen = EconScreen.new()
+	add_child(econ_screen)
+	econ_screen.command.connect(_enqueue_ui_command)
+	econ_screen.sim_getter = func(): return sim
 	GameMenuBar.fit_above(overview.root)               # menu bar screens stop above the bar (it stays clickable)
 	GameMenuBar.fit_above(tech_screen.root)
 	GameMenuBar.fit_above(trade_screen.root)   # lane trade
 	# The speed/zoom badge (hud, layer 10) drew over these screens (layer 8): it hides while one is open.
-	for scr in [inventory, storage_screen, overview, tech_screen, trade_screen]:   # lane trade
+	for scr in [inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 
@@ -505,7 +511,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane trade
+	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane econui, lane trade
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -643,7 +649,7 @@ func _screen_key(e: InputEventKey) -> bool:
 			tech_screen.close()
 			return true
 		return false
-	if hud.menu_open():
+	if hud.menu_open() or econ_screen.is_open():
 		return false
 	if command != null and command.handle_key(e):   # lane command: Z X F K area tools while on
 		return true
@@ -667,6 +673,7 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_B: open_waypoint_here()   # mapfog
 		KEY_TAB: press_menu(menus.slot_of("people"))
 		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
+		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
 		KEY_T: open_console("")
 		KEY_SLASH, KEY_KP_DIVIDE: open_console("/")
 		KEY_C:
@@ -697,6 +704,8 @@ func escape() -> void:
 		tech_screen.close()
 	elif overview.is_open():
 		overview.close()
+	elif econ_screen.is_open():
+		econ_screen.close()
 	elif trade_screen.is_open():   # lane trade
 		trade_screen.close()
 	elif hud.menu_open():
@@ -764,7 +773,10 @@ func _setup_menus() -> void:
 	menus.register("map", {"open": open_map, "close": close_map, "is_open": func(): return map_view.visible})
 	menus.register("people", {"open": func(): overview.open(sim), "close": overview.close, "is_open": overview.is_open})
 	menus.register("tech", {"open": open_tech, "close": tech_screen.close, "is_open": tech_screen.is_open})
-	menus.register("economy", MenuRegistry.member_entry(self, "econ_screen", MenuRegistry.HINT_COMING, func(): return sim))
+	# lane econui: slot 6 = the economy window (G too). Lock rule lives HERE: open once the colony is chartered
+	# (stage 4 Town Hall). The sandbox lane overrides locks for sandbox worlds through the registry.
+	menus.register("economy", {"open": open_econ, "close": econ_screen.close,
+		"is_open": econ_screen.is_open, "unlocked": econ_chartered, "hint": MenuRegistry.HINT_ECONOMY})
 	menus.register("trade", MenuRegistry.member_entry(self, "trade_screen", MenuRegistry.HINT_TRADE, func(): return sim))
 	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
 	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
@@ -866,6 +878,16 @@ func open_build() -> void:
 	inventory.open(sim)
 
 ## R: the research tree (modal like the inventory: the sim keeps running; R or Esc closes it).
+func open_econ() -> void:
+	_release_hands()
+	econ_screen.open(sim)
+
+## Menu slot 6's lock rule: the colony has a chartered economy (colony.econ from the econ core, stage 4).
+func econ_chartered() -> bool:
+	if sim == null or sim.colony == null or not "econ" in sim.colony or sim.colony.econ == null:
+		return false
+	return bool(sim.colony.econ.chartered())
+
 func open_tech() -> void:
 	_release_hands()
 	tech_screen.open(sim)
@@ -1026,7 +1048,7 @@ func _attach(s) -> void:
 	_attack_click_id = 0
 	_release_hands()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview, tech_screen, trade_screen]:   # lane trade
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		if scr.is_open():
 			scr.close()
 	title.visible = false
@@ -1060,7 +1082,7 @@ func quit_to_title() -> void:
 	deselect()
 	hud.close_menu()
 	_menu_paused = false
-	for scr in [console, inventory, storage_screen, overview, tech_screen, trade_screen]:   # lane trade
+	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		if scr.is_open():
 			scr.close()
 	title.open()

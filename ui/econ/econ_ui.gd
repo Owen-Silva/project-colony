@@ -1,0 +1,399 @@
+extends RefCounted
+## Shared helpers for the economy screens (stage 4, lane econui): number / money / percent text, cause words,
+## "why" sentences, news fallback text, firm names, lever ownership read from a snapshot, and the themed
+## widget builders every page uses (labels, buttons, rows, bars). Pure static: no state, no sim access.
+## Every page reads ONLY the ECON_CONTRACT section 8 snapshot (plus the extension keys listed in
+## tools/econ_ui_fake.gd's header) and talks to the sim only through Command dicts.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const P = preload("res://game/art/palette.gd")
+
+## Readable words for DE.Cause (index = cause id). Short, plain, lower case: used inside sentences.
+const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage", "a glut", "input costs rose",
+	"wage costs", "the interest rate", "taxes", "government spending", "government cuts", "credit got tight",
+	"credit got easy", "a fire", "a storm", "a raid", "a deposit ran out", "new technology", "population growth",
+	"people leaving", "trade", "a bankruptcy", "competition", "a policy change", "the town charter", "a contract",
+	"earnings", "a controlling stake", "power", "migration", "your decision", "people falling to subsistence",
+	"an official's decision", "corruption"]
+
+## Headline words for DE.NewsKind when the sim's template text is empty.
+const NEWS_TEXT := ["Town charter signed", "Price move", "Wages move", "New business opens", "Business expands",
+	"Business mothballed", "Business in distress", "Business goes bankrupt", "Hiring", "Layoffs", "Interest rate changed",
+	"Tax changed", "Policy changed", "Shock", "Contract posted", "Contract awarded", "Contract delivered",
+	"Contract failed", "New listing", "Share price move", "Controlling stake", "Privatised", "Nationalised",
+	"Recession", "Recovery", "Inflation rising", "Prices falling", "Financial crisis", "Migration", "Stock exchange opens",
+	"Official hired", "Official fired", "Official's decision", "Official caught", "Investigation"]
+
+## News kinds big enough for a toast while the screens are closed (crash, recession, strike-like waves).
+const BIG_NEWS := [DE.NewsKind.RECESSION, DE.NewsKind.FIN_CRISIS, DE.NewsKind.FIRM_BANKRUPT, DE.NewsKind.EXCHANGE_OPEN,
+	DE.NewsKind.OFFICIAL_CAUGHT, DE.NewsKind.INFLATION, DE.NewsKind.DEFLATION, DE.NewsKind.RECOVERY]
+## Layoffs this big (jobs, news `a`) also toast (the closest thing to a strike the sim logs).
+const BIG_LAYOFF := 25
+
+const SECTOR_NAMES := {
+	"woodcutter": "Logging", "quarry": "Quarrying", "forager": "Foraging", "farm": "Farming", "ranch": "Ranching",
+	"butcher": "Butchery", "sawmill": "Sawmill", "mill": "Flour mill", "bakery": "Bakery", "weaver": "Weaving",
+	"mason": "Masonry", "mine": "Iron mining", "coal_mine": "Coal mining", "smelter": "Smelting",
+	"machine_shop": "Machine shop", "workshop": "Workshop", "atelier": "Atelier", "housing": "Housing",
+	"builder": "Construction", "shop": "Retail", "tavern": "Tavern",
+}
+const STATUS_NAMES := ["Free", "Building", "Active", "Mothballed", "In distress", "Liquidating"]
+
+## Good (up) and bad (down) colours on parchment; neutral = UI_TEXT.
+const GOOD := Color("#2f7a3f")
+const BAD := Color("#a8282f")
+const MUTED := Color("#6e5a4a")
+
+# --- Numbers ------------------------------------------------------------------------------------------------
+
+## 1234567 -> "1,234,567".
+static func num(n: int) -> String:
+	var neg := n < 0
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	out = s + out
+	return "-" + out if neg else out
+
+## Compact count: 950, 12.4k, 3.2M, 1.1B.
+static func short(n: int) -> String:
+	var a := absi(n)
+	var sg := "-" if n < 0 else ""
+	if a < 10000:
+		return sg + num(a)
+	if a < 1000000:
+		return sg + _one_dec(a, 1000) + "k"
+	if a < 1000000000:
+		return sg + _one_dec(a, 1000000) + "M"
+	return sg + _one_dec(a, 1000000000) + "B"
+
+static func _one_dec(a: int, div: int) -> String:
+	var t := a * 10 / div
+	if t >= 1000:
+		return str(t / 10)
+	return "%d.%d" % [t / 10, t % 10]
+
+## Basis points -> "12.5%" (one decimal; whole numbers drop the ".0").
+static func pct(bp: int) -> String:
+	var neg := bp < 0
+	var a := absi(bp)
+	var whole := a / 100
+	var dec := (a % 100) / 10
+	var s := ("%d%%" % whole) if dec == 0 else ("%d.%d%%" % [whole, dec])
+	return "-" + s if neg else s
+
+## Signed: "+1.2%", "-4%", "0%".
+static func pct_signed(bp: int) -> String:
+	return ("+" if bp > 0 else "") + pct(bp)
+
+## Index (base 10000) -> "104.2".
+static func index_text(v: int) -> String:
+	return "%d.%d" % [v / 100, (absi(v) % 100) / 10]
+
+## The snapshot's currency symbol ("" before the charter).
+static func sym(snap: Dictionary) -> String:
+	var c: Dictionary = snap.get("currency", {})
+	return String(c.get("symbol", ""))
+
+static func cur_name(snap: Dictionary) -> String:
+	var c: Dictionary = snap.get("currency", {})
+	return String(c.get("name", ""))
+
+## Mills -> "12,345 VEL" (whole coins; "12.34 VEL" under 100 coins so small wages keep their pennies).
+static func money(snap: Dictionary, mills: int) -> String:
+	var s := sym(snap)
+	var a := absi(mills)
+	var txt: String
+	if a < 100 * DE.MILLS:
+		txt = "%d.%02d" % [a / DE.MILLS, (a % DE.MILLS) / 10]
+	else:
+		txt = num(a / DE.MILLS)
+	return ("-" if mills < 0 else "") + txt + (" " + s if s != "" else "")
+
+## Mills -> "12.4k VEL" for tight cells.
+static func money_short(snap: Dictionary, mills: int) -> String:
+	var s := sym(snap)
+	var a := absi(mills)
+	var txt := ("%d.%02d" % [a / DE.MILLS, (a % DE.MILLS) / 10]) if a < 100 * DE.MILLS else short(a / DE.MILLS)
+	return ("-" if mills < 0 else "") + txt + (" " + s if s != "" else "")
+
+## Signed money: "+1,200 VEL".
+static func money_signed(snap: Dictionary, mills: int) -> String:
+	return ("+" if mills > 0 else "") + money(snap, mills)
+
+## Colour for a signed change (good_up = false for things where up is bad: unemployment, inflation, debt).
+static func trend_color(v: int, good_up: bool = true) -> Color:
+	if v == 0:
+		return P.UI_TEXT
+	return GOOD if (v > 0) == good_up else BAD
+
+## "Year 3, day 5, 14:00".
+static func date_text(snap: Dictionary) -> String:
+	var d: int = int(snap.get("day", 0))
+	return "Year %d, day %d, %02d:00" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1, int(snap.get("hour_of_day", 0))]
+
+# --- Words --------------------------------------------------------------------------------------------------
+
+static func cause_text(cause: int) -> String:
+	return CAUSE_TEXT[cause] if cause >= 0 and cause < CAUSE_TEXT.size() else "no clear cause"
+
+static func good_name(g: int) -> String:
+	return String(DE.GOOD_NAMES[g]) if g >= 0 and g < DE.G else "goods"
+
+static func class_name_of(c: int) -> String:
+	return String(DE.CLS_NAMES[c]) if c >= 0 and c < DE.CLS_COUNT else "workers"
+
+static func sector_kind(si: int) -> String:
+	return String(DE.SECTORS[si].kind) if si >= 0 and si < DE.SECTORS.size() else ""
+
+static func sector_name(si: int) -> String:
+	return String(SECTOR_NAMES.get(sector_kind(si), sector_kind(si).capitalize()))
+
+static func role_index(role_id: String) -> int:
+	return DE.ROLE_IDS.find(role_id)
+
+static func role_name(r: int) -> String:
+	return String(DE.ROLES[r].name) if r >= 0 and r < DE.ROLE_COUNT else ""
+
+## Row index of fid in the firms SoA (-1 = not active).
+static func firm_row(snap: Dictionary, fid: int) -> int:
+	var f: Dictionary = snap.get("firms", {})
+	var ids = f.get("fid", [])
+	for i in ids.size():
+		if int(ids[i]) == fid:
+			return i
+	return -1
+
+## A firm's generated name (snapshot extension firms.name[]), else "<Sector> #fid".
+static func firm_name(snap: Dictionary, fid: int) -> String:
+	var f: Dictionary = snap.get("firms", {})
+	var i := firm_row(snap, fid)
+	if i < 0:
+		return "Company #%d" % fid
+	var names = f.get("name", [])
+	if i < names.size() and String(names[i]) != "":
+		return String(names[i])
+	var kinds = f.get("kind", [])
+	return "%s #%d" % [sector_name(int(kinds[i]) if i < kinds.size() else -1), fid]
+
+## SoA column value for fid (0 when the column or row is missing).
+static func firm_col(snap: Dictionary, fid: int, col: String) -> int:
+	var f: Dictionary = snap.get("firms", {})
+	var i := firm_row(snap, fid)
+	var arr = f.get(col, [])
+	return int(arr[i]) if i >= 0 and i < arr.size() else 0
+
+## One why() item -> "the sawmill closed (54%)". Evidence keys understood: fid/firm, good, class, jobs, wage, n, text.
+static func why_line(snap: Dictionary, it: Dictionary) -> String:
+	var ev: Dictionary = it.get("evidence", {}) if typeof(it.get("evidence")) == TYPE_DICTIONARY else {}
+	var s := String(ev.get("text", ""))
+	if s == "":
+		s = cause_text(int(it.get("cause", 0)))
+		var bits: Array = []
+		if ev.has("fid"):
+			bits.append(firm_name(snap, int(ev.fid)))
+		if ev.has("good"):
+			var g = ev.good
+			bits.append(good_name(DE.GOOD_IDS.find(g) if typeof(g) == TYPE_STRING else int(g)))
+		if ev.has("class"):
+			var c = ev["class"]
+			bits.append(class_name_of(DE.CLS_IDS.find(c) if typeof(c) == TYPE_STRING else int(c)))
+		if ev.has("jobs"):
+			bits.append("%s jobs" % num(int(ev.jobs)))
+		if not bits.is_empty():
+			s += " (" + ", ".join(bits) + ")"
+	var p := int(it.get("pct_bp", 0))
+	return s + (" - %s of the move" % pct(p) if p > 0 else "")
+
+## "Unemployment 12%: the sawmill closed, 40 jobs lost (60% of the move); ..." from a why() list.
+static func why_text(snap: Dictionary, head: String, items: Array) -> String:
+	if items.is_empty():
+		return head + "\nNo single cause stands out yet."
+	var lines: Array = [head]
+	for it in items.slice(0, 3):
+		if typeof(it) == TYPE_DICTIONARY:
+			lines.append("- " + why_line(snap, it))
+	return "\n".join(lines)
+
+## News item text: the sim's template text, else kind + cause words.
+static func news_text(snap: Dictionary, it: Dictionary) -> String:
+	var t := String(it.get("text", ""))
+	if t != "":
+		return t
+	var k := int(it.get("kind", 0))
+	var head: String = NEWS_TEXT[k] if k >= 0 and k < NEWS_TEXT.size() else "News"
+	var c := int(it.get("cause", 0))
+	if k >= DE.NewsKind.FIRM_OPEN and k <= DE.NewsKind.FIRM_BANKRUPT:
+		head += ": " + firm_name(snap, int(it.get("subject", 0)))
+	elif k == DE.NewsKind.PRICE_MOVE:
+		head = "%s %s" % [good_name(int(it.get("subject", 0))), pct_signed(int(it.get("mag_bp", 0)))]
+	return head + (" - " + cause_text(c) if c != DE.Cause.NONE else "")
+
+## True for news that deserves a toast.
+static func is_big(it: Dictionary) -> bool:
+	var k := int(it.get("kind", -1))
+	if k in BIG_NEWS:
+		return true
+	return k == DE.NewsKind.LAYOFF and int(it.get("a", 0)) >= BIG_LAYOFF
+
+# --- Lever ownership (same rule as officials.owner_role, read from the snapshot) -----------------------------
+
+## {} = the player holds the lever, else {role, role_id, role_name, official, reason} (= econ.lever_owner).
+static func lever_owner_snap(snap: Dictionary, cmd: Dictionary) -> Dictionary:
+	var ty := String(cmd.get("type", ""))
+	if ty in ["econ_hire_official", "econ_fire_official", "econ_investigate"]:
+		return {}
+	var offs: Dictionary = snap.get("officials", {})
+	for row in offs.get("roles", []):
+		if not bool(row.get("filled", false)):
+			continue
+		var r := int(row.get("role", -1))
+		if r < 0 or r >= DE.ROLE_COUNT:
+			continue
+		var def: Dictionary = DE.ROLES[r]
+		if not ty in def.cmds:
+			continue
+		if def.has("goods") and cmd.has("good") and not String(cmd.good) in def.goods:
+			continue
+		var who := String((row.get("official", {}) as Dictionary).get("name", ""))
+		return {"role": r, "role_id": DE.ROLE_IDS[r], "role_name": def.name, "official": who,
+			"reason": "The %s%s runs this. Fire them to take control back." % [String(def.name).to_lower(),
+				(" (" + who + ")") if who != "" else ""]}
+	return {}
+
+## The role row (snapshot officials.roles[]) that owns command type `ty`, {} when none is filled.
+static func owner_row(snap: Dictionary, ty: String) -> Dictionary:
+	var offs: Dictionary = snap.get("officials", {})
+	for row in offs.get("roles", []):
+		var r := int(row.get("role", -1))
+		if bool(row.get("filled", false)) and r >= 0 and r < DE.ROLE_COUNT and ty in DE.ROLES[r].cmds:
+			return row
+	return {}
+
+# --- Widgets (all themed; sizes in art px) ------------------------------------------------------------------
+
+## Dark body label on parchment. k = font multiple.
+static func label(parent: Control, text: String, k: int = 1) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, k)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if parent != null:
+		parent.add_child(l)
+	return l
+
+## Section heading: dark brown, outlined face.
+static func heading(parent: Control, text: String) -> Label:
+	var l := label(parent, text)
+	l.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(l, 1)
+	return l
+
+## Muted small note.
+static func note(parent: Control, text: String) -> Label:
+	var l := label(parent, text)
+	l.add_theme_color_override(&"font_color", MUTED)
+	return l
+
+## A label that shows a tooltip on hover (mouse filter PASS so the tooltip fires).
+static func hover_label(parent: Control, text: String, tip: String = "") -> Label:
+	var l := label(parent, text)
+	l.mouse_filter = Control.MOUSE_FILTER_PASS
+	l.tooltip_text = tip
+	return l
+
+## Carved wood button.
+static func button(parent: Control, text: String, art_h: int = 15) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.focus_mode = Control.FOCUS_NONE
+	GameTheme.set_font(b, 1)
+	GameTheme.set_min(b, Vector2(0, art_h))
+	if parent != null:
+		parent.add_child(b)
+	return b
+
+static func hbox(parent: Control, sep: int = 4) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, sep)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if parent != null:
+		parent.add_child(h)
+	return h
+
+static func vbox(parent: Control, sep: int = 2) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, sep)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if parent != null:
+		parent.add_child(v)
+	return v
+
+static func grid(parent: Control, cols: int, sep: int = 2) -> GridContainer:
+	var g := GridContainer.new()
+	g.columns = cols
+	GameTheme.set_sep(g, sep)
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if parent != null:
+		parent.add_child(g)
+	return g
+
+static func spacer(parent: Control) -> Control:
+	var c := Control.new()
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(c)
+	return c
+
+## A parchment well (Slot look) to group a block; returns the inner VBox.
+static func card(parent: Control, art_min := Vector2.ZERO) -> VBoxContainer:
+	var pc := PanelContainer.new()
+	pc.theme_type_variation = &"ResourceBar"
+	pc.mouse_filter = Control.MOUSE_FILTER_PASS
+	if art_min != Vector2.ZERO:
+		GameTheme.set_min(pc, art_min)
+	parent.add_child(pc)
+	return vbox(pc, 1)
+
+## Vertical scroll area (themed scrollbars) holding a VBox; returns the VBox.
+static func scroll(parent: Control, art_min := Vector2.ZERO) -> VBoxContainer:
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if art_min != Vector2.ZERO:
+		GameTheme.set_min(sc, art_min)
+	parent.add_child(sc)
+	var v := vbox(sc, 1)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return v
+
+## Slim themed progress bar (0..max).
+static func bar(parent: Control, art_w: int = 60) -> ProgressBar:
+	var b := ProgressBar.new()
+	b.show_percentage = false
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	GameTheme.set_min(b, Vector2(art_w, 6))
+	parent.add_child(b)
+	return b
+
+## Fixed-width cell label (art px) for table columns.
+static func cell(parent: Control, text: String, art_w: int, right := false) -> Label:
+	var l := label(parent, text)
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	GameTheme.set_min(l, Vector2(art_w, 0))
+	if right:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return l
+
+## Remove every child (rows rebuilt on data change only).
+static func clear(c: Node) -> void:
+	for ch in c.get_children():
+		c.remove_child(ch)
+		ch.queue_free()
