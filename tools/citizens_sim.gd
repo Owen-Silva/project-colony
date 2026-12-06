@@ -96,12 +96,31 @@ func _run(minutes: int, cpu200: bool, quiet: bool) -> Dictionary:
 	times.fill(0)
 	var ledger := ""
 	var ran := 0
+	# CPU attribution (read outside the timed call): [ticks, sum us, worst us] for ticks that ran a review, a market
+	# day step, a planner search, and the rest.
+	var cat := PackedInt64Array()
+	cat.resize(12)
+	cat.fill(0)
 	for t in ticks:
 		host.step(t)
+		var rv0: int = int(cit._stats.get("reviews", 0)) + int(cit._stats.get("event_reviews", 0))
+		var mk0: int = int(cit._mk_state)
+		var pl0: int = int(cit.planner.pending())
 		var t0 := Time.get_ticks_usec()
 		cit.step(t)
 		times[t] = Time.get_ticks_usec() - t0
 		ran = t + 1
+		var rv1: int = int(cit._stats.get("reviews", 0)) + int(cit._stats.get("event_reviews", 0))
+		var ci := 9
+		if rv1 != rv0:
+			ci = 0
+		elif mk0 != 0:
+			ci = 3
+		elif pl0 > 0:
+			ci = 6
+		cat[ci] += 1
+		cat[ci + 1] += times[t]
+		cat[ci + 2] = maxi(cat[ci + 2], times[t])
 		var e: String = cit.check_ledger()
 		if e != "":
 			ledger = "tick %d: %s" % [t, e]
@@ -148,9 +167,65 @@ func _run(minutes: int, cpu200: bool, quiet: bool) -> Dictionary:
 		var c: Vector2i = host.cit_center()
 		print(host.ascii(c.x, c.y, 24))
 		print("CITSIM cpu ticks=%d avg_ms=%.4f worst_ms=%.4f p99_ms=%.4f" % [ran, avg_ms, worst_ms, float(p99) / 1000.0])
+		var names := ["review", "market", "planner", "other"]
+		for k in 4:
+			var n: int = cat[k * 3]
+			print("CITSIM cpu %s ticks=%d avg_us=%d worst_us=%d share=%d%%" % [names[k], n, cat[k * 3 + 1] / maxi(1, n),
+				cat[k * 3 + 2], cat[k * 3 + 1] * 100 / maxi(1, sum)])
 		print("CITSIM hash %s" % hash_text)
+		_breakdown(host, cit, ran)
 	return {"hash": hash_text, "ledger": ledger, "avg_ms": avg_ms, "worst_ms": worst_ms, "hungry": int(rep.hungry_now),
 		"food": food, "no_home": no_home}
+
+## Post-run micro-benchmarks (after the hash and the end-state checks, so they cannot change the verdict): land.step,
+## a whole home and farm search through planner.step, one review and one value snapshot per household.
+func _breakdown(host, cit, from: int) -> void:
+	var t := from
+	var n := 3000
+	var worst := 0
+	var t0 := Time.get_ticks_usec()
+	for i in n:
+		var a := Time.get_ticks_usec()
+		cit.land.step(t + i)
+		worst = maxi(worst, Time.get_ticks_usec() - a)
+	print("CITSIM bench land.step avg_us=%.1f worst_us=%d" % [float(Time.get_ticks_usec() - t0) / n, worst])
+	t += n
+	var ids: PackedInt32Array = cit.household_ids()
+	if ids.is_empty():
+		return
+	var hid: int = ids[0]
+	for kind in ["shelter", "farm"]:
+		cit.planner.cancel(hid)
+		cit.planner.request(hid, String(kind), host.cit_center(), t)
+		var steps := 0
+		var sum := 0
+		worst = 0
+		var res: Dictionary = {}
+		while steps < 30000 and res.is_empty():
+			var a2 := Time.get_ticks_usec()
+			cit.planner.step(t)
+			var d := Time.get_ticks_usec() - a2
+			sum += d
+			worst = maxi(worst, d)
+			t += 1
+			steps += 1
+			res = cit.planner.result(hid)
+		print("CITSIM bench planner %s steps=%d avg_us=%.1f worst_us=%d ok=%s" % [kind, steps, float(sum) / maxi(1, steps),
+			worst, str(res.get("ok", "none"))])
+	var sum2 := 0
+	var worst2 := 0
+	var sum3 := 0
+	for h in ids:
+		var a3 := Time.get_ticks_usec()
+		cit.ch.value_snapshot(cit, h)
+		sum3 += Time.get_ticks_usec() - a3
+		a3 = Time.get_ticks_usec()
+		cit._review(h, true)
+		var d3 := Time.get_ticks_usec() - a3
+		sum2 += d3
+		worst2 = maxi(worst2, d3)
+	print("CITSIM bench review households=%d avg_us=%d worst_us=%d snapshot_avg_us=%d" % [ids.size(), sum2 / ids.size(),
+		worst2, sum3 / ids.size()])
 
 func _status(host, cit, minute: int) -> void:
 	var rep: Dictionary = host.report()
