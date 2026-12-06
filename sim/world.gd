@@ -16,6 +16,7 @@ var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
 var blocked := {}         # tile key -> building id (footprints are impassable)
+var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)
 var _dep_cache := {}      # deposit cell key -> [deposit dict or {}, {tile key: true}]
@@ -80,7 +81,11 @@ func set_tile(x: int, y: int, t: int) -> void:
 		return
 	var tk := Defs.tkey(x, y)
 	var ck := _chunk_of(tk)
-	if t == base_tile(x, y):
+	var base := base_tile(x, y)
+	var was: int = _cache[ck][_local_index(tk)] if _cache.has(ck) else int(_diff.get(tk, base))
+	if Defs.PASSABLE[was] != Defs.PASSABLE[t]:
+		pass_ver += 1             # simfix4: Colony._gather_reach keys on it
+	if t == base:
 		_diff.erase(tk)
 		if _diff_by_chunk.has(ck):
 			_diff_by_chunk[ck].erase(tk)
