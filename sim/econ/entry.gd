@@ -37,6 +37,7 @@ const EXP_MARGIN_BP := 3000
 const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
 const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
+const SPARE_SPREAD_D := 3            # input on offer and unsold counts as offer / 3 units a day an entrant could buy
 
 var last_q := -1
 var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
@@ -49,6 +50,7 @@ var expanded := 0                    # expansions started
 var no_site := 0                     # entries skipped: zoned land full / no deposit
 
 var _sec_of := PackedInt64Array()    # good -> first sector making it, -1
+var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -122,6 +124,17 @@ func quarter(q: int) -> void:
 			var makers: int = (prod_n[sj] + build_n[sj]) if sj >= 0 else 0
 			if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and makers == 0:
 				blocked[si] = 1
+	# Spare input (on offer unsold, a surplus of supply over sales, upstream capacity being built) caps what an entrant
+	# could make: a weaver is not founded on the hope of wool nobody sells or makes (its gap still reaches the ranch).
+	_in_units = F.filled(ns, 1 << 40)
+	for si in ns:
+		for k in fm.s_nin[si]:
+			var gi: int = fm.s_in_g[si * DE.MAX_INPUTS + k]
+			var sj: int = _sec_of[gi]
+			var spare: int = m.supply(gi) / SPARE_SPREAD_D + maxi(0, m.supply_ema[gi] - m.sales_ema[gi])
+			if sj >= 0:
+				spare += pipe[sj] * PIPELINE_SEEN_BP / DE.BP
+			_in_units[si] = mini(_in_units[si], spare * 1000 / maxi(1, fm.s_in_mu[si * DE.MAX_INPUTS + k]))
 	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP \
 		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
 	var tax_bp: int = int(e.gov.tax_bp("profit", -1))
@@ -190,9 +203,11 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		return PackedInt64Array()
 	for lvl in range(LEVEL_MAX_NEW, 0, -1):
 		var cap_u: int = fm.cap_units(si, lvl)
-		if not steal and lvl > 1 and cap_u * LEVEL_FILL_BP / DE.BP > gp:
+		if not steal and lvl > 1 and cap_u * LEVEL_FILL_BP / DE.BP > mini(gp, _in_units[si] if not _in_units.is_empty() else gp):
 			continue
 		var units: int = mini(cap_u, m.sales_ema[g] / (nprod + 2)) if steal else mini(gp, cap_u)
+		if not _in_units.is_empty():
+			units = mini(units, _in_units[si])
 		if units <= 0:
 			continue
 		var capex: int = capx[si * 4 + lvl]
