@@ -7,7 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 
 # --- Time (model 2) ------------------------------------------------------------------------------------------
 const HOUR_TICKS := 750                 # Defs.DAY_TICKS / 24: one econ hour = 25 real s at 1x
-const SLOTS := 11                       # an hour's work is sliced over ticks 0..10 of the hour (one slot per tick)
+const SLOTS := 13                       # an hour's work is sliced over ticks 0..12 of the hour (one slot per tick)
 const HOURS_PER_DAY := 24
 const QUARTER_DAYS := 3
 const YEAR_DAYS := 12                   # (unsure) 12 days = 2 real hours at 1x

@@ -28,7 +28,7 @@ func sell_shares(_fid: int, _n: int) -> String:
 func set_directive(_fid: int, _d: Dictionary) -> String:
 	return "The exchange is not open yet."
 
-## Slot 9 at day end / quarter end. STUB: nothing.
+## Slot 11 at day end / quarter end. STUB: nothing.
 func day(_d: int) -> void:
 	pass
 

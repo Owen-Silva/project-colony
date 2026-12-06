@@ -103,77 +103,85 @@ func offered_wage(acct: int, c: int) -> int:
 func vacancies(c: int) -> int:
 	return vac_c[c] if c >= 0 and c < W else 0
 
-## Slot 6 at day end: quits, hires, wages.
-func match_day(_d: int) -> void:
+## Whole day's match, every class in order (the schedule runs match_class one class per slot instead).
+func match_day(d: int) -> void:
+	for c in W:
+		match_class(d, c)
+
+## Slots 6, 7, 8 at day end (class 0, 1, 2): quits, hires and the wage of working class c. Classes run in order and
+## touch only their own rows. The day's CPI change is read against cpi_prev in every class's slot (the CPI only moves
+## in the hour close, after all three) and cpi_prev rolls in the last class's slot, so a save between the class slots
+## needs no extra state and the result equals the old one-slot match.
+func match_class(_d: int, c: int) -> void:
 	var e = econ()
 	var hh = e.households
 	var n_acct := em_want.size() / W
 	var cpi: int = e.stats.indicator(DE.Ind.CPI)
 	var cpi_bp: int = F.ratio_bp(cpi - cpi_prev, cpi_prev) if cpi_prev > 0 else 0
-	cpi_prev = cpi
-	for c in W:
-		var mk: int = maxi(1, wage_c[c])
-		var pool: int = maxi(0, hh.lf_c[c] - hh.emp_c[c])
-		var quits := 0
-		# Quits: low payers lose workers faster (factor 0.2..3 of the base turnover).
-		for a in n_acct:
-			var i := a * W + c
-			var wk: int = em_work[i]
-			if wk <= 0:
-				continue
-			var f_bp: int = clampi(DE.BP + 3 * (mk - em_wage[i]) * DE.BP / mk, 2000, 30000)
-			var q: int = wk * DE.QUIT_BP * f_bp / (DE.BP * DE.BP)
-			em_work[i] = wk - q
-			quits += q
-		pool += quits
-		# Vacancies and wage-weighted search.
-		var vac := PackedInt64Array()
-		vac.resize(n_acct)
-		var wts := PackedInt64Array()
-		wts.resize(n_acct)
-		var vsum := 0
-		for a in n_acct:
-			var i := a * W + c
-			var v: int = maxi(0, em_want[i] - em_work[i])
-			vac[a] = v
-			vsum += v
-			var r: int = em_wage[i] * 100 / mk            # wage relative to market, percent
-			wts[a] = v * r * r
-		var hires: int = mini(pool, vsum)
-		var got := _alloc_capped(hires, wts, vac)
-		var emp := 0
-		var pub_h := 0
-		for a in n_acct:
-			var i := a * W + c
-			em_work[i] += got[a]
-			emp += em_work[i]
-			if a == DE.ACC_GOV:
-				pub_h += got[a]
-		hh.emp_c[c] = mini(emp, hh.lf_c[c])
-		vac_c[c] = vsum - hires
-		# Weekly tallies (why) and the day's news.
-		quit_w[c] = quit_w[c] * DE.WEEK_KEEP_BP / DE.BP + quits
-		hire_w[c * 2] = hire_w[c * 2] * DE.WEEK_KEEP_BP / DE.BP + (hires - pub_h)
-		hire_w[c * 2 + 1] = hire_w[c * 2 + 1] * DE.WEEK_KEEP_BP / DE.BP + pub_h
-		var lay_tot := 0
-		var lay_top := DE.Cause.NONE
-		var lay_best := 0
-		for k in DE.CAUSE_COUNT:
-			var x: int = lay_d[c * DE.CAUSE_COUNT + k]
-			lay_w[c * DE.CAUSE_COUNT + k] = lay_w[c * DE.CAUSE_COUNT + k] * DE.WEEK_KEEP_BP / DE.BP + x
-			lay_d[c * DE.CAUSE_COUNT + k] = 0
-			lay_tot += x
-			if x > lay_best:
-				lay_best = x
-				lay_top = k
-		var lf: int = maxi(1, hh.lf_c[c])
-		var net_h: int = hires - quits
-		if net_h != 0 and hires > 0:
-			e.news.log(DE.NewsKind.HIRE, c, DE.Cause.GOV_SPEND if pub_h * 2 > hires else DE.Cause.DEMAND_UP,
-				F.ratio_bp(hires, lf), hires, pub_h)
-		if lay_tot > 0:
-			e.news.log(DE.NewsKind.LAYOFF, c, lay_top, -F.ratio_bp(lay_tot, lf), lay_tot, lay_best)
-		_move_wage(e, c, lf, emp, vac_c[c], cpi_bp)
+	if c == W - 1:
+		cpi_prev = cpi
+	var mk: int = maxi(1, wage_c[c])
+	var pool: int = maxi(0, hh.lf_c[c] - hh.emp_c[c])
+	var quits := 0
+	# Quits: low payers lose workers faster (factor 0.2..3 of the base turnover).
+	for a in n_acct:
+		var i := a * W + c
+		var wk: int = em_work[i]
+		if wk <= 0:
+			continue
+		var f_bp: int = clampi(DE.BP + 3 * (mk - em_wage[i]) * DE.BP / mk, 2000, 30000)
+		var q: int = wk * DE.QUIT_BP * f_bp / (DE.BP * DE.BP)
+		em_work[i] = wk - q
+		quits += q
+	pool += quits
+	# Vacancies and wage-weighted search.
+	var vac := PackedInt64Array()
+	vac.resize(n_acct)
+	var wts := PackedInt64Array()
+	wts.resize(n_acct)
+	var vsum := 0
+	for a in n_acct:
+		var i := a * W + c
+		var v: int = maxi(0, em_want[i] - em_work[i])
+		vac[a] = v
+		vsum += v
+		var r: int = em_wage[i] * 100 / mk            # wage relative to market, percent
+		wts[a] = v * r * r
+	var hires: int = mini(pool, vsum)
+	var got := _alloc_capped(hires, wts, vac)
+	var emp := 0
+	var pub_h := 0
+	for a in n_acct:
+		var i := a * W + c
+		em_work[i] += got[a]
+		emp += em_work[i]
+		if a == DE.ACC_GOV:
+			pub_h += got[a]
+	hh.emp_c[c] = mini(emp, hh.lf_c[c])
+	vac_c[c] = vsum - hires
+	# Weekly tallies (why) and the day's news.
+	quit_w[c] = quit_w[c] * DE.WEEK_KEEP_BP / DE.BP + quits
+	hire_w[c * 2] = hire_w[c * 2] * DE.WEEK_KEEP_BP / DE.BP + (hires - pub_h)
+	hire_w[c * 2 + 1] = hire_w[c * 2 + 1] * DE.WEEK_KEEP_BP / DE.BP + pub_h
+	var lay_tot := 0
+	var lay_top := DE.Cause.NONE
+	var lay_best := 0
+	for k in DE.CAUSE_COUNT:
+		var x: int = lay_d[c * DE.CAUSE_COUNT + k]
+		lay_w[c * DE.CAUSE_COUNT + k] = lay_w[c * DE.CAUSE_COUNT + k] * DE.WEEK_KEEP_BP / DE.BP + x
+		lay_d[c * DE.CAUSE_COUNT + k] = 0
+		lay_tot += x
+		if x > lay_best:
+			lay_best = x
+			lay_top = k
+	var lf: int = maxi(1, hh.lf_c[c])
+	var net_h: int = hires - quits
+	if net_h != 0 and hires > 0:
+		e.news.log(DE.NewsKind.HIRE, c, DE.Cause.GOV_SPEND if pub_h * 2 > hires else DE.Cause.DEMAND_UP,
+			F.ratio_bp(hires, lf), hires, pub_h)
+	if lay_tot > 0:
+		e.news.log(DE.NewsKind.LAYOFF, c, lay_top, -F.ratio_bp(lay_tot, lf), lay_tot, lay_best)
+	_move_wage(e, c, lf, emp, vac_c[c], cpi_bp)
 
 ## Phillips rule for class c's market wage (see the file header). Logs WAGE_MOVE once the drift reaches 2 %.
 func _move_wage(e, c: int, lf: int, emp: int, unfilled: int, cpi_bp: int) -> void:

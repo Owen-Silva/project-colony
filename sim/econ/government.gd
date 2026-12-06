@@ -113,7 +113,7 @@ func nationalize(_fid: int) -> String:
 func day_payroll_tax(_d: int) -> void:
 	pass
 
-## Slot 9 at day end: budget close, bond issue/repay. STUB: nothing.
+## Slot 11 at day end: budget close, bond issue/repay. STUB: nothing.
 func day_close(_d: int) -> void:
 	pass
 

@@ -313,7 +313,7 @@ func money_supply() -> int:
 func flow(tag: int, period: int) -> int:
 	return _flow[period * DE.TAG_COUNT + tag]
 
-## Close a period: copy the running row into its "previous" row and zero it. The facade calls these at slot 10.
+## Close a period: copy the running row into its "previous" row and zero it. The facade calls these at slot 12.
 func roll(period: int) -> void:
 	var base := period * DE.TAG_COUNT
 	var prev := (period + 1) * DE.TAG_COUNT

@@ -23,7 +23,7 @@ var ordered_d := PackedInt64Array()   # today: units wanted
 var added_d := PackedInt64Array()     # today: units consigned
 var hh_d := PackedInt64Array()        # today: units sold to households
 var dcat_d := PackedInt64Array()      # today: units wanted by category
-var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 10 after the slot-7 roll)
+var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 12 after the slot-9 roll)
 var hh_pd := PackedInt64Array()
 var val_pd := PackedInt64Array()      # previous day: household spend by class on goods (mills)
 var val_d := PackedInt64Array()
@@ -47,6 +47,13 @@ var anchor_lab := PackedInt64Array()  # labour part of the cost anchor per unit
 var anchor_mat := PackedInt64Array()  # materials part
 var _sec := PackedInt64Array()        # first sector making good g, or -1
 var _chain := PackedInt32Array()
+# Per good g with _sec[g] >= 0, cached from DE (pure functions of the tables) for the daily price update:
+var _upd := PackedInt64Array()        # DE.units_per_worker_day(_sec[g])
+var _mix := PackedInt64Array()        # flat g * WORK_CLS + c: the sector's cls_bp
+var _in_off := PackedInt64Array()     # inputs of g are _in_g/_in_q[_in_off[g] .. _in_off[g + 1]) (DE.sector_inputs, g >= 0)
+var _in_g := PackedInt64Array()
+var _in_q := PackedInt64Array()       # mu of input per unit out
+var _retail_g := -1                   # DE.good("retail")
 
 func reset() -> void:
 	prices = DE.base_prices()
@@ -92,6 +99,24 @@ func _derive() -> void:
 		var g := DE.good(String(DE.SECTORS[si].out))
 		if g >= 0 and _sec[g] < 0:
 			_sec[g] = si
+	_upd = F.zeros(DE.G)
+	_mix = F.zeros(DE.G * DE.WORK_CLS)
+	_in_off = F.zeros(DE.G + 1)
+	_in_g = PackedInt64Array()
+	_in_q = PackedInt64Array()
+	for g in DE.G:
+		var si: int = _sec[g]
+		if si >= 0:
+			_upd[g] = DE.units_per_worker_day(si)
+			var mix: Array = DE.SECTORS[si].cls_bp
+			for c in DE.WORK_CLS:
+				_mix[g * DE.WORK_CLS + c] = int(mix[c])
+			for pair in DE.sector_inputs(si):
+				if int(pair[0]) >= 0:
+					_in_g.append(int(pair[0]))
+					_in_q.append(int(pair[1]))
+		_in_off[g + 1] = _in_g.size()
+	_retail_g = DE.good("retail")
 
 ## Charter prices = valued recipes at the scaled output (DE.base_prices; the recipe scale lives in
 ## DE.units_per_worker_day).
@@ -337,12 +362,12 @@ func checkout(buyers: PackedInt64Array, value: PackedInt64Array) -> void:
 		if t > 0:
 			e.gov.collect(buyers[i], t, DE.Tag.TAX_SALES, DE.Cause.TAX)
 
-# --- Daily price update (slot 6 at day end) -------------------------------------------------------------------
+# --- Daily price update (slot 9 at day end) -------------------------------------------------------------------
 
 func update_prices_day(_d: int) -> void:
 	var e = econ()
 	var w_now := class_wages(e)
-	var rg := DE.good("retail")
+	var rg := _retail_g
 	for g in _chain:
 		sales_ema[g] = F.ema(sales_ema[g], sold_d[g], DE.SALES_EMA_BP)
 		supply_ema[g] = F.ema(supply_ema[g], added_d[g], DE.SALES_EMA_BP)
@@ -358,10 +383,13 @@ func update_prices_day(_d: int) -> void:
 		var mat := 0
 		var si: int = _sec[g]
 		if si >= 0:
-			lab = sector_wage_now(si, w_now) / upd(si)
-			for pair in DE.sector_inputs(si):
-				if int(pair[0]) >= 0:
-					mat += prices[int(pair[0])] * int(pair[1]) / 1000
+			# = DE.sector_wage_at(si, w_now) / DE.units_per_worker_day(si), from the cached tables.
+			var sw := 0
+			for c in DE.WORK_CLS:
+				sw += _mix[g * DE.WORK_CLS + c] * w_now[c] / DE.BP
+			lab = sw / _upd[g]
+			for j in range(_in_off[g], _in_off[g + 1]):
+				mat += prices[_in_g[j]] * _in_q[j] / 1000
 			ref_cost[g] = maxi(1, F.ema(ref_cost[g], lab + mat, DE.REF_COST_EMA_BP))
 		anchor_lab[g] = lab
 		anchor_mat[g] = mat

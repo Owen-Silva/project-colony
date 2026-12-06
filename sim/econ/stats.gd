@@ -123,7 +123,7 @@ func series(id: int) -> Array:
 
 # --- Hourly / daily / yearly -----------------------------------------------------------------------------------
 
-## Slot 7 every hour: CPI and the wage index live; at day end the daily series, GDP, inflation and the news.
+## Slot 12 every hour: CPI and the wage index live; at day end the daily series, GDP, inflation and the news.
 func hour_close(h: int) -> void:
 	var e = econ()
 	ind[DE.Ind.CPI] = _cpi(e.market)
@@ -270,7 +270,7 @@ func _top_cause(id: int) -> int:
 	var w := why(id)
 	return int(w[0].cause) if not w.is_empty() else DE.Cause.NONE
 
-## Slot 7 at year end: store the closing values of every indicator (the facade's view, exact ones included), then
+## Slot 11 at year end: store the closing values of every indicator (the facade's view, exact ones included), then
 ## reweight the CPI basket on the year's household purchases (chain-linked: the index does not jump).
 func year_close(_y: int) -> void:
 	var e = econ()

@@ -214,19 +214,19 @@ func _run_slot(s: int) -> void:
 			firms.daily_slice(h % DE.HOURS_PER_DAY)
 			if q_end:
 				entry.quarter(q)
-		6:
+		6, 7, 8:
 			if day_end:
-				labor.match_day(d)
-		7:
+				labor.match_class(d, s - 6)      # one working class per slot (0, 1, 2), in class order
+		9:
 			if day_end:
 				market.update_prices_day(d)
-		8:
+		10:
 			if day_end:
 				households.day_close(d)
 				contracts.day(d)
 			if q_end:
 				contracts.quarter(q)
-		9:
+		11:
 			if day_end:
 				bank.day_close(d)
 				gov.day_close(d)
@@ -237,7 +237,7 @@ func _run_slot(s: int) -> void:
 				exchange.quarter(q)
 			if y_end:
 				stats.year_close(h / DE.HOURS_PER_YEAR)
-		10:
+		12:
 			stats.hour_close(h)
 			news.scan_hour(h)
 			if day_end:
@@ -396,7 +396,7 @@ func why(id: int) -> Array:
 	return stats.why(id)
 
 ## Read-only dict for the UI (ECON_CONTRACT 8). Rebuilt at most once per econ hour (lazily, on the first read after
-## slot 10, a charter, a command or a load). Never mutate it.
+## slot 12, a charter, a command or a load). Never mutate it.
 func snapshot() -> Dictionary:
 	if _snap_dirty:
 		_snap = _build_snapshot()

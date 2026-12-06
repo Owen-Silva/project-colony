@@ -57,6 +57,13 @@ A day/quarter/year **closes** in the last hour of it: `day_end = (h + 1) % 24 ==
 Each L2-L5 file starts as an L1 stub with the binding signatures and trivial bodies; the owning lane replaces the bodies
 and adds private code. A lane never edits another lane's file.
 
+Shared `DE` entries other files lean on (one line each):
+- `DE.U_NAT_BP` (500) / `DE.U_CUT_BP` (800): one pair for labour and migration: wages are flat at U_NAT and cut only above
+  U_CUT; households migrate out only above U_CUT (pay is being cut) and saving, mobility and confidence measure from U_NAT.
+- `DE.sector_wage_at(si, wages) -> int`: one sector-si worker's daily wage at per-class wages (cls_bp mix);
+  `Market.sector_wage_now` delegates to it.
+- `DE.SLOTS` = 13: the labour match runs one working class per slot (6, 7, 8); later slots moved up by 2 (section 4).
+
 ## 3. Facade: `econ.gd` (instance lives at `colony.econ`)
 
 ```
@@ -65,8 +72,8 @@ var econ = Econ.new()                         # unchartered; tick() is a no-op u
 
 econ.chartered() -> bool
 econ.tick(sim, t: int) -> void                # call EVERY sim tick with the sim tick; runs slot (t % 750) when it is the
-                                              # next due slot 0..7, else returns after one modulo (section 4)
-econ.hour(sim) -> void                         # runs all 8 slots of one hour back to back (harness/tests; needs slot 0 due)
+                                              # next due slot 0..12, else returns after one modulo (section 4)
+econ.hour(sim) -> void                         # runs all 13 slots of one hour back to back (harness/tests; needs slot 0 due)
 econ.run_next_slot(sim) -> int                 # runs only the next due slot (profilers); returns it
 econ.charter(inp: Dictionary, t: int) -> String  # "" or a refusal reason; inp = charter input (section 3.1)
 econ.apply_command(cmd: Dictionary, sim) -> String  # validates (CE.validate) and applies an econ_* command; "" or reason
@@ -123,7 +130,7 @@ econ_add(r: int, n: int) -> int                # put up to n into storage (room 
 
 ## 4. Schedule [model 4.1]
 
-`tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..`DE.SLOTS` - 1 = 0..10); after slot 10, `h += 1`. Flags for the hour being run:
+`tick(sim, t)` runs slot `s = t % 750` when `s == phase_next` (0..`DE.SLOTS` - 1 = 0..12); after slot 12, `h += 1`. Flags for the hour being run:
 `D` = day_end, `Q` = quarter_end, `Y` = year_end; `d = h / 24`, `q = h / 72`, `y = h / 288`. Calls run in exactly this order,
 one slot per sim tick so the day-end work never lands on a single tick (budget: <= 1 ms per econ hour on average, <= 0.5 ms
 in any one tick, 200 firms / 50k pop; `tests/test_econ_market.gd` times every slot):
@@ -136,11 +143,11 @@ in any one tick, 200 firms / 50k pop; `tests/test_econ_market.gd` times every sl
 | 3 | `households.consume_hour(h)` (needs waterfall; clears consumer goods for all classes at once) |
 | 4 | `construction.work_hour(h)` ; if D: `officials.day(d)` ; if Q: `officials.quarter(q)`, `bank.quarter_meeting(q)` |
 | 5 | if D: `firms.pay_day(d)`, `gov.day_payroll_tax(d)` ; always `firms.daily_slice(h % 24)` ; if Q: `entry.quarter(q)` |
-| 6 | if D: `labor.match_day(d)` |
-| 7 | if D: `market.update_prices_day(d)` |
-| 8 | if D: `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
-| 9 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` |
-| 10 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
+| 6, 7, 8 | if D: `labor.match_class(d, c)` for working class c = slot - 6 (classes in order; `labor.match_day(d)` = all three back to back) |
+| 9 | if D: `market.update_prices_day(d)` |
+| 10 | if D: `households.day_close(d)`, `contracts.day(d)` ; if Q: `contracts.quarter(q)` |
+| 11 | if D: `bank.day_close(d)`, `gov.day_close(d)`, `exchange.day(d)`, `fx.day(d)` ; if Q: `firms.quarter_close(q)`, `exchange.quarter(q)` ; if Y: `stats.year_close(y)` |
+| 12 | always `stats.hour_close(h)`, `news.scan_hour(h)` ; then L1: ledger flow roll (D/Q/Y), invariants (debug), snapshot rebuild, `h += 1` |
 
 ## 5. Module APIs (binding signatures; `e` = `econ()`)
 
@@ -179,7 +186,7 @@ market.clear_b2b_hour(h) ; market.update_prices_day(d)
 households.pop(c) -> int ; households.lf(c) -> int ; households.emp(c) -> int ; households.pop_total() -> int
 households.consume_hour(h) ; households.day_close(d)
 # labor.gd (L2)
-labor.wage(c) -> int (mills/day market wage) ; labor.match_day(d)
+labor.wage(c) -> int (mills/day market wage) ; labor.match_class(d, c) (slots 6-8) ; labor.match_day(d) (all classes)
 labor.post(acct, c, want, wage, cause) -> void          # employer wants `want` class-c workers at `wage` (0 = market); fewer than employed lays off now under `cause`
 labor.release(acct, cause) -> void                      # lay everyone at acct off (a firm closing)
 labor.workers_at(acct, c) -> int ; labor.wanted_at(acct, c) -> int ; labor.offered_wage(acct, c) -> int ; labor.vacancies(c) -> int
@@ -297,7 +304,7 @@ Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. 
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.
 The state hash covers econ through `colony.canonical()` once L1b adds the key.
 
-## 8. Snapshot for the UI (`econ.snapshot()`, rebuilt in slot 7 and after charter/load)
+## 8. Snapshot for the UI (`econ.snapshot()`, rebuilt after slot 12 and after charter/load)
 
 ```
 { "chartered": bool, "h": int, "day": int, "quarter": int, "year": int, "hour_of_day": int,

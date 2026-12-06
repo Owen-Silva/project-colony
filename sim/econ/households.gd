@@ -13,7 +13,7 @@ const NEED_N := 6                     # DE.NEEDS rows
 # --- Saved state -----------------------------------------------------------------------------------------------
 var pop_c := PackedInt64Array()       # citizens per class (DE.Cls)
 var lf_c := PackedInt64Array()        # labour force per class (OWN = 0)
-var emp_c := PackedInt64Array()       # employed per class (labor.match_day keeps it = sum of employer rows)
+var emp_c := PackedInt64Array()       # employed per class (labor.match_class keeps it = sum of employer rows)
 var sat := PackedInt64Array()         # satisfaction bp, flat c * DE.TIERS + (tier - 1)
 var part_bp := PackedInt64Array()     # participation per class
 var inc_ema := PackedInt64Array()     # measured income per day, EMA (mills)
@@ -240,7 +240,7 @@ func _meal_order(m) -> PackedInt64Array:
 			j -= 1
 	return ord
 
-## Slot 6 at day end (after the labour match): measure income, satisfaction, participation, migration, and plan
+## Slot 10 at day end (after the labour match): measure income, satisfaction, participation, migration, and plan
 ## tomorrow's budgets.
 func day_close(_d: int) -> void:
 	var e = econ()
