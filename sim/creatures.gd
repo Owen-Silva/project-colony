@@ -101,7 +101,10 @@ func _reaches_colony(sim, p: Vector2i) -> bool:
 		return true
 	var t0 := Time.get_ticks_usec()
 	var crate: Dictionary = col.buildings[0]
-	var ok: bool = Pathfind.find(sim.world, p, col._ring_goals(crate), col.center(crate), Defs.GRAZER_REACH_EXPAND) != null
+	# simfix4: the component check first (`check_first`): a spot with no way inside the search area was a full
+	# GRAZER_REACH_EXPAND-node search (6-13 ms steps on the cloud runner, seeds 2, 6 and 16). Same answer.
+	var ok: bool = Pathfind.find(sim.world, p, col._ring_goals(crate), col.center(crate), Defs.GRAZER_REACH_EXPAND,
+		true) != null
 	reach_checks += 1
 	reach_usec += Time.get_ticks_usec() - t0
 	return ok
