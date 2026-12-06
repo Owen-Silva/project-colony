@@ -1,0 +1,255 @@
+extends RefCounted
+## Lane mapfog (view side): the map's region cache (MapView.Regions) and marks layer (MapView.draw_marks)
+## follow the exploration memory in sim/explore.gd. Pure tests (no tree): Regions images are read back
+## with fog_texel / terrain_texel, draw_marks draws onto a recorder.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const MapView = preload("res://game/map_view.gd")
+const T = Defs.Terrain
+const SEED := 4242
+const BIG_BUDGET := 100000000     # usec: drain the whole queue in one call
+
+func _sim(seed: int = SEED):
+	var s = Sim.new()
+	s.new_game(seed)
+	return s
+
+## Put the hero on tile (x, y) and run `ticks` ticks (vision follows incrementally).
+func _hero_to(s, x: int, y: int, ticks: int = 1) -> void:
+	s.hero_x = posmod(x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = y * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	for i in ticks:
+		s.step()
+
+## Walk the hero east from x0 to x1 on row y, one tile a tick; the view updates every `every` tiles
+## (as the map would per frame).
+func _walk_east(s, r, x0: int, x1: int, y: int, every: int = 4) -> void:
+	for x in range(x0, x1 + 1):
+		_hero_to(s, x, y)
+		if r != null and (x - x0) % every == 0:
+			r.update(float(x), float(y), BIG_BUDGET)
+
+## Run update until nothing is pending (and the fog queue is drained).
+func _drain(r, cx: float, cy: float) -> void:
+	r.update(cx, cy, BIG_BUDGET)
+	var guard := 0
+	while not r.pending.is_empty() and guard < 1000:
+		r.update(cx, cy, BIG_BUDGET)
+		guard += 1
+
+func _regions(s):
+	var r = MapView.Regions.new()
+	r.reset(s)
+	return r
+
+## A tile of terrain `want` near (x, y), searching outward; Vector2i(-1, -1) if none.
+func _find(s, x: int, y: int, want: int, rad: int = 40) -> Vector2i:
+	for rr in rad:
+		for oy in range(-rr, rr + 1):
+			for ox in range(-rr, rr + 1):
+				if maxi(absi(ox), absi(oy)) == rr and s.world.tile(x + ox, y + oy) == want:
+					return Vector2i(posmod(x + ox, Defs.WORLD_W), y + oy)
+	return Vector2i(-1, -1)
+
+## Every vision cell of every built region: the fog texel equals explore.tile_state. Returns
+## [mismatches, count of state 0, 1, 2, first mismatch text].
+func _fog_vs_sim(s, r) -> Array:
+	var cell: int = s.explore.CELL
+	var bad := 0
+	var n := [0, 0, 0]
+	var first := ""
+	for rk: Vector2i in r.regions:
+		for cy in MapView.REGION / cell:
+			for cx in MapView.REGION / cell:
+				var x: int = rk.x * MapView.REGION + cx * cell
+				var y: int = rk.y * MapView.REGION + cy * cell
+				var want: int = s.explore.tile_state(x, y)
+				var got: int = r.fog_texel(x, y)
+				if got != want:
+					bad += 1
+					if first == "":
+						first = "(%d, %d) texel %d, sim %d" % [x, y, got, want]
+				else:
+					n[want] += 1
+	return [bad, n[0], n[1], n[2], first]
+
+# --- a) region fog texels ------------------------------------------------------------------
+
+func test_mapfog_view_fog_texels_follow_explore(t) -> void:
+	var s = _sim()
+	var r = _regions(s)
+	var h: Vector2i = s.hero_tile()
+	_drain(r, h.x, h.y)
+	t.check(r.regions.size() > 0, "regions built round the landing (%d)" % r.regions.size())
+	_walk_east(s, r, h.x, h.x + 200, h.y)
+	_drain(r, h.x + 200, h.y)
+	var e = s.explore
+	var hx: int = h.x + 200
+	var mid: int = h.x + 100
+	t.check(e.tile_state(hx, h.y) == 2 and r.fog_texel(hx, h.y) == 2, "hero tile live on the map (texel %d)" % r.fog_texel(hx, h.y))
+	t.check(e.tile_state(mid, h.y) == 1 and r.fog_texel(mid, h.y) == 1, "middle of the walk remembered (sim %d, texel %d)" % [e.tile_state(mid, h.y), r.fog_texel(mid, h.y)])
+	# a tile 200 north / south of the walk is in fog; read it where its region is built, else any fog cell
+	var fog_pt := Vector2i(-1, -1)
+	for p in [Vector2i(mid, h.y - 200), Vector2i(mid, h.y + 200)]:
+		if p.y >= 0 and p.y < Defs.WORLD_H and r.fog_texel(p.x, p.y) != -1:
+			fog_pt = p
+			break
+	if fog_pt.x >= 0:
+		t.check(e.tile_state(fog_pt.x, fog_pt.y) == 0 and r.fog_texel(fog_pt.x, fog_pt.y) == 0, "200 tiles off the walk: unexplored (texel %d)" % r.fog_texel(fog_pt.x, fog_pt.y))
+	var cmp := _fog_vs_sim(s, r)
+	t.check(cmp[0] == 0, "every built region's fog texel == explore.tile_state (%d mismatches, first %s)" % [cmp[0], cmp[4]])
+	t.check(cmp[1] > 0 and cmp[2] > 0 and cmp[3] > 0, "built regions hold unexplored, remembered and live cells (%d / %d / %d)" % [cmp[1], cmp[2], cmp[3]])
+	# Walk on: the texels change through fog_dirty only (same region images, no reset).
+	var imgs := {}
+	for rk in r.regions:
+		imgs[rk] = r.regions[rk][4]
+	var ups0: int = r.fog_updates
+	_walk_east(s, null, hx + 1, hx + 120, h.y)
+	t.check(not e.fog_dirty.is_empty(), "walking on marks fog_dirty chunks (%d)" % e.fog_dirty.size())
+	var stale: int = r.fog_texel(hx, h.y)
+	_drain(r, hx + 120, h.y)
+	t.check(stale == 2 and r.fog_texel(hx, h.y) == 1, "old hero tile: live before update, remembered after (%d -> %d)" % [stale, r.fog_texel(hx, h.y)])
+	t.check(r.fog_texel(hx + 120, h.y) == 2, "new hero tile live (texel %d)" % r.fog_texel(hx + 120, h.y))
+	t.check(e.fog_dirty.is_empty(), "update drained fog_dirty")
+	t.check(r.fog_updates > ups0, "fog textures re-uploaded (%d -> %d)" % [ups0, r.fog_updates])
+	var same := true
+	for rk in imgs:
+		if not r.regions.has(rk) or r.regions[rk][4] != imgs[rk]:
+			same = false
+	t.check(same, "existing regions keep their fog images (incremental, not rebuilt)")
+	cmp = _fog_vs_sim(s, r)
+	t.check(cmp[0] == 0, "after walking on: fog texels == explore.tile_state (%d mismatches, first %s)" % [cmp[0], cmp[4]])
+
+# --- b) last-seen terrain -------------------------------------------------------------------
+
+func test_mapfog_view_chopped_out_of_sight_shows_forest_until_seen(t) -> void:
+	var s = _sim()
+	var r = _regions(s)
+	var h: Vector2i = s.hero_tile()
+	var f := _find(s, posmod(h.x + 160, Defs.WORLD_W), h.y, T.FOREST, 60)
+	t.check(f.x >= 0, "a forest tile ~160 tiles from the hero")
+	if f.x < 0:
+		return
+	_hero_to(s, f.x, f.y, 2)
+	_drain(r, f.x, f.y)
+	t.check(r.terrain_texel(f.x, f.y) == T.FOREST, "seen: the map draws forest (%d)" % r.terrain_texel(f.x, f.y))
+	_hero_to(s, f.x + 200, f.y, 2)
+	_drain(r, f.x + 200, f.y)
+	t.check(s.explore.tile_state(f.x, f.y) == 1, "forest tile remembered once the hero left")
+	s.world.set_tile(f.x, f.y, T.STUMP)      # chopped out of sight
+	s.step()
+	t.check(s.world.map_dirty.size() > 0, "the edit marked the chunk map-dirty")
+	var built0: int = r.chunks_built
+	_drain(r, f.x + 200, f.y)
+	t.check(r.chunks_built > built0, "the edited chunk was re-blitted (%d -> %d)" % [built0, r.chunks_built])
+	t.check(r.terrain_texel(f.x, f.y) == T.FOREST, "chopped out of sight: the map still draws forest (%d)" % r.terrain_texel(f.x, f.y))
+	_hero_to(s, f.x + 2, f.y, 2)             # look again
+	_drain(r, f.x + 2, f.y)
+	t.check(r.terrain_texel(f.x, f.y) == T.STUMP, "seen again: the map draws the stump (%d)" % r.terrain_texel(f.x, f.y))
+
+# --- c) unexplored chunks are never blitted or generated ------------------------------------
+
+func test_mapfog_view_unexplored_chunk_not_blitted(t) -> void:
+	var s = _sim()
+	var r = _regions(s)
+	var h: Vector2i = s.hero_tile()
+	_drain(r, h.x, h.y)
+	var x: int = posmod(h.x + Defs.WORLD_W / 2, Defs.WORLD_W)
+	var y: int = h.y
+	var n := Defs.CHUNK_SIZE
+	var ck: int = s.world.chunk_key(x / n, y / n)
+	t.check(not s.explored.has(ck), "far chunk unexplored")
+	t.check(not s.world.has_chunk(x / n, y / n), "far chunk not generated yet")
+	var gen0: int = s.world.gen_count
+	s.world.set_tile(x, y, T.STUMP)            # an edit far in the fog
+	t.check(s.world.map_dirty.has(ck), "the edit marks it map-dirty")
+	_drain(r, h.x, h.y)
+	t.check(s.world.map_dirty.is_empty(), "update drained map_dirty")
+	var rk := Vector2i(x / MapView.REGION, y / MapView.REGION)
+	t.check(not r.regions.has(rk) or r.terrain_texel(x, y) == 255, "no terrain drawn there (texel %d)" % r.terrain_texel(x, y))
+	t.check(not r.built.has(ck), "chunk not in built")
+	t.check(not s.world.has_chunk(x / n, y / n), "World did not generate the chunk")
+	t.check(s.world.gen_count == gen0, "no chunk generated by the update (%d -> %d)" % [gen0, s.world.gen_count])
+
+# --- d) foreign marks only inside live vision -----------------------------------------------
+
+class Recorder extends RefCounted:
+	var circles: Array = []      # Vector2 centres
+	var rects: Array = []        # Rect2
+	var polys := 0
+	var xforms: Array = []       # Vector2 origins
+	func draw_circle(p: Vector2, _r: float, _c: Color, _f := true, _w := -1.0, _aa := false) -> void:
+		circles.append(p)
+	func draw_rect(rect: Rect2, _c: Color, _f := true, _w := -1.0, _aa := false) -> void:
+		rects.append(rect)
+	func draw_colored_polygon(_pts, _c: Color, _uvs = null, _tex = null) -> void:
+		polys += 1
+	func draw_polyline(_pts, _c: Color, _w := -1.0, _aa := false) -> void:
+		pass
+	func draw_set_transform(p: Vector2, _rot := 0.0, _s := Vector2.ONE) -> void:
+		xforms.append(p)
+	func draw_texture_rect_region(_tex, _rect: Rect2, _src: Rect2, _m := Color.WHITE, _tr := false, _clip := true) -> void:
+		pass
+	func draw_string(_font, _pos: Vector2, _text: String, _a = 0, _w := -1.0, _fs := 16, _m := Color.WHITE, _j = 3, _d = 0, _o = 0) -> void:
+		pass
+	func draw_string_outline(_font, _pos: Vector2, _text: String, _a = 0, _w := -1.0, _fs := 16, _sz := 1, _m := Color.WHITE, _j = 3, _d = 0, _o = 0) -> void:
+		pass
+
+class FakeView extends RefCounted:
+	var ppt := 2.0
+	var regions = null
+	func tile_pos_to_screen(tx: float, ty: float) -> Vector2:
+		return Vector2(tx * ppt, ty * ppt)
+
+func _has_point(pts: Array, p: Vector2) -> bool:
+	for q: Vector2 in pts:
+		if q.distance_to(p) < 0.01:
+			return true
+	return false
+
+func test_mapfog_view_creature_marks_only_where_live(t) -> void:
+	var s = _sim()
+	var e = s.explore
+	var h: Vector2i = s.hero_tile()
+	for x in range(h.x, h.x + 201, 2):
+		_hero_to(s, x, h.y)
+	var hx: int = h.x + 200
+	var live_t := Vector2i(posmod(hx + 3, Defs.WORLD_W), h.y + 2)
+	var mem_t := Vector2i(posmod(h.x + 100, Defs.WORLD_W), h.y)
+	var fog_t := Vector2i(posmod(h.x + Defs.WORLD_W / 2, Defs.WORLD_W), h.y)
+	t.check(e.tile_state(live_t.x, live_t.y) == 2, "live spot is live")
+	t.check(e.tile_state(mem_t.x, mem_t.y) == 1, "remembered spot is explored, not live")
+	t.check(e.tile_state(fog_t.x, fog_t.y) == 0, "fog spot unexplored")
+	for p in [live_t, mem_t, fog_t]:
+		s.creatures.spawn(Defs.Creature.GRAZER, p)
+	var v := FakeView.new()
+	var o := Recorder.new()
+	MapView.draw_marks(o, v, s, 0)
+	var sp := func(p: Vector2i) -> Vector2:
+		return v.tile_pos_to_screen((p.x * Defs.SUB + Defs.SUB / 2) / float(Defs.SUB), (p.y * Defs.SUB + Defs.SUB / 2) / float(Defs.SUB))
+	t.check(_has_point(o.circles, sp.call(live_t)), "creature in live vision drawn")
+	t.check(not _has_point(o.circles, sp.call(mem_t)), "creature on remembered land hidden")
+	t.check(not _has_point(o.circles, sp.call(fog_t)), "creature in fog hidden")
+	# own things still drawn: every building, every colonist outside, the hero
+	var c = s.colony
+	var miss_b := 0
+	for b in c.buildings:
+		if not o.rects.has(MapView.building_rect(v, b)):
+			miss_b += 1
+	t.check(c.buildings.size() > 0 and miss_b == 0, "buildings drawn (%d of %d missing)" % [miss_b, c.buildings.size()])
+	var dot := maxf(2.0, v.ppt * 0.8)
+	var miss_a := 0
+	var out := 0
+	for a in c.agents:
+		if a.inside:
+			continue
+		out += 1
+		var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
+		if not o.rects.has(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot))):
+			miss_a += 1
+	t.check(out > 0 and miss_a == 0, "colonists drawn (%d of %d missing)" % [miss_a, out])
+	var hp: Vector2 = v.tile_pos_to_screen(s.hero_x / float(Defs.SUB), s.hero_y / float(Defs.SUB))
+	t.check(o.polys == 1 and _has_point(o.xforms, hp), "hero diamond drawn at the hero")

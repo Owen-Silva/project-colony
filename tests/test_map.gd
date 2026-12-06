@@ -26,7 +26,10 @@ func scene_test_map_view_fills_screen(t) -> void:
 			t.check(absf(r.end.x - (vs.x - 8.0)) < 1.0 and r.position.y >= 0.0, "map hint not at the top right: %s in %s" % [r, vs])
 	m.queue_free()
 
-## The region images hold the World's terrain ids at the right texels (one texel per tile).
+## The region images hold the World's terrain ids at the right texels (one texel per tile), checked
+## on live tiles only (in vision now, so the map shows the world as it is): within 32 tiles of the
+## hero, well inside its 40-tile vision disc, so every seed has plenty of them. Unexplored tiles
+## are not blitted and remembered ones show last-seen terrain, so neither is compared.
 func scene_test_map_regions_hold_terrain(t) -> void:
 	var m = t._new_main()
 	var s = m.sim
@@ -40,19 +43,22 @@ func scene_test_map_regions_hold_terrain(t) -> void:
 	var ht: Vector2i = s.hero_tile()
 	var bad := 0
 	var n := 0
-	for dy in range(-40, 41, 7):
-		for dx in range(-40, 41, 7):
+	var first_bad := ""
+	for dy in range(-32, 33, 3):
+		for dx in range(-32, 33, 3):
+			if dx * dx + dy * dy > 32 * 32:
+				continue
 			var x := posmod(ht.x + dx, Defs.WORLD_W)
 			var y := ht.y + dy
-			var reg = mv.regions.regions.get(Vector2i(x / MapView.REGION, y / MapView.REGION))
-			if reg == null:
-				bad += 1
+			if y < 0 or y >= Defs.WORLD_H or s.explore.tile_state(x, y) != 2:
 				continue
-			var texel := roundi((reg[0] as Image).get_pixel(x % MapView.REGION, y % MapView.REGION).r * 255.0)
 			n += 1
+			var texel: int = mv.regions.terrain_texel(x, y)
 			if texel != int(s.world.tile(x, y)):
 				bad += 1
-	t.check(n > 100 and bad == 0, "%d of %d sampled tiles round the hero differ from the world" % [bad, n])
+				if first_bad == "":
+					first_bad = " (first: tile %d,%d texel %d, world %d)" % [x, y, texel, int(s.world.tile(x, y))]
+	t.check(n >= 60 and bad == 0, "%d of %d live tiles within 32 of the hero differ from the world%s" % [bad, n, first_bad])
 	m.queue_free()
 
 ## The minimap sits top right inside the screen and shares the map view's region cache, which it
