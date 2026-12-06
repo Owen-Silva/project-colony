@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# QA night: one windowed playthrough (tools/qa/play_driver.gd) on cloud (cloudtest, Linux + xvfb + llvmpipe, opengl3).
+# Real input from the title screen on; screenshots + play.json + play.log land in qa_out/play_s<SEED>_<DIFF>/.
+# Params (env): SEED (7), DIFF (chill|peaceful|hard), MINUTES (game-minute cap, 60), REAL (real-minute cap, 50),
+#               STOP (milestone id that ends the run, or none), SPEED (1-3, 2), RES (1280x720), FF (1), EXTRA (more args).
+# Fan out one job per seed (each its own cloudtest call, run them in parallel):
+#   cloudtest --display --timeout 70 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "qa_out/**" -- "SEED=7 DIFF=chill MINUTES=150 REAL=60 bash tools/qa/cloud_play.sh"
+# Proof run (first planks, seed 7): ... -- "SEED=7 STOP=first_planks MINUTES=25 REAL=20 bash tools/qa/cloud_play.sh"
+# Judge by the "PLAY END" line (reason, milestones with game minutes, anomaly count) and the ANOMALY lines.
+set -u
+G=./Godot_v4.7.2-stable_linux.x86_64
+SEED=${SEED:-7}
+DIFF=${DIFF:-chill}
+MINUTES=${MINUTES:-60}
+REAL=${REAL:-50}
+STOP=${STOP:-none}
+SPEED=${SPEED:-2}
+RES=${RES:-1280x720}
+FF=${FF:-1}
+EXTRA=${EXTRA:-}
+OUT="qa_out/play_s${SEED}_${DIFF}"
+mkdir -p "$OUT"
+echo "== import"
+$G --headless --path . --import >"$OUT/import.log" 2>&1
+echo "== play seed=$SEED diff=$DIFF minutes=$MINUTES real=$REAL stop=$STOP speed=$SPEED res=$RES ff=$FF"
+# The driver caps itself at REAL minutes; the outer timeout is a backstop (+4 min).
+timeout $(( (REAL + 4) * 60 )) $G --path . --rendering-driver opengl3 --resolution "$RES" -s tools/qa/play_driver.gd -- \
+	--seed="$SEED" --diff="$DIFF" --minutes="$MINUTES" --real="$REAL" --stop="$STOP" --speed="$SPEED" --ff="$FF" \
+	--out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
+echo "godot exit: $?"
+grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-400 | head -150
+ERRS=$(grep -c "SCRIPT ERROR" "$OUT/godot.log")
+echo "script errors: $ERRS"
+grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -30
+ls "$OUT" | head -80
+grep -q "^PLAY END" "$OUT/godot.log" || { echo "PLAY RESULT: no PLAY END line (driver crashed or timed out)"; exit 1; }
+grep "^PLAY END" "$OUT/godot.log" | sed 's/^/PLAY RESULT: /'
