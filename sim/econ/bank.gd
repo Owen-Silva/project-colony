@@ -75,13 +75,13 @@ func reset() -> void:
 func rate_bp() -> int:
 	return rate
 
-## The player's rate decision (an official's goes the same way).
-func set_rate(bp: int) -> void:
+## The player's rate decision (an official's goes the same way, cause OFFICIAL).
+func set_rate(bp: int, cause: int = DE.Cause.PLAYER) -> void:
 	var old := rate
 	rate = clampi(bp, 0, DE.RATE_MAX_BP)
 	if rate != old:
-		last_cause = DE.Cause.PLAYER
-		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, DE.Cause.PLAYER, rate - old, old, rate)
+		last_cause = cause
+		econ().news.log(DE.NewsKind.RATE_CHANGE, 0, cause, rate - old, old, rate)
 
 func set_rate_auto(on: bool) -> void:
 	auto = on
