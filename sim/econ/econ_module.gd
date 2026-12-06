@@ -1,0 +1,36 @@
+extends RefCounted
+## Base of every economy module (market, firms, government ...). Holds a WeakRef to the facade so the
+## facade -> module -> facade link is not a RefCounted cycle (which would leak). Use econ() to reach the facade and
+## its siblings (econ().ledger, econ().market ...); cache it in a local once per phase in hot loops.
+## Every module overrides what it owns: reset, charter_init, to_dict/from_dict, snapshot_part, its phase hooks.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const F = preload("res://sim/econ/fixed.gd")
+
+var _w: WeakRef = null
+
+func bind(e) -> void:
+	_w = weakref(e)
+
+func econ():
+	return _w.get_ref() if _w != null else null
+
+## Fresh, unchartered state.
+func reset() -> void:
+	pass
+
+## Charter-time initial state from the charter input (ECON_CONTRACT 3.1). Runs after reset().
+func charter_init(_inp: Dictionary) -> void:
+	pass
+
+## Saved state (plain data: ints, Strings, Arrays, Dictionaries with String keys). No derived caches.
+func to_dict() -> Dictionary:
+	return {}
+
+## Load. d has had its ints recast already. Rebuild any derived cache here.
+func from_dict(_d: Dictionary) -> void:
+	reset()
+
+## Read-only data for the UI snapshot (rebuilt once per econ hour).
+func snapshot_part() -> Dictionary:
+	return {}
