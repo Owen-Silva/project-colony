@@ -160,7 +160,7 @@ func _ready() -> void:
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
 	_hint = Label.new()
-	_hint.text = "MAP   WASD / drag: pan   wheel: zoom   click a building: open it   B: build (zoomed in)   C: colony   H: hero   M / Esc: close"
+	_hint.text = "MAP   WASD / drag: pan   wheel: zoom   click: open building   right-click: place / waypoint   B: waypoint   C: colony   H: hero   M / Esc: close"
 	_hint.add_theme_font_size_override("font_size", 13)
 	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hint.add_theme_constant_override("outline_size", 3)
