@@ -12,12 +12,15 @@ const CHEATS := ["time_set", "weather", "give", "tp", "spawn", "difficulty", "sp
 static func catalog() -> Array:
 	return Defs.catalog()
 
+static var _entries := {}   # id -> catalog_all() entry, built once (the catalog is static data); read-only
+
 ## Any build-menu entry by id (stage 1-2, stage 3 or the road; catalog_all()); {} if unknown.
+## Shared dict: read it, never write it.
 static func entry(id: String) -> Dictionary:
-	for e in catalog_all():
-		if String(e.get("id", "")) == id:
-			return e
-	return {}
+	if _entries.is_empty():
+		for e in catalog_all():
+			_entries[String(e.get("id", ""))] = e
+	return _entries.get(id, {})
 
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or id == ROAD)
@@ -45,7 +48,7 @@ static func unlock_node(sim, id: String) -> String:
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
-	return String(Defs.BUILDINGS_S3[id].get("tech", ""))
+	return String(Defs.bdef(id).get("tech", ""))
 
 static func is_unlocked(sim, id: String) -> bool:
 	return unlock_node(sim, id) == ""

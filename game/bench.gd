@@ -178,7 +178,7 @@ static func build_colony(sim, colonists: int) -> Dictionary:
 		var b = c.building(id)
 		if b != null:
 			c.debug_complete(id)
-			if Defs.BUILDINGS[e[0]].cap > 0 and not ids.has(e[0]):
+			if int(Defs.bdef(e[0]).get("cap", 0)) > 0 and not ids.has(e[0]):
 				ids[e[0]] = id
 			if e[0] == "ranch":
 				b.herd = 7                             # a flock in the pen from the start (view + wool)
@@ -199,7 +199,7 @@ static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 
 ## A valid spot near `near` with a free walkway ring around the footprint.
 static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
-	var sz: Vector2i = Defs.BUILDINGS[kind].size
+	var sz: Vector2i = Defs.bdef(kind).size
 	for r in range(2, 30):
 		for oy in range(-r, r + 1):
 			for ox in range(-r, r + 1):

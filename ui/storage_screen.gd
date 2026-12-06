@@ -124,7 +124,7 @@ func refresh(sim) -> void:
 		return
 	var b = sim.colony.building(storage_id)
 	var kind := String(b.kind) if b != null else "storage"
-	title.text = String(Defs.BUILDINGS[kind].name) if Defs.BUILDINGS.has(kind) else "Storage"
+	title.text = String(Defs.bdef(kind).name) if Defs.has_kind(kind) else "Storage"
 	var has := Contract.has_pack(sim)
 	var total := Contract.pack_total(sim)
 	var limit := Contract.pack_limit(sim)

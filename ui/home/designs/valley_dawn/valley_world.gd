@@ -96,7 +96,7 @@ func _gen() -> void:
 	# The camp: footprints become dirt, the ground round the fire is cleared, two stumps where the
 	# first logs came from (a real colony would have done the same).
 	for c in CAMP:
-		var sz: Vector2i = Vector2i(2, 2) if c[0] == "site" else Defs.BUILDINGS[c[0]]["size"]
+		var sz: Vector2i = Vector2i(2, 2) if c[0] == "site" else Defs.bdef(c[0])["size"]
 		for dy in sz.y:
 			for dx in sz.x:
 				map[c[2] + dy][c[1] + dx] = T.DIRT
@@ -200,7 +200,7 @@ func _place_objects(shadows: Node2D) -> void:
 func _place_camp(shadows: Node2D) -> void:
 	for c in CAMP:
 		var kind: String = c[0]
-		var sz: Vector2i = Vector2i(2, 2) if kind == "site" else Defs.BUILDINGS[kind]["size"]
+		var sz: Vector2i = Vector2i(2, 2) if kind == "site" else Defs.bdef(kind)["size"]
 		var foot := Vector2((c[1] + sz.x / 2.0) * TILE, (c[2] + sz.y) * TILE - 1)
 		var nm := "site/2x2" if kind == "site" else Art.building_sprite(kind)
 		var s := _sprite(objects, shadows, nm, foot)

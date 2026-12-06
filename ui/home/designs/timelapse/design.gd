@@ -34,7 +34,7 @@ var planet_name := "Veyra":
 	set(v):
 		planet_name = v
 		_stamp_key = ""
-var version_text := "stage 2 preview":
+var version_text := "stage 3 preview":
 	set(v):
 		version_text = v
 		if _version:

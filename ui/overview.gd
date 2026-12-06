@@ -177,7 +177,7 @@ static func building_counts(colony) -> Dictionary:
 		if bool(b.get("done", true)):
 			row[0] += 1
 			row[2] += int(b.get("workers", 0))
-			row[3] += int(Defs.BUILDINGS[kind].cap) if Defs.BUILDINGS.has(kind) else 0
+			row[3] += int(Defs.bdef(kind).get("cap", 0)) if Defs.has_kind(kind) else 0
 		else:
 			row[1] += 1
 	return out
@@ -191,7 +191,7 @@ func _fill_buildings(colony) -> void:
 	for h in ["Building", "Built", "Sites", "Workers"]:
 		_label(_bld_grid, h, 15).add_theme_color_override("font_color", AMBER)
 	var counts := building_counts(colony)
-	var order: Array = ["crate"] + Defs.BUILD_ORDER
+	var order: Array = ["crate"] + Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3
 	for k in counts:
 		if not order.has(k):
 			order.append(k)
@@ -201,7 +201,7 @@ func _fill_buildings(colony) -> void:
 			continue
 		any = true
 		var row: Array = counts[kind]
-		_label(_bld_grid, String(Defs.BUILDINGS[kind].name) if Defs.BUILDINGS.has(kind) else String(kind), 17)
+		_label(_bld_grid, String(Defs.bdef(kind).name) if Defs.has_kind(kind) else String(kind), 17)
 		_num(str(row[0]))
 		_num(str(row[1]) if row[1] > 0 else "-")
 		_num("%d / %d" % [row[2], row[3]] if row[3] > 0 else "-")
