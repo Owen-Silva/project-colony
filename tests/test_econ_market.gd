@@ -835,7 +835,7 @@ const EconSim = preload("res://tools/econ_sim.gd")
 ## The harness drives the private side (Synth) while the real L4 government runs the treasury (Synth.REAL_GOV, frozen
 ## line F6: the stand-in _gov_day no longer runs). With a benefit far above revenue the charter treasury runs dry, the
 ## deficit is financed by bank bonds (the money stock rises by exactly the loans, I1), bond interest goes to the bank,
-## and no hour ends with new bonds past the bank's 150 % of GDP stop. The stop binding, arrears and the crisis news are
+## and no bond takes the debt past the bank's 150 % of GDP stop. The stop binding, arrears and the crisis news are
 ## the real government's tests: test_econ_l4 debt_stop_and_restructuring, bank_refuses_arrears_with_cause_and_order,
 ## fin_crisis_once_per_episode.
 func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
@@ -855,6 +855,7 @@ func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 	var max_bp := int(e.bank.GOV_DEBT_MAX_BP)
 	for hh in H * 60:
 		var d0: int = lg.loan(DE.ACC_GOV)
+		var g0: int = e.bank.gdp_base()
 		syn.before_hour(e)
 		e.hour(host)
 		syn.after_hour(e)
@@ -862,10 +863,12 @@ func test_econ_market_synth_bonds_and_debt_cap(t) -> void:
 		if d1 > d0:
 			if first_bond_h < 0:
 				first_bond_h = hh
-			var dg: int = e.bank.debt_gdp_bp()
-			if dg > max_bp:
+			# The bank caps a new bond at the GDP it reads when it lends; the day close can lower GDP later in the
+			# same hour, so the hour is judged against the higher of the GDP before and after it.
+			var g: int = maxi(g0, int(e.bank.gdp_base()))
+			if d1 > F.mulbp(g, max_bp):
 				over += 1
-				over_msg = "hour %d debt %d = %d bp of GDP %d" % [hh, d1, dg, e.bank.gdp_base()]
+				over_msg = "hour %d debt %d > %d bp of GDP %d (before %d, after %d)" % [hh, d1, max_bp, g, g0, e.bank.gdp_base()]
 		if lg.money_supply() != lg.charter_total + lg.loans_total + lg.written_off_total:
 			bad_i1 += 1
 		if hh % H == 0:
