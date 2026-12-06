@@ -159,157 +159,595 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 	# the heap popped the least (f, push number), and a bucket read front to back gives the same node in the same
 	# order (a bucket only gets later pushes appended). Passability is read from the chunk bytes and `blocked`
 	# directly (world.passable's own reads, without its five calls per tile). Same expansions, same paths
-	# (tests/test_simfix4_spikes.gd checks it against the old search); ~1.8x faster per node (laptop).
+	# (tests/test_simfix4_spikes.gd checks it against the old search).
+	# perf5-pf: the same search, cheaper per node (~4-5.5 us per node on the cloud runner before): the 8 neighbours
+	# unrolled (constant offsets; all 8 read first, in the old order i = 0..7, then each relaxed in that order, as
+	# before: relaxing reads nothing), each bucket a linked list in packed arrays (push i: node _qn[i], next push of
+	# its bucket _qx[i]; _bkh[f] the next unread push, _bkt[f] the last) instead of an Array per bucket, the
+	# statics read through locals (a packed array in a Variant is shared, so the writes land in the statics; written
+	# back anyway where one grows), a table for terrain passability, and chunk bytes kept per search (re-fetched
+	# through get_chunk whenever world.gen_count moved, i.e. a chunk was generated and the cache may have been cleared).
 	if _bkg.size() < 1024:
-		_bk.resize(1024)
 		_bkg.resize(1024)
 		_bkh.resize(1024)
+		_bkt.resize(1024)
 		_bkg.fill(0)
+	if _passb.is_empty():
+		for t: bool in Defs.PASSABLE:
+			_passb.append(1 if t else 0)
+	var qneed := maxi(8 * mini(max_expand, n2) + 16, 64)   # pushes: the start + at most 8 per expanded node
+	if _qn.size() < qneed:
+		_qn.resize(qneed)
+		_qx.resize(qneed)
+	var gs := _gs
+	var closed := _closed
+	var pv := _pv
+	var goal := _goal
+	var par := _par
+	var bkg := _bkg
+	var bkh := _bkh
+	var bkt := _bkt
+	var qn := _qn
+	var qx := _qx
+	var pb := _passb
+	var bcap := bkg.size()
 	var i0 := HALF * WIN + HALF
 	var gb := gen << 32
 	var g2 := gen * 2
-	_gs[i0] = gb
+	gs[i0] = gb
 	var cur := _h(0, 0, ax, ay)
-	_bpush(cur, i0, gen)
+	if cur >= bcap:
+		bcap = _bgrow(cur)
+		bkg = _bkg
+		bkh = _bkh
+		bkt = _bkt
+	qn[0] = i0
+	qx[0] = -1
+	bkg[cur] = gen
+	bkh[cur] = 0
+	bkt[cur] = 0
+	var np := 1
 	var live := 1
 	var expanded := 0
 	var n := Defs.CHUNK_SIZE
 	var ww := Defs.WORLD_W
 	var wh := Defs.WORLD_H
-	var pa: Array = Defs.PASSABLE
 	var wb: Dictionary = world.blocked
 	var ckx := -1
 	var cky := -1
 	var cb := PackedByteArray()
-	var ox0 := sx - HALF
+	var cks := {}                       # this search's chunk bytes (ky * 65536 + kx), valid while world.gen_count == cgc
+	var cgc: int = world.gen_count
+	var oxm := posmod(sx - HALF, ww)     # window x 0 as a world column
 	var oy0 := sy - HALF
-	var qa: Array = _bk[cur]            # the bucket being read (f = cur) and its read position
-	var qh := 0
+	# Window tiles outside [bx0, bx1] x [by0, by1] read as closed ground: the check's area (when boxed) and the poles.
+	var bx0 := rx0 if boxed else -WIN
+	var bx1 := rx1 if boxed else 2 * WIN
+	var by0 := maxi(ry0, -oy0) if boxed else -oy0
+	var by1 := mini(ry1, wh - 1 - oy0) if boxed else wh - 1 - oy0
+	var axw := ax + HALF                 # the aim in window coordinates
+	var ayw := ay + HALF
+	var ock := ORACLE_AT if boxed and not asked else -1   # the next component check (ORACLE_AT x 1, 4, 8, 16)
 	while live > 0:
-		while qh >= qa.size():
-			_bkh[cur] = qh
+		var qi: int = bkh[cur]
+		while qi < 0:
 			cur += 1
-			while _bkg[cur] != gen:
+			while bkg[cur] != gen:
 				cur += 1
-			qa = _bk[cur]
-			qh = _bkh[cur]
-		var node: int = qa[qh]
-		qh += 1
+			qi = bkh[cur]
+		var node: int = qn[qi]
+		bkh[cur] = qx[qi]
 		live -= 1
-		if _closed[node] == gen:
+		if closed[node] == gen:
 			continue
-		_closed[node] = gen
-		if _goal[node] == gen:
+		closed[node] = gen
+		if goal[node] == gen:
 			last_expanded = expanded
-			return _unwind_win(node, i0, start)
+			var path: Array = []
+			var k := node
+			while k != i0:
+				path.append(Defs.tkey(sx + k % WIN - HALF, sy + k / WIN - HALF))
+				k = par[k]
+			return path
 		expanded += 1
 		if expanded > max_expand:
 			last_expanded = expanded
 			return null
-		if boxed and not asked and (expanded == ORACLE_AT or expanded == 4 * ORACLE_AT or expanded == 8 * ORACLE_AT 				or expanded == 16 * ORACLE_AT):
+		if expanded == ock:
 			var t0 := Time.get_ticks_usec()
 			var c := connected(world, start, goals)
 			oracle_usec += Time.get_ticks_usec() - t0
 			orc_res[c + 1] += 1
-			ckx = -1                    # (the check may have read chunks: fetch again through get_chunk)
+			if world.gen_count != cgc:    # (the check generates nothing today; if it ever does, fetch again)
+				cks.clear()
+				cgc = world.gen_count
+				ckx = -1
 			asked = c == 1
 			if c == 0:
 				last_expanded = expanded
 				proved += 1
 				return null
+			if asked or ock >= 16 * ORACLE_AT:
+				ock = -1
+			else:
+				ock = 4 * ORACLE_AT if ock == ORACLE_AT else 2 * ock
 		var cx := node % WIN
 		var cy := node / WIN
 		if cx < 1 or cx >= WIN - 1 or cy < 1 or cy >= WIN - 1:
 			return false                # the search reached the window's edge
-		var gc: int = _gs[node] - gb
-		for i in 8:
-			var nn: int = node + _NB8[i]
-			# The neighbour's passability, read once per search (world.passable's reads, inline). All 8 are read
-			# for every node (as the old 3x3 pass did): a diagonal's two corners are this node's straight
-			# neighbours, read in i = 0..3.
-			var pv: int = _pv[nn]
-			if pv < g2:
-				var wx: int = cx + _DX8[i]
-				var wy: int = cy + _DY8[i]
-				var y := oy0 + wy
-				if boxed and (wx < rx0 or wx > rx1 or wy < ry0 or wy > ry1):
-					pv = g2
-				elif y < 0 or y >= wh:
-					pv = g2                 # ice beyond the poles
-				else:
-					var x := posmod(ox0 + wx, ww)
-					var kx := x / n
-					var ky := y / n
-					if kx != ckx or ky != cky:
-						cb = world.get_chunk(kx, ky)
-						ckx = kx
-						cky = ky
-					pv = g2 + 1 if pa[cb[(y % n) * n + x % n]] and not wb.has(y * ww + x) else g2
-				_pv[nn] = pv
-			if pv == g2:
-				continue
-			if i >= 4 and (_pv[node + _DX8[i]] == g2 or _pv[node + _DY8[i] * WIN] == g2):
-				continue
-			# A closed neighbour needs no test of its own: the heuristic is consistent, so its cost is already
-			# the least and the cost test below skips it.
-			var ng := gc + (14 if i >= 4 else 10)
-			var gv: int = _gs[nn]
-			if gv >= gb and gv <= gb + ng:
-				continue
-			_gs[nn] = gb + ng
-			_par[nn] = node
-			var hx := absi(ax - (cx + _DX8[i] - HALF))
-			var hy := absi(ay - (cy + _DY8[i] - HALF))
-			var f := ng + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
-			if f < _bkg.size() and _bkg[f] == gen:
-				(_bk[f] as Array).append(nn)
+		var gsn: int = gs[node]
+		var gc := gsn - gb
+		var ex := axw - cx                # neighbour (dx, dy) is |ex - dx|, |ey - dy| from the aim
+		var ey := ayw - cy
+		# The 8 neighbours' passability, read once per search, all 8 for every node (a diagonal's two corners are
+		# this node's straight neighbours, p0..p3), in DIRS order.
+		var p0: int = pv[node + 1]
+		if p0 < g2:
+			var wx := cx + 1
+			var wy := cy
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p0 = g2
 			else:
-				_bpush(f, nn, gen)
-			live += 1
-			if f < cur:                     # (never with this heuristic: f never drops along a path)
-				_bkh[cur] = qh
-				cur = f
-				qa = _bk[cur]
-				qh = _bkh[cur]
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p0 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + 1] = p0
+		var p1: int = pv[node + -1]
+		if p1 < g2:
+			var wx := cx - 1
+			var wy := cy
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p1 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p1 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + -1] = p1
+		var p2: int = pv[node + WIN]
+		if p2 < g2:
+			var wx := cx
+			var wy := cy + 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p2 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p2 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + WIN] = p2
+		var p3: int = pv[node + -WIN]
+		if p3 < g2:
+			var wx := cx
+			var wy := cy - 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p3 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p3 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + -WIN] = p3
+		var p4: int = pv[node + WIN + 1]
+		if p4 < g2:
+			var wx := cx + 1
+			var wy := cy + 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p4 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p4 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + WIN + 1] = p4
+		var p5: int = pv[node + WIN - 1]
+		if p5 < g2:
+			var wx := cx - 1
+			var wy := cy + 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p5 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p5 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + WIN - 1] = p5
+		var p6: int = pv[node + -WIN + 1]
+		if p6 < g2:
+			var wx := cx + 1
+			var wy := cy - 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p6 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p6 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + -WIN + 1] = p6
+		var p7: int = pv[node + -WIN - 1]
+		if p7 < g2:
+			var wx := cx - 1
+			var wy := cy - 1
+			if wx < bx0 or wx > bx1 or wy < by0 or wy > by1:
+				p7 = g2
+			else:
+				var x := oxm + wx
+				if x >= ww:
+					x -= ww
+				var y := oy0 + wy
+				var kx := x / n
+				var ky := y / n
+				if kx != ckx or ky != cky:
+					var got = cks.get(ky * 65536 + kx)
+					if got == null:
+						got = _cbytes(world, kx, ky, cks)
+					cb = got
+					ckx = kx
+					cky = ky
+				p7 = g2 + 1 if pb[cb[(y % n) * n + x % n]] == 1 and not wb.has(y * ww + x) else g2
+			pv[node + -WIN - 1] = p7
+		if p0 != g2:
+			var gn := gsn + 10
+			var nn := node + 1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex - 1)
+				var hy := absi(ey)
+				var f := gc + 10 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p1 != g2:
+			var gn := gsn + 10
+			var nn := node + -1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex + 1)
+				var hy := absi(ey)
+				var f := gc + 10 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p2 != g2:
+			var gn := gsn + 10
+			var nn := node + WIN
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex)
+				var hy := absi(ey - 1)
+				var f := gc + 10 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p3 != g2:
+			var gn := gsn + 10
+			var nn := node + -WIN
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex)
+				var hy := absi(ey + 1)
+				var f := gc + 10 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p4 != g2 and p0 != g2 and p2 != g2:
+			var gn := gsn + 14
+			var nn := node + WIN + 1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex - 1)
+				var hy := absi(ey - 1)
+				var f := gc + 14 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p5 != g2 and p1 != g2 and p2 != g2:
+			var gn := gsn + 14
+			var nn := node + WIN - 1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex + 1)
+				var hy := absi(ey - 1)
+				var f := gc + 14 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p6 != g2 and p0 != g2 and p3 != g2:
+			var gn := gsn + 14
+			var nn := node + -WIN + 1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex - 1)
+				var hy := absi(ey + 1)
+				var f := gc + 14 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
+		if p7 != g2 and p1 != g2 and p3 != g2:
+			var gn := gsn + 14
+			var nn := node + -WIN - 1
+			var gv: int = gs[nn]
+			if gv < gb or gv > gn:
+				gs[nn] = gn
+				par[nn] = node
+				var hx := absi(ex + 1)
+				var hy := absi(ey + 1)
+				var f := gc + 14 + (10 * hx + 4 * hy if hx >= hy else 10 * hy + 4 * hx)
+				if f >= bcap:
+					_bkg = bkg
+					_bkh = bkh
+					_bkt = bkt
+					bcap = _bgrow(f)
+					bkg = _bkg
+					bkh = _bkh
+					bkt = _bkt
+				qn[np] = nn
+				qx[np] = -1
+				if bkg[f] == gen:
+					qx[bkt[f]] = np
+					if bkh[f] < 0:
+						bkh[f] = np
+				else:
+					bkg[f] = gen
+					bkh[f] = np
+				bkt[f] = np
+				np += 1
+				live += 1
+				if f < cur:                 # (never with this heuristic: f never drops along a path)
+					cur = f
 	last_expanded = expanded
 	return null
 
-## simfix4-spikes: the bucket queue behind _find_win. _bk[f] = window nodes pushed with that f this search (valid
-## while _bkg[f] == the search's _gen), read from _bkh[f] on.
-static var _bk: Array = []
+## The bucket queue behind _find_win: per f, _bkg[f] == the search's _gen while it holds pushes this search;
+## _bkh[f] its next unread push (-1: all read), _bkt[f] its last. Push i: window node _qn[i], next push _qx[i].
 static var _bkg := PackedInt32Array()
 static var _bkh := PackedInt32Array()
-const _NB8 := [1, -1, WIN, -WIN, WIN + 1, WIN - 1, 1 - WIN, -1 - WIN]   # DIRS as window offsets, same order
-const _DX8 := [1, -1, 0, 0, 1, -1, 1, -1]
-const _DY8 := [0, 0, 1, -1, 1, 1, -1, -1]
+static var _bkt := PackedInt32Array()
+static var _qn := PackedInt32Array()
+static var _qx := PackedInt32Array()
+static var _passb := PackedByteArray()   # Defs.PASSABLE as bytes
 
-static func _bpush(f: int, node: int, gen: int) -> void:
-	if f >= _bkg.size():
-		var m := _bkg.size()
-		while m <= f:
-			m *= 2
-		var was := _bkg.size()
-		_bk.resize(m)
-		_bkg.resize(m)
-		_bkh.resize(m)
-		for i in range(was, m):
-			_bkg[i] = 0
-	if _bkg[f] != gen:
-		_bkg[f] = gen
-		_bkh[f] = 0
-		if _bk[f] == null:
-			_bk[f] = []
-		else:
-			(_bk[f] as Array).clear()
-	(_bk[f] as Array).append(node)
+## Grows the bucket arrays past f (new buckets unused: _bkg 0). Returns the new size.
+static func _bgrow(f: int) -> int:
+	var was := _bkg.size()
+	var m := maxi(was, 1024)
+	while m <= f:
+		m *= 2
+	_bkg.resize(m)
+	_bkh.resize(m)
+	_bkt.resize(m)
+	for i in range(was, m):
+		_bkg[i] = 0
+	return m
 
-static func _unwind_win(node: int, i0: int, start: Vector2i) -> Array:
-	var out: Array = []
-	var n := node
-	while n != i0:
-		out.append(Defs.tkey(start.x + n % WIN - HALF, start.y + n / WIN - HALF))
-		n = _par[n]
-	return out
+## A chunk's bytes for _find_win on a miss in its per-search table `cks`: world.get_chunk, which may generate the
+## chunk (then the table is emptied: the world's cache may have been cleared). A hit is what get_chunk would return,
+## the same cached bytes with nothing changed, as no chunk was generated since the table took them.
+static func _cbytes(world, kx: int, ky: int, cks: Dictionary) -> PackedByteArray:
+	var g0: int = world.gen_count
+	var b: PackedByteArray = world.get_chunk(kx, ky)
+	if world.gen_count != g0:
+		cks.clear()
+	cks[ky * 65536 + kx] = b
+	return b
 
 # --- Chunk components (simfix3): is there open ground from the start to a goal at all? -----------------------
 ## Each chunk's open tiles (passable terrain, no building) get 4-way component labels (= the 8-way moves without
@@ -549,30 +987,64 @@ static func _same_pass(a: PackedByteArray, b: PackedByteArray) -> bool:
 			return false
 	return true
 
-## Component pairs joined across the east (side 0) or south (side 1) border of chunk (cx, cy).
-static func _border(world, cx: int, cy: int, side: int) -> Array:
+## Component pairs joined across the east (side 0) or south (side 1) border of chunk (cx, cy), flat: [a, b, a, b, ...]
+## (a this chunk's label, b the neighbour's), in border order. perf5-pf: flat ints (were [a, b] Arrays); the labels
+## through `_labm` (one validation per chunk per check).
+static func _border(world, cx: int, cy: int, side: int) -> PackedInt32Array:
 	border_calls += 1
-	var la = _labels(world, cx, cy)
-	var lb = _labels(world, cx + 1, cy) if side == 0 else _labels(world, cx, cy + 1)
+	var la = _labm(world, cx, cy)
+	var lb = _labm(world, cx + 1, cy) if side == 0 else _labm(world, cx, cy + 1)
 	if la.is_empty() or lb.is_empty():
-		return _EMPTY_I
-	var ka := _ckey(cx, cy)
-	var kb := _ckey(cx + 1, cy) if side == 0 else _ckey(cx, cy + 1)
+		return _EMPTY_P
+	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var ka := cy * wc + posmod(cx, wc)
+	var kb := cy * wc + posmod(cx + 1, wc) if side == 0 else (cy + 1) * wc + posmod(cx, wc)
 	var ek := ka * 2 + side
 	var e = _edges.get(ek)
 	if e != null and e[0] == _ser[ka] and e[1] == _ser[kb]:
 		return e[2]
 	var n := Defs.CHUNK_SIZE
+	var a0: PackedInt32Array = la
+	var b0: PackedInt32Array = lb
 	var seen := {}
-	var pairs: Array = []
+	var pairs := PackedInt32Array()
 	for j in n:
-		var a: int = la[j * n + n - 1] if side == 0 else la[(n - 1) * n + j]
-		var b: int = lb[j * n] if side == 0 else lb[j]
+		var a: int = a0[j * n + n - 1] if side == 0 else a0[(n - 1) * n + j]
+		var b: int = b0[j * n] if side == 0 else b0[j]
 		if a > 0 and b > 0 and not seen.has(a * 4096 + b):
 			seen[a * 4096 + b] = true
-			pairs.append([a, b])
+			pairs.append(a)
+			pairs.append(b)
 	_edges[ek] = [_ser[ka], _ser[kb], pairs]
 	return pairs
+
+## perf5-pf: `_labels` memoised for one check (connected / reach_area / area_sig reset it): a chunk validated once
+## per check, not up to 9 times (each validation fetched its bytes and compared them with the snapshot). Exact: within
+## a check the world doesn't change, so a second `_labels` of a chunk validates and returns the same labels with no
+## side effect, unless a chunk was generated since (full checks may: the world's chunk cache may then have been
+## cleared, and `_labels` would fetch, i.e. regenerate, it again), so the memo is dropped whenever world.gen_count
+## moves. Empty answers (closed rows, no chunk, no budget) are never memoised: they go through `_labels` each time.
+static var _lm := {}
+static var _lm_gc := -1
+static var _EMPTY_P := PackedInt32Array()   # (never written)
+
+static func _labm(world, cx: int, cy: int):
+	var ck := cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+	var g0: int = world.gen_count
+	if g0 != _lm_gc:
+		_lm.clear()
+		_lm_gc = g0
+	else:
+		var got = _lm.get(ck)
+		if got != null:
+			return got
+	var lab = _labels(world, cx, cy)
+	if world.gen_count != g0:
+		_lm.clear()
+		_lm_gc = world.gen_count
+	if not lab.is_empty():
+		_lm[ck] = lab
+	return lab
 
 ## The check's area for a request, in BLOCK x BLOCK blocks relative to the start's block: the blocks holding the
 ## start and the goals plus REGION_MARGIN blocks all round. Empty if wider or taller than REGION_MAX blocks.
@@ -607,23 +1079,27 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 	if reg.size.x == 0:
 		return -1
 	_sync(world)
+	_lm_gc = -1
 	_short = false
 	_full = full
 	_lbudget = 1 << 30 if full else ORACLE_LABELS
 	var n := Defs.CHUNK_SIZE
-	var scx := posmod(start.x, Defs.WORLD_W) / n
+	var ww := Defs.WORLD_W
+	var wc := Defs.WORLD_WIDTH_CHUNKS
+	var scx := posmod(start.x, ww) / n
 	var scy := floori(float(start.y) / n)
-	var want := {}                     # node (chunk dx, chunk dy, label) as int -> true
+	var want := {}                     # node (chunk dx, chunk dy, label) as int (`_cnode`) -> true
 	for k: int in goals:
-		var t := Defs.key_tile(k)
-		var dcx := _wrap_c(t.x / n - scx)
-		var dcy: int = floori(float(t.y) / n) - scy
-		var lab = _labels(world, scx + dcx, scy + dcy)
+		var tx := k % ww
+		var ty := k / ww
+		var dcx := wrapi(tx / n - scx + wc / 2, 0, wc) - wc / 2
+		var dcy: int = floori(float(ty) / n) - scy
+		var lab = _labm(world, scx + dcx, scy + dcy)
 		if lab.is_empty():
 			continue
-		var l: int = lab[(t.y % n) * n + t.x % n]
+		var l: int = lab[(ty % n) * n + tx % n]
 		if l > 0:
-			want[_cnode(dcx, dcy, l)] = true
+			want[((dcx + 64) * 128 + (dcy + 64)) * 4096 + l] = true
 	if want.is_empty():
 		return -1 if _short else 0
 	if _flood(world, [start], reg, want, {}) == 1:
@@ -636,90 +1112,129 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 ## simfix4: each chunk's cross-border neighbours per label are gathered once per flood (`_cross`), not once per node:
 ## the flood used to call `_border` (two `_labels` checks + a walk over the border's pairs) 4 times per node, ~3-4 ms
 ## warm for a 24-31 tile region on the laptop. Same nodes, same order.
+## perf5-pf: same nodes in the same order, and the same `_labels` / `_border` calls in the same order, cheaper: nodes
+## are `_cnode` ints in a packed queue (were Vector3i), per chunk (first node popped there) one record: its labels'
+## blocks, joins, a mask of its blocks inside `reg` and its cross-border neighbours already cut to `reg` as node ints
+## (`_cross`, in the old pair order), no per-node function calls.
 static func _flood(world, starts: Array, reg: Rect2i, want: Dictionary, seen: Dictionary) -> int:
 	var n := Defs.CHUNK_SIZE
+	var ww := Defs.WORLD_W
+	var wc := Defs.WORLD_WIDTH_CHUNKS
 	var per := n / BLOCK
 	var s0: Vector2i = starts[0]
-	var scx := posmod(s0.x, Defs.WORLD_W) / n
+	var scx := posmod(s0.x, ww) / n
 	var scy := floori(float(s0.y) / n)
-	var sbx := (posmod(s0.x, Defs.WORLD_W) / BLOCK) % per        # the first start's block inside its chunk
+	var sbx := (posmod(s0.x, ww) / BLOCK) % per        # the first start's block inside its chunk
 	var sby := posmod(floori(float(s0.y) / BLOCK), per)
-	var open: Array = []
+	var open := PackedInt32Array()
 	for st: Vector2i in starts:
-		for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			var x := posmod(st.x + d.x, Defs.WORLD_W)
+		for d: Vector2i in _FLOOD_D:
+			var x := posmod(st.x + d.x, ww)
 			var y := st.y + d.y
 			if y < 0 or y >= Defs.WORLD_H:
 				continue
-			var dcx := _wrap_c(x / n - scx)
+			var dcx := wrapi(x / n - scx + wc / 2, 0, wc) - wc / 2
 			var dcy := y / n - scy
-			var lab = _labels(world, scx + dcx, scy + dcy)
+			var lab = _labm(world, scx + dcx, scy + dcy)
 			if lab.is_empty():
 				continue
 			var l: int = lab[(y % n) * n + x % n]
-			if l > 0 and not seen.has(_cnode(dcx, dcy, l)):
-				seen[_cnode(dcx, dcy, l)] = true
-				open.append(Vector3i(dcx, dcy, l))
-	var cross := {}                    # chunk (dx, dy) -> `_cross` lists, this flood only
-	var i := 0
-	while i < open.size():
-		var v: Vector3i = open[i]
-		i += 1
-		if want.has(_cnode(v.x, v.y, v.z)):
-			return 1
-		var ck := _ckey(scx + v.x, scy + v.y)
-		# Inside the chunk: neighbouring blocks' components.
-		var lblk: PackedInt32Array = _lblk[ck]
-		for nl: int in _adj[ck][v.z]:
-			var b: int = lblk[nl]
-			if reg.has_point(Vector2i(v.x * per + b % per - sbx, v.y * per + b / per - sby)):
-				var nk := _cnode(v.x, v.y, nl)
+			if l > 0:
+				var nk := ((dcx + 64) * 128 + (dcy + 64)) * 4096 + l
 				if not seen.has(nk):
 					seen[nk] = true
-					open.append(Vector3i(v.x, v.y, nl))
+					open.append(nk)
+	var rx0 := reg.position.x
+	var ry0 := reg.position.y
+	var rx1 := reg.end.x
+	var ry1 := reg.end.y
+	var wants := not want.is_empty()
+	var recs := {}                     # chunk (nk >> 12) -> [label -> block, label -> joins, block mask in reg, label -> cross]
+	var rk := -1                       # the record in hand
+	var lblk := PackedInt32Array()
+	var adj: Array = []
+	var bm := 0
+	var crl: Array = []
+	var i := 0
+	while i < open.size():
+		var v: int = open[i]
+		i += 1
+		if wants and want.has(v):
+			return 1
+		var ok := v >> 12
+		if ok != rk:
+			var rec = recs.get(ok)
+			if rec == null:
+				var dx := (ok >> 7) - 64
+				var dy := (ok & 127) - 64
+				var ck := (scy + dy) * wc + posmod(scx + dx, wc)
+				var m := 0                 # blocks of this chunk inside reg (bit b: block b)
+				for b in per * per:
+					var bx := dx * per + b % per - sbx
+					var by := dy * per + b / per - sby
+					if bx >= rx0 and bx < rx1 and by >= ry0 and by < ry1:
+						m |= 1 << b
+				rec = [_lblk[ck], _adj[ck], m, _cross(world, scx, scy, dx, dy, ck, reg, sbx, sby)]
+				recs[ok] = rec
+			rk = ok
+			lblk = rec[0]
+			adj = rec[1]
+			bm = rec[2]
+			crl = rec[3]
+		var l := v & 4095
+		var base := v - l
+		# Inside the chunk: neighbouring blocks' components.
+		for nl: int in adj[l]:
+			if (bm >> lblk[nl]) & 1 == 1:
+				var nk := base + nl
+				if not seen.has(nk):
+					seen[nk] = true
+					open.append(nk)
 		# Across the chunk's four borders.
-		var ok := (v.x + 64) * 128 + v.y + 64
-		var cr = cross.get(ok)
-		if cr == null:
-			cr = _cross(world, scx, scy, v.x, v.y, ck)
-			cross[ok] = cr
-		var lst: PackedInt32Array = cr[v.z]
-		var j := 0
-		while j < lst.size():
-			var side: int = lst[j]
-			var nl: int = lst[j + 1]
-			j += 2
-			var tx := v.x + (1 if side == 0 else (-1 if side == 2 else 0))
-			var ty := v.y + (1 if side == 1 else (-1 if side == 3 else 0))
-			var tblk: PackedInt32Array = _lblk[_ckey(scx + tx, scy + ty)]
-			var b: int = tblk[nl]
-			if not reg.has_point(Vector2i(tx * per + b % per - sbx, ty * per + b / per - sby)):
-				continue
-			var nk := _cnode(tx, ty, nl)
-			if not seen.has(nk):
-				seen[nk] = true
-				open.append(Vector3i(tx, ty, nl))
+		var lst = crl[l]
+		if lst != null:
+			for nk: int in lst:
+				if not seen.has(nk):
+					seen[nk] = true
+					open.append(nk)
 	return 0
 
-## Per label of chunk (scx + dx, scy + dy) (key ck, labelled): its neighbours across the four borders as flat
-## [side, label, side, label, ...] (side 0 east, 1 south, 2 west, 3 north), in `_border`'s pair order.
-static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int) -> Array:
+const _FLOOD_D := [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+## Per label of chunk (scx + dx, scy + dy) (key ck, labelled): its neighbours across the four borders (side 0 east,
+## 1 south, 2 west, 3 north, each in `_border`'s pair order) that lie inside `reg`, as `_cnode` ints (null: none).
+static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int, reg: Rect2i, sbx: int, sby: int) -> Array:
 	var m: int = (_adj[ck] as Array).size()
 	var out: Array = []
 	out.resize(m)
-	for l in m:
-		out[l] = PackedInt32Array()
+	var per := Defs.CHUNK_SIZE / BLOCK
+	var wc := Defs.WORLD_WIDTH_CHUNKS
 	for side in 4:
 		var ox := dx - (1 if side == 2 else 0)
 		var oy := dy - (1 if side == 3 else 0)
 		var s := 0 if side == 0 or side == 2 else 1
 		var mine := 1 if side >= 2 else 0
 		var pairs := _border(world, scx + ox, scy + oy, s)
-		for p: Array in pairs:
-			var a: PackedInt32Array = out[p[mine]]
-			a.append(side)
-			a.append(p[1 - mine])
-			out[p[mine]] = a
+		if pairs.is_empty():
+			continue
+		var tx := dx + (1 if side == 0 else (-1 if side == 2 else 0))
+		var ty := dy + (1 if side == 1 else (-1 if side == 3 else 0))
+		var tblk: PackedInt32Array = _lblk[(scy + ty) * wc + posmod(scx + tx, wc)]
+		var x0 := tx * per - sbx
+		var y0 := ty * per - sby
+		var base := ((tx + 64) * 128 + (ty + 64)) * 4096
+		var j := 0
+		while j < pairs.size():
+			var a: int = pairs[j + mine]
+			var nl: int = pairs[j + 1 - mine]
+			j += 2
+			var b: int = tblk[nl]
+			if reg.has_point(Vector2i(x0 + b % per, y0 + b / per)):
+				var lst = out[a]
+				if lst == null:
+					lst = PackedInt32Array()
+				lst.append(base + nl)
+				out[a] = lst
 	return out
 
 ## simfix4 (gatherers): for each tile of `rect` (row-major; x may cross the seam), 1 if a colonist can stand on one of
@@ -727,6 +1242,8 @@ static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int) -> Arra
 ## the rect (`_region`: their blocks + REGION_MARGIN), else 0. The tile itself doesn't count (gather goals are its
 ## neighbours, `Colony._tile_goals(p, false)`). Full labelling, so a pure function of the world (the cache only saves
 ## time). Empty starts or a region over REGION_MAX: all 1 (unknown counts as reachable, the old rule).
+## perf5-pf: rows as bit masks (rect up to 61 wide; wider: tile by tile as before), the 8-neighbour test 3 shifts per
+## row and 8 tiles written per store; same bytes.
 static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 	reach_calls += 1
 	var w := rect.size.x
@@ -739,18 +1256,26 @@ static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 		return out
 	var s0: Vector2i = starts[0]
 	_sync(world)
+	_lm_gc = -1
 	_short = false
 	_full = true
 	_lbudget = 1 << 30
 	var seen := {}
 	_flood(world, starts, reg, {}, seen)
 	var n := Defs.CHUNK_SIZE
+	var wc := Defs.WORLD_WIDTH_CHUNKS
 	var scx := posmod(s0.x, Defs.WORLD_W) / n
 	var scy := floori(float(s0.y) / n)
 	# Per chunk: its labels and a table label -> reached (packed lookups per tile, not dictionary ones).
 	var w2 := w + 2
+	var bits := w2 <= 63
 	var on := PackedByteArray()
-	on.resize(w2 * (h + 2))
+	var rows := PackedInt64Array()     # bits: row yy's on tiles, bit xx
+	if bits:
+		rows.resize(h + 2)
+		rows.fill(0)
+	else:
+		on.resize(w2 * (h + 2))
 	var tabs := {}
 	for yy in h + 2:
 		var y := rect.position.y - 1 + yy
@@ -759,9 +1284,10 @@ static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 		var dcy := y / n - scy
 		var row := (y % n) * n
 		var xx := 0
+		var mask := 0
 		while xx < w2:
 			var x := posmod(rect.position.x - 1 + xx, Defs.WORLD_W)
-			var dcx := _wrap_c(x / n - scx)
+			var dcx := wrapi(x / n - scx + wc / 2, 0, wc) - wc / 2
 			var lk := (dcx + 64) * 128 + dcy + 64
 			var tab = tabs.get(lk)
 			if tab == null:
@@ -771,27 +1297,66 @@ static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
 			var hit: PackedByteArray = tab[1]
 			var run := mini(n - x % n, w2 - xx)     # tiles of this row left in this chunk
 			if not lab.is_empty():
-				for k in run:
-					on[yy * w2 + xx + k] = hit[lab[row + x % n + k]]
+				var i0 := row + x % n
+				if bits:
+					for k in run:
+						mask |= hit[lab[i0 + k]] << (xx + k)
+				else:
+					for k in run:
+						on[yy * w2 + xx + k] = hit[lab[i0 + k]]
 			xx += run
+		if bits:
+			rows[yy] = mask
+	if not bits:
+		for yy in h:
+			for xx in w:
+				var c := (yy + 1) * w2 + xx + 1
+				if on[c - w2 - 1] + on[c - w2] + on[c - w2 + 1] + on[c - 1] + on[c + 1] + on[c + w2 - 1] + on[c + w2] \
+						+ on[c + w2 + 1] > 0:
+					out[yy * w + xx] = 1
+		return out
+	if _spread.is_empty():
+		_spread.resize(256)
+		for v in 256:
+			var s := 0
+			for b in 8:
+				if (v >> b) & 1 == 1:
+					s |= 1 << (8 * b)
+			_spread[v] = s
+	var sp := _spread
+	var wmask := (1 << w) - 1
 	for yy in h:
-		for xx in w:
-			var c := (yy + 1) * w2 + xx + 1
-			if on[c - w2 - 1] + on[c - w2] + on[c - w2 + 1] + on[c - 1] + on[c + 1] + on[c + w2 - 1] + on[c + w2] 					+ on[c + w2 + 1] > 0:
-				out[yy * w + xx] = 1
+		# Output tile xx is centre (xx + 1, yy + 1) of the bordered grid: rows yy and yy + 2 at columns xx..xx + 2,
+		# row yy + 1 at columns xx and xx + 2.
+		var u: int = rows[yy] | rows[yy + 2]
+		var c: int = rows[yy + 1]
+		var r := (u | (u >> 1) | (u >> 2) | c | (c >> 2)) & wmask
+		var o := yy * w
+		var xx := 0
+		if yy < h - 1 and w >= 8:       # 8 at a time (a write past the row's end is the next row's, written after)
+			while xx < w:
+				out.encode_s64(o + xx, sp[(r >> xx) & 255])
+				xx += 8
+		else:
+			while xx < w:
+				out[o + xx] = (r >> xx) & 1
+				xx += 1
 	return out
+
+static var _spread := PackedInt64Array()   # byte v -> 8 bytes, byte b = bit b of v
 
 ## [labels, label -> 1 if its node was reached] for chunk (scx + dx, scy + dy).
 static func _reach_tab(world, scx: int, scy: int, dx: int, dy: int, seen: Dictionary) -> Array:
 	var hit := PackedByteArray()
-	var lv = _labels(world, scx + dx, scy + dy)
+	var lv = _labm(world, scx + dx, scy + dy)
 	if lv.is_empty():
 		return [PackedInt32Array(), hit]
 	var lab: PackedInt32Array = lv
 	var m: int = (_adj[_ckey(scx + dx, scy + dy)] as Array).size()
 	hit.resize(m)
+	var base := ((dx + 64) * 128 + (dy + 64)) * 4096
 	for l in range(1, m):
-		if seen.has(_cnode(dx, dy, l)):
+		if seen.has(base + l):
 			hit[l] = 1
 	return [lab, hit]
 

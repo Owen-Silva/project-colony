@@ -16,6 +16,8 @@ var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
 var blocked := {}         # tile key -> building id (footprints are impassable)
+var edit_ver := {}        # perf5 (derived, never saved): chunk key -> set_tile calls in that chunk (Colony._gather_cands)
+var load_ver := 0         # perf5 (derived): bumped when diffs_from_array replaces every edit (a load)
 var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)
@@ -94,6 +96,7 @@ func set_tile(x: int, y: int, t: int) -> void:
 	var ck := _chunk_of(tk)
 	var base := base_tile(x, y)
 	var was: int = _cache[ck][_local_index(tk)] if _cache.has(ck) else int(_diff.get(tk, base))
+	edit_ver[ck] = int(edit_ver.get(ck, 0)) + 1
 	if Defs.PASSABLE[was] != Defs.PASSABLE[t]:
 		pass_ver += 1             # simfix4: Colony._gather_reach keys on it
 	if t == base:
@@ -123,6 +126,7 @@ func diffs_to_array() -> Array:
 	return out
 
 func diffs_from_array(a: Array) -> void:
+	load_ver += 1
 	_diff.clear()
 	_diff_by_chunk.clear()
 	_cache.clear()
