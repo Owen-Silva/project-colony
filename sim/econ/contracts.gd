@@ -543,7 +543,9 @@ func snapshot_part() -> Dictionary:
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L4 bodies.
 ## spec keys (econ_post_contract): {"kind": "supply"|"build", "budget": mills, "good": DE good id String (supply),
-## "qty": units (supply), "days": deadline in days, "bkind": building kind String (build), "cell": int (build, -1 = any)}.
+## "qty": units (supply), "days": deadline in days, "bkind": building kind String (build), "cell": int (build; -1 = an abstract
+## site, as for private firms: the works are built and paid for but nothing is placed on the map, construction._finish
+## calls host.econ_place only for a real cell)}.
 const KINDS := ["supply", "build"]
 
 ## Units firm fid still owes on its awarded contracts (firms add it to planned output and keep it back from the
