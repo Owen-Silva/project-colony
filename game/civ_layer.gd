@@ -787,7 +787,14 @@ func _work(t_frame: int) -> void:
 				tw.job = _new_job(tw, lay)
 				tw.state = S_BUILD
 			S_BUILD, S_LIVE:
-				if tw.job == null or not _dart_for(tw):
+				if tw.job == null:
+					continue
+				if int(tw.job.dk) >= 0 and tw.dkey != int(tw.job.dk):
+					# the derelict set's upload is this frame's one heavy step (never stacked on a chunk,
+					# a layout or another upload); the job's build steps start next frame
+					if heavy_done or not _dart_for(tw):
+						continue
+					heavy_done = true
 					continue
 				var done := _step_job(tw, t_frame)
 				tw.nodes_ms += (Time.get_ticks_usec() - t1) / 1000.0
