@@ -12,7 +12,7 @@ $G --headless --path . --import >arena_out/import.log 2>&1
 ARGS=${ARENA_ARGS:---scenario=all --lod=both --perf=50,200,400,1000,2000 --giant=1000,2000}
 timeout 1500 $G --headless --path . -s tools/army_arena.gd -- $ARGS >"$LOG" 2>&1
 echo "harness exit: $?"
-grep -E "^(SCN|LOD|HITS|PERF)" "$LOG"
+grep -E "^(SCN|SWP|LOD|HITS|PERF)" "$LOG"
 ERRS=$(grep -c "SCRIPT ERROR" "$LOG")
 echo "script errors: $ERRS"
 grep -m 10 "SCRIPT ERROR" "$LOG"
