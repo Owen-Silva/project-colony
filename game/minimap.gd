@@ -12,7 +12,7 @@ extends Control
 ## by whoever updates it). It refreshes that cache itself while the map view is closed, within
 ## BUILD_BUDGET_USEC per frame. map_view may be null: it then keeps its own cache.
 ## Visual only: never writes sim state; mouse input passes through (MOUSE_FILTER_IGNORE).
-## Fog: the same passes as the map (parchment backdrop, terrain, fog over it; see map_view.gd).
+## Fog: the same passes as the map (mixed-chunk parchment underlay, terrain, fog over it; see map_view.gd).
 ## Waypoints: small pins (MapView.draw_waypoints); off-minimap ones sit on its edge with an arrow outward.
 ## Redraws only when _signature() changes (the view moved a whole minimap px, fog / waypoints / buildings /
 ## dots changed): the canvas items' draw signals are what a cache of the minimap listens to.
@@ -133,8 +133,8 @@ func _process(_delta: float) -> void:
 		return
 	_sig = h
 	_sig_valid = true
-	_fogbg.queue_redraw()
 	_terrain.queue_redraw()
+	_fogbg.queue_redraw()
 	_fog.queue_redraw()
 	_overlay.queue_redraw()
 
@@ -182,11 +182,16 @@ func _draw_terrain() -> void:
 		regions.draw(_terrain, size, mcx, mcy, ppt)
 
 func _draw_fogbg() -> void:
-	MapView.draw_fog_backdrop(_fogbg, size, mcy, ppt)
+	if regions != null:
+		regions.draw_fog(_fogbg, size, mcx, mcy, ppt, true)
 
+## The fog layer over the terrain: the region cache draws every region in view (unbuilt ones
+## as deep fog); before setup there is no cache, so plain parchment.
 func _draw_fog() -> void:
 	if regions != null:
 		regions.draw_fog(_fog, size, mcx, mcy, ppt)
+	else:
+		MapView.draw_fog_backdrop(_fog, size, mcy, ppt)
 
 func _draw_overlay() -> void:
 	if sim == null:

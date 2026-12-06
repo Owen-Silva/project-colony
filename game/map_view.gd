@@ -14,8 +14,10 @@ extends Control
 ## Fog of exploration (sim/explore.gd, DESIGN "Map: explored only"): only explored land is drawn, as it
 ## looked when last seen. Each region also holds an RG8 fog image (one texel per 4x4-tile vision cell:
 ## explored, live) drawn by a second pass of map.gdshader over the terrain: unexplored = parchment with a
-## burnt, ink-lined, dithered edge; remembered = washed toward the paper; live = full colour. A third
-## draw (the backdrop) puts the same parchment under everything, so regions never built need nothing.
+## burnt, ink-lined, dithered edge; remembered = washed toward the paper; live = full colour. That pass
+## shades each pixel once outside the coast: unbuilt regions in view get one deep-fog rect, built ones
+## their chunk runs (Regions.fog_runs: uniform chunks as flat 1x1 textures, fully live ones skipped); a
+## parchment underlay goes under the terrain of mixed runs only (the coast can uncover unblitted tiles).
 ## Changes arrive as chunk keys (explore.fog_dirty / view_chunks) and only those cells / chunks are redone.
 ##
 ## Waypoints (sim/explore.gd, DESIGN "Waypoints"): a pixel-art pin per visible waypoint (draw_waypoints, in the
@@ -68,6 +70,12 @@ const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
 const FOG_N := FOG_CELLS + 2                # + a 1-cell apron each side (neighbours' edge cells)
 const FOG_SRC := Rect2(1, 1, FOG_CELLS, FOG_CELLS)
+## Fog draw kinds of a region's chunks (Regions.fog_runs, cached in reg[7]), from the chunk bits in reg[6].
+const FOG_DEEP := 0                         # no explored cell within reach: flat parchment
+const FOG_MIXED := 1                        # anything else: the shader filters the region's fog image
+const FOG_LIVE := 2                         # every cell within reach explored and live (alpha 0: not drawn)
+const FOG_REM := 3                          # every cell within reach explored, none live (a flat wash)
+const FOG_ST_W := CHUNKS_PER_REGION + 2     # chunk-bits grid side (the region's chunks + a 1-chunk ring)
 const VOID := Color("#2a1f26")              # beyond the poles (the map clamps its centre to the world's rows)
 
 var sim
@@ -132,7 +140,7 @@ func _ready() -> void:
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(bg)
 	_fog_mat = make_fog_material()
-	_fogbg = Control.new()
+	_fogbg = Control.new()          # parchment under the terrain of mixed chunks (Regions.draw_fog under)
 	_fogbg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_fogbg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fogbg.material = _fog_mat
@@ -239,7 +247,6 @@ Right-click the map."     # two fixed lines (no autowrap: exact min height)
 	_wp_scroll.visible = false
 
 static var _palette_tex: ImageTexture
-static var _fog_zero: ImageTexture
 
 ## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
 static func make_fog_material() -> ShaderMaterial:
@@ -260,6 +267,8 @@ static func make_fog_material() -> ShaderMaterial:
 static func set_fog_view(m: ShaderMaterial, last: PackedFloat32Array, view_size: Vector2, cx: float, cy: float, p_ppt: float, px: float) -> void:
 	var ox := cx - view_size.x * 0.5 / p_ppt
 	var oy := cy - view_size.y * 0.5 / p_ppt
+	if ox != last[0] or oy != last[1] or p_ppt != last[2] or px != last[3]:
+		m.set_shader_parameter(&"block0", Vector2(roundf(ox * p_ppt / px), roundf(oy * p_ppt / px)))
 	if ox != last[0] or oy != last[1]:
 		last[0] = ox
 		last[1] = oy
@@ -272,15 +281,13 @@ static func set_fog_view(m: ShaderMaterial, last: PackedFloat32Array, view_size:
 		m.set_shader_parameter(&"px", px)
 
 ## The parchment backdrop: one rect over the world's rows in view (fog texture of zeros = unexplored).
+## Only for a view without a region cache (the minimap before setup); Regions.draw_fog covers every
+## region in view itself (unbuilt ones as deep fog), so the fog is shaded once per pixel.
 static func draw_fog_backdrop(ci: CanvasItem, view_size: Vector2, cy: float, p_ppt: float) -> void:
-	if _fog_zero == null:
-		var img := Image.create_empty(1, 1, false, Image.FORMAT_RG8)
-		img.fill(Color(0, 0, 0))
-		_fog_zero = ImageTexture.create_from_image(img)
 	var top := maxf(0.0, view_size.y * 0.5 - cy * p_ppt)
 	var bottom := minf(view_size.y, view_size.y * 0.5 + (Defs.WORLD_H - cy) * p_ppt)
 	if bottom > top:
-		ci.draw_texture_rect(_fog_zero, Rect2(0.0, top, view_size.x, bottom - top), false)
+		ci.draw_texture_rect(Regions.fog_flat(FOG_DEEP), Rect2(0.0, top, view_size.x, bottom - top), false)
 
 ## The 256x1 terrain palette (id -> colour, 255 and unknown ids = UNEXPLORED), built once.
 static func palette_texture() -> ImageTexture:
@@ -292,7 +299,7 @@ static func palette_texture() -> ImageTexture:
 		for i in DEP_COLORS.size():
 			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
 		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
-		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: the fog backdrop shows through
+		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
 		_palette_tex = ImageTexture.create_from_image(img)
 	return _palette_tex
 
@@ -698,7 +705,8 @@ func waypoint_right_click(sp: Vector2) -> void:
 ## the minimap; whoever is on screen calls update() (it drains World.map_dirty, so keep one per sim).
 class Regions extends RefCounted:
 	var sim
-	var regions := {}          # Vector2i(region x wrapped, region y) -> [Image, ImageTexture]
+	var regions := {}          # Vector2i(region x wrapped, region y) -> [terrain Image, its texture, deposit Image,
+	                           # its texture, fog Image, its texture, chunk bits (_fog_build), fog runs (null = redo)]
 	var built := {}            # chunk key -> true
 	var pending: Array = []    # chunk keys waiting to be blitted
 	var queued := {}           # the same keys, for O(1) lookups
@@ -712,6 +720,8 @@ class Regions extends RefCounted:
 	var _fog_touched := {}
 	var _cell_buf := PackedByteArray()
 	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
+	static var _flat: Array = []   # 1x1 RG8 fog textures by draw kind (fog_flat)
+	static var _reach := PackedInt64Array()   # _reach_masks
 
 	func _init() -> void:
 		_cell_buf.resize(Explore.CPC * Explore.CPC * 2)
@@ -835,6 +845,7 @@ class Regions extends RefCounted:
 					var reg = regions.get(rk)
 					if reg != null:
 						_fog_paint(reg[4], rk, ck, e, l)
+						_fog_state(reg, rk, ck, e, l)
 						_fog_touched[rk] = true
 		fd.clear()
 		for rk in _fog_touched:
@@ -906,7 +917,8 @@ class Regions extends RefCounted:
 				ri.fill(Color(1, 0, 0))                     # id 255: not blitted (transparent: fog shows)
 				var di := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
 				di.fill(Color(DEP_NONE / 255.0, 0, 0))
-				reg = [ri, null, di, null, _fog_build(rk), null]
+				reg = [ri, null, di, null, null, null, null, null]
+				_fog_build(rk, reg)                         # fog image (reg[4]) + chunk bits (reg[6])
 				regions[rk] = reg
 			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
 			stamp_deposits(reg[2], cx * n, cy * n, n, (cx * n) % REGION, (cy * n) % REGION)
@@ -929,11 +941,19 @@ class Regions extends RefCounted:
 	# FOG_N x FOG_N texels, texel (1, 1) = the region's first cell. R = explored, G = live (0 / 255).
 	# Built whole when the region is made; afterwards only the cells of chunks in explore.fog_dirty.
 
-	func _fog_build(rk: Vector2i) -> Image:
+	## Fills reg[4] (the fog image) and reg[6] (explored / live bits of the region's chunks and the ring
+	## round them: PackedInt64Array, [e, l] per chunk, FOG_ST_W x FOG_ST_W; outside the world = 0).
+	func _fog_build(rk: Vector2i, reg: Array) -> void:
 		var img := Image.create_empty(FOG_N, FOG_N, false, Image.FORMAT_RG8)
+		var g := PackedInt64Array()
+		g.resize(FOG_ST_W * FOG_ST_W * 2)
+		reg[7] = null
 		if ex == null:                  # no exploration in this sim: everything explored and live
 			img.fill(Color(1, 1, 0))
-			return img
+			g.fill(-1)
+			reg[4] = img
+			reg[6] = g
+			return
 		var wc := Defs.WORLD_WIDTH_CHUNKS
 		for dy in range(-1, CHUNKS_PER_REGION + 1):
 			var cy := rk.y * CHUNKS_PER_REGION + dy
@@ -945,7 +965,107 @@ class Regions extends RefCounted:
 					continue
 				var bits: Array = ex.chunk_bits(ck)
 				_fog_paint(img, rk, ck, bits[0], bits[1])
-		return img
+				var gi := 2 * ((dy + 1) * FOG_ST_W + dx + 1)
+				g[gi] = bits[0]
+				g[gi + 1] = bits[1]
+		reg[4] = img
+		reg[6] = g
+
+	## Record chunk ck's bits in region rk's grid (when ck is one of its chunks or in the ring round
+	## them) and drop the region's cached draw runs.
+	func _fog_state(reg: Array, rk: Vector2i, ck: int, e: int, l: int) -> void:
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		var gx := posmod(ck % wc - rk.x * CHUNKS_PER_REGION + 1, wc)
+		var gy := ck / wc - rk.y * CHUNKS_PER_REGION + 1
+		if gx >= FOG_ST_W or gy < 0 or gy >= FOG_ST_W:
+			return
+		var g: PackedInt64Array = reg[6]
+		g[2 * (gy * FOG_ST_W + gx)] = e
+		g[2 * (gy * FOG_ST_W + gx) + 1] = l
+		reg[6] = g                      # packed arrays copy on write: store the edited one back
+		reg[7] = null
+
+	## The region's fog as runs of chunks along each chunk row, [kind, x0, x1, y0, y1] in chunks (runs
+	## with the same span on consecutive rows merged; FOG_LIVE chunks left out). The fog pass reads the
+	## field at most ~2.25 cells from a pixel (4 taps of +-1.5 texels round the dither block's centre,
+	## itself < 0.75 cell away up to px 3 at 0.5 px per tile), so a chunk's kind looks at its own 8x8
+	## cells and the 3 nearest cell rows / columns of its 8 neighbours (`g` = reg[6]).
+	static func fog_runs(g: PackedInt64Array) -> PackedInt32Array:
+		var n := CHUNKS_PER_REGION
+		var out := PackedInt32Array()
+		var open := {}                  # (kind, x0, x1) -> index in out of the run ending on the row above
+		for y in n:
+			var row_open := {}
+			var x := 0
+			while x < n:
+				var k := chunk_kind(g, x, y)
+				var x1 := x + 1
+				while x1 < n and chunk_kind(g, x1, y) == k:
+					x1 += 1
+				if k != FOG_LIVE:
+					var key := Vector3i(k, x, x1)
+					var at: int = open.get(key, -1)
+					if at >= 0:
+						out[at + 4] = y + 1
+					else:
+						at = out.size()
+						out.append_array(PackedInt32Array([k, x, x1, y, y + 1]))
+					row_open[key] = at
+				x = x1
+			open = row_open
+		return out
+
+	## Masks of the cells within reach of a chunk in each chunk of its 3x3 block (bit = y * 8 + x),
+	## index (dy + 1) * 3 + dx + 1: the chunk itself whole, neighbours their 3 nearest rows / columns.
+	static func _reach_masks() -> PackedInt64Array:
+		if _reach.is_empty():
+			var cpc := Explore.CPC
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var m := 0
+					for cy in cpc:
+						for cx in cpc:
+							var in_y := dy == 0 or (dy == -1 and cy >= cpc - 3) or (dy == 1 and cy < 3)
+							var in_x := dx == 0 or (dx == -1 and cx >= cpc - 3) or (dx == 1 and cx < 3)
+							if in_x and in_y:
+								m |= 1 << (cy * cpc + cx)
+					_reach.append(m)
+		return _reach
+
+	## Draw kind of chunk (x, y) of a region (FOG_DEEP, FOG_MIXED, FOG_LIVE, FOG_REM) from its bits grid.
+	static func chunk_kind(g: PackedInt64Array, x: int, y: int) -> int:
+		var rm := _reach_masks()
+		var any_e := false
+		var all_e := true
+		var any_l := false
+		var all_l := true
+		for dy in 3:
+			var row := (y + dy) * FOG_ST_W + x
+			for dx in 3:
+				var m: int = rm[dy * 3 + dx]
+				var e: int = g[2 * (row + dx)] & m
+				var l: int = g[2 * (row + dx) + 1] & m
+				any_e = any_e or e != 0
+				all_e = all_e and e == m
+				any_l = any_l or l != 0
+				all_l = all_l and l == m
+		if not any_e:
+			return FOG_DEEP
+		if all_e and all_l:
+			return FOG_LIVE
+		if all_e and not any_l:
+			return FOG_REM
+		return FOG_MIXED
+
+	## A 1x1 fog texture of one uniform field (FOG_DEEP, FOG_REM): the shader reads it with one tap
+	## (TEXTURE_PIXEL_SIZE 1) instead of filtering a region's fog image.
+	static func fog_flat(state: int) -> ImageTexture:
+		if _flat.is_empty():
+			for k in 4:
+				var img := Image.create_empty(1, 1, false, Image.FORMAT_RG8)
+				img.fill(Color(0.0 if k == FOG_DEEP else 1.0, 1.0 if k == FOG_LIVE else 0.0, 0.0))
+				_flat.append(ImageTexture.create_from_image(img))
+		return _flat[state]
 
 	## Paint chunk ck's cells (explored bits e, live bits l) where they fall in region rk's fog window.
 	func _fog_paint(img: Image, rk: Vector2i, ck: int, e: int, l: int) -> void:
@@ -1011,21 +1131,47 @@ class Regions extends RefCounted:
 				ci.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
 				ci.draw_texture_rect(reg[3], Rect2(p, Vector2(REGION, REGION) * ppt), false)   # ore deposits
 
-	## The fog pass over the terrain (material map.gdshader mode 1, LINEAR filter): each built region's
-	## fog image, its inner 64x64 cells stretched over the region (the apron only feeds the filter).
-	func draw_fog(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float) -> void:
+	## The fog pass over the terrain (material map.gdshader mode 1, LINEAR filter), the only fog layer:
+	## every region in view. A built region = its fog runs (fog_runs): mixed chunks show their part of
+	## the region's fog image (inner 64x64 cells over the region; the apron only feeds the filter),
+	## uniform ones a flat 1x1 texture, fully live ones nothing. An unbuilt region = one deep-fog rect.
+	## under = true: the underlay, drawn before the terrain: deep parchment under the mixed runs only. Their
+	## coast noise reaches into chunks never blitted (transparent terrain), where the explored side of the
+	## edge must show paper, not the void (the old full-screen backdrop did that everywhere).
+	func draw_fog(ci: CanvasItem, view_size: Vector2, mcx: float, mcy: float, ppt: float, under: bool = false) -> void:
 		var c := view_size * 0.5
 		var x0 := mcx - c.x / ppt
 		var x1 := mcx + c.x / ppt
 		var y0 := maxf(0.0, mcy - c.y / ppt)
 		var y1 := minf(float(Defs.WORLD_H) - 0.001, mcy + c.y / ppt)
+		var cs := Defs.CHUNK_SIZE * ppt
+		var cpc := float(Explore.CPC)
 		for ry in range(floori(y0 / REGION), floori(y1 / REGION) + 1):
 			for rx in range(floori(x0 / REGION), floori(x1 / REGION) + 1):
 				var reg = regions.get(Vector2i(posmod(rx, REGIONS_X), ry))
-				if reg == null or reg[5] == null:
-					continue
 				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
-				ci.draw_texture_rect_region(reg[5], Rect2(p, Vector2(REGION, REGION) * ppt), FOG_SRC)
+				if reg == null or reg[5] == null:
+					if not under:
+						ci.draw_texture_rect(fog_flat(FOG_DEEP), Rect2(p, Vector2(REGION, REGION) * ppt), false)
+					continue
+				if reg[7] == null:
+					reg[7] = fog_runs(reg[6])
+				var runs: PackedInt32Array = reg[7]
+				for i in range(0, runs.size(), 5):
+					var k: int = runs[i]
+					var ax := p.x + runs[i + 1] * cs
+					var ay := p.y + runs[i + 3] * cs
+					var r := Rect2(ax, ay, p.x + runs[i + 2] * cs - ax, p.y + runs[i + 4] * cs - ay)
+					if under:
+						if k == FOG_MIXED:
+							ci.draw_texture_rect(fog_flat(FOG_DEEP), r, false)
+					elif k == FOG_MIXED:
+						# clip_uv off: it clamps UV half a texel inside the source rect, which bent the field
+						# (and so the coast) near every rect edge; the shader's taps read past the rect on purpose
+						ci.draw_texture_rect_region(reg[5], r, Rect2(1.0 + runs[i + 1] * cpc, 1.0 + runs[i + 3] * cpc,
+							(runs[i + 2] - runs[i + 1]) * cpc, (runs[i + 4] - runs[i + 3]) * cpc), Color.WHITE, false, false)
+					else:
+						ci.draw_texture_rect(fog_flat(k), r, false)
 
 # --- Drawing ------------------------------------------------------------------------------
 
@@ -1033,7 +1179,7 @@ func _draw_terrain() -> void:
 	regions.draw(_terrain, size, mcx, mcy, ppt)
 
 func _draw_fogbg() -> void:
-	draw_fog_backdrop(_fogbg, size, mcy, ppt)
+	regions.draw_fog(_fogbg, size, mcx, mcy, ppt, true)
 
 func _draw_fog() -> void:
 	regions.draw_fog(_fog, size, mcx, mcy, ppt)
@@ -1072,6 +1218,9 @@ func _draw_overlay() -> void:
 		var gr := Rect2(gp, Vector2(d.size) * ppt)
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
+	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
+	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
+	draw_hero(o, self, sim)
 
 const DEP_ICON_PPT := 3.0
 static var _ICON_NAMES := {}
@@ -1224,9 +1373,6 @@ static func _wp_atlas() -> ImageTexture:
 				if ch == "#":
 					oc = P.INK
 				elif ch == "h":
-	# The hero last: on top of the power overlay and the placement ghost (which follows the mouse, so it
-	# sat on the hero whenever the cursor did, e.g. a map opened with the mouse at the screen centre).
-	draw_hero(o, self, sim)
 					oc = Color(P.WHITE, 0.55)
 				elif ch == "s":
 					oc = Color(P.INK, 0.3)
