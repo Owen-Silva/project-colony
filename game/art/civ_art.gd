@@ -3617,7 +3617,7 @@ static func _ruin_v(c: Dictionary, A: Dictionary, v: int, burnt: bool, name: Str
 	var fy := pos.y + (base[mid] if base[mid] >= 0 else o.y - 3)
 	var mats := _mat_of(c, t) if not alien else []
 	if burnt:
-		_scorch_ground(c, pos.x + fx0 - 2, pos.x + fx1 + 3, fy)
+		_scorch_ground(c, maxi(pos.x + fx0 - 2, ML - 2), mini(pos.x + fx1 + 3, ML + int((A["sz"] as Vector2i).x) * 32 + 2), fy)
 	if boxy:
 		_ruin_room(c, pos.x + fx0, pos.x + fx1 + 1, fy, int(A["D"]), mats, hc, salt, shape, left_hi, burnt)
 		if chimney:
