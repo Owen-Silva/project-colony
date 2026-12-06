@@ -15,8 +15,10 @@ extends "res://sim/econ/econ_module.gd"
 ## A project that started with a crew keeps it to the end; once a builder firm is ACTIVE, new projects buy constr.
 ## Expansions and government projects never use crews: their bids stay in the market (a shortage of "constr"), which
 ## is exactly the signal entry reads to found the first builder.
-## Materials the colony cannot supply at all (no offer and no sales for MAKE_DO_H hours) are replaced by their value in
-## extra builder-hours ("make do"), so a town with no sawmill can still build.
+## Materials the colony cannot supply at all (MAKE_DO_H hours into the project, nothing on offer and no firm producing the
+## good) are replaced by their value in extra builder-hours ("make do"), so a town with no sawmill can still build.
+## (Not "no sales": the market's integer sales EMA never decays below 1 unit/day once a good has sold, so a town whose
+## charter stock of planks ran out would wait for planks forever and every founding project would stall.)
 ## A firm-owned project with no progress for STALL_D days is cancelled (CREDIT_TIGHT when the payer cannot pay a single
 ## builder-hour, else SHORTAGE); the owner unwinds it (firms.on_project_failed).
 
@@ -271,7 +273,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> void:
 		var miss: int = int(mt[1]) - int(mt[2])
 		if miss <= 0:
 			continue
-		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and m.sales_ema[g] == 0:
+		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g) == 0:
 			var extra: int = (miss * m.prices[g] + pc - 1) / pc
 			mt[1] = int(mt[2])
 			p.work_h = int(p.work_h) + extra
@@ -286,6 +288,15 @@ func _materials(e, p: Dictionary, py: int, h: int) -> void:
 			continue
 		m.bid(py, g, miss, DE.CAT_CONSTRUCTION)
 		mt[3] = miss
+
+## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
+func _made_rate_h(e, g: int) -> int:
+	var fm = e.firms
+	var t := 0
+	for si in fm.s_g.size():
+		if int(fm.s_g[si]) == g:
+			t += fm.sector_rate_h(si)
+	return t
 
 func _finish(e, p: Dictionary, h: int) -> void:
 	p.state = "done"
