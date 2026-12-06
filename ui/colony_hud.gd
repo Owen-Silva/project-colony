@@ -743,7 +743,7 @@ func _update_cache() -> void:
 		_cache_view.rects = _cache_rects()
 		_cache_view.queue_redraw()
 
-## Screen regions to copy back: the resource bar and the bottom cluster (hotbar column + pack box),
+## Screen regions to copy back: the resource bar and the bottom cluster (hotbar column + pack box + recent strip),
 ## padded for stylebox overhang. Overlapping regions merge (a pixel drawn twice would double its alpha).
 func _cache_rects() -> Array:
 	var pad := 4.0 * GameTheme.ui_scale
@@ -752,6 +752,8 @@ func _cache_rects() -> Array:
 	var bottom := _hotbar_col.get_global_rect()
 	if pack_box.visible:
 		bottom = bottom.merge(pack_box.get_global_rect())
+	if menu_bar.recent_box.visible:                  # the recent strip, left of the bar on its row
+		bottom = bottom.merge(menu_bar.recent_box.get_global_rect())
 	bottom = bottom.grow(pad)
 	var out: Array = []
 	if top.has_area() and top.intersects(bottom):
