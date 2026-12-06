@@ -13,14 +13,18 @@ const MAX_LIGHTS := 32
 const MAX_DARK := 0.78              # grade darkness at full night (the approved sample's night)
 const HERO_LIGHT_TILES := 3.5
 const FIRE_FLICKER := 0.10
-## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left]
+## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left].
+## Houses light a warm pool on the ground in front of the door (the point sits on the footprint's front
+## edge), their window glass glows on its own (MAX_WINDOWS boxes, art.windows); the campfire stays the
+## biggest, strongest light. Kinds other than campfire must match buildings.gd LIT_KINDS.
 const LIT := {
 	"campfire":    [Defs.LIGHT_RADIUS + 0.5, 1.0, FIRE_FLICKER, Vector2(0.5, 0.55)],
-	"shelter":     [1.8, 0.50, 0.03, Vector2(1.0, 1.4)],
-	"house":       [2.2, 0.55, 0.03, Vector2(1.0, 1.4)],
-	"stone_house": [2.8, 0.60, 0.03, Vector2(1.5, 2.2)],
-	"bakery":      [1.8, 0.45, 0.05, Vector2(1.0, 1.4)],
+	"shelter":     [2.4, 0.80, 0.03, Vector2(1.0, 2.05)],
+	"house":       [2.7, 0.85, 0.03, Vector2(1.0, 2.05)],
+	"stone_house": [3.3, 0.90, 0.03, Vector2(1.5, 3.05)],
+	"bakery":      [2.5, 0.80, 0.05, Vector2(1.0, 2.05)],
 }
+const MAX_WINDOWS := 24
 
 var mode := "grade"
 var rect: ColorRect
@@ -28,6 +32,7 @@ var mat: ShaderMaterial
 var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
 var rain := 0.0
 var light_count := 0              # lights drawn last frame (debug/bench)
+var window_count := 0             # lit window boxes sent last frame (debug/tests)
 var _t := 0.0
 
 func setup(_world_root: Node2D, _mode: String = "") -> void:
@@ -38,6 +43,9 @@ func setup(_world_root: Node2D, _mode: String = "") -> void:
 	mat = ShaderMaterial.new()
 	mat.shader = load("res://game/art/grade.gdshader")
 	mat.set_shader_parameter("light_col", P.GLOW)
+	mat.set_shader_parameter("win_key0", P.FIRE[2])
+	mat.set_shader_parameter("win_key1", P.FIRE[3])
+	mat.set_shader_parameter("win_key2", P.FIRE[4])
 	rect.material = mat
 	add_child(rect)
 
@@ -92,10 +100,48 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	mat.set_shader_parameter("lights", arr)
 	mat.set_shader_parameter("light_count", lights.size())
 	mat.set_shader_parameter("darkness", darkness * MAX_DARK)
+	var wins := _windows(main, vs) if darkness > 0.01 else []
+	window_count = wins.size()
+	var wa := PackedVector4Array()
+	wa.resize(MAX_WINDOWS)
+	for i in wins.size():
+		wa[i] = wins[i]
+	mat.set_shader_parameter("windows", wa)
+	mat.set_shader_parameter("window_count", wins.size())
+	var reach := 4.0 * float(main.zoom)
+	var wb := Vector4(INF, INF, -INF, -INF)
+	for w: Vector4 in wins:
+		wb = Vector4(minf(wb.x, w.x - reach), minf(wb.y, w.y - reach), maxf(wb.z, w.z + reach), maxf(wb.w, w.w + reach))
+	mat.set_shader_parameter("win_bounds", wb if not wins.is_empty() else Vector4.ZERO)
+	mat.set_shader_parameter("win_tol", 0.07 if main.zoom >= 1.0 else 0.12)
+	mat.set_shader_parameter("win_px", float(main.zoom))
 	mat.set_shader_parameter("tint", tint_at(sim.day_time))
 	mat.set_shader_parameter("view_size", vs)
 	mat.set_shader_parameter("rain", rain)
 	mat.set_shader_parameter("rain_scale", maxf(1.0, floorf(vs.y / 720.0 * 2.0) / 2.0))
+
+## Window-glass boxes of lit buildings in viewport px (x0, y0, x1, y1), on screen, nearest the centre
+## first, at most MAX_WINDOWS. Glass is lit only while it's dark (the shader also scales by darkness).
+func _windows(main, size: Vector2) -> Array:
+	var cv = main.colony_view
+	if cv == null or not cv.has_method("lit_windows"):
+		return []
+	var xf: Transform2D = main.get_viewport().get_canvas_transform()
+	var screen := Rect2(Vector2.ZERO, size)
+	var centre := size * 0.5
+	var found: Array = []
+	for w in cv.lit_windows():
+		var r: Rect2 = w[1]
+		var a: Vector2 = xf * r.position
+		var b: Vector2 = xf * r.end
+		var sr := Rect2(a, b - a).abs()
+		if screen.intersects(sr):
+			found.append(Vector4(sr.position.x, sr.position.y, sr.end.x, sr.end.y))
+	found.sort_custom(func(p: Vector4, q: Vector4): return _mid(p).distance_squared_to(centre) < _mid(q).distance_squared_to(centre))
+	return found.slice(0, MAX_WINDOWS)
+
+static func _mid(r: Vector4) -> Vector2:
+	return Vector2(r.x + r.z, r.y + r.w) * 0.5
 
 ## Lights in viewport px: (x, y, radius px, strength), flickering. Campfires first (they matter most),
 ## then lit windows, then the hero; nearest the screen centre first when over MAX_LIGHTS.

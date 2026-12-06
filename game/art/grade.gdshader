@@ -17,10 +17,30 @@ uniform vec4 light_col : source_color = vec4(1.0, 0.71, 0.35, 1.0);
 uniform vec2 view_size = vec2(1280.0, 720.0);
 uniform float rain = 0.0;           // 0..1 storm strength
 uniform float rain_scale = 1.0;     // streak size (ui scale: 1 at 720p)
+// Lit windows: boxes (viewport px: x0, y0, x1, y1) around the window glass of lit buildings. Inside a box,
+// pixels whose colour matches the glass (the FIRE[2..4] ramp; compared as chromaticity, so mip-blended
+// glass at 0.5x still matches) are emissive: they skip the night darkening and glow warm. Anything in
+// front of a window (a canopy, a colonist) has other colours and stays dark, so occlusion is exact.
+uniform int window_count = 0;
+uniform vec4 windows[24];
+uniform vec4 win_bounds = vec4(0.0);   // union of the boxes (+ halo reach): one test skips the loop for most pixels
+uniform vec4 win_key0 : source_color = vec4(0.949, 0.525, 0.180, 1.0);
+uniform vec4 win_key1 : source_color = vec4(1.0, 0.788, 0.290, 1.0);
+uniform vec4 win_key2 : source_color = vec4(1.0, 0.953, 0.722, 1.0);
+uniform float win_tol = 0.07;       // chromaticity distance that still counts as glass (wider below 1x)
+uniform float win_px = 2.0;         // screen px per art px (the zoom): halo reach
 varying vec2 v_px;
 
 void vertex() {
 	v_px = VERTEX;
+}
+
+// 0..1: how much a raw world colour looks like lit window glass (FIRE[2..4], any brightness >= ~0.4).
+float glass(vec3 c) {
+	vec3 n = c / max(c.r, 0.05);
+	float d = min(min(distance(n, win_key0.rgb / win_key0.r), distance(n, win_key1.rgb / win_key1.r)),
+		distance(n, win_key2.rgb / win_key2.r));
+	return (1.0 - smoothstep(win_tol * 0.6, win_tol, d)) * smoothstep(0.30, 0.55, c.r);
 }
 
 float hash(vec2 p) {
@@ -45,12 +65,38 @@ void fragment() {
 		lit += a * a * L.w;
 	}
 	lit = clamp(lit, 0.0, 1.0);
-	// night: darker, bluer, less saturated; lights cut through the dark
-	float dk = darkness * (1.0 - 0.92 * lit);
+	float emis = 0.0;
+	float halo = 0.0;
+	if (window_count > 0 && v_px.x >= win_bounds.x && v_px.y >= win_bounds.y && v_px.x < win_bounds.z && v_px.y < win_bounds.w) {
+		float reach = 4.0 * win_px;
+		for (int i = 0; i < 24; i++) {
+			if (i >= window_count) break;
+			vec4 W = windows[i];
+			if (v_px.x >= W.x - reach && v_px.y >= W.y - reach && v_px.x < W.z + reach && v_px.y < W.w + reach) {
+				emis = glass(c);
+				if (emis < 0.5) {
+					// soft glow spilling round the glass: 8 taps at 2 and 4 art px
+					float n = 0.0;
+					for (int k = 0; k < 8; k++) {
+						float ang = float(k) * 0.785398;
+						float r = (k % 2 == 0 ? 2.0 : 4.0) * win_px;
+						vec2 o = vec2(cos(ang), sin(ang)) * r;
+						n += glass(texture(screen, SCREEN_UV + o * SCREEN_PIXEL_SIZE).rgb) * (k % 2 == 0 ? 1.0 : 0.6);
+					}
+					halo = clamp(n / 4.0, 0.0, 1.0);
+				}
+				break;
+			}
+		}
+	}
+	// night: darker, bluer, less saturated; lights cut through the dark; window glass glows through it
+	float dk = darkness * (1.0 - 0.92 * lit) * (1.0 - emis) * (1.0 - 0.45 * halo);
 	float gl = dot(g, vec3(0.299, 0.587, 0.114));
 	vec3 night = mix(vec3(gl), g, 0.5) * night_col.rgb * 1.25;
 	g = mix(g, night, dk);
 	g += light_col.rgb * lit * lit * (0.06 + 0.42 * darkness);
+	g = mix(g, c * vec3(1.18, 1.10, 0.96) + light_col.rgb * 0.20 * darkness, emis);
+	g += light_col.rgb * halo * darkness * 0.40;
 	if (rain > 0.001) {
 		// storm: greyer, dimmer, then falling streaks (wind-slanted, two speeds)
 		float rl = dot(g, vec3(0.299, 0.587, 0.114));

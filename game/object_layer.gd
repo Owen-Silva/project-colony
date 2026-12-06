@@ -90,6 +90,31 @@ func set_origin(ox: float, oy: float) -> void:
 		e.decor.position = _chunk_pos(k)
 		e.rows.position = _chunk_pos(k)
 
+## Canopy fade (objects.gdshader): character foot points in canvas px, the hero first. Trees in front of
+## any of them go see-through around the body. Up to FADE_MAX; extra points are ignored.
+const FADE_MAX := 6
+var canopy_fade := true        # false = trees never fade (before/after shots)
+var _fade_last := PackedVector4Array()
+var _fade_n := -1
+func set_fade_points(pts: Array) -> void:
+	var a := PackedVector4Array()
+	a.resize(FADE_MAX)
+	var n := mini(pts.size(), FADE_MAX) if canopy_fade else 0
+	for i in n:
+		var p: Vector2 = pts[i]
+		a[i] = Vector4(roundf(p.x), roundf(p.y), 1.0, 0.0)
+	if a == _fade_last and n == _fade_n:
+		return
+	_fade_last = a
+	_fade_n = n
+	if mat != null:
+		var b := Vector4(INF, INF, -INF, -INF)
+		for i in n:
+			b = Vector4(minf(b.x, a[i].x - 20.0), minf(b.y, a[i].y - 36.0), maxf(b.z, a[i].x + 20.0), maxf(b.w, a[i].y + 10.0))
+		mat.set_shader_parameter("fade_pts", a)
+		mat.set_shader_parameter("fade_n", n)
+		mat.set_shader_parameter("fade_bounds", b if n > 0 else Vector4.ZERO)
+
 func set_zoom(z: float) -> void:
 	zoom = z
 	mat.set_shader_parameter("sway_on", 1.0 if z >= 1.0 else 0.0)

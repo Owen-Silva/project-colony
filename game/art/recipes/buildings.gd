@@ -35,6 +35,8 @@ static func build(s, seed: int) -> void:
 	_add(s, "building/bakery", _bakery(seed), 2, 2, R2, 30)
 	_add(s, "building/weaver", _weaver(seed), 2, 2, R2, 30)
 	_add(s, "building/mason", _mason(seed), 2, 2, R2, 28)
+	for k in LIT_KINDS:
+		s.windows["building/" + k] = _window_band(s.images["building/" + k], s.origins["building/" + k])
 	var s1 := _site1(seed)
 	s.add("site/1x1", s1, _origin(1, 1, 8))
 	var s2 := _site2(seed)
@@ -47,6 +49,26 @@ static func build(s, seed: int) -> void:
 
 static func _canvas(w: int, h: int, rise: int) -> Image:
 	return Px.img(w * 32 + 2 * M, rise + h * 32 + 1)
+
+## Kinds whose windows glow at night (game/night_overlay.gd lights them; must match its LIT table).
+const LIT_KINDS := ["shelter", "house", "stone_house", "bakery"]
+
+## Bounding box of a sprite's window-glass pixels (the FIRE[2..4] glass _window paints, plus a bakery's
+## oven mouth), relative to the origin. The grade shader treats pixels of those colours inside this box
+## as emissive at night, so a tree or colonist standing in front still hides the window correctly.
+static func _window_band(im: Image, o: Vector2i) -> Rect2i:
+	var keys := [P.FIRE[2], P.FIRE[3], P.FIRE[4]]
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := Vector2i(-1, -1)
+	for y in im.get_height():
+		for x in im.get_width():
+			var c := im.get_pixel(x, y)
+			if c.a > 0.5 and (c.is_equal_approx(keys[0]) or c.is_equal_approx(keys[1]) or c.is_equal_approx(keys[2])):
+				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
+				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
+	if hi.x < 0:
+		return Rect2i()
+	return Rect2i(lo - o, hi - lo + Vector2i.ONE)
 
 static func _origin(w: int, h: int, rise: int) -> Vector2i:
 	return Vector2i(M + w * 16, rise + h * 32 - 1)
