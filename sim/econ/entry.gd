@@ -39,7 +39,7 @@ const LEVEL_MAX_NEW := 3
 const LEVEL_FILL_BP := 8000          # a level is chosen only if the gap fills 80 % of its capacity
 const PAYROLL_DAYS := 10             # founding budget = capex + 10 days of payroll
 const LOAN_SHARE_BP := 7000
-const MAX_ENTRIES := 3
+const MAX_ENTRIES := 8
 const MAX_PER_SECTOR := 2
 const MAX_EXPANSIONS := 8
 const DEPOSIT_MAX_FIRMS := 4
@@ -50,12 +50,15 @@ const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
 const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
 const STOCK_SPREAD_D := 30           # input on offer (a stock, not a flow) counts as offer / 30 units a day an entrant could buy
-const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: only builders are founded (they self-build)
+const STAFF_GATE_BP := 7500         # a sector whose producers fill under 75 % of their posts gets no entrant (blocked 3)
+const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: few non-builders are founded (builders self-build)
+const BOOKED_ENTRIES := 1            # ... one entrant a quarter besides builders
 
 var last_q := -1
 var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
 var roi := PackedInt64Array()        # per sector, expected after-tax return bp (0 = not evaluated)
-var blocked := PackedInt64Array()    # per sector, 1 = input-blocked, 2 = builders booked beyond BOOK_MAX_D days
+var blocked := PackedInt64Array()    # per sector, 1 = input-blocked, 3 = its
+                                     # producers cannot staff their posts (a new firm would only bid for the same workers)
 var hurdle := 0
 var born := 0                        # firms founded (new builds)
 var bought := 0                      # vacant assets bought back
@@ -69,6 +72,7 @@ var _capx := PackedInt64Array()     # this quarter: founding capex per sector x 
 var _crew_px := 0                    # this quarter: crews' cost per builder-hour while crews build (0 = none)
 var _in_units := PackedInt64Array()  # per sector, this quarter: output a day an entrant's inputs allow (spare input)
 var _wtp := PackedInt64Array()       # per good, this quarter: what the downstream gap could pay a unit (derived demand)
+var _unstaffed := PackedInt64Array() # per sector, this quarter: 1 = its producers fill under STAFF_GATE_BP of their posts
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -105,6 +109,8 @@ func quarter(q: int) -> void:
 	var prod_n := F.zeros(ns)
 	var build_n := F.zeros(ns)
 	var idle := F.zeros(ns)
+	var wk := F.zeros(ns)
+	var wn := F.zeros(ns)
 	var f_st: PackedInt64Array = fm.status
 	var f_kind: PackedInt64Array = fm.kind
 	var f_proj: PackedInt64Array = fm.proj
@@ -117,6 +123,10 @@ func quarter(q: int) -> void:
 		elif st == DE.FS_ACTIVE or st == DE.FS_DISTRESS or st == DE.FS_MOTHBALL:
 			prod_n[si] += 1
 			idle[si] += maxi(0, fm.cap_units(si, fm.level[fid]) - fm.rate_mu[fid] * DE.HOURS_PER_DAY / 1000)
+			if st != DE.FS_MOTHBALL:
+				for c in DE.WORK_CLS:
+					wk[si] += fm.workers_c[fid * DE.CLS_COUNT + c]
+					wn[si] += fm.want_c[fid * DE.CLS_COUNT + c]
 			if f_proj[fid] >= 0:
 				pipe[si] += fm.cap_units(si, fm.proj_lvl[fid]) - fm.cap_units(si, fm.level[fid])
 	hurdle = e.bank.rate_bp() + SPREAD_BP + (DE.BP - e.bank.credit_cond_bp()) / 10 + RISK_PREMIUM_BP 		+ F.hash_range(e.world_seed, fm.next_serial, DE.NS_FIRM_RISK, -RISK_SHIFT_BP, RISK_SHIFT_BP)
@@ -156,6 +166,10 @@ func quarter(q: int) -> void:
 				derived[gi] += gp * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
 			_pass_wtp(e, si, g, wmx[si], prod_n, build_n)
 	blocked = F.zeros(ns)
+	_unstaffed = F.zeros(ns)
+	for si in ns:
+		if wn[si] > 0 and wk[si] * DE.BP < wn[si] * STAFF_GATE_BP:
+			_unstaffed[si] = 1
 	# The builders' order book: founding into a queue of months only ties the owners' money up in a stalled site (and
 	# the founder gives up after construction.QUEUE_D days). Builders themselves self-build; with no builder firm yet
 	# every founding project gets an in-house crew, so nothing waits.
@@ -173,14 +187,20 @@ func quarter(q: int) -> void:
 	var chosen := F.zeros(ns)
 	for si in ns:
 		roi[si] = 0
+	# Rounds: every sector with a positive score gets its first entrant (best score first) before any sector gets a second,
+	# so a capital-heavy sector (housing) is not crowded out by labour-heavy ones whose 50 % markup on wages scores higher.
 	var entries := 0
+	var others := 0
 	var guard := 0
-	while entries < MAX_ENTRIES and guard < ns:
+	var rnd := 0
+	while entries < MAX_ENTRIES and guard < ns * MAX_PER_SECTOR:
 		guard += 1
 		var best := -1
 		var best_ev := PackedInt64Array()
 		for si in ns:
-			if chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
+			if chosen[si] > rnd or chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
+				continue
+			if bk and si != bsi and others >= BOOKED_ENTRIES:
 				continue
 			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, wmx[si])
 			if ev.is_empty():
@@ -191,6 +211,9 @@ func quarter(q: int) -> void:
 				best = si
 				best_ev = ev
 		if best < 0 or best_ev[0] <= 0:
+			if rnd + 1 < MAX_PER_SECTOR:
+				rnd += 1
+				continue
 			break
 		var cellk := _site(e, best, prod_n[best] + build_n[best])
 		if cellk == -2:
@@ -206,13 +229,15 @@ func quarter(q: int) -> void:
 		chosen[best] += 1
 		build_n[best] += 1
 		entries += 1
+		if best != bsi:
+			others += 1
 		# The new firm's capacity is input its downstream can count on: unblock it this quarter.
 		pipe[best] += fm.cap_units(best, int(best_ev[1]))
 		_inputs(e, pipe, idle, prod_n, build_n, bk, bsi)
 	_expansions(e, left, prod_n, tax_bp)
 
-## Input availability per sector (blocked: 1 = an input nobody makes, sells or builds; 2 = builders booked beyond
-## BOOK_MAX_D days, every sector but the builders) and _in_units: the output a day an entrant's spare input allows.
+## Input availability per sector (blocked: 1 = an input nobody makes, sells or builds; 3 = its producers are
+## understaffed; builders booked beyond BOOK_MAX_D days limit the quarter to BOOKED_ENTRIES non-builders) and _in_units: the output a day an entrant's spare input allows.
 ## Spare input = the unsold flow (supply EMA over sales EMA), idle producer capacity, the pipeline (PIPELINE_SEEN_BP)
 ## and a stock on offer spread over STOCK_SPREAD_D days.
 func _inputs(e, pipe: PackedInt64Array, idle: PackedInt64Array, prod_n: PackedInt64Array, build_n: PackedInt64Array,
@@ -233,7 +258,7 @@ func _inputs(e, pipe: PackedInt64Array, idle: PackedInt64Array, prod_n: PackedIn
 			if sj >= 0:
 				spare += pipe[sj] * PIPELINE_SEEN_BP / DE.BP + idle[sj]
 			_in_units[si] = mini(_in_units[si], spare * 1000 / maxi(1, fm.s_in_mu[si * DE.MAX_INPUTS + k]))
-		blocked[si] = 1 if ib else (2 if bk and si != bsi else 0)
+		blocked[si] = 1 if ib else (3 if _unstaffed[si] != 0 else 0)
 
 ## Derived demand (model 7.1): what sector si (making good g, its gap open) could pay per unit of each input and still
 ## cover its wages, its other inputs at market and its capital charge (depreciation + the hurdle on a level-1 build):
