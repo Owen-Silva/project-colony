@@ -11,7 +11,9 @@ extends "res://sim/econ/econ_module.gd"
 ## (gov.receive) and the state pays the delivered share of the price (GOV -> firm CONTRACT_PAY; unpaid = arrears,
 ## owed until paid). Build: construction.post(ACC_GOV, ...) + construction.assign(pid, fid): the firm's crew works
 ## the project (L3 must not also bill the owner for builder-hours of an assigned project; the contractor buys the
-## materials, they are in its price); pay = ADVANCE_BP at award, the rest pro rata to construction.status(pid).done_h.
+## materials, they are in its price); pay = ADVANCE_BP at award, the rest pro rata to construction.status(pid).done_mh
+## (the last builder-hour is paid when the building stands). The builder-hours owed count in backlog(fid), so the
+## builder keeps its "constr" output back for the project.
 ## Late: LATE_FEE_BP of the price per day (firm -> GOV CONTRACT_PENALTY, up to LATE_CAP_BP); FAIL_AFTER_DAYS late
 ## (or the contractor closes) = failed: the unfinished part is re-tendered with the unspent budget, the failed firm
 ## excluded. Reputation per founding serial: +REP_ON_TIME on time, -REP_LATE when late, -REP_FAIL on failure.
@@ -169,6 +171,7 @@ func _award(it: Dictionary, fid: int, cause: int) -> String:
 		var s: Dictionary = it.spec
 		var wh := int(e.construction.work_hours_for(s.bkind, 1))
 		it.pid = int(e.construction.post(DE.ACC_GOV, s.bkind, int(s.cell), wh, e.construction.materials_for(s.bkind, 1)))
+		it["work_h"] = maxi(1, wh)
 		e.construction.assign(int(it.pid), fid)
 	_bl_dirty = true
 	e.news.log(DE.NewsKind.CONTRACT_AWARDED, int(it.cid), cause, 0, fid, int(it.price))
@@ -189,7 +192,8 @@ func set_auto_award(on: bool, mode: String, cause: int = DE.Cause.PLAYER) -> voi
 
 ## Deterministic bids from every eligible firm. Supply: active producers of the good that can deliver the quantity
 ## in time (stock + capacity x days - backlog). Build: active builder firms whose free builder-days fit the work.
-## Price = cost x (1 + margin); margin falls from MARGIN_MAX_BP (no spare capacity) to MARGIN_MIN_BP (all idle).
+## Price = cost x (1 + margin), cost = units x unit cost (build: builder-hours x unit cost + materials at market);
+## margin falls from MARGIN_MAX_BP (no spare capacity) to MARGIN_MIN_BP (all idle).
 func _bids(it: Dictionary) -> Array:
 	var e = econ()
 	var fi = e.firms
@@ -201,10 +205,8 @@ func _bids(it: Dictionary) -> Array:
 	var cost := 0
 	if int(it.kind) == 1:
 		wh = int(e.construction.work_hours_for(s.bkind, 1))
-		cost = int(e.construction.cost_estimate(s.bkind, 1))
-		if cost <= 0:
-			for pair in e.construction.materials_for(s.bkind, 1):
-				cost += e.market.price(int(pair[0])) * int(pair[1])
+		for pair in e.construction.materials_for(s.bkind, 1):
+			cost += e.market.price(int(pair[0])) * int(pair[1])
 	for fid in int(fi.n):
 		if fi.status[fid] != DE.FS_ACTIVE or fid == int(it.excl) or fi.out_good(fid) != g:
 			continue
@@ -325,10 +327,12 @@ func _work(e, it: Dictionary, today: int) -> void:
 		if ps.is_empty() or String(ps.get("state", "")) in ["cancelled", "failed"]:
 			_fail(e, it, today, DE.Cause.CONTRACT)
 			return
-		it.delivered = mini(int(ps.get("done_h", 0)), maxi(1, int(ps.get("work_h", 1))))
-		it["work_h"] = maxi(1, int(ps.get("work_h", 1)))
+		var wh := maxi(1, int(ps.get("work_h", 1)))
+		it["work_h"] = wh
 		if String(ps.get("state", "")) == "done":
-			it.delivered = int(it.work_h)
+			it.delivered = wh
+		else:
+			it.delivered = mini(int(ps.get("done_mh", 0)) / 1000, wh - 1)
 	if _complete(it) or today <= int(it.due_d):
 		return
 	if not bool(it.late):
@@ -459,8 +463,9 @@ func _rebuild_backlog() -> void:
 	var n := int(econ().firms.n)
 	_bl = F.zeros(maxi(1, n))
 	for it in items:
-		if it.state == "awarded" and int(it.kind) == 0 and int(it.fid) >= 0 and int(it.fid) < n:
-			_bl[int(it.fid)] += maxi(0, int(it.spec.qty) - int(it.delivered))
+		if it.state == "awarded" and int(it.fid) >= 0 and int(it.fid) < n:
+			var owe := int(it.spec.qty) if int(it.kind) == 0 else int(it.get("work_h", 0))
+			_bl[int(it.fid)] += maxi(0, owe - int(it.delivered))
 	_bl_dirty = false
 
 # --- Save / snapshot -----------------------------------------------------------------------------------------------
@@ -510,7 +515,8 @@ func snapshot_part() -> Dictionary:
 ## "qty": units (supply), "days": deadline in days, "bkind": building kind String (build), "cell": int (build, -1 = any)}.
 const KINDS := ["supply", "build"]
 
-## Units firm fid still owes on its awarded supply contracts (firms add it to planned output).
+## Units firm fid still owes on its awarded contracts (firms add it to planned output and keep it back from the
+## market): supply units, or builder-hours ("constr" units) of build contracts.
 func backlog(fid: int) -> int:
 	if _bl_dirty:
 		_rebuild_backlog()
