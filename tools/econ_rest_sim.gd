@@ -13,7 +13,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
 
-var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "quiet": false, "out": ""}
+var opt := {"seeds": [1], "years": 5, "policy": "hands_off", "pop": 2000, "quiet": false, "out": "", "diag": 0}
 
 func _init() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -30,7 +30,7 @@ func _init() -> void:
 					for x in s.split(","):
 						out.append(int(x))
 				opt.seeds = out
-			"years", "pop":
+			"years", "pop", "diag":
 				opt[kv[0]] = int(kv[1])
 			"policy", "out":
 				opt[kv[0]] = kv[1]
@@ -108,13 +108,15 @@ func _run(seed: int) -> int:
 	var worst_fall_y := 0
 	var tot := {}
 	var exch_open_y := -1
+	var d_open := {}      # --diag: fid -> 1 founded (building) / 2 built
+	var d_death := {}     # --diag: "built|building/sector/cause" -> deaths since the last dump
 	for y in int(opt.years):
 		var yt := {}
 		for hr in DE.HOURS_PER_YEAR:
 			e.hour(host)
 			for rec in e.news.since(seq):
 				var k: int = int(rec.kind)
-				seq = maxi(seq, int(rec.seq))
+				seq = maxi(seq, int(rec.seq) + 1)     # since(s) returns seq >= s: never re-read the last record
 				if k in tally_kinds:
 					var key := k
 					if k == K.POLICY_CHANGE:
@@ -122,7 +124,16 @@ func _run(seed: int) -> int:
 							continue
 					yt[key] = int(yt.get(key, 0)) + 1
 					tot[key] = int(tot.get(key, 0)) + 1
+				if k == K.FIRM_OPEN:
+					d_open[int(rec.subject)] = 1
+				elif k == K.FIRM_EXPAND and int(rec.a) == 0:
+					d_open[int(rec.subject)] = 2
 				if k == K.FIRM_BANKRUPT:
+					var stage: String = "built" if int(d_open.get(int(rec.subject), 2)) == 2 else "building"
+					var dk := "%s/%s/%s" % [stage, DE.SECTORS[int(rec.a)].kind if int(rec.a) >= 0 else "?",
+						DE.CAUSE_IDS[int(rec.cause)] if int(rec.cause) < DE.CAUSE_COUNT else str(rec.cause)]
+					d_death[dk] = int(d_death.get(dk, 0)) + 1
+					d_open.erase(int(rec.subject))
 					var cn: String = DE.CAUSE_IDS[int(rec.cause)] if int(rec.cause) < DE.CAUSE_COUNT else str(rec.cause)
 					bk_cause[cn] = int(bk_cause.get(cn, 0)) + 1
 				if k in [K.RECESSION, K.FIN_CRISIS, K.RECOVERY, K.INFLATION, K.DEFLATION]:
@@ -151,6 +162,9 @@ func _run(seed: int) -> int:
 			int(yt.get(K.CONTRACT_AWARDED, 0)), int(yt.get(K.CONTRACT_DONE, 0)), int(yt.get(K.CONTRACT_FAILED, 0)),
 			int(yt.get(K.POLICY_CHANGE, 0)), e.inv_fail]
 		lines.append(row)
+		if int(opt.diag) > 0 and ((y + 1) % int(opt.diag) == 0 or y < 3):
+			_diag(e, y + 1, d_death)
+			d_death.clear()
 		if not opt.quiet:
 			print(row)
 	var fails: int = e.inv_fail + (0 if e.check_invariants().is_empty() else 1)
@@ -173,3 +187,99 @@ func _run(seed: int) -> int:
 		if f != null:
 			f.store_string("\n".join(lines) + "\n")
 	return fails
+
+## --diag=N: a compact dump of the economy's state every N years (and years 1..3): labour per class, firms per sector
+## and status, deaths since the last dump (stage / sector / cause), goods (price, shortage, flows, demand by category),
+## money by holder, satisfaction, construction.
+func _diag(e, y: int, deaths: Dictionary) -> void:
+	var hh = e.households
+	var lb = e.labor
+	var lg = e.ledger
+	var m = e.market
+	var fm = e.firms
+	var s := "D y=%d L" % y
+	for c in DE.WORK_CLS:
+		s += " c%d pop=%d lf=%d emp=%d part=%d pub=%d vac=%d w=%d" % [c, hh.pop(c), hh.lf(c), hh.emp(c), int(hh.part_bp[c]),
+			lb.workers_at(DE.ACC_GOV, c), int(lb.vac_c[c]), lb.wage(c)]
+	s += " own_pop=%d" % hh.pop(DE.Cls.OWN)
+	print(s)
+	var sat := "D y=%d SAT" % y
+	for c in DE.CLS_COUNT:
+		sat += " c%d=" % c
+		for t in DE.TIERS:
+			sat += "%d%s" % [int(hh.sat[c * DE.TIERS + t]), "/" if t < DE.TIERS - 1 else ""]
+	print(sat)
+	var per := {}
+	for fid in fm.n:
+		var st: int = fm.status[fid]
+		if st == DE.FS_FREE:
+			continue
+		var k: String = DE.SECTORS[int(fm.kind[fid])].kind
+		if not per.has(k):
+			per[k] = [0, 0, 0, 0, 0, 0, 0, 0]
+		var r: Array = per[k]
+		r[st] += 1
+		for c in DE.WORK_CLS:
+			r[6] += int(fm.workers_c[fid * DE.CLS_COUNT + c])
+			r[7] += int(fm.want_c[fid * DE.CLS_COUNT + c])
+	var fs := "D y=%d FIRMS(bld/act/mth/dis/liq wk/want)" % y
+	var ks: Array = per.keys()
+	ks.sort()
+	for k in ks:
+		var r: Array = per[k]
+		fs += " %s=%d/%d/%d/%d/%d %d/%d" % [k, r[1], r[2], r[3], r[4], r[5], r[6], r[7]]
+	print(fs)
+	var ds := "D y=%d DEATHS" % y
+	var dk: Array = deaths.keys()
+	dk.sort()
+	for k in dk:
+		ds += " %s=%d" % [k, deaths[k]]
+	print(ds)
+	var gs := "D y=%d GOODS(p short sold/d sup/d offer dem:hh/in/con/gov)" % y
+	for g in DE.G:
+		var dsum := 0
+		for k in DE.CAT_COUNT:
+			dsum += int(m.dem_cat[g * DE.CAT_COUNT + k])
+		if dsum == 0 and int(m.supply_ema[g]) == 0 and m.supply(g) == 0:
+			continue
+		gs += " %s=%d %d %d %d %d %d/%d/%d/%d" % [DE.GOOD_IDS[g], int(m.prices[g]), int(m.short_bp[g]), int(m.sales_ema[g]),
+			int(m.supply_ema[g]), m.supply(g), int(m.dem_cat[g * DE.CAT_COUNT]), int(m.dem_cat[g * DE.CAT_COUNT + 1]),
+			int(m.dem_cat[g * DE.CAT_COUNT + 2]), int(m.dem_cat[g * DE.CAT_COUNT + 3])]
+	print(gs)
+	var fb := 0
+	var fl := 0
+	for fid in fm.n:
+		if fm.status[fid] != DE.FS_FREE:
+			fb += lg.bal(DE.ACC_FIRM + fid)
+			fl += lg.loan(DE.ACC_FIRM + fid)
+	var ms := "D y=%d MONEY hh=" % y
+	for c in DE.CLS_COUNT:
+		ms += "%d%s" % [lg.bal(DE.ACC_HH + c), "/" if c < DE.CLS_COUNT - 1 else ""]
+	ms += " firms=%d firm_loans=%d gov=%d gov_loan=%d bank=%d foreign=%d retail_bp=%d" % [fb, fl, lg.bal(DE.ACC_GOV),
+		lg.loan(DE.ACC_GOV), lg.bal(DE.ACC_BANK), lg.bal(DE.ACC_FOREIGN), int(m.retail_bp)]
+	print(ms)
+	var fls := "D y=%d FLOWS(last year)" % y
+	for t in DE.TAG_COUNT:
+		var x: int = lg.flow(t, DE.PER_PREV_YEAR)
+		if x != 0:
+			fls += " %s=%d" % [DE.TAG_IDS[t], x]
+	print(fls)
+	var live := 0
+	var crew := 0
+	var pj := "D y=%d PROJ(kind work_h done_h mat_bp crew idle_h)" % y
+	for p in e.construction.projects:
+		if String(p.state) != "done" and String(p.state) != "cancelled":
+			live += 1
+			crew += int(p.crew)
+			if live <= 12:
+				pj += " %s %d %d %d %d %d" % [String(p.kind), int(p.work_h), int(p.done_mh) / 1000, e.construction._mat_frac(p),
+					int(p.crew), e.h - int(p.last_h)]
+	print(pj)
+	var en := "D y=%d ENTRY(gap roi blocked)" % y
+	for si in DE.SECTORS.size():
+		if int(e.entry.gap[si]) != 0 or int(e.entry.roi[si]) != 0:
+			en += " %s=%d/%d/%d" % [DE.SECTORS[si].kind, int(e.entry.gap[si]), int(e.entry.roi[si]), int(e.entry.blocked[si])]
+	print(en)
+	print("D y=%d BUILD live=%d crew=%d crew_h_last=%d entry_born=%d bought=%d expanded=%d no_site=%d hurdle=%d" % [y, live,
+		crew, int(e.construction.crew_h_last), int(e.entry.born), int(e.entry.bought), int(e.entry.expanded),
+		int(e.entry.no_site), int(e.entry.hurdle)])

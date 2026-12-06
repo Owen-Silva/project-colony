@@ -181,6 +181,13 @@ func day_close(_d: int) -> void:
 			dep += w[c]
 		var total: int = mini(F.muldiv(dep, dr, DE.BP * DE.YEAR_DAYS), income)
 		if total > 0 and dep > 0:
+			# Weights only matter relative to each other: scale them so total x weight stays inside int64 (deposits
+			# reach 1e12+ mills after decades of inflation; alloc_largest_remainder multiplies them by total).
+			var sh := 0
+			while (dep >> sh) > 1 and (dep >> sh) > (1 << 62) / total:
+				sh += 1
+			for c in DE.CLS_COUNT:
+				w[c] = w[c] >> sh
 			var split := F.alloc_largest_remainder(total, w)
 			for c in DE.CLS_COUNT:
 				if split[c] > 0:
