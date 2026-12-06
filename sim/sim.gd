@@ -9,6 +9,7 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
 
 var seed: int = 0
 var tick: int = 0
@@ -51,6 +52,7 @@ var attack_id: int = 0                    # preferred target creature (0 = neare
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
 var explored := {}                        # chunk key -> true (map view)
 var creatures                             # sim/creatures.gd
+var army                                  # stage 5: sim/army/army.gd (unit rows, squads); empty = ~0 cost
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 
@@ -109,6 +111,9 @@ func _reset_survival() -> void:
 	game_over = false
 	explored = {}
 	creatures = Creatures.new()
+	army = Army.new()   # stage 5: fresh army, bound to this world (new_game and from_dict)
+	army.attach(self)
+	army.sim = null    # no Sim <-> Army RefCounted cycle (it would leak every Sim); tick(self) rebinds it
 	events.clear()
 
 static func _rng_seed(s: int) -> int:
@@ -279,6 +284,10 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
+			var e: String = army.apply_command(cmd)
+			if e != "":
+				event("Can't order that: %s." % e)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -309,6 +318,8 @@ func step() -> void:
 	colony.storm_now = storm_t > 0
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
+	army.tick(self)     # stage 5: returns at once with no unit rows
+	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	colony.step(tick)
 	if tick % 15 == 0:
 		_reveal()
@@ -938,7 +949,11 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)]
+		JSON.stringify(pack, "", true)] + _army_state()
+
+## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
+func _army_state() -> Array:
+	return [army.canonical()] if army != null and (army.live > 0 or army.squads.n > 0) else []
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -959,7 +974,7 @@ func to_dict() -> Dictionary:
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
-	}
+	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {})   # stage 5: optional key
 
 func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
@@ -980,7 +995,7 @@ func from_dict(d: Dictionary) -> void:
 		var cmd: Dictionary = c.duplicate()
 		cmd["tick"] = int(cmd.get("tick", 0))
 		for k in ["dx", "dy", "value", "x", "y", "id", "n", "storage_id", "x2", "y2"]:   # (bools like "on" survive JSON)
-			if cmd.has(k):
+			if cmd.has(k) and typeof(cmd[k]) != TYPE_ARRAY:   # stage 5: squad_set "rally" value is an [x, y] array
 				cmd[k] = int(cmd[k])
 		_queue.append(cmd)
 	difficulty = int(d.get("difficulty", Defs.Difficulty.CHILL))
@@ -1025,4 +1040,6 @@ func from_dict(d: Dictionary) -> void:
 			var r := Defs.res_index(k)
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
+	if typeof(d.get("army")) == TYPE_DICTIONARY:   # stage 5: optional (older saves have no army)
+		army.from_dict(d["army"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
