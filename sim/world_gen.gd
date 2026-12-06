@@ -17,6 +17,7 @@ var _polar := FastNoiseLite.new()
 var _radius: float
 var _salt_cell: int
 var _salt_tile: int
+var _salt_dep: int
 
 func _init(world_seed: int) -> void:
 	seed = world_seed
@@ -27,6 +28,7 @@ func _init(world_seed: int) -> void:
 	_setup(_river, 2, 1.0 / 260.0, 2)
 	_setup(_moist, 3, 1.0 / 70.0, 3)
 	_setup(_polar, 4, 1.0 / 40.0, 2)
+	_salt_dep = _mix(seed, 7)
 
 func _setup(n: FastNoiseLite, salt: int, freq: float, octaves: int) -> void:
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -133,3 +135,60 @@ func _classify(px: float, pz: float, y: int, polar_depth: int) -> int:
 	if _moist.get_noise_3d(px, pz, fy) > 0.12:
 		return T.FOREST
 	return T.GRASS
+
+# --- Ore deposits (a separate layer; terrain output above is untouched) -----------------------
+## Chance (per 100) that a deposit cell holds a deposit, by the terrain at its centre.
+const DEP_P_ROCK := 45        # centre on generated ROCK (hill tops)
+const DEP_P_EDGE := 30        # centre on grass/forest/bush/boulder with ROCK or MOUNTAIN 6 tiles away
+const DEP_P_PLAIN := 15       # centre on grass/forest/bush/boulder elsewhere
+const DEP_MIN_TILES := 8
+
+## The deposit of one DEPOSIT_CELL x DEPOSIT_CELL cell, or {} if none. Pure function of
+## (seed, cell). ccx wraps modulo WORLD_W / DEPOSIT_CELL; ccy outside the world gives {}.
+## Uses generated terrain only (player edits never move or remove a deposit).
+## {id, kind (Defs.Deposit), cx, cy (centre tile, wrapped), tiles: Array[Vector2i] (row-major), amount}
+func deposit_cell(ccx: int, ccy: int) -> Dictionary:
+	var c := Defs.DEPOSIT_CELL
+	var cw := Defs.WORLD_W / c
+	if ccy < 0 or ccy >= Defs.WORLD_H / c:
+		return {}
+	var wcx := posmod(ccx, cw)
+	var h := _ihash(wcx, ccy, _salt_dep)
+	var cx := wcx * c + 3 + h % 10
+	var cy := ccy * c + 3 + (h / 10) % 10
+	var roll := (h / 100) % 100
+	var ct := terrain_at(cx, cy)
+	if ct == T.ROCK:
+		if roll >= DEP_P_ROCK:
+			return {}
+	elif ct == T.GRASS or ct == T.FOREST or ct == T.BUSH or ct == T.BOULDER:
+		if roll >= maxi(DEP_P_EDGE, DEP_P_PLAIN):
+			return {}
+		if roll >= mini(DEP_P_EDGE, DEP_P_PLAIN):
+			var hilly := false
+			for o in [Vector2i(-6, 0), Vector2i(6, 0), Vector2i(0, -6), Vector2i(0, 6)]:
+				var pt := terrain_at(cx + o.x, cy + o.y)
+				if pt == T.ROCK or pt == T.MOUNTAIN:
+					hilly = true
+					break
+			var p := DEP_P_EDGE if hilly else DEP_P_PLAIN
+			if roll >= p:
+				return {}
+	else:
+		return {}
+	var kind: int = Defs.Deposit.COAL if (h / 10000) % 100 < 55 else Defs.Deposit.IRON
+	var r := 2 + (h / 1000000) % 2
+	var tiles: Array[Vector2i] = []
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy > r * r + 1:
+				continue
+			var t := terrain_at(cx + dx, cy + dy)
+			if t == T.GRASS or t == T.FOREST or t == T.ROCK or t == T.BUSH or t == T.BOULDER:
+				tiles.append(Vector2i(posmod(cx + dx, Defs.WORLD_W), cy + dy))
+	if tiles.size() < DEP_MIN_TILES:
+		return {}
+	var h2 := _ihash(h & 0xffff, h >> 16, _salt_dep)
+	var amount: int = int(Defs.DEPOSIT_AMOUNT[kind]) + h2 % (int(Defs.DEPOSIT_AMOUNT_VAR[kind]) + 1)
+	return {"id": ccy * cw + wcx, "kind": kind, "cx": posmod(cx, Defs.WORLD_W), "cy": cy,
+		"tiles": tiles, "amount": amount}

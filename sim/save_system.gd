@@ -14,7 +14,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 
 const SAVE_FORMAT := "project-colony-save"
-const SAVE_VERSION := 4
+const SAVE_VERSION := 5
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
@@ -68,6 +68,10 @@ static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 		var s4: Dictionary = d["sim"]
 		s4["pack"] = {}
 		d["version"] = 4
+	if from_version < 5:
+		# v4 had no stage 3: Colony.from_dict starts the tech tree empty, with no roads, nothing mined
+		# and auto-assign off; the 4 new resources pad in as zeros (like v3 -> v4).
+		d["version"] = 5
 	return d
 
 static func save_file(path: String, sim, settings_version: int) -> String:
