@@ -143,7 +143,17 @@ func _input(e: InputEvent) -> void:
 func _left_press(sp: Vector2, shift: bool) -> bool:
 	if main.creature_at(sp) != 0:
 		return false                      # fighting first
-	var id := colonist_at(sp)
+	# What main's held left would act on here (own building / gatherable tile in reach) keeps priority over
+	# a colonist standing in front of it (existing controls unchanged); Shift-click always selects.
+	var t: Vector2i = main.screen_to_tile(sp)
+	var bid: int = main.building_at(t)
+	var in_reach: bool = main._dist(t) <= main.break_reach()
+	var gather_here: bool = Defs.GATHER.has(sim.world.tile(t.x, t.y)) and in_reach
+	var hold_acts := gather_here
+	if bid != 0:
+		var b = sim.colony.building(bid)
+		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(t) <= main.BREAK_REACH
+	var id := colonist_at(sp) if (shift or not hold_acts) else 0
 	if id != 0:
 		if shift and selected.has(id):
 			selected.erase(id)
@@ -153,11 +163,10 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 			selected[id] = true
 		return true
 	# Not a colonist: main does its normal left press (swing / break / take down); a drag from here boxes.
-	var t: Vector2i = main.screen_to_tile(sp)
 	_lpress = sp
 	_lshift = shift
 	_boxing = false
-	_lground = main.building_at(t) == 0 and not (Defs.GATHER.has(sim.world.tile(t.x, t.y)) and main._dist(t) <= main.break_reach())
+	_lground = bid == 0 and not gather_here
 	return false
 
 func _box_allowed() -> bool:

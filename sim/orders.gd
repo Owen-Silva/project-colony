@@ -346,7 +346,8 @@ func unreachable(c, a: Dictionary) -> void:
 			if mine:
 				var ar = areas.get(int(o.area))
 				if ar != null:
-					ar.left.erase(int(t.t))
+					_drop_cluster(ar, int(t.t))
+					c._event("Part of that work area can't be reached")
 		"gather":
 			if mine or k == "wander":          # the target, or the spot to wait by it
 				_done(o)
@@ -359,6 +360,31 @@ func unreachable(c, a: Dictionary) -> void:
 			if k == "wander":
 				o.k = "hold"
 				o.spot = Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
+
+## One failed path to an area tile drops every listed tile 8-connected to it (the same patch: past the same
+## river or wall, or beyond the path search), so an unreachable patch costs ONE failed search, not one per tile.
+static func _drop_cluster(ar: Dictionary, tk: int) -> void:
+	var listed := {}
+	for k in ar.left:
+		listed[k] = true
+	var gone := {tk: true}
+	var todo: Array = [tk]
+	while not todo.is_empty():
+		var p := Defs.key_tile(todo.pop_back())
+		for oy in range(-1, 2):
+			for ox in range(-1, 2):
+				var y := p.y + oy
+				if y < 0 or y >= Defs.WORLD_H:
+					continue
+				var n := Defs.tkey(p.x + ox, y)
+				if listed.has(n) and not gone.has(n):
+					gone[n] = true
+					todo.append(n)
+	var keep: Array = []
+	for k in ar.left:
+		if not gone.has(k):
+			keep.append(k)
+	ar.left = keep
 
 # --- Spots ------------------------------------------------------------------------------------------
 
