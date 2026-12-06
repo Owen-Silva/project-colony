@@ -1,0 +1,225 @@
+extends "res://sim/army/units.gd"
+## Combat maths (model 5.2-5.6), exact and integer: every attack deals its EXPECTED damage (hit chance x
+## damage x counters x armour x situation), never a roll. Damage carries a 1/1024 milli-hp remainder per
+## target, so remainders never lose hp. No one-shots: one hit takes at most HIT_CAP_PCT of max hp, and the
+## combined multiplier never falls under MULT_FLOOR, so a weaker unit always does real damage back.
+## This file extends units.gd and army.gd extends the morale layer on top: one object owns the rows, so the
+## hot loops read them as members (a call into another object costs ~0.3 us per array read in GDScript).
+
+const Defs = preload("res://sim/defs.gd")
+const Los = preload("res://sim/army/los.gd")
+
+var now := 0                   # current tick (set at the top of Army.tick)
+var los                        # sim/army/los.gd (terrain reads)
+var spatial                    # sim/army/spatial.gd (units, 8-tile cells)
+var squads                     # sim/army/squads.gd
+var sim = null                 # the Sim (hero, difficulty, events); null in the arena harness
+var difficulty := 1            # Defs.Difficulty
+var env_sight_pct := 100       # night / storm cut sight ...
+var env_ranged_hit := 0        # ... and ranged accuracy (bp)
+var hero_frac := 0             # damage remainder on the hero (1/1024 milli-hp)
+var fx := PackedInt32Array()   # view-only ring of recent hits: [tick, attacker, target, milli] x FX_RING
+var fx_head := 0
+var log_why: Array = []        # recent causes (dicts) for Army.why() and news; bounded, view/report only
+var _qbuf := PackedInt32Array()
+const FX_RING := 256
+
+## The damage of one attack in 1/1024 milli-hp. Pure; the order of operations is part of the spec:
+##   m = counter% x 10  -> x 100 / (100 + armour_eff)  -> x mult / 1000  -> at least MULT_FLOOR
+##   q = dmg_milli x 1024 x hit / 10000 x m / 1000, capped at HIT_CAP_PCT of the target's max hp.
+static func damage_q(dmg_milli: int, hit_bp: int, counter_pct: int, armour_eff: int, mult: int, target_hpmax: int) -> int:
+	var m := counter_pct * 10
+	m = m * 100 / (100 + maxi(0, armour_eff))
+	m = m * mult / 1000
+	if m < AD.MULT_FLOOR:
+		m = AD.MULT_FLOOR
+	var q := (dmg_milli << AD.FRAC_BITS) * hit_bp / 10000
+	q = q * m / 1000
+	var cap := (target_hpmax * AD.HIT_CAP_PCT / 100) << AD.FRAC_BITS
+	return mini(q, cap)
+
+## Effective reach of u (SUB) against a target at elevation ev: range + high-ground bonus, cut by night/weather
+## for ranged units (never under melee reach).
+func reach_of(u: int, ev: int) -> int:
+	var r := rng[u]
+	if (flags[u] & AD.F_RANGED) != 0:
+		var de := elev[u] - ev
+		if de > 0:
+			r += de * AD.ELEV_RANGE
+		r = r * env_sight_pct / 100
+		var mr := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
+		if r < mr:
+			r = mr
+	return r
+
+## Hit chance (bp) and situational multiplier (per mille) of u striking v right now. Returns [hit, mult, flags]
+## where flags bit 1 = rear, 2 = ambush, 4 = charge. `fallback` = a ranged unit striking in melee.
+func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
+	var ranged := (flags[u] & AD.F_RANGED) != 0 and not fallback
+	var cu := cls[u]
+	var cv := cls[v]
+	var hit := hitb[u] + rank[u] * AD.RANK_HIT
+	var mult := 1000
+	var fl := 0
+	var dux := Defs.wrap_delta_sub(x[u], x[v])
+	var duy := y[u] - y[v]
+	var rel := (Los.dir8(dux, duy) - face[v]) & 7
+	var rear := rel >= 3 and rel <= 5
+	var front := rel <= 1 or rel == 7
+	var de := elev[u] - elev[v]
+	if ranged:
+		var dist_t := AD.isqrt(d2) >> 8
+		var half := (rng[u] >> 8) / 2
+		if dist_t > half:
+			hit -= (dist_t - half) * AD.FALLOFF_HIT
+		hit -= los.cover(x[u], y[u], x[v], y[v])
+		if mvt[v] > 0:
+			hit -= AD.MOVING_HIT
+		hit += de * AD.ELEV_HIT
+		hit -= env_ranged_hit
+		var sv := squad[v]
+		if sv >= 0:
+			hit += int(AD.FORMS[squads.form[sv]].def_hit)
+	else:
+		if de < 0:
+			for i in -de:
+				mult = mult * AD.ELEV_MELEE_PCT / 100
+		elif de > 0:
+			hit += de * (AD.ELEV_HIT / 2)
+	if supp[u] >= AD.SUPP_SUPPRESSED:
+		hit -= AD.SUPP_HIT
+	if rear:
+		hit += AD.REAR_HIT
+		fl |= 1
+	hit -= fat[u] * AD.FATIGUE_HIT / AD.FATIGUE_MAX
+	hit -= int(AD.WOUND_HIT[wound(u)])
+	var su := squad[u]
+	if su >= 0:
+		hit += int(AD.FORMS[squads.form[su]].att_hit)
+	# Spears standing against cavalry in their front arc: a braced pike wall (no charge, spear hits better).
+	if cu == AD.Cls.CAVALRY and cv == AD.Cls.SPEAR and front and mvt[v] == 0:
+		hit -= AD.BRACE_HIT
+	elif (flags[u] & AD.F_CHARGE) != 0 and not ranged and run[u] >= AD.CHARGE_RUN:
+		mult = mult * AD.CHARGE_PCT / 100
+		fl |= 4
+	if cu == AD.Cls.SPEAR and cv == AD.Cls.CAVALRY and mvt[u] == 0:
+		hit += AD.BRACE_HIT
+	if aware[v] < now:
+		hit += AD.AMBUSH_HIT
+		mult = mult * AD.AMBUSH_PCT / 100
+		fl |= 2
+	hit = clampi(hit, AD.HIT_MIN, AD.HIT_MAX)
+	var out := _qbuf
+	if out.size() < 3:
+		out.resize(3)
+	out[0] = hit
+	out[1] = mult
+	out[2] = fl
+	return out
+
+## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
+func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+	var terms := strike_terms(u, v, d2, fallback)
+	var hit := terms[0]
+	var mult := terms[1]
+	var fl := terms[2]
+	var dm := dmg[u] * AD.MILLI
+	if fallback:
+		dm = dm * AD.MELEE_FALLBACK_PCT / 100
+	var q := damage_q(dm, hit, AD.counter(cls[u], cls[v]), arm[v] - pen[u], mult, hpmax[v])
+	var tot := q + hpf[v]
+	var lost := tot >> AD.FRAC_BITS
+	hpf[v] = tot & ((1 << AD.FRAC_BITS) - 1)
+	hp[v] -= lost
+	ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])
+	fired[u] = now
+	run[u] = 0
+	face[u] = Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
+	var ranged := (flags[u] & AD.F_RANGED) != 0 and not fallback
+	if ranged:
+		if ammomax[u] > 0:
+			ammo[u] -= 1
+		if sps[u] > 0:
+			_suppress(v, sps[u])
+	if (fl & 1) != 0:
+		flank_t[v] = now
+	var sv := squad[v]
+	if (fl & 2) != 0 and sv >= 0:
+		squads.add_shock(sv, AD.AMBUSH_SHOCK)
+		_alert_squad(sv)
+		_why("ambush", sv, AD.AMBUSH_SHOCK, "squad %d struck from concealment" % sv)
+	elif (fl & 4) != 0 and sv >= 0:
+		squads.add_shock(sv, AD.CHARGE_SHOCK)
+	aware[v] = now + AD.AWARE_TICKS
+	_fx(u, v, lost)
+	if hp[v] <= 0:
+		xp[u] += 10
+		_down(v, u)
+
+## Strike a wall piece at tile (tx, ty) through the walls hook (breaching). Same maths with struct multiplier.
+func strike_wall(u: int, tx: int, ty: int) -> void:
+	var w = los.walls
+	if w == null:
+		return
+	var a := int(w.armour_at(tx, ty))
+	var hm := int(w.hpmax_at(tx, ty))
+	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
+	w.damage(tx, ty, q >> AD.FRAC_BITS)
+	ready[u] = maxi(ready[u], now) + cdmax[u]
+	fired[u] = now
+
+## u hits the hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
+func strike_hero(u: int) -> void:
+	if sim == null:
+		return
+	var q := damage_q(dmg[u] * AD.MILLI, clampi(hitb[u] + rank[u] * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX),
+		AD.counter(cls[u], AD.Cls.BLADE), -pen[u], 1000, Defs.HERO_HP * AD.MILLI)
+	hero_frac += q
+	var whole := hero_frac / (AD.MILLI << AD.FRAC_BITS)
+	hero_frac -= whole * (AD.MILLI << AD.FRAC_BITS)
+	ready[u] = maxi(ready[u], now) + cdmax[u]
+	fired[u] = now
+	if whole > 0:
+		sim.hurt_hero(whole, "a %s" % String(AD.UNITS[kind[u]].id).replace("_", " "))
+
+func _suppress(v: int, amount: int) -> void:
+	var sv := squad[v]
+	var pct := 100 if sv < 0 else int(AD.FORMS[squads.form[sv]].supp_pct)
+	var add := amount * pct / 100
+	if add <= 0:
+		return
+	var fv := faction[v]
+	var cnt: int = spatial.query(x[v], y[v], 1, _sbuf)
+	var r2 := AD.SUPP_RADIUS * AD.SUPP_RADIUS
+	for i in cnt:
+		var w := _sbuf[i]
+		if faction[w] != fv or state[w] == AD.St.DOWNED:
+			continue
+		var dx := Defs.wrap_delta_sub(x[w], x[v])
+		var dy := y[w] - y[v]
+		if dx * dx + dy * dy <= r2:
+			supp[w] = mini(AD.SUPP_MAX, supp[w] + add)
+var _sbuf := PackedInt32Array()
+
+func _alert_squad(sq: int) -> void:
+	var mem: PackedInt32Array = squads.members[sq]
+	var until := now + AD.AWARE_TICKS
+	for w in mem:
+		if aware[w] < until:
+			aware[w] = until
+
+func _fx(u: int, v: int, milli: int) -> void:
+	if fx.size() < FX_RING * 4:
+		fx.resize(FX_RING * 4)
+	var i := (fx_head % FX_RING) * 4
+	fx[i] = now; fx[i + 1] = u; fx[i + 2] = v; fx[i + 3] = milli
+	fx_head += 1
+
+func _why(cause: String, sq: int, bp: int, evidence: String) -> void:
+	log_why.append({"cause": cause, "sq": sq, "bp": bp, "evidence": evidence, "tick": now})
+	if log_why.size() > 64:
+		log_why.pop_front()
+
+## v reached 0 hp: player soldiers go down (knocked out), everyone else dies. Overridden by army.gd.
+func _down(_v: int, _by: int) -> void:
+	pass

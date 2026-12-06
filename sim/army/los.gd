@@ -1,0 +1,169 @@
+extends RefCounted
+## Terrain reads for the army (model 5.4): line of sight, cover, elevation (high ground), concealment and
+## passability. Integer Bresenham over tiles, no floats. A small direct-mapped cache of world chunk arrays
+## is valid for ONE tick (cleared by begin_tick), because the army runs before colony.step and nothing
+## changes terrain inside Army.tick; after a load it is simply empty. Never saved.
+## Walls (lane A3) plug in through `walls` (duck-typed; methods listed in ARMY_CONTRACT "Walls hook").
+
+const AD = preload("res://sim/army/army_defs.gd")
+const Defs = preload("res://sim/defs.gd")
+const T = Defs.Terrain
+
+const SLOTS := 64
+var world = null
+var walls = null                    # A3 walls layer or null
+var _ck := PackedInt32Array()       # cached chunk key per slot (-1 empty)
+var _cg := PackedInt32Array()       # generation the slot was filled in
+var _ca: Array = []                 # PackedByteArray refs
+var _gen := 1
+
+func _init() -> void:
+	_ck.resize(SLOTS); _ck.fill(-1)
+	_cg.resize(SLOTS); _cg.fill(0)
+	_ca.resize(SLOTS)
+
+func begin_tick() -> void:
+	_gen += 1
+
+## Terrain id at tile (tx, ty); x wraps, out-of-world rows are ice.
+func tile(tx: int, ty: int) -> int:
+	if ty < 0 or ty >= Defs.WORLD_H:
+		return T.ICE
+	var wx := posmod(tx, Defs.WORLD_W)
+	var cx := wx >> 5
+	var cy := ty >> 5
+	var key := cy * Defs.WORLD_WIDTH_CHUNKS + cx
+	var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+	if _ck[s] != key or _cg[s] != _gen:
+		_ca[s] = world.get_chunk(cx, cy)
+		_ck[s] = key
+		_cg[s] = _gen
+	var c: PackedByteArray = _ca[s]
+	return c[((ty & 31) << 5) | (wx & 31)]
+
+## Can a unit of `fac` enter tile (tx, ty)? Terrain, building footprints and walls (gates pass owners).
+func walkable(tx: int, ty: int, fac: int) -> bool:
+	if not Defs.PASSABLE[tile(tx, ty)]:
+		return false
+	if world.blocked.has(Defs.tkey(tx, ty)):
+		return false
+	if walls != null and walls.blocks_move(tx, ty, fac):
+		return false
+	return true
+
+## Elevation level of a tile: hills (rock) and tiles next to a mountain are high ground (1); towers and
+## other raised structures from the walls layer can be higher.
+func elev(tx: int, ty: int) -> int:
+	var t := tile(tx, ty)
+	var e := 0
+	if t == T.ROCK:
+		e = 1
+	elif tile(tx + 1, ty) == T.MOUNTAIN or tile(tx - 1, ty) == T.MOUNTAIN or tile(tx, ty + 1) == T.MOUNTAIN or tile(tx, ty - 1) == T.MOUNTAIN:
+		e = 1
+	if walls != null:
+		e = maxi(e, walls.elev_at(tx, ty))
+	return e
+
+func conceal(tx: int, ty: int) -> int:
+	return 1 if AD.CONCEAL_TERRAIN[tile(tx, ty)] else 0
+
+## Cover in bp for a target at SUB (vx, vy) shot from SUB (sx, sy): the best of its own tile (standing among
+## trees) and the tile adjacent to it on the line toward the shooter (terrain, building footprint, wall).
+## No cover when the shooter is within COVER_MIN_DIST (point blank).
+func cover(sx: int, sy: int, vx: int, vy: int) -> int:
+	var dx := Defs.wrap_delta_sub(sx, vx)
+	var dy := sy - vy
+	if absi(dx) <= AD.COVER_MIN_DIST and absi(dy) <= AD.COVER_MIN_DIST:
+		return 0
+	var tx := vx >> 8
+	var ty := vy >> 8
+	var d := dir8(dx, dy)
+	var ax: int = tx + DX8[d]
+	var ay: int = ty + DY8[d]
+	var c: int = AD.TERRAIN_COVER[tile(tx, ty)]
+	var c2: int = AD.TERRAIN_COVER[tile(ax, ay)]
+	if c2 > c:
+		c = c2
+	if world.blocked.has(Defs.tkey(ax, ay)) and AD.BUILDING_COVER > c:
+		c = AD.BUILDING_COVER
+	if walls != null:
+		c = maxi(c, walls.cover_at(ax, ay))
+	return c
+
+## Line of sight between tiles a and b (x wraps the short way). Blockers: mountains and ice, building
+## footprints, wall pieces that block sight (except right next to either end: shooting over a parapet),
+## and dense forest (3 forest tiles in a row). A raised end (elevation >= 1) sees over forest.
+func line(ax: int, ay: int, bx: int, by: int, raised: bool) -> bool:
+	var dx := Defs.wrap_dx(bx, ax)
+	var dy := by - ay
+	var sx := 1 if dx > 0 else -1
+	var sy := 1 if dy > 0 else -1
+	var adx := absi(dx)
+	var ady := absi(dy)
+	var err := adx - ady
+	var cx := ax
+	var cy := ay
+	var steps := maxi(adx, ady)
+	var forest := 0
+	var blocked: Dictionary = world.blocked
+	for i in range(1, steps):
+		var e2 := 2 * err
+		if e2 > -ady:
+			err -= ady
+			cx += sx
+		if e2 < adx:
+			err += adx
+			cy += sy
+		var t := tile(cx, cy)
+		if t == T.MOUNTAIN or t == T.ICE:
+			return false
+		if blocked.has(Defs.tkey(cx, cy)):
+			return false
+		if t == T.FOREST and not raised:
+			forest += 1
+			if forest >= 3:
+				return false
+		else:
+			forest = 0
+		if walls != null and i > 1 and i < steps - 1 and walls.blocks_los(cx, cy):
+			return false
+	return true
+
+## First tile on the straight line from a to b (excluding a, including b) that a unit of `fac` cannot
+## enter, as a tile key; -1 if the whole line is walkable. Used for melee slot reachability and breaching.
+func first_block(ax: int, ay: int, bx: int, by: int, fac: int) -> int:
+	var dx := Defs.wrap_dx(bx, ax)
+	var dy := by - ay
+	var sx := 1 if dx > 0 else -1
+	var sy := 1 if dy > 0 else -1
+	var adx := absi(dx)
+	var ady := absi(dy)
+	var err := adx - ady
+	var cx := ax
+	var cy := ay
+	for i in maxi(adx, ady):
+		var e2 := 2 * err
+		if e2 > -ady:
+			err -= ady
+			cx += sx
+		if e2 < adx:
+			err += adx
+			cy += sy
+		if not walkable(cx, cy, fac):
+			return Defs.tkey(cx, cy)
+	return -1
+
+# Octant 0 = east (+x), then clockwise on screen (y down): 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE.
+const DX8 := [1, 1, 0, -1, -1, -1, 0, 1]
+const DY8 := [0, 1, 1, 1, 0, -1, -1, -1]
+
+static func dir8(dx: int, dy: int) -> int:
+	var ax := absi(dx)
+	var ay := absi(dy)
+	if ax * 5 > ay * 12:
+		return 0 if dx >= 0 else 4
+	if ay * 5 > ax * 12:
+		return 2 if dy >= 0 else 6
+	if dx >= 0:
+		return 1 if dy >= 0 else 7
+	return 3 if dy >= 0 else 5

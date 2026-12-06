@@ -1,0 +1,182 @@
+extends "res://sim/army/combat.gd"
+## Morale, fatigue, suppression decay and routing (model 4.5, 5.5), once a second per unit (every 2 s for
+## warm units, with doubled rates). Exact integer rules; every break records its cause for Army.why().
+##   target = 3000 + loyalty/4 + rank*800 + cohesion + leader/hero aura + formation + high ground or cover
+##            - squad casualties - squad shock - flanked - outnumbered - suppression - no ammo - hungry
+##            - fatigue/5 - wounds
+##   morale moves toward target by at most 150/s up and 400/s down; < 4000 wavers, < 2000 routs (contagion
+##   -500 to friends within 5 tiles); a router rallies above 4500 once no enemy is within 8 tiles.
+
+var _mbuf := PackedInt32Array()
+
+func morale_tick(u: int, secs: int) -> void:
+	var st := state[u]
+	if st == AD.St.FREE:
+		return
+	if st == AD.St.DOWNED:
+		_downed_tick(u)
+		return
+	# suppression decays (x2 when concealed / in cover), fatigue rises with running and fighting
+	var sd := AD.SUPP_DECAY * secs * (2 if conc[u] != 0 else 1)
+	supp[u] = maxi(0, supp[u] - sd)
+	var fighting := now - fired[u] <= 2 * AD.TPS
+	var f := fat[u]
+	if mvt[u] > 0:
+		f += AD.FATIGUE_MOVE * mvt[u] / AD.TPS
+	if fighting:
+		f += AD.FATIGUE_FIGHT * secs
+		xp[u] += secs
+	if mvt[u] == 0 and not fighting:
+		f -= AD.FATIGUE_REST * secs
+		run[u] = 0
+	fat[u] = clampi(f, 0, AD.FATIGUE_MAX)
+	mvt[u] = 0
+	var r := 0 if xp[u] < 60 else (1 if xp[u] < 200 else (2 if xp[u] < 500 else 3))
+	if r > rank[u]:
+		rank[u] = r
+	var w := wound(u)
+	spe[u] = spd[u] * int(AD.WOUND_SPEED_PCT[w]) / 100 * (20000 - fat[u]) / 20000
+	var sq := squad[u]
+	if sq >= 0:
+		spe[u] = spe[u] * int(AD.FORMS[squads.form[sq]].speed_pct) / 100
+	if (flags[u] & AD.F_NO_ROUT) != 0:
+		morale[u] = AD.MORALE_MAX
+		return
+	# local picture: friends near (cohesion), enemy vs own strength (outnumbered), nearest enemy
+	var fu := faction[u]
+	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
+	var friends := 0
+	var own := 0
+	var foe := 0
+	var foe_near := false
+	var coh2 := AD.COHESION_R * AD.COHESION_R
+	var loc2 := AD.LOCAL_R * AD.LOCAL_R
+	for i in cnt:
+		var o := _mbuf[i]
+		var so := state[o]
+		if so == AD.St.FREE or so == AD.St.DOWNED:
+			continue
+		var dx := Defs.wrap_delta_sub(x[o], x[u])
+		var dy := y[o] - y[u]
+		var d2 := dx * dx + dy * dy
+		if d2 > loc2:
+			continue
+		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / maxi(1, cdmax[o])
+		if faction[o] == fu:
+			own += p
+			if o != u and d2 <= coh2:
+				friends += 1
+		elif AD.hostile(fu, faction[o]):
+			foe += p
+			foe_near = true
+	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
+	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
+	if sq >= 0:
+		t += int(AD.FORMS[squads.form[sq]].coh)
+		var ld: int = squads.leader[sq]
+		if ld >= 0 and ld != u and state[ld] != AD.St.DOWNED and state[ld] != AD.St.FREE:
+			var lx := Defs.wrap_delta_sub(x[ld], x[u])
+			var ly := y[ld] - y[u]
+			if lx * lx + ly * ly <= AD.AURA_R * AD.AURA_R:
+				t += AD.LEADER_AURA
+		t -= squads.cas[sq] + squads.shock[sq]
+		if squads.hungry[sq] != 0:
+			t -= AD.HUNGRY_MORALE
+	if sim != null and fu == AD.Faction.PLAYER and sim.hero_down == 0:
+		var hx := Defs.wrap_delta_sub(sim.hero_x, x[u])
+		var hy: int = sim.hero_y - y[u]
+		if hx * hx + hy * hy <= AD.AURA_R * AD.AURA_R:
+			t += AD.HERO_AURA
+	if elev[u] > 0 or conc[u] != 0:
+		t += 500
+	if now - flank_t[u] <= AD.FLANK_MEMORY:
+		t -= AD.FLANKED_MORALE
+	if own > 0 and foe > own:
+		t -= mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / 2)
+	t -= supp[u] * AD.SUPP_MORALE
+	if ammomax[u] > 0 and ammo[u] == 0:
+		t -= AD.NO_AMMO_MORALE
+	t -= fat[u] / AD.FATIGUE_MORALE_DIV
+	t -= int(AD.WOUND_MORALE[w])
+	t = clampi(t, 0, AD.MORALE_MAX)
+	var m := morale[u]
+	if t > m:
+		m = mini(t, m + AD.MORALE_UP * secs)
+	else:
+		m = maxi(t, m - AD.MORALE_DOWN * secs)
+	if supp[u] >= AD.SUPP_PINNED:
+		m -= AD.PINNED_MORALE * secs
+	morale[u] = clampi(m, 0, AD.MORALE_MAX)
+	if st != AD.St.ROUT and morale[u] < AD.ROUT:
+		rout(u)
+	elif st == AD.St.ROUT and morale[u] > AD.RALLY and not foe_near:
+		state[u] = AD.St.IDLE
+		gx[u] = x[u]
+		gy[u] = y[u]
+
+## u breaks: drops its target and runs away from the nearest enemies (or to its squad's rally point).
+func rout(u: int) -> void:
+	release_target(u)
+	state[u] = AD.St.ROUT
+	var sq := squad[u]
+	var ax := 0
+	var ay := 0
+	var cnt: int = spatial.query(x[u], y[u], 1, _mbuf)
+	for i in cnt:
+		var o := _mbuf[i]
+		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(faction[u], faction[o]):
+			continue
+		ax += Defs.wrap_delta_sub(x[o], x[u]) >> 4
+		ay += (y[o] - y[u]) >> 4
+	var d := maxi(absi(ax), absi(ay)) + (mini(absi(ax), absi(ay)) * 106 >> 8)
+	if sq >= 0 and squads.rally_x[sq] >= 0:
+		gx[u] = squads.rally_x[sq]
+		gy[u] = squads.rally_y[sq]
+	elif d > 0:
+		gx[u] = posmod(x[u] - ax * 16 * AD.SUB / d, Defs.WORLD_W_SUB)
+		gy[u] = clampi(y[u] - ay * 16 * AD.SUB / d, 0, Defs.WORLD_H_SUB - 1)
+	else:
+		gx[u] = x[u]
+		gy[u] = y[u]
+	# contagion: friends within 5 tiles lose 500 (once per break)
+	var c2 := AD.CONTAGION_R * AD.CONTAGION_R
+	for i in cnt:
+		var o := _mbuf[i]
+		if o == u or faction[o] != faction[u] or state[o] == AD.St.FREE or state[o] == AD.St.DOWNED:
+			continue
+		var dx := Defs.wrap_delta_sub(x[o], x[u])
+		var dy := y[o] - y[u]
+		if dx * dx + dy * dy <= c2 and (flags[o] & AD.F_NO_ROUT) == 0:
+			morale[o] = maxi(0, morale[o] - AD.CONTAGION)
+	if sq >= 0:
+		_why("rout", sq, morale[u], "a %s broke at morale %d" % [AD.UNITS[kind[u]].id, morale[u]])
+
+## Downed rows: the left-behind rule (DESIGN Army defaults 3): after 180 s down with no friend within
+## 12 tiles, a downed soldier dies (never on Peaceful).
+func _downed_tick(u: int) -> void:
+	if difficulty == Defs.Difficulty.PEACEFUL or now - down_t[u] < AD.DOWNED_LIMIT_HARD:
+		return
+	var cnt: int = spatial.query(x[u], y[u], 2, _mbuf)
+	var r2 := 12 * AD.SUB * 12 * AD.SUB
+	for i in cnt:
+		var o := _mbuf[i]
+		if o == u or faction[o] != faction[u] or state[o] == AD.St.FREE or state[o] == AD.St.DOWNED:
+			continue
+		var dx := Defs.wrap_delta_sub(x[o], x[u])
+		var dy := y[o] - y[u]
+		if dx * dx + dy * dy <= r2:
+			return
+	_die(u, -1, "left behind")
+
+## Clear u's target and give back its melee slot. Overridden-safe helper used by morale and army.
+func release_target(u: int) -> void:
+	var v := target[u]
+	var s := slot[u]
+	if v >= 0 and s >= 0 and v < n:
+		mmask[v] &= ~(1 << s)
+	slot[u] = -1
+	target[u] = -1
+	brk[u] = -1
+
+func _die(_u: int, _by: int, _cause: String) -> void:
+	pass
