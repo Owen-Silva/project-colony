@@ -33,6 +33,7 @@ const BASIC_RES := 4                 # logs, stone, food, planks always show; th
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
+const BADGE_ART := 12               # art px: the speed/zoom badge's line in the right column (main places it)
 const PANEL_MAX := 210               # art px: it widens up to this into the free column right of the resource bar
 const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
 
@@ -347,10 +348,21 @@ func _place_panel() -> void:
 	# as wide as the column right of the resource bar allows (fewer wrapped lines), never past PANEL_MAX
 	var room := floorf(root.size.x - GameTheme.px(7) - _res_bar.get_global_rect().end.x)
 	sz.x = maxf(sz.x, minf(room, GameTheme.px(PANEL_MAX)))
-	var tops: Array = [_res_bar.get_global_rect()]
-	if _extra != null and _extra.is_visible_in_tree():   # the extra cached control is main's minimap (top-right)
+	var mm_on := _extra != null and _extra.is_visible_in_tree()   # the extra cached control is main's minimap (top-right)
+	var bar := menu_bar_rect()
+	if mm_on and bar.has_area():
+		# Under the minimap the column is shorter (QA run 1 V-12): never wider than the space right of the menu
+		# bar, so even a panel too tall to clear the pack box keeps off the bar.
+		sz.x = maxf(panel.get_combined_minimum_size().x, minf(sz.x, floorf(root.size.x - GameTheme.px(7) - bar.end.x)))
+	# The right column, top down: minimap (when shown), the speed/zoom badge's line, the panel. The badge used to
+	# move left of the panel, where it floated over the world under the resource bar.
+	var tops: Array = [_res_bar.get_global_rect(), badge_rect()]
+	if mm_on:
 		tops.append(_extra.get_global_rect())
-	var p := panel_spot(root.size, sz, tops, _hotbar_rect())
+	var cluster := _hotbar_rect()
+	var p := panel_spot(root.size, sz, tops, cluster)
+	if bar.has_area() and Rect2(p, sz).intersects(cluster) and Rect2(p, sz).intersects(bar):
+		p = panel_spot(root.size, sz, tops, bar)   # can't clear the whole bottom cluster: keep off the menu bar at least
 	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
 	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
 		return
@@ -374,14 +386,35 @@ static func panel_spot(view: Vector2, sz: Vector2, tops: Array, bottom: Rect2) -
 		y_max = minf(y_max, bottom.position.y - gap - sz.y)
 	return Vector2(x, maxf(minf(y, view.y - GameTheme.px(2) - sz.y), 0.0) if y > y_max else y)
 
-## Where main puts the speed/toast badge (hud.set_status_right / set_status_below) while the panel is open:
-## right-aligned just left of the panel, level with its top and under the resource bar. (-1, -1) = closed.
+## Where main puts the speed/zoom badge (hud.set_status_right / set_status_below) while the panel is open: where
+## it is without the panel (right edge, under the minimap when that shows, else at the top); the panel sits under
+## it. (-1, -1) = closed.
 func status_spot() -> Vector2:
 	if not panel.is_visible_in_tree():
 		return Vector2(-1, -1)
-	var r := panel.get_global_rect()
-	var gap := GameTheme.px(2)
-	return Vector2(r.position.x - gap, maxf(r.position.y - gap, _res_bar.get_global_rect().end.y))
+	return Vector2(root.size.x - GameTheme.px(4), _badge_y())
+
+## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
+func _badge_y() -> float:
+	if _extra != null and _extra.is_visible_in_tree():
+		return _extra.get_global_rect().end.y
+	return GameTheme.px(1)
+
+## The badge's line in the right column (screen px; wide enough for "PAUSED   Zoom 0.25x").
+func badge_rect() -> Rect2:
+	var w := GameTheme.px(112)
+	return Rect2(root.size.x - GameTheme.px(4) - w, _badge_y(), w, GameTheme.px(2 + BADGE_ART))
+
+## For the pause menu and the toast (ui/hud.gd finds this node by these methods): the resource bar, the bottom
+## cluster (hotbar column, pack box, health bar, recent strip) and the menu bar itself, as screen rects.
+func top_rect() -> Rect2:
+	return _res_bar.get_global_rect() if _res_bar != null and _res_bar.is_visible_in_tree() else Rect2()
+
+func bottom_rect() -> Rect2:
+	return _hotbar_rect()
+
+func menu_bar_rect() -> Rect2:
+	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
 func show_building(sim, id: int) -> void:
 	var c = sim.colony

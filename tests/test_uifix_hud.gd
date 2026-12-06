@@ -231,7 +231,10 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		t.check(view.encloses(pr), "%s: panel %s off screen" % [vp, pr])
 		t.check(not pr.intersects(mm), "%s: panel %s covers the minimap %s" % [vp, pr, mm])
 		t.check(not pr.intersects(bar), "%s: panel %s covers the menu bar %s" % [vp, pr, bar])
-		t.check(not pr.intersects(hc._hotbar_rect()), "%s: panel %s covers the hotbar / pack box %s" % [vp, pr, hc._hotbar_rect()])
+		var cl: Rect2 = hc._hotbar_rect()
+		if pr.size.y <= cl.position.y - mm.end.y - 18 * k:   # room for it between the badge and the pack box
+			t.check(not pr.intersects(cl), "%s: panel %s covers the hotbar / pack box %s" % [vp, pr, cl])
+		print("  uifix-hud %s: panel %s, minimap %s, bottom cluster %s" % [vp, pr, mm, cl])
 		t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: panel %s covers the resource bar" % [vp, pr])
 		var br := _badge_rect(m)
 		t.check(m.hud.status_label.visible and m.hud.status_label.text != "", "%s: badge not shown" % vp)

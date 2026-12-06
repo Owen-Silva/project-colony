@@ -101,6 +101,7 @@ func _refresh() -> void:
 	var caps := _caps()
 	fps_option.select(maxi(0, caps.find(int(settings.fps_cap)) if settings != null else 0))
 	vsync_check.set_pressed_no_signal(bool(settings.vsync) if settings != null else false)
+	_vsync_text()
 	fps_option.disabled = settings == null
 	vsync_check.disabled = settings == null
 	design_option.clear()
@@ -126,7 +127,12 @@ func _on_fps(i: int) -> void:
 	settings.apply()
 	settings.save_cfg()
 
+## The switch alone read as an empty row (QA run 1 V-16): it says On / Off beside the knob.
+func _vsync_text() -> void:
+	vsync_check.text = "On" if vsync_check.button_pressed else "Off"
+
 func _on_vsync(on: bool) -> void:
+	_vsync_text()
 	if settings == null:
 		return
 	settings.vsync = on
