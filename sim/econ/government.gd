@@ -534,15 +534,18 @@ func _pub_posts(lab, c: int) -> void:
 	if want != posted:
 		lab.post(DE.ACC_GOV, c, want, _pub_pay(c), cause)
 
-## Quarterly public pay review: public pay follows the cost of living (raises only, cause INPUT_COST): pay fixed at the
-## charter level fell to a tenth of market pay within decades, and the state's posts drained away.
+## Quarterly public pay review: public pay follows the class market wage (raises only, cause WAGE_COST): pay fixed at
+## the charter level fell to a tenth of market pay within decades and the state's posts drained away; pay indexed to the
+## CPI instead ran to 3x the market wage within 10 years (shortage inflation fed the CPI), so the state held ~80 % of the
+## labour force and private firms could not hire (econint-econ3 A/B: hands_off pop end 2008/1815 -> 2100/2200).
 func _pay_review(e) -> void:
 	var cpi: int = e.stats.indicator(DE.Ind.CPI)
-	if pub_cpi > 0 and cpi > pub_cpi:
-		var lab = e.labor
-		for c in DE.WORK_CLS:
-			pub_wage[c] = F.muldiv(pub_wage[c], cpi, pub_cpi)
-			lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), _pub_pay(c), DE.Cause.INPUT_COST)
+	var lab = e.labor
+	for c in DE.WORK_CLS:
+		var mw: int = int(lab.wage(c))
+		if mw > pub_wage[c]:
+			pub_wage[c] = mw
+			lab.post(DE.ACC_GOV, c, lab.wanted_at(DE.ACC_GOV, c), _pub_pay(c), DE.Cause.WAGE_COST)
 	pub_cpi = maxi(pub_cpi, cpi)
 
 ## Public posts of class c at the public buildings (pub_jobs).
