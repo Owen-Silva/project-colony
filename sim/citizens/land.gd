@@ -160,9 +160,8 @@ func step(_tick: int) -> void:
 			_influence(_bids[_bpos])
 			_bpos += 1
 		if _bpos >= _bids.size():
-			for i in _acc.size():
-				_acc_done[i] = _acc[i]
-				_acc[i] = 0
+			_acc_done = _acc.duplicate()   # CPU (cit0): native copy, not a ~290-cell GDScript loop in one tick
+			_acc.fill(0)
 			_phase = 1
 			_cpos = 0
 	else:
