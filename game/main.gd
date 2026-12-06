@@ -705,6 +705,8 @@ func escape() -> void:
 		pass
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
+	elif hud_survival.close_help():   # helpfix: the controls card closes before the pause menu opens
+		pass
 	else:
 		open_menu()
 
@@ -772,6 +774,8 @@ func _setup_menus() -> void:
 ## slot shows what unlocks it. Menu keys never touch the colonist selection.
 func press_menu(i: int) -> void:
 	_release_hands()
+	if i != menus.slot_of("more"):
+		hud_survival.close_help()               # helpfix: a menu-bar key closes the controls card (More holds its toggle)
 	if storage_screen.is_open():
 		storage_screen.close()                  # not a bar menu: a menu key replaces it
 	var r: String = menus.press(i)
@@ -791,7 +795,7 @@ func _more_action(a: String) -> void:
 			var err := save_world()
 			hud.toast("Saved" if err == "" else "Save failed: " + err)
 		"help":
-			hud_survival.show_help()
+			hud_survival.toggle_help()   # helpfix: stays until closed; Controls again closes it
 		"console":
 			open_console("")
 		"overview":
