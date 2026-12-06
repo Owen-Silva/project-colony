@@ -22,6 +22,7 @@ const Power = preload("res://sim/power.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Families = preload("res://sim/families.gd")   # lane families: ages, children, old age, migrants
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 
 const PATHS_PER_TICK := 4
@@ -64,6 +65,7 @@ var events: Array = []           # the sim's event list (view-only messages)
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
 var civs = null                  # lane civs: sim/civs/civs.gd (settlement land: no building, no gathering); set by Sim
+var families = null              # lane families: sim/families.gd (life stages, births, migrants); set by Families.setup
 # Stage 3 (lane s3sim; NOTES "Stage 3 contract"): tech tree, power (derived), roads (tile key -> 1),
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
@@ -136,6 +138,7 @@ func _new_agent(p: Vector2i) -> Dictionary:
 	var a := {"id": next_id, "x": x, "y": y, "px": x, "py": y, "b": 0, "carry": -1, "amt": 0,
 		"path": [], "task": {}, "work": 0, "wait": 0}
 	a.merge(_agent_v3(), true)
+	a.merge(Families.arrival_fields(tick, a.id), true)   # lane families: "born" tick + life stage "ls" (arrives an adult)
 	next_id += 1
 	return a
 
@@ -230,7 +233,7 @@ func room_for(r: int) -> int:
 func idle_count() -> int:
 	var n := 0
 	for a in agents:
-		if a.b == 0:
+		if a.b == 0 and Families.can_work(a):   # lane families: children are not free workers
 			n += 1
 	return n
 
@@ -421,6 +424,7 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
@@ -708,7 +712,7 @@ func set_workers(id: int, n: int) -> void:
 	while b.workers < want:
 		var pick = null
 		for a in agents:
-			if a.b == 0:
+			if a.b == 0 and Families.can_work(a):   # lane families: children don't take jobs
 				pick = a
 				break
 		if pick == null:
@@ -791,7 +795,7 @@ func _tick_food() -> void:
 	eat_timer -= 1
 	if eat_timer > 0:
 		return
-	eat_timer = maxi(1, Defs.EAT_INTERVAL / agents.size())
+	eat_timer = maxi(1, Defs.EAT_INTERVAL * 100 / (families.eat_weight(self) if families != null else agents.size() * 100))   # lane families: children eat less
 	if meal_credit > 0:
 		meal_credit -= 1          # the rest of a loaf / a cut of meat
 		hunger = maxi(0, hunger - 1)
@@ -954,6 +958,7 @@ func _move(a: Dictionary) -> void:
 		pct = pct * Defs.COLD_SLOW_PCT / 100
 	if a.down:
 		pct = pct * Defs.DOWN_SPEED_PCT / 100
+	if a.get("ls", 0) == Families.ELDER: pct = pct * Families.ELDER_WALK_PCT / 100   # lane families: elders walk slower
 	if a.carry >= 0:
 		pct = pct * Hauling.carry_pct(a) / 100   # lane hauling: heavy loads slow the carrier
 	if pct < 100:
@@ -972,6 +977,7 @@ func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
 		_think_carrying(a)
 		return
+	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
 	if a.b != 0:
@@ -980,6 +986,8 @@ func _think(a: Dictionary) -> void:
 			a.b = 0
 		else:
 			_think_worker(a, b)
+			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
+				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
 	_think_idle(a)
 
@@ -1089,6 +1097,8 @@ func _think_idle(a: Dictionary) -> void:
 	# Stage 3: repairs and high-priority buildings before the normal steps 3-4, low priority after.
 	if Automation.idle_first(self, a):
 		return
+	if orders != null and orders.free_pick(self, a, 2):   # lane command: high-priority open work areas
+		return
 	# 3. Empty building outputs into storage: food first (any amount while stored food is
 	# short), then the fullest, counting only what storage has room for (QA-1).
 	var best = null
@@ -1117,6 +1127,8 @@ func _think_idle(a: Dictionary) -> void:
 		if n > best_n:
 			best = b
 			best_n = n
+	if orders != null and orders.free_pick_vs_haul(self, a, best):   # lane integ3: Normal work areas vs hauling, nearest first
+		return
 	if best != null and _haul_out(a, best, 1):
 		return
 	# 3b (lane hauling). Carry what lies on the ground (logs, stone, ore, coal; a trunk is cut first) to storage.
@@ -1128,6 +1140,8 @@ func _think_idle(a: Dictionary) -> void:
 		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	if Automation.idle_last(self, a):
+		return
+	if orders != null and orders.free_pick(self, a):      # lane command: normal / low open work areas
 		return
 	# 5. Nothing to do: wander near the crate.
 	var p := Vector2i(posmod(home.x + rng.randi_range(-4, 4), Defs.WORLD_W), home.y + rng.randi_range(-4, 4))
@@ -1608,6 +1622,7 @@ func _work(a: Dictionary) -> void:
 		return                     # sitting it out
 	var prod := productivity()
 	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
+	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:
