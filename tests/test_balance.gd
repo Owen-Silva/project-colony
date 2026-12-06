@@ -117,9 +117,14 @@ func test_balance_matrix(t) -> void:
 		print("BALANCE hunter seed=%d %s" % [sd, m])
 		t.check(m.hunt_ratio >= HUNT_RATIO_WIN[0] and m.hunt_ratio <= HUNT_RATIO_WIN[1], "seed %d hunter ratio %s" % [sd, m.hunt_ratio])
 
-## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b.
+## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b, or a list a,b,c.
 static func _seeds() -> Array:
 	var spec := OS.get_environment("COLONY_BALANCE_SEEDS")
+	if spec.contains(","):            # a list: 7,11,14
+		var out: Array = []
+		for part in spec.split(","):
+			out.append(part.to_int())
+		return out
 	var lo := 1
 	var hi := 16
 	if spec.contains("-"):
@@ -189,7 +194,8 @@ class Player extends RefCounted:
 	var trace_every := 0         # > 0: print a timeline row every this many ticks (tuning)
 	var rebuilt := 0             # gatherers rebuilt after running dry
 	var gave_up := {}            # building id -> true: a dry gatherer already looked at
-	var extra_storage := 0       # storages added because storage filled up
+	var extra_storage := 0
+	var cancelled := 0           # unreachable sites taken down       # storages added because storage filled up
 	var us_think := 0            # profile (usec): the player's planning, the hero's control, the sim step, worst step
 	var us_hero := 0
 	var us_step := 0
@@ -325,7 +331,12 @@ class Player extends RefCounted:
 		for b in c.buildings:
 			if int(Defs.bdef(b.kind).get("cap", 0)) > 0:
 				parts.append("%s w%d %s" % [b.kind, b.workers, c.building_status(b)])
-		return "next=%s stock=%s %s worst=%s" % [next, c.stock.slice(0, 11), ", ".join(parts), worst]
+		var sites: Array = []
+		for b in c.buildings:
+			if not b.done:
+				sites.append("%s(%d,%d) dlv=%s %s" % [b.kind, b.x, b.y, b.delivered.slice(0, 11), c.building_status(b)])
+		return "next=%s stock=%s %s sites=%s cancelled=%d worst=%s" % [next, c.stock.slice(0, 11), ", ".join(parts), sites,
+			cancelled, worst]
 
 	func metrics() -> Dictionary:
 		var out := {"seed": seed_v}
@@ -354,6 +365,15 @@ class Player extends RefCounted:
 		var open_sites := 0
 		for b in c.buildings:
 			open_sites += int(not b.done)
+		# simfix3: a site the colonists can't reach (the "can't find a way" event) is taken down and the plan item
+		# placed again elsewhere; it used to hold the one-site-at-a-time player forever (seeds 7, 14).
+		for i in PLAN.size():
+			var site = c.building(ids.get(i, 0))
+			if site != null and not site.done and c.is_unreachable(site):
+				s.enqueue(Commands.cancel(s.tick, site.id))
+				ids.erase(i)
+				cancelled += 1
+				open_sites -= 1
 		var tried := 0
 		for i in PLAN.size():
 			if open_sites > 0 or tried >= LOOKAHEAD:
@@ -720,10 +740,12 @@ class Player extends RefCounted:
 						return Vector2i(x, y)
 		return Vector2i(-1, -1)
 
+	## The nearest tile of `terrain` the colonists can walk up to (simfix3: seeds 7 and 14 put the quarry by rock
+	## across a river, where nobody could reach it).
 	func _nearest_terrain(terrain: int, from: Vector2i, max_r: int) -> Vector2i:
 		for r in max_r:
 			for oy in range(-r, r + 1):
 				for ox in range(-r, r + 1):
-					if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain:
+					if maxi(absi(ox), absi(oy)) == r and s.world.tile(from.x + ox, from.y + oy) == terrain 							and _reachable_near(Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy), 1):
 						return Vector2i(posmod(from.x + ox, Defs.WORLD_W), from.y + oy)
 		return Vector2i(-1, -1)

@@ -15,6 +15,9 @@ const T = Defs.Terrain
 ## stays large (thousands of tiles), as on seeds 7, 11 and 14.
 const WALL_DX := 12
 const WALL_HALF := 140
+## Fixed limits (not derived from Pathfind's constants, so the tests fail if the check is switched off).
+const MAX_NODES_NO_WAY := 300        # one no-way search
+const MAX_NODES_STEP := 3000         # one sim step: 4 colonist searches (PATHS_PER_TICK) + slack for real paths
 
 func _sim(sd: int):
 	var s = Sim.new()
@@ -51,8 +54,8 @@ func test_simfix3_no_way_across_a_river_is_cheap(t) -> void:
 	var p = Pathfind.find(s.world, start, _ring(s, goal), goal)
 	var us := Time.get_ticks_usec() - t0
 	t.check(p == null, "a goal across a 281-tile water wall has no path")
-	t.check(Pathfind.last_expanded <= Pathfind.ORACLE_AT,
-		"search stopped after %d nodes (want <= %d; before simfix3: the full 6000)" % [Pathfind.last_expanded, Pathfind.ORACLE_AT])
+	t.check(Pathfind.last_expanded <= MAX_NODES_NO_WAY,
+		"search stopped after %d nodes (want <= %d; before simfix3: the full 6000)" % [Pathfind.last_expanded, MAX_NODES_NO_WAY])
 	print("  simfix3 no-way search: %d nodes, %d us (incl. first chunk labels)" % [Pathfind.last_expanded, us])
 	# Warm: the second identical search reuses the chunk labels.
 	t0 = Time.get_ticks_usec()
@@ -158,6 +161,6 @@ func test_simfix3_unreachable_site_no_spike(t) -> void:
 			site = b
 	t.check(site != null and not site.done, "the storage across the wall is never built")
 	t.check(Pathfind.fails > fails0, "colonists did try (and fail) to reach it")
-	t.check(worst_nodes <= 4 * Pathfind.ORACLE_AT + 2000,
-		"worst sim step expanded %d path nodes (want <= %d)" % [worst_nodes, 4 * Pathfind.ORACLE_AT + 2000])
+	t.check(worst_nodes <= MAX_NODES_STEP,
+		"worst sim step expanded %d path nodes (want <= %d)" % [worst_nodes, MAX_NODES_STEP])
 	print("  simfix3 unreachable site: worst step %d path nodes, %.1f ms" % [worst_nodes, worst_us / 1000.0])
