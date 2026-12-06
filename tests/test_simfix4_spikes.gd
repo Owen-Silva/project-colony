@@ -146,3 +146,28 @@ func test_simfix4_spikes_chunk_labels_match_the_old_flood(t) -> void:
 					a[2] == b[2]])
 	t.check(bad == 0, "%d of %d chunks label differently" % [bad, cases.size()])
 	t.check(blocked_tiles > 1000, "building tiles exercised: %d" % blocked_tiles)
+
+## A search whose component check has said "joined" doesn't ask again: before, a long search asked at 256, 1024,
+## 2048 and 4096 nodes, each a flood over the area (0.3-1.5 ms on the cloud runner) that could only say "joined"
+## again. Counted with `border_calls` (one component flood's border reads): the search reads exactly as many as one
+## check. Failed on the unpatched tree (two checks' worth).
+func test_simfix4_spikes_one_component_check_per_joined_search(t) -> void:
+	var s = _world(5)
+	var w = s.world
+	var c: Vector2i = s.colony.home + Vector2i(220, 0)
+	for y in range(c.y - 45, c.y + 46):
+		for x in range(c.x - 45, c.x + 46):
+			w.set_tile(x, y, Defs.Terrain.GRASS)
+	_warm_labels(w, c, 3)
+	var start := c + Vector2i(-10, 0)
+	var goals := {Defs.tkey(c.x + 10, c.y): true}
+	var b0: int = Pathfind.border_calls
+	t.check(Pathfind.connected(w, start, goals) == 1, "the goal is joined to the start")
+	var one: int = Pathfind.border_calls - b0
+	b0 = Pathfind.border_calls
+	var path = Pathfind.find(w, start, goals, c + Vector2i(-40, 0))   # aimed away: a long search
+	var used: int = Pathfind.border_calls - b0
+	t.check(path is Array and not path.is_empty(), "found")
+	t.check(Pathfind.last_expanded > 4 * Pathfind.ORACLE_AT, "long enough for a second check: %d nodes" %
+		Pathfind.last_expanded)
+	t.check(one > 0 and used == one, "one check's border reads: %d (one check %d)" % [used, one])
