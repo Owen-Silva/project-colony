@@ -303,13 +303,24 @@ func _title() -> void:
 	ok = await _until(func(): return bool(main.playing), 40.0)
 	check("click", "Create -> playing", "main.playing true", str(main.playing), ok)
 	if ok:
+		_note_own_world()
 		check("-", "world seed", seed_text, str(main.sim.seed), str(main.sim.seed) == seed_text)
+
+## QA C2-1: the world this run created, by id (its name gets " (2)" when a killed run left a "QA check s7" behind;
+## the world list steps then picked that old world by name and loaded its tick-0 creation save).
+func _note_own_world() -> void:
+	_own_world = String(main.world_id)
+	var nm := _meta_name(_own_world)
+	if nm != WORLD_NAME:
+		print("CHECKLIST NOTE world '%s' (id %s): another world already had the name '%s'; the world list steps use the id" % [nm, _own_world, WORLD_NAME])
 
 ## Real input failed on the title: start the world directly so the in-game checklist still runs (already a FAIL).
 func _title_fallback() -> void:
 	print("CHECKLIST NOTE title by real input failed: starting the world through title.create_from_form (not real input)")
 	main.title.create_from_form(WORLD_NAME, seed_text, 1)
-	await _until(func(): return bool(main.playing), 40.0)
+	var ok: bool = await _until(func(): return bool(main.playing), 40.0)
+	if ok:
+		_note_own_world()
 
 # --- HUD + movement -------------------------------------------------------------------------------------
 
@@ -1190,6 +1201,8 @@ func _title_click(nm: String, what: String) -> bool:
 
 func _sandbox_title() -> void:
 	await qa.esc_clear()
+	if _own_world == "":
+		_own_world = String(main.world_id)
 	_quit_tick = int(main.sim.tick)
 	_quit_hero = _hero_tile()
 	await qa.tap(KEY_ESCAPE)
@@ -1210,8 +1223,8 @@ func _sandbox_title() -> void:
 		return
 	await qa.click(sp)
 	await _until(func(): return main.title.current_page() == "worlds", 5.0)
-	var row := _world_row_named(WORLD_NAME)
-	check("-", "world list shows the saved QA check world", "a World_* row with the QA check world name", row.name if row != null else "none",
+	var row := _world_row_id(_own_world)    # QA C2-1: by id, never by name (a killed run's same-named world)
+	check("-", "world list shows the saved QA check world", "the row World_%s (this run's world)" % _own_world, row.name if row != null else "none",
 		row != null, await _shot("worlds_after_quit"))
 	if row != null:
 		await _world_list_ops(row)
@@ -1257,14 +1270,14 @@ func _sandbox_title() -> void:
 	check("click", "Create -> sandbox world playing", "main.playing true", str(main.playing), ok)
 	await qa.wait(2.0)
 
-## The world list row (Button World_<id>) with a Label reading `nm`, or null.
-func _world_row_named(nm: String) -> Control:
+## The visible world list row (Button World_<id>) for world `id`, or null. QA C2-1: rows are found by id only; by
+## name the run once picked a killed run's leftover "QA check s7" (tick-0 save) instead of its own "QA check s7 (2)".
+func _world_row_id(id: String) -> Control:
+	if id == "":
+		return null
 	for r in root.find_children("World_*", "Button", true, false):
-		if not (r as Control).is_visible_in_tree():
-			continue
-		for l in r.find_children("*", "Label", true, false):
-			if String((l as Label).text).strip_edges() == nm:
-				return r
+		if (r as Control).is_visible_in_tree() and _row_id(r) == id:
+			return r
 	return null
 
 func _sandbox_town() -> void:
@@ -2264,6 +2277,7 @@ func _wp_hide(id: int) -> void:
 # --- Title world list: rename, Play Selected World (loads, time runs), delete (only a "QA check " world) ----------
 
 var _quit_tick := -1
+var _own_world := ""          # main.world_id of the world this run created (the world list steps find rows by id)
 var _quit_hero := Vector2i.ZERO
 
 func _row_id(row: Control) -> String:
@@ -2325,6 +2339,7 @@ func _world_list_ops(row: Control) -> void:
 	await _until(func(): return main.title.current_page() == "rename", 3.0)
 	var ed := qa.node("RenameEdit") as LineEdit
 	var new_name := WORLD_NAME + " renamed"
+	var want: String = main.world_store.unique_name(new_name, id)   # a leftover "QA check s7 renamed" makes it " (2)"
 	if ed == null:
 		check("click", "Rename page", "RenameEdit", "page %s" % main.title.current_page(), false)
 		await qa.tap(KEY_ESCAPE)
@@ -2334,11 +2349,11 @@ func _world_list_ops(row: Control) -> void:
 	var sv: Button = qa.button("Save")
 	if sv != null:
 		await qa.click(sv)
-	var ok: bool = await _until(func(): return main.title.current_page() == "worlds" and _world_row_named(new_name) != null, 3.0)
-	check("type, click", "Rename + Save renames the world", "row '%s', meta.json name" % new_name,
-		"page %s row %s meta '%s'" % [main.title.current_page(), _world_row_named(new_name) != null, _meta_name(id)], ok and _meta_name(id) == new_name, sh)
+	var ok: bool = await _until(func(): return main.title.current_page() == "worlds" and _world_row_id(id) != null and _meta_name(id) == want, 3.0)
+	check("type, click", "Rename + Save renames the world", "row World_%s, meta.json name '%s'" % [id, want],
+		"page %s row %s meta '%s'" % [main.title.current_page(), _world_row_id(id) != null, _meta_name(id)], ok, sh)
 	# Play Selected World: loads where we left, time runs.
-	row = _world_row_named(new_name)
+	row = _world_row_id(id)
 	if row == null:
 		return
 	await qa.click(row)
@@ -2363,7 +2378,7 @@ func _world_list_ops(row: Control) -> void:
 	if not await _save_quit():
 		check("click", "Save & Quit again", "world list", "page %s" % main.title.current_page(), false)
 		return
-	row = _world_row_named(new_name)
+	row = _world_row_id(id)
 	if row == null or _row_id(row) != id:
 		check("-", "renamed world in the list", "row", "none", false)
 		return
@@ -2390,9 +2405,9 @@ func _world_list_ops(row: Control) -> void:
 		return
 	await qa.click(cd)
 	var dir := ProjectSettings.globalize_path(String(main.worlds_dir).path_join(id))
-	ok = await _until(func(): return main.title.current_page() == "worlds" and _world_row_named(new_name) == null and not DirAccess.dir_exists_absolute(dir), 3.0)
+	ok = await _until(func(): return main.title.current_page() == "worlds" and _world_row_id(id) == null and not DirAccess.dir_exists_absolute(dir), 3.0)
 	check("click", "Delete + confirm removes the world (row + folder)", "row gone, folder gone",
-		"page %s row %s folder %s" % [main.title.current_page(), _world_row_named(new_name) != null, DirAccess.dir_exists_absolute(dir)], ok, sh)
+		"page %s row %s folder %s" % [main.title.current_page(), _world_row_id(id) != null, DirAccess.dir_exists_absolute(dir)], ok, sh)
 
 # --- Sandbox: building panel by right click (+ / -), take down a finished building, storage -----------------
 
