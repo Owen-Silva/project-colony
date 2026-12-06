@@ -107,6 +107,8 @@ func _one(AS, units: int, giant: bool, ticks: int) -> void:
 		p.calib()
 	var calib_ns := (Time.get_ticks_usec() - tc) / 10
 	var per_tick: Array = []      # [total usec, ex copy, ct copy]
+	var hist := PackedInt64Array()   # state * 2 + (0 hot, 1 warm); 14 = routers at their goal; 15 = standing fighters
+	hist.resize(16)
 	for t in 60 + ticks:
 		p.ex.fill(0)
 		p.ct.fill(0)
@@ -116,6 +118,13 @@ func _one(AS, units: int, giant: bool, ticks: int) -> void:
 		var dt := Time.get_ticks_usec() - t0
 		if t >= 60:
 			per_tick.append([dt, p.ex.duplicate(), p.ct.duplicate(), t])
+			for u in p.n:
+				var st: int = p.state[u]
+				hist[st * 2 + (0 if p.lod[u] == AD.Lod.HOT else 1)] += 1
+				if st == AD.St.ROUT and p.x[u] == p.gx[u] and p.y[u] == p.gy[u]:
+					hist[14] += 1
+				elif st == AD.St.FIGHT and p.stand[u] == 1:
+					hist[15] += 1
 	var tag := "%s%d" % ["giant" if giant else "groups", units]
 	_report(tag + " all", per_tick, nm, p)
 	per_tick.sort_custom(func(a, b): return a[0] > b[0])
@@ -123,6 +132,10 @@ func _one(AS, units: int, giant: bool, ticks: int) -> void:
 	var ticks_s := ""
 	for i in mini(10, per_tick.size()):
 		ticks_s += " %d:%d" % [per_tick[i][3] % 30, per_tick[i][0]]
+	var hs := ""
+	for st in 7:
+		hs += " %s=%.0f/%.0f" % [AD.STATE_NAMES[st], float(hist[st * 2]) / ticks, float(hist[st * 2 + 1]) / ticks]
+	print("PROF %s states hot/warm per tick:%s rout_at_goal=%.0f standing=%.0f" % [tag, hs, float(hist[14]) / ticks, float(hist[15]) / ticks])
 	print("PROF %s calib=%dns/wrapped call  slowest ticks (tick%%30:usec)%s" % [tag, calib_ns, ticks_s])
 
 func _report(tag: String, rows: Array, nm: int, p) -> void:
