@@ -305,7 +305,7 @@ class L2Ext extends RefCounted:
 			e.ledger.bal(DE.ACC_HH + DE.Cls.LAB), e.ledger.bal(DE.ACC_HH + DE.Cls.OWN)]
 
 	## --diag: per-class people and deposits, the stand-in's firm cash and job plans, and last year's flows (mills).
-	const DIAG_HEADER := "pop_lab,pop_skl,pop_pro,pop_own,u_lab,u_skl,u_pro,part_lab,dep_skl,dep_pro,firm_cash,firm_want,firm_work,gov_want,f_wage,f_wpub,f_ben,f_tax,f_div,f_sale_c,f_capex,f_b2b,f_eq,inc_lab,bud_lab,inc_own,bud_own,inv_buf,wt_lab,wi_lab,wm_lab,wt_skl,wi_skl,wm_skl,wt_pro,wi_pro,wm_pro,cpi_up,cpi_dn"
+	const DIAG_HEADER := "pop_lab,pop_skl,pop_pro,pop_own,u_lab,u_skl,u_pro,part_lab,dep_skl,dep_pro,firm_cash,firm_want,firm_work,gov_want,f_wage,f_wpub,f_ben,f_tax,f_div,f_sale_c,f_capex,f_b2b,f_eq,f_tax_sales,f_lend,f_repay,f_int_loan,f_int_dep,gov_debt,firm_debt,bank_bal,paid_bp,inc_lab,bud_lab,inc_own,bud_own,inv_buf,wt_lab,wi_lab,wm_lab,wt_skl,wi_skl,wm_skl,wt_pro,wi_pro,wm_pro,cpi_up,cpi_dn"
 	func diag_row(e, syn) -> String:
 		var hh = e.households
 		var led = e.ledger
@@ -333,8 +333,13 @@ class L2Ext extends RefCounted:
 		for c in DE.WORK_CLS:
 			gw += e.labor.wanted_at(DE.ACC_GOV, c)
 		cols.append(gw)
-		for t in [DE.Tag.WAGE, DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.TAX_INCOME, DE.Tag.DIVIDEND, DE.Tag.SALE_CONSUMER, DE.Tag.CAPEX, DE.Tag.SALE_B2B, DE.Tag.EQUITY_IN]:
+		for t in [DE.Tag.WAGE, DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.TAX_INCOME, DE.Tag.DIVIDEND, DE.Tag.SALE_CONSUMER, DE.Tag.CAPEX, DE.Tag.SALE_B2B, DE.Tag.EQUITY_IN,
+				DE.Tag.TAX_SALES, DE.Tag.LEND, DE.Tag.REPAY, DE.Tag.INTEREST_LOAN, DE.Tag.INTEREST_DEP]:
 			cols.append(led.flow(t, DE.PER_PREV_YEAR))
+		cols.append(led.loan(DE.ACC_GOV))
+		cols.append(led.loans_total - led.loan(DE.ACC_GOV))
+		cols.append(led.bal(DE.ACC_BANK))
+		cols.append(syn.paid_bp if syn != null else 0)
 		cols.append(hh.inc_ema[0])
 		cols.append(hh.budget_d[0])
 		cols.append(hh.inc_ema[3])
@@ -357,8 +362,10 @@ class L2Ext extends RefCounted:
 
 ## Stand-in for L3 firms and L4 government so L2's markets have supply, payroll and a circular flow. Producers are
 ## real firm accounts (firms.create); they post jobs to the labour board, produce from their workers (and inputs
-## bought with market.bid), consign output, pay wages and dividends. The stand-in government pays public wages and
-## benefits, collects income tax, and resizes public jobs from the treasury each quarter. Owners invest deposits
+## bought with market.bid), consign output, pay wages and dividends. The stand-in government keeps the levers' public
+## jobs and benefits, collects income tax, finances deficits with bank bonds up to the model's 150 % debt/GDP cap and
+## repays them from surpluses; the stand-in bank pays its interest income on as deposit interest and, in auto mode,
+## sets the rate by the Taylor rule. Owners invest deposits
 ## above a buffer into the producers with the worst shortages each quarter. Every decision reads market data only.
 class Synth extends RefCounted:
 	const DE = preload("res://sim/econ/defs_econ.gd")
@@ -367,9 +374,10 @@ class Synth extends RefCounted:
 	const SKIP: Array = []
 	const INV_GOODS := ["constr", "planks", "cut_stone", "iron"]   # what owners' investment buys
 	const INV_SHARE_BP := [4000, 2000, 2000, 2000]
-	const GOV_RESERVE_D := 30         # stand-in budget rule: the treasury keeps 30 days of spending ...
-	const GOV_CLOSE_D := 36           # ... and closes the gap to it over 36 days (3 years)
-	const GOV_SMOOTH_Q := 20          # revenue and benefits averaged over 20 quarters (5 years)
+	const DEBT_CAP_BP := 15000        # model 5.2: above 150 % of GDP the bank buys no new bonds; payroll prorates
+	const PREMIUM_FROM_BP := 6000     # model 3.4: gov_premium = max(0, (debt/GDP - 60 %) / 20), capped at 15 %
+	const PREMIUM_CAP_BP := 1500
+	const BANK_CAPITAL_BP := 800      # the bank keeps equity for 8 % of its loans; the rest of its income is deposit interest
 	const RECAP_SHORT_BP := 2000      # re-entry needs at least 20 % of the good's demand unmet ...
 	const RECAP_MARGIN_BP := 1000     # ... and its price at least 10 % over unit cost
 	const RECAP_DAYS := 20            # equity for 20 days of the payroll its demand calls for (= start-up equity)
@@ -379,12 +387,16 @@ class Synth extends RefCounted:
 	var upd := PackedInt64Array()
 	var eff := PackedInt64Array()
 	var carry := PackedInt64Array()
+	var mark := PackedInt64Array()        # cash after the last payday's dividends (+ equity in since): profit base
 	var inv_in := PackedInt64Array()      # flat i * MAX_INPUTS + k
 	var nprod := PackedInt64Array()       # producers per good
 	var inputs: Array = []
 	var inv_budget := 0                   # owners' investment budget for the day (mills), ordered hour by hour
-	var rev_ema := -1                     # stand-in government: income tax per day, ~5-year average
-	var ben_ema := 0                      # ... and benefits per day
+	var frozen := false                   # stand-in government: treasury frozen last quarter (no new bonds, payroll prorated)
+	var q_bonds := 0                      # bonds issued minus repaid this quarter (mills)
+	var bond_dir := 0                     # +1 deficits financed by bonds, -1 surpluses repay them, 0 neither (news edge)
+	var paid_bp := DE.BP                  # share of public payroll and benefits the treasury paid today
+	var q_short := false                  # some day this quarter was paid short (FIN_CRISIS news edge)
 
 	func _init(e, k: int) -> void:
 		nprod = F.zeros(DE.G)
@@ -404,12 +416,14 @@ class Synth extends RefCounted:
 				upd.append(Market.upd(si))
 				eff.append(e.firms.trait_eff[fid])
 				carry.append(0)
+				mark.append(0)
 				inputs.append(DE.sector_inputs(si))
 				for q in DE.MAX_INPUTS:
 					inv_in.append(0)
 				# Owners' start-up equity: 20 days of a level-1 payroll.
 				e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_FIRM + fid,
 					DE.sector_wage(si, e.labor.wage(0)) * int(DE.SECTORS[si].jobs) * 20, DE.Tag.EQUITY_IN, DE.Cause.CHARTER)
+				mark[i] = e.ledger.bal(DE.ACC_FIRM + fid)
 				i += 1
 
 	func _workers(e, i: int) -> int:
@@ -505,56 +519,145 @@ class Synth extends RefCounted:
 				var x: int = led.pay_upto(acct[i], DE.ACC_HH + c, e.labor.workers_at(acct[i], c) * e.labor.offered_wage(acct[i], c), DE.Tag.WAGE, DE.Cause.NONE)
 				wage_in[c] += x
 				pay_tot += x
+			# Profit tax (model 4.6, on profit_d > 0): the day's cash gain = sales - inputs - wages.
+			var prof: int = led.bal(acct[i]) - mark[i]
+			if prof > 0:
+				gv.collect(acct[i], F.mulbp(prof, int(gv.tax[1])), DE.Tag.TAX_PROFIT, DE.Cause.TAX)
 			# Dividends: cash above 10 days of payroll, half of it, to the owners.
 			var extra: int = led.bal(acct[i]) - pay_tot * 10 - 1000000
 			if extra > 0:
 				led.transfer(acct[i], DE.ACC_HH + DE.Cls.OWN, extra / 2, DE.Tag.DIVIDEND, DE.Cause.EARNINGS)
+			mark[i] = led.bal(acct[i])
 		_invest(e)
-		for c in DE.WORK_CLS:
-			var pw: int = e.labor.workers_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
-			gv.pay(DE.ACC_HH + c, pw, DE.Tag.WAGE_PUBLIC, DE.Cause.NONE)
-			wage_in[c] += pw
-			var un: int = e.households.unemp(c)
-			if un > 0 and int(gv.benefit) > 0:
-				gv.pay(DE.ACC_HH + c, un * int(gv.benefit), DE.Tag.BENEFIT, DE.Cause.NONE)
-			gv.collect(DE.ACC_HH + c, F.mulbp(wage_in[c], int(gv.tax_cls[c])), DE.Tag.TAX_INCOME, DE.Cause.TAX)
+		_gov_day(e, wage_in)
+		_bank_day(e)
 
-	## Quarterly: the government resizes public jobs by a budget rule over the cycle (it spends its income tax less
-	## benefits, both averaged over ~5 years, plus the treasury above a reserve of GOV_RESERVE_D days of spending run
-	## down over GOV_CLOSE_D days; a slump's deficit is an overdraft paid back the same way), at least one job a class
-	## per quarter, at most 5 %. Averaging keeps public jobs steady through a slump instead of cutting into it. A rule keyed
-	## on the treasury level alone let a surplus pile up idle (taxes taken out of the circular flow and never spent) and
-	## a 5 % step rounds to zero under 20 jobs. Then owners re-enter short producers (_recap).
+	## Stand-in for L4's gov.day_payroll_tax + gov.day_close (model 4.6, loop L8, damper "Treasury insolvency"): public
+	## payroll at the levers' wages for the lever's jobs, benefits, bond interest to the bank at the policy rate plus the
+	## debt premium (model 3.4); a shortfall is borrowed from the bank (ledger.lend = new money, so a deficit raises the
+	## money stock and spending), at most up to DEBT_CAP_BP of GDP; above it the bank buys no new bonds and payroll and
+	## benefits prorate (FIN_CRISIS news). Income tax on the day's wages; a surplus over one day's outlays repays bonds
+	## (ledger.repay burns money, so a surplus lowers the money stock).
+	func _gov_day(e, wage_in: PackedInt64Array) -> void:
+		var led = e.ledger
+		var gv = e.gov
+		var pw := F.zeros(DE.CLS_COUNT)
+		var bn := F.zeros(DE.CLS_COUNT)
+		var spend := 0
+		for c in DE.WORK_CLS:
+			pw[c] = e.labor.workers_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
+			bn[c] = e.households.unemp(c) * int(gv.benefit)
+			spend += pw[c] + bn[c]
+		var debt: int = led.loan(DE.ACC_GOV)
+		var gdp: int = e.indicator(DE.Ind.GDP_Y)
+		var dg: int = F.ratio_bp(debt, gdp)
+		var prem: int = clampi((dg - PREMIUM_FROM_BP) / 20, 0, PREMIUM_CAP_BP)
+		var intr: int = debt * (e.bank.rate_bp() + prem) / DE.BP / DE.YEAR_DAYS
+		var short: int = spend + intr - led.bal(DE.ACC_GOV)
+		if short > 0:
+			var b: int = led.lend(DE.ACC_GOV, mini(short, maxi(0, F.mulbp(gdp, DEBT_CAP_BP) - debt)), DE.Cause.GOV_SPEND)
+			q_bonds += b
+		if intr > 0:
+			led.pay_upto(DE.ACC_GOV, DE.ACC_BANK, intr, DE.Tag.INTEREST_LOAN, DE.Cause.RATE)
+		var avail: int = maxi(0, led.bal(DE.ACC_GOV))
+		var pb: int = DE.BP if avail >= spend else F.ratio_bp(avail, spend)
+		var why: int = DE.Cause.NONE if pb == DE.BP else DE.Cause.CREDIT_TIGHT
+		if pb != paid_bp:
+			# The labour board sees the pay public jobs really bring: unpaid staff quit for paying jobs.
+			paid_bp = pb
+			for c in DE.WORK_CLS:
+				e.labor.post(DE.ACC_GOV, c, e.labor.wanted_at(DE.ACC_GOV, c), maxi(1, F.mulbp(int(gv.pub_wage[c]), pb)), why)
+		q_short = q_short or pb < DE.BP
+		for c in DE.WORK_CLS:
+			var p: int = mini(F.mulbp(pw[c], paid_bp), maxi(0, led.bal(DE.ACC_GOV)))
+			if p > 0:
+				gv.pay(DE.ACC_HH + c, p, DE.Tag.WAGE_PUBLIC, why)
+			wage_in[c] += p
+			var bb: int = mini(F.mulbp(bn[c], paid_bp), maxi(0, led.bal(DE.ACC_GOV)))
+			if bb > 0:
+				gv.pay(DE.ACC_HH + c, bb, DE.Tag.BENEFIT, why)
+			gv.collect(DE.ACC_HH + c, F.mulbp(wage_in[c], _income_tax_bp(gv, c)), DE.Tag.TAX_INCOME, DE.Cause.TAX)
+		var spare: int = led.bal(DE.ACC_GOV) - spend - intr
+		if spare > 0 and led.loan(DE.ACC_GOV) > 0:
+			q_bonds -= led.repay(DE.ACC_GOV, spare, DE.Cause.TAX)
+
+	## Income tax on class c's wages: the class schedule scaled by the headline rate (set_tax income -1) against its
+	## charter value, capped. (Stand-in reading of the two levers; L4 owns the real rule.)
+	func _income_tax_bp(gv, c: int) -> int:
+		return clampi(int(gv.tax_cls[c]) * int(gv.tax[0]) / maxi(1, int(DE.TAX_START_BP[0])), 0, int(DE.TAX_CAP_BP[0]))
+
+	## Stand-in for L3's bank.day_close (model 4.6 "bank profit -> bank.equity; deposit interest bank -> HH"): the bank
+	## keeps equity for BANK_CAPITAL_BP of its loans and pays the rest of its interest income out as deposit interest,
+	## split over the households' deposits. (Kept, the interest would leave the circular flow for good.)
+	func _bank_day(e) -> void:
+		var led = e.ledger
+		var spare: int = led.bal(DE.ACC_BANK) - F.mulbp(led.loans_total, BANK_CAPITAL_BP)
+		if spare <= 0:
+			return
+		var dep := F.zeros(DE.CLS_COUNT)
+		var tot := 0
+		for c in DE.CLS_COUNT:
+			dep[c] = maxi(0, led.bal(DE.ACC_HH + c))
+			tot += dep[c]
+		if tot <= 0:
+			return
+		# Shares in bp: raw deposits x the payout would overflow int64 inside the allocation.
+		for c in DE.CLS_COUNT:
+			dep[c] = F.ratio_bp(dep[c], tot)
+		var split := F.alloc_largest_remainder(spare, dep)
+		for c in DE.CLS_COUNT:
+			if split[c] > 0:
+				led.transfer(DE.ACC_BANK, DE.ACC_HH + c, split[c], DE.Tag.INTEREST_DEP, DE.Cause.RATE)
+
+	## Quarterly: public jobs follow the lever (gov.pub_jobs rows; hands_off = the charter's), as L4's payroll would;
+	## whether the treasury can pay them is the bond market's question (_gov_day), not a budget rule's. News when the
+	## budget turns from bond-financed deficits to surpluses that repay bonds or back. The Taylor meeting in auto mode.
+	## Then owners re-enter short producers (_recap).
 	func _quarter(e) -> void:
 		var gv = e.gov
-		var led = e.ledger
-		var tre: int = led.bal(DE.ACC_GOV)
-		var payroll := 0
-		for c in DE.WORK_CLS:
-			payroll += e.labor.wanted_at(DE.ACC_GOV, c) * int(gv.pub_wage[c])
-		var rq: int = led.flow(DE.Tag.TAX_INCOME, DE.PER_PREV_QUARTER) / DE.QUARTER_DAYS
-		var bq: int = led.flow(DE.Tag.BENEFIT, DE.PER_PREV_QUARTER) / DE.QUARTER_DAYS
-		if rev_ema < 0:
-			rev_ema = rq
-			ben_ema = bq
-		rev_ema += (rq - rev_ema) / GOV_SMOOTH_Q
-		ben_ema += (bq - ben_ema) / GOV_SMOOTH_Q
-		var target: int = rev_ema - ben_ema + (tre - (payroll + ben_ema) * GOV_RESERVE_D) / GOV_CLOSE_D
-		var dir := 0
-		var why := DE.Cause.NONE
-		if target * 100 < payroll * 95:
-			dir = -1
-			why = DE.Cause.GOV_CUT
-		elif target * 100 > payroll * 105:
-			dir = 1
-			why = DE.Cause.GOV_SPEND
-		if dir != 0:
+		var lev := F.zeros(DE.CLS_COUNT)
+		for row in gv.pub_jobs:
 			for c in DE.WORK_CLS:
-				var w: int = e.labor.wanted_at(DE.ACC_GOV, c)
-				var cap: int = e.households.lf(c) / 2
-				var nw: int = w + dir * maxi(1, F.mulbp(w, 500))
-				e.labor.post(DE.ACC_GOV, c, clampi(nw, 0, maxi(w if dir < 0 else 0, cap)), int(gv.pub_wage[c]), why)
+				lev[c] += int(row[2 + c])
+		for c in DE.WORK_CLS:
+			var w: int = e.labor.wanted_at(DE.ACC_GOV, c)
+			if w != lev[c]:
+				e.labor.post(DE.ACC_GOV, c, lev[c], maxi(1, F.mulbp(int(gv.pub_wage[c]), paid_bp)), DE.Cause.GOV_SPEND if lev[c] > w else DE.Cause.GOV_CUT)
+		var gdp: int = e.indicator(DE.Ind.GDP_Y)
+		var dir := 0
+		if q_bonds * 100 > gdp:
+			dir = 1
+		elif -q_bonds * 100 > gdp:
+			dir = -1
+		if dir != 0 and dir != bond_dir:
+			# POLICY_CHANGE subject 0: a = debt, b = the quarter's net bonds; GOV_SPEND = deficit, TAX = surplus repays.
+			e.news.log(DE.NewsKind.POLICY_CHANGE, 0, DE.Cause.GOV_SPEND if dir > 0 else DE.Cause.TAX,
+				F.ratio_bp(q_bonds, gdp), e.ledger.loan(DE.ACC_GOV), q_bonds)
+			bond_dir = dir
+		q_bonds = 0
+		if q_short != frozen:
+			# FIN_CRISIS subject 0: CREDIT_TIGHT = the bank refuses new bonds (debt over DEBT_CAP_BP of GDP) and payroll
+			# and benefits prorate; CREDIT_EASY = paid in full again. mag = debt/GDP bp, a = debt, b = today's paid share.
+			frozen = q_short
+			e.news.log(DE.NewsKind.FIN_CRISIS, 0, DE.Cause.CREDIT_TIGHT if frozen else DE.Cause.CREDIT_EASY,
+				F.ratio_bp(e.ledger.loan(DE.ACC_GOV), gdp), e.ledger.loan(DE.ACC_GOV), paid_bp)
+		q_short = false
+		_taylor(e)
 		_recap(e)
+
+	## Stand-in for L3's bank.quarter_meeting in auto mode (model 4.7, Taylor 1993): target = infl + 2 % + (infl - 2 %)/2
+	## + gap/2, smoothed 80/20, rounded to 25 bp, at most 1 point a meeting, 0..20 %. gap = stats' output gap (employment
+	## gap at the natural rate).
+	func _taylor(e) -> void:
+		if not e.bank.auto:
+			return
+		var infl: int = e.indicator(DE.Ind.INFL_BP)
+		var gap: int = e.stats.indicator(e.stats.X_GAP_BP)
+		var r: int = e.bank.rate_bp()
+		var tgt: int = infl + 200 + (infl - 200) / 2 + gap / 2
+		var nw: int = (8 * r + 2 * tgt) / 10
+		nw = F.divr(nw, 25) * 25
+		e.bank.set_rate(clampi(clampi(nw, r - 100, r + 100), 0, 2000))
 
 	## Quarterly re-entry (stand-in for L3 entry and credit): a producer too short of cash to meet the payroll its demand
 	## calls for, whose good is short and sells above its unit cost by RECAP_MARGIN_BP, gets owners' equity for
@@ -589,6 +692,7 @@ class Synth extends RefCounted:
 			if amt <= 0 or led.bal(acct[i]) >= sw * want * 2:
 				continue
 			led.transfer(DE.ACC_HH + DE.Cls.OWN, acct[i], amt, DE.Tag.EQUITY_IN, DE.Cause.SHORTAGE)
+			mark[i] += amt
 			pool -= amt
 
 	## Daily owners' investment (stand-in for L3 entry/expansion): a share of deposits above a buffer buys construction

@@ -9,6 +9,8 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
+const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 
 var seed: int = 0
 var tick: int = 0
@@ -51,6 +53,7 @@ var attack_id: int = 0                    # preferred target creature (0 = neare
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
 var explored := {}                        # chunk key -> true (map view)
 var creatures                             # sim/creatures.gd
+var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 
@@ -59,6 +62,7 @@ var events: Array = []                    # view-only messages for toasts (not s
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+var orders = Orders.new()   # lane orders (sim/orders.gd); saved as the optional "orders" key, hashed when not empty
 
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests).
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
@@ -87,7 +91,12 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony.events = events
 	colony.fx = fx
 	colony.creatures = creatures
+	orders = Orders.new()        # lane orders
+	colony.orders = orders
 	colony.land(hero_tile())
+	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
+	civs.setup_new(seed, world, colony.home, self)
+	colony.civs = civs
 	pack = {}
 	_reveal()
 
@@ -117,20 +126,54 @@ static func _rng_seed(s: int) -> int:
 ## Nearest tile (square rings outward) whose 3x3 neighbourhood is all passable and which
 ## opens onto at least LANDING_MIN_AREA reachable tiles including forest (QA-1: no landing in
 ## a tiny pocket with nothing to gather). Tiles of a pocket that failed are skipped after.
+## QA-2: the landing also needs LANDING_FOREST_MIN forest tiles within LANDING_FOREST_RADIUS (a woodcutter
+## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
+## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 func find_landing(sx: int, sy: int) -> Vector2i:
 	var bad := {}
-	for r in 400:
-		for oy in range(-r, r + 1):
-			for ox in range(-r, r + 1):
-				if maxi(absi(ox), absi(oy)) != r:
-					continue
-				var x := posmod(sx + ox, Defs.WORLD_W)
-				var y := sy + oy
-				if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
-					continue
-				if _open_land(x, y, bad):
-					return Vector2i(x, y)
+	var r0 := 0
+	for r_end: int in Defs.LANDING_SEARCH_STAGES:
+		var box := r_end + Defs.LANDING_FOREST_RADIUS
+		var sat := _forest_sat(sx, sy, box)
+		for r in range(r0, r_end):
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(sx + ox, Defs.WORLD_W)
+					var y := sy + oy
+					if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
+						continue
+					if _sat_count(sat, box, ox, oy, Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK) < Defs.LANDING_FOREST_MIN:
+						continue
+					if _open_land(x, y, bad):
+						return Vector2i(x, y)
+		r0 = r_end
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## Summed-area table of forest tiles over the square of radius `box` round (sx, sy): (2*box+2)^2 ints,
+## row-major, entry [j][i] = forest tiles in local rows < j and columns < i.
+func _forest_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
+	var w := 2 * box + 2
+	var sat := PackedInt32Array()
+	sat.resize(w * w)
+	for j in range(1, w):
+		var row := 0
+		var y := sy - box + j - 1
+		for i in range(1, w):
+			if world.tile(sx - box + i - 1, y) == Defs.Terrain.FOREST:
+				row += 1
+			sat[j * w + i] = sat[(j - 1) * w + i] + row
+	return sat
+
+## Forest tiles in the square of radius `rad` round offset (ox, oy) from the table's centre.
+static func _sat_count(sat: PackedInt32Array, box: int, ox: int, oy: int, rad: int) -> int:
+	var w := 2 * box + 2
+	var x0 := clampi(ox - rad + box, 0, w - 1)
+	var x1 := clampi(ox + rad + box + 1, 0, w - 1)
+	var y0 := clampi(oy - rad + box, 0, w - 1)
+	var y1 := clampi(oy + rad + box + 1, 0, w - 1)
+	return sat[y1 * w + x1] - sat[y0 * w + x1] - sat[y1 * w + x0] + sat[y0 * w + x0]
 
 ## True if a 4-way flood from (x, y) reaches LANDING_MIN_AREA tiles and a forest tile, or
 ## LANDING_FLOOD_MAX tiles (open land); otherwise (a closed pocket) its tiles go into `bad`.
@@ -279,6 +322,8 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"order":                     # lane orders
+			orders.apply(self, cmd)
 		"cheat":
 			var args = cmd.get("args", [])
 			_cheat(String(cmd.get("name", "")), args if typeof(args) == TYPE_ARRAY else [args])
@@ -310,6 +355,8 @@ func step() -> void:
 	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
 	creatures.step(self)
 	colony.step(tick)
+	if tick % 30 == 0:
+		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 	if tick % 15 == 0:
 		_reveal()
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
@@ -740,7 +787,7 @@ func _pack_deposit(storage_id: int, res: String, n: int) -> void:
 		var want := pack_count(r) if n < 0 else mini(n, pack_count(r))
 		if want <= 0:
 			continue
-		var got: int = colony.deposit(r, want)
+		var got: int = colony.deposit_goods(r, want)   # QA-2: keeps the food room free
 		pack_take(r, got)
 		moved += got
 		if got < want:
@@ -793,36 +840,47 @@ func _cheat(name: String, args: Array) -> void:
 					storm_next = tick + Defs.STORM_GAP[0]
 					event("The sky clears.")
 				"storm", "rain":
-					var secs := _arg_int(a1, 0)
+					# QA-2: a length must be a positive number of seconds, at most CHEAT_STORM_MAX_S
+					# ("/weather storm 999999" was an 8-hour storm; "-5" a silent random one).
+					if a1 != null and (not _is_num(a1) or _arg_int(a1, 0) <= 0):
+						event("Usage: /weather storm [seconds 1-%d]" % Defs.CHEAT_STORM_MAX_S)
+						return
+					var secs := mini(_arg_int(a1, 0), Defs.CHEAT_STORM_MAX_S)
 					storm_t = secs * Defs.TICK_RATE if secs > 0 else rng.randi_range(Defs.STORM_LEN[0], Defs.STORM_LEN[1])
 					storm_next = tick
-					event("A storm hits! Everyone slows down; colonists take shelter.")
+					event("A storm hits! Everyone slows down; colonists take shelter.%s" % [
+						" (Length capped at %d s.)" % Defs.CHEAT_STORM_MAX_S if a1 != null and _arg_int(a1, 0) > secs else ""])
 				_:
 					event("Usage: /weather clear|storm")
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
-			if r < 0:
+			if r < 0 or (a1 != null and not _is_num(a1)):   # QA-2: "/give food abc" gave 1
 				event("Usage: /give <resource> <n>  (%s)" % ", ".join(Defs.RES_IDS))
 				return
 			if n >= 0:
-				var got: int = colony.deposit(r, n)
+				var got: int = colony.deposit_goods(r, n)   # QA-2: keeps the food room free
 				event("Gave %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
 			else:
 				var took: int = colony.withdraw(r, -n)
 				event("Took %d %s." % [took, Defs.RES_NAMES[r]])
 		"tp", "teleport":
-			if a0 == null or a1 == null:
-				event("Usage: /tp <x> <y>")
+			if a0 == null or a1 == null or not _is_num(a0) or not _is_num(a1):
+				event("Usage: /tp <x> <y>  (numbers)")
 				return
+			# QA-2: y is kept out of the polar ice, and the nearest free tile is searched up to
+			# CHEAT_TP_SEARCH rings; none = refused (the hero used to land stuck in the ice).
 			var tx := posmod(_arg_int(a0, 0), Defs.WORLD_W)
-			var ty := clampi(_arg_int(a1, 0), 0, Defs.WORLD_H - 1)
-			var spot := Vector2i(tx, ty)
-			for off: Vector2i in Colony._rings(8):
+			var ty := clampi(_arg_int(a1, 0), Defs.POLAR_BAND, Defs.WORLD_H - 1 - Defs.POLAR_BAND)
+			var spot := Vector2i(-1, -1)
+			for off: Vector2i in Colony._rings(Defs.CHEAT_TP_SEARCH):
 				var q := Vector2i(posmod(tx + off.x, Defs.WORLD_W), ty + off.y)
 				if hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
 					spot = q
 					break
+			if spot.x < 0:
+				event("No free ground near %d, %d: try somewhere else." % [tx, ty])
+				return
 			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 			prev_x = hero_x
@@ -910,17 +968,36 @@ func _cheat(name: String, args: Array) -> void:
 			event("Unknown command: %s" % name)
 
 ## An int from a cheat argument (int, float after JSON, or numeric string), else `fallback`.
+## QA-2: every value is clamped to +-CHEAT_ARG_MAX before it becomes an int (a 20-digit
+## "/give logs 99999999999999999999" printed an engine overflow error; "1e300" would too).
 static func _arg_int(v, fallback: int) -> int:
+	var m := Defs.CHEAT_ARG_MAX
 	match typeof(v):
-		TYPE_INT, TYPE_FLOAT:
-			return int(v)
+		TYPE_INT:
+			return clampi(v, -m, m)
+		TYPE_FLOAT:
+			return int(clampf(v, -m, m)) if not is_nan(v) else fallback
 		TYPE_STRING, TYPE_STRING_NAME:
 			var s := str(v).strip_edges()
 			if s.is_valid_int():
-				return s.to_int()
+				var digits := s.trim_prefix("-").trim_prefix("+").lstrip("0")
+				if digits.length() > 12:
+					return -m if s.begins_with("-") else m
+				return clampi(s.to_int(), -m, m)
 			if s.is_valid_float():
-				return int(s.to_float())
+				var f := s.to_float()
+				return int(clampf(f, -m, m)) if not is_nan(f) else fallback
 	return fallback
+
+## True if a cheat argument reads as a number (ints, floats, numeric strings).
+static func _is_num(v) -> bool:
+	match typeof(v):
+		TYPE_INT, TYPE_FLOAT:
+			return true
+		TYPE_STRING, TYPE_STRING_NAME:
+			var s := str(v).strip_edges()
+			return s.is_valid_int() or s.is_valid_float()
+	return false
 
 ## A cheat argument as trimmed lower-case text ("" if missing). Ints from JSON (floats) lose ".0".
 static func _arg_str(v) -> String:
@@ -938,7 +1015,7 @@ func state_array() -> Array:
 		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true)]
+		JSON.stringify(pack, "", true)] + ([orders.canonical()] if not orders.is_empty() else [])   # lane orders
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -959,6 +1036,8 @@ func to_dict() -> Dictionary:
 		"attack": [attack_on, attack_id], "game_over": game_over,
 		"creatures": creatures.to_dict(), "explored": explored.keys(),
 		"pack": pack.duplicate(),
+		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
+		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -997,6 +1076,9 @@ func from_dict(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
+	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
+	orders.from_dict(d.get("orders", {}))
+	colony.orders = orders
 	# v3 (stage 1B). Older saves (migrated) lack these: morning, clear sky, full health.
 	day_time = int(d.get("day_time", Defs.START_DAY_TIME))
 	day = int(d.get("day", 1))
@@ -1026,3 +1108,8 @@ func from_dict(d: Dictionary) -> void:
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
+	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
+	civs = Civs.new()
+	if not civs.from_save(d.get("civs"), seed, world, self):
+		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
+	colony.civs = civs
