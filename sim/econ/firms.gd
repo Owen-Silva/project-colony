@@ -825,9 +825,11 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array) -> void:
 			wage_c[i] = wages[c]
 			e.labor.post(acct, c, split[c], wages[c], why if split[c] < workers_c[i] else DE.Cause.DEMAND_UP)
 	rate_mu[fid] = mini(want, w_now * upw) / DE.HOURS_PER_DAY
-	# Inputs for INPUT_DAYS of planned use, worth at most the cash above one day's payroll.
+	# Inputs for INPUT_DAYS of planned use, worth at most the cash above one day's payroll. One input bid an hour: the
+	# market caps each queued bid at the firm's whole cash, so a second plan in the same hour (activate() by
+	# construction, entry or a state sale, then the daily slice) bidding again could buy twice its cash (I2).
 	var nin: int = s_nin[si]
-	if nin > 0 and rate_mu[fid] > 0:
+	if nin > 0 and rate_mu[fid] > 0 and in_pend[fid] != e.h + 1:
 		var day_mu: int = rate_mu[fid] * DE.HOURS_PER_DAY
 		var needs := PackedInt64Array([0, 0, 0])
 		var value := 0
@@ -1105,7 +1107,8 @@ func collateral(fid: int) -> int:
 func reserve(fid: int) -> int:
 	return RESERVE_DAYS * maxi(cost_d[fid], pay_d[fid]) if fid >= 0 and fid < n else 0
 
-## Another layer overdrew a firm (land tax, a contract penalty): it enters distress at once (I2).
+## Another layer overdrew a firm (construction.gd: the fills of a payer's bids, two of them for one good in one clear):
+## it enters distress at once (I2).
 func mark_distress(fid: int, cause: int) -> void:
 	if fid < 0 or fid >= n:
 		return

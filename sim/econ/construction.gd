@@ -285,7 +285,9 @@ func work_hour(h: int) -> void:
 	var m = e.market
 	var fm = e.firms
 	var pc: int = maxi(1, m.prices[_cg])
-	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid.
+	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid. A firm payer
+	# those bids overdrew enters distress first (I2).
+	_overdrawn(e)
 	if not _cb_pid.is_empty():
 		_take_constr(e, h)
 	if not _bidders.is_empty():
@@ -387,6 +389,24 @@ func work_hour(h: int) -> void:
 	# (7) Stalled firm projects are dropped.
 	if h >= _stall_at:
 		_stall_scan(e, h, pc)
+
+## I2 (cash < 0 only in DISTRESS): the firm payers of last hour's bids (cleared in slot 2) that the fills overdrew enter
+## distress at once. The market caps each queued bid at the buyer's whole cash, bid by bid, so a payer with two bids
+## for one good in one clear (its project's materials and its own daily inputs, or two contract builds) can be sold
+## more than it holds.
+func _overdrawn(e) -> void:
+	for py in _cb_py:
+		_distress_if_short(e, py)
+	for key in _bidders:
+		_distress_if_short(e, key % PY_SPAN)
+
+func _distress_if_short(e, py: int) -> void:
+	if py < DE.ACC_FIRM or e.ledger.bal(py) >= 0:
+		return
+	var fid := py - DE.ACC_FIRM
+	var st: int = e.firms.status_of(fid)
+	if st == DE.FS_ACTIVE or st == DE.FS_MOTHBALL:
+		e.firms.mark_distress(fid, e.firms.diagnose(fid))
 
 ## Two pid-ordered views merged: the worked list plus the touched set (pid -> project), no duplicates.
 func _merge(work: Array, touched: Dictionary) -> Array:

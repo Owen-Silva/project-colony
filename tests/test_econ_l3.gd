@@ -264,6 +264,41 @@ func test_econ_l3_i2_negative_cash_only_in_distress(t) -> void:
 	t.check(distress_n > 0, "the stripped firms went into distress (FIRM_DISTRESS x%d)" % distress_n)
 	t.check(e.inv_fail == 0, "invariants held every hour (%s)" % e.inv_first)
 
+## I2 regression (harness hostile_3 seed 3, h 462): the market caps each queued bid at the buyer's whole cash, bid by
+## bid, so a firm with two bids for one good in one clear (its expansion's planks, bid by construction, and its own
+## planks inputs) is sold up to twice its cash. It must be in DISTRESS by the hour's check, never ACTIVE below zero.
+func test_econ_l3_i2_two_bids_one_good_one_clear(t) -> void:
+	var r := _new_econ(21, 2000)
+	var e = r[0]
+	var host = r[1]
+	var g := DE.good("planks")
+	var saw := _active_firm(e, "sawmill", 1, 20)
+	_active_firm(e, "forager", 1, 20)        # keeps the workshop's slice hour off the clear hour below
+	var ws := _active_firm(e, "workshop", 1, 2)
+	var acct := DE.ACC_FIRM + ws
+	e.market.supply_add(DE.ACC_FIRM + saw, g, 1000000)
+	var need: int = maxi(1, int(e.ledger.bal(acct)) / maxi(1, int(e.market.prices[g])))
+	var pid: int = e.construction.post(acct, "workshop", -1, e.construction.expansion_hours("workshop", 1, 2), [[g, need]])
+	e.construction.approve(pid, true)
+	e.firms.start_project(ws, pid, 2, DE.Cause.DEMAND_UP, 1)
+	var bid_h := -1
+	for hh in H:
+		_step(e, host)
+		var mats: Array = e.construction.status(pid).get("mats", [])
+		if not mats.is_empty() and int(mats[0][3]) > 0:
+			bid_h = int(e.h) - 1
+			break
+	t.check(bid_h >= 0, "construction bid the expansion's planks within a day")
+	if bid_h < 0:
+		return
+	t.check(int(e.h) % H != ws % H, "setup: the clear hour %d is not the workshop's own slice hour" % e.h)
+	e.market.bid(acct, g, need, DE.CAT_INPUT)    # its own planks inputs, queued for the same clear
+	_step(e, host)
+	var cash: int = e.ledger.bal(acct)
+	t.check(cash < 0, "two bids for one good in one clear overdrew the workshop (cash %d)" % cash)
+	t.check(_st(e, ws) == "distress", "the overdrawn workshop is in distress at the hour's end (status %s)" % _st(e, ws))
+	t.check(e.inv_fail == 0, "invariants held every hour (%s)" % e.inv_first)
+
 # --- 4. Bare charter: zero firms -> entry + bootstrap construction grow a private economy -----------------------------
 
 func test_econ_l3_bare_charter_grows_firms(t) -> void:
