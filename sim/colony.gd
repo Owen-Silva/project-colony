@@ -105,6 +105,7 @@ static var prof_on := false       # simfix4 (balance tooling): time step()'s par
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
+var _gcand := {}                 # perf5 (derived, never saved): building id -> [centre, radius, range stamp, tab, ring indices]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
 
 # --- Setup ---------------------------------------------------------------------------
@@ -1595,19 +1596,58 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	var w2 := 2 * radius + 1
 	# perf5: the same tests, cheapest first (packed reach and terrain-table reads before the dictionary ones).
 	var tab: PackedByteArray = _gather_tab(b.kind, false) if types == def(b.kind).gather else _types_tab(types)
-	for off: Vector2i in _rings(radius):
+	# perf5 (QA run 2 S2-1, the dawn burst): only the ring positions whose terrain is in `tab` (`_gather_cands`,
+	# cached until a tile in range is edited), so a worker whose range is mostly cut no longer reads every tile.
+	# Same tiles in the same ring order, the same tests: the same first match.
+	var rings := _rings(radius)
+	for j: int in _gather_cands(b, c, radius, tab):
+		var off: Vector2i = rings[j]
 		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
 			continue
 		var x := c.x + off.x
 		var y := c.y + off.y
-		if tab[world.tile(x, y)] == 0:
-			continue
 		var tk := Defs.tkey(x, y)
 		if reserved.has(tk) or skip.has(tk) or world.blocked.has(tk):
 			continue
 		if civs == null or civs.owner_at(x, y) < 0:   # lane civs
 			return tk
 	return -1
+
+## perf5 (QA run 2 S2-1): indices into `_rings(radius)` round `c` whose terrain is in `tab`, in ring order. Kept per
+## building until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is
+## replaced (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
+## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
+func _gather_cands(b: Dictionary, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
+	var sig := _range_sig(c, radius)
+	var e = _gcand.get(b.id)
+	if e != null and e[0] == c and e[1] == radius and e[2] == sig and e[3] == tab:
+		return e[4]
+	var rings := _rings(radius)
+	var out := PackedInt32Array()
+	for j in rings.size():
+		var off: Vector2i = rings[j]
+		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
+			out.append(j)
+	_gcand[b.id] = [c, radius, sig, tab, out]
+	return out
+
+## perf5: a stamp of the terrain edits in the chunks a (2r+1)^2 square round `c` touches: the sum of their
+## World.edit_ver counters (each only grows, so any edit there changes the sum) plus World.load_ver above them.
+func _range_sig(c: Vector2i, r: int) -> int:
+	var cs := Defs.CHUNK_SIZE
+	var ev: Dictionary = world.edit_ver
+	var sig: int = world.load_ver << 40
+	var cy0 := maxi(c.y - r, 0) / cs
+	var cy1 := mini(c.y + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(c.x - r) / cs)
+	var cx1 := floori(float(c.x + r) / cs)
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			sig += int(ev.get(World_chunk_key(cx, cy), 0))
+	return sig
+
+static func World_chunk_key(cx: int, cy: int) -> int:
+	return cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
 
 ## perf5: terrain id -> 1 if `types` has it.
 static func _types_tab(types: Array) -> PackedByteArray:
