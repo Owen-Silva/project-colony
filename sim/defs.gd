@@ -43,15 +43,15 @@ const PASSABLE := [true, true, true, true, false, false, false, true, true,
 # --- Resources --------------------------------------------------------------
 ## Every per-resource Array in the sim (stock, costs, building buffers) is RES_COUNT long, in
 ## this order. Stage 2 added WHEAT..CUT_STONE (saves v4 pad older 4-long arrays).
-enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE }
-const RES_COUNT := 11
-const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone"]
+enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS }
+const RES_COUNT := 15
+const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts"]
 ## Machine ids (no spaces): the hero pack's keys, the catalog's cost keys, command/cheat "res" args.
 ## Defs.res_index() also accepts the display name or the index.
-const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone"]
+const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts"]
 ## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
 ## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
-const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0]
+const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0]
 const FOOD_EAT_ORDER := [Res.FOOD, Res.MEAT, Res.BREAD]
 
 ## What gathering a tile gives and what it turns into. terrain -> [res, amount, becomes, work ticks]
@@ -72,7 +72,7 @@ const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
-const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
+const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
@@ -112,7 +112,7 @@ const WHEAT_TARGET := 30
 ## radius = work area (tiles); beds = colonists it houses (counts as shelter at night and as
 ## housing for growth); recipe = see above; pen = max sheep (ranch); cat/desc = catalog text.
 ## COST_ORDER: [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone]
-const BUILDINGS := {
+static var BUILDINGS := {   # static var (stage 3): _static_init pads every cost array to RES_COUNT
 	"crate":       {"name": "Supply crate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 0, "store": 250, "buildable": false,
 		"cat": "Storage", "desc": "Your landing supplies. Holds 250 goods; can't be moved or removed."},
 	"shelter":     {"name": "Shelter", "size": Vector2i(2, 2), "cost": [45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 600, "beds": 4,
@@ -330,3 +330,139 @@ static func catalog() -> Array:
 				cost[RES_IDS[r]] = int(d.cost[r])
 		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc})
 	return out
+
+# --- Stage 3: industry and automation (lane s3sim; contract in NOTES "Stage 3 contract") -----
+## Resources COAL, IRON_ORE, IRON, PARTS were appended to Res (RES_COUNT 15). Stage 1-2 cost
+## arrays stay 11 long in the source; _static_init pads them, so every reader sees RES_COUNT.
+
+## Ore deposits are their own layer over the terrain (World.deposit_at), never terrain ids.
+## One possible deposit per DEPOSIT_CELL x DEPOSIT_CELL cell (WORLD_W % 16 == 0, so cells wrap).
+enum Deposit { NONE, IRON, COAL }
+const DEPOSIT_NAMES := ["", "iron ore", "coal"]
+const DEPOSIT_RES := [-1, Res.IRON_ORE, Res.COAL]       # what a mine on it produces
+const DEPOSIT_CELL := 16
+const DEPOSIT_AMOUNT := [0, 900, 1100]                   # base units in a deposit (finite but large) ...
+const DEPOSIT_AMOUNT_VAR := [0, 300, 400]                # ... plus up to this much (seeded)
+
+## Stage 3 building kinds. Kept out of BUILDINGS so stage 1-2 readers (art tests, catalog())
+## don't see them before the view lane draws them: read every kind through bdef(kind).
+## Extra fields: tech (node id that unlocks it), craft (ins [[res, n], ...], out = res index or
+## "deposit" (mine: the deposit's ore) / "research" (points) / "fuel" (generator seconds), out_n,
+## ticks), power_use / power_gen (units), pole, well, deposit (must sit on a deposit), wood (burns),
+## wears (machine wear). Cost arrays are RES_COUNT long:
+## [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron, parts]
+const RESEARCH_TICKS := 900             # research hut: 2 planks + 1 cloth -> RESEARCH_PER_CYCLE points per 30 s
+const RESEARCH_PER_CYCLE := 5
+const MINE_TICKS := 180                 # one ore or coal per 6 s per miner
+const SMELT_TICKS := 150                # 1 iron ore + 1 coal -> 1 iron per 5 s
+const MACHINE_TICKS := 240              # 2 iron -> 1 part per 8 s (powered)
+const STOKE_TICKS := 60                 # a stoker feeds 1 coal = GEN_FUEL_PER_COAL s of burning
+const GEN_FUEL_PER_COAL := 45
+const GEN_FUEL_MAX := 180               # stokers stop at this many seconds of fuel
+const BUILDINGS_S3 := {
+	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+		"tech": "", "wood": true,
+		"craft": {"ins": [[Res.PLANKS, 2], [Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "ticks": RESEARCH_TICKS},
+		"cat": "Industry", "desc": "Workers turn planks and cloth into research points for the current project."},
+	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
+		"tech": "mining", "wood": true, "deposit": true,
+		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": MINE_TICKS},
+		"cat": "Industry", "desc": "Place on an iron or coal deposit. Workers dig ore or coal until the deposit runs out."},
+	"smelter":        {"name": "Smelter", "size": Vector2i(2, 2), "cost": [6, 20, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0], "cap": 2, "build": 420,
+		"tech": "smelting", "wood": false,
+		"craft": {"ins": [[Res.IRON_ORE, 1], [Res.COAL, 1]], "out": Res.IRON, "out_n": 1, "ticks": SMELT_TICKS},
+		"cat": "Industry", "desc": "Smelts iron ore with coal into iron."},
+	"machine_shop":   {"name": "Machine shop", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0], "cap": 2, "build": 600,
+		"tech": "machining", "wood": false, "power_use": 6, "wears": true,
+		"craft": {"ins": [[Res.IRON, 2]], "out": Res.PARTS, "out_n": 1, "ticks": MACHINE_TICKS},
+		"cat": "Industry", "desc": "Makes parts from iron. Needs power."},
+	"coal_generator": {"name": "Coal generator", "size": Vector2i(2, 2), "cost": [0, 15, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0], "cap": 1, "build": 420,
+		"tech": "power", "wood": false, "power_gen": 10, "wears": true,
+		"craft": {"ins": [[Res.COAL, 1]], "out": "fuel", "out_n": GEN_FUEL_PER_COAL, "ticks": STOKE_TICKS},
+		"cat": "Power", "desc": "A stoker burns coal for 10 power. Connect it with power poles."},
+	"wind_turbine":   {"name": "Wind turbine", "size": Vector2i(1, 1), "cost": [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0], "cap": 0, "build": 300,
+		"tech": "wind_power", "wood": false, "power_gen": 4, "wears": true,
+		"cat": "Power", "desc": "Free power that rises and falls with the wind; doubled in storms."},
+	"power_pole":     {"name": "Power pole", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], "cap": 0, "build": 60,
+		"tech": "power", "wood": true, "pole": true,
+		"cat": "Power", "desc": "Carries power between poles in range and to nearby generators and machines."},
+	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
+		"tech": "fire_safety", "wood": false, "well": true, "radius": 12,
+		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
+}
+const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well"]
+## Stage 1-2 kinds that never burn (everything else of stage 1-2 is wooden); stage 3: `wood`.
+const FIREPROOF_KINDS := ["crate", "campfire", "stone_house", "warehouse", "bakery"]
+
+# Power (units are abstract; a coal generator makes 10, a machine shop uses 6).
+const POLE_LINK := 8                    # tiles (Chebyshev) between two poles that connect
+const POLE_REACH := 5                   # tiles from a pole to a building's footprint that connects
+const WIND_SWING_TICKS := 30 * 240      # wind rises and falls over 4 min (deterministic, no RNG) ...
+const WIND_PCT := [50, 150]             # ... between these percents of power_gen
+const WIND_STORM_PCT := 200             # and doubles in a storm
+# Machine wear (powered buildings: consumers and generators), OFF on Peaceful.
+const WEAR_SECONDS := [0, 18, 9]        # running seconds per 1% wear, by difficulty (0 = off)
+const WEAR_SLOW_MAX := 50               # at 100% wear it runs at 50%; it never breaks
+const WEAR_REPAIR_AT := 40              # haulers bring 1 part from this wear; the part resets it to 0
+# Fire, OFF on Peaceful. Lightning only strikes in storms, only wooden finished buildings.
+const FIRE_STRIKE_PERMIL := [0, 5, 10]  # chance per storm second that lightning sets one alight
+const FIRE_SPREAD_SECONDS := 30         # every this many seconds a fire may jump ...
+const FIRE_SPREAD_PCT := [0, 35, 60]    # ... with this chance to ONE wooden neighbour ...
+const FIRE_SPREAD_GAP := 1              # ... whose footprint is at most this many tiles away
+const FIRE_BURNOUT := [0, 240, 0]       # Chill: a fire nobody puts out dies after this (buffers lost)
+const FIRE_DESTROY := [0, 0, 180]       # Hard: ... or the building burns down after this
+const DOUSE_TICKS := 90                 # one bucket
+const DOUSE_PCT := [0, 35, 30]          # chance a bucket puts it out ...
+const WELL_BONUS_PCT := 40              # ... plus this with a finished well within its radius
+const FIREFIGHTERS := 4                 # colonists per fire
+# Roads (tech "roads"): a layer of tiles, not buildings.
+const ROAD_SPEED_PCT := 150             # anyone walking on a road
+const ROAD_COST := 1                    # stone per tile (cut stone if there is no stone); refunded on removal
+# Automation rules.
+const TARGET_MAX := 9999
+const RESTOCK_MAX := 60
+const AUTO_ASSIGN_TICKS := 150          # auto-assign runs every 5 s ...
+const AUTO_IDLE_PER := 8                # ... and keeps 1 idle colonist per this many (at least 1) for hauling
+# Tech effects (percent).
+const TOOLS_PCT := 125                  # better_tools: gathering (hero and workers)
+const DEEP_MINING_PCT := 125
+const BLAST_FURNACE_PCT := 125
+const LONG_WIRES_PCT := 150             # pole link and reach
+const BIG_STORAGE_PCT := 150            # warehouse capacity
+
+## Definition of any building kind (stage 1-2 or 3). Cost arrays are RES_COUNT long.
+static func bdef(kind: String) -> Dictionary:
+	if BUILDINGS.has(kind):
+		return BUILDINGS[kind]
+	return BUILDINGS_S3[kind]
+
+static func has_kind(kind: String) -> bool:
+	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind)
+
+static func is_s3_kind(kind: String) -> bool:
+	return BUILDINGS_S3.has(kind)
+
+## True if the building kind is wooden (fire can start in it and spread to it).
+static func burns(kind: String) -> bool:
+	if BUILDINGS_S3.has(kind):
+		return bool(BUILDINGS_S3[kind].get("wood", false))
+	return BUILDINGS.has(kind) and not FIREPROOF_KINDS.has(kind)
+
+## Stage 3 catalog entries (BUILD_ORDER_S3), same shape as catalog() plus "tech" (unlocking node
+## id, "" = always). Locked kinds are listed too: filter with colony.tech.kind_unlocked(id).
+static func catalog_s3() -> Array:
+	var out: Array = []
+	for kind in BUILD_ORDER_S3:
+		var d: Dictionary = BUILDINGS_S3[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc, "tech": d.tech})
+	return out
+
+static func _static_init() -> void:
+	for kind in BUILDINGS:
+		var c: Array = BUILDINGS[kind].cost
+		while c.size() < RES_COUNT:
+			c.append(0)

@@ -123,12 +123,16 @@ func _init() -> void:
 	mid.add_child(side)
 	var goods: Array = []          # icons: good_icon(r)
 	var stock_box := _side_box(side)
-	_label(stock_box, "Colony stock", 20).add_theme_color_override("font_color", HEADING)
-	var stock_grid := _res_grid(stock_box)
-	for r in Defs.RES_COUNT:
-		_stock_labels.append(_res_row(stock_grid, goods, r))
-	_cap_label = _label(stock_box, "", 15)
+	var stock_head := HBoxContainer.new()      # "Colony stock ........ stored / capacity" on one line (saves a row)
+	stock_box.add_child(stock_head)
+	_label(stock_head, "Colony stock", 20).add_theme_color_override("font_color", HEADING)
+	_cap_label = _label(stock_head, "", 15)
+	_cap_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_cap_label.modulate = Color(1, 1, 1, 0.8)
+	var stock_grid := _res_grid(stock_box)
+	for r in Defs.RES_COUNT:                   # every resource always listed here (zero = dimmed), see refresh()
+		_stock_labels.append(_res_row(stock_grid, goods, r))
 	var pack_panel := _side_box(side)
 	_pack_box = pack_panel.get_parent() as Control
 	_pack_head = _label(pack_panel, "Pack", 20)
@@ -226,8 +230,8 @@ func refresh(sim) -> void:
 	if sim == null:
 		return
 	for r in Defs.RES_COUNT:
-		_show_amount(_stock_labels[r], r, int(sim.colony.stock[r]))
-	_cap_label.text = "Stored %d / %d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
+		_show_amount(_stock_labels[r], r, int(sim.colony.stock[r]), true)
+	_cap_label.text = "%d / %d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
 	if has:
@@ -543,18 +547,23 @@ func _side_box(parent: Control) -> VBoxContainer:
 	box.add_child(v)
 	return v
 
-## Two resources per row; rows of resources you have none of are hidden (the four basics always show).
+## Two resources per row. Tight rows (2 px apart): with 15 resources the stock and pack boxes must still fit the
+## side column at 1280x720 (tests/test_uifix2.gd: scene_test_catalog_fills_panel_and_fits).
 func _res_grid(parent: Control) -> GridContainer:
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 14)
-	g.add_theme_constant_override("v_separation", 4)
+	g.add_theme_constant_override("v_separation", 2)
 	parent.add_child(g)
 	return g
 
-func _show_amount(l: Label, r: int, n: int) -> void:
+## Pack: resources you carry none of are hidden (the four basics always show). Colony stock (`all`): every
+## resource always shows, zero dimmed, so the box lists the whole economy.
+func _show_amount(l: Label, r: int, n: int, all: bool = false) -> void:
 	l.text = str(n)
-	l.get_parent().visible = n > 0 or r < 4
+	var row := l.get_parent() as Control
+	row.visible = all or n > 0 or r < 4
+	row.modulate.a = 0.5 if all and n == 0 else 1.0
 
 func _res_row(parent: Control, goods: Array, r: int) -> Label:
 	var h := HBoxContainer.new()

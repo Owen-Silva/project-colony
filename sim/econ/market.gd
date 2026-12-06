@@ -6,29 +6,6 @@ extends "res://sim/econ/econ_module.gd"
 ## Households pay the retail margin (as RETAIL service units) and sales tax at checkout. The daily price update moves
 ## each price by shortage, glut, cost push and competition, every term traced to a DE.Cause. No floats, no RNG.
 
-# --- L2 tunables. PROPOSED for defs_econ.gd (L1 owns DE); kept here until L1 moves them (exact lines in the L2 report).
-const RECIPE_UPD_SCALE_BP := 2500     # recipe-derived units per worker-day x this (stage recipes give ~200 planks/day)
-const COVER_TARGET_D := 3             # days of sales the market wants on offer
-const K_SHORT_BP := 400               # move_bp per 100 % unmet demand (model 0.04)
-const K_GLUT_BP := 200                # move_bp per 100 % glut (model 0.02)
-const K_COST_BP := 2500               # share of the cost gap closed per day (model 0.25)
-const K_COMP_BP := 500                # competition: share of the excess margin given back per day
-const MIN_MARGIN_BP := 1000           # cost push aims at ref_cost x 1.10
-const COMP_MARGIN_BP := 5000          # competition bites above ref_cost x 1.50 when there is no shortage
-const COMP_SHORT_MAX_BP := 500
-const MAX_STEP_BP := [150, 200, 200, 100]   # per day by DE.GOOD_CHAIN (raw, intermediate, final, service)
-const GUARD_LO_BP := 5000             # price stays in [ref_cost x 0.5, ref_cost x 5] (loose guardrail)
-const GUARD_HI_BP := 50000
-const REF_COST_EMA_BP := 1500         # ref_cost follows the unit cost anchor (daily EMA)
-const SALES_EMA_BP := 3333
-const SHORT_EMA_BP := 5000
-const PRICE_LOG_BP := 200             # PRICE_MOVE news once a good's unlogged drift reaches 2 %
-const RETAIL_MIN_BP := 800
-const RETAIL_MAX_BP := 3500
-const RETAIL_STEP_BP := 25
-const IDLE_OK_BP := 2000              # services: up to 20 % of the day's capacity unsold is normal (no glut)
-const PH_DAYS := 32                   # daily close price ring (charts, 7-day moves, CPI attribution)
-
 ## CAT_CONSTRUCTION buys are capital formation (CAPEX, counted in GDP as investment). A builder that bills its client
 ## under CONSTRUCTION should buy its materials as CAT_INPUT so nothing is counted twice.
 const _CAT_TAG := [DE.Tag.SALE_CONSUMER, DE.Tag.SALE_B2B, DE.Tag.CAPEX, DE.Tag.SALE_GOV, DE.Tag.SALE_EXPORT]
@@ -46,7 +23,7 @@ var ordered_d := PackedInt64Array()   # today: units wanted
 var added_d := PackedInt64Array()     # today: units consigned
 var hh_d := PackedInt64Array()        # today: units sold to households
 var dcat_d := PackedInt64Array()      # today: units wanted by category
-var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 7 after the slot-6 roll)
+var sold_pd := PackedInt64Array()     # previous day copies (stats reads them in slot 12 after the slot-9 roll)
 var hh_pd := PackedInt64Array()
 var val_pd := PackedInt64Array()      # previous day: household spend by class on goods (mills)
 var val_d := PackedInt64Array()
@@ -54,7 +31,7 @@ var drift_bp := PackedInt64Array()    # price move not yet reported in the news
 var cause := PackedInt64Array()       # DE.Cause of each good's last price move
 var move_bp := PackedInt64Array()     # each good's last daily move
 var retail_bp := DE.RETAIL_MARGIN_BP  # households pay price x (1 + retail_bp) as RETAIL service units
-var ph := PackedInt64Array()          # PH_DAYS x G ring of daily closing prices
+var ph := PackedInt64Array()          # DE.PH_DAYS x G ring of daily closing prices
 var ph_head := 0
 var ph_n := 0
 var sel: Array = []                   # per good: PackedInt64Array of seller accounts, ascending
@@ -70,6 +47,13 @@ var anchor_lab := PackedInt64Array()  # labour part of the cost anchor per unit
 var anchor_mat := PackedInt64Array()  # materials part
 var _sec := PackedInt64Array()        # first sector making good g, or -1
 var _chain := PackedInt32Array()
+# Per good g with _sec[g] >= 0, cached from DE (pure functions of the tables) for the daily price update:
+var _upd := PackedInt64Array()        # DE.units_per_worker_day(_sec[g])
+var _mix := PackedInt64Array()        # flat g * WORK_CLS + c: the sector's cls_bp
+var _in_off := PackedInt64Array()     # inputs of g are _in_g/_in_q[_in_off[g] .. _in_off[g + 1]) (DE.sector_inputs, g >= 0)
+var _in_g := PackedInt64Array()
+var _in_q := PackedInt64Array()       # mu of input per unit out
+var _retail_g := -1                   # DE.good("retail")
 
 func reset() -> void:
 	prices = DE.base_prices()
@@ -91,7 +75,7 @@ func reset() -> void:
 	cause = F.zeros(DE.G)
 	move_bp = F.zeros(DE.G)
 	retail_bp = DE.RETAIL_MARGIN_BP
-	ph = F.zeros(PH_DAYS * DE.G)
+	ph = F.zeros(DE.PH_DAYS * DE.G)
 	ph_head = 0
 	ph_n = 0
 	sel = []
@@ -115,8 +99,27 @@ func _derive() -> void:
 		var g := DE.good(String(DE.SECTORS[si].out))
 		if g >= 0 and _sec[g] < 0:
 			_sec[g] = si
+	_upd = F.zeros(DE.G)
+	_mix = F.zeros(DE.G * DE.WORK_CLS)
+	_in_off = F.zeros(DE.G + 1)
+	_in_g = PackedInt64Array()
+	_in_q = PackedInt64Array()
+	for g in DE.G:
+		var si: int = _sec[g]
+		if si >= 0:
+			_upd[g] = DE.units_per_worker_day(si)
+			var mix: Array = DE.SECTORS[si].cls_bp
+			for c in DE.WORK_CLS:
+				_mix[g * DE.WORK_CLS + c] = int(mix[c])
+			for pair in DE.sector_inputs(si):
+				if int(pair[0]) >= 0:
+					_in_g.append(int(pair[0]))
+					_in_q.append(int(pair[1]))
+		_in_off[g + 1] = _in_g.size()
+	_retail_g = DE.good("retail")
 
-## Charter prices = valued recipes at the scaled output (DE.base_prices with RECIPE_UPD_SCALE_BP applied).
+## Charter prices = valued recipes at the scaled output (DE.base_prices; the recipe scale lives in
+## DE.units_per_worker_day).
 func charter_init(_inp: Dictionary) -> void:
 	prices = base_prices(DE.WAGE_LAB_START)
 	ref_cost = F.zeros(DE.G)
@@ -124,35 +127,13 @@ func charter_init(_inp: Dictionary) -> void:
 		ref_cost[g] = maxi(DE.PRICE_MIN, prices[g] * DE.BP / (DE.BP + DE.MARKUP_BP))
 	_push_ph()
 
-## Units one worker makes per day in sector si (recipe-derived ones scaled by RECIPE_UPD_SCALE_BP).
-## When L1 applies the scale inside DE.units_per_worker_day, drop the scaling here.
+## Units one worker makes per day in sector si (= DE.units_per_worker_day; kept for callers of the L2 name).
 static func upd(si: int) -> int:
-	var u := DE.units_per_worker_day(si)
-	var b = DE.Defs.BUILDINGS.get(DE.SECTORS[si].kind)
-	if typeof(b) == TYPE_DICTIONARY and typeof(b.get("recipe")) == TYPE_DICTIONARY:
-		u = maxi(1, u * RECIPE_UPD_SCALE_BP / DE.BP)
-	return u
+	return DE.units_per_worker_day(si)
 
 ## Valued recipes (labour + materials) x (1 + MARKUP) at labour wage w_lab, in chain order (model 11.1).
 static func base_prices(w_lab: int) -> PackedInt64Array:
-	var p := PackedInt64Array()
-	p.resize(DE.G)
-	for g in DE.G:
-		p[g] = int(DE.GOOD_BASE[g])
-	for g in DE.chain_order():
-		var si := -1
-		for i in DE.SECTORS.size():
-			if DE.SECTORS[i].out == DE.GOOD_IDS[g]:
-				si = i
-				break
-		if si < 0:
-			continue
-		var cost := DE.sector_wage(si, w_lab) / upd(si)
-		for pair in DE.sector_inputs(si):
-			if int(pair[0]) >= 0:
-				cost += p[int(pair[0])] * int(pair[1]) / 1000
-		p[g] = maxi(DE.PRICE_MIN, cost * (DE.BP + DE.MARKUP_BP) / DE.BP)
-	return p
+	return DE.base_prices(w_lab)
 
 # --- Public API ----------------------------------------------------------------------------------------------------
 
@@ -246,28 +227,49 @@ func clear_b2b_hour(_h: int) -> void:
 		return
 	var queue := bq
 	bq = PackedInt64Array()
-	var by_g: Array = []
+	var led = econ().ledger
+	var nq := queue.size() / 4
+	# Bids grouped by good, queue order kept within a good (counting sort: no per-good array copies).
+	var start := F.zeros(DE.G + 1)
+	for k in nq:
+		start[queue[k * 4] + 1] += 1
 	for g in DE.G:
-		by_g.append(PackedInt64Array())
-	for i in range(0, queue.size(), 4):
-		var lst: PackedInt64Array = by_g[queue[i]]
-		lst.append(i)
-		by_g[queue[i]] = lst
+		start[g + 1] += start[g]
+	var pos := start.duplicate()
+	var ord := PackedInt64Array()
+	ord.resize(nq)
+	for k in nq:
+		var g: int = queue[k * 4]
+		ord[pos[g]] = k * 4
+		pos[g] += 1
 	for g in _chain:
+		var lo: int = start[g]
+		var hi: int = start[g + 1]
+		if hi <= lo:
+			continue
+		var p: int = prices[g]
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
-		for i in by_g[g]:
+		for k in range(lo, hi):
+			var i: int = ord[k]
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
-			var k := buyers.size()
-			while k > 0 and buyers[k - 1] > acct:
-				k -= 1
-			buyers.insert(k, acct)
-			qty.insert(k, _afford(acct, queue[i + 2], prices[g]))
-			cats.insert(k, queue[i + 3])
-		if buyers.is_empty():
-			continue
+			var want: int = queue[i + 2]
+			if acct != DE.ACC_GOV and acct != DE.ACC_FOREIGN and p > 0:      # _afford with the ledger cached
+				want = clampi(led.bal(acct) / p, 0, want)
+			var n := buyers.size()
+			var at := n
+			while at > 0 and buyers[at - 1] > acct:
+				at -= 1
+			if at == n:
+				buyers.append(acct)
+				qty.append(want)
+				cats.append(queue[i + 3])
+			else:
+				buyers.insert(at, acct)
+				qty.insert(at, want)
+				cats.insert(at, queue[i + 3])
 		var got := clear_batch(g, buyers, qty, -1, cats)
 		for j in buyers.size():
 			if got[j] > 0:
@@ -310,33 +312,31 @@ func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: i
 	var a: PackedInt64Array = sel[g]
 	var q: PackedInt64Array = selq[g]
 	var out: PackedInt64Array = q.duplicate() if sold == S else F.alloc_largest_remainder(sold, q)
-	for j in q.size():
+	var p: int = prices[g]
+	var ns := q.size()
+	var recv := PackedInt64Array()
+	recv.resize(ns)
+	for j in ns:
 		q[j] -= out[j]
+		recv[j] = out[j] * p
 	selq[g] = q
 	sup_tot[g] -= sold
-	# Net the payments: walk buyers and sellers in account order, each transfer closes one side's amount.
-	var led = econ().ledger
-	var p: int = prices[g]
-	var i := 0
-	var j := 0
-	var bi: int = got[0] * p
-	var sj: int = out[0] * p
-	while i < nb and j < a.size():
-		if bi == 0:
-			i += 1
-			if i < nb:
-				bi = got[i] * p
-			continue
-		if sj == 0:
-			j += 1
-			if j < a.size():
-				sj = out[j] * p
-			continue
-		var amt: int = mini(bi, sj)
-		var ci2: int = cat if cat >= 0 else cats[i]
-		led.transfer(buyers[i], a[j], amt, _CAT_TAG[ci2], _CAT_CAUSE[ci2])
-		bi -= amt
-		sj -= amt
+	var pay := PackedInt64Array()
+	pay.resize(nb)
+	for i in nb:
+		pay[i] = got[i] * p
+	# Net the payments: buyers and sellers in account order, each posting closes one side's amount (ledger.settle).
+	if cat >= 0:
+		econ().ledger.settle(buyers, pay, a, recv, _CAT_TAG[cat], _CAT_CAUSE[cat])
+	else:
+		var tags := PackedInt64Array()
+		var causes := PackedInt64Array()
+		tags.resize(nb)
+		causes.resize(nb)
+		for i in nb:
+			tags[i] = _CAT_TAG[cats[i]]
+			causes[i] = _CAT_CAUSE[cats[i]]
+		econ().ledger.settle(buyers, pay, a, recv, -1, -1, tags, causes)
 	return got
 
 ## Household checkout for a batch of class accounts with the goods value each just bought: the retail margin is
@@ -362,31 +362,35 @@ func checkout(buyers: PackedInt64Array, value: PackedInt64Array) -> void:
 		if t > 0:
 			e.gov.collect(buyers[i], t, DE.Tag.TAX_SALES, DE.Cause.TAX)
 
-# --- Daily price update (slot 6 at day end) -------------------------------------------------------------------
+# --- Daily price update (slot 9 at day end) -------------------------------------------------------------------
 
 func update_prices_day(_d: int) -> void:
 	var e = econ()
-	var w_lab: int = e.labor.wage(DE.Cls.LAB)
-	var rg := DE.good("retail")
+	var w_now := class_wages(e)
+	var rg := _retail_g
 	for g in _chain:
-		sales_ema[g] = F.ema(sales_ema[g], sold_d[g], SALES_EMA_BP)
-		supply_ema[g] = F.ema(supply_ema[g], added_d[g], SALES_EMA_BP)
+		sales_ema[g] = F.ema(sales_ema[g], sold_d[g], DE.SALES_EMA_BP)
+		supply_ema[g] = F.ema(supply_ema[g], added_d[g], DE.SALES_EMA_BP)
 		for k in DE.CAT_COUNT:
-			dem_cat[g * DE.CAT_COUNT + k] = F.ema(dem_cat[g * DE.CAT_COUNT + k], dcat_d[g * DE.CAT_COUNT + k], SALES_EMA_BP)
+			dem_cat[g * DE.CAT_COUNT + k] = F.ema(dem_cat[g * DE.CAT_COUNT + k], dcat_d[g * DE.CAT_COUNT + k], DE.SALES_EMA_BP)
 		var unmet := F.ratio_bp(ordered_d[g] - sold_d[g], ordered_d[g]) if ordered_d[g] > 0 else 0
 		if DE.GOOD_SERVICE[g]:
 			_expire(g)
-		short_bp[g] = F.ema(short_bp[g], unmet, SHORT_EMA_BP)
-		# Cost anchor at today's wages and input prices (inputs are earlier in chain order, so already updated).
+		short_bp[g] = F.ema(short_bp[g], unmet, DE.SHORT_EMA_BP)
+		# Cost anchor at today's class wages (the payroll the sector actually meets, not the base class multiples: when
+		# the skilled premium widens, skilled-heavy goods cost more) and input prices (earlier in chain order, so updated).
 		var lab := 0
 		var mat := 0
 		var si: int = _sec[g]
 		if si >= 0:
-			lab = DE.sector_wage(si, w_lab) / upd(si)
-			for pair in DE.sector_inputs(si):
-				if int(pair[0]) >= 0:
-					mat += prices[int(pair[0])] * int(pair[1]) / 1000
-			ref_cost[g] = maxi(1, F.ema(ref_cost[g], lab + mat, REF_COST_EMA_BP))
+			# = DE.sector_wage_at(si, w_now) / DE.units_per_worker_day(si), from the cached tables.
+			var sw := 0
+			for c in DE.WORK_CLS:
+				sw += _mix[g * DE.WORK_CLS + c] * w_now[c] / DE.BP
+			lab = sw / _upd[g]
+			for j in range(_in_off[g], _in_off[g + 1]):
+				mat += prices[_in_g[j]] * _in_q[j] / 1000
+			ref_cost[g] = maxi(1, F.ema(ref_cost[g], lab + mat, DE.REF_COST_EMA_BP))
 		anchor_lab[g] = lab
 		anchor_mat[g] = mat
 		_move_price(e, g)
@@ -401,9 +405,9 @@ func update_prices_day(_d: int) -> void:
 	# Retail margin follows shop capacity (model 4.2): short shops raise it, idle shops lower it.
 	var old_r := retail_bp
 	if short_bp[rg] > 500:
-		retail_bp = mini(RETAIL_MAX_BP, retail_bp + RETAIL_STEP_BP)
-	elif idle_bp[rg] > IDLE_OK_BP:
-		retail_bp = maxi(RETAIL_MIN_BP, retail_bp - RETAIL_STEP_BP)
+		retail_bp = mini(DE.RETAIL_MAX_BP, retail_bp + DE.RETAIL_STEP_BP)
+	elif idle_bp[rg] > DE.IDLE_OK_BP:
+		retail_bp = maxi(DE.RETAIL_MIN_BP, retail_bp - DE.RETAIL_STEP_BP)
 	if retail_bp != old_r and (retail_bp % 250 == 0):
 		e.news.log(DE.NewsKind.PRICE_MOVE, rg, DE.Cause.SHORTAGE if retail_bp > old_r else DE.Cause.GLUT,
 			retail_bp - old_r, old_r, retail_bp)
@@ -412,6 +416,17 @@ func update_prices_day(_d: int) -> void:
 		val_d[c] = 0
 	_compact()
 	_push_ph()
+
+## Today's market wage per working class (mills/day).
+static func class_wages(e) -> PackedInt64Array:
+	var w := F.zeros(DE.WORK_CLS)
+	for c in DE.WORK_CLS:
+		w[c] = e.labor.wage(c)
+	return w
+
+## Daily wage of one worker of sector si at the given class wages (= DE.sector_wage_at; kept for callers of the L2 name).
+static func sector_wage_now(si: int, w: PackedInt64Array) -> int:
+	return DE.sector_wage_at(si, w)
 
 ## A service cannot be stored: what was not sold today expires (the idle share is its glut signal).
 func _expire(g: int) -> void:
@@ -430,26 +445,26 @@ func _cover(g: int) -> int:
 func _move_price(e, g: int) -> void:
 	var p: int = prices[g]
 	var cov := _cover(g)
-	var tgt := COVER_TARGET_D * 100
+	var tgt := DE.COVER_TARGET_D * 100
 	var glut: int = clampi((cov - tgt) * DE.BP / tgt, 0, DE.BP) if sup_tot[g] > 0 else 0
 	if DE.GOOD_SERVICE[g]:
-		glut = clampi((idle_bp[g] - IDLE_OK_BP) * DE.BP / (DE.BP - IDLE_OK_BP), 0, DE.BP)
-	var t_short := F.mulbp(short_bp[g], K_SHORT_BP)
-	var t_glut := -F.mulbp(glut, K_GLUT_BP)
-	var aim: int = F.mulbp(ref_cost[g], DE.BP + MIN_MARGIN_BP)
-	var t_cost := F.mulbp(F.ratio_bp(aim - p, p), K_COST_BP) if aim > p else 0
+		glut = clampi((idle_bp[g] - DE.IDLE_OK_BP) * DE.BP / (DE.BP - DE.IDLE_OK_BP), 0, DE.BP)
+	var t_short := F.mulbp(short_bp[g], DE.K_SHORT_BP)
+	var t_glut := -F.mulbp(glut, DE.K_GLUT_BP)
+	var aim: int = F.mulbp(ref_cost[g], DE.BP + DE.MIN_MARGIN_BP)
+	var t_cost := F.mulbp(F.ratio_bp(aim - p, p), DE.K_COST_BP) if aim > p else 0
 	var t_comp := 0
-	var hi: int = F.mulbp(ref_cost[g], DE.BP + COMP_MARGIN_BP)
-	if p > hi and short_bp[g] < COMP_SHORT_MAX_BP:
-		t_comp = -F.mulbp(F.ratio_bp(p - hi, p), K_COMP_BP)
+	var hi: int = F.mulbp(ref_cost[g], DE.BP + DE.COMP_MARGIN_BP)
+	if p > hi and short_bp[g] < DE.COMP_SHORT_MAX_BP:
+		t_comp = -F.mulbp(F.ratio_bp(p - hi, p), DE.K_COMP_BP)
 	terms[g * 4] = t_short
 	terms[g * 4 + 1] = t_glut
 	terms[g * 4 + 2] = t_cost
 	terms[g * 4 + 3] = t_comp
-	var step: int = MAX_STEP_BP[DE.GOOD_CHAIN[g]]
+	var step: int = DE.MAX_STEP_BP[DE.GOOD_CHAIN[g]]
 	var mv: int = clampi(t_short + t_glut + t_cost + t_comp, -step, step)
 	var np: int = F.mulbp(p, DE.BP + mv)
-	np = clampi(np, maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], GUARD_LO_BP)), maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], GUARD_HI_BP)))
+	np = clampi(np, maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], DE.GUARD_LO_BP)), maxi(DE.PRICE_MIN, F.mulbp(ref_cost[g], DE.GUARD_HI_BP)))
 	mv = F.ratio_bp(np - p, p)
 	move_bp[g] = mv
 	if np == p:
@@ -457,7 +472,7 @@ func _move_price(e, g: int) -> void:
 	prices[g] = np
 	cause[g] = _dominant(g)
 	drift_bp[g] += mv
-	if absi(drift_bp[g]) >= PRICE_LOG_BP:
+	if absi(drift_bp[g]) >= DE.PRICE_LOG_BP:
 		var from := F.mulbp(np, DE.BP - drift_bp[g])
 		e.news.log(DE.NewsKind.PRICE_MOVE, g, cause[g], drift_bp[g], from, np)
 		drift_bp[g] = 0
@@ -509,15 +524,15 @@ func _compact() -> void:
 func _push_ph() -> void:
 	for g in DE.G:
 		ph[ph_head * DE.G + g] = prices[g]
-	ph_head = (ph_head + 1) % PH_DAYS
-	ph_n = mini(ph_n + 1, PH_DAYS)
+	ph_head = (ph_head + 1) % DE.PH_DAYS
+	ph_n = mini(ph_n + 1, DE.PH_DAYS)
 
 ## Closing price of g `days_ago` days back (0 = the latest close); clamps to the oldest kept.
 func price_ago(g: int, days_ago: int) -> int:
 	if ph_n == 0:
 		return prices[g]
 	var k: int = mini(days_ago, ph_n - 1)
-	return ph[((ph_head - 1 - k + PH_DAYS * 2) % PH_DAYS) * DE.G + g]
+	return ph[((ph_head - 1 - k + DE.PH_DAYS * 2) % DE.PH_DAYS) * DE.G + g]
 
 ## Why good g's price moved: [{cause, pct_bp, evidence}] from its last daily terms (top 3).
 func why_price(g: int) -> Array:
@@ -586,7 +601,7 @@ func from_dict(d: Dictionary) -> void:
 	cause = F.pack(d.get("cause", []), DE.G)
 	move_bp = F.pack(d.get("move", []), DE.G)
 	retail_bp = int(d.get("retail_bp", DE.RETAIL_MARGIN_BP))
-	ph = F.pack(d.get("ph", []), PH_DAYS * DE.G)
+	ph = F.pack(d.get("ph", []), DE.PH_DAYS * DE.G)
 	ph_head = int(d.get("ph_head", 0))
 	ph_n = int(d.get("ph_n", 0))
 	var off: Array = d.get("off", [])

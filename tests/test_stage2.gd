@@ -510,7 +510,7 @@ func test_stage2_save_roundtrip(t) -> void:
 	var a = _stage2_colony(t)
 	var path := "user://test_stage2_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(FileAccess.get_file_as_string(path).contains("\"version\": 4"), "not a v4 save")
+	t.check(FileAccess.get_file_as_string(path).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")   # s3sim: v5
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(a.state_hash() == b.state_hash(), "state differs right after load")
@@ -559,7 +559,7 @@ func test_stage2_migrates_v3_saves(t) -> void:
 	_steps(b, 900)
 	t.check(b.colony.produced[R.PLANKS] > p0, "migrated sawmill stopped")
 	var again := SaveSystem.to_json(b, 1)
-	t.check(again.contains("\"version\": 4"), "re-save is not v4")
+	t.check(again.contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "re-save is not the current version")   # s3sim: v5
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 # --- Determinism ------------------------------------------------------------------------------------

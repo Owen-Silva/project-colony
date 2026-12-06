@@ -14,6 +14,8 @@ extends Control
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const P = preload("res://game/art/palette.gd")
+const PowerOverlay = preload("res://ui/power_overlay.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const REGION := 256                         # tiles per region side (8x8 chunks)
 const REGIONS_X := Defs.WORLD_W / REGION
 const ZOOMS := [0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0]   # screen px per tile
@@ -36,7 +38,17 @@ const KIND_COLORS := {
 	"quarry": P.GRAVEL[3], "forager": P.BERRY[2], "farm": P.WHEAT[3], "ranch": P.WOOL[2],
 	"sawmill": P.PLANK[2], "mill": P.THATCH[3], "bakery": P.FIRE[2], "weaver": P.CLOTH_TEAL[3],
 	"mason": P.METAL[3],
+	# stage 3
+	"research_hut": P.CLOTH_TEAL[3], "mine": P.LEAF_AUTUMN[2], "smelter": P.FIRE[2], "machine_shop": P.METAL[2],
+	"coal_generator": P.STONE[1], "wind_turbine": P.WOOL[3], "power_pole": P.WOOD[2], "well": P.WATER[3],
 }
+## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
+## map, the minimap and every zoom get them for free): id = DEP_ID + Defs.Deposit kind - 1, + 2 when
+## used up, DEP_NONE (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
+const DEP_ID := 40
+const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
+const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
+const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 
 var sim
 var ppt := 3.0                 # screen px per tile
@@ -50,6 +62,9 @@ var chunks_built: int:         # debug/bench
 	get:
 		return regions.chunks_built
 
+var power_overlay := false    # stage 3: networks / wires / short machines (toggle_power_overlay; P in main)
+var _power_btn: Button
+var _power_legend: Label
 var _zi := 3
 var _terrain: Control
 var _overlay: Control
@@ -91,6 +106,31 @@ func _ready() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	_hint.offset_top = 36
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	# Stage 3: power overlay toggle (top left, under the resource bar) + its legend line, in a
+	# full-screen holder that lets every other click through to main's map input.
+	var pui := Control.new()
+	pui.name = "PowerUI"
+	pui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(pui)
+	_power_btn = Button.new()
+	_power_btn.name = "PowerToggle"
+	_power_btn.text = "Power overlay (P)"
+	_power_btn.toggle_mode = true
+	_power_btn.focus_mode = Control.FOCUS_NONE
+	_power_btn.theme = GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
+	_power_btn.theme_type_variation = &"GameButton"
+	_power_btn.position = Vector2(8, 36)
+	_power_btn.toggled.connect(set_power_overlay)
+	pui.add_child(_power_btn)
+	_power_legend = Label.new()
+	_power_legend.name = "PowerLegend"
+	_power_legend.add_theme_font_size_override("font_size", 13)
+	_power_legend.add_theme_color_override("font_outline_color", Color.BLACK)
+	_power_legend.add_theme_constant_override("outline_size", 3)
+	_power_legend.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power_legend.visible = false
+	pui.add_child(_power_legend)
 
 static var _palette_tex: ImageTexture
 
@@ -101,6 +141,9 @@ static func palette_texture() -> ImageTexture:
 		img.fill(UNEXPLORED)
 		for i in MAP_COLORS.size():
 			img.set_pixel(i, 0, MAP_COLORS[i])
+		for i in DEP_COLORS.size():
+			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
+		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
 		_palette_tex = ImageTexture.create_from_image(img)
 	return _palette_tex
 
@@ -196,8 +239,24 @@ static func building_rect(v, b: Dictionary) -> Rect2:
 
 # --- Per frame ------------------------------------------------------------------------------
 
+## Power overlay on/off (the map's button, or main's P key in part B).
+func set_power_overlay(on: bool) -> void:
+	power_overlay = on
+	if _power_btn != null:
+		_power_btn.set_pressed_no_signal(on)
+	if _power_legend != null:
+		_power_legend.visible = on
+	if _overlay != null:
+		_overlay.queue_redraw()
+
+func toggle_power_overlay() -> void:
+	set_power_overlay(not power_overlay)
+
 func update_frame(_delta: float) -> void:
 	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
+	if power_overlay and _power_legend != null and sim != null and "power" in sim.colony:
+		_power_legend.text = PowerOverlay.summary(sim)
+		_power_legend.position = Vector2(8, 36 + _power_btn.size.y + 4)
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
 
@@ -212,6 +271,59 @@ class Regions extends RefCounted:
 	var queued := {}           # the same keys, for O(1) lookups
 	var explored_seen := -1
 	var chunks_built := 0
+	var spent := {}            # deposit id -> true once drawn as used up
+	var dep_marks := {}        # deposit id -> [Vector2 centre (tiles), kind] for explored deposit centres
+	var _spent_tick := 0
+
+	## Paint the ore deposit tiles of the n x n chunk at world tile (x0, y0) into `dep` (the region's
+	## deposit layer, chunk at texel (ox, oy)): DEP_NONE everywhere, DEP_ID + kind - 1 on ore tiles
+	## (+ 2 once the colony used the deposit up). Pure world data (seeded, wrap-safe). The terrain
+	## id image stays exactly the World's tiles; the layer is drawn over it with the same palette.
+	func stamp_deposits(dep: Image, x0: int, y0: int, n: int, ox: int, oy: int) -> void:
+		dep.fill_rect(Rect2i(ox, oy, n, n), Color(DEP_NONE / 255.0, 0, 0))
+		if not sim.world.has_method("deposits_in_rect"):
+			return
+		for d in sim.world.deposits_in_rect(x0 - Defs.DEPOSIT_CELL, y0 - Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL):
+			var used: bool = sim.colony.deposit_left(int(d.id)) <= 0
+			if used:
+				spent[int(d.id)] = true
+			var id: int = DEP_ID + int(d.kind) - 1 + (2 if used else 0)
+			var clx := posmod(int(d.cx) - x0, Defs.WORLD_W)
+			if clx < n and int(d.cy) >= y0 and int(d.cy) < y0 + n:
+				dep_marks[int(d.id)] = [Vector2(int(d.cx) + 0.5, int(d.cy) + 0.5), int(d.kind)]
+			var col := Color(id / 255.0, 0, 0)
+			for t: Vector2i in d.tiles:
+				var lx := posmod(t.x - x0, Defs.WORLD_W)
+				var ly := t.y - y0
+				if lx < n and ly >= 0 and ly < n:
+					dep.set_pixel(ox + lx, oy + ly, col)
+
+	## Deposit id at world tile (x, y) as drawn on the map (DEP_NONE = none / not built yet).
+	func dep_texel(x: int, y: int) -> int:
+		var wx := posmod(x, Defs.WORLD_W)
+		var reg = regions.get(Vector2i(wx / REGION, y / REGION))
+		if reg == null or reg[2] == null:
+			return DEP_NONE
+		return roundi((reg[2] as Image).get_pixel(wx % REGION, y % REGION).r * 255.0)
+
+	## Deposits the colony used up since the last look: re-blit the chunks they cover (cheap: only
+	## mined deposits are checked, every SPENT_CHECK_FRAMES calls).
+	func _queue_spent() -> void:
+		_spent_tick += 1
+		if _spent_tick < SPENT_CHECK_FRAMES or not ("mined" in sim.colony):
+			return
+		_spent_tick = 0
+		var wc := Defs.WORLD_WIDTH_CHUNKS
+		for id in sim.colony.mined:
+			if spent.has(int(id)) or sim.colony.deposit_left(int(id)) > 0:
+				continue
+			spent[int(id)] = true
+			for t: Vector2i in sim.world.deposit(int(id)).get("tiles", []):
+				var ck: int = (t.y / Defs.CHUNK_SIZE) * wc + posmod(t.x, Defs.WORLD_W) / Defs.CHUNK_SIZE
+				if built.has(ck):
+					built.erase(ck)
+					queued[ck] = true
+					pending.push_front(ck)
 
 	func reset(p_sim) -> void:
 		sim = p_sim
@@ -220,6 +332,8 @@ class Regions extends RefCounted:
 		pending.clear()
 		queued.clear()
 		explored_seen = -1
+		spent.clear()
+		dep_marks.clear()
 
 	## Queue newly explored / edited chunks (nearest tile (cx, cy) first) and blit some of them
 	## within budget_usec (at least one chunk).
@@ -227,6 +341,7 @@ class Regions extends RefCounted:
 		if sim == null:
 			return
 		_queue_new_chunks(cx, cy)
+		_queue_spent()
 		_build_some(budget_usec)
 
 	func _queue_new_chunks(mcx: float, mcy: float) -> void:
@@ -274,9 +389,12 @@ class Regions extends RefCounted:
 			if reg == null:
 				var ri := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
 				ri.fill(Color(1, 0, 0))                     # id 255: unexplored
-				reg = [ri, null]
+				var di := Image.create_empty(REGION, REGION, false, Image.FORMAT_R8)
+				di.fill(Color(DEP_NONE / 255.0, 0, 0))
+				reg = [ri, null, di, null]
 				regions[rk] = reg
 			(reg[0] as Image).blit_rect(img, Rect2i(0, 0, n, n), Vector2i((cx * n) % REGION, (cy * n) % REGION))
+			stamp_deposits(reg[2], cx * n, cy * n, n, (cx * n) % REGION, (cy * n) % REGION)
 			touched[rk] = true
 			built[ck] = true
 			chunks_built += 1
@@ -284,8 +402,10 @@ class Regions extends RefCounted:
 			var reg: Array = regions[rk]
 			if reg[1] == null:
 				reg[1] = ImageTexture.create_from_image(reg[0])
+				reg[3] = ImageTexture.create_from_image(reg[2])
 			else:
 				(reg[1] as ImageTexture).update(reg[0])
+				(reg[3] as ImageTexture).update(reg[2])
 
 	## Draw the regions that overlap a view of `view_size` px centred on tile (mcx, mcy) at ppt px
 	## per tile, onto `ci` (whose material is map.gdshader). One textured rect per region.
@@ -302,6 +422,7 @@ class Regions extends RefCounted:
 					continue
 				var p := Vector2(c.x + (rx * REGION - mcx) * ppt, c.y + (ry * REGION - mcy) * ppt)
 				ci.draw_texture_rect(reg[1], Rect2(p, Vector2(REGION, REGION) * ppt), false)
+				ci.draw_texture_rect(reg[3], Rect2(p, Vector2(REGION, REGION) * ppt), false)   # ore deposits
 
 # --- Drawing ------------------------------------------------------------------------------
 
@@ -322,18 +443,44 @@ static func _draw_icon(o: CanvasItem, kind: String, rect: Rect2, col: Color, a: 
 	o.draw_texture_rect_region(art.atlas, Rect2(dst.position.round(), dst.size), Rect2(art.regions[name]), Color(1, 1, 1, a))
 
 func _draw_overlay() -> void:
+	if sim == null:                 # drawn before the first open (e.g. added visible by a tool)
+		return
 	var o := _overlay
 	var c = sim.colony
 	var r := float(Defs.COLONY_RADIUS)
 	var hp0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r)
 	o.draw_rect(Rect2(hp0, Vector2(2 * r, 2 * r) * ppt), Color(1, 1, 1, 0.25), false, 1.0)
 	draw_marks(o, self, sim, selected_id)
+	if power_overlay and "power" in c:
+		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
+		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
 	if not ghost.is_empty():
-		var d: Dictionary = Defs.BUILDINGS[ghost[0]]
+		var d: Dictionary = Defs.bdef(ghost[0])
 		var gp := tile_pos_to_screen(ghost[1].x, ghost[1].y)
 		var gr := Rect2(gp, Vector2(d.size) * ppt)
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4, 0.35) if ghost[2] else Color(1.0, 0.25, 0.2, 0.4))
 		o.draw_rect(gr, Color(0.3, 1.0, 0.4) if ghost[2] else Color(1.0, 0.3, 0.2), false, 1.0)
+
+const DEP_ICON_PPT := 3.0
+const DEP_ICONS := ["", "icon/iron ore", "icon/coal"]     # by Defs.Deposit kind
+
+## An ore icon (16 px, x2 from 8 px per tile) on every explored deposit's centre tile in view;
+## used-up deposits are drawn faded and grey.
+static func draw_deposit_icons(o: CanvasItem, v, regs) -> void:
+	var art = Art.get_set()
+	var side := 16.0 * maxf(1.0, floorf(float(v.ppt) / 8.0))
+	var view := Rect2(Vector2(-side, -side), (o as Control).size + Vector2(side, side) * 2.0) if o is Control else Rect2(-1e9, -1e9, 2e9, 2e9)
+	for id in regs.dep_marks:
+		var m: Array = regs.dep_marks[id]
+		var name: String = DEP_ICONS[clampi(int(m[1]), 0, 2)]
+		if name == "" or not art.has(name):
+			continue
+		var p: Vector2 = v.tile_pos_to_screen(m[0].x, m[0].y)
+		if not view.has_point(p):
+			continue
+		var used: bool = regs.spent.has(id)
+		var dst := Rect2((p - Vector2(side, side) * 0.5).round(), Vector2(side, side))
+		o.draw_texture_rect_region(art.atlas, dst, Rect2(art.regions[name]), Color(0.6, 0.6, 0.66, 0.6) if used else Color.WHITE)
 
 ## The marks layer, shared with the minimap: campfire light circles, buildings (icons from 4 px per
 ## tile, else kind-coloured rects), colonist / creature dots and the hero. `v` is the view: it has
@@ -341,6 +488,9 @@ func _draw_overlay() -> void:
 static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
+	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
+	if ppt >= DEP_ICON_PPT and v.regions != null:
+		draw_deposit_icons(o, v, v.regions)
 	# Campfire light = where night creatures won't go.
 	for b in c.buildings:
 		if b.done and b.kind == "campfire":
@@ -358,7 +508,7 @@ static func draw_marks(o: CanvasItem, v, sim, selected: int = 0) -> void:
 			o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
 		if b.id == selected:
 			o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
-			var d: Dictionary = Defs.BUILDINGS[b.kind]
+			var d: Dictionary = Defs.bdef(b.kind)
 			if d.has("radius"):
 				var rr := float(d.radius)
 				var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)

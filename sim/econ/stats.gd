@@ -14,17 +14,16 @@ const INFL_OFF_BP := 500
 const DEFL_ON_BP := -200             # DEFLATION news under -2 %/yr, cleared above 0
 const MIN_DAYS_NEWS := 6
 const CONF_EMA_BP := 2500
-const U_NAT_BP := 500
 
-## Extra indicators (model 6.1) not in DE.Ind yet (PROPOSED additions; ids are stats-local, >= 100).
-const X_VAC_BP := 100                # open jobs / (jobs + open jobs)
-const X_VELOCITY := 101              # GDP_Y / money x 100
-const X_CONF := 102                  # consumer confidence 0..100
-const X_RENT := 103                  # price of a bed-day (SHELTER)
-const X_HOUSING_VAC_BP := 104        # free beds / beds
-const X_CREDIT_BP := 105             # loans growth over the window
-const X_GAP_BP := 106                # output gap, from the employment gap at U_NAT
-const X_IDS := ["vac_bp", "velocity_x100", "confidence", "rent", "housing_vac_bp", "credit_growth_bp", "output_gap_bp"]
+## Model 6.1 extras: now DE.Ind entries (values live in `ind`); these aliases keep the old stats names readable.
+const X_VAC_BP := DE.Ind.VAC_BP
+const X_VELOCITY := DE.Ind.VELOCITY
+const X_CONF := DE.Ind.CONFIDENCE
+const X_RENT := DE.Ind.RENT
+const X_HOUSING_VAC_BP := DE.Ind.HOUSING_VAC_BP
+const X_CREDIT_BP := DE.Ind.CREDIT_GROWTH_BP
+const X_GAP_BP := DE.Ind.OUTPUT_GAP_BP
+const X_FIRST := DE.Ind.VAC_BP              # extras are DE.Ind ids X_FIRST .. IND_COUNT - 1
 
 const _REV_TAGS := [DE.Tag.TAX_INCOME, DE.Tag.TAX_PROFIT, DE.Tag.TAX_SALES, DE.Tag.TAX_LAND, DE.Tag.STATE_SALE, DE.Tag.SEIZURE]
 const _SPEND_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.SALE_GOV, DE.Tag.CONTRACT_PAY, DE.Tag.SUBSIDY,
@@ -32,8 +31,7 @@ const _SPEND_TAGS := [DE.Tag.WAGE_PUBLIC, DE.Tag.BENEFIT, DE.Tag.SALE_GOV, DE.Ta
 const _COMP_N := 4                   # C, G, I, X
 
 # --- Saved state -----------------------------------------------------------------------------------------------
-var ind := PackedInt64Array()        # current values by DE.Ind
-var xind := PackedInt64Array()       # extra indicators (X_* - 100)
+var ind := PackedInt64Array()        # current values by DE.Ind (extras included)
 var hist := PackedInt64Array()       # HIST_YEARS * IND_COUNT ring, row = closed year
 var hist_head := 0
 var hist_n := 0
@@ -60,8 +58,7 @@ func reset() -> void:
 	ind[DE.Ind.CPI] = DE.INDEX_BASE
 	ind[DE.Ind.WAGE_INDEX] = DE.INDEX_BASE
 	ind[DE.Ind.STOCK_INDEX] = DE.INDEX_BASE
-	xind = F.zeros(X_IDS.size())
-	xind[X_CONF - 100] = 50
+	ind[DE.Ind.CONFIDENCE] = 50
 	hist = F.zeros(HIST_YEARS * DE.IND_COUNT)
 	hist_head = 0
 	hist_n = 0
@@ -108,10 +105,8 @@ func _rebase(m) -> void:
 	for g in DE.G:
 		bp0[g] = m.consumer_price(g)
 
-## Current value of indicator id (DE.Ind, or an X_* extra).
+## Current value of indicator id (DE.Ind).
 func indicator(id: int) -> int:
-	if id >= 100:
-		return xind[id - 100] if id - 100 < xind.size() else 0
 	return ind[id] if id >= 0 and id < ind.size() else 0
 
 ## Yearly series of indicator id, oldest first.
@@ -124,7 +119,7 @@ func series(id: int) -> Array:
 
 # --- Hourly / daily / yearly -----------------------------------------------------------------------------------
 
-## Slot 7 every hour: CPI and the wage index live; at day end the daily series, GDP, inflation and the news.
+## Slot 12 every hour: CPI and the wage index live; at day end the daily series, GDP, inflation and the news.
 func hour_close(h: int) -> void:
 	var e = econ()
 	ind[DE.Ind.CPI] = _cpi(e.market)
@@ -225,23 +220,23 @@ func _extras(e, k: int) -> void:
 		vac += e.labor.vacancies(c)
 		emp += e.households.emp(c)
 		lf += e.households.lf(c)
-	xind[X_VAC_BP - 100] = F.ratio_bp(vac, emp + vac)
-	xind[X_VELOCITY - 100] = F.muldiv(ind[DE.Ind.GDP_Y], 100, maxi(1, e.ledger.money_supply()))
-	xind[X_RENT - 100] = e.market.price(DE.good("shelter"))
+	ind[DE.Ind.VAC_BP] = F.ratio_bp(vac, emp + vac)
+	ind[DE.Ind.VELOCITY] = F.muldiv(ind[DE.Ind.GDP_Y], 100, maxi(1, e.ledger.money_supply()))
+	ind[DE.Ind.RENT] = e.market.price(DE.good("shelter"))
 	var beds: int = e.households.beds
-	xind[X_HOUSING_VAC_BP - 100] = F.ratio_bp(beds - e.households.pop_total(), beds) if beds > 0 else 0
+	ind[DE.Ind.HOUSING_VAC_BP] = F.ratio_bp(beds - e.households.pop_total(), beds) if beds > 0 else 0
 	var l_then: int = loans_r[_slot(k)] if dn > k else 0
-	xind[X_CREDIT_BP - 100] = F.ratio_bp(e.ledger.loans_total - l_then, l_then) if l_then > 0 else 0
-	var full: int = lf * (DE.BP - U_NAT_BP) / DE.BP
-	xind[X_GAP_BP - 100] = F.ratio_bp(emp - full, full) if full > 0 else 0
+	ind[DE.Ind.CREDIT_GROWTH_BP] = F.ratio_bp(e.ledger.loans_total - l_then, l_then) if l_then > 0 else 0
+	var full: int = lf * (DE.BP - DE.U_NAT_BP) / DE.BP
+	ind[DE.Ind.OUTPUT_GAP_BP] = F.ratio_bp(emp - full, full) if full > 0 else 0
 	# Confidence: income growth, unemployment trend and tier 1-2 satisfaction, 0..100.
 	var u: int = F.ratio_bp(lf - emp, lf) if lf > 0 else 0
 	var s12 := 0
 	for c in DE.WORK_CLS:
 		s12 += (e.households.sat[c * DE.TIERS] + e.households.sat[c * DE.TIERS + 1]) / 2
 	s12 /= DE.WORK_CLS
-	var raw: int = clampi(50 + ind[DE.Ind.GDP_GROWTH_BP] / 100 - (u - u_prev) / 20 - (u - U_NAT_BP) / 100 + (s12 - 9000) / 200, 0, 100)
-	xind[X_CONF - 100] = F.ema(xind[X_CONF - 100], raw, CONF_EMA_BP)
+	var raw: int = clampi(50 + ind[DE.Ind.GDP_GROWTH_BP] / 100 - (u - u_prev) / 20 - (u - DE.U_NAT_BP) / 100 + (s12 - 9000) / 200, 0, 100)
+	ind[DE.Ind.CONFIDENCE] = F.ema(ind[DE.Ind.CONFIDENCE], raw, CONF_EMA_BP)
 	u_prev = u
 
 ## Recession / recovery / inflation / deflation news, edge-triggered, with the top cause from why().
@@ -271,7 +266,7 @@ func _top_cause(id: int) -> int:
 	var w := why(id)
 	return int(w[0].cause) if not w.is_empty() else DE.Cause.NONE
 
-## Slot 7 at year end: store the closing values of every indicator (the facade's view, exact ones included), then
+## Slot 11 at year end: store the closing values of every indicator (the facade's view, exact ones included), then
 ## reweight the CPI basket on the year's household purchases (chain-linked: the index does not jump).
 func year_close(_y: int) -> void:
 	var e = econ()
@@ -309,7 +304,7 @@ func why(id: int) -> Array:
 			var r: int = e.bank.rate_bp()
 			items = [[DE.Cause.RATE, r - 400, {"rate_bp": r, "neutral_bp": 400}],
 				[DE.Cause.DEMAND_UP if ind[DE.Ind.INFL_BP] > 200 else DE.Cause.DEMAND_DOWN, ind[DE.Ind.INFL_BP] - 200, {"infl_bp": ind[DE.Ind.INFL_BP]}],
-				[DE.Cause.DEMAND_DOWN, e.indicator(DE.Ind.U_BP) - U_NAT_BP, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
+				[DE.Cause.DEMAND_DOWN, e.indicator(DE.Ind.U_BP) - DE.U_NAT_BP, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
 		DE.Ind.TREASURY, DE.Ind.GOV_DEBT, DE.Ind.DEBT_GDP_BP:
 			items = _why_budget(e)
 			if id == DE.Ind.DEBT_GDP_BP:
@@ -317,7 +312,7 @@ func why(id: int) -> Array:
 				for it in gg:
 					it[1] = -int(it[1])
 				items.append_array(gg)
-		DE.Ind.MONEY, X_CREDIT_BP:
+		DE.Ind.MONEY, DE.Ind.CREDIT_GROWTH_BP:
 			var P := DE.PER_QUARTER
 			items = [[DE.Cause.CREDIT_EASY, e.ledger.flow(DE.Tag.LEND, P), {"tag": "lend"}],
 				[DE.Cause.CREDIT_TIGHT, -e.ledger.flow(DE.Tag.REPAY, P), {"tag": "repay"}],
@@ -336,22 +331,22 @@ func why(id: int) -> Array:
 		DE.Ind.STOCK_INDEX:
 			if e.exchange.has_method("why_index"):
 				return e.exchange.why_index()
-		X_VAC_BP:
+		DE.Ind.VAC_BP:
 			for c in DE.WORK_CLS:
 				items.append([DE.Cause.SHORTAGE, e.labor.vacancies(c), {"class": DE.CLS_IDS[c]}])
-		X_VELOCITY:
+		DE.Ind.VELOCITY:
 			items = _why_gdp()
 			items.append([DE.Cause.CREDIT_EASY, -e.ledger.flow(DE.Tag.LEND, DE.PER_QUARTER), {"tag": "lend"}])
-		X_CONF:
+		DE.Ind.CONFIDENCE:
 			items = [[DE.Cause.EARNINGS, ind[DE.Ind.GDP_GROWTH_BP] / 100, {"growth_bp": ind[DE.Ind.GDP_GROWTH_BP]}],
-				[DE.Cause.DEMAND_DOWN, -(e.indicator(DE.Ind.U_BP) - U_NAT_BP) / 100, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
+				[DE.Cause.DEMAND_DOWN, -(e.indicator(DE.Ind.U_BP) - DE.U_NAT_BP) / 100, {"u_bp": e.indicator(DE.Ind.U_BP)}]]
 			items.append_array(_why_unemployment(e))
-		X_RENT:
+		DE.Ind.RENT:
 			return e.market.why_price(DE.good("shelter"))
-		X_HOUSING_VAC_BP:
+		DE.Ind.HOUSING_VAC_BP:
 			for t in e.households.migration_terms():
 				items.append([int(t[0]), -int(t[1]), {"net_week": int(t[1]), "beds": e.households.beds}])
-		X_GAP_BP:
+		DE.Ind.OUTPUT_GAP_BP:
 			items = _why_unemployment(e)
 			for it in items:
 				it[1] = -int(it[1])
@@ -463,7 +458,7 @@ func _why_budget(e) -> Array:
 # --- Save / snapshot ---------------------------------------------------------------------------------------------
 
 func to_dict() -> Dictionary:
-	return {"ind": F.unpack(ind), "xind": F.unpack(xind), "hist": F.unpack(hist), "hist_head": hist_head,
+	return {"ind": F.unpack(ind), "hist": F.unpack(hist), "hist_head": hist_head,
 		"hist_n": hist_n, "dn": dn, "gdp_r": F.unpack(gdp_r), "real_r": F.unpack(real_r), "cpi_r": F.unpack(cpi_r),
 		"comp_r": F.unpack(comp_r), "bk_r": F.unpack(bk_r), "loans_r": F.unpack(loans_r), "basket": F.unpack(basket),
 		"bp0": F.unpack(bp0), "cpi_base": cpi_base, "basket_acc": F.unpack(basket_acc), "wage0": F.unpack(wage0),
@@ -472,8 +467,17 @@ func to_dict() -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	reset()
 	ind = F.pack(d.get("ind", F.unpack(ind)), DE.IND_COUNT)
-	xind = F.pack(d.get("xind", F.unpack(xind)), X_IDS.size())
 	hist = F.pack(d.get("hist", []), HIST_YEARS * DE.IND_COUNT)
+	if d.has("xind"):
+		# Old layout (DE.IND_COUNT_V1 indicators): the extras sat in "xind" and history rows were 15 wide.
+		var x := F.pack(d.get("xind", []), DE.IND_COUNT - X_FIRST)
+		for i in x.size():
+			ind[X_FIRST + i] = x[i]
+		var old := F.pack(d.get("hist", []), HIST_YEARS * DE.IND_COUNT_V1)
+		hist = F.zeros(HIST_YEARS * DE.IND_COUNT)
+		for row in HIST_YEARS:
+			for i in DE.IND_COUNT_V1:
+				hist[row * DE.IND_COUNT + i] = old[row * DE.IND_COUNT_V1 + i]
 	hist_head = int(d.get("hist_head", 0))
 	hist_n = int(d.get("hist_n", 0))
 	dn = int(d.get("dn", 0))
@@ -496,6 +500,6 @@ func from_dict(d: Dictionary) -> void:
 
 func snapshot_part() -> Dictionary:
 	var ext := {}
-	for i in X_IDS.size():
-		ext[X_IDS[i]] = xind[i]
+	for i in range(X_FIRST, DE.IND_COUNT):
+		ext[DE.IND_IDS[i]] = ind[i]
 	return {"years": hist_n, "days": dn, "ext": ext}
