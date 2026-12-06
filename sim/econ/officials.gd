@@ -53,7 +53,9 @@ const FUND_GAIN_BP := 2000
 const RESERVE_DAYS := 30                # treasury kept back (days of public payroll) before works/fund spend
 const WORKS_BUDGET_BP := 500            # a public-works contract = 5 % of the treasury
 const WORKS_MAX_OPEN := 2
-const WORKS_DAYS := 6
+const WORKS_DAYS := 10                 # public-works build deadline (and the no-bid cancel horizon)
+const WORKS_KIND := "house"            # what public works build (cell -1: construction places nothing yet)
+const WORKS_BUDGET_X := 3               # tender budget at most 3x the build's cost estimate (labour + margin room)
 const TENDER_DAYS := 1                  # a tender stays open this long before the award
 const CANCEL_MIN_DAYS := 3
 const PLAN_BACKLOG_DAYS := [10, 20, 40] # planning: builders may be booked this many days ahead (by style)
@@ -82,6 +84,12 @@ const SPEND_BP := 6000
 const SPEND_EVERY := 3
 const SPEND_GOODS := ["household", "luxury", "leisure", "cloth", "meat"]
 const REC_CAP := 12
+const PLAN_MAX_PER_DAY := 2             # planning reviews at most 2 projects a day (the rest wait their turn)
+const REVIEWS := [1, 3, 2, 7, 8, 10]   # ministers' reviews, one a day in turn: finance, labour, works, industry, food,
+                                       # fund; each reviews every REVIEW_DAYS (twice a year; the governor every quarter)
+const REVIEW_DAYS := 6
+const IND_MAX_MOVES := 3                # industry changes at most 3 subsidies a review (the biggest moves first)
+const DEC_PER_DAY := 2                  # lever moves per day end across all officials (each runs a module: CPU spikes)
 const SKIM_LOG_CAP := 16
 
 const R_GOV := 0
@@ -125,6 +133,9 @@ var record: Array = []               # per role: [[d, CE type idx, value, change
 var skim_log: Array = []             # per role: [[d, from_acct, amt, cause], ...]
 var seen: Array = []                 # works: flat [cid, first_day_seen, ...] of open contracts
 var plan_pid := -1                   # planning: highest project id decided
+var fund_px := {}                    # fund: fid -> [serial, share price at its last review]
+var _dec_left := 0                   # derived: lever moves left this day end (reset in day())
+var ind_crony: Array = [-1, -1]      # industry: the corrupt minister's favoured firm [fid, serial] this term
 var _tc: Array = []                  # derived, not saved: traits of the holder per role (rebuilt on demand)
 var _tc_key := PackedInt64Array()    # cand + 1 the cache was built for (0 = none)
 
@@ -150,6 +161,8 @@ func reset() -> void:
 		skim_log.append([])
 	seen = []
 	plan_pid = -1
+	fund_px = {}
+	ind_crony = [-1, -1]
 	_tc = []
 	_tc.resize(DE.ROLE_COUNT)
 	_tc_key = F.zeros(DE.ROLE_COUNT)
@@ -258,6 +271,12 @@ func hire(role: int, cand: int) -> String:
 	p_infl[role] = e.indicator(DE.Ind.INFL_BP)
 	p_u[role] = e.indicator(DE.Ind.U_BP)
 	p_def[role] = _deficit_bp()
+	if role == R_PLAN:
+		plan_pid = e.construction.next_pid - 1   # projects posted before the minister arrived were already approved
+	if role == R_FUND:
+		fund_px = {}
+	if role == R_IND:
+		ind_crony = [-1, -1]
 	gen[role] += 1
 	e.news.log(DE.NewsKind.OFFICIAL_HIRED, role, DE.Cause.PLAYER, 0, cand, salary[role])
 	return ""
@@ -299,6 +318,11 @@ func _vacate(role: int, cause: int) -> void:
 	if left > 0:
 		e.ledger.transfer(acct, DE.ACC_HH + DE.Cls.PRO, left, DE.Tag.MISC, DE.Cause.OFFICIAL)
 	e.news.log(DE.NewsKind.OFFICIAL_FIRED, role, cause, 0, holder[role], salary[role])
+	if role == R_PLAN:
+		# permits waiting on the minister lapse to approved: with no minister the town approves every project
+		for p in e.construction.projects:
+			if p.state == "queued" and not bool(p.approved):
+				e.construction.approve(int(p.pid), true)
 	holder[role] = -1
 	salary[role] = 0
 	gen[role] += 1
@@ -406,8 +430,14 @@ func day(d: int) -> void:
 			p_u[r] = F.ema(p_u[r], u, k)
 	if not any:
 		return
-	if filled(R_GOV) and e.bank.get("auto") == true:
+	# At most DEC_PER_DAY lever moves a day end: today's review first (it comes round once in REVIEW_DAYS), then
+	# tender awards, then planning permits; what is left waits for tomorrow.
+	_dec_left = DEC_PER_DAY
+	if filled(R_GOV) and e.bank.auto:
 		_decide(R_GOV, CE.set_rate_auto(0, false), DE.Cause.OFFICIAL, 0, 0, 0, 0)
+	var rr := int(REVIEWS[d % REVIEW_DAYS])
+	if filled(rr):
+		_review(e, rr)
 	if filled(R_WORKS):
 		_works_day(e, d)
 	if filled(R_PLAN):
@@ -415,25 +445,29 @@ func day(d: int) -> void:
 	if filled(R_AC) and (d + 1) % DE.QUARTER_DAYS == 0:
 		_chief_scan(d)
 
-## Slot 4 at quarter end, before bank.quarter_meeting: the bigger decisions.
+## Slot 4 at quarter end, before bank.quarter_meeting: the governor's rate decision. The other ministers review on
+## their own days (day(): REVIEWS, one a day), so no day end carries more than one review.
 func quarter(_q: int) -> void:
 	var e = econ()
 	if e == null:
 		return
 	if filled(R_GOV):
 		_governor(e)
-	if filled(R_FIN):
-		_finance(e)
-	if filled(R_LAB):
-		_labour(e)
-	if filled(R_WORKS):
-		_works_quarter(e)
-	if filled(R_IND):
-		_industry(e)
-	if filled(R_FOOD):
-		_food(e)
-	if filled(R_FUND):
-		_fund(e)
+
+func _review(e, r: int) -> void:
+	match r:
+		R_FIN:
+			_finance(e)
+		R_LAB:
+			_labour(e)
+		R_WORKS:
+			_works_quarter(e)
+		R_IND:
+			_industry(e)
+		R_FOOD:
+			_food(e)
+		R_FUND:
+			_fund(e)
 
 func _pay(e, r: int) -> void:
 	var got: int = e.ledger.pay_upto(DE.ACC_GOV, DE.ACC_OFFICIAL + r, salary[r], DE.Tag.OFFICIAL_SALARY, DE.Cause.OFFICIAL)
@@ -468,6 +502,7 @@ func _style(r: int) -> int:
 ## Pull a lever through the facade (same validators and code path as the player) and log WHY with the cause.
 func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: int, b2: int) -> String:
 	var e = econ()
+	_dec_left -= 1
 	var res: String = e.apply_official(r, cmd)
 	var ti := CE.TYPES.find(String(cmd.type))
 	if res == "":
@@ -477,6 +512,17 @@ func _decide(r: int, cmd: Dictionary, cause: int, value: int, change: int, b1: i
 	if rec.size() > REC_CAP:
 		rec.remove_at(0)
 	return res
+
+## Apply a rule's moves [priority, cmd, cause, value, change, b1, b2], biggest priority first, while today's budget lasts.
+func _moves(r: int, moves: Array) -> void:
+	moves.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
+	for m in moves:
+		if _dec_left <= 0:
+			return
+		_decide(r, m[1], m[2], m[3], m[4], m[5], m[6])
+
+static func _rel(change: int, base: int) -> int:
+	return F.ratio_bp(absi(change), maxi(1, absi(base)))
 
 static func _round25(x: int) -> int:
 	return F.divr(x, 25) * 25
@@ -539,12 +585,8 @@ func _finance(e) -> void:
 	for c in DE.WORK_CLS:
 		var ci: int = e.gov.tax_bp("income", c)
 		var ni: int = clampi(ci + ch, 0, 6000)
-		if ni != ci:
+		if ni != ci and _dec_left > 0:
 			_decide(r, CE.set_tax(0, "income", c, ni), cause, ni, ni - ci, p_def[r], target)
-
-static func _arr(obj, key: String):
-	var v = obj.get(key) if obj != null else null
-	return v
 
 ## Labour: public wages track the market wage, the benefit a share of the labour wage (raised in slack), the minimum
 ## wage indexed to prices once it exists (a generous minister introduces one in a tight market).
@@ -554,10 +596,11 @@ func _labour(e) -> void:
 	var g := _gain(r)
 	var slack: bool = p_u[r] > NAIRU_BP + 300
 	var stepbp := F.mulbp(LAB_STEP_BP, g)
-	var pw = _arr(e.gov, "pub_wage")
+	var pw: PackedInt64Array = e.gov.pub_wage
+	var mv: Array = []
 	for c in DE.WORK_CLS:
 		var w: int = e.labor.wage(c)
-		if pw == null or c >= pw.size() or w <= 0:
+		if c >= pw.size() or w <= 0:
 			continue
 		var cur: int = pw[c]
 		var tgt: int = F.mulbp(w, [9500, 10000, 10500][st])
@@ -565,35 +608,33 @@ func _labour(e) -> void:
 			tgt = mini(tgt, cur)
 		var nv := F.step_toward(cur, tgt, stepbp)
 		if absi(nv - cur) * 100 > maxi(1, cur):
-			_decide(r, CE.set_pub_wage(0, c, nv), DE.Cause.WAGE_COST, nv, nv - cur, w, p_u[r])
+			mv.append([_rel(nv - cur, cur), CE.set_pub_wage(0, c, nv), DE.Cause.WAGE_COST, nv, nv - cur, w, p_u[r]])
 	var w0: int = e.labor.wage(0)
-	var ben = _arr(e.gov, "benefit")
-	if ben != null and w0 > 0:
-		var cur_b: int = int(ben)
+	if w0 > 0:
+		var cur_b: int = e.gov.benefit
 		var tb: int = F.mulbp(w0, [3000, 4000, 5000][st])
 		if slack and st > 0:
 			tb += F.mulbp(tb, 1000)
 		var nb := F.step_toward(cur_b, tb, stepbp)
 		if absi(nb - cur_b) * 100 > maxi(1, cur_b):
-			_decide(r, CE.set_benefit(0, nb), DE.Cause.DEMAND_DOWN if slack else DE.Cause.WAGE_COST, nb, nb - cur_b, w0, p_u[r])
-	var mw: int = e.gov.min_wage_now() if e.gov.has_method("min_wage_now") else 0
+			mv.append([_rel(nb - cur_b, cur_b), CE.set_benefit(0, nb), DE.Cause.DEMAND_DOWN if slack else DE.Cause.WAGE_COST,
+				nb, nb - cur_b, w0, p_u[r]])
+	var mw: int = e.gov.min_wage_now()
 	var nm := mw
 	var cause := DE.Cause.DEMAND_UP
 	if mw == 0:
 		if st == 2 and p_u[r] < NAIRU_BP and w0 > 0:
 			nm = F.mulbp(w0, 6000)
 	elif p_infl[r] > 0 and not (slack and st == 0):
-		nm = mw + F.mulbp(mw, F.mulbp(p_infl[r] * DE.QUARTER_DAYS / DE.YEAR_DAYS, g))
+		nm = mw + F.mulbp(mw, F.mulbp(p_infl[r] * REVIEW_DAYS / DE.YEAR_DAYS, g))
 	if nm != mw:
-		_decide(r, CE.set_min_wage(0, nm), cause, nm, nm - mw, p_infl[r], p_u[r])
+		mv.append([_rel(nm - mw, mw), CE.set_min_wage(0, nm), cause, nm, nm - mw, p_infl[r], p_u[r]])
+	_moves(r, mv)
 
 func _open_contracts(e) -> Array:
-	var items = _arr(e.contracts, "items")
 	var out: Array = []
-	if items == null:
-		return out
-	for c in items:
-		if typeof(c) == TYPE_DICTIONARY and String(c.get("state", "")) == "open":
+	for c in e.contracts.items:
+		if String(c.state) == "open":
 			out.append(c)
 	return out
 
@@ -609,8 +650,8 @@ func _first_seen(cid: int, d: int) -> int:
 ## steers the award to his favoured bidder within a tolerance and takes a kickback from the winner.
 func _works_day(e, d: int) -> void:
 	var r := R_WORKS
-	if _arr(e.contracts, "auto_on") == true:
-		_decide(r, CE.auto_award(0, false, String(e.contracts.get("auto_mode"))), DE.Cause.OFFICIAL, 0, 0, 0, 0)
+	if e.contracts.auto_on:
+		_decide(r, CE.auto_award(0, false, String(e.contracts.auto_mode)), DE.Cause.OFFICIAL, 0, 0, 0, 0)
 	var open := _open_contracts(e)
 	var keep: Array = []
 	for c in open:
@@ -618,6 +659,8 @@ func _works_day(e, d: int) -> void:
 		var first := _first_seen(cid, d)
 		keep.append(cid)
 		keep.append(first)
+		if _dec_left <= 0:
+			continue   # out of today's moves: decided tomorrow (still in seen)
 		var bids: Array = e.contracts.bids(cid)
 		if bids.is_empty():
 			var spec: Dictionary = c.get("spec", {})
@@ -654,64 +697,67 @@ func _works_day(e, d: int) -> void:
 				_skim(r, e.ledger.firm_acct(int(win.fid)), F.mulbp(int(win.price), kb), DE.Cause.CONTRACT)
 	seen = keep
 
-## Works (quarterly): counter-cyclical public works when unemployment is high and the treasury can carry them.
+## Works (each review): counter-cyclical public works when unemployment is high and the treasury can carry them: a build
+## tender (CONSTR and materials demand, builders' wages; model 5.3) sized to the style's slice of the treasury.
 func _works_quarter(e) -> void:
 	var r := R_WORKS
 	var st := _style(r)
 	if p_u[r] <= NAIRU_BP + [500, 200, 0][st] or _open_contracts(e).size() >= WORKS_MAX_OPEN:
 		return
 	var tr: int = e.ledger.bal(DE.ACC_GOV)
-	var reserve: int = e.gov.public_payroll_day() * RESERVE_DAYS if e.gov.has_method("public_payroll_day") else 0
+	var reserve: int = e.gov.public_payroll_day() * RESERVE_DAYS
 	if tr <= reserve:
 		return
-	var g := DE.good("constr")
-	var price: int = maxi(1, e.market.price(g))
 	var budget: int = mini(tr - reserve, F.mulbp(F.mulbp(tr, WORKS_BUDGET_BP), _gain(r)))
-	var qty: int = budget / price
-	if qty <= 0:
+	var cost: int = e.construction.cost_estimate(WORKS_KIND, 1)
+	if cost <= 0 or budget < cost:
 		return
-	_decide(r, CE.post_contract(0, {"kind": "supply", "budget": budget, "good": "constr", "qty": qty, "days": WORKS_DAYS}),
-		DE.Cause.DEMAND_DOWN, budget, 0, p_u[r], qty)
+	budget = mini(budget, cost * WORKS_BUDGET_X)
+	_decide(r, CE.post_contract(0, {"kind": "build", "budget": budget, "bkind": WORKS_KIND, "cell": -1, "days": WORKS_DAYS}),
+		DE.Cause.DEMAND_DOWN, budget, 0, p_u[r], cost)
 
-func _awaiting(p: Dictionary) -> bool:
-	var s := String(p.get("state", ""))
-	if s == "pending" or s == "awaiting" or s == "proposed":
-		return true
-	return p.get("approved", true) == false and (s == "queued" or s == "")
+## Expected cost of project p at today's prices: its builder-hours of CONSTR plus its materials, mills.
+static func _project_cost(e, p: Dictionary) -> int:
+	var m = e.market
+	var c: int = int(p.work_h) * m.price(DE.good("constr"))
+	for mt in p.mats:
+		c += int(mt[1]) * m.price(int(mt[0]))
+	return c
 
-## Planning (daily): approve each new project awaiting approval if its owner can fund it and the builders are not booked
-## beyond the style's horizon; refuse otherwise. A corrupt minister takes a bribe from a firm owner and approves anyway.
+## Planning (daily): reviews every project queued since the last review (the state's own contract builds excepted):
+## approves one whose owner can fund it (cash + the bank's credit line) while the builders are not booked beyond the
+## style's horizon, refuses (cancels) the rest. A corrupt minister takes a bribe from a firm owner and approves anyway.
+## Construction works only approved projects; while it auto-approves, a refusal stops a project before work starts.
 func _planning_day(e, _d: int) -> void:
 	var r := R_PLAN
-	var projs = _arr(e.construction, "projects")
-	if projs == null:
-		return
-	var pending: Array = []
+	var fresh: Array = []
 	var backlog := 0
-	for p in projs:
-		if typeof(p) != TYPE_DICTIONARY:
-			continue
-		var pid := int(p.get("pid", -1))
-		if pid > plan_pid and _awaiting(p):
-			pending.append(p)
-		elif p.get("approved", false) == true and String(p.get("state", "")) != "done":
-			backlog += maxi(0, int(p.get("work_h", 0)) - int(p.get("done_h", 0)))
-	if pending.is_empty():
+	for p in e.construction.projects:
+		if int(p.pid) > plan_pid:
+			fresh.append(p)
+		elif (p.state == "queued" or p.state == "active") and bool(p.approved):
+			backlog += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
+	if fresh.is_empty():
 		return
 	var cap_h: int = e.construction.capacity_h()
 	var horizon: int = cap_h * DE.HOURS_PER_DAY * int(PLAN_BACKLOG_DAYS[_style(r)])
 	var kb := _kick_bp(_eff(r))
-	for p in pending:
+	var n := 0
+	for p in fresh:
 		var pid := int(p.pid)
-		plan_pid = maxi(plan_pid, pid)
-		var owner := int(p.get("owner", -1))
-		var cost: int = 0
-		if e.construction.has_method("cost_estimate"):
-			cost = int(e.construction.cost_estimate(String(p.get("kind", "")), 1))
-		if cost <= 0:
-			cost = int(p.get("work_h", 0)) * e.market.price(DE.good("constr"))
-		var credit: int = int(e.bank.credit_limit(owner)) if e.bank.has_method("credit_limit") else 0
-		var fundable: bool = owner < 0 or cost <= maxi(0, e.ledger.bal(owner)) + maxi(0, credit)
+		if p.state != "queued" or int(p.owner) == DE.ACC_GOV:
+			plan_pid = pid   # under way already, or the state's own contract build: not a permit case
+			if (p.state == "queued" or p.state == "active") and bool(p.approved):
+				backlog += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
+			continue
+		if n >= PLAN_MAX_PER_DAY or _dec_left <= 0:
+			return   # the rest wait for tomorrow
+		n += 1
+		plan_pid = pid
+		var owner := int(p.owner)
+		var cost: int = _project_cost(e, p)
+		var credit: int = e.bank.credit_limit(owner) if owner >= 0 else 0
+		var fundable: bool = owner < 0 or cost <= maxi(0, e.ledger.bal(owner)) + credit
 		var booked: bool = cap_h > 0 and backlog > horizon
 		var yes: bool = fundable and not booked
 		var cause := DE.Cause.DEMAND_UP if yes else (DE.Cause.CREDIT_TIGHT if not fundable else DE.Cause.SHORTAGE)
@@ -720,24 +766,24 @@ func _planning_day(e, _d: int) -> void:
 				yes = true
 				anomaly_n[r] += 1
 		if _decide(r, CE.approve_project(0, pid, yes), cause, 1 if yes else 0, 0, cost, backlog) == "" and yes:
-			backlog += int(p.get("work_h", 0))
+			backlog += int(p.work_h)
 
-## Industry (quarterly): subsidies toward goods in shortage, withdrawn as the shortage eases. A corrupt minister also
-## subsidises his favoured firm's good and takes a cut of what it brings in.
+## Industry (each review): subsidies toward goods in shortage, withdrawn as the shortage eases; at most IND_MAX_MOVES
+## changes a review, the biggest first. A corrupt minister also subsidises his favoured firm's good (a tie kept for the
+## term while that firm lives) and takes a cut of what the subsidy brings it.
 func _industry(e) -> void:
 	var r := R_IND
 	var st := _style(r)
-	var short = _arr(e.market, "short_bp")
-	var sub = _arr(e.gov, "subsidy")
-	if short == null or sub == null:
-		return
+	var short: PackedInt64Array = e.market.short_bp
+	var sub: PackedInt64Array = e.gov.subsidy
 	var kb := _kick_bp(_eff(r))
 	var crony := -1
 	var cg := -1
-	if kb > 0 and e.firms.has_method("out_good"):
-		crony = _crony(r, Array(e.firms.active_ids()))
+	if kb > 0:
+		crony = _ind_crony(e)
 		cg = e.firms.out_good(crony) if crony >= 0 else -1
 	var stepbp := F.mulbp(SUB_STEP_BP, _gain(r))
+	var moves: Array = []
 	for g in mini(DE.G, mini(short.size(), sub.size())):
 		var cur: int = sub[g]
 		var sh: int = short[g]
@@ -751,20 +797,32 @@ func _industry(e) -> void:
 			anomaly_n[r] += 1
 		var nv: int = clampi(cur + clampi(tgt - cur, -stepbp, stepbp), 0, DE.SUBSIDY_MAX_BP)
 		if nv != cur:
-			_decide(r, CE.set_subsidy(0, DE.GOOD_IDS[g], nv), DE.Cause.SHORTAGE if nv > cur else DE.Cause.GLUT, nv, nv - cur, sh, g)
-	if cg >= 0 and e.firms.has_method("sales_day"):
-		var got: int = F.mulbp(int(e.firms.sales_day(crony)) * DE.QUARTER_DAYS, int(sub[cg]))
+			moves.append([absi(nv - cur), CE.set_subsidy(0, DE.GOOD_IDS[g], nv), DE.Cause.SHORTAGE if nv > cur else DE.Cause.GLUT,
+				nv, nv - cur, sh, g])
+	moves.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
+	moves.resize(mini(IND_MAX_MOVES, moves.size()))
+	_moves(r, moves)
+	if cg >= 0:
+		var got: int = F.mulbp(int(e.firms.sales_day(crony)) * REVIEW_DAYS, int(sub[cg]))
 		_skim(r, e.ledger.firm_acct(crony), F.mulbp(got, kb), DE.Cause.SHORTAGE)
 
-## Food (quarterly): buffer stock. Release reserves of a food good in shortage, buy up when its price sits under base.
+## The corrupt industry minister's favoured firm: chosen once among the active firms (_crony), kept while it lives.
+func _ind_crony(e) -> int:
+	var fid := int(ind_crony[0])
+	if fid >= 0 and e.firms.status_of(fid) == DE.FS_ACTIVE and e.firms.serial_of(fid) == int(ind_crony[1]):
+		return fid
+	fid = _crony(R_IND, Array(e.firms.active_ids()))
+	ind_crony = [fid, e.firms.serial_of(fid) if fid >= 0 else -1]
+	return fid
+
+## Food (each review): buffer stock. Release reserves of a food good in shortage, buy up when its price sits under base.
 func _food(e) -> void:
 	var r := R_FOOD
 	var st := _style(r)
-	var res = _arr(e.gov, "reserve")
-	var short = _arr(e.market, "short_bp")
-	if res == null or short == null:
-		return
+	var res: PackedInt64Array = e.gov.reserve
+	var short: PackedInt64Array = e.market.short_bp
 	var g_ := _gain(r)
+	var mv: Array = []
 	for id in DE.ROLES[R_FOOD].goods:
 		var ri := Defs.RES_IDS.find(String(id))
 		var g := DE.good(String(id))
@@ -779,32 +837,35 @@ func _food(e) -> void:
 			nv = mini(FOOD_RESERVE_CAP, cur + maxi(FOOD_MIN_ADD, F.mulbp(F.mulbp(cur, [0, 1000, 2000][st]), g_)))
 			cause = DE.Cause.GLUT
 		if nv != cur:
-			_decide(r, CE.set_reserve(0, String(id), nv), cause, nv, nv - cur, int(short[g]), e.market.price(g))
+			mv.append([_rel(nv - cur, cur), CE.set_reserve(0, String(id), nv), cause, nv, nv - cur, int(short[g]), e.market.price(g)])
+	_moves(r, mv)
 
-## Fund (quarterly, exchange open): buy listed firms after a dip, take profit after a run-up (skill < 40 chases trends).
+## Fund (each review, exchange open): buy a listed firm whose price fell >= 10 % since the last review, sell a quarter of
+## the state's stake after a >= 20 % run-up (skill < 40 chases trends: the reverse). Prices are remembered per review.
 func _fund(e) -> void:
 	var r := R_FUND
-	if not e.exchange.has_method("open") or not e.exchange.open():
+	var x = e.exchange
+	if not x.open():
+		fund_px = {}
+		return
+	var ids: PackedInt32Array = x.listed_ids()
+	if ids.is_empty():
 		return
 	var st := _style(r)
 	var tr: int = e.ledger.bal(DE.ACC_GOV)
-	var reserve: int = e.gov.public_payroll_day() * RESERVE_DAYS if e.gov.has_method("public_payroll_day") else 0
-	var listed: Array = []
-	for fid in e.firms.active_ids():
-		if e.exchange.listed(fid):
-			listed.append(int(fid))
-	if listed.is_empty():
-		return
-	var budget: int = maxi(0, F.mulbp(tr - reserve, [200, 500, 1000][st])) / listed.size()
+	var reserve: int = e.gov.public_payroll_day() * RESERVE_DAYS
+	var budget: int = maxi(0, F.mulbp(tr - reserve, [200, 500, 1000][st])) / ids.size()
 	var chaser: bool = int(_t(r).skill) < 40
-	for fid in listed:
-		var st_: Dictionary = e.exchange.stock(fid)
-		var price: int = e.exchange.share_price(fid)
-		var hist = st_.get("hist", [])
-		if price <= 0 or hist.is_empty():
+	var memo := {}
+	var mv: Array = []
+	for fid in ids:
+		var price: int = x.share_price(fid)
+		var ser: int = e.firms.serial_of(fid)
+		memo[fid] = [ser, price]
+		var was = fund_px.get(fid)
+		if was == null or int(was[0]) != ser or int(was[1]) <= 0 or price <= 0:
 			continue
-		var old: int = int(hist[maxi(0, hist.size() - 1 - DE.QUARTER_DAYS)])
-		var chg := F.ratio_bp(price - old, old)
+		var chg := F.ratio_bp(price - int(was[1]), int(was[1]))
 		var buy: bool = chg <= -FUND_DIP_BP
 		var sell: bool = chg >= FUND_GAIN_BP
 		if chaser:
@@ -812,11 +873,13 @@ func _fund(e) -> void:
 			buy = sell
 			sell = t
 		if buy and budget >= price:
-			_decide(r, CE.buy_shares(0, fid, budget / price), DE.Cause.EARNINGS, budget / price, 0, chg, price)
-		elif sell and int(st_.get("gov_pct", 0)) > 0:
-			var n: int = int(st_.get("shares", 0)) * int(st_.get("gov_pct", 0)) / DE.BP / 4
+			mv.append([absi(chg), CE.buy_shares(0, fid, budget / price), DE.Cause.EARNINGS, budget / price, 0, chg, price])
+		elif sell and x.stake_bp(fid) > 0:
+			var n: int = int(x.stock(fid).shares) * x.stake_bp(fid) / DE.BP / 4
 			if n > 0:
-				_decide(r, CE.sell_shares(0, fid, n), DE.Cause.EARNINGS, n, 0, chg, price)
+				mv.append([absi(chg), CE.sell_shares(0, fid, n), DE.Cause.EARNINGS, n, 0, chg, price])
+	fund_px = memo
+	_moves(r, mv)
 
 ## Anti-corruption chief (every quarter-end day): investigates the filled role with the most visible oddities; a
 ## zealous chief also audits roles in rotation when nothing looks odd.
@@ -843,7 +906,17 @@ func to_dict() -> Dictionary:
 		"unpaid": F.unpack(unpaid), "paid": F.unpack(paid), "p_infl": F.unpack(p_infl), "p_u": F.unpack(p_u),
 		"p_def": F.unpack(p_def), "skim_total": F.unpack(skim_total), "skim_n": F.unpack(skim_n),
 		"anomaly_n": F.unpack(anomaly_n), "inv_n": F.unpack(inv_n), "inv_d": F.unpack(inv_d),
-		"record": record.duplicate(true), "skims": skim_log.duplicate(true), "seen": seen.duplicate(), "plan_pid": plan_pid}
+		"record": record.duplicate(true), "skims": skim_log.duplicate(true), "seen": seen.duplicate(), "plan_pid": plan_pid,
+		"fund_px": _fund_flat(), "ind_crony": ind_crony.duplicate()}
+
+## fund_px as a flat [fid, serial, price, ...] in fid order (JSON keeps it; int keys would turn into strings).
+func _fund_flat() -> Array:
+	var ks: Array = fund_px.keys()
+	ks.sort()
+	var out: Array = []
+	for k in ks:
+		out.append_array([int(k), int(fund_px[k][0]), int(fund_px[k][1])])
+	return out
 
 func from_dict(d0: Dictionary) -> void:
 	reset()
@@ -874,6 +947,13 @@ func from_dict(d0: Dictionary) -> void:
 	var sn = d.get("seen", [])
 	seen = sn.duplicate() if typeof(sn) == TYPE_ARRAY else []
 	plan_pid = int(d.get("plan_pid", -1))
+	var ic = d.get("ind_crony", [-1, -1])
+	if typeof(ic) == TYPE_ARRAY and ic.size() == 2:
+		ind_crony = [int(ic[0]), int(ic[1])]
+	var fp = d.get("fund_px", [])
+	if typeof(fp) == TYPE_ARRAY:
+		for i in range(0, fp.size() - 2, 3):
+			fund_px[int(fp[i])] = [int(fp[i + 1]), int(fp[i + 2])]
 
 static func _pct(bp: int) -> String:
 	var s := "-" if bp < 0 else ""
