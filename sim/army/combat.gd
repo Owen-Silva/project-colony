@@ -66,13 +66,17 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 	var rel := (Los.dir8(dux, duy) - face[v]) & 7
 	var rear := rel >= 3 and rel <= 5
 	var front := rel <= 1 or rel == 7
+	var sv0 := squad[v]
+	if sv0 >= 0 and int(AD.FORMS[squads.form[sv0]].all_round) != 0:
+		rear = false     # closed ranks (tight): no rear arc, and every side is a front
+		front = true
 	var de := elev[u] - elev[v]
 	if ranged:
 		var dist_t := AD.isqrt(d2) >> 8
 		var half := (rng[u] >> 8) / 2
 		if dist_t > half:
 			hit -= (dist_t - half) * AD.FALLOFF_HIT
-		hit -= los.cover(x[u], y[u], x[v], y[v])
+		hit -= los.cover(x[u], y[u], x[v], y[v], elev[u] > elev[v])
 		if mvt[v] > 0:
 			hit -= AD.MOVING_HIT
 		hit += de * AD.ELEV_HIT
@@ -81,6 +85,9 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		if sv >= 0:
 			hit += int(AD.FORMS[squads.form[sv]].def_hit)
 	else:
+		var sm := squad[v]
+		if sm >= 0:
+			hit += int(AD.FORMS[squads.form[sm]].def_melee)
 		if de < 0:
 			for i in -de:
 				mult = mult * AD.ELEV_MELEE_PCT / 100
@@ -104,7 +111,9 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 		fl |= 4
 	if cu == AD.Cls.SPEAR and cv == AD.Cls.CAVALRY and mvt[u] == 0:
 		hit += AD.BRACE_HIT
-	if aware[v] < now:
+	# ambush: the target is unaware, or the attacker shoots from concealment it has not yet given away (each
+	# hidden shooter's first shot of a volley is unseen, even after the first one alerted the squad)
+	if aware[v] < now or (ranged and conc[u] != 0 and now - fired[u] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT):
 		hit += AD.AMBUSH_HIT
 		mult = mult * AD.AMBUSH_PCT / 100
 		fl |= 2
@@ -141,15 +150,17 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 			ammo[u] -= 1
 		if sps[u] > 0:
 			_suppress(v, sps[u])
-	if (fl & 1) != 0:
-		flank_t[v] = now
 	var sv := squad[v]
+	if (fl & 1) != 0:
+		if now - flank_t[v] > AD.FLANK_MEMORY and sv >= 0:
+			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad
+		flank_t[v] = now
 	if (fl & 2) != 0 and sv >= 0:
-		squads.add_shock(sv, AD.AMBUSH_SHOCK)
+		shock_squad(sv, AD.AMBUSH_SHOCK)
 		_alert_squad(sv)
 		_why("ambush", sv, AD.AMBUSH_SHOCK, "squad %d struck from concealment" % sv)
 	elif (fl & 4) != 0 and sv >= 0:
-		squads.add_shock(sv, AD.CHARGE_SHOCK)
+		shock_squad(sv, AD.CHARGE_SHOCK)
 	aware[v] = now + AD.AWARE_TICKS
 	_fx(u, v, lost)
 	if hp[v] <= 0:
@@ -181,6 +192,18 @@ func strike_hero(u: int) -> void:
 	fired[u] = now
 	if whole > 0:
 		sim.hurt_hero(whole, "a %s" % String(AD.UNITS[kind[u]].id).replace("_", " "))
+
+## A sudden shock to squad sq (ambush, charge, rear blow, leader down): it adds to the squad's decaying shock
+## (which lowers every member's morale target) and SHOCK_NOW_PCT of what was added drops current morale at once.
+func shock_squad(sq: int, amount: int) -> void:
+	var before: int = squads.shock[sq]
+	squads.add_shock(sq, amount)
+	var drop: int = (squads.shock[sq] - before) * AD.SHOCK_NOW_PCT / 100
+	if drop <= 0:
+		return
+	for w in squads.members[sq]:
+		if (flags[w] & AD.F_NO_ROUT) == 0 and state[w] != AD.St.DOWNED:
+			morale[w] = maxi(0, morale[w] - drop)
 
 func _suppress(v: int, amount: int) -> void:
 	var sv := squad[v]

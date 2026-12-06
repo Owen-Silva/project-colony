@@ -69,8 +69,9 @@ func conceal(tx: int, ty: int) -> int:
 
 ## Cover in bp for a target at SUB (vx, vy) shot from SUB (sx, sy): the best of its own tile (standing among
 ## trees) and the tile adjacent to it on the line toward the shooter (terrain, building footprint, wall).
-## No cover when the shooter is within COVER_MIN_DIST (point blank).
-func cover(sx: int, sy: int, vx: int, vy: int) -> int:
+## No cover when the shooter is within COVER_MIN_DIST (point blank). A `raised` shooter (higher than the target)
+## sees over low cover (model 5.4: palisade, building, boulder, tree, bush; anything <= AD.RAISED_SEES_OVER).
+func cover(sx: int, sy: int, vx: int, vy: int, raised: bool = false) -> int:
 	var dx := Defs.wrap_delta_sub(sx, vx)
 	var dy := sy - vy
 	if absi(dx) <= AD.COVER_MIN_DIST and absi(dy) <= AD.COVER_MIN_DIST:
@@ -88,6 +89,8 @@ func cover(sx: int, sy: int, vx: int, vy: int) -> int:
 		c = AD.BUILDING_COVER
 	if walls != null:
 		c = maxi(c, walls.cover_at(ax, ay))
+	if raised and c <= AD.RAISED_SEES_OVER:
+		return 0
 	return c
 
 ## Line of sight between tiles a and b (x wraps the short way). Blockers: mountains and ice, building
@@ -130,7 +133,8 @@ func line(ax: int, ay: int, bx: int, by: int, raised: bool) -> bool:
 	return true
 
 ## First tile on the straight line from a to b (excluding a, including b) that a unit of `fac` cannot
-## enter, as a tile key; -1 if the whole line is walkable. Used for melee slot reachability and breaching.
+## enter, as a tile key; -1 if the whole line is walkable. A diagonal step also needs both side tiles open (as in
+## Army._enter). Used for melee slot reachability and breaching.
 func first_block(ax: int, ay: int, bx: int, by: int, fac: int) -> int:
 	var dx := Defs.wrap_dx(bx, ax)
 	var dy := by - ay
@@ -143,6 +147,8 @@ func first_block(ax: int, ay: int, bx: int, by: int, fac: int) -> int:
 	var cy := ay
 	for i in maxi(adx, ady):
 		var e2 := 2 * err
+		var px := cx
+		var py := cy
 		if e2 > -ady:
 			err -= ady
 			cx += sx
@@ -151,6 +157,12 @@ func first_block(ax: int, ay: int, bx: int, by: int, fac: int) -> int:
 			cy += sy
 		if not walkable(cx, cy, fac):
 			return Defs.tkey(cx, cy)
+		if cx != px and cy != py:
+			# a diagonal step needs both side tiles open (no squeezing between two blocked corners)
+			if not walkable(cx, py, fac):
+				return Defs.tkey(cx, py)
+			if not walkable(px, cy, fac):
+				return Defs.tkey(px, cy)
 	return -1
 
 # Octant 0 = east (+x), then clockwise on screen (y down): 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE.

@@ -120,7 +120,7 @@ func _down(v: int, by: int) -> void:
 	if sq >= 0:
 		squads.cas[sq] += AD.CASUALTY_MORALE
 		if squads.leader[sq] == v:
-			squads.add_shock(sq, AD.LEADER_DEATH_SHOCK)
+			shock_squad(sq, AD.LEADER_DEATH_SHOCK)
 			_why("leader", sq, AD.LEADER_DEATH_SHOCK, "squad %d lost its leader" % sq)
 	if faction[v] == AD.Faction.PLAYER and state[v] != AD.St.DOWNED:
 		_clear_attackers(v)
@@ -153,8 +153,8 @@ func _pick_leader(sq: int) -> void:
 	for w in squads.members[sq]:
 		if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE:
 			continue
-		if best < 0 or rank[w] > rank[best]:
-			best = w
+		if best < 0 or rank[w] >= rank[best]:
+			best = w     # highest rank; ties to the HIGHER id (the back rank: target ties go to lower ids)
 	squads.leader[sq] = best
 
 func _occ_inc(k: int, fac: int) -> void:
@@ -358,7 +358,9 @@ func _think(u: int) -> void:
 	var acq := 0
 	if stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
 		acq = sight[u] * env_sight_pct / 100
-		if op == AD.Op.HOLD or op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
+		if op == AD.Op.HOLD:
+			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
+		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
 			acq = mini(acq, reach_of(u, 0) + 2 * AD.SUB)
 	if op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
@@ -449,6 +451,8 @@ func _set_target(u: int, v: int) -> void:
 	target[u] = v
 	stand[u] = 0
 	stuck[u] = 0
+	gx[u] = x[u]     # in FIGHT, (gx, gy) != (x, y) is a waypoint (a wall opening) on the way to the target
+	gy[u] = y[u]
 
 ## Best target within `acq` SUB: score = counter x threat x 1024 / (8 + distance in tiles), halved twice
 ## for a melee target with every slot taken; doubled for a shooter whose enemy is already in melee reach.
@@ -475,6 +479,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var best := -1
 	var best_s := -1
 	var seen := false
+	var walled: bool = los.walls != null and not ranged
+	var nc := 0
 	for oy in range(-rc, rc + 1):
 		var row := ((cy + oy) & msk) << bt
 		for ox in range(-rc, rc + 1):
@@ -495,15 +501,26 @@ func _pick(u: int, acq: int, det: int) -> int:
 							var sc := AD.counter(cu, cls[w]) * threat[w] * 1024 / (8 + dt)
 							if sw == AD.St.DOWNED:
 								sc /= 8
+							elif stand[w] == 1 and target[w] != u and ((Los.dir8(-dx, -dy) - face[w]) & 7) - 3 <= 2 and ((Los.dir8(-dx, -dy) - face[w]) & 7) >= 3:
+								sc *= 2      # it is busy fighting someone else and we are in its rear arc: take the flank
 							if ranged:
 								if d2 <= MELEE_REACH * MELEE_REACH * 4:
 									sc *= 2
 							elif w != target[u] and _slots_full(w):
 								sc /= 4
-							if sc > best_s or (sc == best_s and w < best):
+							if walled:
+								if _cw.size() <= nc:
+									_cw.resize(nc + 32)
+									_cs.resize(nc + 32)
+								_cw[nc] = w
+								_cs[nc] = sc
+								nc += 1
+							elif sc > best_s or (sc == best_s and w < best):
 								best_s = sc
 								best = w
 				w = nw
+	if walled and nc > 0:
+		best = _pick_walled(u, nc)
 	if seen and aware[u] < now + AD.AWARE_TICKS:
 		aware[u] = now + AD.AWARE_TICKS
 	if acq > 0 and _hero_ok(u, acq):
@@ -512,6 +529,46 @@ func _pick(u: int, acq: int, det: int) -> int:
 		var sc := AD.counter(cu, AD.Cls.BLADE) * 3 * 1024 / (8 + (maxi(absi(dx), absi(dy)) >> 8))
 		if sc > best_s:
 			best = -2
+	return best
+
+var _cw := PackedInt32Array()     # _pick candidates (ids, scores) when walls exist; reused, never shrunk
+var _cs := PackedInt32Array()
+
+## With walls about, a melee unit prefers an enemy it can walk to in a straight line: the best raw scores are
+## checked lazily (highest first, ties to the lower id) and one behind a wall counts 1/8, so attackers press a
+## gate or breach (and queue there) instead of hacking at the wall beside it. Only a few lines are traced.
+func _pick_walled(u: int, nc: int) -> int:
+	var ux := x[u] >> 8
+	var uy := y[u] >> 8
+	var fu := faction[u]
+	var best := -1
+	var best_s := -1
+	for tries in 4:
+		var k := -1
+		for i in nc:
+			var w := _cw[i]
+			if _cs[i] >= 0 and (k < 0 or _cs[i] > _cs[k] or (_cs[i] == _cs[k] and w < _cw[k])):
+				k = i
+		if k < 0 or _cs[k] < best_s:
+			break
+		var w := _cw[k]
+		var sc := _cs[k]
+		_cs[k] = -1
+		var wx := x[w] >> 8
+		var wy := y[w] >> 8
+		var b: int = los.first_block(ux, uy, wx, wy, fu)
+		if b >= 0:
+			# blocked: still reachable when the block is a wall with an opening near from which the target is in a
+			# straight line (the unit slides along the wall to the opening)
+			var g := -1
+			if los.walls.blocks_move(b % Defs.WORLD_W, b / Defs.WORLD_W, fu):
+				g = _gap_tile(b, fu)
+			var via: bool = g == -2 or (g >= 0 and los.first_block(g % Defs.WORLD_W, g / Defs.WORLD_W, wx, wy, fu) < 0)
+			if not via:
+				sc /= 8
+		if sc > best_s or (sc == best_s and w < best):
+			best_s = sc
+			best = w
 	return best
 
 func _slots_full(v: int) -> bool:
@@ -552,8 +609,49 @@ func _take_slot(u: int, v: int) -> void:
 	if reachable == 0 and walled:
 		var b: int = los.first_block(ux, uy, vx, vy, faction[u])
 		if b >= 0 and los.walls.blocks_move(b % Defs.WORLD_W, b / Defs.WORLD_W, faction[u]):
-			brk[u] = b
-			stand[u] = 0
+			var g := _gap_tile(b, faction[u])
+			if g >= 0:
+				# an opening in this wall is close: head for it (gx, gy is the fight waypoint) and take a slot once
+				# one is in a straight line; a lone piece (-2) is simply walked round
+				gx[u] = (g % Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+				gy[u] = (g / Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+			elif g == -1:
+				brk[u] = b
+				stand[u] = 0
+
+## Does the wall run through tile key b have an opening (gate, gap, breach, its end) within GAP_SCAN tiles along
+## the run? Pieces next to b on x make the run horizontal, on y vertical (both for a corner); a lone piece is
+## walked round. Terrain that blocks (water, mountain) ends the search that way.
+func _gap_near(b: int, fac: int) -> bool:
+	return _gap_tile(b, fac) != -1
+
+## The opening of _gap_near as a tile key (nearest first; +x, -x, +y, -y at equal distance), -2 for a lone piece
+## (walk round it), -1 none.
+func _gap_tile(b: int, fac: int) -> int:
+	var w = los.walls
+	var bx := b % Defs.WORLD_W
+	var by := b / Defs.WORLD_W
+	var hor: bool = w.piece_at(bx - 1, by) >= 0 or w.piece_at(bx + 1, by) >= 0
+	var ver: bool = w.piece_at(bx, by - 1) >= 0 or w.piece_at(bx, by + 1) >= 0
+	if not hor and not ver:
+		return -2
+	var live := 15   # bit k: direction k still scanning
+	if not hor:
+		live &= 12
+	if not ver:
+		live &= 3
+	for d in range(1, AD.GAP_SCAN + 1):
+		for k in 4:
+			if (live & (1 << k)) == 0:
+				continue
+			var tx := bx + (d if k == 0 else (-d if k == 1 else 0))
+			var ty := by + (d if k == 2 else (-d if k == 3 else 0))
+			if w.piece_at(tx, ty) >= 0 and w.blocks_move(tx, ty, fac):
+				continue
+			if los.walkable(tx, ty, fac):
+				return Defs.tkey(tx, ty)
+			live &= ~(1 << k)
+	return -1
 
 # --- Act (every tick hot, dt = WARM_K warm) -----------------------------------------------------------
 
@@ -584,8 +682,8 @@ func _act(u: int, dt: int) -> void:
 			else:
 				reach = reach_of(u, elev[v])
 		var can := d2 <= reach * reach
-		if can and melee and slot[u] < 0:
-			can = false
+		if can and melee and slot[u] < 0 and reach < AD.SECOND_RANK_REACH:
+			can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
 		if can:
@@ -602,6 +700,9 @@ func _act(u: int, dt: int) -> void:
 		stand[u] = 0
 		if (fl & AD.F_FIXED) != 0:
 			return
+		var hs := squad[u]
+		if hs >= 0 and squads.op[hs] == AD.Op.HOLD:
+			return        # holding ground: never step out of position toward a target (re-picks one in reach)
 		var tx := x[v]
 		var ty := y[v]
 		if melee:
@@ -609,7 +710,10 @@ func _act(u: int, dt: int) -> void:
 			if s >= 0:
 				tx = posmod(tx + Los.DX8[s] * AD.SUB, Defs.WORLD_W_SUB)
 				ty += Los.DY8[s] * AD.SUB
-			elif d2 <= WAIT_DIST * WAIT_DIST:
+			elif gx[u] != x[u] or gy[u] != y[u]:
+				tx = gx[u]    # no slot yet: first to the wall opening on the way
+				ty = gy[u]
+			elif d2 <= WAIT_DIST * WAIT_DIST and _slots_full(v):
 				return    # every slot taken: wait out of the press
 		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
 			_unstick(u, v)
@@ -674,13 +778,13 @@ func _unstick(u: int, v: int) -> void:
 	var w = los.walls
 	if w != null:
 		var d := Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
-		var ax: int = (x[u] >> 8) + Los.DX8[d]
-		var ay: int = (y[u] >> 8) + Los.DY8[d]
 		for k in 3:
-			var dd: int = (d + [0, 1, 7][k]) & 7
-			ax = (x[u] >> 8) + Los.DX8[dd]
-			ay = (y[u] >> 8) + Los.DY8[dd]
+			var dd: int = (d + (0 if k == 0 else (1 if k == 1 else 7))) & 7
+			var ax: int = (x[u] >> 8) + Los.DX8[dd]
+			var ay: int = (y[u] >> 8) + Los.DY8[dd]
 			if w.blocks_move(ax, ay, faction[u]):
+				if _gap_near(Defs.tkey(ax, ay), faction[u]):
+					break      # an opening is close: queue for it instead of hacking at the wall
 				brk[u] = Defs.tkey(ax, ay)
 				stand[u] = 0
 				return
@@ -754,6 +858,10 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	var f := faction[u]
 	if not los.walkable(ntx, nty, f):
 		return false
+	var otx := x[u] >> 8
+	var oty := y[u] >> 8
+	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
+		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
 	var nk := Defs.tkey(ntx, nty)
 	var o: int = occ.get(nk, 0)
 	if o != 0 and (o >> 16) != f + 1:

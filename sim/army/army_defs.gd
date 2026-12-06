@@ -51,11 +51,11 @@ enum Lod { HOT, WARM, COLD }
 const BASE_SPEED := Defs.COLONIST_SPEED     # 24 SUB/tick = 2.8 tiles/s
 const UNITS := [
 	{"id": "militia", "cls": Cls.SPEAR, "hp": 100, "arm": 20, "dmg": 11, "cd": 24, "rng": 20, "pen": 0, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 1000, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
 	{"id": "guard", "cls": Cls.BLADE, "hp": 110, "arm": 60, "dmg": 15, "cd": 20, "rng": 15, "pen": 10, "hit": 7500,
-		"spd": 90, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 1000, "flags": 0},
+		"spd": 90, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
 	{"id": "swordsman", "cls": Cls.BLADE, "hp": 100, "arm": 20, "dmg": 13, "cd": 22, "rng": 15, "pen": 5, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 1000, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
 	{"id": "archer", "cls": Cls.ARCHER, "hp": 90, "arm": 20, "dmg": 9, "cd": 36, "rng": 90, "pen": 10, "hit": 6500,
 		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 13, "threat": 3, "struct": 300, "flags": F_RANGED},
 	{"id": "rifleman", "cls": Cls.RIFLE, "hp": 100, "arm": 20, "dmg": 18, "cd": 45, "rng": 120, "pen": 40, "hit": 7000,
@@ -65,13 +65,13 @@ const UNITS := [
 	{"id": "medic", "cls": Cls.MEDIC, "hp": 90, "arm": 20, "dmg": 4, "cd": 30, "rng": 10, "pen": 0, "hit": 7000,
 		"spd": 110, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 1, "struct": 200, "flags": F_HEALER},
 	{"id": "bandit_thug", "cls": Cls.BLADE, "hp": 90, "arm": 0, "dmg": 10, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
-		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 1000, "flags": 0},
+		"spd": 100, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 3, "struct": 400, "flags": 0},
 	{"id": "bandit_archer", "cls": Cls.ARCHER, "hp": 80, "arm": 0, "dmg": 8, "cd": 36, "rng": 80, "pen": 5, "hit": 6500,
 		"spd": 100, "supp": 2, "ammo": 30, "slots": 4, "sight": 12, "threat": 3, "struct": 300, "flags": F_RANGED},
 	{"id": "bandit_sapper", "cls": Cls.BLADE, "hp": 70, "arm": 0, "dmg": 10, "cd": 20, "rng": 10, "pen": 0, "hit": 7500,
 		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 12, "threat": 2, "struct": 6000, "flags": F_BREACHER},
 	{"id": "bandit_boss", "cls": Cls.BLADE, "hp": 150, "arm": 40, "dmg": 16, "cd": 24, "rng": 15, "pen": 10, "hit": 7500,
-		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 13, "threat": 3, "struct": 1000, "flags": F_LEADER},
+		"spd": 95, "supp": 0, "ammo": 0, "slots": 4, "sight": 13, "threat": 3, "struct": 400, "flags": F_LEADER},
 	{"id": "bandit_rider", "cls": Cls.CAVALRY, "hp": 120, "arm": 20, "dmg": 13, "cd": 24, "rng": 15, "pen": 0, "hit": 7500,
 		"spd": 190, "supp": 0, "ammo": 0, "slots": 6, "sight": 14, "threat": 3, "struct": 600, "flags": F_CHARGE | F_BIG},
 	{"id": "brute", "cls": Cls.BEAST, "hp": 220, "arm": 20, "dmg": 18, "cd": 30, "rng": 15, "pen": 0, "hit": 7500,
@@ -131,6 +131,9 @@ const AMBUSH_SHOCK := 2500       # morale shock to the ambushed squad
 const CHARGE_PCT := 150          # cavalry hit after a run-up of CHARGE_RUN SUB
 const CHARGE_RUN := 4 * SUB
 const CHARGE_SHOCK := 800
+const REAR_SHOCK := 800            # squad shock from a fresh blow in a member's rear arc (once per member per FLANK_MEMORY)
+const SHOCK_NOW_PCT := 60         # share of a new shock that drops current morale at once (the rest via the target)
+const SECOND_RANK_REACH := 2 * SUB   # melee reach that strikes past a friend without a slot (spears)
 const BRACE_HIT := 1500          # spears standing, cavalry in their front arc: spear +, rider -
 const MELEE_FALLBACK_PCT := 30   # a ranged unit in melee contact (or out of ammo) strikes at 30 %
 const MELEE_FALLBACK_CD := 24
@@ -149,6 +152,7 @@ const WOUND_MORALE := [0, 500, 1500]
 const TERRAIN_COVER := [0, 2500, 3500, 0, 0, 0, 0, 1000, 3500, 500, 0, 0, 0, 1000, 1000, 1000]
 const BUILDING_COVER := 5000
 const COVER_MIN_DIST := 2 * SUB
+const RAISED_SEES_OVER := 5000   # a shooter above its target ignores cover up to this (palisade, tree, bush)
 const CONCEAL_TERRAIN := [false, true, false, false, false, false, false, true, false, false, false, false, false, true, true, true]
 const CONCEAL_DETECT := 3 * SUB  # a concealed unit is only seen this close (unless it fired in the last 5 s)
 const REVEAL_TICKS := 150
@@ -176,6 +180,8 @@ const CASUALTY_DECAY := 40       # per second
 const FLANKED_MORALE := 1500
 const FLANK_MEMORY := 60         # ticks a rear hit counts as "flanked"
 const OUTNUMBER_MAX := 3000
+const OUTNUMBER_DIV := 2          # penalty = (local enemy power / own power - 1) x 10000 / DIV, capped
+const FORTIFIED_OUTNUMBER_PCT := 50   # on high ground or next to a wall piece
 const LOCAL_R := 8 * SUB
 const SUPP_MORALE := 20          # per point of suppression
 const NO_AMMO_MORALE := 1000
@@ -202,6 +208,7 @@ const THINK_SHIFT := 3           # hot units think every 8th tick (u & 7 == tick
 const RETARGET_TICKS := 32       # a unit not yet in range re-checks for a better target this often
 const WAIT_RETHINK := 16
 const MORALE_TICKS := 30         # morale, fatigue and suppression decay once a second per unit
+const GAP_SCAN := 8               # tiles along a wall run searched for an opening before a melee unit breaks it
 const STUCK_TICKS := 45          # melee unit blocked this long attacks the wall piece in its way / drops its slot
 const DOWNED_LIMIT_HARD := 180 * TPS
 const AWARE_TICKS := 300
@@ -216,13 +223,14 @@ const LANCHESTER_TICKS := 150    # cold (A4) abstract step
 
 const NS_FX := 0x46580001        # cosmetic hit/miss flashes (view only)
 
-## Formations (A2 lays out slots; A1 applies the effects). Index = Squads.form.
+## Formations (A2 lays out slots; A1 applies the effects). Index = Squads.form. all_round: closed ranks, no rear
+## arc and every side counts as front (spears braced all round). def_hit: ranged hit on members; def_melee: melee.
 enum Form { LINE, COLUMN, TIGHT, LOOSE }
 const FORMS := [
-	{"id": "line", "spacing": 2, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": 0, "supp_pct": 100},
-	{"id": "column", "spacing": 1, "speed_pct": 110, "att_hit": -2000, "def_hit": 0, "coh": 0, "supp_pct": 100},
-	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100},
-	{"id": "loose", "spacing": 3, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": -500, "supp_pct": 50},
+	{"id": "line", "spacing": 2, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
+	{"id": "column", "spacing": 1, "speed_pct": 110, "att_hit": -2000, "def_hit": 0, "coh": 0, "supp_pct": 100, "all_round": 0, "def_melee": 0},
+	{"id": "tight", "spacing": 1, "speed_pct": 90, "att_hit": 0, "def_hit": -1500, "coh": 1000, "supp_pct": 100, "all_round": 1, "def_melee": -1000},
+	{"id": "loose", "spacing": 3, "speed_pct": 100, "att_hit": 0, "def_hit": 0, "coh": -500, "supp_pct": 50, "all_round": 0, "def_melee": 0},
 ]
 enum Stance { HOLD_FIRE, DEFENSIVE, AGGRESSIVE }
 ## Squad orders run by A1 (A2 adds defend, follow, patrol, garrison and queues on top).

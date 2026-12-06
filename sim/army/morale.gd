@@ -51,6 +51,21 @@ func morale_tick(u: int, secs: int) -> void:
 	var foe_near := false
 	var coh2 := AD.COHESION_R * AD.COHESION_R
 	var loc2 := AD.LOCAL_R * AD.LOCAL_R
+	# the nearest enemy's class: own strength counts with the counter against it (spears near riders feel strong)
+	var cf := -1
+	var cbest := loc2 + 1
+	for i in cnt:
+		var o := _mbuf[i]
+		if state[o] == AD.St.FREE or state[o] == AD.St.DOWNED or not AD.hostile(fu, faction[o]):
+			continue
+		var dx := Defs.wrap_delta_sub(x[o], x[u])
+		var dy := y[o] - y[u]
+		var d2 := dx * dx + dy * dy
+		if d2 < cbest or (d2 == cbest and o < cf):
+			cbest = d2
+			cf = o
+	var cu := cls[u]
+	var fcl := cls[cf] if cf >= 0 else cu
 	for i in cnt:
 		var o := _mbuf[i]
 		var so := state[o]
@@ -63,11 +78,11 @@ func morale_tick(u: int, secs: int) -> void:
 			continue
 		var p := (hp[o] >> 10) * dmg[o] * AD.TPS / maxi(1, cdmax[o])
 		if faction[o] == fu:
-			own += p
+			own += p * AD.counter(cls[o], fcl) / 100
 			if o != u and d2 <= coh2:
 				friends += 1
 		elif AD.hostile(fu, faction[o]):
-			foe += p
+			foe += p * AD.counter(cls[o], cu) / 100
 			foe_near = true
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
@@ -92,7 +107,10 @@ func morale_tick(u: int, secs: int) -> void:
 	if now - flank_t[u] <= AD.FLANK_MEMORY:
 		t -= AD.FLANKED_MORALE
 	if own > 0 and foe > own:
-		t -= mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / 2)
+		var pen := mini(AD.OUTNUMBER_MAX, (foe * 10000 / own - 10000) / AD.OUTNUMBER_DIV)
+		if elev[u] > 0 or (los.walls != null and _by_wall(u)):
+			pen = pen * AD.FORTIFIED_OUTNUMBER_PCT / 100    # on high ground or at a wall: numbers frighten less
+		t -= pen
 	t -= supp[u] * AD.SUPP_MORALE
 	if ammomax[u] > 0 and ammo[u] == 0:
 		t -= AD.NO_AMMO_MORALE
@@ -113,6 +131,16 @@ func morale_tick(u: int, secs: int) -> void:
 		state[u] = AD.St.IDLE
 		gx[u] = x[u]
 		gy[u] = y[u]
+
+## True when a wall piece stands on one of the 8 tiles around u (a defended position).
+func _by_wall(u: int) -> bool:
+	var w = los.walls
+	var tx := x[u] >> 8
+	var ty := y[u] >> 8
+	for d in 8:
+		if w.piece_at(tx + Los.DX8[d], ty + Los.DY8[d]) >= 0:
+			return true
+	return false
 
 ## u breaks: drops its target and runs away from the nearest enemies (or to its squad's rally point).
 func rout(u: int) -> void:
