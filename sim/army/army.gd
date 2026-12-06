@@ -945,16 +945,18 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		y[u] = ny
 		return true
 	var f := faction[u]
+	# enemy-held tile first (the common refusal in a press; every check here is a pure read, so the order
+	# does not change the answer)
+	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)
+	var o: int = occ.get(nk, 0)
+	if o != 0 and (o >> 16) != f + 1:
+		return false
 	if not los.walkable(ntx, nty, f):
 		return false
 	var otx := x[u] >> 8
 	var oty := y[u] >> 8
 	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
 		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
-	var nk := Defs.tkey(ntx, nty)
-	var o: int = occ.get(nk, 0)
-	if o != 0 and (o >> 16) != f + 1:
-		return false
 	_occ_dec(tk[u])
 	_occ_inc(nk, f)
 	x[u] = nx
