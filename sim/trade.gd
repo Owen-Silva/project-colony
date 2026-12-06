@@ -864,18 +864,17 @@ static func _lerp_road(a: Vector2i, b: Vector2i, f: float) -> Array:
 
 func _along(cv: Dictionary, f: float, rev: bool) -> Array:
 	var keys: Array = cv.path
-	var pts: Array = [Vector2i(int(cv.entry[0]), int(cv.entry[1]))]
-	for k in keys:
-		pts.append(Defs.key_tile(int(k)))
-	if keys.is_empty():
-		pts.append(Vector2i(int(cv.door[0]), int(cv.door[1])))
-	if rev:
-		pts.reverse()
-	var s := f * float(pts.size() - 1)
-	var i := mini(int(s), pts.size() - 2)
-	var a: Vector2i = pts[i]
-	var b: Vector2i = pts[i + 1]
+	var n := keys.size() + 1 if not keys.is_empty() else 2        # points: the entry, then each path tile (or the door)
+	var s := f * float(n - 1)
+	var i := mini(int(s), n - 2)
 	var fr := s - float(i)
+	var ia := i
+	var ib := i + 1
+	if rev:
+		ia = n - 1 - i
+		ib = n - 2 - i
+	var a := _pt(cv, ia)
+	var b := _pt(cv, ib)
 	var dx := float(Defs.wrap_dx(b.x, a.x))
 	var p := Vector2(float(a.x) + dx * fr + 0.5, lerpf(float(a.y), float(b.y), fr) + 0.5)
 	p.x = fposmod(p.x, float(Defs.WORLD_W))
@@ -883,8 +882,18 @@ func _along(cv: Dictionary, f: float, rev: bool) -> Array:
 	if dx < 0.0:
 		face = -1
 	elif dx == 0.0:
-		face = 1 if Defs.wrap_dx(int(pts[pts.size() - 1].x), int(pts[0].x)) >= 0 else -1
+		var whole := Defs.wrap_dx(_pt(cv, n - 1).x, _pt(cv, 0).x)
+		face = (1 if whole >= 0 else -1) * (-1 if rev else 1)
 	return [p, face]
+
+## Point i of the approach (0 = the entry tile, then the path tiles; no path = the door).
+static func _pt(cv: Dictionary, i: int) -> Vector2i:
+	if i <= 0:
+		return Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+	var keys: Array = cv.path
+	if keys.is_empty():
+		return Vector2i(int(cv.door[0]), int(cv.door[1]))
+	return Defs.key_tile(int(keys[mini(i - 1, keys.size() - 1)]))
 
 ## Every walker of the caravan at time tf: [[kind ("trader" | "pack" | "cart"), index, pos (tiles), face]], head first.
 ## Walkers follow the head down the current leg MEMBER_GAP_TICKS apart; at your storage they stand round the door.

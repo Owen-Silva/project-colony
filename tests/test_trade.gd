@@ -164,9 +164,10 @@ func test_trade_swap_fair_respects_reserves_and_toggles(t) -> void:
 	var cid := _near(s)
 	tr.meet(s, cid, "explored")
 	_prime(s, cid)
-	s.colony.stock[R.LOGS] = 150
+	s.colony.stock[R.LOGS] = 100
 	s.colony.stock_reserved[R.LOGS] = 30                 # promised to haulers: never traded
-	s.colony.stock[R.STONE] = 40
+	s.colony.stock[R.STONE] = 40                         # 10 over its auto keep (30), but not for sale
+	s.colony.stock[R.FOOD] = 0                           # you lack far more than 10 spare logs can pay for
 	s.apply_due()
 	s.enqueue(Trade.cmd_policy(R.STONE, null, false, null))        # stone: not for sale
 	s.enqueue(Trade.cmd_policy(R.LOGS, 60, null, null))            # keep at least 60 logs
@@ -194,6 +195,7 @@ func test_trade_swap_fair_respects_reserves_and_toggles(t) -> void:
 	t.check(gave_v >= got_v and gave_v - got_v < maxp + 1, "fair: gave %d cents for %d (one unit over at most)" % [gave_v, got_v])
 	t.check(not (d.gave as Dictionary).has(R.STONE) and s.colony.stock[R.STONE] == 40, "stone not for sale: untouched")
 	t.check(not (d.got as Dictionary).has(R.MEAT), "no meat bought")
+	t.check((d.gave as Dictionary).has(R.LOGS), "paid in logs")
 	t.check(s.colony.stock[R.LOGS] >= 60 + 30, "logs kept >= keep 60 + reserved 30 (%d, was %d)" % [s.colony.stock[R.LOGS], logs0])
 	t.check(s.colony.stock[R.FOOD] <= tr.keep_of(s.colony, R.FOOD), "food bought only up to the keep level")
 
@@ -241,15 +243,20 @@ func test_trade_save_load_mid_caravan(t) -> void:
 	s2.from_dict(d)
 	s2.trade.far_ticks = 2
 	t.check(JSON.stringify(s2.trade.canonical()) == JSON.stringify(tr.canonical()), "trade state identical after the JSON round trip")
+	var c1: Dictionary = tr.caravans[0]
+	var c2: Dictionary = s2.trade.caravans[0] if not s2.trade.caravans.is_empty() else {}
+	t.check(not (c1.path as Array).is_empty() and JSON.stringify(c2.get("path", [])) == JSON.stringify(c1.path)
+		and int(c2.get("t1", -1)) == int(c1.t1) and JSON.stringify(c2.get("load", {})) == JSON.stringify(c1.load),
+		"the loaded caravan walks the same approach path (%d tiles) on the same clock" % (c1.path as Array).size())
 	t.check(s2.trade.next_due == tr.next_due, "same next_due (%d / %d)" % [s2.trade.next_due, tr.next_due])
 	var until: int = s.tick + 2 * LC.DAY_TICKS
 	_run_trade(s, until)
 	_run_trade(s2, until)
 	t.check(tr.deals.size() >= 1 and JSON.stringify(s2.trade.canonical()) == JSON.stringify(tr.canonical()), "after the swap and the walk home: identical (%d deals)" % tr.deals.size())
 	t.check(JSON.stringify(s2.colony.stock) == JSON.stringify(s.colony.stock), "same stock")
-	var c1 = s.civs.life.civ[cid]
-	var c2 = s2.civs.life.civ[cid]
-	t.check(int(c1.food) == int(c2.food) and int(c1.goods) == int(c2.goods), "the civ got the same goods home")
+	var k1 = s.civs.life.civ[cid]
+	var k2 = s2.civs.life.civ[cid]
+	t.check(int(k1.food) == int(k2.food) and int(k1.goods) == int(k2.goods), "the civ got the same goods home")
 
 func test_trade_deterministic_full_sim(t) -> void:
 	var a = _game(77)
