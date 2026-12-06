@@ -25,6 +25,8 @@ const STEAL_BP := 15000              # no gap: enter only when price > unit cost
 const P_EXP_CAP_BP := 15000          # expected price at most unit cost x 1.5
 const SPREAD_BP := 300
 const RISK_PREMIUM_BP := 500
+const RISK_LOW_BP := 300             # rental housing: a steady tenant market, 3 % less risk premium
+const RISK_LOW_KINDS := ["housing"]
 const RISK_SHIFT_BP := 300
 const LEVEL_MAX_NEW := 3
 const LEVEL_FILL_BP := 8000          # a level is chosen only if the gap fills 80 % of its capacity
@@ -41,16 +43,18 @@ const VACANT_PRICE_BP := 5000
 const DEPREC_Q_BP := 250             # = firms.DEPREC_Q_BP
 const CREW_SPREAD_D := 6             # crew backlog (builder-hours) / 6 = builder-hours a day a builder could sell
 const SPARE_SPREAD_D := 3            # input on offer and unsold counts as offer / 3 units a day an entrant could buy
+const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: only builders are founded (they self-build)
 
 var last_q := -1
 var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
 var roi := PackedInt64Array()        # per sector, expected after-tax return bp (0 = not evaluated)
-var blocked := PackedInt64Array()    # per sector, 1 = input-blocked
+var blocked := PackedInt64Array()    # per sector, 1 = input-blocked, 2 = builders booked beyond BOOK_MAX_D days
 var hurdle := 0
 var born := 0                        # firms founded (new builds)
 var bought := 0                      # vacant assets bought back
 var expanded := 0                    # expansions started
 var no_site := 0                     # entries skipped: zoned land full / no deposit
+var booked := 0                      # quarters in which the builders' order book held back every non-builder entry
 
 var _sec_of := PackedInt64Array()    # good -> first sector making it, -1
 var _cg := -1                        # "constr" good
@@ -69,6 +73,7 @@ func reset() -> void:
 	bought = 0
 	expanded = 0
 	no_site = 0
+	booked = 0
 	_crew_px = 0
 	_cg = DE.good("constr")
 	if _sec_of.is_empty():
@@ -139,6 +144,17 @@ func quarter(q: int) -> void:
 			var makers: int = (prod_n[sj] + build_n[sj]) if sj >= 0 else 0
 			if m.supply(gi) == 0 and m.sales_ema[gi] == 0 and makers == 0:
 				blocked[si] = 1
+	# The builders' order book: founding into a queue of months only ties the owners' money up in a stalled site (and
+	# the founder gives up after construction.QUEUE_D days). Builders themselves self-build; with no builder firm yet
+	# every founding project gets an in-house crew, so nothing waits.
+	var bsi: int = _sec_of[cg]
+	if bsi >= 0 and fm.active_in(bsi) > 0:
+		var book_d: int = e.construction.queue_h() / maxi(1, fm.sector_rate_h(bsi) * DE.HOURS_PER_DAY)
+		if book_d > BOOK_MAX_D:
+			for si in ns:
+				if si != bsi and blocked[si] == 0:
+					blocked[si] = 2
+			booked += 1
 	# Spare input (on offer unsold, a surplus of supply over sales, upstream capacity being built) caps what an entrant
 	# could make: a weaver is not founded on the hope of wool nobody sells or makes (its gap still reaches the ranch).
 	_in_units = F.filled(ns, 1 << 40)
@@ -171,7 +187,7 @@ func quarter(q: int) -> void:
 		var best := -1
 		var best_ev := PackedInt64Array()
 		for si in ns:
-			if chosen[si] >= MAX_PER_SECTOR or blocked[si] == 1:
+			if chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
 				continue
 			var ev := _eval(e, si, left[si], prod_n[si], pool, tax_bp, unmet[fm.s_g[si]] > 0, wmx[si])
 			if ev.is_empty():
@@ -210,9 +226,7 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	var vc: int = wmix / maxi(1, fm.s_upd[si])
 	for k in fm.s_nin[si]:
 		vc += m.prices[fm.s_in_g[si * DE.MAX_INPUTS + k]] * fm.s_in_mu[si * DE.MAX_INPUTS + k] / 1000
-	var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
-	var margin: int = p_exp - vc
-	if margin <= 0:
+	if price <= vc:
 		return PackedInt64Array()
 	var steal := gp <= 0
 	if steal and price * DE.BP <= vc * STEAL_BP:
@@ -230,14 +244,24 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 		if capex == 0:
 			capex = maxi(1, e.construction.cost_estimate(String(DE.SECTORS[si].kind), lvl))
 			_capx[si * 4 + lvl] = capex
+		# Expected price: at most the full unit cost x 1.5, the capital charge included (depreciation + the hurdle on
+		# the capex per unit): a capital-heavy sector (housing: one caretaker, a building's worth of capex) is priced
+		# by its capital, not by a markup on its wages.
+		var cap_u_d: int = cap_u * DE.YEAR_DAYS
+		var dq: int = fm.dep_q_bp(si)
+		var hs: int = hurdle - (RISK_LOW_BP if String(DE.SECTORS[si].kind) in RISK_LOW_KINDS else 0)
+		var full: int = vc + capex * (4 * dq + maxi(0, hs)) / DE.BP / maxi(1, cap_u_d)
+		var margin: int = mini(price, full * P_EXP_CAP_BP / DE.BP) - vc
+		if margin <= 0:
+			continue
 		var total: int = capex + fm.jobs_at(si, lvl) * wmix * PAYROLL_DAYS
 		var loan: int = mini(e.bank.project_limit(capex), total * LOAN_SHARE_BP / DE.BP)
 		if total - loan > pool:
 			continue
-		var profit_d: int = units * margin - capex * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
+		var profit_d: int = units * margin - capex * dq / DE.BP / DE.QUARTER_DAYS
 		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
 		var cz: int = DE.Cause.SHORTAGE if unmet_driven and not steal else DE.Cause.DEMAND_UP
-		return PackedInt64Array([r - hurdle, lvl, capex, total, loan, cz, r])
+		return PackedInt64Array([r - hs, lvl, capex, total, loan, cz, r])
 	return PackedInt64Array()
 
 func _wage_mix(e, si: int) -> int:
@@ -365,7 +389,7 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 			capex = maxi(1, e.construction.expansion_cost(String(DE.SECTORS[si].kind), lv, lv + 1))
 			xcost[xk] = capex
 		var p_exp: int = mini(price, vc * P_EXP_CAP_BP / DE.BP)
-		var profit_d: int = units * (p_exp - vc) - capex * DEPREC_Q_BP / DE.BP / DE.QUARTER_DAYS
+		var profit_d: int = units * (p_exp - vc) - capex * fm.dep_q_bp(si) / DE.BP / DE.QUARTER_DAYS
 		var r: int = profit_d * DE.YEAR_DAYS * DE.BP / capex * (DE.BP - tax_bp) / DE.BP
 		var score: int = r - hurdle
 		if forced:
@@ -406,7 +430,7 @@ func _expansions(e, left: PackedInt64Array, prod_n: PackedInt64Array, tax_bp: in
 
 func to_dict() -> Dictionary:
 	return {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
-		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site}
+		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site, "booked": booked}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -420,10 +444,11 @@ func from_dict(d: Dictionary) -> void:
 	bought = int(d.get("bought", 0))
 	expanded = int(d.get("expanded", 0))
 	no_site = int(d.get("no_site", 0))
+	booked = int(d.get("booked", 0))
 
 func snapshot_part() -> Dictionary:
 	var sec: Array = []
 	for si in DE.SECTORS.size():
-		sec.append({"kind": DE.SECTORS[si].kind, "gap": gap[si], "roi": roi[si], "blocked": blocked[si] == 1})
+		sec.append({"kind": DE.SECTORS[si].kind, "gap": gap[si], "roi": roi[si], "blocked": blocked[si] != 0})
 	return {"sectors": sec, "hurdle_bp": hurdle, "last_q": last_q, "born": born, "bought": bought,
 		"expanded": expanded, "no_site": no_site}
