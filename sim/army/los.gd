@@ -147,10 +147,22 @@ func line(ax: int, ay: int, bx: int, by: int, raised: bool) -> bool:
 		if e2 < adx:
 			err += adx
 			cy += sy
-		var t := tile(cx, cy)
+		# tile(cx, cy) and Defs.tkey(cx, cy), inline (a row off the world is ice: blocked before the key is needed)
+		if cy < 0 or cy >= Defs.WORLD_H:
+			return false
+		var wx := posmod(cx, Defs.WORLD_W)
+		var kx := wx >> 5
+		var ky := cy >> 5
+		var sl := (kx * 7 + ky * 13) & (SLOTS - 1)
+		if _ck[sl] != ky * Defs.WORLD_WIDTH_CHUNKS + kx or _cg[sl] != _gen:
+			_ca[sl] = world.get_chunk(kx, ky)
+			_ck[sl] = ky * Defs.WORLD_WIDTH_CHUNKS + kx
+			_cg[sl] = _gen
+		var ch: PackedByteArray = _ca[sl]
+		var t: int = ch[((cy & 31) << 5) | (wx & 31)]
 		if t == T.MOUNTAIN or t == T.ICE:
 			return false
-		if blocked.has(Defs.tkey(cx, cy)):
+		if blocked.has(cy * Defs.WORLD_W + wx):
 			return false
 		if t == T.FOREST and not raised:
 			forest += 1
