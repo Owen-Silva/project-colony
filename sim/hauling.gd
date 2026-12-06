@@ -54,8 +54,10 @@ const DROP_RINGS := 4                    # how far a drop looks for room (tiles)
 ## Weight per unit, Res order (0 = light: never slows anyone). logs stone food planks wheat flour bread wool
 ## cloth meat cut_stone coal iron_ore iron parts
 const WEIGHT := [3, 3, 0, 2, 0, 0, 0, 0, 0, 0, 3, 2, 4, 4, 2]
-const BUCK_TICKS := 60                   # a colonist cuts a trunk into logs (2 s, x productivity and tools)
-const HERO_BUCK_TICKS := 45              # the hero by hand: three hits (1.5 s, x tools)
+## Felling + cutting keep the old effort per tree: a colonist fells in GATHER ticks - BUCK_TICKS, then bucks; the
+## hero's fell + buck + pick-up = Defs.HERO_WORK_TICKS (rock: mine + pick-up), so hand income is unchanged.
+const BUCK_TICKS := 60                   # a colonist cuts a trunk into logs (2 s of the tree's 4 s, x productivity and tools)
+const HERO_BUCK_TICKS := 30              # the hero by hand: a few hits (1 s of the 2.5 s, x tools)
 const HERO_PICKUP_TICKS := 9             # the hero picks a pile up (0.3 s)
 const COL_SLOW_PER_W := 100              # colonists: hundredths of a % slower per weight unit carried (5 logs = 15 %)
 const COL_SLOW_MAX := 40                 # ... at most this % slower
@@ -299,12 +301,14 @@ func displace(c, keys: Array) -> void:
 		return
 	for a in c.agents:
 		var t: Dictionary = a.task
-		if t.get("k", "") == "haul" and int(t.get("from", 0)) == -2 and t.has("g"):
+		var on_pile: bool = t.has("g") and ((t.get("k", "") == "haul" and int(t.get("from", 0)) == -2) \
+			or (t.get("k", "") == "gather" and t.get("s", "") == "buck"))   # hauling it / cutting the trunk
+		if on_pile:
 			for m in moved:
 				if int(t.g) == int(m[0]):
 					c._release(a)
 					break
-	for m in moved:
+	for m in moved:                        # (re-dropped piles start with no promises: every holder was released)
 		var p: Array = m[1]
 		_remove(m[0])
 		var n: int = p[N]
@@ -394,6 +398,16 @@ func _haul_d(c, tk: int, at: Vector2i, ranged: bool) -> int:
 	if ranged and Defs.tile_dist(pos, c.home) > HAUL_RADIUS:
 		return 1 << 30
 	return Defs.tile_dist(pos, at)
+
+## Units of resource r lying on the ground (every pile; for tests and panels, not per tick).
+func count_res(r: int) -> int:
+	var n := 0
+	for ck in chunks:
+		for tk in chunks[ck]:
+			var p: Array = chunks[ck][tk]
+			if res_of(int(p[K])) == r:
+				n += int(p[N])
+	return n
 
 ## Give colonist `a` the job of hauling pile `tk` to storage: a trunk is cut into logs there first. Promises
 ## the units on the pile and the storage room (storage_incoming), like every other haul. False if nothing fits.

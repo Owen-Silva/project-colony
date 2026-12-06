@@ -1389,7 +1389,7 @@ func _arrive(a: Dictionary) -> void:
 					_abort(a)
 					return
 				t.w = true
-				a.work = int(g[3]) * 100
+				a.work = (int(g[3]) - (Hauling.BUCK_TICKS if cur == T.FOREST else 0)) * 100   # lane hauling: then buck
 			else:
 				var b = building(t.b)
 				if b != null and a.carry >= 0:

@@ -618,7 +618,7 @@ func _tick_hero_gather() -> void:
 		_pack_full_msg()
 		return
 	hero_work += 1
-	if hero_work < hero_work_need(step):
+	if hero_work < hero_work_need(step, p):
 		return
 	hero_work = 0
 	match step:
@@ -656,30 +656,32 @@ func hero_step(p: Vector2i) -> String:
 		return "buck"
 	return "take" if colony.ground.free_units(tk) > 0 else ""
 
-## Ticks of work the hero's next step on a tile takes (better tools speed up cutting and bucking).
-func hero_work_need(step: String) -> int:
+## Ticks of work the hero's next step on tile p takes (better tools speed up cutting and bucking). Lane hauling:
+## felling + bucking + picking up a tree (mining + picking up a rock) adds up to HERO_WORK_TICKS, as one cut did.
+func hero_work_need(step: String, p: Vector2i) -> int:
+	var tools: int = colony.tech.bonus_pct("tools")
 	match step:
 		"buck":
-			return Hauling.HERO_BUCK_TICKS * 100 / colony.tech.bonus_pct("tools")
+			return Hauling.HERO_BUCK_TICKS * 100 / tools
 		"take":
 			return Hauling.HERO_PICKUP_TICKS
-	return Defs.HERO_WORK_TICKS * 100 / colony.tech.bonus_pct("tools")   # stage 3: better tools
+	var cut := Defs.HERO_WORK_TICKS
+	var g = Defs.GATHER.get(world.tile(p.x, p.y))
+	if g != null and Hauling.is_ground_res(int(g[0])):
+		cut -= Hauling.HERO_PICKUP_TICKS + (Hauling.HERO_BUCK_TICKS if world.tile(p.x, p.y) == Defs.Terrain.FOREST else 0)
+	return cut * 100 / tools   # stage 3: better tools
 
 ## View: 0..1 progress of the hero's current step (break cracks).
 func hero_work_frac() -> float:
 	if hero_gather < 0:
 		return 0.0
-	return float(hero_work) / maxi(1, hero_work_need(hero_step(Defs.key_tile(hero_gather))))
+	var p := Defs.key_tile(hero_gather)
+	return float(hero_work) / maxi(1, hero_work_need(hero_step(p), p))
 
-## True if the hero's next step on p puts something into the pack (picking a pile up, berries), so a full
-## pack stops it. Trees and rocks can still be cut with a full pack: they land on the ground.
+## True if a full pack stops the hero's next step on p (DESIGN "Hero carrying": gathering stops with "Pack
+## full"): cutting anything and picking a pile up do; cutting a trunk lying there into logs does not.
 func _hero_needs_room(p: Vector2i) -> bool:
-	var step := hero_step(p)
-	if step == "take":
-		return true
-	if step == "cut":
-		return not Hauling.is_ground_res(int(Defs.GATHER[world.tile(p.x, p.y)][0]))
-	return false
+	return hero_step(p) != "buck"
 
 func can_hero_gather(p: Vector2i) -> bool:
 	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p) != ""

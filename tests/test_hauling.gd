@@ -260,7 +260,7 @@ func test_hauling_hero_chain_and_left_trunk(t) -> void:
 	t.check(s.pack_count(R.LOGS) == yield_n, "logs in the pack %d, want %d" % [s.pack_count(R.LOGS), yield_n])
 	t.check(s.colony.ground.get_pile(tk) == null, "logs left on the ground after the pick-up")
 	t.check(s.world.tile(tree.x, tree.y) == T.STUMP, "no stump")
-	t.check(n >= Defs.HERO_WORK_TICKS + Hauling.HERO_BUCK_TICKS, "the chain took %d ticks: no bucking time" % n)
+	t.check(n <= Defs.HERO_WORK_TICKS + 2, "the chain took %d ticks: more than one old hand cut (%d)" % [n, Defs.HERO_WORK_TICKS])
 	# Let go right after the fall: the trunk stays; an idle colonist cuts it and carries the logs in.
 	var tree2 := Vector2i(posmod(h.x - 2, Defs.WORLD_W), h.y)
 	s.world.set_tile(tree2.x, tree2.y, T.FOREST)
@@ -276,7 +276,7 @@ func test_hauling_hero_chain_and_left_trunk(t) -> void:
 	n = _until(s, 3000, func(): return s.colony.stock[R.LOGS] >= logs0 + yield_n)
 	t.check(n > 0, "the left trunk was not cut and hauled in 3000 ticks (ground %s)" % [_piles(s)])
 	t.check(s.colony.ground.get_pile(tk2) == null, "the trunk is still there")
-	# A full pack still fells trees (they land on the ground) but cannot pick piles up.
+	# A full pack stops gathering (DESIGN "Hero carrying"): the tree stands, "Pack full".
 	s.pack_add(R.STONE, s.pack_limit() - s.pack_total())
 	var tree3 := Vector2i(-1, -1)
 	for off in [Vector2i(0, -2), Vector2i(0, 2), Vector2i(1, -2), Vector2i(-1, 2), Vector2i(2, 2)]:
@@ -288,10 +288,19 @@ func test_hauling_hero_chain_and_left_trunk(t) -> void:
 	s.hero_x = h.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = h.y * Defs.SUB + Defs.SUB / 2
 	s.enqueue(Commands.gather(s.tick, tree3.x, tree3.y))
-	n = _until(s, 600, func(): return s.hero_gather < 0 and s.tick > 2)
-	var p3 = s.colony.ground.get_pile(Defs.tkey(tree3.x, tree3.y))
-	t.check(s.world.tile(tree3.x, tree3.y) == T.STUMP, "a full pack stopped the hero felling a tree")
-	t.check(p3 != null and int(p3[Hauling.K]) == R.LOGS, "with a full pack the logs should stay on the ground (pile %s)" % [p3])
+	_steps(s, Defs.HERO_WORK_TICKS + 2)
+	t.check(s.world.tile(tree3.x, tree3.y) == T.FOREST, "the hero felled a tree with a full pack")
+	var full_msg := false
+	for e in s.events:
+		full_msg = full_msg or String(e).begins_with("Pack full")
+	t.check(full_msg, "no 'Pack full' message")
+	# A trunk lying there can still be cut into logs with a full pack; the logs stay on the ground.
+	var tk4: int = s.colony.ground.drop(s.colony, Hauling.TRUNK, 3, tree3 + Vector2i(1, 0))
+	var at4 := Defs.key_tile(tk4)
+	s.enqueue(Commands.gather(s.tick, at4.x, at4.y))
+	_steps(s, Hauling.HERO_BUCK_TICKS + 3)
+	var p4 = s.colony.ground.get_pile(tk4)
+	t.check(p4 != null and int(p4[Hauling.K]) == R.LOGS and int(p4[Hauling.N]) == 3, "full pack: trunk not cut into logs on the ground (%s)" % [p4])
 
 # --- 6. heavy loads slow the carrier --------------------------------------------------------------------
 
