@@ -143,6 +143,22 @@ static func _layer_at(dst: Image, src: Image, ox: int, oy: int) -> void:
 				db[di + 3] = 255
 	dst.set_data(dw, dh, false, Image.FORMAT_RGBA8, db)
 
+## plants._outline's INK outline (clear pixels 4-touching opaque art turn INK) done with native image
+## ops instead of a GDScript pixel loop: an INK silhouette stamped at the 4 one-pixel offsets, the art
+## back on top. Same pixels while every alpha is 0 or 255 (true for these sprites: hash-checked
+## against plants._outline when written); about 15x cheaper on the 140x150 felled-tree canvases.
+static func _outlined(im: Image) -> Image:
+	var w := im.get_width()
+	var h := im.get_height()
+	var r := Rect2i(0, 0, w, h)
+	var ink := Px.img(w, h)
+	ink.fill(P.INK)
+	var out := Px.img(w, h)
+	for off: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		out.blit_rect_mask(ink, im, r, off)
+	out.blit_rect_mask(im, im, r, Vector2i.ZERO)
+	return out
+
 ## Crop to the art (+1 px for the outline), keep the foot column inside the image (art_set needs
 ## origin.x >= 0), INK outline once. `clip_y` (foot-relative, > -999) clears rows at or below it after
 ## the outline (cart cargo sits inside the tray: no ink line along its bottom).
@@ -154,7 +170,7 @@ static func _finish(c: Image, foot: Vector2i, clip_y: int = 999) -> Dictionary:
 		u.size.x = foot.x - u.position.x + 1
 	var im := Px.img(u.size.x + 2, u.size.y + 2)
 	im.blit_rect(c, u, Vector2i(1, 1))
-	PL._outline(im)
+	im = _outlined(im)
 	var o := foot - u.position + Vector2i(1, 1)
 	if clip_y < 999:
 		var y0 := o.y + clip_y
