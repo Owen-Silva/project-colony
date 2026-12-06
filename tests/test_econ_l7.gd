@@ -8,7 +8,6 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
 const Defs = preload("res://sim/defs.gd")
-const Exchange = preload("res://sim/econ/exchange.gd")
 
 const GOVERNOR := 0
 const FINANCE := 1
@@ -45,6 +44,12 @@ func _hire_where(e, host, role_id: String, pmin: int, pmax: int) -> int:
 				return -1
 		_advance(e, host, role_id)
 	return -1
+
+## Quarter q ends, then review round q + 1: six day ends on which every minister reviews once (one review a day).
+func _quarter(e, q: int) -> void:
+	e.officials.quarter(q)
+	for k in 6:
+		e.officials.day((q + 1) * 6 + k)
 
 func _decisions(e, role: int, from_seq: int) -> Array:
 	var out: Array = []
@@ -160,7 +165,7 @@ func test_l7_finance_minister_moves_taxes(t) -> void:
 			e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_GOV, amt, DE.Tag.TAX_INCOME, DE.Cause.TAX)
 		var s0: int = e.gov.tax_bp("sales", -1)
 		var seq0: int = e.news.seq()
-		e.officials.quarter(0)
+		_quarter(e, 0)
 		var s1: int = e.gov.tax_bp("sales", -1)
 		t.check((s1 > s0) if deficit else (s1 < s0), "%s: sales tax %d -> %d" % ["deficit" if deficit else "surplus", s0, s1])
 		var want := DE.Cause.GOV_SPEND if deficit else DE.Cause.TAX
@@ -306,6 +311,29 @@ func test_l7_corrupt_works_minister_skims_and_is_caught(t) -> void:
 func test_l7_honest_works_minister_never_skims(t) -> void:
 	_works_case(t, false)
 
+## CPU guard: at most DEC_PER_DAY lever moves a day end; the rest are decided the next day, none lost.
+func test_l7_day_end_moves_capped(t) -> void:
+	var r: Array = _new_econ(57)
+	var e = r[0]
+	var host = r[1]
+	_mill(e, 1, 9000)
+	_mill(e, 2, 9000)
+	var cids: Array = []
+	for _k in 4:
+		cids.append(e.contracts.post({"kind": "supply", "budget": e.ledger.bal(DE.ACC_GOV) / 10, "good": "planks", "qty": 500, "days": 6}))
+	t.check(_hire_where(e, host, "works", 0, 0) >= 0, "honest works minister hired")
+	var cap: int = e.officials.DEC_PER_DAY
+	var per_day: Array = []
+	for d in 3:
+		var seq0: int = e.news.seq()
+		e.officials.day(d)
+		per_day.append(_decisions(e, WORKS, seq0).size())
+	t.check(per_day == [0, cap, mini(cap, 4 - cap)], "awards per day %s (cap %d)" % [per_day, cap])
+	var all_awarded := true
+	for c in cids:
+		all_awarded = all_awarded and String(_item(e, int(c)).state) == "awarded"
+	t.check(all_awarded, "every tender awarded in the end")
+
 ## The minister takes the tender lever from the auto-award rule and cancels a tender nobody can bid on.
 func test_l7_works_takes_auto_award_and_cancels_unbid(t) -> void:
 	var r: Array = _new_econ(53)
@@ -338,7 +366,7 @@ func test_l7_works_public_works_in_a_slump(t) -> void:
 	t.check(_hire_where(e, host, "works", 0, 0) >= 0, "honest works minister hired")
 	var n0: int = e.contracts.items.size()
 	var seq0: int = e.news.seq()
-	e.officials.quarter(0)
+	_quarter(e, 0)
 	t.check(e.contracts.items.size() == n0 + 1, "a tender posted: %d -> %d" % [n0, e.contracts.items.size()])
 	if e.contracts.items.size() != n0 + 1:
 		return
@@ -349,8 +377,6 @@ func test_l7_works_public_works_in_a_slump(t) -> void:
 		why = why or (int(n.a) == CE.TYPES.find("econ_post_contract") and int(n.cause) == DE.Cause.DEMAND_DOWN)
 	t.check(why, "posted with cause DEMAND_DOWN (unemployment)")
 	t.check(e.contracts.bids(int(it.cid)).size() > 0, "the builder bids: %s" % [e.contracts.bids(int(it.cid))])
-	for d in 2:
-		e.officials.day(d)
 	t.check(String(it.state) == "awarded" and int(it.fid) == b and int(it.pid) >= 0, "awarded to the builder, project %d" % int(it.pid))
 	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
 
@@ -371,7 +397,7 @@ func test_l7_labour_minister_sets_benefit(t) -> void:
 	e.gov.set_benefit(0)
 	t.check(_hire_where(e, host, "labour", 0, 100) >= 0, "labour minister hired")
 	var seq0: int = e.news.seq()
-	e.officials.quarter(0)
+	_quarter(e, 0)
 	t.check(e.gov.benefit > 0, "benefit raised from 0 toward a share of the wage: %d" % e.gov.benefit)
 	t.check(_logged(e, 3, seq0, "econ_set_benefit", DE.Cause.WAGE_COST) or _logged(e, 3, seq0, "econ_set_benefit", DE.Cause.DEMAND_DOWN),
 		"benefit decision logged with its cause")
@@ -382,6 +408,8 @@ func test_l7_planning_minister_reviews_projects(t) -> void:
 	var e = r[0]
 	var host = r[1]
 	var cs = e.construction
+	var old: int = cs.post(DE.ACC_HH + DE.Cls.OWN, "house", 7, 10, [])
+	t.check(_hire_where(e, host, "planning", 0, 0) >= 0, "honest planning minister hired")
 	var rich: int = e.firms.create("sawmill", 4, DE.ACC_HH + DE.Cls.OWN)
 	var poor: int = e.firms.create("sawmill", 5, DE.ACC_HH + DE.Cls.OWN)
 	var cost: int = cs.cost_estimate("sawmill", 1)
@@ -392,7 +420,6 @@ func test_l7_planning_minister_reviews_projects(t) -> void:
 		e.firms.start_project(f, pid, 1, DE.Cause.DEMAND_UP, cost)
 		pids.append(pid)
 	t.check(e.bank.credit_limit(e.ledger.firm_acct(poor)) < cost, "the poor firm has no credit for it")
-	t.check(_hire_where(e, host, "planning", 0, 0) >= 0, "honest planning minister hired")
 	var seq0: int = e.news.seq()
 	e.officials.day(0)
 	var pr: Dictionary = cs.status(int(pids[0]))
@@ -404,6 +431,7 @@ func test_l7_planning_minister_reviews_projects(t) -> void:
 	var n1: int = e.news.seq()
 	e.officials.day(1)
 	t.check(_decisions(e, 5, n1).is_empty(), "each project reviewed once")
+	t.check(String(cs.status(old).state) == "queued", "a project posted before the minister arrived is not his to review")
 	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
 
 ## Industry: a subsidy toward a good in shortage (market.short_bp -> gov.subsidy).
@@ -416,7 +444,7 @@ func test_l7_industry_minister_subsidises_shortage(t) -> void:
 	e.market.short_bp[g] = 4000
 	var s0: int = e.gov.subsidy[g]
 	var seq0: int = e.news.seq()
-	e.officials.quarter(0)
+	_quarter(e, 0)
 	t.check(e.gov.subsidy[g] > s0, "planks subsidy %d -> %d" % [s0, e.gov.subsidy[g]])
 	t.check(_logged(e, 7, seq0, "econ_set_subsidy", DE.Cause.SHORTAGE), "subsidy logged with cause SHORTAGE")
 
@@ -430,7 +458,7 @@ func test_l7_food_minister_releases_reserve(t) -> void:
 	t.check(_hire_where(e, host, "food", 0, 100) >= 0, "food minister hired")
 	e.market.short_bp[DE.good("wheat")] = 4000
 	var seq0: int = e.news.seq()
-	e.officials.quarter(0)
+	_quarter(e, 0)
 	t.check(e.gov.reserve[ri] < 200, "wheat reserve released: %d" % e.gov.reserve[ri])
 	t.check(_logged(e, 8, seq0, "econ_set_reserve", DE.Cause.SHORTAGE), "release logged with cause SHORTAGE")
 
@@ -449,17 +477,15 @@ func test_l7_fund_manager_buys_the_dip(t) -> void:
 	t.check(x.listed(fid), "listed")
 	if not x.listed(fid):
 		return
-	# fixture: closes at 2p for a quarter, then p today
-	var p: int = maxi(100, x.px[fid])
-	x.lday[fid] = 0
-	x.last_d = DE.QUARTER_DAYS
-	for d in DE.QUARTER_DAYS + 1:
-		x.hist[fid * Exchange.HIST_D + d % Exchange.HIST_D] = p * 2 if d < DE.QUARTER_DAYS else p
-	x.px[fid] = p
 	t.check(_hire_if(e, host, "fund", func(tr): return int(tr.skill) >= 40) >= 0, "skilled fund manager hired")
+	var p: int = maxi(100, x.px[fid])
+	x.px[fid] = p * 2   # fixture: 2p at the first review, p at the next
 	var g0: int = int(x.stock(fid).gov_pct)
 	var seq0: int = e.news.seq()
-	e.officials.quarter(0)
+	_quarter(e, 0)
+	t.check(int(x.stock(fid).gov_pct) == g0 and _decisions(e, 10, seq0).is_empty(), "first review only notes the price")
+	x.px[fid] = p
+	_quarter(e, 1)
 	t.check(int(x.stock(fid).gov_pct) > g0, "state stake %d -> %d bp" % [g0, int(x.stock(fid).gov_pct)])
 	t.check(_logged(e, 10, seq0, "econ_buy_shares", DE.Cause.EARNINGS), "buy logged with cause EARNINGS")
 	t.check(e.check_invariants().is_empty(), "invariants: %s" % [e.check_invariants()])
