@@ -60,6 +60,8 @@ const BIRTH_MEALS_PER_HEAD := 10        # stored meals per head to conceive (= G
 const BIRTH_MEALS_FULL := 20            # ... and full wellbeing from this many (half chance at BIRTH_MEALS_PER_HEAD)
 # Immigration
 const POLICIES := ["open", "limited", "closed"]
+const REASON_WORDS := {"famine": "fleeing famine", "crash": "fleeing an economic crash", "overcrowding": "fleeing overcrowding",
+	"unrest": "fleeing unrest", "collapse": "after their home collapsed", "war": "fleeing war"}   # civs2's reasons; others: "fleeing <reason>"
 const MIGRANT_OVERFLOW := 3             # open: up to 3 people beyond the beds sleep rough
 const LIMITED_PER_DAY := 4              # limited: free beds only, at most 4 people a day
 const MIGRANT_EDGE_TILES := 28          # migrants walk in from this far out, on the side of their civ
@@ -327,7 +329,7 @@ func accept_migrants(group: Dictionary) -> int:
 		var msg := "%s arrived from %s" % [who, civ_name if civ_name != "" else "the wilds"]
 		var reason := String(group.get("reason", "")).strip_edges()
 		if reason != "":
-			msg += ", " + (reason if reason.begins_with("fleeing") else "fleeing " + reason)
+			msg += ", " + String(REASON_WORDS.get(reason, reason if reason.begins_with("fleeing") else "fleeing " + reason))
 		c._event(msg + ".")
 	return placed
 
