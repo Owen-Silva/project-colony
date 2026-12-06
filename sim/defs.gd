@@ -143,7 +143,7 @@ static var BUILDINGS := {   # static var (stage 3): _static_init pads every cost
 	"mill":        {"name": "Mill", "size": Vector2i(2, 2), "cost": [45, 20, 0, 30, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
 		"recipe": {"in": Res.WHEAT, "in_n": 1, "out": Res.FLOUR, "out_n": 1, "ticks": MILL_TICKS},
 		"cat": "Food", "desc": "Grinds wheat into flour."},
-	"bakery":      {"name": "Bakery", "size": Vector2i(2, 2), "cost": [0, 20, 0, 40, 0, 0, 0, 0, 0, 0, 15], "cap": 2, "build": 900,
+	"bakery":      {"name": "Bakery", "size": Vector2i(2, 2), "cost": [0, 20, 0, 40, 0, 0, 0, 0, 0, 0, 6], "cap": 2, "build": 900,
 		"recipe": {"in": Res.FLOUR, "in_n": 1, "out": Res.BREAD, "out_n": 1, "ticks": BAKERY_TICKS},
 		"cat": "Food", "desc": "Bakes flour into bread: 3 meals a loaf. Needs cut stone."},
 	"weaver":      {"name": "Weaver", "size": Vector2i(2, 2), "cost": [40, 0, 0, 35, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 750,
@@ -159,7 +159,9 @@ const BUILD_ORDER := ["shelter", "house", "stone_house", "storage", "warehouse",
 
 # --- Stage 2: housing and population growth -----------------------------------------------
 ## A new settler arrives after this many seconds of free beds + a food surplus, by difficulty.
-const GROWTH_SECONDS := [480, 600, 720]           # BALANCE 12-05: [P, C, H] (was 60/90/150 s): first settler at ~15-25 min, food-rich maps no sooner than ~13
+const GROWTH_SECONDS := [600, 750, 900]           # BALANCE 12-05 (simfix2 HYBRID): [P, C, H] s per settler WITH a food surplus (was 480/600/720, surplus only): Chill first settler 15-25 min on every seed
+const GROWTH_RATE_SURPLUS := 8                    # growth points per second with a food surplus (GROWTH_SECONDS x this = one settler) ...
+const GROWTH_RATE_FED := 5                        # ... and for a fed colony without one: the fallback timer, 1.6x slower (Chill 20 min)
 const GROWTH_MEALS_PER_COLONIST := 10             # BALANCE 12-05: stored meals per colonist to grow (was 4): growth follows food investment
 const POP_MAX := 200                    # hard ceiling (perf guard)
 
@@ -184,7 +186,7 @@ const DECONSTRUCT_REFUND_PCT := 100     # of the build cost, back into storage (
 # --- Day / night (stage 1B) ------------------------------------------------------
 const DAY_TICKS := 30 * 600             # one full day = 10 game min (10 real min at 1x)
 const NIGHT_START := DAY_TICKS * 7 / 10 # 7 min of day, then 3 min of night; day_time 0 = sunrise
-const START_DAY_TIME := 30 * 20         # new games land 20 s after sunrise
+const START_DAY_TIME := 30 * 60         # new games land 60 s after sunrise. BALANCE 12-05 (simfix2; was 20 s): the first night (5.7-8.7 min) now splits no sawmill: first planks 8-12 min
 const DUSK_CALL := 30 * 15              # colonists head for shelter this long before nightfall
 
 # --- Storms -------------------------------------------------------------------------
@@ -259,6 +261,16 @@ const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off
 const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
 const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
 const LANDING_FLOOD_MAX := 3000         # ... including a forest tile, within this many
+const CHEAT_ARG_MAX := 1000000000      # QA-2: console cheat numbers are clamped to +-this
+const CHEAT_STORM_MAX_S := 600          # QA-2: /weather storm <s> is at most 10 min
+const CHEAT_TP_SEARCH := 20             # QA-2: /tp looks this many rings out (ring cache max) for free ground, else refuses
+const GRAZER_REACH_EXPAND := 1000       # QA-2: A* budget of the "can colonists walk to this herd spot" check
+const GRAZER_WALL_TICKS := 30 * 300     # QA-2: a grazer no colonist could reach is left alone this long (5 min)
+const GATHER_MIN_TILES := 8             # QA-2: a woodcutter/quarry/forager needs this many tiles in its radius to be placed
+const LANDING_FOREST_RADIUS := 15       # QA-2: forest tiles counted in this square radius round the landing ...
+const LANDING_FOREST_MIN := 12          # ... at least this many (a grove a woodcutter beside the crate can use)
+const LANDING_CRATE_SLACK := 6          # the crate lands up to 6 tiles from the landing tile: forest is counted that much closer
+const LANDING_SEARCH_STAGES := [48, 160, 400]  # find_landing ring radii per forest-table stage (cheap first)
 const NIGHT_WARN := 30 * 60             # "night in a minute" warning when colonists lack shelter or a campfire
 
 # --- Exploration (map view) ---------------------------------------------------------
@@ -351,8 +363,9 @@ const DEPOSIT_AMOUNT_VAR := [0, 300, 400]                # ... plus up to this m
 ## ticks), power_use / power_gen (units), pole, well, deposit (must sit on a deposit), wood (burns),
 ## wears (machine wear). Cost arrays are RES_COUNT long:
 ## [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron, parts]
-const RESEARCH_TICKS := 900             # research hut: 2 planks + 1 cloth -> RESEARCH_PER_CYCLE points per 30 s
-const RESEARCH_PER_CYCLE := 5
+const RESEARCH_TICKS := 900             # research hut: 2 planks (+ 1 cloth, optional) -> RESEARCH_PER_CYCLE(_PLANKS) points per 30 s
+const RESEARCH_PER_CYCLE := 5               # ... with the optional cloth (the normal rate)
+const RESEARCH_PER_CYCLE_PLANKS := 3        # simfix2 (lead decision): planks alone research at this lower rate (seed 2 has no cloth)
 const MINE_TICKS := 180                 # one ore or coal per 6 s per miner
 const SMELT_TICKS := 150                # 1 iron ore + 1 coal -> 1 iron per 5 s
 const MACHINE_TICKS := 240              # 2 iron -> 1 part per 8 s (powered)
@@ -362,7 +375,7 @@ const GEN_FUEL_MAX := 180               # stokers stop at this many seconds of f
 const BUILDINGS_S3 := {
 	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
 		"tech": "", "wood": true,
-		"craft": {"ins": [[Res.PLANKS, 2], [Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "ticks": RESEARCH_TICKS},
+		"craft": {"ins": [[Res.PLANKS, 2]], "opt": [[Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "out_n_plain": RESEARCH_PER_CYCLE_PLANKS, "ticks": RESEARCH_TICKS},
 		"cat": "Industry", "desc": "Workers turn planks and cloth into research points for the current project."},
 	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
 		"tech": "mining", "wood": true, "deposit": true,

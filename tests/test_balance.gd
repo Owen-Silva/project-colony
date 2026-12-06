@@ -1,8 +1,21 @@
 extends RefCounted
 ## Balance targets (DESIGN pillar 1, "chill but rewarding"), measured with a scripted player at human pacing.
+##
+## THE PLAN (lead, 12-05 after QA-2; game minutes at 1x, Chill, the scripted sensible player below):
+##   milestone        target                       checked
+##   first planks     ~10-11 min (window 8-12)     every seed 1-16
+##   first settler    15-25 min                    every seed 1-16 (hybrid growth: fed = fallback timer, surplus = faster)
+##   first bread      reachable within 50 min      every seed 1-16 (wheat needs only a staffed mill; bakery 6 cut stone)
+##   first cloth      reachable within 50 min      every seed 1-16 (ranch herds must be reachable)
+##   first research   reachable within 50 min      every seed 1-16 (planks alone research, cloth is optional)
+##   first chain      bread or cloth, 30-45 min    printed (DESIGN chain window), not a gate
+##   Hard, nobody sheltered: first death 100-150 s after nightfall (seeds 1-3); hunter feeds 1-3x the colony (seeds 1, 3).
+##   Peaceful and Hard (seeds 1-3): no deaths, never hungry.
+##
 ## Quick run (default, a few seconds): seed 1 Chill from landing to the first planks, and the Hard first night with
-## nobody sheltered. Full matrix (seeds 1-3 x Peaceful/Chill/Hard, 50 game min each, + the hunter yield):
-## COLONY_BALANCE=1, or tools/cloud_balance.sh through cloudtest (about 3 min of CPU). One "BALANCE ..." line per run.
+## nobody sheltered. Full matrix (Chill seeds 1-16 + Peaceful/Hard seeds 1-3, 50 game min each, + the hunter yield):
+## COLONY_BALANCE=1, or tools/cloud_balance.sh through cloudtest. COLONY_BALANCE_SEEDS=a-b runs only seeds a..b (split
+## the matrix over parallel cloud jobs). One "BALANCE ..." line per run.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -22,8 +35,8 @@ const HUNT_RATIO_WIN := [1.0, 3.0]    # a full-time daytime hunter feeds this ma
 const PLAN := [
 	["woodcutter", [T.FOREST], 1], ["forager", [T.BUSH], 1], ["shelter", [], 0], ["shelter", [], 0],
 	["campfire", [], 0], ["quarry", [T.ROCK, T.BOULDER], 1], ["storage", [], 0], ["sawmill", [], 1],
-	["house", [], 0], ["farm", [], 1], ["ranch", [], 1], ["weaver", [], 1], ["mason", [], 1],
-	["mill", [], 1], ["bakery", [], 1], ["campfire", [], 0], ["storage", [], 0], ["house", [], 0],
+	["house", [], 0], ["farm", [], 1], ["research_hut", [], 1], ["mill", [], 1], ["ranch", [], 1], ["mason", [], 1],
+	["bakery", [], 1], ["weaver", [], 1], ["campfire", [], 0], ["storage", [], 0], ["house", [], 0],
 ]
 ## Human pacing: the player re-plans every THINK s and places the first affordable of the next LOOKAHEAD plan items
 ## (one site at a time); after each pack deposit the hero idles REST s (reading panels, placing, looking around), so
@@ -31,7 +44,10 @@ const PLAN := [
 const THINK_TICKS := 30 * 10
 const LOOKAHEAD := 3
 ## Workers come off these buildings while their goods pile up: kind -> [res, park at, restaff below].
-const PARK := {"quarry": [R.STONE, 60, 20], "sawmill": [R.PLANKS, 100, 40]}
+## simfix2: a sensible player with ~8 colonists and 11 producers also rests the woodcutter, weaver and mason once
+## their goods pile up (logs filled storage; nobody was left for the mill and bakery).
+const PARK := {"quarry": [R.STONE, 60, 20], "sawmill": [R.PLANKS, 100, 40], "woodcutter": [R.LOGS, 150, 60],
+	"weaver": [R.CLOTH, 10, 4], "mason": [R.CUT_STONE, 12, 4]}
 const REST_TICKS := 30 * 60
 
 func _quick_only() -> bool:
@@ -57,27 +73,54 @@ func test_balance_matrix(t) -> void:
 	if _quick_only():
 		print("SKIP test_balance.gd:test_balance_matrix (COLONY_BALANCE=1 or tools/cloud_balance.sh runs it)")
 		return
+	var seeds := _seeds()
+	for sd in seeds:
+		# Chill, every seed: the PLAN's gates (header).
+		var p := Player.new(sd, Defs.Difficulty.CHILL)
+		var t0 := Time.get_ticks_msec()
+		p.run(30 * 60 * 50, "")
+		var m: Dictionary = p.metrics()
+		m["ms"] = Time.get_ticks_msec() - t0
+		print("BALANCE seed=%d diff=Chill %s" % [sd, m])
+		print("BALANCE end seed=%d %s" % [sd, p.end_state()])
+		var tag := "seed %d Chill" % sd
+		t.check(_in(m.planks, PLANKS_WIN), "%s: planks %s, want %s" % [tag, m.planks, PLANKS_WIN])
+		t.check(_in(m.settler, SETTLER_WIN), "%s: settler %s, want %s" % [tag, m.settler, SETTLER_WIN])
+		for k in ["bread", "cloth", "research"]:
+			t.check(m[k] is float, "%s: no %s in 50 min" % [tag, k])
+		t.check(m.deaths == 0 and m.hunger_max == 0, "%s: deaths %d hunger %d" % [tag, m.deaths, m.hunger_max])
 	for sd in [1, 2, 3]:
+		if not seeds.has(sd):
+			continue
 		var r := _hard_night(sd)
 		print("BALANCE hard_night seed=%d %s" % [sd, r])
 		t.check(r.death_s >= HARD_DANGER_WIN[0] and r.death_s <= HARD_DANGER_WIN[1], "seed %d Hard night: %s" % [sd, r])
-		for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.CHILL, Defs.Difficulty.HARD]:
+		for diff in [Defs.Difficulty.PEACEFUL, Defs.Difficulty.HARD]:
 			var p := Player.new(sd, diff)
 			p.run(30 * 60 * 50, "")
 			var m: Dictionary = p.metrics()
 			print("BALANCE seed=%d diff=%s %s" % [sd, Defs.DIFFICULTY_NAMES[diff], m])
 			var tag := "seed %d %s" % [sd, Defs.DIFFICULTY_NAMES[diff]]
-			t.check(_in(m.planks, PLANKS_WIN), "%s: planks %s" % [tag, m.planks])
-			t.check(_in(m.chain, CHAIN_WIN), "%s: chain %s" % [tag, m.chain])
-			t.check(_in(m.settler, SETTLER_WIN), "%s: settler %s" % [tag, m.settler])
 			t.check(m.deaths == 0 and m.hunger_max == 0, "%s: deaths %d hunger %d" % [tag, m.deaths, m.hunger_max])
 	for sd in [1, 3]:   # seed 2's grazers sit behind a wall the straight-line chase can't pass (QA-1)
+		if not seeds.has(sd):
+			continue
 		var h := Player.new(sd, Defs.Difficulty.PEACEFUL)
 		h.hunter = true
 		h.run(30 * 60 * 30, "")
 		var m: Dictionary = h.metrics()
 		print("BALANCE hunter seed=%d %s" % [sd, m])
 		t.check(m.hunt_ratio >= HUNT_RATIO_WIN[0] and m.hunt_ratio <= HUNT_RATIO_WIN[1], "seed %d hunter ratio %s" % [sd, m.hunt_ratio])
+
+## Seeds of the full matrix: 1-16, or COLONY_BALANCE_SEEDS=a-b.
+static func _seeds() -> Array:
+	var spec := OS.get_environment("COLONY_BALANCE_SEEDS")
+	var lo := 1
+	var hi := 16
+	if spec.contains("-"):
+		lo = spec.get_slice("-", 0).to_int()
+		hi = spec.get_slice("-", 1).to_int()
+	return range(lo, hi + 1)
 
 static func _in(v, win: Array) -> bool:
 	return v is float and v >= win[0] and v <= win[1]
@@ -139,6 +182,13 @@ class Player extends RefCounted:
 	var day_ticks := 0           # daylight ticks (hunter ratio)
 	var hero_logs := 0           # logs the hero gathered by hand (income split)
 	var trace_every := 0         # > 0: print a timeline row every this many ticks (tuning)
+	var rebuilt := 0             # gatherers rebuilt after running dry
+	var gave_up := {}            # building id -> true: a dry gatherer already looked at
+	var extra_storage := 0       # storages added because storage filled up
+	var us_think := 0            # profile (usec): the player's planning, the hero's control, the sim step, worst step
+	var us_hero := 0
+	var us_step := 0
+	var us_step_max := 0
 	var _pop := 0
 
 	func _init(sd: int, diff: int) -> void:
@@ -151,12 +201,20 @@ class Player extends RefCounted:
 	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
 	func run(ticks: int, stop: String) -> void:
 		for i in ticks:
+			var u0 := Time.get_ticks_usec()
 			if i % THINK_TICKS == 0:
 				_think()
+			var u1 := Time.get_ticks_usec()
 			_hero()
+			var u2 := Time.get_ticks_usec()
 			var pop0: int = s.colony.population()
 			var meat0: int = s.pack_count(R.MEAT)
 			s.step()
+			var u3 := Time.get_ticks_usec()
+			us_think += u1 - u0
+			us_hero += u2 - u1
+			us_step += u3 - u2
+			us_step_max = maxi(us_step_max, u3 - u2)
 			if s.pack_count(R.MEAT) > meat0:
 				meat_in += s.pack_count(R.MEAT) - meat0
 			if s.tick % 64 == 0:
@@ -185,6 +243,10 @@ class Player extends RefCounted:
 			first["chain"] = s.tick
 		if not first.has("settler") and c.population() > Defs.START_COLONISTS:
 			first["settler"] = s.tick
+		if not first.has("research") and s.tick % 30 == 0:
+			for id in c.tech.points:
+				if int(c.tech.points[id]) > 0 or c.tech.unlocked(id):
+					first["research"] = s.tick
 
 	func _trace() -> void:
 		var c = s.colony
@@ -198,15 +260,32 @@ class Player extends RefCounted:
 			c.stock[R.LOGS], c.stock[R.STONE], c.food_meals(), c.stock[R.PLANKS], c.population(), c.housing_capacity(), hero_logs,
 			c.produced[R.LOGS] - hero_logs, done, site, mode, s.pack_total(), target])
 
+	## One line for a stalled run: the next unbuilt PLAN item, stock, and every producer's workers and status.
+	func end_state() -> String:
+		var c = s.colony
+		var next := ""
+		for i in PLAN.size():
+			if not ids.has(i):
+				next = PLAN[i][0]
+				break
+		var parts: Array = []
+		for b in c.buildings:
+			if int(Defs.bdef(b.kind).get("cap", 0)) > 0:
+				parts.append("%s w%d %s" % [b.kind, b.workers, c.building_status(b)])
+		return "next=%s stock=%s %s" % [next, c.stock.slice(0, 11), ", ".join(parts)]
+
 	func metrics() -> Dictionary:
 		var out := {"seed": seed_v}
-		for k in ["planks", "settler", "chain", "bread", "cloth"]:
+		for k in ["planks", "settler", "chain", "bread", "cloth", "research"]:
 			out[k] = snappedf(first[k] / 1800.0, 0.1) if first.has(k) else "never"
 		out["deaths"] = deaths
 		out["hunger_max"] = hunger_max
 		out["pop"] = s.colony.population()
 		out["built"] = ids.size()
 		out["food"] = s.colony.food_meals()
+		out["rebuilt"] = rebuilt
+		out["xstore"] = extra_storage
+		out["prof_ms"] = [us_think / 1000, us_hero / 1000, us_step / 1000, us_step_max / 1000]
 		# Hunter: meals hunted per daylight minute / meals the starting colony eats per minute.
 		var need_per_min := float(Defs.START_COLONISTS) * 1800.0 / Defs.EAT_INTERVAL
 		var hunted_per_min := meat_in * float(Defs.MEAL_VALUE[R.MEAT]) / maxf(1.0, day_ticks / 1800.0)
@@ -228,12 +307,12 @@ class Player extends RefCounted:
 				continue
 			tried += 1
 			var kind: String = PLAN[i][0]
-			var cost: Array = Defs.BUILDINGS[kind].cost
+			var cost: Array = Defs.bdef(kind).cost
 			var owed: Array = Defs.zeros()
 			for b in c.buildings:
 				if not b.done:
 					for r in Defs.RES_COUNT:
-						owed[r] += int(Defs.BUILDINGS[b.kind].cost[r]) - int(b.delivered[r])
+						owed[r] += int(Defs.bdef(b.kind).cost[r]) - int(b.delivered[r])
 			var ok := true
 			var raw_only := true      # short only on logs/stone: save up for it rather than skip ahead
 			for r in Defs.RES_COUNT:
@@ -245,7 +324,7 @@ class Player extends RefCounted:
 			if ok:
 				var near: Vector2i = c.home
 				for terr in PLAN[i][1]:
-					var n := _nearest_terrain(terr, c.home, 40)
+					var n := _nearest_terrain(terr, c.home, 60)
 					if n.x >= 0:
 						near = n
 						break
@@ -254,6 +333,46 @@ class Player extends RefCounted:
 					ids[i] = c.next_id
 					s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
 					break
+		# QA-2 (simfix2): a gatherer that posted "has run out" is replaced by one at the nearest untouched patch,
+		# if there is a spot for it (seed 2's quarry ran dry and stone stayed at 20 for good). Looked at once.
+		for i in PLAN.size():
+			var g = c.building(ids.get(i, 0))
+			if g == null or not g.done or int(g.get("dry", 0)) != 1 or gave_up.has(g.id):
+				continue
+			gave_up[g.id] = true
+			var terr: Array = PLAN[i][1]
+			var n := _nearest_terrain(terr[0], c.home, 60) if not terr.is_empty() else Vector2i(-1, -1)
+			if terr.size() > 1 and n.x < 0:
+				n = _nearest_terrain(terr[1], c.home, 60)
+			var p := _spot(PLAN[i][0], n) if n.x >= 0 else Vector2i(-1, -1)
+			if p.x < 0:
+				continue
+			s.enqueue(Commands.deconstruct(s.tick, g.id))
+			ids[i] = c.next_id
+			staffed.erase(i)
+			parked.erase(i)
+			s.enqueue(Commands.place(s.tick, PLAN[i][0], p.x, p.y))
+			rebuilt += 1
+		# A sensible player picks a research project once a research hut stands, and takes its worker off once
+		# the project is done (an idle researcher kept the weaver unstaffed on seed 13).
+		for i in PLAN.size():
+			var hut = c.building(ids.get(i, 0))
+			if hut == null or not hut.done or hut.kind != "research_hut":
+				continue
+			if c.tech.current == "" and not c.tech.unlocked("mining"):
+				s.enqueue(Commands.research_set(s.tick, "mining"))
+			elif c.tech.current == "" and staffed.has(i):
+				staffed.erase(i)
+				parked[i] = true
+				s.enqueue(Commands.set_workers(s.tick, hut.id, 0))
+		# A sensible player adds storage when it fills up (seeds 11, 12, 14 stalled with every producer "storage
+		# full"): one more storage near the crate whenever fewer than 40 slots are left for goods.
+		if open_sites == 0 and c.room_for(R.LOGS) < 40 and int(c.stock[R.LOGS]) >= int(Defs.bdef("storage").cost[R.LOGS]):
+			var sp := _spot("storage", c.home)
+			if sp.x >= 0:
+				s.enqueue(Commands.place(s.tick, "storage", sp.x, sp.y))
+				extra_storage += 1
+				open_sites += 1
 		# A sensible player moves a worker away once its goods pile up, and back when they run low (PARK).
 		for i in PLAN.size():
 			var q = c.building(ids.get(i, 0))
@@ -467,7 +586,7 @@ class Player extends RefCounted:
 		var best = null
 		var bd := 1 << 30
 		for b in s.colony.buildings:
-			if b.done and Defs.BUILDINGS[b.kind].has("store") and int(Defs.BUILDINGS[b.kind].store) > 0:
+			if b.done and Defs.bdef(b.kind).has("store") and int(Defs.bdef(b.kind).store) > 0:
 				var d := Defs.tile_dist(s.hero_tile(), Vector2i(b.x, b.y))
 				if d < bd:
 					bd = d
@@ -475,7 +594,7 @@ class Player extends RefCounted:
 		return best
 
 	func _spot(kind: String, near: Vector2i) -> Vector2i:
-		var sz: Vector2i = Defs.BUILDINGS[kind].size
+		var sz: Vector2i = Defs.bdef(kind).size
 		for r in range(2, 40):
 			for oy in range(-r, r + 1):
 				for ox in range(-r, r + 1):
