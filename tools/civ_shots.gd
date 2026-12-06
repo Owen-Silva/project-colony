@@ -3,11 +3,14 @@ extends SceneTree
 ##   <godot> --path . --resolution 1920x1080 -s tools/civ_shots.gd -- --no-title --seed=77 --out=DIR
 ##     runs main.tscn, puts the hero next to seed 77's civ 0 (stone-age camp), civ 2 (the town beyond the
 ##     start) and civ 1 (aliens) a few game hours in, and saves DIR/civ<N>_<day|night>.png at 2x plus
-##     DIR/civ2_overview_<day|night>.png at 1x. Then quits.
+##     DIR/civ2_overview_<day|night>.png at 1x; then (lane civs2) the hover line over the living town, the town
+##     shrunk to a third of its peak (outer houses abandoned: overview + its edge by day and night), then every
+##     shot civ fallen into ruins (civ 2 day/night/overview + the hover line, the camp, the aliens). Then quits.
 ##   <godot> --headless --path . -s tools/civ_shots.gd -- --perf
 ##     no main: a layer on its own (seed 77, 3 game hours in): first-sight build per settlement (budgeted
 ##     frames: warm + layout + nodes), worst frame, items / nodes, memory, then the steady state at the
-##     biggest settlement (update ms per frame, walkers). Prints CIVPERF lines.
+##     biggest settlement (update ms per frame, walkers; the mouse held over its site, so the hover line's
+##     hit-test and text re-ask are in the number). Prints CIVPERF lines.
 ## Tools only: not part of the game or the test suite (cloud: tools/cloud_civ_shots.sh).
 
 const Defs = preload("res://sim/defs.gd")
@@ -18,12 +21,23 @@ const CivLayer = preload("res://game/civ_layer.gd")
 const TICK := 3 * 30 * 3600            # 3 game hours at 1x: the camp has a few huts, the town is a city
 const SIZE := Vector2i(1920, 1080)
 const SETTLE_S := 7.0                  # seconds per shot for chunk streaming + the civ layer's budgeted build
-## [file name, civ id, zoom, night, hero offset from the capital's centre (tiles)]
+## [file name, civ id, zoom, night, hero offset from the capital's centre (tiles), state]. State (lane civs2,
+## applied in order, never undone): "" as it is; "hover" + the mouse on the site; "shrunk" = peak 3x the
+## people (outer houses abandoned); "edge" = shrunk, the hero at the first abandoned building; "ruins" =
+## the civ has fallen; "ruins_hover" = ruins + the mouse on the site.
 const SHOTS := [
-	["civ0_day", 0, 2.0, false, Vector2i(3, 4)], ["civ0_night", 0, 2.0, true, Vector2i(3, 4)],
-	["civ2_day", 2, 2.0, false, Vector2i(3, 4)], ["civ2_night", 2, 2.0, true, Vector2i(3, 4)],
-	["civ1_day", 1, 2.0, false, Vector2i(3, 4)], ["civ1_night", 1, 2.0, true, Vector2i(3, 4)],
-	["civ2_overview_day", 2, 1.0, false, Vector2i(0, 2)], ["civ2_overview_night", 2, 1.0, true, Vector2i(0, 2)],
+	["civ0_day", 0, 2.0, false, Vector2i(3, 4), ""], ["civ0_night", 0, 2.0, true, Vector2i(3, 4), ""],
+	["civ2_day", 2, 2.0, false, Vector2i(3, 4), ""], ["civ2_night", 2, 2.0, true, Vector2i(3, 4), ""],
+	["civ1_day", 1, 2.0, false, Vector2i(3, 4), ""], ["civ1_night", 1, 2.0, true, Vector2i(3, 4), ""],
+	["civ2_overview_day", 2, 1.0, false, Vector2i(0, 2), ""], ["civ2_overview_night", 2, 1.0, true, Vector2i(0, 2), ""],
+	["civ2_hover_day", 2, 2.0, false, Vector2i(3, 4), "hover"],
+	["civ2_shrunk_overview_day", 2, 1.0, false, Vector2i(0, 2), "shrunk"],
+	["civ2_shrunk_edge_day", 2, 2.0, false, Vector2i(0, 0), "edge"], ["civ2_shrunk_edge_night", 2, 2.0, true, Vector2i(0, 0), "edge"],
+	["civ2_ruins_day", 2, 2.0, false, Vector2i(3, 4), "ruins"], ["civ2_ruins_night", 2, 2.0, true, Vector2i(3, 4), "ruins"],
+	["civ2_ruins_overview_day", 2, 1.0, false, Vector2i(0, 2), "ruins"],
+	["civ2_ruins_hover_day", 2, 2.0, false, Vector2i(3, 4), "ruins_hover"],
+	["civ0_ruins_day", 0, 2.0, false, Vector2i(3, 4), "ruins"],
+	["civ1_ruins_day", 1, 2.0, false, Vector2i(3, 4), "ruins"], ["civ1_ruins_night", 1, 2.0, true, Vector2i(3, 4), "ruins"],
 ]
 
 var out := "shots"
@@ -31,6 +45,8 @@ var perf := false
 var main
 var _t := 0.0
 var _i := -1
+var _hover := Vector2.INF        # the hovered tile (shot states "hover" / "ruins_hover")
+var _shrunk := {}                # civ id -> true: peak raised once
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -59,12 +75,16 @@ func _process(d: float) -> bool:
 	main.sim.day_time = _day_time(SHOTS[_i][3])       # hold the hour while the shot settles
 	main.sim.storm_t = 0                              # clear weather (the 3 h jump skipped the first storm's date)
 	main.sim.storm_next = main.sim.tick + 30 * 3600
+	var cl0 = main.civ_layer
+	if _hover != Vector2.INF:                         # the mouse on the site (layer-local px; the origin floats)
+		cl0.mouse_local = Vector2(_hover.x * Defs.TILE_PX - cl0.origin_x, _hover.y * Defs.TILE_PX - cl0.origin_y)
 	if _t > SETTLE_S and main.civ_layer.pending() == 0:
 		var img: Image = root.get_texture().get_image()
 		var p := out.path_join(String(SHOTS[_i][0]) + ".png")
 		img.save_png(p)
 		var cl = main.civ_layer
-		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness])
+		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
+			(" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
 		_i += 1
 		if _i >= SHOTS.size():
 			return true
@@ -77,9 +97,24 @@ static func _day_time(night: bool) -> int:
 func _start(i: int) -> void:
 	var sh: Array = SHOTS[i]
 	var s = main.sim
-	var c: Dictionary = s.civs.civ(int(sh[1]))
+	var state := String(sh[5])
+	var id := int(sh[1])
+	if state == "shrunk" or state == "edge":
+		_shrink(id)
+	elif state.begins_with("ruins"):
+		_fall(id)
+	var c: Dictionary = s.civs.civ(id)
 	var st: Dictionary = s.civs.sets[int(c.capital)]
 	var off: Vector2i = sh[4]
+	if state == "edge":                               # the first abandoned building: lived-in inside, empty out
+		var lay: Dictionary = s.civs.layout(int(c.capital))
+		var b: Array = lay.buildings[mini(int(lay.occupied), lay.buildings.size() - 1)]
+		off = Vector2i(Defs.wrap_dx(int(b[1]), int(st.x)), int(b[2]) - int(st.y)) * 3 / 4
+	_hover = Vector2.INF
+	main.civ_layer.mouse_local = Vector2.INF
+	if state.ends_with("hover"):
+		# 6 tiles east, 1 south of the centre, unwrapped on the hero's side (the camera starts on the hero)
+		_hover = Vector2(float(posmod(int(st.x) + off.x, Defs.WORLD_W) - off.x) + 6.5, float(st.y) + 1.5)
 	var tx := posmod(int(st.x) + off.x, Defs.WORLD_W)
 	var ty := int(st.y) + off.y
 	s.hero_x = tx * Defs.SUB + Defs.SUB / 2
@@ -93,6 +128,33 @@ func _start(i: int) -> void:
 	main.mouse_override = Vector2(-4000, -4000)      # no ghost / hover outline wherever the OS cursor sits
 	print("CIV GOTO %s: civ %d (%s, %s) capital %d at (%d, %d), hero tile (%d, %d)" % [sh[0], c.id, c.name, c.tech_name, c.capital, st.x, st.y, tx, ty])
 	_t = 0.0
+
+## Lane civs2 shot states: the civ was 3x bigger once (its outer houses stand empty) ...
+func _shrink(id: int) -> void:
+	if _shrunk.has(id):
+		return
+	_shrunk[id] = true
+	var lc = main.sim.civs.life.civ[id]
+	lc.peak = maxi(int(lc.peak), main.sim.civs.life.pop_of(id) * 1000) * 3
+
+## ... or it has fallen: a starving year (the recipe of tests/test_civ_life.gd's collapse), 10 days on.
+func _fall(id: int) -> void:
+	var life = main.sim.civs.life
+	if not life.alive(id):
+		return
+	var lc = life.civ[id]
+	var peak := maxi(int(lc.peak), life.pop_of(id) * 1000)
+	life.rain_civ[id] = 0
+	lc.ch = 1000
+	lc.ad = 5000
+	lc.el = 1500
+	lc.food = 0
+	lc.peak = peak
+	main.sim.civs.advance_to(main.sim.tick + 10 * Defs.DAY_TICKS)
+	var starved: bool = not life.alive(id)
+	if not starved:                                   # foragers can scrape by (a big civ's land): fell it outright
+		life._collapse(lc, main.sim.tick + 10 * Defs.DAY_TICKS, null)
+	print("CIV FALL civ %d (%s): %s" % [id, "starved" if starved else "collapsed by the tool", main.sim.civs.settlement(int(main.sim.civs.civs[id].capital)).line])
 
 ## An empty hotbar slot in hand (no placement ghost), as tools/game_shots.gd does.
 func _empty_hand() -> void:
@@ -169,8 +231,17 @@ func _perf_step() -> bool:
 			_si += 1
 			if _si >= _sids.size():
 				print("CIVPERF art build ms per style (worker): %s" % str(_layer.art_ms))
+				var up := {}                                  # the main-thread part: atlas -> texture (upload)
+				for st in _layer.art_ms:
+					var d: Dictionary = _layer._art_lib()._cache[st]
+					var tu := Time.get_ticks_usec()
+					var tex := ImageTexture.create_from_image(d.image)
+					up[st] = "%.2f ms %s" % [(Time.get_ticks_usec() - tu) / 1000.0, str(tex.get_size())]
+				print("CIVPERF atlas upload per style (main thread): %s" % str(up))
 				print("CIVPERF memory delta %.1f MB (static, after every settlement was built once)" % ((OS.get_static_memory_usage() - _mem0) / 1048576.0))
 				_perf_goto(_big)
+				var bst: Dictionary = _s.civs.sets[_big]   # the mouse over its site, off-centre (hover line on)
+				_layer.mouse_local = Vector2((float(bst.x) + 4.5) * Defs.TILE_PX - _layer.origin_x, (float(bst.y) + 2.5) * Defs.TILE_PX - _layer.origin_y)
 				_stage = 1
 			else:
 				_perf_goto(_sids[_si])
@@ -181,12 +252,20 @@ func _perf_step() -> bool:
 			_acc += us
 			_max = maxi(_max, us)
 		if _frames == 660:
-			print("CIVPERF steady at sid %d: update %.3f ms avg, %.3f ms max over 600 frames; %d settlements, %d draws, %d walkers" % [
-				_big, _acc / 600000.0, _max / 1000.0, _layer.settlements_drawn, _layer.items_drawn, _layer.people_active])
+			print("CIVPERF steady at sid %d: update %.3f ms avg, %.3f ms max over 600 frames; %d settlements, %d draws, %d walkers; hover '%s'" % [
+				_big, _acc / 600000.0, _max / 1000.0, _layer.settlements_drawn, _layer.items_drawn, _layer.people_active, _layer.hover_text()])
 			var tb := Time.get_ticks_usec()
 			for k in 1000:
 				_layer._vt += 1.0 / 60.0
 				_layer._update_walkers()
 			print("CIVPERF walkers: %.1f us per frame for %d walkers" % [(Time.get_ticks_usec() - tb) / 1000.0, _layer.people_active])
+			var th := Time.get_ticks_usec()
+			for k in 1000:
+				_layer._update_hover(0.0)             # a frame, mouse still: no hit-test, no re-ask
+			var tq := Time.get_ticks_usec()
+			for k in 1000:
+				_layer._hover_t = 1.0                  # a REFRESH_S frame: hit-test + settlement(sid).line re-ask
+				_layer._update_hover(0.0)
+			print("CIVPERF hover: %.2f us per still frame, %.2f us per refresh (hit-test + line re-ask)" % [(tq - th) / 1000.0, (Time.get_ticks_usec() - tq) / 1000.0])
 			return true
 	return false

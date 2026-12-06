@@ -10,6 +10,10 @@ extends SceneTree
 ## Prints build ms per style, building-footprint overlaps / missing streets, and sprites clipped by
 ## their cell (layout problems), and any sprite name the art does not have yet (skipped).
 ## --dump=STYLES writes every sprite of those styles (one sheet per style) instead of the sample sheets.
+## --ruins[=STYLES] (lane civs2) writes ruins_<id>.png per style (default all): one row per role, one cell per
+## tech 0..4 holding intact | abandoned ("/a") | ruin ("/r") side by side, then one row per wall kind
+## (h h hr hr h | rubble | v over v, vr over v | post, postr | prop/rubble). --roles=a,b (role names, or
+## "walls" for the wall rows) and --techs=0,2 narrow it (zoomed detail views with --scale=2).
 
 const CA = preload("res://game/art/civ_art.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
@@ -30,14 +34,27 @@ var _grass_cache := {}           # Vector2i size -> Image
 func _init() -> void:
 	var out := "res://_shots/civs"
 	var dump: PackedStringArray = []
+	var ruins := ""
+	var roles: PackedStringArray = []
+	var techs: PackedStringArray = []
 	var k := 2
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="): out = a.substr(6)
 		elif a.begins_with("--dump="): dump = a.substr(7).split(",", false)
 		elif a.begins_with("--scale="): k = int(a.substr(8))
+		elif a == "--ruins": ruins = "all"
+		elif a.begins_with("--ruins="): ruins = a.substr(8)
+		elif a.begins_with("--roles="): roles = a.substr(8).split(",", false)
+		elif a.begins_with("--techs="): techs = a.substr(8).split(",", false)
 	if out.begins_with("res://") or out.begins_with("user://"):
 		out = ProjectSettings.globalize_path(out)
 	DirAccess.make_dir_recursive_absolute(out)
+	if ruins != "":
+		var sts: Array = range(CD.STYLES.size()) if ruins == "all" else Array(ruins.split(",", false)).map(func(v): return int(v))
+		for st: int in sts:
+			_ruin_sheet(st, out, k, roles, techs)
+		quit(0)
+		return
 	if not dump.is_empty():
 		for s in dump:
 			_dump(int(s), out, k)
@@ -391,3 +408,52 @@ func _labelled(cell: Image, label: String) -> Image:
 					im.set_pixel(x + gx, 1 + gy, TEXT)
 		x += g.get_width() + 1
 	return im
+
+# --- Ruins sheets (lane civs2) -------------------------------------------------------------------------
+
+func _ruin_sheet(st: int, out: String, k: int, roles: PackedStringArray, techs: PackedStringArray) -> void:
+	_use(st)
+	var sp: Dictionary = _style["sprites"]
+	var grid: Array = []
+	var ts: Array = []
+	for t in CD.TECH_MAX + 1:
+		if techs.is_empty() or techs.has(str(t)):
+			ts.append(t)
+	for role: String in CD.ROLES:
+		if not roles.is_empty() and not roles.has(role):
+			continue
+		var sz: Vector2i = CD.ROLE_SIZE[role]
+		var top := 0       # px above the footprint's bottom the tallest sprite of the row reaches
+		for t: int in ts:
+			for v in ["", "/a", "/r"]:
+				var n := "%s/%d%s" % [role, t, v]
+				if sp.has(n):
+					top = maxi(top, (sp[n]["origin"] as Vector2i).y)
+		var row: Array = []
+		for t: int in ts:
+			var c := _cell(3 * (sz.x + 1), top + 12, 6, 0)
+			for i in 3:
+				var n2 := "%s/%d%s" % [role, t, ["", "/a", "/r"][i]]
+				_put(c, n2, Vector2i(i * (sz.x + 1) * T + sz.x * T / 2, top + 4))
+			row.append(_render(c, "%s %d: intact | abandoned | ruin" % [role, t]))
+		grid.append(row)
+	if roles.is_empty() or roles.has("walls"):
+		for kind in range(1, CD.WALL_KINDS + 1):
+			var c := _cell(16, 4 * T + 8, 6, 40)
+			_w(c, kind, "h", 0, 2)
+			_w(c, kind, "h", 1, 2)
+			_w(c, kind, "hr", 2, 2)
+			_w(c, kind, "hr", 3, 2)
+			_w(c, kind, "h", 4, 2)
+			_w(c, kind, "rubble", 6, 2)
+			_w(c, kind, "v", 8, 1)
+			_w(c, kind, "v", 8, 2)
+			_w(c, kind, "vr", 10, 1)
+			_w(c, kind, "v", 10, 2)
+			_w(c, kind, "post", 12, 2)
+			_w(c, kind, "postr", 13, 2)
+			_p(c, "rubble", 15, 2)
+			grid.append([_render(c, "wall %d: h h hr hr h | rubble | v/v vr/v | post postr | prop rubble" % kind)])
+	_save(_assemble(grid), out.path_join("ruins_%s.png" % _style["id"]), k)
+	if not _missing.is_empty():
+		print("missing sprites (skipped): ", ", ".join(PackedStringArray(_missing.keys())))
