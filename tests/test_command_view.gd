@@ -9,6 +9,7 @@ const Sim = preload("res://sim/sim.gd")
 const Orders = preload("res://sim/orders.gd")
 const SelectionPanel = preload("res://ui/selection_panel.gd")
 const SelectionLayer = preload("res://game/selection_layer.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const T = Defs.Terrain
 const SCENE_SEED := 4242
 
@@ -173,6 +174,19 @@ func scene_test_command_view_label_menu_and_commands(t) -> void:
 	t.check(sel.selected.is_empty(), "somebody is selected (test setup)")
 	_click(m, MOUSE_BUTTON_RIGHT, lp)
 	t.check(sel.menu_open() and sel._menu_area == id, "right-click on the label (nobody selected) did not open the menu")
+	# Above every HUD layer (survival / colony HUD, selection panel), under the pause menu, and on screen.
+	var hud_top := -1000
+	var pause_layer := 1000
+	for n in m.find_children("*", "CanvasLayer", true, false):
+		var sp: String = n.get_script().resource_path if n.get_script() != null else ""
+		if sp.ends_with("survival_hud.gd") or sp.ends_with("colony_hud.gd") or sp.ends_with("selection_panel.gd"):
+			hud_top = maxi(hud_top, n.layer)
+		elif sp.ends_with("ui/hud.gd"):
+			pause_layer = n.layer
+	t.check(hud_top >= 5 and pause_layer < 1000, "HUD layers not found: %d, pause %d (test setup)" % [hud_top, pause_layer])
+	t.check(sel.menu.layer > hud_top and sel.menu.layer < pause_layer, "menu layer %d: want above the HUDs (%d) and under the pause menu (%d)" % [sel.menu.layer, hud_top, pause_layer])
+	var vr: Rect2 = sel.menu.root.get_viewport_rect()
+	t.check(vr.encloses(sel.menu.card.get_global_rect()) or sel.menu.card.size.x > vr.size.x or sel.menu.card.size.y > vr.size.y, "menu card %s is off screen %s" % [sel.menu.card.get_global_rect(), vr])
 	t.check(_queued(m, "place").is_empty(), "right-click on the label also placed a building")
 	t.check(_queued(m, "order").is_empty(), "right-click on the label sent an order")
 	t.check(sel.hides_ghost(), "the placement ghost shows while the menu is open")
@@ -448,4 +462,31 @@ func scene_test_command_view_overlay_redraws_and_recount(t) -> void:
 	_settle(sel, 0.3, 3)
 	t.check(not va.visible and not va.shown, "A (off screen at 2x) is still visible")
 	t.check(va.count == want, "A was re-counted while off screen: %d" % va.count)
+	m.queue_free()
+
+# --- 5. the area tag is a constant screen size at every zoom (HUD pixel text size) ----------------------------
+
+func scene_test_command_view_tag_screen_size(t) -> void:
+	var m = _new_main(t)
+	var s = m.sim
+	var sel = m.selection
+	var ui: int = GameTheme.ui_scale
+	m._set_zoom(0.25)
+	var h: Vector2i = s.hero_tile()
+	var id := _make_area(m, "chop", h, 3, 3, T.FOREST, true)
+	t.check(id != 0 and sel._views.has(id), "the area was not made (test setup)")
+	if id == 0 or not sel._views.has(id):
+		m.queue_free()
+		return
+	var v = sel._views[id]
+	var heights := {}
+	for z in [0.25, 0.5, 1.0, 2.0, 3.0]:
+		m._set_zoom(z)
+		_settle(sel, 0.016, 2)
+		var sh: float = v.tag_rect.size.y * m.zoom
+		heights[z] = sh
+		t.check(is_equal_approx(sh, 17.0 * ui), "tag at %sx is %s screen px tall, want %s (17 art px x ui_scale %d)" % [z, sh, 17.0 * ui, ui])
+		var lp := _label_point(m, id)
+		t.check(sel.area_hit(lp, false) == id, "at %sx area_hit(label point %s) = %d, want %d" % [z, lp, sel.area_hit(lp, false), id])
+	t.check(is_equal_approx(heights[0.25], heights[2.0]), "tag screen height differs: %s at 0.25x, %s at 2x" % [heights[0.25], heights[2.0]])
 	m.queue_free()

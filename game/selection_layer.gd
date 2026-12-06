@@ -33,6 +33,7 @@ const P = preload("res://game/art/palette.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const SelectionPanel = preload("res://ui/selection_panel.gd")
 const AreaMenu = preload("res://ui/area_menu.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const AreaStyle = preload("res://game/area_style.gd")
 const TPX := Defs.TILE_PX
 const DRAG_PX := 6.0             # screen px the mouse must move before a press becomes a drag
@@ -102,7 +103,9 @@ class AreaView extends Node2D:
 	var d_open := -1
 	var d_k := -1.0
 	var d_hl := false
-	var t_s := 1                      # tag layout (local px, art px x t_s)
+	var d_t := -1.0                   # tag world scale last laid out (GameTheme.ui_scale / zoom)
+	var t_s := 1                      # tag layout in tag px (art px x t_s = GameTheme.ui_scale): screen px
+	var t_inv := 1.0                  # tag px -> local (world) px: 1 / zoom, so the tag is a constant screen size
 	var t_box := Rect2()
 	var t_text := ""
 	var t_text_x := 0.0
@@ -725,7 +728,8 @@ func _update_views(away: bool) -> void:
 	_look_dirty = false
 	var k := _k()
 	var view := Rect2(cam - half, half * 2.0)
-	var tag_h := 20.0 * ceilf(k)
+	var tt := _tag_t()
+	var tag_h := 20.0 * tt
 	for id in _views:
 		var v: AreaView = _views[id]
 		var ar = orders.areas.get(id)
@@ -748,7 +752,7 @@ func _update_views(away: bool) -> void:
 		var op := int(ar.get("open", 0))
 		var hl: bool = id == _menu_area
 		if v.count != v.d_count or wk != v.d_workers or kind != v.d_kind or prio != v.d_prio or paused != v.d_paused \
-				or op != v.d_open or k != v.d_k or hl != v.d_hl:
+				or op != v.d_open or k != v.d_k or hl != v.d_hl or tt != v.d_t:
 			if paused != v.d_paused:
 				v.modulate = Color(1, 1, 1, 0.5 if paused == 1 else 1.0)
 			v.d_count = v.count
@@ -759,6 +763,7 @@ func _update_views(away: bool) -> void:
 			v.d_open = op
 			v.d_k = k
 			v.d_hl = hl
+			v.d_t = tt
 			_layout_tag(v)
 			v.stale = true
 		if v.stale and v.shown:
@@ -846,6 +851,10 @@ func _start_pass(v: AreaView, ar: Dictionary) -> bool:
 func _k() -> float:
 	return maxf(1.0, 1.0 / maxf(main.zoom, 0.01))
 
+## Tag scale in world px per art px: GameTheme.ui_scale on screen at every zoom (the HUD's pixel text size).
+func _tag_t() -> float:
+	return float(GameTheme.ui_scale) / maxf(main.zoom, 0.01)
+
 func _draw_under() -> void:
 	var cv = main.colony_view
 	var off := Vector2(_ring_tex.get_width() / 2, _ring_tex.get_height() / 2 - 1)
@@ -887,7 +896,7 @@ func _draw() -> void:
 		var cell := Vector2i(int(a.x) / (Defs.SUB * 4), int(a.y) / (Defs.SUB * 4))
 		if not tagged.has(cell):
 			tagged[cell] = true
-			_tag(self, at + Vector2(-24, -44), "Area cleared", _k())
+			_tag(self, at + Vector2(-24, -44), "Area cleared", _tag_t())
 	# Walk flags (fade) and target marks.
 	for f in _flags:
 		var t: Vector2i = f[0]
@@ -915,7 +924,7 @@ func _draw() -> void:
 		var r := Rect2(cv._tile_pos(x0, y0), Vector2(w, h) * TPX)
 		draw_rect(r, Color(P.BRASS[3], 0.10))
 		_dashed(self, r, k, P.BRASS[3])
-		_tag(self, r.position, "%d x %d" % [w, h], k)
+		_tag(self, r.position, "%d x %d" % [w, h], _tag_t())
 
 ## One area (v's own canvas item, local px from its top-left): kind-coloured dashed outline (a faint fill while
 ## its menu is open) and the tag. The remaining-tile marks are v.marks (the mask shader).
@@ -925,6 +934,7 @@ func _draw_area(v: AreaView) -> void:
 	if v.d_hl:
 		v.draw_rect(r, Color(col, 0.14))
 	_dashed(v, r, maxf(v.d_k, 1.0), col)
+	v.draw_set_transform(Vector2.ZERO, 0.0, Vector2(v.t_inv, v.t_inv))   # tag px: whole screen px at any zoom
 	var s := float(v.t_s)
 	var box := v.t_box
 	v.draw_rect(box.grow(s), P.INK)
@@ -951,12 +961,16 @@ func _draw_area(v: AreaView) -> void:
 			v.draw_rect(Rect2(px, y0 + 6.0 * s, 5.0 * s, s), P.STONE[1])
 			v.draw_rect(Rect2(px + s, y0 + 7.0 * s, 3.0 * s, s), P.STONE[1])
 			v.draw_rect(Rect2(px + 2.0 * s, y0 + 8.0 * s, s, s), P.STONE[1])
+	v.draw_set_transform(Vector2.ZERO)
 
 ## The tag's layout from the look values (only when one changed): parchment box above the area's top-left corner,
-## the kind icon on its left end, "[Paused] N left", person glyph + workers, priority mark.
+## the kind icon on its left end, "[Paused] N left", person glyph + workers, priority mark. Laid out in tag px
+## (art px x GameTheme.ui_scale, i.e. screen px) and drawn under a 1 / zoom transform: the same screen size as
+## the HUD's pixel text at every zoom.
 func _layout_tag(v: AreaView) -> void:
-	var s := int(ceil(v.d_k))
+	var s := GameTheme.ui_scale
 	v.t_s = s
+	v.t_inv = v.d_t / float(s)
 	var text := ("%d left" % v.d_count) if v.d_count >= 0 else "..."
 	if v.d_paused == 1:
 		text = "Paused  " + text
@@ -980,7 +994,8 @@ func _layout_tag(v: AreaView) -> void:
 		x += 5
 	x += 3
 	v.t_box = Rect2(0, -16 * s, x * s, 12 * s)
-	v.tag_rect = Rect2(-s, -19 * s, (x + 2) * s, 17 * s)   # the ink edge round the box and the icon
+	var inv := v.t_inv                    # the hit box in local (world) px: the ink edge round the box and the icon
+	v.tag_rect = Rect2(Vector2(-s, -19 * s) * inv, Vector2((x + 2) * s, 17 * s) * inv)
 
 ## Pixel dashed outline: 2-px light dashes (6 on, 4 off) on an ink backing, art-px aligned. O(1) draws: each side
 ## is one region of a pre-made strip (white core on ink) modulated by `col`.
@@ -1019,15 +1034,19 @@ static func _dashes() -> Array:
 		_dash_tex = [_tex(hi), _tex(vi)]
 	return _dash_tex
 
-## A small parchment tag with ink text above a point (the area's top-left corner).
-static func _tag(ci: CanvasItem, at: Vector2, text: String, k: float) -> void:
-	var s := int(ceil(k))
+## A small parchment tag with ink text above a point (the area's top-left corner). `t` = world px per art px
+## (_tag_t(): GameTheme.ui_scale screen px at every zoom); drawn in tag px under a t / ui_scale transform.
+static func _tag(ci: CanvasItem, at: Vector2, text: String, t: float) -> void:
+	var s := GameTheme.ui_scale
+	var inv := t / float(s)
 	var w := float(PixelFont.text_width(text) * s)
 	var h := float(PixelFont.SIZE * s)
-	var box := Rect2(at + Vector2(0, -h - 5.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
+	var box := Rect2(Vector2(0, -h - 5.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
+	ci.draw_set_transform(at, 0.0, Vector2(inv, inv))
 	ci.draw_rect(box.grow(s), P.INK)
 	ci.draw_rect(box, P.PARCHMENT[3])
 	ci.draw_string(PixelFont.get_font(), box.position + Vector2(3.0 * s, 8.0 * s), text, HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.SIZE * s, P.UI_TEXT)
+	ci.draw_set_transform(Vector2.ZERO)
 
 # --- Pixel textures (code-drawn, palette only) ------------------------------------------------------------
 

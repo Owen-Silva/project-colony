@@ -34,7 +34,8 @@ var _at := Vector2.ZERO          # where it opened (screen px)
 var _state: Array = []           # the last set_state values (the card is rebuilt only when they change)
 
 func _ready() -> void:
-	layer = 6                     # above the selection panel (5) and the survival HUD
+	layer = 7                     # above every HUD (colony HUD + selection panel 5, survival HUD 6); under the
+	                              # full screens (8), the console (9) and the pause menu (10)
 	root = Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
