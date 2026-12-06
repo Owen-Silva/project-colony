@@ -253,3 +253,65 @@ func test_mapfog_view_creature_marks_only_where_live(t) -> void:
 	t.check(out > 0 and miss_a == 0, "colonists drawn (%d of %d missing)" % [miss_a, out])
 	var hp: Vector2 = v.tile_pos_to_screen(s.hero_x / float(Defs.SUB), s.hero_y / float(Defs.SUB))
 	t.check(o.polys == 1 and _has_point(o.xforms, hp), "hero diamond drawn at the hero")
+
+# --- e) waypoints on the map view (scene tests: waypoint_at reads the viewport, the list needs _ready) ----
+
+const Commands = preload("res://sim/commands.gd")
+
+## Add a waypoint on tile (x, y) through the command queue; returns its id.
+func _wp_add(s, x: int, y: int, nm: String) -> int:
+	s.enqueue(Commands.waypoint_add(s.tick, x, y, nm, 0))
+	s.step()
+	return int(s.explore.waypoints[-1].id)
+
+## A MapView under the tree, opened on the hero, one frame run.
+func _map_view(t, s):
+	var mv = MapView.new()
+	t.root.add_child(mv)
+	var h: Vector2i = s.hero_tile()
+	mv.open(s, h.x, h.y)
+	mv.update_frame(0.016)
+	return mv
+
+## Screen point in the middle of waypoint id's pin (where a click lands on it).
+func _pin_pt(mv, s, id: int) -> Vector2:
+	var w: Dictionary = s.explore.waypoint(id)
+	return MapView.pin_rect(mv.tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), float(mv._wp_px())).get_center()
+
+func scene_test_mapfog_view_waypoint_at_picks_visible_ignores_hidden(t) -> void:
+	var s = _sim()
+	var h: Vector2i = s.hero_tile()
+	var a := _wp_add(s, h.x + 8, h.y, "Alpha")
+	var b := _wp_add(s, h.x - 10, h.y, "Bravo")
+	var c := _wp_add(s, h.x, h.y + 12, "Charlie")
+	s.enqueue(Commands.waypoint_hide(s.tick, b, true))
+	s.step()
+	t.check(s.explore.waypoint(b).get("hidden", false), "Bravo hidden by the command")
+	var mv = _map_view(t, s)
+	t.check(mv.waypoint_at(_pin_pt(mv, s, a)) == a, "pin of Alpha -> its id %d (got %d)" % [a, mv.waypoint_at(_pin_pt(mv, s, a))])
+	t.check(mv.waypoint_at(_pin_pt(mv, s, c)) == c, "pin of Charlie -> its id %d (got %d)" % [c, mv.waypoint_at(_pin_pt(mv, s, c))])
+	t.check(mv.waypoint_at(_pin_pt(mv, s, b)) == 0, "hidden Bravo's pin -> 0 (got %d)" % mv.waypoint_at(_pin_pt(mv, s, b)))
+	var far: Vector2 = mv.tile_pos_to_screen(float(h.x) + 40.5, float(h.y) - 30.5)
+	t.check(mv.waypoint_at(far) == 0, "far from every pin -> 0 (got %d)" % mv.waypoint_at(far))
+	s.enqueue(Commands.waypoint_hide(s.tick, b, false))
+	s.step()
+	t.check(mv.waypoint_at(_pin_pt(mv, s, b)) == b, "Bravo shown again -> its id %d (got %d)" % [b, mv.waypoint_at(_pin_pt(mv, s, b))])
+	mv.queue_free()
+
+func scene_test_mapfog_view_list_one_row_per_waypoint(t) -> void:
+	var s = _sim()
+	var h: Vector2i = s.hero_tile()
+	_wp_add(s, h.x + 8, h.y, "Alpha")
+	var b := _wp_add(s, h.x - 10, h.y, "Bravo")
+	s.enqueue(Commands.waypoint_hide(s.tick, b, true))
+	s.step()
+	s.explore.knocked_out(h.x + 3, h.y + 4)
+	var wps: Array = s.explore.waypoints
+	var autos := wps.filter(func(w): return w.auto == "ko").size()
+	t.check(wps.size() == 3 and autos == 1, "2 placed + the auto 'Last knocked out' (%d, %d auto)" % [wps.size(), autos])
+	var mv = _map_view(t, s)
+	t.check(mv.waypoint_rows() == wps.size(), "one row per waypoint, hidden + auto included (%d rows, %d waypoints)" % [mv.waypoint_rows(), wps.size()])
+	_wp_add(s, h.x, h.y + 12, "Charlie")
+	mv.update_frame(0.016)
+	t.check(mv.waypoint_rows() == 4 and mv.waypoint_rows() == s.explore.waypoints.size(), "a new waypoint adds a row (%d rows)" % mv.waypoint_rows())
+	mv.queue_free()
