@@ -274,9 +274,10 @@ func test_mapfog_old_save_fallback(t) -> void:
 	t.check(e.tile_state(h.x, h.y) == 2, "hero's spot live")
 	t.check(e.tile_state(home.x + 2000, home.y) == 0, "not the whole world")
 	t.check(e.masks.size() < 80, "small reveal: %d chunks" % e.masks.size())
-	# With the 1B chunk list ("explored") those chunks stay explored.
+	# With the 1B..L1a chunk list ("explored", chunk keys) those chunks stay explored.
 	var d2: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
 	d2.erase("explore")
+	d2["explored"] = s.explored.keys()
 	var c = Sim.new()
 	c.from_dict(d2)
 	var legacy_ok := true

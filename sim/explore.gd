@@ -31,13 +31,14 @@ const HERO_VISION := 40               # tiles (about the screen at the default z
 const COLONIST_VISION := 14           # tiles
 const BUILDING_VISION := 12           # tiles from the building's edge (half its footprint is added)
 const KIND_VISION := {"campfire": 16}  # per-kind override of BUILDING_VISION (later: watchtowers)
-const AGENT_STRIDE := 4               # each colonist's cell is checked every 4 ticks (round robin)
+const AGENT_STRIDE := 8               # each colonist's cell is checked every 8 ticks (round robin; < 1 cell of walking)
 const SWEEP_TICKS := 15               # buildings / gone colonists reconciled this often (when ids changed)
 const OLD_SAVE_COLONY_REVEAL := 64    # tiles revealed round the colony when a save has no exploration data
 
 const CELLS_W := Defs.WORLD_W / CELL
 const CELLS_H := Defs.WORLD_H / CELL
 const CPC := Defs.CHUNK_SIZE / CELL   # cells per chunk side (8)
+const SUB_CELL := Defs.SUB * CELL     # fixed-point units per cell side
 
 # --- Waypoints ------------------------------------------------------------------------
 const WP_MAX := 200
@@ -193,12 +194,18 @@ func _sync_hero(sim) -> void:
 		hero_src = c
 
 func _sync_agent(a: Dictionary) -> void:
-	var c := Vector3i(posmod(int(a.x) / Defs.SUB, Defs.WORLD_W) / CELL,
-		clampi(int(a.y) / Defs.SUB, 0, Defs.WORLD_H - 1) / CELL, COLONIST_VISION)
-	var old: Vector3i = src_a.get(a.id, Vector3i(-1, -1, 0))
-	if c != old:
-		_move(old, c)
-		src_a[a.id] = c
+	var cx: int = a["x"] / SUB_CELL           # hot (every colonist every AGENT_STRIDE ticks): kept minimal
+	var cy: int = a["y"] / SUB_CELL
+	var old = src_a.get(a["id"])
+	if old == null:
+		old = Vector3i(-1, -1, 0)
+	elif old.x == cx and old.y == cy:
+		return
+	cx = posmod(cx, CELLS_W)
+	cy = clampi(cy, 0, CELLS_H - 1)
+	var c := Vector3i(cx, cy, COLONIST_VISION)
+	_move(old, c)
+	src_a[a.id] = c
 
 static func building_vision(b: Dictionary) -> int:
 	return int(KIND_VISION.get(b.kind, BUILDING_VISION)) + maxi(int(b.w), int(b.h)) / 2
@@ -238,55 +245,50 @@ func _move(a: Vector3i, b: Vector3i) -> void:
 		var dy := b.y - a.y
 		if absi(dx) <= 1 and absi(dy) <= 1:
 			var ring: Array = _ring(a.z, dx, dy)
-			var lv: PackedInt32Array = ring[0]
-			var en: PackedInt32Array = ring[1]
-			for i in range(0, lv.size(), 2):
-				_dec(a.x + lv[i], a.y + lv[i + 1])
-			for i in range(0, en.size(), 2):
-				_inc(b.x + en[i], b.y + en[i + 1])
+			_stamp(a.x, a.y, ring[0], false)
+			_stamp(b.x, b.y, ring[1], true)
 			return
 	if a.x >= 0:
-		var ca := _circle(a.z)
-		for i in range(0, ca.size(), 2):
-			_dec(a.x + ca[i], a.y + ca[i + 1])
+		_stamp(a.x, a.y, _circle(a.z), false)
 	if b.x >= 0:
-		var cb := _circle(b.z)
-		for i in range(0, cb.size(), 2):
-			_inc(b.x + cb[i], b.y + cb[i + 1])
+		_stamp(b.x, b.y, _circle(b.z), true)
 
-func _inc(cx: int, cy: int) -> void:
-	if cy < 0 or cy >= CELLS_H:
-		return
-	cx = posmod(cx, CELLS_W)
-	var k := cy * CELLS_W + cx
-	var c: int = counts.get(k, 0)
-	counts[k] = c + 1
-	if c == 0:
-		var ck := (cy / CPC) * Defs.WORLD_WIDTH_CHUNKS + cx / CPC
-		var lm: int = live.get(ck, 0)
-		if not _before.has(ck):
-			_before[ck] = lm
-		live[ck] = lm | (1 << ((cy % CPC) * CPC + cx % CPC))
+## Add (or remove) one source's view of the cells (bx, by) + offsets: the hot loop, kept call-free per cell.
+func _stamp(bx: int, by: int, offs: PackedInt32Array, add: bool) -> void:
+	for i in range(0, offs.size(), 2):
+		var cy := by + offs[i + 1]
+		if cy < 0 or cy >= CELLS_H:
+			continue
+		var cx := bx + offs[i]
+		if cx < 0:
+			cx += CELLS_W
+		elif cx >= CELLS_W:
+			cx -= CELLS_W
+		var k := cy * CELLS_W + cx
+		var c: int = counts.get(k, 0)
+		if add:
+			counts[k] = c + 1
+			if c == 0:
+				_flip(cx, cy, true)
+		elif c > 1:
+			counts[k] = c - 1
+		else:
+			counts.erase(k)
+			_flip(cx, cy, false)
 
-func _dec(cx: int, cy: int) -> void:
-	if cy < 0 or cy >= CELLS_H:
-		return
-	cx = posmod(cx, CELLS_W)
-	var k := cy * CELLS_W + cx
-	var c: int = counts.get(k, 0) - 1
-	if c > 0:
-		counts[k] = c
-		return
-	counts.erase(k)
+## A cell came into (on) or went out of vision: update its chunk's live bits (first change this step remembered).
+func _flip(cx: int, cy: int, on: bool) -> void:
 	var ck := (cy / CPC) * Defs.WORLD_WIDTH_CHUNKS + cx / CPC
 	var lm: int = live.get(ck, 0)
 	if not _before.has(ck):
 		_before[ck] = lm
-	lm &= ~(1 << ((cy % CPC) * CPC + cx % CPC))
-	if lm == 0:
+	var bit := 1 << ((cy % CPC) * CPC + cx % CPC)
+	if on:
+		live[ck] = lm | bit
+	elif lm & ~bit == 0:
 		live.erase(ck)
 	else:
-		live[ck] = lm
+		live[ck] = lm & ~bit
 
 ## Apply this step's live changes: cells that came into view are explored and drop their memory; cells that
 ## left view remember the world's diffs on their tiles as they are now.
@@ -464,11 +466,12 @@ func knocked_out(tx: int, ty: int) -> void:
 
 func canonical() -> Array:
 	var msum := 0
-	for ck in masks:
-		msum = hash([msum, ck, _mask(masks[ck])])
+	for ck in masks:                    # order-independent (a loaded save inserts in another order)
+		msum += hash([ck, _mask(masks[ck])])
 	var ssum := 0
 	for ck in seen:
-		ssum += seen[ck].size()
+		for tk in seen[ck]:
+			ssum += hash([tk, seen[ck][tk]])
 	return [masks.size(), msum, live.size(), counts.size(), ssum, hero_src, src_a.size(), src_b.size(),
 		JSON.stringify(waypoints), wp_next]
 
@@ -482,12 +485,24 @@ static func _unb64(s: String) -> PackedInt64Array:
 		return PackedInt64Array()
 	return Marshalls.base64_to_raw(s).to_int64_array()
 
+static func _b64_32(a: PackedInt32Array) -> String:
+	return "" if a.is_empty() else Marshalls.raw_to_base64(a.to_byte_array())
+
+static func _unb64_32(s: String) -> PackedInt32Array:
+	return PackedInt32Array() if s == "" else Marshalls.base64_to_raw(s).to_int32_array()
+
 ## Optional "explore" key of the sim dict. Bit arrays are base64 int64 pairs (compact in a pretty-printed save).
 func to_dict() -> Dictionary:
-	var m := PackedInt64Array()
+	var full := PackedInt32Array()      # fully explored chunks: just the key (4 bytes)
+	var pk := PackedInt32Array()        # partly explored: key + 64-bit mask (12 bytes)
+	var pm := PackedInt64Array()
 	for ck in masks:
-		m.append(ck)
-		m.append(_mask(masks[ck]))
+		var mv := _mask(masks[ck])
+		if mv == -1:
+			full.append(ck)
+		else:
+			pk.append(ck)
+			pm.append(mv)
 	var s := PackedInt64Array()
 	for ck in seen:
 		var sc: Dictionary = seen[ck]
@@ -502,7 +517,7 @@ func to_dict() -> Dictionary:
 	var wps: Array = []
 	for w in waypoints:
 		wps.append(w.duplicate())
-	return {"v": 1, "cell": CELL, "masks": _b64(m), "seen": _b64(s), "src": _b64(src),
+	return {"v": 1, "cell": CELL, "full": _b64_32(full), "part_k": _b64_32(pk), "part_m": _b64(pm), "seen": _b64(s), "src": _b64(src),
 		"counts": [_b_count, _a_count, _next_seen], "waypoints": wps, "wp_next": wp_next}
 
 ## Fill from a sim dict (after the colony, creatures and hero are loaded). Saves without "explore" (older saves):
@@ -512,9 +527,12 @@ func to_dict() -> Dictionary:
 func load_dict(sim, d: Dictionary) -> void:
 	var e = d.get("explore")
 	if typeof(e) == TYPE_DICTIONARY and int(e.get("cell", CELL)) == CELL:
-		var m := _unb64(String(e.get("masks", "")))
-		for i in range(0, m.size() - 1, 2):
-			masks[m[i]] = m[i + 1]
+		for ck in _unb64_32(String(e.get("full", ""))):
+			masks[ck] = -1
+		var pk := _unb64_32(String(e.get("part_k", "")))
+		var pm := _unb64(String(e.get("part_m", "")))
+		for i in mini(pk.size(), pm.size()):
+			masks[pk[i]] = pm[i]
 		var s := _unb64(String(e.get("seen", "")))
 		for i in range(0, s.size() - 1, 2):
 			var ck := _chunk_of_tile(s[i])

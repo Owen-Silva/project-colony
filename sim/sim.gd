@@ -954,7 +954,7 @@ func to_dict() -> Dictionary:
 		"day_time": day_time, "day": day, "weather": [storm_t, storm_next],
 		"hero_health": [hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck],
 		"attack": [attack_on, attack_id], "game_over": game_over,
-		"creatures": creatures.to_dict(), "explored": explored.keys(),
+		"creatures": creatures.to_dict(),   # mapfog: "explored" (chunk keys) now lives in "explore"
 		"pack": pack.duplicate(),
 		"explore": explore.to_dict(),     # mapfog (optional key; older saves get a fallback reveal)
 	}
