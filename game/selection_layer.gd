@@ -114,6 +114,7 @@ class AreaView extends Node2D:
 	var t_work_x := 0.0
 	var t_prio_x := -1.0
 	var tag_rect := Rect2()           # hit box of the label (tag + icon), local
+	var t_dy := 0.0                   # lane integ3: the label pushed down (local px) to clear command mode's bar
 	var redraws := 0                  # tests: redraws asked for
 
 	func setup(ar: Dictionary) -> void:
@@ -235,6 +236,7 @@ var _half_seen := Vector2.ZERO
 var _org_seen := Vector2.INF
 var _ux_seen := INF
 var _away_seen := false
+var _bar_seen := Rect2()          # lane integ3: command mode's bar (screen rect) as of the last view pass
 var _menu_area := 0              # the area the menu is about (0 = closed)
 var _menu_t := 0.0
 var _mark_mat: ShaderMaterial
@@ -340,7 +342,7 @@ func area_hit(sp: Vector2, body: bool) -> int:
 	var best := 0
 	for id in _views:
 		var v: AreaView = _views[id]
-		if id > best and v.tag_rect.has_point(lp - v.position):
+		if id > best and v.tag_rect.has_point(lp - v.position - Vector2(0, v.t_dy)):
 			best = id
 	if best != 0 or not body:
 		return best
@@ -717,9 +719,11 @@ func _update_views(away: bool) -> void:
 	var half: Vector2 = main.screen_center() / maxf(z, 0.01)
 	var org: Vector2 = cv.origin
 	var ux: float = cv.cam_ux
+	var bar := _bar_rect()
 	if not _look_dirty and cam == _cam_seen and half == _half_seen and org == _org_seen and ux == _ux_seen \
-			and away == _away_seen:
+			and away == _away_seen and bar == _bar_seen:
 		return
+	_bar_seen = bar
 	_cam_seen = cam
 	_half_seen = half
 	_org_seen = org
@@ -766,10 +770,32 @@ func _update_views(away: bool) -> void:
 			v.d_t = tt
 			_layout_tag(v)
 			v.stale = true
+		var dy := _tag_push(v, pos, cam - half, z, bar)
+		if dy != v.t_dy:
+			v.t_dy = dy
+			v.stale = true
 		if v.stale and v.shown:
 			v.stale = false
 			v.redraws += 1
 			v.queue_redraw()
+
+## Lane integ3: command mode's bar (screen rect) while it shows, else an empty rect.
+func _bar_rect() -> Rect2:
+	var cm = main.get("command")
+	if cm == null or not cm.is_active() or cm.card == null or not cm.card.is_visible_in_tree():
+		return Rect2()
+	return cm.card.get_global_rect()
+
+## Lane integ3: how far (local px) v's label must move down so it does not tuck under the bar, at most to the
+## area's bottom edge. `top_left` = the view's top-left in local px.
+func _tag_push(v: AreaView, pos: Vector2, top_left: Vector2, z: float, bar: Rect2) -> float:
+	if not bar.has_area() or v.tag_rect.size == Vector2.ZERO:
+		return 0.0
+	var scr := Rect2((pos + v.tag_rect.position - top_left) * z, v.tag_rect.size * z)
+	var clear := bar.end.y + 2.0 * GameTheme.ui_scale
+	if not scr.intersects(bar) or scr.position.y >= clear:
+		return 0.0
+	return minf(clear - scr.position.y, float(v.h * TPX) * z) / z
 
 ## The sliced recount: this frame's budget of listed tiles, round-robin over the on-screen areas that are due.
 func _scan(delta: float) -> void:
@@ -934,7 +960,7 @@ func _draw_area(v: AreaView) -> void:
 	if v.d_hl:
 		v.draw_rect(r, Color(col, 0.14))
 	_dashed(v, r, maxf(v.d_k, 1.0), col)
-	v.draw_set_transform(Vector2.ZERO, 0.0, Vector2(v.t_inv, v.t_inv))   # tag px: whole screen px at any zoom
+	v.draw_set_transform(Vector2(0, v.t_dy), 0.0, Vector2(v.t_inv, v.t_inv))   # tag px: whole screen px at any zoom
 	var s := float(v.t_s)
 	var box := v.t_box
 	v.draw_rect(box.grow(s), P.INK)

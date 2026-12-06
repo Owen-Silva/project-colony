@@ -105,7 +105,7 @@ func _label_point(m, id: int) -> Vector2:
 	var v = m.selection._views.get(id)
 	if v == null:
 		return Vector2.INF
-	return m.selection._to_screen(v.position + Vector2(v.tag_rect.position.x + 6.0, v.tag_rect.end.y - 1.0))
+	return m.selection._to_screen(v.position + Vector2(v.tag_rect.position.x + 6.0, v.tag_rect.end.y - 1.0 + v.t_dy))
 
 ## The first spot no area body or label covers.
 func _clear_spot(m, spots: Array):
@@ -489,4 +489,36 @@ func scene_test_command_view_tag_screen_size(t) -> void:
 		var lp := _label_point(m, id)
 		t.check(sel.area_hit(lp, false) == id, "at %sx area_hit(label point %s) = %d, want %d" % [z, lp, sel.area_hit(lp, false), id])
 	t.check(is_equal_approx(heights[0.25], heights[2.0]), "tag screen height differs: %s at 0.25x, %s at 2x" % [heights[0.25], heights[2.0]])
+	m.queue_free()
+
+# --- lane integ3: labels never tuck under command mode's bar -------------------------------------------------
+
+func scene_test_command_view_label_clears_bar(t) -> void:
+	var m = _new_main(t)
+	var sel = m.selection
+	m.command.enter()
+	for i in 90:                                 # the enter zoom glide (ENTER_ZOOM_S) ends
+		m._process(0.016)
+		sel._process(0.016)
+	var bar: Rect2 = sel._bar_rect()
+	t.check(bar.has_area(), "command mode's bar has no screen rect (test setup)")
+	if not bar.has_area():
+		m.queue_free()
+		return
+	# An area whose top edge is just under the bar: its label (drawn above the top edge) would sit on the bar.
+	var top: Vector2i = m.screen_to_tile(Vector2(bar.get_center().x, bar.end.y + 1.0))
+	var id := _make_area(m, "chop", top, 3, 12, T.FOREST, true)
+	_settle(sel, 0.016, 3)
+	var v = sel._views.get(id)
+	t.check(v != null, "the area was not made (test setup)")
+	if v == null:
+		m.queue_free()
+		return
+	var lab_top: Vector2 = sel._to_screen(v.position + v.tag_rect.position + Vector2(0, v.t_dy))
+	t.check(v.t_dy > 0.0, "the label was not pushed down (t_dy %s; bar %s, label top %s)" % [v.t_dy, bar, lab_top])
+	t.check(lab_top.y >= bar.end.y - 0.5, "the label top %s is under the bar (bar bottom %s)" % [lab_top.y, bar.end.y])
+	t.check(sel.area_hit(_label_point(m, id), false) == id, "the pushed label is not clickable where it is drawn")
+	m.command.leave(true)
+	_settle(sel, 0.016, 2)
+	t.check(v.t_dy == 0.0, "the label stays pushed after leaving command mode (t_dy %s)" % v.t_dy)
 	m.queue_free()
