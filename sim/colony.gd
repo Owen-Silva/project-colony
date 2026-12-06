@@ -436,8 +436,12 @@ func placement_error(kind: String, x: int, y: int) -> String:
 				return "overlaps a building"
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
-	if d.has("gather") and gather_tiles(kind, x, y) == 0:
-		return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+	if d.has("gather"):
+		var n := gather_tiles(kind, x, y)
+		if n == 0:
+			return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+		if n < Defs.GATHER_MIN_TILES:   # QA-2: seed 8's woodcutter went down with 1 tree in range
+			return "only %d %s in range (needs %d)" % [n, GATHER_WORDS.get(kind, "resources"), Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s):
@@ -578,6 +582,12 @@ func deconstruct(id: int) -> String:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
 		return ""
+	# QA-2: housing with colonists in it at night (or in a storm) stays: removing it put six
+	# colonists out into the cold, all downed within 2 min.
+	if is_housing_kind(b.kind) and (night_call or cold_now):
+		var inside := _slots_used(id)
+		if inside > 0:
+			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
 	var store := int(def(b.kind).get("store", 0))
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
@@ -906,7 +916,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		var tk := _find_gather(b, d.gather, int(d.radius))
 		if tk < 0:
 			a.wait = 90
+			_check_exhausted(b)
 			return
+		b.erase("dry")
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
@@ -1110,6 +1122,16 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	b.inp_inc[r] += n
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
 	return true
+
+## QA-2: a gatherer whose radius holds nothing left to gather, not even regrowing stumps or bushes
+## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
+## Called only when a worker found nothing (at most once per 3 s per worker).
+func _check_exhausted(b: Dictionary) -> void:
+	if int(b.get("dry", 0)) == 1 or gather_tiles(b.kind, b.x, b.y) > 0:
+		return
+	b["dry"] = 1
+	_event("The %s has run out of %s in range: build a new one elsewhere." % [
+		String(def(b.kind).name).to_lower(), GATHER_WORDS.get(b.kind, "resources")])
 
 ## Nearest gatherable, unreserved tile around a building (fixed ring order = deterministic).
 func _find_gather(b: Dictionary, types: Array, radius: int) -> int:

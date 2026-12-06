@@ -261,6 +261,7 @@ const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off
 const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
 const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
 const LANDING_FLOOD_MAX := 3000         # ... including a forest tile, within this many
+const GATHER_MIN_TILES := 8             # QA-2: a woodcutter/quarry/forager needs this many tiles in its radius to be placed
 const LANDING_FOREST_RADIUS := 15       # QA-2: forest tiles counted in this square radius round the landing ...
 const LANDING_FOREST_MIN := 12          # ... at least this many (a grove a woodcutter beside the crate can use)
 const LANDING_CRATE_SLACK := 6          # the crate lands up to 6 tiles from the landing tile: forest is counted that much closer
