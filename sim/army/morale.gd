@@ -89,6 +89,10 @@ func morale_tick(u: int, secs: int) -> void:
 	var own := 0
 	var fcl := cu
 	var mine := false
+	# cohesion stops growing at fcap friends: once there are that many and own has reached foe, the rest of u's own
+	# chains can change nothing below, and the walk stops
+	var fcap := (AD.COHESION_MAX + AD.COHESION_PER - 1) / AD.COHESION_PER
+	var stop := false
 	for j in nf * nr:
 		if j == jown:
 			mine = true
@@ -127,8 +131,14 @@ func morale_tick(u: int, secs: int) -> void:
 							if own < foe:
 								var cd := cdmax[o]
 								own += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+								if own >= foe and friends >= fcap:
+									stop = true
+									break
 							if d2 <= coh2 and o != u:
 								friends += 1
+								if friends >= fcap and own >= foe:
+									stop = true
+									break
 						else:
 							var cd := cdmax[o]
 							foe += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
@@ -137,6 +147,10 @@ func morale_tick(u: int, secs: int) -> void:
 								cbest = d2
 								cf = o
 				o = nxt[o]
+			if stop:
+				break
+		if stop:
+			break
 	var t := AD.MORALE_BASE + loyalty[u] / 4 + rank[u] * AD.RANK_MORALE
 	t += mini(AD.COHESION_MAX, friends * AD.COHESION_PER)
 	if sq >= 0:
