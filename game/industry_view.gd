@@ -7,10 +7,11 @@ extends Node2D
 ##   Industry.TURBINE_HUB, speed x wind % / 100, stopped while burning), mine ore pile (fx/ore_pile/<res> at
 ##   MINE_PILE by b.ore), fire (fx/fire + fx/fire_smoke, more flames for bigger footprints, growing over the
 ##   first seconds; the building darkens as it burns), coal generator stack smoke (fuelled + running),
-##   smelter sparks (a colonist smelting right now), wear badge (b.wear >= WEAR_SHOWN). Sites get nothing;
+##   smelter sparks + stack smoke (a colonist smelting right now), wear badge (b.wear >= WEAR_SHOWN). Sites get nothing;
 ##   stage 1-2 buildings only get fire / wear. State is re-read only when sim.tick changes; containers off
 ##   screen are hidden.
-## - Power wires (IndustryDraw) for colony.power.links: retained per-region CanvasItems (WireBucket, 1024 px
+## - Power wires (IndustryDraw) for a spanning forest of colony.power.links (`spanning_links`: every pole and
+##   building joined exactly as the sim's networks, without the web of every pair in range): retained per-region CanvasItems (WireBucket, 1024 px
 ##   cells) redrawn only when the links change (checked once per sim second) or the zoom changes. Drawn above
 ##   the y-sorted world (this node shows behind colony_view's own overlay), positioned relative to the colony
 ##   home so a network across the E-W seam stays in one piece.
@@ -86,13 +87,16 @@ class WireBucket extends Node2D:
 ## A short lightning bolt from the sky onto a roof (drawn once per strike, faded by modulate).
 class Bolt extends Node2D:
 	var pts := PackedVector2Array()
+	var fork := PackedVector2Array()
 	var t := 0.0
 	func _draw() -> void:
-		if pts.size() < 2:
-			return
-		draw_polyline(pts, Color(0.75, 0.85, 1.0, 0.35), 9.0, false)
-		draw_polyline(pts, Color(0.92, 0.96, 1.0), 4.0, false)
-		draw_polyline(pts, Color(1, 1, 1), 2.0, false)
+		for p: PackedVector2Array in [fork, pts]:
+			if p.size() < 2:
+				continue
+			var w := 1.0 if p == fork else 1.6
+			draw_polyline(p, Color(0.55, 0.7, 1.0, 0.28), 12.0 * w, false)
+			draw_polyline(p, Color(0.85, 0.92, 1.0, 0.85), 4.0 * w, false)
+			draw_polyline(p, Color(1, 1, 1), 2.0 * w, false)
 
 func setup(p_cv) -> void:
 	cv = p_cv
@@ -206,7 +210,7 @@ func _entry(b: Dictionary, host: Sprite2D) -> Dictionary:
 	var root := Node2D.new()
 	host.add_child(root)
 	var e := {"host": host, "root": root, "seen": _gen, "lit": false, "rotor": null, "pile": null, "pile_res": -1,
-			"flames": [], "smokes": [], "fire_on": 0, "stack": null, "wear": null, "charred": false}
+			"flames": [], "smokes": [], "fire_on": 0, "stack": null, "smoke": null, "wear": null, "charred": false}
 	_fx[b.id] = e
 	return e
 
@@ -249,11 +253,12 @@ func _apply(e: Dictionary, b: Dictionary, fire: int, wear: int, wind: int) -> vo
 		"coal_generator":
 			lit = not burning and int(b.get("fuel", 0)) > 0
 			glow = "building/coal_generator.glow"
-			_stack(e, "fx/gen_smoke", GEN_STACK, lit and int(b.get("pw", 0)) > 0)
+			_stack(e, "stack", "fx/gen_smoke", GEN_STACK, lit and int(b.get("pw", 0)) > 0)
 		"smelter":
 			lit = not burning and _working.get(b.id, -1) == _gen
 			glow = "building/smelter.glow"
-			_stack(e, "fx/smelter_sparks", SMELTER_STACK, lit)
+			_stack(e, "stack", "fx/smelter_sparks", SMELTER_STACK, lit)
+			_stack(e, "smoke", "fx/gen_smoke", SMELTER_STACK + Vector2(0, 1), lit)   # under the sparks: reads from afar
 	e.lit = lit
 	if lit and art.has(glow):
 		_glow(glow, e.host)
@@ -270,14 +275,19 @@ func _apply(e: Dictionary, b: Dictionary, fire: int, wear: int, wind: int) -> vo
 	if e.wear != null:
 		e.wear.visible = worn
 
-## The one stack effect a building has (generator smoke / smelter sparks), made on first use.
-func _stack(e: Dictionary, name: String, at: Vector2, on: bool) -> void:
-	if e.stack == null:
+## A chimney effect (generator smoke, smelter sparks + smoke) in entry slot `key`, made on first use; "smoke"
+## goes under everything else on the building.
+func _stack(e: Dictionary, key: String, name: String, at: Vector2, on: bool) -> void:
+	var n: AnimatedSprite2D = e[key]
+	if n == null:
 		if not on:
 			return
-		e.stack = _anim(name, at)
-		e.root.add_child(e.stack)
-	e.stack.visible = on
+		n = _anim(name, at)
+		e.root.add_child(n)
+		if key == "smoke":
+			e.root.move_child(n, 0)
+		e[key] = n
+	n.visible = on
 
 func _fire(e: Dictionary, b: Dictionary, fire: int) -> void:
 	var want := 0
@@ -363,11 +373,9 @@ func _rebuild_wires(c) -> void:
 		by_id[b.id] = b
 	var lists := {}
 	wire_count = 0
-	for l in c.power.links:
-		var a = by_id.get(l[0])
-		var b = by_id.get(l[1])
-		if a == null or b == null:
-			continue
+	for l in spanning_links(c.power.links, by_id):
+		var a = by_id[l[0]]
+		var b = by_id[l[1]]
 		var fa := _foot(a)
 		var fb := _foot(b)
 		var pa := fa + _wire_off(a, fb.x - fa.x)
@@ -400,6 +408,40 @@ func _rebuild_wires(c) -> void:
 			wb.visible = false
 			wb.queue_redraw()
 			wire_rebuilds += 1
+
+## The wires worth drawing: power.links holds EVERY pair in range (each pole to every pole within 8 tiles and
+## every building within 5), a web when drawn. This is a spanning forest of it (Kruskal, shortest first; pole
+## to pole spans count half so the poles chain first, then each building hangs on its nearest pole, and a
+## building carries two wires only when it is what joins two pole groups). Same networks as the sim:
+## (nodes - networks) wires. Deterministic (ties by ids).
+func spanning_links(links: Array, by_id: Dictionary) -> Array:
+	var edges: Array = []
+	for l in links:
+		var a = by_id.get(l[0])
+		var b = by_id.get(l[1])
+		if a == null or b == null:
+			continue
+		var w := _foot(a).distance_to(_foot(b))
+		if a.kind == "power_pole" and b.kind == "power_pole":
+			w *= 0.5
+		edges.append([w, int(l[0]), int(l[1])])
+	edges.sort_custom(func(p, q): return p[0] < q[0] or (p[0] == q[0] and (p[1] < q[1] or (p[1] == q[1] and p[2] < q[2]))))
+	var parent := {}
+	var out: Array = []
+	for e in edges:
+		var ra := _root(parent, e[1])
+		var rb := _root(parent, e[2])
+		if ra != rb:
+			parent[maxi(ra, rb)] = mini(ra, rb)
+			out.append([e[1], e[2]])
+	return out
+
+static func _root(parent: Dictionary, i: int) -> int:
+	while parent.has(i) and parent[i] != i:
+		var up: int = parent[i]
+		parent[i] = parent.get(up, up)
+		i = up
+	return i
 
 ## A building's foot (bottom centre of its footprint) in wire-layer px: x relative to the anchor, wrapped
 ## the short way round.
@@ -440,15 +482,25 @@ func _drain(sim) -> void:
 func _strike(at: Vector2) -> void:
 	var pts := PackedVector2Array()
 	var x := 0.0
-	var top := -360.0
-	var n := 9
+	var top := -380.0
+	var n := 14
 	var seed_ := int(at.x * 13.0 + at.y * 7.0) & 0xffff
 	for i in n + 1:
-		var y := top * (1.0 - float(i) / n)
+		var y := top * (1.0 - float(i) / n) + (float(posmod(seed_ * (i + 11) * 40503, 13)) - 6.0 if i > 0 and i < n else 0.0)
 		if i > 0 and i < n:
-			x += float(posmod(seed_ * (i + 3) * 2654435761, 29)) - 14.0
-		pts.append(Vector2(x if i < n else 0.0, y))
+			x += float(posmod(seed_ * (i + 3) * 2654435761, 41)) - 20.0
+		pts.append(Vector2(x, y))
+	var drift := pts[n].x                              # spread the drift so the bolt lands on the roof, no last-step slant
+	for i in n + 1:
+		pts[i] = Vector2(pts[i].x - drift * float(i) / n, pts[i].y)
+	var fork := PackedVector2Array()                 # one short side branch from a third of the way down
+	var k := n / 3
+	var side := 1.0 if posmod(seed_, 2) == 0 else -1.0
+	fork.append(pts[k])
+	for j in 4:
+		fork.append(fork[j] + Vector2(side * (14.0 + float(posmod(seed_ * (j + 5), 9))), 22.0 + float(posmod(seed_ * (j + 7), 11))))
 	_bolt.pts = pts
+	_bolt.fork = fork
 	_bolt.position = at
 	_bolt.t = BOLT_TIME
 	_bolt.modulate = Color.WHITE

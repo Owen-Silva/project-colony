@@ -91,7 +91,8 @@ func scene_test_s3b_industry_fx(t) -> void:
 		t.check(e.rotor.position == Vector2(Industry.TURBINE_HUB), "rotor at TURBINE_HUB")
 	# wires: one per link
 	t.check(c.power.links.size() >= 4, "links: %s" % str(c.power.links))
-	t.check(iv.wire_count == c.power.links.size(), "one wire per link (%d wires, %d links)" % [iv.wire_count, c.power.links.size()])
+	t.check(iv.wire_count == _span(c.power.links), "a spanning wire set: nodes - networks (%d wires, %d links, want %d)" % [iv.wire_count, c.power.links.size(), _span(c.power.links)])
+	t.check(iv.wire_count < c.power.links.size(), "not the whole web of links (%d < %d)" % [iv.wire_count, c.power.links.size()])
 	# ore pile
 	if not o.mine.is_empty():
 		var me = iv._fx.get(o.mine.id)
@@ -161,7 +162,7 @@ func scene_test_s3b_industry_fx(t) -> void:
 	t.check(iv.wire_rebuilds == r0, "wires not redrawn without a change (%d -> %d)" % [r0, iv.wire_rebuilds])
 	var p4 := _put(s, "power_pole", Vector2i(o.p2.x + 6, o.p2.y))
 	_step(m, 31)
-	t.check(iv.wire_rebuilds > r0 and iv.wire_count == c.power.links.size(), "a new pole: wires rebuilt (%d = %d links)" % [iv.wire_count, c.power.links.size()])
+	t.check(iv.wire_rebuilds > r0 and iv.wire_count == _span(c.power.links), "a new pole: wires rebuilt (%d, want %d)" % [iv.wire_count, _span(c.power.links)])
 	var _u = p4
 	# zoom change redraws with the new width
 	r0 = iv.wire_rebuilds
@@ -196,6 +197,27 @@ func scene_test_s3b_industry_fx(t) -> void:
 	cv.reset()
 	t.check(iv._fx.is_empty() and iv.wire_count == 0, "reset clears the industry view")
 	m.queue_free()
+
+## Wires a spanning forest of `links` has: distinct nodes - connected groups.
+func _span(links: Array) -> int:
+	var parent := {}
+	for l in links:
+		for id in l:
+			if not parent.has(id):
+				parent[id] = id
+		var a: int = _find(parent, l[0])
+		var b: int = _find(parent, l[1])
+		if a != b:
+			parent[maxi(a, b)] = mini(a, b)
+	var roots := {}
+	for id in parent:
+		roots[_find(parent, id)] = true
+	return parent.size() - roots.size()
+
+func _find(parent: Dictionary, i: int) -> int:
+	while parent[i] != i:
+		i = parent[i]
+	return i
 
 ## FX nodes held by the industry view (entries + their children + wire buckets + puffs).
 func _nodes(iv) -> int:
