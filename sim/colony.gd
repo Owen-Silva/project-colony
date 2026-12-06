@@ -467,7 +467,7 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	var result := false
 	if start.x >= 0:
 		var ring := _ring_goals({"x": x, "y": y, "w": size.x, "h": size.y})
-		result = not ring.is_empty() and Pathfind.connected(world, start, ring) == 0
+		result = not ring.is_empty() and Pathfind.connected(world, start, ring, true) == 0
 	_reach_memo[key] = result
 	return result
 

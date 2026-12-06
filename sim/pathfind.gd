@@ -159,7 +159,7 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		if expanded > max_expand:
 			last_expanded = expanded
 			return null
-		if expanded == ORACLE_AT and boxed:
+		if boxed and (expanded == ORACLE_AT or expanded == 4 * ORACLE_AT or expanded == 8 * ORACLE_AT or expanded == 16 * ORACLE_AT):
 			var t0 := Time.get_ticks_usec()
 			var c := connected(world, start, goals)
 			oracle_usec += Time.get_ticks_usec() - t0
@@ -235,6 +235,14 @@ static var _warm_i := 0
 static var _warm_calls := 0
 const WARM_EVERY := 8           # one warm-up look per this many searches
 static var relabels := 0             # debug/bench
+## The check only speeds the search up (the area rule alone decides the answer): it labels at most ORACLE_LABELS
+## chunks per call and never generates terrain; short of either it says "don't know" and A* goes on (it asks
+## again at 4x, 8x and 16x ORACLE_AT nodes). Keeps a cold cache (a new game, a herd check far out) from costing
+## more than the search it replaces.
+const ORACLE_LABELS := 2
+static var _lbudget := 0
+static var _short := false
+static var _full := false
 const LAB_MAX := 1024                # labelled chunks kept (~5 KB each)
 const _EMPTY_I := []
 
@@ -293,10 +301,17 @@ static func _labels(world, cx: int, cy: int):
 	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 		return _EMPTY_I
 	var ck := _ckey(cx, cy)
+	if not _full and not world.has_chunk(cx, cy):
+		_short = true                   # never generate terrain here: the search itself will if it gets there
+		return _EMPTY_I
 	var bytes: PackedByteArray = world.get_chunk(cx, cy)
 	var bl: PackedInt32Array = _blk.get(ck, PackedInt32Array())
 	if _lab.has(ck) and _snap[ck] == bytes and _sblk[ck] == bl:
 		return _lab[ck]
+	if _lbudget <= 0:
+		_short = true                   # out of labelling budget: the caller can't answer "no way" this time
+		return _EMPTY_I
+	_lbudget -= 1
 	var n := Defs.CHUNK_SIZE
 	var lab := PackedInt32Array()
 	lab.resize(n * n)
@@ -337,20 +352,12 @@ static func _labels(world, cx: int, cy: int):
 	for l in m + 1:
 		adj[l] = PackedInt32Array()
 	var seen := {}
-	for y in n:
-		for x in n:
-			var a: int = lab[y * n + x]
-			if a <= 0:
-				continue
-			if x % BLOCK == BLOCK - 1 and x < n - 1:
-				var b: int = lab[y * n + x + 1]
-				if b > 0 and not seen.has(a * 4096 + b):
-					seen[a * 4096 + b] = true
-					adj[a].append(b)
-					adj[b].append(a)
-			if y % BLOCK == BLOCK - 1 and y < n - 1:
-				var b: int = lab[(y + 1) * n + x]
-				if b > 0 and not seen.has(a * 4096 + b):
+	for k in range(BLOCK - 1, n - 1, BLOCK):
+		for j in n:
+			for pr in [[lab[j * n + k], lab[j * n + k + 1]], [lab[k * n + j], lab[(k + 1) * n + j]]]:
+				var a: int = pr[0]
+				var b: int = pr[1]
+				if a > 0 and b > 0 and not seen.has(a * 4096 + b):
 					seen[a * 4096 + b] = true
 					adj[a].append(b)
 					adj[b].append(a)
@@ -414,11 +421,16 @@ static func _region(start: Vector2i, goals: Dictionary) -> Rect2i:
 	return Rect2i(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
 
 ## 1: some goal is on open ground joined to the start inside `_region`; 0: none is; -1: no region (too big).
-static func connected(world, start: Vector2i, goals: Dictionary) -> int:
+## `full`: no labelling budget and terrain may be generated, so the answer is never -1 for a region (placement:
+## its result must not depend on what the cache or the view happened to load).
+static func connected(world, start: Vector2i, goals: Dictionary, full: bool = false) -> int:
 	var reg := _region(start, goals)
 	if reg.size.x == 0:
 		return -1
 	_sync(world)
+	_short = false
+	_full = full
+	_lbudget = 1 << 30 if full else ORACLE_LABELS
 	var n := Defs.CHUNK_SIZE
 	var per := n / BLOCK
 	var scx := posmod(start.x, Defs.WORLD_W) / n
@@ -437,7 +449,7 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 		if l > 0:
 			want[_cnode(dcx, dcy, l)] = true
 	if want.is_empty():
-		return 0
+		return -1 if _short else 0
 	var open: Array = []
 	var seen := {}
 	for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -493,7 +505,7 @@ static func connected(world, start: Vector2i, goals: Dictionary) -> int:
 				if not seen.has(nk):
 					seen[nk] = true
 					open.append(Vector3i(tx, ty, nl))
-	return 0
+	return -1 if _short else 0
 
 static func _wrap_c(d: int) -> int:
 	return wrapi(d + Defs.WORLD_WIDTH_CHUNKS / 2, 0, Defs.WORLD_WIDTH_CHUNKS) - Defs.WORLD_WIDTH_CHUNKS / 2
@@ -522,8 +534,10 @@ static func _warm(world, start: Vector2i) -> void:
 		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
 			continue
 		var ck := _ckey(cx, cy)
-		if _lab.has(ck) and _snap[ck] == world.get_chunk(cx, cy) and _sblk[ck] == _blk.get(ck, PackedInt32Array()):
+		if not world.has_chunk(cx, cy) or (_lab.has(ck) and _snap[ck] == world.get_chunk(cx, cy) 				and _sblk[ck] == _blk.get(ck, PackedInt32Array())):
 			continue
+		_lbudget = 1
+		_full = false
 		_labels(world, cx, cy)
 		done += 1
 		if done >= WARM_PER_FIND:

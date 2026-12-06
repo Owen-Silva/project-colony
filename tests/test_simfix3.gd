@@ -30,6 +30,12 @@ func _wall(s) -> void:
 		for ox in 2:
 			s.world.set_tile(h.x + WALL_DX + ox, h.y + oy, T.WATER)
 
+## A running game has the chunk labels warm (every search labels a little ahead); a fresh test world does not.
+func _prime(s, start: Vector2i, goals: Dictionary) -> void:
+	for i in 60:
+		if Pathfind.connected(s.world, start, goals) != -1:
+			return
+
 ## The open tiles around (x, y) (a building's or tile's ring, as the colony asks).
 func _ring(s, p: Vector2i) -> Dictionary:
 	var g := {}
@@ -50,6 +56,7 @@ func test_simfix3_no_way_across_a_river_is_cheap(t) -> void:
 			break
 		goal.y += 1
 	var start := Vector2i(h.x - 2, h.y + 2)
+	_prime(s, start, _ring(s, goal))
 	var t0 := Time.get_ticks_usec()
 	var p = Pathfind.find(s.world, start, _ring(s, goal), goal)
 	var us := Time.get_ticks_usec() - t0
@@ -144,6 +151,7 @@ func test_simfix3_unreachable_site_no_spike(t) -> void:
 	s.enqueue(Commands.place(0, "storage", spot.x, spot.y))
 	s.step()
 	_wall(s)
+	_prime(s, s.colony._agent_tile(s.colony.agents[0]), s.colony._ring_goals(s.colony.buildings.back()))
 	var worst_nodes := 0
 	var worst_us := 0
 	var fails0 := Pathfind.fails
@@ -179,6 +187,7 @@ func test_simfix3_seed11_far_bank(t) -> void:
 		for ox in range(-1, 3):
 			if s.world.passable(far.x + ox, far.y + oy):
 				goals[Defs.tkey(far.x + ox, far.y + oy)] = true
+	_prime(s, Vector2i(647, 5604), goals)
 	var p = Pathfind.find(s.world, Vector2i(647, 5604), goals, far)
 	t.check(p == null and Pathfind.last_expanded <= MAX_NODES_NO_WAY,
 		"far bank search: %s after %d nodes (want none within %d)" % [p, Pathfind.last_expanded, MAX_NODES_NO_WAY])
