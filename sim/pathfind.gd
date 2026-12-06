@@ -21,9 +21,12 @@ static var usec_total := 0
 ## Path from start to any tile in goals ({tile key: true}), aiming the heuristic at aim.
 ## Returns an Array of tile keys REVERSED (next step last, so callers pop_back), [] if start is
 ## already a goal, or null if no path within the budget. The start tile itself may be blocked.
-static func find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int = MAX_EXPAND):
+## `check_first` (simfix4): ask the component check before expanding anything (a caller that expects many asks to
+## have no way: the grazer herd-spot check). Same answer; time only.
+static func find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int = MAX_EXPAND,
+		check_first: bool = false):
 	var t0 := Time.get_ticks_usec()
-	var out = _find(world, start, goals, aim, max_expand)
+	var out = _find(world, start, goals, aim, max_expand, check_first)
 	calls += 1
 	fails += int(out == null)
 	expanded_total += last_expanded
@@ -81,19 +84,19 @@ static var _par := PackedInt32Array()
 static var proved := 0                     # debug/bench: searches the component check ended early
 static var oracle_usec := 0                # debug/bench: time in connected
 
-static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int):
+static func _find(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
 	last_expanded = 0
 	if goals.is_empty():
 		return null
 	if goals.has(Defs.tkey(start.x, start.y)):
 		return []
 	_warm(world, start)
-	var out = _find_win(world, start, goals, aim, max_expand)
+	var out = _find_win(world, start, goals, aim, max_expand, check_first)
 	if out is bool:
 		return _find_dict(world, start, goals, aim, max_expand)
 	return out
 
-static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int):
+static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, max_expand: int, check_first: bool = false):
 	var n2 := WIN * WIN
 	if _seen.size() != n2 or _gen >= 1 << 30:
 		# Packed arrays copy on assignment: resize each static by name.
@@ -136,6 +139,13 @@ static func _find_win(world, start: Vector2i, goals: Dictionary, aim: Vector2i, 
 		any_open = any_open or world.passable(gt.x, gt.y)
 	if not any_open:
 		return null                     # every goal is closed ground: A* never steps on one
+	if boxed and check_first:
+		var t0 := Time.get_ticks_usec()
+		var c0 := connected(world, start, goals)
+		oracle_usec += Time.get_ticks_usec() - t0
+		if c0 == 0:
+			proved += 1
+			return null
 	var ax := Defs.wrap_dx(aim.x, sx)
 	var ay := aim.y - sy
 	var heap: Array = []
@@ -235,6 +245,7 @@ static var _warm_i := 0
 static var _warm_calls := 0
 const WARM_EVERY := 8           # one warm-up look per this many searches
 static var relabels := 0             # debug/bench
+static var border_calls := 0         # debug/tests (simfix4): `_border` asks
 ## The check only speeds the search up (the area rule alone decides the answer): it labels at most ORACLE_LABELS
 ## chunks per call and never generates terrain; short of either it says "don't know" and A* goes on (it asks
 ## again at 4x, 8x and 16x ORACLE_AT nodes). Keeps a cold cache (a new game, a herd check far out) from costing
@@ -306,8 +317,13 @@ static func _labels(world, cx: int, cy: int):
 		return _EMPTY_I
 	var bytes: PackedByteArray = world.get_chunk(cx, cy)
 	var bl: PackedInt32Array = _blk.get(ck, PackedInt32Array())
-	if _lab.has(ck) and _snap[ck] == bytes and _sblk[ck] == bl:
-		return _lab[ck]
+	if _lab.has(ck) and _sblk[ck] == bl:
+		var old: PackedByteArray = _snap[ck]
+		if old == bytes:
+			return _lab[ck]
+		if _same_pass(old, bytes):      # simfix4: tiles changed, passability didn't: same labels
+			_snap[ck] = bytes.duplicate()
+			return _lab[ck]
 	if _lbudget <= 0:
 		_short = true                   # out of labelling budget: the caller can't answer "no way" this time
 		return _EMPTY_I
@@ -371,8 +387,21 @@ static func _labels(world, cx: int, cy: int):
 	relabels += 1
 	return lab
 
+## simfix4: true if no tile's passability differs between two snapshots of a chunk. Labels depend on passability
+## (and buildings) alone, and nearly every terrain edit keeps it (a tree felled, rock broken, a crop growing, a field
+## tilled: every Colony set_tile turns open ground into open ground). Before, each such edit relabelled the chunk at
+## its next check (1-3 ms on the cloud runner, ORACLE_LABELS of them per check: most of the 5-9 ms steps whose one
+## search passed ORACLE_AT). Exact: a chunk whose passability did change is relabelled as before.
+static func _same_pass(a: PackedByteArray, b: PackedByteArray) -> bool:
+	var pa: Array = Defs.PASSABLE
+	for i in a.size():
+		if a[i] != b[i] and pa[a[i]] != pa[b[i]]:
+			return false
+	return true
+
 ## Component pairs joined across the east (side 0) or south (side 1) border of chunk (cx, cy).
 static func _border(world, cx: int, cy: int, side: int) -> Array:
+	border_calls += 1
 	var la = _labels(world, cx, cy)
 	var lb = _labels(world, cx + 1, cy) if side == 0 else _labels(world, cx, cy + 1)
 	if la.is_empty() or lb.is_empty():
@@ -432,11 +461,8 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 	_full = full
 	_lbudget = 1 << 30 if full else ORACLE_LABELS
 	var n := Defs.CHUNK_SIZE
-	var per := n / BLOCK
 	var scx := posmod(start.x, Defs.WORLD_W) / n
 	var scy := floori(float(start.y) / n)
-	var sbx := (posmod(start.x, Defs.WORLD_W) / BLOCK) % per        # the start's block inside its chunk
-	var sby := posmod(floori(float(start.y) / BLOCK), per)
 	var want := {}                     # node (chunk dx, chunk dy, label) as int -> true
 	for k: int in goals:
 		var t := Defs.key_tile(k)
@@ -450,22 +476,41 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 			want[_cnode(dcx, dcy, l)] = true
 	if want.is_empty():
 		return -1 if _short else 0
+	if _flood(world, [start], reg, want, {}) == 1:
+		return 1
+	return -1 if _short else 0
+
+## The component flood behind `connected` and `reach_area`: from the open ground at and around each start tile (the
+## first start sets the relative chunk/block frame) over chunk components inside `reg`. Returns 1 as soon as a node
+## in `want` is reached, else 0 (check `_short`); `seen` gets every node reached (_cnode ints).
+## simfix4: each chunk's cross-border neighbours per label are gathered once per flood (`_cross`), not once per node:
+## the flood used to call `_border` (two `_labels` checks + a walk over the border's pairs) 4 times per node, ~3-4 ms
+## warm for a 24-31 tile region on the laptop. Same nodes, same order.
+static func _flood(world, starts: Array, reg: Rect2i, want: Dictionary, seen: Dictionary) -> int:
+	var n := Defs.CHUNK_SIZE
+	var per := n / BLOCK
+	var s0: Vector2i = starts[0]
+	var scx := posmod(s0.x, Defs.WORLD_W) / n
+	var scy := floori(float(s0.y) / n)
+	var sbx := (posmod(s0.x, Defs.WORLD_W) / BLOCK) % per        # the first start's block inside its chunk
+	var sby := posmod(floori(float(s0.y) / BLOCK), per)
 	var open: Array = []
-	var seen := {}
-	for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-		var x := posmod(start.x + d.x, Defs.WORLD_W)
-		var y := start.y + d.y
-		if y < 0 or y >= Defs.WORLD_H:
-			continue
-		var dcx := _wrap_c(x / n - scx)
-		var dcy := y / n - scy
-		var lab = _labels(world, scx + dcx, scy + dcy)
-		if lab.is_empty():
-			continue
-		var l: int = lab[(y % n) * n + x % n]
-		if l > 0 and not seen.has(_cnode(dcx, dcy, l)):
-			seen[_cnode(dcx, dcy, l)] = true
-			open.append(Vector3i(dcx, dcy, l))
+	for st: Vector2i in starts:
+		for d: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var x := posmod(st.x + d.x, Defs.WORLD_W)
+			var y := st.y + d.y
+			if y < 0 or y >= Defs.WORLD_H:
+				continue
+			var dcx := _wrap_c(x / n - scx)
+			var dcy := y / n - scy
+			var lab = _labels(world, scx + dcx, scy + dcy)
+			if lab.is_empty():
+				continue
+			var l: int = lab[(y % n) * n + x % n]
+			if l > 0 and not seen.has(_cnode(dcx, dcy, l)):
+				seen[_cnode(dcx, dcy, l)] = true
+				open.append(Vector3i(dcx, dcy, l))
+	var cross := {}                    # chunk (dx, dy) -> `_cross` lists, this flood only
 	var i := 0
 	while i < open.size():
 		var v: Vector3i = open[i]
@@ -483,29 +528,107 @@ static func connected(world, start: Vector2i, goals: Dictionary, full: bool = fa
 					seen[nk] = true
 					open.append(Vector3i(v.x, v.y, nl))
 		# Across the chunk's four borders.
-		for side in 4:
-			var ox := v.x - (1 if side == 2 else 0)
-			var oy := v.y - (1 if side == 3 else 0)
-			var s := 0 if side == 0 or side == 2 else 1
-			var mine := 1 if side >= 2 else 0
+		var ok := (v.x + 64) * 128 + v.y + 64
+		var cr = cross.get(ok)
+		if cr == null:
+			cr = _cross(world, scx, scy, v.x, v.y, ck)
+			cross[ok] = cr
+		var lst: PackedInt32Array = cr[v.z]
+		var j := 0
+		while j < lst.size():
+			var side: int = lst[j]
+			var nl: int = lst[j + 1]
+			j += 2
 			var tx := v.x + (1 if side == 0 else (-1 if side == 2 else 0))
 			var ty := v.y + (1 if side == 1 else (-1 if side == 3 else 0))
-			var pairs := _border(world, scx + ox, scy + oy, s)
-			if pairs.is_empty():
-				continue
 			var tblk: PackedInt32Array = _lblk[_ckey(scx + tx, scy + ty)]
-			for p: Array in pairs:
-				if p[mine] != v.z:
-					continue
-				var nl: int = p[1 - mine]
-				var b: int = tblk[nl]
-				if not reg.has_point(Vector2i(tx * per + b % per - sbx, ty * per + b / per - sby)):
-					continue
-				var nk := _cnode(tx, ty, nl)
-				if not seen.has(nk):
-					seen[nk] = true
-					open.append(Vector3i(tx, ty, nl))
-	return -1 if _short else 0
+			var b: int = tblk[nl]
+			if not reg.has_point(Vector2i(tx * per + b % per - sbx, ty * per + b / per - sby)):
+				continue
+			var nk := _cnode(tx, ty, nl)
+			if not seen.has(nk):
+				seen[nk] = true
+				open.append(Vector3i(tx, ty, nl))
+	return 0
+
+## Per label of chunk (scx + dx, scy + dy) (key ck, labelled): its neighbours across the four borders as flat
+## [side, label, side, label, ...] (side 0 east, 1 south, 2 west, 3 north), in `_border`'s pair order.
+static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int) -> Array:
+	var m: int = (_adj[ck] as Array).size()
+	var out: Array = []
+	out.resize(m)
+	for l in m:
+		out[l] = PackedInt32Array()
+	for side in 4:
+		var ox := dx - (1 if side == 2 else 0)
+		var oy := dy - (1 if side == 3 else 0)
+		var s := 0 if side == 0 or side == 2 else 1
+		var mine := 1 if side >= 2 else 0
+		var pairs := _border(world, scx + ox, scy + oy, s)
+		for p: Array in pairs:
+			var a: PackedInt32Array = out[p[mine]]
+			a.append(side)
+			a.append(p[1 - mine])
+			out[p[mine]] = a
+	return out
+
+## simfix4 (gatherers): for each tile of `rect` (row-major; x may cross the seam), 1 if a colonist can stand on one of
+## its 8 neighbours on open ground joined to any of `starts` (a building's ring) inside the region of the starts and
+## the rect (`_region`: their blocks + REGION_MARGIN), else 0. The tile itself doesn't count (gather goals are its
+## neighbours, `Colony._tile_goals(p, false)`). Full labelling, so a pure function of the world (the cache only saves
+## time). Empty starts or a region over REGION_MAX: all 1 (unknown counts as reachable, the old rule).
+static func reach_area(world, starts: Array, rect: Rect2i) -> PackedByteArray:
+	var w := rect.size.x
+	var h := rect.size.y
+	var out := PackedByteArray()
+	out.resize(w * h)
+	var s0: Vector2i = starts[0] if not starts.is_empty() else Vector2i.ZERO
+	var box := {Defs.tkey(rect.position.x - 1, rect.position.y - 1): true, Defs.tkey(rect.end.x, rect.end.y): true,
+		Defs.tkey(rect.position.x - 1, rect.end.y): true, Defs.tkey(rect.end.x, rect.position.y - 1): true}
+	for st: Vector2i in starts:
+		box[Defs.tkey(st.x, st.y)] = true
+	var reg := _region(s0, box)
+	if starts.is_empty() or reg.size.x == 0:
+		out.fill(1)
+		return out
+	_sync(world)
+	_short = false
+	_full = true
+	_lbudget = 1 << 30
+	var seen := {}
+	_flood(world, starts, reg, {}, seen)
+	var n := Defs.CHUNK_SIZE
+	var scx := posmod(s0.x, Defs.WORLD_W) / n
+	var scy := floori(float(s0.y) / n)
+	var w2 := w + 2
+	var on := PackedByteArray()
+	on.resize(w2 * (h + 2))
+	var labs := {}
+	for yy in h + 2:
+		var y := rect.position.y - 1 + yy
+		if y < 0 or y >= Defs.WORLD_H:
+			continue
+		var dcy := y / n - scy
+		for xx in w2:
+			var x := posmod(rect.position.x - 1 + xx, Defs.WORLD_W)
+			var dcx := _wrap_c(x / n - scx)
+			var lk := (dcx + 64) * 128 + dcy + 64
+			var lab = labs.get(lk)
+			if lab == null:
+				lab = _labels(world, scx + dcx, scy + dcy)
+				labs[lk] = lab
+			if lab.is_empty():
+				continue
+			var l: int = lab[(y % n) * n + x % n]
+			if l > 0 and seen.has(_cnode(dcx, dcy, l)):
+				on[yy * w2 + xx] = 1
+	for yy in h:
+		for xx in w:
+			var c := (yy + 1) * w2 + xx + 1
+			if on[c - w2 - 1] + on[c - w2] + on[c - w2 + 1] + on[c - 1] + on[c + 1] + on[c + w2 - 1] + on[c + w2] \
+					+ on[c + w2 + 1] > 0:
+				out[yy * w + xx] = 1
+	return out
 
 static func _wrap_c(d: int) -> int:
 	return wrapi(d + Defs.WORLD_WIDTH_CHUNKS / 2, 0, Defs.WORLD_WIDTH_CHUNKS) - Defs.WORLD_WIDTH_CHUNKS / 2

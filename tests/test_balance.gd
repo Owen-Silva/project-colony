@@ -22,6 +22,7 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Creatures = preload("res://sim/creatures.gd")
+const Colony = preload("res://sim/colony.gd")
 const T = Defs.Terrain
 const R = Defs.Res
 
@@ -224,6 +225,7 @@ class Player extends RefCounted:
 		s.new_game(sd)
 		s.enqueue(Commands.set_difficulty(0, diff))
 		Pathfind.diag = OS.get_environment("COLONY_BALANCE_DIAG") == "1"
+		Colony.prof_on = true       # simfix4: worst steps say which part of colony.step ran long
 		_pop = s.colony.population()
 
 	## Steps the sim up to `ticks`, stopping early once metric `stop` (planks/settler/chain) is reached.
@@ -243,7 +245,7 @@ class Player extends RefCounted:
 			var pop0: int = s.colony.population()
 			var meat0: int = s.pack_count(R.MEAT)
 			var pf0 := [Pathfind.calls, Pathfind.fails, Pathfind.expanded_total, Pathfind.usec_total, s.world.gen_count,
-				Creatures.reach_usec, s.colony.buildings.size()]
+				Creatures.reach_usec, s.colony.buildings.size(), Pathfind.oracle_usec, Pathfind.relabels]
 			for f in Pathfind.fail_log:
 				_fail_cat("hero", f)
 			Pathfind.fail_log.clear()
@@ -261,6 +263,8 @@ class Player extends RefCounted:
 				worst.append({"t": s.tick - 1, "us": u3 - u2b, "paths": Pathfind.calls - pf0[0], "fails": Pathfind.fails - pf0[1],
 					"exp": Pathfind.expanded_total - pf0[2], "path_us": Pathfind.usec_total - pf0[3], "gen": s.world.gen_count - pf0[4],
 					"reach_us": Creatures.reach_usec - pf0[5], "nb": s.colony.buildings.size() - pf0[6], "night": s.is_night(),
+					"orc_us": Pathfind.oracle_usec - pf0[7], "relab": Pathfind.relabels - pf0[8], "col": Array(Colony.prof),
+					"t30": (s.tick - 1) % 30 == 0,
 					"fail_log": Pathfind.fail_log.duplicate()})
 				worst.sort_custom(func(a, b): return a.us > b.us)
 				if worst.size() > 3:

@@ -78,6 +78,8 @@ var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
 var _reach_memo := {}            # derived: placement reachability (_enclosed), cleared on building changes
+static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
+static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
 
@@ -443,11 +445,17 @@ func placement_error(kind: String, x: int, y: int) -> String:
 	# QA-1: a gatherer with nothing to gather, a farm with no soil, a site nobody can reach.
 	var d := def(kind)
 	if d.has("gather"):
-		var n := gather_tiles(kind, x, y)
-		if n == 0:
-			return "no %s in range" % GATHER_WORDS.get(kind, "resources")
+		var n := gather_tiles(kind, x, y)     # simfix4: only tiles colonists can walk to from the building count
 		if n < Defs.GATHER_MIN_TILES:   # QA-2: seed 8's woodcutter went down with 1 tree in range
-			return "only %d %s in range (needs %d)" % [n, GATHER_WORDS.get(kind, "resources"), Defs.GATHER_MIN_TILES]
+			var what: String = GATHER_WORDS.get(kind, "resources")
+			var all := gather_count(kind, x, y, false)
+			if all == 0:
+				return "no %s in range" % what
+			if n == 0:
+				return "colonists can't reach the %s in range" % what
+			if all > n:
+				return "only %d reachable %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
+			return "only %d %s in range (needs %d)" % [n, what, Defs.GATHER_MIN_TILES]
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
@@ -503,20 +511,63 @@ func place(kind: String, x: int, y: int) -> int:
 	return b.id
 
 ## Gatherable tiles (and ones regrowing into them) within a gatherer's radius if its top-left
-## were at (x, y). Read-only (the UI may call it).
+## were at (x, y) that colonists can walk to from it (simfix4). Read-only (the UI may call it).
 func gather_tiles(kind: String, x: int, y: int) -> int:
+	return gather_count(kind, x, y, true)
+
+## simfix4: the same count; `reachable_only` false counts every such tile in range, walkable or not.
+func gather_count(kind: String, x: int, y: int, reachable_only: bool) -> int:
 	var d := def(kind)
 	if not d.has("gather"):
 		return 0
 	var types: Array = d.gather
 	var sz: Vector2i = d.size
 	var c := Vector2i(posmod(x + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var r := int(d.radius)
+	var w2 := 2 * r + 1
+	var reach := _gather_reach(kind, x, y) if reachable_only else PackedByteArray()
 	var n := 0
-	for off: Vector2i in _rings(int(d.radius)):
+	for off: Vector2i in _rings(r):
 		var t: int = world.tile(c.x + off.x, c.y + off.y)
-		if types.has(t) or types.has(REGROWS_INTO.get(t, -1)):
+		if (types.has(t) or types.has(REGROWS_INTO.get(t, -1))) and (not reachable_only or reach[(off.y + r) * w2 + off.x + r] == 1):
 			n += 1
 	return n
+
+## simfix4: which tiles of a gatherer's range (top-left at (x, y)) colonists can work from ground joined to the
+## building's ring: Pathfind.reach_area over the (2r+1)^2 square round its centre (row-major, 1 = yes). Before, the
+## range counted rock across a river (seed 11's quarry at (654, 5591) had only that), placement allowed it, and each
+## worker re-ran a failing path search for every such tile each SKIP_TICKS (193 failed searches, 27 ms steps).
+## Memoised in `_reach_memo` (cleared on every building change) per world.pass_ver (terrain edits that change
+## passability: none in play today, every Colony set_tile turns open ground into open ground; tests and future
+## bridges/terraforming do).
+func _gather_reach(kind: String, x: int, y: int) -> PackedByteArray:
+	var d := def(kind)
+	var r := int(d.radius)
+	var sz: Vector2i = d.size
+	var xm := posmod(x, Defs.WORLD_W)
+	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, world.pass_ver)
+	var got = _reach_memo.get(key)
+	if got != null:
+		return got
+	if _reach_memo.size() > 4096:
+		_reach_memo.clear()
+	var starts: Array = []
+	for k in _ring_goals({"x": xm, "y": y, "w": sz.x, "h": sz.y}):
+		starts.append(Defs.key_tile(k))
+	var c := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var out := PackedByteArray()
+	if starts.is_empty():
+		out.resize((2 * r + 1) * (2 * r + 1))      # boxed in: nothing is workable
+	else:
+		out = Pathfind.reach_area(world, starts, Rect2i(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1))
+	_reach_memo[key] = out
+	return out
+
+## simfix4: a mark of the buildings standing (= of passability) for "until the world changes" memories, from saved
+## state only, so a loaded game remembers the same. Every placement brings a new last id (ids only grow) and every
+## removal lowers the count; both back to an earlier mark only when the same buildings stand again.
+func world_mark() -> int:
+	return (int(buildings.back().id) * 4096 + buildings.size()) if not buildings.is_empty() else 0
 
 ## QA-1: true if the ground around a footprint at (x, y) is a closed pocket (fewer than
 ## REACH_FLOOD_TILES tiles, 4-way flood, which equals the pathfinder's 8-way without corner
@@ -700,15 +751,28 @@ func _remove_building(b: Dictionary) -> void:
 func step(now: int) -> void:
 	tick = now
 	_paths_left = PATHS_PER_TICK
+	var t0 := 0
+	if prof_on:
+		t0 = Time.get_ticks_usec()
+		prof[0] = 0
+		prof[1] = 0
 	if now % 30 == 0:
 		_tick_regrow()
 		_tick_health()
 		_tick_ranches()
 		_tick_growth()
+		if prof_on:
+			prof[0] = Time.get_ticks_usec() - t0
 		_tick_s3()
+		if prof_on:
+			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
 	_tick_food()
+	var t1 := Time.get_ticks_usec() if prof_on else 0
 	for a in agents:
 		_tick_agent(a)
+	if prof_on:
+		prof[2] = Time.get_ticks_usec() - t1
+		prof[3] = Time.get_ticks_usec() - t0
 
 func _tick_food() -> void:
 	if agents.is_empty():
@@ -1176,27 +1240,38 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 ## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
 ## Called only when a worker found nothing (at most once per 3 s per worker).
 func _check_exhausted(b: Dictionary) -> void:
-	if int(b.get("dry", 0)) == 1 or gather_tiles(b.kind, b.x, b.y) > 0:
+	if int(b.get("dry", 0)) != 0 or gather_tiles(b.kind, b.x, b.y) > 0:
+		return
+	var what: String = GATHER_WORDS.get(b.kind, "resources")
+	var nm := String(def(b.kind).name).to_lower()
+	if gather_count(b.kind, b.x, b.y, false) > 0:
+		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
+		_event("Colonists can't reach any more %s around the %s: build a new one elsewhere." % [what, nm])
 		return
 	b["dry"] = 1
-	_event("The %s has run out of %s in range: build a new one elsewhere." % [
-		String(def(b.kind).name).to_lower(), GATHER_WORDS.get(b.kind, "resources")])
+	_event("The %s has run out of %s in range: build a new one elsewhere." % [nm, what])
 
 ## Nearest gatherable, unreserved tile around a building (fixed ring order = deterministic).
+## simfix4: tiles colonists can't walk to from the building (`_gather_reach`) are never tried; a tile whose search
+## failed anyway (a detour past the search area from where the worker stood) is skipped until the world changes
+## (`world_mark`, saved as a negative expiry), not retried every SKIP_TICKS.
 func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	var c := center(b)
 	var skip := {}
 	var keep: Array = []
+	var mark := -world_mark()
 	for e in b.skip:
-		if e[1] > tick:
+		if e[1] > tick or e[1] == mark:
 			skip[e[0]] = true
 			keep.append(e)
 	b.skip = keep
+	var reach := _gather_reach(b.kind, b.x, b.y)
+	var w2 := 2 * radius + 1
 	for off: Vector2i in _rings(radius):
 		var x := c.x + off.x
 		var y := c.y + off.y
 		var tk := Defs.tkey(x, y)
-		if reserved.has(tk) or skip.has(tk):
+		if reserved.has(tk) or skip.has(tk) or reach[(off.y + radius) * w2 + off.x + radius] == 0:
 			continue
 		if types.has(world.tile(x, y)) and not world.blocked.has(tk) and (civs == null or civs.owner_at(x, y) < 0):   # lane civs
 			return tk
@@ -1321,7 +1396,7 @@ func _go(a: Dictionary) -> void:
 		if t.k == "gather" and t.s == "go":
 			var b = building(t.b)
 			if b != null:
-				b.skip.append([t.t, tick + SKIP_TICKS])
+				b.skip.append([t.t, -world_mark()])     # simfix4: until the world changes (see _find_gather)
 		elif t.k == "haul" and t.s == "src" and int(t.from) == -2:
 			ground.mark_skip(self, t.g)            # lane hauling: nobody can reach that pile for a while
 		elif t.k == "herd" and t.s == "go":
@@ -1391,7 +1466,7 @@ func building_status(b: Dictionary) -> String:
 		if not room:
 			return "storage full"
 	if d.has("gather") and gather_tiles(b.kind, b.x, b.y) == 0:
-		return "nothing in range"
+		return "unreachable" if gather_count(b.kind, b.x, b.y, false) > 0 else "nothing in range"   # simfix4
 	if b.kind == "farm" and b.field.is_empty():
 		return "no fields"
 	return ""
