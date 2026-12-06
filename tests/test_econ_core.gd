@@ -89,6 +89,124 @@ func test_econ_fixed_largest_remainder(t) -> void:
 	var d := F.alloc_largest_remainder(1000003, PackedInt64Array([3, 0, 7, 11, 1]))
 	t.check(F.sum(d) == 1000003 and d[1] == 0, "sum preserved, zero weight gets 0")
 
+## The fast largest remainder (native sort + cut-off) == the plain rule (sort by remainder desc, ties to the lower
+## index, one unit each) on 3000 hash-generated cases incl. zero/negative weights, ties and huge totals.
+func test_econ_fixed_largest_remainder_matches_reference(t) -> void:
+	var bad := 0
+	var first := ""
+	for k in 3000:
+		var n: int = 1 + F.hash3(k, 1, 77) % 40
+		var w := PackedInt64Array()
+		for i in n:
+			var x: int = F.hash3(k, i, 78) % (7 if k % 3 == 0 else 100000)
+			w.append(x - 1 if k % 5 == 0 else x)
+		var total: int = F.hash3(k, 0, 79) % (50 if k % 2 == 0 else 1000000007)
+		var got := F.alloc_largest_remainder(total, w)
+		var want := _ref_alloc(total, w)
+		if got != want:
+			bad += 1
+			if first == "":
+				first = "total %d w %s: %s vs %s" % [total, w, got, want]
+	t.check(bad == 0, "fast largest remainder == reference in 3000 cases (%d differ; %s)" % [bad, first])
+
+static func _ref_alloc(total: int, weights: PackedInt64Array) -> PackedInt64Array:
+	var n := weights.size()
+	var out := F.zeros(n)
+	var wsum := 0
+	for x in weights:
+		wsum += maxi(0, x)
+	if wsum <= 0 or total <= 0:
+		return out
+	var rem: Array = []
+	var given := 0
+	for i in n:
+		var p: int = total * maxi(0, weights[i])
+		out[i] = p / wsum
+		given += out[i]
+		if weights[i] > 0:
+			rem.append([p % wsum, i])
+	rem.sort_custom(func(a, b) -> bool: return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for k in total - given:
+		out[rem[k][1]] += 1
+	return out
+
+## ledger.settle (one call per cleared good) == the pairwise transfer walk it replaces: same balances and flows on
+## 500 hash-generated batches, incl. an account on both sides (fallback walk) and per-buyer tags.
+func test_econ_ledger_settle_matches_transfers(t) -> void:
+	var bad := 0
+	var first := ""
+	for k in 500:
+		var a = Ledger.new()
+		var b = Ledger.new()
+		for acct in range(2, 16):
+			a.charter_grant(acct, 1000000, DE.Cause.CHARTER)
+			b.charter_grant(acct, 1000000, DE.Cause.CHARTER)
+		var buyers := PackedInt64Array()
+		var sellers := PackedInt64Array()
+		for acct in range(2, 16):
+			if F.hash3(k, acct, 90) % 3 == 0:
+				buyers.append(acct)
+			if F.hash3(k, acct, 91) % (2 if k % 4 == 0 else 3) == 0 and (k % 4 == 0 or not buyers.has(acct)):
+				sellers.append(acct)
+		if buyers.is_empty() or sellers.is_empty():
+			continue
+		var units := 1 + F.hash3(k, 0, 92) % 200
+		var bw := PackedInt64Array()
+		for i in buyers.size():
+			bw.append(F.hash3(k, i, 93) % 50)
+		var sw := PackedInt64Array()
+		for j in sellers.size():
+			sw.append(F.hash3(k, j, 94) % 50)
+		var got := F.alloc_largest_remainder(units, bw)
+		var out := F.alloc_largest_remainder(units, sw)
+		if F.sum(got) != units or F.sum(out) != units:
+			continue
+		var p := 100 + k
+		var pay := PackedInt64Array()
+		var tags := PackedInt64Array()
+		var causes := PackedInt64Array()
+		for i in buyers.size():
+			pay.append(got[i] * p)
+			tags.append(DE.Tag.SALE_B2B if i % 2 == 0 else DE.Tag.CAPEX)
+			causes.append(DE.Cause.DEMAND_UP)
+		var recv := PackedInt64Array()
+		for j in sellers.size():
+			recv.append(out[j] * p)
+		var per_buyer := k % 2 == 1
+		if per_buyer:
+			a.settle(buyers, pay, sellers, recv, -1, -1, tags, causes)
+		else:
+			a.settle(buyers, pay, sellers, recv, DE.Tag.SALE_CONSUMER, DE.Cause.DEMAND_UP)
+		var i := 0
+		var j := 0
+		var bi: int = pay[0]
+		var sj: int = recv[0]
+		while i < buyers.size() and j < sellers.size():
+			if bi == 0:
+				i += 1
+				if i < buyers.size():
+					bi = pay[i]
+				continue
+			if sj == 0:
+				j += 1
+				if j < sellers.size():
+					sj = recv[j]
+				continue
+			var amt: int = mini(bi, sj)
+			b.transfer(buyers[i], sellers[j], amt, tags[i] if per_buyer else DE.Tag.SALE_CONSUMER, DE.Cause.DEMAND_UP)
+			bi -= amt
+			sj -= amt
+		var same := true
+		for acct in range(0, 16):
+			same = same and a.bal(acct) == b.bal(acct)
+		for tg in DE.TAG_COUNT:
+			same = same and a.flow(tg, DE.PER_DAY) == b.flow(tg, DE.PER_DAY) and a.flow(tg, DE.PER_YEAR) == b.flow(tg, DE.PER_YEAR)
+		if not same:
+			bad += 1
+			if first == "":
+				first = "case %d buyers %s sellers %s" % [k, buyers, sellers]
+	t.check(bad == 0, "settle == pairwise transfers in every case (%d differ; %s)" % [bad, first])
+
 func test_econ_defs_tables(t) -> void:
 	t.check(DE.GOOD_IDS.size() == DE.G and DE.GOOD_NAMES.size() == DE.G and DE.GOOD_CHAIN.size() == DE.G
 		and DE.GOOD_SERVICE.size() == DE.G and DE.GOOD_BASE.size() == DE.G, "goods tables are G long")
@@ -273,7 +391,8 @@ func test_econ_save_roundtrip_idempotent(t) -> void:
 	var e3 = Econ.new()
 	e3.from_dict(JSON.parse_string(JSON.stringify(u.to_dict())))
 	t.check(not e3.chartered() and JSON.stringify(e3.to_dict()) == JSON.stringify({"v": 1, "chartered": false}), "unchartered round trip")
-	t.check(e2.snapshot().chartered and e2.snapshot().ind.pop == 3000, "snapshot rebuilt after load")
+	var pop_now: int = e.indicator(DE.Ind.POP)       # migration moves pop, so compare with the saved state, not 3000
+	t.check(e2.snapshot().chartered and pop_now > 0 and e2.snapshot().ind.pop == pop_now, "snapshot rebuilt after load (%d vs %d)" % [e2.snapshot().ind.pop, pop_now])
 
 ## I4: same seed and script, one run saved/loaded at day 30, identical hashes at days 30, 60, 120.
 func test_econ_determinism_with_reload(t) -> void:
