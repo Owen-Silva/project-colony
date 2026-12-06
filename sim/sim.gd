@@ -11,6 +11,7 @@ const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
+const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 
 var seed: int = 0
 var tick: int = 0
@@ -53,6 +54,7 @@ var attack_id: int = 0                    # preferred target creature (0 = neare
 var game_over: bool = false               # Hard only: every colonist dead and the hero down
 var explored := {}                        # chunk key -> true (map view)
 var creatures                             # sim/creatures.gd
+var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 
@@ -96,6 +98,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	orders = Orders.new()        # lane orders
 	colony.orders = orders
 	colony.land(hero_tile())
+	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
+	civs.setup_new(seed, world, colony.home, self)
+	colony.civs = civs
 	pack = {}
 	_reveal()
 
@@ -1095,6 +1100,7 @@ func to_dict() -> Dictionary:
 		"pack": pack.duplicate(),
 		"orders": orders.to_dict(),   # lane orders (optional on load: older saves have none)
 		"ground": colony.ground.to_dict(),   # lane hauling (optional on load: older saves have nothing on the ground)
+		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
 	}
 
 func from_dict(d: Dictionary) -> void:
@@ -1166,3 +1172,8 @@ func from_dict(d: Dictionary) -> void:
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
+	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
+	civs = Civs.new()
+	if not civs.from_save(d.get("civs"), seed, world, self):
+		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
+	colony.civs = civs

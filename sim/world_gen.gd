@@ -18,6 +18,10 @@ var _radius: float
 var _salt_cell: int
 var _salt_tile: int
 var _salt_dep: int
+## lane civs: settlement sites (chunk key -> [[cx, cy, r], ...]) clear trees/bushes/boulders; set once by
+## sim/civs/civs.gd before any of those chunks is used, read-only after (thread-safe). Empty = no civs.
+var civ_sites := {}
+const CivClear = preload("res://sim/civs/civ_clear.gd")
 
 func _init(world_seed: int) -> void:
 	seed = world_seed
@@ -62,7 +66,12 @@ func terrain_at(x: int, y: int) -> int:
 	var a := TAU * float(posmod(x, Defs.WORLD_W)) / float(Defs.WORLD_W)
 	var px := _radius * cos(a)
 	var pz := _radius * sin(a)
-	return _feature(_classify(px, pz, y, _polar_depth(px, pz)), posmod(x, Defs.WORLD_W), y)
+	var t := _feature(_classify(px, pz, y, _polar_depth(px, pz)), posmod(x, Defs.WORLD_W), y)
+	if not civ_sites.is_empty():   # lane civs: settlement clearings
+		var cs = civ_sites.get((y / Defs.CHUNK_SIZE) * Defs.WORLD_WIDTH_CHUNKS + posmod(x, Defs.WORLD_W) / Defs.CHUNK_SIZE)
+		if cs != null:
+			t = CivClear.clear_tile(t, x, y, cs, _salt_tile)
+	return t
 
 ## Tiles of one chunk, row-major (index = ly * CHUNK_SIZE + lx). cx wraps; cy must be in range.
 func generate_chunk(cx: int, cy: int) -> PackedByteArray:
@@ -86,6 +95,9 @@ func generate_chunk(cx: int, cy: int) -> PackedByteArray:
 		for lx in n:
 			out[i] = _feature(_classify(pxs[lx], pzs[lx], y, polar[lx]), x0 + lx, y)
 			i += 1
+	var cs = civ_sites.get(cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS))   # lane civs
+	if cs != null:
+		CivClear.clear_chunk(out, x0, y0, cs, _salt_tile)
 	return out
 
 ## Generated features on grass/forest: berry bushes and boulders, mostly in patches.

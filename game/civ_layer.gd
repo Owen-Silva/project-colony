@@ -1,0 +1,1236 @@
+extends Node2D
+## Other civilizations' settlements, drawn where they stand (lane civs, 2026-12-05). View only: reads
+## sim.civs (static sites, cached layouts), never writes sim state; people and smoke are cosmetic and
+## driven by view time.
+##
+## Per settlement in range (sim.civs.settlements_in_rect round the view, every REFRESH_S):
+##  - its style's art (game/art/civ_art.gd) is built once per style on a worker thread;
+##  - the chunks under its site are generated ahead, one per frame, yielding to the chunk streamer, so
+##    the first sim.civs.layout(sid) only reads cached terrain;
+##  - draws are recorded into pooled CanvasItems within a per-frame budget (budget_usec):
+##      ground   one item in THIS node (main adds it right after `objects`: above terrain + decor,
+##               under shadows and the y-sorted world): fields, roads, the plaza;
+##      rows     one y-sorted holder in `ysort` with one item per tile row (at the row's foot line, like
+##               game/object_layer.gd): buildings, walls, props, so the hero walks behind a roof and in
+##               front of a wall; plus one smoke item (z_index 1: above the roofs) redrawn at SMOKE_HZ;
+##      glow     one holder in this layer's own CanvasLayer (GLOW_LAYER, above the night grade at layer 1,
+##               under the map/HUD layers 3+): lit window glass redrawn at its daylight colour (like the
+##               grade does for the colony's windows) plus additive light pools that brighten what the
+##               grade darkened (doors, fires; aliens in their style colour). Shown only after dusk.
+##  - cosmetic walkers (pooled, CD.PEOPLE_MAX_VIEW, nearest settlements first) walk between doors,
+##    fields and the plaza along the roads (BFS over road tiles from the plaza); hidden below 0.5x.
+## Every LAYOUT_S the layout is re-asked (cached in sim.civs); a new layout.key rebuilds in the background
+## and swaps in. Settlements leaving range (LEAVE_MARGIN) are released to the pools.
+## Positions: each settlement is anchored at the unwrapped tile x of its site centre nearest the camera
+## (seam-safe), minus the floating origin (main.chunks.origin_x/y).
+
+const Defs = preload("res://sim/defs.gd")
+const CD = preload("res://sim/civs/civ_defs.gd")
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
+
+const TPX := Defs.TILE_PX
+const CHUNK := Defs.CHUNK_SIZE
+const ROW_FOOT := 26             # px below a tile row's top where its things stand (same as object_layer)
+const ENTER_MARGIN := 48         # tiles round the view: settlements start loading
+const LEAVE_MARGIN := 72         # tiles round the view: settlements further out are released (hysteresis)
+const ART_MARGIN := 192          # tiles round the view: a settlement's style art starts building (worker)
+const REFRESH_S := 0.25          # visible-set refresh
+const LAYOUT_S := 2.0            # layout re-ask (growth)
+const SMOKE_HZ := 15.0
+const VIEW_PAD := 160.0          # px round the view for culling (roofs above the foot, smoke)
+const GLOW_LAYER := 2            # CanvasLayer: above the night grade (1), under the map (3) and HUD (4+)
+const PEOPLE_MIN_ZOOM := 0.5
+const WALK_SPEED := 22.0         # px/s
+const WALK_DWELL0 := 2.0         # s at the start of a route (indoors when it starts at a door)
+const MAX_ROUTES_DOOR := 40
+const MAX_ROUTES_FIELD := 10
+const SMOKE_MAX := 40            # smoke sources per settlement
+const PUFFS := 4                 # puffs per source
+const EMIS := Color(1.18, 1.10, 0.96, 1.0)   # lit glass gain (the grade's own emissive gain)
+const WHITE := Color(1, 1, 1, 1)
+const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+enum { S_ART, S_WARM, S_LAYOUT, S_BUILD, S_LIVE }
+
+## One recorded batch of draws from one texture: [src Rect2, dst Rect2, Color] triples. `clip` = inset
+## the UVs half a texel (atlas regions: no bleeding); light quads turn it off so UV spans 0..1.
+class Batch extends Node2D:
+	var tex: Texture2D
+	var items: Array = []
+	var clip := true
+	func _draw() -> void:
+		if tex == null:
+			return
+		for it in items:
+			draw_texture_rect_region(tex, it[1], it[0], it[2], false, clip)
+
+## Chimney / fire smoke of one settlement: PUFFS rising, growing, fading puffs per source.
+class Smoke extends Node2D:
+	var pts := PackedVector2Array()
+	var ph := PackedFloat32Array()
+	var t := 0.0
+	var col := Color(0.88, 0.86, 0.84, 1.0)
+	var shade := Color(0.62, 0.62, 0.66, 1.0)
+	func _draw() -> void:
+		var n := pts.size()
+		for i in n:
+			var p: Vector2 = pts[i]
+			var f: float = ph[i]
+			for k in PUFFS:
+				var age := fposmod(t * 0.32 + f + float(k) / PUFFS, 1.0)
+				var a := (1.0 - age) * minf(age * 6.0, 1.0) * 0.62
+				if a <= 0.02:
+					continue
+				var r := roundf(1.5 + age * 4.0)
+				var c := Vector2(roundf(p.x + sin(age * 4.0 + f * 6.283) * 1.5 + age * 7.0), roundf(p.y - age * 30.0))
+				draw_circle(c + Vector2(1, 1), r, Color(shade.r, shade.g, shade.b, a * 0.8))
+				draw_circle(c, r - 0.5, Color(col.r, col.g, col.b, a))
+
+## A style's art built on a worker thread (civ_art.build_style is pure).
+class ArtJob extends RefCounted:
+	var art
+	var style := 0
+	var out := {}
+	var task := -1
+	func run() -> void:
+		out = art.build_style(style)
+
+## One settlement in range.
+class Town extends RefCounted:
+	var sid := -1
+	var style := 0
+	var sx := 0                  # site centre (wrapped tile x) and radius
+	var sy := 0
+	var r := 0
+	var ux := 0                  # unwrapped tile x of the site centre nearest the camera
+	var state := 0
+	var warm: Array = []         # chunk Vector2i (wrapped) still to generate
+	var art := {}
+	var key := -1
+	var nb := 0                  # buildings in the installed layout
+	var job = null               # pending build (Dictionary) or null
+	var ground: Batch
+	var rows: Node2D
+	var smoke: Smoke
+	var glow: Node2D
+	var emis: Batch
+	var lit: Batch
+	var fire: Batch
+	var count := 0               # draw commands installed
+	var box := Rect2()           # settlement-local px bounds of everything drawn
+	var routes: Array = []       # [PackedVector2Array pts, PackedFloat32Array cum, hide_at_start: bool, dwell_end: float]
+	var walkers: Array = []
+	var quota := 0
+	var people: Array = []       # person frame (v * 2 + f) -> [Rect2 region, Vector2 offset, Vector2 offset flipped]
+	var on := false              # on screen (with VIEW_PAD)
+	var d2 := 0.0                # squared tile distance to the camera
+	var ms := 0.0                # main-thread build time (warm + layout + nodes)
+	var warm_ms := 0.0
+	var layout_ms := 0.0
+	var layout_gen := 0          # chunks the first layout still had to generate (pre-warm misses)
+	var nodes_ms := 0.0
+	var first := true            # first build (counts as a first-sight build)
+
+## One pooled cosmetic walker. Its route's data is cached here (bind()) so the per-frame update reads
+## only typed fields.
+class Walker extends RefCounted:
+	var spr: Sprite2D
+	var town = null
+	var slot := 0
+	var route := 0
+	var phase := 0.0
+	var speed := WALK_SPEED
+	var seg := 0
+	var off := Vector2.ZERO
+	var v := 0
+	var frame := -1
+	var flip := false
+	var pos := Vector2.INF       # last position written to the sprite
+	var pts := PackedVector2Array()
+	var cum := PackedFloat32Array()
+	var n := 0
+	var walk := 0.0              # seconds one way
+	var dw1 := 0.0               # dwell at the far end (plaza / field)
+	var period := 1.0
+	var hide := false            # indoors while dwelling at the start (a door)
+	func bind(routes: Array) -> void:
+		route = route % maxi(routes.size(), 1)
+		seg = 0
+		if routes.is_empty():
+			n = 0
+			return
+		var rt: Array = routes[route]
+		pts = rt[0]
+		cum = rt[1]
+		n = pts.size()
+		hide = rt[2]
+		dw1 = rt[3]
+		walk = cum[n - 1] / speed
+		period = 2.0 * walk + WALK_DWELL0 + dw1
+
+var main                         # game/main.gd (optional: tests set the fields below directly)
+var sim
+var ysort: Node2D
+var origin_x := 0.0
+var origin_y := 0.0
+var zoom := 2.0
+var darkness := 0.0
+var budget_usec := 1500          # per-frame build budget (pre-warm chunks are ~6 ms each: one per frame, at most)
+
+# counters (bench / tests)
+var settlements_drawn := 0
+var items_drawn := 0
+var people_active := 0
+var last_build_ms := 0.0         # main-thread first-sight build of the last settlement (warm + layout + nodes)
+var worst_build_ms := 0.0
+var worst_frame_ms := 0.0        # worst single frame of this layer's work (budgeted steps)
+var builds := 0                  # first-sight builds installed
+var rebuilds := 0                # rebuilds queued because a settlement's layout.key changed (growth)
+var art_ms := {}                 # style -> worker build ms
+var chunks_warmed := 0
+
+var _art_script = null
+var _towns := {}                 # sid -> Town
+var _order: Array = []           # Towns nearest first
+var _walkers: Array = []
+var _free_walkers: Array = []
+var _pool_ground: Array = []
+var _pool_rows: Array = []
+var _pool_batches: Array = []
+var _pool_glow: Array = []
+var _glow_layer: CanvasLayer
+var _glow_root: Node2D
+var _mat_emis: ShaderMaterial
+var _mat_lit: ShaderMaterial
+var _mat_fire: ShaderMaterial
+var _white: ImageTexture
+var _vt := 0.0                   # view time (s): people, smoke
+var _refresh_t := 99.0
+var _layout_t := 0.0
+var _smoke_t := 0.0
+var _last_cam := Vector2i(1 << 30, 0)
+var _cam_t := Vector2i.ZERO      # camera centre tile (unwrapped x)
+var _view := Rect2()             # view in local px (origin applied)
+var _gen_seen := -1              # world.gen_count last frame (the streamer's generation activity)
+var _gen_skips := 0
+var _glow_s := -1.0
+var _zoom_seen := -1.0
+var _setup := false
+static var _art_jobs := {}       # style -> ArtJob in flight (shared by every layer)
+
+func _ready() -> void:
+	set_process(true)
+	_art_lib()                   # parse civ_art.gd with the game's loading, not at first sight
+
+func _setup_once() -> void:
+	if _setup:
+		return
+	_setup = true
+	_glow_layer = CanvasLayer.new()
+	_glow_layer.layer = GLOW_LAYER
+	_glow_layer.follow_viewport_enabled = true
+	_glow_layer.visible = false
+	add_child(_glow_layer)
+	_glow_root = Node2D.new()
+	_glow_layer.add_child(_glow_root)
+	var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	img.fill(Color(1, 1, 1, 1))
+	_white = ImageTexture.create_from_image(img)
+	var se := Shader.new()
+	se.code = SHADER_EMIS
+	_mat_emis = ShaderMaterial.new()
+	_mat_emis.shader = se
+	var sl := Shader.new()
+	sl.code = SHADER_LIGHT
+	_mat_lit = ShaderMaterial.new()
+	_mat_lit.shader = sl
+	_mat_lit.set_shader_parameter("flicker", 0.03)
+	_mat_fire = ShaderMaterial.new()
+	_mat_fire.shader = sl
+	_mat_fire.set_shader_parameter("flicker", 0.14)
+	for i in CD.PEOPLE_MAX_VIEW:
+		var w := Walker.new()
+		_walkers.append(w)
+		_free_walkers.append(w)
+
+## Lit window glass at its daylight colour (the grade's emissive path for the colony's windows): the
+## vertex colour is the gain, alpha x strength the blend.
+const SHADER_EMIS := """shader_type canvas_item;
+uniform float strength = 0.0;
+varying vec4 v_col;
+void vertex() { v_col = COLOR; }
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	COLOR = vec4(c.rgb * v_col.rgb, c.a * v_col.a * strength);
+}
+"""
+
+## Additive light pool over a quad: brightens what is under it (the graded screen, so dark gaps stay
+## dark: light, not a sticker) plus a little of the light's own colour at the core. Vertex colour = light
+## colour (rgb) and strength (a); UV 0..1 over the quad = radial falloff.
+const SHADER_LIGHT := """shader_type canvas_item;
+render_mode blend_add;
+uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
+uniform float strength = 0.0;
+uniform float flicker = 0.0;
+varying vec4 v_col;
+varying vec2 v_world;
+void vertex() {
+	v_col = COLOR;
+	v_world = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
+}
+void fragment() {
+	float d = length(UV * 2.0 - 1.0);
+	float a = 1.0 - smoothstep(0.0, 1.0, d);   // broad, soft edge: no rim at the quad
+	float f = 1.0 + flicker * (sin(TIME * 11.0 + v_world.x * 0.004) * 0.5 + sin(TIME * 17.3 + v_world.y * 0.005) * 0.5);
+	float s = v_col.a * strength * f;
+	vec3 scr = texture(screen_tex, SCREEN_UV).rgb;
+	COLOR = vec4((scr * v_col.rgb * 1.5 * a + v_col.rgb * a * a * a * 0.25) * s, 1.0);
+}
+"""
+
+# --- Frame ------------------------------------------------------------------------------------------
+
+## Pull what main knows (sim, y-sort parent, floating origin, zoom, night darkness).
+func _pull() -> void:
+	if main == null:
+		return
+	sim = main.sim
+	if ysort == null:
+		ysort = main.ysort
+	zoom = main.zoom
+	if main.night != null:
+		darkness = main.night.darkness
+	var ox: float = main.chunks.origin_x
+	var oy: float = main.chunks.origin_y
+	if ox != origin_x or oy != origin_y:
+		set_origin(ox, oy)
+
+## Per frame (main calls it next to chunks.update_view): camera centre in unwrapped world px + the view
+## size in world px.
+func update_view(cam_ux: float, cam_y: float, vp: Vector2, delta: float) -> void:
+	_setup_once()
+	_pull()
+	if sim == null or sim.civs == null or ysort == null:
+		return
+	var t0 := Time.get_ticks_usec()
+	if not sim.paused:
+		_vt += delta
+	_cam_t = Vector2i(floori(cam_ux / TPX), floori(cam_y / TPX))
+	_view = Rect2(cam_ux - vp.x * 0.5 - origin_x, cam_y - vp.y * 0.5 - origin_y, vp.x, vp.y).grow(VIEW_PAD)
+	_refresh_t += delta
+	_layout_t += delta
+	var moved := absi(_cam_t.x - _last_cam.x) >= CHUNK or absi(_cam_t.y - _last_cam.y) >= CHUNK
+	if _refresh_t >= REFRESH_S or moved:
+		_refresh_t = 0.0
+		_refresh(vp)
+	if _layout_t >= LAYOUT_S:
+		_layout_t = 0.0
+		_reask()
+	_work(t0)
+	_cull()
+	_update_walkers()
+	_smoke_t += delta
+	if _smoke_t >= 1.0 / SMOKE_HZ:
+		_smoke_t = 0.0
+		for tw: Town in _order:
+			if tw.on and tw.smoke != null and not tw.smoke.pts.is_empty():
+				tw.smoke.t = _vt
+				tw.smoke.queue_redraw()
+	_update_glow()
+	worst_frame_ms = maxf(worst_frame_ms, (Time.get_ticks_usec() - t0) / 1000.0)
+
+func _process(_d: float) -> void:
+	# Under the map / title main stops calling update_view and hides the world: hide our CanvasLayer too.
+	if _glow_layer != null and _glow_layer.visible and not is_visible_in_tree():
+		_glow_layer.visible = false
+
+func set_origin(ox: float, oy: float) -> void:
+	origin_x = ox
+	origin_y = oy
+	for tw: Town in _order:
+		_place(tw)
+
+func _anchor(tw: Town) -> Vector2:
+	return Vector2(float(tw.ux * TPX) - origin_x, float(tw.sy * TPX) - origin_y)
+
+func _place(tw: Town) -> void:
+	var p := _anchor(tw)
+	if tw.ground != null:
+		tw.ground.position = p
+	if tw.rows != null:
+		tw.rows.position = p
+	if tw.glow != null:
+		tw.glow.position = p
+
+# --- Visible set ------------------------------------------------------------------------------------
+
+func _refresh(vp: Vector2) -> void:
+	_last_cam = _cam_t
+	var civs = sim.civs
+	var vw := int(ceil(vp.x / TPX)) + 2
+	var vh := int(ceil(vp.y / TPX)) + 2
+	var x0 := _cam_t.x - vw / 2
+	var y0 := _cam_t.y - vh / 2
+	var keep := {}
+	for sid in civs.settlements_in_rect(x0 - LEAVE_MARGIN, y0 - LEAVE_MARGIN, mini(vw + 2 * LEAVE_MARGIN, Defs.WORLD_W), vh + 2 * LEAVE_MARGIN):
+		keep[sid] = true
+	for sid in _towns.keys():
+		if not keep.has(sid):
+			_release(_towns[sid])
+	for sid in civs.settlements_in_rect(x0 - ART_MARGIN, y0 - ART_MARGIN, mini(vw + 2 * ART_MARGIN, Defs.WORLD_W), vh + 2 * ART_MARGIN):
+		_request_art(int(civs.civs[civs.sets[sid].civ].style))
+	for sid in civs.settlements_in_rect(x0 - ENTER_MARGIN, y0 - ENTER_MARGIN, mini(vw + 2 * ENTER_MARGIN, Defs.WORLD_W), vh + 2 * ENTER_MARGIN):
+		if not _towns.has(sid):
+			_add(sid)
+	# anchors (nearest copy to the camera), distances, order
+	for tw: Town in _order:
+		var ux: int = _cam_t.x + Defs.wrap_dx(tw.sx, posmod(_cam_t.x, Defs.WORLD_W))
+		if ux != tw.ux:
+			tw.ux = ux
+			_place(tw)
+		var dx := float(tw.ux - _cam_t.x)
+		var dy := float(tw.sy - _cam_t.y)
+		tw.d2 = dx * dx + dy * dy
+	_order.sort_custom(func(a: Town, b: Town): return a.d2 < b.d2)
+	_assign_people()
+
+func _add(sid: int) -> void:
+	var s: Dictionary = sim.civs.sets[sid]
+	var tw := Town.new()
+	tw.sid = sid
+	tw.sx = int(s.x)
+	tw.sy = int(s.y)
+	tw.r = int(s.r)
+	tw.style = int(sim.civs.civs[s.civ].style)
+	tw.ux = _cam_t.x + Defs.wrap_dx(tw.sx, posmod(_cam_t.x, Defs.WORLD_W))
+	# chunks under the site (+1 tile), generated ahead of the first layout
+	var r := tw.r + 1
+	var world = sim.world
+	for cy in range(maxi(floori(float(tw.sy - r) / CHUNK), 0), mini(floori(float(tw.sy + r) / CHUNK), Defs.WORLD_HEIGHT_CHUNKS - 1) + 1):
+		for cx in range(floori(float(tw.sx - r) / CHUNK), floori(float(tw.sx + r) / CHUNK) + 1):
+			var wcx := posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+			if not world.has_chunk(wcx, cy):
+				tw.warm.append(Vector2i(wcx, cy))
+	tw.state = S_ART
+	_towns[sid] = tw
+	_order.append(tw)
+	_request_art(tw.style)
+
+func _release(tw: Town) -> void:
+	_towns.erase(tw.sid)
+	_order.erase(tw)
+	for w: Walker in tw.walkers:
+		_free_walker(w)
+	tw.walkers.clear()
+	_clear_nodes(tw)
+	if tw.ground != null:
+		tw.ground.visible = false
+		tw.ground.tex = null
+		_pool_ground.append(tw.ground)
+		tw.ground = null
+	if tw.rows != null:
+		tw.rows.visible = false
+		tw.smoke.pts = PackedVector2Array()
+		tw.smoke.ph = PackedFloat32Array()
+		tw.smoke.queue_redraw()
+		_pool_rows.append([tw.rows, tw.smoke])
+		tw.rows = null
+		tw.smoke = null
+	if tw.glow != null:
+		tw.glow.visible = false
+		_pool_glow.append([tw.glow, tw.emis, tw.lit, tw.fire])
+		tw.glow = null
+	tw.job = null
+
+## Drop everything (new world / load).
+func reset() -> void:
+	for tw: Town in _order.duplicate():
+		_release(tw)
+	_towns.clear()
+	_order.clear()
+	_refresh_t = 99.0
+	_last_cam = Vector2i(1 << 30, 0)
+	settlements_drawn = 0
+	items_drawn = 0
+
+# --- Art ------------------------------------------------------------------------------------------------
+
+func _art_lib():
+	if _art_script == null and ResourceLoader.exists(CIV_ART):
+		_art_script = load(CIV_ART)
+	return _art_script
+
+func _request_art(style: int) -> void:
+	var lib = _art_lib()
+	if lib == null or lib._cache.has(style) or _art_jobs.has(style):
+		return
+	var j := ArtJob.new()
+	j.art = lib
+	j.style = style
+	j.task = WorkerThreadPool.add_task(j.run, false, "civ art")
+	_art_jobs[style] = j
+
+## The style's art when ready ({} while its worker build runs).
+func _art_ready(style: int) -> Dictionary:
+	var lib = _art_lib()
+	if lib == null:
+		return {}
+	if lib._cache.has(style):
+		return lib._cache[style]
+	var j: ArtJob = _art_jobs.get(style)
+	if j == null:
+		_request_art(style)
+		return {}
+	if not WorkerThreadPool.is_task_completed(j.task):
+		return {}
+	WorkerThreadPool.wait_for_task_completion(j.task)
+	_art_jobs.erase(style)
+	var d: Dictionary = j.out
+	if d.is_empty() or not d.has("image"):
+		return {}
+	d["tex"] = ImageTexture.create_from_image(d["image"])
+	art_ms[style] = d.get("ms", 0.0)
+	lib._cache[style] = d
+	return d
+
+## Block until every requested style is built (tests, screenshots).
+func _art_wait() -> void:
+	for style in _art_jobs.keys():
+		var j: ArtJob = _art_jobs[style]
+		WorkerThreadPool.wait_for_task_completion(j.task)
+		j.task = -1
+		var d: Dictionary = j.out
+		_art_jobs.erase(style)
+		if not d.is_empty():
+			d["tex"] = ImageTexture.create_from_image(d["image"])
+			art_ms[style] = d.get("ms", 0.0)
+			_art_lib()._cache[style] = d
+
+# --- Work (budgeted) ------------------------------------------------------------------------------------
+
+## One step at a time, nearest settlement first, until the budget is spent. Generating a chunk (~6 ms)
+## or a first layout (1-15 ms once warm) is one indivisible step: at most one per frame, never in a frame
+## that already spent time here, and chunk warming waits while the streamer generates.
+func _work(t_frame: int) -> void:
+	var world = sim.world
+	var gen_now: int = world.gen_count
+	var streamer_busy := _gen_seen >= 0 and gen_now != _gen_seen
+	var heavy_done := false
+	for tw: Town in _order:
+		if Time.get_ticks_usec() - t_frame >= budget_usec:
+			break
+		var t1 := Time.get_ticks_usec()
+		match tw.state:
+			S_ART, S_WARM:
+				if tw.art.is_empty():
+					tw.art = _art_ready(tw.style)
+				if not tw.warm.is_empty():
+					if heavy_done or (streamer_busy and _gen_skips < 3):
+						_gen_skips += 1
+						continue
+					_gen_skips = 0
+					var k: Vector2i = tw.warm.pop_back()
+					if not world.has_chunk(k.x, k.y):
+						world.get_chunk(k.x, k.y)
+						chunks_warmed += 1
+						heavy_done = true
+					tw.warm_ms += (Time.get_ticks_usec() - t1) / 1000.0
+					continue
+				if tw.art.is_empty():
+					continue
+				tw.state = S_LAYOUT
+				continue
+			S_LAYOUT:
+				if heavy_done:
+					continue
+				var g0: int = world.gen_count
+				var lay: Dictionary = sim.civs.layout(tw.sid)
+				tw.layout_ms += (Time.get_ticks_usec() - t1) / 1000.0
+				tw.layout_gen += world.gen_count - g0
+				heavy_done = true
+				if lay.is_empty():
+					tw.state = S_LIVE
+					continue
+				tw.key = int(lay.key)
+				tw.job = _new_job(lay)
+				tw.state = S_BUILD
+			S_BUILD, S_LIVE:
+				if tw.job == null:
+					continue
+				var done := _step_job(tw, t_frame)
+				tw.nodes_ms += (Time.get_ticks_usec() - t1) / 1000.0
+				if done:
+					_install(tw)
+					if tw.first:
+						tw.first = false
+						tw.ms = tw.warm_ms + tw.layout_ms + tw.nodes_ms
+						last_build_ms = tw.ms
+						worst_build_ms = maxf(worst_build_ms, tw.ms)
+						builds += 1
+					tw.state = S_LIVE
+					_assign_people()
+	_gen_seen = world.gen_count
+
+## Finish every pending step now (tests, screenshots).
+func flush() -> void:
+	_setup_once()
+	_pull()
+	_art_wait()
+	var guard := 0
+	while pending() > 0 and guard < 100000:
+		guard += 1
+		_gen_seen = -1
+		var saved := budget_usec
+		budget_usec = 1 << 30
+		for tw: Town in _order:
+			match tw.state:
+				S_ART, S_WARM:
+					if tw.art.is_empty():
+						tw.art = _art_ready(tw.style)
+					var t1 := Time.get_ticks_usec()
+					while not tw.warm.is_empty():
+						var k: Vector2i = tw.warm.pop_back()
+						if not sim.world.has_chunk(k.x, k.y):
+							sim.world.get_chunk(k.x, k.y)
+							chunks_warmed += 1
+					tw.warm_ms += (Time.get_ticks_usec() - t1) / 1000.0
+					if tw.art.is_empty():
+						_art_wait()
+						tw.art = _art_ready(tw.style)
+						if tw.art.is_empty():
+							tw.state = S_LIVE      # no art (civ_art missing): nothing to draw
+							continue
+					tw.state = S_LAYOUT
+		_work(Time.get_ticks_usec())
+		budget_usec = saved
+	_cull()
+	_assign_people()
+
+## Settlements still loading or rebuilding.
+func pending() -> int:
+	var n := 0
+	for tw: Town in _order:
+		if tw.state != S_LIVE or tw.job != null:
+			n += 1
+	return n
+
+## Re-ask the layout of every built settlement (cached in sim.civs: cheap unless it grew).
+func _reask() -> void:
+	for tw: Town in _order:
+		if tw.state != S_LIVE or tw.job != null or tw.art.is_empty():
+			continue
+		var lay: Dictionary = sim.civs.layout(tw.sid)
+		if not lay.is_empty() and int(lay.key) != tw.key:
+			tw.key = int(lay.key)
+			tw.job = _new_job(lay)
+			rebuilds += 1
+
+# --- Build jobs ---------------------------------------------------------------------------------------
+
+func _new_job(lay: Dictionary) -> Dictionary:
+	return {"lay": lay, "phase": 0, "i": 0, "ground": [], "rows": {}, "emis": [], "lit": [], "fire": [],
+		"smoke": PackedVector2Array(), "sph": PackedFloat32Array(), "box": Rect2(), "boxed": false,
+		"roads": {}, "walls": {}, "doors": [], "par": {}, "q": [], "qh": 0, "routes": [], "count": 0}
+
+func _local(tw: Town, tx: int, ty: int) -> Vector2i:
+	return Vector2i(Defs.wrap_dx(tx, tw.sx), ty - tw.sy)
+
+## Run one settlement's build job until the frame budget is spent. True when finished.
+func _step_job(tw: Town, t_frame: int) -> bool:
+	var job: Dictionary = tw.job
+	var lay: Dictionary = job.lay
+	var sprites: Dictionary = tw.art.sprites
+	while true:
+		if Time.get_ticks_usec() - t_frame >= budget_usec:
+			return false
+		var i: int = job.i
+		match int(job.phase):
+			0:   # fields (4x3 tiles each)
+				if i >= lay.fields.size():
+					_next(job)
+					continue
+				var f: Array = lay.fields[i]
+				var sp: Dictionary = sprites.get("ground/field/%d" % clampi(int(f[2]), 0, 2), {})
+				if not sp.is_empty():
+					var l := _local(tw, int(f[0]), int(f[1]))
+					for yy in CD.FIELD_SIZE.y:
+						for xx in CD.FIELD_SIZE.x:
+							_ground(job, sp, Vector2((l.x + xx) * TPX, (l.y + yy) * TPX))
+				job.i = i + 1
+			1:   # roads (a slice per step)
+				var roads: Array = lay.roads
+				if i >= roads.size():
+					_next(job)
+					continue
+				var sp2: Dictionary = sprites.get("ground/road2" if int(lay.tech) >= 3 else "ground/road", {}) if lay.get("roads_drawn", true) else {}   # camps: walk routes only
+				var e := mini(i + 32, roads.size())
+				for j in range(i, e):
+					var rd: Array = roads[j]
+					var l2 := _local(tw, int(rd[0]), int(rd[1]))
+					job.roads[l2] = true
+					if not sp2.is_empty():
+						_ground(job, sp2, Vector2(l2 * TPX))
+				job.i = e
+			2:   # plaza
+				var pz: Array = lay.get("plaza", [])
+				if pz.size() >= 4:
+					var sp3: Dictionary = sprites.get("ground/plaza", {}) if lay.get("plaza_paved", true) else {}
+					var l3 := _local(tw, int(pz[0]), int(pz[1]))
+					for yy in int(pz[3]):
+						for xx in int(pz[2]):
+							var pt := Vector2i(l3.x + xx, l3.y + yy)
+							job.roads[pt] = true
+							job.par[pt] = pt
+							job.q.append(pt)
+							if not sp3.is_empty():
+								_ground(job, sp3, Vector2(pt * TPX))
+				_next(job)
+			3:   # walls (one tile each; posts join their neighbours' halves)
+				var walls: Array = lay.walls
+				var wk := int(lay.get("wall_kind", 0))
+				if walls.is_empty() or wk <= 0:
+					_next(job)
+					continue
+				if i == 0 and job.walls.is_empty():
+					for w: Array in walls:
+						job.walls[_local(tw, int(w[0]), int(w[1]))] = String(w[2])
+				if i >= walls.size():
+					_next(job)
+					continue
+				var e2 := mini(i + 24, walls.size())
+				for j in range(i, e2):
+					_wall(tw, job, walls[j], wk)
+				job.i = e2
+			4:   # buildings
+				if i >= lay.buildings.size():
+					_next(job)
+					continue
+				_building(tw, job, lay.buildings[i], int(lay.tech))
+				job.i = i + 1
+			5:   # props
+				if i >= lay.props.size():
+					_next(job)
+					continue
+				_prop(tw, job, lay.props[i])
+				job.i = i + 1
+			6:   # BFS over the road tiles from the plaza (walker routes)
+				var q: Array = job.q
+				var par: Dictionary = job.par
+				var roads2: Dictionary = job.roads
+				var qh: int = job.qh
+				var e3 := mini(qh + 64, q.size())
+				while qh < e3:
+					var c: Vector2i = q[qh]
+					qh += 1
+					for d: Vector2i in DIRS:
+						var n := c + d
+						if roads2.has(n) and not par.has(n):
+							par[n] = c
+							q.append(n)
+				job.qh = qh
+				if qh >= q.size():
+					_next(job)
+			7:   # routes: doors and fields to the plaza
+				var doors: Array = job.doors
+				var nd := mini(doors.size(), MAX_ROUTES_DOOR)
+				var nf := mini(lay.fields.size(), MAX_ROUTES_FIELD)
+				if i >= nd + nf:
+					_next(job)
+					continue
+				if i < nd:
+					_route_door(tw, job, doors[i])
+				else:
+					_route_field(tw, job, lay.fields[i - nd])
+				job.i = i + 1
+			_:
+				return true
+	return true
+
+func _next(job: Dictionary) -> void:
+	job.phase = int(job.phase) + 1
+	job.i = 0
+
+func _grow_box(job: Dictionary, r: Rect2) -> void:
+	if not job.boxed:
+		job.box = r
+		job.boxed = true
+	else:
+		job.box = (job.box as Rect2).merge(r)
+
+func _ground(job: Dictionary, sp: Dictionary, tl: Vector2) -> void:
+	var rect: Rect2i = sp.rect
+	var dst := Rect2(tl, Vector2(TPX, TPX))
+	job.ground.append([Rect2(Vector2(rect.position), Vector2(TPX, TPX)), dst, WHITE])
+	job.count += 1
+	_grow_box(job, dst)
+
+## One standing sprite sorted at the foot line `fy` (settlement-local px; a tile row's is
+## row * TPX + ROW_FOOT): recorded relative to that line, one batch per distinct line.
+func _stand(job: Dictionary, fy: int, src: Rect2, dst: Rect2) -> void:
+	var rr = job.rows.get(fy)
+	if rr == null:
+		rr = []
+		job.rows[fy] = rr
+	rr.append([src, Rect2(dst.position - Vector2(0, fy), dst.size), WHITE])
+	job.count += 1
+	_grow_box(job, dst)
+
+func _sprite(job: Dictionary, row: int, sp: Dictionary, foot: Vector2, fy_add: int = 0) -> Rect2:
+	var rect: Rect2i = sp.rect
+	var dst := Rect2(foot - Vector2(sp.origin), Vector2(rect.size))
+	_stand(job, row * TPX + ROW_FOOT + fy_add, Rect2(rect), dst)
+	return dst
+
+func _wall(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
+	var sprites: Dictionary = tw.art.sprites
+	var l := _local(tw, int(w[0]), int(w[1]))
+	var part := String(w[2])
+	var foot := Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX)
+	var base := "wall/%d/" % wk
+	if part == "post":
+		var walls: Dictionary = job.walls
+		var sh: Dictionary = sprites.get(base + "h", {})
+		if not sh.is_empty():
+			var rect: Rect2i = sh.rect
+			var o: Vector2 = Vector2(sh.origin)
+			var half := rect.size.x / 2
+			if walls.has(l + Vector2i(-1, 0)):
+				_stand(job, l.y * TPX + ROW_FOOT, Rect2(Vector2(rect.position), Vector2(half, rect.size.y)), Rect2(foot - o, Vector2(half, rect.size.y)))
+			if walls.has(l + Vector2i(1, 0)):
+				_stand(job, l.y * TPX + ROW_FOOT, Rect2(Vector2(rect.position.x + half, rect.position.y), Vector2(rect.size.x - half, rect.size.y)),
+					Rect2(foot - o + Vector2(half, 0), Vector2(rect.size.x - half, rect.size.y)))
+		if walls.has(l + Vector2i(0, 1)):
+			var sv: Dictionary = sprites.get(base + "v", {})
+			if not sv.is_empty():
+				_sprite(job, l.y, sv, foot)
+			# the v tile below raises its top over this post's front face: sort the post just after it
+			var spp: Dictionary = sprites.get(base + "post", {})
+			if not spp.is_empty():
+				_sprite(job, l.y + 1, spp, foot, 1)
+			return
+	var sp: Dictionary = sprites.get(base + part, {})
+	if not sp.is_empty():
+		_sprite(job, l.y, sp, foot)
+
+func _building(tw: Town, job: Dictionary, b: Array, tech: int) -> void:
+	var role := String(b[0])
+	var sp: Dictionary = tw.art.sprites.get("%s/%d" % [role, tech], {})
+	var sz: Vector2i = CD.ROLE_SIZE.get(role, Vector2i(2, 2))
+	var l := _local(tw, int(b[1]), int(b[2]))
+	var foot := Vector2((l.x + sz.x * 0.5) * TPX, (l.y + sz.y) * TPX)
+	job.doors.append([foot, Vector2i(l.x + sz.x / 2, l.y + sz.y)])
+	if sp.is_empty():
+		return
+	var dst := _sprite(job, l.y + sz.y - 1, sp, foot)
+	_lights_of(tw, job, sp, dst, foot)
+
+func _prop(tw: Town, job: Dictionary, p: Array) -> void:
+	var sp: Dictionary = tw.art.sprites.get("prop/" + String(p[0]), {})
+	if sp.is_empty():
+		return
+	var l := _local(tw, int(p[1]), int(p[2]))
+	var foot := Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX)
+	var dst := _sprite(job, l.y, sp, foot)
+	_lights_of(tw, job, sp, dst, Vector2.INF)
+
+## Night glow of one placed sprite: lit glass (emissive redraw + halo), a pool at the door when it has
+## windows, flickering pools at its fires; smoke sources.
+func _lights_of(tw: Town, job: Dictionary, sp: Dictionary, dst: Rect2, door: Vector2) -> void:
+	var rect: Rect2i = sp.rect
+	var col := _light_col(tw.style)
+	var wins: Array = sp.get("windows", [])
+	for w: Rect2i in wins:
+		var wd := Rect2(dst.position + Vector2(w.position), Vector2(w.size))
+		job.emis.append([Rect2(Vector2(rect.position + w.position), Vector2(w.size)), wd, EMIS])
+		var hr := maxf(w.size.x, w.size.y) * 0.5 + 7.0
+		job.lit.append([Rect2(0, 0, 1, 1), Rect2(wd.get_center() - Vector2(hr, hr), Vector2(hr, hr) * 2.0), Color(col.r, col.g, col.b, 0.5)])
+	if not wins.is_empty() and door != Vector2.INF:
+		var pr := 2.6 * TPX
+		job.lit.append([Rect2(0, 0, 1, 1), Rect2(door + Vector2(0, 4) - Vector2(pr, pr), Vector2(pr, pr) * 2.0), Color(col.r, col.g, col.b, 0.55)])
+	for lp: Vector2i in sp.get("lights", []):
+		var c := dst.position + Vector2(lp)
+		var fr := 4.0 * TPX
+		job.fire.append([Rect2(0, 0, 1, 1), Rect2(c - Vector2(fr, fr), Vector2(fr, fr) * 2.0), Color(col.r, col.g, col.b, 1.0)])
+		# the fire's own pixels glow too
+		var fe := Rect2i(lp - Vector2i(5, 7), Vector2i(10, 9)).intersection(Rect2i(Vector2i.ZERO, rect.size))
+		if fe.has_area():
+			job.emis.append([Rect2(Vector2(rect.position + fe.position), Vector2(fe.size)), Rect2(dst.position + Vector2(fe.position), Vector2(fe.size)), EMIS])
+	var smoke: PackedVector2Array = job.smoke
+	for s: Vector2i in sp.get("smoke", []):
+		if smoke.size() >= SMOKE_MAX:
+			break
+		var p := dst.position + Vector2(s)
+		smoke.append(p)
+		job.sph.append(float(Px.hash3(int(p.x), int(p.y), tw.sid) & 0xffff) / 65535.0)
+		_grow_box(job, Rect2(p - Vector2(8, 40), Vector2(24, 44)))
+
+func _light_col(style: int) -> Color:
+	var st: Dictionary = CD.STYLES[clampi(style, 0, CD.STYLES.size() - 1)]
+	if st.species == "alien":
+		var c := Color.hex((int(st.map) << 8) | 0xff)
+		return c.lerp(Color(1, 1, 1, 1), 0.25)
+	return P.GLOW
+
+## Route from a building's door to the plaza along the roads (straight when no road reaches it).
+func _route_door(_tw: Town, job: Dictionary, door: Array) -> void:
+	var foot: Vector2 = door[0]
+	var dt: Vector2i = door[1]
+	var start = _road_near(job, [dt, dt + Vector2i(0, 1), dt + Vector2i(-1, 0), dt + Vector2i(1, 0), dt + Vector2i(-1, 1),
+		dt + Vector2i(1, 1), dt + Vector2i(0, 2), dt + Vector2i(-1, -1), dt + Vector2i(1, -1)])
+	var pts := PackedVector2Array()
+	pts.append(foot + Vector2(0, 3))
+	_path_to_plaza(job, start, pts)
+	_add_route(job, pts, true, 2.5)
+
+## Route from a field to the plaza: walkers tend the field a while, then go back.
+func _route_field(tw: Town, job: Dictionary, f: Array) -> void:
+	var l := _local(tw, int(f[0]), int(f[1]))
+	var ring: Array = []
+	for xx in range(-1, CD.FIELD_SIZE.x + 1):
+		ring.append(Vector2i(l.x + xx, l.y - 1))
+		ring.append(Vector2i(l.x + xx, l.y + CD.FIELD_SIZE.y))
+	for yy in CD.FIELD_SIZE.y:
+		ring.append(Vector2i(l.x - 1, l.y + yy))
+		ring.append(Vector2i(l.x + CD.FIELD_SIZE.x, l.y + yy))
+	var start = _road_near(job, ring)
+	var h := Px.hash3(l.x, l.y, tw.sid)
+	var pts := PackedVector2Array()
+	pts.append(Vector2((l.x + 0.5 + (h % 3)) * TPX, (l.y + 0.6 + ((h >> 3) % 2)) * TPX))
+	_path_to_plaza(job, start, pts)
+	_add_route(job, pts, false, 6.0)
+
+func _road_near(job: Dictionary, cands: Array):
+	var par: Dictionary = job.par
+	for c: Vector2i in cands:
+		if par.has(c):
+			return c
+	return null
+
+func _path_to_plaza(job: Dictionary, start, pts: PackedVector2Array) -> void:
+	var par: Dictionary = job.par
+	if start == null:
+		var pz: Array = job.lay.get("plaza", [])
+		if pz.size() >= 4:
+			var l: Vector2i = job.q[0] if not job.q.is_empty() else Vector2i.ZERO
+			pts.append(Vector2((l.x + 1.5) * TPX, (l.y + 1.5) * TPX))
+		else:
+			pts.append(Vector2(TPX * 0.5, TPX * 1.2))
+		return
+	var c: Vector2i = start
+	var guard := 0
+	while guard < 400:
+		guard += 1
+		var p := Vector2((c.x + 0.5) * TPX, (c.y + 0.6) * TPX)
+		var n := pts.size()
+		# keep turns only: drop the middle of three collinear points
+		if n >= 2 and _collinear(pts[n - 2], pts[n - 1], p):
+			pts[n - 1] = p
+		else:
+			pts.append(p)
+		var nx: Vector2i = par[c]
+		if nx == c:
+			break
+		c = nx
+
+static func _collinear(a: Vector2, b: Vector2, c: Vector2) -> bool:
+	return (absf(a.x - b.x) < 0.01 and absf(b.x - c.x) < 0.01) or (absf(a.y - b.y) < 0.01 and absf(b.y - c.y) < 0.01)
+
+func _add_route(job: Dictionary, pts: PackedVector2Array, hide_start: bool, dwell_end: float) -> void:
+	if pts.size() < 2:
+		return
+	var cum := PackedFloat32Array()
+	cum.resize(pts.size())
+	var acc := 0.0
+	for k in range(1, pts.size()):
+		acc += pts[k].distance_to(pts[k - 1])
+		cum[k] = acc
+	if acc < 8.0:
+		return
+	job.routes.append([pts, cum, hide_start, dwell_end])
+
+# --- Install / release nodes ----------------------------------------------------------------------------
+
+func _take_batch(tex: Texture2D) -> Batch:
+	var b: Batch = _pool_batches.pop_back() if not _pool_batches.is_empty() else null
+	if b == null:
+		b = Batch.new()
+	b.tex = tex
+	b.visible = true
+	return b
+
+## Swap a finished job's draws into the settlement's nodes (created / taken from the pools on first use).
+func _install(tw: Town) -> void:
+	var job: Dictionary = tw.job
+	tw.job = null
+	var tex: Texture2D = tw.art.tex
+	_clear_nodes(tw)
+	if tw.ground == null:
+		tw.ground = _pool_ground.pop_back() if not _pool_ground.is_empty() else null
+		if tw.ground == null:
+			tw.ground = Batch.new()
+			add_child(tw.ground)
+	tw.ground.tex = tex
+	tw.ground.visible = true
+	tw.ground.items = job.ground
+	tw.ground.queue_redraw()
+	if tw.rows == null:
+		var pr: Array = _pool_rows.pop_back() if not _pool_rows.is_empty() else []
+		if pr.is_empty():
+			tw.rows = Node2D.new()
+			tw.rows.y_sort_enabled = true
+			ysort.add_child(tw.rows)
+			tw.smoke = Smoke.new()
+			tw.smoke.z_index = 1
+			tw.rows.add_child(tw.smoke)
+		else:
+			tw.rows = pr[0]
+			tw.smoke = pr[1]
+	tw.rows.visible = true
+	for fy: int in job.rows:
+		var b := _take_batch(tex)
+		b.position = Vector2(0, fy)
+		b.items = job.rows[fy]
+		tw.rows.add_child(b)
+		b.queue_redraw()
+	tw.smoke.pts = job.smoke
+	tw.smoke.ph = job.sph
+	var st: Dictionary = CD.STYLES[clampi(tw.style, 0, CD.STYLES.size() - 1)]
+	if st.species == "alien":
+		var ac := Color.hex((int(st.map) << 8) | 0xff)
+		tw.smoke.col = Color(0.86, 0.84, 0.84).lerp(ac, 0.3)
+		tw.smoke.shade = tw.smoke.col.darkened(0.3)
+	else:
+		tw.smoke.col = Color(0.88, 0.86, 0.84)
+		tw.smoke.shade = Color(0.62, 0.62, 0.66)
+	tw.smoke.queue_redraw()
+	if tw.glow == null:
+		var pg: Array = _pool_glow.pop_back() if not _pool_glow.is_empty() else []
+		if pg.is_empty():
+			tw.glow = Node2D.new()
+			_glow_root.add_child(tw.glow)
+			tw.lit = Batch.new()
+			tw.lit.material = _mat_lit
+			tw.lit.clip = false
+			tw.glow.add_child(tw.lit)
+			tw.fire = Batch.new()
+			tw.fire.material = _mat_fire
+			tw.fire.clip = false
+			tw.glow.add_child(tw.fire)
+			tw.emis = Batch.new()
+			tw.emis.material = _mat_emis
+			tw.glow.add_child(tw.emis)
+		else:
+			tw.glow = pg[0]
+			tw.emis = pg[1]
+			tw.lit = pg[2]
+			tw.fire = pg[3]
+	tw.glow.visible = true
+	tw.emis.tex = tex
+	tw.emis.items = job.emis
+	tw.lit.tex = _white
+	tw.lit.items = job.lit
+	tw.fire.tex = _white
+	tw.fire.items = job.fire
+	for b2: Batch in [tw.emis, tw.lit, tw.fire]:
+		b2.queue_redraw()
+	tw.box = (job.box as Rect2).grow(8.0)
+	tw.count = int(job.count) + job.emis.size() + job.lit.size() + job.fire.size()
+	tw.nb = job.lay.buildings.size()
+	tw.routes = job.routes
+	if tw.people.is_empty():
+		for k in 6:
+			var ps: Dictionary = tw.art.sprites.get("person/%d/%d" % [k / 2, k % 2], {})
+			if ps.is_empty():
+				tw.people.append([Rect2(), Vector2.ZERO, Vector2.ZERO])
+				continue
+			var pr: Rect2i = ps.rect
+			var po: Vector2i = ps.origin
+			tw.people.append([Rect2(pr), Vector2(-po.x, -po.y), Vector2(-(pr.size.x - po.x), -po.y)])
+	for w: Walker in tw.walkers:
+		w.bind(tw.routes)
+	if tw.routes.is_empty():
+		for w: Walker in tw.walkers:
+			_free_walker(w)
+		tw.walkers.clear()
+	_place(tw)
+
+func _clear_nodes(tw: Town) -> void:
+	tw.count = 0
+	if tw.ground != null:
+		tw.ground.items = []
+		tw.ground.queue_redraw()
+	if tw.rows != null:
+		for c in tw.rows.get_children():
+			if c is Batch:
+				(c as Batch).items = []
+				tw.rows.remove_child(c)
+				_pool_batches.append(c)
+	if tw.glow != null:
+		for b: Batch in [tw.emis, tw.lit, tw.fire]:
+			b.items = []
+			b.queue_redraw()
+
+## Pooled batches are out of the tree: free them with the layer.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for b in _pool_batches:
+			if is_instance_valid(b):
+				b.free()
+		_pool_batches.clear()
+		for w: Walker in _walkers:
+			w.town = null                # walker <-> town references form a cycle: break it
+			if w.spr != null and is_instance_valid(w.spr) and w.spr.get_parent() == null:
+				w.spr.free()
+		for tw: Town in _order:
+			tw.walkers.clear()
+
+# --- Culling, glow ----------------------------------------------------------------------------------------
+
+func _cull() -> void:
+	settlements_drawn = 0
+	items_drawn = 0
+	for tw: Town in _order:
+		if tw.count > 0:
+			settlements_drawn += 1
+			items_drawn += tw.count
+		var on := false
+		if tw.state == S_LIVE or tw.ground != null:
+			var a := _anchor(tw)
+			on = _view.intersects(Rect2(a + tw.box.position, tw.box.size))
+		tw.on = on
+		if tw.ground != null:
+			tw.ground.visible = on
+		if tw.rows != null:
+			tw.rows.visible = on
+		if tw.glow != null:
+			tw.glow.visible = on
+
+func _update_glow() -> void:
+	var s := smoothstep(0.05, 0.5, darkness)
+	var show := s > 0.005 and is_visible_in_tree()
+	if _glow_layer.visible != show:
+		_glow_layer.visible = show
+	if not show:
+		return
+	if absf(s - _glow_s) > 0.002:
+		_glow_s = s
+		_mat_emis.set_shader_parameter("strength", s)
+		_mat_lit.set_shader_parameter("strength", s)
+		_mat_fire.set_shader_parameter("strength", s)
+	if zoom != _zoom_seen:
+		_zoom_seen = zoom
+		_glow_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+# --- People -------------------------------------------------------------------------------------------------
+
+## Walker quotas: nearest settlements first, PEOPLE_PER_BUILDING_PCT of their buildings, CD.PEOPLE_MAX_VIEW in all.
+func _assign_people() -> void:
+	if _walkers.is_empty():
+		return
+	var left := CD.PEOPLE_MAX_VIEW
+	for tw: Town in _order:
+		var q := 0
+		if tw.state == S_LIVE and not tw.routes.is_empty():
+			q = mini(maxi(2, (tw.nb * CD.PEOPLE_PER_BUILDING_PCT + 99) / 100), left)
+		tw.quota = q
+		left -= q
+		while tw.walkers.size() > q:
+			_free_walker(tw.walkers.pop_back())
+	for tw: Town in _order:
+		while tw.walkers.size() < tw.quota and not _free_walkers.is_empty():
+			var w: Walker = _free_walkers.pop_back()
+			var slot := tw.walkers.size()
+			var h := Px.hash3(tw.sid, slot, 4111)
+			w.town = tw
+			w.route = h % tw.routes.size()
+			w.phase = float(h % 997) / 10.0
+			w.speed = WALK_SPEED * (0.8 + float((h >> 10) % 40) / 100.0)
+			w.v = (h >> 6) % 3
+			w.off = Vector2(float((h >> 12) % 7) - 3.0, float((h >> 15) % 5) - 2.0)
+			w.slot = slot
+			w.frame = -1
+			w.pos = Vector2.INF
+			w.bind(tw.routes)
+			if w.spr == null:
+				w.spr = Sprite2D.new()
+				w.spr.centered = false
+				w.spr.region_enabled = true
+				ysort.add_child(w.spr)
+			elif w.spr.get_parent() == null:
+				ysort.add_child(w.spr)
+			w.spr.texture = tw.art.tex
+			w.spr.visible = false
+			tw.walkers.append(w)
+
+func _free_walker(w: Walker) -> void:
+	w.town = null
+	if w.spr != null:
+		w.spr.visible = false
+	_free_walkers.append(w)
+
+func _update_walkers() -> void:
+	people_active = 0
+	var show := zoom >= PEOPLE_MIN_ZOOM
+	for tw: Town in _order:
+		if tw.walkers.is_empty():
+			continue
+		if not show or not tw.on or tw.routes.is_empty():
+			for w: Walker in tw.walkers:
+				if w.spr.visible:
+					w.spr.visible = false
+			continue
+		var a := _anchor(tw)
+		var people: Array = tw.people
+		for w: Walker in tw.walkers:
+			var n := w.n
+			if n < 2:
+				continue
+			var u := fposmod(_vt + w.phase, w.period)
+			var s := 0.0
+			var dir := 0
+			var walk := w.walk
+			if u < WALK_DWELL0:
+				if w.hide:
+					if w.spr.visible:
+						w.spr.visible = false      # indoors
+					continue
+			elif u < WALK_DWELL0 + walk:
+				s = (u - WALK_DWELL0) * w.speed
+				dir = 1
+			elif u < WALK_DWELL0 + walk + w.dw1:
+				s = walk * w.speed
+			else:
+				s = (w.period - u) * w.speed
+				dir = -1
+			var cum := w.cum
+			var g := clampi(w.seg, 0, n - 2)
+			while g < n - 2 and cum[g + 1] < s:
+				g += 1
+			while g > 0 and cum[g] > s:
+				g -= 1
+			w.seg = g
+			var p0 := w.pts[g]
+			var p1 := w.pts[g + 1]
+			var p := p0.lerp(p1, clampf((s - cum[g]) / maxf(cum[g + 1] - cum[g], 0.001), 0.0, 1.0))
+			var flip := w.flip
+			if dir != 0:
+				var dx := (p1.x - p0.x) * dir
+				if absf(dx) > 0.5:
+					flip = dx < 0.0
+			var frame := (int(_vt * 6.0 + w.phase) & 1) if dir != 0 else 0
+			if frame != w.frame or flip != w.flip or not w.spr.visible:
+				var pf: Array = people[w.v * 2 + frame]
+				w.spr.region_rect = pf[0]
+				w.spr.flip_h = flip
+				w.spr.offset = pf[2] if flip else pf[1]
+				w.frame = frame
+				w.flip = flip
+				w.spr.visible = true
+			var np := (a + p + w.off).round()
+			if np != w.pos:
+				w.pos = np
+				w.spr.position = np
+			people_active += 1

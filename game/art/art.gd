@@ -20,6 +20,8 @@ const RECIPES := [
 	"res://game/art/recipes/industry.gd",
 	"res://game/art/recipes/industry_fx.gd",
 	"res://game/art/haul_art.gd",
+	# lane breakfx: chips, dust, leaves, logs, rubble, cracks + axe notches (needs plants.gd first)
+	"res://game/art/break_art.gd",
 ]
 
 ## Kinds merged without art yet (empty since phase 2 drew stage 2). tests/test_art.gd fails for any

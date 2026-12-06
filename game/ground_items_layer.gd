@@ -80,8 +80,8 @@ var syncs := 0                        # pile sync passes (view / ground changes)
 var scans := 0                        # carrier scans (one per sim tick)
 var worst_build_ms := 0.0
 
-## main: game/main.gd after its world layers exist. Adds this node just above the object layer's flat decor
-## (pile shadows under every y-sorted thing); pile rows and carriers go into main.ysort.
+## main: game/main.gd after its world layers exist. Adds this node just below main.ysort, above the flat decor
+## layers (pile shadows under every y-sorted thing); pile rows and carriers go into main.ysort.
 func setup(m) -> void:
 	main = m
 	ysort = m.ysort
@@ -91,7 +91,7 @@ func setup(m) -> void:
 	if consts.has("WALK_HB"):
 		_hb = consts["WALK_HB"]
 	m.world_root.add_child(self)
-	m.world_root.move_child(self, m.objects.get_index() + 1)
+	m.world_root.move_child(self, m.ysort.get_index())   # just under the y-sorted world (the civ layer keeps objects + 1)
 
 func _r(name: String) -> Array:
 	var r = _rec.get(name)
