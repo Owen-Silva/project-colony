@@ -129,8 +129,12 @@ func morale_tick(u: int, secs: int) -> void:
 							# every term is >= 0 (a standing row has hp > 0): once own reaches foe, `foe > own` below
 							# is false whatever the rest adds, so the rest is not summed
 							if own < foe:
-								var cd := cdmax[o]
-								own += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
+								var hv := hp[o]
+								if strh[o] != hv:     # (hp >> 10) x dmg x TPS / max(cd, 1), cached per hp (units.gd)
+									var cd := cdmax[o]
+									strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+									strh[o] = hv
+								own += strv[o] * CTR[cls[o] * AD.CLS_COUNT + fcl] / 100
 								if own >= foe and friends >= fcap:
 									stop = true
 									break
@@ -140,8 +144,12 @@ func morale_tick(u: int, secs: int) -> void:
 									stop = true
 									break
 						else:
-							var cd := cdmax[o]
-							foe += (hp[o] >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1) * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
+							var hv := hp[o]
+							if strh[o] != hv:
+								var cd := cdmax[o]
+								strv[o] = (hv >> 10) * dmg[o] * AD.TPS / (cd if cd > 1 else 1)
+								strh[o] = hv
+							foe += strv[o] * CTR[cls[o] * AD.CLS_COUNT + cu] / 100
 							foe_near = true
 							if d2 < cbest or (d2 == cbest and o < cf):
 								cbest = d2

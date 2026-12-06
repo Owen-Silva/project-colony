@@ -36,6 +36,10 @@ var hpf := PackedInt32Array()       # damage remainder, 1/1024 milli-hp (so rema
 var hpmax := PackedInt32Array()     # milli-hp
 var arm := PackedInt32Array()
 var dmg := PackedInt32Array()       # whole hp per hit
+## Derived (never saved): a row's morale strength (hp >> 10) x dmg x TPS / max(cd, 1), valid while hp == strh
+## (dmg and cdmax are fixed for a row's life; alloc invalidates, a load starts empty, hp > 0 never matches 0).
+var strv := PackedInt64Array()
+var strh := PackedInt32Array()
 var cdmax := PackedInt32Array()     # ticks between hits
 var rng := PackedInt32Array()       # reach in SUB
 var pen := PackedInt32Array()
@@ -88,6 +92,8 @@ func _grow(want: int) -> void:
 	for f in FIELDS:
 		var a: PackedInt32Array = get(f)
 		a.resize(c)
+	strv.resize(c)
+	strh.resize(c)
 	cap = c
 
 ## A fresh row for `kind` (index into ArmyDefs.UNITS) at SUB position (px, py). Lowest free id first.
@@ -102,6 +108,7 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 		_grow(n)
 	var row: Dictionary = AD.UNITS[k]
 	kind[u] = k; faction[u] = fac; squad[u] = -1; cls[u] = int(row.cls); flags[u] = int(row.flags)
+	strh[u] = -1
 	dom[u] = AD.Domain.LAND
 	x[u] = px; y[u] = py; gx[u] = px; gy[u] = py; face[u] = 0
 	hpmax[u] = int(row.hp) * AD.MILLI; hp[u] = hpmax[u]; hpf[u] = 0
@@ -183,6 +190,8 @@ func rows_from_dict(d: Dictionary) -> void:
 	free_ids = PackedInt32Array()
 	for f in FIELDS:
 		set(f, PackedInt32Array())
+	strv = PackedInt64Array()
+	strh = PackedInt32Array()
 	var hn := int(d.get("n", 0))
 	_grow(maxi(hn, 1))
 	n = hn
