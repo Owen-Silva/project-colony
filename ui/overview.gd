@@ -7,9 +7,13 @@ const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
+const FIT_MARGIN := 4             # art px kept clear above and below the panel (and above the menu bar)
+const MIN_BODY := 80              # art px of cards the body scroll keeps on a very short screen
+const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls inside its card)
 
 var root: Control
 var panel: PanelContainer
@@ -17,13 +21,17 @@ var clock_label: Label
 var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
 var _bld_grid: GridContainer
+var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
+var body: ScrollContainer        # the card row: all of it when it fits above the menu bar, else it scrolls
+var _cards: Control
+var _fit_key := ""
 var _open := false
 
 func _init() -> void:
 	layer = 8
 	root = Control.new()
 	root.name = "OverviewRoot"
-	GameTheme.apply(root)
+	GameTheme.apply(root).rescaled.connect(func(_s): _fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
@@ -54,9 +62,15 @@ func _init() -> void:
 	clock_label = _label(top, "", 20)
 	clock_label.add_theme_color_override("font_color", AMBER)
 
+	body = ScrollContainer.new()
+	body.name = "Body"
+	body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	col.add_child(body)
 	var cards := HBoxContainer.new()
+	_cards = cards
 	GameTheme.set_sep(cards, 6)
-	col.add_child(cards)
+	body.add_child(cards)
 	var left := VBoxContainer.new()
 	GameTheme.set_sep(left, 6)
 	cards.add_child(left)
@@ -70,6 +84,9 @@ func _init() -> void:
 	var around := _card(left, "Around you")
 	for k in ["Grazers", "Night stalkers"]:
 		values[k] = _kv(around, k)
+	var game := _card(left, "Game")          # QA V-2: in the short left column (the middle one ran off a 720p screen)
+	for k in ["Difficulty", "Speed"]:
+		values[k] = _kv(game, k)
 
 	var mid := VBoxContainer.new()
 	GameTheme.set_sep(mid, 6)
@@ -83,7 +100,7 @@ func _init() -> void:
 	for r in Defs.RES_COUNT:
 		var h := HBoxContainer.new()
 		GameTheme.set_sep(h, 3)
-		GameTheme.set_min(h, (Vector2(140, 0)) / 2.0)
+		GameTheme.set_min(h, (Vector2(150, 0)) / 2.0)   # room for 5-digit stock (the sandbox) beside the name
 		sg.add_child(h)
 		var ic := TextureRect.new()
 		ic.texture = Inventory.good_icon(r)
@@ -97,19 +114,27 @@ func _init() -> void:
 		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		_stock.append(v)
 	values["Stored"] = _kv(stock, "Stored")
-	var game := _card(mid, "Game")
-	for k in ["Difficulty", "Speed"]:
-		values[k] = _kv(game, k)
 	mid.add_child(preload("res://ui/families_panel.gd").new())   # lane families: the Families card (refreshes itself)
 
 	var bcard := _card(cards, "Buildings")
+	bld_scroll = ScrollContainer.new()
+	bld_scroll.name = "BuildingsScroll"
+	bld_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	bld_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	bld_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL     # as tall as the card row; the list scrolls inside
+	GameTheme.set_min(bld_scroll, Vector2(0, MIN_BUILDINGS))
+	bcard.add_child(bld_scroll)
 	_bld_grid = GridContainer.new()
 	_bld_grid.columns = 4
 	_bld_grid.add_theme_constant_override("h_separation", 14)
 	_bld_grid.add_theme_constant_override("v_separation", 5)
-	bcard.add_child(_bld_grid)
+	bld_scroll.add_child(_bld_grid)
 	_label(col, "Tab or Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
 	root.visible = false
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	_fit()
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -117,6 +142,7 @@ func open(sim) -> void:
 	_open = true
 	root.visible = true
 	refresh(sim)
+	_fit()
 
 func close() -> void:
 	if not _open:
@@ -166,6 +192,7 @@ func refresh(sim) -> void:
 	_put("Difficulty", String(Defs.DIFFICULTY_NAMES[d]) if d >= 0 and d < Defs.DIFFICULTY_NAMES.size() else str(d))
 	_put("Speed", ("%dx" % int(sim.speed)) + ("  (paused)" if bool(sim.paused) else ""))
 	_fill_buildings(c)
+	_fit()
 
 ## kind -> [built, sites, workers, worker cap] for every kind present.
 static func building_counts(colony) -> Dictionary:
@@ -208,6 +235,27 @@ func _fill_buildings(colony) -> void:
 		_num("%d / %d" % [row[2], row[3]] if row[3] > 0 else "-")
 	if not any:
 		_label(_bld_grid, "Nothing built yet", 16)
+
+## QA V-2: keep the panel on screen above the menu bar at every size: the root stops at the bar's reserve (as
+## GameMenuBar.fit_above) and the card row gets the height the rest of the panel leaves (all of it when it fits, else
+## it scrolls). Scrollbars are themed like the inventory's. Cheap when nothing changed (refresh calls it).
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var reserve := GameMenuBar.reserve_px(vp)
+	var want := _cards.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - body.custom_minimum_size.y
+	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	if key == _fit_key:
+		return
+	_fit_key = key
+	root.offset_bottom = -reserve
+	for sc: ScrollContainer in [body, bld_scroll]:
+		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
+	body.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_BODY * k), want)))
 
 func _num(text: String) -> void:
 	var l := _label(_bld_grid, text, 17)
