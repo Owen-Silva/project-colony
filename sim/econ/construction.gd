@@ -1,71 +1,393 @@
 extends "res://sim/econ/econ_module.gd"
-## L3 (firms) owns this file. STUB from L1: binding signatures, a project list, trivial work.
-## Construction projects (model 7.3): private builds, contract builds and in-house builds, paid builder-hours (CONSTR)
-## plus materials; hourly progress limited by the colony's construction capacity.
+## L3 (firms) owns this file.
+## Construction projects (model 7.3): private builds, expansions, contract builds. Work unit: one "constr" good unit =
+## one builder-hour. A project needs work_h builder-hours plus materials [[good, units]]; its payer (the owner, or the
+## contractor of an assigned contract build) buys both through market.bid(..., CAT_CONSTRUCTION) (tag CAPEX). Every
+## hour (slot 4): fills of last hour's bids are taken and shared in pid order, crews work, progress is capped by the
+## share of materials on site, finished projects call back their owner (firms.on_project_done) and the host
+## (econ_place), then new bids go out first-in first-out against the colony's builder capacity.
+##
+## BOOTSTRAP (no builder firm yet). The charter town has no private firms at all, so nobody sells "constr". While the
+## colony has no ACTIVE builder firm, a founding project (owner = a BUILDING firm) is built by the firm's own in-house
+## crew: post() calls firms.set_crew(fid, n) with n = ceil(work_h / (CREW_DAYS x CREW_H_PER_DAY)) capped at CREW_MAX;
+## the crew are ordinary hires (labour board, builder class mix) that the firm pays in its daily slice (the wages are
+## capex). Each crew worker adds CREW_H_PER_DAY builder-hours a day. The first builder firm builds itself the same way.
+## A project that started with a crew keeps it to the end; once a builder firm is ACTIVE, new projects buy constr.
+## Expansions and government projects never use crews: their bids stay in the market (a shortage of "constr"), which
+## is exactly the signal entry reads to found the first builder.
+## Materials the colony cannot supply at all (no offer and no sales for MAKE_DO_H hours) are replaced by their value in
+## extra builder-hours ("make do"), so a town with no sawmill can still build.
+## A firm-owned project with no progress for STALL_D days is cancelled (CREDIT_TIGHT when the payer cannot pay a single
+## builder-hour, else SHORTAGE); the owner unwinds it (firms.on_project_failed).
 
-var projects: Array = []             # Dictionaries in pid order: {pid, owner, kind, cell, work_h, done_h, materials, approved, state}
+const Market = preload("res://sim/econ/market.gd")
+
+# --- tunables (move to defs_econ)
+const BUILD_H_MULT := 6              # builder-hours per DE.SECTORS build_h hour
+const MAT_VALUE_BP := 6000           # materials value = 60 % of the labour value at base prices
+const CREW_DAYS := 6                 # an in-house crew aims to finish in about this many days
+const CREW_H_PER_DAY := 6            # builder-hours one crew worker adds per day
+const CREW_MAX := 60
+const BID_SPREAD_H := 36             # a project bids at most work_h / 36 + 1 builder-hours per hour
+const SHORT_BID_DIV := 4             # beyond the colony's capacity a project still bids a quarter of its hourly need
+const MAT_EVERY_H := 12              # materials are (re)bid at the start and every 12 h
+const MAKE_DO_H := 24
+const STALL_D := 8
+const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
+const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
+## Material mix by zone (value shares, bp).
+const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
+	[["planks", 4000], ["cut_stone", 3000], ["iron", 3000]], [["planks", 7000], ["cut_stone", 3000]]]
+
+## Dictionaries in pid order: {pid, owner, kind, cell, work_h, done_mh (milli builder-hours), mats [[g, need, got, bid]],
+## approved, state ("queued" | "active" | "done" | "cancelled"), contractor (-1), spent (mills), h0, crew, bid_c,
+## last_h (last progress hour), end_h, made (builder-hours that replaced missing materials)}.
+var projects: Array = []
 var next_pid := 0
+var crew_h_last := 0                 # builder-hours the crews added last hour
+
+var _bp := PackedInt64Array()        # base prices (static, cached)
+var _cg := -1                        # "constr" good
+var _si_builder := -1
+var _mcache := {}                    # si * 1000 + level multiple -> materials list (lookup only, static)
 
 func reset() -> void:
 	projects = []
 	next_pid = 0
+	crew_h_last = 0
+	if _bp.is_empty():
+		_bp = Market.base_prices(DE.WAGE_LAB_START)
+		_cg = DE.good("constr")
+		_si_builder = DE.sector("builder")
 
-## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid.
+## Queue a project for account owner_acct. materials = [[good, qty], ...]. Returns pid. Auto-approved; the player may
+## refuse it within APPROVE_WINDOW (approve(pid, false)).
 func post(owner_acct: int, kind: String, cell: int, work_hours: int, materials: Array) -> int:
+	var e = econ()
 	var pid := next_pid
 	next_pid += 1
-	projects.append({"pid": pid, "owner": owner_acct, "kind": kind, "cell": cell, "work_h": maxi(0, work_hours),
-		"done_h": 0, "materials": materials.duplicate(true), "approved": true, "state": "queued"})
+	var mats: Array = []
+	for mt in materials:
+		var g := int(mt[0])
+		var q := int(mt[1])
+		if g >= 0 and g < DE.G and q > 0:
+			mats.append([g, q, 0, 0])
+	var p := {"pid": pid, "owner": owner_acct, "kind": kind, "cell": cell, "work_h": maxi(0, work_hours),
+		"done_mh": 0, "mats": mats, "approved": true, "state": "queued", "contractor": -1, "spent": 0, "h0": e.h,
+		"crew": 0, "bid_c": 0, "last_h": e.h, "end_h": -1, "made": 0}
+	projects.append(p)
+	# Bootstrap: a founding project with no builder firm in the colony gets an in-house crew.
+	if owner_acct >= DE.ACC_FIRM:
+		var fid := owner_acct - DE.ACC_FIRM
+		if e.firms.status_of(fid) == DE.FS_BUILDING and e.firms.active_in(_si_builder) == 0:
+			var n: int = clampi((maxi(1, work_hours) + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
+			p["crew"] = n
+			e.firms.set_crew(fid, n)
 	return pid
 
-## Builder-hours available this hour across the colony. STUB: 0.
+## Builder-hours still to do on projects worked by in-house crews (entry reads it as latent demand for builders).
+func crew_backlog_h() -> int:
+	var t := 0
+	for p in projects:
+		if _live(p) and int(p.crew) > 0:
+			t += maxi(0, int(p.work_h) - int(p.done_mh) / 1000)
+	return t
+
+## Builder-hours available this hour across the colony: constr on offer + what the crews did last hour.
 func capacity_h() -> int:
-	return 0
+	return econ().market.supply(_cg) + crew_h_last
 
 func status(pid: int) -> Dictionary:
-	for p in projects:
-		if int(p.pid) == pid:
-			return p.duplicate(true)
-	return {}
+	var p = _find(pid)
+	if p == null:
+		return {}
+	var d: Dictionary = p.duplicate(true)
+	d["progress_bp"] = F.ratio_bp(int(p.done_mh), maxi(1, int(p.work_h) * 1000))
+	d["materials_bp"] = _mat_frac(p)
+	return d
 
 func approve(pid: int, yes: bool) -> void:
+	var p = _find(pid)
+	if p == null or (p.state != "queued" and p.state != "active"):
+		return
+	if yes:
+		p.approved = true
+	else:
+		cancel(pid, DE.Cause.PLAYER)
+
+func _find(pid: int):
 	for p in projects:
 		if int(p.pid) == pid:
-			p.approved = yes
+			return p
+	return null
 
-## Slot 4 every hour. STUB: no progress.
-func work_hour(_h: int) -> void:
-	pass
+func _payer(p: Dictionary) -> int:
+	return DE.ACC_FIRM + int(p.contractor) if int(p.contractor) >= 0 else int(p.owner)
+
+func _live(p: Dictionary) -> bool:
+	return p.state == "queued" or p.state == "active"
+
+## Share of the materials (by base value) on site, bp. No materials = BP.
+func _mat_frac(p: Dictionary) -> int:
+	var need := 0
+	var got := 0
+	for mt in p.mats:
+		var v: int = _bp[int(mt[0])]
+		need += int(mt[1]) * v
+		got += mini(int(mt[2]), int(mt[1])) * v
+	return DE.BP if need <= 0 else got * DE.BP / need
+
+## Slot 4 every hour.
+func work_hour(h: int) -> void:
+	crew_h_last = 0
+	if projects.is_empty():
+		return
+	var e = econ()
+	var m = e.market
+	var fm = e.firms
+	var pc: int = maxi(1, m.prices[_cg])
+	var prune := false
+	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid.
+	var payers := PackedInt64Array()
+	for p in projects:
+		if not _live(p):
+			if h - int(p.end_h) >= KEEP_DONE_H:
+				prune = true
+			continue
+		var py := _payer(p)
+		if payers.has(py):
+			continue
+		payers.append(py)
+		_take_fills(e, py, h)
+	if prune:
+		var keep: Array = []
+		for p in projects:
+			if _live(p) or h - int(p.end_h) < KEEP_DONE_H:
+				keep.append(p)
+		projects = keep
+	# (2)-(4) Crews and contractors work; progress is capped by materials; finished projects close.
+	var mat_turn := false
+	for p in projects:
+		if not _live(p):
+			continue
+		var before: int = int(p.done_mh)
+		var cap_mh: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
+		var own := int(p.owner)
+		if int(p.crew) > 0 and own >= DE.ACC_FIRM and fm.status_of(own - DE.ACC_FIRM) == DE.FS_BUILDING:
+			var w := 0
+			for c in DE.WORK_CLS:
+				w += e.labor.workers_at(own, c)
+			var add: int = w * CREW_H_PER_DAY * 1000 / DE.HOURS_PER_DAY
+			p.done_mh = mini(cap_mh, before + add)
+			crew_h_last += (int(p.done_mh) - before) / 1000
+		elif int(p.contractor) >= 0 and before < cap_mh:
+			var want_h: int = mini((cap_mh - before + 999) / 1000, int(p.work_h) / BID_SPREAD_H + 1)
+			var got: int = fm.deliver(int(p.contractor), want_h)
+			p.done_mh = mini(cap_mh, before + got * 1000)
+		if int(p.done_mh) > before:
+			p.last_h = h
+			p.state = "active"
+		if (h - int(p.h0)) % MAT_EVERY_H == 0:
+			mat_turn = true
+		if int(p.done_mh) >= int(p.work_h) * 1000 and _mat_frac(p) >= DE.BP:
+			_finish(e, p, h)
+	# (5) New bids, first in first out: up to the colony's builder capacity, then a quarter of the need.
+	var cap: int = m.supply(_cg) + fm.sector_rate_h(_si_builder)
+	var committed := {}
+	for p in projects:
+		if not _live(p) or not bool(p.approved):
+			continue
+		var py := _payer(p)
+		if int(p.crew) == 0 and int(p.contractor) < 0:
+			var top_mh: int = int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP
+			var need_h: int = (top_mh - int(p.done_mh) + 999) / 1000
+			if need_h > 0:
+				var want: int = mini(need_h, int(p.work_h) / BID_SPREAD_H + 1)
+				if py != DE.ACC_GOV:
+					var cash: int = e.ledger.bal(py) - int(committed.get(py, 0))
+					want = mini(want, maxi(0, cash) / pc)
+				var q := 0
+				if cap > 0:
+					q = mini(want, cap)
+					cap -= q
+				elif want > 0:
+					q = maxi(1, want / SHORT_BID_DIV)
+				if q > 0:
+					m.bid(py, _cg, q, DE.CAT_CONSTRUCTION)
+					p.bid_c = q
+					committed[py] = int(committed.get(py, 0)) + q * pc
+		if mat_turn and (h - int(p.h0)) % MAT_EVERY_H == 0:
+			_materials(e, p, py, h)
+	# (7) Stalled firm projects are dropped.
+	for p in projects:
+		if not _live(p) or int(p.owner) < DE.ACC_FIRM:
+			continue
+		if h - int(p.last_h) >= STALL_D * DE.HOURS_PER_DAY:
+			var py := _payer(p)
+			cancel(int(p.pid), DE.Cause.CREDIT_TIGHT if e.ledger.bal(py) < pc else DE.Cause.SHORTAGE)
+
+func _take_fills(e, py: int, _h: int) -> void:
+	var m = e.market
+	var goods := PackedInt64Array()
+	for p in projects:
+		if not _live(p) or _payer(p) != py:
+			continue
+		if int(p.bid_c) > 0 and not goods.has(_cg):
+			goods.append(_cg)
+		for mt in p.mats:
+			if int(mt[3]) > 0 and not goods.has(int(mt[0])):
+				goods.append(int(mt[0]))
+	for g in goods:
+		var x: int = m.take_filled(py, g)
+		var pr: int = m.prices[g]
+		if x > 0 and py >= DE.ACC_FIRM:
+			e.firms.note_capex(py - DE.ACC_FIRM, x * pr)
+		for p in projects:
+			if not _live(p) or _payer(p) != py:
+				continue
+			if g == _cg:
+				var y: int = mini(x, int(p.bid_c))
+				p.bid_c = 0
+				if y > 0:
+					x -= y
+					p.done_mh = int(p.done_mh) + y * 1000
+					p.spent = int(p.spent) + y * pr
+			for mt in p.mats:
+				if int(mt[0]) != g or int(mt[3]) <= 0:
+					continue
+				var y2: int = mini(x, int(mt[3]))
+				mt[3] = 0
+				if y2 > 0:
+					x -= y2
+					mt[2] = int(mt[2]) + y2
+					p.spent = int(p.spent) + y2 * pr
+
+## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
+func _materials(e, p: Dictionary, py: int, h: int) -> void:
+	var m = e.market
+	var pc: int = maxi(1, m.prices[_cg])
+	for mt in p.mats:
+		var g: int = int(mt[0])
+		var miss: int = int(mt[1]) - int(mt[2])
+		if miss <= 0:
+			continue
+		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and m.sales_ema[g] == 0:
+			var extra: int = (miss * m.prices[g] + pc - 1) / pc
+			mt[1] = int(mt[2])
+			p.work_h = int(p.work_h) + extra
+			p.made = int(p.made) + extra
+			var own := int(p.owner)
+			if int(p.crew) > 0 and own >= DE.ACC_FIRM:
+				var left_h: int = int(p.work_h) - int(p.done_mh) / 1000
+				var n: int = clampi((left_h + CREW_DAYS * CREW_H_PER_DAY - 1) / (CREW_DAYS * CREW_H_PER_DAY), 1, CREW_MAX)
+				if n > int(p.crew):
+					p.crew = n
+					e.firms.set_crew(own - DE.ACC_FIRM, n)
+			continue
+		m.bid(py, g, miss, DE.CAT_CONSTRUCTION)
+		mt[3] = miss
+
+func _finish(e, p: Dictionary, h: int) -> void:
+	p.state = "done"
+	p.end_h = h
+	p.bid_c = 0
+	var own := int(p.owner)
+	if own >= DE.ACC_FIRM:
+		e.firms.on_project_done(own - DE.ACC_FIRM, int(p.pid))
+	var ho = e.host()
+	if ho != null and int(p.cell) >= 0 and ho.has_method("econ_place"):
+		ho.econ_place(String(p.kind), int(p.cell), own)
 
 func to_dict() -> Dictionary:
-	return {"projects": projects.duplicate(true), "next_pid": next_pid}
+	return {"projects": projects.duplicate(true), "next_pid": next_pid, "crew_h_last": crew_h_last}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
-	projects = d.get("projects", []).duplicate(true)
+	projects = F.ints(d.get("projects", [])).duplicate(true)
 	next_pid = int(d.get("next_pid", 0))
+	crew_h_last = int(d.get("crew_h_last", 0))
 
 func snapshot_part() -> Dictionary:
-	return {"projects": projects.duplicate(true)}
+	var out: Array = []
+	for p in projects:
+		out.append({"pid": p.pid, "owner": p.owner, "kind": p.kind, "cell": p.cell, "state": p.state,
+			"approved": p.approved, "work_h": p.work_h, "progress_bp": F.ratio_bp(int(p.done_mh), maxi(1, int(p.work_h) * 1000)),
+			"materials_bp": _mat_frac(p), "crew": p.crew, "contractor": p.contractor, "spent": p.spent})
+	return {"projects": out, "capacity_h": capacity_h()}
 
-# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). STUB bodies; L3b fills them.
-## Materials a build of `kind` at level lvl needs: [[good index, units], ...].
-func materials_for(_kind: String, _lvl: int) -> Array:
-	return []
+# --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L3b.
+## Materials a build of `kind` at level lvl needs: [[good index, units], ...] (value = MAT_VALUE_BP of the labour
+## value at base prices, split by the sector's zone).
+func materials_for(kind: String, lvl: int) -> Array:
+	return _mats_of(kind, _mult(lvl)).duplicate(true)
+
+func _mult(lvl: int) -> int:
+	return int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+
+func _mats_of(kind: String, mult: int) -> Array:
+	var si := DE.sector(kind)
+	var key := si * 1000 + mult
+	if _mcache.has(key):
+		return _mcache[key]
+	var z: int = int(DE.SECTORS[si].zone) if si >= 0 else DE.Z_IND
+	var value: int = _hours_of(kind, mult) * _bp[_cg] * MAT_VALUE_BP / DE.BP
+	var out: Array = []
+	for pair in MAT_SPLIT[clampi(z, 0, MAT_SPLIT.size() - 1)]:
+		var g := DE.good(String(pair[0]))
+		var u: int = maxi(1, value * int(pair[1]) / DE.BP / maxi(1, _bp[g]))
+		out.append([g, u])
+	_mcache[key] = out
+	return out
+
+func _hours_of(kind: String, mult: int) -> int:
+	var si := DE.sector(kind)
+	return (int(DE.SECTORS[si].build_h) if si >= 0 else 24) * BUILD_H_MULT * mult
 
 ## Builder-hours a build of `kind` at level lvl needs.
 func work_hours_for(kind: String, lvl: int) -> int:
-	var si := DE.sector(kind)
-	return (int(DE.SECTORS[si].build_h) if si >= 0 else 24) * int(DE.LEVEL_MULT[clampi(lvl, 1, DE.LEVEL_MULT.size()) - 1])
+	return _hours_of(kind, _mult(lvl))
+
+## Expansion from level a to b: the difference in builder-hours / materials / cost.
+func expansion_hours(kind: String, a: int, b: int) -> int:
+	return _hours_of(kind, _mult(b) - _mult(a))
+
+func expansion_materials(kind: String, a: int, b: int) -> Array:
+	return _mats_of(kind, _mult(b) - _mult(a)).duplicate(true)
+
+func expansion_cost(kind: String, a: int, b: int) -> int:
+	return _cost_of(kind, _mult(b) - _mult(a))
+
+func _cost_of(kind: String, mult: int) -> int:
+	if mult <= 0:
+		return 0
+	var m = econ().market
+	var c: int = _hours_of(kind, mult) * m.prices[_cg]
+	for mt in _mats_of(kind, mult):
+		c += int(mt[1]) * m.prices[int(mt[0])]
+	return c
 
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
-func cost_estimate(_kind: String, _lvl: int) -> int:
-	return 0
+func cost_estimate(kind: String, lvl: int) -> int:
+	return _cost_of(kind, _mult(lvl))
 
-## A government contract hands project pid to builder firm fid (its crew works it; the owner pays per contract).
-func assign(_pid: int, _fid: int) -> void:
-	pass
+## A government contract hands project pid to builder firm fid (its crew works it from its constr output; it buys the
+## materials; the owner pays the contractor per contract).
+func assign(pid: int, fid: int) -> void:
+	var p = _find(pid)
+	if p == null or not _live(p):
+		return
+	p.contractor = fid
+	p.crew = 0
 
 ## Drop a project (owner gave up, firm went bankrupt). Owner callbacks run (firms.on_project_failed).
-func cancel(_pid: int, _cause: int) -> void:
-	pass
+func cancel(pid: int, cause: int) -> void:
+	var p = _find(pid)
+	if p == null or not _live(p):
+		return
+	var e = econ()
+	p.state = "cancelled"
+	p.end_h = e.h
+	p.bid_c = 0
+	var own := int(p.owner)
+	if own >= DE.ACC_FIRM:
+		e.firms.on_project_failed(own - DE.ACC_FIRM, pid, cause)
