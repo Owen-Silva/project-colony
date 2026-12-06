@@ -19,6 +19,10 @@ extends "res://sim/econ/econ_module.gd"
 ##   RATE      : inflation above INFL_OK (rate hikes ahead), plus the rate inside V
 ##   BANKRUPTCY: share of firms failing in the last year                      (market-wide, EMA)
 ##   PLAYER    : the government's own trades (temporary price impact)
+## Schedule: every listed stock trades once a day, at its own hour: hour(h) prices the next 1/SPREAD_H of the
+## listed firms (and does 1/SPREAD_H of the firm slice) with yesterday's market mood; day(d) prices whatever the
+## hours did not (all of them when hour() is never called), then closes the day (index, why, STOCK_MOVE news) and
+## sets the mood for tomorrow. Earnings reported at a quarter's end reach the prices the next day.
 ## Price: target T = V x (1 + S) (S clamped S_MIN..S_MAX); each day the price closes ADJ of the gap to T, at most
 ## +-DAY_CAP (circuit breaker). Momentum feeding S is the positive loop that overshoots (bubbles); a run-up raises the
 ## growth the price implies, so the next ordinary quarter is a MISS against it, and the earnings term, then
@@ -38,7 +42,8 @@ const News = preload("res://sim/econ/news.gd")
 # --- tunables (move to defs_econ)
 # Opening (model 9.1)
 const OPEN_MIN_YEARS := 2           # years since the charter
-const OPEN_MIN_POP := 2000          # citizens
+const OPEN_MIN_POP := 1500          # citizens: 3/4 of the ~2000 reference town (2000 itself was a knife edge:
+                                    # a town chartered at 2000 that dips a few dozen never got an exchange)
 const OPEN_MIN_FIRMS := 15          # private operating firms (gov stake < control)
 const OPEN_MIN_ELIGIBLE := 3        # firms that pass the listing rules
 const OPEN_GDP_BP := 5000           # yearly GDP >= this share of a year of tier 1-3 needs for everyone
@@ -104,6 +109,10 @@ const MOVE_NEWS_MAX := 3            # ... the largest 3 a day
 const HIST_D := 96                  # daily closes kept per stock and for the index (8 years)
 const TICKER_N := 48
 const WHY_DAYS := 3                 # why_index window (one quarter)
+# CPU (contract 4: no slot carries a whole day's work)
+const SPREAD_H := 23                # hours 0..22 carry the day's per-firm and per-stock work, (k + 1) / 23 of it done
+                                    # by hour k; the day end (slot 11 of hour 23) does the rest
+const SPREAD_EVERY := 1             # work every n-th of those hours (bigger batches, fewer cold starts)
 
 const Q_PER_YEAR := DE.YEAR_DAYS / DE.QUARTER_DAYS
 
@@ -158,6 +167,15 @@ var tick_sym: Array = []            # symbol at the time of each ticker record
 var t_head := 0
 var t_n := 0
 var req: Array = []                 # listing requests [fid, serial] (privatised firms)
+# Intra-day progress (saved, so a save between two hours resumes the same day).
+var cur_d := -1                     # the day the progress below belongs to
+var shut_d := -1                    # the last day day() closed
+var scur := 0                       # slice cursor: the next fid to visit today (fid % QUARTER_DAYS == day % QUARTER_DAYS)
+var pn := 0                         # stocks priced today
+var dacc := PackedInt64Array()      # today's priced stocks: K moves by cause, their previous-close cap, the previous-
+                                    # close cap of the stocks delisted today (K + 2)
+var dmov := PackedInt64Array()      # today's largest movers (MOVE_NEWS_MAX x [abs chg bp, fid, previous close])
+var q_rep := -1                     # the last closed quarter (its reports are due)
 
 # Saved per-fid state (index = fid, size nn).
 var nn := 0
@@ -194,6 +212,8 @@ var lday := PackedInt64Array()      # listing day
 var pend := PackedInt64Array()      # value moved by government trades since the last close (mills)
 var chg := PackedInt64Array()       # last daily change, bp
 var surp := PackedInt64Array()      # last earnings surprise, bp
+var pday := PackedInt64Array()      # the day the stock was last priced
+var rqs := PackedInt64Array()       # the last quarter it reported
 var bk := PackedInt64Array()        # fid * K: gap to the target by cause (mills of market value)
 var sp := PackedInt64Array()        # fid * K: sentiment parts at the last step, bp
 var lr := PackedInt64Array()        # fid * K: the last day's move by cause (mills of market value)
@@ -202,10 +222,11 @@ var qh := PackedInt64Array()        # fid * QH: closed quarters, newest first: p
 
 const _FID_ARR := ["fser", "fborn", "fflag", "fprof", "feq", "lst"]
 const _STOCK := ["ser", "sh", "gsh", "px", "pxc", "capp", "vprev", "vearn", "bookv", "stot", "rep", "rprev", "gprev",
-	"e_ttm", "e_q", "gema", "raised", "mom", "searn", "strade", "stk", "lday", "pend", "chg", "surp"]
+	"e_ttm", "e_q", "gema", "raised", "mom", "searn", "strade", "stk", "lday", "pend", "chg", "surp", "pday", "rqs"]
 
 # Derived (never saved).
 var _ids := PackedInt32Array()      # listed fids, ascending
+var _pcur := 0                      # pricing cursor into _ids today (a hint: pday decides)
 var n_alive := 0
 var n_priv := 0
 var n_elig := 0
@@ -234,6 +255,14 @@ func reset() -> void:
 	t_head = 0
 	t_n = 0
 	req = []
+	cur_d = -1
+	shut_d = -1
+	scur = 0
+	pn = 0
+	dacc = F.zeros(K + 2)
+	dmov = PackedInt64Array()
+	q_rep = -1
+	_pcur = 0
 	nn = 0
 	for f in _FID_ARR + _STOCK:
 		set(f, PackedInt64Array())
@@ -400,44 +429,74 @@ func _evidence(k: int, fid: int) -> Dictionary:
 
 # --- Day / quarter hooks ---------------------------------------------------------------------------------------
 
-## Day end (after bank and government): track firms (a third a day), delist the dead, update the market mood and
-## price every listed stock (on a quarter's last day the pricing waits for the earnings in quarter()).
+## Slot 12 every hour (interim caller: news.scan_hour): hours 0..SPREAD_H-1 each take the next 1/SPREAD_H of the
+## firm slice and of the listed stocks (poll + price). Optional: day(d) does whatever the hours did not.
+func hour(h: int) -> void:
+	var d := h / DE.HOURS_PER_DAY
+	var k := h % DE.HOURS_PER_DAY
+	if d <= shut_d or k >= SPREAD_H or k % SPREAD_EVERY != SPREAD_EVERY - 1:
+		return
+	var e = econ()
+	_begin(d)
+	_slice_to(e, d, e.firms.n * (k + 1) / SPREAD_H)
+	if is_open:
+		_price_to(e, d, (_ids.size() * (k + 1) + SPREAD_H - 1) / SPREAD_H)
+
+## Day end (after bank and government): the rest of today's firm slice and prices, the day's close (index, why,
+## STOCK_MOVE news), then the market mood for tomorrow. On a quarter's last day the earnings come after (quarter()).
 func day(d: int) -> void:
 	var e = econ()
-	_slice(e, d)
-	if not is_open:
-		return
-	_poll(e, d)
-	_macro(e)
-	if (d + 1) % DE.QUARTER_DAYS != 0:
-		_price_day(e, d)
+	_begin(d)
+	_slice_to(e, d, e.firms.n)
+	if is_open:
+		_price_to(e, d, 1 << 30)
+		_close(e, d)
+		_macro(e)
+	shut_d = d
 
-## Quarter end (after firms.quarter_close): open when ready; earnings reports, the day's prices, new listings.
+## Quarter end (after day() and firms.quarter_close): open when ready; new listings. The quarter's earnings
+## reports are read stock by stock just before each one's next price (the next day).
 func quarter(q: int) -> void:
 	var e = econ()
 	var d := (q + 1) * DE.QUARTER_DAYS - 1
+	q_rep = q
 	_counts()
 	if not is_open:
 		if _ready(e, d):
 			_open(e, d)
 		return
-	_report(e)
-	_price_day(e, d)
 	_list_batch(e, d)
+	_snap_ok = false
 
-## A third of the firms a day (fid % 3 == day % 3): age (by founding serial), listing eligibility and, while the
-## exchange is closed, private status (for the opening rule). Reads the read-only SoA status[] (contract 5).
-func _slice(e, d: int) -> void:
+## A new day's progress.
+func _begin(d: int) -> void:
+	if cur_d == d:
+		return
+	cur_d = d
+	scur = d % DE.QUARTER_DAYS
+	pn = 0
+	_pcur = 0
+	dacc = F.zeros(K + 2)
+	dmov = PackedInt64Array()
+
+## A third of the firms a day (fid % 3 == day % 3), fids below lim: age (by founding serial), listing eligibility
+## and, while the exchange is closed, private status (for the opening rule). Reads the read-only SoA status[]
+## (contract 5).
+func _slice_to(e, d: int, lim: int) -> void:
 	var fm = e.firms
-	var n: int = fm.n
-	_grow(n)
+	var n: int = mini(fm.n, lim)
+	if scur >= n:
+		return
+	_grow(fm.n)
 	var stv: PackedInt64Array = fm.status
 	var min_eq: int = LIST_MIN_WAGE_DAYS * e.labor.wage(DE.Cls.LAB)
-	for fid in range(d % DE.QUARTER_DAYS, n, DE.QUARTER_DAYS):
+	var fid := scur
+	while fid < n:
 		var st: int = stv[fid]
 		if st == DE.FS_FREE:
 			fser[fid] = -2
 			fflag[fid] = 0
+			fid += DE.QUARTER_DAYS
 			continue
 		var s: int = fm.serial_of(fid)
 		if s != fser[fid]:
@@ -461,6 +520,8 @@ func _slice(e, d: int) -> void:
 			if eq >= min_eq:
 				fl |= FL_ELIG
 		fflag[fid] = fl
+		fid += DE.QUARTER_DAYS
+	scur = fid
 
 func _counts() -> void:
 	n_alive = 0
@@ -587,6 +648,7 @@ func _ipo(e, fid: int, d: int) -> bool:
 	var cash := n_new * p
 	if cash > 0:
 		e.ledger.transfer(DE.ACC_HH + DE.Cls.OWN, DE.ACC_FIRM + fid, cash, DE.Tag.EQUITY_IN, DE.Cause.EARNINGS)
+		fm.note_capital(fid, cash)      # financing, not profit (else the raise is reported as next quarter's earnings)
 	var cap_old := _cap_total()
 	_clear_stock(fid)
 	for b in QH:
@@ -608,6 +670,7 @@ func _ipo(e, fid: int, d: int) -> bool:
 	bookv[fid] = bv
 	vprev[fid] = v_pre + cash
 	lday[fid] = d
+	rqs[fid] = q_rep
 	sym[fid] = _make_sym(fm.name_of(fid), fm.serial_of(fid))
 	# Opening pressures: today's market mood, the rest (the IPO discount) is the firm's own value.
 	var base := fid * K
@@ -702,28 +765,31 @@ func _delist(e, fid: int, d: int, cause: int, log_move: bool) -> void:
 	if log_move:
 		e.news.log(DE.NewsKind.STOCK_MOVE, fid, cause, -DE.BP, p, 0)
 	_ticker(d, fid, 0, -DE.BP, cause, TK_DELIST)
+	if is_open and pday[fid] != cur_d:
+		dacc[K + 1] += capp[fid]       # the close rebases the index without it (stocks priced today: dacc[K])
 	_clear_stock(fid)
 	lst[fid] = 0
 	_rebuild_ids()
-	_rebase(0)
 	_snap_ok = false
 
-## Every listed firm daily: bankrupt (LIQUIDATING / FREE) or a new firm in its fid -> delisted; a government stake
-## changed from outside the exchange (nationalisation) -> adopted, 100 % -> taken off the market.
-func _poll(e, d: int) -> void:
+## A listed firm, before its daily price: bankrupt (LIQUIDATING / FREE) or a new firm in its fid -> delisted; a
+## government stake changed from outside the exchange (nationalisation) -> adopted, 100 % -> taken off the market.
+## Returns true when delisted.
+func _poll_one(e, fid: int, d: int) -> bool:
 	var fm = e.firms
 	var stv: PackedInt64Array = fm.status
-	for fid in _ids.duplicate():
-		var st: int = stv[fid] if fid < stv.size() else DE.FS_FREE
-		if st == DE.FS_FREE or st == DE.FS_LIQUIDATING or fm.serial_of(fid) != ser[fid]:
-			_delist(e, fid, d, DE.Cause.BANKRUPTCY, true)
-			continue
-		var gs: int = fm.gov_stake(fid)
-		if gs != stk[fid]:
-			stk[fid] = gs
-			gsh[fid] = F.muldiv(sh[fid], gs, DE.BP) if gs < DE.BP else sh[fid]
-			if gs >= DE.BP:
-				_delist(e, fid, d, DE.Cause.CONTROL, false)
+	var st: int = stv[fid] if fid < stv.size() else DE.FS_FREE
+	if st == DE.FS_FREE or st == DE.FS_LIQUIDATING or fm.serial_of(fid) != ser[fid]:
+		_delist(e, fid, d, DE.Cause.BANKRUPTCY, true)
+		return true
+	var gs: int = fm.gov_stake(fid)
+	if gs != stk[fid]:
+		stk[fid] = gs
+		gsh[fid] = F.muldiv(sh[fid], gs, DE.BP) if gs < DE.BP else sh[fid]
+		if gs >= DE.BP:
+			_delist(e, fid, d, DE.Cause.CONTROL, false)
+			return true
+	return false
 
 # --- Pricing -----------------------------------------------------------------------------------------------------
 
@@ -756,40 +822,39 @@ func _market_parts(fid: int) -> void:
 	var cl := clampi(tot, S_MIN_BP, S_MAX_BP)
 	_s[B_SENT] += cl - tot
 
-## Earnings reports (quarter end, listed firms): surprise vs the PRICE-IMPLIED path (the growth today's price
-## assumes, from inverting the valuation), then the new fundamentals (earnings, growth, book) for the next step.
-func _report(e) -> void:
-	var fm = e.firms
-	for fid in _ids:
-		var q := fid * QH
-		var p0: int = fm.profit_q(fid, 0)
-		var p1 := qh[q]
-		var tt: int = p0 + qh[q] + qh[q + 1] + qh[q + 2]
-		qh[q + 3] = qh[q + 2]
-		qh[q + 2] = qh[q + 1]
-		qh[q + 1] = qh[q]
-		qh[q] = p0
-		qh[q + 7] = qh[q + 6]
-		qh[q + 6] = qh[q + 5]
-		qh[q + 5] = qh[q + 4]
-		qh[q + 4] = fm.rev_q(fid, 0)
-		var book: int = fm.equity(fid)
-		var g_impl := 0
-		var eb := _ebase(e_ttm[fid], e_q[fid])
-		if eb > 0:
-			var pe_bp := px[fid] * sh[fid] / eb * DE.BP + (px[fid] * sh[fid] % eb) * DE.BP / eb
-			var den_r := maxi(R_GAP_BP, rprev[fid] - TERM_G_BP)
-			g_impl = clampi(TERM_G_BP + (pe_bp * den_r / DE.BP - DE.BP - TERM_G_BP) / H_YEARS, G_MIN_BP, G_MAX_BP)
-		var expect := p1 + absi(p1) * (g_impl / Q_PER_YEAR) / DE.BP
-		var den := maxi(absi(expect), maxi(book / 100, 1))
-		var s := clampi((p0 - expect) * DE.BP / den, -SURP_CAP_BP, SURP_CAP_BP)
-		surp[fid] = s
-		searn[fid] = clampi(searn[fid] + s * K_SURP_BP / DE.BP, -S_EARN_MAX, S_EARN_MAX)
-		e_ttm[fid] = tt
-		e_q[fid] = p0
-		bookv[fid] = maxi(0, book * BOOK_FLOOR_BP / DE.BP)
-		gema[fid] = clampi(gema[fid] + (_growth_obs(fid) - gema[fid]) * G_EMA_BP / DE.BP, G_MIN_BP, G_MAX_BP)
-		rep[fid] = 1
+## A listed firm's earnings report for the last closed quarter (filed at the quarter's end, read just before its
+## next price): surprise vs the PRICE-IMPLIED path (the growth today's price assumes, from inverting the
+## valuation), then the new fundamentals (earnings, growth, book) for the step.
+func _report_one(fm, fid: int) -> void:
+	var q := fid * QH
+	var p0: int = fm.profit_q(fid, 0)
+	var p1 := qh[q]
+	var tt: int = p0 + qh[q] + qh[q + 1] + qh[q + 2]
+	qh[q + 3] = qh[q + 2]
+	qh[q + 2] = qh[q + 1]
+	qh[q + 1] = qh[q]
+	qh[q] = p0
+	qh[q + 7] = qh[q + 6]
+	qh[q + 6] = qh[q + 5]
+	qh[q + 5] = qh[q + 4]
+	qh[q + 4] = fm.rev_q(fid, 0)
+	var book: int = fm.equity(fid)
+	var g_impl := 0
+	var eb := _ebase(e_ttm[fid], e_q[fid])
+	if eb > 0:
+		var pe_bp := px[fid] * sh[fid] / eb * DE.BP + (px[fid] * sh[fid] % eb) * DE.BP / eb
+		var den_r := maxi(R_GAP_BP, rprev[fid] - TERM_G_BP)
+		g_impl = clampi(TERM_G_BP + (pe_bp * den_r / DE.BP - DE.BP - TERM_G_BP) / H_YEARS, G_MIN_BP, G_MAX_BP)
+	var expect := p1 + absi(p1) * (g_impl / Q_PER_YEAR) / DE.BP
+	var den := maxi(absi(expect), maxi(book / 100, 1))
+	var s := clampi((p0 - expect) * DE.BP / den, -SURP_CAP_BP, SURP_CAP_BP)
+	surp[fid] = s
+	searn[fid] = clampi(searn[fid] + s * K_SURP_BP / DE.BP, -S_EARN_MAX, S_EARN_MAX)
+	e_ttm[fid] = tt
+	e_q[fid] = p0
+	bookv[fid] = maxi(0, book * BOOK_FLOOR_BP / DE.BP)
+	gema[fid] = clampi(gema[fid] + (_growth_obs(fid) - gema[fid]) * G_EMA_BP / DE.BP, G_MIN_BP, G_MAX_BP)
+	rep[fid] = 1
 
 ## Revenue growth, last 2 closed quarters vs the 2 before, annualised, bp/yr.
 func _growth_obs(fid: int) -> int:
@@ -818,53 +883,80 @@ static func _vearn(ettm: int, eq0: int, g: int, r: int) -> int:
 static func _fair(ettm: int, eq0: int, g: int, r: int, book: int) -> int:
 	return maxi(_vearn(ettm, eq0, g, r), maxi(0, book * BOOK_FLOOR_BP / DE.BP))
 
-## Price every listed stock for day d; then the index, its why, the news and the ticker.
-func _price_day(e, d: int) -> void:
-	var cap_prev := 0
-	var cap_now := 0
-	var a0 := 0
-	var a1 := 0
-	var a2 := 0
-	var a3 := 0
-	var a4 := 0
-	var a5 := 0
-	var a6 := 0
-	var movers: Array = []
+## Polls and prices today's unpriced stocks, in listing order, until t of them are priced today.
+func _price_to(e, d: int, t: int) -> void:
 	var bank = e.bank
-	for fid in _ids:
-		cap_prev += capp[fid]
+	var fm = e.firms
+	var i := mini(_pcur, _ids.size())
+	var pn0 := pn
+	while pn < t and i < _ids.size():
+		var fid: int = _ids[i]
+		if pday[fid] == d:
+			i += 1
+			continue
+		if _poll_one(e, fid, d):
+			continue                   # delisted: _ids lost entry i, the next one moved in
+		if rqs[fid] < q_rep:
+			rqs[fid] = q_rep
+			_report_one(fm, fid)
 		var p_old := pxc[fid]
+		var c0 := capp[fid]
 		var c := _step(fid, d, bank.loan_rate_bp(DE.ACC_FIRM + fid) + ERP_BP)
-		cap_now += capp[fid]
 		var b := fid * K
-		a0 += lr[b]
-		a1 += lr[b + 1]
-		a2 += lr[b + 2]
-		a3 += lr[b + 3]
-		a4 += lr[b + 4]
-		a5 += lr[b + 5]
-		a6 += lr[b + 6]
+		for k in K:
+			dacc[k] += lr[b + k]
+		dacc[K] += c0
+		pday[fid] = d
+		pn += 1
 		if c >= MOVE_NEWS_BP or c <= -MOVE_NEWS_BP:
-			movers.append([absi(c), fid, p_old])
-	# Index (divisor method) and its causes in index points.
+			_mover(absi(c), fid, p_old)
+		i += 1
+	_pcur = i
+	if pn != pn0:
+		_snap_ok = false
+
+## Keeps today's MOVE_NEWS_MAX largest moves (largest first, ties to the lower fid).
+func _mover(a: int, fid: int, p_old: int) -> void:
+	var n := dmov.size() / 3
+	var at := n
+	while at > 0 and (a > dmov[(at - 1) * 3] or (a == dmov[(at - 1) * 3] and fid < dmov[(at - 1) * 3 + 1])):
+		at -= 1
+	if at >= MOVE_NEWS_MAX:
+		return
+	dmov.insert(at * 3, p_old)
+	dmov.insert(at * 3, fid)
+	dmov.insert(at * 3, a)
+	if dmov.size() > MOVE_NEWS_MAX * 3:
+		dmov.resize(MOVE_NEWS_MAX * 3)
+
+## Day close (every listed stock priced today): the index (divisor method; the stocks delisted today leave it
+## unmoved), its why, the big movers' news and the ticker.
+func _close(e, d: int) -> void:
+	var cap_prev := dacc[K]
+	if dacc[K + 1] > 0:
+		cap_base = _mdiv(cap_base, cap_prev, cap_prev + dacc[K + 1]) if cap_prev > 0 else 0
+	var cap_now := 0
+	for fid in _ids:
+		cap_now += capp[fid]
 	var old := idx
 	if cap_base > 0:
 		idx = maxi(1, _mdiv(cap_now, DE.INDEX_BASE, cap_base))
 	idx_chg = (idx - old) * DE.BP / old if old > 0 else 0
 	imom += (idx_chg - imom) * MOM_K_BP / DE.BP
 	var slot := (d % WHY_DAYS) * K
-	var acc := [a0, a1, a2, a3, a4, a5, a6]
 	for k in K:
-		why_r[slot + k] = (int(acc[k]) * DE.BP / maxi(1, cap_prev)) * old / DE.BP if cap_prev > 0 else 0
+		why_r[slot + k] = (dacc[k] * DE.BP / maxi(1, cap_prev)) * old / DE.BP if cap_prev > 0 else 0
 	ihist[d % HIST_D] = idx
 	ihist_n = mini(HIST_D, ihist_n + 1)
-	# Big movers: STOCK_MOVE news with the day's main cause (largest first, ties to the lower fid).
-	movers.sort_custom(func(x, y) -> bool: return x[0] > y[0] if x[0] != y[0] else x[1] < y[1])
-	for i in mini(MOVE_NEWS_MAX, movers.size()):
-		var fid: int = movers[i][1]
+	for i in dmov.size() / 3:
+		var fid: int = dmov[i * 3 + 1]
+		if lst[fid] == 0:
+			continue
 		var cause := _main_cause(fid)
-		e.news.log(DE.NewsKind.STOCK_MOVE, fid, cause, chg[fid], int(movers[i][2]), px[fid])
+		e.news.log(DE.NewsKind.STOCK_MOVE, fid, cause, chg[fid], dmov[i * 3 + 2], px[fid])
 		_ticker(d, fid, px[fid], chg[fid], cause, TK_MOVE)
+	dacc = F.zeros(K + 2)
+	dmov = PackedInt64Array()
 	last_d = d
 	_snap_ok = false
 
@@ -1163,7 +1255,8 @@ func to_dict() -> Dictionary:
 		"cap_base": cap_base, "imom": imom, "u_ref": u_ref, "mac": F.unpack(mac), "why_r": F.unpack(why_r),
 		"ihist": F.unpack(ihist), "ihist_n": ihist_n, "tick": F.unpack(tick), "tick_sym": tick_sym.duplicate(),
 		"t_head": t_head, "t_n": t_n, "req": req.duplicate(true), "nn": nn, "stocks": rows, "hist": hrows,
-		"sym": syms, "foreign": foreign.duplicate(true)}
+		"sym": syms, "foreign": foreign.duplicate(true), "cur_d": cur_d, "shut_d": shut_d, "scur": scur, "pn": pn,
+		"dacc": F.unpack(dacc), "dmov": F.unpack(dmov), "q_rep": q_rep}
 	for f in _FID_ARR:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a)
@@ -1192,6 +1285,14 @@ func from_dict(d: Dictionary) -> void:
 	for r in d.get("req", []):
 		req.append([int(r[0]), int(r[1])])
 	foreign = (d.get("foreign", []) as Array).duplicate(true)
+	cur_d = int(d.get("cur_d", -1))
+	shut_d = int(d.get("shut_d", -1))
+	scur = int(d.get("scur", 0))
+	pn = int(d.get("pn", 0))
+	q_rep = int(d.get("q_rep", -1))
+	dacc = F.pack(d.get("dacc", []), K + 2)
+	var dm: Array = d.get("dmov", [])
+	dmov = F.pack(dm, dm.size())
 	_grow(int(d.get("nn", 0)))
 	for f in _FID_ARR:
 		var src: Array = d.get(f, [])
@@ -1206,7 +1307,8 @@ func from_dict(d: Dictionary) -> void:
 		var row: Array = rows[i]
 		var fid := int(row[0])
 		var j := 1
-		for f in _STOCK:
+		var nst := mini(_STOCK.size(), row.size() - 1 - 3 * K - QH)   # older saves lack the newest (last) fields
+		for f in _STOCK.slice(0, nst):
 			var a: PackedInt64Array = get(f)
 			a[fid] = int(row[j])
 			set(f, a)
