@@ -398,7 +398,7 @@ a { color: inherit; }
 .scroll-cue {
   position: absolute;
   z-index: 3;
-  left: 50%;
+  left: 66%;
   bottom: var(--s-6);
   transform: translateX(-50%);
   display: inline-flex;
