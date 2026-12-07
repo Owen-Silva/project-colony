@@ -382,6 +382,61 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 .walker:nth-of-type(3) { --delay: -5.8s; }
 @keyframes walk-frames { to { background-position: -240px 0; } }
 @keyframes walk-across { from { transform: translateX(-80px); } to { transform: translateX(2000px); } }
+
+/* the game's animated sprites, at its real 1x frame rates, seamless loops (strip of N frames, steps(N)).
+   Numbers from site/assets/sprites/anim/anim.json (exported by tools/sprites_anim/export.gd on the game repo):
+   each effect's frame box sits where the game draws it on its building, here at the page's 2x
+   (the phone skyline's zoom: 0.5 takes it back to 1x). Static-in-game sprites stay plain <img>s. */
+.bld { display: block; flex: none; position: relative; }
+.fx {
+  position: absolute; display: block; pointer-events: none;
+  background-repeat: no-repeat; image-rendering: pixelated;
+  animation-timing-function: steps(var(--n)); animation-iteration-count: infinite;
+}
+/* campfire flame: 8 frames 15x24 at 10 FPS (game/art/recipes/buildings.gd:46), origin at the
+   campfire's origin + (0, -15) (game/colony_view.gd:225) */
+.fx--flame { --n: 8; left: 20px; top: -26px; width: 30px; height: 48px;
+  background-image: url("../../assets/sprites/anim/1x/flame.png"); background-size: 240px 48px;
+  animation-name: fx-flame; animation-duration: 0.8s; }
+@keyframes fx-flame { to { background-position: -240px 0; } }
+/* mill sails: 6 frames 66x66 at 6 FPS (buildings.gd:45), hub at MILL_HUB (0, -62) (buildings.gd:16) */
+.fx--sails { --n: 6; left: -6px; top: -32px; width: 132px; height: 132px;
+  background-image: url("../../assets/sprites/anim/1x/mill-sails.png"); background-size: 792px 132px;
+  animation-name: fx-sails; animation-duration: 1s; }
+@keyframes fx-sails { to { background-position: -792px 0; } }
+/* wind turbine rotor: 6 frames 31x31 at 8 FPS (game/art/recipes/industry.gd:63) x wind % / 100
+   (game/industry_view.gd:237; the script below swings it like the game's wind), hub at TURBINE_HUB (-4, -87)
+   (industry.gd:28) */
+.fx--rotor { --n: 6; left: 0; top: 2px; width: 62px; height: 62px;
+  background-image: url("../../assets/sprites/anim/1x/turbine-rotor.png"); background-size: 372px 62px;
+  animation-name: fx-rotor; animation-duration: 0.75s; }
+@keyframes fx-rotor { to { background-position: -372px 0; } }
+/* chimney smoke: 8 frames 9x22 at 8 FPS (game/art/recipes/industry_fx.gd:48); coal generator at GEN_STACK
+   (16, -92) (game/industry_view.gd:32, :256), smelter at SMELTER_STACK + (0, 1), under the sparks (:261) */
+.fx--smoke { --n: 8; width: 18px; height: 44px;
+  background-image: url("../../assets/sprites/anim/1x/gen-smoke.png"); background-size: 144px 44px;
+  animation-name: fx-smoke; animation-duration: 1s; }
+.fx--gen-smoke { left: 96px; top: -38px; }
+.fx--smelter-smoke { left: 64px; top: -42px; }
+@keyframes fx-smoke { to { background-position: -144px 0; } }
+/* smelter sparks: 6 frames 14x10 at 12 FPS (industry_fx.gd:50), at SMELTER_STACK (0, -93) (industry_view.gd:33, :260) */
+.fx--sparks { --n: 6; left: 58px; top: -10px; width: 28px; height: 20px;
+  background-image: url("../../assets/sprites/anim/1x/smelter-sparks.png"); background-size: 168px 20px;
+  animation-name: fx-sparks; animation-duration: 0.5s; }
+@keyframes fx-sparks { to { background-position: -168px 0; } }
+/* settlers at work: 6 frames each at 10 FPS (game/art/recipes/characters.gd:21; chop :426, carry :436,
+   idle :410), 2x; the chop frames reach 5 art px below the feet, so the others stand 10px up to share a ground line */
+.row__sprites { display: flex; align-items: flex-end; gap: var(--u4); margin-top: var(--u6); }
+.row__sprites .fx { position: static; flex: none; animation-duration: 0.6s; }
+.fx--chop { --n: 6; width: 76px; height: 76px;
+  background-image: url("../../assets/sprites/anim/1x/colonist-chop.png"); background-size: 456px 76px; animation-name: fx-chop; }
+.fx--carry { --n: 6; width: 50px; height: 68px; margin-bottom: 10px;
+  background-image: url("../../assets/sprites/anim/1x/colonist-carry.png"); background-size: 300px 68px; animation-name: fx-carry; }
+.fx--idle { --n: 6; width: 40px; height: 64px; margin-bottom: 10px;
+  background-image: url("../../assets/sprites/anim/1x/colonist-idle.png"); background-size: 240px 64px; animation-name: fx-idle; }
+@keyframes fx-chop { to { background-position: -456px 0; } }
+@keyframes fx-carry { to { background-position: -300px 0; } }
+@keyframes fx-idle { to { background-position: -240px 0; } }
 .horizon__cap { background: var(--ground-1); color: var(--cream-dim); text-align: center; padding: var(--u6) var(--u8) 0; }
 
 /* ---------- the surface ---------- */
@@ -477,10 +532,10 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 
 /* ---------- motion off: reduced-motion users, or the pause button ---------- */
 @media (prefers-reduced-motion: reduce) {
-  html:not(.go) .walker, html:not(.go) .cue svg, html:not(.go) .twinkle { animation: none; }
+  html:not(.go) .walker, html:not(.go) .cue svg, html:not(.go) .twinkle, html:not(.go) .fx { animation: none; }
   html:not(.go) .walker { transform: translateX(var(--rest, 200px)); }
 }
-.still .walker, .still .cue svg, .still .twinkle { animation-play-state: paused; }
+.still .walker, .still .cue svg, .still .twinkle, .still .fx { animation-play-state: paused; }
 
 /* ---------- 200% zoom (a 1280 screen becomes 640 CSS px): stack, never scroll sideways.
    Desktop only for now; this is a reflow fallback, not the phone layout. ---------- */

@@ -1,0 +1,374 @@
+{
+  "seed": 20261205,
+  "units": "game art px (1x); page px = art px * scale",
+  "anims": {
+    "fx/flame": {
+      "file": "flame.png",
+      "frames": 8,
+      "frame_w": 15,
+      "frame_h": 24,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.8,
+      "origin": [
+        8,
+        23
+      ],
+      "source": "game/art/recipes/buildings.gd:46"
+    },
+    "fx/mill_sails": {
+      "file": "mill-sails.png",
+      "frames": 6,
+      "frame_w": 66,
+      "frame_h": 66,
+      "fps": 6.0,
+      "loop": true,
+      "cycle_s": 1.0,
+      "origin": [
+        33,
+        33
+      ],
+      "source": "game/art/recipes/buildings.gd:45"
+    },
+    "fx/turbine_rotor": {
+      "file": "turbine-rotor.png",
+      "frames": 6,
+      "frame_w": 31,
+      "frame_h": 31,
+      "fps": 8.0,
+      "loop": true,
+      "cycle_s": 0.75,
+      "origin": [
+        15,
+        15
+      ],
+      "source": "game/art/recipes/industry.gd:63"
+    },
+    "fx/fire": {
+      "file": "fire.png",
+      "frames": 8,
+      "frame_w": 18,
+      "frame_h": 26,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.8,
+      "origin": [
+        9,
+        25
+      ],
+      "source": "game/art/recipes/industry_fx.gd:45"
+    },
+    "fx/fire_smoke": {
+      "file": "fire-smoke.png",
+      "frames": 8,
+      "frame_w": 13,
+      "frame_h": 27,
+      "fps": 8.0,
+      "loop": true,
+      "cycle_s": 1.0,
+      "origin": [
+        6,
+        26
+      ],
+      "source": "game/art/recipes/industry_fx.gd:46"
+    },
+    "fx/gen_smoke": {
+      "file": "gen-smoke.png",
+      "frames": 8,
+      "frame_w": 9,
+      "frame_h": 22,
+      "fps": 8.0,
+      "loop": true,
+      "cycle_s": 1.0,
+      "origin": [
+        4,
+        21
+      ],
+      "source": "game/art/recipes/industry_fx.gd:48"
+    },
+    "fx/smelter_sparks": {
+      "file": "smelter-sparks.png",
+      "frames": 6,
+      "frame_w": 14,
+      "frame_h": 10,
+      "fps": 12.0,
+      "loop": true,
+      "cycle_s": 0.5,
+      "origin": [
+        7,
+        4
+      ],
+      "source": "game/art/recipes/industry_fx.gd:50"
+    },
+    "colonist/idle": {
+      "file": "colonist-idle.png",
+      "frames": 6,
+      "frame_w": 20,
+      "frame_h": 32,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.6,
+      "origin": [
+        10,
+        31
+      ],
+      "source": "game/art/recipes/characters.gd:410"
+    },
+    "colonist/chop": {
+      "file": "colonist-chop.png",
+      "frames": 6,
+      "frame_w": 38,
+      "frame_h": 38,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.6,
+      "origin": [
+        14,
+        32
+      ],
+      "source": "game/art/recipes/characters.gd:426"
+    },
+    "colonist/carry": {
+      "file": "colonist-carry.png",
+      "frames": 6,
+      "frame_w": 25,
+      "frame_h": 34,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.6,
+      "origin": [
+        12,
+        33
+      ],
+      "source": "game/art/recipes/characters.gd:436"
+    },
+    "colonist/walk": {
+      "file": "colonist-walk.png",
+      "frames": 6,
+      "frame_w": 20,
+      "frame_h": 33,
+      "fps": 10.0,
+      "loop": true,
+      "cycle_s": 0.6,
+      "origin": [
+        10,
+        32
+      ],
+      "source": "game/art/recipes/characters.gd:414"
+    }
+  },
+  "hosts": {
+    "building/campfire": {
+      "page_sprite": "buildings/1x/campfire.png",
+      "w": 36,
+      "h": 23,
+      "origin": [
+        18,
+        25
+      ]
+    },
+    "building/mill": {
+      "page_sprite": "buildings/1x/mill.png",
+      "w": 60,
+      "h": 81,
+      "origin": [
+        30,
+        79
+      ]
+    },
+    "building/wind_turbine": {
+      "page_sprite": "buildings/1x/wind-turbine.png",
+      "w": 39,
+      "h": 104,
+      "origin": [
+        19,
+        103
+      ]
+    },
+    "building/coal_generator": {
+      "page_sprite": "buildings/1x/coal-generator.png",
+      "w": 70,
+      "h": 96,
+      "origin": [
+        36,
+        94
+      ]
+    },
+    "building/smelter": {
+      "page_sprite": "buildings/1x/smelter.png",
+      "w": 72,
+      "h": 94,
+      "origin": [
+        36,
+        92
+      ]
+    }
+  },
+  "placements": [
+    {
+      "host": "building/campfire",
+      "fx": "fx/flame",
+      "at": [
+        0,
+        -15
+      ],
+      "under": false,
+      "when": "when built",
+      "frame_left": 10,
+      "frame_top": -13,
+      "source": "game/colony_view.gd:225"
+    },
+    {
+      "host": "building/mill",
+      "fx": "fx/mill_sails",
+      "at": [
+        0,
+        -62
+      ],
+      "under": false,
+      "when": "when built",
+      "frame_left": -3,
+      "frame_top": -16,
+      "source": "game/art/recipes/buildings.gd:16 (used game/colony_view.gd:234)"
+    },
+    {
+      "host": "building/wind_turbine",
+      "fx": "fx/turbine_rotor",
+      "at": [
+        -4,
+        -87
+      ],
+      "under": false,
+      "when": "speed_scale = wind % / 100 (Power.wind_pct_at: 50..150 % over a 240 s swing, 200 % in a storm), stopped while burning",
+      "frame_left": 0,
+      "frame_top": 1,
+      "source": "game/art/recipes/industry.gd:28 (used game/industry_view.gd:233)"
+    },
+    {
+      "host": "building/coal_generator",
+      "fx": "fx/gen_smoke",
+      "at": [
+        16,
+        -92
+      ],
+      "under": false,
+      "when": "while fuelled and powering",
+      "frame_left": 48,
+      "frame_top": -19,
+      "source": "game/industry_view.gd:32 (used game/industry_view.gd:256)"
+    },
+    {
+      "host": "building/smelter",
+      "fx": "fx/gen_smoke",
+      "at": [
+        0,
+        -92
+      ],
+      "under": true,
+      "when": "while working; under the sparks",
+      "frame_left": 32,
+      "frame_top": -21,
+      "source": "game/industry_view.gd:261"
+    },
+    {
+      "host": "building/smelter",
+      "fx": "fx/smelter_sparks",
+      "at": [
+        0,
+        -93
+      ],
+      "under": false,
+      "when": "while working",
+      "frame_left": 29,
+      "frame_top": -5,
+      "source": "game/industry_view.gd:33 (used game/industry_view.gd:260)"
+    }
+  ],
+  "fire_spots": {
+    "note": "any burning building of footprint size N (max of w, h; spots scale by w/N, h/N); smoke under flames; speed_scale 0.9..1.14 (fire), 0.85..1.05 (smoke)",
+    "source": "game/industry_view.gd:36",
+    "spots": [
+      {
+        "size": 1,
+        "fire": [
+          [
+            0.0,
+            -20.0
+          ]
+        ],
+        "smoke": [
+          [
+            1.0,
+            -40.0
+          ]
+        ]
+      },
+      {
+        "size": 2,
+        "fire": [
+          [
+            -11.0,
+            -38.0
+          ],
+          [
+            12.0,
+            -46.0
+          ],
+          [
+            1.0,
+            -24.0
+          ]
+        ],
+        "smoke": [
+          [
+            -6.0,
+            -62.0
+          ],
+          [
+            11.0,
+            -70.0
+          ]
+        ]
+      },
+      {
+        "size": 3,
+        "fire": [
+          [
+            -24.0,
+            -58.0
+          ],
+          [
+            2.0,
+            -68.0
+          ],
+          [
+            26.0,
+            -56.0
+          ],
+          [
+            -12.0,
+            -34.0
+          ],
+          [
+            16.0,
+            -38.0
+          ]
+        ],
+        "smoke": [
+          [
+            -14.0,
+            -86.0
+          ],
+          [
+            14.0,
+            -94.0
+          ],
+          [
+            0.0,
+            -74.0
+          ]
+        ]
+      }
+    ]
+  }
+}

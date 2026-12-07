@@ -127,7 +127,7 @@
         </div>
       </div>
       <div class="panel notch card">
-        <div class="card__art"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt=""></div>
+        <div class="card__art"><span class="bld"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt=""><span class="fx fx--flame"></span></span></div>
         <div>
           <h3>Campfire</h3>
           <p>"Warmth and light at night. Night creatures stay out of its light."</p>
@@ -141,14 +141,14 @@
 
   <div class="horizon">
     <div class="skyline" aria-hidden="true">
-      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="">
+      <span class="bld"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt=""><span class="fx fx--flame"></span></span>
       <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt="">
       <img loading="lazy" decoding="async" class="tiny-hide" src="../../assets/sprites/buildings/1x/house.png" width="144" height="196" alt="">
       <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/sawmill.png" width="144" height="144" alt="">
-      <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/mill.png" width="120" height="162" alt="">
-      <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/smelter.png" width="144" height="188" alt="">
-      <img loading="lazy" decoding="async" class="wide-only" src="../../assets/sprites/buildings/1x/coal-generator.png" width="140" height="192" alt="">
-      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/wind-turbine.png" width="78" height="208" alt="">
+      <span class="bld phone-hide"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/mill.png" width="120" height="162" alt=""><span class="fx fx--sails"></span></span>
+      <span class="bld phone-hide"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/smelter.png" width="144" height="188" alt=""><span class="fx fx--smoke fx--smelter-smoke"></span><span class="fx fx--sparks"></span></span>
+      <span class="bld wide-only"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/coal-generator.png" width="140" height="192" alt=""><span class="fx fx--smoke fx--gen-smoke"></span></span>
+      <span class="bld"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/wind-turbine.png" width="78" height="208" alt=""><span class="fx fx--rotor"></span></span>
       <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/machine-shop.png" width="208" height="214" alt="">
     </div>
     <div class="grass" aria-hidden="true"></div>
@@ -200,6 +200,11 @@
         <span class="tag">Build</span>
         <h3>Place it, and your settlers build it</h3>
         <p>Mark out a building and your settlers haul the materials over and put it up. Lay roads: anyone walking on one moves 50% faster.</p>
+        <div class="row__sprites" aria-hidden="true">
+          <span class="fx fx--chop"></span>
+          <span class="fx fx--carry"></span>
+          <span class="fx fx--idle"></span>
+        </div>
       </div>
     </div>
 
@@ -459,6 +464,24 @@
   }
   btn.addEventListener('click', function () { setStill(!still); });
   setStill(still);
+
+  /* the wind turbine turns like the game's: its rotor runs at 8 FPS x wind % / 100 (game/industry_view.gd:237),
+     and the wind swings 50 -> 150 -> 50 % over 240 s (sim/power.gd:50, sim/defs.gd:413-414). Starts at 100 %, rising. */
+  var rotors = Array.prototype.slice.call(document.querySelectorAll('.fx--rotor'));
+  if (rotors.length && rotors[0].getAnimations) {
+    var t0 = performance.now();
+    var gust = function () {
+      var ph = ((performance.now() - t0) / 1000 + 60) % 240;
+      var rate = (50 + 100 * (ph < 120 ? ph : 240 - ph) / 120) / 100;
+      rotors.forEach(function (r) {
+        r.getAnimations().forEach(function (an) {
+          if (an.updatePlaybackRate) an.updatePlaybackRate(rate); else an.playbackRate = rate;
+        });
+      });
+    };
+    gust();
+    setInterval(gust, 1000);
+  }
 
   /* mark the section you're in */
   var links = {};
