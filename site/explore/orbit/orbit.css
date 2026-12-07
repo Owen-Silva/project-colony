@@ -511,7 +511,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 /* ================= phones (everything here is inside max-width queries;
    1280 and 1440 never see it) ================= */
 @media (max-width: 600px) {
-  :root { --band: 64px; --hud: 56px; }
+  :root { --band: 80px; --hud: 56px; }
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no mobile font boosting: keep the 9px grid */
   .wrap { padding: 0 var(--u4); }
   .hud .wrap { gap: var(--u4); }
