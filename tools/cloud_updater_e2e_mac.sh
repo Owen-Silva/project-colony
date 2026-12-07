@@ -7,9 +7,10 @@
 # Windows decoys) with python3 -m http.server, then:
 #   A. v0.0.1 in a new world (--no-title) with --update-url=<fake> --update-auto: it must pick the Mac zip, verify it,
 #      unpack it, save the world, swap the bundle and relaunch itself with `open -n`; the app on disk must then be the
-#      v0.0.2 export file for file, and the relaunched v0.0.2 must start (its log, its process) and delete the .old.app;
-#   B. the updated app started again prints "running v0.0.2" and "up to date"; the world saved in A is still there,
-#      byte-identical, and holds the seed;
+#      v0.0.2 export file for file, the relaunched v0.0.2 must start (its log, its process) and delete the .old.app,
+#      and the world save written just before the swap must still be there, byte-identical, holding the seed;
+#   B. the updated app started again prints "running v0.0.2" and "up to date", and its title screen takes that save in
+#      as a world (worlds/<id>/world.json byte-identical to it);
 #   C. a planted "Project Colony.old.app" and a stale ".Project Colony.update" folder are deleted on the next start;
 #   D. a release whose .sha256 does not match: the update fails, the app stays byte-identical, nothing left behind;
 #   E. an app in a folder it cannot write to never tries: manual-download mode, app untouched.
@@ -20,20 +21,20 @@ mkdir -p "$E2"
 UD="$HOME/Library/Application Support/Godot/app_userdata/Project Colony"
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 timebox() {   # <seconds> <cmd...>: the command's exit code, or 124 when it was still running at the timebox (then killed)
-	local secs=$1 i=0 pid
+	local secs=$1 pid end
 	shift
 	"$@" &
 	pid=$!
+	end=$(( $(date +%s) + secs ))   # wall clock: a loop count drifts on a slow runner
 	while kill -0 "$pid" 2>/dev/null; do
-		if [ "$i" -ge $((secs * 10)) ]; then
+		if [ "$(date +%s)" -ge "$end" ]; then
 			kill -TERM "$pid" 2>/dev/null
 			sleep 3
 			kill -KILL "$pid" 2>/dev/null
 			wait "$pid" 2>/dev/null
 			return 124
 		fi
-		sleep 0.1
-		i=$((i + 1))
+		sleep 0.2
 	done
 	wait "$pid"
 }
@@ -97,7 +98,7 @@ ok() { if "$@"; then echo 0; else echo 1; fi; }
 procs() { pgrep -f "$1/Contents/MacOS/Project Colony" | tr '\n' ' '; }
 
 # --- A: v0.0.1 in a world updates itself ---------------------------------------------------------------------------
-rm -rf "$UD/saves" "$UD/logs" run_e2e
+rm -rf "$UD/saves" "$UD/worlds" "$UD/logs" run_e2e
 mkdir -p run_e2e && ditto "$E2/v1/Project Colony.app" "run_e2e/Project Colony.app"
 APP="$PWD/run_e2e/Project Colony.app"
 S=$(date +%s)
@@ -152,8 +153,11 @@ check "A world save written" "$( [ -n "$SAVE" ] && [ -s "$SAVE" ]; echo $? )"
 for p in $NPIDS; do kill -TERM "$p" 2>/dev/null; done
 sleep 4
 for p in $(procs "$APP"); do kill -KILL "$p" 2>/dev/null; done
+check "A world save intact after the swap and relaunch" "$( [ -n "$SAVE" ] && [ "$(sha "$SAVE" 2>/dev/null)" = "$SAVE_SHA" ]; echo $? )"
+check "A the save holds the world (seed 424242)" "$( [ -n "$SAVE" ] && grep -qE "\"seed\": ?\"424242\"" "$SAVE"; echo $? )"
 
 # --- B: the updated app is v0.0.2, up to date, and the save survived ------------------------------------------------
+# (Its title screen moves dev autosaves from saves/ into a world: saves/migrated/<file> + worlds/<id>/world.json.)
 timebox 40 "$APP/Contents/MacOS/Project Colony" --headless --update-url="$BASE/$SRV/latest.json" --update-exit-after-check \
 	--log-file "$PWD/$E2/e2e_new.log" >"$E2/e2e_new.out" 2>&1
 E=$?; echo "B: exit=$E"
@@ -162,8 +166,15 @@ grep "UPDATER" "$E2/e2e_new.log"
 check "B exited by itself after the check (exit 0)" "$(ok [ "$E" = "0" ])"
 check "B updated app prints running v0.0.2" "$(haslog "$E2/e2e_new.log" 'UPDATER: running v0.0.2')"
 check "B updated app is up to date" "$(haslog "$E2/e2e_new.log" 'up to date (latest v0.0.2)')"
-check "B world saved before the update is intact" "$( [ -n "$SAVE" ] && [ "$(sha "$SAVE" 2>/dev/null)" = "$SAVE_SHA" ]; echo $? )"
-check "B the save holds the world (seed 424242)" "$( [ -n "$SAVE" ] && grep -qE "\"seed\": ?\"424242\"" "$SAVE"; echo $? )"
+WSAVE=""
+for w in "$UD"/worlds/*/world.json; do
+	[ -f "$w" ] && [ "$(sha "$w")" = "$SAVE_SHA" ] && WSAVE="$w"
+done
+ls -la "$UD/worlds" "$UD/saves/migrated" 2>/dev/null
+echo "B: world made from the save: ${WSAVE:-none}"
+check "B the updated game took the save in as a world, byte-identical" "$( [ -n "$WSAVE" ]; echo $? )"
+check "B the original save kept in saves/migrated" \
+	"$( [ -n "$SAVE" ] && [ "$(sha "$UD/saves/migrated/$(basename "$SAVE")" 2>/dev/null)" = "$SAVE_SHA" ]; echo $? )"
 
 # --- C: leftovers are deleted on the next start ----------------------------------------------------------------------
 ditto "$E2/v1/Project Colony.app" "run_e2e/Project Colony.old.app"

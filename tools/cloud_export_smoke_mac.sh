@@ -15,20 +15,20 @@ if [ ! -x "$APP/Contents/MacOS/Project Colony" ]; then echo "SMOKE BAD"; exit 1;
 
 # timebox <seconds> <cmd...>: the command's exit code, or 124 when it was still running at the timebox (then killed).
 timebox() {
-	local secs=$1 i=0 pid
+	local secs=$1 pid end
 	shift
 	"$@" &
 	pid=$!
+	end=$(( $(date +%s) + secs ))   # wall clock: a loop count drifts on a slow runner
 	while kill -0 "$pid" 2>/dev/null; do
-		if [ "$i" -ge $((secs * 10)) ]; then
+		if [ "$(date +%s)" -ge "$end" ]; then
 			kill -TERM "$pid" 2>/dev/null
 			sleep 3
 			kill -KILL "$pid" 2>/dev/null
 			wait "$pid" 2>/dev/null
 			return 124
 		fi
-		sleep 0.1
-		i=$((i + 1))
+		sleep 0.2
 	done
 	wait "$pid"
 }
