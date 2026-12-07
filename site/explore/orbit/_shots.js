@@ -1,0 +1,122 @@
+// Screenshot + contrast check for the "orbit" landing prototype.
+// Run from the repo root:  node site/explore/orbit/_shots.js
+// Serves the repo over http on 127.0.0.1, then for each size: above-the-fold shot,
+// scroll the whole page (lazy media + observers fire), full-page shot, and a
+// pixel-measured contrast check of every text run against what is actually behind it.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright-core');
+
+const ROOT = process.cwd();
+const OUT = path.join(__dirname, '_shots');
+const PAGE = '/site/explore/orbit/';
+fs.mkdirSync(OUT, { recursive: true });
+
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.webm': 'video/webm', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(req.url.split('?')[0]);
+  if (p.endsWith('/')) p += 'index.html';
+  const f = path.join(ROOT, p);
+  if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end('404'); return; }
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+
+const SIZES = [
+  { name: '1280x800', width: 1280, height: 800, dsf: 1 },
+  { name: '1440x900', width: 1440, height: 900, dsf: 1 },
+  { name: 'zoom200-1280', width: 640, height: 400, dsf: 2, light: true },
+];
+
+function lum([r, g, b]) {
+  const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+}
+function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  const failures = [];
+  const missing = new Set();
+  for (const s of SIZES) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: s.dsf });
+    const page = await ctx.newPage();
+    page.on('response', (r) => { if (r.status() >= 400) missing.add(r.url().replace(base, '')); });
+    page.on('pageerror', (e) => failures.push(`${s.name} JS error: ${e.message}`));
+    await page.goto(base + PAGE, { waitUntil: 'load' });
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(OUT, `${s.name}-fold.png`) });
+    // scroll the whole page so lazy clips and observers fire
+    const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < h; y += Math.floor(s.height * 0.75)) {
+      await page.evaluate((yy) => window.scrollTo(0, yy), y);
+      await page.waitForTimeout(120);
+    }
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(500);
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (sw > 0) failures.push(`${s.name}: horizontal scroll of ${sw}px`);
+    await page.screenshot({ path: path.join(OUT, `${s.name}-full.png`), fullPage: true });
+    console.log(`SHOT ${s.name} page height ${h}px, horizontal overflow ${sw}px`);
+    if (s.light) { await ctx.close(); continue; }
+
+    // ---- contrast: every visible text run, measured against the real pixels behind it ----
+    const runs = await page.evaluate(() => {
+      const out = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let n;
+      while ((n = walker.nextNode())) {
+        if (!n.nodeValue.trim()) continue;
+        const el = n.parentElement;
+        if (el.closest('script,style,.sr,.skip,[aria-hidden="true"]')) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+        const r = document.createRange(); r.selectNodeContents(n);
+        const b = r.getBoundingClientRect();
+        if (b.width < 2 || b.height < 2) continue;
+        const m = cs.color.match(/\d+(\.\d+)?/g).map(Number);
+        out.push({ text: n.nodeValue.trim().slice(0, 40), x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height,
+          color: m.slice(0, 3), size: parseFloat(cs.fontSize), fixed: !!el.closest('.hud') });
+      }
+      return out;
+    });
+    // hide text (and the fixed HUD for everything below it) to see the true background
+    await page.addStyleTag({ content: '*{color:transparent!important;text-shadow:none!important}' });
+    const results = [];
+    for (const r of runs) {
+      if (!r.fixed) await page.evaluate(() => { const h = document.querySelector('.hud'); if (h) h.style.visibility = 'hidden'; });
+      else await page.evaluate(() => { const h = document.querySelector('.hud'); if (h) h.style.visibility = ''; });
+      const clip = { x: Math.max(0, Math.floor(r.x)), y: Math.max(0, Math.floor(r.y)), width: Math.ceil(r.w), height: Math.ceil(r.h) };
+      const buf = await page.screenshot({ clip, fullPage: true });
+      const px = await page.evaluate(async (b64) => {
+        const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+        const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data; const a = [];
+        for (let i = 0; i < d.length; i += 4) a.push([d[i], d[i + 1], d[i + 2]]);
+        return a;
+      }, buf.toString('base64'));
+      const cs = px.map((p) => ratio(r.color, p)).sort((a, b) => a - b);
+      const p5 = cs[Math.floor(cs.length * 0.05)], med = cs[Math.floor(cs.length / 2)];
+      const need = r.size >= 24 ? 3 : 4.5;
+      results.push({ ...r, p5, med, need });
+      if (p5 < need) failures.push(`${s.name} contrast ${p5.toFixed(2)} (<${need}) "${r.text}"`);
+    }
+    results.sort((a, b) => a.p5 - b.p5);
+    const lines = results.map((r) => `${r.p5.toFixed(2)}\t${r.med.toFixed(2)}\t${r.size}px\t${r.text}`);
+    fs.writeFileSync(path.join(OUT, `${s.name}-contrast.tsv`), 'p5\tmedian\tsize\ttext\n' + lines.join('\n') + '\n');
+    console.log(`CONTRAST ${s.name}: ${results.length} text runs, lowest p5 ${results[0].p5.toFixed(2)} ("${results[0].text}")`);
+    console.log(lines.slice(0, 8).map((l) => '  ' + l).join('\n'));
+    await ctx.close();
+  }
+  await browser.close();
+  server.close();
+  const miss = [...missing];
+  console.log(`MISSING (http >= 400): ${miss.length ? miss.join(', ') : 'none'}`);
+  console.log(failures.length ? `SUMMARY: ${failures.length} problem(s)\n  ` + failures.join('\n  ') : 'SUMMARY: all checks passed');
+})().catch((e) => { console.error(e); process.exit(1); });
