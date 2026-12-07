@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Project Colony: a free pixel-art colony game for Windows</title>
 <meta name="description" content="Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. A free early playtest for Windows.">
 <link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" type="image/png" href="../../assets/sprites/buildings/1x/campfire.png">
 <link rel="stylesheet" href="nightcamp.css">
 </head>
 <body>
@@ -61,6 +61,11 @@
         <span class="btn btn--soon mac-soon" aria-disabled="true"><span class="soon-tag">Mac</span> coming in the next update</span>
       </p>
     </div>
+
+    <a class="scroll-cue" href="#log">
+      <span>Read the colony log</span>
+      <svg class="px" viewBox="0 0 5 4" aria-hidden="true"><path fill="currentColor" d="M0 0h5v1h-5zM1 1h3v1h-3zM2 2h1v1h-1z"/></svg>
+    </a>
 
     <button class="motion-toggle" type="button" aria-pressed="false" id="motion-toggle">
       <svg class="px" viewBox="0 0 4 5" aria-hidden="true"><path fill="currentColor" d="M0 0h1v5h-1zM3 0h1v5h-1z"/></svg>
@@ -398,7 +403,12 @@
     root.classList.toggle('still', h);
     all.forEach(function (v) { if (h) v.pause(); else wake(v); });
   }
-  if (reduce) { btn.hidden = true; return; }   /* posters only; nothing ever plays */
+  if (reduce) {                                   /* posters only; nothing ever plays */
+    btn.hidden = true;
+    hero.removeAttribute('autoplay'); hero.pause();
+    hero.addEventListener('play', function () { hero.pause(); });
+    return;
+  }
   btn.addEventListener('click', function () { setHeld(!held); });
 
   if (!('IntersectionObserver' in window)) { lazy.forEach(fill); return; }

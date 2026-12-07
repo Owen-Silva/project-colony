@@ -147,7 +147,8 @@ a { color: inherit; }
 ::-webkit-scrollbar-track { background: var(--ink); box-shadow: inset var(--u) 0 0 0 var(--forest-2); }
 ::-webkit-scrollbar-thumb {
   background: var(--ui-tan);
-  border: var(--u) solid var(--ink);
+  border: 0;
+  border-left: var(--u) solid var(--ink);
   border-radius: 0;
   box-shadow: inset var(--u) 0 0 0 var(--parch-0), inset 0 calc(var(--u) * -1) 0 0 var(--ui-btn);
 }
@@ -392,6 +393,31 @@ a { color: inherit; }
 }
 @media (hover: hover) { .motion-toggle:hover { color: var(--fire-3); } }
 .motion-toggle svg { width: 16px; height: 20px; }
+
+/* a nudge toward the log: plaque on solid ink so it reads over the clip */
+.scroll-cue {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: var(--s-6);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 44px;
+  padding: var(--s-1) var(--s-2);
+  color: var(--cream);
+  text-decoration: none;
+  background: var(--ink);
+  box-shadow:
+    0 calc(var(--u) * -1) 0 0 var(--forest-3),
+    0 var(--u) 0 0 var(--forest-3),
+    calc(var(--u) * -1) 0 0 0 var(--forest-3),
+    var(--u) 0 0 0 var(--forest-3);
+}
+.scroll-cue svg { width: 20px; height: 16px; animation: nudge 1.6s steps(1, end) infinite; }
+@keyframes nudge { 0%, 60% { transform: translateY(0); } 70%, 90% { transform: translateY(var(--u)); } }
+@media (hover: hover) { .scroll-cue:hover { color: var(--fire-3); } }
 
 /* stepped grass edge between the clip and the forest */
 .hero::after {
@@ -807,6 +833,7 @@ html.still *, html.still *::before, html.still *::after { animation-play-state: 
   .hero { height: auto; min-height: 0; max-height: none; padding: var(--s-16) var(--s-4) var(--s-12); }
   .hero__sign { position: relative; left: auto; bottom: auto; width: auto; max-width: 520px; }
   .motion-toggle { bottom: var(--s-4); }
+  .scroll-cue { display: none; }
 
   .entry, .entry--flip { grid-template-columns: 1fr; }
   .entry .frame, .entry--flip .frame { grid-column: 1; grid-row: 1; }
