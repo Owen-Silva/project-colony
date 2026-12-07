@@ -39,11 +39,40 @@ function cpuTicks() { // { pid: { type, ticks } } for every chrome process
   return o;
 }
 
+let base = '';
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  // 1. frames at the reference sizes and times
+  base = `http://127.0.0.1:${server.address().port}`;
+  // 1. frames at the reference sizes and times: on SwiftShader (Chromium's software GPU, port/) and, when
+  //    Chromium can be put on it, Mesa llvmpipe = the same software GPU the Godot references ran on (port_llvm/)
+  const SW = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+  const browser = await chromium.launch({ args: SW });
+  await frames(browser, OUT, 'swiftshader');
+  const tries = [[true, ['--use-angle=gl-egl', '--ignore-gpu-blocklist']], [true, ['--use-angle=gl', '--ignore-gpu-blocklist']],
+    [false, ['--use-angle=gl', '--ignore-gpu-blocklist']], [false, ['--use-gl=egl', '--ignore-gpu-blocklist']]];
+  for (const [headless, args] of tries) {
+    let b2;
+    try { b2 = await chromium.launch({ headless, args }); } catch (e) { console.log(`PORT llvmpipe try ${headless} ${args}: launch failed ${e.message.split(String.fromCharCode(10))[0]}`); continue; }
+    const ok = await frames(b2, OUT + '_llvm', `try headless=${headless} ${args.join(' ')}`, /llvmpipe/i);
+    await b2.close();
+    if (ok) break;
+  }
+  await part2(browser);
+})().catch((e) => { console.error('PORT FAIL', e); process.exit(1); });
+
+async function frames(browser, OUTDIR, label, want) {
+  const probe = await browser.newPage();
+  await probe.goto(base + '/harness.html');
+  const renderer = await probe.evaluate(() => {
+    const g = document.createElement('canvas').getContext('webgl2');
+    if (!g) return 'no webgl2';
+    const e = g.getExtension('WEBGL_debug_renderer_info');
+    return e ? g.getParameter(e.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER);
+  });
+  await probe.close();
+  console.log(`PORT ${label}: WebGL2 renderer = ${renderer}`);
+  if (want && !want.test(renderer)) return false;
+  fs.mkdirSync(OUTDIR, { recursive: true });
   const refs = fs.readdirSync(REF).filter((f) => /^ref_\d+x\d+\.json$/.test(f));
   for (const rj of refs) {
     const info = JSON.parse(fs.readFileSync(path.join(REF, rj), 'utf8'));
@@ -69,14 +98,18 @@ function cpuTicks() { // { pid: { type, ticks } } for every chrome process
         return { png: window.__c.toDataURL('image/png'), ship: s, layout: window.__scene.layout(), buf: [window.__gl.drawingBufferWidth, window.__gl.drawingBufferHeight] };
       }, { W, H, t: fr.t });
       const name = `port_${W}x${H}_t${fr.png.replace(/^ref_\d+x\d+_t/, '').replace(/\.png$/, '')}.png`;
-      fs.writeFileSync(path.join(OUT, name), Buffer.from(r.png.split(',')[1], 'base64'));
+      fs.writeFileSync(path.join(OUTDIR, name), Buffer.from(r.png.split(',')[1], 'base64'));
       states.push({ t: fr.t, png: name, ship: r.ship, ref_ship: { pos: fr.ship_pos, view: fr.ship_view, facing: fr.ship_facing, shade: fr.ship_shade, front: fr.ship_front } });
       const same = r.ship.x === fr.ship_pos[0] && r.ship.y === fr.ship_pos[1] && r.ship.view === fr.ship_view && r.ship.front === fr.ship_front;
       console.log(`PORT ${W}x${H} t=${fr.t} buf=${r.buf.join('x')} k=${r.layout.k} r=${r.layout.r} ship=(${r.ship.x},${r.ship.y}) view=${r.ship.view} front=${r.ship.front} shade=${r.ship.shade.toFixed(3)} | game k=${info.k} r=${info.globe_r} ship=(${fr.ship_pos}) view=${fr.ship_view} front=${fr.ship_front} shade=${(+fr.ship_shade).toFixed(3)} ${same ? 'SAME' : 'DIFFERENT'}`);
     }
-    fs.writeFileSync(path.join(OUT, `port_${W}x${H}.json`), JSON.stringify(states, null, 1));
+    fs.writeFileSync(path.join(OUTDIR, `port_${W}x${H}.json`), JSON.stringify(states, null, 1));
     await ctx.close();
   }
+  return true;
+}
+
+async function part2(browser) {
   // 2. the real page at 1440x900: is the hero live, is the clip unloaded, and what does it cost
   const lines = [];
   const log = (s) => { console.log(s); lines.push(s); };
@@ -128,4 +161,4 @@ function cpuTicks() { // { pid: { type, ticks } } for every chrome process
   fs.writeFileSync(CPU, lines.join('\n') + '\n');
   await browser.close();
   server.close();
-})().catch((e) => { console.error('PORT FAIL', e); process.exit(1); });
+}

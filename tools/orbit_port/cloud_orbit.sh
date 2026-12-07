@@ -42,7 +42,12 @@ for f in orbit-surface.png orbit-sky.png orbit-ship.png; do
 	if cmp -s "$OUT/bake/$f" "$OUT/site/site/explore/orbit/$f"; then echo "ORBIT bake $f IDENTICAL to the page's copy"
 	else echo "ORBIT bake $f DIFFERS from the page's copy"; fi
 done
-node tools/orbit_port/port_frames.js "$OUT/site" "$OUT/ref" "$OUT/port" "$OUT/cpu.txt" 2>&1 | tail -60
-python3 tools/orbit_port/compare.py "$OUT/ref" "$OUT/port" "$OUT/cmp" 2>&1 | tail -40
+xvfb-run -a -s "-screen 0 2048x1200x24" node tools/orbit_port/port_frames.js "$OUT/site" "$OUT/ref" "$OUT/port" "$OUT/cpu.txt" 2>&1 | grep -v "^PORT [0-9]" | tail -40
+echo "ORBIT compare: port on SwiftShader (Chromium software GPU) vs the game on llvmpipe"
+python3 tools/orbit_port/compare.py "$OUT/ref" "$OUT/port" "$OUT/cmp" 2>&1 | tail -30
+if [ -d "$OUT/port_llvm" ]; then
+	echo "ORBIT compare: port on llvmpipe (the same software GPU as the game) vs the game"
+	python3 tools/orbit_port/compare.py "$OUT/ref" "$OUT/port_llvm" "$OUT/cmp_llvm" 2>&1 | tail -30
+fi
 rm -rf "$OUT/site"
 echo "ORBIT $(date -u +%T) done"
