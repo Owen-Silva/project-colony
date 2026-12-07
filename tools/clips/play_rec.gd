@@ -21,6 +21,7 @@ var clip := "day"
 var start := 6.0
 var frames := 30
 var every := 1
+var delivered := 60              # build: % of the house's materials already on site
 var period := 0                  # map: frames per circle of the pan (= the clip length, so the pan loops)
 var main
 var bench
@@ -38,6 +39,7 @@ func _initialize() -> void:
 			"frames": frames = int(v)
 			"every": every = maxi(1, int(v))
 			"period": period = int(v)
+			"delivered": delivered = int(v)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_run.call_deferred()
@@ -131,7 +133,7 @@ func _sites(sim, spot: Vector2i) -> void:
 					var b = c.building(id)
 					var cost: Array = Defs.bdef("house").cost
 					for r in cost.size():
-						b.delivered[r] = int(cost[r]) * 6 / 10
-					print("CLIP site house at %s id %d (60%% delivered)" % [p, id])
+						b.delivered[r] = int(cost[r]) * delivered / 100
+					print("CLIP site house at %s id %d (%d%% delivered)" % [p, id, delivered])
 					return
 	print("CLIP site: no room")
