@@ -89,10 +89,10 @@ func test_updater_paths_and_args(t) -> void:
 	t.check(Updater.old_exe_path("C:/Games/Colony/ProjectColony.exe") == "C:/Games/Colony/ProjectColony.old.exe", "old exe path")
 	t.check(Updater.tmp_exe_path("C:/Games/Colony/ProjectColony.exe") == "C:/Games/Colony/ProjectColony.download.tmp", "tmp path")
 	var args := PackedStringArray(["--headless", "--log-file", "C:/x.log", "--update-url=http://127.0.0.1:1/latest.json",
-		"--update-auto", "--update-shot=a.png", "--log-file=y.log", "--quit-after", "900"])
+		"--update-auto", "--update-shot=a.png", "--update-exit-after-check", "--log-file=y.log", "--quit-after", "900"])
 	var out := Updater.relaunch_args(args)
 	t.check(out == PackedStringArray(["--headless", "--update-url=http://127.0.0.1:1/latest.json", "--quit-after", "900"]),
-		"relaunch drops --update-auto, --update-shot and --log-file: %s" % [out])
+		"relaunch drops --update-auto, --update-shot, --update-exit-after-check and --log-file: %s" % [out])
 
 func test_updater_no_check_from_source(t) -> void:
 	t.check(not Updater.should_check(false, ""), "source run, no override: no check")

@@ -7,7 +7,7 @@ extends CanvasLayer
 ##   [Open download page].
 
 const GameTheme = preload("res://ui/game_theme.gd")
-const MenuBar = "res://ui/menu_bar.gd"     # read-only: reserve_px() = the bottom bar's height (if it has one)
+const MENU_BAR_PATH = "res://ui/menu_bar.gd"     # read-only: reserve_px() = the bottom bar's height (if it has one)
 
 var updater                         # game/updater.gd
 var panel: PanelContainer
@@ -41,8 +41,8 @@ func _ready() -> void:
 	_btn_update.tooltip_text = "Saves your world, downloads the new version, then restarts the game"
 	_btn_retry = _button(row, "Retry", func(): updater.start_update())
 	_btn_page = _button(row, "Open download page", func(): updater.open_download_page())
-	if ResourceLoader.exists(MenuBar):
-		var mb = load(MenuBar)
+	if ResourceLoader.exists(MENU_BAR_PATH):
+		var mb = load(MENU_BAR_PATH)
 		if mb is Script:
 			for m in mb.get_script_method_list():
 				if m.name == "reserve_px":

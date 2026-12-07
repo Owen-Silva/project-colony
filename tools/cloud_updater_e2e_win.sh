@@ -131,16 +131,17 @@ tasklist //FI "PID eq $NPID" 2>/dev/null | grep -i colony
 sleep 2
 
 # --- B: the updated exe is v0.0.2 and up to date ------------------------------------------------------------------
-timeout 25 run/ProjectColony.exe --headless --update-url="$BASE/srv/latest.json" --log-file "$(winpath build/e2e_new.log)" >build/e2e_new.out 2>&1
-echo "B: exit=$? (124 = still running at the timebox, expected)"
+timeout 25 run/ProjectColony.exe --headless --update-url="$BASE/srv/latest.json" --update-exit-after-check --log-file "$(winpath build/e2e_new.log)" >build/e2e_new.out 2>&1
+E=$?; echo "B: exit=$E"
 cat build/e2e_new.out >>build/e2e_new.log
 grep "UPDATER" build/e2e_new.log
+check "B exited by itself after the check (exit 0)" "$([ "$E" = "0" ]; echo $?)"
 check "B updated exe prints running v0.0.2" "$(haslog build/e2e_new.log 'UPDATER: running v0.0.2')"
 check "B updated exe is up to date" "$(haslog build/e2e_new.log 'up to date (latest v0.0.2)')"
 
 # --- C: a leftover .old.exe is deleted on the next start ----------------------------------------------------------
 cp build/v1/ProjectColony.exe run/ProjectColony.old.exe
-timeout 20 run/ProjectColony.exe --headless --update-url="$BASE/srv/latest.json" --log-file "$(winpath build/e2e_clean.log)" >build/e2e_clean.out 2>&1
+timeout 20 run/ProjectColony.exe --headless --update-url="$BASE/srv/latest.json" --update-exit-after-check --log-file "$(winpath build/e2e_clean.log)" >build/e2e_clean.out 2>&1
 cat build/e2e_clean.out >>build/e2e_clean.log
 grep "UPDATER" build/e2e_clean.log
 check "C planted .old.exe removed on start" "$([ ! -e run/ProjectColony.old.exe ]; echo $?)"
@@ -158,5 +159,7 @@ check "D no temp / old files left" "$([ ! -e runbad/ProjectColony.download.tmp ]
 
 kill $HTTP_PID 2>/dev/null
 grep -E "SCRIPT ERROR|^ERROR:" build/e2e_*.log | head -10
-echo "script errors: $(cat build/e2e_*.log | grep -c 'SCRIPT ERROR')"
+SE=$(cat build/e2e_*.log | grep -c 'SCRIPT ERROR')
+echo "script errors: $SE"
+check "no SCRIPT ERROR in any exported run" "$([ "$SE" = "0" ]; echo $?)"
 if [ "$BADN" = "0" ]; then echo "E2E OK $N checks"; else echo "E2E BAD $BADN/$N"; exit 1; fi

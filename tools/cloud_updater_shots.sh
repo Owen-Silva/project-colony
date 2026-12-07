@@ -14,6 +14,10 @@ EOF
 python3 -m http.server 8766 --bind 127.0.0.1 --directory srv >"$OUT/http.log" 2>&1 &
 HTTP_PID=$!
 sleep 2
+# The button needs a known running version: set one in the RUNNER's project.godot only (lane export owns the real line).
+sed -i '/^config\/version=/d' project.godot
+sed -i 's/^\[application\]$/[application]\n\nconfig\/version="0.1.0"/' project.godot
+grep -n "config/version" project.godot
 $G --headless --path . --import >"$OUT/import.log" 2>&1
 N=0
 shot() {   # $1 = name, $2 = WxH, rest = extra args

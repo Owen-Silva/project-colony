@@ -15,7 +15,7 @@ extends Node
 ##
 ## Test-only args (never a token): --update-url=<releases/latest JSON url> (also enables the updater in a source run),
 ## --update-auto (start the update as soon as a newer version is found), --update-shot=<png> (save a screenshot once
-## the button shows, then quit).
+## the button shows, then quit), --update-exit-after-check (quit once a check is answered: a clean exit flushes the log).
 
 const UpdaterUI = preload("res://game/updater_ui.gd")
 
@@ -39,6 +39,7 @@ var error_text := ""
 
 var _check_url := LATEST_URL
 var _auto := false
+var _exit_after_check := false
 var _shot_path := ""
 var _shot_t := -1.0
 var _check_t := 0.0
@@ -173,7 +174,7 @@ static func relaunch_args(args: PackedStringArray) -> PackedStringArray:
 		if a == "--log-file":
 			skip_next = true
 			continue
-		if a.begins_with("--log-file=") or a == "--update-auto" or a.begins_with("--update-shot"):
+		if a.begins_with("--log-file=") or a == "--update-auto" or a.begins_with("--update-shot") \n				or a == "--update-exit-after-check":
 			continue
 		out.append(a)
 	return out
@@ -200,6 +201,7 @@ func _ready() -> void:
 	if override != "":
 		_check_url = override
 	_auto = _arg("update-auto") != ""
+	_exit_after_check = _arg("update-exit-after-check") != ""
 	_shot_path = _arg("update-shot")
 	if OS.has_feature("template"):
 		_cleanup_left_s = 30.0
@@ -283,6 +285,11 @@ func _headers(api: bool) -> PackedStringArray:
 
 func _on_check_done(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
 	_checking = false
+	_handle_check(result, code, body)
+	if _exit_after_check and state != State.DOWNLOADING and state != State.INSTALLING:
+		get_tree().quit()
+
+func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
 		print("UPDATER: check failed (result %d, http %d); retry later" % [result, code])
 		return
