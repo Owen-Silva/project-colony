@@ -49,10 +49,10 @@ def frame_png(video, idx, out):
 
 
 
-def make_small(src_mkv, dst_mkv):
+def make_small(src_mkv, dst_mkv, spec=None):
     """Centre pixel of every KxK block (the art px), each shown SxS (nearest): exact pixel art at a smaller size."""
     import numpy as np
-    k, sc = (int(x) for x in os.environ["SMALL"].split(":"))
+    k, sc = (int(x) for x in (spec or os.environ["SMALL"]).split(":"))
     w, h = (int(x) for x in subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                             "-of", "csv=p=0", src_mkv], capture_output=True, text=True).stdout.strip().split(","))
     dec = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", src_mkv, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
@@ -99,12 +99,18 @@ if os.environ.get("MODE") == "probe":
     if os.environ.get("SMALL"):
         make_small(lossless, base + ".small.mkv")
         variants.append(("small", base + ".small.mkv"))
+    if os.environ.get("ART"):                       # also the bare art scale (K:1, e.g. 640x360)
+        make_small(lossless, base + ".art.mkv", os.environ["ART"])
+        variants.append(("art", base + ".art.mkv"))
+    AV1_CRFS = [int(x) for x in os.environ.get("AV1_CRFS", "").split()]
     for tag, m in variants:
         frame_png(m, n // 2, os.path.join(chk, f"{name}.{tag}_mid0.png"))
-        for ext, crfs in (("webm", WEBM_CRFS), ("mp4", MP4_CRFS)):
+        for ext, crfs in (("webm", WEBM_CRFS), ("mp4", MP4_CRFS), ("av1.webm", AV1_CRFS)):
             for c in crfs:
                 out = f"{base}.{tag}.c{c}.{ext}"
-                ff("-i", m, *(vp9(c, ["-b:v", "0", "-cpu-used", "2"]) if ext == "webm" else x264(c, 10 ** 9)), out)
+                args = (vp9(c, ["-b:v", "0", "-cpu-used", "2"]) if ext == "webm" else x264(c, 10 ** 9) if ext == "mp4" else
+                        ["-c:v", "libsvtav1", "-crf", str(c), "-preset", "6", "-g", str(N), "-svtav1-params", "scm=1", "-pix_fmt", "yuv420p", "-an"])
+                ff("-i", m, *args, out)
                 sz = os.path.getsize(out)
                 print(f"PROBE {name} {tag} {ext} crf {c}: {sz} bytes for {n} frames -> {sz * proj / secs / 1e6:.2f} MB projected for {proj:g} s")
         os.remove(m)
