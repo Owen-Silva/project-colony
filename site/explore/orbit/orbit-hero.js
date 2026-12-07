@@ -300,10 +300,15 @@ function texture(gl, img, filter, wrap) {
 function makeScene(gl, imgs) {
   var space = program(gl, SPACE_FS), globe = program(gl, GLOBE_FS), sprite = program(gl, SPRITE_FS);
   var surf = texture(gl, imgs[0], gl.NEAREST, gl.REPEAT);                  // filter_nearest, repeat_enable
-  var sky = texture(gl, imgs[1], gl.LINEAR, gl.REPEAT);                    // clouds: filter_linear (the nebula reads texel centres)
+  var sky = texture(gl, imgs[1], gl.LINEAR, gl.REPEAT);                    // clouds: filter_linear
   var ship = texture(gl, imgs[2], gl.NEAREST, gl.CLAMP_TO_EDGE);
   var gtex = texture(gl, null, gl.NEAREST, gl.CLAMP_TO_EDGE), gside = 0;    // the globe at art resolution (SubViewport)
   var fb = gl.createFramebuffer();
+  var nearest = gl.createSampler();                                         // the nebula: filter_nearest, repeat_enable
+  gl.samplerParameteri(nearest, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.samplerParameteri(nearest, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.samplerParameteri(nearest, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.samplerParameteri(nearest, gl.TEXTURE_WRAP_T, gl.REPEAT);
   var vbuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, vbuf);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -423,7 +428,9 @@ function makeScene(gl, imgs) {
     u = use(space);
     gl.uniform2f(u.rect_px, W, H); gl.uniform1f(u.k, L.k); gl.uniform1f(u.loop_t, st.f);
     gl.bindTexture(gl.TEXTURE_2D, sky);
+    gl.bindSampler(0, nearest);
     quad(u, 0, 0, W, H);
+    gl.bindSampler(0, null);
     var s = placeShip(L, st.orbit, st.sun, st.f);
     if (!s.front) drawShip(s);
     u = use(sprite);
@@ -466,7 +473,8 @@ canvas.setAttribute('aria-hidden', 'true');
 canvas.style.display = 'none';
 hero.insertBefore(canvas, video.nextSibling);
 var gl = null, scene = null, imgs = null, shown = false, failed = false;
-var t = 0, last = -1, raf = 0, onScreen = true;
+var t = 0, last = -1, drawn = -1e9, raf = 0, onScreen = true;
+var MAX_FPS = 60;                                      // the fastest things move ~12 art px a second (ship), so 30 would also read smooth
 
 function fallback() {                                  // the clip, exactly as the page loaded it before
   if (failed) return;
@@ -506,7 +514,8 @@ function tick(now) {
   if (!running()) return;
   if (last >= 0) t = (t + (now - last) / 1000) % LOOP;   // the game's clock: seconds since start, wrapped at 240
   last = now;
-  render();
+  // at most MAX_FPS frames a second (a 120/144 Hz screen draws every other refresh); the clock stays real time
+  if (now - drawn >= 1000 / MAX_FPS - 4) { drawn = now; render(); }
   raf = requestAnimationFrame(tick);
 }
 
