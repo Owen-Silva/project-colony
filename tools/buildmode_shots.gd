@@ -1,9 +1,9 @@
 extends SceneTree
 ## Lane buildmode (12-06): Build mode screenshots in the real game (--no-title), at the window's resolution.
 ##   bm_open_<tag>.png    key 1: Build mode on, the docked picker, empty hand
-##   bm_red_<tag>.png     Campfire in hand over the crate: red ghost + reason
-##   bm_mine_<tag>.png    Mine in hand over a deposit: green ghost, the deposit tiles lit (tech unlocked: direct)
-##   bm_placed_<tag>.png  a Campfire blueprint placed by a click beyond the hero's reach, hand dropped (Esc)
+##   bm_red_<tag>.png     Campfire in hand over the crate at 1x (wheel up): red ghost + reason
+##   bm_mine_<tag>.png    Mine in hand over a deposit at 0.5x: green ghost, the deposit tiles lit (tech unlocked: direct)
+##   bm_placed_<tag>.png  a Storage blueprint placed at 1x by a click beyond the hero's reach, hand dropped (Esc)
 ## Input is real where it is cheap (keys 1 / Esc and the dock row clicks through root.push_input, the world click
 ## through push_input too); the camera is put on each spot directly (build_mode._cx/_cy) and the cursor is also set in
 ## main.mouse_override (the headless-free xvfb cursor may not follow pushed motion). Each step prints a BUILDMODE line.
@@ -52,6 +52,7 @@ func _process(d: float) -> bool:
 				_shot("bm_open_" + tag)
 				_click_row("campfire")
 				_look(main.sim.colony.home)
+				_wheel(true)                    # 0.5x -> 1x
 				_next()
 		2:
 			if _t > 0.8:
@@ -64,6 +65,7 @@ func _process(d: float) -> bool:
 				if _mine.x >= 0:
 					_click_row("mine")
 					_look(_mine)
+				_wheel(false)                   # back to 0.5x: more deposits in view
 				_next()
 		4:
 			if _t > 0.8:
@@ -75,9 +77,10 @@ func _process(d: float) -> bool:
 				print("BUILDMODE mine ghost ok=%s lit=%d tip=%s" % [main.ghost_ok, main.build_mode.highlight_tiles,
 					main.hud_colony.tip.text.replace("\n", " | ")])
 				_shot("bm_mine_" + tag)
-				_click_row("campfire")
+				_click_row("storage")
 				if _far.x >= 0:
 					_look(_far)
+				_wheel(true)
 				_next()
 		6:
 			if _t > 0.8:
@@ -92,7 +95,7 @@ func _process(d: float) -> bool:
 				print("BUILDMODE placed site %d at %s, %d tiles from the hero (reach %d)" % [bid, _far,
 					Defs.tile_dist(main.sim.hero_tile(), _far), main.PLACE_REACH])
 				_key(KEY_ESCAPE)                # drops the hand (Build mode stays)
-				_cursor(main.tile_to_screen(_far) + Vector2(0, 120))
+				_cursor(main.tile_to_screen(_far) + Vector2(160, 140))
 				_next()
 		8:
 			if _t > 1.0:
@@ -121,7 +124,7 @@ func _find_spots(s) -> void:
 			for dx in range(-r, r + 1):
 				var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
 				if _far.x < 0 and maxi(absi(dx), absi(dy)) == r and main.building_at(p) == 0 \
-						and s.placement_error("campfire", p.x, p.y) == "":
+						and s.placement_error("storage", p.x - 1, p.y - 1) == "" and s.placement_error("storage", p.x, p.y) == "":
 					_far = p
 
 ## Direct: the Build camera centred on a tile.
@@ -162,6 +165,11 @@ func _mouse(b: MouseButton, pressed: bool, at: Vector2) -> void:
 	e.position = at
 	e.global_position = at
 	root.push_input(e)
+
+func _wheel(up: bool) -> void:
+	var c: Vector2 = main.screen_center()
+	_mouse(MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN, true, c)
+	_mouse(MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN, false, c)
 
 func _key(k: Key) -> void:
 	for p in [true, false]:

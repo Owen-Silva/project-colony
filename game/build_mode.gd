@@ -44,6 +44,7 @@ func setup(m) -> void:
 	preview.name = "BuildPreview"
 	preview.draw.connect(_draw_preview)
 	m.world_root.add_child(preview)
+	m.world_root.move_child(preview, m.colony_view.get_index())   # above the y-sorted world, under the ghost
 	_build_ui()
 	set_process(false)
 	set_process_input(false)

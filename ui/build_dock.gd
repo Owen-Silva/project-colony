@@ -20,7 +20,7 @@ const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
 const COST_TEXT := Color("#4a3b2c")
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.55)
 const TEXT_W_MIN := 84               # art px for the name / cost column (long costs clip; the tooltip has them)
-const TEXT_W_MAX := 112
+const TEXT_W_MAX := 124
 const ICON := 16                     # art px
 
 var hand := ""                       # the building in hand (its row is framed)
@@ -192,10 +192,10 @@ func _restyle(r: Control) -> void:
 	if sb == null:
 		return
 	sb = sb.duplicate()
-	sb.content_margin_left = 3 * k
-	sb.content_margin_right = 3 * k
-	sb.content_margin_top = 2 * k
-	sb.content_margin_bottom = 2 * k
+	sb.content_margin_left = 4 * k     # clear of the Slot frame (2 art px plus its bevel)
+	sb.content_margin_right = 4 * k
+	sb.content_margin_top = 4 * k
+	sb.content_margin_bottom = 4 * k
 	r.add_theme_stylebox_override(&"panel", sb)
 
 ## Scroll so the row of `id` shows (the hand picked by E or the wheel may sit below the fold).
