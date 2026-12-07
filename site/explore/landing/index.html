@@ -6,6 +6,12 @@
 <meta http-equiv="refresh" content="30">
 <title>Project Colony: land on a frontier planet and build a town</title>
 <meta name="description" content="Project Colony is a free pixel-art colony game for Windows. Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. Free early playtest.">
+<link rel="canonical" href="https://projectcolony.atlasstudio.software/">
+<meta property="og:title" content="Project Colony">
+<meta property="og:description" content="A free pixel-art colony game for Windows. Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/png" href="ui/emblem.png">
+<script>document.documentElement.classList.add('js');</script>
 <link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="landing.css">
 </head>
@@ -19,6 +25,7 @@
       <li><a href="#build">Build</a></li>
       <li><a href="#survive">Survive</a></li>
       <li><a href="#town">Town</a></li>
+      <li><a href="#world">World</a></li>
       <li><a href="#research">Research</a></li>
       <li><a href="#road">Road ahead</a></li>
       <li><a href="#install">Install</a></li>
@@ -37,9 +44,9 @@
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { var hv = document.currentScript.previousElementSibling; hv.removeAttribute('autoplay'); hv.preload = 'none'; hv.pause(); }
   </script>
   <div class="hero__inner">
-    <h1><img src="ui/logo.png" width="450" height="180" alt="Project Colony"></h1>
+    <h1><img src="ui/logo.png" width="450" height="180" alt="Project Colony" fetchpriority="high"></h1>
     <div class="hero__menu">
-      <p class="hero__pitch f-plaque">Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
+      <p class="hero__pitch f-plaque"><b>A free pixel-art colony game.</b> Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
       <div class="hero__buttons">
         <a class="btn btn--gold" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
           <svg class="icon" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M3 0h2v4h2v1H6v1H5v1H3V6H2V5H1V4h2zM0 7h8v1H0z"/></svg>
@@ -94,8 +101,8 @@
       <div class="f-tray">
         <ul class="hotbar" aria-label="Buildings" id="hotbar" style="list-style:none">
           <li><button class="slot f-slot" type="button" aria-pressed="true" data-b="shelter"><span class="slot__key" aria-hidden="true">1</span><img src="../../assets/sprites/buildings/1x/shelter.png" width="72" height="95" alt="Shelter"></button></li>
-          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="campfire"><span class="slot__key" aria-hidden="true">2</span><img src="../../assets/sprites/buildings/1x/campfire.png" width="36" height="23" alt="Campfire"></button></li>
-          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="house"><span class="slot__key" aria-hidden="true">3</span><img src="../../assets/sprites/buildings/1x/house.png" width="72" height="98" alt="House"></button></li>
+                    <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="house"><span class="slot__key" aria-hidden="true">2</span><img src="../../assets/sprites/buildings/1x/house.png" width="72" height="98" alt="House"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="storage"><span class="slot__key" aria-hidden="true">3</span><img src="../../assets/sprites/buildings/1x/storage.png" width="72" height="87" alt="Storage"></button></li>
           <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="mill"><span class="slot__key" aria-hidden="true">4</span><img src="../../assets/sprites/buildings/1x/mill.png" width="60" height="81" alt="Mill"></button></li>
           <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="sawmill"><span class="slot__key" aria-hidden="true">5</span><img src="../../assets/sprites/buildings/1x/sawmill.png" width="72" height="72" alt="Sawmill"></button></li>
           <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="smelter"><span class="slot__key" aria-hidden="true">6</span><img src="../../assets/sprites/buildings/1x/smelter.png" width="72" height="94" alt="Smelter"></button></li>
@@ -132,33 +139,30 @@
             <li><span class="pip" aria-hidden="true"></span><div><b>Storms</b><span>Lightning can set wooden buildings alight. Wells help put fires out.</span></div></li>
             <li><span class="pip" aria-hidden="true"></span><div><b>A night creature</b><span>Something walks at night. It stays out of the campfire's light.</span></div></li>
           </ul>
+          <div class="cast" aria-hidden="true">
+            <img src="../../assets/sprites/colonists/1x/hero-idle.png" width="46" height="66" alt="">
+            <img src="../../assets/sprites/colonists/1x/colonist-idle.png" width="40" height="64" alt="">
+            <img src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="">
+            <img src="../../assets/sprites/colonists/1x/colonist-chop.png" width="64" height="64" alt="">
+            <img src="../../assets/sprites/colonists/1x/colonist-carry.png" width="50" height="64" alt="">
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <!-- Town -->
-  <section class="sec" id="town" aria-labelledby="town-h">
-    <div class="sec__panel f-panel reveal">
-      <div class="sec__head">
-        <div>
-          <span class="kicker">Town</span>
-          <h2 id="town-h">Grow a camp into a town</h2>
-        </div>
-        <p class="lede">Settlers arrive and families grow. Farms, ranches and workshops feed each other, and haulers carry it all along your roads.</p>
-      </div>
-      <div class="split">
-        <figure class="clip f-tray" style="margin:0">
-          <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-day.jpg" aria-hidden="true">
-            <source data-src="../../assets/clips/play-day.webm" type="video/webm">
-            <source data-src="../../assets/clips/play-day.mp4" type="video/mp4">
-          </video>
-          <figcaption>In game: the town by day</figcaption>
-        </figure>
-        <div class="split__text">
-          <h3>Goods that feed each other</h3>
-          <p>Woodcutters, quarries, foragers, farms and ranches gather. Workshops turn it into something better. Haulers carry it all, and roads make everyone faster.</p>
-          <ul class="chains">
+  <!-- Town: a full-bleed live band, the one place the page opens up -->
+  <section class="band" id="town" aria-labelledby="town-h">
+    <video class="band__clip lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-day.jpg" aria-hidden="true">
+      <source data-src="../../assets/clips/play-day.webm" type="video/webm">
+      <source data-src="../../assets/clips/play-day.mp4" type="video/mp4">
+    </video>
+    <div class="band__inner">
+      <div class="band__panel f-panel">
+        <span class="kicker">Town</span>
+        <h2 id="town-h">Grow a camp into a town</h2>
+        <p>Settlers arrive and families grow. Woodcutters, quarries, foragers, farms and ranches gather; workshops turn it into something better. Haulers carry it all, and roads make everyone faster.</p>
+        <ul class="chains">
             <li><img src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="Logs"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="Planks"><span class="where">Sawmill</span></li>
             <li><img src="../../assets/sprites/resources/1x/stone.png" width="32" height="30" alt="Stone"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="Cut stone"><span class="where">Mason</span></li>
             <li><img src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="Wheat"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="Flour"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="Bread"><span class="where">Mill, bakery</span></li>
@@ -166,9 +170,14 @@
             <li><img src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="Iron ore"><span class="arrow" aria-hidden="true">+</span><img src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="Coal"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="Iron"><span class="where">Smelter</span></li>
             <li><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="Iron"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="Parts"><span class="where">Machine shop</span></li>
           </ul>
-        </div>
       </div>
-      <div class="split split--rev split--gap">
+      <p class="band__cap f-note">In game: the town by day</p>
+    </div>
+  </section>
+
+  <section class="sec" id="world" aria-labelledby="world-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="split split--rev">
         <figure class="clip f-tray" style="margin:0">
           <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-map.jpg" aria-hidden="true">
             <source data-src="../../assets/clips/play-map.webm" type="video/webm">
@@ -177,7 +186,8 @@
           <figcaption>In game: the map, under fog</figcaption>
         </figure>
         <div class="split__text">
-          <h3>You are not alone out there</h3>
+          <span class="kicker">World</span>
+          <h2 id="world-h">Other civilizations are out there</h2>
           <p>Scout past the fog and you will meet other civilizations. Trade with them for what your town is short of.</p>
           <p>Or skip the landing: start a sandbox world with a running economy and just build.</p>
           <ul class="goods f-plaque" aria-label="The 15 goods">

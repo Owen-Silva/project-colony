@@ -53,6 +53,8 @@
       feature: 'Nights are dark, and something walks in them. Keep the fire going.', recipe: null },
     'house': { name: 'House', cat: 'Housing', quote: 'Homes 6 colonists. Free beds plus spare food bring new settlers.',
       feature: 'Settlers arrive and families grow when there is room and food to spare.', recipe: null },
+    'storage': { name: 'Storage', cat: 'Storage', quote: 'Holds 300 more goods. Colonists and the hero drop goods off here.',
+      feature: 'Haulers keep goods moving between storage and workshops. Lay roads and everyone walks faster.', recipe: null },
     'mill': { name: 'Mill', cat: 'Food', quote: 'Grinds wheat into flour.',
       feature: 'Farms grow the wheat, the mill grinds it and a bakery bakes it: 3 meals a loaf. Ranches add wool and meat.',
       recipe: [[ico('wheat')], [ico('flour')], [ico('bread')]] },

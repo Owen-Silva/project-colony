@@ -34,7 +34,7 @@
   --s1: 6px; --s2: 12px; --s3: 18px; --s4: 24px; --s5: 36px; --s6: 48px; --s7: 72px; --s8: 96px;
 
   --page: 1200px;
-  --bar-h: 54px;
+  --bar-h: 66px;
   --clip-w: 640px;                  /* gameplay clips are 1280x720 at 2 screen px per art px: 640x360 = 1 CSS px per art px */
   --clip-h: 360px;
 }
@@ -54,7 +54,9 @@ body {
 }
 img, video { display: block; image-rendering: pixelated; }
 h1, h2, h3, p, ul, ol { margin: 0; }
-h1, h2, h3 { font-weight: normal; }
+h1, h2, h3 { font-weight: normal; text-wrap: balance; }
+p { text-wrap: pretty; }
+.hero__pitch b { font-weight: normal; color: var(--roof-1); }
 a { color: inherit; }
 button { font: inherit; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -121,7 +123,7 @@ button { font: inherit; color: inherit; }
     -3px 3px 0 var(--ink), 0 3px 0 var(--ink), 3px 3px 0 var(--ink),
     0 6px 0 var(--ink), -3px 6px 0 var(--ink), 3px 6px 0 var(--ink);
 }
-.btn:hover { border-image-source: url("ui/btn-hover.png"); background-color: var(--wood-4); }
+@media (hover: hover) { .btn:hover { border-image-source: url("ui/btn-hover.png"); background-color: var(--wood-4); } }
 .btn:active {
   border-image: url("ui/btn-pressed.png") 6 5 6 fill / calc(6 * var(--u)) calc(5 * var(--u)) calc(6 * var(--u)) stretch;
   border-width: calc(6 * var(--u)) calc(5 * var(--u)) calc(6 * var(--u));
@@ -133,7 +135,7 @@ button { font: inherit; color: inherit; }
 
 .btn--gold { border-image-source: url("ui/btn-gold.png"); background-color: var(--brass-3); color: var(--text); text-shadow: 0 3px 0 var(--brass-4); }
 .btn--gold.btn--sm { text-shadow: 0 2px 0 var(--brass-4); }
-.btn--gold:hover { border-image-source: url("ui/btn-gold-hover.png"); background-color: var(--brass-4); }
+@media (hover: hover) { .btn--gold:hover { border-image-source: url("ui/btn-gold-hover.png"); background-color: var(--brass-4); } }
 .btn--gold:active { border-image-source: url("ui/btn-gold-pressed.png"); background-color: var(--brass-2); }
 
 .btn[aria-disabled="true"], .btn[aria-disabled="true"]:hover, .btn[aria-disabled="true"]:active {
@@ -163,13 +165,13 @@ button { font: inherit; color: inherit; }
 .bar nav a {
   display: block; padding: 0 var(--s2); line-height: var(--f1); text-decoration: none; color: var(--text);
 }
-.bar nav a:hover { color: var(--roof-1); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
-.bar .btn { margin: calc(-4 * var(--u)) calc(-3 * var(--u)) calc(-4 * var(--u)) 0; }
+@media (hover: hover) { .bar nav a:hover { color: var(--roof-1); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; } }
+.bar .btn { margin: -12px calc(-3 * var(--u)) -12px 0; }
 
 /* ---- Hero ------------------------------------------------------------------------------------------- */
 .hero {
   position: relative; overflow: hidden;
-  height: calc(100vh - var(--bar-h)); min-height: 640px; max-height: 1000px;
+  height: calc(100vh - var(--bar-h)); height: calc(100dvh - var(--bar-h)); min-height: 640px; max-height: 1000px;
   background: var(--grass-1) url("../../assets/clips/home-landing_day.jpg") center / cover no-repeat;
   border-bottom: var(--u) solid var(--ink);
 }
@@ -197,7 +199,7 @@ main { display: block; }
 .kicker { display: block; font-size: var(--f1); line-height: var(--f1); color: var(--text-soft); margin-bottom: var(--s2); }
 h2 { font-size: var(--f3); line-height: var(--lh3); color: var(--text); }
 h3 { font-size: var(--f2); line-height: var(--lh2); color: var(--text); }
-.lede { max-width: 520px; color: var(--text-soft); }
+.lede { max-width: min(520px, 100%); color: var(--text-soft); }
 p + p { margin-top: var(--s2); }
 
 /* Gameplay clip window: dark carved tray frame, clip at exactly 1 CSS px per art px. */
@@ -214,7 +216,7 @@ p + p { margin-top: var(--s2); }
 .strip__sprite img { width: auto; height: auto; }
 .strip__cat { display: inline-block; font-size: var(--f1); line-height: var(--f1); padding: var(--u) var(--s1); background: var(--wood-1); color: var(--text-light); margin-bottom: var(--s1); }
 .strip__quote { padding: var(--s1) var(--s2); color: var(--text); }
-.strip__quote::before { content: "In game: "; color: var(--text-soft); }
+.strip__quote::before { content: "Build menu: "; color: var(--text-soft); }
 .strip__feature { color: var(--text); }
 .recipe { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); min-height: 48px; }
 .recipe img { width: 32px; height: auto; }
@@ -229,8 +231,8 @@ p + p { margin-top: var(--s2); }
   display: flex; align-items: flex-end; justify-content: center; padding: 0 0 var(--s1); cursor: pointer;
 }
 .slot img { width: auto; height: auto; max-width: none; }
-.slot__key { position: absolute; left: calc(-3 * var(--u)); top: calc(-4 * var(--u)); font-size: var(--f1); line-height: var(--f1); color: var(--text-soft); }
-.slot:hover { background-color: var(--parch-3); border-image-source: url("ui/row-hover.png"); border-image-slice: 6 fill; }
+.slot__key { position: absolute; left: var(--u); top: 0; font-size: var(--f1); line-height: var(--f1); color: var(--text-soft); }
+@media (hover: hover) { .slot:hover { background-color: var(--parch-3); border-image-source: url("ui/row-hover.png"); border-image-slice: 6 fill; } }
 .slot[aria-pressed="true"] {
   border-image: url("ui/slot-selected.png") 8 fill / calc(8 * var(--u)) stretch;
   border-image-outset: calc(2 * var(--u));
@@ -238,7 +240,7 @@ p + p { margin-top: var(--s2); }
 }
 .slot[aria-pressed="true"] .slot__key { color: var(--text); }
 .hotbar-hint { font-size: var(--f1); line-height: var(--lh1); color: var(--text-soft); max-width: 170px; }
-.hotbar-hint kbd { font: inherit; padding: 0 var(--u); background: var(--parch-3); border: var(--u) solid var(--parch-0); }
+.hotbar-note kbd { font: inherit; padding: 0 var(--u); background: var(--parch-3); border: var(--u) solid var(--parch-0); }
 
 /* ---- Survive -------------------------------------------------------------------------------------- */
 .split { display: flex; gap: var(--s5); align-items: flex-start; }
@@ -273,13 +275,13 @@ p + p { margin-top: var(--s2); }
   font-size: var(--f1); line-height: var(--f1); cursor: pointer;
 }
 .tech .cost { display: none; }
-.tech:hover { background-color: var(--parch-3); border-image-source: url("ui/row-hover.png"); }
+@media (hover: hover) { .tech:hover { background-color: var(--parch-3); border-image-source: url("ui/row-hover.png"); } }
 .tech[aria-pressed="true"] {
   border-image: url("ui/slot-selected.png") 8 fill / calc(8 * var(--u)) stretch;
   border-image-outset: calc(2 * var(--u)); border-width: calc(6 * var(--u)); background-color: var(--parch-3);
 }
 .tech-info { display: flex; gap: var(--s4); align-items: center; padding: var(--s2) var(--s3); min-height: 90px; }
-.tech-info h3 { flex: none; width: 260px; }
+.tech-info h3 { flex: none; width: 216px; }
 .tech-info p { color: var(--text); }
 .tech-info .meta { color: var(--text-soft); display: block; }
 
@@ -296,7 +298,7 @@ p + p { margin-top: var(--s2); }
 .feed .when { color: var(--text-soft); }
 .feed .tagx { justify-self: start; padding: var(--u) var(--s1); font-size: var(--f1); line-height: var(--f1); border: var(--u) solid var(--ink); }
 .feed .tagx--planned { background: var(--brass-3); color: var(--text); }
-.feed .tagx--now { background: var(--leaf-2); color: var(--text-light); }
+.feed .tagx--now { background: var(--leaf-1); color: var(--text-light); }
 .feed .head { color: var(--text); }
 .feed .why { display: block; color: var(--text-soft); }
 .feed-note { margin-top: var(--s3); color: var(--text-soft); }
@@ -305,7 +307,7 @@ p + p { margin-top: var(--s2); }
 .options { list-style: none; padding: 0; }
 .options li { display: grid; grid-template-columns: 54px 300px 1fr; gap: var(--s3); align-items: center;
   min-height: 72px; padding: var(--s1) var(--s2); border-bottom: var(--u) solid var(--parch-1); }
-.options li:hover { background: var(--parch-3); }
+@media (hover: hover) { .options li:hover { background: var(--parch-3); } }
 .options .num { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; padding: 0; font-size: var(--f1); }
 .options .label { color: var(--text); }
 .options .value { color: var(--text-soft); }
@@ -318,12 +320,12 @@ p + p { margin-top: var(--s2); }
 .final__buttons { display: flex; gap: var(--s4); align-items: flex-start; justify-content: center; flex-wrap: wrap; }
 .final__links { display: flex; gap: var(--s4); justify-content: center; }
 .final__links a { color: var(--text); text-underline-offset: 4px; text-decoration-thickness: 2px; }
-.final__links a:hover { color: var(--roof-1); }
+@media (hover: hover) { .final__links a:hover { color: var(--roof-1); } }
 
 .foot { position: relative; padding: var(--s6) var(--s5) var(--s5); }
 .foot__row { max-width: var(--page); margin: 0 auto; display: flex; gap: var(--s4); align-items: center; justify-content: space-between; padding: var(--s1) var(--s3); }
 .foot a { color: var(--text); text-underline-offset: 4px; text-decoration-thickness: 2px; }
-.foot a:hover { color: var(--roof-1); }
+@media (hover: hover) { .foot a:hover { color: var(--roof-1); } }
 .foot small { font-size: var(--f1); color: var(--text-soft); }
 .walker {
   position: absolute; left: 0; top: 0; width: 60px; height: 99px; pointer-events: none;
@@ -334,12 +336,12 @@ p + p { margin-top: var(--s2); }
 @keyframes walk-across { from { transform: translateX(-80px); } to { transform: translateX(calc(100vw + 20px)); } }
 
 /* Reveal: panels settle up by whole pixels (stepped), never a soft fade-blur. */
-.reveal { transform: translateY(12px); opacity: 0; transition: transform 0.3s steps(4), opacity 0.3s steps(3); }
-.reveal.is-in { transform: none; opacity: 1; }
+.js .reveal { transform: translateY(12px); opacity: 0; transition: transform 0.3s steps(4), opacity 0.3s steps(3); }
+.js .reveal.is-in { transform: none; opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .reveal { transform: none; opacity: 1; transition: none; }
+  .js .reveal { transform: none; opacity: 1; transition: none; }
   .walker { animation: none; left: 72px; }
 }
 
@@ -382,4 +384,30 @@ p + p { margin-top: var(--s2); }
   .sec { padding-left: var(--s2); padding-right: var(--s2); }
   .hero h1 img { width: 225px; height: 90px; }
   .foot__row { flex-direction: column; align-items: flex-start; }
+}
+.cast { padding: var(--s3) var(--s3) 0; border-bottom: calc(2 * var(--u)) solid var(--wood-2); box-shadow: 0 var(--u) 0 var(--wood-1); justify-content: center; }
+.cast img { image-rendering: pixelated; }
+.sec__head > div { flex: 1 1 auto; }
+.sec__head .lede { flex: 0 1 456px; }
+
+/* ---- Town band: the one full-bleed moment. play-day is 1280x720, so at 1280 wide it is 1:1. ---- */
+.band {
+  position: relative; height: 720px; margin-top: var(--s7); overflow: hidden;
+  background: var(--leaf-0) url("../../assets/clips/play-day.jpg") center / cover no-repeat;
+  border-top: var(--u) solid var(--ink); border-bottom: var(--u) solid var(--ink);
+  box-shadow: 0 calc(-2 * var(--u)) 0 var(--grass-0), 0 calc(2 * var(--u)) 0 var(--grass-0);
+}
+.band__clip { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.band__inner { position: relative; max-width: var(--page); height: 100%; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; }
+.band__panel { width: 492px; padding: var(--s2) var(--s3) var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.band__panel h2 { margin-top: calc(-1 * var(--s2)); }
+.band__panel .chains { margin-top: 0; }
+.band__cap { align-self: flex-end; margin-bottom: var(--s4); padding: 0 var(--s1); font-size: var(--f1); line-height: var(--lh1); }
+.band + .sec { padding-top: var(--s7); }
+@media (max-width: 1180px) {
+  .band { height: auto; background: var(--grass-1); border: 0; box-shadow: none; }
+  .band__clip { position: relative; height: auto; aspect-ratio: 16 / 9; }
+  .band__inner { flex-direction: column; padding: var(--s3) var(--s2) 0; height: auto; }
+  .band__panel { width: 100%; }
+  .band__cap { display: none; }
 }

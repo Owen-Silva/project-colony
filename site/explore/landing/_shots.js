@@ -73,11 +73,12 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
         const shadowInk = /rgb\(29, 23, 40\)/.test(cs.textShadow);
         out.push({ text: n.textContent.trim().slice(0, 40), fg: parse(cs.color).slice(0, 3), bg, bgFrom: e ? (e.className || e.tagName) : 'none', shadowInk });
       }
-      return { out, font: document.fonts.check('18px "PC Pixel"'), scrollW: document.documentElement.scrollWidth, vw: innerWidth };
+      const wide = [...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.right > innerWidth + 1 && r.width > 0 && !e.closest('.tree-wrap'); }).slice(0, 6).map(e => (e.className || e.tagName) + ':' + Math.round(e.getBoundingClientRect().right));
+      return { wide, out, font: document.fonts.check('18px "PC Pixel"'), scrollW: document.documentElement.scrollWidth, vw: innerWidth };
     });
     const rows = info.out.map(o => ({ ...o, ratio: o.bg ? ratio(o.fg, o.bg) : null, vsOutline: o.shadowInk ? ratio(o.fg, [29, 23, 40]) : null }));
     const low = rows.filter(r => r.ratio !== null && r.ratio < 4.5 && !(r.vsOutline >= 4.5));
-    report.push(`== ${tag}: font loaded=${info.font} scrollWidth=${info.scrollW} viewport=${info.vw}`);
+    report.push(`== ${tag}: font loaded=${info.font} scrollWidth=${info.scrollW} viewport=${info.vw} overflowing=${info.wide.join(', ')}`);
     report.push(`text nodes checked=${rows.length} min ratio=${Math.min(...rows.filter(r => r.ratio).map(r => r.ratio)).toFixed(2)} below 4.5 (no ink outline)=${low.length}`);
     low.slice(0, 15).forEach(r => report.push(`  LOW ${r.ratio.toFixed(2)} "${r.text}" fg=${r.fg} bg=${r.bg} from=${r.bgFrom}`));
     rows.filter(r => r.vsOutline).slice(0, 4).forEach(r => report.push(`  outlined "${r.text}" vs fill ${r.ratio && r.ratio.toFixed(2)} vs ink outline ${r.vsOutline.toFixed(2)}`));
