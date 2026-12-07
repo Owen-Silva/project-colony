@@ -28,6 +28,8 @@ const SIZES = [
   { name: '1280x800', width: 1280, height: 800, dsf: 1 },
   { name: '1440x900', width: 1440, height: 900, dsf: 1 },
   { name: 'zoom200-1280', width: 640, height: 400, dsf: 2, light: true },
+  { name: '393x852', width: 393, height: 852, dsf: 1, phone: true },
+  { name: '320x640', width: 320, height: 640, dsf: 1, phone: true },
 ];
 
 
@@ -39,14 +41,14 @@ const SIZES = [
   const failures = [];
   const missing = new Set();
   for (const s of SIZES) {
-    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: s.dsf });
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: s.dsf, isMobile: !!s.phone, hasTouch: !!s.phone });
     const page = await ctx.newPage();
     page.on('response', (r) => { if (r.status() >= 400) missing.add(r.url().replace(base, '')); });
     page.on('pageerror', (e) => failures.push(`${s.name} JS error: ${e.message}`));
     await page.goto(base + PAGE, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(600);
-    await page.screenshot({ path: path.join(OUT, `${s.name}-fold.png`) });
+    await page.screenshot({ animations: 'disabled', caret: 'hide', path: path.join(OUT, `${s.name}-fold.png`) });
     // scroll the whole page so lazy clips and observers fire
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
     for (let y = 0; y < h; y += Math.floor(s.height * 0.75)) {
@@ -58,19 +60,36 @@ const SIZES = [
       for (const id of ['landing', 'surface', 'ahead', 'download']) {
         await page.evaluate((i) => document.getElementById(i).scrollIntoView({ behavior: 'instant' }), id);
         await page.waitForTimeout(400);
-        await page.screenshot({ path: path.join(OUT, `${s.name}-at-${id}.png`) });
+        await page.screenshot({ animations: 'disabled', caret: 'hide', path: path.join(OUT, `${s.name}-at-${id}.png`) });
       }
       await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
       await page.waitForTimeout(300);
-      await page.screenshot({ path: path.join(OUT, `${s.name}-end.png`) });
+      await page.screenshot({ animations: 'disabled', caret: 'hide', path: path.join(OUT, `${s.name}-end.png`) });
     }
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForTimeout(500);
     const sw = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (sw > 0) failures.push(`${s.name}: horizontal scroll of ${sw}px`);
-    await page.screenshot({ path: path.join(OUT, `${s.name}-full.png`), fullPage: true });
+    await page.screenshot({ animations: 'disabled', caret: 'hide', path: path.join(OUT, `${s.name}-full.png`), fullPage: true });
     const lazy = await page.evaluate(() => [...document.querySelectorAll('video')].filter((v) => v.hasAttribute('data-loaded')).length);
     console.log(`SHOT ${s.name} page height ${h}px, horizontal overflow ${sw}px, clips loaded after scroll ${lazy}`);
+    if (s.phone) {
+      // tap targets, and where the two download buttons land
+      const t = await page.evaluate(() => {
+        const small = [];
+        document.querySelectorAll('a[href], button').forEach((el) => {
+          const b = el.getBoundingClientRect(); const cs = getComputedStyle(el);
+          if (!b.width || cs.visibility === 'hidden' || el.classList.contains('skip')) return;
+          if (b.width < 44 || b.height < 44) small.push(`${el.textContent.trim().slice(0, 24)} ${Math.round(b.width)}x${Math.round(b.height)}`);
+        });
+        const dl = [...document.querySelectorAll('.hero .btn')].map((b) => Math.round(b.getBoundingClientRect().bottom));
+        const v = document.querySelector('.hero__video');
+        return { small, dl, ih: innerHeight, hero: { autoplay: v.autoplay, muted: v.muted, playsinline: v.playsInline, loaded: v.hasAttribute('data-loaded') } };
+      });
+      console.log(`PHONE ${s.name}: download buttons end at ${t.dl.join(', ')}px (screen ${t.ih}px), hero video ${JSON.stringify(t.hero)}`);
+      if (t.small.length) failures.push(`${s.name} tap targets under 44px: ${t.small.join('; ')}`);
+      if (Math.max(...t.dl) > 2 * t.ih) failures.push(`${s.name}: download buttons more than one scroll down`);
+    }
     if (s.light) { await ctx.close(); continue; }
 
     // ---- contrast: every visible text run, measured against the real pixels behind it ----
@@ -96,7 +115,7 @@ const SIZES = [
     // hide all text, capture the page once, and measure every run against the real pixels behind it
     await page.addStyleTag({ content: '*{color:transparent!important;text-shadow:none!important}' });
     await page.waitForTimeout(200);
-    const bg = await page.screenshot({ fullPage: true });
+    const bg = await page.screenshot({ fullPage: true, animations: 'disabled' });
     const results = await page.evaluate(async ({ b64, runs, dsf }) => {
       const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
       const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
@@ -135,7 +154,7 @@ const SIZES = [
     console.log(`REDUCED-MOTION ${st.length} videos, ${bad} loaded or playing`);
     if (bad) failures.push(`reduced motion: ${bad} video(s) loaded or playing`);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: path.join(OUT, 'reduced-1280-fold.png') });
+    await page.screenshot({ animations: 'disabled', caret: 'hide', path: path.join(OUT, 'reduced-1280-fold.png') });
     await ctx.close();
   }
   await browser.close();
