@@ -1,0 +1,484 @@
+/* Project Colony landing: direction "timelapse" (Watch it grow).
+   Colours are sampled from the game's own frames: the home-timelapse valley and the in-game map/UI. */
+
+@font-face {
+  font-family: "Colony Pixel";
+  src: url("../../assets/font/ProjectColonyPixel.woff2") format("woff2"),
+       url("../../assets/font/ProjectColonyPixel.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  /* ---- colour: the valley ---- */
+  --forest-900: #1b2b24;
+  --forest-800: #203139;   /* tree shadow */
+  --grass-700:  #3d6421;   /* text-safe leaf green on parchment */
+  --grass-600:  #56872d;   /* grid line */
+  --grass-500:  #5d8f31;   /* map ground */
+  --grass-400:  #70af3a;   /* sunlit meadow */
+  --river-600:  #23678c;
+  --sand-400:   #f2bf66;
+  --dirt-500:   #c99a5e;   /* road */
+  --dirt-700:   #8a6a40;   /* road edge */
+  --fire-700:   #b9540a;
+  --fire-500:   #ff8316;   /* campfire: the one warm accent, buttons only */
+  --fire-300:   #ffb24a;
+  /* ---- colour: the game's UI (map + panels) ---- */
+  --paper:      #eedcae;   /* panel parchment */
+  --paper-hi:   #f8ebc6;
+  --paper-dim:  #d9c493;
+  --fog:        #ebd9a9;   /* unexplored map */
+  --tan:        #d8a46a;   /* panel inner rule */
+  --ink:        #1d1628;   /* panel outline + text */
+  --ink-soft:   #5b4030;
+  --shadow:     rgba(20, 32, 25, .45);
+  --wait-bg:    #d7d1bd;
+  --wait-ink:   #4a4238;
+  --wait-edge:  #8f8a7a;
+
+  /* ---- pixel grid ---- */
+  --px: 4px;               /* one chrome pixel */
+  --npx: -4px;
+
+  /* ---- type: the font is drawn on a 9-unit em, so sizes are multiples of 9px ---- */
+  --font-pixel: "Colony Pixel", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --t-sm: 18px;   /* 2px per font pixel */
+  --t-md: 27px;   /* 3 */
+  --t-lg: 36px;   /* 4 */
+  --t-xl: 54px;   /* 6 */
+  --t-xxl: 72px;  /* 8 */
+  --lh: 27px;
+
+  /* ---- space (4px steps) ---- */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px; --s9: 96px; --s10: 128px;
+
+  --wrap: 1152px;
+  --road-w: 96px;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-size: var(--t-sm);
+  line-height: var(--lh);
+  color: var(--ink);
+  background: var(--grass-500);
+  -webkit-font-smoothing: none;
+}
+h1, h2, h3 { font-weight: 400; text-wrap: balance; }
+p { text-wrap: pretty; }
+img { image-rendering: pixelated; }
+a { color: inherit; }
+
+:focus-visible { outline: var(--px) solid var(--ink); outline-offset: var(--px); }
+.bar :focus-visible, .foot :focus-visible, .clip :focus-visible { outline-color: var(--paper); }
+
+.skip {
+  position: absolute; left: var(--s4); top: -200px; z-index: 60;
+  background: var(--paper); color: var(--ink); padding: var(--s2) var(--s4);
+  box-shadow: 0 0 0 var(--px) var(--ink);
+}
+.skip:focus { top: var(--s4); }
+
+/* ================= pixel frames ================= */
+/* The game's panel: parchment, a tan inner rule, an ink outline notched at the corners, a hard drop shadow. */
+.panel {
+  position: relative;
+  background: var(--paper);
+  color: var(--ink);
+  margin: var(--px);
+  box-shadow:
+    inset 0 0 0 var(--px) var(--tan),
+    0 var(--npx) 0 0 var(--ink),
+    0 var(--px) 0 0 var(--ink),
+    var(--npx) 0 0 0 var(--ink),
+    var(--px) 0 0 0 var(--ink),
+    var(--px) calc(var(--px) * 2) 0 0 var(--shadow),
+    calc(var(--px) * 2) var(--px) 0 0 var(--shadow);
+}
+
+.key-label {
+  display: inline-block;
+  margin: 0 0 var(--s4);
+  padding: 0 var(--s2);
+  font-size: var(--t-sm);
+  text-transform: uppercase;
+  color: var(--paper);
+  background: var(--ink);
+}
+
+/* ================= buttons ================= */
+.btn {
+  --edge: var(--ink);
+  display: inline-flex; align-items: center; gap: var(--s3);
+  margin: var(--px);
+  padding: var(--s3) var(--s5) calc(var(--s3) + var(--px));
+  min-height: 48px;
+  font: inherit; font-size: var(--t-sm); line-height: var(--lh);
+  text-decoration: none;
+  border: 0;
+  box-shadow:
+    0 var(--npx) 0 0 var(--edge), 0 var(--px) 0 0 var(--edge),
+    var(--npx) 0 0 0 var(--edge), var(--px) 0 0 0 var(--edge),
+    inset 0 var(--npx) 0 0 var(--shade);
+  transition: background-color 120ms var(--ease);
+}
+.btn--go { --shade: var(--fire-700); background: var(--fire-500); color: var(--ink); cursor: pointer; }
+.btn--go::before {
+  /* down arrow, drawn on the 2px font grid */
+  content: ""; flex: none; width: 14px; height: 16px;
+  background:
+    linear-gradient(var(--ink) 0 0) 4px 0 / 6px 8px no-repeat,
+    linear-gradient(var(--ink) 0 0) 0 8px / 14px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) 2px 10px / 10px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) 4px 12px / 6px 2px no-repeat,
+    linear-gradient(var(--ink) 0 0) 6px 14px / 2px 2px no-repeat;
+}
+@media (hover: hover) { .btn--go:hover { background: var(--fire-300); } }
+.btn--go:active {
+  transform: translateY(var(--px));
+  box-shadow: 0 var(--npx) 0 0 var(--edge), 0 var(--px) 0 0 var(--edge), var(--npx) 0 0 0 var(--edge), var(--px) 0 0 0 var(--edge);
+}
+.btn--big { font-size: var(--t-md); line-height: 36px; padding: var(--s4) var(--s6) calc(var(--s4) + var(--px)); }
+.btn--small { min-height: 0; padding: var(--s1) var(--s4) calc(var(--s1) + var(--px)); }
+.btn--wait {
+  --edge: var(--wait-edge); --shade: var(--wait-edge);
+  background: var(--wait-bg); color: var(--wait-ink); cursor: not-allowed;
+}
+
+/* ================= sticky bar ================= */
+.bar {
+  position: fixed; inset: 0 0 auto 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between;
+  height: 60px; padding: 0 var(--s6);
+  background: var(--ink); color: var(--paper);
+  box-shadow: 0 var(--px) 0 0 var(--tan), 0 calc(var(--px) * 2) 0 0 var(--ink);
+  transform: translateY(-120%); visibility: hidden;
+  transition: transform 200ms var(--ease), visibility 0s linear 200ms;
+}
+.bar.is-on { transform: none; visibility: visible; transition: transform 250ms var(--ease), visibility 0s; }
+.bar__name { font-size: var(--t-md); text-transform: uppercase; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .bar, .bar.is-on { transition: none; } }
+
+/* ================= hero ================= */
+.hero {
+  position: relative;
+  height: 100vh; height: 100dvh;
+  min-height: 640px; max-height: 960px;
+  overflow: hidden;
+  background: var(--forest-900) url("../../assets/clips/home-timelapse.jpg") center / cover no-repeat;
+}
+.hero__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hero__inner {
+  position: relative; height: 100%;
+  max-width: calc(var(--wrap) + 2 * var(--s6)); margin: 0 auto;
+  padding: var(--s7) var(--s6) var(--s10);
+  display: flex; align-items: center; justify-content: flex-end;
+}
+.hero__panel { width: 476px; padding: var(--s6) var(--s6) var(--s5); }
+.logo {
+  margin: 0;
+  font-size: var(--t-xxl); line-height: 72px;
+  text-transform: uppercase;
+  text-shadow: var(--px) var(--px) 0 var(--fire-500);
+}
+.tagline { margin: var(--s5) 0 var(--s3); font-size: var(--t-md); line-height: 36px; color: var(--grass-700); }
+.pitch { margin: 0 0 var(--s5); }
+.cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin: 0 0 var(--s3) calc(var(--px) * -1); }
+.fine { margin: 0; color: var(--ink-soft); }
+
+/* the road leaves the valley */
+.hero__follow {
+  position: absolute; left: 50%; bottom: 0; margin-left: -48px;
+  width: var(--road-w); height: 112px;
+  display: flex; justify-content: center;
+  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  text-decoration: none;
+}
+.hero__follow span {
+  position: absolute; top: 0; white-space: nowrap;
+  padding: 0 var(--s2);
+  background: var(--ink); color: var(--paper);
+  box-shadow: 0 0 0 var(--px) var(--paper);
+}
+
+/* ================= the map ================= */
+.map {
+  background: var(--grass-500) var(--tile-grass) 0 0 / 64px 64px repeat;
+  padding-bottom: var(--s9);
+}
+
+/* intro row */
+.intro {
+  position: relative;
+  max-width: var(--wrap); margin: 0 auto;
+  display: grid; grid-template-columns: 1fr var(--road-w) 1fr; column-gap: var(--s6);
+  align-items: start;
+  padding: var(--s9) 0 var(--s6);
+}
+.intro::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 50%; margin-left: -48px; width: var(--road-w);
+  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+}
+.intro__text { grid-column: 1; padding: var(--s6); }
+.intro__key { grid-column: 3; justify-self: start; padding: var(--s5) var(--s6); margin-top: var(--s9); }
+h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
+.intro__text p:last-child { margin: 0; }
+.key-title { margin: 0 0 var(--s3); text-transform: uppercase; color: var(--ink-soft); }
+.key { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.key li { display: flex; align-items: center; gap: var(--s4); }
+.sw { flex: none; width: 32px; height: 32px; box-shadow: 0 0 0 var(--px) var(--ink); }
+.sw--road { background: var(--tile-road-v) -32px 0 / 96px 64px; }
+.sw--fog { background: var(--grass-500) var(--fog-3) 0 0 / 16px 16px; }
+.sw--here { background: var(--fire-500); }
+
+/* stops along the road */
+.stops-wrap { position: relative; max-width: var(--wrap); margin: 0 auto; }
+.road {
+  position: absolute; top: 0; bottom: 0; left: 50%; margin-left: -48px; width: var(--road-w);
+  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+}
+.walker {
+  position: sticky; top: calc(50vh - 33px);
+  display: block; width: 40px; height: 66px; margin: var(--s4) auto 0;
+  background: url("../../assets/sprites/colonists/1x/colonist-walk-strip-6x20px.png") 0 0 / 240px 66px no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(var(--px) var(--px) 0 var(--shadow));
+}
+.walker.is-walking { animation: walk 720ms steps(6) infinite; }
+@keyframes walk { to { background-position: -240px 0; } }
+
+.stops { list-style: none; margin: 0; padding: 0; position: relative; }
+.stop {
+  position: relative;
+  display: grid; grid-template-columns: 1fr var(--road-w) 1fr; column-gap: var(--s6);
+  align-items: center;
+  padding: var(--s8) 0;
+}
+.stop__card { grid-column: 1; grid-row: 1; display: grid; gap: var(--s5); }
+.stop .plot, .stop .clip--map { grid-column: 3; grid-row: 1; }
+.stop--flip .stop__card { grid-column: 3; }
+.stop--flip .plot { grid-column: 1; }
+.stop__pin {
+  grid-column: 2; grid-row: 1; align-self: start; justify-self: center;
+  position: relative; z-index: 2;
+  width: 56px; height: 44px; margin-top: var(--s4);
+  display: grid; place-items: center;
+  font-size: var(--t-md); line-height: 1;
+  background: var(--paper); color: var(--ink);
+  box-shadow:
+    inset 0 0 0 var(--px) var(--tan),
+    0 var(--npx) 0 0 var(--ink), 0 var(--px) 0 0 var(--ink),
+    var(--npx) 0 0 0 var(--ink), var(--px) 0 0 0 var(--ink),
+    var(--px) calc(var(--px) * 2) 0 0 var(--shadow);
+}
+.card { padding: var(--s6); }
+.card h3 { margin: 0 0 var(--s3); font-size: var(--t-md); line-height: 36px; }
+.card p { margin: 0; }
+.card .chain + .chain { margin-top: var(--s2); }
+
+.chain { list-style: none; margin: var(--s5) 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); }
+.chain li { display: inline-flex; align-items: center; gap: var(--s2); }
+.chain img { display: block; }
+.chain__to {
+  width: 16px; height: 14px;
+  background:
+    linear-gradient(var(--ink-soft) 0 0) 0 6px / 10px 2px no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8px 2px / 2px 10px no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 10px 4px / 2px 6px no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 12px 6px / 2px 2px no-repeat;
+}
+
+/* building plots */
+.plot { position: relative; height: var(--h, 320px); }
+.plot .spr {
+  position: absolute; left: var(--x, 0); bottom: calc(var(--y, 0px) + 44px);
+  filter: drop-shadow(var(--px) var(--px) 0 var(--shadow));
+}
+.plot__label {
+  position: absolute; left: 0; bottom: 0; margin: 0;
+  padding: 0 var(--s2);
+  background: var(--ink); color: var(--paper);
+}
+
+/* gameplay clips in a survey frame */
+.clip { margin: 0; }
+.clip video {
+  display: block; width: 100%; height: auto; aspect-ratio: 16 / 9;
+  background: var(--forest-900);
+  box-shadow:
+    0 0 0 var(--px) var(--ink),
+    0 0 0 calc(var(--px) * 2) var(--tan),
+    0 0 0 calc(var(--px) * 3) var(--ink),
+    calc(var(--px) * 3) calc(var(--px) * 5) 0 0 var(--shadow);
+  margin: calc(var(--px) * 3) calc(var(--px) * 3) 0;
+  width: calc(100% - var(--px) * 6);
+}
+.clip figcaption {
+  display: inline-block;
+  margin: calc(var(--px) * 3) 0 0 calc(var(--px) * 3);
+  padding: 0 var(--s2);
+  background: var(--ink); color: var(--paper);
+}
+
+/* ================= the frontier: fog ================= */
+.frontier {
+  position: relative;
+  max-width: var(--wrap); margin: 0 auto;
+  display: grid; grid-template-columns: var(--road-w) 1fr;
+  padding-top: var(--s9);
+}
+/* the road turns west, then runs south along the edge of the fog */
+.frontier::before {
+  content: ""; position: absolute; top: 0; left: 0;
+  width: calc(50% + 48px); height: var(--road-w);
+  background: var(--tile-road-h) 0 0 / 64px 96px repeat-x;
+}
+.frontier::after {
+  /* outer corner at the east end of the bend: edge line + patch over the crossing edge */
+  content: ""; position: absolute; top: 0; left: calc(50% + 42px); width: 6px; height: var(--road-w);
+  background: var(--dirt-700);
+}
+.frontier__road {
+  grid-column: 1; grid-row: 1 / span 2;
+  position: relative;
+  margin-top: calc(var(--s9) * -1);
+  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+}
+.frontier__road::before {
+  /* west bend: hide the bend's bottom edge where the road turns south, and add the west edge */
+  content: ""; position: absolute; left: 6px; top: 0; width: 84px; height: 90px;
+  background: var(--dirt-500);
+}
+.frontier__road::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 6px; height: var(--road-w);
+  background: var(--dirt-700);
+}
+
+.fog {
+  grid-column: 2; grid-row: 1;
+  position: relative;
+  padding: var(--s8) var(--s7) var(--s9) var(--s9);
+  background:
+    var(--fog-edge-l) 0 0 / 96px 16px repeat-y,
+    var(--fog-edge-t) 0 0 / 16px 96px repeat-x,
+    var(--fog-solid) 96px 96px / 32px 32px;
+  background-clip: border-box;
+}
+.fog::before {
+  /* solid fog fills everything past the dithered edges */
+  content: ""; position: absolute; z-index: 0;
+  left: 96px; top: 96px; right: 0; bottom: 0;
+  background: var(--fog-solid) 0 0 / 32px 32px;
+}
+.fog > * { position: relative; z-index: 1; }
+.fog__head { max-width: 620px; margin-left: var(--s8); padding-top: var(--s8); }
+.fog__head p:last-child { color: var(--ink-soft); margin: 0; }
+
+.regions { list-style: none; margin: var(--s8) 0 0; padding: 0; display: grid; gap: var(--s7); }
+.region { margin-left: var(--rx, 0); max-width: 460px; }
+.region h3 {
+  margin: 0 0 var(--s1);
+  font-size: var(--t-md); line-height: 36px;
+  text-transform: uppercase;
+}
+.region p { margin: 0 0 var(--s2); color: var(--ink-soft); }
+.stamp {
+  display: inline-block;
+  padding: 0 var(--s2);
+  text-transform: uppercase;
+  color: var(--ink);
+  box-shadow: 0 0 0 var(--px) var(--ink);
+  margin: var(--px);
+}
+
+/* ================= the camp: download ================= */
+.camp {
+  position: relative;
+  max-width: var(--wrap); margin: 0 auto;
+  display: grid; grid-template-columns: var(--road-w) 1fr 2fr; column-gap: 0;
+  align-items: end;
+}
+.camp::before {
+  /* the road's dead end */
+  content: ""; grid-column: 1; grid-row: 1; align-self: stretch;
+  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  box-shadow: inset 0 calc(var(--px) * -2) 0 0 var(--dirt-700);
+}
+.camp__ground { grid-column: 2; grid-row: 1; position: relative; height: 260px; }
+.camp__ground .spr { position: absolute; left: calc(var(--x) + 40px); bottom: var(--y); filter: drop-shadow(var(--px) var(--px) 0 var(--shadow)); }
+.here-pin {
+  position: absolute; left: 112px; bottom: 150px;
+  width: 24px; height: 24px; background: var(--fire-500);
+  box-shadow: 0 0 0 var(--px) var(--ink);
+}
+.camp__panel { grid-column: 3; grid-row: 1; padding: var(--s7) var(--s7) var(--s6); margin-top: var(--s8); }
+.camp__panel h2 { font-size: var(--t-xl); line-height: 63px; }
+.camp__lead { margin: 0 0 var(--s5); font-size: var(--t-md); line-height: 36px; }
+.facts { margin: var(--s5) 0 var(--s4); padding: 0; list-style: none; display: grid; gap: var(--s3); }
+.facts li { padding-left: var(--s5); position: relative; }
+.facts li::before { content: ""; position: absolute; left: 0; top: 10px; width: 8px; height: 8px; background: var(--ink); }
+.facts b { font-weight: 400; color: var(--grass-700); }
+.camp__links { margin: 0; }
+.camp__links a { padding: var(--s1) 0; }
+
+/* ================= footer ================= */
+.foot {
+  background: var(--ink); color: var(--paper);
+  box-shadow: inset 0 var(--px) 0 0 var(--tan);
+  padding: var(--s6) var(--s6);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2) var(--s7);
+}
+.foot p { margin: 0; }
+
+/* ================= growth: fog clears, buildings go up ================= */
+@media (prefers-reduced-motion: no-preference) {
+  html.js .stop::after {
+    content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
+    background: linear-gradient(var(--fog) 0 0);
+  }
+  html.js .stop.is-seen::after { animation: unfog 900ms linear forwards; }
+  html.js .stop .plot .spr { clip-path: inset(100% -8px 0 0); }
+  html.js .stop.is-seen .plot .spr { animation: build 960ms steps(12) forwards; animation-delay: calc(500ms + var(--i, 0) * 260ms); }
+  .plot .spr:nth-of-type(2) { --i: 1; }
+  .plot .spr:nth-of-type(3) { --i: 2; }
+  .plot .spr:nth-of-type(4) { --i: 3; }
+  .plot .spr:nth-of-type(5) { --i: 4; }
+}
+@keyframes unfog {
+  0%, 15%  { background: linear-gradient(var(--fog) 0 0); }
+  16%, 31% { background: var(--fog-5) 0 0 / 16px 16px; }
+  32%, 47% { background: var(--fog-4) 0 0 / 16px 16px; }
+  48%, 63% { background: var(--fog-3) 0 0 / 16px 16px; }
+  64%, 79% { background: var(--fog-2) 0 0 / 16px 16px; }
+  80%, 99% { background: var(--fog-1) 0 0 / 16px 16px; }
+  100%     { background: none; visibility: hidden; }
+}
+@keyframes build {
+  from { clip-path: inset(100% -8px 0 0); }
+  to   { clip-path: inset(0 -8px -8px 0); }
+}
+
+/* ============ pixel tiles (generated SVG, crispEdges) ============ */
+:root {
+  --tile-grass: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2764%27 height%3D%2764%27 viewBox%3D%270 0 32 32%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%2732%27 height%3D%2732%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%2732%27 height%3D%271%27 fill%3D%27%2356872d%27%2F%3E%3Crect x%3D%270%27 y%3D%2716%27 width%3D%2732%27 height%3D%271%27 fill%3D%27%2356872d%27%2F%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%2732%27 fill%3D%27%2356872d%27%2F%3E%3Crect x%3D%2716%27 y%3D%270%27 width%3D%271%27 height%3D%2732%27 fill%3D%27%2356872d%27%2F%3E%3Crect x%3D%275%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%277%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%276%27 y%3D%275%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%275%27 y%3D%277%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2722%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2724%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2723%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%2722%27 y%3D%275%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2711%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2713%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2712%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%2711%27 y%3D%2722%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2727%27 y%3D%2725%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2729%27 y%3D%2725%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2728%27 y%3D%2724%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%2727%27 y%3D%2726%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%273%27 y%3D%2727%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%275%27 y%3D%2727%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%274%27 y%3D%2726%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%273%27 y%3D%2728%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2719%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2721%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2370a83a%27%2F%3E%3Crect x%3D%2720%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%237ab541%27%2F%3E%3Crect x%3D%2719%27 y%3D%2713%27 width%3D%273%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%271%27 y%3D%2729%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2357882e%27%2F%3E%3Crect x%3D%279%27 y%3D%277%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2364983a%27%2F%3E%3Crect x%3D%2723%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2357882e%27%2F%3E%3Crect x%3D%2711%27 y%3D%2724%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2364983a%27%2F%3E%3Crect x%3D%2724%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2357882e%27%2F%3E%3Crect x%3D%2722%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2364983a%27%2F%3E%3Crect x%3D%2726%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2357882e%27%2F%3E%3Crect x%3D%2712%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2364983a%27%2F%3E%3Crect x%3D%2722%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2357882e%27%2F%3E%3Crect x%3D%2722%27 y%3D%2715%27 width%3D%271%27 height%3D%271%27 fill%3D%27%2364983a%27%2F%3E%3C%2Fsvg%3E");
+  --tile-road-v: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2796%27 height%3D%2764%27 viewBox%3D%270 0 48 32%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%2748%27 height%3D%2732%27 fill%3D%27%23c99a5e%27%2F%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%273%27 height%3D%2732%27 fill%3D%27%238a6a40%27%2F%3E%3Crect x%3D%2745%27 y%3D%270%27 width%3D%273%27 height%3D%2732%27 fill%3D%27%238a6a40%27%2F%3E%3Crect x%3D%273%27 y%3D%270%27 width%3D%272%27 height%3D%2732%27 fill%3D%27%23b0824c%27%2F%3E%3Crect x%3D%2743%27 y%3D%270%27 width%3D%272%27 height%3D%2732%27 fill%3D%27%23b0824c%27%2F%3E%3Crect x%3D%270%27 y%3D%275%27 width%3D%274%27 height%3D%272%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%270%27 y%3D%276%27 width%3D%275%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2744%27 y%3D%2719%27 width%3D%274%27 height%3D%272%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%2743%27 y%3D%2720%27 width%3D%275%27 height%3D%271%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%270%27 y%3D%2724%27 width%3D%273%27 height%3D%273%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%2745%27 y%3D%279%27 width%3D%273%27 height%3D%272%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%2713%27 y%3D%270%27 width%3D%272%27 height%3D%2732%27 fill%3D%27%23b88a52%27%2F%3E%3Crect x%3D%2733%27 y%3D%270%27 width%3D%272%27 height%3D%2732%27 fill%3D%27%23b88a52%27%2F%3E%3Crect x%3D%278%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2721%27 y%3D%277%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2727%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2717%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2739%27 y%3D%2727%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%279%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2730%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2724%27 y%3D%2729%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2738%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2720%27 y%3D%2712%27 width%3D%272%27 height%3D%271%27 fill%3D%27%23a9aca4%27%2F%3E%3Crect x%3D%2720%27 y%3D%2713%27 width%3D%272%27 height%3D%271%27 fill%3D%27%236e7273%27%2F%3E%3Crect x%3D%2737%27 y%3D%2722%27 width%3D%272%27 height%3D%271%27 fill%3D%27%23a9aca4%27%2F%3E%3Crect x%3D%2737%27 y%3D%2723%27 width%3D%272%27 height%3D%271%27 fill%3D%27%236e7273%27%2F%3E%3Crect x%3D%277%27 y%3D%2728%27 width%3D%272%27 height%3D%271%27 fill%3D%27%23a9aca4%27%2F%3E%3Crect x%3D%277%27 y%3D%2729%27 width%3D%272%27 height%3D%271%27 fill%3D%27%236e7273%27%2F%3E%3C%2Fsvg%3E");
+  --tile-road-h: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2764%27 height%3D%2796%27 viewBox%3D%270 0 32 48%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%2732%27 height%3D%2748%27 fill%3D%27%23c99a5e%27%2F%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%2732%27 height%3D%273%27 fill%3D%27%238a6a40%27%2F%3E%3Crect x%3D%270%27 y%3D%2745%27 width%3D%2732%27 height%3D%273%27 fill%3D%27%238a6a40%27%2F%3E%3Crect x%3D%270%27 y%3D%273%27 width%3D%2732%27 height%3D%272%27 fill%3D%27%23b0824c%27%2F%3E%3Crect x%3D%270%27 y%3D%2743%27 width%3D%2732%27 height%3D%272%27 fill%3D%27%23b0824c%27%2F%3E%3Crect x%3D%275%27 y%3D%270%27 width%3D%272%27 height%3D%274%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%276%27 y%3D%270%27 width%3D%271%27 height%3D%275%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%2719%27 y%3D%2744%27 width%3D%272%27 height%3D%274%27 fill%3D%27%235d8f31%27%2F%3E%3Crect x%3D%2720%27 y%3D%2743%27 width%3D%271%27 height%3D%275%27 fill%3D%27%234f7f2a%27%2F%3E%3Crect x%3D%270%27 y%3D%2713%27 width%3D%2732%27 height%3D%272%27 fill%3D%27%23b88a52%27%2F%3E%3Crect x%3D%270%27 y%3D%2733%27 width%3D%2732%27 height%3D%272%27 fill%3D%27%23b88a52%27%2F%3E%3Crect x%3D%273%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%277%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2714%27 y%3D%2727%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2722%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2727%27 y%3D%2739%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2717%27 y%3D%279%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%272%27 y%3D%2730%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2729%27 y%3D%2724%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2b878%27%2F%3E%3Crect x%3D%2712%27 y%3D%2720%27 width%3D%272%27 height%3D%271%27 fill%3D%27%23a9aca4%27%2F%3E%3Crect x%3D%2712%27 y%3D%2721%27 width%3D%272%27 height%3D%271%27 fill%3D%27%236e7273%27%2F%3E%3Crect x%3D%2725%27 y%3D%2737%27 width%3D%272%27 height%3D%271%27 fill%3D%27%23a9aca4%27%2F%3E%3Crect x%3D%2725%27 y%3D%2738%27 width%3D%272%27 height%3D%271%27 fill%3D%27%236e7273%27%2F%3E%3C%2Fsvg%3E");
+  --fog-1: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-2: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-3: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-4: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-5: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fogshade-1: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3C%2Fsvg%3E");
+  --fogshade-2: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2716%27 viewBox%3D%270 0 4 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%239faea4%27%2F%3E%3C%2Fsvg%3E");
+  --fog-edge-l: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2796%27 height%3D%2716%27 viewBox%3D%270 0 24 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%274%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%276%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%278%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2710%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2712%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2713%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2714%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2715%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2716%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2717%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2718%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2719%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2720%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2721%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2722%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2723%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%279%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2711%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2713%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2715%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2717%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2719%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2720%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2721%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2722%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2723%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%276%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%278%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2710%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2712%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2714%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2715%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2716%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2717%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2718%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2719%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2720%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2721%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2722%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2723%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2711%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2713%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2715%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2717%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2719%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2721%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2722%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2723%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-edge-r: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2796%27 height%3D%2716%27 viewBox%3D%270 0 24 4%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%274%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%275%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%276%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%277%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%278%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%279%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2710%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2712%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2714%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2716%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2718%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2720%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%274%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%275%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%277%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%279%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2711%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2713%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2717%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%274%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%275%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%276%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%277%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%278%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2710%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2712%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2714%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2716%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2718%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%275%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%277%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%279%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2711%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%2715%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-edge-t: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2796%27 viewBox%3D%270 0 4 24%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%279%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%279%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2710%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2710%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2713%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2713%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2715%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2715%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2719%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2719%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2721%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2722%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2723%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2723%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2723%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2723%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-edge-b: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2716%27 height%3D%2796%27 viewBox%3D%270 0 4 24%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%270%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%273%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%274%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%275%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%275%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%275%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%277%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%277%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%278%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%279%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%279%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2710%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2710%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2711%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2712%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2713%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2713%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2714%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%273%27 y%3D%2715%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2716%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%2717%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2718%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%270%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%272%27 y%3D%2720%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23ebd9a9%27%2F%3E%3C%2Fsvg%3E");
+  --fog-solid: url("data:image/svg+xml,%3Csvg xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27 width%3D%2732%27 height%3D%2732%27 viewBox%3D%270 0 8 8%27 shape-rendering%3D%27crispEdges%27%3E%3Crect x%3D%270%27 y%3D%270%27 width%3D%278%27 height%3D%278%27 fill%3D%27%23ebd9a9%27%2F%3E%3Crect x%3D%271%27 y%3D%272%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2cd9a%27%2F%3E%3Crect x%3D%275%27 y%3D%271%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23f2e3b8%27%2F%3E%3Crect x%3D%276%27 y%3D%275%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23e2cd9a%27%2F%3E%3Crect x%3D%272%27 y%3D%276%27 width%3D%271%27 height%3D%271%27 fill%3D%27%23f2e3b8%27%2F%3E%3C%2Fsvg%3E");
+}

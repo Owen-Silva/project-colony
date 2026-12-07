@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Colony: land, build, survive the night</title>
+<meta name="description" content="Project Colony is a free pixel-art colony game for Windows. Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.">
+<link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="timelapse.css">
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#download">Skip to download</a>
+
+<nav class="bar" aria-label="Quick download">
+  <a class="bar__name" href="#top">Project Colony</a>
+  <a class="btn btn--go btn--small" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download for Windows</a>
+</nav>
+
+<header class="hero" id="top">
+  <video class="hero__video" id="hero-video" autoplay muted loop playsinline preload="auto" aria-hidden="true" poster="../../assets/clips/home-timelapse.jpg">
+    <source src="../../assets/clips/home-timelapse.webm" type="video/webm">
+    <source src="../../assets/clips/home-timelapse.mp4" type="video/mp4">
+  </video>
+  <script>
+    (function () {
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var v = document.getElementById('hero-video');
+      v.removeAttribute('autoplay'); v.pause();
+      while (v.firstElementChild) v.removeChild(v.firstElementChild);
+      v.load();
+    })();
+  </script>
+  <div class="hero__inner">
+    <div class="panel hero__panel">
+      <p class="key-label">Free early playtest &middot; Windows</p>
+      <h1 class="logo">Project<br>Colony</h1>
+      <p class="tagline">Land, build, survive the night.</p>
+      <p class="pitch">Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
+      <div class="cta-row">
+        <a class="btn btn--go" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download for Windows</a>
+        <span class="btn btn--wait" aria-disabled="true">Mac: next update</span>
+      </div>
+      <p class="fine">Free. Unzip and play, nothing to install.</p>
+    </div>
+  </div>
+  <a class="hero__follow" href="#road"><span>Follow the road</span></a>
+</header>
+
+<main class="map" id="map">
+
+  <section class="intro" id="road" aria-labelledby="h-road">
+    <div class="intro__text panel">
+      <p class="key-label">The valley, surveyed</p>
+      <h2 id="h-road">Watch a camp become a town</h2>
+      <p>Follow the road down. Each stop is something you can build in the game today, drawn with the game's own sprites, and every moving picture is footage from the game.</p>
+    </div>
+    <div class="intro__key panel" role="group" aria-labelledby="h-key">
+      <p class="key-title" id="h-key">Map key</p>
+      <ul class="key">
+        <li><span class="sw sw--road" aria-hidden="true"></span>Road: in the game today</li>
+        <li><span class="sw sw--fog" aria-hidden="true"></span>Fog: planned, not built yet</li>
+        <li><span class="sw sw--here" aria-hidden="true"></span>Camp: download the game</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="stops-wrap">
+  <div class="road" aria-hidden="true"><span class="walker"></span></div>
+  <ol class="stops" aria-label="What you can build today">
+
+    <!-- 01 camp -->
+    <li class="stop">
+      <span class="stop__pin" aria-hidden="true">01</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 01 &middot; Camp</p>
+          <h3>Make camp before dark</h3>
+          <p>You land with a few settlers and not much else. Get a fire going and a roof up: days turn into cold nights, storms roll in, and something hunts after dark.</p>
+        </div>
+        <figure class="clip">
+          <video muted loop playsinline autoplay preload="none" aria-hidden="true" poster="../../assets/clips/play-night.jpg" data-lazy>
+            <source data-src="../../assets/clips/play-night.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-night.mp4" type="video/mp4">
+          </video>
+          <figcaption>In the game: lamps on after dark</figcaption>
+        </figure>
+      </article>
+      <div class="plot" style="--h: 330px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/shelter.png" width="216" height="285" alt="" style="--x: 150px; --y: 36px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/campfire.png" width="108" height="69" alt="" style="--x: 40px; --y: 12px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/colonists/1x/hero-idle.png" width="69" height="99" alt="" style="--x: 390px; --y: 4px" loading="lazy">
+        <p class="plot__label">Campfire, shelter, your hero</p>
+      </div>
+    </li>
+
+    <!-- 02 wood -->
+    <li class="stop stop--flip">
+      <span class="stop__pin" aria-hidden="true">02</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 02 &middot; Wood</p>
+          <h3>Cut wood, saw planks, haul it home</h3>
+          <p>Settlers fell the forest, the sawmill turns logs into planks, and haulers carry everything along the roads you lay.</p>
+          <ul class="chain" aria-label="Goods">
+            <li><img src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="">Logs</li>
+            <li class="chain__to" aria-hidden="true"></li>
+            <li><img src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="">Planks</li>
+          </ul>
+        </div>
+        <figure class="clip">
+          <video muted loop playsinline autoplay preload="none" aria-hidden="true" poster="../../assets/clips/play-build.jpg" data-lazy>
+            <source data-src="../../assets/clips/play-build.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-build.mp4" type="video/mp4">
+          </video>
+          <figcaption>In the game: a new building going up</figcaption>
+        </figure>
+      </article>
+      <div class="plot" style="--h: 330px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/storage.png" width="216" height="261" alt="" style="--x: 286px; --y: 56px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/sawmill.png" width="216" height="216" alt="" style="--x: 60px; --y: 30px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/colonists/1x/colonist-chop.png" width="96" height="96" alt="" style="--x: 0px; --y: 0px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/colonists/1x/colonist-carry.png" width="75" height="96" alt="" style="--x: 300px; --y: 0px" loading="lazy">
+        <p class="plot__label">Sawmill, storage, a woodcutter and a hauler</p>
+      </div>
+    </li>
+
+    <!-- 03 food -->
+    <li class="stop">
+      <span class="stop__pin" aria-hidden="true">03</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 03 &middot; Food</p>
+          <h3>Farms and ranches</h3>
+          <p>Wheat from the fields, flour from the mill, bread for the table. Ranches add meat and wool.</p>
+          <ul class="chain" aria-label="Goods">
+            <li><img src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="">Wheat</li>
+            <li class="chain__to" aria-hidden="true"></li>
+            <li><img src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="">Flour</li>
+            <li class="chain__to" aria-hidden="true"></li>
+            <li><img src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="">Bread</li>
+          </ul>
+          <ul class="chain" aria-label="More goods">
+            <li><img src="../../assets/sprites/resources/1x/meat.png" width="32" height="30" alt="">Meat</li>
+            <li><img src="../../assets/sprites/resources/1x/wool.png" width="32" height="26" alt="">Wool</li>
+          </ul>
+        </div>
+      </article>
+      <div class="plot" style="--h: 300px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/mill.png" width="180" height="243" alt="" style="--x: 170px; --y: 40px" loading="lazy">
+        <img class="spr spr--res" src="../../assets/sprites/resources/1x/wheat.png" width="45" height="48" alt="" style="--x: 60px; --y: 40px" loading="lazy">
+        <img class="spr spr--res" src="../../assets/sprites/resources/1x/flour.png" width="45" height="48" alt="" style="--x: 100px; --y: 14px" loading="lazy">
+        <img class="spr spr--res" src="../../assets/sprites/resources/1x/bread.png" width="48" height="39" alt="" style="--x: 380px; --y: 30px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/colonists/1x/colonist-idle.png" width="60" height="96" alt="" style="--x: 420px; --y: 0px" loading="lazy">
+        <p class="plot__label">Mill, wheat, flour and bread</p>
+      </div>
+    </li>
+
+    <!-- 04 families -->
+    <li class="stop stop--flip">
+      <span class="stop__pin" aria-hidden="true">04</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 04 &middot; Homes</p>
+          <h3>Settlers raise families</h3>
+          <p>Settlers settle down and start families, and every family needs a home. Timber houses come first, stone houses after.</p>
+        </div>
+      </article>
+      <div class="plot" style="--h: 460px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/stone-house.png" width="306" height="423" alt="" style="--x: 210px; --y: 30px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/house.png" width="216" height="294" alt="" style="--x: 10px; --y: 10px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/colonists/1x/colonist-idle.png" width="60" height="96" alt="" style="--x: 230px; --y: 0px" loading="lazy">
+        <p class="plot__label">House, stone house</p>
+      </div>
+    </li>
+
+    <!-- 05 industry -->
+    <li class="stop">
+      <span class="stop__pin" aria-hidden="true">05</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 05 &middot; Industry</p>
+          <h3>Smelt iron, make power</h3>
+          <p>Smelters turn iron ore into iron. Coal generators and wind turbines put power on the lines that feed your workshops.</p>
+          <ul class="chain" aria-label="Goods">
+            <li><img src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="">Iron ore</li>
+            <li class="chain__to" aria-hidden="true"></li>
+            <li><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="">Iron</li>
+          </ul>
+          <ul class="chain" aria-label="Fuel">
+            <li><img src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="">Coal</li>
+          </ul>
+        </div>
+      </article>
+      <div class="plot" style="--h: 340px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/wind-turbine.png" width="117" height="312" alt="" style="--x: 400px; --y: 24px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/coal-generator.png" width="210" height="288" alt="" style="--x: 200px; --y: 18px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/smelter.png" width="216" height="282" alt="" style="--x: 0px; --y: 0px" loading="lazy">
+        <p class="plot__label">Smelter, coal generator, wind turbine</p>
+      </div>
+    </li>
+
+    <!-- 06 town -->
+    <li class="stop stop--flip">
+      <span class="stop__pin" aria-hidden="true">06</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 06 &middot; Town</p>
+          <h3>Machine shops and research</h3>
+          <p>Machine shops turn out parts, and research opens up 16 techs. Under it all, a running economy moves goods around a sandbox world.</p>
+          <ul class="chain" aria-label="Goods">
+            <li><img src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="">Parts</li>
+            <li><img src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="">Cut stone</li>
+            <li><img src="../../assets/sprites/resources/1x/cloth.png" width="32" height="28" alt="">Cloth</li>
+          </ul>
+        </div>
+        <figure class="clip">
+          <video muted loop playsinline autoplay preload="none" aria-hidden="true" poster="../../assets/clips/play-day.jpg" data-lazy>
+            <source data-src="../../assets/clips/play-day.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-day.mp4" type="video/mp4">
+          </video>
+          <figcaption>In the game: the town at work by day</figcaption>
+        </figure>
+      </article>
+      <div class="plot" style="--h: 420px">
+        <img class="spr" src="../../assets/sprites/buildings/1x/warehouse.png" width="312" height="360" alt="" style="--x: 210px; --y: 50px" loading="lazy">
+        <img class="spr" src="../../assets/sprites/buildings/1x/machine-shop.png" width="312" height="321" alt="" style="--x: 0px; --y: 10px" loading="lazy">
+        <p class="plot__label">Machine shop, warehouse</p>
+      </div>
+    </li>
+
+    <!-- 07 neighbours -->
+    <li class="stop stop--last">
+      <span class="stop__pin" aria-hidden="true">07</span>
+      <article class="stop__card">
+        <div class="panel card">
+          <p class="key-label">Stop 07 &middot; Neighbours</p>
+          <h3>Meet the neighbours</h3>
+          <p>You're not alone out here. Explore, find other civilizations, and trade with them. The map only fills in where you've been.</p>
+        </div>
+      </article>
+      <figure class="clip clip--map">
+        <video muted loop playsinline autoplay preload="none" aria-hidden="true" poster="../../assets/clips/play-map.jpg" data-lazy>
+          <source data-src="../../assets/clips/play-map.webm" type="video/webm">
+          <source data-src="../../assets/clips/play-map.mp4" type="video/mp4">
+        </video>
+        <figcaption>In the game: the world map, unexplored land still blank</figcaption>
+      </figure>
+    </li>
+  </ol>
+  </div>
+
+  <section class="frontier" aria-labelledby="h-ahead">
+    <div class="frontier__road" aria-hidden="true"></div>
+    <div class="fog">
+      <div class="fog__head">
+        <p class="key-label">Unexplored</p>
+        <h2 id="h-ahead">The road ahead</h2>
+        <p>The game's map only shows where you've been, so the plans stay under fog until they're built. Everything here is planned, not in the game yet.</p>
+      </div>
+      <ul class="regions">
+        <li class="region" style="--rx: 40px">
+          <h3>Economy and government</h3>
+          <p>A full economy, and a government to run it.</p>
+          <span class="stamp">Planned</span>
+        </li>
+        <li class="region" style="--rx: 330px">
+          <h3>Diplomacy and war</h3>
+          <p>Civilizations that make agreements, and break them.</p>
+          <span class="stamp">Planned</span>
+        </li>
+        <li class="region" style="--rx: 110px">
+          <h3>Army, navy, air force</h3>
+          <p>Forces on land, at sea and in the air.</p>
+          <span class="stamp">Planned</span>
+        </li>
+        <li class="region" style="--rx: 380px">
+          <h3>Space</h3>
+          <p>Many planets with their own biomes, star systems, and a galaxy map.</p>
+          <span class="stamp">Planned</span>
+        </li>
+        <li class="region" style="--rx: 70px">
+          <h3>Multiplayer</h3>
+          <p>Play with a few friends.</p>
+          <span class="stamp">Planned</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="camp" id="download" aria-labelledby="h-download">
+    <div class="camp__ground" aria-hidden="true">
+      <img class="spr" src="../../assets/sprites/buildings/1x/campfire.png" width="108" height="69" alt="" style="--x: 64px; --y: 40px" loading="lazy">
+      <img class="spr" src="../../assets/sprites/colonists/1x/hero-idle.png" width="69" height="99" alt="" style="--x: 0px; --y: 70px" loading="lazy">
+      <img class="spr" src="../../assets/sprites/colonists/1x/colonist-idle.png" width="60" height="96" alt="" style="--x: 180px; --y: 64px" loading="lazy">
+      <span class="here-pin"></span>
+    </div>
+    <div class="panel camp__panel">
+      <p class="key-label">You are here &middot; edge of the map</p>
+      <h2 id="h-download">Your colony starts here</h2>
+      <p class="camp__lead">A free early playtest for Windows. Unzip it and play; there's nothing to install.</p>
+      <div class="cta-row">
+        <a class="btn btn--go btn--big" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download for Windows</a>
+        <span class="btn btn--wait" aria-disabled="true">Mac: next update</span>
+      </div>
+      <ul class="facts">
+        <li><b>Updates itself.</b> New versions install from inside the game, and your saves stay.</li>
+        <li><b>Early playtest.</b> Expect bugs.</li>
+        <li><b>First run on Windows.</b> If Windows says &ldquo;Windows protected your PC&rdquo;, click More info, then Run anyway. The game isn't signed with a paid certificate.</li>
+      </ul>
+      <p class="camp__links"><a href="https://github.com/Owen-Silva/project-colony/releases">All versions</a> <span aria-hidden="true">&middot;</span> <a href="https://github.com/Owen-Silva/project-colony">Source code</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p><a href="https://atlasstudio.software">Made by Atlas Studio</a></p>
+  <p>This page sets no cookies and loads nothing from other sites.</p>
+  <p><a href="#top">Back to the top</a></p>
+</footer>
+
+<script src="timelapse.js" defer></script>
+</body>
+</html>
