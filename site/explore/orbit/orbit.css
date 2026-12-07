@@ -310,8 +310,8 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 .bands i:first-child::before, .bands i:first-child::after { display: none; }
 .stars { position: absolute; left: 0; right: 0; pointer-events: none; }
 /* stars stay clear of text: full width above the intro, right of it below */
-.stars--top { top: 0; height: var(--u24); background: var(--stars-a) 0 0 / 192px 192px; }
-.stars--side { top: var(--u24); height: calc(var(--band) * 3); left: calc(50% + 160px); background: var(--stars-a) 0 96px / 192px 192px; }
+.stars--top { top: 0; height: var(--u24); background: var(--stars-a) 0 -40px / 192px 192px; }
+.stars--side { top: var(--u24); height: calc(var(--band) * 3); left: calc(50% + 160px); background: var(--stars-a) 0 56px / 192px 192px; }
 .stars--thin { top: calc(var(--band) * 4); height: calc(var(--band) * 2); left: calc(50% + 160px); background: var(--stars-b) 0 0 / 256px 224px; }
 
 /* ---------- the descent ---------- */
