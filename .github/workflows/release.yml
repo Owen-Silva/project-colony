@@ -1,8 +1,11 @@
-# Build, smoke-test and (optionally) publish a Windows release of Project Colony.
+# Build, smoke-test and (optionally) publish a release of Project Colony for Windows and macOS.
 # Run by hand from the Actions tab (default branch only): tag = vX.Y.Z matching project.godot config/version.
-# publish=false is a dry run: the four release files are only uploaded as a workflow artifact.
-# Asset names are a contract with game/updater.gd (ProjectColony.exe + ProjectColony.exe.sha256 on the latest release)
-# and with the landing page (ProjectColony-windows.zip). Notes come from tools/release_notes.md.
+# publish=false is a dry run: the seven release files are only uploaded as a workflow artifact.
+# A push to a release-test/** branch is also a dry run (tag = v + config/version; the publish job never runs) and adds
+# the macOS updater end-to-end test (tools/cloud_updater_e2e_mac.sh): that is how the Mac build is tested before a merge.
+# Asset names are a contract with game/updater.gd (ProjectColony.exe + ProjectColony.exe.sha256 for Windows,
+# ProjectColony-macos.zip + ProjectColony-macos.zip.sha256 for macOS, on the latest release) and with the landing page
+# (ProjectColony-windows.zip, ProjectColony-macos.zip). Notes come from tools/release_notes.md.
 name: release
 
 on:
@@ -17,24 +20,30 @@ on:
         required: false
         type: boolean
         default: false
+  push:
+    branches: ['release-test/**']
 
 permissions: {}
 
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'push' && format('release-test-{0}', github.ref) || 'release' }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  release:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: write
-    defaults:
-      run:
-        shell: bash
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     env:
-      TAG: ${{ inputs.tag }}
+      IN_TAG: ${{ inputs.tag }}
+      EVENT: ${{ github.event_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -42,15 +51,37 @@ jobs:
           persist-credentials: false
 
       - name: Check tag matches project version
+        id: tag
         run: |
+          VER=$(sed -n 's/^config\/version="\([^"]*\)".*$/\1/p' project.godot | tr -d '\r' | head -1)
+          if [ "$EVENT" = "push" ]; then
+            TAG="v$VER"
+            echo "release-test push: dry run of $TAG (never published)"
+          else
+            TAG="$IN_TAG"
+          fi
           if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::tag '$TAG' is not of the form vX.Y.Z"; exit 1
           fi
-          VER=$(sed -n 's/^config\/version="\([^"]*\)".*$/\1/p' project.godot | tr -d '\r' | head -1)
           echo "project.godot config/version=$VER, tag=$TAG"
           if [ -z "$VER" ] || [ "$TAG" != "v$VER" ]; then
             echo "::error::tag '$TAG' does not match v + config/version ('v$VER')"; exit 1
           fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: tag
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_win.sh)
         run: |
@@ -79,17 +110,16 @@ jobs:
           printf 'ProjectColony.exe\nREADME.txt\n' | sort > want_list.txt
           diff zip_list.txt want_list.txt || { echo "::error::zip contents wrong"; exit 1; }
           [ "$(grep -c $'\r$' stage/README.txt)" = "$(wc -l < stage/README.txt)" ] || { echo "::error::README.txt is not CRLF"; exit 1; }
-          echo "$SHA" > sha_for_verify.txt
           ls -la dist
           sha256sum dist/*
 
-      - name: Upload release files as artifact
+      - name: Upload Windows release files as artifact
         uses: actions/upload-artifact@v7
         with:
-          name: release-${{ inputs.tag }}
+          name: release-windows-${{ needs.tag.outputs.tag }}
           path: |
             dist/ProjectColony-windows.zip
-            dist/ProjectColony-${{ inputs.tag }}-windows.zip
+            dist/ProjectColony-${{ needs.tag.outputs.tag }}-windows.zip
             dist/ProjectColony.exe
             dist/ProjectColony.exe.sha256
           if-no-files-found: error
@@ -99,20 +129,179 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: release-logs-${{ inputs.tag }}
+          name: release-logs-windows-${{ needs.tag.outputs.tag }}
           path: |
             smoke.log
             build/*.log
           if-no-files-found: ignore
           retention-days: 14
 
+  macos:
+    needs: tag
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Export and smoke test (tools/cloud_export_smoke_mac.sh)
+        run: |
+          sw_vers; uname -m
+          bash tools/cloud_export_smoke_mac.sh 2>&1 | tee smoke_mac.log
+          grep -qE '^EXPORT OK [0-9]+ [0-9a-f]{64}$' smoke_mac.log || { echo "::error::no EXPORT OK line"; exit 1; }
+          grep -qx 'SMOKE OK' smoke_mac.log || { echo "::error::no SMOKE OK line"; exit 1; }
+          grep -E '^EXPORT OK ' smoke_mac.log | tail -1 | awk '{print $4}' > export_tree_sha.txt
+          echo "export tree sha256: $(cat export_tree_sha.txt)"
+
+      - name: Package release files
+        run: |
+          rm -rf dist chk && mkdir dist chk
+          bash tools/cloud_export_mac.sh --package "build/Project Colony.app" tools/playtest_README_mac.txt dist/ProjectColony-macos.zip | tee package.log
+          grep -qE '^PACKAGE OK [0-9]+ [0-9a-f]{64}$' package.log || { echo "::error::no PACKAGE OK line"; exit 1; }
+          cp dist/ProjectColony-macos.zip "dist/ProjectColony-$TAG-macos.zip"
+          SHA=$(shasum -a 256 dist/ProjectColony-macos.zip | cut -d' ' -f1 | tr 'A-F' 'a-f')
+          printf '%s' "$SHA" > dist/ProjectColony-macos.zip.sha256
+          # Checks: sha file is exactly 64 lowercase hex chars with no newline.
+          [ "$(wc -c < dist/ProjectColony-macos.zip.sha256 | tr -d ' ')" = "64" ] || { echo "::error::sha256 file is not 64 bytes"; exit 1; }
+          grep -qxE '[0-9a-f]{64}' dist/ProjectColony-macos.zip.sha256 || { echo "::error::sha256 file is not lowercase hex"; exit 1; }
+          # Checks: the zip holds exactly "Project Colony.app/" + README.txt at its root (no __MACOSX), README in LF.
+          unzip -tq dist/ProjectColony-macos.zip
+          zipinfo -1 dist/ProjectColony-macos.zip | cut -d/ -f1 | LC_ALL=C sort -u > zip_top.txt
+          printf 'Project Colony.app\nREADME.txt\n' | LC_ALL=C sort > want_top.txt
+          cat zip_top.txt
+          diff zip_top.txt want_top.txt || { echo "::error::zip contents wrong"; exit 1; }
+          zipinfo -1 dist/ProjectColony-macos.zip | grep -q '^Project Colony.app/Contents/MacOS/Project Colony$' || { echo "::error::no app binary in the zip"; exit 1; }
+          # Checks: unzipped the way Finder does (ditto), the app is the smoked export file for file (incl. modes), still
+          # ad-hoc signed and valid, and both architectures are there.
+          ditto -x -k dist/ProjectColony-macos.zip chk
+          [ "$(LC_ALL=C tr -cd '\r' < chk/README.txt | wc -c | tr -d ' ')" = "0" ] || { echo "::error::README.txt has CR"; exit 1; }
+          GOT=$(bash tools/cloud_export_mac.sh --tree-sha "chk/Project Colony.app")
+          echo "unzipped tree sha256: $GOT"
+          [ "$GOT" = "$(cat export_tree_sha.txt)" ] || { echo "::error::zipped app differs from the smoked export"; exit 1; }
+          codesign -dv --verbose=2 "chk/Project Colony.app" 2>&1 | tee codesign.txt
+          grep -q '^Signature=adhoc' codesign.txt || { echo "::error::app in the zip is not ad-hoc signed"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "chk/Project Colony.app" || { echo "::error::codesign --verify failed"; exit 1; }
+          lipo -archs "chk/Project Colony.app/Contents/MacOS/Project Colony"
+          cmp dist/ProjectColony-macos.zip "dist/ProjectColony-$TAG-macos.zip"
+          ls -la dist
+          shasum -a 256 dist/*
+
+      - name: Upload macOS release files as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos-${{ needs.tag.outputs.tag }}
+          path: |
+            dist/ProjectColony-macos.zip
+            dist/ProjectColony-${{ needs.tag.outputs.tag }}-macos.zip
+            dist/ProjectColony-macos.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Updater end-to-end test (tools/cloud_updater_e2e_mac.sh, release-test pushes only)
+        if: github.event_name == 'push'
+        run: |
+          bash tools/cloud_updater_e2e_mac.sh 2>&1 | tee e2e_mac.log
+          grep -qE '^E2E OK [0-9]+ checks$' e2e_mac.log || { echo "::error::no E2E OK line"; exit 1; }
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-logs-macos-${{ needs.tag.outputs.tag }}
+          path: |
+            smoke_mac.log
+            package.log
+            codesign.txt
+            e2e_mac.log
+            build/*.log
+            build/*.txt
+            build/e2e/*.log
+            build/e2e/*.out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Both builds together: exactly the seven release files, each .sha256 matching its file. Runs on dry runs too, so the
+  # publish job's input is tested before a real release.
+  assemble:
+    needs: [tag, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+    steps:
+      - name: Download the Windows files
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows-${{ needs.tag.outputs.tag }}
+          path: dist
+
+      - name: Download the macOS files
+        uses: actions/download-artifact@v8
+        with:
+          name: release-macos-${{ needs.tag.outputs.tag }}
+          path: dist
+
+      - name: Check the seven release files
+        run: |
+          ls -la dist
+          (cd dist && ls -1 | LC_ALL=C sort) > have.txt
+          printf '%s\n' ProjectColony-windows.zip "ProjectColony-$TAG-windows.zip" ProjectColony.exe ProjectColony.exe.sha256 \
+            ProjectColony-macos.zip "ProjectColony-$TAG-macos.zip" ProjectColony-macos.zip.sha256 | LC_ALL=C sort > want.txt
+          diff have.txt want.txt || { echo "::error::release file set wrong"; exit 1; }
+          for pair in "ProjectColony.exe ProjectColony.exe.sha256" "ProjectColony-macos.zip ProjectColony-macos.zip.sha256"; do
+            set -- $pair
+            [ "$(wc -c < "dist/$2")" = "64" ] || { echo "::error::$2 is not 64 bytes"; exit 1; }
+            [ "$(sha256sum "dist/$1" | cut -d' ' -f1)" = "$(cat "dist/$2")" ] || { echo "::error::$2 does not match $1"; exit 1; }
+            echo "$1: $(cat "dist/$2") ok"
+          done
+          cmp dist/ProjectColony-windows.zip "dist/ProjectColony-$TAG-windows.zip"
+          cmp dist/ProjectColony-macos.zip "dist/ProjectColony-$TAG-macos.zip"
+          sha256sum dist/*
+          echo "ASSEMBLE OK $TAG"
+
+      - name: Upload the release set as one artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ needs.tag.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [tag, assemble]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the release set
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ needs.tag.outputs.tag }}
+          path: dist
+
       - name: Publish GitHub release
-        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          FILES=(dist/ProjectColony-windows.zip "dist/ProjectColony-$TAG-windows.zip" dist/ProjectColony.exe dist/ProjectColony.exe.sha256)
+          FILES=(dist/ProjectColony-windows.zip "dist/ProjectColony-$TAG-windows.zip" dist/ProjectColony.exe dist/ProjectColony.exe.sha256
+                 dist/ProjectColony-macos.zip "dist/ProjectColony-$TAG-macos.zip" dist/ProjectColony-macos.zip.sha256)
+          for f in "${FILES[@]}"; do [ -s "$f" ] || { echo "::error::$f missing"; exit 1; }; done
           # Drafts included: the releases list shows drafts to a token with push access.
           N=$(gh api "repos/$GH_REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | wc -l)
           echo "existing releases for $TAG: $N"
@@ -127,23 +316,26 @@ jobs:
           fi
 
       - name: Verify published release
-        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "false" ] || { echo "::error::release is still a draft"; exit 1; }
-          for f in ProjectColony-windows.zip "ProjectColony-$TAG-windows.zip" ProjectColony.exe ProjectColony.exe.sha256; do
+          for f in ProjectColony-windows.zip "ProjectColony-$TAG-windows.zip" ProjectColony.exe ProjectColony.exe.sha256 \
+                   ProjectColony-macos.zip "ProjectColony-$TAG-macos.zip" ProjectColony-macos.zip.sha256; do
             want=$(wc -c < "dist/$f" | tr -d ' ')
             got=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"$f\") | .size")
             echo "$f: local=$want release=${got:-missing}"
             [ "$got" = "$want" ] || { echo "::error::asset $f missing or wrong size"; exit 1; }
           done
           rm -rf verify && mkdir verify
-          gh release download "$TAG" --pattern ProjectColony.exe.sha256 --dir verify
-          [ "$(cat verify/ProjectColony.exe.sha256)" = "$(cat sha_for_verify.txt)" ] || { echo "::error::downloaded .sha256 differs from the built exe sha"; exit 1; }
-          cmp verify/ProjectColony.exe.sha256 dist/ProjectColony.exe.sha256 || { echo "::error::downloaded .sha256 bytes differ"; exit 1; }
+          gh release download "$TAG" --pattern ProjectColony.exe.sha256 --pattern ProjectColony-macos.zip.sha256 --dir verify
+          for s in ProjectColony.exe.sha256 ProjectColony-macos.zip.sha256; do
+            cmp "verify/$s" "dist/$s" || { echo "::error::downloaded $s differs from the built one"; exit 1; }
+          done
+          [ "$(cat verify/ProjectColony.exe.sha256)" = "$(sha256sum dist/ProjectColony.exe | cut -d' ' -f1)" ] || { echo "::error::exe sha differs"; exit 1; }
+          [ "$(cat verify/ProjectColony-macos.zip.sha256)" = "$(sha256sum dist/ProjectColony-macos.zip | cut -d' ' -f1)" ] || { echo "::error::mac zip sha differs"; exit 1; }
           LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
           echo "releases/latest = $LATEST"
           [ "$LATEST" = "$TAG" ] || { echo "::error::releases/latest is $LATEST, not $TAG"; exit 1; }
-          echo "RELEASE OK $TAG $(cat sha_for_verify.txt)"
+          echo "RELEASE OK $TAG $(cat dist/ProjectColony.exe.sha256) $(cat dist/ProjectColony-macos.zip.sha256)"

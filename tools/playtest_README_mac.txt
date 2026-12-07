@@ -1,0 +1,67 @@
+PROJECT COLONY v0.1.1 - early playtest build (Mac)
+==================================================
+
+This is an early test version. Expect bugs, rough edges and missing
+features. Your saves are kept when the game updates, but very early
+builds may now and then need you to start a new world.
+
+It runs on Apple Silicon Macs (macOS 13 Ventura or newer) and on
+Intel Macs (macOS 11 Big Sur or newer).
+
+HOW TO START IT
+1. Double-click ProjectColony-macos.zip if your Mac did not unzip it
+   already. You get "Project Colony.app".
+2. Drag "Project Colony.app" into your Applications folder.
+   (In-game updates only work once it is there.)
+3. Double-click "Project Colony" in Applications.
+
+MACOS WILL STOP IT THE FIRST TIME
+The game isn't from the App Store and isn't checked by Apple (that
+costs money), so the first time macOS says it can't verify the app.
+To open it anyway:
+1. Click "Done" in that message.
+2. Open System Settings, then Privacy & Security.
+3. Scroll down to the Security section. Next to the line about
+   "Project Colony", click "Open Anyway".
+4. Click "Open Anyway" again if asked, and enter your Mac password.
+After that it opens normally with a double-click. You only have to do
+this once.
+
+UPDATES
+The game works fine without internet. When you are online it checks
+for a newer version and shows an "Update" button. Click it to install
+the new version; your saves are kept and the game starts again by
+itself. If the game is not in your Applications folder, the button
+says so instead: move the game to Applications and open it again, or
+download the new version yourself.
+
+WHERE YOUR SAVES ARE
+Your worlds are saved here:
+  ~/Library/Application Support/Godot/app_userdata/Project Colony/worlds/
+(in Finder press Shift-Command-G, paste that line, press Return).
+Screenshots (F2) go to the "screenshots" folder next to it.
+Delete the "Project Colony" folder there to wipe everything.
+
+MAIN CONTROLS
+  WASD or arrow keys   walk
+  Left mouse (hold)    chop / mine / gather, attack creatures,
+                       take down your own building
+  Right mouse          place the building in your hand,
+                       or open a building you click on
+                       (trackpad: click with two fingers)
+  E                    build menu (pick a building to hold)
+  Q                    empty your hand
+  1-9                  menu bar: Build, Command, Map, People, Tech,
+                       Economy, Trade, Army, More
+  V                    command mode (zoomed-out view, area tools)
+  M                    map
+  R                    tech tree
+  Left click / drag    select colonists; then right click to give orders
+  P                    pause      - and =   game speed
+  Control + scroll     zoom (the Control key, not Command)
+  F1                   hide the HUD    F2  screenshot
+                       (on a Mac keyboard hold fn for F1 / F2)
+  Esc                  close menus / pause menu (Save & Quit is there)
+The full list is in the game: press 9 (More), then Controls.
+
+Have fun, and tell Owen what broke.

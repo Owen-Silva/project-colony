@@ -5,9 +5,12 @@ extends CanvasLayer
 ##   In a world:   one compact [Update to vX.Y.Z] button in the bottom-left corner, above the menu bar.
 ##   Downloading / installing: the same spot shows a label + progress bar. Failed: the error + [Retry]
 ##   [Open download page].
+##   macOS copy that cannot replace itself (updater.manual_reason): "move the game to Applications, or download it
+##   again" + [Open download page] instead of [Update now].
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const MENU_BAR_PATH = "res://ui/menu_bar.gd"     # read-only: reserve_px() = the bottom bar's height (if it has one)
+const MANUAL_TEXT = "To update, move the game to your Applications\nfolder and open it again, or download it again."
 
 var updater                         # game/updater.gd
 var panel: PanelContainer
@@ -76,7 +79,11 @@ func _refresh() -> void:
 	_btn_update.visible = false
 	_btn_retry.visible = false
 	_btn_page.visible = false
-	if st == updater.State.AVAILABLE:
+	if st == updater.State.AVAILABLE and String(updater.manual_reason) != "":
+		# macOS copy that cannot replace itself (run straight from Downloads, or a folder it cannot write to).
+		_label.text = ("Update available: %s\n" if _title_mode else "Update %s is out.\n") % v + MANUAL_TEXT
+		_btn_page.visible = true
+	elif st == updater.State.AVAILABLE:
 		_btn_update.visible = true
 		if _title_mode:
 			_label.text = "Update available: " + v
