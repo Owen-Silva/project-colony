@@ -414,7 +414,7 @@ p + p { margin-top: var(--s2); }
 
 /* ---- Scrollbar: the game's VScrollBar (ui_art.gd scroll_track / scroll_grabber): a parchment
    track and a carved wood grabber with an ink rim, hard 3 px bevels, no rounding.
-   Thumb wood-2 vs track parch-1 = 3.2:1, and its ink rim vs the track = 10:1. ---------------------- */
+   Thumb wood-2 vs track parch-1 = 3.1:1, and its ink rim vs the track = 9:1. ---------------------- */
 ::-webkit-scrollbar { width: 18px; height: 18px; background: var(--parch-1); }
 ::-webkit-scrollbar-track { background: var(--parch-1); box-shadow: inset 3px 0 0 var(--parch-0), inset 0 3px 0 var(--parch-0); }
 ::-webkit-scrollbar-thumb {
