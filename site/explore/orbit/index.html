@@ -32,17 +32,18 @@
 
 <!-- ============ ORBIT ============ -->
 <section class="hero" id="orbit" aria-labelledby="title">
-  <video class="hero__video" autoplay muted loop playsinline preload="auto" data-loaded="1"
+  <video class="hero__video" autoplay muted loop playsinline preload="auto"
          poster="../../assets/clips/home-from_orbit.jpg" aria-hidden="true">
-    <source src="../../assets/clips/home-from_orbit.webm" type="video/webm">
-    <source src="../../assets/clips/home-from_orbit.mp4" type="video/mp4">
+    <source data-src="../../assets/clips/home-from_orbit.webm" type="video/webm">
+    <source data-src="../../assets/clips/home-from_orbit.mp4" type="video/mp4">
   </video>
   <script>
-  /* reduced motion: show the poster, never start the clip */
+  /* the hero clip loads at once, while the page is still parsing; with reduced
+     motion it never loads and the poster stays */
   (function (v) {
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    v.removeAttribute('autoplay'); v.removeAttribute('data-loaded');
-    v.querySelectorAll('source').forEach(function (s) { s.setAttribute('data-src', s.getAttribute('src')); s.removeAttribute('src'); });
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); return; }
+    v.setAttribute('data-loaded', '1');
+    v.querySelectorAll('source').forEach(function (s) { s.src = s.getAttribute('data-src'); });
     v.load();
   })(document.currentScript.previousElementSibling);
   </script>

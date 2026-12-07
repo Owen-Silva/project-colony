@@ -34,7 +34,8 @@ const SIZES = [
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch();
+  // show real scrollbars (Playwright hides them in headless by default) so the custom one is in the shots
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   const failures = [];
   const missing = new Set();
   for (const s of SIZES) {
@@ -52,9 +53,20 @@ const SIZES = [
       await page.evaluate((yy) => window.scrollTo(0, yy), y);
       await page.waitForTimeout(120);
     }
-    await page.evaluate(() => window.scrollTo(0, 0));
+    // section shots at real size, scrollbar visible
+    if (!s.light) {
+      for (const id of ['landing', 'surface', 'ahead', 'download']) {
+        await page.evaluate((i) => document.getElementById(i).scrollIntoView({ behavior: 'instant' }), id);
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: path.join(OUT, `${s.name}-at-${id}.png`) });
+      }
+      await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(OUT, `${s.name}-end.png`) });
+    }
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await page.waitForTimeout(500);
-    const sw = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const sw = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     if (sw > 0) failures.push(`${s.name}: horizontal scroll of ${sw}px`);
     await page.screenshot({ path: path.join(OUT, `${s.name}-full.png`), fullPage: true });
     const lazy = await page.evaluate(() => [...document.querySelectorAll('video')].filter((v) => v.hasAttribute('data-loaded')).length);
@@ -117,7 +129,8 @@ const SIZES = [
     await page.goto(base + PAGE, { waitUntil: 'load' });
     const h = await page.evaluate(() => document.documentElement.scrollHeight);
     for (let y = 0; y < h; y += 600) { await page.evaluate((yy) => window.scrollTo(0, yy), y); await page.waitForTimeout(80); }
-    const st = await page.evaluate(() => [...document.querySelectorAll('video')].map((v) => ({ src: v.currentSrc, paused: v.paused })));
+    const st = await page.evaluate(() => [...document.querySelectorAll('video')].map((v) => ({ src: v.currentSrc, paused: v.paused, net: v.networkState })));
+    st.forEach((v, i) => { if (v.src || !v.paused) console.log(`  video ${i}: src=${v.src} paused=${v.paused} network=${v.net}`); });
     const bad = st.filter((v) => v.src || !v.paused).length;
     console.log(`REDUCED-MOTION ${st.length} videos, ${bad} loaded or playing`);
     if (bad) failures.push(`reduced motion: ${bad} video(s) loaded or playing`);

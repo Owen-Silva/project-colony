@@ -58,7 +58,7 @@
   --ui-out: #1d1626;
   --ui-ink: #211924;
   --ui-ink-soft: #4a3b52;
-  --ui-head: #7a4632;
+  --ui-head: #6e3f2c;
 
   /* pixel grid (4px base) */
   --u: 4px;  --u2: 8px;  --u3: 12px;  --u4: 16px;  --u6: 24px;
@@ -102,6 +102,23 @@ body {
 }
 
 img { image-rendering: pixelated; }
+
+/* ---------- scrollbar: the game's wood button on a violet-black rail ----------
+   Chromium draws the ::-webkit-scrollbar parts; the standard properties are only
+   set where those don't exist (Firefox), because Chromium lets them win. */
+::-webkit-scrollbar { width: var(--u4); height: var(--u4); background: var(--space-1); }
+::-webkit-scrollbar-track { background: var(--space-1); box-shadow: inset var(--u) 0 0 0 var(--ui-out); }
+::-webkit-scrollbar-thumb {
+  background: var(--ui-wood-hi);
+  box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset var(--u2) var(--u2) 0 0 var(--ui-paper);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--amber); box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset var(--u2) var(--u2) 0 0 var(--amber-hi); }
+::-webkit-scrollbar-thumb:active { background: var(--amber-hi); box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset var(--u2) var(--u2) 0 0 var(--cream); }
+::-webkit-scrollbar-corner { background: var(--ui-out); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+@supports not selector(::-webkit-scrollbar) {
+  html { scrollbar-color: var(--ui-wood-hi) var(--space-1); scrollbar-width: auto; }
+}
 h1, h2, h3 { font-weight: normal; margin: 0; text-wrap: balance; }
 p { margin: 0; text-wrap: pretty; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
@@ -240,7 +257,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   display: flex; align-items: center;
 }
 .hero__video {
-  position: absolute; inset: 0; width: 100%; height: 100%;
+  position: absolute; inset: var(--hud) 0 0 0; width: 100%; height: calc(100% - var(--hud));
   object-fit: cover; object-position: 0% 50%;
   image-rendering: pixelated;
 }
