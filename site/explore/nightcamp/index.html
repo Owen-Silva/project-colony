@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="refresh" content="30">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Colony: a free pixel-art colony game for Windows</title>
+<meta name="description" content="Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. A free early playtest for Windows.">
+<link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="nightcamp.css">
+</head>
+<body>
+<a class="skip" href="#log">Skip to the colony log</a>
+
+<header class="topbar">
+  <a class="brand" href="#top" aria-label="Project Colony, back to the top">
+    <img class="px" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="">
+    <span>Project Colony</span>
+  </a>
+  <nav class="topnav" aria-label="On this page">
+    <a href="#log">The log</a>
+    <a href="#dreams">Planned</a>
+    <a href="#before">Before you play</a>
+    <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download free</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <!-- ================= HERO: the fire ================= -->
+  <section class="hero" aria-labelledby="hero-title">
+    <video class="hero__clip" id="hero-clip" autoplay muted loop playsinline preload="auto" aria-hidden="true"
+           poster="../../assets/clips/home-night_camp.jpg">
+      <source src="../../assets/clips/home-night_camp.webm" type="video/webm">
+      <source src="../../assets/clips/home-night_camp.mp4" type="video/mp4">
+    </video>
+    <script>
+      /* reduced motion: never play, keep the poster */
+      (function () {
+        if (!window.matchMedia || !matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var v = document.getElementById('hero-clip');
+        v.removeAttribute('autoplay'); v.pause();
+        while (v.firstElementChild) v.removeChild(v.firstElementChild);
+        v.load();
+      })();
+    </script>
+
+    <div class="hero__sign parch">
+      <p class="hero__kicker">A free early playtest for Windows</p>
+      <h1 id="hero-title">Project Colony</h1>
+      <p class="hero__pitch">Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
+      <div class="cta-row">
+        <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
+          <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
+          Download for Windows
+        </a>
+      </div>
+      <p class="cta-note">Free. Unzip and play, nothing to install.<br>
+        <!-- Mac: when the Mac build is published, turn this into
+             <a class="textlink" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip">Download for Mac</a> -->
+        <span class="btn btn--soon mac-soon" aria-disabled="true"><span class="soon-tag">Mac</span> coming in the next update</span>
+      </p>
+    </div>
+
+    <button class="motion-toggle" type="button" aria-pressed="false" id="motion-toggle">
+      <svg class="px" viewBox="0 0 4 5" aria-hidden="true"><path fill="currentColor" d="M0 0h1v5h-1zM3 0h1v5h-1z"/></svg>
+      <span>Pause the clips</span>
+    </button>
+  </section>
+
+  <!-- ================= THE LOG ================= -->
+  <section class="log forest" id="log" aria-labelledby="log-title">
+    <div class="fireflies" aria-hidden="true">
+      <i style="left:72px;top:220px;animation-delay:-0.4s"></i>
+      <i style="left:188px;top:980px;animation-delay:-2.1s"></i>
+      <i style="left:40px;top:1660px;animation-delay:-3.7s"></i>
+      <i style="right:60px;top:420px;animation-delay:-1.3s"></i>
+      <i style="right:120px;top:1280px;animation-delay:-4.4s"></i>
+      <i style="right:36px;top:2140px;animation-delay:-2.9s"></i>
+      <i style="left:120px;top:2600px;animation-delay:-0.9s"></i>
+      <i style="right:88px;top:3020px;animation-delay:-3.2s"></i>
+      <i style="left:56px;top:3400px;animation-delay:-1.8s"></i>
+    </div>
+
+    <div class="wrap">
+      <header class="section-head">
+        <p class="kicker">Read by the fire</p>
+        <h2 id="log-title">The colony log</h2>
+        <p>What happened to the first settlers, one entry at a time. Every clip is the game running.</p>
+      </header>
+
+      <!-- Day 1 -->
+      <article class="entry" aria-labelledby="e1">
+        <figure class="frame">
+          <video data-lazy autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-map.jpg"
+                 aria-label="Gameplay: the world map, with fog past the edge of the colony">
+            <source data-src="../../assets/clips/play-map.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-map.mp4" type="video/mp4">
+          </video>
+        </figure>
+        <div class="entry__card parch pin">
+          <p class="entry__when">
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 2h3v3h-3zM3 0h1v1h-1zM3 6h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 1h1v1h-1zM5 1h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1z"/></svg>
+            Day 1
+          </p>
+          <h3 id="e1">We landed.</h3>
+          <div class="entry__body">
+            <p>We set down on a frontier planet with a handful of settlers. Past the edge of camp, the map is still fog.</p>
+            <p>First job: keep everyone alive.</p>
+          </div>
+          <p class="entry__facts"><b>In the game now:</b> the landing, survival, a map you uncover.</p>
+        </div>
+      </article>
+
+      <!-- Night 3 -->
+      <article class="entry entry--flip" aria-labelledby="e2">
+        <figure class="frame">
+          <video data-lazy autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-night.jpg"
+                 aria-label="Gameplay: the town at night, windows lit">
+            <source data-src="../../assets/clips/play-night.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-night.mp4" type="video/mp4">
+          </video>
+        </figure>
+        <div class="entry__card parch pin">
+          <p class="entry__when">
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 0h3v1h-3zM1 1h2v1h-2zM0 2h2v3h-2zM1 5h2v1h-2zM2 6h3v1h-3z"/></svg>
+            Night 3
+          </p>
+          <h3 id="e2">Something in the trees.</h3>
+          <div class="entry__body">
+            <p>Then the sun goes down. Nights get cold and storms roll through.</p>
+            <p>After dark, something comes out of the woods. Every morning we count heads.</p>
+          </div>
+          <p class="entry__facts"><b>In the game now:</b> day and night, cold nights, storms, a night creature.</p>
+        </div>
+      </article>
+
+      <!-- Day 12 -->
+      <article class="entry" aria-labelledby="e3">
+        <figure class="frame">
+          <video data-lazy autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-day.jpg"
+                 aria-label="Gameplay: the town by day, settlers at work between houses, a windmill and a forge">
+            <source data-src="../../assets/clips/play-day.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-day.mp4" type="video/mp4">
+          </video>
+        </figure>
+        <div class="entry__card parch pin">
+          <p class="entry__when">
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 2h3v3h-3zM3 0h1v1h-1zM3 6h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 1h1v1h-1zM5 1h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1z"/></svg>
+            Day 12
+          </p>
+          <h3 id="e3">More hands, more mouths.</h3>
+          <div class="entry__body">
+            <p>The camp is turning into a village. Settlers raise families. Farms grow wheat and ranches keep animals.</p>
+            <p>Roads join it all up, and haulers carry every log and sack to where it's needed.</p>
+          </div>
+          <p class="entry__facts"><b>In the game now:</b> settlers and families, farms, ranches, roads, hauling.</p>
+        </div>
+      </article>
+
+      <!-- Day 20 -->
+      <article class="entry entry--flip" aria-labelledby="e4">
+        <figure class="frame">
+          <video data-lazy autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-build.jpg"
+                 aria-label="Gameplay: a new building going up while settlers haul materials">
+            <source data-src="../../assets/clips/play-build.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-build.mp4" type="video/mp4">
+          </video>
+        </figure>
+        <div class="entry__card parch pin">
+          <p class="entry__when">
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 2h3v3h-3zM3 0h1v1h-1zM3 6h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 1h1v1h-1zM5 1h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1z"/></svg>
+            Day 20
+          </p>
+          <h3 id="e4">The sawmill runs.</h3>
+          <div class="entry__body">
+            <p>Logs go in, planks come out. The smelter turns ore into iron. We have power now, and a machine shop.</p>
+            <p>Research opens the next step. There are 16 techs to work through.</p>
+          </div>
+          <p class="entry__facts"><b>In the game now:</b> sawmills, smelters, power, machine shops, research.</p>
+        </div>
+      </article>
+
+      <!-- Day 31: no clip, the stores ledger -->
+      <article class="entry entry--ledger" aria-labelledby="e5">
+        <div class="entry__card parch pin">
+          <div>
+            <p class="entry__when">
+              <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M2 2h3v3h-3zM3 0h1v1h-1zM3 6h1v1h-1zM0 3h1v1h-1zM6 3h1v1h-1zM1 1h1v1h-1zM5 1h1v1h-1zM1 5h1v1h-1zM5 5h1v1h-1z"/></svg>
+              Day 31
+            </p>
+            <h3 id="e5">Strangers on the road.</h3>
+            <div class="entry__body">
+              <p>We're not alone out here. We've met other civilizations, and they trade.</p>
+              <p>Goods move, prices move, and the whole world keeps a running economy. Want to just build? There's a sandbox world for that.</p>
+            </div>
+            <p class="entry__facts"><b>In the game now:</b> other civilizations, trade, a sandbox world with a running economy.</p>
+          </div>
+          <div class="ledger">
+            <h4>From the stores ledger</h4>
+            <ul>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/logs.png" width="48" height="45" alt="" loading="lazy"></span>Logs</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/planks.png" width="48" height="42" alt="" loading="lazy"></span>Planks</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/stone.png" width="48" height="45" alt="" loading="lazy"></span>Stone</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/wheat.png" width="45" height="48" alt="" loading="lazy"></span>Wheat</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/flour.png" width="45" height="48" alt="" loading="lazy"></span>Flour</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/bread.png" width="48" height="39" alt="" loading="lazy"></span>Bread</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/wool.png" width="48" height="39" alt="" loading="lazy"></span>Wool</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/cloth.png" width="48" height="42" alt="" loading="lazy"></span>Cloth</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/meat.png" width="48" height="45" alt="" loading="lazy"></span>Meat</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/coal.png" width="42" height="42" alt="" loading="lazy"></span>Coal</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/iron-ore.png" width="42" height="45" alt="" loading="lazy"></span>Iron ore</li>
+              <li><span class="slot"><img class="px" src="../../assets/sprites/resources/4x/iron.png" width="48" height="42" alt="" loading="lazy"></span>Iron</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- the camp so far -->
+      <figure class="street" aria-labelledby="street-title">
+        <figcaption class="street__head">
+          <h2 id="street-title">From one fire to a working town</h2>
+          <p>Some of what you can build today, drawn by the game itself.</p>
+        </figcaption>
+        <ul class="street__row">
+          <li><img class="px" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="" loading="lazy"><span>Campfire</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt="" loading="lazy"><span>Shelter</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/house.png" width="144" height="196" alt="" loading="lazy"><span>House</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/sawmill.png" width="144" height="144" alt="" loading="lazy"><span>Sawmill</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/smelter.png" width="144" height="188" alt="" loading="lazy"><span>Smelter</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/coal-generator.png" width="140" height="192" alt="" loading="lazy"><span>Coal generator</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/wind-turbine.png" width="78" height="208" alt="" loading="lazy"><span>Wind turbine</span></li>
+          <li><img class="px" src="../../assets/sprites/buildings/1x/machine-shop.png" width="208" height="214" alt="" loading="lazy"><span>Machine shop</span></li>
+        </ul>
+        <div class="walker" aria-hidden="true"></div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ================= DREAMS: the road ahead ================= -->
+  <section class="dreams" id="dreams" aria-labelledby="dreams-title">
+    <div class="stars" aria-hidden="true">
+      <i style="left:64px;top:180px"></i><i class="big tw" style="left:212px;top:260px"></i><i style="left:340px;top:150px"></i>
+      <i style="left:452px;top:320px"></i><i style="left:600px;top:196px"></i><i class="tw" style="left:716px;top:132px;animation-delay:-1s"></i>
+      <i style="left:848px;top:248px"></i><i class="big" style="left:980px;top:164px"></i><i style="left:1096px;top:300px"></i>
+      <i class="tw" style="left:1204px;top:140px;animation-delay:-2.4s"></i><i style="left:1320px;top:228px"></i><i style="left:1400px;top:120px"></i>
+      <i style="left:132px;top:520px"></i><i style="left:288px;top:640px"></i><i class="tw" style="left:96px;top:800px;animation-delay:-3s"></i>
+      <i style="left:1360px;top:560px"></i><i class="big tw" style="left:1236px;top:720px;animation-delay:-1.6s"></i><i style="left:1408px;top:860px"></i>
+      <i style="left:520px;top:900px"></i><i style="left:36px;top:1000px"></i>
+    </div>
+    <div class="wrap dreams__grid">
+      <div>
+        <p class="kicker">Round the fire, the talk turns to what's next</p>
+        <h2 id="dreams-title">What the settlers dream of</h2>
+        <p class="dreams__lead">None of this is in the game yet. It's the plan, in the order it's planned.</p>
+        <p class="dreams__lead">The camp you build today is where it starts.</p>
+      </div>
+      <ol>
+        <li class="dream">
+          <svg class="px" viewBox="0 0 5 5" aria-hidden="true"><path fill="#fef4b7" d="M2 0h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/></svg>
+          <div><h3>A full economy and a government</h3><p>Running the town, not just building it.</p></div>
+          <span class="chip">Planned</span>
+        </li>
+        <li class="dream">
+          <svg class="px" viewBox="0 0 5 5" aria-hidden="true"><path fill="#fef4b7" d="M2 0h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/></svg>
+          <div><h3>Civilizations that talk back</h3><p>Diplomacy, agreements and war.</p></div>
+          <span class="chip">Planned</span>
+        </li>
+        <li class="dream">
+          <svg class="px" viewBox="0 0 5 5" aria-hidden="true"><path fill="#fef4b7" d="M2 0h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/></svg>
+          <div><h3>Army, navy and air force</h3><p>Land, sea and sky.</p></div>
+          <span class="chip">Planned</span>
+        </li>
+        <li class="dream">
+          <svg class="px" viewBox="0 0 5 5" aria-hidden="true"><path fill="#fef4b7" d="M2 0h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/></svg>
+          <div><h3>Then space</h3><p>Many planets with their own biomes, star systems, and a galaxy map.</p></div>
+          <span class="chip">Planned</span>
+        </li>
+        <li class="dream">
+          <svg class="px" viewBox="0 0 5 5" aria-hidden="true"><path fill="#fef4b7" d="M2 0h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/></svg>
+          <div><h3>A few friends round the same fire</h3><p>Multiplayer with a few friends.</p></div>
+          <span class="chip">Planned</span>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ================= BEFORE YOU PLAY ================= -->
+  <section class="before forest" id="before" aria-labelledby="before-title">
+    <div class="wrap">
+      <div class="before__card parch pin">
+        <div>
+          <h2 id="before-title">Before you head out</h2>
+          <p class="lead">Four things worth knowing. It takes a minute.</p>
+        </div>
+        <ul class="checklist">
+          <li>
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
+            <div><b>It's free, and it's early.</b> This is an early playtest, so expect bugs.</div>
+          </li>
+          <li>
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
+            <div><b>Nothing to install.</b> Unzip the download and play.</div>
+          </li>
+          <li>
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
+            <div><b>It updates itself.</b> Updates come from inside the game, and your saves are kept.</div>
+          </li>
+          <li>
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
+            <div><b>Windows may warn you.</b> If it says <q>Windows protected your PC</q>, click More info, then Run anyway. The game isn't signed with a paid certificate.</div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= BACK AT THE FIRE ================= -->
+  <section class="finale forest" id="download" aria-labelledby="finale-title">
+    <div class="fireflies" aria-hidden="true">
+      <i style="left:80px;top:120px;animation-delay:-1.1s"></i>
+      <i style="right:140px;top:90px;animation-delay:-3.3s"></i>
+      <i style="left:46%;top:60px;animation-delay:-2.2s"></i>
+    </div>
+    <div class="wrap finale__scene">
+      <div class="light" aria-hidden="true"><svg class="a px" viewBox="0 0 280 160" preserveAspectRatio="none" shape-rendering="crispEdges"><path fill="#f5882d" fill-opacity="0.045" d="M4 156h272v4h-272zM4 152h272v4h-272zM4 148h272v4h-272zM4 144h272v4h-272zM4 140h272v4h-272zM6 136h268v4h-268zM6 132h268v4h-268zM6 128h268v4h-268zM8 124h264v4h-264zM8 120h264v4h-264zM8 116h264v4h-264zM10 112h260v4h-260zM12 108h256v4h-256zM12 104h256v4h-256zM14 100h252v4h-252zM16 96h248v4h-248zM18 92h244v4h-244zM18 88h244v4h-244zM20 84h240v4h-240zM22 80h236v4h-236zM24 76h232v4h-232zM28 72h224v4h-224zM30 68h220v4h-220zM32 64h216v4h-216zM36 60h208v4h-208zM38 56h204v4h-204zM42 52h196v4h-196zM46 48h188v4h-188zM50 44h180v4h-180zM54 40h172v4h-172zM58 36h164v4h-164zM64 32h152v4h-152zM70 28h140v4h-140zM76 24h128v4h-128zM82 20h116v4h-116zM92 16h96v4h-96zM102 12h76v4h-76zM118 10h44v2h-44z"/><path fill="#f5882d" fill-opacity="0.06" d="M36 156h208v4h-208zM36 152h208v4h-208zM36 148h208v4h-208zM36 144h208v4h-208zM36 140h208v4h-208zM38 136h204v4h-204zM38 132h204v4h-204zM38 128h204v4h-204zM40 124h200v4h-200zM40 120h200v4h-200zM42 116h196v4h-196zM44 112h192v4h-192zM44 108h192v4h-192zM46 104h188v4h-188zM48 100h184v4h-184zM50 96h180v4h-180zM52 92h176v4h-176zM56 88h168v4h-168zM58 84h164v4h-164zM60 80h160v4h-160zM64 76h152v4h-152zM66 72h148v4h-148zM70 68h140v4h-140zM74 64h132v4h-132zM80 60h120v4h-120zM84 56h112v4h-112zM90 52h100v4h-100zM98 48h84v4h-84zM108 44h64v4h-64zM120 42h40v2h-40z"/><path fill="#f5882d" fill-opacity="0.08" d="M66 156h148v4h-148zM66 152h148v4h-148zM66 148h148v4h-148zM66 144h148v4h-148zM68 140h144v4h-144zM68 136h144v4h-144zM68 132h144v4h-144zM70 128h140v4h-140zM72 124h136v4h-136zM72 120h136v4h-136zM74 116h132v4h-132zM76 112h128v4h-128zM78 108h124v4h-124zM82 104h116v4h-116zM84 100h112v4h-112zM86 96h108v4h-108zM90 92h100v4h-100zM94 88h92v4h-92zM100 84h80v4h-80zM106 80h68v4h-68zM112 76h56v4h-56zM124 74h32v2h-32z"/><path fill="#f5882d" fill-opacity="0.11" d="M94 156h92v4h-92zM94 152h92v4h-92zM94 148h92v4h-92zM96 144h88v4h-88zM96 140h88v4h-88zM98 136h84v4h-84zM98 132h84v4h-84zM100 128h80v4h-80zM102 124h76v4h-76zM104 120h72v4h-72zM108 116h64v4h-64zM112 112h56v4h-56zM116 108h48v4h-48zM122 104h36v4h-36z"/><path fill="#f5882d" fill-opacity="0.15" d="M116 156h48v4h-48zM116 152h48v4h-48zM116 148h48v4h-48zM118 144h44v4h-44zM120 140h40v4h-40zM122 136h36v4h-36zM124 132h32v4h-32zM128 128h24v4h-24z"/></svg><svg class="b px" viewBox="0 0 280 160" preserveAspectRatio="none" shape-rendering="crispEdges"><path fill="#f5882d" fill-opacity="0.045" d="M0 156h280v4h-280zM0 152h280v4h-280zM0 148h280v4h-280zM0 144h280v4h-280zM0 140h280v4h-280zM2 136h276v4h-276zM2 132h276v4h-276zM2 128h276v4h-276zM4 124h272v4h-272zM4 120h272v4h-272zM4 116h272v4h-272zM6 112h268v4h-268zM6 108h268v4h-268zM8 104h264v4h-264zM10 100h260v4h-260zM12 96h256v4h-256zM12 92h256v4h-256zM14 88h252v4h-252zM16 84h248v4h-248zM18 80h244v4h-244zM20 76h240v4h-240zM22 72h236v4h-236zM26 68h228v4h-228zM28 64h224v4h-224zM30 60h220v4h-220zM34 56h212v4h-212zM36 52h208v4h-208zM40 48h200v4h-200zM44 44h192v4h-192zM48 40h184v4h-184zM52 36h176v4h-176zM56 32h168v4h-168zM62 28h156v4h-156zM68 24h144v4h-144zM74 20h132v4h-132zM82 16h116v4h-116zM90 12h100v4h-100zM102 8h76v4h-76zM118 6h44v2h-44z"/><path fill="#f5882d" fill-opacity="0.06" d="M32 156h216v4h-216zM32 152h216v4h-216zM32 148h216v4h-216zM32 144h216v4h-216zM32 140h216v4h-216zM34 136h212v4h-212zM34 132h212v4h-212zM34 128h212v4h-212zM36 124h208v4h-208zM36 120h208v4h-208zM38 116h204v4h-204zM40 112h200v4h-200zM40 108h200v4h-200zM42 104h196v4h-196zM44 100h192v4h-192zM46 96h188v4h-188zM48 92h184v4h-184zM50 88h180v4h-180zM52 84h176v4h-176zM56 80h168v4h-168zM58 76h164v4h-164zM62 72h156v4h-156zM66 68h148v4h-148zM70 64h140v4h-140zM74 60h132v4h-132zM78 56h124v4h-124zM84 52h112v4h-112zM90 48h100v4h-100zM98 44h84v4h-84zM106 40h68v4h-68zM120 38h40v2h-40z"/><path fill="#f5882d" fill-opacity="0.08" d="M62 156h156v4h-156zM62 152h156v4h-156zM62 148h156v4h-156zM62 144h156v4h-156zM64 140h152v4h-152zM64 136h152v4h-152zM64 132h152v4h-152zM66 128h148v4h-148zM68 124h144v4h-144zM68 120h144v4h-144zM70 116h140v4h-140zM72 112h136v4h-136zM74 108h132v4h-132zM76 104h128v4h-128zM78 100h124v4h-124zM82 96h116v4h-116zM86 92h108v4h-108zM88 88h104v4h-104zM94 84h92v4h-92zM98 80h84v4h-84zM104 76h72v4h-72zM112 72h56v4h-56zM124 70h32v2h-32z"/><path fill="#f5882d" fill-opacity="0.11" d="M90 156h100v4h-100zM90 152h100v4h-100zM90 148h100v4h-100zM92 144h96v4h-96zM92 140h96v4h-96zM92 136h96v4h-96zM94 132h92v4h-92zM96 128h88v4h-88zM98 124h84v4h-84zM100 120h80v4h-80zM102 116h76v4h-76zM106 112h68v4h-68zM110 108h60v4h-60zM116 104h48v4h-48zM122 100h36v4h-36z"/><path fill="#f5882d" fill-opacity="0.15" d="M112 156h56v4h-56zM112 152h56v4h-56zM112 148h56v4h-56zM114 144h52v4h-52zM114 140h52v4h-52zM116 136h48v4h-48zM120 132h40v4h-40zM122 128h36v4h-36zM128 124h24v4h-24z"/></svg></div>
+      <div class="sign parch">
+        <h2 id="finale-title">Pull up a log.</h2>
+        <p class="lead">The fire's lit and there's room in the camp. It's free to play.</p>
+        <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
+          <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
+          Download for Windows
+        </a>
+        <p class="more">
+          <span class="btn btn--soon mac-soon" aria-disabled="true"><span class="soon-tag">Mac</span> coming in the next update</span><br>
+          <a class="textlink" href="https://github.com/Owen-Silva/project-colony/releases">All versions</a>
+          &nbsp;&middot;&nbsp;
+          <a class="textlink" href="https://github.com/Owen-Silva/project-colony">Source code</a>
+        </p>
+        <div class="posts" aria-hidden="true"></div>
+      </div>
+      <div class="camp" aria-hidden="true">
+        <img class="px" src="../../assets/sprites/colonists/1x/colonist-chop.png" width="96" height="96" alt="" loading="lazy">
+        <img class="px" src="../../assets/sprites/colonists/1x/colonist-idle.png" width="60" height="96" alt="" loading="lazy">
+        <img class="px fire" src="../../assets/sprites/buildings/1x/campfire.png" width="108" height="69" alt="" loading="lazy">
+        <img class="px" src="../../assets/sprites/colonists/1x/hero-idle.png" width="69" height="99" alt="" loading="lazy">
+        <img class="px" src="../../assets/sprites/colonists/1x/colonist-carry.png" width="75" height="96" alt="" loading="lazy">
+      </div>
+    </div>
+    <div class="ground" aria-hidden="true"></div>
+    <div class="earth" aria-hidden="true"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot__row">
+      <p>Made by <a href="https://atlasstudio.software">Atlas Studio</a></p>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Owen-Silva/project-colony/releases">All versions</a>
+        <a href="https://github.com/Owen-Silva/project-colony">Source on GitHub</a>
+      </nav>
+    </div>
+    <p class="privacy">This page sets no cookies and loads nothing from other sites.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var root = document.documentElement;
+  var hero = document.getElementById('hero-clip');
+  var lazy = Array.prototype.slice.call(document.querySelectorAll('video[data-lazy]'));
+  var all = [hero].concat(lazy);
+  var held = false;   /* the visitor pressed pause */
+
+  function fill(v) {
+    if (v.dataset.loaded) return;
+    v.dataset.loaded = '1';
+    v.querySelectorAll('source[data-src]').forEach(function (s) { s.src = s.dataset.src; });
+    v.load();
+  }
+  function wake(v) { if (!held && v.dataset.seen === '1') { var p = v.play(); if (p && p.catch) p.catch(function () {}); } }
+
+  /* toggle: stop or start every clip and every pixel animation */
+  var btn = document.getElementById('motion-toggle');
+  var label = btn.querySelector('span');
+  function setHeld(h) {
+    held = h;
+    btn.setAttribute('aria-pressed', h ? 'true' : 'false');
+    label.textContent = h ? 'Play the clips' : 'Pause the clips';
+    root.classList.toggle('still', h);
+    all.forEach(function (v) { if (h) v.pause(); else wake(v); });
+  }
+  if (reduce) { btn.hidden = true; return; }   /* posters only; nothing ever plays */
+  btn.addEventListener('click', function () { setHeld(!held); });
+
+  if (!('IntersectionObserver' in window)) { lazy.forEach(fill); return; }
+
+  /* load a clip's source only when it is near the viewport */
+  var near = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { fill(e.target); near.unobserve(e.target); } });
+  }, { rootMargin: '600px 0px' });
+  /* play only while on screen */
+  var seen = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      var v = e.target;
+      v.dataset.seen = e.isIntersecting ? '1' : '0';
+      if (e.isIntersecting) wake(v); else v.pause();
+    });
+  }, { threshold: 0 });
+  all.forEach(function (v) {
+    seen.observe(v);
+    v.addEventListener('play', function () { if (held || v.dataset.seen !== '1') v.pause(); });
+  });
+  lazy.forEach(function (v) { near.observe(v); });
+})();
+</script>
+</body>
+</html>
