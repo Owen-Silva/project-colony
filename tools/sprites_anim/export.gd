@@ -7,6 +7,7 @@ extends SceneTree
 ## Writes DIR/1x/<name>.png and DIR/2x/<name>.png (horizontal strips, frame i at x = i * frame_w; every frame
 ## cropped to the union of all frames' opaque pixels so the shared origin stays put), DIR/anim.json, and
 ## DIR/check/<building>.png (each host building cropped to its opaque pixels, to match the page's sprites).
+## Also DIR/emblem/: the colony emblem (ui/theme/ui_art.gd _logo_emblem) at 1x/2x/3x and as 32/16 px favicons.
 ## Nothing is hand-copied: fps and frames come from the ArtSet, offsets from the game's own constants, and
 ## every file:line is found by searching the source, so a drifted line fails the export (exit 1).
 
@@ -112,6 +113,32 @@ func _init() -> void:
 		fs.append({"size": sz, "fire": _v(spots[sz][0]), "smoke": _v(spots[sz][1])})
 	doc["fire_spots"] = {"note": "any burning building of footprint size N (max of w, h; spots scale by w/N, h/N); smoke under flames; speed_scale 0.9..1.14 (fire), 0.85..1.05 (smoke)",
 		"source": _find("game/industry_view.gd", "const FIRE_SPOTS"), "spots": fs}
+
+	# The colony's emblem (the sprout planet left of the game's logo): 1x/2x/3x on its own 40x48 canvas, and
+	# favicons: its opaque pixels fit into 32x32 / 16x16 with nearest-neighbour, centred on a transparent square.
+	var em: Image = load("res://ui/theme/ui_art.gd")._logo_emblem()
+	if em.get_format() != Image.FORMAT_RGBA8:
+		em.convert(Image.FORMAT_RGBA8)
+	DirAccess.make_dir_recursive_absolute(out.path_join("emblem"))
+	for sc in [1, 2, 3]:
+		var e2 := em.duplicate() as Image
+		if sc != 1:
+			e2.resize(em.get_width() * sc, em.get_height() * sc, Image.INTERPOLATE_NEAREST)
+		e2.save_png(out.path_join("emblem/emblem-%dx.png" % sc))
+	var er := em.get_used_rect()
+	var body := em.get_region(er)
+	for side in [32, 16]:
+		var k := minf(float(side) / er.size.x, float(side) / er.size.y)
+		var fw := maxi(1, roundi(er.size.x * k))
+		var fh := maxi(1, roundi(er.size.y * k))
+		var b2 := body.duplicate() as Image
+		b2.resize(fw, fh, Image.INTERPOLATE_NEAREST)
+		var sq := Image.create(side, side, false, Image.FORMAT_RGBA8)
+		sq.blit_rect(b2, Rect2i(0, 0, fw, fh), Vector2i((side - fw) / 2, (side - fh) / 2))
+		sq.save_png(out.path_join("emblem/favicon-%d.png" % side))
+	doc["emblem"] = {"w": em.get_width(), "h": em.get_height(), "used": [er.position.x, er.position.y, er.size.x, er.size.y],
+		"source": _find("ui/theme/ui_art.gd", "static func _logo_emblem")}
+	print("EMBLEM %dx%d used=%s src=%s" % [em.get_width(), em.get_height(), er, doc.emblem.source])
 
 	var f := FileAccess.open(out.path_join("anim.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(doc, "  ", false) + "\n")

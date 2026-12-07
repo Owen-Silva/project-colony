@@ -6,7 +6,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 OUT=anim_out
 rm -rf $OUT
 $G --headless --path . --import >/dev/null 2>&1 || true
-$G --headless --path . -s tools/sprites_anim/export.gd -- --out=$OUT 2>&1 | grep -E "ANIM|PLACE|ERROR|SCRIPT" | head -60
+$G --headless --path . -s tools/sprites_anim/export.gd -- --out=$OUT 2>&1 | grep -E "ANIM|PLACE|EMBLEM|ERROR|SCRIPT" | head -60
 rc=${PIPESTATUS[0]}
 ls -la $OUT $OUT/1x
 exit $rc
