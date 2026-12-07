@@ -1,6 +1,7 @@
 extends RefCounted
 ## lane updater: game/updater.gd pure helpers (version compare, release JSON, sha256, relaunch args) and that a source
-## run never checks (no template feature, no --update-url). The Windows end-to-end swap is tools/cloud_updater_e2e_win.sh.
+## run never checks (no template feature, no --update-url), lane mac: asset choice per OS, the macOS bundle paths and the
+## manual-download decision. The end-to-end swaps are tools/cloud_updater_e2e_win.sh and tools/cloud_updater_e2e_mac.sh.
 
 const Updater = preload("res://game/updater.gd")
 const UpdaterUI = preload("res://game/updater_ui.gd")
@@ -34,6 +35,9 @@ func _release_json(tag: String, extra := {}) -> String:
 			{"name": "ProjectColony-%s-windows.zip" % tag, "browser_download_url": "https://x/zip"},
 			{"name": "ProjectColony.exe", "browser_download_url": "https://x/ProjectColony.exe"},
 			{"name": "ProjectColony.exe.sha256", "browser_download_url": "https://x/ProjectColony.exe.sha256"},
+			{"name": "ProjectColony-%s-macos.zip" % tag, "browser_download_url": "https://x/tagged-macos.zip"},
+			{"name": "ProjectColony-macos.zip", "browser_download_url": "https://x/ProjectColony-macos.zip"},
+			{"name": "ProjectColony-macos.zip.sha256", "browser_download_url": "https://x/ProjectColony-macos.zip.sha256"},
 		],
 	}
 	d.merge(extra, true)
@@ -158,5 +162,97 @@ func scene_test_updater_ui_states(t) -> void:
 	u.error_text = "Download failed (http 404)"
 	u.changed.emit()
 	t.check(ui._label.text.contains("http 404") and ui._btn_retry.visible and ui._btn_page.visible, "failed: retry + download page")
+	sv.free()
+	u.free()
+
+func test_updater_assets_per_os(t) -> void:
+	t.check(Updater.platform_of("Windows") == "windows" and Updater.platform_of("macOS") == "macos", "Windows / macOS")
+	for other in ["Linux", "FreeBSD", "Android", "iOS", "Web", ""]:
+		t.check(Updater.platform_of(other) == "", "no self-update on '%s'" % other)
+	var r: Dictionary = Updater.parse_release(_release_json("v0.2.0"))
+	t.check(Updater.asset_urls(r, "windows") == ["https://x/ProjectColony.exe", "https://x/ProjectColony.exe.sha256"],
+		"windows: exe + exe.sha256: %s" % [Updater.asset_urls(r, "windows")])
+	t.check(Updater.asset_urls(r, "windows") == [r["exe_url"], r["sha_url"]], "windows pair == exe_url / sha_url (unchanged)")
+	t.check(Updater.asset_urls(r, "macos") == ["https://x/ProjectColony-macos.zip", "https://x/ProjectColony-macos.zip.sha256"],
+		"macos: the untagged zip + its .sha256 (not the tagged zip): %s" % [Updater.asset_urls(r, "macos")])
+	t.check(Updater.asset_urls(r, "") == ["", ""], "other systems: no asset")
+	t.check(Updater.asset_names("macos") == ["ProjectColony-macos.zip", "ProjectColony-macos.zip.sha256"], "mac asset names")
+	# v0.1.0 had no Mac files: a Mac copy finds nothing to install (Update -> failed + download page), Windows still does.
+	var win_only := {"tag_name": "v0.1.0", "assets": [
+		{"name": "ProjectColony.exe", "browser_download_url": "https://x/e"},
+		{"name": "ProjectColony.exe.sha256", "browser_download_url": "https://x/s"}]}
+	var w: Dictionary = Updater.parse_release(JSON.stringify(win_only))
+	t.check(Updater.asset_urls(w, "macos") == ["", ""] and Updater.asset_urls(w, "windows") == ["https://x/e", "https://x/s"],
+		"windows-only release: mac gets no urls, windows does")
+	var bare: Dictionary = Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "assets": "x"}))
+	t.check(Updater.asset_urls(bare, "macos") == ["", ""] and Updater.asset_urls({}, "macos") == ["", ""], "no assets: ''")
+
+func test_updater_mac_sha_file(t) -> void:
+	var h := "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+	t.check(Updater.parse_sha256_text(h) == h, "release .sha256: 64 lowercase hex, no newline")
+	t.check(Updater.parse_sha256_text(h + "  ProjectColony-macos.zip\n") == h, "shasum -a 256 format")
+	t.check(Updater.parse_sha256_text(h.to_upper() + "\r\n") == h, "upper case + CRLF")
+	t.check(Updater.parse_sha256_text("SHA256 (ProjectColony-macos.zip) = " + h) == "", "BSD tag format is not accepted")
+
+func test_updater_mac_paths(t) -> void:
+	var exe := "/Applications/Project Colony.app/Contents/MacOS/Project Colony"
+	t.check(Updater.mac_app_path(exe) == "/Applications/Project Colony.app", "bundle from exe: %s" % Updater.mac_app_path(exe))
+	t.check(Updater.mac_app_path("/Users/a/Games/Project Colony 2.app/Contents/MacOS/Project Colony")
+		== "/Users/a/Games/Project Colony 2.app", "renamed bundle kept")
+	t.check(Updater.mac_app_path("/Users/a/bin/Project Colony") == "", "a bare binary is not a bundle")
+	t.check(Updater.mac_app_path("/x/A.app/Contents/MacOS/sub/bin") == "", "only Contents/MacOS/<exe>")
+	var app := "/Applications/Project Colony.app"
+	t.check(Updater.old_app_path(app) == "/Applications/Project Colony.old.app", "old app: %s" % Updater.old_app_path(app))
+	t.check(Updater.mac_stage_dir(app) == "/Applications/.Project Colony.update", "stage: %s" % Updater.mac_stage_dir(app))
+	var args := PackedStringArray(["--no-title", "--update-url=http://127.0.0.1:1/l.json"])
+	t.check(Updater.mac_open_args(app, args) == PackedStringArray(["-n", app, "--args", "--no-title",
+		"--update-url=http://127.0.0.1:1/l.json"]), "open -n <app> --args ...: %s" % [Updater.mac_open_args(app, args)])
+	t.check(Updater.mac_open_args(app, PackedStringArray(["-psn_0_12345"])) == PackedStringArray(["-n", app, "--args"]),
+		"-psn_ dropped")
+
+func test_updater_mac_manual_decision(t) -> void:
+	var app := "/Applications/Project Colony.app"
+	t.check(Updater.mac_manual_reason(app, true) == "", "writable /Applications: self-update")
+	t.check(Updater.mac_manual_reason("/Users/a/Downloads/Project Colony.app", true) == "", "moved-by-hand copy in Downloads: self-update")
+	var trans := "/private/var/folders/xy/abc/T/AppTranslocation/1A2B-3C4D/d/Project Colony.app"
+	t.check(Updater.mac_manual_reason(trans, true) == "translocated", "App Translocation path: manual even if writable")
+	t.check(Updater.mac_manual_reason(trans, false) == "translocated", "translocation wins over not-writable")
+	t.check(Updater.mac_manual_reason(app, false) == "not_writable", "folder not writable: manual")
+	t.check(Updater.mac_manual_reason("", true) == "not_app", "not in a bundle: manual")
+	# Recursive deletes only ever hit the updater's own sidecars.
+	t.check(Updater.safe_to_remove("/Applications/Project Colony.old.app"), "old app may be deleted")
+	t.check(Updater.safe_to_remove("/Applications/.Project Colony.update"), "stage folder may be deleted")
+	for bad in ["/Applications/Project Colony.app", "/Applications", "/", "", "Project Colony.old.app",
+			"/Applications/.old.app", "/Applications/.update", "/Users/a/../b.old.app", "/Users/a/x.old.app/",
+			"/a/./x.old.app", "/Users//x.old.app", "/Users/a/Project Colony.update", "/x.old.app"]:
+		t.check(not Updater.safe_to_remove(bad), "never delete '%s'" % bad)
+
+## macOS manual-download mode: no Update now, the text says to move the game, [Open download page] shows.
+func scene_test_updater_ui_manual(t) -> void:
+	var u = Updater.new()           # not in the tree: no _ready, so no network
+	u.current_version = "0.1.0"
+	u.latest = {"version": "0.2.0", "tag": "v0.2.0", "html_url": "", "exe_url": "", "sha_url": "", "assets": {}}
+	u.manual_reason = "translocated"
+	var ui = UpdaterUI.new()
+	ui.updater = u
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(ui)
+	u.state = Updater.State.AVAILABLE
+	u.changed.emit()
+	t.check(ui.panel.visible and not ui._btn_update.visible and ui._btn_page.visible, "manual: download page button only")
+	t.check(ui._label.text.begins_with("Update available: v0.2.0") and ui._label.text.contains("Applications"),
+		"title text: '%s'" % ui._label.text)
+	var view: Rect2 = ui.get_viewport().get_visible_rect()
+	t.check(view.encloses(ui.panel.get_global_rect()), "title card inside the view: %s" % ui.panel.get_global_rect())
+	ui._title_mode = false
+	ui._refresh()
+	t.check(ui._label.visible and ui._label.text.begins_with("Update v0.2.0 is out.") and ui._btn_page.visible
+		and not ui._btn_update.visible, "in game: '%s'" % ui._label.text)
+	t.check(view.encloses(ui.panel.get_global_rect()), "game card inside the view: %s" % ui.panel.get_global_rect())
+	u.manual_reason = ""
+	u.changed.emit()
+	t.check(ui._btn_update.visible and not ui._btn_page.visible, "writable again: Update button back")
 	sv.free()
 	u.free()
