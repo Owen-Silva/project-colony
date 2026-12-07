@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Project Colony: a free pixel-art colony game for Windows</title>
-<meta name="description" content="Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. A free early playtest for Windows.">
+<title>Project Colony: a free pixel-art colony game for Windows and Mac</title>
+<meta name="description" content="Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. A free early playtest for Windows and Mac.">
 <link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="icon" type="image/png" href="../../assets/sprites/buildings/1x/campfire.png">
 <link rel="stylesheet" href="nightcamp.css">
@@ -21,7 +21,7 @@
     <a href="#log">The log</a>
     <a href="#dreams">Planned</a>
     <a href="#before">Before you play</a>
-    <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download free</a>
+    <a class="btn" href="#download">Download free</a>
   </nav>
 </header>
 
@@ -46,7 +46,7 @@
     </script>
 
     <div class="hero__sign parch">
-      <p class="hero__kicker">A free early playtest for Windows</p>
+      <p class="hero__kicker">Free early playtest, Windows and Mac</p>
       <h1 id="hero-title">Project Colony</h1>
       <p class="hero__pitch">Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
       <div class="cta-row">
@@ -54,12 +54,12 @@
           <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
           Download for Windows
         </a>
+        <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip">
+          <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
+          Download for Mac
+        </a>
       </div>
-      <p class="cta-note">Free. Unzip and play, nothing to install.<br>
-        <!-- Mac: when the Mac build is published, turn this into
-             <a class="textlink" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip">Download for Mac</a> -->
-        <span class="btn btn--soon mac-soon" aria-disabled="true"><span class="soon-tag">Mac</span> coming in the next update</span>
-      </p>
+      <p class="cta-note">Free, and it's just a zip. <a class="textlink" href="#before">First-run tips</a> are below.</p>
     </div>
 
     <a class="scroll-cue" href="#log">
@@ -305,15 +305,15 @@
           </li>
           <li>
             <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
-            <div><b>Nothing to install.</b> Unzip the download and play.</div>
-          </li>
-          <li>
-            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
             <div><b>It updates itself.</b> Updates come from inside the game, and your saves are kept.</div>
           </li>
           <li>
             <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
-            <div><b>Windows may warn you.</b> If it says <q>Windows protected your PC</q>, click More info, then Run anyway. The game isn't signed with a paid certificate.</div>
+            <div><b>On Windows: unzip and play.</b> Nothing to install. If it says <q>Windows protected your PC</q>, click More info, then Run anyway. The game isn't signed with a paid certificate.</div>
+          </li>
+          <li>
+            <svg class="px" viewBox="0 0 7 7" aria-hidden="true"><path fill="#8a3210" d="M0 3h1v2h-1zM1 4h1v2h-1zM2 5h1v2h-1zM3 4h1v2h-1zM4 3h1v2h-1zM5 2h1v2h-1zM6 1h1v2h-1z"/></svg>
+            <div><b>On a Mac: unzip, then move it to Applications.</b> Put Project Colony.app in Applications before you play; updates only work from there. The first time you open it, macOS says it can't verify the app. Click Done, then go to System Settings &gt; Privacy &amp; Security and click Open Anyway. Needs macOS 11 or later on Intel, 13 or later on Apple Silicon.</div>
           </li>
         </ul>
       </div>
@@ -331,16 +331,17 @@
     <div class="wrap finale__scene">
       <div class="sign parch">
         <h2 id="finale-title">Pull up a log.</h2>
-        <p class="lead">The fire's lit and there's room in the camp. It's free to play.</p>
-        <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
-          <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
-          Download for Windows
-        </a>
-        <p class="more">
-          <!-- Mac: when the Mac build is published, turn this into a .btn link to
-               https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip -->
-          <span class="btn btn--soon mac-soon" aria-disabled="true"><span class="soon-tag">Mac</span> coming in the next update</span>
-        </p>
+        <p class="lead">The fire's lit and there's room in the camp. Free on Windows and Mac.</p>
+        <div class="cta-row">
+          <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
+            <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
+            Download for Windows
+          </a>
+          <a class="btn" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip">
+            <svg class="btn-ico px" viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v3h-1zM1 3h5v1h-5zM2 4h3v1h-3zM3 5h1v1h-1zM0 6h7v1h-7z"/></svg>
+            Download for Mac
+          </a>
+        </div>
         <p class="links">
           <a class="textlink" href="https://github.com/Owen-Silva/project-colony/releases">All versions</a>
           <a class="textlink" href="https://github.com/Owen-Silva/project-colony">Source code</a>
