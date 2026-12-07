@@ -127,6 +127,7 @@ func scene_test_updater_ui_states(t) -> void:
 	ui.updater = u
 	t.root.add_child(ui)
 	t.check(not ui.panel.visible, "idle: hidden")
+	t.check(ui._menu_bar != null, "found ui/menu_bar.gd reserve_px (in-game button sits above the bar)")
 	u.state = Updater.State.AVAILABLE
 	u.changed.emit()
 	t.check(ui.panel.visible, "available: shown")

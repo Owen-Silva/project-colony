@@ -18,7 +18,7 @@ var _btn_retry: Button
 var _btn_page: Button
 var _title_mode := true
 var _scale := 0
-var _bar_reserve := Callable()
+var _menu_bar = null                # ui/menu_bar.gd when it has a static reserve_px(viewport_size)
 
 func _ready() -> void:
 	layer = 100
@@ -43,8 +43,10 @@ func _ready() -> void:
 	_btn_page = _button(row, "Open download page", func(): updater.open_download_page())
 	if ResourceLoader.exists(MenuBar):
 		var mb = load(MenuBar)
-		if mb != null and mb.has_method("reserve_px"):
-			_bar_reserve = Callable(mb, "reserve_px")
+		if mb is Script:
+			for m in mb.get_script_method_list():
+				if m.name == "reserve_px":
+					_menu_bar = mb
 	updater.changed.connect(_refresh)
 	get_viewport().size_changed.connect(_layout)
 	_refresh()
@@ -74,30 +76,29 @@ func _refresh() -> void:
 	_btn_update.visible = false
 	_btn_retry.visible = false
 	_btn_page.visible = false
-	match st:
-		updater.State.AVAILABLE:
-			_btn_update.visible = true
-			if _title_mode:
-				_label.text = "Update available: " + v
-				_btn_update.text = "Update now"
-			else:
-				_label.visible = false
-				_btn_update.text = "Update to " + v
-		updater.State.DOWNLOADING:
-			_bar.visible = true
-			var p: float = updater.progress
-			if p >= 0.0:
-				_label.text = "Downloading %s  %d%%" % [v, int(p * 100.0)]
-				_bar.value = p * 100.0
-			else:
-				_label.text = "Downloading %s  %.1f MB" % [v, updater.downloaded_bytes / 1048576.0]
-				_bar.value = 0.0
-		updater.State.INSTALLING:
-			_label.text = "Installing %s..." % v
-		updater.State.FAILED:
-			_label.text = "Update failed: " + String(updater.error_text)
-			_btn_retry.visible = true
-			_btn_page.visible = true
+	if st == updater.State.AVAILABLE:
+		_btn_update.visible = true
+		if _title_mode:
+			_label.text = "Update available: " + v
+			_btn_update.text = "Update now"
+		else:
+			_label.visible = false
+			_btn_update.text = "Update to " + v
+	elif st == updater.State.DOWNLOADING:
+		_bar.visible = true
+		var p: float = updater.progress
+		if p >= 0.0:
+			_label.text = "Downloading %s  %d%%" % [v, int(p * 100.0)]
+			_bar.value = p * 100.0
+		else:
+			_label.text = "Downloading %s  %.1f MB" % [v, updater.downloaded_bytes / 1048576.0]
+			_bar.value = 0.0
+	elif st == updater.State.INSTALLING:
+		_label.text = "Installing %s..." % v
+	elif st == updater.State.FAILED:
+		_label.text = "Update failed: " + String(updater.error_text)
+		_btn_retry.visible = true
+		_btn_page.visible = true
 	_layout()
 
 func _layout() -> void:
@@ -114,7 +115,7 @@ func _layout() -> void:
 	var x := m
 	if _title_mode:
 		x = vp.x - sz.x - m                  # title: bottom-right
-	elif _bar_reserve.is_valid():
-		y -= float(_bar_reserve.call(vp))    # in a world: bottom-left, just above the menu bar
+	elif _menu_bar != null:
+		y -= float(_menu_bar.reserve_px(vp))  # in a world: bottom-left, just above the menu bar
 	panel.size = sz
 	panel.position = Vector2(x, y).floor()
