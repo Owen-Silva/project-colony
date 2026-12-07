@@ -14,7 +14,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=$PWD/orbit_out
 SIZES=${SIZES:-1920x1080 1486x836 1308x736}
-TIMES=${TIMES:-0,7.5,60,119,180}
+TIMES=${TIMES:-0,7.5,48.5,60,108.5,119,180}
 SITE_REF=${SITE_REF:-lane/site-orbit}
 mkdir -p "$OUT/bake" "$OUT/ref" "$OUT/port" "$OUT/cmp"
 gd() { # gd <WxH> <args...>: the game in a real window of exactly that size
