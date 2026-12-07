@@ -572,7 +572,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no mobile font boosting: keep the 9px grid */
   .wrap { padding: 0 var(--u4); }
   .hud .wrap { gap: var(--u4); }
-  .hud__mark { font-size: var(--t-1); line-height: var(--l-1); padding: var(--u2) 0; }
+  .hud__mark { font-size: var(--t-1); line-height: var(--l-1); gap: var(--u); white-space: nowrap; }   /* the 48px emblem is the tap height */
   .hud .btn--sm { padding: var(--u2) var(--u3) var(--u4); }
 
   /* hero: the planet on top (framed on its centre, ship in view), the panel under it */
@@ -641,8 +641,12 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 }
 @keyframes walk-frames-1x { to { background-position: -120px 0; } }
 @keyframes walk-across-1x { from { transform: translateX(-40px); } to { transform: translateX(640px); } }
+/* under 387px the emblem, the name and the button no longer fit on one line: the emblem stands alone */
+@media (max-width: 386px) {
+  .hud__mark { min-width: 44px; justify-content: center; }
+  .hud__name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 @media (max-width: 360px) {
-  .hud__mark { display: none; }
   .hero h1 { font-size: var(--t-3); line-height: var(--l-3); }
   .skyline .tiny-hide { display: none; }
 }
