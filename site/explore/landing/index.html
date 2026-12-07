@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="30">
+<title>Project Colony: land on a frontier planet and build a town</title>
+<meta name="description" content="Project Colony is a free pixel-art colony game for Windows. Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. Free early playtest.">
+<link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="landing.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar f-plaque">
+  <a class="bar__brand" href="#top"><img src="ui/emblem.png" width="20" height="24" alt="">Project Colony</a>
+  <nav aria-label="Sections">
+    <ul>
+      <li><a href="#build">Build</a></li>
+      <li><a href="#survive">Survive</a></li>
+      <li><a href="#town">Town</a></li>
+      <li><a href="#research">Research</a></li>
+      <li><a href="#road">Road ahead</a></li>
+      <li><a href="#install">Install</a></li>
+    </ul>
+  </nav>
+  <a class="btn btn--gold btn--sm" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">Download</a>
+</header>
+
+<section class="hero" id="top" aria-label="Project Colony">
+  <video class="hero__clip" autoplay muted loop playsinline preload="auto" poster="../../assets/clips/home-landing_day.jpg" aria-hidden="true">
+    <source src="../../assets/clips/home-landing_day.webm" type="video/webm">
+    <source src="../../assets/clips/home-landing_day.mp4" type="video/mp4">
+  </video>
+  <script>
+    // Reduced motion: keep the poster, never play (runs before the clip can start).
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { var hv = document.currentScript.previousElementSibling; hv.removeAttribute('autoplay'); hv.preload = 'none'; hv.pause(); }
+  </script>
+  <div class="hero__inner">
+    <h1><img src="ui/logo.png" width="450" height="180" alt="Project Colony"></h1>
+    <div class="hero__menu">
+      <p class="hero__pitch f-plaque">Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.</p>
+      <div class="hero__buttons">
+        <a class="btn btn--gold" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
+          <svg class="icon" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M3 0h2v4h2v1H6v1H5v1H3V6H2V5H1V4h2zM0 7h8v1H0z"/></svg>
+          Download for Windows
+        </a>
+        <!-- Mac: when the Mac build is published, add href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-macos.zip",
+             remove aria-disabled and the "next update" tag (same for #mac-final below). -->
+        <a class="btn" id="mac-hero" aria-disabled="true">Mac <span class="tag">next update</span></a>
+      </div>
+      <ul class="hero__fine">
+        <li class="f-note">Free early playtest</li>
+        <li class="f-note">Unzip and play</li>
+        <li class="f-note">Updates itself, keeps your saves</li>
+        <li class="f-note">Expect bugs</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<main id="main">
+
+  <!-- Build: the hotbar is the feature index -->
+  <section class="sec" id="build" aria-labelledby="build-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">Build</span>
+          <h2 id="build-h">Pick a building, put it down</h2>
+        </div>
+        <p class="lede">Every building here is drawn by the game itself. Choose one from the hotbar to see what it does.</p>
+      </div>
+      <div class="build">
+        <figure class="clip f-tray" style="margin:0">
+          <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-build.jpg" aria-hidden="true">
+            <source data-src="../../assets/clips/play-build.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-build.mp4" type="video/mp4">
+          </video>
+          <figcaption>In game: a building going up</figcaption>
+        </figure>
+        <div class="strip" id="strip" aria-live="polite">
+          <div>
+            <span class="strip__cat" id="strip-cat">Housing</span>
+            <h3 id="strip-name">Shelter</h3>
+          </div>
+          <p class="strip__quote f-note" id="strip-quote">Sleeps 4 colonists through cold nights and storms.</p>
+          <p class="strip__feature" id="strip-feature">Your first job after landing: get everyone under a roof before the first cold night.</p>
+          <div class="recipe" id="strip-recipe"></div>
+        </div>
+      </div>
+    </div>
+    <div class="hotbar-wrap" style="max-width:var(--page);margin:var(--s4) auto 0;justify-content:center">
+      <div class="f-tray">
+        <ul class="hotbar" aria-label="Buildings" id="hotbar" style="list-style:none">
+          <li><button class="slot f-slot" type="button" aria-pressed="true" data-b="shelter"><span class="slot__key" aria-hidden="true">1</span><img src="../../assets/sprites/buildings/1x/shelter.png" width="72" height="95" alt="Shelter"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="campfire"><span class="slot__key" aria-hidden="true">2</span><img src="../../assets/sprites/buildings/1x/campfire.png" width="36" height="23" alt="Campfire"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="house"><span class="slot__key" aria-hidden="true">3</span><img src="../../assets/sprites/buildings/1x/house.png" width="72" height="98" alt="House"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="mill"><span class="slot__key" aria-hidden="true">4</span><img src="../../assets/sprites/buildings/1x/mill.png" width="60" height="81" alt="Mill"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="sawmill"><span class="slot__key" aria-hidden="true">5</span><img src="../../assets/sprites/buildings/1x/sawmill.png" width="72" height="72" alt="Sawmill"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="smelter"><span class="slot__key" aria-hidden="true">6</span><img src="../../assets/sprites/buildings/1x/smelter.png" width="72" height="94" alt="Smelter"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="coal-generator"><span class="slot__key" aria-hidden="true">7</span><img src="../../assets/sprites/buildings/1x/coal-generator.png" width="70" height="96" alt="Coal generator"></button></li>
+          <li><button class="slot f-slot" type="button" aria-pressed="false" data-b="machine-shop"><span class="slot__key" aria-hidden="true">8</span><img src="../../assets/sprites/buildings/1x/machine-shop.png" width="104" height="107" alt="Machine shop"></button></li>
+        </ul>
+      </div>
+    </div>
+    <p class="hotbar-note">Keys <kbd>1</kbd> to <kbd>8</kbd> pick a slot, like in the game.</p>
+  </section>
+
+  <!-- Survive -->
+  <section class="sec" id="survive" aria-labelledby="survive-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">Survive</span>
+          <h2 id="survive-h">Get through the first nights</h2>
+        </div>
+        <p class="lede">The lander brings a few settlers and a crate of supplies. The planet brings the weather.</p>
+      </div>
+      <div class="split">
+        <figure class="clip f-tray" style="margin:0">
+          <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-night.jpg" aria-hidden="true">
+            <source data-src="../../assets/clips/play-night.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-night.mp4" type="video/mp4">
+          </video>
+          <figcaption>In game: the town at night</figcaption>
+        </figure>
+        <div class="split__text">
+          <ul class="facts">
+            <li><span class="pip" aria-hidden="true"></span><div><b>Day and night</b><span>Work by day. When the light goes, stay near the fire.</span></div></li>
+            <li><span class="pip" aria-hidden="true"></span><div><b>Cold nights</b><span>Shelters keep colonists warm through cold nights and storms.</span></div></li>
+            <li><span class="pip" aria-hidden="true"></span><div><b>Storms</b><span>Lightning can set wooden buildings alight. Wells help put fires out.</span></div></li>
+            <li><span class="pip" aria-hidden="true"></span><div><b>A night creature</b><span>Something walks at night. It stays out of the campfire's light.</span></div></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Town -->
+  <section class="sec" id="town" aria-labelledby="town-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">Town</span>
+          <h2 id="town-h">Grow a camp into a town</h2>
+        </div>
+        <p class="lede">Settlers arrive and families grow. Farms, ranches and workshops feed each other, and haulers carry it all along your roads.</p>
+      </div>
+      <div class="split">
+        <figure class="clip f-tray" style="margin:0">
+          <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-day.jpg" aria-hidden="true">
+            <source data-src="../../assets/clips/play-day.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-day.mp4" type="video/mp4">
+          </video>
+          <figcaption>In game: the town by day</figcaption>
+        </figure>
+        <div class="split__text">
+          <h3>Goods that feed each other</h3>
+          <p>Woodcutters, quarries, foragers, farms and ranches gather. Workshops turn it into something better. Haulers carry it all, and roads make everyone faster.</p>
+          <ul class="chains">
+            <li><img src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="Logs"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="Planks"><span class="where">Sawmill</span></li>
+            <li><img src="../../assets/sprites/resources/1x/stone.png" width="32" height="30" alt="Stone"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="Cut stone"><span class="where">Mason</span></li>
+            <li><img src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="Wheat"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="Flour"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="Bread"><span class="where">Mill, bakery</span></li>
+            <li><img src="../../assets/sprites/resources/1x/wool.png" width="32" height="26" alt="Wool"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/cloth.png" width="32" height="28" alt="Cloth"><span class="where">Weaver</span></li>
+            <li><img src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="Iron ore"><span class="arrow" aria-hidden="true">+</span><img src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="Coal"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="Iron"><span class="where">Smelter</span></li>
+            <li><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="Iron"><span class="arrow" aria-hidden="true">&gt;</span><img src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="Parts"><span class="where">Machine shop</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="split split--rev split--gap">
+        <figure class="clip f-tray" style="margin:0">
+          <video class="lazy" autoplay muted loop playsinline preload="none" poster="../../assets/clips/play-map.jpg" aria-hidden="true">
+            <source data-src="../../assets/clips/play-map.webm" type="video/webm">
+            <source data-src="../../assets/clips/play-map.mp4" type="video/mp4">
+          </video>
+          <figcaption>In game: the map, under fog</figcaption>
+        </figure>
+        <div class="split__text">
+          <h3>You are not alone out there</h3>
+          <p>Scout past the fog and you will meet other civilizations. Trade with them for what your town is short of.</p>
+          <p>Or skip the landing: start a sandbox world with a running economy and just build.</p>
+          <ul class="goods f-plaque" aria-label="The 15 goods">
+            <li><img src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="Logs" title="Logs"></li>
+            <li><img src="../../assets/sprites/resources/1x/stone.png" width="32" height="30" alt="Stone" title="Stone"></li>
+            <li><img src="../../assets/sprites/resources/1x/food.png" width="32" height="30" alt="Food" title="Food"></li>
+            <li><img src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="Planks" title="Planks"></li>
+            <li><img src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="Wheat" title="Wheat"></li>
+            <li><img src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="Flour" title="Flour"></li>
+            <li><img src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="Bread" title="Bread"></li>
+            <li><img src="../../assets/sprites/resources/1x/wool.png" width="32" height="26" alt="Wool" title="Wool"></li>
+            <li><img src="../../assets/sprites/resources/1x/cloth.png" width="32" height="28" alt="Cloth" title="Cloth"></li>
+            <li><img src="../../assets/sprites/resources/1x/meat.png" width="32" height="30" alt="Meat" title="Meat"></li>
+            <li><img src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="Cut stone" title="Cut stone"></li>
+            <li><img src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="Coal" title="Coal"></li>
+            <li><img src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="Iron ore" title="Iron ore"></li>
+            <li><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="Iron" title="Iron"></li>
+            <li><img src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="Parts" title="Parts"></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Research: the game's tech tree -->
+  <section class="sec" id="research" aria-labelledby="research-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">Research</span>
+          <h2 id="research-h">16 techs, from mines to machines</h2>
+        </div>
+        <p class="lede">Research huts turn planks and cloth into points. Spend them on the same tree you get in the game.</p>
+      </div>
+      <div class="tree-wrap">
+        <div class="tree" id="tree" role="group" aria-label="Research tree"></div>
+        <div class="tech-info f-note" aria-live="polite">
+          <h3 id="tech-name">Mining</h3>
+          <p><span id="tech-desc">Dig iron ore and coal from deposits with mines.</span>
+            <span class="meta" id="tech-meta">20 research points · no prerequisites · unlocks Mine</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Road ahead: the game's News page -->
+  <section class="sec" id="road" aria-labelledby="road-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">News</span>
+          <h2 id="road-h">The road ahead</h2>
+        </div>
+        <p class="lede">What is in the game today, and what is planned after it. Planned means planned: no dates.</p>
+      </div>
+      <div class="filters" role="group" aria-label="Filter the news">
+        <button class="btn btn--sm" type="button" aria-pressed="true" data-g="all">All</button>
+        <button class="btn btn--sm" type="button" aria-pressed="false" data-g="economy">Economy</button>
+        <button class="btn btn--sm" type="button" aria-pressed="false" data-g="civs">Civilizations</button>
+        <button class="btn btn--sm" type="button" aria-pressed="false" data-g="military">Military</button>
+        <button class="btn btn--sm" type="button" aria-pressed="false" data-g="space">Space</button>
+        <button class="btn btn--sm" type="button" aria-pressed="false" data-g="friends">Friends</button>
+      </div>
+      <ul class="feed">
+        <li data-g="now"><span class="when">Today</span><span class="tagx tagx--now">In the game</span>
+          <span class="head">Landing and survival, settlers and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, hauling and trade.</span></li>
+        <li data-g="economy"><span class="when">Economy</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">A full economy and government<span class="why">Grows out of the economy already running in sandbox worlds.</span></span></li>
+        <li data-g="civs"><span class="when">Civilizations</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">Diplomacy, agreements and war<span class="why">Today you can meet other civilizations and trade with them.</span></span></li>
+        <li data-g="military"><span class="when">Military</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">An army, a navy and an air force</span></li>
+        <li data-g="space"><span class="when">Space</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">Many planets, each with its own biomes</span></li>
+        <li data-g="space"><span class="when">Space</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">Star systems and a galaxy map</span></li>
+        <li data-g="friends"><span class="when">Friends</span><span class="tagx tagx--planned">Planned</span>
+          <span class="head">Multiplayer with a few friends</span></li>
+      </ul>
+      <p class="feed-note">New versions arrive inside the game: it updates itself and keeps your saves.</p>
+    </div>
+  </section>
+
+  <!-- Install: an Options panel -->
+  <section class="sec" id="install" aria-labelledby="install-h">
+    <div class="sec__panel f-panel reveal">
+      <div class="sec__head">
+        <div>
+          <span class="kicker">Options</span>
+          <h2 id="install-h">How to install</h2>
+        </div>
+        <p class="lede">There is nothing to install. It is a free early playtest, so expect bugs.</p>
+      </div>
+      <ol class="options">
+        <li><span class="num f-slot" aria-hidden="true">1</span><span class="label">Download</span>
+          <span class="value"><a class="btn btn--gold btn--sm" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">ProjectColony-windows.zip</a></span></li>
+        <li><span class="num f-slot" aria-hidden="true">2</span><span class="label">Unzip</span>
+          <span class="value">Unzip it anywhere you like. No installer.</span></li>
+        <li><span class="num f-slot" aria-hidden="true">3</span><span class="label">Play</span>
+          <span class="value">Open <code>ProjectColony.exe</code>.</span></li>
+        <li><span class="num f-slot" aria-hidden="true">?</span><span class="label">"Windows protected your PC"</span>
+          <span class="value">Click <b>More info</b>, then <b>Run anyway</b>. The game isn't signed with a paid certificate.</span></li>
+        <li><span class="num f-slot" aria-hidden="true">+</span><span class="label">Updates</span>
+          <span class="value">It updates itself from inside the game and keeps your saves.</span></li>
+        <li><span class="num f-slot" aria-hidden="true">+</span><span class="label">Mac</span>
+          <span class="value">Coming in the next update.</span></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Final call -->
+  <section class="sec final" aria-labelledby="final-h">
+    <div class="sec__panel f-panel reveal">
+      <img src="ui/emblem.png" width="80" height="96" alt="">
+      <h2 id="final-h">Your lander is waiting</h2>
+      <p class="lede">Free. Windows. Unzip and play.</p>
+      <div class="final__buttons">
+        <a class="btn btn--gold" href="https://github.com/Owen-Silva/project-colony/releases/latest/download/ProjectColony-windows.zip">
+          <svg class="icon" viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M3 0h2v4h2v1H6v1H5v1H3V6H2V5H1V4h2zM0 7h8v1H0z"/></svg>
+          Download for Windows
+        </a>
+        <a class="btn" id="mac-final" aria-disabled="true">Mac <span class="tag">next update</span></a>
+      </div>
+      <p class="final__links"><a href="https://github.com/Owen-Silva/project-colony/releases">All versions</a><a href="https://github.com/Owen-Silva/project-colony">Source code</a></p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span class="walker" aria-hidden="true"></span>
+  <div class="foot__row f-plaque">
+    <span>Made by <a href="https://atlasstudio.software">Atlas Studio</a></span>
+    <a href="https://github.com/Owen-Silva/project-colony">Source on GitHub</a>
+    <small>This page sets no cookies and loads nothing from other sites.</small>
+  </div>
+</footer>
+
+<script src="landing.js" defer></script>
+</body>
+</html>
