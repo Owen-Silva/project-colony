@@ -110,6 +110,9 @@ async function contrast(page) {
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await page.goto(base, { waitUntil: 'load' });
     await page.evaluate(() => document.fonts.ready);
+    // a full-page screenshot grows the viewport, which would stretch the 100dvh hero; pin it to what a visitor sees
+    await page.evaluate(() => { const h = document.querySelector('.hero'); const px = h.getBoundingClientRect().height;
+      h.style.height = px + 'px'; h.style.minHeight = '0'; h.style.maxHeight = 'none'; });
     await page.waitForTimeout(800);
     await page.screenshot({ path: path.join(OUT, `${p.name}-fold-first.png`) });
     await scrollThrough(page);
