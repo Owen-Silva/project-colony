@@ -813,7 +813,7 @@ func _pause_menu() -> void:
 	check("Esc", "pause menu opens", "panel visible", str(ok), ok, s)
 	await qa.tap(KEY_1)
 	await qa.frames(3)
-	check("1", "menu keys do nothing in the pause menu", "Build closed", "build %s" % main.inventory.is_open(), not main.inventory.is_open())
+	check("1", "menu keys do nothing in the pause menu", "Build closed", "build %s" % _reg().is_open(0), not _reg().is_open(0))
 	var resume: Button = qa.button("Resume")
 	if resume == null:
 		check("click", "pause Resume", "visible button", "none", false)

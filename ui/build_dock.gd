@@ -1,0 +1,280 @@
+extends PanelContainer
+## Build mode's docked building picker (lane buildmode, 2026-12-06; DESIGN "Build mode"). A parchment column on the
+## left edge of the screen while Build mode (key 1) is on: every building of the catalog (Contract.catalog_all(),
+## the same list as the full picker on E) grouped by category, each row = icon, name and cost. A click on a row puts
+## that building in the hand (picked(id) -> main.set_hand); the row of the building in hand is framed. Locked rows
+## (tech not researched) are dimmed, their cost line says "Research X first", and they can't be picked.
+## Rows the colony can't pay for right now (colony stock short of the cost) are dimmed with the cost in the missing
+## colour (ColonyHud.WARN); they can still be picked and placed, like on E's picker: the site waits for materials.
+## Names and costs never clip: a line longer than the text column wraps (wrap_art), so every row shows its full cost
+## at any ui scale (the column is in art px).
+## Lock states are recomputed on refresh() when the researched count changes, never per frame.
+## Never writes the sim. Sized and placed by game/build_mode.gd (_layout): below the planet card, above the menu bar.
+
+signal picked(id: String)
+
+const Defs = preload("res://sim/defs.gd")
+const Contract = preload("res://ui/contract.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const Inventory = preload("res://ui/inventory.gd")   # its static icon() (the same building icons as the picker)
+const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missing / short colour on parchment
+
+const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
+const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
+const COST_TEXT := Color("#4a3b2c")
+const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.55)
+const SHORT_TINT := Color(1, 1, 1, 0.72)   # a row the colony can't pay for yet (the cost line turns WARN red)
+const TEXT_W_MIN := 84               # art px for the name / cost column (longer names / costs wrap: wrap_art)
+const TEXT_W_MAX := 124
+const ICON := 16                     # art px
+
+var hand := ""                       # the building in hand (its row is framed)
+var rows := {}                       # id -> row (PanelContainer)
+var scroll: ScrollContainer
+var list: VBoxContainer
+var _costs := {}                     # id -> cost Label
+var _bodies := {}                    # id -> the row's HBox (dimmed when locked)
+var _cost_text := {}                 # id -> its plain cost text
+var _locked := {}                    # id -> "Research X first"
+var _short := {}                     # id -> true: the colony stock can't pay its cost right now
+var _cost_raw := {}                  # id -> the catalog cost ({res_id: n} or per-resource Array)
+var _tips := {}                      # id -> the row's base tooltip
+var _tech_n := -1
+var _text_w := TEXT_W_MIN
+var _k := 0                          # ui scale the row boxes were styled for
+
+func _init() -> void:
+	name = "BuildDock"
+	theme_type_variation = &"GamePanel"
+	mouse_filter = Control.MOUSE_FILTER_STOP     # clicks and the wheel on the dock never reach the world
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 3)
+	add_child(col)
+	var title := Label.new()
+	title.name = "Title"
+	title.text = "BUILD"
+	GameTheme.set_font(title, 2)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(title)
+	scroll = ScrollContainer.new()
+	scroll.name = "DockScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(scroll)
+	list = VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(list, 2)
+	scroll.add_child(list)
+	var hint := Label.new()
+	hint.name = "Hint"
+	hint.text = "Click: place   Drag: pan\nRight-click / Esc: drop\nDel: cancel a site"
+	GameTheme.set_font(hint, 1)
+	hint.modulate = Color(1, 1, 1, 0.75)
+	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(hint)
+	_build_rows()
+
+func _build_rows() -> void:
+	var cats: Array = []
+	var by_cat := {}
+	var w := TEXT_W_MIN
+	for e in Contract.catalog_all():
+		var c := String(e.get("category", "Buildings"))
+		if not by_cat.has(c):
+			by_cat[c] = []
+			cats.append(c)
+		by_cat[c].append(e)
+		w = maxi(w, PixelFont.text_width(String(e.get("name", e.id))) + 2)
+	_text_w = mini(w, TEXT_W_MAX)
+	for c in cats:
+		var h := Label.new()
+		h.name = "Heading_" + c
+		h.text = c
+		GameTheme.set_font(h, 1)
+		h.add_theme_color_override("font_color", HEADING)
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		list.add_child(h)
+		for e in by_cat[c]:
+			list.add_child(_make_row(e))
+
+func _make_row(e: Dictionary) -> Control:
+	var id := String(e.id)
+	var r := PanelContainer.new()
+	r.name = "Row_" + id
+	r.theme_type_variation = &"Slot"
+	r.mouse_filter = Control.MOUSE_FILTER_STOP
+	r.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var hb := HBoxContainer.new()
+	GameTheme.set_sep(hb, 3)
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.add_child(hb)
+	_bodies[id] = hb
+	var ic := TextureRect.new()
+	ic.texture = Inventory.icon(id)
+	ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	GameTheme.set_min(ic, Vector2(ICON, ICON))
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(ic)
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, 0)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hb.add_child(v)
+	var n := Label.new()
+	n.text = wrap_art(String(e.get("name", id)), _wrap_w())
+	GameTheme.set_font(n, 1)
+	GameTheme.set_min(n, Vector2(_text_w, 0))
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(n)
+	var cost := Label.new()
+	_cost_raw[id] = e.get("cost", {})
+	_cost_text[id] = Contract.cost_text(_cost_raw[id])
+	cost.text = wrap_art(_cost_text[id], _wrap_w())
+	GameTheme.set_font(cost, 1)
+	GameTheme.set_min(cost, Vector2(_text_w, 0))
+	cost.add_theme_color_override("font_color", COST_TEXT)
+	cost.modulate = Color(1, 1, 1, 0.85)
+	cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(cost)
+	_costs[id] = cost
+	_tips[id] = "%s\n%s%s" % [String(e.get("name", id)), _cost_text[id], ("\n" + String(e.desc)) if e.has("desc") else ""]
+	r.tooltip_text = _tips[id]
+	r.gui_input.connect(_on_row_input.bind(id))
+	rows[id] = r
+	return r
+
+func _on_row_input(ev: InputEvent, id: String) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		pick(id)
+		accept_event()
+
+## A row clicked: hold that building (locked ones can't be picked).
+func pick(id: String) -> void:
+	if id == "" or _locked.has(id) or not rows.has(id):
+		return
+	picked.emit(id)
+
+func is_locked(id: String) -> bool:
+	return _locked.has(id)
+
+## True while the colony stock can't pay for `id` (refresh() keeps it current; locked rows are never short).
+func is_short(id: String) -> bool:
+	return _short.has(id)
+
+## The row of `kind` framed (SlotSelected), every other one plain.
+func set_hand(kind: String) -> void:
+	if kind == hand:
+		return
+	if rows.has(hand):
+		(rows[hand] as Control).theme_type_variation = &"Slot"
+		_restyle(rows[hand])          # the margin override holds a copy of the old box: re-make it
+	hand = kind
+	if rows.has(hand):
+		(rows[hand] as Control).theme_type_variation = &"SlotSelected"
+		_restyle(rows[hand])
+
+## Locks (on open and when research finishes), affordability (every call: the stock changes any time) and the row
+## margins for the current ui scale. A row's controls are touched only when its lock / short state changes.
+func refresh(sim) -> void:
+	var n := Inventory._tech_count(sim) if sim != null else -1
+	var all := false
+	if n != _tech_n:
+		_tech_n = n
+		all = true
+		for id in rows:
+			var txt := Contract.locked_text(sim, id) if sim != null else ""
+			if txt != "":
+				_locked[id] = txt
+			else:
+				_locked.erase(id)
+	for id in rows:
+		var short: bool = not _locked.has(id) and not can_afford(sim, _cost_raw[id])
+		if short == _short.has(id) and not all:
+			continue
+		if short:
+			_short[id] = true
+		else:
+			_short.erase(id)
+		_restate(id)
+	if _k != GameTheme.ui_scale:
+		_k = GameTheme.ui_scale
+		for id in rows:
+			_restyle(rows[id])
+
+## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
+func _restate(id: String) -> void:
+	var lock := String(_locked.get(id, ""))
+	var short := _short.has(id)
+	(_bodies[id] as Control).modulate = LOCKED_TINT if lock != "" else (SHORT_TINT if short else Color.WHITE)
+	var l: Label = _costs[id]
+	l.text = wrap_art(lock if lock != "" else String(_cost_text[id]), _wrap_w())
+	l.add_theme_color_override("font_color", LOCK_TEXT if lock != "" else (ColonyHud.WARN if short else COST_TEXT))
+	var r: Control = rows[id]
+	r.mouse_default_cursor_shape = Control.CURSOR_ARROW if lock != "" else Control.CURSOR_POINTING_HAND
+	r.tooltip_text = String(_tips[id]) + ("\nNot enough in stock yet: the site waits for its materials" if short else "")
+
+## True when the colony stock covers `cost` ({res_id: n} or a per-resource Array). No sim or colony = affordable.
+static func can_afford(sim, cost) -> bool:
+	if sim == null or not ("colony" in sim) or sim.colony == null:
+		return true
+	var st = sim.colony.stock
+	if cost is Dictionary:
+		for key in cost:
+			var r := Defs.res_index(key)
+			if r >= 0 and r < st.size() and int(cost[key]) > int(st[r]):
+				return false
+	elif cost is Array:
+		for r in mini(cost.size(), st.size()):
+			if int(cost[r]) > int(st[r]):
+				return false
+	return true
+
+## `text` broken into lines no wider than `w` art px: whole ", " items first (each comma stays on the line it ends),
+## words only when one item alone is too wide.
+static func wrap_art(text: String, w: int) -> String:
+	var items := text.split(", ")
+	var toks: Array = []
+	for i in items.size():
+		var it: String = items[i] + ("," if i < items.size() - 1 else "")
+		if PixelFont.text_width(it) <= w:
+			toks.append(it)
+		else:
+			toks.append_array(Array(it.split(" ")))
+	var lines: Array = []
+	var cur := ""
+	for tk in toks:
+		var cand: String = tk if cur == "" else cur + " " + tk
+		if cur != "" and PixelFont.text_width(cand) > w:
+			lines.append(cur)
+			cur = tk
+		else:
+			cur = cand
+	if cur != "":
+		lines.append(cur)
+	return "\n".join(lines)
+
+## The wrap width: the text column less 2 art px of slack (the glyph outline never reaches the column's edge).
+func _wrap_w() -> int:
+	return _text_w - 2
+
+## Compact rows: the theme's Slot boxes with tighter content margins (re-made at each ui scale).
+func _restyle(r: Control) -> void:
+	var k := GameTheme.ui_scale
+	r.remove_theme_stylebox_override(&"panel")
+	var sb: StyleBox = r.get_theme_stylebox(&"panel")
+	if sb == null:
+		return
+	sb = sb.duplicate()
+	sb.content_margin_left = 4 * k     # clear of the Slot frame (2 art px plus its bevel)
+	sb.content_margin_right = 4 * k
+	sb.content_margin_top = 4 * k
+	sb.content_margin_bottom = 4 * k
+	r.add_theme_stylebox_override(&"panel", sb)
+
+## Scroll so the row of `id` shows (the hand picked by E or the wheel may sit below the fold).
+func show_row(id: String) -> void:
+	if rows.has(id) and scroll.is_inside_tree():
+		scroll.ensure_control_visible(rows[id])

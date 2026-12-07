@@ -164,6 +164,7 @@ var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_vie
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
 var ground_items              # game/ground_items_layer.gd (lane hauling): piles on the ground + carried loads / carts
 var command                   # lane command: game/command_mode.gd (V: free camera, area tools)
+var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
 
 func _ready() -> void:
 	settings = Settings.new()
@@ -214,6 +215,8 @@ func _ready() -> void:
 	selection.setup(self)
 	command = preload("res://game/command_mode.gd").new()   # lane command:
 	command.setup(self)
+	build_mode = preload("res://game/build_mode.gd").new()   # lane buildmode:
+	build_mode.setup(self)
 	break_fx = preload("res://game/break_fx.gd").new()   # lane breakfx: things break realistically (view only)
 	world_root.add_child(break_fx)
 	world_root.move_child(break_fx, colony_view.get_index())
@@ -433,8 +436,9 @@ func _process(delta: float) -> void:
 	render_px = Vector2(rx / SUB_PER_PX, ry / SUB_PER_PX)   # (float32 only for the debug copy)
 	var px := rx / SUB_PER_PX
 	var py := ry / SUB_PER_PX
-	if command != null and command.steering():   # lane command: the free camera (origin, chunks, cam_ux follow it)
-		var cp: Vector2 = command.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
+	var fcam = _free_cam()   # lane command / lane buildmode: the free camera (origin, chunks, cam_ux follow it)
+	if fcam != null:
+		var cp: Vector2 = fcam.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -454,8 +458,8 @@ func _process(delta: float) -> void:
 	colony_view.cam_ux = px
 	colony_view.alpha = alpha
 	colony_view.hero_pos = local
-	if command != null and command.steering():   # lane command: the hero is drawn where it stands
-		colony_view.hero_pos = command.hero_local(render_px)
+	if fcam != null:   # lane command / buildmode: the hero is drawn where it stands
+		colony_view.hero_pos = fcam.hero_local(render_px)
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if not in_map and not title.visible:
@@ -528,7 +532,7 @@ func _send_move_intent() -> void:
 	_w_down = w
 	if move_override != null:
 		m = move_override
-	elif command != null and command.steering():   # lane command: the hero stands while the camera is free
+	elif _free_cam() != null:   # lane command / buildmode: the hero stands while the camera is free
 		pass
 	elif not (_modal() or map_view.visible or title.visible):
 		m.x = int(_key(KEY_D) or _key(KEY_RIGHT)) - int(_key(KEY_A) or _key(KEY_LEFT))
@@ -560,6 +564,14 @@ func _send_attack_intent() -> void:
 	if on != _sent_attack[0] or id != _sent_attack[1]:
 		_sent_attack = [on, id]
 		sim.enqueue(Commands.attack(sim.tick, on, id))
+
+## lane buildmode: the mode whose free camera drives the view (command mode or Build mode), or null.
+func _free_cam():
+	if command != null and command.steering():
+		return command
+	if build_mode != null and build_mode.steering():
+		return build_mode
+	return null
 
 func _key(k: Key) -> bool:
 	return bool(_held.get(k, false))
@@ -598,6 +610,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		_map_input(e)
 		return
 	if command != null and command.handle_input(e):   # lane command: every click / wheel while on
+		get_viewport().set_input_as_handled()
+		return
+	if build_mode != null and build_mode.handle_input(e):   # lane buildmode: place / pan / zoom while on
 		get_viewport().set_input_as_handled()
 		return
 	if selection != null and selection.handle_input(e):   # lane orders: select / order (false = as before)
@@ -656,9 +671,11 @@ func _screen_key(e: InputEventKey) -> bool:
 		return false
 	if command != null and command.handle_key(e):   # lane command: Z X F K area tools while on
 		return true
+	if build_mode != null and build_mode.handle_key(e):   # lane buildmode: Del cancels a site, R (hand) can't rotate
+		return true
 	match k:
 		KEY_Q: set_hand("")                         # empty the hand (the recent strip keeps it)
-		KEY_E: press_menu(menus.slot_of("build"))   # E = Build (the old inventory is the Build picker)
+		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)
 		KEY_P:
 			if map_view.visible:
 				map_view.toggle_power_overlay()       # stage 3: the map's power overlay (P outside the map pauses)
@@ -720,6 +737,8 @@ func escape() -> void:
 		close_map()
 	elif command != null and command.escape():   # lane command: menu > tool / drag > leave
 		pass
+	elif build_mode != null and build_mode.escape():   # lane buildmode: drag > hand > leave
+		pass
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
 	elif hud_survival.close_help():   # helpfix: the controls card closes before the pause menu opens
@@ -771,8 +790,10 @@ func _setup_menus() -> void:
 	menu_bar = hud_colony.menu_bar
 	menus = MenuRegistry.new()
 	menus.sandbox = func(): return sim != null and sim.colony != null and sim.colony.sandbox   # lane sandbox: nothing locked
-	menus.register("build", {"open": open_build, "close": inventory.close, "is_open": inventory.is_open})
-	menus.register("command", {"open": command.enter, "close": command.leave, "is_open": command.is_active})   # slot 2 = command mode (V too)
+	# lane buildmode: slot 1 = Build mode (free camera + docked picker); it also counts as open while E's full picker is up
+	menus.register("build", {"open": build_mode.enter, "close": close_build,
+		"is_open": func(): return build_mode.is_active() or inventory.is_open()})
+	menus.register("command", {"open": open_command, "close": command.leave, "is_open": command.is_active})   # slot 2 = command mode (V too)
 	menus.register("map", {"open": open_map, "close": close_map, "is_open": func(): return map_view.visible})
 	menus.register("people", {"open": func(): overview.open(sim), "close": overview.close, "is_open": overview.is_open})
 	menus.register("tech", {"open": open_tech, "close": tech_screen.close, "is_open": tech_screen.is_open})
@@ -841,6 +862,8 @@ func _sync_hand() -> void:
 	if inventory != null:
 		inventory.hand = build_kind
 		inventory.recent = recent
+	if build_mode != null:
+		build_mode.sync_hand()   # lane buildmode: the docked picker frames the building in hand
 
 ## Wheel: the next (+1) / previous (-1) building of the recent strip, wrapping. Nothing with an empty hand.
 func cycle_hand(d: int) -> void:
@@ -879,6 +902,29 @@ func open_build() -> void:
 	_release_hands()
 	_sync_hand()
 	inventory.open(sim)
+
+## lane buildmode: E = the full Build picker (catalog, stock, pack) for the hand. Over Build mode it opens on top of
+## the mode (a pick closes it, the mode stays); elsewhere it replaces any open menu like a menu-bar key.
+func open_picker() -> void:
+	_release_hands()
+	hud_survival.close_help()
+	if storage_screen.is_open():
+		storage_screen.close()
+	if not build_mode.is_active():
+		menus.close_all()
+	open_build()
+	menu_bar.sync_open()
+
+## lane buildmode: menu slot 1 closes Build mode and E's picker.
+func close_build() -> void:
+	inventory.close()
+	build_mode.leave()
+
+## lane buildmode: command mode takes over a Build-mode camera still gliding home (one free camera at a time).
+func open_command() -> void:
+	if build_mode.steering():
+		build_mode.leave(true)
+	command.enter()
 
 ## R: the research tree (modal like the inventory: the sim keeps running; R or Esc closes it).
 func open_econ() -> void:
@@ -1211,6 +1257,8 @@ func _update_hud() -> void:
 	hud.set_status(status_text(sim.paused, sim.speed, zoom))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
+	if build_mode != null and build_mode.is_active():
+		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
 		var sb = sim.colony.building(storage_screen.storage_id)
 		if sb == null or _dist(Vector2i(sb.x, sb.y)) > Defs.HERO_USE_REACH + 2 or sim.hero_down > 0:
@@ -1427,9 +1475,13 @@ func _update_ghost() -> void:
 		end_build()
 		return
 	var mp := _mouse_pos()
+	var free_build: bool = build_mode != null and build_mode.is_active() and not map_view.visible   # lane buildmode
+	if free_build and build_mode.over_ui(mp):
+		end_build()                            # lane buildmode: no ghost over the docked picker
+		return
 	if not map_view.visible:
 		var t := screen_to_tile(mp)
-		if building_at(t) != 0 or _dist(t) > PLACE_REACH:
+		if not free_build and (building_at(t) != 0 or _dist(t) > PLACE_REACH):   # Build mode: the whole zone, red over buildings
 			end_build()
 			return
 	elif build_kind == Contract.ROAD:          # roads are laid in the world view (reach 8), not from the map
