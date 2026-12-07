@@ -108,14 +108,23 @@ func _layout() -> void:
 		_scale = k
 		panel.theme = GameTheme.get_theme(k)
 		_bar.custom_minimum_size = Vector2(110, 5) * k
-	panel.reset_size()
-	var sz := panel.get_combined_minimum_size()
+	# Anchored to its corner and growing away from it, so a longer text (progress, an error) or a later theme/font
+	# change resizes it in place instead of running off the screen.
 	var m := 6.0 * k
-	var y := vp.y - sz.y - m
-	var x := m
+	var lift := m
+	if not _title_mode and _menu_bar != null:
+		lift += float(_menu_bar.reserve_px(vp))   # in a world: bottom-left, just above the menu bar
 	if _title_mode:
-		x = vp.x - sz.x - m                  # title: bottom-right
-	elif _menu_bar != null:
-		y -= float(_menu_bar.reserve_px(vp))  # in a world: bottom-left, just above the menu bar
-	panel.size = sz
-	panel.position = Vector2(x, y).floor()
+		panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)   # title: bottom-right
+		panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		panel.offset_left = -m
+		panel.offset_right = -m
+	else:
+		panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		panel.grow_horizontal = Control.GROW_DIRECTION_END
+		panel.offset_left = m
+		panel.offset_right = m
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_top = -lift
+	panel.offset_bottom = -lift
+	panel.reset_size()

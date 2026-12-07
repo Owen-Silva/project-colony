@@ -118,14 +118,17 @@ func scene_test_updater_autoload_idle(t) -> void:
 	if made:
 		u.queue_free()
 
-## The button UI for each state: visible, inside the 1280x720 view, right texts.
+## The button UI for each state: visible, inside a 1280x720 and a 1920x1080 view (a SubViewport: headless root is 64x64), right texts.
 func scene_test_updater_ui_states(t) -> void:
 	var u = Updater.new()           # not in the tree: no _ready, so no network
 	u.current_version = "0.1.0"
 	u.latest = {"version": "0.2.0", "tag": "v0.2.0", "html_url": "", "exe_url": "x", "sha_url": "y"}
 	var ui = UpdaterUI.new()
 	ui.updater = u
-	t.root.add_child(ui)
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(ui)
 	t.check(not ui.panel.visible, "idle: hidden")
 	t.check(ui._menu_bar != null, "found ui/menu_bar.gd reserve_px (in-game button sits above the bar)")
 	u.state = Updater.State.AVAILABLE
@@ -141,6 +144,12 @@ func scene_test_updater_ui_states(t) -> void:
 	t.check(not ui._label.visible and ui._btn_update.text == "Update to v0.2.0", "in game: one compact button")
 	r = ui.panel.get_global_rect()
 	t.check(view.encloses(r) and r.position.x < view.size.x * 0.25, "game button bottom-left, inside the view: %s" % r)
+	sv.size = Vector2i(1920, 1080)
+	ui._layout()
+	view = ui.get_viewport().get_visible_rect()
+	r = ui.panel.get_global_rect()
+	t.check(view.size == Vector2(1920, 1080) and view.encloses(r) and r.position.x < view.size.x * 0.25,
+		"1920x1080: game button bottom-left, inside the view: %s in %s" % [r, view])
 	u.state = Updater.State.DOWNLOADING
 	u.progress = 0.42
 	u.changed.emit()
@@ -149,5 +158,5 @@ func scene_test_updater_ui_states(t) -> void:
 	u.error_text = "Download failed (http 404)"
 	u.changed.emit()
 	t.check(ui._label.text.contains("http 404") and ui._btn_retry.visible and ui._btn_page.visible, "failed: retry + download page")
-	ui.free()
+	sv.free()
 	u.free()

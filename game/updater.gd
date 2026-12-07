@@ -100,7 +100,10 @@ static func is_newer(remote: String, current: String) -> bool:
 ## GitHub releases/latest JSON -> {version, tag, html_url, exe_url, sha_url} ({} when unusable: bad JSON, draft,
 ## pre-release, no valid tag). exe_url / sha_url are "" when the release lacks those assets.
 static func parse_release(text: String) -> Dictionary:
-	var d = JSON.parse_string(text)
+	var j := JSON.new()                 # an instance: a bad body is a return code, not a logged engine error
+	if j.parse(text) != OK:
+		return {}
+	var d = j.data
 	if not (d is Dictionary):
 		return {}
 	if d.get("draft", false) == true or d.get("prerelease", false) == true:
