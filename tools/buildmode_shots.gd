@@ -15,7 +15,7 @@ const Defs = preload("res://sim/defs.gd")
 var main
 var out := "shots"
 var tag := "x"
-var seed := 7
+var seed_n := 7
 var _t := 0.0
 var _step := 0
 var _errs := 0
@@ -29,7 +29,7 @@ func _initialize() -> void:
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
 		elif a.begins_with("--seed="):
-			seed = int(a.substr(7))
+			seed_n = int(a.substr(7))
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -42,7 +42,7 @@ func _process(d: float) -> bool:
 				var s = main.sim
 				s.colony.tech.unlock_all()      # direct: the Mine needs Mining researched
 				_find_spots(s)
-				print("BUILDMODE seed %d hero %s home %s mine %s far %s" % [seed, s.hero_tile(), s.colony.home, _mine, _far])
+				print("BUILDMODE seed %d hero %s home %s mine %s far %s" % [seed_n, s.hero_tile(), s.colony.home, _mine, _far])
 				_key(KEY_1)
 				_next()
 		1:

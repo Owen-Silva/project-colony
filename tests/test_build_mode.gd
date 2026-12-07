@@ -13,7 +13,7 @@ const Contract = preload("res://ui/contract.gd")
 const SCENE_SEED := 4242
 const DT := 1.0 / 60.0
 
-func _new_main(t, seed := SCENE_SEED):
+func _new_main(t, sd := SCENE_SEED):
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
 	var dir := _tmp(t) + "buildmode_main/"
@@ -22,7 +22,7 @@ func _new_main(t, seed := SCENE_SEED):
 	t.root.add_child(m)
 	m.quick_path = m.save_dir + "quick.json"
 	var s = Sim.new()
-	s.new_game(seed)
+	s.new_game(sd)
 	m._attach(s)
 	m._process(0.016)
 	if m.selection != null:
@@ -361,8 +361,8 @@ func scene_test_mine_spots_light_up(t) -> void:
 	var m = null
 	var spot := Vector2i(-1, -1)
 	var at := Vector2i(-1, -1)
-	for seed in [SCENE_SEED, 7, 11, 14, 21, 33, 42, 58, 77, 99]:
-		m = _new_main(t, seed)
+	for sd in [SCENE_SEED, 7, 11, 14, 21, 33, 42, 58, 77, 99]:
+		m = _new_main(t, sd)
 		m.sim.colony.tech.unlock_all()
 		var c = m.sim.colony
 		var R := Defs.COLONY_RADIUS
@@ -377,7 +377,7 @@ func scene_test_mine_spots_light_up(t) -> void:
 					at = tl
 					break
 		if spot.x >= 0:
-			print("  buildmode: mine spot on seed %d at %s" % [seed, spot])
+			print("  buildmode: mine spot on seed %d at %s" % [sd, spot])
 			break
 		m.queue_free()
 		m = null

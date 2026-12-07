@@ -21,7 +21,7 @@ extends "res://game/command_mode.gd"
 const BuildDock = preload("res://ui/build_dock.gd")
 const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
-const MenuBar = preload("res://ui/menu_bar.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Industry = preload("res://sim/industry.gd")   # road_run: the tiles one road command lays
 
 const REFRESH_S := 0.5           # dock lock states / highlight redraw at least this often
@@ -328,10 +328,10 @@ func _layout() -> void:
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
 	var top := 6.0 * k
 	var hs = main.get("hud_survival")
-	var card = hs.get("_card") if hs != null else null
-	if card is Control and card.is_visible_in_tree():
-		top = maxf(top, card.get_global_rect().end.y + 4.0 * k)
-	var bottom := vs.y - float(MenuBar.RESERVE_ART + 4) * k
+	var pc = hs.get("_card") if hs != null else null     # the planet + clock card (top left)
+	if pc is Control and pc.is_visible_in_tree():
+		top = maxf(top, pc.get_global_rect().end.y + 4.0 * k)
+	var bottom := vs.y - float(GameMenuBar.RESERVE_ART + 4) * k
 	dock.refresh(main.sim)
 	var wmin: float = dock.get_combined_minimum_size().x
 	dock.position = Vector2(6.0 * k, top)
