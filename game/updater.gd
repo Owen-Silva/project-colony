@@ -132,7 +132,7 @@ static func parse_release(text: String) -> Dictionary:
 
 ## ".sha256" file text ("<hex>" or "<hex>  ProjectColony.exe") -> lowercase hex, or "" when it holds no sha256.
 static func parse_sha256_text(text: String) -> String:
-	var tok := text.strip_edges().replace("	", " ").split(" ", false)
+	var tok := text.strip_edges().replace("\t", " ").split(" ", false)
 	if tok.is_empty():
 		return ""
 	var h := tok[0].strip_edges().to_lower()
@@ -174,7 +174,8 @@ static func relaunch_args(args: PackedStringArray) -> PackedStringArray:
 		if a == "--log-file":
 			skip_next = true
 			continue
-		if a.begins_with("--log-file=") or a == "--update-auto" or a.begins_with("--update-shot") \n				or a == "--update-exit-after-check":
+		if a.begins_with("--log-file=") or a == "--update-auto" or a.begins_with("--update-shot") \
+				or a == "--update-exit-after-check":
 			continue
 		out.append(a)
 	return out

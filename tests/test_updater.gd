@@ -40,7 +40,7 @@ func _release_json(tag: String, extra := {}) -> String:
 	return JSON.stringify(d)
 
 func test_updater_parse_release(t) -> void:
-	var r := Updater.parse_release(_release_json("v0.2.0"))
+	var r: Dictionary = Updater.parse_release(_release_json("v0.2.0"))
 	t.check(r.get("version") == "0.2.0", "version from tag: %s" % r.get("version"))
 	t.check(r.get("tag") == "v0.2.0", "tag kept")
 	t.check(r.get("exe_url") == "https://x/ProjectColony.exe", "exe asset url: %s" % r.get("exe_url"))
@@ -52,7 +52,7 @@ func test_updater_parse_release(t) -> void:
 	t.check(Updater.parse_release("not json {").is_empty(), "bad JSON -> {}")
 	t.check(Updater.parse_release("[1,2]").is_empty(), "JSON array -> {}")
 	t.check(Updater.parse_release("{\"message\": \"Not Found\"}").is_empty(), "GitHub 404 body -> {}")
-	var bare := Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "assets": "x"}))
+	var bare: Dictionary = Updater.parse_release(JSON.stringify({"tag_name": "v0.3.0", "assets": "x"}))
 	t.check(bare.get("version") == "0.3.0" and bare.get("exe_url") == "" and bare.get("sha_url") == "",
 		"release without the exe assets still parses (Update now opens the download page)")
 
@@ -90,7 +90,7 @@ func test_updater_paths_and_args(t) -> void:
 	t.check(Updater.tmp_exe_path("C:/Games/Colony/ProjectColony.exe") == "C:/Games/Colony/ProjectColony.download.tmp", "tmp path")
 	var args := PackedStringArray(["--headless", "--log-file", "C:/x.log", "--update-url=http://127.0.0.1:1/latest.json",
 		"--update-auto", "--update-shot=a.png", "--update-exit-after-check", "--log-file=y.log", "--quit-after", "900"])
-	var out := Updater.relaunch_args(args)
+	var out: PackedStringArray = Updater.relaunch_args(args)
 	t.check(out == PackedStringArray(["--headless", "--update-url=http://127.0.0.1:1/latest.json", "--quit-after", "900"]),
 		"relaunch drops --update-auto, --update-shot, --update-exit-after-check and --log-file: %s" % [out])
 
