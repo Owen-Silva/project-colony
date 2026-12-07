@@ -2,12 +2,18 @@ PROJECT COLONY v0.1.0 - early playtest build (Windows, 6 December 2026)
 =======================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
-features. Saves from this build may not load in later builds.
+features. Your saves are kept when the game updates, but very early
+builds may now and then need you to start a new world.
 
 HOW TO START IT
 1. Unzip this folder anywhere (for example your Desktop).
 2. Double-click ProjectColony.exe.
-   Nothing to install. No internet needed.
+   Nothing to install.
+
+UPDATES
+The game works fine without internet. When you are online it checks
+for a newer version and shows an "Update" button. Click it to install
+the new version; your saves are kept.
 
 WINDOWS WILL PROBABLY WARN YOU
 The game isn't signed with a paid certificate, so Windows SmartScreen
