@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Landing-page footage on cloud (cloudtest, Linux + xvfb + llvmpipe). Godot runs with --fixed-fps 30, so the
+# software renderer's speed never shows in the footage; frames are PNG, encoded here with ffmpeg.
+# cloudtest --committed --display --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip ffmpeg >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "clips_out/**" -- "bash tools/clips/cloud_clips.sh samples"
+#   samples                  8 frames across each home design's loop (clips_out/samples/)
+#   home [id ...]            home clips per tools/clips/plan.txt (clips_out/clips/)
+#   play [name ...]          gameplay clips per tools/clips/plan.txt
+set -u
+G=./Godot_v4.7.2-stable_linux.x86_64
+OUT=clips_out
+mkdir -p $OUT/samples $OUT/clips
+what=${1:-samples}; shift || true
+IDS="valley_dawn night_camp from_orbit landing_day storm_ridge timelapse"
+
+if [ "$what" = samples ]; then
+	for id in ${*:-$IDS}; do
+		timeout 600 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
+			-s tools/clips/home_rec.gd -- --out=$OUT/samples --design=$id --mode=sample --n=8 2>&1 \
+			| grep -E "CLIP|ERROR|SCRIPT" | head -20
+	done
+	ls -la $OUT/samples | head -60
+	exit 0
+fi
+
+# plan.txt lines: kind name start seconds fade speed [extra args]
+#   kind = home|play; fade = crossfade seconds (0 = seamless by period: one extra frame recorded to check)
+while read -r kind name start secs fade speed extra; do
+	case "$kind" in home|play) ;; *) continue ;; esac
+	[ "$kind" = "$what" ] || continue
+	if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
+	FR=$(python3 -c "print(round(($secs + $fade) * 30) + (1 if float('$fade') == 0 else 0))")
+	RAW=$OUT/raw
+	rm -rf $RAW; mkdir -p $RAW
+	t0=$(date +%s)
+	if [ "$kind" = home ]; then
+		timeout 3000 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
+			-s tools/clips/home_rec.gd -- --out=$RAW --design=$name --mode=record --start=$start --frames=$FR --speed=$speed 2>&1 \
+			| grep -E "CLIP|ERROR|SCRIPT" | head -40
+		SRC=$RAW/$name; BASE=home-$name; W=1920; H=1080; WEBM_MAX=4000000; MP4_MAX=6000000
+	else
+		timeout 3000 $G --path . --resolution 1280x720 --fixed-fps 30 --rendering-driver opengl3 \
+			-s tools/clips/play_rec.gd -- --out=$RAW --clip=$name --start=$start --frames=$FR $extra 2>&1 \
+			| grep -E "CLIP|ERROR|SCRIPT" | head -60
+		SRC=$RAW/$name; BASE=play-$name; W=1280; H=720; WEBM_MAX=3000000; MP4_MAX=3000000
+	fi
+	echo "CLIP $BASE recorded in $(( $(date +%s) - t0 )) s: $(ls $SRC | wc -l) frames"
+	python3 tools/clips/encode.py "$SRC" "$OUT/clips/$BASE" "$secs" "$fade" $WEBM_MAX $MP4_MAX
+	rm -rf $RAW
+done < tools/clips/plan.txt
+ls -la $OUT/clips
