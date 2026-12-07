@@ -32,9 +32,6 @@
   --ink:        #1d1628;   /* panel outline + text */
   --ink-soft:   #5b4030;
   --shadow:     rgba(20, 32, 25, .45);
-  --wait-bg:    #d7d1bd;
-  --wait-ink:   #4a4238;
-  --wait-edge:  #8f8a7a;
 
   /* ---- pixel grid ---- */
   --px: 4px;               /* one chrome pixel */
@@ -166,11 +163,6 @@ a { color: inherit; }
 }
 .btn--big { font-size: var(--t-md); line-height: 36px; padding: var(--s4) var(--s6) calc(var(--s4) + var(--px)); }
 .btn--small { min-height: 0; padding: var(--s1) var(--s4) calc(var(--s1) + var(--px)); }
-.btn--wait {
-  --edge: var(--wait-edge); --shade: var(--wait-edge);
-  background: var(--wait-bg); color: var(--wait-ink); cursor: not-allowed;
-}
-
 /* ================= sticky bar ================= */
 .bar {
   position: fixed; inset: 0 0 auto 0; z-index: 40;
@@ -183,6 +175,7 @@ a { color: inherit; }
 }
 .bar.is-on { transform: none; visibility: visible; transition: transform 250ms var(--ease), visibility 0s; }
 .bar__name { font-size: var(--t-md); text-transform: uppercase; text-decoration: none; }
+.bar__dl { display: flex; gap: var(--s3); }
 @media (prefers-reduced-motion: reduce) { .bar, .bar.is-on { transition: none; } }
 
 /* ================= hero ================= */
@@ -196,11 +189,11 @@ a { color: inherit; }
 .hero__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hero__inner {
   position: relative; flex: 1; width: 100%;
-  max-width: calc(var(--wrap) + 2 * var(--s6)); margin: 0 auto;
+  /* pinned to the window's right edge, over the river and forest: the colony grows in the meadow to the left */
   padding: var(--s7) var(--s6) var(--s10);
   display: flex; align-items: center; justify-content: flex-end;
 }
-.hero__panel { width: 476px; padding: var(--s6) var(--s6) var(--s5); }
+.hero__panel { width: 420px; padding: var(--s6) var(--s6) var(--s5); }
 .logo {
   margin: 0;
   font-size: var(--t-xxl); line-height: 72px;
@@ -488,6 +481,7 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   :root { --road-w: 48px; --road-tile: 48px 32px; --road-tile-h: 32px 48px; }
   .hero__inner { justify-content: center; padding: var(--s7) var(--s5) var(--s10); }
   .hero__panel { width: auto; max-width: 476px; }
+  .hero__inner { max-width: none; }
   .intro, .stops-wrap, .frontier, .camp { margin: 0 var(--s4); }
   .intro { grid-template-columns: var(--road-w) 1fr; column-gap: var(--s4); padding-top: var(--s7); }
   .intro::before { left: 0; margin-left: 0; }
