@@ -6,6 +6,15 @@
 <title>Project Colony: a free pixel-art colony game for Windows and Mac</title>
 <meta name="description" content="Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town. Free early playtest for Windows and Mac: unzip and play.">
 <link rel="preload" href="../../assets/font/ProjectColonyPixel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="canonical" href="https://projectcolony.atlasstudio.software/">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+<meta name="theme-color" content="#1c1827">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Project Colony">
+<meta property="og:description" content="A free pixel-art colony game for Windows and Mac. Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town.">
+<meta property="og:url" content="https://projectcolony.atlasstudio.software/">
+<meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="orbit.css">
 </head>
 <body>
@@ -110,7 +119,7 @@
 
     <div class="cards">
       <div class="panel notch card">
-        <div class="card__art"><img src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt=""></div>
+        <div class="card__art"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt=""></div>
         <div>
           <h3>Shelter</h3>
           <p>"Sleeps 4 colonists through cold nights and storms."</p>
@@ -118,7 +127,7 @@
         </div>
       </div>
       <div class="panel notch card">
-        <div class="card__art"><img src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt=""></div>
+        <div class="card__art"><img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt=""></div>
         <div>
           <h3>Campfire</h3>
           <p>"Warmth and light at night. Night creatures stay out of its light."</p>
@@ -132,22 +141,22 @@
 
   <div class="horizon">
     <div class="skyline" aria-hidden="true">
-      <img src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="">
-      <img src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt="">
-      <img class="tiny-hide" src="../../assets/sprites/buildings/1x/house.png" width="144" height="196" alt="">
-      <img class="phone-hide" src="../../assets/sprites/buildings/1x/sawmill.png" width="144" height="144" alt="">
-      <img class="phone-hide" src="../../assets/sprites/buildings/1x/mill.png" width="120" height="162" alt="">
-      <img class="phone-hide" src="../../assets/sprites/buildings/1x/smelter.png" width="144" height="188" alt="">
-      <img class="wide-only" src="../../assets/sprites/buildings/1x/coal-generator.png" width="140" height="192" alt="">
-      <img src="../../assets/sprites/buildings/1x/wind-turbine.png" width="78" height="208" alt="">
-      <img src="../../assets/sprites/buildings/1x/machine-shop.png" width="208" height="214" alt="">
+      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/campfire.png" width="72" height="46" alt="">
+      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/shelter.png" width="144" height="190" alt="">
+      <img loading="lazy" decoding="async" class="tiny-hide" src="../../assets/sprites/buildings/1x/house.png" width="144" height="196" alt="">
+      <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/sawmill.png" width="144" height="144" alt="">
+      <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/mill.png" width="120" height="162" alt="">
+      <img loading="lazy" decoding="async" class="phone-hide" src="../../assets/sprites/buildings/1x/smelter.png" width="144" height="188" alt="">
+      <img loading="lazy" decoding="async" class="wide-only" src="../../assets/sprites/buildings/1x/coal-generator.png" width="140" height="192" alt="">
+      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/wind-turbine.png" width="78" height="208" alt="">
+      <img loading="lazy" decoding="async" src="../../assets/sprites/buildings/1x/machine-shop.png" width="208" height="214" alt="">
     </div>
     <div class="grass" aria-hidden="true"></div>
     <div class="turf" aria-hidden="true"></div>
     <div class="road">
-      <span class="walker" aria-hidden="true" style="--dur:38s;--delay:-4s;--rest:120px"></span>
-      <span class="walker" aria-hidden="true" style="--dur:44s;--delay:-19s;--rest:520px"></span>
-      <span class="walker" aria-hidden="true" style="--dur:41s;--delay:-31s;--rest:860px"></span>
+      <span class="walker" aria-hidden="true" style="--rest:120px"></span>
+      <span class="walker" aria-hidden="true" style="--rest:520px"></span>
+      <span class="walker" aria-hidden="true" style="--rest:860px"></span>
     </div>
     <p class="horizon__cap">From a campfire to a machine shop. Every building here is drawn by the game's own code.</p>
   </div>
@@ -191,11 +200,6 @@
         <span class="tag">Build</span>
         <h3>Place it, and your settlers build it</h3>
         <p>Mark out a building and your settlers haul the materials over and put it up. Lay roads: anyone walking on one moves 50% faster.</p>
-        <div class="row__sprites" aria-hidden="true">
-          <img src="../../assets/sprites/colonists/1x/colonist-chop.png" width="64" height="64" alt="">
-          <img src="../../assets/sprites/colonists/1x/colonist-carry.png" width="50" height="64" alt="">
-          <img src="../../assets/sprites/colonists/1x/colonist-idle.png" width="40" height="64" alt="">
-        </div>
       </div>
     </div>
 
@@ -220,33 +224,33 @@
       <h3>What turns into what</h3>
       <ul>
         <li><span class="who">Sawmill</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="">Logs</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/logs.png" width="32" height="30" alt="">Logs</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="">Planks</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/planks.png" width="32" height="28" alt="">Planks</span></li>
         <li><span class="who">Mason</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/stone.png" width="32" height="30" alt="">Stone</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/stone.png" width="32" height="30" alt="">Stone</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="">Cut stone</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/cut-stone.png" width="32" height="32" alt="">Cut stone</span></li>
         <li><span class="who">Mill, bakery</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="">Wheat</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/wheat.png" width="30" height="32" alt="">Wheat</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="">Flour</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/flour.png" width="30" height="32" alt="">Flour</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="">Bread</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/bread.png" width="32" height="26" alt="">Bread</span></li>
         <li><span class="who">Weaver</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/wool.png" width="32" height="26" alt="">Wool</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/wool.png" width="32" height="26" alt="">Wool</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/cloth.png" width="32" height="28" alt="">Cloth</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/cloth.png" width="32" height="28" alt="">Cloth</span></li>
         <li><span class="who">Smelter</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="">Iron ore</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/iron-ore.png" width="28" height="30" alt="">Iron ore</span>
           <span aria-hidden="true">+</span><span class="sr">and</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="">Coal</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/coal.png" width="28" height="28" alt="">Coal</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="">Iron</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="">Iron</span></li>
         <li><span class="who">Machine shop</span>
-          <span class="res"><img src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="">Iron</span>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/iron.png" width="32" height="28" alt="">Iron</span>
           <svg class="arrow" width="28" height="20" viewBox="0 0 7 5" shape-rendering="crispEdges" aria-label="into" role="img"><path fill="currentColor" d="M4 0h1v1H4zM5 1h1v1H5zM0 2h7v1H0zM5 3h1v1H5zM4 4h1v1H4z"/></svg>
-          <span class="res"><img src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="">Parts</span></li>
+          <span class="res"><img loading="lazy" decoding="async" src="../../assets/sprites/resources/1x/parts.png" width="32" height="32" alt="">Parts</span></li>
       </ul>
     </div>
 
@@ -393,7 +397,7 @@
     </div>
   </div>
 
-  <footer class="foot">
+  <footer class="foot" role="contentinfo">
     <div class="wrap">
       <p>Made by <a href="https://atlasstudio.software">Atlas Studio</a></p>
       <p>This page sets no cookies and loads nothing from other sites.</p>

@@ -45,6 +45,8 @@
   --amber: #f2b24b;        /* the warm accent: the ship's engine */
   --amber-hi: #ffd36e;
   --amber-lo: #a8641f;
+  --amber-pale: #fff0b0;
+  --grass-pale: #9fd35c;
   --teal: #a8c4c6;         /* the planet's rim, lightened */
 
   /* the game's own UI (sampled from its HUD): parchment, wood frame, violet-black line */
@@ -173,7 +175,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset 0 var(--u2) 0 0 var(--ui-wood-top);
 }
 .tag--amber { background: var(--amber); color: var(--ui-ink); box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset 0 var(--u2) 0 0 var(--amber-hi); }
-.tag--green { background: var(--grass-hi); color: var(--ui-ink); box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset 0 var(--u2) 0 0 #9fd35c; }
+.tag--green { background: var(--grass-hi); color: var(--ui-ink); box-shadow: inset 0 0 0 var(--u) var(--ui-out), inset 0 var(--u2) 0 0 var(--grass-pale); }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -192,7 +194,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 }
 .btn svg { flex: none; }
 @media (hover: hover) {
-  .btn:hover { --fill: var(--amber-hi); --hi: #fff0b0; color: var(--ink); }
+  .btn:hover { --fill: var(--amber-hi); --hi: var(--amber-pale); color: var(--ink); }
 }
 .btn:active {
   transform: translateY(var(--u));
@@ -366,11 +368,20 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   width: 40px; height: 66px;
   background: url("../../assets/sprites/colonists/1x/colonist-walk-strip-6x20px.png") 0 0 / 240px 66px no-repeat;
   image-rendering: pixelated;
-  animation: walk-frames 0.6s steps(6) infinite, walk-across var(--dur, 36s) linear infinite;
+  /* the game's own numbers, at 1x:
+     walk cycle: 6 frames at 10 FPS = 0.6 s (game/art/recipes/characters.gd:21, :412-414)
+     speed: COLONIST_SPEED 24 SUB/tick (sim/defs.gd:78) x TICK_RATE 30 (:16) / SUB 256 per tile (:22)
+            x TILE_PX 32 (:10) = 90 art px/s; on a road x1.5 (ROAD_SPEED_PCT, :432; sim/colony.gd:1257)
+            = 135 art px/s = 270 page px/s at this 2x scale.
+     loop: -80px to 2000px (off both edges at any desktop width) = 2080px / 270 = 7.7037 s */
+  animation: walk-frames 0.6s steps(6) infinite, walk-across 7.7037s linear infinite;
   animation-delay: 0s, var(--delay, 0s);
 }
+.walker:nth-of-type(1) { --delay: -0.6s; }
+.walker:nth-of-type(2) { --delay: -3.2s; }
+.walker:nth-of-type(3) { --delay: -5.8s; }
 @keyframes walk-frames { to { background-position: -240px 0; } }
-@keyframes walk-across { from { transform: translateX(-80px); } to { transform: translateX(calc(100vw + 80px)); } }
+@keyframes walk-across { from { transform: translateX(-80px); } to { transform: translateX(2000px); } }
 .horizon__cap { background: var(--ground-1); color: var(--cream-dim); text-align: center; padding: var(--u6) var(--u8) 0; }
 
 /* ---------- the surface ---------- */
@@ -390,8 +401,6 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 .row__text h3 { font-size: var(--t-3); line-height: var(--l-3); margin: var(--u4) 0; color: var(--cream); }
 .row__text p { max-width: 36ch; }
 .row__text p + p { margin-top: var(--u4); }
-.row__sprites { display: flex; align-items: flex-end; gap: var(--u4); margin-top: var(--u6); }
-.row__sprites img { display: block; }
 
 /* the clip frame: the same game panel, picture inside a violet-black line */
 .frame { margin: 0; padding: calc(var(--u4) + var(--u2)); }
@@ -502,6 +511,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
    1280 and 1440 never see it) ================= */
 @media (max-width: 600px) {
   :root { --band: 64px; --hud: 56px; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no mobile font boosting: keep the 9px grid */
   .wrap { padding: 0 var(--u4); }
   .hud .wrap { gap: var(--u4); }
   .hud__mark { font-size: var(--t-1); line-height: var(--l-1); padding: var(--u2) 0; }
@@ -511,8 +521,8 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .hero { display: block; min-height: 0; }
   .hero__video {
     position: relative; inset: auto; display: block;
-    width: 100%; height: 88vw;
-    object-position: calc(50% - 23.6vw) 50%;   /* the planet's centre sits 15.1% right of the clip's centre */
+    width: 100%; height: 80vw;
+    object-position: calc(50% - 21.5vw) 50%;   /* the planet's centre sits 15.1% of the clip's width (142vw) right of its centre */
   }
   .hero .wrap { padding-top: 0; padding-bottom: var(--u6); margin-top: calc(-1 * var(--u8)); }
   .hero__panel { width: auto; max-width: none; padding: var(--u6); }
@@ -536,7 +546,12 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .skyline .phone-hide { display: none; }
   .road { height: 48px; }
   .road::before { top: 32px; }
-  .walker { width: 20px; height: 33px; bottom: var(--u2); background-size: 120px 33px; animation-name: walk-frames-1x, walk-across; }
+  /* phones show the sprites at the game's 1x: 135 page px/s; -40px to 640px = 680px / 135 = 5.037 s */
+  .walker { width: 20px; height: 33px; bottom: var(--u2); background-size: 120px 33px;
+            animation-name: walk-frames-1x, walk-across-1x; animation-duration: 0.6s, 5.037s; }
+  .walker:nth-of-type(1) { --delay: -0.4s; }
+  .walker:nth-of-type(2) { --delay: -2.1s; }
+  .walker:nth-of-type(3) { --delay: -3.8s; }
   .horizon__cap { padding: var(--u6) var(--u4) 0; }
 
   /* surface */
@@ -567,6 +582,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .foot .wrap { flex-direction: column; }
 }
 @keyframes walk-frames-1x { to { background-position: -120px 0; } }
+@keyframes walk-across-1x { from { transform: translateX(-40px); } to { transform: translateX(640px); } }
 @media (max-width: 360px) {
   .hud__mark { display: none; }
   .hero h1 { font-size: var(--t-3); line-height: var(--l-3); }
