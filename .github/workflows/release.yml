@@ -1,0 +1,149 @@
+# Build, smoke-test and (optionally) publish a Windows release of Project Colony.
+# Run by hand from the Actions tab (default branch only): tag = vX.Y.Z matching project.godot config/version.
+# publish=false is a dry run: the four release files are only uploaded as a workflow artifact.
+# Asset names are a contract with game/updater.gd (ProjectColony.exe + ProjectColony.exe.sha256 on the latest release)
+# and with the landing page (ProjectColony-windows.zip). Notes come from tools/release_notes.md.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.0 (must equal v + config/version in project.godot)"
+        required: true
+        type: string
+      publish:
+        description: "Publish the GitHub release (false = dry run, artifact only)"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check tag matches project version
+        run: |
+          if ! printf '%s' "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag '$TAG' is not of the form vX.Y.Z"; exit 1
+          fi
+          VER=$(sed -n 's/^config\/version="\([^"]*\)".*$/\1/p' project.godot | tr -d '\r' | head -1)
+          echo "project.godot config/version=$VER, tag=$TAG"
+          if [ -z "$VER" ] || [ "$TAG" != "v$VER" ]; then
+            echo "::error::tag '$TAG' does not match v + config/version ('v$VER')"; exit 1
+          fi
+
+      - name: Export and smoke test (tools/cloud_export_smoke_win.sh)
+        run: |
+          bash tools/cloud_export_smoke_win.sh 2>&1 | tee smoke.log
+          grep -qE '^EXPORT OK [0-9]+ [0-9a-f]{64}$' smoke.log || { echo "::error::no EXPORT OK line"; exit 1; }
+          grep -qx 'SMOKE OK' smoke.log || { echo "::error::no SMOKE OK line"; exit 1; }
+          grep -E '^EXPORT OK ' smoke.log | tail -1 | awk '{print $4}' > export_sha.txt
+          echo "export sha256: $(cat export_sha.txt)"
+
+      - name: Package release files
+        run: |
+          rm -rf stage dist && mkdir stage dist
+          cp build/ProjectColony.exe stage/ProjectColony.exe
+          sed -e 's/\r$//' -e 's/$/\r/' tools/playtest_README.txt > stage/README.txt
+          (cd stage && 7z a -tzip -mx=9 ../dist/ProjectColony-windows.zip ProjectColony.exe README.txt >/dev/null)
+          cp dist/ProjectColony-windows.zip "dist/ProjectColony-$TAG-windows.zip"
+          cp stage/ProjectColony.exe dist/ProjectColony.exe
+          SHA=$(sha256sum dist/ProjectColony.exe | cut -d' ' -f1 | tr 'A-F' 'a-f')
+          printf '%s' "$SHA" > dist/ProjectColony.exe.sha256
+          # Checks: sha file is exactly 64 lowercase hex chars with no newline, and matches the exported exe.
+          [ "$(wc -c < dist/ProjectColony.exe.sha256)" = "64" ] || { echo "::error::sha256 file is not 64 bytes"; exit 1; }
+          grep -qxE '[0-9a-f]{64}' dist/ProjectColony.exe.sha256 || { echo "::error::sha256 file is not lowercase hex"; exit 1; }
+          [ "$SHA" = "$(cat export_sha.txt)" ] || { echo "::error::packaged exe sha differs from EXPORT OK sha"; exit 1; }
+          # Checks: the zip holds exactly ProjectColony.exe + README.txt at its root, with a CRLF README.
+          7z l -slt dist/ProjectColony-windows.zip | tr -d '\r' | sed -n '/^----------$/,$ s/^Path = //p' | sort > zip_list.txt
+          printf 'ProjectColony.exe\nREADME.txt\n' | sort > want_list.txt
+          diff zip_list.txt want_list.txt || { echo "::error::zip contents wrong"; exit 1; }
+          [ "$(grep -c $'\r$' stage/README.txt)" = "$(wc -l < stage/README.txt)" ] || { echo "::error::README.txt is not CRLF"; exit 1; }
+          echo "$SHA" > sha_for_verify.txt
+          ls -la dist
+          sha256sum dist/*
+
+      - name: Upload release files as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ inputs.tag }}
+          path: |
+            dist/ProjectColony-windows.zip
+            dist/ProjectColony-${{ inputs.tag }}-windows.zip
+            dist/ProjectColony.exe
+            dist/ProjectColony.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-logs-${{ inputs.tag }}
+          path: |
+            smoke.log
+            build/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish GitHub release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          FILES=(dist/ProjectColony-windows.zip "dist/ProjectColony-$TAG-windows.zip" dist/ProjectColony.exe dist/ProjectColony.exe.sha256)
+          # Drafts included: the releases list shows drafts to a token with push access.
+          N=$(gh api "repos/$GH_REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .id" | wc -l)
+          echo "existing releases for $TAG: $N"
+          if [ "$N" -gt 1 ]; then echo "::error::more than one release has tag $TAG"; exit 1; fi
+          if [ "$N" = "1" ]; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "Project Colony $TAG" --target "$GITHUB_SHA" \
+              --notes-file tools/release_notes.md --draft=false --latest --prerelease=false
+          else
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" \
+              --title "Project Colony $TAG" --notes-file tools/release_notes.md --latest
+          fi
+
+      - name: Verify published release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "false" ] || { echo "::error::release is still a draft"; exit 1; }
+          for f in ProjectColony-windows.zip "ProjectColony-$TAG-windows.zip" ProjectColony.exe ProjectColony.exe.sha256; do
+            want=$(wc -c < "dist/$f" | tr -d ' ')
+            got=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"$f\") | .size")
+            echo "$f: local=$want release=${got:-missing}"
+            [ "$got" = "$want" ] || { echo "::error::asset $f missing or wrong size"; exit 1; }
+          done
+          rm -rf verify && mkdir verify
+          gh release download "$TAG" --pattern ProjectColony.exe.sha256 --dir verify
+          [ "$(cat verify/ProjectColony.exe.sha256)" = "$(cat sha_for_verify.txt)" ] || { echo "::error::downloaded .sha256 differs from the built exe sha"; exit 1; }
+          cmp verify/ProjectColony.exe.sha256 dist/ProjectColony.exe.sha256 || { echo "::error::downloaded .sha256 bytes differ"; exit 1; }
+          LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          echo "releases/latest = $LATEST"
+          [ "$LATEST" = "$TAG" ] || { echo "::error::releases/latest is $LATEST, not $TAG"; exit 1; }
+          echo "RELEASE OK $TAG $(cat sha_for_verify.txt)"
