@@ -1,0 +1,50 @@
+PROJECT COLONY v0.1.0 - early playtest build (Windows, 6 December 2026)
+=======================================================================
+
+This is an early test version. Expect bugs, rough edges and missing
+features. Your saves are kept when the game updates, but very early
+builds may now and then need you to start a new world.
+
+HOW TO START IT
+1. Unzip this folder anywhere (for example your Desktop).
+2. Double-click ProjectColony.exe.
+   Nothing to install.
+
+UPDATES
+The game works fine without internet. When you are online it checks
+for a newer version and shows an "Update" button. Click it to install
+the new version; your saves are kept.
+
+WINDOWS WILL PROBABLY WARN YOU
+The game isn't signed with a paid certificate, so Windows SmartScreen
+shows a blue box saying "Windows protected your PC". To run it:
+click "More info", then click "Run anyway". You only have to do this once.
+
+WHERE YOUR SAVES ARE
+Your worlds are saved here:
+  %APPDATA%\Godot\app_userdata\Project Colony\worlds\
+(paste that line into the File Explorer address bar to open it).
+Screenshots (F2) go to the "screenshots" folder next to it.
+Delete the "Project Colony" folder there to wipe everything.
+
+MAIN CONTROLS
+  WASD or arrow keys   walk
+  Left mouse (hold)    chop / mine / gather, attack creatures,
+                       take down your own building
+  Right mouse          place the building in your hand,
+                       or open a building you click on
+  E                    build menu (pick a building to hold)
+  Q                    empty your hand
+  1-9                  menu bar: Build, Command, Map, People, Tech,
+                       Economy, Trade, Army, More
+  V                    command mode (zoomed-out view, area tools)
+  M                    map
+  R                    tech tree
+  Left click / drag    select colonists; then right click to give orders
+  P                    pause      - and =   game speed
+  Ctrl + mouse wheel   zoom
+  F1                   hide the HUD    F2  screenshot
+  Esc                  close menus / pause menu (Save & Quit is there)
+The full list is in the game: press 9 (More), then Controls.
+
+Have fun, and tell Owen what broke!
