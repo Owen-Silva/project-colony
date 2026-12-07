@@ -1,0 +1,130 @@
+extends CanvasLayer
+## The updater's button (game/updater.gd owns the state). Its own CanvasLayer above the title and the HUD; shown only
+## once a newer version is known, then up until the player updates (no close button).
+##   Title screen: a small card in the bottom-right corner: "Update available: vX.Y.Z" + [Update now].
+##   In a world:   one compact [Update to vX.Y.Z] button in the bottom-left corner, above the menu bar.
+##   Downloading / installing: the same spot shows a label + progress bar. Failed: the error + [Retry]
+##   [Open download page].
+
+const GameTheme = preload("res://ui/game_theme.gd")
+const MENU_BAR_PATH = "res://ui/menu_bar.gd"     # read-only: reserve_px() = the bottom bar's height (if it has one)
+
+var updater                         # game/updater.gd
+var panel: PanelContainer
+var _label: Label
+var _bar: ProgressBar
+var _btn_update: Button
+var _btn_retry: Button
+var _btn_page: Button
+var _title_mode := true
+var _scale := 0
+var _menu_bar = null                # ui/menu_bar.gd when it has a static reserve_px(viewport_size)
+
+func _ready() -> void:
+	layer = 100
+	panel = PanelContainer.new()
+	panel.name = "UpdatePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(panel)
+	var box := VBoxContainer.new()
+	panel.add_child(box)
+	_label = Label.new()
+	box.add_child(_label)
+	_bar = ProgressBar.new()
+	_bar.min_value = 0.0
+	_bar.max_value = 100.0
+	_bar.show_percentage = false
+	box.add_child(_bar)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	_btn_update = _button(row, "Update now", func(): updater.start_update())
+	_btn_update.tooltip_text = "Saves your world, downloads the new version, then restarts the game"
+	_btn_retry = _button(row, "Retry", func(): updater.start_update())
+	_btn_page = _button(row, "Open download page", func(): updater.open_download_page())
+	if ResourceLoader.exists(MENU_BAR_PATH):
+		var mb = load(MENU_BAR_PATH)
+		if mb is Script:
+			for m in mb.get_script_method_list():
+				if m.name == "reserve_px":
+					_menu_bar = mb
+	updater.changed.connect(_refresh)
+	get_viewport().size_changed.connect(_layout)
+	_refresh()
+
+func _button(parent: Control, text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
+func _process(_delta: float) -> void:
+	var t: bool = updater.on_title()
+	if t != _title_mode:
+		_title_mode = t
+		_refresh()
+
+func _refresh() -> void:
+	var st: int = updater.state
+	panel.visible = st != updater.State.IDLE
+	if not panel.visible:
+		return
+	var v: String = "v" + String(updater.latest.get("version", "?"))
+	_label.visible = true
+	_bar.visible = false
+	_btn_update.visible = false
+	_btn_retry.visible = false
+	_btn_page.visible = false
+	if st == updater.State.AVAILABLE:
+		_btn_update.visible = true
+		if _title_mode:
+			_label.text = "Update available: " + v
+			_btn_update.text = "Update now"
+		else:
+			_label.visible = false
+			_btn_update.text = "Update to " + v
+	elif st == updater.State.DOWNLOADING:
+		_bar.visible = true
+		var p: float = updater.progress
+		if p >= 0.0:
+			_label.text = "Downloading %s  %d%%" % [v, int(p * 100.0)]
+			_bar.value = p * 100.0
+		else:
+			_label.text = "Downloading %s  %.1f MB" % [v, updater.downloaded_bytes / 1048576.0]
+			_bar.value = 0.0
+	elif st == updater.State.INSTALLING:
+		_label.text = "Installing %s..." % v
+	elif st == updater.State.FAILED:
+		_label.text = "Update failed: " + String(updater.error_text)
+		_btn_retry.visible = true
+		_btn_page.visible = true
+	_layout()
+
+func _layout() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var k := GameTheme.scale_for(vp)
+	if k != _scale:
+		_scale = k
+		panel.theme = GameTheme.get_theme(k)
+		_bar.custom_minimum_size = Vector2(110, 5) * k
+	# Anchored to its corner and growing away from it, so a longer text (progress, an error) or a later theme/font
+	# change resizes it in place instead of running off the screen.
+	var m := 6.0 * k
+	var lift := m
+	if not _title_mode and _menu_bar != null:
+		lift += float(_menu_bar.reserve_px(vp))   # in a world: bottom-left, just above the menu bar
+	if _title_mode:
+		panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)   # title: bottom-right
+		panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		panel.offset_left = -m
+		panel.offset_right = -m
+	else:
+		panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		panel.grow_horizontal = Control.GROW_DIRECTION_END
+		panel.offset_left = m
+		panel.offset_right = m
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	panel.offset_top = -lift
+	panel.offset_bottom = -lift
+	panel.reset_size()
