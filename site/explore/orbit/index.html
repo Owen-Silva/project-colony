@@ -97,8 +97,9 @@
     <i style="--c:var(--b11);--p:var(--b10)"></i>
     <i style="--c:var(--b12);--p:var(--b11)"></i>
   </div>
-  <div class="stars" aria-hidden="true" style="top:0;height:calc(var(--band) * 4);background:var(--stars-a) 0 0 / 192px 192px"></div>
-  <div class="stars" aria-hidden="true" style="top:calc(var(--band) * 4);height:calc(var(--band) * 2);background:var(--stars-b) 0 0 / 256px 224px"></div>
+  <div class="stars stars--top" aria-hidden="true"></div>
+  <div class="stars stars--side" aria-hidden="true"></div>
+  <div class="stars stars--thin" aria-hidden="true"></div>
 
   <div class="wrap">
     <div class="descent__intro">
@@ -173,7 +174,7 @@
       <div class="row__text">
         <span class="tag">Survive</span>
         <h3>Get through the cold nights</h3>
-        <p>Day turns to night, and the nights get cold. Storms roll in. Shelters keep your settlers warm, and campfires keep the night creature out of the light.</p>
+        <p>Day turns to night, and the nights get cold. Storms roll in. Shelters get your settlers through, and night creatures stay out of a campfire's light.</p>
       </div>
     </div>
 
@@ -314,24 +315,24 @@
     </div>
 
     <ol class="path">
-      <li class="panel notch stage stage--now">
+      <li class="panel stage stage--now">
         <div class="stage__top"><span class="tag tag--green">In the game now</span><span class="stage__n" aria-hidden="true">Ground</span></div>
         <h3>A town on one planet</h3>
         <p>Landing, survival, farms, industry, research and trade.</p>
       </li>
-      <li class="panel notch stage">
+      <li class="panel stage">
         <div class="stage__top"><span class="tag tag--amber">Planned</span><span class="stage__n" aria-hidden="true">Treetops</span></div>
         <h3>A full economy and government</h3>
       </li>
-      <li class="panel notch stage">
+      <li class="panel stage">
         <div class="stage__top"><span class="tag tag--amber">Planned</span><span class="stage__n" aria-hidden="true">Clouds</span></div>
         <h3>Civilizations with diplomacy, agreements and war</h3>
       </li>
-      <li class="panel notch stage">
+      <li class="panel stage">
         <div class="stage__top"><span class="tag tag--amber">Planned</span><span class="stage__n" aria-hidden="true">Upper sky</span></div>
         <h3>Army, navy and air force</h3>
       </li>
-      <li class="panel notch stage">
+      <li class="panel stage">
         <div class="stage__top"><span class="tag tag--amber">Planned</span><span class="stage__n" aria-hidden="true">Orbit</span></div>
         <h3>Space</h3>
         <p>Many planets, each with its own biomes. Star systems, and a galaxy map.</p>
@@ -456,7 +457,7 @@
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         Object.keys(links).forEach(function (k) { links[k].removeAttribute('aria-current'); });
-        var a = links[e.target.id] || (e.target.id === 'download' ? links.ahead : null);
+        var a = links[e.target.id];
         if (a) a.setAttribute('aria-current', 'location');
       });
     }, { rootMargin: '-45% 0px -54% 0px' });
