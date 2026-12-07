@@ -870,10 +870,9 @@ func _building_point(id: int):
 	return best
 
 func _open_build() -> bool:
-	var use_e: bool = int(acts.get("place", [0, 0])[0]) % 2 == 1   # alternate 1 and E
-	await qa.tap(KEY_E if use_e else KEY_1)
+	await qa.tap(KEY_E)   # lane buildmode: E = the full picker (1 = Build mode, its own docked picker)
 	if not await qa.until(func(): return main.inventory.is_open(), 1.5):
-		_anomaly("build", "%s did not open the Build picker" % ("E" if use_e else "1"), "HIGH")
+		_anomaly("build", "E did not open the Build picker", "HIGH")
 		return false
 	return true
 

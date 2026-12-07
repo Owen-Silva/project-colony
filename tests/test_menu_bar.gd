@@ -51,10 +51,11 @@ func _queued(m, type: String) -> Array:
 			out.append(c)
 	return out
 
-## Pick `kind` in the Build picker the way a player does: 1 opens it, a click on the tile holds it.
+## Pick `kind` in the Build picker the way a player does: E opens it, a click on the tile holds it.
+## (lane buildmode: 1 = Build mode with its docked picker; E keeps the full picker for the hand.)
 func _pick(m, kind: String) -> void:
 	if not m.inventory.is_open():
-		_tap(m, KEY_1)
+		_tap(m, KEY_E)
 	m.inventory._on_tile_input(_click(), kind)
 
 # --- registry (pure) ----------------------------------------------------------------------------------------
@@ -131,7 +132,7 @@ func test_registry_adapter_noop_when_lane_missing(t) -> void:
 ## Which screen each unlocked slot opens (index -> is-open check).
 func _screens(m) -> Dictionary:
 	return {
-		0: func(): return m.inventory.is_open(),
+		0: func(): return m.build_mode.is_active(),   # lane buildmode: 1 = Build mode
 		2: func(): return m.map_view.visible,
 		3: func(): return m.overview.is_open(),
 		4: func(): return m.tech_screen.is_open(),
@@ -184,8 +185,8 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	var m = _new_main(t)
 	var s = m.sim
 	t.check(m.build_kind == "" and m.recent.is_empty(), "a new game starts with an empty hand (%s)" % m.build_kind)
-	_tap(m, KEY_1)
-	t.check(m.inventory.is_open(), "1 did not open the Build picker")
+	_tap(m, KEY_E)   # lane buildmode: E = the full picker (1 = Build mode, tests/test_build_mode.gd)
+	t.check(m.inventory.is_open(), "E did not open the Build picker")
 	m.inventory._on_tile_input(_click(), "campfire")
 	t.check(m.build_kind == "campfire" and not m.inventory.is_open(), "a click on Campfire did not put it in hand and close the picker")
 	t.check(m.recent == ["campfire"], "picked building not first in the recent strip: %s" % [m.recent])
@@ -194,7 +195,7 @@ func scene_test_build_pick_hand_place_and_q(t) -> void:
 	if not Contract.is_unlocked(s, "smelter"):
 		_pick(m, "smelter")
 		t.check(m.build_kind == "campfire" and m.inventory.is_open(), "a locked smelter was picked")
-		_tap(m, KEY_1)
+		_tap(m, KEY_E)
 	# Right-click places it (within reach), as before.
 	m._process(0.0)                           # camera on the hero first (tile_to_screen reads it)
 	var h: Vector2i = s.hero_tile()
