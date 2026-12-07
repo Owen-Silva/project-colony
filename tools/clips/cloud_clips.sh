@@ -22,6 +22,21 @@ if [ "$what" = samples ]; then
 	exit 0
 fi
 
+if [ "$what" = sprites ]; then            # the code-drawn ArtSet as transparent 1x PNGs (headless)
+	$G --headless --path . -s tools/clips/sprites.gd -- --out=$OUT/samples/sprites 2>&1 | grep -E "CLIP|ERROR|SCRIPT" | head
+	exit 0
+fi
+
+if [ "$what" = playprobe ]; then          # one still every 2 s over 40 s per gameplay clip (pick timing + framing)
+	for clip in ${*:-day night map build}; do
+		timeout 1500 $G --path . --resolution 1280x720 --fixed-fps 30 --rendering-driver opengl3 \
+			-s tools/clips/play_rec.gd -- --no-title --seed=${SEED:-1} --out=$OUT/samples/probe --clip=$clip --start=2 --frames=1200 --every=60 2>&1 \
+			| grep -E "CLIP|BENCH|ERROR|SCRIPT" | head -40
+	done
+	ls $OUT/samples/probe/*
+	exit 0
+fi
+
 # plan.txt lines: kind name start seconds fade speed [extra args]
 #   kind = home|play; fade = crossfade seconds (0 = seamless by period: one extra frame recorded to check)
 while read -r kind name start secs fade speed extra; do
