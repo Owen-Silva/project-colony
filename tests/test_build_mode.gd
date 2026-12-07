@@ -456,3 +456,85 @@ func scene_test_road_row_drag(t) -> void:
 				laid += 1
 		t.check(laid == 4, "the run laid %d of 4 road tiles" % laid)
 	m.queue_free()
+
+# --- v0.1.2 review fixes (lane v012) ---------------------------------------------------------------------
+
+## Every dock row shows its whole name and cost: no label clips, each line fits the row's text column (art px, so
+## the same at 1280x720 and 1920x1080: the HUD is laid out on a 640x360 art canvas), and the rendered label (the
+## theme's pixel font in the tree) is no wider than that column, so the dock never grows past it either.
+func scene_test_dock_rows_show_full_cost(t) -> void:
+	var PixelFont = load("res://ui/theme/pixel_font.gd")
+	var GameTheme = load("res://ui/game_theme.gd")
+	var m = _new_main(t)
+	_tap(m, KEY_1)
+	_frames(m, 30)
+	var dock = m.build_mode.dock
+	var tw: int = int(dock._text_w)
+	var k: float = float(GameTheme.ui_scale)
+	var bad: Array = []
+	for id in dock.rows:
+		for l in (dock.rows[id] as Node).find_children("*", "Label", true, false):
+			var lab := l as Label
+			if lab.clip_text:
+				bad.append("%s '%s' clips" % [id, lab.text])
+				continue
+			for line in lab.text.split("\n"):
+				if PixelFont.text_width(line) > tw:
+					bad.append("%s line '%s' is %d art px (column %d)" % [id, line, PixelFont.text_width(line), tw])
+			if lab.get_minimum_size().x > tw * k + 0.5:
+				bad.append("%s '%s' renders %.0f px wide (column %.0f)" % [id, lab.text.replace("\n", " / "), lab.get_minimum_size().x, tw * k])
+	t.check(bad.is_empty(), "dock rows cut or overflow: %s" % [bad.slice(0, 6)])
+	m.queue_free()
+
+## Rows the colony can't pay for right now: cost in the missing colour (ColonyHud.WARN) and the row dimmed. They can
+## still be picked and placed, like on E's picker (a site waits for its materials; placement never checks stock).
+func scene_test_dock_unaffordable_rows_marked_and_still_place(t) -> void:
+	var WARN: Color = load("res://ui/colony_hud.gd").WARN
+	var m = _new_main(t)
+	for r in Defs.RES_COUNT:
+		m.sim.colony.stock[r] = 0
+	_enter(m, t)
+	var dock = m.build_mode.dock
+	dock.refresh(m.sim)
+	t.check(dock.has_method("is_short"), "the dock has no affordability state (is_short)")
+	if not dock.has_method("is_short"):
+		m.queue_free()
+		return
+	t.check(dock.is_short("campfire"), "campfire not marked unaffordable with an empty stock")
+	var cl: Label = dock._costs["campfire"]
+	t.check(cl.get_theme_color("font_color") == WARN, "unaffordable cost not in the missing colour: %s" % cl.get_theme_color("font_color"))
+	t.check((dock._bodies["campfire"] as Control).modulate.a < 1.0, "unaffordable row not dimmed")
+	_pick_row(m, "campfire")
+	t.check(m.build_kind == "campfire", "an unaffordable row could not be picked (hand '%s')" % m.build_kind)
+	var p := _spot(m, "campfire", 2, 10)
+	t.check(p.x >= 0, "no open campfire spot near the hero")
+	if p.x >= 0:
+		m.ghost_tile = p
+		var n0 := _queued(m, "place").size()
+		t.check(m.try_place() and _queued(m, "place").size() == n0 + 1, "an unaffordable site was not placed")
+	var cost: Array = Defs.BUILDINGS["campfire"].cost
+	for r in cost.size():
+		m.sim.colony.stock[r] = int(cost[r]) + 5
+	dock.refresh(m.sim)
+	t.check(not dock.is_short("campfire"), "campfire still marked unaffordable with the stock to pay")
+	t.check(cl.get_theme_color("font_color") != WARN and (dock._bodies["campfire"] as Control).modulate.a >= 1.0, "affordable row still red / dimmed")
+	m.queue_free()
+
+## "Not as the person": the hero's Health and Pack bars hide while Build mode is open (through HUD refreshes) and come
+## back on leaving; the rest of the HUD stays.
+func scene_test_hero_bars_hidden_in_build_mode(t) -> void:
+	var m = _new_main(t)
+	_frames(m, 20)
+	var hp: Control = m.hud_survival.hp_bar
+	var pk: Control = m.hud_colony.pack_box
+	t.check(hp.visible and pk.visible, "hero bars not shown before Build mode (health %s, pack %s)" % [hp.visible, pk.visible])
+	_tap(m, KEY_1)
+	_frames(m, 40)
+	t.check(m.build_mode.is_active(), "1 did not enter Build mode")
+	t.check(not hp.visible and not pk.visible, "hero bars shown in Build mode (health %s, pack %s)" % [hp.visible, pk.visible])
+	t.check(m.hud_colony.visible and m.hud_survival.visible and m.hud_colony._res_bar.visible, "Build mode hid the rest of the HUD")
+	_tap(m, KEY_ESCAPE)
+	t.check(not m.build_mode.is_active(), "Esc with an empty hand did not leave Build mode")
+	_frames(m, 20)
+	t.check(hp.visible and pk.visible, "hero bars not back after leaving (health %s, pack %s)" % [hp.visible, pk.visible])
+	m.queue_free()
