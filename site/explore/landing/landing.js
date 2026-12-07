@@ -161,6 +161,10 @@
     showTech(0);
   }
 
+  // ---- Top bar Download: the Mac zip on a Mac, the Windows zip everywhere else (both are in the hero) --
+  var dl = document.getElementById('bar-dl');
+  if (dl && /Macintosh/.test(navigator.userAgent)) dl.href = dl.dataset.mac;
+
   // ---- News feed filters ---------------------------------------------------------------------------
   var fbtns = [].slice.call(document.querySelectorAll('.filters .btn'));
   var rows = [].slice.call(document.querySelectorAll('.feed li'));
