@@ -30,11 +30,6 @@ const SIZES = [
   { name: 'zoom200-1280', width: 640, height: 400, dsf: 2, light: true },
 ];
 
-function lum([r, g, b]) {
-  const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-  return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-}
-function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
 
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -62,7 +57,8 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
     const sw = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (sw > 0) failures.push(`${s.name}: horizontal scroll of ${sw}px`);
     await page.screenshot({ path: path.join(OUT, `${s.name}-full.png`), fullPage: true });
-    console.log(`SHOT ${s.name} page height ${h}px, horizontal overflow ${sw}px`);
+    const lazy = await page.evaluate(() => [...document.querySelectorAll('video')].filter((v) => v.hasAttribute('data-loaded')).length);
+    console.log(`SHOT ${s.name} page height ${h}px, horizontal overflow ${sw}px, clips loaded after scroll ${lazy}`);
     if (s.light) { await ctx.close(); continue; }
 
     // ---- contrast: every visible text run, measured against the real pixels behind it ----
@@ -85,33 +81,48 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
       }
       return out;
     });
-    // hide text (and the fixed HUD for everything below it) to see the true background
+    // hide all text, capture the page once, and measure every run against the real pixels behind it
     await page.addStyleTag({ content: '*{color:transparent!important;text-shadow:none!important}' });
-    const results = [];
-    for (const r of runs) {
-      if (!r.fixed) await page.evaluate(() => { const h = document.querySelector('.hud'); if (h) h.style.visibility = 'hidden'; });
-      else await page.evaluate(() => { const h = document.querySelector('.hud'); if (h) h.style.visibility = ''; });
-      const clip = { x: Math.max(0, Math.floor(r.x)), y: Math.max(0, Math.floor(r.y)), width: Math.ceil(r.w), height: Math.ceil(r.h) };
-      const buf = await page.screenshot({ clip, fullPage: true });
-      const px = await page.evaluate(async (b64) => {
-        const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
-        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-        const g = c.getContext('2d'); g.drawImage(img, 0, 0);
-        const d = g.getImageData(0, 0, c.width, c.height).data; const a = [];
-        for (let i = 0; i < d.length; i += 4) a.push([d[i], d[i + 1], d[i + 2]]);
-        return a;
-      }, buf.toString('base64'));
-      const cs = px.map((p) => ratio(r.color, p)).sort((a, b) => a - b);
-      const p5 = cs[Math.floor(cs.length * 0.05)], med = cs[Math.floor(cs.length / 2)];
-      const need = r.size >= 24 ? 3 : 4.5;
-      results.push({ ...r, p5, med, need });
-      if (p5 < need) failures.push(`${s.name} contrast ${p5.toFixed(2)} (<${need}) "${r.text}"`);
-    }
+    await page.waitForTimeout(200);
+    const bg = await page.screenshot({ fullPage: true });
+    const results = await page.evaluate(async ({ b64, runs, dsf }) => {
+      const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+      const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      const L = (r, gg, b) => 0.2126 * lin(r) + 0.7152 * lin(gg) + 0.0722 * lin(b);
+      return runs.map((r) => {
+        const x = Math.max(0, Math.floor(r.x * dsf)), y = Math.max(0, Math.floor(r.y * dsf));
+        const w = Math.max(1, Math.min(c.width - x, Math.ceil(r.w * dsf))), h = Math.max(1, Math.min(c.height - y, Math.ceil(r.h * dsf)));
+        const d = g.getImageData(x, y, w, h).data;
+        const lt = L(r.color[0], r.color[1], r.color[2]); const cs = [];
+        for (let i = 0; i < d.length; i += 4) { const lb = L(d[i], d[i + 1], d[i + 2]); cs.push((Math.max(lt, lb) + 0.05) / (Math.min(lt, lb) + 0.05)); }
+        cs.sort((a, b) => a - b);
+        const p5 = cs[Math.floor(cs.length * 0.05)], med = cs[Math.floor(cs.length / 2)];
+        return { ...r, p5, med, need: r.size >= 24 ? 3 : 4.5 };
+      });
+    }, { b64: bg.toString('base64'), runs, dsf: s.dsf });
+    results.forEach((r) => { if (r.p5 < r.need) failures.push(`${s.name} contrast ${r.p5.toFixed(2)} (<${r.need}) "${r.text}"`); });
     results.sort((a, b) => a.p5 - b.p5);
     const lines = results.map((r) => `${r.p5.toFixed(2)}\t${r.med.toFixed(2)}\t${r.size}px\t${r.text}`);
     fs.writeFileSync(path.join(OUT, `${s.name}-contrast.tsv`), 'p5\tmedian\tsize\ttext\n' + lines.join('\n') + '\n');
     console.log(`CONTRAST ${s.name}: ${results.length} text runs, lowest p5 ${results[0].p5.toFixed(2)} ("${results[0].text}")`);
     console.log(lines.slice(0, 8).map((l) => '  ' + l).join('\n'));
+    await ctx.close();
+  }
+  // reduced motion: posters only, no clip may load or play
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    const page = await ctx.newPage();
+    await page.goto(base + PAGE, { waitUntil: 'load' });
+    const h = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < h; y += 600) { await page.evaluate((yy) => window.scrollTo(0, yy), y); await page.waitForTimeout(80); }
+    const st = await page.evaluate(() => [...document.querySelectorAll('video')].map((v) => ({ src: v.currentSrc, paused: v.paused })));
+    const bad = st.filter((v) => v.src || !v.paused).length;
+    console.log(`REDUCED-MOTION ${st.length} videos, ${bad} loaded or playing`);
+    if (bad) failures.push(`reduced motion: ${bad} video(s) loaded or playing`);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: path.join(OUT, 'reduced-1280-fold.png') });
     await ctx.close();
   }
   await browser.close();
