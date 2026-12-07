@@ -488,6 +488,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .row, .row--flip { grid-template-columns: minmax(0, 688px); }
   .row--flip .frame { order: 0; }
   .frame video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  .frame { width: round(down, 100%, 16px); }   /* 16:9 of a multiple of 16 = whole-pixel height */
   .cards { width: auto; max-width: 560px; margin-left: 0; }
   .chains ul, .today ul, .notes { grid-template-columns: 1fr; }
   .hero__panel { width: auto; max-width: 544px; }
@@ -521,7 +522,7 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .hero { display: block; min-height: 0; }
   .hero__video {
     position: relative; inset: auto; display: block;
-    width: 100%; height: 80vw;
+    width: 100%; height: round(down, 80vw, 4px);   /* whole pixels, so everything below stays on the grid */
     object-position: calc(50% - 21.5vw) 50%;   /* the planet's centre sits 15.1% of the clip's width (142vw) right of its centre */
   }
   .hero .wrap { padding-top: 0; padding-bottom: var(--u6); margin-top: calc(-1 * var(--u8)); }
