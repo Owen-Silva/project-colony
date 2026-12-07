@@ -38,7 +38,8 @@ async function scrollAll(page) {
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/explore/timelapse/`;
-  const browser = await chromium.launch();
+  // keep scrollbars so the page's custom pixel scrollbar shows in the shots
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   const report = [];
   const runs = [
     { name: '1280', w: 1280, h: 800 },
@@ -56,6 +57,17 @@ async function scrollAll(page) {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(500);
     if (!r.reduced) await page.screenshot({ path: path.join(OUT, `${r.name}-fold.png`) });
+    if (r.name === '1280') {
+      // catch the growth animation mid-way: jump so stop 03 enters the viewport, shoot during the reveal
+      const y = await page.evaluate(() => document.querySelectorAll('.stop')[2].getBoundingClientRect().top + window.scrollY - 420);
+      await page.evaluate(v => window.scrollTo(0, v), y);
+      await page.waitForTimeout(380);
+      await page.screenshot({ path: path.join(OUT, '1280-reveal-a.png') });
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: path.join(OUT, '1280-reveal-b.png') });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(300);
+    }
     await scrollAll(page);
     // full page shot without the fixed bar overlapping
     await page.addStyleTag({ content: '.bar{display:none!important}' });
