@@ -194,23 +194,30 @@ a { color: inherit; }
 .cta-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin: 0 0 var(--s3) calc(var(--px) * -1); }
 .fine { margin: 0; color: var(--ink-soft); }
 
-/* the road leaves the valley */
+/* a map-label pointing down to the road */
 .hero__follow {
-  position: absolute; left: 50%; bottom: 0; margin-left: calc(var(--road-w) / -2);
-  width: var(--road-w); height: 112px;
-  display: flex; justify-content: center;
-  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
-  text-decoration: none;
-}
-.hero__follow span {
-  position: absolute; top: 0; white-space: nowrap;
-  padding: 0 var(--s2);
+  position: absolute; left: 0; right: 0; bottom: var(--s5);
+  width: max-content; margin: 0 auto;
+  display: flex; align-items: center; gap: var(--s3);
+  padding: var(--s1) var(--s4) var(--s1) var(--s3);
   background: var(--ink); color: var(--paper);
-  box-shadow: 0 0 0 var(--px) var(--paper);
+  text-decoration: none;
+  box-shadow: 0 0 0 var(--px) var(--paper), var(--px) calc(var(--px) * 3) 0 0 var(--shadow);
 }
+.hero__follow::before {
+  content: ""; width: 14px; height: 16px; flex: none;
+  background:
+    linear-gradient(var(--fire-500) 0 0) 4px 0 / 6px 8px no-repeat,
+    linear-gradient(var(--fire-500) 0 0) 0 8px / 14px 2px no-repeat,
+    linear-gradient(var(--fire-500) 0 0) 2px 10px / 10px 2px no-repeat,
+    linear-gradient(var(--fire-500) 0 0) 4px 12px / 6px 2px no-repeat,
+    linear-gradient(var(--fire-500) 0 0) 6px 14px / 2px 2px no-repeat;
+}
+@media (hover: hover) { .hero__follow:hover { background: var(--forest-900); } }
 
 /* ================= the map ================= */
 .map {
+  overflow-x: clip;
   background: var(--grass-500) var(--tile-grass) 0 0 / 64px 64px repeat;
   padding-bottom: var(--s9);
 }
@@ -365,25 +372,33 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .fog {
   grid-column: 2; grid-row: 1;
   position: relative;
-  padding: var(--s8) var(--s7) var(--s9) var(--s9);
+  --fog-pad: var(--s9);
+  padding: var(--s8) var(--s7) var(--s9) var(--fog-pad);
+}
+/* the fog sheet: dithered edges where it meets explored land, solid parchment inside (the game's unexplored map) */
+.fog__sheet {
+  position: absolute; z-index: 0;
+  left: 0; top: 0; bottom: 0; right: calc((var(--wrap) - 100vw) / 2);
   background:
     var(--fog-edge-l) 0 0 / 96px 16px repeat-y,
-    var(--fog-edge-t) 0 0 / 16px 96px repeat-x,
-    var(--fog-solid) 96px 96px / 32px 32px;
-  background-clip: border-box;
+    var(--fog-edge-t) 0 0 / 16px 96px repeat-x;
 }
-.fog::before {
-  /* solid fog fills everything past the dithered edges */
-  content: ""; position: absolute; z-index: 0;
-  left: 96px; top: 96px; right: 0; bottom: 0;
-  background: var(--fog-solid) 0 0 / 32px 32px;
-}
-.fog > * { position: relative; z-index: 1; }
+.fog__sheet::before, .fog__sheet::after { content: ""; position: absolute; left: 96px; right: 0; }
+.fog__sheet::before { top: 96px; bottom: 96px; background: var(--fog-solid) 0 0 / 32px 32px; }
+.fog__sheet::after { bottom: 0; height: 96px; background: var(--fog-edge-b) 0 0 / 16px 96px repeat-x; }
+.fog > :not(.fog__sheet) { position: relative; z-index: 1; }
 .fog__head { max-width: 620px; margin-left: var(--s8); padding-top: var(--s8); }
 .fog__head p:last-child { color: var(--ink-soft); margin: 0; }
 
 .regions { list-style: none; margin: var(--s8) 0 0; padding: 0; display: grid; gap: var(--s7); }
-.region { margin-left: var(--rx, 0); max-width: 460px; }
+.region { position: relative; margin-left: var(--rx, 0); max-width: 460px; }
+/* an unwalked trail leads off the road toward each planned region */
+.region::before {
+  content: ""; position: absolute; top: 16px; right: calc(100% + var(--s4));
+  width: calc(var(--rx, 0px) + var(--fog-pad) - var(--s4));
+  height: var(--px);
+  background: repeating-linear-gradient(90deg, var(--dirt-700) 0 8px, transparent 8px 16px);
+}
 .region h3 {
   margin: 0 0 var(--s1);
   font-size: var(--t-md); line-height: 36px;
@@ -404,7 +419,7 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   position: relative;
   max-width: var(--wrap); margin: 0 auto;
   display: grid; grid-template-columns: var(--road-w) 1fr 2fr; column-gap: 0;
-  align-items: end;
+  align-items: center;
 }
 .camp::before {
   /* the road's dead end */
@@ -412,13 +427,12 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
   box-shadow: inset 0 calc(var(--px) * -2) 0 0 var(--dirt-700);
 }
-.camp__ground { grid-column: 2; grid-row: 1; position: relative; height: 260px; }
+.camp__ground { grid-column: 2; grid-row: 1; position: relative; height: 240px; margin-top: var(--s8); }
 .camp__ground .spr { position: absolute; left: calc(var(--x) + 40px); bottom: var(--y); filter: drop-shadow(var(--px) var(--px) 0 var(--shadow)); }
 .here-pin {
-  position: absolute; left: 112px; bottom: 150px;
-  width: 24px; height: 24px; background: var(--fire-500);
-  box-shadow: 0 0 0 var(--px) var(--ink);
+  display: none;
 }
+.x-mark { position: absolute; left: 152px; bottom: 140px; filter: drop-shadow(var(--px) var(--px) 0 var(--shadow)); }
 .camp__panel { grid-column: 3; grid-row: 1; padding: var(--s7) var(--s7) var(--s6); margin-top: var(--s8); }
 .camp__panel h2 { font-size: var(--t-xl); line-height: 63px; }
 .camp__lead { margin: 0 0 var(--s5); font-size: var(--t-md); line-height: 36px; }
@@ -455,13 +469,14 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   .stop, .stop--flip { grid-template-columns: minmax(0, 1fr); row-gap: var(--s6); }
   .stop .stop__card, .stop--flip .stop__card { grid-column: 1; grid-row: 1; }
   .stop .plot, .stop--flip .plot, .stop .clip--map { grid-column: 1; grid-row: 2; max-width: 528px; width: 100%; }
-  .stop__pin { position: absolute; left: calc(var(--road-w) * -1 - var(--s4)); width: var(--road-w); top: var(--s8); margin: 0; font-size: var(--t-sm); }
+  .stop__pin { grid-column: auto; grid-row: auto; position: absolute; left: calc(var(--road-w) * -1 - var(--s4)); width: var(--road-w); top: var(--s8); margin: 0; font-size: var(--t-sm); }
   .frontier::before, .frontier::after, .frontier__road::before, .frontier__road::after { display: none; }
   .frontier__road { margin-top: 0; }
   .frontier { padding-top: 0; }
-  .fog { padding: var(--s7) var(--s5) var(--s8) calc(96px + var(--s4)); }
+  .fog { --fog-pad: calc(96px + var(--s4)); padding: var(--s7) var(--s5) var(--s8) var(--fog-pad); }
   .fog__head { margin-left: 0; padding-top: var(--s8); }
   .region { margin-left: 0; }
+  .fog__sheet { right: calc(var(--s4) * -1); }
   .camp { grid-template-columns: var(--road-w) 1fr; }
   .camp__ground { grid-column: 2; grid-row: 1; }
   .camp__panel { grid-column: 2; grid-row: 2; margin-top: 0; }
@@ -471,8 +486,9 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 
 @media (prefers-reduced-motion: no-preference) {
   html.js .stop::after {
-    content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
-    background: linear-gradient(var(--fog) 0 0);
+    content: ""; position: absolute; z-index: 3; pointer-events: none;
+    top: 0; bottom: 0; left: calc(50% - 50vw); right: calc(50% - 50vw);
+    background: var(--fog-5) 0 0 / 16px 16px;
   }
   html.js .stop.is-seen::after { animation: unfog 900ms linear forwards; }
   html.js .stop .plot .spr { clip-path: inset(100% -8px 0 0); }
@@ -483,11 +499,10 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   .plot .spr:nth-of-type(5) { --i: 4; }
 }
 @keyframes unfog {
-  0%, 15%  { background: linear-gradient(var(--fog) 0 0); }
-  16%, 31% { background: var(--fog-5) 0 0 / 16px 16px; }
-  32%, 47% { background: var(--fog-4) 0 0 / 16px 16px; }
-  48%, 63% { background: var(--fog-3) 0 0 / 16px 16px; }
-  64%, 79% { background: var(--fog-2) 0 0 / 16px 16px; }
+  0%, 19%  { background: var(--fog-5) 0 0 / 16px 16px; }
+  20%, 39% { background: var(--fog-4) 0 0 / 16px 16px; }
+  40%, 59% { background: var(--fog-3) 0 0 / 16px 16px; }
+  60%, 79% { background: var(--fog-2) 0 0 / 16px 16px; }
   80%, 99% { background: var(--fog-1) 0 0 / 16px 16px; }
   100%     { background: none; visibility: hidden; }
 }

@@ -76,8 +76,11 @@ async function scrollAll(page) {
           const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
           if (el.closest('.skip')) continue;
           let bg = null, n = el;
-          if (el.closest('.fog')) bg = { rgb: [235, 217, 169], a: 1, note: 'fog parchment' };
-          while (!bg && n) { const b = parse(getComputedStyle(n).backgroundColor); if (b && b.a >= 1) { bg = b; break; } n = n.parentElement; }
+          while (!bg && n) {
+            // text inside the fog sits on its solid parchment sheet (a tiled image, so it has no background-color)
+            if (n.classList && n.classList.contains('fog')) { bg = { rgb: [235, 217, 169], a: 1, note: 'fog parchment' }; break; }
+            const b = parse(getComputedStyle(n).backgroundColor); if (b && b.a >= 1) { bg = b; break; } n = n.parentElement;
+          }
           out.push({ text: t.textContent.trim().slice(0, 40), fg: parse(cs.color).rgb, bg: bg ? bg.rgb : null, size: parseFloat(cs.fontSize), note: bg && bg.note || '' });
         }
         return out;
