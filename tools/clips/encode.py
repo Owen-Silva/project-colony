@@ -79,11 +79,27 @@ def fit(ext, crfs, args, cap):
     return c, size
 
 
-wc, ws = fit("webm", [26, 30, 34, 38, 42, 46, 50],
-             lambda c: ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", str(c), "-pix_fmt", "yuv420p", "-row-mt", "1",
-                        "-deadline", "good", "-cpu-used", "1", "-g", str(N), "-an"], webm_max)
+def vp9(c, extra):
+    return ["-c:v", "libvpx-vp9", "-crf", str(c), "-pix_fmt", "yuv420p", "-row-mt", "1", "-deadline", "good",
+            "-g", str(N), "-an", *extra]
+
+
+# webm: constant quality (crf 30) if it fits; else two-pass constrained quality at the budget's bitrate
+target = int(webm_max * 8 * 0.93 / secs)
+wc, ws = fit("webm", [30], lambda c: vp9(c, ["-b:v", "0", "-cpu-used", "2"]), webm_max)
+if ws > webm_max:
+    for k in (1.0, 0.85, 0.7):
+        tb = int(target * k)
+        log = base + ".vp9log"
+        ff("-i", lossless, *vp9(30, ["-b:v", str(tb), "-cpu-used", "4", "-pass", "1", "-passlogfile", log, "-f", "webm"]), "/dev/null")
+        ff("-i", lossless, *vp9(30, ["-b:v", str(tb), "-cpu-used", "2", "-pass", "2", "-passlogfile", log]), base + ".webm")
+        ws = os.path.getsize(base + ".webm")
+        wc = f"30 + 2-pass cap {tb // 1000} kb/s"
+        if ws <= webm_max:
+            break
 mc, ms = fit("mp4", [18, 21, 24, 27, 30, 33, 36],
-             lambda c: ["-c:v", "libx264", "-preset", "veryslow", "-tune", "animation", "-crf", str(c), "-pix_fmt", "yuv420p",
+             lambda c: ["-c:v", "libx264", "-preset", "slow", "-tune", "animation", "-crf", str(c), "-pix_fmt", "yuv420p",
+                        "-maxrate", str(int(mp4_max * 8 * 0.93 / secs)), "-bufsize", str(int(mp4_max * 8 * 0.93 / secs) * 2),
                         "-profile:v", "high", "-movflags", "+faststart", "-an"], mp4_max)
 for ext, c, s, cap in (("webm", wc, ws, webm_max), ("mp4", mc, ms, mp4_max)):
     p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,nb_frames,codec_name,pix_fmt:format=duration",
