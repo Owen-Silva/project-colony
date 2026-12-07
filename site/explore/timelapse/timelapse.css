@@ -54,6 +54,8 @@
 
   --wrap: 1152px;
   --road-w: 96px;
+  --road-tile: 96px 64px;    /* vertical road tile, 2px per art pixel */
+  --road-tile-h: 64px 96px;  /* horizontal road tile */
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -168,14 +170,14 @@ a { color: inherit; }
 /* ================= hero ================= */
 .hero {
   position: relative;
-  height: 100vh; height: 100dvh;
-  min-height: 640px; max-height: 960px;
+  min-height: 100vh; min-height: min(100dvh, 960px);
+  display: flex; flex-direction: column;
   overflow: hidden;
   background: var(--forest-900) url("../../assets/clips/home-timelapse.jpg") center / cover no-repeat;
 }
 .hero__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .hero__inner {
-  position: relative; height: 100%;
+  position: relative; flex: 1; width: 100%;
   max-width: calc(var(--wrap) + 2 * var(--s6)); margin: 0 auto;
   padding: var(--s7) var(--s6) var(--s10);
   display: flex; align-items: center; justify-content: flex-end;
@@ -194,10 +196,10 @@ a { color: inherit; }
 
 /* the road leaves the valley */
 .hero__follow {
-  position: absolute; left: 50%; bottom: 0; margin-left: -48px;
+  position: absolute; left: 50%; bottom: 0; margin-left: calc(var(--road-w) / -2);
   width: var(--road-w); height: 112px;
   display: flex; justify-content: center;
-  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
   text-decoration: none;
 }
 .hero__follow span {
@@ -222,8 +224,8 @@ a { color: inherit; }
   padding: var(--s9) 0 var(--s6);
 }
 .intro::before {
-  content: ""; position: absolute; top: 0; bottom: 0; left: 50%; margin-left: -48px; width: var(--road-w);
-  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  content: ""; position: absolute; top: 0; bottom: 0; left: 50%; margin-left: calc(var(--road-w) / -2); width: var(--road-w);
+  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
 }
 .intro__text { grid-column: 1; padding: var(--s6); }
 .intro__key { grid-column: 3; justify-self: start; padding: var(--s5) var(--s6); margin-top: var(--s9); }
@@ -240,8 +242,8 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 /* stops along the road */
 .stops-wrap { position: relative; max-width: var(--wrap); margin: 0 auto; }
 .road {
-  position: absolute; top: 0; bottom: 0; left: 50%; margin-left: -48px; width: var(--road-w);
-  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  position: absolute; top: 0; bottom: 0; left: 50%; margin-left: calc(var(--road-w) / -2); width: var(--road-w);
+  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
 }
 .walker {
   position: sticky; top: calc(50vh - 33px);
@@ -337,7 +339,7 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .frontier::before {
   content: ""; position: absolute; top: 0; left: 0;
   width: calc(50% + 48px); height: var(--road-w);
-  background: var(--tile-road-h) 0 0 / 64px 96px repeat-x;
+  background: var(--tile-road-h) 0 0 / var(--road-tile-h) repeat-x;
 }
 .frontier::after {
   /* outer corner at the east end of the bend: edge line + patch over the crossing edge */
@@ -348,7 +350,7 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
   grid-column: 1; grid-row: 1 / span 2;
   position: relative;
   margin-top: calc(var(--s9) * -1);
-  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
 }
 .frontier__road::before {
   /* west bend: hide the bend's bottom edge where the road turns south, and add the west edge */
@@ -407,7 +409,7 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .camp::before {
   /* the road's dead end */
   content: ""; grid-column: 1; grid-row: 1; align-self: stretch;
-  background: var(--tile-road-v) 0 0 / 96px 64px repeat-y;
+  background: var(--tile-road-v) 0 0 / var(--road-tile) repeat-y;
   box-shadow: inset 0 calc(var(--px) * -2) 0 0 var(--dirt-700);
 }
 .camp__ground { grid-column: 2; grid-row: 1; position: relative; height: 260px; }
@@ -437,6 +439,36 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .foot p { margin: 0; }
 
 /* ================= growth: fog clears, buildings go up ================= */
+/* ================= narrow windows (200% zoom on a laptop): one column, road on the left ================= */
+@media (max-width: 1199px) {
+  :root { --road-w: 48px; --road-tile: 48px 32px; --road-tile-h: 32px 48px; }
+  .hero__inner { justify-content: center; padding: var(--s7) var(--s5) var(--s10); }
+  .hero__panel { width: auto; max-width: 476px; }
+  .intro, .stops-wrap, .frontier, .camp { margin: 0 var(--s4); }
+  .intro { grid-template-columns: var(--road-w) 1fr; column-gap: var(--s4); padding-top: var(--s7); }
+  .intro::before { left: 0; margin-left: 0; }
+  .intro__text, .intro__key { grid-column: 2; }
+  .intro__key { margin-top: var(--s5); }
+  .hero__follow { left: var(--s4); margin-left: 0; }
+  .road { left: 0; margin-left: 0; }
+  .stops { padding-left: calc(var(--road-w) + var(--s4)); }
+  .stop, .stop--flip { grid-template-columns: minmax(0, 1fr); row-gap: var(--s6); }
+  .stop .stop__card, .stop--flip .stop__card { grid-column: 1; grid-row: 1; }
+  .stop .plot, .stop--flip .plot, .stop .clip--map { grid-column: 1; grid-row: 2; max-width: 528px; width: 100%; }
+  .stop__pin { position: absolute; left: calc(var(--road-w) * -1 - var(--s4)); width: var(--road-w); top: var(--s8); margin: 0; font-size: var(--t-sm); }
+  .frontier::before, .frontier::after, .frontier__road::before, .frontier__road::after { display: none; }
+  .frontier__road { margin-top: 0; }
+  .frontier { padding-top: 0; }
+  .fog { padding: var(--s7) var(--s5) var(--s8) calc(96px + var(--s4)); }
+  .fog__head { margin-left: 0; padding-top: var(--s8); }
+  .region { margin-left: 0; }
+  .camp { grid-template-columns: var(--road-w) 1fr; }
+  .camp__ground { grid-column: 2; grid-row: 1; }
+  .camp__panel { grid-column: 2; grid-row: 2; margin-top: 0; }
+  .camp::before { grid-row: 1 / span 2; }
+  .camp__panel h2 { font-size: var(--t-lg); line-height: 45px; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html.js .stop::after {
     content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none;
