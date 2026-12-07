@@ -571,9 +571,9 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   :root { --band: 80px; --hud: 56px; }
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }   /* no mobile font boosting: keep the 9px grid */
   .wrap { padding: 0 var(--u4); }
-  .hud .wrap { gap: var(--u4); }
+  .hud .wrap { gap: var(--u2); }   /* the button sits right (margin-left: auto); this is only the minimum */
   .hud__mark { font-size: var(--t-1); line-height: var(--l-1); gap: var(--u); white-space: nowrap; }   /* the 48px emblem is the tap height */
-  .hud .btn--sm { padding: var(--u2) var(--u3) var(--u4); }
+  .hud .btn--sm { padding: var(--u2) var(--u3) var(--u4); white-space: nowrap; }
 
   /* hero: the planet on top (framed on its centre, ship in view), the panel under it */
   .hero { display: block; min-height: 0; }
