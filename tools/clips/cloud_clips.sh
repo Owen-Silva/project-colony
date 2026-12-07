@@ -34,7 +34,7 @@ while read -r kind name start secs fade speed extra; do
 	t0=$(date +%s)
 	if [ "$kind" = home ]; then
 		timeout 3000 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
-			-s tools/clips/home_rec.gd -- --out=$RAW --design=$name --mode=record --start=$start --frames=$FR --speed=$speed 2>&1 \
+			-s tools/clips/home_rec.gd -- --out=$RAW --design=$name --mode=record --start=$start --frames=$FR --speed=$speed $extra 2>&1 \
 			| grep -E "CLIP|ERROR|SCRIPT" | head -40
 		SRC=$RAW/$name; BASE=home-$name; W=1920; H=1080; WEBM_MAX=4000000; MP4_MAX=6000000
 	else

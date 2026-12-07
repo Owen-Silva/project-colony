@@ -8,7 +8,9 @@ extends SceneTree
 ##     DIR/sample_<id>_<k>.png at k/n of the design's loop.
 ##   ... --mode=record --start=<s> --frames=<N> [--speed=<x>]
 ##     DIR/<id>/f00000.png .. f<N-1>.png from loop time <s>, at <x> times the design's own speed
-##     (only timelapse has a speed knob: its `time_scale`). Then quits.
+##     (timelapse: its own `time_scale` knob; others: the loop clock is set each frame). Then quits.
+##   --hold=<u>   valley_dawn only: hold its camera where it is at loop phase u while the valley lives on
+##                (its camera pans the whole valley over 150 s; a cross-fade over a pan would double the image).
 
 const DESIGNS := "res://ui/home/designs/%s/design.tscn"
 ## Full loop of each design in seconds (its own constant; landing_day = master loop = landing x clouds).
@@ -26,6 +28,7 @@ var n_samples := 8
 var start := 0.0
 var frames := 0
 var speed := 1.0
+var hold := -1.0
 var d: Node
 
 func _initialize() -> void:
@@ -40,6 +43,7 @@ func _initialize() -> void:
 			"start": start = float(v)
 			"frames": frames = int(v)
 			"speed": speed = float(v)
+			"hold": hold = float(v)
 	DirAccess.make_dir_recursive_absolute(out)
 	d = load(DESIGNS % id).instantiate()
 	d.set("planet_name", "Veyra")
@@ -65,6 +69,20 @@ func _hide_buttons(n: Node) -> void:
 			c.visible = false
 		else:
 			_hide_buttons(c)
+
+## Runs after the design's _process (higher priority value): puts valley_dawn's camera back at phase `u`,
+## the same integer-art-px math as its _apply().
+class CamHold extends Node:
+	var d: Node
+	var u := 0.0
+	func _process(_delta: float) -> void:
+		var VW = load("res://ui/home/designs/valley_dawn/valley_world.gd")
+		var k := float(d.get("ui_scale"))
+		var half: Vector2 = d.size / k / 2.0
+		var tl: Vector2 = VW.cam_center(u) - half - Vector2.ONE
+		var itl := tl.floor()
+		d.get("_vp").canvas_transform = Transform2D(0.0, -itl)
+		d.get("_view").position = (-(tl - itl) * k).round()
 
 func _set_time(t: float) -> void:
 	if id == "landing_day":
@@ -103,10 +121,20 @@ func _run() -> void:
 	else:
 		var dir := out.path_join(id)
 		DirAccess.make_dir_recursive_absolute(dir)
+		if hold >= 0.0:
+			var h := CamHold.new()
+			h.d = d
+			h.u = hold
+			h.process_priority = 100000
+			root.add_child(h)
+		var clock := speed != 1.0 and id != "timelapse"
 		_set_time(start)
 		await _frames(1)
+		var step := speed / 30.0
 		var t0 := Time.get_ticks_msec()
 		for i in frames:
+			if clock:                       # this frame shows start + i * speed / 30 (the design adds 1/30 itself)
+				_set_time(fposmod(start + i * step - 1.0 / 30.0, loop))
 			_hide_menu()
 			await _shot(dir.path_join("f%05d.png" % i))
 			if i % 150 == 0:

@@ -1,0 +1,17 @@
+# kind name start seconds fade speed [extra args]   (read by cloud_clips.sh; seconds/fade in clip seconds)
+# Home designs, 1920x1080. Each design's own loop is 54-240 s, so a 16-20 s window is cut from it:
+#   valley_dawn  camera held on the camp (--hold=0.25, where the loop's own pan passes it); 18.73 s = 562 frames
+#                = one water-fetching trip (8 per 150 s loop); smoke, birds, warmth cross-fade.
+#   night_camp   static camp; 16 s = 96 s loop / 6; 1.5 s cross-fade.
+#   from_orbit   6x its own clock: 240 s loop -> globe turn + ship orbit every 20 s (both periodic at 20 s);
+#                only the slow sun swing and shader time cross-fade (1 s).
+#   landing_day  one landing cycle, 19 s (TL.LOOP); only the 76 s cloud drift cross-fades (1.5 s).
+#   storm_ridge  t = 58..76 s of the 72 s loop: heavy rain, bolts at 4.1 s and 15.4 s, a sheet flash at 9.3 s;
+#                no strike inside the cross-fade (2 s).
+#   timelapse    its own time_scale 3: the whole 54 s timelapse in 18 s; 1 s cross-fade for shader time only.
+home valley_dawn 37.5 18.7333 1.5 1 --hold=0.25
+home night_camp 0 16 1.5 1
+home from_orbit 0 20 1 6
+home landing_day 0 19 1.5 1
+home storm_ridge 58 18 2 1
+home timelapse 0 18 1 3
