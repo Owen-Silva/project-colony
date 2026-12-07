@@ -262,7 +262,8 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .sw { flex: none; width: 32px; height: 32px; box-shadow: 0 0 0 var(--px) var(--ink); }
 .sw--road { background: var(--tile-road-v) -32px 0 / 96px 64px; }
 .sw--fog { background: var(--grass-500) var(--fog-3) 0 0 / 16px 16px; }
-.sw--here { background: var(--fire-500); }
+.sw--here { display: grid; place-items: center; background: var(--grass-500); }
+.sw-x { display: block; }
 
 /* stops along the road */
 .stops-wrap { position: relative; max-width: var(--wrap); margin: 0 auto; }
@@ -452,6 +453,10 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .here-pin {
   display: none;
 }
+.here-tag {
+  position: absolute; left: 94px; bottom: 192px; white-space: nowrap;
+  padding: 0 var(--s2); background: var(--ink); color: var(--paper);
+}
 .x-mark { position: absolute; left: 152px; bottom: 140px; filter: drop-shadow(var(--px) var(--px) 0 var(--shadow)); }
 .camp__panel { grid-column: 3; grid-row: 1; padding: var(--s7) var(--s7) var(--s6); margin-top: var(--s8); }
 .camp__panel h2 { font-size: var(--t-xl); line-height: 63px; }
@@ -462,6 +467,11 @@ h2 { margin: 0 0 var(--s4); font-size: var(--t-lg); line-height: 45px; }
 .facts b { font-weight: 400; color: var(--grass-700); }
 .camp__links { margin: 0; }
 .camp__links a { padding: var(--s1) 0; }
+@media (hover: hover) {
+  .camp__links a:hover, .foot a:hover { background: var(--ink); color: var(--paper); text-decoration: none; }
+  .foot a:hover { background: var(--paper); color: var(--ink); }
+  .bar__name:hover { color: var(--fire-300); }
+}
 
 /* ================= footer ================= */
 .foot {
