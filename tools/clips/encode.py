@@ -86,7 +86,10 @@ def vp9(c, extra):
 
 # webm: constant quality (crf 30) if it fits; else two-pass constrained quality at the budget's bitrate
 target = int(webm_max * 8 * 0.93 / secs)
-wc, ws = fit("webm", [30], lambda c: vp9(c, ["-b:v", "0", "-cpu-used", "2"]), webm_max)
+# CRF ladders (env, lowest = sharpest first): the lowest CRF that fits the budget wins
+WEBM_CRFS = [int(x) for x in os.environ.get("WEBM_CRFS", "30").split()]
+MP4_CRFS = [int(x) for x in os.environ.get("MP4_CRFS", "18 21 24 27 30 33 36").split()]
+wc, ws = fit("webm", WEBM_CRFS, lambda c: vp9(c, ["-b:v", "0", "-cpu-used", "2"]), webm_max)
 if ws > webm_max:
     for k in (1.0, 0.85, 0.7):
         tb = int(target * k)
@@ -97,7 +100,7 @@ if ws > webm_max:
         wc = f"30 + 2-pass cap {tb // 1000} kb/s"
         if ws <= webm_max:
             break
-mc, ms = fit("mp4", [18, 21, 24, 27, 30, 33, 36],
+mc, ms = fit("mp4", MP4_CRFS,
              lambda c: ["-c:v", "libx264", "-preset", "slow", "-tune", "animation", "-crf", str(c), "-pix_fmt", "yuv420p",
                         "-maxrate", str(int(mp4_max * 8 * 0.93 / secs)), "-bufsize", str(int(mp4_max * 8 * 0.93 / secs) * 2),
                         "-profile:v", "high", "-movflags", "+faststart", "-an"], mp4_max)

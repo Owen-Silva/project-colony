@@ -22,6 +22,7 @@ var start := 6.0
 var frames := 30
 var every := 1
 var delivered := 60              # build: % of the house's materials already on site
+var _site := 0                  # build: the house site's id (CLIP done_frame is printed when it finishes)
 var period := 0                  # map: frames per circle of the pan (= the clip length, so the pan loops)
 var main
 var bench
@@ -95,6 +96,9 @@ func _run() -> void:
 			var a := TAU * float(i) / float(period if period > 0 else frames)
 			main.map_view.center_on(_map_c.x + _map_r * cos(a), _map_c.y + _map_r * sin(a))
 		await RenderingServer.frame_post_draw
+		if _site != 0 and c.building(_site) != null and c.building(_site).done:
+			print("CLIP done_frame %d" % i)
+			_site = 0
 		if i % every == 0:
 			root.get_texture().get_image().save_png(dir.path_join("f%05d.png" % (i / every)))
 		if i % 150 == 0:
@@ -134,6 +138,7 @@ func _sites(sim, spot: Vector2i) -> void:
 					var cost: Array = Defs.bdef("house").cost
 					for r in cost.size():
 						b.delivered[r] = int(cost[r]) * delivered / 100
+					_site = id
 					print("CLIP site house at %s id %d (%d%% delivered)" % [p, id, delivered])
 					return
 	print("CLIP site: no room")

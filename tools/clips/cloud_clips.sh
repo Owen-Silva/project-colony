@@ -65,12 +65,23 @@ while read -r kind name start secs fade speed extra <&3; do   # fd 3: Godot read
 		timeout 3000 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
 			-s tools/clips/home_rec.gd -- --out=$RAW --design=$name --mode=record --start=$start --frames=$FR --speed=$speed $extra 2>&1 \
 			| grep -E "CLIP|ERROR|SCRIPT" | head -40
-		SRC=$RAW/$name; BASE=home-$name; W=1920; H=1080; WEBM_MAX=4000000; MP4_MAX=6000000
+		SRC=$RAW/$name; BASE=home-$name; W=1920; H=1080; WEBM_MAX=${HOME_WEBM_MAX:-4000000}; MP4_MAX=${HOME_MP4_MAX:-6000000}
 	else
+		# --take=<s>: record a longer take, then cut the window so it ends 1.5 s after "CLIP done_frame N"
+		TAKE=$(printf '%s\n' $extra | sed -n 's/^--take=//p')
+		REC=$FR; [ -n "$TAKE" ] && REC=$((TAKE * 30))
 		timeout 3000 $G --path . --resolution 1280x720 --fixed-fps 30 --rendering-driver opengl3 \
-			-s tools/clips/play_rec.gd -- --out=$RAW --clip=$name --start=$start --frames=$FR $extra 2>&1 \
-			| grep -E "CLIP|ERROR|SCRIPT" | head -60
+			-s tools/clips/play_rec.gd -- --out=$RAW --clip=$name --start=$start --frames=$REC $extra 2>&1 \
+			| grep -E "CLIP|ERROR|SCRIPT" | head -60 | tee $OUT/play_$name.txt
 		SRC=$RAW/$name; BASE=play-$name; W=1280; H=720; WEBM_MAX=3000000; MP4_MAX=3000000
+		DONE=$(grep -o "CLIP done_frame [0-9]*" $OUT/play_$name.txt | head -1 | awk '{print $3}')
+		if [ -n "$TAKE" ] && [ -n "$DONE" ]; then
+			S0=$(( DONE + 45 - FR )); [ $S0 -lt 0 ] && S0=0
+			echo "CLIP $name window: done at frame $DONE, frames $S0..$((S0 + FR - 1)) of $REC"
+			mkdir -p $RAW/cut
+			for i in $(seq 0 $((FR - 1))); do mv $SRC/$(printf 'f%05d.png' $((S0 + i))) $RAW/cut/$(printf 'f%05d.png' $i); done
+			rm -rf $SRC; SRC=$RAW/cut
+		fi
 	fi
 	echo "CLIP $BASE recorded in $(( $(date +%s) - t0 )) s: $(ls $SRC | wc -l) frames"
 	python3 tools/clips/encode.py "$SRC" "$OUT/clips/$BASE" "$secs" "$fade" $WEBM_MAX $MP4_MAX
