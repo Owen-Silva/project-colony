@@ -109,7 +109,7 @@ var SPACE_FS = HEAD +
   '\tfrag_out = vec4(c, 1.0);\n' +
   '}\n';
 
-/* globe.gdshader, verbatim apart from: floor(UV * art_px) -> the fragment's pixel (rows top-down in the
+/* globe.gdshader, verbatim apart from: the beacon angle (see below), floor(UV * art_px) -> the fragment's pixel (rows top-down in the
    render target), the colour uniforms are vec3 (ink vec4), the cloud cover is orbit-sky.png's R */
 var GLOBE_FS = HEAD +
   'uniform sampler2D surface;\nuniform sampler2D clouds;\n' +
@@ -192,7 +192,10 @@ var GLOBE_FS = HEAD +
   '\t\t}\n' +
   '\t\tvec2 bl = vec2((beacon.x - spin) * 2.0 * PI, -beacon.y * PI * 0.5);\n' +
   '\t\tvec3 bp = vec3(sin(bl.x) * cos(bl.y), sin(bl.y), cos(bl.x) * cos(bl.y));\n' +
-  '\t\tfloat ang = acos(clamp(dot(np, bp), -1.0, 1.0)) * radius;\n' +
+  // the game's acos(clamp(dot(np, bp), -1.0, 1.0)) as the same angle in a form that stays exact near 0:
+  // some GPUs (SwiftShader) round acos() near 1 so coarsely that the beacon loses its core
+
+  '\t\tfloat ang = 2.0 * asin(min(1.0, length(np - bp) * 0.5)) * radius;\n' +
   '\t\tif (bp.z > -1.0 && dith <= reveal) {\n' +
   '\t\t\tfloat night = 1.0 - clamp((l + 0.05) / 0.25, 0.0, 1.0);\n' +
   '\t\t\tfloat core = 1.2 + 0.6 * night;\n' +
