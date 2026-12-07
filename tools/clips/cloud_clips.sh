@@ -37,6 +37,20 @@ if [ "$what" = playprobe ]; then          # one still every 2 s over 40 s per ga
 	exit 0
 fi
 
+if [ "$what" = posters ]; then            # only each home clip's first output frame (= its poster), fast
+	while read -r kind name start secs fade speed extra <&3; do
+		[ "$kind" = home ] || continue
+		F=$(python3 -c "print(round($fade * 30))")
+		timeout 900 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
+			-s tools/clips/home_rec.gd -- --out=$OUT/raw --design=$name --mode=record --start=$start --frames=$((F + 1)) --speed=$speed $extra 2>&1 \
+			| grep -E "CLIP rec .* done|SCRIPT" | head -5
+		ffmpeg -hide_banner -loglevel error -y -i $OUT/raw/$name/$(printf 'f%05d.png' $F) -q:v 1 -pix_fmt yuvj444p $OUT/clips/home-$name.jpg
+		rm -rf $OUT/raw
+	done 3< tools/clips/plan.txt
+	ls -la $OUT/clips
+	exit 0
+fi
+
 # plan.txt lines: kind name start seconds fade speed [extra args]
 #   kind = home|play; fade = crossfade seconds (0 = seamless by period: one extra frame recorded to check)
 while read -r kind name start secs fade speed extra <&3; do   # fd 3: Godot reads stdin and would eat the plan
