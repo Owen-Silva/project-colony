@@ -46,15 +46,18 @@
     <source data-src="../../assets/clips/home-from_orbit.mp4" type="video/mp4">
   </video>
   <script>
-  /* the hero clip loads at once, while the page is still parsing; with reduced
-     motion it never loads and the poster stays */
+  /* the hero is the game's From Orbit screen drawn live (orbit-hero.js, WebGL2): the clip then never
+     loads and its poster shows until the first frame. Without WebGL2 the clip loads at once, while the
+     page is still parsing; with reduced motion it never loads and the poster stays */
   (function (v) {
+    if (window.WebGL2RenderingContext) { v.setAttribute('data-loaded', 'live'); v.removeAttribute('autoplay'); return; }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { v.removeAttribute('autoplay'); return; }
     v.setAttribute('data-loaded', '1');
     v.querySelectorAll('source').forEach(function (s) { s.src = s.getAttribute('data-src'); });
     v.load();
   })(document.currentScript.previousElementSibling);
   </script>
+  <script src="orbit-hero.js" defer></script>
   <div class="wrap">
     <div class="panel notch hero__panel">
       <span class="tag tag--amber">Free early playtest</span>
