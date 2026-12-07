@@ -292,7 +292,7 @@ p + p { margin-top: var(--s2); }
   border-width: calc(6 * var(--u)) calc(5 * var(--u)) calc(6 * var(--u)); background-color: var(--wood-2);
 }
 .feed { list-style: none; padding: 0; }
-.feed li { display: grid; grid-template-columns: 160px 132px 1fr; gap: var(--s3); align-items: center;
+.feed li { display: grid; grid-template-columns: 160px 168px 1fr; gap: var(--s3); align-items: center;
   padding: var(--s2) var(--s2); border-bottom: var(--u) solid var(--parch-1); }
 .feed li[hidden] { display: none; }
 .feed .when { color: var(--text-soft); }
@@ -410,4 +410,24 @@ p + p { margin-top: var(--s2); }
   .band__inner { flex-direction: column; padding: var(--s3) var(--s2) 0; height: auto; }
   .band__panel { width: 100%; }
   .band__cap { display: none; }
+}
+
+/* ---- Scrollbar: the game's VScrollBar (ui_art.gd scroll_track / scroll_grabber): a parchment
+   track and a carved wood grabber with an ink rim, hard 3 px bevels, no rounding.
+   Thumb wood-2 vs track parch-1 = 3.2:1, and its ink rim vs the track = 10:1. ---------------------- */
+::-webkit-scrollbar { width: 18px; height: 18px; background: var(--parch-1); }
+::-webkit-scrollbar-track { background: var(--parch-1); box-shadow: inset 3px 0 0 var(--parch-0), inset 0 3px 0 var(--parch-0); }
+::-webkit-scrollbar-thumb {
+  background: var(--wood-2);
+  border: 3px solid var(--ink);
+  box-shadow: inset 3px 3px 0 var(--wood-3), inset -3px -3px 0 var(--wood-1);
+  min-height: 48px;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--wood-3); box-shadow: inset 3px 3px 0 var(--wood-4), inset -3px -3px 0 var(--wood-2); }
+::-webkit-scrollbar-thumb:active { background: var(--wood-1); box-shadow: inset 3px 3px 0 var(--wood-0), inset -3px -3px 0 var(--wood-2); }
+::-webkit-scrollbar-corner { background: var(--parch-0); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+/* Firefox only: in Chromium 121+ these standard properties would switch the pseudo-elements above off. */
+@supports (-moz-appearance: none) {
+  html, .tree-wrap { scrollbar-color: var(--wood-2) var(--parch-1); scrollbar-width: auto; }
 }

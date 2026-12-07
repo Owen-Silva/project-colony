@@ -25,7 +25,7 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = 'http://127.0.0.1:' + server.address().port + '/explore/landing/';
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });   // show the custom scrollbar
   const report = [];
   for (const [w, h] of [[1280, 800], [1440, 900], [640, 400]]) {
     const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: w === 640 ? 2 : 1 });
@@ -39,6 +39,9 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
     await page.waitForTimeout(1500);
     const tag = w + 'x' + h + (w === 640 ? '-zoom200' : '');
     await page.screenshot({ path: path.join(OUT, tag + '-fold.png') });
+    await page.evaluate(() => window.scrollTo(0, 2400)); await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(OUT, tag + '-mid-scrollbar.png') });
+    await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(200);
     // scroll the whole page so lazy media and reveals trigger
     const total = await page.evaluate(() => document.documentElement.scrollHeight);
     for (let y = 0; y < total; y += Math.floor(h * 0.6)) { await page.evaluate(yy => window.scrollTo(0, yy), y); await page.waitForTimeout(250); }
@@ -54,6 +57,7 @@ function ratio(a, b) { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.
       await page.locator('#research').screenshot({ path: path.join(OUT, tag + '-research-hover.png') });
       await page.click('.filters [data-g="space"]');
       await page.locator('#road').screenshot({ path: path.join(OUT, tag + '-road-space.png') });
+      for (const [sel, name] of [['#town', 'town'], ['#survive', 'survive'], ['#world', 'world'], ['#install', 'install'], ['.foot', 'footer']]) await page.locator(sel).screenshot({ path: path.join(OUT, tag + '-' + name + '.png') });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.keyboard.press('Tab'); await page.keyboard.press('Tab');
       await page.screenshot({ path: path.join(OUT, tag + '-focus.png') });
