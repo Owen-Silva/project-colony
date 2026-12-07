@@ -21,6 +21,7 @@ var clip := "day"
 var start := 6.0
 var frames := 30
 var every := 1
+var period := 0                  # map: frames per circle of the pan (= the clip length, so the pan loops)
 var main
 var bench
 var _map_c := Vector2.ZERO
@@ -36,6 +37,7 @@ func _initialize() -> void:
 			"start": start = float(v)
 			"frames": frames = int(v)
 			"every": every = maxi(1, int(v))
+			"period": period = int(v)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_run.call_deferred()
@@ -56,7 +58,7 @@ func _run() -> void:
 	var s3: Vector2i = bench._s3_base
 	main.mouse_override = Vector2(-4000, -4000)
 	root.gui_disable_input = true
-	var spot: Vector2i = (home + s3 + Vector2i(9, 3)) / 2
+	var spot: Vector2i = (home + s3 + Vector2i(9, 3)) / 2 + Vector2i(-7, 0)   # the town fills the frame
 	sim.enqueue(Commands.cheat(sim.tick, "tp", [spot.x, spot.y]))
 	print("CLIP setup seed home %s s3 %s spot %s pop %d" % [home, s3, spot, c.population()])
 	main._set_zoom(2.0)
@@ -78,16 +80,17 @@ func _run() -> void:
 		var mi: int = main.menus.slot_of("map")
 		main.press_menu(mi)
 		await _frames(20)
+		main.map_view.zoom_at(Vector2(root.size) * 0.5, 1)
 		main.map_view.center_on(float(home.x), float(home.y))
 		await _frames(30)
 		_map_c = Vector2(home)
-		_map_r = 6.0
+		_map_r = 18.0
 	var dir := out.path_join(clip)
 	DirAccess.make_dir_recursive_absolute(dir)
 	var t0 := Time.get_ticks_msec()
 	for i in frames:
 		if clip == "map":
-			var a := TAU * float(i) / float(frames - 1 if frames > 1 else 1)
+			var a := TAU * float(i) / float(period if period > 0 else frames)
 			main.map_view.center_on(_map_c.x + _map_r * cos(a), _map_c.y + _map_r * sin(a))
 		await RenderingServer.frame_post_draw
 		if i % every == 0:
@@ -110,25 +113,25 @@ func _explore(sim, home: Vector2i) -> void:
 			sim.explore.reveal_disc(sim.world, int(p.x), int(p.y), 14)
 	sim.explore.reveal_disc(sim.world, home.x, home.y, 40)
 
-## Two new sites near the camera spot; colonists bring the materials and build them.
+## A house site in the open grass beside the town, materials partly delivered, and idle colonists (the bench
+## staffs everyone) who carry the rest and build it: the scaffold, the supply bar and the build bar fill.
 func _sites(sim, spot: Vector2i) -> void:
 	var c = sim.colony
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE]:
 		c.stock[r] = maxi(int(c.stock[r]), 200)
-	var placed := 0
-	for kind in ["stone_house", "warehouse", "house"]:
-		for ring in range(2, 16):
-			var done := false
-			for k in 16:
-				var a := TAU * k / 16.0
-				var p := spot + Vector2i(roundi(cos(a) * ring), roundi(sin(a) * ring * 0.6))
-				if c.placement_error(kind, p.x, p.y) == "":
-					var id: int = c.place(kind, p.x, p.y)
-					if id != 0:
-						print("CLIP site %s at %s id %d" % [kind, p, id])
-						placed += 1
-						done = true
-						break
-			if done:
-				break
-	print("CLIP sites placed %d" % placed)
+	c.add_colonists(6)
+	var at := spot + Vector2i(5, -3)
+	for ring in range(0, 14):
+		for k in 16:
+			var a := TAU * k / 16.0
+			var p := at + Vector2i(roundi(cos(a) * ring), roundi(sin(a) * ring * 0.6))
+			if c.placement_error("house", p.x, p.y) == "":
+				var id: int = c.place("house", p.x, p.y)
+				if id != 0:
+					var b = c.building(id)
+					var cost: Array = Defs.bdef("house").cost
+					for r in cost.size():
+						b.delivered[r] = int(cost[r]) * 6 / 10
+					print("CLIP site house at %s id %d (60%% delivered)" % [p, id])
+					return
+	print("CLIP site: no room")

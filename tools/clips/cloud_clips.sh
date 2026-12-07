@@ -39,7 +39,7 @@ fi
 
 # plan.txt lines: kind name start seconds fade speed [extra args]
 #   kind = home|play; fade = crossfade seconds (0 = seamless by period: one extra frame recorded to check)
-while read -r kind name start secs fade speed extra; do
+while read -r kind name start secs fade speed extra <&3; do   # fd 3: Godot reads stdin and would eat the plan
 	case "$kind" in home|play) ;; *) continue ;; esac
 	[ "$kind" = "$what" ] || continue
 	if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
@@ -61,5 +61,5 @@ while read -r kind name start secs fade speed extra; do
 	echo "CLIP $BASE recorded in $(( $(date +%s) - t0 )) s: $(ls $SRC | wc -l) frames"
 	python3 tools/clips/encode.py "$SRC" "$OUT/clips/$BASE" "$secs" "$fade" $WEBM_MAX $MP4_MAX
 	rm -rf $RAW
-done < tools/clips/plan.txt
+done 3< tools/clips/plan.txt
 ls -la $OUT/clips
