@@ -88,6 +88,7 @@
   /* frames: tiny SVGs, scaled by whole numbers with crisp edges */
   --frame-ui: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11' shape-rendering='crispEdges'><rect x='1' y='0' width='9' height='11' fill='%231e1828'/><rect x='0' y='1' width='11' height='9' fill='%231e1828'/><rect x='1' y='1' width='9' height='9' fill='%23d9a66c'/><rect x='3' y='3' width='5' height='5' fill='%233a2c41'/><rect x='4' y='4' width='3' height='3' fill='%23cdb77e'/><rect x='5' y='5' width='1' height='1' fill='%23efdaad'/></svg>");
   --frame-wood: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 11 11' shape-rendering='crispEdges'><rect x='1' y='0' width='9' height='11' fill='%23030a07'/><rect x='0' y='1' width='11' height='9' fill='%23030a07'/><rect x='1' y='1' width='9' height='9' fill='%236b4426'/><rect x='1' y='1' width='9' height='1' fill='%23b37c53'/><rect x='1' y='1' width='1' height='9' fill='%23b37c53'/><rect x='1' y='9' width='9' height='1' fill='%233d2614'/><rect x='9' y='1' width='1' height='9' fill='%233d2614'/><rect x='3' y='3' width='5' height='5' fill='%233d2614'/><rect x='7' y='3' width='1' height='5' fill='%23b37c53'/><rect x='3' y='7' width='5' height='1' fill='%23b37c53'/><rect x='4' y='4' width='3' height='3' fill='%23030a07'/></svg>");
+  --treeline: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='80' height='16' viewBox='0 0 80 16' shape-rendering='crispEdges'><path fill='%230b1c13' d='M0 14h1V16h-1zM1 12h1V16h-1zM2 9h1V16h-1zM3 7h1V16h-1zM4 5h1V16h-1zM5 3h1V16h-1zM6 1h1V16h-1zM7 3h1V16h-1zM8 5h1V16h-1zM9 7h1V16h-1zM10 9h1V16h-1zM11 12h1V16h-1zM12 14h1V16h-1zM13 14h1V16h-1zM14 14h1V16h-1zM15 8h1V16h-1zM16 5h1V16h-1zM17 4h1V16h-1zM18 3h1V16h-1zM19 3h1V16h-1zM20 3h1V16h-1zM21 3h1V16h-1zM22 3h1V16h-1zM23 4h1V16h-1zM24 5h1V16h-1zM25 8h1V16h-1zM26 14h1V16h-1zM27 14h1V16h-1zM28 14h1V16h-1zM29 11h1V16h-1zM30 9h1V16h-1zM31 7h1V16h-1zM32 5h1V16h-1zM33 3h1V16h-1zM34 5h1V16h-1zM35 7h1V16h-1zM36 9h1V16h-1zM37 11h1V16h-1zM38 14h1V16h-1zM39 14h1V16h-1zM40 14h1V16h-1zM41 13h1V16h-1zM42 11h1V16h-1zM43 8h1V16h-1zM44 6h1V16h-1zM45 4h1V16h-1zM46 2h1V16h-1zM47 0h1V16h-1zM48 2h1V16h-1zM49 4h1V16h-1zM50 6h1V16h-1zM51 8h1V16h-1zM52 11h1V16h-1zM53 13h1V16h-1zM54 9h1V16h-1zM55 6h1V16h-1zM56 5h1V16h-1zM57 4h1V16h-1zM58 3h1V16h-1zM59 3h1V16h-1zM60 3h1V16h-1zM61 3h1V16h-1zM62 3h1V16h-1zM63 4h1V16h-1zM64 5h1V16h-1zM65 6h1V16h-1zM66 9h1V16h-1zM67 14h1V16h-1zM68 12h1V16h-1zM69 10h1V16h-1zM70 8h1V16h-1zM71 6h1V16h-1zM72 4h1V16h-1zM73 6h1V16h-1zM74 8h1V16h-1zM75 10h1V16h-1zM76 12h1V16h-1zM77 14h1V16h-1zM78 14h1V16h-1zM79 14h1V16h-1z'/><path fill='%2306120c' d='M0 8h1V16h-1zM1 8h1V16h-1zM2 9h1V16h-1zM3 9h1V16h-1zM4 12h1V16h-1zM5 14h1V16h-1zM6 14h1V16h-1zM7 14h1V16h-1zM8 14h1V16h-1zM9 14h1V16h-1zM10 12h1V16h-1zM11 10h1V16h-1zM12 8h1V16h-1zM13 6h1V16h-1zM14 8h1V16h-1zM15 10h1V16h-1zM16 12h1V16h-1zM17 14h1V16h-1zM18 14h1V16h-1zM19 14h1V16h-1zM20 14h1V16h-1zM21 14h1V16h-1zM22 14h1V16h-1zM23 13h1V16h-1zM24 10h1V16h-1zM25 10h1V16h-1zM26 9h1V16h-1zM27 9h1V16h-1zM28 9h1V16h-1zM29 10h1V16h-1zM30 10h1V16h-1zM31 13h1V16h-1zM32 14h1V16h-1zM33 14h1V16h-1zM34 14h1V16h-1zM35 14h1V16h-1zM36 14h1V16h-1zM37 13h1V16h-1zM38 11h1V16h-1zM39 9h1V16h-1zM40 7h1V16h-1zM41 9h1V16h-1zM42 11h1V16h-1zM43 13h1V16h-1zM44 14h1V16h-1zM45 14h1V16h-1zM46 14h1V16h-1zM47 14h1V16h-1zM48 13h1V16h-1zM49 10h1V16h-1zM50 9h1V16h-1zM51 8h1V16h-1zM52 8h1V16h-1zM53 8h1V16h-1zM54 8h1V16h-1zM55 8h1V16h-1zM56 9h1V16h-1zM57 10h1V16h-1zM58 13h1V16h-1zM59 14h1V16h-1zM60 14h1V16h-1zM61 14h1V16h-1zM62 13h1V16h-1zM63 11h1V16h-1zM64 9h1V16h-1zM65 7h1V16h-1zM66 5h1V16h-1zM67 7h1V16h-1zM68 9h1V16h-1zM69 11h1V16h-1zM70 13h1V16h-1zM71 14h1V16h-1zM72 14h1V16h-1zM73 14h1V16h-1zM74 14h1V16h-1zM75 14h1V16h-1zM76 12h1V16h-1zM77 9h1V16h-1zM78 9h1V16h-1zM79 8h1V16h-1z'/></svg>");
   --frame-chip: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='3' height='3' viewBox='0 0 3 3' shape-rendering='crispEdges'><rect x='1' y='0' width='1' height='3' fill='%23fec947'/><rect x='0' y='1' width='3' height='1' fill='%23fec947'/></svg>");
 }
 
@@ -139,6 +140,25 @@ a { color: inherit; }
 }
 
 .wrap { width: min(var(--page), calc(100% - var(--s-8))); margin-inline: auto; }
+
+/* ---------- scrollbar: a pixel slider in the game's tan, on a forest-black rail ---------- */
+
+::-webkit-scrollbar { width: 16px; height: 16px; background: var(--ink); }
+::-webkit-scrollbar-track { background: var(--ink); box-shadow: inset var(--u) 0 0 0 var(--forest-2); }
+::-webkit-scrollbar-thumb {
+  background: var(--ui-tan);
+  border: var(--u) solid var(--ink);
+  border-radius: 0;
+  box-shadow: inset var(--u) 0 0 0 var(--parch-0), inset 0 calc(var(--u) * -1) 0 0 var(--ui-btn);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--fire-3); box-shadow: inset var(--u) 0 0 0 var(--fire-4), inset 0 calc(var(--u) * -1) 0 0 var(--fire-2); }
+::-webkit-scrollbar-thumb:active { background: var(--fire-2); box-shadow: inset var(--u) 0 0 0 var(--fire-3), inset 0 calc(var(--u) * -1) 0 0 var(--fire-1); }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: var(--ink); }
+/* Firefox only: in Chromium the standard properties would switch the pixel scrollbar above off */
+@supports (-moz-appearance: none) {
+  html { scrollbar-color: var(--ui-tan) var(--ink); scrollbar-width: auto; }
+}
 
 /* ---------- pixel frames ---------- */
 
@@ -411,7 +431,7 @@ a { color: inherit; }
 
 /* ---------- the log ---------- */
 
-.log { padding: var(--s-16) 0 var(--s-12); }
+.log { padding: var(--s-16) 0 var(--s-8); }
 .section-head { max-width: 760px; margin: 0 0 var(--s-12); }
 .kicker {
   display: inline-block;
@@ -438,12 +458,12 @@ a { color: inherit; }
   grid-row: 1;
   position: relative;
   z-index: 1;
-  margin: var(--s-12) 0 0 calc(var(--s-6) * -1);
+  margin: var(--s-8) 0 0 calc(var(--s-6) * -1);
   padding: var(--s-3) var(--s-4) var(--s-4);
 }
 .entry--flip { grid-template-columns: 5fr 7fr; }
 .entry--flip .frame { grid-column: 2; }
-.entry--flip .entry__card { grid-column: 1; margin: var(--s-12) calc(var(--s-6) * -1) 0 0; }
+.entry--flip .entry__card { grid-column: 1; margin: var(--s-8) calc(var(--s-6) * -1) 0 0; }
 
 .entry__when {
   display: flex;
@@ -578,9 +598,12 @@ a { color: inherit; }
 
 .dreams {
   position: relative;
-  padding: var(--s-16) 0 var(--s-16);
+  padding: var(--s-16) 0 var(--s-24);
+  /* the poster's night: hard bands only, darkest overhead, a lighter horizon, then the tree line */
   background:
-    linear-gradient(var(--forest-0) 0 64px, var(--sky-0) 64px 128px, var(--sky-1) 128px 240px, var(--sky-2) 240px 400px, var(--sky-3) 400px);
+    var(--treeline) repeat-x left bottom / 320px 64px,
+    linear-gradient(to top, var(--sky-3) 0 112px, var(--sky-2) 112px 176px, transparent 176px),
+    linear-gradient(var(--forest-0) 0 16px, var(--sky-0) 16px 40px, var(--sky-1) 40px);
   overflow: hidden;
 }
 .stars { position: absolute; inset: 0; pointer-events: none; }
@@ -720,8 +743,8 @@ a { color: inherit; }
 }
 .sign h2 { font-size: var(--t-4); line-height: 60px; color: var(--ink-text); margin: 0 0 var(--s-2); }
 .sign p.lead { margin: 0 0 var(--s-4); }
-.sign .more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin: var(--s-4) 0 0; color: var(--ink-text-dim); }
-.sign .more .btn--soon { margin-right: 100%; }
+.sign .more { margin: var(--s-4) 0 0; }
+.sign .links { display: flex; gap: var(--s-4); margin: var(--s-3) 0 0; }
 /* posts from the sign down into the grass */
 .posts {
   position: absolute;

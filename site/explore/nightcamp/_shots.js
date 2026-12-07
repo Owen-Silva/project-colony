@@ -47,7 +47,7 @@ async function contrast(page) {
       if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
       const r = document.createRange(); r.selectNodeContents(n);
       for (const b of r.getClientRects()) {
-        if (b.width < 2 || b.height < 2) continue;
+        if (b.width < 2 || b.height < 2 || b.bottom + scrollY < 0) continue;   // skip off-screen (the skip link until focused)
         out.push({ text: n.nodeValue.trim().slice(0, 40), color: cs.color, size: parseFloat(cs.fontSize),
           x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height });
       }
@@ -90,7 +90,8 @@ async function contrast(page) {
 (async () => {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/explore/nightcamp/`;
-  const browser = await chromium.launch();
+  // keep scrollbars visible (Playwright hides them by default) so the pixel scrollbar shows in the shots
+  const browser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
   const report = [];
   let failures = 0;
 
