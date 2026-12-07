@@ -9,7 +9,7 @@ extends SceneTree
 ##   night  the same spot after dark: shelters, campfires and lamps lit
 ##   map    the map view (M) with land explored along a few walked routes and the fog beyond; HUD shown;
 ##          the map centre circles slowly (one circle = one clip, so the pan itself loops)
-##   build  new construction sites next to the colony at 2x speed: colonists haul and build them
+##   build  a new house site next to the colony: colonists haul and build it (game speed 1x like every clip)
 ## Waits <start> seconds of game, then saves DIR/<clip>/f00000.png.. (every k-th frame: stills to pick timing).
 
 const Bench = preload("res://game/bench.gd")
@@ -75,7 +75,6 @@ func _run() -> void:
 		"build":
 			sim.day_time = Defs.NIGHT_START / 2 - 30 * 60
 			_sites(sim, spot)
-			sim.enqueue(Commands.set_speed(sim.tick, 2))
 		_:
 			sim.day_time = Defs.NIGHT_START / 2 - 30 * 60   # late morning: the whole clip is bright day
 	await _frames(int(start * 30))
@@ -102,7 +101,7 @@ func _run() -> void:
 		if i % every == 0:
 			root.get_texture().get_image().save_png(dir.path_join("f%05d.png" % (i / every)))
 		if i % 150 == 0:
-			print("CLIP rec %s frame %d/%d day_time %d pop %d (%d ms)" % [clip, i, frames, sim.day_time, c.population(), Time.get_ticks_msec() - t0])
+			print("CLIP rec %s frame %d/%d tick %d day_time %d pop %d (%d ms)" % [clip, i, frames, sim.tick, sim.day_time, c.population(), Time.get_ticks_msec() - t0])
 	print("CLIP rec %s done %d frames" % [clip, frames])
 	quit()
 

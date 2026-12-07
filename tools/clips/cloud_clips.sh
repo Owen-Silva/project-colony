@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Landing-page footage on cloud (cloudtest, Linux + xvfb + llvmpipe). Godot runs with --fixed-fps 30, so the
 # software renderer's speed never shows in the footage; frames are PNG, encoded here with ffmpeg.
-# cloudtest --committed --display --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip ffmpeg >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "clips_out/**" -- "bash tools/clips/cloud_clips.sh samples"
+# cloudtest --committed --display --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip ffmpeg python3-numpy >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "clips_out/**" -- "bash tools/clips/cloud_clips.sh samples"
 #   samples                  8 frames across each home design's loop (clips_out/samples/)
 #   home [id ...]            home clips per tools/clips/plan.txt (clips_out/clips/)
 #   play [name ...]          gameplay clips per tools/clips/plan.txt
@@ -37,6 +37,17 @@ if [ "$what" = playprobe ]; then          # one still every 2 s over 40 s per ga
 	exit 0
 fi
 
+if [ "$what" = homeprobe ]; then          # homeprobe <id> <secs>: CRF probe (encode.py MODE=probe) on <secs> at 1x
+	id=$1; secs=$2
+	start=$(awk -v n="$id" '$1 == "home" && $2 == n {print $3}' tools/clips/plan.txt)
+	timeout 3000 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
+		-s tools/clips/home_rec.gd -- --out=$OUT/raw --design=$id --mode=record --start=${start:-0} --frames=$((secs * 30)) --speed=1 2>&1 \
+		| grep -E "CLIP|ERROR|SCRIPT" | head -20
+	MODE=probe PROJ_SECS=${PROJ_SECS:-$secs} python3 tools/clips/encode.py $OUT/raw/$id $OUT/clips/home-$id $secs 0 1 1
+	ls -la $OUT/clips
+	exit 0
+fi
+
 if [ "$what" = posters ]; then            # only each home clip's first output frame (= its poster), fast
 	while read -r kind name start secs fade speed extra <&3; do
 		[ "$kind" = home ] || continue
@@ -64,23 +75,37 @@ while read -r kind name start secs fade speed extra <&3; do   # fd 3: Godot read
 	if [ "$kind" = home ]; then
 		timeout 3000 $G --path . --resolution 1920x1080 --fixed-fps 30 --rendering-driver opengl3 \
 			-s tools/clips/home_rec.gd -- --out=$RAW --design=$name --mode=record --start=$start --frames=$FR --speed=$speed $extra 2>&1 \
-			| grep -E "CLIP|ERROR|SCRIPT" | head -40
+			| grep -E "CLIP|ERROR|SCRIPT" | head -100
 		SRC=$RAW/$name; BASE=home-$name; W=1920; H=1080; WEBM_MAX=${HOME_WEBM_MAX:-4000000}; MP4_MAX=${HOME_MP4_MAX:-6000000}
 	else
-		# --take=<s>: record a longer take, then cut the window so it ends 1.5 s after "CLIP done_frame N"
+		# --take=<s>: record a <s> s take, then loopfind.py picks the window whose end flows best into its start
+		#   (--len=MIN:MAX frames; build: --endafter=A:B = the window ends A..B frames after "CLIP done_frame N")
+		#   and the shortest cross-fade that hides the seam; SECONDS/FADE of the plan line are then replaced.
 		TAKE=$(printf '%s\n' $extra | sed -n 's/^--take=//p')
+		LEN=$(printf '%s\n' $extra | sed -n 's/^--len=//p')
+		EA=$(printf '%s\n' $extra | sed -n 's/^--endafter=//p')
 		REC=$FR; [ -n "$TAKE" ] && REC=$((TAKE * 30))
 		timeout 3000 $G --path . --resolution 1280x720 --fixed-fps 30 --rendering-driver opengl3 \
 			-s tools/clips/play_rec.gd -- --out=$RAW --clip=$name --start=$start --frames=$REC $extra 2>&1 \
 			| grep -E "CLIP|ERROR|SCRIPT" | head -60 | tee $OUT/play_$name.txt
-		SRC=$RAW/$name; BASE=play-$name; W=1280; H=720; WEBM_MAX=3000000; MP4_MAX=3000000
-		DONE=$(grep -o "CLIP done_frame [0-9]*" $OUT/play_$name.txt | head -1 | awk '{print $3}')
-		if [ -n "$TAKE" ] && [ -n "$DONE" ]; then
-			S0=$(( DONE + 45 - FR )); [ $S0 -lt 0 ] && S0=0
-			echo "CLIP $name window: done at frame $DONE, frames $S0..$((S0 + FR - 1)) of $REC"
+		SRC=$RAW/$name; BASE=play-$name; W=1280; H=720; WEBM_MAX=${PLAY_WEBM_MAX:-4000000}; MP4_MAX=${PLAY_MP4_MAX:-4000000}
+		if [ -n "$TAKE" ] && [ -n "$LEN" ]; then
+			ENDOPT=""
+			if [ -n "$EA" ]; then
+				DONE=$(grep -o "CLIP done_frame [0-9]*" $OUT/play_$name.txt | head -1 | awk '{print $3}')
+				[ -z "$DONE" ] && { echo "CLIP $name: the site never finished in the take"; continue; }
+				ENDOPT="--end=$((DONE + ${EA%:*})):$((DONE + ${EA#*:}))"
+			fi
+			python3 tools/clips/loopfind.py $SRC --len=$LEN --fmax=45 $ENDOPT | tee $OUT/loop_$name.txt
+			read -r _ S0 L FD D T < <(grep '^WINDOW' $OUT/loop_$name.txt)
+			[ -z "$S0" ] && { echo "CLIP $name: no loop window"; continue; }
+			B=$S0; CNT=$L
+			if [ "$FD" -gt 0 ]; then B=$((S0 - FD)); CNT=$((L + FD)); else CNT=$((L + 1)); fi
+			echo "CLIP $name window: frames $S0..$((S0 + L - 1)) of $REC (L $L, fade $FD, src $B..$((B + CNT - 1)))"
 			mkdir -p $RAW/cut
-			for i in $(seq 0 $((FR - 1))); do mv $SRC/$(printf 'f%05d.png' $((S0 + i))) $RAW/cut/$(printf 'f%05d.png' $i); done
+			for i in $(seq 0 $((CNT - 1))); do mv $SRC/$(printf 'f%05d.png' $((B + i))) $RAW/cut/$(printf 'f%05d.png' $i); done
 			rm -rf $SRC; SRC=$RAW/cut
+			secs=$(python3 -c "print($L / 30)"); fade=$(python3 -c "print($FD / 30)")
 		fi
 	fi
 	echo "CLIP $BASE recorded in $(( $(date +%s) - t0 )) s: $(ls $SRC | wc -l) frames"
