@@ -66,6 +66,7 @@ func enter() -> void:
 		main.selection.clear()            # right-click drops the hand here, never orders people
 	dock.refresh(main.sim)
 	sync_hand()
+	sync_hero_bars()
 	_drawn_key = ""
 	_collect_spots()
 	preview.queue_redraw()
@@ -74,6 +75,7 @@ func leave(instant := false) -> void:
 	_row_on = false
 	_place_press = false
 	super.leave(instant)
+	sync_hero_bars()
 	_drawn_key = ""
 	_hl.clear()
 	highlight_tiles = 0
@@ -162,6 +164,17 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_collect_spots()
 			preview.queue_redraw()
 	return p
+
+## "Not as the person": the hero's Health bar (survival HUD) and Pack bar (colony HUD) hide while the mode is on and
+## come back on leaving; the rest of the HUD stays. main._update_hud calls this after its refresh (which re-shows the
+## pack bar every 0.25 s); enter() and leave() call it at once.
+func sync_hero_bars() -> void:
+	var hs = main.get("hud_survival")
+	var hc = main.get("hud_colony")
+	if hs != null and hs.hp_bar != null:
+		hs.hp_bar.visible = not active
+	if hc != null and hc.pack_box != null:
+		hc.pack_box.visible = not active and Contract.has_pack(main.sim)
 
 ## The dock's framed row follows the hand (main._sync_hand).
 func sync_hand() -> void:
