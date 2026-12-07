@@ -497,3 +497,78 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   .hero__foot .wrap { flex-wrap: wrap; gap: var(--u4); }
 }
 @media (max-width: 1399px) { .skyline .wide-only { display: none; } }
+
+/* ================= phones (everything here is inside max-width queries;
+   1280 and 1440 never see it) ================= */
+@media (max-width: 600px) {
+  :root { --band: 64px; --hud: 56px; }
+  .wrap { padding: 0 var(--u4); }
+  .hud .wrap { gap: var(--u4); }
+  .hud__mark { font-size: var(--t-1); line-height: var(--l-1); padding: var(--u2) 0; }
+  .hud .btn--sm { padding: var(--u2) var(--u3) var(--u4); }
+
+  /* hero: the planet on top (framed on its centre, ship in view), the panel under it */
+  .hero { display: block; min-height: 0; }
+  .hero__video {
+    position: relative; inset: auto; display: block;
+    width: 100%; height: 88vw;
+    object-position: calc(50% - 23.6vw) 50%;   /* the planet's centre sits 15.1% right of the clip's centre */
+  }
+  .hero .wrap { padding-top: 0; padding-bottom: var(--u6); margin-top: calc(-1 * var(--u8)); }
+  .hero__panel { width: auto; max-width: none; padding: var(--u6); }
+  .hero h1 { margin: var(--u3) 0; }
+  .hero__foot .wrap { justify-content: flex-start; }
+
+  .btn { font-size: var(--t-1); line-height: var(--l-1); padding: var(--u4) var(--u4) var(--u6); }
+  .btn:active { padding-top: var(--u4); padding-bottom: calc(var(--u6) - var(--u)); }
+  .launch .ctas { flex-direction: column; align-items: stretch; }
+
+  /* descent */
+  .descent > .wrap { padding-top: var(--u16); }
+  .stars--top { height: var(--u16); }
+  .stars--side, .stars--thin { display: none; }
+  .cards { margin-top: var(--u8); }
+  .card { grid-template-columns: 1fr; padding: var(--u6); }
+  .card__art { height: 216px; }
+  .deck { margin-top: var(--u8); }
+  .horizon { margin-top: var(--u12); }
+  .skyline { zoom: 0.5; }               /* the 2x sprites back to the game's own 1x pixels */
+  .skyline .phone-hide { display: none; }
+  .road { height: 48px; }
+  .road::before { top: 32px; }
+  .walker { width: 20px; height: 33px; bottom: var(--u2); background-size: 120px 33px; animation-name: walk-frames-1x, walk-across; }
+  .horizon__cap { padding: var(--u6) var(--u4) 0; }
+
+  /* surface */
+  .surface { padding: var(--u12) 0 var(--u16); }
+  .surface__head { margin-bottom: var(--u8); }
+  .row, .row--flip { margin-top: var(--u12); gap: var(--u6); }
+  .row__text h3 { font-size: var(--t-2); line-height: var(--l-2); }
+  .chains, .today { padding: var(--u6); }
+  .chains { margin-top: var(--u8); }
+  .today { margin-top: var(--u12); }
+
+  /* road ahead */
+  .ahead { padding-bottom: var(--u16); }
+  .ahead > .wrap { padding-top: var(--u12); }
+  .path { margin-top: var(--u8); }
+  .path::before { left: var(--u2); }
+  .stage, .stage:nth-child(odd), .stage:nth-child(even) { margin-left: var(--u12); padding: var(--u6); }
+  .stage::after, .stage:nth-child(odd)::after, .stage:nth-child(even)::after { width: 20px; height: 20px; left: calc(-1 * var(--u12)); right: auto; }
+  .stage h3 { font-size: var(--t-2); line-height: var(--l-2); hyphens: auto; }
+  .also { margin-top: var(--u8); }
+
+  /* launch */
+  .launch { padding-top: var(--u12); }
+  .launch__panel { padding: var(--u6); }
+  .launch__links a, .foot a { display: inline-block; padding: var(--u2) 0; }
+  .note { padding: var(--u4); }
+  .foot { margin-top: var(--u12); }
+  .foot .wrap { flex-direction: column; }
+}
+@keyframes walk-frames-1x { to { background-position: -120px 0; } }
+@media (max-width: 360px) {
+  .hud__mark { display: none; }
+  .hero h1 { font-size: var(--t-3); line-height: var(--l-3); }
+  .skyline .tiny-hide { display: none; }
+}
