@@ -27,7 +27,8 @@ const STATE = () => Array.from(document.querySelectorAll('.fx')).filter((e) => e
   const cs = getComputedStyle(e);
   const w = parseFloat(cs.width);
   const a = e.getAnimations()[0];
-  return { cls: e.className.replace(/\bfx\b ?/, ''), frame: Math.round(-parseFloat(cs.backgroundPositionX) / w),
+  return { cls: e.className.replace(/\bfx\b ?/, ''), frame: Math.round(Math.abs(parseFloat((cs.backgroundPositionX.match(/[\d.]+px/) || ['0'])[0])) / w),
+    pos: cs.backgroundPositionX,
     dur: a ? a.effect.getComputedTiming().duration : 0, rate: a ? a.playbackRate : 0, n: cs.getPropertyValue('--n').trim(),
     timing: cs.animationTimingFunction };
 });
@@ -54,6 +55,7 @@ const STATE = () => Array.from(document.querySelectorAll('.fx')).filter((e) => e
       const b = await page.evaluate(STATE);
       await page.screenshot({ clip, path: path.join(OUT, `${name}-${i}-b.png`) });
       console.log(`${name} pair ${i} (${Date.now() - t0} ms apart): ` + a.map((s, k) => `${s.cls} ${s.frame}->${b[k].frame}`).join(', '));
+      if (i === 0) console.log('  computed background-position-x: ' + a.map((s) => s.pos).join(' | '));
       a.forEach((s, k) => { if (s.frame !== b[k].frame) seen[s.cls] = true; });
       await page.waitForTimeout(37 * (i + 1));   // change phase between pairs
     }

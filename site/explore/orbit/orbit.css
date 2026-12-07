@@ -236,6 +236,8 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
   display: flex; align-items: center; gap: var(--u3);
 }
 .hud__mark svg { display: block; }
+/* the colony's emblem from the game (ui/theme/ui_art.gd:439 _logo_emblem, 40x48) at its own 1x */
+.hud__emblem { display: block; flex: none; width: 40px; height: 48px; }
 .hud nav { margin-left: auto; }
 .hud nav ul { display: flex; gap: var(--u6); }
 .hud nav a {
