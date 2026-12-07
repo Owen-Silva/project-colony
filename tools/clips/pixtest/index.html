@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>pixtest</title>
+<!-- Test page only (not the site): the Orbit hero's video rules on a small art-scale clip.
+     ?mode=pixelated (the hero's rule) or ?mode=auto (browser default smoothing), for comparison. -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #120e1f; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 0% 50%; }
+  .pixelated video { image-rendering: pixelated; }
+</style>
+<body>
+<video autoplay muted loop playsinline src="test.webm"></video>
+<script>document.body.className = new URLSearchParams(location.search).get("mode") || "pixelated";</script>
+</body>
