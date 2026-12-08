@@ -120,7 +120,11 @@ const GLYPHS := {
 	"|": "#/#/#/#/#/#/#/#/#",
 	"}": "#../.#./.#./..#/.#./.#./#..",
 	"~": "...../...../...../.##.#/#.##.",
-	# Beyond ASCII (lane music: the in-game music credit names "écrivain" and uses a middle dot).
+}
+
+## Beyond ASCII, drawn but kept out of GLYPHS (world names still fold to GLYPHS, test_uifix2). Lane music: the
+## in-game music credit names "écrivain" and uses a middle dot.
+const EXTRA := {
 	"é": "...#./..#../.###./#...#/#####/#..../.###.",
 	"·": "././././#",
 }
@@ -148,7 +152,7 @@ static func size_for(ui_scale: int, k: int = 1) -> int:
 static func glyph(ch: String) -> Image:
 	if _bitmaps.has(ch):
 		return _bitmaps[ch]
-	var src: String = GLYPHS.get(ch, GLYPHS["?"])
+	var src: String = GLYPHS.get(ch, EXTRA.get(ch, GLYPHS["?"]))
 	var rows := src.split("/", true)
 	var w := 0
 	for r in rows:
@@ -189,13 +193,11 @@ static func outlined_glyph(g: Image, ink: Color = P.INK) -> Image:
 				im.set_pixel(x + 1, y + 1, Color.WHITE)
 	return im
 
-## Every code point the font draws: printable ASCII plus the few non-ASCII GLYPHS keys.
+## Every code point the font draws: printable ASCII plus EXTRA.
 static func _codes() -> Array:
 	var out: Array = range(32, 127)
-	for k in GLYPHS:
-		var c: int = String(k).unicode_at(0)
-		if c >= 127:
-			out.append(c)
+	for k in EXTRA:
+		out.append(String(k).unicode_at(0))
 	return out
 
 static func _build(outlined: bool) -> FontFile:

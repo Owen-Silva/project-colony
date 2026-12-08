@@ -80,7 +80,7 @@ func test_music_volume_setting_persists(t) -> void:
 func test_music_credits_all_drawable(t) -> void:
 	var missing := ""
 	for ch in OptionsPanel.MUSIC_CREDITS:
-		if not PixelFont.GLYPHS.has(ch) and not missing.contains(ch):
+		if not PixelFont.GLYPHS.has(ch) and not PixelFont.EXTRA.has(ch) and not missing.contains(ch):
 			missing += ch
 	t.check(missing == "", "credit characters the pixel font cannot draw: '%s'" % missing)
 	for who in ["Scott Buckley", "CC BY 4.0", "écrivain", "The Cynic Project", "Cleyton RX", "CC0"]:
@@ -137,6 +137,7 @@ func scene_test_music_options_slider(t) -> void:
 	t.root.add_child(p)
 	t.check(p.music_slider != null and int(p.music_slider.value) == 70, "slider shows the saved volume")
 	t.check(p.music_credits != null and p.music_credits.text == OptionsPanel.MUSIC_CREDITS, "credits line missing")
+	t.check(p.get_combined_minimum_size().y < 600.0, "options panel %d px tall (credits wrapped one word a line?)" % int(p.get_combined_minimum_size().y))
 	p.music_slider.value = 0
 	var bi := Settings.music_bus_index()
 	t.check(st.music_volume == 0 and AudioServer.is_bus_mute(bi) and p.music_value.text == "Off", "slider 0 did not mute")

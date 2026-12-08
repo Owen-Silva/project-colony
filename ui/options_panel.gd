@@ -84,6 +84,8 @@ func _ready() -> void:
 	music_credits.name = "MusicCredits"
 	music_credits.text = MUSIC_CREDITS
 	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# The panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
+	music_credits.custom_minimum_size = Vector2(464, 0)
 	music_credits.add_theme_font_size_override("font_size", 13)
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	v.add_child(music_credits)
