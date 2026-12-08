@@ -280,6 +280,9 @@ a { color: var(--amber-hi); text-underline-offset: var(--u); text-decoration-thi
 .cta-win { display: flex; flex-direction: column; align-items: flex-start; gap: var(--u2); }
 .hero .cta-win { align-items: stretch; }
 .cta-alt { align-self: flex-start; font-size: var(--t-1); line-height: var(--l-1); }
+/* "Downloaded N times" under the buttons: its line is always reserved, so nothing moves when it appears */
+.dl-count { margin-top: var(--u3); min-height: var(--l-1); font-size: var(--t-1); line-height: var(--l-1); color: var(--ui-ink-soft); visibility: hidden; }
+.dl-count.is-on { visibility: visible; }
 .hero__facts { margin-top: var(--u4); display: grid; gap: var(--u2); color: var(--ui-ink-soft); }
 .hero__facts li { display: flex; align-items: center; }
 .hero__foot {

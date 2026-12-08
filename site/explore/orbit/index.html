@@ -76,6 +76,7 @@
           Download for Mac
         </a>
       </div>
+      <p class="dl-count" data-dl-count></p>
       <ul class="hero__facts">
         <li><span class="pip" aria-hidden="true"></span>Windows and Mac. Download and play.</li>
         <li><span class="pip" aria-hidden="true"></span>Updates itself and keeps your saves.</li>
@@ -384,6 +385,7 @@
           Download for Mac
         </a>
       </div>
+      <p class="dl-count" data-dl-count></p>
       <p class="launch__links">
         <a href="https://github.com/Owen-Silva/project-colony/releases">All versions</a>
         <a href="https://github.com/Owen-Silva/project-colony">Source code</a>
@@ -421,6 +423,25 @@
 
 </main>
 
+<script>
+/* download count: downloads.json sits next to the page on this same site (a scheduled job
+   in the site repo writes it from the game's releases), so this asks nothing of GitHub.
+   The line's space is always kept; the text only appears if the file loads and N >= 1. */
+(function () {
+  var lines = document.querySelectorAll('[data-dl-count]');
+  if (!lines.length || !window.fetch) return;
+  fetch('./downloads.json',{ cache: 'no-cache' })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      var n = d && d.downloads;
+      if (typeof n !== 'number' || !isFinite(n) || n < 1) return;
+      n = Math.floor(n);
+      var text = 'Downloaded ' + n.toLocaleString('en-US') + (n === 1 ? ' time' : ' times');
+      Array.prototype.forEach.call(lines, function (el) { el.textContent = text; el.classList.add('is-on'); });
+    })
+    .catch(function () {});
+})();
+</script>
 <script>
 (function () {
   var root = document.documentElement;
