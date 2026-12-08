@@ -1,4 +1,4 @@
-PROJECT COLONY v0.1.3 - early playtest build (Windows, 7 December 2026)
+PROJECT COLONY v0.1.4 - early playtest build (Windows, 7 December 2026)
 =======================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -46,5 +46,17 @@ MAIN CONTROLS
   F1                   hide the HUD    F2  screenshot
   Esc                  close menus / pause menu (Save & Quit is there)
 The full list is in the game: press 9 (More), then Controls.
+
+MUSIC
+Calm songs play now and then while you play, with quiet gaps between
+them. Set the volume (or turn it off) in Options. Thank you to:
+  'Solace' by Scott Buckley - released under CC-BY 4.0.
+      www.scottbuckley.com.au
+  'Meadow Thoughts' by écrivain (CC0)
+      https://opengameart.org/content/meadow-thoughts
+  'November Snow' by The Cynic Project (CC0)
+      pixelsphere.org / cynicmusic.com
+  'Underwater Theme' by Cleyton RX (CC0)
+      https://opengameart.org/content/underwater-theme
 
 Have fun, and tell Owen what broke!
