@@ -2661,9 +2661,432 @@ static func _build_blossom(s, seed: int) -> void:
 	s.add_ground("blossom_stream", _bl_stream(sd + 50))
 	_bl_sprites(s, sd + 60)
 
-## Trees, shrubs, tufts, rocks, wheat, deposits, ibex, leopard and the petal FX. Not drawn yet (stub).
-static func _bl_sprites(_s, _sd: int) -> void:
-	pass
+## Trees (cherry, white plum, pine), flowering shrubs, tufts, rocks, wheat (4 stages), iron and coal
+## (4 stages each), ibex (grazer), snow leopard (predator) and the falling-petal FX.
+static func _bl_sprites(s, sd: int) -> void:
+	var r := RandomNumberGenerator.new()
+	for v in 2:
+		r.seed = sd + v
+		_add(s, "bio/blossom/cherry/%d" % v, _bl_cherry(r, v, sd + v))
+		r.seed = sd + 2 + v
+		_add(s, "bio/blossom/pine/%d" % v, _bl_pine(r, v, sd + 2 + v))
+		_add(s, "bio/blossom/shrub/%d" % v, _bl_shrub(v, sd + 4 + v))
+		_shadow(s, "bio/blossom/shrub/%d" % v, 12.0, 4.0, 1.0, 0.0)
+		_add(s, "bio/blossom/rock/%d" % v, _bl_rock(v, sd + 6 + v))
+		_shadow(s, "bio/blossom/rock/%d" % v, 10.0 + v * 3.0, 4.0, 3.0, 0.0)
+		var tf := _tuft(v, [BL_MEADOW[4], BL_MEADOW[3], BL_MEADOW[2], BL_MEADOW[1]])
+		s.add("bio/blossom/tuft/%d" % v, tf["img"], tf["origin"])
+	r.seed = sd + 8
+	_add(s, "bio/blossom/plum/0", _bl_plum(r, sd + 8))
+	for st in 4:
+		var w := _bl_wheat(st, sd + 10)
+		s.add("bio/blossom/wheat/%d" % st, w, Vector2i(16, w.get_height() - 1))
+		s.add("bio/blossom/iron/%d" % st, _bl_deposit(st, sd + 20, BL_IRON), Vector2i(16, 16))
+		s.add("bio/blossom/coal/%d" % st, _bl_deposit(st, sd + 30, BL_COAL), Vector2i(16, 16))
+	# creatures: alpine ibex (grazer) and snow leopard (predator), idle 5 fps and walk 10 fps, 6 frames each
+	var iw: Array[Image] = []
+	var ii: Array[Image] = []
+	var lw: Array[Image] = []
+	var li: Array[Image] = []
+	for f in 6:
+		iw.append(_bl_ibex(f, true))
+		ii.append(_bl_ibex(f, false))
+		lw.append(_bl_leopard(f, true))
+		li.append(_bl_leopard(f, false))
+	s.add_anim("bio/blossom/ibex/walk", iw, 10.0, true, Vector2i(22, 37))
+	s.add_anim("bio/blossom/ibex/idle", ii, 5.0, true, Vector2i(22, 37))
+	s.add_anim("bio/blossom/leopard/walk", lw, 10.0, true, Vector2i(28, 26))
+	s.add_anim("bio/blossom/leopard/idle", li, 5.0, true, Vector2i(28, 26))
+	var ish := Plants._shadow_sprite(12.0, 3.5, 0.0, 0.0)
+	var lsh := Plants._shadow_sprite(15.0, 3.5, -2.0, 0.0)
+	for a in ["walk", "idle"]:
+		s.add("bio/blossom/ibex/%s.shadow" % a, ish["img"], ish["origin"])
+		s.add("bio/blossom/leopard/%s.shadow" % a, lsh["img"], lsh["origin"])
+	# ambient FX: cherry and plum petals drifting down over everything
+	var pf: Array[Image] = []
+	for f in 8:
+		pf.append(_bl_petals(f, sd + 40))
+	s.add_anim("bio/blossom/petals", pf, 6.0, true, Vector2i(0, 0))
+
+## Cherry in full bloom: broad dusky-pink crown lit top-left (the brightest petals near white), a few
+## fresh leaves peeking from the lower crown, dark bark trunk. v1 smaller and mirrored.
+static func _bl_cherry(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 110)
+	var hw := (25.0 if v == 0 else 22.0) + r.randf_range(-1.0, 1.0)
+	var hh := hw * r.randf_range(0.78, 0.84)
+	var cx := 55.0
+	var cy := 6.0 + hh
+	var gy := int(cy + hh + 14.0 + r.randf_range(-1.0, 1.0))
+	Plants._trunk(c, cx, int(cy), gy, 6.0, 10.0, r.randf_range(-2.0, 2.0), sd, int(cy + hh * 0.86) + 3)
+	Plants._canopy(c, Plants.BROAD, cx, cy, hw, hh, BL_BLOOM, r, sd, 1.1, -1.1, v == 1,
+		[BL_BLOOM[2], BL_BLOOM[3], BL_BLOOM[4], BL_PLUM[4]])
+	_bl_leaves(c, cx, cy, hw, hh, sd, [BL_BLOOM[1], BL_BLOOM[2]])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw, hw * 0.42, hw * 0.35, 1.0]
+	return t
+
+## A few two-pixel fresh leaves on the crown's lower half, only over its shaded tones (`under`).
+static func _bl_leaves(c: Image, cx: float, cy: float, hw: float, hh: float, sd: int, under: Array) -> void:
+	for i in 26:
+		var lx := roundi(cx + (Px.rand01(i, 0, sd + 9) - 0.5) * hw * 1.7)
+		var ly := roundi(cy + (Px.rand01(i, 1, sd + 9) * 0.85 - 0.1) * hh)
+		if Px.get_a(c, lx, ly) < 0.5 or Px.get_a(c, lx + 1, ly) < 0.5:
+			continue
+		var u := c.get_pixel(lx, ly)
+		if not (u.is_equal_approx(under[0]) or u.is_equal_approx(under[1])):
+			continue
+		c.set_pixel(lx, ly, BL_LEAF[3])
+		c.set_pixel(lx + 1, ly, BL_LEAF[2])
+
+## White plum: a tall oval crown of pale violet-white blossom, a little leaf showing low down.
+static func _bl_plum(r: RandomNumberGenerator, sd: int) -> Dictionary:
+	var c := Px.img(110, 130)
+	var hw := 16.5 + r.randf_range(-1.0, 1.0)
+	var hh := 27.0 + r.randf_range(-1.0, 1.0)
+	var cx := 55.0
+	var cy := 7.0 + hh
+	var gy := int(cy + hh + 12.0)
+	Plants._trunk(c, cx, int(cy), gy, 6.0, 10.0, r.randf_range(-1.0, 1.0), sd, int(cy + hh * 0.86) + 3)
+	Plants._canopy(c, Plants.TALL, cx, cy, hw, hh, BL_PLUM, r, sd, 0.3, -1.2, false,
+		[BL_PLUM[2], BL_PLUM[3], BL_PLUM[4], BL_BLOOM[4]])
+	_bl_leaves(c, cx, cy, hw, hh, sd, [BL_PLUM[1], BL_PLUM[2]])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 1.1, hw * 0.5, hw * 0.4, 1.0]
+	return t
+
+## Highland pine: stacked dark blue-green tiers lit top-left on a short trunk. v1 taller, slimmer.
+static func _bl_pine(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 130)
+	var tiers := 4 + v
+	var hw := 20.0 + r.randf_range(-1.0, 1.0) - v * 3.0
+	var ch := 64.0 + r.randf_range(-2.0, 2.0) + v * 6.0
+	var cx := 55.0
+	var top := 4.0
+	var gy := int(top + ch + 9.0)
+	Plants._trunk(c, cx, int(top + ch * 0.6), gy, 5.0, 9.0, 0.0, sd, int(top + ch) + 2)
+	var tl := ch / tiers
+	for k in range(tiers - 1, -1, -1):
+		var yb := top + tl * (k + 1)
+		var yt := top if k == 0 else yb - tl * 1.75
+		var wb := hw * (0.4 + 0.6 * float(k + 1) / tiers)
+		var bias := lerpf(2.1, -1.0, float(k) / float(maxi(tiers - 1, 1)))
+		Plants._tier(c, cx, yt, yb, wb, BL_PINE, bias, sd + k, true)
+		Plants._tier(c, cx, yt, yb, wb, BL_PINE, bias, sd + k, false)
+	c.set_pixel(int(cx), int(top) - 1, BL_PINE[4])
+	c.set_pixel(int(cx), int(top) - 2, BL_PINE[3])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 0.95, hw * 0.4, hw * 0.3, 1.0]
+	return t
+
+## Flowering shrub (40x34 work canvas): three fresh-leaf lobes, a dark seam over each front lobe, and
+## blossom clusters (v0 cherry pink, v1 white plum), brighter on the lit top.
+static func _bl_shrub(v: int, sd: int) -> Dictionary:
+	var c := Px.img(40, 34)
+	var fl: Array = BL_BLOOM if v == 0 else BL_PLUM
+	var lobes := [[19.5, 15.0, 10.0, 8.5], [12.5, 21.0, 9.0, 7.5], [27.0, 21.5, 9.5, 7.0]]
+	for k in lobes.size():
+		var lb: Array = lobes[k]
+		if k > 0:
+			Plants._clump(c, lb[0], lb[1] - 1.0, lb[2], lb[3], BL_LEAF, 0.0, sd + k, BL_LEAF[1], true)
+		Plants._clump(c, lb[0], lb[1], lb[2], lb[3], BL_LEAF, 0.6 - k * 0.4, sd + k)
+	for i in 14:
+		var fx := 4 + Px.hash3(i, 0, sd) % 31
+		var fy := 7 + Px.hash3(i, 1, sd) % 20
+		if Px.get_a(c, fx, fy) < 0.5 or Px.get_a(c, fx + 1, fy + 1) < 0.5:
+			continue
+		var o := 1 if fy < 17 else 0
+		Px.tint(c, fx, fy, fl[3 + o])
+		Px.tint(c, fx + 1, fy, fl[2 + o])
+		Px.tint(c, fx, fy + 1, fl[2 + o])
+		Px.tint(c, fx + 1, fy + 1, fl[1 + o])
+	return _fin(c, Vector2i(20, 29))
+
+## Granite boulder with a moss cap on the lit shoulder and a few fallen petals; v1 bigger with a
+## small stone at its foot.
+static func _bl_rock(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 36)
+	var rx := 9.0 + v * 3.0
+	var ry := 7.0 + v * 2.0
+	_rock(c, 22.0, 30.0, rx, ry, sd, BL_GRANITE)
+	if v == 1:
+		var L := Px.img(48, 36)
+		_rock(L, 34.0, 32.0, 4.5, 3.5, sd + 5, BL_GRANITE)
+		Chars._layer_on(c, L, BL_GRANITE[0])
+	var mx := 22.0 - rx * 0.3
+	var my := 30.0 - ry * 1.6
+	Plants._clump(c, mx + 1.0, my + 1.0, rx * 0.55, 2.0, BL_LEAF, 0.0, sd, BL_LEAF[1], true, 3.0)
+	Plants._clump(c, mx, my, rx * 0.55, 2.0, BL_LEAF, 1.0, sd + 1, CLEAR, true, 3.0, 0.0)
+	for i in 3:
+		var px := roundi(22.0 + (Px.rand01(i, 0, sd) - 0.3) * rx)
+		var py := roundi(30.0 - ry * (1.2 + Px.rand01(i, 1, sd) * 0.4))
+		Px.tint(c, px, py, BL_BLOOM[4] if i != 1 else BL_BLOOM[3])
+	return _fin(c, Vector2i(22, 30))
+
+## Terrace wheat patch (32 px wide, 4 staggered rows of 5 plants on hoed mounds). 0: sprouts, 1: leafy
+## tufts (a stray petal on the soil), 2: green ears, 3: heavy gold ears nodding right.
+static func _bl_wheat(st: int, sd: int) -> Image:
+	var h: int = [28, 32, 38, 39][st]
+	var im := Px.img(32, h)
+	for row in 4:
+		var by := h - 25 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var bx := off + k * 8 - 4
+			var hs := Px.hash3(sd, row, k)
+			if st <= 1:
+				for x in range(bx - 2, bx + 3):
+					Px.put(im, x, by, BL_TERRACE[3] if x == bx - 1 else BL_TERRACE[1])
+				if hs % 4 == 0:
+					Px.put(im, bx + 3, by, BL_BLOOM[3])
+			if st == 0:
+				Px.put(im, bx, by - 1, BL_STEM[1])
+				Px.put(im, bx, by - 2, BL_STEM[2])
+				Px.put(im, bx - 1 + (hs & 1) * 2, by - 3, BL_STEM[2])
+			elif st == 1:
+				for p: Array in [[-1, 6, 2], [2, 6, 2], [-1, 5, 2], [1, 5, 1], [2, 5, 1], [0, 4, 2], [1, 4, 1],
+						[-1, 3, 1], [0, 3, 2], [1, 3, 1], [2, 3, 0], [0, 2, 1], [1, 2, 0], [0, 1, 1], [1, 1, 0]]:
+					Px.put(im, bx + int(p[0]) - (hs & 1), by - int(p[1]), BL_STEM[p[2]])
+			else:
+				_bl_sheaf(im, bx, by, hs, st == 3)
+	Plants._outline(im)
+	return im
+
+## One wheat bunch: three 2 px ears on stalks bundled at the mound. Green: upright, tips turning gold,
+## two leaves. Ripe: gold, nodding right, each ear with an awn.
+static func _bl_sheaf(im: Image, x: int, by: int, hs: int, ripe: bool) -> void:
+	var lit: Color = P.WHEAT[3] if ripe else BL_STEM[2]
+	var mid: Color = P.WHEAT[2] if ripe else BL_STEM[1]
+	var dk: Color = P.WHEAT[1] if ripe else BL_STEM[0]
+	var tops := [by - 10 - (hs & 1), by - 12, by - 10 - ((hs >> 1) & 1)]
+	for e in 3:
+		var ex: int = x - 3 + e * 3
+		var et: int = tops[e]
+		Px.line(im, ex, et + 5, x, by - 1, P.WHEAT[1] if ripe else BL_STEM[1])
+		for rr in 5:
+			var nod := 1 if ripe and rr < 2 else 0
+			Px.put(im, ex + nod, et + rr, lit if rr < 4 else mid)
+			Px.put(im, ex + 1 + nod, et + rr, mid if rr < 3 else dk)
+		if ripe:
+			Px.put(im, ex + 2, et - 1, P.WHEAT[3])
+		else:
+			Px.put(im, ex, et - 1, P.WHEAT[2])
+	if not ripe:
+		Px.put(im, x - 2, by - 4, BL_STEM[2])
+		Px.put(im, x - 1, by - 3, BL_STEM[1])
+		Px.put(im, x + 2, by - 5, BL_STEM[2])
+		Px.put(im, x + 1, by - 4, BL_STEM[1])
+
+## Deposit stages (32x32): [cx, ground y, rx, ry] granite chunks; 0 = full outcrop .. 3 = rubble.
+const BL_DEP_STAGES := [
+	[[16.0, 25.0, 7.5, 7.0], [8.0, 27.0, 4.5, 4.0], [24.5, 27.0, 5.0, 4.5]],
+	[[15.0, 25.0, 7.0, 6.5], [23.5, 27.0, 4.5, 4.0]],
+	[[16.0, 26.0, 6.0, 5.0]],
+	[[11.0, 27.0, 2.5, 2.0], [16.0, 26.0, 3.0, 2.5], [21.0, 27.5, 2.5, 2.0], [18.0, 29.0, 1.8, 1.5]]]
+
+## Iron or coal in granite: chunks shrink stage by stage; ore nodules in each chunk; stages 0-1 keep a
+## moss cap with a fallen petal.
+static func _bl_deposit(st: int, sd: int, ore: Array) -> Image:
+	var c := Px.img(32, 32)
+	var chunks: Array = (BL_DEP_STAGES[st] as Array).duplicate()
+	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
+	for k in chunks.size():
+		var ch: Array = chunks[k]
+		var cx: float = ch[0]
+		var gy: float = ch[1]
+		var rx: float = ch[2]
+		var ry: float = ch[3]
+		var L := Px.img(32, 32)
+		_rock(L, cx, gy, rx, ry, sd + k * 7, BL_GRANITE)
+		var cy := gy - ry * 0.8
+		for i in int(rx * ry * 0.3) + 1:
+			var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
+			var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.4)
+			var tone := 1 + Px.hash3(k, i, sd + 5) % (ore.size() - 1)
+			Px.tint(L, nx, ny, ore[tone])
+			Px.tint(L, nx + 1, ny, ore[tone - 1])
+			Px.tint(L, nx, ny + 1, ore[0])
+		Chars._layer_on(c, L, BL_GRANITE[0])
+	if st < 2:
+		var mc: Array = BL_DEP_STAGES[st][0]
+		var mx: float = mc[0] - 2.0
+		var my: float = mc[1] - mc[3] * 1.6
+		Plants._clump(c, mx + 1.0, my + 1.0, 4.5, 1.8, BL_LEAF, 0.0, sd, BL_LEAF[1], true, 3.0)
+		Plants._clump(c, mx, my, 4.5, 1.8, BL_LEAF, 1.0, sd + 1, CLEAR, true, 3.0, 0.0)
+		var lx := int(mc[0]) + 3
+		var ly := int(my) + 1
+		if Px.get_a(c, lx, ly) > 0.5:
+			c.set_pixel(lx, ly, BL_BLOOM[4])
+			Px.tint(c, lx + 1, ly, BL_BLOOM[3])
+	Chars._ink(c)
+	return c
+
+## Four legs on two layers ([far hind, far fore, near hind, near fore]); each leg hangs from its hip
+## and the walk swings the foot (diagonal pairs), lifting it on the forward stroke.
+static func _bl_legs(far: Image, near: Image, lx: Array, top: int, bot: int, w: int, ramp: Array,
+		foot: Color, f: int, walk: bool) -> void:
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = BL_ADX[f] if pa else BL_BDX[f]
+			lift = BL_ALIFT[f] if pa else BL_BLIFT[f]
+		var x: int = lx[i]
+		var L := far if i < 2 else near
+		var d := 0 if i < 2 else 1
+		var fb := bot - lift
+		for y in range(top, fb):
+			var xo := x + roundi(dx * float(y - top) / float(maxi(fb - top, 1)))
+			Px.rect(L, xo, y, w, 1, ramp[d])
+			Px.put(L, xo, y, ramp[d + 1])
+		Px.rect(L, x + dx, fb, w + 1, 1, foot)
+
+## Alpine ibex facing right (44x40 cell, origin (22, 37)): stocky tawny-brown body lit top-left, pale
+## belly line, dark legs and hooves, a goat beard and great ridged scimitar horns sweeping back.
+## walk: 6 frames; idle: dips the head, flicks an ear and the tail, blinks.
+static func _bl_ibex(f: int, walk: bool) -> Image:
+	var d := BL_IBEX
+	var by: int = BL_BOB[f] if walk else 0
+	var hb: int = BL_HBOB[f] if walk else [0, 0, 1, 1, 1, 0][f]
+	var c := Px.img(44, 40)
+	var t := Px.img(44, 40)
+	var tw: int = 1 if (not walk and (f == 2 or f == 3)) else 0
+	Px.rect(t, 8, 18 + by - tw, 2, 3, d[1])
+	t.set_pixel(8, 18 + by - tw, d[0])
+	var far := Px.img(44, 40)
+	var near := Px.img(44, 40)
+	_bl_legs(far, near, [16, 28, 13, 30], 25 + by, 37, 2, [d[1], d[2], d[3]], d[0], f, walk)
+	var b := Px.img(44, 40)
+	Px.ellipse(b, 20.5, 23.5 + by, 9.5, 5.0, d[3])
+	Px.ellipse(b, 13.5, 22.5 + by, 5.0, 5.2, d[3])
+	Px.ellipse(b, 27.5, 22.5 + by, 5.2, 5.8, d[3])
+	Chars._seg(b, Vector2(28.5, 20.0 + by), Vector2(31.5, 14.0 + by + hb), d[3], 4)
+	Chars._shade_blob(b, 21.0, 19.0 + by, 14.0, 9.0, d, 1, 4, 0.4)
+	for x in range(15, 27):
+		for y in range(31 + by, 24 + by, -1):
+			if Px.get_a(b, x, y) > 0.5:
+				b.set_pixel(x, y, d[3])
+				break
+	var hy := 13.0 + by + hb
+	var iy := roundi(hy)
+	var h := Px.img(44, 40)
+	Px.ellipse(h, 33.5, hy, 3.4, 2.8, d[3])
+	Px.ellipse(h, 37.0, hy + 1.5, 2.3, 1.6, d[3])
+	Chars._shade_blob(h, 34.0, hy - 1.0, 5.5, 4.0, d, 1, 4, 0.5)
+	h.set_pixel(36, iy + 3, d[1])
+	h.set_pixel(37, iy + 3, d[1])
+	h.set_pixel(36, iy + 4, d[0])
+	var ef := 1 if (not walk and f == 4) else 0
+	Px.rect(h, 29, iy - 1 + ef, 2, 2, d[2])
+	h.set_pixel(29, iy - 1 + ef, d[3])
+	h.set_pixel(34, iy - 1, d[2] if (not walk and f == 5) else P.INK)
+	h.set_pixel(39, iy + 1, P.INK)
+	var a := Px.img(44, 40)
+	var ht := float(iy - 2)
+	var pts := [Vector2(33.0, ht), Vector2(32.0, ht - 3.0), Vector2(30.0, ht - 5.5), Vector2(27.0, ht - 7.0),
+		Vector2(24.5, ht - 6.5), Vector2(23.0, ht - 5.0)]
+	for k in pts.size() - 1:
+		Chars._seg(a, pts[k], pts[k + 1], BL_HORN[2], 3 if k < 2 else (2 if k < 4 else 1))
+	Chars._shade_blob(a, 28.0, ht - 6.0, 7.0, 5.0, BL_HORN, 1, 3, 0.4)
+	var ctr := Vector2(28.0, ht - 1.5)
+	for k in 7:
+		var p: Vector2 = (pts[mini(k >> 1, 4)] as Vector2).lerp(pts[mini((k >> 1) + 1, 5)], 0.5 * (k % 2))
+		var n := (p - ctr).normalized()
+		Px.tint(a, roundi(p.x + n.x), roundi(p.y + n.y), BL_HORN[3])
+	Chars._layer_on(c, t, d[0])
+	Chars._layer_on(c, far, d[0])
+	Chars._layer_on(c, b, d[0])
+	Chars._layer_on(c, near, d[0])
+	Chars._layer_on(c, h, d[0])
+	Chars._layer_on(c, a, BL_HORN[0])
+	Chars._ink(c)
+	return c
+
+## Snow leopard facing right (56x30 cell, origin (28, 26)): pale smoky coat lit top-left with dark open
+## rosettes, a low long body, big paws, small round ears, pale green eye and the long thick ringed tail
+## curling up at the tip. walk: 6 frames (tail tip swings); idle: tail twitch, ear flick, blink.
+static func _bl_leopard(f: int, walk: bool) -> Image:
+	var l := BL_LEOPARD
+	var by: int = BL_BOB[f] if walk else 0
+	var hb: int = BL_HBOB[f] if walk else 0
+	var sw: int = BL_SWING[f] if walk else (1 if (f == 2 or f == 3) else 0)
+	var c := Px.img(56, 30)
+	var t := Px.img(56, 30)
+	var tp := [Vector2(13.0, 15.0 + by), Vector2(8.0, 17.5 + by), Vector2(5.0, 20.0 + by),
+		Vector2(3.0, 19.0 + by - sw), Vector2(2.5, 16.0 + by - sw)]
+	for k in tp.size() - 1:
+		Chars._seg(t, tp[k], tp[k + 1], l[3], 3)
+	Chars._shade_blob(t, 7.0, 15.0 + by, 9.0, 7.0, l, 2, 4, 0.5)
+	for k in [1, 2]:
+		var q: Vector2 = tp[k]
+		Px.tint(t, roundi(q.x), roundi(q.y) - 1, l[1])
+		Px.tint(t, roundi(q.x), roundi(q.y), l[1])
+	var tip: Vector2 = tp[4]
+	Px.tint(t, roundi(tip.x), roundi(tip.y), l[0])
+	Px.tint(t, roundi(tip.x) + 1, roundi(tip.y), l[1])
+	Px.tint(t, roundi(tip.x), roundi(tip.y) - 1, l[1])
+	var far := Px.img(56, 30)
+	var near := Px.img(56, 30)
+	_bl_legs(far, near, [18, 33, 15, 31], 19 + by, 26, 3, [l[2], l[3], l[4]], l[2], f, walk)
+	var b := Px.img(56, 30)
+	Px.ellipse(b, 25.0, 17.0 + by, 10.5, 4.4, l[3])
+	Px.ellipse(b, 16.0, 16.0 + by, 5.0, 4.8, l[3])
+	Px.ellipse(b, 33.5, 16.5 + by, 5.0, 5.0, l[3])
+	Chars._shade_blob(b, 25.0, 13.5 + by, 16.0, 8.0, l, 2, 4, 0.45)
+	for q: Vector2i in [Vector2i(14, 13), Vector2i(19, 14), Vector2i(24, 13), Vector2i(29, 14), Vector2i(17, 17),
+			Vector2i(22, 17), Vector2i(27, 17), Vector2i(32, 15)]:
+		var qy := q.y + by
+		for o: Vector2i in [Vector2i(1, -1), Vector2i(0, 0), Vector2i(2, 0), Vector2i(1, 1)]:
+			Px.tint(b, q.x + o.x, qy + o.y, l[1])
+	var hy := 12.5 + by + hb
+	var iy := roundi(hy)
+	var h := Px.img(56, 30)
+	Px.ellipse(h, 40.5, hy, 4.2, 3.6, l[3])
+	Px.ellipse(h, 44.2, hy + 1.3, 2.2, 1.8, l[3])
+	Chars._shade_blob(h, 41.0, hy - 1.0, 6.0, 5.0, l, 2, 4, 0.5)
+	for p: Vector2i in [Vector2i(42, 3), Vector2i(43, 3), Vector2i(44, 3)]:
+		h.set_pixel(p.x, iy + p.y, l[4])
+	for p: Vector2i in [Vector2i(39, -2), Vector2i(41, -3), Vector2i(38, 0)]:
+		Px.tint(h, p.x, iy + p.y, l[1])
+	var ef := 1 if (not walk and f == 4) else 0
+	for e: Array in [[37, l[2]], [40, l[3]]]:
+		var ex: int = e[0]
+		Px.rect(h, ex, iy - 4 + ef, 2, 2, e[1])
+		h.set_pixel(ex, iy - 4 + ef, l[1])
+	h.set_pixel(42, iy - 1, l[2] if (not walk and f == 5) else BL_EYE[1])
+	h.set_pixel(46, iy + 1, P.INK)
+	Chars._layer_on(c, t, l[0])
+	Chars._layer_on(c, far, l[0])
+	Chars._layer_on(c, b, l[0])
+	Chars._layer_on(c, near, l[0])
+	Chars._layer_on(c, h, l[0])
+	Chars._ink(c)
+	return c
+
+## Falling petals (64x64 tile, 8 frames at 6 fps, tiles and loops seamlessly): cherry and plum petals
+## drift down one tile per loop, fluttering side to side and turning (flat, tilted, edge-on).
+static func _bl_petals(f: int, sd: int) -> Image:
+	var im := Px.img(64, 64)
+	var shapes := [
+		[Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)],
+		[Vector2i(0, 0), Vector2i(1, 1)],
+		[Vector2i(0, 0), Vector2i(1, 0)],
+		[Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)],
+	]
+	for i in 14:
+		var x0 := Px.hash3(i, 0, sd) % 64
+		var y0 := Px.hash3(i, 1, sd) % 64
+		var ph := Px.rand01(i, 2, sd)
+		var u := float(f) / 8.0
+		var x := x0 + roundi(2.5 * sin(TAU * (u + ph)))
+		var y := y0 + f * 8
+		var sh: Array = shapes[(int(f / 2.0) + i) % 4]
+		var lit: Color = BL_PLUM[4] if i % 3 == 0 else BL_BLOOM[4]
+		var mid: Color = BL_PLUM[3] if i % 3 == 0 else BL_BLOOM[3]
+		for k in sh.size():
+			var p: Vector2i = sh[k]
+			im.set_pixel(posmod(x + p.x, 64), posmod(y + p.y, 64), lit if k == 0 else mid)
+	return im
 
 # --- Blossom grounds (64x64, tile seamlessly: periodic noise, wrapped stamps; lit from the top-left) ---
 
