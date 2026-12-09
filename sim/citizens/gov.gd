@@ -339,8 +339,8 @@ func _bounty_cmd(cmd: Dictionary, c) -> String:
 static func _int_of(v) -> int:
 	if v is int:
 		return v
-	if v is float:
-		return int(v) if float(int(v)) == v else -1
+	if typeof(v) == TYPE_FLOAT:
+		return int(v) if int(v) == v else -1   # whole numbers only; 2.5 is refused
 	if v is String and str(v).is_valid_int():
 		return int(v)
 	return -1
