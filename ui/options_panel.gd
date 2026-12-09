@@ -293,3 +293,29 @@ func select_design(id: String) -> void:
 	if idx >= 0 and design_option and design_option.selected != idx:
 		design_option.select(idx)
 	design_changed.emit(id)
+
+# ---- Discord presence (lane discord): the "Show on Discord" row, added under VSync after _ready() built the panel.
+var discord_check: CheckButton
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_READY and vsync_check != null and discord_check == null:
+		discord_check = CheckButton.new()
+		discord_check.name = "ShowOnDiscord"
+		discord_check.toggled.connect(_on_discord)
+		var vrow := vsync_check.get_parent()
+		vrow.get_parent().add_child(_row("Show on Discord", discord_check))
+		vrow.get_parent().move_child(discord_check.get_parent(), vrow.get_index() + 1)
+		_discord_sync()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree() and discord_check != null:
+		_discord_sync()
+
+func _discord_sync() -> void:
+	var has: bool = settings != null and settings.has_method("discord_on")
+	discord_check.set_pressed_no_signal(settings.discord_on() if has else true)
+	discord_check.disabled = not has
+	discord_check.text = "On" if discord_check.button_pressed else "Off"
+
+func _on_discord(on: bool) -> void:
+	discord_check.text = "On" if on else "Off"
+	if settings != null and settings.has_method("set_discord_on"):
+		settings.set_discord_on(on)
