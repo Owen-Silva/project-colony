@@ -3865,6 +3865,7 @@ static func _steppe_panel() -> Dictionary:
 				Hub.put(m, x, y, ",")
 	Hub.blob(m, 21.5, 17.5, 1.3, 1.0, "g", 10111, 0.2, "s,")
 	Hub.blob(m, 20.5, 29, 1.4, 1.1, "g", 10112, 0.2, "s~")
+	Hub.blob(m, 18, 21, 1.1, 0.9, "g", 10116, 0.2, "s,.")
 	var b := "bio/steppe/"
 	var objs: Array = []
 	# Barley plots by the river: every stage side by side in the 2x view.
@@ -3900,6 +3901,13 @@ static func _steppe_panel() -> Dictionary:
 	for e: Array in [[6.2, 12.4, false, "idle"], [8.4, 13.1, true, "walk"], [9.8, 12.0, false, "idle"],
 			[7.0, 14.2, true, "idle"], [24.5, 7.0, true, "walk"]]:
 		objs.append(Hub.obj(b + "horse/" + e[3], e[0], e[1], e[2]))
+	# A wolf stalking the herd (another resting east of the river); iron and coal on the gravel.
+	objs.append(Hub.obj(b + "wolf/walk", 12.9, 17.7))
+	objs.append(Hub.obj(b + "wolf/idle", 25.4, 26.3, true))
+	objs.append(Hub.obj(b + "iron/0", 18.2, 21.5))
+	objs.append(Hub.obj(b + "iron/2", 10.4, 4.3))
+	objs.append(Hub.obj(b + "coal/0", 28.3, 31.2))
+	objs.append(Hub.obj(b + "coal/1", 9.4, 3.8))
 	# Feather-grass tufts on the open sward (never flipped: the wind blows east), wormwood on short
 	# grass and loess.
 	for y in Hub.MAP_H:
@@ -3910,7 +3918,7 @@ static func _steppe_panel() -> Dictionary:
 			objs.append([b + "feather%d" % (h % 3), x * 32 + 6 + (h >> 4) % 20, y * 32 + 10 + (h >> 9) % 18, false, true])
 	Hub.scatter(m, ",l", [b + "wormwood0", b + "wormwood1"], 0.3, 10130, objs, true)
 	objs.append(Hub.obj(b + "wormwood0", 16.3, 17.2, false, true))
-	objs.append(Hub.obj(b + "wormwood1", 18.1, 20.6, true, true))
+	objs.append(Hub.obj(b + "wormwood1", 12.2, 19.6, true, true))
 	var over: Array = []
 	for p: Array in [[400, 460], [480, 560], [420, 640], [540, 470], [90, 120], [700, 200], [260, 330],
 			[820, 520], [150, 800], [640, 900], [880, 1000], [330, 1050]]:
