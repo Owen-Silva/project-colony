@@ -10,8 +10,8 @@ extends RefCounted
 ## Swaying sprites (acacia/*, palm/*, tuft/*, ...) keep Plants.SWAY_M clear px left and right.
 ##
 ## FILE LAYOUT: parallel lanes edit disjoint sections, so keep every banner line exactly as it is.
-##   SHARED    the API below, shared helpers (_cracked, _frock, _tube, _striped, _deposit), panels().
-##   SAVANNA   ramps, SAVANNA_CHANNELS / _VARIANTS / _SHARED, _build_savanna, grounds, sprites, _savanna().
+##   SHARED    the contract API below, shared helpers (_cracked, _frock, _tube, _striped, _deposit), panels().
+##   SAVANNA   ramps, SAVANNA_CHANNELS / _VARIANTS / _GROUNDS / _SHARED, _build_savanna, grounds, sprites, _savanna().
 ##   DESERT    the same for the desert.        BADLANDS   the same for the badlands.
 ## NAMES
 ##   Grounds "<biome>_<material>", 64x64 and tileable. Sprites "bio/<biome>/<thing>[/<n> or /<anim>]".
@@ -19,15 +19,23 @@ extends RefCounted
 ##   Creatures follow the game's sheep / stalker anims: bio/<biome>/<animal>/idle | graze | walk.
 ##   The staple crop follows crop/young | crop/ripe: bio/<biome>/<crop>/young | ripe, 32 px wide,
 ##   origin (16, h - 1). Deposits follow deposit/iron/<n>. Fruit bushes follow bush/berries | bush/picked.
-## VARIANTS (curated only: never free hue jitter)
-##   <BIOME>_CHANNELS = {channel: [ramp const names]}, channels ground / stone / flora / fauna. Every ramp
-##     the biome owns sits in exactly one channel; no colour appears in two channels or in _SHARED.
-##   <BIOME>_VARIANTS = {channel: [{}, {"_name": "late dry season", "RAMP": [replacement tones], ...}, ...]}.
-##     Index 0 is always {} = the approved look; a replacement has its ramp's tone count.
+## CONTRACT (sim/biomes/BIOMES_CONTRACT.md section 8; b = Biomes id, IDS = {1 savanna, 2 desert, 9 badlands})
+##   build(s, seed, pick = {})   every biome; pick = {"savanna": {"foliage": 2, "water": 1}, ...} (missing = 0).
+##   panels()                    the hub's PANEL CONTRACT, one per drawn biome.
+##   grounds(b)                  <KEY>_GROUNDS = {Biomes.Kind: [layer, priority, spread, wobble, edge Color]}.
+##   variants(b)                 {"foliage": n, "ground": n, "water": n}; a channel the biome lacks counts 1.
+##   build_variant(s, seed, b, pal)  ONLY biome b; foliage = pal & 3, ground = (pal >> 2) & 3,
+##                               water = (pal >> 4) & 3, each % n. Same names as build().
+## VARIANTS (curated only: never free hue jitter). CHANNEL_NAMES = foliage / ground / water / fixed.
+##   <BIOME>_CHANNELS = {channel: [ramp const names]}: foliage = flora, ground = ground / rock / stone,
+##     water = the biome's water, fixed = creatures, crop, ore, FX (never vary). Every ramp the biome owns sits
+##     in exactly one channel; no colour appears in two channels or in _SHARED.
+##   <BIOME>_VARIANTS = {channel: [{}, {"_name": "after the rains", "RAMP": [replacement tones], ...}, ...]},
+##     3-4 per varying channel. Index 0 is always {} = the approved look; a replacement has its ramp's tone count.
 ##   <BIOME>_SHARED = the palette.gd colours (or ramps) the biome draws with outside its own ramps; never swapped.
-##   build(s, seed, pick), pick = {"savanna": {"ground": 2, "fauna": 1}, ...} (missing = 0): every image a
-##   biome adds goes through recolor(im, variant_map(biome, pick)), an exact tone-for-tone swap.
-##   Draw every opaque pixel in a ramp tone (no lerped / darkened colours), or the swap misses it.
+##   Every image a biome adds goes through recolor(im, variant_map(biome, pick)), an exact tone-for-tone swap,
+##   so draw every opaque pixel in a ramp tone (no lerped / darkened colours) or the swap misses it.
+##   A biome with no (or an empty) <KEY>_GROUNDS is "not migrated yet": tests skip its name / count checks.
 
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -42,23 +50,81 @@ const TILE := 32
 const CLEAR := Color(0, 0, 0, 0)
 const FPS := 6.0
 const BIOMES := ["savanna", "desert", "badlands"]
-const CHANNEL_NAMES := ["ground", "stone", "flora", "fauna"]
+const IDS := {1: "savanna", 2: "desert", 9: "badlands"}   # Biomes id -> key (BIOMES_CONTRACT.md section 8)
+const CHANNEL_NAMES := ["foliage", "ground", "water", "fixed"]
+const PAL_CHANNELS := ["foliage", "ground", "water"]   # the channels build_variant's pal picks, 2 bits each
 
 # #####################################################################################################
 # SHARED (lead only)
 # #####################################################################################################
 
+## Every dry biome. pick = {"savanna": {"foliage": 2, "water": 1}, ...} (missing = 0 = the approved look).
 static func build(s, seed: int, pick: Dictionary = {}) -> void:
-	_build_savanna(s, seed, variant_map("savanna", pick))
-	_build_desert(s, seed, variant_map("desert", pick))
-	_build_badlands(s, seed, variant_map("badlands", pick))
+	for key: String in BIOMES:
+		_build_key(s, seed, key, variant_map(key, pick))
+
+## ONLY biome b (Biomes id), under the same names build() uses. pal = 6 bits: foliage = pal & 3,
+## ground = (pal >> 2) & 3, water = (pal >> 4) & 3, each taken % that channel's variant count.
+static func build_variant(s, seed: int, b: int, pal: int) -> void:
+	var key := key_of(b)
+	if key == "":
+		push_error("biomes_dry: no dry biome id %d" % b)
+		return
+	_build_key(s, seed, key, variant_map(key, {key: pal_pick(b, pal)}))
+
+## {channel: index} for build_variant's pal (each index already % the channel's count).
+static func pal_pick(b: int, pal: int) -> Dictionary:
+	var n := variants(b)
+	var out := {}
+	for i in PAL_CHANNELS.size():
+		var ch: String = PAL_CHANNELS[i]
+		out[ch] = ((pal >> (2 * i)) & 3) % maxi(int(n[ch]), 1)
+	return out
+
+## {"foliage": n, "ground": n, "water": n}: curated looks per channel (variant 0 included); missing = 1.
+static func variants(b: int) -> Dictionary:
+	var t: Dictionary = variant_table().get(key_of(b), {})
+	var out := {}
+	for ch: String in PAL_CHANNELS:
+		out[ch] = maxi((t[ch] as Array).size(), 1) if t.get(ch) is Array else 1
+	return out
+
+## {Biomes.Kind: [ground layer, priority, spread, wobble, edge Color]} from <KEY>_GROUNDS ({} = not migrated).
+static func grounds(b: int) -> Dictionary:
+	var key := key_of(b)
+	if key == "":
+		return {}
+	var v = _consts().get(key.to_upper() + "_GROUNDS")
+	return v if v is Dictionary else {}
+
+## Biomes id -> "savanna" | "desert" | "badlands" ("" for any other id); id_of is the reverse (-1).
+static func key_of(b: int) -> String:
+	return IDS.get(b, "")
+
+static func id_of(key: String) -> int:
+	for b: int in IDS:
+		if IDS[b] == key:
+			return b
+	return -1
+
+static func _build_key(s, seed: int, key: String, m: Dictionary) -> void:
+	match key:
+		"savanna":
+			_build_savanna(s, seed, m)
+		"desert":
+			_build_desert(s, seed, m)
+		"badlands":
+			_build_badlands(s, seed, m)
+
+static func _consts() -> Dictionary:
+	return (load(PATH) as GDScript).get_script_constant_map()
 
 ## {biome: {channel: [ramp const names]}}
 static func channels() -> Dictionary:
 	return {"savanna": SAVANNA_CHANNELS, "desert": DESERT_CHANNELS, "badlands": BADLANDS_CHANNELS}
 
 ## {biome: {channel: [variant Dictionary, ...]}}; index 0 = {} = the approved look.
-static func variants() -> Dictionary:
+static func variant_table() -> Dictionary:
 	return {"savanna": SAVANNA_VARIANTS, "desert": DESERT_VARIANTS, "badlands": BADLANDS_VARIANTS}
 
 ## The palette.gd colours a biome draws with outside its own ramps (flattened; never swapped).
@@ -74,7 +140,7 @@ static func shared_colours(biome: String) -> Array:
 
 ## A ramp const of this file by name, always as an Array of Colors (a lone Color const gives [c]).
 static func ramp(name: String) -> Array:
-	var v = (load(PATH) as GDScript).get_script_constant_map().get(name)
+	var v = _consts().get(name)
 	if v is Color:
 		return [v]
 	return v if v is Array else []
@@ -83,7 +149,7 @@ static func ramp(name: String) -> Array:
 static func variant_map(biome: String, pick: Dictionary) -> Dictionary:
 	var m := {}
 	var want: Dictionary = pick.get(biome, {})
-	var vs: Dictionary = variants()[biome]
+	var vs: Dictionary = variant_table()[biome]
 	for ch: String in want:
 		var i := int(want[ch])
 		if i == 0:
