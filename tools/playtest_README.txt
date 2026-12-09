@@ -1,4 +1,4 @@
-PROJECT COLONY v0.1.4 - early playtest build (Windows, 7 December 2026)
+PROJECT COLONY v0.1.5 - early playtest build (Windows, 8 December 2026)
 =======================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -35,6 +35,9 @@ MAIN CONTROLS
                        or open a building you click on
   E                    build menu (pick a building to hold)
   Q                    empty your hand
+  F                    swap your hand with the off-hand building
+  Z                    sleep through the night (night, everyone
+                       sheltered, you by a shelter)
   1-9                  menu bar: Build, Command, Map, People, Tech,
                        Economy, Trade, Army, More
   V                    command mode (zoomed-out view, area tools)
@@ -58,5 +61,10 @@ them. Set the volume (or turn it off) in Options. Thank you to:
       pixelsphere.org / cynicmusic.com
   'Underwater Theme' by Cleyton RX (CC0)
       https://opengameart.org/content/underwater-theme
+
+DISCORD
+While the Discord app is running, your Discord profile shows "Playing
+Project Colony" with your day and colonist count. Turn it off in
+Options (Show on Discord).
 
 Have fun, and tell Owen what broke!

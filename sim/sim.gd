@@ -118,6 +118,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	trade = Trade.new().setup(self)   # lane trade
 	pack = {}
 	_reveal()
+	explore.sync_home(self)       # lane qol-wp: the built-in Home waypoint at the landing crate
 
 func _reset_survival() -> void:
 	day_time = Defs.START_DAY_TIME
@@ -435,6 +436,8 @@ func step() -> void:
 		civs.step(tick)
 	if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
 		trade.step(self)
+	if tick % Explore.HOME_SYNC_TICKS == 0:
+		explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
@@ -1241,6 +1244,7 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("creatures")) == TYPE_DICTIONARY:
 		creatures.from_dict(d["creatures"])
 	explore.load_dict(self, d)    # mapfog: exploration + waypoints; saves without them get the fallback reveal
+	explore.sync_home(self, true)   # lane qol-wp: older saves get the Home waypoint (moves wait for step's check)
 	# v4 (stage 2): the hero's pack. Older saves: empty.
 	pack = {}
 	var pk = d.get("pack", {})

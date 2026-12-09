@@ -100,6 +100,7 @@ vec3 parchment(vec2 w, ivec2 pix, float dith) {
 }
 
 void fragment() {
+	float fade = COLOR.a;   // lane qol: the node's modulate (the zoom -> map slide fades the whole map in)
 	if (mode == 0) {
 		float id = texture(TEXTURE, UV).r * 255.0;
 		COLOR = texture(palette, vec2((id + 0.5) / 256.0, 0.5));
@@ -160,4 +161,5 @@ void fragment() {
 			COLOR = vec4(faded.rgb, a);
 		}
 	}
+	COLOR.a *= fade;
 }

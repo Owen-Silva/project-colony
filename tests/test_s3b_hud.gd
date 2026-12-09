@@ -181,7 +181,10 @@ func scene_test_s3b_every_s3_kind_hotbar_ghost_panel(t) -> void:
 	m.begin_build("smelter")
 	t.check(m.build_kind == "smelter", "smelter not holdable while locked")
 	m.hud_colony.refresh(s, 0)
-	t.check(m.menu_bar._recent_icons[m.recent.find("smelter")].modulate.a < 1.0, "locked smelter recent icon not dimmed")
+	m.swap_hand()                                 # lane qol: the one off-hand slot shows it (then back in hand)
+	m.hud_colony.refresh(s, 0)
+	t.check(m.recent == ["smelter"] and m.menu_bar._recent_icons[0].modulate.a < 1.0, "locked smelter off-hand icon not dimmed")
+	m.swap_hand()
 	m.mouse_override = m.tile_to_screen(Vector2i(posmod(h.x + 3, Defs.WORLD_W), h.y))
 	m._process(0.016)
 	var why: String = s.placement_error("smelter", m.ghost_tile.x, m.ghost_tile.y)
@@ -191,7 +194,10 @@ func scene_test_s3b_every_s3_kind_hotbar_ghost_panel(t) -> void:
 	for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.IRON, Defs.Res.COAL]:
 		s.colony.stock[r] = 60
 	m.hud_colony.refresh(s, 0)
-	t.check(m.menu_bar._recent_icons[m.recent.find("smelter")].modulate.a == 1.0, "unlocked smelter recent icon still dimmed")
+	m.swap_hand()
+	m.hud_colony.refresh(s, 0)
+	t.check(m.recent == ["smelter"] and m.menu_bar._recent_icons[0].modulate.a == 1.0, "unlocked smelter off-hand icon still dimmed")
+	m.swap_hand()
 	var i := 0
 	for kind: String in Defs.BUILD_ORDER_S3:
 		m.begin_build(kind)

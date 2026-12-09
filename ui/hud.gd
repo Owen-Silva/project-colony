@@ -21,6 +21,7 @@ var options: Control             # ui/options_panel.gd (null if missing)
 var planet_label: Label
 var _resume: Button
 var _toast := ""
+var _clock_hud                     # ui/survival_hud.gd (found by card_rect()), for the toast
 var _toast_until := 0
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
@@ -278,8 +279,25 @@ func _place_toast() -> void:
 	var view := _view()
 	var sz := toast_box.get_combined_minimum_size()
 	toast_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	toast_box.position = Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
+	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
+	# v0.1.5: a wide toast (two done alerts) reached left over the clock card's last line: drop it under the card.
+	var card := _clock_card_rect()
+	if card.has_area() and Rect2(pos, sz).intersects(card.grow(2 * k)):
+		pos.y = card.end.y + 4 * k
+	toast_box.position = pos
 	toast_box.size = sz
+
+## The survival HUD's clock card (a sibling with card_rect()), empty if none / hidden.
+func _clock_card_rect() -> Rect2:
+	if _clock_hud == null or not is_instance_valid(_clock_hud):
+		_clock_hud = null
+		var par := get_parent()
+		if par != null:
+			for c in par.get_children():
+				if c != self and c.has_method("card_rect"):
+					_clock_hud = c
+					break
+	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
 func toast(msg: String) -> void:
 	_toast = msg
