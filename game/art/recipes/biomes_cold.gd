@@ -896,6 +896,32 @@ static func _build_taiga(s, seed: int) -> void:
 	_build_taiga_grounds(s, seed)
 	_build_taiga_flora(s, seed)
 	_build_elk(s)
+	_build_taiga_snow(s, seed)
+
+## bio/taiga/snow: a seamless 64x64 tile of falling snow, 16 frames at 8 fps, origin (0, 0). Near flakes
+## (2x2, lit top-left) fall 8 px a frame, far flakes (1 px) 4 px, so both wrap exactly once per loop;
+## every flake drifts on its own sine. No outline: the panel lays it over the map as weather.
+static func _build_taiga_snow(s, seed: int) -> void:
+	var frames: Array = []
+	for f in 16:
+		var im := Px.img(64, 64)
+		for i in 30:
+			var near := i % 3 == 0
+			var x0 := Px.hash3(i, 1, seed + 5500) % 64
+			var y0 := Px.hash3(i, 2, seed + 5500) % 64
+			var ph := float(Px.hash3(i, 3, seed + 5500) % 64) / 64.0 * TAU
+			var amp := 2.0 if near else 1.0
+			var x := posmod(x0 + roundi(amp * sin(TAU * f / 16.0 + ph)), 64)
+			var y := posmod(y0 + (8 if near else 4) * f, 64)
+			if near:
+				im.set_pixel(x, y, P.WHITE)
+				im.set_pixel((x + 1) % 64, y, SNOW[4])
+				im.set_pixel(x, (y + 1) % 64, SNOW[4])
+				im.set_pixel((x + 1) % 64, (y + 1) % 64, SNOW[2])
+			else:
+				im.set_pixel(x, y, SNOW[3] if i % 2 == 0 else SNOW[4])
+		frames.append(im)
+	s.add_anim("bio/taiga/snow", frames, 8.0, true, Vector2i.ZERO)
 
 ## Elk (the Eurasian moose) cell: faces right, origin between the hooves, hoof row y 46.
 const ELK_CELL := Vector2i(60, 48)
