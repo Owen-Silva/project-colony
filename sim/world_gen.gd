@@ -187,6 +187,80 @@ func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Arr
 		if spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1:
 			spr2 = -1   # the disc misses this chunk
 	var i := 0
+	if uni and spr2 < 0:
+		# Fast path (one climate cell, no hotspot disc): lookups hoisted per chunk, _classify2 inlined. Low ground
+		# (e_q <= HIGH_E) means e < 0.2201, so the MOUNTAIN / ROCK tests can't fire; high ground means e >= 0.22, so
+		# the WATER / SAND elevation tests can't. Bit-identical to the general loop below (pinned digests).
+		var lp: int = luts[cell]
+		var lh: int = luts[24 + cell]
+		var ls: int = luts[48 + cell]
+		var rw_p: float = _river_w[lp]
+		var rs_p: float = _river_s[lp]
+		var ft_p: float = _forest_thr[lp]
+		var rw_h: float = _river_w[lh]
+		var rs_h: float = _river_s[lh]
+		var ft_h: float = _forest_thr[lh]
+		var wh := Defs.WORLD_H
+		for ly in n:
+			var y := y0 + ly
+			var fy := float(y)
+			for lx in n:
+				var pl: int = polar[lx]
+				if y < pl or y >= wh - pl:
+					out[i] = T.ICE
+					bio[i] = lp
+					if want_e:
+						eq_out[i] = 0
+					i += 1
+					continue
+				var px := pxs[lx]
+				var pz := pzs[lx]
+				var e := _elev.get_noise_3d(px, pz, fy)
+				var e_q := int(e * 65536.0)
+				var t: int
+				if e_q > HIGH_E:
+					bio[i] = lh
+					if e > 0.40:
+						t = T.MOUNTAIN
+					else:
+						t = -1
+						if e < 0.30:
+							var r := absf(_river.get_noise_3d(px, pz, fy))
+							if r < rw_h:
+								t = T.WATER
+							elif r < rs_h:
+								t = T.SAND
+						if t < 0:
+							if e > 0.29:
+								t = T.ROCK
+							elif _moist.get_noise_3d(px, pz, fy) > ft_h:
+								t = T.FOREST
+							else:
+								t = T.GRASS
+				else:
+					if e < -0.36:
+						t = T.WATER
+					elif e < -0.31:
+						t = T.SAND
+					else:
+						var r := absf(_river.get_noise_3d(px, pz, fy))
+						if r < rw_p:
+							t = T.WATER
+						elif r < rs_p:
+							t = T.SAND
+						elif _moist.get_noise_3d(px, pz, fy) > ft_p:
+							t = T.FOREST
+						else:
+							t = T.GRASS
+					bio[i] = ls if t == T.SAND else lp
+				out[i] = _feature(t, x0 + lx, y)
+				if want_e:
+					eq_out[i] = e_q
+				i += 1
+		var csu = civ_sites.get(cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS))   # lane civs
+		if csu != null:
+			CivClear.clear_chunk(out, x0, y0, csu, _salt_tile)
+		return [out, bio]
 	for ly in n:
 		var y := y0 + ly
 		var fy := float(y)
