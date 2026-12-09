@@ -63,13 +63,16 @@ func scene_test_land_card_dock_rule(t) -> void:
 ## A new citizens world at the test window: the crate and every landed colonist are on screen and clear of the card;
 ## after a pick the view glides back to the hero (shift 0) and the card's numbers hold.
 func scene_test_land_card_camp_beside_card(t) -> void:
-	var old_size: Vector2i = t.root.size   # headless runs a 64x64 window: test at 1280x720, then put it back
-	t.root.size = Vector2i(1280, 720)
+	# Headless runs a 64x64 window, so the game runs in its own fresh 1280x720 SubViewport. Resizing the shared root
+	# window instead would fire the size_changed lambdas MenuBar.fit_above leaves behind for menus earlier tests freed.
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
 	m.save_dir = t.tmp_dir + "land_card_saves/"
 	m.worlds_dir = t.tmp_dir + "land_card_worlds/"
-	t.root.add_child(m)
+	sv.add_child(m)
 	m.quick_path = m.save_dir + "quick.json"
 	var meta: Dictionary = m.world_store.create_world("Land card", 4242, Defs.Difficulty.CHILL, "")
 	Sim.citizens_new_worlds = true
@@ -102,5 +105,4 @@ func scene_test_land_card_camp_beside_card(t) -> void:
 	for i in 40:
 		m._process(0.05)
 	t.check(card._shift == Vector2.ZERO, "back on the hero after the glide (%s)" % card._shift)
-	m.queue_free()
-	t.root.size = old_size
+	sv.queue_free()
