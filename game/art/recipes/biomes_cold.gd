@@ -3836,14 +3836,14 @@ static func _st_poplar(sd: int, v: int) -> Dictionary:
 	var cb := hgt + 4
 	var cx := 20.0
 	Plants._trunk(c, cx, cb - 14, gy, 2.0, 4.5, 0.0, sd, cb + 1)
-	var n := maxi(int(hgt / 7.0), 6)
+	var n := maxi(int(hgt / 5.5), 6)
 	for i in n:
 		var u := 1.0 - (i + 0.5) / n
 		var p := sin(PI * pow(0.15 + 0.85 * u, 0.8))
 		var rx := maxf(hw * p, 2.5)
 		var ry := clampf(rx * 0.9, 4.0, 7.5)
 		var y := (cb - 4) - u * (hgt - 8)
-		var x := cx + (0.25 * rx if i % 2 else -0.25 * rx)
+		var x := cx + (0.1 * rx if i % 2 else -0.1 * rx) + (Px.hash3(i, v, sd) % 3 - 1) * 0.5
 		var bias := lerpf(-0.5, 0.4, u)
 		if i > 0:
 			Plants._clump(c, x, y, rx + 1.0, ry + 1.0, pr, 0.0, sd + i, pr[1], true, 4.0, 0.0)
@@ -4176,7 +4176,7 @@ static func _steppe_panel() -> Dictionary:
 			[7.0, 14.2, true, "idle"], [24.5, 7.0, true, "walk"]]:
 		objs.append(Hub.obj(b + "horse/" + e[3], e[0], e[1], e[2]))
 	# A wolf stalking the herd (another resting east of the river); iron and coal on the gravel.
-	objs.append(Hub.obj(b + "wolf/walk", 12.9, 17.7))
+	objs.append(Hub.obj(b + "wolf/walk", 14.9, 17.4))
 	objs.append(Hub.obj(b + "wolf/idle", 25.4, 26.3, true))
 	objs.append(Hub.obj(b + "iron/0", 18.2, 21.5))
 	objs.append(Hub.obj(b + "iron/2", 10.4, 4.3))
@@ -4209,7 +4209,7 @@ static func _steppe_ramps() -> Dictionary:
 			{"name": "autumn gold", "STEPPE_POPLAR": _hex("3e3226 6a5228 a07e2e d4b040 f2dc82"),
 				"STEPPE_WORMWOOD": _hex("47403a 6e6456 988c7a c4bca8")},
 			{"name": "spring", "STEPPE_POPLAR": _hex("22382a 36603a 569048 8cbc5c cce48a"),
-				"STEPPE_WORMWOOD": _hex("34443a 52705a 7c9c80 b4d0b0")},
+				"STEPPE_WORMWOOD": _hex("32463c 52705a 7c9c80 b4d0b0")},
 			{"name": "drought dust", "STEPPE_POPLAR": _hex("2e3230 4a4e3e 6e7050 989864 c8c492"),
 				"STEPPE_WORMWOOD": _hex("444240 6a6660 94908a c6c2ba")},
 		],
@@ -4220,7 +4220,7 @@ static func _steppe_ramps() -> Dictionary:
 				"STEPPE_GRASS": _hex("263424 38502e 52703a 7a9648"),
 				"STEPPE_LOESS": _hex("4a3a30 6e5640 927656 b89a74 d8c09a"),
 				"STEPPE_SALT": _hex("4e5662 7a8490 aab4bc dce4e6"), "STEPPE_GRAVEL": _hex("363a3a 545a56 787e74 a0a496")},
-			{"name": "autumn rust", "STEPPE_FEATHER": _hex("4a2e28 7a4a36 a66a44 cc945e ecc894"),
+			{"name": "autumn rust", "STEPPE_FEATHER": _hex("4c3428 7c5438 a67650 c89e6c e8cc9e"),
 				"STEPPE_GRASS": _hex("3a3228 584a32 786640 9c8a52"),
 				"STEPPE_LOESS": _hex("5e3e30 8c5c40 b48058 d6a676 eccaa0"),
 				"STEPPE_SALT": _hex("645456 988488 c6b6b4 ece4dc"), "STEPPE_GRAVEL": _hex("443834 66544c 8a7868 b0a08a")},
