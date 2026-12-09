@@ -317,7 +317,7 @@ func _proof() -> bool:
 	print("DUO players n=%d at turn %d tick %d" % [s.players.size(), ls.turn, s.tick])
 	if s.players.size() != 2:
 		ok = false
-	var back := guest_pid >= 0 and guest_pid < s.players.size() and bool(s.players[guest_pid].present)
+	var back: bool = guest_pid >= 0 and guest_pid < s.players.size() and bool(s.players[guest_pid].present)
 	if role == "host":
 		print("DUO rejoin pid %d -> %d, present_away=%s present_back=%s role=host away_seen=%s turns %d..%d" % [guest_pid,
 			rejoin_pid, str(present_away), str(back), str(away_seen), away_turn, rejoin_turn])
