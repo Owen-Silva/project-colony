@@ -17,13 +17,14 @@ extends SceneTree
 ##            lane loads main's saves, and --own the side's own). Saves from --gen written with citizens off also load as
 ##            a v1 and a v2 save (the migration paths of tests/run_tests.gd: hero_gather/hero_work/hero_health...).
 ##            Per save: state_hash after from_json, after a to_json/from_json round trip, and after 600 more ticks.
-##   n2cost   lane only (needs Sim.add_player; on main it prints a skip line): seed 11, no input, Chill, one colony vs
-##            two (add_player at the default landing), Sim.prof on: per-tick Sim.step and every Sim.prof slot.
+##   n2cost   seed 11, no input, Chill, one colony vs two (add_player at the default landing), Sim.prof on: per-tick
+##            Sim.step and every Sim.prof slot. n=2 needs Sim.add_player: main runs n=1 alone (the per-slot baseline).
 ## Output, one line per run (Sim.step timed alone with Time.get_ticks_usec(); the first --warmup ticks are left out of
 ## mean/p99/worst on both sides; hashes = state_hash at 1/4, 2/4, 3/4 and the end of the run):
 ##   MPAB run tag=<side> case=<case> seed=<n> cit=<0|1> rep=<r> hashes=<q1,q2,q3,end> mean=<us> p99=<us> worst=<us>
 ##   MPAB save tag=<side> name=<fixture> h=<a,b,c>        (ERR:<message> in place of a hash when from_json fails)
 ##   MPAB n2 tag=<side> seed=<n> cit=<c> n=<1|2> step_mean=<us> step_p99=<us> slots=<m0;...;m6> ms=<wall>
+##   MPAB slots tag=<side> case=<case> seed=<n> cit=<c> rep=<r> step_mean=<us> slots=<m0;...;m6>  (runs with Sim.prof on)
 ## godot --headless --path . -s tools/mp_core_ab.gd -- --tag=lane --case=balance,town,saves --seeds=1-4 --minutes=30
 ##     --reps=2 --cit=0,1 [--town-seeds=11 --town-minutes=20 --town-reps=1 --warmup=300 --savedir=ABS --gen=ABS
 ##     --own=ABS --files=ABS1,ABS2 --hold=600 --variants=1 --n2-seed=11 --n2-minutes=30]
@@ -167,12 +168,10 @@ func _case_n2(tag: String) -> void:
 	var ticks := int(float(opt["n2-minutes"]) * 60.0 * Defs.TICK_RATE)
 	var warm := int(opt.warmup)
 	var probe = Sim.new()
-	if not probe.has_method("add_player"):
-		print("MPAB n2 skip tag=%s (no Sim.add_player on this side)" % tag)
-		return
+	var has_mp: bool = probe.has_method("add_player")   # main: n=1 only (the per-slot baseline)
 	_prof(true)
 	for cit in _ints(opt.cit):
-		for n in [1, 2]:
+		for n in ([1, 2] if has_mp else [1]):
 			var t0 := Time.get_ticks_msec()
 			Sim.citizens_new_worlds = cit == 1
 			var s = Sim.new()
@@ -218,6 +217,8 @@ func _drive(s, ticks: int, before: Callable, after: Callable, save_at: int, save
 	us.resize(maxi(0, ticks - warm))
 	var qh: Array = []
 	var q := maxi(1, ticks / 4)
+	var slot_sum := PackedInt64Array()
+	slot_sum.resize(Sim.prof.size())
 	for i in ticks:
 		before.call(i)
 		var u0 := Time.get_ticks_usec()
@@ -225,6 +226,9 @@ func _drive(s, ticks: int, before: Callable, after: Callable, save_at: int, save
 		var d := Time.get_ticks_usec() - u0
 		if i >= warm:
 			us[i - warm] = d
+			if Sim.prof_on:
+				for k in slot_sum.size():
+					slot_sum[k] += Sim.prof[k]
 		if s.tick % 64 == 0:
 			s.events.clear()
 		after.call()
@@ -238,7 +242,11 @@ func _drive(s, ticks: int, before: Callable, after: Callable, save_at: int, save
 		if (i + 1) % q == 0 and qh.size() < 3:
 			qh.append(s.state_hash())
 	qh.append(s.state_hash())
-	return {"us": us, "qh": qh, "ms": Time.get_ticks_msec() - t_start, "pop": s.colony.population()}
+	var slots := PackedStringArray()
+	if Sim.prof_on:
+		for k in slot_sum.size():
+			slots.append("%.2f" % (float(slot_sum[k]) / maxi(1, us.size())))
+	return {"us": us, "qh": qh, "ms": Time.get_ticks_msec() - t_start, "pop": s.colony.population(), "slots": ";".join(slots)}
 
 func _print_run(tag: String, c: String, sd: int, cit: int, r: int, res: Dictionary) -> void:
 	var st := _stats(res.us)
@@ -247,6 +255,8 @@ func _print_run(tag: String, c: String, sd: int, cit: int, r: int, res: Dictiona
 		hs.append(str(h))
 	print("MPAB run tag=%s case=%s seed=%d cit=%d rep=%d hashes=%s mean=%.2f p99=%d worst=%d pop=%d ms=%d" % [tag, c, sd,
 		cit, r, ",".join(hs), st.mean, st.p99, st.worst, res.pop, res.ms])
+	if String(res.slots) != "":
+		print("MPAB slots tag=%s case=%s seed=%d cit=%d rep=%d step_mean=%.2f slots=%s" % [tag, c, sd, cit, r, st.mean, res.slots])
 
 # ---------------------------------------------------------------- helpers
 
