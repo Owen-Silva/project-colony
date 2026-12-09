@@ -1381,10 +1381,10 @@ static func _caribou_pose(bob: int, hbob: int, dx: Array, lift: Array, ear: bool
 	return im
 
 ## Blizzard ambient (bio/tundra/blizzard, 8 frames at 10 fps, a 64 px tile, origin 0,0): unlit,
-## wind-driven snow in three stepped-alpha depths. The tundra ground under it is near-white, so white
-## alone vanishes: every streak and dash carries a cool blue-grey underside (SNOW[1] / SNOW[2]) that
-## reads on snow, while the white heads read on rock, pines and moss. Each depth drifts a whole tile per
-## loop (far 8 px/frame, mid 16, near 24; all 8 down) so it loops and tiles seamlessly.
+## wind-driven snow in three stepped-alpha depths over a light whiteout haze (SNOW[3] at 0.1..0.35 in
+## drifting sheets, which washes out the busy plateau and mists the pines without hiding them). The tundra ground is near-white,
+## so white alone vanishes: every streak and dash carries a cool blue-grey underside (SNOW[1] / SNOW[2]).
+## Each depth drifts a whole tile per loop (far 8 px/frame, mid 16, near 24; all 8 down): seamless.
 static func _t_blizzard(f: int, sd: int) -> Image:
 	var im := Px.img(64, 64)
 	var far_lo := Color(SNOW[2], 0.55)
@@ -1422,17 +1422,25 @@ static func _t_blizzard(f: int, sd: int) -> Image:
 		_t_bz_put(im, (x - 1) & 63, (y + 1) & 63, under_far)
 		_t_bz_put(im, (x - 2) & 63, (y + 1) & 63, under_far)
 	# near streaks along the wind: white head fading to a pale tail, a blue-grey underside beneath
-	for k in 11:
+	for k in 14:
 		var h := Px.hash3(k, 3, sd)
 		var x: int = (h % 64 + f * 24) & 63
 		var y: int = ((h >> 6) % 64 + f * 8) & 63
-		var n: int = 6 + (h >> 12) % 3
+		var n: int = 7 + (h >> 12) % 4
 		for j in range(n, -1, -1):
 			var px: int = (x - j) & 63
 			var py: int = (y - ((j * 11) >> 5)) & 63
 			im.set_pixel(px, py, head if j < 2 else (mid if j < 4 else mid_tail))
 			if j >= 1 and j < n:
 				_t_bz_put(im, px, (py + 1) & 63, under if j < 4 else under_far)
+	# the haze under it all: drifting sheets (tiling noise squashed 2:1 along the wind, sliding a whole
+	# tile per loop) so the whiteout is patchy and its edge never reads as the 64 px tile grid
+	for y in 64:
+		for x in 64:
+			var sh := Px.noise((x - f * 8) & 63, (2 * (y - f * 8)) & 63, sd + 7, 16.0, 64)
+			var veil := Color(SNOW[3], 0.1 + 0.25 * sh)
+			var c := im.get_pixel(x, y)
+			im.set_pixel(x, y, veil if c.a <= 0.0 else veil.blend(c))
 	return im
 
 ## Sets a blizzard pixel only where the tile is still empty (undersides never cover a lit flake).
@@ -1500,23 +1508,28 @@ static func _t_grow_objects(m: Array, o: Array, over: Array) -> void:
 	for k in 4:
 		o.append(["bio/tundra/potato/%d" % k, (21 + k) * 32 + 16, 9 * 32 + 16, false, false])
 		o.append(["bio/tundra/potato/%d" % [3, 3, 2, 2][k], (21 + k) * 32 + 16, 10 * 32 + 16, false, false])
-	# the blizzard rolls in over the ridge and thins down the far side (never over the 2x view, which
-	# starts at x 395, y 444). Each tile is nudged 0..7 px right so its anim phase differs from its
-	# neighbours' (the panel picks frame (x * 7 + y) % 8): no visible 64 px repeat in a still shot.
-	var n := 0
-	for r in 4:
-		for k in range(-1, 9):
-			var a: float = [0.5, 0.95, 0.8, 0.65][r] * (0.55 if k < 0 or k > 7 else 1.0)
-			over.append(["bio/tundra/blizzard", 256 + k * 64 + (n * 5) % 8, 188 + r * 64, a])
-			n += 1
-	for k in 2:
-		over.append(["bio/tundra/blizzard", 256 + k * 64 + (n * 5) % 8, 444, 0.4])
-		n += 1
+	# the blizzard rolls in over the ridge and thins down the far side: core tiles carry their own alpha
+	# and two rings of fainter tiles (x0.45, x0.2) feather the haze edge. All tiles sit on one 64 px grid
+	# at y = 252 + 64k, so they all show the same anim frame and the tile wraps seamlessly; none touches
+	# the 2x view.
+	var core := {}
+	for k in 8:
+		for r in 3:
+			core[Vector2i(4 + k, r)] = [0.95, 0.8, 0.65][r]
 	for i in 7:
-		var fade := 1.0 - i * 0.08
-		for e in [[640, 0.6], [704, 0.8], [768, 0.45]]:
-			over.append(["bio/tundra/blizzard", int(e[0]) + (n * 5) % 8, 444 + i * 64, float(e[1]) * fade])
-			n += 1
+		core[Vector2i(10, 3 + i)] = 0.6 * (1.0 - i * 0.08)
+		core[Vector2i(11, 3 + i)] = 0.8 * (1.0 - i * 0.08)
+	var view := Rect2(Hub.VIEW_2X)
+	for ty in range(-2, 12):
+		for tx in range(2, 15):
+			var a := 0.0
+			for c: Vector2i in core:
+				var d: int = maxi(absi(c.x - tx), absi(c.y - ty))
+				if d <= 2:
+					var fall: float = [1.0, 0.45, 0.2][d]
+					a = maxf(a, float(core[c]) * fall)
+			if a > 0.0 and not Rect2(tx * 64, 252 + ty * 64, 64, 64).intersects(view):
+				over.append(["bio/tundra/blizzard", tx * 64, 252 + ty * 64, a])
 
 static func _tundra_grounds() -> Dictionary:
 	return {
