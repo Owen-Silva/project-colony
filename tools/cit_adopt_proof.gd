@@ -21,6 +21,7 @@ extends SceneTree
 ##   idle       at the end: Colony.idle_count() (can work, no job building: citizens gathering or building count here
 ##              too); cit_jobs = the citizens' own job split (a.job) at the end, adopted side only; pop start->end.
 ## godot --headless --path . -s tools/cit_adopt_proof.gd -- [--seeds=1-3] [--diffs=1] [--build=30] [--minutes=30]
+## --pop=N: ADOPTP rows (pop, beds, growth, hunger, meals, pregnancies) at every pop change and every N s.
 ## --diffs: 0 = Peaceful, 1 = Chill, 2 = Hard. CPU-heavy: run through cloudtest (tools/cloud_cit_adopt_proof.sh).
 
 const TB = preload("res://tests/test_balance.gd")
@@ -144,8 +145,22 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	var miss_cit := 0
 	var hungry_max := 0
 	var end: int = s.tick + ticks
+	var popt := int(opt.get("pop", 0))   # --pop=N: population trace (every pop change + a state row every N s)
+	var side := "adopted" if adopt else "control"
+	var npop: int = c.agents.size()
 	while s.tick < end:
 		s.step()
+		if popt > 0:
+			if c.agents.size() != npop or s.tick % (popt * Defs.TICK_RATE) == 0:
+				var evs: Array = []
+				for e in s.events:
+					var es0 := String(e)
+					if es0.contains("arriv") or es0.contains("born") or es0.contains("baby") or es0.contains("died") or es0.contains("settler"):
+						evs.append(es0)
+				print("ADOPTP %s t=%d pop=%d beds=%d growth=%d rate=%d hunger=%d meals=%d preg=%d %s" % [side, s.tick,
+					c.agents.size(), c.housing_capacity(), int(c.growth), c.growth_rate(), int(c.hunger), c.food_meals(),
+					s.families.pregnant.size() if s.get("families") != null else -1, " / ".join(evs)])
+				npop = c.agents.size()
 		for e in s.events:
 			var es := String(e)
 			if es.begins_with("A colonist died ("):

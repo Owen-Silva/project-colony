@@ -3,7 +3,7 @@
 # ($(nproc) at a time): the balance player builds BUILD game minutes with citizens off, the save (citizens key erased)
 # loads adopted and as the control, each runs MINUTES hands-off. Prints the ADOPT lines (one per run + side) and one
 # "ADOPT SUMMARY ... adopted_worse_on=..." per run, then "ADOPT TOTAL runs=N worse=M". Raw logs: cit_out/adopt_*.log.
-# Env: TRACE (0; N = ADOPTT rows every N s), RUNS ("1:1 1:2 1:3 2:1 2:2" = difficulty:seed; 1 = Chill, 2 = Hard), BUILD (30), MINUTES (30), PAR (nproc).
+# Env: TRACE (0; N = ADOPTT rows every N s), POP (0; N = ADOPTP population rows: every pop change + every N s), RUNS ("1:1 1:2 1:3 2:1 2:2" = difficulty:seed; 1 = Chill, 2 = Hard), BUILD (30), MINUTES (30), PAR (nproc).
 # cloudtest --committed --timeout 60 --artifacts "cit_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_cit_adopt_proof.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
@@ -17,7 +17,7 @@ PAR=${PAR:-$(nproc)}
 echo "runs: $RUNS, build: $BUILD min, hands-off: $MINUTES min, parallel: $PAR"
 start=$(date +%s)
 printf '%s\n' $RUNS | tr ':' ' ' | xargs -P "$PAR" -L 1 bash -c \
-	"$G --headless --path . -s tools/cit_adopt_proof.gd -- --diffs=\$0 --seeds=\$1 --build=$BUILD --minutes=$MINUTES --trace=${TRACE:-0} >cit_out/adopt_d\$0_s\$1.log 2>&1"
+	"$G --headless --path . -s tools/cit_adopt_proof.gd -- --diffs=\$0 --seeds=\$1 --build=$BUILD --minutes=$MINUTES --trace=${TRACE:-0} --pop=${POP:-0} >cit_out/adopt_d\$0_s\$1.log 2>&1"
 echo "wall: $(( $(date +%s) - start )) s"
 grep -h "SCRIPT ERROR\|ERROR:" cit_out/adopt_*.log | sort | uniq -c | head -10
 grep -h "^ADOPT_BUILD" cit_out/adopt_*.log | sort
