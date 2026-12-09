@@ -11,6 +11,7 @@ extends SceneTree
 ## off: the picker (E) whole and zoomed, its tooltip on a family-built and a public kind, the Build dock whole and
 ## zoomed, and a storage screen whole and zoomed (pp_* shots; zooms are 2x nearest crops).
 ## Lane pub-priv-stock: then the Overview (Stock card zoomed) and the Trade screen (first four goods zoomed).
+## Lane pub-priv-hud: then the top resource bar (pp_hud_*, whole and zoomed).
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -327,6 +328,17 @@ func _pp_step(s) -> bool:
 			have.append("%s %s" % [Defs.RES_IDS[r], (ts.levers[r].have as Label).text])
 		print("CITUI pp trade: %s | tip '%s'" % [have, String((ts.levers[0].row as Control).tooltip_text).replace("\n", " | ")])
 		ts.close()
+		_step = 107
+		_t = 0.0
+	elif _step == 107 and _t > 1.0:
+		var hc = main.hud_colony           # lane pub-priv-hud: the top resource bar (public share in brass, tooltips)
+		_shot("pp_hud_" + pp)
+		_crop("pp_hud_zoom_" + pp, (hc._res_bar as Control).get_global_rect())
+		var counts: Array = []
+		for r in 4:
+			counts.append("%s %s" % [Defs.RES_IDS[r], (hc._res_counts[r] as Label).text])
+		print("CITUI pp hud: %s (stock %s) | tip '%s'" % [counts, Array(s.colony.stock).slice(0, 4),
+			String((hc._res_chips[0] as Control).tooltip_text).replace("\n", " | ")])
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false

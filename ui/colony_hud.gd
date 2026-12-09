@@ -23,6 +23,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
+const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv-hud: the public brass for the counts
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
@@ -244,12 +245,17 @@ func refresh(sim, selected_id: int) -> void:
 	var c = sim.colony
 	var s: Array = c.stock
 	var relayout := false
+	var cit = UiApi.cit(sim)              # lane pub-priv-hud: citizens on = the counts are the public share
 	for r in Defs.RES_COUNT:
 		var n := int(s[r])
-		var txt := str(n)
+		var shown := n
+		if cit != null:
+			shown = clampi(int(cit.public_stock(r)), 0, n)
+		_res_pub_mark(r, cit != null, n, shown)
+		var txt := str(shown)
 		relayout = relayout or _res_counts[r].text.length() != txt.length()
 		_res_counts[r].text = txt
-		var ca := 1.0 if n > 0 else 0.5                        # empty but known: dimmed, still there
+		var ca := 1.0 if shown > 0 else 0.5                    # empty (or none public) but known: dimmed, still there
 		if _res_chips[r].modulate.a != ca:
 			_res_chips[r].modulate.a = ca
 			mark_dirty()
@@ -281,6 +287,28 @@ func refresh(sim, selected_id: int) -> void:
 
 ## WARN colour on/off, touched only on a change (an override change re-themes the label and its
 ## container: a relayout + redraw every refresh, which also re-rendered the cache 4x a second).
+## Lane pub-priv-hud: citizens on, the depot holds public goods and families' goods and the government only ever
+## gets the public share (Colony.withdraw). So each count is the public share in brass (OwnMarks.PUBLIC_TEXT_DARK,
+## the public word on dark wood; the Trade screen's Have does the same) and the chip's tooltip names both shares
+## ("Logs: 2 public, yours to take" + "Families hold 10 more: theirs, the government can't use them."). No new
+## nodes: a colour override and the chip's tooltip. Citizens off: plain count, tooltip = the good's name, as before.
+func _res_pub_mark(r: int, on: bool, n: int, pub: int) -> void:
+	var l: Label = _res_counts[r]
+	if l.has_theme_color_override("font_color") != on:
+		if on:
+			l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT_DARK)
+		else:
+			l.remove_theme_color_override("font_color")
+		mark_dirty()
+	var tip := String(Defs.RES_NAMES[r]).capitalize()
+	if on:
+		tip += ": %d public, yours to take" % pub
+		if n > pub:
+			tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - pub)
+	var chip: Control = _res_chips[r]
+	if chip.tooltip_text != tip:
+		chip.tooltip_text = tip
+
 static func _warn(l: Label, on: bool) -> void:
 	if l.has_theme_color_override("font_color") == on:
 		return
