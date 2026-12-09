@@ -317,16 +317,28 @@ func keep_of(colony, r: int) -> int:
 		return maxi(int(AUTO_KEEP[r]), colony.population() * FOOD_KEEP_PER_PERSON)
 	return int(AUTO_KEEP[r])
 
-func lack(colony, r: int) -> int:
-	return maxi(0, keep_of(colony, r) - int(colony.stock[r]))
+## What the government has of r: the whole depot without citizens; with citizens only the public share
+## (owner 0, cit.public_stock). Families' goods never count toward "keep at least", the price or what can be sold.
+static func _have(colony, r: int) -> int:
+	if colony.cit == null:
+		return int(colony.stock[r])
+	return int(colony.cit.public_stock(r))
 
+func lack(colony, r: int) -> int:
+	return maxi(0, keep_of(colony, r) - _have(colony, r))
+
+## Spare = what could leave (unreserved, and with citizens only the public share: colony.withdraw takes
+## min(stock - reserved, public)) above the keep level.
 func spare(colony, r: int) -> int:
-	return maxi(0, int(colony.stock[r]) - int(colony.stock_reserved[r]) - keep_of(colony, r))
+	var free := int(colony.stock[r]) - int(colony.stock_reserved[r])
+	if colony.cit != null:
+		free = mini(free, int(colony.cit.public_stock(r)))
+	return maxi(0, free - keep_of(colony, r))
 
 ## Colony price % for r: 100 at the keep level, up to 400 % with none, down to 40 % at 2.5x.
 func colony_pct(colony, r: int) -> int:
 	var tgt := maxi(1, keep_of(colony, r))
-	var st := maxi(int(colony.stock[r]), tgt * 100 / CD.PRICE_MAX_PCT)
+	var st := maxi(_have(colony, r), tgt * 100 / CD.PRICE_MAX_PCT)
 	return clampi(100 * tgt / maxi(1, st), CD.PRICE_MIN_PCT, CD.PRICE_MAX_PCT)
 
 static func cmd_policy(r: int, p_keep = null, p_sell = null, p_buy = null) -> Dictionary:
