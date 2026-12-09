@@ -1,0 +1,231 @@
+extends RefCounted
+## Lane bldg-crew: the building panel's crew section (ui/bldg_crew.gd). Citizens off: the " - " / " + " row exactly as
+## before and no crew section made. Citizens on, public building: one row per person working there, Add crew sends the
+## nearest works crew member Owen has not put anywhere (cit_post), toasts why when nobody can go (no crew, all kept,
+## full), Move opens the Government roster's own picker with the screen closed. Private building: who works there, no
+## Add, no Move, the family note.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")
+
+func _new_main(t, citizens: bool):
+	Sim.citizens_new_worlds = citizens
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "bldgcrew_saves/"
+	m.worlds_dir = t.tmp_dir + "bldgcrew_worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	Sim.citizens_new_worlds = false
+	return m
+
+func _steps(m, n: int) -> void:
+	for i in n:
+		m.sim.step()
+
+func _press(root: Node, name: String) -> Button:
+	var b: Button = root.find_child(name, true, false)
+	if b != null and not b.disabled and b.is_visible_in_tree():
+		b.pressed.emit()
+	return b
+
+## A finished building of `kind` near the hero, owned by household `owner` (0 = public).
+func _building(m, kind: String, owner := 0) -> int:
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-14, 15):
+		for dy in range(-14, 15):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error(kind, p.x, p.y) == "":
+				var id: int = s.colony.place_for(kind, p.x, p.y, owner)
+				if id > 0:
+					s.colony.debug_complete(id)
+				return id
+	return 0
+
+## n landed adults with no job made works crew, ascending id.
+func _crew(m, n: int) -> Array:
+	var DC = load("res://sim/citizens/defs_cit.gd")
+	var cit = m.sim.colony.cit
+	cit.gov.crew_slots = maxi(int(cit.gov.crew_slots), n)
+	var out: Array = []
+	for a in m.sim.colony.agents:
+		if out.size() < n and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
+			cit.set_job(int(a.id), DC.Job.CREW, 0)
+			out.append(int(a.id))
+	return out
+
+func _post(m, aid: int, bid: int) -> String:
+	return String(m.sim.colony.cit.apply_command({"type": "cit_post", "tick": m.sim.tick, "aid": aid, "bid": bid}))
+
+## Put agent aid `tiles` tiles east of building bid's middle (test setup: the distances Add crew compares).
+func _place_agent(m, aid: int, bid: int, tiles: int) -> void:
+	var b = m.sim.colony.building(bid)
+	var a = m.sim.colony.agent(aid)
+	a.x = (int(b.x) * 2 + int(b.w)) * Defs.SUB / 2 + tiles * Defs.SUB
+	a.y = (int(b.y) * 2 + int(b.h)) * Defs.SUB / 2
+
+## The people working at bid straight off the agents, ascending id.
+func _at(m, bid: int) -> Array:
+	var out: Array = []
+	for a in m.sim.colony.agents:
+		if a != null and int(a.b) == bid:
+			out.append(int(a.id))
+	out.sort()
+	return out
+
+func _queued_posts(m) -> Array:
+	var out: Array = []
+	for q in m.sim._queue:
+		if String(q.get("type", "")) == "cit_post":
+			out.append(q)
+	return out
+
+func scene_test_bldg_crew_off_world_unchanged(t) -> void:
+	var m = _new_main(t, false)
+	_steps(m, 3)
+	var h = m.hud_colony
+	var farm := _building(m, "farm")
+	t.check(farm > 0, "off: a farm (%d)" % farm)
+	if farm == 0:
+		m.queue_free()
+		return
+	m.select_building(farm)
+	t.check(h.panel.visible and h._workers_row.visible, "off: the - / + row shows")
+	t.check(h._workers_label.text == " 0 / %d " % int(Defs.bdef("farm").cap), "off: count '%s'" % h._workers_label.text)
+	t.check(h.crew == null and h.panel.find_child("BldgCrew", true, false) == null, "off: no crew section made")
+	h.workers_delta.emit(1)
+	m._process(0.05)
+	_steps(m, 1)
+	t.check(int(m.sim.colony.building(farm).workers) == 1, "off: + still adds a worker (%d)" % int(m.sim.colony.building(farm).workers))
+	m.queue_free()
+
+func scene_test_bldg_crew_public_rows_add_move(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var h = m.hud_colony
+	var toasts: Array = []
+	h.crew_toast.connect(func(x: String): toasts.append(x))
+	var farm := _building(m, "farm")
+	var wc := _building(m, "farm")
+	t.check(farm > 0 and wc > 0, "on: two public farms (%d, %d)" % [farm, wc])
+	if farm == 0 or wc == 0:
+		m.queue_free()
+		return
+	m.select_building(farm)
+	t.check(not h._workers_row.visible, "on: the - / + row is gone")
+	t.check(h.crew != null and h.crew.visible and h.crew.add_button.visible, "on: crew section with Add crew")
+	# No crew yet: Add says so
+	if UiApi.cit(s).crew_ids().is_empty():
+		_press(h.panel, "CrewAdd")
+		t.check(toasts.size() == 1 and toasts[-1] == BldgCrew.NO_CREW, "no crew: toast '%s'" % str(toasts))
+		t.check(_queued_posts(m).is_empty(), "no crew: nothing sent")
+	var crew := _crew(m, 3)
+	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
+	if crew.size() < 3:
+		m.queue_free()
+		return
+	var a_id: int = crew[0]
+	var b_id: int = crew[1]
+	var c_id: int = crew[2]
+	t.check(_post(m, a_id, wc) == "", "A pinned at the other farm")
+	_place_agent(m, a_id, farm, 0)       # pinned, closest of all: never picked
+	_place_agent(m, b_id, farm, 10)
+	_place_agent(m, c_id, farm, 3)
+	var p := BldgCrew.add_pick(s, farm)
+	t.check(int(p.aid) == c_id, "Add picks the nearest unpinned (%d, want %d; pinned %d is nearer)" % [int(p.aid), c_id, a_id])
+	_press(h.panel, "CrewAdd")
+	var q := _queued_posts(m)
+	t.check(q.size() == 1 and int(q[-1].aid) == c_id and int(q[-1].bid) == farm, "Add sends cit_post C->farm: %s" % str(q))
+	_press(h.panel, "CrewAdd")           # a rapid second click: C is taken, B goes
+	q = _queued_posts(m)
+	t.check(q.size() == 2 and int(q[-1].aid) == b_id and int(q[-1].bid) == farm, "second Add sends B: %s" % str(q))
+	_steps(m, 2)
+	m.select_building(farm)
+	t.check(int(s.colony.agent(c_id).b) == farm and s.colony.cit_host.pin_of(c_id) == farm, "the sim put C at the farm, kept")
+	var want := _at(m, farm)
+	var got: Array = h.crew.rows.keys()
+	got.sort()
+	t.check(got == want and want == [b_id, c_id], "rows match who works there: %s vs %s" % [str(got), str(want)])
+	for aid in want:
+		var row: Node = h.crew.rows[aid]
+		t.check(row.find_child("CrewAtMove_%d" % aid, true, false) != null, "row %d has Move" % aid)
+	t.check(h.crew._head.text.ends_with("2/%d" % int(Defs.bdef("farm").cap)), "head: '%s'" % h.crew._head.text)
+	# Full: Add says so, sends nothing
+	var n0 := toasts.size()
+	_press(h.panel, "CrewAdd")
+	t.check(toasts.size() == n0 + 1 and toasts[-1].contains("is full"), "full: toast '%s'" % str(toasts.slice(n0)))
+	t.check(_queued_posts(m).is_empty(), "full: nothing sent")
+	# Everyone kept somewhere: Add at the other farm (room) says nobody is free and never moves a pinned person
+	m.select_building(wc)
+	_press(h.panel, "CrewAdd")
+	t.check(toasts[-1] == BldgCrew.NONE_FREE and _queued_posts(m).is_empty(), "all pinned: toast '%s', nothing sent" % toasts[-1])
+	t.check(h.crew.rows.keys() == [a_id], "the other farm's row is A (%s)" % str(h.crew.rows.keys()))
+	# Move: the Government roster's own picker, with the screen closed
+	m.select_building(farm)
+	var g = m.cit_ui.gov
+	_press(h.panel, "CrewAtMove_%d" % c_id)
+	t.check(g.picker_open() and g.picker_aid == c_id and not g.is_open(), "Move opens the roster's picker for C, screen closed")
+	t.check(g.picker.get_parent() == g and g.picker.theme == g.root.theme, "the picker stands alone, themed as the screen")
+	var pb: Button = g.find_child("PickB_%d" % farm, true, false)
+	t.check(pb != null and pb.text.contains("works here now"), "the picker lists their farm: '%s'" % (pb.text if pb else "none"))
+	t.check(g.find_child("PickB_%d" % wc, true, false) != null, "the picker lists the other farm")
+	_press(g, "PickAuto")
+	t.check(not g.picker_open() and g.picker.get_parent() == g.root and g.picker.theme == null, "a pick closes it, back under the screen")
+	t.check(g.sent[-1].type == "cit_post" and int(g.sent[-1].aid) == c_id and int(g.sent[-1].bid) == 0, "Back to auto sent: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	m.select_building(farm)
+	t.check(s.colony.cit_host.pin_of(c_id) == 0, "C is back to auto")
+	var lab: Label = (h.crew.rows[c_id] as Node).get_child(1)
+	t.check(not lab.text.contains("kept here"), "C's row is no longer kept: '%s'" % lab.text)
+	# Move then Esc: closes the picker only
+	_press(h.panel, "CrewAtMove_%d" % b_id)
+	m.escape()
+	t.check(not g.picker_open() and h.panel.visible, "Esc closes the picker, the panel stays")
+	# The roster's own Move still opens it under the screen
+	m.cit_ui._open_gov()
+	g.show_tab("crew")
+	g.refresh()
+	_press(g.root, "CrewMove_%d" % b_id)
+	t.check(g.picker_open() and g.picker.get_parent() == g.root, "the roster's Move: picker under the open screen")
+	g.close()
+	t.check(not g.picker_open(), "closing the screen closes it")
+	m.queue_free()
+
+func scene_test_bldg_crew_private(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var h = m.hud_colony
+	var who := 0
+	for a in s.colony.agents:
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
+			who = int(a.id)
+			break
+	t.check(who != 0, "a landed adult")
+	if who == 0:
+		m.queue_free()
+		return
+	var hid := int(s.colony.agent(who).hh)
+	var pf := _building(m, "farm", hid)
+	t.check(pf > 0 and int(s.colony.building(pf).own) == hid, "a farm of their family (%d)" % pf)
+	if pf == 0:
+		m.queue_free()
+		return
+	s.colony.agent(who).b = pf                    # test setup: they work their family's farm
+	s.colony.building(pf).workers = 1
+	m.select_building(pf)
+	var crest := int(UiApi.cit(s).hh.crest[hid])
+	t.check(not h._workers_row.visible and h.crew != null and h.crew.visible, "private: crew section, no - / +")
+	t.check(h.crew.rows.keys() == [who], "private: the row is the family member (%s)" % str(h.crew.rows.keys()))
+	t.check(h.panel.find_child("CrewAtMove_%d" % who, true, false) == null, "private: no Move")
+	t.check(not h.crew.add_button.visible, "private: no Add crew")
+	t.check(h.crew._note.visible and h.crew._note.text == BldgCrew.PRIVATE_NOTE % crest, "private: note '%s'" % h.crew._note.text)
+	h.crew.add_crew()
+	t.check(_queued_posts(m).is_empty(), "private: Add sends nothing even if called")
+	m.queue_free()
