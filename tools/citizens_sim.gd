@@ -24,7 +24,7 @@ const AVG_MAX_MS := 0.10
 const WORST_MAX_MS := 0.40
 
 var opt := {"seed": 1, "difficulty": 1, "minutes": -1, "fixture": "normal", "ascii": false, "seeds": "1-3", "cit": 1,
-	"top": 12, "verify": 0}
+	"top": 12, "verify": 0, "probe": 1}
 
 func _init() -> void:
 	_parse(OS.get_cmdline_user_args())
@@ -76,7 +76,7 @@ func _parse(args: PackedStringArray) -> void:
 		var k := kv[0]
 		var v := kv[1] if kv.size() > 1 else ""
 		match k:
-			"seed", "difficulty", "minutes", "cit", "top", "verify":
+			"seed", "difficulty", "minutes", "cit", "top", "verify", "probe":
 				opt[k] = int(v)
 			"fixture":
 				opt.fixture = v
@@ -252,6 +252,39 @@ func _breakdown(host, cit, from: int) -> void:
 		worst2 = maxi(worst2, d3)
 	print("CITSIM bench review households=%d avg_us=%d worst_us=%d snapshot_avg_us=%d" % [ids.size(), sum2 / ids.size(),
 		worst2, sum3 / ids.size()])
+	# lane cit-perf: the review's parts (after the verdict: _work_pass may move jobs), 20 rounds over the households
+	var part := PackedInt64Array([0, 0, 0, 0, 0, 0])
+	var rounds := 20
+	for _r in rounds:
+		for h in ids:
+			var ch = cit.ch
+			ch._c = cit
+			var q0 := Time.get_ticks_usec()
+			ch._snapshot(h)
+			var q1 := Time.get_ticks_usec()
+			ch._needs(-1)
+			var q2 := Time.get_ticks_usec()
+			ch._values()
+			var q3 := Time.get_ticks_usec()
+			ch._work_pass(t)
+			var q4 := Time.get_ticks_usec()
+			ch._c = null
+			cit.gov.update_approval(cit, h)
+			cit.gov.update_petition(cit, h)
+			var q5 := Time.get_ticks_usec()
+			cit._pair(h)
+			cit._crew_trim(h)
+			var q6 := Time.get_ticks_usec()
+			part[0] += q1 - q0
+			part[1] += q2 - q1
+			part[2] += q3 - q2
+			part[3] += q4 - q3
+			part[4] += q5 - q4
+			part[5] += q6 - q5
+	var nn: int = rounds * ids.size()
+	print("CITSIM bench review parts_us snapshot=%.1f needs=%.1f values=%.1f work_pass=%.1f gov=%.1f pair+crew=%.1f" % [
+		float(part[0]) / nn, float(part[1]) / nn, float(part[2]) / nn, float(part[3]) / nn, float(part[4]) / nn,
+		float(part[5]) / nn])
 
 func _status(host, cit, minute: int) -> void:
 	var rep: Dictionary = host.report()
@@ -356,6 +389,7 @@ func _real() -> void:
 	SimScript.prof_on = not verify
 	ColonyScript.prof_on = not verify
 	HostColony.prof_on = not verify
+	HostColony.probe_on = not verify and int(opt.probe) == 1
 	HostColony.prof_clock = Callable(Time, "get_ticks_usec")
 	for sd in _seed_list(String(opt.seeds)):
 		SimScript.citizens_new_worlds = on
@@ -445,6 +479,7 @@ func _real() -> void:
 						parts.append("%s=%d" % [PCOLS[k], rows[j * nc + k]])
 				print("CITPROF seed=%d top_%s tick=%d %s %s" % [int(sd), PCOLS[by], j + 1, " ".join(parts), notes[j]])
 	HostColony.prof_on = false
+	HostColony.probe_on = false
 	ColonyScript.prof_on = false
 	ColonyScript.reach_verify = false
 	SimScript.prof_on = false

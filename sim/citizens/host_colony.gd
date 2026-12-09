@@ -44,6 +44,7 @@ var _ok_at := []                  # derived (lane cit-perf): the last full check
 # The tool sets prof_clock (a usec counter it owns; nothing in sim/citizens reads a clock itself) and zeroes `prof`
 # before each Sim.step. Off (the default) = one static bool test per call; the sim never reads either.
 static var prof_on := false
+static var probe_on := false      # also run the probe slots (5..13); off = plain timing of slots 0..4
 static var prof_clock := Callable()
 static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
@@ -242,7 +243,7 @@ func _public_site_open() -> bool:
 
 func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
 	var kind: String = COMMONS_KIND.get(r, "")
-	if prof_on:
+	if probe_on:
 		var q0 := int(prof_clock.call())
 		c.room_for(r)
 		prof[5] += int(prof_clock.call()) - q0
@@ -258,7 +259,7 @@ func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
 		var sz: Vector2i = Defs.bdef(kind).size
 		sb = {"id": COMMONS_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": []}
 		_commons[key] = sb
-	if prof_on:
+	if probe_on:
 		var p0 := int(prof_clock.call())
 		c._gather_reach(kind, anchor.x, anchor.y, COMMONS_RADIUS)
 		var p1 := int(prof_clock.call())
@@ -386,7 +387,7 @@ func cit_blocked(x: int, y: int) -> int:
 	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
 
 func cit_placement_error(kind: String, x: int, y: int) -> String:
-	if not prof_on:
+	if not probe_on:
 		var e: String = sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
 		_note_ok(e, kind, x, y)
 		return e
@@ -412,6 +413,29 @@ func cit_placement_error(kind: String, x: int, y: int) -> String:
 	prof[8] += int(q[6]) - int(q[5])
 	_note_ok(err, kind, x, y)
 	return err
+
+## Lane cit-perf (planner CONFIRM): fills the colony's placement memos for a candidate, one part a tick before its
+## full check (Colony.placement_error then reads them: same answers, the floods on separate ticks). Part 0 _cut_off,
+## 1 _enclosed, 2 gather_tiles' reach (gatherers only). false = nothing to do for this kind (decided by kind and part
+## only, never by what the memos hold, so the planner's schedule does not depend on cache state).
+func cit_warm(kind: String, x: int, y: int, part: int) -> bool:
+	if not Defs.has_kind(kind):
+		return false
+	var d: Dictionary = Defs.bdef(kind)
+	var sz: Vector2i = d.size
+	var xm := posmod(x, Defs.WORLD_W)
+	match part:
+		0:
+			c._cut_off(xm, y, sz)
+			return true
+		1:
+			c._enclosed(xm, y, sz)
+			return true
+		2:
+			if d.has("gather"):
+				c.gather_tiles(kind, xm, y)
+				return true
+	return false
 
 ## Lane cit-perf: the planner places the site its full check just passed in the same tick (citizens._poll_siting runs
 ## right after planner.step, nothing moves in between). Sim.placement_error is colony.placement_error plus the hero

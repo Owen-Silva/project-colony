@@ -35,6 +35,7 @@ var stage := 1                  # cit_stage(); settable by tests
 var full_checks := 0            # cit_placement_error calls (tests read it)
 var map_ver := 0                # bumped by every road or building written (lane cit-perf: _ok_at below)
 var _ok_at := []                # the last full check that passed [kind, x, y, tick, map_ver] (derived, never saved)
+var _gtab := {}                 # kind -> terrain table for _gather_count (derived)
 var news: Array = []            # cit_news lines, newest last (view only)
 var meals := 0
 var missed := 0
@@ -370,6 +371,11 @@ func cit_placement_error(kind: String, x: int, y: int) -> String:
 	var e := _placement_error(kind, x, y)
 	_ok_at = [kind, x, y, tick, map_ver] if e == "" else []
 	return e
+
+## Lane cit-perf: the stub keeps no placement memos, so the planner's warm parts have nothing to do here (its
+## CONFIRM schedule is the phase 0 one: the full check as soon as the gap and the econ slot allow).
+func cit_warm(_kind: String, _x: int, _y: int, _part: int) -> bool:
+	return false
 
 func cit_depots() -> PackedInt32Array:
 	return _depots
@@ -879,7 +885,12 @@ func _gather_count(kind: String, x: int, y: int) -> int:
 	var d: Dictionary = Defs.bdef(kind)
 	if not d.has("gather"):
 		return 0
-	var types: Array = d["gather"]
+	var tab: PackedByteArray = _gtab.get(kind, PackedByteArray())
+	if tab.is_empty():                  # lane cit-perf: terrain id -> 1 if gathered (was Array.has per tile)
+		tab.resize(256)
+		for t in d["gather"]:
+			tab[int(t)] = 1
+		_gtab[kind] = tab
 	var sz: Vector2i = d["size"]
 	var cx := x + sz.x / 2
 	var cy := y + sz.y / 2
@@ -888,8 +899,8 @@ func _gather_count(kind: String, x: int, y: int) -> int:
 	for dy in range(-r, r + 1):
 		for dx in range(-r, r + 1):
 			var g := _gi(cx + dx, cy + dy)
-			if g >= 0 and types.has(int(terr[g])):
-				n += 1
+			if g >= 0:
+				n += tab[terr[g]]
 	return n
 
 ## Nearest tile (rings) whose terrain is one of `types`; `from` when none.
