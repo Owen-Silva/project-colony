@@ -286,6 +286,17 @@ func _staff_step(tick: int) -> void:
 		if a != null and _free_crew(a):
 			free += 1
 	var keep := STAFF_KEEP if _public_site_open() else 0
+	if free < keep:
+		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
+		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
+		var most = null
+		for b in col.buildings:
+			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0 and (most == null
+					or int(b.workers) >= int(most.workers)):
+				most = b
+		if most != null:
+			col.set_workers(int(most.id), int(most.workers) - 1)
+		return
 	var guard := 0
 	while free > keep and guard < 64:
 		guard += 1
