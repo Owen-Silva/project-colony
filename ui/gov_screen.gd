@@ -33,14 +33,17 @@ const BTN_W := 62                  # art px of a choice button
 const POLL_S := 0.25
 const WARN := EUI.BAD
 ## Landing presets (plan section 4 "Landing laws"; values are the lead's pick, Balanced = the sim's defaults).
+## [id, name, laws]. What a preset means is built from its values (preset_line), never written by hand here, so it
+## cannot go stale. Used by the Laws tab's Quick set row and the Landing laws card (ui/landing_laws.gd).
 const PRESETS := [
-	["common", "Common camp", {"rations": "equal", "levy": 4000, "shelter_grant": 1},
-		"Share a lot: equal rations for all, a 40 % levy, shelter grants on"],
-	["balanced", "Balanced", {"rations": "hungry", "levy": 1500, "shelter_grant": 1},
-		"Rations for the hungry, a 15 % levy, shelter grants on"],
-	["free", "Free families", {"rations": "off", "levy": 500, "shelter_grant": 0},
-		"Families keep what they make: no rations, a 5 % levy, no grants"],
+	["common", "Common camp", {"rations": "equal", "levy": 4000, "shelter_grant": 1}],
+	["balanced", "Balanced", {"rations": "hungry", "levy": 1500, "shelter_grant": 1}],
+	["free", "Free families", {"rations": "off", "levy": 500, "shelter_grant": 0}],
 ]
+## Plain words per law value for preset_line (what the sim does: sim/citizens/citizens.gd take_meal, deposit, _grant).
+const RATION_WORDS := {"off": "no public food", "hungry": "public food if a family runs out",
+	"equal": "everyone eats public food first"}
+const GRANT_WORDS := {0: "no help with shelters", 1: "public help with each first shelter"}
 ## [law, name, [[value, label], ...], note]
 const LAW_ROWS := [
 	["rations", "Rations", [["off", "Off"], ["hungry", "Hungry only"], ["equal", "Equal shares"]],
@@ -238,7 +241,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 	for p in PRESETS:
 		var b := _choice(pr, String(p[1]), BTN_W + 16)
 		b.name = "Preset_" + String(p[0])
-		b.tooltip_text = String(p[3])
+		b.tooltip_text = preset_line(p[2])
 		var laws: Dictionary = p[2]
 		b.pressed.connect(func(): _send_preset(laws))
 		preset_buttons[String(p[0])] = b
@@ -313,9 +316,37 @@ func _send_law(law: String, v) -> void:
 	_send({"type": "cit_law", "name": law, "value": v}, "Law: %s = %s" % [law, str(v)])
 
 func _send_preset(laws: Dictionary) -> void:
-	for k in laws:
-		_send({"type": "cit_law", "name": k, "value": laws[k]}, "")
+	for cmd in preset_commands(laws):
+		_send(cmd, "")
 	_set_status("Landing laws sent")
+
+## The cit_law commands (no tick yet) that set a preset's laws; with `current` (the sim's laws) only the laws that
+## differ, so picking what is already in force sends nothing.
+static func preset_commands(laws: Dictionary, current: Dictionary = {}) -> Array:
+	var out: Array = []
+	for k in laws:
+		if current.is_empty() or str(current.get(k, "")) != str(laws[k]):
+			out.append({"type": "cit_law", "name": k, "value": laws[k]})
+	return out
+
+## What a preset means for families, in one plain line built from its law values: rations, levy, shelter grant.
+static func preset_line(laws: Dictionary) -> String:
+	var parts: Array = []
+	if laws.has("rations"):
+		parts.append(String(RATION_WORDS.get(str(laws["rations"]), "rations: " + str(laws["rations"]))))
+	if laws.has("levy"):
+		parts.append("%s of what families store goes public" % EUI.pct(int(laws["levy"])))
+	if laws.has("shelter_grant"):
+		parts.append(String(GRANT_WORDS.get(int(laws["shelter_grant"]), "")))
+	var t := "; ".join(parts.filter(func(x): return x != ""))
+	return (t.left(1).to_upper() + t.substr(1) + ".") if t != "" else ""
+
+## The preset row with this id, or [] (unknown id).
+static func preset(id: String) -> Array:
+	for p in PRESETS:
+		if String(p[0]) == id:
+			return p
+	return []
 
 func _step_levy(d: int) -> void:
 	var s = _sim()

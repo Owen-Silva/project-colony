@@ -36,6 +36,7 @@ const Overview = preload("res://ui/overview.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-bal: the game adopts old saves
 const CitUi = preload("res://ui/cit_ui.gd")   # lane cit-ui: Government + People screens (citizens on only)
+const LandingLaws = preload("res://ui/landing_laws.gd")   # lane landing-laws: the first laws of a new citizens world
 const Contract = preload("res://ui/contract.gd")
 const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
 const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
@@ -162,6 +163,7 @@ var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var econ_screen               # ui/econ/econ_screen.gd (lane econui)
 var cit_ui                    # ui/cit_ui.gd (lane cit-ui)
+var landing_laws              # ui/landing_laws.gd (lane landing-laws): open = the sim does not advance
 var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
@@ -276,6 +278,12 @@ func _ready() -> void:
 	_add_waypoints()   # mapfog
 	_setup_menus()
 	cit_ui = CitUi.attach(self)   # lane cit-ui: swaps slots 4 and 6 in a citizens world
+	landing_laws = LandingLaws.new()   # lane landing-laws
+	landing_laws.sim_getter = func(): return sim
+	add_child(landing_laws)
+	landing_laws.command.connect(_enqueue_ui_command)
+	landing_laws.closed.connect(func(): hud_survival.show_help())   # the controls card waits for the laws
+	landing_laws.root.visibility_changed.connect(func(): hud.status_off("landing", landing_laws.root.visible))
 	var done_alerts: Node = load("res://game/alerts.gd").new()   # lane qol-alerts: toast + chime when things finish
 	done_alerts.main = self
 	add_child(done_alerts)
@@ -509,7 +517,8 @@ func _process(delta: float) -> void:
 	_send_move_intent()
 	_update_left(delta)
 	_send_attack_intent()
-	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
+	# Title / game-over screen; lane landing-laws: the Landing laws card (no tick runs before the first laws are seen).
+	var frozen: bool = title.visible or sim.game_over or (landing_laws != null and landing_laws.is_open())
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
@@ -611,7 +620,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane econui, lane trade
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open()   # mapfog, lane econui, lane trade
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -736,6 +745,8 @@ func _screen_key(e: InputEventKey) -> bool:
 	if k == KEY_ESCAPE:
 		escape()
 		return true
+	if landing_laws != null and landing_laws.is_open():   # lane landing-laws: the card swallows every key
+		return landing_laws.key(k)
 	if _wp_open():   # mapfog: the waypoint dialog swallows keys (Enter saves)
 		return wp_dialog.key(k)
 	# While a screen is open only its own toggle key (and Esc) does anything.
@@ -807,7 +818,9 @@ func _screen_key(e: InputEventKey) -> bool:
 
 ## Esc: close the top-most thing (console, inventory, storage, overview, menu, building panel, map), else open the pause menu.
 func escape() -> void:
-	if _wp_open():   # mapfog
+	if landing_laws != null and landing_laws.is_open():   # lane landing-laws: Esc = Balanced (the defaults, nothing sent)
+		landing_laws.close()
+	elif _wp_open():   # mapfog
 		wp_dialog.close()
 	elif console.is_open():
 		console.close()
@@ -1155,6 +1168,15 @@ func _on_new_world(id: String) -> void:
 		print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 	_enter_world(id, meta)
 	save_world()
+	_open_landing_laws()
+
+## Lane landing-laws: a NEW citizens world (here only: never a load) opens the Landing laws card once. Not in a sandbox
+## (a developed test town) nor a shared world (main cannot hold a lockstep world still). The controls card waits.
+func _open_landing_laws() -> void:
+	if landing_laws == null or net != null or sim.colony.cit == null or sim.colony.sandbox:
+		return
+	if landing_laws.open():
+		hud_survival.close_help()
 
 ## Play an existing world from the world list.
 func play_world(id: String) -> bool:
@@ -1238,6 +1260,8 @@ func _attach(s, mp := false) -> void:
 	_attack_click_id = 0
 	_release_hands()
 	_menu_paused = false
+	if landing_laws != null:
+		landing_laws.dismiss()   # lane landing-laws: another world under the card: hide it, send nothing
 	for scr in [console, inventory, storage_screen, overview, tech_screen, econ_screen, trade_screen]:   # lane econui, lane trade
 		if scr.is_open():
 			scr.close()

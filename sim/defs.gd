@@ -200,7 +200,6 @@ const STORM_SPEED_PCT := 70               # everyone moves at 70% in a storm
 const STORM_DMG := [0, 0, 2]              # hp/s in a storm, by difficulty (Hard only). Only housing protects (colonists inside, the hero within SHELTER_WARM_RADIUS); a campfire does not
 
 # --- Cold, shelter, warmth ---------------------------------------------------------
-const SHELTER_CAP := 4                  # colonists per finished shelter
 const WARM_RADIUS := 5                  # tiles (Chebyshev) a campfire keeps warm
 const LIGHT_RADIUS := 6                 # tiles a campfire lights: night creatures never step inside
 const SHELTER_WARM_RADIUS := 2          # the hero is warm this close to a shelter (he can't go inside)
