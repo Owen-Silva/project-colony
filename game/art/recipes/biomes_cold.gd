@@ -1220,16 +1220,16 @@ static func _t_willow(v: int, sd: int) -> Dictionary:
 				break
 		if ty < 3:
 			continue
-		var yellow := (h >> 8) % 3 == 0
-		var hi: Color = LICHEN[3] if yellow else COTTON[2]
-		var mid: Color = LICHEN[2] if yellow else COTTON[1]
-		var lo: Color = LICHEN[1] if yellow else COTTON[0]
+		var yellow := (h >> 8) % 4 == 0
+		var hi: Color = TUNDRA_GRASS[4] if yellow else COTTON[2]
+		var mid: Color = TUNDRA_GRASS[3] if yellow else COTTON[1]
+		var lo: Color = TUNDRA_GRASS[2] if yellow else COTTON[0]
 		Px.put(c, x, ty - 3, hi)
 		Px.put(c, x, ty - 2, hi)
 		Px.put(c, x + 1, ty - 2, mid)
 		Px.put(c, x, ty - 1, mid)
 		Px.put(c, x + 1, ty - 1, lo)
-		Px.put(c, x, ty, LICHEN[1])
+		Px.put(c, x, ty, w[1])
 	var d := Plants._finish(c, Vector2i(20, 20), Plants.SWAY_M)
 	d["sh"] = [15.0, 3.5, 0.0, 0.0] if v == 0 else [10.0, 3.0, 0.0, 0.0]
 	return d
