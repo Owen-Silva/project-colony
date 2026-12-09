@@ -405,7 +405,7 @@ const BUILDINGS_S3 := {
 	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
 	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0], "cap": 0, "build": 1800,
 		"tech": "civics", "wood": false, "unique": true,
-		"cat": "Civic", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
+		"cat": "Housing", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
 const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well",
 	"town_hall"]
