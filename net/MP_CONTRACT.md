@@ -250,3 +250,22 @@ run; the scope test. Full suite: 0 failed, 0 script errors.
    early-returning and refused commands included.
 3. `sim/econ/econ.gd`: MP-CORE binds the econ to its colony (decision C; section 8).
 4. `army_focus` per player goes to MP-WORLD as written (decision B).
+5. **`Explore.hero_on`** (`sim/explore.gd`): Sim sets it when a player goes on or offline (`Sim.set_present`).
+   An offline hero is not a vision source; its source comes back when it is on again. Default `true`, so one
+   player is unchanged.
+6. **A pid >= 1 colony load moves the change-log base past every existing stamp.** `colony.from_dict(d, true)`
+   (`keep_blocked`, how Sim loads players >= 1) adds `world.chg.size() + 1` to `world.chg_base` before clearing
+   `world.chg`, so every `_reach_memo` stamp the other colonies hold is stale and recomputes. Player 0's load
+   (`keep_blocked = false`) keeps today's reset.
+7. **The gather "skip until the world changes" mark stays per colony.** `colony.world_mark()` reads the colony's
+   own `buildings` only, so another colony's placement or removal does not clear a worker's skipped tile. Cost: a
+   tile that a neighbour's building change made reachable stays skipped until this colony's own buildings change
+   (a missed gather tile at worst, never a wrong state); the mark comes from saved state, so lockstep and loads agree.
+8. **Multi-player placement messages** (`Sim.placement_error`; each names another player,
+   so one player never sees them):
+   "<name>'s hero is standing there", "that would wall <name>'s hero in", "that land belongs to the <civ>"
+   ("that land belongs to another colony" when that player has no civ yet).
+   The land check covers each other colony's Defs.COLONY_RADIUS square around its home.
+9. **`sim/citizens/host_colony.gd:401` needs no change** (section 8 row confirmed): ids are world-unique.
+10. **Renaming hazard:** `Player.pick_landing` (`sim/player.gd`) calls Sim's private `_clear3`, `_forest_sat`,
+    `_sat_count` and `_open_land`. Renaming or changing any of them must update `player.gd` too.
