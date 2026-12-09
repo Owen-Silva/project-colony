@@ -35,6 +35,8 @@ var cit:
 var landed := false               # the landing party arrives on the first step (the difficulty command is in by then)
 var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
+var posts := {}                   # lane cit-bal: public building id -> jobs a crew member left by leaving the crew;
+                                  # the next free crew member takes it back (the player's +/- staffing stays as set)
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
@@ -67,6 +69,10 @@ func attach(saved: Dictionary = {}) -> void:
 		landed = bool(hs.get("landed", true))
 		crate_store = int(hs.get("crate", 0))
 		eat_id = int(hs.get("eat", 0))
+		var ps = hs.get("posts", {})
+		if typeof(ps) == TYPE_DICTIONARY:
+			for k in ps:
+				posts[int(k)] = int(ps[k])
 	for a in c.agents:
 		_fields(a)
 
@@ -168,6 +174,8 @@ func adopt() -> void:
 func to_save() -> Dictionary:
 	var d: Dictionary = cit.to_save()
 	d["host"] = {"landed": landed, "crate": crate_store, "eat": eat_id}
+	if not posts.is_empty():
+		d["host"]["posts"] = posts.duplicate()
 	return d
 
 func canonical() -> Array:
@@ -335,6 +343,8 @@ func _think(a: Dictionary) -> bool:
 		if idle_capped(c):
 			return true
 		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
+	if job == DC.Job.CREW and a.b == 0 and not posts.is_empty() and _take_post(a):
+		return false               # back at the public job a crew member left: the colony's worker think runs now
 	if job == DC.Job.CREW and a.b == 0 and not _public_site_open():
 		if idle_capped(c):
 			return true
@@ -350,6 +360,27 @@ static func idle_capped(col) -> bool:
 	if int(col._idle_left) > 0:
 		col._idle_left = int(col._idle_left) - 1
 	return false
+
+## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
+## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse.
+func _take_post(a: Dictionary) -> bool:
+	for bid in posts.keys():
+		var b = c.building(int(bid))
+		if b == null or not b.done or int(b.get("own", 0)) != 0 or int(b.workers) >= int(Defs.bdef(b.kind).cap):
+			posts.erase(bid)
+			continue
+		posts[bid] = int(posts[bid]) - 1
+		if int(posts[bid]) <= 0:
+			posts.erase(bid)
+		c._release(a)
+		a.b = int(bid)
+		b.workers += 1
+		return true
+	return false
+
+func _post_left(b) -> void:
+	if b != null and b.done and int(b.get("own", 0)) == 0:
+		posts[int(b.id)] = int(posts.get(int(b.id), 0)) + 1
 
 func _public_site_open() -> bool:
 	for b in c.buildings:
@@ -600,6 +631,8 @@ func cit_set_job(aid: int, job: int, target: int) -> void:
 		var ob = c.building(int(a.b))
 		if ob != null:
 			ob.workers -= 1
+			if int(a.get("gov", 0)) == 1 and job != DC.Job.CREW:
+				_post_left(ob)         # a crew member leaves the crew and its public job: the post stays open
 	a.b = want_b
 	if want_b != 0:
 		c.building(want_b).workers += 1
@@ -615,6 +648,7 @@ func cit_set_gov(aid: int, on: bool) -> void:
 			c._release(a)          # leaves a public job the crew held
 			b.workers -= 1
 			a.b = 0
+			_post_left(b)
 
 func cit_set_home(aid: int, bid: int) -> void:
 	var a = c.agent(aid)

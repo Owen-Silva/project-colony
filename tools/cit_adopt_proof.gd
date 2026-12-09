@@ -147,6 +147,14 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 				deaths_by[cause] = int(deaths_by.get(cause, 0)) + 1
 				deaths += 1
 		s.events.clear()
+		if int(opt.get("trace", 0)) > 0 and c.cit != null and s.tick % (int(opt.trace) * Defs.TICK_RATE) == 0:
+			var rows: Array = []   # --trace=N: who works where every N s (id job:jt b@kind/own task)
+			for a in c.agents:
+				var wb = c.building(int(a.b))
+				rows.append("%d %d:%d b%d@%s/%d %s" % [int(a.id), int(a.get("job", 0)), int(a.get("jt", 0)), int(a.b),
+					String(wb.kind) if wb != null else "-", int(wb.get("own", 0)) if wb != null else -1,
+					String(a.task.get("k", ""))])
+			print("ADOPTT t=%d %s" % [s.tick, " | ".join(rows)])
 		var h: int = int(c.hunger)
 		if h > prev:
 			missed += h - prev
