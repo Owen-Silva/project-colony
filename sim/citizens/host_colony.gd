@@ -118,7 +118,8 @@ static func on_load(p_sim, saved) -> void:
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
 ## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
 ## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children); then
-## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home; then anyone left, up to all but
+## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home (both steps leave one empty home
+## for the next settler); then anyone left, up to all but
 ## one bed, then up to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
@@ -151,7 +152,13 @@ func adopt() -> void:
 				taken[int(a.id)] = true
 		groups.append(g)
 		home_ids.append(int(b.id))
-	# 2) a home packed to its last bed, with an empty home left in town, splits: the higher-id half of its grown-ups
+	# An empty home is handed out below only while another one stays empty: the next settler moves into it (adopt
+	# proof Hard s2: a pair took the last empty house, the settler who came next had no roof and died in a storm).
+	var empty := 0
+	for g in groups:
+		if g.is_empty():
+			empty += 1
+	# 2) a home packed to its last bed, with two empty homes left in town, splits: the higher-id half of its grown-ups
 	#    (4+ of them) move to the first empty home with a bed to spare. Citizens have a child only with a free bed in
 	#    their own home (families._try_conceive) and never trade up a home they exactly fill (choices), so a packed
 	#    home would never grow again (adopt proof Chill s3: 4 adults in a 4-bed shelter, 3 shelters empty, 14 vs 16).
@@ -163,7 +170,7 @@ func adopt() -> void:
 		for aid in g:
 			if int(c.agent(int(aid)).get("ls", Families.ADULT)) != Families.CHILD:
 				grown.append(int(aid))
-		if grown.size() < 4:
+		if grown.size() < 4 or empty < 2:
 			continue
 		var k: int = grown.size() / 2
 		for hj in homes.size():
@@ -171,13 +178,14 @@ func adopt() -> void:
 				for aid in grown.slice(grown.size() - k):
 					g.erase(aid)
 					groups[hj].append(aid)
+				empty -= 1
 				break
 	# 3) grown-ups with no bed yet (ascending id) take a home still empty, two to a home (their own family, not a
 	#    stranger's spare bed: that bed is the family's room for a child), then 4) anyone left, up to all but one bed
 	#    of each home, then 5) up to every bed
 	for hi in homes.size():
 		var g: Array = groups[hi]
-		if not g.is_empty():
+		if not g.is_empty() or empty < 2:
 			continue
 		var cap: int = mini(2, int(Defs.bdef(homes[hi].kind).get("beds", 0)) - 1)
 		for a in ags:
@@ -186,6 +194,8 @@ func adopt() -> void:
 			if not taken.has(int(a.id)) and int(a.get("ls", Families.ADULT)) != Families.CHILD:
 				g.append(int(a.id))
 				taken[int(a.id)] = true
+		if not g.is_empty():
+			empty -= 1
 	for spare in [1, 0]:
 		for hi in homes.size():
 			var g: Array = groups[hi]
