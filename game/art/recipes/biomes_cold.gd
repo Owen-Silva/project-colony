@@ -1438,9 +1438,10 @@ static func _t_blizzard(f: int, sd: int) -> Image:
 	for y in 64:
 		for x in 64:
 			var sh := Px.noise((x - f * 8) & 63, (2 * (y - f * 8)) & 63, sd + 7, 16.0, 64)
-			var veil := Color(SNOW[3], 0.1 + 0.25 * sh)
+			var va := 0.1 + 0.0625 * clampi(roundi(sh * 4.0), 0, 4)
 			var c := im.get_pixel(x, y)
-			im.set_pixel(x, y, veil if c.a <= 0.0 else veil.blend(c))
+			# a flake keeps its own ramp colour and only gains the haze's cover (palette-only: no blended RGB)
+			im.set_pixel(x, y, Color(SNOW[3], va) if c.a <= 0.0 else Color(c, c.a + va * (1.0 - c.a)))
 	return im
 
 ## Sets a blizzard pixel only where the tile is still empty (undersides never cover a lit flake).
