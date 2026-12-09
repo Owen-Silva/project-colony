@@ -29,8 +29,9 @@ static var warm_calls := 0        # debug/bench (creature-perf): background warm
 static var reach_cold := 0        # debug/bench (creature-perf): reach checks whose area was not ready (search first)
 const HERD_R_MIN := 16            # herd spots: this many tiles (Chebyshev) from the colony / hero at least ...
 const HERD_R_MAX := 40            # ... and at most
-const WARM_LEAD := 45             # creature-perf: the home herd area is readied in the last WARM_LEAD ticks before a spawn
-const WARM_GAP := 3               # ... on every WARM_GAP-th of them (15 per spawn cycle; never on a spawn tick)
+const WARM_GAP := 3               # creature-perf: the home herd area is readied on every WARM_GAP-th tick of a spawn cycle
+                                  # (never a spawn tick) while a home herd check is due; once ready, only the last one looks
+var _warm_ready := false          # derived (not saved): the home herd area was found ready this spawn cycle
 
 var list: Array = []
 var next_id := 1
@@ -47,7 +48,8 @@ func step(sim) -> void:
 	if spawn_timer <= 0:
 		spawn_timer = Defs.CREATURE_SPAWN_EVERY
 		_spawn(sim, night)
-	elif spawn_timer <= WARM_LEAD and spawn_timer % WARM_GAP == 0:
+		_warm_ready = false
+	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP):
 		_warm_home(sim)
 	var gone: Array = []
 	for c in list:
@@ -187,7 +189,9 @@ static func _boxed(col, p: Vector2i, goals: Dictionary) -> bool:
 	return reg.position.x - sxm + h >= 1 and reg.end.x - 1 - sxm + h <= w - 2 		and reg.position.y - p.y + h >= 1 and reg.end.y - 1 - p.y + h <= w - 2
 
 ## creature-perf: ready ONE chunk of the home herd area (Pathfind.warm_area: generate its terrain or label it) while
-## the next spawn check may look for a herd spot by the colony (fewer than GRAZER_HOME_MIN + 1 open grazers near it).
+## the next spawn will look for a herd spot by the colony (fewer than GRAZER_HOME_MIN open grazers near it, as in
+## `_spawn`): rare, so a colony with its herds pays nothing. Once the area is found ready in a cycle, only the call
+## WARM_GAP ticks before the spawn looks again (each look syncs the building tiles and compares ~50 chunk snapshots).
 ## The area = every reach check's area at once: the crate's ring plus the two far corners of the spot square
 ## (home +- HERD_R_MAX), so any spot's area lies inside it. Time only: labels and generated terrain are caches; the
 ## checks' answers and every search's result are a pure function of the world.
@@ -196,7 +200,7 @@ func _warm_home(sim) -> void:
 	if col.buildings.is_empty() or count(C.GRAZER) >= Defs.GRAZER_MAX:
 		return
 	var home: Vector2i = col.home
-	if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) > Defs.GRAZER_HOME_MIN:
+	if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) >= Defs.GRAZER_HOME_MIN:
 		return
 	var goals: Dictionary = col._ring_goals(col.buildings[0]).duplicate()
 	var hy := Defs.WORLD_HEIGHT_CHUNKS * Defs.CHUNK_SIZE - 1
@@ -204,6 +208,8 @@ func _warm_home(sim) -> void:
 	goals[Defs.tkey(posmod(home.x + HERD_R_MAX, Defs.WORLD_W), clampi(home.y + HERD_R_MAX, 0, hy))] = true
 	if Pathfind.warm_area(sim.world, home, goals):
 		warm_calls += 1
+	else:
+		_warm_ready = true
 
 func _far(sim, c: Dictionary) -> bool:
 	var p := tile_of(c)
