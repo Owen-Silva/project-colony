@@ -1065,8 +1065,13 @@ static func variant_name(biome: String, channel: String, v: int) -> String:
 	var vs: Array = ramps(biome).get(channel, [])
 	return String(vs[v].get("name", str(v))) if v >= 0 and v < vs.size() else "?"
 
+## The rgb bytes Image.set_pixel actually stores for c (it truncates; Color.r8 rounds,
+## so r8 misses colours like P.SHADOW whose channels are not whole bytes).
 static func rgb24(c: Color) -> int:
-	return (c.r8 << 16) | (c.g8 << 8) | c.b8
+	var im := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	im.set_pixel(0, 0, Color(c.r, c.g, c.b, 1.0))
+	var d := im.get_data()
+	return (d[0] << 16) | (d[1] << 8) | d[2]
 
 ## rgb24 -> Color for one palette slot (channels left out or 0 keep the sample look).
 static func variant_map(biome: String, pal: Dictionary) -> Dictionary:
@@ -1095,16 +1100,19 @@ static func recolour(im: Image, map: Dictionary) -> Image:
 		return c
 	if c.get_format() != Image.FORMAT_RGBA8:
 		c.convert(Image.FORMAT_RGBA8)
+	var to := {}
+	for k: int in map:
+		to[k] = rgb24(map[k])
 	var d := c.get_data()
 	for i in range(0, d.size(), 4):
 		if d[i + 3] == 0:
 			continue
 		var k := (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
-		if map.has(k):
-			var t: Color = map[k]
-			d[i] = t.r8
-			d[i + 1] = t.g8
-			d[i + 2] = t.b8
+		if to.has(k):
+			var t: int = to[k]
+			d[i] = (t >> 16) & 0xff
+			d[i + 1] = (t >> 8) & 0xff
+			d[i + 2] = t & 0xff
 	return Image.create_from_data(c.get_width(), c.get_height(), false, Image.FORMAT_RGBA8, d)
 
 ## Every colour (rgb24 -> true) the biome's sprites and grounds may contain, at variant 0.
