@@ -15,7 +15,7 @@ const Families = preload("res://sim/families.gd")
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
 const COMMONS_RADIUS := 14        # tiles round the family's home (the crate before they have one)
 const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's candidate cache (never a real id)
-const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "hun": 0, "mc": 0, "eh": 0}
+const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
 
 # No reference cycles (a RefCounted cycle would keep a whole old world alive after New Game or Load): the colony owns
 # the facade and this host, the facade holds this host, and this host sees the sim, the colony and the facade
@@ -175,16 +175,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 static func yield_owner(a: Dictionary) -> int:
 	return int(a.task.get("co", 0))
 
-## Extra storage while citizens are on: the party's bigger crate and each finished home's pantry (DefsCit.PANTRY).
-func extra_store(base_crate: int) -> int:
-	var x := 0
-	for b in c.buildings:
-		if b.done:
-			if b.kind == "crate":
-				x += maxi(0, crate_store - base_crate)
-			elif DC.PANTRY.has(b.kind):
-				x += int(DC.PANTRY[b.kind])
-	return x
+## Extra storage while citizens are on (the party's bigger crate `crate_store`, each finished home's pantry
+## DefsCit.PANTRY) is added by colony.capacity() in its one walk over the buildings (lane cit1b).
 
 ## The family's own home for the night (before any free bed or campfire), else null.
 func home_of(a: Dictionary):

@@ -216,6 +216,10 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
   for every kind and is public (Owen: "state-owned"). `sim/defs.gd` is unchanged (party and supplies in defs_cit.gd).
 - Carried goods hold an owner (`a.co`): set at every pickup (stock: the destination's owner pays via `take`; a building
   basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage.
+- Levy once (lane cit1b): a load also holds `a.cl` (1 = it came out of its owner's claim at a stock pickup, 0 = new
+  goods). Storage credits it through `colony._credit_load`: `cl` 1 -> `redeposit(owner, r, n)` (no levy), else
+  `deposit`. A delivery released when its building goes (`_release_all_for`) is credited to the owner the same way.
+  `capacity()` adds the party's crate and the home pantries in its one walk over the buildings.
 - Jobs: BUILDING = `a.b`; COMMONS = a b-0 gather task near the family's home (`cm`: COMMONS_PCT speed); CREW = idle with
   `gov`, plus public logs when no public site is open; SITE/NONE = idle under the site permission filter.
 - Eating: one person per meal tick in ascending id (children every second turn) through `take_meal`; the colony-wide

@@ -449,6 +449,7 @@ func pickup(c, a: Dictionary) -> void:
 	if p != null and res_of(int(p[K])) == int(t.r) and int(p[K]) != TRUNK:
 		if c.cit != null:
 			a.co = credit_of(c, p)         # citizens: the pile's building owner gets the credit in storage
+			a.cl = 0                       # (lane cit1b) a pile is new goods: levy due in storage
 		got = take(tk, mini(room, int(p[N])))
 	if got < room:
 		c.storage_incoming -= room - got

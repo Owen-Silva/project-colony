@@ -550,6 +550,16 @@ func deposit(owner: int, r: int, n: int) -> void:
 	pub[r] += p
 	hh.claims[k] += n - p
 
+## Goods that left storage out of `owner`'s own claim (take) and come back unused: credited in full, no levy (lane
+## cit1b: the levy is paid once, when the goods first came in; deposit() here charged it again, a leak to public).
+func redeposit(owner: int, r: int, n: int) -> void:
+	if n <= 0 or r < 0 or r >= RES:
+		return
+	if owner <= 0 or not hh.is_alive(owner):
+		pub[r] += n
+		return
+	hh.claims[owner * RES + r] += n
+
 func take(owner: int, r: int, n: int) -> int:
 	if n <= 0 or r < 0 or r >= RES:
 		return 0

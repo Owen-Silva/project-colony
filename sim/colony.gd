@@ -249,16 +249,18 @@ func capacity() -> int:
 	var c := 0
 	var wh = null
 	var n_wh := 0
+	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
+	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
 			c += _store_of(b.kind)
 			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
 				wh = b
 				n_wh += 1
+			elif on:
+				c += crate_x if b.kind == "crate" else int(DefsCit.PANTRY.get(b.kind, 0))
 	if wh != null:
 		c += n_wh * Industry.store_bonus(self, wh)
-	if cit_host != null:
-		c += cit_host.extra_store(_store_of("crate"))   # citizens: the party's crate, home pantries
 	return c
 
 ## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
@@ -425,14 +427,27 @@ func add_food(n: int) -> int:
 	produced[R.FOOD] += n
 	return got
 
-## Put n of resource r into storage, as much as fits. Returns what went in.
-func deposit(r: int, n: int) -> int:
+## Put n of resource r into storage, as much as fits. Returns what went in. `carrier` (citizens only): the agent whose
+## load this is; its goods are credited to their owner (lane cit1b), else they are public.
+func deposit(r: int, n: int, carrier = null) -> int:
 	var got := mini(n, maxi(0, storage_free()))
 	if got > 0:
 		stock[r] += got
 		if cit != null:
-			cit.deposit(0, r, got)
+			if carrier != null:
+				_credit_load(carrier, r, got)
+			else:
+				cit.deposit(0, r, got)
 	return got
+
+## Citizens (lane cit1b): a carried load reaching storage is credited to its owner `a.co`. New goods pay the levy;
+## goods that came out of the owner's own claim (`a.cl` 1: a delivery that was cancelled or did not fit) do not,
+## since they paid it when they first came in.
+func _credit_load(a: Dictionary, r: int, n: int) -> void:
+	if int(a.get("cl", 0)) == 1:
+		cit.redeposit(int(a.get("co", 0)), r, n)
+	else:
+		cit.deposit(int(a.get("co", 0)), r, n)
 
 ## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
 ## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
@@ -1005,7 +1020,7 @@ func _release_all_for(id: int) -> void:
 			_release(a)
 			a.wait = 0
 			if carried_for_it and a.carry >= 0:
-				var put := deposit(a.carry, a.amt)   # what fits; the rest stays in hand (hauled later)
+				var put := deposit(a.carry, a.amt, a)   # what fits; the rest stays in hand (hauled later)
 				a.amt -= put
 				if a.amt <= 0:
 					a.carry = -1
@@ -2145,6 +2160,7 @@ func _work(a: Dictionary) -> void:
 			a.amt = g[1]
 			if cit_host != null:
 				a.co = cit_host.yield_owner(a)   # citizens: whose goods these are
+				a.cl = 0                         # (lane cit1b) new goods: the levy is due when they reach storage
 			t.s = "back"
 		"farm":
 			var p := Defs.key_tile(t.t)
@@ -2174,6 +2190,7 @@ func _work(a: Dictionary) -> void:
 					produced[a.carry] += a.amt
 					if cit_host != null:
 						a.co = cit_host.yield_owner(a)   # (a farm worker's harvest goes to the farm's basket)
+						a.cl = 0
 					t.s = "back"
 		"mill":
 			var b = building(t.b)
@@ -2264,6 +2281,7 @@ func _take_yield(a: Dictionary) -> void:
 	a.amt = got
 	if cit_host != null:
 		a.co = cit_host.yield_owner(a)
+		a.cl = 0
 	t.s = "back"
 
 ## Lane hauling: a gatherer finished cutting its felled trunk into logs.
@@ -2295,6 +2313,7 @@ func _pickup(a: Dictionary) -> void:
 		if cit != null:                  # citizens: the destination's owner pays from its share
 			var dst = building(t.to)
 			a.co = int(dst.get("own", 0)) if dst != null else 0
+			a.cl = 1                         # (lane cit1b) out of the owner's claim: levy already paid
 			take = cit.take(a.co, r, take)
 		stock[r] -= take
 	else:
@@ -2305,6 +2324,7 @@ func _pickup(a: Dictionary) -> void:
 			b.out[r] -= take
 			if cit != null:
 				a.co = int(b.get("own", 0))   # citizens: a building's output is its owner's
+				a.cl = 0
 	t.from = -1                     # source settled
 	if take < n:
 		_unreserve_dest(t, n - take)
@@ -2324,7 +2344,7 @@ func _deliver(a: Dictionary) -> void:
 		stock[r] += put
 		storage_incoming -= t.n
 		if cit != null:
-			cit.deposit(int(a.get("co", 0)), r, put)   # citizens: credited to the goods' owner (levy to the public)
+			_credit_load(a, r, put)   # citizens: credited to the goods' owner (levy to the public once)
 	else:
 		var b = building(t.to)
 		if b == null:
