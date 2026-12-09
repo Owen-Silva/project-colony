@@ -1147,7 +1147,7 @@ func test_cold_shelter_campfire_difficulty() -> void:
 			check(a.cold == 0 and a.hp == Defs.COLONIST_HP, "sheltered colonist got cold (cold %d, hp %d)" % [a.cold, a.hp])
 		else:
 			check(a.cold > 0 and a.down, "Chill: colonist outside shelter not cold+downed (cold %d, hp %d, down %s)" % [a.cold, a.hp, a.down])
-	check(inside == Defs.SHELTER_CAP, "shelter holds %d, want %d" % [inside, Defs.SHELTER_CAP])
+	check(inside == int(Defs.bdef("shelter")["beds"]), "shelter holds %d, want %d" % [inside, int(Defs.bdef("shelter")["beds"])])
 	_cold_steps(s, Defs.DAY_TICKS - Defs.NIGHT_START + 30 * 30)   # rest of the night + 30 s of morning
 	check(s.colony.population() == 7, "Chill: a colonist died (%d left)" % s.colony.population())
 	# Chill, a campfire and no shelter: everyone huddles by the fire and stays warm.
@@ -1162,13 +1162,13 @@ func test_cold_shelter_campfire_difficulty() -> void:
 	for a in s.colony.agents:
 		cold += int(a.cold > 0)
 		check(a.hp == Defs.COLONIST_HP and not a.down, "Peaceful: cold hurt a colonist (hp %d)" % a.hp)
-	check(cold == 7 - Defs.SHELTER_CAP, "Peaceful: %d cold colonists, want %d" % [cold, 7 - Defs.SHELTER_CAP])
+	check(cold == 7 - int(Defs.bdef("shelter")["beds"]), "Peaceful: %d cold colonists, want %d" % [cold, 7 - int(Defs.bdef("shelter")["beds"])])
 	# Hard: the ones left outside die; the sheltered ones live. Balance 12-05: Hard gives ~2 min before real danger
 	# (COLD_GRACE 90 s), so the deadline is grace + the time cold needs to take 100 hp + 10 s, not a fixed 100 s.
 	s = _night_colony(Defs.Difficulty.HARD, 1, 0)
 	var hard_kill_s: int = int(Defs.COLD_GRACE[Defs.Difficulty.HARD]) + ceili(float(Defs.COLONIST_HP) / Defs.COLD_DMG[Defs.Difficulty.HARD]) + 10
 	_cold_steps(s, Defs.DUSK_CALL + 30 + 30 * hard_kill_s)
-	check(s.colony.population() == Defs.SHELTER_CAP, "Hard: %d alive, want %d" % [s.colony.population(), Defs.SHELTER_CAP])
+	check(s.colony.population() == int(Defs.bdef("shelter")["beds"]), "Hard: %d alive, want %d" % [s.colony.population(), int(Defs.bdef("shelter")["beds"])])
 
 func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	var s = _sim_on(Defs.Difficulty.HARD)
