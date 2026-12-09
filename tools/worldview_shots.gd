@@ -3,7 +3,7 @@ extends SceneTree
 ##   map_civ_<res>.png       M map: colony and the nearest settlement (seen on a trip, now out of sight = last-seen
 ##                           state), hover note on it
 ##   map_civ_zoom_<res>.png  M map zoomed in on the settlement, hover note
-##   minimap_<res>.png       world view, hero 50 tiles from the settlement: its icon on the minimap
+##   minimap_<res>.png       world view, hero ~27 tiles from the settlement: its icon on the minimap
 ##   trade_news_<res>.png    Trade screen, News tab (met, caravan on the way, a swap)
 ## <res> = 1080 then 720 (the window is resized between the sets).
 ## The hero is teleported along a line to the settlement (one sim step per 24 tiles: the explore disc stamps each
@@ -65,7 +65,7 @@ func _process(d: float) -> bool:
 				_shot("map_civ_zoom_" + _res)
 				main.close_map()
 				var st: Dictionary = main.sim.civs.sets[_sid]
-				_hero_to(main.sim, _passable_near(main.sim, Vector2i(int(st.x) - 50, int(st.y) + 10)))
+				_hero_to(main.sim, _passable_near(main.sim, Vector2i(int(st.x) - 26, int(st.y) + 8)))
 				main.sim.step()
 				main.sim.events.clear()
 				_next()

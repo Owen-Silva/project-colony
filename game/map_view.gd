@@ -1446,7 +1446,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
-	CivMarks.draw(o, v, sim, wp_px, wp_labels and not wp_edge.has_area(), wp_label_k)   # lane worldview: remembered settlements
+	CivMarks.draw(o, v, sim, wp_px + 1, wp_labels and not wp_edge.has_area(), wp_label_k)   # lane worldview: remembered settlements
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
@@ -1686,7 +1686,7 @@ func _update_civ_tip() -> void:
 		return
 	var sp: Vector2 = civ_hover_override if civ_hover_override != null else get_viewport().get_mouse_position()
 	var inside := civ_hover_override != null or get_viewport_rect().has_point(sp)
-	var m: Dictionary = CivMarks.mark_at(self, sim, sp, _wp_px()) if inside else {}
+	var m: Dictionary = CivMarks.mark_at(self, sim, sp, _wp_px() + 1) if inside else {}
 	var sid := int(m.get("sid", -1))
 	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
 		_civ_tip_sid = sid
