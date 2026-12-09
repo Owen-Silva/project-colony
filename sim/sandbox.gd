@@ -23,8 +23,9 @@ extends RefCounted
 ## the campfire, the well, the research hut and the Town Hall stay public. The sandbox stock is the public stockpile
 ## (top_up credits the ledger), each family starts with a few days of food and its workshops' inputs moved out of it
 ## (ledger transfers, so stock == public + claims from tick 0). The charter is NOT signed: the town starts
-## pre-charter, families run it and the player is the government (laws, crew, public works). The Empty start still
-## lands the old colony (host_colony detaches before landing).
+## pre-charter, families run it and the player is the government (laws, crew, public works). The Empty start lands
+## the way a citizens Survival world does (lane sbx-cit): the landing party as households on the first step
+## (host_colony._land, its supplies public), with no Landing laws card (main skips it in a sandbox).
 
 const Defs = preload("res://sim/defs.gd")
 const Econ = preload("res://sim/econ/econ.gd")
@@ -306,13 +307,17 @@ static func cheat(sim, name: String, args: Array) -> void:
 		"law":
 			law(sim, args)
 
-## Lane cit-sbx: /gift <resource> [n] (Sim._cheat, through the command queue): n goods into the public stockpile
-## (citizens worlds: credited to the public in the ledger). Sandbox worlds only.
+## Lane cit-sbx, sbx-cit: /gift <resource> [n] (Sim._cheat, through the command queue): n goods into storage, owned
+## by the families (their private stocks in the citizens ledger), split evenly across the live households; the
+## remainder goes one each to the lowest household ids. /give stays the public stockpile. Sandbox citizens worlds only.
 static func gift(sim, args: Array) -> void:
 	var c = sim.colony
 	var usage := "Usage: /gift <resource> [1-%d]  (%s)" % [GIFT_MAX, ", ".join(Defs.RES_IDS)]
 	if not c.sandbox:
-		sim.event("/gift is a sandbox command (it fills the public stockpile): /sandbox on first.")
+		sim.event("/gift is a sandbox command (it fills the families' own stocks): /sandbox on first.")
+		return
+	if c.cit == null:
+		sim.event("/gift is for citizens worlds (it fills the families' own stocks); /give fills the public stockpile.")
 		return
 	var r := Defs.res_index(String(args[0])) if args.size() > 0 and args[0] != null else -1
 	var n := GIFT_DEFAULT
@@ -322,8 +327,19 @@ static func gift(sim, args: Array) -> void:
 	if r < 0 or n < 1 or n > GIFT_MAX or args.size() > 2:
 		sim.event(usage)
 		return
-	var got: int = c.deposit_goods(r, n)
-	sim.event("Gave the public stockpile %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
+	var hids: PackedInt32Array = c.cit.household_ids()
+	if hids.is_empty():
+		sim.event("/gift: no families yet (they land on the first step).")
+		return
+	var got: int = c.deposit_goods(r, n)       # into storage, public in the ledger ...
+	var each: int = got / hids.size()
+	var extra: int = got % hids.size()
+	for i in hids.size():
+		var share: int = each + (1 if i < extra else 0)
+		if share > 0:
+			c.cit.transfer(0, int(hids[i]), r, share)   # ... then owned by the families (stock unchanged)
+	sim.event("Gave %d families %d %s (%d each%s)%s." % [hids.size(), got, Defs.RES_NAMES[r], each,
+		" +1 for %d" % extra if extra > 0 else "", "" if got == n else " (storage full)"])
 
 ## Lane cit-sbx: /law <name> <value> (Sim._cheat): sets a government law through the citizens' own cit_law command
 ## (gov.gd validates and refuses; saved and hashed with the citizens state). Citizens worlds only. Levy is given in
