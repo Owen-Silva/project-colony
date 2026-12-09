@@ -19,6 +19,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Econ = preload("res://sim/econ/econ.gd")
+const Charter = preload("res://sim/charter.gd")   # lane charter: the Town Hall gate
 
 const STOCK := 9999                  # every resource is held at least this high in a sandbox world
 const START_EMPTY := "empty"
@@ -36,6 +37,7 @@ const TOWN_PLAN := [
 	["woodcutter", "forest"], ["woodcutter", "forest"], ["sawmill", "home"],
 	["quarry", "rock"], ["mason", "home"], ["forager", "bush"],
 	["weaver", "home"], ["research_hut", "home"], ["well", "home"],
+	["town_hall", "home"],     # lane charter: the chartered town has the hall its charter was signed in (last: the plan above is unchanged)
 ]
 
 ## Sandbox rules on or off for a running world. On: every tech node researched and the stock topped up.
@@ -107,9 +109,16 @@ static func charter(sim, warmup: int = 0) -> String:
 ## An econ_* command (Sim._apply). Before the charter only econ_charter does anything.
 static func econ_command(sim, cmd: Dictionary) -> String:
 	var c = sim.colony
+	if String(cmd.get("type", "")) == "econ_charter":
+		var no: String = Charter.refusal(c)     # lane charter: signed at a finished Town Hall (sandbox worlds skip it)
+		if no != "":
+			return no
+		var why := charter(sim)
+		if why == "":
+			sim.event("The town charter is signed. The town's money is the %s (%s)." % [Charter.currency_name(c),
+				Charter.currency_symbol(c)])
+		return why
 	if c.econ == null:
-		if String(cmd.get("type", "")) == "econ_charter":
-			return charter(sim)
 		return "The town has no charter yet."
 	return c.econ.apply_command(cmd, sim)
 

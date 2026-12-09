@@ -23,6 +23,8 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const AutomationPanel = preload("res://ui/automation_panel.gd")
+const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
+const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
@@ -62,6 +64,7 @@ var _workers_label: Label
 var _cancel: Button
 var _hint: Label
 var auto                             # ui/automation_panel.gd inside the building panel (stage 3 rules)
+var charter                          # ui/charter_panel.gd inside the building panel (lane charter: Town Hall only)
 var _hotbar_col: VBoxContainer       # = menu_bar (name kept: the cache and the panel/tip placement read it)
 var cache_on := false                # the static parts render through _cache_vp (see the header)
 var cache_renders := 0               # cache re-renders so far (tests / bench)
@@ -323,6 +326,9 @@ func _build_panel() -> void:
 	auto = AutomationPanel.new()
 	v.add_child(auto)
 	auto.command.connect(func(cmd: Dictionary): command.emit(cmd))
+	charter = CharterPanel.new()
+	v.add_child(charter)
+	charter.command.connect(func(cmd: Dictionary): command.emit(cmd))
 	_cancel = _button(v, "Cancel construction (refund)")
 	_cancel.pressed.connect(func(): cancel_pressed.emit())
 	_hint = _label(v, 12)
@@ -425,6 +431,15 @@ func bottom_rect() -> Rect2:
 func menu_bar_rect() -> Rect2:
 	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
+## lane charter2: the right-docked panels the toast keeps off (the open building panel, main's minimap), screen rects.
+func side_rects() -> Array:
+	var out: Array = []
+	if panel != null and panel.is_visible_in_tree():
+		out.append(panel.get_global_rect())
+	if _extra != null and _extra.is_visible_in_tree():
+		out.append(_extra.get_global_rect())
+	return out
+
 func show_building(sim, id: int) -> void:
 	var c = sim.colony
 	var b = c.building(id)
@@ -433,8 +448,10 @@ func show_building(sim, id: int) -> void:
 		return
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
+		charter.show_building(sim, id)
 	else:
 		auto.refresh(sim)                # refresh() calls this 4x a second while the panel is open
+		charter.refresh(sim)
 	if not b.done:
 		auto.visible = false
 	panel.visible = true
@@ -455,6 +472,8 @@ func show_building(sim, id: int) -> void:
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	if b.done and Charter.locked_in(c, b):
+		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
 
 static func _rname(r: int) -> String:

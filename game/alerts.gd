@@ -14,6 +14,7 @@ extends Node
 ## already showed does not flicker to a new wording when the chime arrives.
 
 const Chimes = preload("res://game/audio/chimes.gd")
+const AudioExit = preload("res://game/audio/audio_exit.gd")
 const Settings = preload("res://ui/settings.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -51,6 +52,7 @@ var _warm_task := -1                          # WorkerThreadPool task building t
 
 func _exit_tree() -> void:
 	chimes_ready(true)
+	AudioExit.stop_and_flush([player])   # a chime still sounding at quit: let the audio thread drop it first
 
 func _ready() -> void:
 	name = "Alerts"

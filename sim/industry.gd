@@ -22,6 +22,10 @@ static func placement_error(c, kind: String, x: int, y: int) -> String:
 	var d := Defs.bdef(kind)
 	if not c.tech.kind_unlocked(kind):
 		return "locked: research %s first" % c.tech.name_of(String(d.tech))
+	if d.get("unique", false):          # lane charter: one Town Hall per colony (a construction site counts)
+		for b in c.buildings:
+			if String(b.kind) == kind:
+				return "the colony already has a %s" % String(d.name)
 	if d.get("deposit", false):
 		var dep := mine_deposit(c, x, y, d.size)
 		if dep == -1:

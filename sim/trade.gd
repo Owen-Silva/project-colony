@@ -26,7 +26,8 @@ extends RefCounted
 ## (TIER[r] <= tech + 1). Caravans carry CAP_PACK per pack animal or CAP_CART per cart (carts from tech 2, humans).
 ##
 ## Cost: sim.gd compares `tick >= next_due` (one int compare per tick); work runs only on a check, contact or
-## caravan leg change. Read API for the view/UI: met, caravans, deals, news, keep_of(), summary_of(), pos_of(),
+## caravan leg change, plus (lane tradeperf) one chunk readied for the approach search every WARM_GAP ticks in the
+## WARM_LEAD ticks before a caravan's approach (`_warm`; time only). Read API for the view/UI: met, caravans, deals, news, keep_of(), summary_of(), pos_of(),
 ## members(), offers(), wants(), dist_of(), in_reach(). Commands: {"type": "trade", "op": "policy", "res": r,
 ## ["keep": n,] ["sell": bool,] ["buy": bool]} and {"type": "trade", "op": "reset"} (cmd_policy / cmd_reset).
 ##
@@ -48,6 +49,8 @@ const FAR_TICKS_PER_TILE := 30       # the long road: 600 tiles a day (as migran
 const NEAR_TICKS_PER_TILE := 24      # the last stretch on real tiles, 1.25 tiles/s
 const APPROACH_R := 48               # tiles from your crate where the road becomes a real path
 const PATH_EXPAND := 4000            # A* budget for the approach (no path: they walk straight)
+const WARM_LEAD := 900               # lane tradeperf: ticks before an approach its search area starts being readied
+const WARM_GAP := 15                 # ... one chunk (terrain or labels) on each tick that is a multiple of this
 const DWELL_TICKS := 30 * 20         # rest at your storage after the swap
 const MIN_DEAL_CENTS := 100          # a caravan only leaves for at least this much trade (1 coin)
 const CAP_PACK := 25                 # units per pack animal
@@ -89,6 +92,12 @@ var _next_contact := 0
 var _ver := -1               # explore.version at the last exploration scan
 var _sites := {}             # civ id -> [[chunk key, cell bits], ...] over all its settlement sites
 var version := 0             # bumped on any change the view/UI shows
+var ap_log: Array = []       # debug/bench (lane tradeperf): one entry per approach search (timings, never logic)
+const AP_LOG_KEEP := 200
+static var warm_looks := 0    # debug/bench: _warm looks at an approach area / looks that readied a chunk
+static var warm_work := 0
+static var warm_on := true    # tests/tools: false = no readying ahead (time only: the game must be the same)
+static var ap_diag := false   # debug (soak --tdiag=1): after a failed approach search, ask why (costly; never logic)
 
 # --- Setup --------------------------------------------------------------------------------------
 
@@ -175,6 +184,8 @@ func step(sim) -> void:
 		for cid in due:
 			_check_at[cid] = next_phase_tick(cid, t + 1)
 			_civ_check(sim, cid, t)
+	if warm_on and t % WARM_GAP == 0:
+		_warm(sim, t)
 	var i := 0
 	while i < caravans.size():
 		var cv: Dictionary = caravans[i]
@@ -193,9 +204,31 @@ func _update_due() -> void:
 	var due := _next_contact
 	for cid in _check_at:
 		due = mini(due, int(_check_at[cid]))
+	var s = _sim.get_ref() if _sim != null else null
 	for cv in caravans:
-		due = mini(due, int(cv.t1))
+		var t1 := int(cv.t1)
+		due = mini(due, t1)
+		if warm_on and s != null and String(cv.leg) == "out":
+			var w := _ceil_to(maxi(t1 - WARM_LEAD, int(s.tick) + 1), WARM_GAP)
+			if w < t1:
+				due = mini(due, w)
 	next_due = due
+
+## lane tradeperf: the approach search (`_approach`) of a caravan out of reach of your storage inside the search area
+## ran its whole PATH_EXPAND budget (~16 ms on the cloud runner, every caravan on seed 11): the component check that
+## ends such a search early answered "don't know" because the far side of the area had no terrain or labels yet. In
+## the WARM_LEAD ticks before an approach, one chunk of its area is readied every WARM_GAP ticks (first caravan with
+## work, id order). Time only: the search's answer is the same whatever the caches hold.
+func _warm(sim, t: int) -> void:
+	for cv in caravans:
+		if String(cv.leg) != "out" or int(cv.t1) <= t or int(cv.t1) - t > WARM_LEAD:
+			continue
+		var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+		var tg := _target(sim, entry)
+		warm_looks += 1
+		if Pathfind.warm_area(sim.world, entry, tg[2]):
+			warm_work += 1
+			return
 
 # --- Contact ------------------------------------------------------------------------------------
 
@@ -592,8 +625,55 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 
 ## Pick your nearest storage to the approach point and find a real path to it (once per caravan).
 func _approach(sim, cv: Dictionary) -> void:
-	var colony = sim.colony
+	var u0 := Time.get_ticks_usec()
 	var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
+	var tg := _target(sim, entry)
+	var best = tg[0]
+	var door: Vector2i = tg[1]
+	var goals: Dictionary = tg[2]
+	if best != null:
+		cv.store = int(best.id)
+	var u1 := Time.get_ticks_usec()
+	var d0 := [Pathfind.border_calls, Pathfind.relabels, int(sim.world.gen_count), Pathfind.proved, Pathfind.oracle_usec,
+		Pathfind.reach_calls, Array(Pathfind.orc_res)]
+	var path = Pathfind.find(sim.world, entry, goals, door, PATH_EXPAND, true)
+	var u2 := Time.get_ticks_usec()
+	var keys: Array = []
+	if path != null:
+		for i in range((path as Array).size() - 1, -1, -1):
+			keys.append(int(path[i]))
+	if not keys.is_empty():
+		var last := Defs.key_tile(int(keys[keys.size() - 1]))
+		door = last
+	cv.door = [door.x, door.y]
+	cv.path = keys
+	if ap_log.size() < AP_LOG_KEEP:
+		ap_log.append({"tick": int(sim.tick), "civ": int(cv.civ), "entry": [entry.x, entry.y], "door": [door.x, door.y],
+			"goals": goals.size(), "us": Time.get_ticks_usec() - u0, "pf_us": u2 - u1, "exp": Pathfind.last_expanded,
+			"len": keys.size() if path != null else -1, "border": Pathfind.border_calls - int(d0[0]),
+			"relabels": Pathfind.relabels - int(d0[1]), "gen": int(sim.world.gen_count) - int(d0[2]),
+			"proved": Pathfind.proved - int(d0[3]), "orc_us": Pathfind.oracle_usec - int(d0[4]),
+			"reach": Pathfind.reach_calls - int(d0[5]), "orc": _arr_sub(Array(Pathfind.orc_res), d0[6]),
+			"warm_looks": warm_looks, "warm_work": warm_work})
+		if ap_diag and path == null:
+			var e: Dictionary = ap_log.back()
+			e["full"] = Pathfind.connected(sim.world, entry, goals, true)
+			e["region"] = str(Pathfind._region(entry, goals))
+			e["start_area"] = Pathfind._flood_size(sim.world, [Defs.tkey(entry.x, entry.y)], 20001)
+			e["goal_area"] = Pathfind._flood_size(sim.world, goals.keys(), 20001)
+			e["big"] = Pathfind.find(sim.world, entry, goals, door, 60000) != null
+			e["big_exp"] = Pathfind.last_expanded
+
+static func _arr_sub(a: Array, b: Array) -> Array:
+	var out: Array = []
+	for i in a.size():
+		out.append(int(a[i]) - int(b[i]))
+	return out
+
+## [storage building or null, its door (centre; your crate when none), the search's goal tiles]: your finished
+## storage nearest the approach point and the ring of tiles round it.
+static func _target(sim, entry: Vector2i) -> Array:
+	var colony = sim.colony
 	var best = null
 	var bd := 1 << 30
 	for b in colony.buildings:
@@ -605,21 +685,11 @@ func _approach(sim, cv: Dictionary) -> void:
 	var door: Vector2i = colony.home
 	var goals := {}
 	if best != null:
-		cv.store = int(best.id)
 		door = colony.center(best)
 		goals = colony._ring_goals(best)
 	if goals.is_empty():
 		goals = {Defs.tkey(door.x, door.y): true}
-	var path = Pathfind.find(sim.world, entry, goals, door, PATH_EXPAND)
-	var keys: Array = []
-	if path != null:
-		for i in range((path as Array).size() - 1, -1, -1):
-			keys.append(int(path[i]))
-	if not keys.is_empty():
-		var last := Defs.key_tile(int(keys[keys.size() - 1]))
-		door = last
-	cv.door = [door.x, door.y]
-	cv.path = keys
+	return [best, door, goals]
 
 static func _path_steps(cv: Dictionary) -> int:
 	var n := (cv.path as Array).size()

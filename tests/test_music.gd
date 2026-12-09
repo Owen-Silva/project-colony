@@ -7,6 +7,7 @@ const Settings = preload("res://ui/settings.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const MusicScript = preload("res://game/audio/music.gd")
+const AudioExit = preload("res://game/audio/audio_exit.gd")
 
 func test_music_first_song_delay_in_range(t) -> void:
 	var bad := 0
@@ -127,6 +128,27 @@ func scene_test_music_player_world_and_title(t) -> void:
 	AudioServer.set_bus_mute(bi, false)
 	m.stop_now()
 	m.queue_free()
+
+## v0.1.5 Mac smoke: a song still playing at quit was "2 resources still in use at exit" (solace.ogg and its packet
+## sequence, held by the AudioServer's playback list). Leaving the tree must stop the song and let the audio thread
+## drop it before returning (game/audio/audio_exit.gd), and must not wait when nothing plays.
+func scene_test_music_exit_releases_song(t) -> void:
+	var m = MusicScript.new()
+	m.auto_poll = false
+	t.root.add_child(m)
+	var bi := Settings.music_bus_index()
+	AudioServer.set_bus_mute(bi, false)
+	m.poll(0.5, true)
+	m.poll(61.0, true)
+	t.check(m.player.has_stream_playback(), "no song playing before exit")
+	var t0 := Time.get_ticks_msec()
+	t.root.remove_child(m)
+	var ms := Time.get_ticks_msec() - t0
+	t.check(not m.player.has_stream_playback(), "song still has a playback after the Music node left the tree")
+	t.check(ms < AudioExit.MAX_WAIT_MS, "exit waited %d ms: no audio mix seen (cap %d ms)" % [ms, AudioExit.MAX_WAIT_MS])
+	t.check(AudioExit.stop_and_flush([m.player]) == -1, "flush waited with nothing playing")
+	t.check(AudioExit.wait_mixes(2, AudioExit.MAX_WAIT_MS) < AudioExit.MAX_WAIT_MS, "headless audio never mixed")
+	m.free()
 
 func scene_test_music_options_slider(t) -> void:
 	var st = Settings.new()

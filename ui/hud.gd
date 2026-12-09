@@ -281,11 +281,38 @@ func _place_toast() -> void:
 	toast_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
 	# v0.1.5: a wide toast (two done alerts) reached left over the clock card's last line: drop it under the card.
+	# lane charter2: nor over a right-docked panel (the building panel's title, the minimap): first slide left of
+	# it, then under the card and left of it, else under everything. Runs on placement only (a few rect tests).
 	var card := _clock_card_rect()
-	if card.has_area() and Rect2(pos, sz).intersects(card.grow(2 * k)):
-		pos.y = card.end.y + 4 * k
+	var keep_off: Array = [card.grow(2 * k)] if card.has_area() else []
+	var side: Array = _colony_hud.side_rects() if _colony_hud != null and _colony_hud.has_method("side_rects") else []
+	var left_of := view.x
+	var below := pos.y
+	for r: Rect2 in side:
+		keep_off.append(r.grow(2 * k))
+		left_of = minf(left_of, r.position.x - 4 * k)
+		below = maxf(below, r.end.y + 4 * k)
+	if card.has_area():
+		below = maxf(below, card.end.y + 4 * k)
+	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
+	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
+	pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz, keep_off,
+		Vector2(pos.x, below))
 	toast_box.position = pos
 	toast_box.size = sz
+
+## The first of `spots` where a `sz` toast covers none of `keep_off`, else `fallback`.
+static func _toast_spot(spots: Array, sz: Vector2, keep_off: Array, fallback: Vector2) -> Vector2:
+	for p: Vector2 in spots:
+		var r := Rect2(p, sz)
+		var clear := true
+		for o: Rect2 in keep_off:
+			if r.intersects(o):
+				clear = false
+				break
+		if clear:
+			return p
+	return fallback
 
 ## The survival HUD's clock card (a sibling with card_rect()), empty if none / hidden.
 func _clock_card_rect() -> Rect2:
