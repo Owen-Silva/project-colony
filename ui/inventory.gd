@@ -8,11 +8,13 @@ extends CanvasLayer
 ## be picked. Lock states are recomputed on open() and when the researched count changes. The root stops
 ## `reserve_art` art px above the screen bottom so the menu bar stays visible and clickable under the picker.
 ## Citizens (lane cit-ui, a world with sim.colony.cit): a note under the hint (same header height, so the catalog keeps
-## its room) says the player places public works; tiles of the kinds families build themselves (UiApi.kind_role
-## "private") carry a small parchment shield mark (cit-ui2; the word chip hid narrow icons) and every tooltip says
-## who builds the kind. Private tiles stay pickable
-## (placed by the player they are state-owned public works). Recomputed only when the citizens on/off state of the
-## shown sim changes (open / refresh compare a cached bool); with citizens off the picker is exactly as before.
+## its room) says everything the player places is public; beside the title a key shows the two ownership chips of
+## game/art/own_marks.gd (lane pub-priv: the brass Public banner, the crest Family pennant, the same marks the world
+## draws on buildings); tiles of the kinds families build themselves (UiApi.kind_role "private" or "dual") carry the
+## crest chip in their top-left corner and every tooltip says who builds the kind, in that owner's colour. Those tiles
+## stay pickable (placed by the player they are public works). The key and chips are made the first time citizens are
+## on (never with citizens off) and shown / hidden only when the citizens on/off state of the shown sim changes (open /
+## refresh compare a cached bool); with citizens off the picker is exactly as before.
 ## Never writes the sim.
 
 signal picked(id: String)      # a building was clicked (main: hold it, close the picker)
@@ -27,6 +29,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 
 const SLOTS := 9
 const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min width, long names widen it)
@@ -41,11 +44,11 @@ const SLOT_NAME_W := 30          # art px a recent-slot name may use (slot 34, f
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
-const CIT_NOTE := "Citizens: you place public works. Families build the shield-marked kinds themselves."
+const CIT_NOTE := "Everything you place is public. Families build the crest-marked kinds for themselves."
 const CIT_TIP := {
-	"private": "Families build these themselves.\nYours would be state-owned: built by the works crew or the hero from public stock.",
-	"dual": "Families build these too; yours is a public work.",
-	"public": "Public work: built by the works crew or the hero from public stock."}
+	"private": "Families build these for themselves: theirs are private, the government can't use them.\nYours would be public: built by the works crew or the hero from public stock.",
+	"dual": "Families build these too: theirs are private.\nYours is public: built by the works crew or the hero from public stock.",
+	"public": "Public work: the government's, built by the works crew or the hero from public stock."}
 
 var recent: Array = ["", "", "", "", "", "", "", "", ""]:   # main's recent buildings ("" = none), newest first
 	set(v):
@@ -88,14 +91,14 @@ var _packed_k := 0
 var _fit_k := 0                  # the ui scale fit_to last sized the panel for (the scroll's px size follows it)
 var _cit_on := false             # citizens on in the shown sim (the note, tags and tooltip line follow it)
 var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
-var _cit_tags := {}              # id -> its tile's "Families" tag (private kinds only; shown with citizens on)
+var _cit_key: Control            # lane pub-priv: the Public / Family chip key beside the title (made on first citizens on)
+var _cit_tags := {}              # id -> its tile's crest chip (family-built kinds; made on first citizens on)
+var _head: HBoxContainer         # the header row (title, key, hint column)
 var _tip_cit: Label              # tooltip: who builds the kind (citizens on only)
 
 static var _icons := {}
 static var _goods: Array = []
 static var _lock_tex: Texture2D
-static var _families_tex: Texture2D
-static var _families_mark: Texture2D
 
 ## Placeholder colours for goods/buildings the ArtSet doesn't draw yet (Art.PENDING_*).
 const GOOD_COLORS := {"wheat": Color8(232, 190, 80), "flour": Color8(240, 234, 214), "bread": Color8(196, 130, 66),
@@ -131,6 +134,7 @@ func _init() -> void:
 
 	var top := HBoxContainer.new()
 	col.add_child(top)
+	_head = top
 	_label(top, "Build", 28)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -401,18 +405,46 @@ func _apply_locks(sim) -> void:
 func cit_on() -> bool:
 	return _cit_on
 
-## Show / hide the citizens note and the "Families" tags when the on/off state of `sim` changes (a bool compare
-## otherwise: open() and refresh() call it, never a per-frame walk).
+## Show / hide the citizens note, the chip key and the crest chips when the on/off state of `sim` changes (a bool
+## compare otherwise: open() and refresh() call it, never a per-frame walk). The key and chips are made the first time
+## citizens are on, so a world without citizens never has them.
 func _apply_cit(sim) -> void:
 	var on := UiApi.on(sim)
 	if on == _cit_on:
 		return
 	_cit_on = on
+	if on and _cit_key == null:
+		_make_cit_marks()
 	_cit_note.visible = on
+	if _cit_key != null:
+		_cit_key.visible = on
 	for id in _cit_tags:
 		(_cit_tags[id] as Control).visible = on
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
+
+## Lane pub-priv: the key beside the title (brass Public chip + word, crest Family chip + word) and the crest chip in
+## the top-left corner of every family-built kind's tile (the lock's corner is the other one).
+func _make_cit_marks() -> void:
+	var key := HBoxContainer.new()
+	key.name = "CitKey"
+	GameTheme.set_sep(key, 6)
+	key.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_child(own_key(true))
+	key.add_child(own_key(false))
+	_head.add_child(key)
+	_head.move_child(key, 1)          # after the title, before the gap
+	_cit_key = key
+	for id in tiles:
+		if not families_build(String(id)):
+			continue
+		var tag := own_chip(false)
+		tag.name = "FamiliesTag"
+		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		(tiles[id] as Control).add_child(tag)
+		_cit_tags[id] = tag
 
 ## The tooltip line saying who builds `id` under citizens ("" with citizens off).
 func cit_tip(id: String) -> String:
@@ -602,22 +634,6 @@ func _make_tile(e: Dictionary) -> Control:
 	lock.visible = false
 	t.add_child(lock)
 	_lock_marks[id] = lock
-	if UiApi.kind_role(id) == "private":     # top-left: "Families" (citizens on only; the tile stays pickable)
-		var tag := TextureRect.new()
-		tag.name = "FamiliesTag"
-		# lane cit-ui2: the word chip covered the top of narrow icons (Farm, Mill): the tile shows a 9x10 shield
-		# mark in the corner instead (the lock's size, opposite corner); the note line says what it means.
-		tag.texture = families_mark()
-		tag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		GameTheme.set_min(tag, Vector2(tag.texture.get_size()))
-		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tag.visible = false
-		t.add_child(tag)
-		_cit_tags[id] = tag
 	t.gui_input.connect(_on_tile_input.bind(id))
 	t.mouse_entered.connect(_hover.bind(id, t))
 	t.focus_entered.connect(_hover.bind(id, t))
@@ -696,6 +712,8 @@ func _hover(id: String, t: Control) -> void:
 	_tip_cost.text += size_txt
 	_tip_cit.text = cit_tip(id)
 	_tip_cit.visible = _tip_cit.text != ""
+	if _tip_cit.visible:                 # lane pub-priv: in the owner's colour (crest red: families build it, brass: public)
+		_tip_cit.add_theme_color_override("font_color", OwnMarks.FAMILY_TEXT if families_build(id) else OwnMarks.PUBLIC_TEXT)
 	_tip_desc.text = Charter.desc(id, String(e.get("desc", "")), _cit_on)   # lane th-text: no "sign" with citizens
 	_tip_desc.visible = _tip_desc.text != ""
 	tip.reset_size()
@@ -899,43 +917,38 @@ static func lock_icon() -> Texture2D:
 	_lock_tex = ImageTexture.create_from_image(im)
 	return _lock_tex
 
-## The picker tile's citizens mark (cached, 9x10 like the lock): a parchment shield with a small brown house.
-static func families_mark() -> Texture2D:
-	if _families_mark != null:
-		return _families_mark
-	var im := Px.img(9, 10)
-	for y in range(1, 9):
-		var inset := maxi(0, y - 5)
-		Px.rect(im, 1 + inset, y, 7 - 2 * inset, 1, P.CLOTH_CREAM[3])
-	Px.rect(im, 1, 1, 7, 1, P.CLOTH_CREAM[2])
-	Px.put(im, 4, 2, HEADING)                         # roof
-	Px.rect(im, 3, 3, 3, 1, HEADING)
-	Px.rect(im, 2, 4, 5, 1, HEADING)
-	Px.rect(im, 3, 5, 3, 2, P.ROOF[2])                # walls
-	Px.put(im, 4, 6, P.INK_SOFT)                      # door
-	Px.outline(im, P.INK)
-	_families_mark = ImageTexture.create_from_image(im)
-	return _families_mark
+## Lane pub-priv: true for the kinds families build themselves (UiApi.kind_role "private", or "dual": families build
+## them too). These get the crest Family chip in the pickers; whatever the player places is public either way.
+static func families_build(id: String) -> bool:
+	return UiApi.kind_role(id) != "public"
 
-## The citizens "Families" tag (cached): the word in the pixel font, HEADING brown on a parchment chip with an ink
-## outline, at art size (1 px border, 1 px air around the 7-row cap height).
-static func families_tag() -> Texture2D:
-	if _families_tex != null:
-		return _families_tex
-	var word := "Families"
-	var w := PixelFont.text_width(word) + 4
-	var h := PixelFont.ASCENT + 4
-	var im := Px.img(w, h)
-	Px.rect(im, 0, 0, w, h, P.INK_SOFT)
-	Px.rect(im, 1, 1, w - 2, h - 2, P.CLOTH_CREAM[3])
-	Px.rect(im, 1, h - 2, w - 2, 1, P.CLOTH_CREAM[2])   # a shaded bottom row (the parchment's lip)
-	var x := 2
-	for i in word.length():
-		var g := PixelFont.glyph(word[i])
-		for gy in mini(PixelFont.ASCENT, g.get_height()):
-			for gx in g.get_width():
-				if g.get_pixel(gx, gy).a > 0.5:
-					Px.put(im, x + gx, 2 + gy, HEADING)
-		x += g.get_width() + 1
-	_families_tex = ImageTexture.create_from_image(im)
-	return _families_tex
+## An ownership chip (own_marks.gd, CHIP_SIZE art px, nearest): the brass Public banner or the generic crest Family
+## pennant. Never takes the mouse.
+static func own_chip(public: bool) -> TextureRect:
+	var c := TextureRect.new()
+	c.texture = OwnMarks.public_chip() if public else OwnMarks.family_chip(0)
+	c.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	c.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	c.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	GameTheme.set_min(c, Vector2(OwnMarks.CHIP_SIZE))
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+## A chip and a word beside it in the owner's colour on parchment: "Public" (brass) or "Family" (crest red), or
+## `text` instead of the word. 1x font, the chip's height (13 art px).
+static func own_key(public: bool, text := "") -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.name = "PublicKey" if public else "FamilyKey"
+	GameTheme.set_sep(h, 2)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(own_chip(public))
+	var l := Label.new()
+	l.name = "Word"
+	l.text = text if text != "" else (OwnMarks.PUBLIC_WORD if public else OwnMarks.FAMILY_WORD)
+	GameTheme.set_font(l, 1)
+	l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT if public else OwnMarks.FAMILY_TEXT)
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(l)
+	return h

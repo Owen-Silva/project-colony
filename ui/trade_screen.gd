@@ -15,6 +15,10 @@ extends CanvasLayer
 ## civilizations you have met (visible_news: a caravan of a civ that has not met you yet stays hidden). The
 ## screen itself is locked until the first contact, so nothing shows before it. Big items (contact, each swap)
 ## already toast through sim.event (sim/trade.gd); the tab adds no toast of its own.
+## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods and
+## traders only ever get the public share (sim/trade.gd sells through Colony.withdraw). So Have is the public share, in
+## the brass Public colour (game/art/own_marks.gd), the Have head's tooltip says so, and each row's tooltip names the
+## families' share. Citizens off: the table is as before.
 
 const Defs = preload("res://sim/defs.gd")
 const Trade = preload("res://sim/trade.gd")
@@ -23,6 +27,9 @@ const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.\nFamilies' goods are theirs: traders never get them."
 
 signal command(cmd: Dictionary)
 
@@ -86,6 +93,9 @@ var _c_keep := PackedInt32Array()
 var _c_res := PackedInt32Array()
 var _c_sell := PackedInt32Array()
 var _c_buy := PackedInt32Array()
+var _c_fam := PackedInt32Array()          # lane pub-priv-stock: the families' share shown in each row's tooltip
+var _cit_on := false                     # citizens on in the shown sim: Have = the public share, in brass
+var _have_heads: Array = []              # the two "Have" column heads
 
 func _init() -> void:
 	layer = 11   # above the HUD (10): its Speed/Zoom badge and toasts sat on the full-width panel; Esc closes this before the pause menu
@@ -278,6 +288,22 @@ func _reset_caches() -> void:
 	_c_res = _blank()
 	_c_sell = _blank()
 	_c_buy = _blank()
+	_c_fam = _blank()
+
+## Lane pub-priv-stock: citizens on / off changed: the Have numbers turn brass (public) or back, the Have heads get
+## or lose their tooltip, and every row is set again.
+func _set_cit(on: bool) -> void:
+	_cit_on = on
+	for hd in _have_heads:
+		(hd as Label).tooltip_text = HAVE_PUBLIC_TIP if on else ""
+		(hd as Label).mouse_filter = Control.MOUSE_FILTER_PASS if on else Control.MOUSE_FILTER_IGNORE
+	for L in levers:
+		var hl: Label = (L as Dictionary).have
+		if on:
+			hl.add_theme_color_override(&"font_color", OwnMarks.PUBLIC_TEXT)
+		else:
+			hl.remove_theme_color_override(&"font_color")
+	_c_have = _blank()
 
 static func _blank() -> PackedInt32Array:
 	var a := PackedInt32Array()
@@ -288,8 +314,15 @@ static func _blank() -> PackedInt32Array:
 func _sync_levers(s, tr) -> void:
 	var c = s.colony
 	var custom := false
+	var cit = UiApi.cit(s)
+	if (cit != null) != _cit_on:
+		_set_cit(cit != null)
 	for r in Defs.RES_COUNT:
-		var have := int(c.stock[r])
+		var total := int(c.stock[r])
+		var have := total                # with citizens: the public share (traders never get families' goods)
+		if cit != null:
+			have = clampi(int(cit.public_stock(r)), 0, total)
+		var fam := total - have
 		var raw := int(tr.keep[r])
 		var k := int(tr.keep_of(c, r))
 		var res := int(c.stock_reserved[r])
@@ -297,9 +330,10 @@ func _sync_levers(s, tr) -> void:
 		var bu := int(bool(tr.buy[r]))
 		if raw >= 0 or bool(se) != Trade.default_sell(r) or bu == 0:   # food is not for sale by default
 			custom = true
-		if have == _c_have[r] and raw == _c_raw[r] and k == _c_keep[r] and res == _c_res[r] and se == _c_sell[r] and bu == _c_buy[r]:
+		if have == _c_have[r] and raw == _c_raw[r] and k == _c_keep[r] and res == _c_res[r] and se == _c_sell[r] and bu == _c_buy[r] and fam == _c_fam[r]:
 			continue
 		_c_have[r] = have
+		_c_fam[r] = fam
 		_c_raw[r] = raw
 		_c_keep[r] = k
 		_c_res[r] = res
@@ -320,14 +354,20 @@ func _sync_levers(s, tr) -> void:
 		(L.minus as Button).disabled = k <= 0
 		_set_toggle(L.sell, se == 1)
 		_set_toggle(L.buy, bu == 1)
-		var spare := maxi(0, have - res - k)
-		var lack := maxi(0, k - have)
+		var spare := maxi(0, mini(total - res - k, have))    # as the sim: above keep, unreserved, public only
+		var lack := maxi(0, k - total)                       # as the sim (Trade.lack): families' goods count here
 		var tip := "%s: you have %d. Keep at least %d%s." % [_res_name(r), have, k, " (auto)" if raw < 0 else ""]
+		if cit != null:
+			tip = "%s: you have %d public. Keep at least %d%s." % [_res_name(r), have, k, " (auto)" if raw < 0 else ""]
+			if fam > 0:
+				tip += "\nFamilies hold %d more: theirs, traders never get them." % fam
 		if se == 1:
 			tip += "\nSell yes: traders may take what is above %d (%d now)." % [k, spare]
 		else:
 			tip += "\nSell no: traders never take it."
-		if bu == 1:
+		if bu == 1 and cit != null:
+			tip += "\nBuy yes: traders may bring it while the depot holds less than %d, families' goods too (%d short now)." % [k, lack]
+		elif bu == 1:
 			tip += "\nBuy yes: traders may bring it while you have less than %d (%d short now)." % [k, lack]
 		else:
 			tip += "\nBuy no: traders never bring it."
@@ -565,6 +605,7 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	var have := _label(h, "Have", DIM)
 	have.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	GameTheme.set_min(have, Vector2(_w.have, 0))
+	_have_heads.append(have)
 	_gap(h, NUM_GAP)
 	var keep := _label(h, "Keep at least", DIM)
 	keep.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

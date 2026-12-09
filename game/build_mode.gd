@@ -200,6 +200,7 @@ func cancel_site_at(sp: Vector2) -> bool:
 		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
 		return false
 	main.sim.enqueue(Commands.cancel(main.sim.tick, bid))
+	main.ui_sound("ui_cancel")
 	main.hud.toast("Construction cancelled (refunded)")
 	if main.selected_id == bid:
 		main.deselect()
@@ -251,6 +252,7 @@ func lay_row(a: Vector2i, b: Vector2i) -> bool:
 		var err: String = main.road_error(p)
 		if err == "":
 			main.sim.enqueue(Commands.road(main.sim.tick, a.x, a.y, b.x, b.y))
+			main.ui_sound("ui_road")
 			return true
 		if first_err == "":
 			first_err = err
