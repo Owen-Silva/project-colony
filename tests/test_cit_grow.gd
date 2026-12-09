@@ -11,6 +11,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const CAP_MIN := 40
 const ADULT := 0
+const CHILD := 1
 
 func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 	Sim.citizens_new_worlds = true
@@ -21,13 +22,35 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 	s.step()
 	var c = s.colony
 	var hh = c.cit.hh
-	s.families.policy = "open"
+	# The family of four arrives the way families.accept_migrants places a group (_new_agent, append, cit_host.added
+	# with the first member as founder). accept_migrants itself refuses here: at the landing the party already
+	# outnumbers the beds + MIGRANT_OVERFLOW, and under the old rule full homes keep it that way.
 	var n0: int = c.agents.size()
-	var got: int = s.families.accept_migrants({"adults": 2, "children": 2, "elders": 0})
-	t.check(got == 4, "4 migrants arrived: %d" % got)
-	if got != 4:
-		return
+	var spot: Vector2i = s.families._home_spot(c)
+	var founder := 0
+	var placed := 0
+	for off: Vector2i in c._rings(6):
+		if placed >= 4:
+			break
+		var p := Vector2i(posmod(spot.x + off.x, Defs.WORLD_W), spot.y + off.y)
+		if not c.world.passable(p.x, p.y):
+			continue
+		var a: Dictionary = c._new_agent(p)
+		if placed >= 2:
+			a.born = int(c.tick)
+			a.ls = CHILD
+		c.agents.append(a)
+		c.cit_host.added(a, founder, true)
+		if placed == 0:
+			founder = int(a.id)
+		placed += 1
 	var hid: int = int(c.agents[n0].get("hh", 0))
+	var same := 0
+	for i in range(n0, c.agents.size()):
+		same += 1 if int(c.agents[i].get("hh", 0)) == hid else 0
+	t.check(placed == 4 and hid != 0 and same == 4, "a family of 4 in one household: %d placed, %d in hh %d" % [placed, same, hid])
+	if hid == 0 or same != 4:
+		return
 	var end: int = CAP_MIN * 60 * Defs.TICK_RATE
 	# 1. Its first home: the 4-bed shelter, exactly full.
 	while s.tick < end and (hh.home[hid] == 0 or not _done(c, hh.home[hid])):
