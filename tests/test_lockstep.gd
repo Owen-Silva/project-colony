@@ -280,9 +280,8 @@ func _pump(sessions: Array, done: Callable, ms: int) -> void:
 ## the Join page shows a bad code; Save & Quit closes the session.
 func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	var was: int = Session.mp_ui
-	Session.mp_ui = 1                          # as if launched with --mp (the title builds the Join page)
+	Session.mp_ui = 1                          # as if launched with --mp (the title builds the Join page; join_world runs)
 	var m = t._new_main()
-	Session.mp_ui = was
 	m._process(0.05)
 	var port := 43000 + OS.get_process_id() % 900
 	m.net = Session.new()
@@ -333,6 +332,7 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	m.title._join_code.text = "abc"
 	m.title._join_pressed()
 	t.check(m.net == null and m.title._join_label.text.contains("8 letters"), "bad code: '%s'" % m.title._join_label.text)
+	Session.mp_ui = was
 	m.queue_free()
 
 ## Without --mp nothing about multiplayer shows: no Host / Join buttons, no Join page, and main refuses to host.
