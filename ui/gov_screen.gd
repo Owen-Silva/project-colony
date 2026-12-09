@@ -15,12 +15,14 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal open_econ
 signal closed
+signal go_to(aid: int, px: Vector2)   # roster Go: cit_ui closes us, enters Command mode on px, selects aid
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const Orders = preload("res://sim/orders.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 
@@ -83,6 +85,15 @@ var crew_status: Label
 var crew_cost: Label
 var crew_hint: Label
 var crew_rows: Control
+var roster_head: Label
+var roster_box: VBoxContainer
+var roster_rows := {}              # aid -> where Label (tests read the text)
+var roster_go := {}                # aid -> world px Go centres on (refreshed with the rows)
+var picker: Control                # the Move picker overlay (hidden = closed)
+var picker_title: Label
+var picker_now: Label
+var picker_box: VBoxContainer
+var picker_aid := 0
 # Lists (rebuilt on signature change)
 var sites_box: VBoxContainer
 var prio_box: VBoxContainer
@@ -183,6 +194,7 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
+	close_picker()
 	root.visible = false
 	set_process(false)
 	closed.emit()
@@ -363,9 +375,9 @@ func _build_crew(pg: VBoxContainer) -> void:
 	hire_button = EUI.button(pg, "Hire a works crew of %d" % HIRE_FIRST, 20)
 	hire_button.name = "HireCrew"
 	hire_button.pressed.connect(func(): _send_crew(HIRE_FIRST, -1))
-	crew_rows = EUI.vbox(pg, 3)
-	var r1 := EUI.hbox(crew_rows, 3)
-	EUI.cell(r1, "Places", NAME_W)
+	crew_rows = EUI.hbox(pg, 3)
+	var r1: HBoxContainer = crew_rows
+	EUI.cell(r1, "Places", 34)
 	var fire := EUI.button(r1, "Fire all")
 	fire.name = "CrewFireAll"
 	fire.pressed.connect(func(): _send_crew(0, -1))
@@ -380,19 +392,20 @@ func _build_crew(pg: VBoxContainer) -> void:
 	var up5 := EUI.button(r1, "+5")
 	up5.name = "CrewUp5"
 	up5.pressed.connect(func(): _step_crew(5, 0))
-	var r2 := EUI.hbox(crew_rows, 3)
-	EUI.cell(r2, "Pay", NAME_W)
-	var pdn := EUI.button(r2, " - ")
+	EUI.cell(r1, "", 12)
+	EUI.cell(r1, "Pay", 22)
+	var pdn := EUI.button(r1, " - ")
 	pdn.name = "PayDown"
 	pdn.pressed.connect(func(): _step_crew(0, -1))
-	crew_pay_label = EUI.cell(r2, "", 96, true)
+	crew_pay_label = EUI.cell(r1, "", 96, true)
 	crew_pay_label.name = "CrewPay"
-	var pup := EUI.button(r2, " + ")
+	var pup := EUI.button(r1, " + ")
 	pup.name = "PayUp"
 	pup.pressed.connect(func(): _step_crew(0, 1))
 	crew_status = EUI.label(pg, "")
 	crew_status.name = "CrewStatus"
-	EUI.note(pg, "Adults volunteer when the pay is worth more to their family than their best other work.")
+	crew_status.tooltip_text = "Adults volunteer when the pay is worth more to their family than their best other work."
+	crew_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	crew_cost = EUI.note(pg, "")
 	crew_cost.name = "CrewCost"
 	crew_hint = EUI.label(pg, "")
@@ -400,6 +413,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 	crew_hint.add_theme_color_override(&"font_color", WARN)
 	crew_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(crew_hint, Vector2(PAGE_ART.x - 8, 0))
+	_build_roster(pg)
 
 ## The hint shown when public works wait (also read by tests): "" = nothing to say.
 static func crew_hint_text(slots: int, hired: int, sites: int, pay_need: int, food: int) -> String:
@@ -430,6 +444,215 @@ func _refresh_crew(s) -> void:
 	var t := crew_hint_text(slots, hired, UiApi.public_sites(s).size(), need, food)
 	_put(crew_hint, t)
 	crew_hint.visible = t != ""
+	_refresh_roster(s)
+
+# --- Crew roster (lane crew-work): who works where, Go, Move -----------------------------------------------------
+## One row per crew member: crest, family, their job and place in words (UiApi.where_text), Go (cit_ui centres Command
+## mode on their workplace and selects them) and Move (the picker: a public job with room -> cit_post; an unfinished
+## public site -> a build order; a work area -> area_assign; Back to auto -> cit_post bid 0). Rows are rebuilt only
+## when the crew changes; the where text is rewritten on change at POLL_S while this tab is open.
+
+func _build_roster(pg: VBoxContainer) -> void:
+	roster_head = EUI.heading(pg, "Who works where")
+	roster_head.name = "RosterHead"
+	roster_box = EUI.scroll(pg, Vector2(0, 46))
+	roster_box.name = "Roster"
+	_build_picker()
+
+func _refresh_roster(s) -> void:
+	var rows := UiApi.crew_rows(s)
+	roster_head.visible = not rows.is_empty()
+	var sig := ""
+	for r in rows:
+		sig += "%d:%d," % [int(r.aid), int(r.crest)]
+	if _sig.get("roster", "") != sig:
+		_sig["roster"] = sig
+		EUI.clear(roster_box)
+		roster_rows.clear()
+		for r in rows:
+			var aid: int = int(r.aid)
+			var h := EUI.hbox(roster_box, 3)
+			h.name = "CrewRow_%d" % aid
+			_crest(h, int(r.crest))
+			EUI.cell(h, "Family %d" % int(r.crest), 50)
+			var l := EUI.cell(h, "", 120)
+			l.name = "CrewWhere_%d" % aid
+			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l.mouse_filter = Control.MOUSE_FILTER_PASS
+			var go := EUI.button(h, " Go ")
+			go.name = "CrewGo_%d" % aid
+			go.tooltip_text = "Show where they work (or them, with no job) in Command mode and select them"
+			go.pressed.connect(func(): _go(aid))
+			var mv := EUI.button(h, "Move")
+			mv.name = "CrewMove_%d" % aid
+			mv.tooltip_text = "Send them to another public job, a site or a work area"
+			mv.pressed.connect(func(): open_picker(aid))
+			roster_rows[aid] = l
+	roster_go.clear()
+	for r in rows:
+		var l: Label = roster_rows.get(int(r.aid))
+		if l != null:
+			_put(l, String(r.text))
+			l.tooltip_text = String(r.text)
+		roster_go[int(r.aid)] = r.go
+	if picker.visible:
+		if not roster_go.has(picker_aid):
+			close_picker()           # they left the crew while the picker was open
+		else:
+			_refresh_picker(s)
+
+func _go(aid: int) -> void:
+	if not roster_go.has(aid):
+		return
+	go_to.emit(aid, roster_go[aid])
+
+func _build_picker() -> void:
+	picker = Control.new()
+	picker.name = "MovePicker"
+	picker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	picker.mouse_filter = Control.MOUSE_FILTER_STOP
+	picker.visible = false
+	root.add_child(picker)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.35)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dim.gui_input.connect(_picker_dim_input)
+	picker.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	picker.add_child(center)
+	var pp := PanelContainer.new()
+	pp.name = "PickerPanel"
+	pp.theme_type_variation = &"GamePanel"
+	GameTheme.set_min(pp, Vector2(300, 190))
+	center.add_child(pp)
+	var col := EUI.vbox(pp, 2)
+	picker_title = EUI.heading(col, "")
+	picker_title.name = "PickerTitle"
+	picker_now = EUI.note(col, "")
+	picker_now.name = "PickerNow"
+	picker_now.clip_text = true
+	picker_box = EUI.scroll(col, Vector2(0, 128))
+	picker_box.name = "PickerList"
+	var bot := EUI.hbox(col, 3)
+	var auto := EUI.button(bot, "Back to auto")
+	auto.name = "PickAuto"
+	auto.tooltip_text = "Let them choose public work themselves again"
+	auto.pressed.connect(func(): _pick_auto())
+	EUI.spacer(bot)
+	var cancel := EUI.button(bot, "Cancel")
+	cancel.name = "PickCancel"
+	cancel.pressed.connect(close_picker)
+
+func _picker_dim_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed:
+		close_picker()
+
+## Open the Move picker for one crew member (the roster's Move button).
+func open_picker(aid: int) -> void:
+	var s = _sim()
+	if not UiApi.on(s):
+		return
+	picker_aid = aid
+	picker.visible = true
+	_sig.erase("picker")
+	_refresh_picker(s)
+
+func close_picker() -> void:
+	if picker != null:
+		picker.visible = false
+	picker_aid = 0
+
+func picker_open() -> bool:
+	return picker != null and picker.visible
+
+func _refresh_picker(s) -> void:
+	var a = s.colony.agent(picker_aid)
+	if a == null:
+		close_picker()
+		return
+	var cr := _crest_of(s, a)
+	_put(picker_title, "Move a worker from Family %d" % cr)
+	_put(picker_now, "Now: " + UiApi.where_text(UiApi.where(s, a)))
+	var op := UiApi.post_options(s, picker_aid)
+	var sig := str(picker_aid) + "|"
+	for b in op.buildings:
+		sig += "b%d:%d:%d:%d," % [int(b.id), int(b.n), int(b.full), int(b.here)]
+	for st in op.sites:
+		sig += "s%d:%d," % [int(st.id), int(st.progress) / maxi(1, int(st.build))]
+	for ar in op.areas:
+		sig += "a%d:%d:%d," % [int(ar.id), int(ar.left), int(ar.paused)]
+	if _sig.get("picker", "") == sig:
+		return
+	_sig["picker"] = sig
+	EUI.clear(picker_box)
+	EUI.note(picker_box, "Public jobs")
+	if op.buildings.is_empty():
+		EUI.label(picker_box, "  No finished public buildings with jobs yet")
+	for b in op.buildings:
+		var t := "%s   %d/%d working" % [_kind_name(String(b.kind)), int(b.n), int(b.cap)]
+		if bool(b.here):
+			t += "   (works here now)"
+		elif bool(b.full):
+			t += "   full"
+		var btn := EUI.button(picker_box, t)
+		btn.name = "PickB_%d" % int(b.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.disabled = bool(b.full)
+		var bid: int = int(b.id)
+		var kind: String = String(b.kind)
+		btn.pressed.connect(func(): _pick_building(bid, kind))
+	if not op.sites.is_empty():
+		EUI.note(picker_box, "Public sites to build")
+	for st in op.sites:
+		var pct := int(st.progress) / maxi(1, int(st.build))
+		var btn := EUI.button(picker_box, "Build the %s   %d%% done" % [_kind_name(String(st.kind)), pct])
+		btn.name = "PickS_%d" % int(st.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var sx: int = int(st.x)
+		var sy: int = int(st.y)
+		var kind: String = String(st.kind)
+		btn.pressed.connect(func(): _pick_site(sx, sy, kind))
+	if not op.areas.is_empty():
+		EUI.note(picker_box, "Work areas")
+	for ar in op.areas:
+		var t := "Work area %d: %s   %d tile%s left" % [int(ar.id), String(ar.kind), int(ar.left),
+			"" if int(ar.left) == 1 else "s"]
+		if bool(ar.paused):
+			t += "   (paused)"
+		var btn := EUI.button(picker_box, t)
+		btn.name = "PickA_%d" % int(ar.id)
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var arid: int = int(ar.id)
+		btn.pressed.connect(func(): _pick_area(arid))
+
+func _crest_of(s, a) -> int:
+	var hid := int(a.get("hh", 0))
+	return int(s.colony.cit.hh.crest[hid]) if s.colony.cit.hh.is_alive(hid) else 0
+
+func _pick_building(bid: int, kind: String) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": bid}, "Sent to work at the %s" % _kind_name(kind))
+
+func _pick_site(x: int, y: int, kind: String) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "")     # Move = moved: off any post first (same tick, in order)
+	_send(Commands.order(0, "target", [aid], x, y), "Sent to build the %s" % _kind_name(kind))
+
+func _pick_area(area_id: int) -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "")
+	_send(Orders.cmd_edit(0, "area_assign", area_id, 0, [aid]), "Sent to work area %d" % area_id)
+
+func _pick_auto() -> void:
+	var aid := picker_aid
+	close_picker()
+	_send({"type": "cit_post", "aid": aid, "bid": 0}, "Back to choosing their own public work")
 
 func _send_crew(slots: int, pay: int) -> void:
 	var s = _sim()
@@ -477,7 +700,7 @@ func _refresh_priorities(s) -> void:
 			var h := EUI.hbox(sites_box, 4)
 			EUI.cell(h, _kind_name(String(d.kind)), 120)
 			var b: int = maxi(1, int(d.build))
-			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d %% built" % (int(d.progress) * 100 / b), 70, true)
+			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d %% built" % (int(d.progress) / b), 70, true)
 	var bl := UiApi.public_buildings(s)
 	var unlocked: bool = s.colony.tech.rule_unlocked("work_orders")
 	sig = str(bl) + str(unlocked)

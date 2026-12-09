@@ -141,3 +141,162 @@ static func people(sim) -> int:
 	for hid in c.household_ids():
 		n += c.hh.size_of(hid)
 	return n
+
+# --- The crew roster (lane crew-work) -------------------------------------------------------------------------------
+
+## The facts behind one crew member's "where" line, read straight off the agent (a.b, a.task, a.down) and their
+## order (sim.orders): {down, shelter, order, site (the build order's site kind), area, area_kind, job (building kind,
+## "" = none), jid, n, cap, pinned, task, res (good name), to (the haul / build target's kind, "" = stock),
+## to_site}. where_text() turns it into words. {} when citizens are off or the person is gone.
+static func where(sim, a) -> Dictionary:
+	if not on(sim) or a == null:
+		return {}
+	var col = sim.colony
+	var w := {"down": bool(a.get("down", false)), "shelter": false, "order": "", "site": "", "area": 0,
+		"area_kind": "", "job": "", "jid": 0, "n": 0, "cap": 0, "pinned": false, "task": "", "res": "", "to": "",
+		"to_site": false}
+	var jb = col.building(int(a.b)) if int(a.b) != 0 else null
+	if jb != null:
+		w.job = String(jb.kind)
+		w.jid = int(jb.id)
+		w.n = int(jb.workers)
+		w.cap = int(Defs.bdef(jb.kind).get("cap", 0))
+		w.pinned = col.cit_host != null and col.cit_host.pin_of(int(a.id)) == int(jb.id)
+	var o: Dictionary = sim.orders.get_order(int(a.id)) if sim.orders != null else {}
+	if not o.is_empty():
+		w.order = String(o.get("k", ""))
+		if w.order == "build":
+			var sb = col.building(int(o.get("b", 0)))
+			w.site = String(sb.kind) if sb != null else ""
+		elif w.order == "area":
+			w.area = int(o.get("area", 0))
+			var ar = sim.orders.areas.get(w.area)
+			w.area_kind = String(ar.kind) if ar != null else ""
+	var t: Dictionary = a.task
+	w.task = String(t.get("k", ""))
+	match w.task:
+		"shelter":
+			w.shelter = true
+		"haul":
+			w.res = String(Defs.RES_NAMES[int(t.get("r", 0))]) if int(t.get("r", 0)) < Defs.RES_NAMES.size() else ""
+			var tb = col.building(int(t.get("to", 0))) if int(t.get("to", 0)) > 0 else null
+			if tb != null:
+				w.to = String(tb.kind)
+				w.to_site = not tb.done
+		"build":
+			var bb = col.building(int(t.get("b", 0)))
+			if bb != null:
+				w.to = String(bb.kind)
+				w.to_site = not bb.done
+		"gather":
+			var p := Defs.key_tile(int(t.get("t", 0)))
+			match int(sim.world.tile(p.x, p.y)):
+				Defs.Terrain.FOREST:
+					w.res = "wood"
+				Defs.Terrain.ROCK, Defs.Terrain.BOULDER:
+					w.res = "stone"
+				Defs.Terrain.BUSH:
+					w.res = "berries"
+				_:
+					w.res = "food"
+	return w
+
+static func _kname(kind: String) -> String:
+	return String(Defs.bdef(kind).get("name", kind)) if kind != "" else ""
+
+## One crew member's job and place in plain words (pure: the facts come from where()). Their job comes first
+## ("Farm (2/3 working)"; ", kept here" when Owen put them there), then what takes them away from it right now
+## ("Building the Well", "Work area 2: clear", "Fetching logs for the Well", "Sheltering"). No job and nothing to
+## do: "Idle".
+static func where_text(w: Dictionary) -> String:
+	if w.is_empty():
+		return ""
+	var job := String(w.get("job", ""))
+	var now := ""
+	var order := String(w.get("order", ""))
+	if bool(w.get("down", false)):
+		now = "hurt, can't work till healed"
+	elif order == "build":
+		now = "building the %s" % _kname(String(w.get("site", ""))) if String(w.get("site", "")) != "" else "building (your order)"
+	elif order == "area":
+		now = "work area %d: %s" % [int(w.get("area", 0)), String(w.get("area_kind", ""))]
+	elif order == "gather":
+		now = "gathering (your order)"
+	elif order == "walk":
+		now = "walking where you sent them"
+	elif order == "hold":
+		now = "waiting where you sent them"
+	elif bool(w.get("shelter", false)):
+		now = "sheltering (night or storm)"
+	elif job == "":
+		var task := String(w.get("task", ""))
+		var res := String(w.get("res", ""))
+		var to := _kname(String(w.get("to", "")))
+		if task == "build" and to != "":
+			now = "building the %s" % to
+		elif task == "haul" and to != "" and bool(w.get("to_site", false)):
+			now = "fetching %s for the %s" % [res, to]
+		elif task == "haul":
+			now = "hauling %s" % res if to == "" else "hauling %s to the %s" % [res, to]
+		elif task == "gather":
+			now = "gathering %s" % res
+	if job != "":
+		var jt := "%s (%d/%d working)" % [_kname(job), int(w.get("n", 0)), int(w.get("cap", 0))]
+		if bool(w.get("pinned", false)):
+			jt += ", kept here"
+		return jt if now == "" else "%s - %s" % [jt, now]
+	if now == "":
+		return "Idle"
+	return now.substr(0, 1).to_upper() + now.substr(1)
+
+## The roster: one row per crew member, ascending id: {aid, hid, crest, text, b (job building id, 0 = none),
+## go (world px of their workplace, else of the person)}.
+static func crew_rows(sim) -> Array:
+	var out: Array = []
+	if not on(sim):
+		return out
+	var col = sim.colony
+	for aid in cit(sim).crew_ids():
+		var a = col.agent(int(aid))
+		if a == null:
+			continue
+		var hid := int(a.get("hh", 0))
+		var cr := int(cit(sim).hh.crest[hid]) if cit(sim).hh.is_alive(hid) else 0
+		var jb = col.building(int(a.b)) if int(a.b) != 0 else null
+		var go := Vector2(float(a.x) * Defs.TILE_PX / Defs.SUB, float(a.y) * Defs.TILE_PX / Defs.SUB)
+		if jb != null:
+			go = Vector2((float(jb.x) + float(jb.w) * 0.5) * Defs.TILE_PX, (float(jb.y) + float(jb.h) * 0.5) * Defs.TILE_PX)
+		out.append({"aid": int(aid), "hid": hid, "crest": cr, "text": where_text(where(sim, a)),
+			"b": int(a.b) if jb != null else 0, "go": go})
+	return out
+
+## What the Move picker offers one crew member: {buildings: [{id, kind, n, cap, full, here}] (finished public
+## buildings with jobs, ascending id), sites: public_sites(), areas: [{id, kind, left, paused, x, y}] (work areas
+## with tiles left, ascending id)}.
+static func post_options(sim, aid: int) -> Dictionary:
+	var out := {"buildings": [], "sites": [], "areas": []}
+	if not on(sim):
+		return out
+	var col = sim.colony
+	var a = col.agent(aid)
+	var here: int = int(a.b) if a != null else 0
+	for b in col.buildings:
+		if b == null or not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		if cap <= 0:
+			continue
+		out.buildings.append({"id": int(b.id), "kind": String(b.kind), "n": int(b.workers), "cap": cap,
+			"full": int(b.workers) >= cap and int(b.id) != here, "here": int(b.id) == here})
+	out.buildings.sort_custom(func(p, q): return int(p.id) < int(q.id))
+	out.sites = public_sites(sim)
+	if sim.orders != null:
+		var ids: Array = sim.orders.areas.keys()
+		ids.sort()
+		for id in ids:
+			var ar: Dictionary = sim.orders.areas[id]
+			if (ar.left as Array).is_empty():
+				continue
+			out.areas.append({"id": int(id), "kind": String(ar.kind), "left": (ar.left as Array).size(),
+				"paused": int(ar.get("paused", 0)) != 0, "x": int(ar.x), "y": int(ar.y)})
+	return out

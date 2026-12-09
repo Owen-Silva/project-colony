@@ -185,3 +185,100 @@ func scene_test_people_screen_citizens_on(t) -> void:
 	_tap(m, KEY_4)                                 # scene tests share one frame: leave no screen open for later files
 	t.check(m.menus.open_slot() == -1, "closed again")
 	m.queue_free()
+
+## A finished public building of `kind` near the hero (test setup straight on the colony).
+func _public_building(m, kind: String) -> int:
+	var s = m.sim
+	var h: Vector2i = s.hero_tile()
+	for dx in range(-12, 13):
+		for dy in range(-12, 13):
+			var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+			if Defs.tile_dist(p, h) >= 3 and s.colony.placement_error(kind, p.x, p.y) == "":
+				var id: int = s.colony.place(kind, p.x, p.y)
+				if id > 0:
+					s.colony.debug_complete(id)
+				return id
+	return 0
+
+## Lane crew-work: the Works crew roster (who works where, Go, Move) and the Move picker.
+func scene_test_crew_roster_and_move(t) -> void:
+	var DC = load("res://sim/citizens/defs_cit.gd")
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var cit = s.colony.cit
+	cit.gov.crew_slots = 3
+	var crew: Array = []
+	for a in s.colony.agents:
+		if crew.size() < 3 and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
+			cit.set_job(int(a.id), DC.Job.CREW, 0)
+			crew.append(int(a.id))
+	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
+	var farm := _public_building(m, "farm")
+	var site := _public_site(m)
+	t.check(farm > 0 and site > 0, "a public farm %d and a public site %d" % [farm, site])
+	if crew.size() < 3 or farm == 0:
+		m.queue_free()
+		return
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("crew")
+	g.refresh()
+	t.check(g.roster_rows.size() == 3, "one roster row per crew member (%d)" % g.roster_rows.size())
+	for aid in crew:
+		t.check(g.root.find_child("CrewRow_%d" % aid, true, false) != null and g.root.find_child("CrewGo_%d" % aid, true, false) != null
+			and g.root.find_child("CrewMove_%d" % aid, true, false) != null, "row %d has Go and Move" % aid)
+		var txt: String = (g.roster_rows[aid] as Label).text
+		t.check(txt != "" and txt == UiApi.where_text(UiApi.where(s, s.colony.agent(aid))), "row %d text: '%s'" % [aid, txt])
+	# Move -> a public job
+	_press(g.root, "CrewMove_%d" % crew[0])
+	t.check(g.picker_open() and g.picker_aid == crew[0], "Move opens the picker for that person")
+	var pb: Button = g.root.find_child("PickB_%d" % farm, true, false)
+	t.check(pb != null and not pb.disabled and pb.text.contains("0/2"), "the farm offered with room: '%s'" % (pb.text if pb else "none"))
+	t.check(g.root.find_child("PickS_%d" % site, true, false) != null, "the public site offered")
+	t.check(g.root.find_child("PickAuto", true, false) != null, "Back to auto offered")
+	_press(g.root, "PickB_%d" % farm)
+	t.check(not g.picker_open(), "a pick closes the picker")
+	t.check(g.sent[-1].type == "cit_post" and int(g.sent[-1].aid) == crew[0] and int(g.sent[-1].bid) == farm, "sends cit_post: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	t.check(int(s.colony.agent(crew[0]).b) == farm and s.colony.cit_host.pin_of(crew[0]) == farm, "the sim put them at the farm, kept")
+	t.check((g.roster_rows[crew[0]] as Label).text.begins_with("Farm (1/2 working), kept here"), "row: '%s'" % (g.roster_rows[crew[0]] as Label).text)
+	# fill the farm: a third person sees it full
+	_press(g.root, "CrewMove_%d" % crew[1])
+	_press(g.root, "PickB_%d" % farm)
+	_steps(m, 2)
+	g.refresh()
+	_press(g.root, "CrewMove_%d" % crew[2])
+	pb = g.root.find_child("PickB_%d" % farm, true, false)
+	t.check(pb != null and pb.disabled and pb.text.contains("full"), "a full building is shown, disabled")
+	t.check(g.picker_now.text.begins_with("Now: "), "the picker says where they are now: '%s'" % g.picker_now.text)
+	# Esc closes the picker first, the screen stays
+	m.escape()
+	t.check(not g.picker_open() and g.is_open(), "Esc closes the picker, not the screen")
+	# Move -> a site: off any post, then a build order
+	_press(g.root, "CrewMove_%d" % crew[0])
+	_press(g.root, "PickS_%d" % site)
+	var n: int = g.sent.size()
+	t.check(n >= 2 and g.sent[n - 2].type == "cit_post" and int(g.sent[n - 2].bid) == 0 and String(g.sent[n - 1].type) != "cit_post",
+		"site pick: cit_post 0 then an order (%s)" % str(g.sent.slice(n - 2)))
+	_steps(m, 2)
+	g.refresh()
+	t.check(s.colony.cit_host.pin_of(crew[0]) == 0 and not s.orders.get_order(crew[0]).is_empty(),
+		"they left the post for the site (order %s)" % str(s.orders.get_order(crew[0])))
+	# Back to auto
+	_press(g.root, "CrewMove_%d" % crew[1])
+	_press(g.root, "PickAuto")
+	_steps(m, 2)
+	t.check(s.colony.cit_host.pin_of(crew[1]) == 0 and int(s.colony.agent(crew[1]).b) == farm, "back to auto: unpinned, job kept")
+	# Go: the screen closes, Command mode centres on the farm and selects them
+	g.refresh()
+	var want: Vector2 = g.roster_go[crew[1]]
+	_press(g.root, "CrewGo_%d" % crew[1])
+	t.check(not g.is_open(), "Go closes the Government screen")
+	t.check(m.command != null and m.command.is_active(), "Go enters Command mode")
+	if m.command != null and m.command.is_active():
+		t.check(absf(m.command._cy - want.y) < 0.5, "camera centred on the workplace (cy %.1f vs %.1f)" % [m.command._cy, want.y])
+	t.check(m.selection != null and m.selection.selected.has(crew[1]), "Go selects them")
+	m.queue_free()

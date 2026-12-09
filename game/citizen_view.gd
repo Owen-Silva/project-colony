@@ -45,6 +45,7 @@ const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
 const GHOST_ALPHA := 0.42
 const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
 const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
+const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move."
 const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
 
 var main
@@ -580,6 +581,8 @@ func citizen_text(a: Dictionary) -> String:
 		lines.append("Asks the government for " + pet)
 	if not crew:
 		lines.append(PRIVATE_HINT)
+	else:
+		lines.append(CREW_HINT)
 	return "\n".join(lines)
 
 func _job_line(sim, a: Dictionary) -> String:
@@ -592,8 +595,9 @@ func _job_line(sim, a: Dictionary) -> String:
 			return "gathers for the family"
 		"build":
 			return "builds for the family"
-		"crew":
-			return "works crew (public jobs, takes your orders)"
+		"crew":   # lane crew-work: where they work, in words (as the Government roster)
+			var w := ViewApi.crew_where(sim, a)
+			return "works crew: " + w if w != "" else "works crew (public jobs, takes your orders)"
 	return "no work right now"
 
 func plan_text(p: Dictionary) -> String:

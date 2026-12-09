@@ -4,7 +4,8 @@ extends SceneTree
 ##   godot --path . --resolution 1280x720 -s tools/cit_ui_shots.gd --no-title --seed=424242 -- --out=shots --tag=720
 ## Turns citizens on for the new world, lets it run ~4 game minutes (families site and build), places one public
 ## site, then shoots: Government crew tab with crew 0 (the hint), Laws, crew hired after volunteers came, Petitions,
-## Stockpile, Priorities, People (two families), the full picker (E) and the Build mode dock. Prints
+## Stockpile, Priorities, People (two families), the full picker (E) and the Build mode dock; lane crew-work: the
+## Works crew roster with 6 crew in mixed jobs, the Move picker and a crew member's world card. Prints
 ## "CITUI SHOT <png> <size>" per shot, "CITUI <facts>" lines (real state at the shot) and "CITUI SHOTS errors: N".
 
 const Sim = preload("res://sim/sim.gd")
@@ -158,8 +159,9 @@ func _process(d: float) -> bool:
 		# lane cit-ui2: a toast with each full-screen window open (it must sit in the strip under the window)
 		var wins := _windows()
 		if _win >= wins.size():
-			print("CITUI SHOTS errors: %d" % _errs.count)
-			return true
+			_step = 20
+			_t = 0.0
+			return false
 		if _t > 0.0 and not _opened:
 			(wins[_win][1] as Callable).call()
 			main.hud.toast("3 buildings finished")
@@ -173,10 +175,110 @@ func _process(d: float) -> bool:
 			_opened = false
 			_win += 1
 			_t = 0.0
+	elif _step == 20:
+		_crew_setup()
+		_gov().open()
+		_gov().show_tab("crew")
+		_gov().refresh()
+		_step = 21
+		_t = 0.0
+	elif _step == 21 and _t > 1.0:
+		_gov().refresh()
+		for aid in _crew:
+			print("CITUI roster %d: '%s'" % [aid, (_gov().roster_rows[aid] as Label).text if _gov().roster_rows.has(aid) else "(no row)"])
+		_shot("13_crew_roster")
+		_gov().open_picker(_crew[_crew.size() - 1])
+		_step = 22
+		_t = 0.0
+	elif _step == 22 and _t > 0.8:
+		print("CITUI picker: %s | %s" % [_gov().picker_title.text, _gov().picker_now.text])
+		_shot("14_move_picker")
+		_gov().close_picker()
+		_gov().close()
+		main.menu_bar.sync_open()
+		var a = s.colony.agent(_crew[0])
+		_goto_tile(Vector2i(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB))
+		_step = 23
+		_t = 0.0
+	elif _step == 23 and _t > 1.0:
+		var aid: int = _crew[0]
+		var e = main.colony_view._ags.get(aid)
+		var sp: Vector2 = main.get_viewport().get_visible_rect().size * 0.5
+		if e != null and e.n != null:
+			sp = e.n.get_global_transform_with_canvas().origin
+		main.mouse_override = sp
+		var ok: bool = main.selection.cit_view.pin_citizen(aid, sp)
+		print("CITUI world card %d pinned %s: %s" % [aid, ok, main.selection.cit_view.tip_label.text.replace("\n", " | ")])
+		_step = 24
+		_t = 0.0
+	elif _step == 24 and _t > 0.5:
+		_shot("15_crew_card")
+		print("CITUI SHOTS errors: %d" % _errs.count)
+		return true
 	return false
 
 var _win := 0
 var _opened := false
+var _crew: Array = []
+
+## Lane crew-work: a works crew of 6 in mixed jobs (two kept at a farm, one at a woodcutter, one sent to build the
+## public site, one back on auto, one left to the auto fill), so the roster shows each kind of line.
+func _crew_setup() -> void:
+	var s = main.sim
+	var cit = s.colony.cit
+	var DC = load("res://sim/citizens/defs_cit.gd")
+	cit.gov.crew_slots = maxi(int(cit.gov.crew_slots), 6)
+	for aid in cit.crew_ids():
+		_crew.append(int(aid))
+	for a in s.colony.agents:
+		if _crew.size() >= 6:
+			break
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0 and not _crew.has(int(a.id)):
+			cit.set_job(int(a.id), DC.Job.CREW, 0)
+			_crew.append(int(a.id))
+	var farm := _public_kind("farm")
+	var wc := _public_kind("woodcutter")
+	var h = s.colony.cit_host
+	var why := []
+	if _crew.size() > 0 and farm > 0:
+		why.append(h.cit_set_post(_crew[0], farm))
+	if _crew.size() > 1 and farm > 0:
+		why.append(h.cit_set_post(_crew[1], farm))
+	if _crew.size() > 2 and wc > 0:
+		why.append(h.cit_set_post(_crew[2], wc))
+	if _crew.size() > 3:
+		for st in UiApi.public_sites(s):
+			s.enqueue(load("res://sim/commands.gd").order(s.tick, "target", [_crew[3]], int(st.x), int(st.y)))
+			break
+	if _crew.size() > 4:
+		why.append(h.cit_set_post(_crew[4], 0))
+	_fast(90)
+	print("CITUI crew setup: %d crew, farm %d, woodcutter %d, posts %s" % [_crew.size(), farm, wc, str(why)])
+
+func _public_kind(kind: String) -> int:
+	var s = main.sim
+	var h: Vector2i = s.hero_tile()
+	for r in range(4, 16):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.colony.placement_error(kind, p.x, p.y) == "":
+					var id: int = s.colony.place(kind, p.x, p.y)
+					if id > 0:
+						s.colony.debug_complete(id)
+					return id
+	return 0
+
+func _goto_tile(tile: Vector2i) -> void:
+	var s = main.sim
+	if main.command != null and main.command.active:
+		main.command.leave(true)
+	s.hero_x = posmod(tile.x + 3, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = (tile.y - 2) * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	main._set_zoom(2.0)
+	main._reset_view()
 
 func _windows() -> Array:
 	var s = main.sim

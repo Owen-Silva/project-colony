@@ -58,6 +58,12 @@ canonical() -> Array             # ints/strings for Sim.state_hash once the flag
 `levy` (0..5000 bp), `shelter_grant` (0/1), `work_day` ("short" / "normal" / "long"), `night_work` ("home" / "fires");
 `{"type": "cit_crew", "tick", "slots": n, "pay": meals_per_day}`; `{"type": "cit_zone", "tick", "x0","y0","x1","y1",
 "zone": "open"|"homes"|"farms"|"workshops"|"reserve"}`. Refusals are plain strings ("Levy is 0 to 50 %").
+`{"type": "cit_post", "tick", "aid": crew member, "bid": public building}` (lane crew-work, the crew roster's Move):
+the person leaves their old job (its place opens) and any order and works at `bid`, pinned: no automatic staffing
+(the auto fill, the busiest-gives-one-back, set_workers' -) moves them until Owen does, they leave the crew (fired
+or quit), the building goes or Owen's own - empties it. `bid` 0 = back to auto (the pin and any order go; a job they
+hold stays until the auto fill needs them). Refused with why: not crew, a child, hurt, building gone, unfinished,
+a family's, full. Pins are saved as host "pins" {aid: bid} (older saves: none) and hashed (tagged) only when set.
 Phase 3 adds `cit_bounty`, `cit_grant`, `cit_stall`, `cit_petition`.
 
 ## 3. Host interface (what the colony must provide; `host_stub.gd` implements all of it)
@@ -100,6 +106,8 @@ cit_set_staff(bid: int, n: int) -> String  # lane cit-crew2: Owen's + / - on a p
                                          # {id, n}); "" = done, else why not. Colony: the count is his from then on
                                          # (cap = back to auto); free crew staff the rest on their own (host_colony
                                          # _staff_step). The stub refuses.
+cit_set_post(aid: int, bid: int) -> String  # lane crew-work: command cit_post {aid, bid}; "" = done, else why
+                                         # not. Colony: pins the crew member there (host_colony.pins). Stub refuses.
 ```
 The host runs the people: walking, hauling, the job itself, building a site, eating on its own clock, night. It
 reports every stock change through the ledger hooks. Commons work (`Job.COMMONS`) = gathering that good by hand
