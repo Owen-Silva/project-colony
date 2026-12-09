@@ -79,6 +79,8 @@ func test_dawn_idle_searches_per_tick_capped(t) -> void:
 	t.check(worst <= Colony.IDLE_THINKS_PER_TICK + 2, "dawn tick: at most %d jobless colonists searched (got %d, before %d)" % [
 		Colony.IDLE_THINKS_PER_TICK, worst, before])
 	var bound: int = (jl.size() + Colony.IDLE_THINKS_PER_TICK - 1) / Colony.IDLE_THINKS_PER_TICK + 1
+	print("DAWN wake: %d jobless, %d searched in the dawn tick, all searched by +%d ticks (%.2f s game time; bound %d)" % [
+		jl.size(), worst, all_at, all_at / float(Defs.TICK_RATE), bound])
 	t.check(all_at >= 0 and all_at <= bound, "every jobless colonist had searched within %d ticks (%.2f s game time): at +%d" % [
 		bound, bound / float(Defs.TICK_RATE), all_at])
 

@@ -338,7 +338,7 @@ func _dawn_window(s, call0: bool, dt: int) -> void:
 		if not _dw.is_empty():
 			dwins.append(_dw)
 		_dw = {"day": (s.tick - 1 - start_tick) / DAY, "tick": s.tick - 1, "pop": c.population(), "rel_us": dt,
-			"max_us": dt, "sum_us": dt, "n": 1, "wake_delay": 0, "think_delay": 0}
+			"max_us": dt, "sum_us": dt, "n": 1, "wake_delay": 0}
 		_dw_pos = {}
 		_dw_moved = []
 		for a in c.agents:
@@ -358,9 +358,9 @@ func _dawn_window(s, call0: bool, dt: int) -> void:
 		_dw_late.append(dt)
 	_dw_held(s)
 
-## wake_delay: ticks after the dawn tick that a colonist still held its shelter task; think_delay: ticks after it that
-## a colonist still stood with no task, no wait and no path (wanted to think, had not yet); moved: per colonist the
-## tick offset of its first step after dawn (summarised p50 / p90 / max in the per-dawn record at the window's end).
+## wake_delay: ticks after the dawn tick that a colonist still held its shelter task; moved: per colonist the tick
+## offset of its first step after dawn (summarised p50 / p90 / max in the per-dawn record at the window's end;
+## base and lane games differ after the first dawn the idle budget changed, so compare p50s, not single colonists).
 var _dw_pos := {}
 var _dw_moved: Array = []
 
@@ -374,8 +374,6 @@ func _dw_held(s) -> void:
 			continue
 		if String(a.task.get("k", "")) == "shelter":
 			_dw.wake_delay = off + 1
-		elif a.task.is_empty() and int(a.wait) == 0 and a.path.is_empty():
-			_dw.think_delay = maxi(int(_dw.think_delay), off + 1)
 		var id := int(a.id)
 		if _dw_pos.has(id) and Vector2i(int(a.x), int(a.y)) != _dw_pos[id]:
 			_dw_pos.erase(id)
@@ -401,19 +399,17 @@ func _dwin_summary() -> Dictionary:
 		dwins.append(_dw)
 		_dw = {}
 	var wd := 0
-	var td := 0
 	var mp50 := PackedInt32Array()
 	var mp90 := PackedInt32Array()
 	for d in dwins:
 		wd = maxi(wd, int(d.wake_delay))
-		td = maxi(td, int(d.get("think_delay", 0)))
 		if int(d.get("moved", 0)) > 0:
 			mp50.append(int(d.moved_p50))
 			mp90.append(int(d.moved_p90))
 	return {"windows": dwins.size(), "late_windows": _dw_rel_late.size(), "late_ticks": _dw_late.size(),
 		"late_p50_us": _pct(_dw_late, 0.5), "late_p99_us": _pct(_dw_late, 0.99), "late_max_us": _pct(_dw_late, 1.0),
 		"late_rel_p50_us": _pct(_dw_rel_late, 0.5), "late_rel_max_us": _pct(_dw_rel_late, 1.0),
-		"wake_delay_max_ticks": wd, "think_delay_max_ticks": td, "moved_p50_max": _pct(mp50, 1.0),
+		"wake_delay_max_ticks": wd, "moved_p50_max": _pct(mp50, 1.0),
 		"moved_p90_max": _pct(mp90, 1.0), "per_dawn": dwins}
 
 ## Colony._think_idle's steps timed one by one (usec summed over up to 6 jobless adults that found nothing: wander /

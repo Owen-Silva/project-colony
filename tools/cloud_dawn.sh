@@ -72,17 +72,17 @@ except Exception as e:
 s = j["summary"]; w = s.get("dawn_win", {})
 st = s.get("slow_ticks", {})
 print("DAWN AB side=%s seed=%s days=%s pop=%s tick_mean_ms=%s tick_worst_ms=%s over10=%s over20=%s "
-      "dawn_late_p50_ms=%.2f p99_ms=%.2f max_ms=%.2f rel_p50_ms=%.2f rel_max_ms=%.2f late_dawns=%s hash=%s wake_delay_max_ticks=%s think_delay_max_ticks=%s moved_p50_max=%s moved_p90_max=%s real_s=%s script_errors=%s" % (
+      "dawn_late_p50_ms=%.2f p99_ms=%.2f max_ms=%.2f rel_p50_ms=%.2f rel_max_ms=%.2f late_dawns=%s hash=%s wake_delay_max_ticks=%s moved_p50_max=%s moved_p90_max=%s real_s=%s script_errors=%s" % (
     side, sd, s.get("days"), s.get("pop"), s.get("tick_ms_mean"), s.get("tick_ms_worst"), st.get("over10"), st.get("over20"),
     w.get("late_p50_us", 0) / 1000.0, w.get("late_p99_us", 0) / 1000.0, w.get("late_max_us", 0) / 1000.0,
     w.get("late_rel_p50_us", 0) / 1000.0, w.get("late_rel_max_us", 0) / 1000.0, w.get("late_windows"), s.get("hash"),
-    w.get("wake_delay_max_ticks"), w.get("think_delay_max_ticks"), w.get("moved_p50_max"), w.get("moved_p90_max"),
+    w.get("wake_delay_max_ticks"), w.get("moved_p50_max"), w.get("moved_p90_max"),
     s.get("real_s"), s.get("script_errors")))
 for d in w.get("per_dawn", []):
     if int(d["day"]) % 6 == 0 or int(d["pop"]) >= 40:
-        print("  dawn side=%s day=%d pop=%d rel_ms=%.2f win_max_ms=%.2f win_mean_ms=%.3f wake_delay=%d think_delay=%d moved=%s/%s p50=%s p90=%s max=%s" % (side, d["day"], d["pop"],
+        print("  dawn side=%s day=%d pop=%d rel_ms=%.2f win_max_ms=%.2f win_mean_ms=%.3f wake_delay=%d moved=%s/%s p50=%s p90=%s max=%s" % (side, d["day"], d["pop"],
               d["rel_us"] / 1000.0, d["max_us"] / 1000.0, d["sum_us"] / 1000.0 / max(1, d["n"]), d["wake_delay"],
-              d.get("think_delay", -1), d.get("moved"), d.get("unmoved"), d.get("moved_p50"), d.get("moved_p90"), d.get("moved_max")))
+              d.get("moved"), d.get("unmoved"), d.get("moved_p50"), d.get("moved_p90"), d.get("moved_max")))
 wt = s.get("worst_ticks", [])[:3]
 for t in wt:
     print("  worst side=%s us=%d day=%d pop=%d tick%%DAY=%d col=%s" % (side, t["us"], t["day"], t["pop"], int(t["tick"]) % 18000, t["col"]))
