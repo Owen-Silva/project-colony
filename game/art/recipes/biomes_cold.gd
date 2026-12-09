@@ -630,27 +630,216 @@ const GAIT_HBOB := [0, 0, -1, 0, 0, -1]
 ## Shared potato crop ramps (fixed in every biome that grows it).
 const POTATO_LEAF := [Color("#1e3530"), Color("#2f5340"), Color("#4b774a"), Color("#77a05a"), Color("#b4c87a")]
 const POTATO_TUBER := [Color("#4a2e2a"), Color("#7a4e3a"), Color("#a97a52"), Color("#d4ac78"), Color("#f0d8a4")]
-const POTATO_FLOWER := [Color("#6a5a8a"), Color("#a898c8"), Color("#e8e0f4")]
+const POTATO_FLOWER := [Color("#6a5a8a"), Color("#a898c8"), Color("#e8e0f4"), Color("#f4cc50")]
+## Ripe haulm: the leaves yellow and die back before the dig.
+const POTATO_DRY := [Color("#3f3a2a"), Color("#6b6233"), Color("#9c8c40"), Color("#c9b45a"), Color("#ecdc92")]
+## Sprout: H lit leaf, L leaf, M shade leaf, S stem.
+const POTATO_SPROUT := ["..H..", ".HLM.", "LM.SL", "..S.."]
+## Dug tuber: a glint, b lit skin, c skin, d shade.
+const POTATO_TUBER_STAMP := [".ab.", "bccd", ".dd."]
 
 ## Every colour the potato rig paints (each potato biome's "fixed" list appends this; grow it here only).
+## P.FARMLAND: the hilled rows are drawn in the field's own colours so they sit flush on farmland.
 static func _potato_fixed() -> Array:
-	return [POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER]
+	return [POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER, POTATO_DRY, P.FARMLAND]
+
+## Shared deposit ramps: rust stain, iron-ore nodules (dark metallic, glint last), coal (glossy black).
+const DEP_RUST := [Color("#5c2b27"), Color("#8f442f"), Color("#c1683d"), Color("#e69c5f")]
+const DEP_ORE := [Color("#2a1e2e"), Color("#553a48"), Color("#8f5e5c"), Color("#e2bcaa")]
+const DEP_COAL := [Color("#110f18"), Color("#221f2d"), Color("#3a374e"), Color("#7a82a8"), Color("#e2eaf8")]
+## Rock chunks per depletion stage: [cx, ground y, rx, ry] on a 32x32 canvas (0 = full, 3 = rubble).
+const IRON_STAGES := [
+	[[15.5, 25.0, 8.5, 8.0], [7.0, 27.0, 4.5, 4.0], [24.5, 26.5, 5.0, 4.5], [19.5, 29.0, 3.0, 2.5]],
+	[[15.5, 25.5, 7.5, 6.5], [7.5, 27.5, 4.0, 3.5], [24.0, 27.0, 4.5, 3.5]],
+	[[14.5, 26.5, 6.0, 4.5], [22.0, 28.0, 3.5, 2.5], [9.0, 28.5, 2.5, 2.0]],
+	[[10.5, 28.0, 2.5, 2.0], [16.0, 27.5, 3.0, 2.5], [21.5, 28.5, 2.5, 2.0], [18.0, 30.0, 2.0, 1.5], [13.0, 30.0, 1.6, 1.2]],
+]
+const COAL_STAGES := [
+	[[16.0, 26.0, 10.0, 7.5], [6.5, 28.0, 3.5, 3.0], [25.5, 28.0, 4.0, 3.5]],
+	[[15.5, 26.5, 8.5, 6.0], [24.5, 28.5, 3.5, 3.0], [7.5, 28.5, 2.5, 2.0]],
+	[[14.0, 27.5, 6.5, 4.0], [21.5, 28.5, 3.0, 2.5], [8.5, 29.0, 2.5, 2.0]],
+	[[10.0, 28.5, 2.5, 2.0], [15.5, 28.0, 3.0, 2.5], [21.0, 29.0, 2.5, 2.0], [17.5, 30.5, 2.0, 1.5]],
+]
+## Ground-shadow [rx, ry] per stage (centre 11 px below the origin, on the rocks' ground line).
+## STONE tone -> ore / coal tone for pure lumps and seams.
+const ORE_OF_STONE := [0, 1, 1, 2, 3]
+const COAL_LUMP := [0, 1, 2, 2, 3]
+const COAL_SEAM := [0, 1, 1, 2, 3]
+const DEP_SH := [[12.5, 3.5], [11.5, 3.0], [9.0, 2.5], [7.5, 2.0]]
 
 ## Every colour the shared iron / coal deposit rig paints beyond SAMPLE_FIXED (all four biomes append it).
 static func _deposit_fixed() -> Array:
-	return []
+	return [DEP_RUST, DEP_ORE, DEP_COAL]
 
 ## Iron and coal deposits for all four cold biomes: bio/<b>/iron/0..3 and bio/<b>/coal/0..3 (32x32,
-## origin (16, 16), 4 depletion stages; + .shadow on stage 0 optional). Called by _build_tundra_more.
+## origin (16, 16), 4 depletion stages, each with a .shadow). Fixed colours only, so the same pixels
+## serve every biome. Called by _build_tundra_more.
 static func _build_deposits(s, seed: int) -> void:
-	pass
+	for st in 4:
+		var iron := _deposit(0, st, seed + 6200 + st * 13)
+		var coal := _deposit(1, st, seed + 6260 + st * 13)
+		var sh := _dep_shadow(DEP_SH[st][0], DEP_SH[st][1])
+		for b in ["taiga", "tundra", "highlands", "steppe"]:
+			for pair in [["iron", iron], ["coal", coal]]:
+				var nm := "bio/%s/%s/%d" % [b, pair[0], st]
+				s.add(nm, pair[1], Vector2i(16, 16))
+				s.add(nm + ".shadow", sh["img"], sh["origin"])
+
+## Ground shadow centred 11 px below the origin (the rocks' ground line); origin stays inside the image.
+static func _dep_shadow(rx: float, ry: float) -> Dictionary:
+	var w := ceili(rx * 2.0) + 4
+	var h := ceili(11.0 + ry) + 2
+	var im := Px.img(w, h)
+	Px.ground_shadow(im, w * 0.5, 11.0, rx, ry)
+	return {"img": im, "origin": Vector2i(w >> 1, 0)}
+
+## One deposit stage: kind 0 = iron (rust-stained rock with dark ore nodules), 1 = coal (grey rock cut
+## by glossy black seams). Stage 3 = rubble: every other lump is pure ore / coal.
+static func _deposit(kind: int, st: int, sd: int) -> Image:
+	var c := Px.img(32, 32)
+	var chunks: Array = ((IRON_STAGES if kind == 0 else COAL_STAGES)[st] as Array).duplicate()
+	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
+	var tone := {}
+	for i in P.STONE.size():
+		tone[(P.STONE[i] as Color).to_rgba32()] = i
+	for k in chunks.size():
+		var ch: Array = chunks[k]
+		var cx: float = ch[0]
+		var gy: float = ch[1]
+		var rx: float = ch[2]
+		var ry: float = ch[3]
+		var L := Px.img(32, 32)
+		Plants._rock(L, cx, gy, rx, ry, sd + k * 7)
+		var whole := st == 3 and k % 2 == 0
+		var r := L.get_used_rect()
+		var tilt := 0.22 if (sd + k) % 2 == 0 else -0.18
+		for y in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				var p := L.get_pixel(x, y)
+				if p.a < 0.5:
+					continue
+				var i: int = tone.get(p.to_rgba32(), -1)
+				if i < 0:
+					continue
+				if kind == 0:
+					if whole:
+						var oi: int = ORE_OF_STONE[i] if i < 4 or Px.rand01(x, y, sd) < 0.5 else 2
+						L.set_pixel(x, y, DEP_ORE[oi])
+					elif Px.noise(x, y, sd + 11, 3.5) > 0.58:
+						L.set_pixel(x, y, DEP_RUST[maxi(i - 1, 0)])
+				else:
+					if whole:
+						var gw: int = 4 if i >= 3 and Px.rand01(x, y, sd + 2) < 0.12 else COAL_LUMP[i]
+						L.set_pixel(x, y, DEP_COAL[gw])
+						continue
+					# two seams dipping across the rock, ~2 px thick, 5 px apart
+					var v := y + 0.5 + (x - cx) * tilt + (Px.noise(x, y, sd + 17, 4.0) - 0.5) * 1.6 - (gy - ry * 0.95)
+					var m := fposmod(v, 5.0)
+					if v > 0.0 and m < 2.2:
+						var g: int = COAL_SEAM[i]
+						if m < 1.0 and i >= 2:
+							g = 3 if Px.rand01(x, y, sd + 3) > 0.15 else 4
+						L.set_pixel(x, y, DEP_COAL[g])
+		if kind == 0 and not whole:
+			var n := int(rx * ry * 0.09) + 1
+			for j in n:
+				var h := Px.hash3(k, j, sd + 5)
+				var nx := roundi(cx + (Px.rand01(k, j, sd + 3) - 0.5) * rx * 1.1)
+				var ny := roundi(gy - ry * (0.5 + Px.rand01(k, j, sd + 4) * 0.9))
+				if Px.get_a(L, nx, ny) < 0.5 or Px.get_a(L, nx + 1, ny + 1) < 0.5:
+					continue
+				var big := rx >= 6.0 and h % 2 == 0
+				Px.tint(L, nx, ny, DEP_ORE[3] if h % 3 == 0 else DEP_ORE[2])
+				Px.tint(L, nx + 1, ny, DEP_ORE[1])
+				Px.tint(L, nx, ny + 1, DEP_ORE[1])
+				Px.tint(L, nx + 1, ny + 1, DEP_ORE[0])
+				if big:
+					Px.tint(L, nx + 2, ny + 1, DEP_ORE[0])
+					Px.tint(L, nx + 1, ny + 2, DEP_ORE[0])
+					Px.tint(L, nx + 2, ny, DEP_ORE[1])
+				# rust bleeding down from the nodule
+				for q in 2 + h % 3:
+					var sx := nx + (q % 2) + (1 if big else 0)
+					var sy := ny + 2 + q + (1 if big else 0)
+					var i2: int = tone.get(L.get_pixel(sx, sy).to_rgba32(), -1) if Px.inside(L, sx, sy) else -1
+					if i2 >= 0:
+						L.set_pixel(sx, sy, DEP_RUST[maxi(i2 - 1, 0)])
+		Chars._layer_on(c, L, P.STONE[0])
+	Chars._ink(c)
+	return c
 
 static func _build_tundra_more(s, seed: int) -> void:
 	_build_deposits(s, seed)
 
-## Potato crop stages 0..3 for taiga, tundra and highlands (one rig, same pixels in each biome).
+## Potato crop stages 0..3 for taiga, tundra and highlands (one rig, same pixels in each biome):
+## 32x32, origin = tile centre (16, 16). 0 sprouts on hilled rows, 1 leafy, 2 flowering, 3 ripe
+## (haulm yellowed, tubers dug out onto the ridges).
 static func _build_potatoes(s, seed: int) -> void:
-	pass
+	for st in 4:
+		var im := _potato(st, seed + 6100 + st * 11)
+		for b in ["taiga", "tundra", "highlands"]:
+			s.add("bio/%s/potato/%d" % [b, st], im, Vector2i(16, 16))
+
+static func _potato(st: int, sd: int) -> Image:
+	var f := P.FARMLAND
+	var im := Px.img(32, 32)
+	# two hilled rows across the whole tile (fields join left-right), in the field's own colours
+	for gy in [12, 28]:
+		for x in 32:
+			var dug := st == 3 and Px.rand01(x >> 2, gy, sd + 9) < 0.35
+			if not dug:
+				if Px.rand01(x, gy, sd) > 0.35:
+					Px.put(im, x, gy - 3, f[3])
+				Px.put(im, x, gy - 2, f[3] if Px.rand01(x, gy, sd + 1) > 0.3 else f[2])
+			Px.put(im, x, gy - 1, f[2])
+			Px.put(im, x, gy, f[2] if (x + gy) % 3 != 0 else f[1])
+			Px.put(im, x, gy + 1, f[0])
+	var pl := Px.img(32, 32)
+	var lp := {"H": POTATO_LEAF[4], "L": POTATO_LEAF[3], "M": POTATO_LEAF[2], "S": POTATO_LEAF[1]}
+	var tp := {"a": POTATO_TUBER[4], "b": POTATO_TUBER[3], "c": POTATO_TUBER[2], "d": POTATO_TUBER[1]}
+	for row in 2:
+		var gy := 12 + row * 16
+		for k in 2:
+			var h := Px.hash3(sd, row, k)
+			var x := 8 + k * 16 + (h % 3) - 1
+			match st:
+				0:
+					Plants._stamp(pl, x - 2, gy - 5, POTATO_SPROUT, lp)
+					if k == 0:
+						# a later shoot just breaking the ridge between the two plants
+						Px.put(pl, 16 + h % 2, gy - 3, POTATO_LEAF[3])
+						Px.put(pl, 17 + h % 2, gy - 3, POTATO_LEAF[2])
+				1:
+					Plants._clump(pl, x + 0.5, gy - 3.0, 4.5 + (h % 2) * 0.5, 3.5, POTATO_LEAF, 0.3, sd + h % 97, CLEAR, false, 3.0, 0.06)
+				2:
+					Plants._clump(pl, x + 0.5, gy - 5.0, 7.0, 5.5, POTATO_LEAF, 0.2, sd + h % 97, CLEAR, false, 3.5, 0.06)
+				3:
+					Plants._clump(pl, x + 0.5, gy - 3.0, 6.0, 3.5, POTATO_DRY, 0.0, sd + h % 97, CLEAR, false, 3.0, 0.08)
+			if st >= 1:
+				# leaf gaps: dark notches break the dome into compound leaves
+				for j in 6 + st * 2:
+					var gx := x - 5 + Px.hash3(h, j, 1) % 11
+					var gyy := gy - 8 + Px.hash3(h, j, 2) % 7
+					if Px.get_a(pl, gx, gyy) > 0.5 and Px.get_a(pl, gx, gyy - 1) > 0.5 and Px.get_a(pl, gx - 1, gyy) > 0.5:
+						Px.put(pl, gx, gyy, (POTATO_DRY if st == 3 else POTATO_LEAF)[1])
+			if st == 2:
+				var lilac := h % 3 == 0
+				for j in 3:
+					var fx := x - 4 + j * 4 + Px.hash3(h, j, 3) % 2
+					var fy := gy - 10 + Px.hash3(h, j, 4) % 3 - (1 if j == 1 else 0)
+					var pet: Color = POTATO_FLOWER[1] if lilac else POTATO_FLOWER[2]
+					Px.put(pl, fx, fy - 1, pet)
+					Px.put(pl, fx - 1, fy, pet)
+					Px.put(pl, fx + 1, fy, POTATO_FLOWER[0] if lilac else POTATO_FLOWER[1])
+					Px.put(pl, fx, fy + 1, POTATO_FLOWER[0] if lilac else POTATO_FLOWER[1])
+					Px.put(pl, fx, fy, POTATO_FLOWER[3])
+			if st == 3:
+				for j in 2:
+					var tx := x - 6 + j * 8 + Px.hash3(h, j, 5) % 2
+					Plants._stamp(pl, tx, gy, POTATO_TUBER_STAMP, tp)
+	Plants._outline(pl)
+	im.blend_rect(pl, Rect2i(0, 0, 32, 32), Vector2i.ZERO)
+	return im
 
 static func _tundra_grounds() -> Dictionary:
 	return {
