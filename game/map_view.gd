@@ -678,6 +678,7 @@ func _make_row(w: Dictionary) -> Array:
 	sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	GameTheme.set_min(sw, _WP_SMALL_SIZE)
 	sw.set_meta(&"col", int(w.color))
+	sw.set_meta(&"home", w.auto == "home")   # lane qol-wp: the house glyph in the list too
 	sw.draw.connect(_draw_swatch.bind(sw))
 	hb.add_child(sw)
 	var nm := Label.new()
@@ -729,11 +730,12 @@ func _style_row_hidden(parts: Array, hid: bool) -> void:
 
 func _draw_swatch(sw: Control) -> void:
 	var tex := _wp_atlas()
-	var src: Rect2 = _wp_src[2]
+	var si := 8 if bool(sw.get_meta(&"home", false)) else 2
+	var src: Rect2 = _wp_src[si]
 	var s := maxf(1.0, floorf(sw.size.y / src.size.y))
 	var r := Rect2(((sw.size - src.size * s) * 0.5).round(), src.size * s)
 	sw.draw_texture_rect_region(tex, r, src, _wp_color(int(sw.get_meta(&"col", 0))))
-	sw.draw_texture_rect_region(tex, r, _wp_src[3], Color.WHITE)
+	sw.draw_texture_rect_region(tex, r, _wp_src[si + 1], Color.WHITE)
 
 func _on_wp_new() -> void:
 	if wp_dialog != null and sim != null:
@@ -1465,6 +1467,12 @@ const WP_PIN_SMALL := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".
 	"..#s#..", "...#..."]
 const WP_DISC := ["..###..", ".#hoo#.", "#hoooo#", "#ooooo#", "#oooos#", ".#oss#.", "..###.."]
 const _WP_SMALL_SIZE := Vector2(7, 9)
+## lane qol-wp: the Home / Capital marker (auto "home"): a little house on a post, same size and tip as the
+## pin / small pin (so pin_rect and the hit test hold). 'o' roof = the waypoint colour, 'w' wall, 'd' door.
+const WP_HOME := ["....#....", "...#o#...", "..#hoo#..", ".#hooos#.", "#hooooos#", "#########",
+	".#wwwww#.", ".#wwdww#.", ".#wwdww#.", ".#######.", "...#s#...", "....#...."]
+const WP_HOME_SMALL := ["...#...", "..#o#..", ".#hoo#.", "#hooos#", "#######", ".#wdw#.", ".#wdw#.",
+	".#####.", "...#..."]
 ## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
 const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
 	"....###...."]
@@ -1472,7 +1480,8 @@ const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#
 	".#w#.....", ".##......"]
 const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
 static var _wp_tex: ImageTexture
-static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink
+static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink,
+                                                # home fill, home ink, small home fill, small home ink (lane qol-wp)
 static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
 static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
 ## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
@@ -1484,7 +1493,7 @@ static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8)
 static func _wp_atlas() -> ImageTexture:
 	if _wp_tex != null:
 		return _wp_tex
-	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC]
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL]
 	var iw := 0
 	for bm in bms:
 		iw += 2 * (String(bm[0]).length() + 1)
@@ -1508,6 +1517,10 @@ static func _wp_atlas() -> ImageTexture:
 					oc = Color(P.WHITE, 0.55)
 				elif ch == "s":
 					oc = Color(P.INK, 0.3)
+				elif ch == "w":
+					oc = P.PARCHMENT[3]
+				elif ch == "d":
+					oc = P.WOOD[1]
 				if oc.a > 0.0:
 					img.set_pixel(x + bw + 1 + xx, yy, oc)
 		_wp_src.append(Rect2(x, 0, bw, bm.size()))
@@ -1589,6 +1602,7 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 		if w.hidden:
 			continue
 		var col := _wp_color(int(w.color))
+		var home: bool = w.auto == "home"     # lane qol-wp: the house glyph
 		var p: Vector2
 		if small:
 			var off: Vector2 = Explore.wp_offset(v.mcx, v.mcy, w) * float(v.ppt)
@@ -1601,8 +1615,13 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 			if not view.has_point(p):
 				continue
 		var r := Rect2((p - half).round(), fsrc.size * s)
-		o.draw_texture_rect_region(tex, r, fsrc, col)
-		o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
+		if home:
+			var hi := 8 if small else 6
+			o.draw_texture_rect_region(tex, r, _wp_src[hi], col)
+			o.draw_texture_rect_region(tex, r, _wp_src[hi + 1], Color.WHITE)
+		else:
+			o.draw_texture_rect_region(tex, r, fsrc, col)
+			o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
 		if font != null:     # caps (7 font px) centred on the pin's head (head centre ~ 3.5 pin px down)
 			o.draw_string(font, Vector2(r.end.x + 2.0 * lk, roundf(r.position.y + 3.5 * s + 3.5 * lk)), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
 

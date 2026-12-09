@@ -11,6 +11,8 @@ const NODES := [
 		"desc": "Dig iron ore and coal from deposits with mines.", "col": 0, "row": 0},
 	{"id": "fire_safety", "name": "Fire safety", "cost": 25, "req": [], "kinds": ["well"], "rule": "", "effect": "",
 		"desc": "Wells help colonists put out fires nearby.", "col": 0, "row": 5},
+	{"id": "surveying", "name": "Surveying", "cost": 15, "req": [], "kinds": [], "rule": "", "effect": "",
+		"desc": "Shows tile coordinates (yours and the cursor's) on the HUD and map; type X / Y into waypoints.", "col": 0, "row": 1},
 	{"id": "work_orders", "name": "Work orders", "cost": 30, "req": [], "kinds": [], "rule": "work_orders", "effect": "",
 		"desc": "Set production targets and priorities for buildings.", "col": 0, "row": 3},
 	{"id": "carts", "name": "Hand carts", "cost": 20, "req": [], "kinds": [], "rule": "", "effect": "carts",

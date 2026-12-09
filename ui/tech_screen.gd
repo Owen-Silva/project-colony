@@ -239,6 +239,33 @@ static func node_icon(id: String) -> String:
 		return "icon/" + String(n.kinds[0])
 	return NODE_ICON.get(id, "")
 
+## The card's icon texture: a code-drawn one for nodes without atlas art (lane qol-wp: Surveying), else the atlas.
+static func node_tex(id: String) -> Texture2D:
+	if id == "surveying":
+		return survey_icon()
+	return Inventory.art_tex(node_icon(id)) if node_icon(id) != "" else null
+
+## Surveying (lane qol-wp): 16x16 pocket compass in our palette (ink rim, brass case, parchment face,
+## red north needle, ink south needle, a brass ring on top). Built once.
+static var _survey_tex: ImageTexture
+const SURVEY_ICON := ["......####......", "......#BB#......", "....##bbbb##....", "...#BBBBBBBB#...",
+	"..#BppppppppB#..", ".#Bpppprrppppb#.", ".#Bpppprrppppb#.", ".#Bppprrrrpppb#.", ".#Bppp#BB#pppb#.",
+	".#Bpppkkkkpppb#.", "..#bpppkkpppb#..", "..#bpppkkpppb#..", "...#bbppppbb#...", "....##bbbb##....",
+	"......####......", "................"]
+
+static func survey_icon() -> ImageTexture:
+	if _survey_tex != null:
+		return _survey_tex
+	var cols := {"#": P.INK, "b": P.BRASS[1], "B": P.BRASS[2], "p": P.PARCHMENT[3], "r": P.ROOF[2], "k": P.INK_SOFT}
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in SURVEY_ICON.size():
+		var row: String = SURVEY_ICON[y]
+		for x in row.length():
+			if cols.has(row[x]):
+				img.set_pixel(x, y, cols[row[x]])
+	_survey_tex = ImageTexture.create_from_image(img)
+	return _survey_tex
+
 static func _index(id: String) -> int:
 	for i in Tech.NODES.size():
 		if Tech.NODES[i].id == id:
@@ -416,7 +443,7 @@ func _make_card(id: String) -> Button:
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	icon.texture = Inventory.art_tex(node_icon(id)) if node_icon(id) != "" else null
+	icon.texture = node_tex(id)
 	GameTheme.set_min(icon, Vector2(16, 16))
 	row.add_child(icon)
 	var bar := ProgressBar.new()
