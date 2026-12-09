@@ -894,6 +894,7 @@ const WOOD := [Color("#5e3a30"), Color("#8c5e42"), Color("#b8875a"), Color("#dcb
 
 static func _build_taiga(s, seed: int) -> void:
 	_build_taiga_grounds(s, seed)
+	_build_taiga_flora(s, seed)
 
 ## Wolf extras shared by every coat: amber eyes, panting tongue.
 const WOLF_EYE := [Color("#b9782a"), Color("#f1c95a")]
@@ -1234,6 +1235,267 @@ static func _tg_ice(seed: int) -> Image:
 	Terrain._scatter(im, seed + 7, 13, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, P.WHITE))
 	return im
+
+# --- Taiga flora (every sprite bakes a .shadow) -----------------------------------------------------
+
+static func _build_taiga_flora(s, seed: int) -> void:
+	for v in 3:
+		_add(s, "bio/taiga/spruce%d" % v, _spruce(Px.rng(seed + 5100, v), v, seed + 5110 + v * 7))
+	for v in 2:
+		_add(s, "bio/taiga/larch%d" % v, _larch(Px.rng(seed + 5200, v), v, seed + 5210 + v * 7))
+		_add(s, "bio/taiga/birch%d" % v, _birch(Px.rng(seed + 5300, v), v, seed + 5310 + v * 7))
+	_add(s, "bio/taiga/blueberry", _taiga_shrub(seed + 5400, BLUEBERRY, 0.1))
+	_add(s, "bio/taiga/lingonberry", _taiga_shrub(seed + 5410, LINGONBERRY, -0.5))
+	_add(s, "bio/taiga/fern", _fern(seed + 5420))
+	_add(s, "bio/taiga/log", _taiga_log(seed + 5430))
+	_add(s, "bio/taiga/stump", _taiga_stump(seed + 5440))
+
+## Norway spruce: a narrow spire of drooping branch tiers (the game's _tier fingers) over a short bare
+## trunk; each tier casts onto the one below. v2 carries a thin load of snow on every tier.
+static func _spruce(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var hw: float = [15.0, 12.0, 17.0][v] + r.randf_range(-1.0, 1.0)
+	var ch: float = [104.0, 80.0, 122.0][v] + r.randf_range(-3.0, 3.0)
+	var tiers: int = [7, 6, 8][v]
+	var c := Px.img(int(hw * 2.0) + 24, int(ch) + 30)
+	var cx := float(c.get_width() / 2)
+	var top := 7.0
+	var gy := int(top + ch + 8.0)
+	Plants._trunk(c, cx, int(top + ch * 0.5), gy, 4.0, 8.0, 0.0, sd, int(top + ch) + 2)
+	var tl := ch / tiers
+	for k in range(tiers - 1, -1, -1):
+		var yb := top + tl * (k + 1)
+		var yt := top if k == 0 else yb - tl * 1.9
+		var wb := hw * (0.26 + 0.74 * float(k + 1) / tiers)
+		var bias := lerpf(1.1, -1.3, float(k) / float(tiers - 1))
+		Plants._tier(c, cx, yt, yb, wb, SPRUCE, bias, sd + k, true)
+		Plants._tier(c, cx, yt, yb, wb, SPRUCE, bias, sd + k, false)
+		if v == 2:
+			var sb := yt + (yb - yt) * (0.55 if k == 0 else 0.68)
+			Plants._tier(c, cx - 0.5, yt - 1.0, sb, wb * 0.72, SNOW, bias * 0.5 + 0.6, sd + k + 50, false)
+	# leader: a thin lit spike above the top tier
+	for i in 4:
+		Px.put(c, int(cx), int(top) - 1 - i, SPRUCE[5] if i < 2 else SPRUCE[4])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 0.9, hw * 0.34, hw * 0.25, 0.0]
+	return t
+
+## Siberian larch: a thin trunk carrying airy rows of soft needle tufts with sky between them; each
+## tuft shades as a small lit ball, rows darken toward the foot and the right.
+static func _larch(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var ch: float = 92.0 + v * 18.0 + r.randf_range(-3.0, 3.0)
+	var hw: float = 16.0 + v * 3.0
+	var c := Px.img(int(hw * 2.0) + 26, int(ch) + 30)
+	var cx := float(c.get_width() / 2)
+	var top := 7.0
+	var gy := int(top + ch + 10.0)
+	Plants._trunk(c, cx, int(top + 2.0), gy, 2.0, 7.0, 0.0, sd, int(top + ch * 0.35))
+	var rows := 9 + v * 2
+	var tufts: Array = [[cx, top + 1.0, 3.2, 1.0]]
+	for j in rows:
+		var f := float(j + 1) / rows
+		var y := top + 6.0 + (ch - 12.0) * float(j) / float(rows - 1)
+		for sgn in [-1.0, 1.0]:
+			var span: float = hw * (0.22 + 0.78 * f) * r.randf_range(0.8, 1.1)
+			var ex: float = cx + sgn * span
+			var ey: float = y + 2.0 + span * 0.1
+			Px.line(c, int(cx), int(y), int(ex), int(ey), P.BARK[1])
+			Px.put(c, int(ex), int(ey) - 1, P.BARK[1])
+			var n := 2 + int(span / 7.0)
+			for q in n:
+				var u := float(q + 1) / n
+				var rad: float = lerpf(3.0, 4.6, sin(u * PI)) + f * 0.8
+				var bias: float = lerpf(0.7, -0.9, f) + (0.45 if sgn < 0.0 else -0.35) - u * 0.2
+				tufts.append([lerpf(cx, ex, u), lerpf(y, ey, u) - 1.5, rad, bias])
+	for i in tufts.size():
+		var e: Array = tufts[i]
+		var rad: float = e[2]
+		Plants._clump(c, e[0], e[1], rad + 1.0, rad * 0.7 + 1.0, LARCH, 0.0, sd + i, LARCH[0], true, 2.5)
+		Plants._clump(c, e[0], e[1], rad, rad * 0.7, LARCH, e[3], sd + i, CLEAR, false, 2.5, 0.06)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 0.85, hw * 0.3, hw * 0.25, 0.0]
+	return t
+
+## Downy birch: slim chalk-white stems lit on the left with black lenticel dashes and a fissured dark
+## foot, thin limbs into a loose upright crown of small leaf clumps. v1 is a twin-stemmed clump.
+static func _birch(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(84, 132)
+	var cx := 42.0
+	var gy := 120
+	var cy := 42.0 + r.randf_range(-2.0, 2.0)
+	var crx := 18.0 + v * 4.0
+	var cry := 30.0
+	var stems: Array = [[0.0, 0.0]] if v == 0 else [[-3.0, -5.0], [3.0, 6.0]]
+	for st in stems:
+		_birch_stem(c, cx + float(st[0]), int(cy) - 4, gy, float(st[1]), sd + int(st[1]))
+	var limb := [[-12.0, -8.0], [-5.0, -20.0], [6.0, -18.0], [13.0, -6.0]]
+	for k in limb.size():
+		var e: Array = limb[k]
+		var lx := int(cx + float(e[0]) * crx / 18.0)
+		Px.line(c, int(cx), int(cy) + 12 + k * 2, lx, int(cy + float(e[1])), BIRCH_BARK[1])
+		Px.put(c, lx, int(cy + float(e[1])), BIRCH_MARK[1])
+	var layout := [[0.0, -0.95, 5.5], [-0.35, -0.6, 7.0], [0.38, -0.55, 7.0], [0.0, -0.3, 7.5],
+		[-0.62, -0.1, 7.0], [0.62, -0.05, 7.0], [-0.22, 0.2, 8.0], [0.3, 0.3, 7.5],
+		[-0.7, 0.4, 6.0], [0.72, 0.42, 6.0], [-0.4, 0.72, 5.5], [0.35, 0.76, 5.5]]
+	for i in layout.size():
+		var e: Array = layout[i]
+		var ex: float = cx + float(e[0]) * crx + r.randf_range(-1.0, 1.0)
+		var ey: float = cy + float(e[1]) * cry * 0.8 + r.randf_range(-1.0, 1.0)
+		var rad: float = float(e[2]) + v * 0.6
+		var bias: float = 0.3 - float(e[1]) * 0.8 - float(e[0]) * 0.5
+		Plants._clump(c, ex, ey, rad + 1.0, rad * 0.85 + 1.0, BIRCH_LEAF, 0.0, sd + i, BIRCH_LEAF[0], true, 3.0)
+		Plants._clump(c, ex, ey, rad, rad * 0.85, BIRCH_LEAF, bias, sd + i, CLEAR, false, 3.0, 0.05)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [crx * 0.8, crx * 0.3, crx * 0.3, 0.0]
+	return t
+
+static func _birch_stem(c: Image, cx: float, y0: int, gy: int, lean: float, sd: int) -> void:
+	for y in range(y0, gy + 1):
+		var t := float(y - y0) / float(gy - y0)
+		var hw := lerpf(1.4, 2.7, t * t)
+		var xc := cx + lean * (1.0 - t) * (1.0 - t)
+		var dash := Px.rand01(y / 2, 7, sd) < 0.16 + 0.3 * t * t
+		for x in range(floori(xc - hw), ceili(xc + hw)):
+			var u := (x + 0.5 - xc) / hw
+			var col: Color = BIRCH_BARK[3] if u < -0.4 else (BIRCH_BARK[2] if u < 0.25 else (BIRCH_BARK[1] if u < 0.7 else BIRCH_BARK[0]))
+			if dash and u > -0.5 and Px.hash3(y / 2, x, sd) % 4 != 0:
+				col = BIRCH_MARK[1] if u < 0.1 else BIRCH_MARK[0]
+			if t > 0.86 and Px.rand01(x, y / 2, sd + 1) < (t - 0.86) * 6.0:
+				col = BIRCH_MARK[0] if u > 0.0 else BIRCH_MARK[1]
+			Px.put(c, x, y, col)
+	Px.put(c, int(cx) - 3, gy, BIRCH_MARK[1])
+	Px.put(c, int(cx) + 2, gy, BIRCH_MARK[0])
+	Px.put(c, int(cx) + 3, gy, BIRCH_MARK[0])
+
+## Low berry shrub (blueberry / lingonberry): overlapping leaf clumps with dark seams, berries lit
+## top-left. A negative `bias` gives the darker, glossier lingonberry.
+static func _taiga_shrub(sd: int, berry: Array, bias: float) -> Dictionary:
+	var c := Px.img(40, 28)
+	var cx := 20.0
+	var gy := 22
+	var parts := [[-7.0, -5.0, 4.5, 0.4], [6.0, -5.0, 4.5, -0.2], [0.0, -8.0, 5.0, 0.6],
+		[-1.0, -3.0, 5.5, -0.2], [9.0, -2.0, 3.5, -0.6], [-10.0, -2.0, 3.5, 0.1]]
+	for i in parts.size():
+		var p: Array = parts[i]
+		var px: float = cx + float(p[0])
+		var py: float = gy + float(p[1])
+		var pr: float = p[2]
+		Plants._clump(c, px, py, pr + 1.0, pr * 0.75 + 1.0, UNDER, 0.0, sd + i, UNDER[0], true, 2.5)
+		Plants._clump(c, px, py, pr, pr * 0.75, UNDER, float(p[3]) + bias, sd + i, CLEAR, false, 2.5, 0.05)
+	var r := Px.rng(sd, 1)
+	for k in 10:
+		var bx := int(cx) + r.randi_range(-12, 10)
+		var by := gy + r.randi_range(-12, -3)
+		if c.get_pixel(clampi(bx, 0, 39), clampi(by, 0, 27)).a < 0.5:
+			continue
+		Px.put(c, bx, by, berry[3])
+		Px.put(c, bx + 1, by, berry[2])
+		Px.put(c, bx, by + 1, berry[2])
+		Px.put(c, bx + 1, by + 1, berry[1])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [11.0, 3.0, 0.5, 0.0]
+	return t
+
+## Arching fern: fronds curve out from one crown, each a dark rachis with paired pinnae tapering to
+## the tip; upper pinnae catch the light, back fronds sit a tone darker.
+static func _fern(sd: int) -> Dictionary:
+	var c := Px.img(52, 34)
+	var cx := 26.0
+	var gy := 28
+	# [dir x, rise, length, back]
+	var fronds := [[-0.9, 0.6, 16.0, 1], [0.95, 0.55, 16.0, 1], [-0.3, 1.0, 14.0, 1], [0.35, 1.0, 14.0, 1],
+		[-1.0, 0.32, 19.0, 0], [1.0, 0.28, 18.0, 0], [-0.55, 0.85, 18.0, 0], [0.6, 0.8, 17.0, 0]]
+	for fi in fronds.size():
+		var fr: Array = fronds[fi]
+		var d := Vector2(float(fr[0]), -float(fr[1])).normalized()
+		var ln: float = fr[2]
+		var dk: int = fr[3]
+		var steps := int(ln)
+		for i in range(2, steps):
+			var t := float(i) / steps
+			var p := Vector2(cx, gy - 1) + d * ln * t + Vector2(0.0, ln * 0.5 * t * t)
+			var tg := (d + Vector2(0.0, t)).normalized()
+			var nu := Vector2(tg.y, -tg.x)
+			if nu.y > 0.0:
+				nu = -nu
+			var pl := 4.6 * sin(PI * clampf(t * 1.1, 0.0, 1.0)) * (1.0 - 0.3 * t) + 0.6
+			if i % 2 == 0:
+				var a := p + nu * pl + tg * pl * 0.6
+				var b := p - nu * pl * 0.8 + tg * pl * 0.6
+				var lit: int = (4 if d.x < 0.0 else 3) - dk
+				Px.line(c, int(p.x), int(p.y), int(b.x), int(b.y), UNDER[2 - dk])
+				Px.line(c, int(p.x), int(p.y), int(a.x), int(a.y), UNDER[lit])
+			Px.put(c, int(p.x), int(p.y), UNDER[1 - dk])
+	Px.rect(c, int(cx) - 1, gy - 2, 3, 3, UNDER[0])
+	var t2 := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t2["sh"] = [12.0, 3.0, 0.0, 0.0]
+	return t2
+
+## Fallen spruce log: a bark cylinder lit along its top, a sawn end of pale rings facing the light, a
+## ragged broken far end, feather moss and a snapped branch stub along the back.
+static func _taiga_log(sd: int) -> Dictionary:
+	var c := Px.img(62, 26)
+	var x0 := 9
+	var x1 := 54
+	var cy := 14.0
+	var ry := 5.5
+	for x in range(x0, x1):
+		var rag := Px.hash3(x, 1, sd) % 3 if x > x1 - 4 else 0
+		for y in range(int(cy - ry) + rag, int(cy + ry) + 1 - rag / 2):
+			var vv := (y + 0.5 - cy) / ry
+			var i := 3 if vv < -0.6 else (2 if vv < 0.0 else (1 if vv < 0.65 else 0))
+			if Px.rand01(x / 4, y, sd) < 0.22:
+				i -= 1
+			Px.put(c, x, y, P.BARK[clampi(i, 0, 3)])
+	# branch stub
+	Px.line(c, 36, int(cy - ry), 39, int(cy - ry) - 5, P.BARK[1])
+	Px.put(c, 38, int(cy - ry) - 4, P.BARK[3])
+	# moss along the top
+	for k in 5:
+		var mx := float(x0 + 8 + k * 8 + Px.hash3(k, 2, sd) % 3)
+		Plants._clump(c, mx, cy - ry + 0.5, 4.2, 2.6, MOSS, 0.0, sd + k, MOSS[0], true, 2.5)
+		Plants._clump(c, mx, cy - ry + 0.5, 3.4, 2.0, MOSS, 0.5 - k * 0.15, sd + k, CLEAR, false, 2.5)
+	# sawn end: bark rim, pale wood lit top-left, a ring and a heart check
+	Px.ellipse(c, x0 + 0.5, cy + 0.5, 3.6, ry + 0.4, P.BARK[1])
+	Px.ellipse(c, x0 + 0.5, cy + 0.5, 2.9, ry - 0.3, WOOD[3])
+	Px.ellipse(c, x0 + 1.1, cy + 1.1, 2.2, ry - 1.3, WOOD[2])
+	Px.ellipse(c, x0 + 1.1, cy + 1.1, 1.1, ry - 3.0, WOOD[1])
+	Px.put(c, x0 + 1, int(cy) + 1, WOOD[2])
+	Px.line(c, x0 + 1, int(cy) + 1, x0 + 2, int(cy + ry) - 1, WOOD[0])
+	var t := Plants._finish(c, Vector2i(31, int(cy + ry)), 0)
+	t["sh"] = [24.0, 4.0, 0.0, -1.0]
+	return t
+
+## Old stump: a bark drum lit on its left with vertical grooves, flared roots, a sawn top of pale rings
+## lit top-left with a radial check, moss creeping up the shaded side.
+static func _taiga_stump(sd: int) -> Dictionary:
+	var c := Px.img(36, 30)
+	var cx := 18.0
+	var ty := 10.0
+	var gy := 24
+	var rx := 7.5
+	for sgn in [-1.0, 1.0]:
+		Px.poly(c, PackedVector2Array([Vector2(cx + sgn * 5.0, gy - 6), Vector2(cx + sgn * 11.0, gy + 1.0),
+			Vector2(cx + sgn * 3.0, gy + 1.0)]), P.BARK[2] if sgn < 0.0 else P.BARK[0])
+	for y in range(int(ty), gy + 1):
+		for x in range(int(cx - rx), int(cx + rx) + 1):
+			var u := (x + 0.5 - cx) / rx
+			if absf(u) > 1.0:
+				continue
+			var i := 3 if u < -0.45 else (2 if u < 0.15 else (1 if u < 0.65 else 0))
+			if x % 3 == 0 and Px.rand01(x, y / 3, sd) < 0.6:
+				i -= 1
+			Px.put(c, x, y, P.BARK[clampi(i, 0, 3)])
+	Px.ellipse(c, cx, ty, rx + 0.5, 3.4, P.BARK[2])
+	Px.ellipse(c, cx, ty, rx - 0.5, 2.8, WOOD[3])
+	Px.ellipse(c, cx + 0.7, ty + 0.4, rx - 1.8, 2.2, WOOD[2])
+	Px.ellipse(c, cx + 0.7, ty + 0.4, rx - 4.0, 1.3, WOOD[1])
+	Px.ellipse(c, cx + 0.7, ty + 0.4, rx - 5.6, 0.7, WOOD[2])
+	Px.line(c, int(cx) + 1, int(ty), int(cx) + 5, int(ty) + 2, WOOD[0])
+	Plants._clump(c, cx + 5.0, gy - 3.0, 4.2, 3.2, MOSS, 0.0, sd + 1, MOSS[0], true, 2.5)
+	Plants._clump(c, cx + 5.0, gy - 3.0, 3.4, 2.6, MOSS, -0.2, sd + 1, CLEAR, false, 2.5)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [10.0, 3.5, 1.0, 0.0]
+	return t
 
 ## The taiga panel (id "taiga"; see _tundra() and biomes_wet.gd's panels). {} = skipped.
 static func _taiga_panel() -> Dictionary:
