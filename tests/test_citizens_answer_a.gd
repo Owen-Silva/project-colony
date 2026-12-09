@@ -112,8 +112,7 @@ func test_citizens_answer_a_public_works(t) -> void:
 				for aid in cit.crew_ids():
 					if int(cit.host.cit_agent(aid).get("hh", 0)) == h:
 						on += 1
-				rows.append("h%d:st%d/%s%s/crew%d" % [h, cit.hh.plan_state[h], cit.hh.plan_kind[h],
-					"/STALL" if cit.stalled(h) else "", on])
+				rows.append("h%d:st%d/%s/crew%d" % [h, cit.hh.plan_state[h], cit.hh.plan_kind[h], on])
 			print("CITANSA probe t=%d crew=%d active=%d %s" % [s.tick, n, cit.active_projects(), " ".join(rows)])
 		if crew_full_at < 0 and n >= CREW:
 			crew_full_at = s.tick

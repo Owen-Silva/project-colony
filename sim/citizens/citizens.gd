@@ -183,9 +183,6 @@ func _review(hid: int, event: bool) -> bool:
 			_end_plan(hid, "its %s site is gone" % hh.plan_kind[hid])
 		elif st == DC.Plan.SUPPLYING and int(sb.get("need", 0)) == 0:
 			hh.plan_state[hid] = DC.Plan.BUILDING
-		elif st == DC.Plan.SUPPLYING and (int(sb.get("need", 0)) < hh.plan_left[hid] or hh.plan_left[hid] == 0):
-			hh.plan_left[hid] = int(sb.get("need", 0))
-			hh.plan_prog[hid] = _tick
 		_grant(hid)
 	_crew_trim(hid)
 	ch.review(self, hid, _tick)
@@ -221,8 +218,6 @@ func _poll_siting(tick: int) -> void:
 		if bid > 0:
 			hh.plan_site[hid] = bid
 			hh.plan_state[hid] = DC.Plan.SUPPLYING
-			hh.plan_prog[hid] = tick
-			hh.plan_left[hid] = 1 << 30
 			hh.plan_reason[hid] = "%s; %s" % [hh.plan_reason[hid], reason]
 			_index(bid)
 			note(hid, "sites its %s: %s" % [kind, reason])
@@ -535,16 +530,9 @@ func active_projects() -> int:
 	for h in hh.ids():
 		var st: int = hh.plan_state[h]
 		# a homeless family's first home is exempt (choices._choose_project; TUNING cit0)
-		if (st == DC.Plan.SITING or st == DC.Plan.SUPPLYING) and not (hh.home[h] == 0 and DC.is_home(hh.plan_kind[h])) \
-				and not stalled(h):
+		if (st == DC.Plan.SITING or st == DC.Plan.SUPPLYING) and not (hh.home[h] == 0 and DC.is_home(hh.plan_kind[h])):
 			n += 1
 	return n
-
-## Lane cit-bal (harness Easy s10: one family's farm site waited on 32 logs from day 1 to minute 60 and held one of
-## the colony-wide project slots all that time): a site that got no goods for DC.PROJECT_STALL_TICKS stops holding a
-## slot (the family keeps its plan and still supplies it); it counts again once goods arrive.
-func stalled(h: int) -> bool:
-	return hh.plan_state[h] == DC.Plan.SUPPLYING and _tick - hh.plan_prog[h] >= DC.PROJECT_STALL_TICKS
 
 # --- Jobs and crew ----------------------------------------------------------------------------------------------
 

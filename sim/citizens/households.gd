@@ -23,8 +23,6 @@ var plan_site := PackedInt32Array([0])    # site building id while SUPPLYING / B
 var plan_reason := PackedStringArray([""])
 var fail_kind := PackedStringArray([""])  # a kind the planner found no room for ...
 var fail_until := PackedInt64Array([0])   # ... not tried again before this tick
-var plan_prog := PackedInt64Array([0])    # lane cit-bal: tick its site last got goods (or was sited) ...
-var plan_left := PackedInt32Array([0])    # ... and the goods it still lacked then (stall check, active_projects)
 var granted := PackedByteArray([0])       # had its shelter grant
 var approval := PackedInt32Array([0])     # 0..100
 var petition := PackedStringArray([""])   # open petition text ("" = none)
@@ -83,8 +81,6 @@ func create(tick: int) -> int:
 	plan_reason[hid] = ""
 	fail_kind[hid] = ""
 	fail_until[hid] = 0
-	plan_prog[hid] = 0
-	plan_left[hid] = 0
 	granted[hid] = 0
 	approval[hid] = DC.APPROVAL_START
 	petition[hid] = ""
@@ -166,8 +162,6 @@ func _grow(n: int) -> void:
 	plan_reason.resize(n)
 	fail_kind.resize(n)
 	fail_until.resize(n)
-	plan_prog.resize(n)
-	plan_left.resize(n)
 	granted.resize(n)
 	approval.resize(n)
 	petition.resize(n)
@@ -191,7 +185,6 @@ func to_save() -> Dictionary:
 		"claims": Array(claims), "carry": Array(carry), "sat": Array(sat), "plan_kind": Array(plan_kind),
 		"plan_state": Array(plan_state), "plan_site": Array(plan_site), "plan_reason": Array(plan_reason),
 		"fail_kind": Array(fail_kind), "fail_until": Array(fail_until), "granted": Array(granted),
-		"plan_prog": Array(plan_prog), "plan_left": Array(plan_left),
 		"approval": Array(approval), "petition": Array(petition), "rations": Array(rations), "hungry": Array(hungry),
 		"founded": Array(founded), "members": mem, "reasons": why}
 
@@ -208,8 +201,6 @@ func from_save(d: Dictionary) -> void:
 	plan_state = PackedInt32Array(_ints(d.get("plan_state", []), n))
 	plan_site = PackedInt32Array(_ints(d.get("plan_site", []), n))
 	fail_until = PackedInt64Array(_ints(d.get("fail_until", []), n))
-	plan_prog = PackedInt64Array(_ints(d.get("plan_prog", []), n))
-	plan_left = PackedInt32Array(_ints(d.get("plan_left", []), n))
 	granted = PackedByteArray(_ints(d.get("granted", []), n))
 	approval = PackedInt32Array(_ints(d.get("approval", []), n))
 	rations = PackedInt32Array(_ints(d.get("rations", []), n))
@@ -259,8 +250,6 @@ func canonical() -> Array:
 		out.append(plan_kind[h])
 		out.append(plan_state[h])
 		out.append(plan_site[h])
-		out.append(plan_prog[h])
-		out.append(plan_left[h])
 		out.append(approval[h])
 		out.append(Array(members[h]))
 		var c: Array = []

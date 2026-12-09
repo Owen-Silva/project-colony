@@ -53,8 +53,6 @@ const PAYBACK_DAYS := 6
 const COMMONS_PCT := 60             # gathering by hand = 60 % of the building's rate
 const DAY_WORK_TICKS := Defs.NIGHT_START   # working ticks in a game day (12600)
 const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
-## Lane cit-bal: a private site that got no goods for this long (6 game minutes) stops holding a project slot.
-const PROJECT_STALL_TICKS := 10800
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
