@@ -122,6 +122,8 @@ func setup(p_sim, map_view = null) -> void:
 func _process(_delta: float) -> void:
 	if _map_view != null and _map_view.sim != sim and _map_view.sim != null:
 		setup(_map_view.sim, _map_view)          # main reset the map view for a new game / load
+	if sim != null:
+		CivMarks.of(sim).update(sim)              # lane worldview: copy settlements in sight even while hidden (cheap when idle)
 	if sim == null or not is_visible_in_tree():
 		return
 	if get_viewport_rect().size != _laid_for:
