@@ -36,6 +36,13 @@ var landed := false               # the landing party arrives on the first step 
 var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+# Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
+# [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls].
+# The tool sets prof_clock (a usec counter it owns; nothing in sim/citizens reads a clock itself) and zeroes `prof`
+# before each Sim.step. Off (the default) = one static bool test per call; the sim never reads either.
+static var prof_on := false
+static var prof_clock := Callable()
+static var prof := PackedInt64Array([0, 0, 0, 0, 0])
 
 ## Step 1 of turning citizens on: mark the colony (new game: before colony.land, which then skips the old landing
 ## party; load: after the colony is restored). Returns self.
@@ -73,8 +80,16 @@ func step(tick: int) -> void:
 		if c.sandbox:
 			_detach()                      # sandbox worlds keep the old colony until CIT-SBX (phase 2)
 			return
+		var l0 := int(prof_clock.call()) if prof_on else 0
 		_land()
+		if prof_on:
+			prof[3] += int(prof_clock.call()) - l0
+	if not prof_on:
+		cit.step(tick)
+		return
+	var t0 := int(prof_clock.call())
 	cit.step(tick)
+	prof[0] += int(prof_clock.call()) - t0
 
 ## Citizens off again before the landing (a sandbox world): the old landing party and stock, as colony.land gives.
 func _detach() -> void:
@@ -200,6 +215,15 @@ static func may_sleep(a: Dictionary, b: Dictionary) -> bool:
 ## Before the job: hand gathering (commons) for its family, and the crew's public log gathering when no public site
 ## is open. True = a task was handed out.
 func think(a: Dictionary) -> bool:
+	if not prof_on:
+		return _think(a)
+	var t0 := int(prof_clock.call())
+	var ok := _think(a)
+	prof[1] += int(prof_clock.call()) - t0
+	prof[4] += 1
+	return ok
+
+func _think(a: Dictionary) -> bool:
 	var job := int(a.get("job", 0))
 	if job == DC.Job.COMMONS:
 		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
@@ -413,7 +437,12 @@ func cit_set_hh(aid: int, hid: int) -> void:
 		a["hh"] = hid
 
 func cit_place(kind: String, x: int, y: int, owner: int) -> int:
-	return c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
+	if not prof_on:
+		return c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
+	var t0 := int(prof_clock.call())
+	var bid: int = c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
+	prof[2] += int(prof_clock.call()) - t0
+	return bid
 
 func cit_set_owner(bid: int, owner: int) -> void:
 	var b = c.building(bid)
