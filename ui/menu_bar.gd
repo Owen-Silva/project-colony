@@ -366,6 +366,18 @@ func flash_name(i: int) -> void:
 	_hint_t = FLASH_S
 	hint_box.visible = true
 	_place_popups()
+	if hint_box.visible and _over_screen(hint_box.get_global_rect()):
+		_hint_t = 0.0                    # the opened menu is a full screen: it names itself; the flash would peek under it
+		hint_box.visible = false
+
+## A full screen kept above the bar (fit_above: People, Tech, Trade) is open in this viewport and overlaps `r`.
+func _over_screen(r: Rect2) -> bool:
+	var vp := get_viewport()
+	for c in _fitted:
+		if is_instance_valid(c) and c.is_inside_tree() and c.get_viewport() == vp and c.is_visible_in_tree() \
+				and c.get_global_rect().intersects(r):
+			return true
+	return false
 
 func _process(delta: float) -> void:
 	# Opens come through main.press_menu (it syncs); per frame only the open slot is re-checked (a screen can
@@ -411,6 +423,11 @@ func _place_popups() -> void:
 		hint_box.reset_size()
 		var sr: Rect2 = slots[_hint_slot].get_global_rect()
 		var p := Vector2(sr.get_center().x - hint_box.size.x * 0.5, br.position.y - hint_box.size.y - m)
+		if more.visible:
+			# QA run 1 V-11: "9  More" sat over the popup's last row (Overview): it goes left of the popup instead
+			var mr := Rect2(more.global_position, more.size)
+			if Rect2(p, hint_box.size).intersects(mr):
+				p.x = mr.position.x - m - hint_box.size.x
 		hint_box.global_position = p.clamp(Vector2(m, m), (view - hint_box.size - Vector2(m, m)).max(Vector2(m, m)))
 
 ## The bar itself (screen rect).
@@ -423,7 +440,11 @@ static func reserve_px(vp: Vector2) -> float:
 
 ## Keep a full-screen menu's root above the bar (so the bar stays visible and clickable while it is open):
 ## sets the bottom offset now and on every resize.
+static var _fitted: Array = []           # the roots fit_above keeps above the bar (the flash stays off them)
+
 static func fit_above(c: Control) -> void:
+	_fitted = _fitted.filter(func(x): return is_instance_valid(x))
+	_fitted.append(c)
 	var fit := func():
 		if is_instance_valid(c) and c.is_inside_tree():
 			c.offset_bottom = -reserve_px(c.get_viewport().get_visible_rect().size)

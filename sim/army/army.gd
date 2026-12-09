@@ -1,0 +1,1526 @@
+extends "res://sim/army/morale.gd"
+## The army (stage 5, lane A1): facade + the per-tick unit loop. Sim owns one (`sim.army`) and calls
+## Army.tick(sim) once per tick after the creatures and before the colony. With no unit rows the tick
+## returns at once (cost ~0). Binding surface for lanes A2-A7: sim/army/ARMY_CONTRACT.md.
+## Layers (one object, so hot loops read rows as members): units.gd (rows) <- combat.gd (exact maths)
+## <- morale.gd (morale, fatigue, routing) <- army.gd (think, move, LOD, commands, save).
+## Determinism: no floats, no RNG, ascending ids, ties to the lower id, Dictionaries only as sets/lookups.
+## Level of detail: squads near a focus point (hero, colony home, army_focus commands) are HOT (every
+## tick); the rest are WARM: the SAME code with dt = WARM_K ticks, spread by id (a unit closing in on its target
+## runs hot for the rest of that window, so contact starts on the tick it would hot), so every rule (counters,
+## terrain, walls, flanks, ambush, fatigue, ammo, supply, morale) holds in far fights too. COLD (no unit
+## rows; marching forces and abstract battles) belongs to lane A4 and uses Army.side_power().
+
+const Spatial = preload("res://sim/army/spatial.gd")
+const Squads = preload("res://sim/army/squads.gd")
+
+const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
+const WAIT_DIST := 3 * AD.SUB
+
+var clock := 0                      # own tick counter when run without a Sim (arena); saved
+var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
+var focus := PackedInt32Array()     # army_focus points (SUB x, y pairs); saved
+var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
+var orders = null                   # lane A2 hook: orders.squad_second(army, sq) once a second per squad
+var profile := false                # arena: time every tick (wall clock; never read by the rules)
+var prof_ticks := 0
+var prof_sum_us := 0
+var prof_worst_us := 0
+var n_hot := 0
+var n_warm := 0
+var _hot := PackedInt32Array()
+var _hot_n := 0
+var _warm: Array = []               # WARM_K buckets of unit ids (u % WARM_K), ascending
+var _lists_dirty := true
+var _pbuf := PackedInt32Array()
+var fac_n := PackedInt32Array()     # live rows per faction (derived)
+var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (refreshed each tick)
+var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
+var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
+var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+
+func _init() -> void:
+	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
+	assert(AD.LOCAL_R <= 8 * AD.SUB and AD.SUPP_RADIUS <= 8 * AD.SUB, "LOCAL_R / SUPP_RADIUS beyond the fine hash's 8 tiles")
+	los = Los.new()
+	spatial = Spatial.new(11, 8)
+	squads = Squads.new()
+	for i in AD.WARM_K:
+		_warm.append(PackedInt32Array())
+	fac_n.resize(AD.FACTION_MAX)
+	fac_n.fill(0)
+	_hb.resize(AD.FACTION_MAX)
+	_foe.resize(AD.FACTION_MAX)
+	_foe.fill(0)
+
+## Bind to a Sim (world, difficulty, hero). The arena calls attach_world(world) instead.
+func attach(s) -> void:
+	sim = s
+	attach_world(s.world)
+	difficulty = s.difficulty
+
+func attach_world(w) -> void:
+	los.world = w
+
+## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
+func set_walls(w) -> void:
+	los.walls = w
+
+func is_empty() -> bool:
+	return live == 0
+
+# --- Rows ---------------------------------------------------------------------------------------------
+
+## Spawn a unit of kind `k` (index into ArmyDefs.UNITS, or its id string) for faction `fac` at SUB (px, py),
+## optionally into squad `sq`. Returns the unit id.
+func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
+	var ki: int = k if typeof(k) == TYPE_INT else AD.kind_index(String(k))
+	assert(ki >= 0)
+	px = posmod(px, Defs.WORLD_W_SUB)
+	var u := alloc(ki, fac, px, py)
+	spatial.ensure(n)
+	spatial.insert(u, px, py, fac)
+	var tx := px >> 8
+	var ty := py >> 8
+	tk[u] = Defs.tkey(tx, ty)
+	elev[u] = los.elev(tx, ty)
+	conc[u] = los.conceal(tx, ty)
+	_occ_inc(tk[u], fac)
+	fac_n[fac] += 1
+	if sq >= 0 and squads.is_live(sq):
+		squad[u] = sq
+		squads.add(sq, u)
+		lod[u] = squads.lod[sq] if lod_force < 0 else lod_force    # forced (tests, arena): from the first tick
+		_pick_leader(sq)
+	_lists_dirty = true
+	return u
+
+## Remove a unit row now (no casualty effects). Lanes use it for discharge and garrison hand-offs.
+func kill(u: int) -> void:
+	if is_live(u):
+		_die(u, -1, "removed")
+
+func _die(u: int, by: int, cause: String) -> void:
+	if not is_live(u):
+		return
+	_clear_attackers(u)
+	release_target(u)
+	if state[u] != AD.St.DOWNED:
+		_occ_dec(tk[u])
+	spatial.remove(u)
+	var sq := squad[u]
+	if sq >= 0:
+		var led: bool = squads.leader[sq] == u
+		squads.remove(sq, u)
+		if squads.size(sq) == 0:
+			squads.destroy(sq)
+		else:
+			_pick_leader(sq)
+			if led:
+				squads.lead_t[sq] = now
+		_why("dead", sq, 0, "a %s died (%s)" % [AD.UNITS[kind[u]].id, cause])
+	if by >= 0 and is_live(by):
+		xp[by] += 10
+	fac_n[faction[u]] -= 1
+	free_row(u)
+
+func _down(v: int, by: int) -> void:
+	var sq := squad[v]
+	if sq >= 0:
+		squads.cas[sq] += AD.CASUALTY_MORALE
+		# losing the leader shakes the squad; the man who only just took over from a fallen one is not yet "the
+		# leader" to them (his fall is one more casualty), so a line whose end keeps losing leaders does not cascade
+		if squads.leader[sq] == v and (squads.lead_t[sq] < 0 or now - squads.lead_t[sq] >= AD.LEADER_SETTLE):
+			shock_squad(sq, AD.LEADER_DEATH_SHOCK)
+			_why("leader", sq, AD.LEADER_DEATH_SHOCK, "squad %d lost its leader" % sq)
+	if faction[v] == AD.Faction.PLAYER and state[v] != AD.St.DOWNED:
+		_clear_attackers(v)
+		release_target(v)
+		_occ_dec(tk[v])
+		state[v] = AD.St.DOWNED
+		down_t[v] = now
+		hp[v] = 0
+		hpf[v] = 0
+		stand[v] = 0
+		if sq >= 0:
+			if squads.leader[sq] == v:
+				_pick_leader(sq)
+				squads.lead_t[sq] = now
+			_why("down", sq, 0, "a %s was knocked out" % AD.UNITS[kind[v]].id)
+	else:
+		_die(v, by, "killed")
+
+## Everyone targeting v drops it (melee attackers are adjacent, shooters within 2 cells = 16+ tiles; a far
+## chaser notices at its next think because the slot check below fails).
+func _clear_attackers(v: int) -> void:
+	var head: PackedInt32Array = spatial.head
+	var nxt: PackedInt32Array = spatial.nxt
+	var sh: int = spatial.shift
+	var msk: int = spatial.mask
+	var bt: int = spatial.bits
+	var cx := x[v] >> sh
+	var cy := y[v] >> sh
+	var ws := PackedInt32Array()
+	for oy in 5:
+		var row := ((cy + oy - 2) & msk) << bt
+		for ox in 5:
+			var w := head[row | ((cx + ox - 2) & msk)]
+			while w >= 0:
+				if target[w] == v:
+					release_target(w)
+					stand[w] = 0
+					ws.append(w)
+				w = nxt[w]
+	# its attackers look for the next foe at once (not at their next think slice): hot and warm units alike, so
+	# the side that is winning does not stand idle for a slice after every kill; each thinks at its own detail
+	# (a kill can come from the hot loop, a closing row or the warm pass; closing rows think as hot ones)
+	var wd := _wide
+	for w in ws:
+		if state[w] == AD.St.FIGHT:
+			_wide = lod[w] == AD.Lod.WARM and closing[w] == 0
+			_think(w)
+	_wide = wd
+
+## The leader: highest rank, then the man nearest the squad's middle (model 4.4: he holds the centre, where a
+## line's ends and corners do not expose him), ties to the HIGHER id (the back rank: target ties go to lower ids).
+func _pick_leader(sq: int) -> void:
+	var mem: PackedInt32Array = squads.members[sq]
+	var top := -1
+	var cnt := 0
+	var sx := 0
+	var sy := 0
+	var x0 := -1
+	for w in mem:
+		if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE:
+			continue
+		if x0 < 0:
+			x0 = x[w]
+		top = maxi(top, rank[w])
+		sx += Defs.wrap_delta_sub(x[w], x0)
+		sy += y[w]
+		cnt += 1
+	var best := -1
+	if cnt > 0:
+		var mx := x0 + sx / cnt
+		var my := sy / cnt
+		var bd := 0
+		for w in mem:
+			if state[w] == AD.St.DOWNED or state[w] == AD.St.FREE or rank[w] != top:
+				continue
+			var dx := Defs.wrap_delta_sub(x[w], mx)
+			var dy := y[w] - my
+			var d := dx * dx + dy * dy
+			if best < 0 or d <= bd:
+				best = w
+				bd = d
+	squads.leader[sq] = best
+
+func _occ_inc(k: int, fac: int) -> void:
+	var o: int = occ.get(k, 0)
+	occ[k] = (((fac + 1) << 16) | 1) if o == 0 else o + 1
+
+func _occ_dec(k: int) -> void:
+	var o: int = occ.get(k, 0)
+	if o == 0:
+		return
+	o -= 1
+	if (o & 0xffff) == 0:
+		occ.erase(k)
+	else:
+		occ[k] = o
+
+# --- Tick ---------------------------------------------------------------------------------------------
+
+## The squad's front (once a second): from the middle of its fighting men toward the middle of the foes they fight
+## (front_x/front_y, a raw SUB vector; `front` is its Los.dir8, -1 = not met a foe yet). Unchanged while nobody
+## fights. From it: where the line's back is (_behind_line), which foe squads stand on another squad's back, and
+## whether this squad is caught between two fires.
+func _squad_front(sq: int) -> void:
+	var cnt := 0
+	var sx := 0
+	var sy := 0
+	var tx := 0       # targets of all fighting men
+	var ty := 0
+	var tn := 0
+	var ax := 0       # targets ahead of the men facing them (the current front), when it is known
+	var ay := 0
+	var an := 0
+	var x0 := -1
+	var known: bool = squads.front[sq] >= 0
+	var hx: int = squads.front_x[sq]
+	var hy: int = squads.front_y[sq]
+	for w in squads.members[sq]:
+		var v := target[w]
+		if state[w] != AD.St.FIGHT or v < 0:
+			continue
+		if x0 < 0:
+			x0 = x[w]
+		var wx := Defs.wrap_delta_sub(x[w], x0)
+		var vx := Defs.wrap_delta_sub(x[v], x0)
+		sx += wx
+		sy += y[w]
+		tx += vx
+		ty += y[v]
+		tn += 1
+		if known and (vx - wx) * hx + (y[v] - y[w]) * hy > 0:
+			ax += vx
+			ay += y[v]
+			an += 1
+		cnt += 1
+	if cnt == 0:
+		squads.span[sq] = -1
+		squads.flank[sq] = 0
+		return
+	if an > 0:
+		tx = ax     # the foes it faces: a hammer on its back does not turn its front round
+		ty = ay
+		tn = an
+	# the front turns only while those foes stand clearly on one side of it (a tile or more from its middle): a
+	# squad that has wrapped round its foes keeps the front it had, so it never takes the foes it surrounds for a back
+	var ddx := tx / tn - sx / cnt
+	var ddy := ty / tn - sy / cnt
+	if ddx * ddx + ddy * ddy >= AD.SUB * AD.SUB:
+		squads.front[sq] = Los.dir8(ddx, ddy)
+		squads.front_x[sq] = ddx
+		squads.front_y[sq] = ddy
+	var mx := posmod(x0 + sx / cnt, Defs.WORLD_W_SUB)
+	var my := sy / cnt
+	squads.mid_x[sq] = mx
+	squads.mid_y[sq] = my
+	# this squad as a body on a foe squad's back (its middle behind that squad's line) with its men closing on that
+	# squad's men: the foe squad knows it has enemies at its back (two fires below). A few men of the squad it fights
+	# head on who slipped round an end or through its ranks are not that (their squad's middle is in front).
+	for w in squads.members[sq]:
+		var v := target[w]
+		if state[w] != AD.St.FIGHT or v < 0:
+			continue
+		var t := squad[v]
+		if t < 0 or t == sq or now - squads.rear_t[t] < AD.MORALE_TICKS:
+			continue
+		var dvx := Defs.wrap_delta_sub(x[v], x[w])
+		var dvy := y[v] - y[w]
+		if dvx * dvx + dvy * dvy <= AD.REAR_NEAR * AD.REAR_NEAR and _behind_line(t, x[w], y[w], v) and _behind_line(t, mx, my, v):
+			squads.rear_t[t] = now
+	if squads.front[sq] < 0:
+		return
+	var fx: int = squads.front_x[sq]
+	var fy: int = squads.front_y[sq]
+	var f2 := fx * fx + fy * fy
+	var half2 := (AD.SUB / 2) * (AD.SUB / 2) * f2     # half a tile, squared, in the front vector's scale
+	var span := 0
+	for w in squads.members[sq]:
+		if state[w] == AD.St.FIGHT:
+			span = maxi(span, absi(Defs.wrap_delta_sub(x[w], mx) * -fy + (y[w] - my) * fx))
+	# a line has a back only while the foes it fights stand ahead of its middle (over half a tile)
+	var ahead := ddx * fx + ddy * fy
+	squads.span[sq] = span if ahead > 0 and ahead * ahead > half2 else -1
+	# caught between two fires: its men fight foes ahead of its line (within REAR_NEAR) while a foe squad is on its
+	# back (above) or one of its men was lately struck from behind the line by such a squad (combat.gd strike sets
+	# rear_t too; a blow on a man's back before the squad has a front is his alone). Closed ranks face every way
+	# and are never caught so.
+	var two := 0
+	if squads.span[sq] >= 0 and FORM_T[squads.form[sq] * FT_N + FT_ALLR] == 0:
+		var fore := false
+		for w in squads.members[sq]:
+			if state[w] != AD.St.FIGHT:
+				continue
+			var v := target[w]
+			if v >= 0:
+				var dvx := Defs.wrap_delta_sub(x[v], x[w])
+				var dvy := y[v] - y[w]
+				var p := Defs.wrap_delta_sub(x[v], mx) * fx + (y[v] - my) * fy
+				fore = p > 0 and p * p > half2 and dvx * dvx + dvy * dvy <= AD.REAR_NEAR * AD.REAR_NEAR
+				if fore:
+					break
+		two = 1 if fore and now - squads.rear_t[sq] <= AD.FLANK_MEMORY else 0
+	if two != 0 and squads.flank[sq] == 0:
+		shock_squad(sq, AD.TWO_FIRES_SHOCK)     # the moment it finds foes on its back while pinned in front
+		_why("flanked", sq, AD.TWO_FIRES_SHOCK, "squad %d caught between two fires" % sq)
+	squads.flank[sq] = two
+
+## Is a foe at SUB (ax, ay) behind squad sq's line, for its member w? On w's far side from the squad's front,
+## behind the line's middle by over half a tile, and across the line within its width plus half a tile (round its
+## back, not round one end of it, nor ahead of a man who pushed past the enemy's line). False while the line has no
+## back (squads.span < 0: it has not met a foe, or the foes it fights are not ahead of it).
+func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
+	var sp: int = squads.span[sq]
+	if sp < 0:
+		return false
+	var fx: int = squads.front_x[sq]
+	var fy: int = squads.front_y[sq]
+	if Defs.wrap_delta_sub(ax, x[w]) * fx + (ay - y[w]) * fy >= 0:
+		return false
+	var px := Defs.wrap_delta_sub(ax, squads.mid_x[sq])
+	var py: int = ay - squads.mid_y[sq]
+	var half2 := (AD.SUB / 2) * (AD.SUB / 2) * (fx * fx + fy * fy)
+	var p := px * fx + py * fy
+	if p >= 0 or p * p <= half2:
+		return false
+	var c := absi(px * -fy + py * fx) - sp
+	return c <= 0 or c * c <= half2
+
+func tick(s) -> void:
+	if live == 0:
+		return
+	var t0 := Time.get_ticks_usec() if profile else 0
+	if s != null:
+		sim = s
+		now = s.tick
+		difficulty = s.difficulty
+		var night: bool = s.is_night()
+		var storm: bool = s.storm_t > 0
+		env_sight_pct = (AD.NIGHT_SIGHT_PCT if night else 100) * (AD.STORM_SIGHT_PCT if storm else 100) / 100
+		env_ranged_hit = (AD.NIGHT_HIT if night else 0) + (AD.STORM_HIT if storm else 0)
+	else:
+		now = clock
+	clock = now + 1
+	los.begin_tick()
+	var fm := 0
+	for g in AD.FACTION_MAX:
+		if fac_n[g] > 0:
+			fm |= 1 << g
+	if fm != _fmask:
+		# _foe depends only on which factions have rows: recomputed when that set changes
+		_fmask = fm
+		for f in AD.FACTION_MAX:
+			var any := 0
+			for g in AD.FACTION_MAX:
+				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+					any = 1
+					break
+			_foe[f] = any
+	if now % AD.LOD_TICKS == 0:
+		_classify()
+	if _lists_dirty:
+		_rebuild_lists()
+	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
+	var mph := now % AD.MORALE_TICKS
+	for i in _hot_n:
+		var u := _hot[i]
+		var st := state[u]
+		if st == AD.St.FREE:
+			continue
+		if u % AD.MORALE_TICKS == mph:
+			morale_tick(u, 1)
+			st = state[u]
+		if st == AD.St.ROUT:
+			# _think returns at once for a router; _act's ROUT case, inline (one already at its goal changes nothing)
+			if x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
+		if st == AD.St.DOWNED or st == AD.St.FREE:
+			continue
+		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
+			_think(u)
+			st = state[u]
+		# IDLE and GARRISON rows do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
+		if st == AD.St.FIGHT:
+			if stand[u] == 1 and ready[u] > now:
+				continue
+			_act(u, 1)
+		elif st == AD.St.MOVE:
+			# _act's MOVE case, inline
+			if _step(u, gx[u], gy[u], 1):
+				state[u] = AD.St.IDLE
+		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
+			_step(u, gx[u], gy[u], 1)
+	if _close.size() > 0:
+		_closing_tick()
+	_wide = true
+	var bucket: PackedInt32Array = _warm[now % AD.WARM_K]
+	var odd := (now / AD.WARM_K) & 1
+	for u in bucket:
+		var st := state[u]
+		if st == AD.St.FREE or lod[u] != AD.Lod.WARM:
+			continue
+		if (u & 1) == odd:
+			morale_tick(u, 1)
+			st = state[u]
+		if st == AD.St.DOWNED or st == AD.St.FREE:
+			continue
+		if st == AD.St.ROUT and x[u] == gx[u] and y[u] == gy[u]:
+			continue     # a router at its goal: _think returns at once and _act would change nothing
+		_think(u)
+		if state[u] != AD.St.IDLE:
+			_act(u, AD.WARM_K)
+	_wide = false
+	var sph := now % AD.MORALE_TICKS
+	for sq in range(sph, squads.n, AD.MORALE_TICKS):
+		if squads.alive[sq] != 0:
+			squads.second(sq, 1)
+			_squad_front(sq)
+			if orders != null:
+				orders.squad_second(self, sq)
+	if profile:
+		var dt_us := Time.get_ticks_usec() - t0
+		prof_ticks += 1
+		prof_sum_us += dt_us
+		if dt_us > prof_worst_us:
+			prof_worst_us = dt_us
+
+## Warm rows closing in (_act) run as hot rows for the rest of their window: think on the hot slice and act every
+## tick, exactly as the hot loop (the warm pass acted the window's first tick; morale stays on the warm step). A row
+## leaves on its own warm step (it thinks there and _act decides anew), or once it is down, freed or no longer WARM.
+func _closing_tick() -> void:
+	var b := now % AD.WARM_K
+	var ph := now & ((1 << AD.THINK_SHIFT) - 1)
+	var j := 0
+	for i in _close.size():
+		var u := _close[i]
+		var st := state[u]
+		if closing[u] == 0 or st == AD.St.FREE or st == AD.St.DOWNED or lod[u] != AD.Lod.WARM or u % AD.WARM_K == b:
+			closing[u] = 0
+			continue
+		_close[j] = u
+		j += 1
+		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
+			_think(u)
+			st = state[u]
+		if st == AD.St.IDLE or st == AD.St.GARRISON:
+			continue
+		if st == AD.St.FIGHT and stand[u] == 1 and ready[u] > now:
+			continue
+		if st == AD.St.ROUT or st == AD.St.MOVE:
+			if st == AD.St.MOVE:
+				if _step(u, gx[u], gy[u], 1):
+					state[u] = AD.St.IDLE
+			elif x[u] != gx[u] or y[u] != gy[u]:
+				_step(u, gx[u], gy[u], 1)
+			continue
+		_act(u, 1)
+	_close.resize(j)
+
+## Mark warm row u closing (the list stays ascending, so a loaded game acts the rows in the same order).
+func _set_closing(u: int) -> void:
+	closing[u] = 1
+	var i := _close.bsearch(u)
+	if i >= _close.size() or _close[i] != u:
+		_close.insert(i, u)
+
+func _rebuild_lists() -> void:
+	_lists_dirty = false
+	if _hot.size() < n:
+		_hot.resize(n)
+	_hot_n = 0
+	for b in AD.WARM_K:
+		_warm[b] = PackedInt32Array()
+	n_hot = 0
+	n_warm = 0
+	_close = PackedInt32Array()
+	for u in n:
+		if state[u] == AD.St.FREE:
+			continue
+		if closing[u] != 0:
+			_close.append(u)
+		if lod[u] == AD.Lod.HOT:
+			_hot[_hot_n] = u
+			_hot_n += 1
+			n_hot += 1
+		else:
+			var b: PackedInt32Array = _warm[u % AD.WARM_K]
+			b.append(u)
+			_warm[u % AD.WARM_K] = b
+			n_warm += 1
+
+## Once a second: which squads run at full detail. HOT = within HOT_RADIUS of a focus point, nearest
+## first, until HOT_MAX_UNITS; everything else WARM. No focus points (bare arena) = all HOT.
+func _classify() -> void:
+	var pts := PackedInt32Array()
+	if sim != null:
+		pts.append(sim.hero_x); pts.append(sim.hero_y)
+		if sim.colony != null:
+			pts.append(sim.colony.home.x * AD.SUB + AD.SUB / 2); pts.append(sim.colony.home.y * AD.SUB + AD.SUB / 2)
+	pts.append_array(focus)
+	var changed := false
+	var cand: Array = []
+	var want := PackedInt32Array()
+	var sn: int = squads.n
+	var s_alive: PackedInt32Array = squads.alive
+	var s_mem: Array = squads.members
+	want.resize(sn)
+	for sq in sn:
+		want[sq] = AD.Lod.HOT if lod_force < 0 else lod_force
+		if s_alive[sq] == 0 or lod_force >= 0 or pts.size() == 0:
+			continue
+		var m: PackedInt32Array = s_mem[sq]
+		if m.size() == 0:
+			continue
+		var a := m[0]
+		var sx := 0
+		var sy := 0
+		for w in m:
+			var ddx := x[w] - x[a]
+			if ddx > HALF_W or ddx <= -HALF_W:
+				ddx = Defs.wrap_delta_sub(x[w], x[a])
+			sx += ddx
+			sy += y[w] - y[a]
+		var cx := posmod(x[a] + sx / m.size(), Defs.WORLD_W_SUB)
+		var cy := y[a] + sy / m.size()
+		var best := 1 << 30
+		for i in range(0, pts.size(), 2):
+			var dx := absi(Defs.wrap_delta_sub(pts[i], cx))
+			var dy := absi(pts[i + 1] - cy)
+			var d := maxi(dx, dy) + (mini(dx, dy) * 106 >> 8)
+			if d < best:
+				best = d
+		if best <= AD.HOT_RADIUS:
+			cand.append([best, sq])
+		want[sq] = AD.Lod.WARM
+	if cand.size() > 0:
+		cand.sort()   # by distance, then squad id
+		var budget := AD.HOT_MAX_UNITS
+		for c in cand:
+			var sq: int = c[1]
+			var sz: int = (s_mem[sq] as PackedInt32Array).size()
+			if sz <= budget:
+				budget -= sz
+				want[sq] = AD.Lod.HOT
+	var s_lod: PackedInt32Array = squads.lod
+	for sq in sn:
+		if s_alive[sq] != 0 and s_lod[sq] != want[sq]:
+			s_lod[sq] = want[sq]
+			changed = true
+	squads.lod = s_lod
+	# rows follow their squad; unsquadded rows are HOT unless forced
+	for u in n:
+		if state[u] == AD.St.FREE:
+			continue
+		var sq := squad[u]
+		var l: int = s_lod[sq] if sq >= 0 else (lod_force if lod_force >= 0 else AD.Lod.HOT)
+		if lod[u] != l:
+			lod[u] = l
+			changed = true
+	if changed:
+		_lists_dirty = true
+
+# --- Think (every 8th tick per hot unit, every warm step) -------------------------------------------
+
+## Wavering (model 4.5): a man whose morale is under WAVER stops advancing and starts no new fight; he still
+## strikes or shoots what is already in his reach, and still obeys a retreat. Fixed-morale kinds never waver.
+func _wavers(u: int) -> bool:
+	return morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0
+
+func _think(u: int) -> void:
+	var st := state[u]
+	if st == AD.St.ROUT or st == AD.St.DOWNED or st == AD.St.FREE:
+		return
+	var sq := squad[u]
+	var op := AD.Op.ENGAGE
+	var stn := AD.Stance.AGGRESSIVE
+	if sq >= 0:
+		op = squads.op[sq]
+		stn = squads.stance[sq]
+	var v := target[u]
+	var lost := st == AD.St.FIGHT   # still fighting but its target fell or got away: look for the next one now
+	if v >= 0 and not _target_ok(u, v, op):
+		release_target(u)
+		stand[u] = 0
+		v = -1
+	elif v == -2 and not _hero_ok(u, sight[u] * 3 / 2):
+		target[u] = -1
+		stand[u] = 0
+		v = -1
+	var acq := 0
+	if stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
+		acq = sight[u] * env_sight_pct / 100
+		if op == AD.Op.HOLD:
+			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
+		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
+			acq = mini(acq, reach_of(u, 0) + 2 * AD.SUB)
+		if _wavers(u):
+			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
+	if op == AD.Op.ATTACK and sq >= 0:
+		var ot: int = squads.otarget[sq]
+		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and AD.hostile(faction[u], faction[ot]):
+			_set_target(u, ot)
+			v = ot
+	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
+	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
+	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
+	var scan := v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0))
+	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
+		var best := _pick(u, acq, sight[u] * env_sight_pct / 100)
+		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
+		if best != v and best != -1:
+			_set_target(u, best)
+			v = best
+	if v != -1:
+		state[u] = AD.St.FIGHT
+		if aware[u] < now + AD.AWARE_TICKS:
+			aware[u] = now + AD.AWARE_TICKS
+		if v >= 0 and slot[u] < 0 and brk[u] < 0 and (flags[u] & AD.F_RANGED) == 0:
+			_take_slot(u, v)
+		return
+	# no target: follow the squad order
+	stand[u] = 0
+	if (flags[u] & AD.F_FIXED) != 0:
+		state[u] = AD.St.IDLE
+		return
+	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not _wavers(u))):
+		_order_goal(u, sq)
+		var dx := gx[u] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(gx[u], x[u])
+		var dy := gy[u] - y[u]
+		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
+	else:
+		state[u] = AD.St.IDLE
+
+## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
+## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
+func _order_goal(u: int, sq: int) -> void:
+	var m: PackedInt32Array = squads.members[sq]
+	var idx := m.find(u)
+	var cnt := m.size()
+	var sp: int = FORM_T[squads.form[sq] * FT_N + FT_SPACING] * AD.SUB
+	var off := (idx - (cnt - 1) / 2) * sp
+	var ld: int = squads.leader[sq]
+	var ref := ld if ld >= 0 and is_live(ld) else u
+	var dx := Defs.wrap_delta_sub(squads.ox[sq], x[ref])
+	var dy: int = squads.oy[sq] - y[ref]
+	var px := 0
+	var py := 0
+	if absi(dx) >= absi(dy):
+		py = off
+	else:
+		px = off
+	gx[u] = posmod(squads.ox[sq] + px, Defs.WORLD_W_SUB)
+	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
+
+func _target_ok(u: int, v: int, op: int) -> bool:
+	if not is_live(v) or not AD.hostile(faction[u], faction[v]):
+		return false
+	if state[v] == AD.St.DOWNED and not _can_finish(u):
+		return false
+	var s := slot[u]
+	if s >= 0 and (mmask[v] & (1 << s)) == 0:
+		return false     # the row was reused or the slot was taken back
+	var dx := x[v] - x[u]
+	if dx > HALF_W or dx <= -HALF_W:
+		dx = Defs.wrap_delta_sub(x[v], x[u])
+	var dy := y[v] - y[u]
+	var d2 := dx * dx + dy * dy
+	if op != AD.Op.ATTACK:
+		var lim := sight[u] * 3 / 2
+		if d2 > lim * lim:
+			return false
+	if conc[v] != 0 and now - fired[v] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT * 4:
+		return false
+	return true
+
+func _can_finish(u: int) -> bool:
+	return difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)
+
+func _hero_ok(u: int, lim: int) -> bool:
+	if sim == null or not AD.hostile(faction[u], AD.Faction.PLAYER):
+		return false
+	if sim.hero_down > 0 or sim.hero_guard > 0:
+		return false
+	var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
+	var dy: int = sim.hero_y - y[u]
+	return dx * dx + dy * dy <= lim * lim
+
+func _set_target(u: int, v: int) -> void:
+	release_target(u)
+	target[u] = v
+	stand[u] = 0
+	stuck[u] = 0
+	gx[u] = x[u]     # in FIGHT, (gx, gy) != (x, y) is a waypoint (a wall opening) on the way to the target
+	gy[u] = y[u]
+
+## Best target within `acq` SUB: score = counter x threat x 1024 / (8 + distance in tiles), halved twice
+## for a melee target with every slot taken; doubled for a shooter whose enemy is already in melee reach.
+## Concealed enemies (forest, bush, crops; not fired for 5 s) are seen only within CONCEAL_DETECT.
+## Ties go to the lower id. Returns -1 none, -2 the hero.
+func _pick(u: int, acq: int, det: int) -> int:
+	if det < acq:
+		det = acq
+	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
+	var nxt: PackedInt32Array = spatial.fnxt
+	var sh: int = spatial.fshift
+	var msk: int = spatial.fmask
+	var bt: int = spatial.bits
+	var fbt: int = spatial.fbits
+	var rc := (det + (1 << sh) - 1) >> sh
+	var xu := x[u]
+	var yu := y[u]
+	var cx := xu >> sh
+	var cy := yu >> sh
+	var fx := xu - (cx << sh)     # u's offset inside its own cell (cells whose nearest edge is beyond det are skipped)
+	var fy := yu - (cy << sh)
+	var fu := faction[u]
+	# the hostile factions with rows in the hash: only their fine chains are walked (chain bases in _hb)
+	var hm: int = spatial.fpres & HOSM[fu]
+	var nh := 0
+	var g := 0
+	while hm != 0:
+		if (hm & 1) != 0:
+			_hb[nh] = g << fbt
+			nh += 1
+		hm >>= 1
+		g += 1
+	var cu := cls[u]
+	var crow := cu * AD.CLS_COUNT
+	var tu := target[u]
+	var ranged := (flags[u] & AD.F_RANGED) != 0
+	var fin := _can_finish(u)
+	var dn := -1 if fin else AD.St.DOWNED     # a downed enemy counts only for a finisher
+	var acq2 := acq * acq
+	var see2 := det * det
+	var det2 := AD.CONCEAL_DETECT * AD.CONCEAL_DETECT
+	var mr4 := MELEE_REACH * MELEE_REACH * 4
+	var best := -1
+	var best_s := -1
+	var seen := false
+	var walled: bool = los.walls != null and not ranged
+	var nc := 0
+	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
+	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
+	var mshift := 2 if ranged else 1
+	# away from the east-west seam x[w] - xu is the wrapped delta of every row within det (see morale_tick)
+	var seam := xu < det or xu >= Defs.WORLD_W_SUB - det
+	# rows nearest first (oy = 0, -1, 1, -2, 2, ...): the best score rises early, so more rows skip the flank and
+	# slot checks (the result does not depend on the order: ties go to the lower id)
+	for hk in nh:
+		var fb := _hb[hk]
+		for j in rc * 2 + 1:
+			var oy := (j + 1) >> 1
+			if (j & 1) != 0:
+				oy = -oy
+			var ey := 0
+			if oy > 0:
+				ey = (oy << sh) - fy
+			elif oy < 0:
+				ey = fy - ((oy + 1) << sh) + 1
+			ey *= ey
+			if ey > see2:
+				continue
+			var row := fb | (((cy + oy) & msk) << bt)
+			# the cells of this row that reach the disc form one run of ox: |near edge| <= s = isqrt(see2 - ey)
+			# (exact: see2 < 2^52, so the float root floors right)
+			var s := int(sqrt(float(see2 - ey)))
+			var hi := (s + fx) >> sh
+			if hi > rc:
+				hi = rc
+			var lo := ((s - fx - 1) >> sh) + 1
+			lo = -rc if lo > rc else -lo
+			for ox in range(lo, hi + 1):
+				var w := head[row | ((cx + ox) & msk)]
+				while w >= 0:
+					var sw := state[w]
+					if sw != dn:     # rows in the hash are never FREE (_die unlinks before free_row)
+						var dx := x[w] - xu
+						if seam and (dx > HALF_W or dx <= -HALF_W):
+							dx = Defs.wrap_delta_sub(x[w], xu)
+						var dy := y[w] - yu
+						var d2 := dx * dx + dy * dy
+						if d2 <= see2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
+							seen = true
+							if d2 <= acq2:
+								var adx := dx if dx >= 0 else -dx
+								var ady := dy if dy >= 0 else -dy
+								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
+								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
+									if sw == AD.St.DOWNED:
+										sc /= 8
+									elif stand[w] == 1 and target[w] != u:
+										# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+										var d8 := 0
+										if adx * 5 > ady * 12:
+											d8 = 0 if dx <= 0 else 4
+										elif ady * 5 > adx * 12:
+											d8 = 2 if dy <= 0 else 6
+										elif dx <= 0:
+											d8 = 1 if dy <= 0 else 7
+										else:
+											d8 = 3 if dy <= 0 else 5
+										var rel := (d8 - face[w]) & 7
+										if rel >= 3 and rel <= 5:
+											sc *= 2      # take the flank
+									if ranged:
+										if d2 <= mr4:
+											sc *= 2
+									elif w != tu:
+										var mm := mmask[w]
+										if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+											sc /= 4    # every melee slot on it taken (_slots_full)
+									if walled:
+										if _cw.size() <= nc:
+											_cw.resize(nc + 32)
+											_cs.resize(nc + 32)
+										_cw[nc] = w
+										_cs[nc] = sc
+										nc += 1
+									elif sc > best_s or (sc == best_s and w < best):
+										best_s = sc
+										best = w
+					w = nxt[w]
+	if walled and nc > 0:
+		best = _pick_walled(u, nc)
+	if seen and aware[u] < now + AD.AWARE_TICKS:
+		aware[u] = now + AD.AWARE_TICKS
+	if acq > 0 and _hero_ok(u, acq):
+		var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
+		var dy: int = sim.hero_y - y[u]
+		var sc := AD.counter(cu, AD.Cls.BLADE) * 3 * 1024 / (8 + (maxi(absi(dx), absi(dy)) >> 8))
+		if sc > best_s:
+			best = -2
+	return best
+
+var _cw := PackedInt32Array()     # _pick candidates (ids, scores) when walls exist; reused, never shrunk
+var _cs := PackedInt32Array()
+
+## With walls about, a melee unit prefers an enemy it can walk to in a straight line: the best raw scores are
+## checked lazily (highest first, ties to the lower id) and one behind a wall counts 1/8, so attackers press a
+## gate or breach (and queue there) instead of hacking at the wall beside it. Only a few lines are traced.
+func _pick_walled(u: int, nc: int) -> int:
+	var ux := x[u] >> 8
+	var uy := y[u] >> 8
+	var fu := faction[u]
+	var best := -1
+	var best_s := -1
+	for tries in 4:
+		var k := -1
+		for i in nc:
+			var w := _cw[i]
+			if _cs[i] >= 0 and (k < 0 or _cs[i] > _cs[k] or (_cs[i] == _cs[k] and w < _cw[k])):
+				k = i
+		if k < 0 or _cs[k] < best_s:
+			break
+		var w := _cw[k]
+		var sc := _cs[k]
+		_cs[k] = -1
+		var wx := x[w] >> 8
+		var wy := y[w] >> 8
+		var b: int = los.first_block(ux, uy, wx, wy, fu)
+		if b >= 0:
+			# blocked: still reachable when the block is a wall with an opening near from which the target is in a
+			# straight line (the unit slides along the wall to the opening)
+			var g := -1
+			if los.walls.blocks_move(b % Defs.WORLD_W, b / Defs.WORLD_W, fu):
+				g = _gap_tile(b, fu)
+			var via: bool = g == -2 or (g >= 0 and los.first_block(g % Defs.WORLD_W, g / Defs.WORLD_W, wx, wy, fu) < 0)
+			if not via:
+				sc /= 8
+		if sc > best_s or (sc == best_s and w < best):
+			best_s = sc
+			best = w
+	return best
+
+func _slots_full(v: int) -> bool:
+	var m := mmask[v]
+	var c := 0
+	while m != 0:
+		m &= m - 1
+		c += 1
+	return c >= slots[v]
+
+## Take the free melee slot around v nearest to u whose tile u can stand on and reach in a straight line
+## (walls, terrain, buildings). A chokepoint therefore limits how many fight at once: the rest wait. If NO
+## slot of v is reachable at all (v is walled in), u breaks the first wall piece on the line to v.
+func _take_slot(u: int, v: int) -> void:
+	var full := _slots_full(v)
+	var walled: bool = los.walls != null
+	if full and not walled:
+		return     # no slot to take, and only walls make the count of reachable slots below matter
+	var d0 := Los.dir8(Defs.wrap_delta_sub(x[u], x[v]), y[u] - y[v])
+	var vx := x[v] >> 8
+	var vy := y[v] >> 8
+	var ux := x[u] >> 8
+	var uy := y[u] >> 8
+	var reachable := 0
+	for k in 8:
+		var off := (k + 1) / 2 * (1 if (k & 1) == 1 else -1)
+		var s := (d0 + off) & 7
+		var sx: int = vx + Los.DX8[s]
+		var sy: int = vy + Los.DY8[s]
+		if not los.walkable(sx, sy, faction[u]):
+			continue
+		if walled and los.first_block(ux, uy, sx, sy, faction[u]) >= 0:
+			continue
+		reachable += 1
+		if full or (mmask[v] & (1 << s)) != 0:
+			continue
+		mmask[v] |= 1 << s
+		slot[u] = s
+		return
+	if reachable == 0 and walled:
+		var b: int = los.first_block(ux, uy, vx, vy, faction[u])
+		if b >= 0 and los.walls.blocks_move(b % Defs.WORLD_W, b / Defs.WORLD_W, faction[u]):
+			var g := _gap_tile(b, faction[u])
+			if g >= 0:
+				# an opening in this wall is close: head for it (gx, gy is the fight waypoint) and take a slot once
+				# one is in a straight line; a lone piece (-2) is simply walked round
+				gx[u] = (g % Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+				gy[u] = (g / Defs.WORLD_W) * AD.SUB + AD.SUB / 2
+			elif g == -1:
+				brk[u] = b
+				stand[u] = 0
+
+## Does the wall run through tile key b have an opening (gate, gap, breach, its end) within GAP_SCAN tiles along
+## the run? Pieces next to b on x make the run horizontal, on y vertical (both for a corner); a lone piece is
+## walked round. Terrain that blocks (water, mountain) ends the search that way.
+func _gap_near(b: int, fac: int) -> bool:
+	return _gap_tile(b, fac) != -1
+
+## The opening of _gap_near as a tile key (nearest first; +x, -x, +y, -y at equal distance), -2 for a lone piece
+## (walk round it), -1 none.
+func _gap_tile(b: int, fac: int) -> int:
+	var w = los.walls
+	var bx := b % Defs.WORLD_W
+	var by := b / Defs.WORLD_W
+	var hor: bool = w.piece_at(bx - 1, by) >= 0 or w.piece_at(bx + 1, by) >= 0
+	var ver: bool = w.piece_at(bx, by - 1) >= 0 or w.piece_at(bx, by + 1) >= 0
+	if not hor and not ver:
+		return -2
+	var live := 15   # bit k: direction k still scanning
+	if not hor:
+		live &= 12
+	if not ver:
+		live &= 3
+	for d in range(1, AD.GAP_SCAN + 1):
+		for k in 4:
+			if (live & (1 << k)) == 0:
+				continue
+			var tx := bx + (d if k == 0 else (-d if k == 1 else 0))
+			var ty := by + (d if k == 2 else (-d if k == 3 else 0))
+			if w.piece_at(tx, ty) >= 0 and w.blocks_move(tx, ty, fac):
+				continue
+			if los.walkable(tx, ty, fac):
+				return Defs.tkey(tx, ty)
+			live &= ~(1 << k)
+	return -1
+
+# --- Act (every tick hot, dt = WARM_K warm) -----------------------------------------------------------
+
+func _act(u: int, dt: int) -> void:
+	var st := state[u]
+	if st == AD.St.FIGHT:
+		var v := target[u]
+		if v == -2:
+			_act_hero(u, dt)
+			return
+		if v < 0 or state[v] == AD.St.FREE:
+			stand[u] = 0
+			return
+		var wav := _wavers(u)
+		if brk[u] >= 0:
+			if wav:
+				brk[u] = -1     # wavering: no more hacking at the wall in its way
+				stuck[u] = 0
+				return
+			_act_break(u, dt)
+			return
+		var dx := x[v] - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(x[v], x[u])
+		var dy := y[v] - y[u]
+		var d2 := dx * dx + dy * dy
+		var fl := flags[u]
+		var fallback := false
+		var reach := rng[u]
+		var melee := (fl & AD.F_RANGED) == 0
+		if not melee:
+			if d2 <= MELEE_REACH * MELEE_REACH or (ammomax[u] > 0 and ammo[u] <= 0):
+				fallback = true
+				reach = MELEE_REACH
+			else:
+				reach = reach_of(u, elev[v])
+		var can := d2 <= reach * reach
+		var hs := squad[u]
+		var holds: bool = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)   # wavering men hold where they stand
+		if can and melee and reach < AD.SECOND_RANK_REACH:
+			if slot[u] < 0:
+				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
+			elif not holds and stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)):
+				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
+		if can and not melee and not fallback and not _los_now(u, v):
+			can = false
+		if can:
+			_strikes(u, v, d2, fallback, dt)
+			return
+		if dt > 1:
+			# warm, can't strike yet but within one window's walk of v (or of the press round it): the rest of the window
+			# runs hot (_closing_tick), so contact starts and the first blow lands on the tick a hot unit's would (a
+			# whole-window step let it take its slot tile and strike at the window's start, up to WARM_K - 1 ticks early)
+			var near := maxi(reach, WAIT_DIST) + spe[u] * dt
+			if d2 <= near * near:
+				_set_closing(u)
+				dt = 1
+		stand[u] = 0
+		if (fl & AD.F_FIXED) != 0:
+			return
+		if holds:
+			return        # holding ground: never step out of position toward a target (re-picks one in reach)
+		var tx := x[v]
+		var ty := y[v]
+		if melee:
+			var s := slot[u]
+			if s >= 0:
+				tx = posmod(tx + Los.DX8[s] * AD.SUB, Defs.WORLD_W_SUB)
+				ty += Los.DY8[s] * AD.SUB
+			elif gx[u] != x[u] or gy[u] != y[u]:
+				tx = gx[u]    # no slot yet: first to the wall opening on the way
+				ty = gy[u]
+			elif reach < AD.SECOND_RANK_REACH and d2 <= WAIT_DIST * WAIT_DIST and (POP8[mmask[v]] if mmask[v] < 256 else _popcount(mmask[v])) >= slots[v]:
+				return    # every slot taken: wait out of the press (spears step up and strike over a friend instead)
+		if not _step(u, tx, ty, dt) and stuck[u] >= AD.STUCK_TICKS:
+			_unstick(u, v)
+	elif st == AD.St.MOVE or st == AD.St.ROUT:
+		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
+			state[u] = AD.St.IDLE
+
+## u strikes v for every cooldown that ends inside this act's window [now, now + dt) (hot: dt = 1).
+func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
+	stand[u] = 1
+	var guard := 0
+	while ready[u] < now + dt and target[u] == v and state[v] != AD.St.FREE:
+		if state[v] == AD.St.DOWNED and not _can_finish(u):
+			break
+		strike(u, v, d2, fallback)
+		guard += 1
+		if guard >= 8:
+			break
+
+## Warm only: walk toward (tx, ty) one tick at a time until within r of it, as a hot unit would; returns the
+## tick offset (1..dt) it got there, 0 when it did not this window.
+func _walk_in(u: int, tx: int, ty: int, r: int, dt: int) -> int:
+	for i in dt:
+		var arrived := _step(u, tx, ty, 1)
+		var dx := Defs.wrap_delta_sub(tx, x[u])
+		var dy := ty - y[u]
+		if dx * dx + dy * dy <= r * r:
+			return i + 1
+		if stuck[u] > 0:
+			stuck[u] += dt - i - 1
+			break
+		if arrived:
+			break
+	return 0
+
+## Line of sight to v, cached per (own tile, target tile) pair; recomputed only when either tile changed.
+func _los_now(u: int, v: int) -> bool:
+	if los_a[u] == tk[u] and los_b[u] == tk[v]:
+		return los_ok[u] == 1
+	var ok: bool = los.line(x[u] >> 8, y[u] >> 8, x[v] >> 8, y[v] >> 8, elev[u] > 0)
+	los_a[u] = tk[u]
+	los_b[u] = tk[v]
+	los_ok[u] = 1 if ok else 0
+	return ok
+
+func _act_hero(u: int, dt: int) -> void:
+	if sim == null:
+		target[u] = -1
+		return
+	var dx := Defs.wrap_delta_sub(sim.hero_x, x[u])
+	var dy: int = sim.hero_y - y[u]
+	var reach := maxi(rng[u], MELEE_REACH)
+	if dx * dx + dy * dy <= reach * reach:
+		stand[u] = 1
+		if ready[u] < now + dt:
+			strike_hero(u)
+		return
+	stand[u] = 0
+	var near := reach + spe[u] * dt
+	if dt == 1 or dx * dx + dy * dy > near * near:
+		_step(u, sim.hero_x, sim.hero_y, dt)
+		return
+	var k := _walk_in(u, sim.hero_x, sim.hero_y, reach, dt)
+	if k > 0 and k < dt:
+		stand[u] = 1
+		if ready[u] < now + k:
+			ready[u] = now + k
+		if ready[u] < now + dt:
+			strike_hero(u)
+
+## Breaking a wall piece in the way (melee units blocked for STUCK_TICKS by a hostile wall).
+func _act_break(u: int, dt: int) -> void:
+	var w = los.walls
+	var bk := brk[u]
+	var bx := bk % Defs.WORLD_W
+	var by := bk / Defs.WORLD_W
+	if w == null or not w.blocks_move(bx, by, faction[u]):
+		brk[u] = -1
+		stuck[u] = 0
+		return
+	var px := bx * AD.SUB + AD.SUB / 2
+	var py := by * AD.SUB + AD.SUB / 2
+	var dx := Defs.wrap_delta_sub(px, x[u])
+	var dy := py - y[u]
+	var r := maxi(rng[u], MELEE_REACH) + AD.SUB / 2
+	if dx * dx + dy * dy > r * r:
+		stand[u] = 0
+		var near := r + spe[u] * dt
+		if dt == 1 or dx * dx + dy * dy > near * near:
+			_step(u, px, py, dt)
+			return
+		var k := _walk_in(u, px, py, r, dt)
+		if k == 0 or k >= dt:
+			return
+		if ready[u] < now + k:
+			ready[u] = now + k
+	stand[u] = 1
+	var guard := 0
+	while ready[u] < now + dt and guard < 8:
+		strike_wall(u, bx, by)
+		guard += 1
+
+## Blocked for STUCK_TICKS: a hostile wall piece ahead gets broken (enemies break walls); otherwise give
+## the slot back and pick again next think.
+func _unstick(u: int, v: int) -> void:
+	stuck[u] = 0
+	# the way is blocked by a man within reach (a guard plugging a gap): cut through him instead of waiting
+	var r := maxi(rng[u], MELEE_REACH)
+	var e := _pick(u, r, r)
+	if e >= 0 and e != v:
+		_set_target(u, e)
+		_take_slot(u, e)
+		return
+	var w = los.walls
+	if w != null:
+		var d := Los.dir8(Defs.wrap_delta_sub(x[v], x[u]), y[v] - y[u])
+		for k in 3:
+			var dd: int = (d + (0 if k == 0 else (1 if k == 1 else 7))) & 7
+			var ax: int = (x[u] >> 8) + Los.DX8[dd]
+			var ay: int = (y[u] >> 8) + Los.DY8[dd]
+			if w.blocks_move(ax, ay, faction[u]):
+				if _gap_near(Defs.tkey(ax, ay), faction[u]):
+					break      # an opening is close: queue for it instead of hacking at the wall
+				brk[u] = Defs.tkey(ax, ay)
+				stand[u] = 0
+				return
+	var s := slot[u]
+	if s >= 0 and v >= 0:
+		mmask[v] &= ~(1 << s)
+		slot[u] = -1
+	wait_t[u] = now
+
+## Move u toward SUB (tx, ty) for dt ticks at its effective speed, tile by tile (walls, terrain, buildings
+## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
+func _step(u: int, tx: int, ty: int, dt: int) -> bool:
+	var budget := spe[u] * dt
+	if budget <= 0:
+		return false
+	var moved := 0
+	var arrived := false
+	var ptx := posmod(tx, Defs.WORLD_W_SUB)
+	while budget > 0:
+		var dx := tx - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(tx, x[u])
+		var dy := ty - y[u]
+		var adx := dx if dx >= 0 else -dx
+		var ady := dy if dy >= 0 else -dy
+		if adx == 0 and ady == 0:
+			arrived = true
+			break
+		var dist := (adx if adx > ady else ady) + ((ady if adx > ady else adx) * 106 >> 8)
+		var s := budget if budget < 192 else 192
+		var nx: int
+		var ny: int
+		var ox0 := x[u]
+		var oy0 := y[u]
+		if dist <= s:
+			nx = tx
+			ny = ty
+			s = dist
+		else:
+			nx = ox0 + dx * s / dist
+			ny = oy0 + dy * s / dist
+		budget -= s
+		var pnx := nx if nx >= 0 and nx < Defs.WORLD_W_SUB else posmod(nx, Defs.WORLD_W_SUB)
+		if ny >= 0 and ny < Defs.WORLD_H_SUB and (pnx >> 8) == (ox0 >> 8) and (ny >> 8) == (oy0 >> 8):
+			x[u] = pnx      # _enter's same-tile case, inline
+			y[u] = ny
+			moved += s
+		elif _enter(u, nx, ny):
+			moved += s
+		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _enter(u, nx, oy0):
+			moved += s
+		elif ny != oy0 and _enter(u, ox0, ny):
+			moved += s
+		else:
+			stuck[u] += dt
+			break
+		if x[u] == ptx and y[u] == ty:
+			arrived = true
+			break
+	if moved > 0:
+		mvt[u] += dt if dt == 1 else mini(dt, (moved + spe[u] - 1) / spe[u])   # warm: the ticks it really walked
+		run[u] += moved
+		stuck[u] = 0
+		if not arrived:
+			# face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u]), inline
+			var fdx := tx - x[u]
+			if fdx > HALF_W or fdx <= -HALF_W:
+				fdx = Defs.wrap_delta_sub(tx, x[u])
+			var fdy := ty - y[u]
+			var fax := fdx if fdx >= 0 else -fdx
+			var fay := fdy if fdy >= 0 else -fdy
+			if fax * 5 > fay * 12:
+				face[u] = 0 if fdx >= 0 else 4
+			elif fay * 5 > fax * 12:
+				face[u] = 2 if fdy >= 0 else 6
+			elif fdx >= 0:
+				face[u] = 1 if fdy >= 0 else 7
+			else:
+				face[u] = 3 if fdy >= 0 else 5
+	return arrived
+
+## Put u at SUB (nx, ny) if it may stand there. Tile changes check terrain, buildings, walls and enemy-held
+## tiles, then refresh the cached tile, elevation, concealment, occupancy and hash cell.
+func _enter(u: int, nx: int, ny: int) -> bool:
+	nx = posmod(nx, Defs.WORLD_W_SUB)
+	if ny < 0 or ny >= Defs.WORLD_H_SUB:
+		return false
+	var ntx := nx >> 8
+	var nty := ny >> 8
+	if ntx == x[u] >> 8 and nty == y[u] >> 8:
+		x[u] = nx
+		y[u] = ny
+		return true
+	var f := faction[u]
+	# enemy-held tile first (the common refusal in a press; every check here is a pure read, so the order
+	# does not change the answer)
+	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)
+	var o: int = occ.get(nk, 0)
+	if o != 0:
+		if (o >> 16) != f + 1:
+			return false
+		if _narrow(ntx, nty, f) and state[u] != AD.St.ROUT and (state[u] == AD.St.FIGHT or stuck[u] < AD.GAP_SQUEEZE):
+			return false     # a 1-tile gap holds one man: the rest queue (routers push through; a marcher stuck
+			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
+	if not los.walkable(ntx, nty, f):
+		return false
+	var otx := x[u] >> 8
+	var oty := y[u] >> 8
+	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
+		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
+	_occ_dec(tk[u])
+	_occ_inc(nk, f)
+	x[u] = nx
+	y[u] = ny
+	tk[u] = nk
+	elev[u] = los.elev(ntx, nty)
+	conc[u] = los.conceal(ntx, nty)
+	spatial.move(u, nx, ny)
+	return true
+
+## A 1-tile gap for `fac`: blocked (wall, terrain, building) on both sides along x or along y. One fighting man
+## fills it (_enter), so a gap in a wall really is held by whoever stands in it.
+func _narrow(tx: int, ty: int, fac: int) -> bool:
+	if not los.walkable(tx - 1, ty, fac) and not los.walkable(tx + 1, ty, fac):
+		return true
+	return not los.walkable(tx, ty - 1, fac) and not los.walkable(tx, ty + 1, fac)
+
+# --- Adapters ----------------------------------------------------------------------------------------
+
+## External damage (hero swings, traps, fire): same no-one-shot cap, then the normal down/death rules.
+func damage(u: int, milli: int, by: int = -1) -> void:
+	if not is_live(u) or state[u] == AD.St.DOWNED or milli <= 0:
+		return
+	hp[u] -= mini(milli, hpmax[u] * AD.HIT_CAP_PCT / 100)
+	aware[u] = now + AD.AWARE_TICKS
+	if hp[u] <= 0:
+		_down(u, by)
+
+## The hostile-to-player unit nearest SUB (px, py) within `reach` SUB, for the hero's attack; -1 none.
+func hero_target(px: int, py: int, reach: int) -> int:
+	var cnt: int = spatial.query(px, py, 1, _pbuf)
+	var best := -1
+	var bd := reach * reach + 1
+	for i in cnt:
+		var w := _pbuf[i]
+		if state[w] == AD.St.FREE or state[w] == AD.St.DOWNED or not AD.hostile(AD.Faction.PLAYER, faction[w]):
+			continue
+		var dx := Defs.wrap_delta_sub(x[w], px)
+		var dy := y[w] - py
+		var d := dx * dx + dy * dy
+		if d < bd or (d == bd and w < best):
+			bd = d
+			best = w
+	return best
+
+## Lanchester power of a faction's standing units in a tile rect (model 6.1): (sum isqrt(hp x dps10))^2 / 10000.
+func power(fac: int, r: Rect2i) -> int:
+	var s := 0
+	for u in alive_in_rect(r):
+		if faction[u] == fac and state[u] != AD.St.DOWNED:
+			s += AD.isqrt((hp[u] / AD.MILLI) * dmg[u] * 300 / maxi(1, cdmax[u]))
+	return s * s / 10000
+
+## Recent causes for a squad (morale breaks, ambushes, leader deaths, losses), newest last.
+func why(sq: int) -> Array:
+	var out: Array = []
+	for e in log_why:
+		if int(e.sq) == sq:
+			out.append({"cause": e.cause, "bp": e.bp, "evidence": e.evidence})
+	return out
+
+## UI summary (the view calls it about 4 times a second; unit arrays may be read directly, read-only).
+func snapshot() -> Dictionary:
+	var sqs: Array = []
+	for sq in squads.n:
+		if squads.alive[sq] == 0:
+			continue
+		var m: PackedInt32Array = squads.members[sq]
+		var up := 0
+		var mor := 0
+		for w in m:
+			if state[w] != AD.St.DOWNED:
+				up += 1
+				mor += morale[w]
+		sqs.append({"id": sq, "faction": squads.faction[sq], "n": m.size(), "up": up,
+			"morale": mor / maxi(1, up), "lod": squads.lod[sq], "op": AD.OP_NAMES[squads.op[sq]],
+			"leader": squads.leader[sq]})
+	return {"live": live, "hot": n_hot, "warm": n_warm, "squads": sqs, "fx_head": fx_head}
+
+# --- Commands ----------------------------------------------------------------------------------------
+
+## Apply an army command (validated by commands_army.gd). Returns "" or the refusal reason.
+func apply_command(cmd: Dictionary) -> String:
+	const CA = preload("res://sim/army/commands_army.gd")
+	var e: String = CA.validate(cmd)
+	if e != "":
+		return e
+	match String(cmd.type):
+		"army_order":
+			var opn := AD.OP_NAMES.find(String(cmd.op))
+			var stop := String(cmd.op) == "stop"
+			for s in cmd.get("squads", []):
+				var sq := int(s)
+				if not squads.is_live(sq):
+					continue
+				set_order(sq, AD.Op.IDLE if stop else opn, int(cmd.get("x", -1)), int(cmd.get("y", -1)), int(cmd.get("target", -1)))
+		"army_focus":
+			focus = PackedInt32Array()
+			var pts: Array = cmd.get("points", [])
+			for i in mini(AD.FOCUS_MAX, pts.size()):
+				focus.append(int(pts[i][0]) * AD.SUB + AD.SUB / 2)
+				focus.append(int(pts[i][1]) * AD.SUB + AD.SUB / 2)
+		"squad_set":
+			var sq := int(cmd.sq)
+			if not squads.is_live(sq):
+				return "no such squad"
+			match String(cmd.key):
+				"formation":
+					squads.form[sq] = clampi(int(cmd.value), 0, AD.FORMS.size() - 1)
+				"stance":
+					squads.stance[sq] = clampi(int(cmd.value), 0, 2)
+				"rally":
+					var p: Array = cmd.value
+					squads.rally_x[sq] = int(p[0]) * AD.SUB + AD.SUB / 2 if int(p[0]) >= 0 else -1
+					squads.rally_y[sq] = int(p[1]) * AD.SUB + AD.SUB / 2 if int(p[0]) >= 0 else -1
+		"army_spawn":
+			var sq := int(cmd.get("squad", -1))
+			if sq == -2:
+				sq = squads.create(int(cmd.faction))
+			for i in int(cmd.get("n", 1)):
+				spawn(String(cmd.kind), int(cmd.faction), int(cmd.x) * AD.SUB + AD.SUB / 2 + (i % 4) * AD.SUB,
+					int(cmd.y) * AD.SUB + AD.SUB / 2 + (i / 4) * AD.SUB, sq)
+	return ""
+
+## Squad order (tile coords x, y; -1 = none). Lane A2 wraps this with queues, patrols and formations.
+func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
+	squads.op[sq] = op
+	squads.ox[sq] = tx * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
+	squads.oy[sq] = ty * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
+	squads.otarget[sq] = tgt
+	for u in squads.members[sq]:
+		if state[u] == AD.St.DOWNED or state[u] == AD.St.ROUT:
+			continue
+		if op == AD.Op.RETREAT or op == AD.Op.MOVE or op == AD.Op.IDLE:
+			if op != AD.Op.MOVE or squads.stance[sq] != AD.Stance.AGGRESSIVE:
+				release_target(u)
+				stand[u] = 0
+		wait_t[u] = -1      # a new order: every member looks round at its next think (not at its scan phase)
+		if target[u] == -1:
+			state[u] = AD.St.IDLE
+			if squads.ox[sq] >= 0 and op != AD.Op.IDLE and op != AD.Op.HOLD:
+				_order_goal(u, sq)
+				state[u] = AD.St.MOVE
+
+# --- Save / hash --------------------------------------------------------------------------------------
+
+func to_dict() -> Dictionary:
+	return {"v": 1, "clock": clock, "rows": rows_to_dict(), "squads": squads.to_dict(), "focus": Array(focus),
+		"hero_frac": hero_frac, "lod_force": lod_force}
+
+func from_dict(d: Dictionary) -> void:
+	clock = int(d.get("clock", 0))
+	rows_from_dict(d.get("rows", {}))
+	squads.from_dict(d.get("squads", {}))
+	focus = PackedInt32Array()
+	for v in d.get("focus", []):
+		focus.append(int(v))
+	hero_frac = int(d.get("hero_frac", 0))
+	lod_force = int(d.get("lod_force", -1))
+	_rebuild_derived()
+
+## Derived data (never saved): spatial hash, occupancy, LOD lists.
+func _rebuild_derived() -> void:
+	spatial.clear()
+	spatial.ensure(maxi(n, 1))
+	occ.clear()
+	fac_n.fill(0)
+	for u in n:
+		if state[u] == AD.St.FREE:
+			continue
+		fac_n[faction[u]] += 1
+		spatial.insert(u, x[u], y[u], faction[u])
+		if state[u] != AD.St.DOWNED:
+			_occ_inc(tk[u], faction[u])
+	_lists_dirty = true
+
+func canonical() -> PackedInt32Array:
+	var out := rows_canonical()
+	out.append_array(squads.canonical())
+	out.append(clock)
+	out.append(hero_frac)
+	out.append(lod_force)
+	out.append_array(focus)
+	return out
+
+# --- Cold battles (lane A4) ----------------------------------------------------------------------------
+
+## Expected damage per second (milli-hp) that a group `att` deals to a group `def`, folding composition,
+## counters, armour, terrain and position the same way a hot strike does. Groups are Dictionaries
+## {kind: count} plus optional "elev", "cover", "rear", "ambush", "ammo_pct", "fatigue", "hungry".
+## Lane A4's abstract (no unit rows) battles call this each Lanchester step; WARM covers everything with rows.
+static func side_dps(att: Dictionary, def: Dictionary, night_hit: int) -> int:
+	var total_def := 0
+	for k in def:
+		if typeof(k) == TYPE_STRING and AD.kind_index(k) >= 0:
+			total_def += int(def[k])
+	if total_def == 0:
+		return 0
+	var out := 0
+	var de := int(att.get("elev", 0)) - int(def.get("elev", 0))
+	for ka in att:
+		if typeof(ka) != TYPE_STRING or AD.kind_index(ka) < 0:
+			continue
+		var ra: Dictionary = AD.UNITS[AD.kind_index(ka)]
+		var na := int(att[ka])
+		var ranged := (int(ra.flags) & AD.F_RANGED) != 0
+		for kd in def:
+			if typeof(kd) != TYPE_STRING or AD.kind_index(kd) < 0:
+				continue
+			var rd: Dictionary = AD.UNITS[AD.kind_index(kd)]
+			var hit := int(ra.hit) - int(att.get("fatigue", 0)) * AD.FATIGUE_HIT / AD.FATIGUE_MAX
+			var mult := 1000
+			if ranged:
+				hit += de * AD.ELEV_HIT - int(def.get("cover", 0)) - night_hit
+			elif de < 0:
+				for i in -de:
+					mult = mult * AD.ELEV_MELEE_PCT / 100
+			if int(att.get("rear", 0)) != 0:
+				hit += AD.REAR_HIT
+			if int(att.get("ambush", 0)) != 0:
+				hit += AD.AMBUSH_HIT
+			hit = clampi(hit, AD.HIT_MIN, AD.HIT_MAX)
+			var q := damage_q(int(ra.dmg) * AD.MILLI, hit, AD.counter(int(ra.cls), int(rd.cls)), int(rd.arm) - int(ra.pen), mult, int(rd.hp) * AD.MILLI)
+			var per_s := (q >> AD.FRAC_BITS) * AD.TPS / int(ra.cd)
+			if ranged:
+				per_s = per_s * int(att.get("ammo_pct", 100)) / 100
+			out += per_s * na * int(def[kd]) / total_def
+	return out

@@ -64,12 +64,12 @@ const TAG_COUNT := 35
 enum Cause { NONE, DEMAND_UP, DEMAND_DOWN, SHORTAGE, GLUT, INPUT_COST, WAGE_COST, RATE, TAX, GOV_SPEND, GOV_CUT,
 	CREDIT_TIGHT, CREDIT_EASY, FIRE, STORM, RAID, DEPLETION, TECH, POP_GROWTH, POP_DECLINE, TRADE, BANKRUPTCY,
 	COMPETITION, POLICY, CHARTER, CONTRACT, EARNINGS, CONTROL, POWER, MIGRATION, PLAYER, SUBSISTENCE, OFFICIAL,
-	CORRUPTION }
+	CORRUPTION, SENTIMENT }
 const CAUSE_IDS := ["none", "demand_up", "demand_down", "shortage", "glut", "input_cost", "wage_cost", "rate", "tax",
 	"gov_spend", "gov_cut", "credit_tight", "credit_easy", "fire", "storm", "raid", "depletion", "tech", "pop_growth",
 	"pop_decline", "trade", "bankruptcy", "competition", "policy", "charter", "contract", "earnings", "control",
-	"power", "migration", "player", "subsistence", "official", "corruption"]
-const CAUSE_COUNT := 34
+	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment"]
+const CAUSE_COUNT := 35                 # labour / households / stats weekly tallies are sized by it (old saves shift)
 
 ## News / cause-log record kinds (ECON_CONTRACT 8.1).
 enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOTHBALL, FIRM_DISTRESS, FIRM_BANKRUPT,

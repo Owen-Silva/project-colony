@@ -122,6 +122,13 @@ const GLYPHS := {
 	"~": "...../...../...../.##.#/#.##.",
 }
 
+## Beyond ASCII, drawn but kept out of GLYPHS (world names still fold to GLYPHS, test_uifix2). Lane music: the
+## in-game music credit names "écrivain" and uses a middle dot.
+const EXTRA := {
+	"é": "...#./..#../.###./#...#/#####/#..../.###.",
+	"·": "././././#",
+}
+
 static var _plain: FontFile = null
 static var _outlined: FontFile = null
 static var _bitmaps := {}   # char -> Image (white glyph, SIZE rows tall, ASCENT rows above baseline)
@@ -145,7 +152,7 @@ static func size_for(ui_scale: int, k: int = 1) -> int:
 static func glyph(ch: String) -> Image:
 	if _bitmaps.has(ch):
 		return _bitmaps[ch]
-	var src: String = GLYPHS.get(ch, GLYPHS["?"])
+	var src: String = GLYPHS.get(ch, EXTRA.get(ch, GLYPHS["?"]))
 	var rows := src.split("/", true)
 	var w := 0
 	for r in rows:
@@ -186,6 +193,13 @@ static func outlined_glyph(g: Image, ink: Color = P.INK) -> Image:
 				im.set_pixel(x + 1, y + 1, Color.WHITE)
 	return im
 
+## Every code point the font draws: printable ASCII plus EXTRA.
+static func _codes() -> Array:
+	var out: Array = range(32, 127)
+	for k in EXTRA:
+		out.append(String(k).unicode_at(0))
+	return out
+
 static func _build(outlined: bool) -> FontFile:
 	var f := FontFile.new()
 	f.fixed_size = SIZE
@@ -201,7 +215,7 @@ static func _build(outlined: bool) -> FontFile:
 	# Lay every glyph out in one strip texture.
 	var ims := {}
 	var total_w := 1
-	for code in range(32, 127):
+	for code in _codes():
 		var ch := String.chr(code)
 		var g := glyph(ch)
 		var im := outlined_glyph(g) if outlined else g
@@ -210,7 +224,7 @@ static func _build(outlined: bool) -> FontFile:
 	var atlas_h := SIZE + 3 * pad + 2
 	var atlas := Image.create_empty(total_w, atlas_h, false, Image.FORMAT_RGBA8)
 	var x := 1
-	for code in range(32, 127):
+	for code in _codes():
 		var im: Image = ims[code]
 		var gw := im.get_width()
 		var gh := im.get_height()

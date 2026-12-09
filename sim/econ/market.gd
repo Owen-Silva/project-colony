@@ -251,13 +251,19 @@ func clear_b2b_hour(_h: int) -> void:
 		var buyers := PackedInt64Array()
 		var qty := PackedInt64Array()
 		var cats := PackedInt64Array()
+		var held := {}                       # I2: cash already promised by this buyer's earlier bids for g
 		for k in range(lo, hi):
 			var i: int = ord[k]
 			# Bidders sorted by account (ties keep queue order): proportional rationing favours the lower id.
 			var acct: int = queue[i + 1]
 			var want: int = queue[i + 2]
 			if acct != DE.ACC_GOV and acct != DE.ACC_FOREIGN and p > 0:      # _afford with the ledger cached
-				want = clampi(led.bal(acct) / p, 0, want)
+				# Two bids of one buyer for one good (inputs + an expansion's materials) share its cash: each was
+				# capped at the whole balance, so one clear could sell it twice what it had (I2, hostile_3 s3 h462).
+				var h0: int = int(held.get(acct, 0)) if hi - lo > 1 else 0
+				want = clampi((led.bal(acct) - h0) / p, 0, want)
+				if hi - lo > 1:
+					held[acct] = h0 + want * p
 			var n := buyers.size()
 			var at := n
 			while at > 0 and buyers[at - 1] > acct:

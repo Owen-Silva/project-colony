@@ -103,45 +103,31 @@ static func build(s, seed: int) -> void:
 # --- Shared helpers --------------------------------------------------------------------------------
 
 ## icons/industry _layer at an offset: paste src's opaque pixels over dst at (ox, oy) with INK_SOFT
-## seams where src's silhouette meets art already on dst (on the raw bytes, same pixels as _layer).
+## seams where src's silhouette meets art already on dst. Native image ops instead of a GDScript pixel
+## loop (about 3x cheaper; the hauling sprites paste hundreds of layers): on a work box = src's used
+## rect + 1 px, `ring` = dst's pixels with INK_SOFT stamped at the 4 one-pixel offsets of src's
+## silhouette, written back only where dst was already opaque, then src's art on top. Same pixels as
+## the byte loop it replaced (alpha > 127 tests) while every alpha is 0 or > 127, true for all the
+## art pasted here (base vs lane sprite hashes equal, tools/haul_art_bench.gd).
 static func _layer_at(dst: Image, src: Image, ox: int, oy: int) -> void:
 	var u := src.get_used_rect()
 	if u.size.x <= 0:
 		return
-	var sw := src.get_width()
-	var sh := src.get_height()
-	var dw := dst.get_width()
-	var dh := dst.get_height()
-	var sb := src.get_data()
-	var db := dst.get_data()
-	var row := sw * 4
-	var ink := P.INK_SOFT
-	for y in range(u.position.y - 1, u.end.y + 1):
-		var ty := y + oy
-		if ty < 0 or ty >= dh:
-			continue
-		var yin := y >= 0 and y < sh
-		for x in range(u.position.x - 1, u.end.x + 1):
-			var tx := x + ox
-			if tx < 0 or tx >= dw:
-				continue
-			var di := (ty * dw + tx) * 4
-			var si := (y * sw + x) * 4
-			var xin := x >= 0 and x < sw
-			if xin and yin and sb[si + 3] > 127:
-				db[di] = sb[si]
-				db[di + 1] = sb[si + 1]
-				db[di + 2] = sb[si + 2]
-				db[di + 3] = sb[si + 3]
-			elif db[di + 3] > 127 and ((yin and x > 0 and x <= sw and sb[si - 1] > 127) \
-					or (yin and x >= -1 and x < sw - 1 and sb[si + 7] > 127) \
-					or (xin and y > 0 and y <= sh and sb[si - row + 3] > 127) \
-					or (xin and y >= -1 and y < sh - 1 and sb[si + row + 3] > 127)):
-				db[di] = ink.r8
-				db[di + 1] = ink.g8
-				db[di + 2] = ink.b8
-				db[di + 3] = 255
-	dst.set_data(dw, dh, false, Image.FORMAT_RGBA8, db)
+	var sz := u.size + Vector2i(2, 2)
+	var r := Rect2i(Vector2i.ZERO, sz)
+	var at := u.position - Vector2i.ONE + Vector2i(ox, oy)
+	var sp := Px.img(sz.x, sz.y)
+	sp.blit_rect(src, u, Vector2i.ONE)
+	var under := Px.img(sz.x, sz.y)
+	under.blit_rect(dst, Rect2i(at, sz), Vector2i.ZERO)
+	var ring := under.duplicate() as Image
+	var k := P.INK_SOFT                           # exact r8/g8/b8 bytes, as the byte loop wrote them
+	var ink := Image.create_from_data(1, 1, false, Image.FORMAT_RGBA8, PackedByteArray([k.r8, k.g8, k.b8, 255]))
+	ink.resize(sz.x, sz.y, Image.INTERPOLATE_NEAREST)
+	for off: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+		ring.blit_rect_mask(ink, sp, r, off)
+	dst.blit_rect_mask(ring, under, r, at)
+	dst.blit_rect_mask(sp, sp, r, at)
 
 ## plants._outline's INK outline (clear pixels 4-touching opaque art turn INK) done with native image
 ## ops instead of a GDScript pixel loop: an INK silhouette stamped at the 4 one-pixel offsets, the art
@@ -161,9 +147,20 @@ static func _outlined(im: Image) -> Image:
 
 ## Crop to the art (+1 px for the outline), keep the foot column inside the image (art_set needs
 ## origin.x >= 0), INK outline once. `clip_y` (foot-relative, > -999) clears rows at or below it after
-## the outline (cart cargo sits inside the tray: no ink line along its bottom).
-static func _finish(c: Image, foot: Vector2i, clip_y: int = 999) -> Dictionary:
-	var u := c.get_used_rect()
+## the outline (cart cargo sits inside the tray: no ink line along its bottom). `bound` (size > 0) = a
+## box known to hold all the art: the used rect is then scanned there only (get_used_rect walks every
+## pixel; the 140x150 felled canvases are mostly empty).
+static func _finish(c: Image, foot: Vector2i, clip_y: int = 999, bound: Rect2i = Rect2i()) -> Dictionary:
+	var u: Rect2i
+	if bound.size.x > 0:
+		var b := bound.intersection(Rect2i(Vector2i.ZERO, c.get_size()))
+		u = c.get_region(b).get_used_rect()
+		if u.size.x > 0:
+			u.position += b.position
+		else:
+			u = Rect2i()
+	else:
+		u = c.get_used_rect()
 	if foot.x < u.position.x:
 		u = Rect2i(foot.x, u.position.y, u.end.x - foot.x, u.size.y)
 	elif foot.x >= u.end.x:
@@ -190,8 +187,56 @@ static func _shadow(rx: float, ry: float, dx: float, dy: float) -> Dictionary:
 	var padl := maxi(-ox, 0)
 	var padt := maxi(-oy, 0)
 	var im := Px.img(maxi(w + padl, ox + padl + 1), maxi(h + padt, oy + padt + 1))
-	Px.ground_shadow(im, cx + padl, cy + padt, rx, ry)
+	_ground_shadow(im, cx + padl, cy + padt, rx, ry)
 	return {"img": im, "origin": Vector2i(ox + padl, oy + padt)}
+
+## Px.ground_shadow on a CLEAR image, span by span: Px.ellipse's rows and spans, but each span is one
+## native blit of a row already holding the pixel Px.put's per-pixel blend would leave there (outer
+## tone on clear; inner tone over the outer, or over clear outside it). The 3 colours come from the
+## same Px.put calls on a 1x1 image, so the bytes are the per-pixel path's own.
+static func _ground_shadow(im: Image, cx: float, cy: float, rx: float, ry: float) -> void:
+	var s := P.SHADOW
+	var c1 := Color(s.r, s.g, s.b, s.a * 0.55)
+	var c2 := Color(s.r, s.g, s.b, s.a * 0.6)
+	var w := im.get_width()
+	var tone := func(cols: Array) -> Image:
+		var t := Px.img(1, 1)
+		for c: Color in cols:
+			Px.put(t, 0, 0, c)
+		t.resize(w, 1, Image.INTERPOLATE_NEAREST)
+		return t
+	var row1: Image = tone.call([c1])
+	var row12: Image = tone.call([c1, c2])
+	var row2: Image = tone.call([c2])
+	var outer := {}                                   # y -> [x0, x1) of the outer ellipse's span
+	for pass_i in 2:
+		var erx := rx if pass_i == 0 else rx * 0.72
+		var ery := ry if pass_i == 0 else ry * 0.7
+		if erx <= 0.0 or ery <= 0.0:
+			continue
+		for y in range(floori(cy - ery), ceili(cy + ery) + 1):
+			var dy := (y + 0.5 - cy) / ery
+			if absf(dy) > 1.0:
+				continue
+			var hw := erx * sqrt(1.0 - dy * dy)
+			var x0 := roundi(cx - hw)
+			var x1 := roundi(cx + hw)
+			if x1 <= x0 or y < 0 or y >= im.get_height():
+				continue
+			x0 = maxi(x0, 0)
+			x1 = mini(x1, w)
+			if x1 <= x0:
+				continue
+			if pass_i == 0:
+				im.blit_rect(row1, Rect2i(0, 0, x1 - x0, 1), Vector2i(x0, y))
+				outer[y] = Vector2i(x0, x1)
+				continue
+			var o: Vector2i = outer.get(y, Vector2i(0, 0))
+			im.blit_rect(row2, Rect2i(0, 0, x1 - x0, 1), Vector2i(x0, y))     # over clear ...
+			var a := maxi(x0, o.x)
+			var b := mini(x1, o.y)
+			if b > a:
+				im.blit_rect(row12, Rect2i(0, 0, b - a, 1), Vector2i(a, y))   # ... or over the outer tone
 
 ## Screen vector for a world ground vector (N/S foreshortened).
 static func _proj(v: Vector2) -> Vector2:
@@ -215,8 +260,26 @@ static func _cylinder(c: Image, c0: Vector2, ah: Vector2, len_s: float, r0: floa
 		var uu := -1.0 + k / 32.0
 		var nn := Vector3(uu * ph.x, uu * ph.y, sqrt(maxf(0.0, 1.0 - uu * uu)) + 0.35).normalized()
 		lut.append(int(clampf((nn.dot(l) + 0.15) / 1.15, 0.0, 0.999) * n_tones + 0.35))
+	# per row, only the columns that can pass the t and |s| tests below (each a band along / across the
+	# log; bands widened 1.5 px so float rounding never drops a pixel): diagonal logs skip ~half the box
+	var sr := maxf(r0, r1) + absf(r0 - r1) * absf(dropy)
+	var xa := maxi(floori(lo.x), 0)
+	var xb := mini(ceili(hi.x), w)
 	for y in range(maxi(floori(lo.y), 0), mini(ceili(hi.y), h)):
-		for x in range(maxi(floori(lo.x), 0), mini(ceili(hi.x), w)):
+		var qy := y + 0.5 - c0.y
+		var x0 := xa
+		var x1 := xb
+		if absf(ah.x) > 0.001:
+			var e0 := (0.0 - qy * ah.y) / ah.x
+			var e1 := (len_s - qy * ah.y) / ah.x
+			x0 = maxi(x0, floori(minf(e0, e1) + c0.x - 2.0))
+			x1 = mini(x1, ceili(maxf(e0, e1) + c0.x + 1.5))
+		if absf(ph.x) > 0.001:
+			var f0 := (-sr - qy * ph.y) / ph.x
+			var f1 := (sr - qy * ph.y) / ph.x
+			x0 = maxi(x0, floori(minf(f0, f1) + c0.x - 2.0))
+			x1 = mini(x1, ceili(maxf(f0, f1) + c0.x + 1.5))
+		for x in range(x0, x1):
 			var q := Vector2(x + 0.5, y + 0.5) - c0
 			var t := q.dot(ah)
 			if t < 0.0 or t > len_s:
@@ -238,10 +301,8 @@ static func _end_face(c: Image, fc: Vector2, ah: Vector2, e: float, r: float) ->
 	var ph := Vector2(-ah.y, ah.x)
 	var b := ceili(maxf(e, r)) + 1
 	var lip := 1.0 - 1.05 / r
-	for y in range(floori(fc.y) - b, ceili(fc.y) + b + 1):
-		for x in range(floori(fc.x) - b, ceili(fc.x) + b + 1):
-			if not Px.inside(c, x, y):
-				continue
+	for y in range(maxi(floori(fc.y) - b, 0), mini(ceili(fc.y) + b + 1, c.get_height())):
+		for x in range(maxi(floori(fc.x) - b, 0), mini(ceili(fc.x) + b + 1, c.get_width())):
 			var q := Vector2(x + 0.5, y + 0.5) - fc
 			var a := q.dot(ah) / e
 			var bb := q.dot(ph) / r
@@ -310,14 +371,19 @@ static func _felled(style: int, d: int, sd: int, cache: Dictionary) -> Dictionar
 	if d != 2:
 		var e := 2.4 + maxf(0.0, -ah.y) * (r0 * 0.95 - 2.4)
 		_end_face(c, c0, ah, e, r0 + 0.4 + maxf(0.0, -ah.y) * 0.4)
-	_crown(c, style, g + ax * ln, ax, pv, sd, cache, CROWN_H * (0.6 if ah.y < -0.8 else 1.0))
-	return _finish(c, Vector2i(int(g.x), int(g.y)))
+	var crown := _crown(c, style, g + ax * ln, ax, pv, sd, cache, CROWN_H * (0.6 if ah.y < -0.8 else 1.0))
+	# all the art: the bark's box (r0 + 2 round its axis) grown 8 px for the stubs and the cut face, + the crown
+	var p1 := c0 + ah * len_s
+	var lo := Vector2i(floori(minf(c0.x, p1.x) - r0), floori(minf(c0.y, p1.y) - r0))
+	var hi := Vector2i(ceili(maxf(c0.x, p1.x) + r0), ceili(maxf(c0.y, p1.y) + r0))
+	var bound := Rect2i(lo, hi - lo).grow(10).merge(crown)
+	return _finish(c, Vector2i(int(g.x), int(g.y)), 999, bound)
 
 ## The fallen crown: canopy clumps laid along the fall, sorted back to front. Lit tops on the high
 ## clumps, the low front ones a tone darker where they press on the ground. Clump images are cached
 ## per style / radius / tone level (every direction reuses them).
 static func _crown(c: Image, style: int, cs: Vector2, ax: Vector2, pv: Vector2, sd: int, cache: Dictionary,
-		hk: float) -> void:
+		hk: float) -> Rect2i:
 	var items: Array = []
 	var ymin := INF
 	var ymax := -INF
@@ -343,12 +409,15 @@ static func _crown(c: Image, style: int, cs: Vector2, ax: Vector2, pv: Vector2, 
 		var rc := Rect2i(at, im.get_size())
 		box = rc if placed.is_empty() else box.merge(rc)
 		placed.append([im, at])
+	# clumps are opaque or clear (alpha 0 / 255): a masked blit = Px.paste's blend, about 2x cheaper
 	var layer := Px.img(box.size.x, box.size.y)
 	for pl in placed:
 		var at: Vector2i = pl[1]
-		Px.paste(layer, pl[0], at.x - box.position.x, at.y - box.position.y)
+		var im: Image = pl[0]
+		layer.blit_rect_mask(im, im, Rect2i(Vector2i.ZERO, im.get_size()), at - box.position)
 	_underside(layer, P.LEAF if style == 0 else (P.PINE if style == 1 else PL.LEAF_SUN))
-	Px.paste(c, layer, box.position.x, box.position.y)
+	c.blit_rect_mask(layer, layer, Rect2i(Vector2i.ZERO, layer.get_size()), box.position)
+	return box
 
 ## Darkest tones along the bottom of each column: the crown pressed onto the ground.
 static func _underside(im: Image, ramp: Array) -> void:
@@ -411,26 +480,34 @@ static func _trunk_shadow(d: int) -> Dictionary:
 	var sh := P.SHADOW
 	var c_out := Color(sh.r, sh.g, sh.b, sh.a * 0.55)
 	var c_in := c_out.blend(Color(sh.r, sh.g, sh.b, sh.a * 0.6))
+	var u := Rect2i()                              # = c.get_used_rect(): every span set is translucent, never clear
 	for k in 2:
 		var f := 1.0 if k == 0 else 0.7
 		var col := c_out if k == 0 else c_in
 		var n := nrm * bw * f
-		_span_poly(c, PackedVector2Array([s0 + n, cc + n, cc - n, s0 - n]), col)
-		_span_ellipse(c, s0, Vector2(bw * f, 0.0), Vector2(0.0, bw * f), col)
-		_span_ellipse(c, cc, ax * 17.0 * f, pv * 14.0 * f, col)
-	var u := c.get_used_rect()
+		u = _box(u, _span_poly(c, PackedVector2Array([s0 + n, cc + n, cc - n, s0 - n]), col))
+		u = _box(u, _span_ellipse(c, s0, Vector2(bw * f, 0.0), Vector2(0.0, bw * f), col))
+		u = _box(u, _span_ellipse(c, cc, ax * 17.0 * f, pv * 14.0 * f, col))
 	var gi := Vector2i(int(g.x), int(g.y))
 	u = u.merge(Rect2i(gi, Vector2i.ONE))
 	return {"img": c.get_region(u), "origin": gi - u.position}
 
-## Px.poly's scanline, but each span is SET with fill_rect (translucent colours stay exact).
-static func _span_poly(im: Image, pts: PackedVector2Array, col: Color) -> void:
+## Bounding box of two rects where a size-0 rect means "none yet" (get_used_rect's empty value).
+static func _box(a: Rect2i, b: Rect2i) -> Rect2i:
+	if b.size.x <= 0:
+		return a
+	return b if a.size.x <= 0 else a.merge(b)
+
+## Px.poly's scanline, but each span is SET with fill_rect (translucent colours stay exact). Returns
+## the box of the spans set (size 0 = none).
+static func _span_poly(im: Image, pts: PackedVector2Array, col: Color) -> Rect2i:
 	var ymin := INF
 	var ymax := -INF
 	for p in pts:
 		ymin = minf(ymin, p.y)
 		ymax = maxf(ymax, p.y)
 	var w := im.get_width()
+	var box := Rect2i()
 	for y in range(maxi(floori(ymin), 0), mini(ceili(ymax) + 1, im.get_height())):
 		var sy := y + 0.5
 		var x0 := INF
@@ -447,15 +524,18 @@ static func _span_poly(im: Image, pts: PackedVector2Array, col: Color) -> void:
 			var r := clampi(roundi(x1), 0, w)
 			if r > l:
 				im.fill_rect(Rect2i(l, y, r - l, 1), col)
+				box = _box(box, Rect2i(l, y, r - l, 1))
+	return box
 
 ## Filled ellipse spanned by semi-axis vectors a, b round c (pixels whose centre has
-## (q.a/|a|^2)^2 + (q.b/|b|^2)^2 <= 1), spans SET with fill_rect.
-static func _span_ellipse(im: Image, c: Vector2, a: Vector2, b: Vector2, col: Color) -> void:
+## (q.a/|a|^2)^2 + (q.b/|b|^2)^2 <= 1), spans SET with fill_rect. Returns the box of the spans set.
+static func _span_ellipse(im: Image, c: Vector2, a: Vector2, b: Vector2, col: Color) -> Rect2i:
 	var ka := a / maxf(a.length_squared(), 0.0001)
 	var kb := b / maxf(b.length_squared(), 0.0001)
 	var a2 := ka.x * ka.x + kb.x * kb.x
+	var box := Rect2i()
 	if a2 <= 0.0:
-		return
+		return box
 	var ext := absf(a.y) + absf(b.y) + 1.0
 	var w := im.get_width()
 	for y in range(maxi(floori(c.y - ext), 0), mini(ceili(c.y + ext) + 1, im.get_height())):
@@ -470,6 +550,8 @@ static func _span_ellipse(im: Image, c: Vector2, a: Vector2, b: Vector2, col: Co
 		var r := clampi(floori(c.x + (-b1 + sq) / (2.0 * a2) - 0.5) + 1, 0, w)
 		if r > l:
 			im.fill_rect(Rect2i(l, y, r - l, 1), col)
+			box = _box(box, Rect2i(l, y, r - l, 1))
+	return box
 
 # --- Log piles -------------------------------------------------------------------------------------
 
@@ -537,7 +619,8 @@ static func _log_pile(n: int, sd: int, ends: Array[Image]) -> Dictionary:
 	# bottom row first: each upper log covers the bodies behind it and the tops of the faces below
 	for i in logs.size():
 		var lg: Array = logs[i]
-		Px.paste(c, ends[Px.hash3(sd, i, 3) % ends.size()], roundi(float(lg[0]) - 4.5), roundi(float(lg[1]) - 9.5))
+		var e := ends[Px.hash3(sd, i, 3) % ends.size()]          # opaque / clear: masked blit = Px.paste
+		c.blit_rect_mask(e, e, Rect2i(Vector2i.ZERO, e.get_size()), Vector2i(roundi(float(lg[0]) - 4.5), roundi(float(lg[1]) - 9.5)))
 	return _finish(c, foot)
 
 # --- Rock piles ------------------------------------------------------------------------------------
@@ -652,15 +735,17 @@ static func _carry(s, lumps: Dictionary) -> void:
 		if amt >= 3:
 			_rope(t)
 		s.add("haul/carry/logs/%d" % amt, t["img"], t["origin"])
-	# tray loads
+	# tray loads (tray + squared pieces built once: pasting only reads them)
+	var tray := _tray()
+	var pieces := {"cut_stone": _piece("cut_stone"), "iron": _piece("iron")}
 	for res in ["stone", "ore", "coal", "cut_stone", "iron"]:
 		for amt in range(1, 6):
 			var c := Px.img(48, 60)
 			if res == "cut_stone" or res == "iron":
-				_stack(c, _piece(res), TRAY_STACK[amt - 1], foot.x + 0.5, foot.y - 31.0)
+				_stack(c, pieces[res], TRAY_STACK[amt - 1], foot.x + 0.5, foot.y - 31.0)
 			else:
 				_heap(c, lumps[res], TRAY_HEAP[amt - 1], foot.x + 0.5, foot.y - 31.0, amt * 7 + res.length())
-			_layer_at(c, _tray(), foot.x - 11, foot.y - 31)
+			_layer_at(c, tray, foot.x - 11, foot.y - 31)
 			var t := _finish(c, foot)
 			s.add("haul/carry/%s/%d" % [res, amt], t["img"], t["origin"])
 

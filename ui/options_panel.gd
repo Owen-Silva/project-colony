@@ -1,6 +1,6 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, "Title screen" design picker, Done. Changes apply and save at once.
+## Rows: FPS cap, VSync, Music volume (+ the music credits line), "Title screen" design picker, Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
 
@@ -9,6 +9,8 @@ signal design_changed(id: String)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
+## Every artist credited (Owen 12-07); Solace is CC BY 4.0 and needs it. Full lines: game/audio/music/CREDITS.md.
+const MUSIC_CREDITS := "Music: Solace by Scott Buckley (CC BY 4.0) · Meadow Thoughts by écrivain · November Snow by The Cynic Project · Underwater Theme by Cleyton RX (CC0)"
 
 var settings                      # ui/settings.gd instance (may be null in tests)
 var prefs                         # ui/ui_prefs.gd instance (may be null)
@@ -20,6 +22,10 @@ var show_design_picker := true:
 
 var fps_option: OptionButton
 var vsync_check: CheckButton
+var music_slider: HSlider
+var music_value: Label
+var music_credits: Label
+var _music_dragging := false
 var design_option: OptionButton
 var done_button: Button
 var _design_row: Control
@@ -54,6 +60,35 @@ func _ready() -> void:
 	vsync_check.name = "VSync"
 	vsync_check.toggled.connect(_on_vsync)
 	v.add_child(_row("VSync", vsync_check))
+
+	var mh := HBoxContainer.new()
+	mh.add_theme_constant_override("separation", 12)
+	music_slider = HSlider.new()
+	music_slider.name = "MusicVolume"
+	music_slider.min_value = 0
+	music_slider.max_value = 100
+	music_slider.step = 1
+	music_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	music_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	music_slider.value_changed.connect(_on_music)
+	music_slider.drag_started.connect(func(): _music_dragging = true)
+	music_slider.drag_ended.connect(_on_music_drag_end)
+	mh.add_child(music_slider)
+	music_value = Label.new()
+	music_value.add_theme_font_size_override("font_size", 17)
+	music_value.custom_minimum_size = Vector2(44, 0)
+	music_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	mh.add_child(music_value)
+	v.add_child(_row("Music", mh))
+	music_credits = Label.new()
+	music_credits.name = "MusicCredits"
+	music_credits.text = MUSIC_CREDITS
+	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# The panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
+	music_credits.custom_minimum_size = Vector2(464, 0)
+	music_credits.add_theme_font_size_override("font_size", 13)
+	music_credits.modulate = Color(1, 1, 1, 0.75)
+	v.add_child(music_credits)
 
 	design_option = OptionButton.new()
 	design_option.name = "TitleScreen"
@@ -101,8 +136,12 @@ func _refresh() -> void:
 	var caps := _caps()
 	fps_option.select(maxi(0, caps.find(int(settings.fps_cap)) if settings != null else 0))
 	vsync_check.set_pressed_no_signal(bool(settings.vsync) if settings != null else false)
+	_vsync_text()
 	fps_option.disabled = settings == null
 	vsync_check.disabled = settings == null
+	music_slider.set_value_no_signal(int(settings.music_volume) if settings != null else 70)
+	music_slider.editable = settings != null
+	_music_text()
 	design_option.clear()
 	_design_ids = HomeLoader.list_designs()
 	var cur := _current_design()
@@ -126,12 +165,35 @@ func _on_fps(i: int) -> void:
 	settings.apply()
 	settings.save_cfg()
 
+## The switch alone read as an empty row (QA run 1 V-16): it says On / Off beside the knob.
+func _vsync_text() -> void:
+	vsync_check.text = "On" if vsync_check.button_pressed else "Off"
+
 func _on_vsync(on: bool) -> void:
+	_vsync_text()
 	if settings == null:
 		return
 	settings.vsync = on
 	settings.apply()
 	settings.save_cfg()
+
+func _music_text() -> void:
+	music_value.text = "Off" if int(music_slider.value) <= 0 else "%d" % int(music_slider.value)
+
+## Live onto the Music bus; saved at once from keys/clicks, at drag end while dragging (no file write per step).
+func _on_music(val: float) -> void:
+	_music_text()
+	if settings == null:
+		return
+	settings.music_volume = int(val)
+	settings.apply_audio()
+	if not _music_dragging:
+		settings.save_cfg()
+
+func _on_music_drag_end(_changed: bool) -> void:
+	_music_dragging = false
+	if settings != null:
+		settings.save_cfg()
 
 func _on_design(i: int) -> void:
 	select_design(_design_ids[i])

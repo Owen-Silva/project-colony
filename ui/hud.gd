@@ -22,6 +22,9 @@ var planet_label: Label
 var _resume: Button
 var _toast := ""
 var _toast_until := 0
+var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
+var _toast_label: Label
+var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
 
 func _ready() -> void:
 	layer = 10
@@ -38,6 +41,7 @@ func _ready() -> void:
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	status_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_build_menu()
+	_build_toast()
 	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
 		options = load(OPTIONS_PATH).new()
@@ -59,6 +63,8 @@ func _layout() -> void:
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
 	status_label.offset_top = top
 	status_label.offset_bottom = top
+	_place_menu()
+	_place_toast()
 
 ## The badge sits under a top-right box (main's minimap: its bottom edge in px), or at the top when y < 0.
 ## At 1080p the minimap is 36 px from the top and the 3x badge text is taller than that: they overlapped.
@@ -132,14 +138,73 @@ func _build_menu() -> void:
 	_button(v, "Save & Quit to Title", func():
 		panel.visible = false
 		quit_to_title.emit())
-	var keys := Label.new()
-	keys.text = "Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")
-	GameTheme.set_font(keys, 1)
-	keys.modulate = Color(1, 1, 1, 0.8)
-	h.add_child(keys)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	# The controls list in two columns (QA run 1 V-18: one 26-line column made the panel ~275 art px tall, so at
+	# 720p it covered the resource bar's third row; two columns halve that and it fits between the bars).
+	var lines := ("Controls\n" + SurvivalHud.HELP_TEXT.replace("   ", "\n")).split("\n")
+	var half := ceili(lines.size() / 2.0)
+	for part in [lines.slice(0, half), lines.slice(half)]:
+		var keys := Label.new()
+		keys.text = "\n".join(part)
+		GameTheme.set_font(keys, 1)
+		keys.modulate = Color(1, 1, 1, 0.8)
+		h.add_child(keys)
+	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+
+## The pause menu / options panel: centred, but below the resource bar and above the bottom cluster (menu bar,
+## pack box, health bar) when the centre would overlap them (the 3-row sandbox resource bar reached the centred
+## panel). If the space between is too small it keeps clear of the menu bar first.
+func _place_menu() -> void:
+	if panel == null:
+		return
+	var view := _view()
+	var k := GameTheme.ui_scale
+	var lim := _bars()
+	for p: Control in [panel, options]:
+		if p == null or not p.visible:
+			continue
+		var sz := p.get_combined_minimum_size()
+		var y := floorf((view.y - sz.y) * 0.5)
+		var top: float = lim.x + 3 * k
+		var bottom: float = lim.y - 3 * k
+		if y < top:
+			y = top
+		if y + sz.y > bottom:
+			y = bottom - sz.y
+		if y < top and lim.z >= 0.0:            # no room between the clusters: keep the menu bar itself clear
+			y = minf(top, lim.z - 3 * k - sz.y)
+		p.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		p.position = Vector2(floorf((view.x - sz.x) * 0.5), maxf(y, 0.0))
+		p.size = sz
+
+func _view() -> Vector2:
+	if root != null and root.size.y > 0.0:
+		return root.size
+	return get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(1280, 720)
+
+## (bottom of the top HUD row, top of the bottom cluster, top of the menu bar or -1) in screen px, from the
+## sibling colony HUD (main's child like this one; looked up once).
+func _bars() -> Vector3:
+	var view := _view()
+	var out := Vector3(0.0, view.y, -1.0)
+	if _colony_hud == null or not is_instance_valid(_colony_hud):
+		_colony_hud = null
+		var par := get_parent()
+		if par != null:
+			for c in par.get_children():
+				if c != self and c.has_method("top_rect") and c.has_method("bottom_rect"):
+					_colony_hud = c
+					break
+	if _colony_hud != null:
+		var t: Rect2 = _colony_hud.top_rect()
+		if t.has_area():
+			out.x = t.end.y
+		var b: Rect2 = _colony_hud.bottom_rect()
+		if b.has_area():
+			out.y = b.position.y
+		var mb: Rect2 = _colony_hud.menu_bar_rect()
+		if mb.has_area():
+			out.z = mb.position.y
+	return out
 
 func menu_open() -> bool:
 	return panel.visible or (options != null and options.visible)
@@ -148,6 +213,7 @@ func open_menu(planet: String = "") -> void:
 	planet_label.text = ("Planet " + planet) if planet != "" else ""
 	planet_label.visible = planet != ""
 	panel.visible = true
+	_place_menu()
 	_resume.grab_focus()
 
 func close_menu() -> void:
@@ -181,19 +247,51 @@ func open_options() -> void:
 	options.visible = true
 	if options.has_method("open"):
 		options.open()
+	_place_menu()
 
 func close_options() -> void:
 	if options != null:
 		options.visible = false
 	panel.visible = true
+	_place_menu()
 	_resume.grab_focus()
+
+## QA run 1 V-13: the toast was a second line of the top-right badge, a tiny white word over the world. Now it is
+## a parchment bubble (the hint bubble's GameTooltip style, pixel font) centred under the resource bar.
+func _build_toast() -> void:
+	toast_box = PanelContainer.new()
+	toast_box.name = "Toast"
+	toast_box.theme_type_variation = &"GameTooltip"
+	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_box.visible = false
+	root.add_child(toast_box)
+	_toast_label = Label.new()
+	GameTheme.set_font(_toast_label, 1)
+	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	toast_box.add_child(_toast_label)
+
+func _place_toast() -> void:
+	if toast_box == null or not toast_box.visible:
+		return
+	var k := GameTheme.ui_scale
+	var view := _view()
+	var sz := toast_box.get_combined_minimum_size()
+	toast_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	toast_box.position = Vector2(floorf((view.x - sz.x) * 0.5), maxf(_bars().x, 0.0) + 4 * k)
+	toast_box.size = sz
 
 func toast(msg: String) -> void:
 	_toast = msg
 	_toast_until = Time.get_ticks_msec() + 2500
+	_toast_label.text = msg
+	toast_box.visible = not _status_off.has("f1")
+	_place_toast()
 
 func set_status(speed_text: String) -> void:
-	var t := speed_text
-	if Time.get_ticks_msec() < _toast_until:
-		t = _toast + "\n" + t
-	status_label.text = t
+	status_label.text = speed_text
+	var on := Time.get_ticks_msec() < _toast_until and not _status_off.has("f1")
+	if toast_box.visible != on:
+		toast_box.visible = on
+	if on:
+		_place_toast()                  # follows the resource bar (it grows a row as goods appear)

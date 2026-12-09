@@ -4,20 +4,32 @@ extends SceneTree
 ##
 ## Run (windowed, a real renderer; under xvfb on cloud: tools/qa/cloud_checklist.sh):
 ##   <godot> --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/checklist.gd -- \
-##       --out=qa_out/checklist --res=1280x720,1366x768,1920x1080 --seed=7 [--cap=720]
+##       --out=qa_out/checklist --res=1280x720,1366x768,1920x1080 --seed=7 [--cap=720] [--sandbox=0]
 ##
 ## Starts at the title (Singleplayer > Create New World > name + seed + Chill > Create), then for each resolution:
 ## HUD shot, movement + gait, menu bar keys 1-9 and clicks, every letter / F key in the NOTES Controls table,
-## the hand (picker, wheel, Q), More rows, every screen (open, shot, fits the viewport, Esc closes), the Esc order
-## and the pause menu. Keys of lanes not on this base print SKIP with the reason, never FAIL.
+## the hand (picker, wheel, Q), More rows, every screen (open, shot, fits the viewport, Esc closes), the Esc order,
+## the pause menu, command mode (V / slot 2, Z X F K, a dragged work area checked in sim.orders, the area menu:
+## priority / type / pause / Esc / remove), B waypoints (new, Esc, typed name + Enter, map pin, edit, delete with
+## confirm) and Trade slot 7 (+ Economy slot 6 state). Then once (res "sandbox_<last size>"): Save & Quit to Title,
+## a Sandbox / Developed town world created by clicks, the town (buildings, colonists, charter), every slot opens or
+## hints "This screen is being built", nothing locked in the picker, instant build. Keys of screens not on this
+## build print SKIP with the reason, never FAIL.
 ##
 ## Output: one line per item `CHECK PASS|FAIL|SKIP <res> <item>: expected <x> got <y>`, `CHECKLIST <res>: ...`
 ## per resolution, `CHECKLIST TOTAL: ...` at the end, and <out>/checklist.json + <out>/*.png.
 ## Never hangs: every wait has a timeout, each section has one (a hung section is a FAIL), the run has a hard cap.
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
+const Defs = preload("res://sim/defs.gd")
+const MenuReg = preload("res://ui/menu_registry.gd")
+const SandboxSim = preload("res://sim/sandbox.gd")
+const Contract = preload("res://ui/contract.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const SECTION_TIMEOUT_S := 150.0
+const WORLD_NAME := "QA check s7"        # every world this tool makes starts "QA check " (cleanup deletes only those)
+const SANDBOX_NAME := "QA check sandbox"
 
 var qa
 var main
@@ -25,6 +37,8 @@ var out := "user://qa/checklist"
 var resolutions: Array = [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]
 var seed_text := "7"
 var cap_s := 720.0
+var do_sandbox := true        # --sandbox=0 skips the sandbox world section
+var only: Array = []          # --only=a,b: run only these section names (re-runs of single pieces)
 
 var res := ""                 # current resolution label "WxH"
 var items: Array = []         # every check (json)
@@ -34,6 +48,11 @@ var _sec_done := false
 var _finished := false
 
 func _initialize() -> void:
+	# QA run 2: the night budget ended; queued runs after this time quit before touching worlds or settings.
+	if int(Time.get_unix_time_from_system()) > 1796554080 and not OS.get_cmdline_user_args().has("--late"):
+		print("CHECKLIST NOTE: after the QA run 2 cut-off; quitting without running (pass --late to override)")
+		quit(4)
+		return
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
@@ -47,6 +66,10 @@ func _initialize() -> void:
 			seed_text = a.substr(7)
 		elif a.begins_with("--cap="):
 			cap_s = a.substr(6).to_float()
+		elif a.begins_with("--sandbox="):
+			do_sandbox = a.substr(10) != "0"
+		elif a.begins_with("--only="):
+			only = Array(a.substr(7).split(",", false))
 	if not out.begins_with("user://") and not out.begins_with("res://") and not out.is_absolute_path():
 		out = ProjectSettings.globalize_path("res://").path_join(out)
 	main = load("res://main.tscn").instantiate()
@@ -101,6 +124,10 @@ func _ctx() -> String:
 		if main.hud.menu_open(): open.append("pause/options")
 		if main.map_view.visible: open.append("map")
 		if main.menu_bar != null and main.menu_bar.more_open(): open.append("more")
+		if qa.cmd_on(): open.append("command(tool '%s')" % qa.cmd_tool())
+		if qa.area_menu_open(): open.append("area menu")
+		if "wp_dialog" in main and qa.wp_open(): open.append("waypoint")
+		if "trade_screen" in main and main.trade_screen != null and main.trade_screen.is_open(): open.append("trade")
 	return " [focus=%s open=%s]" % [f.name if f != null else "none", ",".join(open) if not open.is_empty() else "none"]
 
 func _summary(r: String) -> void:
@@ -136,8 +163,9 @@ func _guarded(fn: Callable) -> void:
 
 ## Runs one section with a timeout; a hung section is a FAIL, then Esc-clear and carry on.
 func section(name: String, fn: Callable, timeout := SECTION_TIMEOUT_S) -> void:
-	if _finished:
+	if _finished or (name != "title" and not only.is_empty() and not only.has(name.replace(" ", "_"))):
 		return
+	print("SECTION %s %s t=%.1f" % [res, name, qa.real_s()])
 	_sec_done = false
 	_guarded.call(fn)
 	var ok: bool = await qa.until(func(): return _sec_done, timeout)
@@ -147,6 +175,9 @@ func section(name: String, fn: Callable, timeout := SECTION_TIMEOUT_S) -> void:
 	if main.get("sim") != null and main.playing:
 		if not await qa.esc_clear(8):
 			check("Esc", "after %s" % name, "every screen closed", "something still open (stuck modal)", false)
+		if qa.cmd_on():                       # command mode is not a modal: esc_clear leaves it on
+			if not await qa.cmd_set(false):
+				check("V", "after %s" % name, "command mode off", "still on after V", false)
 
 func _run() -> void:
 	res = "title"
@@ -165,17 +196,40 @@ func _run() -> void:
 		await qa.wait(0.6)
 		await section("hud", _hud)
 		await section("move", _move)
+		await section("arrows", _arrows)
 		await section("menu keys", _menu_keys)
 		await section("menu clicks", _menu_clicks)
 		await section("letter keys", _letter_keys)
 		await section("hand", _hand)
+		await section("locked tiles", _locked_tiles)
+		await section("zoom", _zoom_probe)
 		await section("function keys", _function_keys)
 		await section("console", _console)
 		await section("screens", _screens)
 		await section("more rows", _more_rows)
 		await section("esc order", _esc_order)
 		await section("pause menu", _pause_menu)
-		await section("other lanes", _other_lanes)
+		await section("command mode", _command_mode)
+		await section("waypoints", _waypoints)
+		await section("trade + economy", _trade_econ)
+		await section("mouse actions", _mouse_actions, 220.0)
+		await section("orders", _orders, 220.0)
+		await section("map extra", _map_more)
+		await section("console cmds", _console_cmds, 220.0)
+		await section("options", _options)
+		_summary(res)
+	if do_sandbox and not _finished:
+		var last := res
+		res = "sandbox_" + last
+		await section("sandbox title", _sandbox_title, 300.0)
+		if main.playing and main.sim.colony.sandbox:
+			await section("sandbox town", _sandbox_town)
+			await section("sandbox slots", _sandbox_slots)
+			await section("sandbox build", _sandbox_build)
+			await section("sandbox panels", _sandbox_panels, 220.0)
+			await section("economy tabs", _econ_tabs, 200.0)
+		else:
+			check("-", "sandbox world", "playing a sandbox world", "playing %s" % main.playing, false)
 		_summary(res)
 	_finish(0)
 
@@ -230,9 +284,9 @@ func _title() -> void:
 		check("type", "create page fields", "LineEdits WorldName + Seed", "WorldName %s Seed %s" % [wn != null, sd != null], false)
 		await _title_fallback()
 		return
-	await qa.fill(wn, "QA Checklist")
+	await qa.fill(wn, WORLD_NAME)
 	await qa.fill(sd, seed_text)
-	check("type", "world name typed", "QA Checklist", wn.text, wn.text == "QA Checklist")
+	check("type", "world name typed", WORLD_NAME, wn.text, wn.text == WORLD_NAME)
 	check("type", "seed typed", seed_text, sd.text, sd.text == seed_text)
 	var chill := qa.node("Diff_Chill") as Button
 	if chill != null:
@@ -249,13 +303,24 @@ func _title() -> void:
 	ok = await _until(func(): return bool(main.playing), 40.0)
 	check("click", "Create -> playing", "main.playing true", str(main.playing), ok)
 	if ok:
+		_note_own_world()
 		check("-", "world seed", seed_text, str(main.sim.seed), str(main.sim.seed) == seed_text)
+
+## QA C2-1: the world this run created, by id (its name gets " (2)" when a killed run left a "QA check s7" behind;
+## the world list steps then picked that old world by name and loaded its tick-0 creation save).
+func _note_own_world() -> void:
+	_own_world = String(main.world_id)
+	var nm := _meta_name(_own_world)
+	if nm != WORLD_NAME:
+		print("CHECKLIST NOTE world '%s' (id %s): another world already had the name '%s'; the world list steps use the id" % [nm, _own_world, WORLD_NAME])
 
 ## Real input failed on the title: start the world directly so the in-game checklist still runs (already a FAIL).
 func _title_fallback() -> void:
 	print("CHECKLIST NOTE title by real input failed: starting the world through title.create_from_form (not real input)")
-	main.title.create_from_form("QA Checklist", seed_text, 1)
-	await _until(func(): return bool(main.playing), 40.0)
+	main.title.create_from_form(WORLD_NAME, seed_text, 1)
+	var ok: bool = await _until(func(): return bool(main.playing), 40.0)
+	if ok:
+		_note_own_world()
 
 # --- HUD + movement -------------------------------------------------------------------------------------
 
@@ -397,6 +462,17 @@ func _menu_keys() -> void:
 func _menu_clicks() -> void:
 	for i in 9:
 		await _slot_check(i, true)
+		await qa.esc_clear()
+	# A menu opened by a click closes with ONE Esc (the click must not leave anything holding Esc).
+	var reg = _reg()
+	if await qa.click_menu_slot(4):
+		await _until(func(): return reg.is_open(3), 2.0)
+		var f: Control = root.get_viewport().gui_get_focus_owner()
+		var fn: String = f.name if f != null else "none"
+		await qa.tap(KEY_ESCAPE)
+		var ok: bool = await _until(func(): return not reg.is_open(3), 1.0)
+		check("click,Esc", "click Menu4 opens People, one Esc closes it", "closed after 1 Esc", "open %s (focus before Esc %s)" % [
+			reg.is_open(3), fn], ok)
 		await qa.esc_clear()
 
 # --- Letter keys -------------------------------------------------------------------------------------
@@ -678,8 +754,9 @@ func _more_rows() -> void:
 		var hp: Control = main.hud_survival.help
 		var ok: bool = await _until(func(): return hp.visible, 2.0)
 		var s := await _shot("more_controls")
-		check("click", "More > Controls shows the controls card", "help visible (timer reset)",
-			"visible %s t %.1f" % [hp.visible, main.hud_survival._help_t], ok and main.hud_survival._help_t > 1.0, s)
+		await qa.wait(1.5)
+		check("click", "More > Controls shows the controls card (stays until closed: helpfix)", "help visible, still after 1.5 s",
+			"visible %s, after 1.5 s %s (t %.1f)" % [ok, hp.visible, main.hud_survival._help_t], ok and hp.visible, s)
 		var f := _fit(hp)
 		check("click", "controls card fits", "inside the viewport", f[1], f[0], s)
 	if await _more_click("console"):
@@ -736,7 +813,7 @@ func _pause_menu() -> void:
 	check("Esc", "pause menu opens", "panel visible", str(ok), ok, s)
 	await qa.tap(KEY_1)
 	await qa.frames(3)
-	check("1", "menu keys do nothing in the pause menu", "Build closed", "build %s" % main.inventory.is_open(), not main.inventory.is_open())
+	check("1", "menu keys do nothing in the pause menu", "Build closed", "build %s" % _reg().is_open(0), not _reg().is_open(0))
 	var resume: Button = qa.button("Resume")
 	if resume == null:
 		check("click", "pause Resume", "visible button", "none", false)
@@ -765,50 +842,1766 @@ func _pause_menu() -> void:
 	await qa.tap(KEY_ESCAPE)
 	ok = await _until(func(): return not main.hud.menu_open() and not main.sim.paused, 2.0)
 	check("Esc", "Esc closes the pause menu, sim runs", "closed, unpaused", "menu %s paused %s" % [main.hud.menu_open(), main.sim.paused], ok)
-	skip("click", "Save & Quit to Title", "back on the title", "would end the run's world (left to play_driver)")
+	if not do_sandbox:
+		skip("click", "Save & Quit to Title", "back on the title", "covered by the sandbox section (--sandbox=0)")
 
-# --- Keys of other lanes (V Z X F K, B, G) -----------------------------------------------------------------
+# --- Command mode: V / slot 2, tools Z X F K, work areas, the area menu (game/command_mode.gd, ui/area_menu.gd) ----
 
-func _props_matching(sub: String) -> Array:
-	var r: Array = []
-	for p in main.get_property_list():
-		if String(p.name).findn(sub) >= 0:
-			r.append(String(p.name))
-	return r
+func _cmd_state() -> String:
+	return "active %s tool '%s' zoom %.2f bar open %d" % [qa.cmd_on(), qa.cmd_tool(), main.zoom, main.menu_bar.open_index()]
 
-func _other_lanes() -> void:
-	var reg = _reg()
-	# V command mode (lane command): main.command_mode backs menu slot 2.
-	if "command_mode" in main and reg.is_unlocked(1):
-		await qa.tap(KEY_V)
-		var ok: bool = await _until(func(): return reg.is_open(1), 2.0)
-		check("V", "V opens command mode", "slot 2 open", str(ok), ok, await _shot("command_mode"))
-		for k in ["Z", "X", "F", "K"]:
-			skip(k, "%s area tool in command mode" % k, "tool selected", "tool API of lane command not known to this checklist yet")
-		await qa.tap(KEY_V)
-		ok = await _until(func(): return not reg.is_open(1), 2.0)
-		check("V", "V again leaves command mode", "slot 2 closed", str(ok), ok)
-	else:
+## Command mode internals worth seeing when Esc misbehaves.
+func _cmd_diag() -> String:
+	var cm = main.command
+	var f: Control = root.get_viewport().gui_get_focus_owner()
+	return "focus %s drag %d area_on %s gliding %s menu %s selected_id %d sel %s map %s help %s pause %s" % [
+		f.name if f != null else "none", int(cm._drag), cm._area_on,
+		cm._gliding, qa.area_menu_open(), int(main.selected_id), str(main.selection.ids()) if main.selection != null else "-",
+		main.map_view.visible, main.hud_survival.help.visible, main.hud.menu_open()]
+
+## Tiles between the tile under the screen centre and the hero (wrap-aware).
+func _cam_off_hero() -> int:
+	return Defs.tile_dist(main.screen_to_tile(_center()), _hero_tile())
+
+## The hero's tile (sim.hero_x / hero_y are sub-tile units; _hero() keeps those for the movement deltas).
+func _hero_tile() -> Vector2i:
+	return main.sim.hero_tile()
+
+func _area(aid: int):
+	return main.sim.orders.areas.get(aid)
+
+func _area_text(aid: int) -> String:
+	var ar = _area(aid)
+	if ar == null:
+		return "area %d gone (areas %s)" % [aid, str(main.sim.orders.areas.keys())]
+	return "area %d kind %s open %d prio %d paused %d at (%d,%d) %dx%d" % [aid, ar.kind, int(ar.open), int(ar.prio),
+		int(ar.paused), int(ar.x), int(ar.y), int(ar.w), int(ar.h)]
+
+func _area_mid(aid: int) -> Vector2i:
+	var ar = _area(aid)
+	return Vector2i(posmod(int(ar.x) + int(ar.w) / 2, Defs.WORLD_W), int(ar.y) + int(ar.h) / 2)
+
+## Clicks the area menu button `text`; false (+ FAIL) if it is not there.
+func _menu_click(text: String) -> bool:
+	var b: Button = qa.area_menu_button(text)
+	if b == null:
+		check("click", "area menu button '%s'" % text, "a visible button", "none (menu open %s)" % qa.area_menu_open(), false)
+		return false
+	await qa.click(b)
+	return true
+
+func _command_mode() -> void:
+	if not ("command" in main) or main.command == null:
 		for k in ["V", "Z", "X", "F", "K"]:
-			skip(k, "%s (command mode)" % k, "command mode / area tool", "no main.command_mode: lane command not on this base")
-	# G economy (lane econui).
-	if "econ_screen" in main and reg.is_unlocked(5):
-		await _toggle(KEY_G, "Economy", func(): return reg.is_open(5))
+			skip(k, "%s (command mode)" % k, "command mode / area tool", "no main.command on this build")
+		return
+	var reg = _reg()
+	var z0: float = main.zoom
+	var hero0 := _hero()
+	# V enters: the live world zoomed out, the COMMAND card, bar slot 2 shown open.
+	await qa.tap(KEY_V)
+	var ok: bool = await _until(func(): return qa.cmd_on(), 2.0)
+	await qa.wait(0.5)
+	var s := await _shot("cmd_enter")
+	check("V", "V enters command mode", "active, bar slot 2 open, zoom <= 0.5", _cmd_state(),
+		ok and reg.is_open(1) and main.menu_bar.open_index() == 1 and main.zoom <= 0.51, s)
+	var card: Control = main.command.card
+	var fc := _fit(card)
+	check("V", "COMMAND card shows and fits", "visible inside the viewport", "visible %s %s" % [card.is_visible_in_tree(), fc[1]],
+		card.is_visible_in_tree() and fc[0])
+	if not ok:
+		return
+	# Z X F K arm their tool (command mode's own state + the card button held down).
+	for kind in ["chop", "mine", "gather", "clear"]:
+		var k: Key = QaLib.tool_key(kind)
+		var kn := OS.get_keycode_string(k)
+		await qa.tap(k)
+		var armed: bool = await _until(func(): return qa.cmd_tool() == kind, 1.0)
+		var b: Button = main.command.buttons.get(kind)
+		var ts := ""
+		if kind == "chop":
+			ts = await _shot("cmd_tool_chop")
+		check(kn, "%s arms the %s tool" % [kn, kind], "tool %s, card button held down" % kind,
+			"tool '%s' button pressed %s" % [qa.cmd_tool(), str(b.button_pressed) if b != null else "no button"],
+			armed and b != null and b.button_pressed, ts)
+	await qa.tap(KEY_K)
+	ok = await _until(func(): return qa.cmd_tool() == "", 1.0)
+	check("K", "K again puts the Clear all tool away", "tool ''", "tool '%s'" % qa.cmd_tool(), ok and qa.cmd_on())
+	var gb: Button = main.command.buttons.get("gather")
+	if gb != null and gb.is_visible_in_tree():
+		await qa.click(gb)
+		ok = await _until(func(): return qa.cmd_tool() == "gather", 1.0)
+		check("click", "click the card's Gather button arms Gather", "tool gather", "tool '%s'" % qa.cmd_tool(), ok)
 	else:
-		skip("G", "G economy window", "opens/closes", "no main.econ_screen: lane econui not on this base")
-	# B waypoint dialog (lane mapfog).
-	var wp := _props_matching("waypoint")
-	if wp.is_empty():
-		skip("B", "B new waypoint dialog", "dialog opens, Esc cancels", "no waypoint member on main: lane mapfog not on this base")
-	else:
-		await qa.tap(KEY_B)
-		await qa.frames(4)
-		var dlg: Node = null
-		for n in root.find_children("*aypoint*", "Control", true, false):
-			if QaLib.visible_in_tree(n):
-				dlg = n
-				break
-		check("B", "B opens a waypoint dialog", "a visible *Waypoint* node", str(dlg.name) if dlg != null else "none (members %s)" % str(wp),
-			dlg != null, await _shot("waypoint"))
+		check("click", "card Gather button", "a visible button", "none", false)
+	await qa.tap(KEY_ESCAPE)
+	ok = await _until(func(): return qa.cmd_tool() == "", 1.0)
+	check("Esc", "Esc with a tool armed puts it away, mode stays", "tool '', active", _cmd_state(), ok and qa.cmd_on())
+	await _cmd_areas()
+	# WASD pans the command camera; the hero stays put (hero read right before: a night knock-out moves him).
+	hero0 = _hero()
+	await qa.hold_key(KEY_D, 0.7)
+	await qa.wait(0.3)
+	var away := _cam_off_hero()
+	check("D", "D pans the command camera, the hero stays", "camera > 2 tiles off the hero, hero at %s" % hero0,
+		"camera %d tiles off, hero at %s" % [away, _hero()], away > 2 and _hero() == hero0)
+	# V leaves: the camera glides back to the hero, the player's zoom comes back.
+	await qa.tap(KEY_V)
+	ok = await _until(func(): return not qa.cmd_on(), 2.0)
+	await qa.wait(0.8)
+	var off := _cam_off_hero()
+	check("V", "V leaves command mode, camera back on the hero", "inactive, slot 2 closed, zoom %.2f, camera <= 1 tile off" % z0,
+		"%s, camera %d tiles off" % [_cmd_state(), off], ok and not reg.is_open(1) and is_equal_approx(main.zoom, z0) and off <= 1,
+		await _shot("cmd_left"))
+	# Menu slot 2 by click enters; Esc (nothing armed) leaves.
+	if not await qa.click_menu_slot(2):
+		check("click", "click Menu2 enters command mode", "visible node Menu2", "none", false)
+		return
+	ok = await _until(func(): return qa.cmd_on(), 2.0)
+	await qa.wait(0.5)
+	check("click", "click Menu2 enters command mode", "active, bar slot 2 open", _cmd_state(), ok and main.menu_bar.open_index() == 1)
+	await qa.hold_key(KEY_A, 0.5)
+	await qa.wait(0.3)
+	var diag := _cmd_diag()
+	await qa.tap(KEY_ESCAPE)
+	ok = await _until(func(): return not qa.cmd_on(), 2.0)
+	await qa.wait(0.8)
+	off = _cam_off_hero()
+	var s2 := await _shot("cmd_esc_leave")
+	check("Esc", "Esc (no tool) leaves command mode, camera back", "inactive, zoom %.2f, camera <= 1 tile off" % z0,
+		"%s, camera %d tiles off; before Esc: %s" % [_cmd_state(), off, diag], ok and is_equal_approx(main.zoom, z0) and off <= 1, s2)
+	if not ok:
+		diag = _cmd_diag()
 		await qa.tap(KEY_ESCAPE)
+		var ok2: bool = await _until(func(): return not qa.cmd_on(), 2.0)
+		qa.say("NOTE", "command mode Esc #1 did not leave (%s); Esc #2 leaves: %s" % [diag, ok2])
+	if qa.cmd_on():
+		await qa.cmd_set(false)
+
+## Z drag = a chop area; right click with a tool; the area menu (priority, pause, type, assign, Esc, remove); K drag.
+func _cmd_areas() -> void:
+	var areas: Dictionary = main.sim.orders.areas
+	await qa.cmd_arm("chop")
+	var spot: Array = qa.area_spot("chop", _hero_tile(), 4, 3, 3)
+	if spot.is_empty():
+		check("Z drag", "trees on screen for a chop area", "a 4x3 rect with >= 3 trees near the hero, on screen",
+			"none within 28 tiles", false, await _shot("cmd_no_trees"))
+		return
+	var aid: int = await qa.area_drag(spot[0], spot[1])
+	var ar = _area(aid)
+	check("Z drag", "Z + left drag marks a chop area (sim)", "new open chop area at (%d,%d) 4x3" % [spot[0].x, spot[0].y],
+		_area_text(aid) if aid != 0 else "no new area (areas %s)" % str(areas.keys()),
+		ar != null and String(ar.kind) == "chop" and int(ar.open) == 1 and int(ar.x) == spot[0].x and int(ar.y) == spot[0].y
+		and int(ar.w) == 4 and int(ar.h) == 3, await _shot("cmd_chop_area"))
+	check("Z drag", "the tool stays armed after the drag", "tool chop", "tool '%s'" % qa.cmd_tool(), qa.cmd_tool() == "chop")
+	if ar == null:
+		await qa.cmd_arm("")
+		return
+	await qa.click(main.tile_to_screen(_area_mid(aid)), MOUSE_BUTTON_RIGHT)
+	await qa.frames(3)
+	check("right click", "right-click with a tool armed puts it away (no menu)", "tool '', area menu closed",
+		"tool '%s' menu %s" % [qa.cmd_tool(), qa.area_menu_open()], qa.cmd_tool() == "" and not qa.area_menu_open())
+	await qa.esc_clear()
+	var ok: bool = await qa.open_area_menu(aid)
+	var menu = main.selection.menu
+	check("right click", "right-click the area opens its menu", "menu open for area %d, title 'Chop area'" % aid,
+		"open %s title '%s'" % [ok, menu.title.text], ok and String(menu.title.text).findn("chop") >= 0, await _shot("cmd_area_menu"))
+	if not ok:
+		return
+	var fm := _fit(menu.card)
+	check("-", "area menu fits", "inside the viewport", fm[1], fm[0])
+	for pr in [["High", 2], ["Low", 0]]:
+		if await _menu_click(pr[0]):
+			var want: int = pr[1]
+			ok = await _until(func(): return _area(aid) != null and int(_area(aid).prio) == want, 2.0)
+			check("click", "area menu Priority %s sets prio %d (sim), menu stays open" % pr, "prio %d, menu open" % want,
+				"%s, menu %s" % [_area_text(aid), qa.area_menu_open(aid)], ok and qa.area_menu_open(aid))
+	if await _menu_click("Clear all"):
+		ok = await _until(func(): return _area(aid) != null and String(_area(aid).kind) == "clear", 2.0)
+		check("click", "area menu Change type Clear all (sim)", "kind clear, menu open", "%s, menu %s" % [_area_text(aid),
+			qa.area_menu_open(aid)], ok and qa.area_menu_open(aid))
+	var asg: Button = menu.assign_button
+	check("-", "area menu Assign selected is off with nobody selected", "disabled", "text '%s' disabled %s" % [asg.text, asg.disabled],
+		asg.disabled)
+	if await _menu_click("Pause"):
+		ok = await _until(func(): return _area(aid) != null and int(_area(aid).paused) == 1 and not qa.area_menu_open(), 2.0)
+		check("click", "area menu Pause pauses it (sim) and closes", "paused 1, menu closed", "%s, menu %s" % [_area_text(aid),
+			qa.area_menu_open()], ok)
+	if await qa.open_area_menu(aid) and await _menu_click("Resume"):
+		ok = await _until(func(): return _area(aid) != null and int(_area(aid).paused) == 0, 2.0)
+		check("click", "area menu Resume (sim)", "paused 0", _area_text(aid), ok)
+	await qa.esc_clear()
+	ok = await qa.open_area_menu(aid)
+	await qa.tap(KEY_ESCAPE)
+	await qa.frames(3)
+	check("Esc", "Esc closes the area menu first, command mode stays", "menu closed, active, area kept",
+		"reopened %s menu %s active %s area %s" % [ok, qa.area_menu_open(), qa.cmd_on(), _area(aid) != null],
+		ok and not qa.area_menu_open() and qa.cmd_on() and _area(aid) != null)
+	if await qa.open_area_menu(aid) and await _menu_click("Remove"):
+		ok = await _until(func(): return _area(aid) == null and not qa.area_menu_open(), 2.0)
+		check("click", "area menu Remove removes the area (sim) and closes", "area gone, menu closed",
+			"%s, menu %s" % [_area_text(aid), qa.area_menu_open()], ok, await _shot("cmd_removed"))
+	# K: a Clear all area by drag, then removed through its menu.
+	await qa.cmd_arm("clear")
+	spot = qa.area_spot("clear", _hero_tile(), 3, 3, 2)
+	if spot.is_empty():
+		check("K drag", "gatherables on screen for a Clear all area", "a 3x3 rect with >= 2 near the hero", "none", false)
+		await qa.cmd_arm("")
+		return
+	aid = await qa.area_drag(spot[0], spot[1])
+	ar = _area(aid)
+	check("K drag", "K + left drag marks a Clear all area (sim)", "new open clear area at (%d,%d) 3x3" % [spot[0].x, spot[0].y],
+		_area_text(aid) if aid != 0 else "no new area", ar != null and String(ar.kind) == "clear" and int(ar.open) == 1)
+	await qa.cmd_arm("")
+	if ar != null and await qa.open_area_menu(aid) and await _menu_click("Remove"):
+		await _until(func(): return _area(aid) == null, 2.0)
+		check("click", "Clear all area removed by its menu", "area gone", _area_text(aid), _area(aid) == null)
+
+# --- Waypoints: B, the dialog, edit + delete from the map (ui/waypoint_dialog.gd) --------------------------------
+
+func _waypoints() -> void:
+	if not ("wp_dialog" in main) or main.wp_dialog == null or main.sim.get("explore") == null:
+		skip("B", "B new waypoint dialog", "dialog", "no main.wp_dialog / sim.explore on this build")
+		return
+	var dlg = main.wp_dialog
+	var wps: Array = main.sim.explore.waypoints
+	var n0 := wps.size()
+	var hero := _hero_tile()
+	await qa.tap(KEY_B)
+	var ok: bool = await _until(func(): return qa.wp_open(), 2.0)
+	await qa.frames(2)
+	var f: Control = root.get_viewport().gui_get_focus_owner()
+	check("B", "B opens the New waypoint dialog, name box focused", "open, title 'New waypoint', focus Name",
+		"open %s title '%s' focus %s" % [ok, dlg.title.text, f.name if f != null else "none"],
+		ok and String(dlg.title.text) == "New waypoint" and f == dlg.edit, await _shot("wp_new"))
+	var fp := _fit(dlg.panel)
+	check("B", "waypoint dialog fits", "inside the viewport", fp[1], fp[0])
+	check("B", "the dialog's tile is the hero's", "tile %s" % hero, "tile %s" % dlg.tile, dlg.tile == hero)
+	await qa.tap(KEY_ESCAPE)
+	ok = await _until(func(): return not qa.wp_open(), 2.0)
+	await qa.frames(3)
+	check("Esc", "Esc cancels the dialog, nothing added", "closed, %d waypoints" % n0, "open %s, %d waypoints" % [qa.wp_open(), wps.size()],
+		ok and wps.size() == n0 and not main.hud.menu_open())
+	var letters := "ABCDEFG"
+	var nm := "QA Camp " + letters[counts.size() % letters.length()]
+	var w: Dictionary = await qa.wp_create(nm)
+	check("B, type, Enter", "typed name + Enter creates the waypoint (sim)", "'%s' at %s, dialog closed" % [nm, hero],
+		("id %d '%s' at (%d,%d), dialog open %s" % [int(w.id), w.name, int(w.x), int(w.y), qa.wp_open()]) if not w.is_empty()
+		else "none (names %s)" % str(wps.map(func(x): return String(x.name))),
+		not w.is_empty() and Vector2i(int(w.x), int(w.y)) == hero and not qa.wp_open())
+	if w.is_empty():
+		await qa.esc_clear()
+		return
+	var id := int(w.id)
+	var sp = await qa.wp_map_point(id)
+	check("M", "the waypoint shows on the map (pin hit test)", "map open, waypoint_at finds %d" % id,
+		"map %s point %s" % [main.map_view.visible, str(sp)], main.map_view.visible and sp != null, await _shot("wp_map"))
+	if sp == null:
+		await qa.esc_clear()
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	ok = await _until(func(): return qa.wp_open() and int(dlg.wp_id) == id, 2.0)
+	check("right click", "map right-click the pin opens Edit waypoint", "title 'Edit waypoint', Hide + Delete shown",
+		"open %s title '%s' hide %s delete %s" % [qa.wp_open(), dlg.title.text, dlg.hide_btn.is_visible_in_tree(), dlg.delete_btn.is_visible_in_tree()],
+		ok and String(dlg.title.text) == "Edit waypoint" and dlg.hide_btn.is_visible_in_tree() and dlg.delete_btn.is_visible_in_tree(),
+		await _shot("wp_edit"))
+	if not ok:
+		await qa.esc_clear()
+		return
+	# Edit: a new name + Enter renames it in the sim.
+	var nm2 := nm.replace("Camp", "Edited")
+	await qa.fill(dlg.edit, nm2)
+	await qa.tap(KEY_ENTER)
+	ok = await _until(func(): return String(main.sim.explore.waypoint(id).get("name", "")) == nm2 and not qa.wp_open(), 3.0)
+	check("type, Enter", "editing the name + Enter renames it (sim)", "'%s', dialog closed" % nm2,
+		"'%s' open %s" % [main.sim.explore.waypoint(id).get("name", "(gone)"), qa.wp_open()], ok)
+	await _wp_hide(id)
+	# Delete asks once ("Delete?" + Yes), then removes it.
+	sp = await qa.wp_map_point(id)
+	if sp == null:
+		check("M", "edited waypoint still on the map", "pin hit", "none", false)
+		await qa.esc_clear()
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	await _until(func(): return qa.wp_open() and int(dlg.wp_id) == id, 2.0)
+	await qa.click(dlg.delete_btn)
+	await qa.frames(3)
+	check("click", "Delete asks to confirm first", "button 'Yes', 'Delete?' shown, waypoint kept",
+		"button '%s' confirm %s kept %s" % [dlg.delete_btn.text, dlg.confirm_label.is_visible_in_tree(), not main.sim.explore.waypoint(id).is_empty()],
+		String(dlg.delete_btn.text) == "Yes" and dlg.confirm_label.is_visible_in_tree() and not main.sim.explore.waypoint(id).is_empty(),
+		await _shot("wp_delete_confirm"))
+	await qa.click(dlg.delete_btn)
+	ok = await _until(func(): return main.sim.explore.waypoint(id).is_empty() and not qa.wp_open(), 3.0)
+	check("click", "Yes deletes the waypoint (sim), dialog closes", "waypoint %d gone" % id,
+		"gone %s open %s" % [main.sim.explore.waypoint(id).is_empty(), qa.wp_open()], ok)
+	await qa.esc_clear()
+
+# --- Trade (slot 7) and Economy (slot 6, state only) ----------------------------------------------------------
+
+func _trade_econ() -> void:
+	var reg = _reg()
+	var ti: int = reg.slot_of("trade")
+	if not ("trade_screen" in main) or main.trade_screen == null or ti < 0:
+		skip("7", "Trade slot 7", "trade screen", "no main.trade_screen on this build")
+	else:
+		var met: bool = main.sim.trade != null and main.sim.trade.any_met()
+		check("-", "Trade slot %d unlock follows first contact" % (ti + 1), "unlocked %s (met %s)" % [met, met],
+			"unlocked %s" % reg.is_unlocked(ti), reg.is_unlocked(ti) == met or reg.sandbox_on())
+		await qa.tap((KEY_1 + ti) as Key)
 		await qa.frames(3)
+		if reg.is_unlocked(ti):
+			await _trade_opens(str(ti + 1))
+		else:
+			var hb := main.menu_bar.hint_box as Control
+			var shown: bool = await _until(func(): return hb.visible, 1.0)
+			var txt: String = main.menu_bar.hint_label.text
+			check(str(ti + 1), "Trade before contact: locked with its hint", "closed, MenuHint '%s'" % MenuReg.HINT_TRADE,
+				"open %s hint visible %s '%s'" % [main.trade_screen.is_open(), shown, txt],
+				not main.trade_screen.is_open() and shown and txt.find(MenuReg.HINT_TRADE) >= 0, await _shot("trade_locked"))
+	var ei: int = reg.slot_of("economy")
+	if reg.is_unlocked(ei):
+		await _toggle(KEY_G, "Economy", func(): return reg.is_open(ei))
+	else:
+		for kk in [[KEY_G, "G"], [(KEY_1 + ei) as Key, str(ei + 1)]]:
+			await qa.esc_clear()
+			await qa.tap(kk[0])
+			var hb := main.menu_bar.hint_box as Control
+			var shown: bool = await _until(func(): return hb.visible, 1.0)
+			check(kk[1], "Economy before the charter: %s keeps it closed with its hint" % kk[1], "closed, MenuHint '%s'" % reg.hint(ei),
+				"open %s hint %s '%s'" % [main.econ_screen.is_open(), shown, main.menu_bar.hint_label.text],
+				not main.econ_screen.is_open() and shown, await _shot("econ_locked_" + kk[1]))
+	await qa.esc_clear()
+
+## Trade slot pressed: the screen is open, fits, Esc closes it.
+func _trade_opens(key: String) -> void:
+	var ok: bool = await _until(func(): return main.trade_screen.is_open(), 2.0)
+	var s := await _shot("trade_open")
+	var f := _fit(main.trade_screen.panel)
+	check(key, "Trade screen opens", "open, bar slot 7 open", "open %s bar %d" % [ok, main.menu_bar.open_index()],
+		ok and main.menu_bar.open_index() == 6, s)
+	check(key, "Trade screen fits", "inside the viewport", f[1], f[0])
+	await qa.tap(KEY_ESCAPE)
+	ok = await _until(func(): return not main.trade_screen.is_open(), 2.0)
+	check("Esc", "Esc closes the Trade screen", "closed", "open %s" % main.trade_screen.is_open(), ok)
+
+# --- Sandbox world (once, at the last size): title by clicks, the town, every slot, picker, instant build ------------
+
+## Clicks a title Control found by name, scrolling it into view first. False (+ FAIL) when missing / off-screen.
+func _title_click(nm: String, what: String) -> bool:
+	var c := qa.node(nm) as Control
+	if c == null:
+		check("click", what, "visible node %s" % nm, "none", false)
+		return false
+	if not await qa.scroll_into_view(c):
+		var f := _fit(c)
+		check("click", what, "node %s on screen" % nm, f[1], false, await _shot("offscreen_" + nm))
+		return false
+	await qa.click(c)
+	return true
+
+func _sandbox_title() -> void:
+	await qa.esc_clear()
+	if _own_world == "":
+		_own_world = String(main.world_id)
+	_quit_tick = int(main.sim.tick)
+	_quit_hero = _hero_tile()
+	await qa.tap(KEY_ESCAPE)
+	await _until(func(): return main.hud.panel.visible, 2.0)
+	var sq: Button = qa.button("Save & Quit to Title")
+	if sq == null:
+		check("click", "pause > Save & Quit to Title", "visible button", "none", false)
+		return
+	await qa.click(sq)
+	var ok: bool = await _until(func(): return main.title.visible and not main.playing, 20.0)
+	check("click", "Save & Quit to Title returns to the title", "title visible, not playing",
+		"title %s playing %s" % [main.title.visible, main.playing], ok, await _shot("quit_title"))
+	if not ok:
+		return
+	var sp: Button = qa.button("Singleplayer")
+	if sp == null:
+		check("click", "title Singleplayer button", "visible", "none", false)
+		return
+	await qa.click(sp)
+	await _until(func(): return main.title.current_page() == "worlds", 5.0)
+	var row := _world_row_id(_own_world)    # QA C2-1: by id, never by name (a killed run's same-named world)
+	check("-", "world list shows the saved QA check world", "the row World_%s (this run's world)" % _own_world, row.name if row != null else "none",
+		row != null, await _shot("worlds_after_quit"))
+	if row != null:
+		await _world_list_ops(row)
+		if main.playing:
+			check("-", "back on the title after the world list checks", "title", "playing", false)
+			return
+		if main.title.current_page() != "worlds":
+			await qa.tap(KEY_ESCAPE)
+			await _until(func(): return main.title.current_page() == "worlds", 3.0)
+	if not await _title_click("CreateNewWorld", "Create New World"):
+		return
+	await _until(func(): return main.title.current_page() == "create", 5.0)
+	var wn := qa.node("WorldName") as LineEdit
+	var sd := qa.node("Seed") as LineEdit
+	if wn == null or sd == null:
+		check("type", "create page fields", "WorldName + Seed", "missing", false)
+		return
+	await qa.fill(wn, SANDBOX_NAME)
+	await qa.fill(sd, seed_text)
+	if await _title_click("Type_Sandbox", "World type Sandbox"):
+		var box := qa.node("SandboxOptions", null, false) as Control
+		ok = await _until(func(): return main.title.world_type == "sandbox" and box != null and box.is_visible_in_tree(), 2.0)
+		check("click", "World type Sandbox shows the sandbox rows", "world_type sandbox, SandboxOptions visible",
+			"world_type %s rows %s" % [main.title.world_type, box != null and box.is_visible_in_tree()], ok)
+	if await _title_click("Start_Developedtown", "Start Developed town"):
+		check("click", "Start: Developed town", "sandbox_start town", main.title.sandbox_start, main.title.sandbox_start == "town")
+	var ib := qa.node("InstantBuild") as Button
+	if ib != null:
+		var on0: bool = main.title.instant_build
+		if await _title_click("InstantBuild", "Instant build toggle"):
+			await qa.frames(2)
+			check("click", "Instant build toggles by click", "instant_build %s" % (not on0), "%s '%s'" % [main.title.instant_build, ib.text],
+				main.title.instant_build != on0)
+		if not main.title.instant_build:
+			await _title_click("InstantBuild", "Instant build back on")
+			await qa.frames(2)
+	check("-", "Instant build: On", "instant_build true, text 'Instant build: On'",
+		"%s '%s'" % [main.title.instant_build, ib.text if ib != null else "no button"],
+		main.title.instant_build and ib != null and ib.text == "Instant build: On", await _shot("sandbox_create"))
+	if not await _title_click("Create", "Create (sandbox)"):
+		return
+	ok = await _until(func(): return bool(main.playing), 60.0)
+	check("click", "Create -> sandbox world playing", "main.playing true", str(main.playing), ok)
+	await qa.wait(2.0)
+
+## The visible world list row (Button World_<id>) for world `id`, or null. QA C2-1: rows are found by id only; by
+## name the run once picked a killed run's leftover "QA check s7" (tick-0 save) instead of its own "QA check s7 (2)".
+func _world_row_id(id: String) -> Control:
+	if id == "":
+		return null
+	for r in root.find_children("World_*", "Button", true, false):
+		if (r as Control).is_visible_in_tree() and _row_id(r) == id:
+			return r
+	return null
+
+func _sandbox_town() -> void:
+	var c = main.sim.colony
+	var plan: int = SandboxSim.TOWN_PLAN.size()
+	var done := 0
+	var total := 0
+	for b in c.buildings:
+		if String(b.kind) == "crate":
+			continue
+		total += 1
+		if b.done:
+			done += 1
+	var s := await _shot("sandbox_town")
+	check("-", "sandbox flags on", "colony.sandbox true, instant_build true", "sandbox %s instant %s" % [c.sandbox, c.instant_build],
+		c.sandbox and c.instant_build, s)
+	check("-", "Developed town buildings", ">= %d finished (TOWN_PLAN)" % plan, "%d finished of %d" % [done, total], done >= plan)
+	check("-", "Developed town colonists", ">= %d" % SandboxSim.TOWN_COLONISTS, str(c.population()),
+		c.population() >= SandboxSim.TOWN_COLONISTS)
+	check("-", "Developed town chartered", "colony.econ set", "econ %s" % (c.econ != null), c.econ != null)
+
+func _sandbox_slots() -> void:
+	var reg = _reg()
+	check("-", "menu registry sandbox on", "sandbox_on true", str(reg.sandbox_on()), reg.sandbox_on())
+	for i in 9:
+		var nm := _slot_name(i)
+		var k := str(i + 1)
+		var has_screen: bool = MenuReg._has_screen(reg.entry(i))
+		await qa.esc_clear()
+		await qa.tap((KEY_1 + i) as Key)
+		await qa.frames(3)
+		if has_screen:
+			var ok: bool = await _until(func(): return reg.is_open(i), 2.0)
+			if i == 1:
+				await qa.wait(0.5)
+			check(k, "sandbox slot %d %s opens" % [i + 1, nm], "unlocked, open", "unlocked %s open %s" % [reg.is_unlocked(i), ok],
+				reg.is_unlocked(i) and ok, await _shot("sb_menu%d" % (i + 1)))
+			if i == reg.slot_of("trade") and ok:
+				var f := _fit(main.trade_screen.panel)
+				check(k, "sandbox Trade screen fits", "inside the viewport", f[1], f[0])
+			await qa.tap((KEY_1 + i) as Key)
+			ok = await _until(func(): return not reg.is_open(i), 2.0)
+			check(k, "sandbox slot %d %s same key closes" % [i + 1, nm], "closed", "open %s" % reg.is_open(i), ok)
+		else:
+			var hb := main.menu_bar.hint_box as Control
+			var shown: bool = await _until(func(): return hb.visible, 1.0)
+			var txt: String = main.menu_bar.hint_label.text
+			check(k, "sandbox slot %d %s: no screen yet -> hint" % [i + 1, nm], "closed, MenuHint '%s'" % MenuReg.HINT_BUILDING,
+				"open %s hint visible %s '%s'" % [reg.is_open(i), shown, txt],
+				not reg.is_open(i) and shown and txt.find(MenuReg.HINT_BUILDING) >= 0, await _shot("sb_menu%d_hint" % (i + 1)))
+		if qa.cmd_on():
+			await qa.cmd_set(false)
+	await qa.esc_clear()
+
+func _sandbox_build() -> void:
+	await qa.tap(KEY_E)
+	var ok: bool = await _until(func(): return main.inventory.is_open(), 2.0)
+	var locked: Array = []
+	var n := 0
+	for id in main.inventory.tiles:
+		n += 1
+		if main.inventory.is_locked(id):
+			locked.append(id)
+	check("E", "sandbox Build picker: nothing locked", "open, 0 locked of all tiles", "open %s, %d locked of %d %s" % [ok, locked.size(), n,
+		str(locked)], ok and n > 0 and locked.is_empty(), await _shot("sb_picker"))
+	# Instant build: a 1x1 / small building placed by the picker + ghost + right click is finished at once.
+	var kind := ""
+	for k in ["campfire", "well", "house"]:
+		if main.inventory.tiles.has(k):
+			kind = k
+			break
+	if kind == "":
+		check("E", "a small building in the picker", "campfire / well / house tile", "none", false)
+		await qa.esc_clear()
+		return
+	var t: Control = main.inventory.tiles[kind]
+	await qa.scroll_into_view(t)
+	await qa.click(t)
+	ok = await _until(func(): return main.build_kind == kind and not main.inventory.is_open(), 2.0)
+	check("click", "sandbox picker click holds %s" % kind, "build_kind %s" % kind, "'%s'" % main.build_kind, ok)
+	var target = _free_spot(kind)          # (after the picker closed: it covers the middle of the screen)
+	if target == null:
+		check("right click", "instant build spot", "a free %s spot 2-6 tiles from the hero, on screen" % kind, "none", false,
+			await _shot("sb_no_spot"))
+		await qa.esc_clear()
+		await qa.tap(KEY_Q)
+		return
+	var sz: Vector2i = Defs.bdef(kind).size
+	var px: float = Defs.TILE_PX * float(main.zoom)
+	var pos: Vector2 = main.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * px
+	for i in 4:
+		await qa.point(pos)
+		await qa.frames(2)
+		if main.ghost_tile == target:
+			break
+		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, main.ghost_tile.x), target.y - main.ghost_tile.y)) * px
+	await qa.click(pos, MOUSE_BUTTON_RIGHT)
+	var placed := func():
+		for pb in main.sim.colony.buildings:
+			if String(pb.kind) == kind and int(pb.x) == target.x and int(pb.y) == target.y:
+				return pb
+		return null
+	await _until(func(): return placed.call() != null, 2.0)
+	var b = placed.call()
+	check("right click", "instant build: the placed %s is finished at once" % kind, "a done %s at %s" % [kind, target],
+		("done %s" % b.done) if b != null else "nothing placed (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
+		main.sim.placement_error(kind, target.x, target.y)], b != null and bool(b.done), await _shot("sb_instant"))
+	await qa.tap(KEY_Q)
+	await qa.frames(2)
+	check("Q", "Q empties the hand (sandbox)", "build_kind ''", "'%s'" % main.build_kind, main.build_kind == "")
+
+## A tile near the hero (2..6 tiles) where `kind` can go and whose ghost point is on screen, clear of the HUD.
+func _free_spot(kind: String):
+	var h := _hero_tile()
+	var sz: Vector2i = Defs.bdef(kind).size
+	for r in range(2, 7):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if main.sim.placement_error(kind, t.x, t.y) != "":
+					continue
+				if qa.world_point(t) == null or qa.world_point(t + sz - Vector2i.ONE) == null:
+					continue
+				return t
+	return null
+
+# --- Q2 additions (lane qanight-check, QA run 2): every control by real input ------------------------------
+
+## Setup only (never the control being checked): a console line run as if typed + Enter.
+func _setup_cmd(line: String) -> void:
+	main.console.submit(line)
+	await qa.frames(3)
+
+func _unpause() -> void:
+	if main.sim.paused:
+		await qa.tap(KEY_P)
+		await _until(func(): return not main.sim.paused, 2.0)
+
+## Holds WASD toward tile t until the hero is within `within` tiles (Chebyshev). False if it never got there.
+func _walk_near(t: Vector2i, within: int, max_steps := 16) -> bool:
+	for i in max_steps:
+		var h := _hero_tile()
+		var dx: int = Defs.wrap_dx(t.x, h.x)
+		var dy: int = t.y - h.y
+		if maxi(absi(dx), absi(dy)) <= within:
+			return true
+		var k: Key = (KEY_D if dx > 0 else KEY_A) if absi(dx) >= absi(dy) else (KEY_S if dy > 0 else KEY_W)
+		await qa.hold_key(k, 0.35)
+	var h2 := _hero_tile()
+	return maxi(absi(Defs.wrap_dx(t.x, h2.x)), absi(t.y - h2.y)) <= within
+
+## Screen point of building id: its tile nearest the hero that is on screen and clear of the HUD, or null.
+func _bpoint(id: int):
+	var b = main.sim.colony.building(id)
+	if b == null:
+		return null
+	var sz: Vector2i = Defs.bdef(b.kind).size
+	var h := _hero_tile()
+	var best = null
+	var bd := 1 << 30
+	for oy in sz.y:
+		for ox in sz.x:
+			var t := Vector2i(posmod(int(b.x) + ox, Defs.WORLD_W), int(b.y) + oy)
+			if main.building_at(t) != id:
+				continue
+			var sp = qa.world_point(t)
+			if sp == null:
+				continue
+			var d: int = maxi(absi(Defs.wrap_dx(t.x, h.x)), absi(t.y - h.y))
+			if d < bd:
+				bd = d
+				best = sp
+	return best
+
+## Distance (tiles, Chebyshev) from the hero to building b's nearest tile.
+func _bdist(b) -> int:
+	var sz: Vector2i = Defs.bdef(b.kind).size
+	var h := _hero_tile()
+	var best := 1 << 30
+	for oy in sz.y:
+		for ox in sz.x:
+			var t := Vector2i(posmod(int(b.x) + ox, Defs.WORLD_W), int(b.y) + oy)
+			best = mini(best, maxi(absi(Defs.wrap_dx(t.x, h.x)), absi(t.y - h.y)))
+	return best
+
+## Nearest gatherable tile 1..maxr from the hero, on screen and clear of the HUD, no building on it; or null.
+func _gather_tile(maxr: int):
+	var s = main.sim
+	var h := _hero_tile()
+	for r in range(1, maxr + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.hero_step(t) == "" or main.building_at(t) != 0:
+					continue
+				if qa.world_point(t) == null:
+					continue
+				return t
+	return null
+
+## A free spot for `kind` rmin..rmax tiles from the hero, its ghost corners on screen; or null.
+func _free_spot_r(kind: String, rmin: int, rmax: int):
+	var h := _hero_tile()
+	var sz: Vector2i = Defs.bdef(kind).size
+	for r in range(rmin, rmax + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if main.sim.placement_error(kind, t.x, t.y) != "":
+					continue
+				if qa.world_point(t) == null or qa.world_point(t + sz - Vector2i.ONE) == null:
+					continue
+				return t
+	return null
+
+## Points the ghost of the held building at `target` (top-left) and returns that screen point.
+func _aim_ghost(kind: String, target: Vector2i) -> Vector2:
+	var sz: Vector2i = Defs.bdef(kind).size
+	var px: float = Defs.TILE_PX * float(main.zoom)
+	var pos: Vector2 = main.tile_to_screen(target) + Vector2(sz - Vector2i.ONE) * 0.5 * px
+	for i in 4:
+		await qa.point(pos)
+		await qa.frames(2)
+		if main.ghost_tile == target:
+			break
+		pos += Vector2(Vector2i(Defs.wrap_dx(target.x, main.ghost_tile.x), target.y - main.ghost_tile.y)) * px
+	return pos
+
+func _building_at_xy(kind: String, t: Vector2i):
+	for b in main.sim.colony.buildings:
+		if String(b.kind) == kind and int(b.x) == t.x and int(b.y) == t.y:
+			return b
+	return null
+
+# Arrow keys move like WASD.
+func _arrows() -> void:
+	await _unpause()
+	for kd in [[KEY_RIGHT, "Right arrow", Vector2i(1, 0)], [KEY_LEFT, "Left arrow", Vector2i(-1, 0)],
+			[KEY_DOWN, "Down arrow", Vector2i(0, 1)], [KEY_UP, "Up arrow", Vector2i(0, -1)]]:
+		var d: Vector2i = await _hold_move(kd[0], 0.8)
+		var dirv: Vector2i = kd[2]
+		check(OS.get_keycode_string(kd[0]), "%s moves the hero" % kd[1], "hero moves %s" % str(dirv), "delta %s (sub-units)" % str(d),
+			(d.x * dirv.x + d.y * dirv.y) > 0)
+
+# Survival Build picker: locked (tech) tiles dim with a lock and can't be picked.
+func _locked_tiles() -> void:
+	await qa.tap(KEY_E)
+	if not await _until(func(): return main.inventory.is_open(), 2.0):
+		check("E", "Build picker opens (locked tiles)", "open", "closed", false)
+		return
+	var locked: Array = []
+	for id in main.inventory.tiles:
+		if main.inventory.is_locked(id):
+			locked.append(id)
+	var s := await _shot("picker_locked")
+	check("E", "survival Build picker has locked tiles", ">= 1 locked (tech)", "%d locked: %s" % [locked.size(), ",".join(locked.slice(0, 6))],
+		not locked.is_empty(), s)
+	for id in locked:
+		var t: Control = main.inventory.tiles[id]
+		if t == null or not t.is_visible_in_tree():
+			continue
+		if not await qa.scroll_into_view(t):
+			continue
+		var hk: String = main.build_kind
+		await qa.click(t)
+		await qa.frames(3)
+		check("click", "clicking locked tile %s picks nothing" % id, "hand unchanged, picker open, hint '%s'" % String(main.inventory._locked.get(id, "")),
+			"hand '%s' open %s" % [main.build_kind, main.inventory.is_open()], main.build_kind == hk and main.inventory.is_open(),
+			await _shot("picker_locked_click"))
+		break
+	await qa.esc_clear()
+
+# Left hold: break a gatherable tile in reach; attack a creature. Right hold: place the building in hand
+# (holding keeps placing); left hold on a site takes it down (cancel). Right click the storage = storage
+# screen; Deposit all empties the pack.
+func _mouse_actions() -> void:
+	await _unpause()
+	await qa.esc_clear()
+	await qa.tap(KEY_Q)
+	await _setup_cmd("/time set day")
+	await _setup_cmd("/weather clear")
+	var s = main.sim
+	# Left hold on a gatherable tile.
+	var reach: int = mini(int(main.BREAK_REACH), int(Defs.HERO_REACH))
+	var t = _gather_tile(maxi(1, reach - 1))
+	if t == null:
+		check("left hold", "a gatherable tile in break reach on screen", "tile within %d" % reach, "none", false, await _shot("lhold_no_tile"))
+	else:
+		var tile0: int = s.world.tile(t.x, t.y)
+		var p0: int = s.pack_total()
+		var pos: Vector2 = qa.world_point(t)
+		await qa.press(pos)
+		var ok: bool = await _until(func(): return s.pack_total() != p0 or s.world.tile(t.x, t.y) != tile0, 12.0)
+		var sh := await _shot("lhold_break")
+		await qa.release()
+		check("left hold", "left hold on a gatherable tile in reach breaks it", "pack grows or the tile changes within 12 s",
+			"tile %s: %d -> %d, pack %d -> %d, left_mode '%s'" % [t, tile0, s.world.tile(t.x, t.y), p0, s.pack_total(), main._left_mode], ok, sh)
+	# Left click/hold on a creature: attack it.
+	var g0: int = s.creatures.list.size()
+	await _setup_cmd("/spawn grazer 1")
+	await _until(func(): return s.creatures.list.size() > g0, 2.0)
+	var cr = null
+	var cd := 1 << 30
+	var h := _hero_tile()
+	for c in s.creatures.list:
+		var d: int = maxi(absi(Defs.wrap_dx(int(c.x) / Defs.SUB, h.x)), absi(int(c.y) / Defs.SUB - h.y))
+		if int(c.k) == Defs.Creature.GRAZER and d < cd:
+			cd = d
+			cr = c
+	if cr == null:
+		check("left click", "attack a creature", "a spawned grazer", "none spawned", false)
+	else:
+		var hp0: int = int(cr.hp)
+		var cid: int = int(cr.id)
+		await _walk_near(Vector2i(int(cr.x) / Defs.SUB, int(cr.y) / Defs.SUB), 1)
+		var hit := false
+		var t0: float = qa.real_s()
+		var pressed := false
+		while qa.real_s() - t0 < 8.0:
+			var c2 = s.creatures.by_id(cid)
+			if c2 == null or int(c2.hp) < hp0:
+				hit = true
+				break
+			var sp: Vector2 = main.sub_to_screen(int(c2.x), int(c2.y))
+			if not pressed:
+				await qa.press(sp)
+				pressed = true
+			else:
+				await qa.point(sp)
+			await qa.wait(0.15)
+			var cn = s.creatures.by_id(cid)
+			if cn != null and maxi(absi(Defs.wrap_dx(int(cn.x) / Defs.SUB, _hero_tile().x)), absi(int(cn.y) / Defs.SUB - _hero_tile().y)) > 1:
+				await _walk_near(Vector2i(int(cn.x) / Defs.SUB, int(cn.y) / Defs.SUB), 1, 2)
+		if pressed:
+			await qa.release()
+		var c3 = s.creatures.by_id(cid)
+		check("left click", "left hold on a grazer attacks it", "its hp drops below %d (or it dies) within 8 s" % hp0,
+			"hp %s, left_mode was attack, creature_at %d" % [str(c3.hp) if c3 != null else "dead/gone", main._attack_click_id], hit,
+			await _shot("attack"))
+	# Right click places the building in hand; right hold + move keeps placing; left hold on a site cancels it.
+	await _setup_cmd("/give logs 200")
+	await _setup_cmd("/give stone 200")
+	var kind := ""
+	for k in ["campfire", "well", "house", "shelter"]:
+		if main.inventory.tiles.has(k) and not main.inventory.is_locked(k):
+			kind = k
+			break
+	if kind == "":
+		check("E", "a small unlocked building in the picker", "campfire / well / house / shelter", "none", false)
+		return
+	if not await _pick_by_click(kind):
+		check("click", "picker click holds %s" % kind, "build_kind %s" % kind, "'%s'" % main.build_kind, false)
+		await qa.esc_clear()
+		return
+	var spot = _free_spot_r(kind, 2, maxi(2, reach - 1))
+	if spot == null:
+		check("right click", "a free %s spot in reach" % kind, "spot 2-%d tiles from the hero" % (reach - 1), "none", false, await _shot("place_no_spot"))
+		await qa.tap(KEY_Q)
+		return
+	var n0: int = s.colony.buildings.size()
+	var pos2: Vector2 = await _aim_ghost(kind, spot)
+	await qa.click(pos2, MOUSE_BUTTON_RIGHT)
+	await _until(func(): return _building_at_xy(kind, spot) != null, 2.0)
+	var site = _building_at_xy(kind, spot)
+	check("right click", "right click places the %s in hand (a site)" % kind, "a %s at %s" % [kind, spot],
+		("placed, done %s" % site.done) if site != null else "nothing (ghost %s ok %s err '%s')" % [main.ghost_tile, main.ghost_ok,
+		s.placement_error(kind, spot.x, spot.y)], site != null, await _shot("place_click"))
+	# Right hold + move across fresh ground.
+	var sz: Vector2i = Defs.bdef(kind).size
+	var px: float = Defs.TILE_PX * float(main.zoom)
+	var start = _free_spot_r(kind, 2, 6)
+	if start != null:
+		var a: Vector2 = await _aim_ghost(kind, start)
+		var n1: int = s.colony.buildings.size()
+		await qa.press(a, MOUSE_BUTTON_RIGHT)
+		for i in range(1, 9):
+			await qa.point(a + Vector2(i * (sz.x + 1) * px * 0.5, 0))
+			await qa.frames(3)
+		await qa.release(MOUSE_BUTTON_RIGHT)
+		await qa.frames(3)
+		check("right hold", "holding right while moving keeps placing on fresh ground", ">= 2 new %s sites" % kind,
+			"%d new" % (s.colony.buildings.size() - n1), s.colony.buildings.size() - n1 >= 2, await _shot("place_hold"))
+	await qa.tap(KEY_Q)
+	await qa.frames(2)
+	check("Q", "Q empties the hand after placing", "build_kind ''", "'%s'" % main.build_kind, main.build_kind == "")
+	# Left hold on the first site: cancel (take down).
+	if site != null:
+		var sid: int = int(site.id)
+		var sp = _bpoint(sid)
+		if sp == null:
+			check("left hold", "site on screen for take-down", "point", "none", false)
+		else:
+			await qa.press(sp)
+			var gone: bool = await _until(func(): return s.colony.building(sid) == null, 4.0)
+			await qa.release()
+			check("left hold", "left hold 1.6 s on own site takes it down (cancel)", "site %d gone within 4 s" % sid,
+				"gone %s (decon_t %.2f)" % [gone, main.decon_t], gone, await _shot("site_cancel"))
+	await _storage_deposit("")
+
+## Right click the nearest storage (walk to it) -> storage screen; Deposit all; V-4: the last Pack row reachable.
+func _storage_deposit(tag: String) -> void:
+	var s = main.sim
+	var best = null
+	var bd := 1 << 30
+	for b in s.colony.buildings:
+		if b.done and Contract.is_storage(s, int(b.id)):
+			var d := _bdist(b)
+			if d < bd:
+				bd = d
+				best = b
+	if best == null:
+		check("right click", "a storage to open%s" % tag, "a finished storage / crate", "none", false)
+		return
+	await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3)
+	if s.pack_total() == 0:
+		s.pack_add(1, 3)       # setup: 3 stone in the pack so Deposit all has something to move
+		await qa.frames(2)
+	var sp = _bpoint(int(best.id))
+	if sp == null:
+		check("right click", "storage %s on screen%s" % [best.kind, tag], "a clickable tile", "none (dist %d)" % _bdist(best), false, await _shot("storage_offscreen" + tag))
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	var ss = main.storage_screen
+	var ok: bool = await _until(func(): return ss.is_open(), 2.0)
+	var sh := await _shot("storage" + tag)
+	check("right click", "right click the %s opens the storage screen%s" % [best.kind, tag], "open", "open %s (dist %d)" % [ok, _bdist(best)], ok, sh)
+	if not ok:
+		await qa.esc_clear()
+		return
+	var f := _fit(ss.panel)
+	check("-", "storage screen fits%s" % tag, "inside the viewport", f[1], f[0])
+	# V-4: the last resource row of the pack column can be scrolled to.
+	var last: Control = null
+	for i in range(ss.row_cells.size() - 1, -1, -1):
+		var cells: Array = ss.row_cells[i]
+		if not cells.is_empty() and (cells[0] as Control).is_visible_in_tree():
+			last = cells[0]
+			break
+	if last != null:
+		var reach_ok: bool = await qa.scroll_into_view(last)
+		check("wheel", "storage: the last row is reachable (V-4)%s" % tag, "on screen after wheel", "%s %s" % [reach_ok, _fit(last)[1]],
+			reach_ok, await _shot("storage_scrolled" + tag))
+	var btn := qa.node("DepositAll", ss) as Button
+	var p0: int = s.pack_total()
+	if btn == null:
+		check("click", "Deposit all button%s" % tag, "node DepositAll", "none", false)
+	elif btn.disabled:
+		check("click", "Deposit all%s" % tag, "enabled with %d in the pack" % p0, "disabled", p0 == 0)
+	else:
+		await qa.click(btn)
+		ok = await _until(func(): return s.pack_total() < p0, 2.0)
+		check("click", "Deposit all empties the pack%s" % tag, "pack < %d" % p0, "pack %d" % s.pack_total(), ok)
+	await qa.tap(KEY_ESCAPE)
+	ok = await _until(func(): return not ss.is_open(), 2.0)
+	check("Esc", "Esc closes the storage screen%s" % tag, "closed", "open %s" % ss.is_open(), ok)
+
+# --- Orders: select colonists (click, Shift+click, box), right click orders, right drag area, Stop, Esc ----------
+
+## Screen point that selects colonist a (its body, as selection.colonist_at reads it), on screen and clear of
+## the HUD; or null.
+func _agent_sp(a) -> Variant:
+	if a == null or bool(a.get("inside", false)):
+		return null
+	var sel = main.selection
+	var base: Vector2 = sel._to_screen(main.colony_view._lerp_pos(a))
+	var z: float = main.zoom
+	for up in [12.0, 8.0, 16.0, 4.0, 20.0]:
+		var sp: Vector2 = base - Vector2(0, up * z)
+		if not _vp().grow(-48).has_point(sp) or qa.ui_at(sp) != null:
+			continue
+		if sel.colonist_at(sp) == int(a.id):
+			return sp
+	return null
+
+## True when a plain left press at sp would break / take down instead of selecting (by design).
+func _hold_acts(sp: Vector2) -> bool:
+	var t: Vector2i = main.screen_to_tile(sp)
+	var bid: int = main.building_at(t)
+	if bid != 0:
+		return main._dist(t) <= main.BREAK_REACH
+	return Defs.GATHER.has(main.sim.world.tile(t.x, t.y)) and main._dist(t) <= main.break_reach()
+
+func _agent_by_id(id: int):
+	for a in main.sim.colony.agents:
+		if int(a.id) == id:
+			return a
+	return null
+
+## A screen point on open ground (passable, nothing to gather, no building, no colonist within 2 tiles) near `near`.
+func _ground_sp(near: Vector2i, rmin := 2, rmax := 8) -> Variant:
+	var s = main.sim
+	for r in range(rmin, rmax + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var t := Vector2i(posmod(near.x + dx, Defs.WORLD_W), near.y + dy)
+				if not s.world.passable(t.x, t.y) or s.hero_step(t) != "" or main.building_at(t) != 0:
+					continue
+				var crowd := false
+				for a in s.colony.agents:
+					if maxi(absi(Defs.wrap_dx(int(a.x) / Defs.SUB, t.x)), absi(int(a.y) / Defs.SUB - t.y)) <= 2:
+						crowd = true
+						break
+				if crowd or s.creatures.count_near(Defs.Creature.GRAZER, t, 2) > 0 or s.creatures.count_near(Defs.Creature.STALKER, t, 2) > 0:
+					continue
+				var sp = qa.world_point(t, 48.0)
+				if sp != null and main.selection.colonist_at(sp) == 0:
+					return [t, sp]
+	return null
+
+func _order_k(id: int) -> String:
+	var o: Dictionary = main.sim.orders.get_order(id)
+	return String(o.get("k", "")) if not o.is_empty() else ""
+
+func _orders() -> void:
+	var sel = main.selection
+	if sel == null:
+		skip("-", "orders", "selection layer", "no main.selection on this build")
+		return
+	await _unpause()
+	await qa.esc_clear()
+	await qa.tap(KEY_Q)
+	var s = main.sim
+	var z0: float = main.zoom
+	main._set_zoom(1.0)                  # setup: more colonists on screen
+	await qa.frames(4)
+	var vis: Array = []
+	for a in s.colony.agents:
+		if _agent_sp(a) != null:
+			vis.append(int(a.id))
+	if vis.size() < 1:
+		# setup: walk the hero home where the colonists are
+		await _walk_near(Vector2i(int(s.colony.home.x), int(s.colony.home.y)), 3, 30)
+		for a in s.colony.agents:
+			if _agent_sp(a) != null:
+				vis.append(int(a.id))
+	if vis.is_empty():
+		check("-", "colonists on screen for orders", ">= 1", "0 of %d" % s.colony.agents.size(), false, await _shot("orders_none"))
+		main._set_zoom(z0)
+		return
+	# Click a colonist (one a plain press would select: not standing on a tree / own building in reach).
+	var id1: int = vis[0]
+	for vid in vis:
+		var vp_ = _agent_sp(_agent_by_id(vid))
+		if vp_ != null and not _hold_acts(vp_):
+			id1 = vid
+			break
+	vis.erase(id1)
+	vis.push_front(id1)
+	var a1 = _agent_by_id(id1)
+	var hold_note := "on a tree/building in reach: plain press breaks by design" if _agent_sp(a1) != null and _hold_acts(_agent_sp(a1)) else "free"
+	await qa.click(_agent_sp(a1))
+	await qa.frames(3)
+	var how := "click (%s)" % hold_note
+	if not sel.selected.has(id1):
+		await qa.click(_agent_sp(a1), MOUSE_BUTTON_LEFT, true)
+		await qa.frames(3)
+		how = "Shift+click (plain click did not select)"
+	check("click", "left click a colonist selects it", "selected [%d]" % id1, "%s via %s" % [str(sel.selected.keys()), how],
+		sel.selected.has(id1) and sel.selected.size() == 1 and (how.begins_with("click") or hold_note != "free"), await _shot("orders_select"))
+	if vis.size() >= 2:
+		var id2: int = vis[1]
+		var a2 = _agent_by_id(id2)
+		var p2 = _agent_sp(a2)
+		if p2 != null:
+			await qa.click(p2, MOUSE_BUTTON_LEFT, true)
+			await qa.frames(3)
+			check("Shift+click", "Shift+click adds a second colonist", "2 selected", str(sel.selected.keys()), sel.selected.size() == 2 and sel.selected.has(id2))
+			p2 = _agent_sp(_agent_by_id(id2))
+			if p2 != null:
+				await qa.click(p2, MOUSE_BUTTON_LEFT, true)
+				await qa.frames(3)
+				check("Shift+click", "Shift+click again toggles it off", "only %d" % id1, str(sel.selected.keys()), sel.selected.size() == 1 and sel.selected.has(id1))
+	# Click open ground clears.
+	var g = _ground_sp(_hero_tile())
+	if g != null:
+		await qa.click(g[1])
+		await qa.frames(3)
+		check("click", "click on open ground clears the selection", "none selected", str(sel.selected.keys()), sel.selected.is_empty())
+	# Box select from open ground.
+	a1 = _agent_by_id(id1)
+	var c1 = _agent_sp(a1)
+	if c1 != null:
+		var box_a: Vector2 = c1 + Vector2(-70, -70)
+		for off in [Vector2(-70, -70), Vector2(70, -70), Vector2(-70, 70), Vector2(70, 70), Vector2(-100, -40), Vector2(100, 40)]:
+			var cand: Vector2 = c1 + off
+			var ct: Vector2i = main.screen_to_tile(cand)
+			if _vp().grow(-40).has_point(cand) and qa.ui_at(cand) == null and sel.colonist_at(cand) == 0 and main.building_at(ct) == 0 and main.sim.hero_step(ct) == "":
+				box_a = cand
+				break
+		var box_b: Vector2 = c1 + (c1 - box_a)
+		var start_ok: bool = qa.ui_at(box_a) == null and sel.colonist_at(box_a) == 0 and sel._box_allowed()
+		await qa.drag(box_a, box_b, MOUSE_BUTTON_LEFT, 10)
+		await qa.frames(3)
+		check("left drag", "box select from open ground takes the colonist", "%d selected" % id1,
+			"%s (start free + box allowed %s, tile %s, creatures in reach block boxes)" % [str(sel.selected.keys()), start_ok, main.screen_to_tile(box_a)], sel.selected.has(id1),
+			await _shot("orders_box"))
+	# Make sure exactly id1 is selected for the orders.
+	if not sel.selected.has(id1) or sel.selected.size() != 1:
+		sel.clear()
+		var cp = _agent_sp(_agent_by_id(id1))
+		if cp != null:
+			await qa.click(cp, MOUSE_BUTTON_LEFT, true)
+			await qa.frames(3)
+	if not sel.selected.has(id1):
+		check("-", "a selected colonist for the orders", "selected", "none", false)
+		main._set_zoom(z0)
+		return
+	# Right click a gatherable tile -> gather order.
+	var gt = null
+	var an = _agent_by_id(id1)
+	for r in range(1, 9):
+		var found := false
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var tt := Vector2i(posmod(int(an.x) / Defs.SUB + dx, Defs.WORLD_W), int(an.y) / Defs.SUB + dy)
+				if s.hero_step(tt) != "" and main.building_at(tt) == 0 and qa.world_point(tt, 48.0) != null and sel.colonist_at(qa.world_point(tt, 48.0)) == 0:
+					gt = tt
+					found = true
+					break
+			if found:
+				break
+		if found:
+			break
+	if gt != null:
+		await qa.click(qa.world_point(gt, 48.0), MOUSE_BUTTON_RIGHT)
+		var ok: bool = await _until(func(): return _order_k(id1) == "gather", 2.0)
+		check("right click", "right click a tree/rock with a selection = gather order", "order k gather at %s" % gt,
+			"k '%s' %s" % [_order_k(id1), str(s.orders.get_order(id1))], ok, await _shot("orders_gather"))
+	else:
+		skip("right click", "gather order", "a gatherable tile near the colonist", "none on screen")
+	# Right click open ground -> walk.
+	g = _ground_sp(_hero_tile(), 3, 9)
+	if g != null:
+		await qa.click(g[1], MOUSE_BUTTON_RIGHT)
+		var ok2: bool = await _until(func(): return _order_k(id1) in ["walk", "hold"], 2.0)
+		check("right click", "right click open ground = walk order", "k walk/hold", "k '%s'" % _order_k(id1), ok2)
+	# Right click a construction site -> build.
+	var site = null
+	for b in s.colony.buildings:
+		if not b.done and _bpoint(int(b.id)) != null:
+			site = b
+			break
+	if site == null:
+		var k := ""
+		for kk in ["campfire", "well", "house"]:
+			if not main.inventory.is_locked(kk):
+				k = kk
+				break
+		var spot = _free_spot_r(k, 2, 6) if k != "" else null
+		if spot != null:
+			s.enqueue(Commands.place(s.tick, k, spot.x, spot.y))   # setup: a site to order onto
+			await _until(func(): return _building_at_xy(k, spot) != null, 2.0)
+			site = _building_at_xy(k, spot)
+	if site != null and _bpoint(int(site.id)) != null:
+		await qa.click(_bpoint(int(site.id)), MOUSE_BUTTON_RIGHT)
+		var ok3: bool = await _until(func(): return _order_k(id1) == "build", 2.0)
+		check("right click", "right click a site with a selection = build order", "k build (site %d)" % int(site.id),
+			"k '%s' %s" % [_order_k(id1), str(s.orders.get_order(id1))], ok3, await _shot("orders_build"))
+	else:
+		skip("right click", "build order", "a construction site on screen", "none")
+	# Right click a finished building -> work there (job change) or walk next to it.
+	var fb = null
+	for b in s.colony.buildings:
+		if b.done and _bpoint(int(b.id)) != null:
+			fb = b
+			break
+	if fb != null:
+		var job0 = _agent_by_id(id1).get("b", 0)
+		await qa.click(_bpoint(int(fb.id)), MOUSE_BUTTON_RIGHT)
+		await qa.wait(0.6)
+		var an2 = _agent_by_id(id1)
+		var changed: bool = int(an2.get("b", 0)) == int(fb.id) and int(job0) != int(fb.id)
+		var k4 := _order_k(id1)
+		check("right click", "right click a finished %s = job change or walk next to it" % fb.kind, "job -> %d or k walk/hold" % int(fb.id),
+			"job %s -> %s, k '%s'" % [job0, an2.get("b", 0), k4], changed or k4 in ["walk", "hold"], await _shot("orders_building"))
+	# Right drag = work area for the selection.
+	var gp = _ground_sp(_hero_tile(), 2, 6)
+	if gp != null:
+		var na: int = s.orders.areas.size()
+		var px: float = Defs.TILE_PX * float(main.zoom)
+		var b2: Vector2 = gp[1] + Vector2(4, 3) * px
+		await qa.drag(gp[1], b2, MOUSE_BUTTON_RIGHT, 10)
+		var ok5: bool = await _until(func(): return _order_k(id1) == "area" or s.orders.areas.size() > na, 2.0)
+		check("right drag", "right drag with a selection = a work area", "k area / a new area",
+			"k '%s' areas %d -> %d" % [_order_k(id1), na, s.orders.areas.size()], ok5, await _shot("orders_area"))
+	# Selection panel Stop.
+	if _order_k(id1) == "" and gt != null and qa.world_point(gt, 48.0) != null:
+		await qa.click(qa.world_point(gt, 48.0), MOUSE_BUTTON_RIGHT)
+		await _until(func(): return _order_k(id1) != "", 2.0)
+	var stop: Button = sel.panel.stop_button if sel.panel != null else null
+	if stop != null and stop.is_visible_in_tree():
+		var sh := await _shot("orders_panel")
+		var f := _fit(sel.panel)
+		check("-", "selection panel fits", "inside the viewport", f[1], f[0], sh)
+		var k0 := _order_k(id1)
+		await qa.click(stop)
+		var ok6: bool = await _until(func(): return _order_k(id1) == "", 2.0)
+		check("click", "selection panel Stop drops the orders, keeps the selection", "no order, still selected",
+			"k '%s' -> '%s', selected %s" % [k0, _order_k(id1), sel.selected.has(id1)], ok6 and sel.selected.has(id1))
+	else:
+		check("-", "selection panel Stop button", "visible", "none/hidden", false, await _shot("orders_no_panel"))
+	# Esc: stop + clear.
+	if gt != null and qa.world_point(gt, 48.0) != null:
+		if not sel.selected.has(id1):
+			var cp2 = _agent_sp(_agent_by_id(id1))
+			if cp2 != null:
+				await qa.click(cp2, MOUSE_BUTTON_LEFT, true)
+		await qa.click(qa.world_point(gt, 48.0), MOUSE_BUTTON_RIGHT)
+		await _until(func(): return _order_k(id1) != "", 2.0)
+	var k1 := _order_k(id1)
+	await qa.tap(KEY_ESCAPE)
+	var ok7: bool = await _until(func(): return sel.selected.is_empty() and _order_k(id1) == "", 2.0)
+	check("Esc", "Esc on a selection stops their orders and clears it", "no order, none selected, no pause menu",
+		"k '%s' -> '%s', selected %s, pause %s" % [k1, _order_k(id1), str(sel.selected.keys()), main.hud.menu_open()],
+		ok7 and not main.hud.menu_open())
+	main._set_zoom(z0)
+	await qa.esc_clear()
+
+# --- Map: fog, wheel zoom, drag pan, C / H -------------------------------------------------------------
+
+func _map_more() -> void:
+	await qa.esc_clear()
+	await qa.tap(KEY_M)
+	if not await _until(func(): return main.map_view.visible, 2.0):
+		check("M", "map opens", "visible", "hidden", false)
+		return
+	var mv = main.map_view
+	var s = main.sim
+	var c := _center()
+	var ppt0: float = mv.ppt
+	await qa.wheel(c, false, 3)
+	await qa.frames(3)
+	var sh := await _shot("map_zoomed_out")
+	check("wheel", "map wheel down zooms out", "ppt < %.2f" % ppt0, "ppt %.2f" % mv.ppt, mv.ppt < ppt0, sh)
+	# Fog: unexplored tiles on screen are covered; sample pixels of explored vs unexplored tiles.
+	var img: Image = root.get_texture().get_image()
+	var ex: Array = []
+	var un: Array = []
+	var vp := _vp()
+	for gy in range(1, 24):
+		for gx in range(1, 40):
+			var sp := Vector2(vp.size.x * gx / 40.0, vp.size.y * gy / 24.0)
+			if qa.ui_at(sp) != null:
+				continue
+			var tt: Vector2i = mv.screen_to_tile(sp)
+			var col: Color = img.get_pixelv(Vector2i(sp * Vector2(img.get_size()) / vp.size))
+			if s.explore.is_explored(posmod(tt.x, Defs.WORLD_W), tt.y):
+				ex.append(col)
+			else:
+				un.append(col)
+	var spread := func(arr: Array) -> float:
+		if arr.is_empty():
+			return -1.0
+		var m := Color(0, 0, 0)
+		for cc in arr:
+			m += cc
+		m /= arr.size()
+		var v := 0.0
+		for cc in arr:
+			v += absf(cc.r - m.r) + absf(cc.g - m.g) + absf(cc.b - m.b)
+		return v / arr.size()
+	var su: float = spread.call(un)
+	var se: float = spread.call(ex)
+	var mean := func(arr: Array) -> Color:
+		var m := Color(0, 0, 0)
+		for cc in arr:
+			m += cc
+		return m / maxf(1.0, float(arr.size()))
+	var mu: Color = mean.call(un)
+	var me: Color = mean.call(ex)
+	var dist: float = absf(mu.r - me.r) + absf(mu.g - me.g) + absf(mu.b - me.b)
+	check("M", "map fog: unexplored tiles drawn as fog (differs from explored terrain)", "unexplored and explored samples, mean colours differ > 0.15",
+		"%d unexplored (mean %s spread %.3f), %d explored (mean %s spread %.3f), diff %.3f; by eye: see shot" % [un.size(), mu.to_html(false), su,
+		ex.size(), me.to_html(false), se, dist], un.size() > 0 and ex.size() > 0 and dist > 0.15, await _shot("map_fog"))
+	# Drag pan.
+	var mx0: float = mv.mcx
+	var my0: float = mv.mcy
+	await qa.drag(c, c + Vector2(160, 90), MOUSE_BUTTON_LEFT, 8)
+	await qa.frames(2)
+	check("left drag", "map left drag pans", "centre moves left/up", "mcx %.1f -> %.1f, mcy %.1f -> %.1f" % [mx0, mv.mcx, my0, mv.mcy],
+		mv.mcx < mx0 - 1.0 and mv.mcy < my0 - 0.5, await _shot("map_panned"))
+	await qa.tap(KEY_C)
+	await qa.frames(2)
+	var hx: float = s.colony.home.x + 0.5
+	check("C", "C centres the map on the colony", "centre ~ home (%.1f, %.1f)" % [hx, s.colony.home.y + 0.5],
+		"(%.1f, %.1f)" % [mv.mcx, mv.mcy], absf(fposmod(mv.mcx - hx + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5) < 2.0 and absf(mv.mcy - s.colony.home.y - 0.5) < 2.0)
+	await qa.drag(c, c + Vector2(-150, 60), MOUSE_BUTTON_LEFT, 8)
+	await qa.tap(KEY_H)
+	await qa.frames(2)
+	var hrx: float = s.hero_x / float(Defs.SUB)
+	var hry: float = s.hero_y / float(Defs.SUB)
+	check("H", "H centres the map on the hero", "centre ~ hero (%.1f, %.1f)" % [hrx, hry], "(%.1f, %.1f)" % [mv.mcx, mv.mcy],
+		absf(fposmod(mv.mcx - hrx + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5) < 2.0 and absf(mv.mcy - hry) < 2.0)
+	await qa.wheel(c, true, 3)
+	await qa.frames(2)
+	check("wheel", "map wheel up zooms back in", "ppt %.2f" % ppt0, "ppt %.2f" % mv.ppt, absf(mv.ppt - ppt0) < 0.01, await _shot("map_zoomed_in"))
+	await qa.tap(KEY_ESCAPE)
+	var ok: bool = await _until(func(): return not mv.visible, 2.0)
+	check("Esc", "Esc closes the map", "hidden", "visible %s" % mv.visible, ok)
+
+# --- Console commands typed for real ---------------------------------------------------------------
+
+func _con(line: String) -> String:
+	await qa.tap(KEY_T)
+	if not await _until(func(): return main.console.is_open(), 2.0):
+		return "(console did not open)"
+	await qa.frames(2)
+	await qa.type_text(line)
+	var typed: String = main.console.edit.text
+	await qa.tap(KEY_ENTER)
+	await _until(func(): return not main.console.is_open(), 2.0)
+	await qa.wait(0.5)
+	return typed
+
+func _log_tail() -> String:
+	var lines: Array = main.console.lines
+	return String(lines[-1][0]) if not lines.is_empty() else ""
+
+func _console_cmds() -> void:
+	await qa.esc_clear()
+	await _unpause()
+	var s = main.sim
+	var typed := await _con("/seed")
+	check("T, typed", "/seed answers the seed", "a line with %s" % str(s.seed), "typed '%s' -> '%s'" % [typed, _log_tail()],
+		_log_tail().find(str(s.seed)) >= 0)
+	typed = await _con("/time set night")
+	check("T, typed", "/time set night", "is_night true", "typed '%s' night %s day_time %d" % [typed, s.is_night(), s.day_time], s.is_night(),
+		await _shot("con_night"))
+	typed = await _con("/time set day")
+	check("T, typed", "/time set day", "is_night false", "typed '%s' night %s day_time %d" % [typed, s.is_night(), s.day_time], not s.is_night())
+	typed = await _con("/time set 1000")
+	check("T, typed", "/time set 1000", "day_time ~1000", "typed '%s' day_time %d" % [typed, s.day_time], s.day_time >= 1000 and s.day_time < 1400)
+	typed = await _con("/weather storm")
+	check("T, typed", "/weather storm", "storm_t > 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t > 0, await _shot("con_storm"))
+	typed = await _con("/weather clear")
+	check("T, typed", "/weather clear", "storm_t 0", "typed '%s' storm_t %d" % [typed, s.storm_t], s.storm_t == 0)
+	var st0: int = int(s.colony.stock[1])
+	typed = await _con("/give stone 7")
+	check("T, typed", "/give stone 7", "stone %d -> %d" % [st0, st0 + 7], "typed '%s' stone %d" % [typed, int(s.colony.stock[1])],
+		int(s.colony.stock[1]) - st0 >= 5 and int(s.colony.stock[1]) - st0 <= 7)
+	var h0 := _hero_tile()
+	var tx: int = h0.x + 12
+	typed = await _con("/tp %d %d" % [tx, h0.y])
+	var h1 := _hero_tile()
+	check("T, typed", "/tp x y", "hero near (%d, %d)" % [tx, h0.y], "typed '%s' hero %s" % [typed, h1],
+		absi(Defs.wrap_dx(h1.x, posmod(tx, Defs.WORLD_W))) <= 3 and absi(h1.y - h0.y) <= 3, await _shot("con_tp"))
+	await _con("/tp %d %d" % [h0.x, h0.y])
+	var gz0: int = s.creatures.count(Defs.Creature.GRAZER)
+	typed = await _con("/spawn grazer 2")
+	check("T, typed", "/spawn grazer 2", "grazers %d -> %d" % [gz0, gz0 + 2], "typed '%s' grazers %d" % [typed, s.creatures.count(Defs.Creature.GRAZER)],
+		s.creatures.count(Defs.Creature.GRAZER) >= gz0 + 2)
+	var d0: int = s.difficulty
+	typed = await _con("/difficulty hard")
+	check("T, typed", "/difficulty hard", "difficulty %s" % Defs.DIFFICULTY_NAMES.find("Hard"), "typed '%s' difficulty %d" % [typed, s.difficulty],
+		s.difficulty == Defs.DIFFICULTY_NAMES.find("Hard"))
+	await _con("/difficulty %s" % String(Defs.DIFFICULTY_NAMES[d0]).to_lower())
+	check("T, typed", "/difficulty back", "difficulty %d" % d0, "%d" % s.difficulty, s.difficulty == d0)
+	typed = await _con("/speed 3")
+	check("T, typed", "/speed 3", "speed 3", "typed '%s' speed %d" % [typed, s.speed], s.speed == 3)
+	typed = await _con("/speed 1")
+	check("T, typed", "/speed 1", "speed 1", "typed '%s' speed %d" % [typed, s.speed], s.speed == 1)
+	# History: Up / Down.
+	await qa.tap(KEY_T)
+	await _until(func(): return main.console.is_open(), 2.0)
+	await qa.tap(KEY_UP)
+	var u1: String = main.console.edit.text
+	await qa.tap(KEY_UP)
+	var u2: String = main.console.edit.text
+	await qa.tap(KEY_DOWN)
+	var d1: String = main.console.edit.text
+	check("Up/Down", "console history: Up, Up, Down", "'/speed 1', '/speed 3', '/speed 1'", "'%s', '%s', '%s'" % [u1, u2, d1],
+		u1 == "/speed 1" and u2 == "/speed 3" and d1 == "/speed 1")
+	await qa.tap(KEY_ESCAPE)
+	await _until(func(): return not main.console.is_open(), 2.0)
+	# Tab completes.
+	await qa.tap(KEY_T)
+	await _until(func(): return main.console.is_open(), 2.0)
+	await qa.type_text("/wea")
+	await qa.tap(KEY_TAB)
+	await qa.frames(2)
+	var tc: String = main.console.edit.text
+	var still: bool = main.console.is_open()
+	var foc: Control = root.get_viewport().gui_get_focus_owner()
+	check("Tab", "console Tab completes /wea", "'/weather' and the console keeps focus, People closed",
+		"'%s' open %s focus %s people %s" % [tc, still, foc.name if foc != null else "none", main.overview.is_open()],
+		tc.begins_with("/weather") and still and foc == main.console.edit and not main.overview.is_open(), await _shot("con_tab"))
+	await qa.esc_clear()
+
+# --- Options: each control changes and reads back; originals restored ------------------------------------
+
+func _options() -> void:
+	await qa.esc_clear()
+	await qa.wait(0.3)
+	await qa.tap(KEY_ESCAPE)
+	var esc2 := ""
+	if not await _until(func(): return main.hud.panel.visible, 1.5):
+		esc2 = " (first Esc did not open the pause menu; sel %s)" % str(main.selection.selected.keys())
+		await qa.tap(KEY_ESCAPE)
+		await _until(func(): return main.hud.panel.visible, 1.5)
+	var ob: Button = qa.button("Options")
+	if ob == null:
+		check("click", "pause > Options", "button", "none; pause %s%s" % [main.hud.panel.visible, esc2], false, await _shot("opt_no_pause"))
+		await qa.esc_clear()
+		return
+	await qa.click(ob)
+	var op = main.hud.options
+	if not await _until(func(): return op != null and op.visible, 2.0):
+		check("click", "pause > Options opens", "visible", "hidden", false)
+		await qa.esc_clear()
+		return
+	var st = main.settings
+	var v0: bool = st.vsync
+	await qa.click(op.vsync_check)
+	await qa.frames(3)
+	var vt: String = op.vsync_check.text
+	check("click", "Options VSync toggles", "settings.vsync %s, window vsync follows" % (not v0),
+		"vsync %s mode %d text '%s'" % [st.vsync, DisplayServer.window_get_vsync_mode(), vt], st.vsync != v0, await _shot("opt_vsync"))
+	await qa.click(op.vsync_check)
+	await qa.frames(3)
+	check("click", "Options VSync back", "vsync %s" % v0, str(st.vsync), st.vsync == v0)
+	for pair in [[op.fps_option, "FPS cap"], [op.design_option, "Title screen"]]:
+		var o: OptionButton = pair[0]
+		if o == null or not o.is_visible_in_tree():
+			skip("click", "Options %s" % pair[1], "a visible OptionButton", "not shown in game")
+			continue
+		var i0: int = o.selected
+		await qa.click(o)
+		var pop: PopupMenu = o.get_popup()
+		var opened: bool = await _until(func(): return pop.visible, 1.5)
+		await qa.tap(KEY_DOWN if i0 < o.item_count - 1 else KEY_UP)
+		await qa.tap(KEY_ENTER)
+		await qa.frames(3)
+		var i1: int = o.selected
+		var read := "fps_cap %d max_fps %d" % [st.fps_cap, Engine.max_fps] if o == op.fps_option else "design '%s'" % op._current_design()
+		check("click, keys", "Options %s changes (popup, arrow, Enter)" % pair[1], "selected != %d" % i0,
+			"popup %s, selected %d, %s" % [opened, i1, read], opened and i1 != i0, await _shot("opt_" + pair[1].replace(" ", "_")))
+		if i1 != i0:
+			await qa.click(o)
+			await _until(func(): return pop.visible, 1.5)
+			await qa.tap(KEY_UP if i1 > i0 else KEY_DOWN)
+			await qa.tap(KEY_ENTER)
+			await qa.frames(3)
+			if o.selected != i0:
+				o.select(i0)                         # restore (not the checked control)
+				o.item_selected.emit(i0)
+			check("click, keys", "Options %s restored" % pair[1], "selected %d" % i0, str(o.selected), o.selected == i0)
+		if pop.visible:
+			await qa.tap(KEY_ESCAPE)
+	var done := qa.node("Done", op) as Button
+	if done != null:
+		await qa.click(done)
+		var ok: bool = await _until(func(): return not op.visible, 2.0)
+		check("click", "Options Done closes", "options hidden", "visible %s" % op.visible, ok)
+	await qa.esc_clear()
+
+# --- Waypoint Hide (edit dialog) -------------------------------------------------------------------------
+
+func _wp_hide(id: int) -> void:
+	var dlg = main.wp_dialog
+	var sp = await qa.wp_map_point(id)
+	if sp == null:
+		check("M", "waypoint pin for Hide", "pin hit", "none", false)
+		return
+	await qa.click(sp, MOUSE_BUTTON_RIGHT)
+	if not await _until(func(): return qa.wp_open() and int(dlg.wp_id) == id, 2.0):
+		check("right click", "edit dialog for Hide", "open", "closed", false)
+		return
+	await qa.click(dlg.hide_btn)
+	var ok: bool = await _until(func(): return bool(main.sim.explore.waypoint(id).get("hidden", false)), 2.0)
+	check("click", "edit dialog Hide hides the waypoint (sim)", "hidden true, dialog closed",
+		"hidden %s open %s" % [main.sim.explore.waypoint(id).get("hidden", "?"), qa.wp_open()], ok and not qa.wp_open(), await _shot("wp_hidden"))
+	# Show again: the eye button on its row in the map's waypoint list (hidden pins can't be hit).
+	var mv = main.map_view
+	if not mv.visible:
+		await qa.tap(KEY_M)
+		await _until(func(): return mv.visible, 2.0)
+	await qa.frames(3)
+	var idx: int = mv._row_ids.find(id)
+	if idx < 0 or idx >= mv._row_parts.size():
+		check("-", "hidden waypoint still listed on the map", "a row for %d" % id, "none (%d rows)" % mv._row_parts.size(), false, await _shot("wp_hidden_norow"))
+		return
+	var eye: Control = mv._row_parts[idx][4]
+	await qa.scroll_into_view(eye)
+	await qa.click(eye)
+	ok = await _until(func(): return not bool(main.sim.explore.waypoint(id).get("hidden", true)), 2.0)
+	check("click", "the list row's eye shows the hidden waypoint again", "hidden false, tooltip was 'Show on the map'",
+		"hidden %s" % main.sim.explore.waypoint(id).get("hidden", "?"), ok, await _shot("wp_shown"))
+
+# --- Title world list: rename, Play Selected World (loads, time runs), delete (only a "QA check " world) ----------
+
+var _quit_tick := -1
+var _own_world := ""          # main.world_id of the world this run created (the world list steps find rows by id)
+var _quit_hero := Vector2i.ZERO
+
+func _row_id(row: Control) -> String:
+	return String(row.name).substr(6) if row != null else ""
+
+func _meta_name(id: String) -> String:
+	var p := ProjectSettings.globalize_path(String(main.worlds_dir).path_join(id).path_join("meta.json"))
+	if not FileAccess.file_exists(p):
+		return ""
+	var d = JSON.parse_string(FileAccess.get_file_as_string(p))
+	return String(d.get("name", "")) if d is Dictionary else ""
+
+func _save_quit() -> bool:
+	await qa.esc_clear()
+	_quit_tick = int(main.sim.tick)
+	_quit_hero = _hero_tile()
+	await qa.tap(KEY_ESCAPE)
+	await _until(func(): return main.hud.panel.visible, 2.0)
+	var sq: Button = qa.button("Save & Quit to Title")
+	if sq == null:
+		check("click", "pause > Save & Quit to Title", "visible button", "none", false)
+		return false
+	await qa.click(sq)
+	var ok: bool = await _until(func(): return main.title.visible and not main.playing, 20.0)
+	if ok:
+		var sp: Button = qa.button("Singleplayer")
+		if sp != null:
+			await qa.click(sp)
+			ok = await _until(func(): return main.title.current_page() == "worlds", 5.0)
+	return ok
+
+func _world_list_ops(row: Control) -> void:
+	var id := _row_id(row)
+	if not _meta_name(id).begins_with("QA check "):
+		check("-", "world list ops target", "a 'QA check ' world", "'%s' (id %s): skipped for safety" % [_meta_name(id), id], false)
+		return
+	# Evidence: the files Save & Quit wrote (copied before the load / delete below).
+	var wdir := ProjectSettings.globalize_path(String(main.worlds_dir).path_join(id))
+	var ev := ProjectSettings.globalize_path(qa.out).path_join("save_evidence_" + res)
+	DirAccess.make_dir_recursive_absolute(ev)
+	var ticks := []
+	for fn in ["world.json", "world.prev.json", "meta.json"]:
+		if FileAccess.file_exists(wdir.path_join(fn)):
+			DirAccess.copy_absolute(wdir.path_join(fn), ev.path_join(fn))
+			if fn != "meta.json":
+				var d = JSON.parse_string(FileAccess.get_file_as_string(wdir.path_join(fn)))
+				ticks.append("%s %s" % [fn, ("tick " + str((d.get("sim", {}) as Dictionary).get("tick", "?"))) if d is Dictionary else "UNPARSEABLE"])
+	check("-", "Save & Quit wrote a readable world.json at the quit tick", "world.json parses, tick >= %d" % _quit_tick,
+		"%s; toast '%s'" % [", ".join(ticks), main.hud._toast], ticks.size() > 0 and String(ticks[0]).begins_with("world.json tick") and
+		String(ticks[0]).get_slice(" ", 2).to_int() >= _quit_tick - 2)
+	await qa.click(row)
+	await qa.frames(2)
+	check("click", "click a world row selects it", "selected %s" % id, String(main.title._selected), String(main.title._selected) == id)
+	var rn: Button = qa.button("Rename")
+	if rn == null:
+		check("click", "world list Rename button", "visible", "none", false)
+		return
+	await qa.click(rn)
+	await _until(func(): return main.title.current_page() == "rename", 3.0)
+	var ed := qa.node("RenameEdit") as LineEdit
+	var new_name := WORLD_NAME + " renamed"
+	var want: String = main.world_store.unique_name(new_name, id)   # a leftover "QA check s7 renamed" makes it " (2)"
+	if ed == null:
+		check("click", "Rename page", "RenameEdit", "page %s" % main.title.current_page(), false)
+		await qa.tap(KEY_ESCAPE)
+		return
+	await qa.fill(ed, new_name)
+	var sh := await _shot("world_rename")
+	var sv: Button = qa.button("Save")
+	if sv != null:
+		await qa.click(sv)
+	var ok: bool = await _until(func(): return main.title.current_page() == "worlds" and _world_row_id(id) != null and _meta_name(id) == want, 3.0)
+	check("type, click", "Rename + Save renames the world", "row World_%s, meta.json name '%s'" % [id, want],
+		"page %s row %s meta '%s'" % [main.title.current_page(), _world_row_id(id) != null, _meta_name(id)], ok, sh)
+	# Play Selected World: loads where we left, time runs.
+	row = _world_row_id(id)
+	if row == null:
+		return
+	await qa.click(row)
+	var pl: Button = qa.button("Play Selected World")
+	if pl == null:
+		check("click", "Play Selected World button", "visible", "none", false)
+		return
+	await qa.click(pl)
+	ok = await _until(func(): return bool(main.playing), 40.0)
+	await qa.wait(0.5)
+	var t1: int = int(main.sim.tick) if ok else -1
+	await qa.wait(2.0)
+	var t2: int = int(main.sim.tick) if ok else -1
+	var h := _hero_tile() if ok else Vector2i.ZERO
+	check("click", "Play Selected World loads the save and time runs", "playing, world %s, tick >= %d and rising, hero at %s" % [id, _quit_tick, _quit_hero],
+		"playing %s world '%s' tick %d -> %d, hero %s, paused %s" % [main.playing, main.world_id, t1, t2, h, main.sim.paused if ok else "-"],
+		ok and String(main.world_id) == id and t1 >= _quit_tick - 2 and t2 > t1 and maxi(absi(h.x - _quit_hero.x), absi(h.y - _quit_hero.y)) <= 1,
+		await _shot("world_loaded"))
+	if not ok:
+		return
+	# Back to the list and delete it (a QA check world only).
+	if not await _save_quit():
+		check("click", "Save & Quit again", "world list", "page %s" % main.title.current_page(), false)
+		return
+	row = _world_row_id(id)
+	if row == null or _row_id(row) != id:
+		check("-", "renamed world in the list", "row", "none", false)
+		return
+	await qa.click(row)
+	await qa.frames(2)
+	if String(main.title._selected) != id or not _meta_name(id).begins_with("QA check "):
+		check("-", "delete target is the QA check world", id, String(main.title._selected), false)
+		return
+	var del: Button = qa.button("Delete")
+	if del == null:
+		check("click", "world list Delete button", "visible", "none", false)
+		return
+	await qa.click(del)
+	await _until(func(): return main.title.current_page() == "delete", 3.0)
+	sh = await _shot("world_delete_confirm")
+	if String(main.title._selected) != id:
+		check("-", "delete page target", id, String(main.title._selected), false)
+		await qa.tap(KEY_ESCAPE)
+		return
+	var cd := qa.node("ConfirmDelete") as Button
+	if cd == null:
+		check("click", "Delete page ConfirmDelete", "button", "none (page %s)" % main.title.current_page(), false)
+		await qa.tap(KEY_ESCAPE)
+		return
+	await qa.click(cd)
+	var dir := ProjectSettings.globalize_path(String(main.worlds_dir).path_join(id))
+	ok = await _until(func(): return main.title.current_page() == "worlds" and _world_row_id(id) == null and not DirAccess.dir_exists_absolute(dir), 3.0)
+	check("click", "Delete + confirm removes the world (row + folder)", "row gone, folder gone",
+		"page %s row %s folder %s" % [main.title.current_page(), _world_row_id(id) != null, DirAccess.dir_exists_absolute(dir)], ok, sh)
+
+# --- Sandbox: building panel by right click (+ / -), take down a finished building, storage -----------------
+
+func _sandbox_panels() -> void:
+	await qa.esc_clear()
+	await _unpause()
+	var s = main.sim
+	var c = s.colony
+	# A finished building with a workers slot, nearest the hero.
+	var best = null
+	var bd := 1 << 30
+	for b in c.buildings:
+		if not b.done or Contract.is_storage(s, int(b.id)) or int(Defs.bdef(b.kind).get("cap", 0)) <= 0:
+			continue
+		var d := _bdist(b)
+		if d < bd:
+			bd = d
+			best = b
+	if best == null:
+		check("-", "a finished building with workers", "one", "none", false)
+	else:
+		await _walk_near(Vector2i(int(best.x), int(best.y)), int(main.PLACE_REACH) - 3, 30)
+		var sp = _bpoint(int(best.id))
+		var panel: Control = main.hud_colony.panel
+		if sp == null:
+			check("right click", "%s on screen" % best.kind, "point", "none (dist %d)" % _bdist(best), false, await _shot("sb_panel_offscreen"))
+		else:
+			await qa.click(sp, MOUSE_BUTTON_RIGHT)
+			var ok: bool = await _until(func(): return panel.visible and main.selected_id == int(best.id), 2.0)
+			var sh := await _shot("sb_building_panel")
+			check("right click", "right click own %s opens its panel" % best.kind, "panel visible, selected %d" % int(best.id),
+				"visible %s selected %d" % [panel.visible, main.selected_id], ok, sh)
+			if ok:
+				var f := _fit(panel)
+				check("-", "building panel fits", "inside the viewport", f[1], f[0])
+				var w0: int = int(best.workers)
+				var cap: int = int(Defs.bdef(best.kind).get("cap", 0))
+				var plus: Button = qa.button("+", panel)
+				var minus: Button = qa.button("-", panel)
+				var first: Button = minus if w0 >= cap else plus
+				var second: Button = plus if first == minus else minus
+				if first == null or second == null:
+					check("click", "panel workers - / + buttons", "both", "plus %s minus %s" % [plus != null, minus != null], false)
+				else:
+					await qa.click(first)
+					var ok1: bool = await _until(func(): return int(best.workers) != w0, 1.5)
+					var w1: int = int(best.workers)
+					await qa.click(second)
+					var ok2: bool = await _until(func(): return int(best.workers) == w0, 1.5)
+					check("click", "panel workers %s then %s" % [first.text, second.text], "%d -> %d -> %d" % [w0, w0 + (1 if first == plus else -1), w0],
+						"%d -> %d -> %d (idle %d)" % [w0, w1, int(best.workers), c.idle_count()], ok1 and ok2)
+				await qa.tap(KEY_ESCAPE)
+				ok = await _until(func(): return not panel.visible, 2.0)
+				check("Esc", "Esc closes the building panel", "hidden", "visible %s" % panel.visible, ok)
+	# Take down a finished building: instant-build a campfire, hold left on it.
+	var kind := "campfire" if main.inventory.tiles.has("campfire") else ""
+	if kind != "" and await _pick_by_click(kind):
+		var spot = _free_spot_r(kind, 2, 4)
+		if spot != null:
+			var pos: Vector2 = await _aim_ghost(kind, spot)
+			await qa.click(pos, MOUSE_BUTTON_RIGHT)
+			await _until(func(): return _building_at_xy(kind, spot) != null, 2.0)
+		await qa.tap(KEY_Q)
+		var b = _building_at_xy(kind, spot) if spot != null else null
+		if b != null and b.done:
+			var bid: int = int(b.id)
+			var sp2 = _bpoint(bid)
+			if sp2 != null:
+				var logs0: int = int(c.stock[0])
+				await qa.press(sp2)
+				var gone: bool = await _until(func(): return c.building(bid) == null or not bool(c.building(bid).done) or c.building(bid).get("decon", false), 4.0)
+				await qa.release()
+				var bb = c.building(bid)
+				check("left hold", "left hold 1.6 s on own finished campfire takes it down", "removed / marked for take-down within 4 s",
+					"%s (logs %d -> %d)" % ["gone" if bb == null else str(bb), logs0, int(c.stock[0])], gone, await _shot("sb_decon"))
+		else:
+			check("right click", "instant campfire for the take-down check", "a done campfire", "none (spot %s)" % str(spot), false)
+	await _storage_deposit(" (sandbox)")
+
+# --- Economy window (sandbox Developed town, chartered): slot 6 / G, every tab, a lever ------------------------
+
+func _econ_tabs() -> void:
+	var es = main.econ_screen
+	var reg = _reg()
+	var ei: int = reg.slot_of("economy")
+	if es == null or ei < 0:
+		check("-", "economy window on main", "main.econ_screen + slot", "screen %s slot %d" % [es != null, ei], false)
+		return
+	await qa.esc_clear()
+	await _unpause()
+	await qa.tap(KEY_EQUAL)          # 3x so a lever change shows up in the snapshot sooner
+	await qa.tap(KEY_EQUAL)
+	await qa.tap((KEY_1 + ei) as Key)
+	var ok: bool = await _until(func(): return es.is_open(), 2.0)
+	var sh := await _shot("econ_open_6")
+	check(str(ei + 1), "slot %d opens the economy window (sandbox, chartered)" % (ei + 1), "open, bar slot %d" % (ei + 1),
+		"open %s bar %d unlocked %s" % [ok, main.menu_bar.open_index() + 1, reg.is_unlocked(ei)], ok, sh)
+	await qa.tap((KEY_1 + ei) as Key)
+	ok = await _until(func(): return not es.is_open(), 2.0)
+	check(str(ei + 1), "slot %d again closes it" % (ei + 1), "closed", "open %s" % es.is_open(), ok)
+	await qa.tap(KEY_G)
+	ok = await _until(func(): return es.is_open(), 2.0)
+	check("G", "G opens the economy window", "open", "open %s" % es.is_open(), ok)
+	if not ok:
+		return
+	await qa.wait(0.8)
+	var f := _fit(es.panel)
+	check("-", "economy window fits", "inside the viewport", f[1], f[0])
+	check("-", "economy window: chartered (not 'No economy yet')", "charter box hidden", "charter box %s" % es.charter_box.visible,
+		not es.charter_box.visible)
+	var states: Array = []
+	for pg in es.PAGES:
+		var pid: String = pg[0]
+		var tb: Button = es.tab_buttons.get(pid)
+		if tb == null or not tb.is_visible_in_tree():
+			check("click", "economy tab %s" % pg[1], "visible tab button", "none", false)
+			continue
+		await qa.click(tb)
+		await qa.wait(0.6)
+		var shp := await _shot("econ_" + pid)
+		var idle: bool = es.idle_box.visible
+		var page: Control = es.pages.get(pid)
+		var state := "Not running yet" if idle else ("shown" if page != null and page.visible else "blank")
+		states.append("%s=%s" % [pg[1], state])
+		check("click", "economy tab %s opens" % pg[1], "current %s, page or 'Not running yet' shown" % pid,
+			"current %s, %s" % [es.current, state], es.current == pid and state != "blank", shp)
+	print("CHECKLIST ECON TABS %s: %s" % [res, "; ".join(states)])
+	# A lever: sales tax +1 step, Apply; the command reaches the sim (snapshot gov.tax.sales).
+	await qa.click(es.tab_buttons["levers"])
+	await qa.wait(0.5)
+	if es.idle_box.visible:
+		skip("click", "economy lever reaches the sim", "levers page running", "Taxes & levers says Not running yet")
+	else:
+		var step := qa.node("Step_sales", es.panel) as Control
+		var ap := qa.node("Apply_sales", es.panel) as Button
+		if step == null or ap == null:
+			check("click", "Taxes & levers: sales tax row", "Step_sales + Apply_sales", "step %s apply %s" % [step != null, ap != null], false)
+		else:
+			var v0: int = int(((es._snap.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("sales", -1))
+			var plus := qa.node("Plus", step) as Button
+			if plus != null and not await qa.scroll_into_view(plus):
+				check("click", "sales tax + on screen", "visible", _fit(plus)[1], false)
+			if plus != null:
+				await qa.click(plus)
+				await qa.frames(3)
+			var n0: int = es.sent.size()
+			var en: bool = not ap.disabled
+			await qa.click(ap)
+			await qa.frames(3)
+			if es.confirm != null and es.confirm.visible:
+				var yes: Button = null
+				for bt in es.confirm.find_children("*", "Button", true, false):
+					if String((bt as Button).text).to_lower().find("take back") >= 0 or String((bt as Button).text).to_lower().begins_with("yes"):
+						yes = bt
+						break
+				if yes != null:
+					await qa.click(yes)
+			var sent: bool = await _until(func(): return es.sent.size() > n0, 2.0)
+			var sh2 := await _shot("econ_lever_sent")
+			check("click", "sales tax + and Apply send a command", "Apply enabled, a command sent", "apply enabled %s, sent %d -> %d %s" % [en, n0, es.sent.size(),
+				str(es.sent[-1]) if not es.sent.is_empty() else ""], en and sent, sh2)
+			var reached: bool = await _until(func(): return int(((es._snap.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("sales", -1)) != v0, 25.0)
+			var v1: int = int(((es._snap.get("gov", {}) as Dictionary).get("tax", {}) as Dictionary).get("sales", -1))
+			check("-", "the sales tax change reaches the sim (snapshot)", "gov.tax.sales != %d within 25 s at 3x" % v0, "sales %d -> %d" % [v0, v1], reached,
+				await _shot("econ_lever_applied"))
+	await qa.tap(KEY_G)
+	ok = await _until(func(): return not es.is_open(), 2.0)
+	check("G", "G closes the economy window", "closed", "open %s" % es.is_open(), ok)
+	await qa.tap(KEY_MINUS)
+	await qa.tap(KEY_MINUS)
+
+# --- Zoom probe: F5 through every preset with frame timing (the 1920x1080 run hung at F5) --------------------
+
+func _zoom_probe() -> void:
+	await qa.esc_clear()
+	for i in 6:
+		var z0: float = main.zoom
+		var t0: int = Time.get_ticks_msec()
+		qa.key(KEY_F5, true)
+		await qa.frames(1)
+		var t1: int = Time.get_ticks_msec()
+		qa.key(KEY_F5, false)
+		await qa.frames(1)
+		var t2: int = Time.get_ticks_msec()
+		print("ZOOMPROBE %s F5 %d: zoom %.2f -> %.2f, press frame %d ms, next frame %d ms" % [res, i + 1, z0, main.zoom, t1 - t0, t2 - t1])
+		var f0: int = Engine.get_frames_drawn()
+		var t3: int = Time.get_ticks_msec()
+		await qa.wait(1.0)
+		var fr: int = Engine.get_frames_drawn() - f0
+		print("ZOOMPROBE %s   at zoom %.2f: %d frames in %d ms" % [res, main.zoom, fr, Time.get_ticks_msec() - t3])
+		if is_equal_approx(main.zoom, 0.25):
+			var h0 := _hero_tile()
+			var t4: int = Time.get_ticks_msec()
+			await qa.hold_key(KEY_D, 1.0)
+			print("ZOOMPROBE %s   at 0.25 hold D 1 s: hero %s -> %s, took %d ms" % [res, h0, _hero_tile(), Time.get_ticks_msec() - t4])
+		await _shot("zoomprobe_%d" % (i + 1))
+	check("F5", "zoom probe: six F5 presses finish", "back to the start zoom", "zoom %.2f" % main.zoom, true)

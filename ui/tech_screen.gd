@@ -22,12 +22,15 @@ const Commands = preload("res://sim/commands.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
 const CARD := Vector2(108, 36)       # art px per node card
 const GAP := Vector2(14, 6)          # art px between cards (wires run in the column gaps)
 const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
+const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
+const MIN_TREE := 60                 # art px of card tree the scroll keeps on a very short screen
 ## Card icon for nodes that unlock no building (effect / rule nodes): an existing atlas icon.
 const NODE_ICON := {
 	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
@@ -41,6 +44,7 @@ var title: Label
 var status: Label
 var detail: Label
 var tree: Control                    # holds `wires` (drawn) + the card grid
+var tree_scroll: ScrollContainer     # the tree's viewport: the whole tree when it fits above the menu bar, else it scrolls
 var wires: Control
 var grid: GridContainer
 var stop_btn: Button
@@ -53,6 +57,7 @@ var hovered := ""
 var _sim = null
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
+var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
 
 func _init() -> void:
 	layer = 8
@@ -60,7 +65,9 @@ func _init() -> void:
 	root = Control.new()
 	root.name = "TechRoot"
 	var scaler := GameTheme.apply(root)
-	scaler.rescaled.connect(func(_s): _rescale())
+	scaler.rescaled.connect(func(_s):
+		_rescale()
+		_fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
@@ -95,10 +102,16 @@ func _init() -> void:
 	status = _label(col, "")
 	status.name = "Status"
 
+	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
+	tree_scroll.name = "TreeScroll"
+	tree_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tree_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	tree_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	col.add_child(tree_scroll)
 	tree = Control.new()
 	tree.name = "Tree"
 	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(tree)
+	tree_scroll.add_child(tree)
 	wires = Control.new()
 	wires.name = "Wires"
 	wires.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -143,6 +156,10 @@ func _init() -> void:
 	clear_btn.pressed.connect(clear_queue)
 	_rescale()
 	root.visible = false
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	_fit()
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
@@ -234,6 +251,7 @@ func open(sim) -> void:
 	_sim = sim
 	_open = true
 	root.visible = true
+	_fit()
 	refresh(sim)
 
 func close() -> void:
@@ -301,6 +319,26 @@ func refresh(sim) -> void:
 	clear_btn.disabled = tech.queue.is_empty()
 	if restyled:                         # wires + the brass ring only change with a card's state
 		wires.queue_redraw()
+	_fit()                               # a longer hover text can make the panel taller
+
+## QA V-1: keep the panel on screen above the menu bar at every size: the root stops at the bar's reserve
+## (as GameMenuBar.fit_above), and the tree scroll gets the height the rest of the panel leaves (the whole tree when it
+## fits). Cheap when nothing changed (refresh calls it).
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var reserve := GameMenuBar.reserve_px(vp)
+	var want := tree.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y
+	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	if key == _fit_key:
+		return
+	_fit_key = key
+	root.offset_bottom = -reserve
+	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
+	tree_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_TREE * k), want)))
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
@@ -410,6 +448,8 @@ func _rescale() -> void:
 	grid.size = sz * k
 	detail.custom_minimum_size.x = sz.x * k
 	wires.queue_redraw()
+	tree_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k   # themed bar, as the inventory
+	_fit_key = ""
 
 ## Prereq wires: elbow lines from the prereq card's right edge to the node's left edge, an INK
 ## casing with a wood core (brass once the prereq is researched).

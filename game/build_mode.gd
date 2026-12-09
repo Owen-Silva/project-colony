@@ -1,0 +1,353 @@
+extends "res://game/command_mode.gd"
+## Build mode (lane buildmode, 2026-12-06; DESIGN "Build mode"). Owen: "I want to build from like a special build
+## map or something, not as the person". Key 1 (menu bar slot 1) switches to the same zoomed-out LIVE world view as
+## command mode (this script extends game/command_mode.gd and reuses its free camera: WASD / arrows, middle-drag,
+## left-drag, screen edge, wheel zoom 0.25..2; the hero stands, the world keeps running) with a building picker
+## docked at the left (ui/build_dock.gd).
+##   - The building in hand (main.build_kind, the same hand as the hero's) follows the cursor as main's ghost:
+##     green where it can go, red where it can't with the reason (main._update_ghost_at -> sim.placement_error,
+##     the one rule set; Build mode only drops the hero's 8-tile reach).
+##   - Left click places it anywhere in the build zone: main.try_place(), the very `place` command the hero's
+##     right-click sends. A left drag pans. Roads (the row-type build) drag a run instead (one `road` command, L-shaped).
+##   - Valid spots light up for buildings with a placement rule: mines (ore / coal deposits with ore left).
+##     The build zone (COLONY_RADIUS round the crate) is outlined while the mode is on.
+##   - Right-click or Esc drops the building in hand; Esc again leaves (the camera glides back to the hero).
+##   - With an empty hand a left click on a building or site opens its panel ("Cancel construction (refund)");
+##     Del / Backspace cancels the construction site under the cursor (the `cancel` command, refunded).
+## main.gd hooks (each tagged "# lane buildmode:"): _ready (setup), _free_cam (camera while steering), the menu
+## registry's "build" slot, _unhandled_input, _screen_key, escape(), _update_ghost (no reach, hidden over the dock),
+## _sync_hand (the dock's framed row).
+
+const BuildDock = preload("res://ui/build_dock.gd")
+const Contract = preload("res://ui/contract.gd")
+const Commands = preload("res://sim/commands.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Industry = preload("res://sim/industry.gd")   # road_run: the tiles one road command lays
+
+const REFRESH_S := 0.5           # dock lock states / highlight redraw at least this often
+
+var dock                         # ui/build_dock.gd
+var _place_press := false        # a left press with a building in hand: released without a drag = place
+var _row_on := false             # a road row being dragged
+var _row_from := Vector2i.ZERO
+var _row_to := Vector2i.ZERO
+var _drawn_key := ""             # what the preview last drew (redraw only on change, or every REFRESH_S)
+var _refresh_t := 0.0
+var highlight_tiles := 0         # tiles lit as valid spots (= _hl.size(); tests read it)
+var _hl: Array = []              # [tile, inside the zone] per lit deposit tile (rebuilt when the draw key changes)
+
+func setup(m) -> void:
+	main = m
+	name = "BuildMode"
+	m.add_child(self)
+	preview = Node2D.new()
+	preview.name = "BuildPreview"
+	preview.draw.connect(_draw_preview)
+	m.world_root.add_child(preview)
+	m.world_root.move_child(preview, m.colony_view.get_index())   # above the y-sorted world, under the ghost
+	_build_ui()
+	set_process(false)
+	set_process_input(false)
+	var win: Window = m.get_window()
+	if win != null:
+		win.mouse_exited.connect(func(): _mouse_in = false)
+
+# --- API ------------------------------------------------------------------------------------------------
+
+func enter() -> void:
+	if active or main.sim == null or main.title.visible:
+		return
+	if main.command != null and main.command.steering():
+		main.command.leave(true)          # one free camera at a time
+	super.enter()
+	if not active:
+		return
+	if main.selection != null:
+		main.selection.clear()            # right-click drops the hand here, never orders people
+	dock.refresh(main.sim)
+	sync_hand()
+	sync_hero_bars()
+	_drawn_key = ""
+	_collect_spots()
+	preview.queue_redraw()
+
+func leave(instant := false) -> void:
+	_row_on = false
+	_place_press = false
+	super.leave(instant)
+	sync_hero_bars()
+	_drawn_key = ""
+	_hl.clear()
+	highlight_tiles = 0
+	if preview != null:
+		preview.queue_redraw()
+
+## Esc while on: drop a drag, else the building in hand, else leave. False = off.
+func escape() -> bool:
+	if not active:
+		return false
+	if _row_on or _drag != 0:
+		_end_drags()
+		return true
+	if main.build_kind != "":
+		main.set_hand("")
+		return true
+	leave()
+	return true
+
+## Keys while on (main._screen_key, after the digits): Del / Backspace cancel the site under the cursor; R with a
+## building in hand says it can't turn (no building rotates yet; with an empty hand R is still Tech).
+func handle_key(e: InputEventKey) -> bool:
+	if not active or main.map_view.visible:
+		return false
+	match e.physical_keycode:
+		KEY_DELETE, KEY_BACKSPACE:
+			cancel_site_at(main._mouse_pos())
+			return true
+		KEY_R:
+			if main.build_kind != "":
+				main.hud.toast("Buildings don't rotate (yet)")
+				return true
+	return false
+
+## Mouse while on (main._unhandled_input calls it first). Every button / wheel event is used.
+func handle_input(e: InputEvent) -> bool:
+	if not active or not (e is InputEventMouseButton):
+		return false
+	if not e.pressed:
+		_release(e.button_index, e.position)
+		return true
+	var kind: String = main.build_kind
+	match e.button_index:
+		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+			_wheel(e.button_index == MOUSE_BUTTON_WHEEL_UP, e.position)
+		MOUSE_BUTTON_MIDDLE:
+			_start_pan(MOUSE_BUTTON_MIDDLE, e.position)
+		MOUSE_BUTTON_LEFT:
+			if kind == Contract.ROAD:
+				_row_on = true
+				_row_from = main.screen_to_tile(e.position)
+				_row_to = _row_from
+				preview.queue_redraw()
+			elif kind != "":
+				_start_pan(MOUSE_BUTTON_LEFT, e.position)
+				_place_press = true
+			else:
+				var bid: int = main.building_at(main.screen_to_tile(e.position))
+				if bid != 0:
+					main.use_building(bid)    # its panel (a site: Cancel construction), storage: its screen
+				else:
+					_start_pan(MOUSE_BUTTON_LEFT, e.position)
+		MOUSE_BUTTON_RIGHT:
+			if _row_on:
+				_end_drags()
+			elif kind != "":
+				main.set_hand("")             # drop the building in hand
+			else:
+				main.deselect()
+	return true
+
+## main._process: the camera for this frame (command mode's), plus the road row and the highlight redraw.
+func camera_px(hero_px: Vector2, delta: float) -> Vector2:
+	var p := super.camera_px(hero_px, delta)
+	if active:
+		if _row_on:
+			_row_to = main.screen_to_tile(main._mouse_pos())
+		_refresh_t += delta
+		if _refresh_t >= REFRESH_S:
+			_refresh_t = 0.0
+			_drawn_key = ""
+			dock.refresh(main.sim)
+		var key := _draw_key()
+		if key != _drawn_key:
+			_drawn_key = key
+			_collect_spots()
+			preview.queue_redraw()
+	return p
+
+## "Not as the person": the hero's Health bar (survival HUD) and Pack bar (colony HUD) hide while the mode is on and
+## come back on leaving; the rest of the HUD stays. main._update_hud calls this after its refresh (which re-shows the
+## pack bar every 0.25 s); enter() and leave() call it at once.
+func sync_hero_bars() -> void:
+	var hs = main.get("hud_survival")
+	var hc = main.get("hud_colony")
+	if hs != null and hs.hp_bar != null:
+		hs.hp_bar.visible = not active
+	if hc != null and hc.pack_box != null:
+		hc.pack_box.visible = not active and Contract.has_pack(main.sim)
+
+## The dock's framed row follows the hand (main._sync_hand).
+func sync_hand() -> void:
+	if dock == null:
+		return
+	dock.set_hand(main.build_kind)
+	if main.build_kind != "":
+		dock.show_row(main.build_kind)
+	_drawn_key = ""
+
+## True while the point is over Build mode's own UI (the ghost hides there; clicks there never place).
+func over_ui(sp: Vector2) -> bool:
+	return active and ui.visible and dock.visible and dock.get_global_rect().has_point(sp)
+
+## Del: the construction site under a screen point is cancelled (refund). Finished buildings are left alone
+## (taking one down stays a deliberate hold with the hero, or its panel). True = a cancel was sent.
+func cancel_site_at(sp: Vector2) -> bool:
+	var bid: int = main.building_at(main.screen_to_tile(sp))
+	if bid == 0:
+		return false
+	var b = main.sim.colony.building(bid)
+	if b == null or b.done:
+		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
+		return false
+	main.sim.enqueue(Commands.cancel(main.sim.tick, bid))
+	main.hud.toast("Construction cancelled (refunded)")
+	if main.selected_id == bid:
+		main.deselect()
+	return true
+
+# --- Input helpers ------------------------------------------------------------------------------------------
+
+## Releases arrive twice (here from _input and from handle_input): the second call is a no-op.
+func _release(button: int, pos: Vector2) -> void:
+	if button == MOUSE_BUTTON_LEFT and _row_on:
+		_row_on = false
+		lay_row(_row_from, main.screen_to_tile(pos))
+		preview.queue_redraw()
+		return
+	if button == MOUSE_BUTTON_LEFT and _place_press:
+		var click: bool = _drag == MOUSE_BUTTON_LEFT and not _panning and pos.distance_to(_press) <= DRAG_PX
+		_place_press = false
+		_drag = 0
+		_panning = false
+		_press = Vector2.INF
+		if click and main.build_kind != "" and not over_ui(pos):
+			main._update_ghost_at(pos)
+			main.try_place()                  # the hero's own place command (sim.placement_error decides)
+		return
+	super._release(button, pos)
+
+func _end_drags() -> void:
+	super._end_drags()
+	_place_press = false
+	if _row_on:
+		_row_on = false
+		preview.queue_redraw()
+
+## Command mode's tool keys / buttons don't exist here.
+func _sync_tools() -> void:
+	pass
+
+# --- Roads: a dragged run --------------------------------------------------------------------------------------
+
+## The tiles a drag from a to b lays: the sim's own road run (Industry.road_run: along x, then along y; capped).
+static func row_tiles(a: Vector2i, b: Vector2i) -> Array:
+	return Industry.road_run(a.x, a.y, b.x, b.y)
+
+## One `road` command for the whole run (the command the sim already takes for runs; it skips tiles it can't pave),
+## sent when main.road_error allows at least one tile of it. True = sent.
+func lay_row(a: Vector2i, b: Vector2i) -> bool:
+	var first_err := ""
+	for p in row_tiles(a, b):
+		var err: String = main.road_error(p)
+		if err == "":
+			main.sim.enqueue(Commands.road(main.sim.tick, a.x, a.y, b.x, b.y))
+			return true
+		if first_err == "":
+			first_err = err
+	if first_err != "":
+		main.hud.toast("Can't lay road: " + first_err)
+	return false
+
+# --- Drawing --------------------------------------------------------------------------------------------------
+
+## Redraw key: the visible tile rect, zoom, hand, row ends (the preview only redraws when one changes).
+func _draw_key() -> String:
+	var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)
+	return "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
+
+func _draw_preview() -> void:
+	if not active or main.sim == null:
+		return
+	var cv = main.colony_view
+	var z: float = main.zoom
+	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
+	var c = main.sim.colony
+	var R := Defs.COLONY_RADIUS
+	# The build zone: the square COLONY_RADIUS round the crate (Defs.tile_dist is Chebyshev).
+	var zr := Rect2(cv._tile_pos(c.home.x - R, c.home.y - R), Vector2(2 * R + 1, 2 * R + 1) * TPX)
+	preview.draw_rect(zr.grow(k), P.INK, false, k)
+	preview.draw_rect(zr, P.BRASS[2], false, 2.0 * k)
+	for e in _hl:
+		var r := Rect2(cv._tile_pos(e[0].x, e[0].y), Vector2(TPX, TPX))
+		preview.draw_rect(r, Color(0.35, 1.0, 0.45, 0.30 if e[1] else 0.10))
+		preview.draw_rect(r.grow(-k * 0.5), Color(0.55, 1.0, 0.6, 0.9 if e[1] else 0.3), false, k)
+	if _row_on:
+		for p in row_tiles(_row_from, _row_to):
+			var ok: bool = main.road_error(p) == ""
+			var r := Rect2(cv._tile_pos(p.x, p.y), Vector2(TPX, TPX))
+			preview.draw_rect(r, Color(0.3, 1.0, 0.4, 0.25) if ok else Color(1.0, 0.25, 0.2, 0.35))
+			preview.draw_rect(r, Color(0.3, 1.0, 0.4) if ok else Color(1.0, 0.3, 0.2), false, k)
+
+## Valid spots for the building in hand: for a mine, every deposit tile with ore left in view (brighter inside the
+## build zone). The ghost (sim.placement_error) stays the judge; this only shows where to look.
+func _collect_spots() -> void:
+	_hl.clear()
+	var kind: String = main.build_kind
+	if active and main.sim != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
+		var c = main.sim.colony
+		var vs: Vector2 = main.get_viewport().get_visible_rect().size
+		var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)
+		var w := int(ceil(vs.x / main.zoom / TPX)) + 2
+		var h := int(ceil(vs.y / main.zoom / TPX)) + 2
+		for d in main.sim.world.deposits_in_rect(tl.x - 1, tl.y - 1, w, h):
+			if c.deposit_left(int(d.id)) <= 0:
+				continue
+			for p in d.tiles:
+				var t := Vector2i(posmod(int(p.x), Defs.WORLD_W), int(p.y))
+				_hl.append([t, Defs.tile_dist(t, c.home) <= Defs.COLONY_RADIUS])
+	highlight_tiles = _hl.size()
+
+# --- Dock + frame ---------------------------------------------------------------------------------------------
+
+func _build_ui() -> void:
+	ui = CanvasLayer.new()
+	ui.name = "BuildUI"
+	ui.layer = 5
+	ui.visible = false
+	main.add_child(ui)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var scaler := GameTheme.apply(root)
+	scaler.rescaled.connect(func(_s): _layout())
+	ui.add_child(root)
+	frame = Control.new()                     # the brass screen frame command mode draws (the mode's tell)
+	frame.name = "Frame"
+	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	frame.draw.connect(_draw_frame)
+	frame.resized.connect(frame.queue_redraw)
+	root.add_child(frame)
+	dock = BuildDock.new()
+	dock.picked.connect(func(id: String): main.set_hand(id))
+	root.add_child(dock)
+	root.resized.connect(_layout)
+	_layout()
+
+## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar).
+func _layout() -> void:
+	if dock == null or not dock.is_inside_tree():
+		return
+	var k := float(GameTheme.ui_scale)
+	var vs: Vector2 = main.get_viewport().get_visible_rect().size
+	var top := 6.0 * k
+	var hs = main.get("hud_survival")
+	var pc = hs.get("_card") if hs != null else null     # the planet + clock card (top left)
+	if pc is Control and pc.is_visible_in_tree():
+		top = maxf(top, pc.get_global_rect().end.y + 4.0 * k)
+	var bottom := vs.y - float(GameMenuBar.RESERVE_ART + 4) * k
+	dock.refresh(main.sim)
+	var wmin: float = dock.get_combined_minimum_size().x
+	dock.position = Vector2(6.0 * k, top)
+	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k))
+	frame.queue_redraw()

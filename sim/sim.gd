@@ -9,6 +9,7 @@ const Creatures = preload("res://sim/creatures.gd")
 const Industry = preload("res://sim/industry.gd")
 const Automation = preload("res://sim/automation.gd")
 const Hazards = preload("res://sim/hazards.gd")
+const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
 const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
@@ -59,6 +60,7 @@ var game_over: bool = false               # Hard only: every colonist dead and t
 var explored := {}                        # chunk key -> explored cell bits (= explore.masks; map view)
 var explore                               # mapfog: sim/explore.gd (vision, last-seen terrain, waypoints)
 var creatures                             # sim/creatures.gd
+var army                                  # stage 5: sim/army/army.gd (unit rows, squads); empty = ~0 cost
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
@@ -70,7 +72,7 @@ var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
-static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step,
+static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step + army.tick,
 static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
 var ground:                 # lane hauling: = colony.ground (sim/hauling.gd); saved as the optional "ground" key
 	get:
@@ -136,6 +138,9 @@ func _reset_survival() -> void:
 	explore = Explore.new()                  # mapfog
 	explored = explore.masks
 	creatures = Creatures.new()
+	army = Army.new()   # stage 5: fresh army, bound to this world (new_game and from_dict)
+	army.attach(self)
+	army.sim = null    # no Sim <-> Army RefCounted cycle (it would leak every Sim); tick(self) rebinds it
 	events.clear()
 
 static func _rng_seed(s: int) -> int:
@@ -354,6 +359,10 @@ func _apply(cmd: Dictionary) -> void:
 				event("Can't lay road: %s." % e)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
+		"army_order", "army_focus", "squad_set", "army_spawn":   # stage 5: army commands (validated in Army)
+			var e: String = army.apply_command(cmd)
+			if e != "":
+				event("Can't order that: %s." % e)
 		"waypoint":
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
@@ -408,8 +417,10 @@ func step() -> void:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
 	creatures.step(self)
+	army.tick(self)     # stage 5: returns at once with no unit rows
+	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if prof_on:
-		prof[4] = Time.get_ticks_usec() - pt
+		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
 		pt += prof[4]
 	colony.step(tick)
 	if colony.econ != null:
@@ -1140,7 +1151,12 @@ func state_array() -> Array:
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
 		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
 		+ ([families.canonical()] if families != null and families.has_state() else []) \
-		+ ([trade.canonical()] if trade != null and trade.has_state() else [])   # lane orders, lane hauling, lane families, lane trade
+		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
+		+ _army_state()   # lane orders, lane hauling, lane families, lane trade, stage 5 (army)
+
+## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
+func _army_state() -> Array:
+	return [army.canonical()] if army != null and (army.live > 0 or army.squads.n > 0) else []
 
 func state_hash() -> int:
 	return hash(state_array())
@@ -1167,7 +1183,7 @@ func to_dict() -> Dictionary:
 		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
 		"families": families.to_save() if families != null else null,   # lane families (optional key)
 		"trade": trade.to_save() if trade != null else null,   # lane trade (optional key; absent = nothing met yet)
-	}
+	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {})   # stage 5: optional key
 
 func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
@@ -1188,7 +1204,7 @@ func from_dict(d: Dictionary) -> void:
 		var cmd: Dictionary = c.duplicate()
 		cmd["tick"] = int(cmd.get("tick", 0))
 		for k in ["dx", "dy", "value", "x", "y", "id", "n", "storage_id", "x2", "y2"]:   # (bools like "on" survive JSON)
-			if cmd.has(k):
+			if cmd.has(k) and typeof(cmd[k]) != TYPE_ARRAY:   # stage 5: squad_set "rally" value is an [x, y] array
 				cmd[k] = int(cmd[k])
 		_queue.append(cmd)
 	difficulty = int(d.get("difficulty", Defs.Difficulty.CHILL))
@@ -1233,6 +1249,8 @@ func from_dict(d: Dictionary) -> void:
 			var r := Defs.res_index(k)
 			if r >= 0 and int(pk[k]) > 0:
 				pack[Defs.RES_IDS[r]] = int(pk[k])
+	if typeof(d.get("army")) == TYPE_DICTIONARY:   # stage 5: optional (older saves have no army)
+		army.from_dict(d["army"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
 	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
 	civs = Civs.new()

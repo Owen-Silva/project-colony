@@ -6,11 +6,15 @@ extends SceneTree
 ##     DIR/civ2_overview_<day|night>.png at 1x; then (lane civs2) the hover line over the living town, the town
 ##     shrunk to a third of its peak (outer houses abandoned: overview + its edge by day and night), then every
 ##     shot civ fallen into ruins (civ 2 day/night/overview + the hover line, the camp, the aliens). Then quits.
+##     --only=civ2_ruins_day,... takes just the named shots (lane ruins: short local runs).
 ##   <godot> --headless --path . -s tools/civ_shots.gd -- --perf
 ##     no main: a layer on its own (seed 77, 3 game hours in): first-sight build per settlement (budgeted
 ##     frames: warm + layout + nodes), worst frame, items / nodes, memory, then the steady state at the
 ##     biggest settlement (update ms per frame, walkers; the mouse held over its site, so the hover line's
-##     hit-test and text re-ask are in the number). Prints CIVPERF lines.
+##     hit-test and text re-ask are in the number). Lane ruins: then that settlement's civ falls in view
+##     (frames until its ruins swap in, the worst frame, the derelict worker build + upload), atlas memory
+##     before / after, and every style built once here (style atlas MB and ms; derelict sets per tech).
+##     Prints CIVPERF lines.
 ## Tools only: not part of the game or the test suite (cloud: tools/cloud_civ_shots.sh).
 
 const Defs = preload("res://sim/defs.gd")
@@ -42,6 +46,7 @@ const SHOTS := [
 
 var out := "shots"
 var perf := false
+var _shots: Array = SHOTS        # --only=name,name: just those shots (their states still apply in order)
 var main
 var _t := 0.0
 var _i := -1
@@ -54,6 +59,9 @@ func _initialize() -> void:
 			out = a.substr(6)
 		if a == "--perf":
 			perf = true
+		if a.begins_with("--only="):
+			var want := a.substr(7).split(",")
+			_shots = SHOTS.filter(func(sh: Array) -> bool: return want.has(String(sh[0])))
 	if perf:
 		_perf_init()
 		return
@@ -72,21 +80,21 @@ func _process(d: float) -> bool:
 			_i = 0
 			_start(_i)
 		return false
-	main.sim.day_time = _day_time(SHOTS[_i][3])       # hold the hour while the shot settles
+	main.sim.day_time = _day_time(_shots[_i][3])       # hold the hour while the shot settles
 	main.sim.storm_t = 0                              # clear weather (the 3 h jump skipped the first storm's date)
 	main.sim.storm_next = main.sim.tick + 30 * 3600
 	var cl0 = main.civ_layer
 	if _hover != Vector2.INF:                         # the mouse on the site (layer-local px; the origin floats)
 		cl0.mouse_local = Vector2(_hover.x * Defs.TILE_PX - cl0.origin_x, _hover.y * Defs.TILE_PX - cl0.origin_y)
-	if _t > SETTLE_S and main.civ_layer.pending() == 0:
+	if _t > SETTLE_S and (main.civ_layer.pending() == 0 or _t > 30.0):   # (30 s: never hang a local queue)
 		var img: Image = root.get_texture().get_image()
-		var p := out.path_join(String(SHOTS[_i][0]) + ".png")
+		var p := out.path_join(String(_shots[_i][0]) + ".png")
 		img.save_png(p)
 		var cl = main.civ_layer
-		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
-			(" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
+		print("CIV SHOT %s %s settlements %d items %d people %d darkness %.2f layer worst frame %.2f ms derelict up %s%s" % [p, img.get_size(), cl.settlements_drawn, cl.items_drawn, cl.people_active, main.night.darkness,
+			cl.worst_frame_ms, str(cl.get("dart_up_ms")), (" hover '%s'" % cl.hover_text()) if _hover != Vector2.INF else ""])
 		_i += 1
-		if _i >= SHOTS.size():
+		if _i >= _shots.size():
 			return true
 		_start(_i)
 	return false
@@ -95,7 +103,7 @@ static func _day_time(night: bool) -> int:
 	return Defs.NIGHT_START + 30 * 45 if night else Defs.DAY_TICKS * 35 / 100
 
 func _start(i: int) -> void:
-	var sh: Array = SHOTS[i]
+	var sh: Array = _shots[i]
 	var s = main.sim
 	var state := String(sh[5])
 	var id := int(sh[1])
@@ -112,6 +120,7 @@ func _start(i: int) -> void:
 		off = Vector2i(Defs.wrap_dx(int(b[1]), int(st.x)), int(b[2]) - int(st.y)) * 3 / 4
 	_hover = Vector2.INF
 	main.civ_layer.mouse_local = Vector2.INF
+	main.civ_layer.worst_frame_ms = 0.0               # (lane ruins: the layer's worst frame per shot, incl. a fall's swap)
 	if state.ends_with("hover"):
 		# 6 tiles east, 1 south of the centre, unwrapped on the hero's side (the camera starts on the hero)
 		_hover = Vector2(float(posmod(int(st.x) + off.x, Defs.WORLD_W) - off.x) + 6.5, float(st.y) + 1.5)
@@ -263,5 +272,91 @@ func _perf_step() -> bool:
 				_layer._hover_t = 1.0                  # a REFRESH_S frame: hit-test + settlement(sid).line re-ask
 				_layer._update_hover(0.0)
 			print("CIVPERF hover: %.2f us per still frame, %.2f us per refresh (hit-test + line re-ask)" % [(tq - th) / 1000.0, (Time.get_ticks_usec() - tq) / 1000.0])
+			print("CIVPERF atlas memory before the fall: %s" % _atlas_mem())
+			_perf_fall(int(_s.civs.sets[_big].civ))
+			_layer._layout_t = CivLayer.LAYOUT_S     # the next frame re-asks the layout (as the 2 s timer would)
+			_layer.worst_frame_ms = 0.0
+			_frames = 0
+			_worst = 0.0
+			_stage = 2
+	elif _stage == 2:
+		# lane ruins: the biggest settlement falls in view; frames until its ruins are swapped in
+		_worst = maxf(_worst, us / 1000.0)
+		var tw2 = _layer._towns.get(_big)
+		var lay2: Dictionary = _s.civs.layout(_big)
+		var done: bool = tw2 != null and tw2.job == null and tw2.key == int(lay2.key) and _frames > 1
+		if done or _frames > 900:
+			print("CIVPERF first ruin at sid %d: %s after %d frames, worst frame %.2f ms (layer update, headless CPU), derelict worker %s, upload %s" % [
+				_big, "swapped in" if done else "NOT swapped in", _frames, _worst, str(_layer.get("dart_ms")), str(_layer.get("dart_up_ms"))])
+			print("CIVPERF atlas memory after the fall: %s" % _atlas_mem())
+			_all_styles()
 			return true
 	return false
+
+## The civ falls (the recipe of _fall, on the perf pass's own sim).
+func _perf_fall(id: int) -> void:
+	var life = _s.civs.life
+	var lc = life.civ[id]
+	lc.peak = maxi(int(lc.peak), life.pop_of(id) * 1000)
+	life.rain_civ[id] = 0
+	lc.ch = 1000
+	lc.ad = 5000
+	lc.el = 1500
+	lc.food = 0
+	_s.civs.advance_to(_s.tick + 10 * Defs.DAY_TICKS)
+	if life.alive(id):
+		life._collapse(lc, _s.tick + 10 * Defs.DAY_TICKS, null)
+	print("CIVPERF fall civ %d: %s" % [id, _s.civs.settlement(_big).line])
+
+static func _bytes(d: Dictionary) -> int:
+	return (d["image"] as Image).get_data().size() if d.has("image") else 0
+
+## Atlas bytes held by civ_art's caches (live atlases; derelict sets when the lazy cache exists).
+func _atlas_mem() -> String:
+	var lib = _layer._art_lib()
+	var lb := 0
+	for st in lib._cache:
+		lb += _bytes(lib._cache[st])
+	var s := "live %.2f MB (%d styles)" % [lb / 1048576.0, lib._cache.size()]
+	var dc = lib.get("_dcache")
+	if dc != null:
+		var db := 0
+		for k in dc:
+			db += _bytes(dc[k])
+		s += ", derelict %.2f MB (%d sets: %s)" % [db / 1048576.0, dc.size(), str(dc.keys())]
+	return s
+
+## Every style built on this thread: the live atlas, then (lazy lane) each tech's derelict set.
+func _all_styles() -> void:
+	var lib = _layer._art_lib()
+	var lazy := false
+	for m: Dictionary in lib.get_script_method_list():
+		if String(m.name) == "build_derelict":
+			lazy = true
+	var lms := 0.0
+	var lmax := 0.0
+	var lb := 0
+	var dms := 0.0
+	var dmax := 0.0
+	var db := 0
+	var dbmax := 0
+	var nd := 0
+	for st in 7:
+		var d: Dictionary = lib.build_style(st)
+		lms += float(d.ms)
+		lmax = maxf(lmax, float(d.ms))
+		lb += _bytes(d)
+		if lazy:
+			for t in 5:
+				var dd: Dictionary = lib.build_derelict(st, t, d)
+				dms += float(dd.ms)
+				dmax = maxf(dmax, float(dd.ms))
+				db += _bytes(dd)
+				dbmax = maxi(dbmax, _bytes(dd))
+				nd += 1
+	print("CIVPERF all 7 styles: style atlas %.2f MB, build %.1f ms total, %.1f max per style (main thread here)" % [lb / 1048576.0, lms, lmax])
+	if lazy:
+		print("CIVPERF derelict sets (style x tech, built only when needed): %d sets, %.2f MB if every one were built, %.2f MB max per set; build %.1f ms avg, %.1f ms max" % [
+			nd, db / 1048576.0, dbmax / 1048576.0, dms / maxi(nd, 1), dmax])
+	else:
+		print("CIVPERF derelict sets: none (abandoned / ruin art is built with every style)")

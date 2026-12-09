@@ -67,12 +67,22 @@ func _ready() -> void:
 	help.theme_type_variation = &"GamePanel"
 	help.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(help)
-	var hrow := HBoxContainer.new()               # helpfix: the text + a small close button in its top-right corner
+	# helpfix: a small close button in its top-right corner. uifix-hud: the button shares the "Controls" title
+	# row instead of a column of its own beside the whole list, so the card is narrow enough to clear the health
+	# bar while it hangs from the clock card down (QA run 1 V-8: it overlapped the clock card at 1280x720).
+	var hcol := VBoxContainer.new()
+	hcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_sep(hcol, 0)
+	help.add_child(hcol)
+	var hrow := HBoxContainer.new()
 	hrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	help.add_child(hrow)
-	var hl := _label(hrow, 13)
-	hl.text = "Controls
-" + HELP_TEXT.replace("   ", "
+	hcol.add_child(hrow)
+	var ht := _label(hrow, 13)
+	ht.text = "Controls"
+	ht.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ht.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var hl := _label(hcol, 13)
+	hl.text = HELP_TEXT.replace("   ", "
 ")
 	help_close = Button.new()
 	help_close.text = "x"
@@ -84,6 +94,7 @@ func _ready() -> void:
 	help_close.pressed.connect(close_help)
 	hrow.add_child(help_close)
 	help.visible = false
+	card.resized.connect(func(): if help.visible: _place_help())
 
 	# Health: a themed bar just left of the hotbar's top edge (the hotbar is ~520 px wide, centred).
 	var hp := ProgressBar.new()
@@ -111,12 +122,24 @@ func _ready() -> void:
 	_build_game_over()
 	_layout()
 
+## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
+## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
+## changes height (the weather line comes and goes).
+func _place_help() -> void:
+	var k := GameTheme.ui_scale
+	help.reset_size()
+	help.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	var y := _card.position.y + maxf(_card.size.y, _card.get_combined_minimum_size().y) + 3 * k
+	var view_h := root.size.y if root.size.y > 0.0 else float(get_viewport().get_visible_rect().size.y)
+	var sz := help.get_combined_minimum_size()
+	help.position = Vector2(6 * k, maxf(minf(y, view_h - 3 * k - sz.y), 0.0))
+	help.size = sz
+
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
 	var k := GameTheme.ui_scale
 	_card.position = Vector2(4, 3) * k
-	help.reset_size()
-	help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
+	_place_help()
 	# Health: just left of the hotbar's top edge (the hotbar is ~234 art px wide, centred).
 	hp_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	hp_bar.offset_left = -131 * k
@@ -188,6 +211,7 @@ func set_planet(name: String) -> void:
 ## 0 (More > Controls): stays until closed (Esc, More > Controls again, its x, any menu-bar key).
 func show_help(seconds := HELP_SECONDS) -> void:
 	help.visible = true
+	_place_help()
 	_help_t = seconds
 
 ## More > Controls: opens the card with no timer, or closes it if it is up.
