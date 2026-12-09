@@ -1667,7 +1667,7 @@ static func _build_autumn(s, seed: int) -> void:
 	# crop and deposits (4 stages each)
 	for st in 4:
 		_add(s, "bio/autumn/pumpkin/%d" % st, _au_crop(st, seed + 430))
-		s.add("bio/autumn/coal/%d" % st, _au_deposit(st, seed + 440, AU_COAL), Vector2i(16, 16))
+		s.add("bio/autumn/coal/%d" % st, _au_deposit(st, seed + 440, AU_COAL, true), Vector2i(16, 16))
 		s.add("bio/autumn/iron/%d" % st, _au_deposit(st, seed + 450, AU_IRON), Vector2i(16, 16))
 	# creatures: red deer (grazer) and lynx (predator), idle 5 fps and walk 10 fps, 6 frames each
 	var dw: Array[Image] = []
@@ -1749,21 +1749,21 @@ static func _au_meadow(sd: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, g[1])
 		for i in n:
 			Terrain._wput(m, x + (lean if i == n - 1 else 0), y - i, g[4] if i == n - 1 else g[3]))
-	Terrain._scatter(im, sd + 6, 11, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, sd + 6, 11, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
 		var dir := 1 if h % 2 == 0 else -1
 		Terrain._wput(m, x + 1, y + 1, g[0])
 		for i in 3:
 			Terrain._wput(m, x + (i >> 1) * dir, y - i, AU_HEATH[4] if i == 2 else AU_HEATH[3]))
-	_au_leaves(im, sd + 8, 13, 0.45, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[0])
+	_au_leaves(im, sd + 8, 13, 0.28, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[0])
 	return im
 
 ## Leaf litter (forest floor): a deep drift of rust leaves matted into the soil, a fresh fall of oak, maple
 ## and birch leaves on top, a few twigs.
 static func _au_litter(sd: int) -> Image:
 	var s := AU_LITTER
-	var im := Terrain._base(sd, [s[0], s[1], s[1], s[2]], [0.25, 0.5, 0.82], 8.0)
-	_au_leaves(im, sd + 5, 8, 0.7, [AU_LITTER], 2, s[0])
-	_au_leaves(im, sd + 6, 11, 0.6, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[0])
+	var im := Terrain._base(sd, [s[1], s[1], s[2], s[2]], [0.25, 0.5, 0.8], 8.0)
+	_au_leaves(im, sd + 5, 8, 0.42, [AU_LITTER], 1, s[0])
+	_au_leaves(im, sd + 6, 13, 0.4, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[1])
 	Terrain._scatter(im, sd + 9, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
 		var dir := 1 if h % 2 == 0 else -1
 		for i in 5 + h % 4:
@@ -2119,9 +2119,29 @@ static func _au_stump(sd: int) -> Dictionary:
 			elif nx + ny > 0.75 or d < 0.12:
 				col = AU_HEART[1]
 			Px.put(c, x, y, col)
-	var L := Px.img(32, 30)
-	Px.shaded_ellipse(L, cx + hw - 0.5, float(gy) - 5.5, 2.6, 1.2, AU_PUMPKIN, 1, 4)
-	Chars._layer_on(c, L, AU_PUMPKIN[0])
+	# shelf fungus on the shaded flank: two stacked half-discs (the lower one wider), each banded from a
+	# deep orange where it roots to a pale rim, with a dark lip of pores under it
+	for tier: Array in [[21.5, 16.0, 3.4, 1.5], [22.0, 19.6, 4.6, 1.8]]:
+		var fx: float = tier[0]
+		var fy: float = tier[1]
+		var rx: float = tier[2]
+		var ry: float = tier[3]
+		var L := Px.img(32, 30)
+		for y in range(floori(fy - ry), ceili(fy + ry) + 2):
+			for x in range(floori(fx), ceili(fx + rx) + 1):
+				var nx := (x + 0.5 - fx) / rx
+				var ny := (y + 0.5 - fy) / ry
+				var d := sqrt(nx * nx + ny * ny)
+				if d <= 1.0:
+					var i := 2 if d < 0.45 else 3
+					if d > 0.72:
+						i = 4 if ny < 0.35 else 3
+					Px.put(L, x, y, AU_PUMPKIN[i])
+				else:
+					var ny1 := (y - 0.5 - fy) / ry
+					if ny > 0.0 and nx * nx + ny1 * ny1 <= 1.0:
+						Px.put(L, x, y, AU_PUMPKIN[1])
+		Chars._layer_on(c, L, AU_PUMPKIN[0])
 	var tt := Plants._finish(c, Vector2i(int(cx), gy))
 	tt["sh"] = [9.5, 3.0, 2.0, 1.0]
 	return tt
@@ -2226,9 +2246,10 @@ const AU_DEP_STAGES := [
 	[[11.0, 27.0, 2.5, 2.0], [16.0, 26.0, 3.0, 2.5], [21.0, 27.5, 2.5, 2.0], [18.0, 29.0, 1.8, 1.5]],
 ]
 
-## Coal or iron outcrop: faceted autumn stones each on its own layer (seamed), ore nodules tinted on (lit
-## chip, darker neighbour, dark foot); moss and a fallen leaf on the two fuller stages.
-static func _au_deposit(st: int, sd: int, ore: Array) -> Image:
+## Coal or iron outcrop: faceted chunks each on its own layer (seamed). Iron: autumn stone with ore nodules
+## tinted on (lit chip, darker neighbour, dark foot). Coal: the chunks ARE coal (near-black glassy facets with
+## bright glints), so it never reads as grey rock. Moss and a fallen leaf on the two fuller stages.
+static func _au_deposit(st: int, sd: int, ore: Array, coal: bool = false) -> Image:
 	var c := Px.img(32, 32)
 	var chunks: Array = (AU_DEP_STAGES[st] as Array).duplicate()
 	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
@@ -2239,8 +2260,25 @@ static func _au_deposit(st: int, sd: int, ore: Array) -> Image:
 		var rx: float = ch[2]
 		var ry: float = ch[3]
 		var L := Px.img(32, 32)
-		_rock(L, cx, gy, rx, ry, sd + k * 7, AU_ROCK)
 		var cy := gy - ry * 0.8
+		if coal:
+			# coal is the whole chunk: near-black glassy facets, one or two bright glints on lit facets
+			_rock(L, cx, gy, rx, ry, sd + k * 7, [AU_COAL[0], AU_COAL[0], AU_COAL[1], AU_COAL[2], AU_COAL[3]])
+			var gl: Array = [Vector2(cx - rx * 0.35, cy - ry * 0.45)]
+			if rx >= 4.0:
+				gl.append(Vector2(cx + rx * 0.3, cy + ry * 0.15))
+			for g: Vector2 in gl:
+				var gx := roundi(g.x)
+				var gyi := roundi(g.y)
+				if L.get_pixel(gx, gyi).a > 0.5 and L.get_pixel(gx - 1, gyi + 1).a > 0.5 \
+						and L.get_pixel(gx + 1, gyi - 1).a > 0.5:
+					L.set_pixel(gx, gyi, AU_BIRCH_BARK[3])
+					L.set_pixel(gx - 1, gyi + 1, AU_BIRCH_BARK[2])
+					if rx >= 4.0:
+						L.set_pixel(gx + 1, gyi - 1, AU_BIRCH_BARK[2])
+			Chars._layer_on(c, L, AU_COAL[0])
+			continue
+		_rock(L, cx, gy, rx, ry, sd + k * 7, AU_ROCK)
 		for i in int(rx * ry * 0.3) + 1:
 			var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
 			var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.4)
@@ -2404,37 +2442,49 @@ static func _au_deer(f: int, walk: bool) -> Image:
 	Chars._ink(c)
 	return c
 
-## Lynx facing right (44x30 cell, origin (22, 27)): tawny-grey coat with dark spots, a high rump on long
-## hind legs, big paws, a black-tipped bob tail, cream ruff, black ear tufts. walk: 6 frames; idle: tail
-## twitch, ear flick, blink.
+## Lynx facing right (44x30 cell, origin (22, 27)): a compact cat, a round haunch and a deep chest on short
+## thick legs with big paws, a black-tipped bob tail, a tawny-grey coat with dark spots, cream chest and
+## beard ruff, black ear tufts. walk: 6 frames; idle: tail twitch, ear flick, blink.
 static func _au_lynx(f: int, walk: bool) -> Image:
 	var l := AU_LYNX
 	var by: int = AU_BOB[f] if walk else 0
 	var hb: int = AU_HBOB[f] if walk else 0
 	var c := Px.img(44, 30)
+	# the bob tail: a short thick stub off the rump with a black tip; idle twitches it up
 	var t := Px.img(44, 30)
 	var tw: int = 1 if (not walk and (f == 2 or f == 3)) else 0
-	Chars._seg(t, Vector2(11.0, 14.0 + by), Vector2(8.0, 15.5 + by - tw), l[2], 3)
-	Px.rect(t, 7, 14 + by - tw, 2, 2, l[0])
+	Chars._seg(t, Vector2(11.5, 14.5 + by), Vector2(8.0, 13.5 + by - tw), l[3], 3)
+	Px.rect(t, 6, 12 + by - tw, 2, 3, l[0])
 	var far := Px.img(44, 30)
 	var near := Px.img(44, 30)
-	_au_legs(far, near, [13, 27, 10, 25], 18 + by, 27, 3, [l[1], l[2], l[3]], l[1], f, walk)
+	_au_legs(far, near, [16, 26, 12, 23], 20 + by, 27, 4, [l[1], l[2], l[3]], l[1], f, walk)
+	# body: round haunch, short barrel, deep chest, a thick neck up to the head
 	var b := Px.img(44, 30)
-	Px.ellipse(b, 19.5, 16.5 + by, 8.5, 4.4, l[3])
-	Px.ellipse(b, 13.0, 15.0 + by, 4.6, 4.8, l[3])
-	Px.ellipse(b, 26.5, 16.0 + by, 4.6, 4.8, l[3])
-	Chars._shade_blob(b, 19.5, 13.5 + by, 13.0, 7.0, l, 1, 4, 0.45)
-	# dark spots (2 px dashes, on the coat only) and a cream chest
-	for i in 11:
-		var sx := 11 + Px.hash3(i, 0, 91) % 17
-		var sy := 14 + by + Px.hash3(i, 1, 91) % 5
-		if b.get_pixel(sx, sy).a > 0.5 and b.get_pixel(sx + 1, sy).a > 0.5 and b.get_pixel(sx, sy + 1).a > 0.5:
-			b.set_pixel(sx, sy, l[1])
-			b.set_pixel(sx + 1, sy, l[1])
-	for p: Vector2i in [Vector2i(28, 17), Vector2i(29, 17), Vector2i(29, 18), Vector2i(28, 18), Vector2i(29, 16)]:
-		if b.get_pixel(p.x, p.y + by).a > 0.5:
-			b.set_pixel(p.x, p.y + by, l[4])
-	var hy := 11.0 + by + hb
+	Px.ellipse(b, 19.0, 17.5 + by, 6.5, 4.4, l[3])
+	Px.ellipse(b, 14.0, 17.0 + by, 5.0, 5.0, l[3])
+	Px.ellipse(b, 24.5, 17.5 + by, 5.0, 5.6, l[3])
+	Chars._seg(b, Vector2(26.5, 15.0 + by), Vector2(30.0, 13.0 + by + hb), l[3], 5)
+	Chars._shade_blob(b, 19.0, 14.5 + by, 12.5, 7.5, l, 1, 4, 0.45)
+	# dark spots (3 px dots, darker still on shaded coat, only inside the coat), then the cream chest
+	var spots := [Vector2i(12, 13), Vector2i(18, 14), Vector2i(23, 13), Vector2i(10, 16), Vector2i(15, 17),
+		Vector2i(20, 16), Vector2i(25, 17), Vector2i(12, 19), Vector2i(17, 20), Vector2i(22, 19)]
+	for k in spots.size():
+		var sp: Vector2i = spots[k]
+		var px: Array = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)] if k % 2 == 0 \
+				else [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1)]
+		for q: Vector2i in px:
+			var x := sp.x + q.x
+			var y := sp.y + q.y + by
+			var cur := b.get_pixel(x, y)
+			if cur.a < 0.5 or b.get_pixel(x, y - 1).a < 0.5 or b.get_pixel(x, y + 1).a < 0.5 \
+					or b.get_pixel(x - 1, y).a < 0.5 or b.get_pixel(x + 1, y).a < 0.5 or cur == l[1]:
+				continue
+			b.set_pixel(x, y, l[0] if cur == l[2] else l[1])
+	for y in range(16, 22):
+		for x in range(27, 31):
+			if b.get_pixel(x, y + by).a > 0.5 and not (x == 27 and y == 21):
+				b.set_pixel(x, y + by, l[4])
+	var hy := 12.0 + by + hb
 	var iy := roundi(hy)
 	var h := Px.img(44, 30)
 	Px.ellipse(h, 31.5, hy, 4.0, 3.6, l[3])
@@ -2473,7 +2523,7 @@ static func _au_fall(f: int, sd: int) -> Image:
 		[Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(2, 1), Vector2i(2, 2)],
 	]
 	var ramps := [AU_OAK, AU_MAPLE, AU_BIRCH]
-	for i in 8:
+	for i in 6:
 		var x0 := Px.hash3(i, 0, sd) % 64
 		var y0 := Px.hash3(i, 1, sd) % 64
 		var ph := Px.rand01(i, 2, sd)
@@ -2600,7 +2650,7 @@ static func _autumn() -> Dictionary:
 	# leaves falling over the whole map (the 64 px FX tile is seamless)
 	for y in range(0, Hub.MAP_H * Hub.TILE, 64):
 		for x in range(0, Hub.MAP_W * Hub.TILE, 64):
-			over.append([a + "leaves", x, y, 0.9])
+			over.append([a + "leaves", x, y, 0.7])
 	return {"id": "autumn", "title": "Autumn woods", "tag": "start planet",
 		"grounds": {
 			".": ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
