@@ -8,13 +8,14 @@ shader_type canvas_item;
 // 32 px/tile art grid at zoom >= 1 (crisp); below 1x the ground is mip-sampled (strategy view).
 
 uniform sampler2DArray ground : filter_nearest_mipmap, repeat_enable;
-uniform int layer_of[16];          // terrain id -> ground layer
-uniform float prio[16];            // terrain id -> stacking priority (higher spills over lower)
-uniform float spread[16];          // px a terrain spills into lower neighbours
-uniform float wobble[16];          // px of edge noise
-uniform vec4 edge_col[16];         // outline colour of a terrain's edge
-uniform int water_id = 4;
-uniform int mountain_id = 5;
+uniform int layer_of[64];          // material id -> ground layer (0-15 = terrain ids, 16+ = planet biomes)
+uniform float prio[64];            // material id -> stacking priority (higher spills over lower)
+uniform float spread[64];          // px a material spills into lower neighbours
+uniform float wobble[64];          // px of edge noise
+uniform vec4 edge_col[64];         // outline colour of a material's edge
+uniform int kind_of[64];           // material id -> Biomes.Kind (4 = water, 5 = high ground; edit kinds get 7)
+const int K_WATER = 4;
+const int K_HIGH = 5;
 uniform int cliff_layer = 10;
 uniform vec2 origin_tiles = vec2(0.0); // world tile of the map's top-left (noise continuity)
 uniform float zoom = 2.0;              // camera zoom (screen px per art px)
@@ -54,13 +55,14 @@ float vnoise(vec2 p, float cell) {
 // TEXTURE is only visible inside fragment(), so the id lookup is a macro.
 #define id_at(t) int(texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r * 255.0 + 0.5)
 
-uniform int mirror_mask = 0;          // bit per layer: 64 px cells may be mirrored (breaks tiling)
+uniform int mirror_mask = 0;          // bit per layer 0-31: 64 px cells may be mirrored (breaks tiling)
+uniform int mirror_mask_hi = 0;       // the same for layers 32-63 (planet biome grounds)
 
 vec4 ground_px(int layer, vec2 wpx, float lod) {
 	vec2 uv = wpx / 64.0;   // materials are 64 px squares
 	if (lod <= 0.0) {
 		vec2 l = floor(mod(wpx, 64.0));
-		if (((mirror_mask >> layer) & 1) == 1) {
+		if ((((layer < 32 ? mirror_mask : (layer < 64 ? mirror_mask_hi : 0)) >> (layer & 31)) & 1) == 1) {
 			uint h = hash_u(uvec2(mod(floor(wpx / 64.0), PERIOD / 64.0)) + uvec2(7u, 3u));
 			if ((h & 1u) == 1u) l.x = 63.0 - l.x;
 			if ((h & 2u) == 2u) l.y = 63.0 - l.y;
@@ -118,7 +120,7 @@ void fragment() {
 		for (int dx = -1; dx <= 1; dx++) {
 			int nb = id_at(t + ivec2(dx, dy));
 			if (nb != own) flat_area = false;
-			if (nb == mountain_id) has_mtn = true;
+			if (kind_of[nb] == K_HIGH) has_mtn = true;
 		}
 	}
 	float n1 = flat_area ? 0.5 : vnoise(wpx, 5.0);
@@ -152,12 +154,12 @@ void fragment() {
 			float thr = 0.5 - (spread[X] + wobble[X] * pn) / TILE;
 			float dpx = (fld - thr) * TILE / max(length(vec2(dfx, dfy)), 0.25);   // px inside X's edge
 			bool all_x = i0 + i1 + i2 + i3 > 3.5;
-			if (X != water_id && pr > land_p) {
+			if (kind_of[X] != K_WATER && pr > land_p) {
 				// the shore (any land over water) for the foam: distance from the highest land's edge
-				float l0 = q[0] != water_id ? 1.0 : 0.0;
-				float l1 = q[1] != water_id ? 1.0 : 0.0;
-				float l2 = q[2] != water_id ? 1.0 : 0.0;
-				float l3 = q[3] != water_id ? 1.0 : 0.0;
+				float l0 = kind_of[q[0]] != K_WATER ? 1.0 : 0.0;
+				float l1 = kind_of[q[1]] != K_WATER ? 1.0 : 0.0;
+				float l2 = kind_of[q[2]] != K_WATER ? 1.0 : 0.0;
+				float l3 = kind_of[q[3]] != K_WATER ? 1.0 : 0.0;
 				float lf = (1.0 - wx) * (1.0 - wy) * l0 + wx * (1.0 - wy) * l1 + (1.0 - wx) * wy * l2 + wx * wy * l3;
 				float lgx = (1.0 - wy) * (l1 - l0) + wy * (l3 - l2);
 				float lgy = (1.0 - wx) * (l2 - l0) + wx * (l3 - l1);
@@ -170,7 +172,7 @@ void fragment() {
 				shade = max(shade, 1.0 - (-dpx) / 3.0);     // drop shadow under a higher edge above
 			}
 		}
-		if (best == water_id || prio[best] >= 6.5) shade = 0.0;   // no drop shadow on water / high ground
+		if (kind_of[best] == K_WATER || prio[best] >= 6.5) shade = 0.0;   // no drop shadow on water / high ground
 	}
 	for (int dy = -1; dy <= 1; dy++) {
 		if (flat_area || rounded) break;
@@ -178,21 +180,21 @@ void fragment() {
 			if (dx == 0 && dy == 0) continue;
 			int n = id_at(t + ivec2(dx, dy));
 			float d = box_dist(f, vec2(float(dx), float(dy)));
-			if (own == water_id && n != water_id) {
+			if (kind_of[own] == K_WATER && kind_of[n] != K_WATER) {
 				land_d = min(land_d, d - (spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5)));
 			}
 			if (prio[n] <= prio[own]) continue;
 			float reach = spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5);
-			if (n == mountain_id && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
+			if (kind_of[n] == K_HIGH && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
 			float inside = reach - d;
 			if (inside > 0.0) {
 				if (prio[n] > bp) {
 					best = n; bp = prio[n]; depth = inside;
-					cliff_spill = (n == mountain_id && dy == -1);
+					cliff_spill = (kind_of[n] == K_HIGH && dy == -1);
 				} else if (n == best) {
-					if (inside > depth) { depth = inside; cliff_spill = cliff_spill || (n == mountain_id && dy == -1); }
+					if (inside > depth) { depth = inside; cliff_spill = cliff_spill || (kind_of[n] == K_HIGH && dy == -1); }
 				}
-			} else if (dy <= 0 && -inside < 3.0 && own != water_id) {
+			} else if (dy <= 0 && -inside < 3.0 && kind_of[own] != K_WATER) {
 				shade = max(shade, 1.0 - (-inside) / 3.0);
 			}
 		}
@@ -201,15 +203,15 @@ void fragment() {
 	vec4 col;
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
-		if (best == water_id) col = water_fx(col, land_d, wpx, lod, TIME);
+		if (kind_of[best] == K_WATER) col = water_fx(col, land_d, wpx, lod, TIME);
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else if (best == own) {
 		col = ground_px(layer_of[own], wpx, lod);
-		if (own == water_id) {
+		if (kind_of[own] == K_WATER) {
 			col = water_fx(col, land_d, wpx, lod, TIME);
-		} else if (own == mountain_id && id_at(t + ivec2(0, 1)) != mountain_id) {
+		} else if (kind_of[own] == K_HIGH && kind_of[id_at(t + ivec2(0, 1))] != K_HIGH) {
 			// cliff face on the south edge: plateau above, rock wall below
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
 			float y = f.y * TILE;
@@ -228,10 +230,10 @@ void fragment() {
 			col = ground_px(layer_of[best], wpx, lod);
 		}
 		if (depth <= 1.0 && lod <= 0.0) col = edge_col[best];
-		else if (depth <= 2.0 && lod <= 0.0 && best != mountain_id) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
+		else if (depth <= 2.0 && lod <= 0.0 && kind_of[best] != K_HIGH) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 	}
 	// large-scale tone drift (sunny / shady patches) so no two screens look tiled
-	if (best != water_id) {
+	if (kind_of[best] != K_WATER) {
 		float mv = vnoise(wpx + vec2(1000.0), 160.0) * 0.7 + vnoise(wpx + vec2(37.0), 48.0) * 0.3;
 		col.rgb *= mix(vec3(0.93, 0.95, 0.99), vec3(1.05, 1.04, 0.96), mv);
 	}
