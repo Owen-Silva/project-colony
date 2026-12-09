@@ -10,10 +10,7 @@ const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const S3B = preload("res://tests/test_s3b_chunks.gd")
 
 static func _seeds() -> Array:
-	var out := [511624598]
-	for i in 300:
-		out.append((i * 2654435761 + 12345) & 0x7fffffff)
-	return out
+	return [1117860461, 1431382115, 1507110001, 450620775, 1822907911, 511624598]
 
 func _main(t):
 	var m = load("res://game/main.gd").new()
@@ -39,7 +36,7 @@ func _apply(s, cmd: Dictionary) -> void:
 	s.enqueue(cmd)
 	s.step()
 
-func x_probe_spent(t) -> void:
+func scene_test_probe_spent(t) -> void:
 	var m = _main(t)
 	var bad := 0
 	for sd in _seeds():
@@ -118,6 +115,14 @@ func scene_test_probe_idle(t) -> void:
 				if laid < 12 and Industry.road_ground(s.world, x, y) and not s.world.blocked.has(Defs.tkey(x, y)):
 					_apply(s, Commands.road(0, x, y))
 					laid = s.colony.roads.size()
+					if laid == 0:
+						print("PROBE idle seed %d: road at %s refused: %s" % [sd, Vector2i(x, y), s.events.back() if not s.events.is_empty() else "-"])
+		var cand := 0
+		for y in range(h.y - 10, h.y + 11):
+			for x in range(h.x - 10, h.x + 11):
+				if Industry.road_ground(s.world, x, y) and not s.world.blocked.has(Defs.tkey(x, y)):
+					cand += 1
+		print("PROBE idle seed %d: home %s roads %d candidates %d tech %s stone %s" % [sd, h, s.colony.roads.size(), cand, s.colony.tech.rule_unlocked("roads"), s.colony.stock if "stock" in s.colony else "?"])
 		var c := Vector2((h.x + 0.5) * Defs.TILE_PX, (h.y + 0.5) * Defs.TILE_PX)
 		var view := Vector2(1920, 1080)
 		for i in 400:
