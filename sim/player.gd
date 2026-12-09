@@ -241,13 +241,13 @@ static func _land_players_ok(t: Vector2i, homes: Array, roads: Array) -> bool:
 ## forest table is built only once a clear 3x3 turns up (water and mountains cost no table), and only as big as
 ## the counts need (same counts as find_landing's larger table). At most LAND_FLOODS_MAX floods.
 ## BIO-LAND (gen 2): tiles must be TEMPERATE, and a pass also needs Sim.land_share_ok on the temperate count in the
-## LANDING_FOREST_RADIUS box (same rule as find_landing); a below-share tile that passed the rest is kept as a fallback.
+## LANDING_TEMPERATE_RADIUS box (same rule as find_landing); a below-share tile that passed the rest is kept as a fallback.
 ## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
 ## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var box := LAND_SITE_R + rad
-	var tbox := LAND_SITE_R + Defs.LANDING_FOREST_RADIUS
+	var tbox := LAND_SITE_R + Defs.LANDING_TEMPERATE_RADIUS
 	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
 	var sat = null
@@ -273,7 +273,7 @@ static func _land_site(sim, cx: int, cy: int) -> Array:
 						if g2:
 							if tsat == null:
 								tsat = sim._temperate_sat(cx, cy, tbox)
-							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_FOREST_RADIUS)
+							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_TEMPERATE_RADIUS)
 						var low: bool = g2 and not sim.land_share_ok(n)
 						if not low or n > fb_n:
 							if floods >= LAND_FLOODS_MAX:

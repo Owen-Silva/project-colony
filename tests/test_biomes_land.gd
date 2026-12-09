@@ -1,6 +1,6 @@
 extends RefCounted
 ## BIO-LAND (lead-approved): a gen 2 landing needs Defs.LANDING_TEMPERATE_PCT % TEMPERATE in the
-## LANDING_FOREST_RADIUS box round it (Sim.find_landing and Player.pick_landing's _land_site); gen 1 is unchanged.
+## LANDING_TEMPERATE_RADIUS box (129 x 129) round it (Sim.find_landing and Player.pick_landing's _land_site); gen 1 is unchanged.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -25,10 +25,10 @@ func test_biomes_land_gen2_share(t) -> void:
 		var x: int = s.hero_x / Defs.SUB
 		var y: int = s.hero_y / Defs.SUB
 		var n: int = s.landing_temperate(x, y)
-		print("BIOLAND seed %d landing (%d, %d) temperate %d/961 = %d%%" % [sd, x, y, n, n * 100 / 961])
+		print("BIOLAND seed %d landing (%d, %d) temperate %d/%d = %d%%" % [sd, x, y, n, Sim.LAND_BOX_AREA, n * 100 / Sim.LAND_BOX_AREA])
 		t.check(s.world.gen_ver == 2 and s.world.biome(x, y) == Biomes.B.TEMPERATE, "seed %d lands on TEMPERATE" % sd)
-		t.check(n * 100 >= Defs.LANDING_TEMPERATE_PCT * 961, "seed %d landing box >= %d%% temperate (%d/961)" % [
-			sd, Defs.LANDING_TEMPERATE_PCT, n])
+		t.check(n * 100 >= Defs.LANDING_TEMPERATE_PCT * Sim.LAND_BOX_AREA, "seed %d landing box >= %d%% temperate (%d/%d)" % [
+			sd, Defs.LANDING_TEMPERATE_PCT, n, Sim.LAND_BOX_AREA])
 		# MP joiner's site test round the same spot keeps the same rules
 		var got: Array = Player._land_site(s, x, y)
 		var p: Vector2i = got[0]
@@ -36,9 +36,9 @@ func test_biomes_land_gen2_share(t) -> void:
 			and Sim.land_share_ok(s.landing_temperate(p.x, p.y)), "seed %d _land_site passes temperate + share (%s)" % [sd, p])
 
 func test_biomes_land_share_math(t) -> void:
-	t.check(Sim.LAND_BOX_AREA == 961, "landing box is 31 x 31")
-	var lo: int = (Defs.LANDING_TEMPERATE_PCT * 961 + 99) / 100     # smallest count that passes
-	t.check(Sim.land_share_ok(lo) and not Sim.land_share_ok(lo - 1), "threshold edge at %d/961" % lo)
+	t.check(Defs.LANDING_TEMPERATE_RADIUS == 64 and Sim.LAND_BOX_AREA == 16641, "landing box is 129 x 129")
+	var lo: int = (Defs.LANDING_TEMPERATE_PCT * Sim.LAND_BOX_AREA + 99) / 100     # smallest count that passes
+	t.check(Sim.land_share_ok(lo) and not Sim.land_share_ok(lo - 1), "threshold edge at %d/%d" % [lo, Sim.LAND_BOX_AREA])
 
 func test_biomes_land_gen1_unchanged(t) -> void:
 	var moved := []
