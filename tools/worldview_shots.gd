@@ -63,19 +63,30 @@ func _process(d: float) -> bool:
 		3:
 			if _t > 1.0:
 				_shot("map_civ_zoom_" + _res)
+				_gallery()                                # lane worldview2: every icon kind on one map view
+				_next()
+		4:
+			if _t > 1.0:
+				_shot("map_icons_" + _res)
+				var cm = CivMarks.of(main.sim)
+				for k in cm.marks.keys():
+					if int(k) >= GALLERY_SID:
+						cm.marks.erase(k)
+				cm.version += 1
+				main.map_view.civ_hover_override = null
 				main.close_map()
 				var st: Dictionary = main.sim.civs.sets[_sid]
 				_hero_to(main.sim, _passable_near(main.sim, Vector2i(int(st.x) - 26, int(st.y) + 8)))
 				main.sim.step()
 				main.sim.events.clear()
 				_next()
-		4:
+		5:
 			if _t > 2.0:
 				_shot("minimap_" + _res)
 				main.trade_screen.open(main.sim)
 				main.trade_screen.show_news(true)
 				_next()
-		5:
+		6:
 			if _t > 1.0:
 				_shot("trade_news_" + _res)
 				main.trade_screen.close()
@@ -114,6 +125,68 @@ func _map_shot(zoom: bool) -> void:
 	mv.civ_hover_override = c + Vector2(2, 1)
 	mv.update_frame(0.0)
 	print("WV SHOT map ppt %.2f hover '%s'" % [mv.ppt, mv.civ_tip_text().replace("\n", " | ")])
+
+## lane worldview2: SHOT-ONLY marks (ids from GALLERY_SID, never in the sim) laid out in a grid round the real
+## site so one map view shows every icon the map can draw: humans camp / village / town / city (capital pennant),
+## aliens camp..city, ruins small / large; names = the size, hover note on the city. Real art and drawing code;
+## the places are made up (no seed has all of these on day 1).
+const GALLERY_SID := 900000
+func _gallery() -> void:
+	var s = main.sim
+	var cm = CivMarks.of(s)
+	var st: Dictionary = s.civs.sets[_sid]
+	var base: Dictionary = cm.marks.get(_sid, {})
+	var alien_col := -1
+	for cid in s.civs.civs:
+		if String(s.civs.civs[cid].species) == "alien":
+			alien_col = int(s.civs.civs[cid].color)
+			break
+	print("WV SHOT gallery alien colour %s" % ("from an alien civ" if alien_col >= 0 else "none in this seed: a second human colour"))
+	if alien_col < 0:
+		for cid in s.civs.civs:
+			if int(s.civs.civs[cid].color) != int(base.color):
+				alien_col = int(s.civs.civs[cid].color)
+				break
+	var names := ["Camp", "Village", "Town", "City"]
+	var rows := [[false, false], [true, false], [false, true]]     # [alien, ruins]
+	var sx := 44
+	var sy := 26
+	var x0 := int(st.x) - sx * 3 / 2
+	var y0 := int(st.y) + 30
+	var n := 0
+	for ri in rows.size():
+		for i in (2 if rows[ri][1] else 4):
+			var m: Dictionary = base.duplicate()
+			m.sid = GALLERY_SID + n
+			m.x = x0 + i * sx
+			m.y = y0 + ri * sy
+			m.alien = rows[ri][0]
+			m.ruins = rows[ri][1]
+			m.size = i
+			m.capital = i == 3 and not m.alien
+			m.color = alien_col if m.alien else int(base.color)
+			m.name = ("Ruins" if i == 1 else "Ruin") if m.ruins else String(names[i])
+			m.known = true
+			m.live = true
+			cm.marks[m.sid] = m
+			n += 1
+	cm.version += 1
+	var mv = main.map_view
+	var vs: Vector2 = mv.get_viewport_rect().size
+	var need := maxf(float(sx * 4) / (vs.x * 0.7), float(sy * 3) / (vs.y * 0.6))
+	var zi := 0
+	for i in mv.ZOOMS.size():
+		if 1.0 / float(mv.ZOOMS[i]) >= need:
+			zi = i
+	mv.set_zoom_index(zi)
+	mv.center_on(float(x0) + sx * 1.5, float(y0) + sy)
+	mv.civ_hover_override = mv.tile_pos_to_screen(float(x0 + 3 * sx) + 0.5, float(y0) + 0.5) + Vector2(2, 1)
+	mv.update_frame(0.0)
+	var kp: Control = mv._keys_panel
+	var k := float(preload("res://ui/game_theme.gd").scale_for(vs))
+	print("WV SHOT %s key card %s, Pack box right edge %.0f: %s" % [_res, kp.get_rect(), vs.x * 0.5 + 131.0 * k,
+		"clear" if kp.position.x >= vs.x * 0.5 + 131.0 * k else "OVERLAPS"])
+	print("WV SHOT gallery %d marks, ppt %.2f, hover '%s'" % [n, mv.ppt, mv.civ_tip_text().replace("\n", " | ")])
 
 func _next() -> void:
 	_step += 1

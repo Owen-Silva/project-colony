@@ -22,12 +22,18 @@ var _closed: Array = []
 var _open: Array = []
 var _open_f: Array = []
 var _close_f: Array = []
+var _cyc_max: Array = []                 # lane worldview2: per cycle, the worst frame of the open frame + the next 30
+var _detail := ""                        # cycles 1 and 2: the first 6 frames after opening, "dt/process ms"
+var _prewarm := ""                       # --prewarm=atlas|map (tools/cloud_worldview.sh first-open probe)
 
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	Engine.max_fps = 0
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--prewarm="):
+			_prewarm = a.substr(10)
 
 func _process(d: float) -> bool:
 	var now := Time.get_ticks_usec()
@@ -47,6 +53,20 @@ func _process(d: float) -> bool:
 				main.set_hand("")
 				_phase = 0
 				_n = -10                          # settle frames
+				if _prewarm == "map":             # every one-time cost of a first open, paid in the settle frames
+					main.open_map()
+					_prewarm = "map_open"
+				elif _prewarm == "atlas" and ResourceLoader.exists("res://game/civ_marks.gd"):
+					var cmk = load("res://game/civ_marks.gd")
+					print("WVPROBE atlas built before prewarm: %s" % [cmk._tex != null])
+					var t0 := Time.get_ticks_usec()
+					cmk._tex = null
+					cmk.atlas()
+					print("WVPROBE atlas build %.2f ms (CPU)" % [(Time.get_ticks_usec() - t0) / 1000.0])
+		0:                                       # closed
+			if _prewarm == "map_open" and _n == -8:
+				main.close_map()
+				_prewarm = "map_done"
 		0:                                       # closed
 			_n += 1
 			if _n > 0:
@@ -57,11 +77,17 @@ func _process(d: float) -> bool:
 				_n = 0
 		1:                                       # the frame after opening
 			_open_f.append(dt)
+			_cyc_max.append(dt)
+			_note(dt)
 			_phase = 2
 			_n = 0
 		2:
 			_n += 1
 			_open.append(dt)
+			if _n <= 30:
+				_cyc_max[_cyc_max.size() - 1] = maxf(float(_cyc_max[_cyc_max.size() - 1]), dt)
+			if _n < 6:
+				_note(dt)
 			if _n >= FRAMES:
 				main.close_map()
 				_phase = 3
@@ -72,12 +98,21 @@ func _process(d: float) -> bool:
 				var vs: Vector2 = root.get_visible_rect().size
 				print("WVBENCH %dx%d closed_ms %.2f open_frame_ms %.2f open_ms %.2f close_frame_ms %.2f (medians, %d cycles x %d frames; worst open %.2f)" % [
 					int(vs.x), int(vs.y), _med(_closed), _med(_open_f), _med(_open), _med(_close_f), CYCLES, FRAMES, _max(_open)])
+				var later := _cyc_max.slice(1)
+				print("WVFIRST %dx%d prewarm %s first_open_worst %.2f later_open_worst_med %.2f cycles %s | %s" % [int(vs.x), int(vs.y),
+					_prewarm if _prewarm != "" else "none", float(_cyc_max[0]), _med(later), ", ".join(PackedStringArray(_cyc_max.map(func(x): return "%.1f" % x))), _detail])
 				return true
 			_phase = 0
 			_n = 0
 	return false
 
+func _note(dt: float) -> void:
+	if _cycle < 2:
+		_detail += "%sc%d %.1f/%.1f" % [" " if _detail != "" else "", _cycle + 1, dt, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0]
+
 func _open_map(s) -> void:
+	if _cycle == 0 and ResourceLoader.exists("res://game/civ_marks.gd"):
+		print("WVPROBE atlas built before the first open: %s" % [load("res://game/civ_marks.gd")._tex != null])
 	main.open_map()
 	var mv = main.map_view
 	var st: Dictionary = s.civs.sets[_sid]

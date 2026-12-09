@@ -158,6 +158,7 @@ func test_worldview_loaded_site_static_only(t) -> void:
 	_hero_to(s, int(st.x), int(st.y))
 	var h: Vector2i = s.colony.home
 	_hero_to(s, h.x, h.y, 3)
+	s.explore.civ_seen.clear()        # a save from before worldview2: no "civ_seen" key
 	var cm = _fresh_marks(s)          # as after loading: explored, out of sight, nothing remembered by the view
 	cm.update(s)
 	var m: Dictionary = cm.marks.get(sid, {})
@@ -233,3 +234,115 @@ func scene_test_worldview_map_hover_note(t) -> void:
 	t.check(mv.civ_tip_text() == "", "no note off the site")
 	t.root.remove_child(mv)
 	mv.queue_free()
+
+## lane worldview2: the map's key card (bottom right) sits right of the Pack box (colony_hud: centre-bottom, its
+## right edge at the centre + 131 art px) at 1280x720 and 1920x1080, and a card left too big by an earlier layout
+## (a window resize from 1080 to 720 laid it out before the new font size reached its minimum; a Control never
+## shrinks by itself) shrinks back to its minimum on the next frame instead of sliding under the Pack bar.
+func scene_test_worldview_map_keys_clear_of_pack(t) -> void:
+	var s = _game()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
+		var mv = MapView.new()
+		sv.add_child(mv)
+		mv.open(s, float(s.colony.home.x), float(s.colony.home.y))
+		mv.update_frame(0.016)
+		var k := float(MapView.GameTheme.scale_for(Vector2(vp)))
+		var pack_right := float(vp.x) * 0.5 + 131.0 * k
+		var kp: PanelContainer = mv._keys_panel
+		var r := kp.get_rect()
+		t.check(r.position.x >= pack_right and r.end.x <= float(vp.x) and r.end.y <= float(vp.y), "%s: key card %s clear of the Pack box (right edge %.0f)" % [vp, r, pack_right])
+		kp.size = kp.size * 1.4                      # as a stale layout leaves it
+		kp.position = Vector2(vp) - kp.size
+		mv.update_frame(0.016)
+		var r2 := kp.get_rect()
+		t.check(r2.size == kp.get_combined_minimum_size() and r2.position.x >= pack_right, "%s: an oversized card is laid out again: %s" % [vp, r2])
+		t.root.remove_child(sv)
+		sv.queue_free()
+
+## lane worldview2: the map's last-seen copy is saved (sim/explore.gd "civ_seen", optional): after a save + load the
+## mark comes back with the size / people / state as last seen (here the civ fell after the player left: the
+## loaded mark still shows the living camp, not ruins), and the memory never enters the state hash.
+func test_worldview_last_seen_survives_save(t) -> void:
+	var s = _game()
+	var sid := _near_sid(s)
+	var st: Dictionary = s.civs.sets[sid]
+	var cm = _fresh_marks(s)
+	_hero_to(s, int(st.x), int(st.y))
+	cm.update(s)
+	var h: Vector2i = s.colony.home
+	_hero_to(s, h.x, h.y, 3)
+	cm.update(s)
+	var m: Dictionary = cm.marks.get(sid, {})
+	t.check(not m.is_empty() and m.known and not m.live and int(m.pop) > 0, "setup: remembered, out of sight: %s" % m)
+	t.check(s.explore.civ_seen.has(sid), "the copy reached explore.civ_seen")
+	var hash0: int = s.state_hash()
+	var keep: Dictionary = s.explore.civ_seen.duplicate(true)
+	s.explore.civ_seen.clear()
+	t.check(s.state_hash() == hash0, "civ_seen is not hashed")
+	s.explore.civ_seen = keep
+	s.civs.life.civ[int(st.civ)].alive = false        # falls while nobody looks
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(d.get("explore", {}).has("civ_seen"), "save has the optional civ_seen key")
+	var b = Sim.new()
+	b.from_dict(d)
+	t.check(b.explore.civ_seen.has(sid), "loaded civ_seen has the site")
+	var cm2 = CivMarks.of(b)
+	cm2.update(b)
+	var m2: Dictionary = cm2.marks.get(sid, {})
+	t.check(not m2.is_empty() and m2.known and not m2.live, "loaded mark known, not live: %s" % m2)
+	t.check(int(m2.get("pop", -9)) == int(m.pop) and int(m2.get("size", -9)) == int(m.size) and not bool(m2.get("ruins", true)) \
+			and int(m2.get("seen", -9)) == int(m.seen) and String(m2.get("mood", "")) == String(m.mood), "last-seen state kept across the load: %s vs %s" % [m2, m])
+	var nt := CivMarks.note(b, m2)
+	t.check(nt.contains("Last seen") and nt.contains(str(int(m.pop))) and not nt.contains("Not seen since"), "note after load: %s" % nt)
+	t.check(bool(b.civs.settlement(sid).ruins), "setup: the loaded civ really fell (the mark is memory, not live)")
+
+## lane worldview2: a save without the key (every save before worldview2) loads, and its explored sites show the
+## static facts only, as before.
+func test_worldview_old_save_without_civ_seen(t) -> void:
+	var s = _game()
+	var sid := _near_sid(s)
+	var st: Dictionary = s.civs.sets[sid]
+	_fresh_marks(s)
+	_hero_to(s, int(st.x), int(st.y))
+	CivMarks.of(s).update(s)
+	var h: Vector2i = s.colony.home
+	_hero_to(s, h.x, h.y, 3)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	(d.explore as Dictionary).erase("civ_seen")
+	var b = Sim.new()
+	b.from_dict(d)
+	t.check(b.explore.civ_seen.is_empty(), "nothing remembered")
+	t.check(b.state_hash() == _loaded_hash(s), "same hash as the same save with the key")
+	var cm = CivMarks.of(b)
+	cm.update(b)
+	var m: Dictionary = cm.marks.get(sid, {})
+	t.check(not m.is_empty() and not m.known and int(m.pop) == -1, "static mark: %s" % m)
+	t.check(CivMarks.note(b, m).contains("Not seen since"), "static note")
+
+static func _loaded_hash(s) -> int:
+	var b = Sim.new()
+	b.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	return b.state_hash()
+
+## lane worldview2: a met civ's caravan coming home to its fallen civ toasts (sim.event, view-only: not hashed,
+## not saved) as well as the news line; an unmet civ's stays silent (its news line is hidden too).
+func test_worldview_fallen_home_toast(t) -> void:
+	var s = _game()
+	var tr = s.trade
+	var ids: Array = s.civs.civ_ids()
+	var a: int = ids[0]
+	var b: int = ids[1]
+	tr.meet(s, a, "explored")
+	for cid in [a, b]:
+		s.civs.life.civ[cid].alive = false
+	s.events.clear()
+	tr._home(s, {"civ": b, "load": {}, "back": {}}, s.tick)
+	t.check(s.events.is_empty(), "unmet fallen civ: no toast (%s)" % [s.events])
+	tr._home(s, {"civ": a, "load": {}, "back": {}}, s.tick)
+	var want := "A caravan came home to fallen %s and scattered." % s.civs.civ_name(a)
+	t.check(s.events.size() == 1 and String(s.events[0]) == want, "met fallen civ toasts: %s" % [s.events])
+	s.events.clear()
+	t.check(String(tr.news[tr.news.size() - 1].text).begins_with("A caravan came home to fallen"), "news line still made")

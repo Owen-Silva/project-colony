@@ -3,14 +3,15 @@ extends RefCounted
 ## (the map shows only what you have explored, as it looked the last time you saw it), "Everything exists from
 ## day 1" and "Civilizations" (found by exploring).
 ##
-## MEMORY. One CivMarks per Sim (`CivMarks.of(sim)`, kept as the sim's metadata: view only, never saved or
-## hashed, gone with the sim). `update(sim)` looks at each settlement site's vision cells (the same cells
+## MEMORY. One CivMarks per Sim (`CivMarks.of(sim)`, kept as the sim's metadata: view only, never hashed, gone
+## with the sim). `update(sim)` looks at each settlement site's vision cells (the same cells
 ## sim/trade.gd's contact scan uses): a site with no explored cell has no mark at all; while any cell of it is in
 ## live vision its state is copied (settlement(sid): size, ruins, people, mood) with the tick; once out of sight
-## the copy stays as it was: the LAST-SEEN state, never live info. A site explored before this sim was made
-## (a loaded save) but not seen since has a mark with its static facts only (place, name, its people's look)
-## and "known": false; it is drawn faded and its note says it has not been seen since the world was loaded.
-## (Keeping the last-seen copy across a save needs a save key: a sim change, not this view lane.)
+## the copy stays as it was: the LAST-SEEN state, never live info. Each copy also goes to sim.explore.civ_seen
+## (lane worldview2: saved with the map as the optional "civ_seen" key, never hashed), so after a load the marks
+## come back as last seen. A site explored but with no saved copy (a save from before worldview2) has a mark
+## with its static facts only (place, name, its people's look) and "known": false; it is drawn faded and its note
+## says it has not been seen since the world was loaded.
 ## Cost: update() returns at once unless explore.version moved or REFRESH_TICKS passed; a pass is a few
 ## dictionary lookups per settlement (6-10 civs, 1-4 settlements each), settlement() only for sites in sight,
 ## at most once per REFRESH_TICKS each. `version` bumps only when something drawn changed (the minimap's redraw
@@ -111,11 +112,14 @@ func update(sim) -> void:
 		var m = marks.get(sid)
 		if live:
 			if m == null or not m.live or t - int(_snapped.get(sid, -(1 << 40))) >= REFRESH_TICKS or t < int(_snapped.get(sid, 0)):
-				_snap(civs, sid, t)
+				_snap(civs, ex, sid, t)
 			else:
 				m.seen = t
+				var mem = ex.civ_seen.get(sid)
+				if mem != null:
+					mem[6] = t
 		elif m == null:
-			marks[sid] = _static_mark(civs, sid)
+			marks[sid] = _restored(_static_mark(civs, sid), ex.civ_seen.get(sid))
 			version += 1
 		elif m.live:
 			m.live = false                       # out of sight: the copy stays as it was
@@ -130,7 +134,21 @@ static func _static_mark(civs, sid: int) -> Dictionary:
 		"capital": int(s.idx) == 0, "known": false, "size": 1, "ruins": false, "pop": -1, "size_name": "",
 		"mood": "", "cause": "", "seen": -1, "live": false}
 
-func _snap(civs, sid: int, t: int) -> void:
+## lane worldview2: a mark made at load from the saved memory (sim/explore.gd civ_seen; null = none: static only).
+static func _restored(m: Dictionary, mem) -> Dictionary:
+	if typeof(mem) != TYPE_ARRAY or (mem as Array).size() < 7:
+		return m
+	m.known = true
+	m.size = int(mem[0])
+	m.ruins = bool(mem[1])
+	m.pop = int(mem[2])
+	m.size_name = String(mem[3])
+	m.mood = String(mem[4])
+	m.cause = String(mem[5])
+	m.seen = int(mem[6])
+	return m
+
+func _snap(civs, ex, sid: int, t: int) -> void:
 	var st: Dictionary = civs.settlement(sid)
 	if st.is_empty():
 		return
@@ -148,6 +166,7 @@ func _snap(civs, sid: int, t: int) -> void:
 	m.seen = t
 	m.live = true
 	marks[sid] = m
+	ex.civ_seen[sid] = [m.size, m.ruins, m.pop, m.size_name, m.mood, m.cause, t]   # lane worldview2: saved with the map
 	_snapped[sid] = t
 	if old != [m.known, m.size, m.ruins, m.live]:
 		version += 1

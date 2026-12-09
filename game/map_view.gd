@@ -481,7 +481,11 @@ func update_frame(_delta: float) -> void:
 			_legend_src = src
 			_power_legend.text = legend_text(src)
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
-	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
+	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
+	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
+	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
+	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top \
+			or _keys_panel.size != _keys_panel.get_combined_minimum_size():
 		_layout_ui()
 	_update_wp_list()
 	_update_civ_tip()
