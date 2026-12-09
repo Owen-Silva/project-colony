@@ -1098,7 +1098,7 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 		var jx := (Px.rand01(sd, i, 1) - 0.5) * 6.0
 		var jy := (Px.rand01(sd, i, 2) - 0.5) * 5.0
 		var a := Vector2(cx + u * 5.0, top + 2.0)
-		var b := Vector2(cx + u * 26.0 + jx, top - 14.0 - (1.0 - absf(u)) * 12.0 + jy)
+		var b := Vector2(cx + u * 31.0 + jx, top - 12.0 - (1.0 - absf(u)) * 12.0 + jy)
 		var k := Vector2(lerpf(a.x, b.x, 0.6), lerpf(a.y, b.y, 0.45))
 		_tube(limbs, a, k, b, 3.4, 1.6, B[2])
 		tips.append(b)
@@ -1106,7 +1106,7 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 		var mid := a.lerp(k, 0.55).lerp(k.lerp(b, 0.55), 0.55)
 		var side := -1.0 if u < 0.0 else 1.0
 		var r := Px.rand01(sd, i, 3)
-		var f := mid + Vector2(side * (5.0 + r * 3.0), -6.0 - r * 3.0)
+		var f := mid + Vector2(side * (7.0 + r * 3.0), -5.0 - r * 3.0)
 		_tube(limbs, mid, mid.lerp(f, 0.5) + Vector2(side * 1.0, 0.0), f, 1.6, 1.0, B[2])
 		tips.append(f)
 		leafy.append(i % 2 == 0)
@@ -1126,7 +1126,7 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 			var fold := fposmod(6.0 * asin(clampf(u, -1.0, 1.0)) + Px.noise(float(x), float(y), sd + 7, 6.0) * 1.2, 3.0)
 			if fold < 0.5:
 				tone -= 1
-			if y < top + 4:
+			if v == 0 and y < top + 2 + Px.hash3(x, sd, 11) % 3:
 				tone -= 1
 			if tone == 3 and u > -0.8 and u < -0.45 and Px.rand01(x, y, sd + 9) < 0.14:
 				tone = 4
@@ -1150,14 +1150,15 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 		var Tw := Px.img(W, H)
 		for i in tips.size():
 			var p: Vector2 = tips[i]
-			for j in 3:
-				var ang := -PI / 2.0 + (j - 1) * 0.6 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
+			for j in 2:
+				var ang := -PI / 2.0 + (j - 0.5) * 1.1 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
 				var ln := 4.0 + Px.rand01(sd, i, 20 + j) * 3.0
 				Ch._seg(Tw, p, p + Vector2(cos(ang), sin(ang)) * ln, B[1])
-			if i % 2 == 0:
-				var px := roundi(p.x) + (1 if i % 4 == 0 else -1)
+			var uu := (floori(i / 2.0) + 0.5) / n * 2.0 - 1.0
+			if i % 2 == 1 or absf(uu) > 0.5:
+				var px := roundi(p.x) + (1 if Px.hash3(sd, i, 31) % 2 == 0 else -1)
 				var py := roundi(p.y) + 1
-				var sl := 2 + Px.hash3(sd, i, 30) % 3
+				var sl := 3 + Px.hash3(sd, i, 30) % 3
 				for yy in sl:
 					Px.put(Tw, px, py + yy, B[1])
 				var pt := py + sl
@@ -1167,7 +1168,7 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 				Px.put(Tw, px, pt + 3, B[2]); Px.put(Tw, px + 1, pt + 3, B[1])
 		Ch._layer_on(c, Tw, B[0])
 	var out := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
-	out["sh"] = [24.0 - 2.0 * v, 7.0, 5.0]
+	out["sh"] = [27.0 - 2.0 * v, 7.0, 5.0]
 	return out
 
 ## Marula: a copy of Plants._bush in ACACIA_LEAF, lifted onto a short bark stub, with yellow MARULA
@@ -1209,13 +1210,16 @@ static func _sv_bush(sd: int, fruit: bool) -> Dictionary:
 			c.set_pixel(bx + 2, by + 2, L[1])
 	return Plants._finish(c, Vector2i(int(cx), gy), 0)
 
-## One 2x2 marula fruit (as Plants._berry): pale lit corner, deep corner, leaf shade below.
+## One 2x2 marula fruit (as Plants._berry): pale lit corner, deep corner, a dark leaf rim below and
+## to the right so the fruit still reads when a variant turns MARULA green.
 static func _sv_fruit(im: Image, x: int, y: int) -> void:
 	Px.put(im, x, y, MARULA[3])
 	Px.put(im, x + 1, y, MARULA[2])
 	Px.put(im, x, y + 1, MARULA[2])
 	Px.put(im, x + 1, y + 1, MARULA[1])
+	Px.tint(im, x, y + 2, ACACIA_LEAF[0])
 	Px.tint(im, x + 1, y + 2, ACACIA_LEAF[0])
+	Px.tint(im, x + 2, y + 1, ACACIA_LEAF[1])
 
 ## Granite kopje: rounded faceted boulders stacked into a little tor, dry grass tufts at the foot.
 const SV_TUFT_S := ["h.h", "lml", "dmm"]
