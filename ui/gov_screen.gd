@@ -394,7 +394,7 @@ static func law_effect_tip(law: String, v) -> String:
 		"night_work":
 			if str(v) == "fires":
 				return ("A worker whose workplace is in a campfire's warmth keeps working through the night (never in a storm).\n"
-					+ "Anyone who walks out of the light gets cold: risky on Hard.")
+					+ "Anyone who walks out of the light meets the night cold: it slows them, and on Chill and Hard it hurts.")
 			return "Everyone goes home and shelters at dusk. Choose By the fires to keep work going in campfire light."
 	return ""
 
