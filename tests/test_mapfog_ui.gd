@@ -83,7 +83,7 @@ func test_dialog_new_save_sends_add(t) -> void:
 	var d = WaypointDialog.new()
 	d.open_new(s, 123, 45)
 	t.check(d.is_open() and d.title.text == "New waypoint", "dialog did not open as New waypoint")
-	t.check(d.edit.text == "Waypoint %d" % s.explore.wp_next, "prefill: %s" % d.edit.text)
+	t.check(d.edit.text == "Waypoint 1", "prefill (lane qol-wp: numbered by the player's own, Home left out): %s" % d.edit.text)
 	t.check(d.info.text.begins_with("Tile 123, 45") and d.info.text.ends_with("t away"), "info: %s" % d.info.text)
 	t.check(not d.hide_btn.visible and not d.delete_btn.visible, "new mode shows Hide/Delete")
 	d.edit.text = "Camp by the lake"

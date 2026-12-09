@@ -19,6 +19,7 @@ var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var planet_label: Label
+var coords_label: Label           # lane qol-wp: "You 1234, 567   Cursor 1240, 560" (Surveying; game/qol_wp.gd fills it)
 var root: Control
 var _card: PanelContainer
 var _help_t := 0.0
@@ -60,6 +61,10 @@ func _ready() -> void:
 	clock_label = _label(top, 14)
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", Color(0.66, 0.12, 0.08))   # dark red on the light chip
+	coords_label = _label(top, 14)    # lane qol-wp: hidden until Surveying
+	coords_label.name = "Coords"
+	coords_label.modulate = Color(1, 1, 1, 0.8)
+	coords_label.visible = false
 
 	# Controls card: a parchment panel on the left edge, one control per line, so it never covers the
 	# hero at the screen centre (QA-2: the bare 4-line label crossed the middle at 1080p).
@@ -201,6 +206,11 @@ static func clock_text(day: int, t: int) -> String:
 	var h := int(hours) % 24
 	var mins := int((hours - floorf(hours)) * 60.0)
 	return "Day %d  %02d:%02d" % [day, h, mins]
+
+## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
+func set_coords(text: String) -> void:
+	coords_label.text = text
+	coords_label.visible = text != ""
 
 ## The planet's name in the corner card (set by main when a world starts).
 func set_planet(name: String) -> void:

@@ -159,6 +159,7 @@ var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's s
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
 var wp_markers                # mapfog: game/waypoint_markers.gd
+var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoint toggle -> sim, Surveying coordinates line
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
 var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_view draws building ghosts)
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
@@ -487,6 +488,7 @@ func _process(delta: float) -> void:
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
 	hud.status_off("f1", hud_hidden)
+	qol_wp.update(self)   # lane qol-wp
 	target.visible = show_hud
 	if minimap != null:
 		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.

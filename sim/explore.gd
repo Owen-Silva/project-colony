@@ -47,6 +47,16 @@ const WP_NAME_MAX := 32
 const WP_COLORS := ["e8483c", "f08a24", "f2c53d", "8bd34a", "2fb67c", "35c4d8", "3f7fe0", "8a5be0", "e05bb5", "f2efe6"]
 const WP_KO_NAME := "Last knocked out"
 const WP_KO_COLOR := 0
+## Built-in Home waypoint (lane qol-wp; DESIGN "Home marker"): auto "home", at the landing crate (colony.home),
+## moved to a finished town hall when there is one, "Capital" once the town is chartered. Hide / recolour /
+## rename yes, delete never (apply_cmd ignores it). Kept in step by sync_home (Sim.step every HOME_SYNC_TICKS).
+const WP_HOME_NAME := "Home"
+const WP_CAPITAL_NAME := "Capital"
+const WP_HOME_COLOR := 2
+const HOME_HALL_KINDS := ["town_hall"]   # building kinds the Home marker moves to (none on main yet: stage 4 Town Hall)
+const HOME_SYNC_TICKS := 30
+## The tech that shows coordinates (HUD, map, the dialog's X / Y boxes).
+const SURVEY_TECH := "surveying"
 
 # --- State ----------------------------------------------------------------------------
 var masks := {}       # chunk key -> int: explored cell bits (true from old code/tests = all 64)
@@ -56,8 +66,9 @@ var seen := {}        # chunk key -> {tile key: terrain id} last-seen diffs of r
 var hero_src := Vector3i(-1, -1, 0)   # registered (cell x, cell y, radius tiles); x -1 = none
 var src_a := {}       # colonist id -> Vector3i(cell x, cell y, radius)
 var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
-var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("" or "ko")}, id order
+var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
+var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
 
 # View-only (drained by the map/minimap; never saved or hashed).
 var fog_dirty := {}   # chunk key -> true: explored or live bits changed
@@ -436,6 +447,8 @@ func apply_cmd(sim, cmd: Dictionary) -> void:
 			if w.is_empty():
 				return
 			if op == "delete":
+				if w.auto == "home":
+					return               # lane qol-wp: the Home marker can be hidden, never deleted
 				waypoints.erase(w)
 			elif op == "hide":
 				w.hidden = bool(cmd.get("on", true))
@@ -446,10 +459,23 @@ func apply_cmd(sim, cmd: Dictionary) -> void:
 				w.color = posmod(int(cmd.get("color", w.color)), WP_COLORS.size())
 				if cmd.has("hidden"):
 					w.hidden = bool(cmd.hidden)
+				if cmd.has("x") and cmd.has("y") and w.auto != "home":   # lane qol-wp: move (Surveying's X / Y boxes)
+					w.x = posmod(int(cmd.x), Defs.WORLD_W)
+					w.y = clampi(int(cmd.y), 0, Defs.WORLD_H - 1)
+			version += 1
+		"ko_auto":                       # lane qol-wp: death waypoints on / off; off removes the current one
+			ko_auto = bool(cmd.get("on", true))
+			if not ko_auto:
+				for w in waypoints:
+					if w.auto == "ko":
+						waypoints.erase(w)
+						break
 			version += 1
 
 ## The hero went down at (tx, ty): move (or make) the automatic "Last knocked out" waypoint there.
 func knocked_out(tx: int, ty: int) -> void:
+	if not ko_auto:
+		return                           # lane qol-wp: death waypoints switched off in Options
 	for w in waypoints:
 		if w.auto == "ko":
 			w.x = posmod(tx, Defs.WORLD_W)
@@ -462,6 +488,66 @@ func knocked_out(tx: int, ty: int) -> void:
 	wp_next += 1
 	version += 1
 
+# --- Home marker (lane qol-wp) ------------------------------------------------------------
+
+func home_wp() -> Dictionary:
+	for w in waypoints:
+		if w.auto == "home":
+			return w
+	return {}
+
+## Where the Home marker belongs: the first finished town hall's centre (id order), else the landing crate.
+static func home_target(sim) -> Vector2i:
+	var c = sim.colony
+	for b in c.buildings:
+		if b.done and HOME_HALL_KINDS.has(b.kind):
+			return Vector2i(posmod(int(b.x) + int(b.w) / 2, Defs.WORLD_W), clampi(int(b.y) + int(b.h) / 2, 0, Defs.WORLD_H - 1))
+	var h: Vector2i = c.home
+	return Vector2i(posmod(h.x, Defs.WORLD_W), clampi(h.y, 0, Defs.WORLD_H - 1))
+
+static func chartered(sim) -> bool:
+	var e = sim.colony.econ
+	return e != null and e.chartered()
+
+## Make the Home marker if it is missing (new game, older save); unless create_only, also move it to the
+## town hall / back to the crate and swap the default name Home <-> Capital with the charter (a name the
+## player typed stays). Deterministic (sim state only); bumps version only on a change.
+func sync_home(sim, create_only := false) -> void:
+	var w := home_wp()
+	var cap := chartered(sim)
+	if w.is_empty():
+		if waypoints.size() >= WP_MAX + 1:
+			return
+		var t := home_target(sim)
+		waypoints.append({"id": wp_next, "name": WP_CAPITAL_NAME if cap else WP_HOME_NAME, "color": WP_HOME_COLOR,
+			"x": t.x, "y": t.y, "hidden": false, "auto": "home"})
+		wp_next += 1
+		version += 1
+		return
+	if create_only:
+		return
+	var t := home_target(sim)
+	var changed := false
+	if int(w.x) != t.x or int(w.y) != t.y:
+		w.x = t.x
+		w.y = t.y
+		changed = true
+	if cap and w.name == WP_HOME_NAME:
+		w.name = WP_CAPITAL_NAME
+		changed = true
+	elif not cap and w.name == WP_CAPITAL_NAME:
+		w.name = WP_HOME_NAME
+		changed = true
+	if changed:
+		version += 1
+
+## Surveying researched: coordinates show on the HUD, the map and in the waypoint dialog.
+static func coords_on(sim) -> bool:
+	if sim == null or sim.get("colony") == null:
+		return false
+	var tech = sim.colony.get("tech")
+	return tech != null and tech.unlocked(SURVEY_TECH)
+
 # --- Save / hash ----------------------------------------------------------------------
 
 func canonical() -> Array:
@@ -473,7 +559,7 @@ func canonical() -> Array:
 		for tk in seen[ck]:
 			ssum += hash([tk, seen[ck][tk]])
 	return [masks.size(), msum, live.size(), counts.size(), ssum, hero_src, src_a.size(), src_b.size(),
-		JSON.stringify(waypoints), wp_next]
+		JSON.stringify(waypoints), wp_next] + ([] if ko_auto else ["ko_off"])   # lane qol-wp: default on = old hash shape
 
 static func _b64(a: PackedInt64Array) -> String:
 	if a.is_empty():
@@ -518,7 +604,7 @@ func to_dict() -> Dictionary:
 	for w in waypoints:
 		wps.append(w.duplicate())
 	return {"v": 1, "cell": CELL, "full": _b64_32(full), "part_k": _b64_32(pk), "part_m": _b64(pm), "seen": _b64(s), "src": _b64(src),
-		"counts": [_b_count, _a_count, _next_seen], "waypoints": wps, "wp_next": wp_next}
+		"counts": [_b_count, _a_count, _next_seen], "waypoints": wps, "wp_next": wp_next, "ko_auto": ko_auto}
 
 ## Fill from a sim dict (after the colony, creatures and hero are loaded). Saves without "explore" (older saves):
 ## the old chunk list ("explored", 1B..L1a: 5x5 chunks round the hero's path) stays explored, plus
@@ -562,6 +648,7 @@ func load_dict(sim, d: Dictionary) -> void:
 				"y": clampi(int(w.get("y", 0)), 0, Defs.WORLD_H - 1), "hidden": bool(w.get("hidden", false)),
 				"auto": String(w.get("auto", ""))})
 		wp_next = maxi(int(e.get("wp_next", 1)), 1)
+		ko_auto = bool(e.get("ko_auto", true))     # lane qol-wp: older saves = death waypoints on
 		for w in waypoints:
 			wp_next = maxi(wp_next, int(w.id) + 1)
 		version += 1
