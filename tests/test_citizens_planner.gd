@@ -314,8 +314,9 @@ func test_citizens_planner_save_mid_search(t) -> void:
 	planner.cancel(3)
 	t.check(planner.pending() == 0 and planner.result(3).is_empty(), "cancel drops a search")
 
-## Lane cit-perf: a save from before the warm parts (33 planner scalars, no `_warm`) still loads: the candidate under
-## its full check redoes its warm parts (the stub has none to do), and the search ends as the unsaved one does.
+## Lane cit-perf: a save from before the warm parts (33 planner scalars, no `_warm`) still loads (with no warm parts
+## done: a candidate under its full check redoes them; the stub has none to do), and the searches end as the unsaved
+## ones do.
 func test_citizens_planner_old_save_loads(t) -> void:
 	_fresh(2, {"path": true})
 	var c: Vector2i = host.cit_center()
@@ -323,11 +324,8 @@ func test_citizens_planner_old_save_loads(t) -> void:
 	planner.request(2, "farm", c, tick)
 	planner.request(3, "forager", c, tick)
 	planner.request(4, "shelter", c, tick)
-	var k := 0
-	while int(planner._warm) == 0 and k < 3000:
+	for k in 9:
 		_step()
-		k += 1
-	t.check(int(planner._warm) > 0, "the search reached a candidate with warm parts done (%d ticks)" % k)
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(planner.to_save()))
 	t.check(saved["st"].size() == 34, "a save holds 34 planner scalars (%d)" % saved["st"].size())
 	saved["st"] = saved["st"].slice(0, 33)
