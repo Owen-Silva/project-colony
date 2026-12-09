@@ -8,6 +8,7 @@ const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Session = preload("res://net/session.gd")   # lane lockstep: multiplayer
 const Names = preload("res://sim/names.gd")
 const Settings = preload("res://ui/settings.gd")
 const Hud = preload("res://ui/hud.gd")
@@ -150,6 +151,7 @@ var _map_dragging := false
 var worlds_dir := "user://worlds/"   # tests point this elsewhere
 var world_store
 var world_id := ""            # "" = a dev game with no world folder
+var net = null                # lane lockstep: net/session.gd while a multiplayer world runs (host or guest)
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -284,6 +286,8 @@ func _ready() -> void:
 	add_child(title)
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
+	title.host_world.connect(host_world)       # lane lockstep
+	title.join_world.connect(join_world)
 	title.quit_pressed.connect(func(): get_tree().quit())
 	_reset_view()
 	_sync_hand()
@@ -501,7 +505,7 @@ func _process(delta: float) -> void:
 	_send_attack_intent()
 	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
 	var _p_sim := Time.get_ticks_usec()
-	var alpha: float = 1.0 if frozen else sleep.advance(clock, delta)   # lane qol: asleep = the same ticks, faster
+	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
 	var in_map: bool = map_view.visible
 	if playing and not frozen and not sim.paused:
@@ -759,7 +763,7 @@ func _screen_key(e: InputEventKey) -> bool:
 	match k:
 		KEY_Q: stow_hand()                          # empty the hand (lane qol: the building goes to the off-hand)
 		KEY_Z:                                      # lane qol: sleep (night, everyone sheltered)
-			if not sleep.request():
+			if net != null or not sleep.request():   # lane lockstep: no local fast-forward in a shared world
 				return false
 		KEY_F: swap_hand()                          # lane qol: swap hand and off-hand (Minecraft's F; command mode's F = Gather, handled above)
 		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)
@@ -837,7 +841,7 @@ func escape() -> void:
 
 func open_menu() -> void:
 	_release_hands()
-	if not _pause_target():
+	if not _pause_target() and net == null:   # lane lockstep: the menu never pauses a shared world
 		sim.enqueue(Commands.set_paused(sim.tick, true))
 		_menu_paused = true
 	hud.open_menu(planet_name)
@@ -1098,6 +1102,9 @@ func quick_save() -> void:
 	hud.toast("Saved" if err == "" else "Save failed: " + err)
 
 func quick_load() -> void:
+	if net != null:
+		hud.toast("Quick load is off in multiplayer")
+		return
 	load_game(quick_path)
 
 ## Load a save file into a fresh sim and switch to it. Returns false (and toasts) on failure.
@@ -1165,6 +1172,8 @@ func _enter_world(id: String, meta: Dictionary) -> void:
 
 ## Save the running world into its folder (dev games: rotating autosaves in save_dir). "" = ok.
 func save_world() -> String:
+	if net != null and net.role == "client":
+		return ""                              # lane lockstep: a guest never saves (the host owns the world)
 	if world_id == "":
 		return _dev_autosave()
 	var meta: Dictionary = world_store.world_meta(world_id)
@@ -1181,11 +1190,13 @@ func save_world() -> String:
 	_play_t = 0.0
 	return world_store.save_sim(world_id, sim, Settings.VERSION)
 
-func _attach(s) -> void:
+## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
+func _attach(s, mp := false) -> void:
 	sim = s
 	if sleep != null:
 		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
-	sim.paused = false              # a loaded world always starts running (older saves stored the Esc menu's pause)
+	if not mp:
+		sim.paused = false          # a loaded world always starts running (older saves stored the Esc menu's pause)
 	clock.sim = s
 	clock.reset()
 	trade_screen.sim = s   # lane trade
@@ -1201,11 +1212,12 @@ func _attach(s) -> void:
 	_held.clear()
 	_w_down = false
 	_sprint_latched = false
-	var stop: Dictionary = Commands.move(s.tick, 0, 0)
-	stop["gait"] = "walk"
-	s.enqueue(stop)
-	s.enqueue(Commands.attack(s.tick, false, 0))
-	s.enqueue(Commands.gather(s.tick, -1, 0))
+	if not mp:
+		var stop: Dictionary = Commands.move(s.tick, 0, 0)
+		stop["gait"] = "walk"
+		s.enqueue(stop)
+		s.enqueue(Commands.attack(s.tick, false, 0))
+		s.enqueue(Commands.gather(s.tick, -1, 0))
 	_sent_gather = -1
 	_sent_attack = [false, 0]
 	_attack_click_id = 0
@@ -1252,6 +1264,7 @@ func quit_to_title() -> void:
 			print("Project Colony: Save & Quit could not save world '%s': %s" % [world_id, err])
 			return
 		hud.toast("Autosaved" if err == "" else "Left without saving: " + err)
+	_net_close()
 	playing = false
 	close_map()
 	end_build()
@@ -1844,3 +1857,59 @@ func _wp_edit_at(sp: Vector2) -> bool:
 func _wp_map_new(sp: Vector2) -> void:
 	if map_view.has_method("waypoint_right_click"):
 		map_view.waypoint_right_click(sp)
+
+# --- Multiplayer (lane lockstep) ----------------------------------------------------------------------------------
+
+## Title > Host Selected World: play it, then open it to friends (the invite code shows on top, copied too).
+func host_world(id: String) -> void:
+	if not Session.mp_enabled() or not play_world(id):   # multiplayer is hidden unless the game runs with --mp
+		return
+	_net_close()
+	net = Session.new()
+	net.players_path = "user://mp/players_%s.json" % id
+	add_child(net)
+	net.attached.connect(_net_attached)
+	var err: String = net.start_host(sim, Session.saved_name("Host"), Session.PORT)
+	if err != "":
+		hud.toast("Could not host: " + err)
+		_net_close()
+		return
+	DisplayServer.clipboard_set(net.code)
+	hud.toast("Hosting. Invite code %s (copied)" % net.code)
+
+## Title > Join a Friend: connect with the invite code; the world arrives from the host.
+func join_world(code: String, name: String) -> void:
+	if not Session.mp_enabled():
+		return
+	_net_close()
+	net = Session.new()
+	add_child(net)
+	net.attached.connect(_net_attached)
+	net.ended.connect(_net_ended)
+	net.status.connect(func(t: String): title.join_status(t))
+	var err: String = net.start_join(Session.url_from_args(), code, name)
+	if err != "":
+		title.join_status(err)
+		_net_close()
+		return
+	Session.save_name(name)
+
+## A world from the session: the first one (we joined) or a re-load after someone else joined (same view).
+func _net_attached(s, first: bool) -> void:
+	_attach(s, true)
+	if first:
+		_enter_world("", {})
+		hud.toast("Joined %s" % planet_name)
+
+func _net_ended(why: String) -> void:
+	if playing:
+		quit_to_title()                        # (closes the session; a guest saves nothing)
+	_net_close()
+	title.show_page("join")
+	title.join_status(why)
+
+func _net_close() -> void:
+	if net != null:
+		net.close()
+		net.queue_free()
+		net = null

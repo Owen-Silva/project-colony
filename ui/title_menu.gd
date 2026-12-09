@@ -9,9 +9,12 @@ extends CanvasLayer
 signal play_world(id: String)
 signal new_world(id: String)
 signal quit_pressed
+signal host_world(id: String)                  # lane lockstep: multiplayer
+signal join_world(code: String, name: String)
 
 const Defs = preload("res://sim/defs.gd")
 const Names = preload("res://sim/names.gd")
+const Session = preload("res://net/session.gd")   # lane lockstep: the --mp gate + the saved player name
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
@@ -25,7 +28,7 @@ const DIFF_TEXT := [
 	"The cold, storms and night creatures kill. Lose every colonist and the colony is lost.",
 ]
 const DEFAULT_PLANET := "Veyra"
-const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds"}
+const PARENT := {"worlds": "home", "options": "home", "create": "worlds", "rename": "worlds", "delete": "worlds", "join": "worlds"}
 
 var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
@@ -98,6 +101,8 @@ func _ready() -> void:
 	_pages["create"] = _page_create()
 	_pages["rename"] = _page_rename()
 	_pages["delete"] = _page_delete()
+	if Session.mp_enabled():
+		_pages["join"] = _page_join()     # lane lockstep: only with --mp (hidden from players until the tunnel is live)
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -229,6 +234,8 @@ func show_page(name: String) -> void:
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
+		"join":
+			_join_code.grab_focus()
 
 func _center(content: Control) -> Control:
 	var c := CenterContainer.new()
@@ -302,6 +309,10 @@ func _page_worlds() -> Control:
 	_rename_btn = _button(r2, "Rename", func(): show_page("rename"))
 	_delete_btn = _button(r2, "Delete", func(): show_page("delete"))
 	_button(r2, "Back", back)
+	if Session.mp_enabled():                   # lane lockstep: multiplayer, only with --mp for now
+		var r3 := _hrow(v)
+		_button(r3, "Host Selected World", _host_pressed)
+		_button(r3, "Join a Friend", func(): show_page("join"))
 	return _page_root(v)
 
 func _refresh_worlds() -> void:
@@ -731,3 +742,36 @@ static func seed_from_text(t: String) -> int:
 	for b in t.to_utf8_buffer():
 		h = ((h ^ b) * 16777619) & 0xffffffff
 	return h & 0x7fffffff
+
+# --- Multiplayer: Join a Friend (lane lockstep) --------------------------------------------------------------------
+
+var _join_code: LineEdit
+var _join_name: LineEdit
+var _join_label: Label
+
+func _page_join() -> Control:
+	var v := _panel("Join a Friend", 520)
+	_join_name = _field(v, "Your name", Session.saved_name(""))
+	_join_name.max_length = 16
+	_join_code = _field(v, "Invite code", "")
+	_join_code.max_length = 12
+	_join_code.placeholder_text = "ABCD-1234"
+	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
+	_join_label = _label(v, "Ask the host for the invite code on their screen.", 15)
+	_join_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var r := _hrow(v)
+	_button(r, "Join", _join_pressed)
+	_button(r, "Back", back)
+	return _page_root(v)
+
+func _host_pressed() -> void:
+	if _selected != "":
+		host_world.emit(_selected)
+
+func _join_pressed() -> void:
+	join_world.emit(_join_code.text, _join_name.text)
+
+## The session's progress / refusal line on the Join page.
+func join_status(text: String) -> void:
+	if _join_label != null and text != "":
+		_join_label.text = text
