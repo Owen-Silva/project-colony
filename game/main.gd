@@ -517,7 +517,7 @@ func _process(delta: float) -> void:
 	_send_move_intent()
 	_update_left(delta)
 	_send_attack_intent()
-	# Title / game-over screen; lane landing-laws: the Landing laws card (no tick runs before the first laws are seen).
+	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
 	var frozen: bool = title.visible or sim.game_over or (landing_laws != null and landing_laws.is_open())
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
@@ -1172,9 +1172,15 @@ func _on_new_world(id: String) -> void:
 
 ## Lane landing-laws: a NEW citizens world (here only: never a load) opens the Landing laws card once. Not in a sandbox
 ## (a developed test town) nor a shared world (main cannot hold a lockstep world still). The controls card waits.
+## Lane cit-crew2-land: the landing tick runs first (the clock's own first step: host_colony._land puts the party and
+## the crate down), so the card is read over the landed camp, not an empty world. The card stamps its pick with the
+## tick after it, so the pick is still an ordinary command, applied at the start of the next step.
 func _open_landing_laws() -> void:
 	if landing_laws == null or net != null or sim.colony.cit == null or sim.colony.sandbox:
 		return
+	var host = sim.colony.cit_host
+	if host != null and not host.landed and not sim.paused and not sim.game_over:
+		sim.step()
 	if landing_laws.open():
 		hud_survival.close_help()
 
