@@ -233,6 +233,9 @@ func _values() -> void:
 	var m_food := _food_mult()
 	for r in RES:
 		v[r] = _value_of(r, m_food)
+	_project_floor()
+
+func _project_floor() -> void:
 	# TUNING (cit0, shadow run): a good the open project still lacks is worth at least the project's payback spread
 	# over the units still missing (the same sum the build option uses: gain_day x PAYBACK_DAYS). With the flat x2
 	# alone, a family 1 log short of its forager valued that log at 40 vp while food (70 % covered) beat it, so it
@@ -347,6 +350,17 @@ func _work_pass(tick: int) -> int:
 		var cur_jt: int = wjt[i]
 		_food_sat(i)
 		_values_food()
+		var pg := project_gain
+		if site > 0 and DC.FOOD_KINDS.has(_c.hh.plan_kind[hid]):
+			# TUNING (cit-bal, harness Easy s10): a food project's gain is judged with food as short as it is for
+			# this worker (the satisfaction without their output, as the food options above). Judged with the
+			# household's, which counts the members' hand gathering as covering food, the farm looked worth little
+			# while each member's by-hand food looked urgent: nobody fetched its 32 logs for the whole hour.
+			for r in RES:
+				if lack[r] > 0 and int(DC.GOOD_TIER[r]) != DC.Tier.FOOD:
+					v[r] = _value_of(r, 0)
+			_project_floor()
+			pg = maxi(_gain_day(_c.hh.plan_kind[hid]), DC.cost_vp(_c.hh.plan_kind[hid]) / DC.PAYBACK_DAYS + 1)
 		_bj = DC.Job.NONE
 		_bjt = 0
 		_bv = 0
@@ -368,7 +382,7 @@ func _work_pass(tick: int) -> int:
 		if site > 0 and site_on_hand and site_left > 0:
 			var mine2: bool = cur_job == DC.Job.SITE and cur_jt == site
 			if mine2 or builders < DC.MAX_BUILDERS:
-				var sv: int = project_gain * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
+				var sv: int = pg * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
 		if cur_job == DC.Job.CREW or _c.crew_open():
 			_consider(DC.Job.CREW, 0, _crew_value(cur_job == DC.Job.CREW), cur_job, cur_jt)

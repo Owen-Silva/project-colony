@@ -97,8 +97,8 @@ static func on_load(p_sim, saved) -> void:
 ## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save), then
 ## people with no bed yet in ascending id, up to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
-## a public building now joins the works crew and keeps the job (crew places = them + DC.ADOPT_CREW_SPARE for the
-## open public sites). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
+## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
+## most DC.ADOPT_CREW_SPARE). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
 ## step (gov.pay_day 0), so the crew's families eat their own from the start.
 func adopt() -> void:
 	attach()
@@ -166,10 +166,15 @@ func adopt() -> void:
 		var wb = c.building(int(a.b))
 		if wb != null and wb.done and int(wb.get("own", 0)) == 0:
 			crew.append(int(a.id))
+	var sites := 0                       # spare crew places only for open public sites: with none, spare places
+	for b in c.buildings:                # pulled adults off their families' new farms to sit idle (adopt proof Hard)
+		if not b.done and int(b.get("own", 0)) == 0:
+			sites += 1
 	var stock := PackedInt64Array()
 	for r in Defs.RES_COUNT:
 		stock.append(int(c.stock[r]))
-	cit.adopt(int(c.tick), groups, home_ids, crew, mini(DC.CREW_SLOTS_MAX, crew.size() + DC.ADOPT_CREW_SPARE), stock)
+	cit.adopt(int(c.tick), groups, home_ids, crew,
+		mini(DC.CREW_SLOTS_MAX, crew.size() + mini(DC.ADOPT_CREW_SPARE, sites)), stock)
 
 func to_save() -> Dictionary:
 	var d: Dictionary = cit.to_save()

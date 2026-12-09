@@ -53,6 +53,8 @@ const PAYBACK_DAYS := 6
 const COMMONS_PCT := 60             # gathering by hand = 60 % of the building's rate
 const DAY_WORK_TICKS := Defs.NIGHT_START   # working ticks in a game day (12600)
 const ELDER_WORK_PCT := LC.ELDER_WORK_PCT
+## Lane cit-bal: a private site that got no goods for this long (6 game minutes) stops holding a project slot.
+const PROJECT_STALL_TICKS := 10800
 const PROJECTS_DIV := 3             # at most ceil(households / 3) private projects siting or supplying at once
 const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running justifies a raw/workshop building
 const MAX_BUILDERS := 3             # own adults on one project
@@ -111,7 +113,7 @@ const LEVY_UNPOPULAR := 3000        # approval falls above a 30 % levy
 const CREW_PAY_DEFAULT := 5         # meals a day per crew member (paid at sunrise from the public stock)
 const CREW_SLOTS_MAX := 50
 ## Lane cit-bal: an old save switching to citizens (host_colony.adopt) posts this many crew places beyond the people
-## already working public buildings, so the open public sites of the old town still get builders.
+## already working public buildings, one per open public site at most, so the old town's open sites still get builders.
 const ADOPT_CREW_SPARE := 2
 ## Lane cit-crew: what a family asks, in meals a day, before a member gives up rest or by-hand work for the crew, at
 ## full comfort (tiers food, shelter, warmth all met); scaled down as those fall short. A comfortable family needs
