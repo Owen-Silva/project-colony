@@ -33,6 +33,8 @@ var seed := 1
 var difficulty := 1
 var stage := 1                  # cit_stage(); settable by tests
 var full_checks := 0            # cit_placement_error calls (tests read it)
+var map_ver := 0                # bumped by every road or building written (lane cit-perf: _ok_at below)
+var _ok_at := []                # the last full check that passed [kind, x, y, tick, map_ver] (derived, never saved)
 var news: Array = []            # cit_news lines, newest last (view only)
 var meals := 0
 var missed := 0
@@ -234,6 +236,7 @@ func add_path(ax: int, ay: int, bx: int, by: int) -> void:
 		var g := _gi(x, y)
 		if g >= 0:
 			road[g] = 1
+			map_ver += 1
 		if x == bx and y == by:
 			break
 		var e2 := 2 * err
@@ -364,7 +367,9 @@ func cit_blocked(x: int, y: int) -> int:
 
 func cit_placement_error(kind: String, x: int, y: int) -> String:
 	full_checks += 1
-	return _placement_error(kind, x, y)
+	var e := _placement_error(kind, x, y)
+	_ok_at = [kind, x, y, tick, map_ver] if e == "" else []
+	return e
 
 func cit_depots() -> PackedInt32Array:
 	return _depots
@@ -415,8 +420,14 @@ func cit_set_hh(aid: int, hid: int) -> void:
 		agents[int(_aidx[aid])]["hh"] = hid
 
 func cit_place(kind: String, x: int, y: int, owner: int) -> int:
-	if cit_placement_error(kind, x, y) != "":
+	# Lane cit-perf (as host_colony): the site whose full check just passed, same tick, nothing written since: placed
+	# without checking it again (same answer).
+	var same: bool = _ok_at.size() == 5 and _ok_at[0] == kind and int(_ok_at[1]) == x and int(_ok_at[2]) == y \
+		and int(_ok_at[3]) == tick and int(_ok_at[4]) == map_ver
+	_ok_at = []
+	if not same and cit_placement_error(kind, x, y) != "":
 		return 0
+	_ok_at = []
 	var b := _new_building(kind, x, y, owner)
 	if owner == 0:
 		_refresh_pub_site()
@@ -561,6 +572,7 @@ func _new_building(kind: String, x: int, y: int, owner: int) -> Dictionary:
 			var g := _gi(x + dx, y + dy)
 			if g >= 0:
 				block[g] = bid
+	map_ver += 1
 	return b
 
 ## Marks a building finished: depots, campfires, farm growth, forager cap; frees its builders; tells the facade.

@@ -118,8 +118,10 @@ static var prof_on := false       # simfix4 (balance tooling): time step()'s par
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
-var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices]
+var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices,
+                                 # the square's terrain (lane cit-perf)]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
+static var _ring_inv := {}           # lane cit-perf (derived): radius -> _ring_index(radius)
 
 # --- Setup ---------------------------------------------------------------------------
 
@@ -1717,23 +1719,105 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 ## until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is replaced
 ## (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
+## Lane cit-perf: an edit in the range's chunks no longer rebuilds the list (every gather, regrow or till in town did,
+## 0.3-0.75 ms per worker think on the cloud runner, bursts of 3-6 ms at dawn with 21 people): the square's terrain is
+## kept (`_tile_window`), re-read as row runs, and only the positions whose test flipped are patched in (bsearch: the
+## list stays in ring order). Same tiles, same tests, same list as a fresh scan.
 func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
 	var e = _gcand.get(key)
-	if e != null and e[0] == c and e[1] == radius and e[2] == sig and e[3] == tab:
+	if e != null and e[0] == c and e[1] == radius and e[3] == tab:
+		if e[2] == sig:
+			return e[4]
+		var now := _tile_window(c, radius)
+		var was: PackedByteArray = e[5]
+		if now != was:
+			var w2 := 2 * radius + 1
+			var inv := _ring_index(radius)
+			var out: PackedInt32Array = e[4]
+			for row in w2:
+				var a := row * w2
+				if now.slice(a, a + w2) == was.slice(a, a + w2):
+					continue
+				for i in range(a, a + w2):
+					var hit: int = tab[now[i]]
+					if hit == tab[was[i]] or inv[i] < 0:
+						continue
+					var at := out.bsearch(inv[i])
+					if hit == 1:
+						out.insert(at, inv[i])
+					else:
+						out.remove_at(at)
+			e[4] = out
+			e[5] = now
+		e[2] = sig
+		if reach_verify and _gather_cands_fresh(c, radius, tab) != e[4]:
+			_verify_fail("_gather_cands", c)
 		return e[4]
+	var win := _tile_window(c, radius)
+	var inv2 := _ring_index(radius)
+	var out2 := PackedInt32Array()
+	for i in win.size():
+		if tab[win[i]] == 1 and inv2[i] >= 0:
+			out2.append(inv2[i])
+	out2.sort()                        # window order -> ring order (indices into `rings`)
+	if key == null:
+		return out2
+	if _gcand.size() > 512:
+		_gcand.clear()
+	_gcand[key] = [c, radius, sig, tab, out2, win]
+	return out2
+
+## The list as perf5 built it (one world.tile per ring position): reach_verify's reference.
+func _gather_cands_fresh(c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var rings := _rings(radius)
 	var out := PackedInt32Array()
 	for j in rings.size():
 		var off: Vector2i = rings[j]
 		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
 			out.append(j)
-	if key == null:
-		return out
-	if _gcand.size() > 512:
-		_gcand.clear()
-	_gcand[key] = [c, radius, sig, tab, out]
 	return out
+
+## Lane cit-perf: the terrain of the (2 r + 1)^2 square round `c`, row-major, exactly as world.tile reads it (x wraps,
+## ice off the map), copied as row runs straight from the chunk arrays.
+func _tile_window(c: Vector2i, r: int) -> PackedByteArray:
+	var w2 := 2 * r + 1
+	var cs := Defs.CHUNK_SIZE
+	var out := PackedByteArray()
+	for dy in range(-r, r + 1):
+		var ty := c.y + dy
+		if ty < 0 or ty >= Defs.WORLD_H:
+			var ice := PackedByteArray()
+			ice.resize(w2)
+			ice.fill(T.ICE)
+			out.append_array(ice)
+			continue
+		var row := (ty % cs) * cs
+		var cyk := ty / cs
+		var dx := -r
+		while dx <= r:
+			var wx := posmod(c.x + dx, Defs.WORLD_W)
+			var lx := wx % cs
+			var run := mini(cs - lx, r - dx + 1)
+			var ch: PackedByteArray = world.get_chunk(wx / cs, cyk)
+			out.append_array(ch.slice(row + lx, row + lx + run))
+			dx += run
+	return out
+
+## Lane cit-perf: square index ((oy + r) * (2 r + 1) + ox + r) -> index of (ox, oy) in _rings(r), -1 past RING_MAX.
+static func _ring_index(radius: int) -> PackedInt32Array:
+	var got = _ring_inv.get(radius)
+	if got == null:
+		var rings := _rings(radius)
+		var w2 := 2 * radius + 1
+		got = PackedInt32Array()
+		got.resize(w2 * w2)
+		got.fill(-1)
+		for j in rings.size():
+			var off: Vector2i = rings[j]
+			got[(off.y + radius) * w2 + off.x + radius] = j
+		_ring_inv[radius] = got
+	return got
 
 ## perf5 (S2-1): gather_tiles(b.kind, b.x, b.y) for a standing gatherer, whose worker asks at every think that finds
 ## nothing (_check_exhausted): the count over its cached gatherable-or-regrowing positions (gather_count's square and

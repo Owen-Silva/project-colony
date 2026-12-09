@@ -36,6 +36,7 @@ var landed := false               # the landing party arrives on the first step 
 var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
 #  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
@@ -386,7 +387,9 @@ func cit_blocked(x: int, y: int) -> int:
 
 func cit_placement_error(kind: String, x: int, y: int) -> String:
 	if not prof_on:
-		return sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
+		var e: String = sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
+		_note_ok(e, kind, x, y)
+		return e
 	var xm := posmod(x, Defs.WORLD_W)
 	var sz: Vector2i = Defs.bdef(kind).size
 	var q := [int(prof_clock.call())]
@@ -407,7 +410,19 @@ func cit_placement_error(kind: String, x: int, y: int) -> String:
 	for k in 5:
 		prof[9 + k] += int(q[k + 1]) - int(q[k])
 	prof[8] += int(q[6]) - int(q[5])
+	_note_ok(err, kind, x, y)
 	return err
+
+## Lane cit-perf: the planner places the site its full check just passed in the same tick (citizens._poll_siting runs
+## right after planner.step, nothing moves in between). Sim.placement_error is colony.placement_error plus the hero
+## rules, so place()'s own colony.placement_error would say "" again: cit_place skips it (0.1-0.25 ms, or the whole
+## check when its memos were cold) when kind, spot, tick and the buildings standing (world_mark) all still match.
+func _note_ok(err: String, kind: String, x: int, y: int) -> void:
+	_ok_at = [kind, posmod(x, Defs.WORLD_W), y, int(c.tick), int(c.world_mark()), int(c.world.pass_ver)] if err == "" else []
+
+func _still_ok(kind: String, x: int, y: int) -> bool:
+	return _ok_at.size() == 6 and _ok_at[0] == kind and int(_ok_at[1]) == x and int(_ok_at[2]) == y \
+		and int(_ok_at[3]) == int(c.tick) and int(_ok_at[4]) == int(c.world_mark()) and int(_ok_at[5]) == int(c.world.pass_ver)
 
 func cit_depots() -> PackedInt32Array:
 	var out := PackedInt32Array()
@@ -473,11 +488,18 @@ func cit_set_hh(aid: int, hid: int) -> void:
 		a["hh"] = hid
 
 func cit_place(kind: String, x: int, y: int, owner: int) -> int:
-	if not prof_on:
-		return c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
-	var t0 := int(prof_clock.call())
-	var bid: int = c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
-	prof[2] += int(prof_clock.call()) - t0
+	var t0 := int(prof_clock.call()) if prof_on else 0
+	var xm := posmod(x, Defs.WORLD_W)
+	var bid := 0
+	if _still_ok(kind, xm, y):
+		bid = c.place_checked(kind, xm, y)        # = place_for without its second placement_error (same answer: "")
+		if bid > 0 and owner != 0:
+			c.building(bid)["own"] = owner
+	else:
+		bid = c.place_for(kind, xm, y, owner)
+	_ok_at = []
+	if prof_on:
+		prof[2] += int(prof_clock.call()) - t0
 	return bid
 
 func cit_set_owner(bid: int, owner: int) -> void:

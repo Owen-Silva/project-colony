@@ -24,7 +24,7 @@ const AVG_MAX_MS := 0.10
 const WORST_MAX_MS := 0.40
 
 var opt := {"seed": 1, "difficulty": 1, "minutes": -1, "fixture": "normal", "ascii": false, "seeds": "1-3", "cit": 1,
-	"top": 12}
+	"top": 12, "verify": 0}
 
 func _init() -> void:
 	_parse(OS.get_cmdline_user_args())
@@ -76,7 +76,7 @@ func _parse(args: PackedStringArray) -> void:
 		var k := kv[0]
 		var v := kv[1] if kv.size() > 1 else ""
 		match k:
-			"seed", "difficulty", "minutes", "cit", "top":
+			"seed", "difficulty", "minutes", "cit", "top", "verify":
 				opt[k] = int(v)
 			"fixture":
 				opt.fixture = v
@@ -349,9 +349,12 @@ func _seed_list(v: String) -> Array:
 func _real() -> void:
 	var minutes: int = opt.minutes if opt.minutes > 0 else 30
 	var on: bool = int(opt.cit) == 1
-	SimScript.prof_on = true
-	ColonyScript.prof_on = true
-	HostColony.prof_on = true
+	var verify: bool = int(opt.verify) == 1      # Colony.reach_verify: every kept memo / patched list re-checked (slow)
+	ColonyScript.reach_verify = verify
+	var vf0: int = ColonyScript.reach_stats[3]
+	SimScript.prof_on = not verify
+	ColonyScript.prof_on = not verify
+	HostColony.prof_on = not verify
 	HostColony.prof_clock = Callable(Time, "get_ticks_usec")
 	for sd in _seed_list(String(opt.seeds)):
 		SimScript.citizens_new_worlds = on
@@ -412,6 +415,9 @@ func _real() -> void:
 			i += 1
 		print("CITPROF seed=%d cit=%d ticks=%d hash=%s pop=%d" % [int(sd), 1 if on else 0, i, str(s.state_hash()),
 			s.colony.agents.size()])
+		if verify:
+			print("CITPROF seed=%d verify_fails=%d" % [int(sd), ColonyScript.reach_stats[3] - vf0])
+			continue
 		for k in nc:
 			var col := PackedInt64Array()
 			col.resize(i)
@@ -436,4 +442,5 @@ func _real() -> void:
 				print("CITPROF seed=%d top_%s tick=%d %s %s" % [int(sd), PCOLS[by], j + 1, " ".join(parts), notes[j]])
 	HostColony.prof_on = false
 	ColonyScript.prof_on = false
+	ColonyScript.reach_verify = false
 	SimScript.prof_on = false

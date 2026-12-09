@@ -26,4 +26,9 @@ if [ "$OFF" = "1" ]; then
 	echo "== real, citizens off"
 	grep -E "SCRIPT ERROR|^CITPROF" cit_prof/off.log | cut -c1-420
 fi
+if [ "${VERIFY:-0}" = "1" ]; then
+	$G --headless --path . -s tools/citizens_sim.gd -- --fixture=real --seeds="$SEEDS" --minutes="$MIN" --cit=1 --verify=1 >cit_prof/verify.log 2>&1
+	echo "== real, citizens on, Colony.reach_verify"
+	grep -E "SCRIPT ERROR|^CITPROF|stale answer" cit_prof/verify.log | sort | uniq -c | sort -rn | head -20 | cut -c1-300
+fi
 echo "CITPROF done"
