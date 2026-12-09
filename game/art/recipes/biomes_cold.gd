@@ -1380,32 +1380,65 @@ static func _caribou_pose(bob: int, hbob: int, dx: Array, lift: Array, ear: bool
 	Chars._ink(im)
 	return im
 
-## Blizzard ambient (bio/tundra/blizzard, 8 frames at 10 fps, a 64 px tile, origin 0,0): unlit snow in
-## three stepped-alpha depths; each depth drifts a whole tile per loop (far 8 px/frame, near 24) so it
-## loops and tiles seamlessly.
+## Blizzard ambient (bio/tundra/blizzard, 8 frames at 10 fps, a 64 px tile, origin 0,0): unlit,
+## wind-driven snow in three stepped-alpha depths. The tundra ground under it is near-white, so white
+## alone vanishes: every streak and dash carries a cool blue-grey underside (SNOW[1] / SNOW[2]) that
+## reads on snow, while the white heads read on rock, pines and moss. Each depth drifts a whole tile per
+## loop (far 8 px/frame, mid 16, near 24; all 8 down) so it loops and tiles seamlessly.
 static func _t_blizzard(f: int, sd: int) -> Image:
 	var im := Px.img(64, 64)
-	var far := Color(SNOW[3], 0.35)
-	var mid := Color(SNOW[4], 0.6)
-	var near := Color(P.WHITE, 0.9)
-	for k in 56:
+	var far_lo := Color(SNOW[2], 0.55)
+	var far_hi := Color(SNOW[4], 0.65)
+	var wisp := Color(SNOW[3], 0.4)
+	var wisp_lo := Color(SNOW[2], 0.3)
+	var mid_tail := Color(SNOW[3], 0.65)
+	var mid := Color(SNOW[4], 0.85)
+	var under := Color(SNOW[1], 0.5)
+	var under_far := Color(SNOW[2], 0.45)
+	var head := Color(SNOW[4], 1.0)
+	# far specks, half cool, half lit
+	for k in 44:
 		var h := Px.hash3(k, 1, sd)
-		im.set_pixel((h % 64 + f * 8) & 63, ((h >> 6) % 64 + ((h >> 12) + f) % 2) & 63, far)
-	for k in 30:
+		var x: int = (h % 64 + f * 8) & 63
+		var y: int = ((h >> 6) % 64 + ((h >> 12) + f) % 2) & 63
+		_t_bz_put(im, x, y, far_lo if k % 2 == 0 else far_hi)
+	# spindrift wisps: short dithered bands along the wind (mid speed)
+	for k in 3:
+		var h := Px.hash3(k, 4, sd)
+		var x: int = (h % 64 + f * 16) & 63
+		var y: int = ((h >> 6) % 64 + f * 8) & 63
+		for i in 10 + (h >> 12) % 5:
+			for r in 2:
+				if (i + r) % 2 == 0:
+					_t_bz_put(im, (x - i) & 63, (y - ((i * 11) >> 5) + r) & 63, wisp if r == 0 else wisp_lo)
+	# mid dashes: lit head, pale tail, cool underside
+	for k in 24:
 		var h := Px.hash3(k, 2, sd)
 		var x: int = (h % 64 + f * 16) & 63
 		var y: int = ((h >> 6) % 64 + f * 8) & 63
-		im.set_pixel((x - 2) & 63, y, far)
-		im.set_pixel((x - 1) & 63, y, mid)
 		im.set_pixel(x, y, mid)
-	for k in 13:
+		im.set_pixel((x - 1) & 63, y, mid)
+		im.set_pixel((x - 2) & 63, y, mid_tail)
+		_t_bz_put(im, (x - 1) & 63, (y + 1) & 63, under_far)
+		_t_bz_put(im, (x - 2) & 63, (y + 1) & 63, under_far)
+	# near streaks along the wind: white head fading to a pale tail, a blue-grey underside beneath
+	for k in 11:
 		var h := Px.hash3(k, 3, sd)
 		var x: int = (h % 64 + f * 24) & 63
 		var y: int = ((h >> 6) % 64 + f * 8) & 63
-		for j in range(4 + (h >> 12) % 3, -1, -1):
-			var c := near if j == 0 else (mid if j < 3 else far)
-			im.set_pixel((x - j) & 63, (y - ((j * 11) >> 5)) & 63, c)
+		var n: int = 6 + (h >> 12) % 3
+		for j in range(n, -1, -1):
+			var px: int = (x - j) & 63
+			var py: int = (y - ((j * 11) >> 5)) & 63
+			im.set_pixel(px, py, head if j < 2 else (mid if j < 4 else mid_tail))
+			if j >= 1 and j < n:
+				_t_bz_put(im, px, (py + 1) & 63, under if j < 4 else under_far)
 	return im
+
+## Sets a blizzard pixel only where the tile is still empty (undersides never cover a lit flake).
+static func _t_bz_put(im: Image, x: int, y: int, c: Color) -> void:
+	if im.get_pixel(x, y).a <= 0.0:
+		im.set_pixel(x, y, c)
 
 ## Panel growth, all outside the sample's hand-laid 2x view (which stays byte-identical): gravel,
 ## tussock, shore, lake ice and open melt grounds, a potato field, willows, cotton grass, lichens, a
@@ -1467,13 +1500,23 @@ static func _t_grow_objects(m: Array, o: Array, over: Array) -> void:
 	for k in 4:
 		o.append(["bio/tundra/potato/%d" % k, (21 + k) * 32 + 16, 9 * 32 + 16, false, false])
 		o.append(["bio/tundra/potato/%d" % [3, 3, 2, 2][k], (21 + k) * 32 + 16, 10 * 32 + 16, false, false])
-	# the blizzard rolls in over the ridge and down the far side (never over the 2x view)
-	for k in 8:
-		for r in 3:
-			over.append(["bio/tundra/blizzard", 256 + k * 64, 252 + r * 64, [0.65, 0.5, 0.35][r]])
-	for py in range(444, 829, 64):
-		over.append(["bio/tundra/blizzard", 640, py, 0.35])
-		over.append(["bio/tundra/blizzard", 704, py, 0.5])
+	# the blizzard rolls in over the ridge and thins down the far side (never over the 2x view, which
+	# starts at x 395, y 444). Each tile is nudged 0..7 px right so its anim phase differs from its
+	# neighbours' (the panel picks frame (x * 7 + y) % 8): no visible 64 px repeat in a still shot.
+	var n := 0
+	for r in 4:
+		for k in range(-1, 9):
+			var a: float = [0.5, 0.95, 0.8, 0.65][r] * (0.55 if k < 0 or k > 7 else 1.0)
+			over.append(["bio/tundra/blizzard", 256 + k * 64 + (n * 5) % 8, 188 + r * 64, a])
+			n += 1
+	for k in 2:
+		over.append(["bio/tundra/blizzard", 256 + k * 64 + (n * 5) % 8, 444, 0.4])
+		n += 1
+	for i in 7:
+		var fade := 1.0 - i * 0.08
+		for e in [[640, 0.6], [704, 0.8], [768, 0.45]]:
+			over.append(["bio/tundra/blizzard", int(e[0]) + (n * 5) % 8, 444 + i * 64, float(e[1]) * fade])
+			n += 1
 
 static func _tundra_grounds() -> Dictionary:
 	return {
