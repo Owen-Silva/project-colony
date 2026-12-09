@@ -3001,16 +3001,30 @@ static func _bb_mist(v: int, sd: int) -> Dictionary:
 	var h := 22 if v == 0 else 16
 	var c := Px.img(w, h)
 	var tiers := [0.14, 0.24, 0.34]
+	# Separate puffs [centre u, half width u, centre y 0..1] with thin waists between them, so the bank
+	# reads as drifting wisps rather than one straight band (a flat band looked like a tiling seam).
+	var lobes: Array = [[0.18, 0.16, 0.6], [0.5, 0.2, 0.4], [0.84, 0.14, 0.68]] if v == 0 \
+		else [[0.3, 0.26, 0.5], [0.74, 0.2, 0.62]]
 	for x in w:
-		var u := (x + 0.5) / w * 2.0 - 1.0
-		var env := clampf(1.0 - pow(absf(u), 4.0), 0.0, 1.0)
-		var lump := Px.noise(x, 0, sd, 9.0) * 0.6 + Px.noise(x, 3, sd + 1, 4.0) * 0.4
-		var th := env * (h - 3) * (0.35 + 0.5 * lump)
-		var bot := h - 1 - roundi(env * 2.0 * Px.noise(x, 7, sd + 2, 6.0))
-		var top := roundi(bot - th)
+		var u := (x + 0.5) / w
+		var best := 0.0
+		var cy := 0.0
+		for lb: Array in lobes:
+			var lx: float = lb[0]
+			var lr: float = lb[1]
+			var ly: float = lb[2]
+			var d := (u - lx) / lr
+			if 1.0 - d * d > best:
+				best = 1.0 - d * d
+				cy = ly * (h - 1)
+		if best <= 0.0:
+			continue
+		var lump := Px.noise(x, 0, sd, 7.0) * 0.6 + Px.noise(x, 3, sd + 1, 3.0) * 0.4
+		var half := sqrt(best) * h * 0.46 * (0.65 + 0.35 * lump)
+		var top := maxi(roundi(cy - half * 0.85), 0)
+		var bot := mini(roundi(cy + half * 0.55), h - 1)
 		for y in range(top, bot + 1):
-			var depth := (y - top) / maxf(th, 1.0)
-			var k := 0 if (depth < 0.25 or th < 4.0) else (1 if (depth < 0.6 or th < 9.0) else 2)
+			var k := 2 if (y - top >= 3 and bot - y >= 2 and best > 0.45) else (1 if (y - top >= 1 and bot - y >= 1) else 0)
 			c.set_pixel(x, y, Color(BB_MIST.r, BB_MIST.g, BB_MIST.b, tiers[k]))
 	return {"img": c, "origin": Vector2i(w / 2, h - 1)}
 
@@ -3166,17 +3180,19 @@ static func _bb_red_panda(tail: int, blink: bool) -> Image:
 static func _bb_g_moss(sd: int) -> Image:
 	var gm: Array = BB_MOSS
 	var im := Terrain._base(sd, [gm[1], gm[2], gm[2], gm[3]], [0.22, 0.5, 0.8], 9.0)
-	Terrain._scatter(im, sd + 1, 8, 0.7, func(m: Image, x: int, y: int, _h: int) -> void:
-		for dx in range(-3, 4):
-			Terrain._wput(m, x + dx, y + 3, gm[0])
-		for dy in range(-2, 3):
-			for dx in range(-4, 5):
-				var nx := dx / 3.5
-				var ny := dy / 2.5
+	# Sparse, low cushions (self-review: dense lit clumps read as a field of shrubs and were noisy at 1x).
+	Terrain._scatter(im, sd + 1, 12, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		var rx := 2.8 if h % 2 == 0 else 2.2
+		for dx in range(-2, 3):
+			Terrain._wput(m, x + dx, y + 2, gm[1])
+		for dy in range(-1, 2):
+			for dx in range(-3, 4):
+				var nx := dx / rx
+				var ny := dy / 1.7
 				if nx * nx + ny * ny > 1.0:
 					continue
 				var s := -(nx * 0.55 + ny * 0.7)
-				var k := 4 if s > 0.45 else (3 if s > 0.1 else (2 if s > -0.35 else 1))
+				var k := 4 if s > 0.7 else (3 if s > -0.15 else 2)
 				Terrain._wput(m, x + dx, y + dy, gm[k]))
 	Terrain._scatter(im, sd + 2, 16, 0.45, func(m: Image, x: int, y: int, _h: int) -> void:
 		Terrain._wput(m, x, y, P.STONE[3]); Terrain._wput(m, x + 1, y, P.STONE[2])
@@ -3192,7 +3208,7 @@ static func _bb_g_moss(sd: int) -> Image:
 static func _bb_g_litter(sd: int) -> Image:
 	var l: Array = BB_LITTER
 	var im := Terrain._base(sd, [l[1], l[2], l[2], l[3]], [0.25, 0.5, 0.8], 8.0)
-	Terrain._scatter(im, sd + 1, 6, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, sd + 1, 8, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
 		var o := h % 3
 		var ln := 5 + (h >> 3) % 3
 		var deep := (h >> 6) % 3 == 0
@@ -3322,13 +3338,18 @@ static func _bb_stream_x(y: float) -> float:
 
 ## A one-tile path from a to b (tiles), never over the stream.
 static func _bb_path(m: Array, a: Vector2i, b: Vector2i) -> void:
-	var n := maxi(absi(b.x - a.x), absi(b.y - a.y))
-	for i in n + 1:
-		var t := float(i) / float(maxi(n, 1))
-		var x := roundi(lerpf(a.x, b.x, t))
-		var y := roundi(lerpf(a.y, b.y, t))
+	# 4-connected steps (self-review: diagonal steps touched only at corners, so the path broke apart).
+	var dx := absi(b.x - a.x)
+	var dy := absi(b.y - a.y)
+	var x := a.x
+	var y := a.y
+	for i in dx + dy + 1:
 		if Hub.at(m, x, y) != "~":
 			Hub.put(m, x, y, "p")
+		if x != b.x and (y == b.y or float(absi(x - a.x)) / dx <= float(absi(y - a.y)) / dy):
+			x += signi(b.x - a.x)
+		elif y != b.y:
+			y += signi(b.y - a.y)
 
 static func _bamboo() -> Dictionary:
 	var b := "bio/bamboo/"
