@@ -138,6 +138,7 @@ func _init() -> void:
 	var night_first := -1
 	var late_max := 0
 	var late_ticks := 0
+	var late_busy := 0
 	while a.tick < t0 + end:
 		a.step()
 		b.step()
@@ -151,13 +152,20 @@ func _init() -> void:
 				for ag in a.colony.agents:
 					crew += 1 if int(ag.get("gov", 0)) == 1 else 0
 					if farm_a > 0 and int(ag.b) == farm_a:
-						at_wp.append("%d:%s/%s" % [int(ag.id), String(ag.task.get("k", "")), str(ag.down)])
+						at_wp.append("%d:%s/%s/hh%d" % [int(ag.id), String(ag.task.get("k", "")), str(ag.down),
+							int(ag.get("hh", 0))])
 				print("CITLAWS dusk crew %d slots %d at lit workplace %s" % [crew, int(a.colony.cit.gov.crew_slots), str(at_wp)])
 			var late := 0
 			for ag in a.colony.agents:
-				if int(ag.get("hh", 0)) != 0 and int(ag.b) != 0 and not ag.down and not ag.task.is_empty() \
+				# Kept out past the dusk call at the lit workplace: every tick of the call sends anyone works_late
+				# does not keep to the shelter (colony._tick_agent), so a citizen there who is not sheltering was kept
+				# by the fires law. Counted with or without a task: on seed 3 the only lit workplace that fits is a
+				# woodcutter with no trees in reach, so its two crew stand kept in the light with nothing to cut.
+				if int(ag.get("hh", 0)) != 0 and farm_a > 0 and int(ag.b) == farm_a and not ag.down \
 						and String(ag.task.get("k", "")) != "shelter":
-					late += 1          # at work past the dusk call: only works_late keeps anyone from the shelter call
+					late += 1
+					if not ag.task.is_empty():
+						late_busy += 1
 			late_max = maxi(late_max, late)
 			if late > 0:
 				late_ticks += 1
@@ -169,7 +177,7 @@ func _init() -> void:
 				pair = false
 				print("CITLAWS pair differs at %d: %d vs %d" % [a.tick, h1, h2])
 	var he: int = a.state_hash()
-	print("CITLAWS night first=%d late_max=%d late_ticks=%d" % [night_first, late_max, late_ticks])
+	print("CITLAWS night first=%d late_max=%d late_ticks=%d busy_ticks=%d" % [night_first, late_max, late_ticks, late_busy])
 	print("CITLAWS bounties %s next=%d approval_granted=%d approval_declined=%d petition_granted='%s'" % [
 		str(a.colony.cit.bounty_rows()), int(ga.bounty_next_id), int(hh.approval[ha]), int(hh.approval[ha2]),
 		String(hh.petition[ha])])
