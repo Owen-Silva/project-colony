@@ -143,6 +143,59 @@ func _shot(name: String) -> void:
 			census.append(_census(img, sp, int(rec.crest)))
 	print("CITVIEW   on screen: %d people, crest histogram %s, tunic material on %d, sashes %d" % [n, hist, mats, sashes])
 	print("CITVIEW   tunic census (crest: teal px / crest-ramp px / top saturated colour): %s" % [" ".join(census)])
+	print("CITVIEW   tunic probe (crest: rendered colour of the sprite's own #2f8c8e tunic pixels, want ~crest tone 2): %s" % _probe(img))
+
+## Exact: for a few people of distinct crests, the sprite frame's cloth-teal pixels mapped to the screen, and the
+## colour the shot shows there (the grade and night tint apply on top, so compare hues, not exact values).
+func _probe(img: Image) -> String:
+	const CitArt = preload("res://game/art/citizens_art.gd")
+	var cv = _cv()
+	var vr: Rect2 = root.get_visible_rect()
+	var done := {}
+	var outs := []
+	var teal := Color("#2f8c8e")
+	for aid in cv._people:
+		var rec: Dictionary = cv._people[aid]
+		var spr = rec.n
+		var cr := int(rec.crest)
+		if done.has(cr) or spr == null or not is_instance_valid(spr) or not spr.is_visible_in_tree():
+			continue
+		var xf: Transform2D = spr.get_global_transform_with_canvas()
+		if not vr.has_point(xf.origin):
+			continue
+		var tex: Texture2D = spr.sprite_frames.get_frame_texture(spr.animation, spr.frame)
+		if tex == null:
+			continue
+		var fi: Image = tex.get_image()
+		if fi == null:
+			continue
+		if fi.is_compressed():
+			fi.decompress()
+		var sz := Vector2(fi.get_size())
+		var got := {}
+		for y in fi.get_height():
+			for x in fi.get_width():
+				if fi.get_pixel(x, y).is_equal_approx(teal):
+					var lx := float(x) + 0.5 - (sz.x * 0.5 if spr.centered else 0.0)
+					if spr.flip_h:
+						lx = -lx
+					var l: Vector2 = Vector2(lx, float(y) + 0.5 - (sz.y * 0.5 if spr.centered else 0.0)) + spr.offset
+					var q: Vector2 = xf * l
+					if vr.has_point(q):
+						var k := img.get_pixelv(Vector2i(q)).to_html(false)
+						got[k] = int(got.get(k, 0)) + 1
+		if got.is_empty():
+			continue
+		done[cr] = true
+		var best := ""
+		var bn := 0
+		for k in got:
+			if int(got[k]) > bn:
+				bn = int(got[k])
+				best = k
+		var want: Color = CitArt.ramp(cr)[2] if cr > 0 else teal
+		outs.append("%d:#%s(want #%s, mat %s)" % [cr, best, want.to_html(false), spr.material != null])
+	return " ".join(outs)
 
 ## Pixels round a person's foot point in the shot: how many are still colonist teal (the shader's hue window) and how
 ## many sit near the person's crest ramp (the swap worked), plus the commonest saturated colour.
