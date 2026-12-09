@@ -166,37 +166,39 @@ static func temperate() -> Dictionary:
 	stamp(m, 11, 12, [
 		"fffffffff",
 		"fffffffff",
-		"fffff..fff",
+		"fffffffff.",
+		"ffffff.ff.",
 		"ff.......s",
-		"f.......ss",
 		".......ss~",
-		"..FFF.s~~~",
+		"..FFF.ss~~",
 		"..FFF.s~~~",
 		"..FFF..s~~",
-		"..r....s~~",
+		"........s~",
 		"........ss",
 	])
 	var o: Array = []
 	var trees := ["tree/0", "tree/1", "tree/2", "tree/3", "tree/4", "tree/5"]
-	scatter(m, "f", trees, 1.0, 11, o, true, Rect2i(380, 450, 270, 100))
-	# hand-laid forest edge (feet inside the 2x view so the canopies hang in from the top)
-	for t in [["tree/4", 12.3, 14.75], ["tree/0", 13.55, 14.9], ["tree/2", 14.85, 14.7], ["tree/1", 18.3, 14.8],
-			["tree/5", 19.6, 14.7], ["tree/3", 12.45, 15.75], ["tree/1", 19.35, 15.85]]:
+	scatter(m, "f", trees, 1.0, 11, o, true, Rect2i(380, 420, 270, 140))
+	# hand-laid forest edge: back row, then a front row whose canopies fill the top of the 2x view
+	for t in [["tree/1", 12.2, 14.55], ["tree/0", 13.6, 14.45], ["tree/2", 15.0, 14.6], ["tree/4", 16.4, 14.35],
+			["tree/3", 17.8, 14.5], ["tree/5", 19.2, 14.4], ["tree/2", 20.3, 14.9],
+			["tree/0", 12.5, 15.75], ["tree/4", 13.95, 15.9], ["tree/3", 15.6, 15.6], ["tree/0", 18.1, 15.7],
+			["tree/1", 19.45, 15.95]]:
 		o.append(obj(t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
-	o.append(obj("bush/berries", 14.6, 15.9))
-	o.append(obj("bush/picked", 13.1, 16.6, true))
-	o.append(obj("boulder/2", 17.2, 16.1))
-	o.append(obj("boulder/1", 12.6, 21.9))
+	o.append(obj("bush/berries", 16.9, 16.85))
+	o.append(obj("bush/picked", 12.6, 17.2, true))
+	o.append(obj("boulder/2", 14.4, 21.55))
+	o.append(obj("boulder/1", 17.6, 21.75, true))
 	for x in range(13, 16):
-		o.append([ "crop/ripe", x * TILE + 16, 18 * TILE + 31, false, false])
-		o.append([ "crop/ripe", x * TILE + 16, 19 * TILE + 31, false, false])
-		o.append([ "crop/young", x * TILE + 16, 20 * TILE + 31, false, false])
-	o.append(obj("sheep/graze", 16.6, 19.35))
-	o.append(obj("shadow/m", 16.6, 19.35))
-	o.append(obj("sheep/idle", 15.4, 21.55, true))
-	o.append(obj("shadow/m", 15.4, 21.55))
-	o.append(obj("sheep/graze", 16.9, 22.25, true))
-	o.append(obj("shadow/m", 16.9, 22.25))
+		o.append(["crop/ripe", x * TILE + 16, 18 * TILE + 31, false, false])
+		o.append(["crop/ripe", x * TILE + 16, 19 * TILE + 31, false, false])
+		o.append(["crop/young", x * TILE + 16, 20 * TILE + 31, false, false])
+	o.append(obj("sheep/graze", 16.7, 19.1))
+	o.append(obj("shadow/m", 16.7, 19.1))
+	o.append(obj("sheep/idle", 15.7, 21.0, true))
+	o.append(obj("shadow/m", 15.7, 21.0))
+	o.append(obj("sheep/graze", 12.6, 21.3, true))
+	o.append(obj("shadow/m", 12.6, 21.3))
 	# grass tufts and flowers on open grass (like tools/art_sample.gd)
 	for y in MAP_H:
 		for x in MAP_W:
