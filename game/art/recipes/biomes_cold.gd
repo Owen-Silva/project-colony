@@ -3159,11 +3159,14 @@ static func _hl_goat(f: int, walk: bool) -> Image:
 	var W := HL_GOAT_CELL.x
 	var H := HL_GOAT_CELL.y
 	var by: int = GAIT_BOB[f] if walk else 0
-	var hb: int = GAIT_HBOB[f] if walk else [0, 0, 1, 1, 0, 0][f]
+	# idle (5 fps): breathes in over f1-f3, lifts its head and flicks an ear at f2-f3, flicks the tail,
+	# chews at f4 (jaw drops, beard wags), blinks at f5
+	var hb: int = GAIT_HBOB[f] if walk else [0, 0, -1, -1, 0, 0][f]
+	var br: float = 0.0 if walk else [0.0, 1.0, 1.0, 1.0, 0.0, 0.0][f]
 	var im := Px.img(W, H)
 	# short upturned tail (idle flicks it up)
 	var tl := Px.img(W, H)
-	var tf: int = 1 if (not walk and (f == 1 or f == 4)) else 0
+	var tf: int = 0 if walk else [0, 1, 2, 1, 0, 0][f]
 	Px.ellipse(tl, 8.5, 12.0 + by - tf, 2.0, 1.5, c[1])
 	Px.put(tl, 7, 11 + by - tf, c[2])
 	Px.put(tl, 9, 13 + by - tf, c[0])
@@ -3182,8 +3185,8 @@ static func _hl_goat(f: int, walk: bool) -> Image:
 	# body: haunch, barrel, deep chest as one form; dark dorsal stripe; ragged winter hem (V locks)
 	var b := Px.img(W, H)
 	Px.ellipse(b, 13.0, 16.5 + by, 5.2, 5.0, c[2])
-	Px.ellipse(b, 20.0, 17.0 + by, 8.5, 4.6, c[2])
-	Px.ellipse(b, 27.0, 16.0 + by, 5.0, 5.6, c[2])
+	Px.ellipse(b, 20.0, 17.0 + by - br * 0.5, 8.5, 4.6 + br * 0.5, c[2])
+	Px.ellipse(b, 27.0, 16.0 + by - br * 0.5, 5.0, 5.6 + br * 0.5, c[2])
 	Chars._shade_blob(b, 20.0, 12.5 + by, 13.5, 8.0, c, 1, 3, 0.4)
 	_hl_strands(b, c, 31, 16.0 + by, 6)
 	var src := b.duplicate() as Image
@@ -3209,10 +3212,11 @@ static func _hl_goat(f: int, walk: bool) -> Image:
 	var h := Px.img(W, H)
 	var hy := 8.0 + by + hb
 	var iy := roundi(hy)
+	var chew: int = 1 if (not walk and f == 4) else 0
 	Px.poly(h, PackedVector2Array([Vector2(24.5, 16.0 + by), Vector2(28.0, hy + 1.0), Vector2(32.0, hy - 1.5),
 		Vector2(35.0, hy + 2.5), Vector2(31.5, 19.0 + by)]), c[2])
 	Px.ellipse(h, 33.8, hy, 3.0, 2.7, c[2])
-	Px.ellipse(h, 37.0, hy + 2.0, 2.5, 1.7, c[2])
+	Px.ellipse(h, 37.0, hy + 2.0 + chew * 0.6, 2.5, 1.7 + chew * 0.6, c[2])
 	Chars._shade_blob(h, 33.0, hy - 1.5, 7.0, 6.0, c, 1, 3, 0.45)
 	var hs := h.duplicate() as Image
 	for y in range(iy, mini(iy + 13, H)):
@@ -3225,25 +3229,27 @@ static func _hl_goat(f: int, walk: bool) -> Image:
 				h.set_pixel(x, y, pl[1])                                   # throat bib
 				if hs.get_pixel(x - 1, y).a > 0.5:
 					h.set_pixel(x - 1, y, pl[0])
-	# ear swept back (idle frame 2 flicks it up)
-	var fl := 1 if (not walk and f == 2) else 0
-	Px.poly(h, PackedVector2Array([Vector2(31.5, hy - 0.5), Vector2(27.5, hy + 0.5 - fl), Vector2(31.0, hy + 2.0)]), c[1])
-	Px.put(h, 29, iy - fl, c[3])
+	# ear swept back (idle frames 2-3 flick it up)
+	var fl: int = 0 if walk else [0, 0, 3, 1, 0, 0][f]
+	Px.poly(h, PackedVector2Array([Vector2(31.5, hy - 0.5), Vector2(27.5 + fl * 0.6, hy + 0.5 - fl),
+		Vector2(31.0, hy + 2.0)]), c[1])
+	Px.put(h, 29 + roundi(fl * 0.4), iy - fl + (1 if fl > 1 else 0), c[3])
 	# eye (amber, blinks on idle frame 5), nostril, mouth (chews on idle frames 1 and 3), beard
 	var blink := not walk and f == 5
 	Px.put(h, 34, iy - 1, c[1] if blink else hr[3])
 	Px.put(h, 35, iy - 1, c[1] if blink else P.INK)
 	Px.put(h, 39, iy + 1, P.INK)
-	var chew := not walk and (f == 1 or f == 3)
-	Px.rect(h, 37 if not chew else 38, iy + 3, 2 if not chew else 1, 1, P.INK_SOFT)
-	var sway: int = (1 if chew else 0) + (1 if walk and f % 3 == 1 else 0)
+	Px.rect(h, 37, iy + 3, 2, 1, P.INK_SOFT)
+	if chew > 0:
+		Px.put(h, 38, iy + 4, P.INK_SOFT)
+	var sway: int = (1 if walk and f % 3 == 1 else 0) + (0 if walk else [0, 0, 0, 0, 1, -1][f])
 	for i in 3:
 		var ln: int = [3, 5, 3][i]
 		for k in ln:
 			var col: Color = [pl[2], pl[1], pl[0]][i]
 			if k == ln - 1:
 				col = pl[0] if i < 2 else c[1]
-			Px.put(h, 35 + i + (sway if k >= 2 else 0), iy + 3 + k, col)
+			Px.put(h, 35 + i + (sway if k >= 2 else 0), iy + 3 + k + (chew if k >= 1 else 0), col)
 	# horns: far horn behind the head, near horn over it
 	var hf := Px.img(W, H)
 	var hn := Px.img(W, H)
@@ -3275,35 +3281,35 @@ static func _build_hl_leopard(s) -> void:
 	s.add(g + "walk.shadow", sh["img"], sh["origin"])
 	s.add(g + "idle.shadow", sh["img"], sh["origin"])
 
-## Snow-leopard rosettes: broken dark rings with open centres on a jittered grid that moves with the body
-## (oy), only where the 5x5 around a ring is all coat; ring pixels drop two tones.
-static func _hl_rosettes(im: Image, ramp: Array, sd: int, oy: int, step: int) -> void:
-	var idx := {}
-	for i in ramp.size():
-		idx[(ramp[i] as Color).to_rgba32()] = i
-	var src := im.duplicate() as Image
-	var ring := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]
-	for gyi in range(-1, ceili(im.get_height() / float(step)) + 1):
-		for gxi in range(-1, ceili(im.get_width() / float(step)) + 1):
-			if Px.hash3(gxi, gyi, sd) % 4 == 0:
-				continue
-			var cx: int = gxi * step + (step >> 1) * (gyi & 1) + Px.hash3(gxi, gyi, sd + 1) % 3 - 1
-			var cy: int = gyi * step + oy + Px.hash3(gxi, gyi, sd + 2) % 2
-			var fits := true
-			for dy in range(-2, 3):
-				for dx in range(-2, 3):
-					if not Px.inside(src, cx + dx, cy + dy) or src.get_pixel(cx + dx, cy + dy).a < 0.5:
-						fits = false
-			if not fits:
-				continue
-			var gap: int = Px.hash3(cx, cy, sd + 3) % 8
-			for j in ring.size():
-				if j == gap:
-					continue
-				var p: Vector2i = Vector2i(cx, cy) + ring[j]
-				var key := src.get_pixel(p.x, p.y).to_rgba32()
-				if idx.has(key):
-					im.set_pixel(p.x, p.y, ramp[maxi(int(idx[key]) - 2, 0)])
+## Snow-leopard markings, laid by hand so they read at 1x: open dark rosettes ([x, y, size]: 4 = a 4x4
+## ring around a 2x2 open centre with one gap, 3 = a ring around one pixel) on the haunch and flank, and a
+## solid spot on the rump. Laid in the coat between the back line, the pale belly and the seams the near
+## legs and neck draw at every gait offset; only painted where the pixel and its 4 neighbours are coat.
+const HL_LEO_ROSETTES := [[22, 13, 4], [27, 15, 3], [31, 16, 4]]
+const HL_LEO_DOTS := [[20, 17]]
+const HL_RING4 := [Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(3, 1), Vector2i(0, 2), Vector2i(3, 2),
+	Vector2i(1, 3), Vector2i(2, 3)]
+const HL_RING3 := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]
+
+static func _hl_leo_marks(b: Image, c: Array, by: int) -> void:
+	var src := b.duplicate() as Image
+	var pts: Array = []
+	for r in HL_LEO_ROSETTES:
+		var ring: Array = HL_RING4 if r[2] == 4 else HL_RING3
+		var gap: int = Px.hash3(r[0], r[1], 41) % 8 if r[2] == 4 else -1
+		for j in ring.size():
+			if j != gap:
+				pts.append(Vector2i(r[0], r[1] + by) + (ring[j] as Vector2i))
+	for d in HL_LEO_DOTS:
+		pts.append(Vector2i(d[0], d[1] + by))
+	for q in pts:
+		var ok := true
+		for e in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			var n: Vector2i = q + e
+			if not Px.inside(src, n.x, n.y) or src.get_pixel(n.x, n.y).a < 0.5:
+				ok = false
+		if ok:
+			b.set_pixel(q.x, q.y, c[0])
 
 ## Snow-leopard leg: thick, a hock kink on the hind legs, a broad pale paw, one spot.
 static func _hl_paw_leg(L: Image, x: int, top: int, bot: int, c: Array, far: bool, hind: bool) -> void:
@@ -3361,10 +3367,10 @@ static func _hl_leopard(f: int, walk: bool) -> Image:
 					bi = i
 			var o: Vector2 = (pp - (pts[bi] as Vector2)) / (2.4 + 0.5 * bi / 24.0)
 			var k := clampi(2 + roundi(-(o.x * 0.5 + o.y * 0.9) * 1.3), 1, 4)
-			if bi >= 21:
+			if bi >= 20:
 				k = 0 if k <= 2 else 1
-			elif bi in [5, 10, 14, 18]:
-				k = maxi(k - 2, 0) if o.length() > 0.45 else maxi(k - 1, 0)
+			elif bi in [5, 6, 10, 11, 15, 16]:
+				k = 0 if k <= 3 else 1                            # dark tail rings
 			tl.set_pixel(x, y, c[k])
 	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
 	var far := Px.img(W, H)
@@ -3395,10 +3401,10 @@ static func _hl_leopard(f: int, walk: bool) -> Image:
 			if src.get_pixel(x, y).a > 0.5:
 				bot = y
 				break
-		if bot >= 0 and x >= 22 and x <= 43:
-			b.set_pixel(x, bot - 1, c[4] if x > 30 else c[3])
-			b.set_pixel(x, bot, c[3] if x > 30 else c[2])
-	_hl_rosettes(b, c, 41, by, 5)
+		if bot >= 0 and x >= 21 and x <= 43:                       # pale belly
+			b.set_pixel(x, bot - 1, c[4] if x > 25 else c[3])
+			b.set_pixel(x, bot, c[3])
+	_hl_leo_marks(b, c, by)
 	# head and neck, held low and level
 	var h := Px.img(W, H)
 	var hy := 16.0 + (0 if walk else by)
