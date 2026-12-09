@@ -983,19 +983,23 @@ static func _jungle() -> Dictionary:
 	o.append(Hub.obj(jt + "macaw", 16.45, 18.85))
 	o.append(Hub.obj("shadow/m", 16.45, 18.85))
 	_crops(m, "F", jt + "banana_ripe", jt + "banana_young", 28, o)
-	# production set (outside the 2x view): iron deposit stages on the outcrop, the cocoa grove stages,
-	# basalt by the east rocks, tapirs at the stream and on the beach, the panther prowling and resting
+	# production set, outside the 2x view: the full iron deposit stages on the west outcrop, basalt by the
+	# east rocks, a second tapir on the beach and the panther resting; the band under the clearing (inside
+	# the 1x view) gets a cocoa row, an iron outcrop, basalt and the panther stalking the tapir at the water
 	for i in 4:
 		o.append(Hub.obj(jt + "iron/%d" % i, 2.5 + 2.0 * (i % 2), 14.5 + 2.0 * (i >> 1)))
-		o.append(Hub.obj(jt + "cocoa/%d" % i, [2.6, 4.0, 5.4, 6.8][i], 19.8, false, true))
+		o.append(Hub.obj(jt + "cocoa/%d" % i, [11.6, 13.0, 14.4, 15.8][i], 25.2, false, true))
+	o.append(Hub.obj(jt + "iron/0", 11.8, 22.9))
+	o.append(Hub.obj(jt + "rock_basalt", 10.2, 24.4))
 	o.append(Hub.obj(jt + "rock_basalt", 27.3, 22.5))
 	o.append(Hub.obj(jt + "tapir/idle", 17.5, 23.3))
 	o.append(Hub.obj(jt + "tapir/walk", 25.0, 30.6, true))
-	o.append(Hub.obj(jt + "panther/walk", 9.5, 17.5))
+	o.append(Hub.obj(jt + "panther/walk", 14.0, 23.4))
 	o.append(Hub.obj(jt + "panther/idle", 29.4, 21.8, true))
+	# rain sheets over the 1x view (8 x 10 tiles of 64 px around FOCUS)
 	var over: Array = []
-	for i in 12:
-		over.append([jt + "rain", (i % 4) * 64, (i >> 2) * 64, 0.8])
+	for i in 80:
+		over.append([jt + "rain", 256 + (i % 8) * 64, 256 + (i >> 3) * 64, 0.55])
 	return {"id": "jungle", "title": "Jungle", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": JUNGLE_WATER[3], "foam": Color("#e2f5df"), "rain": 0.3, "map": Hub.rows(m), "objects": o,
 		"over": over}
@@ -1287,10 +1291,10 @@ const JUNGLE_PANTHER := [Color("#2a2240"), Color("#3b3358"), Color("#544c75"), C
 const JUNGLE_IRON := [Color("#5a2420"), Color("#94402a"), Color("#c8683a"), Color("#eea05a")]
 
 ## Walk gait tables (6 frames, from the sheep): leg pairs a/b step dx and lift, body bob, head bob.
-const JW_ADX := [1, 0, -1, -1, 0, 1]
-const JW_ALIFT := [0, 0, 0, 0, 1, 0]
-const JW_BDX := [-1, 0, 1, 1, 0, -1]
-const JW_BLIFT := [0, 1, 0, 0, 0, 0]
+const JW_ADX := [2, 1, -1, -2, -1, 1]
+const JW_ALIFT := [0, 0, 0, 0, 1, 1]
+const JW_BDX := [-2, -1, 1, 2, 1, -1]
+const JW_BLIFT := [0, 1, 1, 0, 0, 0]
 const JW_BOB := [0, -1, 0, 0, -1, 0]
 const JW_HBOB := [0, 0, -1, 0, 0, -1]
 
@@ -1409,7 +1413,7 @@ static func _jg_litter(sd: int) -> Image:
 ## crab holes and a few sparkles.
 static func _jg_beach(sd: int) -> Image:
 	var b := JUNGLE_BEACH
-	var im := Terrain._base(sd, [b[2], b[3], b[3], b[4]], [0.22, 0.5, 0.8], 12.0)
+	var im := Terrain._base(sd, [b[2], b[2], b[3], b[4]], [0.18, 0.42, 0.8], 12.0)
 	Terrain._scatter(im, sd + 4, 9, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 5 + h % 6
 		for i in n:
@@ -1417,19 +1421,19 @@ static func _jg_beach(sd: int) -> Image:
 			Terrain._wput(m, x + i, yy, b[2])
 			Terrain._wput(m, x + i, yy - 1, b[4]))
 	Terrain._scatter(im, sd + 7, 10, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		var k := h % 5
-		if k == 0:
-			Terrain._wput(m, x, y, P.WHITE); Terrain._wput(m, x + 1, y, JUNGLE_CORAL[3])
-			Terrain._wput(m, x - 1, y + 1, P.WHITE); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[3]); Terrain._wput(m, x + 1, y + 1, P.WHITE)
+		var k := h % 10
+		if k == 0 or k == 5:
+			Terrain._wput(m, x, y, P.WHITE); Terrain._wput(m, x + 1, y, b[2])
+			Terrain._wput(m, x - 1, y + 1, P.WHITE); Terrain._wput(m, x, y + 1, b[2]); Terrain._wput(m, x + 1, y + 1, P.WHITE)
 			Terrain._wput(m, x - 1, y + 2, b[1]); Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
 		elif k == 1:
 			Terrain._wput(m, x, y, JUNGLE_CORAL[3]); Terrain._wput(m, x - 1, y + 1, JUNGLE_CORAL[2])
 			Terrain._wput(m, x + 1, y + 1, JUNGLE_CORAL[2]); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[1])
 			Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
-		elif k == 2:
+		elif k == 2 or k == 6:
 			Terrain._wput(m, x, y, b[4]); Terrain._wput(m, x + 1, y, b[1])
 			Terrain._wput(m, x, y + 1, b[1]); Terrain._wput(m, x + 1, y + 1, b[0])
-		elif k == 3:
+		elif k == 3 or k == 7:
 			Terrain._wput(m, x, y, b[0]); Terrain._wput(m, x + 1, y, b[1]); Terrain._wput(m, x, y + 1, b[4])
 			Terrain._wput(m, x + 3, y + 1, b[2]); Terrain._wput(m, x - 2, y, b[2])
 		else:
@@ -1498,7 +1502,7 @@ static func _jg_reef(sd: int) -> Image:
 		for i in n:
 			Terrain._wput(m, x + i, y + roundi(sin(float(i + h % 7) * 0.9)), l[4]))
 	# coral heads: shadow, shaded dome, polyp dots
-	Terrain._scatter(im, sd + 8, 13, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, sd + 8, 16, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
 		var rx := 2 + h % 2
 		for dy in range(-2, 3):
 			for dx in range(-rx, rx + 1):
@@ -1881,8 +1885,8 @@ static func _jungle_ramps() -> Dictionary:
 				"JUNGLE_LAGOON": _jhex("137080 1a94a2 2cbcbc 62dcd0 b4f4ea")},
 			{"name": "deep blue", "JUNGLE_WATER": _jhex("141c46 1a2e6a 22468e 3866b0 7ea4dc"),
 				"JUNGLE_LAGOON": _jhex("1c3a82 2456a6 3478c4 5aa0dc a6d2f2")},
-			{"name": "blackwater", "JUNGLE_WATER": _jhex("1e1416 33201c 4c3020 6c4a2a a2804a"),
-				"JUNGLE_LAGOON": _jhex("3a2a1c 5a4226 7c5e30 a2823e d2b460")},
+			{"name": "blackwater", "JUNGLE_WATER": _jhex("100c10 1c1416 2c1e1a 44302a 8a6e4a"),
+				"JUNGLE_LAGOON": _jhex("2a1e18 42301e 5e4426 84663a c0a060")},
 		],
 	}
 
