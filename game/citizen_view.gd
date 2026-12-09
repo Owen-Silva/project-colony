@@ -85,7 +85,6 @@ func setup(m) -> void:
 	root.add_child(tip)
 	tip_label = Label.new()
 	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # long reasons wrap inside TIP_MAX_W
 	GameTheme.set_font(tip_label, 1)
 	tip.add_child(tip_label)
 
@@ -583,15 +582,11 @@ func building_text(b: Dictionary, own: int) -> String:
 	return "\n".join(lines)
 
 func _show_tip(text: String, sp: Vector2, what: String) -> void:
-	tip_label.text = text
+	var vp: Vector2 = main.get_viewport().get_visible_rect().size
+	tip_label.text = wrap_text(text, maxi(160, int(vp.x * TIP_MAX_W / float(maxi(1, GameTheme.ui_scale)))))
 	tip_what = what
 	_tip_sp = sp
 	tip_layer.visible = true
-	var vp: Vector2 = main.get_viewport().get_visible_rect().size
-	var longest := 0
-	for line in text.split("\n"):
-		longest = maxi(longest, PixelFont.text_width(line))
-	tip_label.custom_minimum_size = Vector2(minf(float(longest * GameTheme.ui_scale) + 2.0, vp.x * TIP_MAX_W), 0)
 	tip.reset_size()
 	var sz := tip.get_combined_minimum_size()
 	var p := sp + Vector2(14, 14)
@@ -600,6 +595,22 @@ func _show_tip(text: String, sp: Vector2, what: String) -> void:
 	if p.y + sz.y > vp.y:
 		p.y = sp.y - sz.y - 8
 	tip.position = Vector2(maxf(0.0, p.x), maxf(0.0, p.y))
+
+## Break each line at spaces so no line is wider than max_px art px (pixel font widths; no Label autowrap, whose
+## first layout pass sized the panel from a zero width).
+static func wrap_text(text: String, max_px: int) -> String:
+	var out: PackedStringArray = []
+	for line in text.split("\n"):
+		var cur := ""
+		for word in line.split(" "):
+			var next := word if cur == "" else cur + " " + word
+			if cur != "" and PixelFont.text_width(next) > max_px:
+				out.append(cur)
+				cur = "  " + word
+			else:
+				cur = next
+		out.append(cur)
+	return "\n".join(out)
 
 func _hide_tip() -> void:
 	if tip_layer != null:

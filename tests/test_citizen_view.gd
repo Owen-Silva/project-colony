@@ -176,6 +176,14 @@ func scene_test_citizen_view_crew_only_selection(t) -> void:
 	var txt: String = cv.tip_label.text
 	t.check(txt.contains("Family %d" % ViewApi.crest_of(s, pa)) and txt.contains("private citizen") and txt.contains("Doing:")
 		and txt.contains(cv.PRIVATE_HINT), "tooltip: who, which family, doing what:\n%s" % txt)
+	var tsz: Vector2 = cv.tip.get_combined_minimum_size()
+	var vps: Vector2 = m.get_viewport().get_visible_rect().size
+	var wrapped: String = cv.wrap_text("Why: " + "word ".repeat(80), 100)
+	var widest := 0
+	for ln in wrapped.split("\n"):
+		widest = maxi(widest, preload("res://ui/theme/pixel_font.gd").text_width(ln))
+	t.check(wrapped.split("\n").size() > 3 and widest <= 100, "long tooltip lines wrap (%d lines, widest %d)" % [wrapped.split("\n").size(), widest])
+	t.check(cv.tip_label.text.split("\n").size() <= 20 and tsz.x > 0.0, "tooltip wraps to a sane height (%d lines, %s; viewport %s)" % [cv.tip_label.text.split("\n").size(), tsz, vps])
 	sel._toggle(crew_id, false)
 	t.check(sel.selected.has(crew_id) and sel.ids() == [crew_id], "the crew member is selected and orderable")
 	# box over the whole screen: only the crew
