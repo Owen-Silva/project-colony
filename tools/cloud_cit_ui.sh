@@ -6,6 +6,14 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 bash tools/cloud_suite.sh | tail -40
 mkdir -p shots
+if [ -n "${CITUI_PP:-}" ]; then
+	# lane pub-priv-menus: only the public / private marks shots (citizens on at both sizes, off at 720p)
+	for run in "1280x720 on" "1920x1080 on" "1280x720 off"; do
+		set -- $run
+		$G --path . --resolution $1 --rendering-driver opengl3 -s tools/cit_ui_shots.gd --no-title --seed=424242 -- --out=shots --tag=$1 --pp=$2 2>&1 | grep -E "CITUI|SCRIPT ERROR"
+	done
+	exit 0
+fi
 for r in 1280x720 1920x1080; do
 	$G --path . --resolution $r --rendering-driver opengl3 -s tools/cit_ui_shots.gd --no-title --seed=424242 -- --out=shots --tag=$r 2>&1 | grep -E "CITUI|SCRIPT ERROR"
 done

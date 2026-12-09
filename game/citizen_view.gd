@@ -25,6 +25,12 @@ extends Node2D
 ## by a RemoteTransform2D on its building sprite (engine-side, follows the sprite with no script per frame). The
 ## world sprites (tunic material, sash, ghost, petition scroll) stay in the world and take the night tint.
 ## Wiring: game/selection_layer.gd setup() makes it (main.selection.cit_view); no main.gd lines.
+## Public / private (lane pub-priv, Owen 12-09: "an abvious thing so you can tell public stuff from private stuff the
+## government cant use"): every thing gets a mark on its front-left corner: the family's pennant (private), the
+## brass-hung public standard (public: OwnMarks.standard), a grey pennant when its family is gone. Marks scale up
+## when zoomed out (OwnershipView.mark_k, set on a zoom change only) so they read at 0.5x / 0.25x. Command mode
+## frames every footprint (game/ownership_view.gd, made only when citizens are on); every building tooltip leads
+## with who owns it (a chip + the line), and with works crew selected, why they can't work a private thing.
 
 const Defs = preload("res://sim/defs.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
@@ -34,6 +40,8 @@ const SelectionPanel = preload("res://ui/selection_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 const TPX := Defs.TILE_PX
 
 const SYNC_HZ := 4.0
@@ -45,6 +53,7 @@ const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
 const GHOST_ALPHA := 0.42
 const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
 const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
+const TIP_HEAD_MAX_W := 0.5      # ownership head row cap (chip + line), so the public line stays one line at 1280
 const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move."
 const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
 
@@ -53,7 +62,7 @@ var _sim_id := 0
 var _on := false
 var _acc := 0.0
 var _people := {}       # agent id -> {"n": AnimatedSprite2D, "crest": int, "sash": AnimatedSprite2D|null, "kind": String, "scroll": Sprite2D|null}
-var _builds := {}       # building id -> {"s": Sprite2D, "crest": int, "flag": Sprite2D, "ghost": Sprite2D|null, "scroll": Sprite2D|null}
+var _builds := {}       # building id -> {"s": Sprite2D, "crest": int (-1 public), "side": int, "flag": Sprite2D, "pin", "ghost": Sprite2D|null, "scroll": Sprite2D|null}
 var plans: Array = []   # ViewApi.plans() at the last sync (tests read it)
 var _plan_by_site := {} # site building id -> plan dict
 var _pet_by_hid := {}   # hid -> petition text
@@ -65,11 +74,19 @@ var _mk_seen := 0       # last market day whose bubbles were shown (or skipped a
 var draws := 0          # _draw calls
 var redraws := 0        # redraw requests (tests: none while nothing changes)
 
+var overlay             # lane pub-priv: game/ownership_view.gd (command-mode frames), made when citizens are on
+var mark_scales := 0     # mark rescale passes (tests: one per zoom change, none while the zoom holds)
+var _mark_zoom := -1.0
+
 var labels: CanvasLayer  # lane cit-view2: parent of this node, above the night grade (see the header)
 var _banners: Node2D     # crest banner sprites (z -1: under the tags drawn by _draw)
 var tip_layer: CanvasLayer
 var tip: PanelContainer
 var tip_label: Label
+var tip_head: HBoxContainer   # lane pub-priv: building tooltips lead with an ownership chip + line (made on first use)
+var tip_chip: TextureRect
+var tip_head_label: Label
+var _tip_box: VBoxContainer
 var tip_what := ""      # "" | "agent:<id>" | "site:<id>" | "bld:<id>" | "pet:<hid>" (tests)
 var _hover_sp := Vector2.INF
 var _hover_t := 0.0
@@ -103,10 +120,13 @@ func setup(m) -> void:
 	tip.theme_type_variation = &"GameTooltip"
 	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(tip)
+	_tip_box = VBoxContainer.new()
+	_tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip.add_child(_tip_box)
 	tip_label = Label.new()
 	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_font(tip_label, 1)
-	tip.add_child(tip_label)
+	_tip_box.add_child(tip_label)
 
 func _redraw() -> void:
 	redraws += 1
@@ -133,10 +153,17 @@ func _process(delta: float) -> void:
 		labels.visible = wr.visible
 	if texture_filter != wr.texture_filter:   # nearest at zoom >= 1, mipmaps below (main sets it on world_root)
 		texture_filter = wr.texture_filter
+	if overlay == null:
+		overlay = OwnershipView.new()
+		overlay.setup(main)
+		add_child(overlay)
 	_acc += delta
 	if _acc >= 1.0 / SYNC_HZ:
 		_acc = 0.0
 		sync_now()
+	if main.zoom != _mark_zoom:
+		_scale_marks()
+	overlay.tick()
 	if not bubbles.is_empty():
 		for b in bubbles:
 			b.t += delta
@@ -159,6 +186,8 @@ func sync_now() -> void:
 	_sync_people(sim)
 	_sync_buildings(sim)
 	_sync_market(sim)
+	if overlay != null:
+		overlay.sync(sim)
 
 func _clear_all() -> void:
 	for id in _people:
@@ -175,6 +204,9 @@ func _clear_all() -> void:
 	_on = false
 	_sim_id = 0
 	_tag_sum = Vector3.INF
+	_mark_zoom = -1.0
+	if overlay != null:
+		overlay.clear()
 	_hide_tip()
 	_redraw()
 
@@ -313,33 +345,45 @@ func _sync_buildings(sim) -> void:
 		var own := int(b.get("own", 0))
 		var rec = _builds.get(b.id)
 		var e = bl.get(b.id)
-		if own == 0 or e == null or e.s == null:
+		if e == null or e.s == null or (own == 0 and OwnershipView.NO_MARK.has(String(b.kind))):
 			if rec != null:
 				_drop_build(rec)
 				_builds.erase(b.id)
 			continue
-		var cr := ViewApi.crest(sim, own)
+		var cr := -1 if own == 0 else ViewApi.crest(sim, own)   # -1 public, 0 its family is gone
 		if rec == null or rec.s != e.s or rec.crest != cr:
 			if rec != null:
 				_drop_build(rec)
-			rec = {"s": e.s, "crest": cr, "flag": null, "pin": null, "ghost": null, "scroll": null}
+			rec = {"s": e.s, "crest": cr, "side": maxi(int(b.w), int(b.h)), "flag": null, "pin": null,
+				"ghost": null, "scroll": null}
 			_builds[b.id] = rec
+			var f := Sprite2D.new()
+			var pin := RemoteTransform2D.new()    # places the mark at the building's front-left corner
 			if cr > 0:
-				var f := Sprite2D.new()
 				f.name = "CrestBanner"
 				f.texture = CitArt.banner(cr)
-				f.centered = false
 				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
-				_banners.add_child(f)
-				var pin := RemoteTransform2D.new()    # places the banner at the building's front-left corner
 				pin.name = "CrestPin"
-				pin.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
-				pin.update_rotation = false
-				pin.update_scale = false
-				e.s.add_child(pin)
-				pin.remote_path = pin.get_path_to(f)
-				rec.flag = f
-				rec.pin = pin
+			elif cr == 0:
+				f.name = "VacantBanner"
+				f.texture = OwnMarks.vacant_banner()
+				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
+				pin.name = "VacantPin"
+			else:
+				f.name = "PublicStandard"
+				f.texture = OwnMarks.standard()
+				f.offset = -Vector2(OwnMarks.STANDARD_ORIGIN)
+				pin.name = "StandardPin"
+			f.centered = false
+			_mark_scale(f, rec.side)
+			_banners.add_child(f)
+			pin.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
+			pin.update_rotation = false
+			pin.update_scale = false
+			e.s.add_child(pin)
+			pin.remote_path = pin.get_path_to(f)
+			rec.flag = f
+			rec.pin = pin
 		var plan = _plan_by_site.get(int(b.id))
 		var want_ghost: bool = plan != null and not b.done
 		if want_ghost and rec.ghost == null:
@@ -364,6 +408,22 @@ func _sync_buildings(sim) -> void:
 		if not is_instance_valid(r.s) or c.building(id) == null:
 			_drop_build(r)
 			_builds.erase(id)
+
+## Zoomed out, a mark grows (OwnershipView.mark_k) so it still reads; crisp while it lands on whole screen pixels.
+func _mark_scale(f: Sprite2D, side: int) -> void:
+	var z: float = main.zoom
+	var k := OwnershipView.mark_k(z, side)
+	f.scale = Vector2(k, k)
+	f.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if z * k >= 0.99 else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+## A zoom change only (not a frame): every mark's scale.
+func _scale_marks() -> void:
+	_mark_zoom = main.zoom
+	mark_scales += 1
+	for id in _builds:
+		var r = _builds[id]
+		if r.flag != null and is_instance_valid(r.flag):
+			_mark_scale(r.flag, int(r.side))
 
 func _drop_build(rec: Dictionary) -> void:
 	for k in ["flag", "pin", "ghost", "scroll"]:
@@ -535,9 +595,11 @@ func _hover(delta: float) -> void:
 		return
 	var hit := hover_at(sp)
 	if not hit.is_empty():
-		_show_tip(hit.text, sp, hit.what)
+		_show_tip(hit.text, sp, hit.what, int(hit.get("own", -2)))
 
-## What a tooltip at screen point sp would show: {"what", "text"} or {} (tests call it directly).
+## What a tooltip at screen point sp would show: {"what", "text"} or {} (tests call it directly). A building or
+## site (public too, lane pub-priv) adds "own" (OwnershipView.code: -1 public, n family n, 0 its family is gone) and
+## its text leads with the ownership line (the tooltip's chip row).
 func hover_at(sp: Vector2) -> Dictionary:
 	if not _on or main.sim == null:
 		return {}
@@ -548,14 +610,19 @@ func hover_at(sp: Vector2) -> Dictionary:
 		if a != null and ViewApi.hid_of(a) != 0:
 			return {"what": "agent:%d" % id, "text": citizen_text(a)}
 	var bid: int = main.building_at(main.screen_to_tile(sp))
-	if bid != 0:
-		var b = sim.colony.building(bid)
-		var own := int(b.get("own", 0)) if b != null else 0
-		if own != 0:
-			if _plan_by_site.has(bid):
-				return {"what": "site:%d" % bid, "text": plan_text(_plan_by_site[bid])}
-			return {"what": "bld:%d" % bid, "text": building_text(b, own)}
-	return {}
+	var b = sim.colony.building(bid) if bid != 0 else null
+	if b == null:
+		return {}
+	var own := int(b.get("own", 0))
+	var k := OwnershipView.code(sim, b)
+	var lines: Array = [OwnershipView.own_line(sim, b)]
+	if k >= 0 and main.selection != null and main.selection.has_selection():
+		lines.append(OwnershipView.crew_line(sim, b))      # works crew selected: why they can't go there
+	if own != 0 and _plan_by_site.has(bid):
+		lines.append(plan_text(_plan_by_site[bid]))
+		return {"what": "site:%d" % bid, "own": k, "text": "\n".join(lines)}
+	lines.append(building_text(b, own))
+	return {"what": "bld:%d" % bid, "own": k, "text": "\n".join(lines)}
 
 func citizen_text(a: Dictionary) -> String:
 	var sim = main.sim
@@ -610,18 +677,32 @@ func plan_text(p: Dictionary) -> String:
 
 func building_text(b: Dictionary, own: int) -> String:
 	var sim = main.sim
+	if own == 0:   # lane pub-priv: public things too (their name, as the colony HUD)
+		return String(Defs.bdef(b.kind).name) + ("" if b.done else " (construction site)")
 	var cr := ViewApi.crest(sim, own)
-	var lines: Array = ["Family %d's %s%s" % [cr, b.kind, "" if b.done else " (site)"]]
-	if ViewApi.home_of(sim, own) == int(b.id):
+	var who := "Family %d's" % cr if cr > 0 else "A gone family's"
+	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]
+	if cr > 0 and ViewApi.home_of(sim, own) == int(b.id):
 		lines[0] += ", their home"
 	var pet := ViewApi.petition_of(sim, own)
 	if pet != "":
 		lines.append("Asks the government for " + pet)
 	return "\n".join(lines)
 
-func _show_tip(text: String, sp: Vector2, what: String) -> void:
+## head (lane pub-priv): -2 = plain; else OwnershipView.code of a building: its first line goes on a head row with
+## the public / family chip, in brass or the family's colour.
+func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 	var vp: Vector2 = main.get_viewport().get_visible_rect().size
-	tip_label.text = wrap_text(text, maxi(160, int(vp.x * TIP_MAX_W / float(maxi(1, GameTheme.ui_scale)))))
+	var max_px := maxi(160, int(vp.x * TIP_MAX_W / float(maxi(1, GameTheme.ui_scale))))
+	if head != -2:
+		var cut := text.find("\n")
+		var head_px := maxi(max_px, int(vp.x * TIP_HEAD_MAX_W / float(maxi(1, GameTheme.ui_scale))))
+		_tip_head(head, wrap_text(text if cut < 0 else text.substr(0, cut), head_px - OwnMarks.CHIP_SIZE.x - 4))
+		text = "" if cut < 0 else text.substr(cut + 1)
+	elif tip_head != null:
+		tip_head.visible = false
+	tip_label.visible = text != ""
+	tip_label.text = wrap_text(text, max_px)
 	tip_what = what
 	_tip_sp = sp
 	tip_layer.visible = true
@@ -633,6 +714,32 @@ func _show_tip(text: String, sp: Vector2, what: String) -> void:
 	if p.y + sz.y > vp.y:
 		p.y = sp.y - sz.y - 8
 	tip.position = Vector2(maxf(0.0, p.x), maxf(0.0, p.y))
+
+func _tip_head(code: int, line: String) -> void:
+	if tip_head == null:
+		tip_head = HBoxContainer.new()
+		tip_head.name = "OwnHead"
+		tip_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tip_chip = TextureRect.new()
+		tip_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tip_chip.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tip_chip.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tip_chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tip_chip.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		tip_head.add_child(tip_chip)
+		tip_head_label = Label.new()
+		tip_head_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_font(tip_head_label, 1)
+		tip_head.add_child(tip_head_label)
+		_tip_box.add_child(tip_head)
+		_tip_box.move_child(tip_head, 0)
+	tip_head.visible = true
+	GameTheme.set_min(tip_chip, Vector2(OwnMarks.CHIP_SIZE))
+	tip_chip.texture = OwnMarks.public_chip() if code < 0 else OwnMarks.family_chip(maxi(code, 0))
+	# on the tooltip's parchment: dark brass / the crest darkened (shots 12-09: the light tones washed out)
+	var col: Color = OwnMarks.PUBLIC_TEXT if code < 0 else (CitArt.color(code).darkened(0.55) if code > 0 else P.STONE[1])
+	tip_head_label.add_theme_color_override("font_color", col)
+	tip_head_label.text = line
 
 ## Break each line at spaces so no line is wider than max_px art px (pixel font widths; no Label autowrap, whose
 ## first layout pass sized the panel from a zero width).

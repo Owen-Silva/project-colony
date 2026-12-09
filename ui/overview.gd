@@ -2,12 +2,21 @@ extends CanvasLayer
 ## Colony overview (Tab toggles; main calls open/close/refresh). Read-only: people, stock vs capacity,
 ## food and productivity, buildings by kind (built, sites, workers/cap), day and time, difficulty and the
 ## creatures around. Never writes the sim.
+## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods, and
+## the government (Take, builders, traders) only ever gets the public share (Colony.withdraw). So each Stock row shows
+## the public share, a crest Family cell after it shows the families' share (crest red, blank at 0, FAMILY_TIP), and a
+## Public / Family key sits under the Stock head: the storage screen's look (ui/storage_screen.gd). "Stored" stays the
+## total (capacity is the depot's room, both shares fill it) and "Food" stays the total (families eat their own food
+## first, the public food only as rations: all of it feeds people). Made the first time citizens are on; with citizens
+## off the screen is as before (no extra nodes).
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const StorageScreen = preload("res://ui/storage_screen.gd")   # KEY_PUBLIC / KEY_FAMILY / FAMILY_TIP: one wording
 
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
@@ -26,6 +35,10 @@ var body: ScrollContainer        # the card row: all of it when it fits above th
 var _cards: Control
 var _fit_key := ""
 var _open := false
+var _stock_box: VBoxContainer     # the Stock card's column (the citizens key goes under its head)
+var _cit_on := false              # lane pub-priv-stock: citizens on in the shown sim (public counts, family cells, key)
+var cit_key: Control              # the Public / Family key under the Stock head (made on first citizens on)
+var fam_cells: Array = []         # per resource: the families' share cell (chip + count) after the stock count
 
 func _init() -> void:
 	layer = 8
@@ -92,6 +105,7 @@ func _init() -> void:
 	GameTheme.set_sep(mid, 6)
 	cards.add_child(mid)
 	var stock := _card(mid, "Stock")
+	_stock_box = stock
 	var sg := GridContainer.new()          # two resources per row; empty ones hidden (basics always show)
 	sg.columns = 2
 	sg.add_theme_constant_override("h_separation", 16)
@@ -169,9 +183,17 @@ func refresh(sim) -> void:
 	_put("Downed", str(down), WARN if down > 0 else Color.WHITE)
 	var stored := int(c.stock_total())
 	var cap := int(c.capacity())
+	_apply_cit(sim)
 	for r in Defs.RES_COUNT:
 		var n := int(c.stock[r])
-		(_stock[r] as Label).text = str(n)
+		var t := n                             # all of it, or the public share with citizens
+		if _cit_on:
+			t = clampi(UiApi.cit(sim).public_stock(r), 0, n)
+			var fl := (fam_cells[r] as Control).get_node("Word") as Label
+			if fl.text != str(n - t):
+				fl.text = str(n - t)
+			(fam_cells[r] as Control).modulate.a = 1.0 if n > t else 0.0   # blank at 0 (keeps the row's width)
+		(_stock[r] as Label).text = str(t)
 		(_stock[r] as Label).get_parent().visible = n > 0 or r < 4
 	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
@@ -193,6 +215,39 @@ func refresh(sim) -> void:
 	_put("Speed", ("%dx" % int(sim.speed)) + ("  (paused)" if bool(sim.paused) else ""))
 	_fill_buildings(c)
 	_fit()
+
+## Lane pub-priv-stock: citizens on / off for the shown sim changed: the key and the family cells follow (a bool
+## compare otherwise; refresh() calls it). The nodes are made the first time citizens are on.
+func _apply_cit(sim) -> void:
+	var on := UiApi.on(sim)
+	if on == _cit_on:
+		return
+	_cit_on = on
+	if on and cit_key == null:
+		_make_cit_marks()
+	if cit_key != null:
+		cit_key.visible = on
+		for fc in fam_cells:
+			(fc as Control).visible = on
+	_fit_key = ""
+
+func _make_cit_marks() -> void:
+	var key := HBoxContainer.new()
+	key.name = "CitKey"
+	GameTheme.set_sep(key, 6)
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_child(Inventory.own_key(true, StorageScreen.KEY_PUBLIC))
+	key.add_child(Inventory.own_key(false, StorageScreen.KEY_FAMILY))
+	_stock_box.add_child(key)
+	_stock_box.move_child(key, 1)          # under the Stock head
+	cit_key = key
+	for r in Defs.RES_COUNT:
+		var fc := Inventory.own_key(false, "0")
+		fc.name = "Family_" + String(Defs.RES_IDS[r])
+		fc.mouse_filter = Control.MOUSE_FILTER_PASS
+		fc.tooltip_text = StorageScreen.FAMILY_TIP
+		(_stock[r] as Label).get_parent().add_child(fc)    # after the count, in the row
+		fam_cells.append(fc)
 
 ## kind -> [built, sites, workers, worker cap] for every kind present.
 static func building_counts(colony) -> Dictionary:

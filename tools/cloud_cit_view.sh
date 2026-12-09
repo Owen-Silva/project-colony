@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lane cit-view, one cloud run (cloudtest, Linux + xvfb + llvmpipe): full suite (tools/cloud_suite.sh), then the citizens
 # view screenshots (tools/cit_view_shots.gd: crests, crew sash, intent ghost + tag, tooltip, market bubbles, 0.5x
-# command view; day and night) at 1280x720 and 1920x1080 into shots/.
+# command view; lane pub-priv: public standards vs family pennants at 2x, command-mode frames at 0.5x, 0.25x, and
+# tooltips led by who owns it; day and night) at 1280x720 and 1920x1080 into shots/.
 # cloudtest --committed --display --timeout 40 --artifacts "shots/*.png" --artifacts "suite_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_cit_view.sh"
 # SHOTS_ONLY=1: skip the suite.
 set -u

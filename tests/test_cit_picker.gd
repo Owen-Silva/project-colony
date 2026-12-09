@@ -1,8 +1,9 @@
 extends RefCounted
 ## Lane cit-ui-picker: the two build pickers (E's ui/inventory.gd and Build mode's ui/build_dock.gd) under citizens.
-## Off: no note, no "Families" tags, tooltips as before. On: a note says the player places public works, tiles / rows of
-## the kinds families build themselves (UiApi.kind_role "private") carry a "Families" tag and stay pickable, public
-## kinds are untagged, every tooltip says who builds the kind, and E's picker still fits unscrolled at 720p / 1080p.
+## Off: no note, no chips, no key, no new nodes at all, tooltips as before. On (lane pub-priv's marks, own_marks.gd): a
+## note says the player places public works, a Public / Family chip key shows, tiles / rows of the kinds families build
+## (UiApi.kind_role "private" or "dual") carry the crest Family chip and stay pickable, public kinds are unmarked,
+## every tooltip says who builds the kind, and E's picker still fits unscrolled at 720p / 1080p.
 
 const Sim = preload("res://sim/sim.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -11,6 +12,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
 
 const SEED := 4242
 
@@ -36,13 +38,21 @@ static func _kind(s, ids, role: String) -> String:
 
 ## Every glyph of the new text exists in the pixel font (no tofu).
 func test_cit_picker_text_glyphs(t) -> void:
-	var texts: Array = [Inventory.CIT_NOTE, "Families"]
+	var texts: Array = [Inventory.CIT_NOTE, "Families", BuildDock.KEY_PUBLIC, BuildDock.KEY_FAMILY,
+		OwnMarks.PUBLIC_WORD, OwnMarks.FAMILY_WORD]
 	texts.append_array(Inventory.CIT_TIP.values())
 	for s: String in texts:
 		for ch in s:
 			t.check(ch == "\n" or PixelFont.GLYPHS.has(ch) or PixelFont.EXTRA.has(ch), "glyph '%s' missing (%s)" % [ch, s])
-	var tex := Inventory.families_tag()
-	t.check(tex != null and tex.get_width() == PixelFont.text_width("Families") + 4, "Families tag texture %s" % tex)
+	for pub in [true, false]:
+		var c: TextureRect = Inventory.own_chip(pub)
+		t.check(c.texture != null and Vector2i(c.texture.get_size()) == OwnMarks.CHIP_SIZE, "chip %s texture %s" % [pub, c.texture])
+		c.free()
+		var k: HBoxContainer = Inventory.own_key(pub)
+		var w := (k.get_node("Word") as Label)
+		t.check(w.text == (OwnMarks.PUBLIC_WORD if pub else OwnMarks.FAMILY_WORD), "key word %s" % w.text)
+		t.check(w.get_theme_color("font_color") == (OwnMarks.PUBLIC_TEXT if pub else OwnMarks.FAMILY_TEXT), "key colour %s" % pub)
+		k.free()
 
 func scene_test_cit_picker_off_unchanged(t) -> void:
 	Sim.citizens_new_worlds = false
@@ -52,6 +62,9 @@ func scene_test_cit_picker_off_unchanged(t) -> void:
 	t.root.add_child(inv)
 	inv.open(s)
 	t.check(not inv.cit_on() and not inv._cit_note.visible, "off: E's picker shows no citizens note")
+	t.check(inv._cit_key == null and inv._cit_tags.is_empty(), "off: E's picker made no key or chips")
+	t.check(inv.find_child("CitKey", true, false) == null and inv.find_child("FamiliesTag", true, false) == null,
+		"off: no citizens nodes in E's picker")
 	var shown := 0
 	for id in inv._cit_tags:
 		shown += 1 if (inv._cit_tags[id] as Control).visible else 0
@@ -66,6 +79,8 @@ func scene_test_cit_picker_off_unchanged(t) -> void:
 	t.root.add_child(dock)
 	dock.refresh(s)
 	t.check(not dock.cit_on() and not dock._cit_note.visible, "off: the dock shows no citizens note")
+	t.check(dock._cit_note.get_child_count() == 0 and dock._cit_tags.is_empty()
+		and dock.find_child("FamiliesTag", true, false) == null, "off: the dock made no key or chips")
 	shown = 0
 	for id in dock._cit_tags:
 		shown += 1 if (dock._cit_tags[id] as Control).visible else 0
@@ -85,11 +100,13 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	t.root.add_child(inv)
 	inv.open(s)
 	t.check(inv.cit_on() and inv._cit_note.visible and inv._cit_note.text == Inventory.CIT_NOTE, "on: E's picker shows the note")
+	t.check(inv._cit_key != null and inv._cit_key.visible and inv._cit_key.get_parent() == inv._head
+		and inv._cit_key.get_index() == 1, "on: the Public / Family key sits after the title")
 	var n_priv := 0
 	for id in inv.tiles:
-		var priv := UiApi.kind_role(String(id)) == "private"
+		var priv := Inventory.families_build(String(id))
 		var tag: Control = inv._cit_tags.get(id, null)
-		t.check((tag != null and tag.visible) == priv, "on: %s tagged %s, private %s" % [id, tag != null and tag.visible, priv])
+		t.check((tag != null and tag.visible) == priv, "on: %s chip %s, families build %s" % [id, tag != null and tag.visible, priv])
 		if priv:
 			n_priv += 1
 			t.check(inv.is_locked(String(id)) == (Contract.locked_text(s, String(id)) != ""), "on: the tag changed %s's lock" % id)
@@ -103,16 +120,17 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	t.check(got == [priv_id], "on: private %s still pickable (%s)" % [priv_id, got])
 	t.check((inv._tile_bodies[priv_id] as Control).modulate == Color.WHITE, "on: private tile not dimmed like a lock")
 	inv._hover(priv_id, inv.tiles[priv_id])
-	t.check(inv._tip_cit.visible and inv._tip_cit.text.begins_with("Families build these themselves."), "on: private tooltip: %s" % inv._tip_cit.text)
+	t.check(inv._tip_cit.visible and inv._tip_cit.text.begins_with("Families build these for themselves:"), "on: private tooltip: %s" % inv._tip_cit.text)
 	inv._hover(pub_id, inv.tiles[pub_id])
 	t.check(inv._tip_cit.text.begins_with("Public work:"), "on: public tooltip: %s" % inv._tip_cit.text)
 	t.check(not inv._cit_tags.has(pub_id), "on: public %s has no tag" % pub_id)
 	if inv.tiles.has("mine"):
 		inv._hover("mine", inv.tiles["mine"])
 		t.check(inv._tip_cit.text.begins_with("Families build these too"), "on: dual tooltip: %s" % inv._tip_cit.text)
+		t.check(inv._cit_tags.has("mine"), "on: dual mine carries the Family chip")
 	inv.refresh(_sim(false))                 # another world without citizens: everything back off
-	t.check(not inv._cit_note.visible and not (inv._cit_tags[priv_id] as Control).visible and not inv._tip_cit.visible,
-		"off again: note, tag and tooltip line hidden")
+	t.check(not inv._cit_note.visible and not (inv._cit_tags[priv_id] as Control).visible and not inv._tip_cit.visible
+		and not inv._cit_key.visible, "off again: note, key, chip and tooltip line hidden")
 	inv.close()
 	t.root.remove_child(inv)
 	inv.free()
@@ -120,24 +138,24 @@ func scene_test_cit_picker_on_marks(t) -> void:
 	var dock = BuildDock.new()
 	t.root.add_child(dock)
 	dock.refresh(s)
-	t.check(dock.cit_on() and dock._cit_note.visible, "on: the dock shows the note")
+	t.check(dock.cit_on() and dock._cit_note.visible and dock._cit_note.get_child_count() == 2, "on: the dock shows the key")
 	for id in dock.rows:
-		var priv := UiApi.kind_role(String(id)) == "private"
+		var priv := Inventory.families_build(String(id))
 		var tag: Control = dock._cit_tags.get(id, null)
-		t.check((tag != null and tag.visible) == priv, "on: dock row %s tagged %s, private %s" % [id, tag != null and tag.visible, priv])
+		t.check((tag != null and tag.visible) == priv, "on: dock row %s chip %s, families build %s" % [id, tag != null and tag.visible, priv])
 	var dgot: Array = []
 	dock.picked.connect(func(id: String) -> void: dgot.append(id))
 	dock.pick(priv_id)
 	t.check(dgot == [priv_id], "on: dock private %s still pickable (%s)" % [priv_id, dgot])
-	t.check(String(dock.rows[priv_id].tooltip_text).contains("Yours would be state-owned"), "on: dock private tooltip")
-	t.check(String(dock.rows[pub_id].tooltip_text).contains("Public work: built by the works crew"), "on: dock public tooltip")
+	t.check(String(dock.rows[priv_id].tooltip_text).contains("Yours would be public"), "on: dock private tooltip")
+	t.check(String(dock.rows[pub_id].tooltip_text).contains("Public work: the government's"), "on: dock public tooltip")
 	t.check(not dock._cit_tags.has(pub_id), "on: dock public %s has no tag" % pub_id)
 	var k := GameTheme.ui_scale
 	t.check(dock._cit_note.get_combined_minimum_size().x <= (dock.rows[pub_id] as Control).get_combined_minimum_size().x + 1,
 		"on: the dock note (%s) is wider than a row" % dock._cit_note.get_combined_minimum_size().x)
 	dock.refresh(_sim(false))
 	t.check(not dock._cit_note.visible and not (dock._cit_tags[priv_id] as Control).visible
-		and not String(dock.rows[priv_id].tooltip_text).contains("state-owned"), "off again: the dock is back to plain (k %d)" % k)
+		and not String(dock.rows[priv_id].tooltip_text).contains("Yours would be"), "off again: the dock is back to plain (k %d)" % k)
 	t.root.remove_child(dock)
 	dock.free()
 	Sim.citizens_new_worlds = false

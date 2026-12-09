@@ -9,10 +9,12 @@ extends PanelContainer
 ## Names and costs never clip: a line longer than the text column wraps (wrap_art), so every row shows its full cost
 ## at any ui scale (the column is in art px).
 ## Lock states are recomputed on refresh() when the researched count changes, never per frame.
-## Citizens (lane cit-ui, a world with sim.colony.cit): a note under the title says the player places public works;
-## rows of the kinds families build themselves (UiApi.kind_role "private") get the picker's parchment "Families" tag
-## under their cost (they stay pickable: placed by the player they are state-owned public works) and every tooltip
-## says who builds the kind. Shown / hidden only when the on/off state of the refreshed sim changes (a cached bool).
+## Citizens (lane cit-ui, a world with sim.colony.cit; lane pub-priv: the own_marks.gd chips): a key under the title
+## (the brass Public chip: everything the player places; the crest Family chip: the kinds families build themselves),
+## and rows of those kinds (UiApi.kind_role "private" or "dual") get the crest chip and "Families" under their cost
+## (they stay pickable: placed by the player they are public works); every tooltip says who builds the kind. The key
+## and chips are made the first time citizens are on (never with citizens off) and shown / hidden only when the on/off
+## state of the refreshed sim changes (a cached bool).
 ## Never writes the sim. Sized and placed by game/build_mode.gd (_layout): below the planet card, above the menu bar.
 
 signal picked(id: String)
@@ -23,6 +25,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Inventory = preload("res://ui/inventory.gd")   # its static icon() (the same building icons as the picker)
 const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missing / short colour on parchment
+const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
 
@@ -31,6 +34,8 @@ const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
 const COST_TEXT := Color("#4a3b2c")
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.55)
 const SHORT_TINT := Color(1, 1, 1, 0.72)   # a row the colony can't pay for yet (the cost line turns WARN red)
+const KEY_PUBLIC := "Public: everything you place"     # lane pub-priv: the key's two lines (own_marks words first)
+const KEY_FAMILY := "Family: families build these for themselves"
 const TEXT_W_MIN := 84               # art px for the name / cost column (longer names / costs wrap: wrap_art)
 const TEXT_W_MAX := 124
 const ICON := 16                     # art px
@@ -51,8 +56,8 @@ var _tech_n := -1
 var _text_w := TEXT_W_MIN
 var _k := 0                          # ui scale the row boxes were styled for
 var _cit_on := false                 # citizens on in the refreshed sim (the note, tags and tooltip lines follow it)
-var _cit_note: Label                 # under the title (hidden with citizens off)
-var _cit_tags := {}                  # id -> its row's "Families" tag (private kinds only)
+var _cit_note: VBoxContainer         # under the title: the Public / Family key (filled on first citizens on; hidden off)
+var _cit_tags := {}                  # id -> its row's crest chip + "Families" (family-built kinds; made on first on)
 
 func _init() -> void:
 	name = "BuildDock"
@@ -67,10 +72,9 @@ func _init() -> void:
 	GameTheme.set_font(title, 2)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(title)
-	_cit_note = Label.new()
+	_cit_note = VBoxContainer.new()
 	_cit_note.name = "CitNote"
-	GameTheme.set_font(_cit_note, 1)
-	_cit_note.add_theme_color_override("font_color", HEADING)
+	GameTheme.set_sep(_cit_note, 1)
 	_cit_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cit_note.visible = false
 	col.add_child(_cit_note)
@@ -114,8 +118,6 @@ func _build_rows() -> void:
 		list.add_child(h)
 		for e in by_cat[c]:
 			list.add_child(_make_row(e))
-	# the note no wider than a row (Slot margins 4 + icon 16 + gap 3 + text column + 4): it never widens the dock
-	_cit_note.text = wrap_art(Inventory.CIT_NOTE, _text_w + ICON + 3 + 8 - 2)
 
 func _make_row(e: Dictionary) -> Control:
 	var id := String(e.id)
@@ -159,19 +161,6 @@ func _make_row(e: Dictionary) -> Control:
 	cost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(cost)
 	_costs[id] = cost
-	if UiApi.kind_role(id) == "private":     # under the cost: "Families" (citizens on only; the row stays pickable)
-		var tag := TextureRect.new()
-		tag.name = "FamiliesTag"
-		tag.texture = Inventory.families_tag()
-		tag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		GameTheme.set_min(tag, Vector2(tag.texture.get_size()))
-		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tag.visible = false
-		v.add_child(tag)
-		_cit_tags[id] = tag
 	_tips[id] = "%s\n%s" % [String(e.get("name", id)), _cost_text[id]]
 	if e.has("desc"):
 		_descs[id] = String(e.desc)
@@ -219,6 +208,8 @@ func refresh(sim) -> void:
 	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip
 		_cit_on = on
 		all = true
+		if on and _cit_note.get_child_count() == 0:
+			_make_cit_marks()
 		_cit_note.visible = on
 		for id in _cit_tags:
 			(_cit_tags[id] as Control).visible = on
@@ -261,6 +252,23 @@ func _restate(id: String) -> void:
 ## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
 func _tip(id: String) -> String:
 	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
+
+## Lane pub-priv: the key under the title (a chip and a line each, no wider than a row: Slot margins 4 + icon 16 + gap
+## 3 + text column + 4, so it never widens the dock) and the crest chip + "Families" under the cost of every
+## family-built kind's row.
+func _make_cit_marks() -> void:
+	var kw := _text_w + ICON + 3 + 8 - 2 - OwnMarks.CHIP_SIZE.x - 2
+	for pub in [true, false]:
+		var k := Inventory.own_key(pub, wrap_art(KEY_PUBLIC if pub else KEY_FAMILY, kw))
+		_cit_note.add_child(k)
+	for id in rows:
+		if not Inventory.families_build(String(id)):
+			continue
+		var tag := Inventory.own_key(false, "Families")
+		tag.name = "FamiliesTag"
+		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		(_costs[id] as Control).get_parent().add_child(tag)
+		_cit_tags[id] = tag
 
 ## Citizens on in the refreshed sim?
 func cit_on() -> bool:
