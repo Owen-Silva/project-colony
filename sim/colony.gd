@@ -124,6 +124,14 @@ var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Path
 ## `_still`). Before perf5, every building change cleared the whole memo, so the next worker of every gatherer
 ## re-flooded its range (2-4 ms steps) and the place command's own site was cold whenever another building went down
 ## first.
+## MP-CORE perf: `_still` and the memo stamps read only these two members, never `world.chg` / `world.chg_base`: they
+## run for every memo hit, and a member read costs a fraction of a read through `world` (main read members here too).
+## `_chg` IS world.chg (the same Array object: world.chg is never reassigned, `_note_change` trims it in place), so
+## every colony sees every append. `_chg_base` mirrors world.chg_base: every change of it goes through _set_chg_base,
+## which sets the world's, this colony's and every colony in `others`'. sync_chg (colony _init, Sim._wire_others)
+## takes both from the world again.
+var _chg: Array = []
+var _chg_base := 0
 static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
                                   # recomputed from scratch and compared (reach_stats[3] counts mismatches)
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
@@ -146,6 +154,21 @@ const _N4Y := [0, 0, 1, -1]
 func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	world = p_world
 	rng = p_rng
+	sync_chg()
+
+## MP-CORE: the change-log mirrors (`_chg`, `_chg_base`) from the world again (colony _init, Sim._wire_others).
+func sync_chg() -> void:
+	if world == null:
+		return
+	_chg = world.chg
+	_chg_base = world.chg_base
+
+## MP-CORE: world.chg_base and its mirror on this colony and every colony in `others` (the only writer of it).
+func _set_chg_base(v: int) -> void:
+	world.chg_base = v
+	_chg_base = v
+	for o in others:
+		o._chg_base = v
 
 ## Lands the colony next to the hero: a supply crate (first storage) and the colonists.
 func land(hero: Vector2i) -> void:
@@ -621,7 +644,7 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	if e == null:
 		reach_stats[2] += 1
 	var got := _cut_off_calc(x, y, size)
-	_reach_memo[key] = [got[0], world.chg_base + world.chg.size(), world.pass_ver, got[1], Rect2i(x - 1, y - 1, size.x + 2, size.y + 2)]
+	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1], Rect2i(x - 1, y - 1, size.x + 2, size.y + 2)]
 	return got[0]
 
 ## [cut off?, the region (tiles) Pathfind.connected floods for it (size 0: the answer reads no ground)].
@@ -822,7 +845,7 @@ func _gather_reach(kind: String, x: int, y: int, radius: int = -1) -> PackedByte
 					_reach_area_memo.clear()
 				_reach_area_memo[key] = [sig, starts, out]
 	# [answer, change no., pass_ver, region (tiles), the building and its ring, the range, volatile]
-	_reach_memo[key] = [out, world.chg_base + world.chg.size(), world.pass_ver, reg, Rect2i(xm - 1, y - 1, sz.x + 2, sz.y + 2), rect,
+	_reach_memo[key] = [out, _chg_base + _chg.size(), world.pass_ver, reg, Rect2i(xm - 1, y - 1, sz.x + 2, sz.y + 2), rect,
 		rect.position.y < 1]
 	return out
 
@@ -851,7 +874,7 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 	var got := _enclosed_calc(x, y, size)
 	if reach_verify and _enclosed_calc_ref(x, y, size) != got:
 		_verify_fail("_enclosed_calc", Vector2i(x, y))
-	_reach_memo[key] = [got[0], world.chg_base + world.chg.size(), world.pass_ver, got[1]]
+	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1]]
 	return got[0]
 
 ## [enclosed?, the box of every tile whose passability it read (x from `x`, may run past the seam)].
@@ -1050,8 +1073,8 @@ func _enclosed_calc_ref(x: int, y: int, size: Vector2i) -> Array:
 ## answer as judging it when it was logged, because a change of this colony's crate after the entry's stamp is itself
 ## a logged crate change that fails kinds 1 and 2 anyway, and kind 0 never reads the flag.
 func _still(e: Array, kind: int) -> bool:
-	var chg: Array = world.chg
-	var base: int = world.chg_base
+	var chg: Array = _chg            # the colony's own mirrors (see `_chg` above): the world's log, read fast
+	var base: int = _chg_base
 	var now := base + chg.size()
 	var seq: int = e[1]
 	if seq == now:
@@ -1119,10 +1142,13 @@ func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
 	var crate := not is_same(crate0, crate1)
 	if not crate and crate1 != null:
 		crate = _hits(Rect2i(int(crate1.x) - 1, int(crate1.y) - 1, int(crate1.w) + 2, int(crate1.h) + 2), x, y, w, h)
-	world.chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate, pid])
-	if world.chg.size() > 256:
-		world.chg = world.chg.slice(128)
-		world.chg_base += 128
+	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate, pid])
+	var n := _chg.size()
+	if n > 256:   # the same contents as world.chg.slice(128), in place (every colony's `_chg` is this object)
+		for i in range(128, n):
+			_chg[i - 128] = _chg[i]
+		_chg.resize(n - 128)
+		_set_chg_base(_chg_base + 128)
 
 ## MP-CORE: true if footprint (x, y, w, h) (x on the map) touches this colony's crate ring (the flood goal / start of
 ## `_enclosed` and `_cut_off`): `_note_change`'s crate test, for a change another colony logged.
@@ -2981,8 +3007,8 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	_beds_tick = -1
 	_reach_memo.clear()
 	if keep_blocked:
-		world.chg_base += world.chg.size() + 1     # every stamp the other colonies hold is now stale (recomputed)
-	world.chg.clear()                          # today's reset (the change number base kept)
+		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
+	_chg.clear()                                 # today's reset (the change number base kept; in place, the world's)
 	_by_id.clear()
 	if not keep_blocked:
 		world.blocked.clear()

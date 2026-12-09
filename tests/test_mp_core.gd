@@ -106,7 +106,7 @@ static func _spot(s, kind: String, near: Vector2i, salt: int, pid: int) -> Vecto
 		for i in 16:
 			var a := (i + salt) % 16
 			var p := near + Vector2i(r * [1, 1, 0, -1, -1, -1, 0, 1][a % 8] + (a / 8), r * [0, 1, 1, 1, 0, -1, -1, -1][a % 8])
-			if s.placement_error(kind, posmod(p.x, Defs.WORLD_W), p.y, pid) == "":
+			if s.placement_error_for(kind, posmod(p.x, Defs.WORLD_W), p.y, pid) == "":
 				return Vector2i(posmod(p.x, Defs.WORLD_W), p.y)
 	return Vector2i(-1, -1)
 
@@ -162,7 +162,7 @@ class Bot extends RefCounted:
 				var a := (i + salt) % 16
 				var p := near + Vector2i(r * [1, 1, 0, -1, -1, -1, 0, 1][a % 8] + (a / 8), r * [0, 1, 1, 1, 0, -1, -1, -1][a % 8])
 				var x := posmod(p.x, Defs.WORLD_W)
-				if s.placement_error(kind, x, p.y, pid) == "":
+				if s.placement_error_for(kind, x, p.y, pid) == "":
 					return Vector2i(x, p.y)
 		return Vector2i(-1, -1)
 

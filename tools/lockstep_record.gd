@@ -105,6 +105,7 @@ func _initialize() -> void:
 					drops[-1]["hits"] = int(drops[-1]["hits"]) + 1
 		if s.tick % 64 == 0:
 			s.events.clear()
+			s.event_to.clear()   # (Sim.event: the parallel recipient list)
 			if town:
 				Pathfind.fail_log.clear()
 		if not town:

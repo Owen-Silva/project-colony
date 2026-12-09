@@ -22,8 +22,8 @@ var next_id := 1          # MP-CORE: building and colonist ids, one counter for 
 ## come and go; derived, never saved): the building changes, oldest first, each [x, y, w, h, added, local, crate,
 ## logger pid] (`Colony._note_change`; `crate` is relative to the logging colony); `chg_base` = the change number of
 ## chg[0]. A colony's memo entries are stamped with `chg_base + chg.size()`.
-var chg: Array = []
-var chg_base := 0
+var chg: Array = []      # never reassigned: every colony's `_chg` is this object (Colony._note_change trims in place)
+var chg_base := 0         # written only by Colony._set_chg_base (it sets every colony's `_chg_base` mirror too)
 var edit_ver := {}        # perf5 (derived, never saved): chunk key -> set_tile calls in that chunk (Colony._gather_cands)
 var load_ver := 0         # perf5 (derived): bumped when diffs_from_array replaces every edit (a load)
 var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)

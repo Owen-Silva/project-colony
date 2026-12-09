@@ -61,8 +61,10 @@ Functions (the trailing `pid` defaults to -1 = `sim.acting`, so every existing c
 | `building_owner(id) -> int`, `agent_owner(id) -> int` | pid or -1 (ids are world-unique, section 4) |
 | `owner_at(x, y) -> int` | pid of the building whose footprint covers the tile, -1 none (`world.blocked` + `building_owner`) |
 | `land_owner(x, y) -> int` | pid whose `Defs.COLONY_RADIUS` disc holds the tile, -1 none |
-| `placement_error(kind, x, y, pid := -1)` | the colony's check, plus: no PRESENT hero on the footprint, never wall any present hero in, and "that land belongs to the <civ>" inside another player's disc |
-| `hero_tile(pid := -1)`, `hero_step(p, pid := -1)`, `hero_work_frac(pid := -1)`, `hero_near_shelter(pid := -1)`, `hero_warm(pid := -1)`, `hero_exposed(pid := -1)`, `can_hero_gather(p, pid := -1)`, `pack_total(pid := -1)`, `pack_limit(pid := -1)`, `pack_count(r, pid := -1)` | as today, for that player |
+| `placement_error(kind, x, y)`, `placement_error_for(kind, x, y, pid)` | the colony's check, plus: no PRESENT hero on the footprint, never wall any present hero in, and "that land belongs to the <civ>" inside another player's disc |
+| `hero_tile()`, `hero_step(p)`, `hero_work_frac()`, `hero_near_shelter()`, `hero_warm()`, `hero_exposed()`, `can_hero_gather(p)`, `pack_total()`, `pack_limit()`, `pack_count(r)` | as today, for the acting player (no pid argument: the hot paths pay nothing) |
+| `hero_tile_for(pid)`, `hero_step_for(p, pid)`, `hero_work_frac_for(pid)`, `hero_near_shelter_for(pid)`, `hero_warm_for(pid)`, `hero_exposed_for(pid)`, `can_hero_gather_for(p, pid)`, `pack_total_for(pid)`, `pack_limit_for(pid)`, `pack_count_for(r, pid)` | the same for player `pid` (-1 = the acting player) |
+| `hurt_hero(dmg, cause, pid := -1)` | `pid` -1 = the acting player's hero; another pid acts for the call |
 | `event(msg, to := -1)` | `to` = recipient pid, -1 = everyone |
 | `mp_world() -> bool` | `players.size() > 1 or players[0].name != ""` (the save then carries `players`) |
 | `world_state() -> Array`, `player_state(pid, with_colony := true) -> Array` | the hashed state split into its shared part and one player's part (for MP-NET's sliced hash) |
@@ -78,7 +80,11 @@ attack) -> clock -> per colony night warnings -> weather -> per present hero hea
 `night_call/cold_now/storm_now/move_pct` -> `creatures.step`, `army.tick` -> per colony `step`, `econ.tick`,
 `cit_host.step`, sandbox top-up -> per player `explore.step` -> `civs.step` -> per player `trade.step` -> per player
 `sync_home` -> every 30 ticks per player `orders.tick`, `families.step` -> per player defeat check.
-With one player this is today's order exactly.
+With one player this is today's order exactly (`Sim._step_solo`). With two or more, `Sim.step` merges neighbouring
+per-player loops (changes 11): commands -> `creatures.refresh` -> per player {`orders.scan_more`, PRESENT hero}
+-> clock -> weather -> per player {night warnings, present hero health} -> per colony flags -> `creatures.step`,
+`army.tick` -> per player {colony `step`, `econ.tick`, `cit_host.step`, sandbox} -> per player `explore.step`, last
+pid first -> `civs.step` -> per player with something due {`trade.step`, `sync_home`, the 30-tick pass, defeat check}.
 
 ### 3. Commands: `by`, scopes, `sys`
 
@@ -269,3 +275,17 @@ run; the scope test. Full suite: 0 failed, 0 script errors.
 9. **`sim/citizens/host_colony.gd:401` needs no change** (section 8 row confirmed): ids are world-unique.
 10. **Renaming hazard:** `Player.pick_landing` (`sim/player.gd`) calls Sim's private `_clear3`, `_forest_sat`,
     `_sat_count` and `_open_land`. Renaming or changing any of them must update `player.gd` too.
+11. (MP-CORE perf, supersedes the write-through in item 1) **Hero values do not write through.**
+    `players[p].hero` is current at phase boundaries and inside shared phases; during a player's own phase, that
+    player's live values are the compat fields. Sim copies them into the acting player's `Hero` (`_flush_hero()`,
+    one `Hero.put` call) when it switches away from that player, at the top of `player_state` and `_player_dict`,
+    before the shared phases with two or more players, and at the end of `step()`. With one player it flushes only
+    where something may read the Hero: before `army.tick` when the army has units, before a due `civs.step`, and at
+    the end of the tick. Readers of `p.hero` are acting-aware: the `_for(..., pid)` helpers (section 2 table) and the
+    defeat check read the compat fields for the acting player and `players[pid].hero` for the others;
+    `hurt_hero(dmg, cause, pid)` enters that player for the call. The rare fields (`colony`, `explore`, `orders`,
+    `families`, `trade`, `game_over`) still write through. `Sim.event` puts `event_to` back to `events`' length
+    before it appends (a caller that cleared only `events` left them out of step); clear both.
+    Each colony reads the world's change log through its own `_chg` (the same Array as `world.chg`, trimmed in
+    place, never reassigned) and `_chg_base` (set with `world.chg_base` on every colony by `_set_chg_base`;
+    `sync_chg()` at colony `_init` and in `Sim._wire_others`).

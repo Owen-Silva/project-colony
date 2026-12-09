@@ -31,12 +31,15 @@ var rng := RandomNumberGenerator.new()   # the only randomness source in the sim
 # MP-CORE (net/MP_CONTRACT.md 2): players[pid], index == pid, never reordered or reused; a fresh Sim holds player 0.
 # `acting` is the pid whose command or per-player phase is running, 0 at every other moment (read-only; Sim moves
 # it only through _enter_player / _leave_player). The compat fields below (colony, explore, orders, trade, families,
-# hero, hero_x ... pack, game_over) are plain fields pointing at the acting player: reads cost nothing, writes go
-# through to players[acting] (its Hero / Player), so players[p].hero is current for every p at all times.
+# hero, hero_x ... pack, game_over) are plain fields holding the acting player's values: reads and writes cost nothing.
+# The hero values (hero_x ... pack) do NOT write through: `_flush_hero()` copies them into players[acting].hero when
+# Sim switches away from that player, at phase boundaries, before the shared phases and at the end of step(), so
+# players[p].hero is current at phase boundaries and inside shared phases (net/MP_CONTRACT.md, changes 11). The rare
+# ones (colony, explore, orders, trade, families, hero, game_over) still write through to the Player.
 var players: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
-var _ah: Hero = null      # _act.hero, typed: the hero setters' write-through is a direct member store (N=1 tick cost)
+var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
 var acting: int:
 	get:
 		return _acting
@@ -50,34 +53,13 @@ var hero = null:
 		if _act != null:
 			_act.hero = v
 			_ah = v
-var hero_x: int = 0:
-	set(v):
-		hero_x = v
-		if _ah != null: _ah.x = v
-var hero_y: int = 0:
-	set(v):
-		hero_y = v
-		if _ah != null: _ah.y = v
-var prev_x: int = 0:     # position at the start of the last tick (for render interpolation)
-	set(v):
-		prev_x = v
-		if _ah != null: _ah.prev_x = v
-var prev_y: int = 0:
-	set(v):
-		prev_y = v
-		if _ah != null: _ah.prev_y = v
-var move_dx: int = 0:    # current movement intent, -1..1 per axis
-	set(v):
-		move_dx = v
-		if _ah != null: _ah.move_dx = v
-var move_dy: int = 0:
-	set(v):
-		move_dy = v
-		if _ah != null: _ah.move_dy = v
-var gait := "walk":      # "walk" / "sprint" / "sneak" (from the move command; HERO_GAIT_PCT)
-	set(v):
-		gait = v
-		if _ah != null: _ah.gait = v
+var hero_x: int = 0
+var hero_y: int = 0
+var prev_x: int = 0     # position at the start of the last tick (for render interpolation)
+var prev_y: int = 0
+var move_dx: int = 0    # current movement intent, -1..1 per axis
+var move_dy: int = 0
+var gait := "walk"      # "walk" / "sprint" / "sneak" (from the move command; HERO_GAIT_PCT)
 
 # Time controls are sim state too (set via commands) so they replay identically.
 var paused: bool = false
@@ -88,60 +70,24 @@ var colony:                                   # sim/colony.gd: stockpile, buildi
 	set(v):
 		colony = v
 		if _act != null: _act.colony = v
-var hero_gather: int = -1:                    # tile key the hero is gathering by hand, -1 = none
-	set(v):
-		hero_gather = v
-		if _ah != null: _ah.gather = v
-var hero_work: int = 0:                       # ticks spent on it
-	set(v):
-		hero_work = v
-		if _ah != null: _ah.work = v
+var hero_gather: int = -1                    # tile key the hero is gathering by hand, -1 = none
+var hero_work: int = 0                       # ticks spent on it
 
 # Stage 1B: day/night, weather, hero health and combat, creatures, exploration.
 var day_time: int = Defs.START_DAY_TIME   # ticks since sunrise, 0..DAY_TICKS-1
 var day: int = 1
 var storm_t: int = 0                      # ticks left of the current storm (0 = clear)
 var storm_next: int = Defs.STORM_FIRST    # tick the next storm hits
-var hero_hp: int = Defs.HERO_HP:
-	set(v):
-		hero_hp = v
-		if _ah != null: _ah.hp = v
-var hero_down: int = 0:                   # ticks until the knocked-out hero respawns (0 = up)
-	set(v):
-		hero_down = v
-		if _ah != null: _ah.down = v
-var hero_calm: int = 0:                   # ticks since the hero last took damage
-	set(v):
-		hero_calm = v
-		if _ah != null: _ah.calm = v
-var hero_cold: int = 0:                   # seconds the hero has been out in the night cold
-	set(v):
-		hero_cold = v
-		if _ah != null: _ah.cold = v
-var hero_cd: int = 0:                     # ticks until the hero can swing again
-	set(v):
-		hero_cd = v
-		if _ah != null: _ah.cd = v
-var hero_swing: int = 0:                  # ticks left of the current swing (view)
-	set(v):
-		hero_swing = v
-		if _ah != null: _ah.swing = v
-var hero_guard: int = 0:                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
-	set(v):
-		hero_guard = v
-		if _ah != null: _ah.guard = v
-var hero_stuck: int = 0:                  # QA-1: ticks the hero has pushed without moving (unstick check)
-	set(v):
-		hero_stuck = v
-		if _ah != null: _ah.stuck = v
-var attack_on: bool = false:              # attack intent (held), from the "attack" command
-	set(v):
-		attack_on = v
-		if _ah != null: _ah.attack_on = v
-var attack_id: int = 0:                   # preferred target creature (0 = nearest in reach)
-	set(v):
-		attack_id = v
-		if _ah != null: _ah.attack_id = v
+var hero_hp: int = Defs.HERO_HP
+var hero_down: int = 0                   # ticks until the knocked-out hero respawns (0 = up)
+var hero_calm: int = 0                   # ticks since the hero last took damage
+var hero_cold: int = 0                   # seconds the hero has been out in the night cold
+var hero_cd: int = 0                     # ticks until the hero can swing again
+var hero_swing: int = 0                  # ticks left of the current swing (view)
+var hero_guard: int = 0                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
+var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
+var attack_on: bool = false              # attack intent (held), from the "attack" command
+var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
 	set(v):
 		game_over = v
@@ -161,11 +107,8 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
 # non-zero entries. Hand-gathering and hunting fill it; deposit/withdraw at storage buildings.
-# (Compat: the acting player's hero.pack, the same Dictionary object.)
-var pack := {}:
-	set(v):
-		pack = v
-		if _ah != null: _ah.pack = v
+# (Compat: the acting player's hero.pack; _flush_hero stores this Dictionary object there.)
+var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
@@ -202,11 +145,14 @@ func _notification(what: int) -> void:
 
 # --- Players (MP-CORE, net/MP_CONTRACT.md 2) ---------------------------------------------
 
-## Make p the acting player: repoint every compat field at p (returns at once when p already acts).
-## With `_act` null during the repoint the setters skip their write-through.
+## Make p the acting player: repoint every compat field at p (returns at once when p already acts). The player
+## being left gets its live hero values back first (_flush_hero). With `_act` null during the repoint the
+## remaining setters skip their write-through.
 func _enter_player(p) -> void:
 	if p == _act:
 		return
+	if _ah != null:
+		_flush_hero()
 	_acting = p.pid
 	_act = null
 	_ah = null
@@ -241,6 +187,12 @@ func _enter_player(p) -> void:
 	game_over = p.defeated
 	_ah = h
 	_act = p
+
+## The acting player's live compat hero values into its Hero (one call; net/MP_CONTRACT.md, changes 11).
+func _flush_hero() -> void:
+	if _ah != null:
+		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
+			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack)
 
 ## Back to player 0 (the acting player between steps, in shared phases, views and tests).
 func _leave_player() -> void:
@@ -322,6 +274,9 @@ func _wire_others() -> void:
 				o.append(q.colony)
 		if p.colony != null:
 			p.colony.others = o
+	for p in players:   # every colony's change-log mirror again (colony.gd sync_chg)
+		if p.colony != null:
+			p.colony.sync_chg()
 
 ## Online: the hero stands at home (_safe_spot rules) and sees again. Offline: the hero leaves the world (not
 ## moved, no health tick, no damage, not a vision source; intents cleared, pack kept).
@@ -760,54 +715,48 @@ func _set_difficulty(v: int) -> void:
 # --- Tick -----------------------------------------------------------------------
 
 func step() -> void:
+	if players.size() == 1:
+		_step_solo()
+		return
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
 	apply_due()
-	# MP-CORE (net/MP_CONTRACT.md 2): every per-player phase runs `for p in players` in pid order with p acting
-	# (the compat names are p's), then acting goes back to 0. One player: p is already acting, so each loop costs
-	# one compare and the calls, their order and every RNG draw are the single-player ones.
-	for p in players:
-		if p != _act: _enter_player(p)
-		orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
-	if _acting != 0: _leave_player()
+	# MP-CORE (net/MP_CONTRACT.md 2, changes 11): two or more players. Per-player phases run `for p in players` in pid
+	# order with p acting (the compat names are p's); neighbouring per-player phases share one loop so Sim switches
+	# players as few times as it can. Shared phases (creatures, army, civs) run with player 0 acting and every Hero
+	# flushed. This order differs from one player's (_step_solo) only where the merged loops need it.
 	if prof_on:
 		prof[0] = Time.get_ticks_usec() - pt
 		pt += prof[0]
-	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
+	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache (N >= 2: before scan_more)
 	if prof_on:
 		prof[1] = Time.get_ticks_usec() - pt
 		pt += prof[1]
-	for p in players:           # present heroes only (an offline hero is out of the world)
-		if not p.present:
-			continue
+	for p in players:
 		if p != _act: _enter_player(p)
-		prev_x = hero_x
-		prev_y = hero_y
-		if hero_down == 0:
-			if hero_guard > 0:
-				hero_guard -= 1
-			_move_hero()
-			_check_stuck()
-			_tick_hero_gather()
-			_tick_hero_attack()
-	if _acting != 0: _leave_player()
+		orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
+		if p.present:               # present heroes only (an offline hero is out of the world)
+			prev_x = hero_x
+			prev_y = hero_y
+			if hero_down == 0:
+				if hero_guard > 0:
+					hero_guard -= 1
+				_move_hero()
+				_check_stuck()
+				_tick_hero_gather()
+				_tick_hero_attack()
 	if prof_on:
-		prof[2] = Time.get_ticks_usec() - pt
+		prof[2] = Time.get_ticks_usec() - pt   # (N >= 2: orders.scan_more + the heroes)
 		pt += prof[2]
-	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
+	# Day/night clock and weather (shared; no compat reads), then per player night warnings and hero health.
 	_tick_clock()
+	_tick_weather()
 	for p in players:
 		if p != _act: _enter_player(p)
 		_night_warnings()
-	if _acting != 0: _leave_player()
-	_tick_weather()
-	for p in players:
-		if not p.present:
-			continue
-		if p != _act: _enter_player(p)
-		_tick_hero_health()
-	if _acting != 0: _leave_player()
+		if p.present:
+			_tick_hero_health()
 	var sh_call := shelter_call()
 	var night := is_night()
 	for p in players:
@@ -819,7 +768,10 @@ func step() -> void:
 	if prof_on:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
+	if _acting != 0: _leave_player()   # (flushes the player left)
+	else: _flush_hero()
 	creatures.step(self)
+	_flush_hero()       # creatures may have hurt player 0's hero
 	army.tick(self)     # stage 5: returns at once with no unit rows
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if prof_on:
@@ -834,40 +786,126 @@ func step() -> void:
 			colony.cit_host.step(tick)     # citizens (lane cit1): the households' tick, after colony.step
 		if colony.sandbox and tick % Defs.TICK_RATE == 0:
 			Sandbox.top_up(self)           # lane sandbox: the stock never runs out
-	if _acting != 0: _leave_player()
+	# explore.step after EVERY colony's step (it snapshots the world tiles that leave view, which a later colony's
+	# step may still change). The players' explore steps are independent of each other (each reads its own colony,
+	# hero and the world), so they run last pid first: from the player acting now down to player 0, no more switches
+	# than one merged loop and player 0 acting for civs.step.
+	var ei := players.size() - 1
+	while ei >= 0:
+		var ep = players[ei]
+		if ep != _act: _enter_player(ep)
+		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
+		ei -= 1
+	if prof_on:
+		prof[5] = Time.get_ticks_usec() - pt   # (N >= 2: colony.step ... + explore.step)
+		pt += prof[5]
+	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		if _acting != 0: _leave_player()
+		else: _flush_hero()
+		civs.step(tick)
+	var home := tick % Explore.HOME_SYNC_TICKS == 0
+	var t30 := tick % 30 == 0
+	var hard := difficulty == Defs.Difficulty.HARD
+	for p in players:
+		# Skip (no switch) a player with nothing due: trade, Home sync, the 30-tick pass, or a defeat to check.
+		if not (home or t30 or (p.trade != null and tick >= p.trade.next_due) \
+				or (hard and not p.defeated and p.colony.population() == 0)):
+			continue
+		if p != _act: _enter_player(p)
+		if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
+			trade.step(self)
+		if home:
+			explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
+		if t30:
+			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
+			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+		if not game_over and hard and colony.population() == 0 and hero_down > 0:
+			game_over = true
+			event("The colony is lost: every colonist is dead.", p.pid)
+	if prof_on:
+		prof[6] = Time.get_ticks_usec() - pt
+	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
+	else: _flush_hero()
+	tick += 1
+
+## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
+## no switching (players[0] acts throughout). The Hero gets the compat values only where something may read it:
+## before army.tick when it has units, before civs.step when it is due, and at the end of the tick.
+func _step_solo() -> void:
+	var pt := Time.get_ticks_usec() if prof_on else 0
+	if prof_on:
+		prof_cmd = ""
+	apply_due()
+	orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
+	if prof_on:
+		prof[0] = Time.get_ticks_usec() - pt
+		pt += prof[0]
+	creatures.refresh(self)     # QA-1: the hero's attack below reads the light cache
+	if prof_on:
+		prof[1] = Time.get_ticks_usec() - pt
+		pt += prof[1]
+	var here: bool = _act.present   # an offline hero (a multiplayer world opened alone) is out of the world
+	if here:
+		prev_x = hero_x
+		prev_y = hero_y
+		if hero_down == 0:
+			if hero_guard > 0:
+				hero_guard -= 1
+			_move_hero()
+			_check_stuck()
+			_tick_hero_gather()
+			_tick_hero_attack()
+	if prof_on:
+		prof[2] = Time.get_ticks_usec() - pt
+		pt += prof[2]
+	# Day/night clock, then hazards (cold, storms), then creatures, then the colony.
+	_tick_clock()
+	_night_warnings()
+	_tick_weather()
+	if here:
+		_tick_hero_health()
+	colony.night_call = shelter_call()
+	colony.cold_now = is_night()
+	colony.storm_now = storm_t > 0
+	colony.move_pct = Defs.STORM_SPEED_PCT if storm_t > 0 else 100
+	if prof_on:
+		prof[3] = Time.get_ticks_usec() - pt
+		pt += prof[3]
+	creatures.step(self)
+	if army.live != 0:
+		_flush_hero()
+	army.tick(self)     # stage 5: returns at once with no unit rows
+	army.sim = null     # (drop the back-reference again: see _reset_survival)
+	if prof_on:
+		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
+		pt += prof[4]
+	colony.step(tick)
+	if colony.econ != null:
+		colony.econ.tick(self, tick)   # stage 4 (ECON_CONTRACT 10 item 5): null until the charter
+	if colony.cit_host != null:
+		colony.cit_host.step(tick)     # citizens (lane cit1): the households' tick, after colony.step
+	if colony.sandbox and tick % Defs.TICK_RATE == 0:
+		Sandbox.top_up(self)           # lane sandbox: the stock never runs out
 	if prof_on:
 		prof[5] = Time.get_ticks_usec() - pt
 		pt += prof[5]
-	for p in players:
-		if p != _act: _enter_player(p)
-		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
-	if _acting != 0: _leave_player()
+	explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
+		_flush_hero()
 		civs.step(tick)
-	for p in players:
-		if p.trade != null and tick >= p.trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
-			if p != _act: _enter_player(p)
-			trade.step(self)
-	if _acting != 0: _leave_player()
+	if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
+		trade.step(self)
 	if tick % Explore.HOME_SYNC_TICKS == 0:
-		for p in players:
-			if p != _act: _enter_player(p)
-			explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
-		if _acting != 0: _leave_player()
+		explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 	if tick % 30 == 0:
-		for p in players:
-			if p != _act: _enter_player(p)
-			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
-		if _acting != 0: _leave_player()
+		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
+		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
-	for p in players:
-		if not p.defeated and difficulty == Defs.Difficulty.HARD and p.colony.population() == 0 and p.hero.down > 0:
-			if p != _act: _enter_player(p)
-			game_over = true
-			event("The colony is lost: every colonist is dead.", p.pid)
-	if _acting != 0: _leave_player()
+	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
+		game_over = true
+		event("The colony is lost: every colonist is dead.", _acting)
+	_flush_hero()
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------
@@ -905,18 +943,22 @@ func _night_warnings() -> void:
 
 ## QA-1 hook for the HUD: the hero is losing health to the weather right now (night cold away
 ## from a campfire or shelter, or a Hard storm away from a shelter).
-func hero_exposed(pid := -1) -> bool:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := hero_exposed()
-		_enter_player(players[was])
-		return r
+func hero_exposed() -> bool:
 	if hero_down > 0:
 		return false
 	if storm_t > 0 and Defs.STORM_DMG[difficulty] > 0 and not hero_near_shelter():
 		return true
 	return is_night() and Defs.HERO_COLD_DMG[difficulty] > 0 and not hero_warm()
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func hero_exposed_for(pid: int) -> bool:
+	if pid < 0 or pid == _acting:
+		return hero_exposed()
+	var was := _acting
+	_enter_player(players[pid])
+	var r := hero_exposed()
+	_enter_player(players[was])
+	return r
 
 func _tick_weather() -> void:
 	if storm_t > 0:
@@ -934,7 +976,19 @@ func debug_storm(ticks: int) -> void:
 	storm_next = tick
 
 ## A view-only toast. `to` = the recipient pid, -1 = everyone (net/MP_CONTRACT.md 2 "Events").
+## event_to is put back to events' length first (a caller that cleared only `events` left it longer; the oldest
+## entries go, in place, as events keeps the newest). Same arrays (colony.gd shares them by reference).
 func event(msg: String, to := -1) -> void:
+	var n := events.size()
+	if event_to.size() != n:
+		if event_to.size() > n:
+			var keep := event_to.slice(event_to.size() - n)
+			event_to.assign(keep)
+		else:
+			var at := event_to.size()
+			event_to.resize(n)
+			for i in range(at, n):
+				event_to[i] = -1
 	events.append(msg)
 	event_to.append(to)
 	if events.size() > 20:
@@ -943,27 +997,35 @@ func event(msg: String, to := -1) -> void:
 
 # --- Hero health, combat, respawn ------------------------------------------------------
 
-func hero_near_shelter(pid := -1) -> bool:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := hero_near_shelter()
-		_enter_player(players[was])
-		return r
+func hero_near_shelter() -> bool:
 	var h := hero_tile()
 	for b in colony.buildings:
 		if b.done and Colony.is_housing_kind(b.kind) and Defs.tile_dist(h, colony.center(b)) <= Defs.SHELTER_WARM_RADIUS:
 			return true
 	return false
 
-func hero_warm(pid := -1) -> bool:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := hero_warm()
-		_enter_player(players[was])
-		return r
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func hero_near_shelter_for(pid: int) -> bool:
+	if pid < 0 or pid == _acting:
+		return hero_near_shelter()
+	var was := _acting
+	_enter_player(players[pid])
+	var r := hero_near_shelter()
+	_enter_player(players[was])
+	return r
+
+func hero_warm() -> bool:
 	return colony.near_campfire(hero_tile(), Defs.WARM_RADIUS) or hero_near_shelter()
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func hero_warm_for(pid: int) -> bool:
+	if pid < 0 or pid == _acting:
+		return hero_warm()
+	var was := _acting
+	_enter_player(players[pid])
+	var r := hero_warm()
+	_enter_player(players[was])
+	return r
 
 func _tick_hero_health() -> void:
 	if hero_down > 0:
@@ -990,7 +1052,15 @@ func _tick_hero_health() -> void:
 			and tick % Defs.HERO_REGEN_EVERY == 0:
 		hero_hp += 1
 
-func hurt_hero(dmg: int, cause: String) -> void:
+## `pid` (MP-CORE): whose hero; -1 = the acting player's. Another player's: that player acts for the call (the same
+## rules on its values: event to that pid, its explore's knock-out waypoint), then the previous one again.
+func hurt_hero(dmg: int, cause: String, pid := -1) -> void:
+	if pid >= 0 and pid != _acting:
+		var was := _acting
+		_enter_player(players[pid])
+		hurt_hero(dmg, cause)
+		_enter_player(players[was])
+		return
 	if hero_down > 0 or dmg <= 0 or hero_guard > 0:
 		return
 	hero_hp -= dmg
@@ -1164,13 +1234,7 @@ func _tick_hero_gather() -> void:
 
 ## Lane hauling: what working tile p by hand does next: "cut" (a tree, rock, boulder or bush), "buck" (cut a
 ## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
-func hero_step(p: Vector2i, pid := -1) -> String:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := hero_step(p)
-		_enter_player(players[was])
-		return r
+func hero_step(p: Vector2i) -> String:
 	var tk := Defs.tkey(p.x, p.y)
 	if Defs.GATHER.has(world.tile(p.x, p.y)) and not world.blocked.has(tk):
 		return "cut"
@@ -1182,6 +1246,16 @@ func hero_step(p: Vector2i, pid := -1) -> String:
 	if int(g[Hauling.K]) == Hauling.TRUNK:
 		return "buck"
 	return "take" if colony.ground.free_units(tk) > 0 else ""
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func hero_step_for(p: Vector2i, pid: int) -> String:
+	if pid < 0 or pid == _acting:
+		return hero_step(p)
+	var was := _acting
+	_enter_player(players[pid])
+	var r := hero_step(p)
+	_enter_player(players[was])
+	return r
 
 ## Ticks of work the hero's next step on tile p takes (better tools speed up cutting and bucking). Lane hauling:
 ## felling + bucking + picking up a tree (mining + picking up a rock) adds up to HERO_WORK_TICKS, as one cut did.
@@ -1199,42 +1273,44 @@ func hero_work_need(step: String, p: Vector2i) -> int:
 	return cut * 100 / tools   # stage 3: better tools
 
 ## View: 0..1 progress of the hero's current step (break cracks).
-func hero_work_frac(pid := -1) -> float:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := hero_work_frac()
-		_enter_player(players[was])
-		return r
+func hero_work_frac() -> float:
 	if hero_gather < 0:
 		return 0.0
 	var p := Defs.key_tile(hero_gather)
 	return float(hero_work) / maxi(1, hero_work_need(hero_step(p), p))
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func hero_work_frac_for(pid: int) -> float:
+	if pid < 0 or pid == _acting:
+		return hero_work_frac()
+	var was := _acting
+	_enter_player(players[pid])
+	var r := hero_work_frac()
+	_enter_player(players[was])
+	return r
 
 ## True if a full pack stops the hero's next step on p (DESIGN "Hero carrying": gathering stops with "Pack
 ## full"): cutting anything and picking a pile up do; cutting a trunk lying there into logs does not.
 func _hero_needs_room(p: Vector2i) -> bool:
 	return hero_step(p) != "buck"
 
-func can_hero_gather(p: Vector2i, pid := -1) -> bool:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := can_hero_gather(p)
-		_enter_player(players[was])
-		return r
+func can_hero_gather(p: Vector2i) -> bool:
 	return Defs.tile_dist(hero_tile(), Vector2i(posmod(p.x, Defs.WORLD_W), p.y)) <= Defs.HERO_REACH 		and hero_step(p) != ""
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func can_hero_gather_for(p: Vector2i, pid: int) -> bool:
+	if pid < 0 or pid == _acting:
+		return can_hero_gather(p)
+	var was := _acting
+	_enter_player(players[pid])
+	var r := can_hero_gather(p)
+	_enter_player(players[was])
+	return r
 
 ## "" if a building can be placed with its top-left at (x, y), else the reason (UI ghost uses it).
 ## MP-CORE: with more than one player also no other present hero on the footprint, never wall any present hero
 ## in, and not inside another player's land (net/MP_CONTRACT.md 2). One player: today's checks, order and strings.
-func placement_error(kind: String, x: int, y: int, pid := -1) -> String:
-	if pid >= 0 and pid != _acting:
-		var was := _acting
-		_enter_player(players[pid])
-		var r := placement_error(kind, x, y)
-		_enter_player(players[was])
-		return r
+func placement_error(kind: String, x: int, y: int) -> String:
 	var e: String = colony.placement_error(kind, x, y)
 	if e != "":
 		return e
@@ -1259,6 +1335,16 @@ func placement_error(kind: String, x: int, y: int, pid := -1) -> String:
 			if p != _act and p.present and _walls_in(p.hero.tile(), x, y, s, foot):
 				return "that would wall %s's hero in" % _who(p)
 	return ""
+
+## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
+func placement_error_for(kind: String, x: int, y: int, pid: int) -> String:
+	if pid < 0 or pid == _acting:
+		return placement_error(kind, x, y)
+	var was := _acting
+	_enter_player(players[pid])
+	var r := placement_error(kind, x, y)
+	_enter_player(players[was])
+	return r
 
 ## True if a hero hitbox centred at (hx, hy) overlaps the footprint s at (x, y).
 func _hero_on(hx: int, hy: int, x: int, y: int, s: Vector2i) -> bool:
@@ -1357,25 +1443,42 @@ func hero_free(x: int, y: int) -> bool:
 				return false
 	return true
 
-func hero_tile(pid := -1) -> Vector2i:
+func hero_tile() -> Vector2i:
+	return Vector2i(hero_x / Defs.SUB, hero_y / Defs.SUB)
+
+## MP-CORE: player `pid`'s hero tile (-1 = the acting player's; another player's Hero is current, changes 11).
+func hero_tile_for(pid: int) -> Vector2i:
 	if pid < 0 or pid == _acting:
 		return Vector2i(hero_x / Defs.SUB, hero_y / Defs.SUB)
 	return players[pid].hero.tile()
 
 # --- Stage 2: hero pack ---------------------------------------------------------------
 
-func pack_limit(_pid := -1) -> int:
+func pack_limit() -> int:
 	return Defs.HERO_PACK_LIMIT
 
-func pack_total(pid := -1) -> int:
+func pack_total() -> int:
+	var n := 0
+	for k in pack:
+		n += int(pack[k])
+	return n
+
+## How many of resource r (index) the pack holds.
+func pack_count(r: int) -> int:
+	return int(pack.get(Defs.RES_IDS[r], 0))
+
+## MP-CORE: the pack calls for player `pid` (-1 = the acting player; another player's Hero is current, changes 11).
+func pack_limit_for(_pid: int) -> int:
+	return Defs.HERO_PACK_LIMIT
+
+func pack_total_for(pid: int) -> int:
 	var pk: Dictionary = pack if pid < 0 or pid == _acting else players[pid].hero.pack
 	var n := 0
 	for k in pk:
 		n += int(pk[k])
 	return n
 
-## How many of resource r (index) the pack holds.
-func pack_count(r: int, pid := -1) -> int:
+func pack_count_for(r: int, pid: int) -> int:
 	if pid < 0 or pid == _acting:
 		return int(pack.get(Defs.RES_IDS[r], 0))
 	return int(players[pid].hero.pack.get(Defs.RES_IDS[r], 0))
@@ -1684,8 +1787,10 @@ func world_state() -> Array:
 	return [seed, tick, paused, speed, rng.state, _queue.size(), difficulty, world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, creatures.canonical()] + _army_state()
 
-## One player's part of the hashed state (MP-NET's sliced hash). Reads the player directly (no acting switch).
+## One player's part of the hashed state (MP-NET's sliced hash). Reads the player directly (no acting switch); the
+## acting hero's live values are flushed to its Hero first (net/MP_CONTRACT.md, changes 11).
 func player_state(pid: int, with_colony := true) -> Array:
+	_flush_hero()
 	var p = players[pid]
 	var h = p.hero
 	var c = p.colony
@@ -1763,6 +1868,7 @@ static func _player_id(p) -> Dictionary:
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
 func _player_dict(p) -> Dictionary:
+	_flush_hero()   # the acting hero's live values reach its Hero (changes 11)
 	var h = p.hero
 	var c = p.colony
 	var d := {

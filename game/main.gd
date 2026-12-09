@@ -1404,6 +1404,7 @@ func _update_hud() -> void:
 	if not sim.events.is_empty():
 		hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
+		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
 	hud.set_status(status_text(sim.paused, sim.speed, zoom))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)

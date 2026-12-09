@@ -1,7 +1,10 @@
 extends RefCounted
 ## Multiplayer stage 2 (lane MP-CORE, net/MP_CONTRACT.md section 1): one player's hero, as values.
-## Sim mirrors the ACTING player's hero in its compat fields (sim.hero_x, sim.pack, ...), and every write to those
-## fields writes through to this object, so reading a Hero is always current. Write a hero only through Sim.
+## Sim mirrors the ACTING player's hero in its compat fields (sim.hero_x, sim.pack, ...). Those fields do not write
+## through: Sim copies them here (`put`, via Sim._flush_hero) when it switches away from the player, at phase
+## boundaries, before shared phases and at the end of step(). So a Hero is current at phase boundaries and inside
+## shared phases; during its player's own phase the live values are Sim's compat fields (net/MP_CONTRACT.md,
+## changes 11). Write a hero only through Sim.
 ## Same names, meanings and units as the old Sim fields: x = hero_x, gather = hero_gather, hp = hero_hp, ...
 const Defs = preload("res://sim/defs.gd")
 
@@ -28,3 +31,27 @@ var pack := {}             # resource id -> count, only non-zero entries
 
 func tile() -> Vector2i:
 	return Vector2i(x / Defs.SUB, y / Defs.SUB)
+
+## Sim._flush_hero: every value at once (one call, member stores; `pk` is stored as is, the same Dictionary object).
+func put(px: int, py: int, ppx: int, ppy: int, mdx: int, mdy: int, g: String, gat: int, wk: int, php: int, dn: int,
+		cl: int, co: int, c: int, sw: int, gd: int, st: int, aon: bool, aid: int, pk: Dictionary) -> void:
+	x = px
+	y = py
+	prev_x = ppx
+	prev_y = ppy
+	move_dx = mdx
+	move_dy = mdy
+	gait = g
+	gather = gat
+	work = wk
+	hp = php
+	down = dn
+	calm = cl
+	cold = co
+	cd = c
+	swing = sw
+	guard = gd
+	stuck = st
+	attack_on = aon
+	attack_id = aid
+	pack = pk
