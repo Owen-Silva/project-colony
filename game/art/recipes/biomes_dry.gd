@@ -972,20 +972,21 @@ static func _ds_creosote(sd: int) -> Dictionary:
 	var cx := 24.0
 	var gy := 33
 	var R := DS_CREOSOTE
-	var tufts := [[-3.0, -22.0, 3.5, 0.5], [3.0, -21.0, 4.0, 0.3], [-8.0, -18.0, 4.0, 0.2], [8.0, -17.0, 4.0, 0.0],
-		[0.0, -15.0, 4.5, 0.0], [-12.0, -12.0, 3.5, -0.2], [12.0, -11.0, 3.5, -0.5], [-6.0, -10.0, 3.0, -0.4],
-		[6.0, -9.0, 3.0, -0.6]]
+	# Small tufts spaced so the stems show between them: an open vase, wider than tall (not a ball).
+	var tufts := [[-3.0, -24.0, 2.8, 0.5], [3.0, -23.0, 2.8, 0.4], [-8.0, -21.0, 2.8, 0.4], [8.0, -20.0, 2.8, 0.2],
+		[0.0, -19.0, 2.6, 0.3], [-13.0, -16.0, 2.6, 0.2], [13.0, -15.0, 2.6, -0.3], [-6.0, -15.0, 2.6, 0.1],
+		[6.0, -14.5, 2.6, -0.1], [-10.0, -10.0, 2.2, -0.2], [10.0, -9.5, 2.2, -0.5], [0.0, -12.0, 2.2, -0.3]]
 	for i in tufts.size():
 		var t: Array = tufts[i]
 		var x0 := int(cx) + (i % 3) - 1
-		Px.line(c, x0, gy - 1, int(cx) + int(t[0]), gy + int(t[1]) + 2, PALM_BARK[2] if i % 2 == 0 else PALM_BARK[1])
+		Px.line(c, x0, gy - 1, int(cx) + int(t[0]), gy + int(t[1]) + 1, PALM_BARK[2] if i % 2 == 0 else PALM_BARK[1])
 	for i in tufts.size():
 		var t: Array = tufts[i]
 		var px: float = cx + t[0]
 		var py: float = gy + t[1]
 		var pr: float = t[2]
-		Plants._clump(c, px + 0.5, py + 0.5, pr + 1.0, pr * 0.8 + 1.0, R, 0.0, sd + i, R[1], true, 3.0)
-		Plants._clump(c, px, py, pr, pr * 0.8, R, t[3], sd + i, CLEAR, false, 3.0, 0.08)
+		Plants._clump(c, px + 0.5, py + 0.5, pr + 1.0, pr * 0.8 + 1.0, R, 0.0, sd + i, R[1], true, 2.5)
+		Plants._clump(c, px, py, pr, pr * 0.8, R, t[3], sd + i, CLEAR, false, 2.5, 0.08)
 	var idx := _ds_f_index(R)
 	var u := c.get_used_rect()
 	for y in range(u.position.y, u.end.y):
@@ -993,9 +994,9 @@ static func _ds_creosote(sd: int) -> Dictionary:
 			var k := _ds_f_tone(c, x, y, idx)
 			if k < 0:
 				continue
-			if k <= 2 and Px.hash3(x, y, sd + 30) % 13 == 0:
+			if k <= 2 and Px.hash3(x, y, sd + 30) % 17 == 0:
 				c.set_pixel(x, y, R[0])            # see-through gap between the small leaves
-			elif k >= 2 and Px.hash3(x, y, sd + 40) % 19 == 0 and _ds_f_tone(c, x + 1, y, idx) >= 1:
+			elif k >= 2 and Px.hash3(x, y, sd + 40) % 23 == 0 and _ds_f_tone(c, x + 1, y, idx) >= 1:
 				var lit := x < int(cx) + 3
 				c.set_pixel(x, y, DS_BLOOM[2] if lit else DS_BLOOM[1])
 				c.set_pixel(x + 1, y, DS_BLOOM[1] if lit else DS_BLOOM[0])
@@ -1130,7 +1131,7 @@ static func _ds_iron(sd: int) -> Dictionary:
 			var k := _ds_f_tone(c, x, y, idx)
 			if k < 1:
 				continue
-			var w := y - x * 0.35 + 1.2 * sin(x * 0.5 + ph)
+			var w := y - x * 0.3 + 0.7 * sin(x * 0.28 + ph)
 			if posmod(floori(w), 5) < 2:
 				c.set_pixel(x, y, DS_HEMATITE[k - 1])
 	for sp in [[-6, -14], [-1, -9], [6, -6], [-10, -5]]:
@@ -1185,42 +1186,51 @@ static func _ds_barrel(sd: int) -> Dictionary:
 	var c := Px.img(32, 30)
 	var gy := 26
 	var L := Px.img(32, 30)
-	_ds_f_globe(L, 21.0, gy, 4.0, 5.0)
+	_ds_f_globe(L, 21.5 + float(Px.hash3(sd, 2, 3) % 2), gy, 4.5, 5.5, 3.0)
 	Ch._layer_on(c, L, CACTUS[0])
 	L = Px.img(32, 30)
-	_ds_f_globe(L, 14.0, gy, 6.5, 8.0)
+	_ds_f_globe(L, 14.0, gy, 7.0, 8.5, 4.0)
 	Ch._layer_on(c, L, CACTUS[0])
-	var top := gy - 15
-	for f in [[-3, 1], [-1, 0], [1, 0], [3, 1]]:
-		var fx := 14 + int(f[0])
-		var fy := top + int(f[1])
-		Px.put(c, fx, fy, DS_BLOOM[2] if f[0] < 0 else DS_BLOOM[1])
-		Px.put(c, fx, fy - 1, DS_BLOOM[1] if Px.hash3(fx, sd, 1) % 2 == 0 else DS_BLOOM[0])
+	# Crown of small yellow flowers, sitting on the big globe's top row (y 9).
+	Plants._stamp(c, 11, 7, ["..a.b..", ".aabbc.", "..bcc.."], {"a": DS_BLOOM[2], "b": DS_BLOOM[1], "c": DS_BLOOM[0]})
 	return Plants._finish(c, Vector2i(16, gy), 0)
 
-static func _ds_f_globe(L: Image, cx: float, gy: int, rx: float, ry: float) -> void:
+## One ribbed globe: ribs are meridians (`nr` across the visible half) so they bunch toward the rim; a
+## groove steps one tone down, lit crests one up, pale spines on every crest every third row.
+static func _ds_f_globe(L: Image, cx: float, gy: int, rx: float, ry: float, nr: float) -> void:
 	var l := Px.LIGHT.normalized()
 	var cy := gy - ry
 	for y in range(floori(cy - ry) - 1, gy):
+		var ny := (y + 0.5 - cy) / ry
+		var half := sqrt(maxf(1.0 - ny * ny, 0.0)) * rx
+		if half < 0.5:
+			continue
 		for x in range(floori(cx - rx) - 1, ceili(cx + rx) + 1):
 			var nx := (x + 0.5 - cx) / rx
-			var ny := (y + 0.5 - cy) / ry
 			var r2 := nx * nx + ny * ny
 			if r2 > 1.0:
 				continue
 			var n := Vector3(nx, ny, sqrt(1.0 - r2) + 0.3).normalized()
 			var s := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999)
 			var i := 1 + int(s * 4.0)
-			var lon := asin(clampf(nx / sqrt(maxf(1.0 - ny * ny, 0.05)), -1.0, 1.0)) / PI * 6.0 + 0.5
-			var f := fposmod(lon, 1.0)
-			if f < 0.18:
+			var lon := _ds_f_lon(x + 0.5 - cx, half, nr)
+			var d := absf(lon - roundf(lon))             # 0 in a groove, 0.5 on a crest
+			if d < 0.14:
 				i -= 1                                  # rib groove
+			elif d > 0.38 and nx < 0.1:
+				i += 1                                  # lit rib crest
 			if gy - (y + 0.5) < 1.5:
 				i -= 1                                  # contact shade
 			var col: Color = CACTUS[clampi(i, 0, 4)]
-			if f > 0.5 and f < 0.66 and posmod(y, 3) == 0 and ny > -0.75:
-				col = P.CANVAS[2] if nx < 0.0 else P.CANVAS[1]   # spines on the rib crest
+			var l0 := _ds_f_lon(x - cx, half, nr)
+			var l1 := _ds_f_lon(x + 1.0 - cx, half, nr)
+			var crest := floori(l1 - 0.5)
+			if crest != floori(l0 - 0.5) and posmod(y + crest, 3) == 0 and ny > -0.8:
+				col = P.CANVAS[2] if nx < 0.2 else P.CANVAS[1]   # spine on the rib crest
 			Px.put(L, x, y, col)
+
+static func _ds_f_lon(dx: float, half: float, nr: float) -> float:
+	return asin(clampf(dx / half, -1.0, 1.0)) / PI * nr
 # ----- [ds:end flora] ------------------------------------------------------------------------------------
 
 # ----- [ds:fauna] ----------------------------------------------------------------------------------------
