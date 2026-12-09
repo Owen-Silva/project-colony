@@ -540,7 +540,7 @@ func citizen_text(a: Dictionary) -> String:
 		lines.append("Family plan: %s (%s): %s" % [p.kind, p.state, p.why])
 	var why := ViewApi.last_reason(sim, hid)
 	if why != "":
-		lines.append("Why: Family %d %s" % [cr, why])
+		lines.append("Why: " + why)
 	var pet := ViewApi.petition_of(sim, hid)
 	if pet != "":
 		lines.append("Asks the government for " + pet)
