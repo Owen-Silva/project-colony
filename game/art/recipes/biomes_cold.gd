@@ -631,8 +631,21 @@ const POTATO_LEAF := [Color("#1e3530"), Color("#2f5340"), Color("#4b774a"), Colo
 const POTATO_TUBER := [Color("#4a2e2a"), Color("#7a4e3a"), Color("#a97a52"), Color("#d4ac78"), Color("#f0d8a4")]
 const POTATO_FLOWER := [Color("#6a5a8a"), Color("#a898c8"), Color("#e8e0f4")]
 
-static func _build_tundra_more(s, seed: int) -> void:
+## Every colour the potato rig paints (each potato biome's "fixed" list appends this; grow it here only).
+static func _potato_fixed() -> Array:
+	return [POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER]
+
+## Every colour the shared iron / coal deposit rig paints beyond SAMPLE_FIXED (all four biomes append it).
+static func _deposit_fixed() -> Array:
+	return []
+
+## Iron and coal deposits for all four cold biomes: bio/<b>/iron/0..3 and bio/<b>/coal/0..3 (32x32,
+## origin (16, 16), 4 depletion stages; + .shadow on stage 0 optional). Called by _build_tundra_more.
+static func _build_deposits(s, seed: int) -> void:
 	pass
+
+static func _build_tundra_more(s, seed: int) -> void:
+	_build_deposits(s, seed)
 
 ## Potato crop stages 0..3 for taiga, tundra and highlands (one rig, same pixels in each biome).
 static func _build_potatoes(s, seed: int) -> void:
@@ -647,8 +660,8 @@ static func _tundra_grounds() -> Dictionary:
 
 static func _tundra_ramps() -> Dictionary:
 	return {
-		"fixed": [LICHEN, CLOUDBERRY, CARIBOU, CARIBOU_PALE, ANTLER, WOLF_WHITE, POTATO_LEAF, POTATO_TUBER,
-			POTATO_FLOWER] + SAMPLE_FIXED,
+		"fixed": [LICHEN, CLOUDBERRY, CARIBOU, CARIBOU_PALE, ANTLER] + _wolf_fixed(WOLF_WHITE) + _potato_fixed() +
+			_deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [{"name": "snow pine", "PINE_HI": Plants.PINE_HI, "TUNDRA_LEAF": TUNDRA_LEAF}],
 		"ground": [{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS}],
 		"water": [],
@@ -672,11 +685,16 @@ static func _build_taiga(s, seed: int) -> void:
 static func _build_wolves(s, seed: int) -> void:
 	pass
 
+## Every colour one wolf coat paints (the coat plus shared eye / nose / tongue tones); tundra and steppe
+## "fixed" lists append _wolf_fixed(their coat). Grow it here only.
+static func _wolf_fixed(coat: Array) -> Array:
+	return [coat]
+
 static func _taiga_grounds() -> Dictionary:
 	return {}
 
 static func _taiga_ramps() -> Dictionary:
-	return {"fixed": [WOLF_GREY, POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER] + SAMPLE_FIXED,
+	return {"fixed": _wolf_fixed(WOLF_GREY) + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [], "ground": [], "water": []}
 
 # ==================================================================================================
@@ -692,7 +710,7 @@ static func _highlands_grounds() -> Dictionary:
 	return {}
 
 static func _highlands_ramps() -> Dictionary:
-	return {"fixed": [POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER] + SAMPLE_FIXED,
+	return {"fixed": _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [], "ground": [], "water": []}
 
 # ==================================================================================================
@@ -707,7 +725,8 @@ static func _steppe_grounds() -> Dictionary:
 	return {}
 
 static func _steppe_ramps() -> Dictionary:
-	return {"fixed": [WOLF_TAWNY] + SAMPLE_FIXED, "foliage": [], "ground": [], "water": []}
+	return {"fixed": _wolf_fixed(WOLF_TAWNY) + _deposit_fixed() + SAMPLE_FIXED, "foliage": [], "ground": [],
+		"water": []}
 
 # ==================================================================================================
 # PANELS (one function per biome lane; _tundra() is the sample's, above). An empty {} panel is skipped.
