@@ -365,14 +365,73 @@ const ACACIA_HI := [Color("#527040"), Color("#7f9445"), Color("#b6b860"), Color(
 const IRONSTONE := [Color("#2b1c2c"), Color("#4a2833"), Color("#723a37"), Color("#9c5640"), Color("#c47f55")]
 const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fbf5e8")]
 const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
+const GRANITE := [Color("#3a3240"), Color("#5f5560"), Color("#877a7c"), Color("#ae9f98"), Color("#d2c4b2")]
+const SV_SILT := [Color("#3b3237"), Color("#5c4f48"), Color("#7f6f5b"), Color("#a19073"), Color("#c3b28d")]
+const SV_WATER := [Color("#283630"), Color("#3e4b3c"), Color("#566146"), Color("#737c52"), Color("#9ea173")]
+const BAOBAB := [Color("#33263a"), Color("#57434f"), Color("#7f6463"), Color("#a6877a"), Color("#c9ab92")]
+const MARULA := [Color("#5e5226"), Color("#98902f"), Color("#c8c04a"), Color("#e8e48e")]
+const SORGHUM_LEAF := [Color("#2d4433"), Color("#4a653a"), Color("#748b47"), Color("#a3ad66")]
+const SORGHUM_HEAD := [Color("#47202b"), Color("#77342f"), Color("#a5523a"), Color("#cb7c50")]
+const HYENA := [Color("#4e4146"), Color("#7d6a5e"), Color("#a78f71"), Color("#cbb48d")]
+const HYENA_SPOT := [Color("#2a2130"), Color("#433540")]
 
 const SAVANNA_CHANNELS := {
-	"ground": ["SAVANNA_GRASS", "RED_EARTH", "DRY_MUD", "ASH"],
-	"stone": ["IRONSTONE"],
-	"flora": ["ACACIA_LEAF", "ACACIA_HI"],
-	"fauna": ["ZEBRA", "ZEBRA_STRIPE"],
+	"foliage": ["ACACIA_LEAF", "ACACIA_HI", "BAOBAB", "MARULA"],
+	"ground": ["SAVANNA_GRASS", "RED_EARTH", "DRY_MUD", "ASH", "GRANITE", "SV_SILT"],
+	"water": ["SV_WATER"],
+	"fixed": ["IRONSTONE", "ZEBRA", "ZEBRA_STRIPE", "HYENA", "HYENA_SPOT", "SORGHUM_LEAF", "SORGHUM_HEAD"],
 }
-const SAVANNA_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const SAVANNA_VARIANTS := {
+	"foliage": [{}, {
+		"_name": "late dry season",
+		"ACACIA_LEAF": [Color("#2b3135"), Color("#494c38"), Color("#6e6a3f"), Color("#9a8c47"), Color("#c3b268")],
+		"ACACIA_HI": [Color("#6e6a3f"), Color("#9a8c47"), Color("#c3b268"), Color("#e3d597")],
+		"MARULA": [Color("#664a22"), Color("#a67c2c"), Color("#d6a843"), Color("#f2d283")],
+	}, {
+		"_name": "after the rains",
+		"ACACIA_LEAF": [Color("#1e3337"), Color("#2e4f37"), Color("#46713b"), Color("#6d983f"), Color("#a3c058")],
+		"ACACIA_HI": [Color("#46713b"), Color("#6d983f"), Color("#a3c058"), Color("#d5e088")],
+		"MARULA": [Color("#3f5a2a"), Color("#6c8a36"), Color("#9cb44c"), Color("#cfdc86")],
+	}, {
+		"_name": "silver thorn",
+		"ACACIA_LEAF": [Color("#24333b"), Color("#394f47"), Color("#597155"), Color("#849665"), Color("#b3b987")],
+		"ACACIA_HI": [Color("#597155"), Color("#849665"), Color("#b3b987"), Color("#dcdaae")],
+	}],
+	"ground": [{}, {
+		"_name": "late dry season",
+		"SAVANNA_GRASS": [Color("#4e4533"), Color("#897849"), Color("#bba565"), Color("#dbc689"), Color("#efe2b2")],
+		"DRY_MUD": [Color("#45343c"), Color("#6d534d"), Color("#967860"), Color("#bb9d78"), Color("#dbc398")],
+	}, {
+		"_name": "after the rains",
+		"SAVANNA_GRASS": [Color("#3b4530"), Color("#657139"), Color("#929f47"), Color("#bebf61"), Color("#e1db95")],
+		"RED_EARTH": [Color("#4f2638"), Color("#7e3c38"), Color("#a65841"), Color("#c98158"), Color("#e3ac7b")],
+		"ASH": [Color("#1f1b29"), Color("#332d3d"), Color("#4b4550"), Color("#675f5d")],
+	}, {
+		"_name": "red laterite",
+		"SAVANNA_GRASS": [Color("#50432f"), Color("#88703a"), Color("#bb9446"), Color("#dbb664"), Color("#f1d99a")],
+		"GRANITE": [Color("#3e2b36"), Color("#654340"), Color("#8b614f"), Color("#ae8366"), Color("#cda784")],
+		"SV_SILT": [Color("#40303a"), Color("#64494a"), Color("#89665a"), Color("#ab8a71"), Color("#caad8c")],
+	}],
+	"water": [{}, {
+		"_name": "after the rains",
+		"SV_WATER": [Color("#36332f"), Color("#52493e"), Color("#70644f"), Color("#918264"), Color("#b5a682")],
+	}, {
+		"_name": "late dry season",
+		"SV_WATER": [Color("#22352d"), Color("#334c38"), Color("#496641"), Color("#68834f"), Color("#94a46e")],
+	}, {
+		"_name": "red laterite",
+		"SV_WATER": [Color("#382a2e"), Color("#553a3a"), Color("#744f45"), Color("#946b56"), Color("#b68f73")],
+	}],
+	"fixed": [{}],
+}
+## Game kinds: 0 OPEN, 1 FOREST, 2 ROCK, 3 SHORE, 4 WATER (priority / spread / wobble as the game's look rows).
+const SAVANNA_GROUNDS := {
+	0: ["savanna_grass", 6.0, 6.0, 5.0, Color("#4d4630")],
+	1: ["savanna_earth", 7.0, 5.0, 5.0, Color("#55283a")],
+	2: ["savanna_rock", 3.0, 4.0, 3.0, Color("#3a3240")],
+	3: ["savanna_coast", 1.0, 4.0, 3.0, Color("#3b3237")],
+	4: ["savanna_water", 0.0, 0.0, 0.0, Color("#283630")],
+}
 const SAVANNA_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BARK, P.FIRE, P.FLOWER, P.WHEAT, P.METAL]
 
 ## Seeds: the sample's assets keep their seeds; new savanna assets use seed + 1000 .. 1999.
@@ -391,9 +450,9 @@ static func _build_savanna(s, seed: int, m: Dictionary) -> void:
 	var tsh := Plants._shadow_sprite(12.0, 4.0, 3.0, 0.0)
 	_a(s, m, "bio/savanna/termite.shadow", tsh["img"], tsh["origin"])
 	var ir := _deposit(seed + 130, IRONSTONE, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]])
-	_a(s, m, "bio/savanna/ironstone", ir["img"], ir["origin"])
+	_a(s, m, "bio/savanna/deposit/iron/0", ir["img"], ir["origin"])
 	var ish := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
-	_a(s, m, "bio/savanna/ironstone.shadow", ish["img"], ish["origin"])
+	_a(s, m, "bio/savanna/deposit/iron/0.shadow", ish["img"], ish["origin"])
 	for v in 3:
 		var tf := _dry_tuft(v)
 		_a(s, m, "bio/savanna/tuft/%d" % v, tf["img"], tf["origin"])
@@ -409,6 +468,7 @@ static func _build_savanna(s, seed: int, m: Dictionary) -> void:
 	for i in 4:
 		fr.append(_fire_frame(i))
 	_an(s, m, "bio/savanna/fire", fr, 8.0, true, F_ORIGIN)
+	_sv_build_new(s, seed, m)
 
 # =====================================================================================================
 # Savanna grounds (64x64 tileable; Terrain._base / _scatter / _wput)
@@ -632,24 +692,30 @@ const ZW := 40
 const ZH := 34
 const Z_ORIGIN := Vector2i(19, 31)
 
-static func _zleg(im: Image, x: int, near: bool) -> void:
+## One 2 px leg from the body (row 19) down to the hoof row `bot`; the hoof swings `dx` px (sheared).
+static func _zleg(im: Image, x: int, near: bool, dx: int = 0, bot: int = 30) -> void:
 	var L := Px.img(ZW, ZH)
-	for y in range(19, 31):
+	for y in range(19, bot + 1):
+		var ox := roundi(dx * (y - 19) / float(bot - 19))
 		for i in 2:
 			var c: Color = (ZEBRA[3] if i == 0 else ZEBRA[2]) if near else ZEBRA[1]
-			if posmod(y, 3) == 0 and y < 29:
+			if posmod(y, 3) == 0 and y < bot - 1:
 				c = ZEBRA_STRIPE[1] if near else ZEBRA_STRIPE[0]
-			if y == 30:
+			if y == bot:
 				c = ZEBRA_STRIPE[0]
-			L.set_pixel(x + i, y, c)
+			L.set_pixel(x + i + ox, y, c)
 	Ch._layer_on(im, L)
 
+## q: down / chew / tail / ear / blink (graze, idle); walk adds "by" (body bob, px) and
+## "legs" = [[dx, lift]] for far back, far front, near back, near front.
 static func _zebra_frame(q: Dictionary) -> Image:
 	var im := Px.img(ZW, ZH)
 	var down: bool = q.get("down", false)
 	var tail: int = q.get("tail", 0)
-	_zleg(im, 11, false)
-	_zleg(im, 23, false)
+	var by: int = q.get("by", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	_zleg(im, 11, false, legs[0][0], 30 - by - legs[0][1])
+	_zleg(im, 23, false, legs[1][0], 30 - by - legs[1][1])
 	# tail behind the rump
 	var L := Px.img(ZW, ZH)
 	Ch._seg(L, Vector2(9, 14), Vector2(7 + tail, 21), ZEBRA[1])
@@ -667,8 +733,8 @@ static func _zebra_frame(q: Dictionary) -> Image:
 			return posmod(floori(y + (13 - x) * 0.7), 5) < 2
 		return posmod(floori(x + (y - 15) * 0.45), 5) < 2)
 	Ch._layer_on(im, L)
-	_zleg(im, 13, true)
-	_zleg(im, 25, true)
+	_zleg(im, 13, true, legs[2][0], 30 - by - legs[2][1])
+	_zleg(im, 25, true, legs[3][0], 30 - by - legs[3][1])
 	# neck (stripes run across it) and the striped mane on its crest
 	L = Px.img(ZW, ZH)
 	var a := Vector2(24.0, 14.5)
@@ -712,8 +778,16 @@ static func _zebra_frame(q: Dictionary) -> Image:
 		Px.put(L, roundi(hc.x) + 1, roundi(hc.y) - 1, P.INK)
 		Px.put(L, roundi(hc.x) + 1, roundi(hc.y), P.INK)
 	Ch._layer_on(im, L)
+	if by != 0:
+		im = _bob(im, by)
 	Ch._ink(im)
 	return im
+
+## The frame moved `by` px down (negative = up); the legs were drawn to land on the ground line.
+static func _bob(im: Image, by: int) -> Image:
+	var sh := Px.img(im.get_width(), im.get_height())
+	sh.blit_rect(im, Rect2i(0, maxi(-by, 0), im.get_width(), im.get_height() - absi(by)), Vector2i(0, maxi(by, 0)))
+	return sh
 
 # --- Grass fire (20x28, 4 frames, origin = base centre) ----------------------------------------------
 
@@ -742,6 +816,713 @@ static func _fire_frame(f: int) -> Image:
 	return im
 
 # =====================================================================================================
+# Savanna production art (new assets, seeds seed + 1000 .. 1999), in three blocks
+# =====================================================================================================
+
+static func _sv_build_new(s, seed: int, m: Dictionary) -> void:
+	_sv_build_ground(s, seed, m)
+	_sv_build_flora(s, seed, m)
+	_sv_build_fauna(s, seed, m)
+
+
+## --- SV BLOCK: GROUNDS + WATER (savanna_rock, savanna_coast, savanna_water) ------------------------
+## Seeds seed + 1000 .. 1099.
+
+static func _sv_build_ground(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "savanna_rock", _sv_rock(seed + 1001))
+	_g(s, m, "savanna_coast", _sv_coast(seed + 1002))
+	_g(s, m, "savanna_water", _sv_water(seed + 1003))
+
+## Tileable jittered-grid Voronoi on an n x n grid: per pixel the nearest cell ("id") and the gap to the
+## second nearest ("gap", px), so gap < ~1 traces the joints between cells.
+static func _sv_cells(seed: int, n: int, jit: float) -> Dictionary:
+	var cs := float(N) / n
+	var pts: Array[Vector2] = []
+	for j in n:
+		for i in n:
+			pts.append(Vector2((i + 0.5 + (Px.rand01(i, j, seed) - 0.5) * 2.0 * jit) * cs,
+				(j + 0.5 + (Px.rand01(i, j, seed + 1) - 0.5) * 2.0 * jit) * cs))
+	var gap := PackedFloat32Array()
+	var id := PackedInt32Array()
+	gap.resize(N * N)
+	id.resize(N * N)
+	for y in N:
+		for x in N:
+			var ci := floori(x / cs)
+			var cj := floori(y / cs)
+			var d1 := 1e9
+			var d2 := 1e9
+			var best := 0
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var wi := posmod(ci + di, n)
+					var wj := posmod(cj + dj, n)
+					var p: Vector2 = pts[wj * n + wi] + Vector2(float((ci + di - wi) * N) / n, float((cj + dj - wj) * N) / n)
+					var d := p.distance_to(Vector2(x + 0.5, y + 0.5))
+					if d < d1:
+						d2 = d1
+						d1 = d
+						best = wj * n + wi
+					elif d < d2:
+						d2 = d
+			gap[y * N + x] = d2 - d1
+			id[y * N + x] = best
+	return {"gap": gap, "id": id}
+
+## Bevel a joint mask (1 = joint): a slab's top / left rim (facing the top-left light) takes `lit`,
+## its bottom / right rim takes `shade`. Joint pixels are left alone.
+static func _sv_bevel(im: Image, mask: PackedByteArray, lit: Color, lit_side: Color, shade: Color) -> void:
+	for y in N:
+		for x in N:
+			if mask[y * N + x] == 1:
+				continue
+			if mask[posmod(y + 1, N) * N + x] == 1 or mask[y * N + posmod(x + 1, N)] == 1:
+				im.set_pixel(x, y, shade)
+			elif mask[posmod(y - 1, N) * N + x] == 1:
+				im.set_pixel(x, y, lit)
+			elif mask[y * N + posmod(x - 1, N)] == 1:
+				im.set_pixel(x, y, lit_side)
+
+## Nearest joint pixel to (x, y) within r px (wrapping), or Vector2i(-1, -1).
+static func _sv_near(mask: PackedByteArray, x: int, y: int, r: int) -> Vector2i:
+	for d in r + 1:
+		for dy in range(-d, d + 1):
+			for dx in range(-d, d + 1):
+				if maxi(absi(dx), absi(dy)) == d and mask[posmod(y + dy, N) * N + posmod(x + dx, N)] == 1:
+					return Vector2i(x + dx, y + dy)
+	return Vector2i(-1, -1)
+
+## Granite / laterite outcrop: rounded slabs split by joints (lit top-left rims, shaded bottom-right
+## rims), weathering pits, mica glints, a little red grit and dry grass in the cracks.
+static func _sv_rock(seed: int) -> Image:
+	var g := GRANITE
+	var sg := SAVANNA_GRASS
+	var cl := _sv_cells(seed + 11, 3, 0.4)
+	var gap: PackedFloat32Array = cl["gap"]
+	var id: PackedInt32Array = cl["id"]
+	var im := Px.img(N, N)
+	var joint := PackedByteArray()
+	joint.resize(N * N)
+	for y in N:
+		for x in N:
+			var k := y * N + x
+			# slab tone: tileable noise, nudged per slab so neighbouring slabs differ a little
+			var v := Px.noise(x, y, seed, 9.0, N) * 0.7 + Px.noise(x, y, seed + 77, 4.5, N) * 0.3
+			v += (Px.hash3(id[k], 3, seed) % 4) * 0.05 - 0.08
+			im.set_pixel(x, y, g[1] if v < 0.27 else (g[2] if v < 0.64 else g[3]))
+			# joints: broken in places so some slabs run together
+			if gap[k] < 0.9 and Px.noise(x, y, seed + 9, 8.0, N) > 0.34:
+				joint[k] = 1
+				im.set_pixel(x, y, g[0])
+	_sv_bevel(im, joint, g[4], g[3], g[1])
+	# granite grain: dark mica flecks on the slab faces
+	var st1 := func(m: Image, x: int, y: int, h: int) -> void:
+		if joint[posmod(y, N) * N + posmod(x, N)] == 0 and m.get_pixel(posmod(x, N), posmod(y, N)) != g[4]:
+			Terrain._wput(m, x, y, g[1])
+	Terrain._scatter(im, seed + 2, 4, 0.32, st1)
+	# weathering pits: shaded top-left wall, lit bottom-right wall
+	var st2 := func(m: Image, x: int, y: int, h: int) -> void:
+		if _sv_near(joint, x, y, 2).x >= 0:
+			return
+		Terrain._wput(m, x, y, g[0]); Terrain._wput(m, x + 1, y, g[1])
+		Terrain._wput(m, x, y + 1, g[1]); Terrain._wput(m, x + 1, y + 1, g[3])
+		if h % 3 == 0:
+			Terrain._wput(m, x + 2, y, g[1]); Terrain._wput(m, x + 2, y + 1, g[2]); Terrain._wput(m, x + 2, y + 2, g[3])
+	Terrain._scatter(im, seed + 3, 11, 0.6, st2)
+	# mica glints
+	var st3 := func(m: Image, x: int, y: int, h: int) -> void:
+		if joint[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, g[4])
+	Terrain._scatter(im, seed + 5, 6, 0.5, st3)
+	# red grit washed into the joints
+	var st4 := func(m: Image, x: int, y: int, h: int) -> void:
+		var j := _sv_near(joint, x, y, 3)
+		if j.x < 0:
+			return
+		Terrain._wput(m, j.x, j.y, RED_EARTH[1])
+		if h % 2 == 0:
+			Terrain._wput(m, j.x + 1, j.y, RED_EARTH[2])
+	Terrain._scatter(im, seed + 7, 9, 0.5, st4)
+	# dry grass rooted in the cracks: three blades, sunlit tips, foot in the joint
+	var st5 := func(m: Image, x: int, y: int, h: int) -> void:
+		var j := _sv_near(joint, x, y, 4)
+		if j.x < 0:
+			return
+		var bx := j.x - 1
+		var by := j.y - 3
+		Terrain._wput(m, bx, by, sg[3] if h % 3 == 0 else sg[2]); Terrain._wput(m, bx + 2, by + 1, sg[2])
+		Terrain._wput(m, bx, by + 1, sg[2]); Terrain._wput(m, bx, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 2, sg[1])
+		Terrain._wput(m, bx + 2, by + 2, sg[1]); Terrain._wput(m, bx + 1, by + 3, sg[0]); Terrain._wput(m, bx, by + 3, sg[1])
+	Terrain._scatter(im, seed + 8, 16, 0.35, st5)
+	return im
+
+## Waterhole shore: trampled silt, darker where it is still damp, the crust cracked into curling flakes
+## where it has dried, and hoof pocks everywhere (a few still holding water).
+static func _sv_coast(seed: int) -> Image:
+	var s := SV_SILT
+	var w := SV_WATER
+	var cl := _sv_cells(seed + 21, 4, 0.4)
+	var gap: PackedFloat32Array = cl["gap"]
+	var im := Px.img(N, N)
+	var dry := PackedByteArray()
+	dry.resize(N * N)
+	var crack := PackedByteArray()
+	crack.resize(N * N)
+	for y in N:
+		for x in N:
+			var k := y * N + x
+			var v := Px.noise(x, y, seed, 12.0, N) * 0.7 + Px.noise(x, y, seed + 77, 6.0, N) * 0.3
+			# wet / dry zones, dithered at the boundary
+			var wn := Px.noise(x, y, seed + 31, 22.0, N)
+			var wet := wn + (Px.bayer(x, y) - 0.5) * 0.1
+			if wn < 0.31:
+				# standing puddle in the trampled hollows
+				dry[k] = 2
+				im.set_pixel(x, y, w[1] if wn < 0.25 else w[2])
+				continue
+			if wet < 0.5:
+				im.set_pixel(x, y, s[1] if v < 0.5 else s[2])
+			else:
+				im.set_pixel(x, y, s[2] if v < 0.8 else s[3])
+			if wet > 0.68:
+				dry[k] = 1
+				if gap[k] < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.3:
+					crack[k] = 1
+					im.set_pixel(x, y, s[0])
+	_sv_bevel(im, crack, s[4], s[3], s[1])
+	# puddle rims: shaded mud wall above the water, lit lip below it, a sky glint along the far edge
+	for y in N:
+		for x in N:
+			var up := dry[posmod(y - 1, N) * N + x] == 2
+			if dry[y * N + x] == 2:
+				if not up:
+					im.set_pixel(x, y, w[3])
+			elif dry[posmod(y + 1, N) * N + x] == 2:
+				im.set_pixel(x, y, s[0])
+			elif up:
+				im.set_pixel(x, y, s[3])
+	# damp darks
+	var st6 := func(m: Image, x: int, y: int, h: int) -> void:
+		if dry[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, s[1])
+	Terrain._scatter(im, seed + 6, 5, 0.4, st6)
+	# loose crust flakes
+	var st7 := func(m: Image, x: int, y: int, h: int) -> void:
+		if dry[posmod(y, N) * N + posmod(x, N)] == 0 or crack[posmod(y, N) * N + posmod(x, N)] == 1:
+			return
+		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[3]); Terrain._wput(m, x + 1, y + 1, s[1])
+	Terrain._scatter(im, seed + 2, 7, 0.5, st7)
+	# hoof pocks in staggered pairs: shaded top wall, lit lower lip; in the damp some hold water
+	var st8 := func(m: Image, x: int, y: int, h: int) -> void:
+		for d in 2:
+			var px := x + d * 4
+			var py := y + (1 if (h >> 2) % 2 == 0 else -1) * d * 2
+			var k := posmod(py, N) * N + posmod(px, N)
+			if crack[k] == 1 or dry[k] == 2:
+				continue
+			var pool := dry[k] == 0 and (h >> (4 + d)) % 3 == 0
+			Terrain._wput(m, px, py, s[0]); Terrain._wput(m, px + 1, py, s[0])
+			Terrain._wput(m, px, py + 1, w[2] if pool else s[0]); Terrain._wput(m, px + 1, py + 1, w[3] if pool else s[1])
+			Terrain._wput(m, px, py + 2, s[3]); Terrain._wput(m, px + 1, py + 2, s[4] if dry[k] == 1 else s[3])
+	Terrain._scatter(im, seed + 4, 8, 0.4, st8)
+	return im
+
+## Murky olive-brown waterhole: soft tone patches, long wave dashes (as Terrain._water) and floating scum.
+static func _sv_water(seed: int) -> Image:
+	var w := SV_WATER
+	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	var st9 := func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 4 + h % 4
+		for i in n:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < n - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[1])
+	Terrain._scatter(im, seed, 10, 0.8, st9)
+	var st10 := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4] if h % 3 == 0 else w[3])
+		if h % 2 == 0:
+			Terrain._wput(m, x + 1, y, w[3])
+	Terrain._scatter(im, seed + 6, 13, 0.4, st10)
+	return im
+
+## --- END SV BLOCK: GROUNDS + WATER -----------------------------------------------------------------
+## (keep this spacer so the blocks merge cleanly)
+## ---------------------------------------------------------------------------------------------------
+
+
+## --- SV BLOCK: FLORA + ROCKS + CROP (baobab, marula bush, kopje boulders, iron/1, sorghum) ---------
+## Seeds seed + 1100 .. 1499.
+
+static func _sv_build_flora(s, seed: int, m: Dictionary) -> void:
+	for v in 2:
+		var t := _sv_baobab(v, seed + 1100 + v)
+		_a(s, m, "bio/savanna/baobab/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		_a(s, m, "bio/savanna/baobab/%d.shadow" % v, sh["img"], sh["origin"])
+	var bb := _sv_bush(seed + 1110, true)
+	_a(s, m, "bio/savanna/bush/berries", bb["img"], bb["origin"])
+	var bp := _sv_bush(seed + 1110, false)
+	_a(s, m, "bio/savanna/bush/picked", bp["img"], bp["origin"])
+	for nm in ["bush/berries", "bush/picked"]:
+		var bsh := Plants._shadow_sprite(13.0, 5.0, 3.0, 0.0)
+		_a(s, m, "bio/savanna/%s.shadow" % nm, bsh["img"], bsh["origin"])
+	for v in 2:
+		var k := _sv_kopje(v, seed + 1120 + v * 10)
+		_a(s, m, "bio/savanna/boulder/%d" % v, k["img"], k["origin"])
+		var ksh := Plants._shadow_sprite(18.0, 5.5, 3.0, 0.0)
+		_a(s, m, "bio/savanna/boulder/%d.shadow" % v, ksh["img"], ksh["origin"])
+	var ir := _sv_iron(seed + 1140)
+	_a(s, m, "bio/savanna/deposit/iron/1", ir["img"], ir["origin"])
+	var ish := Plants._shadow_sprite(17.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/savanna/deposit/iron/1.shadow", ish["img"], ish["origin"])
+	var sy := _sv_sorghum_young(seed + 1150)
+	_a(s, m, "bio/savanna/sorghum/young", sy, Vector2i(16, sy.get_height() - 1))
+	var sr := _sv_sorghum_ripe(seed + 1151)
+	_a(s, m, "bio/savanna/sorghum/ripe", sr, Vector2i(16, sr.get_height() - 1))
+
+## Baobab: fat bottle trunk with vertical bark folds, short thick root-like limbs. v0 carries sparse
+## leaf clumps at the limb ends; v1 is the bare dry-season tree with twigs and hanging pods.
+static func _sv_baobab(v: int, sd: int) -> Dictionary:
+	var W := 96
+	var H := 100
+	var c := Px.img(W, H)
+	var cx := 48.0
+	var gy := 94
+	var top := 48 + v * 4
+	var B := BAOBAB
+	var limbs := Px.img(W, H)
+	var tips: Array[Vector2] = []
+	var leafy: Array[bool] = []
+	var n := 6 - v
+	for i in n:
+		var u := (i + 0.5) / n * 2.0 - 1.0
+		var jx := (Px.rand01(sd, i, 1) - 0.5) * 6.0
+		var jy := (Px.rand01(sd, i, 2) - 0.5) * 5.0
+		var a := Vector2(cx + u * 5.0, top + 2.0)
+		var b := Vector2(cx + u * 31.0 + jx, top - 12.0 - (1.0 - absf(u)) * 12.0 + jy)
+		var k := Vector2(lerpf(a.x, b.x, 0.6), lerpf(a.y, b.y, 0.45))
+		_tube(limbs, a, k, b, 3.4, 1.6, B[2])
+		tips.append(b)
+		leafy.append(true)
+		var mid := a.lerp(k, 0.55).lerp(k.lerp(b, 0.55), 0.55)
+		var side := -1.0 if u < 0.0 else 1.0
+		var r := Px.rand01(sd, i, 3)
+		var f := mid + Vector2(side * (7.0 + r * 3.0), -5.0 - r * 3.0)
+		_tube(limbs, mid, mid.lerp(f, 0.5) + Vector2(side * 1.0, 0.0), f, 1.6, 1.0, B[2])
+		tips.append(f)
+		leafy.append(i % 2 == 0)
+	Px.edge_light(limbs, B[3], B[1])
+	var T := Px.img(W, H)
+	Px.paste(T, limbs, 0, 0)
+	for y in range(top, gy + 1):
+		var t := float(y - top) / float(gy - top)
+		var hw := 7.0 + 7.0 * sin(t * PI * 0.62) + (Px.noise(1.5, float(y), sd, 5.0) - 0.5) * 1.6
+		if gy - y < 4:
+			hw += float(4 - (gy - y)) * 0.8
+		for x in range(floori(cx - hw) - 1, ceili(cx + hw) + 1):
+			var u := (x + 0.5 - cx) / hw
+			if absf(u) > 1.0:
+				continue
+			var tone := 3 if u < -0.35 else (2 if u < 0.25 else (1 if u < 0.7 else 0))
+			var fold := fposmod(6.0 * asin(clampf(u, -1.0, 1.0)) + Px.noise(float(x), float(y), sd + 7, 6.0) * 1.2, 3.0)
+			if fold < 0.5:
+				tone -= 1
+			if v == 0 and y < top + 2 + Px.hash3(x, sd, 11) % 3:
+				tone -= 1
+			if tone == 3 and u > -0.8 and u < -0.45 and Px.rand01(x, y, sd + 9) < 0.14:
+				tone = 4
+			elif tone >= 2 and Px.rand01(x, y, sd + 9) < 0.03:
+				tone = 4
+			T.set_pixel(x, y, B[clampi(tone, 0, 4)])
+	Ch._layer_on(c, T, B[0])
+	if v == 0:
+		var Lf := Px.img(W, H)
+		for i in tips.size():
+			if not leafy[i]:
+				continue
+			var p: Vector2 = tips[i]
+			var rx := 5.5 + Px.rand01(sd, i, 5) * 2.0
+			var ry := 3.8 + Px.rand01(sd, i, 6) * 1.5
+			Plants._clump(Lf, p.x, p.y, rx + 1.0, ry + 1.0, ACACIA_LEAF, 0.0, sd + i, ACACIA_LEAF[1], true, 4.0)
+			Plants._clump(Lf, p.x, p.y, rx, ry, ACACIA_LEAF, 0.2, sd + i, CLEAR, false, 4.0)
+			Plants._clump(Lf, p.x - 1.5, p.y - 2.0, rx * 0.55, ry * 0.55, ACACIA_HI, 0.4, sd + i + 20, CLEAR, true, 3.0, 0.0)
+		Ch._layer_on(c, Lf, ACACIA_LEAF[0])
+	else:
+		var Tw := Px.img(W, H)
+		for i in tips.size():
+			var p: Vector2 = tips[i]
+			for j in 2:
+				var ang := -PI / 2.0 + (j - 0.5) * 1.1 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
+				var ln := 4.0 + Px.rand01(sd, i, 20 + j) * 3.0
+				Ch._seg(Tw, p, p + Vector2(cos(ang), sin(ang)) * ln, B[1])
+			var uu := (floori(i / 2.0) + 0.5) / n * 2.0 - 1.0
+			if i % 2 == 1 or absf(uu) > 0.5:
+				var px := roundi(p.x) + (1 if Px.hash3(sd, i, 31) % 2 == 0 else -1)
+				var py := roundi(p.y) + 1
+				var sl := 3 + Px.hash3(sd, i, 30) % 3
+				for yy in sl:
+					Px.put(Tw, px, py + yy, B[1])
+				var pt := py + sl
+				Px.put(Tw, px, pt, B[4]); Px.put(Tw, px + 1, pt, B[3])
+				Px.put(Tw, px, pt + 1, B[3]); Px.put(Tw, px + 1, pt + 1, B[2])
+				Px.put(Tw, px, pt + 2, B[3]); Px.put(Tw, px + 1, pt + 2, B[2])
+				Px.put(Tw, px, pt + 3, B[2]); Px.put(Tw, px + 1, pt + 3, B[1])
+		Ch._layer_on(c, Tw, B[0])
+	var out := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	out["sh"] = [27.0 - 2.0 * v, 7.0, 5.0]
+	return out
+
+## Marula: a copy of Plants._bush in ACACIA_LEAF, lifted onto a short bark stub, with yellow MARULA
+## fruit (or the picked marks).
+static func _sv_bush(sd: int, fruit: bool) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 30
+	var L := ACACIA_LEAF
+	var lift := 4.0
+	Px.rect(c, int(cx) - 1, gy - 7, 3, 8, P.BARK[2])
+	Px.rect(c, int(cx) - 1, gy - 7, 1, 8, P.BARK[3])
+	Px.rect(c, int(cx) + 1, gy - 7, 1, 8, P.BARK[1])
+	Px.put(c, int(cx) - 2, gy, P.BARK[2])
+	Px.put(c, int(cx) + 2, gy, P.BARK[1])
+	var parts := [[-6.0, -10.0, 6.5, 0.35], [6.0, -11.0, 6.5, 0.3], [0.0, -14.0, 6.5, 0.55],
+		[-8.0, -5.0, 5.5, -0.25], [8.5, -5.0, 5.5, -0.45], [0.5, -6.0, 7.5, -0.15]]
+	for i in parts.size():
+		var p: Array = parts[i]
+		var px: float = cx + p[0]
+		var py: float = gy + p[1] - lift
+		var pr: float = p[2]
+		Plants._clump(c, px, py, pr + 1.0, pr * 0.85 + 1.0, L, 0.0, sd + i, L[1], true, 4.0)
+		Plants._clump(c, px, py, pr, pr * 0.85, L, p[3], sd + i, CLEAR, false, 4.0)
+		var a := -2.3
+		Plants._clump(c, px + cos(a) * pr * 0.4 + 1.0, py + sin(a) * pr * 0.4 + 1.0, 2.6, 2.2, L, 0.0, sd, L[2], true, 4.0)
+		Plants._clump(c, px + cos(a) * pr * 0.4, py + sin(a) * pr * 0.4, 2.6, 2.2, L, p[3] + 1.2, sd + i, CLEAR, false, 4.0, 0.0)
+	var spots := [[-8, -12], [3, -16], [6, -9], [-3, -6], [9, -4], [-10, -4], [2, -11]]
+	for i in spots.size():
+		var bx: int = int(cx) + spots[i][0]
+		var by: int = gy + spots[i][1] - int(lift)
+		if fruit:
+			_sv_fruit(c, bx, by)
+			_sv_fruit(c, bx + 2, by + 1)
+			if i % 2 == 0:
+				_sv_fruit(c, bx, by + 2)
+		else:
+			c.set_pixel(bx + 1, by + 1, L[0])
+			c.set_pixel(bx + 2, by + 2, L[1])
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## One 2x2 marula fruit (as Plants._berry): pale lit corner, deep corner, a dark leaf rim below and
+## to the right so the fruit still reads when a variant turns MARULA green.
+static func _sv_fruit(im: Image, x: int, y: int) -> void:
+	Px.put(im, x, y, MARULA[3])
+	Px.put(im, x + 1, y, MARULA[2])
+	Px.put(im, x, y + 1, MARULA[2])
+	Px.put(im, x + 1, y + 1, MARULA[1])
+	Px.tint(im, x, y + 2, ACACIA_LEAF[0])
+	Px.tint(im, x + 1, y + 2, ACACIA_LEAF[0])
+	Px.tint(im, x + 2, y + 1, ACACIA_LEAF[1])
+
+## Granite kopje: rounded faceted boulders stacked into a little tor, dry grass tufts at the foot.
+const SV_TUFT_S := ["h.h", "lml", "dmm"]
+const SV_TUFT_L := [".h..h", "hl.lm", "lmlmm", "dmmmd"]
+
+static func _sv_kopje(v: int, sd: int) -> Dictionary:
+	var c := Px.img(56, 44)
+	var cx := 28.0
+	var gy := 38
+	var G := GRANITE
+	if v == 0:
+		_frock(c, cx + 10.0, gy, 8.0, 6.0, sd + 1, G)
+		_frock(c, cx - 4.0, gy, 13.0, 9.5, sd, G)
+		_frock(c, cx - 1.0, gy - 15, 7.0, 6.0, sd + 2, G)
+		_frock(c, cx + 14.0, gy, 4.0, 3.0, sd + 3, G)
+	else:
+		_frock(c, cx + 6.0, gy, 9.0, 14.0, sd + 1, G)
+		_frock(c, cx - 5.0, gy, 10.0, 10.0, sd, G)
+		_frock(c, cx - 16.0, gy, 4.5, 3.5, sd + 2, G)
+		_frock(c, cx + 16.0, gy, 5.0, 4.0, sd + 3, G)
+	var SG := SAVANNA_GRASS
+	var pal := {"h": SG[4], "l": SG[3], "m": SG[2], "d": SG[1]}
+	var tufts: Array = [[-16, 1], [3, 0], [17, 1]] if v == 0 else [[-11, 1], [1, 0], [11, 0]]
+	for tf in tufts:
+		var rows: Array = SV_TUFT_L if int(tf[1]) == 1 else SV_TUFT_S
+		var tw: int = (rows[0] as String).length()
+		Plants._stamp(c, int(cx) + int(tf[0]) - tw / 2, gy - rows.size(), rows, pal)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Iron outcrop, the sibling of deposit/iron/0: big rock on the right, a vein of ore across it.
+static func _sv_iron(sd: int) -> Dictionary:
+	var c := Px.img(48, 32)
+	var cx := 24.0
+	var gy := 27
+	_frock(c, cx - 9.0, gy, 7.0, 5.0, sd + 50, IRONSTONE)
+	_frock(c, cx + 3.0, gy - 1, 11.0, 7.5, sd, IRONSTONE)
+	_frock(c, cx + 13.5, gy, 4.0, 3.0, sd + 60, IRONSTONE)
+	var ore := [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]]
+	for i in 9:
+		Px.tint(c, int(cx) - 3 + i, gy - 6 - i / 3, ore[0])
+	var spots := [[-11, -6], [-1, -12], [5, -8], [8, -12], [-4, -5], [12, -4]]
+	for sp in spots:
+		var x := int(cx) + int(sp[0])
+		var y := gy + int(sp[1])
+		Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
+		Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
+		Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
+	Px.tint(c, int(cx), gy - 12, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Sorghum: broad arching sprouts (young); tall stalks with red-brown seed heads (ripe).
+## Same layout as the wheat crop: 4 rows x 5 plants, 8 px pitch, odd rows offset 4.
+const SV_SG_L := ["..H..", "H.L..", ".LS.M", "..SMM", ".MS..", "..S.."]
+const SV_SG_S := [".H..", "HL.M", ".SM.", ".S.."]
+const SV_HEAD := [".3.", "332", "322", "321", "221", ".1."]
+
+static func _sv_sorghum_young(sd: int) -> Image:
+	var im := Px.img(32, 34)
+	var lf := SORGHUM_LEAF
+	var pal := {"H": lf[3], "L": lf[2], "M": lf[1], "S": lf[2]}
+	for row in 4:
+		var by := 9 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var bx := off + k * 8 - 4
+			var big := Px.hash3(sd, row, k % 4) % 3 != 0
+			var rows: Array = SV_SG_L if big else SV_SG_S
+			var sw: int = (rows[0] as String).length()
+			Plants._stamp(im, bx - sw / 2, by - rows.size(), rows, pal)
+	Plants._outline(im)
+	return im
+
+static func _sv_sorghum_ripe(sd: int) -> Image:
+	var im := Px.img(32, 44)
+	for row in 4:
+		var by := 18 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			_sv_sorghum_stalk(im, off + k * 8 - 4, by, Px.hash3(sd, row, k % 4))
+	Plants._outline(im)
+	return im
+
+## One sorghum plant in an 8 px cell: a 2 px stalk (lit left), two arching leaves, a dense
+## 3 x 6 seed head lit from the top-left, a dark foot.
+static func _sv_sorghum_stalk(im: Image, x: int, by: int, hs: int) -> void:
+	var lf := SORGHUM_LEAF
+	var t := by - 16 - (hs & 1)
+	for y in range(t + 5, by + 1):
+		Px.put(im, x + 3, y, lf[2])
+		Px.put(im, x + 4, y, lf[1])
+	Px.put(im, x + 2, by - 5, lf[2]); Px.put(im, x + 1, by - 6, lf[3]); Px.put(im, x, by - 5, lf[2])
+	Px.put(im, x + 5, by - 9, lf[1]); Px.put(im, x + 6, by - 10, lf[2]); Px.put(im, x + 7, by - 9, lf[1])
+	for r in SV_HEAD.size():
+		var row: String = SV_HEAD[r]
+		for i in row.length():
+			if row[i] != ".":
+				Px.put(im, x + 2 + i, t + r, SORGHUM_HEAD[int(row[i])])
+	Px.put(im, x + 3, by, lf[0]); Px.put(im, x + 4, by, lf[0])
+
+## --- END SV BLOCK: FLORA + ROCKS + CROP ------------------------------------------------------------
+## (keep this spacer so the blocks merge cleanly)
+## ---------------------------------------------------------------------------------------------------
+
+
+## --- SV BLOCK: CREATURES + FX (zebra/walk, hyena idle + walk, fireline) ----------------------------
+## Seeds seed + 1500 .. 1999.
+
+## Walk cycle shared by the zebra and the hyena: diagonal leg pairs A (far back + near front) and B
+## (far front + near back), [dx, lift] per frame; B runs three frames behind A; the body rises 1 px
+## at mid-stance.
+const SV_WALK_ADX := [2, 0, -2, -1, 1, 2]
+const SV_WALK_ALIFT := [0, 0, 0, 1, 2, 1]
+const SV_WALK_BDX := [-1, 1, 2, 2, 0, -2]
+const SV_WALK_BLIFT := [1, 2, 1, 0, 0, 0]
+const SV_WALK_BOB := [0, -1, 0, 0, -1, 0]
+
+static func _sv_build_fauna(s, seed: int, m: Dictionary) -> void:
+	var fr: Array = []
+	for i in 6:
+		var a := [SV_WALK_ADX[i], SV_WALK_ALIFT[i]]
+		var b := [SV_WALK_BDX[i], SV_WALK_BLIFT[i]]
+		fr.append(_zebra_frame({"by": SV_WALK_BOB[i], "legs": [a, b, b, a], "tail": [0, -1, -2, -2, -1, 0][i]}))
+	_an(s, m, "bio/savanna/zebra/walk", fr, 10.0, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_sv_hyena_frame(seed + 1520, {"ear": 1 if i == 2 else 0, "tail": [0, 1, 1, 0][i], "blink": i == 3}))
+	_an(s, m, "bio/savanna/hyena/idle", fr, 6.0, true, SV_HY_ORIGIN)
+	fr = []
+	for i in 6:
+		var a := [SV_WALK_ADX[i], SV_WALK_ALIFT[i]]
+		var b := [SV_WALK_BDX[i], SV_WALK_BLIFT[i]]
+		# the head rides 1 px lower than the bob on the push-off frames: it never jumps more than 1 px
+		fr.append(_sv_hyena_frame(seed + 1520, {"by": SV_WALK_BOB[i], "legs": [a, b, b, a],
+			"tail": [0, 1, 1, 0, 1, 1][i], "hy": 18.0 + [0, 1, 1, 0, 1, 1][i]}))
+	_an(s, m, "bio/savanna/hyena/walk", fr, 10.0, true, SV_HY_ORIGIN)
+	fr = []
+	for f in 6:
+		fr.append(_sv_fireline_frame(seed + 1700, f))
+	_an(s, m, "bio/savanna/fireline", fr, 8.0, true, SV_FL_ORIGIN)
+
+# --- Spotted hyena (38x30; idle + walk; origin = foot centre on the ground line) ---------------------
+
+const SV_HY_W := 38
+const SV_HY_H := 30
+const SV_HY_FOOT := 26
+const SV_HY_ORIGIN := Vector2i(17, 27)
+
+## Topmost opaque row of column x, or -1.
+static func _sv_hy_top(im: Image, x: int) -> int:
+	for y in im.get_height():
+		if Px.get_a(im, x, y) > 0.5:
+			return y
+	return -1
+
+## One 2 px leg from `top` down to the paw row `bot`; the paw swings `dx` px (sheared); spotted.
+static func _sv_hy_leg(im: Image, x: int, top: int, near: bool, dx: int, bot: int) -> void:
+	var L := Px.img(SV_HY_W, SV_HY_H)
+	for y in range(top, bot + 1):
+		var ox := roundi(dx * (y - top) / float(maxi(bot - top, 1)))
+		for i in 2:
+			var c: Color = (HYENA[2] if i == 0 else HYENA[1]) if near else (HYENA[1] if i == 0 else HYENA[0])
+			if y > top + 1 and y < bot - 1 and posmod(y + x, 3) == 0 and i == posmod(y, 2):
+				c = HYENA_SPOT[1] if near else HYENA_SPOT[0]
+			if y == bot:
+				c = HYENA_SPOT[0]
+			Px.put(L, x + i + ox, y, c)
+	Px.put(L, x + 2 + dx, bot, HYENA_SPOT[0])
+	Ch._layer_on(im, L)
+
+## q: ear / tail / blink / hy (head centre row; 17 idle, 18-19 walking); walk adds "by" and "legs" =
+## [[dx, lift]] for far back, far front, near back, near front (as _zebra_frame).
+## High withers sloping to a low rump, dark crest, thick neck reaching down to a low head with round
+## ears and a long dark muzzle; 2 px spots on the coat and legs.
+static func _sv_hyena_frame(sd: int, q: Dictionary) -> Image:
+	var im := Px.img(SV_HY_W, SV_HY_H)
+	var by: int = q.get("by", 0)
+	var tail: int = q.get("tail", 0)
+	var hy: float = q.get("hy", 17.0)
+	var ear: int = q.get("ear", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	_sv_hy_leg(im, 8, 18, false, legs[0][0], SV_HY_FOOT - by - legs[0][1])
+	_sv_hy_leg(im, 20, 17, false, legs[1][0], SV_HY_FOOT - by - legs[1][1])
+	# short tail with a dark brush
+	var L := Px.img(SV_HY_W, SV_HY_H)
+	Ch._seg(L, Vector2(7, 15), Vector2(5 + tail, 19), HYENA[1])
+	Px.rect(L, 4 + tail, 19, 2, 2, HYENA_SPOT[0])
+	Ch._layer_on(im, L)
+	# body + neck as one mass: straight back sloping up from the rump to the withers
+	L = Px.img(SV_HY_W, SV_HY_H)
+	for x in range(7, 22):
+		var t := roundi(15.0 - (x - 7) * 0.3)
+		Px.rect(L, x, t, 1, 19 - t, HYENA[2])
+	Px.ellipse(L, 9.5, 17.5, 3.8, 3.6, HYENA[2])
+	Px.ellipse(L, 15.0, 16.8, 6.5, 3.6, HYENA[2])
+	Px.ellipse(L, 20.5, 14.8, 4.4, 4.6, HYENA[2])
+	Px.ellipse(L, 22.5, 17.0, 3.0, 3.5, HYENA[2])
+	_tube(L, Vector2(20.5, 13.0), Vector2(25.0, hy - 3.0), Vector2(27.5, hy - 1.0), 3.4, 2.6, HYENA[2])
+	Ch._shade_blob(L, 13.0, 12.5, 11.0, 7.5, HYENA, 1, 3)
+	var src := L.duplicate() as Image
+	# 2 px spots on a staggered grid, only where the coat surrounds them
+	var j := 0
+	for sy in range(14, 20, 2):
+		for sx in range(6 + (j % 2) * 2, 21, 4):
+			var x := sx + Px.hash3(sx, sy, sd) % 2
+			var ok := true
+			for ddx in range(-1, 3):
+				for ddy in range(-1, 2):
+					if Px.get_a(src, x + ddx, sy + ddy) < 0.5:
+						ok = false
+			if not ok:
+				continue
+			for i in 2:
+				var c := src.get_pixel(x + i, sy)
+				var lit := c.is_equal_approx(HYENA[2]) or c.is_equal_approx(HYENA[3])
+				L.set_pixel(x + i, sy, HYENA_SPOT[1] if lit else HYENA_SPOT[0])
+		j += 1
+	# dark crest along the back and neck, thicker over the shoulders
+	for x in range(14, 28):
+		var y := _sv_hy_top(src, x)
+		if y >= 0:
+			L.set_pixel(x, y, HYENA_SPOT[1])
+			if x >= 19 and x % 2 == 0:
+				L.set_pixel(x, y + 1, HYENA_SPOT[1])
+	Ch._layer_on(im, L)
+	_sv_hy_leg(im, 10, 18, true, legs[2][0], SV_HY_FOOT - by - legs[2][1])
+	_sv_hy_leg(im, 22, 17, true, legs[3][0], SV_HY_FOOT - by - legs[3][1])
+	# round ears standing clear of the crest (far ear dark, near ear mid-tone with a dark inner)
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.ellipse(L, 28.0, hy - 5.0 - ear, 1.5, 1.9, HYENA[1])
+	Ch._layer_on(im, L)
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.ellipse(L, 30.2, hy - 5.2 - ear, 1.7, 2.1, HYENA[2])
+	Px.put(L, 30, roundi(hy - 5.2 - ear), HYENA_SPOT[1])
+	Px.put(L, 30, roundi(hy - 4.2 - ear), HYENA_SPOT[1])
+	Ch._layer_on(im, L)
+	# head: pale brow and cheek, long dark muzzle, nose, eye
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.shaded_ellipse(L, 30.0, hy, 3.4, 2.9, HYENA, 1, 3, false, 0.6)
+	Px.shaded_ellipse(L, 33.4, hy + 0.9, 2.8, 1.8, HYENA_SPOT, 0, 1, false, 0.6)
+	Px.put(L, 36, roundi(hy), P.INK)
+	if q.get("blink", false):
+		Px.rect(L, 30, roundi(hy) - 1, 2, 1, HYENA_SPOT[0])
+	else:
+		Px.put(L, 30, roundi(hy) - 1, P.INK)
+	# heavy dark brow running into the muzzle: the low, hard predator stare
+	Px.put(L, 29, roundi(hy) - 2, HYENA_SPOT[1])
+	Px.put(L, 30, roundi(hy) - 2, HYENA_SPOT[1])
+	Px.put(L, 31, roundi(hy) - 1, HYENA_SPOT[1])
+	Ch._layer_on(im, L)
+	if by != 0:
+		im = _bob(im, by)
+	Ch._ink(im)
+	return im
+
+# --- Grass fire front (80x30, 6 frames, origin = base centre; loops on a 6-frame phase) ----------------
+
+const SV_FL_W := 80
+const SV_FL_H := 30
+const SV_FL_ORIGIN := Vector2i(40, 27)
+
+## A burning edge: a glowing ember line along the base and eleven flame tongues (four nested FIRE
+## tones each, dithered tips) whose heights and sway run on one 6-frame cycle; sparks rise and respawn.
+static func _sv_fireline_frame(sd: int, f: int) -> Image:
+	var im := Px.img(SV_FL_W, SV_FL_H)
+	var base := 27
+	var ph := f * TAU / 6.0
+	for x in range(2, 78):
+		Px.put(im, x, base, P.FIRE[2] if Px.hash3(x, f, sd + 2) % 3 == 0 else P.FIRE[1])
+		if Px.hash3(x, f, sd + 3) % 5 == 0:
+			Px.put(im, x, base - 1, P.FIRE[3])
+	var scales := [1.0, 0.72, 0.48, 0.26]
+	for li in 4:
+		for k in 11:
+			var tx := 4 + k * 7.2
+			var hs := Px.hash3(k, 7, sd + 1)
+			var hh0: float = 9 + hs % 9
+			if k == 0 or k == 10:
+				hh0 *= 0.6
+			var p := ((hs >> 4) % 628) / 100.0
+			var hk := hh0 * (0.8 + 0.25 * sin(ph + p))
+			var w0 := 2.6 + ((hs >> 8) % 3) * 0.5
+			var sc: float = scales[li]
+			var hh := hk * sc
+			for y in range(base - ceili(hh), base + 1):
+				var t := (base - y) / hh
+				if t >= 1.0:
+					continue
+				var hw := w0 * sc * pow(1.0 - t, 0.6) * minf(1.0, (t + 0.3) * 2.0)
+				var sx := tx + sin(t * 3.0 + ph + p) * 1.6 * t
+				for x in range(floori(sx - hw), ceili(sx + hw)):
+					if t > 0.85 and Px.bayer(x, y) < 0.5:
+						continue
+					Px.put(im, x, y, P.FIRE[1 + li])
+	for k in 6:
+		var sy := base - 16 - ((f * 2 + k * 5) % 12)
+		var sx := 6 + k * 13 + (f + k) % 3
+		Px.put(im, sx, sy, P.FIRE[3] if k % 2 == 0 else P.FIRE[2])
+	Px.outline(im, P.FIRE[0])
+	return im
+
+## --- END SV BLOCK: CREATURES + FX ------------------------------------------------------------------
+
+# =====================================================================================================
 # Savanna panel
 # =====================================================================================================
 
@@ -762,6 +1543,10 @@ static func _savanna() -> Dictionary:
 		"e": ["savanna_earth", 4.0, 3.0, 3.0, RED_EARTH[0]],
 		"m": ["savanna_bed", 2.0, 3.0, 2.0, DRY_MUD[0]],
 		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
+		"r": ["savanna_rock", 3.0, 4.0, 3.0, GRANITE[0]],
+		"c": ["savanna_coast", 1.0, 4.0, 3.0, SV_SILT[0]],
+		"~": ["savanna_water", 0.0, 0.0, 0.0, SV_WATER[0]],
+		"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
 	}
 	var m := Hub.grid(".")
 	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
@@ -787,24 +1572,78 @@ static func _savanna() -> Dictionary:
 		for x in Hub.MAP_W:
 			if x + y * 0.9 < 9.5 + Px.noise(x, y, 41, 3.0) * 3.0:
 				Hub.put(m, x, y, "b")
+	# waterhole (north-east) where the stream ends: a trampled mud shore all the way round the water
+	Hub.blob(m, 25.5, 11.8, 4.4, 3.2, "c", 61)
+	Hub.blob(m, 25.5, 11.8, 3.0, 2.0, "~", 62, 0.25)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "~":
+				continue
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var ch: String = Hub.at(m, x + dx, y + dy)
+					if ch != "" and ch != "~" and ch != "c":
+						Hub.put(m, x + dx, y + dy, "c")
+	# granite outcrops (kopjes) west and south-east, and a small sorghum farm in the south-west
+	Hub.blob(m, 3.5, 13.0, 2.0, 1.6, "r", 63)
+	Hub.blob(m, 29.0, 31.0, 2.4, 1.8, "r", 64)
+	for y in range(32, 35):
+		for x in range(3, 7):
+			Hub.put(m, x, y, "F")
 	var o: Array = []
 	# --- hand-laid 2x view ---
 	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
 	o.append(Hub.obj("bio/savanna/termite", 12.95, 17.75))
-	o.append(Hub.obj("bio/savanna/ironstone", 13.9, 20.25))
+	o.append(Hub.obj("bio/savanna/deposit/iron/0", 13.9, 20.25))
 	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
 		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
 		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	# two hyenas stalking down on the herd from the top-left, and a berry bush behind the acacia
+	for hy in [["walk", 14.6, 16.2], ["idle", 13.6, 15.3]]:
+		o.append(Hub.obj("bio/savanna/hyena/" + hy[0], hy[1], hy[2]))
+		o.append(Hub.obj("shadow/m", hy[1], hy[2]))
+	o.append(Hub.obj("bio/savanna/bush/berries", 18.9, 18.2))
 	# --- the rest of the map ---
+	# at the waterhole: two zebras walking in to drink, one drinking, two hyenas watching from the far bank
+	for z in [["walk", 19.6, 10.8, false], ["walk", 18.4, 11.6, false], ["graze", 21.7, 12.5, false],
+			["hyena/walk", 23.3, 8.9, true], ["hyena/idle", 24.6, 8.4, true]]:
+		var nm: String = z[0]
+		o.append(Hub.obj("bio/savanna/" + (nm if nm.begins_with("hyena") else "zebra/" + nm), z[1], z[2], z[3]))
+		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	for b in [[21.5, 7.5, false], [9.5, 12.5, true], [12.5, 33.0, false]]:
+		o.append(Hub.obj("bio/savanna/baobab/%d" % (1 if b[2] else 0), b[0], b[1], b[2], true))
+	# kopje boulders and the odd ironstone outcrop on the granite, never on the same tile
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "r":
+				continue
+			var h := Px.hash3(x, y, 54)
+			var bx := x * TILE + 10 + h % 12
+			var by := y * TILE + 20 + (h >> 4) % 8
+			if Px.rand01(x, y, 54) < 0.4:
+				o.append(["bio/savanna/boulder/%d" % ((h >> 8) % 2), bx, by, (h >> 9) % 2 == 0, false])
+			elif Px.rand01(x, y, 57) < 0.25:
+				o.append(["bio/savanna/deposit/iron/1", bx, by, (h >> 9) % 2 == 0, false])
+	# sorghum rows on the farm: ripe at the back, young at the front
+	for y in range(32, 35):
+		for x in range(3, 7):
+			o.append(["bio/savanna/sorghum/" + ("young" if y == 34 else "ripe"), x * TILE + 16, y * TILE + 31, false, false])
 	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
 	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
-	Hub.scatter(m, "e", ["bio/savanna/ironstone"], 0.05, 53, o)
+	Hub.scatter(m, "e", ["bio/savanna/deposit/iron/0"], 0.05, 53, o)
+	Hub.scatter(m, ".", ["bio/savanna/bush/berries", "bio/savanna/bush/picked"], 0.02, 56, o)
 	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
 		for j in 3:
 			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
 			var zy: float = hd[1] + [0.0, 0.6, 1.2][j]
 			o.append(Hub.obj("bio/savanna/zebra/" + ["graze", "idle", "graze"][j], zx, zy, j == 1))
 			o.append(Hub.obj("shadow/m", zx, zy))
+	# the fire front: a burning strip along the grass edge of the burn every third row
+	for y in range(1, Hub.MAP_H, 3):
+		for x in range(1, Hub.MAP_W):
+			if m[y][x] == "." and m[y][x - 1] == "b":
+				o.append(["bio/savanna/fireline", x * TILE + 8, y * TILE + 24, false, false])
+				break
 	# fire line on the grass side of the burn
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
@@ -823,7 +1662,8 @@ static func _savanna() -> Dictionary:
 			var h := Px.hash3(x, y, 99)
 			if Px.rand01(x, y, 7) < (0.42 if ch == "." else 0.08):
 				o.append(["bio/savanna/tuft/%d" % (h % 3), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
-	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o}
+	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o,
+		"water": "~", "shallow": SV_WATER[3], "foam": SV_WATER[4]}
 
 # #####################################################################################################
 # END SAVANNA
