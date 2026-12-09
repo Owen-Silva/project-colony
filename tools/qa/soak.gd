@@ -153,7 +153,8 @@ func _initialize() -> void:
 	Colony.prof_on = int(cfg.prof) == 1
 	Sim.prof_on = int(cfg.prof) == 1
 	if int(cfg.tdiag) == 1:
-		preload("res://sim/trade.gd").ap_diag = true
+		var tr_script = load("res://sim/trade.gd")   # untyped: main's trade.gd has no ap_diag (A/B base side)
+		tr_script.ap_diag = true
 	t_real0 = Time.get_ticks_msec()
 	print("SOAK start world=%s cfg=%s display=%s adapter=%s" % [world, cfg, DisplayServer.get_name(),
 		RenderingServer.get_video_adapter_name()])
