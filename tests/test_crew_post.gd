@@ -239,7 +239,7 @@ func test_pins_save_load_and_canonical(t) -> void:
 	t.check(b.state_hash() == s.state_hash(), "the loaded game plays on the same 300 ticks")
 	# an older save (no pins key) loads with none
 	var d = JSON.parse_string(j)
-	_strip_pins(d.get("citizens"))
+	_strip_pins(d.get("sim", {}).get("citizens"))   # the sim state sits under "sim"
 	var o = Sim.new()
 	_keep.append(o)
 	var err2 := SaveSystem.from_json(JSON.stringify(d), o)
@@ -306,11 +306,12 @@ func test_crew_rows_and_options(t) -> void:
 	t.check(String(rows[0].text).begins_with("Farm (1/2 working), kept here"), "row text: '%s'" % rows[0].text)
 	var fb = s.colony.building(farm)
 	var want := Vector2((fb.x + fb.w * 0.5) * Defs.TILE_PX, (fb.y + fb.h * 0.5) * Defs.TILE_PX)
-	t.check((rows[0].go as Vector2).is_equal_approx(want), "Go = the farm's centre: %s vs %s" % [rows[0].go, want])
+	var got := Vector2(int(rows[0].gx), int(rows[0].gy))
+	t.check(got.distance_to(want) <= 1.0, "Go = the farm's centre: %s vs %s" % [got, want])
 	var a1 = s.colony.agent(crew[1])
 	if int(a1.b) == 0:
 		var ap := Vector2(float(a1.x) * Defs.TILE_PX / Defs.SUB, float(a1.y) * Defs.TILE_PX / Defs.SUB)
-		t.check((rows[1].go as Vector2).is_equal_approx(ap), "no job: Go = the person")
+		t.check(Vector2(int(rows[1].gx), int(rows[1].gy)).distance_to(ap) <= 1.5, "no job: Go = the person")
 	var op := UiApi.post_options(s, crew[1])
 	var fo: Dictionary = {}
 	for b in op.buildings:

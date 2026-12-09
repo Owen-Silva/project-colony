@@ -5,7 +5,8 @@ extends SceneTree
 ## Turns citizens on for the new world, lets it run ~4 game minutes (families site and build), places one public
 ## site, then shoots: Government crew tab with crew 0 (the hint), Laws, crew hired after volunteers came, Petitions,
 ## Stockpile, Priorities, People (two families), the full picker (E) and the Build mode dock; lane crew-work: the
-## Works crew roster with 6 crew in mixed jobs, the Move picker and a crew member's world card. Prints
+## Works crew roster with 6 crew in mixed jobs, the Move picker and a crew member's world card; lane gov-laws-ui: Laws
+## with Long + By the fires (effect lines), Petitions with one open and one granted, Bounties with 2 open + the form. Prints
 ## "CITUI SHOT <png> <size>" per shot, "CITUI <facts>" lines (real state at the shot) and "CITUI SHOTS errors: N".
 
 const Sim = preload("res://sim/sim.gd")
@@ -213,9 +214,74 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 24 and _t > 0.5:
 		_shot("15_crew_card")
+		main.selection.cit_view._pin_t = 0.0
+		main.selection.cit_view._hide_tip()
+		main.mouse_override = null
+		_gov_laws_setup()
+		_gov().open()
+		_gov().show_tab("laws")
+		_gov().refresh()
+		_step = 25
+		_t = 0.0
+	elif _step == 25 and _t > 1.0:
+		_gov().refresh()
+		var lw := UiApi.laws(s)
+		print("CITUI laws: work_day %s, night_work %s | '%s' | '%s'" % [lw.get("work_day"), lw.get("night_work"),
+			_gov().law_effects["work_day"].text, _gov().law_effects["night_work"].text])
+		_shot("16_gov_laws_effects")
+		_gov().show_tab("petitions")
+		_gov().refresh()
+		_step = 26
+		_t = 0.0
+	elif _step == 26 and _t > 1.0:
+		_gov().refresh()
+		for p in UiApi.petitions(s):
+			print("CITUI petition family %d (hid %d): '%s' granted day %d" % [p[0], p[2], p[1], p[3]])
+		_shot("17_gov_petitions_answer")
+		_gov().show_tab("bounties")
+		_gov().refresh()
+		_step = 27
+		_t = 0.0
+	elif _step == 27 and _t > 1.0:
+		_gov().refresh()
+		print("CITUI bounties: %s | post disabled %s | '%s'" % [str(UiApi.bounty_rows(s)), _gov().bounty_post.disabled,
+			_gov().bounty_why.text])
+		_shot("18_gov_bounties")
+		_gov().close()
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false
+
+## Lane gov-laws-ui: Long work day + By the fires, two open petitions with one granted, two open bounties. Real
+## commands first (the sim runs them on the next steps); a petition is seeded on two families (petitions come from
+## needs, which a short run may not raise) and pet_granted is seeded only when the grant command did not take.
+func _gov_laws_setup() -> void:
+	var s = main.sim
+	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "work_day", "value": "long"})
+	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "night_work", "value": "fires"})
+	var c = s.colony.cit
+	var ids := UiApi.family_ids(s)
+	var asked: Array = []
+	for hid in ids:
+		if asked.size() >= 2:
+			break
+		if String(c.hh.petition[hid]) == "":
+			c.hh.petition[hid] = "a depot for their goods"
+		asked.append(hid)
+	if not asked.is_empty() and UiApi.petitions_answerable(s):
+		s.enqueue({"type": "cit_petition", "tick": int(s.tick), "hid": int(asked[0]), "answer": "grant"})
+	if UiApi.bounties_on(s):
+		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.LOGS, "units": 60, "reward": 3})
+		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.STONE, "units": 40, "reward": 5})
+	_fast(3)
+	if not asked.is_empty() and UiApi.petitions_answerable(s) and int(c.hh.pet_granted[asked[0]]) == 0:
+		print("CITUI petition grant did not take: seeding pet_granted")
+		if String(c.hh.petition[asked[0]]) == "":
+			c.hh.petition[asked[0]] = "a depot for their goods"
+		c.hh.pet_granted[asked[0]] = int(s.day)
+	for hid in asked:
+		if String(c.hh.petition[hid]) == "":
+			c.hh.petition[hid] = "a depot for their goods"
 
 var _win := 0
 var _opened := false
