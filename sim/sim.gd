@@ -33,8 +33,9 @@ var rng := RandomNumberGenerator.new()   # the only randomness source in the sim
 # it only through _enter_player / _leave_player). The compat fields below (colony, explore, orders, trade, families,
 # hero, hero_x ... pack, game_over) are plain fields holding the acting player's values: reads and writes cost nothing.
 # The hero values (hero_x ... pack) do NOT write through: `_flush_hero()` copies them into players[acting].hero when
-# Sim switches away from that player, at phase boundaries, before the shared phases and at the end of step(), so
-# players[p].hero is current at phase boundaries and inside shared phases (net/MP_CONTRACT.md, changes 11). The rare
+# Sim switches away from that player, at phase boundaries, before the shared phases and at the end of a step with two
+# or more players, so players[p].hero is current at phase boundaries and inside shared phases; with one player only
+# where something reads it (net/MP_CONTRACT.md, changes 11). The rare
 # ones (colony, explore, orders, trade, families, hero, game_over) still write through to the Player.
 var players: Array = []
 var _acting := 0
@@ -747,14 +748,18 @@ func _step_multi() -> void:
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - pt   # (N >= 2: orders.scan_more + the heroes)
 		pt += prof[2]
-	# Day/night clock and weather (shared; no compat reads), then per player night warnings and hero health.
-	_tick_clock()
-	_tick_weather()
-	for p in players:
-		if p != _act: _enter_player(p)
+	# Day/night clock and weather (shared; no compat reads), then per player night warnings and hero health, last pid
+	# first (lane mp-core5): each player's pair reads the shared clock, weather, creatures and its own colony and
+	# writes only its own hero, explore waypoint and events (no RNG), so the players are independent of each other;
+	# starting from the player the hero loop left acting and ending on player 0 saves two switches a step.
+	var hi := players.size() - 1
+	while hi >= 0:
+		var hp = players[hi]
+		if hp != _act: _enter_player(hp)
 		_night_warnings()
-		if p.present:
+		if hp.present:
 			_tick_hero_health()
+		hi -= 1
 	var sh_call := shelter_call()
 	var night := is_night()
 	for p in players:
@@ -788,15 +793,15 @@ func _step_multi() -> void:
 	# step may still change). The players' explore steps are independent of each other (each reads its own colony,
 	# hero and the world), so they run last pid first: from the player acting now down to player 0, no more switches
 	# than one merged loop and player 0 acting for civs.step.
+	if prof_on:
+		prof[5] = Time.get_ticks_usec() - pt   # colony.step ... (explore.step in slot 6, as with one player)
+		pt += prof[5]
 	var ei := players.size() - 1
 	while ei >= 0:
 		var ep = players[ei]
 		if ep != _act: _enter_player(ep)
 		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
 		ei -= 1
-	if prof_on:
-		prof[5] = Time.get_ticks_usec() - pt   # (N >= 2: colony.step ... + explore.step)
-		pt += prof[5]
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		if _acting != 0: _leave_player()
 		else: _flush_hero()
@@ -828,7 +833,8 @@ func _step_multi() -> void:
 
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
 ## no switching (players[0] acts throughout). The Hero gets the compat values only where something may read it:
-## before army.tick when it has units, before civs.step when it is due, and at the end of the tick.
+## before army.tick when it has units and before civs.step when it is due; between ticks it is brought current by
+## whatever reads it (player_state, _player_dict, a switch to another player: add_player).
 func step() -> void:
 	if players.size() != 1:
 		_step_multi()
@@ -906,9 +912,9 @@ func step() -> void:
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.", _acting)
-	if _ah != null:   # _flush_hero(), inline (one call less per solo tick; perf only)
-		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
-			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack)
+	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
+	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
+	# fields until then (net/MP_CONTRACT.md, changes 11).
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------

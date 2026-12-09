@@ -82,7 +82,7 @@ attack) -> clock -> per colony night warnings -> weather -> per present hero hea
 `sync_home` -> every 30 ticks per player `orders.tick`, `families.step` -> per player defeat check.
 With one player this is today's order exactly (`Sim.step` itself; two or more run `Sim._step_multi`). With two or more, `Sim.step` merges neighbouring
 per-player loops (changes 11): commands -> `creatures.refresh` -> per player {`orders.scan_more`, PRESENT hero}
--> clock -> weather -> per player {night warnings, present hero health} -> per colony flags -> `creatures.step`,
+-> clock -> weather -> per player {night warnings, present hero health}, last pid first (independent players) -> per colony flags -> `creatures.step`,
 `army.tick` -> per player {colony `step`, `econ.tick`, `cit_host.step`, sandbox} -> per player `explore.step`, last
 pid first -> `civs.step` -> per player with something due {`trade.step`, `sync_home`, the 30-tick pass, defeat check}.
 
@@ -279,9 +279,10 @@ run; the scope test. Full suite: 0 failed, 0 script errors.
     `players[p].hero` is current at phase boundaries and inside shared phases; during a player's own phase, that
     player's live values are the compat fields. Sim copies them into the acting player's `Hero` (`_flush_hero()`,
     one `Hero.put` call) when it switches away from that player, at the top of `player_state` and `_player_dict`,
-    before the shared phases with two or more players, and at the end of `step()`. With one player it flushes only
-    where something may read the Hero: before `army.tick` when the army has units, before a due `civs.step`, and at
-    the end of the tick. Readers of `p.hero` are acting-aware: the `_for(..., pid)` helpers (section 2 table) and the
+    before the shared phases with two or more players, and at the end of a step with two or more players. With one
+    player it flushes only where something may read the Hero: before `army.tick` when the army has units and before a
+    due `civs.step`; between ticks players[0].hero may lag the compat fields until a reader flushes (`player_state`,
+    `_player_dict`, the switch in `add_player`); lane mp-core5 dropped the end-of-tick flush (perf). Readers of `p.hero` are acting-aware: the `_for(..., pid)` helpers (section 2 table) and the
     defeat check read the compat fields for the acting player and `players[pid].hero` for the others;
     `hurt_hero(dmg, cause, pid)` enters that player for the call. The rare fields (`colony`, `explore`, `orders`,
     `families`, `trade`, `game_over`) still write through. `Sim.event` puts `event_to` back to `events`' length

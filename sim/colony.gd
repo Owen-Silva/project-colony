@@ -550,7 +550,8 @@ func salted_seed(base: int) -> int:
 	return posmod(base + pid * 0x632BE59BD9B4E019, 0x7fffffffffff)
 
 ## MP-CORE (plan bug 4, shared trees): true if another colony's worker has tile `tk` reserved. Callers test
-## `others.is_empty()` first (once per search), so single player never comes here.
+## `others.is_empty()` first (once per search), so single player never comes here, and call it last, only for the
+## tile they would take.
 func reserved_by_other(tk: int) -> bool:
 	for o in others:
 		if o.reserved.has(tk):
@@ -1922,9 +1923,9 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 		var tk := Defs.tkey(x, y)
 		if reserved.has(tk) or skip.has(tk) or world.blocked.has(tk):
 			continue
-		if shared and reserved_by_other(tk):
-			continue
 		if civs == null or civs.owner_at(x, y) < 0:   # lane civs
+			if shared and reserved_by_other(tk):   # (last: only the tile it would take pays the call; same answer)
+				continue
 			return tk
 	return -1
 
@@ -2174,19 +2175,20 @@ func _farm_job(b: Dictionary) -> Array:
 	var plant: Array = []
 	var till: Array = []
 	var shared := not others.is_empty()     # MP-CORE (plan bug 4): a field tile another colony works is taken
+	# (another colony's reservation is tested last, only for a tile that would be taken: the same answer)
 	for tk in b.field:
 		if reserved.has(tk) or world.blocked.has(tk):
-			continue
-		if shared and reserved_by_other(tk):
 			continue
 		var p := Defs.key_tile(tk)
 		var t: int = world.tile(p.x, p.y)
 		if t == T.RIPE:
+			if shared and reserved_by_other(tk):
+				continue
 			return [tk, "harvest"]
 		if t == T.FARMLAND:
-			if plant.is_empty():
+			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
-		elif till.is_empty() and TILLABLE.has(t):
+		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)):
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
