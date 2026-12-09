@@ -1676,8 +1676,91 @@ static func _taiga_stump(sd: int) -> Dictionary:
 	return t
 
 ## The taiga panel (id "taiga"; see _tundra() and biomes_wet.gd's panels). {} = skipped.
+## A snowy granite ridge along the north, spruce forest in blocks with mossy clearings, a lake in the
+## south-east (frozen on its north-east margin), a bog hollow, a potato plot, iron and coal on granite
+## outcrops, elk and wolves, snow falling over the 1x view. The 2x view is hand-laid: a clearing under the
+## forest edge, an elk walking down to the lake corner.
 static func _taiga_panel() -> Dictionary:
-	return {}
+	var tg := _taiga_grounds()
+	var g := {
+		".": tg[K_OPEN], "f": tg[K_FOREST], "r": tg[K_ROCK], "s": tg[K_SHORE], "~": tg[K_WATER],
+		"^": tg[K_HIGH], "i": tg[K_ICE], "b": tg[K_SPARE], "F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
+	}
+	var m := Hub.grid("f")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var n := Px.noise(x, y, 5601, 4.0)
+			if y < 3 + int(n * 3.0) + int(3.0 * clampf((10.0 - x) / 6.0, 0.0, 1.0)):
+				Hub.put(m, x, y, "^")
+	Hub.blob(m, 13.0, 5.6, 3.2, 1.4, "r", 5602, 0.35, "f")
+	Hub.blob(m, 27.0, 4.8, 2.6, 1.3, "r", 5603, 0.35, "f")
+	for c in [[5.5, 13.5, 3.2, 2.4], [24.5, 13.0, 3.5, 2.5], [10.5, 25.0, 4.2, 3.2], [16.0, 9.5, 3.0, 2.0],
+			[15.5, 32.5, 5.0, 2.5], [3.5, 30.5, 2.5, 2.0]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], ".", 5604, 0.35, "f")
+	Hub.blob(m, 24.5, 25.0, 8.2, 6.4, "s", 5605, 0.2, "f.")
+	Hub.blob(m, 24.5, 25.0, 7.0, 5.2, "~", 5606, 0.2, "s")
+	Hub.blob(m, 27.0, 21.2, 2.8, 1.2, "i", 5607, 0.3, "~")
+	Hub.blob(m, 4.5, 22.5, 3.0, 2.2, "b", 5608, 0.35, "f.")
+	Hub.blob(m, 9.5, 11.0, 2.4, 1.6, "r", 5609, 0.25)
+	Hub.blob(m, 21.5, 10.5, 2.4, 1.5, "r", 5610, 0.25)
+	Hub.fill_rect(m, 9, 24, 12, 26, "F")
+	# hand-laid 2x view (cols 12..19, rows 14..21): forest edge, clearing, the lake's north-west corner
+	Hub.stamp(m, 11, 13, [
+		"ffffffffff",
+		"ffffffffff",
+		"fffff..fff",
+		"fff.......",
+		"ff........",
+		"f.........",
+		"f.......ss",
+		"ff.....ss~",
+		"f.....ss~~",
+		"ff...ss~~~",
+		"f...ss~~~~",
+	])
+	var o: Array = []
+	var tb := "bio/taiga/"
+	Hub.scatter(m, "f", [tb + "spruce0", tb + "spruce1", tb + "spruce0", tb + "spruce1", tb + "larch0",
+		tb + "spruce0", tb + "birch0"], 0.88, 5611, o, true)
+	Hub.scatter(m, "f", [tb + "spruce1", tb + "spruce0", tb + "larch1", tb + "birch1"], 0.4, 5612, o, true,
+		Hub.VIEW_2X, 12, 5)
+	Hub.scatter(m, ".", [tb + "blueberry", tb + "lingonberry", tb + "fern", tb + "fern"], 0.22, 5613, o, true,
+		Hub.VIEW_2X, 24)
+	Hub.scatter(m, ".", [tb + "birch0", tb + "birch1", tb + "larch1"], 0.07, 5614, o, true)
+	Hub.scatter(m, ".", [tb + "stump", tb + "log"], 0.03, 5615, o, false)
+	Hub.scatter(m, "^", [tb + "spruce2"], 0.3, 5616, o, true)
+	Hub.scatter(m, "b", [tb + "lingonberry", tb + "blueberry", tb + "fern"], 0.3, 5617, o, true, Hub.VIEW_2X, 22)
+	for t in [["spruce0", 14.2, 14.3], ["spruce1", 18.6, 14.2], ["spruce1", 12.4, 16.4], ["spruce0", 13.3, 15.4],
+			["birch0", 14.7, 15.9], ["larch0", 16.3, 14.9], ["spruce0", 17.9, 15.3], ["spruce1", 19.3, 15.8],
+			["birch1", 18.8, 16.9]]:
+		o.append(Hub.obj(tb + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
+	for t in [["blueberry", 13.2, 17.5], ["lingonberry", 14.8, 17.2], ["fern", 12.9, 19.0], ["fern", 18.9, 18.4],
+			["blueberry", 16.9, 21.6], ["lingonberry", 12.8, 21.9], ["fern", 15.6, 21.4]]:
+		o.append(Hub.obj(tb + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 1, true))
+	o.append(Hub.obj(tb + "log", 13.6, 20.6))
+	o.append(Hub.obj(tb + "stump", 17.6, 17.6))
+	o.append(Hub.obj(tb + "elk/walk", 15.6, 19.2))
+	# 1x view: iron and coal on the granite outcrops, the potato plot, elk at the lake, wolves on the prowl
+	for i in 4:
+		o.append(Hub.obj(tb + "iron/%d" % i, [8.6, 10.2, 9.0, 10.7][i], [10.6, 10.4, 11.8, 11.7][i]))
+		o.append(Hub.obj(tb + "coal/%d" % i, [20.6, 22.2, 21.0, 22.6][i], [10.1, 10.0, 11.3, 11.2][i]))
+	for y in range(24, 27):
+		for x in range(9, 13):
+			var st := 0 if (x == 12 and y == 26) else 27 - y
+			o.append([tb + "potato/%d" % st, x * Hub.TILE + 16, y * Hub.TILE + 16, false, false])
+	o.append(Hub.obj(tb + "elk/idle", 21.2, 19.4))
+	o.append(Hub.obj(tb + "elk/idle", 24.5, 13.6, true))
+	o.append(Hub.obj(tb + "elk/walk", 5.5, 13.8, true))
+	o.append(Hub.obj(tb + "wolf/walk", 13.0, 23.5))
+	o.append(Hub.obj(tb + "wolf/idle", 7.5, 23.3))
+	o.append(Hub.obj(tb + "wolf/idle", 26.0, 32.5, true))
+	# snow falling over the 1x view (8 x 10 tiles of 64 px around FOCUS)
+	var over: Array = []
+	for i in 80:
+		over.append([tb + "snow", 256 + (i % 8) * 64, 256 + (i >> 3) * 64, 0.7])
+	return {"id": "taiga", "title": "Taiga", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": LAKE[3], "foam": TAIGA_ICE[3], "mountain": "^", "cliff_top": SNOW[4], "map": Hub.rows(m),
+		"objects": o, "over": over}
 
 static func _taiga_ramps() -> Dictionary:
 	return {
