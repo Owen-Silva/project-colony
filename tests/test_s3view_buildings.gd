@@ -12,6 +12,7 @@ const ArtSet = preload("res://game/art/art_set.gd")
 static func _build(seed: int = 1):
 	var s = ArtSet.new()
 	I.build(s, seed)
+	load("res://game/art/recipes/civic.gd").build(s, seed)    # lane charter: building/town_hall
 	return s
 
 func test_s3view_every_kind_has_building_and_shadow(t) -> void:

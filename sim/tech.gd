@@ -25,6 +25,8 @@ const NODES := [
 		"desc": "Burn coal for power and carry it with poles.", "col": 2, "row": 0},
 	{"id": "logistics", "name": "Logistics", "cost": 50, "req": ["work_orders"], "kinds": [], "rule": "logistics", "effect": "",
 		"desc": "Haulers restock buildings and idle workers are assigned automatically.", "col": 1, "row": 3},
+	{"id": "civics", "name": "Civics", "cost": 100, "req": ["logistics"], "kinds": ["town_hall"], "rule": "", "effect": "",
+		"desc": "Plan a Town Hall, where the camp can sign its town charter: money, taxes, wages and businesses.", "col": 2, "row": 4},
 	{"id": "machining", "name": "Machining", "cost": 80, "req": ["power"], "kinds": ["machine_shop"], "rule": "", "effect": "",
 		"desc": "Machine shops turn iron into parts.", "col": 3, "row": 0},
 	{"id": "wind_power", "name": "Wind power", "cost": 70, "req": ["power"], "kinds": ["wind_turbine"], "rule": "", "effect": "",

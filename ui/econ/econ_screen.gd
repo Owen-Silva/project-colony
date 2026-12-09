@@ -146,7 +146,7 @@ func _init() -> void:
 	stack.add_child(charter_box)
 	var h1 := EUI.heading(charter_box, "No economy yet")
 	h1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var t1 := EUI.label(charter_box, "Money, taxes, businesses and the job market start when the camp becomes a town:\nbuild the Town Hall and sign the charter. Until then the camp shares everything, as before.")
+	var t1 := EUI.label(charter_box, "Money, taxes, businesses and the job market start when the camp becomes a town: research Civics,\nbuild the Town Hall, then open it and sign the town charter. Until then the camp shares everything, as before.")
 	t1.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	charter_box.visible = false
 	idle_box = EUI.vbox(null, 4)

@@ -67,7 +67,8 @@ const STUMP_REGROW_TICKS := 30 * 600    # 10 min: woodcutters slowly get their t
 # --- Colony -----------------------------------------------------------------
 enum Difficulty { PEACEFUL, CHILL, HARD }
 const DIFFICULTY_NAMES := ["Peaceful", "Chill", "Hard"]
-## No-food penalty per missed meal (productivity %) and the floor, by difficulty.
+## No-food penalty and the floor, by difficulty: work speed drops HUNGER_STEP % per missed meal per colonist on
+## average (Colony.productivity: 100 - STEP * missed meals / colonists), never below HUNGER_FLOOR %.
 const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
@@ -96,8 +97,8 @@ const FARM_HARVEST_TICKS := 30
 const CROP_GROW_TICKS := 30 * 240                 # BALANCE 12-05: 4 min from planting to ripe (was 3): a farm feeds ~6, not ~24
 const CROP_YIELD := 2                             # BALANCE 12-05: food per harvest (was 3): food needs a little attention
 const WHEAT_YIELD := 3                  # wheat per harvest (when the farm grows wheat)
-## Farms grow wheat instead of food while the colony has a staffed mill AND a staffed bakery
-## and holds less than this much wheat (so a half-built chain never starves anyone).
+## Farms grow wheat instead of food while the colony has a staffed mill (Colony.grows_wheat; QA-2 dropped the
+## bakery check) and holds less than this much wheat, so a stalled chain never takes more than this from food.
 const WHEAT_TARGET := 30
 
 ## BALANCE 12-05 (lane colony-balance; DESIGN pillar 1 "chill but rewarding", tests/test_balance.gd checks it):
@@ -134,7 +135,7 @@ static var BUILDINGS := {   # static var (stage 3): _static_init pads every cost
 	"forager":     {"name": "Forager", "size": Vector2i(2, 2), "cost": [25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 500, "radius": 12, "gather": [Terrain.BUSH],
 		"cat": "Food", "desc": "Workers pick berries from nearby bushes."},
 	"farm":        {"name": "Farm", "size": Vector2i(2, 2), "cost": [35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600, "radius": 3,
-		"cat": "Food", "desc": "Workers till, plant and harvest 12 fields. Grows wheat once a mill and a bakery are staffed."},
+		"cat": "Food", "desc": "Workers till, plant and harvest 12 fields. Grows wheat while a mill is staffed and the colony is short of wheat."},
 	"ranch":       {"name": "Ranch", "size": Vector2i(3, 3), "cost": [60, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 750, "radius": 40, "pen": 12,
 		"cat": "Food", "desc": "A sheep pen. Workers bring in wild grazers, shear wool and butcher spare sheep for meat. Sheep breed slowly."},
 	"sawmill":     {"name": "Sawmill", "size": Vector2i(2, 2), "cost": [90, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 900,
@@ -196,7 +197,7 @@ const STORM_LEN := [30 * 45, 30 * 90]     # a storm lasts 45..90 s
 const STORM_WARN := 30 * 30               # HUD warning this long before it hits
 const STORM_CALL := 30 * 10               # colonists head for shelter this long before it hits
 const STORM_SPEED_PCT := 70               # everyone moves at 70% in a storm
-const STORM_DMG := [0, 0, 2]              # hp/s to anyone outside a shelter, by difficulty (Hard only)
+const STORM_DMG := [0, 0, 2]              # hp/s in a storm, by difficulty (Hard only). Only housing protects (colonists inside, the hero within SHELTER_WARM_RADIUS); a campfire does not
 
 # --- Cold, shelter, warmth ---------------------------------------------------------
 const SHELTER_CAP := 4                  # colonists per finished shelter
@@ -233,7 +234,6 @@ const GRAZER_HP := 20
 const GRAZER_SPEED := 10                # SUB/tick (1.2 tiles/s) grazing
 const GRAZER_FLEE_SPEED := 40           # 4.7 tiles/s: slower than the hero, so a hunt is a chase
 const GRAZER_FLEE_TICKS := 30 * 4
-const GRAZER_FOOD := 8                  # food a hunted grazer gives (straight into the stockpile)
 const GRAZER_HOME_MIN := 2                        # BALANCE 12-05: herds respawn near the colony only below this (was 4): hunting is no bottomless tap
 const GRAZER_HERO_MIN := 3              # ... and near the hero when he is away from it
 const GRAZER_MAX := 16
@@ -274,7 +274,6 @@ const LANDING_SEARCH_STAGES := [48, 160, 400]  # find_landing ring radii per for
 const NIGHT_WARN := 30 * 60             # "night in a minute" warning when colonists lack shelter or a campfire
 
 # --- Exploration (map view) ---------------------------------------------------------
-const REVEAL_CHUNKS := 2                # chunks around the hero marked explored (5x5)
 
 static func is_passable(t: int) -> bool:
 	return PASSABLE[t]
@@ -402,8 +401,14 @@ const BUILDINGS_S3 := {
 	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
 		"tech": "fire_safety", "wood": false, "well": true, "radius": 12,
 		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
+	# lane charter (stage 4 gate, DESIGN "Stage 4 scope: Economy" L1b): public works, one per colony (`unique`). Its panel
+	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
+	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0], "cap": 0, "build": 1800,
+		"tech": "civics", "wood": false, "unique": true,
+		"cat": "Civic", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
-const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well"]
+const BUILD_ORDER_S3 := ["research_hut", "mine", "smelter", "machine_shop", "coal_generator", "wind_turbine", "power_pole", "well",
+	"town_hall"]
 ## Stage 1-2 kinds that never burn (everything else of stage 1-2 is wooden); stage 3: `wood`.
 const FIREPROOF_KINDS := ["crate", "campfire", "stone_house", "warehouse", "bakery"]
 

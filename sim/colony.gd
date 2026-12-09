@@ -2153,8 +2153,8 @@ func _work(a: Dictionary) -> void:
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
 
-## Farms grow wheat while the bread chain is staffed (a mill and a bakery with workers) and the
-## colony holds less than WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
+## Farms grow wheat while a mill is staffed (finished, with workers) and the colony holds less than
+## WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
