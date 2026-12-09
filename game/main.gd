@@ -268,6 +268,9 @@ func _ready() -> void:
 	_add_minimap()
 	_add_waypoints()   # mapfog
 	_setup_menus()
+	var done_alerts: Node = load("res://game/alerts.gd").new()   # lane qol-alerts: toast + chime when things finish
+	done_alerts.main = self
+	add_child(done_alerts)
 
 	title = TitleMenu.new()
 	title.store = world_store

@@ -1,6 +1,7 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Music volume (+ the music credits line), "Title screen" design picker, Done. Changes apply and save at once.
+## Rows: FPS cap, VSync, Music volume (+ the music credits line), Sounds volume, Done alerts (one switch per kind),
+## Death waypoint, "Title screen" design picker, Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
 
@@ -26,6 +27,13 @@ var music_slider: HSlider
 var music_value: Label
 var music_credits: Label
 var _music_dragging := false
+# lane qol-alerts: SFX volume, done-alert switches (Settings.ALERT_KINDS), death waypoint
+var sfx_slider: HSlider
+var sfx_value: Label
+var _sfx_dragging := false
+var alert_checks := {}            # kind -> CheckBox
+var death_wp_check: CheckButton
+const ALERT_LABELS := {"research": "Research", "building": "Buildings", "milestone": "Milestones", "trade": "Trade"}
 var design_option: OptionButton
 var done_button: Button
 var _design_row: Control
@@ -90,6 +98,45 @@ func _ready() -> void:
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	v.add_child(music_credits)
 
+	var sh := HBoxContainer.new()
+	sh.add_theme_constant_override("separation", 12)
+	sfx_slider = HSlider.new()
+	sfx_slider.name = "SfxVolume"
+	sfx_slider.min_value = 0
+	sfx_slider.max_value = 100
+	sfx_slider.step = 1
+	sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sfx_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sfx_slider.value_changed.connect(_on_sfx)
+	sfx_slider.drag_started.connect(func(): _sfx_dragging = true)
+	sfx_slider.drag_ended.connect(_on_sfx_drag_end)
+	sh.add_child(sfx_slider)
+	sfx_value = Label.new()
+	sfx_value.add_theme_font_size_override("font_size", 17)
+	sfx_value.custom_minimum_size = Vector2(44, 0)
+	sfx_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	sh.add_child(sfx_value)
+	v.add_child(_row("Sounds", sh))
+
+	var ah := HBoxContainer.new()
+	ah.name = "Alerts"
+	ah.add_theme_constant_override("separation", 6)
+	for k: String in ALERT_LABELS:
+		var cb := CheckBox.new()
+		cb.name = "Alert_" + k
+		cb.text = ALERT_LABELS[k]
+		cb.add_theme_font_size_override("font_size", 15)
+		cb.toggled.connect(_on_alert.bind(k))
+		alert_checks[k] = cb
+		ah.add_child(cb)
+	v.add_child(_row("Alerts", ah))
+
+	death_wp_check = CheckButton.new()
+	death_wp_check.name = "DeathWaypoint"
+	death_wp_check.text = "Last knocked out"
+	death_wp_check.toggled.connect(_on_death_wp)
+	v.add_child(_row("Death waypoint", death_wp_check))
+
 	design_option = OptionButton.new()
 	design_option.name = "TitleScreen"
 	design_option.item_selected.connect(_on_design)
@@ -142,6 +189,15 @@ func _refresh() -> void:
 	music_slider.set_value_no_signal(int(settings.music_volume) if settings != null else 70)
 	music_slider.editable = settings != null
 	_music_text()
+	sfx_slider.set_value_no_signal(int(settings.sfx_volume) if settings != null else 70)
+	sfx_slider.editable = settings != null
+	_sfx_text()
+	for k: String in alert_checks:
+		var cb: CheckBox = alert_checks[k]
+		cb.set_pressed_no_signal(settings.alert_on(k) if settings != null else true)
+		cb.disabled = settings == null
+	death_wp_check.set_pressed_no_signal(bool(settings.death_waypoint) if settings != null else true)
+	death_wp_check.disabled = settings == null
 	design_option.clear()
 	_design_ids = HomeLoader.list_designs()
 	var cur := _current_design()
@@ -194,6 +250,36 @@ func _on_music_drag_end(_changed: bool) -> void:
 	_music_dragging = false
 	if settings != null:
 		settings.save_cfg()
+
+func _sfx_text() -> void:
+	sfx_value.text = "Off" if int(sfx_slider.value) <= 0 else "%d" % int(sfx_slider.value)
+
+## Live onto the SFX bus; saved like the music slider (at drag end while dragging).
+func _on_sfx(val: float) -> void:
+	_sfx_text()
+	if settings == null:
+		return
+	settings.sfx_volume = int(val)
+	settings.apply_audio()
+	if not _sfx_dragging:
+		settings.save_cfg()
+
+func _on_sfx_drag_end(_changed: bool) -> void:
+	_sfx_dragging = false
+	if settings != null:
+		settings.save_cfg()
+
+func _on_alert(on: bool, kind: String) -> void:
+	if settings == null:
+		return
+	settings.alerts[kind] = on
+	settings.save_cfg()
+
+func _on_death_wp(on: bool) -> void:
+	if settings == null:
+		return
+	settings.death_waypoint = on
+	settings.save_cfg()
 
 func _on_design(i: int) -> void:
 	select_design(_design_ids[i])
