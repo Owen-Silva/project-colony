@@ -415,12 +415,19 @@ static func _rng_seed(s: int) -> int:
 ## QA-2: the landing also needs LANDING_FOREST_MIN forest tiles within LANDING_FOREST_RADIUS (a woodcutter
 ## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
 ## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
-func find_landing(sx: int, sy: int) -> Vector2i:
+## BIO-LAND (gen 2, lead-approved): the LANDING_FOREST_RADIUS box round the landing must also be at least
+## `min_pct` % TEMPERATE (counted from a second summed-area table); none in the whole search: the passing TEMPERATE
+## tile with the highest share (first in search order on ties). Gen 1 skips all of it (unchanged).
+func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -> Vector2i:
 	var bad := {}
 	var r0 := 0
+	var g2: bool = world.gen_ver >= 2
+	var fb := Vector2i(-1, -1)      # BIO-LAND: best below-share landing so far, and its temperate count
+	var fb_n := -1
 	for r_end: int in Defs.LANDING_SEARCH_STAGES:
 		var box := r_end + Defs.LANDING_FOREST_RADIUS
 		var sat := _forest_sat(sx, sy, box)
+		var tsat := _temperate_sat(sx, sy, box) if g2 else PackedInt32Array()
 		for r in range(r0, r_end):
 			for oy in range(-r, r + 1):
 				for ox in range(-r, r + 1):
@@ -436,10 +443,45 @@ func find_landing(sx: int, sy: int) -> Vector2i:
 						continue
 					if _sat_count(sat, box, ox, oy, Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK) < Defs.LANDING_FOREST_MIN:
 						continue
+					if g2:
+						var n := _sat_count(tsat, box, ox, oy, Defs.LANDING_FOREST_RADIUS)
+						if not land_share_ok(n, min_pct):
+							if n > fb_n and _open_land(x, y, bad):
+								fb_n = n
+								fb = Vector2i(x, y)
+							continue
 					if _open_land(x, y, bad):
 						return Vector2i(x, y)
 		r0 = r_end
+	if fb.x >= 0:
+		return fb
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## BIO-LAND: tiles in the LANDING_FOREST_RADIUS landing box (31 x 31 = 961).
+const LAND_BOX_AREA := (2 * Defs.LANDING_FOREST_RADIUS + 1) * (2 * Defs.LANDING_FOREST_RADIUS + 1)
+
+## BIO-LAND: `n` TEMPERATE tiles in the landing box make at least `min_pct` % of it (integer math).
+static func land_share_ok(n: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -> bool:
+	return n * 100 >= min_pct * LAND_BOX_AREA
+
+## BIO-LAND: TEMPERATE tiles in the landing box round (x, y), for tools and tests (whole percent: n * 100 / 961).
+func landing_temperate(x: int, y: int) -> int:
+	var tsat := _temperate_sat(x, y, Defs.LANDING_FOREST_RADIUS)
+	return _sat_count(tsat, Defs.LANDING_FOREST_RADIUS, 0, 0, Defs.LANDING_FOREST_RADIUS)
+
+## BIO-LAND: _forest_sat's layout, counting TEMPERATE biome tiles (gen 2 only).
+func _temperate_sat(sx: int, sy: int, box: int) -> PackedInt32Array:
+	var w := 2 * box + 2
+	var sat := PackedInt32Array()
+	sat.resize(w * w)
+	for j in range(1, w):
+		var row := 0
+		var y := sy - box + j - 1
+		for i in range(1, w):
+			if world.biome(sx - box + i - 1, y) == Biomes.B.TEMPERATE:
+				row += 1
+			sat[j * w + i] = sat[(j - 1) * w + i] + row
+	return sat
 
 ## Summed-area table of forest tiles over the square of radius `box` round (sx, sy): (2*box+2)^2 ints,
 ## row-major, entry [j][i] = forest tiles in local rows < j and columns < i.

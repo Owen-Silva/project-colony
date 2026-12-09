@@ -5,6 +5,7 @@ extends RefCounted
 const Hero = preload("res://sim/hero.gd")
 const Orders = preload("res://sim/orders.gd")
 const Defs = preload("res://sim/defs.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")   # BIO-LAND: gen 2 landing rules
 const CD = preload("res://sim/civs/civ_defs.gd")
 
 const MAX := 6               # players per world
@@ -98,6 +99,8 @@ static func pick_landing(sim, p: int) -> Vector2i:
 	var lat1: int = Defs.WORLD_H - CD.LAT_MARGIN
 	var partial: Array = []        # [shortfall, cap key, mid key, idx, x, y]: kept every player rule, not the AI one
 	var clear_best := Vector2i(-1, -1)   # first clear 3x3 met (best order) that failed only forest / open land
+	var share_best := Vector2i(-1, -1)   # BIO-LAND (gen 2): best site that failed only the temperate share
+	var share_n := -1
 	var idx := 0
 	var r_from := LAND_RING_MIN
 	for w in LAND_WIDEN_MAX + 1:
@@ -135,6 +138,10 @@ static func pick_landing(sim, p: int) -> Vector2i:
 			var spot: Vector2i = got[0]
 			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads):
 				return spot
+			var sb: Vector2i = got[2]
+			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads):
+				share_n = int(got[3])
+				share_best = sb
 			var cl: Vector2i = got[1]
 			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
 				clear_best = cl
@@ -146,9 +153,15 @@ static func pick_landing(sim, p: int) -> Vector2i:
 		var spot: Vector2i = got[0]
 		if spot.x >= 0 and _land_players_ok(spot, homes, roads):
 			return spot
+		var sb: Vector2i = got[2]
+		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads):
+			share_n = int(got[3])
+			share_best = sb
 		var cl: Vector2i = got[1]
 		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
 			clear_best = cl
+	if share_best.x >= 0:
+		return share_best             # BIO-LAND: every test but the temperate share passed; highest share wins
 	return clear_best
 
 ## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
@@ -227,30 +240,49 @@ static func _land_players_ok(t: Vector2i, homes: Array, roads: Array) -> bool:
 ## the same order (clear 3x3, LANDING_FOREST_MIN forest within reach, open land; failed pockets skipped). The
 ## forest table is built only once a clear 3x3 turns up (water and mountains cost no table), and only as big as
 ## the counts need (same counts as find_landing's larger table). At most LAND_FLOODS_MAX floods.
-## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1)].
+## BIO-LAND (gen 2): tiles must be TEMPERATE, and a pass also needs Sim.land_share_ok on the temperate count in the
+## LANDING_FOREST_RADIUS box (same rule as find_landing); a below-share tile that passed the rest is kept as a fallback.
+## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1), the best below-share tile or (-1, -1),
+## its temperate count (-1 if none)].
 static func _land_site(sim, cx: int, cy: int) -> Array:
 	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
 	var box := LAND_SITE_R + rad
+	var tbox := LAND_SITE_R + Defs.LANDING_FOREST_RADIUS
+	var g2: bool = sim.world.gen_ver >= 2
 	var floods := 0
 	var sat = null
+	var tsat = null
 	var bad := {}
 	var first := Vector2i(-1, -1)
+	var fb := Vector2i(-1, -1)     # BIO-LAND: best below-share tile that passed every other test, its temperate count
+	var fb_n := -1
 	for r in LAND_SITE_R + 1:
 		for oy in range(-r, r + 1):
 			var ox := -r
 			while ox <= r:
 				var x := posmod(cx + ox, Defs.WORLD_W)
 				var y := cy + oy
-				if not bad.has(Defs.tkey(x, y)) and sim._clear3(x, y):
+				if not bad.has(Defs.tkey(x, y)) and (not g2 or sim.world.biome(x, y) == Biomes.B.TEMPERATE) \
+						and sim._clear3(x, y):
 					if first.x < 0:
 						first = Vector2i(x, y)
 					if sat == null:
 						sat = sim._forest_sat(cx, cy, box)
 					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
-						if floods >= LAND_FLOODS_MAX:
-							return [Vector2i(-1, -1), first]
-						floods += 1
-						if sim._open_land(x, y, bad):
-							return [Vector2i(x, y), first]
+						var n := -1
+						if g2:
+							if tsat == null:
+								tsat = sim._temperate_sat(cx, cy, tbox)
+							n = sim._sat_count(tsat, tbox, ox, oy, Defs.LANDING_FOREST_RADIUS)
+						var low: bool = g2 and not sim.land_share_ok(n)
+						if not low or n > fb_n:
+							if floods >= LAND_FLOODS_MAX:
+								return [Vector2i(-1, -1), first, fb, fb_n]
+							floods += 1
+							if sim._open_land(x, y, bad):
+								if not low:
+									return [Vector2i(x, y), first, fb, fb_n]
+								fb_n = n
+								fb = Vector2i(x, y)
 				ox += 1 if r == 0 or absi(oy) == r else 2 * r
-	return [Vector2i(-1, -1), first]
+	return [Vector2i(-1, -1), first, fb, fb_n]

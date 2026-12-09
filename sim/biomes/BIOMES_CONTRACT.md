@@ -208,8 +208,14 @@ offset and `RIVER_PM` (BIO-GEN), `STORM` kind (BIO-CLIMATE), `GRAZER`/`PREDATOR`
 - **Deposits (gen 2).** Kind from the `DEPOSIT` row of the biome at the deposit's centre tile: COAL when
   `roll * (iron + coal) < coal * 100` (roll = gen 1's `(h / 10000) % 100`). Copper waits for BIO-VOLC (no
   `Defs.Deposit` id yet). Temperate keeps gen 1's 55 % coal. Gen 1 deposits are unchanged.
-- **Landing (gen 2).** `Sim.find_landing` also needs `world.biome(x, y) == TEMPERATE`, checked before `_clear3`;
-  a gen 1 world is all temperate, so its landing is unchanged. `Player.pick_landing` (MP joiners) does not have
-  the rule yet (owner: the MP lane).
+- **Landing (gen 2; share rule = lead-approved change, lane BIO-LAND).** `Sim.find_landing` needs
+  `world.biome(x, y) == TEMPERATE`, checked before `_clear3`, AND at least `Defs.LANDING_TEMPERATE_PCT` = 60 % of
+  the `LANDING_FOREST_RADIUS` box round the tile (31 x 31 = 961 tiles) TEMPERATE: `n * 100 >= 60 * 961`, integer
+  only, `n` from a second summed-area table (`_temperate_sat`, `_forest_sat`'s layout), checked after the forest
+  count and before `_open_land`. No tile in the whole search reaches the share: the TEMPERATE tile that passed
+  every other test with the highest share wins (first in search order on ties). Why: seeds 1 and 10 landed on
+  temperate tiles ringed by savanna (fewer trees, rivers) and failed the citizens harness (R1 food, R2 housing).
+  `Player.pick_landing` (MP joiners) applies the same two rules in `_land_site`; a site that failed only the share
+  is a fallback after the AI-relaxed partials, before the clear-3x3 fallback. Gen 1 skips both rules (unchanged).
 - **Planet.** The home planet is `Climate.new(seed)`: the start-set roll, neutral params. PlanetParams storage
   for other bodies comes with SPACE-CORE (`Climate` already takes a biome set).
