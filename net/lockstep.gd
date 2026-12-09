@@ -271,11 +271,14 @@ func _round_trip(joins: Array) -> void:
 
 # --- Hash ----------------------------------------------------------------------------------------------------------
 
-## The multiplayer desync hash: the sim's state hash plus saved state it does not cover.
+## The multiplayer desync hash: the sim's state hash plus saved state it does not cover (lockstep-audit: civs are
+## saved but not hashed, the queue only by size, families only once has_state(); ~+1 ms on a 36-pop town).
 static func state_hash(s) -> int:
-	var parts: Array = [s.state_hash()]
+	var parts: Array = [s.state_hash(), JSON.stringify(s._queue, "", true).hash()]
 	if s.civs != null:
 		parts.append(JSON.stringify(s.civs.to_save(), "", true).hash())
+	if s.families != null:
+		parts.append(String(s.families.canonical()).hash())
 	return hash(parts)
 
 func _desync(u: int, tick: int, mine: int, theirs: int, who: int) -> void:
