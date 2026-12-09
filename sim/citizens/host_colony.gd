@@ -117,10 +117,9 @@ static func on_load(p_sim, saved) -> void:
 
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
 ## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
-## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children); then
-## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home (the split leaves one empty home
-## for the next settler, the pairs two); then anyone left, up to all but
-## one bed, then up to its beds. Everyone left over: each adult or elder their own household;
+## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children), leaving
+## one empty home for the next settler; then people with no bed yet in ascending id, up to all but one bed, then up
+## to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
 ## most DC.ADOPT_CREW_SPARE). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
@@ -152,8 +151,8 @@ func adopt() -> void:
 				taken[int(a.id)] = true
 		groups.append(g)
 		home_ids.append(int(b.id))
-	# An empty home is handed out below only while another one stays empty: the next settler moves into it (adopt
-	# proof Hard s2: a pair took the last empty house, the settler who came next had no roof and died in a storm).
+	# The split takes an empty home only while another stays empty: the next settler moves into it (adopt proof Hard s2,
+	# a variant that also housed pairs: a pair took the last empty house, the next settler had no roof, died in a storm).
 	var empty := 0
 	for g in groups:
 		if g.is_empty():
@@ -161,7 +160,7 @@ func adopt() -> void:
 	# 2) a home packed to its last bed, with two empty homes left in town, splits: the higher-id half of its grown-ups
 	#    (4+ of them) move to the first empty home with a bed to spare. Citizens have a child only with a free bed in
 	#    their own home (families._try_conceive) and never trade up a home they exactly fill (choices), so a packed
-	#    home would never grow again (adopt proof Chill s3: 4 adults in a 4-bed shelter, 3 shelters empty, 14 vs 16).
+	#    home would never grow again.
 	for hi in homes.size():
 		var g: Array = groups[hi]
 		if g.size() < int(Defs.bdef(homes[hi].kind).get("beds", 0)):
@@ -180,23 +179,9 @@ func adopt() -> void:
 					groups[hj].append(aid)
 				empty -= 1
 				break
-	# 3) grown-ups with no bed yet (ascending id) take a home still empty, two to a home (their own family, not a
-	#    stranger's spare bed: that bed is the family's room for a child), while two empty homes stay for settlers
-	#    and migrants (adopt proof Hard s1: with one left, three 2-person families each pulled a hand off the crew), then 4) anyone left, up to all but one bed
-	#    of each home, then 5) up to every bed
-	for hi in homes.size():
-		var g: Array = groups[hi]
-		if not g.is_empty() or empty < 3:
-			continue
-		var cap: int = mini(2, int(Defs.bdef(homes[hi].kind).get("beds", 0)) - 1)
-		for a in ags:
-			if g.size() >= cap:
-				break
-			if not taken.has(int(a.id)) and int(a.get("ls", Families.ADULT)) != Families.CHILD:
-				g.append(int(a.id))
-				taken[int(a.id)] = true
-		if not g.is_empty():
-			empty -= 1
+	# 3) people with no bed yet (ascending id), up to all but one bed of each home, then 4) up to every bed (adopt proof
+	#    Chill s3: the one person with no bed filled a 4-bed shelter's last bed while 3 shelters stood empty; that
+	#    family's two later conceptions (ticks 67200, 84180) were refused for no free bed at home, 14 people vs 16)
 	for spare in [1, 0]:
 		for hi in homes.size():
 			var g: Array = groups[hi]
