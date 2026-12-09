@@ -148,8 +148,15 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	var popt := int(opt.get("pop", 0))   # --pop=N: population trace (every pop change + a state row every N s)
 	var side := "adopted" if adopt else "control"
 	var npop: int = c.agents.size()
+	var conc := int(opt.get("conc", 0))  # --conc=1: every daily conception check (families._try_conceive's gates)
 	while s.tick < end:
+		var cur0: int = s.families._cur
+		var acc0: int = s.families._acc
 		s.step()
+		if conc > 0 and c.tick % 30 == 0 and not c.agents.is_empty():
+			var nd: int = (acc0 + c.agents.size() * 30 - int(s.families._acc)) / Defs.DAY_TICKS
+			for k in nd:
+				_conc_row(s, c, c.agents[(cur0 + k) % c.agents.size()], side)
 		if popt > 0:
 			if c.agents.size() != npop or s.tick % (popt * Defs.TICK_RATE) == 0:
 				var evs: Array = []
@@ -231,6 +238,58 @@ static func _staffing(c, only := {}) -> Array:
 			pf += f
 			ps += cap
 	return [filled, slots, pf, ps]
+
+## One daily conception check as families._try_conceive sees it (after the step: a conception is in pregnant).
+static func _conc_row(s, c, a: Dictionary, side: String) -> void:
+	const F = preload("res://sim/families.gd")
+	if int(a.get("ls", F.ADULT)) != F.ADULT:
+		return
+	var fam = s.families
+	var hid := int(a.get("sh", 0))
+	var home = c.building(hid) if hid != 0 else null
+	var beds := int(c.def(home.kind).get("beds", 0)) if home != null else 0
+	var pend := 0
+	var mine := false
+	for p in fam.pregnant:
+		if int(p[1]) == hid:
+			pend += 1
+		if int(p[2]) == int(a.id) and int(p[0]) == int(c.tick) + F.PREGNANCY_DAYS * Defs.DAY_TICKS:
+			mine = true
+	var fertile := 0
+	for o in c.agents:
+		if hid != 0 and int(o.get("sh", 0)) == hid and int(o.get("ls", F.ADULT)) == F.ADULT and not o.down:
+			fertile += 1
+	var pop: int = c.population()
+	var meals: int = c.food_meals()
+	var per := meals / maxi(1, pop)
+	var wb := 50 + 50 * mini(per - F.BIRTH_MEALS_PER_HEAD, F.BIRTH_MEALS_FULL - F.BIRTH_MEALS_PER_HEAD) / (F.BIRTH_MEALS_FULL - F.BIRTH_MEALS_PER_HEAD)
+	if int(a.hp) * 2 < Defs.COLONIST_HP or int(a.cold) > 0:
+		wb /= 2
+	var roll: int = fam._roll(F.SALT_BIRTH, int(a.id), int(c.tick))
+	var gate := "conceived" if mine else ""
+	if gate == "":
+		if hid == 0 or home == null:
+			gate = "no_home"
+		elif a.down or c.hunger != 0:
+			gate = "down_or_hunger"
+		elif pop + fam.pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
+			gate = "colony_beds"
+		elif c.cit_host != null and c._slots_used(hid) + pend >= beds:
+			gate = "own_home_full"
+		elif meals < (pop + fam.pregnant.size()) * F.BIRTH_MEALS_PER_HEAD:
+			gate = "food"
+		elif fertile / 2 <= pend:
+			gate = "no_couple(fertile=%d)" % fertile
+		elif roll >= F.BIRTH_CHANCE * wb / 100:
+			gate = "roll"
+		else:
+			gate = "WOULD_CONCEIVE?"
+	var hh := -1
+	if c.cit != null:
+		hh = c.cit.household_of(int(a.id))
+	print("ADOPTC %s t=%d id=%d hh=%d sh=%d %s beds=%d used=%d pend=%d fertile=%d roll=%d need<%d gate=%s" % [side, c.tick,
+		int(a.id), hh, hid, String(home.kind) if home != null else "-", beds, c._slots_used(hid) if hid != 0 else 0, pend,
+		fertile, roll, F.BIRTH_CHANCE * wb / 100, gate])
 
 static func _dict_s(v: Dictionary) -> String:
 	var ds: Array = []

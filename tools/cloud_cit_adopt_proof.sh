@@ -17,7 +17,7 @@ PAR=${PAR:-$(nproc)}
 echo "runs: $RUNS, build: $BUILD min, hands-off: $MINUTES min, parallel: $PAR"
 start=$(date +%s)
 printf '%s\n' $RUNS | tr ':' ' ' | xargs -P "$PAR" -L 1 bash -c \
-	"$G --headless --path . -s tools/cit_adopt_proof.gd -- --diffs=\$0 --seeds=\$1 --build=$BUILD --minutes=$MINUTES --trace=${TRACE:-0} --pop=${POP:-0} >cit_out/adopt_d\$0_s\$1.log 2>&1"
+	"$G --headless --path . -s tools/cit_adopt_proof.gd -- --diffs=\$0 --seeds=\$1 --build=$BUILD --minutes=$MINUTES --trace=${TRACE:-0} --pop=${POP:-0} --conc=${CONC:-0} >cit_out/adopt_d\$0_s\$1.log 2>&1"
 echo "wall: $(( $(date +%s) - start )) s"
 grep -h "SCRIPT ERROR\|ERROR:" cit_out/adopt_*.log | sort | uniq -c | head -10
 grep -h "^ADOPT_BUILD" cit_out/adopt_*.log | sort
