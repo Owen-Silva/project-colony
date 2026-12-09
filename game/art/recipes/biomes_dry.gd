@@ -880,9 +880,79 @@ static func _ds_build_flora(_s, _seed: int, _m: Dictionary) -> void:
 # ----- [ds:fauna] ----------------------------------------------------------------------------------------
 const DS_C_FIXED := []             # fixed-channel ramp const names this block adds
 const DS_C_SHARED := []
+## The sheep's walk (characters.gd _sheep), copied: pair A = far back + near front, pair B the other diagonal.
+const DS_WALK_ADX := [1, 0, -1, -1, 0, 1]
+const DS_WALK_ALIFT := [0, 0, 0, 0, 1, 0]
+const DS_WALK_BDX := [-1, 0, 1, 1, 0, -1]
+const DS_WALK_BLIFT := [0, 1, 0, 0, 0, 0]
+const DS_WALK_BOB := [0, -1, 0, 0, -1, 0]
+const DS_WALK_HBOB := [0, 0, -1, 0, 0, -1]   # the head lags the body by a frame
+const DS_WALK_FPS := 10.0
+const DS_HAZE_W := 64
+const DS_HAZE_H := 16
+const DS_HAZE_N := 8
+const DS_HAZE_ORIGIN := Vector2i(32, 16)
 
-static func _ds_build_fauna(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _ds_build_fauna(s, seed: int, m: Dictionary) -> void:
+	var fr: Array = []
+	for i in 6:
+		var a := _ds_stride(DS_WALK_ADX, DS_WALK_ALIFT, i, 2)
+		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 2)
+		fr.append(_camel_frame({"by": DS_WALK_BOB[i], "hy": DS_WALK_HBOB[i], "legs": [a, b, b, a],
+			"tail": [1, 1, 0, -1, -1, 0][i]}))
+	_an(s, m, "bio/desert/camel/walk", fr, DS_WALK_FPS, true, C_ORIGIN)
+	fr = []
+	for i in 6:
+		var a := _ds_stride(DS_WALK_ADX, DS_WALK_ALIFT, i, 1)
+		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 1)
+		fr.append(_scorpion_frame(0, {"by": -1, "legs": [a, b, a, b], "sway": [1.0, 1.0, 0.0, -1.0, -1.0, 0.0][i]}))
+	_an(s, m, "bio/desert/scorpion/walk", fr, DS_WALK_FPS, true, S_ORIGIN)
+	# A/B (temporary, first render only): the far side's legs drawn too
+	fr = []
+	for i in 6:
+		var a := _ds_stride(DS_WALK_ADX, DS_WALK_ALIFT, i, 1)
+		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 1)
+		fr.append(_scorpion_frame(0, {"by": -1, "legs": [a, b, a, b], "far": [b, a, b, a],
+			"sway": [1.0, 1.0, 0.0, -1.0, -1.0, 0.0][i]}))
+	_an(s, m, "bio/desert/scorpion/walkab", fr, DS_WALK_FPS, true, S_ORIGIN)
+	fr = []
+	for t in DS_HAZE_N:
+		fr.append(_ds_haze_frame(seed + 2600, t))
+	_an(s, m, "bio/desert/haze", fr, FPS, true, DS_HAZE_ORIGIN)
+
+## One leg's [dx, lift] at frame i of a sheep table, both scaled by k; with k > 1 the foot also peels 1 px
+## the frame before it swings, so the lift ramps 0, 1, 2k, 0 instead of popping.
+static func _ds_stride(dx: Array, lift: Array, i: int, k: int) -> Array:
+	var l: int = lift[i] * k
+	if k > 1 and l == 0 and lift[(i + 1) % 6] > 0:
+		l = 1
+	return [dx[i] * k, l]
+
+## Blowing sand: short horizontal grain streaks in a low ribbon over the ground and a thin high wisp, all
+## streaming +x at 2 px a frame. Each row repeats every 16 px and the flow moves 16 px a loop, so the strip
+## wraps left-right and loops 7 -> 0 seamlessly. Density trims each streak from its tail (a length dither):
+## under 2 px it is not drawn, so no lone pixels. Streak heads in the dense core are DUNE[4], the rest DUNE[3].
+static func _ds_haze_frame(seed: int, t: int) -> Image:
+	var im := Px.img(DS_HAZE_W, DS_HAZE_H)
+	var tt := TAU * float(t) / float(DS_HAZE_N)
+	for y in DS_HAZE_H:
+		var ph := floori(Px.rand01(y, 1, seed) * 16.0)
+		var ln := 3 + floori(Px.rand01(y, 2, seed) * 4.0)
+		for x in DS_HAZE_W:
+			var tip := ln - 1 - posmod(x - 2 * t + ph, 16)   # 0 at the streak's leading pixel
+			if tip < 0:
+				continue
+			var w := TAU * float(x) / float(DS_HAZE_W)
+			var low := 12.5 + 1.2 * sin(2.0 * w - tt)
+			var high := 6.5 + 0.8 * sin(3.0 * w + tt + 1.3)
+			var gust := 0.55 + 0.45 * sin(w + 0.7)
+			var d := gust * exp(-pow((float(y) - low) / 1.8, 2.0)) \
+				+ 0.5 * (1.0 - gust) * exp(-pow((float(y) - high) / 1.1, 2.0))
+			var n := floori(float(ln) * d)
+			if n < 2 or tip >= n:
+				continue
+			im.set_pixel(x, y, DUNE[4] if tip < 2 and d > 0.6 else DUNE[3])
+	return im
 # ----- [ds:end fauna] ------------------------------------------------------------------------------------
 
 const DESERT_CHANNELS := {
@@ -1244,57 +1314,85 @@ const CW := 46
 const CH := 42
 const C_ORIGIN := Vector2i(21, 39)
 
-static func _cleg(im: Image, x: int, near: bool) -> void:
+## One leg. Walk args: dx = the foot's x offset (+ = forward), lift = how far the foot is raised, by = the
+## body bob (moves the hip). Each draw row copies a row of the standing leg (upper 22-28, knee 29-30,
+## shin 31-37, foot 38), offset along hip -> knee -> foot: straight while planted; lifted >= 2 the knee
+## swings forward and the foot trails it. All zero = the standing leg, pixel for pixel.
+static func _cleg(im: Image, x: int, near: bool, dx: int = 0, lift: int = 0, by: int = 0) -> void:
 	var L := Px.img(CW, CH)
 	var o := 1 if near else 0
-	for y in range(22, 39):
-		var w := 2 if (y > 30 and y < 38) else 3
+	var top := 22 + by
+	var kt := 29 - ceili(lift * 0.5)
+	var ft := 38 - lift
+	var kx := roundi(dx * float(kt - top) / float(ft - top)) + (1 if lift >= 2 else 0)
+	for y in range(top, ft + 1):
+		var r := 38
+		var ox := dx
+		if y < kt:
+			r = 22
+			ox = roundi(kx * float(y - top) / float(kt - top))
+		elif y <= kt + 1:
+			r = 29 + y - kt
+			ox = kx
+		elif y < ft:
+			r = 31
+			ox = kx + roundi((dx - kx) * float(y - kt - 1) / float(ft - kt - 1))
+		var w := 2 if (r > 30 and r < 38) else 3
 		for i in w:
 			var col: Color = CAMEL[1 + o]
 			if i == 0:
 				col = CAMEL[2 + o]
 			elif i == w - 1:
 				col = CAMEL[o]
-			if y == 38:
+			if r == 38:
 				col = CAMEL[o]
 			# knee knob at 29-30; hind shins angle back from the hock
-			var sx := -1 if (x < 20 and y > 30) else 0
-			L.set_pixel(x + i + sx - (1 if w == 3 and y > 28 else 0), y, col)
+			var sx := -1 if (x < 20 and r > 30) else 0
+			L.set_pixel(x + ox + i + sx - (1 if w == 3 and r > 28 else 0), y, col)
 	Ch._layer_on(im, L)
 
+## q: down (grazing), chew (0/1), tail (tip x), ear (0/1), blink; walk keys: by (body bob), hy (head bob, y),
+## legs [[dx, lift] x4: far back, far front, near back, near front]. Missing walk keys = the standing camel.
 static func _camel_frame(q: Dictionary) -> Image:
 	var im := Px.img(CW, CH)
 	var down: bool = q.get("down", false)
 	var tail: int = q.get("tail", 0)
-	_cleg(im, 13, false)
-	_cleg(im, 27, false)
+	var by: int = q.get("by", 0)
+	var hy: int = q.get("hy", 0)
+	var lg: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	_cleg(im, 13, false, lg[0][0], lg[0][1], by)
+	_cleg(im, 27, false, lg[1][0], lg[1][1], by)
 	var L := Px.img(CW, CH)
-	Ch._seg(L, Vector2(10, 18), Vector2(9 + tail, 26), CAMEL[1])
-	Px.rect(L, 8 + tail, 26, 2, 3, P.HAIR[1])
+	Ch._seg(L, Vector2(10, 18 + by), Vector2(9 + tail, 26 + by), CAMEL[1])
+	Px.rect(L, 8 + tail, 26 + by, 2, 3, P.HAIR[1])
 	Ch._layer_on(im, L)
 	# body: barrel, hump, haunch and shoulder shaded as one form
 	L = Px.img(CW, CH)
-	Px.ellipse(L, 20.0, 20.5, 10.5, 5.5, CAMEL[2])
-	Px.ellipse(L, 21.0, 23.0, 8.0, 3.5, CAMEL[2])     # round belly
-	Px.ellipse(L, 19.5, 13.5, 6.8, 6.8, CAMEL[2])     # round hump
-	Px.ellipse(L, 13.0, 21.5, 4.0, 4.8, CAMEL[2])
-	Px.ellipse(L, 28.0, 20.0, 4.0, 4.5, CAMEL[2])
-	Ch._shade_blob(L, 19.0, 16.5, 12.5, 9.5, CAMEL, 1, 4)
+	Px.ellipse(L, 20.0, 20.5 + by, 10.5, 5.5, CAMEL[2])
+	Px.ellipse(L, 21.0, 23.0 + by, 8.0, 3.5, CAMEL[2])     # round belly
+	Px.ellipse(L, 19.5, 13.5 + by, 6.8, 6.8, CAMEL[2])     # round hump
+	Px.ellipse(L, 13.0, 21.5 + by, 4.0, 4.8, CAMEL[2])
+	Px.ellipse(L, 28.0, 20.0 + by, 4.0, 4.5, CAMEL[2])
+	Ch._shade_blob(L, 19.0, 16.5 + by, 12.5, 9.5, CAMEL, 1, 4)
 	Ch._layer_on(im, L)
-	_cleg(im, 15, true)
-	_cleg(im, 29, true)
+	_cleg(im, 15, true, lg[2][0], lg[2][1], by)
+	_cleg(im, 29, true, lg[3][0], lg[3][1], by)
 	# neck: forward and down from the shoulder, then up to the head (or down to graze)
 	L = Px.img(CW, CH)
-	var a := Vector2(29.0, 18.5)
+	var a := Vector2(29.0, 18.5 + by)
 	var k := Vector2(36.0, 22.0) if down else Vector2(37.5, 22.0)
 	var b := Vector2(37.0, 32.0) if down else Vector2(38.0, 11.0)
+	k.y += (by + hy) * 0.5
+	b.y += hy
 	_tube(L, a, k, b, 4.2, 2.6, CAMEL[2])
-	Ch._shade_blob(L, 33.0, 17.0, 7.0, 10.0, CAMEL, 1, 4)
+	Ch._shade_blob(L, 33.0, 17.0 + (by + hy) * 0.5, 7.0, 10.0, CAMEL, 1, 4)
 	Ch._layer_on(im, L)
 	# head: long skull, drooping lip, small ear, heavy-lidded eye
 	L = Px.img(CW, CH)
 	var hc := Vector2(38.5, 34.5) if down else Vector2(40.0, 9.0)
 	var mz := Vector2(40.0, 37.0) if down else Vector2(43.5, 10.5)
+	hc.y += hy
+	mz.y += hy
 	Px.shaded_ellipse(L, hc.x, hc.y, 3.2 if down else 4.2, 3.2 if down else 2.6, CAMEL, 1, 4, false, 0.6)
 	Px.shaded_ellipse(L, mz.x, mz.y, 2.3, 1.9, CAMEL, 1, 3, false, 0.6)
 	var chew: int = q.get("chew", 0)
@@ -1317,47 +1415,57 @@ static func _camel_frame(q: Dictionary) -> Image:
 
 const S_ORIGIN := Vector2i(13, 18)
 
-static func _scorpion_frame(f: int) -> Image:
+## f: tail lift + upper claw (0/1). Walk keys in q: by (body y), legs [[dx, lift] x4, back to front], far
+## (the far side's legs, same form, drawn behind in the darkest tone), sway (tail x, upper segments
+## and stinger). Missing keys = the resting scorpion.
+static func _scorpion_frame(f: int, q: Dictionary = {}) -> Image:
 	var im := Px.img(28, 22)
 	var r := CHITIN_DRY
+	var by: int = q.get("by", 0)
+	var sw: float = q.get("sway", 0.0)
 	var L := Px.img(28, 22)
+	var fl: Array = q.get("far", [])
+	for k in fl.size():
+		var fx := 9 + k * 2
+		Ch._seg(L, Vector2(fx, 14 + by), Vector2(fx - 2 + k + fl[k][0], 17 - fl[k][1]), r[0])
+	var lg: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
 	for k in 4:
 		var lx := 8 + k * 2
-		Ch._seg(L, Vector2(lx, 14), Vector2(lx - 2 + k, 17), r[1])
+		Ch._seg(L, Vector2(lx, 14 + by), Vector2(lx - 2 + k + lg[k][0], 17 - lg[k][1]), r[1])
 	Ch._layer_on(im, L)
 	# tail: segments arching over the back, amber stinger
-	var lift := float(f)
-	var pts := [Vector2(6.5, 12.0), Vector2(5.0, 9.5 - lift * 0.5), Vector2(5.5, 6.5 - lift),
-		Vector2(8.0, 4.5 - lift), Vector2(11.0, 4.0 - lift)]
+	var lift := float(f) - by
+	var pts := [Vector2(6.5, 12.0 + by), Vector2(5.0, 9.5 - lift * 0.5 + by * 0.5), Vector2(5.5 + sw * 0.5, 6.5 - lift),
+		Vector2(8.0 + sw, 4.5 - lift), Vector2(11.0 + sw, 4.0 - lift)]
 	for p: Vector2 in pts:
 		L = Px.img(28, 22)
 		Px.shaded_ellipse(L, p.x, p.y, 1.8, 1.6, r, 0, 3, false, 0.6)
 		Ch._layer_on(im, L, r[0])
 	L = Px.img(28, 22)
-	Px.shaded_ellipse(L, 13.0, 5.5 - lift, 1.7, 1.6, [P.BRASS[1], P.BRASS[2], P.BRASS[3]], 0, 2, false, 0.6)
-	Px.put(L, 14, roundi(7.5 - lift), P.INK_SOFT)
+	Px.shaded_ellipse(L, 13.0 + sw, 5.5 - lift, 1.7, 1.6, [P.BRASS[1], P.BRASS[2], P.BRASS[3]], 0, 2, false, 0.6)
+	Px.put(L, 14 + roundi(sw), roundi(7.5 - lift), P.INK_SOFT)
 	Ch._layer_on(im, L, r[0])
 	# body: segmented abdomen + head
 	L = Px.img(28, 22)
-	Px.shaded_ellipse(L, 11.0, 13.5, 5.5, 3.2, r, 0, 3, false, 0.5)
+	Px.shaded_ellipse(L, 11.0, 13.5 + by, 5.5, 3.2, r, 0, 3, false, 0.5)
 	for sx in [8, 10, 12, 14]:
-		for yy in range(11, 17):
-			if L.get_pixel(sx, yy).a > 0.5 and yy > 11:
+		for yy in range(11 + by, 17 + by):
+			if L.get_pixel(sx, yy).a > 0.5 and yy > 11 + by:
 				L.set_pixel(sx, yy, r[0])
 	Ch._layer_on(im, L)
 	L = Px.img(28, 22)
-	Px.shaded_ellipse(L, 16.5, 13.8, 3.0, 2.6, r, 0, 3, false, 0.5)
+	Px.shaded_ellipse(L, 16.5, 13.8 + by, 3.0, 2.6, r, 0, 3, false, 0.5)
 	Ch._layer_on(im, L)
 	# pincers
 	L = Px.img(28, 22)
-	Ch._seg(L, Vector2(18, 13), Vector2(21, 10 + f), r[2])
-	Ch._seg(L, Vector2(18, 15), Vector2(21, 16), r[2])
-	Px.shaded_ellipse(L, 23.0, 9.5 + f, 2.6, 1.8, r, 0, 3, false, 0.5)
-	Px.shaded_ellipse(L, 23.0, 16.0, 2.6, 1.8, r, 0, 3, false, 0.5)
-	Px.put(L, 25, 10 + f, CLEAR)
-	Px.put(L, 25, 16, CLEAR)
+	Ch._seg(L, Vector2(18, 13 + by), Vector2(21, 10 + f + by), r[2])
+	Ch._seg(L, Vector2(18, 15 + by), Vector2(21, 16 + by), r[2])
+	Px.shaded_ellipse(L, 23.0, 9.5 + f + by, 2.6, 1.8, r, 0, 3, false, 0.5)
+	Px.shaded_ellipse(L, 23.0, 16.0 + by, 2.6, 1.8, r, 0, 3, false, 0.5)
+	Px.put(L, 25, 10 + f + by, CLEAR)
+	Px.put(L, 25, 16 + by, CLEAR)
 	Ch._layer_on(im, L)
-	Px.put(im, 18, 12, P.BRASS[3])
+	Px.put(im, 18, 12 + by, P.BRASS[3])
 	Ch._ink(im)
 	return im
 
