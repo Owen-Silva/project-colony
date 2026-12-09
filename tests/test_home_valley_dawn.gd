@@ -17,8 +17,11 @@ func scene_test_valley_dawn_contract_and_loop(t) -> void:
 	for s in ["singleplayer_pressed", "options_pressed", "quit_pressed"]:
 		t.check(n.has_signal(s), "signal %s" % s)
 	t.check(n.get("planet_name") == "Veyra", "planet_name default Veyra")
-	t.check(n.get("version_text") == "stage 3 preview", "version_text default")
+	t.check(n.get("version_text") == "v" + String(ProjectSettings.get_setting("application/config/version")), "version_text default")
 	t.root.add_child(n)
+	# the default design shows the real project version (vX.Y.Z) out of the box, not a hard-coded stage text
+	var shown := "v" + String(ProjectSettings.get_setting("application/config/version"))
+	t.check(_texts(n).has(shown), "project version %s shown on the title" % shown)
 	# contract values reach the screen
 	n.planet_name = "Tessaly"
 	n.version_text = "test build 9"
