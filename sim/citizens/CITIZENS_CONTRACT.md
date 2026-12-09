@@ -96,6 +96,10 @@ cit_set_hh(aid: int, hid: int) -> void   # a.hh (the facade owns household membe
 cit_place(kind: String, x: int, y: int, owner: int) -> int   # place a site owned by `owner`; returns its id, 0 = refused
 cit_set_owner(bid: int, owner: int) -> void
 cit_news(text: String) -> void           # a toast / news line (view only, never hashed)
+cit_set_staff(bid: int, n: int) -> String  # lane cit-crew2: Owen's + / - on a public building (command cit_staff
+                                         # {id, n}); "" = done, else why not. Colony: the count is his from then on
+                                         # (cap = back to auto); free crew staff the rest on their own (host_colony
+                                         # _staff_step). The stub refuses.
 ```
 The host runs the people: walking, hauling, the job itself, building a site, eating on its own clock, night. It
 reports every stock change through the ledger hooks. Commons work (`Job.COMMONS`) = gathering that good by hand

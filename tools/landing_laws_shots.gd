@@ -68,6 +68,9 @@ func _process(d: float) -> bool:
 			print("LANDING card %s: %s" % [id, c.tiles[id].line_label.text])
 			print("LANDING fit %s: content %d px, card %d px, fits=%s" % [id, box.get_combined_minimum_size().y,
 				c.tiles[id].size.y, box.get_combined_minimum_size().y <= c.tiles[id].size.y])
+		var host = main.sim.colony.cit_host   # lane cit-crew2-land: the landing ran before the card
+		print("LANDING behind the card: landed=%s colonists=%d crate=%d" % [host != null and host.landed,
+			main.sim.colony.agents.size(), host.crate_store if host != null else 0])
 		_shot("card")
 		_key(KEY_RIGHT)
 		_key(KEY_RIGHT)

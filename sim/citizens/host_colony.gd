@@ -10,6 +10,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
+const Automation = preload("res://sim/automation.gd")
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
@@ -37,6 +38,14 @@ var crate_store := 0              # the party's crate room (DefsCit.party: 250 +
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
 var posts := {}                   # lane cit-bal: public building id -> jobs a crew member left by leaving the crew;
                                   # the next free crew member takes it back (the player's +/- staffing stays as set)
+var held := {}                    # lane cit-crew2: public building id -> the workers Owen set with + / - (cit_staff);
+                                  # a public building without an entry is staffed to its cap by the free crew (auto)
+
+## Lane cit-crew2: free crew staff open public jobs on their own every STAFF_TICKS (the old game's auto-assign, which
+## citizens worlds have on from the start). Owen's + / - (cit_staff) sets a building's count and the auto fill keeps to
+## it. While a public site is open, half the crew stays free (staff_keep) to supply and build it.
+const STAFF_TICKS := 150
+const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
@@ -73,6 +82,10 @@ func attach(saved: Dictionary = {}) -> void:
 		if typeof(ps) == TYPE_DICTIONARY:
 			for k in ps:
 				posts[int(k)] = int(ps[k])
+		var hd = hs.get("held", {})
+		if typeof(hd) == TYPE_DICTIONARY:
+			for k in hd:
+				held[int(k)] = int(hd[k])
 	for a in c.agents:
 		_fields(a)
 	if saved.is_empty():
@@ -85,7 +98,7 @@ func warm_landing() -> void:
 	for r in COMMONS_KIND:
 		c._gather_reach(String(COMMONS_KIND[r]), c.home.x, c.home.y, COMMONS_RADIUS)
 
-## Lane cit-bal: the save key of a world without citizens (it chose off, or an Empty sandbox), so that a load can
+## Lane cit-bal: the save key of a world without citizens (it chose off), so that a load can
 ## tell it from an OLD save (no key at all), which becomes a citizens world (Owen's answer B).
 const OFF_SAVE := {"off": 1}
 ## Old saves become citizens worlds at load (answer B). Default OFF, mirroring Sim.citizens_new_worlds: headless
@@ -93,7 +106,7 @@ const OFF_SAVE := {"off": 1}
 static var adopt_old_saves := false
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
-## save: adopted (below), unless it is a sandbox world (those keep the old colony, as an Empty sandbox does) or
+## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
 ## already chartered (the economy runs its people; the citizens' charter handover is plan phase 4, not built).
 static func on_load(p_sim, saved) -> void:
 	if typeof(saved) == TYPE_DICTIONARY:
@@ -190,37 +203,121 @@ func to_save() -> Dictionary:
 	d["host"] = {"landed": landed, "crate": crate_store, "eat": eat_id}
 	if not posts.is_empty():
 		d["host"]["posts"] = posts.duplicate()
+	if not held.is_empty():
+		d["host"]["held"] = held.duplicate()
 	return d
 
 func canonical() -> Array:
-	return [cit.canonical(), landed, crate_store, eat_id]
+	var out := [cit.canonical(), landed, crate_store, eat_id]
+	if not held.is_empty():
+		var ks: Array = held.keys()
+		ks.sort()
+		var hv: Array = []
+		for k in ks:
+			hv.append([int(k), int(held[k])])
+		out.append(hv)
+	return out
 
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
 func step(tick: int) -> void:
 	if not landed:
-		if c.sandbox:
-			_detach()                      # sandbox worlds keep the old colony until CIT-SBX (phase 2)
-			return
+		# Lane sbx-cit: an Empty sandbox lands the party as households too (the Developed town landed at creation).
 		var l0 := int(prof_clock.call()) if prof_on else 0
 		_land()
 		if prof_on:
 			prof[3] += int(prof_clock.call()) - l0
 	if not prof_on:
 		cit.step(tick)
+		_staff_step(tick)
 		return
 	var t0 := int(prof_clock.call())
 	cit.step(tick)
+	_staff_step(tick)
 	prof[0] += int(prof_clock.call()) - t0
 
-## Citizens off again before the landing (a sandbox world): the old landing party and stock, as colony.land gives.
-func _detach() -> void:
-	c.cit = null
-	c.cit_host = null
-	if c.agents.is_empty():
-		for r in Defs.RES_COUNT:
-			c.stock[r] = Defs.START_STOCK[r]
-		c.add_colonists(Defs.START_COLONISTS)
-		c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
+# --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
+
+## Owen's + / - on a public building (the cit_staff command): the count is his from now on (the auto fill keeps to
+## it); at the cap the building is back on auto. A family's building, a site or a gone building: refused with why.
+func staff(bid: int, n: int) -> String:
+	var col = c
+	var b = col.building(bid)
+	if b == null:
+		return "That building is gone."
+	if not b.done:
+		return "%s is not finished yet." % Defs.bdef(b.kind).name
+	if int(b.get("own", 0)) != 0:
+		return "A family staffs its own %s." % Defs.bdef(b.kind).name
+	var cap := int(Defs.bdef(b.kind).cap)
+	var want := clampi(n, 0, cap)
+	if want >= cap:
+		held.erase(bid)
+	else:
+		held[bid] = want
+	if want < int(b.workers):
+		posts.erase(bid)
+	col.set_workers(bid, want)
+	return ""
+
+## A crew member who could take a public job now: on the crew, no job, able to work.
+static func _free_crew(a: Dictionary) -> bool:
+	return int(a.get("gov", 0)) == 1 and int(a.b) == 0 and Families.can_work(a)
+
+## The message for + at a public building when no crew member is free (the UI shows it; "" = someone is free).
+static func no_crew_reason(col) -> String:
+	if col == null or col.cit_host == null:
+		return ""
+	for aid in col.cit.crew_ids():
+		var a = col.agent(int(aid))
+		if a != null and _free_crew(a):
+			return ""
+	return NO_CREW
+
+## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
+## the site's goods are fetched or gathered and it gets built; none otherwise.
+func staff_keep() -> int:
+	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+
+func _staff_step(tick: int) -> void:
+	if tick % STAFF_TICKS != STAFF_TICKS - 1 or cit.crew_ids().is_empty():
+		return
+	var col = c
+	var free := 0
+	for aid in cit.crew_ids():
+		var a = col.agent(int(aid))
+		if a != null and _free_crew(a):
+			free += 1
+	var keep := staff_keep()
+	if free < keep:
+		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
+		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
+		var most = null
+		for b in col.buildings:
+			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0 and (most == null
+					or int(b.workers) >= int(most.workers)):
+				most = b
+		if most != null:
+			col.set_workers(int(most.id), int(most.workers) - 1)
+		return
+	var guard := 0
+	while free > keep and guard < 64:
+		guard += 1
+		var pick = null
+		for b in col.buildings:          # fewest workers first, then the older building (ascending id)
+			if not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+			if int(b.workers) >= want or not Automation._can_work(col, b):
+				continue
+			if pick == null or int(b.workers) < int(pick.workers):
+				pick = b
+		if pick == null:
+			return
+		var before := int(pick.workers)
+		col.set_workers(int(pick.id), before + 1)
+		if int(pick.workers) == before:
+			return
+		free -= 1
 
 # --- Landing ----------------------------------------------------------------------------------------------------
 
@@ -359,11 +456,55 @@ func _think(a: Dictionary) -> bool:
 		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
 	if job == DC.Job.CREW and a.b == 0 and not posts.is_empty() and _take_post(a):
 		return false               # back at the public job a crew member left: the colony's worker think runs now
-	if job == DC.Job.CREW and a.b == 0 and not _public_site_open():
+	if job == DC.Job.CREW and a.b == 0:
+		var r := _crew_gather()
+		if r < 0:
+			return false
 		if idle_capped(c):
 			return true
-		return _commons_task(a, Defs.Res.LOGS, 0)
+		return _commons_task(a, r, 0)
 	return false
+
+## What a free crew member gathers by hand for the public (-1 = nothing: the colony's own idle think supplies and
+## builds public sites from the public stock, feeds public workshops, hauls). No public site open: logs, as before.
+## Lane cit-crew2 (the crew stood idle while a public site waited on goods the public did not have): a site, then a
+## staffed public workshop, short of a good the public holds none of and hands can gather (logs, stone, food) gets it
+## gathered; a site the crew can supply or build now comes first.
+func _crew_gather() -> int:
+	var col = c
+	var short := -1
+	var any_site := false
+	for b in col.buildings:
+		if b.done or int(b.get("own", 0)) != 0 or col._skip_unreachable(b):
+			continue
+		any_site = true
+		var cost: Array = Defs.bdef(b.kind).cost
+		var need := false
+		for r in Defs.RES_COUNT:
+			var rem: int = int(cost[r]) - int(b.delivered[r]) - int(b.incoming[r])
+			if int(b.delivered[r]) < int(cost[r]):
+				need = true
+			if rem <= 0:
+				continue
+			if mini(int(col.stock[r]) - int(col.stock_reserved[r]), cit.held(0, r)) > 0:
+				return -1              # the crew can carry some there now
+			if short < 0 and COMMONS_KIND.has(r):
+				short = r
+		if not need:
+			return -1                  # supplied: the crew builds it
+	if not any_site:
+		short = -1
+		for b in col.buildings:        # a staffed public workshop out of its input, none in the public stock
+			if not b.done or int(b.get("own", 0)) != 0 or int(b.workers) <= 0:
+				continue
+			var d: Dictionary = Defs.bdef(b.kind)
+			if not d.has("recipe"):
+				continue
+			var ri: int = int(d.recipe["in"])
+			if int(b.inp[ri]) + int(b.inp_inc[ri]) <= 0 and COMMONS_KIND.has(ri) and cit.held(0, ri) <= 0:
+				return ri
+		return Defs.Res.LOGS
+	return short
 
 ## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
 ## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks
@@ -650,6 +791,10 @@ func cit_set_job(aid: int, job: int, target: int) -> void:
 	a.b = want_b
 	if want_b != 0:
 		c.building(want_b).workers += 1
+
+## Lane cit-crew2: Owen's + / - on a public building (the cit_staff command); "" = done, else why not.
+func cit_set_staff(bid: int, n: int) -> String:
+	return staff(bid, n)
 
 func cit_set_gov(aid: int, on: bool) -> void:
 	var a = c.agent(aid)

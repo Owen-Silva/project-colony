@@ -82,6 +82,10 @@ func scene_test_new_citizens_world_card_once_and_pick(t) -> void:
 	t.check(m.sim.colony.cit != null and card.is_open(), "a new citizens world opens the Landing laws card")
 	t.check(card.selected == "balanced" and (card.tiles["balanced"] as Button).button_pressed, "Balanced is pre-selected")
 	t.check(not m.hud_survival.help.visible, "the controls card waits behind the laws")
+	# Lane cit-crew2-land: the landing tick ran first, so the party and the crate are down behind the card.
+	t.check(m.sim.tick == 1 and m.sim.colony.cit_host.landed, "the landing tick ran before the card (tick %d)" % m.sim.tick)
+	t.check(m.sim.colony.agents.size() > 0 and m.sim.colony.cit_host.crate_store > 0,
+		"the party (%d) and the crate are down behind the card" % m.sim.colony.agents.size())
 	var t0: int = m.sim.tick
 	_frames(m, 6)
 	t.check(m.sim.tick == t0, "no tick runs while the card is open (tick %d -> %d)" % [t0, m.sim.tick])

@@ -548,6 +548,8 @@ func set_job(aid: int, job: int, jt: int) -> void:
 	elif job != DC.Job.CREW and ci >= 0:
 		_crew.remove_at(ci)
 		host.cit_set_gov(aid, false)
+		if crew_open():
+			_crew_call(household_of(aid))   # lane cit-crew2: the place they left is offered round at once
 	count_stat("job_changes")
 
 func crew_open() -> bool:
@@ -776,7 +778,21 @@ func walked(x: int, y: int) -> void:
 # --- Commands and reads -----------------------------------------------------------------------------------------
 
 func apply_command(cmd: Dictionary) -> String:
-	return gov.apply(cmd, self)
+	var t: String = str(cmd.get("type", ""))
+	if t == "cit_staff":           # lane cit-crew2: Owen's + / - on a public building (the host staffs it)
+		return host.cit_set_staff(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
+	var why: String = gov.apply(cmd, self)
+	if why == "" and t == "cit_crew" and crew_open():
+		_crew_call(0)
+	return why
+
+## Lane cit-crew2 (hiring 5 took 10 game minutes: each family weighs the crew only at its clock review, every
+## REVIEW_TICKS = 2 minutes, so places posted or left open waited up to a whole round per volunteer): open crew places
+## ask every household (but `skip`) for an event review now, ascending; the event queue takes one a tick.
+func _crew_call(skip: int) -> void:
+	for h in hh.ids():
+		if h != skip:
+			_queue(h)
 
 func law(name: String) -> Variant:
 	return gov.law(name)

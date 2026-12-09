@@ -6,8 +6,9 @@ extends CanvasLayer
 ## the lit card) picks; Balanced is lit at open. Esc or closing = Balanced = the sim's defaults: nothing is sent.
 ## A pick goes out as ordinary cit_law commands (GovScreen.preset_commands: only the laws that differ from the sim's)
 ## through `command` -> main._enqueue_ui_command, stamped with the current tick, so lockstep and saves see a command
-## like any other. While the card is open main does not advance the sim at all (main.gd `frozen`): no tick runs with
-## laws the player did not see, and nothing about the card is game state.
+## like any other. Main runs the landing tick just before opening it (the party and crate are down behind the card),
+## then does not advance the sim at all while it is open (main.gd `frozen`): the pick applies at the next step, and
+## nothing about the card is game state.
 ## hud._place_toast keeps toasts off it: `root` stops clicks and `panel` is the card (hud.open_screen_rects).
 
 signal command(cmd: Dictionary)
