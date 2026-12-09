@@ -6,7 +6,8 @@ extends SceneTree
 ## rejoins with the same key (name lock keeps its name). Both run turns as fast as inputs allow (no real-time pacing).
 ## The host stops at join tick + MINUTES game minutes. Each prints "DUO cp u=.. tick=.. h=.." at every hash checkpoint
 ## (the job compares both logs), "DUO desync ..." on a desync, and "DUO end ..." with turns, ticks, commands per slot.
-## godot --headless --path . -s tools/lockstep_duo.gd -- --role=host|client [--minutes=30 --seed=4242 --port=41731 --out=duo_out]
+## --start=town: the host starts the sandbox's developed, chartered town instead (economy on; bots only).
+## godot --headless --path . -s tools/lockstep_duo.gd -- --role=host|client [--minutes=30 --seed=4242 --port=41731 --out=duo_out --start=town]
 
 const Defs = preload("res://sim/defs.gd")
 const Session = preload("res://net/session.gd")
@@ -22,6 +23,7 @@ var minutes := 30
 var seed_v := 4242
 var port := 41731
 var out := "duo_out"
+var start := "survival"          # "town": the sandbox's developed, chartered town (economy running), bots only
 var ses
 var bot
 var player                       # host: the balance player
@@ -56,10 +58,13 @@ func _initialize() -> void:
 				"seed": seed_v = int(kv[1])
 				"port": port = int(kv[1])
 				"out": out = kv[1]
+				"start": start = kv[1]
 	DirAccess.make_dir_recursive_absolute(out)
 	t_start = Time.get_ticks_msec()
 	if role == "host":
 		player = TB.Player.new(seed_v, Defs.Difficulty.CHILL)
+		if start == "town":
+			preload("res://sim/sandbox.gd").setup_new(player.s, "town", true)
 		bot = Bot.new(0)
 		ses = _session("duo-host-key-0123456789abcdef")
 		ses.players_path = out + "/players.json"
@@ -132,10 +137,11 @@ func _host_frame() -> void:
 		return
 	var s = ls.sim
 	if ls.ready():
-		if s.tick / TB.THINK_TICKS != last_think:
+		if start != "town" and s.tick / TB.THINK_TICKS != last_think:
 			last_think = s.tick / TB.THINK_TICKS
 			player._think()
-		player._hero()
+		if start != "town":
+			player._hero()
 		bot.act(s, ls.turn)
 	ses.tick(0.0)
 	max_stall = maxi(max_stall, ls.stall_ms())

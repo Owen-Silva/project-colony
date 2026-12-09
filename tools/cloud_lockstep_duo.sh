@@ -8,11 +8,12 @@
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 MIN=${MINUTES:-32}
+START=${START:-survival}    # START=town: the sandbox's developed, chartered town (economy running)
 OUT=duo_out
 rm -rf "$OUT"; mkdir -p "$OUT"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
 git log --oneline -1
-$G --headless --path . -s tools/lockstep_duo.gd -- --role=host --minutes="$MIN" --out="$OUT" >"$OUT/host.log" 2>&1 &
+$G --headless --path . -s tools/lockstep_duo.gd -- --role=host --minutes="$MIN" --start="$START" --out="$OUT" >"$OUT/host.log" 2>&1 &
 HP=$!
 sleep 3
 $G --headless --path . -s tools/lockstep_duo.gd -- --role=client --out="$OUT" >"$OUT/client.log" 2>&1 &
