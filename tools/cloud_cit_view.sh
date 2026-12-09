@@ -13,3 +13,5 @@ mkdir -p shots
 for r in 1280x720 1920x1080; do
 	$G --path . --resolution $r --rendering-driver opengl3 -s tools/cit_view_shots.gd --no-title -- --out=shots --tag=$r 2>&1 | grep -E "CITVIEW|SCRIPT ERROR"
 done
+# diagnostic: the same shots with the tunic shader's double texel multiply patched at runtime (see _fix_tunic)
+$G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/cit_view_shots.gd --no-title -- --out=shots --tag=1280x720_fixtunic --fix-tunic 2>&1 | grep -E "CITVIEW (SHOT|SHOTS|--fix)|SCRIPT ERROR"

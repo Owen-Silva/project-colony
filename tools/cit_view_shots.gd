@@ -51,9 +51,25 @@ func _initialize() -> void:
 			tag = a.substr(6)
 		elif a.begins_with("--wseed="):
 			wseed = a.substr(8).to_int()
+		elif a == "--fix-tunic":
+			_fix_tunic()
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
+
+## Diagnostic (--fix-tunic): game/art/citizens_art.gd's tunic shader ends `COLOR = vec4(o, t.a) * COLOR;`, but in a
+## canvas_item fragment() COLOR already holds texture * modulate, so the texel is applied twice (every pixel of the
+## person squared: darker skin and hair, crest tones multiplied by the old teal). This run patches the shared shader
+## at runtime to multiply by the vertex colour instead, to show what the crests look like once that line is fixed.
+func _fix_tunic() -> void:
+	const CitArt = preload("res://game/art/citizens_art.gd")
+	CitArt.tunic_material(1)
+	var sh: Shader = CitArt._shader
+	var code: String = sh.code
+	code = code.replace("void fragment() {", "varying vec4 vmod;\nvoid vertex() { vmod = COLOR; }\nvoid fragment() {")
+	code = code.replace("COLOR = vec4(o, t.a) * COLOR;", "COLOR = vec4(o, t.a) * vmod;")
+	sh.code = code
+	print("CITVIEW --fix-tunic: tunic shader patched at runtime (diagnostic, not the lane's code): %s" % code.contains("* vmod"))
 
 func _cv():
 	return main.selection.cit_view
