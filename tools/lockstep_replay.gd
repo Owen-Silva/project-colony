@@ -16,14 +16,14 @@ extends SceneTree
 ## (tools/cloud_lockstep_xplat.sh MODE=record makes that copy; it changes nothing else): "na" on the real tree.
 ## idle_free_ticks = ticks that ended with a jobless, empty-handed, up colonist with no task and no wait (a weak proxy:
 ## budget-skipped agents look like that, but so do a few others; see idle_free()).
-## godot --headless --path . -s tools/lockstep_replay.gd [-- --fixture=res://tools/fixtures/lockstep_xplat.json.gz
+## godot --headless --path . -s tools/lockstep_replay.gd [-- --fixture=res://tools/fixtures/lockstep_xplat.json
 ##     --every=1800 --dense=A-B:M --ticks=N --parts=1]
 ## Cloud (Linux / Windows / macOS): tools/cloud_lockstep_xplat.sh
 
 const Sim = preload("res://sim/sim.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-const DEFAULT_FIXTURE := "res://tools/fixtures/lockstep_xplat.json.gz"
+const DEFAULT_FIXTURE := "res://tools/fixtures/lockstep_xplat.json"
 
 ## Names of the fixed state_array() elements (sim/sim.gd state_array, 1e14f9d); optional tail elements are x37, x38...
 const SA_NAMES := ["seed", "tick", "hero_x", "hero_y", "prev_x", "prev_y", "move_dx", "move_dy", "paused", "speed",

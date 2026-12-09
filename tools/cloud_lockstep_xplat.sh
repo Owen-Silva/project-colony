@@ -12,14 +12,15 @@
 # Run from the repo root. Results: grep "^XPLAT\|^REC" in the log; full logs are the artifacts.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
-# Record:  cloudtest --committed --timeout 90 --artifacts "xplat_out/**" -- "MODE=record SEEDS='3 7 11 14' bash tools/cloud_lockstep_xplat.sh"
+# Record:  cloudtest --committed --timeout 120 --artifacts "xplat_out/**" -- "MODE=record SEEDS='3 11 14' MINUTES=480 bash tools/cloud_lockstep_xplat.sh"
+#   (made the committed fixture: seed 11, 480 game min; gunzip xplat_out/fixture_11.json.gz to tools/fixtures/lockstep_xplat.json)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
 set -u
 MODE=${MODE:-replay}
 RUNS=${RUNS:-2}
 EVERY=${EVERY:-1800}
 DENSE=${DENSE:-}
-FIXTURE=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json.gz}
+FIXTURE=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json}
 SEEDS=${SEEDS:-11}
 MINUTES=${MINUTES:-150}
 OUT=xplat_out

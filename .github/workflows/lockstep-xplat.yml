@@ -1,4 +1,4 @@
-# Lane lockstep-xplat: replays the committed command stream (tools/fixtures/lockstep_xplat.json.gz) on Linux x86_64,
+# Lane lockstep-xplat: replays the committed command stream (tools/fixtures/lockstep_xplat.json) on Linux x86_64,
 # Windows x86_64 and macOS ARM64 (tools/cloud_lockstep_xplat.sh, 2 runs each) and compares every checkpoint hash
 # across the three. Runs ONLY on a push to a ci/lockstep-xplat* branch (never main, never tags, never a PR):
 #   git push origin HEAD:ci/lockstep-xplat
@@ -67,15 +67,15 @@ jobs:
           for d in logs/xplat-*; do
             f=$(ls "$d"/*_run1.log 2>/dev/null | head -1)
             [ -n "$f" ] || { echo "missing run1 log in $d"; bad=1; continue; }
-            grep "^XPLAT tick=\|^XPLAT end" "$f" | sed 's/ ms=.*//' > "$d.ticks"
-            echo "$d: $(grep -c '^XPLAT tick=' "$d.ticks") checkpoints, $(tail -1 "$d.ticks")"
+            grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$f" | tr -d '\r' | sed 's/ ms=.*//' > "$d.ticks"   # Windows logs are CRLF
+            echo "$d: $(grep -c '^XPLAT tick=' "$d.ticks") checkpoints (hash + parts lines compared), $(tail -1 "$d.ticks")"
             n=$((n + 1))
             if [ -z "$ref" ]; then ref="$d.ticks"; continue; fi
             if ! cmp -s "$ref" "$d.ticks"; then
               bad=1
-              first=$(diff "$ref" "$d.ticks" | grep '^>' | head -1)
+              first=$(diff "$ref" "$d.ticks" | grep '^>' | head -1 || true)
               echo "DIVERGES from $ref: first differing line: $first"
-              t=$(echo "$first" | sed -nE 's/.*tick=([0-9]+).*/\1/p')
+              t=$(echo "$first" | sed -nE 's/^> XPLAT (parts )?tick=([0-9]+) .*/\2/p' | head -1)
               rf=$(ls "${ref%.ticks}"/*_run1.log | head -1)
               of=$(ls "$d"/*_run1.log | head -1)
               python3 - "$rf" "$of" "$t" <<'PY'
