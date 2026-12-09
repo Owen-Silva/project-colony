@@ -1574,7 +1574,7 @@ static func _bl_fl_juniper(v: int, sd: int) -> Dictionary:
 		_tube(D, Vector2(31, 36), Vector2(28, 38), Vector2(26, 41), 0.7, 0.5, k)
 		back = [[60.0, 27.0, 11.0, 7.0], [42.0, 25.0, 9.0, 6.0]]
 		front = [[71.0, 32.0, 11.0, 7.0, 3], [34.0, 28.0, 10.0, 6.5, 2], [52.0, 21.0, 9.0, 6.5, 3],
-			[64.0, 41.0, 6.0, 4.0, 1]]
+			[64.0, 41.0, 6.0, 4.0, 1], [39.0, 48.0, 5.0, 3.5, 1]]
 	else:
 		_tube(B, Vector2(50, 66), Vector2(45, 57), Vector2(37, 47), 3.2, 2.4, k)
 		_tube(B, Vector2(54, 66), Vector2(59, 57), Vector2(57, 45), 3.0, 2.2, k)
@@ -1587,7 +1587,8 @@ static func _bl_fl_juniper(v: int, sd: int) -> Dictionary:
 		_tube(D, Vector2(58, 51), Vector2(69, 48), Vector2(79, 41), 1.2, 0.6, k)
 		_tube(D, Vector2(73, 46), Vector2(75, 48), Vector2(77, 51), 0.7, 0.5, k)
 		back = [[46.0, 27.0, 12.0, 6.5], [65.0, 31.0, 9.0, 6.0]]
-		front = [[21.0, 37.0, 10.0, 6.0, 2], [38.0, 31.0, 10.0, 6.5, 3], [54.0, 28.0, 10.0, 6.0, 2],
+		front = [[21.0, 38.0, 10.0, 6.0, 2], [38.0, 31.0, 10.0, 6.5, 3], [54.0, 26.0, 10.0, 6.5, 2],
+			[44.0, 46.0, 6.0, 4.0, 1], [62.0, 47.0, 5.5, 3.5, 1],
 			[71.0, 35.0, 8.0, 5.5, 2]]
 		shade_to = 42
 	# root flare: a low swelling and a splayed prong each side
@@ -1834,9 +1835,9 @@ static func _bl_fl_rocks(s, seed: int, m: Dictionary) -> void:
 		_a(s, m, "bio/badlands/hoodoo/%d.shadow" % v, hsh["img"], hsh["origin"])
 	var deps := {
 		"copper/0": _deposit(seed + 3340, BL_CAP, BL_COPPER),
-		"copper/1": _bl_fl_seamrock(seed + 3350, BL_MAUVE, BL_COPPER, -0.4, 2, false),
+		"copper/1": _bl_fl_seamrock(seed + 3350, BL_CREAM, BL_COPPER, -0.4, 2, false),
 		"iron/0": _deposit(seed + 3360, BL_CLAY, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]]),
-		"coal/0": _bl_fl_seamrock(seed + 3370, BL_CREAM, BL_COAL, 0.08, 3, true),
+		"coal/0": _bl_fl_seamrock(seed + 3370, BL_MAUVE, BL_COAL, 0.12, 2, true),
 	}
 	for k in deps:
 		var d: Dictionary = deps[k]
@@ -1858,7 +1859,7 @@ static func _bl_fl_beds(sd: int, h: int) -> PackedInt32Array:
 	for yy in range(h - 1, -1, -1):
 		if left <= 0:
 			bed += 1
-			left = 2 + Px.hash3(sd, bed, 3) % 4
+			left = 2 + Px.hash3(sd, bed, 3) % 5
 		out[yy] = bed
 		left -= 1
 	return out
@@ -1870,14 +1871,19 @@ static func _bl_fl_beds(sd: int, h: int) -> PackedInt32Array:
 ## rounds off at the top.
 static func _bl_fl_spire(L: Image, ax: float, top: int, gy: int, hwb: float, waist: float, sd: int,
 		beds: PackedInt32Array, capped: bool) -> void:
-	var rmp := [BL_CLAY, BL_CREAM, BL_CLAY, BL_MAUVE, BL_CREAM, BL_MAUVE, BL_CLAY, BL_CREAM]
-	var hard := [0.0, 0.8, 0.0, -0.6, 0.8, -0.6, 0.0, 0.8]
+	var rmp := [BL_CLAY, BL_MAUVE, BL_CLAY, BL_CREAM, BL_CLAY, BL_MAUVE, BL_CREAM, BL_CLAY]
+	var hard := [0.0, -0.5, 0.0, 0.7, 0.0, -0.5, 0.7, 0.0]
+	var body := waist + (hwb - waist) * 0.45
 	for y in range(top, gy + 1):
 		var t := float(y - top) / float(maxi(gy - top, 1))
 		var bed: int = beds[y]
 		var bi := bed % rmp.size()
 		var ramp: Array = rmp[bi]
-		var hw := waist + (hwb - waist) * pow(t, 1.4) + float(hard[bi]) * (0.4 + 0.6 * t)
+		var hw := body + (hwb - body) * smoothstep(0.7, 1.0, t)
+		if capped and t < 0.3:
+			hw = lerpf(waist, body, smoothstep(0.0, 0.3, t))
+		hw += float(hard[bi]) * (0.35 + 0.5 * t)
+		var hi_i := 3 if float(hard[bi]) > 0.5 else 4
 		hw += (Px.noise(3, y, sd, 3.0) - 0.5) * 0.8
 		if not capped and y < top + 3:
 			hw -= float(top + 3 - y) * 0.8
@@ -1886,9 +1892,9 @@ static func _bl_fl_spire(L: Image, ax: float, top: int, gy: int, hwb: float, wai
 		var under := y + 1 < beds.size() and beds[y + 1] != bed
 		for x in range(floori(xc - hw), ceili(xc + hw)):
 			var u := (x + 0.5 - xc) / hw
-			var i := clampi(int((0.62 - u * 0.5) * 4.0), 1, 4)
+			var i := clampi(int((0.62 - u * 0.5) * 4.0), 1, hi_i)
 			if lip and u < 0.6:
-				i = mini(i + 1, 4)
+				i = mini(i + 1, hi_i)
 			elif under:
 				i = maxi(i - 1, 0 if u > 0.4 else 1)
 			elif Px.rand01(x, y / 4, sd) < 0.12:
@@ -1924,9 +1930,10 @@ static func _bl_fl_hoodoo(v: int, sd: int) -> Dictionary:
 		_bl_fl_spire(L, 10.0, gy - 10, gy, 4.8, 3.0, sd + 1, beds, false)
 		Ch._layer_on(c, L, BL_MAUVE[0])
 	L = Px.img(W, H)
-	Px.shaded_ellipse(L, ax + 2.0, gy - 1.0, 14.0, 2.6, BL_CLAY, 1, 4)
-	Px.shaded_ellipse(L, ax + 15.0, gy - 1.0, 2.0, 1.6, BL_CAP, 1, 4)
-	Px.shaded_ellipse(L, ax - 12.0, gy - 0.8, 1.6, 1.3, BL_CREAM, 1, 4)
+	Px.shaded_ellipse(L, ax + 1.0, gy - 1.0, 11.0, 2.6, BL_CLAY, 1, 4)
+	Px.shaded_ellipse(L, ax - 3.0, gy - 1.6, 6.0, 3.0, BL_CLAY, 1, 4)
+	Px.shaded_ellipse(L, ax + 12.5, gy - 1.0, 2.0, 1.6, BL_CAP, 1, 4)
+	Px.shaded_ellipse(L, ax - 10.5, gy - 0.8, 1.6, 1.3, BL_CREAM, 1, 3)
 	for x in W:
 		for yy in range(gy + 1, H):
 			L.set_pixel(x, yy, CLEAR)
@@ -1951,13 +1958,14 @@ static func _bl_fl_seamrock(sd: int, ramp: Array, ore: Array, dip: float, seams:
 	_frock(c, cx - 13.5, gy, 3.5, 2.8, sd + 60, ramp)
 	var glint := Vector2i(-1, -1)
 	for j in seams:
-		var base := gy - 5 - j * (4 if coal else 6) - Px.hash3(sd, j, 3) % 2
+		var base := gy - 5 - j * 6 - Px.hash3(sd, j, 3) % 2
 		for x in range(4, 40):
 			var yy := base + roundi((x - cx) * dip + (Px.noise(float(x), float(j), sd, 5.0) - 0.5) * 1.5)
 			var lit := float(x) < cx - 3.0
 			if coal:
 				Px.tint(c, x, yy, ore[1] if lit else ore[0])
 				Px.tint(c, x, yy + 1, ore[0])
+				Px.tint(c, x, yy + 2, ore[0] if Px.hash3(x, j, sd + 2) % 3 != 0 else ore[1])
 				if Px.hash3(x, j, sd) % 9 == 0:
 					Px.tint(c, x, yy, ore[3])
 			else:
