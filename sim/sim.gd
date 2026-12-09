@@ -36,6 +36,7 @@ var rng := RandomNumberGenerator.new()   # the only randomness source in the sim
 var players: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
+var _ah: Hero = null      # _act.hero, typed: the hero setters' write-through is a direct member store (N=1 tick cost)
 var acting: int:
 	get:
 		return _acting
@@ -46,35 +47,37 @@ var acting: int:
 var hero = null:
 	set(v):
 		hero = v
-		if _act != null: _act.hero = v
+		if _act != null:
+			_act.hero = v
+			_ah = v
 var hero_x: int = 0:
 	set(v):
 		hero_x = v
-		if _act != null: _act.hero.x = v
+		if _ah != null: _ah.x = v
 var hero_y: int = 0:
 	set(v):
 		hero_y = v
-		if _act != null: _act.hero.y = v
+		if _ah != null: _ah.y = v
 var prev_x: int = 0:     # position at the start of the last tick (for render interpolation)
 	set(v):
 		prev_x = v
-		if _act != null: _act.hero.prev_x = v
+		if _ah != null: _ah.prev_x = v
 var prev_y: int = 0:
 	set(v):
 		prev_y = v
-		if _act != null: _act.hero.prev_y = v
+		if _ah != null: _ah.prev_y = v
 var move_dx: int = 0:    # current movement intent, -1..1 per axis
 	set(v):
 		move_dx = v
-		if _act != null: _act.hero.move_dx = v
+		if _ah != null: _ah.move_dx = v
 var move_dy: int = 0:
 	set(v):
 		move_dy = v
-		if _act != null: _act.hero.move_dy = v
+		if _ah != null: _ah.move_dy = v
 var gait := "walk":      # "walk" / "sprint" / "sneak" (from the move command; HERO_GAIT_PCT)
 	set(v):
 		gait = v
-		if _act != null: _act.hero.gait = v
+		if _ah != null: _ah.gait = v
 
 # Time controls are sim state too (set via commands) so they replay identically.
 var paused: bool = false
@@ -88,11 +91,11 @@ var colony:                                   # sim/colony.gd: stockpile, buildi
 var hero_gather: int = -1:                    # tile key the hero is gathering by hand, -1 = none
 	set(v):
 		hero_gather = v
-		if _act != null: _act.hero.gather = v
+		if _ah != null: _ah.gather = v
 var hero_work: int = 0:                       # ticks spent on it
 	set(v):
 		hero_work = v
-		if _act != null: _act.hero.work = v
+		if _ah != null: _ah.work = v
 
 # Stage 1B: day/night, weather, hero health and combat, creatures, exploration.
 var day_time: int = Defs.START_DAY_TIME   # ticks since sunrise, 0..DAY_TICKS-1
@@ -102,43 +105,43 @@ var storm_next: int = Defs.STORM_FIRST    # tick the next storm hits
 var hero_hp: int = Defs.HERO_HP:
 	set(v):
 		hero_hp = v
-		if _act != null: _act.hero.hp = v
+		if _ah != null: _ah.hp = v
 var hero_down: int = 0:                   # ticks until the knocked-out hero respawns (0 = up)
 	set(v):
 		hero_down = v
-		if _act != null: _act.hero.down = v
+		if _ah != null: _ah.down = v
 var hero_calm: int = 0:                   # ticks since the hero last took damage
 	set(v):
 		hero_calm = v
-		if _act != null: _act.hero.calm = v
+		if _ah != null: _ah.calm = v
 var hero_cold: int = 0:                   # seconds the hero has been out in the night cold
 	set(v):
 		hero_cold = v
-		if _act != null: _act.hero.cold = v
+		if _ah != null: _ah.cold = v
 var hero_cd: int = 0:                     # ticks until the hero can swing again
 	set(v):
 		hero_cd = v
-		if _act != null: _act.hero.cd = v
+		if _ah != null: _ah.cd = v
 var hero_swing: int = 0:                  # ticks left of the current swing (view)
 	set(v):
 		hero_swing = v
-		if _act != null: _act.hero.swing = v
+		if _ah != null: _ah.swing = v
 var hero_guard: int = 0:                  # QA-1: ticks of respawn protection left (no damage, no stalker target)
 	set(v):
 		hero_guard = v
-		if _act != null: _act.hero.guard = v
+		if _ah != null: _ah.guard = v
 var hero_stuck: int = 0:                  # QA-1: ticks the hero has pushed without moving (unstick check)
 	set(v):
 		hero_stuck = v
-		if _act != null: _act.hero.stuck = v
+		if _ah != null: _ah.stuck = v
 var attack_on: bool = false:              # attack intent (held), from the "attack" command
 	set(v):
 		attack_on = v
-		if _act != null: _act.hero.attack_on = v
+		if _ah != null: _ah.attack_on = v
 var attack_id: int = 0:                   # preferred target creature (0 = nearest in reach)
 	set(v):
 		attack_id = v
-		if _act != null: _act.hero.attack_id = v
+		if _ah != null: _ah.attack_id = v
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
 	set(v):
 		game_over = v
@@ -162,7 +165,7 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 var pack := {}:
 	set(v):
 		pack = v
-		if _act != null: _act.hero.pack = v
+		if _ah != null: _ah.pack = v
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
@@ -206,6 +209,7 @@ func _enter_player(p) -> void:
 		return
 	_acting = p.pid
 	_act = null
+	_ah = null
 	var h = p.hero
 	hero = h
 	colony = p.colony
@@ -235,6 +239,7 @@ func _enter_player(p) -> void:
 	attack_id = h.attack_id
 	pack = h.pack
 	game_over = p.defeated
+	_ah = h
 	_act = p
 
 ## Back to player 0 (the acting player between steps, in shared phases, views and tests).
