@@ -184,8 +184,8 @@ func scene_test_positional_culling(t) -> void:
 	s.free()
 	world.free()
 
-## Sounds are view-only: playing every id (flat, positional, break_fx's signal) leaves the sim hash and the
-## global RNG exactly as they were.
+## Sounds are view-only: playing every id (flat, positional, break_fx's signal) leaves the sim hash exactly as
+## it was. (The global RNG is covered by the source scan below, so no test here seeds or reads it.)
 func scene_test_no_hash_change(t) -> void:
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
@@ -198,16 +198,36 @@ func scene_test_no_hash_change(t) -> void:
 	for id: String in SfxScript.SOUNDS:
 		m.sfx._streams[id] = w
 	var h0: int = m.sim.state_hash()
-	seed(4242)
-	var r0 := randi()
-	seed(4242)
 	for id: String in SfxScript.SOUNDS:
 		m.sfx._last_ms.clear()
 		m.sfx.play(id)
 		m.sfx.play_at(id, Vector2(10, 10))
 	if m.break_fx != null:
 		m.break_fx.sound.emit("chop", 0.0, 0.0, true)
-	t.check(randi() == r0, "sounds used the global RNG")
 	t.check(m.sim.state_hash() == h0, "sounds changed the sim hash")
 	t.check(m.sfx.played > 0, "no sound played in main")
 	m.queue_free()
+
+## No audio script calls the global random functions (randi, randf, seed, randomize...): every random pick goes
+## through the script's own RandomNumberGenerator, so sound can never shift the global RNG. A source scan, so
+## the test itself never touches the global RNG.
+const AUDIO_SCRIPTS := ["res://game/audio/sfx.gd", "res://game/audio/sfx_synth.gd",
+	"res://game/audio/sfx_events.gd", "res://game/audio/ambience.gd"]
+
+func test_audio_scripts_never_touch_global_rng(t) -> void:
+	var re := RegEx.new()
+	re.compile("(?<![\\w.])(randi|randf|randf_range|randi_range|randfn|seed|randomize|rand_from_seed)\\s*\\(")
+	for path: String in AUDIO_SCRIPTS:
+		var f := FileAccess.open(path, FileAccess.READ)
+		t.check(f != null, "can't read " + path)
+		if f == null:
+			continue
+		var n := 0
+		for line: String in f.get_as_text().split("\n"):
+			n += 1
+			var code := line
+			var hash_at := code.find("#")
+			if hash_at >= 0:
+				code = code.substr(0, hash_at)
+			var hit := re.search(code)
+			t.check(hit == null, "%s:%d calls the global RNG: %s" % [path, n, line.strip_edges()])

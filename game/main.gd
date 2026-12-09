@@ -69,6 +69,8 @@ var sim
 var clock
 var settings
 var sfx: Node                   # lane sfx: game/audio/sfx.gd
+var sfx_events: Node            # lane sfx: game/audio/sfx_events.gd (buttons, hero, creatures, citizens, break_fx)
+var ambience: Node              # lane sfx: game/audio/ambience.gd (day/night, storm, biome, water, fire beds)
 var prefs
 var hud
 var chunks
@@ -291,6 +293,12 @@ func _ready() -> void:
 	sfx = load("res://game/audio/sfx.gd").new()   # lane sfx: sound effects (view-only; Sfx.current for other nodes)
 	add_child(sfx)
 	sfx.attach_world(world_root)
+	sfx_events = load("res://game/audio/sfx_events.gd").new()
+	sfx_events.main = self
+	add_child(sfx_events)
+	ambience = load("res://game/audio/ambience.gd").new()
+	ambience.main = self
+	add_child(ambience)
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -795,6 +803,7 @@ func _screen_key(e: InputEventKey) -> bool:
 				map_view.toggle_power_overlay()       # stage 3: the map's power overlay (P outside the map pauses)
 			else:
 				sim.enqueue(Commands.set_paused(sim.tick, not _pause_target()))
+				ui_sound("ui_pause")
 		KEY_R: press_menu(menus.slot_of("tech"))
 		KEY_MINUS, KEY_KP_SUBTRACT: change_speed(-1)
 		KEY_EQUAL, KEY_KP_ADD: change_speed(1)
@@ -895,6 +904,7 @@ func change_speed(d: int) -> void:
 		if c.get("type") == "speed":
 			s = int(c.get("value"))
 	sim.enqueue(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
+	ui_sound("ui_speed" if clampi(s + d, 1, 3) != s else "ui_deny")
 
 func _enqueue_ui_command(cmd: Dictionary) -> void:
 	if String(cmd.get("type", "")) == "cheat" and String(cmd.get("name", "")) == "citizens" and prefs != null:
@@ -1538,6 +1548,7 @@ func _left_press(sp: Vector2) -> void:
 		return
 	if build_kind == Contract.ROAD and sim.colony.is_road(t.x, t.y) and _dist(t) <= PLACE_REACH:
 		sim.enqueue(Commands.road_remove(sim.tick, t.x, t.y))   # road tool: left on a road takes it up (refund)
+		ui_sound("ui_cancel")
 		_left_mode = ""
 		return
 	if sim.hero_step(t) != "" and _dist(t) <= break_reach():   # lane hauling: trunks and piles too
@@ -1567,6 +1578,7 @@ func _update_left(delta: float) -> void:
 			sim.enqueue(Contract.deconstruct(sim.tick, _decon_id))
 		else:
 			sim.enqueue(Commands.cancel(sim.tick, _decon_id))   # a site: cancel = full refund
+		ui_sound("ui_cancel")
 		if selected_id == _decon_id:
 			deselect()
 		_left_mode = ""
@@ -1636,14 +1648,22 @@ func try_place() -> bool:
 		return _lay_road(ghost_tile, true)
 	if map_view.visible and not map_view.can_place():
 		hud.toast("Zoom the map in to place buildings")
+		ui_sound("ui_deny")
 		return false
 	var err: String = sim.placement_error(build_kind, ghost_tile.x, ghost_tile.y)
 	if err != "":
 		hud.toast("Can't build here: " + err)
+		ui_sound("ui_deny")
 		return false
 	sim.enqueue(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y))
 	_last_place = ghost_tile
+	ui_sound("ui_place")
 	return true
+
+## Lane sfx: a UI / build sound (game/audio/sfx.gd). View-only: no state, no RNG; silent when there is no Sfx node.
+func ui_sound(id: String) -> void:
+	if sfx != null:
+		sfx.play(id)
 
 func _update_ghost() -> void:
 	if selection != null and selection.hides_ghost() and not map_view.visible:
@@ -1726,8 +1746,10 @@ func _lay_road(t: Vector2i, loud: bool) -> bool:
 	if err != "":
 		if loud:
 			hud.toast("Can't lay road: " + err)
+			ui_sound("ui_deny")
 		return false
 	sim.enqueue(Commands.road(sim.tick, t.x, t.y))
+	ui_sound("ui_road")
 	return true
 
 ## Holding right paves each new tile the cursor reaches (a fast drag fills the tiles it skipped).
@@ -1743,6 +1765,7 @@ func _hold_road() -> void:
 		var p := Vector2i(posmod(from.x + roundi(float(dx * i) / steps), Defs.WORLD_W), from.y + roundi(float(dy * i) / steps))
 		if _dist(p) <= PLACE_REACH and road_error(p) == "":
 			sim.enqueue(Commands.road(sim.tick, p.x, p.y))
+			ui_sound("ui_road")             # Sfx's 40 ms same-id gap keeps a fast drag from machine-gunning
 
 var _road_err := "-"
 var _road_tip := ""
@@ -1822,6 +1845,7 @@ func deselect() -> void:
 func request_cancel_selected() -> void:
 	if selected_id != 0:
 		sim.enqueue(Commands.cancel(sim.tick, selected_id))
+		ui_sound("ui_cancel")
 		deselect()
 
 func _on_workers_delta(d: int) -> void:

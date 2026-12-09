@@ -60,14 +60,14 @@ func test_stream_caches_and_unknown_is_null(t) -> void:
 	for v in SfxSynth.VARIANTS:
 		t.check(SfxSynth.is_cached("ui_deny", v), "warm() did not cache ui_deny s%d" % (v + 1))
 
-func test_building_never_touches_global_rng(t) -> void:
-	seed(123)
+## Building every sound works and is timed. That synthesis never touches the global RNG is proven by a source
+## scan in test_sfx.gd (test_audio_scripts_never_touch_global_rng); this test must not seed() the global RNG either.
+func test_building_all_sounds(t) -> void:
 	var t0 := Time.get_ticks_usec()
+	var built := 0
 	for id: String in SfxSynth.IDS:
 		for v in SfxSynth.VARIANTS:
-			SfxSynth.build(id, v)
-	print("  sfx_synth: build() of all 48 alone: %d ms" % ((Time.get_ticks_usec() - t0) / 1000))
-	var after := randi()
-	seed(123)
-	var fresh := randi()
-	t.check(after == fresh, "building sounds advanced the global RNG")
+			if SfxSynth.build(id, v) != null:
+				built += 1
+	print("  sfx_synth: build() of all %d alone: %d ms" % [built, (Time.get_ticks_usec() - t0) / 1000])
+	t.check(built == SfxSynth.IDS.size() * SfxSynth.VARIANTS.size(), "some sounds did not build: %d" % built)

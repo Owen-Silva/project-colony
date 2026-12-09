@@ -60,6 +60,15 @@ const SOUNDS := {
 	"amb_birds": {"g": "ambience", "db": -8.0, "p": 0.06},
 	"amb_owl": {"g": "ambience", "db": -8.0, "p": 0.04},
 	"amb_thunder": {"g": "ambience", "db": -2.0, "p": 0.08},
+	# ambience loops (game/audio/ambience.gd plays these on its own looping players; "loop" = never via play())
+	"amb_day": {"g": "ambience", "db": -10.0, "p": 0.0, "loop": true},
+	"amb_night": {"g": "ambience", "db": -10.0, "p": 0.0, "loop": true},
+	"amb_temperate": {"g": "ambience", "db": -12.0, "p": 0.0, "loop": true},
+	"amb_rain": {"g": "ambience", "db": -6.0, "p": 0.0, "loop": true},
+	"amb_wind": {"g": "ambience", "db": -9.0, "p": 0.0, "loop": true},
+	"amb_water": {"g": "ambience", "db": -9.0, "p": 0.0, "loop": true},
+	"amb_fire": {"g": "ambience", "db": -8.0, "p": 0.0, "loop": true},
+	"amb_burn": {"g": "ambience", "db": -4.0, "p": 0.0, "loop": true},
 	# creatures + combat
 	"grazer_call": {"g": "creatures", "db": -6.0, "p": 0.1},
 	"grazer_flee": {"g": "creatures", "db": -5.0, "p": 0.08},
@@ -162,6 +171,9 @@ func all_players() -> Array:
 func has_id(id: String) -> bool:
 	return SOUNDS.has(id)
 
+func base_db(id: String) -> float:
+	return float(SOUNDS[id].get("db", 0.0)) if SOUNDS.has(id) else 0.0
+
 func group_of(id: String) -> String:
 	return String(SOUNDS[id].g) if SOUNDS.has(id) else ""
 
@@ -202,6 +214,12 @@ func _synth_script():
 			_synth = load(SYNTH_PATH)
 	return _synth
 
+## Would `id` make a sound now (known, has a stream, its group's bus not silent)? Callers skip their work when not.
+func can_play(id: String, group := "") -> bool:
+	if not enabled or not SOUNDS.has(id):
+		return false
+	return not group_silent(group if group != "" else String(SOUNDS[id].g)) and stream(id) != null
+
 ## Test hook: drop every cached stream (after PICKED / synth changes).
 func clear_cache() -> void:
 	_streams.clear()
@@ -214,7 +232,7 @@ func play(id: String, group := "") -> bool:
 func play_at(id: String, local: Vector2, group := "") -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return _start(id, group, false, Vector2.ZERO, 0.0)
-	var cam := _world.get_viewport().get_camera_2d() if _world.is_inside_tree() else null
+	var cam: Camera2D = _world.get_viewport().get_camera_2d() if _world.is_inside_tree() else null
 	var reach := 0.0
 	if cam != null:
 		var half: Vector2 = _world.get_viewport().get_visible_rect().size * 0.5 / cam.zoom
@@ -229,6 +247,8 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 	if not enabled or not SOUNDS.has(id):
 		return false
 	var info: Dictionary = SOUNDS[id]
+	if info.get("loop", false):
+		return false                          # loops belong to ambience.gd's own players
 	var g := group if group != "" else String(info.g)
 	if group_silent(g):
 		return false
@@ -281,7 +301,7 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 		p.position = local
 		p.max_distance = maxf(reach, 64.0)
 	p.play()
-	var pid := p.get_instance_id()
+	var pid: int = p.get_instance_id()
 	_ids[pid] = id
 	_started[pid] = now
 	_last_ms[id] = now
