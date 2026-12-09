@@ -1525,8 +1525,376 @@ static func _bl_flora(_s, _seed: int, _m: Dictionary) -> void:
 
 # ---- BL CREATURES + FX (sub-lane bl-fauna edits only between this line and its END line) ----
 
-static func _bl_fauna(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+## Seeds seed + 3500 .. 3899 (flood: seed + 3700).
+## Walk: the sheep's diagonal pairs (characters.gd _sheep), A = far back + near front, B = the other diagonal,
+## with the sheep's hold frames filled so a planted foot moves back 1 px every frame and never slides.
+const BL_WALK_ADX := [1, 0, -1, -2, 0, 2]
+const BL_WALK_ALIFT := [0, 0, 0, 0, 1, 0]
+const BL_WALK_BDX := [-2, 0, 2, 1, 0, -1]
+const BL_WALK_BLIFT := [0, 1, 0, 0, 0, 0]
+const BL_WALK_BOB := [0, -1, 0, 0, -1, 0]
+const BL_WALK_HBOB := [0, 0, -1, 0, 0, -1]   # the head lags the body by a frame
+const BL_WALK_FPS := 10.0
+
+static func _bl_fauna(s, seed: int, m: Dictionary) -> void:
+	var fr: Array = []
+	for i in 4:
+		fr.append(_bl_ph_frame({"ear": 1 if i == 2 else 0, "tail": [0, 1, 0, 0][i], "blink": i == 3}))
+	_an(s, m, "bio/badlands/pronghorn/idle", fr, FPS, true, BL_PH_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_bl_ph_frame({"down": true, "chew": i % 2, "tail": [0, 0, 1, 0][i]}))
+	_an(s, m, "bio/badlands/pronghorn/graze", fr, FPS, true, BL_PH_ORIGIN)
+	fr = []
+	for i in 6:
+		var a := _bl_stride(BL_WALK_ADX, BL_WALK_ALIFT, i, 2)
+		var b := _bl_stride(BL_WALK_BDX, BL_WALK_BLIFT, i, 2)
+		fr.append(_bl_ph_frame({"by": BL_WALK_BOB[i], "hb": BL_WALK_HBOB[i], "legs": [a, b, b, a],
+			"tail": [0, 1, 1, 0, 0, 0][i]}))
+	_an(s, m, "bio/badlands/pronghorn/walk", fr, BL_WALK_FPS, true, BL_PH_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_bl_cy_frame({"ear": 1 if i == 1 else 0, "hb": 1 if i == 2 else 0, "tail": [0, 0, -1, 0][i],
+			"blink": i == 3}))
+	_an(s, m, "bio/badlands/coyote/idle", fr, FPS, true, BL_CY_ORIGIN)
+	fr = []
+	for i in 6:
+		var a := _bl_stride(BL_WALK_ADX, BL_WALK_ALIFT, i, 2)
+		var b := _bl_stride(BL_WALK_BDX, BL_WALK_BLIFT, i, 2)
+		fr.append(_bl_cy_frame({"by": BL_WALK_BOB[i], "hb": BL_WALK_HBOB[i], "legs": [a, b, b, a],
+			"tail": [0, 1, 1, 0, -1, -1][i]}))
+	_an(s, m, "bio/badlands/coyote/walk", fr, BL_WALK_FPS, true, BL_CY_ORIGIN)
+	fr = []
+	for f in BL_FL_N:
+		fr.append(_bl_flood_frame(seed + 3700, f))
+	_an(s, m, "bio/badlands/flood", fr, 8.0, true, BL_FL_ORIGIN)
+
+## One leg's [dx, lift] at frame i of a walk table, the lift scaled by k; with k > 1 the foot peels 1 px the
+## frame before it swings, so the lift ramps 0, 1, k, 0 instead of popping.
+static func _bl_stride(dx: Array, lift: Array, i: int, k: int) -> Array:
+	var l: int = int(lift[i]) * k
+	if k > 1 and l == 0 and int(lift[(i + 1) % 6]) > 0:
+		l = 1
+	return [int(dx[i]), l]
+
+## One 2 px leg from `top` down to the hoof / paw row `bot`, the foot swung `dx` px (sheared); hind legs kink
+## 1 px back below the hock. ramp = [far dark, far lit / near dark, near lit] tones, foot = the hoof tone.
+static func _bl_leg(im: Image, x: int, top: int, bot: int, near: bool, dx: int, hock: int, ramp: Array,
+		foot: Color) -> void:
+	var L := Px.img(im.get_width(), im.get_height())
+	for y in range(top, bot + 1):
+		var ox := roundi(dx * (y - top) / float(maxi(bot - top, 1)))
+		if hock > 0 and y >= top + hock:
+			ox -= 1
+		for i in 2:
+			var c: Color = (ramp[2] if i == 0 else ramp[1]) if near else (ramp[1] if i == 0 else ramp[0])
+			if y == bot:
+				c = foot
+			Px.put(L, x + i + ox, y, c)
+	Ch._layer_on(im, L)
+
+# --- Pronghorn (36x34, faces right; origin = foot centre on the ground line) -----------------------------
+
+const BL_PH_W := 36
+const BL_PH_H := 34
+const BL_PH_FOOT := 31
+const BL_PH_ORIGIN := Vector2i(17, 32)
+
+## q: down (grazing), chew (0/1), tail (flick, px), ear (0/1), blink; walk: by (body bob), hb (head bob),
+## legs [[dx, lift] x4: far back, far front, near back, near front].
+## Slim tan antelope: crisp white belly, rump patch and two throat bars, dark nose bridge and cheek patch,
+## short black pronged horns over big ears, long thin legs on black hooves.
+static func _bl_ph_frame(q: Dictionary) -> Image:
+	var im := Px.img(BL_PH_W, BL_PH_H)
+	var by: int = q.get("by", 0)
+	var hb: int = q.get("hb", 0)
+	var down: bool = q.get("down", false)
+	var tail: int = q.get("tail", 0)
+	var ear: int = q.get("ear", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	var oy := float(by)
+	var lr := [BL_PRONGHORN[1], BL_PRONGHORN[2], BL_PRONGHORN[3]]
+	var top := 20 + by
+	var l0: Array = legs[0]
+	var l1: Array = legs[1]
+	_bl_leg(im, 9, top, BL_PH_FOOT - int(l0[1]), false, int(l0[0]), 6, lr, BL_COAL[0])
+	_bl_leg(im, 21, top, BL_PH_FOOT - int(l1[1]), false, int(l1[0]), 0, lr, BL_COAL[0])
+	# short white tail against the rump
+	var L := Px.img(BL_PH_W, BL_PH_H)
+	Px.rect(L, 5 - tail, 14 + by - tail, 2, 3, BL_PALE[2])
+	Px.put(L, 5 - tail, 14 + by - tail, BL_PALE[3])
+	Ch._layer_on(im, L)
+	# body: barrel, rump and chest shaded as one tan form; white belly and rump patch with crisp edges
+	L = Px.img(BL_PH_W, BL_PH_H)
+	Px.ellipse(L, 16.0, 17.5 + oy, 8.5, 4.2, BL_PRONGHORN[2])
+	Px.ellipse(L, 9.5, 17.0 + oy, 3.8, 4.3, BL_PRONGHORN[2])
+	Px.ellipse(L, 22.0, 17.0 + oy, 3.8, 4.6, BL_PRONGHORN[2])
+	Ch._shade_blob(L, 16.0, 15.0 + oy, 11.0, 7.0, BL_PRONGHORN, 1, 4)
+	var src := L.duplicate() as Image
+	for y in range(8, 26):
+		for x in range(3, 30):
+			if Px.get_a(src, x, y) < 0.5:
+				continue
+			var fy := y - by
+			var rump := Vector2((x + 0.5 - 8.0) / 2.8, (fy + 0.5 - 17.2) / 3.4).length() <= 1.0
+			var belly := fy >= (19 if x > 19 else 20)
+			if not (rump or belly):
+				continue
+			var c: Color = BL_PALE[2]
+			if Px.get_a(src, x, y + 1) < 0.5:
+				c = BL_PALE[1]
+			elif rump and x + fy < 25:
+				c = BL_PALE[3]
+			L.set_pixel(x, y, c)
+	Ch._layer_on(im, L)
+	var l2: Array = legs[2]
+	var l3: Array = legs[3]
+	_bl_leg(im, 11, top, BL_PH_FOOT - int(l2[1]), true, int(l2[0]), 6, lr, BL_COAL[0])
+	_bl_leg(im, 23, top, BL_PH_FOOT - int(l3[1]), true, int(l3[0]), 0, lr, BL_COAL[0])
+	# neck: up and forward (or down to graze), two white bars across the throat side
+	L = Px.img(BL_PH_W, BL_PH_H)
+	var hy := oy + hb
+	var a := Vector2(22.0, 15.5 + oy)
+	var k := Vector2(25.5, 21.0 + oy) if down else Vector2(24.5, 11.5 + hy)
+	var b := Vector2(28.0, 26.5 + oy) if down else Vector2(27.0, 8.0 + hy)
+	_tube(L, a, k, b, 3.4, 2.2, BL_PRONGHORN[2])
+	Ch._shade_blob(L, 24.0, 12.0 + oy, 5.0, 8.0, BL_PRONGHORN, 1, 4)
+	var ax := (b - a).normalized()
+	var fw := Vector2(-ax.y, ax.x)   # throat side
+	var ln := (b - a).length()
+	src = L.duplicate() as Image
+	for y in BL_PH_H:
+		for x in BL_PH_W:
+			if Px.get_a(src, x, y) < 0.5:
+				continue
+			var p := Vector2(x + 0.5, y + 0.5) - a
+			var t := p.dot(ax) / ln
+			var sd := p.dot(fw)
+			if sd > -0.5 and ((t > 0.3 and t < 0.46) or (t > 0.64 and t < 0.8)):
+				L.set_pixel(x, y, BL_PALE[3] if sd < 1.2 else BL_PALE[2])
+	Ch._layer_on(im, L)
+	# head: tan skull, pale jaw, dark nose bridge and cheek patch, big ear behind the horn
+	L = Px.img(BL_PH_W, BL_PH_H)
+	var hc := Vector2(28.5, 27.0 + oy) if down else Vector2(28.0, 7.0 + hy)
+	var mz := Vector2(30.5, 29.5 + oy) if down else Vector2(31.0, 8.5 + hy)
+	var hx := roundi(hc.x)
+	var hyi := roundi(hc.y)
+	Px.rect(L, hx - 3, hyi - 3 - ear, 2, 2, BL_PRONGHORN[3])
+	Px.put(L, hx - 3, hyi - 4 - ear, BL_PRONGHORN[2])
+	Ch._layer_on(im, L)
+	L = Px.img(BL_PH_W, BL_PH_H)
+	Px.shaded_ellipse(L, hc.x, hc.y, 2.9, 2.4, BL_PRONGHORN, 2, 4, false, 0.6)
+	Px.shaded_ellipse(L, mz.x, mz.y, 2.0, 1.5, BL_PRONGHORN, 2, 4, false, 0.6)
+	var mx := roundi(mz.x)
+	var my := roundi(mz.y)
+	Px.put(L, mx + 1, my - 1, BL_COAL[0])
+	Px.put(L, mx, my - 1, BL_COAL[1])
+	Px.put(L, mx - 1, my - 1, BL_COAL[1])
+	Px.put(L, mx - 1, my, BL_PALE[3])
+	Px.put(L, mx, my, BL_PALE[2])
+	Px.put(L, hx - 2, hyi + 1, BL_COAL[1])
+	if down and int(q.get("chew", 0)) == 1:
+		Px.put(L, mx + 2, my, BL_SAGE[3])
+	if q.get("blink", false):
+		Px.put(L, hx, hyi - 1, BL_PRONGHORN[1])
+	else:
+		Px.put(L, hx, hyi - 1, P.INK)
+	Ch._layer_on(im, L)
+	# horn: black, rises from the brow, one prong forward, tip hooked back
+	L = Px.img(BL_PH_W, BL_PH_H)
+	Px.put(L, hx - 1, hyi - 3, BL_COAL[1])
+	Px.put(L, hx - 1, hyi - 4, BL_COAL[3])
+	Px.put(L, hx, hyi - 5, BL_COAL[2])
+	Px.put(L, hx - 1, hyi - 5, BL_COAL[1])
+	Px.put(L, hx - 1, hyi - 6, BL_COAL[1])
+	Px.put(L, hx - 2, hyi - 7, BL_COAL[0])
+	Ch._layer_on(im, L)
+	Ch._ink(im)
+	return im
+
+# --- Coyote (38x28, faces right; origin = foot centre on the ground line) --------------------------------
+
+const BL_CY_W := 38
+const BL_CY_H := 28
+const BL_CY_FOOT := 25
+const BL_CY_ORIGIN := Vector2i(17, 26)
+
+## q: tail (sway, px), ear (near ear flicked back), hb (head bob, + = down), blink; walk: by, legs (as above).
+## A lean grey-buff predator: level back, head carried low and forward, tall pointed ears, long narrow
+## muzzle, bushy tail hanging low with a dark tip, pale throat and belly, thin legs.
+static func _bl_cy_frame(q: Dictionary) -> Image:
+	var im := Px.img(BL_CY_W, BL_CY_H)
+	var by: int = q.get("by", 0)
+	var hb: int = q.get("hb", 0)
+	var tail: int = q.get("tail", 0)
+	var ear: int = q.get("ear", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	var oy := float(by)
+	var lr := [BL_COYOTE[1], BL_COYOTE[2], BL_COYOTE[3]]
+	var top := 17 + by
+	var l0: Array = legs[0]
+	var l1: Array = legs[1]
+	_bl_leg(im, 9, top, BL_CY_FOOT - int(l0[1]), false, int(l0[0]), 4, lr, BL_COYOTE[0])
+	_bl_leg(im, 21, top, BL_CY_FOOT - int(l1[1]), false, int(l1[0]), 0, lr, BL_COYOTE[0])
+	# bushy tail hanging low behind the haunch, dark tip
+	var L := Px.img(BL_CY_W, BL_CY_H)
+	_tube(L, Vector2(8.0, 12.5 + oy), Vector2(4.5, 15.5 + oy), Vector2(3.0 + tail, 20.5 + oy), 1.4, 2.2, BL_COYOTE[2])
+	Ch._shade_blob(L, 5.0, 14.0 + oy, 5.0, 7.0, BL_COYOTE, 1, 3)
+	var src := L.duplicate() as Image
+	for y in BL_CY_H:
+		for x in 12:
+			if Px.get_a(src, x, y) > 0.5 and y >= 20 + by:
+				L.set_pixel(x, y, BL_COYOTE[0] if y >= 21 + by else BL_COYOTE[1])
+	Ch._layer_on(im, L)
+	# lean body: level back, tucked belly, deep chest; pale underside
+	L = Px.img(BL_CY_W, BL_CY_H)
+	Px.ellipse(L, 16.0, 14.5 + oy, 8.5, 3.6, BL_COYOTE[2])
+	Px.ellipse(L, 10.0, 14.0 + oy, 3.6, 3.8, BL_COYOTE[2])
+	Px.ellipse(L, 21.5, 14.5 + oy, 3.6, 4.2, BL_COYOTE[2])
+	Ch._shade_blob(L, 16.0, 12.0 + oy, 11.0, 6.0, BL_COYOTE, 1, 4)
+	src = L.duplicate() as Image
+	for y in BL_CY_H:
+		for x in BL_CY_W:
+			if Px.get_a(src, x, y) < 0.5:
+				continue
+			var fy := y - by
+			if fy >= 17 or (x >= 22 and fy >= 16):
+				L.set_pixel(x, y, BL_PALE[1] if Px.get_a(src, x, y + 1) < 0.5 else BL_PALE[2])
+			elif fy == 11 and x >= 12 and x <= 20 and posmod(x, 3) == 0:
+				L.set_pixel(x, y, BL_COYOTE[1])   # grizzled saddle
+	Ch._layer_on(im, L)
+	var l2: Array = legs[2]
+	var l3: Array = legs[3]
+	_bl_leg(im, 11, top, BL_CY_FOOT - int(l2[1]), true, int(l2[0]), 4, lr, BL_COYOTE[0])
+	_bl_leg(im, 23, top, BL_CY_FOOT - int(l3[1]), true, int(l3[0]), 0, lr, BL_COYOTE[0])
+	# neck: short and level, running forward to a low head; pale throat
+	L = Px.img(BL_CY_W, BL_CY_H)
+	var hy := oy + hb
+	var a := Vector2(22.0, 13.0 + oy)
+	var k := Vector2(25.5, 13.0 + oy + hb * 0.5)
+	var b := Vector2(28.0, 14.5 + hy)
+	_tube(L, a, k, b, 3.2, 2.6, BL_COYOTE[2])
+	Ch._shade_blob(L, 24.0, 11.0 + oy, 5.0, 5.0, BL_COYOTE, 1, 4)
+	src = L.duplicate() as Image
+	for y in BL_CY_H:
+		for x in BL_CY_W:
+			if Px.get_a(src, x, y) > 0.5 and y >= roundi(lerpf(a.y, b.y, clampf((x - a.x) / (b.x - a.x), 0.0, 1.0))) + 2:
+				L.set_pixel(x, y, BL_PALE[2])
+	Ch._layer_on(im, L)
+	# far ear, then head + long narrow muzzle, then the near ear (tall, pointed, dark inside)
+	var hc := Vector2(29.0, 14.5 + hy)
+	var hx := roundi(hc.x)
+	var hyi := roundi(hc.y)
+	L = Px.img(BL_CY_W, BL_CY_H)
+	Px.rect(L, hx - 3, hyi - 4, 2, 2, BL_COYOTE[1])
+	Px.put(L, hx - 3, hyi - 5, BL_COYOTE[1])
+	Ch._layer_on(im, L)
+	L = Px.img(BL_CY_W, BL_CY_H)
+	Px.shaded_ellipse(L, hc.x, hc.y, 2.8, 2.4, BL_COYOTE, 2, 4, false, 0.6)
+	var mz := Vector2(32.6, hc.y + 1.3)
+	Px.shaded_ellipse(L, mz.x, mz.y, 2.9, 1.2, BL_COYOTE, 2, 4, false, 0.6)
+	var my := roundi(mz.y - 0.5)
+	Px.put(L, 35, my, P.INK)
+	for x in range(30, 35):
+		if Px.get_a(L, x, my + 1) > 0.5:
+			L.set_pixel(x, my + 1, BL_PALE[2])
+	Px.put(L, hx, hyi + 2, BL_PALE[2])
+	Px.put(L, hx + 1, hyi + 2, BL_PALE[2])
+	if q.get("blink", false):
+		Px.put(L, hx + 1, hyi - 1, BL_COYOTE[1])
+	else:
+		Px.put(L, hx + 1, hyi - 1, P.INK)
+	Ch._layer_on(im, L)
+	L = Px.img(BL_CY_W, BL_CY_H)
+	Px.put(L, hx - 1, hyi - 3, BL_COYOTE[3])
+	Px.put(L, hx, hyi - 3, BL_COYOTE[1])
+	Px.put(L, hx - 1 - ear, hyi - 4, BL_COYOTE[3])
+	Px.put(L, hx - ear, hyi - 4, BL_COYOTE[1])
+	Px.put(L, hx - 1 - ear, hyi - 5, BL_COYOTE[3])
+	Px.put(L, hx - 1 - ear, hyi - 6, BL_COYOTE[2])
+	Ch._layer_on(im, L)
+	Ch._ink(im)
+	return im
+
+# --- Flash flood (88x24, 6 frames, loops; origin = base centre) ------------------------------------------
+
+const BL_FL_W := 88
+const BL_FL_H := 24
+const BL_FL_N := 6
+const BL_FL_ORIGIN := Vector2i(44, 22)
+
+## A muddy surge running +x down a wash: a churning brown body whose crest streaks roll 2 px a frame
+## (periods 12 and 24 px, so 6 frames loop seamlessly), a foaming head that rises to a rounded front
+## with a dithered foam toe, and debris flecks riding the fast middle at 4 px a frame (24 px apart).
+## Opaque BL_FLOOD tones only; outlined in its darkest tone.
+static func _bl_flood_frame(sd: int, f: int) -> Image:
+	var im := Px.img(BL_FL_W, BL_FL_H)
+	var ph := TAU * f / float(BL_FL_N)
+	var front := BL_FL_W - 5
+	var bot := BL_FL_H - 3
+	var tops := PackedInt32Array()
+	tops.resize(BL_FL_W)
+	for x in range(2, front + 1):
+		var u := float(x - 2 * f)
+		var top := 9.0 + sin(TAU * u / 12.0) + 0.5 * sin(TAU * u / 6.0 + 1.3)
+		var d := front - x
+		var head := 6.0 + 0.7 * sin(ph)
+		if d < 4:
+			top -= head - (4 - d) * (4 - d) * 0.45
+		elif d < 20:
+			var t := clampf((20.0 - d) / 16.0, 0.0, 1.0)
+			top -= head * t * t * (3.0 - 2.0 * t)
+		if x < 18:
+			top += (18 - x) * 0.32
+		var b := bot - roundi(maxi(18 - x, 0) * 0.2)
+		var t0 := ceili(top)
+		tops[x] = t0
+		var fa := clampf(1.0 - d / 14.0, 0.0, 1.0)
+		for y in range(t0, b + 1):
+			var dep := y - top
+			var c1 := 0.6 * sin(TAU * u / 12.0 + y * 1.1) + 0.4 * sin(TAU * float(x - 4 * f) / 24.0 - y * 0.7 + 2.0)
+			var ti := 2
+			if dep < 1.0:
+				ti = 3
+			elif y >= b - 1:
+				ti = 1
+			if c1 > 0.5 and Px.bayer(x, y) < (c1 - 0.5) * 4.0:
+				ti += 1
+			elif c1 < -0.5 and Px.bayer(x, y) < (-c1 - 0.5) * 4.0:
+				ti -= 1
+			ti = clampi(ti, 1, 3)
+			var fo := sin(x * 0.9 + y * 1.3 + ph) + sin(x * 0.45 - y * 0.8 - 2.0 * ph)
+			var fv := fo + 2.2 * fa - dep * 0.3
+			if fa > 0.0 and fv > 1.3:
+				ti = 4
+			elif fa > 0.0 and fv > 0.8:
+				ti = 3
+			elif dep < 1.0 and c1 > 0.6:
+				ti = 4
+			Px.put(im, x, y, BL_FLOOD[ti])
+		# foam fringe riding the crest of the head
+		if d >= 2 and d < 14 and posmod(x - 2 * f, 4) < 2:
+			Px.put(im, x, t0 - 1, BL_FLOOD[4])
+	# foam toe pushed out ahead of the front along the bed
+	for y in range(bot - 2, bot + 1):
+		Px.put(im, front + 1, y, BL_FLOOD[3] if y < bot else BL_FLOOD[4])
+	for y in range(bot - 1, bot + 1):
+		if posmod(front + 2 + y + f, 2) == 0:
+			Px.put(im, front + 2, y, BL_FLOOD[4])
+	# debris: twigs and dark flecks in the fast middle of the flow
+	for k in 4:
+		var x0 := posmod(5 + 4 * f, 24) + 24 * k
+		var x1 := posmod(17 + 4 * f, 24) + 24 * k
+		var j := 1 if Px.rand01(sd, k, 1) < 0.5 else 0   # per-twig depth, fixed across frames
+		if x0 + 2 < front - 16 and x0 > 4 and tops[x0] < 12:
+			Px.put(im, x0, 14 - j, BL_FLOOD[0])
+			Px.put(im, x0 + 1, 14 - j, BL_FLOOD[0])
+			Px.put(im, x0 + 2, 13 - j, BL_FLOOD[1])
+		if x1 + 1 < front - 16 and x1 > 4 and tops[x1] < 15:
+			Px.put(im, x1, 17 + j, BL_FLOOD[0])
+			Px.put(im, x1 + 1, 17 + j, BL_FLOOD[3])
+	Px.outline(im, BL_FLOOD[0])
+	return im
 
 # ---- END BL CREATURES + FX ----
 
