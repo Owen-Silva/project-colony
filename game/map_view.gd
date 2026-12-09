@@ -24,6 +24,9 @@ extends Control
 ## shared marks layer under the hero; the minimap pins off-rect ones to its edge with an arrow), names next to
 ## the pins from 1 px per tile, and a list on the left (WaypointPanel: colour, name, distance, hide, edit,
 ## click = centre on it). main.gd sets `wp_dialog` (ui/waypoint_dialog.gd) and calls waypoint_right_click.
+## Other civilizations (lane worldview, game/civ_marks.gd): each settlement site you have explored, drawn at its
+## LAST-SEEN state (size, ruins) in the shared marks layer under the waypoint pins, its name under it on the map;
+## hovering one shows a GameTooltip note (name, people, last seen) above-right of the cursor (civ_tip_text()).
 ## Left column (below the HUD's clock card): power toggle, its legend card, the waypoint list (_layout_ui); the key
 ## list (MapKeys) is a parchment card bottom right.
 
@@ -66,6 +69,7 @@ const DEP_NONE := 39                        # deposit layer "no ore" = a transpa
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
+const CivMarks = preload("res://game/civ_marks.gd")
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -248,6 +252,7 @@ func _ready() -> void:
 		kl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hb.add_child(kl)
 	_build_wp_panel(pui)
+	_build_civ_tip()
 	_layout_ui()
 
 ## The waypoint list (left column): header + "+ New (B)", then one row per waypoint in a ScrollContainer.
@@ -478,6 +483,7 @@ func update_frame(_delta: float) -> void:
 	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top:
 		_layout_ui()
 	_update_wp_list()
+	_update_civ_tip()
 	_terrain.queue_redraw()
 	_overlay.queue_redraw()
 
@@ -1440,6 +1446,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			o.draw_circle(p, dot * 0.9, Color(0.9, 0.15, 0.25))
 		else:
 			o.draw_circle(p, dot * 0.7, Color(0.85, 0.7, 0.45))
+	CivMarks.draw(o, v, sim, wp_px, wp_labels and not wp_edge.has_area(), wp_label_k)   # lane worldview: remembered settlements
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
@@ -1644,3 +1651,58 @@ static func _draw_wp_edge(o, tex: Texture2D, c: Vector2, off: Vector2, edge: Rec
 	o.draw_set_transform(Vector2.ZERO)
 	o.draw_texture_rect_region(tex, dr, dsrc, col)
 	o.draw_texture_rect_region(tex, dr, _wp_src[5], Color.WHITE)
+
+# --- Civ hover note (lane worldview) ------------------------------------------------------------
+
+var civ_hover_override = null       # Vector2: tests / tools stand in for the mouse (null = the real mouse)
+var _civ_tip_ui: Control
+var _civ_tip_box: PanelContainer
+var _civ_tip_label: Label
+var _civ_tip_sid := -1
+var _civ_tip_at := Vector2.INF
+var _civ_tip_seen := -2             # the mark's seen tick the text was made from
+
+## The civ layer's hover note look: GameTooltip parchment + the pixel font, above everything on the map.
+func _build_civ_tip() -> void:
+	_civ_tip_ui = Control.new()
+	_civ_tip_ui.name = "CivTipUI"
+	_civ_tip_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_civ_tip_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(_civ_tip_ui)
+	add_child(_civ_tip_ui)
+	_civ_tip_box = PanelContainer.new()
+	_civ_tip_box.name = "CivTip"
+	_civ_tip_box.theme_type_variation = &"GameTooltip"
+	_civ_tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_civ_tip_box.visible = false
+	_civ_tip_ui.add_child(_civ_tip_box)
+	_civ_tip_label = Label.new()
+	GameTheme.set_font(_civ_tip_label, 1)
+	_civ_tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_civ_tip_box.add_child(_civ_tip_label)
+
+func _update_civ_tip() -> void:
+	if _civ_tip_box == null or sim == null:
+		return
+	var sp: Vector2 = civ_hover_override if civ_hover_override != null else get_viewport().get_mouse_position()
+	var inside := civ_hover_override != null or get_viewport_rect().has_point(sp)
+	var m: Dictionary = CivMarks.mark_at(self, sim, sp, _wp_px()) if inside else {}
+	var sid := int(m.get("sid", -1))
+	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
+		_civ_tip_sid = sid
+		_civ_tip_seen = int(m.get("seen", -2))
+		_civ_tip_label.text = CivMarks.note(sim, m) if sid >= 0 else ""
+		_civ_tip_box.reset_size()
+		_civ_tip_at = Vector2.INF
+	var show := sid >= 0
+	if _civ_tip_box.visible != show:
+		_civ_tip_box.visible = show
+	if show and sp != _civ_tip_at:
+		_civ_tip_at = sp
+		_civ_tip_box.position = CivLayer._hover_pos(sp, _civ_tip_box.size, get_viewport_rect().size)
+
+## The note shown now ("" when none). Tests / tools.
+func civ_tip_text() -> String:
+	return _civ_tip_label.text if _civ_tip_box != null and _civ_tip_box.visible else ""
+
+const CivLayer = preload("res://game/civ_layer.gd")
