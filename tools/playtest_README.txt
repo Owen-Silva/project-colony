@@ -59,4 +59,9 @@ them. Set the volume (or turn it off) in Options. Thank you to:
   'Underwater Theme' by Cleyton RX (CC0)
       https://opengameart.org/content/underwater-theme
 
+DISCORD
+While the Discord app is running, your Discord profile shows "Playing
+Project Colony" with your day and colonist count. Turn it off in
+Options (Show on Discord).
+
 Have fun, and tell Owen what broke!

@@ -55,3 +55,22 @@ static func music_bus_index() -> int:
 		AudioServer.set_bus_name(bi, MUSIC_BUS)
 		AudioServer.set_bus_send(bi, &"Master")
 	return bi
+
+# ---- Discord presence (lane discord): "Show on Discord", default ON. Its own one-key file next to settings.cfg
+# (settings_discord.cfg) because save_cfg() rewrites settings.cfg from scratch; read lazily on first ask.
+var _discord_on = null
+
+func discord_path() -> String:
+	return path.get_basename() + "_discord.cfg"
+
+func discord_on() -> bool:
+	if _discord_on == null:
+		var cf := ConfigFile.new()
+		_discord_on = cf.load(discord_path()) != OK or bool(cf.get_value("discord", "presence", true))
+	return bool(_discord_on)
+
+func set_discord_on(on: bool) -> void:
+	_discord_on = on
+	var cf := ConfigFile.new()
+	cf.set_value("discord", "presence", on)
+	cf.save(discord_path())

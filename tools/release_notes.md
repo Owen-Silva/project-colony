@@ -1,6 +1,6 @@
 Music: calm songs now play now and then while you build, with quiet gaps between them. Set the volume (or turn it off) in Options.
 
-<!-- Discord presence line (lane discord) goes here. -->
+Discord: while the Discord app is running, your Discord profile shows "Playing Project Colony" with your day and colonist count; turn it off in Options (Show on Discord).
 
 The game now has its own icon: the sprout planet.
 

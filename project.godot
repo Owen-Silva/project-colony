@@ -36,3 +36,4 @@ buses/default_bus_layout="res://default_bus_layout.tres"
 
 Updater="*res://game/updater.gd"
 Music="*res://game/audio/music.gd"
+DiscordPresence="*res://game/discord/discord_presence.gd"
