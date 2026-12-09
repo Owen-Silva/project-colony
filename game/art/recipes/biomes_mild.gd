@@ -1193,6 +1193,25 @@ static func _build_autumn(s, seed: int) -> void:
 		_add(s, "bio/autumn/pumpkin/%d" % st, _au_crop(st, seed + 430))
 		s.add("bio/autumn/coal/%d" % st, _au_deposit(st, seed + 440, AU_COAL), Vector2i(16, 16))
 		s.add("bio/autumn/iron/%d" % st, _au_deposit(st, seed + 450, AU_IRON), Vector2i(16, 16))
+	# creatures: red deer (grazer) and lynx (predator), idle 5 fps and walk 10 fps, 6 frames each
+	var dw: Array[Image] = []
+	var di: Array[Image] = []
+	var lw: Array[Image] = []
+	var li: Array[Image] = []
+	for f in 6:
+		dw.append(_au_deer(f, true))
+		di.append(_au_deer(f, false))
+		lw.append(_au_lynx(f, true))
+		li.append(_au_lynx(f, false))
+	s.add_anim("bio/autumn/deer/walk", dw, 10.0, true, Vector2i(24, 37))
+	s.add_anim("bio/autumn/deer/idle", di, 5.0, true, Vector2i(24, 37))
+	s.add_anim("bio/autumn/lynx/walk", lw, 10.0, true, Vector2i(22, 27))
+	s.add_anim("bio/autumn/lynx/idle", li, 5.0, true, Vector2i(22, 27))
+	var dsh := Plants._shadow_sprite(12.0, 3.0, 0.0, 0.0)
+	var lsh := Plants._shadow_sprite(11.0, 3.0, 1.0, 0.0)
+	for a in ["walk", "idle"]:
+		s.add("bio/autumn/deer/%s.shadow" % a, dsh["img"], dsh["origin"])
+		s.add("bio/autumn/lynx/%s.shadow" % a, lsh["img"], lsh["origin"])
 
 # --- autumn grounds (64x64, tileable: every write wraps) ------------------------------------------
 
@@ -1820,6 +1839,141 @@ static func _autumn_grounds() -> Dictionary:
 		K_WATER: ["autumn_water", 0.0, 0.0, 0.0, AU_WATER[0]],
 		K_HIGH: ["autumn_high", 8.0, 3.0, 3.0, AU_HEATH[0]],
 	}
+
+# --- autumn creatures ---------------------------------------------------------------------------------
+
+## Walk-cycle tables (6 frames, the jungle walkers' gait): diagonal pairs a / b swing dx and lift.
+const AU_ADX := [2, 1, -1, -2, -1, 1]
+const AU_ALIFT := [0, 0, 0, 0, 1, 1]
+const AU_BDX := [-2, -1, 1, 2, 1, -1]
+const AU_BLIFT := [0, 1, 1, 0, 0, 0]
+const AU_BOB := [0, -1, 0, 0, -1, 0]
+const AU_HBOB := [0, 0, -1, 0, 0, -1]
+
+## One leg column (lit left edge) with a forward foot in `foot`; far legs one tone darker.
+static func _au_leg(L: Image, x: int, top: int, bot: int, w: int, ramp: Array, far: bool, foot: Color) -> void:
+	var d := 0 if far else 1
+	Px.rect(L, x, top, w, bot - top + 1, ramp[d])
+	Px.rect(L, x, top, 1, bot - top, ramp[d + 1])
+	Px.rect(L, x, bot, w + 1, 1, foot)
+
+## Four legs on two layers ([far hind, far fore, near hind, near fore]); walk swings diagonal pairs.
+static func _au_legs(far: Image, near: Image, lx: Array, top: int, bot: int, w: int, ramp: Array,
+		foot: Color, f: int, walk: bool) -> void:
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = AU_ADX[f] if pa else AU_BDX[f]
+			lift = AU_ALIFT[f] if pa else AU_BLIFT[f]
+		var x: int = lx[i]
+		_au_leg(far if i < 2 else near, x + dx, top, bot - lift, w, ramp, i < 2, foot)
+
+## Red deer stag facing right (48x40 cell, origin (24, 37)): russet coat lit top-left, cream rump patch and
+## throat, slim legs, dark hooves, branching pale antlers. walk: 6 frames; idle: nods to graze, flicks an
+## ear and the tail, blinks.
+static func _au_deer(f: int, walk: bool) -> Image:
+	var d := AU_DEER
+	var by: int = AU_BOB[f] if walk else 0
+	var hb: int = AU_HBOB[f] if walk else [0, 0, 1, 2, 1, 0][f]
+	var c := Px.img(48, 40)
+	var far := Px.img(48, 40)
+	var near := Px.img(48, 40)
+	_au_legs(far, near, [16, 29, 13, 31], 24 + by, 37, 2, [d[1], d[2], d[3]], d[0], f, walk)
+	var b := Px.img(48, 40)
+	Px.ellipse(b, 22.5, 23.0 + by, 10.5, 4.6, d[3])
+	Px.ellipse(b, 15.0, 22.0 + by, 5.0, 5.0, d[3])
+	Px.ellipse(b, 29.5, 22.0 + by, 5.0, 5.4, d[3])
+	Chars._seg(b, Vector2(30.0, 20.0 + by), Vector2(34.0, 13.0 + by + hb), d[3], 4)
+	Chars._shade_blob(b, 23.0, 19.0 + by, 14.0, 9.0, d, 1, 4, 0.4)
+	for y in range(15, 29):
+		for x in range(8, 14):
+			if b.get_pixel(x, y).a > 0.5 and x < 12 and y < 25 + by:
+				b.set_pixel(x, y, AU_ANTLER[2] if x < 11 else AU_ANTLER[1])
+	var tw: int = 1 if (not walk and f == 4) else 0
+	b.set_pixel(9, 18 + by - tw, d[1])
+	b.set_pixel(10, 18 + by - tw, d[2])
+	var hy := 12.0 + by + hb
+	var iy := roundi(hy)
+	var h := Px.img(48, 40)
+	Px.ellipse(h, 36.0, hy, 3.6, 2.9, d[3])
+	Px.ellipse(h, 39.8, hy + 1.4, 2.3, 1.6, d[3])
+	Chars._shade_blob(h, 36.5, hy - 1.0, 5.5, 4.0, d, 1, 4, 0.5)
+	h.set_pixel(35, iy + 2, AU_ANTLER[2])
+	h.set_pixel(36, iy + 2, AU_ANTLER[1])
+	var ef := 1 if (not walk and f == 1) else 0
+	Px.rect(h, 32, iy - 3 + ef, 2, 3, d[2])
+	h.set_pixel(32, iy - 3 + ef, d[3])
+	h.set_pixel(33, iy - 1 + ef, d[1])
+	h.set_pixel(37, iy - 1, d[1] if (not walk and f == 5) else P.INK)
+	h.set_pixel(42, iy + 1, P.INK)
+	var a := Px.img(48, 40)
+	var ay := iy - 3
+	for sg: Array in [[35, ay, 34, ay - 6], [34, ay - 3, 37, ay - 5], [34, ay - 6, 32, ay - 7],
+			[34, ay - 6, 36, ay - 7], [35, ay, 38, ay - 4], [38, ay - 4, 40, ay - 5]]:
+		Px.line(a, sg[0], sg[1], sg[2], sg[3], AU_ANTLER[1])
+	for p: Vector2i in [Vector2i(34, ay - 4), Vector2i(32, ay - 7), Vector2i(36, ay - 7), Vector2i(40, ay - 5)]:
+		Px.put(a, p.x, p.y, AU_ANTLER[2])
+	Chars._layer_on(c, far, d[0])
+	Chars._layer_on(c, b, d[0])
+	Chars._layer_on(c, near, d[0])
+	Chars._layer_on(c, h, d[0])
+	Chars._layer_on(c, a, AU_ANTLER[0])
+	Chars._ink(c)
+	return c
+
+## Lynx facing right (44x30 cell, origin (22, 27)): tawny-grey coat with dark spots, a high rump on long
+## hind legs, big paws, a black-tipped bob tail, cream ruff, black ear tufts. walk: 6 frames; idle: tail
+## twitch, ear flick, blink.
+static func _au_lynx(f: int, walk: bool) -> Image:
+	var l := AU_LYNX
+	var by: int = AU_BOB[f] if walk else 0
+	var hb: int = AU_HBOB[f] if walk else 0
+	var c := Px.img(44, 30)
+	var t := Px.img(44, 30)
+	var tw: int = 1 if (not walk and (f == 2 or f == 3)) else 0
+	Chars._seg(t, Vector2(11.0, 14.0 + by), Vector2(8.0, 15.5 + by - tw), l[2], 3)
+	Px.rect(t, 7, 14 + by - tw, 2, 2, l[0])
+	var far := Px.img(44, 30)
+	var near := Px.img(44, 30)
+	_au_legs(far, near, [13, 27, 10, 25], 18 + by, 27, 3, [l[1], l[2], l[3]], l[1], f, walk)
+	var b := Px.img(44, 30)
+	Px.ellipse(b, 19.5, 16.5 + by, 8.5, 4.4, l[3])
+	Px.ellipse(b, 13.0, 15.0 + by, 4.6, 4.8, l[3])
+	Px.ellipse(b, 26.5, 16.0 + by, 4.6, 4.8, l[3])
+	Chars._shade_blob(b, 19.5, 13.5 + by, 13.0, 7.0, l, 1, 4, 0.45)
+	for i in 14:
+		var sx := 10 + Px.hash3(i, 0, 91) % 20
+		var sy := 13 + by + Px.hash3(i, 1, 91) % 6
+		if b.get_pixel(sx, sy).is_equal_approx(l[3]) or b.get_pixel(sx, sy).is_equal_approx(l[2]):
+			b.set_pixel(sx, sy, l[1])
+	var hy := 11.0 + by + hb
+	var iy := roundi(hy)
+	var h := Px.img(44, 30)
+	Px.ellipse(h, 31.5, hy, 4.0, 3.6, l[3])
+	Px.ellipse(h, 35.0, hy + 1.3, 2.2, 1.8, l[3])
+	Chars._shade_blob(h, 32.0, hy - 1.0, 6.0, 5.0, l, 1, 4, 0.5)
+	for p: Vector2i in [Vector2i(29, 2), Vector2i(30, 3), Vector2i(31, 3), Vector2i(32, 2), Vector2i(33, 3)]:
+		h.set_pixel(p.x, iy + p.y, l[4])
+	h.set_pixel(28, iy + 2, l[1])
+	h.set_pixel(28, iy + 1, l[1])
+	var ef := 1 if (not walk and f == 4) else 0
+	for e: Array in [[29, l[2]], [32, l[3]]]:
+		var ex: int = e[0]
+		Px.rect(h, ex, iy - 5 + ef, 2, 2, e[1])
+		h.set_pixel(ex, iy - 6 + ef, e[1])
+		h.set_pixel(ex, iy - 7 + ef, l[0])
+		h.set_pixel(ex, iy - 8 + ef, l[0])
+	h.set_pixel(33, iy - 1, l[1] if (not walk and f == 3) else P.BRASS[3])
+	h.set_pixel(37, iy + 1, P.INK)
+	Chars._layer_on(c, t, l[0])
+	Chars._layer_on(c, far, l[0])
+	Chars._layer_on(c, b, l[0])
+	Chars._layer_on(c, near, l[0])
+	Chars._layer_on(c, h, l[0])
+	Chars._ink(c)
+	return c
 
 ## The autumn panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
 static func _autumn() -> Dictionary:
