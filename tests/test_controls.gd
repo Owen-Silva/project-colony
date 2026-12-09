@@ -103,28 +103,26 @@ func test_crack_stages(t) -> void:
 func scene_test_keys_do_their_jobs(t) -> void:
 	var m = _new_main(t)
 	var s = m.sim
-	# Hand + recent strip: a new game starts empty-handed; the wheel cycles the recent strip (down = next,
-	# wraps, no reorder) only while a building is in hand; Ctrl+wheel zooms instead; Q empties the hand.
+	# Hand + off-hand (lane qol 12-08, was the 9-building recent strip): a new game starts empty-handed; a pick
+	# puts the building held before into the one off-hand slot; the wheel swaps hand and off-hand only while a
+	# building is in hand; Ctrl+wheel zooms instead; Q empties the hand into the off-hand.
 	t.check(m.build_kind == "", "a new game does not start with an empty hand (%s)" % m.build_kind)
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true))
 	t.check(m.build_kind == "", "the wheel picked a building with an empty hand (%s)" % m.build_kind)
 	m.set_hand("shelter")
 	m.set_hand("storage")
 	m.begin_build("campfire")
-	t.check(m.build_kind == "campfire" and m.recent.slice(0, 3) == ["campfire", "storage", "shelter"], "recent not newest first: %s" % [m.recent])
-	var order: Array = m.recent.duplicate()
+	t.check(m.build_kind == "campfire" and m.recent == ["storage"], "off-hand is not the building held before: %s" % [m.recent])
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true))
-	t.check(m.build_kind == "storage", "wheel down did not hold the next recent building (%s)" % m.build_kind)
+	t.check(m.build_kind == "storage" and m.recent == ["campfire"], "wheel down did not swap hands (%s / %s)" % [m.build_kind, m.recent])
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true))
-	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true))
-	t.check(m.build_kind == String(order[-1]), "wheel up from the first did not wrap to the last (%s)" % m.build_kind)
-	t.check(m.recent == order, "the wheel reordered the recent strip: %s" % [m.recent])
+	t.check(m.build_kind == "campfire" and m.recent == ["storage"], "wheel up did not swap back (%s / %s)" % [m.build_kind, m.recent])
 	var held: String = m.build_kind
 	var z: int = m.zoom
 	m._unhandled_input(_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2.ZERO, true))
 	t.check(m.zoom == z - 1 and m.build_kind == held, "Ctrl+wheel did not zoom (zoom %d hand %s)" % [m.zoom, m.build_kind])
 	_tap(m, KEY_Q)
-	t.check(m.build_kind == "" and m.recent.has(held), "Q did not empty the hand (or the recent strip lost it)")
+	t.check(m.build_kind == "" and m.recent == [held], "Q did not empty the hand into the off-hand: %s" % [m.recent])
 	# Screens.
 	_tap(m, KEY_E)
 	t.check(m.inventory.is_open(), "E did not open the Build picker")
@@ -398,10 +396,10 @@ func scene_test_right_click_place_and_use(t) -> void:
 func scene_test_hand_recent_and_world_save(t) -> void:
 	var m = _new_main(t)
 	m.set_hand("sawmill")
-	t.check(m.build_kind == "sawmill" and m.recent[0] == "sawmill", "set_hand did not hold sawmill at the front of recent: %s" % [m.recent])
+	t.check(m.build_kind == "sawmill" and m.recent.is_empty(), "set_hand did not hold sawmill (off-hand stays empty from an empty hand): %s" % [m.recent])
 	m.set_hand("not_a_building")
 	t.check(m.build_kind == "" and not m.recent.has("not_a_building"), "an unknown id went into the hand/recent: %s" % [m.recent])
-	# Save into a test world; the recent strip and the hand come back with it.
+	# Save into a test world; the off-hand (lane qol) and the hand come back with it.
 	var meta: Dictionary = m.world_store.create_world("Hand Test", m.sim.seed, 1, "Tessan")
 	m._enter_world(meta.id, meta)
 	m.set_hand("storage")

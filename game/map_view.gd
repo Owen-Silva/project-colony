@@ -411,6 +411,15 @@ func zoom_at(sp: Vector2, step: int) -> void:
 	mcx += before[0] - after[0]
 	mcy += before[1] - after[1]
 
+## Lane qol (zoom slides into the map): jump to ZOOMS[i] (no anchor: the caller sets the centre).
+func set_zoom_index(i: int) -> void:
+	_zi = clampi(i, 0, ZOOMS.size() - 1)
+	ppt = ZOOMS[_zi]
+
+## Lane qol: the closest zoom step (ZOOMS) is showing: one more step in leaves the map for the world.
+func at_closest_zoom() -> bool:
+	return _zi >= ZOOMS.size() - 1
+
 ## The building under a screen point (exact footprint, else the nearest icon within 6 px), or 0.
 func pick_building(sp: Vector2) -> int:
 	var t := screen_to_tile(sp)
