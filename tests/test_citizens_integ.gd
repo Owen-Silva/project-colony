@@ -22,6 +22,8 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 	var end: int = minutes * 60 * Defs.TICK_RATE
 	var ledger_bad := ""
 	var max_hungry := 0
+	var seen := {}
+	var roofed := {}
 	var housed_at := -1
 	var us_sum := 0
 	var us_worst := 0
@@ -45,6 +47,12 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 			max_hungry = maxi(max_hungry, h)
 			if housed_at < 0 and _housed(s) == s.colony.agents.size():
 				housed_at = s.tick
+			for a in s.colony.agents:      # roof wait per person: first seen -> first seen with a roof
+				var id := int(a.id)
+				if not seen.has(id):
+					seen[id] = s.tick
+				if not roofed.has(id) and _has_roof(s, a):
+					roofed[id] = s.tick
 	var st: Dictionary = s.colony.cit.stats()
 	var fed := 0
 	for a in s.colony.agents:
@@ -57,6 +65,10 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 			fam_built += 1
 			if DC.is_home(b.kind):
 				homes += 1
+	var wait_max := 0                  # longest roof wait of anyone (still waiting: counted to the end)
+	for a in s.colony.agents:
+		var id := int(a.id)
+		wait_max = maxi(wait_max, int(roofed.get(id, s.tick)) - int(seen.get(id, s.tick)))
 	var food := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		food += int(s.colony.stock[r])
@@ -65,23 +77,31 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 		"households": s.colony.cit.household_ids().size(), "homes": homes, "fam_built": fam_built,
 		"max_hungry": max_hungry, "rations": int(st.get("rations", 0)), "food": food, "ledger": ledger_bad,
 		"hash": s.state_hash(), "projects_done": int(st.get("projects_done", 0)),
-		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst, "worst_tick": us_worst_t}
+		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst, "worst_tick": us_worst_t,
+		"roof_wait_max_min": wait_max / 1800}
 
 ## People with a roof: their family's finished home, or a bed (sh) in a finished housing building.
 static func _housed(s) -> int:
 	var n := 0
 	for a in s.colony.agents:
-		var b = s.colony.building(int(a.sh)) if int(a.sh) != 0 else null
-		if s.colony.cit_host.home_of(a) != null or (b != null and b.done and int(Defs.bdef(b.kind).get("beds", 0)) > 0):
+		if _has_roof(s, a):
 			n += 1
 	return n
+
+static func _has_roof(s, a: Dictionary) -> bool:
+	var b = s.colony.building(int(a.sh)) if int(a.sh) != 0 else null
+	return s.colony.cit_host.home_of(a) != null or (b != null and b.done and int(Defs.bdef(b.kind).get("beds", 0)) > 0)
 
 func _check(t, seed: int, r: Dictionary) -> void:
 	print("CITINTEG seed %d: %s" % [seed, r])
 	t.check(r.ledger == "", "seed %d: claims ledger: %s" % [seed, r.ledger])
 	t.check(int(r.deaths) == 0, "seed %d: %d deaths" % [seed, int(r.deaths)])
 	t.check(int(r.pop) >= 20, "seed %d: population %d (landed 20)" % [seed, int(r.pop)])
-	t.check(int(r.housed) == int(r.pop), "seed %d: housed %d of %d" % [seed, int(r.housed), int(r.pop)])
+	# Housing gate (plan section 5: "every family is housed by minute 20"): nobody waits more than 20 game minutes
+	# for a roof from landing or arrival (a settler who came in the last 20 minutes may still be waiting).
+	t.check(int(r.roof_wait_max_min) <= 20, "seed %d: longest roof wait %d min (housed %d of %d)" % [seed,
+		int(r.roof_wait_max_min), int(r.housed), int(r.pop)])
+	t.check(int(r.housed) >= 20, "seed %d: the landing party is housed: %d" % [seed, int(r.housed)])
 	t.check(int(r.fed) == int(r.pop), "seed %d: fed %d of %d" % [seed, int(r.fed), int(r.pop)])
 	t.check(int(r.homes) >= 6, "seed %d: family homes %d (6 families)" % [seed, int(r.homes)])
 
