@@ -159,7 +159,7 @@ func _row(label: String, ctl: Control) -> Control:
 	var l := Label.new()
 	l.text = label
 	l.add_theme_font_size_override("font_size", 18)
-	l.custom_minimum_size = Vector2(150, 0)
+	l.custom_minimum_size = Vector2(164, 0)    # v0.1.5: 164 (was 150) fits "Show on Discord", so every control lines up
 	h.add_child(l)
 	ctl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ctl.custom_minimum_size = Vector2(0, 40)
