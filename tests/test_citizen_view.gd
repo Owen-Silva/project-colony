@@ -476,6 +476,8 @@ func scene_test_citizen_view_public_private_marks(t) -> void:
 	t.check(cv.tip_head != null and cv.tip_head.visible and cv.tip_head_label.text.begins_with("Public")
 		and cv.tip_chip.texture == OwnMarks.public_chip(), "tooltip head: the public chip + line")
 	t.check(not cv.tip_label.text.contains("Public -"), "the line is not repeated in the body")
+	if m.get_viewport().get_visible_rect().size.x >= 1280.0 and cv.GameTheme.ui_scale <= 2:
+		t.check(not cv.tip_head_label.text.contains("\n"), "public head line is one line at 1280:\n%s" % cv.tip_head_label.text)
 	cv._show_tip("Adult of Family 1", Vector2(200, 200), "agent:1")
 	t.check(not cv.tip_head.visible, "a citizen tooltip has no ownership head")
 	m.selection.selected[int(s.colony.agents[0].id)] = true   # citizens on: a selection is the works crew only

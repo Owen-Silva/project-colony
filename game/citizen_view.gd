@@ -53,6 +53,7 @@ const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
 const GHOST_ALPHA := 0.42
 const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
 const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
+const TIP_HEAD_MAX_W := 0.5      # ownership head row cap (chip + line), so the public line stays one line at 1280
 const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move."
 const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
 
@@ -695,7 +696,8 @@ func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 	var max_px := maxi(160, int(vp.x * TIP_MAX_W / float(maxi(1, GameTheme.ui_scale))))
 	if head != -2:
 		var cut := text.find("\n")
-		_tip_head(head, wrap_text(text if cut < 0 else text.substr(0, cut), max_px - OwnMarks.CHIP_SIZE.x - 4))
+		var head_px := maxi(max_px, int(vp.x * TIP_HEAD_MAX_W / float(maxi(1, GameTheme.ui_scale))))
+		_tip_head(head, wrap_text(text if cut < 0 else text.substr(0, cut), head_px - OwnMarks.CHIP_SIZE.x - 4))
 		text = "" if cut < 0 else text.substr(cut + 1)
 	elif tip_head != null:
 		tip_head.visible = false
