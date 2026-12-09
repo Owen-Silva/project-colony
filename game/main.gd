@@ -1815,11 +1815,22 @@ func _on_workers_delta(d: int) -> void:
 	var b = sim.colony.building(selected_id)
 	if b == null:
 		return
+	# Lane cit-crew2: in a citizens world a public building's + / - is cit_staff (the count stays Owen's; free crew
+	# fill the rest on their own), and + with no free crew member says so instead of doing nothing.
+	var pub: bool = sim.colony.cit_host != null and int(b.get("own", 0)) == 0
+	var ty := "cit_staff" if pub else "workers"
 	var n: int = b.workers
 	for c in sim._queue:      # stack rapid clicks on top of still-queued changes
-		if c.get("type") == "workers" and int(c.get("id")) == selected_id:
+		if c.get("type") == ty and int(c.get("id")) == selected_id:
 			n = int(c.get("n"))
-	sim.enqueue(Commands.set_workers(sim.tick, selected_id, n + d))
+	if pub and d > 0 and n >= b.workers:
+		var why: String = HostColony.no_crew_reason(sim.colony)
+		if why != "":
+			hud.toast(why)
+	if pub:
+		sim.enqueue({"type": "cit_staff", "tick": sim.tick, "id": selected_id, "n": n + d})
+	else:
+		sim.enqueue(Commands.set_workers(sim.tick, selected_id, n + d))
 
 ## The creature drawn under a screen point (within its sprite), or 0.
 func creature_at(sp: Vector2) -> int:

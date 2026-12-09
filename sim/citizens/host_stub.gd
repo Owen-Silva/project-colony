@@ -445,6 +445,10 @@ func cit_set_owner(bid: int, owner: int) -> void:
 		b["own"] = owner
 		_refresh_pub_site()
 
+## Lane cit-crew2: the stub has no + / - staffing of public buildings (the colony's set_workers); refused with why.
+func cit_set_staff(_bid: int, _n: int) -> String:
+	return "The stub host does not staff public buildings"
+
 func cit_news(text: String) -> void:
 	news.append(text)
 	if news.size() > 64:
