@@ -7,6 +7,9 @@ extends RefCounted
 
 const SfxIndex = preload("res://game/audio/sfx_index.gd")
 const KINDS := ["research", "building", "milestone", "trade"]
+## Each kind's level in dB (the sound picks' final.json "db"; the files sit at the alerts target, -20 LUFS):
+## milestone 1 dB over the rest, the rarest and biggest news.
+const DB := {"research": -1.0, "building": -1.0, "milestone": 0.0, "trade": -1.0}
 
 static var _cache := {}               # kind -> AudioStream, or false = no file (guarded by _lock: warm() runs on a worker thread)
 static var _lock := Mutex.new()
@@ -36,6 +39,10 @@ static func stream(kind: String) -> AudioStream:
 	return s if s is AudioStream else null
 
 ## Loads every kind's sound: game/alerts.gd runs this on a WorkerThreadPool task at startup.
+## A kind's level in dB (unknown kinds play the building sound, so they get its level).
+static func db_of(kind: String) -> float:
+	return float(DB.get(kind if KINDS.has(kind) else "building", 0.0))
+
 static func warm() -> void:
 	for k in KINDS:
 		stream(k)

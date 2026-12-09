@@ -3,7 +3,8 @@
 //
 //   node tools/sfx_import.js <final-dir>
 //
-// <final-dir> is the sound picks' _final folder: final.json, SOUNDS.md and out/*.ogg (out/<id>.ogg for one take,
+// <final-dir> is the sound picks' _final folder: final.json, SOUNDS.md (there or in its parent folder) and out/*.ogg
+// (out/<id>.ogg for one take,
 // out/<id>_1.ogg .. out/<id>_N.ogg for several, out/alert_<kind>.ogg for the done-alert chimes).
 // It checks everything first and writes nothing if anything is wrong; then it:
 //   - copies the named out/*.ogg files into game/audio/sfx/ and writes each one's .ogg.import (loop=true for the
@@ -12,7 +13,8 @@
 //   - writes game/audio/sfx_index.gd (FILES + CREDITS, sorted), game/audio/sfx/CREDITS.md and
 //     game/audio/sfx/SOUNDS.md (a copy of the picks' SOUNDS.md).
 // It fails loudly on a missing or extra id, a missing file, a file that is not Ogg Vorbis, a licence that is not
-// CC0 or CC BY, a file name outside the contract above, or a loop flag that disagrees with game/audio/sfx.gd.
+// CC0 or CC BY, a file name outside the contract above, a loop flag that disagrees with game/audio/sfx.gd, or a
+// one-shot that is not mono (the contract: one-shots mono, loops stereo; a mono loop only warns).
 // No dependencies; plain node.
 
 'use strict';
@@ -153,12 +155,13 @@ const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function main() {
 	const arg = process.argv[2];
 	if (!arg || arg === '-h' || arg === '--help') {
-		console.log('usage: node tools/sfx_import.js <final-dir>   (final.json, SOUNDS.md, out/*.ogg)');
+		console.log('usage: node tools/sfx_import.js <final-dir>   (final.json, out/*.ogg; SOUNDS.md there or one folder up)');
 		process.exit(arg ? 0 : 2);
 	}
 	const finalDir = path.resolve(arg);
 	const jsonPath = path.join(finalDir, 'final.json');
-	const mdPath = path.join(finalDir, 'SOUNDS.md');
+	let mdPath = path.join(finalDir, 'SOUNDS.md');
+	if (!fs.existsSync(mdPath) && fs.existsSync(path.join(finalDir, '..', 'SOUNDS.md'))) mdPath = path.join(finalDir, '..', 'SOUNDS.md');
 	const srcDir = path.join(finalDir, 'out');
 	for (const p of [jsonPath, mdPath, srcDir]) if (!fs.existsSync(p)) die('missing ' + p);
 
@@ -224,8 +227,8 @@ function main() {
 				const info = oggInfo(src);
 				if (!info.ok) fail(`${id}: out/${name} is ${info.codec}`);
 				else {
-					const ch = w.loop ? 2 : 1;
-					if (info.channels !== ch) warn(`${name}: ${info.channels} channel(s); the contract says ${w.loop ? 'stereo loops' : 'mono one-shots'}`);
+					if (!w.loop && info.channels !== 1) fail(`${id}: out/${name} has ${info.channels} channels; one-shots must be mono`);
+					else if (w.loop && info.channels !== 2) warn(`${name}: ${info.channels} channel(s); the contract says stereo loops`);
 					if (info.rate !== 44100) warn(`${name}: ${info.rate} Hz; the contract says 44100`);
 				}
 			}
@@ -282,9 +285,20 @@ function main() {
 	}
 	for (const f of stale) fs.unlinkSync(path.join(OUT_DIR, f));
 
-	// credits: one entry per author and licence, sorted
+	// credits: one entry per author and licence, sorted; site = the host of the author's first source link
+	// (www. dropped; "" without one), which the in-game line counts by ("N freesound.org creators")
+	const siteOf = (u) => {
+		try {
+			return new URL(String(u)).host.toLowerCase().replace(/^www\./, '');
+		} catch (e) {
+			return '';
+		}
+	};
 	const credits = new Map();
-	for (const id of ids) for (const f of entries.get(id).files) credits.set(f.author + '\u0000' + f.license, {author: f.author, license: f.license});
+	for (const id of ids) for (const f of entries.get(id).files) {
+		const key = f.author + '\u0000' + f.license;
+		if (!credits.has(key)) credits.set(key, {author: f.author, license: f.license, site: siteOf(f.source_url)});
+	}
 	const creditList = [...credits.values()].sort((a, b) => byStr(a.author.toLowerCase(), b.author.toLowerCase()) || byStr(a.author, b.author) || byStr(a.license, b.license));
 
 	const gd = [
@@ -292,14 +306,15 @@ function main() {
 		'## GENERATED: do not edit; tools/sfx_import.js writes it from the sound picks (final.json). Lane sfx-final.',
 		'## FILES: sound id -> its recorded takes in game/audio/sfx/ (one, or <id>_1 .. <id>_N; game/audio/sfx.gd picks',
 		'## one per play with its own RNG). alert_<kind> = the done-alert chime of each game/audio/chimes.gd KINDS entry.',
-		'## CREDITS: every author with their licence (ui/options_panel.gd shows them; full list game/audio/sfx/CREDITS.md).',
+		'## CREDITS: every author with their licence and site (ui/options_panel.gd sums them up and links the full list,',
+		'## game/audio/sfx/CREDITS.md on the public repo).',
 		'',
 		'const FILES := {',
 		...ids.map((id) => '\t' + gdStr(id) + ': [' + entries.get(id).files.map((f) => gdStr(RES_DIR + f.name)).join(', ') + '],'),
 		'}',
 		'',
 		'const CREDITS := [',
-		...creditList.map((c) => '\t{"author": ' + gdStr(c.author) + ', "license": ' + gdStr(c.license) + '},'),
+		...creditList.map((c) => '\t{"author": ' + gdStr(c.author) + ', "license": ' + gdStr(c.license) + ', "site": ' + gdStr(c.site) + '},'),
 		']',
 		'',
 	].join('\n');

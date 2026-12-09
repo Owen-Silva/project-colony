@@ -27,7 +27,9 @@ const PER_ID_MAX := 3
 const CULL_MARGIN := 1.25            # play_at: beyond the view's half size x this = not played
 const FALLOFF := 1.6                 # max_distance = view half diagonal x this
 
-## id -> group, base dB, pitch spread (+-), and "src" when it reuses another id's sound.
+## id -> group, base dB, pitch spread (+-), and "src" when it reuses another id's sound. dB and pitch come from the
+## sound picks' final.json (each file sits at its group's loudness target; lane sfx-final). colonist_down has no
+## entry there: -2 puts hero_knockout's file at the citizens target (-20 LUFS).
 const SOUNDS := {
 	# UI
 	"ui_click": {"g": "ui", "db": -4.0, "p": 0.03},
@@ -38,25 +40,25 @@ const SOUNDS := {
 	"ui_deny": {"g": "ui", "db": -3.0, "p": 0.0},
 	"ui_place": {"g": "ui", "db": -2.0, "p": 0.04},
 	"ui_cancel": {"g": "ui", "db": -3.0, "p": 0.03},
-	"ui_road": {"g": "ui", "db": -4.0, "p": 0.05},
+	"ui_road": {"g": "ui", "db": -6.0, "p": 0.05},
 	"ui_pause": {"g": "ui", "db": -3.0, "p": 0.0},
 	"ui_speed": {"g": "ui", "db": -4.0, "p": 0.0},
 	"ui_waypoint": {"g": "ui", "db": -3.0, "p": 0.0},
 	# hero actions + work impacts (recordings; colonists play the same ids on the citizens group)
-	"chop": {"g": "actions", "db": -3.0, "p": 0.08},
+	"chop": {"g": "actions", "db": -1.0, "p": 0.08},
 	"mine_rock": {"g": "actions", "db": -3.0, "p": 0.08},
 	"pick_bush": {"g": "actions", "db": -4.0, "p": 0.1},
-	"harvest_crop": {"g": "actions", "db": -4.0, "p": 0.1},
+	"harvest_crop": {"g": "actions", "db": -3.0, "p": 0.1},
 	"tree_fall": {"g": "actions", "db": 0.0, "p": 0.05},
 	"rock_break": {"g": "actions", "db": -1.0, "p": 0.06},
 	"building_collapse": {"g": "actions", "db": 0.0, "p": 0.04},
 	"swing": {"g": "actions", "db": -6.0, "p": 0.1},
-	"step_grass": {"g": "actions", "db": -14.0, "p": 0.12},
-	"step_sand": {"g": "actions", "db": -14.0, "p": 0.12},
-	"step_rock": {"g": "actions", "db": -14.0, "p": 0.12},
+	"step_grass": {"g": "actions", "db": -12.0, "p": 0.12},
+	"step_sand": {"g": "actions", "db": -12.0, "p": 0.12},
+	"step_rock": {"g": "actions", "db": -11.0, "p": 0.12},
 	"step_snow": {"g": "actions", "db": -14.0, "p": 0.12},
 	"step_water": {"g": "actions", "db": -12.0, "p": 0.12},
-	"pickup": {"g": "actions", "db": -6.0, "p": 0.05},
+	"pickup": {"g": "actions", "db": -4.5, "p": 0.05},
 	"deposit": {"g": "actions", "db": -5.0, "p": 0.03},
 	# ambience one-shots (the loops are game/audio/ambience.gd's own players)
 	"amb_birds": {"g": "ambience", "db": -8.0, "p": 0.06},
@@ -69,7 +71,7 @@ const SOUNDS := {
 	"amb_rain": {"g": "ambience", "db": -6.0, "p": 0.0, "loop": true},
 	"amb_wind": {"g": "ambience", "db": -9.0, "p": 0.0, "loop": true},
 	"amb_water": {"g": "ambience", "db": -9.0, "p": 0.0, "loop": true},
-	"amb_fire": {"g": "ambience", "db": -8.0, "p": 0.0, "loop": true},
+	"amb_fire": {"g": "ambience", "db": -7.0, "p": 0.0, "loop": true},
 	"amb_burn": {"g": "ambience", "db": -4.0, "p": 0.0, "loop": true},
 	# creatures + combat
 	"grazer_call": {"g": "creatures", "db": -6.0, "p": 0.1},
@@ -80,12 +82,12 @@ const SOUNDS := {
 	"creature_down": {"g": "creatures", "db": -3.0, "p": 0.06},
 	"hero_hurt": {"g": "creatures", "db": -3.0, "p": 0.06},
 	"sword_clash": {"g": "creatures", "db": -5.0, "p": 0.1},
-	"arrow_shot": {"g": "creatures", "db": -6.0, "p": 0.1},
+	"arrow_shot": {"g": "creatures", "db": -5.5, "p": 0.1},
 	"rifle_shot": {"g": "creatures", "db": -4.0, "p": 0.06},
 	"bandit_shout": {"g": "creatures", "db": -5.0, "p": 0.08},
 	"hero_knockout": {"g": "creatures", "db": -2.0, "p": 0.0},
 	"hero_respawn": {"g": "creatures", "db": -4.0, "p": 0.0},
-	"colonist_down": {"g": "citizens", "db": -4.0, "p": 0.06, "src": "hero_knockout"},
+	"colonist_down": {"g": "citizens", "db": -2.0, "p": 0.06, "src": "hero_knockout"},
 	# citizens at work
 	"cit_hammer": {"g": "citizens", "db": -6.0, "p": 0.08},
 	"cit_saw": {"g": "citizens", "db": -8.0, "p": 0.06},

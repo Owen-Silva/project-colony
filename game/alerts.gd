@@ -262,6 +262,7 @@ func play(kind: String) -> bool:
 		return false                          # no file for it: toast only
 	_last_sound_ms = now
 	player.stream = chime
+	player.volume_db = Chimes.db_of(kind)
 	player.play()
 	last_kind = kind
 	sounds += 1

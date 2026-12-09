@@ -26,6 +26,8 @@ func test_chimes_are_recorded(t) -> void:
 	var b: AudioStream = Chimes.stream("building")
 	t.check(r != null and b != null and r != b and r.resource_path != b.resource_path, "kinds share one chime")
 	t.check(Chimes.stream("no_such_kind") == b, "unknown kind does not fall back to the building chime")
+	t.check(Chimes.db_of("milestone") == 0.0 and Chimes.db_of("research") == -1.0 and Chimes.db_of("trade") == -1.0
+			and Chimes.db_of("no_such_kind") == Chimes.db_of("building"), "chime levels: %s" % Chimes.DB)
 
 func test_settings_round_trip(t) -> void:
 	var st = Settings.new()

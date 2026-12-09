@@ -256,42 +256,71 @@ func _on_music_drag_end(_changed: bool) -> void:
 
 # ---- lane sfx: the Sound page ----
 const LEVEL_LABEL := {"master": "Master", "music": "Music"}
-## The sound-effects credits line is cut to this many characters (the Sound page fits the 720 px window): every
-## CC BY author always shows; CC0 names past the limit become "N more". Every file's full credit (title, link,
-## licence): game/audio/sfx/CREDITS.md.
+## Every sound file's full credit (title, author, link, licence) lives in the public repo: an exported game carries
+## no .md files, so the in-game line links there instead of naming a file the player cannot open.
+const SOUND_CREDITS_URL := "https://github.com/Owen-Silva/project-colony/blob/main/game/audio/sfx/CREDITS.md"
+## The Sound page does not scroll (it fits the 720 px window), so the credits are one short summary, not a name
+## list: CC BY authors by name (their licence asks for it; past this many characters the rest become "N more CC BY
+## creators"), every CC0 author counted per site.
 const SOUND_CREDITS_MAX := 360
 
-## The Sound page's credits line, built from the generated SfxIndex.CREDITS ([{author, license}], sorted), styled
-## like MUSIC_CREDITS: "Sounds: A, B (CC BY 4.0) · C, D (CC0) · titles and links: game/audio/sfx/CREDITS.md".
+## The Sound page's credits line from the generated SfxIndex.CREDITS ([{author, license, site}], sorted), e.g.
+## "Sound effects: Kenney (kenney.nl) and 32 Freesound.org creators, all CC0. Full list: <SOUND_CREDITS_URL>".
 static func sound_credits_text(credits: Array = SfxIndex.CREDITS) -> String:
-	var by := {}                                  # licence -> Array of author names, in CREDITS order
+	if credits.is_empty():
+		return ""
+	var named: Array = []                         # "Author (CC BY 4.0)": a CC BY licence asks for the name
+	var sites := {}                               # site -> Array of the CC0 authors there
 	for c in credits:
 		var lic := String(c.get("license", ""))
-		if not by.has(lic):
-			by[lic] = []
-		(by[lic] as Array).append(String(c.get("author", "")))
-	if by.is_empty():
-		return ""
-	var lics: Array = by.keys()
-	lics.sort()                                   # "CC BY x" before "CC0": the credits the licence asks for first
-	var keep: int = (by.get("CC0", []) as Array).size()
-	var text := _sound_credits_line(by, lics, keep)
+		var author := String(c.get("author", ""))
+		if lic.begins_with("CC BY"):
+			named.append("%s (%s)" % [author, lic])
+		else:
+			var site := String(c.get("site", ""))
+			if not sites.has(site):
+				sites[site] = []
+			(sites[site] as Array).append(author)
+	var groups: Array = []                        # one-author sites by name, then "N <Site> creators", most first
+	var counted: Array = []
+	for site: String in sites:
+		var names: Array = sites[site]
+		if names.size() == 1:
+			var one := String(names[0])
+			groups.append(one if site == "" or one.contains(site) else "%s (%s)" % [one, site])
+		else:
+			counted.append([names.size(), site])
+	groups.sort()
+	counted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or (a[0] == b[0] and String(a[1]) < String(b[1])))
+	for n: Array in counted:
+		var site := String(n[1])
+		groups.append("%d %s creators" % [n[0], site.substr(0, 1).to_upper() + site.substr(1) if site != "" else "other"])
+	var keep := named.size()
+	var text := _sound_credits_line(named, groups, keep)
 	while text.length() > SOUND_CREDITS_MAX and keep > 1:
 		keep -= 1
-		text = _sound_credits_line(by, lics, keep)
+		text = _sound_credits_line(named, groups, keep)
 	return text
 
-## One credits line naming the first `keep` CC0 authors (the rest become "N more").
-static func _sound_credits_line(by: Dictionary, lics: Array, keep: int) -> String:
-	var parts := PackedStringArray()
-	for lic: String in lics:
-		var names := PackedStringArray(by[lic])
-		if lic == "CC0" and keep < names.size():
-			var more := names.size() - keep
-			names = names.slice(0, keep)
-			names.append("%d more" % more)
-		parts.append(", ".join(names) + " (" + lic + ")")
-	return "Sounds: " + " · ".join(parts) + " · titles and links: game/audio/sfx/CREDITS.md"
+## "A and B" / "A, B and C".
+static func _and_join(items: Array) -> String:
+	if items.size() <= 1:
+		return "" if items.is_empty() else String(items[0])
+	return ", ".join(PackedStringArray(items.slice(0, items.size() - 1))) + " and " + String(items[-1])
+
+## One credits line naming the first `keep` CC BY authors (the rest become "N more CC BY creators").
+static func _sound_credits_line(named: Array, groups: Array, keep: int) -> String:
+	var by: Array = named.slice(0, keep)
+	if keep < named.size():
+		by.append("%d more CC BY creators" % (named.size() - keep))
+	var body := ""
+	if by.is_empty():
+		body = _and_join(groups) + ", all CC0"
+	elif groups.is_empty():
+		body = _and_join(by)
+	else:
+		body = _and_join(by) + "; CC0: " + _and_join(groups)
+	return "Sound effects: " + body + ". Full list: " + SOUND_CREDITS_URL
 
 func _build_sound_page(m: Control) -> void:
 	sound_page = VBoxContainer.new()

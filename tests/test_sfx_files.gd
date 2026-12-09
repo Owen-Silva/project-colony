@@ -103,7 +103,8 @@ func test_sfx_credits(t) -> void:
 		t.check(String(c.get("author", "")) != "", "a credit with no author: %s" % c)
 		t.check(lic == "CC0" or lic.begins_with("CC BY"), "credit %s has licence %s (CC0 or CC BY only)" % [c, lic])
 	var text := OptionsPanel.sound_credits_text()
-	t.check(text.begins_with("Sounds: ") and text.length() <= OptionsPanel.SOUND_CREDITS_MAX, "credits line: %s" % text)
+	t.check(text.begins_with("Sound effects: ") and text.ends_with(". Full list: " + OptionsPanel.SOUND_CREDITS_URL)
+			and text.length() <= OptionsPanel.SOUND_CREDITS_MAX, "credits line: %s" % text)
 	var missing := ""
 	for ch in text:
 		if not PixelFont.GLYPHS.has(ch) and not PixelFont.EXTRA.has(ch) and not missing.contains(ch):
@@ -112,13 +113,26 @@ func test_sfx_credits(t) -> void:
 	for c: Dictionary in SfxIndex.CREDITS:
 		if String(c.get("license", "")) != "CC0":
 			t.check(text.contains(String(c.get("author", ""))), "credits line drops CC BY author %s" % c)
-	# a long list: every CC BY name stays, CC0 names past the limit fold into "N more"
-	var many: Array = [{"author": "Ann", "license": "CC BY 4.0"}, {"author": "Bo", "license": "CC BY 3.0"}]
-	for i in 60:
-		many.append({"author": "Someone%02d" % i, "license": "CC0"})
-	var cut := OptionsPanel.sound_credits_text(many)
-	t.check(cut.length() <= OptionsPanel.SOUND_CREDITS_MAX and cut.contains("Ann (CC BY 4.0)") and cut.contains("Bo (CC BY 3.0)")
-			and cut.contains(" more (CC0)") and cut.contains("Someone00"), "long credits line: %s" % cut)
+	# all CC0: one-author sites by name, the rest counted per site
+	var url := ". Full list: " + OptionsPanel.SOUND_CREDITS_URL
+	var cc0: Array = [{"author": "Kenney (kenney.nl)", "license": "CC0", "site": "kenney.nl"}]
+	for i in 32:
+		cc0.append({"author": "Someone%02d" % i, "license": "CC0", "site": "freesound.org"})
+	var line := OptionsPanel.sound_credits_text(cc0)
+	t.check(line == "Sound effects: Kenney (kenney.nl) and 32 Freesound.org creators, all CC0" + url, "CC0 credits line: %s" % line)
+	# CC BY authors by name, before the CC0 summary
+	var mixed: Array = [{"author": "Ann", "license": "CC BY 4.0", "site": "freesound.org"},
+			{"author": "Bo", "license": "CC BY 3.0", "site": "opengameart.org"}]
+	line = OptionsPanel.sound_credits_text(mixed + cc0)
+	t.check(line == "Sound effects: Ann (CC BY 4.0) and Bo (CC BY 3.0); CC0: Kenney (kenney.nl) and 32 Freesound.org creators" + url,
+			"mixed credits line: %s" % line)
+	# many CC BY names: past the limit the rest fold into "N more CC BY creators" (all in the linked list)
+	var lots: Array = []
+	for i in 40:
+		lots.append({"author": "Author%02d" % i, "license": "CC BY 4.0", "site": "freesound.org"})
+	line = OptionsPanel.sound_credits_text(lots)
+	t.check(line.length() <= OptionsPanel.SOUND_CREDITS_MAX and line.contains("Author00 (CC BY 4.0)")
+			and line.contains(" more CC BY creators") and line.ends_with(url), "long credits line: %s" % line)
 	t.check(OptionsPanel.sound_credits_text([]) == "", "no credits should mean no line")
 
 func scene_test_sfx_sound_page_credits(t) -> void:
