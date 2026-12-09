@@ -933,7 +933,7 @@ static func _ds_oasis(seed: int) -> Image:
 			var t := Px.noise(x, y, seed + 3, 16.0, N) * 0.75 + Px.noise(x, y, seed + 4, 8.0, N) * 0.25
 			turf[y * N + x] = t
 			if t > 0.62 or (t > 0.56 and Px.bayer(x, y) < (t - 0.56) / 0.06):
-				im.set_pixel(x, y, g[1] if Px.noise(x, y, seed + 5, 6.0, N) < 0.55 else g[2])
+				im.set_pixel(x, y, g[1] if Px.noise(x, y, seed + 5, 6.0, N) < 0.4 else g[2])
 	# wet seeps: dark hollows in the bare sand
 	Terrain._scatter(im, seed + 6, 8, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
 		if turf[posmod(y, N) * N + posmod(x, N)] > 0.5:
@@ -941,7 +941,7 @@ static func _ds_oasis(seed: int) -> Image:
 		Terrain._wput(m, x, y, o[0]); Terrain._wput(m, x + 1, y, o[0])
 		Terrain._wput(m, x + (h % 2) * 3 - 1, y, o[1]); Terrain._wput(m, x, y - 1, o[1]))
 	# grass clumps: packed in the patches, lone ones between
-	Terrain._scatter(im, seed + 7, 4, 0.9, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 7, 5, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
 		if turf[posmod(y, N) * N + posmod(x, N)] < 0.48 and h % 9 != 0:
 			return
 		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[3])
@@ -1700,7 +1700,7 @@ static func _desert() -> Dictionary:
 				o.append(["tuft/%d" % (h % 4), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
 	return {"id": "desert", "title": "Desert", "tag": "start planet", "grounds": g, "water": "~", "mountain": "M",
 		"shallow": DS_WATER[3], "cliff": "desert_cliff", "cliff_top": SANDSTONE[4],
-		"nomirror": ["desert_cliff", "cliff", "farmland"], "map": Hub.rows(m), "objects": o}
+		"nomirror": ["desert_cliff", "desert_dune", "cliff", "farmland"], "map": Hub.rows(m), "objects": o}
 
 # #####################################################################################################
 # END DESERT
