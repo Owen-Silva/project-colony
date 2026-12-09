@@ -30,6 +30,7 @@ func _initialize() -> void:
 		s.step()
 		if s.tick % 64 == 0:
 			s.events.clear()
+			s.event_to.clear()   # (Sim.event: the parallel recipient list)
 	print("COST played seed %d, %d game min in %d ms: day %d pop %d buildings %d" % [sd, minutes, Time.get_ticks_msec() - t0,
 		s.day, s.colony.population(), s.colony.buildings.size()])
 	# Hash cost (best and worst of 20).

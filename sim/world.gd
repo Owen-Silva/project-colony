@@ -2,7 +2,8 @@ extends RefCounted
 ## The sim's view of the planet: generated chunks, cached on demand, plus the world-change
 ## layer: player/colony edits (felled trees, mined rock, farmland, cleared footprints) are diffs
 ## over the generated terrain. A save stores seed + diffs; cached chunks have diffs applied.
-## Building footprints also block movement through `blocked` (rebuilt from the colony on load).
+## Building footprints also block movement through `blocked` (rebuilt from the colonies on load).
+## MP-CORE: every colony of the world shares `blocked`, the id counter `next_id` and the building change log.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -15,7 +16,14 @@ var gen_count := 0        # chunks generated (debug)
 var last_gen_usec := 0    # time of the most recent generation (debug/bench)
 var _diff := {}           # tile key -> terrain id (only where it differs from generation)
 var _diff_by_chunk := {}  # chunk key -> {tile key: true}, to re-apply after a chunk regenerates
-var blocked := {}         # tile key -> building id (footprints are impassable)
+var blocked := {}         # tile key -> building id of any colony (footprints are impassable)
+var next_id := 1          # MP-CORE: building and colonist ids, one counter for every colony (Colony.next_id is it)
+## MP-CORE (perf5's change log, moved here from Colony so each colony's `_reach_memo` sees every colony's buildings
+## come and go; derived, never saved): the building changes, oldest first, each [x, y, w, h, added, local, crate,
+## logger pid] (`Colony._note_change`; `crate` is relative to the logging colony); `chg_base` = the change number of
+## chg[0]. A colony's memo entries are stamped with `chg_base + chg.size()`.
+var chg: Array = []      # never reassigned: every colony's `_chg` is this object (Colony._note_change trims in place)
+var chg_base := 0         # written only by Colony._set_chg_base (it sets every colony's `_chg_base` mirror too)
 var edit_ver := {}        # perf5 (derived, never saved): chunk key -> set_tile calls in that chunk (Colony._gather_cands)
 var load_ver := 0         # perf5 (derived): bumped when diffs_from_array replaces every edit (a load)
 var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)

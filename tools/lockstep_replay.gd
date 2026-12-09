@@ -89,6 +89,7 @@ func _initialize() -> void:
 				last_dbg = v
 		if s.tick % 64 == 0:
 			s.events.clear()
+			s.event_to.clear()   # (Sim.event: the parallel recipient list)
 			Pathfind.fail_log.clear()
 		var at_cp: bool = s.tick % every == 0 or (s.tick >= dense[0] and s.tick <= dense[1] and s.tick % dense[2] == 0)
 		if at_cp:

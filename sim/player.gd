@@ -1,0 +1,256 @@
+extends RefCounted
+## Multiplayer stage 2 (lane MP-CORE, net/MP_CONTRACT.md section 1): one player's seat in the shared world.
+## `sim.players[pid]`, index == pid, never reordered or reused. Shared world state (terrain, clock, weather,
+## creatures, army, civs, RNG, the queue) stays on Sim. In single player there is exactly one Player (pid 0).
+const Hero = preload("res://sim/hero.gd")
+const Orders = preload("res://sim/orders.gd")
+const Defs = preload("res://sim/defs.gd")
+const CD = preload("res://sim/civs/civ_defs.gd")
+
+const MAX := 6               # players per world
+## Player colours (index = Player.color). The sim never reads them; views and the names page do.
+const COLORS := [Color(0.90, 0.70, 0.25), Color(0.30, 0.55, 0.95), Color(0.90, 0.30, 0.25),
+	Color(0.35, 0.75, 0.35), Color(0.65, 0.40, 0.85), Color(0.25, 0.80, 0.80)]
+const FACTION_BASE := 16     # army faction of pid >= 1 = FACTION_BASE + pid - 1 (pid 0 keeps Faction.PLAYER = 0)
+const CIV_BASE := 1000       # a player's virtual civ id = CIV_BASE + pid (plan 1.4)
+
+var pid: int = 0
+var name := ""               # username ("" in single player)
+var civ := ""                # civilization name
+var color: int = 0           # index into COLORS
+var joined: int = 0          # tick the player landed (0 = the founder)
+var present := true          # online: the hero is in the world
+var defeated := false        # Hard: the colony is lost (was sim.game_over)
+var hero = Hero.new()
+var colony = null            # sim/colony.gd (colony.pid == pid)
+var explore = null           # sim/explore.gd
+var orders = Orders.new()    # sim/orders.gd (== colony.orders)
+var trade = null             # sim/trade.gd or null
+var families = null          # sim/families.gd or null (== colony.families)
+
+func _init(p_pid: int = 0) -> void:
+	pid = p_pid
+	color = posmod(p_pid, COLORS.size())
+
+func home() -> Vector2i:
+	return colony.home if colony != null else Vector2i.ZERO
+
+## Army faction of a player (ArmyDefs.Faction.PLAYER = 0 for pid 0).
+static func faction_of(p: int) -> int:
+	return 0 if p == 0 else FACTION_BASE + p - 1
+
+static func civ_id_of(p: int) -> int:
+	return CIV_BASE + p
+
+## The pid behind a virtual civ id, or -1 (an AI civ).
+static func pid_of_civ(id: int) -> int:
+	return id - CIV_BASE if id >= CIV_BASE and id < CIV_BASE + MAX else -1
+
+# --- Landing for a player who joins a running world (plan section 4, lane MP-CORE-L) ------------------
+const LAND_RING_MIN := 300       # tiles (Chebyshev, wrapped) from the nearest other player's home ...
+const LAND_RING_MAX := 600       # ... to this (40-80 s on foot: neighbours, not roommates)
+const LAND_RING_WIDEN := 200     # nothing passes: the ring's outer edge moves out this far ...
+const LAND_WIDEN_MAX := 4        # ... at most this many times
+const LAND_PLAYER_GAP := 250     # hard floor: tiles from every other player's home
+const LAND_RING_STEP := 100      # candidate rings at 300, 400, ... (a widening adds only its new rings)
+const LAND_ANGLES := 24          # candidates per ring round each home, in fixed clockwise order
+const LAND_CAP_BUCKET := 50      # capital-distance preference in buckets of this many tiles (then the ring's middle)
+const LAND_SITE_R := 8           # a site test searches this square radius round the candidate (find_landing's tests)
+const LAND_TESTS_FIRST := 4      # site tests (the expensive part: ~2-15 ms each, chunk generation included) on the
+const LAND_TESTS_WIDEN := 2      # first ring, on each widening's new rings, and on the partial fallback: <= 15 per
+const LAND_TESTS_PARTIAL := 3    # call (typical worlds pass on the first or second)
+const LAND_FLOODS_MAX := 4       # open-land floods per site test (each failed one rules out a whole pocket)
+
+## A fair landing tile for player `p` joining a running world (plan section 4, MP_CONTRACT `pick_landing`).
+## Candidates sit on square rings (Chebyshev distance) round every other player's home, clockwise from a start
+## offset drawn from a local RNG seeded by (seed, p). Cheap filters first: latitude, nearest other home inside the
+## ring, every AI territory and settlement at least LANDING_CLEAR + its radius away. Survivors are ranked by how
+## close their nearest AI capital distance is to player 0's at landing (LAND_CAP_BUCKET buckets), then by distance
+## to the ring's middle, then generation order; the best ones get find_landing's tests (clear 3x3, forest within
+## reach, open land) in a small square round the candidate, and the first tile that passes and still keeps the
+## hard rules wins. Nothing passes: the ring widens (LAND_WIDEN_MAX times), then the best partial site (AI
+## clearance relaxed; then a clear 3x3 that failed only the forest or open-land test). (-1, -1) only if no
+## tested site has even a clear 3x3 keeping the player rules (or there are no other players). Reads sim.players,
+## world, civs and seed only; never sim.rng, never sim state (world chunks it reads get generated into the world's
+## cache, as any read does). Calls Sim's own landing tests (_clear3, _forest_sat, _sat_count, _open_land).
+## Fixed iteration order everywhere. Measured 8-46 ms cold on 7 seeds x 5 joins; worst case 15 site tests.
+static func pick_landing(sim, p: int) -> Vector2i:
+	var homes: Array = []          # Vector2i, every other player with a colony, pid order
+	var roads: Array = []          # their colonies' road dictionaries (lookups only)
+	for q in sim.players.size():
+		var pl = sim.players[q]
+		if q == p or pl == null or pl.colony == null:
+			continue
+		homes.append(pl.colony.home)
+		roads.append(pl.colony.roads)
+	if homes.is_empty():
+		return Vector2i(-1, -1)
+	var ai := PackedInt32Array()   # x, y, clearance triples: every AI territory and settlement site
+	var caps := PackedInt32Array() # x, y pairs: every AI capital
+	_land_ai(sim.civs, ai, caps)
+	var cap0 := -1                 # player 0's distance to the nearest AI capital at their landing
+	if p != 0 and sim.players.size() > 0 and sim.players[0] != null and sim.players[0].colony != null:
+		cap0 = _land_near(sim.players[0].colony.home.x, sim.players[0].colony.home.y, caps, 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = (int(sim.seed) * 2654435761 + (p + 1) * 40503 + 0x51ed27) & 0x7fffffffffff
+	var off := rng.randi_range(0, 999)          # per-mille start offset along each ring
+	var lat0: int = CD.LAT_MARGIN
+	var lat1: int = Defs.WORLD_H - CD.LAT_MARGIN
+	var partial: Array = []        # [shortfall, cap key, mid key, idx, x, y]: kept every player rule, not the AI one
+	var clear_best := Vector2i(-1, -1)   # first clear 3x3 met (best order) that failed only forest / open land
+	var idx := 0
+	var r_from := LAND_RING_MIN
+	for w in LAND_WIDEN_MAX + 1:
+		var r_hi := LAND_RING_MAX + w * LAND_RING_WIDEN
+		var mid := (LAND_RING_MIN + r_hi) / 2
+		var cands: Array = []      # [cap key, mid key, idx, x, y]
+		for hi in homes.size():
+			var h: Vector2i = homes[hi]
+			for r in range(r_from, r_hi + 1, LAND_RING_STEP):
+				for i in LAND_ANGLES:
+					var t := ((i * 1000 + off) * 8 * r) / (LAND_ANGLES * 1000)
+					var d := _land_square(t, r)
+					var x := posmod(h.x + d.x, Defs.WORLD_W)
+					var y := h.y + d.y
+					idx += 1
+					if y < lat0 or y >= lat1:
+						continue
+					var dn := _land_near_v(x, y, homes)
+					if dn < LAND_RING_MIN or dn > r_hi:
+						continue
+					var ck := 0 if cap0 < 0 or caps.is_empty() else absi(_land_near(x, y, caps, 2) - cap0) / LAND_CAP_BUCKET
+					var short := _land_short(x, y, ai)
+					if short > 0:
+						partial.append([short, ck, absi(dn - mid), idx, x, y])
+						continue
+					cands.append([ck, absi(dn - mid), idx, x, y])
+		r_from = r_hi + LAND_RING_STEP
+		cands.sort_custom(_land_before)
+		var n := 0
+		for c: Array in cands:
+			if n >= (LAND_TESTS_FIRST if w == 0 else LAND_TESTS_WIDEN):
+				break
+			n += 1
+			var got := _land_site(sim, int(c[3]), int(c[4]))
+			var spot: Vector2i = got[0]
+			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads):
+				return spot
+			var cl: Vector2i = got[1]
+			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+				clear_best = cl
+	# Best partial site: the AI clearance relaxed (smallest shortfall first), still every player rule and the tests.
+	partial.sort_custom(_land_before)
+	for k in mini(partial.size(), LAND_TESTS_PARTIAL):
+		var c: Array = partial[k]
+		var got := _land_site(sim, int(c[4]), int(c[5]))
+		var spot: Vector2i = got[0]
+		if spot.x >= 0 and _land_players_ok(spot, homes, roads):
+			return spot
+		var cl: Vector2i = got[1]
+		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+			clear_best = cl
+	return clear_best
+
+## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
+## (integer only: the same tile on every machine).
+static func _land_square(t: int, r: int) -> Vector2i:
+	var s := t / (2 * r)
+	var u := t % (2 * r)
+	match s:
+		0: return Vector2i(r, -r + u)
+		1: return Vector2i(r - u, r)
+		2: return Vector2i(-r, r - u)
+		_: return Vector2i(-r + u, -r)
+
+## Lexicographic order on the leading int keys (the last unique key, idx, makes it a total order).
+static func _land_before(a: Array, b: Array) -> bool:
+	for k in a.size():
+		if int(a[k]) != int(b[k]):
+			return int(a[k]) < int(b[k])
+	return false
+
+## Every AI territory and settlement site with its clearance (LANDING_CLEAR + radius, as civ_gen.place keeps it
+## from the first landing), and every capital. Civ id order, then each civ's settlement list (saved order).
+static func _land_ai(cv, ai: PackedInt32Array, caps: PackedInt32Array) -> void:
+	if cv == null:
+		return
+	for id in cv.civ_ids():
+		var c: Dictionary = cv.civs[id]
+		var tr: Array = c.territory
+		ai.append_array([int(tr[0]), int(tr[1]), CD.LANDING_CLEAR + int(tr[2])])
+		for sid in c.settlements:
+			var s = cv.sets.get(int(sid))
+			if s != null:
+				ai.append_array([int(s.x), int(s.y), CD.LANDING_CLEAR + int(s.r)])
+		var cap = cv.sets.get(int(c.capital))
+		if cap != null:
+			caps.append_array([int(cap.x), int(cap.y)])
+
+## Chebyshev distance (wrapped) from (x, y) to the nearest point of a flat x, y[, ...] list with `stride`; -1 if empty.
+static func _land_near(x: int, y: int, pts: PackedInt32Array, stride: int) -> int:
+	var best := -1
+	for i in range(0, pts.size(), stride):
+		var d := maxi(absi(Defs.wrap_dx(x, pts[i])), absi(y - pts[i + 1]))
+		if best < 0 or d < best:
+			best = d
+	return best
+
+static func _land_near_v(x: int, y: int, homes: Array) -> int:
+	var best := 1 << 30
+	for h: Vector2i in homes:
+		best = mini(best, maxi(absi(Defs.wrap_dx(x, h.x)), absi(y - h.y)))
+	return best
+
+## Tiles the AI clearance is short by at (x, y) (<= 0: clear of every territory and settlement).
+static func _land_short(x: int, y: int, ai: PackedInt32Array) -> int:
+	var short := -(1 << 30)
+	for i in range(0, ai.size(), 3):
+		var d := maxi(absi(Defs.wrap_dx(x, ai[i])), absi(y - ai[i + 1]))
+		short = maxi(short, ai[i + 2] - d)
+	return short
+
+## LAND_PLAYER_GAP from every other player's home, and its 3x3 on none of their roads (buildings are
+## impassable, so find_landing's clear 3x3 already keeps off them).
+static func _land_players_ok(t: Vector2i, homes: Array, roads: Array) -> bool:
+	if _land_near_v(t.x, t.y, homes) < LAND_PLAYER_GAP:
+		return false
+	for rd: Dictionary in roads:
+		if rd.is_empty():
+			continue
+		for oy in range(-1, 2):
+			for ox in range(-1, 2):
+				if rd.has(Defs.tkey(t.x + ox, t.y + oy)):
+					return false
+	return true
+
+## find_landing's tests round (cx, cy), bounded to LAND_SITE_R: square rings outward, the same per-tile tests in
+## the same order (clear 3x3, LANDING_FOREST_MIN forest within reach, open land; failed pockets skipped). The
+## forest table is built only once a clear 3x3 turns up (water and mountains cost no table), and only as big as
+## the counts need (same counts as find_landing's larger table). At most LAND_FLOODS_MAX floods.
+## Returns [the passing tile or (-1, -1), the first clear 3x3 seen or (-1, -1)].
+static func _land_site(sim, cx: int, cy: int) -> Array:
+	var rad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
+	var box := LAND_SITE_R + rad
+	var floods := 0
+	var sat = null
+	var bad := {}
+	var first := Vector2i(-1, -1)
+	for r in LAND_SITE_R + 1:
+		for oy in range(-r, r + 1):
+			var ox := -r
+			while ox <= r:
+				var x := posmod(cx + ox, Defs.WORLD_W)
+				var y := cy + oy
+				if not bad.has(Defs.tkey(x, y)) and sim._clear3(x, y):
+					if first.x < 0:
+						first = Vector2i(x, y)
+					if sat == null:
+						sat = sim._forest_sat(cx, cy, box)
+					if sim._sat_count(sat, box, ox, oy, rad) >= Defs.LANDING_FOREST_MIN:
+						if floods >= LAND_FLOODS_MAX:
+							return [Vector2i(-1, -1), first]
+						floods += 1
+						if sim._open_land(x, y, bad):
+							return [Vector2i(x, y), first]
+				ox += 1 if r == 0 or absi(oy) == r else 2 * r
+	return [Vector2i(-1, -1), first]
