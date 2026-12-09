@@ -1,0 +1,1168 @@
+extends RefCounted
+## DRY BIOMES for the biome style sample: SAVANNA and DESERT (both "start planet").
+## Sample only: the game never loads this; biomes_sample.gd (the hub) calls build() and panels().
+## House style as plants.gd / characters.gd: chunky clumps and cylinders lit from the top-left, 3-4 cel
+## tones per material, warm highlights and cool shadows, ONE INK outline per sprite (Plants._finish or
+## Characters._ink), overlapping parts split by 1 px seams. Leaf clumps, trunks, shadows and outlines
+## reuse plants.gd; creature layering reuses characters.gd (_layer_on seams, _shade_blob, _ink).
+## Swaying sprites (acacia/*, palm/*, tuft/*) keep Plants.SWAY_M clear px left and right.
+## Origins: every sprite = foot centre on the ground line; "<name>.shadow" shares the origin.
+## Grounds (64x64, tileable): savanna_grass, savanna_earth, savanna_bed (dry riverbed), savanna_ash
+##   (burnt grass), desert_dune, desert_pan (cracked hardpan), desert_mesa (plateau top), desert_cliff
+##   (the mesa's wall layer: horizontal strata).
+## Sprites: bio/savanna/ acacia/0-1, termite, ironstone, tuft/0-2, zebra/graze, zebra/idle, fire (anim);
+##   bio/desert/ palm/0-1, cactus/0-2, copper, camel/graze, camel/idle, scorpion (anim).
+## The desert's mesa is the panel's "mountain" char: desert_mesa on top, desert_cliff as its wall layer,
+## SANDSTONE[4] as the lit cliff lip (the terrain shader draws the face on south edges).
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const Hub = preload("res://game/art/recipes/biomes_sample.gd")
+const Terrain = preload("res://game/art/recipes/terrain.gd")
+const Plants = preload("res://game/art/recipes/plants.gd")
+const Ch = preload("res://game/art/recipes/characters.gd")
+
+const N := 64
+const TILE := 32
+const CLEAR := Color(0, 0, 0, 0)
+
+# --- New ramps (a later lane moves these into palette.gd) ---
+# Savanna
+const SAVANNA_GRASS := [Color("#4d4630"), Color("#83723a"), Color("#b79a45"), Color("#dbbd62"), Color("#f2df98")]
+const RED_EARTH := [Color("#55283a"), Color("#87403b"), Color("#b25f44"), Color("#d48a5c"), Color("#ecb680")]
+const DRY_MUD := [Color("#43323d"), Color("#6a4f4d"), Color("#927259"), Color("#b6966f"), Color("#d6bb8c")]
+const ASH := [Color("#231d2b"), Color("#383040"), Color("#524852"), Color("#706360")]
+const ACACIA_LEAF := [Color("#22363a"), Color("#344f3d"), Color("#527040"), Color("#7f9445"), Color("#b6b860")]
+const ACACIA_HI := [Color("#527040"), Color("#7f9445"), Color("#b6b860"), Color("#e4dc8c")]
+const IRONSTONE := [Color("#2b1c2c"), Color("#4a2833"), Color("#723a37"), Color("#9c5640"), Color("#c47f55")]
+const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fbf5e8")]
+const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
+# Desert
+const DUNE := [Color("#8a4f4c"), Color("#bd7350"), Color("#dc9a62"), Color("#f0c07e"), Color("#fbe2a8")]
+const DUNE_LEE := Color("#cc8658")   # soft ripple shadow, between DUNE[1] and DUNE[2]
+const HARDPAN :=[Color("#7d5a5c"), Color("#ad8574"), Color("#d2ae8e"), Color("#ecd3ad")]
+const SANDSTONE := [Color("#3d2338"), Color("#6c3442"), Color("#9a4c46"), Color("#c47252"), Color("#e39d6b")]
+const CACTUS := [Color("#1d3540"), Color("#27584e"), Color("#387c58"), Color("#5ca263"), Color("#9ecb7a")]
+const PALM_BARK := [Color("#33232f"), Color("#553a3c"), Color("#7d5a4a"), Color("#a37f5f"), Color("#c7a67c")]
+const DATE := [Color("#4e1f2e"), Color("#8a3434"), Color("#c25a35"), Color("#e8914a")]
+const CAMEL := [Color("#43293a"), Color("#6e4a45"), Color("#98735a"), Color("#bf9a74"), Color("#e0c39a")]
+const CHITIN_DRY := [Color("#24182a"), Color("#3e2834"), Color("#633d3a"), Color("#8f5a44")]
+const MALACHITE := [Color("#1e4a4c"), Color("#2f8c7e"), Color("#5cc4a0"), Color("#a6ecc4")]
+
+const FPS := 6.0
+
+static func build(s, seed: int) -> void:
+	s.add_ground("savanna_grass", _gold_grass(seed + 1))
+	s.add_ground("savanna_earth", _red_earth(seed + 2))
+	s.add_ground("savanna_bed", _cracked(seed + 3, DRY_MUD, 8, 0.35))
+	s.add_ground("savanna_ash", _ash(seed + 4))
+	s.add_ground("desert_dune", _dune(seed + 5))
+	s.add_ground("desert_pan", _cracked(seed + 6, HARDPAN, 7, 0.4))
+	s.add_ground("desert_mesa", _mesa(seed + 7))
+	s.add_ground("desert_cliff", _strata(seed + 8))
+	# --- savanna ---
+	for v in 2:
+		var t := _acacia(v, seed + 100 + v)
+		s.add("bio/savanna/acacia/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		s.add("bio/savanna/acacia/%d.shadow" % v, sh["img"], sh["origin"])
+	var tm := _termite(seed + 120)
+	s.add("bio/savanna/termite", tm["img"], tm["origin"])
+	var tsh := Plants._shadow_sprite(12.0, 4.0, 3.0, 0.0)
+	s.add("bio/savanna/termite.shadow", tsh["img"], tsh["origin"])
+	var ir := _deposit(seed + 130, IRONSTONE, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]])
+	s.add("bio/savanna/ironstone", ir["img"], ir["origin"])
+	for v in 3:
+		var tf := _dry_tuft(v)
+		s.add("bio/savanna/tuft/%d" % v, tf["img"], tf["origin"])
+	var fr: Array = []
+	for i in 4:
+		fr.append(_zebra_frame({"down": true, "chew": i % 2, "tail": [0, -1, -2, -1][i]}))
+	s.add_anim("bio/savanna/zebra/graze", fr, FPS, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_zebra_frame({"ear": 1 if i == 2 else 0, "tail": [0, 0, -1, 0][i], "blink": i == 3}))
+	s.add_anim("bio/savanna/zebra/idle", fr, FPS, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_fire_frame(i))
+	s.add_anim("bio/savanna/fire", fr, 8.0, true, F_ORIGIN)
+	# --- desert ---
+	for v in 2:
+		var t := _palm(v, seed + 200 + v)
+		s.add("bio/desert/palm/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		s.add("bio/desert/palm/%d.shadow" % v, sh["img"], sh["origin"])
+	for v in 2:
+		var cs := _saguaro(v, seed + 210 + v)
+		s.add("bio/desert/cactus/%d" % v, cs["img"], cs["origin"])
+		var sh := Plants._shadow_sprite(7.0, 3.0, 3.0, 0.0)
+		s.add("bio/desert/cactus/%d.shadow" % v, sh["img"], sh["origin"])
+	var pp := _prickly(seed + 220)
+	s.add("bio/desert/cactus/2", pp["img"], pp["origin"])
+	var psh := Plants._shadow_sprite(12.0, 3.5, 3.0, 0.0)
+	s.add("bio/desert/cactus/2.shadow", psh["img"], psh["origin"])
+	var cu := _deposit(seed + 230, SANDSTONE, MALACHITE)
+	s.add("bio/desert/copper", cu["img"], cu["origin"])
+	for nm in ["bio/savanna/ironstone", "bio/desert/copper"]:
+		var sh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
+		s.add(nm + ".shadow", sh["img"], sh["origin"])
+	fr = []
+	for i in 4:
+		fr.append(_camel_frame({"down": true, "chew": i % 2, "tail": [0, -1, 0, 1][i]}))
+	s.add_anim("bio/desert/camel/graze", fr, FPS, true, C_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_camel_frame({"ear": 1 if i == 1 else 0, "blink": i == 3, "tail": [0, 0, 1, 0][i]}))
+	s.add_anim("bio/desert/camel/idle", fr, FPS, true, C_ORIGIN)
+	fr = []
+	for i in 2:
+		fr.append(_scorpion_frame(i))
+	s.add_anim("bio/desert/scorpion", fr, 3.0, true, S_ORIGIN)
+
+# =====================================================================================================
+# Grounds (64x64 tileable; Terrain._base / _scatter / _wput)
+# =====================================================================================================
+
+static func _gold_grass(seed: int) -> Image:
+	var g := SAVANNA_GRASS
+	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.16, 0.5, 0.86], 10.0)
+	# bare red soil showing through here and there
+	Terrain._scatter(im, seed + 9, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, RED_EARTH[3]); Terrain._wput(m, x + 1, y, RED_EARTH[2])
+		Terrain._wput(m, x + 2, y, RED_EARTH[2]); Terrain._wput(m, x + 1, y + 1, RED_EARTH[1]))
+	# dry blade clumps: three upright blades, sunlit tips, a shaded foot
+	Terrain._scatter(im, seed + 4, 5, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var tip: Color = g[4] if h % 3 == 0 else g[3]
+		Terrain._wput(m, x, y, tip); Terrain._wput(m, x + 2, y + 1, g[3])
+		Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x, y + 2, g[2])
+		Terrain._wput(m, x + 1, y + 2, g[2]); Terrain._wput(m, x + 2, y + 2, g[2])
+		Terrain._wput(m, x, y + 3, g[1]); Terrain._wput(m, x + 1, y + 3, g[1]); Terrain._wput(m, x + 2, y + 3, g[1]))
+	# pale seed heads
+	Terrain._scatter(im, seed, 11, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y - 1, g[4]); Terrain._wput(m, x, y + 1, g[2]))
+	return im
+
+static func _red_earth(seed: int) -> Image:
+	var e := RED_EARTH
+	var im := Terrain._base(seed, [e[1], e[2], e[2], e[3]], [0.1, 0.55, 0.82], 10.0)
+	# pebbles: lit top-left, shaded bottom-right
+	Terrain._scatter(im, seed, 7, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, e[4] if h % 4 == 0 else e[3]); Terrain._wput(m, x + 1, y, e[3])
+		Terrain._wput(m, x, y + 1, e[1]); Terrain._wput(m, x + 1, y + 1, e[0]))
+	Terrain._scatter(im, seed + 5, 5, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, e[1]))
+	# stray dry blades blown in from the grass
+	Terrain._scatter(im, seed + 7, 13, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, SAVANNA_GRASS[3]); Terrain._wput(m, x, y + 1, SAVANNA_GRASS[2])
+		Terrain._wput(m, x + 1, y + 1, SAVANNA_GRASS[1]))
+	return im
+
+## Sun-baked clay: flat plates split by a thin tileable Voronoi crack network (n x n cells per 64 px).
+## Cracks are 1 px in tone 0 and break off here and there (so it never reads as paving); the plate edge
+## just below a crack curls up and catches the light. Grit specks on the plates.
+static func _cracked(seed: int, r: Array, n: int, jit: float) -> Image:
+	var im := Px.img(N, N)
+	var top := 3                                   # lit lip tone; cracks use tone 1 (low contrast)
+	var cs := float(N) / n
+	var pts: Array[Vector2] = []
+	for j in n:
+		for i in n:
+			pts.append(Vector2((i + 0.5 + (Px.rand01(i, j, seed) - 0.5) * 2.0 * jit) * cs,
+				(j + 0.5 + (Px.rand01(i, j, seed + 1) - 0.5) * 2.0 * jit) * cs))
+	var crack := PackedByteArray()
+	crack.resize(N * N)
+	for y in N:
+		for x in N:
+			im.set_pixel(x, y, r[2] if Px.noise(x, y, seed + 7, 16.0, N) < 0.72 else r[3])
+			var ci := floori(x / cs)
+			var cj := floori(y / cs)
+			var d1 := 1e9
+			var d2 := 1e9
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var ii := ci + di
+					var jj := cj + dj
+					var wi := posmod(ii, n)
+					var wj := posmod(jj, n)
+					var p: Vector2 = pts[wj * n + wi] + Vector2((ii - wi) / n * N, (jj - wj) / n * N)
+					var d := p.distance_to(Vector2(x + 0.5, y + 0.5))
+					if d < d1:
+						d2 = d1
+						d1 = d
+					elif d < d2:
+						d2 = d
+			if d2 - d1 < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.36:
+				crack[y * N + x] = 1
+				im.set_pixel(x, y, r[1])
+	for y in N:
+		for x in N:
+			if crack[y * N + x] == 0 and crack[posmod(y - 1, N) * N + x] == 1 and Px.rand01(x, y, seed + 4) < 0.6:
+				im.set_pixel(x, y, r[top])
+	Terrain._scatter(im, seed + 5, 6, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		if crack[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, r[1] if h % 3 else r[top]))
+	return im
+
+static func _ash(seed: int) -> Image:
+	var a := ASH
+	var im := Terrain._base(seed, [a[1], a[2], a[2], a[1]], [0.3, 0.6, 0.85], 9.0)
+	# charred stubble, grey ash flecks, a few live embers
+	Terrain._scatter(im, seed + 3, 5, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, a[0]); Terrain._wput(m, x, y + 1, a[0]); Terrain._wput(m, x + 1, y + 1, a[3]))
+	Terrain._scatter(im, seed + 4, 7, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, a[3]); Terrain._wput(m, x + 1, y, a[3]))
+	Terrain._scatter(im, seed + 6, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, P.FIRE[2]); Terrain._wput(m, x + 1, y, P.FIRE[1]))
+	return im
+
+static func _dune(seed: int) -> Image:
+	var d := DUNE
+	var im := Px.img(N, N)
+	# broad sunlit and shaded swells; wind ripples on them: wavy crests 8 px apart (lit lip over a
+	# shaded lee), fading out in drifting patches
+	for y in N:
+		for x in N:
+			var ph := y + 2.0 * sin(TAU * x / 32.0) + 1.2 * sin(TAU * x * 3.0 / 64.0 + 1.3)
+			# broad calm swells running with the ripples: a sunlit face over open sand (32 px period)
+			var sw := sin(TAU * (ph + 3.0 * sin(TAU * x / 64.0)) / 32.0) + (Px.noise(x, y, seed, 10.0, N) - 0.5) * 0.9
+			var lit := sw > 0.7
+			im.set_pixel(x, y, d[3] if lit else d[2])
+			# a few long soft ripples (16 px apart, close tones), only in drifting patches
+			if lit or Px.noise(x, y, seed + 5, 16.0, N) < 0.55:
+				continue
+			var k := posmod(floori(ph), 16)
+			if k == 0:
+				im.set_pixel(x, y, d[3])
+			elif k == 1:
+				im.set_pixel(x, y, DUNE_LEE)
+	# rare grains and sun glints
+	Terrain._scatter(im, seed + 7, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, DUNE_LEE if h % 3 else d[4]))
+	return im
+
+## Mesa top: sun-bleached sandstone slabs, wavy bedding ledges (lit lip over a shaded step), short
+## slab cracks, loose rocks and the odd tuft of dry grass.
+static func _mesa(seed: int) -> Image:
+	var s := SANDSTONE
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
+			var c: Color = s[3]
+			# a few long bedding ledges (lit lip over one shaded row), only where the slab is exposed
+			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
+				c = s[4]
+			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
+				c = s[2]
+			im.set_pixel(x, y, c)
+	# short slab cracks (as terrain.gd's rock), sparse
+	Terrain._scatter(im, seed + 4, 16, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 3 + h % 3
+		for i in ln:
+			var oy := i / 2 if h % 2 else -i / 2
+			Terrain._wput(m, x + i, y + oy, s[2]); Terrain._wput(m, x + i, y + oy + 1, s[4]))
+	Terrain._scatter(im, seed, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[4]); Terrain._wput(m, x + 2, y, s[3])
+		Terrain._wput(m, x, y + 1, s[2]); Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[1])
+		Terrain._wput(m, x + 1, y + 2, s[0]))
+	return im
+
+## Mesa wall: horizontal sandstone strata (lit top lip, shaded undercut), block joints, dark
+## desert-varnish streaks running down from a few lips.
+static func _strata(seed: int) -> Image:
+	var s := SANDSTONE
+	var im := Px.img(N, N)
+	var starts := [0, 7, 12, 21, 25, 33, 39, 48, 53]    # band tops (64 px period)
+	var tones := [3, 2, 4, 2, 3, 1, 3, 2, 3]
+	var nb := starts.size()
+	for x in N:
+		# each band edge wobbles a little along x (tileable), so the strata read as rock, not brick
+		var edge: Array[int] = []
+		for b in nb:
+			edge.append(int(starts[b]) + roundi((Px.noise(x, b * 7, seed, 9.0, N) - 0.5) * 3.0))
+		for y in N:
+			var b := nb - 1
+			var y0: int = edge[nb - 1] - N
+			for k in range(nb - 1, -1, -1):
+				if y >= edge[k]:
+					b = k
+					y0 = edge[k]
+					break
+			var y1: int = edge[b + 1] if b + 1 < nb else edge[0] + (N if y >= edge[nb - 1] else 0)
+			var ly := y - y0
+			var bh := y1 - y0
+			var t: int = tones[b]
+			var c: Color = s[t]
+			if Px.rand01(x, y, seed) > 0.94:
+				c = s[clampi(t + (1 if Px.hash3(x, y, seed) % 2 else -1), 1, 4)]
+			if ly == 0:
+				c = s[mini(t + 1, 4)] if Px.rand01(x, b, seed + 1) > 0.15 else s[t]
+			elif ly == bh - 1:
+				c = s[0]
+			elif ly == bh - 2 and bh > 4:
+				c = s[maxi(t - 1, 1)]
+			im.set_pixel(x, y, c)
+	# a few long fractures across several bands (dark groove, its right wall lit)
+	for k in 4:
+		var fx := Px.hash3(k, 3, seed) % N
+		var fy := Px.hash3(k, 4, seed) % N
+		var ln := 14 + Px.hash3(k, 5, seed) % 18
+		for i in ln:
+			var x := posmod(fx + (i / 7 if k % 2 else -i / 9), N)
+			var y := posmod(fy + i, N)
+			im.set_pixel(x, y, s[0])
+			im.set_pixel(posmod(x + 1, N), y, s[4] if i % 5 else s[3])
+	# desert varnish: dark streaks hanging from a few lips
+	for k in 6:
+		var x := Px.hash3(k, 7, seed) % N
+		var ys := Px.hash3(k, 8, seed) % N
+		var ln := 6 + Px.hash3(k, 9, seed) % 14
+		for i in ln:
+			var y := posmod(ys + i, N)
+			var c := im.get_pixel(x, y)
+			if c != s[0]:
+				im.set_pixel(x, y, s[1] if i < ln - 2 else s[2])
+	return im
+
+# =====================================================================================================
+# Shared sprite helpers
+# =====================================================================================================
+
+## Faceted rock (as Plants._rock) in any 5-tone ramp.
+static func _frock(im: Image, cx: float, gy: float, rx: float, ry: float, sd: int, ramp: Array) -> void:
+	var layer := Px.img(im.get_width(), im.get_height())
+	var cy := gy - ry * 0.8
+	var l := Px.LIGHT.normalized()
+	var base := [[0.0, -0.62], [-0.55, -0.28], [0.5, -0.34], [-0.78, 0.32], [0.02, 0.22], [0.72, 0.3], [-0.3, 0.78], [0.38, 0.8]]
+	var seeds: Array[Vector2] = []
+	var tones: Array[float] = []
+	for i in base.size():
+		var sp := Vector2(base[i][0] + (Px.rand01(sd, i, 1) - 0.5) * 0.3, base[i][1] + (Px.rand01(sd, i, 2) - 0.5) * 0.3)
+		seeds.append(sp)
+		var n := Vector3(sp.x, sp.y * 1.1, sqrt(maxf(0.08, 1.0 - sp.length_squared())) + 0.2).normalized()
+		tones.append(clampf((n.dot(l) + 0.2) / 1.1, 0.0, 0.999) * 4.0 + 0.5)
+	for y in range(maxi(floori(cy - ry) - 2, 0), mini(int(gy) + 1, layer.get_height())):
+		for x in range(maxi(floori(cx - rx) - 2, 0), mini(ceili(cx + rx) + 2, layer.get_width())):
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var a := atan2(ny, nx)
+			var rr := 1.0 - 0.16 * Px.noise(cos(a) * 2.2 + 9.0, sin(a) * 2.2 + 9.0, sd, 1.0)
+			if nx * nx + ny * ny > rr * rr or y + 0.5 > gy:
+				continue
+			var p := Vector2(nx, ny)
+			var best := 0
+			var bd := 1e9
+			for i in seeds.size():
+				var d := p.distance_squared_to(seeds[i])
+				if d < bd:
+					bd = d
+					best = i
+			var t: float = tones[best]
+			if gy - (y + 0.5) < 2.0:
+				t -= 1.0
+			layer.set_pixel(x, y, ramp[clampi(floori(t), 0, 4)])
+	Px.edge_light(layer, ramp[4], CLEAR)
+	Ch._layer_on(im, layer, ramp[0])
+
+## Thick quadratic-Bezier tube a -> b (control k), radius r0 -> r1, painted flat.
+static func _tube(L: Image, a: Vector2, k: Vector2, b: Vector2, r0: float, r1: float, c: Color) -> void:
+	var n := maxi(int((a.distance_to(k) + k.distance_to(b)) * 2.0), 4)
+	for i in n + 1:
+		var t := float(i) / n
+		var p := a.lerp(k, t).lerp(k.lerp(b, t), t)
+		var r := lerpf(r0, r1, t)
+		Px.ellipse(L, p.x, p.y, r, r, c)
+
+## Cel-shade every opaque pixel of a layer as one pseudo-sphere (as Characters._shade_blob); pixels
+## where stripe(x, y) is true take the zebra stripe tone (lit or shaded variant).
+static func _striped(im: Image, cx: float, cy: float, rx: float, ry: float, ramp: Array, lo: int, hi: int,
+		stripe: Callable) -> void:
+	var r := im.get_used_rect()
+	var l := Px.LIGHT.normalized()
+	var steps := hi - lo + 1
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if im.get_pixel(x, y).a < 0.5:
+				continue
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var r2 := minf(nx * nx + ny * ny, 1.0)
+			var n := Vector3(nx, ny, sqrt(1.0 - r2) + 0.35).normalized()
+			var s := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999)
+			var i := clampi(lo + int(s * steps), lo, hi)
+			if stripe.is_valid() and stripe.call(x, y):
+				im.set_pixel(x, y, ZEBRA_STRIPE[1] if i >= 2 else ZEBRA_STRIPE[0])
+			else:
+				im.set_pixel(x, y, ramp[i])
+
+# =====================================================================================================
+# Savanna sprites
+# =====================================================================================================
+
+## Flat-topped acacia: a Y-forked trunk holding two flat foliage pads (the upper one smaller and set
+## back), each with a cut-flat shaded underside and sunlit clusters along its top.
+static func _acacia(v: int, sd: int) -> Dictionary:
+	var W := 124
+	var H := 100
+	var c := Px.img(W, H)
+	var cx := 62.0
+	var gy := 94
+	var hw := 42.0 - v * 6.0
+	var cy := 32.0 + v * 4.0
+	var dir := 1.0 if v == 0 else -1.0
+	var fx := cx + 3.0 * dir
+	var fy := float(gy - 30 + v * 2)
+	var B := Px.img(W, H)
+	var f := Vector2(fx, fy)
+	_limb(B, f, Vector2(cx - hw * 0.5 * dir, cy + 1.0), 5.0, 3.0)
+	_limb(B, f, Vector2(cx + hw * 0.44 * dir, cy + 1.0), 5.0, 3.0)
+	_limb(B, f.lerp(Vector2(cx + hw * 0.44 * dir, cy), 0.35), Vector2(cx + hw * 0.08 * dir, cy - 1.0), 3.0, 2.0)
+	_limb(B, f.lerp(Vector2(cx - hw * 0.5 * dir, cy), 0.55), Vector2(cx - hw * 0.2 * dir, cy - 9.0), 3.0, 2.0)
+	_shade_limbs(B, int(cy) + 7)
+	Px.paste(c, B, 0, 0)
+	Plants._trunk(c, cx, int(fy), gy, 6.0, 9.0, fx - cx, sd, 0)
+	_pad(c, cx - hw * 0.16 * dir, cy - 10.0, hw * 0.52, 6.0, 3, sd + 10, 0.6, dir, v == 1)
+	_pad(c, cx, cy, hw, 7.5, 5, sd + 20, -0.1, dir, v == 1)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 0.95, hw * 0.3, hw * 0.3]
+	return t
+
+static func _limb(B: Image, a: Vector2, b: Vector2, w0: float, w1: float) -> void:
+	var n := maxi(int(a.distance_to(b) * 2.0), 2)
+	for i in n + 1:
+		var t := float(i) / n
+		var p := a.lerp(b, t)
+		var r := lerpf(w0, w1, t) * 0.5
+		Px.ellipse(B, p.x, p.y, r, r, P.BARK[2])
+
+## Bark shading for limbs drawn flat: lit left/top rim, shaded right/bottom rim, grooves; rows above
+## shade_to sit in the crown's shade (one tone darker).
+static func _shade_limbs(B: Image, shade_to: int) -> void:
+	var src := B.duplicate() as Image
+	var r := src.get_used_rect()
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if src.get_pixel(x, y).a < 0.5:
+				continue
+			var i := 2
+			if Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x, y - 1) < 0.5:
+				i = 3
+			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5:
+				i = 1
+			elif Px.rand01(x, y / 3, 5) < 0.15:
+				i = 1
+			if y < shade_to:
+				i -= 1
+			B.set_pixel(x, y, P.BARK[clampi(i, 0, 3)])
+
+## One flat foliage pad: n leaf clumps in a slightly domed row, underside cut flat and shaded,
+## sunlit clusters on top. Laid onto `c` with a dark leaf seam.
+static func _pad(c: Image, cx: float, cy: float, hw: float, ry: float, n: int, sd: int, bias: float,
+		dir: float, bloom: bool) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var ramp := ACACIA_LEAF
+	var rx := hw / n * 1.35 + 2.0
+	var ks: Array = []
+	for i in n:
+		var u := (float(i) / (n - 1) - 0.5) * 2.0 * dir
+		var kx := cx + u * (hw - rx * 0.8) + (Px.rand01(sd, i, 1) - 0.5) * 3.0
+		var ky := cy - (1.0 - u * u) * ry * 0.35 + (Px.rand01(sd, i, 2) - 0.5) * 2.0
+		ks.append(Vector2(kx, ky))
+		Plants._clump(L, kx, ky, rx + 1.0, ry + 1.0, ramp, 0.0, sd + i, ramp[1], true, 6.0)
+		Plants._clump(L, kx, ky, rx, ry, ramp, bias, sd + i, CLEAR, false, 6.0)
+	# flat underside: cut below the base line, then a dark band
+	var yb := int(cy + ry * 0.45)
+	for x in L.get_width():
+		for y in range(yb + 1, mini(int(cy + ry) + 3, L.get_height())):
+			L.set_pixel(x, y, CLEAR)
+		for y in range(yb, int(cy - ry) - 4, -1):
+			if L.get_pixel(x, y).a > 0.5:
+				L.set_pixel(x, y, ramp[0])
+				if L.get_pixel(x, y - 1).a > 0.5:
+					L.set_pixel(x, y - 1, ramp[1])
+				break
+	# sunlit leaf clusters along the top
+	for i in ks.size():
+		var k: Vector2 = ks[i]
+		var mx := k.x - rx * 0.3 + (Px.rand01(sd, i, 7) - 0.5) * 4.0
+		var my := k.y - ry * 0.45
+		Plants._clump(L, mx + 1.0, my + 1.0, 4.0, 2.6, ramp, 0.0, sd, ramp[2], true, 4.0)
+		Plants._clump(L, mx, my, 4.0, 2.6, ACACIA_HI, 0.4, sd + i + 9, CLEAR, false, 4.0, 0.0)
+		if bloom:
+			for j in 2:
+				var bx := int(k.x + (Px.rand01(sd, i, j + 20) - 0.5) * rx * 1.4)
+				var by := int(k.y - ry * 0.6 + Px.rand01(sd, j, i + 30) * ry * 0.6)
+				if L.get_pixel(bx, by).a > 0.5:
+					L.set_pixel(bx, by, P.FLOWER[0])
+					L.set_pixel(bx + 1, by, P.WHEAT[3])
+					L.set_pixel(bx, by + 1, P.WHEAT[2])
+	Ch._layer_on(c, L, ramp[0])
+
+## One termite spire: a lumpy cone of red earth, lit left, with mud ledges and rain runnels.
+static func _spire(L: Image, ax: float, top: float, gy: int, hwb: float, sd: int) -> void:
+	var e := RED_EARTH
+	for y in range(int(top), gy + 1):
+		var t := (y - top) / (gy - top)
+		var hw := lerpf(2.4, hwb, pow(t, 0.7)) + (Px.noise(3, y, sd, 3.0) - 0.5) * 1.4
+		var xc := ax + (Px.noise(7, y, sd, 9.0) - 0.5) * 1.6
+		for x in range(floori(xc - hw), ceili(xc + hw)):
+			var u := (x + 0.5 - xc) / hw
+			var s := 0.62 - u * 0.5 + (0.3 if y < top + 3 else 0.0)
+			var i := clampi(int(s * 4.0), 1, 4)
+			# irregular mud courses: a lit lip over a shaded step every 5-9 rows
+			var lip := Px.hash3(y, 0, sd) % 6 == 0
+			var step := Px.hash3(y - 1, 0, sd) % 6 == 0
+			if lip and u < 0.7:
+				i = mini(i + 1, 4)
+			elif step:
+				i = maxi(i - 1, 1)
+			elif Px.rand01(x, y / 4, sd) < 0.14:
+				i = maxi(i - 1, 1)
+			Px.put(L, x, y, e[i])
+
+static func _termite(sd: int) -> Dictionary:
+	var c := Px.img(44, 56)
+	var gy := 50
+	var e := RED_EARTH
+	var L := Px.img(44, 56)
+	_spire(L, 29.5, 26.0, gy, 6.0, sd + 1)          # back spire (right)
+	Ch._layer_on(c, L, e[0])
+	L = Px.img(44, 56)
+	_spire(L, 21.0, 8.0, gy, 10.5, sd)              # the main tower
+	# ventilation holes
+	for hp in [[18, 22], [22, 31], [17, 38]]:
+		Px.rect(L, hp[0], hp[1], 2, 2, P.INK_SOFT)
+		Px.put(L, hp[0], hp[1] + 2, e[3])
+	Ch._layer_on(c, L, e[0])
+	L = Px.img(44, 56)
+	_spire(L, 12.5, 33.0, gy, 5.0, sd + 2)          # small front spire (left)
+	Ch._layer_on(c, L, e[0])
+	# rubble skirt at the foot
+	L = Px.img(44, 56)
+	Px.shaded_ellipse(L, 21.0, gy - 1.5, 15.0, 3.5, e, 1, 4)
+	Px.shaded_ellipse(L, 32.0, gy - 1.0, 3.0, 2.2, e, 1, 4)
+	Ch._layer_on(c, L, e[0])
+	return Plants._finish(c, Vector2i(21, gy), 0)
+
+## Two or three faceted rocks with chunky ore nuggets (lit top-left px, dark bottom-right) and a glint.
+static func _deposit(sd: int, ramp: Array, ore: Array) -> Dictionary:
+	var c := Px.img(44, 34)
+	var cx := 22.0
+	var gy := 28
+	_frock(c, cx + 8.0, gy, 6.5, 5.5, sd + 50, ramp)
+	_frock(c, cx - 2.0, gy - 1, 10.5, 9.0, sd, ramp)
+	_frock(c, cx - 11.5, gy, 4.5, 3.5, sd + 60, ramp)
+	var spots := [[-6, -13], [0, -10], [-8, -6], [3, -16], [9, -6], [-2, -5]]
+	for sp in spots:
+		var x := int(cx) + int(sp[0])
+		var y := gy + int(sp[1])
+		Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
+		Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
+		Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
+	Px.tint(c, int(cx) + 4, gy - 16, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Tall dry tufts: blades leaning in the wind, pale seed heads (h tip, l lit, m mid, d shade).
+const DRY_TUFTS := [
+	["....h......", "....l..h...", "..h.l..l...", "..l.lh.l.h.", ".hl.ll.lml.", ".l.mlm.lm..", "l.mlmmlmm.l",
+		"lmlmmmmmmml", "lmmmmmmmmmd", "dmmmmmmmmmd"],
+	["...h...", ".h.l.h.", ".l.l.l.", "hlmlmlm", "lmlmmmd", "dmmmmmd"],
+	["h.....h..", "l..h..l..", "lm.l.hl.h", ".mlm.lmlm", "lmlmmmmml", "dmmmmmmmd"],
+]
+
+static func _dry_tuft(v: int) -> Dictionary:
+	var c := Px.img(20, 16)
+	var rows: Array = DRY_TUFTS[v]
+	var w: int = (rows[0] as String).length()
+	var gy := 13
+	var g := SAVANNA_GRASS
+	Plants._stamp(c, 10 - w / 2, gy - rows.size() + 1, rows, {"h": g[4], "l": g[3], "m": g[2], "d": g[1]})
+	return Plants._finish(c, Vector2i(10, gy), Plants.SWAY_M)
+
+# --- Zebra (40x34 cell, faces right, origin = between the hooves) ------------------------------------
+
+const ZW := 40
+const ZH := 34
+const Z_ORIGIN := Vector2i(19, 31)
+
+static func _zleg(im: Image, x: int, near: bool) -> void:
+	var L := Px.img(ZW, ZH)
+	for y in range(19, 31):
+		for i in 2:
+			var c: Color = (ZEBRA[3] if i == 0 else ZEBRA[2]) if near else ZEBRA[1]
+			if posmod(y, 3) == 0 and y < 29:
+				c = ZEBRA_STRIPE[1] if near else ZEBRA_STRIPE[0]
+			if y == 30:
+				c = ZEBRA_STRIPE[0]
+			L.set_pixel(x + i, y, c)
+	Ch._layer_on(im, L)
+
+static func _zebra_frame(q: Dictionary) -> Image:
+	var im := Px.img(ZW, ZH)
+	var down: bool = q.get("down", false)
+	var tail: int = q.get("tail", 0)
+	_zleg(im, 11, false)
+	_zleg(im, 23, false)
+	# tail behind the rump
+	var L := Px.img(ZW, ZH)
+	Ch._seg(L, Vector2(9, 14), Vector2(7 + tail, 21), ZEBRA[1])
+	Px.rect(L, 6 + tail, 21, 2, 3, ZEBRA_STRIPE[0])
+	Ch._layer_on(im, L)
+	# body: barrel + rump + shoulder, striped (vertical on the barrel, sweeping back on the rump)
+	L = Px.img(ZW, ZH)
+	Px.ellipse(L, 18.0, 16.5, 9.5, 5.5, ZEBRA[2])
+	Px.ellipse(L, 11.5, 15.5, 4.5, 5.0, ZEBRA[2])
+	Px.ellipse(L, 24.0, 16.0, 4.5, 5.5, ZEBRA[2])
+	_striped(L, 17.0, 14.0, 12.0, 8.0, ZEBRA, 0, 3, func(x: int, y: int) -> bool:
+		if y >= 20:
+			return false
+		if x < 13:
+			return posmod(floori(y + (13 - x) * 0.7), 5) < 2
+		return posmod(floori(x + (y - 15) * 0.45), 5) < 2)
+	Ch._layer_on(im, L)
+	_zleg(im, 13, true)
+	_zleg(im, 25, true)
+	# neck (stripes run across it) and the striped mane on its crest
+	L = Px.img(ZW, ZH)
+	var a := Vector2(24.0, 14.5)
+	var k := Vector2(29.0, 20.0) if down else Vector2(28.0, 10.5)
+	var b := Vector2(31.0, 25.0) if down else Vector2(31.0, 6.5)
+	_tube(L, a, k, b, 4.0, 2.6, ZEBRA[2])
+	var ax := (b - a).normalized()
+	_striped(L, 26.0, 11.0, 7.0, 9.0, ZEBRA, 0, 3, func(x: int, y: int) -> bool:
+		return posmod(floori(x * ax.x + y * ax.y), 4) < 2)
+	Ch._layer_on(im, L)
+	L = Px.img(ZW, ZH)
+	var nrm := Vector2(ax.y, -ax.x) if ax.y > 0.0 else Vector2(-ax.y, ax.x)
+	if nrm.y > 0.0:
+		nrm = -nrm
+	for i in 9:
+		var p := a.lerp(k, i / 8.0).lerp(k.lerp(b, i / 8.0), i / 8.0) + nrm * 3.2
+		Px.rect(L, roundi(p.x), roundi(p.y), 1, 2, ZEBRA_STRIPE[0] if i % 2 == 0 else ZEBRA[3])
+	Ch._layer_on(im, L)
+	# head: pale face, dark muzzle, ears, eye
+	L = Px.img(ZW, ZH)
+	var hc := Vector2(31.5, 25.5) if down else Vector2(32.0, 7.5)
+	var mz := Vector2(33.0, 28.5) if down else Vector2(35.0, 9.5)
+	Px.shaded_ellipse(L, hc.x, hc.y, 3.4, 3.0, ZEBRA, 1, 3, false, 0.6)
+	Px.shaded_ellipse(L, mz.x, mz.y, 2.3, 2.0, ZEBRA_STRIPE, 0, 1, false, 0.6)
+	var chew: int = q.get("chew", 0)
+	if down and chew == 1:
+		Px.put(L, roundi(mz.x) + 2, roundi(mz.y) + 1, SAVANNA_GRASS[3])
+	var ear: int = q.get("ear", 0)
+	var ex := roundi(hc.x) - 2
+	var ey := roundi(hc.y) - 3
+	if down:
+		Px.rect(L, ex - 1, ey, 2, 2, ZEBRA[2])
+		Px.put(L, ex - 2, ey, ZEBRA_STRIPE[0])
+	else:
+		Px.rect(L, ex, ey - 2 - ear, 2, 3, ZEBRA[2])
+		Px.put(L, ex, ey - 2 - ear, ZEBRA_STRIPE[0])
+	Px.rect(L, roundi(hc.x) - 2, roundi(hc.y) - 1, 1, 2, ZEBRA_STRIPE[1])
+	if q.get("blink", false):
+		Px.rect(L, roundi(hc.x) + 1, roundi(hc.y), 2, 1, ZEBRA_STRIPE[0])
+	else:
+		Px.put(L, roundi(hc.x) + 1, roundi(hc.y) - 1, P.INK)
+		Px.put(L, roundi(hc.x) + 1, roundi(hc.y), P.INK)
+	Ch._layer_on(im, L)
+	Ch._ink(im)
+	return im
+
+# --- Grass fire (20x28, 4 frames, origin = base centre) ----------------------------------------------
+
+const F_ORIGIN := Vector2i(11, 25)
+
+static func _fire_frame(f: int) -> Image:
+	var im := Px.img(22, 28)
+	var base := 25
+	var tongues := [[6.5, 12.0, 3.4, 1.7], [15.5, 14.0, 3.4, 3.1], [11.0, 20.0, 4.6, 0.0]]
+	var scales := [1.0, 0.72, 0.48, 0.26]
+	for tg in tongues:
+		for li in 4:
+			var sc: float = scales[li]
+			var hh: float = tg[1] * sc * (1.0 + 0.1 * sin(f * PI * 0.5 + tg[3]))
+			for y in range(base - ceili(hh), base + 1):
+				var t := (base - y) / hh
+				var hw: float = tg[2] * sc * pow(1.0 - t, 0.6) * minf(1.0, (t + 0.3) * 2.0)
+				var sx: float = tg[0] + sin(t * 3.0 + f * PI * 0.5 + tg[3]) * 1.6 * t
+				for x in range(floori(sx - hw), ceili(sx + hw)):
+					Px.put(im, x, y, P.FIRE[1 + li])
+	for k in 3:
+		var sy := base - 18 - ((f * 3 + k * 4) % 7)
+		var sx := 6 + k * 5 + (f + k) % 3
+		Px.put(im, sx, sy, P.FIRE[3] if k % 2 == 0 else P.FIRE[2])
+	Px.outline(im, P.FIRE[0])
+	return im
+
+# =====================================================================================================
+# Desert sprites
+# =====================================================================================================
+
+# Fronds: [angle deg (0 right, -90 up), length, droop, tone bias]; back (dark) first, front last.
+const FRONDS := [
+	[-105.0, 22.0, 4.0, -1.0], [-62.0, 24.0, 7.0, -0.8], [-140.0, 25.0, 9.0, -0.7],
+	[-18.0, 31.0, 15.0, -0.3], [-168.0, 31.0, 16.0, -0.3],
+	[-84.0, 19.0, 3.0, 0.2], [18.0, 27.0, 17.0, 0.3], [160.0, 27.0, 16.0, 0.3],
+	[-36.0, 26.0, 11.0, 0.7], [-148.0, 25.0, 11.0, 0.7],
+]
+
+## Date palm: a leaning criss-cross trunk, a crown of drooping pinnate fronds, two date clusters.
+static func _palm(v: int, sd: int) -> Dictionary:
+	var W := 112
+	var H := 118
+	var c := Px.img(W, H)
+	var cx := 56.0
+	var gy := 112
+	var ht := 76.0 - v * 12.0
+	var lean := 9.0 if v == 0 else -7.0
+	var top := gy - ht
+	var T := Px.img(W, H)
+	for y in range(int(top), gy + 1):
+		var t := (gy - y) / ht
+		var xc := cx + lean * t * t
+		var hw := lerpf(4.8, 3.2, t)
+		if y > gy - 3:
+			hw += float(y - (gy - 3)) * 0.9
+		for x in range(floori(xc - hw), ceili(xc + hw)):
+			var u := (x + 0.5 - xc) / hw
+			var i := 3 if u < -0.45 else (2 if u < 0.35 else 1)
+			var dx := x - roundi(xc)
+			if posmod(dx + (gy - y), 4) == 0 or posmod(dx - (gy - y), 4) == 0:
+				i -= 1
+			Px.put(T, x, y, PALM_BARK[clampi(i, 0, 4)])
+		if posmod(gy - y, 4) == 0 and y < gy - 4:
+			var side := -1.0 if posmod((gy - y) / 4, 2) == 0 else 1.0
+			Px.put(T, roundi(xc + side * (hw + 0.5)), y, PALM_BARK[1] if side > 0 else PALM_BARK[3])
+	Px.paste(c, T, 0, 0)
+	var o := Vector2(cx + lean, top + 1.0)
+	for i in FRONDS.size():
+		var fd: Array = FRONDS[i]
+		if fd[3] >= 0.0 and i == 5:
+			# crown knot and the date clusters sit between the back and front fronds
+			var K := Px.img(W, H)
+			Px.shaded_ellipse(K, o.x, o.y + 1.0, 3.5, 3.0, PALM_BARK, 0, 3)
+			Ch._layer_on(c, K, P.LEAF[0])
+			_dates(c, o + Vector2(-4.0, 4.0), sd)
+			_dates(c, o + Vector2(3.0, 5.0), sd + 1)
+		var L := Px.img(W, H)
+		var mir := -1.0 if v == 1 else 1.0
+		var ang: float = fd[0]
+		if mir < 0.0:
+			ang = 180.0 - ang
+		_frond(L, o, ang, fd[1] * (0.92 if v == 1 else 1.0), fd[2], fd[3])
+		Ch._layer_on(c, L, P.LEAF[0])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [22.0, 7.0, 10.0]
+	return t
+
+## One pinnate frond: a curved rib with comb-notched leaflets, sky side lit, underside shaded.
+static func _frond(L: Image, o: Vector2, ang: float, ln: float, droop: float, bias: float) -> void:
+	var r := P.LEAF
+	var d := Vector2.from_angle(deg_to_rad(ang))
+	var steps := int(ln * 2.5)
+	for k in steps + 1:
+		var t := float(k) / steps
+		var p := o + d * ln * t + Vector2(0.0, droop * t * t)
+		var tg := (d * ln + Vector2(0.0, 2.0 * droop * t)).normalized()
+		var n := Vector2(-tg.y, tg.x)
+		if n.y > 0.0:
+			n = -n
+		var w := 0.8 + 3.8 * sin(PI * pow(t, 0.7))
+		var sl := ln * t
+		var s := -w
+		while s <= w:
+			var a := absf(s)
+			if a > 1.2 and posmod(floori(sl - a * 0.9), 3) == 0:
+				s += 0.5
+				continue
+			var q := p + n * s
+			var tone := 2.0 + bias
+			if a < 0.6:
+				tone = 3.3 + bias
+			elif s > 0.0:
+				tone = 3.0 + bias
+			else:
+				tone = 1.6 + bias
+			if t > 0.8:
+				tone += 0.4
+			Px.put(L, roundi(q.x), roundi(q.y), r[clampi(floori(tone), 0, 4)])
+			s += 0.5
+
+## A hanging date cluster: a stalk and a cone of 2x2 dates.
+static func _dates(c: Image, at: Vector2, sd: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var x0 := roundi(at.x)
+	var y0 := roundi(at.y)
+	Px.rect(L, x0, y0 - 2, 1, 3, P.WHEAT[2])
+	var rows := [[-3, 0, 3], [-2, 1], [0]]
+	for j in rows.size():
+		for dx in rows[j]:
+			var x: int = x0 + int(dx)
+			var y: int = y0 + 1 + j * 2
+			Px.put(L, x, y, DATE[3]); Px.put(L, x + 1, y, DATE[2])
+			Px.put(L, x, y + 1, DATE[2]); Px.put(L, x + 1, y + 1, DATE[1])
+	Ch._layer_on(c, L, DATE[0])
+
+## Capsule shading: pseudo-normal from the nearest point on the segment (vertical = lit left,
+## horizontal = lit top), ribs on vertical parts, sparse pale spines.
+static func _capsule(L: Image, a: Vector2, b: Vector2, r: float, ribs: bool) -> void:
+	var l := Px.LIGHT.normalized()
+	var x0 := floori(minf(a.x, b.x) - r) - 1
+	var x1 := ceili(maxf(a.x, b.x) + r) + 1
+	var y0 := floori(minf(a.y, b.y) - r) - 1
+	var y1 := ceili(maxf(a.y, b.y) + r) + 1
+	var ab := b - a
+	var vertical := absf(ab.x) < 0.01
+	for y in range(y0, y1 + 1):
+		for x in range(x0, x1 + 1):
+			var p := Vector2(x + 0.5, y + 0.5)
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+			var dv := (p - a.lerp(b, t)) / r
+			if dv.length_squared() > 1.0:
+				continue
+			var n := Vector3(dv.x, dv.y, sqrt(1.0 - dv.length_squared()) + 0.3).normalized()
+			var s := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999)
+			var i := 1 + int(s * 4.0)
+			if ribs and vertical and (absf(dv.x + 0.42) < 0.12 or absf(dv.x - 0.22) < 0.12):
+				i -= 1
+			var col: Color = CACTUS[clampi(i, 0, 4)]
+			if ribs and vertical and dv.y > -0.5:
+				# sparse spine tufts on the rib crests, staggered between ribs
+				if (absf(dv.x + 0.72) < 0.14 and posmod(y, 7) == 0) or (absf(dv.x - 0.5) < 0.14 and posmod(y + 3, 7) == 0):
+					col = P.CANVAS[2] if dv.x < 0.0 else CACTUS[4]
+			Px.put(L, x, y, col)
+
+## Saguaro: a ribbed column with arms (v0 two arms and a bloom, v1 one arm).
+static func _saguaro(v: int, sd: int) -> Dictionary:
+	var c := Px.img(44, 66)
+	var cx := 22.0
+	var gy := 62
+	var h := 50.0 - v * 9.0
+	var arms: Array = []
+	if v == 0:
+		arms = [[cx - 3.0, gy - 24.0, cx - 10.0, gy - 36.0], [cx + 3.0, gy - 17.0, cx + 9.0, gy - 27.0]]
+	else:
+		arms = [[cx + 3.0, gy - 21.0, cx + 9.0, gy - 31.0]]
+	for a in arms:
+		var L := Px.img(44, 66)
+		_capsule(L, Vector2(a[0], a[1]), Vector2(a[2], a[1]), 3.5, false)
+		_capsule(L, Vector2(a[2], a[1]), Vector2(a[2], a[3]), 3.5, true)
+		Ch._layer_on(c, L, CACTUS[0])
+	var M := Px.img(44, 66)
+	_capsule(M, Vector2(cx, gy - 2.0), Vector2(cx, gy - h + 5.0), 5.0, true)
+	Ch._layer_on(c, M, CACTUS[0])
+	if v == 0:
+		var ty := int(gy - h)
+		Px.rect(c, int(cx) - 1, ty, 3, 2, P.FLOWER[3])
+		Px.put(c, int(cx), ty, P.FLOWER[0])
+		Px.put(c, int(cx) + 1, ty + 1, P.FLOWER[1])
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Prickly pear: overlapping round pads with spine dots and magenta fruit on the top pads.
+static func _prickly(sd: int) -> Dictionary:
+	var c := Px.img(40, 34)
+	var gy := 30
+	var pads := [[18.0, 8.0, 4.2, 5.0], [27.0, 12.0, 4.5, 5.5], [12.0, 14.0, 4.8, 5.8],
+		[22.0, 22.0, 5.4, 6.4], [13.0, 24.0, 5.0, 5.8], [29.0, 25.0, 4.2, 4.8]]
+	for i in pads.size():
+		var pd: Array = pads[i]
+		var L := Px.img(40, 34)
+		Px.shaded_ellipse(L, pd[0], pd[1], pd[2], pd[3], CACTUS, 1, 4, false, 0.4)
+		for yy in range(int(pd[1] - pd[3]) + 2, int(pd[1] + pd[3]) - 1, 3):
+			for xx in range(int(pd[0] - pd[2]) + 2 + (yy % 2), int(pd[0] + pd[2]) - 1, 3):
+				if L.get_pixel(xx, yy).a > 0.5:
+					L.set_pixel(xx, yy, CACTUS[0])
+					if Px.hash3(xx, yy, sd) % 3 == 0:
+						Px.tint(L, xx, yy - 1, P.CANVAS[3])
+		Ch._layer_on(c, L, CACTUS[0])
+	for fp in [[16, 3], [20, 3], [26, 7], [30, 7]]:
+		var L := Px.img(40, 34)
+		Px.rect(L, fp[0], fp[1], 2, 3, P.BERRY[2])
+		Px.put(L, fp[0], fp[1], P.BERRY[3])
+		Px.put(L, fp[0] + 1, fp[1] + 2, P.BERRY[1])
+		Ch._layer_on(c, L, P.BERRY[0])
+	return Plants._finish(c, Vector2i(20, gy), 0)
+
+# --- Camel (46x42 cell, faces right, origin = between the feet) --------------------------------------
+
+const CW := 46
+const CH := 42
+const C_ORIGIN := Vector2i(21, 39)
+
+static func _cleg(im: Image, x: int, near: bool) -> void:
+	var L := Px.img(CW, CH)
+	var o := 1 if near else 0
+	for y in range(22, 39):
+		var w := 2 if (y > 30 and y < 38) else 3
+		for i in w:
+			var col: Color = CAMEL[1 + o]
+			if i == 0:
+				col = CAMEL[2 + o]
+			elif i == w - 1:
+				col = CAMEL[o]
+			if y == 38:
+				col = CAMEL[o]
+			# knee knob at 29-30; hind shins angle back from the hock
+			var sx := -1 if (x < 20 and y > 30) else 0
+			L.set_pixel(x + i + sx - (1 if w == 3 and y > 28 else 0), y, col)
+	Ch._layer_on(im, L)
+
+static func _camel_frame(q: Dictionary) -> Image:
+	var im := Px.img(CW, CH)
+	var down: bool = q.get("down", false)
+	var tail: int = q.get("tail", 0)
+	_cleg(im, 13, false)
+	_cleg(im, 27, false)
+	var L := Px.img(CW, CH)
+	Ch._seg(L, Vector2(10, 18), Vector2(9 + tail, 26), CAMEL[1])
+	Px.rect(L, 8 + tail, 26, 2, 3, P.HAIR[1])
+	Ch._layer_on(im, L)
+	# body: barrel, hump, haunch and shoulder shaded as one form
+	L = Px.img(CW, CH)
+	Px.ellipse(L, 20.0, 20.5, 10.5, 5.5, CAMEL[2])
+	Px.ellipse(L, 21.0, 23.0, 8.0, 3.5, CAMEL[2])     # round belly
+	Px.ellipse(L, 19.5, 13.5, 6.8, 6.8, CAMEL[2])     # round hump
+	Px.ellipse(L, 13.0, 21.5, 4.0, 4.8, CAMEL[2])
+	Px.ellipse(L, 28.0, 20.0, 4.0, 4.5, CAMEL[2])
+	Ch._shade_blob(L, 19.0, 16.5, 12.5, 9.5, CAMEL, 1, 4)
+	Ch._layer_on(im, L)
+	_cleg(im, 15, true)
+	_cleg(im, 29, true)
+	# neck: forward and down from the shoulder, then up to the head (or down to graze)
+	L = Px.img(CW, CH)
+	var a := Vector2(29.0, 18.5)
+	var k := Vector2(36.0, 22.0) if down else Vector2(37.5, 22.0)
+	var b := Vector2(37.0, 32.0) if down else Vector2(38.0, 11.0)
+	_tube(L, a, k, b, 4.2, 2.6, CAMEL[2])
+	Ch._shade_blob(L, 33.0, 17.0, 7.0, 10.0, CAMEL, 1, 4)
+	Ch._layer_on(im, L)
+	# head: long skull, drooping lip, small ear, heavy-lidded eye
+	L = Px.img(CW, CH)
+	var hc := Vector2(38.5, 34.5) if down else Vector2(40.0, 9.0)
+	var mz := Vector2(40.0, 37.0) if down else Vector2(43.5, 10.5)
+	Px.shaded_ellipse(L, hc.x, hc.y, 3.2 if down else 4.2, 3.2 if down else 2.6, CAMEL, 1, 4, false, 0.6)
+	Px.shaded_ellipse(L, mz.x, mz.y, 2.3, 1.9, CAMEL, 1, 3, false, 0.6)
+	var chew: int = q.get("chew", 0)
+	if down and chew == 1:
+		Px.put(L, roundi(mz.x) + 2, roundi(mz.y), P.GRASS[3])
+	var ear: int = q.get("ear", 0)
+	Px.rect(L, roundi(hc.x) - 3, roundi(hc.y) - 3 - ear, 2, 2, CAMEL[1])
+	Px.put(L, roundi(mz.x) + 1, roundi(mz.y), P.INK_SOFT)
+	if q.get("blink", false):
+		Px.rect(L, roundi(hc.x), roundi(hc.y) - 1, 2, 1, CAMEL[0])
+	else:
+		Px.put(L, roundi(hc.x), roundi(hc.y) - 1, P.INK)
+		Px.put(L, roundi(hc.x) + 1, roundi(hc.y) - 1, P.INK)
+		Px.put(L, roundi(hc.x), roundi(hc.y) - 2, CAMEL[1])
+	Ch._layer_on(im, L)
+	Ch._ink(im)
+	return im
+
+# --- Scorpion (28x22 cell, faces right) --------------------------------------------------------------
+
+const S_ORIGIN := Vector2i(13, 18)
+
+static func _scorpion_frame(f: int) -> Image:
+	var im := Px.img(28, 22)
+	var r := CHITIN_DRY
+	var L := Px.img(28, 22)
+	for k in 4:
+		var lx := 8 + k * 2
+		Ch._seg(L, Vector2(lx, 14), Vector2(lx - 2 + k, 17), r[1])
+	Ch._layer_on(im, L)
+	# tail: segments arching over the back, amber stinger
+	var lift := float(f)
+	var pts := [Vector2(6.5, 12.0), Vector2(5.0, 9.5 - lift * 0.5), Vector2(5.5, 6.5 - lift),
+		Vector2(8.0, 4.5 - lift), Vector2(11.0, 4.0 - lift)]
+	for p: Vector2 in pts:
+		L = Px.img(28, 22)
+		Px.shaded_ellipse(L, p.x, p.y, 1.8, 1.6, r, 0, 3, false, 0.6)
+		Ch._layer_on(im, L, r[0])
+	L = Px.img(28, 22)
+	Px.shaded_ellipse(L, 13.0, 5.5 - lift, 1.7, 1.6, [P.BRASS[1], P.BRASS[2], P.BRASS[3]], 0, 2, false, 0.6)
+	Px.put(L, 14, roundi(7.5 - lift), P.INK_SOFT)
+	Ch._layer_on(im, L, r[0])
+	# body: segmented abdomen + head
+	L = Px.img(28, 22)
+	Px.shaded_ellipse(L, 11.0, 13.5, 5.5, 3.2, r, 0, 3, false, 0.5)
+	for sx in [8, 10, 12, 14]:
+		for yy in range(11, 17):
+			if L.get_pixel(sx, yy).a > 0.5 and yy > 11:
+				L.set_pixel(sx, yy, r[0])
+	Ch._layer_on(im, L)
+	L = Px.img(28, 22)
+	Px.shaded_ellipse(L, 16.5, 13.8, 3.0, 2.6, r, 0, 3, false, 0.5)
+	Ch._layer_on(im, L)
+	# pincers
+	L = Px.img(28, 22)
+	Ch._seg(L, Vector2(18, 13), Vector2(21, 10 + f), r[2])
+	Ch._seg(L, Vector2(18, 15), Vector2(21, 16), r[2])
+	Px.shaded_ellipse(L, 23.0, 9.5 + f, 2.6, 1.8, r, 0, 3, false, 0.5)
+	Px.shaded_ellipse(L, 23.0, 16.0, 2.6, 1.8, r, 0, 3, false, 0.5)
+	Px.put(L, 25, 10 + f, CLEAR)
+	Px.put(L, 25, 16, CLEAR)
+	Ch._layer_on(im, L)
+	Px.put(im, 18, 12, P.BRASS[3])
+	Ch._ink(im)
+	return im
+
+# =====================================================================================================
+# Panels
+# =====================================================================================================
+
+## Procedural trees skip this area: the 2x view plus the rows below it whose crowns would hang in.
+const TREE_SKIP := Rect2i(380, 430, 270, 380)
+
+static func panels() -> Array:
+	return [_savanna(), _desert()]
+
+## Centre line (tile y) of the dry stream at column x: meanders along the bottom of the 2x view,
+## runs down to the south-west and up to the north-east outside it.
+static func _bed_y(x: int) -> float:
+	var y := 21.2 + 1.1 * sin(x * 0.6 + 0.5)
+	if x < 11:
+		y += (11 - x) * 0.55
+	elif x > 20:
+		y -= (x - 20) * 0.8
+	return y
+
+static func _savanna() -> Dictionary:
+	var g := {
+		".": ["savanna_grass", 6.0, 6.0, 5.0, SAVANNA_GRASS[0]],
+		"e": ["savanna_earth", 4.0, 3.0, 3.0, RED_EARTH[0]],
+		"m": ["savanna_bed", 2.0, 3.0, 2.0, DRY_MUD[0]],
+		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
+	}
+	var m := Hub.grid(".")
+	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
+		[27.0, 5.0, 2.0, 1.5], [21.0, 30.0, 1.8, 1.4], [3.0, 19.0, 1.6, 2.4], [17.0, 7.0, 2.0, 1.4]]
+	for i in patches.size():
+		var pt: Array = patches[i]
+		Hub.blob(m, pt[0], pt[1], pt[2], pt[3], "e", 20 + i, 0.35)
+	# dry stream: one tile wide (two where it bends), each column joined to the last; bare earth only
+	# in a few spots along its banks
+	var prev := roundi(_bed_y(0) - 0.5)
+	for x in Hub.MAP_W:
+		var yc := roundi(_bed_y(x) - 0.5)
+		for y in range(mini(prev, yc), maxi(prev, yc) + 1):
+			Hub.put(m, x, y, "m")
+		if Px.noise(x, 0, 31, 3.0) > 0.62:
+			Hub.put(m, x, yc + 1, "m")
+		for dy in [-1, 1, 2]:
+			if Hub.at(m, x, yc + dy) == "." and Px.rand01(x, yc + dy, 33) < 0.12:
+				Hub.put(m, x, yc + dy, "e")
+		prev = yc
+	# burnt corner (top-left) where a grass fire is moving through
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if x + y * 0.9 < 9.5 + Px.noise(x, y, 41, 3.0) * 3.0:
+				Hub.put(m, x, y, "b")
+	var o: Array = []
+	# --- hand-laid 2x view ---
+	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
+	o.append(Hub.obj("bio/savanna/termite", 12.95, 17.75))
+	o.append(Hub.obj("bio/savanna/ironstone", 13.9, 20.25))
+	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
+		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
+		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	# --- the rest of the map ---
+	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
+	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
+	Hub.scatter(m, "e", ["bio/savanna/ironstone"], 0.05, 53, o)
+	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
+		for j in 3:
+			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
+			var zy: float = hd[1] + [0.0, 0.6, 1.2][j]
+			o.append(Hub.obj("bio/savanna/zebra/" + ["graze", "idle", "graze"][j], zx, zy, j == 1))
+			o.append(Hub.obj("shadow/m", zx, zy))
+	# fire line on the grass side of the burn
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "." or not (Hub.at(m, x - 1, y) == "b" or Hub.at(m, x, y - 1) == "b"):
+				continue
+			var h := Px.hash3(x, y, 71)
+			o.append(["bio/savanna/fire", x * TILE + 8 + h % 8, y * TILE + 14 + (h >> 4) % 6, h % 2 == 0, false])
+			if h % 3 != 0:
+				o.append(["bio/savanna/fire", x * TILE + 22 + (h >> 7) % 6, y * TILE + 28, (h >> 3) % 2 == 0, false])
+	# dry tufts everywhere on the grass, a few on bare earth
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var ch: String = m[y][x]
+			if ch != "." and ch != "e":
+				continue
+			var h := Px.hash3(x, y, 99)
+			if Px.rand01(x, y, 7) < (0.42 if ch == "." else 0.08):
+				o.append(["bio/savanna/tuft/%d" % (h % 3), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
+	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o}
+
+static func _desert() -> Dictionary:
+	var g := {
+		".": ["desert_dune", 3.0, 5.0, 4.0, DUNE[0]],
+		"p": ["desert_pan", 2.0, 3.0, 2.0, HARDPAN[0]],
+		"g": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]],
+		"~": ["water", 0.0, 0.0, 0.0, P.WATER[0]],
+		"M": ["desert_mesa", 9.0, 4.0, 2.0, P.INK],
+	}
+	var m := Hub.grid(".")
+	# the mesa: a plateau across the top, its stepped south rim crossing the 2x view
+	for x in Hub.MAP_W:
+		var rim := 11 + int(Px.noise(x, 0, 61, 4.0) * 4.0)
+		for y in rim + 1:
+			Hub.put(m, x, y, "M")
+	Hub.stamp(m, 11, 12, [
+		"MMMMMMMMMM",
+		"MMMMMMMMMM",
+		"MMMMMMMMMM",
+		"....MMMMMM",
+		"......MMM.",
+	])
+	# a butte and lone rock pillars
+	Hub.blob(m, 25.5, 28.0, 3.0, 2.0, "M", 62, 0.25)
+	for pp in [[5, 22], [9, 27], [28, 20], [20, 33]]:
+		Hub.put(m, pp[0], pp[1], "M")
+	# hardpan flats
+	for bp in [[18.5, 18.2, 1.6, 0.9], [4.0, 18.0, 2.5, 1.6], [22.0, 24.0, 2.6, 1.6], [12.0, 31.0, 3.0, 1.8], [29.0, 32.0, 2.0, 1.5]]:
+		Hub.blob(m, bp[0], bp[1], bp[2], bp[3], "p", 70 + int(bp[0]), 0.35, ".")
+	# the oasis (in the 2x view) and a smaller one off to the south-west
+	Hub.blob(m, 13.6, 21.3, 4.1, 2.9, "g", 64, 0.3, ".p")
+	Hub.stamp(m, 11, 19, [          # hand-laid pool: stepped outline inside the 2x view, palms on its rim
+		"ggggggg",
+		"gg~~~gg",
+		"g~~~~~g",
+		"g~~~~gg",
+		"gg~~gg",
+	])
+	Hub.blob(m, 5.5, 31.0, 2.6, 2.0, "g", 66, 0.3, ".p")
+	Hub.blob(m, 5.5, 31.0, 1.4, 1.0, "~", 67, 0.2)
+	var o: Array = []
+	# --- hand-laid 2x view ---
+	o.append(Hub.obj("bio/desert/palm/0", 15.15, 19.75, false, true))
+	o.append(Hub.obj("bio/desert/palm/1", 12.55, 19.45, false, true))
+	o.append(Hub.obj("bio/desert/camel/graze", 17.25, 21.5, true))
+	o.append(Hub.obj("shadow/l", 17.3, 21.5))
+	o.append(Hub.obj("bio/desert/cactus/0", 18.75, 19.4))
+	o.append(Hub.obj("bio/desert/cactus/2", 17.0, 18.0))
+	o.append(Hub.obj("bio/desert/cactus/1", 19.3, 22.0))
+	o.append(Hub.obj("bio/desert/copper", 13.2, 16.85))
+	o.append(Hub.obj("bio/desert/scorpion", 18.55, 20.4))
+	o.append(Hub.obj("shadow/s", 18.6, 20.4))
+	# --- the rest of the map ---
+	Hub.scatter(m, ".", ["bio/desert/cactus/0", "bio/desert/cactus/1", "bio/desert/cactus/2"], 0.05, 81, o)
+	Hub.scatter(m, "p", ["bio/desert/copper"], 0.12, 82, o)
+	Hub.scatter(m, "g", ["bio/desert/palm/0", "bio/desert/palm/1"], 0.45, 83, o, true, TREE_SKIP)
+	Hub.scatter(m, ".", ["bio/desert/scorpion"], 0.008, 84, o)
+	for cm in [[24.0, 31.5, false], [25.6, 32.3, true], [8.0, 30.5, true], [27.5, 22.5, false]]:
+		o.append(Hub.obj("bio/desert/camel/" + ("idle" if cm[2] else "graze"), cm[0], cm[1], cm[2]))
+		o.append(Hub.obj("shadow/l", cm[0], cm[1]))
+	# green tufts on the oasis grass (the game's own tufts)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "g":
+				continue
+			var h := Px.hash3(x, y, 98)
+			if Px.rand01(x, y, 8) < 0.35:
+				o.append(["tuft/%d" % (h % 4), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
+	return {"id": "desert", "title": "Desert", "tag": "start planet", "grounds": g, "water": "~", "mountain": "M",
+		"cliff": "desert_cliff", "cliff_top": SANDSTONE[4], "nomirror": ["desert_cliff", "cliff", "farmland"],
+		"map": Hub.rows(m), "objects": o}
