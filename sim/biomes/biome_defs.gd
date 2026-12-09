@@ -123,9 +123,9 @@ const TERRACE_BONUS := {B.BLOSSOM: 20}   # % on slopes next to ROCK
 const COLD_GRACE := {B.DESERT: 800, B.TAIGA: 700, B.TUNDRA: 500, B.HIGHLANDS: 800, B.STEPPE: 800, B.BLOSSOM: 900}
 const COLD_DMG := {B.TUNDRA: 1500}
 
-## Deposit split per mille [iron, coal, copper] (BIO-GEN). Missing = temperate.
+## Deposit split per mille [iron, coal, copper] (BIO-GEN). Missing = temperate. Row 0 = gen 1's 55 % coal exactly.
 const DEPOSIT := [
-	[550, 450, 0], [650, 350, 0], [700, 300, 0], [350, 650, 0], [300, 700, 0], [450, 550, 0], [600, 400, 0],
+	[450, 550, 0], [650, 350, 0], [700, 300, 0], [350, 650, 0], [300, 700, 0], [450, 550, 0], [600, 400, 0],
 	[700, 300, 0], [550, 450, 0], [350, 250, 400], [600, 400, 0], [450, 550, 0], [500, 500, 0], [600, 400, 0],
 ]
 

@@ -1,6 +1,9 @@
 extends RefCounted
 ## Deterministic terrain generator. Pure function of (seed, tile x, tile y).
-## Thread-safe for concurrent generate_chunk() calls (FastNoiseLite sampling is const).
+## Thread-safe for concurrent generate_chunk() / generate_chunk2() calls (FastNoiseLite sampling is const).
+## BIO-GEN (BIOMES_CONTRACT.md section 12): gen_ver 1 = the frozen original worlds (bit-identical forever);
+## gen_ver 2 = biome worlds: one pass per chunk decides terrain and the biome byte from the integer climate
+## (sim/biomes/climate.gd). In gen 2, terrain_at / biome_at / deposit_cell keep a corner memo: main thread only.
 ##
 ## East-west wrap: noise is sampled in 3D on a cylinder whose circumference is
 ## WORLD_W tiles (angle = 2*pi*x/W, radius = W/(2*pi)). One tile = one noise unit
@@ -22,8 +25,20 @@ var _salt_dep: int
 ## sim/civs/civs.gd before any of those chunks is used, read-only after (thread-safe). Empty = no civs.
 var civ_sites := {}
 const CivClear = preload("res://sim/civs/civ_clear.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const HIGH_E := 14418                # = Climate.HIGH_E (e > 0.22 is high ground for the biome lookup)
 
-func _init(world_seed: int) -> void:
+## BIO-GEN: 1 = original worlds, 2 = biome worlds. Fixed for a world's life (saved as "gen").
+var gen_ver := 1
+## Gen 2: the home planet's Climate (null in gen 1). Loaded lazily: climate.gd preloads this script.
+var climate = null
+var _forest_thr := PackedFloat64Array()   # per biome id: moisture above this = FOREST (no row = 0.12)
+var _river_w := PackedFloat64Array()      # per biome id: |river| below this = WATER (no row = 0.018)
+var _river_s := PackedFloat64Array()      # per biome id: |river| below this = SAND (no row = 0.032)
+var _cmemo := {}                          # gen 2 tile path: corner memo (main thread only), cleared at CMEMO_MAX
+const CMEMO_MAX := 16384
+
+func _init(world_seed: int, p_gen_ver: int = 1) -> void:
 	seed = world_seed
 	_radius = float(Defs.WORLD_W) / TAU
 	_salt_cell = _mix(seed, 5)
@@ -33,6 +48,24 @@ func _init(world_seed: int) -> void:
 	_setup(_moist, 3, 1.0 / 70.0, 3)
 	_setup(_polar, 4, 1.0 / 40.0, 2)
 	_salt_dep = _mix(seed, 7)
+	gen_ver = p_gen_ver
+	if gen_ver >= 2:
+		climate = load("res://sim/biomes/climate.gd").new(seed)
+		_forest_thr.resize(Biomes.COUNT)
+		_river_w.resize(Biomes.COUNT)
+		_river_s.resize(Biomes.COUNT)
+		for b in Biomes.COUNT:
+			var dt: int = Biomes.FOREST_DT.get(b, 0)
+			var pm: int = Biomes.RIVER_PM.get(b, 1000)
+			_forest_thr[b] = 0.12 if dt == 0 else 0.12 + dt / 1000.0
+			_river_w[b] = 0.018 if pm == 1000 else 0.018 * pm / 1000.0
+			_river_s[b] = 0.032 if pm == 1000 else 0.032 * pm / 1000.0
+
+## A fresh generator for another thread: same seed, gen and settlement sites (the sites dict is shared, read-only).
+func clone():
+	var g = get_script().new(seed, gen_ver)
+	g.civ_sites = civ_sites
+	return g
 
 func _setup(n: FastNoiseLite, salt: int, freq: float, octaves: int) -> void:
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -63,6 +96,13 @@ func elevation_at_raw(x: float, y: float) -> float:
 func terrain_at(x: int, y: int) -> int:
 	if y < 0 or y >= Defs.WORLD_H:
 		return T.ICE
+	if gen_ver >= 2:
+		var t2 := _tile2(posmod(x, Defs.WORLD_W), y) >> 8
+		if not civ_sites.is_empty():   # lane civs: settlement clearings
+			var cs2 = civ_sites.get((y / Defs.CHUNK_SIZE) * Defs.WORLD_WIDTH_CHUNKS + posmod(x, Defs.WORLD_W) / Defs.CHUNK_SIZE)
+			if cs2 != null:
+				t2 = CivClear.clear_tile(t2, x, y, cs2, _salt_tile)
+		return t2
 	var a := TAU * float(posmod(x, Defs.WORLD_W)) / float(Defs.WORLD_W)
 	var px := _radius * cos(a)
 	var pz := _radius * sin(a)
@@ -75,6 +115,8 @@ func terrain_at(x: int, y: int) -> int:
 
 ## Tiles of one chunk, row-major (index = ly * CHUNK_SIZE + lx). cx wraps; cy must be in range.
 func generate_chunk(cx: int, cy: int) -> PackedByteArray:
+	if gen_ver >= 2:
+		return generate_chunk2(cx, cy)[0]
 	var n := Defs.CHUNK_SIZE
 	var out := PackedByteArray()
 	out.resize(n * n)
@@ -99,6 +141,145 @@ func generate_chunk(cx: int, cy: int) -> PackedByteArray:
 	if cs != null:
 		CivClear.clear_chunk(out, x0, y0, cs, _salt_tile)
 	return out
+
+## BIO-GEN gen 2: [terrain bytes, biome bytes] of one chunk in one pass (cx wraps; cy in range). Pure: thread-safe.
+## Per tile: e_q = int(e * 65536) (0 on polar ice); the lookup biome lb (the hotspot's inside its disc, else the
+## climate cell's plain or high-ground biome) sets the forest threshold and river widths; the biome byte equals
+## Climate.biome_chunk(wrapped cx, cy, terrain, e_q) (taken before settlement clearing). Gen 1: [generate_chunk, zeros].
+## eq_out (optional, size 1024): receives e_q per tile (tests).
+func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Array()) -> Array:
+	var n := Defs.CHUNK_SIZE
+	if gen_ver < 2:
+		var z := PackedByteArray()
+		z.resize(n * n)
+		return [generate_chunk(cx, cy), z]
+	var out := PackedByteArray()
+	out.resize(n * n)
+	var bio := PackedByteArray()
+	bio.resize(n * n)
+	var x0 := posmod(cx, Defs.WORLD_WIDTH_CHUNKS) * n
+	var y0 := cy * n
+	var pxs := PackedFloat32Array(); pxs.resize(n)
+	var pzs := PackedFloat32Array(); pzs.resize(n)
+	var polar := PackedInt32Array(); polar.resize(n)
+	var near_pole := y0 < Defs.POLAR_BAND + 64 or y0 + n > Defs.WORLD_H - Defs.POLAR_BAND - 64
+	for lx in n:
+		var a := TAU * float(x0 + lx) / float(Defs.WORLD_W)
+		pxs[lx] = _radius * cos(a)
+		pzs[lx] = _radius * sin(a)
+		polar[lx] = _polar_depth(pxs[lx], pzs[lx]) if near_pole else Defs.POLAR_BAND
+	var want_e := eq_out.size() == n * n
+	var cells: PackedByteArray = climate.cell_chunk(x0, y0)
+	var uni := cells.size() == 1
+	var cell: int = cells[0]
+	var luts: PackedByteArray = climate.luts
+	var sp: Array = climate.hotspot(x0, y0)
+	var spx := 0
+	var spy := 0
+	var spr2 := -1
+	var spb := 0
+	if not sp.is_empty():
+		spx = sp[0]
+		spy = sp[1]
+		spr2 = int(sp[2]) * int(sp[2])
+		spb = sp[3]
+		var r: int = sp[2]
+		if spx + r < x0 or spx - r > x0 + n - 1 or spy + r < y0 or spy - r > y0 + n - 1:
+			spr2 = -1   # the disc misses this chunk
+	var i := 0
+	for ly in n:
+		var y := y0 + ly
+		var fy := float(y)
+		var dy2 := (y - spy) * (y - spy)
+		for lx in n:
+			if not uni:
+				cell = cells[i]
+			var disc := spr2 >= 0 and (x0 + lx - spx) * (x0 + lx - spx) + dy2 <= spr2
+			var t: int
+			var b: int
+			if y < polar[lx] or y >= Defs.WORLD_H - polar[lx]:
+				t = T.ICE
+				b = spb if disc else luts[cell]
+				if want_e:
+					eq_out[i] = 0
+			else:
+				var px := pxs[lx]
+				var pz := pzs[lx]
+				var e := _elev.get_noise_3d(px, pz, fy)
+				var e_q := int(e * 65536.0)
+				var hi := e_q > HIGH_E
+				var lb: int = spb if disc else luts[(24 if hi else 0) + cell]
+				t = _classify2(px, pz, fy, e, lb)
+				if disc and t != T.WATER:
+					b = spb
+				else:
+					b = luts[(24 if hi else (48 if t == T.SAND else 0)) + cell]
+				t = _feature(t, x0 + lx, y)
+				if want_e:
+					eq_out[i] = e_q
+			out[i] = t
+			bio[i] = b
+			i += 1
+	var cs = civ_sites.get(cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS))   # lane civs
+	if cs != null:
+		CivClear.clear_chunk(out, x0, y0, cs, _salt_tile)
+	return [out, bio]
+
+## Gen 2 classifier below the polar test: gen 1's thresholds, shifted by the lookup biome's FOREST_DT / RIVER_PM.
+func _classify2(px: float, pz: float, fy: float, e: float, lb: int) -> int:
+	if e > 0.40:
+		return T.MOUNTAIN
+	if e < -0.36:
+		return T.WATER
+	if e < -0.31:
+		return T.SAND
+	if e < 0.30:
+		var r := absf(_river.get_noise_3d(px, pz, fy))
+		if r < _river_w[lb]:
+			return T.WATER
+		if r < _river_s[lb]:
+			return T.SAND
+	if e > 0.29:
+		return T.ROCK
+	if _moist.get_noise_3d(px, pz, fy) > _forest_thr[lb]:
+		return T.FOREST
+	return T.GRASS
+
+## Gen 2 single tile (x wrapped, 0 <= y < WORLD_H): (terrain << 8) | biome, before settlement clearing; equal to
+## generate_chunk2 there. Main thread only (corner memo).
+func _tile2(x: int, y: int) -> int:
+	if _cmemo.size() >= CMEMO_MAX:
+		_cmemo.clear()
+	var a := TAU * float(x) / float(Defs.WORLD_W)
+	var px := _radius * cos(a)
+	var pz := _radius * sin(a)
+	var cell: int = climate.cell_at(x, y, _cmemo)
+	var luts: PackedByteArray = climate.luts
+	var disc := false
+	var spb := 0
+	var sp: Array = climate.hotspot(x, y)
+	if not sp.is_empty():
+		var dx: int = x - int(sp[0])
+		var dy: int = y - int(sp[1])
+		disc = dx * dx + dy * dy <= int(sp[2]) * int(sp[2])
+		spb = sp[3]
+	var near_pole := y < Defs.POLAR_BAND + 64 or y >= Defs.WORLD_H - Defs.POLAR_BAND - 64
+	var pd := _polar_depth(px, pz) if near_pole else Defs.POLAR_BAND
+	if y < pd or y >= Defs.WORLD_H - pd:
+		return (T.ICE << 8) | (spb if disc else luts[cell])
+	var fy := float(y)
+	var e := _elev.get_noise_3d(px, pz, fy)
+	var hi := int(e * 65536.0) > HIGH_E
+	var lb: int = spb if disc else luts[(24 if hi else 0) + cell]
+	var t := _classify2(px, pz, fy, e, lb)
+	var b: int = spb if disc and t != T.WATER else luts[(24 if hi else (48 if t == T.SAND else 0)) + cell]
+	return (_feature(t, x, y) << 8) | b
+
+## Biome id at a tile (x wraps; y clamped into the map). Gen 1: 0 (TEMPERATE). Gen 2: main thread only.
+func biome_at(x: int, y: int) -> int:
+	if gen_ver < 2:
+		return 0
+	return _tile2(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1)) & 255
 
 ## Generated features on grass/forest: berry bushes and boulders, mostly in patches.
 ## Patches live on an 8x8-tile cell grid (WORLD_W is a multiple of 8, so cells wrap cleanly).
@@ -189,6 +370,12 @@ func deposit_cell(ccx: int, ccy: int) -> Dictionary:
 	else:
 		return {}
 	var kind: int = Defs.Deposit.COAL if (h / 10000) % 100 < 55 else Defs.Deposit.IRON
+	if gen_ver >= 2:   # BIO-GEN: the centre tile's biome splits iron / coal (Biomes.DEPOSIT; copper waits for BIO-VOLC)
+		var bd: int = biome_at(cx, cy)
+		if bd < Biomes.DEPOSIT.size():
+			var row: Array = Biomes.DEPOSIT[bd]
+			var w: int = int(row[0]) + int(row[1])
+			kind = Defs.Deposit.COAL if ((h / 10000) % 100) * w < int(row[1]) * 100 else Defs.Deposit.IRON
 	var r := 2 + (h / 1000000) % 2
 	var tiles: Array[Vector2i] = []
 	for dy in range(-r, r + 1):
