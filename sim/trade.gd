@@ -6,7 +6,7 @@ extends RefCounted
 ## CONTACT. A civ is met when (1) your explored land (sim/explore.gd) reaches one of its settlement sites (checked
 ## every CONTACT_TICKS on aligned ticks, only when explore.version moved), (2) its caravan reaches your storage, or
 ## (3) a migrant group of its people reaches your colony (a group due within the next CONTACT_TICKS). A toast
-## (sim.event) and a trade news line; saved.
+## (sim.event, to this player only) and a trade news line; saved.
 ## SCHEDULE. Each civ in reach has one check a day at its own phase (phase_of(id)): a met civ within CARAVAN_RANGE,
 ## or an unmet one within FIND_RANGE after FIND_AFTER_TICKS ("they found you": its scouting traders). The check
 ## plans a deal (plan()); if it is worth MIN_DEAL_CENTS and no caravan of that civ is on the road, a caravan leaves:
@@ -39,6 +39,7 @@ const CD = preload("res://sim/civs/civ_defs.gd")
 const LC = preload("res://sim/civs/life_constants.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Explore = preload("res://sim/explore.gd")
+const Player = preload("res://sim/player.gd")
 
 # --- Tunables ------------------------------------------------------------------------------------
 const CONTACT_TICKS := 60            # contact checks on ticks that are multiples of this (2 s)
@@ -86,6 +87,7 @@ var econ_stub = null         # tests: an object with the money adapter API (see 
 var far_ticks := FAR_TICKS_PER_TILE   # tests may shorten the long road (both sims alike); never saved
 var work := 0                # checks + swaps + contact scans run (tests, bench)
 var _sim: WeakRef
+var pid := 0                 # MP-WORLD: the player this trade belongs to (sim.acting at setup; never saved)
 var _dist := {}              # civ id -> road tiles capital -> crate
 var _check_at := {}          # civ id -> tick of its next daily check (in reach only)
 var _next_contact := 0
@@ -118,10 +120,26 @@ static func default_sell(r: int) -> bool:
 ## New game or load (d = the saved "trade" dict, null/absent = nothing met yet).
 func setup(sim, d = null):
 	_sim = weakref(sim)
+	var a = sim.get("acting")
+	pid = int(a) if a != null else 0
 	if typeof(d) == TYPE_DICTIONARY:
 		_load(d)
 	_derive(sim)
 	return self
+
+## MP-WORLD (net/MP_CONTRACT.md 2, 7): this player's colony and fog, whoever is acting, so a view or a shared phase
+## may call in for any player. Single player (and inside this player's own phase): the compat names.
+func _col(sim):
+	var ps = sim.get("players")
+	return ps[pid].colony if ps != null and ps.size() > 1 and pid < ps.size() else sim.colony
+
+func _ex(sim):
+	var ps = sim.get("players")
+	return ps[pid].explore if ps != null and ps.size() > 1 and pid < ps.size() else sim.explore
+
+## A message toasted to this player only.
+func _say(sim, msg: String) -> void:
+	sim.event(msg, pid)
 
 func _derive(sim) -> void:
 	_dist.clear()
@@ -132,7 +150,7 @@ func _derive(sim) -> void:
 	_next_contact = _ceil_to(t, CONTACT_TICKS)
 	var civs = sim.civs
 	if civs != null:
-		var home: Vector2i = sim.colony.home
+		var home: Vector2i = _col(sim).home
 		for cid in civs.civ_ids():
 			var cap: Dictionary = civs.sets[int(civs.civs[cid].capital)]
 			_dist[cid] = road_tiles(Vector2i(int(cap.x), int(cap.y)), home)
@@ -236,7 +254,7 @@ func _contact_scan(sim, t: int) -> void:
 	var civs = sim.civs
 	if civs == null or met.size() >= civs.civs.size():
 		return
-	var ex = sim.explore
+	var ex = _ex(sim)
 	if ex != null and int(ex.version) != _ver:
 		_ver = int(ex.version)
 		work += 1
@@ -244,8 +262,9 @@ func _contact_scan(sim, t: int) -> void:
 			if not met.has(cid) and _site_explored(civs, ex, cid):
 				meet(sim, cid, "explored")
 	if civs.life != null:
+		var dest := -1 - pid                    # civ_life.dest_of(pid)
 		for g in civs.life.groups:              # read only: migrant groups heading for your colony
-			if int(g.to) == -1 and not bool(g.home) and int(g.arrive) <= t + CONTACT_TICKS and not met.has(int(g.from)):
+			if int(g.to) == dest and not bool(g.home) and int(g.arrive) <= t + CONTACT_TICKS and not met.has(int(g.from)):
 				meet(sim, int(g.from), "migrants")
 
 func _site_explored(civs, ex, cid: int) -> bool:
@@ -289,7 +308,7 @@ func meet(sim, cid: int, how: String) -> void:
 	var nm := civ_name(sim, cid)
 	var why: String = {"explored": "your explorers reached their land", "caravan": "their traders reached your storage",
 		"migrants": "their people reached your colony"}.get(how, how)
-	sim.event("You met %s: %s." % [nm, why])
+	_say(sim, "You met %s: %s." % [nm, why])
 	_news(t, cid, "Met %s (%s)%s" % [nm, why, "" if in_reach(cid) else ": too far for caravans"])
 	if in_reach(cid) and not _check_at.has(cid):
 		_check_at[cid] = next_phase_tick(cid, t + 1)
@@ -302,6 +321,8 @@ func any_met() -> bool:
 	return not met.is_empty()
 
 static func civ_name(sim, cid: int) -> String:
+	if sim.civs != null and Player.pid_of_civ(cid) >= 0:
+		return String(sim.civs.civ_name(cid))   # MP-WORLD: a player's virtual civ id
 	if sim.civs == null or not sim.civs.civs.has(cid):
 		return "a civilization"
 	return String(sim.civs.civs[cid].name)
@@ -446,7 +467,7 @@ func unit_price(colony, r: int, civ_pct: Array) -> int:
 func _econ(sim):
 	if econ_stub != null:
 		return econ_stub if econ_stub.trade_ready() else null
-	var col = sim.get("colony") if sim != null else null
+	var col = _col(sim) if sim != null else null
 	var e = col.get("econ") if col != null else null
 	if e == null or not (e is Object) or not e.has_method("trade_ready") or not e.has_method("trade_settle") \
 			or not e.has_method("trade_cash"):
@@ -480,7 +501,7 @@ func plan(sim, cid: int, t: int) -> Dictionary:
 	var c = _cs(sim, cid)
 	if c == null or not bool(c.alive):
 		return out
-	var colony = sim.colony
+	var colony = _col(sim)
 	var tech := int(c.tech)
 	var st := _civ_stock(sim, c, t)
 	var sur: Array = (st[0] as Array).duplicate()
@@ -577,7 +598,7 @@ func _dispatch(sim, cid: int, p: Dictionary, t: int) -> void:
 
 ## A passable tile APPROACH_R tiles from your crate toward `from` (nearest passable in a small spiral).
 func _entry_tile(sim, from: Vector2i) -> Vector2i:
-	var home: Vector2i = sim.colony.home
+	var home: Vector2i = _col(sim).home
 	var dx := Defs.wrap_dx(from.x, home.x)
 	var dy := from.y - home.y
 	var len := maxi(1, maxi(absi(dx), absi(dy)))
@@ -672,8 +693,8 @@ static func _arr_sub(a: Array, b: Array) -> Array:
 
 ## [storage building or null, its door (centre; your crate when none), the search's goal tiles]: your finished
 ## storage nearest the approach point and the ring of tiles round it.
-static func _target(sim, entry: Vector2i) -> Array:
-	var colony = sim.colony
+func _target(sim, entry: Vector2i) -> Array:
+	var colony = _col(sim)
 	var best = null
 	var bd := 1 << 30
 	for b in colony.buildings:
@@ -702,7 +723,7 @@ static func _path_steps(cv: Dictionary) -> int:
 func _swap(sim, cv: Dictionary, t: int) -> void:
 	work += 1
 	var cid := int(cv.civ)
-	var colony = sim.colony
+	var colony = _col(sim)
 	var c = _cs(sim, cid)
 	var load: Dictionary = cv.load
 	if c == null:
@@ -841,7 +862,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	if deals.size() > DEALS_KEEP:
 		deals.pop_front()
 	var txt := deal_text(d)
-	sim.event("Caravan from %s: %s." % [civ_name(sim, cid), txt])
+	_say(sim, "Caravan from %s: %s." % [civ_name(sim, cid), txt])
 	_news(t, cid, "Traded with %s: %s" % [civ_name(sim, cid), txt])
 
 ## "got 12 food, 5 planks for 40 logs" (barter) / "bought 12 food for 2.40, sold 40 logs for 8.00" (coin, mills).
@@ -880,7 +901,7 @@ func _home(sim, cv: Dictionary, t: int) -> void:
 	if c == null or not bool(c.alive):
 		_news(t, cid, "A caravan came home to fallen %s and scattered" % civ_name(sim, cid))
 		if met.has(cid):      # lane worldview2: toast it too (view-only event, as the News tab: met civs only)
-			sim.event("A caravan came home to fallen %s and scattered." % civ_name(sim, cid))
+			_say(sim, "A caravan came home to fallen %s and scattered." % civ_name(sim, cid))
 		return
 	var add := [0, 0]
 	for r in cv.load:
