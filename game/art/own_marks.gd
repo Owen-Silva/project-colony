@@ -1,0 +1,127 @@
+extends RefCounted
+## Lane pub-priv: one look for who owns a thing in a citizens world, shared by the world marks, the command-mode
+## overlay, the tooltips and the menus. BRASS = public (the government's: the works crew work there); the family
+## CREST = private (that family's: the government can't use it). The shape differs too, not only the colour, so it
+## reads colour-blind and next to the wheat / fire crests: the public mark is a slate standard hanging square from a
+## brass crossbar, brass-bordered, a brass pillared hall on it, cut to a point below; a family's is the sideways
+## swallowtail pennant with its number (CitArt.banner). Same pole, same foot, same corner of the footprint: one
+## place to look. All drawn in code (DESIGN.md), cached per process.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const CitArt = preload("res://game/art/citizens_art.gd")
+
+const STANDARD_SIZE := Vector2i(14, 24)
+const STANDARD_ORIGIN := Vector2i(1, 23)    # the pole's foot (as CitArt.BANNER_ORIGIN)
+const CHIP_SIZE := Vector2i(11, 13)         # menu chips (public seal banner / family pennant), outline included
+
+const PUBLIC_WORD := "Public"
+const FAMILY_WORD := "Family"
+const PUBLIC_LINE := "Public - the government's. Your works crew work here."
+const PRIVATE_LINE := "Private - Family %d's. The government can't use it."
+const PUBLIC_TEXT := Color("#a3632a")       # BRASS[1]: the word on parchment
+const PUBLIC_TEXT_DARK := Color("#ffd86b")  # BRASS[3]: the word on dark wood / in the world
+const PUBLIC_LINE_COLOR := Color("#dc9e36") # BRASS[2]: footprint outline in command mode
+const FAMILY_TEXT := Color("#8c2438")       # CLOTH_RED[1]: the generic family word on parchment
+
+static var _std: ImageTexture
+static var _pub_chip: ImageTexture
+static var _fam_chips := {}
+
+## The public standard (STANDARD_SIZE, pin it at STANDARD_ORIGIN): wood pole, brass finial and crossbar, slate cloth
+## with a brass border and a brass pillared hall (the Government icon's hall), cut to a point below.
+static func standard() -> ImageTexture:
+	if _std != null:
+		return _std
+	var im := Px.img(STANDARD_SIZE.x, STANDARD_SIZE.y)
+	for y in range(3, 24):
+		im.set_pixel(1, y, P.WOOD[3] if y < 23 else P.WOOD[1])
+		im.set_pixel(2, y, P.WOOD[1])
+	Px.rect(im, 1, 1, 2, 2, P.BRASS[3])
+	im.set_pixel(2, 2, P.BRASS[1])
+	_cloth(im, 3, 5, 10, 13)
+	Px.rect(im, 1, 3, 12, 1, P.BRASS[3])        # crossbar, lit top
+	Px.rect(im, 3, 4, 10, 1, P.BRASS[1])
+	im.set_pixel(12, 3, P.BRASS[4])
+	_hall(im, 5, 7)
+	Px.outline(im, P.INK)
+	_std = ImageTexture.create_from_image(im)
+	return _std
+
+## Menu chip for public works: the standard's cloth alone (crossbar, slate, brass border, the hall).
+static func public_chip() -> ImageTexture:
+	if _pub_chip != null:
+		return _pub_chip
+	var im := Px.img(CHIP_SIZE.x, CHIP_SIZE.y)
+	_cloth(im, 1, 2, 9, 6)
+	Px.rect(im, 1, 1, 9, 1, P.BRASS[3])
+	# a small hall: apex, roof, lintel, three columns, base
+	im.set_pixel(5, 3, P.BRASS[4])
+	Px.rect(im, 4, 4, 3, 1, P.BRASS[3])
+	Px.rect(im, 3, 5, 5, 1, P.BRASS[2])
+	for x in [3, 5, 7]:
+		Px.rect(im, x, 6, 1, 2, P.BRASS[3])
+	Px.rect(im, 3, 8, 5, 1, P.BRASS[2])
+	Px.outline(im, P.INK)
+	_pub_chip = ImageTexture.create_from_image(im)
+	return _pub_chip
+
+## Menu chip for family-built / family-owned things: a short pole and a swallowtail pennant in a crest (n > 0: that
+## family's crest; 0: a generic heraldic red, for "families" in general).
+static func family_chip(n: int = 0) -> ImageTexture:
+	if _fam_chips.has(n):
+		return _fam_chips[n]
+	var r: Array = CitArt.ramp(n) if n > 0 else P.CLOTH_RED
+	var im := Px.img(CHIP_SIZE.x, CHIP_SIZE.y)
+	for y in range(2, 12):
+		im.set_pixel(1, y, P.WOOD[3] if y < 11 else P.WOOD[1])
+	im.set_pixel(1, 1, P.BRASS[3])
+	for y in range(2, 9):
+		for x in range(2, 10):
+			if (x == 9 and y >= 4 and y <= 6) or (x == 8 and y == 5):
+				continue                                  # the swallowtail notch
+			var tone := 2
+			if y == 2:
+				tone = 3
+			elif y >= 8 or x == 2:
+				tone = 1
+			im.set_pixel(x, y, r[tone])
+	Px.outline(im, P.INK)
+	var t := ImageTexture.create_from_image(im)
+	_fam_chips[n] = t
+	return t
+
+## Slate cloth x0..x0+w-1, body rows y0..y0+h-1, then cut to a point below; a brass border on its edge.
+static func _cloth(im: Image, x0: int, y0: int, w: int, h: int) -> void:
+	var cells := {}
+	for y in range(y0, y0 + h):
+		for x in range(x0, x0 + w):
+			cells[Vector2i(x, y)] = true
+	var inset := 1
+	var y := y0 + h
+	while inset * 2 < w:
+		for x in range(x0 + inset, x0 + w - inset):
+			cells[Vector2i(x, y)] = true
+		inset += 1
+		y += 1
+	for c in cells:
+		var edge := false
+		for d in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, 1)]:
+			if not cells.has(c + d):
+				edge = true
+		var col: Color
+		if edge:
+			col = P.BRASS[3] if c.x == x0 else P.BRASS[2]
+		else:
+			col = P.STONE[2] if c.x == x0 + 1 else (P.STONE[0] if not cells.has(c + Vector2i(0, 2)) else P.STONE[1])
+		im.set_pixel(c.x, c.y, col)
+
+## The pillared hall, 6 x 8 px at (x, y): apex, roof, lintel, three columns, base.
+static func _hall(im: Image, x: int, y: int) -> void:
+	Px.rect(im, x + 2, y, 2, 1, P.BRASS[4])
+	Px.rect(im, x + 1, y + 1, 4, 1, P.BRASS[3])
+	Px.rect(im, x, y + 2, 6, 1, P.BRASS[2])
+	for cx in [x, x + 2, x + 3, x + 5]:
+		Px.rect(im, cx, y + 3, 1, 3, P.BRASS[3] if cx != x + 3 else P.BRASS[2])
+	Px.rect(im, x, y + 6, 6, 1, P.BRASS[2])
+	Px.rect(im, x - 1, y + 7, 8, 1, P.BRASS[1])
