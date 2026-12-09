@@ -1,0 +1,168 @@
+# Biomes contract (gen 2)
+
+Owner: lane BIO-CORE. Source of truth for every biome lane (BIO-GEN, BIO-VIEW, ART-START-1..4, BIO-MAP,
+BIO-LIFE, BIO-CLIMATE, BIO-FARM, BIO-VOLC, SPACE-*, ALIEN-A/B/C). Plan: `research/biomes-planets.md`.
+Code: `sim/biomes/biome_defs.gd` (data, `Biomes`), `sim/biomes/climate.gd` (`Climate`, the generator).
+Pinned by `tests/test_biomes_core.gd` (golden digests, no-float scan, rule sweep, cost).
+
+## 1. Two layers per tile
+
+- **Terrain byte** (`Defs.Terrain`, 16 ids) stays functional and unchanged: every gameplay check (PASSABLE,
+  gather, build, farm, path, LOS) keeps reading it.
+- **Biome byte** (this contract) says which climate a tile sits in. It changes looks, species, crops and rule
+  tables, never passability. A gen 1 world has biome `TEMPERATE` (0) on every tile.
+
+## 2. Biome ids (stable: never renumbered, never reused; new biomes append at 27+)
+
+| id | const | name | pool | map colour | | id | const | name | pool | map colour |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | TEMPERATE | Temperate | earth | `0x5e9c44` | | 14 | FUNGAL | Fungal | alien | `0x8c5ca6` |
+| 1 | SAVANNA | Savanna | earth | `0xc8a64a` | | 15 | CRYSTAL | Crystal | alien | `0x96cfe0` |
+| 2 | DESERT | Desert | earth | `0xe2c58a` | | 16 | GLOAM | Gloam forest | alien | `0x2c3c5e` |
+| 3 | JUNGLE | Jungle | earth | `0x2e7a3a` | | 17 | RUST | Rust flats | alien | `0x9c4a2a` |
+| 4 | SWAMP | Swamp | earth | `0x55664a` | | 18 | SALT | Salt flats | alien | `0xeae6dc` |
+| 5 | TAIGA | Taiga | earth | `0x3a5e4c` | | 19 | BONE | Bone plains | alien | `0xd6caae` |
+| 6 | TUNDRA | Tundra | earth | `0xa8b4a6` | | 20 | FLOATSTONE | Floatstone | alien | `0x8a92aa` |
+| 7 | HIGHLANDS | Highlands | earth | `0x86687a` | | 21 | CAUSTIC | Caustic fen | alien | `0x9cb83a` |
+| 8 | VOLCANIC | Volcanic | earth | `0x4a3434` | | 22 | CORAL | Coral reach | alien | `0xe08a7a` |
+| 9 | BADLANDS | Badlands | earth | `0xb6603e` | | 23 | TITAN | Titan meadow | alien | `0x5a8c6a` |
+| 10 | STEPPE | Steppe | earth | `0xa8a464` | | 24 | GEYSER | Geyser fields | alien | `0x7aa2aa` |
+| 11 | AUTUMN | Autumn woods | earth | `0xc4703a` | | 25 | AMBER | Amber forest | alien | `0xd29c3a` |
+| 12 | BAMBOO | Bamboo grove | earth | `0x7aa848` | | 26 | BARREN | Barren | other | `0x7a7470` |
+| 13 | BLOSSOM | Blossom highland | earth | `0xe0a2b8` | | | | | | |
+
+`Biomes.COUNT = 27`. `Biomes.EARTH_POOL` = ids 0-13, the **locked** start pool: gen 2 goes live only when all
+14 have art, and changing this list (or any rule below) is gen 3. Map colours are `0xRRGGBB` ints (no floats in
+sim); `Biomes.map_rgb(b)` returns one. The six single themes (ocean, ice, mono-biome, lava, barren/airless, gas
+giant) are planet kinds (SPACE-CORE), not biome ids; mono-biome and barren planets use these ids.
+
+## 3. Climate (integer, 16.16 fixed point, `ONE = 65536`)
+
+**Inputs** per tile: wrapped tile x, tile y, the terrain byte, and optionally a quantised elevation
+`e_q = int(e * 65536)` from `_classify`'s own `e` (BIO-GEN computes it; the sim never uses it).
+
+- `t` (temperature) = (6 x latitude + 4 x stretch(fbm_t, 9)) / 10, latitude = `ONE - |2y - H| * ONE / H`.
+- `m` (moisture) = stretch(fbm_m, 10). `stretch(v, k) = clamp(ONE/2 + (v - ONE/2) * k / 4, 0, ONE - 1)`.
+- fbm = 4 octaves of integer value noise, cells 1024 / 512 / 256 / 64 tiles, weights 8 / 4 / 2 / 1, `/ 15`;
+  lattice `_ihash(ix mod period, iy, salt) & 0xffff`, smoothstep fade, wraps east-west by `period = W / cell`.
+- Climate is evaluated on an **8-tile corner grid**, integer bilinear per tile inside each 8 x 8 block.
+- **Lapse** (high ground is colder): without `e_q`, ROCK and MOUNTAIN tiles lose `LAPSE = 9000`; with `e_q`,
+  `LAPSE * clamp(e_q - E_LAPSE0, 0, E_LAPSE_SPAN) / E_LAPSE_SPAN` (E_LAPSE0 = 0.10, span 0.30).
+- **Outputs**: temperature band `tb = clamp(t * 6 >> 16, 0, 5)` (cold -> hot), moisture band
+  `mb = clamp(m >> 14, 0, 3)` (dry -> wet), cell `tb * 4 + mb` (0-23), and the biome byte per tile.
+
+**Whittaker table** (rows tb 0-5, columns mb 0-3, dry -> wet):
+
+| tb | dry | | | wet |
+|---|---|---|---|---|
+| 0 polar | TUNDRA | TUNDRA | TUNDRA | TUNDRA |
+| 1 cold | STEPPE | TAIGA | TAIGA | TAIGA |
+| 2 cool | STEPPE | TEMPERATE | AUTUMN | SWAMP |
+| 3 mild | SAVANNA | TEMPERATE | TEMPERATE | SWAMP |
+| 4 warm | DESERT | SAVANNA | TEMPERATE | BAMBOO |
+| 5 hot | DESERT | SAVANNA | JUNGLE | JUNGLE |
+
+**Overrides** (precedence: hotspot > high ground > shore > climate cell):
+- **High ground** = ROCK/MOUNTAIN (or `e_q > HIGH_E`, 0.22, when BIO-GEN passes it). Picked by the *lapsed* band:
+  tb 0 none (keeps the climate biome), tb 1-2 HIGHLANDS, tb 3 BLOSSOM, tb 4-5 BADLANDS. FLOATSTONE, when in the
+  set, takes every high tile of tb 1-5.
+- **Shore** = SAND tiles: CORAL when in the set and tb >= 3 and mb >= 1; else SALT when in the set and mb <= 1.
+- **Hotspots** = discs in 512-tile cells: a cell has one when `_ihash(cx, cy, s_v) % 100 < 30`; centre
+  `(cx * 512 + 192 + (h >> 8) % 128, cy * 512 + 192 + (h >> 17) % 128)`, radius `64 + (h >> 3) % 128`; covers every
+  tile but WATER. Biome VOLCANIC; GEYSER instead when GEYSER is in the set and VOLCANIC is not (or bit
+  `(h >> 24) & 1` when both are).
+- An override whose biome is **not in the planet's set** falls back to the plain (lapsed) climate biome.
+
+**Remap.** Each planet builds three 24-entry LUTs (`lut` plain, `lut_hi` high, `lut_sh` shore). A Whittaker cell
+whose biome is not in the set goes to the **nearest set biome by climate centre**, measured from the cell's own
+centre `((2 tb + 1) ONE / 12, (2 mb + 1) ONE / 8)`, squared distance, ties to the lower id. Override-only biomes
+(HIGHLANDS, BLOSSOM, BADLANDS, VOLCANIC, FLOATSTONE, GEYSER) have no centre and are never remap targets.
+
+## 4. Start set (home planet, 14-pool)
+
+- `h = _ihash(seed, 77, 991)`, `k = 4 + h % 3` (4-6 biomes).
+- Slot 0 TEMPERATE (always). Slot 1 cold: `[TAIGA, TUNDRA, STEPPE][(h >> 4) % 3]`. Slot 2 warm:
+  `[SAVANNA, DESERT, JUNGLE, BADLANDS, BAMBOO][(h >> 6) % 5]`. Then `i = 0, 1, ...`:
+  `EARTH_POOL[_ihash(seed, 78 + i, 991) % 14]`, skipping duplicates, until `k` (at most 64 draws, then ascending
+  ids). **The order is the material slot order.**
+- **Landing**: the landing tile's biome must be TEMPERATE (BIO-GEN adds the check to `find_landing`).
+- Home planet = palette variant 0 everywhere, flora mix 0, climate offsets 0, `mods = 0`.
+- Pinned by the sweep on seeds 1-50: every set biome covers >= 2% of sampled land, and TEMPERATE covers
+  >= 15% of land in the landing band `|y - H/2| < H/8`.
+
+## 5. Determinism
+
+- `sim/biomes/*` is **integer only**: no float, no float literal, no `Vector2`/`Vector3`, no `sin`/`sqrt`/`pow`/
+  `floor`/`lerp`, no `randf`/`randi`/`RandomNumberGenerator`/`Time`/`OS`. A source scan in the test fails on any.
+- No global RNG. Every roll is `WorldGen._mix` / `WorldGen._ihash` of the surface seed and a fixed salt.
+- **Salts**: world_gen owns 1-99; biomes own 100-399 (fbm_t `_mix(seed, 101 + i)`, fbm_m `_mix(seed, 201 + i)`,
+  hotspots `_mix(seed, 301)`, start set `_ihash(seed, 77|78+i, 991)`); planet params 400-499 (BIO-GEN/SPACE).
+- **Surface seed**: home planet = the world seed; any other body `_mix(world_seed, body_id)` (body id =
+  system * 32 + slot, SPACE-CORE).
+- The biome byte is derived data: never saved, never in `state_hash`; recomputed from (seed, gen, params).
+
+## 6. What "gen 2" freezes
+
+Once gen 2 ships, these are frozen for every gen 2 world (any change = gen 3, old worlds keep gen 2 code):
+the 27 ids and their order, EARTH_POOL, the climate formula and every constant in sections 3-4 (octaves,
+weights, stretches, salts, grid 8, lapse, the Whittaker table, overrides, hotspot rule, remap rule), the
+start-set roll, and the golden digests in `tests/test_biomes_core.gd`. Gen 1 terrain is frozen separately by
+BIO-GEN's golden terrain digest. Free to change at any time: map colours, names, art, per-biome rule tables
+(section 9), and performance work that keeps the digests.
+
+## 7. Material ids (view only; plan option B)
+
+- 64 ids: **0-15** = the shared terrain ids (slot 0, today's looks; edit kinds DIRT/GRAVEL/FARMLAND/CROP/RIPE
+  share one look per planet), **16 + 8 x (slot - 1) + kind** for slots 1-6. So a planet has **at most 7
+  biomes**; `Biomes.MAX_SET = 7`.
+- Kinds (`Biomes.Kind`): 0 OPEN (GRASS, BUSH*, BOULDER, STUMP), 1 FOREST, 2 ROCK, 3 SHORE (SAND), 4 WATER,
+  5 HIGH (MOUNTAIN), 6 ICE, 7 SPARE (lava or brine). `Biomes.kind_of(terrain)` gives it; edit kinds return -1
+  (shared look). `Biomes.mat_id(slot, terrain)` gives the id.
+- The shader replaces `water_id` / `mountain_id` compares with a per-id `kind[64]` lookup and per-layer mirror
+  flags (BIO-VIEW).
+
+## 8. Art-recipe interface (ART-START lanes export this; taken from the approved sample)
+
+Each recipe file (`game/art/recipes/biomes_dry|wet|cold|mild.gd`, later `alien_*.gd`) keeps the sample's two
+exports and adds one:
+- `static func build(s, seed: int) -> void` - adds grounds `s.add_ground("<biome>_<name>", 64x64 tileable
+  Image)` and sprites `s.add("bio/<biome>/<name>", img, foot_origin)` (+ `"<name>.shadow"`), where `<biome>` is
+  `Biomes.key(b)` (lower-case: temperate, savanna, desert, jungle, swamp, taiga, tundra, highlands, volcanic,
+  badlands, steppe, autumn, bamboo, blossom, ...).
+- `static func panels() -> Array` - the sample's PANEL CONTRACT, unchanged (contact sheets and shots).
+- **new** `static func grounds(b: int) -> Dictionary` - `Biomes.Kind` -> `[ground layer name, priority,
+  spread, wobble, edge Color]` (the `terrain_material.gd look()` row), for kinds the biome restyles; a missing
+  kind uses slot 0's look. Plus `static func variants(b: int) -> Dictionary` - `{"foliage": n, "ground": n,
+  "water": n}` (n = 3-4 curated ramps per channel; variant 0 = the sample look) and
+  `static func build_variant(s, seed: int, b: int, pal: int) -> void` (pal = the 6-bit slot value of section 10).
+
+## 9. Per-biome rule tables (data in `biome_defs.gd`, free to tune; owners in brackets)
+
+`CROP` growth % by crop (BIO-FARM; `Biomes.fertility(b)` is BIO-FARM's to add), `COLD_GRACE` per mille and
+damage multiplier (BIO-CLIMATE), `DEPOSIT` iron/coal/copper per mille (BIO-GEN), `FOREST_DT` forest-threshold
+offset and `RIVER_PM` (BIO-GEN), `STORM` kind (BIO-CLIMATE), `GRAZER`/`PREDATOR` species keys (BIO-LIFE).
+
+## 10. Hooks for later lanes
+
+- **PlanetParams v2** (`Biomes.PARAMS_FIELDS`; BIO-GEN stores it, SPACE-CORE rolls it): `biomes` (1-7 ids, order =
+  slots), `pal` (per slot 6 bits: foliage bits 0-1, ground 2-3, water 4-5), `sky` 0-3, `flora` (mix 0-2,
+  density -1/0/+1), `warmth` -2..2, `moist` -1..1, `water` -1..1 (band offsets), `mods`.
+- **mods** 15 bits, 0 = neutral: day 0-1 (normal/short/long), suns 2-3 (one/twin/red), moons 4-5
+  (none/1-2/many/ringed), gravity 6-7 (normal/low/high), air 8-9 (normal/thin/toxic), weather 10-11
+  (normal/calm/stormy), deposits 12-13 (normal/poor/rich), tidal 14. **Always 0 on the home planet**;
+  `Biomes.mod_get(mods, field)`.
+- **System families**: `hs = _mix(seed, sys)`; native life = 1-2 alien biomes weighted x4 from
+  `Biomes.NATIVE_LIFE[family]` (`Biomes.FAMILY_COUNT = 4`, star class order red dwarf / yellow / white /
+  binary); moons inherit the parent's palette family and sky.
+
+## 11. Who may change what
+
+| Lane | May | May not |
+|---|---|---|
+| BIO-CORE | everything in `sim/biomes/*` before gen 2 ships | game files, other sim files |
+| BIO-GEN | call `Climate`; pass `e_q`; add PlanetParams storage, save `gen`, landing rule | ids, sections 3-6 (ask BIO-CORE) |
+| ART-START-1..4 | their recipe file; append ramps to `palette.gd` (one lane merges) | ids, keys, the interface in 8 |
+| BIO-VIEW | the material table, shader `kind[]`, bake | the id scheme in 7 |
+| BIO-FARM / LIFE / CLIMATE | their rows in section 9; add helpers to `biome_defs.gd` | climate, ids |
+| SPACE-* | roll PlanetParams, families, `NATIVE_LIFE` weights | the home planet's neutral params |
+| ALIEN-A/B/C | `alien_rules.gd`, alien rows in 9 | the alien ids, centres (gen 3) |
