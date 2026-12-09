@@ -908,8 +908,8 @@ const COTTON_STEMS := [
 	[[-5, 9, -1], [-2, 12, 0], [1, 14, 0], [4, 11, 1], [6, 8, 2]],
 	[[-2, 10, -1], [2, 12, 1]],
 ]
-const COTTON_HEAD := [".ab.", "abbc", "bbcc", ".cc."]
-const COTTON_BUD := [".a.", "abc", ".c."]
+const COTTON_HEAD := [".aa.", "aaab", "abbb", ".bc."]
+const COTTON_BUD := [".a.", "aab", ".b."]
 const REINDEER_MATS := [[9.0, 9.0, 5.0, 3.5], [16.0, 9.5, 4.5, 3.0], [12.5, 10.5, 4.0, 2.5]]
 ## More sedge: h/l/m/d grass, r rust tips, s dark seed spikes.
 const SEDGE_MORE := [
@@ -936,7 +936,7 @@ static func _t_gravel(seed: int) -> Image:
 	for j in 4:
 		for i in 4:
 			var h := Px.hash3(i, j, seed)
-			pts.append(Vector2i(i * 16 + 3 + h % 10, j * 16 + 3 + (h >> 8) % 10))
+			pts.append(Vector2i((i * 16 + 1 + h % 14 + (j % 2) * 8) & 63, j * 16 + 1 + (h >> 8) % 14))
 	var trough := PackedByteArray()
 	trough.resize(64 * 64)
 	for y in 64:
@@ -955,17 +955,18 @@ static func _t_gravel(seed: int) -> Image:
 				elif d < d2:
 					d2 = d
 			var gap := d2 - d1
-			var edge := 3.0 + Px.noise(x, y, seed + 1, 4.0, 64) * 2.0
+			var edge := 2.2 + Px.noise(x, y, seed + 1, 4.0, 64) * 1.6
 			var c: Color = gv[2]
 			if gap < edge:
 				trough[y * 64 + x] = 1
 				c = gv[0] if gap < 1.3 else gv[1]
-			elif gap < edge + 2.0 and off.x + off.y < 0:
+			elif gap < edge + 1.0 and off.x + off.y < 0:
 				c = gv[3]
-			elif gap < edge + 1.5 and off.x + off.y > 0:
+			elif gap < edge + 1.0 and off.x + off.y > 0:
 				c = gv[1]
-			elif Px.rand01(x, y, seed + 2) < 0.12:
-				c = gv[3] if Px.rand01(x, y, seed + 3) < 0.5 else gv[1]
+			elif Px.rand01(x, y, seed + 2) < 0.34:
+				var q := Px.rand01(x, y, seed + 3)
+				c = gv[3] if q < 0.45 else (gv[1] if q < 0.9 else gv[4])
 			im.set_pixel(x, y, c)
 	var pb := {"a": gv[4], "b": gv[3], "c": gv[2], "d": gv[1], "o": gv[0]}
 	for gy in range(0, 64, 3):
@@ -997,7 +998,7 @@ static func _t_shore(seed: int) -> Image:
 	pool.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			if Px.noise(x, y, seed + 1, 12.0, 64) > 0.66:
+			if Px.noise(x, y, seed + 1, 10.0, 64) > 0.73:
 				pool[y * 64 + x] = 1
 	for y in 64:
 		for x in 64:
@@ -1100,9 +1101,9 @@ static func _t_ice(seed: int) -> Image:
 	for y in 64:
 		for x in 64:
 			var n := Px.noise(x, y, seed + 1, 16.0, 64)
-			if n > 0.66:
+			if n > 0.72:
 				win[y * 64 + x] = 1
-				im.set_pixel(x, y, mt[2] if n > 0.72 else mt[3])
+				im.set_pixel(x, y, mt[3] if n > 0.77 else ic[1])
 			else:
 				var sn := Px.noise(x, y * 3, seed + 2, 16.0, 64)
 				if sn > 0.78:
@@ -1157,27 +1158,29 @@ static func _t_tussock(seed: int) -> Image:
 	wet.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			if Px.noise(x, y, seed + 1, 10.0, 64) < 0.24:
+			if Px.noise(x, y, seed + 1, 10.0, 64) < 0.2:
 				wet[y * 64 + x] = 1
 	for y in 64:
 		for x in 64:
 			if wet[y * 64 + x] == 0:
 				continue
-			var c: Color = mt[2]
-			if wet[((y + 63) & 63) * 64 + x] == 0 or Px.noise(x, y, seed + 1, 10.0, 64) < 0.14:
-				c = mt[1]
+			var c: Color = mt[1]
+			if wet[((y + 63) & 63) * 64 + x] == 0:
+				c = g[0]
+			elif Px.noise(x, y, seed + 1, 10.0, 64) < 0.12:
+				c = mt[2]
 			elif Px.rand01(x, y, seed + 2) < 0.03:
 				c = mt[3]
 			im.set_pixel(x, y, c)
 	var pal := {"h": g[4], "l": g[3], "m": g[2], "d": g[1], "o": g[0]}
 	var hd := {"a": COTTON[2], "b": COTTON[1], "s": g[2]}
-	for gy in range(0, 64, 10):
-		for gx in range(0, 64, 10):
-			if Px.rand01(gx, gy, seed + 3) > 0.8:
+	for gy in range(0, 64, 8):
+		for gx in range(0, 64, 8):
+			if Px.rand01(gx, gy, seed + 3) > 0.62:
 				continue
 			var h := Px.hash3(gx, gy, seed + 4)
-			var x: int = gx + h % 4
-			var y: int = gy + (h >> 4) % 4
+			var x: int = (gx + h % 7 + ((gy >> 3) % 2) * 4) & 63
+			var y: int = gy + (h >> 4) % 5
 			_t_wstamp(im, x, y, TUSSOCK, pal)
 			if h % 5 < 2:
 				_t_wstamp(im, x + 2 + (h >> 8) % 3, y - 3, ["ab", "bb", ".s", ".s"], hd)
@@ -1385,20 +1388,21 @@ static func _t_blizzard(f: int, sd: int) -> Image:
 	var far := Color(SNOW[3], 0.35)
 	var mid := Color(SNOW[4], 0.6)
 	var near := Color(P.WHITE, 0.9)
-	for k in 30:
+	for k in 56:
 		var h := Px.hash3(k, 1, sd)
 		im.set_pixel((h % 64 + f * 8) & 63, ((h >> 6) % 64 + ((h >> 12) + f) % 2) & 63, far)
-	for k in 18:
+	for k in 30:
 		var h := Px.hash3(k, 2, sd)
 		var x: int = (h % 64 + f * 16) & 63
 		var y: int = ((h >> 6) % 64 + f * 8) & 63
-		im.set_pixel((x - 1) & 63, y, far)
+		im.set_pixel((x - 2) & 63, y, far)
+		im.set_pixel((x - 1) & 63, y, mid)
 		im.set_pixel(x, y, mid)
-	for k in 9:
+	for k in 13:
 		var h := Px.hash3(k, 3, sd)
 		var x: int = (h % 64 + f * 24) & 63
 		var y: int = ((h >> 6) % 64 + f * 8) & 63
-		for j in range(3 + (h >> 12) % 3, -1, -1):
+		for j in range(4 + (h >> 12) % 3, -1, -1):
 			var c := near if j == 0 else (mid if j < 3 else far)
 			im.set_pixel((x - j) & 63, (y - ((j * 11) >> 5)) & 63, c)
 	return im
