@@ -1582,8 +1582,8 @@ const WOLF_TAWNY := [Color("#2e2020"), Color("#54382c"), Color("#80583c"), Color
 ## Taiga variant-0 ramps (dark -> light). Foliage channel: SPRUCE, LARCH, BIRCH_LEAF, UNDER. Ground channel:
 ## LITTER, MOSS, TAIGA_LICHEN, GRANITE, SHORE, BOG. Water channel: LAKE, TAIGA_ICE.
 const SPRUCE := [Color("#111c28"), Color("#172d35"), Color("#1f4041"), Color("#2c574c"), Color("#43725a"), Color("#77996c")]
-const LARCH := [Color("#28362a"), Color("#3e5232"), Color("#5c7438"), Color("#84983f"), Color("#b4bd5a"), Color("#dedd8a")]
-const BIRCH_LEAF := [Color("#22382c"), Color("#36573a"), Color("#55793f"), Color("#80a04a"), Color("#b6c96a")]
+const LARCH := [Color("#1f2e2a"), Color("#34452f"), Color("#4f6238"), Color("#6f7f45"), Color("#95a05a"), Color("#bfc283")]
+const BIRCH_LEAF := [Color("#1e322e"), Color("#30493a"), Color("#466244"), Color("#627c50"), Color("#8ea068")]
 const UNDER := [Color("#1a2a2a"), Color("#28423a"), Color("#3f5e40"), Color("#62804a"), Color("#93a85e")]
 const LITTER := [Color("#241a22"), Color("#3a2828"), Color("#563b30"), Color("#76543c"), Color("#987552")]
 const MOSS := [Color("#1f3130"), Color("#2e4a3a"), Color("#45663f"), Color("#668448"), Color("#93a75e")]
@@ -1637,13 +1637,16 @@ static func _build_taiga_snow(s, seed: int) -> void:
 ## Elk (the Eurasian moose) cell: faces right, origin between the hooves, hoof row y 46.
 const ELK_CELL := Vector2i(60, 48)
 const ELK_ORIGIN := Vector2i(27, 46)
-## One palmate antler as offsets from its burr: a compact palm swept up and back off the skull (about a
-## head long), four separate tines on its upper rim, and a brow tine forking forward.
-const ELK_PALM := [Vector2(0.5, 0.5), Vector2(2.0, -1.0), Vector2(3.6, -3.4), Vector2(2.8, -3.9),
-	Vector2(1.0, -2.2), Vector2(0.0, -3.0), Vector2(0.4, -6.8), Vector2(-0.9, -6.8), Vector2(-1.5, -4.3),
-	Vector2(-2.4, -7.8), Vector2(-3.8, -7.8), Vector2(-4.1, -4.7), Vector2(-5.0, -8.0), Vector2(-6.4, -7.8),
-	Vector2(-6.7, -4.5), Vector2(-8.6, -6.6), Vector2(-9.8, -5.8), Vector2(-8.2, -2.9), Vector2(-5.0, -1.5),
-	Vector2(-2.0, -0.5), Vector2(-0.6, 0.8)]
+## The two palmate antlers as offsets from their burrs: the near palm a broad plate fanning up and back
+## over the neck, six short tines on its rim; the far palm rising up and forward over the face. Together
+## they open a wide bowl, wider than the head (the moose read at 1x).
+const ELK_NEAR_PALM := [Vector2(0.8, 0.6), Vector2(-1.5, -1.0), Vector2(-4.0, -4.0), Vector2(-6.4, -7.2),
+	Vector2(-8.6, -8.4), Vector2(-10.6, -10.0), Vector2(-8.4, -9.4), Vector2(-8.8, -12.6), Vector2(-6.8, -11.0),
+	Vector2(-5.8, -13.8), Vector2(-4.4, -11.8), Vector2(-2.6, -14.0), Vector2(-1.6, -11.8), Vector2(0.4, -13.4),
+	Vector2(0.6, -10.8), Vector2(2.8, -11.8), Vector2(1.8, -9.0), Vector2(1.4, -5.0), Vector2(1.5, -0.5)]
+const ELK_FAR_PALM := [Vector2(-1.0, 0.5), Vector2(1.0, -1.0), Vector2(3.5, -3.6), Vector2(5.6, -6.2),
+	Vector2(8.0, -7.4), Vector2(6.6, -8.4), Vector2(7.6, -10.4), Vector2(5.4, -9.8), Vector2(5.0, -12.4),
+	Vector2(3.4, -10.6), Vector2(2.0, -12.6), Vector2(0.6, -10.2), Vector2(-0.6, -6.0), Vector2(-0.8, -2.0)]
 
 ## bio/taiga/elk/walk (10 fps) and idle (5 fps), 6 frames each, plus their ground shadows.
 static func _build_elk(s) -> void:
@@ -1658,26 +1661,27 @@ static func _build_elk(s) -> void:
 	s.add("bio/taiga/elk/walk.shadow", sh["img"], sh["origin"])
 	s.add("bio/taiga/elk/idle.shadow", sh["img"], sh["origin"])
 
-## One long elk leg: dark upper leg (hind legs set back with a hock), pale stocking below the knee,
-## dark hoof on row `bot`. Far legs one step darker.
+## One long elk leg: dark upper leg (hind legs set back with a hock), grey-brown stocking below the
+## knee, dark hoof on row `bot`. Far legs one step darker.
 static func _elk_leg(L: Image, x: int, top: int, bot: int, far: bool, hind: bool) -> void:
 	var d := 1 if far else 2
-	var kn := top + roundi((bot - top) * 0.42)
+	var kn := top + roundi((bot - top) * 0.45)
 	var ux := x + 1 if hind else x
 	Px.rect(L, ux, top, 3, kn - top, ELK[d])
 	Px.rect(L, ux, top, 1, kn - top, ELK[d + 1])
 	if hind:
 		Px.put(L, x - 1, kn, ELK[d])
-	Px.rect(L, x, kn, 2, bot - kn, ELK_PALE[d - 1])
-	Px.rect(L, x, kn, 1, bot - kn, ELK_PALE[d])
+	Px.rect(L, x, kn, 2, bot - kn, ELK[2] if far else ELK_PALE[0])
+	Px.rect(L, x, kn, 1, bot - kn, ELK_PALE[0] if far else ELK_PALE[1])
 	Px.rect(L, x, bot - 1, 2, 1, ELK[d - 1])
 	Px.rect(L, x, bot, 3, 1, ELK[0])
 
-## One palmate antler with its burr at (ax, ay): a tan palm, lit on its upper-left rim, dark on the
-## lower-right, the tine tips bleached pale; the far antler a full step darker.
+## One palmate antler with its burr at (ax, ay): a tan palm, lit on its upper-left rim, the dish and beam
+## near the burr and the lower-right edge dark, the tine tips bleached pale; the far antler a full step
+## darker.
 static func _elk_antler(L: Image, ax: float, ay: float, near: bool) -> void:
 	var pts := PackedVector2Array()
-	for p in ELK_PALM:
+	for p in (ELK_NEAR_PALM if near else ELK_FAR_PALM):
 		pts.append(Vector2(ax, ay) + p)
 	var fill: Color = ANTLER[1] if near else ANTLER[0]
 	var lit: Color = ANTLER[2] if near else ANTLER[1]
@@ -1691,17 +1695,19 @@ static func _elk_antler(L: Image, ax: float, ay: float, near: bool) -> void:
 			if src.get_pixel(x, y).a < 0.5:
 				continue
 			var open_up := Px.get_a(src, x, y - 1) < 0.5
-			if y <= roundi(ay) - 6 and open_up:
+			var side := Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x + 1, y) < 0.5
+			if y <= roundi(ay) - 6 and open_up and side:
 				L.set_pixel(x, y, tip)
 			elif open_up or Px.get_a(src, x - 1, y) < 0.5:
 				L.set_pixel(x, y, lit)
-			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5:
+			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5 or y > roundi(ay) - 5:
 				L.set_pixel(x, y, dark)
 	Px.rect(L, roundi(ax) - 1, roundi(ay) - 1, 2, 2, ELK[1])
 
-## Elk facing right (60x48, origin (27, 46)): high shoulder hump, short rump, long pale-stockinged legs,
-## long drooping muzzle, throat bell, palmate antlers. walk: 6 frames (GAIT_*, 1.5x stride, 2 px lift);
-## idle: the head dips to browse, ear flick, blink.
+## Elk facing right (60x48, origin (27, 46)): short deep barrel under a tall shoulder hump, the back
+## falling to a low rump, long stockinged legs, the head hung low with an overhanging grey muzzle and a
+## long throat bell, broad palmate antlers. walk: 6 frames (GAIT_*, 1.5x stride, 2 px lift); idle: the
+## head dips to browse, ear flick, blink.
 static func _elk(f: int, walk: bool) -> Image:
 	var by: int = GAIT_BOB[f] if walk else [0, 0, 0, 1, 1, 0][f]
 	var hb: int = GAIT_HBOB[f] if walk else [0, 0, 1, 2, 1, 0][f]
@@ -1709,7 +1715,7 @@ static func _elk(f: int, walk: bool) -> Image:
 	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
 	var far := Px.img(ELK_CELL.x, ELK_CELL.y)
 	var near := Px.img(ELK_CELL.x, ELK_CELL.y)
-	var lx := [12, 33, 15, 36]
+	var lx := [14, 31, 17, 34]
 	for i in 4:
 		var pa := i == 0 or i == 3
 		var dx := 0
@@ -1717,20 +1723,20 @@ static func _elk(f: int, walk: bool) -> Image:
 		if walk:
 			dx = roundi((GAIT_ADX[f] if pa else GAIT_BDX[f]) * 1.5)
 			lift = (GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]) * 2
-		_elk_leg(far if i < 2 else near, lx[i] + dx, 27 + by, 46 - lift, i < 2, i % 2 == 0)
+		_elk_leg(far if i < 2 else near, lx[i] + dx, 24 + by, 46 - lift, i < 2, i % 2 == 0)
 	# body: rump, barrel, shoulder hump, chest and the thick neck that carries the head low, one form
-	var hy := 22.0 + by + hb
+	var hy := 20.5 + by + hb
 	var iy := roundi(hy)
 	var b := Px.img(ELK_CELL.x, ELK_CELL.y)
-	# the back falls away from the tall shoulder hump to a short, lower rump
-	Px.ellipse(b, 15.0, 24.5 + by, 5.8, 5.6, ELK[2])
-	Px.ellipse(b, 23.5, 24.5 + by, 10.0, 6.0, ELK[2])
-	Px.ellipse(b, 31.0, 19.5 + by, 7.0, 8.2, ELK[2])
-	Px.ellipse(b, 35.0, 25.5 + by, 4.5, 5.0, ELK[2])
-	Px.poly(b, PackedVector2Array([Vector2(30, 11.8 + by), Vector2(37, 14.0 + by), Vector2(43, hy - 3.5),
-		Vector2(44, hy + 3.0), Vector2(39, 29.5 + by), Vector2(34, 29.5 + by)]), ELK[2])
-	Px.rect(b, 8, 20 + by, 2, 3, ELK[2])
-	Chars._shade_blob(b, 25.0, 19.5 + by, 20.0, 11.0, ELK, 1, 3, 0.4)
+	# a short deep barrel; the back falls steeply from the tall shoulder hump to the low rump
+	Px.ellipse(b, 16.0, 21.0 + by, 5.5, 5.5, ELK[2])
+	Px.ellipse(b, 23.0, 21.5 + by, 8.0, 5.5, ELK[2])
+	Px.ellipse(b, 28.5, 15.5 + by, 6.5, 8.5, ELK[2])
+	Px.ellipse(b, 33.5, 21.5 + by, 4.5, 5.5, ELK[2])
+	Px.poly(b, PackedVector2Array([Vector2(26, 8.0 + by), Vector2(32, 8.5 + by), Vector2(42.5, hy - 3.5),
+		Vector2(44, hy + 2.5), Vector2(38, 26.5 + by), Vector2(32, 27.0 + by)]), ELK[2])
+	Px.rect(b, 10, 17 + by, 2, 3, ELK[2])
+	Chars._shade_blob(b, 25.0, 16.0 + by, 18.0, 11.0, ELK, 1, 3, 0.4)
 	var src := b.duplicate() as Image
 	var ur := src.get_used_rect()
 	for x in range(ur.position.x, ur.end.x):
@@ -1744,22 +1750,23 @@ static func _elk(f: int, walk: bool) -> Image:
 		var bot := top
 		while bot + 1 < ELK_CELL.y and src.get_pixel(x, bot + 1).a > 0.5:
 			bot += 1
-		if x >= 25 and x <= 41:   # shaggy dark mane along hump and neck, sunlit on its rising side
+		if x >= 23 and x <= 41:   # shaggy dark mane along hump and neck, sunlit on its rising side
 			b.set_pixel(x, top + 1, ELK[1])
-			b.set_pixel(x, top, ELK[4] if x < 31 else ELK[1])
+			b.set_pixel(x, top, ELK[4] if x < 29 else ELK[1])
 			if Px.hash3(x, 3, 11) % 2 == 0 and top > 0:
 				b.set_pixel(x, top - 1, ELK[1])
-		elif x >= 9 and x < 25:   # sunlit back line
+		elif x >= 9 and x < 23:   # sunlit back line
 			b.set_pixel(x, top, ELK[3])
-		if x >= 16 and x <= 34:   # dark belly
+		if x >= 16 and x <= 33:   # dark belly
 			b.set_pixel(x, bot, ELK[0])
 			b.set_pixel(x, bot - 1, ELK[1])
 	# head hung low off the neck: long sloping face, overhanging grey muzzle, dark throat bell
 	var h := Px.img(ELK_CELL.x, ELK_CELL.y)
-	Px.ellipse(h, 44.5, hy, 3.8, 3.4, ELK[2])
-	Px.poly(h, PackedVector2Array([Vector2(43.5, hy - 3.2), Vector2(49, hy - 1.2), Vector2(54, hy + 2.0),
-		Vector2(55.8, hy + 4.8), Vector2(55.0, hy + 7.4), Vector2(48, hy + 6.6), Vector2(43, hy + 3.2)]), ELK[2])
-	Chars._shade_blob(h, 46.0, hy - 0.5, 11.0, 8.0, ELK, 1, 3, 0.45)
+	Px.ellipse(h, 45.0, hy, 4.2, 3.6, ELK[2])
+	Px.poly(h, PackedVector2Array([Vector2(43.5, hy - 3.2), Vector2(48.5, hy - 1.8), Vector2(53, hy + 0.8),
+		Vector2(56.2, hy + 3.0), Vector2(57.2, hy + 5.6), Vector2(56.4, hy + 8.6), Vector2(54.0, hy + 7.0),
+		Vector2(52.6, hy + 7.8), Vector2(48, hy + 6.8), Vector2(43, hy + 3.4)]), ELK[2])
+	Chars._shade_blob(h, 47.0, hy - 0.5, 11.0, 8.0, ELK, 1, 3, 0.45)
 	var hs := h.duplicate() as Image
 	var hr := hs.get_used_rect()
 	for x in range(hr.position.x, hr.end.x):
@@ -1770,19 +1777,19 @@ static func _elk(f: int, walk: bool) -> Image:
 				break
 		if top < 0:
 			continue
-		if x >= 43 and x <= 52:   # sunlit forehead and nose ridge
+		if x >= 43 and x <= 53:   # sunlit forehead and nose ridge
 			h.set_pixel(x, top, ELK[4])
 			h.set_pixel(x, top + 1, ELK[3])
 		for y in range(top, hr.end.y):   # grey overhanging muzzle
-			if x >= 51 and y >= iy + 2 and hs.get_pixel(x, y).a > 0.5:
+			if x >= 52 and y >= iy + 2 and hs.get_pixel(x, y).a > 0.5:
 				var edge := hs.get_pixel(x, y - 1).a < 0.5
 				var low := y + 1 >= hr.end.y or hs.get_pixel(x, y + 1).a < 0.5
 				h.set_pixel(x, y, ELK_PALE[1] if edge else (ELK[1] if low else ELK_PALE[0]))
-	Px.put(h, 54, iy + 5, P.INK_SOFT)
-	Px.put(h, 53, iy + 5, ELK[1])
-	Px.rect(h, 49, iy + 6, 3, 1, ELK[1])
-	Px.poly(h, PackedVector2Array([Vector2(42.5, hy + 3.5), Vector2(45.5, hy + 4.5), Vector2(44.8, hy + 10.0),
-		Vector2(43.2, hy + 11.0), Vector2(42, hy + 6.0)]), ELK[1])
+	Px.put(h, 55, iy + 4, P.INK_SOFT)
+	Px.put(h, 54, iy + 4, ELK[1])
+	Px.rect(h, 50, iy + 6, 4, 1, ELK[1])
+	Px.poly(h, PackedVector2Array([Vector2(42.5, hy + 3.5), Vector2(45.5, hy + 4.8), Vector2(45.0, hy + 9.5),
+		Vector2(44.2, hy + 12.0), Vector2(43.0, hy + 12.2), Vector2(42.0, hy + 7.0)]), ELK[1])
 	Px.put(h, 43, iy + 5, ELK[2])
 	# ear laid back under the palm (flicks on idle frame 2); eye small and high (blinks on idle frame 4)
 	var fl := 1 if (not walk and f == 2) else 0
@@ -1794,11 +1801,12 @@ static func _elk(f: int, walk: bool) -> Image:
 	Px.put(h, 45, iy - 2, ELK[3])
 	Px.put(h, 46, iy - 1, ELK[1] if blink else P.INK)
 	Px.put(h, 47, iy - 1, ELK[1] if blink else ELK[3])
-	# antlers: the near palm swept back over the neck, the far one peeking up and forward behind the head
+	# antlers: the near palm fanned up and back over the neck, the far one rising up and forward behind
+	# the head, together a bowl wider than the head
 	var fa := Px.img(ELK_CELL.x, ELK_CELL.y)
-	_elk_antler(fa, 46.0, hy - 4.5, false)
+	_elk_antler(fa, 47.5, hy - 3.5, false)
 	var na := Px.img(ELK_CELL.x, ELK_CELL.y)
-	_elk_antler(na, 43.0, hy - 3.5, true)
+	_elk_antler(na, 45.0, hy - 3.0, true)
 	Chars._layer_on(im, far, ELK[0])
 	Chars._layer_on(im, b, ELK[0])
 	Chars._layer_on(im, near, ELK[0])
