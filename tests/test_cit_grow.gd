@@ -72,6 +72,15 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 		s.step()
 		if hh.plan_kind[hid] == "house":
 			planned = true
+		if s.tick % DC.REVIEW_TICKS == 0:
+			var kinds := []
+			for bid in c.cit.owned(hid):
+				var ob = c.building(bid)
+				kinds.append("%s%s" % [ob.kind, "" if ob.done else "*"])
+			var rs: PackedStringArray = hh.reasons[hid]
+			print("CITGROW t=%d active=%d/%d food=%d plan=%s/%d own=%s why=%s" % [s.tick, c.cit.active_projects(),
+				(hh.count() + DC.PROJECTS_DIV - 1) / DC.PROJECTS_DIV, hh.get_sat(hid, DC.Tier.FOOD), hh.plan_kind[hid],
+				hh.plan_state[hid], kinds, rs[rs.size() - 1] if rs.size() > 0 else ""])
 	print("CITGROW planned=%s home=%d tick=%d plan=%s" % [planned, hh.home[hid], s.tick, hh.plan_kind[hid]])
 	t.check(planned, "the full family planned a house")
 	var home: int = hh.home[hid]
