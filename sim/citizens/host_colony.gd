@@ -36,6 +36,17 @@ var landed := false               # the landing party arrives on the first step 
 var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
 var eat_id := 0                   # the colonist fed last: meals go round in ascending id
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+# Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
+# [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
+#  think: room_for, reach, cands; full check: total, enclosed, cut_off, gather, field, colony part]. The probe slots
+#  (5..13) time the same memoised calls just before the real one runs them (same answers: attribution only).
+# The tool sets prof_clock (a usec counter it owns; nothing in sim/citizens reads a clock itself) and zeroes `prof`
+# before each Sim.step. Off (the default) = one static bool test per call; the sim never reads either.
+static var prof_on := false
+static var probe_on := false      # also run the probe slots (5..13); off = plain timing of slots 0..4
+static var prof_clock := Callable()
+static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
 
 ## Step 1 of turning citizens on: mark the colony (new game: before colony.land, which then skips the old landing
 ## party; load: after the colony is restored). Returns self.
@@ -73,8 +84,16 @@ func step(tick: int) -> void:
 		if c.sandbox:
 			_detach()                      # sandbox worlds keep the old colony until CIT-SBX (phase 2)
 			return
+		var l0 := int(prof_clock.call()) if prof_on else 0
 		_land()
+		if prof_on:
+			prof[3] += int(prof_clock.call()) - l0
+	if not prof_on:
+		cit.step(tick)
+		return
+	var t0 := int(prof_clock.call())
 	cit.step(tick)
+	prof[0] += int(prof_clock.call()) - t0
 
 ## Citizens off again before the landing (a sandbox world): the old landing party and stock, as colony.land gives.
 func _detach() -> void:
@@ -200,11 +219,34 @@ static func may_sleep(a: Dictionary, b: Dictionary) -> bool:
 ## Before the job: hand gathering (commons) for its family, and the crew's public log gathering when no public site
 ## is open. True = a task was handed out.
 func think(a: Dictionary) -> bool:
+	if not prof_on:
+		return _think(a)
+	var t0 := int(prof_clock.call())
+	var ok := _think(a)
+	prof[1] += int(prof_clock.call()) - t0
+	prof[4] += 1
+	return ok
+
+func _think(a: Dictionary) -> bool:
 	var job := int(a.get("job", 0))
 	if job == DC.Job.COMMONS:
+		if idle_capped(c):
+			return true
 		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
 	if job == DC.Job.CREW and a.b == 0 and not _public_site_open():
+		if idle_capped(c):
+			return true
 		return _commons_task(a, Defs.Res.LOGS, 0)
+	return false
+
+## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
+## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks
+## again next tick (the caller returns "handled" with no task). Outside Colony.step (_idle_left -1): no limit.
+static func idle_capped(col) -> bool:
+	if int(col._idle_left) == 0:
+		return true
+	if int(col._idle_left) > 0:
+		col._idle_left = int(col._idle_left) - 1
 	return false
 
 func _public_site_open() -> bool:
@@ -215,6 +257,10 @@ func _public_site_open() -> bool:
 
 func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
 	var kind: String = COMMONS_KIND.get(r, "")
+	if probe_on:
+		var q0 := int(prof_clock.call())
+		c.room_for(r)
+		prof[5] += int(prof_clock.call()) - q0
 	if kind == "" or c.room_for(r) <= 0:
 		return false
 	var anchor: Vector2i = c.home
@@ -227,6 +273,14 @@ func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
 		var sz: Vector2i = Defs.bdef(kind).size
 		sb = {"id": COMMONS_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": []}
 		_commons[key] = sb
+	if probe_on:
+		var p0 := int(prof_clock.call())
+		c._gather_reach(kind, anchor.x, anchor.y, COMMONS_RADIUS)
+		var p1 := int(prof_clock.call())
+		c._gather_cands(2 * int(sb.id), c.center(sb), COMMONS_RADIUS, c._gather_tab(kind, false))
+		var p2 := int(prof_clock.call())
+		prof[6] += p1 - p0
+		prof[7] += p2 - p1
 	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
 	if tk < 0:
 		return false
@@ -347,7 +401,66 @@ func cit_blocked(x: int, y: int) -> int:
 	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
 
 func cit_placement_error(kind: String, x: int, y: int) -> String:
-	return sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
+	if not probe_on:
+		var e: String = sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
+		_note_ok(e, kind, x, y)
+		return e
+	var xm := posmod(x, Defs.WORLD_W)
+	var sz: Vector2i = Defs.bdef(kind).size
+	var q := [int(prof_clock.call())]
+	c._enclosed(xm, y, sz)
+	q.append(int(prof_clock.call()))
+	c._cut_off(xm, y, sz)
+	q.append(int(prof_clock.call()))
+	if Defs.bdef(kind).has("gather"):
+		c.gather_tiles(kind, xm, y)
+	q.append(int(prof_clock.call()))
+	if kind == "farm":
+		c._pick_field({"x": xm, "y": y, "w": sz.x, "h": sz.y, "kind": kind})
+	q.append(int(prof_clock.call()))
+	c.placement_error(kind, xm, y)
+	q.append(int(prof_clock.call()))
+	var err: String = sim.placement_error(kind, xm, y)
+	q.append(int(prof_clock.call()))
+	for k in 5:
+		prof[9 + k] += int(q[k + 1]) - int(q[k])
+	prof[8] += int(q[6]) - int(q[5])
+	_note_ok(err, kind, x, y)
+	return err
+
+## Lane cit-perf (planner CONFIRM): fills the colony's placement memos for a candidate, one part a tick before its
+## full check (Colony.placement_error then reads them: same answers, the floods on separate ticks). Part 0 _cut_off,
+## 1 _enclosed, 2 gather_tiles' reach (gatherers only). false = nothing to do for this kind (decided by kind and part
+## only, never by what the memos hold, so the planner's schedule does not depend on cache state).
+func cit_warm(kind: String, x: int, y: int, part: int) -> bool:
+	if not Defs.has_kind(kind):
+		return false
+	var d: Dictionary = Defs.bdef(kind)
+	var sz: Vector2i = d.size
+	var xm := posmod(x, Defs.WORLD_W)
+	match part:
+		0:
+			c._cut_off(xm, y, sz)
+			return true
+		1:
+			c._enclosed(xm, y, sz)
+			return true
+		2:
+			if d.has("gather"):
+				c.gather_tiles(kind, xm, y)
+				return true
+	return false
+
+## Lane cit-perf: the planner places the site its full check just passed in the same tick (citizens._poll_siting runs
+## right after planner.step, nothing moves in between). Sim.placement_error is colony.placement_error plus the hero
+## rules, so place()'s own colony.placement_error would say "" again: cit_place skips it (0.1-0.25 ms, or the whole
+## check when its memos were cold) when kind, spot, tick and the buildings standing (world_mark) all still match.
+func _note_ok(err: String, kind: String, x: int, y: int) -> void:
+	_ok_at = [kind, posmod(x, Defs.WORLD_W), y, int(c.tick), int(c.world_mark()), int(c.world.pass_ver)] if err == "" else []
+
+func _still_ok(kind: String, x: int, y: int) -> bool:
+	return _ok_at.size() == 6 and _ok_at[0] == kind and int(_ok_at[1]) == x and int(_ok_at[2]) == y \
+		and int(_ok_at[3]) == int(c.tick) and int(_ok_at[4]) == int(c.world_mark()) and int(_ok_at[5]) == int(c.world.pass_ver)
 
 func cit_depots() -> PackedInt32Array:
 	var out := PackedInt32Array()
@@ -413,7 +526,19 @@ func cit_set_hh(aid: int, hid: int) -> void:
 		a["hh"] = hid
 
 func cit_place(kind: String, x: int, y: int, owner: int) -> int:
-	return c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
+	var t0 := int(prof_clock.call()) if prof_on else 0
+	var xm := posmod(x, Defs.WORLD_W)
+	var bid := 0
+	if _still_ok(kind, xm, y):
+		bid = c.place_checked(kind, xm, y)        # = place_for without its second placement_error (same answer: "")
+		if bid > 0 and owner != 0:
+			c.building(bid)["own"] = owner
+	else:
+		bid = c.place_for(kind, xm, y, owner)
+	_ok_at = []
+	if prof_on:
+		prof[2] += int(prof_clock.call()) - t0
+	return bid
 
 func cit_set_owner(bid: int, owner: int) -> void:
 	var b = c.building(bid)

@@ -6,6 +6,8 @@ extends RefCounted
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const MI = preload("res://game/art/menu_icons.gd")
+const Px = preload("res://game/art/px.gd")
 
 # --- helpers ---------------------------------------------------------------------------------------------
 
@@ -387,6 +389,13 @@ func scene_test_citizens_on_bar_keys(t) -> void:
 	for i in MenuRegistry.SLOTS:
 		names.append(String(m.menus.entry(i).get("name", "")))
 	t.check(names == ["Build", "Command mode", "Map", "People", "Tech", "Government", "Trade", "Army", "More"], "bar names %s" % str(names))
+	# lane cit-ui2: slot 6 draws its own hall icon; the coin stack stays Economy's
+	t.check(String(m.menus.entry(5).get("icon", "")) == "government", "slot 6 icon id %s" % m.menus.entry(5).get("icon", ""))
+	var gi: Texture2D = MI.texture("government")
+	t.check(gi != null and gi.get_width() == 16 and gi.get_height() == 16, "government icon 16x16")
+	if gi != null:
+		var a: Image = MI.image("government")
+		t.check(a.get_used_rect().size.x >= 12 and Px.digest(a) != Px.digest(MI.image("economy")), "government icon drawn and not the coin")
 	var keys := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
 	var sc := _screens(m)
 	sc[3] = func(): return m.cit_ui.people.is_open()

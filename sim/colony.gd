@@ -118,8 +118,14 @@ static var prof_on := false       # simfix4 (balance tooling): time step()'s par
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
-var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices]
+var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [centre, radius, range stamp, tab, ring indices,
+                                 # the square's terrain, its chunks' edit_ver + load_ver (lane cit-perf)]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
+static var _ring_inv := {}           # lane cit-perf (derived): radius -> _ring_index(radius)
+static var _pass_bytes := PackedByteArray()   # lane cit-perf (derived): _pass_tab()
+const ENC_WIN := 16                  # lane cit-perf: _enclosed_calc's grid margin round the footprint (tiles)
+const _N4X := [1, -1, 0, 0]          # lane cit-perf: 4-way neighbour order of the floods (+x, -x, +y, -y)
+const _N4Y := [0, 0, 1, -1]
 
 # --- Setup ---------------------------------------------------------------------------
 
@@ -811,11 +817,146 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 	if _reach_memo.size() > 4096:
 		_reach_memo.clear()
 	var got := _enclosed_calc(x, y, size)
+	if reach_verify and _enclosed_calc_ref(x, y, size) != got:
+		_verify_fail("_enclosed_calc", Vector2i(x, y))
 	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1]]
 	return got[0]
 
 ## [enclosed?, the box of every tile whose passability it read (x from `x`, may run past the seam)].
+## Lane cit-perf: the same flood (same start order, same neighbour order, same stops, so the same answer and the same
+## box) on a byte grid of the ground within ENC_WIN tiles of the footprint: terrain read as row runs
+## (`_tile_rect`), seen / footprint / crate-ring / passability kept as bits, the queue as grid indices (no
+## dictionaries or Vector2i lists); tiles on the grid's frame or past it fall back to the old per-tile reads. A child's play-spot check or a placement flood cost
+## 0.2-0.3 ms each on the cloud runner, 3-4 of them at dawn. `_enclosed_calc_ref` is the old code (reach_verify).
 func _enclosed_calc(x: int, y: int, size: Vector2i) -> Array:
+	var m := ENC_WIN
+	var ww := size.x + 2 * m
+	var wh := size.y + 2 * m
+	var terr := _tile_rect(x - m, y - m, ww, wh)
+	# per grid tile: 1 seen or footprint, 2 crate ring, 4 passability known, 8 passable, 16 the grid's frame (tiles on
+	# it or past it go the slow way: coordinates, `far`, world.passable)
+	var st := PackedByteArray()
+	st.resize(ww * wh)
+	var last := (wh - 1) * ww
+	for gx in ww:
+		st[gx] = 16
+		st[last + gx] = 16
+	for gy in wh:
+		st[gy * ww] = 16
+		st[gy * ww + ww - 1] = 16
+	for oy in size.y:
+		for ox in size.x:
+			st[(oy + m) * ww + ox + m] = 1
+	var near_crate := {}
+	if not buildings.is_empty():
+		near_crate = _ring_goals(buildings[0])
+		for k: int in near_crate:
+			var kt := Defs.key_tile(k)
+			var gx := Defs.wrap_dx(kt.x, x) + m
+			var gy := kt.y - y + m
+			if gx >= 0 and gx < ww and gy >= 0 and gy < wh:
+				st[gy * ww + gx] |= 2
+	var w := Defs.WORLD_W
+	var colx := PackedInt32Array()     # grid column -> wrapped world x
+	colx.resize(ww)
+	for gx in ww:
+		colx[gx] = posmod(x - m + gx, w)
+	var row0 := (y - m) * w            # tile key of grid row gy = row0 + gy * w + colx[gx]
+	var blocked: Dictionary = world.blocked
+	var pass_tab := _pass_tab()
+	var offs := PackedInt32Array([1, -1, ww, -ww])   # +x, -x, +y, -y (the flood's neighbour order)
+	var far := {}                      # tile key -> true: seen tiles on or past the frame
+	var fx := PackedInt32Array()       # their x (relative to `x`, unwrapped) and y (relative to `y`)
+	var fy := PackedInt32Array()
+	var q := PackedInt32Array()        # the flood queue: grid index (>= 0) or -1 - index into fx / fy
+	for oy in range(-1, size.y + 1):
+		for ox in range(-1, size.x + 1):
+			var j := (oy + m) * ww + ox + m
+			var b := st[j]
+			if b & 1:
+				continue
+			if not (b & 4):
+				b |= 4
+				if pass_tab[terr[j]] == 1 and not blocked.has(row0 + (oy + m) * w + colx[ox + m]):
+					b |= 8
+				st[j] = b
+			if b & 8:
+				st[j] = b | 1
+				q.append(j)
+	var seen_n := q.size()
+	var i := 0
+	var result := true
+	var x0 := -1                      # read box, x relative to `x`
+	var x1 := size.x
+	var y0 := -1                      # (y relative here; absolute in the box)
+	var y1 := size.y
+	while i < q.size():
+		var e := q[i]
+		i += 1
+		var rx: int
+		var ry: int
+		var goal: bool
+		if e >= 0:
+			ry = e / ww
+			rx = e - ry * ww - m
+			ry -= m
+			goal = (st[e] & 2) != 0
+		else:
+			rx = fx[-1 - e]
+			ry = fy[-1 - e]
+			var gx0 := rx + m
+			var gy0 := ry + m
+			if gx0 >= 0 and gx0 < ww and gy0 >= 0 and gy0 < wh:
+				goal = (st[gy0 * ww + gx0] & 2) != 0
+			else:
+				goal = near_crate.has((y + ry) * w + posmod(x + rx, w))
+		if goal or seen_n >= Defs.REACH_FLOOD_TILES:
+			result = false
+			break
+		x0 = mini(x0, rx - 1)
+		x1 = maxi(x1, rx + 1)
+		y0 = mini(y0, ry - 1)
+		y1 = maxi(y1, ry + 1)
+		for d in 4:
+			var n := -1
+			if e >= 0:
+				n = e + offs[d]
+				if st[n] & 16:
+					n = -1
+			else:
+				var gx: int = rx + _N4X[d] + m
+				var gy: int = ry + _N4Y[d] + m
+				if gx >= 1 and gx < ww - 1 and gy >= 1 and gy < wh - 1:
+					n = gy * ww + gx
+			if n >= 0:
+				var b := st[n]
+				if b & 1:
+					continue
+				if not (b & 4):
+					b |= 4
+					var gy2 := n / ww
+					if pass_tab[terr[n]] == 1 and not blocked.has(row0 + gy2 * w + colx[n - gy2 * ww]):
+						b |= 8
+					st[n] = b
+				if not (b & 8):
+					continue
+				st[n] = b | 1
+				q.append(n)
+			else:
+				var nx: int = rx + _N4X[d]
+				var ny: int = ry + _N4Y[d]
+				var k := Defs.tkey(x + nx, y + ny)
+				if far.has(k) or not world.passable(x + nx, y + ny):
+					continue
+				far[k] = true
+				fx.append(nx)
+				fy.append(ny)
+				q.append(-fx.size())
+			seen_n += 1
+	return [result, Rect2i(x + x0, y + y0, x1 - x0 + 1, y1 - y0 + 1)]
+
+## The flood as QA-1 / perf5 wrote it: reach_verify's reference for `_enclosed_calc` (answer and box).
+func _enclosed_calc_ref(x: int, y: int, size: Vector2i) -> Array:
 	var foot := {}
 	for oy in size.y:
 		for ox in size.x:
@@ -1717,23 +1858,192 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 ## until a tile in the range's chunks is edited (World.edit_ver, bumped by every set_tile) or every edit is replaced
 ## (World.load_ver): terrain changes only through those, so the list is what a fresh scan would give.
 ## Derived, never saved. (Reads every tile in range once per rebuild, as gather_count does at placement.)
+## Lane cit-perf: an edit in the range's chunks no longer rebuilds the list (every gather, regrow or till in town did,
+## 0.3-0.75 ms per worker think on the cloud runner, bursts of 3-6 ms at dawn with 21 people): the square's terrain is
+## kept (`_tile_window`); only its part in the chunks whose World.edit_ver moved is re-read, as row runs
+## (`_gather_cands_chunks`), and only the positions whose test flipped are patched in (bsearch: the list stays in ring
+## order). Same tiles, same tests, same list as a fresh scan.
 func _gather_cands(key, c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var sig := _range_sig(c, radius)
 	var e = _gcand.get(key)
-	if e != null and e[0] == c and e[1] == radius and e[2] == sig and e[3] == tab:
+	if e != null and e[0] == c and e[1] == radius and e[3] == tab:
+		if e[2] == sig:
+			return e[4]
+		var vers := _chunk_vers(c, radius)
+		var ov: PackedInt64Array = e[6]
+		if vers.size() != ov.size() or vers[vers.size() - 1] != ov[ov.size() - 1]:
+			# a load replaced every edit: re-read the whole square
+			var now := _tile_window(c, radius)
+			var was: PackedByteArray = e[5]
+			if now != was:
+				var w2 := 2 * radius + 1
+				var inv := _ring_index(radius)
+				var out: PackedInt32Array = e[4]
+				for row in w2:
+					var a := row * w2
+					if now.slice(a, a + w2) == was.slice(a, a + w2):
+						continue
+					for i in range(a, a + w2):
+						var hit: int = tab[now[i]]
+						if hit == tab[was[i]] or inv[i] < 0:
+							continue
+						var at := out.bsearch(inv[i])
+						if hit == 1:
+							out.insert(at, inv[i])
+						else:
+							out.remove_at(at)
+				e[4] = out
+				e[5] = now
+		else:
+			_gather_cands_chunks(e, c, radius, tab, vers, ov)
+		e[2] = sig
+		e[6] = vers
+		if reach_verify and _gather_cands_fresh(c, radius, tab) != e[4]:
+			_verify_fail("_gather_cands", c)
 		return e[4]
+	var win := _tile_window(c, radius)
+	var inv2 := _ring_index(radius)
+	var out2 := PackedInt32Array()
+	for i in win.size():
+		if tab[win[i]] == 1 and inv2[i] >= 0:
+			out2.append(inv2[i])
+	out2.sort()                        # window order -> ring order (indices into `rings`)
+	if key == null:
+		return out2
+	if _gcand.size() > 512:
+		_gcand.clear()
+	_gcand[key] = [c, radius, sig, tab, out2, win, _chunk_vers(c, radius)]
+	return out2
+
+## Lane cit-perf: _range_sig's chunks one by one (World.edit_ver of each, in _range_sig's order), then World.load_ver.
+func _chunk_vers(c: Vector2i, r: int) -> PackedInt64Array:
+	var cs := Defs.CHUNK_SIZE
+	var ev: Dictionary = world.edit_ver
+	var out := PackedInt64Array()
+	var cy0 := maxi(c.y - r, 0) / cs
+	var cy1 := mini(c.y + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(c.x - r) / cs)
+	var cx1 := floori(float(c.x + r) / cs)
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			out.append(int(ev.get(World_chunk_key(cx, cy), 0)))
+	out.append(world.load_ver)
+	return out
+
+## Lane cit-perf: patch entry `e` of _gather_cands from the chunks whose World.edit_ver moved since `ov` (`vers` now):
+## only the square's part inside each such chunk is re-read (row runs), and only the tiles whose test flipped are
+## patched in or out of the list. Terrain changes only through set_tile, which bumps its chunk's edit_ver, so the
+## other chunks' part of the square is as it was.
+func _gather_cands_chunks(e: Array, c: Vector2i, r: int, tab: PackedByteArray, vers: PackedInt64Array,
+		ov: PackedInt64Array) -> void:
+	var cs := Defs.CHUNK_SIZE
+	var w2 := 2 * r + 1
+	var wx0 := c.x - r
+	var wy0 := c.y - r
+	var was: PackedByteArray = e[5]
+	var out: PackedInt32Array = e[4]
+	var inv := _ring_index(r)
+	var cy0 := maxi(c.y - r, 0) / cs
+	var cy1 := mini(c.y + r, Defs.WORLD_H - 1) / cs
+	var cx0 := floori(float(c.x - r) / cs)
+	var cx1 := floori(float(c.x + r) / cs)
+	var idx := 0
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			idx += 1
+			if vers[idx - 1] == ov[idx - 1]:
+				continue
+			var ch: PackedByteArray = world.get_chunk(posmod(cx, Defs.WORLD_WIDTH_CHUNKS), cy)
+			var ty0 := maxi(wy0, cy * cs)
+			var ty1 := mini(wy0 + w2 - 1, cy * cs + cs - 1)
+			var dx0 := maxi(0, cx * cs - wx0)
+			var dx1 := mini(w2 - 1, cx * cs + cs - 1 - wx0)
+			var run := dx1 - dx0 + 1
+			var lx0 := wx0 + dx0 - cx * cs
+			for ty in range(ty0, ty1 + 1):
+				var ro := (ty - cy * cs) * cs + lx0
+				var a := (ty - wy0) * w2 + dx0
+				var seg := ch.slice(ro, ro + run)
+				if seg == was.slice(a, a + run):
+					continue
+				for k in run:
+					var nb: int = seg[k]
+					var ob: int = was[a + k]
+					if nb == ob:
+						continue
+					was[a + k] = nb
+					var hit: int = tab[nb]
+					var j: int = inv[a + k]
+					if hit == tab[ob] or j < 0:
+						continue
+					var at := out.bsearch(j)
+					if hit == 1:
+						out.insert(at, j)
+					else:
+						out.remove_at(at)
+	e[4] = out
+	e[5] = was
+
+## The list as perf5 built it (one world.tile per ring position): reach_verify's reference.
+func _gather_cands_fresh(c: Vector2i, radius: int, tab: PackedByteArray) -> PackedInt32Array:
 	var rings := _rings(radius)
 	var out := PackedInt32Array()
 	for j in rings.size():
 		var off: Vector2i = rings[j]
 		if tab[world.tile(c.x + off.x, c.y + off.y)] == 1:
 			out.append(j)
-	if key == null:
-		return out
-	if _gcand.size() > 512:
-		_gcand.clear()
-	_gcand[key] = [c, radius, sig, tab, out]
 	return out
+
+## Lane cit-perf: the terrain of the (2 r + 1)^2 square round `c`, row-major, exactly as world.tile reads it (x wraps,
+## ice off the map), copied as row runs straight from the chunk arrays.
+func _tile_window(c: Vector2i, r: int) -> PackedByteArray:
+	return _tile_rect(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
+
+## Lane cit-perf: the terrain of the w x h box whose top-left tile is (x0, y0), row-major, as world.tile reads it.
+func _tile_rect(x0: int, y0: int, w: int, h: int) -> PackedByteArray:
+	var cs := Defs.CHUNK_SIZE
+	var out := PackedByteArray()
+	for ty in range(y0, y0 + h):
+		if ty < 0 or ty >= Defs.WORLD_H:
+			var ice := PackedByteArray()
+			ice.resize(w)
+			ice.fill(T.ICE)
+			out.append_array(ice)
+			continue
+		var row := (ty % cs) * cs
+		var cyk := ty / cs
+		var dx := 0
+		while dx < w:
+			var wx := posmod(x0 + dx, Defs.WORLD_W)
+			var lx := wx % cs
+			var run := mini(cs - lx, w - dx)
+			var ch: PackedByteArray = world.get_chunk(wx / cs, cyk)
+			out.append_array(ch.slice(row + lx, row + lx + run))
+			dx += run
+	return out
+
+## Lane cit-perf: terrain id -> 1 if Defs.PASSABLE (a byte table for the flood loops).
+static func _pass_tab() -> PackedByteArray:
+	if _pass_bytes.is_empty():
+		_pass_bytes.resize(256)
+		for t in Defs.PASSABLE.size():
+			_pass_bytes[t] = 1 if Defs.PASSABLE[t] else 0
+	return _pass_bytes
+
+## Lane cit-perf: square index ((oy + r) * (2 r + 1) + ox + r) -> index of (ox, oy) in _rings(r), -1 past RING_MAX.
+static func _ring_index(radius: int) -> PackedInt32Array:
+	var got = _ring_inv.get(radius)
+	if got == null:
+		var rings := _rings(radius)
+		var w2 := 2 * radius + 1
+		got = PackedInt32Array()
+		got.resize(w2 * w2)
+		got.fill(-1)
+		for j in rings.size():
+			var off: Vector2i = rings[j]
+			got[(off.y + radius) * w2 + off.x + radius] = j
+		_ring_inv[radius] = got
+	return got
 
 ## perf5 (S2-1): gather_tiles(b.kind, b.x, b.y) for a standing gatherer, whose worker asks at every think that finds
 ## nothing (_check_exhausted): the count over its cached gatherable-or-regrowing positions (gather_count's square and

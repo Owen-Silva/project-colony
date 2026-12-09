@@ -522,3 +522,57 @@ func scene_test_command_view_label_clears_bar(t) -> void:
 	_settle(sel, 0.016, 2)
 	t.check(v.t_dy == 0.0, "the label stays pushed after leaving command mode (t_dy %s)" % v.t_dy)
 	m.queue_free()
+
+# --- lane cit-view: citizens on = command mode selects the works crew only ------------------------------------------
+
+## Command mode on a citizens world: a click on a private citizen shows their tooltip and selects nobody; a click on a
+## crew member selects them; Shift+box picks the crew only. Citizens off (every test above) = unchanged.
+func scene_test_command_view_crew_only_in_command_mode(t) -> void:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	Sim.citizens_new_worlds = false
+	for i in 3:
+		s.step()
+	var c = s.colony
+	t.check(c.get("cit") != null, "citizens world (test setup)")
+	if c.get("cit") == null:
+		return
+	var crew_id := 0
+	var priv_id := 0
+	for a in c.agents:
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0:
+			if crew_id == 0:
+				crew_id = int(a.id)
+			elif priv_id == 0 and int(a.get("gov", 0)) == 0:
+				priv_id = int(a.id)
+	c.cit.set_job(crew_id, 4, 0)          # DefsCit.Job.CREW
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var dir := _tmp(t) + "command_view_cit/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m._attach(s)
+	m._process(0.016)
+	m.selection._process(0.016)
+	var sel = m.selection
+	m.command.active = true
+	var cv = sel.cit_view
+	cv._process(0.3)
+	t.check(crew_id != 0 and priv_id != 0 and sel.in_command(), "crew + private adult, command mode on (test setup)")
+	sel._toggle(priv_id, false)           # what _cmd_left does with the colonist under the cursor
+	t.check(not sel.selected.has(priv_id) and cv.tip_what == "agent:%d" % priv_id,
+		"command mode: a private citizen shows their tooltip, no selection")
+	sel._toggle(crew_id, false)
+	t.check(sel.selected.has(crew_id) and sel.ids() == [crew_id], "command mode: a crew member is selected and orderable")
+	sel.selected.clear()
+	sel._select_box(Vector2(-5000, -5000), Vector2(5000, 5000), false)
+	var bad := 0
+	for id in sel.selected:
+		if int(c.agent(id).get("gov", 0)) != 1:
+			bad += 1
+	t.check(sel.selected.has(crew_id) and bad == 0, "Shift+box in command mode: crew only (%d picked, %d not crew)" % [sel.selected.size(), bad])
+	m.command.active = false
+	m.queue_free()
