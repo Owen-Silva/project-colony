@@ -1128,7 +1128,13 @@ const DS_PLUME := [Color("#8a4a5e"), Color("#c0708a"), Color("#e6a3b0")]     # t
 const DS_HEMATITE := [Color("#2b1e2b"), Color("#4f3b4b"), Color("#7d6a7b"), Color("#b8aab6")]   # iron ore bands
 
 const DS_F_FOLIAGE := ["DS_CREOSOTE", "DS_BLOOM", "DS_TAMARISK", "DS_PLUME"]   # foliage-channel ramps added here
-const DS_F_FIXED := ["DS_HEMATITE"]                                           # fixed-channel ramps (ore)
+# The date crop is "fixed" (crops never vary), so it draws with its own copies of the palm tones, each 1 RGB unit
+# off PALM_LEAF[1..4] / PALM_BARK[1..3] / DATE[0..3] so no tone sits in two channels. Looks identical to the palm.
+const DS_CROP_LEAF := [Color("#255a48"), Color("#34804f"), Color("#58a854"), Color("#9cd164")]
+const DS_CROP_BARK := [Color("#563a3c"), Color("#7e5a4a"), Color("#a47f5f")]
+const DS_CROP_DATE := [Color("#4f1f2e"), Color("#8b3434"), Color("#c35a35"), Color("#e9914a")]
+
+const DS_F_FIXED := ["DS_HEMATITE", "DS_CROP_LEAF", "DS_CROP_BARK", "DS_CROP_DATE"]   # fixed-channel ramps (ore, crop)
 const DS_F_SHARED := []
 # Curated foliage looks; [0] = {} = the approved look. Same tone count per ramp, hand-picked, never more
 # saturated than the sample.
@@ -1398,8 +1404,9 @@ const DS_DPALM := ["..H.M..", ".HLHMM.", "HL.LM.S", "L.oBkrS", ".orBkeD", "..eBk
 	"...bk..", "..bBkk."]
 
 static func _ds_date_pal() -> Dictionary:
-	return {"H": PALM_LEAF[4], "L": PALM_LEAF[3], "M": PALM_LEAF[2], "S": PALM_LEAF[1], "B": PALM_BARK[3],
-		"b": PALM_BARK[2], "k": PALM_BARK[1], "o": DATE[3], "r": DATE[2], "e": DATE[1], "D": DATE[0]}
+	return {"H": DS_CROP_LEAF[3], "L": DS_CROP_LEAF[2], "M": DS_CROP_LEAF[1], "S": DS_CROP_LEAF[0],
+		"B": DS_CROP_BARK[2], "b": DS_CROP_BARK[1], "k": DS_CROP_BARK[0],
+		"o": DS_CROP_DATE[3], "r": DS_CROP_DATE[2], "e": DS_CROP_DATE[1], "D": DS_CROP_DATE[0]}
 
 ## Date offshoots: crop/young's footprint (32x34, 4 rows x 5 plants at 8 px pitch, k % 4 hash so it tiles).
 static func _ds_date_young(sd: int) -> Image:
@@ -1485,7 +1492,9 @@ static func _ds_f_lon(dx: float, half: float, nr: float) -> float:
 # ----- [ds:end flora] ------------------------------------------------------------------------------------
 
 # ----- [ds:fauna] ----------------------------------------------------------------------------------------
-const DS_C_FIXED := []             # fixed-channel ramp const names this block adds
+# FX never vary, so the haze draws with a fixed copy of the lit dune tones (DUNE[3], DUNE[4]), 1 RGB unit off.
+const DS_DUST := [Color("#f1c07e"), Color("#fce2a8")]
+const DS_C_FIXED := ["DS_DUST"]    # fixed-channel ramp const names this block adds
 const DS_C_SHARED := []
 ## The sheep's walk (characters.gd _sheep), copied: pair A = far back + near front, pair B the other diagonal.
 const DS_WALK_ADX := [1, 0, -1, -1, 0, 1]
@@ -1534,8 +1543,8 @@ static func _ds_stride(dx: Array, lift: Array, i: int, k: int) -> Array:
 ## Blowing sand: short horizontal grain streaks in a low ribbon over the ground and a thin high wisp, all
 ## streaming +x at 2 px a frame. Each row repeats every 16 px and the flow moves 16 px a loop, so the strip
 ## wraps left-right and loops 7 -> 0 seamlessly. Density trims each streak from its tail (a length dither):
-## under 2 px it is not drawn, so no lone pixels. Streak heads (3 px) are DUNE[4] where dense, so they still
-## show on the lit DUNE[3] bands; tails are DUNE[3].
+## under 2 px it is not drawn, so no lone pixels. Streak heads (3 px) are DS_DUST[1] (DUNE[4]'s tone) where dense, so they still
+## show on the lit DUNE[3] bands; tails are DS_DUST[0] (DUNE[3]'s tone).
 static func _ds_haze_frame(seed: int, t: int) -> Image:
 	var im := Px.img(DS_HAZE_W, DS_HAZE_H)
 	var tt := TAU * float(t) / float(DS_HAZE_N)
@@ -1555,7 +1564,7 @@ static func _ds_haze_frame(seed: int, t: int) -> Image:
 			var n := floori(float(ln) * d)
 			if n < 2 or tip >= n:
 				continue
-			im.set_pixel(x, y, DUNE[4] if tip < 3 and d > 0.4 else DUNE[3])
+			im.set_pixel(x, y, DS_DUST[1] if tip < 3 and d > 0.4 else DS_DUST[0])
 	return im
 # ----- [ds:end fauna] ------------------------------------------------------------------------------------
 
