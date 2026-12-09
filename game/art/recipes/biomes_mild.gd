@@ -1065,8 +1065,186 @@ const AU_NUT := [Color("#4a2e24"), Color("#7a4e30"), Color("#b07c48")]
 const AU_HEART := [Color("#7a4a34"), Color("#a8744a"), Color("#d0a46a"), Color("#ecd09a")]
 
 ## Autumn woods (seed offsets 400-599).
-static func _build_autumn(_s, _seed: int) -> void:
-	pass
+static func _build_autumn(s, seed: int) -> void:
+	s.add_ground("autumn_meadow", _au_meadow(seed + 401))
+	s.add_ground("autumn_litter", _au_litter(seed + 402))
+	s.add_ground("autumn_rock", _au_rock(seed + 403))
+	s.add_ground("autumn_shore", _au_shore(seed + 404))
+	s.add_ground("autumn_water", _au_water(seed + 405))
+	s.add_ground("autumn_high", _au_high(seed + 406))
+
+# --- autumn grounds (64x64, tileable: every write wraps) ------------------------------------------
+
+## One fallen leaf (wrapped): a pointed paddle split by its midrib, the half facing the top-left light lit,
+## a 1 px drop shadow `sh` under it. Tones 1..4 of `ramp`; `dk` drops every tone a step (older leaves).
+static func _au_leaf(m: Image, x: int, y: int, h: int, ramp: Array, dk: int, sh: Color) -> void:
+	var ang := float(h % 628) / 100.0
+	var ln := 5.0 + float((h >> 4) % 3)
+	var hw := 2.0 + float((h >> 8) % 2) * 0.5
+	var ax := cos(ang)
+	var ay := sin(ang)
+	var r := int(ln * 0.5) + 2
+	for k in 2:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var u := (dx * ax + dy * ay) / (ln * 0.5)
+				var v := -dx * ay + dy * ax
+				if absf(u) > 1.0:
+					continue
+				var wd := hw * sqrt(1.0 - u * u) * (1.0 - 0.35 * maxf(u, 0.0))
+				if absf(v) > wd:
+					continue
+				if k == 0:
+					Terrain._wput(m, x + dx + 1, y + dy + 1, sh)
+					continue
+				var i := 2
+				if absf(v) < 0.5:
+					i = 1
+				elif v * (ay - ax) > 0.0:
+					i = 4 if absf(v) > wd - 1.0 else 3
+				elif absf(v) > wd - 1.0:
+					i = 1
+				Terrain._wput(m, x + dx, y + dy, ramp[clampi(i - dk, 0, ramp.size() - 1)])
+
+## Fallen leaves on a jittered grid; each picks a ramp from `ramps`, every `old`-th one a tone darker.
+static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Array, old: int, sh: Color) -> void:
+	for gy in range(0, N, step):
+		for gx in range(0, N, step):
+			if Px.rand01(gx, gy, sd) > chance:
+				continue
+			var h := Px.hash3(gx, gy, sd + 3)
+			var x := gx + Px.hash3(gx, gy, sd + 1) % step
+			var y := gy + Px.hash3(gx, gy, sd + 2) % step
+			var ramp: Array = ramps[(h >> 12) % ramps.size()]
+			_au_leaf(im, x, y, h, ramp, 1 if (old > 0 and h % old == 0) else 0, sh)
+
+## Autumn meadow: tawny-green grass with short lit blades, dry gold stalks and a few blown-in leaves.
+static func _au_meadow(sd: int) -> Image:
+	var g := AU_GRASS
+	var im := Terrain._base(sd, [g[1], g[2], g[2], g[3]], [0.28, 0.52, 0.84], 10.0)
+	Terrain._scatter(im, sd + 4, 5, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 2 + h % 2
+		var lean := 1 if (h >> 3) % 3 == 0 else (-1 if (h >> 3) % 3 == 1 else 0)
+		Terrain._wput(m, x + 1, y + 1, g[1])
+		for i in n:
+			Terrain._wput(m, x + (lean if i == n - 1 else 0), y - i, g[4] if i == n - 1 else g[3]))
+	Terrain._scatter(im, sd + 6, 11, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		var dir := 1 if h % 2 == 0 else -1
+		Terrain._wput(m, x + 1, y + 1, g[0])
+		for i in 3:
+			Terrain._wput(m, x + (i >> 1) * dir, y - i, AU_HEATH[4] if i == 2 else AU_HEATH[3]))
+	_au_leaves(im, sd + 8, 13, 0.45, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[0])
+	return im
+
+## Leaf litter (forest floor): a deep drift of rust leaves matted into the soil, a fresh fall of oak, maple
+## and birch leaves on top, a few twigs.
+static func _au_litter(sd: int) -> Image:
+	var s := AU_LITTER
+	var im := Terrain._base(sd, [s[0], s[1], s[1], s[2]], [0.25, 0.5, 0.82], 8.0)
+	_au_leaves(im, sd + 5, 7, 0.9, [AU_LITTER], 2, s[0])
+	_au_leaves(im, sd + 6, 9, 0.75, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[0])
+	Terrain._scatter(im, sd + 9, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var dir := 1 if h % 2 == 0 else -1
+		for i in 5 + h % 4:
+			Terrain._wput(m, x + i, y + 1 + dir * (i >> 2), s[0])
+			Terrain._wput(m, x + i, y + dir * (i >> 2), P.BARK[3] if i % 3 == 0 else P.BARK[2]))
+	return im
+
+## Mossy outcrop: weathered slabs (warped joint network: dark crack, lit top-left lip, shaded lower-right
+## lip), moss in the hollows, leaves caught on the stone.
+static func _au_rock(sd: int) -> Image:
+	var r := AU_ROCK
+	var crack := PackedByteArray()
+	crack.resize(N * N)
+	var ids := PackedInt32Array()
+	ids.resize(N * N)
+	for y in N:
+		for x in N:
+			var cl := _wcells(x, y, 5, sd, 7.0)
+			crack[y * N + x] = 1 if cl.y < 1.0 else 0
+			ids[y * N + x] = int(cl.z)
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var col: Color = r[0]
+			if crack[y * N + x] == 0:
+				var id: int = ids[y * N + x]
+				var t := 2 + (1 if id % 3 == 0 else 0) - (1 if id % 5 == 1 else 0)
+				if Px.noise(x, y, sd + 3, 8.0, N) > 0.68:
+					t += 1
+				if crack[posmod(y - 1, N) * N + posmod(x - 1, N)] == 1 or crack[posmod(y - 1, N) * N + x] == 1:
+					t = 4 if t >= 3 else 3
+				elif crack[posmod(y + 1, N) * N + posmod(x + 1, N)] == 1:
+					t = maxi(t - 1, 1)
+				col = r[clampi(t, 1, 4)]
+			im.set_pixel(x, y, col)
+	for y in N:
+		for x in N:
+			if crack[y * N + x] == 1:
+				continue
+			var n := Px.noise(x, y, sd + 9, 10.0, N)
+			if n > 0.7 or (n > 0.67 and Px.bayer(x, y) < 0.5):
+				im.set_pixel(x, y, AU_GRASS[2] if n > 0.76 else AU_GRASS[1])
+	_au_leaves(im, sd + 11, 16, 0.45, [AU_LITTER, AU_OAK], 2, r[0])
+	return im
+
+## Lake shore: damp grey-brown sand and gravel, wave ripples (shaded trough, lit crest), lit pebbles and a
+## few leaves washed up.
+static func _au_shore(sd: int) -> Image:
+	var b := AU_SHORE
+	var im := Terrain._base(sd, [b[1], b[2], b[2], b[3]], [0.2, 0.45, 0.8], 12.0)
+	Terrain._scatter(im, sd + 4, 10, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 5 + h % 5
+		for i in n:
+			var yy := y - roundi(sin(float(i) / float(n) * PI))
+			Terrain._wput(m, x + i, yy, b[1])
+			Terrain._wput(m, x + i, yy - 1, b[4] if i > 0 and i < n - 1 else b[3]))
+	Terrain._scatter(im, sd + 7, 6, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var k := h % 6
+		if k < 3:
+			Terrain._wput(m, x + 1, y + 2, b[0]); Terrain._wput(m, x + 2, y + 1, b[0])
+			Terrain._wput(m, x + 2, y + 2, b[1])
+			Terrain._wput(m, x, y, AU_ROCK[3]); Terrain._wput(m, x + 1, y, AU_ROCK[2])
+			Terrain._wput(m, x, y + 1, AU_ROCK[2]); Terrain._wput(m, x + 1, y + 1, AU_ROCK[1])
+		elif k == 3:
+			Terrain._wput(m, x, y, b[4])
+		else:
+			Terrain._wput(m, x, y, b[1]))
+	_au_leaves(im, sd + 9, 16, 0.35, [AU_LITTER], 1, b[1])
+	return im
+
+## Slate brook water: calm deep tones, long soft wave dashes (the shader adds glints), a few floating leaves.
+static func _au_water(sd: int) -> Image:
+	var w := AU_WATER
+	var im := Terrain._base(sd, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	Terrain._scatter(im, sd + 3, 10, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 4
+		for i in ln:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[1]))
+	_au_leaves(im, sd + 5, 21, 0.3, [AU_OAK, AU_MAPLE], 0, w[0])
+	return im
+
+## Upland heath: russet heather and gold moor-grass in tussocks (dark base, mid crown, lit top-left),
+## grey stones.
+static func _au_high(sd: int) -> Image:
+	var h := AU_HEATH
+	var im := Terrain._base(sd, [h[1], h[2], h[2], h[3]], [0.3, 0.55, 0.8], 9.0)
+	Terrain._scatter(im, sd + 4, 6, 0.85, func(m: Image, x: int, y: int, k: int) -> void:
+		var w := 3 + k % 3
+		for i in w:
+			Terrain._wput(m, x + i, y + 1, h[0])
+			Terrain._wput(m, x + i, y, h[3] if i == 0 else h[2])
+			if i > 0 and i < w - 1:
+				Terrain._wput(m, x + i, y - 1, h[4] if i == 1 else h[3]))
+	Terrain._scatter(im, sd + 7, 16, 0.55, func(m: Image, x: int, y: int, k: int) -> void:
+		var w := 3 + k % 2
+		for i in w:
+			Terrain._wput(m, x + i, y + 2, h[0])
+			Terrain._wput(m, x + i, y + 1, AU_ROCK[2])
+			Terrain._wput(m, x + i, y, AU_ROCK[4] if i == 0 else AU_ROCK[3])
+		Terrain._wput(m, x + w, y + 1, AU_ROCK[1]))
+	return im
 
 static func _autumn_ramps() -> Dictionary:
 	return {
@@ -1114,8 +1292,16 @@ static func _autumn_ramps() -> Dictionary:
 		],
 	}
 
+## Contract grounds(AUTUMN): kind -> look row (see grounds()).
 static func _autumn_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
+		K_FOREST: ["autumn_litter", 7.0, 5.0, 5.0, AU_LITTER[0]],
+		K_ROCK: ["autumn_rock", 3.0, 4.0, 3.0, AU_ROCK[0]],
+		K_SHORE: ["autumn_shore", 2.0, 3.0, 2.0, AU_SHORE[0]],
+		K_WATER: ["autumn_water", 0.0, 0.0, 0.0, AU_WATER[0]],
+		K_HIGH: ["autumn_high", 8.0, 3.0, 3.0, AU_HEATH[0]],
+	}
 
 ## The autumn panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
 static func _autumn() -> Dictionary:
