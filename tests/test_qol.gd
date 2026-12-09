@@ -178,3 +178,27 @@ func scene_test_qol_zoom_into_map(t) -> void:
 	t.check(not m.map_view.visible and m.world_root.visible and is_equal_approx(m.zoom, m.ZOOM_MIN), "wheel up at the map's closest zoom did not return to the world")
 	t.check(m.menus.open_slot() == -1, "menu bar still thinks the map is open")
 	m.queue_free()
+
+# --- 4. death waypoint: the real Options setting (lane qol-alerts) reaches the sim (lane qol-wp) --------------
+
+func scene_test_qol_death_waypoint_setting_end_to_end(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	t.check(m.settings.death_waypoint == true and s.explore.ko_auto, "defaults: setting on, sim flag on")
+	m.settings.death_waypoint = false
+	m._process(0.0)
+	s.apply_due()
+	if s.explore.ko_auto:
+		s.step()
+	t.check(not s.explore.ko_auto, "Options 'Death waypoint' off did not reach the sim")
+	s.explore.knocked_out(10, 10)
+	var ko := 0
+	for w in s.explore.waypoints:
+		if w.auto == "ko":
+			ko += 1
+	t.check(ko == 0, "a knockout still made a death waypoint with the setting off")
+	m.settings.death_waypoint = true
+	m._process(0.0)
+	s.step()
+	t.check(s.explore.ko_auto, "setting back on did not reach the sim")
+	m.queue_free()

@@ -4,6 +4,7 @@ extends SceneTree
 ## Prints "QOL SHOT <png> <size>" per shot and "QOL SHOTS errors: N" at the end.
 
 const Defs = preload("res://sim/defs.gd")
+const Orders = preload("res://sim/orders.gd")
 
 class Errs extends Logger:
 	var count := 0
@@ -38,7 +39,10 @@ func _initialize() -> void:
 		[_sleeping, 1.0, "sleeping"],
 		[_map_mid, 0.12, "map_slide_mid"],
 		[func(): pass, 0.8, "map_slide_done"],
-		[_extra_shots, 0.8, ""],
+		[_coords_dialog, 0.8, "waypoint_coords"],
+		[_alert, 0.5, "alert_toast"],
+		[_command_erase, 1.2, "command_erase"],
+		[_options, 1.0, "options"],
 	]
 
 func _shot(name: String) -> void:
@@ -103,6 +107,34 @@ func _map_mid() -> void:
 	main._set_zoom(main.ZOOM_MIN)
 	main.zoom_out_to_map()
 
-## Sub-lane UI (alerts / zones / waypoints) once merged: filled in at merge time.
-func _extra_shots() -> void:
+## Surveying researched: the clock card's coordinates line + the waypoint dialog's X / Y boxes (lane qol-wp).
+func _coords_dialog() -> void:
 	main.close_map()
+	main.sim.colony.tech.unlock("surveying")
+	main.open_waypoint_here()
+
+## A "done" alert (lane qol-alerts): research finishing shows the toast (and plays the chime).
+func _alert() -> void:
+	if main.wp_dialog != null:
+		main.wp_dialog.close()
+	var al = main.get_node_or_null("Alerts")
+	if al != null:
+		al._raise([["research", "Research complete: Surveying."], ["building", "Shelter finished"]])
+
+## Command mode with the erase tool armed (lane qol-zones), a chop area to erase on screen.
+func _command_erase() -> void:
+	var h: Vector2i = main.sim.hero_tile()
+	main.sim.enqueue(Orders.cmd_area(main.sim.tick, "chop", posmod(h.x - 6, Defs.WORLD_W), h.y - 4, posmod(h.x + 1, Defs.WORLD_W), h.y + 1))
+	main.press_menu(main.menus.slot_of("command"))
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_C
+	ev.keycode = KEY_C
+	ev.pressed = true
+	main.command.handle_key(ev)
+
+## The pause menu's Options (lane qol-alerts rows: Sounds, Alerts, Death waypoint).
+func _options() -> void:
+	if main.command != null and main.command.is_active():
+		main.command.leave(true)
+	main.open_menu()
+	main.hud.open_options()
