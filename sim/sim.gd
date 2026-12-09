@@ -714,10 +714,8 @@ func _set_difficulty(v: int) -> void:
 
 # --- Tick -----------------------------------------------------------------------
 
-func step() -> void:
-	if players.size() == 1:
-		_step_solo()
-		return
+## MP-CORE: two or more players (step() calls this; one player runs step() itself, no extra call per tick).
+func _step_multi() -> void:
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
@@ -725,7 +723,7 @@ func step() -> void:
 	# MP-CORE (net/MP_CONTRACT.md 2, changes 11): two or more players. Per-player phases run `for p in players` in pid
 	# order with p acting (the compat names are p's); neighbouring per-player phases share one loop so Sim switches
 	# players as few times as it can. Shared phases (creatures, army, civs) run with player 0 acting and every Hero
-	# flushed. This order differs from one player's (_step_solo) only where the merged loops need it.
+	# flushed. This order differs from one player's (step) only where the merged loops need it.
 	if prof_on:
 		prof[0] = Time.get_ticks_usec() - pt
 		pt += prof[0]
@@ -831,7 +829,10 @@ func step() -> void:
 ## One player (MP-CORE perf): today's single-player tick, phase for phase and draw for draw, with no player loops and
 ## no switching (players[0] acts throughout). The Hero gets the compat values only where something may read it:
 ## before army.tick when it has units, before civs.step when it is due, and at the end of the tick.
-func _step_solo() -> void:
+func step() -> void:
+	if players.size() != 1:
+		_step_multi()
+		return
 	var pt := Time.get_ticks_usec() if prof_on else 0
 	if prof_on:
 		prof_cmd = ""
@@ -905,7 +906,9 @@ func _step_solo() -> void:
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.", _acting)
-	_flush_hero()
+	if _ah != null:   # _flush_hero(), inline (one call less per solo tick; perf only)
+		_ah.put(hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
+			hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id, pack)
 	tick += 1
 
 # --- Day / night and weather ---------------------------------------------------------

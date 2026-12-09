@@ -80,7 +80,7 @@ attack) -> clock -> per colony night warnings -> weather -> per present hero hea
 `night_call/cold_now/storm_now/move_pct` -> `creatures.step`, `army.tick` -> per colony `step`, `econ.tick`,
 `cit_host.step`, sandbox top-up -> per player `explore.step` -> `civs.step` -> per player `trade.step` -> per player
 `sync_home` -> every 30 ticks per player `orders.tick`, `families.step` -> per player defeat check.
-With one player this is today's order exactly (`Sim._step_solo`). With two or more, `Sim.step` merges neighbouring
+With one player this is today's order exactly (`Sim.step` itself; two or more run `Sim._step_multi`). With two or more, `Sim.step` merges neighbouring
 per-player loops (changes 11): commands -> `creatures.refresh` -> per player {`orders.scan_more`, PRESENT hero}
 -> clock -> weather -> per player {night warnings, present hero health} -> per colony flags -> `creatures.step`,
 `army.tick` -> per player {colony `step`, `econ.tick`, `cit_host.step`, sandbox} -> per player `explore.step`, last
