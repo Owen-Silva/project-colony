@@ -14,10 +14,14 @@ extends Node2D
 ## Everything is placed by wrapped world tile hashes, so both sides of the E-W seam look the same.
 ## Wind sway: game/art/objects.gdshader reads per-object data from the draw colour (phase, amp, height,
 ## speed); it is turned off below 1x (whole-art-pixel shifts would shimmer in the strategy view).
+## Biomes: on a gen 2 planet each tile's biome slot picks its species (biome_bake.gd Planet.species: the
+## recipe's bio/<biome>/... sprites, today's sprites where a biome has none); gen 1 draws exactly as before.
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
+const BV = preload("res://game/biome_view.gd")
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
@@ -62,11 +66,42 @@ var objects_drawn := 0          # objects + decor recorded in live chunks (bench
 var _hidden := {}               # wrapped tile key -> true: lifted out by game/break_fx.gd (drawn there while worked)
 var _hide_n := 0
 var worst_build_ms := 0.0
+var _planet = null              # the biome_bake Planet the species were taken from
+var _sp: Array = []             # gen 2: slot -> species {"tree", "boulder", "stump", "tuft", "flower", "bush"}; gen 1 empty
 
 func setup(p_world) -> void:
 	world = p_world
-	if art != null:
+	if art == null:
+		_setup_art()
+	_sync_planet()
+
+## A new planet (chunk_renderer.setup baked it first): take its per-slot species and the sprites its bake
+## added to the shared set, then redraw every live chunk.
+func _sync_planet() -> void:
+	var p = Bake.current()
+	if p == _planet:
 		return
+	var had: bool = _planet != null or not _sp.is_empty()
+	_planet = p
+	_sp = []
+	if p != null and not p.gen1:
+		_sp = p.species
+		_index_sprites()
+	elif had:
+		_index_sprites()
+	if had or not _sp.is_empty():
+		for k in _live.keys():
+			rebuild(k)
+
+func _index_sprites() -> void:
+	_spr.clear()
+	_shadow_of.clear()
+	for n: String in art.regions:
+		_spr[n] = [Rect2(art.regions[n]), Vector2(art.origins[n])]
+		if n.ends_with(".shadow"):
+			_shadow_of[n.trim_suffix(".shadow")] = n
+
+func _setup_art() -> void:
 	art = Art.get_set()
 	atlas = art.atlas
 	mat = ShaderMaterial.new()
@@ -81,10 +116,7 @@ func setup(p_world) -> void:
 		_names[p] = out
 	_trees = _names["tree/"]; _boulders = _names["boulder/"]; _stumps = _names["stump/"]
 	_tufts = _names["tuft/"]; _flowers = _names["flower/"]
-	for n: String in art.regions:
-		_spr[n] = [Rect2(art.regions[n]), Vector2(art.origins[n])]
-		if n.ends_with(".shadow"):
-			_shadow_of[n.trim_suffix(".shadow")] = n
+	_index_sprites()
 
 func set_origin(ox: float, oy: float) -> void:
 	origin = Vector2(ox, oy)
@@ -300,6 +332,13 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 	var row: Array = []
 	var decor: Array = job.decor
 	var base := ly * n
+	var g2 := not _sp.is_empty()
+	var bio := PackedByteArray()
+	var so := PackedByteArray()
+	if g2:
+		bio = BV.biome_chunk(world, k.x, k.y)
+		so = _planet.slot_of
+	var sp: Dictionary = {}
 	for lx in n:
 		var t: int = data[base + lx]
 		if t == T.WATER or t == T.SAND or t == T.ROCK or t == T.MOUNTAIN or t == T.ICE or t == T.DIRT \
@@ -313,24 +352,30 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 		var h := Px.hash3(wx, wy, 99)
 		var fx := float(lx * TPX + 16)
 		var fy := row_y
+		if g2:
+			sp = _sp[so[bio[base + lx]]]
 		match t:
 			T.FOREST:
-				var name: String = _trees[h % _trees.size()]
+				var trees: Array = sp.tree if g2 else _trees
+				var name: String = trees[h % trees.size()]
 				var foot := Vector2(fx + (h % 7) - 3, fy + ((h >> 4) % 5) - 2)
 				_put(decor, _shadow_of.get(name, "shadow/xl"), foot, false, STILL)
 				_put(row, name, foot - Vector2(0, row_y), (h >> 8) % 2 == 0, _sway(wx, wy, 1.6, 80.0, foot.y - row_y))
 			T.BUSH, T.BUSH_PICKED:
-				var name2 := "bush/berries" if t == T.BUSH else "bush/picked"
+				var name2: String = ("bush/berries" if t == T.BUSH else "bush/picked") if not g2 \
+						else sp.bush[0 if t == T.BUSH else 1]
 				var foot2 := Vector2(fx, fy + 2)
 				_put(decor, _shadow_of.get(name2, "shadow/l"), foot2, false, STILL)
 				_put(row, name2, Vector2(fx, 2), h % 2 == 0, _sway(wx, wy, 1.0, 24.0, 2.0))
 			T.BOULDER:
-				var name3: String = _boulders[h % _boulders.size()]
+				var boulders: Array = sp.boulder if g2 else _boulders
+				var name3: String = boulders[h % boulders.size()]
 				var foot3 := Vector2(fx, fy + 2)
 				_put(decor, _shadow_of.get(name3, "shadow/l"), foot3, false, STILL)
 				_put(row, name3, Vector2(fx, 2), h % 2 == 0, STILL)
 			T.STUMP:
-				var name4: String = _stumps[h % _stumps.size()]
+				var stumps: Array = sp.stump if g2 else _stumps
+				var name4: String = stumps[h % stumps.size()]
 				_put(decor, _shadow_of.get(name4, "shadow/m"), Vector2(fx, fy), false, STILL)
 				_put(row, name4, Vector2(fx, 0), false, STILL)
 			T.CROP, T.RIPE:
@@ -342,9 +387,11 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 				if r < TUFT_CHANCE:
 					# tufts sort with the row (grass in front of feet) and sway; flowers lie flat
 					var tf := Vector2(lx * TPX + 4 + h % 24, ly * TPX + 8 + (h >> 5) % 22)
-					_put(row, _tufts[h % _tufts.size()], tf - Vector2(0, row_y), false, _sway(wx, wy, 1.0, 10.0, tf.y - row_y))
+					var tufts: Array = sp.tuft if g2 else _tufts
+					_put(row, tufts[h % tufts.size()], tf - Vector2(0, row_y), false, _sway(wx, wy, 1.0, 10.0, tf.y - row_y))
 				elif r < TUFT_CHANCE + FLOWER_CHANCE:
-					_put(decor, _flowers[h % _flowers.size()], Vector2(lx * TPX + 6 + h % 20, ly * TPX + 10 + (h >> 5) % 18), false, STILL)
+					var flowers: Array = sp.flower if g2 else _flowers
+					_put(decor, flowers[h % flowers.size()], Vector2(lx * TPX + 6 + h % 20, ly * TPX + 10 + (h >> 5) % 18), false, STILL)
 	if not row.is_empty():
 		job.rows[ly] = row
 		job.count += row.size()
@@ -375,21 +422,31 @@ func canopies_in(view: Rect2, max_n: int) -> Array:
 ## top-left (art px), flip], or [] for none. Same hashes and offsets as _fill_row (tests keep them in sync).
 func object_sprite(wx: int, wy: int, t: int) -> Array:
 	var h := Px.hash3(posmod(wx, Defs.WORLD_W), wy, 99)
+	var trees := _trees
+	var boulders := _boulders
+	var stumps := _stumps
+	var bush := ["bush/berries", "bush/picked"]
+	if not _sp.is_empty():
+		var sp: Dictionary = _sp[_planet.slot_of[BV.biome_at(world, posmod(wx, Defs.WORLD_W), wy)]]
+		trees = sp.tree
+		boulders = sp.boulder
+		stumps = sp.stump
+		bush = sp.bush
 	match t:
 		T.FOREST:
-			if _trees.is_empty():
+			if trees.is_empty():
 				return []
-			return [_trees[h % _trees.size()], Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
+			return [trees[h % trees.size()], Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
 		T.BUSH, T.BUSH_PICKED:
-			return ["bush/berries" if t == T.BUSH else "bush/picked", Vector2(16, ROW_FOOT + 2), h % 2 == 0]
+			return [bush[0] if t == T.BUSH else bush[1], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
 		T.BOULDER:
-			if _boulders.is_empty():
+			if boulders.is_empty():
 				return []
-			return [_boulders[h % _boulders.size()], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
+			return [boulders[h % boulders.size()], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
 		T.STUMP:
-			if _stumps.is_empty():
+			if stumps.is_empty():
 				return []
-			return [_stumps[h % _stumps.size()], Vector2(16, ROW_FOOT), false]
+			return [stumps[h % stumps.size()], Vector2(16, ROW_FOOT), false]
 		T.CROP, T.RIPE:
 			return ["crop/young" if t == T.CROP else "crop/ripe", Vector2(16, ROW_FOOT + 5), false]
 	return []

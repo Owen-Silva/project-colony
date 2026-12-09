@@ -12,10 +12,15 @@ extends Node2D
 ## Chunk keys are UNWRAPPED (ucx can be < 0 or >= WORLD_WIDTH_CHUNKS); the data comes from the
 ## wrapped chunk. Positions are relative to a floating origin (origin_x/origin_y, in px, float64)
 ## so float32 node positions stay precise however far the hero walks.
+## Biomes (BIOMES_CONTRACT.md section 7): a gen 2 planet's own biomes are baked at landing (biome_bake.gd)
+## and the id map holds material ids (terrain id + the tile's biome slot); gen 1 maps are unchanged terrain ids.
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const TM = preload("res://game/art/terrain_material.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
+const BV = preload("res://game/biome_view.gd")
+const Ambient = preload("res://game/art/ambient.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -30,6 +35,9 @@ var origin_y := 0.0
 var zoom := 2.0
 
 var _base: ShaderMaterial      # template material (shared textures/tables)
+var planet = null              # biome_bake Planet the materials were made for
+var landing_bake_ms := 0.0     # the last planet switch: bake + material table + every chunk material (bench)
+var _slot_cache := {}          # chunk key -> its one biome slot, or -1 when mixed (biomes never change)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
 var worst_build_ms := 0.0      # gen + encode + upload (+ objects), main thread
@@ -61,6 +69,7 @@ var _agen                      # WorldGen owned by the worker task (one task at 
 var _task := -1
 var _task_key := Vector2i.ZERO
 var _task_out := PackedByteArray()
+var _task_bio := PackedByteArray()   # its biome bytes (generate_chunk2; empty before BIO-GEN)
 var adopted_total := 0
 
 # Ground overlay (lane s3b-chunks): ore deposits and roads, drawn in world px into two retained canvas
@@ -101,14 +110,40 @@ func setup(p_world) -> void:
 	if world != p_world:
 		drain_async()
 		_agen = null                              # new world (new game / load): new seed
+		_slot_cache.clear()
 	world = p_world
 	_find_colony()
 	if _road_tex == null and _road_img == null and _road_task < 0:
 		_road_task = WorkerThreadPool.add_task(func(): _road_img = _road_image(), false, "road paving")
-	if _base == null:
-		_base = TM.make(Art.get_set(), zoom)
+	_sync_planet()
 	if objects != null:
 		objects.setup(world)
+
+## The planet's biomes pick the material table. Gen 1 keeps today's one material (made once, never rebuilt).
+## A gen 2 planet bakes its own biomes once (the landing re-bake) and every chunk material switches to it.
+func _sync_planet() -> void:
+	var t0 := Time.get_ticks_usec()
+	var p = Bake.planet(BV.biome_set(world), BV.pal(world))
+	if p == planet and _base != null:
+		return
+	var was_gen1: bool = planet == null or planet.gen1
+	planet = p
+	_slot_cache.clear()
+	if _base != null and was_gen1 and p.gen1:
+		return
+	if p.gen1:
+		_base = TM.make(Art.get_set(), zoom)
+	else:
+		_base = TM.make(Art.get_set(), zoom, p.rows, p.kinds)
+	for spr: Sprite2D in _pool:
+		spr.material = _base.duplicate()
+		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
+	for k: Vector2i in _live.keys():
+		var spr: Sprite2D = _live[k]
+		spr.material = _base.duplicate()
+		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
+		_fill(k, spr)
+	landing_bake_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
 func clear() -> void:
 	for k in _live.keys():
@@ -156,9 +191,9 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
 		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
-			_adopt(_task_key.x, _task_key.y, _task_out)
+			_adopt(_task_key.x, _task_key.y, _task_out, _task_bio)
 	if _agen == null:
-		_agen = world.gen.get_script().new(world.gen.seed)
+		_agen = BV.gen_clone(world)               # world.gen.clone(): a gen 2 world's own generator (contract 12)
 	_agen.civ_sites = world.gen.civ_sites   # lane civs: clear settlement land like the sim's WorldGen (same read-only dict, no task running)
 	var x0 := floori((cx - half.x) / CHUNK_PX) - PREFETCH
 	var x1 := floori((cx + half.x) / CHUNK_PX) + PREFETCH
@@ -180,14 +215,19 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 		return
 	_task_key = best
 	var g = _agen
-	_task = WorkerThreadPool.add_task(func(): _task_out = g.generate_chunk(best.x, best.y), false, "chunk gen")
+	var job := func():
+		var r: Array = BV.generate2(g, best.x, best.y)
+		_task_out = r[0]
+		_task_bio = r[1]
+	_task = WorkerThreadPool.add_task(job, false, "chunk gen")
 
 ## Hand bytes generated off the main thread to the World: World.adopt_chunk is get_chunk's own caching
 ## step (diffs re-applied, cache cap), so the two can't diverge (tests/test_perf.gd: byte-identical).
-func _adopt(cx: int, cy: int, c: PackedByteArray) -> void:
+## `bio`: the chunk's biome bytes from generate_chunk2 (empty: gen 1 / before BIO-GEN).
+func _adopt(cx: int, cy: int, c: PackedByteArray, bio := PackedByteArray()) -> void:
 	if world.has_chunk(cx, cy) or c.is_empty():
 		return                                     # the sim generated it meanwhile
-	world.adopt_chunk(cx, cy, c)
+	BV.adopt(world, cx, cy, c, bio)
 	adopted_total += 1
 
 ## Finish a running background task (new world / tests): never leave a task writing into a stale buffer.
@@ -196,7 +236,7 @@ func drain_async() -> void:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
 		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs (see _pump_async)
-			_adopt(_task_key.x, _task_key.y, _task_out)
+			_adopt(_task_key.x, _task_key.y, _task_out, _task_bio)
 
 func _exit_tree() -> void:
 	if _road_task >= 0:
@@ -274,6 +314,11 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				break
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
+	if planet != null and not planet.gen1:          # the weather follows the biome under the camera (ambient.gd)
+		Ambient.view_biome = BV.biome_at(world, posmod(floori(center_x / Defs.TILE_PX), Defs.WORLD_W),
+				clampi(floori(center_y / Defs.TILE_PX), 0, Defs.WORLD_H - 1))
+	elif Ambient.view_biome != 0:
+		Ambient.view_biome = 0
 	if offscreen:
 		_place_offscreen(Vector2(center_x - origin_x, center_y - origin_y), view)
 
@@ -345,7 +390,76 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			ids.append(w[row + n - 1])
 			ids.append_array(c.slice(row, row + n))
 			ids.append(e[row])
+	if planet == null or planet.gen1:
+		return ids
+	return _mat_ids(k, ids)
+
+## Gen 2: terrain ids -> material ids by each tile's biome slot (Planet.lut = Biomes.mat_id), reading the same
+## slices of the 3x3 biome chunks that id_map reads of the terrain. A chunk in one biome maps by its slot without
+## reading its bytes; a neighbourhood all in slot 0 is returned as is (ids 0-15 are slot 0's).
+func _mat_ids(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
+	var n := Defs.CHUNK_SIZE
+	var sl := PackedInt32Array()
+	sl.resize(9)
+	var any := false
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var s := _chunk_slot(k.x + dx, k.y + dy)
+			sl[(dy + 1) * 3 + dx + 1] = s
+			any = any or s != 0
+	if not any:
+		return ids
+	var lut: PackedByteArray = planet.lut
+	var so: PackedByteArray = planet.slot_of
+	var none := PackedByteArray()
+	var i := 0
+	for dy in range(-1, 2):
+		var cy := k.y + dy
+		if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+			i += MAP                                     # the ice row beyond the poles: slot 0
+			continue
+		var sw := sl[(dy + 1) * 3]
+		var sc := sl[(dy + 1) * 3 + 1]
+		var se := sl[(dy + 1) * 3 + 2]
+		var bw: PackedByteArray = BV.biome_chunk(world, k.x - 1, cy) if sw < 0 else none
+		var bc: PackedByteArray = BV.biome_chunk(world, k.x, cy) if sc < 0 else none
+		var be: PackedByteArray = BV.biome_chunk(world, k.x + 1, cy) if se < 0 else none
+		var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
+		var sy1 := n - 1 if dy == 0 else sy0
+		for sy in range(sy0, sy1 + 1):
+			var row := sy * n
+			var s := sw if sw >= 0 else int(so[bw[row + n - 1]])
+			ids[i] = lut[(s << 4) | ids[i]]
+			i += 1
+			if sc == 0:
+				i += n
+			elif sc > 0:
+				var b := sc << 4
+				for x in n:
+					ids[i] = lut[b | ids[i]]
+					i += 1
+			else:
+				for x in n:
+					ids[i] = lut[(int(so[bc[row + x]]) << 4) | ids[i]]
+					i += 1
+			s = se if se >= 0 else int(so[be[row]])
+			ids[i] = lut[(s << 4) | ids[i]]
+			i += 1
 	return ids
+
+## The one biome slot of chunk (cx, cy), or -1 when it holds several (cached: biomes never change in play).
+func _chunk_slot(cx: int, cy: int) -> int:
+	if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+		return 0
+	var key: int = world.chunk_key(cx, cy)
+	var s = _slot_cache.get(key)
+	if s == null:
+		var b := BV.biome_chunk(world, cx, cy)
+		s = int(planet.slot_of[b[0]]) if b.count(b[0]) == b.size() else -1
+		if _slot_cache.size() >= 65536:
+			_slot_cache.clear()
+		_slot_cache[key] = s
+	return s
 
 func _build(k: Vector2i) -> void:
 	var t0 := Time.get_ticks_usec()
