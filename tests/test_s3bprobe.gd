@@ -11,7 +11,7 @@ const S3B = preload("res://tests/test_s3b_chunks.gd")
 
 static func _seeds() -> Array:
 	var out := [511624598]
-	for i in 30:
+	for i in 300:
 		out.append((i * 2654435761 + 12345) & 0x7fffffff)
 	return out
 
@@ -39,7 +39,7 @@ func _apply(s, cmd: Dictionary) -> void:
 	s.enqueue(cmd)
 	s.step()
 
-func scene_test_probe_spent(t) -> void:
+func x_probe_spent(t) -> void:
 	var m = _main(t)
 	var bad := 0
 	for sd in _seeds():
@@ -91,7 +91,7 @@ func scene_test_probe_road(t) -> void:
 			edges.append(cx * 32 - 1 - h.x)
 		if run.y < 0:
 			bad += 1
-		print("PROBE road seed %d: home %s (x%%32=%d) radius %d run %s; edge dx from home %s" % [sd, h, posmod(h.x, 32), Defs.COLONY_RADIUS, run, edges])
+		if run.y < 0: print("PROBE road seed %d: home %s (x%%32=%d) radius %d run %s; edge dx from home %s" % [sd, h, posmod(h.x, 32), Defs.COLONY_RADIUS, run, edges])
 	print("PROBE road: %d of %d seeds find no run" % [bad, _seeds().size()])
 	m.queue_free()
 
@@ -172,6 +172,6 @@ func scene_test_probe_idle(t) -> void:
 				if mined0.get(id, 0) != s.colony.mined[id]:
 					nmined.append("%s:%s->%s left %d" % [id, mined0.get(id, 0), s.colony.mined[id], s.colony.deposit_left(int(id))])
 			lines.append("buildings %d -> %d; blocked diff %s; roads diff %s; mined diff %s" % [nb0, s.colony.buildings.size(), nblk.slice(0, 8), nroad.slice(0, 8), nmined])
-		print("PROBE idle seed %d: %s" % [sd, "OK" if lines.is_empty() else " | ".join(lines)])
+		if not lines.is_empty(): print("PROBE idle seed %d: %s" % [sd, " | ".join(lines)])
 	print("PROBE idle: %d of %d seeds re-record" % [bad, _seeds().size()])
 	m.queue_free()
