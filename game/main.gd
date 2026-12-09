@@ -391,7 +391,12 @@ func _reset_view() -> void:
 	_sent_gait = "walk"
 
 func _set_zoom(z: float) -> void:
+	var was := zoom
 	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
+	if zoom <= ZOOM_MIN + 0.001 and (was > ZOOM_MIN + 0.001 or _zoom_floor_at < 0.0):
+		_zoom_floor_at = _now       # lane qol: the overscroll beat starts
+	elif zoom > ZOOM_MIN + 0.001:
+		_zoom_floor_at = -1.0
 	camera.zoom = Vector2(zoom, zoom)
 	# >= 1x: nearest (crisp art pixels); < 1x: mipmapped strategy view (no shimmer).
 	world_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -404,7 +409,10 @@ func _set_zoom(z: float) -> void:
 ## (MAP_SLIDE_S), then eases out one more map step; the map draws (and loads) far more of the world from there.
 ## One zoom-in step at the map's closest step slides back out to the world (hero view, farthest zoom).
 const MAP_SLIDE_S := 0.25
+const MAP_OVERSCROLL_S := 0.2   # a zoom-out notch within this long of reaching the farthest zoom stops there (a fast
+								# scroll lands on 0.25x first; the next notch after a beat slides into the map)
 var _map_slide: Tween
+var _zoom_floor_at := -1.0      # _now when the zoom reached ZOOM_MIN (-1 = not there)
 
 func zoom_out_to_map() -> void:
 	if map_view.visible:
@@ -455,8 +463,9 @@ func cycle_zoom() -> void:
 ## Ctrl+wheel: one preset in or out (stops at the ends).
 func step_zoom(zoom_in: bool) -> void:
 	var i := ZOOM_PRESETS.size() - 1 if zoom_in else 0
-	if not zoom_in and zoom <= ZOOM_MIN + 0.001:   # lane qol: past the farthest zoom = the map
-		zoom_out_to_map()
+	if not zoom_in and zoom <= ZOOM_MIN + 0.001:   # lane qol: past the farthest zoom = the map (after a beat)
+		if _zoom_floor_at >= 0.0 and _now - _zoom_floor_at >= MAP_OVERSCROLL_S:
+			zoom_out_to_map()
 		return
 	for j in ZOOM_PRESETS.size():
 		var z: float = ZOOM_PRESETS[j]

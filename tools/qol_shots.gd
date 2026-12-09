@@ -37,6 +37,7 @@ func _initialize() -> void:
 		[_offhand, 0.8, "offhand"],
 		[_sleep_offer, 0.8, "sleep_offer"],
 		[_sleeping, 1.0, "sleeping"],
+		[_wake, 1.0, ""],
 		[_map_mid, 0.12, "map_slide_mid"],
 		[func(): pass, 0.8, "map_slide_done"],
 		[_coords_dialog, 0.8, "waypoint_coords"],
@@ -99,11 +100,13 @@ func _sleeping() -> void:
 	main.sleep.sleeping = true
 	main.sleep._sync()
 
-func _map_mid() -> void:
+func _wake() -> void:
 	main.sleep.sleeping = false
 	main.sleep._sync()
 	main.sim.paused = false
 	main.sim.day_time = Defs.NIGHT_START / 2
+
+func _map_mid() -> void:
 	main._set_zoom(main.ZOOM_MIN)
 	main.zoom_out_to_map()
 
@@ -124,7 +127,7 @@ func _alert() -> void:
 ## Command mode with the erase tool armed (lane qol-zones), a chop area to erase on screen.
 func _command_erase() -> void:
 	var h: Vector2i = main.sim.hero_tile()
-	main.sim.enqueue(Orders.cmd_area(main.sim.tick, "chop", posmod(h.x - 6, Defs.WORLD_W), h.y - 4, posmod(h.x + 1, Defs.WORLD_W), h.y + 1))
+	main.sim.enqueue(Orders.cmd_area(main.sim.tick, "clear", posmod(h.x - 40, Defs.WORLD_W), h.y - 12, posmod(h.x - 18, Defs.WORLD_W), h.y + 4))
 	main.press_menu(main.menus.slot_of("command"))
 	var ev := InputEventKey.new()
 	ev.physical_keycode = KEY_C

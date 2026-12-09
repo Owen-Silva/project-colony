@@ -155,7 +155,10 @@ func scene_test_qol_zoom_into_map(t) -> void:
 	m._process(0.0)
 	m._set_zoom(m.ZOOM_MIN)
 	var c: Array = m.screen_to_world(m.screen_center())
-	_wheel(m, true, true)                   # Ctrl+wheel down at the farthest zoom
+	_wheel(m, true, true)                   # a fast scroll: the notch right after reaching the floor stops there
+	t.check(not m.map_view.visible, "a fast scroll overshot into the map (no beat at the farthest zoom)")
+	m._now += 0.3                           # a beat later, Ctrl+wheel down at the farthest zoom
+	_wheel(m, true, true)
 	t.check(m.map_view.visible, "Ctrl+wheel past the farthest zoom did not open the map")
 	t.check(m.menus.open_slot() == m.menus.slot_of("map"), "the map opened outside the menu bar's state")
 	var w := float(Defs.WORLD_W)

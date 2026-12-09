@@ -672,6 +672,14 @@ func _layout() -> void:
 	var bar = main.hud_colony.get("_res_bar") if main.hud_colony != null else null
 	if bar is Control and bar.visible:
 		top = maxf(top, bar.get_global_rect().end.y + 3.0 * k)   # under the resource bar (also top centre)
+	# lane qol: the clock card (top left) grows a line with Surveying's coordinates and then reaches the bar's left end
+	# at 720p / 1080p: go under it when they would overlap.
+	var sc = main.hud_survival.get("_card") if main.get("hud_survival") != null else null
+	if sc is Control and sc.is_visible_in_tree():
+		var r: Rect2 = sc.get_global_rect()
+		var left := (card.get_viewport_rect().size.x - card.size.x) * 0.5
+		if r.end.x > left and r.end.y + 3.0 * k > top:
+			top = r.end.y + 3.0 * k
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
 	card.offset_top = top
 	card.offset_bottom = top + card.size.y

@@ -58,6 +58,7 @@ func _coords(m, s) -> void:
 			_on = false
 			text = ""
 			m.hud_survival.set_coords("")
+			_relayout(m)
 		return
 	var h: Vector2i = s.hero_tile()
 	h.x = posmod(h.x, Defs.WORLD_W)
@@ -78,12 +79,21 @@ func _coords(m, s) -> void:
 	c.y = clampi(c.y, 0, Defs.WORLD_H - 1)
 	if _on and h == _hero and c == _cur and in_map == _map:
 		return
+	var was_on := _on
 	_on = true
 	_hero = h
 	_cur = c
 	_map = in_map
 	text = line(h, c)
 	m.hud_survival.set_coords(text)
+	if not was_on:
+		_relayout(m)
+
+## Lane qol: the clock card changed height (coordinates line on / off): command mode's bar may need to move under it.
+static func _relayout(m) -> void:
+	var cm = m.get("command")
+	if cm != null and cm.is_active():
+		cm.call_deferred("_layout")
 
 ## "You 1234, 567   Cursor 1240, 560" (same numbers the console's /tp takes).
 static func line(hero: Vector2i, cursor: Vector2i) -> String:
