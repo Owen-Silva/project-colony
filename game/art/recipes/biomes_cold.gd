@@ -2904,83 +2904,132 @@ static func _hl_juniper(v: int, sd: int) -> Dictionary:
 	t["sh"] = [20.0 if v == 0 else 11.0, 4.5 if v == 0 else 3.5, 2.0, 0.0]
 	return t
 
-## Krummholz specs: [height, lean right, flags [[height fraction, length]], skirt half-width].
+## Krummholz specs: [trunk height, lean east, twist, crown tiers [[dx from the trunk, height, rx, ry, bias]]
+## (low -> high), skirt lobes [[dx, height, rx, ry]], windward dead stubs [[height, length]], shadow].
 const HL_KRUMM := [
-	[34.0, 5.0, [[0.25, 9.0], [0.5, 12.0], [0.76, 13.0]], 15.0],
-	[22.0, 4.0, [[0.4, 10.0], [0.76, 11.0]], 19.0],
-	[44.0, 7.0, [[0.18, 7.0], [0.4, 11.0], [0.62, 13.0], [0.84, 12.0]], 13.0],
+	[24.0, 3.0, 1.2, [[8.0, 12.5, 8.5, 4.2, -0.5], [7.0, 17.0, 7.5, 3.9, -0.3], [5.5, 21.0, 6.0, 3.5, 0.0],
+		[3.0, 24.5, 3.8, 2.8, 0.3]],
+		[[-5.0, 1.8, 5.0, 2.8], [3.0, 2.4, 7.0, 3.4], [11.0, 2.0, 6.0, 3.0], [17.0, 1.2, 3.5, 2.0]],
+		[[10.0, 3.0]], [15.0, 4.5, 6.0, 1.0]],
+	[16.0, 2.0, 0.8, [[7.0, 10.0, 7.5, 3.6, -0.4], [4.5, 14.0, 4.8, 3.0, 0.2]],
+		[[-6.0, 1.6, 4.5, 2.6], [1.0, 2.4, 6.5, 3.4], [9.0, 2.6, 7.0, 3.4], [17.0, 1.8, 5.0, 2.6],
+			[22.5, 1.0, 2.8, 1.8]],
+		[[6.0, 2.0]], [15.0, 4.0, 7.0, 1.0]],
+	[32.0, 4.0, 1.8, [[8.5, 13.0, 9.0, 4.2, -0.6], [8.0, 17.5, 8.5, 4.0, -0.4], [6.5, 22.0, 7.0, 3.8, -0.2],
+		[5.0, 26.5, 5.5, 3.4, 0.1], [2.5, 30.5, 3.5, 2.6, 0.4]],
+		[[-6.0, 1.8, 5.0, 2.8], [2.0, 2.2, 6.5, 3.2], [10.0, 1.8, 6.0, 2.8]],
+		[[9.0, 3.0], [15.5, 2.0]], [16.0, 4.5, 7.0, 1.0]],
 ]
 
-## Krummholz: a wind-bent stunted conifer (wind from the west). A gnarled trunk leans east, its needle
-## flags stream east only (the windward side is stripped), and a dense skirt mat hugs the ground under a
-## snow drift. Variant 2 carries a bleached dead leader.
+## Krummholz: a stunted, wind-flagged conifer (wind from the west). A short thick trunk with a twisted
+## grain (bleached on its windward face, a dead stub or two), a dense dark crown of needle tiers swept
+## east (each tier shading the one below, needle tips combed out downwind), a low skirt of branches
+## hugging the ground, and a snow cap on the windward top.
 static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 	var c := Px.img(64, 60)
 	var sp: Array = HL_KRUMM[v]
 	var ht: float = sp[0]
 	var lean: float = sp[1]
-	var mw: float = sp[3]
+	var twist: float = sp[2]
 	var cx := 24.0
 	var gy := 52
-	var top := gy - ht
-	var tx := func(y: float) -> float:
-		return cx + lean * pow(clampf(1.0 - (y - top) / ht, 0.0, 1.0), 1.6)
-	# trunk (bark: lit left edge, dark right edge), root flare
-	for y in range(int(top) - (5 if v == 2 else 1), gy + 1):
-		var u := clampf((y - top) / ht, 0.0, 1.0)
-		var hw := lerpf(0.7, 2.3, u)
-		var x0: float = tx.call(float(y)) - hw
-		var x1: float = tx.call(float(y)) + hw
-		for x in range(floori(x0), ceili(x1)):
+	var tx := func(h: float) -> float:
+		var u := clampf(h / ht, 0.0, 1.0)
+		return cx + lean * pow(u, 1.4) + twist * sin(u * PI * 1.6)
+	# trunk: thick, tapering, flared at the root; spiral grain grooves
+	for y in range(gy - int(ht) + 1, gy + 1):
+		var h := float(gy - y)
+		var hw := lerpf(2.7, 1.4, h / ht) + (1.0 if h < 1.5 else 0.0)
+		var xc: float = tx.call(h)
+		var x0 := floori(xc - hw)
+		var x1 := ceili(xc + hw)
+		for x in range(x0, x1):
 			var col: Color = P.BARK[1]
-			if x == floori(x0):
-				col = P.BARK[2]
-			elif x == ceili(x1) - 1:
+			if x == x0:
+				col = P.BARK[3] if Px.hash3(y, 1, sd) % 3 != 0 else P.BARK[2]
+			elif x == x1 - 1:
 				col = P.BARK[0]
-			if v == 2 and y < top + 3:
-				col = P.BARK[3] if x == floori(x0) else P.BARK[2]
+			elif posmod(x - roundi(xc) + roundi(h * 0.7), 4) == 0:
+				col = P.BARK[0]
+			elif x == x0 + 1:
+				col = P.BARK[2]
 			c.set_pixel(x, y, col)
-	if v == 2:   # dead leader: a bleached snag with one bare spur to the east
-		Px.put(c, int(cx + lean) + 1, int(top) - 3, P.BARK[3]); Px.put(c, int(cx + lean) + 2, int(top) - 4, P.BARK[2])
-		Px.put(c, int(cx + lean) + 3, int(top) - 4, P.BARK[2])
-	Px.rect(c, int(cx) - 3, gy, 7, 1, P.BARK[1]); Px.put(c, int(cx) - 3, gy, P.BARK[2])
-	# needle flags on their own layer: bottom first, each casting its shadow on the one below
+	for st in sp[5]:
+		var sx := floori(tx.call(st[0]) - 2.0)
+		var sy := gy - int(st[0])
+		for i in int(st[1]):
+			Px.put(c, sx - i, sy - (i + 1) / 2, P.BARK[3] if i < 2 else P.BARK[2])
+	# crown tiers on their own layer, low -> high, each upper tier shading the one below it
 	var f := Px.img(64, 60)
-	var flags: Array = (sp[2] as Array).duplicate()
-	flags.reverse()
-	for i in flags.size():
-		var fl: Array = flags[i]
-		var yb: float = top + ht * float(fl[0]) + 2.0
-		var ln: float = fl[1]
-		var th := 4.0 + ln * 0.25
-		var fx: float = tx.call(yb) + ln * 0.45
-		Plants._tier(f, fx, yb - th, yb, ln * 0.55, HIGH_KRUMM, 0.3, sd + i, true)
-		Plants._tier(f, fx, yb - th, yb, ln * 0.55, HIGH_KRUMM, 0.3, sd + i, false)
-	# the windward side is stripped bare: keep a 2 px stub west of the trunk
-	for y in 60:
-		var cut: float = tx.call(float(y)) - 2.0
-		for x in range(0, maxi(ceili(cut), 0)):
-			f.set_pixel(x, y, CLEAR)
-	# the skirt mat (sheltered by snow, so it spreads both ways), shaded under the flags
-	var mat := Px.img(64, 60)
-	Plants._tier(mat, cx + mw * 0.3, gy - 7.0 - mw * 0.12, gy + 1.0, mw, HIGH_KRUMM, 0.0, sd + 20, false)
+	var tiers: Array = sp[3]
+	for i in tiers.size():
+		var ti: Array = tiers[i]
+		var x: float = tx.call(ti[1]) + ti[0]
+		var y: float = gy - ti[1]
+		if i > 0:
+			Plants._clump(f, x + 1.0, y + 2.0, ti[2], ti[3], HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[0], true, 2.6)
+		Plants._clump(f, x, y, ti[2] + 1.0, ti[3] + 1.0, HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[1], false, 2.6)
+		Plants._clump(f, x, y, ti[2], ti[3], HIGH_KRUMM, ti[4], sd + i, CLEAR, true, 2.6, 0.06)
+	# needle tips combed out downwind on the lee edge
 	var fu := f.get_used_rect()
-	for y in range(0, 60):
+	for y in range(fu.position.y + 1, fu.end.y - 1):
+		var hh := Px.hash3(y, 5, sd)
+		if y % 2 != 0 or hh % 3 == 0:
+			continue
+		var xe := fu.end.x - 1
+		while xe > fu.position.x and f.get_pixel(xe, y).a < 0.5:
+			xe -= 1
+		var n := 1 + (hh >> 3) % 3
+		for i in n:
+			Px.put(f, xe + 1 + i, y, HIGH_KRUMM[1] if i < n - 1 else HIGH_KRUMM[0])
+	# the crown shades the trunk just under it
+	fu = f.get_used_rect()
+	for y in range(maxi(fu.position.y, 2), mini(fu.end.y + 2, 60)):
+		for x in range(maxi(fu.position.x, 1), fu.end.x):
+			if f.get_pixel(x, y).a < 0.5 and c.get_pixel(x, y).a > 0.5 \
+					and (f.get_pixel(x, y - 1).a > 0.5 or f.get_pixel(x - 1, y - 2).a > 0.5):
+				c.set_pixel(x, y, P.BARK[0])
+	# skirt: low branches hugging the ground, spreading mostly downwind
+	var sk := Px.img(64, 60)
+	var skirt: Array = sp[4]
+	for i in skirt.size():
+		var p: Array = skirt[i]
+		Plants._clump(sk, cx + p[0], gy - p[1], p[2] + 1.0, p[3] + 1.0, HIGH_KRUMM, 0.0, sd + 30 + i,
+			HIGH_KRUMM[1], false, 2.6)
+	for i in skirt.size():
+		var p: Array = skirt[i]
+		Plants._clump(sk, cx + p[0], gy - p[1], p[2], p[3], HIGH_KRUMM, -0.3, sd + 30 + i, CLEAR, true, 2.6, 0.06)
+	# a small drift against the windward foot
+	Px.ellipse(c, cx + float(skirt[0][0]) - 2.0, gy + 0.4, 3.5, 1.4, SNOW[2])
+	for y in 60:
 		for x in 64:
-			if mat.get_pixel(x, y).a > 0.5 and c.get_pixel(x, y).a < 0.5:
-				c.set_pixel(x, y, mat.get_pixel(x, y))
-	for y in range(fu.position.y, fu.end.y):
-		for x in range(fu.position.x, fu.end.x):
 			var fc := f.get_pixel(x, y)
 			if fc.a > 0.5:
 				c.set_pixel(x, y, fc)
-	_hl_dust(c, sd, gy - 3, cx + 2.0, 3)
-	# drift heaped against the windward foot
-	Px.ellipse(c, cx - mw * 0.3, gy + 0.6, mw * 0.42, 1.9, SNOW[2])
-	Px.ellipse(c, cx - mw * 0.36, gy + 0.1, mw * 0.3, 1.2, SNOW[3])
-	Px.rect(c, int(cx - mw * 0.55), gy - 1, 3, 1, SNOW[4])
+			elif sk.get_pixel(x, y).a > 0.5:
+				c.set_pixel(x, y, sk.get_pixel(x, y))
+	# snow cap: the exposed tops of the windward half of the crown, and of the skirt west of the trunk
+	var widest := 0.0
+	for tr in tiers:
+		widest = maxf(widest, float(tr[0]) + float(tr[2]))
+	var split: float = tx.call(ht) + widest * 0.5
+	for x in 64:
+		for y in range(1, 59):
+			var on_f := f.get_pixel(x, y).a > 0.5
+			var on_s := sk.get_pixel(x, y).a > 0.5 and not on_f
+			if not (on_f or on_s) or c.get_pixel(x, y - 1).a > 0.5:
+				continue
+			if (on_f and x >= split) or (on_s and x >= cx - 1.0):
+				continue
+			var hh := Px.hash3(x, y, sd + 7)
+			if hh % 5 == 0:
+				continue
+			var lim := split - 3.0 if on_f else cx - 5.0
+			c.set_pixel(x, y, SNOW[4] if x < lim else SNOW[3])
+			if hh % 2 == 0 and c.get_pixel(x, y + 1).a > 0.5:
+				c.set_pixel(x, y + 1, SNOW[2])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), 1)
-	t["sh"] = [mw * 1.05, mw * 0.32, mw * 0.45, 1.0]
+	t["sh"] = sp[6]
 	return t
 
 ## Alpine flowers: a low cushion with blooms. 0 gentian (blue trumpets), 1 moss campion (pink stars),
@@ -3473,8 +3522,23 @@ static func _highlands_panel() -> Dictionary:
 	Hub.fill_rect(m, 9, 23, 12, 25, "F")
 	var o: Array = []
 	var w := "bio/highlands/"
-	Hub.scatter(m, "k", [w + "krummholz0", w + "krummholz1", w + "krummholz2", w + "krummholz0"], 0.85, 7411, o,
-		true)
+	# krummholz stands: mixed variants, loose jitter, 0-2 per tile, never mirrored (the wind is from the
+	# west); a few singletons out on the moor
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var ch: String = m[y][x]
+			if Hub.VIEW_2X.has_point(Vector2i(x * Hub.TILE + 16, y * Hub.TILE + 16)):
+				continue
+			var hk := Px.hash3(x, y, 7411)
+			var n := 0
+			if ch == "k":
+				n = 1 + int(hk % 4 == 0) - int(hk % 7 == 0)
+			elif ch == "h" and hk % 19 == 0:
+				n = 1
+			for i in n:
+				var hi := Px.hash3(x, y, 7420 + i)
+				o.append([w + "krummholz%d" % [0, 2, 1, 0, 2, 1, 2][hi % 7], x * Hub.TILE + 16 + (hi >> 4) % 21 - 10,
+					y * Hub.TILE + 26 + (hi >> 9) % 13 - 6 + i * 5, false, true])
 	Hub.scatter(m, "h", [w + "heather0", w + "heather1", w + "heather2", w + "heather0", w + "heather1",
 		w + "juniper0"], 0.6, 7412, o, true)
 	Hub.scatter(m, ".", [w + "flowers0", w + "flowers1", w + "flowers2", w + "juniper0", w + "juniper1",
@@ -3483,11 +3547,11 @@ static func _highlands_panel() -> Dictionary:
 	Hub.scatter(m, "r", [w + "boulder1"], 0.15, 7415, o, false)
 	Hub.scatter(m, "p", [w + "heather1", w + "heather2"], 0.25, 7416, o, true)
 	Hub.scatter(m, "^", [w + "boulder0", w + "boulder1"], 0.04, 7417, o, false)
-	for t in [["krummholz0", 13.5, 16.8], ["krummholz2", 14.8, 16.5], ["krummholz1", 13.8, 18.0],
+	for t in [["krummholz0", 13.4, 16.8], ["krummholz2", 14.7, 16.4], ["krummholz1", 13.9, 18.1],
 			["heather0", 13.3, 19.5], ["heather2", 13.6, 21.1], ["heather1", 14.5, 22.0], ["heather0", 15.7, 22.3],
 			["heather1", 18.3, 21.5], ["heather2", 17.4, 22.2], ["juniper0", 16.1, 17.5], ["juniper1", 15.6, 20.5],
 			["flowers0", 16.3, 19.1], ["flowers1", 15.5, 18.5], ["flowers2", 16.9, 20.3], ["flowers0", 14.9, 21.1]]:
-		o.append(Hub.obj(w + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
+		o.append(Hub.obj(w + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0 and not t[0].begins_with("krumm"), true))
 	o.append(Hub.obj(w + "boulder1", 16.6, 16.7, true))
 	o.append(Hub.obj(w + "boulder0", 17.1, 19.7))
 	# the goat stands on the ledge watching the leopard stalk in from the stand; a second goat grazes below
