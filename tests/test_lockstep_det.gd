@@ -72,6 +72,8 @@ static func _disturb(s, r: Lcg, hard: bool) -> void:
 		w.tile(cx * Defs.CHUNK_SIZE + r.next(32), cy * Defs.CHUNK_SIZE + r.next(32))
 	w.deposits_in_rect(h.x - 60 + r.next(40), h.y - 60 + r.next(40), 80, 80)
 	if hard:
+		SaveSystem.to_json(s, 1)          # one machine autosaves (wall-clock: 180 real s) where another doesn't
+		s.state_hash()                    # a debug overlay / desync check run on one machine only
 		w._cache.clear()
 		w._dep_cache.clear()
 		Pathfind._ow = -1                 # the static component labels start over (another call history)
@@ -154,20 +156,23 @@ func test_lockstep_save_load_plays_on(t) -> void:
 		d.step()
 	t.check(_full(c) == _full(d), "two machines joining from one save stay equal")
 
-static func _bad_leaves(v, path: String, out: Array) -> void:
+static func _bad_leaves(v, path: String, out: Array, big := false) -> void:
 	if out.size() >= 8:
 		return
 	match typeof(v):
 		TYPE_FLOAT:
 			out.append("%s = float %s" % [path, str(v)])
+		TYPE_INT:
+			if big and int(float(v)) != v:     # JSON numbers are doubles: this would come back rounded after a load
+				out.append("%s = int %d not exact as a double" % [path, v])
 		TYPE_OBJECT, TYPE_CALLABLE, TYPE_SIGNAL, TYPE_RID:
 			out.append("%s = %s" % [path, type_string(typeof(v))])
 		TYPE_DICTIONARY:
 			for k in v:
-				_bad_leaves(v[k], "%s.%s" % [path, str(k)], out)
+				_bad_leaves(v[k], "%s.%s" % [path, str(k)], out, big)
 		TYPE_ARRAY:
 			for i in v.size():
-				_bad_leaves(v[i], "%s[%d]" % [path, i], out)
+				_bad_leaves(v[i], "%s[%d]" % [path, i], out, big)
 		TYPE_PACKED_FLOAT32_ARRAY, TYPE_PACKED_FLOAT64_ARRAY, TYPE_VECTOR2, TYPE_VECTOR3:
 			out.append("%s = %s" % [path, type_string(typeof(v))])
 
@@ -179,8 +184,8 @@ func test_lockstep_state_is_exact_data(t) -> void:
 	_bad_leaves(s.state_array(), "state_array", bad)
 	t.check(bad.is_empty(), "hashed state holds only ints/strings/bools/packed ints: %s" % str(bad))
 	bad.clear()
-	_bad_leaves(s.to_dict(), "to_dict", bad)
-	t.check(bad.is_empty(), "saved state holds no floats/objects: %s" % str(bad))
+	_bad_leaves(s.to_dict(), "to_dict", bad, true)
+	t.check(bad.is_empty(), "saved state holds no floats/objects/ints a double rounds: %s" % str(bad))
 
 func test_lockstep_fingerprints(t) -> void:
 	var g = WorldGen.new(77)
@@ -204,3 +209,86 @@ func test_lockstep_fingerprints(t) -> void:
 	print("LOCKSTEP fp terrain=%s noise=%s sim900=%s state_hash=%d os=%s" % [tfp, nfp, _full(s), s.state_hash(),
 		OS.get_name()])
 	t.check(TERRAIN_FP == "pin-me" or tfp == TERRAIN_FP, "raw terrain fingerprint %s == pinned %s" % [tfp, TERRAIN_FP])
+
+## A big melee 100 tiles east of the hero (12 v 12, two squads a side so units die with several attackers on them).
+static func _melee(sd: int):
+	var s = Sim.new()
+	s.new_game(sd)
+	var ax: int = posmod(s.hero_x / Defs.SUB + 100, Defs.WORLD_W)
+	var ay: int = s.hero_y / Defs.SUB
+	for yy in range(-16, 17):
+		for xx in range(-16, 17):
+			s.world.set_tile(posmod(ax + 3 + xx, Defs.WORLD_W), ay + yy, Defs.Terrain.GRASS)
+	s.enqueue(CA.army_spawn(0, "militia", AD.Faction.PLAYER, ax, ay - 2, 6))
+	s.enqueue(CA.army_spawn(0, "militia", AD.Faction.PLAYER, ax, ay + 2, 6))
+	s.enqueue(CA.army_spawn(0, "bandit_thug", AD.Faction.BANDIT, ax + 7, ay - 2, 6))
+	s.enqueue(CA.army_spawn(0, "bandit_thug", AD.Faction.BANDIT, ax + 7, ay + 2, 6))
+	for sq in 4:
+		s.enqueue(CA.squad_set(0, sq, "stance", AD.Stance.AGGRESSIVE))
+	s.enqueue(CA.army_order(0, [0, 1], "engage", ax + 7, ay))
+	s.enqueue(CA.army_order(0, [2, 3], "engage", ax, ay))
+	return s
+
+## Army: a game saved mid-fight and loaded plays on like the unbroken one (the spatial chains are rebuilt in id
+## order on load, so nothing may depend on chain order: Army._clear_attackers used to think in it).
+func test_lockstep_army_save_load_mid_melee(t) -> void:
+	for sd in [SEED, SEED + 7, SEED + 13]:
+		var a = _melee(sd)
+		var saves: Array = []
+		for i in 900:
+			a.step()
+			if i % 45 == 44 and a.army.live > 0:
+				saves.append(JSON.parse_string(JSON.stringify(a.to_dict())))
+		var end_hash: int = a.state_hash()
+		var bad := 0
+		var first := -1
+		for d in saves:
+			var c = Sim.new()
+			c.from_dict(d)
+			while c.tick < a.tick:
+				c.step()
+			if c.state_hash() != end_hash:
+				bad += 1
+				if first < 0:
+					first = int(d.tick)
+		t.check(saves.size() >= 3, "seed %d: the melee lasted: %d mid-fight saves" % [sd, saves.size()])
+		t.check(bad == 0, "seed %d: %d of %d mid-melee saves play on differently (first saved at tick %d)" % [sd, bad,
+			saves.size(), first])
+
+## Orders: a town whose colonists are all ordered to clear a 30x30 area. A save at any tick of the first orders
+## plays on like the unbroken game (sliced searches are saved as `pr`; a found path waits in Orders._ready).
+func test_lockstep_orders_save_load(t) -> void:
+	var a = _town(SEED + 5)
+	for i in 30:
+		a.step()
+	var ids: Array = []
+	for g in a.colony.agents:
+		ids.append(int(g.id))
+	var h: Vector2i = a.colony.home
+	a.enqueue(Commands.order(a.tick, "area", ids, h.x - 15, h.y + 6, h.x + 15, h.y + 36))
+	var saves: Array = []
+	var ready_ticks := 0
+	for i in 240:
+		a.step()
+		if not a.orders._ready.is_empty():
+			ready_ticks += 1
+		if i % 10 == 0 or not a.orders._ready.is_empty():
+			saves.append(SaveSystem.to_json(a, 1))
+	for i in 300:
+		a.step()
+	var bad := 0
+	var first := -1
+	for j in saves:
+		var c = Sim.new()
+		SaveSystem.from_json(j, c)
+		var t0: int = c.tick
+		while c.tick < a.tick:
+			c.step()
+		if c.state_hash() != a.state_hash():
+			bad += 1
+			if first < 0:
+				first = t0
+	print("LOCKSTEP orders: %d saves, %d ticks ended with a found path waiting, order areas %d" % [saves.size(),
+		ready_ticks, a.orders.areas.size()])
+	t.check(bad == 0, "%d of %d saves during the first orders play on differently (first at tick %d)" % [bad,
+		saves.size(), first])
