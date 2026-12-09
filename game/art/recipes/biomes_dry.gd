@@ -1798,8 +1798,115 @@ static func _bl_cliff(seed: int) -> Image:
 				im.set_pixel(x2, y, r2[mini(int(bands[b2][2]) + 1, 4)])
 	return im
 
+## Dry wash centre row (tiles) at column x: it crosses the whole map, through the 2x view.
+static func _bl_wash_y(x: int) -> float:
+	return 19.6 + 1.2 * sin(x * 0.42 + 1.1) + 0.6 * sin(x * 0.9)
+
+## River centre row (tiles) at column x, across the south.
+static func _bl_river_y(x: int) -> float:
+	return 29.5 + 1.4 * sin(x * 0.3 + 0.4)
+
 static func _badlands() -> Dictionary:
-	return {}
+	var gr := BADLANDS_GROUNDS
+	var g := {
+		".": gr[0], "s": gr[1], "t": gr[2], "c": gr[3], "~": gr[4], "M": gr[5],
+		"w": ["badlands_wash", 2.0, 3.0, 2.0, BL_CREAM[1]],
+	}
+	var m := Hub.grid(".")
+	# the mesa: a caprock plateau across the top, its stepped south rim crossing the 2x view
+	for x in Hub.MAP_W:
+		var rim := 10 + int(Px.noise(x, 0, 71, 4.0) * 4.0)
+		for y in rim + 1:
+			Hub.put(m, x, y, "M")
+	Hub.stamp(m, 11, 11, [
+		"MMMMMMMMMM",
+		"MMMMMMMMMM",
+		"MMMMMMMMMM",
+		" .MMMMMMM ",
+		"  ..MMMM. ",
+	])
+	# a butte to the south-west
+	Hub.blob(m, 5.0, 26.3, 2.4, 1.6, "M", 72, 0.25)
+	# scree aprons under every cliff face
+	for y in range(1, Hub.MAP_H):
+		for x in Hub.MAP_W:
+			if Hub.at(m, x, y) != "." or Hub.at(m, x, y - 1) != "M":
+				continue
+			if Px.noise(x, y, 73, 2.5) > 0.3:
+				Hub.put(m, x, y, "t")
+				if Px.noise(x, y, 74, 2.5) > 0.62:
+					Hub.put(m, x, y + 1, "t")
+	# juniper scrub
+	for sb in [[4.5, 21.5, 3.2, 2.0], [18.2, 21.8, 1.8, 1.0], [27.0, 15.5, 2.6, 1.4], [15.0, 25.8, 3.0, 1.5],
+			[24.0, 34.0, 3.5, 1.4], [8.5, 15.2, 2.2, 1.2]]:
+		Hub.blob(m, sb[0], sb[1], sb[2], sb[3], "s", 75 + int(sb[0]), 0.35, ".t")
+	# the hoodoo ridge: a spine of scree between the wash and the river
+	for i in 6:
+		Hub.blob(m, 21.5 + i * 1.5, 25.2 - i * 0.5, 1.4, 0.9, "t", 80 + i, 0.3, ".s")
+	# the dry wash: one tile wide (two in spots), each column joined to the last
+	var prev := roundi(_bl_wash_y(0) - 0.5)
+	for x in Hub.MAP_W:
+		var yc := roundi(_bl_wash_y(x) - 0.5)
+		for y in range(mini(prev, yc), maxi(prev, yc) + 1):
+			Hub.put(m, x, y, "w")
+		if Px.noise(x, 0, 76, 3.0) > 0.58:
+			Hub.put(m, x, yc + 1, "w")
+		prev = yc
+	# the river across the south, two tiles wide, ringed with red silt
+	prev = roundi(_bl_river_y(0) - 0.5)
+	for x in Hub.MAP_W:
+		var yc := roundi(_bl_river_y(x) - 0.5)
+		for y in range(mini(prev, yc), maxi(prev, yc) + 2):
+			Hub.put(m, x, y, "~")
+		prev = yc
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if Hub.at(m, x, y) == "~" or Hub.at(m, x, y) == "M":
+				continue
+			var wet := false
+			for d in [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]:
+				if x + d[0] >= 0 and x + d[0] < Hub.MAP_W and y + d[1] >= 0 and y + d[1] < Hub.MAP_H \
+						and Hub.at(m, x + d[0], y + d[1]) == "~":
+					wet = true
+			var bulge := (y >= 2 and Hub.at(m, x, y - 2) == "~") or (y + 2 < Hub.MAP_H and Hub.at(m, x, y + 2) == "~")
+			if wet or (bulge and Px.rand01(x, y, 77) < 0.4):
+				Hub.put(m, x, y, "c")
+	var o: Array = []
+	var b := "bio/badlands/"
+	# --- hand-laid 2x view ---
+	o.append(Hub.obj(b + "hoodoo/0", 19.0, 16.9))
+	o.append(Hub.obj(b + "deposit/copper/0", 17.5, 16.6))
+	o.append(Hub.obj(b + "juniper/0", 18.3, 22.0, false, true))
+	o.append(Hub.obj(b + "sage/0", 13.3, 21.0, false, true))
+	o.append(Hub.obj(b + "yucca/0", 16.8, 18.2, false, true))
+	for p in [["graze", 14.6, 17.9, false], ["idle", 13.2, 17.4, true]]:
+		o.append(Hub.obj(b + "pronghorn/" + p[0], p[1], p[2], p[3]))
+		o.append(Hub.obj("shadow/m", p[1], p[2]))
+	o.append(Hub.obj(b + "coyote/walk", 15.6, 21.6, true))
+	o.append(Hub.obj("shadow/s", 15.6, 21.6))
+	# --- the rest of the map ---
+	Hub.scatter(m, "s", [b + "juniper/0", b + "juniper/1"], 0.4, 91, o, true, TREE_SKIP)
+	Hub.scatter(m, "s", [b + "sage/0", b + "sage/1"], 0.2, 92, o, true)
+	Hub.scatter(m, ".", [b + "sage/0", b + "sage/1", b + "yucca/0", b + "yucca/1"], 0.035, 93, o, true)
+	Hub.scatter(m, "t", [b + "deposit/copper/0", b + "deposit/copper/1", b + "deposit/iron/0"], 0.1, 94, o)
+	for i in 6:                                             # hoodoos standing along the ridge
+		o.append(Hub.obj(b + "hoodoo/%d" % (i % 2), 21.6 + i * 1.5, 25.0 - i * 0.5, i % 3 == 1))
+	o.append(Hub.obj(b + "deposit/coal/0", 6.2, 28.4))       # a coal seam at the butte's foot
+	o.append(Hub.obj(b + "deposit/iron/0", 25.5, 15.2))
+	for i in 6:                                             # a bean patch on the river terrace
+		o.append(Hub.obj(b + ("beans/ripe" if i % 3 == 2 else "beans/young"), 9.6 + (i % 3) * 0.9, 25.7 + (i / 3) * 0.8))
+	o.append(Hub.obj(b + "flood", 3.0, _bl_wash_y(3) + 0.5))  # a flash flood coming down the wash
+	for pn in [[8.4, 23.2, "graze", false], [9.9, 23.9, "walk", true], [7.2, 24.0, "idle", false], [24.8, 32.6, "graze", true]]:
+		o.append(Hub.obj(b + "pronghorn/" + pn[2], pn[0], pn[1], pn[3]))
+		o.append(Hub.obj("shadow/m", pn[0], pn[1]))
+	for cy in [[21.0, 27.0, "walk", false], [28.2, 17.6, "idle", true]]:
+		o.append(Hub.obj(b + "coyote/" + cy[2], cy[0], cy[1], cy[3]))
+		o.append(Hub.obj("shadow/s", cy[0], cy[1]))
+	return {"id": "badlands", "title": "Badlands", "tag": "start planet", "grounds": g, "water": "~", "mountain": "M",
+		"shallow": BL_RIVER[3], "foam": BL_RIVER[4], "cliff": "badlands_cliff", "cliff_top": BL_CAP[4],
+		"nomirror": ["badlands_clay", "badlands_scrub", "badlands_talus", "badlands_coast", "badlands_water",
+			"badlands_wash", "badlands_mesa", "badlands_cliff", "cliff", "farmland"],
+		"map": Hub.rows(m), "objects": o}
 
 # ---- END BL GROUNDS + PANEL ----
 
