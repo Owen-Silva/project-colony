@@ -117,7 +117,8 @@ func cancel() -> void:
 func _finish(why: String) -> Dictionary:
 	var res := {"path": _path, "status": _code, "ok": false, "error": why, "data": {}}
 	if why == "":
-		var parsed = JSON.parse_string(_body.get_string_from_utf8()) if _body.size() > 0 else null
+		var j := JSON.new()   # not JSON.parse_string: a bad body is a normal error here, not an engine error
+		var parsed = j.data if _body.size() > 0 and j.parse(_body.get_string_from_utf8()) == OK else null
 		if parsed is Dictionary:
 			res.data = parsed
 			res.ok = _code >= 200 and _code < 300 and bool(parsed.get("ok", false))

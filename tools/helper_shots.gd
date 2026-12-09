@@ -55,7 +55,12 @@ func _process(d: float) -> bool:
 	match _step:
 		0:
 			if _t > 4.0:
-				_shot("card")   # the controls card shows at the start: the F4 line must fit
+				main.hud_survival.show_help()   # the controls card (new worlds show it): the F4 line must fit
+				_t = 0.0
+				_step = 10
+		10:
+			if _t > 0.6:
+				_shot("card")
 				p.client.base_url = srv.url()
 				p.client.id_path = "user://helper_shots_id.cfg"
 				p.open()
