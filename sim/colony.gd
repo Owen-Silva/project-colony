@@ -26,6 +26,7 @@ const Families = preload("res://sim/families.gd")   # lane families: ages, child
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (lane cit1)
+const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -1021,6 +1022,8 @@ func deconstruct(id: int) -> String:
 		return "no such building"
 	if b.kind == "crate":
 		return "the supply crate can't be removed"
+	if Charter.locked_in(self, b):
+		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
 	if not b.done:
 		cancel(id)
 		_event("Construction cancelled: materials returned.")
@@ -2202,8 +2205,8 @@ func _work(a: Dictionary) -> void:
 		_:
 			_end(a)   # build shift over: re-think (keeps building if still the top job)
 
-## Farms grow wheat while the bread chain is staffed (a mill and a bakery with workers) and the
-## colony holds less than WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
+## Farms grow wheat while a mill is staffed (finished, with workers) and the colony holds less than
+## WHEAT_TARGET wheat; otherwise food. Decided at each harvest.
 func grows_wheat() -> bool:
 	if stock[R.WHEAT] >= Defs.WHEAT_TARGET:
 		return false
