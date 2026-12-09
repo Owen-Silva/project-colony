@@ -919,6 +919,12 @@ const SEDGE_MORE := [
 ## Sedge tussock for the tussock ground: h lit tips, l lit, m mid, d shade, o drop.
 const TUSSOCK := ["..h..h.", ".hlh.lh", "hllllmd", "lllmmmd", ".mmmdd.", "..ooo.."]
 
+## Tiling value noise with a tiling domain warp: organic blobs instead of lattice-aligned bars.
+static func _t_warped(x: int, y: int, sd: int, cell: float) -> float:
+	var wx := (Px.noise(x, y, sd + 101, 9.0, 64) - 0.5) * cell * 0.9
+	var wy := (Px.noise(x, y, sd + 102, 9.0, 64) - 0.5) * cell * 0.9
+	return Px.noise(x + wx, y + wy, sd, cell, 64)
+
 ## Plants._stamp that wraps (ground textures tile).
 static func _t_wstamp(im: Image, x: int, y: int, rows: Array, pal: Dictionary) -> void:
 	for j in rows.size():
@@ -943,7 +949,6 @@ static func _t_gravel(seed: int) -> Image:
 		for x in 64:
 			var d1 := 1e9
 			var d2 := 1e9
-			var off := Vector2i.ZERO
 			for p: Vector2i in pts:
 				var ox: int = posmod(x - p.x + 32, 64) - 32
 				var oy: int = posmod(y - p.y + 32, 64) - 32
@@ -951,20 +956,15 @@ static func _t_gravel(seed: int) -> Image:
 				if d < d1:
 					d2 = d1
 					d1 = d
-					off = Vector2i(ox, oy)
 				elif d < d2:
 					d2 = d
 			var gap := d2 - d1
-			var edge := 2.2 + Px.noise(x, y, seed + 1, 4.0, 64) * 1.6
+			var edge := 1.5 + Px.noise(x, y, seed + 1, 4.0, 64) * 1.4
 			var c: Color = gv[2]
 			if gap < edge:
 				trough[y * 64 + x] = 1
-				c = gv[0] if gap < 1.3 else gv[1]
-			elif gap < edge + 1.0 and off.x + off.y < 0:
-				c = gv[3]
-			elif gap < edge + 1.0 and off.x + off.y > 0:
-				c = gv[1]
-			elif Px.rand01(x, y, seed + 2) < 0.34:
+				c = gv[0] if gap < 0.9 and Px.rand01(x, y, seed + 8) < 0.7 else gv[1]
+			elif Px.rand01(x, y, seed + 2) < 0.4:
 				var q := Px.rand01(x, y, seed + 3)
 				c = gv[3] if q < 0.45 else (gv[1] if q < 0.9 else gv[4])
 			im.set_pixel(x, y, c)
@@ -998,18 +998,18 @@ static func _t_shore(seed: int) -> Image:
 	pool.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			if Px.noise(x, y, seed + 1, 10.0, 64) > 0.73:
+			if _t_warped(x, y, seed + 1, 10.0) > 0.75:
 				pool[y * 64 + x] = 1
 	for y in 64:
 		for x in 64:
 			if pool[y * 64 + x] == 1:
-				var c: Color = mt[2]
+				var c: Color = mt[3]
 				if pool[((y + 63) & 63) * 64 + x] == 0:
-					c = mt[1]
+					c = mt[2]
 				elif pool[((y + 1) & 63) * 64 + x] == 0:
-					c = TUNDRA_ICE[4]
-				elif Px.rand01(x, y, seed + 2) < 0.04:
-					c = mt[3]
+					c = TUNDRA_ICE[3]
+				elif Px.rand01(x, y, seed + 2) < 0.05:
+					c = mt[4]
 				im.set_pixel(x, y, c)
 				continue
 			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(2, 0), Vector2i(-2, 0)]:
@@ -1100,7 +1100,7 @@ static func _t_ice(seed: int) -> Image:
 	win.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			var n := Px.noise(x, y, seed + 1, 16.0, 64)
+			var n := _t_warped(x, y, seed + 1, 16.0)
 			if n > 0.72:
 				win[y * 64 + x] = 1
 				im.set_pixel(x, y, mt[3] if n > 0.77 else ic[1])
