@@ -3,6 +3,9 @@ extends CanvasLayer
 ## a row of colour swatches (Explore.WP_COLORS, the picked one ringed), the tile and the distance from
 ## the hero, Save (Enter) / Cancel (Esc); edit mode adds Hide/Show and Delete (asks once: "Delete?" Yes).
 ## Sends the waypoint commands itself (sim.enqueue). Opened by main (B) and the map view (right click).
+## lane qol-wp: with Surveying researched an X / Y row (number boxes) picks the tile: a new waypoint goes there,
+## an edit moves it (x wraps, y clamps). The built-in Home marker (auto "home") has no Delete and fixed X / Y
+## (it follows the town hall). Every other waypoint, "Last knocked out" included, can be deleted.
 
 signal closed
 
@@ -23,6 +26,9 @@ var cancel_btn: Button
 var hide_btn: Button
 var delete_btn: Button
 var confirm_label: Label      # "Delete?" (shown while the Delete button is armed)
+var xy_row: HBoxContainer     # lane qol-wp: "X [   ] Y [   ]" (Surveying only)
+var x_edit: LineEdit
+var y_edit: LineEdit
 
 var sim = null
 var wp_id := 0                # 0 = a new waypoint
@@ -91,6 +97,16 @@ func _init() -> void:
 		row.add_child(b)
 		swatches.append(b)
 
+	xy_row = HBoxContainer.new()            # lane qol-wp: coordinates (shown once Surveying is researched)
+	xy_row.name = "Coords"
+	GameTheme.set_sep(xy_row, 4)
+	col.add_child(xy_row)
+	_label(xy_row, "X", 1)
+	x_edit = _num_box(xy_row, "X")
+	_label(xy_row, "Y", 1)
+	y_edit = _num_box(xy_row, "Y")
+	xy_row.visible = false
+
 	info = _label(col, "", 1)
 	info.modulate = Color(1, 1, 1, 0.85)
 
@@ -125,7 +141,7 @@ func open_new(p_sim, x: int, y: int) -> void:
 	tile = Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
 	var ex = sim.explore
 	color = posmod(int(ex.wp_next) - 1, Explore.WP_COLORS.size())
-	_show("New waypoint", "Waypoint %d" % int(ex.wp_next))
+	_show("New waypoint", default_name(ex))   # lane qol-wp: numbered by the player's own waypoints
 
 ## Edit waypoint `id` (does nothing if it is gone).
 func open_edit(p_sim, id: int) -> void:
@@ -157,13 +173,42 @@ func save() -> void:
 	if not _open or sim == null:
 		return
 	var nm := Explore.clean_name(edit.text)
+	var at := typed_tile()                    # lane qol-wp: X / Y boxes (= tile when not shown)
 	if wp_id == 0:
-		sim.enqueue(Commands.waypoint_add(sim.tick, tile.x, tile.y, nm, color))
+		sim.enqueue(Commands.waypoint_add(sim.tick, at.x, at.y, nm, color))
 	else:
 		var w: Dictionary = sim.explore.waypoint(wp_id)
-		if not w.is_empty() and (nm != "" and nm != String(w.name) or color != int(w.color)):
-			sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color))
+		var moved: bool = not w.is_empty() and (at.x != int(w.x) or at.y != int(w.y)) and w.auto != "home"
+		if not w.is_empty() and (nm != "" and nm != String(w.name) or color != int(w.color) or moved):
+			sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color, at if moved else null))
 	close()
+
+## lane qol-wp: the tile the X / Y boxes say (x wrapped, y clamped; a blank or bad box keeps that part of
+## `tile`). Without Surveying (row hidden) = tile.
+func typed_tile() -> Vector2i:
+	if not xy_row.visible:
+		return tile
+	var t := tile
+	var xs := x_edit.text.strip_edges()
+	var ys := y_edit.text.strip_edges()
+	if xs.is_valid_int():
+		t.x = posmod(xs.to_int(), Defs.WORLD_W)
+	if ys.is_valid_int():
+		t.y = clampi(ys.to_int(), 0, Defs.WORLD_H - 1)
+	return t
+
+## The "Waypoint N" prefill: N = the player's own waypoints + 1 (Home and "Last knocked out" left out, so a new
+## game's first one is "Waypoint 1"), stepped past any name already taken.
+static func default_name(ex) -> String:
+	var n := 1
+	var names := {}
+	for w in ex.waypoints:
+		names[String(w.name)] = true
+		if String(w.auto) == "":
+			n += 1
+	while names.has("Waypoint %d" % n):
+		n += 1
+	return "Waypoint %d" % n
 
 ## Hide / Show (edit mode): keeps any name or colour change, then closes.
 func toggle_hidden() -> void:
@@ -212,8 +257,14 @@ func _show(heading: String, nm: String) -> void:
 	title.text = heading
 	edit.text = nm
 	var w: Dictionary = sim.explore.waypoint(wp_id) if wp_id != 0 else {}
+	var home: bool = w.get("auto", "") == "home"
 	hide_btn.visible = wp_id != 0
-	delete_btn.visible = wp_id != 0
+	delete_btn.visible = wp_id != 0 and not home     # lane qol-wp: Home can be hidden, never deleted
+	xy_row.visible = Explore.coords_on(sim)          # lane qol-wp: Surveying
+	x_edit.text = str(tile.x)
+	y_edit.text = str(tile.y)
+	x_edit.editable = not home                       # Home follows the town hall
+	y_edit.editable = not home
 	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
 	_refresh_delete()
 	info.text = info_text(sim, tile)
@@ -261,6 +312,30 @@ func _draw_swatch(b: Button, i: int) -> void:
 		r = r.grow(-2.0 * s)
 	b.draw_rect(r, Color(Explore.WP_COLORS[i]))
 	b.draw_rect(Rect2(r.position, Vector2(r.size.x, s)), Color(Explore.WP_COLORS[i]).lightened(0.3))
+
+func _num_box(parent: Control, nm: String) -> LineEdit:
+	var b := LineEdit.new()
+	b.name = nm
+	b.max_length = 7
+	GameTheme.set_font(b, 1)
+	GameTheme.set_min(b, Vector2(52, 0))
+	b.text_submitted.connect(func(_t): save())
+	b.gui_input.connect(_on_num_input.bind(b))
+	parent.add_child(b)
+	return b
+
+## The X / Y boxes: Esc cancels (like the name box), only digits and a leading minus get typed.
+func _on_num_input(ev: InputEvent, b: LineEdit) -> void:
+	var k := ev as InputEventKey
+	if k == null or not k.pressed:
+		return
+	if k.physical_keycode == KEY_ESCAPE:
+		b.accept_event()
+		close()
+		return
+	var u := k.unicode
+	if u >= 32 and not (u >= 48 and u <= 57) and u != 45:
+		b.accept_event()
 
 func _label(parent: Control, text: String, k: int) -> Label:
 	var l := Label.new()

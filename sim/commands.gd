@@ -102,8 +102,17 @@ static func road_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = 
 static func waypoint_add(tick: int, x: int, y: int, name: String, color: int) -> Dictionary:
 	return {"type": "waypoint", "tick": tick, "op": "add", "x": x, "y": y, "name": name, "color": color}
 
-static func waypoint_edit(tick: int, id: int, name: String, color: int) -> Dictionary:
-	return {"type": "waypoint", "tick": tick, "op": "edit", "id": id, "name": name, "color": color}
+## lane qol-wp: with `at` (a tile; Surveying's X / Y boxes) the edit also moves it (x wraps, y clamps; not Home).
+static func waypoint_edit(tick: int, id: int, name: String, color: int, at = null) -> Dictionary:
+	var c := {"type": "waypoint", "tick": tick, "op": "edit", "id": id, "name": name, "color": color}
+	if at is Vector2i:
+		c["x"] = at.x
+		c["y"] = at.y
+	return c
+
+## lane qol-wp: death waypoints on / off (Options "Death waypoint"); off also removes the current one.
+static func waypoint_ko_auto(tick: int, on: bool) -> Dictionary:
+	return {"type": "waypoint", "tick": tick, "op": "ko_auto", "on": on}
 
 static func waypoint_hide(tick: int, id: int, on: bool) -> Dictionary:
 	return {"type": "waypoint", "tick": tick, "op": "hide", "id": id, "on": on}
