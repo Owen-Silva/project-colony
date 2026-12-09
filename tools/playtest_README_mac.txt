@@ -1,4 +1,4 @@
-PROJECT COLONY v0.1.4 - early playtest build (Mac)
+PROJECT COLONY v0.1.5 - early playtest build (Mac)
 ==================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -51,6 +51,9 @@ MAIN CONTROLS
                        (trackpad: click with two fingers)
   E                    build menu (pick a building to hold)
   Q                    empty your hand
+  F                    swap your hand with the off-hand building
+  Z                    sleep through the night (night, everyone
+                       sheltered, you by a shelter)
   1-9                  menu bar: Build, Command, Map, People, Tech,
                        Economy, Trade, Army, More
   V                    command mode (zoomed-out view, area tools)
