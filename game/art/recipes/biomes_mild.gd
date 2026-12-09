@@ -1212,6 +1212,11 @@ static func _build_autumn(s, seed: int) -> void:
 	for a in ["walk", "idle"]:
 		s.add("bio/autumn/deer/%s.shadow" % a, dsh["img"], dsh["origin"])
 		s.add("bio/autumn/lynx/%s.shadow" % a, lsh["img"], lsh["origin"])
+	# ambient FX: falling leaves over everything
+	var fall: Array[Image] = []
+	for f in 12:
+		fall.append(_au_fall(f, seed + 460))
+	s.add_anim("bio/autumn/leaves", fall, 8.0, true, Vector2i(0, 0))
 
 # --- autumn grounds (64x64, tileable: every write wraps) ------------------------------------------
 
@@ -1974,6 +1979,34 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	Chars._layer_on(c, h, l[0])
 	Chars._ink(c)
 	return c
+
+## Falling leaves (64x64 tile, 12 frames at 8 fps, tiles and loops seamlessly): oak, maple and birch leaves
+## drift down one tile per loop, swaying and tumbling (flat lit-top, tilted, edge-on, tilted back).
+static func _au_fall(f: int, sd: int) -> Image:
+	var im := Px.img(64, 64)
+	var shapes := [
+		[Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1)],
+		[Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(0, 2)],
+		[Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1)],
+		[Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(2, 1), Vector2i(2, 2)],
+	]
+	var ramps := [AU_OAK, AU_MAPLE, AU_BIRCH]
+	for i in 8:
+		var x0 := Px.hash3(i, 0, sd) % 64
+		var y0 := Px.hash3(i, 1, sd) % 64
+		var ph := Px.rand01(i, 2, sd)
+		var r: Array = ramps[i % 3]
+		var u := float(f) / 12.0
+		var x := x0 + roundi(3.0 * sin(TAU * (u + ph)))
+		var y := y0 + roundi(u * 64.0)
+		var sh: Array = shapes[(int(f / 3.0) + i) % 4]
+		for k in sh.size():
+			var p: Vector2i = sh[k]
+			var col: Color = r[4] if p.y == 0 else (r[3] if p.x < 2 else r[2])
+			if sh.size() == 3:
+				col = r[3] if k == 0 else r[2]
+			im.set_pixel(posmod(x + p.x, 64), posmod(y + p.y, 64), col)
+	return im
 
 ## The autumn panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
 static func _autumn() -> Dictionary:
