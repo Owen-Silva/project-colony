@@ -54,7 +54,8 @@ $Stores = @("LocalMachine\Root", "LocalMachine\AuthRoot", "CurrentUser\Root", "C
 function Get-Needed {
 	$names = @{}
 	foreach ($f in Get-ChildItem $ChainDir -Filter *.pem | Sort-Object Name) {
-		$c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($f.FullName)
+		$b64 = (Get-Content $f.FullName | Where-Object { $_ -notmatch "^-----" }) -join ""
+		$c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($b64))
 		$isLeaf = $f.BaseName.EndsWith("_0")
 		"  served $($f.BaseName): $($c.Subject)  <-  $($c.Issuer)  ($($c.Thumbprint))" | Write-Output
 		$names[$c.Issuer] = 1
