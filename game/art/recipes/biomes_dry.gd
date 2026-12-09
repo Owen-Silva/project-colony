@@ -1,19 +1,33 @@
 extends RefCounted
-## DRY BIOMES for the biome style sample: SAVANNA and DESERT (both "start planet").
-## Sample only: the game never loads this; biomes_sample.gd (the hub) calls build() and panels().
+## DRY START BIOMES: SAVANNA, DESERT and BADLANDS (mesa), production art grown from the approved biome
+## style sample (Owen 2026-12-08: "all those biomes look good"; the sample look = every channel's variant 0).
+## The game does not load this yet: biomes_sample.gd (the hub) calls build() and panels() (the hub keeps
+## only ids in its ORDER, so the badlands panel shows in tools/biomes_variants_dry.gd only).
 ## House style as plants.gd / characters.gd: chunky clumps and cylinders lit from the top-left, 3-4 cel
 ## tones per material, warm highlights and cool shadows, ONE INK outline per sprite (Plants._finish or
 ## Characters._ink), overlapping parts split by 1 px seams. Leaf clumps, trunks, shadows and outlines
 ## reuse plants.gd; creature layering reuses characters.gd (_layer_on seams, _shade_blob, _ink).
-## Swaying sprites (acacia/*, palm/*, tuft/*) keep Plants.SWAY_M clear px left and right.
-## Origins: every sprite = foot centre on the ground line; "<name>.shadow" shares the origin.
-## Grounds (64x64, tileable): savanna_grass, savanna_earth, savanna_bed (dry riverbed), savanna_ash
-##   (burnt grass), desert_dune, desert_pan (cracked hardpan), desert_mesa (plateau top), desert_cliff
-##   (the mesa's wall layer: horizontal strata).
-## Sprites: bio/savanna/ acacia/0-1, termite, ironstone, tuft/0-2, zebra/graze, zebra/idle, fire (anim);
-##   bio/desert/ palm/0-1, cactus/0-2, copper, camel/graze, camel/idle, scorpion (anim).
-## The desert's mesa is the panel's "mountain" char: desert_mesa on top, desert_cliff as its wall layer,
-## SANDSTONE[4] as the lit cliff lip (the terrain shader draws the face on south edges).
+## Swaying sprites (acacia/*, palm/*, tuft/*, ...) keep Plants.SWAY_M clear px left and right.
+##
+## FILE LAYOUT: parallel lanes edit disjoint sections, so keep every banner line exactly as it is.
+##   SHARED    the API below, shared helpers (_cracked, _frock, _tube, _striped, _deposit), panels().
+##   SAVANNA   ramps, SAVANNA_CHANNELS / _VARIANTS / _SHARED, _build_savanna, grounds, sprites, _savanna().
+##   DESERT    the same for the desert.        BADLANDS   the same for the badlands.
+## NAMES
+##   Grounds "<biome>_<material>", 64x64 and tileable. Sprites "bio/<biome>/<thing>[/<n> or /<anim>]".
+##   Every sprite's origin = foot centre on the ground line; "<name>.shadow" shares its sprite's origin.
+##   Creatures follow the game's sheep / stalker anims: bio/<biome>/<animal>/idle | graze | walk.
+##   The staple crop follows crop/young | crop/ripe: bio/<biome>/<crop>/young | ripe, 32 px wide,
+##   origin (16, h - 1). Deposits follow deposit/iron/<n>. Fruit bushes follow bush/berries | bush/picked.
+## VARIANTS (curated only: never free hue jitter)
+##   <BIOME>_CHANNELS = {channel: [ramp const names]}, channels ground / stone / flora / fauna. Every ramp
+##     the biome owns sits in exactly one channel; no colour appears in two channels or in _SHARED.
+##   <BIOME>_VARIANTS = {channel: [{}, {"_name": "late dry season", "RAMP": [replacement tones], ...}, ...]}.
+##     Index 0 is always {} = the approved look; a replacement has its ramp's tone count.
+##   <BIOME>_SHARED = the palette.gd colours (or ramps) the biome draws with outside its own ramps; never swapped.
+##   build(s, seed, pick), pick = {"savanna": {"ground": 2, "fauna": 1}, ...} (missing = 0): every image a
+##   biome adds goes through recolor(im, variant_map(biome, pick)), an exact tone-for-tone swap.
+##   Draw every opaque pixel in a ramp tone (no lerped / darkened colours), or the swap misses it.
 
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
@@ -22,141 +36,110 @@ const Terrain = preload("res://game/art/recipes/terrain.gd")
 const Plants = preload("res://game/art/recipes/plants.gd")
 const Ch = preload("res://game/art/recipes/characters.gd")
 
+const PATH := "res://game/art/recipes/biomes_dry.gd"
 const N := 64
 const TILE := 32
 const CLEAR := Color(0, 0, 0, 0)
-
-# --- New ramps (a later lane moves these into palette.gd) ---
-# Savanna
-const SAVANNA_GRASS := [Color("#4d4630"), Color("#83723a"), Color("#b79a45"), Color("#dbbd62"), Color("#f2df98")]
-const RED_EARTH := [Color("#55283a"), Color("#87403b"), Color("#b25f44"), Color("#d48a5c"), Color("#ecb680")]
-const DRY_MUD := [Color("#43323d"), Color("#6a4f4d"), Color("#927259"), Color("#b6966f"), Color("#d6bb8c")]
-const ASH := [Color("#231d2b"), Color("#383040"), Color("#524852"), Color("#706360")]
-const ACACIA_LEAF := [Color("#22363a"), Color("#344f3d"), Color("#527040"), Color("#7f9445"), Color("#b6b860")]
-const ACACIA_HI := [Color("#527040"), Color("#7f9445"), Color("#b6b860"), Color("#e4dc8c")]
-const IRONSTONE := [Color("#2b1c2c"), Color("#4a2833"), Color("#723a37"), Color("#9c5640"), Color("#c47f55")]
-const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fbf5e8")]
-const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
-# Desert
-const DUNE := [Color("#8a4f4c"), Color("#bd7350"), Color("#dc9a62"), Color("#f0c07e"), Color("#fbe2a8")]
-const DUNE_LEE := Color("#cc8658")   # soft ripple shadow, between DUNE[1] and DUNE[2]
-const HARDPAN :=[Color("#7d5a5c"), Color("#ad8574"), Color("#d2ae8e"), Color("#ecd3ad")]
-const SANDSTONE := [Color("#3d2338"), Color("#6c3442"), Color("#9a4c46"), Color("#c47252"), Color("#e39d6b")]
-const CACTUS := [Color("#1d3540"), Color("#27584e"), Color("#387c58"), Color("#5ca263"), Color("#9ecb7a")]
-const PALM_BARK := [Color("#33232f"), Color("#553a3c"), Color("#7d5a4a"), Color("#a37f5f"), Color("#c7a67c")]
-const DATE := [Color("#4e1f2e"), Color("#8a3434"), Color("#c25a35"), Color("#e8914a")]
-const CAMEL := [Color("#43293a"), Color("#6e4a45"), Color("#98735a"), Color("#bf9a74"), Color("#e0c39a")]
-const CHITIN_DRY := [Color("#24182a"), Color("#3e2834"), Color("#633d3a"), Color("#8f5a44")]
-const MALACHITE := [Color("#1e4a4c"), Color("#2f8c7e"), Color("#5cc4a0"), Color("#a6ecc4")]
-
 const FPS := 6.0
+const BIOMES := ["savanna", "desert", "badlands"]
+const CHANNEL_NAMES := ["ground", "stone", "flora", "fauna"]
 
-static func build(s, seed: int) -> void:
-	s.add_ground("savanna_grass", _gold_grass(seed + 1))
-	s.add_ground("savanna_earth", _red_earth(seed + 2))
-	s.add_ground("savanna_bed", _cracked(seed + 3, DRY_MUD, 8, 0.35))
-	s.add_ground("savanna_ash", _ash(seed + 4))
-	s.add_ground("desert_dune", _dune(seed + 5))
-	s.add_ground("desert_pan", _cracked(seed + 6, HARDPAN, 7, 0.4))
-	s.add_ground("desert_mesa", _mesa(seed + 7))
-	s.add_ground("desert_cliff", _strata(seed + 8))
-	# --- savanna ---
-	for v in 2:
-		var t := _acacia(v, seed + 100 + v)
-		s.add("bio/savanna/acacia/%d" % v, t["img"], t["origin"])
-		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
-		s.add("bio/savanna/acacia/%d.shadow" % v, sh["img"], sh["origin"])
-	var tm := _termite(seed + 120)
-	s.add("bio/savanna/termite", tm["img"], tm["origin"])
-	var tsh := Plants._shadow_sprite(12.0, 4.0, 3.0, 0.0)
-	s.add("bio/savanna/termite.shadow", tsh["img"], tsh["origin"])
-	var ir := _deposit(seed + 130, IRONSTONE, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]])
-	s.add("bio/savanna/ironstone", ir["img"], ir["origin"])
-	for v in 3:
-		var tf := _dry_tuft(v)
-		s.add("bio/savanna/tuft/%d" % v, tf["img"], tf["origin"])
-	var fr: Array = []
-	for i in 4:
-		fr.append(_zebra_frame({"down": true, "chew": i % 2, "tail": [0, -1, -2, -1][i]}))
-	s.add_anim("bio/savanna/zebra/graze", fr, FPS, true, Z_ORIGIN)
-	fr = []
-	for i in 4:
-		fr.append(_zebra_frame({"ear": 1 if i == 2 else 0, "tail": [0, 0, -1, 0][i], "blink": i == 3}))
-	s.add_anim("bio/savanna/zebra/idle", fr, FPS, true, Z_ORIGIN)
-	fr = []
-	for i in 4:
-		fr.append(_fire_frame(i))
-	s.add_anim("bio/savanna/fire", fr, 8.0, true, F_ORIGIN)
-	# --- desert ---
-	for v in 2:
-		var t := _palm(v, seed + 200 + v)
-		s.add("bio/desert/palm/%d" % v, t["img"], t["origin"])
-		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
-		s.add("bio/desert/palm/%d.shadow" % v, sh["img"], sh["origin"])
-	for v in 2:
-		var cs := _saguaro(v, seed + 210 + v)
-		s.add("bio/desert/cactus/%d" % v, cs["img"], cs["origin"])
-		var sh := Plants._shadow_sprite(7.0, 3.0, 3.0, 0.0)
-		s.add("bio/desert/cactus/%d.shadow" % v, sh["img"], sh["origin"])
-	var pp := _prickly(seed + 220)
-	s.add("bio/desert/cactus/2", pp["img"], pp["origin"])
-	var psh := Plants._shadow_sprite(12.0, 3.5, 3.0, 0.0)
-	s.add("bio/desert/cactus/2.shadow", psh["img"], psh["origin"])
-	var cu := _deposit(seed + 230, SANDSTONE, MALACHITE)
-	s.add("bio/desert/copper", cu["img"], cu["origin"])
-	for nm in ["bio/savanna/ironstone", "bio/desert/copper"]:
-		var sh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
-		s.add(nm + ".shadow", sh["img"], sh["origin"])
-	fr = []
-	for i in 4:
-		fr.append(_camel_frame({"down": true, "chew": i % 2, "tail": [0, -1, 0, 1][i]}))
-	s.add_anim("bio/desert/camel/graze", fr, FPS, true, C_ORIGIN)
-	fr = []
-	for i in 4:
-		fr.append(_camel_frame({"ear": 1 if i == 1 else 0, "blink": i == 3, "tail": [0, 0, 1, 0][i]}))
-	s.add_anim("bio/desert/camel/idle", fr, FPS, true, C_ORIGIN)
-	fr = []
-	for i in 2:
-		fr.append(_scorpion_frame(i))
-	s.add_anim("bio/desert/scorpion", fr, 3.0, true, S_ORIGIN)
+# #####################################################################################################
+# SHARED (lead only)
+# #####################################################################################################
+
+static func build(s, seed: int, pick: Dictionary = {}) -> void:
+	_build_savanna(s, seed, variant_map("savanna", pick))
+	_build_desert(s, seed, variant_map("desert", pick))
+	_build_badlands(s, seed, variant_map("badlands", pick))
+
+## {biome: {channel: [ramp const names]}}
+static func channels() -> Dictionary:
+	return {"savanna": SAVANNA_CHANNELS, "desert": DESERT_CHANNELS, "badlands": BADLANDS_CHANNELS}
+
+## {biome: {channel: [variant Dictionary, ...]}}; index 0 = {} = the approved look.
+static func variants() -> Dictionary:
+	return {"savanna": SAVANNA_VARIANTS, "desert": DESERT_VARIANTS, "badlands": BADLANDS_VARIANTS}
+
+## The palette.gd colours a biome draws with outside its own ramps (flattened; never swapped).
+static func shared_colours(biome: String) -> Array:
+	var src: Array = {"savanna": SAVANNA_SHARED, "desert": DESERT_SHARED, "badlands": BADLANDS_SHARED}[biome]
+	var out: Array = []
+	for v in src:
+		if v is Color:
+			out.append(v)
+		else:
+			out.append_array(v)
+	return out
+
+## A ramp const of this file by name, always as an Array of Colors (a lone Color const gives [c]).
+static func ramp(name: String) -> Array:
+	var v = (load(PATH) as GDScript).get_script_constant_map().get(name)
+	if v is Color:
+		return [v]
+	return v if v is Array else []
+
+## The exact tone swap for one biome, {rgba32 int: Color}. Empty when every channel is variant 0.
+static func variant_map(biome: String, pick: Dictionary) -> Dictionary:
+	var m := {}
+	var want: Dictionary = pick.get(biome, {})
+	var vs: Dictionary = variants()[biome]
+	for ch: String in want:
+		var i := int(want[ch])
+		if i == 0:
+			continue
+		if not vs.has(ch) or i < 0 or i >= vs[ch].size():
+			push_error("biomes_dry: no %s variant %s/%d" % [biome, ch, i])
+			continue
+		var v: Dictionary = vs[ch][i]
+		for name: String in v:
+			if name.begins_with("_"):
+				continue
+			var a := ramp(name)
+			var b: Array = v[name] if v[name] is Array else [v[name]]
+			if a.size() != b.size():
+				push_error("biomes_dry: %s %s has %d tones, variant gives %d" % [biome, name, a.size(), b.size()])
+				continue
+			for k in a.size():
+				m[(a[k] as Color).to_rgba32()] = b[k]
+	return m
+
+## A copy of `im` with every pixel whose exact colour is a key of `m` swapped; `m` empty gives `im` itself.
+static func recolor(im: Image, m: Dictionary) -> Image:
+	if m.is_empty():
+		return im
+	var out := im.duplicate() as Image
+	for y in out.get_height():
+		for x in out.get_width():
+			var k := out.get_pixel(x, y).to_rgba32()
+			if m.has(k):
+				out.set_pixel(x, y, m[k])
+	return out
+
+## Add helpers: every biome builder adds through these so a variant pick reaches every image.
+static func _g(s, m: Dictionary, name: String, im: Image) -> void:
+	s.add_ground(name, recolor(im, m))
+
+static func _a(s, m: Dictionary, name: String, im: Image, origin) -> void:
+	s.add(name, recolor(im, m), origin)
+
+static func _an(s, m: Dictionary, name: String, frames: Array, fps: float, loop: bool, origin) -> void:
+	var out: Array = []
+	for f: Image in frames:
+		out.append(recolor(f, m))
+	s.add_anim(name, out, fps, loop, origin)
+
+## Hub panels: one per biome whose panel is drawn (an empty Dictionary = not drawn yet).
+static func panels() -> Array:
+	var out: Array = []
+	for p: Dictionary in [_savanna(), _desert(), _badlands()]:
+		if not p.is_empty():
+			out.append(p)
+	return out
 
 # =====================================================================================================
-# Grounds (64x64 tileable; Terrain._base / _scatter / _wput)
+# Shared ground helper
 # =====================================================================================================
-
-static func _gold_grass(seed: int) -> Image:
-	var g := SAVANNA_GRASS
-	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.16, 0.5, 0.86], 10.0)
-	# bare red soil showing through here and there
-	Terrain._scatter(im, seed + 9, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, RED_EARTH[3]); Terrain._wput(m, x + 1, y, RED_EARTH[2])
-		Terrain._wput(m, x + 2, y, RED_EARTH[2]); Terrain._wput(m, x + 1, y + 1, RED_EARTH[1]))
-	# dry blade clumps: three upright blades, sunlit tips, a shaded foot
-	Terrain._scatter(im, seed + 4, 5, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		var tip: Color = g[4] if h % 3 == 0 else g[3]
-		Terrain._wput(m, x, y, tip); Terrain._wput(m, x + 2, y + 1, g[3])
-		Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x, y + 2, g[2])
-		Terrain._wput(m, x + 1, y + 2, g[2]); Terrain._wput(m, x + 2, y + 2, g[2])
-		Terrain._wput(m, x, y + 3, g[1]); Terrain._wput(m, x + 1, y + 3, g[1]); Terrain._wput(m, x + 2, y + 3, g[1]))
-	# pale seed heads
-	Terrain._scatter(im, seed, 11, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y - 1, g[4]); Terrain._wput(m, x, y + 1, g[2]))
-	return im
-
-static func _red_earth(seed: int) -> Image:
-	var e := RED_EARTH
-	var im := Terrain._base(seed, [e[1], e[2], e[2], e[3]], [0.1, 0.55, 0.82], 10.0)
-	# pebbles: lit top-left, shaded bottom-right
-	Terrain._scatter(im, seed, 7, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, e[4] if h % 4 == 0 else e[3]); Terrain._wput(m, x + 1, y, e[3])
-		Terrain._wput(m, x, y + 1, e[1]); Terrain._wput(m, x + 1, y + 1, e[0]))
-	Terrain._scatter(im, seed + 5, 5, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, e[1]))
-	# stray dry blades blown in from the grass
-	Terrain._scatter(im, seed + 7, 13, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, SAVANNA_GRASS[3]); Terrain._wput(m, x, y + 1, SAVANNA_GRASS[2])
-		Terrain._wput(m, x + 1, y + 1, SAVANNA_GRASS[1]))
-	return im
 
 ## Sun-baked clay: flat plates split by a thin tileable Voronoi crack network (n x n cells per 64 px).
 ## Cracks are 1 px in tone 0 and break off here and there (so it never reads as paving); the plate edge
@@ -204,126 +187,6 @@ static func _cracked(seed: int, r: Array, n: int, jit: float) -> Image:
 			Terrain._wput(m, x, y, r[1] if h % 3 else r[top]))
 	return im
 
-static func _ash(seed: int) -> Image:
-	var a := ASH
-	var im := Terrain._base(seed, [a[1], a[2], a[2], a[1]], [0.3, 0.6, 0.85], 9.0)
-	# charred stubble, grey ash flecks, a few live embers
-	Terrain._scatter(im, seed + 3, 5, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, a[0]); Terrain._wput(m, x, y + 1, a[0]); Terrain._wput(m, x + 1, y + 1, a[3]))
-	Terrain._scatter(im, seed + 4, 7, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, a[3]); Terrain._wput(m, x + 1, y, a[3]))
-	Terrain._scatter(im, seed + 6, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, P.FIRE[2]); Terrain._wput(m, x + 1, y, P.FIRE[1]))
-	return im
-
-static func _dune(seed: int) -> Image:
-	var d := DUNE
-	var im := Px.img(N, N)
-	# broad sunlit and shaded swells; wind ripples on them: wavy crests 8 px apart (lit lip over a
-	# shaded lee), fading out in drifting patches
-	for y in N:
-		for x in N:
-			var ph := y + 2.0 * sin(TAU * x / 32.0) + 1.2 * sin(TAU * x * 3.0 / 64.0 + 1.3)
-			# broad calm swells running with the ripples: a sunlit face over open sand (32 px period)
-			var sw := sin(TAU * (ph + 3.0 * sin(TAU * x / 64.0)) / 32.0) + (Px.noise(x, y, seed, 10.0, N) - 0.5) * 0.9
-			var lit := sw > 0.7
-			im.set_pixel(x, y, d[3] if lit else d[2])
-			# a few long soft ripples (16 px apart, close tones), only in drifting patches
-			if lit or Px.noise(x, y, seed + 5, 16.0, N) < 0.55:
-				continue
-			var k := posmod(floori(ph), 16)
-			if k == 0:
-				im.set_pixel(x, y, d[3])
-			elif k == 1:
-				im.set_pixel(x, y, DUNE_LEE)
-	# rare grains and sun glints
-	Terrain._scatter(im, seed + 7, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, DUNE_LEE if h % 3 else d[4]))
-	return im
-
-## Mesa top: sun-bleached sandstone slabs, wavy bedding ledges (lit lip over a shaded step), short
-## slab cracks, loose rocks and the odd tuft of dry grass.
-static func _mesa(seed: int) -> Image:
-	var s := SANDSTONE
-	var im := Px.img(N, N)
-	for y in N:
-		for x in N:
-			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
-			var c: Color = s[3]
-			# a few long bedding ledges (lit lip over one shaded row), only where the slab is exposed
-			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
-				c = s[4]
-			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
-				c = s[2]
-			im.set_pixel(x, y, c)
-	# short slab cracks (as terrain.gd's rock), sparse
-	Terrain._scatter(im, seed + 4, 16, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 3 + h % 3
-		for i in ln:
-			var oy := i / 2 if h % 2 else -i / 2
-			Terrain._wput(m, x + i, y + oy, s[2]); Terrain._wput(m, x + i, y + oy + 1, s[4]))
-	Terrain._scatter(im, seed, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[4]); Terrain._wput(m, x + 2, y, s[3])
-		Terrain._wput(m, x, y + 1, s[2]); Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[1])
-		Terrain._wput(m, x + 1, y + 2, s[0]))
-	return im
-
-## Mesa wall: horizontal sandstone strata (lit top lip, shaded undercut), block joints, dark
-## desert-varnish streaks running down from a few lips.
-static func _strata(seed: int) -> Image:
-	var s := SANDSTONE
-	var im := Px.img(N, N)
-	var starts := [0, 7, 12, 21, 25, 33, 39, 48, 53]    # band tops (64 px period)
-	var tones := [3, 2, 4, 2, 3, 1, 3, 2, 3]
-	var nb := starts.size()
-	for x in N:
-		# each band edge wobbles a little along x (tileable), so the strata read as rock, not brick
-		var edge: Array[int] = []
-		for b in nb:
-			edge.append(int(starts[b]) + roundi((Px.noise(x, b * 7, seed, 9.0, N) - 0.5) * 3.0))
-		for y in N:
-			var b := nb - 1
-			var y0: int = edge[nb - 1] - N
-			for k in range(nb - 1, -1, -1):
-				if y >= edge[k]:
-					b = k
-					y0 = edge[k]
-					break
-			var y1: int = edge[b + 1] if b + 1 < nb else edge[0] + (N if y >= edge[nb - 1] else 0)
-			var ly := y - y0
-			var bh := y1 - y0
-			var t: int = tones[b]
-			var c: Color = s[t]
-			if Px.rand01(x, y, seed) > 0.94:
-				c = s[clampi(t + (1 if Px.hash3(x, y, seed) % 2 else -1), 1, 4)]
-			if ly == 0:
-				c = s[mini(t + 1, 4)] if Px.rand01(x, b, seed + 1) > 0.15 else s[t]
-			elif ly == bh - 1:
-				c = s[0]
-			elif ly == bh - 2 and bh > 4:
-				c = s[maxi(t - 1, 1)]
-			im.set_pixel(x, y, c)
-	# a few long fractures across several bands (dark groove, its right wall lit)
-	for k in 4:
-		var fx := Px.hash3(k, 3, seed) % N
-		var fy := Px.hash3(k, 4, seed) % N
-		var ln := 14 + Px.hash3(k, 5, seed) % 18
-		for i in ln:
-			var x := posmod(fx + (i / 7 if k % 2 else -i / 9), N)
-			var y := posmod(fy + i, N)
-			im.set_pixel(x, y, s[0])
-			im.set_pixel(posmod(x + 1, N), y, s[4] if i % 5 else s[3])
-	# desert varnish: dark streaks hanging from a few lips
-	for k in 6:
-		var x := Px.hash3(k, 7, seed) % N
-		var ys := Px.hash3(k, 8, seed) % N
-		var ln := 6 + Px.hash3(k, 9, seed) % 14
-		for i in ln:
-			var y := posmod(ys + i, N)
-			var c := im.get_pixel(x, y)
-			if c != s[0]:
-				im.set_pixel(x, y, s[1] if i < ln - 2 else s[2])
-	return im
 
 # =====================================================================================================
 # Shared sprite helpers
@@ -395,6 +258,142 @@ static func _striped(im: Image, cx: float, cy: float, rx: float, ry: float, ramp
 				im.set_pixel(x, y, ZEBRA_STRIPE[1] if i >= 2 else ZEBRA_STRIPE[0])
 			else:
 				im.set_pixel(x, y, ramp[i])
+
+## Two or three faceted rocks with chunky ore nuggets (lit top-left px, dark bottom-right) and a glint.
+static func _deposit(sd: int, ramp: Array, ore: Array) -> Dictionary:
+	var c := Px.img(44, 34)
+	var cx := 22.0
+	var gy := 28
+	_frock(c, cx + 8.0, gy, 6.5, 5.5, sd + 50, ramp)
+	_frock(c, cx - 2.0, gy - 1, 10.5, 9.0, sd, ramp)
+	_frock(c, cx - 11.5, gy, 4.5, 3.5, sd + 60, ramp)
+	var spots := [[-6, -13], [0, -10], [-8, -6], [3, -16], [9, -6], [-2, -5]]
+	for sp in spots:
+		var x := int(cx) + int(sp[0])
+		var y := gy + int(sp[1])
+		Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
+		Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
+		Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
+	Px.tint(c, int(cx) + 4, gy - 16, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Tall dry tufts: blades leaning in the wind, pale seed heads (h tip, l lit, m mid, d shade).
+## Procedural trees skip this area: the 2x view plus the rows below it whose crowns would hang in.
+const TREE_SKIP := Rect2i(380, 430, 270, 380)
+
+# #####################################################################################################
+# END SHARED
+# #####################################################################################################
+
+# #####################################################################################################
+# SAVANNA (lane dry-savanna edits only between this banner and "END SAVANNA")
+# #####################################################################################################
+
+# --- Ramps (a later lane moves these into palette.gd) ---
+const SAVANNA_GRASS := [Color("#4d4630"), Color("#83723a"), Color("#b79a45"), Color("#dbbd62"), Color("#f2df98")]
+const RED_EARTH := [Color("#55283a"), Color("#87403b"), Color("#b25f44"), Color("#d48a5c"), Color("#ecb680")]
+const DRY_MUD := [Color("#43323d"), Color("#6a4f4d"), Color("#927259"), Color("#b6966f"), Color("#d6bb8c")]
+const ASH := [Color("#231d2b"), Color("#383040"), Color("#524852"), Color("#706360")]
+const ACACIA_LEAF := [Color("#22363a"), Color("#344f3d"), Color("#527040"), Color("#7f9445"), Color("#b6b860")]
+const ACACIA_HI := [Color("#527040"), Color("#7f9445"), Color("#b6b860"), Color("#e4dc8c")]
+const IRONSTONE := [Color("#2b1c2c"), Color("#4a2833"), Color("#723a37"), Color("#9c5640"), Color("#c47f55")]
+const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fbf5e8")]
+const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
+
+const SAVANNA_CHANNELS := {
+	"ground": ["SAVANNA_GRASS", "RED_EARTH", "DRY_MUD", "ASH"],
+	"stone": ["IRONSTONE"],
+	"flora": ["ACACIA_LEAF", "ACACIA_HI"],
+	"fauna": ["ZEBRA", "ZEBRA_STRIPE"],
+}
+const SAVANNA_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const SAVANNA_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BARK, P.FIRE, P.FLOWER, P.WHEAT, P.METAL]
+
+## Seeds: the sample's assets keep their seeds; new savanna assets use seed + 1000 .. 1999.
+static func _build_savanna(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "savanna_grass", _gold_grass(seed + 1))
+	_g(s, m, "savanna_earth", _red_earth(seed + 2))
+	_g(s, m, "savanna_bed", _cracked(seed + 3, DRY_MUD, 8, 0.35))
+	_g(s, m, "savanna_ash", _ash(seed + 4))
+	for v in 2:
+		var t := _acacia(v, seed + 100 + v)
+		_a(s, m, "bio/savanna/acacia/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		_a(s, m, "bio/savanna/acacia/%d.shadow" % v, sh["img"], sh["origin"])
+	var tm := _termite(seed + 120)
+	_a(s, m, "bio/savanna/termite", tm["img"], tm["origin"])
+	var tsh := Plants._shadow_sprite(12.0, 4.0, 3.0, 0.0)
+	_a(s, m, "bio/savanna/termite.shadow", tsh["img"], tsh["origin"])
+	var ir := _deposit(seed + 130, IRONSTONE, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]])
+	_a(s, m, "bio/savanna/ironstone", ir["img"], ir["origin"])
+	var ish := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/savanna/ironstone.shadow", ish["img"], ish["origin"])
+	for v in 3:
+		var tf := _dry_tuft(v)
+		_a(s, m, "bio/savanna/tuft/%d" % v, tf["img"], tf["origin"])
+	var fr: Array = []
+	for i in 4:
+		fr.append(_zebra_frame({"down": true, "chew": i % 2, "tail": [0, -1, -2, -1][i]}))
+	_an(s, m, "bio/savanna/zebra/graze", fr, FPS, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_zebra_frame({"ear": 1 if i == 2 else 0, "tail": [0, 0, -1, 0][i], "blink": i == 3}))
+	_an(s, m, "bio/savanna/zebra/idle", fr, FPS, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_fire_frame(i))
+	_an(s, m, "bio/savanna/fire", fr, 8.0, true, F_ORIGIN)
+
+# =====================================================================================================
+# Savanna grounds (64x64 tileable; Terrain._base / _scatter / _wput)
+# =====================================================================================================
+
+static func _gold_grass(seed: int) -> Image:
+	var g := SAVANNA_GRASS
+	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.16, 0.5, 0.86], 10.0)
+	# bare red soil showing through here and there
+	Terrain._scatter(im, seed + 9, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, RED_EARTH[3]); Terrain._wput(m, x + 1, y, RED_EARTH[2])
+		Terrain._wput(m, x + 2, y, RED_EARTH[2]); Terrain._wput(m, x + 1, y + 1, RED_EARTH[1]))
+	# dry blade clumps: three upright blades, sunlit tips, a shaded foot
+	Terrain._scatter(im, seed + 4, 5, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var tip: Color = g[4] if h % 3 == 0 else g[3]
+		Terrain._wput(m, x, y, tip); Terrain._wput(m, x + 2, y + 1, g[3])
+		Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x, y + 2, g[2])
+		Terrain._wput(m, x + 1, y + 2, g[2]); Terrain._wput(m, x + 2, y + 2, g[2])
+		Terrain._wput(m, x, y + 3, g[1]); Terrain._wput(m, x + 1, y + 3, g[1]); Terrain._wput(m, x + 2, y + 3, g[1]))
+	# pale seed heads
+	Terrain._scatter(im, seed, 11, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y - 1, g[4]); Terrain._wput(m, x, y + 1, g[2]))
+	return im
+
+static func _red_earth(seed: int) -> Image:
+	var e := RED_EARTH
+	var im := Terrain._base(seed, [e[1], e[2], e[2], e[3]], [0.1, 0.55, 0.82], 10.0)
+	# pebbles: lit top-left, shaded bottom-right
+	Terrain._scatter(im, seed, 7, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, e[4] if h % 4 == 0 else e[3]); Terrain._wput(m, x + 1, y, e[3])
+		Terrain._wput(m, x, y + 1, e[1]); Terrain._wput(m, x + 1, y + 1, e[0]))
+	Terrain._scatter(im, seed + 5, 5, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, e[1]))
+	# stray dry blades blown in from the grass
+	Terrain._scatter(im, seed + 7, 13, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, SAVANNA_GRASS[3]); Terrain._wput(m, x, y + 1, SAVANNA_GRASS[2])
+		Terrain._wput(m, x + 1, y + 1, SAVANNA_GRASS[1]))
+	return im
+
+static func _ash(seed: int) -> Image:
+	var a := ASH
+	var im := Terrain._base(seed, [a[1], a[2], a[2], a[1]], [0.3, 0.6, 0.85], 9.0)
+	# charred stubble, grey ash flecks, a few live embers
+	Terrain._scatter(im, seed + 3, 5, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, a[0]); Terrain._wput(m, x, y + 1, a[0]); Terrain._wput(m, x + 1, y + 1, a[3]))
+	Terrain._scatter(im, seed + 4, 7, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, a[3]); Terrain._wput(m, x + 1, y, a[3]))
+	Terrain._scatter(im, seed + 6, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, P.FIRE[2]); Terrain._wput(m, x + 1, y, P.FIRE[1]))
+	return im
+
 
 # =====================================================================================================
 # Savanna sprites
@@ -545,25 +544,6 @@ static func _termite(sd: int) -> Dictionary:
 	Ch._layer_on(c, L, e[0])
 	return Plants._finish(c, Vector2i(21, gy), 0)
 
-## Two or three faceted rocks with chunky ore nuggets (lit top-left px, dark bottom-right) and a glint.
-static func _deposit(sd: int, ramp: Array, ore: Array) -> Dictionary:
-	var c := Px.img(44, 34)
-	var cx := 22.0
-	var gy := 28
-	_frock(c, cx + 8.0, gy, 6.5, 5.5, sd + 50, ramp)
-	_frock(c, cx - 2.0, gy - 1, 10.5, 9.0, sd, ramp)
-	_frock(c, cx - 11.5, gy, 4.5, 3.5, sd + 60, ramp)
-	var spots := [[-6, -13], [0, -10], [-8, -6], [3, -16], [9, -6], [-2, -5]]
-	for sp in spots:
-		var x := int(cx) + int(sp[0])
-		var y := gy + int(sp[1])
-		Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
-		Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
-		Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
-	Px.tint(c, int(cx) + 4, gy - 16, P.WHITE)
-	return Plants._finish(c, Vector2i(int(cx), gy), 0)
-
-## Tall dry tufts: blades leaning in the wind, pale seed heads (h tip, l lit, m mid, d shade).
 const DRY_TUFTS := [
 	["....h......", "....l..h...", "..h.l..l...", "..l.lh.l.h.", ".hl.ll.lml.", ".l.mlm.lm..", "l.mlmmlmm.l",
 		"lmlmmmmmmml", "lmmmmmmmmmd", "dmmmmmmmmmd"],
@@ -693,6 +673,270 @@ static func _fire_frame(f: int) -> Image:
 		var sx := 6 + k * 5 + (f + k) % 3
 		Px.put(im, sx, sy, P.FIRE[3] if k % 2 == 0 else P.FIRE[2])
 	Px.outline(im, P.FIRE[0])
+	return im
+
+# =====================================================================================================
+# Savanna panel
+# =====================================================================================================
+
+## Centre line (tile y) of the dry stream at column x: meanders along the bottom of the 2x view,
+## runs down to the south-west and up to the north-east outside it.
+static func _bed_y(x: int) -> float:
+	var y := 21.2 + 1.1 * sin(x * 0.6 + 0.5)
+	if x < 11:
+		y += (11 - x) * 0.55
+	elif x > 20:
+		y -= (x - 20) * 0.8
+	return y
+
+
+static func _savanna() -> Dictionary:
+	var g := {
+		".": ["savanna_grass", 6.0, 6.0, 5.0, SAVANNA_GRASS[0]],
+		"e": ["savanna_earth", 4.0, 3.0, 3.0, RED_EARTH[0]],
+		"m": ["savanna_bed", 2.0, 3.0, 2.0, DRY_MUD[0]],
+		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
+	}
+	var m := Hub.grid(".")
+	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
+		[27.0, 5.0, 2.0, 1.5], [21.0, 30.0, 1.8, 1.4], [3.0, 19.0, 1.6, 2.4], [17.0, 7.0, 2.0, 1.4]]
+	for i in patches.size():
+		var pt: Array = patches[i]
+		Hub.blob(m, pt[0], pt[1], pt[2], pt[3], "e", 20 + i, 0.35)
+	# dry stream: one tile wide (two where it bends), each column joined to the last; bare earth only
+	# in a few spots along its banks
+	var prev := roundi(_bed_y(0) - 0.5)
+	for x in Hub.MAP_W:
+		var yc := roundi(_bed_y(x) - 0.5)
+		for y in range(mini(prev, yc), maxi(prev, yc) + 1):
+			Hub.put(m, x, y, "m")
+		if Px.noise(x, 0, 31, 3.0) > 0.62:
+			Hub.put(m, x, yc + 1, "m")
+		for dy in [-1, 1, 2]:
+			if Hub.at(m, x, yc + dy) == "." and Px.rand01(x, yc + dy, 33) < 0.12:
+				Hub.put(m, x, yc + dy, "e")
+		prev = yc
+	# burnt corner (top-left) where a grass fire is moving through
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if x + y * 0.9 < 9.5 + Px.noise(x, y, 41, 3.0) * 3.0:
+				Hub.put(m, x, y, "b")
+	var o: Array = []
+	# --- hand-laid 2x view ---
+	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
+	o.append(Hub.obj("bio/savanna/termite", 12.95, 17.75))
+	o.append(Hub.obj("bio/savanna/ironstone", 13.9, 20.25))
+	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
+		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
+		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	# --- the rest of the map ---
+	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
+	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
+	Hub.scatter(m, "e", ["bio/savanna/ironstone"], 0.05, 53, o)
+	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
+		for j in 3:
+			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
+			var zy: float = hd[1] + [0.0, 0.6, 1.2][j]
+			o.append(Hub.obj("bio/savanna/zebra/" + ["graze", "idle", "graze"][j], zx, zy, j == 1))
+			o.append(Hub.obj("shadow/m", zx, zy))
+	# fire line on the grass side of the burn
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "." or not (Hub.at(m, x - 1, y) == "b" or Hub.at(m, x, y - 1) == "b"):
+				continue
+			var h := Px.hash3(x, y, 71)
+			o.append(["bio/savanna/fire", x * TILE + 8 + h % 8, y * TILE + 14 + (h >> 4) % 6, h % 2 == 0, false])
+			if h % 3 != 0:
+				o.append(["bio/savanna/fire", x * TILE + 22 + (h >> 7) % 6, y * TILE + 28, (h >> 3) % 2 == 0, false])
+	# dry tufts everywhere on the grass, a few on bare earth
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var ch: String = m[y][x]
+			if ch != "." and ch != "e":
+				continue
+			var h := Px.hash3(x, y, 99)
+			if Px.rand01(x, y, 7) < (0.42 if ch == "." else 0.08):
+				o.append(["bio/savanna/tuft/%d" % (h % 3), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
+	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o}
+
+# #####################################################################################################
+# END SAVANNA
+# #####################################################################################################
+
+# #####################################################################################################
+# DESERT (lane dry-desert edits only between this banner and "END DESERT")
+# #####################################################################################################
+
+# --- Ramps (a later lane moves these into palette.gd) ---
+const DUNE := [Color("#8a4f4c"), Color("#bd7350"), Color("#dc9a62"), Color("#f0c07e"), Color("#fbe2a8")]
+const DUNE_LEE := Color("#cc8658")   # soft ripple shadow, between DUNE[1] and DUNE[2]
+const HARDPAN :=[Color("#7d5a5c"), Color("#ad8574"), Color("#d2ae8e"), Color("#ecd3ad")]
+const SANDSTONE := [Color("#3d2338"), Color("#6c3442"), Color("#9a4c46"), Color("#c47252"), Color("#e39d6b")]
+const CACTUS := [Color("#1d3540"), Color("#27584e"), Color("#387c58"), Color("#5ca263"), Color("#9ecb7a")]
+const PALM_BARK := [Color("#33232f"), Color("#553a3c"), Color("#7d5a4a"), Color("#a37f5f"), Color("#c7a67c")]
+const DATE := [Color("#4e1f2e"), Color("#8a3434"), Color("#c25a35"), Color("#e8914a")]
+const CAMEL := [Color("#43293a"), Color("#6e4a45"), Color("#98735a"), Color("#bf9a74"), Color("#e0c39a")]
+const CHITIN_DRY := [Color("#24182a"), Color("#3e2834"), Color("#633d3a"), Color("#8f5a44")]
+const MALACHITE := [Color("#1e4a4c"), Color("#2f8c7e"), Color("#5cc4a0"), Color("#a6ecc4")]
+
+const DESERT_CHANNELS := {
+	"ground": ["DUNE", "DUNE_LEE", "HARDPAN"],
+	"stone": ["SANDSTONE", "MALACHITE"],
+	"flora": ["CACTUS", "PALM_BARK", "DATE"],
+	"fauna": ["CAMEL", "CHITIN_DRY"],
+}
+const DESERT_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const DESERT_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BERRY, P.BRASS, P.CANVAS, P.FLOWER, P.GRASS, P.HAIR,
+	P.LEAF, P.WHEAT]
+
+## Seeds: the sample's assets keep their seeds; new desert assets use seed + 2000 .. 2999.
+static func _build_desert(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "desert_dune", _dune(seed + 5))
+	_g(s, m, "desert_pan", _cracked(seed + 6, HARDPAN, 7, 0.4))
+	_g(s, m, "desert_mesa", _mesa(seed + 7))
+	_g(s, m, "desert_cliff", _strata(seed + 8))
+	for v in 2:
+		var t := _palm(v, seed + 200 + v)
+		_a(s, m, "bio/desert/palm/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		_a(s, m, "bio/desert/palm/%d.shadow" % v, sh["img"], sh["origin"])
+	for v in 2:
+		var cs := _saguaro(v, seed + 210 + v)
+		_a(s, m, "bio/desert/cactus/%d" % v, cs["img"], cs["origin"])
+		var sh := Plants._shadow_sprite(7.0, 3.0, 3.0, 0.0)
+		_a(s, m, "bio/desert/cactus/%d.shadow" % v, sh["img"], sh["origin"])
+	var pp := _prickly(seed + 220)
+	_a(s, m, "bio/desert/cactus/2", pp["img"], pp["origin"])
+	var psh := Plants._shadow_sprite(12.0, 3.5, 3.0, 0.0)
+	_a(s, m, "bio/desert/cactus/2.shadow", psh["img"], psh["origin"])
+	var cu := _deposit(seed + 230, SANDSTONE, MALACHITE)
+	_a(s, m, "bio/desert/copper", cu["img"], cu["origin"])
+	var csh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/desert/copper.shadow", csh["img"], csh["origin"])
+	var fr: Array = []
+	for i in 4:
+		fr.append(_camel_frame({"down": true, "chew": i % 2, "tail": [0, -1, 0, 1][i]}))
+	_an(s, m, "bio/desert/camel/graze", fr, FPS, true, C_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_camel_frame({"ear": 1 if i == 1 else 0, "blink": i == 3, "tail": [0, 0, 1, 0][i]}))
+	_an(s, m, "bio/desert/camel/idle", fr, FPS, true, C_ORIGIN)
+	fr = []
+	for i in 2:
+		fr.append(_scorpion_frame(i))
+	_an(s, m, "bio/desert/scorpion", fr, 3.0, true, S_ORIGIN)
+
+# =====================================================================================================
+# Desert grounds (64x64 tileable; Terrain._base / _scatter / _wput)
+# =====================================================================================================
+
+static func _dune(seed: int) -> Image:
+	var d := DUNE
+	var im := Px.img(N, N)
+	# broad sunlit and shaded swells; wind ripples on them: wavy crests 8 px apart (lit lip over a
+	# shaded lee), fading out in drifting patches
+	for y in N:
+		for x in N:
+			var ph := y + 2.0 * sin(TAU * x / 32.0) + 1.2 * sin(TAU * x * 3.0 / 64.0 + 1.3)
+			# broad calm swells running with the ripples: a sunlit face over open sand (32 px period)
+			var sw := sin(TAU * (ph + 3.0 * sin(TAU * x / 64.0)) / 32.0) + (Px.noise(x, y, seed, 10.0, N) - 0.5) * 0.9
+			var lit := sw > 0.7
+			im.set_pixel(x, y, d[3] if lit else d[2])
+			# a few long soft ripples (16 px apart, close tones), only in drifting patches
+			if lit or Px.noise(x, y, seed + 5, 16.0, N) < 0.55:
+				continue
+			var k := posmod(floori(ph), 16)
+			if k == 0:
+				im.set_pixel(x, y, d[3])
+			elif k == 1:
+				im.set_pixel(x, y, DUNE_LEE)
+	# rare grains and sun glints
+	Terrain._scatter(im, seed + 7, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, DUNE_LEE if h % 3 else d[4]))
+	return im
+
+## Mesa top: sun-bleached sandstone slabs, wavy bedding ledges (lit lip over a shaded step), short
+## slab cracks, loose rocks and the odd tuft of dry grass.
+static func _mesa(seed: int) -> Image:
+	var s := SANDSTONE
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
+			var c: Color = s[3]
+			# a few long bedding ledges (lit lip over one shaded row), only where the slab is exposed
+			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
+				c = s[4]
+			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
+				c = s[2]
+			im.set_pixel(x, y, c)
+	# short slab cracks (as terrain.gd's rock), sparse
+	Terrain._scatter(im, seed + 4, 16, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 3 + h % 3
+		for i in ln:
+			var oy := i / 2 if h % 2 else -i / 2
+			Terrain._wput(m, x + i, y + oy, s[2]); Terrain._wput(m, x + i, y + oy + 1, s[4]))
+	Terrain._scatter(im, seed, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[4]); Terrain._wput(m, x + 2, y, s[3])
+		Terrain._wput(m, x, y + 1, s[2]); Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[1])
+		Terrain._wput(m, x + 1, y + 2, s[0]))
+	return im
+
+## Mesa wall: horizontal sandstone strata (lit top lip, shaded undercut), block joints, dark
+## desert-varnish streaks running down from a few lips.
+static func _strata(seed: int) -> Image:
+	var s := SANDSTONE
+	var im := Px.img(N, N)
+	var starts := [0, 7, 12, 21, 25, 33, 39, 48, 53]    # band tops (64 px period)
+	var tones := [3, 2, 4, 2, 3, 1, 3, 2, 3]
+	var nb := starts.size()
+	for x in N:
+		# each band edge wobbles a little along x (tileable), so the strata read as rock, not brick
+		var edge: Array[int] = []
+		for b in nb:
+			edge.append(int(starts[b]) + roundi((Px.noise(x, b * 7, seed, 9.0, N) - 0.5) * 3.0))
+		for y in N:
+			var b := nb - 1
+			var y0: int = edge[nb - 1] - N
+			for k in range(nb - 1, -1, -1):
+				if y >= edge[k]:
+					b = k
+					y0 = edge[k]
+					break
+			var y1: int = edge[b + 1] if b + 1 < nb else edge[0] + (N if y >= edge[nb - 1] else 0)
+			var ly := y - y0
+			var bh := y1 - y0
+			var t: int = tones[b]
+			var c: Color = s[t]
+			if Px.rand01(x, y, seed) > 0.94:
+				c = s[clampi(t + (1 if Px.hash3(x, y, seed) % 2 else -1), 1, 4)]
+			if ly == 0:
+				c = s[mini(t + 1, 4)] if Px.rand01(x, b, seed + 1) > 0.15 else s[t]
+			elif ly == bh - 1:
+				c = s[0]
+			elif ly == bh - 2 and bh > 4:
+				c = s[maxi(t - 1, 1)]
+			im.set_pixel(x, y, c)
+	# a few long fractures across several bands (dark groove, its right wall lit)
+	for k in 4:
+		var fx := Px.hash3(k, 3, seed) % N
+		var fy := Px.hash3(k, 4, seed) % N
+		var ln := 14 + Px.hash3(k, 5, seed) % 18
+		for i in ln:
+			var x := posmod(fx + (i / 7 if k % 2 else -i / 9), N)
+			var y := posmod(fy + i, N)
+			im.set_pixel(x, y, s[0])
+			im.set_pixel(posmod(x + 1, N), y, s[4] if i % 5 else s[3])
+	# desert varnish: dark streaks hanging from a few lips
+	for k in 6:
+		var x := Px.hash3(k, 7, seed) % N
+		var ys := Px.hash3(k, 8, seed) % N
+		var ln := 6 + Px.hash3(k, 9, seed) % 14
+		for i in ln:
+			var y := posmod(ys + i, N)
+			var c := im.get_pixel(x, y)
+			if c != s[0]:
+				im.set_pixel(x, y, s[1] if i < ln - 2 else s[2])
 	return im
 
 # =====================================================================================================
@@ -1008,93 +1252,8 @@ static func _scorpion_frame(f: int) -> Image:
 	return im
 
 # =====================================================================================================
-# Panels
+# Desert panel
 # =====================================================================================================
-
-## Procedural trees skip this area: the 2x view plus the rows below it whose crowns would hang in.
-const TREE_SKIP := Rect2i(380, 430, 270, 380)
-
-static func panels() -> Array:
-	return [_savanna(), _desert()]
-
-## Centre line (tile y) of the dry stream at column x: meanders along the bottom of the 2x view,
-## runs down to the south-west and up to the north-east outside it.
-static func _bed_y(x: int) -> float:
-	var y := 21.2 + 1.1 * sin(x * 0.6 + 0.5)
-	if x < 11:
-		y += (11 - x) * 0.55
-	elif x > 20:
-		y -= (x - 20) * 0.8
-	return y
-
-static func _savanna() -> Dictionary:
-	var g := {
-		".": ["savanna_grass", 6.0, 6.0, 5.0, SAVANNA_GRASS[0]],
-		"e": ["savanna_earth", 4.0, 3.0, 3.0, RED_EARTH[0]],
-		"m": ["savanna_bed", 2.0, 3.0, 2.0, DRY_MUD[0]],
-		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
-	}
-	var m := Hub.grid(".")
-	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
-		[27.0, 5.0, 2.0, 1.5], [21.0, 30.0, 1.8, 1.4], [3.0, 19.0, 1.6, 2.4], [17.0, 7.0, 2.0, 1.4]]
-	for i in patches.size():
-		var pt: Array = patches[i]
-		Hub.blob(m, pt[0], pt[1], pt[2], pt[3], "e", 20 + i, 0.35)
-	# dry stream: one tile wide (two where it bends), each column joined to the last; bare earth only
-	# in a few spots along its banks
-	var prev := roundi(_bed_y(0) - 0.5)
-	for x in Hub.MAP_W:
-		var yc := roundi(_bed_y(x) - 0.5)
-		for y in range(mini(prev, yc), maxi(prev, yc) + 1):
-			Hub.put(m, x, y, "m")
-		if Px.noise(x, 0, 31, 3.0) > 0.62:
-			Hub.put(m, x, yc + 1, "m")
-		for dy in [-1, 1, 2]:
-			if Hub.at(m, x, yc + dy) == "." and Px.rand01(x, yc + dy, 33) < 0.12:
-				Hub.put(m, x, yc + dy, "e")
-		prev = yc
-	# burnt corner (top-left) where a grass fire is moving through
-	for y in Hub.MAP_H:
-		for x in Hub.MAP_W:
-			if x + y * 0.9 < 9.5 + Px.noise(x, y, 41, 3.0) * 3.0:
-				Hub.put(m, x, y, "b")
-	var o: Array = []
-	# --- hand-laid 2x view ---
-	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
-	o.append(Hub.obj("bio/savanna/termite", 12.95, 17.75))
-	o.append(Hub.obj("bio/savanna/ironstone", 13.9, 20.25))
-	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
-		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
-		o.append(Hub.obj("shadow/m", z[1], z[2]))
-	# --- the rest of the map ---
-	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
-	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
-	Hub.scatter(m, "e", ["bio/savanna/ironstone"], 0.05, 53, o)
-	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
-		for j in 3:
-			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
-			var zy: float = hd[1] + [0.0, 0.6, 1.2][j]
-			o.append(Hub.obj("bio/savanna/zebra/" + ["graze", "idle", "graze"][j], zx, zy, j == 1))
-			o.append(Hub.obj("shadow/m", zx, zy))
-	# fire line on the grass side of the burn
-	for y in Hub.MAP_H:
-		for x in Hub.MAP_W:
-			if m[y][x] != "." or not (Hub.at(m, x - 1, y) == "b" or Hub.at(m, x, y - 1) == "b"):
-				continue
-			var h := Px.hash3(x, y, 71)
-			o.append(["bio/savanna/fire", x * TILE + 8 + h % 8, y * TILE + 14 + (h >> 4) % 6, h % 2 == 0, false])
-			if h % 3 != 0:
-				o.append(["bio/savanna/fire", x * TILE + 22 + (h >> 7) % 6, y * TILE + 28, (h >> 3) % 2 == 0, false])
-	# dry tufts everywhere on the grass, a few on bare earth
-	for y in Hub.MAP_H:
-		for x in Hub.MAP_W:
-			var ch: String = m[y][x]
-			if ch != "." and ch != "e":
-				continue
-			var h := Px.hash3(x, y, 99)
-			if Px.rand01(x, y, 7) < (0.42 if ch == "." else 0.08):
-				o.append(["bio/savanna/tuft/%d" % (h % 3), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
-	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o}
 
 static func _desert() -> Dictionary:
 	var g := {
@@ -1166,3 +1325,28 @@ static func _desert() -> Dictionary:
 	return {"id": "desert", "title": "Desert", "tag": "start planet", "grounds": g, "water": "~", "mountain": "M",
 		"cliff": "desert_cliff", "cliff_top": SANDSTONE[4], "nomirror": ["desert_cliff", "cliff", "farmland"],
 		"map": Hub.rows(m), "objects": o}
+
+# #####################################################################################################
+# END DESERT
+# #####################################################################################################
+
+# #####################################################################################################
+# BADLANDS (lane dry-badlands edits only between this banner and "END BADLANDS")
+# #####################################################################################################
+
+# --- Ramps (a later lane moves these into palette.gd) ---
+
+const BADLANDS_CHANNELS := {"ground": [], "stone": [], "flora": [], "fauna": []}
+const BADLANDS_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const BADLANDS_SHARED := [P.INK, P.INK_SOFT, P.WHITE]
+
+## Seeds: badlands assets use seed + 3000 .. 3999.
+static func _build_badlands(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+static func _badlands() -> Dictionary:
+	return {}
+
+# #####################################################################################################
+# END BADLANDS
+# #####################################################################################################
