@@ -85,6 +85,8 @@ func show_building(sim, id: int) -> void:
 
 ## First press: ask to confirm.
 func press_sign() -> void:
+	if _sim != null and Charter.citizens_world(_sim.colony):   # lane v016: the sim refuses it anyway
+		return
 	armed = true
 	if _sim != null:
 		refresh(_sim)
@@ -132,6 +134,10 @@ func refresh(sim) -> void:
 	elif _sent_until >= 0 and int(sim.tick) <= _sent_until:
 		txt = "Signing the charter..."
 		signing = true
+	elif Charter.citizens_world(c):
+		txt = Charter.CITIZENS_REASON      # lane v016: sign button stays, disabled
+		armed = false
+		_sent_until = -1
 	elif armed:
 		var w := warning(c)
 		txt = "Sign the town charter now? It can't be undone." + ("\n" + w if w != "" else "")
@@ -144,5 +150,9 @@ func refresh(sim) -> void:
 	var sign_vis: bool = not Charter.chartered(c) and not signing and not asking
 	if sign_btn.visible != sign_vis:
 		sign_btn.visible = sign_vis
+	var no_sign: bool = Charter.citizens_world(c) and not Charter.chartered(c)
+	if sign_btn.disabled != no_sign:
+		sign_btn.disabled = no_sign
+		sign_btn.tooltip_text = Charter.CITIZENS_REASON if no_sign else ""
 	if confirm_row.visible != asking:
 		confirm_row.visible = asking

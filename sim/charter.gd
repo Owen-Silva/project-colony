@@ -29,10 +29,20 @@ static func hall_done(c) -> bool:
 static func chartered(c) -> bool:
 	return c != null and c.econ != null and c.econ.chartered()
 
+## lane v016: a self-running citizens world can't sign yet. The citizens charter handover (plan phase 4,
+## sim/citizens/host_colony.gd) isn't built, so signing would start econ households next to the families.
+## Console /charter and the sandbox cheats call Sandbox.charter directly and skip this, as before.
+const CITIZENS_REASON := "Your families run their own goods, so a self-running citizens world can't sign the town charter yet."
+
+static func citizens_world(c) -> bool:
+	return c != null and c.get("cit") != null
+
 ## "" when an econ_charter command may go ahead now, else the reason the sim shows.
 static func refusal(c) -> String:
 	if chartered(c):
 		return "The town already has a charter."
+	if citizens_world(c):
+		return CITIZENS_REASON
 	if c != null and bool(c.get("sandbox")):
 		return ""
 	if hall(c) == null:
