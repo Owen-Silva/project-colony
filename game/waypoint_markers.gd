@@ -63,6 +63,8 @@ static func layout(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt
 
 ## layout() against any safe rectangle (screen px): inside it = on screen, else pinned to its edge.
 static func layout_in(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt: float, safe: Rect2) -> Dictionary:
+	if safe.size.x < 0.0 or safe.size.y < 0.0:   # lane qol: a view smaller than the margins (the 64 px headless
+		safe = Rect2(safe.get_center(), Vector2.ZERO)   # test viewport, now that every game has a Home marker): pin
 	var off := Explore.wp_offset(hero_tile.x, hero_tile.y, wp)
 	var dist := off.length()
 	var dir := off / dist if dist > 0.0001 else Vector2.UP
