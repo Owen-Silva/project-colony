@@ -176,7 +176,7 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	t.check(wd.button_pressed and nw.button_pressed, "Long and By the fires lit")
 	var ewd: Label = g.root.find_child("LawEffect_work_day", true, false)
 	var enw: Label = g.root.find_child("LawEffect_night_work", true, false)
-	t.check(ewd != null and ewd.text.contains("115 %") and ewd.text.contains("approval -10"), "work day effect: '%s'" % (ewd.text if ewd else "none"))
+	t.check(ewd != null and ewd.text.contains("115%") and ewd.text.contains("approval -10"), "work day effect: '%s'" % (ewd.text if ewd else "none"))
 	t.check(enw != null and enw.text.begins_with("By the fires") and enw.text.contains("campfire"), "night work effect: '%s'" % (enw.text if enw else "none"))
 	var er: Label = g.root.find_child("LawEffect_rations", true, false)
 	t.check(er != null and er.text == "Equal shares: everyone eats public food first", "rations effect: '%s'" % (er.text if er else "none"))
