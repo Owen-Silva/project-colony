@@ -69,6 +69,9 @@ var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
 var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
 var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
+## MP-CORE: the hero is a vision source only while on (not saved: Sim sets it from the player's `present`; the next
+## `step` removes or re-adds the source, so Sim runs `step` for offline players too: their colonies still see).
+var hero_on := true
 ## lane worldview2: the M map's memory of other settlements (game/civ_marks.gd writes it, the view only): settlement id
 ## -> [size, ruins, people, size name, mood, cause, seen tick], as the player last saw it. Saved (optional key
 ## "civ_seen": absent = nothing remembered, as before) so a reload keeps what the map showed; never hashed or read by
@@ -203,6 +206,11 @@ func reveal_now(sim) -> void:
 	_settle(sim.world)
 
 func _sync_hero(sim) -> void:
+	if not hero_on:              # MP-CORE: an offline hero sees nothing (its source comes back when it is on again)
+		if hero_src.x >= 0:
+			_move(hero_src, Vector3i(-1, -1, 0))
+			hero_src = Vector3i(-1, -1, 0)
+		return
 	var t: Vector2i = sim.hero_tile()
 	var c := Vector3i(posmod(t.x, Defs.WORLD_W) / CELL, clampi(t.y, 0, Defs.WORLD_H - 1) / CELL, HERO_VISION)
 	if c != hero_src:
@@ -547,10 +555,22 @@ func sync_home(sim, create_only := false) -> void:
 		version += 1
 
 ## Surveying researched: coordinates show on the HUD, the map and in the waypoint dialog.
-static func coords_on(sim) -> bool:
-	if sim == null or sim.get("colony") == null:
+## MP-CORE: `pid` -1 = the sim's colony (today's); else that player's colony (`sim.players[pid]`, false when out of
+## range; pid 0 falls back to the sim's colony on a Sim without players).
+static func coords_on(sim, pid := -1) -> bool:
+	if sim == null:
 		return false
-	var tech = sim.colony.get("tech")
+	var col = sim.get("colony")
+	if pid >= 0:
+		var ps = sim.get("players")
+		if typeof(ps) == TYPE_ARRAY:
+			var p = ps[pid] if pid < (ps as Array).size() else null
+			col = p.get("colony") if p != null else null
+		elif pid != 0:
+			return false
+	if col == null:
+		return false
+	var tech = col.get("tech")
 	return tech != null and tech.unlocked(SURVEY_TECH)
 
 # --- Save / hash ----------------------------------------------------------------------
