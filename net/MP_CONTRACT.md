@@ -244,6 +244,15 @@ mean / p99 / worst, main vs lane. N=2 headless, 60 game minutes (`tests/test_mp_
 commands on the other player's building, squad or waypoint are no-ops; a mid-run save/load hashes equal to the live
 run; the scope test. Full suite: 0 failed, 0 script errors.
 
+**Two-player cost gate** (lead decision, lane mp-core6; the one place this threshold lives). A two-player step must
+cost at most 2.0x a one-player step, at citizens off and on (`MPAB n2 ratio ... step mean N2/N1`). The colony part
+of the step (slot 5) must stay at most 2.5x one player with citizens off and at most 2.2x with them on. Slot 5 at
+citizens off measured 2.382x (2.079x with them on) while the whole two-player step measured 1.961x one player, so
+the lead accepted it as real two-player work: of the ~5.6 us over 2x, ~3.5 us is the switch to the second player.
+The seven hero setters and the Hero layout stay as they are. The N=1 cost check (main vs lane, balance) passes when
+the median lane/base ratio of 3 runs is at most 1.015 at both citizens settings and no run exceeds 1.035 (an A/A run
+of one commit measured 1.033).
+
 ### Changes after the first commit
 
 1. (lead review, decision A) **Compat names cost nothing to read.** They are plain fields that Sim repoints when

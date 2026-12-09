@@ -10,7 +10,8 @@
 #   n2cost   (N2=1) seed N2_SEED, N2_MINUTES game min, no input, one colony vs two (Sim.add_player; base: one only)
 # Judge: "MPAB hash equal n/N (<case>)", "MPAB saves equal n/N", "script errors: N" and the last line
 # "MPAB VERDICT ok|BAD" (BAD exits non-zero). Cost: "MPAB cost <case> cit=<c> base|lane: mean / p99 / worst" and the
-# lane/base ratio of the mean; n2cost: "MPAB n2 ratio" (the plan's gate: colony section at N=2 <= 2.2x N=1).
+# lane/base ratio of the mean; n2cost: "MPAB n2 ratio" (the gates are in net/MP_CONTRACT.md section 10; this script
+# only prints the ratios, its verdict does not judge cost).
 # cloudtest --committed --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_mp_core_ab.sh"
 # Env (defaults sized for ~25 min on a 4-vCPU Linux runner): SEEDS=1-4 MINUTES=30 REPS=2 CIT=0,1 TOWN_SEEDS=11
 # TOWN_MINUTES=20 TOWN_REPS=1 WARMUP=300 HOLD=600 VARIANTS=1 CASES=balance,town,saves N2=1 N2_SEED=11 N2_MINUTES=30
