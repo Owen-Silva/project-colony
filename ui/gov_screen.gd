@@ -635,11 +635,13 @@ func _picker_dim_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.pressed:
 		close_picker()
 
-## Open the Move picker for one crew member (the roster's Move button).
+## Open the Move picker for one crew member (the roster's Move button; lane bldg-crew: also the building panel's Move,
+## with this screen closed: then the picker stands alone on this layer, themed as the screen, till it closes).
 func open_picker(aid: int) -> void:
 	var s = _sim()
 	if not UiApi.on(s):
 		return
+	_park_picker(not _open)
 	picker_aid = aid
 	picker.visible = true
 	_sig.erase("picker")
@@ -648,7 +650,14 @@ func open_picker(aid: int) -> void:
 func close_picker() -> void:
 	if picker != null:
 		picker.visible = false
+		_park_picker(false)
 	picker_aid = 0
+
+func _park_picker(alone: bool) -> void:
+	var p: Node = self if alone else root
+	if picker.get_parent() != p:
+		picker.reparent(p, false)
+		picker.theme = root.theme if alone else null
 
 func picker_open() -> bool:
 	return picker != null and picker.visible

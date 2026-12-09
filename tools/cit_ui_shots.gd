@@ -280,6 +280,54 @@ func _process(d: float) -> bool:
 			_gov().bounty_why.text])
 		_shot("18_gov_bounties")
 		_gov().close()
+		# lane bldg-crew: the building panel's crew section (public farm with its 2 kept crew, Move, a family's farm)
+		main.mouse_override = Vector2(4, 4)
+		if _crew_farm > 0:
+			var fb = s.colony.building(_crew_farm)
+			_goto_tile(Vector2i(int(fb.x), int(fb.y)))
+			main.select_building(_crew_farm)
+		_step = 30
+		_t = 0.0
+	elif _step == 30 and _t > 1.0:
+		var hc = main.hud_colony
+		var cr = hc.crew
+		print("CITUI bldg crew: farm %d, section %s, rows %s, head '%s', add %s, -/+ row %s" % [_crew_farm,
+			cr != null and cr.visible, str(cr.rows.keys()) if cr != null else "-", cr._head.text if cr != null else "-",
+			cr != null and cr.add_button.visible, hc._workers_row.visible])
+		_shot("19_bldg_crew")
+		_crop("19b_bldg_crew_panel", hc.panel.get_global_rect())
+		var mv: Button = null
+		if cr != null and not cr.rows.is_empty():
+			mv = hc.panel.find_child("CrewAtMove_%d" % int(cr.rows.keys()[0]), true, false)
+		if mv != null:
+			mv.pressed.emit()
+		_step = 31
+		_t = 0.0
+	elif _step == 31 and _t > 0.8:
+		var g = _gov()
+		print("CITUI bldg move: picker open %s, alone %s, screen open %s: %s | %s" % [g.picker_open(),
+			g.picker.get_parent() == g, g.is_open(), g.picker_title.text, g.picker_now.text])
+		_shot("20_bldg_move_picker")
+		g.close_picker()
+		var pf: Array = _family_farm()
+		print("CITUI family farm: %s" % str(pf))
+		if pf[0] > 0:
+			main.select_building(pf[0])
+		_step = 32
+		_t = 0.0
+	elif _step == 32 and _t > 1.0:
+		var hc = main.hud_colony
+		var cr = hc.crew
+		var moves := 0
+		if cr != null:
+			for aid in cr.rows:
+				if hc.panel.find_child("CrewAtMove_%d" % int(aid), true, false) != null:
+					moves += 1
+		print("CITUI bldg private: section %s, rows %s, moves %d, add %s, note '%s'" % [cr != null and cr.visible,
+			str(cr.rows.keys()) if cr != null else "-", moves, cr != null and cr.add_button.visible,
+			cr._note.text if cr != null and cr._note.visible else "(hidden)"])
+		_shot("21_bldg_private")
+		_crop("21b_bldg_private_panel", hc.panel.get_global_rect())
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false
@@ -423,6 +471,37 @@ func _gov_laws_setup() -> void:
 var _win := 0
 var _opened := false
 var _crew: Array = []
+var _crew_farm := 0
+
+## Lane bldg-crew: a farm owned by a landed family, with two of its adults set working there (shot setup only), so the
+## panel shows a private building's people. [farm id, [aids]].
+func _family_farm() -> Array:
+	var s = main.sim
+	var hid := 0
+	var who: Array = []
+	for a in s.colony.agents:
+		if a == null or int(a.get("hh", 0)) == 0 or int(a.get("ls", 0)) != 0 or int(a.b) != 0 or _crew.has(int(a.id)):
+			continue
+		if hid == 0:
+			hid = int(a.hh)
+		if int(a.hh) == hid and who.size() < 2:
+			who.append(int(a.id))
+	if hid == 0:
+		return [0, []]
+	var h: Vector2i = s.hero_tile()
+	for r in range(4, 18):
+		for dy in range(-r, r + 1):
+			for dx in [-r, r]:
+				var p := Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if s.colony.placement_error("farm", p.x, p.y) == "":
+					var id: int = s.colony.place_for("farm", p.x, p.y, hid)
+					if id > 0:
+						s.colony.debug_complete(id)
+						for aid in who:
+							s.colony.agent(aid).b = id
+						s.colony.building(id).workers = who.size()
+					return [id, who]
+	return [0, who]
 
 ## Lane crew-work: a works crew of 6 in mixed jobs (two kept at a farm, one at a woodcutter, one sent to build the
 ## public site, one back on auto, one left to the auto fill), so the roster shows each kind of line.
@@ -440,6 +519,7 @@ func _crew_setup() -> void:
 			cit.set_job(int(a.id), DC.Job.CREW, 0)
 			_crew.append(int(a.id))
 	var farm := _public_kind("farm")
+	_crew_farm = farm
 	var wc := _public_kind("woodcutter")
 	var h = s.colony.cit_host
 	var why := []

@@ -61,6 +61,9 @@ func _setup() -> void:
 		r.visibility_changed.connect(func(): main.hud.status_off("screen%d" % r.get_instance_id(), r.visible))
 	for id in ["economy", "people"]:
 		_orig[id] = main.menus.entry(main.menus.slot_of(id)).duplicate()
+	if main.hud_colony != null:          # lane bldg-crew: the building panel's crew rows
+		main.hud_colony.crew_move.connect(_move_from_panel)
+		main.hud_colony.crew_toast.connect(func(t: String): main.hud.toast(t))
 	var t := Timer.new()
 	t.wait_time = 0.5
 	t.autostart = true
@@ -76,6 +79,7 @@ func sync() -> void:
 		return
 	if not is_same(s, _sim) or not on:
 		gov.close()
+		gov.close_picker()               # lane bldg-crew: opened alone from the building panel
 		people.close()
 	_sim = s
 	var flip := not _synced or on != _on
@@ -138,6 +142,12 @@ func _go_to(aid: int, px: Vector2) -> void:
 		main.selection.clear()
 		if main.selection.selectable(aid):
 			main.selection.selected[aid] = true
+
+## Lane bldg-crew: a building panel crew row's Move opens the Government roster's own picker (ui/gov_screen.gd),
+## over the game with the screen closed. A pick goes out through gov's command signal, as from the roster.
+func _move_from_panel(aid: int) -> void:
+	if _on:
+		gov.open_picker(aid)
 
 func _open_overview() -> void:
 	people.close()
