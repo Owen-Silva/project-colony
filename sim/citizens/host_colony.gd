@@ -43,9 +43,8 @@ var held := {}                    # lane cit-crew2: public building id -> the wo
 
 ## Lane cit-crew2: free crew staff open public jobs on their own every STAFF_TICKS (the old game's auto-assign, which
 ## citizens worlds have on from the start). Owen's + / - (cit_staff) sets a building's count and the auto fill keeps to
-## it. While a public site is open, STAFF_KEEP crew stay free to supply and build it.
+## it. While a public site is open, half the crew stays free (staff_keep) to supply and build it.
 const STAFF_TICKS := 150
-const STAFF_KEEP := 1
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
@@ -276,6 +275,11 @@ static func no_crew_reason(col) -> String:
 			return ""
 	return NO_CREW
 
+## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
+## the site's goods are fetched or gathered and it gets built; none otherwise.
+func staff_keep() -> int:
+	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1 or cit.crew_ids().is_empty():
 		return
@@ -285,7 +289,7 @@ func _staff_step(tick: int) -> void:
 		var a = col.agent(int(aid))
 		if a != null and _free_crew(a):
 			free += 1
-	var keep := STAFF_KEEP if _public_site_open() else 0
+	var keep := staff_keep()
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).

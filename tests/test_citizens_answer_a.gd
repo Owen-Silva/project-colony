@@ -115,6 +115,8 @@ func test_citizens_answer_a_public_works(t) -> void:
 	var held := {}                       # Owen's - on the farm: tick, then the workers seen while held
 	var held_max := -1
 	var refill_at := -1
+	var idle_from := -1                  # free crew past the keep beside an open public job, since this tick
+	var idle_most := 0
 	while s.tick < end:
 		s.step()
 		if s.tick % 30 != 0:
@@ -122,6 +124,22 @@ func test_citizens_answer_a_public_works(t) -> void:
 		var n: int = cit.crew_ids().size()
 		if crew_full_at < 0 and n >= CREW:
 			crew_full_at = s.tick
+		var free := 0
+		for aid in cit.crew_ids():
+			var ca = s.colony.agent(int(aid))
+			if ca != null and HostColony._free_crew(ca):
+				free += 1
+		var open_job := false
+		for b in s.colony.buildings:
+			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) < int(s.colony.cit_host.held.get(int(b.id),
+					int(Defs.bdef(b.kind).cap))):
+				open_job = true
+		if free > s.colony.cit_host.staff_keep() and open_job:
+			if idle_from < 0:
+				idle_from = s.tick
+			idle_most = maxi(idle_most, s.tick - idle_from)
+		else:
+			idle_from = -1
 		if s.tick % 1800 == 0 and OS.get_environment("CIT_CREW_PROBE") == "1":
 			var rows: Array = []
 			for h in cit.hh.ids():
@@ -166,9 +184,9 @@ func test_citizens_answer_a_public_works(t) -> void:
 	print("CITANSA t=%.0fs done %s staffed by the crew on its own at %s, farm held at 0 from %s (most seen %d), + at %d" % [
 		secs, done_at, staffed_at, held.get("at", -1), held_max, refill_at])
 	for k in STAFFED:
-		t.check(staffed_at.has(k) and int(staffed_at[k]) - int(done_at.get(k, 0)) <= 2 * HostColony.STAFF_TICKS + 30,
-			"the crew staffed the public %s on its own within 10 s of the finish: done %s, full %s" % [k,
+		t.check(staffed_at.has(k), "the crew staffed the public %s on its own: done %s, full %s" % [k,
 			done_at.get(k, "never"), staffed_at.get(k, "never")])
+	t.check(idle_most <= 2 * HostColony.STAFF_TICKS + 30, "free crew never waited over 10 s beside an open public job: %d ticks" % idle_most)
 	t.check(held_max == 0, "Owen's - holds the farm at 0 (auto never refilled it): most seen %d" % held_max)
 	t.check(refill_at >= 0, "Owen's + put the farm back to its cap")
 	var crew_ids: PackedInt32Array = cit.crew_ids()
