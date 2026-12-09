@@ -2799,7 +2799,7 @@ static func _bl_shrub(v: int, sd: int) -> Dictionary:
 		Px.tint(c, fx + 1, fy, fl[2 + o])
 		Px.tint(c, fx, fy + 1, fl[2 + o])
 		Px.tint(c, fx + 1, fy + 1, fl[1 + o])
-	return _fin(c, Vector2i(20, 29))
+	return _fin(c, Vector2i(20, c.get_used_rect().end.y - 1))
 
 ## Granite boulder with a moss cap on the lit shoulder and a few fallen petals; v1 bigger with a
 ## small stone at its foot.
