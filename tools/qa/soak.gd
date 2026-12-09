@@ -82,7 +82,7 @@ class ErrLog extends Logger:
 		return out
 
 var cfg := {"mode": "sim", "seed": 7, "days": 10, "sandbox": 0, "tpf": 60, "out": "qa_out/soak", "tour": 1, "keeper": 1,
-	"popcap": 60, "real": 40.0, "save": 1, "prof": 0, "dawn": 0}
+	"popcap": 60, "real": 40.0, "save": 1, "prof": 0, "dawn": 0, "dwin": 0, "snap": 0}
 var worst_ticks: Array = []            # --prof=1: the 6 slowest steps with Sim.prof / Colony.prof and what was due
 var civ_news: Array = []               # civ life events that matter (famine, collapse, migrants...), with text
 var _news_tick := -1
@@ -216,6 +216,7 @@ func _run_sim() -> void:
 		if _real_s() > float(cfg.real) * 60.0:
 			print("SOAK stop: real-time cap %.0f min after day %d" % [float(cfg.real), d + 1])
 			break
+	end_hash = s.state_hash()   # lane dawn: the same seed must end in the same state (lockstep)
 
 ## --prof=1 (qanight-sys): every tick over 5 / 10 / 20 ms is counted; for those over 10 ms the biggest part of
 ## Sim.prof (colony.step split by Colony.prof) is tallied, plus pathfinding / chunk generation / what was due, and pop.
@@ -320,6 +321,97 @@ func _dawn_probe(s, json: String) -> void:
 	dawns.append(r)
 	print("SOAK dawn %s" % JSON.stringify(r))
 
+## --dwin=N (lane dawn): the N ticks from each dawn (the step where the shelter call drops with day_time < N) are
+## timed: per dawn {day, pop, release tick us, window max / sum us, last tick a colonist still held its shelter task
+## (wake delay, ticks)}, and every window tick at pop >= 40 goes into one list for p50 / p99 / max.
+## --snap=P: the last night tick of every 3rd day with pop >= P writes the save (SaveSystem.to_json) to
+## <out>/snap_<world>_d<day>.json (lane dawn: load it in tools/dawn_probe.gd to time one dawn tick by hand).
+var dwins: Array = []
+var end_hash := 0
+var _dw: Dictionary = {}
+var _dw_late := PackedInt32Array()     # window ticks, pop >= 40
+var _dw_rel_late := PackedInt32Array() # release ticks only, pop >= 40
+
+func _dawn_window(s, call0: bool, dt: int) -> void:
+	var c = s.colony
+	if call0 and not c.night_call and int(s.day_time) < int(cfg.dwin):
+		if not _dw.is_empty():
+			dwins.append(_dw)
+		_dw = {"day": (s.tick - 1 - start_tick) / DAY, "tick": s.tick - 1, "pop": c.population(), "rel_us": dt,
+			"max_us": dt, "sum_us": dt, "n": 1, "wake_delay": 0}
+		_dw_pos = {}
+		_dw_moved = []
+		for a in c.agents:
+			if not a.down:
+				_dw_pos[int(a.id)] = Vector2i(int(a.x), int(a.y))
+		if c.population() >= 40:
+			_dw_rel_late.append(dt)
+			_dw_late.append(dt)
+		_dw_held(s)
+		return
+	if _dw.is_empty() or s.tick - 1 - int(_dw.tick) >= int(cfg.dwin):
+		return
+	_dw.max_us = maxi(int(_dw.max_us), dt)
+	_dw.sum_us = int(_dw.sum_us) + dt
+	_dw.n = int(_dw.n) + 1
+	if int(_dw.pop) >= 40:
+		_dw_late.append(dt)
+	_dw_held(s)
+
+## wake_delay: ticks after the dawn tick that a colonist still held its shelter task; moved: per colonist the tick
+## offset of its first step after dawn (summarised p50 / p90 / max in the per-dawn record at the window's end;
+## base and lane games differ after the first dawn the idle budget changed, so compare p50s, not single colonists).
+var _dw_pos := {}
+var _dw_moved: Array = []
+
+func _dw_held(s) -> void:
+	var c = s.colony
+	if c.night_call:
+		return
+	var off: int = s.tick - 1 - int(_dw.tick)
+	for a in c.agents:
+		if a.down:
+			continue
+		if String(a.task.get("k", "")) == "shelter":
+			_dw.wake_delay = off + 1
+		var id := int(a.id)
+		if _dw_pos.has(id) and Vector2i(int(a.x), int(a.y)) != _dw_pos[id]:
+			_dw_pos.erase(id)
+			_dw_moved.append(off)
+	if off + 1 >= int(cfg.dwin):
+		_dw_moved.sort()
+		var m: Array = _dw_moved
+		_dw["moved"] = m.size()
+		_dw["unmoved"] = _dw_pos.size()
+		_dw["moved_p50"] = m[m.size() / 2] if not m.is_empty() else -1
+		_dw["moved_p90"] = m[mini(m.size() - 1, m.size() * 9 / 10)] if not m.is_empty() else -1
+		_dw["moved_max"] = m.back() if not m.is_empty() else -1
+
+static func _pct(v: PackedInt32Array, q: float) -> int:
+	if v.is_empty():
+		return 0
+	var w := v.duplicate()
+	w.sort()
+	return w[mini(w.size() - 1, int(floor(q * (w.size() - 1) + 0.5)))]
+
+func _dwin_summary() -> Dictionary:
+	if not _dw.is_empty():
+		dwins.append(_dw)
+		_dw = {}
+	var wd := 0
+	var mp50 := PackedInt32Array()
+	var mp90 := PackedInt32Array()
+	for d in dwins:
+		wd = maxi(wd, int(d.wake_delay))
+		if int(d.get("moved", 0)) > 0:
+			mp50.append(int(d.moved_p50))
+			mp90.append(int(d.moved_p90))
+	return {"windows": dwins.size(), "late_windows": _dw_rel_late.size(), "late_ticks": _dw_late.size(),
+		"late_p50_us": _pct(_dw_late, 0.5), "late_p99_us": _pct(_dw_late, 0.99), "late_max_us": _pct(_dw_late, 1.0),
+		"late_rel_p50_us": _pct(_dw_rel_late, 0.5), "late_rel_max_us": _pct(_dw_rel_late, 1.0),
+		"wake_delay_max_ticks": wd, "moved_p50_max": _pct(mp50, 1.0),
+		"moved_p90_max": _pct(mp90, 1.0), "per_dawn": dwins}
+
 ## Colony._think_idle's steps timed one by one (usec summed over up to 6 jobless adults that found nothing: wander /
 ## wait), on the clone after the wake-up above; each helper is called the way _think_idle calls it.
 func _idle_split(c) -> Dictionary:
@@ -413,11 +505,19 @@ func _step_once(s) -> Array:
 			and ((s.tick - start_tick) / DAY) % 3 == 0:
 		_dawn_json = SaveSystem.to_json(s, 1)     # the clone is made after the real dawn tick (it resets Pathfind's labels)
 		_dawn_pending = true
+	if int(cfg.snap) > 0 and int(s.day_time) == DAY - 1 and s.colony.population() >= int(cfg.snap) \
+			and ((s.tick - start_tick) / DAY) % 3 == 0:
+		var sf := FileAccess.open("%s/snap_%s_d%d.json" % [String(cfg.out), world, (s.tick - start_tick) / DAY], FileAccess.WRITE)
+		sf.store_string(SaveSystem.to_json(s, 1))
+		sf.close()
+	var call0: bool = s.colony.night_call
 	var pf0 := [Pathfind.calls, Pathfind.usec_total, Pathfind.reach_calls, Pathfind.border_calls, s.world.gen_count,
 		Pathfind.relabels]
 	var u0 := Time.get_ticks_usec()
 	s.step()
 	var dt := Time.get_ticks_usec() - u0
+	if int(cfg.dwin) > 0:
+		_dawn_window(s, call0, dt)
 	var skip: bool = int(s.tick) <= _skip_until   # the ticks right after a dawn probe re-label the real world: not counted
 	if _dawn_pending:
 		_dawn_pending = false
@@ -1096,6 +1196,15 @@ func _finish() -> void:
 		sm["slow_ticks"] = slow
 	if int(cfg.dawn) == 1:
 		sm["dawns"] = dawns
+	sm["hash"] = end_hash
+	if int(cfg.dwin) > 0:
+		var dws := _dwin_summary()
+		sm["dawn_win"] = dws
+		var short := dws.duplicate()
+		short.erase("per_dawn")
+		print("SOAK DWIN %s %s" % [world, JSON.stringify(short)])
+		for d in dws.per_dawn:
+			print("SOAK DWIN dawn %s" % JSON.stringify(d))
 	var errs := errlog.sorted()
 	for e in errs:
 		e["first_min"] = snappedf((int(e.first_tick) - start_tick) / float(TPM), 0.1) if int(e.first_tick) >= 0 else -1.0
