@@ -11,6 +11,9 @@ extends RefCounted
 ## population growth timer, meal credit; hunting and hand-gathering fill the pack.
 ## Orders (lane orders, no version bump): "sim" may carry an optional "orders" key (sim/orders.gd: who is ordered,
 ## work areas); saves without it load with no orders, and older builds ignore it.
+## Multiplayer (MP-CORE, net/MP_CONTRACT.md 5; no version bump): "sim" may carry an optional "players" array, written
+## only for a multiplayer world (Sim.mp_world()): player 0's identity, then every pid >= 1 player with the same keys
+## player 0 has at the top level. Player 0 stays at the top level; no key = one player; older builds ignore it.
 ## Older versions are migrated in _migrate(), never rejected.
 
 const Defs = preload("res://sim/defs.gd")
