@@ -362,8 +362,8 @@ func _cpu200_buildings(host, cit) -> int:
 
 const PCOLS := ["step", "cmds", "cre_ref", "hero", "clock", "creat", "col+cit", "rest", "cit", "think", "place", "col",
 	"c_1s", "c_s3", "c_agents", "paths", "path_us", "orc_us", "th_room", "th_reach", "th_cands", "full", "f_encl",
-	"f_cut", "f_gath", "f_field", "f_colpe", "land", "a_think", "a_worker", "n_worker", "a_idle", "n_idle", "x5",
-	"a_arrive", "a_work", "a_go", "a_move"]
+	"f_cut", "f_gath", "f_field", "f_colpe", "land", "a_think", "a_worker", "n_worker", "a_idle", "n_idle", "a_carry",
+	"a_arrive", "a_work", "a_go", "a_move", "a_child", "a_orders", "n_carry"]
 const Pathfind = preload("res://sim/pathfind.gd")
 const ColonyScript = preload("res://sim/colony.gd")
 
@@ -443,7 +443,7 @@ func _real() -> void:
 			for k in 9:
 				rows[o + 18 + k] = HostColony.prof[5 + k]
 			rows[o + 27] = HostColony.prof[3]
-			for k in 10:
+			for k in 13:
 				rows[o + 28 + k] = ColonyScript.prof2[k]
 			cit = s.colony.cit
 			if cit != null:
