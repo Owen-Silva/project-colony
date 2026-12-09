@@ -69,6 +69,11 @@ var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
 var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
 var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
+## lane worldview2: the M map's memory of other settlements (game/civ_marks.gd writes it, the view only): settlement id
+## -> [size, ruins, people, size name, mood, cause, seen tick], as the player last saw it. Saved (optional key
+## "civ_seen": absent = nothing remembered, as before) so a reload keeps what the map showed; never hashed or read by
+## the sim, so the same game hashes the same with or without a view.
+var civ_seen := {}
 
 # View-only (drained by the map/minimap; never saved or hashed).
 var fog_dirty := {}   # chunk key -> true: explored or live bits changed
@@ -603,8 +608,16 @@ func to_dict() -> Dictionary:
 	var wps: Array = []
 	for w in waypoints:
 		wps.append(w.duplicate())
-	return {"v": 1, "cell": CELL, "full": _b64_32(full), "part_k": _b64_32(pk), "part_m": _b64(pm), "seen": _b64(s), "src": _b64(src),
+	var out := {"v": 1, "cell": CELL, "full": _b64_32(full), "part_k": _b64_32(pk), "part_m": _b64(pm), "seen": _b64(s), "src": _b64(src),
 		"counts": [_b_count, _a_count, _next_seen], "waypoints": wps, "wp_next": wp_next, "ko_auto": ko_auto}
+	if not civ_seen.is_empty():           # lane worldview2 (optional key)
+		var cs: Array = []
+		var ids := civ_seen.keys()
+		ids.sort()
+		for sid in ids:
+			cs.append([int(sid)] + (civ_seen[sid] as Array))
+		out["civ_seen"] = cs
+	return out
 
 ## Fill from a sim dict (after the colony, creatures and hero are loaded). Saves without "explore" (older saves):
 ## the old chunk list ("explored", 1B..L1a: 5x5 chunks round the hero's path) stays explored, plus
@@ -651,6 +664,10 @@ func load_dict(sim, d: Dictionary) -> void:
 		ko_auto = bool(e.get("ko_auto", true))     # lane qol-wp: older saves = death waypoints on
 		for w in waypoints:
 			wp_next = maxi(wp_next, int(w.id) + 1)
+		for r in e.get("civ_seen", []):      # lane worldview2 (optional key; older saves: nothing remembered)
+			if typeof(r) == TYPE_ARRAY and (r as Array).size() >= 8:
+				civ_seen[int(r[0])] = [clampi(int(r[1]), 0, 3), bool(r[2]), int(r[3]), String(r[4]), String(r[5]),
+					String(r[6]), int(r[7])]
 		version += 1
 		return
 	# Older save: no exploration data.

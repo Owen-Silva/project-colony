@@ -879,6 +879,8 @@ func _home(sim, cv: Dictionary, t: int) -> void:
 	var c = _cs(sim, cid)
 	if c == null or not bool(c.alive):
 		_news(t, cid, "A caravan came home to fallen %s and scattered" % civ_name(sim, cid))
+		if met.has(cid):      # lane worldview2: toast it too (view-only event, as the News tab: met civs only)
+			sim.event("A caravan came home to fallen %s and scattered." % civ_name(sim, cid))
 		return
 	var add := [0, 0]
 	for r in cv.load:
