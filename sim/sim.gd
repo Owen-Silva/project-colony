@@ -243,6 +243,9 @@ func _leave_player() -> void:
 
 ## A fresh roster of one: player 0 (new_game, from_dict).
 func _reset_players() -> void:
+	for q in players:   # a reused Sim (new_game / from_dict again): break the old colonies' `others` cycle first
+		if q.colony != null:
+			q.colony.others = []
 	players = [Player.new(0)]
 	_enter_player(players[0])
 
