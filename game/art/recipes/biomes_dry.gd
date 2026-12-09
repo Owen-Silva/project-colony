@@ -897,7 +897,7 @@ static func _sv_near(mask: PackedByteArray, x: int, y: int, r: int) -> Vector2i:
 static func _sv_rock(seed: int) -> Image:
 	var g := GRANITE
 	var sg := SAVANNA_GRASS
-	var cl := _sv_cells(seed + 11, 4, 0.42)
+	var cl := _sv_cells(seed + 11, 3, 0.4)
 	var gap: PackedFloat32Array = cl["gap"]
 	var id: PackedInt32Array = cl["id"]
 	var im := Px.img(N, N)
@@ -911,7 +911,7 @@ static func _sv_rock(seed: int) -> Image:
 			v += (Px.hash3(id[k], 3, seed) % 4) * 0.05 - 0.08
 			im.set_pixel(x, y, g[1] if v < 0.27 else (g[2] if v < 0.64 else g[3]))
 			# joints: broken in places so some slabs run together
-			if gap[k] < 0.9 and Px.noise(x, y, seed + 9, 8.0, N) > 0.27:
+			if gap[k] < 0.9 and Px.noise(x, y, seed + 9, 8.0, N) > 0.34:
 				joint[k] = 1
 				im.set_pixel(x, y, g[0])
 	_sv_bevel(im, joint, g[4], g[3], g[1])
@@ -950,10 +950,10 @@ static func _sv_rock(seed: int) -> Image:
 			return
 		var bx := j.x - 1
 		var by := j.y - 3
-		Terrain._wput(m, bx, by, sg[4] if h % 3 == 0 else sg[3]); Terrain._wput(m, bx + 2, by + 1, sg[3])
-		Terrain._wput(m, bx, by + 1, sg[3]); Terrain._wput(m, bx, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 2, sg[2])
-		Terrain._wput(m, bx + 2, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 3, sg[1]); Terrain._wput(m, bx, by + 3, sg[1])
-	Terrain._scatter(im, seed + 8, 12, 0.6, st5)
+		Terrain._wput(m, bx, by, sg[3] if h % 3 == 0 else sg[2]); Terrain._wput(m, bx + 2, by + 1, sg[2])
+		Terrain._wput(m, bx, by + 1, sg[2]); Terrain._wput(m, bx, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 2, sg[1])
+		Terrain._wput(m, bx + 2, by + 2, sg[1]); Terrain._wput(m, bx + 1, by + 3, sg[0]); Terrain._wput(m, bx, by + 3, sg[1])
+	Terrain._scatter(im, seed + 8, 16, 0.35, st5)
 	return im
 
 ## Waterhole shore: trampled silt, darker where it is still damp, the crust cracked into curling flakes
@@ -961,7 +961,7 @@ static func _sv_rock(seed: int) -> Image:
 static func _sv_coast(seed: int) -> Image:
 	var s := SV_SILT
 	var w := SV_WATER
-	var cl := _sv_cells(seed + 21, 7, 0.4)
+	var cl := _sv_cells(seed + 21, 5, 0.4)
 	var gap: PackedFloat32Array = cl["gap"]
 	var im := Px.img(N, N)
 	var dry := PackedByteArray()
@@ -973,17 +973,34 @@ static func _sv_coast(seed: int) -> Image:
 			var k := y * N + x
 			var v := Px.noise(x, y, seed, 12.0, N) * 0.7 + Px.noise(x, y, seed + 77, 6.0, N) * 0.3
 			# wet / dry zones, dithered at the boundary
-			var wet := Px.noise(x, y, seed + 31, 22.0, N) + (Px.bayer(x, y) - 0.5) * 0.1
-			if wet < 0.44:
-				im.set_pixel(x, y, s[1] if v < 0.42 else s[2])
+			var wn := Px.noise(x, y, seed + 31, 22.0, N)
+			var wet := wn + (Px.bayer(x, y) - 0.5) * 0.1
+			if wn < 0.27:
+				# standing puddle in the trampled hollows
+				dry[k] = 2
+				im.set_pixel(x, y, w[1] if wn < 0.22 else w[2])
+				continue
+			if wet < 0.5:
+				im.set_pixel(x, y, s[1] if v < 0.5 else s[2])
 			else:
 				im.set_pixel(x, y, s[2] if v < 0.8 else s[3])
-			if wet > 0.56:
+			if wet > 0.64:
 				dry[k] = 1
 				if gap[k] < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.3:
 					crack[k] = 1
 					im.set_pixel(x, y, s[0])
 	_sv_bevel(im, crack, s[4], s[3], s[1])
+	# puddle rims: shaded mud wall above the water, lit lip below it, a sky glint along the far edge
+	for y in N:
+		for x in N:
+			var up := dry[posmod(y - 1, N) * N + x] == 2
+			if dry[y * N + x] == 2:
+				if not up:
+					im.set_pixel(x, y, w[3])
+			elif dry[posmod(y + 1, N) * N + x] == 2:
+				im.set_pixel(x, y, s[0])
+			elif up:
+				im.set_pixel(x, y, s[3])
 	# damp darks
 	var st6 := func(m: Image, x: int, y: int, h: int) -> void:
 		if dry[posmod(y, N) * N + posmod(x, N)] == 0:
@@ -1001,7 +1018,7 @@ static func _sv_coast(seed: int) -> Image:
 			var px := x + d * 4
 			var py := y + (1 if (h >> 2) % 2 == 0 else -1) * d * 2
 			var k := posmod(py, N) * N + posmod(px, N)
-			if crack[k] == 1:
+			if crack[k] == 1 or dry[k] == 2:
 				continue
 			var pool := dry[k] == 0 and (h >> (4 + d)) % 3 == 0
 			Terrain._wput(m, px, py, s[0]); Terrain._wput(m, px + 1, py, s[0])
