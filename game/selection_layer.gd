@@ -35,6 +35,7 @@ const SelectionPanel = preload("res://ui/selection_panel.gd")
 const AreaMenu = preload("res://ui/area_menu.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const AreaStyle = preload("res://game/area_style.gd")
+const ViewApi = preload("res://sim/citizens/view_api.gd")   # lane cit-view
 const TPX := Defs.TILE_PX
 const DRAG_PX := 6.0             # screen px the mouse must move before a press becomes a drag
 const FLAG_S := 1.6              # seconds a walk flag / target mark takes to fade
@@ -218,6 +219,7 @@ var _lshift := false
 var _lground := false            # that press was on empty ground (a click there clears)
 var _lcmd := false               # that press was command mode's Shift+press (a box is always allowed)
 var _boxing := false
+var cit_view                     # game/citizen_view.gd (lane cit-view): crests, ghosts, bubbles, citizen tooltip
 var _rpress := Vector2.INF       # right press with a selection (order or area)
 var _rdrag := false
 var _flags: Array = []           # [tile Vector2i, born seconds, "walk" | "target"]
@@ -263,6 +265,8 @@ func setup(m) -> void:
 	_mark_mat.shader = sh
 	_mark_mat.set_shader_parameter("mark_tex", _mark_tex)
 	m.world_root.add_child(self)
+	cit_view = preload("res://game/citizen_view.gd").new()   # lane cit-view: draws above the selection marks
+	cit_view.setup(m)
 	under = Node2D.new()
 	under.name = "SelectionRings"
 	under.visible = false
@@ -451,7 +455,19 @@ func _cmd_left(sp: Vector2, shift: bool) -> bool:
 	_boxing = false
 	return true
 
+## Can a click select this person? Citizens off: anyone (as before). On: the works crew only (lane cit-view).
+func selectable(id: int) -> bool:
+	if sim == null or not ViewApi.on(sim):
+		return true
+	var a = sim.colony.agent(id)
+	return a != null and ViewApi.is_crew(a)
+
 func _toggle(id: int, shift: bool) -> void:
+	if not selectable(id):
+		# lane cit-view: citizens on = only the works crew take orders; a private citizen's click shows who they are
+		if cit_view != null:
+			cit_view.pin_citizen(id, main._mouse_pos())
+		return
 	if shift and selected.has(id):
 		selected.erase(id)
 	else:
@@ -496,9 +512,12 @@ func _select_box(p0: Vector2, p1: Vector2, add: bool) -> void:
 	var r := Rect2(p0, Vector2.ZERO).expand(p1)
 	if not add:
 		selected.clear()
+	var cit := ViewApi.on(sim)
 	for a in sim.colony.agents:
 		if a.inside:
 			continue
+		if cit and not ViewApi.is_crew(a):
+			continue                      # lane cit-view: a box picks the works crew only
 		var s := _to_screen(main.colony_view._lerp_pos(a)) + Vector2(0, -10.0 * main.zoom)   # body centre
 		if r.grow(4.0 * main.zoom).has_point(s):
 			selected[int(a.id)] = true

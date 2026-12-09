@@ -1,0 +1,314 @@
+extends RefCounted
+## Lane cit-view (plan phase 2 CIT-VIEW): citizens made readable in the world. game/citizen_view.gd (crests, crew
+## sash, intent ghosts with their reasons, market-day bubbles, petition scrolls, the citizen tooltip),
+## game/art/citizens_art.gd (crest ramps, tunic swap, sash overlay, banner) and the crew-only selection in
+## game/selection_layer.gd. Scene tests build a real main (as tests/test_command_view.gd) on a citizens world.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const ViewApi = preload("res://sim/citizens/view_api.gd")
+const CitArt = preload("res://game/art/citizens_art.gd")
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const SCENE_SEED := 4242
+
+static func _tmp(t) -> String:
+	var d = t.get("tmp_dir")
+	return String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()
+
+## A citizens world (flag on for this new game only), stepped `ticks` ticks (the party lands on the first step).
+static func _cit_sim(seed: int, ticks: int):
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(seed)
+	Sim.citizens_new_worlds = false
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	for i in ticks:
+		s.step()
+	return s
+
+func _main(t, s):
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	var dir := _tmp(t) + "citizen_view_main/"
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m._attach(s)
+	m._process(0.016)
+	m.selection._process(0.016)
+	m.selection.cit_view._process(0.3)    # one sync (SYNC_HZ)
+	return m
+
+static func _child(n: Node, nm: String) -> Node:
+	for ch in n.get_children():
+		if String(ch.name).begins_with(nm):
+			return ch
+	return null
+
+static func _count_named(n: Node, nm: String) -> int:
+	var k := 0
+	for ch in n.get_children():
+		if String(ch.name).begins_with(nm) and not ch.is_queued_for_deletion():
+			k += 1
+		k += _count_named(ch, nm)
+	return k
+
+# --- Art (pure) ---------------------------------------------------------------------------------------------------
+
+func test_citizen_view_art(t) -> void:
+	# tunic swap: the four cloth tones land on the crest's four tones; ink, skin and brass stay
+	for n in [1, 2, 6, 9, 12]:
+		var r: Array = CitArt.ramp(n)
+		for k in 4:
+			var o: Color = CitArt.tunic_rgb(n, P.CLOTH_TEAL[k])
+			var want: Color = r[k]
+			t.check(absf(o.r - want.r) + absf(o.g - want.g) + absf(o.b - want.b) < 0.03,
+				"crest %d tone %d: %s -> %s, want %s" % [n, k, P.CLOTH_TEAL[k], o, want])
+	for c: Color in [P.INK, P.INK_SOFT, P.SKIN[2], P.HAIR[1], P.BRASS[2], P.LEATHER[1], P.WHITE]:
+		t.check(CitArt.tunic_rgb(3, c) == c, "%s must not be recoloured" % c)
+	t.check(CitArt.ramp(13) == CitArt.ramp(1) and CitArt.ramp(2) != CitArt.ramp(1), "crest colours cycle by number")
+	t.check(CitArt.tunic_material(2) == CitArt.tunic_material(14) and CitArt.tunic_material(2) != null, "one shared material per crest colour")
+	t.check(CitArt.tunic_material(1) == null, "crest 1 is the cloth's own teal: no material")
+	# tone 2 = ui/cit_ui.gd's crest colour (lane cit-ui), so the world matches the Government / People screens
+	for n in range(1, 13):
+		t.check(CitArt.color(n) == CitArt.CREST_MIDS[n - 1], "crest %d mid tone = the screens' crest colour" % n)
+	# banner: size, the crest tone on the pennant, a digit pixel, ink outline
+	var bt := CitArt.banner(3)
+	var bi: Image = bt.get_image()
+	t.check(bi.get_size() == CitArt.BANNER_SIZE, "banner size %s" % bi.get_size())
+	t.check(bi.get_pixel(5, 4) == CitArt.ramp(3)[2] or bi.get_pixel(5, 4) == CitArt.ramp(3)[3], "pennant in the crest colour")
+	t.check(CitArt.banner(3) == bt, "banner cached per crest")
+	t.check(CitArt.banner(12).get_image().get_data() != CitArt.banner(2).get_image().get_data(), "12 and 2 differ (the number)")
+	# sash: brass only on tunic pixels, through the tunic's centre
+	var fr := Px.img(20, 20)
+	Px.rect(fr, 5, 5, 10, 10, P.CLOTH_TEAL[2])
+	Px.rect(fr, 0, 0, 4, 4, P.SKIN[2])
+	var sh := CitArt.sash_image(fr)
+	var brass := 0
+	var off := 0
+	for y in 20:
+		for x in 20:
+			if sh.get_pixel(x, y).a > 0.0:
+				brass += 1
+				if fr.get_pixel(x, y) != P.CLOTH_TEAL[2]:
+					off += 1
+	t.check(brass >= 20 and off == 0, "sash: %d px, %d off the tunic" % [brass, off])
+	t.check(sh.get_pixel(10, 10).a > 0.0, "sash crosses the centre")
+
+func test_citizen_view_api_off(t) -> void:
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	t.check(not ViewApi.on(s) and ViewApi.plans(s).is_empty() and ViewApi.petitions(s).is_empty()
+		and int(ViewApi.market(s).day) == 0 and ViewApi.crew_count(s) == 0 and not ViewApi.has_bounties(s),
+		"flag off: every read is empty")
+
+# --- Scenes -------------------------------------------------------------------------------------------------------
+
+## Flag off = today's game: no tint, sash, banner, ghost, tag, bubble or tooltip; the view draws nothing.
+func scene_test_citizen_view_flag_off_draws_nothing(t) -> void:
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	var m = _main(t, s)
+	var cv = m.selection.cit_view
+	for i in 5:
+		m._process(0.05)
+		cv._process(0.3)
+	t.check(cv != null and not cv.is_on(), "view off")
+	var tinted := 0
+	for id in m.colony_view._ags:
+		if m.colony_view._ags[id].n.material != null:
+			tinted += 1
+	t.check(tinted == 0, "no person has a crest material (%d)" % tinted)
+	var marks: int = _count_named(m.ysort, "CrewSash") + _count_named(m.ysort, "CrestBanner") \
+		+ _count_named(m.ysort, "PlanGhost") + _count_named(m.ysort, "Petition")
+	t.check(marks == 0, "no citizen marks in the world (%d)" % marks)
+	t.check(cv.plans.is_empty() and cv.bubbles.is_empty() and cv._tags.is_empty(), "no plans, tags or bubbles")
+	t.check(not cv.tip_layer.visible and cv.hover_at(Vector2(32, 32)).is_empty(), "no tooltip")
+	t.check(cv.redraws == 0 and cv.draws <= 1, "draws nothing (%d redraw requests, %d _draw calls)" % [cv.redraws, cv.draws])
+	t.check(m.selection.selectable(int(s.colony.agents[0].id)), "anyone selectable, as before")
+	m.queue_free()
+
+## Citizens on: tunics take the family crest, crew wear a sash, and only the crew can be selected (click or box);
+## a click on a private citizen shows who they are instead.
+func scene_test_citizen_view_crew_only_selection(t) -> void:
+	var s = _cit_sim(SCENE_SEED, 3)
+	var c = s.colony
+	t.check(ViewApi.on(s) and c.cit.household_ids().size() >= 2, "citizens world with families (test setup)")
+	var crew_id := 0
+	var priv_id := 0
+	for a in c.agents:
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0:
+			if crew_id == 0:
+				crew_id = int(a.id)
+			elif priv_id == 0 and not ViewApi.is_crew(a):
+				priv_id = int(a.id)
+	t.check(crew_id != 0 and priv_id != 0, "an adult for the crew and a private adult (test setup)")
+	if crew_id == 0 or priv_id == 0:
+		return
+	c.cit.set_job(crew_id, DC.Job.CREW, 0)
+	var m = _main(t, s)
+	var sel = m.selection
+	var cv = sel.cit_view
+	t.check(cv.is_on(), "view on")
+	var ca: Dictionary = c.agent(crew_id)
+	var pa: Dictionary = c.agent(priv_id)
+	t.check(ViewApi.is_crew(ca) and not ViewApi.is_crew(pa), "crew flag (test setup)")
+	# crests and the sash
+	var pn: AnimatedSprite2D = m.colony_view._ags[priv_id].n
+	var cn: AnimatedSprite2D = m.colony_view._ags[crew_id].n
+	t.check(pn.material == CitArt.tunic_material(ViewApi.crest_of(s, pa)), "private citizen wears the family crest")
+	t.check(cn.material == CitArt.tunic_material(ViewApi.crest_of(s, ca)), "crew wear their family crest too")
+	var sash = _child(cn, "CrewSash")
+	t.check(sash != null and _child(pn, "CrewSash") == null, "the sash on the crew only")
+	if sash != null:
+		cn.play("walk")
+		cn.frame = 3
+		t.check(sash.animation == cn.animation and sash.frame == cn.frame and sash.offset == cn.offset,
+			"the sash follows its person's frame (%s %d vs %s %d)" % [sash.animation, sash.frame, cn.animation, cn.frame])
+	# click selection: crew yes, private no (tooltip instead)
+	t.check(sel.selectable(crew_id) and not sel.selectable(priv_id), "selectable = crew only")
+	sel._toggle(priv_id, false)
+	t.check(not sel.selected.has(priv_id), "a private citizen can't be selected")
+	t.check(cv.tip_layer.visible and cv.tip_what == "agent:%d" % priv_id, "a click on them shows their tooltip")
+	var txt: String = cv.tip_label.text.replace("\n  ", " ")   # undo the tooltip's word wrap
+	t.check(txt.contains("Family %d" % ViewApi.crest_of(s, pa)) and txt.contains("private citizen") and txt.contains("Doing:")
+		and txt.contains(cv.PRIVATE_HINT), "tooltip: who, which family, doing what:\n%s" % txt)
+	var tsz: Vector2 = cv.tip.get_combined_minimum_size()
+	var vps: Vector2 = m.get_viewport().get_visible_rect().size
+	var wrapped: String = cv.wrap_text("Why: " + "word ".repeat(80), 100)
+	var widest := 0
+	for ln in wrapped.split("\n"):
+		widest = maxi(widest, preload("res://ui/theme/pixel_font.gd").text_width(ln))
+	t.check(wrapped.split("\n").size() > 3 and widest <= 100, "long tooltip lines wrap (%d lines, widest %d)" % [wrapped.split("\n").size(), widest])
+	t.check(cv.tip_label.text.split("\n").size() <= 20 and tsz.x > 0.0, "tooltip wraps to a sane height (%d lines, %s; viewport %s)" % [cv.tip_label.text.split("\n").size(), tsz, vps])
+	sel._toggle(crew_id, false)
+	t.check(sel.selected.has(crew_id) and sel.ids() == [crew_id], "the crew member is selected and orderable")
+	# box over the whole screen: only the crew
+	sel.selected.clear()
+	var vp: Vector2 = m.get_viewport().get_visible_rect().size
+	sel._select_box(Vector2(-5000, -5000), vp + Vector2(5000, 5000), false)
+	var non_crew := 0
+	for id in sel.selected:
+		if not ViewApi.is_crew(c.agent(id)):
+			non_crew += 1
+	t.check(sel.selected.size() >= 1 and non_crew == 0, "box picks crew only: %d picked, %d not crew" % [sel.selected.size(), non_crew])
+	# command mode: the card shows the crew count
+	m.command.enter()
+	m.command.camera_px(Vector2.ZERO, 0.016)
+	var want_chip := "CREW %d" % ViewApi.crew_count(s)
+	t.check(ViewApi.crew_count(s) >= 1 and m.command.crew_chip.visible and m.command.crew_chip.text == want_chip,
+		"command card: '%s' want '%s'" % [m.command.crew_chip.text, want_chip])
+	m.command.leave(true)
+	# leaving the crew takes the sash off at the next sync
+	c.cit.set_job(crew_id, DC.Job.NONE, 0)
+	cv.sync_now()
+	t.check(_count_named(cn, "CrewSash") == 0, "sash gone with the crew job")
+	m.queue_free()
+
+## A family's placed project shows as a crest-tinted ghost over its site with a tag giving the reason; hovering the
+## site gives the whole reason. The site carries the family banner.
+func scene_test_citizen_view_ghost_shows_reason(t) -> void:
+	var s = _cit_sim(SCENE_SEED, 3)
+	var cap := 4 * 60 * Defs.TICK_RATE
+	while ViewApi.plans(s).is_empty() and s.tick < cap:
+		s.step()
+	var ps: Array = ViewApi.plans(s)
+	t.check(not ps.is_empty(), "a family placed a project within 4 game minutes (tick %d)" % s.tick)
+	if ps.is_empty():
+		return
+	var m = _main(t, s)
+	var cv = m.selection.cit_view
+	var p: Dictionary = ps[0]
+	var site: int = p.site
+	var e = m.colony_view._bld.get(site)
+	t.check(e != null and e.s != null, "the site is drawn (test setup)")
+	if e == null or e.s == null:
+		m.queue_free()
+		return
+	var b: Dictionary = s.colony.building(site)
+	var ghost = _child(e.s, "PlanGhost") if not b.done else null
+	t.check(b.done or (ghost != null and ghost.modulate.a < 0.6), "a faint ghost over the unbuilt site")
+	t.check(_child(e.s, "CrestBanner") != null, "the site carries the family banner")
+	var tag: Dictionary = {}
+	for tg in cv._tags:
+		if int(tg.site) == site:
+			tag = tg
+	t.check(not tag.is_empty() and String(tag.l1).contains("Family %d" % int(p.crest)) and String(tag.l1).contains(String(p.kind)),
+		"tag line 1: %s" % [tag.get("l1")])
+	var why: String = p.why
+	t.check(why != "" and (String(tag.get("l2", "")) == why or String(tag.get("l2", "")).ends_with("...")), "tag shows the reason '%s': %s" % [why, tag.get("l2")])
+	var tile := Vector2i(int(b.x), int(b.y))
+	var hit: Dictionary = {}
+	for dy in int(b.h):
+		for dx in int(b.w):
+			if hit.is_empty() or String(hit.get("what", "")) != "site:%d" % site:
+				var sp: Vector2 = m.tile_to_screen(Vector2i(posmod(tile.x + dx, Defs.WORLD_W), tile.y + dy))
+				var h: Dictionary = cv.hover_at(sp)
+				if String(h.get("what", "")) == "site:%d" % site:
+					hit = h
+	t.check(String(hit.get("text", "")).contains("Why: " + why), "hovering the site reads the reason:\n%s" % hit.get("text", ""))
+	# tags redraw only on change: a still frame does not redraw
+	cv._process(0.016)
+	var r0: int = cv.redraws
+	cv._process(0.016)
+	cv._process(0.3)
+	t.check(cv.redraws == r0, "no redraw request while nothing moved (%d -> %d)" % [r0, cv.redraws])
+	m.queue_free()
+
+## Market day: when the noon market clears, a bubble over a member of each family that swapped (gave -> got);
+## an open petition puts a scroll on the family's home or, while homeless, its first member.
+func scene_test_citizen_view_market_bubbles_and_petitions(t) -> void:
+	var s = _cit_sim(SCENE_SEED, 3)
+	var c = s.colony
+	var m = _main(t, s)
+	var cv = m.selection.cit_view
+	var ids: PackedInt32Array = c.cit.household_ids()
+	t.check(ids.size() >= 2, "two families (test setup)")
+	if ids.size() < 2:
+		m.queue_free()
+		return
+	# a cleared market day (as citizens._mk_finish leaves it): family A gave 5 logs for 3 food, B the other way
+	var res: int = DC.RES
+	var d := PackedInt64Array()
+	d.resize(2 * res)
+	d[0 * res + Defs.Res.LOGS] = -5
+	d[0 * res + Defs.Res.FOOD] = 3
+	d[1 * res + Defs.Res.LOGS] = 5
+	d[1 * res + Defs.Res.FOOD] = -3
+	var cit = c.cit
+	cit._mk_day = 2
+	cit._mk_state = 0
+	cit.barter._day = 2
+	cit.barter._ids = PackedInt32Array([ids[0], ids[1]])
+	cit.barter._d = d
+	var mk: Dictionary = ViewApi.market(s)
+	t.check(int(mk.day) == 2 and mk.swaps.size() == 2, "market read: %s" % [mk])
+	cv.sync_now()
+	t.check(cv.bubbles.size() == 2, "one bubble per family that swapped (%d)" % cv.bubbles.size())
+	if cv.bubbles.size() == 2:
+		var b0: Dictionary = cv.bubbles[0]
+		t.check(int(b0.gave[0][0]) == Defs.Res.LOGS and int(b0.got[0][0]) == Defs.Res.FOOD, "bubble: gave logs, got food %s" % [b0])
+	cv.sync_now()
+	t.check(cv.bubbles.size() == 2, "the same market day shows once")
+	var r0: int = cv.redraws
+	cv._process(cv.BUBBLE_S * 0.5)
+	t.check(cv.redraws > r0, "bubbles redraw while up")
+	t.check(cv.bubbles.size() == 2 and cv.is_on(), "bubbles live for a while")
+	cv._process(cv.BUBBLE_S)
+	t.check(cv.bubbles.is_empty(), "then fade out")
+	# petition: a homeless family's first member carries the scroll; hovering them reads it
+	var hid: int = ids[0]
+	cit.hh.home[hid] = 0
+	cit.hh.petition[hid] = "a depot for their goods"
+	cv.sync_now()
+	var first: int = c.cit.hh.members[hid][0]
+	var n: AnimatedSprite2D = m.colony_view._ags[first].n
+	t.check(_child(n, "Petition") != null, "the scroll rides on the homeless family's first member")
+	t.check(cv.citizen_text(c.agent(first)).contains("Asks the government for a depot for their goods"), "tooltip reads the petition")
+	cit.hh.petition[hid] = ""
+	cv.sync_now()
+	t.check(_count_named(n, "Petition") == 0, "scroll gone once met")
+	m.queue_free()

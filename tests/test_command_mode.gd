@@ -122,6 +122,7 @@ func scene_test_command_v_enters_pans_hero_stays(t) -> void:
 	var drawn: Vector2 = m.colony_view.hero_pos + m.colony_view.origin
 	t.check(drawn.distance_to(m.render_px) < 1.0, "the hero is drawn where it stands (%s vs %s)" % [drawn, m.render_px])
 	t.check(m.command.ui.visible, "the COMMAND card + frame show")
+	t.check(m.command.crew_chip != null and not m.command.crew_chip.visible, "citizens off: no CREW chip on the card (lane cit-view)")
 	m._input(_key(KEY_D, false))
 	_frames(m, 20)
 	var cam2 := _cam(m)
