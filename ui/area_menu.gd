@@ -2,7 +2,7 @@ extends CanvasLayer
 ## Area menu (lane command-areas, 2026-12-05; DESIGN "Command mode"): right-click a work area (or its label) and
 ## this small parchment card opens at the cursor:
 ##   "<Kind> area" (with the kind's icon), "31 left  3 working" (+ "selected people only" for the selection's area),
-##   Remove | Pause / Resume, Change type (the four kinds with icons, the current one held down),
+##   Remove (Delete / Backspace too, lane qol-zones) | Pause / Resume, Change type (the four kinds with icons, the current one held down),
 ##   Assign selected (N) (off with nobody selected), Priority Low / Normal / High (standalone areas only).
 ## Owned by game/selection_layer.gd: it opens / closes it, feeds it set_state() and turns `chose(op, v)` into one
 ## Orders.cmd_edit through main.sim.enqueue (Remove / Pause / Assign then close it; Change type / Priority keep it
@@ -77,6 +77,7 @@ func _ready() -> void:
 	GameTheme.set_sep(row, 2)
 	col.add_child(row)
 	remove_button = _button(row, "Remove", func(): chose.emit("area_remove", 0))
+	remove_button.tooltip_text = "Remove this area (Delete or Backspace)"   # lane qol-zones
 	pause_button = _button(row, "Pause", func(): chose.emit("area_pause", 0 if paused else 1))
 	var tl := _label(col)
 	tl.text = "Change type"
@@ -206,8 +207,16 @@ func _place() -> void:
 		y = _at.y - sz.y - 2.0 * k
 	card.position = Vector2(x, clampf(y, 0.0, maxf(0.0, low - sz.y)))
 
-## Esc shuts the menu first (before main's own Esc chain sees it).
+## Esc shuts the menu first (before main's own Esc chain sees it). Lane qol-zones: Delete / Backspace = Remove (the
+## area whose menu is open is the "selected" one, drawn filled); not while a text box (console, a dialog) has focus.
 func _input(e: InputEvent) -> void:
-	if is_open() and e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
+	if not is_open() or not (e is InputEventKey) or not e.pressed or e.echo:
+		return
+	if e.physical_keycode == KEY_ESCAPE:
 		close()
 		get_viewport().set_input_as_handled()
+	elif e.physical_keycode == KEY_DELETE or e.physical_keycode == KEY_BACKSPACE:
+		if get_viewport().gui_get_focus_owner() != null:
+			return
+		get_viewport().set_input_as_handled()
+		chose.emit("area_remove", 0)

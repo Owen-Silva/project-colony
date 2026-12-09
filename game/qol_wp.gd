@@ -1,0 +1,100 @@
+extends RefCounted
+## lane qol-wp (DESIGN "Owen's requests, 2026-12-06 evening": Waypoints, Coordinates). Two per-frame chores for
+## main.gd, both allocation-free when nothing changed (main: `qol_wp.update(self)` once a frame):
+##  - Death waypoint toggle: Options "Death waypoint" (ui/settings.gd `death_waypoint`, default on; read
+##    defensively, a missing field = on) -> the sim's flag (explore.ko_auto) through the waypoint command
+##    op "ko_auto". Sent once per difference (a new / loaded sim resets it), never every frame.
+##  - Coordinates (Surveying researched): the hero's tile and the cursor's tile (world, or the map view's
+##    cursor while the map is open) on the HUD's clock card. The text is rebuilt only when a tile changes.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Explore = preload("res://sim/explore.gd")
+
+const DEATH_KEY := &"death_waypoint"
+const SURVEY := Explore.SURVEY_TECH
+
+var _sid := 0                 # instance id of the sim the state below belongs to
+var _ko_sent := -1            # last ko_auto value sent to that sim (-1 none)
+var _on := false              # coordinates line shown
+var _hero := Vector2i(-1, -1)
+var _cur := Vector2i(-1, -1)
+var _map := false
+var text := ""                # the line as last set (tests)
+
+func update(m) -> void:
+	var s = m.sim
+	if s == null:
+		return
+	var sid: int = s.get_instance_id()
+	if sid != _sid:
+		_sid = sid
+		_ko_sent = -1
+		_on = false
+		_hero = Vector2i(-1, -1)
+		text = ""
+		m.hud_survival.set_coords("")
+	_sync_death(m, s)
+	_coords(m, s)
+
+## The Options toggle -> the sim (one command per change; the flag is saved and hashed in the sim).
+func _sync_death(m, s) -> void:
+	var v = m.settings.get(DEATH_KEY) if m.settings != null else null
+	var want := true if v == null else bool(v)
+	var have: bool = s.explore.ko_auto
+	if want == have:
+		_ko_sent = -1
+		return
+	var wi := 1 if want else 0
+	if wi == _ko_sent:
+		return                # already queued: applies at the next tick (also while paused it waits there)
+	_ko_sent = wi
+	s.enqueue(Commands.waypoint_ko_auto(s.tick, want))
+
+func _coords(m, s) -> void:
+	var on: bool = s.colony.tech.unlocked(SURVEY)
+	if not on:
+		if _on:
+			_on = false
+			text = ""
+			m.hud_survival.set_coords("")
+			_relayout(m)
+		return
+	var h: Vector2i = s.hero_tile()
+	h.x = posmod(h.x, Defs.WORLD_W)
+	var sp: Vector2 = m._mouse_pos()
+	var in_map: bool = m.map_view.visible
+	var c: Vector2i
+	if in_map:
+		var mv = m.map_view
+		var ppt: float = mv.ppt
+		c = Vector2i(posmod(floori(float(mv.mcx) + (sp.x - mv.size.x * 0.5) / ppt), Defs.WORLD_W),
+			floori(float(mv.mcy) + (sp.y - mv.size.y * 0.5) / ppt))
+	else:
+		var half: Vector2 = m.get_viewport().get_visible_rect().size * 0.5
+		var z := float(m.zoom)
+		var wx: float = m.camera.position.x + (sp.x - half.x) / z + float(m.chunks.origin_x)
+		var wy: float = m.camera.position.y + (sp.y - half.y) / z + float(m.chunks.origin_y)
+		c = Vector2i(posmod(floori(wx / Defs.TILE_PX), Defs.WORLD_W), floori(wy / Defs.TILE_PX))
+	c.y = clampi(c.y, 0, Defs.WORLD_H - 1)
+	if _on and h == _hero and c == _cur and in_map == _map:
+		return
+	var was_on := _on
+	_on = true
+	_hero = h
+	_cur = c
+	_map = in_map
+	text = line(h, c)
+	m.hud_survival.set_coords(text)
+	if not was_on:
+		_relayout(m)
+
+## Lane qol: the clock card changed height (coordinates line on / off): command mode's bar may need to move under it.
+static func _relayout(m) -> void:
+	var cm = m.get("command")
+	if cm != null and cm.is_active():
+		cm.call_deferred("_layout")
+
+## "You 1234, 567   Cursor 1240, 560" (same numbers the console's /tp takes).
+static func line(hero: Vector2i, cursor: Vector2i) -> String:
+	return "You %d, %d   Cursor %d, %d" % [hero.x, hero.y, cursor.x, cursor.y]

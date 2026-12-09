@@ -1110,6 +1110,21 @@ func area_at(tx: int, ty: int) -> int:
 			best = maxi(best, int(id))
 	return best
 
+## Lane qol-zones: ids of every area whose rect shares a tile with the rect (x, y, w, h) (x wraps the short way;
+## both rects are at most AREA_MAX wide), sorted (the erase tool sends one area_remove per id, in this order).
+func areas_touching(x: int, y: int, w: int, h: int) -> Array:
+	var out: Array = []
+	for id in areas:
+		var ar: Dictionary = areas[id]
+		var ax := int(ar.x)
+		var ay := int(ar.y)
+		if ay >= y + h or y >= ay + int(ar.h):
+			continue
+		if posmod(ax - x, Defs.WORLD_W) < w or posmod(x - ax, Defs.WORLD_W) < int(ar.w):
+			out.append(int(id))
+	out.sort()
+	return out
+
 ## Area id -> Array of the colonist ids working it: assigned members not done yet, free workers searching for,
 ## walking to or working one of its tiles. One pass over the colonists (the view calls it a few times a second).
 func workers_by_area(c) -> Dictionary:

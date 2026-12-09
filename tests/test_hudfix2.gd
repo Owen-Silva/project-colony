@@ -75,7 +75,7 @@ func scene_test_hudfix2_recent_strip_on_bar_row(t) -> void:
 			ids.append(id)
 	for id in ids:
 		m.set_hand(id)
-	t.check(m.recent.size() == 9 and hc.menu_bar.recent_box.visible, "strip not full / not shown: %s" % [m.recent])
+	t.check(m.recent.size() == 1 and hc.menu_bar.recent_box.visible, "off-hand slot (lane qol: one) not shown: %s" % [m.recent])
 	for i in 2:
 		_sort(hc.root)
 		hc._layout()
@@ -102,7 +102,9 @@ func scene_test_hudfix2_recent_strip_on_bar_row(t) -> void:
 	# the tip / panel avoid it
 	t.check(hc._hotbar_rect().encloses(sr), "the HUD's bottom-cluster rect leaves the strip out")
 	m.set_hand("")
-	t.check(not hc.menu_bar.recent_box.visible, "strip shown with an empty hand")
+	m.recent = []
+	m._sync_hand()
+	t.check(not hc.menu_bar.recent_box.visible, "off-hand slot shown while empty")
 	m.queue_free()
 
 # --- bug 3: the map's 1 px vertical line ----------------------------------------------------------------

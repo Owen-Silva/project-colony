@@ -6,6 +6,9 @@ extends Node
 ## A top-centre "COMMAND" card holds the area tools (Chop Z, Mine X, Gather F, Clear all K; the digits belong to
 ## the menu bar, where 2 = command mode): an armed tool + left drag marks an open, standalone work area
 ## (Orders.cmd_area); the tool stays armed until right-click / Esc / its key again.
+## Lane qol-zones: Erase C (same card, red): a drag removes every area the box touches, a click the area under the
+## cursor (one Orders.cmd_edit "area_remove" each); Delete / Backspace removes the area whose right-click menu is
+## open (ui/area_menu.gd).
 ## Selecting and ordering people (and the right-click area menu) stay with game/selection_layer.gd.
 ## V or Esc leaves: the camera glides back to the hero and the player's zoom comes back.
 ## API (stable; the menu bar calls it too): active, is_active(), tool, enter(), leave(instant), toggle(),
@@ -39,12 +42,17 @@ const DRAG_PX := 6.0             # screen px before a left press on the ground b
 ## Tool keys in AreaStyle.KINDS order (chop, mine, gather, clear); only while on and the map is shut.
 const TOOL_KEYS := [KEY_Z, KEY_X, KEY_F, KEY_K]       # no digit, no letter another control uses
 const TOOL_KEY_NAMES := ["Z", "X", "F", "K"]
-const HINT_IDLE := "Z X F K: area tools  Drag: pan  Shift+drag: select  Right-click area: menu  V/Esc: leave"
+## Lane qol-zones: the erase tool (C, next to Z X; outside the map C does nothing else). Its drag removes every area
+## the rectangle touches (one area_remove each), a plain click the area under the cursor (its label too).
+const ERASE_KEY := KEY_C
+const ERASE_KEY_NAME := "C"
+const HINT_IDLE := "Z X F K: area tools  C: erase areas  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
+const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
 
 var main
 var active := false
-var tool := ""                   # "" or an area kind (Orders.KINDS)
+var tool := ""                   # "" or an area kind (Orders.KINDS) or AreaStyle.ERASE (lane qol-zones)
 
 var _sim                         # the sim command mode started in (a new game / load drops the mode)
 var _cx := 0.0                   # camera centre, unwrapped world px (64-bit)
@@ -75,6 +83,7 @@ var _grab_y := 0.0
 var _area_on := false
 var _area_from := Vector2i.ZERO
 var _area_to := Vector2i.ZERO
+var _area_sp := Vector2.INF        # lane qol-zones: screen point of the area press
 var _drew_zoom := 0.0
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
@@ -185,11 +194,14 @@ func escape() -> bool:
 	leave()
 	return true
 
-## Keys while on (from main._screen_key, before the digits): Z X F K arm a tool (its key again puts it away).
+## Keys while on (from main._screen_key, before the digits): Z X F K arm a tool, C the erase tool (its key again puts it away).
 ## Never while the map is open (the map has its own keys); the digits are the menu bar's.
 func handle_key(e: InputEventKey) -> bool:
 	if not active or main.map_view.visible:
 		return false
+	if e.physical_keycode == ERASE_KEY:          # lane qol-zones
+		_arm("" if tool == AreaStyle.ERASE else AreaStyle.ERASE)
+		return true
 	var i := TOOL_KEYS.find(e.physical_keycode)
 	if i < 0 or i >= AreaStyle.KINDS.size():
 		return false
@@ -218,6 +230,7 @@ func handle_input(e: InputEvent) -> bool:
 				_close_menu()
 				_area_from = _tile_under(e.position)
 				_area_to = _area_from
+				_area_sp = e.position             # lane qol-zones: the erase tool's click picks by label too
 				_area_on = true
 				preview.queue_redraw()
 			elif sel == null or not sel.handle_input(e):
@@ -348,7 +361,7 @@ func _notification(what: int) -> void:
 func _release(button: int, pos: Vector2) -> void:
 	if button == MOUSE_BUTTON_LEFT and _area_on:
 		_area_on = false
-		_finish_area(_tile_under(pos))
+		_finish_area(_tile_under(pos), pos)
 		preview.queue_redraw()
 	elif button == _drag and _drag != 0:
 		var click: bool = button == MOUSE_BUTTON_LEFT and not _panning and pos.distance_to(_press) <= DRAG_PX
@@ -436,14 +449,36 @@ func _rect(a: Vector2i, b: Vector2i) -> Array:
 	return [x0, y0, w, h, dx < 0, b.y < a.y]
 
 ## Release: one open area of the armed kind from the press corner to the (clamped) dragged corner.
-func _finish_area(b: Vector2i) -> void:
+func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 	if tool == "" or main.sim == null:
 		return
 	var a := _area_from
+	if tool == AreaStyle.ERASE:                  # lane qol-zones
+		for id in _erase_targets(a, b, sp):
+			main.sim.enqueue(Orders.cmd_edit(main.sim.tick, "area_remove", id))
+		return
 	var r := _rect(a, b)
 	var x2 := posmod(a.x + (1 - int(r[2]) if r[4] else int(r[2]) - 1), Defs.WORLD_W)
 	var y2 := a.y + (1 - int(r[3]) if r[5] else int(r[3]) - 1)
 	main.sim.enqueue(Orders.cmd_area(main.sim.tick, tool, a.x, a.y, x2, y2))
+
+## Lane qol-zones: the areas the erase tool would remove for a press at tile a and a release at tile b: a plain
+## click (same tile) = the one area under the cursor (its label first, as the right-click menu picks; screen point
+## sp, INF = the tile only), a drag = every area the dragged rectangle touches. Sorted ids.
+func _erase_targets(a: Vector2i, b: Vector2i, sp := Vector2.INF) -> Array:
+	var orders = main.sim.orders if main.sim != null else null
+	if orders == null or orders.areas.is_empty():
+		return []
+	if a == b:
+		var id := 0
+		var sel = main.selection
+		if sp != Vector2.INF and sel != null and sel.has_method("area_hit"):
+			id = int(sel.area_hit(sp, true))
+		else:
+			id = orders.area_at(a.x, a.y)
+		return [id] if id != 0 else []
+	var r := _rect(a, b)
+	return orders.areas_touching(int(r[0]), int(r[1]), int(r[2]), int(r[3]))
 
 # --- Drawing --------------------------------------------------------------------------------------------------
 
@@ -459,6 +494,19 @@ func _draw_preview() -> void:
 	var rect := Rect2(cv._tile_pos(int(r[0]), int(r[1])), Vector2(w, h) * TPX)
 	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
 	var col := AreaStyle.color(tool)
+	if tool == AreaStyle.ERASE:                  # lane qol-zones: red box, the areas it would remove washed red
+		var ids := _erase_targets(_area_from, _area_to, _area_sp)
+		for id in ids:
+			var ar: Dictionary = main.sim.orders.areas[id]
+			var ar_rect := Rect2(cv._tile_pos(int(ar.x), int(ar.y)), Vector2(int(ar.w), int(ar.h)) * TPX)
+			preview.draw_rect(ar_rect, Color(col, 0.28))
+			_dashed(preview, ar_rect, k, col)
+		if _area_from != _area_to:
+			preview.draw_rect(rect, Color(col, 0.10))
+			_dashed(preview, rect, k, col)
+		var what := "no area here" if ids.is_empty() else ("1 area" if ids.size() == 1 else "%d areas" % ids.size())
+		_tag(preview, rect.position, "%s: %s" % [AreaStyle.ERASE_NAME, what], k)
+		return
 	preview.draw_rect(rect, Color(col, 0.16))
 	_dashed(preview, rect, k, col)
 	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
@@ -558,8 +606,37 @@ func _build_ui() -> void:
 		b.add_child(strip)
 		row.add_child(b)
 		buttons[kind] = b
+	_add_erase_button(row)
 	_sync_tools()
 	_layout()
+
+## Lane qol-zones: "Erase C" after the kinds, behind a brass divider; red foot strip, red X icon.
+func _add_erase_button(row: HBoxContainer) -> void:
+	var bar := ColorRect.new()
+	bar.color = P.BRASS[1]
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(bar, Vector2(1, 0))
+	row.add_child(bar)
+	var b := Button.new()
+	b.name = "EraseButton"
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = "%s %s" % [AreaStyle.ERASE_NAME, ERASE_KEY_NAME]
+	b.icon = AreaStyle.icon(AreaStyle.ERASE)
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
+	b.tooltip_text = "Erase work areas (key %s): drag a box to remove every area it touches, or click one.\n%s again, right-click or Esc puts the tool away.\nOr right-click an area and press Delete." % [ERASE_KEY_NAME, ERASE_KEY_NAME]
+	GameTheme.set_font(b, 1)
+	b.pressed.connect(func(): _arm("" if tool == AreaStyle.ERASE else AreaStyle.ERASE))
+	var strip := ColorRect.new()
+	strip.color = AreaStyle.ERASE_COLOR
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	b.add_child(strip)
+	row.add_child(b)
+	buttons[AreaStyle.ERASE] = b
 
 func _layout() -> void:
 	if card == null:
@@ -595,6 +672,14 @@ func _layout() -> void:
 	var bar = main.hud_colony.get("_res_bar") if main.hud_colony != null else null
 	if bar is Control and bar.visible:
 		top = maxf(top, bar.get_global_rect().end.y + 3.0 * k)   # under the resource bar (also top centre)
+	# lane qol: the clock card (top left) grows a line with Surveying's coordinates and then reaches the bar's left end
+	# at 720p / 1080p: go under it when they would overlap.
+	var sc = main.hud_survival.get("_card") if main.get("hud_survival") != null else null
+	if sc is Control and sc.is_visible_in_tree():
+		var r: Rect2 = sc.get_global_rect()
+		var left := (card.get_viewport_rect().size.x - card.size.x) * 0.5
+		if r.end.x > left and r.end.y + 3.0 * k > top:
+			top = r.end.y + 3.0 * k
 	card.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE)
 	card.offset_top = top
 	card.offset_bottom = top + card.size.y
@@ -616,6 +701,8 @@ func _sync_tools() -> void:
 	for kind in buttons:
 		buttons[kind].set_pressed_no_signal(kind == tool)
 	var text := HINT_IDLE if tool == "" else HINT_TOOL % [AreaStyle.name_of(tool), TOOL_KEY_NAMES[maxi(0, AreaStyle.KINDS.find(tool))]]
+	if tool == AreaStyle.ERASE:                  # lane qol-zones
+		text = HINT_ERASE
 	if text != _hint_text and card != null:
 		_hint_text = text
 		card.tooltip_text = text.replace("  ", "\n")
