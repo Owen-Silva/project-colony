@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane qol-alerts: done alerts (toast + synthesized chime on the SFX bus), the Options rows (Sounds volume,
+## Lane qol-alerts: done alerts (toast + synthesized chime on the UI bus, lane sfx), the Options rows (Sounds volume,
 ## alert switches, death waypoint) and their settings round-trip.
 
 const Settings = preload("res://ui/settings.gd")
@@ -57,8 +57,8 @@ func test_settings_round_trip(t) -> void:
 
 func test_sfx_bus_and_volume(t) -> void:
 	var si := Settings.sfx_bus_index()
-	t.check(si > 0 and AudioServer.get_bus_name(si) == "SFX" and AudioServer.get_bus_send(si) == &"Master", "SFX bus -> Master")
-	t.check(Settings.sfx_bus_index() == si and AudioServer.get_bus_index("SFX") == si, "SFX bus added twice")
+	t.check(si > 0 and AudioServer.get_bus_name(si) == "UI" and AudioServer.get_bus_send(si) == &"Master", "UI bus (alert chimes) -> Master")
+	t.check(Settings.sfx_bus_index() == si and AudioServer.get_bus_index("UI") == si, "UI bus added twice")
 	var st = Settings.new()
 	st.sfx_volume = 0
 	st.apply_audio()
@@ -147,7 +147,7 @@ func _untried_tech(m) -> String:
 func scene_test_alerts_research_and_buildings(t) -> void:
 	var m = _new_main(t)
 	var a = _alerts(m)
-	t.check(a != null and a.player != null and a.player.bus == &"SFX", "alerts node / SFX player missing")
+	t.check(a != null and a.player != null and a.player.bus == &"UI", "alerts node / SFX player missing")
 	if a == null:
 		m.queue_free()
 		return
@@ -162,7 +162,7 @@ func scene_test_alerts_research_and_buildings(t) -> void:
 	a.poll()
 	t.check(a.fired == 1 and a.sounds == 1 and a.last_kind == "research", "research: fired %d sounds %d kind %s" % [a.fired, a.sounds, a.last_kind])
 	t.check(a.last_toast == "Research complete: %s." % c.tech.name_of(id) and m.hud._toast == a.last_toast, "research toast: %s" % a.last_toast)
-	t.check(a.player.stream == Chimes.stream("research") and a.player.bus == &"SFX", "research chime not on the SFX player")
+	t.check(a.player.stream == Chimes.stream("research") and a.player.bus == &"UI", "research chime not on the SFX player")
 	# a building finished -> one alert; three at once -> still one
 	var b := _site(m)
 	a.poll()

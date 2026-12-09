@@ -247,13 +247,13 @@ func chimes_ready(wait := false) -> bool:
 	_warm_task = -1
 	return true
 
-## The chime for a kind on the SFX bus (skipped while the bus is silent or one played < SOUND_GAP_MS ago).
+## The chime for a kind on the UI bus (skipped while the Interface group is silent or one played < SOUND_GAP_MS ago).
 func play(kind: String) -> bool:
 	var now := Time.get_ticks_msec()
 	if now - _last_sound_ms < SOUND_GAP_MS:
 		return false
 	var st = _settings()
-	if st != null and int(st.sfx_volume) <= 0:
+	if st != null and not st.group_audible("ui"):      # lane sfx: Interface group (master + its mute + volume)
 		return false
 	if not chimes_ready():
 		return false                          # still building (the first ~0.4 s after start): toast only

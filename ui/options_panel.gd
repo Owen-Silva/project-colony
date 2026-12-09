@@ -1,6 +1,7 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds volume, Done alerts (one switch per kind),
+## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds (opens the
+## Sound page: Master, Music and each sound group, a slider + on/off each; lane sfx), Done alerts (one switch per kind),
 ## Death waypoint, "Title screen" design picker, Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
@@ -10,6 +11,7 @@ signal design_changed(id: String)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
+const Settings = preload("res://ui/settings.gd")
 ## Every artist credited (Owen 12-07); Solace is CC BY 4.0 and needs it. Full lines: game/audio/music/CREDITS.md.
 const MUSIC_CREDITS := "Music: Solace by Scott Buckley (CC BY 4.0) · Meadow Thoughts by écrivain · November Snow by The Cynic Project · Underwater Theme by Cleyton RX (CC0)"
 
@@ -27,10 +29,19 @@ var music_slider: HSlider
 var music_value: Label
 var music_credits: Label
 var _music_dragging := false
-# lane qol-alerts: SFX volume, done-alert switches (Settings.ALERT_KINDS), death waypoint
+# lane qol-alerts: done-alert switches (Settings.ALERT_KINDS), death waypoint.
+# lane sfx: the Sound page (Master, Music, each sound group: slider + on/off). sfx_slider / sfx_value = its
+# Interface row (the alert chimes' group; was the single "Sounds" slider).
+var sound_button: Button
+var sound_page: VBoxContainer
+var sound_back: Button
+var level_sliders := {}           # "master" / "music" / group -> HSlider
+var level_values := {}            # key -> Label
+var mute_checks := {}             # key -> CheckButton (pressed = sound on)
 var sfx_slider: HSlider
 var sfx_value: Label
-var _sfx_dragging := false
+var _level_dragging := false
+var _main_page: Control
 var alert_checks := {}            # kind -> CheckBox
 var death_wp_check: CheckButton
 const ALERT_LABELS := {"research": "Research", "building": "Buildings", "milestone": "Milestones", "trade": "Trade"}
@@ -98,25 +109,13 @@ func _ready() -> void:
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	v.add_child(music_credits)
 
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", 12)
-	sfx_slider = HSlider.new()
-	sfx_slider.name = "SfxVolume"
-	sfx_slider.min_value = 0
-	sfx_slider.max_value = 100
-	sfx_slider.step = 1
-	sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sfx_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sfx_slider.value_changed.connect(_on_sfx)
-	sfx_slider.drag_started.connect(func(): _sfx_dragging = true)
-	sfx_slider.drag_ended.connect(_on_sfx_drag_end)
-	sh.add_child(sfx_slider)
-	sfx_value = Label.new()
-	sfx_value.add_theme_font_size_override("font_size", 17)
-	sfx_value.custom_minimum_size = Vector2(44, 0)
-	sfx_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	sh.add_child(sfx_value)
-	v.add_child(_row("Sounds", sh))
+	# lane sfx: one button here; the levels (master, music, every sound group: slider + on/off) live on the Sound page
+	sound_button = Button.new()
+	sound_button.name = "SoundLevels"
+	sound_button.text = "Volume and mute..."
+	sound_button.theme_type_variation = &"GameButton"
+	sound_button.pressed.connect(show_sound_page.bind(true))
+	v.add_child(_row("Sounds", sound_button))
 
 	var ah := HBoxContainer.new()
 	ah.name = "Alerts"
@@ -151,6 +150,8 @@ func _ready() -> void:
 	done_button.custom_minimum_size = Vector2(0, 46)
 	done_button.pressed.connect(func(): closed.emit())
 	v.add_child(done_button)
+	_main_page = v
+	_build_sound_page(m)
 	_refresh()
 
 func _row(label: String, ctl: Control) -> Control:
@@ -173,6 +174,8 @@ func _caps() -> Array:
 ## Refresh every row from settings/prefs and focus the first control.
 func open() -> void:
 	visible = true
+	if sound_page != null and sound_page.visible:
+		show_sound_page(false)
 	_refresh()
 	if fps_option:
 		fps_option.grab_focus()
@@ -189,9 +192,7 @@ func _refresh() -> void:
 	music_slider.set_value_no_signal(int(settings.music_volume) if settings != null else 70)
 	music_slider.editable = settings != null
 	_music_text()
-	sfx_slider.set_value_no_signal(int(settings.sfx_volume) if settings != null else 70)
-	sfx_slider.editable = settings != null
-	_sfx_text()
+	_refresh_levels()
 	for k: String in alert_checks:
 		var cb: CheckBox = alert_checks[k]
 		cb.set_pressed_no_signal(settings.alert_on(k) if settings != null else true)
@@ -251,23 +252,114 @@ func _on_music_drag_end(_changed: bool) -> void:
 	if settings != null:
 		settings.save_cfg()
 
-func _sfx_text() -> void:
-	sfx_value.text = "Off" if int(sfx_slider.value) <= 0 else "%d" % int(sfx_slider.value)
+# ---- lane sfx: the Sound page ----
+const LEVEL_LABEL := {"master": "Master", "music": "Music"}
 
-## Live onto the SFX bus; saved like the music slider (at drag end while dragging).
-func _on_sfx(val: float) -> void:
-	_sfx_text()
+func _build_sound_page(m: Control) -> void:
+	sound_page = VBoxContainer.new()
+	sound_page.name = "SoundPage"
+	sound_page.add_theme_constant_override("separation", 10)
+	sound_page.visible = false
+	m.add_child(sound_page)
+	var title := Label.new()
+	title.text = "Sound"
+	title.add_theme_font_size_override("font_size", 30)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sound_page.add_child(title)
+	var keys: Array = ["master", "music"]
+	keys.append_array(Settings.GROUPS)
+	for k: String in keys:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		var sl := HSlider.new()
+		sl.name = "Level_" + k
+		sl.min_value = 0
+		sl.max_value = 100
+		sl.step = 1
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sl.value_changed.connect(_on_level.bind(k))
+		sl.drag_started.connect(func(): _level_dragging = true)
+		sl.drag_ended.connect(_on_level_drag_end)
+		h.add_child(sl)
+		var lv := Label.new()
+		lv.add_theme_font_size_override("font_size", 17)
+		lv.custom_minimum_size = Vector2(44, 0)
+		lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		h.add_child(lv)
+		var cb := CheckButton.new()
+		cb.name = "On_" + k
+		cb.tooltip_text = "Sound on / off"
+		cb.add_theme_font_size_override("font_size", 15)
+		cb.toggled.connect(_on_mute.bind(k))
+		h.add_child(cb)
+		level_sliders[k] = sl
+		level_values[k] = lv
+		mute_checks[k] = cb
+		sound_page.add_child(_row(String(LEVEL_LABEL.get(k, Settings.GROUP_LABEL.get(k, k))), h))
+	sfx_slider = level_sliders["ui"]
+	sfx_value = level_values["ui"]
+	sound_back = Button.new()
+	sound_back.name = "SoundBack"
+	sound_back.text = "Back"
+	sound_back.theme_type_variation = &"GameButton"
+	sound_back.custom_minimum_size = Vector2(0, 46)
+	sound_back.pressed.connect(show_sound_page.bind(false))
+	sound_page.add_child(sound_back)
+
+## Swap between the main Options page and the Sound page (Back returns; open() always starts on the main page).
+func show_sound_page(on: bool) -> void:
+	if sound_page == null:
+		return
+	_refresh()
+	sound_page.visible = on
+	_main_page.visible = not on
+	if on:
+		level_sliders["master"].grab_focus()
+	elif sound_button:
+		sound_button.grab_focus()
+
+func _refresh_levels() -> void:
+	for k: String in level_sliders:
+		var sl: HSlider = level_sliders[k]
+		sl.set_value_no_signal(settings.level(k) if settings != null else 70)
+		sl.editable = settings != null
+		var cb: CheckButton = mute_checks[k]
+		cb.set_pressed_no_signal(not settings.muted(k) if settings != null else true)
+		cb.disabled = settings == null
+		_level_text(k)
+
+func _level_text(k: String) -> void:
+	var v := int(level_sliders[k].value)
+	level_values[k].text = "Off" if v <= 0 else "%d" % v
+	var cb: CheckButton = mute_checks[k]
+	cb.text = "On" if cb.button_pressed else "Off"
+
+## Live onto the bus; saved at once from keys/clicks, at drag end while dragging (no file write per step).
+func _on_level(val: float, k: String) -> void:
+	_level_text(k)
 	if settings == null:
 		return
-	settings.sfx_volume = int(val)
+	settings.set_level(k, int(val))
 	settings.apply_audio()
-	if not _sfx_dragging:
+	if k == "music" and music_slider:
+		music_slider.set_value_no_signal(int(val))
+		_music_text()
+	if not _level_dragging:
 		settings.save_cfg()
 
-func _on_sfx_drag_end(_changed: bool) -> void:
-	_sfx_dragging = false
+func _on_level_drag_end(_changed: bool) -> void:
+	_level_dragging = false
 	if settings != null:
 		settings.save_cfg()
+
+func _on_mute(on: bool, k: String) -> void:
+	_level_text(k)
+	if settings == null:
+		return
+	settings.set_muted(k, not on)
+	settings.apply_audio()
+	settings.save_cfg()
 
 func _on_alert(on: bool, kind: String) -> void:
 	if settings == null:

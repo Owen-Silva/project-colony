@@ -68,6 +68,7 @@ const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "on
 var sim
 var clock
 var settings
+var sfx: Node                   # lane sfx: game/audio/sfx.gd
 var prefs
 var hud
 var chunks
@@ -287,6 +288,9 @@ func _ready() -> void:
 	var done_alerts: Node = load("res://game/alerts.gd").new()   # lane qol-alerts: toast + chime when things finish
 	done_alerts.main = self
 	add_child(done_alerts)
+	sfx = load("res://game/audio/sfx.gd").new()   # lane sfx: sound effects (view-only; Sfx.current for other nodes)
+	add_child(sfx)
+	sfx.attach_world(world_root)
 
 	title = TitleMenu.new()
 	title.store = world_store
