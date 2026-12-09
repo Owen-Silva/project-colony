@@ -74,7 +74,7 @@ func test_people_text(t) -> void:
 	t.check(PeopleScreen.doing_text(c) == "1 in the works crew, 2 building, 1 idle", "doing: %s" % PeopleScreen.doing_text(c))
 	t.check(PeopleScreen.home_text({"home_kind": ""}).begins_with("none yet"), "no home")
 	t.check(PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}) ==
-		"Shelter, 5 east and 2 north tiles of the landing crate", PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}))
+		"Shelter, 5 east and 2 north of the landing crate (tiles)", PeopleScreen.home_text({"home_kind": "shelter", "home_dx": 5, "home_dy": -2}))
 
 ## Citizens off: slots 4 and 6 are main's own entries (People = overview, Economy locked until the charter).
 func scene_test_flag_off_bar_unchanged(t) -> void:
@@ -182,4 +182,6 @@ func scene_test_people_screen_citizens_on(t) -> void:
 		"a citizens-off world gets the original slots back")
 	_tap(m, KEY_4)
 	t.check(m.overview.is_open() and not p.is_open(), "4 = overview again")
+	_tap(m, KEY_4)                                 # scene tests share one frame: leave no screen open for later files
+	t.check(m.menus.open_slot() == -1, "closed again")
 	m.queue_free()

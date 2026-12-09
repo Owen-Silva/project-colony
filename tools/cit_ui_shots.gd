@@ -92,12 +92,16 @@ func _process(d: float) -> bool:
 		_step = 3
 		_t = 0.0
 	elif _step == 3 and _t > 0.5:
-		_fast(3700)                         # one review round: adults decide whether to volunteer
-		_gov().refresh()
+		# Review rounds (each household reviews every 3600 ticks) until someone volunteers, at most 10 game minutes.
+		_fast(1200)
+		_ran += 1
 		var cr := UiApi.crew(s)
-		print("CITUI crew after hire: %d of %d places, pay %d" % [int(cr.hired), int(cr.slots), int(cr.pay)])
-		_step = 4
-		_t = 0.0
+		if int(cr.hired) > 0 or _ran >= 6 + 15:
+			_gov().refresh()
+			print("CITUI crew after hire: %d of %d places, pay %d, %d ticks after the hire" % [int(cr.hired),
+				int(cr.slots), int(cr.pay), (_ran - 6) * 1200])
+			_step = 4
+			_t = 0.0
 	elif _step == 4 and _t > 1.0:
 		_shot("3_gov_crew_hired")
 		_gov().show_tab("petitions")

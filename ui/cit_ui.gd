@@ -17,8 +17,10 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const P = preload("res://game/art/palette.gd")
 
 ## Crest colours by crest number (1-based, cycles): mid tones of the palette's cloth and nature ramps.
-const CRESTS := [P.CLOTH_TEAL[2], P.CLOTH_RED[2], P.WHEAT[2], P.LEAF[3], P.WATER[3], P.BERRY[2], P.ROOF[3],
-	P.STALKER[3], P.BRASS[2], P.STAMINA[2], P.LEATHER[2], P.METAL[2]]
+## Ordered so neighbours in the list differ in hue and the first 8 are far apart (teal, red, yellow, green, blue,
+## purple, orange, cream).
+const CRESTS := [P.CLOTH_TEAL[2], P.CLOTH_RED[2], P.WHEAT[2], P.LEAF[3], P.WATER[2], P.STALKER[3], P.FIRE[2],
+	P.CLOTH_CREAM[2], P.BERRY[3], P.LEATHER[1], P.GRASS[3], P.METAL[1]]
 const CREST_W := 9
 const CREST_H := 10
 static var _crest_tex := {}

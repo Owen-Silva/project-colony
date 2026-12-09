@@ -122,6 +122,7 @@ func _build_detail() -> void:
 		v.clip_text = true
 		v.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		v.mouse_filter = Control.MOUSE_FILTER_PASS     # the full text on hover when a long line is trimmed
 		d[k] = v
 	var g := EUI.grid(detail, 6, 2)
 	g.name = "Needs"
@@ -206,8 +207,9 @@ static func home_text(c: Dictionary) -> String:
 		where.append("%d %s" % [absi(dx), "east" if dx > 0 else "west"])
 	if dy != 0:
 		where.append("%d %s" % [absi(dy), "south" if dy > 0 else "north"])
-	return "%s, %s of the landing crate" % [_kind_name(String(c.home_kind)),
-		" and ".join(where) + " tiles" if not where.is_empty() else "next to"]
+	if where.is_empty():
+		return "%s, next to the landing crate" % _kind_name(String(c.home_kind))
+	return "%s, %s of the landing crate (tiles)" % [_kind_name(String(c.home_kind)), " and ".join(where)]
 
 func refresh() -> void:
 	if not _open:
@@ -299,7 +301,7 @@ func _fill_detail(c: Dictionary) -> void:
 		if rs.is_empty():
 			EUI.note(why_box, "No decisions yet: families review about every 2 game minutes.")
 		for i in range(rs.size() - 1, maxi(-1, rs.size() - 1 - REASONS_SHOWN), -1):
-			var l := EUI.label(why_box, String(rs[i]))
+			var l := EUI.hover_label(why_box, String(rs[i]), String(rs[i]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
@@ -309,3 +311,5 @@ static func _kind_name(kind: String) -> String:
 static func _put(l: Label, t: String) -> void:
 	if l.text != t:
 		l.text = t
+		if l.mouse_filter == Control.MOUSE_FILTER_PASS:
+			l.tooltip_text = t
