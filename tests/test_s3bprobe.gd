@@ -115,7 +115,7 @@ func scene_test_probe_idle(t) -> void:
 				if laid < 12 and Industry.road_ground(s.world, x, y) and not s.world.blocked.has(Defs.tkey(x, y)):
 					_apply(s, Commands.road(0, x, y))
 					laid = s.colony.roads.size()
-					if laid == 0:
+					if laid == 0 and y == h.y:
 						print("PROBE idle seed %d: road at %s refused: %s" % [sd, Vector2i(x, y), s.events.back() if not s.events.is_empty() else "-"])
 		var cand := 0
 		for y in range(h.y - 10, h.y + 11):
