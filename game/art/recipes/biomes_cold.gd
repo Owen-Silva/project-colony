@@ -1297,6 +1297,20 @@ static func _build_highlands(s, seed: int) -> void:
 	s.add_ground("highlands_granite", _hl_granite(seed + 7005))
 	s.add_ground("highlands_snow", _hl_snow(seed + 7006))
 	s.add_ground("highlands_tarn", _hl_tarn(seed + 7007))
+	var w := "bio/highlands/"
+	for v in 3:
+		_add(s, w + "heather%d" % v, _hl_heather(v, seed + 7100 + v))
+	for v in 2:
+		_add(s, w + "juniper%d" % v, _hl_juniper(v, seed + 7120 + v))
+	for v in 3:
+		_add(s, w + "krummholz%d" % v, _hl_krummholz(v, seed + 7140 + v))
+	for v in 3:
+		_add(s, w + "flowers%d" % v, _hl_flowers(v, seed + 7160 + v))
+	var bsz := [[11.0, 8.0], [8.0, 6.0]]
+	for v in 2:
+		var b := _snow_rock(seed + 7180 + v, bsz[v][0], bsz[v][1], v)
+		b["sh"] = [bsz[v][0] + 2.0, bsz[v][1] * 0.45 + 1.0, 3.0, 0.0]
+		_add(s, w + "boulder%d" % v, b)
 
 static func _highlands_grounds() -> Dictionary:
 	return {
@@ -1462,6 +1476,209 @@ static func _hl_tarn(seed: int) -> Image:
 	Terrain._scatter(im, seed + 6, 15, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, w[5]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x - 1, y, w[3]))
 	return im
+
+# --- Highlands flora -------------------------------------------------------------------------------
+
+## Snow dusting on the top edge of every column above row ymax (the sample cloudberry's look).
+static func _hl_dust(c: Image, sd: int, ymax: int, split_x: float, every: int) -> void:
+	var src := c.duplicate() as Image
+	for x in c.get_width():
+		for y in range(0, ymax):
+			if src.get_pixel(x, y).a > 0.5:
+				if Px.hash3(x, 3, sd) % every != 0:
+					c.set_pixel(x, y, SNOW[4] if x < split_x else SNOW[3])
+					if Px.hash3(x, 4, sd) % 2 == 0 and y + 1 < ymax and src.get_pixel(x, y + 1).a > 0.5:
+						c.set_pixel(x, y + 1, SNOW[2])
+				break
+
+## The sample's two-pass shrub: a flat dark back rim per lobe, then lit lobes painted over it.
+static func _hl_shrub(c: Image, cx: float, gy: float, parts: Array, ramp: Array, sd: int, lobe: float,
+		speck: float) -> void:
+	for i in parts.size():
+		var p: Array = parts[i]
+		var pr: float = p[2]
+		Plants._clump(c, cx + p[0], gy + p[1], pr + 1.0, pr * 0.8 + 1.0, ramp, 0.0, sd + i, ramp[1], false, lobe)
+	for i in parts.size():
+		var p: Array = parts[i]
+		var pr: float = p[2]
+		Plants._clump(c, cx + p[0], gy + p[1], pr, pr * 0.8, ramp, p[3], sd + i, CLEAR, true, lobe, speck)
+
+const HL_HEATHER_PARTS := [
+	[[-6.0, -5.0, 5.0, 0.3], [5.0, -5.0, 5.0, 0.1], [0.0, -8.0, 5.5, 0.5], [-9.0, -2.0, 4.0, -0.3],
+		[9.0, -2.0, 4.0, -0.4], [0.0, -3.0, 6.0, -0.2]],
+	[[-3.0, -4.0, 4.5, 0.3], [3.0, -5.0, 4.5, 0.4], [0.0, -2.0, 5.0, -0.2]],
+	[[-10.0, -3.0, 4.0, 0.1], [-4.0, -5.0, 5.0, 0.4], [3.0, -5.0, 5.0, 0.3], [9.0, -3.0, 4.5, -0.2],
+		[-1.0, -2.0, 6.0, -0.3], [13.0, -1.0, 3.5, -0.4]],
+]
+
+## Heather clump: a low olive mound, its lit upper half carrying purple bloom spikes (2 px tall), each
+## spike taking the bloom tone of the heather tone under it so the light stays one form.
+static func _hl_heather(v: int, sd: int) -> Dictionary:
+	var c := Px.img(40, 30)
+	var cx := 20.0
+	var gy := 24
+	_hl_shrub(c, cx, gy, HL_HEATHER_PARTS[v], HIGH_HEATHER, sd, 3.0, 0.04)
+	var tone := {}
+	for i in HIGH_HEATHER.size():
+		var hc: Color = HIGH_HEATHER[i]
+		tone[(hc.r8 << 16) | (hc.g8 << 8) | hc.b8] = HIGH_BLOOM[i]
+	var pct: int = [45, 55, 38][v]
+	var src := c.duplicate() as Image
+	for y in range(0, gy - 7):
+		for x in c.get_width():
+			var pc := src.get_pixel(x, y)
+			if pc.a < 0.5:
+				continue
+			var k := (pc.r8 << 16) | (pc.g8 << 8) | pc.b8
+			if tone.has(k) and Px.hash3(x, y >> 1, sd + 9) % 100 < pct:
+				c.set_pixel(x, y, tone[k])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	var rx: float = [12.0, 7.5, 15.0][v]
+	t["sh"] = [rx, rx * 0.32, 2.0, 0.0]
+	return t
+
+const HL_JUNIPER_PARTS := [
+	[[-12.0, -3.0, 5.0, 0.2], [-5.0, -6.0, 6.0, 0.4], [4.0, -6.0, 6.0, 0.3], [12.0, -3.0, 5.0, -0.1],
+		[0.0, -3.0, 7.0, -0.3], [-17.0, -1.0, 3.5, -0.2], [17.0, -1.0, 3.5, -0.4]],
+	[[-5.0, -8.0, 5.5, 0.4], [4.0, -9.0, 5.5, 0.3], [0.0, -13.0, 5.0, 0.6], [-7.0, -3.0, 5.0, -0.2],
+		[7.0, -3.0, 5.0, -0.3], [0.0, -4.0, 7.0, -0.2]],
+]
+
+## Juniper: low, dense, blue-green needle mat (fine lobes, needle specks) with dusky blue berries (2x2,
+## lit top-left); variant 1 is a rounder bush with a snow dusting.
+static func _hl_juniper(v: int, sd: int) -> Dictionary:
+	var c := Px.img(50, 30)
+	var cx := 25.0
+	var gy := 24
+	_hl_shrub(c, cx, gy, HL_JUNIPER_PARTS[v], HIGH_JUNIPER, sd, 2.6, 0.07)
+	if v == 1:
+		_hl_dust(c, sd, gy - 9, cx + 3.0, 4)
+	var berries: Array = [[-13, -5], [-7, -9], [-2, -7], [5, -9], [9, -5], [14, -3], [-17, -2], [1, -3]] if v == 0 \
+		else [[-5, -11], [2, -14], [5, -9], [-2, -7], [-7, -5], [7, -4], [0, -3]]
+	for e in berries:
+		var bx: int = int(cx) + e[0]
+		var by: int = gy + e[1]
+		if c.get_pixel(bx, by).a < 0.5 or c.get_pixel(bx + 1, by + 1).a < 0.5:
+			continue
+		Px.put(c, bx, by, HIGH_BERRY[3]); Px.put(c, bx + 1, by, HIGH_BERRY[2])
+		Px.put(c, bx, by + 1, HIGH_BERRY[1]); Px.put(c, bx + 1, by + 1, HIGH_BERRY[0])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [20.0 if v == 0 else 11.0, 4.5 if v == 0 else 3.5, 2.0, 0.0]
+	return t
+
+## Krummholz specs: [height, lean right, flags [[height fraction, length]], skirt half-width].
+const HL_KRUMM := [
+	[34.0, 5.0, [[0.25, 9.0], [0.5, 12.0], [0.76, 13.0]], 15.0],
+	[22.0, 4.0, [[0.4, 10.0], [0.76, 11.0]], 19.0],
+	[44.0, 7.0, [[0.18, 7.0], [0.4, 11.0], [0.62, 13.0], [0.84, 12.0]], 13.0],
+]
+
+## Krummholz: a wind-bent stunted conifer (wind from the west). A gnarled trunk leans east, its needle
+## flags stream east only (the windward side is stripped), and a dense skirt mat hugs the ground under a
+## snow drift. Variant 2 carries a bleached dead leader.
+static func _hl_krummholz(v: int, sd: int) -> Dictionary:
+	var c := Px.img(64, 60)
+	var sp: Array = HL_KRUMM[v]
+	var ht: float = sp[0]
+	var lean: float = sp[1]
+	var mw: float = sp[3]
+	var cx := 24.0
+	var gy := 52
+	var top := gy - ht
+	var tx := func(y: float) -> float:
+		return cx + lean * pow(clampf(1.0 - (y - top) / ht, 0.0, 1.0), 1.6)
+	# trunk (bark: lit left edge, dark right edge), root flare
+	for y in range(int(top) - (5 if v == 2 else 1), gy + 1):
+		var u := clampf((y - top) / ht, 0.0, 1.0)
+		var hw := lerpf(0.7, 2.3, u)
+		var x0: float = tx.call(float(y)) - hw
+		var x1: float = tx.call(float(y)) + hw
+		for x in range(floori(x0), ceili(x1)):
+			var col: Color = P.BARK[1]
+			if x == floori(x0):
+				col = P.BARK[2]
+			elif x == ceili(x1) - 1:
+				col = P.BARK[0]
+			if v == 2 and y < top + 3:
+				col = P.BARK[3] if x == floori(x0) else P.BARK[2]
+			c.set_pixel(x, y, col)
+	if v == 2:   # dead leader: a bleached snag with one bare spur to the east
+		Px.put(c, int(cx + lean) + 1, int(top) - 3, P.BARK[3]); Px.put(c, int(cx + lean) + 2, int(top) - 4, P.BARK[2])
+		Px.put(c, int(cx + lean) + 3, int(top) - 4, P.BARK[2])
+	Px.rect(c, int(cx) - 3, gy, 7, 1, P.BARK[1]); Px.put(c, int(cx) - 3, gy, P.BARK[2])
+	# needle flags on their own layer: bottom first, each casting its shadow on the one below
+	var f := Px.img(64, 60)
+	var flags: Array = (sp[2] as Array).duplicate()
+	flags.reverse()
+	for i in flags.size():
+		var fl: Array = flags[i]
+		var yb: float = top + ht * float(fl[0]) + 2.0
+		var ln: float = fl[1]
+		var th := 4.0 + ln * 0.25
+		var fx: float = tx.call(yb) + ln * 0.45
+		Plants._tier(f, fx, yb - th, yb, ln * 0.55, HIGH_KRUMM, 0.3, sd + i, true)
+		Plants._tier(f, fx, yb - th, yb, ln * 0.55, HIGH_KRUMM, 0.3, sd + i, false)
+	# the windward side is stripped bare: keep a 2 px stub west of the trunk
+	for y in 60:
+		var cut: float = tx.call(float(y)) - 2.0
+		for x in range(0, maxi(ceili(cut), 0)):
+			f.set_pixel(x, y, CLEAR)
+	# the skirt mat (sheltered by snow, so it spreads both ways), shaded under the flags
+	var mat := Px.img(64, 60)
+	Plants._tier(mat, cx + mw * 0.3, gy - 7.0 - mw * 0.12, gy + 1.0, mw, HIGH_KRUMM, 0.0, sd + 20, false)
+	var fu := f.get_used_rect()
+	for y in range(0, 60):
+		for x in 64:
+			if mat.get_pixel(x, y).a > 0.5 and c.get_pixel(x, y).a < 0.5:
+				c.set_pixel(x, y, mat.get_pixel(x, y))
+	for y in range(fu.position.y, fu.end.y):
+		for x in range(fu.position.x, fu.end.x):
+			var fc := f.get_pixel(x, y)
+			if fc.a > 0.5:
+				c.set_pixel(x, y, fc)
+	_hl_dust(c, sd, gy - 3, cx + 2.0, 3)
+	# drift heaped against the windward foot
+	Px.ellipse(c, cx + mw * 0.15, gy + 0.5, mw * 0.75, 2.6, SNOW[2])
+	Px.ellipse(c, cx + mw * 0.05, gy - 0.4, mw * 0.6, 1.8, SNOW[3])
+	Px.rect(c, int(cx - mw * 0.4), gy - 1, 4, 1, SNOW[4])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 1)
+	t["sh"] = [mw * 1.05, mw * 0.32, mw * 0.45, 1.0]
+	return t
+
+## Alpine flowers: a low cushion with blooms. 0 gentian (blue trumpets), 1 moss campion (pink stars),
+## 2 saxifrage (yellow stars on a blue-green rosette mat).
+static func _hl_flowers(v: int, sd: int) -> Dictionary:
+	var c := Px.img(28, 20)
+	var cx := 14.0
+	var gy := 15
+	var ramp: Array = HIGH_JUNIPER if v == 2 else HIGH_KRUMM
+	var parts: Array = [[[-3.0, -3.0, 3.5, 0.3], [3.0, -2.0, 3.5, 0.0]], [[0.0, -3.0, 5.0, 0.3], [-5.0, -1.5, 3.0, 0.0]],
+		[[-4.0, -2.0, 3.0, 0.2], [2.0, -3.0, 3.5, 0.4], [6.0, -1.5, 2.5, 0.0]]][v]
+	_hl_shrub(c, cx, gy, parts, ramp, sd, 2.4, 0.05)
+	match v:
+		0:
+			for e in [[-6, -9], [-2, -10], [2, -9], [5, -7], [-1, -6]]:
+				var bx: int = int(cx) + e[0]
+				var by: int = gy + e[1]
+				Px.put(c, bx, by + 2, ramp[2]); Px.put(c, bx, by + 3, ramp[1])
+				Px.put(c, bx - 1, by, HIGH_GENTIAN[2]); Px.put(c, bx, by, HIGH_GENTIAN[2]); Px.put(c, bx + 1, by, HIGH_GENTIAN[1])
+				Px.put(c, bx, by + 1, HIGH_GENTIAN[1]); Px.put(c, bx + 1, by + 1, HIGH_GENTIAN[0])
+		1:
+			for e in [[-6, -4], [-3, -7], [1, -8], [4, -6], [-1, -4], [3, -3], [-4, -2]]:
+				var bx: int = int(cx) + e[0]
+				var by: int = gy + e[1]
+				if c.get_pixel(bx, by).a < 0.5:
+					continue
+				Px.put(c, bx, by, HIGH_BLOOM[4]); Px.put(c, bx + 1, by, HIGH_BLOOM[3]); Px.put(c, bx, by + 1, HIGH_BLOOM[2])
+		_:
+			for e in [[-5, -6], [-1, -4], [2, -7], [6, -4], [-3, -2], [8, -2]]:
+				var bx: int = int(cx) + e[0]
+				var by: int = gy + e[1]
+				Px.put(c, bx, by - 1, HIGH_SAXI[2]); Px.put(c, bx - 1, by, HIGH_SAXI[2]); Px.put(c, bx, by, HIGH_SAXI[1])
+				Px.put(c, bx + 1, by, HIGH_SAXI[1]); Px.put(c, bx, by + 1, HIGH_SAXI[0])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [8.0, 2.5, 1.0, 0.0]
+	return t
 
 ## The highlands panel (id "highlands"). {} = skipped.
 static func _highlands_panel() -> Dictionary:
