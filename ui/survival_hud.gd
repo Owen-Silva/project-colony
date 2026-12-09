@@ -30,7 +30,7 @@ const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
 " 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
 " 	+ "1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
 " 	+ "E build   Q empty hand   wheel: recent buildings   R tech   M map   B waypoint   Tab people   T or / console
-" 	+ "Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F5 zoom"
+" 	+ "Esc menu   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug   F4 ask the helper   F5 zoom"
 const HELP_SECONDS := 45.0
 
 func _ready() -> void:

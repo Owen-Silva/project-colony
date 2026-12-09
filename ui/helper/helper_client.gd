@@ -1,0 +1,183 @@
+extends RefCounted
+## Colony helper client: one JSON POST at a time to the helper proxy (contract: server/helper/API.md).
+## Never blocks a frame: HTTPClient in non-blocking mode (name lookup, connect, TLS and body all step forward
+## inside poll()), and the owner calls poll() once per frame while busy() (the panel does it from _process).
+## Tests drive poll() in a loop against a local fake endpoint.
+##
+## Sends exactly two things: the per-install id (random, kept in user://helper_id.cfg) and, for /v1/ask, the
+## question text. Headers: Content-Type, Accept, User-Agent "ProjectColony-helper". No save data, no game state.
+
+signal finished(result: Dictionary)
+
+const DEFAULT_URL := "https://colony-helper.atlasstudio.software"
+const ID_PATH := "user://helper_id.cfg"
+const TIMEOUT_S := 25.0          # whole request, from start() to the last body byte
+const MAX_BODY := 64 * 1024      # a longer response is cut off and reported as bad_response
+const QUESTION_MAX := 400        # API.md: 1-400 characters after trimming
+
+var base_url := DEFAULT_URL
+var id_path := ID_PATH
+
+var _http: HTTPClient = null
+var _host := ""
+var _port := 0
+var _tls := false
+var _path := ""
+var _payload := ""
+var _sent := false
+var _code := 0
+var _body := PackedByteArray()
+var _t0 := 0.0
+var _clock := 0.0                # seconds since start(), advanced by poll(delta)
+
+## Result handed to `finished` (and returned by poll() on the step that ends a request):
+##   {"path": String, "status": int (HTTP code, 0 = none), "ok": bool (2xx with "ok": true),
+##    "error": "" | "offline" | "timeout" | "bad_response" | <the server's "error" code>, "data": Dictionary}
+
+func busy() -> bool:
+	return _http != null
+
+## Starts POST <base_url><path> with `fields` + install_id as the JSON body. False if a request is already
+## running or the base URL can't be parsed (then `finished` fires with "offline" on the next poll).
+func start(path: String, fields: Dictionary = {}) -> bool:
+	if busy():
+		return false
+	var body := fields.duplicate()
+	body["install_id"] = install_id(id_path)
+	_payload = JSON.stringify(body)
+	_path = path
+	_sent = false
+	_code = 0
+	_body = PackedByteArray()
+	_clock = 0.0
+	_http = HTTPClient.new()
+	_http.blocking_mode_enabled = false
+	if not _parse_url(base_url):
+		_fail_later = "offline"
+		return true
+	var err := _http.connect_to_host(_host, _port, TLSOptions.client() if _tls else null)
+	if err != OK:
+		_fail_later = "offline"
+	return true
+
+var _fail_later := ""
+
+## One non-blocking step. Returns {} while running, else the result (also emitted as `finished`).
+func poll(delta: float = 0.0) -> Dictionary:
+	if _http == null:
+		return {}
+	_clock += delta
+	if _fail_later != "":
+		var why := _fail_later
+		_fail_later = ""
+		return _finish(why)
+	if _clock > TIMEOUT_S:
+		return _finish("timeout")
+	_http.poll()
+	var st := _http.get_status()
+	match st:
+		HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING, HTTPClient.STATUS_REQUESTING:
+			return {}
+		HTTPClient.STATUS_CANT_RESOLVE, HTTPClient.STATUS_CANT_CONNECT, HTTPClient.STATUS_CONNECTION_ERROR, \
+				HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			return _finish("offline" if not _sent or _code == 0 else "bad_response")
+		HTTPClient.STATUS_CONNECTED:
+			if not _sent:
+				var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json",
+					"User-Agent: ProjectColony-helper", "Connection: close"])
+				if _http.request(HTTPClient.METHOD_POST, _path, headers, _payload) != OK:
+					return _finish("offline")
+				_sent = true
+				return {}
+			if _http.has_response():
+				_code = _http.get_response_code()
+				return _finish("")
+			return {}
+		HTTPClient.STATUS_BODY:
+			_code = _http.get_response_code()
+			var chunk := _http.read_response_body_chunk()
+			if chunk.size() > 0:
+				_body.append_array(chunk)
+				if _body.size() > MAX_BODY:
+					return _finish("bad_response")
+			return {}
+		HTTPClient.STATUS_DISCONNECTED:
+			if _sent and _code != 0:
+				return _finish("")
+			return _finish("offline")
+	return {}
+
+## Stops any running request without a result (the panel closing never leaves a socket open).
+func cancel() -> void:
+	if _http != null:
+		_http.close()
+	_http = null
+	_fail_later = ""
+
+func _finish(why: String) -> Dictionary:
+	var res := {"path": _path, "status": _code, "ok": false, "error": why, "data": {}}
+	if why == "":
+		var parsed = JSON.parse_string(_body.get_string_from_utf8()) if _body.size() > 0 else null
+		if parsed is Dictionary:
+			res.data = parsed
+			res.ok = _code >= 200 and _code < 300 and bool(parsed.get("ok", false))
+			if not res.ok:
+				res.error = String(parsed.get("error", "bad_response"))
+		else:
+			res.error = "bad_response"
+	if _http != null:
+		_http.close()
+	_http = null
+	finished.emit(res)
+	return res
+
+func _parse_url(url: String) -> bool:
+	var u := url.strip_edges()
+	if u.begins_with("https://"):
+		_tls = true
+		u = u.substr(8)
+	elif u.begins_with("http://"):
+		_tls = false
+		u = u.substr(7)
+	else:
+		return false
+	var slash := u.find("/")
+	var prefix := ""
+	if slash >= 0:
+		prefix = u.substr(slash).rstrip("/")
+		u = u.substr(0, slash)
+	_port = 443 if _tls else 80
+	var colon := u.rfind(":")
+	if colon > 0:
+		_port = u.substr(colon + 1).to_int()
+		u = u.substr(0, colon)
+	_host = u
+	_path = prefix + _path
+	return _host != "" and _port > 0 and _port < 65536
+
+# --- Install id ----------------------------------------------------------------------------------
+
+## The random id for this game install (32 lowercase hex), made once and kept at `path`. It identifies
+## nothing but this copy of the game: no name, no account, no hardware data.
+static func install_id(path: String = ID_PATH) -> String:
+	var cf := ConfigFile.new()
+	if cf.load(path) == OK:
+		var v := String(cf.get_value("helper", "install_id", ""))
+		if valid_id(v):
+			return v
+	var id := Crypto.new().generate_random_bytes(16).hex_encode()
+	cf.set_value("helper", "install_id", id)
+	cf.save(path)
+	return id
+
+static func valid_id(v: String) -> bool:
+	if v.length() != 32:
+		return false
+	for c in v:
+		if not "0123456789abcdef".contains(c):
+			return false
+	return true
+
+## The question as it will be sent: trimmed and cut to QUESTION_MAX characters ("" = nothing to send).
+static func clean_question(q: String) -> String:
+	return q.strip_edges().substr(0, QUESTION_MAX).strip_edges()
