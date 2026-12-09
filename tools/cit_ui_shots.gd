@@ -7,10 +7,14 @@ extends SceneTree
 ## Stockpile, Priorities, People (two families), the full picker (E) and the Build mode dock; lane crew-work: the
 ## Works crew roster with 6 crew in mixed jobs, the Move picker and a crew member's world card. Prints
 ## "CITUI SHOT <png> <size>" per shot, "CITUI <facts>" lines (real state at the shot) and "CITUI SHOTS errors: N".
+## Lane pub-priv-menus: `-- --pp=on` / `--pp=off` shoots only the public / private marks in the menus, citizens on or
+## off: the picker (E) whole and zoomed, its tooltip on a family-built and a public kind, the Build dock whole and
+## zoomed, and a storage screen whole and zoomed (pp_* shots; zooms are 2x nearest crops).
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Inventory = preload("res://ui/inventory.gd")
 
 class Errs extends Logger:
 	var count := 0
@@ -27,6 +31,7 @@ var _t := 0.0
 var _step := 0
 var _ran := 0
 var _errs := Errs.new()
+var pp := ""                    # lane pub-priv-menus: "on" / "off" = only the marks shots, citizens on / off
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -35,8 +40,10 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
+		elif a.begins_with("--pp="):
+			pp = a.substr(5)
 	DirAccess.make_dir_recursive_absolute(out)
-	Sim.citizens_new_worlds = true
+	Sim.citizens_new_worlds = pp != "off"
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 
@@ -45,6 +52,19 @@ func _shot(name: String) -> void:
 	var p := out.path_join("citui_%s_%s.png" % [name, tag])
 	img.save_png(p)
 	print("CITUI SHOT %s %s" % [p, img.get_size()])
+
+## A 2x nearest crop of the frame (clipped to it), for reading chips and small words.
+func _crop(name: String, r: Rect2, zoom := 2) -> void:
+	var img: Image = root.get_texture().get_image()
+	var ri := Rect2i(r.grow(6)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	if ri.size.x <= 0 or ri.size.y <= 0:
+		print("CITUI crop %s empty (%s)" % [name, r])
+		return
+	var sub := img.get_region(ri)
+	sub.resize(ri.size.x * zoom, ri.size.y * zoom, Image.INTERPOLATE_NEAREST)
+	var p := out.path_join("citui_%s_%s.png" % [name, tag])
+	sub.save_png(p)
+	print("CITUI SHOT %s %s" % [p, sub.get_size()])
 
 func _fast(ticks: int) -> void:
 	for i in ticks:
@@ -66,7 +86,17 @@ func _gov():
 func _process(d: float) -> bool:
 	_t += d
 	var s = main.sim
-	if _step == 0 and _t > 3.0:
+	if _step == 0 and _t > 3.0 and pp != "":
+		_fast(1200)
+		_ran += 1
+		if _ran >= 6:
+			print("CITUI pp=%s citizens %s; families %d, day %d" % [pp, UiApi.on(s), UiApi.family_ids(s).size() if UiApi.on(s) else 0, int(s.day)])
+			main.open_picker()
+			_step = 100
+			_t = 0.0
+	elif _step >= 100:
+		return _pp_step(s)
+	elif _step == 0 and _t > 3.0:
 		if not UiApi.on(s):
 			print("CITUI SHOTS errors: %d (citizens are off in this world)" % (_errs.count + 1))
 			return true
@@ -216,6 +246,73 @@ func _process(d: float) -> bool:
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false
+
+## Lane pub-priv-menus: the --pp shots (see the header).
+func _pp_step(s) -> bool:
+	var inv = main.inventory
+	if _step == 100 and _t > 1.0:
+		_shot("pp_picker_" + pp)
+		var pr: Rect2 = inv.panel.get_global_rect()
+		_crop("pp_picker_zoom_" + pp, Rect2(pr.position, Vector2(pr.size.x * 0.5, pr.size.y * 0.45)))
+		print("CITUI pp picker: key %s, chips %d, note '%s'" % [inv._cit_key != null and inv._cit_key.visible,
+			inv._cit_tags.size(), inv._cit_note.text if inv._cit_note.visible else ""])
+		_pp_hover(inv, true)
+		_step = 101
+		_t = 0.0
+	elif _step == 101 and _t > 0.6:
+		_crop("pp_tip_family_" + pp, inv.tip.get_global_rect().merge(inv.tiles[_hov].get_global_rect()))
+		print("CITUI pp tip %s: '%s'" % [_hov, inv._tip_cit.text.replace("\n", " | ") if inv._tip_cit.visible else ""])
+		_pp_hover(inv, false)
+		_step = 102
+		_t = 0.0
+	elif _step == 102 and _t > 0.6:
+		_crop("pp_tip_public_" + pp, inv.tip.get_global_rect().merge(inv.tiles[_hov].get_global_rect()))
+		print("CITUI pp tip %s: '%s'" % [_hov, inv._tip_cit.text.replace("\n", " | ") if inv._tip_cit.visible else ""])
+		inv.close()
+		main.press_menu(main.menus.slot_of("build"))
+		_step = 103
+		_t = 0.0
+	elif _step == 103 and _t > 1.2:
+		_shot("pp_dock_" + pp)
+		var dock: Control = root.find_child("BuildDock", true, false)
+		if dock != null:
+			_crop("pp_dock_zoom_" + pp, dock.get_global_rect())
+			print("CITUI pp dock: key rows %d, chips %d" % [dock._cit_note.get_child_count(), dock._cit_tags.size()])
+		main.press_menu(main.menus.slot_of("build"))
+		var sid := 0
+		for b in s.colony.buildings:
+			if String(b.kind) in ["crate", "storage", "warehouse"] and bool(b.done if "done" in b else true):
+				sid = int(b.id)
+				break
+		main.open_storage(sid)
+		_step = 104
+		_t = 0.0
+	elif _step == 104 and _t > 1.0:
+		var sc = main.storage_screen
+		_shot("pp_storage_" + pp)
+		_crop("pp_storage_zoom_" + pp, (sc.panel as Control).get_global_rect())
+		var rows: Array = []
+		for r in 4:
+			var f := ""
+			if sc._cit_on:
+				f = "+fam " + (sc.fam_cells[r].get_node("Word") as Label).text
+			rows.append("%s %s %s" % [Defs.RES_IDS[r], (sc.store_count[r] as Label).text, f])
+		print("CITUI pp storage %d: %s (stock %s)" % [sc.storage_id, rows, Array(s.colony.stock).slice(0, 4)])
+		sc.close()
+		print("CITUI SHOTS errors: %d" % _errs.count)
+		return true
+	return false
+
+var _hov := ""
+## Hover the first unlocked picker tile families build (fam) or the first public one.
+func _pp_hover(inv, fam: bool) -> void:
+	for id in inv.tiles:
+		if Inventory.families_build(String(id)) == fam and not inv.is_locked(String(id)):
+			_hov = String(id)
+			inv._hover(_hov, inv.tiles[_hov])
+			return
+	_hov = String(inv.tiles.keys()[0])
+	inv._hover(_hov, inv.tiles[_hov])
 
 var _win := 0
 var _opened := false
