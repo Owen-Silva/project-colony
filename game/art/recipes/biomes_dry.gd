@@ -1518,8 +1518,25 @@ static func _badlands() -> Dictionary:
 
 # ---- BL FLORA, ROCKS, CROP (sub-lane bl-flora edits only between this line and its END line) ----
 
-static func _bl_flora(_s, _seed: int, _m: Dictionary) -> void:
+## Seeds seed + 3100 .. 3499: plants (juniper, sage, yucca) 3100-3299, rocks + crop 3300-3499.
+static func _bl_flora(s, seed: int, m: Dictionary) -> void:
+	_bl_fl_plants(s, seed, m)
+	_bl_fl_rocks(s, seed, m)
+
+## -- BL FL PLANTS: juniper, sage, yucca (seeds 3100-3299) --
+
+static func _bl_fl_plants(_s, _seed: int, _m: Dictionary) -> void:
 	pass
+
+## -- END BL FL PLANTS --
+## (spacer: keeps the two flora parts merging cleanly)
+
+## -- BL FL ROCKS + CROP: hoodoo, deposits, beans (seeds 3300-3499) --
+
+static func _bl_fl_rocks(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+## -- END BL FL ROCKS + CROP --
 
 # ---- END BL FLORA, ROCKS, CROP ----
 
