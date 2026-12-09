@@ -3320,9 +3320,100 @@ static func _hl_wind(v: int, sd: int) -> Image:
 			c.set_pixel(x, h - 1, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[1] if u < 0.6 else tiers[0]))
 	return c
 
-## The highlands panel (id "highlands"). {} = skipped.
+## The highlands panel (id "highlands"): a snow ridge with a cliff along the top, scree fans and granite
+## outcrops under it (iron up top, coal low on the right), a cirque tarn with a scree shore, a peat bog
+## below it, heather moor and alpine meadow, krummholz stands ("k": moor ground, dense stunted trees), late
+## snow patches, a potato plot, goats on the ledges and the meadow, a snow leopard stalking them. Wind gusts
+## and mist wisps blow through the "over" layer.
 static func _highlands_panel() -> Dictionary:
-	return {}
+	var hg := _highlands_grounds()
+	var g := {
+		".": hg[K_OPEN], "h": hg[K_FOREST], "k": hg[K_FOREST], "r": hg[K_ROCK], "s": hg[K_SHORE],
+		"~": hg[K_WATER], "^": hg[K_HIGH], "n": hg[K_ICE], "p": hg[K_SPARE],
+		"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
+	}
+	var m := Hub.grid(".")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var n := Px.noise(x, y, 7401, 4.0)
+			var dip := 3.0 * clampf((11.0 - x) / 7.0, 0.0, 1.0) + 2.0 * clampf((x - 25.0) / 5.0, 0.0, 1.0)
+			if y < 8 + int(n * 3.0) + int(dip):
+				Hub.put(m, x, y, "^")
+	for c in [[11.0, 20.5, 5.0, 3.5], [26.0, 19.0, 3.4, 2.4], [5.0, 28.5, 4.5, 3.0], [25.0, 30.5, 5.0, 3.0],
+			[15.0, 33.5, 4.5, 2.0], [3.0, 18.0, 2.5, 2.0], [17.5, 26.0, 2.5, 1.4]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], "h", 7402, 0.35, ".")
+	for c in [[6.0, 14.6, 4.0, 1.6], [24.0, 22.6, 2.2, 1.4], [6.5, 22.0, 1.8, 1.3], [27.5, 28.0, 2.4, 1.5],
+			[16.5, 30.0, 2.8, 1.6], [29.0, 16.0, 1.8, 1.4]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], "k", 7403, 0.3, ".h")
+	Hub.blob(m, 15.2, 11.2, 4.4, 1.8, "s", 7404, 0.35, ".hk")
+	for c in [[14.2, 10.9, 2.2, 1.1], [10.2, 16.4, 1.3, 0.9], [20.0, 24.8, 1.9, 1.2], [3.0, 24.0, 1.8, 1.2],
+			[28.0, 26.5, 1.6, 1.1]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], "r", 7405, 0.25, ".hks")
+	Hub.blob(m, 22.4, 13.6, 4.0, 2.9, "s", 7406, 0.2, ".hks")
+	Hub.blob(m, 22.4, 13.7, 3.0, 2.1, "~", 7407, 0.2, "s")
+	Hub.blob(m, 21.4, 20.0, 2.4, 1.5, "p", 7408, 0.3, ".h")
+	Hub.blob(m, 4.5, 32.0, 2.2, 1.4, "p", 7409, 0.3, ".h")
+	for c in [[4.0, 19.5, 1.6, 0.9], [28.5, 22.0, 1.5, 1.0], [17.5, 27.6, 1.4, 0.8]]:
+		Hub.blob(m, c[0], c[1], c[2], c[3], "n", 7410, 0.3, ".")
+	# hand-laid 2x view (cols 12..19, rows 14..21): moor and a krummholz stand, a granite ledge on the
+	# scree, the tarn's west corner, meadow, the peat bog's edge
+	Hub.stamp(m, 11, 13, [
+		"hhhhh.ss~~",
+		"hhhhh..s~~",
+		"hhhh...rs~",
+		"hhhh...rrs",
+		"hhh.......",
+		"hh........",
+		"h.......pp",
+		"hh.....ppp",
+		"hhh...hhpp",
+		"hhhh.hhhhh",
+	])
+	Hub.fill_rect(m, 9, 23, 12, 25, "F")
+	var o: Array = []
+	var w := "bio/highlands/"
+	Hub.scatter(m, "k", [w + "krummholz0", w + "krummholz1", w + "krummholz2", w + "krummholz0"], 0.85, 7411, o,
+		true)
+	Hub.scatter(m, "h", [w + "heather0", w + "heather1", w + "heather2", w + "heather0", w + "heather1",
+		w + "juniper0"], 0.6, 7412, o, true)
+	Hub.scatter(m, ".", [w + "flowers0", w + "flowers1", w + "flowers2", w + "juniper0", w + "juniper1",
+		w + "flowers0"], 0.14, 7413, o, true, Hub.VIEW_2X, 24)
+	Hub.scatter(m, "s", [w + "boulder0", w + "boulder1", w + "boulder1"], 0.18, 7414, o, false)
+	Hub.scatter(m, "r", [w + "boulder1"], 0.15, 7415, o, false)
+	Hub.scatter(m, "p", [w + "heather1", w + "heather2"], 0.25, 7416, o, true)
+	Hub.scatter(m, "^", [w + "boulder0", w + "boulder1"], 0.04, 7417, o, false)
+	for t in [["krummholz0", 12.5, 15.6], ["krummholz2", 13.9, 14.9], ["krummholz1", 12.9, 17.6],
+			["heather0", 14.4, 16.9], ["heather2", 13.1, 19.2], ["heather1", 12.8, 21.4], ["heather0", 14.4, 22.3],
+			["heather2", 17.3, 21.9], ["heather1", 18.6, 22.2], ["juniper0", 15.4, 17.5], ["juniper1", 17.4, 14.6],
+			["flowers0", 15.2, 19.8], ["flowers1", 17.2, 18.6], ["flowers2", 14.2, 20.6], ["flowers0", 16.4, 21.2]]:
+		o.append(Hub.obj(w + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
+	o.append(Hub.obj(w + "boulder0", 18.2, 17.3))
+	o.append(Hub.obj(w + "boulder1", 16.4, 14.2, true))
+	o.append(Hub.obj(w + "goat/idle", 18.5, 16.2, true))
+	o.append(Hub.obj(w + "goat/walk", 16.0, 19.6))
+	o.append(Hub.obj(w + "snow_leopard/walk", 13.6, 18.6))
+	# 1x view: iron on the outcrop under the ridge, coal low on the right, the potato plot, more goats, the
+	# leopard watching from a rock on the left
+	for i in 4:
+		o.append(Hub.obj(w + "iron/%d" % i, [13.2, 14.8, 13.6, 15.2][i], [10.9, 10.7, 12.0, 11.9][i]))
+		o.append(Hub.obj(w + "coal/%d" % i, [19.0, 20.6, 19.4, 21.0][i], [24.4, 24.2, 25.5, 25.4][i]))
+	for y in range(23, 26):
+		for x in range(9, 13):
+			var st := 0 if (x == 12 and y == 25) else 26 - y
+			o.append([w + "potato/%d" % st, x * Hub.TILE + 16, y * Hub.TILE + 16, false, false])
+	o.append(Hub.obj(w + "goat/idle", 17.2, 11.8, true))
+	o.append(Hub.obj(w + "goat/walk", 21.0, 17.2))
+	o.append(Hub.obj(w + "goat/idle", 24.6, 18.2, true))
+	o.append(Hub.obj(w + "snow_leopard/idle", 10.4, 16.2))
+	o.append(Hub.obj(w + "snow_leopard/walk", 6.0, 30.0, true))
+	# wind over the 1x view: gusts and mist wisps (alpha already stepped in the sprites)
+	var over: Array = []
+	for i in 18:
+		var h := Px.hash3(i, 3, 7420)
+		over.append([w + "wind%d" % ((h >> 4) % 4), 260 + h % 480, 300 + (h >> 9) % 540, 1.0])
+	return {"id": "highlands", "title": "Highlands", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": HIGH_TARN[3], "foam": HIGH_TARN[5], "mountain": "^", "cliff_top": SNOW[4],
+		"map": Hub.rows(m), "objects": o, "over": over}
 
 ## Highlands colours (v0 = cold upland moor). Foliage: heather (olive stems + purple bloom), juniper
 ## (blue-green), krummholz (6 tones, Plants._tier's ramp length). Ground: alpine meadow grass, heather-moor
