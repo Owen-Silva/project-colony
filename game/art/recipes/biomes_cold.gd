@@ -1524,7 +1524,7 @@ const SPRUCE := [Color("#111c28"), Color("#172d35"), Color("#1f4041"), Color("#2
 const LARCH := [Color("#28362a"), Color("#3e5232"), Color("#5c7438"), Color("#84983f"), Color("#b4bd5a"), Color("#dedd8a")]
 const BIRCH_LEAF := [Color("#22382c"), Color("#36573a"), Color("#55793f"), Color("#80a04a"), Color("#b6c96a")]
 const UNDER := [Color("#1a2a2a"), Color("#28423a"), Color("#3f5e40"), Color("#62804a"), Color("#93a85e")]
-const LITTER := [Color("#2a1c24"), Color("#43292a"), Color("#633b2e"), Color("#87553a"), Color("#a8784e")]
+const LITTER := [Color("#241a22"), Color("#3a2828"), Color("#563b30"), Color("#76543c"), Color("#987552")]
 const MOSS := [Color("#1f3130"), Color("#2e4a3a"), Color("#45663f"), Color("#668448"), Color("#93a75e")]
 const TAIGA_LICHEN := [Color("#6f8478"), Color("#9db0a0"), Color("#c9d6c0"), Color("#e8eedc")]
 const GRANITE := [Color("#2d2a3c"), Color("#4b4656"), Color("#6f6874"), Color("#988e94"), Color("#c4b8b6")]
@@ -1576,11 +1576,14 @@ static func _build_taiga_snow(s, seed: int) -> void:
 ## Elk (the Eurasian moose) cell: faces right, origin between the hooves, hoof row y 46.
 const ELK_CELL := Vector2i(60, 48)
 const ELK_ORIGIN := Vector2i(27, 46)
-## One palmate antler as offsets from its burr: a broad palm sweeping back, tines along the upper rim
-## and a forward brow tine.
-const ELK_PALM := [Vector2(0, 0), Vector2(-3, -1), Vector2(-7, -2), Vector2(-11, -5), Vector2(-8.5, -5.5),
-	Vector2(-9, -9), Vector2(-6, -7.5), Vector2(-5, -11), Vector2(-2.5, -8), Vector2(-0.5, -11.5),
-	Vector2(0.5, -7.5), Vector2(3, -9.5), Vector2(2.5, -5), Vector2(1.5, -1)]
+## One palmate antler as offsets from its burr: a broad shallow palm swept back over the neck, five
+## tines standing up off its upper rim, and a brow tine forking forward.
+const ELK_PALM := [Vector2(0, 0.5), Vector2(1.5, -1.5), Vector2(4.5, -4.5), Vector2(3.5, -5.2),
+	Vector2(1.0, -3.6), Vector2(0.2, -4.6), Vector2(0.8, -8.6), Vector2(-1.2, -8.6), Vector2(-2.0, -5.6),
+	Vector2(-3.2, -10.0), Vector2(-5.0, -10.0), Vector2(-5.4, -6.0), Vector2(-6.8, -10.4),
+	Vector2(-8.6, -10.4), Vector2(-8.8, -5.8), Vector2(-10.6, -9.4), Vector2(-12.2, -9.0), Vector2(-12.0, -5.2),
+	Vector2(-14.6, -7.0), Vector2(-15.6, -6.2), Vector2(-13.4, -3.2), Vector2(-9.0, -1.8),
+	Vector2(-4.0, -1.0), Vector2(-1.0, 1.0)]
 
 ## bio/taiga/elk/walk (10 fps) and idle (5 fps), 6 frames each, plus their ground shadows.
 static func _build_elk(s) -> void:
@@ -1610,25 +1613,31 @@ static func _elk_leg(L: Image, x: int, top: int, bot: int, far: bool, hind: bool
 	Px.rect(L, x, bot - 1, 2, 1, ELK[d - 1])
 	Px.rect(L, x, bot, 3, 1, ELK[0])
 
-## One palmate antler with its burr at (ax, ay): lit on its upper-left rim, dark on the lower-right,
-## the far antler a step darker.
+## One palmate antler with its burr at (ax, ay): a tan palm, lit on its upper-left rim, dark on the
+## lower-right, the tine tips bleached pale; the far antler a full step darker.
 static func _elk_antler(L: Image, ax: float, ay: float, near: bool) -> void:
 	var pts := PackedVector2Array()
 	for p in ELK_PALM:
 		pts.append(Vector2(ax, ay) + p)
-	var k := 0 if near else -1
-	Px.poly(L, pts, ANTLER[2 + k])
+	var fill: Color = ANTLER[1] if near else ANTLER[0]
+	var lit: Color = ANTLER[2] if near else ANTLER[1]
+	var tip: Color = ANTLER[3] if near else ANTLER[2]
+	var dark: Color = ANTLER[0] if near else ELK[1]
+	Px.poly(L, pts, fill)
 	var src := L.duplicate() as Image
 	var ur := src.get_used_rect()
 	for y in range(ur.position.y, ur.end.y):
 		for x in range(ur.position.x, ur.end.x):
 			if src.get_pixel(x, y).a < 0.5:
 				continue
-			if Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x, y - 1) < 0.5:
-				L.set_pixel(x, y, ANTLER[3 + k])
+			var open_up := Px.get_a(src, x, y - 1) < 0.5
+			if y <= roundi(ay) - 5 and (open_up or Px.get_a(src, x, y - 2) < 0.5):
+				L.set_pixel(x, y, tip)
+			elif open_up or Px.get_a(src, x - 1, y) < 0.5:
+				L.set_pixel(x, y, lit)
 			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5:
-				L.set_pixel(x, y, ANTLER[1 + k])
-	Px.rect(L, roundi(ax) - 1, roundi(ay) - 1, 2, 2, ANTLER[0])
+				L.set_pixel(x, y, dark)
+	Px.rect(L, roundi(ax) - 1, roundi(ay) - 1, 2, 2, ELK[1])
 
 ## Elk facing right (60x48, origin (27, 46)): high shoulder hump, short rump, long pale-stockinged legs,
 ## long drooping muzzle, throat bell, palmate antlers. walk: 6 frames (GAIT_*, 1.5x stride, 2 px lift);
@@ -1649,14 +1658,18 @@ static func _elk(f: int, walk: bool) -> Image:
 			dx = roundi((GAIT_ADX[f] if pa else GAIT_BDX[f]) * 1.5)
 			lift = (GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]) * 2
 		_elk_leg(far if i < 2 else near, lx[i] + dx, 27 + by, 46 - lift, i < 2, i % 2 == 0)
-	# body: rump, barrel, shoulder hump, chest, shaded as one form
+	# body: rump, barrel, shoulder hump, chest and the thick neck that carries the head low, one form
+	var hy := 22.0 + by + hb
+	var iy := roundi(hy)
 	var b := Px.img(ELK_CELL.x, ELK_CELL.y)
 	Px.ellipse(b, 14.0, 23.0 + by, 6.5, 6.5, ELK[2])
 	Px.ellipse(b, 23.0, 24.0 + by, 11.0, 6.5, ELK[2])
-	Px.ellipse(b, 32.0, 20.0 + by, 7.0, 7.5, ELK[2])
+	Px.ellipse(b, 31.5, 20.0 + by, 7.0, 7.5, ELK[2])
 	Px.ellipse(b, 35.0, 25.5 + by, 4.5, 5.0, ELK[2])
+	Px.poly(b, PackedVector2Array([Vector2(31, 13.0 + by), Vector2(37, 14.5 + by), Vector2(43, hy - 3.5),
+		Vector2(44, hy + 3.0), Vector2(39, 29.5 + by), Vector2(34, 29.5 + by)]), ELK[2])
 	Px.rect(b, 7, 19 + by, 2, 4, ELK[2])
-	Chars._shade_blob(b, 23.0, 19.5 + by, 18.0, 11.0, ELK, 1, 3, 0.4)
+	Chars._shade_blob(b, 25.0, 19.5 + by, 20.0, 11.0, ELK, 1, 3, 0.4)
 	var src := b.duplicate() as Image
 	var ur := src.get_used_rect()
 	for x in range(ur.position.x, ur.end.x):
@@ -1670,7 +1683,7 @@ static func _elk(f: int, walk: bool) -> Image:
 		var bot := top
 		while bot + 1 < ELK_CELL.y and src.get_pixel(x, bot + 1).a > 0.5:
 			bot += 1
-		if x >= 25 and x <= 38:   # shaggy dark mane along the hump, sunlit on its rising side
+		if x >= 25 and x <= 41:   # shaggy dark mane along hump and neck, sunlit on its rising side
 			b.set_pixel(x, top + 1, ELK[1])
 			b.set_pixel(x, top, ELK[4] if x < 31 else ELK[1])
 			if Px.hash3(x, 3, 11) % 2 == 0 and top > 0:
@@ -1680,41 +1693,51 @@ static func _elk(f: int, walk: bool) -> Image:
 		if x >= 16 and x <= 34:   # dark belly
 			b.set_pixel(x, bot, ELK[0])
 			b.set_pixel(x, bot - 1, ELK[1])
-	# head and neck: long face, overhanging nose, throat bell
+	# head hung low off the neck: long sloping face, overhanging grey muzzle, dark throat bell
 	var h := Px.img(ELK_CELL.x, ELK_CELL.y)
-	var hy := 19.0 + by + hb
-	var iy := roundi(hy)
-	Px.poly(h, PackedVector2Array([Vector2(33, 15 + by), Vector2(41, hy - 2.0), Vector2(44, hy + 4.0),
-		Vector2(39, 29 + by), Vector2(35, 29 + by)]), ELK[2])
-	Px.ellipse(h, 43.5, hy, 3.8, 3.4, ELK[2])
-	Px.poly(h, PackedVector2Array([Vector2(43, hy - 3.0), Vector2(49, hy - 0.5), Vector2(53.5, hy + 3.0),
-		Vector2(53.5, hy + 6.5), Vector2(47, hy + 6.5), Vector2(42, hy + 3.0)]), ELK[2])
-	Px.ellipse(h, 52.0, hy + 4.0, 2.4, 2.6, ELK[2])
-	Chars._shade_blob(h, 44.0, hy - 1.0, 11.0, 9.0, ELK, 1, 3, 0.45)
+	Px.ellipse(h, 44.5, hy, 3.8, 3.4, ELK[2])
+	Px.poly(h, PackedVector2Array([Vector2(43.5, hy - 3.2), Vector2(49, hy - 1.2), Vector2(54, hy + 2.0),
+		Vector2(55.8, hy + 4.8), Vector2(55.0, hy + 7.4), Vector2(48, hy + 6.6), Vector2(43, hy + 3.2)]), ELK[2])
+	Chars._shade_blob(h, 46.0, hy - 0.5, 11.0, 8.0, ELK, 1, 3, 0.45)
 	var hs := h.duplicate() as Image
-	for y in range(iy + 1, mini(iy + 8, ELK_CELL.y)):
-		for x in range(47, 56):
-			if hs.get_pixel(x, y).a > 0.5 and hs.get_pixel(x, y - 1).a > 0.5:
-				h.set_pixel(x, y, ELK[3] if y < iy + 4 else ELK[2])
-	Px.rect(h, 48, iy + 6, 5, 1, ELK[1])
-	Px.put(h, 53, iy + 4, P.INK_SOFT)
-	Px.put(h, 52, iy + 4, ELK[1])
-	Px.poly(h, PackedVector2Array([Vector2(42.5, hy + 4.0), Vector2(45.5, hy + 5.0), Vector2(44.5, hy + 10.0),
-		Vector2(43, hy + 11.0), Vector2(42, hy + 6.0)]), ELK[1])
-	Px.put(h, 43, iy + 9, ELK[2])
+	var hr := hs.get_used_rect()
+	for x in range(hr.position.x, hr.end.x):
+		var top := -1
+		for y in range(hr.position.y, hr.end.y):
+			if hs.get_pixel(x, y).a > 0.5:
+				top = y
+				break
+		if top < 0:
+			continue
+		if x >= 43 and x <= 52:   # sunlit forehead and nose ridge
+			h.set_pixel(x, top, ELK[4])
+			h.set_pixel(x, top + 1, ELK[3])
+		for y in range(top, hr.end.y):   # grey overhanging muzzle
+			if x >= 51 and y >= iy + 2 and hs.get_pixel(x, y).a > 0.5:
+				var edge := hs.get_pixel(x, y - 1).a < 0.5
+				var low := y + 1 >= hr.end.y or hs.get_pixel(x, y + 1).a < 0.5
+				h.set_pixel(x, y, ELK_PALE[1] if edge else (ELK[1] if low else ELK_PALE[0]))
+	Px.put(h, 54, iy + 5, P.INK_SOFT)
+	Px.put(h, 53, iy + 5, ELK[1])
+	Px.rect(h, 49, iy + 6, 3, 1, ELK[1])
+	Px.poly(h, PackedVector2Array([Vector2(42.5, hy + 3.5), Vector2(45.5, hy + 4.5), Vector2(44.8, hy + 10.0),
+		Vector2(43.2, hy + 11.0), Vector2(42, hy + 6.0)]), ELK[1])
+	Px.put(h, 43, iy + 5, ELK[2])
 	# ear laid back under the palm (flicks on idle frame 2); eye small and high (blinks on idle frame 4)
 	var fl := 1 if (not walk and f == 2) else 0
-	Px.poly(h, PackedVector2Array([Vector2(40.5, hy - 1.0), Vector2(37.0, hy - 5.0 - fl), Vector2(42.5, hy - 2.5)]), ELK[2])
+	Px.poly(h, PackedVector2Array([Vector2(41.5, hy - 1.0), Vector2(36.5, hy - 3.8 - fl), Vector2(37.2, hy - 4.8 - fl),
+		Vector2(42.5, hy - 2.8)]), ELK[2])
 	Px.put(h, 38, iy - 4 - fl, ELK[3])
-	Px.put(h, 39, iy - 3 - fl, ELK[3])
+	Px.put(h, 39, iy - 4 - fl, ELK[3])
 	var blink := not walk and f == 4
-	Px.put(h, 45, iy - 1, ELK[1] if blink else P.INK)
-	Px.put(h, 46, iy - 1, ELK[1] if blink else ELK[3])
-	# antlers: the far palm sits up and forward, behind the head
+	Px.put(h, 45, iy - 2, ELK[3])
+	Px.put(h, 46, iy - 1, ELK[1] if blink else P.INK)
+	Px.put(h, 47, iy - 1, ELK[1] if blink else ELK[3])
+	# antlers: the near palm swept back over the neck, the far one peeking up and forward behind the head
 	var fa := Px.img(ELK_CELL.x, ELK_CELL.y)
-	_elk_antler(fa, 45.5, hy - 4.0, false)
+	_elk_antler(fa, 46.0, hy - 4.5, false)
 	var na := Px.img(ELK_CELL.x, ELK_CELL.y)
-	_elk_antler(na, 42.5, hy - 3.0, true)
+	_elk_antler(na, 43.0, hy - 3.5, true)
 	Chars._layer_on(im, far, ELK[0])
 	Chars._layer_on(im, b, ELK[0])
 	Chars._layer_on(im, near, ELK[0])
@@ -1896,17 +1919,42 @@ static func _tg_crack(m: Image, x: int, y: int, h: int, n: int, dark: Color, lit
 		Terrain._wput(m, x + i, cy - 1, lit)
 		Terrain._wput(m, x + i, cy, dark)
 
-## Spruce forest floor: rust needle litter, feather-moss islands, fallen needles and cones.
+## Three-octave seamless value noise (16/8/4 px) for organic patch shapes on a 64 px tile.
+static func _tg_n3(seed: int) -> PackedFloat32Array:
+	var a := PackedFloat32Array()
+	a.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			a[y * 64 + x] = (Px.noise(x, y, seed, 16.0, 64) * 0.55 + Px.noise(x, y, seed + 1, 8.0, 64) * 0.3
+				+ Px.noise(x, y, seed + 2, 4.0, 64) * 0.15)
+	return a
+
+## Spruce forest floor: brown needle litter under raised feather-moss carpets (lit upper rim, dark lip
+## cast onto the needles below), fallen needles, cones and root hollows.
 static func _tg_litter(seed: int) -> Image:
 	var l := LITTER
 	var im := Terrain._base(seed, [l[1], l[2], l[2], l[3]], [0.24, 0.56, 0.84], 8.0)
+	var nv := _tg_n3(seed + 3)
+	var ms := PackedByteArray()
+	ms.resize(64 * 64)
+	for i in 64 * 64:
+		ms[i] = 1 if nv[i] > 0.55 else 0
 	for y in 64:
 		for x in 64:
-			var v := Px.noise(x, y, seed + 3, 16.0, 64)
-			if v > 0.64:
-				im.set_pixel(x, y, MOSS[2] if v > 0.7 and Px.noise(x, y, seed + 8, 4.0, 64) > 0.45 else MOSS[1])
-	# fallen needles: a lit dash over its own shadow pixel
+			var up := ms[posmod(y - 1, 64) * 64 + x] == 1
+			if ms[y * 64 + x] == 1:
+				var c: Color = MOSS[2] if Px.noise(x, y, seed + 7, 4.0, 64) > 0.56 else MOSS[1]
+				if not up:
+					c = MOSS[3]
+				elif ms[posmod(y + 1, 64) * 64 + x] == 0:
+					c = MOSS[0]
+				im.set_pixel(x, y, c)
+			elif up:
+				im.set_pixel(x, y, l[0])
+	# fallen needles on the bare litter: a lit dash over its own shadow pixel
 	Terrain._scatter(im, seed + 4, 4, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		if ms[posmod(y, 64) * 64 + posmod(x, 64)] == 1:
+			return
 		var d := 1 if h % 2 == 0 else -1
 		Terrain._wput(m, x, y, l[4]); Terrain._wput(m, x + d, y + 1, l[3]); Terrain._wput(m, x + d * 2, y + 2, l[0]))
 	# spruce cones (lit scale top-left, dark foot)
@@ -1938,31 +1986,35 @@ static func _tg_moss(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, LINGONBERRY[1]); Terrain._wput(m, x - 1, y + 1, g[3]))
 	return im
 
-## Patchy old snow over moss: each snow field has a lit upper lip, a blue shaded lower rim and casts a
-## 1 px moss shadow below it.
+## Old snow lying over dark moss: broad drifts with ragged edges, each lit along its upper lip, rounded
+## off by a blue shaded band at its lower rim, casting a 1 px shadow onto the moss pockets below.
 static func _tg_snowmoss(seed: int) -> Image:
 	var g := MOSS
-	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.2, 0.52, 0.86], 9.0)
+	var im := Terrain._base(seed, [g[0], g[1], g[1], g[2]], [0.2, 0.52, 0.86], 9.0)
+	var nv := _tg_n3(seed + 3)
 	var sn := PackedByteArray()
 	sn.resize(64 * 64)
-	for y in 64:
-		for x in 64:
-			var v := Px.noise(x, y, seed + 3, 16.0, 64) * 0.6 + Px.noise(x, y, seed + 4, 8.0, 64) * 0.4
-			sn[y * 64 + x] = 1 if v > 0.46 else 0
+	for i in 64 * 64:
+		sn[i] = 1 if nv[i] > 0.44 else 0
 	for y in 64:
 		for x in 64:
 			var here := sn[y * 64 + x] == 1
 			var up := sn[posmod(y - 1, 64) * 64 + x] == 1
 			var up2 := sn[posmod(y - 2, 64) * 64 + x] == 1
 			var dn := sn[posmod(y + 1, 64) * 64 + x] == 1
+			var dn2 := sn[posmod(y + 2, 64) * 64 + x] == 1
 			if here:
 				var c: Color = SNOW[3]
 				if not up:
 					c = SNOW[4]
 				elif not dn:
+					c = SNOW[1]
+				elif not dn2:
 					c = SNOW[2]
 				elif not up2 and x % 3 != 0:
 					c = SNOW[4]
+				elif nv[y * 64 + x] < 0.5 and (x + y) % 2 == 0:
+					c = SNOW[2]
 				im.set_pixel(x, y, c)
 			elif up:
 				im.set_pixel(x, y, g[0])
@@ -2016,12 +2068,14 @@ static func _tg_shore(seed: int) -> Image:
 static func _tg_bog(seed: int) -> Image:
 	var b := BOG
 	var im := Terrain._base(seed, [b[1], b[2], b[2], b[3]], [0.22, 0.52, 0.8], 8.0)
+	var nv := _tg_n3(seed + 3)
 	for y in 64:
 		for x in 64:
-			var v := Px.noise(x, y, seed + 3, 16.0, 64)
-			if v < 0.3:
-				var up := Px.noise(x, posmod(y - 1, 64), seed + 3, 16.0, 64) >= 0.3
-				im.set_pixel(x, y, LAKE[0] if up else (LAKE[1] if v > 0.2 else LAKE[2]))
+			var v := nv[y * 64 + x]
+			if v < 0.42:
+				var up := nv[posmod(y - 1, 64) * 64 + x] >= 0.42
+				var dn := nv[posmod(y + 1, 64) * 64 + x] >= 0.42
+				im.set_pixel(x, y, LAKE[0] if up else (LAKE[3] if dn else (LAKE[1] if v > 0.36 else LAKE[2])))
 	Terrain._scatter(im, seed + 4, 6, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
 		if m.get_pixel(posmod(x, 64), posmod(y, 64)).b > m.get_pixel(posmod(x, 64), posmod(y, 64)).r:
 			if h % 2 == 0:
@@ -2370,18 +2424,21 @@ static func _taiga_panel() -> Dictionary:
 	])
 	var o: Array = []
 	var tb := "bio/taiga/"
-	Hub.scatter(m, "f", [tb + "spruce0", tb + "spruce1", tb + "spruce0", tb + "spruce1", tb + "larch0",
-		tb + "spruce0", tb + "birch0"], 0.88, 5611, o, true)
-	Hub.scatter(m, "f", [tb + "spruce1", tb + "spruce0", tb + "larch1", tb + "birch1"], 0.4, 5612, o, true,
-		Hub.VIEW_2X, 12, 5)
+	# spruce-dominant: about one tree in seven is a larch or birch
+	var conifers: Array = []
+	for i in 11:
+		conifers.append(tb + ("spruce0" if i % 2 == 0 else "spruce1"))
+	Hub.scatter(m, "f", conifers + [tb + "larch0", tb + "birch0"], 0.88, 5611, o, true)
+	Hub.scatter(m, "f", [tb + "spruce1", tb + "spruce0", tb + "spruce1", tb + "spruce0", tb + "spruce1",
+		tb + "larch1"], 0.4, 5612, o, true, Hub.VIEW_2X, 12, 5)
 	Hub.scatter(m, ".", [tb + "blueberry", tb + "lingonberry", tb + "fern", tb + "fern"], 0.22, 5613, o, true,
 		Hub.VIEW_2X, 24)
-	Hub.scatter(m, ".", [tb + "birch0", tb + "birch1", tb + "larch1"], 0.07, 5614, o, true)
+	Hub.scatter(m, ".", [tb + "spruce1", tb + "birch0", tb + "spruce0", tb + "larch1"], 0.05, 5614, o, true)
 	Hub.scatter(m, ".", [tb + "stump", tb + "log"], 0.03, 5615, o, false)
 	Hub.scatter(m, "^", [tb + "spruce2"], 0.3, 5616, o, true)
 	Hub.scatter(m, "b", [tb + "lingonberry", tb + "blueberry", tb + "fern"], 0.3, 5617, o, true, Hub.VIEW_2X, 22)
 	for t in [["spruce0", 14.2, 14.3], ["spruce1", 18.6, 14.2], ["spruce1", 12.4, 16.4], ["spruce0", 13.3, 15.4],
-			["birch0", 14.7, 15.9], ["larch0", 16.3, 14.9], ["spruce0", 17.9, 15.3], ["spruce1", 19.3, 15.8],
+			["spruce1", 14.7, 15.9], ["larch0", 16.3, 14.9], ["spruce0", 17.9, 15.3], ["spruce1", 19.3, 15.8],
 			["birch1", 18.8, 16.9]]:
 		o.append(Hub.obj(tb + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
 	for t in [["blueberry", 13.2, 17.5], ["lingonberry", 14.8, 17.2], ["fern", 12.9, 19.0], ["fern", 18.9, 18.4],
