@@ -70,6 +70,17 @@ func test_citizens_answer_a_public_works(t) -> void:
 		s.step()
 		if crew_full_at < 0 and cit.crew_ids().size() >= CREW:
 			crew_full_at = s.tick
+		if s.tick % 600 == 0 and OS.get_environment("CIT_CREW_PROBE") == "1":
+			var pf := 0
+			for r in Defs.FOOD_EAT_ORDER:
+				pf += int(cit.pub[r])
+			print("CITANSA fill t=%d crew=%d pubfood=%d pay=%d evq=%s" % [s.tick, cit.crew_ids().size(), pf,
+				cit.gov.crew_pay, cit._evq])
+			if s.tick % 1800 == 0:
+				for h in cit.hh.ids():
+					var q: PackedStringArray = cit.hh.reasons[h]
+					for i in range(maxi(0, q.size() - 3), q.size()):
+						print("CITANSA   h%d st%d food%d: %s" % [h, cit.hh.plan_state[h], cit.hh.get_sat(h, DC.Tier.FOOD) / 100, q[i]])
 	print("CITANSA crew hired at tick %d, full at %d (%.1f game min)" % [hire_tick, crew_full_at,
 		float(crew_full_at - hire_tick) / (60 * Defs.TICK_RATE)])
 	t.check(crew_full_at >= 0 and crew_full_at - hire_tick <= FILL_LIMIT, "the %d places filled within 2 game minutes of the hire: %s ticks" % [
