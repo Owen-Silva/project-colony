@@ -828,7 +828,7 @@ static func _volcanic() -> Dictionary:
 	# production art (all outside the 2x view): ohia and ash shrubs, the wheat plot, ore, creatures, ashfall
 	Hub.scatter(m, "a", ["bio/volcanic/ohia/0", "bio/volcanic/ohia/1"], 0.07, 83, o, true)
 	Hub.scatter(m, "bk", ["bio/volcanic/ash_shrub/0", "bio/volcanic/ash_shrub/1"], 0.06, 84, o)
-	var plot := Rect2i(7 * 32, 26 * 32, 4 * 32, 2 * 32)
+	var plot := Rect2i(7 * 32 - 16, 26 * 32, 5 * 32, 3 * 32 + 8)
 	o = o.filter(func(e: Array) -> bool: return not plot.has_point(Vector2i(int(e[1]), int(e[2]) - 1)))
 	var stages := [[3, 3, 2, 1], [3, 2, 1, 0]]
 	for j in 2:
@@ -1052,6 +1052,7 @@ const VO_SPRING := [Color("#10262e"), Color("#163d45"), Color("#1f5a5c"), Color(
 const VO_SHRUB := [Color("#2e3530"), Color("#46514a"), Color("#66726a"), Color("#8f9a8e"), Color("#c2c8b6")]
 const VO_OHIA := [Color("#1e2e2a"), Color("#2c4436"), Color("#3f5e40"), Color("#5e7e4e"), Color("#8ea468")]
 const VO_TORT := [Color("#2a2026"), Color("#46363a"), Color("#665250"), Color("#8c7468")]
+const VO_SHELL := [Color("#231c14"), Color("#3b2f1f"), Color("#5a4728"), Color("#7d6535"), Color("#a68a4a")]
 const VO_IRON := [Color("#4a1e1a"), Color("#7e3422"), Color("#b45a2e"), Color("#e08a48")]
 const VO_COAL := [Color("#121116"), Color("#1e1d26"), Color("#2e2d3c"), Color("#4a4860"), Color("#8e8cac")]
 ## Ohia crown: wide and lumpy, wider than tall ([u, v, radius] x half width, as Plants._canopy).
@@ -1111,7 +1112,7 @@ static func _build_volcanic(s, seed: int) -> void:
 ## materials, not the land's mood.
 static func _volcanic_ramps() -> Dictionary:
 	return {
-		"fixed": [P.FIRE, CRUST, CHAR, SULFUR, OBSIDIAN, SALAMANDER, P.WHEAT, VO_TORT, VO_IRON, VO_COAL],
+		"fixed": [P.FIRE, CRUST, CHAR, SULFUR, OBSIDIAN, SALAMANDER, P.WHEAT, VO_TORT, VO_SHELL, VO_IRON, VO_COAL],
 		"foliage": [
 			{"name": "ohia green", "LEAF": P.LEAF, "SHRUB": VO_SHRUB, "OHIA": VO_OHIA},
 			{"name": "rust scrub", "LEAF": _hex("2a1c22 4a2a26 6e3e2a 985a34 c88a48"),
@@ -1314,6 +1315,16 @@ static func _vo_wheat(st: int, sd: int) -> Image:
 				Plants._stamp(im, bx - sw / 2, by - rows.size(), rows, pal)
 			else:
 				_vo_sheaf(im, bx, by, hs, st == 3)
+	if st >= 2:
+		# the gaps between bunches take the shaded stalk tone, so only the field's rim gets the outline
+		var gap: Color = P.WHEAT[0] if st == 3 else P.LEAF[1]
+		for x in 32:
+			var seen := false
+			for y in h - 1:
+				if im.get_pixel(x, y).a > 0.5:
+					seen = true
+				elif seen:
+					im.set_pixel(x, y, gap)
 	Plants._outline(im)
 	return im
 
@@ -1346,10 +1357,10 @@ static func _vo_sheaf(im: Image, x: int, by: int, hs: int, ripe: bool) -> void:
 			Px.put(im, x + cc, y, col)
 
 ## Ore deposit, 4 stages (full -> worked out), 32x32, origin (16, 16). Iron: basalt chunks studded with
-## rusty nodules. Coal: blue-black chunks split by a seam, with glassy glints.
+## rusty nodules. Coal: near-black chunks with glassy sparkles on their lit facets.
 static func _vo_ore(st: int, sd: int, coal: bool) -> Image:
 	var c := Px.img(32, 32)
-	var ramp: Array = VO_COAL if coal else BASALT
+	var ramp: Array = [VO_COAL[0], VO_COAL[0], VO_COAL[1], VO_COAL[2], VO_COAL[3]] if coal else BASALT
 	var chunks: Array = (VO_STAGES[st] as Array).duplicate()
 	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
 	for k in chunks.size():
@@ -1362,16 +1373,11 @@ static func _vo_ore(st: int, sd: int, coal: bool) -> Image:
 		_rock(L, cx, gy, rx, ry, sd + k * 7, ramp)
 		var cy := gy - ry * 0.8
 		if coal:
-			if rx > 3.0:
-				var sy := int(cy + ry * 0.2)
-				for x in range(int(cx - rx), int(cx + rx) + 1):
-					var wy := sy + (1 if (x / 3) % 2 == 1 else 0)
-					Px.tint(L, x, wy, VO_COAL[0])
-					Px.tint(L, x, wy - 1, VO_COAL[3])
-			for i in int(rx * ry * 0.1) + 1:
-				var gx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.65) * rx * 1.2)
-				var gz := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.65) * ry * 1.2)
-				Px.tint(L, gx, gz, P.WHITE if i == 0 and rx > 3.0 else VO_COAL[4])
+			# glassy sparkles on the lit facets (no seam: a dark slot beside a glint reads as an eye)
+			for y in 32:
+				for x in 32:
+					if L.get_pixel(x, y).is_equal_approx(VO_COAL[3]) and Px.rand01(x, y, sd + k) < 0.16:
+						L.set_pixel(x, y, VO_COAL[4])
 		else:
 			for i in int(rx * ry * 0.3) + 1:
 				var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
@@ -1384,9 +1390,9 @@ static func _vo_ore(st: int, sd: int, coal: bool) -> Image:
 	Chars._ink(c)
 	return c
 
-## Lava-field tortoise, 44x30, facing right, feet on y 27: a high basalt-dark dome shell (scute seams
-## with lit lips, ash dust on top) on elephantine grey-brown legs. Walk: diagonal leg pairs with a
-## slow bob. Idle: grazes (head dips, chews a green sprig, blinks).
+## Lava-field tortoise, 44x30, facing right, feet on y 27: a high olive-ochre dome of raised scutes (lit
+## centres, dark seams with lit lips, rims arched over neck and tail, ash dust on top) on elephantine
+## grey-brown legs. Walk: diagonal leg pairs with a slow bob. Idle: grazes (head dips, chews a green sprig, blinks).
 static func _vo_tortoise(f: int, walk: bool) -> Image:
 	var im := Px.img(44, 30)
 	var T := VO_TORT
@@ -1397,7 +1403,7 @@ static func _vo_tortoise(f: int, walk: bool) -> Image:
 	var bdx: int = [-2, -1, 1, 2, 1, -1][f] if walk else 0
 	var blift: int = [0, 1, 1, 0, 0, 0][f] if walk else 0
 	var hdip: int = [0, 0, -1, 0, 0, -1][f] if walk else [0, 1, 2, 2, 1, 0][f]
-	var top := gy - 6 + bob
+	var top := gy - 9 + bob
 	# legs [x, near, pair a]: pair a = near front + far back, pair b = far front + near back
 	var legs := [[13, false, true], [27, false, false], [9, true, false], [29, true, true]]
 	var L := Px.img(44, 30)
@@ -1410,14 +1416,15 @@ static func _vo_tortoise(f: int, walk: bool) -> Image:
 			var lift: int = alift if lg[2] else blift
 			var h := gy - lift - top
 			if near:
-				Px.rect(L, lx, top, 5, h, T[1])
+				Px.rect(L, lx, top, 6, h, T[1])
 				Px.rect(L, lx, top, 1, h - 1, T[2])
-				Px.rect(L, lx - 1, gy - lift, 7, 1, T[1])
-				Px.put(L, lx + 1, gy - lift, T[2])
+				Px.rect(L, lx + 5, top, 1, h, T[0])
+				Px.rect(L, lx - 1, gy - lift, 8, 1, T[1])
+				Px.put(L, lx, gy - lift, T[3])
 				Px.put(L, lx + 3, gy - lift, T[3])
-				Px.put(L, lx + 5, gy - lift, T[3])
-				Px.put(L, lx + 3, top + 2, T[0])
-				Px.put(L, lx + 2, top + 4, T[0])
+				Px.put(L, lx + 6, gy - lift, T[2])
+				Px.put(L, lx + 3, gy - 4 - lift, T[0])
+				Px.put(L, lx + 2, gy - 2 - lift, T[0])
 			else:
 				Px.rect(L, lx, top, 4, h, T[0])
 				Px.rect(L, lx, top + 1, 1, h - 2, T[1])
@@ -1448,41 +1455,52 @@ static func _vo_tortoise(f: int, walk: bool) -> Image:
 	if chew:
 		Px.put(L, 42, hy + 2, P.LEAF[3]); Px.put(L, 43, hy + 3, P.LEAF[2]); Px.put(L, 42, hy + 3, P.LEAF[2])
 	Chars._layer_on(im, L)
-	# the dome shell: shaded basalt, scute seams with lit lips, a marginal band, ash dust on top
+	# the dome shell: raised scutes (Voronoi plates: lit centres, dark seams, lit lips) lit from the top-left,
+	# the front and back rims arched up over the neck and tail, a notched marginal band, ash dust on top
 	L = Px.img(44, 30)
+	var S := VO_SHELL
 	var scx := 20.0
-	var scy := gy - 9.0 + bob
+	var scy := gy - 9.5 + bob
 	var rim := gy - 5 + bob
-	Px.ellipse(L, scx, scy, 13.5, 10.0, BASALT[2])
-	for y in range(rim + 1, 30):
-		for x in 44:
-			L.set_pixel(x, y, CLEAR)
-	Chars._shade_blob(L, scx - 1.0, scy - 1.0, 14.0, 10.0, BASALT, 1, 4, 0.3)
-	for y in range(0, rim - 1):
-		for x in 44:
-			if L.get_pixel(x, y).a < 0.5:
-				continue
-			var ux := (x + 0.5 - scx) / 8.5
-			var uy := (y + 0.5 - scy + 1.0) / 6.0
-			var e := ux * ux + uy * uy
-			var seam := y < scy and absf(e - 1.0) < 0.17
-			if e < 1.0 and (x == int(scx) - 4 or x == int(scx) + 4):
-				seam = true
-			if e > 1.0:
-				for sx in [-9.0, 0.0, 9.0]:
-					var lean: float = sx * 0.12 * (y - (scy - 3.0))
-					if absf(x + 0.5 - (scx + sx + lean)) < 0.6:
-						seam = true
-			if seam:
-				L.set_pixel(x, y, BASALT[0])
+	Px.ellipse(L, scx, scy, 13.5, 10.5, S[2])
+	var edge := PackedInt32Array()
+	edge.resize(44)
 	for x in 44:
-		if L.get_pixel(x, rim).a > 0.5:
-			L.set_pixel(x, rim, BASALT[0] if x % 4 == 1 else BASALT[1])
-		if L.get_pixel(x, rim - 1).a > 0.5:
-			L.set_pixel(x, rim - 1, BASALT[0] if x % 4 == 1 else BASALT[2])
-		if L.get_pixel(x, rim - 2).a > 0.5:
-			L.set_pixel(x, rim - 2, BASALT[0])
-	_vo_lips(L, BASALT)
+		var ex := rim - int(maxf(0.0, x - (scx + 6.0)) * 0.5) - int(maxf(0.0, (scx - 8.0) - x) * 0.35)
+		edge[x] = ex
+		for y in range(maxi(ex + 1, 0), 30):
+			L.set_pixel(x, y, CLEAR)
+	var plates := [[-6.5, -6.5], [0.5, -8.0], [7.5, -6.0], [-10.5, -1.0], [-3.5, -1.5], [3.5, -1.5], [10.0, -1.5]]
+	for y in 30:
+		for x in 44:
+			if L.get_pixel(x, y).a < 0.5 or y > edge[x] - 3:
+				continue
+			var d1 := 99.0
+			var d2 := 99.0
+			for pl: Array in plates:
+				var d := Vector2(x + 0.5 - scx - float(pl[0]), (y + 0.5 - scy - float(pl[1])) * 1.3).length()
+				if d < d1:
+					d2 = d1
+					d1 = d
+				elif d < d2:
+					d2 = d
+			var g := Vector2((x + 0.5 - scx + 4.0) / 13.0, (y + 0.5 - scy + 7.0) / 11.0).length()
+			var t := 3 if d1 < 2.3 else 2
+			if g > 1.0:
+				t -= 1
+			if d1 < 1.0 and g < 0.75:
+				t = 4
+			if d2 - d1 < 1.1:
+				t = 0
+			L.set_pixel(x, y, S[t])
+	for x in 44:
+		for k in 3:
+			var y: int = edge[x] - k
+			if y < 0 or L.get_pixel(x, y).a < 0.5:
+				continue
+			var c: Color = S[0] if k == 2 or x % 4 == 1 else (S[1] if k == 0 else S[2])
+			L.set_pixel(x, y, c)
+	_vo_lips(L, S)
 	_dust(L, 7, rim - 6)
 	Chars._layer_on(im, L)
 	Chars._ink(im)
