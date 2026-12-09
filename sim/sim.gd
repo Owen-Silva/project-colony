@@ -71,6 +71,7 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 var pack := {}
 
 var _queue: Array = []   # pending command dictionaries, in arrival order
+var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
 static var prof := PackedInt64Array([0, 0, 0, 0, 0, 0, 0])   # creatures.refresh, hero, clock + weather, creatures.step + army.tick,
 static var prof_cmd := ""     # colony.step, the rest (explore, civs, orders, families)]; prof_cmd: the slowest command ("type usec")
@@ -250,6 +251,13 @@ func _clear3(x: int, y: int) -> bool:
 # --- Commands -------------------------------------------------------------------
 
 func enqueue(cmd: Dictionary) -> void:
+	if net_out != null:          # lane lockstep: multiplayer; the command travels first and comes back via enqueue_net
+		net_out.call(cmd)
+		return
+	_queue.append(cmd)
+
+## Lane lockstep (net/lockstep.gd): a command every machine agreed on, for this tick, in the agreed order.
+func enqueue_net(cmd: Dictionary) -> void:
 	_queue.append(cmd)
 
 func pending_count() -> int:
