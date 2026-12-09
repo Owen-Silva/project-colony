@@ -10,6 +10,7 @@ extends SceneTree
 ## Lane pub-priv-menus: `-- --pp=on` / `--pp=off` shoots only the public / private marks in the menus, citizens on or
 ## off: the picker (E) whole and zoomed, its tooltip on a family-built and a public kind, the Build dock whole and
 ## zoomed, and a storage screen whole and zoomed (pp_* shots; zooms are 2x nearest crops).
+## Lane pub-priv-stock: then the Overview (Stock card zoomed) and the Trade screen (first four goods zoomed).
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -299,6 +300,33 @@ func _pp_step(s) -> bool:
 			rows.append("%s %s %s" % [Defs.RES_IDS[r], (sc.store_count[r] as Label).text, f])
 		print("CITUI pp storage %d: %s (stock %s)" % [sc.storage_id, rows, Array(s.colony.stock).slice(0, 4)])
 		sc.close()
+		main.overview.open(s)                # lane pub-priv-stock: the Overview's Stock card, then the Trade screen
+		_step = 105
+		_t = 0.0
+	elif _step == 105 and _t > 1.0:
+		var ov = main.overview
+		_shot("pp_overview_" + pp)
+		_crop("pp_overview_zoom_" + pp, (ov._stock_box as Control).get_global_rect())
+		var rows: Array = []
+		for r in 4:
+			var f := ""
+			if ov._cit_on:
+				f = "+fam " + (ov.fam_cells[r].get_node("Word") as Label).text
+			rows.append("%s %s %s" % [Defs.RES_IDS[r], (ov._stock[r] as Label).text, f])
+		print("CITUI pp overview: %s (stock %s)" % [rows, Array(s.colony.stock).slice(0, 4)])
+		ov.close()
+		main.trade_screen.open(s)
+		_step = 106
+		_t = 0.0
+	elif _step == 106 and _t > 1.0:
+		var ts = main.trade_screen
+		_shot("pp_trade_" + pp)
+		_crop("pp_trade_zoom_" + pp, (ts.levers[0].row as Control).get_global_rect().merge((ts.levers[3].row as Control).get_global_rect()))
+		var have: Array = []
+		for r in 4:
+			have.append("%s %s" % [Defs.RES_IDS[r], (ts.levers[r].have as Label).text])
+		print("CITUI pp trade: %s | tip '%s'" % [have, String((ts.levers[0].row as Control).tooltip_text).replace("\n", " | ")])
+		ts.close()
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false
