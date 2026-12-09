@@ -22,6 +22,8 @@ extends SceneTree
 ##              too); cit_jobs = the citizens' own job split (a.job) at the end, adopted side only; pop start->end.
 ## godot --headless --path . -s tools/cit_adopt_proof.gd -- [--seeds=1-3] [--diffs=1] [--build=30] [--minutes=30]
 ## --pop=N: ADOPTP rows (pop, beds, growth, hunger, meals, pregnancies) at every pop change and every N s.
+## --crew=N (lane cit-crew3): ADOPTX at every job / work building / crew change (adopted: with the family's newest
+## note), ADOPTL town log lines, ADOPTS public staffing + crew + plans every N s. All probes are read-only.
 ## --diffs: 0 = Peaceful, 1 = Chill, 2 = Hard. CPU-heavy: run through cloudtest (tools/cloud_cit_adopt_proof.sh).
 
 const TB = preload("res://tests/test_balance.gd")
@@ -174,10 +176,21 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	var side := "adopted" if adopt else "control"
 	var npop: int = c.agents.size()
 	var conc := int(opt.get("conc", 0))  # --conc=1: every daily conception check (families._try_conceive's gates)
+	var crewp := int(opt.get("crew", 0)) # --crew=N (lane cit-crew3): every job / work building / crew change (ADOPTX)
+	var jprev := {}                      # with the family's newest note, a state row every N s (ADOPTS); read-only
+	var logp := [""]
+	if crewp > 0:
+		for a in c.agents:
+			jprev[int(a.id)] = _jkey(c, a)
+		_crew_state(s, c, side, ids0)
 	while s.tick < end:
 		var cur0: int = s.families._cur
 		var acc0: int = s.families._acc
 		s.step()
+		if crewp > 0:
+			_crew_rows(s, c, side, jprev, logp)
+			if s.tick % (crewp * Defs.TICK_RATE) == 0:
+				_crew_state(s, c, side, ids0)
 		if conc > 0 and c.tick % 30 == 0 and not c.agents.is_empty():
 			var nd: int = (acc0 + c.agents.size() * 30 - int(s.families._acc)) / Defs.DAY_TICKS
 			for k in nd:
@@ -322,6 +335,68 @@ static func _conc_row(s, c, a: Dictionary, side: String) -> void:
 	print("ADOPTC %s t=%d id=%d hh=%d sh=%d %s beds=%d used=%d pend=%d fertile=%d roll=%d need<%d gate=%s" % [side, c.tick,
 		int(a.id), hh, hid, String(home.kind) if home != null else "-", beds, c._slots_used(hid) if hid != 0 else 0, pend,
 		fertile, roll, F.BIRTH_CHANCE * wb / 100, gate])
+
+## --crew (lane cit-crew3): one agent's job, job target, work building (kind / owner) and crew flag.
+static func _jkey(c, a: Dictionary) -> String:
+	var wb = c.building(int(a.b))
+	return "j%d:%d b%d@%s/o%d g%d" % [int(a.get("job", 0)), int(a.get("jt", 0)), int(a.b),
+		String(wb.kind) if wb != null else "-", int(wb.get("own", 0)) if wb != null else -1, int(a.get("gov", 0))]
+
+## --crew: ADOPTX = one agent whose _jkey changed this step (adopted: with its family's newest note; control: its
+## task); ADOPTL = a new town log line. Read-only.
+static func _crew_rows(s, c, side: String, jprev: Dictionary, logp: Array) -> void:
+	for a in c.agents:
+		var aid := int(a.id)
+		var k := _jkey(c, a)
+		var was := String(jprev.get(aid, "new"))
+		if k == was:
+			continue
+		jprev[aid] = k
+		var why := "task=%s hun=%d" % [String(a.task.get("k", "")), int(a.get("hun", 0))]
+		var hid := -1
+		if c.cit != null:
+			hid = c.cit.household_of(aid)
+			if hid > 0 and c.cit.hh.is_alive(hid):
+				var q: PackedStringArray = c.cit.hh.reasons[hid]
+				why = q[q.size() - 1] if q.size() > 0 else "-"
+		print("ADOPTX %s t=%d id=%d hh=%d ls=%d %s -> %s | %s" % [side, s.tick, aid, hid, int(a.get("ls", 0)), was, k, why])
+	if c.cit != null and not c.cit._log.is_empty() and c.cit._log[c.cit._log.size() - 1] != logp[0]:
+		logp[0] = c.cit._log[c.cit._log.size() - 1]
+		print("ADOPTL %s t=%d %s" % [side, s.tick, logp[0]])
+
+## --crew: ADOPTS = public staffing of the load's buildings, crew size / places / free / kept back, open public
+## sites, posts, public food, pay, and each family's plan. Read-only.
+static func _crew_state(s, c, side: String, ids0: Dictionary) -> void:
+	var st := _staffing(c, ids0)
+	var idle := 0
+	for a in c.agents:
+		if int(a.b) == 0 and int(a.get("ls", 0)) != 1:
+			idle += 1
+	if c.cit == null:
+		print("ADOPTS %s t=%d pubw=%d/%d nob=%d pop=%d" % [side, s.tick, st[2], st[3], idle, c.agents.size()])
+		return
+	var h = c.cit_host
+	var free := 0
+	for aid in c.cit.crew_ids():
+		var a = c.agent(int(aid))
+		if a != null and h._free_crew(a):
+			free += 1
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += int(c.cit.pub[r])
+	var plans: Array = []
+	for hid in c.cit.household_ids():
+		var hh = c.cit.hh
+		var n_crew := 0
+		for aid in hh.members[hid]:
+			if c.cit.crew_ids().has(int(aid)):
+				n_crew += 1
+		plans.append("%d:%s/%s/%d[%dm,%dc,f%d]" % [hid, hh.plan_kind[hid] if hh.plan_kind[hid] != "" else "-",
+			DC.PLAN_NAMES[hh.plan_state[hid]], int(hh.plan_site[hid]), hh.members[hid].size(), n_crew,
+			hh.get_sat(hid, DC.Tier.FOOD) / 100])
+	print("ADOPTS %s t=%d pubw=%d/%d nob=%d pop=%d crew=%d/%d free=%d keep=%d site_open=%s posts=%s held=%s pubfood=%d pay=%d plans=%s" % [
+		side, s.tick, st[2], st[3], idle, c.agents.size(), c.cit.crew_ids().size(), int(c.cit.gov.crew_slots), free,
+		h.staff_keep(), h._public_site_open(), str(h.posts), str(h.held), pf, int(c.cit.gov.crew_pay), " ".join(plans)])
 
 static func _dict_s(v: Dictionary) -> String:
 	var ds: Array = []
