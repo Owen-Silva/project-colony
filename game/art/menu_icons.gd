@@ -21,6 +21,9 @@ const Px = preload("res://game/art/px.gd")
 
 const N := 16
 const IDS := ["build", "command", "map", "people", "tech", "economy", "trade", "army", "more"]
+## Icons outside the default bar (a mod or world rule re-registers a slot with them). Not in sheet(); texture()
+## gives each its own cached 16x16 ImageTexture. lane cit-ui2: "government" = slot 6 in a citizens world.
+const EXTRA_IDS := ["government"]
 
 static var _sheet_tex: ImageTexture = null
 static var _atlas := {}
@@ -39,6 +42,7 @@ static func image(id: String) -> Image:
 		"trade": im = _trade()
 		"army": im = _army()
 		"more": im = _more()
+		"government": im = _government()
 		_: return Px.img(N, N)
 	_clip(im)
 	Px.outline(im, P.INK)
@@ -52,9 +56,12 @@ static func sheet() -> Image:
 
 static func texture(id: String) -> Texture2D:
 	var i := IDS.find(id)
-	if i < 0:
-		return null
 	if _atlas.has(id):
+		return _atlas[id]
+	if i < 0:
+		if not EXTRA_IDS.has(id):
+			return null
+		_atlas[id] = ImageTexture.create_from_image(image(id))
 		return _atlas[id]
 	if _sheet_tex == null:
 		_sheet_tex = ImageTexture.create_from_image(sheet())
@@ -287,6 +294,34 @@ static func _economy() -> Image:
 	Px.ellipse(face, 11.0, 10.5, 2.0, 2.0, P.BRASS[3])
 	Px.rect(face, 11, 9, 1, 3, P.BRASS[1])
 	_layer(im, face)
+	return im
+
+## Government (citizens worlds): a stone town hall: pediment with a brass seal, three columns on a dark
+## porch, two steps. The coin stack stays Economy's.
+static func _government() -> Image:
+	var im := Px.img(N, N)
+	var porch := Px.img(N, N)
+	Px.rect(porch, 3, 7, 10, 5, P.STONE[0])
+	_layer(im, porch)
+	var cols := Px.img(N, N)
+	for x0 in [3, 7, 11]:
+		Px.rect(cols, x0, 7, 2, 5, P.STONE[2])
+		Px.rect(cols, x0, 7, 1, 5, P.STONE[4])
+	_layer(im, cols)
+	var base := Px.img(N, N)
+	Px.rect(base, 2, 12, 12, 1, P.STONE[3])
+	Px.rect(base, 1, 13, 14, 1, P.STONE[2])
+	Px.rect(base, 1, 14, 14, 1, P.STONE[1])
+	_layer(im, base)
+	var top := Px.img(N, N)
+	Px.poly(top, _pts([1, 6, 8, 1.5, 15, 6]), P.STONE[3])
+	_shade(top, P.STONE, 2, 4)
+	Px.rect(top, 1, 6, 14, 1, P.STONE[2])
+	Px.rect(top, 2, 6, 12, 1, P.STONE[3])
+	_layer(im, top)
+	var seal := Px.img(N, N)
+	Px.shaded_ellipse(seal, 8.0, 4.4, 1.4, 1.2, P.BRASS, 1, 4)
+	_layer(im, seal)
 	return im
 
 ## Trade: a balance scale: wooden post and foot, metal beam, brass pans, brass knob.

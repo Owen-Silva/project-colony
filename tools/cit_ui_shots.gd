@@ -144,6 +144,48 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 11 and _t > 1.2:
 		_shot("10_build_dock")
-		print("CITUI SHOTS errors: %d" % _errs.count)
-		return true
+		main.press_menu(main.menus.slot_of("build"))       # build mode off: the plain world + HUD
+		_step = 12
+		_t = 0.0
+	elif _step == 12 and _t > 1.0:
+		# lane cit-ui2: the resource bar's citizens line (public / families stock, approval)
+		print("CITUI hud line: '%s'" % main.hud_colony.cit_label.text)
+		_shot("11_hud")
+		_win = 0
+		_step = 13
+		_t = 0.0
+	elif _step == 13:
+		# lane cit-ui2: a toast with each full-screen window open (it must sit in the strip under the window)
+		var wins := _windows()
+		if _win >= wins.size():
+			print("CITUI SHOTS errors: %d" % _errs.count)
+			return true
+		if _t > 0.0 and not _opened:
+			(wins[_win][1] as Callable).call()
+			main.hud.toast("3 buildings finished")
+			_opened = true
+		elif _opened and _t > 0.8:
+			var nm: String = wins[_win][0]
+			var tb: Control = main.hud.toast_box
+			print("CITUI toast %s: visible %s at %s, windows %s" % [nm, tb.visible, tb.get_global_rect(), main.hud.open_screen_rects()])
+			_shot("12_toast_" + nm)
+			wins[_win][2].close()
+			_opened = false
+			_win += 1
+			_t = 0.0
 	return false
+
+var _win := 0
+var _opened := false
+
+func _windows() -> Array:
+	var s = main.sim
+	return [
+		["gov", func(): main.cit_ui.gov.open(), main.cit_ui.gov],
+		["people", func(): main.cit_ui.people.open(), main.cit_ui.people],
+		["economy", func(): main.econ_screen.open(s), main.econ_screen],
+		["trade", func(): main.trade_screen.open(s), main.trade_screen],
+		["tech", func(): main.tech_screen.open(s), main.tech_screen],
+		["build", func(): main.inventory.open(s), main.inventory],
+		["overview", func(): main.overview.open(s), main.overview],
+	]
