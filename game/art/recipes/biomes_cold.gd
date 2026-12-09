@@ -868,6 +868,30 @@ const WOLF_GREY := [Color("#22202c"), Color("#3c3a48"), Color("#5e5c68"), Color(
 const WOLF_WHITE := [Color("#545a78"), Color("#8890aa"), Color("#bcc2d2"), Color("#e4e6ec"), Color("#faf8f4")]
 const WOLF_TAWNY := [Color("#2e2020"), Color("#54382c"), Color("#80583c"), Color("#a8804e"), Color("#d2ae78")]
 
+## Taiga variant-0 ramps (dark -> light). Foliage channel: SPRUCE, LARCH, BIRCH_LEAF, UNDER. Ground channel:
+## LITTER, MOSS, TAIGA_LICHEN, GRANITE, SHORE, BOG. Water channel: LAKE, TAIGA_ICE.
+const SPRUCE := [Color("#111c28"), Color("#172d35"), Color("#1f4041"), Color("#2c574c"), Color("#43725a"), Color("#77996c")]
+const LARCH := [Color("#28362a"), Color("#3e5232"), Color("#5c7438"), Color("#84983f"), Color("#b4bd5a"), Color("#dedd8a")]
+const BIRCH_LEAF := [Color("#22382c"), Color("#36573a"), Color("#55793f"), Color("#80a04a"), Color("#b6c96a")]
+const UNDER := [Color("#1a2a2a"), Color("#28423a"), Color("#3f5e40"), Color("#62804a"), Color("#93a85e")]
+const LITTER := [Color("#2a1c24"), Color("#43292a"), Color("#633b2e"), Color("#87553a"), Color("#a8784e")]
+const MOSS := [Color("#1f3130"), Color("#2e4a3a"), Color("#45663f"), Color("#668448"), Color("#93a75e")]
+const TAIGA_LICHEN := [Color("#6f8478"), Color("#9db0a0"), Color("#c9d6c0"), Color("#e8eedc")]
+const GRANITE := [Color("#2d2a3c"), Color("#4b4656"), Color("#6f6874"), Color("#988e94"), Color("#c4b8b6")]
+const SHORE := [Color("#3a3438"), Color("#5c534e"), Color("#82766a"), Color("#a89a86"), Color("#d0c4aa")]
+const BOG := [Color("#2a2228"), Color("#4a3234"), Color("#6e4a3a"), Color("#8c6a44"), Color("#a89a56")]
+const LAKE := [Color("#101a2c"), Color("#16283e"), Color("#1e3a52"), Color("#2c5468"), Color("#4d7a86"), Color("#8fb3b4")]
+const TAIGA_ICE := [Color("#4e6a96"), Color("#7c9cc4"), Color("#b4cce4"), Color("#e2f0f6")]
+## Fixed taiga colours (never recoloured): elk coat + pale legs, birch bark + its black marks, berries,
+## cut wood (log / stump end grain).
+const ELK := [Color("#1c1418"), Color("#33241f"), Color("#4e3627"), Color("#6e4e34"), Color("#94704a")]
+const ELK_PALE := [Color("#5a4c48"), Color("#8a7a6c"), Color("#b8a690"), Color("#ddcdb0")]
+const BIRCH_BARK := [Color("#8e8a9c"), Color("#bdb8c4"), Color("#e4e0e2"), Color("#faf6ee")]
+const BIRCH_MARK := [Color("#2b2530"), Color("#4a4250")]
+const BLUEBERRY := [Color("#1e2048"), Color("#34407a"), Color("#5a70b0"), Color("#a6bce0")]
+const LINGONBERRY := [Color("#5a1a2a"), Color("#9a2a34"), Color("#d4483e"), Color("#f6907a")]
+const WOOD := [Color("#5e3a30"), Color("#8c5e42"), Color("#b8875a"), Color("#dcb47c")]
+
 static func _build_taiga(s, seed: int) -> void:
 	pass
 
@@ -1018,8 +1042,48 @@ static func _taiga_panel() -> Dictionary:
 	return {}
 
 static func _taiga_ramps() -> Dictionary:
-	return {"fixed": _wolf_fixed(WOLF_GREY) + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
-		"foliage": [], "ground": [], "water": []}
+	return {
+		"fixed": [SNOW, ELK, ELK_PALE, ANTLER, BIRCH_BARK, BIRCH_MARK, BLUEBERRY, LINGONBERRY, WOOD] +
+			_wolf_fixed(WOLF_GREY) + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
+		"foliage": [
+			{"name": "boreal", "SPRUCE": SPRUCE, "LARCH": LARCH, "BIRCH_LEAF": BIRCH_LEAF, "UNDER": UNDER},
+			{"name": "autumn larch", "SPRUCE": _hex("141c24 1c2e30 27423c 365848 4d7052 82946a"),
+				"LARCH": _hex("3a2a1e 664020 9a6424 c89030 e8bc4a f8e08a"),
+				"BIRCH_LEAF": _hex("3c3020 6a5426 9c7e2c d0b03c f2dc6e"),
+				"UNDER": _hex("3a1a24 64242c 902e30 b84a36 d8784a")},
+			{"name": "frosted", "SPRUCE": _hex("1e2a3a 2c4250 42606a 62827e 8aa494 c4d4c8"),
+				"LARCH": _hex("3e4a4a 5a6c62 7c8e78 a4b096 ccd4ba eceedc"),
+				"BIRCH_LEAF": _hex("36464a 52665e 74887a 9eac98 d0d8c6"),
+				"UNDER": _hex("2c3440 44525a 627672 8a9a90 b8c4b8")},
+			{"name": "black spruce", "SPRUCE": _hex("0a1020 0e1a2c 142638 1a3646 264c52 466a64"),
+				"LARCH": _hex("1c2a26 2c4030 44583a 607444 86945a b4b880"),
+				"BIRCH_LEAF": _hex("18282a 263e34 3a583e 567448 7e9a5e"),
+				"UNDER": _hex("12202a 1c3234 2a4a3e 406248 668458")},
+		],
+		"ground": [
+			{"name": "boreal", "LITTER": LITTER, "MOSS": MOSS, "TAIGA_LICHEN": TAIGA_LICHEN, "GRANITE": GRANITE,
+				"SHORE": SHORE, "BOG": BOG},
+			{"name": "autumn", "LITTER": _hex("341c1c 582a22 86402a b0603a d0884e"),
+				"MOSS": _hex("2e2e24 4a4630 6e6438 948444 b8a85a"), "TAIGA_LICHEN": _hex("8a8470 b4ac90 d8d0b0 f0ead0"),
+				"GRANITE": _hex("30283a 52445a 786676 a08c94 c8b4b2"), "SHORE": _hex("3e3230 62504a 887260 ae9478 d4bc96"),
+				"BOG": _hex("361e24 5e2a30 8a3a36 a8543c c07a4a")},
+			{"name": "hoarfrost", "LITTER": _hex("3a3040 5a4a56 7c6870 a08c90 c4b4b4"),
+				"MOSS": _hex("2e3c48 465a60 64787a 8a9c98 b8c6c0"), "TAIGA_LICHEN": _hex("9aa8b4 bcc8d0 dce4ea f2f6f8"),
+				"GRANITE": _hex("343448 545468 7a7a8a a2a2ae cccad2"), "SHORE": _hex("403e4c 62606a 88868c aeacae d6d4d0"),
+				"BOG": _hex("3a3044 5a4858 7c6670 9c8888 bcacaa")},
+			{"name": "dark peat", "LITTER": _hex("1e1420 301e24 482a28 643c30 805640"),
+				"MOSS": _hex("14261e 1e3a28 2c5230 426e3a 64904a"), "TAIGA_LICHEN": _hex("506a5e 7a9484 a6bca8 ccdcc4"),
+				"GRANITE": _hex("222030 3a3446 5a5262 7e7484 a89ca4"), "SHORE": _hex("2a2628 463e3a 665a50 887a6a b0a088"),
+				"BOG": _hex("1e1a1e 342428 50362e 6c4e36 887040")},
+		],
+		"water": [
+			{"name": "dark lake", "LAKE": LAKE, "TAIGA_ICE": TAIGA_ICE},
+			{"name": "glacial teal", "LAKE": _hex("0c2430 103c48 16585e 207a74 38a08e 80d0be"),
+				"TAIGA_ICE": _hex("3e8094 6cb0bc a4dad8 dcf8f0")},
+			{"name": "tannin brown", "LAKE": _hex("1a1416 2a2020 3c2e28 544232 766446 a89a74"),
+				"TAIGA_ICE": _hex("6a6478 9690a0 c4c0c6 ece8e6")},
+		],
+	}
 
 # ==================================================================================================
 # HIGHLANDS production (sub-lane highlands: edit only between this banner and the STEPPE banner; the
