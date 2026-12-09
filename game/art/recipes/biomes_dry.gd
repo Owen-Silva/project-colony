@@ -839,8 +839,268 @@ static func _sv_build_ground(_s, _seed: int, _m: Dictionary) -> void:
 ## --- SV BLOCK: FLORA + ROCKS + CROP (baobab, marula bush, kopje boulders, iron/1, sorghum) ---------
 ## Seeds seed + 1100 .. 1499.
 
-static func _sv_build_flora(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _sv_build_flora(s, seed: int, m: Dictionary) -> void:
+	for v in 2:
+		var t := _sv_baobab(v, seed + 1100 + v)
+		_a(s, m, "bio/savanna/baobab/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		_a(s, m, "bio/savanna/baobab/%d.shadow" % v, sh["img"], sh["origin"])
+	var bb := _sv_bush(seed + 1110, true)
+	_a(s, m, "bio/savanna/bush/berries", bb["img"], bb["origin"])
+	var bp := _sv_bush(seed + 1110, false)
+	_a(s, m, "bio/savanna/bush/picked", bp["img"], bp["origin"])
+	for nm in ["bush/berries", "bush/picked"]:
+		var bsh := Plants._shadow_sprite(13.0, 5.0, 3.0, 0.0)
+		_a(s, m, "bio/savanna/%s.shadow" % nm, bsh["img"], bsh["origin"])
+	for v in 2:
+		var k := _sv_kopje(v, seed + 1120 + v * 10)
+		_a(s, m, "bio/savanna/boulder/%d" % v, k["img"], k["origin"])
+		var ksh := Plants._shadow_sprite(18.0, 5.5, 3.0, 0.0)
+		_a(s, m, "bio/savanna/boulder/%d.shadow" % v, ksh["img"], ksh["origin"])
+	var ir := _sv_iron(seed + 1140)
+	_a(s, m, "bio/savanna/deposit/iron/1", ir["img"], ir["origin"])
+	var ish := Plants._shadow_sprite(17.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/savanna/deposit/iron/1.shadow", ish["img"], ish["origin"])
+	var sy := _sv_sorghum_young(seed + 1150)
+	_a(s, m, "bio/savanna/sorghum/young", sy, Vector2i(16, sy.get_height() - 1))
+	var sr := _sv_sorghum_ripe(seed + 1151)
+	_a(s, m, "bio/savanna/sorghum/ripe", sr, Vector2i(16, sr.get_height() - 1))
+
+## Baobab: fat bottle trunk with vertical bark folds, short thick root-like limbs. v0 carries sparse
+## leaf clumps at the limb ends; v1 is the bare dry-season tree with twigs and hanging pods.
+static func _sv_baobab(v: int, sd: int) -> Dictionary:
+	var W := 96
+	var H := 100
+	var c := Px.img(W, H)
+	var cx := 48.0
+	var gy := 94
+	var top := 48 + v * 4
+	var B := BAOBAB
+	var limbs := Px.img(W, H)
+	var tips: Array[Vector2] = []
+	var leafy: Array[bool] = []
+	var n := 6 - v
+	for i in n:
+		var u := (i + 0.5) / n * 2.0 - 1.0
+		var jx := (Px.rand01(sd, i, 1) - 0.5) * 6.0
+		var jy := (Px.rand01(sd, i, 2) - 0.5) * 5.0
+		var a := Vector2(cx + u * 5.0, top + 2.0)
+		var b := Vector2(cx + u * 26.0 + jx, top - 14.0 - (1.0 - absf(u)) * 12.0 + jy)
+		var k := Vector2(lerpf(a.x, b.x, 0.6), lerpf(a.y, b.y, 0.45))
+		_tube(limbs, a, k, b, 3.4, 1.6, B[2])
+		tips.append(b)
+		leafy.append(true)
+		var mid := a.lerp(k, 0.55).lerp(k.lerp(b, 0.55), 0.55)
+		var side := -1.0 if u < 0.0 else 1.0
+		var r := Px.rand01(sd, i, 3)
+		var f := mid + Vector2(side * (5.0 + r * 3.0), -6.0 - r * 3.0)
+		_tube(limbs, mid, mid.lerp(f, 0.5) + Vector2(side * 1.0, 0.0), f, 1.6, 1.0, B[2])
+		tips.append(f)
+		leafy.append(i % 2 == 0)
+	Px.edge_light(limbs, B[3], B[1])
+	var T := Px.img(W, H)
+	Px.paste(T, limbs, 0, 0)
+	for y in range(top, gy + 1):
+		var t := float(y - top) / float(gy - top)
+		var hw := 7.0 + 7.0 * sin(t * PI * 0.62) + (Px.noise(1.5, float(y), sd, 5.0) - 0.5) * 1.6
+		if gy - y < 4:
+			hw += float(4 - (gy - y)) * 0.8
+		for x in range(floori(cx - hw) - 1, ceili(cx + hw) + 1):
+			var u := (x + 0.5 - cx) / hw
+			if absf(u) > 1.0:
+				continue
+			var tone := 3 if u < -0.35 else (2 if u < 0.25 else (1 if u < 0.7 else 0))
+			var fold := fposmod(6.0 * asin(clampf(u, -1.0, 1.0)) + Px.noise(float(x), float(y), sd + 7, 6.0) * 1.2, 3.0)
+			if fold < 0.5:
+				tone -= 1
+			if y < top + 4:
+				tone -= 1
+			if tone == 3 and u > -0.8 and u < -0.45 and Px.rand01(x, y, sd + 9) < 0.14:
+				tone = 4
+			elif tone >= 2 and Px.rand01(x, y, sd + 9) < 0.03:
+				tone = 4
+			T.set_pixel(x, y, B[clampi(tone, 0, 4)])
+	Ch._layer_on(c, T, B[0])
+	if v == 0:
+		var Lf := Px.img(W, H)
+		for i in tips.size():
+			if not leafy[i]:
+				continue
+			var p: Vector2 = tips[i]
+			var rx := 5.5 + Px.rand01(sd, i, 5) * 2.0
+			var ry := 3.8 + Px.rand01(sd, i, 6) * 1.5
+			Plants._clump(Lf, p.x, p.y, rx + 1.0, ry + 1.0, ACACIA_LEAF, 0.0, sd + i, ACACIA_LEAF[1], true, 4.0)
+			Plants._clump(Lf, p.x, p.y, rx, ry, ACACIA_LEAF, 0.2, sd + i, CLEAR, false, 4.0)
+			Plants._clump(Lf, p.x - 1.5, p.y - 2.0, rx * 0.55, ry * 0.55, ACACIA_HI, 0.4, sd + i + 20, CLEAR, true, 3.0, 0.0)
+		Ch._layer_on(c, Lf, ACACIA_LEAF[0])
+	else:
+		var Tw := Px.img(W, H)
+		for i in tips.size():
+			var p: Vector2 = tips[i]
+			for j in 3:
+				var ang := -PI / 2.0 + (j - 1) * 0.6 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
+				var ln := 4.0 + Px.rand01(sd, i, 20 + j) * 3.0
+				Ch._seg(Tw, p, p + Vector2(cos(ang), sin(ang)) * ln, B[1])
+			if i % 2 == 0:
+				var px := roundi(p.x) + (1 if i % 4 == 0 else -1)
+				var py := roundi(p.y) + 1
+				var sl := 2 + Px.hash3(sd, i, 30) % 3
+				for yy in sl:
+					Px.put(Tw, px, py + yy, B[1])
+				var pt := py + sl
+				Px.put(Tw, px, pt, B[4]); Px.put(Tw, px + 1, pt, B[3])
+				Px.put(Tw, px, pt + 1, B[3]); Px.put(Tw, px + 1, pt + 1, B[2])
+				Px.put(Tw, px, pt + 2, B[3]); Px.put(Tw, px + 1, pt + 2, B[2])
+				Px.put(Tw, px, pt + 3, B[2]); Px.put(Tw, px + 1, pt + 3, B[1])
+		Ch._layer_on(c, Tw, B[0])
+	var out := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	out["sh"] = [24.0 - 2.0 * v, 7.0, 5.0]
+	return out
+
+## Marula: a copy of Plants._bush in ACACIA_LEAF, lifted onto a short bark stub, with yellow MARULA
+## fruit (or the picked marks).
+static func _sv_bush(sd: int, fruit: bool) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 30
+	var L := ACACIA_LEAF
+	var lift := 4.0
+	Px.rect(c, int(cx) - 1, gy - 7, 3, 8, P.BARK[2])
+	Px.rect(c, int(cx) - 1, gy - 7, 1, 8, P.BARK[3])
+	Px.rect(c, int(cx) + 1, gy - 7, 1, 8, P.BARK[1])
+	Px.put(c, int(cx) - 2, gy, P.BARK[2])
+	Px.put(c, int(cx) + 2, gy, P.BARK[1])
+	var parts := [[-6.0, -10.0, 6.5, 0.35], [6.0, -11.0, 6.5, 0.3], [0.0, -14.0, 6.5, 0.55],
+		[-8.0, -5.0, 5.5, -0.25], [8.5, -5.0, 5.5, -0.45], [0.5, -6.0, 7.5, -0.15]]
+	for i in parts.size():
+		var p: Array = parts[i]
+		var px: float = cx + p[0]
+		var py: float = gy + p[1] - lift
+		var pr: float = p[2]
+		Plants._clump(c, px, py, pr + 1.0, pr * 0.85 + 1.0, L, 0.0, sd + i, L[1], true, 4.0)
+		Plants._clump(c, px, py, pr, pr * 0.85, L, p[3], sd + i, CLEAR, false, 4.0)
+		var a := -2.3
+		Plants._clump(c, px + cos(a) * pr * 0.4 + 1.0, py + sin(a) * pr * 0.4 + 1.0, 2.6, 2.2, L, 0.0, sd, L[2], true, 4.0)
+		Plants._clump(c, px + cos(a) * pr * 0.4, py + sin(a) * pr * 0.4, 2.6, 2.2, L, p[3] + 1.2, sd + i, CLEAR, false, 4.0, 0.0)
+	var spots := [[-8, -12], [3, -16], [6, -9], [-3, -6], [9, -4], [-10, -4], [2, -11]]
+	for i in spots.size():
+		var bx: int = int(cx) + spots[i][0]
+		var by: int = gy + spots[i][1] - int(lift)
+		if fruit:
+			_sv_fruit(c, bx, by)
+			_sv_fruit(c, bx + 2, by + 1)
+			if i % 2 == 0:
+				_sv_fruit(c, bx, by + 2)
+		else:
+			c.set_pixel(bx + 1, by + 1, L[0])
+			c.set_pixel(bx + 2, by + 2, L[1])
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## One 2x2 marula fruit (as Plants._berry): pale lit corner, deep corner, leaf shade below.
+static func _sv_fruit(im: Image, x: int, y: int) -> void:
+	Px.put(im, x, y, MARULA[3])
+	Px.put(im, x + 1, y, MARULA[2])
+	Px.put(im, x, y + 1, MARULA[2])
+	Px.put(im, x + 1, y + 1, MARULA[1])
+	Px.tint(im, x + 1, y + 2, ACACIA_LEAF[0])
+
+## Granite kopje: rounded faceted boulders stacked into a little tor, dry grass tufts at the foot.
+const SV_TUFT_S := ["h.h", "lml", "dmm"]
+const SV_TUFT_L := [".h..h", "hl.lm", "lmlmm", "dmmmd"]
+
+static func _sv_kopje(v: int, sd: int) -> Dictionary:
+	var c := Px.img(56, 44)
+	var cx := 28.0
+	var gy := 38
+	var G := GRANITE
+	if v == 0:
+		_frock(c, cx + 10.0, gy, 8.0, 6.0, sd + 1, G)
+		_frock(c, cx - 4.0, gy, 13.0, 9.5, sd, G)
+		_frock(c, cx - 1.0, gy - 15, 7.0, 6.0, sd + 2, G)
+		_frock(c, cx + 14.0, gy, 4.0, 3.0, sd + 3, G)
+	else:
+		_frock(c, cx + 6.0, gy, 9.0, 14.0, sd + 1, G)
+		_frock(c, cx - 5.0, gy, 10.0, 10.0, sd, G)
+		_frock(c, cx - 16.0, gy, 4.5, 3.5, sd + 2, G)
+		_frock(c, cx + 16.0, gy, 5.0, 4.0, sd + 3, G)
+	var SG := SAVANNA_GRASS
+	var pal := {"h": SG[4], "l": SG[3], "m": SG[2], "d": SG[1]}
+	var tufts: Array = [[-16, 1], [3, 0], [17, 1]] if v == 0 else [[-11, 1], [1, 0], [11, 0]]
+	for tf in tufts:
+		var rows: Array = SV_TUFT_L if int(tf[1]) == 1 else SV_TUFT_S
+		var tw: int = (rows[0] as String).length()
+		Plants._stamp(c, int(cx) + int(tf[0]) - tw / 2, gy - rows.size(), rows, pal)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Iron outcrop, the sibling of deposit/iron/0: big rock on the right, a vein of ore across it.
+static func _sv_iron(sd: int) -> Dictionary:
+	var c := Px.img(48, 32)
+	var cx := 24.0
+	var gy := 27
+	_frock(c, cx - 9.0, gy, 7.0, 5.0, sd + 50, IRONSTONE)
+	_frock(c, cx + 3.0, gy - 1, 11.0, 7.5, sd, IRONSTONE)
+	_frock(c, cx + 13.5, gy, 4.0, 3.0, sd + 60, IRONSTONE)
+	var ore := [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]]
+	for i in 9:
+		Px.tint(c, int(cx) - 3 + i, gy - 6 - i / 3, ore[0])
+	var spots := [[-11, -6], [-1, -12], [5, -8], [8, -12], [-4, -5], [12, -4]]
+	for sp in spots:
+		var x := int(cx) + int(sp[0])
+		var y := gy + int(sp[1])
+		Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
+		Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
+		Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
+	Px.tint(c, int(cx), gy - 12, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Sorghum: broad arching sprouts (young); tall stalks with red-brown seed heads (ripe).
+## Same layout as the wheat crop: 4 rows x 5 plants, 8 px pitch, odd rows offset 4.
+const SV_SG_L := ["..H..", "H.L..", ".LS.M", "..SMM", ".MS..", "..S.."]
+const SV_SG_S := [".H..", "HL.M", ".SM.", ".S.."]
+const SV_HEAD := [".3.", "332", "322", "321", "221", ".1."]
+
+static func _sv_sorghum_young(sd: int) -> Image:
+	var im := Px.img(32, 34)
+	var lf := SORGHUM_LEAF
+	var pal := {"H": lf[3], "L": lf[2], "M": lf[1], "S": lf[2]}
+	for row in 4:
+		var by := 9 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var bx := off + k * 8 - 4
+			var big := Px.hash3(sd, row, k % 4) % 3 != 0
+			var rows: Array = SV_SG_L if big else SV_SG_S
+			var sw: int = (rows[0] as String).length()
+			Plants._stamp(im, bx - sw / 2, by - rows.size(), rows, pal)
+	Plants._outline(im)
+	return im
+
+static func _sv_sorghum_ripe(sd: int) -> Image:
+	var im := Px.img(32, 44)
+	for row in 4:
+		var by := 18 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			_sv_sorghum_stalk(im, off + k * 8 - 4, by, Px.hash3(sd, row, k % 4))
+	Plants._outline(im)
+	return im
+
+## One sorghum plant in an 8 px cell: a 2 px stalk (lit left), two arching leaves, a dense
+## 3 x 6 seed head lit from the top-left, a dark foot.
+static func _sv_sorghum_stalk(im: Image, x: int, by: int, hs: int) -> void:
+	var lf := SORGHUM_LEAF
+	var t := by - 16 - (hs & 1)
+	for y in range(t + 5, by + 1):
+		Px.put(im, x + 3, y, lf[2])
+		Px.put(im, x + 4, y, lf[1])
+	Px.put(im, x + 2, by - 5, lf[2]); Px.put(im, x + 1, by - 6, lf[3]); Px.put(im, x, by - 5, lf[2])
+	Px.put(im, x + 5, by - 9, lf[1]); Px.put(im, x + 6, by - 10, lf[2]); Px.put(im, x + 7, by - 9, lf[1])
+	for r in SV_HEAD.size():
+		var row: String = SV_HEAD[r]
+		for i in row.length():
+			if row[i] != ".":
+				Px.put(im, x + 2 + i, t + r, SORGHUM_HEAD[int(row[i])])
+	Px.put(im, x + 3, by, lf[0]); Px.put(im, x + 4, by, lf[0])
 
 ## --- END SV BLOCK: FLORA + ROCKS + CROP ------------------------------------------------------------
 ## (keep this spacer so the blocks merge cleanly)
