@@ -1026,11 +1026,32 @@ const VO_OHIA := [Color("#1e2e2a"), Color("#2c4436"), Color("#3f5e40"), Color("#
 const VO_TORT := [Color("#2a2026"), Color("#46363a"), Color("#665250"), Color("#8c7468")]
 const VO_IRON := [Color("#4a1e1a"), Color("#7e3422"), Color("#b45a2e"), Color("#e08a48")]
 const VO_COAL := [Color("#121116"), Color("#1e1d26"), Color("#2e2d3c"), Color("#4a4860"), Color("#8e8cac")]
+## Ohia crown: wide and lumpy, wider than tall ([u, v, radius] x half width, as Plants._canopy).
+const VO_OHIA_LAYOUT := [[0.0, -0.62, 0.34], [-0.48, -0.42, 0.36], [0.5, -0.38, 0.35], [-0.8, 0.12, 0.3],
+	[0.82, 0.16, 0.29], [-0.3, 0.2, 0.4], [0.32, 0.26, 0.38]]
+## Deposit stages, full -> worked out: [cx, ground y, rx, ry] per chunk (32x32, origin (16, 16)).
+const VO_STAGES := [
+	[[16.0, 24.0, 8.0, 7.5], [7.5, 26.0, 4.0, 3.5], [24.5, 26.0, 4.5, 4.0], [20.0, 28.0, 3.0, 2.5]],
+	[[16.0, 24.0, 7.5, 6.5], [7.5, 26.0, 4.0, 3.5], [24.5, 26.0, 4.0, 3.5]],
+	[[15.0, 25.0, 6.0, 5.0], [22.5, 27.0, 3.5, 3.0]],
+	[[11.0, 27.0, 2.5, 2.0], [16.0, 26.0, 3.0, 2.5], [21.0, 27.5, 2.5, 2.0], [18.0, 29.0, 1.8, 1.5]],
+]
+const VO_SPROUT := ["H.L", ".M."]
 
 ## Production volcanic art added on top of the locked sample (seed offsets 300-399).
 static func _build_volcanic(s, seed: int) -> void:
 	s.add_ground("volcanic_blacksand", _vo_blacksand(seed + 300))
 	s.add_ground("volcanic_spring", _vo_spring(seed + 301))
+	for v in 2:
+		var oh := _vo_ohia(v, seed + 302 + v)
+		_add(s, "bio/volcanic/ohia/%d" % v, oh)
+		var sh := _vo_shrub(v, seed + 304 + v)
+		_add(s, "bio/volcanic/ash_shrub/%d" % v, sh)
+	for st in 4:
+		var w := _vo_wheat(st, seed + 306)
+		s.add("bio/volcanic/wheat/%d" % st, w, Vector2i(16, w.get_height() - 1))
+		s.add("bio/volcanic/iron/%d" % st, _vo_ore(st, seed + 310, false), Vector2i(16, 16))
+		s.add("bio/volcanic/coal/%d" % st, _vo_ore(st, seed + 311, true), Vector2i(16, 16))
 
 ## Variant 0 of every channel is the sample's own colours, so pal 0 = the approved look.
 ## Lava stays fixed: P.FIRE and CRUST paint the lava ground, vents, cracks, fire-lilies, salamander
@@ -1122,6 +1143,195 @@ static func _vo_spring(seed: int) -> Image:
 		if h % 2 == 0:
 			Terrain._wput(m, x + 1, y, SULFUR[1]))
 	return im
+
+## Plants._trunk paints P.BARK; volcanic wood is charcoal-dark (CHAR, same four tones).
+static func _vo_rebark(c: Image) -> void:
+	for y in c.get_height():
+		for x in c.get_width():
+			var p := c.get_pixel(x, y)
+			if p.a < 0.5:
+				continue
+			for i in 4:
+				if p.is_equal_approx(P.BARK[i]):
+					c.set_pixel(x, y, CHAR[i])
+					break
+
+## Ohia lehua, the first tree to root in new lava: a gnarled charcoal trunk under a wide, lumpy
+## grey-green crown dotted with red pom-pom blossoms.
+static func _vo_ohia(v: int, sd: int) -> Dictionary:
+	var c := Px.img(100, 110)
+	var r := Px.rng(sd, v)
+	var hw := 25.0 + r.randf_range(-1.0, 1.5) - v * 2.5
+	var hh := hw * 0.72
+	var cx := 50.0
+	var cy := 10.0 + hh
+	var gy := int(cy + hh + 18.0)
+	var lean := r.randf_range(-3.0, 3.0)
+	Plants._trunk(c, cx, int(cy), gy, 6.0, 11.0, lean, sd, int(cy + hh * 0.8) + 3)
+	_vo_rebark(c)
+	# two gnarled limbs forking out of the trunk into the crown (seen through its gaps)
+	for sg: int in [-1, 1]:
+		var bx := int(cx + lean * 0.3)
+		var by := int(cy + hh * 0.85)
+		var ex := bx + sg * int(hw * (0.5 if v == 0 else 0.4))
+		var ey := int(cy + hh * 0.15)
+		var kx := (bx + ex) / 2 - sg * 2
+		var ky := (by + ey) / 2
+		Px.line(c, bx, by, kx, ky, CHAR[1], 2)
+		Px.line(c, kx, ky, ex, ey, CHAR[1], 2)
+		Px.line(c, bx - 1, by, kx - 1, ky, CHAR[2])
+		Px.line(c, kx - 1, ky, ex - 1, ey, CHAR[2])
+	var hi := [VO_OHIA[2], VO_OHIA[3], VO_OHIA[4], VO_OHIA[4]]
+	var clumps: Array = Plants._canopy(c, VO_OHIA_LAYOUT, cx + lean, cy, hw, hh, VO_OHIA, r, sd, 1.1, -1.1, v == 1, hi)
+	for i in clumps.size():
+		var k: Array = clumps[i]
+		var kv: float = k[3]
+		if kv > 0.3:
+			continue
+		var kr: float = k[2]
+		for j in 1 + Px.hash3(sd, i, 21) % 2:
+			var a := -2.8 + Px.rand01(sd, i, j + 30) * 2.4
+			var d := kr * (0.42 + 0.3 * Px.rand01(sd, j, i + 30))
+			_vo_pompom(c, roundi(float(k[0]) + cos(a) * d), roundi(float(k[1]) + sin(a) * d))
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 0.75, hw * 0.28, hw * 0.25, 1.0]
+	return t
+
+## One lehua blossom: a red plus, lit top-left, shaded bottom-right (painted inside the crown only).
+static func _vo_pompom(c: Image, x: int, y: int) -> void:
+	Px.tint(c, x, y - 1, P.FIRE[2])
+	Px.tint(c, x - 1, y, P.FIRE[1]); Px.tint(c, x, y, P.FIRE[1]); Px.tint(c, x + 1, y, SALAMANDER[2])
+	Px.tint(c, x, y + 1, SALAMANDER[1])
+
+## Ash-grey scrub: a low dusty shrub, dead charcoal twigs poking through, ash settled on its top.
+static func _vo_shrub(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 30
+	var ramp := VO_SHRUB
+	var parts: Array = [[-6.0, -10.0, 6.5, 0.35], [6.0, -11.0, 6.5, 0.3], [0.0, -14.0, 6.5, 0.55],
+		[-8.0, -5.0, 5.5, -0.25], [8.5, -5.0, 5.5, -0.45], [0.5, -6.0, 7.5, -0.15]]
+	if v == 1:
+		parts = [[-9.0, -8.0, 6.0, 0.3], [2.0, -11.0, 6.5, 0.45], [10.0, -6.0, 5.0, -0.2],
+			[-4.0, -4.5, 6.5, -0.2], [5.0, -4.0, 6.0, -0.4]]
+	for i in parts.size():
+		var p: Array = parts[i]
+		var px: float = cx + p[0]
+		var py: float = gy + p[1]
+		var pr: float = p[2]
+		var pb: float = p[3]
+		Plants._clump(c, px, py, pr + 1.0, pr * 0.85 + 1.0, ramp, 0.0, sd + i, ramp[1], true, 4.0)
+		Plants._clump(c, px, py, pr, pr * 0.85, ramp, pb, sd + i, CLEAR, false, 4.0)
+		if pb > 0.0:
+			var mx := px + cos(-2.3) * pr * 0.4
+			var my := py + sin(-2.3) * pr * 0.4
+			Plants._clump(c, mx + 1.0, my + 1.0, 2.8, 2.4, ramp, 0.0, sd, ramp[2], true, 4.0)
+			Plants._clump(c, mx, my, 2.8, 2.4, ramp, pb + 1.2, sd + i + 9, CLEAR, false, 4.0, 0.0)
+	# dead twigs poking out of the top
+	for i in 3:
+		var tx := int(cx) - 7 + i * 6 + Px.hash3(sd, i, 3) % 3
+		var ty := gy - 14 - Px.hash3(sd, i, 4) % 4
+		var lx := -1 if i == 0 else (1 if i == 2 else 0)
+		Px.line(c, tx, ty, tx + lx * 3, ty - 6, CHAR[2])
+		Px.put(c, tx + lx * 3, ty - 7, CHAR[3])
+	_dust(c, sd, gy - 4)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [12.0, 4.0, 3.0, 0.0]
+	return t
+
+## Ash-field wheat, 4 stages (sown, young, green ears, ripe): 4 rows x 5 plants on an 8 px pitch, odd
+## rows offset 4, 32 px wide, origin (16, h - 1); the edge plants are halves so plots join up.
+static func _vo_wheat(st: int, sd: int) -> Image:
+	var h: int = [30, 34, 36, 38][st]
+	var im := Px.img(32, h)
+	var pal := {"H": P.LEAF[4], "L": P.LEAF[3], "M": P.LEAF[2], "S": P.LEAF[2]}
+	for row in 4:
+		var by := h - 25 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var bx := off + k * 8 - 4
+			var hs := Px.hash3(sd, row, k % 4)
+			if st <= 1:
+				# a hoed mound of dark soil under each plant
+				for x in range(bx - 2, bx + 3):
+					Px.put(im, x, by, SCORCH[3] if x == bx - 1 else SCORCH[1])
+			if st == 0:
+				Plants._stamp(im, bx - 1, by - 2, VO_SPROUT, pal)
+			elif st == 1:
+				var rows: Array = Plants.SPROUT_L if hs % 3 != 0 else Plants.SPROUT_S
+				var sw: int = (rows[0] as String).length()
+				Plants._stamp(im, bx - sw / 2, by - rows.size(), rows, pal)
+			else:
+				_vo_sheaf(im, bx, by, hs, st == 3)
+	Plants._outline(im)
+	return im
+
+## One wheat bunch in an 8 px cell: three 2 px ears over a bundled stalk. Green (stage 2): upright green
+## ears just turning gold at the tips. Ripe (stage 3): heavy gold ears nodding right, each with an awn.
+static func _vo_sheaf(im: Image, x: int, by: int, hs: int, ripe: bool) -> void:
+	var lit: Color = P.WHEAT[3] if ripe else P.LEAF[4]
+	var mid: Color = P.WHEAT[2] if ripe else P.LEAF[3]
+	var dk: Color = P.WHEAT[1] if ripe else P.LEAF[2]
+	var tops := [by - 10 - (hs & 1), by - 12, by - 10 - ((hs >> 1) & 1)]
+	for e in 3:
+		var ex: int = x + e * 3
+		var et: int = tops[e] + (0 if ripe else 1)
+		for r in 5:
+			var nod := 1 if ripe and r < 2 else 0
+			Px.put(im, ex + nod, et + r, lit if r < 4 else mid)
+			Px.put(im, ex + 1 + nod, et + r, mid if r < 3 else dk)
+		if ripe:
+			Px.put(im, ex + 2, et - 1, P.WHEAT[3])
+		else:
+			Px.put(im, ex, et - 1, P.WHEAT[2])
+	var s1: Color = P.WHEAT[2] if ripe else P.LEAF[3]
+	var s0: Color = P.WHEAT[1] if ripe else P.LEAF[2]
+	var foot: Color = P.WHEAT[0] if ripe else P.LEAF[1]
+	for y in range(by - 6, by + 1):
+		for cc in range(1, 7):
+			var col: Color = s1 if (cc == 1 or cc == 3) else s0
+			if y == by or cc == 6:
+				col = foot
+			Px.put(im, x + cc, y, col)
+
+## Ore deposit, 4 stages (full -> worked out), 32x32, origin (16, 16). Iron: basalt chunks studded with
+## rusty nodules. Coal: blue-black chunks split by a seam, with glassy glints.
+static func _vo_ore(st: int, sd: int, coal: bool) -> Image:
+	var c := Px.img(32, 32)
+	var ramp: Array = VO_COAL if coal else BASALT
+	var chunks: Array = (VO_STAGES[st] as Array).duplicate()
+	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
+	for k in chunks.size():
+		var ch: Array = chunks[k]
+		var cx: float = ch[0]
+		var gy: float = ch[1]
+		var rx: float = ch[2]
+		var ry: float = ch[3]
+		var L := Px.img(32, 32)
+		_rock(L, cx, gy, rx, ry, sd + k * 7, ramp)
+		var cy := gy - ry * 0.8
+		if coal:
+			if rx > 3.0:
+				var sy := int(cy + ry * 0.2)
+				for x in range(int(cx - rx), int(cx + rx) + 1):
+					var wy := sy + (1 if (x / 3) % 2 == 1 else 0)
+					Px.tint(L, x, wy, VO_COAL[0])
+					Px.tint(L, x, wy - 1, VO_COAL[3])
+			for i in int(rx * ry * 0.1) + 1:
+				var gx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.65) * rx * 1.2)
+				var gz := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.65) * ry * 1.2)
+				Px.tint(L, gx, gz, P.WHITE if i == 0 and rx > 3.0 else VO_COAL[4])
+		else:
+			for i in int(rx * ry * 0.3) + 1:
+				var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
+				var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.4)
+				var tone := 1 + Px.hash3(k, i, sd + 5) % 3
+				Px.tint(L, nx, ny, VO_IRON[tone])
+				Px.tint(L, nx + 1, ny, VO_IRON[tone - 1])
+				Px.tint(L, nx, ny + 1, VO_IRON[0])
+		Chars._layer_on(c, L, ramp[0])
+	Chars._ink(c)
+	return c
 
 # ---------------------------------------------------------------------------------- end of VOLCANIC
 
