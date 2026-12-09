@@ -15,7 +15,7 @@ const Hub = preload("res://game/art/recipes/biomes_sample.gd")
 const CLEAR := Color(0, 0, 0, 0)
 
 # --- New ramps (a later lane moves these into palette.gd) -----------------------------------------
-const SNOW := [Color("#4d5a8e"), Color("#7b8ec2"), Color("#b0c3e3"), Color("#dfe9f3"), Color("#f8f6ef")]
+const SNOW := [Color("#4b578e"), Color("#7689c4"), Color("#a8bce4"), Color("#d5e3f4"), Color("#f6f6f0")]
 const TUNDRA_GRASS := [Color("#2c3a40"), Color("#4b5c4a"), Color("#74824f"), Color("#a3a661"), Color("#d2c98a")]
 const TUNDRA_LEAF := [Color("#1b2f37"), Color("#2a4c45"), Color("#45704e"), Color("#73985a"), Color("#b0c47c")]
 const LICHEN := [Color("#7a3f2e"), Color("#b8663a"), Color("#e09a4a"), Color("#f4cf7a")]
@@ -30,6 +30,7 @@ const ORIGIN := Vector2i(20, 37)
 static func build(s, seed: int) -> void:
 	s.add_ground("tundra_snow", _snow(seed + 1))
 	s.add_ground("tundra_moss", _moss(seed + 2))
+	s.add_ground("tundra_highland", _highland(seed + 3))
 	for n in 3:
 		var t := _snow_pine(Px.rng(seed + 31, n), n, seed * 7 + n)
 		s.add("bio/tundra/pine%d" % n, t["img"], t["origin"])
@@ -94,6 +95,34 @@ static func _moss(seed: int) -> Image:
 	Terrain._scatter(im, seed + 11, 12, 0.25, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, SNOW[4]); Terrain._wput(m, x + 1, y, SNOW[3]); Terrain._wput(m, x, y + 1, SNOW[2])
 		Terrain._wput(m, x + 1, y + 1, SNOW[1]))
+	return im
+
+## Snowy highland (the ridge plateau): grey rock with wind-scoured snow fields; each field has a lit
+## upper lip and casts a 1 px shadow line onto the rock below it.
+static func _highland(seed: int) -> Image:
+	var mt := P.MOUNTAIN
+	var im := Terrain._base(seed, [mt[2], mt[3], mt[3], mt[4]], [0.3, 0.62, 0.86], 9.0)
+	var snow := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var v := Px.noise(x, y, seed + 3, 16.0, 64) * 0.7 + Px.noise(x, y, seed + 4, 6.0, 64) * 0.3
+			if v > 0.46:
+				snow.set_pixel(x, y, SNOW[3])
+	for y in 64:
+		for x in 64:
+			var here := snow.get_pixel(x, y).a > 0.5
+			var up := snow.get_pixel(x, posmod(y - 1, 64)).a > 0.5
+			var up2 := snow.get_pixel(x, posmod(y - 2, 64)).a > 0.5
+			if here:
+				im.set_pixel(x, y, SNOW[4] if not up else (SNOW[4] if not up2 and x % 3 != 0 else SNOW[3]))
+			elif up:
+				im.set_pixel(x, y, mt[0])
+			elif up2:
+				im.set_pixel(x, y, mt[1])
+	# loose rock crumbs on the bare patches
+	Terrain._scatter(im, seed, 9, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		if m.get_pixel(posmod(x, 64), posmod(y, 64)) != SNOW[3]:
+			Terrain._wput(m, x, y, mt[4]); Terrain._wput(m, x + 1, y, mt[3]); Terrain._wput(m, x, y + 1, mt[1]))
 	return im
 
 # --- Plants ----------------------------------------------------------------------------------------
@@ -327,7 +356,7 @@ static func _tundra() -> Dictionary:
 		"m": ["tundra_moss", 5.0, 4.0, 4.0, TUNDRA_GRASS[0]],
 		"r": ["rock", 3.0, 4.0, 3.0, P.STONE[0]],
 		"i": ["ice", 1.0, 0.0, 0.0, P.ICE[0]],
-		"^": ["tundra_snow", 9.0, 4.0, 2.0, P.INK],
+		"^": ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
 	}
 	var m := Hub.grid(".")
 	for y in Hub.MAP_H:
