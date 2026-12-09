@@ -756,6 +756,12 @@ static func _volcanic() -> Dictionary:
 	Hub.blob(m, 27.5, 31.0, 3.0, 2.4, "~", 62, 0.3)
 	Hub.blob(m, 6.5, 10.0, 2.4, 1.8, "~", 63, 0.3)
 	Hub.blob(m, 22.0, 30.0, 3.0, 2.0, "a", 65, 0.35, "b")
+	# west: a hot spring ringed by black sand; south-west: a small ash-field wheat plot (4 x 2 tiles)
+	Hub.blob(m, 5.0, 19.0, 3.8, 3.0, "k", 81, 0.3, "ba")
+	Hub.blob(m, 5.0, 19.0, 2.4, 1.8, "w", 82, 0.25, "k")
+	for y in range(26, 28):
+		for x in range(7, 11):
+			Hub.put(m, x, y, "s")
 	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view)
 	Hub.stamp(m, 11, 12, [
 		"aaaabbbbbb",
@@ -819,7 +825,27 @@ static func _volcanic() -> Dictionary:
 				o.append(Hub.obj("bio/volcanic/obsidian", x + 0.5, y + 0.8))
 			elif lava and Px.rand01(x, y, 78) < 0.12:
 				o.append(Hub.obj("bio/volcanic/salamander", x + 0.5, y + 0.7, Px.rand01(x, y, 79) < 0.5))
-	_no_flip(o, ["basalt/", "sulfur", "obsidian", "vent", "crack/"])
+	# production art (all outside the 2x view): ohia and ash shrubs, the wheat plot, ore, creatures, ashfall
+	Hub.scatter(m, "a", ["bio/volcanic/ohia/0", "bio/volcanic/ohia/1"], 0.07, 83, o, true)
+	Hub.scatter(m, "bk", ["bio/volcanic/ash_shrub/0", "bio/volcanic/ash_shrub/1"], 0.06, 84, o)
+	var plot := Rect2i(7 * 32, 26 * 32, 4 * 32, 2 * 32)
+	o = o.filter(func(e: Array) -> bool: return not plot.has_point(Vector2i(int(e[1]), int(e[2]) - 1)))
+	var stages := [[3, 3, 2, 1], [3, 2, 1, 0]]
+	for j in 2:
+		for i in 4:
+			o.append(Hub.obj("bio/volcanic/wheat/%d" % stages[j][i], 7.5 + i, 26.97 + j))
+	for i in 4:
+		o.append(Hub.obj("bio/volcanic/iron/%d" % i, 10.5 + 1.2 * i, 8.5 + 0.35 * (i % 2)))
+	for p in [[2.5, 23.0, 0], [3.8, 23.7, 1], [2.2, 24.5, 2], [4.7, 24.6, 3]]:
+		o.append(Hub.obj("bio/volcanic/coal/%d" % p[2], p[0], p[1]))
+	for c in [["bio/volcanic/tortoise/idle", 8.6, 15.2, false], ["bio/volcanic/tortoise/walk", 21.0, 30.5, true],
+			["bio/volcanic/salamander/walk", 9.3, 10.6, true], ["bio/volcanic/salamander/idle", 27.5, 28.4, true]]:
+		if Hub.at(m, int(c[1]), int(c[2])) != "~":
+			o.append(Hub.obj(c[0], c[1], c[2], c[3]))
+	for ty in 3:
+		for tx in 5:
+			over.append(["bio/volcanic/ashfall", tx * 64, ty * 64, 0.8])
+	_no_flip(o, ["basalt/", "sulfur", "obsidian", "vent", "crack/", "iron/", "coal/", "wheat/"])
 	return {"id": "volcanic", "title": "Volcanic fields", "tag": "start planet",
 		"grounds": {
 			"b": ["volcanic_basalt", 2.0, 3.0, 2.0, BASALT[0]],
@@ -828,6 +854,8 @@ static func _volcanic() -> Dictionary:
 			"s": ["volcanic_scorch", 4.0, 3.0, 3.0, SCORCH[0]],
 			".": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]],
 			"M": ["volcanic_crag", 9.0, 4.0, 2.0, P.INK],
+			"k": ["volcanic_blacksand", 2.5, 3.0, 2.0, VO_BLACKSAND[0]],
+			"w": ["volcanic_spring", 1.0, 2.0, 2.0, VO_SPRING[0]],
 		},
 		"water": "~", "shallow": P.FIRE[2], "foam": P.FIRE[3],
 		"mountain": "M", "cliff": "volcanic_cliff", "cliff_top": BASALT[4], "nomirror": ["volcanic_cliff"],
