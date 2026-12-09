@@ -12,9 +12,10 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const MINUTES := 30
 const CHECK_EVERY := 300               # ledger check and samples every 10 s of game time
 
-func _run(seed: int, minutes: int) -> Dictionary:
+func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
+	keep.append(s)
 	s.new_game(seed)
 	Sim.citizens_new_worlds = false
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
@@ -22,8 +23,14 @@ func _run(seed: int, minutes: int) -> Dictionary:
 	var ledger_bad := ""
 	var max_hungry := 0
 	var housed_at := -1
+	var us_sum := 0
+	var us_worst := 0
 	while s.tick < end:
+		var t0 := Time.get_ticks_usec()
 		s.step()
+		var dt := Time.get_ticks_usec() - t0
+		us_sum += dt
+		us_worst = maxi(us_worst, dt)
 		if s.tick % CHECK_EVERY == 0:
 			var e: String = s.colony.cit.check_ledger()
 			if e != "" and ledger_bad == "":
@@ -54,7 +61,8 @@ func _run(seed: int, minutes: int) -> Dictionary:
 		"deaths": int(st.get("deaths", 0)), "births": int(st.get("births", 0)), "arrivals": int(st.get("arrivals", 0)),
 		"households": s.colony.cit.household_ids().size(), "homes": homes, "fam_built": fam_built,
 		"max_hungry": max_hungry, "rations": int(st.get("rations", 0)), "food": food, "ledger": ledger_bad,
-		"hash": s.state_hash(), "projects_done": int(st.get("projects_done", 0))}
+		"hash": s.state_hash(), "projects_done": int(st.get("projects_done", 0)),
+		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst}
 
 ## People sleeping under a roof of their own family (or a public bed): sh points at a finished housing building.
 static func _housed(s) -> int:
@@ -84,12 +92,31 @@ func test_citizens_integ_normal_30_minutes(t) -> void:
 
 ## Suite smoke: one seed, 8 game minutes: the landing party lands, the ledger holds, people eat, families plan.
 func test_citizens_integ_smoke(t) -> void:
-	var r := _run(2, 8)
+	var keep: Array = []
+	var r := _run(2, 8, keep)
 	print("CITINTEG smoke seed 2, 8 min: %s" % r)
 	t.check(r.ledger == "", "claims ledger: %s" % r.ledger)
 	t.check(int(r.deaths) == 0 and int(r.pop) >= 20, "pop %d deaths %d" % [int(r.pop), int(r.deaths)])
 	t.check(int(r.households) == 6, "6 households: %d" % int(r.households))
 	t.check(int(r.fam_built) >= 1, "families built something: %d" % int(r.fam_built))
+	# CIT-FAM: a birth joins the parent's household; a migrant group founds one household together.
+	var s = keep[0]
+	var c = s.colony
+	var parent: Dictionary = c.agents[0]
+	var n_hh: int = c.cit.household_ids().size()
+	s.families._birth(c, [int(c.tick), int(parent.sh), int(parent.id)])
+	var kid: Dictionary = c.agents[c.agents.size() - 1]
+	t.check(int(kid.id) != int(parent.id) and int(kid.get("hh", 0)) == int(parent.hh), "baby in the parent's household: %d vs %d" % [int(kid.get("hh", 0)), int(parent.hh)])
+	t.check(c.cit.household_ids().size() == n_hh, "a birth makes no household")
+	s.families.policy = "open"
+	var before: int = c.agents.size()
+	var got: int = s.families.accept_migrants({"adults": 2, "children": 1, "elders": 0})
+	var hhs := {}
+	for i in range(before, c.agents.size()):
+		hhs[int(c.agents[i].get("hh", 0))] = true
+	t.check(got >= 2 and hhs.size() == 1 and not hhs.has(0), "migrants: %d arrived in %d household(s) %s" % [got, hhs.size(), hhs.keys()])
+	t.check(c.cit.household_ids().size() == n_hh + 1, "the group founded one household: %d -> %d" % [n_hh, c.cit.household_ids().size()])
+	t.check(c.cit.check_ledger() == "", "ledger after the arrivals: %s" % c.cit.check_ledger())
 
 ## Same seed, same game: two flag-on runs end in the same state hash.
 func test_citizens_integ_replay(t) -> void:
