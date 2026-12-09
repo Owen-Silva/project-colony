@@ -10,6 +10,10 @@ extends CanvasLayer
 ## then does not advance the sim at all while it is open (main.gd `frozen`): the pick applies at the next step, and
 ## nothing about the card is game state.
 ## hud._place_toast keeps toasts off it: `root` stops clicks and `panel` is the card (hud.open_screen_rects).
+## Lane land-card: the card docks to the right edge (to the bottom when the window is too narrow for a useful strip
+## beside it, centred when neither leaves room) and main moves the view by `camera_shift` so the landed camp (the
+## crate, colony.home, with the party round it) sits in the middle of the part of the screen the card leaves free.
+## The dim is light so the camp reads through it. View only: no sim state.
 
 signal command(cmd: Dictionary)
 signal closed
@@ -19,6 +23,7 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const P = preload("res://game/art/palette.gd")
+const Defs = preload("res://sim/defs.gd")
 
 const DEFAULT := "balanced"
 const TILE_ART := Vector2(132, 124)   # art px of one preset card (fits 6 wrapped lines + the Default tag)
@@ -27,6 +32,12 @@ const HEAD := "Landing laws"
 const INTRO := "The crate is down. Choose how the camp shares its first stores. You can change any law later " + \
 	"in Government (G)."
 const FOOT := "Click a card or press 1-3. Esc keeps Balanced."
+const DOCK_MARGIN := 8                # art px between the docked card and the window edge
+const FREE_MIN := Vector2(96, 72)     # art px: the smallest strip beside / above the card worth docking for
+const DIM_ALPHA := 0.25               # the world behind the card stays readable (the landed camp is the point)
+const SHIFT_EASE := 8.0               # 1/s: the view glides back to the hero after the card closes
+
+enum Dock { CENTER, RIGHT, BOTTOM }
 
 var sim_getter: Callable              # () -> the Sim (main.sim)
 var root: Control
@@ -37,6 +48,9 @@ var selected := DEFAULT
 var result := ""                      # the last outcome: a preset id ("" = never closed yet); Esc = DEFAULT
 var sent: Array = []                  # commands emitted (tests read it)
 var _open := false
+var dock := Dock.CENTER               # where the card sits now (_layout)
+var free_rect := Rect2()              # screen px the card leaves free (the camp's area); empty = centred, no room
+var _shift := Vector2.ZERO            # world px the view is moved by now (camera_shift)
 
 func _init() -> void:
 	layer = 9                         # above the full screens (8), under the HUD's pause menu and toasts (10)
@@ -49,18 +63,16 @@ func _init() -> void:
 	root.visible = false
 	add_child(root)
 	var dim := ColorRect.new()
-	dim.color = Color(P.INK, 0.55)
+	dim.color = Color(P.INK, DIM_ALPHA)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(dim)
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(center)
 	panel = PanelContainer.new()
 	panel.name = "LandingPanel"
 	panel.theme_type_variation = &"GamePanel"
-	center.add_child(panel)
+	root.add_child(panel)
+	root.resized.connect(_layout)
+	panel.minimum_size_changed.connect(_layout)
 	var col := EUI.vbox(panel, 4)
 	var head := EUI.heading(col, HEAD)
 	head.name = "LandingHead"
@@ -100,6 +112,7 @@ func open() -> bool:
 	result = ""
 	_select(DEFAULT)
 	root.visible = true
+	_layout()
 	return true
 
 ## Esc / closing: Balanced, the sim's defaults, so nothing is sent.
@@ -113,6 +126,7 @@ func dismiss() -> void:
 	if _open:
 		_open = false
 		root.visible = false
+		_shift = Vector2.ZERO
 
 ## Pick a preset: send the cit_law commands for the laws that differ from the sim's, then close.
 func pick(id: String) -> void:
@@ -145,6 +159,53 @@ func _finish(id: String) -> void:
 	result = id
 	root.visible = false
 	closed.emit()
+
+## Place the card: right edge, vertically centred, when the strip left of it is at least FREE_MIN.x art px wide; else
+## bottom centre when the band above it is at least FREE_MIN.y tall; else centred (free_rect empty). Screen px.
+func _layout() -> void:
+	layout_for(root.size)
+
+## _layout for a window of vp screen px (tests call it with other sizes).
+func layout_for(vp: Vector2) -> void:
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+	var k := float(GameTheme.ui_scale)
+	var m := DOCK_MARGIN * k
+	var ps: Vector2 = panel.get_combined_minimum_size()
+	panel.size = ps
+	if vp.x - ps.x - 2.0 * m >= FREE_MIN.x * k:
+		dock = Dock.RIGHT
+		panel.position = Vector2(vp.x - ps.x - m, floorf((vp.y - ps.y) * 0.5))
+		free_rect = Rect2(0, 0, panel.position.x, vp.y)
+	elif vp.y - ps.y - 2.0 * m >= FREE_MIN.y * k:
+		dock = Dock.BOTTOM
+		panel.position = Vector2(floorf((vp.x - ps.x) * 0.5), vp.y - ps.y - m)
+		free_rect = Rect2(0, 0, vp.x, panel.position.y)
+	else:
+		dock = Dock.CENTER
+		panel.position = ((vp - ps) * 0.5).floor()
+		free_rect = Rect2()
+
+## Main, every frame: world px to add to the camera target (main._process). Open: the landing crate's tile centre is
+## put at the middle of free_rect (zero when centred); closed: eases back to zero. zoom = main.zoom; hero_px = the
+## camera's own target (the hero, unwrapped world px). Reads the sim only.
+func camera_shift(delta: float, zoom: float, hero_px: Vector2) -> Vector2:
+	var target := Vector2.ZERO
+	var s = _sim()
+	if _open and free_rect.has_area() and s != null and s.colony != null and zoom > 0.0:
+		var home: Vector2i = s.colony.home
+		var tp := float(Defs.TILE_PX)
+		var hx := fposmod(hero_px.x, float(Defs.WORLD_W) * tp)
+		var dx := fposmod((home.x + 0.5) * tp - hx + Defs.WORLD_W * tp * 0.5, Defs.WORLD_W * tp) - Defs.WORLD_W * tp * 0.5
+		var to_home := Vector2(dx, (home.y + 0.5) * tp - hero_px.y)
+		target = to_home - (free_rect.get_center() - root.size * 0.5) / zoom
+	if _open:
+		_shift = target   # open: straight there (the world was just made; nothing to glide from)
+	else:
+		_shift = _shift.lerp(Vector2.ZERO, 1.0 - exp(-SHIFT_EASE * delta))
+		if _shift.length_squared() < 0.25:
+			_shift = Vector2.ZERO
+	return _shift
 
 func _select(id: String) -> void:
 	selected = id

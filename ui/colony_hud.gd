@@ -290,8 +290,8 @@ static func _warn(l: Label, on: bool) -> void:
 		l.remove_theme_color_override("font_color")
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
-## lane cit-ui2: with citizens on, one line under the status line splits the stock into public and families' goods
-## and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
+## lane cit-ui2: with citizens on, one line under the status line counts the families, splits the stock into public
+## and families' goods and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
 ## and never computed. True when the bar must re-fit.
 func _refresh_cit(sim) -> bool:
 	var on := UiApi.on(sim)
@@ -306,7 +306,12 @@ func _refresh_cit(sim) -> bool:
 		cit_label.text = t
 	return fit
 
-## "Public 150  Families 203  Approval 75" (sums over every good in the depots; "" with citizens off).
+## "6 families   Public stores 150   Family stores 203   Approval 75" (stores = sums over every good in the depots;
+## "" with citizens off). Lane land-card: the row used to read "Public 360  Families 0  Approval 60" at landing, which
+## looked like a count of families; it was the families' own share of the stock, 0 because the landing party's
+## supplies all go into the public store (host_colony._land deposits them to owner 0) while its 6 families already
+## exist. Every number now names what it counts. No families (none formed yet, or all gone): "No families" and
+## the public stores only; approval is left out, since with nobody to ask it is only the starting value.
 static func cit_text(sim) -> String:
 	if not UiApi.on(sim):
 		return ""
@@ -315,7 +320,11 @@ static func cit_text(sim) -> String:
 	for row in UiApi.stock_rows(sim):
 		pub += int(row[1])
 		fam += int(row[2])
-	return "Public %d  Families %d  Approval %d" % [pub, fam, UiApi.approval(sim)]
+	var n: int = UiApi.family_ids(sim).size()
+	if n == 0:
+		return "No families   Public stores %d" % pub
+	return "%d %s   Public stores %d   Family stores %d   Approval %d" % [n, "family" if n == 1 else "families", pub,
+		fam, UiApi.approval(sim)]
 
 static func status_text(c) -> String:
 	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
