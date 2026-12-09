@@ -18,6 +18,7 @@ signal desynced(info: Dictionary)   # {"turn", "tick", "mine", "theirs", "who"}:
 signal bundle_out(text: String)     # host: broadcast this bundle to every active client
 signal to_host(msg: Dictionary)     # client: send this to the host
 signal snapshot_out(slots: Array, turn: int, text: String)   # host: these joiners start at `turn` from `text`
+signal checkpoint(turn: int, tick: int, h: int)   # my hash at a checkpoint (logs, tools)
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -48,6 +49,8 @@ var _hashes := {}                 # turn -> my hash at that checkpoint
 var _host_hash: Array = []        # host: [turn, hash] to put in the next bundle
 var _acc := 0.0
 var turns_run := 0
+var turns_per_advance := MAX_TURNS_PER_FRAME   # tools that act between turns set 1
+var ran_cmds := {}                # slot -> commands run (from bundles), for logs and tools
 var last_stall_ms := 0            # Time.get_ticks_msec() when the next turn started waiting (0 = not waiting)
 
 # --- Setup ---------------------------------------------------------------------------------------------------------
@@ -169,7 +172,7 @@ func advance(delta: float) -> float:
 		return 1.0
 	_acc = minf(_acc + delta, TURN_DT * 4)       # never bank more than a few turns: a stall must not end in a burst
 	var ran := 0
-	while ran < MAX_TURNS_PER_FRAME and stopped == "":
+	while ran < turns_per_advance and stopped == "":
 		if not ready():
 			if last_stall_ms == 0:
 				last_stall_ms = Time.get_ticks_msec()
@@ -224,6 +227,7 @@ func run_next() -> void:
 		var h := state_hash(sim)
 		_hashes[u] = h
 		_hashes.erase(u - HASH_EVERY * KEEP_HASHES)
+		checkpoint.emit(u, sim.tick, h)
 		if is_host:
 			_host_hash = [u, h, sim.tick]
 		else:
@@ -235,6 +239,7 @@ func run_next() -> void:
 
 func _run_bundle(b: Dictionary) -> void:
 	for e in b.get("c", []):
+		ran_cmds[int(e[0])] = int(ran_cmds.get(int(e[0]), 0)) + (e[1] as Array).size()
 		for cmd in e[1]:
 			cmd["tick"] = sim.tick
 			sim.enqueue_net(cmd)
