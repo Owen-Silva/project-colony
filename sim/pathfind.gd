@@ -1572,3 +1572,34 @@ static func warm_area(world, start: Vector2i, goals: Dictionary) -> bool:
 			_labels(world, wx, cy)
 			return true
 	return false
+
+## lane creature-perf: true if the component check for a search from `start` to `goals` would need no new work: every
+## chunk of its area and the ring round it (as `warm_area` readies them) has terrain and labels made from its current
+## bytes and the building tiles last synced (no `_sync` here: that walks every blocked tile; a building placed since
+## only makes this answer stale, never a search's result). Read-only (no terrain generated, nothing labelled); false
+## when there is no area. Time only: callers use it to pick the cheaper of two orders that give the same answer.
+static func area_ready(world, start: Vector2i, goals: Dictionary) -> bool:
+	if goals.is_empty():
+		return false
+	var reg := _region(start, goals)
+	if reg.size.x == 0:
+		return false
+	var per := Defs.CHUNK_SIZE / BLOCK
+	var sbx := posmod(start.x, Defs.WORLD_W) / BLOCK
+	var sby := floori(float(start.y) / BLOCK)
+	var cx0 := floori(float(sbx + reg.position.x) / per) - 1
+	var cx1 := floori(float(sbx + reg.end.x - 1) / per) + 1
+	var cy0 := maxi(0, floori(float(sby + reg.position.y) / per) - 1)
+	var cy1 := mini(Defs.WORLD_HEIGHT_CHUNKS - 1, floori(float(sby + reg.end.y - 1) / per) + 1)
+	if _ow != world.get_instance_id():
+		return false                    # caches belong to another world (the next check resets them)
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			var wx := posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+			if not world.has_chunk(wx, cy):
+				return false
+			var ck := _ckey(wx, cy)
+			if not _lab.has(ck) or _snap[ck] != world.get_chunk(wx, cy) \
+					or _sblk[ck] != _blk.get(ck, PackedInt32Array()):
+				return false
+	return true
