@@ -9,8 +9,8 @@
 # logs; anything else prints "DUO VERDICT BAD" and exits 1. Logs: duo_out/host.log, duo_out/client.log.
 # Downloads Godot 4.7.2 itself (Linux or Windows Git Bash).
 # Linux:   cloudtest --committed --timeout 60 --artifacts "duo_out/**" -- "bash tools/cloud_lockstep_duo.sh"
-# Windows: cloudtest --committed --os windows --timeout 90 --artifacts "duo_out/**" -- "bash tools/cloud_lockstep_duo.sh"
-# Env: MINUTES (60), START (survival | town), WALL_MIN (wall-clock limit per process, 52 Linux / 80 Windows).
+# Windows: cloudtest --committed --os windows --timeout 60 --artifacts "duo_out/**" -- "bash tools/cloud_lockstep_duo.sh"
+# Env: MINUTES (60), START (survival | town), WALL_MIN (wall-clock limit per process, 52). A 60-minute run takes ~2 min.
 set -u
 MIN=${MINUTES:-60}
 START=${START:-survival}    # START=town: the sandbox's developed, chartered town (economy running)
@@ -21,7 +21,7 @@ GD=../godot_dl
 mkdir -p "$GD"
 case "$(uname -s)" in
 	Linux*) OSN=linux; ZIP=Godot_v4.7.2-stable_linux.x86_64.zip; G=$GD/Godot_v4.7.2-stable_linux.x86_64; WALL=${WALL_MIN:-52} ;;
-	MINGW*|MSYS*|CYGWIN*) OSN=windows; ZIP=Godot_v4.7.2-stable_win64.exe.zip; G=$GD/Godot_v4.7.2-stable_win64_console.exe; WALL=${WALL_MIN:-80} ;;
+	MINGW*|MSYS*|CYGWIN*) OSN=windows; ZIP=Godot_v4.7.2-stable_win64.exe.zip; G=$GD/Godot_v4.7.2-stable_win64_console.exe; WALL=${WALL_MIN:-52} ;;
 	*) echo "unknown OS $(uname -s)"; echo "DUO VERDICT BAD"; exit 1 ;;
 esac
 PY=python3
