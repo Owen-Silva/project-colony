@@ -89,6 +89,8 @@ var _next_contact := 0
 var _ver := -1               # explore.version at the last exploration scan
 var _sites := {}             # civ id -> [[chunk key, cell bits], ...] over all its settlement sites
 var version := 0             # bumped on any change the view/UI shows
+var ap_log: Array = []       # debug/bench (lane tradeperf): one entry per approach search (timings, never logic)
+const AP_LOG_KEEP := 200
 
 # --- Setup --------------------------------------------------------------------------------------
 
@@ -592,6 +594,7 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 
 ## Pick your nearest storage to the approach point and find a real path to it (once per caravan).
 func _approach(sim, cv: Dictionary) -> void:
+	var u0 := Time.get_ticks_usec()
 	var colony = sim.colony
 	var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
 	var best = null
@@ -610,7 +613,11 @@ func _approach(sim, cv: Dictionary) -> void:
 		goals = colony._ring_goals(best)
 	if goals.is_empty():
 		goals = {Defs.tkey(door.x, door.y): true}
+	var u1 := Time.get_ticks_usec()
+	var d0 := [Pathfind.border_calls, Pathfind.relabels, int(sim.world.gen_count), Pathfind.proved, Pathfind.oracle_usec,
+		Pathfind.reach_calls]
 	var path = Pathfind.find(sim.world, entry, goals, door, PATH_EXPAND)
+	var u2 := Time.get_ticks_usec()
 	var keys: Array = []
 	if path != null:
 		for i in range((path as Array).size() - 1, -1, -1):
@@ -620,6 +627,13 @@ func _approach(sim, cv: Dictionary) -> void:
 		door = last
 	cv.door = [door.x, door.y]
 	cv.path = keys
+	if ap_log.size() < AP_LOG_KEEP:
+		ap_log.append({"tick": int(sim.tick), "civ": int(cv.civ), "entry": [entry.x, entry.y], "door": [door.x, door.y],
+			"goals": goals.size(), "us": Time.get_ticks_usec() - u0, "pf_us": u2 - u1, "exp": Pathfind.last_expanded,
+			"len": keys.size() if path != null else -1, "border": Pathfind.border_calls - int(d0[0]),
+			"relabels": Pathfind.relabels - int(d0[1]), "gen": int(sim.world.gen_count) - int(d0[2]),
+			"proved": Pathfind.proved - int(d0[3]), "orc_us": Pathfind.oracle_usec - int(d0[4]),
+			"reach": Pathfind.reach_calls - int(d0[5])})
 
 static func _path_steps(cv: Dictionary) -> int:
 	var n := (cv.path as Array).size()

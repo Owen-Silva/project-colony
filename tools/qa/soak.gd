@@ -224,6 +224,12 @@ const SIM_PARTS := ["commands", "creatures.refresh", "hero", "clock+weather", "c
 const COL_PARTS := ["colony.1s_block", "colony.tick_s3", "colony.agents"]
 var slow := {"over5": 0, "over10": 0, "over20": 0, "part10": {}, "due10": {}, "pf_heavy10": 0, "chunks10": 0,
 	"by_day10": {}, "pop10": {}}
+## lane tradeperf: every tick over 10 ms, one entry each (us, day, day_time, part, due, pf, ap = a caravan's approach
+## leg started this tick), and the ticks on which a caravan's approach ran (trade.gd _approach: its route search).
+var slow_list: Array = []
+var ap_ticks: Array = []               # [us, day, day_time]
+var _ap_now := false
+var _last_sim = null
 
 func _tally_slow(s, dt: int, pfd: Dictionary, flags: String) -> void:
 	if dt <= 5000:
@@ -255,6 +261,8 @@ func _tally_slow(s, dt: int, pfd: Dictionary, flags: String) -> void:
 		slow.chunks10 += 1
 	var dd := str((s.tick - 1 - start_tick) / DAY)
 	slow.by_day10[dd] = int(slow.by_day10.get(dd, 0)) + 1
+	slow_list.append({"us": dt, "day": (s.tick - 1 - start_tick) / DAY, "dt": (s.tick - 1) % DAY, "part": part,
+		"due": flags.substr(0, flags.find(" econ")), "pf": pfd, "ap": int(_ap_now), "pop": s.colony.population()})
 	var pk := str(s.colony.population() / 10 * 10)
 	slow.pop10[pk] = int(slow.pop10.get(pk, 0)) + 1
 
@@ -513,9 +521,21 @@ func _step_once(s) -> Array:
 	var call0: bool = s.colony.night_call
 	var pf0 := [Pathfind.calls, Pathfind.usec_total, Pathfind.reach_calls, Pathfind.border_calls, s.world.gen_count,
 		Pathfind.relabels]
+	var ap_out: Array = []
+	_last_sim = s
+	if s.trade != null:
+		for cv in s.trade.caravans:
+			if String(cv.leg) == "out" and int(cv.t1) <= s.tick:
+				ap_out.append(cv)
 	var u0 := Time.get_ticks_usec()
 	s.step()
 	var dt := Time.get_ticks_usec() - u0
+	_ap_now = false
+	for cv in ap_out:
+		if String(cv.leg) != "out":
+			_ap_now = true
+	if _ap_now:
+		ap_ticks.append([dt, (s.tick - 1 - start_tick) / DAY, (s.tick - 1) % DAY])
 	if int(cfg.dwin) > 0:
 		_dawn_window(s, call0, dt)
 	var skip: bool = int(s.tick) <= _skip_until   # the ticks right after a dawn probe re-label the real world: not counted
@@ -1194,6 +1214,15 @@ func _finish() -> void:
 	sm["worst_ticks"] = worst_ticks
 	if int(cfg.prof) == 1:
 		sm["slow_ticks"] = slow
+		sm["slow_list"] = slow_list
+	var aps: Array = []
+	for a in ap_ticks:
+		aps.append(int(a[0]))
+	aps.sort()
+	sm["trade_ap"] = {"n": aps.size(), "p50_us": aps[aps.size() / 2] if not aps.is_empty() else 0,
+		"max_us": aps.back() if not aps.is_empty() else 0, "ticks": ap_ticks}
+	if _last_sim != null and _last_sim.trade != null and "ap_log" in _last_sim.trade:
+		sm["trade_ap_log"] = _last_sim.trade.ap_log
 	if int(cfg.dawn) == 1:
 		sm["dawns"] = dawns
 	sm["hash"] = end_hash
