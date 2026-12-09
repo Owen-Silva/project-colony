@@ -7,7 +7,7 @@
 #   saves    the committed save fixtures (tests/fixtures, tools/fixtures), BASE's mid-run saves from balance/town (both
 #            sides load main's text; citizens-off ones also as v1 and v2 saves) and the lane's own mid-run saves
 #            (compared with base's): state_hash after load, after a re-save round trip, after HOLD more ticks
-#   n2cost   (N2=1) lane only: seed N2_SEED, N2_MINUTES game min, no input, one colony vs two (Sim.add_player)
+#   n2cost   (N2=1) seed N2_SEED, N2_MINUTES game min, no input, one colony vs two (Sim.add_player; base: one only)
 # Judge: "MPAB hash equal n/N (<case>)", "MPAB saves equal n/N", "script errors: N" and the last line
 # "MPAB VERDICT ok|BAD" (BAD exits non-zero). Cost: "MPAB cost <case> cit=<c> base|lane: mean / p99 / worst" and the
 # lane/base ratio of the mean; n2cost: "MPAB n2 ratio" (the plan's gate: colony section at N=2 <= 2.2x N=1).
@@ -40,6 +40,7 @@ out, cases = sys.argv[1], [c for c in sys.argv[2].split(",") if c]
 runs = {"base": {}, "lane": {}}
 saves = {"base": {}, "lane": {}}
 n2 = []
+slots = {}                                       # (side, case, cit) -> [[step mean, slot 0..6], ...] (Sim.prof on)
 script_errors = 0
 not_done = []
 for fn in sorted(os.listdir(out)):
@@ -60,7 +61,13 @@ for fn in sorted(os.listdir(out)):
             saves[m.group(1)][m.group(2)] = m.group(3)
         m = re.match(r"MPAB n2 tag=(\w+) seed=(\d+) cit=(\d) n=(\d) step_mean=([\d.]+) step_p99=(\d+) slots=(\S+)", line)
         if m:
-            n2.append((int(m.group(3)), int(m.group(4)), float(m.group(5)), int(m.group(6)), [float(x) for x in m.group(7).split(";")]))
+            row = (int(m.group(3)), int(m.group(4)), float(m.group(5)), int(m.group(6)), [float(x) for x in m.group(7).split(";")])
+            if m.group(1) == "lane":
+                n2.append(row)
+            slots.setdefault((m.group(1), "n2cost", row[0]), []).append([row[2]] + row[4])
+        m = re.match(r"MPAB slots tag=(\w+) case=(\w+) seed=\d+ cit=(\d) rep=\d+ step_mean=([\d.]+) slots=(\S+)", line)
+        if m:
+            slots.setdefault((m.group(1), m.group(2), int(m.group(3))), []).append([float(m.group(4))] + [float(x) for x in m.group(5).split(";")])
     if not done:
         not_done.append(fn)
 bad = False
@@ -111,6 +118,24 @@ for cit in sorted(set(r[0] for r in n2)):
         col = c[4][5] / a[4][5] if a[4][5] else 0.0
         print("MPAB n2 ratio cit=%d step mean N2/N1 %.3f (%.2f / %.2f us), colony slot 5 N2/N1 %.3f (%.2f / %.2f us), hero slot 2 %.2f / %.2f us" % (
             cit, c[2] / a[2] if a[2] else 0.0, c[2], a[2], col, c[4][5], a[4][5], c[4][2], a[4][2]))
+# Per-slot means, base vs lane, where both sides ran with Sim.prof on (balance; n2cost n=1 on base = n2 n=1 lane).
+names = ["cmds", "refresh", "hero", "clock", "creat", "colony", "rest"]
+for (side, case, cit) in sorted(k for k in slots if k[0] == "base"):
+    lk = ("lane", case, cit)
+    if lk not in slots:
+        continue
+    def avg(rows):
+        if case == "n2cost":
+            rows = rows[:1]                      # n=1 is the first n2 line of each cit
+        return [sum(r[i] for r in rows) / len(rows) for i in range(len(rows[0]))]
+    a, c = avg(slots[(side, case, cit)]), avg(slots[lk])
+    def fmt(v):
+        cols = ["step %.2f" % v[0]] + ["%s %.2f" % (names[i] if i < len(names) else str(i), v[i + 1]) for i in range(len(v) - 1)]
+        cols.append("untimed %.2f" % (v[0] - sum(v[1:])))
+        return ", ".join(cols)
+    print("MPAB slots %s cit=%d base: %s" % (case, cit, fmt(a)))
+    print("MPAB slots %s cit=%d lane: %s" % (case, cit, fmt(c)))
+    print("MPAB slots %s cit=%d lane-base: %s" % (case, cit, fmt([c[i] - a[i] for i in range(min(len(a), len(c)))])))
 print("script errors: %d" % script_errors)
 if not_done:
     print("MPAB logs without 'MPAB done' (crashed or cut short): %s" % " ".join(not_done))
@@ -171,10 +196,7 @@ case ",$CASES," in *,saves,*)
 	echo "MPAB case saves took $((SECONDS - t0)) s" ;;
 esac
 if [ "$N2" = "1" ]; then
-	t0=$SECONDS
-	$G --headless --path . -s tools/mp_core_ab.gd -- --tag=lane --case=n2cost $COMMON --n2-seed="$N2_SEED" \
-		--n2-minutes="$N2_MIN" >"$OUT/n2cost_lane.log" 2>&1
-	echo "MPAB case n2cost took $((SECONDS - t0)) s"
+	both n2cost --n2-seed="$N2_SEED" --n2-minutes="$N2_MIN"   # base: n=1 only (the per-slot baseline)
 	CASES="$CASES,n2cost"
 fi
 grep -h -E "SCRIPT ERROR" "$OUT"/*.log | head -5
