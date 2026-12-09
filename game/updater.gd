@@ -13,6 +13,10 @@ extends Node
 ## save the running world through main.save_world() (abort if that fails), rename the running exe to
 ## <name>.old.exe, move the new exe to the original path, start it, quit. Any failure restores the old exe and offers
 ## "Open download page" (the release html_url). The next start deletes the leftover .old.exe.
+## TLS: every request (check, .sha256, exe, and their redirects) first trusts the system root store (Godot reads it as
+## it is right now). A handshake failure retries once with the bundled Mozilla roots (CA_BUNDLE): a fresh Windows PC
+## fills its root store lazily, so it can lack GitHub's roots (v0.1.4 on a new laptop: "TLS handshake error: -9984").
+## Whichever store worked is tried first for the rest of the session. Verification is never turned off.
 ## macOS: download ProjectColony-macos.zip + .sha256 into a hidden "<dir>/.<App name>.update" folder next to the app,
 ## verify, unpack it there with ditto, save the world, rename the running "<App name>.app" to "<App name>.old.app", move
 ## the new bundle into its place, start it with `open -n` and quit; the next start deletes the .old.app. A copy that
@@ -33,6 +37,8 @@ const MAC_ZIP_ASSET := "ProjectColony-macos.zip"
 const MAC_SHA_ASSET := "ProjectColony-macos.zip.sha256"
 const CHECK_INTERVAL_S := 1800.0
 const USER_AGENT := "ProjectColony-Updater"
+const CA_BUNDLE := "res://game/certs/ca-bundle.crt"   # Mozilla roots, see game/certs/README.txt (exported via include_filter)
+const TLS_MODES := ["system", "bundled"]
 
 enum State { IDLE, AVAILABLE, DOWNLOADING, INSTALLING, FAILED }
 
@@ -66,12 +72,30 @@ var _app_path := ""               # macOS: the running .app bundle ("" elsewhere
 var _cleanup_left_s := 0.0        # > 0: still retrying to delete a leftover .old.exe
 var _cleanup_wait := 0.0
 var ui: CanvasLayer
+var tls_mode := "system"          # TLS_MODES entry each request tries first: the one that last worked
+var _tls_bundled: TLSOptions      # client options over CA_BUNDLE, loaded on the first handshake failure (null = unusable)
+var _tls_loaded := false
+var _tls_req := {}                # HTTPRequest -> {url, api, tried: [modes tried for its current request]}
 
 # --- Pure helpers (unit-tested in tests/test_updater.gd) -------------------------------------------------------------
 
 ## Should this run check for updates? Exported builds always; a source run only with the test-only --update-url.
 static func should_check(is_template: bool, url_override: String) -> bool:
 	return is_template or url_override != ""
+
+## The TLS mode to retry a request with after it ended with `result`, having tried `tried` ("" = do not retry). Only a
+## handshake failure (a certificate the roots in use cannot verify) retries, once per mode; "bundled" only if it loaded.
+static func tls_retry_mode(result: int, tried: Array, bundle_ok: bool) -> String:
+	if result != HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
+		return ""
+	for m in TLS_MODES:
+		if not tried.has(m) and (m != "bundled" or bundle_ok):
+			return m
+	return ""
+
+## Number of PEM certificates in a CA bundle's text.
+static func ca_bundle_count(text: String) -> int:
+	return text.count("-----BEGIN CERTIFICATE-----")
 
 ## "v1.2.3" / "1.2.3" / "1.2" / "1.2.3-beta" -> [1, 2, 3] (missing parts 0, suffix ignored); [] when not a version.
 static func parse_version(s: String) -> Array:
@@ -377,7 +401,7 @@ func check_now() -> void:
 	_check_t = 0.0
 	if _checking or state == State.DOWNLOADING or state == State.INSTALLING:
 		return
-	var err := _http_check.request(_check_url, _headers(true))
+	var err := _send(_http_check, _check_url, true)
 	_checking = err == OK
 	if err != OK:
 		print("UPDATER: check not sent (%s)" % error_string(err))
@@ -388,7 +412,54 @@ func _headers(api: bool) -> PackedStringArray:
 		h.append("Accept: application/vnd.github+json")
 	return h
 
+## Start `url` on `h` with the TLS roots of `mode` ("" = a new request: tls_mode first).
+func _send(h: HTTPRequest, url: String, api: bool, mode := "") -> Error:
+	if mode == "":
+		mode = tls_mode
+		_tls_req[h] = {"url": url, "api": api, "tried": []}
+	_tls_req[h]["tried"].append(mode)
+	h.set_tls_options(_bundled_tls() if mode == "bundled" else TLSOptions.client())
+	return h.request(url, _headers(api))
+
+## Bundled-roots client options, loaded once; null when the bundle is missing or does not parse.
+func _bundled_tls() -> TLSOptions:
+	if _tls_loaded:
+		return _tls_bundled
+	_tls_loaded = true
+	var text := FileAccess.get_file_as_string(CA_BUNDLE)
+	var cert := X509Certificate.new()
+	if ca_bundle_count(text) == 0 or cert.load_from_string(text) != OK:
+		print("UPDATER: TLS fallback: bundled roots unusable (%s)" % CA_BUNDLE)
+		return null
+	_tls_bundled = TLSOptions.client(cert)
+	print("UPDATER: TLS fallback: bundled roots (%d certs)" % ca_bundle_count(text))
+	return _tls_bundled
+
+## Called first by every request_completed handler: true = the request was re-sent with other roots (wait again).
+## A success makes the roots it used the session's first try.
+func _tls_after(h: HTTPRequest, result: int) -> bool:
+	var r: Dictionary = _tls_req.get(h, {"tried": []})
+	if result == HTTPRequest.RESULT_SUCCESS and not r["tried"].is_empty():
+		if tls_mode != r["tried"][-1]:
+			tls_mode = r["tried"][-1]
+			print("UPDATER: TLS: %s roots work, using them from now on" % tls_mode)
+		return false
+	if result != HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR or r["tried"].is_empty():
+		return false
+	var next := tls_retry_mode(result, r["tried"], _bundled_tls() != null)
+	if next == "":
+		return false
+	print("UPDATER: TLS handshake failed with %s roots; retrying with %s roots" % [r["tried"][-1], next])
+	return _send(h, r["url"], r["api"], next) == OK
+
+## "tls system+bundled": the roots the last request on `h` tried (for failure lines).
+func _tls_tried(h: HTTPRequest) -> String:
+	var r: Dictionary = _tls_req.get(h, {})
+	return "tls " + ("+".join(PackedStringArray(r["tried"])) if r.has("tried") else tls_mode)
+
 func _on_check_done(result: int, code: int, _headers_in: PackedStringArray, body: PackedByteArray) -> void:
+	if _tls_after(_http_check, result):
+		return
 	_checking = false
 	_handle_check(result, code, body)
 	if _exit_after_check and state != State.DOWNLOADING and state != State.INSTALLING:
@@ -396,7 +467,7 @@ func _on_check_done(result: int, code: int, _headers_in: PackedStringArray, body
 
 func _handle_check(result: int, code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		print("UPDATER: check failed (result %d, http %d); retry later" % [result, code])
+		print("UPDATER: check failed (result %d, http %d, %s); retry later" % [result, code, _tls_tried(_http_check)])
 		return
 	var rel := parse_release(body.get_string_from_utf8())
 	if rel.is_empty():
@@ -441,15 +512,15 @@ func start_update() -> void:
 	downloaded_bytes = 0
 	changed.emit()
 	print("UPDATER: downloading v%s" % latest["version"])
-	var err := _http_sha.request(_sha_url, _headers(false))
+	var err := _send(_http_sha, _sha_url, false)
 	if err != OK:
 		_fail("Could not start the download")
 
 func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
-	if state != State.DOWNLOADING:
+	if state != State.DOWNLOADING or _tls_after(_http_sha, result):
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_fail("Download failed (checksum: %s)" % _net_reason(result, code))
+		_fail("Download failed (checksum: %s)" % _net_reason(result, code, _http_sha))
 		return
 	_expected_sha = parse_sha256_text(body.get_string_from_utf8())
 	if _expected_sha == "":
@@ -458,15 +529,15 @@ func _on_sha_done(result: int, code: int, _h: PackedStringArray, body: PackedByt
 	if FileAccess.file_exists(_tmp_path):
 		DirAccess.remove_absolute(_tmp_path)
 	_http_exe.download_file = _tmp_path
-	var err := _http_exe.request(_bin_url, _headers(false))
+	var err := _send(_http_exe, _bin_url, false)
 	if err != OK:
 		_fail("Could not start the download")
 
 func _on_exe_done(result: int, code: int, _h: PackedStringArray, _body: PackedByteArray) -> void:
-	if state != State.DOWNLOADING:
+	if state != State.DOWNLOADING or _tls_after(_http_exe, result):
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_fail("Download failed (%s)" % _net_reason(result, code))
+		_fail("Download failed (%s)" % _net_reason(result, code, _http_exe))
 		return
 	progress = 1.0
 	state = State.INSTALLING
@@ -482,8 +553,8 @@ func _on_exe_done(result: int, code: int, _h: PackedStringArray, _body: PackedBy
 	else:
 		_install.call_deferred()      # let the "Installing" label draw first
 
-func _net_reason(result: int, code: int) -> String:
-	return "http %d" % code if result == HTTPRequest.RESULT_SUCCESS else "network error %d" % result
+func _net_reason(result: int, code: int, h: HTTPRequest) -> String:
+	return "http %d" % code if result == HTTPRequest.RESULT_SUCCESS else "network error %d, %s" % [result, _tls_tried(h)]
 
 ## Save the world, swap the exe files, start the new exe, quit. Every failure leaves the old exe in place.
 func _install() -> void:

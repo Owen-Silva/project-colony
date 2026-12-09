@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane s3b-menu: the build menu (inventory, E) lists stage 3 kinds + the road tool, locked ones dimmed with a
 ## lock mark, a "Research X first" tooltip and no pick; research unlocks them on the next open. Overview and
-## the storage screen read stage 3 buildings and resources; the title says "stage 3 preview".
+## the storage screen read stage 3 buildings and resources; the title shows the real version ("v" + project.godot
+## application/config/version, the one the updater compares against the latest release).
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -12,6 +13,8 @@ const TitleMenu = preload("res://ui/title_menu.gd")
 const Overview = preload("res://ui/overview.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
+const GameVersion = preload("res://ui/home/game_version.gd")
+const Updater = preload("res://game/updater.gd")
 
 static func _cheat(s, name: String, args: Array) -> void:
 	s.enqueue(Contract.cheat(s.tick, name, args))
@@ -109,13 +112,19 @@ func scene_test_main_inventory_locks(t) -> void:
 	m.inventory.close()
 	m.queue_free()
 
-func scene_test_title_says_stage3(t) -> void:
+func scene_test_title_shows_project_version(t) -> void:
+	var ver := String(ProjectSettings.get_setting("application/config/version", ""))
+	var want := "v" + ver
+	t.check(Updater.parse_version(ver).size() == 3, "project.godot version is X.Y.Z: '%s'" % ver)
+	t.check(GameVersion.text() == want, "GameVersion.text() = %s (want %s)" % [GameVersion.text(), want])
+	t.check(Updater.compare_versions(GameVersion.text(), ver) == 0, "shown version = the version the updater checks with")
+	t.check(not GameVersion.text().to_lower().contains("stage"), "no hard-coded stage text left: %s" % GameVersion.text())
 	var tm = TitleMenu.new()
-	t.check(tm.version_text == "stage 3 preview", "title version_text: %s" % tm.version_text)
+	t.check(tm.version_text == want, "title version_text: %s" % tm.version_text)
 	tm.free()
 	for id in ["basic"] + HomeLoader.list_designs():
 		var d = HomeLoader.load_design(id)
-		t.check(d != null and "version_text" in d and d.version_text == "stage 3 preview", "%s design default version text" % id)
+		t.check(d != null and "version_text" in d and d.version_text == want, "%s design default version text" % id)
 		if d != null:
 			d.free()
 

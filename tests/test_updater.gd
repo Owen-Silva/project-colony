@@ -256,3 +256,24 @@ func scene_test_updater_ui_manual(t) -> void:
 	t.check(ui._btn_update.visible and not ui._btn_page.visible, "writable again: Update button back")
 	sv.free()
 	u.free()
+
+func test_updater_tls_retry_mode(t) -> void:
+	var tls := HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR
+	t.check(Updater.tls_retry_mode(tls, ["system"], true) == "bundled", "system TLS fail -> bundled roots")
+	t.check(Updater.tls_retry_mode(tls, ["system", "bundled"], true) == "", "both tried -> give up")
+	t.check(Updater.tls_retry_mode(tls, ["bundled"], true) == "system", "remembered bundled fails -> system once")
+	t.check(Updater.tls_retry_mode(tls, ["system"], false) == "", "no usable bundle -> no retry")
+	t.check(Updater.tls_retry_mode(HTTPRequest.RESULT_SUCCESS, ["system"], true) == "", "success: no retry")
+	t.check(Updater.tls_retry_mode(HTTPRequest.RESULT_CANT_CONNECT, ["system"], true) == "", "non-TLS failure: no retry")
+	t.check(Updater.tls_retry_mode(HTTPRequest.RESULT_CANT_RESOLVE, ["system"], true) == "", "DNS failure: no retry")
+
+func test_updater_tls_bundle(t) -> void:
+	t.check(FileAccess.file_exists(Updater.CA_BUNDLE), "bundled CA file exists at " + Updater.CA_BUNDLE)
+	var text := FileAccess.get_file_as_string(Updater.CA_BUNDLE)
+	var n := Updater.ca_bundle_count(text)
+	t.check(n >= 100, "bundle has >= 100 roots (got %d)" % n)
+	var cert := X509Certificate.new()
+	t.check(cert.load_from_string(text) == OK, "bundle parses as X509")
+	t.check(TLSOptions.client(cert) != null, "TLSOptions.client(bundle) builds")
+	var src := FileAccess.get_file_as_string("res://game/updater.gd")
+	t.check(not src.contains("client_unsafe"), "updater never bypasses TLS verification")

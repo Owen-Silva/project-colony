@@ -21,6 +21,7 @@ extends SceneTree
 ##   idle       at the end: Colony.idle_count() (can work, no job building: citizens gathering or building count here
 ##              too); cit_jobs = the citizens' own job split (a.job) at the end, adopted side only; pop start->end.
 ## godot --headless --path . -s tools/cit_adopt_proof.gd -- [--seeds=1-3] [--diffs=1] [--build=30] [--minutes=30]
+## --pop=N: ADOPTP rows (pop, beds, growth, hunger, meals, pregnancies) at every pop change and every N s.
 ## --diffs: 0 = Peaceful, 1 = Chill, 2 = Hard. CPU-heavy: run through cloudtest (tools/cloud_cit_adopt_proof.sh).
 
 const TB = preload("res://tests/test_balance.gd")
@@ -32,6 +33,8 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 
 const TICKS_MIN := Defs.TICK_RATE * 60
 const SAMPLE := 30
+const WIN_MIN := 10                 # windowed staffed share: the mean over the last WIN_MIN game minutes...
+const WIN_EVERY := 600              # ...sampled every WIN_EVERY ticks (20 s), the end tick included
 const DNAME := ["Peaceful", "Chill", "Hard"]
 
 var opt := {"seeds": "1-3", "diffs": "1", "build": 30, "minutes": 30}
@@ -66,9 +69,9 @@ func _one(seed: int, diff: int) -> void:
 	for side in ["adopted", "control"]:
 		var r := _hands_off(save.d, side == "adopted", int(opt.minutes) * TICKS_MIN)
 		res[side] = r
-		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed_all=%s staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
+		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed_w=%s staffed_all=%s staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
 			tag, side, r.cit, r.deaths, r.missed, r.hunger_max, str(r.hungry_max) if r.cit == 1 else "n/a",
-			r.staffed, r.slots, r.all, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
+			r.staffed, r.slots, "%.2f/%d" % [r.w_mean, r.w_slots], r.all, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
 			str(r.miss_cit) if r.cit == 1 else "n/a", _dict_s(r.deaths_by), r.hash])
 	var a: Dictionary = res.adopted
 	var c: Dictionary = res.control
@@ -81,13 +84,20 @@ func _one(seed: int, diff: int) -> void:
 		worse.append("missed")
 	if a.hunger_max > c.hunger_max:
 		worse.append("hunger_max")
-	if a.slots > 0 and c.slots > 0 and a.staffed * c.slots < c.staffed * a.slots:
+	# Lead (cit-adopt2): staffed share is judged over the last WIN_MIN minutes (sum of filled slots over the samples
+	# vs sum of slots), the same window on both sides; the one-tick end figure is noted beside it (onetick_staffed).
+	if a.w_slots_sum > 0 and c.w_slots_sum > 0 and a.w_filled * c.w_slots_sum < c.w_filled * a.w_slots_sum:
 		worse.append("staffed_share")
+	var one_worse: bool = a.slots > 0 and c.slots > 0 and a.staffed * c.slots < c.staffed * a.slots
+	var gap_w := 0.0                 # control minus adopted, mean workers over the window (control's share x adopted's slots)
+	if c.w_slots_sum > 0:
+		gap_w = (float(c.w_filled) * float(a.w_slots_sum) / float(c.w_slots_sum) - float(a.w_filled)) / float(maxi(1, a.w_n))
 	if a.idle > c.idle:
 		worse.append("idle")
 	if a.pop1 < c.pop1:
 		worse.append("pop_end")
-	print("ADOPT SUMMARY %s adopted_worse_on=%s" % [tag, ",".join(worse) if not worse.is_empty() else "none"])
+	print("ADOPT SUMMARY %s adopted_worse_on=%s staffed_gap_w=%.2f onetick_staffed=%s" % [tag,
+		",".join(worse) if not worse.is_empty() else "none", gap_w, "worse" if one_worse else "ok"])
 
 ## The balance player builds for `ticks` with citizens off (perf5_bench's loop); returns the old-style save.
 func _build(seed: int, diff: int, ticks: int) -> Dictionary:
@@ -125,6 +135,18 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	s.events.clear()
 	var c = s.colony
 	var r := {"cit": 1 if c.cit != null else 0, "pop0": c.agents.size(), "idle0": c.idle_count()}
+	if adopt and int(opt.get("conc", 0)) > 0:    # --conc=1 also prints the adoption's households (ADOPTH, lane cit-adopt2)
+		var sl: Array = []
+		for a in d["colony"]["agents"]:
+			sl.append("%d@%d%s" % [int(a.id), int(a.get("sh", 0)), "c" if int(a.get("ls", 0)) == 1 else ""])
+		var hs: Array = []
+		for b in c.buildings:
+			if b.done and DC.is_home(String(b.kind)):
+				hs.append("%d:%s/%d" % [int(b.id), b.kind, int(Defs.bdef(b.kind).get("beds", 0))])
+		print("ADOPTH homes %s | slept %s" % [" ".join(hs), " ".join(sl)])
+		if c.cit != null:
+			for hid in c.cit.household_ids():
+				print("ADOPTH hh=%d home=%d members=%s" % [hid, int(c.cit.card(hid).home), str(c.cit.hh.members[hid])])
 	# Lead (cit-bal 5): the staffed gate counts only the buildings that stood at the load (adoption); work buildings
 	# the families built afterwards are their own and are not empty public slots. staffed_all keeps the whole count.
 	var ids0 := {}
@@ -144,8 +166,33 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	var miss_cit := 0
 	var hungry_max := 0
 	var end: int = s.tick + ticks
+	var w0: int = end - mini(ticks, WIN_MIN * TICKS_MIN)
+	var w_filled := 0
+	var w_slots := 0
+	var w_n := 0
+	var popt := int(opt.get("pop", 0))   # --pop=N: population trace (every pop change + a state row every N s)
+	var side := "adopted" if adopt else "control"
+	var npop: int = c.agents.size()
+	var conc := int(opt.get("conc", 0))  # --conc=1: every daily conception check (families._try_conceive's gates)
 	while s.tick < end:
+		var cur0: int = s.families._cur
+		var acc0: int = s.families._acc
 		s.step()
+		if conc > 0 and c.tick % 30 == 0 and not c.agents.is_empty():
+			var nd: int = (acc0 + c.agents.size() * 30 - int(s.families._acc)) / Defs.DAY_TICKS
+			for k in nd:
+				_conc_row(s, c, c.agents[(cur0 + k) % c.agents.size()], side)
+		if popt > 0:
+			if c.agents.size() != npop or s.tick % (popt * Defs.TICK_RATE) == 0:
+				var evs: Array = []
+				for e in s.events:
+					var es0 := String(e)
+					if es0.contains("arriv") or es0.contains("born") or es0.contains("baby") or es0.contains("died") or es0.contains("settler"):
+						evs.append(es0)
+				print("ADOPTP %s t=%d pop=%d beds=%d growth=%d rate=%d hunger=%d meals=%d preg=%d %s" % [side, s.tick,
+					c.agents.size(), c.housing_capacity(), int(c.growth), c.growth_rate(), int(c.hunger), c.food_meals(),
+					s.families.pregnant.size() if s.get("families") != null else -1, " / ".join(evs)])
+				npop = c.agents.size()
 		for e in s.events:
 			var es := String(e)
 			if es.begins_with("A colonist died ("):
@@ -153,6 +200,11 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 				deaths_by[cause] = int(deaths_by.get(cause, 0)) + 1
 				deaths += 1
 		s.events.clear()
+		if s.tick >= w0 and (end - s.tick) % WIN_EVERY == 0:
+			var stw := _staffing(c, ids0)
+			w_filled += stw[0]
+			w_slots += stw[1]
+			w_n += 1
 		if int(opt.get("trace", 0)) > 0 and c.cit != null and s.tick % (int(opt.trace) * Defs.TICK_RATE) == 0:
 			var rows: Array = []   # --trace=N: who works where every N s (id job:jt b@kind/own task)
 			for a in c.agents:
@@ -188,7 +240,9 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 		"cit_jobs": ("idle:%d,work:%d,gather:%d,build:%d,crew:%d" % jobs) if c.cit != null else "n/a",
 		"deaths": deaths, "deaths_by": deaths_by, "missed": missed, "hunger_max": hunger_max,
 		"hungry_max": hungry_max, "miss_cit": miss_cit, "staffed": st[0], "slots": st[1], "idle": c.idle_count(),
-		"pop1": c.agents.size(), "hash": s.state_hash(), "all": "%d/%d" % [st_all[0], st_all[1]]})
+		"pop1": c.agents.size(), "hash": s.state_hash(), "all": "%d/%d" % [st_all[0], st_all[1]],
+		"w_filled": w_filled, "w_slots_sum": w_slots, "w_n": w_n,
+		"w_mean": float(w_filled) / float(maxi(1, w_n)), "w_slots": w_slots / maxi(1, w_n)})
 	return r
 
 ## [people working in finished work buildings (capped per building), job slots of those buildings, the same two for
@@ -216,6 +270,58 @@ static func _staffing(c, only := {}) -> Array:
 			pf += f
 			ps += cap
 	return [filled, slots, pf, ps]
+
+## One daily conception check as families._try_conceive sees it (after the step: a conception is in pregnant).
+static func _conc_row(s, c, a: Dictionary, side: String) -> void:
+	const F = preload("res://sim/families.gd")
+	if int(a.get("ls", F.ADULT)) != F.ADULT:
+		return
+	var fam = s.families
+	var hid := int(a.get("sh", 0))
+	var home = c.building(hid) if hid != 0 else null
+	var beds := int(c.def(home.kind).get("beds", 0)) if home != null else 0
+	var pend := 0
+	var mine := false
+	for p in fam.pregnant:
+		if int(p[1]) == hid:
+			pend += 1
+		if int(p[2]) == int(a.id) and int(p[0]) == int(c.tick) + F.PREGNANCY_DAYS * Defs.DAY_TICKS:
+			mine = true
+	var fertile := 0
+	for o in c.agents:
+		if hid != 0 and int(o.get("sh", 0)) == hid and int(o.get("ls", F.ADULT)) == F.ADULT and not o.down:
+			fertile += 1
+	var pop: int = c.population()
+	var meals: int = c.food_meals()
+	var per := meals / maxi(1, pop)
+	var wb := 50 + 50 * mini(per - F.BIRTH_MEALS_PER_HEAD, F.BIRTH_MEALS_FULL - F.BIRTH_MEALS_PER_HEAD) / (F.BIRTH_MEALS_FULL - F.BIRTH_MEALS_PER_HEAD)
+	if int(a.hp) * 2 < Defs.COLONIST_HP or int(a.cold) > 0:
+		wb /= 2
+	var roll: int = fam._roll(F.SALT_BIRTH, int(a.id), int(c.tick))
+	var gate := "conceived" if mine else ""
+	if gate == "":
+		if hid == 0 or home == null:
+			gate = "no_home"
+		elif a.down or c.hunger != 0:
+			gate = "down_or_hunger"
+		elif pop + fam.pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
+			gate = "colony_beds"
+		elif c.cit_host != null and c._slots_used(hid) + pend >= beds:
+			gate = "own_home_full"
+		elif meals < (pop + fam.pregnant.size()) * F.BIRTH_MEALS_PER_HEAD:
+			gate = "food"
+		elif fertile / 2 <= pend:
+			gate = "no_couple(fertile=%d)" % fertile
+		elif roll >= F.BIRTH_CHANCE * wb / 100:
+			gate = "roll"
+		else:
+			gate = "WOULD_CONCEIVE?"
+	var hh := -1
+	if c.cit != null:
+		hh = c.cit.household_of(int(a.id))
+	print("ADOPTC %s t=%d id=%d hh=%d sh=%d %s beds=%d used=%d pend=%d fertile=%d roll=%d need<%d gate=%s" % [side, c.tick,
+		int(a.id), hh, hid, String(home.kind) if home != null else "-", beds, c._slots_used(hid) if hid != 0 else 0, pend,
+		fertile, roll, F.BIRTH_CHANCE * wb / 100, gate])
 
 static func _dict_s(v: Dictionary) -> String:
 	var ds: Array = []

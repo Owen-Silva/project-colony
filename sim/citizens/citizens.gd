@@ -529,10 +529,25 @@ func active_projects() -> int:
 	var n := 0
 	for h in hh.ids():
 		var st: int = hh.plan_state[h]
-		# a homeless family's first home is exempt (choices._choose_project; TUNING cit0)
-		if (st == DC.Plan.SITING or st == DC.Plan.SUPPLYING) and not (hh.home[h] == 0 and DC.is_home(hh.plan_kind[h])):
-			n += 1
+		if st != DC.Plan.SITING and st != DC.Plan.SUPPLYING:
+			continue
+		# exempt (choices._choose_project): a homeless family's first home (TUNING cit0) and a bigger home whose goods
+		# the family holds (lane cit-grow: it needs nothing from the market; one bought at market stops counting then)
+		if DC.is_home(hh.plan_kind[h]) and (hh.home[h] == 0 or _holds_plan_goods(h)):
+			continue
+		n += 1
 	return n
+
+## The household holds every good its open plan still needs: the kind's cost while siting, what the site still lacks
+## while supplying (a load on its way there is neither, so the plan counts for that walk).
+func _holds_plan_goods(h: int) -> bool:
+	var need: Array = Defs.bdef(hh.plan_kind[h])["cost"]
+	if hh.plan_state[h] == DC.Plan.SUPPLYING:
+		need = host.cit_building(hh.plan_site[h]).get("need_res", need)
+	for r in mini(need.size(), RES):
+		if hh.claim(h, r) < int(need[r]):
+			return false
+	return true
 
 # --- Jobs and crew ----------------------------------------------------------------------------------------------
 

@@ -23,6 +23,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
@@ -55,6 +56,7 @@ var layout := {}                     # node id -> Vector2i (squeezed col, row)
 var grid_size := Vector2i.ZERO
 var hovered := ""
 var _sim = null
+var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
@@ -217,10 +219,10 @@ static func cost_text(tech, id: String) -> String:
 		return "%d / %d" % [tech.progress(id), tech.cost(id)]
 	return "%d pts" % tech.cost(id)
 
-## The hover text: name, cost, description, prereqs, unlocks.
-static func describe(tech, id: String) -> String:
+## The hover text: name, cost, description, prereqs, unlocks. `citizens`: a citizens world (Charter.tech_desc).
+static func describe(tech, id: String, citizens := false) -> String:
 	var n: Dictionary = tech.node(id)
-	var s := "%s (%d pts): %s" % [n.name, int(n.cost), n.desc]
+	var s := "%s (%d pts): %s" % [n.name, int(n.cost), Charter.tech_desc(id, String(n.desc), citizens)]
 	if not n.req.is_empty():
 		var names: Array = []
 		for r in n.req:
@@ -299,6 +301,11 @@ func refresh(sim) -> void:
 		return
 	var tech = sim.colony.tech
 	var restyled := false
+	var on := Charter.citizens_world(sim.colony)
+	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
+		_cit_on = on
+		for id in cards:
+			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(Tech.NODES[_index(id)].desc), on)
 	for id in cards:
 		var st := node_state(tech, id)
 		var p: Dictionary = parts[id]
@@ -341,7 +348,7 @@ func refresh(sim) -> void:
 		line += "     Next: " + ", ".join(qn)
 	status.text = line
 	var show := hovered if hovered != "" else cur
-	detail.text = describe(tech, show) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
+	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
 	if restyled:                         # wires + the brass ring only change with a card's state

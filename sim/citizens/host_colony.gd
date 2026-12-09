@@ -116,8 +116,10 @@ static func on_load(p_sim, saved) -> void:
 		new().pre(p_sim).adopt()
 
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
-## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save), then
-## people with no bed yet in ascending id, up to its beds. Everyone left over: each adult or elder their own household;
+## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
+## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children), leaving
+## one empty home for the next settler; then people with no bed yet in ascending id, up to all but one bed, then up
+## to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
 ## most DC.ADOPT_CREW_SPARE). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
@@ -137,20 +139,63 @@ func adopt() -> void:
 	var taken := {}
 	var groups: Array = []
 	var home_ids := PackedInt32Array()
-	for pass_sh in [true, false]:
-		for hi in homes.size():
-			var b: Dictionary = homes[hi]
-			var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
-			if pass_sh:
-				groups.append([])
-				home_ids.append(int(b.id))
-			var g: Array = groups[hi]
-			for a in ags:
-				if g.size() >= beds:
-					break
-				if taken.has(int(a.id)) or (pass_sh and int(a.sh) != int(b.id)):
-					continue
+	# 1) the people sleeping in each home, up to its beds
+	for b in homes:
+		var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
+		var g: Array = []
+		for a in ags:
+			if g.size() >= beds:
+				break
+			if not taken.has(int(a.id)) and int(a.sh) == int(b.id):
 				g.append(int(a.id))
+				taken[int(a.id)] = true
+		groups.append(g)
+		home_ids.append(int(b.id))
+	# The split takes an empty home only while another stays empty: the next settler moves into it (adopt proof Hard s2,
+	# a variant that also housed pairs: a pair took the last empty house, the next settler had no roof, died in a storm).
+	var empty := 0
+	for g in groups:
+		if g.is_empty():
+			empty += 1
+	# 2) a home packed to its last bed, with two empty homes left in town, splits: the higher-id half of its grown-ups
+	#    (4+ of them) move to the first empty home with a bed to spare. Citizens have a child only with a free bed in
+	#    their own home (families._try_conceive) and never trade up a home they exactly fill (choices), so a packed
+	#    home would never grow again.
+	for hi in homes.size():
+		var g: Array = groups[hi]
+		if g.size() < int(Defs.bdef(homes[hi].kind).get("beds", 0)):
+			continue
+		var grown: Array = []
+		for aid in g:
+			if int(c.agent(int(aid)).get("ls", Families.ADULT)) != Families.CHILD:
+				grown.append(int(aid))
+		if grown.size() < 4 or empty < 2:
+			continue
+		var k: int = grown.size() / 2
+		for hj in homes.size():
+			if groups[hj].is_empty() and int(Defs.bdef(homes[hj].kind).get("beds", 0)) > k:
+				for aid in grown.slice(grown.size() - k):
+					g.erase(aid)
+					groups[hj].append(aid)
+				empty -= 1
+				break
+	# 3) people with no bed yet (ascending id), up to all but one bed of each home, then 4) up to every bed (adopt proof
+	#    Chill s3: the one person with no bed filled a 4-bed shelter's last bed while 3 shelters stood empty; that
+	#    family's two later conceptions (ticks 67200, 84180) were refused for no free bed at home, 14 people vs 16).
+	#    Each one goes, in ascending id, to the home where they add the most children (lane cit-adopt2; _seat_for): an
+	#    adult first to a lived-in home with an odd number of adults (one more makes a couple: families._try_conceive
+	#    lets a home have as many children on the way as it has couples, and only into its own free beds), else opens
+	#    the empty home with the most beds while another home stays empty for the next settler, else joins the lived-in
+	#    home with the most free beds. Ties: lowest home id. (Adopt proof Chill s3, a day save, all 7 with no bed: the
+	#    old order gave 3 + 3 in two shelters and 1 alone in a house, 15 people vs 16; piling into the biggest home
+	#    gave 5 adults in one house with 1 free bed, 14. Now: three couples in three homes with free beds, one empty.)
+	for spare in [1, 0]:
+		for a in ags:
+			if taken.has(int(a.id)):
+				continue
+			var hi: int = _seat_for(homes, groups, spare, int(a.get("ls", Families.ADULT)) == Families.ADULT)
+			if hi >= 0:
+				groups[hi].append(int(a.id))
 				taken[int(a.id)] = true
 	var gi := 0
 	while gi < groups.size():            # an empty home stays public
@@ -197,6 +242,44 @@ func adopt() -> void:
 		stock.append(int(c.stock[r]))
 	cit.adopt(int(c.tick), groups, home_ids, crew,
 		mini(DC.CREW_SLOTS_MAX, crew.size() + mini(DC.ADOPT_CREW_SPARE, sites)), stock)
+
+## adopt() step 3: the home (index into homes) for one person with no bed, keeping `spare` beds free; -1 = none has room.
+## Couples first (families: only a home's couples have children, and only into its free beds). An adult goes 1) to a
+## lived-in home with an odd number of adults (makes a couple), else 2) opens the empty home with the most beds, while
+## another home stays empty for the next settler (the spare-bed pass only), else 3) joins the lived-in home with the
+## most free beds; a child goes to 3). Last, 4) any empty home. Ties: the lower home id (homes is in ascending id).
+## Integer only, no RNG.
+func _seat_for(homes: Array, groups: Array, spare: int, adult: bool) -> int:
+	var empties := 0
+	for g in groups:
+		if g.is_empty():
+			empties += 1
+	var best := -1
+	var best_key := -1
+	for hi in homes.size():
+		var g: Array = groups[hi]
+		var beds: int = int(Defs.bdef(homes[hi].kind).get("beds", 0))
+		if g.size() >= beds - spare:
+			continue
+		var key: int = beds - g.size()            # free beds (a home has a few dozen at most)
+		if not g.is_empty():
+			key += 1000
+			if adult and _adults(g) % 2 == 1:
+				key += 2000
+		elif adult and spare > 0 and empties >= 2:
+			key += 2000
+		if key > best_key:
+			best = hi
+			best_key = key
+	return best
+
+func _adults(ids: Array) -> int:
+	var n := 0
+	for aid in ids:
+		var a = c.agent(int(aid))
+		if a != null and int(a.get("ls", Families.ADULT)) == Families.ADULT:
+			n += 1
+	return n
 
 func to_save() -> Dictionary:
 	var d: Dictionary = cit.to_save()

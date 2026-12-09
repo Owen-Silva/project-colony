@@ -12,6 +12,7 @@ signal quit_pressed
 signal host_world(id: String)                  # lane lockstep: multiplayer
 signal join_world(code: String, name: String)
 
+const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const Defs = preload("res://sim/defs.gd")
 const Names = preload("res://sim/names.gd")
 const Session = preload("res://net/session.gd")   # lane lockstep: the --mp gate + the saved player name
@@ -34,7 +35,7 @@ var store                        # game/world_store.gd
 var settings                     # ui/settings.gd
 var prefs                        # ui/ui_prefs.gd (main calls load_cfg)
 var seed_hint := ""              # --seed pre-fills the Create New World seed box
-var version_text := "stage 3 preview"
+var version_text := GameVersion.text()
 var design: Node                 # the current design root
 
 var _design_id := ""

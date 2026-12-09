@@ -14,7 +14,11 @@ mkdir -p "$OUT"
 $G --headless --path . --import >/dev/null 2>&1
 git log --oneline -1
 rm -rf ../main_src
-git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
+if [ -n "${BASE:-}" ]; then   # BASE=<commit>: compare against that commit instead of main's head
+  git clone -q https://github.com/Owen-Silva/project-colony.git ../main_src && (cd ../main_src && git checkout -q "$BASE")
+else
+  git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
+fi
 (cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
 for side in base lane; do
 	dir=.

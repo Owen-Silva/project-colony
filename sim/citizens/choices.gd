@@ -39,6 +39,9 @@ var held_meals := 0
 var prod_day := 0                     # food a day from its members' current jobs
 var home_bid := 0
 var beds := 0
+## Beds the family wants: n_members, or one more when its home is full and it has a couple (lane cit-grow: a full
+## home could never have a child, and beds < n_members alone never asked for a bigger one).
+var want := 0
 var home_level := 0
 var home_pos := Vector2i.ZERO
 var own_ids := PackedInt32Array()
@@ -105,12 +108,15 @@ func _snapshot(h: int) -> void:
 	n_members = mem.size()
 	eat_half = 0
 	var hungry := 0
+	var adults := 0
 	for aid in mem:
 		var a: Dictionary = host.cit_agent(aid)
 		var ls: int = int(a.get("ls", 0))
 		if int(a.get("hunger", 0)) > 0:
 			hungry += 1
 		eat_half += int(DC.EAT_HALF[clampi(ls, 0, 2)])
+		if ls == 0:
+			adults += 1
 		if ls != 1:
 			workers.append(aid)
 			wls.append(ls)
@@ -148,6 +154,7 @@ func _snapshot(h: int) -> void:
 			beds = int(b.get("beds", 0))
 			home_level = int(DC.HOME_LEVEL.get(kind, 0))
 			home_pos = Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
+	want = n_members + 1 if home_bid != 0 and beds <= n_members and adults >= 2 else n_members
 	lack.fill(0)
 	need_r.fill(0)
 	site = 0
@@ -525,6 +532,8 @@ func _gain_day(kind: String) -> int:
 				+ int(DC.NEED_VP_DAY[DC.Tier.WARMTH]) * (BP - _c.hh.get_sat(hid, DC.Tier.WARMTH))) / BP
 		else:
 			g = maxi(0, mini(nb, n_members) - mini(beds, n_members)) * int(DC.NEED_VP_DAY[DC.Tier.SHELTER])
+			if want > n_members and nb >= want:
+				g += DC.WANTED_BED_VP_DAY      # the bed a full family's next child needs (lane cit-grow)
 		g += n_members * int(DC.NEED_VP_DAY[DC.Tier.COMFORT]) * maxi(0, lvl - home_level) * DC.HOME_COMFORT_BP / BP
 		return g
 	if not DC.UNITS_DAY.has(kind):
@@ -561,28 +570,43 @@ func _choose_project(tick: int) -> bool:
 	# TUNING (cit0, shadow run): a homeless family's first home is exempt from the colony-wide limit and does not count
 	# toward it (citizens.active_projects); plan 1.4 "roofs before the first night". Counted, the two granted families
 	# finished their shelters in seconds, took both slots for foragers and four families stayed homeless all hour.
-	var limit_hit: bool = _c.active_projects() >= limit
-	if limit_hit and home_bid != 0:
+	# Lane cit-grow: so is a bigger home whose whole cost the family already holds (it starts at once, needs nothing
+	# from the market and takes no slot the colony's food, sawmill or workshop projects need). Behind the limit a full
+	# family held the house's goods all hour and never planned it: 7 households = 3 slots, nearly always all taken, and
+	# the rare free one went to a forager.
+	var active: int = _c.active_projects()
+	var limit_hit: bool = active >= limit
+	if limit_hit and home_bid != 0 and beds >= want:
 		return false
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
 	var best := ""
 	var best_score := 0
 	var why := ""
-	# 1. Home: first when it has none (roofs before the first night), an upgrade when beds are short.
-	if home_bid == 0 or beds < n_members:
+	# 1. Home: first when it has none (roofs before the first night), an upgrade when beds are short of `want` (a full
+	# home with a couple wants one more: lane cit-grow). The first home, and an upgrade it holds the whole cost of, start
+	# at once; an upgrade still to buy goods for competes with food and workshops below.
+	if home_bid == 0 or beds < want:
 		if not food_ok:
 			_c.note_once(hid, "home waits: food only %d%% covered (food first)" % (food_sat / 100))
 		else:
+			var funded := ""             # the best bigger home whose whole cost it already holds (housed families)
+			var funded_score := 0
 			for kind in DC.HOME_KINDS:
 				if not _unlocked(kind) or _failed(kind, tick):
 					continue
 				var nb: int = int(Defs.bdef(kind).get("beds", 0))
 				if home_bid > 0 and nb <= beds:
 					continue
-				if kind != "shelter" and not _holds_cost(kind):
+				# Lane cit-grow: a bigger home may start before the family holds its cost (it buys the planks at market:
+				# its lack is a market want, so a sawmill follows) only when a slot stays free after it, so a home
+				# waiting on goods never takes the last slot the colony's food, sawmill or workshop projects need.
+				if kind != "shelter" and active + 1 >= limit and not _holds_cost(kind):
 					continue
 				var score: int = _gain_day(kind) * DC.PAYBACK_DAYS - DC.cost_vp(kind)
+				if home_bid > 0 and score > funded_score and _holds_cost(kind):
+					funded = kind
+					funded_score = score
 				if score > best_score:
 					best = kind
 					best_score = score
@@ -592,6 +616,8 @@ func _choose_project(tick: int) -> bool:
 						why = "%d people, %d beds" % [n_members, beds]
 			if home_bid == 0 and best != "":
 				return _start(best, why, tick)
+			if funded != "":
+				return _start(funded, "%d people, %d beds" % [n_members, beds], tick)
 	if limit_hit:
 		return false
 	# 2. Food: its own food buildings make less than it eats.
