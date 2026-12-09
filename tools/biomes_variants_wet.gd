@@ -7,6 +7,7 @@ extends SceneTree
 ##   wet_regions.png            temperate + each wet panel, top row at 2x, bottom row at 1x (470 x 528 panels)
 ##   wet_<b>_variants.png       10 panels at 1x: v0 (the sample), every foliage / ground / water variant, mixes
 ##   wet_<b>_variants_2x.png    the same 10 panels at 2x
+##   wet_<b>_panel.png          the whole 32 x 36 tile panel at 1x (every placed object, both edges)
 ##   wet_<b>_grounds.png        every <b> ground tiled 2x2 at 1x and at 2x, beside temperate grass / dirt / sand
 ##   wet_<b>_sprites.png        every bio/<b>/ image and every animation frame at 2x on the biome's ground, labelled
 ##   wet_<b>_variant_sprites.png  every owned ground + sprite at 1x, one labelled row per curated variant
@@ -99,6 +100,7 @@ func _initialize() -> void:
 			sets[_key(c)] = _variant_set(b, c)
 		pages.append({"kind": "window", "file": "wet_%s_variants.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 1.0)})
 		pages.append({"kind": "window", "file": "wet_%s_variants_2x.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 2.0)})
+		pages.append({"kind": "panel", "file": "wet_%s_panel.png" % b, "make": _whole_page.bind(ps[b])})
 		pages.append({"kind": "vp", "file": "wet_%s_grounds.png" % b, "make": _grounds_page.bind(b)})
 		pages.append({"kind": "vp", "file": "wet_%s_sprites.png" % b, "make": _sprites_page.bind(b)})
 		pages.append({"kind": "vp", "file": "wet_%s_variant_sprites.png" % b, "make": _variant_sprites_page.bind(b, combos)})
@@ -205,7 +207,8 @@ func _variants_page(b: String, p: Dictionary, combos: Array, sets: Dictionary, z
 		var pos := Vector2(GUT + (i % 5) * (pw + GUT), GUT + (i / 5) * (ph + GUT))
 		_panel(_panel_for(p, map), s, pos, Vector2i(pw, ph), z, "%s  %dx" % [p.get("title", b), int(z)], _combo_title(b, c))
 
-func _panel(p: Dictionary, s, pos: Vector2, sz: Vector2i, z: float, t1s: String, t2s: String) -> void:
+func _panel(p: Dictionary, s, pos: Vector2, sz: Vector2i, z: float, t1s: String, t2s: String,
+		focus: Vector2 = Hub.FOCUS) -> SubViewport:
 	var c := SubViewportContainer.new()
 	c.stretch = true
 	c.position = pos
@@ -270,9 +273,15 @@ func _panel(p: Dictionary, s, pos: Vector2, sz: Vector2i, z: float, t1s: String,
 	views.append(v)
 	cam.zoom = Vector2(z, z)
 	var half := Vector2(sz) / (2.0 * z)
-	cam.position = (Hub.FOCUS - half).round()
+	cam.position = (focus - half).round()
 	tmat.set_shader_parameter("zoom", z)
 	world.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	return vp
+
+## The whole MAP_W x MAP_H panel at 1x (1024 x 1152), so nothing placed outside the framed views goes unseen.
+func _whole_page(p: Dictionary) -> SubViewport:
+	var sz := Vector2i(Hub.MAP_W * Hub.TILE, Hub.MAP_H * Hub.TILE)
+	return _panel(p, B, Vector2.ZERO, sz, 1.0, String(p.get("title", p["id"])), "whole panel  1x", Vector2(sz) / 2.0)
 
 ## Terrain material for one panel (copy of tools/biomes_sample_shots.gd _material, set passed in).
 func _material(p: Dictionary, ids: Dictionary, s) -> ShaderMaterial:
@@ -541,7 +550,7 @@ func _process(d: float) -> bool:
 			if r > 0.0:
 				v["grade"].mat.set_shader_parameter("rain", r)
 		cur["rained"] = true
-	var wait := 1.6 if cur["kind"] == "window" else 0.3
+	var wait := 0.3 if cur["kind"] == "vp" else 1.6
 	if _t > wait and _frames > 12:
 		if cur["kind"] == "window":
 			_save(root.get_texture().get_image(), cur["file"])
