@@ -8,7 +8,7 @@ extends RefCounted
 ##   c.biome_chunk(cx, cy, terrain, elev)           # gen 2 with BIO-GEN's quantised elevation e_q per tile
 ##   c.biome_at(x, y, terrain)                      # one tile, identical to the chunk path
 ## Cost: the corner grid (5 x 5 per chunk) is evaluated separably per octave from a handful of lattice hashes;
-## 8 x 8 blocks whose corners share one band pair are filled from the LUTs without per-tile climate.
+## chunks and 8 x 8 blocks whose corners share one climate cell are filled from the LUTs without per-tile climate.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -18,10 +18,7 @@ const B = Biomes.B
 
 const ONE := 65536
 const GRID := 8
-const LAPSE := 9000                  # high ground is this much colder (about 0.8 of a band)
-const HIGH_E := 14418                # e > 0.22: high ground when BIO-GEN passes e_q
-const E_LAPSE0 := 6554               # e_q lapse starts at e = 0.10 ...
-const E_LAPSE_SPAN := 19661          # ... and is full at e = 0.40
+const HIGH_E := 14418                # e > 0.22: high ground when BIO-GEN passes e_q (high ground = one band colder)
 const HOT_P := 30                    # % of 512-tile cells with a hotspot disc (when the set has one)
 const NO_E := -1099511627776         # biome_at: no elevation given
 const SHIFTS := [10, 9, 8, 6]        # octave cells 1024 / 512 / 256 / 64
@@ -88,19 +85,22 @@ func _nearest(tb: int, mb: int) -> int:
 			best_d = d
 	return best if best >= 0 else biomes[0]
 
+## luts[cell] = plain biome, luts[24 + cell] = high ground, luts[48 + cell] = shore; cell = tb * 4 + mb of the
+## tile's own climate. High ground reads the band one colder (the lapse is folded into the table).
 func _build_luts() -> void:
 	luts.resize(72)
 	for c in 24:
+		var nat: int = Biomes.WHITTAKER[c]
+		luts[c] = nat if in_set[nat] == 1 else _nearest(c >> 2, c & 3)
+	for c in 24:
 		var tb := c >> 2
 		var mb := c & 3
-		var nat: int = Biomes.WHITTAKER[c]
-		var plain := nat if in_set[nat] == 1 else _nearest(tb, mb)
-		luts[c] = plain
-		var hi: int = Biomes.HIGH_BY_TB[tb]
-		if in_set[B.FLOATSTONE] == 1 and tb >= 1:
+		var lt := maxi(tb - 1, 0)
+		var hi: int = Biomes.HIGH_BY_TB[lt]
+		if in_set[B.FLOATSTONE] == 1 and lt >= 1:
 			hi = B.FLOATSTONE
-		luts[24 + c] = hi if hi >= 0 and in_set[hi] == 1 else plain
-		var sh := plain
+		luts[24 + c] = hi if hi >= 0 and in_set[hi] == 1 else luts[lt * 4 + mb]
+		var sh: int = luts[c]
 		if in_set[B.CORAL] == 1 and tb >= 3 and mb >= 1:
 			sh = B.CORAL
 		elif in_set[B.SALT] == 1 and mb <= 1:
@@ -195,40 +195,49 @@ static func _tb(t: int) -> int:
 static func _mb(m: int) -> int:
 	return clampi(m >> 14, 0, 3)
 
-## Every tile of the region falls in one cell: returns [plain cell, high cell] or [] (needs per-tile work).
-static func _uniform(tmin: int, tmax: int, mmin: int, mmax: int, has_e: bool) -> Array:
+## The one climate cell every tile of a region (corner range) falls in, or -1 (needs per-tile climate).
+static func _uniform(tmin: int, tmax: int, mmin: int, mmax: int) -> int:
 	var tb := _tb(tmin)
 	var mb := _mb(mmin)
-	if mb != _mb(mmax):
-		return []
-	if has_e:
-		if _tb(tmin - LAPSE) != _tb(tmax):
-			return []
-		return [tb * 4 + mb, tb * 4 + mb]
-	if tb != _tb(tmax) or _tb(tmin - LAPSE) != _tb(tmax - LAPSE):
-		return []
-	return [tb * 4 + mb, _tb(tmin - LAPSE) * 4 + mb]
+	if tb != _tb(tmax) or mb != _mb(mmax):
+		return -1
+	return tb * 4 + mb
 
+## Per-terrain biome for one cell: tm[terrain] (without e_q ROCK/MOUNTAIN are high ground; with e_q only SAND
+## is special here and high ground is elev > HIGH_E).
+func _terrain_map(cell: int, has_e: bool) -> PackedByteArray:
+	var tm := PackedByteArray()
+	tm.resize(16)
+	for tt in 16:
+		var cls: int = TCLS[tt]
+		if has_e and cls == 1:
+			cls = 0
+		tm[tt] = luts[cls * 24 + cell]
+	return tm
+
+## Fill a size x size region at local (lx0, ly0) whose tiles all share climate cell `cell`.
 func _fill_region(out: PackedByteArray, terrain: PackedByteArray, elev: PackedInt32Array, has_e: bool,
-		lx0: int, ly0: int, size: int, cells: Array) -> void:
-	var bp: int = luts[cells[0]]
-	var bh: int = luts[24 + cells[1]]
-	var bs: int = luts[48 + cells[0]]
+		lx0: int, ly0: int, size: int, cell: int) -> void:
+	var bp: int = luts[cell]
+	var bh: int = luts[24 + cell]
+	var bs: int = luts[48 + cell]
 	if bp == bh and bp == bs:
 		for ly in size:
 			var k := (ly0 + ly) * 32 + lx0
 			for lx in size:
 				out[k + lx] = bp
 		return
+	var tm := _terrain_map(cell, has_e)
 	for ly in size:
 		var k := (ly0 + ly) * 32 + lx0
-		for lx in size:
-			var tt := terrain[k]
-			var cls: int = TCLS[tt]
-			if has_e:
-				cls = 1 if elev[k] > HIGH_E else (2 if tt == T.SAND else 0)
-			out[k] = bh if cls == 1 else (bs if cls == 2 else bp)
-			k += 1
+		if has_e:
+			for lx in size:
+				out[k] = bh if elev[k] > HIGH_E else tm[terrain[k]]
+				k += 1
+		else:
+			for lx in size:
+				out[k] = tm[terrain[k]]
+				k += 1
 
 ## Per-tile integer bilinear inside one 8 x 8 block (bx, by = block index 0-3).
 func _block_tiles(out: PackedByteArray, terrain: PackedByteArray, elev: PackedInt32Array, has_e: bool,
@@ -251,20 +260,11 @@ func _block_tiles(out: PackedByteArray, terrain: PackedByteArray, elev: PackedIn
 		var ms := ml * GRID
 		var k := (by * GRID + fy) * 32 + bx * GRID
 		for fx in GRID:
-			var t := ts >> 6
-			var mb := (ms >> 6) >> 14
-			var tt := terrain[k]
-			var cls: int = TCLS[tt]
+			var cell := (((ts >> 6) * 6) >> 16) * 4 + (ms >> 20)
+			var cls: int = TCLS[terrain[k]]
 			if has_e:
-				var e := elev[k]
-				t -= LAPSE * clampi(e - E_LAPSE0, 0, E_LAPSE_SPAN) / E_LAPSE_SPAN
-				cls = 1 if e > HIGH_E else (2 if tt == T.SAND else 0)
-			elif cls == 1:
-				t -= LAPSE
-			var tb := (t * 6) >> 16
-			if tb < 0:
-				tb = 0
-			out[k] = luts[cls * 24 + tb * 4 + mb]
+				cls = 1 if elev[k] > HIGH_E else (2 if cls == 2 else 0)
+			out[k] = luts[cls * 24 + cell]
 			ts += tr - tl
 			ms += mr - ml
 			k += 1
@@ -300,29 +300,31 @@ func biome_chunk(cx: int, cy: int, terrain: PackedByteArray, elev: PackedInt32Ar
 		tmax = maxi(tmax, ct[k])
 		mmin = mini(mmin, cm[k])
 		mmax = maxi(mmax, cm[k])
-	var cells := _uniform(tmin, tmax, mmin, mmax, has_e)
-	if not cells.is_empty():
-		var bp: int = luts[cells[0]]
-		var bh: int = luts[24 + cells[1]]
-		var bs: int = luts[48 + cells[0]]
+	var cell := _uniform(tmin, tmax, mmin, mmax)
+	if cell >= 0:
+		var bp: int = luts[cell]
+		var bh: int = luts[24 + cell]
+		var bs: int = luts[48 + cell]
 		var flat := bp == bh and bp == bs
-		if not flat and not has_e and bs == bp and not terrain.has(T.ROCK) and not terrain.has(T.MOUNTAIN):
-			flat = true
+		if not flat and not has_e:
+			var no_hi := bh == bp or (not terrain.has(T.ROCK) and not terrain.has(T.MOUNTAIN))
+			flat = no_hi and (bs == bp or not terrain.has(T.SAND))
 		if flat:
 			out.fill(bp)
 		else:
-			_fill_region(out, terrain, elev, has_e, 0, 0, 32, cells)
+			_fill_region(out, terrain, elev, has_e, 0, 0, 32, cell)
 	else:
 		for by in 4:
 			for bx in 4:
 				var c0 := by * 5 + bx
-				var c := [ct[c0], ct[c0 + 1], ct[c0 + 5], ct[c0 + 6]]
-				var m := [cm[c0], cm[c0 + 1], cm[c0 + 5], cm[c0 + 6]]
-				var bcells := _uniform(c.min(), c.max(), m.min(), m.max(), has_e)
-				if bcells.is_empty():
+				var bcell := _uniform(mini(mini(ct[c0], ct[c0 + 1]), mini(ct[c0 + 5], ct[c0 + 6])),
+						maxi(maxi(ct[c0], ct[c0 + 1]), maxi(ct[c0 + 5], ct[c0 + 6])),
+						mini(mini(cm[c0], cm[c0 + 1]), mini(cm[c0 + 5], cm[c0 + 6])),
+						maxi(maxi(cm[c0], cm[c0 + 1]), maxi(cm[c0 + 5], cm[c0 + 6])))
+				if bcell < 0:
 					_block_tiles(out, terrain, elev, has_e, bx, by, ct, cm)
 				else:
-					_fill_region(out, terrain, elev, has_e, bx * GRID, by * GRID, GRID, bcells)
+					_fill_region(out, terrain, elev, has_e, bx * GRID, by * GRID, GRID, bcell)
 	var sp := hotspot(x0, y0)
 	if not sp.is_empty():
 		var r: int = sp[2]
@@ -356,19 +358,14 @@ func climate_at(x: int, y: int) -> int:
 	var m := ((c00 & 0xffff) * (8 - fx) * (8 - fy) + (c10 & 0xffff) * fx * (8 - fy) + (c01 & 0xffff) * (8 - fx) * fy + (c11 & 0xffff) * fx * fy) >> 6
 	return (t << 16) | m
 
-## Biome at one tile; identical to biome_chunk's value there (e_q = NO_E: terrain-only lapse).
+## Biome at one tile; identical to biome_chunk's value there (e_q = NO_E: terrain decides high ground).
 func biome_at(x: int, y: int, terrain: int, e_q: int = NO_E) -> int:
 	x = posmod(x, Defs.WORLD_W)
 	var c := climate_at(x, y)
-	var t := c >> 16
-	var mb := (c & 0xffff) >> 14
 	var cls: int = TCLS[terrain]
 	if e_q != NO_E:
-		t -= LAPSE * clampi(e_q - E_LAPSE0, 0, E_LAPSE_SPAN) / E_LAPSE_SPAN
-		cls = 1 if e_q > HIGH_E else (2 if terrain == T.SAND else 0)
-	elif cls == 1:
-		t -= LAPSE
-	var b: int = luts[cls * 24 + _tb(t) * 4 + mb]
+		cls = 1 if e_q > HIGH_E else (2 if cls == 2 else 0)
+	var b: int = luts[cls * 24 + _tb(c >> 16) * 4 + _mb(c & 0xffff)]
 	if terrain != T.WATER:
 		var sp := hotspot(x, y)
 		if not sp.is_empty():

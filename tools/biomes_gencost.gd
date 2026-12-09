@@ -32,6 +32,9 @@ func _initialize() -> void:
 	_costs()
 	_digests()
 	_sweep(256)
+	if OS.get_environment("BIOGEN_HIST") == "1":
+		_hist(256)
+		_hist(128)
 	quit()
 
 func _mid_chunks(n: int, salt: int) -> Array:
@@ -187,3 +190,31 @@ func _sweep(step: int) -> void:
 	print("BIOGEN pool %s" % ", ".join(pool))
 	print("BIOGEN SWEEP step %d: seeds failing 2%% cover %d, failing 15%% band %d, min band temperate %d per-mille, %d ms | low: %s" % [
 		step, fail_cover, fail_band, min_band, Time.get_ticks_msec() - t0, " ".join(bad)])
+
+## Tuning data (BIOGEN_HIST=1): per seed, sparse counts of the sweep's land samples by
+## bin = ((disc * 2 + band) * 3 + cls) * 96 + tq * 8 + mq, where tq = t * 12 >> 16, mq = m >> 13 (the tile's own
+## climate), cls = 0 plain / 1 ROCK-MOUNTAIN / 2 SAND, band = landing band, disc = inside a hotspot disc.
+func _hist(step: int) -> void:
+	for s in range(1, 51):
+		var g = WorldGen.new(s)
+		var c := Climate.new(s, PackedByteArray([B.TEMPERATE, B.VOLCANIC]))
+		var cnt := PackedInt32Array()
+		cnt.resize(1152)
+		for y in range(Defs.POLAR_BAND + 40, Defs.WORLD_H - Defs.POLAR_BAND, step):
+			var band := 1 if absi(2 * y - Defs.WORLD_H) < Defs.WORLD_H / 4 else 0
+			for x in range(40, Defs.WORLD_W, step):
+				var tt: int = g.terrain_at(x, y)
+				if tt == T.WATER:
+					continue
+				var cl := c.climate_at(x, y)
+				var disc := 1 if c.biome_at(x, y, T.GRASS) == B.VOLCANIC else 0
+				var cls: int = Climate.TCLS[tt]
+				cnt[((disc * 2 + band) * 3 + cls) * 96 + ((cl >> 16) * 12 >> 16) * 8 + ((cl & 0xffff) >> 13)] += 1
+		var parts := []
+		for i in 1152:
+			if cnt[i] > 0:
+				parts.append("%d:%d" % [i, cnt[i]])
+		var ids := []
+		for b in Climate.roll_start_set(s):
+			ids.append(str(b))
+		print("BIOGEN hist step %d seed %d set %s | %s" % [step, s, ",".join(ids), " ".join(parts)])
