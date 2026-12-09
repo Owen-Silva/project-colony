@@ -40,6 +40,8 @@ var posts := {}                   # lane cit-bal: public building id -> jobs a c
                                   # the next free crew member takes it back (the player's +/- staffing stays as set)
 var held := {}                    # lane cit-crew2: public building id -> the workers Owen set with + / - (cit_staff);
                                   # a public building without an entry is staffed to its cap by the free crew (auto)
+var pins := {}                    # lane crew-work: crew member id -> the public building Owen put them at (cit_post);
+                                  # set_workers' "-", the auto fill and the busiest-gives-one-back never move them
 
 ## Lane cit-crew2: free crew staff open public jobs on their own every STAFF_TICKS (the old game's auto-assign, which
 ## citizens worlds have on from the start). Owen's + / - (cit_staff) sets a building's count and the auto fill keeps to
@@ -86,6 +88,10 @@ func attach(saved: Dictionary = {}) -> void:
 		if typeof(hd) == TYPE_DICTIONARY:
 			for k in hd:
 				held[int(k)] = int(hd[k])
+		var pn = hs.get("pins", {})      # lane crew-work: saves before it have none
+		if typeof(pn) == TYPE_DICTIONARY:
+			for k in pn:
+				pins[int(k)] = int(pn[k])
 	for a in c.agents:
 		_fields(a)
 	if saved.is_empty():
@@ -288,6 +294,8 @@ func to_save() -> Dictionary:
 		d["host"]["posts"] = posts.duplicate()
 	if not held.is_empty():
 		d["host"]["held"] = held.duplicate()
+	if not pins.is_empty():
+		d["host"]["pins"] = pins.duplicate()
 	return d
 
 func canonical() -> Array:
@@ -299,6 +307,13 @@ func canonical() -> Array:
 		for k in ks:
 			hv.append([int(k), int(held[k])])
 		out.append(hv)
+	if not pins.is_empty():              # lane crew-work: tagged, and only when set (older hashes unchanged)
+		var pk: Array = pins.keys()
+		pk.sort()
+		var pv: Array = ["pins"]
+		for k in pk:
+			pv.append([int(k), int(pins[k])])
+		out.append(pv)
 	return out
 
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
@@ -365,6 +380,8 @@ func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1 or cit.crew_ids().is_empty():
 		return
 	var col = c
+	if not pins.is_empty():
+		_prune_pins()
 	var free := 0
 	for aid in cit.crew_ids():
 		var a = col.agent(int(aid))
@@ -374,11 +391,15 @@ func _staff_step(tick: int) -> void:
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
+		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
 		var most = null
+		var most_n := 0
 		for b in col.buildings:
-			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0 and (most == null
-					or int(b.workers) >= int(most.workers)):
-				most = b
+			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0:
+				var n := int(b.workers) - _pinned_at(int(b.id))
+				if n > 0 and (most == null or n >= most_n):
+					most = b
+					most_n = n
 		if most != null:
 			col.set_workers(int(most.id), int(most.workers) - 1)
 		return
@@ -401,6 +422,100 @@ func _staff_step(tick: int) -> void:
 		if int(pick.workers) == before:
 			return
 		free -= 1
+
+# --- Posts Owen sets (lane crew-work: the cit_post command) -----------------------------------------------------
+
+## Owen puts a crew member at a public building from the Government screen's crew roster (cit_post {aid, bid}).
+## They leave their old job (its place opens for the auto fill) and any order, and stay at bid (pinned) until Owen
+## moves them, they leave the crew (fired or quit), the building goes or Owen's own - empties it. bid 0 = back to
+## auto: the pin and any order go; a job they hold stays theirs until the auto fill needs them elsewhere.
+## "" = done, else why not (the sim's event line shows it).
+func cit_set_post(aid: int, bid: int) -> String:
+	var col = c
+	var a = col.agent(aid)
+	if a == null:
+		return "That person is gone."
+	_fields(a)
+	if int(a.get("gov", 0)) != 1:
+		return "Only the works crew take posts. Hire them in Government (G)."
+	if bid == 0:
+		pins.erase(aid)
+		_stop_order(a)
+		return ""
+	if Families.is_child(a):
+		return "Children don't take jobs."
+	if bool(a.get("down", false)):
+		return "They are hurt and can't work until they heal."
+	var b = col.building(bid)
+	if b == null:
+		return "That building is gone."
+	var nm: String = Defs.bdef(b.kind).name
+	if not b.done:
+		return "%s is not finished yet." % nm
+	if int(b.get("own", 0)) != 0:
+		return "A family staffs its own %s." % nm
+	var cap := int(Defs.bdef(b.kind).cap)
+	if int(a.b) != bid:
+		if int(b.workers) >= cap:
+			return "%s is full (%d of %d)." % [nm, int(b.workers), cap]
+		_stop_order(a)
+		col._release(a)
+		if int(a.b) != 0:
+			var ob = col.building(int(a.b))
+			if ob != null:
+				ob.workers -= 1          # their old place opens (the auto fill takes it up)
+		a.b = bid
+		b.workers += 1
+		if held.has(bid) and int(held[bid]) < int(b.workers):
+			if int(b.workers) >= cap:
+				held.erase(bid)
+			else:
+				held[bid] = int(b.workers)   # Owen's - count follows the person he just put there
+	else:
+		_stop_order(a)
+	pins[aid] = bid
+	return ""
+
+## Is this person at the post Owen set (cit_post)? colony.set_workers skips them when it takes a worker away.
+func pinned(a: Dictionary) -> bool:
+	return not pins.is_empty() and int(a.b) != 0 and int(pins.get(int(a.id), 0)) == int(a.b)
+
+## The pinned building of a crew member (0 = none, or the pin no longer holds).
+func pin_of(aid: int) -> int:
+	if pins.is_empty() or not pins.has(aid):
+		return 0
+	var a = c.agent(aid)
+	return int(pins[aid]) if a != null and pinned(a) else 0
+
+## set_workers' - had only pinned workers left (Owen's own - on the building): that person goes back to auto.
+func unpin(aid: int) -> void:
+	pins.erase(aid)
+
+func _pinned_at(bid: int) -> int:
+	if pins.is_empty():
+		return 0
+	var n := 0
+	for aid in pins:
+		if int(pins[aid]) == bid and pin_of(int(aid)) == bid:
+			n += 1
+	return n
+
+## Pins that no longer hold go: the person left, left the crew or moved (an order hired them elsewhere), or the
+## building is gone, unfinished or a family's.
+func _prune_pins() -> void:
+	for aid in pins.keys():
+		var a = c.agent(int(aid))
+		var b = c.building(int(pins[aid]))
+		if a == null or int(a.get("gov", 0)) != 1 or int(a.b) != int(pins[aid]) or b == null or not b.done \
+				or int(b.get("own", 0)) != 0:
+			pins.erase(aid)
+
+func _stop_order(a: Dictionary) -> void:
+	var s = sim
+	var o = s.orders if s != null else null
+	if o != null and o.has(int(a.id)):
+		o._stop(c, int(a.id))
+		o.version += 1
 
 # --- Landing ----------------------------------------------------------------------------------------------------
 
@@ -470,6 +585,7 @@ func added(a: Dictionary, parent_aid: int, arrival: bool = false) -> void:
 		cit.on_agent_added(int(a.id), parent_aid, arrival)
 
 func removed(a: Dictionary) -> void:
+	pins.erase(int(a.id))
 	cit.on_agent_removed(int(a.id))
 
 static func _fields(a: Dictionary) -> void:
@@ -884,6 +1000,8 @@ func cit_set_gov(aid: int, on: bool) -> void:
 	if a == null:
 		return
 	a["gov"] = 1 if on else 0
+	if not on:
+		pins.erase(aid)            # lane crew-work: off the crew (fired or left), off their post
 	if not on and int(a.b) != 0:
 		var b = c.building(int(a.b))
 		if b != null and int(b.get("own", 0)) == 0 and int(a.get("job", 0)) != DC.Job.BUILDING:

@@ -1302,13 +1302,24 @@ func set_workers(id: int, n: int) -> void:
 		pick.b = id
 		b.workers += 1
 	while b.workers > want:
+		# Lane crew-work: the newest worker goes, but never one Owen put here (cit_post) while another is left;
+		# only pinned ones left (Owen's own - on the building): the newest goes and is back on auto.
+		var drop := -1
 		for i in range(agents.size() - 1, -1, -1):
-			var a: Dictionary = agents[i]
-			if a.b == id:
-				_release(a)
-				a.b = 0
-				b.workers -= 1
-				break
+			if agents[i].b == id:
+				if drop < 0:
+					drop = i
+				if cit_host == null or not cit_host.pinned(agents[i]):
+					drop = i
+					break
+		if drop < 0:
+			break
+		var a: Dictionary = agents[drop]
+		if cit_host != null:
+			cit_host.unpin(int(a.id))
+		_release(a)
+		a.b = 0
+		b.workers -= 1
 
 func complete(b: Dictionary) -> void:
 	b.done = true

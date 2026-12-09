@@ -34,6 +34,14 @@ static func crest(sim, hid: int) -> int:
 static func crest_of(sim, a: Dictionary) -> int:
 	return crest(sim, hid_of(a))
 
+## A crew member's job and place in plain words ("Farm (2/3 working)", "Building the Well", "Idle"), the same line
+## the Government roster shows (lane crew-work). "" for anyone else or with citizens off.
+static func crew_where(sim, a: Dictionary) -> String:
+	if not on(sim) or not is_crew(a):
+		return ""
+	var U = load("res://sim/citizens/ui_api.gd")
+	return U.where_text(U.where(sim, a))
+
 static func crew_count(sim) -> int:
 	var c = cit(sim)
 	return c.crew_ids().size() if c != null else 0

@@ -50,6 +50,7 @@ func _setup() -> void:
 	main.add_child(gov)
 	gov.command.connect(main._enqueue_ui_command)
 	gov.open_econ.connect(_open_econ)
+	gov.go_to.connect(_go_to)
 	people = PeopleScreen.new()
 	people.sim_getter = func(): return main.sim
 	main.add_child(people)
@@ -96,6 +97,9 @@ func is_on() -> bool:
 
 ## Esc: close our top screen. True if one was open (main's escape() then stops).
 func escape() -> bool:
+	if gov.picker_open():
+		gov.close_picker()
+		return true
 	if gov.is_open():
 		gov.close()
 		return true
@@ -121,6 +125,19 @@ func _open_econ() -> void:
 	gov.close()
 	main.open_econ()
 	main.menu_bar.sync_open()
+
+## The Government roster's Go (lane crew-work): close the screen, centre Command mode on the crew member's
+## workplace (or on them) and select them, so their orders are one click away.
+func _go_to(aid: int, px: Vector2) -> void:
+	gov.close()
+	main.menu_bar.sync_open()
+	main.open_command()
+	if main.command != null:
+		main.command.centre_on(px)
+	if main.selection != null:
+		main.selection.clear()
+		if main.selection.selectable(aid):
+			main.selection.selected[aid] = true
 
 func _open_overview() -> void:
 	people.close()
