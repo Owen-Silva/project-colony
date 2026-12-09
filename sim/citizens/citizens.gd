@@ -653,14 +653,17 @@ func lose(r: int, n: int) -> void:
 
 # --- Events -----------------------------------------------------------------------------------------------------
 
-func on_agent_added(aid: int, parent_aid: int) -> void:
+func on_agent_added(aid: int, parent_aid: int, arrival: bool = false) -> void:
 	var hid := household_of(parent_aid) if parent_aid > 0 else 0
 	if hid > 0 and hh.is_alive(hid):
 		_join(aid, hid)
 		if hh.home[hid] > 0:
 			host.cit_set_home(aid, hh.home[hid])
-		log_line("A baby was born to Family %d" % hh.crest[hid])
-		count_stat("births")
+		if arrival:              # phase 1: a migrant group is one family; the others join the first one's household
+			count_stat("arrivals")
+		else:
+			log_line("A baby was born to Family %d" % hh.crest[hid])
+			count_stat("births")
 	else:
 		hid = hh.create(_tick)
 		_grow_owned()
@@ -670,6 +673,7 @@ func on_agent_added(aid: int, parent_aid: int) -> void:
 	_queue(hid)
 
 func on_agent_removed(aid: int) -> void:
+	count_stat("deaths")
 	var hid := household_of(aid)
 	var ci := _crew.find(aid)
 	if ci >= 0:

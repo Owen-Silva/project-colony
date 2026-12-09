@@ -31,7 +31,8 @@ held(owner: int, r: int) -> int                  # owner's share of stock[r] (0 
 take_meal(aid: int) -> int                       # a person eats one meal: debits and returns the Res eaten, -1 = none
 lose(r: int, n: int) -> void                     # goods left stock with no owner (fire, cheat, trade caravan)
 # events (the colony calls them as they happen)
-on_agent_added(aid: int, parent_aid: int) -> void   # birth (parent's household) or arrival (parent 0: new household)
+on_agent_added(aid: int, parent_aid: int, arrival := false) -> void   # birth (parent's household) or arrival (parent 0:
+                                                    # new household; parent > 0 + arrival: joins its migrant group's family)
 on_agent_removed(aid: int) -> void
 on_building_done(bid: int) -> void                  # a site finished
 on_building_removed(bid: int) -> void               # deconstructed / burnt
