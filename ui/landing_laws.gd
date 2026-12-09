@@ -20,7 +20,7 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const P = preload("res://game/art/palette.gd")
 
 const DEFAULT := "balanced"
-const TILE_ART := Vector2(132, 112)   # art px of one preset card
+const TILE_ART := Vector2(132, 124)   # art px of one preset card (fits 6 wrapped lines + the Default tag)
 const TEXT_W := 112                   # art px wrap width inside a card
 const HEAD := "Landing laws"
 const INTRO := "The crate is down. Choose how the camp shares its first stores. You can change any law later " + \

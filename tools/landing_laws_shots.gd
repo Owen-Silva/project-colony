@@ -64,7 +64,10 @@ func _process(d: float) -> bool:
 		print("LANDING open=%s selected=%s tick=%d (at open %d) ui_scale=%d panel=%s" % [c.is_open(), c.selected,
 			main.sim.tick, _tick0, preload("res://ui/game_theme.gd").ui_scale, c.panel.get_global_rect()])
 		for id in c.tiles:
+			var box: Control = c.tiles[id].get_child(0)
 			print("LANDING card %s: %s" % [id, c.tiles[id].line_label.text])
+			print("LANDING fit %s: content %d px, card %d px, fits=%s" % [id, box.get_combined_minimum_size().y,
+				c.tiles[id].size.y, box.get_combined_minimum_size().y <= c.tiles[id].size.y])
 		_shot("card")
 		_key(KEY_RIGHT)
 		_key(KEY_RIGHT)
