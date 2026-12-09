@@ -10,8 +10,10 @@ extends RefCounted
 ## from the family's own "plans a <kind>: <why>" line earlier in the log (else its live plan, else the kind's class).
 ## Pure and static: no sim access, so the screen calls it only when the reasons change.
 ##
-## API: lines(reasons: Array, card: Dictionary) -> Array of [text, hover], NEWEST FIRST (reasons is oldest first, as
-## UiApi.family().reasons gives it). One line per reason; unknown formats pass through with a capital letter.
+## API: lines(reasons: Array, card: Dictionary, n) -> Array of [text, hover], NEWEST FIRST (reasons is oldest first, as
+## UiApi.family().reasons gives it): a ["Day N", ""] row before each day's lines, then one row per reason (the time
+## of day in its hover: rows stay under ~78 chars, one line at 1280x720). Unknown formats pass
+## through with a capital letter.
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -34,12 +36,11 @@ static func lines(reasons: Array, card: Dictionary, n: int = 0) -> Array:
 	for i in range(last, stop, -1):
 		var pair := line(reasons, i, card)
 		var day := String(pair[2])
-		var stamp := String(pair[3])
 		if day != "" and day != prev_day:
-			stamp = "Day %s %s" % [day, stamp]          # the day shows on its newest line only
+			out.append(["Day " + day, ""])               # a day row before that day's lines (newest first)
 		prev_day = day
 		var t := String(pair[0])
-		out.append([(stamp + " " + t) if stamp != "" else t, String(pair[1])])
+		out.append([t, String(pair[1])])                  # the clock time is in the hover (keeps the row on one line)
 	return out
 
 ## Reason `i` of `reasons`: [text without stamp, hover (full stamp + text + scores), day, clock].
@@ -80,9 +81,9 @@ static func _does(act: String) -> String:
 			return v + "s" + a.substr(v.length())
 	return a
 
-## "gather food by hand" -> "gathering food by hand"; "rest" -> "resting".
+## "gather food by hand" -> "gathering food" (the option it lost to; "by hand" is implied); "rest" -> "resting".
 static func _doing(act: String) -> String:
-	var a := _named(act)
+	var a := _named(act).trim_suffix(" by hand")
 	if a == "rest":
 		return "resting"
 	for v in [["work", "working"], ["gather", "gathering"], ["build", "building"], ["join", "joining"]]:
@@ -93,7 +94,7 @@ static func _doing(act: String) -> String:
 ## Plain comparison with the next best option (the friction rule is 15 %, so "level with" happens on a forced move).
 static func _compare(bv: int, sv: int, alt: String) -> String:
 	if alt == "rest" or sv <= 0:
-		return "nothing else was worth the time" if bv > 0 else "nothing pays now"
+		return "nothing else paid" if bv > 0 else "nothing pays now"
 	var d := _doing(alt)
 	if bv >= sv * 3:
 		return "far ahead of " + d
@@ -113,7 +114,7 @@ static func _need(act: String, food: int, reasons: Array, i: int, card: Dictiona
 	var verb := a.get_string(1)
 	var obj := a.get_string(2)
 	if verb == "build their":
-		var plan := _plan_why(obj, reasons, i, card)
+		var plan := _plan_why(obj, reasons, i, card).get_slice(" (", 0)   # the detail stays on the Plans line
 		return plan if plan != "" else _kind_need(obj)
 	var r := -1
 	if verb == "gather":
@@ -126,7 +127,7 @@ static func _food_need(food: int) -> String:
 	if food < 50:
 		return "short of food"
 	if food < 100:
-		return "food only %d%% covered" % food
+		return "food %d%% covered" % food
 	return "food covered"
 
 ## Why a good `r` (Defs.Res) is wanted, as of reason i.
@@ -135,7 +136,7 @@ static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
 		return _food_need(food)
 	var tier: int = int(DC.GOOD_TIER[r]) if r < DC.GOOD_TIER.size() else -1
 	if tier == DC.Tier.FOOD:
-		return "short of food" if food < 50 else ("food only %d%% covered" % food if food < 100 else "spare food sells at market")
+		return "short of food" if food < 50 else ("food %d%% covered" % food if food < 100 else "spare food to sell")
 	var open := _open_plan(reasons, i)
 	if open != "" and tier == DC.Tier.SHELTER:
 		return "%s for their %s" % [Defs.RES_NAMES[r], _kind_name(open)]
@@ -143,7 +144,7 @@ static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
 		return "wants tools"
 	if tier == DC.Tier.COMFORT:
 		return "wants comfort"
-	return "%s sells at market" % Defs.RES_NAMES[r]
+	return "spare %s to sell" % Defs.RES_NAMES[r]
 
 ## The kind of the family's project still open at reason i ("" if none): its newest "plans a K" with no later
 ## "finished its K" / "drops its K plan" up to i.

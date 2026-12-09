@@ -328,9 +328,9 @@ func _toast_below_screens(screens: Array, sz: Vector2, keep_off: Array, view: Ve
 	var bar := Rect2()
 	if _colony_hud != null and is_instance_valid(_colony_hud):
 		bar = _colony_hud.menu_bar_rect()
-		var hot: Rect2 = _colony_hud.bottom_rect()
-		if hot.has_area():
-			keep.append(hot.grow(2 * k))
+		for r: Rect2 in [_colony_hud.bottom_rect(), _colony_hud.top_rect()]:
+			if r.has_area():
+				keep.append(r.grow(2 * k))
 	var floor_y := view.y
 	if bar.has_area():
 		keep.append(bar.grow(2 * k))
@@ -339,14 +339,28 @@ func _toast_below_screens(screens: Array, sz: Vector2, keep_off: Array, view: Ve
 	var spots: Array = [Vector2(cx, floorf(low + (floor_y - low - sz.y) * 0.5))]
 	if bar.has_area():
 		var by := floorf(bar.get_center().y - sz.y * 0.5)
-		spots.append(Vector2(bar.position.x - 6 * k - sz.x, by))
-		spots.append(Vector2(bar.end.x + 6 * k, by))
+		spots.append(_slide(Vector2(bar.position.x - 6 * k - sz.x, by), sz, keep, -1.0, 6 * k))
+		spots.append(_slide(Vector2(bar.end.x + 6 * k, by), sz, keep, 1.0, 6 * k))
 	spots.append(Vector2(cx, high - 4 * k - sz.y))
 	var fits: Array = []
 	for p: Vector2 in spots:
 		if p.x >= 0.0 and p.y >= 0.0 and p.x + sz.x <= view.x and p.y + sz.y <= view.y:
 			fits.append(p)
 	return _toast_spot(fits, sz, keep, Vector2(-1, -1))
+
+## Slide a `sz` toast at `p` sideways (dir -1 = left, 1 = right) past whatever of `keep` it hits (the health/pack
+## row, the recent strip beside the bar...), a few hops at most; the caller drops it if it ends off screen.
+static func _slide(p: Vector2, sz: Vector2, keep: Array, dir: float, gap: float) -> Vector2:
+	for hop in 4:
+		var hit := false
+		for o: Rect2 in keep:
+			if Rect2(p, sz).intersects(o):
+				p.x = (o.position.x - gap - sz.x) if dir < 0.0 else (o.end.x + gap)
+				hit = true
+				break
+		if not hit:
+			break
+	return p
 
 ## Screen rects of the panels of the full-screen windows open now: any sibling (main's child, like this HUD) with a
 ## visible click-stopping `root` Control and a visible `panel` Control (the colony HUD's root lets clicks through).

@@ -68,6 +68,9 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 			var toast: Rect2 = m.hud.toast_box.get_global_rect()
 			t.check(scr.is_open() and panel.has_area(), "%s %s: not open" % [vp, nm])
 			t.check(m.hud.open_screen_rects().size() >= 1, "%s %s: the HUD does not see the open window" % [vp, nm])
+			if nm in ["Government", "People"]:
+				# these two leave room beside the menu bar at both sizes: the toast must show, not wait
+				t.check(m.hud.toast_box.visible, "%s %s: toast held back though there is room beside the bar" % [vp, nm])
 			if not m.hud.toast_box.visible:
 				# no free spot round this window: the toast waits, then shows once the window closes
 				print("toast-screens %s %s: waits (window %s)" % [vp, nm, panel])

@@ -15,24 +15,27 @@ const LOG := [
 
 func test_cit_why_plain_words(t) -> void:
 	var out: Array = CitWhy.lines(LOG, {})
-	t.check(out.size() == LOG.size(), "one line per reason: %d" % out.size())
+	var texts: Array = out.map(func(p): return String(p[0]))
+	t.check(out.size() == LOG.size() + 2, "one row per reason + a row per day: %d %s" % [out.size(), texts])
 	for pair in out:
 		var s := String(pair[0])
-		for raw in ["1403136", "41840", "30000", "worth", "next best"]:
+		for raw in ["1403136", "41840", "30000", ", worth ", "next best"]:
 			t.check(not s.contains(raw), "raw score '%s' left in: %s" % [raw, s])
 		for ch in s:
 			t.check(PixelFont.GLYPHS.has(ch) or PixelFont.EXTRA.has(ch), "glyph '%s' missing (%s)" % [ch, s])
-	# newest first; the day shows on its newest line only
-	t.check(String(out[0][0]).begins_with("Day 2 06:20 Elder #5 joins the works crew: short of food, paid in food; "), "crew: %s" % out[0][0])
-	t.check(String(out[1][0]).begins_with("06:10 Adult #2 works their forager: food only 70% covered; well ahead of gathering food by hand"), "work: %s" % out[1][0])
-	t.check(String(out[2][0]) == "Day 1 15:25 Finished its forager", "finished: %s" % out[2][0])
-	var b := String(out[3][0])
-	t.check(b == "14:00 Adult #3 builds their forager: short of food (grows 3 of 12 meals a day); far ahead of gathering logs by hand", "build: %s" % b)
-	t.check(String(out[3][1]).contains("1403136") and String(out[3][1]).begins_with("Day 1 14:00 "), "hover keeps the scores and day: %s" % out[3][1])
-	t.check(String(out[4][0]).contains("logs for their forager") and String(out[4][0]).contains("ahead of gathering food by hand"), "gather: %s" % out[4][0])
-	t.check(String(out[5][0]) == "09:40 Plans a forager: short of food (grows 3 of 12 meals a day)", "plan: %s" % out[5][0])
-	t.check(String(out[0][0]).ends_with("nothing else was worth the time"), "next best rest: %s" % out[0][0])
-	t.check(CitWhy.lines(LOG, {}, 2).size() == 2, "cap keeps the newest")
+		t.check(s.length() <= 78, "fits one line at 1280x720 (78 chars): %d %s" % [s.length(), s])
+	if out.size() != 8:
+		return
+	# newest first; a "Day N" row before each day's lines
+	t.check(texts[0] == "Day 2" and texts[3] == "Day 1", "day rows: %s" % [texts])
+	t.check(texts[1] == "Elder #5 joins the works crew: short of food, paid in food; nothing else paid", "crew: %s" % texts[1])
+	t.check(texts[2] == "Adult #2 works their forager: food 70% covered; well ahead of gathering food", "work: %s" % texts[2])
+	t.check(texts[4] == "Finished its forager", "finished: %s" % texts[4])
+	t.check(texts[5] == "Adult #3 builds their forager: short of food; far ahead of gathering logs", "build: %s" % texts[5])
+	t.check(String(out[5][1]).contains("1403136") and String(out[5][1]).begins_with("Day 1 14:00 "), "hover keeps the scores and day: %s" % out[5][1])
+	t.check(texts[6] == "Adult #3 gathers logs by hand: logs for their forager; ahead of gathering food", "gather: %s" % texts[6])
+	t.check(texts[7] == "Plans a forager: short of food (grows 3 of 12 meals a day)", "plan: %s" % texts[7])
+	t.check(CitWhy.lines(LOG, {}, 2).size() == 3, "cap keeps the newest 2 reasons (+ their day row)")
 
 func test_cit_why_reasons_and_fallbacks(t) -> void:
 	t.check(CitWhy.plain_reason("no home of its own (4 people)") == "no roof of its own", "no home")
@@ -42,8 +45,8 @@ func test_cit_why_reasons_and_fallbacks(t) -> void:
 	# build with no plan line in the log: the live card's plan, else the kind's class
 	var one := ["Day 3 08:00 adult #1: build their shelter, worth 500 a day (next best: gather food by hand, 400). Food 100% covered without them."]
 	var a: Array = CitWhy.lines(one, {"plan": {"kind": "shelter", "reason": "no home of its own (3 people)"}})
-	t.check(String(a[0][0]).contains("no roof of its own") and String(a[0][0]).contains("ahead of gathering food by hand"), "card plan: %s" % a[0][0])
+	t.check(String(a[0][0]) == "Day 3" and String(a[1][0]) == "Adult #1 builds their shelter: no roof of its own; ahead of gathering food", "card plan: %s" % [a])
 	a = CitWhy.lines(one, {})
-	t.check(String(a[0][0]).contains("needs a home"), "kind class: %s" % a[0][0])
+	t.check(String(a[1][0]).contains("needs a home"), "kind class: %s" % [a])
 	a = CitWhy.lines(["Day 3 09:00 home waits: food only 20% covered (food first)", "no stamp line"], {})
-	t.check(String(a[0][0]) == "No stamp line" and String(a[1][0]) == "Day 3 09:00 Home waits: food comes first (only 20% covered)", "others: %s" % [a])
+	t.check(a.size() == 3 and String(a[0][0]) == "No stamp line" and String(a[1][0]) == "Day 3" and String(a[2][0]) == "Home waits: food comes first (only 20% covered)", "others: %s" % [a])

@@ -301,7 +301,10 @@ func _fill_detail(c: Dictionary) -> void:
 		EUI.clear(why_box)
 		if rs.is_empty():
 			EUI.note(why_box, "No decisions yet: families review about every 2 game minutes.")
-		for pair in CitWhy.lines(rs, c, REASONS_SHOWN):    # cit-ui2: plain words; the raw scores in the hover
+		for pair in CitWhy.lines(rs, c, REASONS_SHOWN):    # cit-ui2: plain words; time + raw scores in the hover
+			if String(pair[1]) == "":
+				EUI.note(why_box, String(pair[0]))               # the "Day N" row
+				continue
 			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
