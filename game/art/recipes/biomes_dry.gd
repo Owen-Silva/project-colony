@@ -778,16 +778,57 @@ const DATE := [Color("#4e1f2e"), Color("#8a3434"), Color("#c25a35"), Color("#e89
 const CAMEL := [Color("#43293a"), Color("#6e4a45"), Color("#98735a"), Color("#bf9a74"), Color("#e0c39a")]
 const CHITIN_DRY := [Color("#24182a"), Color("#3e2834"), Color("#633d3a"), Color("#8f5a44")]
 const MALACHITE := [Color("#1e4a4c"), Color("#2f8c7e"), Color("#5cc4a0"), Color("#a6ecc4")]
+const PALM_LEAF := P.LEAF   # the palm fronds' tones (= palette LEAF), owned here so foliage variants reach them
+
+# DESERT LAYOUT: this lane's three sub-lanes each own one block below, between its "[ds:<x>]" and
+# "[ds:end <x>]" lines (keep those lines exactly as they are). Each block declares its own ramps, its channel
+# lists (folded into DESERT_CHANNELS / _VARIANTS / _SHARED further down) and its build function.
+#   [ds:grounds]  desert_oasis / _reg / _coast / _water, DESERT_GROUNDS, ground + water variants; and _desert().
+#   [ds:flora]    shrub/*, boulder/*, deposit/copper/1, deposit/iron/0, date/young + ripe, foliage variants.
+#   [ds:fauna]    camel/walk, scorpion/walk, haze; it may also edit the camel and scorpion code further down
+#                 as long as the existing frames stay byte-identical.
+# New top-level names in a block start with DS_ / _ds_ (they share one file with the other biomes).
+
+# ----- [ds:grounds] --------------------------------------------------------------------------------------
+const DS_G_GROUND := []            # ground-channel ramp const names this block adds
+const DS_G_WATER := []             # water-channel ramp const names
+const DS_G_SHARED := []            # extra palette.gd colours / ramps this block draws with
+const DS_GROUND_VARIANTS := [{}]   # curated ground looks; [0] = {} = the approved look
+const DS_WATER_VARIANTS := [{}]    # curated water looks
+const DESERT_GROUNDS := {}         # {Biomes.Kind: [layer, priority, spread, wobble, edge Color]}; {} = not migrated
+
+static func _ds_build_grounds(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+# ----- [ds:end grounds] ----------------------------------------------------------------------------------
+
+# ----- [ds:flora] ----------------------------------------------------------------------------------------
+const DS_F_FOLIAGE := []           # foliage-channel ramp const names this block adds
+const DS_F_FIXED := []             # fixed-channel ramp const names (ore, ...)
+const DS_F_SHARED := []
+const DS_FOLIAGE_VARIANTS := [{}]  # curated foliage looks; [0] = {} = the approved look
+
+static func _ds_build_flora(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+# ----- [ds:end flora] ------------------------------------------------------------------------------------
+
+# ----- [ds:fauna] ----------------------------------------------------------------------------------------
+const DS_C_FIXED := []             # fixed-channel ramp const names this block adds
+const DS_C_SHARED := []
+
+static func _ds_build_fauna(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+# ----- [ds:end fauna] ------------------------------------------------------------------------------------
 
 const DESERT_CHANNELS := {
-	"ground": ["DUNE", "DUNE_LEE", "HARDPAN"],
-	"stone": ["SANDSTONE", "MALACHITE"],
-	"flora": ["CACTUS", "PALM_BARK", "DATE"],
-	"fauna": ["CAMEL", "CHITIN_DRY"],
+	"foliage": ["CACTUS", "PALM_BARK", "DATE", "PALM_LEAF"] + DS_F_FOLIAGE,
+	"ground": ["DUNE", "DUNE_LEE", "HARDPAN", "SANDSTONE"] + DS_G_GROUND,
+	"water": [] + DS_G_WATER,
+	"fixed": ["CAMEL", "CHITIN_DRY", "MALACHITE"] + DS_F_FIXED + DS_C_FIXED,
 }
-const DESERT_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const DESERT_VARIANTS := {"foliage": DS_FOLIAGE_VARIANTS, "ground": DS_GROUND_VARIANTS, "water": DS_WATER_VARIANTS,
+	"fixed": [{}]}
 const DESERT_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BERRY, P.BRASS, P.CANVAS, P.FLOWER, P.GRASS, P.HAIR,
-	P.LEAF, P.WHEAT]
+	P.WHEAT] + DS_G_SHARED + DS_F_SHARED + DS_C_SHARED
 
 ## Seeds: the sample's assets keep their seeds; new desert assets use seed + 2000 .. 2999.
 static func _build_desert(s, seed: int, m: Dictionary) -> void:
@@ -810,9 +851,9 @@ static func _build_desert(s, seed: int, m: Dictionary) -> void:
 	var psh := Plants._shadow_sprite(12.0, 3.5, 3.0, 0.0)
 	_a(s, m, "bio/desert/cactus/2.shadow", psh["img"], psh["origin"])
 	var cu := _deposit(seed + 230, SANDSTONE, MALACHITE)
-	_a(s, m, "bio/desert/copper", cu["img"], cu["origin"])
+	_a(s, m, "bio/desert/deposit/copper/0", cu["img"], cu["origin"])
 	var csh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
-	_a(s, m, "bio/desert/copper.shadow", csh["img"], csh["origin"])
+	_a(s, m, "bio/desert/deposit/copper/0.shadow", csh["img"], csh["origin"])
 	var fr: Array = []
 	for i in 4:
 		fr.append(_camel_frame({"down": true, "chew": i % 2, "tail": [0, -1, 0, 1][i]}))
@@ -824,7 +865,10 @@ static func _build_desert(s, seed: int, m: Dictionary) -> void:
 	fr = []
 	for i in 2:
 		fr.append(_scorpion_frame(i))
-	_an(s, m, "bio/desert/scorpion", fr, 3.0, true, S_ORIGIN)
+	_an(s, m, "bio/desert/scorpion/idle", fr, 3.0, true, S_ORIGIN)
+	_ds_build_grounds(s, seed, m)
+	_ds_build_flora(s, seed, m)
+	_ds_build_fauna(s, seed, m)
 
 # =====================================================================================================
 # Desert grounds (64x64 tileable; Terrain._base / _scatter / _wput)
@@ -1303,14 +1347,14 @@ static func _desert() -> Dictionary:
 	o.append(Hub.obj("bio/desert/cactus/0", 18.75, 19.4))
 	o.append(Hub.obj("bio/desert/cactus/2", 17.0, 18.0))
 	o.append(Hub.obj("bio/desert/cactus/1", 19.3, 22.0))
-	o.append(Hub.obj("bio/desert/copper", 13.2, 16.85))
-	o.append(Hub.obj("bio/desert/scorpion", 18.55, 20.4))
+	o.append(Hub.obj("bio/desert/deposit/copper/0", 13.2, 16.85))
+	o.append(Hub.obj("bio/desert/scorpion/idle", 18.55, 20.4))
 	o.append(Hub.obj("shadow/s", 18.6, 20.4))
 	# --- the rest of the map ---
 	Hub.scatter(m, ".", ["bio/desert/cactus/0", "bio/desert/cactus/1", "bio/desert/cactus/2"], 0.05, 81, o)
-	Hub.scatter(m, "p", ["bio/desert/copper"], 0.12, 82, o)
+	Hub.scatter(m, "p", ["bio/desert/deposit/copper/0"], 0.12, 82, o)
 	Hub.scatter(m, "g", ["bio/desert/palm/0", "bio/desert/palm/1"], 0.45, 83, o, true, TREE_SKIP)
-	Hub.scatter(m, ".", ["bio/desert/scorpion"], 0.008, 84, o)
+	Hub.scatter(m, ".", ["bio/desert/scorpion/idle"], 0.008, 84, o)
 	for cm in [[24.0, 31.5, false], [25.6, 32.3, true], [8.0, 30.5, true], [27.5, 22.5, false]]:
 		o.append(Hub.obj("bio/desert/camel/" + ("idle" if cm[2] else "graze"), cm[0], cm[1], cm[2]))
 		o.append(Hub.obj("shadow/l", cm[0], cm[1]))
