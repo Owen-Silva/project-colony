@@ -2022,11 +2022,12 @@ static func _peat_block(c: Image, x: int, by: int, h: int) -> void:
 		for y in range(by - 3 - k, by - k + 1):
 			c.set_pixel(x + 7 + k, y, PEAT[0] if y == by - k else PEAT[1])
 		for xx in range(x + k, x + 8 + k):
-			var col: Color = MARSH[3]
-			if xx == x + k:
-				col = MARSH[4]
-			elif Px.hash3(xx, k, h) % 5 == 0:
-				col = MARSH[2]
+			var col: Color = PEAT[4]
+			var r := Px.hash3(xx, k, h) % 7
+			if r == 0 and xx != x + k:
+				col = MARSH[3]
+			elif r == 1:
+				col = PEAT[3]
 			c.set_pixel(xx, by - 4 - k, col)
 	for y in range(by - 4, by + 1):
 		for xx in range(x, x + 8):
@@ -2175,6 +2176,11 @@ static func _capy_frame(bob: int, hy: int, legs: Array, blink: bool, chew: bool,
 		if not l[3]:
 			_capy_leg(c, l[0], 19 + bob, l[1], l[2], false)
 	var ho := bob + hy
+	for y in range(10, 16):
+		_sw_tint(c, 23, y + ho, CAPY[1])
+	for jx in range(24, 31):
+		_sw_tint(c, jx, 15 + ho, CAPY[1])
+	_sw_tint(c, 32, 13 + ho, CAPY[0])
 	Px.put(c, 24, 7 + ho, CAPY[2])
 	Px.put(c, 25, 7 + ho, CAPY[1])
 	Px.put(c, 25 if flick else 24, 6 + ho, CAPY[2])
@@ -2193,6 +2199,11 @@ static func _capy_leg(c: Image, x: int, top: int, dx: int, lift: int, far: bool)
 		Px.put(c, x + ox, y, CAPY[1] if far else CAPY[2])
 	Px.rect(c, x + dx, bot, 3, 1, CAPY[0])
 
+## Recolour a pixel only where the body is already drawn (keeps the silhouette and its outline unchanged).
+static func _sw_tint(c: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < c.get_width() and y < c.get_height() and c.get_pixel(x, y).a > 0.0:
+		c.set_pixel(x, y, col)
+
 # --- fog drift -----------------------------------------------------------------------------------------
 
 ## A low fog bank (96x40, origin bottom-centre): a fixed soft envelope with noise scrolling through it, in
@@ -2204,10 +2215,11 @@ static func _fog_drift(f: int, sd: int) -> Image:
 		for x in 96:
 			var u := (x + 0.5 - 48.0) / 46.0
 			var v := (y + 0.5 - 26.0) / (22.0 if y < 26 else 12.0)
-			var e := 1.0 - (u * u + v * v)
+			var w := Px.noise(x + f * 12, y * 3.0, sd + 5, 8.0, 96)
+			var e := 1.0 - (u * u + v * v) + 0.45 * (w - 0.5)
 			if e <= 0.0:
 				continue
-			var a := e * (0.4 + 0.9 * Px.noise(x + f * 12, y * 1.6, sd, 12.0, 96))
+			var a := e * (0.15 + 1.25 * Px.noise(x + f * 12, y * 1.6, sd, 12.0, 96))
 			var k := 2 if a > 0.55 else (1 if a > 0.35 else (0 if a > 0.18 else -1))
 			if k >= 0:
 				c.set_pixel(x, y, Color(FOG.r, FOG.g, FOG.b, tiers[k]))
@@ -2406,12 +2418,12 @@ static func _swamp_ramps() -> Dictionary:
 		"ground": [
 			{"name": "peat mud", "MUD": MUD, "MARSH": MARSH},
 			{"name": "grey cypress silt", "MUD": _sw_ramp("23242c 383c44 50565a 6c7470 929a8e"), "MARSH": _sw_ramp("2c3a34 44574a 5e745a 80936c adb88e")},
-			{"name": "rusty autumn bog", "MUD": _sw_ramp("2e1c1e 4e2a26 72402e 985a38 bd7f4e"), "MARSH": _sw_ramp("43301f 6a4626 92622e b9863c dcb25e")},
+			{"name": "rusty autumn bog", "MUD": _sw_ramp("2e1c1e 4e2a26 72402e 985a38 bd7f4e"), "MARSH": _sw_ramp("4a3a1e 6e5a26 96802e bba23c dcc860")},
 			{"name": "black peat sphagnum", "MUD": _sw_ramp("1e1a1c 322a28 4a3c34 66523f 87704f"), "MARSH": _sw_ramp("233c26 2f5c2c 487e30 74a83a b4d462")},
 		],
 		"water": [
 			{"name": "murk", "MURK": MURK, "PADDY": PADDY},
-			{"name": "black tannin bayou", "MURK": _sw_ramp("1a1614 2c241c 403424 5a4a30 8f7c56"), "PADDY": _sw_ramp("4a4434 6a6248 8e8664 c4bc98")},
+			{"name": "black tannin bayou", "MURK": _sw_ramp("121614 1c2420 283428 3e4a34 8c8a5c"), "PADDY": _sw_ramp("4a4434 6a6248 8e8664 c4bc98")},
 			{"name": "grey-blue cypress", "MURK": _sw_ramp("1a2433 24384a 33505e 4c6c78 8ea4aa"), "PADDY": _sw_ramp("4a6070 66808c 8aa2aa c2d2d2")},
 			{"name": "teal mangrove lagoon", "MURK": _sw_ramp("0c3440 0e4f56 127068 2a9480 7ccab0"), "PADDY": _sw_ramp("2f7a78 46998e 6cbaa6 b0e2cc")},
 		],
