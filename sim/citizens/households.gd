@@ -26,6 +26,8 @@ var fail_until := PackedInt64Array([0])   # ... not tried again before this tick
 var granted := PackedByteArray([0])       # had its shelter grant
 var approval := PackedInt32Array([0])     # 0..100
 var petition := PackedStringArray([""])   # open petition text ("" = none)
+var pet_granted := PackedInt32Array([0])  # lane gov-laws: game day Owen granted the open petition (0 = not granted)
+var pet_quiet := PackedInt32Array([0])    # lane gov-laws: declined: no new petition before this game day (0 = none)
 var rations := PackedInt32Array([0])      # public meals eaten since its last review
 var hungry := PackedInt32Array([0])       # missed meals seen at its last review
 var founded := PackedInt64Array([0])      # tick it was founded
@@ -84,6 +86,8 @@ func create(tick: int) -> int:
 	granted[hid] = 0
 	approval[hid] = DC.APPROVAL_START
 	petition[hid] = ""
+	pet_granted[hid] = 0
+	pet_quiet[hid] = 0
 	rations[hid] = 0
 	hungry[hid] = 0
 	founded[hid] = tick
@@ -165,6 +169,8 @@ func _grow(n: int) -> void:
 	granted.resize(n)
 	approval.resize(n)
 	petition.resize(n)
+	pet_granted.resize(n)
+	pet_quiet.resize(n)
 	rations.resize(n)
 	hungry.resize(n)
 	founded.resize(n)
@@ -181,12 +187,16 @@ func to_save() -> Dictionary:
 	for h in cap:
 		mem.append(Array(members[h]))
 		why.append(Array(reasons[h]))
-	return {"cap": cap, "next_crest": next_crest, "alive": Array(alive), "crest": Array(crest), "home": Array(home),
+	var d := {"cap": cap, "next_crest": next_crest, "alive": Array(alive), "crest": Array(crest), "home": Array(home),
 		"claims": Array(claims), "carry": Array(carry), "sat": Array(sat), "plan_kind": Array(plan_kind),
 		"plan_state": Array(plan_state), "plan_site": Array(plan_site), "plan_reason": Array(plan_reason),
 		"fail_kind": Array(fail_kind), "fail_until": Array(fail_until), "granted": Array(granted),
 		"approval": Array(approval), "petition": Array(petition), "rations": Array(rations), "hungry": Array(hungry),
 		"founded": Array(founded), "members": mem, "reasons": why}
+	if pet_answered():                      # lane gov-laws: optional keys (an old save loads them as 0)
+		d["pet_granted"] = Array(pet_granted)
+		d["pet_quiet"] = Array(pet_quiet)
+	return d
 
 func from_save(d: Dictionary) -> void:
 	var n: int = maxi(1, int(d.get("cap", 1)))
@@ -210,6 +220,8 @@ func from_save(d: Dictionary) -> void:
 	plan_reason = PackedStringArray(_strs(d.get("plan_reason", []), n))
 	fail_kind = PackedStringArray(_strs(d.get("fail_kind", []), n))
 	petition = PackedStringArray(_strs(d.get("petition", []), n))
+	pet_granted = PackedInt32Array(_ints(d.get("pet_granted", []), n))
+	pet_quiet = PackedInt32Array(_ints(d.get("pet_quiet", []), n))
 	var mem: Array = d.get("members", [])
 	var why: Array = d.get("reasons", [])
 	for h in cap:
@@ -238,6 +250,22 @@ static func _strs(src: Array, n: int) -> Array:
 	out.resize(n)
 	for i in n:
 		out[i] = str(src[i]) if i < src.size() else ""
+	return out
+
+## Lane gov-laws: a petition answer (granted, or declined and still quiet) on record anywhere.
+func pet_answered() -> bool:
+	for h in cap:
+		if pet_granted[h] != 0 or pet_quiet[h] != 0:
+			return true
+	return false
+
+## Lane gov-laws: [hid, granted day, quiet until] per live household with an answer on record (hashed by
+## citizens.canonical only when any, so a game that never answers a petition keeps its hash).
+func pet_canonical() -> Array:
+	var out: Array = []
+	for h in ids():
+		if pet_granted[h] != 0 or pet_quiet[h] != 0:
+			out.append_array([h, pet_granted[h], pet_quiet[h]])
 	return out
 
 ## Decision state for the replay hash (ascending ids; view-only fields such as reasons are left out).

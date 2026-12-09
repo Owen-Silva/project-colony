@@ -307,6 +307,8 @@ func _food_prod(skip: int) -> int:
 		var job: int = wjob[i]
 		if job == DC.Job.CREW:
 			paid += _crew_pay_can(true)
+		elif job == DC.Job.BOUNTY:             # lane gov-laws: a bounty pays meals
+			paid += _bounty_meals(wjt[i], wls[i])
 		elif _job_out(job, wjt[i]) == FOOD:
 			made += _job_units(job, wjt[i], wls[i])
 	return made * (BP - levy) / BP + paid
@@ -393,6 +395,9 @@ func _work_pass(tick: int) -> int:
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
 		if cur_job == DC.Job.CREW or _c.crew_open():
 			_consider(DC.Job.CREW, 0, _crew_value(cur_job == DC.Job.CREW), cur_job, cur_jt)
+		for b in _c.gov.bounties:              # lane gov-laws: Owen's bounties, ascending id
+			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
+				cur_job, cur_jt)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:
@@ -461,6 +466,9 @@ func _job_name(n: PackedInt32Array) -> String:
 			return "build their %s" % _c.hh.plan_kind[hid]
 		DC.Job.CREW:
 			return "join the works crew"
+		DC.Job.BOUNTY:
+			var b: Dictionary = _c.gov.bounty(n[1])
+			return "take bounty %d on %s" % [n[1], Defs.RES_NAMES[int(b.res)] if not b.is_empty() else "goods"]
 	return "rest"
 
 ## The works crew (plan 1.4 "the posted pay in kind at v", plan 3 "adults volunteer when the pay beats their best
@@ -496,6 +504,23 @@ func _crew_pay_can(on_crew: bool) -> int:
 		pf += int(_c.pub[r])
 	var n: int = _c.crew_ids().size() + (0 if on_crew else 1)
 	return mini(pay, pf / maxi(1, n))
+
+## Lane gov-laws: meals a day bounty `id` pays one taker of life stage ls: what they gather by hand a day (the commons
+## rate, cut by age and the work day; at most what the bounty still asks) times the reward per 10, capped by the
+## public food that pays it. 0 = no such open bounty. The work pass values it at a meal's worth (never below base).
+func _bounty_meals(id: int, ls: int) -> int:
+	var b: Dictionary = _c.gov.bounty(id)
+	if b.is_empty():
+		return 0
+	var units := 0
+	for k in DC.COMMONS.size():
+		if int(DC.COMMONS[k][0]) == int(b.res):
+			units = int(DC.UNITS_DAY[str(DC.COMMONS[k][1])][1]) * DC.COMMONS_PCT / 100 * _pct(ls) / 100
+	units = mini(units, int(b.units) - int(b.done))
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += int(_c.pub[r])
+	return mini(units * int(b.reward) / 10, pf)
 
 func _bld_value(kind: String, ls: int) -> int:
 	var u: Array = DC.UNITS_DAY[kind]

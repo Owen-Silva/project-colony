@@ -587,6 +587,10 @@ func _crew_trim(hid: int) -> void:
 func deposit(owner: int, r: int, n: int) -> void:
 	if n <= 0 or r < 0 or r >= RES:
 		return
+	if owner < 0:                  # lane gov-laws: a bounty taker's load: public goods, the bounty pays the family
+		pub[r] += n
+		gov.bounty_delivered(self, (-owner) / DC.BOUNTY_CO, (-owner) % DC.BOUNTY_CO, r, n)
+		return
 	if owner <= 0 or not hh.is_alive(owner):
 		pub[r] += n
 		return
@@ -801,7 +805,39 @@ func apply_command(cmd: Dictionary) -> String:
 	var why: String = gov.apply(cmd, self)
 	if why == "" and t == "cit_crew" and crew_open():
 		_crew_call(0)
+	if why == "" and t == "cit_bounty":    # lane gov-laws: every family weighs a new bounty now; a cancelled one
+		if str(cmd.get("op", "")) == "post":   # sends its takers back to choose again
+			_crew_call(0)
+		else:
+			bounty_closed(int(cmd.get("id", 0)))
 	return why
+
+# --- Bounties (lane gov-laws) ------------------------------------------------------------------------------------
+
+## The open bounties for the Government screen: [{id, res, units, done, reward, paid, takers}] ascending id.
+func bounty_rows() -> Array:
+	return gov.bounty_rows(self)
+
+## How many colonists work bounty `id` now (a read: one pass over the agents, nothing cached or hashed).
+func bounty_takers(id: int) -> int:
+	var n := 0
+	for aid in host.cit_agent_ids():
+		var a: Dictionary = host.cit_agent(aid)
+		if int(a.get("job", 0)) == DC.Job.BOUNTY and int(a.get("jt", 0)) == id:
+			n += 1
+	return n
+
+## Bounty `id` closed (filled or cancelled): its takers stop and their families choose again (event reviews).
+func bounty_closed(id: int) -> void:
+	for h in hh.ids():
+		var left := false
+		for aid in hh.members[h]:
+			var a: Dictionary = host.cit_agent(aid)
+			if int(a.get("job", 0)) == DC.Job.BOUNTY and int(a.get("jt", 0)) == id:
+				set_job(aid, DC.Job.NONE, 0)
+				left = true
+		if left:
+			_queue(h)
 
 ## Lane cit-crew2 (hiring 5 took 10 game minutes: each family weighs the crew only at its clock review, every
 ## REVIEW_TICKS = 2 minutes, so places posted or left open waited up to a whole round per volunteer): open crew places
@@ -982,6 +1018,9 @@ static func _i64(src: Array, n: int) -> PackedInt64Array:
 
 ## Everything a decision depends on, for the replay hash (CITIZENS_CONTRACT 6).
 func canonical() -> Array:
-	return [Array(pub), Array(short_days), _acc, _cursor, Array(_evq), Array(_crew), Array(_siting), gov.canonical(),
+	var out := [Array(pub), Array(short_days), _acc, _cursor, Array(_evq), Array(_crew), Array(_siting), gov.canonical(),
 		hh.canonical(), planner.canonical(), land.canonical(), barter.canonical(), _mk_state, _mk_day, _mk_i,
 		Array(_mk_escrow)]
+	if gov.laws_extra() or hh.pet_answered():   # lane gov-laws: bounties / answered petitions, only when there are any
+		out.append(["gl", gov.bounty_canonical(), hh.pet_canonical()])
+	return out

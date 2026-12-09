@@ -64,8 +64,8 @@ const SHORT_DAYS_FOR_BUILD := 2     # a good short this many market days running
 const MAX_BUILDERS := 3             # own adults on one project
 const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run out, so food projects become farms
 
-enum Job { NONE, BUILDING, COMMONS, SITE, CREW }
-const JOB_NAMES := ["idle", "work", "gather", "build", "crew"]
+enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
+const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
 enum Plan { NONE, SITING, SUPPLYING, BUILDING }
 const PLAN_NAMES := ["none", "siting", "supplying", "building"]
 
@@ -124,6 +124,25 @@ const ADOPT_CREW_SPARE := 2
 ## more pay; a short one less. A posted meal of pay counts at least at its base value (BASE_VP[FOOD]).
 const CREW_ASK_MEALS := 1
 const APPROVAL_START := 60
+## Lane gov-laws: petitions. A granted petition is a promise: met within PROMISE_DAYS game days or approval falls
+## (PROMISE_BROKEN) and the petition reopens. Declined = approval DECLINE_HIT and no new petition from that family
+## for DECLINE_QUIET_DAYS days. Granted = approval GRANT_GAIN now; met = the usual +10.
+const PROMISE_DAYS := 2
+const DECLINE_QUIET_DAYS := 3
+const GRANT_GAIN := 5
+const DECLINE_HIT := 10
+const PROMISE_BROKEN := 15
+const PETITION_SPOT_RINGS := 12     # rings searched round the anchor for the granted public work
+const PETITION_SPOT_CHECKS := 24    # full placement checks at most (the rest are cheap blocked-tile skips)
+## Lane gov-laws: bounties. Owen posts "N units of res, R meals per 10 delivered", paid from the public food to the
+## deliverer's family. At most BOUNTY_MAX open. A taker's gather load carries owner -(id * BOUNTY_CO + hid) so the
+## delivery can be credited to the bounty (public stock) and paid; BOUNTY_CO > any household id.
+const BOUNTY_MAX := 3
+const BOUNTY_RES := [Defs.Res.FOOD, Defs.Res.LOGS, Defs.Res.STONE]
+const BOUNTY_UNITS_MIN := 10
+const BOUNTY_UNITS_MAX := 500
+const BOUNTY_REWARD_MAX := 50
+const BOUNTY_CO := 1 << 20
 const RATION_SAT_FOOD := 0          # rations never count toward tier 1 (anti free-rider)
 
 # --- Land use (plan 2.2) ------------------------------------------------------------------------------------
