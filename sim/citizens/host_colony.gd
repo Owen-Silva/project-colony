@@ -118,7 +118,8 @@ static func on_load(p_sim, saved) -> void:
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
 ## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
 ## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children); then
-## people with no bed yet in ascending id, up to all but one bed, then up to its beds. Everyone left over: each adult or elder their own household;
+## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home; then anyone left, up to all but
+## one bed, then up to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
 ## most DC.ADOPT_CREW_SPARE). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
@@ -171,7 +172,20 @@ func adopt() -> void:
 					g.erase(aid)
 					groups[hj].append(aid)
 				break
-	# 3) people with no bed yet (ascending id), up to all but one bed of each home, then 4) up to every bed
+	# 3) grown-ups with no bed yet (ascending id) take a home still empty, two to a home (their own family, not a
+	#    stranger's spare bed: that bed is the family's room for a child), then 4) anyone left, up to all but one bed
+	#    of each home, then 5) up to every bed
+	for hi in homes.size():
+		var g: Array = groups[hi]
+		if not g.is_empty():
+			continue
+		var cap: int = mini(2, int(Defs.bdef(homes[hi].kind).get("beds", 0)) - 1)
+		for a in ags:
+			if g.size() >= cap:
+				break
+			if not taken.has(int(a.id)) and int(a.get("ls", Families.ADULT)) != Families.CHILD:
+				g.append(int(a.id))
+				taken[int(a.id)] = true
 	for spare in [1, 0]:
 		for hi in homes.size():
 			var g: Array = groups[hi]
