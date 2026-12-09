@@ -1527,7 +1527,17 @@ static func _bl_ph(x: int, y: int, seed: int) -> float:
 ## strata stripes (cream, mauve), sparse grit. The most common tile: calm and low contrast.
 static func _bl_clay(seed: int) -> Image:
 	var r := BL_CLAY
-	var im := _cracked(seed, r, 6, 0.45)
+	var im := _cracked(seed, r, 5, 0.45)
+	# break the net up (a fine, broken crack net): drop ~40% of the crack runs and their lit lips, back to
+	# the plate tone _cracked laid there (r[2], or r[3] where its seed + 7 noise >= 0.72)
+	for y in N:
+		for x in N:
+			if im.get_pixel(x, y) != r[1] or Px.noise(x, y, seed + 13, 8.0, N) >= 0.42:
+				continue
+			im.set_pixel(x, y, r[2] if Px.noise(x, y, seed + 7, 16.0, N) < 0.72 else r[3])
+			var yb := posmod(y + 1, N)
+			if im.get_pixel(x, yb) == r[3] and Px.noise(x, yb, seed + 7, 16.0, N) < 0.72:
+				im.set_pixel(x, yb, r[2])
 	for y in N:
 		for x in N:
 			var c := im.get_pixel(x, y)
@@ -1598,10 +1608,10 @@ static func _bl_talus(seed: int) -> Image:
 		var xb := x + ((ht - 1) * sk) / 2
 		for i in range(1, w + 1):
 			Terrain._wput(m, xb + i, y + ht, u[0])
-	Terrain._scatter(im, seed + 4, 7, 0.9, chip)
+	Terrain._scatter(im, seed + 4, 9, 0.8, chip)
 	var bit := func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, BL_CREAM[3] if h % 3 == 0 else BL_CAP[3]); Terrain._wput(m, x, y + 1, u[0])
-	Terrain._scatter(im, seed + 5, 4, 0.45, bit)
+	Terrain._scatter(im, seed + 5, 6, 0.3, bit)
 	return im
 
 ## Red silt shore: soft mottled silt, ripple marks (lit crest over a shaded trough) in drifting patches,
@@ -1633,7 +1643,10 @@ static func _bl_coast(seed: int) -> Image:
 ## and downstream) and a sparing sky sheen.
 static func _bl_water(seed: int) -> Image:
 	var w := BL_RIVER
-	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.28, 0.55, 0.9], 16.0)
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:                                        # deep patches drawn out along the flow (y x2)
+			im.set_pixel(x, y, w[1] if Px.noise(x, y * 2, seed, 16.0, N) < 0.27 else w[2])
 	var streak := func(m: Image, x: int, y: int, h: int) -> void:
 		var ln := 5 + h % 6
 		for i in ln:
@@ -1678,7 +1691,7 @@ static func _bl_wash(seed: int) -> Image:
 					elif nx + ny > 0.9:
 						t = r[1]
 					Terrain._wput(m, x + i, y + j, t)
-	Terrain._scatter(im, seed + 2, 9, 0.75, cob)
+	Terrain._scatter(im, seed + 2, 9, 0.65, cob)
 	var peb := func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, BL_CAP[3]); Terrain._wput(m, x + 1, y, BL_CLAY[3] if h % 2 else BL_CAP[2])
 		Terrain._wput(m, x, y + 1, c[1])
@@ -1694,8 +1707,6 @@ static func _bl_mesa(seed: int) -> Image:
 		for x in N:
 			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
 			var c: Color = s[3]
-			if Px.noise(x, y, seed + 9, 12.0, N) > 0.72 and (x + y) % 2 == 0:
-				c = s[2]
 			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
 				c = s[4]
 			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
@@ -1723,7 +1734,7 @@ static func _bl_mesa(seed: int) -> Image:
 ## Unlike desert_cliff's one-stone blocks and varnish.
 static func _bl_cliff(seed: int) -> Image:
 	# Starts sit 2..61 so the +-2 px edge wobble never leaves the tile (keeps the vertical wrap seamless).
-	var bands := [[2, BL_CAP, 3, true], [7, BL_CLAY, 2, false], [16, BL_CREAM, 3, false], [20, BL_CLAY, 3, false],
+	var bands := [[2, BL_CAP, 3, true], [7, BL_CLAY, 2, false], [16, BL_CREAM, 2, false], [20, BL_CLAY, 3, false],
 		[28, BL_MAUVE, 3, false], [34, BL_CLAY, 2, false], [43, BL_CAP, 3, true], [47, BL_CREAM, 2, false],
 		[51, BL_CLAY, 3, false], [59, BL_MAUVE, 2, false]]
 	var nb := bands.size()
@@ -1764,15 +1775,19 @@ static func _bl_cliff(seed: int) -> Image:
 				c = r[maxi(t - 1, 1)]
 			im.set_pixel(x, y, c)
 			bi[y * N + x] = b
-	for k in 12:
-		var x := Px.hash3(k, 11, seed) % N
-		var ys := Px.hash3(k, 12, seed) % N
-		var ln := 5 + Px.hash3(k, 13, seed) % 12
+	# rain flutes: each starts under a caprock ledge (6 under the upper one, 4 under the lower), runs down
+	# the soft bands, stops at the next ledge or dies out in a dithered tail
+	for k in 10:
+		var x := (Px.hash3(k, 11, seed) % 8) * 8 + Px.hash3(k, 12, seed) % 6
+		var ys: int = int(bands[1 if k < 6 else 7][0]) + 3
+		var ln := 10 + Px.hash3(k, 13, seed) % 20
 		for i in ln:
 			var y := posmod(ys + i, N)
 			var b: int = bi[y * N + x]
 			if bands[b][3]:
 				break                                      # a rill stops at a caprock ledge
+			if i >= ln - 4 and i % 2 == 1:
+				continue
 			var r: Array = bands[b][1]
 			var t: int = bands[b][2]
 			im.set_pixel(x, y, r[maxi(t - 2, 0)])
