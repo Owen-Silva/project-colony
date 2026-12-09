@@ -3,7 +3,8 @@
 # with tools/cloud_export_mac.sh to build/Project Colony.app (prints its EXPORT OK line), copies the bundle to run/ with
 # ditto and runs the binary inside it (Contents/MacOS/Project Colony) three ways:
 #   1. headless, title screen, --quit-after 1500 frames
-#   2. headless, --no-title --seed=424242 (starts a new world straight away), --quit-after 4000 frames
+#   2. headless, --no-title --seed=424242 (starts a new world straight away), --quit-after 4000 frames, first song
+#      5 s in (--music-first=5) so a song is always playing at quit (the v0.1.5 "resources still in use" leak)
 #   3. windowed (runner desktop, GL compatibility), --no-title --seed=424242, 40 s timebox
 # Greps every log for SCRIPT ERROR / ERROR: / crash / missing-resource lines and prints "SMOKE OK" or "SMOKE BAD".
 # Run by .github/workflows/release.yml (job macos): bash tools/cloud_export_smoke_mac.sh
@@ -56,7 +57,7 @@ check title build/smoke_mac_title.log $E
 [ "$E" = "0" ] || BAD=1
 
 S=$(date +%s)
-timebox 240 "$EXE" --headless --no-title --seed=424242 --quit-after 4000 --log-file "$PWD/build/smoke_mac_world.log" >build/smoke_mac_world.out 2>&1
+timebox 240 "$EXE" --headless --no-title --seed=424242 --quit-after 4000 --music-first=5 --log-file "$PWD/build/smoke_mac_world.log" >build/smoke_mac_world.out 2>&1
 E=$?; echo "new-world headless run took $(( $(date +%s) - S )) s"
 cat build/smoke_mac_world.out >>build/smoke_mac_world.log
 check world build/smoke_mac_world.log $E
