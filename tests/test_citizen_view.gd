@@ -173,7 +173,7 @@ func scene_test_citizen_view_crew_only_selection(t) -> void:
 	sel._toggle(priv_id, false)
 	t.check(not sel.selected.has(priv_id), "a private citizen can't be selected")
 	t.check(cv.tip_layer.visible and cv.tip_what == "agent:%d" % priv_id, "a click on them shows their tooltip")
-	var txt: String = cv.tip_label.text
+	var txt: String = cv.tip_label.text.replace("\n  ", " ")   # undo the tooltip's word wrap
 	t.check(txt.contains("Family %d" % ViewApi.crest_of(s, pa)) and txt.contains("private citizen") and txt.contains("Doing:")
 		and txt.contains(cv.PRIVATE_HINT), "tooltip: who, which family, doing what:\n%s" % txt)
 	var tsz: Vector2 = cv.tip.get_combined_minimum_size()
