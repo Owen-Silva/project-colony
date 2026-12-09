@@ -58,6 +58,7 @@ func _process(d: float) -> bool:
 					main.set_hand(id)
 				main.set_hand(ids[0])
 				s.events.clear()
+				s.event_to.clear()   # (Sim.event: the parallel recipient list)
 				_next()
 		1:
 			if _t > 1.5:

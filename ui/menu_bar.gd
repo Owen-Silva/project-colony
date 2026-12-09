@@ -449,7 +449,9 @@ static func reserve_px(vp: Vector2) -> float:
 	return float(RESERVE_ART * GameTheme.scale_for(vp))
 
 ## Keep a full-screen menu's root above the bar (so the bar stays visible and clickable while it is open):
-## sets the bottom offset now and on every resize.
+## sets the bottom offset now and on every resize. The resize hook lives only while `c` is in the tree: it is
+## dropped when `c` leaves it (or is freed) and re-added if `c` re-enters, so a freed menu leaves no connection
+## behind on the viewport (a leaked lambda would log "Lambda capture was freed" on every later resize).
 static var _fitted: Array = []           # the roots fit_above keeps above the bar (the flash stays off them)
 
 static func fit_above(c: Control) -> void:
@@ -458,14 +460,19 @@ static func fit_above(c: Control) -> void:
 	var fit := func():
 		if is_instance_valid(c) and c.is_inside_tree():
 			c.offset_bottom = -reserve_px(c.get_viewport().get_visible_rect().size)
-	if c.is_inside_tree():
+	var hook := func():                  # entered a tree: fit now and on every resize of its viewport
 		fit.call()
-		c.get_viewport().size_changed.connect(fit)
-	else:
-		c.tree_entered.connect(func():
-			fit.call()
-			if not c.get_viewport().size_changed.is_connected(fit):
-				c.get_viewport().size_changed.connect(fit), CONNECT_ONE_SHOT)
+		var vp := c.get_viewport()
+		if not vp.size_changed.is_connected(fit):
+			vp.size_changed.connect(fit)
+	var unhook := func():                # leaving the tree (also on free): drop the resize hook
+		var vp := c.get_viewport()
+		if vp != null and vp.size_changed.is_connected(fit):
+			vp.size_changed.disconnect(fit)
+	c.tree_entered.connect(hook)
+	c.tree_exiting.connect(unhook)
+	if c.is_inside_tree():
+		hook.call()
 
 ## Small padlock for a locked slot (9x10, cached).
 static func lock_icon() -> Texture2D:

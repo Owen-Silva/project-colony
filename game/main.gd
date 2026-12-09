@@ -539,6 +539,8 @@ func _process(delta: float) -> void:
 	var fcam = _free_cam()   # lane command / lane buildmode: the free camera (origin, chunks, cam_ux follow it)
 	if fcam != null:
 		var cp: Vector2 = fcam.camera_px(Vector2(px, py), delta); px = cp.x; py = cp.y
+	elif landing_laws != null:   # lane land-card: the landed camp sits beside the docked Landing laws card (view only)
+		var ls: Vector2 = landing_laws.camera_shift(delta, zoom, Vector2(px, py)); px += ls.x; py += ls.y
 
 	# Floating origin: keep node coordinates small (float32) however far the hero walks.
 	if absf(px - chunks.origin_x) > ORIGIN_SHIFT_PX or absf(py - chunks.origin_y) > ORIGIN_SHIFT_PX:
@@ -1425,6 +1427,7 @@ func _update_hud() -> void:
 	if not sim.events.is_empty():
 		hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
+		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
 	hud.set_status(status_text(sim.paused, sim.speed, zoom))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)

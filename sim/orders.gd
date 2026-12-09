@@ -537,8 +537,8 @@ func think(c, a: Dictionary) -> bool:
 		"gather":
 			var tk := int(o.t)
 			if gatherable(c, tk):
-				if int(c.reserved.get(tk, a.id)) != int(a.id):
-					tk = _spread(c, tk)          # someone else is on it: the nearest free one of that kind
+				if int(c.reserved.get(tk, a.id)) != int(a.id) or (not c.others.is_empty() and c.reserved_by_other(tk)):
+					tk = _spread(c, tk)          # someone else is on it (MP-CORE: or another colony's): the nearest free one
 					if tk >= 0:
 						o.t = tk
 				if tk >= 0:
@@ -678,12 +678,14 @@ static func _kind_of(c, tk: int) -> int:
 func _spread(c, tk: int) -> int:
 	var kind := _kind_of(c, tk)
 	var p := Defs.key_tile(tk)
+	var shared: bool = not c.others.is_empty()   # MP-CORE (plan bug 4): another colony's reserved tiles are taken
 	for off: Vector2i in c._rings(SPREAD_RINGS):
 		var y := p.y + off.y
 		if off == Vector2i.ZERO or y < 0 or y >= Defs.WORLD_H:
 			continue
 		var k := Defs.tkey(p.x + off.x, y)
-		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y):
+		if not c.reserved.has(k) and gatherable(c, k) and _kind_of(c, k) == kind and not _civ_land(c, p.x + off.x, y) \
+				and not (shared and c.reserved_by_other(k)):
 			return k
 	return -1
 
@@ -716,6 +718,7 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 	var keep: Array = []
 	var best := -1
 	var best_d := 1 << 30
+	var shared: bool = not c.others.is_empty()   # MP-CORE (plan bug 4): another colony's reserved tiles are taken
 	for tk in ar.left:
 		var p := Defs.key_tile(tk)
 		var dx := absi(Defs.wrap_dx(p.x, at.x))
@@ -728,6 +731,8 @@ func _pick(c, a: Dictionary, ar: Dictionary) -> int:
 			continue
 		keep.append(tk)
 		if int(c.reserved.get(tk, a.id)) != int(a.id):
+			continue
+		if shared and c.reserved_by_other(tk):
 			continue
 		best_d = d
 		best = tk

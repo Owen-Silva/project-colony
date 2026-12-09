@@ -55,7 +55,13 @@ var stock_reserved := Defs.zeros()   # promised to haulers who are on their way 
 var storage_incoming := 0        # units on their way INTO storage (capacity reservation)
 var buildings: Array = []        # Dictionaries, id order (see _new_building)
 var agents: Array = []           # Dictionaries, id order (see _new_agent)
-var next_id := 1
+## MP-CORE: building and colonist ids come from the world's one counter (world-unique ids); one colony draws
+## exactly today's ids. Read only where an id is made or saved (never in a hot loop).
+var next_id: int:
+	get:
+		return world.next_id
+	set(v):
+		world.next_id = v
 var home := Vector2i.ZERO        # the landing crate tile: colony centre
 var regrow := {}                 # tile key -> [ready tick, from terrain, to terrain]
 var reserved := {}               # tile key -> agent id (resource/field tiles being worked)
@@ -71,6 +77,9 @@ var cold_now := false            # night: colonists outside shelter and campfire
 var storm_now := false
 var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
+var event_to: Array = []         # MP-CORE: recipient pid per `events` entry (-1 = everyone); shared with Sim.event_to
+var pid := 0                     # MP-CORE: the owning player's pid (Sim sets it before land / from_dict)
+var others: Array = []           # MP-CORE: the OTHER colonies of this world, pid order (Sim sets it; [] in single player)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
@@ -91,7 +100,13 @@ var sandbox := false
 var instant_build := true
 # Stage 4 economy facade (ECON_CONTRACT 10): null until the town is chartered (survival play pays one null check a
 # tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
-var econ = null
+# MP-CORE (decision C): assigning binds the economy to this colony (Econ.bind, a weak reference), so its host() is
+# this colony even when a view asks about another player's economy. Setter only: reads stay plain field reads.
+var econ = null:
+	set(v):
+		econ = v
+		if v != null and v.has_method("bind"):
+			v.bind(self)
 # Citizens phase 1 (lane cit1, CITIZENS_CONTRACT 7): the facade (sim/citizens/citizens.gd) and its host
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
@@ -104,10 +119,17 @@ var _beds := {}                  # derived per tick: housing id -> colonists wit
 var _beds_tick := -1
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
-## perf5 (derived): the building changes the memo above has not checked yet, oldest first, each [x, y, w, h,
-## added, local, crate] (`_note_change`); `_chg_base` = the change number of _chg[0]. Before, every building change
-## cleared the whole memo, so the next worker of every gatherer re-flooded its range (2-4 ms steps) and the place
-## command's own site was cold whenever another building went down first.
+## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
+## `world.chg` / `world.chg_base`, so the memo also sees the other colonies' buildings come and go; `_note_change`,
+## `_still`). Before perf5, every building change cleared the whole memo, so the next worker of every gatherer
+## re-flooded its range (2-4 ms steps) and the place command's own site was cold whenever another building went down
+## first.
+## MP-CORE perf: `_still` and the memo stamps read only these two members, never `world.chg` / `world.chg_base`: they
+## run for every memo hit, and a member read costs a fraction of a read through `world` (main read members here too).
+## `_chg` IS world.chg (the same Array object: world.chg is never reassigned, `_note_change` trims it in place), so
+## every colony sees every append. `_chg_base` mirrors world.chg_base: every change of it goes through _set_chg_base,
+## which sets the world's, this colony's and every colony in `others`'. sync_chg (colony _init, Sim._wire_others)
+## takes both from the world again.
 var _chg: Array = []
 var _chg_base := 0
 static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
@@ -132,6 +154,21 @@ const _N4Y := [0, 0, 1, -1]
 func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	world = p_world
 	rng = p_rng
+	sync_chg()
+
+## MP-CORE: the change-log mirrors (`_chg`, `_chg_base`) from the world again (colony _init, Sim._wire_others).
+func sync_chg() -> void:
+	if world == null:
+		return
+	_chg = world.chg
+	_chg_base = world.chg_base
+
+## MP-CORE: world.chg_base and its mirror on this colony and every colony in `others` (the only writer of it).
+func _set_chg_base(v: int) -> void:
+	world.chg_base = v
+	_chg_base = v
+	for o in others:
+		o._chg_base = v
 
 ## Lands the colony next to the hero: a supply crate (first storage) and the colonists.
 func land(hero: Vector2i) -> void:
@@ -499,8 +536,27 @@ func dist_to_building(p: Vector2i, b: Dictionary) -> int:
 
 func _event(msg: String) -> void:
 	events.append(msg)
+	event_to.append(pid)   # MP-CORE: colony messages go to this colony's player
 	if events.size() > 20:
 		events.pop_front()
+		if not event_to.is_empty():
+			event_to.pop_front()
+
+## MP-CORE (net/MP_CONTRACT.md 4): a seed salted by this colony's pid, so neighbours don't mirror each other.
+## pid 0 gets `base` unchanged (single player, old saves, fixtures).
+func salted_seed(base: int) -> int:
+	if pid == 0:
+		return base
+	return posmod(base + pid * 0x632BE59BD9B4E019, 0x7fffffffffff)
+
+## MP-CORE (plan bug 4, shared trees): true if another colony's worker has tile `tk` reserved. Callers test
+## `others.is_empty()` first (once per search), so single player never comes here, and call it last, only for the
+## tile they would take.
+func reserved_by_other(tk: int) -> bool:
+	for o in others:
+		if o.reserved.has(tk):
+			return true
+	return false
 
 ## Damage a colonist. Hard: at 0 hp they die (now, or when `defer`, by the caller; returns
 ## true). Chill/Peaceful: at 0 hp they are downed instead and never die.
@@ -1013,27 +1069,33 @@ func _enclosed_calc_ref(x: int, y: int, size: Vector2i) -> Array:
 ##   footprint: placed, they become 0 (patched here); removed, the entry is recomputed.
 ## Terrain passability edits (world.pass_ver) since the entry: recomputed at the next building change, as when every
 ## building change cleared the memo. Patches `e` in place and stamps it with the current change number.
+## MP-CORE: the log is the world's (every colony's changes). An entry's crate flag (c[6]) is the logging colony's;
+## for another colony's entry (c[7] != pid) the crate ring is this colony's, judged now (`_crate_hit`): the same
+## answer as judging it when it was logged, because a change of this colony's crate after the entry's stamp is itself
+## a logged crate change that fails kinds 1 and 2 anyway, and kind 0 never reads the flag.
 func _still(e: Array, kind: int) -> bool:
-	var now := _chg_base + _chg.size()
+	var chg: Array = _chg            # the colony's own mirrors (see `_chg` above): the world's log, read fast
+	var base: int = _chg_base
+	var now := base + chg.size()
 	var seq: int = e[1]
 	if seq == now:
 		return true
-	if seq < _chg_base or int(e[2]) != world.pass_ver or (kind == 0 and e[6]):
+	if seq < base or int(e[2]) != world.pass_ver or (kind == 0 and e[6]):
 		reach_stats[1] += 1
 		return false
-	for j in range(seq - _chg_base, _chg.size()):
-		var c: Array = _chg[j]
+	for j in range(seq - base, chg.size()):
+		var c: Array = chg[j]
 		var fx: int = c[0]
 		var fy: int = c[1]
 		var fw: int = c[2]
 		var fh: int = c[3]
 		if kind == 1:
-			if c[6] or _hits(e[3], fx, fy, fw, fh):
+			if (c[6] if c[7] == pid else _crate_hit(fx, fy, fw, fh)) or _hits(e[3], fx, fy, fw, fh):
 				reach_stats[1] += 1
 				return false
 			continue
 		var own: Rect2i = e[4]
-		if (kind == 2 and c[6]) or _hits(own, fx, fy, fw, fh):
+		if (kind == 2 and (c[6] if c[7] == pid else _crate_hit(fx, fy, fw, fh))) or _hits(own, fx, fy, fw, fh):
 			reach_stats[1] += 1
 			return false
 		var reg: Rect2i = e[3]
@@ -1065,6 +1127,7 @@ func _still(e: Array, kind: int) -> bool:
 
 ## perf5: logs a building change for `_still` (b just added, `added`, or just removed). `open`: its footprint tiles
 ## were open just before it went down (added) / are open now (removed). `crate0`: buildings[0] before the change.
+## MP-CORE: into the world's log (one colony: today's numbers and trim exactly), tagged with this colony's pid.
 func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
 	var x: int = b.x
 	var y: int = b.y
@@ -1080,10 +1143,21 @@ func _note_change(b: Dictionary, added: bool, open: bool, crate0) -> void:
 	var crate := not is_same(crate0, crate1)
 	if not crate and crate1 != null:
 		crate = _hits(Rect2i(int(crate1.x) - 1, int(crate1.y) - 1, int(crate1.w) + 2, int(crate1.h) + 2), x, y, w, h)
-	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate])
-	if _chg.size() > 256:
-		_chg = _chg.slice(128)
-		_chg_base += 128
+	_chg.append([posmod(x, Defs.WORLD_W), y, w, h, added, local, crate, pid])
+	var n := _chg.size()
+	if n > 256:   # the same contents as world.chg.slice(128), in place (every colony's `_chg` is this object)
+		for i in range(128, n):
+			_chg[i - 128] = _chg[i]
+		_chg.resize(n - 128)
+		_set_chg_base(_chg_base + 128)
+
+## MP-CORE: true if footprint (x, y, w, h) (x on the map) touches this colony's crate ring (the flood goal / start of
+## `_enclosed` and `_cut_off`): `_note_change`'s crate test, for a change another colony logged.
+func _crate_hit(x: int, y: int, w: int, h: int) -> bool:
+	if buildings.is_empty():
+		return false
+	var k: Dictionary = buildings[0]
+	return _hits(Rect2i(int(k.x) - 1, int(k.y) - 1, int(k.w) + 2, int(k.h) + 2), x, y, w, h)
 
 ## perf5: true if footprint (x, y, w, h) (x on the map) overlaps `r` (tiles; r's x may run past the seam).
 static func _hits(r: Rect2i, x: int, y: int, w: int, h: int) -> bool:
@@ -1839,6 +1913,7 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 	# cached until a tile in range is edited), so a worker whose range is mostly cut no longer reads every tile.
 	# Same tiles in the same ring order, the same tests: the same first match.
 	var rings := _rings(radius)
+	var shared := not others.is_empty()     # MP-CORE (plan bug 4): another colony's reserved tiles are taken too
 	for j: int in _gather_cands(2 * int(b.id) if b.has("id") else null, c, radius, tab):
 		var off: Vector2i = rings[j]
 		if reach[(off.y + radius) * w2 + off.x + radius] == 0:
@@ -1849,6 +1924,8 @@ func _find_gather(b: Dictionary, types: Array, radius: int) -> int:
 		if reserved.has(tk) or skip.has(tk) or world.blocked.has(tk):
 			continue
 		if civs == null or civs.owner_at(x, y) < 0:   # lane civs
+			if shared and reserved_by_other(tk):   # (last: only the tile it would take pays the call; same answer)
+				continue
 			return tk
 	return -1
 
@@ -2097,17 +2174,21 @@ static func _types_tab(types: Array) -> PackedByteArray:
 func _farm_job(b: Dictionary) -> Array:
 	var plant: Array = []
 	var till: Array = []
+	var shared := not others.is_empty()     # MP-CORE (plan bug 4): a field tile another colony works is taken
+	# (another colony's reservation is tested last, only for a tile that would be taken: the same answer)
 	for tk in b.field:
 		if reserved.has(tk) or world.blocked.has(tk):
 			continue
 		var p := Defs.key_tile(tk)
 		var t: int = world.tile(p.x, p.y)
 		if t == T.RIPE:
+			if shared and reserved_by_other(tk):
+				continue
 			return [tk, "harvest"]
 		if t == T.FARMLAND:
-			if plant.is_empty():
+			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
-		elif till.is_empty() and TILLABLE.has(t):
+		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)):
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
@@ -2875,14 +2956,21 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
-func from_dict(d0: Dictionary) -> void:
+## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way),
+## keep the world's id counter at least this save's (`next_id` is the world's), and leave the world's change log to
+## the others, only moving its numbers past every stamp they hold (this colony's footprints arrive unlogged).
+## false: today's load exactly (footprints, id counter and log reset to this colony's).
+func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	var d: Dictionary = _ints(d0)
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
 	buildings = d.buildings
 	agents = d.agents
-	next_id = d.next_id
+	if keep_blocked:
+		world.next_id = maxi(world.next_id, int(d.next_id))
+	else:
+		next_id = d.next_id
 	home = Vector2i(d.home[0], d.home[1])
 	regrow.clear()
 	for e in d.regrow:
@@ -2920,9 +3008,12 @@ func from_dict(d0: Dictionary) -> void:
 			b.merge(_ranch_fields(), false)
 	_beds_tick = -1
 	_reach_memo.clear()
-	_chg.clear()
+	if keep_blocked:
+		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
+	_chg.clear()                                 # today's reset (the change number base kept; in place, the world's)
 	_by_id.clear()
-	world.blocked.clear()
+	if not keep_blocked:
+		world.blocked.clear()
 	for b in buildings:
 		_by_id[b.id] = b
 		for t in footprint(b):
@@ -2973,7 +3064,7 @@ func econ_charter_input() -> Dictionary:
 	var reserve := Defs.zeros()
 	for r in Defs.FOOD_EAT_ORDER:
 		reserve[r] = agents.size() * 2
-	return {"seed": int(world.gen.seed), "tick": tick, "difficulty": difficulty,
+	return {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
 		"pop": agents.size() * ECON_SCALE, "beds": housing_capacity() * ECON_SCALE,
 		"stock": stock.duplicate(), "reserve": reserve, "buildings": rows}
 
@@ -2993,3 +3084,82 @@ func econ_add(r: int, n: int) -> int:
 ## Canonical text of the state (sorted keys) for hashing.
 func canonical() -> String:
 	return JSON.stringify(to_dict(), "", true)
+
+## MP-CORE (hash slices for MP-NET): the keys `to_dict()` writes, sorted (without building it).
+func canonical_keys() -> PackedStringArray:
+	var k := PackedStringArray(["agents", "auto_assign", "buildings", "eat_timer", "growth", "home", "hunger",
+		"meal_credit", "mined", "next_id", "produced", "regrow", "reserved", "roads", "stock", "stock_reserved",
+		"storage_incoming", "tech"])
+	if sandbox:
+		k.append("sandbox")
+	if econ != null and econ.chartered():
+		k.append("econ")
+	k.sort()
+	return k
+
+## MP-CORE: the canonical text (sorted keys, as `canonical()`) of `to_dict()[key]` alone, built from that key's state
+## only. `buildings` / `agents`: only the rows with id in [lo, hi) (hi -1 = no upper bound), in their saved order;
+## lo/hi are ignored for every other key. A key `to_dict()` would not write gives "null".
+func canonical_part(key: String, lo := 0, hi := -1) -> String:
+	var v = null
+	match key:
+		"stock":
+			v = stock
+		"stock_reserved":
+			v = stock_reserved
+		"storage_incoming":
+			v = storage_incoming
+		"buildings":
+			v = _id_rows(buildings, lo, hi)
+		"agents":
+			v = _id_rows(agents, lo, hi)
+		"next_id":
+			v = next_id
+		"home":
+			v = [home.x, home.y]
+		"regrow":
+			var rg: Array = []
+			for k in regrow:
+				rg.append([k, regrow[k][0], regrow[k][1], regrow[k][2]])
+			v = rg
+		"reserved":
+			var rs: Array = []
+			for k in reserved:
+				rs.append([k, reserved[k]])
+			v = rs
+		"eat_timer":
+			v = eat_timer
+		"hunger":
+			v = hunger
+		"produced":
+			v = produced
+		"growth":
+			v = growth
+		"meal_credit":
+			v = meal_credit
+		"tech":
+			v = tech.to_dict()
+		"roads":
+			v = _sorted_keys(roads)
+		"mined":
+			v = _pairs(mined)
+		"auto_assign":
+			v = auto_assign
+		"sandbox":
+			if sandbox:
+				v = {"instant": instant_build}
+		"econ":
+			if econ != null and econ.chartered():
+				v = econ.to_dict()
+	return JSON.stringify(v, "", true)
+
+## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.
+static func _id_rows(rows: Array, lo: int, hi: int) -> Array:
+	if lo <= 0 and hi < 0:
+		return rows
+	var out: Array = []
+	for r in rows:
+		var id := int(r.id)
+		if id >= lo and (hi < 0 or id < hi):
+			out.append(r)
+	return out
