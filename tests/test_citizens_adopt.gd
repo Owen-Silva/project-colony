@@ -9,6 +9,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Families = preload("res://sim/families.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -200,6 +201,48 @@ func test_citizens_adopt_bedless_make_couples(t) -> void:
 		if int(cd.home) > 0:
 			housed += int(cd.adults) + int(cd.children) + int(cd.elders)
 	t.check(housed == 12, "every bed but the spare ones in use: %d housed" % housed)
+
+## Lane cit-adopt2: a day save (nobody in bed) seats people as couples, each couple opening its own home while another
+## home stays empty for the next settler (adopt proof Chill s3: piling everyone into the biggest home left 5 adults
+## with 1 free bed, 14 people vs 16; the old order left 3 + 3 in two shelters and one settler alone in the house).
+func test_citizens_adopt_day_save_spreads_couples(t) -> void:
+	var old = _old_town()
+	var homes: Array = []
+	for b in old.colony.buildings:
+		if b.done and DC.is_home(String(b.kind)):
+			homes.append(b)
+	homes.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	t.check(homes.size() == 3 and String(homes[2].kind) == "house", "two shelters and a house: %d homes" % homes.size())
+	if homes.size() != 3:
+		return
+	var ids: Array = []
+	var grown := 0
+	for a in old.colony.agents:
+		ids.append(int(a.id))
+		a.sh = 0
+		if int(a.get("ls", Families.ADULT)) == Families.ADULT:
+			grown += 1
+	ids.sort()
+	t.check(grown == 12, "twelve grown-ups: %d" % grown)
+	var s = _load(_as_old_save(old))
+	var cit = s.colony.cit
+	t.check(cit != null, "adopted")
+	if cit == null:
+		return
+	var first: int = cit.household_of(ids[0])
+	var second: int = cit.household_of(ids[2])
+	t.check(first == cit.household_of(ids[1]) and int(cit.card(first).home) == int(homes[2].id),
+		"the first two open the house (most beds) as a couple: home %d" % int(cit.card(first).home))
+	t.check(second == cit.household_of(ids[3]) and int(cit.card(second).home) == int(homes[0].id),
+		"the next two open the lower shelter, leaving the other one empty: home %d" % int(cit.card(second).home))
+	t.check(cit.household_of(ids[8]) == cit.household_of(ids[9]) and cit.household_of(ids[8]) != first
+		and cit.household_of(ids[8]) != second, "the last empty shelter takes a couple once the others are full")
+	var housed := 0
+	for hid in cit.household_ids():
+		var cd: Dictionary = cit.card(hid)
+		if int(cd.home) > 0:
+			housed += int(cd.adults) + int(cd.children) + int(cd.elders)
+	t.check(housed == 12, "everyone housed: %d" % housed)
 
 func test_citizens_adopt_off_marker_stays_off(t) -> void:
 	var s = Sim.new()

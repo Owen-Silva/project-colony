@@ -182,12 +182,13 @@ func adopt() -> void:
 	# 3) people with no bed yet (ascending id), up to all but one bed of each home, then 4) up to every bed (adopt proof
 	#    Chill s3: the one person with no bed filled a 4-bed shelter's last bed while 3 shelters stood empty; that
 	#    family's two later conceptions (ticks 67200, 84180) were refused for no free bed at home, 14 people vs 16).
-	#    Each one goes, in ascending id, to the home where they add the most children (lane cit-adopt2): an
+	#    Each one goes, in ascending id, to the home where they add the most children (lane cit-adopt2; _seat_for): an
 	#    adult first to a lived-in home with an odd number of adults (one more makes a couple: families._try_conceive
-	#    lets a home have as many children on the way as it has couples), then anyone to the lived-in home with the
-	#    most free beds, then to an empty home. Ties: lowest home id. (Adopt proof Chill s3: two people with no bed
-	#    took the split shelters' spare beds while a settler lived alone in a 6-bed house; each shelter was full after
-	#    one child and the lone settler never had one: 15 people vs 16.)
+	#    lets a home have as many children on the way as it has couples, and only into its own free beds), else opens
+	#    the empty home with the most beds while another home stays empty for the next settler, else joins the lived-in
+	#    home with the most free beds. Ties: lowest home id. (Adopt proof Chill s3, a day save, all 7 with no bed: the
+	#    old order gave 3 + 3 in two shelters and 1 alone in a house, 15 people vs 16; piling into the biggest home
+	#    gave 5 adults in one house with 1 free bed, 14. Now: three couples in three homes with free beds, one empty.)
 	for spare in [1, 0]:
 		for a in ags:
 			if taken.has(int(a.id)):
@@ -243,10 +244,16 @@ func adopt() -> void:
 		mini(DC.CREW_SLOTS_MAX, crew.size() + mini(DC.ADOPT_CREW_SPARE, sites)), stock)
 
 ## adopt() step 3: the home (index into homes) for one person with no bed, keeping `spare` beds free; -1 = none has room.
-## An adult (families: only adults have children) goes first to a lived-in home with an odd number of adults (makes a
-## couple), then anyone to the lived-in home with the most free beds, then to the empty home with the most beds; ties:
-## the lower home id (homes is in ascending id). Integer only, no RNG.
+## Couples first (families: only a home's couples have children, and only into its free beds). An adult goes 1) to a
+## lived-in home with an odd number of adults (makes a couple), else 2) opens the empty home with the most beds, while
+## another home stays empty for the next settler (the spare-bed pass only), else 3) joins the lived-in home with the
+## most free beds; a child goes to 3). Last, 4) any empty home. Ties: the lower home id (homes is in ascending id).
+## Integer only, no RNG.
 func _seat_for(homes: Array, groups: Array, spare: int, adult: bool) -> int:
+	var empties := 0
+	for g in groups:
+		if g.is_empty():
+			empties += 1
 	var best := -1
 	var best_key := -1
 	for hi in homes.size():
@@ -258,7 +265,9 @@ func _seat_for(homes: Array, groups: Array, spare: int, adult: bool) -> int:
 		if not g.is_empty():
 			key += 1000
 			if adult and _adults(g) % 2 == 1:
-				key += 1000
+				key += 2000
+		elif adult and spare > 0 and empties >= 2:
+			key += 2000
 		if key > best_key:
 			best = hi
 			best_key = key
