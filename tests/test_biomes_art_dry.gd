@@ -30,3 +30,13 @@ func test_dry_variant_zero_is_identity(t) -> void:
 		for ch: String in D.CHANNEL_NAMES:
 			zero[ch] = 0
 		t.check(D.variant_map(b, {b: zero}).is_empty(), "%s: all-zero pick, no swap" % b)
+
+func test_dry_dump_digests(t) -> void:
+	var a = _dry()
+	var names: Array = a.images.keys()
+	names.sort()
+	for n: String in names:
+		print("DRYDIGEST %s %s" % [n, Px.digest(a.images[n])])
+	for i in a.ground_names.size():
+		print("DRYDIGEST ground:%s %s" % [a.ground_names[i], Px.digest(a.ground_images[i])])
+	t.check(true, "dump")
