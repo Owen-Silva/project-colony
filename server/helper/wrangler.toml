@@ -1,0 +1,43 @@
+# Cloudflare Worker: Project Colony in-game helper proxy. Contract: API.md. Deploy steps: DEPLOY.md.
+# This repo is public: no secrets, emails or account ids in this file. Secrets go in with `wrangler secret put`:
+#   ANTHROPIC_API_KEY, ACCESS_TEAM_DOMAIN, ACCESS_AUD, REVIEW_EMAILS
+name = "colony-helper"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# Only the custom domain serves the Worker: no *.workers.dev address, no preview URLs.
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "colony-helper.atlasstudio.software", custom_domain = true }
+]
+
+# No request logs: Workers observability and Logpush stay off.
+logpush = false
+[observability]
+enabled = false
+[observability.logs]
+enabled = false
+
+# Hourly purge of rows older than 30 days (reads also filter to the last 30 days).
+[triggers]
+crons = ["17 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "colony-helper"
+database_id = "00000000-0000-0000-0000-000000000000" # replace with the id printed by `wrangler d1 create colony-helper`
+migrations_dir = "migrations"
+
+[vars]
+HELPER_ENABLED = "1"            # "0" switches the helper off (asks get 503 paused)
+DAILY_LIMIT = "150"             # questions per install per UTC day
+RAISED_LIMIT = "300"            # daily limit after "Approve: raise"
+BURST_SECONDS = "3"             # at most one question per install per this many seconds
+DAILY_CAP_USD = "6.50"          # global spend cap per UTC day
+# Claude Haiku 5.5 prices, USD per million tokens (prompts up to 100K tokens).
+PRICE_INPUT_PER_MTOK = "0.10"
+PRICE_OUTPUT_PER_MTOK = "0.50"
+PRICE_CACHE_READ_PER_MTOK = "0.01"       # 0.1x input
+PRICE_CACHE_WRITE_5M_PER_MTOK = "0.125"  # 1.25x input
+PRICE_CACHE_WRITE_1H_PER_MTOK = "0.20"   # 2x input

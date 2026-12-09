@@ -1,0 +1,21 @@
+{
+  "name": "colony-helper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker proxy for Project Colony's in-game helper (Claude Haiku).",
+  "scripts": {
+    "test": "node --test --no-warnings \"test/*.test.js\"",
+    "check:bundle": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
+    "deploy": "wrangler deploy"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.18.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}
