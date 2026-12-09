@@ -15,6 +15,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 36      # sim ticks a frame at most while asleep (3 x SimClock.MAX_STEPS_PER_FRAME)
 const SLEEP_BUDGET_USEC := 8000  # ... and at most this much sim time a frame (keeps the fade and HUD smooth)
+const SLEEP_FLOOR_SPEED := 3     # ... but never fewer than plain play at this (top) speed: a slow PC still sleeps >= 3x
 const DIM_ALPHA := 0.6
 const FADE_S := 0.5
 
@@ -30,6 +31,7 @@ var _asleep_card: PanelContainer
 var _asleep_label: Label
 var _sleep_btn: Button
 var _fade := 0.0                 # 0..1 dim amount
+var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
 
 func _init() -> void:
 	layer = 20                   # over the world, the HUD (10) and full screens (8): the night is dark
@@ -154,24 +156,35 @@ func wake_up(reason: String) -> void:
 		main.hud.toast(reason)
 	_sync()
 
-## main._process: the clock step for this frame. Awake = clock.advance(delta) as always. Asleep = as many whole
-## ticks as the budget allows (measured average tick cost), via the same SimClock in chunks of its own cap.
+## How many ticks one asleep frame steps: as many as SLEEP_BUDGET_USEC buys at the measured average tick cost, never
+## fewer than the floor owes (plain play at SLEEP_FLOOR_SPEED), never fewer than 1, never more than SLEEP_MAX_STEPS.
+static func plan_steps(avg_usec: float, owed: float) -> int:
+	var by_budget := int(SLEEP_BUDGET_USEC / maxf(avg_usec, 20.0))
+	return clampi(maxi(by_budget, int(owed + 0.001)), 1, SLEEP_MAX_STEPS)   # +0.001: 1.5 + 0.5 owes 2, not 1.999...
+
+## main._process: the clock step for this frame. Awake = clock.advance(delta) as always. Asleep = plan_steps() whole
+## ticks via the same SimClock in chunks of its own cap, stopping exactly at the planned tick (stop_at_tick), so a
+## frame steps the same sim.step() calls plain play would, just more of them. Only a wake or a pause stops it early.
 func advance(clock, delta: float) -> float:
 	if not sleeping or main.sim.paused:
+		_owed = 0.0
 		return clock.advance(delta)
+	var speed: int = maxi(1, main.sim.speed)
+	_owed = minf(_owed + delta * float(maxi(speed, SLEEP_FLOOR_SPEED)) / Defs.TICK_DT, float(SLEEP_MAX_STEPS))
 	var avg: float = float(clock.step_usec_total) / float(maxi(1, clock.steps_total))
-	var steps := clampi(int(SLEEP_BUDGET_USEC / maxf(avg, 20.0)), 1, SLEEP_MAX_STEPS)
-	var alpha := 1.0
 	var t0: int = main.sim.tick
-	while steps > 0 and sleeping:
-		var n := mini(steps, clock.MAX_STEPS_PER_FRAME)
-		alpha = clock.advance(Defs.TICK_DT * (float(n) + 0.01) / float(main.sim.speed))
-		steps -= n
+	var stop: int = t0 + plan_steps(avg, _owed)
+	var alpha := 1.0
+	while sleeping and main.sim.tick < stop:
+		var t1: int = main.sim.tick
+		var n := mini(stop - t1, clock.MAX_STEPS_PER_FRAME)
+		alpha = clock.advance(Defs.TICK_DT * (float(n) + 0.01) / float(maxi(1, main.sim.speed)), stop)
 		var why := wake_reason(main.sim, _hp0)
 		if why != "":
 			wake_up(why)
-		if main.sim.tick == t0:
+		if main.sim.tick == t1:
 			break                # paused mid-way (a pause command landed)
+	_owed = maxf(0.0, _owed - float(main.sim.tick - t0))
 	return alpha
 
 func _process(delta: float) -> void:
