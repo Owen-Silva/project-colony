@@ -157,6 +157,20 @@ func enter() -> void:
 	_sync_tools()
 	_sync_ui()
 
+## Centre the free camera on a world point (unwrapped world px; the Government roster's Go). Enters command mode
+## first if needed; the copy of px nearest the current view is used, so it never pans the long way round the world.
+func centre_on(px: Vector2) -> void:
+	enter()
+	if not active:
+		return
+	_fresh = false
+	_gliding = false
+	var wpx := float(Defs.WORLD_W * TPX)
+	_cx = _cx + (fposmod(px.x - _cx + wpx * 0.5, wpx) - wpx * 0.5)
+	_cy = px.y
+	_vx = 0.0
+	_vy = 0.0
+
 ## Leave command mode: glide back to the hero and restore the zoom (instant: at once, no glide).
 ## The selection and every order stay (no Stop).
 func leave(instant := false) -> void:

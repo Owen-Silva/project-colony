@@ -796,6 +796,8 @@ func apply_command(cmd: Dictionary) -> String:
 	var t: String = str(cmd.get("type", ""))
 	if t == "cit_staff":           # lane cit-crew2: Owen's + / - on a public building (the host staffs it)
 		return host.cit_set_staff(int(cmd.get("id", 0)), int(cmd.get("n", 0)))
+	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
+		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
 	var why: String = gov.apply(cmd, self)
 	if why == "" and t == "cit_crew" and crew_open():
 		_crew_call(0)
