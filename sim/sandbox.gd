@@ -16,10 +16,21 @@ extends RefCounted
 ## colonists, all finished and staffed, then the stage 4 economy is chartered through the facade's real charter
 ## (Econ.charter with Colony.econ_charter_input()) and run for ECON_WARMUP_HOURS econ hours so the Economy tabs
 ## have live data at once.
+##
+## Citizens worlds (lane cit-sbx; Sim.citizens_new_worlds on at world creation): the same plan is built as
+## households (plan self-running-citizens 2.1 and 6 "Sandbox"): TOWN_FAMILIES are landed as families, each gets a home
+## and the private workplaces (farms, workshops, gatherers) are owned by the families with the most free hands; depots,
+## the campfire, the well, the research hut and the Town Hall stay public. The sandbox stock is the public stockpile
+## (top_up credits the ledger), each family starts with a few days of food and its workshops' inputs moved out of it
+## (ledger transfers, so stock == public + claims from tick 0). The charter is NOT signed: the town starts
+## pre-charter, families run it and the player is the government (laws, crew, public works). The Empty start still
+## lands the old colony (host_colony detaches before landing).
 
 const Defs = preload("res://sim/defs.gd")
 const Econ = preload("res://sim/econ/econ.gd")
 const Charter = preload("res://sim/charter.gd")   # lane charter: the Town Hall gate
+const DC = preload("res://sim/citizens/defs_cit.gd")   # lane cit-sbx: the citizens Developed town
+const Families = preload("res://sim/families.gd")
 
 const STOCK := 9999                  # every resource is held at least this high in a sandbox world
 const START_EMPTY := "empty"
@@ -40,6 +51,16 @@ const TOWN_PLAN := [
 	["town_hall", "home"],     # lane charter: the chartered town has the hall its charter was signed in (last: the plan above is unchanged)
 ]
 
+## Lane cit-sbx: the Developed town's families [adults, children, elders] in TOWN_PLAN home order (house x4, then the
+## two stone houses for the two biggest families, then house x2). 28 adults, 6 children, 2 elders = TOWN_COLONISTS.
+const TOWN_FAMILIES := [[3, 1, 0], [4, 1, 0], [3, 1, 1], [4, 0, 0], [4, 1, 1], [4, 1, 0], [3, 1, 0], [3, 0, 0]]
+const TOWN_FOOD_DAYS := 3            # each family starts with this many days of meals (5 a day per person) of its own
+const TOWN_INPUT_DAYS := 2           # and this many days of each owned workshop's input at full staff
+const TOWN_BUILD_GOODS := [[Defs.Res.LOGS, 30], [Defs.Res.STONE, 15], [Defs.Res.PLANKS, 10]]   # for its own projects
+const GIFT_DEFAULT := 100            # /gift <res> without a count
+const GIFT_MAX := 99999
+const NO_CHARTER := "Citizens town: no charter yet (the families run the town; the charter handover is phase 4)."
+
 ## Sandbox rules on or off for a running world. On: every tech node researched and the stock topped up.
 ## Off: back to survival rules (what is in storage stays; nothing is re-locked).
 static func enable(sim, on: bool) -> void:
@@ -52,8 +73,11 @@ static func enable(sim, on: bool) -> void:
 ## Once a sim second in a sandbox world: every resource back up to STOCK.
 static func top_up(sim) -> void:
 	var st: Array = sim.colony.stock
+	var cit = sim.colony.cit            # lane cit-sbx: citizens worlds credit the top-up to the public (ledger)
 	for r in st.size():
 		if int(st[r]) < STOCK:
+			if cit != null:
+				cit.deposit(0, r, STOCK - int(st[r]))
 			st[r] = STOCK
 
 ## A new sandbox world, right after Sim.new_game (world creation, before tick 0). start: START_EMPTY / START_TOWN.
@@ -65,6 +89,8 @@ static func setup_new(sim, start: String, instant: bool = true) -> void:
 
 ## Build the developed town round the landing crate. Returns {"placed": n, "missed": [kinds], "charter": reason}.
 static func build_town(sim) -> Dictionary:
+	if sim.colony.cit_host != null:
+		return _build_citizens_town(sim)   # lane cit-sbx
 	var c = sim.colony
 	var missed: Array = []
 	var placed := 0
@@ -91,6 +117,128 @@ static func build_town(sim) -> Dictionary:
 	top_up(sim)
 	var why := charter(sim, ECON_WARMUP_HOURS)
 	return {"placed": placed, "missed": missed, "charter": why}
+
+## Lane cit-sbx: the Developed town as households (citizens worlds). Same plan and spot search as build_town; the
+## families land first so every private building is placed with its owner and finished through the facade
+## (on_building_done gives each family its home). Returns build_town's dict plus "households" and "crew".
+static func _build_citizens_town(sim) -> Dictionary:
+	var c = sim.colony
+	var cit = c.cit
+	# 1. The families: TOWN_COLONISTS people round the crate, grouped as TOWN_FAMILIES (ages as the landing party's).
+	var first: int = c.agents.size()
+	var people := 0
+	for f in TOWN_FAMILIES:
+		people += int(f[0]) + int(f[1]) + int(f[2])
+	c.add_colonists(people)
+	var groups: Array = []
+	var i := first
+	for f in TOWN_FAMILIES:
+		var g: Array = []
+		for ls in 3:
+			for _k in int(f[ls]):
+				if i >= c.agents.size():
+					break
+				var a: Dictionary = c.agents[i]
+				i += 1
+				if ls != Families.ADULT:
+					a["ls"] = ls
+					a["born"] = DC.arrival_born(int(c.tick), ls, int(a.id), int(sim.seed))
+				g.append(int(a.id))
+		if not g.is_empty():
+			groups.append(g)
+	c.cit_host.land_town(groups)
+	var hids: Array = []           # family index -> hid
+	var free: Array = []           # family index -> adults without a workplace yet
+	for g in groups:
+		hids.append(int(cit.household_of(int(g[0]))))
+		var n := 0
+		for aid in g:
+			if Families.can_work(c.agent(int(aid))):
+				n += 1
+		free.append(n)
+	# 2. The plan, placed in build_town's order; private kinds are owned (homes in family order, workplaces to the
+	#    family with the most free adults, ties to the lower index) and finished with their owner set.
+	var missed: Array = []
+	var placed := 0
+	var home_i := 0
+	var owner_of := {}             # bid -> family index (private workplaces)
+	for step in TOWN_PLAN:
+		var kind: String = step[0]
+		var near: Vector2i = c.home if step[1] == "home" else _nearest(sim, String(step[1]), c.home)
+		var p := _spot(sim, kind, near)
+		if p.x < 0 and near != c.home:
+			p = _spot(sim, kind, c.home)
+		if p.x < 0:
+			missed.append(kind)
+			continue
+		var id: int = c.place_checked(kind, p.x, p.y)
+		if id == 0:
+			missed.append(kind)
+			continue
+		var fi := -1
+		if DC.is_private(kind):
+			if DC.is_home(kind):
+				if home_i < hids.size():
+					fi = home_i
+					home_i += 1
+			else:
+				for k in free.size():
+					if fi < 0 or int(free[k]) > int(free[fi]):
+						fi = k
+				free[fi] = maxi(0, int(free[fi]) - int(Defs.bdef(kind).get("cap", 0)))
+				owner_of[id] = fi
+		if fi >= 0:
+			c.building(id)["own"] = int(hids[fi])
+		c.debug_complete(id)
+		placed += 1
+	# 3. Jobs: each family staffs its own workplaces (adults in ascending id); the adults left over form the works
+	#    crew, which staffs the public buildings (set_workers only hands public jobs to the crew).
+	var busy := {}
+	for b in c.buildings:
+		if not owner_of.has(int(b.id)):
+			continue
+		var g: Array = groups[int(owner_of[int(b.id)])]
+		var want := int(Defs.bdef(b.kind).get("cap", 0))
+		for aid in g:
+			if want <= 0:
+				break
+			if busy.has(int(aid)) or not Families.can_work(c.agent(int(aid))):
+				continue
+			cit.set_job(int(aid), DC.Job.BUILDING, int(b.id))
+			busy[int(aid)] = true
+			want -= 1
+	var crew: Array = []
+	for g in groups:
+		for aid in g:
+			if not busy.has(int(aid)) and Families.can_work(c.agent(int(aid))):
+				crew.append(int(aid))
+	cit.apply_command({"type": "cit_crew", "tick": int(sim.tick), "slots": mini(crew.size(), DC.CREW_SLOTS_MAX),
+		"pay": DC.CREW_PAY_DEFAULT})
+	for aid in crew:
+		cit.set_job(int(aid), DC.Job.CREW, 0)
+	for b in c.buildings:
+		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		if b.done and cap > 0:
+			c.set_workers(int(b.id), cap)     # private buildings are refused here (their families staffed them)
+	# 4. Goods: the sandbox stock is the public stockpile; each family gets its own share out of it (ledger moves,
+	#    stock unchanged): meals for TOWN_FOOD_DAYS, its workshops' inputs for TOWN_INPUT_DAYS, a few building goods.
+	top_up(sim)
+	var meals_day: int = Defs.DAY_TICKS / Defs.EAT_INTERVAL
+	for fi in groups.size():
+		var hid: int = int(hids[fi])
+		cit.transfer(0, hid, Defs.Res.FOOD, meals_day * TOWN_FOOD_DAYS * (groups[fi] as Array).size())
+		for gr in TOWN_BUILD_GOODS:
+			cit.transfer(0, hid, int(gr[0]), int(gr[1]))
+	for b in c.buildings:
+		if not owner_of.has(int(b.id)):
+			continue
+		var u: Array = DC.UNITS_DAY.get(String(b.kind), [])
+		if u.size() == 4 and int(u[2]) >= 0:
+			var hid: int = int(hids[int(owner_of[int(b.id)])])
+			cit.transfer(0, hid, int(u[2]), int(u[3]) * int(Defs.bdef(b.kind).get("cap", 0)) * TOWN_INPUT_DAYS)
+	cit.log_line("Developed town: %d families, %d people, %d private buildings" % [groups.size(), people,
+		owner_of.size() + home_i])
+	return {"placed": placed, "missed": missed, "charter": NO_CHARTER, "households": groups.size(), "crew": crew.size()}
 
 ## Charter the stage 4 economy now (the facade's own charter path), then run `warmup` econ hours. "" or a reason.
 static func charter(sim, warmup: int = 0) -> String:
@@ -153,6 +301,59 @@ static func cheat(sim, name: String, args: Array) -> void:
 		"charter":
 			var why := charter(sim)
 			sim.event("The town economy is chartered." if why == "" else why)
+		"gift":
+			gift(sim, args)
+		"law":
+			law(sim, args)
+
+## Lane cit-sbx: /gift <resource> [n] (Sim._cheat, through the command queue): n goods into the public stockpile
+## (citizens worlds: credited to the public in the ledger). Sandbox worlds only.
+static func gift(sim, args: Array) -> void:
+	var c = sim.colony
+	var usage := "Usage: /gift <resource> [1-%d]  (%s)" % [GIFT_MAX, ", ".join(Defs.RES_IDS)]
+	if not c.sandbox:
+		sim.event("/gift is a sandbox command (it fills the public stockpile): /sandbox on first.")
+		return
+	var r := Defs.res_index(String(args[0])) if args.size() > 0 and args[0] != null else -1
+	var n := GIFT_DEFAULT
+	if args.size() > 1 and args[1] != null:
+		var s := str(args[1])
+		n = s.to_int() if s.is_valid_int() else -1
+	if r < 0 or n < 1 or n > GIFT_MAX or args.size() > 2:
+		sim.event(usage)
+		return
+	var got: int = c.deposit_goods(r, n)
+	sim.event("Gave the public stockpile %d %s%s." % [got, Defs.RES_NAMES[r], "" if got == n else " (storage full)"])
+
+## Lane cit-sbx: /law <name> <value> (Sim._cheat): sets a government law through the citizens' own cit_law command
+## (gov.gd validates and refuses; saved and hashed with the citizens state). Citizens worlds only. Levy is given in
+## percent (0-50) and sent as basis points; shelter_grant takes on/off or 1/0.
+static func law(sim, args: Array) -> void:
+	var c = sim.colony
+	var names := ", ".join(DC.LAW_NAMES)
+	if c.cit == null:
+		sim.event("Laws are for citizens worlds (families run the town): /citizens on, then make a new world.")
+		return
+	var name := String(args[0]).to_lower() if args.size() > 0 and args[0] != null else ""
+	if not DC.LAW_NAMES.has(name):
+		sim.event(("Unknown law '%s'. Laws: %s" % [name, names]) if name != "" else "Usage: /law <name> <value>  (%s)" % names)
+		return
+	if args.size() != 2 or args[1] == null:
+		sim.event("Usage: /law %s <value>  (now %s)" % [name, str(c.cit.law(name))])
+		return
+	var v: Variant = str(args[1]).to_lower()
+	match name:
+		"levy":
+			var pct: String = str(v).trim_suffix("%")
+			v = pct.to_int() * 100 if pct.is_valid_int() else -1
+		"shelter_grant":
+			v = 1 if v == "on" or v == "1" else (0 if v == "off" or v == "0" else -1)
+	var why: String = c.cit.apply_command({"type": "cit_law", "tick": int(sim.tick), "name": name, "value": v})
+	if why != "":
+		sim.event(why + ".")
+		return
+	var now = c.cit.law(name)
+	sim.event("Law: %s is now %s." % [name, ("%d %%" % (int(now) / 100)) if name == "levy" else str(now)])
 
 # --- Layout helpers (the bench's spot search: a valid spot with a free walkway ring) ------------------------------
 

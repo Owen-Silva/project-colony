@@ -222,7 +222,10 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 
 - Host = `sim/citizens/host_colony.gd` (not colony.gd itself: the colony keeps only small hooks). Turned on by
   `Sim.citizens_new_worlds` (console `/citizens on|off`, default off) at `new_game`, or by a save's `"citizens"` key
-  (which also carries `"host"`: landed, crate, eat cursor). Sandbox worlds switch it back off before landing (CIT-SBX).
+  (which also carries `"host"`: landed, crate, eat cursor). An Empty sandbox world switches it back off before landing. The sandbox
+  Developed town (lane cit-sbx, `sim/sandbox.gd`) keeps it: it spawns its own families and calls the host's
+  `land_town(groups)` (landed = true + `form_landing`, no party supplies), owns its private buildings through `own`
+  before `on_building_done`, and starts pre-charter.
 - The landing party arrives on the first step (the difficulty command is in by then). Player placement stays allowed
   for every kind and is public (Owen: "state-owned"). `sim/defs.gd` is unchanged (party and supplies in defs_cit.gd).
 - Carried goods hold an owner (`a.co`): set at every pickup (stock: the destination's owner pays via `take`; a building
