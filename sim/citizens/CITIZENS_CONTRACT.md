@@ -206,3 +206,17 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 `sim/orders.gd`: `can_order` = `a.gov == 1` while the flag is on. `sim/sim.gd`: the flag, `cit_` routing,
 `citizens.step(tick)` after `colony.step`, the `"citizens"` save key, `canonical()` in the state array when on.
 `sim/defs.gd`: nothing required (party and supplies stay in `defs_cit.gd`).
+
+## 8. Phase 1 as built (lane cit1)
+
+- Host = `sim/citizens/host_colony.gd` (not colony.gd itself: the colony keeps only small hooks). Turned on by
+  `Sim.citizens_new_worlds` (console `/citizens on|off`, default off) at `new_game`, or by a save's `"citizens"` key
+  (which also carries `"host"`: landed, crate, eat cursor). Sandbox worlds switch it back off before landing (CIT-SBX).
+- The landing party arrives on the first step (the difficulty command is in by then). Player placement stays allowed
+  for every kind and is public (Owen: "state-owned"). `sim/defs.gd` is unchanged (party and supplies in defs_cit.gd).
+- Carried goods hold an owner (`a.co`): set at every pickup (stock: the destination's owner pays via `take`; a building
+  basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage.
+- Jobs: BUILDING = `a.b`; COMMONS = a b-0 gather task near the family's home (`cm`: COMMONS_PCT speed); CREW = idle with
+  `gov`, plus public logs when no public site is open; SITE/NONE = idle under the site permission filter.
+- Eating: one person per meal tick in ascending id (children every second turn) through `take_meal`; the colony-wide
+  `hunger` still moves by one per meal or miss. Not wired yet: `walked` (trails), the work_day / night_work laws.
