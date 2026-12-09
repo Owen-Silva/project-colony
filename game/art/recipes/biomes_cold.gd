@@ -2931,19 +2931,836 @@ static func _highlands_ramps() -> Dictionary:
 # is _steppe_panel() in here)
 # ==================================================================================================
 
+## Cold continental grassland: silver feather grass, grazed short grass, loess blowouts, a salt pan,
+## gravel bars, a slate river with poplar windbreaks, barley and a dun steppe horse. Ramps dark -> light.
+# Ground channel (variant 0).
+const STEPPE_FEATHER := [Color("#3e3f30"), Color("#66654a"), Color("#908a60"), Color("#bcb486"), Color("#e4dfc0")]
+const STEPPE_GRASS := [Color("#33382a"), Color("#4e5634"), Color("#6f7642"), Color("#969a5a")]
+const STEPPE_LOESS := [Color("#584436"), Color("#86684a"), Color("#ad8c62"), Color("#d0b282"), Color("#ead2a4")]
+const STEPPE_SALT := [Color("#5c5866"), Color("#8c8794"), Color("#bdbac0"), Color("#e8e8e4")]
+const STEPPE_GRAVEL := [Color("#3e3a3c"), Color("#5e5856"), Color("#837c74"), Color("#aaa294")]
+# Water channel (variant 0).
+const STEPPE_RIVER := [Color("#22364a"), Color("#2f5068"), Color("#47708a"), Color("#6e98aa"), Color("#a8c8cc")]
+# Foliage channel (variant 0).
+const STEPPE_POPLAR := [Color("#1e3230"), Color("#2e4e3c"), Color("#4a7044"), Color("#7a9a52"), Color("#b4c272")]
+const STEPPE_WORMWOOD := [Color("#384240"), Color("#5a6860"), Color("#86948a"), Color("#bcc4b4")]
+# Fixed (creature, crop): never recoloured.
+const STEPPE_HORSE := [Color("#3a2622"), Color("#6e4a32"), Color("#a2764a"), Color("#cc9e64"), Color("#ead096")]
+const STEPPE_HORSE_DARK := [Color("#241c1e"), Color("#3c2c2a"), Color("#5a4234")]
+const STEPPE_BARLEY := [Color("#263a2c"), Color("#3a5a34"), Color("#587c40"), Color("#84a250"), Color("#b8c876")]
+const STEPPE_BARLEY_GOLD := [Color("#5e4224"), Color("#94682e"), Color("#c49a42"), Color("#e4c266"), Color("#f6e2a0")]
+
 static func _build_steppe(s, seed: int) -> void:
-	pass
+	var sd := seed + 10000
+	s.add_ground("steppe_feather", _st_feather_ground(sd + 1))
+	s.add_ground("steppe_short", _st_short_ground(sd + 2))
+	s.add_ground("steppe_loess", _st_loess_ground(sd + 3))
+	s.add_ground("steppe_salt", _st_salt_ground(sd + 4))
+	s.add_ground("steppe_gravel", _st_gravel_ground(sd + 5))
+	s.add_ground("steppe_shore", _st_shore_ground(sd + 6))
+	s.add_ground("steppe_river", _st_river_ground(sd + 7))
+	var b := "bio/steppe/"
+	for v in 3:
+		_add(s, b + "feather%d" % v, _st_feather(sd + 20 + v, v))
+	for v in 2:
+		_add(s, b + "wormwood%d" % v, _st_wormwood(sd + 30 + v, v))
+	for v in 3:
+		_add(s, b + "poplar%d" % v, _st_poplar(sd + 40 + v, v))
+	for st in 4:
+		var im := _st_barley(sd + 50 + st, st)
+		s.add(b + "barley/%d" % st, im, Vector2i(17, im.get_height() - 16))
+	_st_horse(s, b + "horse")
+	s.add_anim(b + "wind", _st_wind(sd + 70), 6.0, true, Vector2i.ZERO)
+
+# --- steppe helpers ------------------------------------------------------------------------------
+
+## Jittered-grid points [x, y, hash] on a step that divides 64 (stamped through Terrain._wput they tile).
+static func _st_pts(sd: int, step: int, chance: float) -> Array:
+	var out: Array = []
+	for gy in range(0, 64, step):
+		for gx in range(0, 64, step):
+			if Px.rand01(gx, gy, sd) <= chance:
+				var h := Px.hash3(gx, gy, sd + 1)
+				out.append([gx + h % step, gy + (h >> 8) % step, h])
+	return out
+
+## Tone index of Terrain._base's two-octave noise at (x, y) (wraps at 64).
+static func _st_level(x: int, y: int, sd: int, cuts: Array, cell: float) -> int:
+	var v := Px.noise(x, y, sd, cell, 64) * 0.7 + Px.noise(x, y, sd + 77, cell * 0.5, 64) * 0.3
+	var i := 0
+	while i < cuts.size() and v > float(cuts[i]):
+		i += 1
+	return i
+
+static func _st_px(im: Image, p: Vector2, c: Color) -> void:
+	var x := roundi(p.x)
+	var y := roundi(p.y)
+	if x >= 0 and y >= 0 and x < im.get_width() and y < im.get_height():
+		im.set_pixel(x, y, c)
+
+## First opaque row of column x (-1 if none).
+static func _st_top(im: Image, x: int) -> int:
+	for y in im.get_height():
+		if im.get_pixel(x, y).a > 0.5:
+			return y
+	return -1
+
+static func _st_seg_dist(p: Vector2, path: Array) -> float:
+	var best := 1e9
+	for i in path.size() - 1:
+		var a: Vector2 = path[i]
+		var ab: Vector2 = path[i + 1] - a
+		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+# --- steppe grounds (64 x 64, every stamp wraps) -------------------------------------------------
+
+## Feather-grass sward: straw-silver tones, wind sheen streaks, blade ticks, plumes streaming east.
+static func _st_feather_ground(sd: int) -> Image:
+	var f := STEPPE_FEATHER
+	var l := STEPPE_LOESS
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var t := 1 + _st_level(x, y, sd, [0.36, 0.7], 11.0)
+			var w := Px.noise(x * 0.5, y * 1.5, sd + 5, 6.0, 32)
+			if w > 0.68 or (w > 0.6 and Px.bayer(x, y) < 0.5):
+				t = mini(t + 1, 3)
+			elif w < 0.22:
+				t = maxi(t - 1, 1)
+			im.set_pixel(x, y, f[t])
+	for p: Array in _st_pts(sd + 11, 4, 0.75):
+		var x: int = p[0]
+		var y: int = p[1]
+		var h: int = p[2]
+		Terrain._wput(im, x, y + 1, f[1])
+		Terrain._wput(im, x, y, f[3] if h % 3 else f[2])
+		if h % 4 == 0:
+			Terrain._wput(im, x + 1, y - 1, f[3])
+	for p: Array in _st_pts(sd + 12, 8, 0.5):
+		var x: int = p[0]
+		var y: int = p[1]
+		var n: int = 3 + (p[2] as int) % 3
+		for i in n:
+			Terrain._wput(im, x + i + 1, y + i / 2 + 1, f[1])
+		for i in n:
+			Terrain._wput(im, x + i, y + i / 2, f[4] if i < n - 1 else f[3])
+	for p: Array in _st_pts(sd + 13, 32, 0.6):
+		var x: int = p[0]
+		var y: int = p[1]
+		for i in range(1, 4):
+			Terrain._wput(im, x + i, y, l[1])
+		for i in 5:
+			Terrain._wput(im, x + i, y + 1, l[2])
+		for i in range(1, 4):
+			Terrain._wput(im, x + i, y + 2, l[3] if i == 2 else l[2])
+	return im
+
+## Grazed short grass: olive lawn clumps, dark tussocks, straw flecks.
+static func _st_short_ground(sd: int) -> Image:
+	var g := STEPPE_GRASS
+	var f := STEPPE_FEATHER
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var lv := _st_level(x, y, sd, [0.3, 0.72], 9.0)
+			var c: Color = g[1] if lv == 0 else g[2]
+			if lv == 2 and Px.bayer(x, y) < 0.25:
+				c = g[3]
+			im.set_pixel(x, y, c)
+	for p: Array in _st_pts(sd + 11, 4, 0.7):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, g[3])
+		Terrain._wput(im, x + 1, y, g[3])
+		Terrain._wput(im, x - 1, y + 1, g[1])
+		Terrain._wput(im, x, y + 1, g[2])
+		Terrain._wput(im, x + 1, y + 1, g[1])
+	for p: Array in _st_pts(sd + 12, 16, 0.8):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x + 1, y - 1, g[2])
+		Terrain._wput(im, x, y, g[1])
+		Terrain._wput(im, x + 1, y, g[2])
+		Terrain._wput(im, x + 2, y, g[1])
+		for i in 3:
+			Terrain._wput(im, x + i, y + 1, g[0])
+	for p: Array in _st_pts(sd + 13, 8, 0.5):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, f[3])
+		Terrain._wput(im, x + 1, y + 1, f[2])
+	return im
+
+## Bare loess blowout: pale silt with wind ripples, small cracks, pebbles and a few grass sprigs.
+static func _st_loess_ground(sd: int) -> Image:
+	var l := STEPPE_LOESS
+	var gv := STEPPE_GRAVEL
+	var g := STEPPE_GRASS
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var lv := _st_level(x, y, sd, [0.32, 0.7], 12.0)
+			var c: Color = l[1] if lv == 0 else l[2]
+			if lv == 2 and Px.bayer(x, y) < 0.5:
+				c = l[3]
+			im.set_pixel(x, y, c)
+	for p: Array in _st_pts(sd + 11, 8, 0.7):
+		var x: int = p[0]
+		var y: int = p[1]
+		var h: int = p[2]
+		var n := 4 + h % 3
+		for i in n:
+			var dy := 1 if (i + h) % 4 == 0 else 0
+			Terrain._wput(im, x + i, y + dy + 1, l[1])
+			Terrain._wput(im, x + i, y + dy, l[4] if i == n / 2 and h % 2 == 0 else l[3])
+	for p: Array in _st_pts(sd + 12, 16, 0.5):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, l[0])
+		Terrain._wput(im, x + 1, y, l[0])
+		Terrain._wput(im, x + 2, y + 1, l[0])
+		Terrain._wput(im, x + 3, y + 1, l[0])
+	for p: Array in _st_pts(sd + 13, 16, 0.6):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, gv[2])
+		Terrain._wput(im, x + 1, y + 1, gv[0])
+	for p: Array in _st_pts(sd + 14, 32, 0.7):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, g[1])
+		Terrain._wput(im, x, y - 1, g[2])
+		Terrain._wput(im, x + 1, y - 2, g[3])
+		Terrain._wput(im, x - 1, y - 1, g[2])
+	return im
+
+## Salt pan: periodic Voronoi crust plates (16 px cells), cracks, a shaded lower-right rim and a lit
+## upper-left lip per plate, damp grey hollows, white glints on the dry crust.
+static func _st_salt_ground(sd: int) -> Image:
+	var c := STEPPE_SALT
+	var im := Px.img(64, 64)
+	var cells: Array = []
+	for j in 4:
+		for i in 4:
+			var h := Px.hash3(i, j, sd)
+			cells.append(Vector2(i * 16 + 3 + h % 10, j * 16 + 3 + (h >> 8) % 10))
+	for y in 64:
+		for x in 64:
+			var q := Vector2(x + 0.5, y + 0.5)
+			var d1 := 1e9
+			var d2 := 1e9
+			var near := Vector2.ZERO
+			for oy in range(-1, 2):
+				for ox in range(-1, 2):
+					var gx := (x >> 4) + ox
+					var gy := (y >> 4) + oy
+					var sp: Vector2 = cells[posmod(gy, 4) * 4 + posmod(gx, 4)]
+					sp += Vector2((gx - posmod(gx, 4)) * 16, (gy - posmod(gy, 4)) * 16)
+					var d := sp.distance_to(q)
+					if d < d1:
+						d2 = d1
+						d1 = d
+						near = sp
+					elif d < d2:
+						d2 = d
+			var e := (d2 - d1) * 0.5
+			var damp := _st_level(x, y, sd + 3, [0.3], 14.0) == 0
+			var lower := (q.x - near.x) + (q.y - near.y) > 0.0
+			var col: Color = c[2] if damp else c[3]
+			if e < 0.6:
+				col = c[0] if damp else c[1]
+			elif e < 1.7 and lower:
+				col = c[1] if damp else c[2]
+			elif e < 1.5 and not damp and Px.bayer(x, y) < 0.5:
+				col = P.WHITE
+			elif not damp and Px.rand01(x, y, sd + 9) < 0.02:
+				col = P.WHITE
+			im.set_pixel(x, y, col)
+	return im
+
+## Gravel bar: grey shingle of lit-top-left pebbles, some warm loess stones, sparse sprigs.
+static func _st_gravel_ground(sd: int) -> Image:
+	var gv := STEPPE_GRAVEL
+	var l := STEPPE_LOESS
+	var g := STEPPE_GRASS
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			im.set_pixel(x, y, gv[1 + _st_level(x, y, sd, [0.55], 8.0)])
+	for p: Array in _st_pts(sd + 11, 4, 0.8):
+		var x: int = p[0]
+		var y: int = p[1]
+		var h: int = p[2]
+		var k := (h >> 4) % 5
+		var hi: Color = l[3] if k == 4 else gv[3]
+		var mid: Color = l[2] if k == 4 else gv[2]
+		if k == 0:
+			Terrain._wput(im, x, y, hi)
+			Terrain._wput(im, x + 1, y + 1, gv[0])
+		elif k == 3:
+			Terrain._wput(im, x, y, hi)
+			Terrain._wput(im, x + 1, y, mid)
+			Terrain._wput(im, x, y + 1, mid)
+			Terrain._wput(im, x + 1, y + 1, gv[1])
+			Terrain._wput(im, x + 2, y + 1, gv[0])
+			Terrain._wput(im, x + 1, y + 2, gv[0])
+			Terrain._wput(im, x + 2, y + 2, gv[0])
+		else:
+			Terrain._wput(im, x, y, hi)
+			Terrain._wput(im, x + 1, y, mid)
+			Terrain._wput(im, x, y + 1, gv[0])
+			Terrain._wput(im, x + 1, y + 1, gv[0])
+	for p: Array in _st_pts(sd + 12, 16, 0.35):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, g[1])
+		Terrain._wput(im, x, y - 1, g[2])
+		Terrain._wput(im, x + 1, y - 2, g[3])
+	return im
+
+## River bank: wet dark loess with ripple marks, pebbles and small glinting puddles.
+static func _st_shore_ground(sd: int) -> Image:
+	var l := STEPPE_LOESS
+	var gv := STEPPE_GRAVEL
+	var r := STEPPE_RIVER
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			var lv := _st_level(x, y, sd, [0.38, 0.75], 10.0)
+			var c: Color = l[0] if lv == 0 else l[1]
+			if lv == 2 and Px.bayer(x, y) < 0.5:
+				c = l[2]
+			im.set_pixel(x, y, c)
+	for p: Array in _st_pts(sd + 11, 8, 0.6):
+		var x: int = p[0]
+		var y: int = p[1]
+		var h: int = p[2]
+		for i in 4 + h % 3:
+			var dy := 1 if (i + h) % 3 == 0 else 0
+			Terrain._wput(im, x + i, y + dy + 1, l[0])
+			Terrain._wput(im, x + i, y + dy, l[2])
+	for p: Array in _st_pts(sd + 12, 8, 0.4):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, gv[3] if (p[2] as int) % 2 else gv[2])
+		Terrain._wput(im, x + 1, y, gv[2])
+		Terrain._wput(im, x, y + 1, gv[0])
+		Terrain._wput(im, x + 1, y + 1, gv[0])
+	for p: Array in _st_pts(sd + 13, 16, 0.45):
+		var x: int = p[0]
+		var y: int = p[1]
+		for i in range(1, 3):
+			Terrain._wput(im, x + i, y - 1, l[0])
+		for i in 4:
+			Terrain._wput(im, x + i, y, r[3] if i == 1 else r[2])
+	return im
+
+## River bed: slate water with horizontal current dashes and rare glints.
+static func _st_river_ground(sd: int) -> Image:
+	var r := STEPPE_RIVER
+	var im := Px.img(64, 64)
+	for y in 64:
+		for x in 64:
+			im.set_pixel(x, y, r[1 + _st_level(x, y, sd, [0.5], 16.0)])
+	for p: Array in _st_pts(sd + 11, 8, 0.6):
+		var x: int = p[0]
+		var y: int = p[1]
+		var n: int = 3 + (p[2] as int) % 4
+		for i in n:
+			Terrain._wput(im, x + i, y + 1, r[0] if i > 0 and i < n - 1 else r[1])
+		for i in n:
+			Terrain._wput(im, x + i, y, r[3] if i > 0 and i < n - 1 else r[2])
+	for p: Array in _st_pts(sd + 12, 16, 0.5):
+		var x: int = p[0]
+		var y: int = p[1]
+		Terrain._wput(im, x, y, r[4])
+		Terrain._wput(im, x + 1, y, r[3])
+	return im
+
+# --- steppe flora --------------------------------------------------------------------------------
+
+## A feather-grass awn: thin dark stalk from p0 widening into a silky plume (width w) along the
+## quadratic curve p0-p1-p2, lit along its upper edge.
+static func _st_plume(c: Image, p0: Vector2, p1: Vector2, p2: Vector2, w: float, f: Array) -> void:
+	for k in 49:
+		var t := k / 48.0
+		var a := p0.lerp(p1, t)
+		var b := p1.lerp(p2, t)
+		var p := a.lerp(b, t)
+		var d := (b - a).normalized()
+		var n := Vector2(d.y, -d.x)
+		if n.y > 0.0:
+			n = -n
+		var hw := 0.0 if t < 0.3 else w * 0.5 * sin(PI * pow(clampf((t - 0.3) / 0.7, 0.0, 1.0), 0.7))
+		if hw < 0.5:
+			_st_px(c, p, f[1] if t < 0.3 else f[3])
+			continue
+		var o := -hw
+		while o <= hw + 0.01:
+			_st_px(c, p + n * o, f[2] if o < -hw * 0.35 else (f[4] if o > hw * 0.35 else f[3]))
+			o += 0.5
+
+## Feather-grass tussock (Stipa): dense dark leaf base, silky plumes arching up and streaming east.
+static func _st_feather(sd: int, v: int) -> Dictionary:
+	var g := STEPPE_GRASS
+	var f := STEPPE_FEATHER
+	var c := Px.img(44, 34)
+	var fx := 13
+	var gy := 29
+	var tw: float = [6.0, 5.0, 7.0][v]
+	var r := Px.rng(sd, v)
+	Px.shaded_ellipse(c, fx, gy - 2, tw, 3.0, g, 0, 3)
+	for i in 9:
+		var bx := fx - tw + 1.0 + i * (tw * 2.0 - 2.0) / 8.0
+		var top := gy - 6 - r.randi_range(1, 4)
+		var tip := Vector2(bx + (bx - fx) * 0.4, top)
+		Chars._seg(c, Vector2(bx, gy - 3), tip, g[2] if i % 2 else g[1])
+		_st_px(c, tip, g[3])
+	var n: int = [3, 2, 4][v]
+	for i in n:
+		var x0 := fx - 3 + i * 2 + r.randi_range(-1, 1)
+		var p0 := Vector2(x0, gy - 6)
+		var p1 := Vector2(x0 + 2 + i, gy - 22 + i * 2 + r.randi_range(-1, 1))
+		var p2 := Vector2(x0 + 13 + i + r.randi_range(0, 3), gy - 13 + i * 2)
+		_st_plume(c, p0, p1, p2, 2.6, f)
+	var t := Plants._finish(c, Vector2i(fx, gy), Plants.SWAY_M)
+	t["sh"] = [tw + 1.0, 2.0, 1.0, 0.0]
+	return t
+
+## Wormwood / sagebrush: a low silver-grey shrub of small feathery lobes with tiny flower spikes.
+static func _st_wormwood(sd: int, v: int) -> Dictionary:
+	var w := STEPPE_WORMWOOD
+	var c := Px.img(34, 26)
+	var cx := 17.0
+	var gy := 22
+	var k: float = [1.0, 0.82][v]
+	var lobes := [[-4.5, -6.0, 5.5, 4.5, -0.45], [4.5, -6.5, 5.5, 4.5, -0.2], [0.0, -4.0, 7.5, 4.5, 0.15]]
+	for i in lobes.size():
+		var lb: Array = lobes[i]
+		var lx: float = cx + float(lb[0]) * k
+		var ly: float = gy + float(lb[1]) * k
+		var rx: float = float(lb[2]) * k
+		var ry: float = float(lb[3]) * k
+		if i > 0:
+			Plants._clump(c, lx, ly, rx + 1.0, ry + 1.0, w, 0.0, sd + i, w[1], true, 3.0, 0.0)
+		Plants._clump(c, lx, ly, rx, ry, w, float(lb[4]), sd + i, CLEAR, false, 3.0, 0.06)
+	var r := Px.rng(sd, v)
+	for j in 4:
+		var x := roundi(cx - 7.0 * k + j * 4.6 * k) + r.randi_range(-1, 1)
+		var top := _st_top(c, x)
+		if top < 2:
+			continue
+		for s in range(1, 3 + j % 2):
+			c.set_pixel(x, top - s, w[3] if s > 1 else w[2])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [9.0 * k, 3.0, 1.0, 0.0]
+	return t
+
+## Lombardy-style poplar: a tall flame-shaped column of leaf tiers on a short trunk (windbreaks). Tiers
+## are laid top-down so each lower tier's lit crown overlaps the one above with a seam.
+static func _st_poplar(sd: int, v: int) -> Dictionary:
+	var pr := STEPPE_POPLAR
+	var hgt: int = [96, 80, 66][v]
+	var hw: float = [10.0, 11.5, 8.0][v]
+	var c := Px.img(40, hgt + 16)
+	var gy := hgt + 12
+	var cb := hgt + 4
+	var cx := 20.0
+	Plants._trunk(c, cx, cb - 14, gy, 2.0, 4.5, 0.0, sd, cb + 1)
+	var n := maxi(int(hgt / 7.0), 6)
+	for i in n:
+		var u := 1.0 - (i + 0.5) / n
+		var p := sin(PI * pow(0.15 + 0.85 * u, 0.8))
+		var rx := maxf(hw * p, 2.5)
+		var ry := clampf(rx * 0.9, 4.0, 7.5)
+		var y := (cb - 4) - u * (hgt - 8)
+		var x := cx + (0.25 * rx if i % 2 else -0.25 * rx)
+		var bias := lerpf(-0.5, 0.4, u)
+		if i > 0:
+			Plants._clump(c, x, y, rx + 1.0, ry + 1.0, pr, 0.0, sd + i, pr[1], true, 4.0, 0.0)
+		Plants._clump(c, x, y, rx, ry, pr, bias, sd + i, CLEAR, false, 4.0, 0.03)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw + 3.0, 4.0, 3.0, 1.0]
+	return t
+
+# --- steppe barley -------------------------------------------------------------------------------
+
+## Barley on a farmland tile, 4 brick rows of 4 plants; the tile is the image's bottom 32 rows (x 1..32)
+## and stems rise above it. 0 sprouts, 1 green shoots, 2 golden bearded ears on green stems, 3 ripe gold
+## with nodding ears. Each row is its own layer (seam between rows), one INK outline.
+static func _st_barley(sd: int, st: int) -> Image:
+	var hgt: int = [8, 14, 22, 20][st]
+	var H := 28 + hgt
+	var c := Px.img(34, H)
+	var seam: Color = STEPPE_BARLEY[0] if st < 2 else STEPPE_BARLEY_GOLD[0]
+	for row in 4:
+		var yb := H - 32 + 6 + row * 8
+		var lay := Px.img(34, H)
+		for k in 4:
+			var x := 5 + k * 7 + (2 if row % 2 else 0) - (2 if st == 3 else 0)
+			_st_barley_plant(lay, x, yb, st, Px.hash3(k, row, sd))
+		Chars._layer_on(c, lay, seam)
+	Plants._outline(c)
+	return c
+
+static func _st_barley_plant(im: Image, x: int, yb: int, st: int, h: int) -> void:
+	var g := STEPPE_BARLEY
+	var o := STEPPE_BARLEY_GOLD
+	var by := float(yb)
+	if st == 0:
+		_st_blade(im, Vector2(x, by), Vector2(x - 1, by - 3 - h % 2), g[2], g[3])
+		_st_blade(im, Vector2(x, by), Vector2(x + 1, by - 4), g[3], g[4])
+		if h % 3 == 0:
+			_st_blade(im, Vector2(x, by), Vector2(x + 2, by - 2), g[2], g[3])
+		return
+	if st == 1:
+		var lean := h % 3 - 1
+		_st_leaf(im, Vector2(x, by), Vector2(x - 2, by - 4), Vector2(x - 3, by - 2), g[1])
+		_st_leaf(im, Vector2(x, by), Vector2(x - 2, by - 8), Vector2(x - 3, by - 6), g[2])
+		_st_leaf(im, Vector2(x, by), Vector2(x + 2, by - 8), Vector2(x + 3, by - 6), g[2])
+		_st_leaf(im, Vector2(x, by), Vector2(x + 1, by - 10), Vector2(x + 3, by - 9), g[3])
+		_st_leaf(im, Vector2(x, by), Vector2(x + lean, by - 10), Vector2(x + lean, by - 13), g[3])
+		_st_px(im, Vector2(x + lean, by - 13), g[4])
+		return
+	if st == 2:
+		_st_leaf(im, Vector2(x, by - 1), Vector2(x - 2, by - 5), Vector2(x - 3, by - 3), g[2])
+		_st_leaf(im, Vector2(x, by - 2), Vector2(x + 2, by - 7), Vector2(x + 3, by - 5), g[3])
+		for s in 3:
+			var sx := x - 1 + s
+			var top := Vector2(sx + (s - 1) * 1.2, by - 11 - (s % 2) * 2 - h % 2)
+			Chars._seg(im, Vector2(sx, by), top, g[2] if s == 1 else g[1])
+			_st_ear(im, roundi(top.x), roundi(top.y), o, false)
+		return
+	_st_leaf(im, Vector2(x, by - 1), Vector2(x - 2, by - 4), Vector2(x - 2, by - 2), o[1])
+	for s in 3:
+		var sx := x - 1 + s
+		var th: int = [11, 13, 10][s] + h % 2
+		Chars._seg(im, Vector2(sx, by), Vector2(sx, by - th + 2), o[1] if s == 0 else o[2])
+		Chars._seg(im, Vector2(sx, by - th + 2), Vector2(sx + 1, by - th), o[2])
+		_st_ear(im, sx + 2, int(by) - th, o, true)
+
+## A blade: segment a -> b in `c`, a lighter tip pixel.
+static func _st_blade(im: Image, a: Vector2, b: Vector2, c: Color, tip: Color) -> void:
+	Chars._seg(im, a, b, c)
+	_st_px(im, b, tip)
+
+## An arching leaf: base -> bend -> drooping tip.
+static func _st_leaf(im: Image, a: Vector2, m: Vector2, b: Vector2, c: Color) -> void:
+	Chars._seg(im, a, m, c)
+	Chars._seg(im, m, b, c)
+
+## A barley ear 2 px wide, 5 long with notched kernels and awns. Upright ears stand on (x, y) (bottom
+## px y); nodding ears hang down-right from (x, y).
+static func _st_ear(im: Image, x: int, y: int, o: Array, nod: bool) -> void:
+	if nod:
+		for j in 5:
+			var ex := x + j / 2
+			var ey := y + j
+			_st_px(im, Vector2(ex, ey), o[4] if j % 2 == 0 else o[3])
+			_st_px(im, Vector2(ex + 1, ey), o[2])
+		_st_px(im, Vector2(x - 1, y - 1), o[3])
+		_st_px(im, Vector2(x + 2, y - 1), o[4])
+		_st_px(im, Vector2(x + 3, y - 2), o[3])
+		_st_px(im, Vector2(x + 4, y + 1), o[3])
+		return
+	for j in 5:
+		_st_px(im, Vector2(x, y - j), o[4] if j % 2 == 1 else o[3])
+		_st_px(im, Vector2(x + 1, y - j), o[2])
+	Chars._seg(im, Vector2(x, y - 5), Vector2(x - 1, y - 8), o[4])
+	Chars._seg(im, Vector2(x + 1, y - 5), Vector2(x + 2, y - 8), o[3])
+
+# --- steppe horse --------------------------------------------------------------------------------
+
+## Dun steppe horse (Przewalski type): stocky barrel, short dark legs, erect dark mane, dorsal stripe,
+## mealy muzzle. 6-frame walk (10 fps, GAIT_* tables: pair A = far hind + near fore, pair B = far fore +
+## near hind) and idle (5 fps: breathing, head dip, ear and tail flick). 58 x 46 frames facing right,
+## origin between the feet; one INK outline.
+static func _st_horse(s, name: String) -> void:
+	var walk: Array = []
+	var idle: Array = []
+	for f in 6:
+		var bob: int = GAIT_BOB[f]
+		var hb: int = GAIT_HBOB[f]
+		var sway: int = [0, 1, 1, 0, -1, -1][f]
+		walk.append(_st_horse_frame(bob, bob + hb, GAIT_ADX[f], GAIT_ALIFT[f], GAIT_BDX[f], GAIT_BLIFT[f], 0.0,
+			sway, false))
+		var dip: int = [0, 0, 0, 1, 1, 0][f]
+		var br: float = [0.0, 0.0, 0.5, 1.0, 0.5, 0.0][f]
+		var tl: int = [0, -1, -2, -1, 0, 0][f]
+		idle.append(_st_horse_frame(0, dip, 0, 0, 0, 0, br, tl, f == 4))
+	var org := Vector2i(27, 42)
+	s.add_anim(name + "/walk", walk, 10.0, true, org)
+	s.add_anim(name + "/idle", idle, 5.0, true, org)
+	var sh := Plants._shadow_sprite(17.0, 3.5, 2.0, 0.0)
+	s.add(name + "/walk.shadow", sh["img"], sh["origin"])
+	s.add(name + "/idle.shadow", sh["img"], sh["origin"])
+
+## One leg: 3 px coat forearm / gaskin from (x, y0) to the knee / hock, 2 px dark cannon, dark hoof on
+## row 42 - 2 * lift. Far legs sit one tone darker.
+static func _st_hleg(c: Image, x: int, y0: int, dx: int, lift: int, hind: bool, far: bool) -> void:
+	var co := STEPPE_HORSE
+	var dk := STEPPE_HORSE_DARK
+	var s := 1 if far else 0
+	var jy := (35 if hind else 36) - lift
+	var jx := x + dx / 2 + (-2 - lift if hind else lift)
+	var fy := 42 - lift * 2
+	var fx := x + dx + (-1 if hind else -lift)
+	for y in range(y0, jy + 1):
+		var t := float(y - y0) / maxf(jy - y0, 1)
+		var xc := roundi(lerpf(x, jx, t))
+		c.set_pixel(xc - 1, y, co[3 - s])
+		c.set_pixel(xc, y, co[2 - s])
+		c.set_pixel(xc + 1, y, co[1 - s])
+	for y in range(jy + 1, fy):
+		var t := float(y - jy) / maxf(fy - 1 - jy, 1)
+		var xc := roundi(lerpf(jx, fx, t))
+		c.set_pixel(xc, y, dk[2 - s])
+		c.set_pixel(xc + 1, y, dk[1 - s])
+	for i in 3:
+		c.set_pixel(fx - 1 + i, fy, dk[0])
+	c.set_pixel(fx, fy - 1, dk[0])
+	c.set_pixel(fx + 1, fy - 1, dk[1 - s])
+
+static func _st_horse_frame(b: int, h: int, adx: int, alift: int, bdx: int, blift: int, br: float,
+		tw: int, ear: bool) -> Image:
+	var co := STEPPE_HORSE
+	var dk := STEPPE_HORSE_DARK
+	var base: Color = co[2]
+	var c := Px.img(58, 46)
+	# Far legs, behind everything.
+	_st_hleg(c, 15, 30 + b, adx, alift, true, true)
+	_st_hleg(c, 33, 30 + b, bdx, blift, false, true)
+	# Tail: coat dock, long dark hair.
+	var tl := Px.img(58, 46)
+	Px.poly(tl, PackedVector2Array([Vector2(10, 19 + b), Vector2(12, 22 + b), Vector2(9, 30 + b),
+		Vector2(7 + tw, 38), Vector2(4 + tw, 39), Vector2(4 + tw, 32), Vector2(6, 22 + b)]), dk[1])
+	Chars._seg(tl, Vector2(7, 24 + b), Vector2(5 + tw, 36), dk[2])
+	for y in range(18 + b, 23 + b):
+		for x in range(5, 13):
+			if tl.get_pixel(x, y).a > 0.5:
+				tl.set_pixel(x, y, co[2] if y < 21 + b else co[1])
+	Chars._layer_on(c, tl, dk[0])
+	# Body (rump, barrel, chest, neck) shaded as one form; dorsal stripe; near legs.
+	var bd := Px.img(58, 46)
+	Px.ellipse(bd, 16, 25 + b, 8.5, 7.5, base)
+	Px.ellipse(bd, 26, 26 + b, 12, 6.5 + br * 0.6, base)
+	Px.ellipse(bd, 35, 25 + b, 7, 7, base)
+	Px.poly(bd, PackedVector2Array([Vector2(30, 21 + b), Vector2(39, 10 + h), Vector2(45, 12 + h),
+		Vector2(42, 28 + b)]), base)
+	Chars._shade_blob(bd, 26, 22 + b, 21, 11, co, 1, 4)
+	for x in range(11, 32):
+		var top := _st_top(bd, x)
+		if top >= 0:
+			bd.set_pixel(x, top + 1, dk[2])
+	_st_hleg(bd, 19, 31 + b, bdx, blift, true, false)
+	_st_hleg(bd, 37, 31 + b, adx, alift, false, false)
+	Chars._layer_on(c, bd, co[0])
+	# Head: cranium, face down to the muzzle, ears.
+	var hd := Px.img(58, 46)
+	var et := -1 if ear else 0
+	Px.poly(hd, PackedVector2Array([Vector2(39, 8 + h), Vector2(40 + et, 4 + h), Vector2(42, 7 + h)]), base)
+	Px.ellipse(hd, 45, 11 + h, 5, 4.2, base)
+	Px.poly(hd, PackedVector2Array([Vector2(43, 8 + h), Vector2(49, 9 + h), Vector2(54, 15 + h),
+		Vector2(54, 18 + h), Vector2(51, 19 + h), Vector2(44, 15 + h)]), base)
+	Px.poly(hd, PackedVector2Array([Vector2(41, 8 + h), Vector2(43 + et, 3 + h), Vector2(45, 7 + h)]), base)
+	Chars._shade_blob(hd, 46, 11 + h, 8, 7, co, 1, 4)
+	for y in range(13 + h, 20 + h):
+		for x in range(50, 56):
+			if hd.get_pixel(x, y).a > 0.5:
+				hd.set_pixel(x, y, co[4] if y < 18 + h else co[3])
+	hd.set_pixel(53, 16 + h, dk[1])
+	hd.set_pixel(51, 18 + h, dk[1])
+	hd.set_pixel(52, 18 + h, dk[1])
+	hd.set_pixel(45, 10 + h, P.INK)
+	hd.set_pixel(44, 13 + h, co[1])
+	hd.set_pixel(45, 14 + h, co[1])
+	hd.set_pixel(46, 14 + h, co[1])
+	Chars._layer_on(c, hd, co[0])
+	# Erect mane along the crest, spiky, lit tips.
+	var mn := Px.img(58, 46)
+	var a := Vector2(41, 8 + h)
+	var e := Vector2(30, 20 + b)
+	var nrm := Vector2(-(e - a).y, (e - a).x).normalized()
+	if nrm.y > 0.0:
+		nrm = -nrm
+	for k in 25:
+		var p := a.lerp(e, k / 24.0)
+		var top := 3.0 if k % 3 else 4.0
+		var o := -1.0
+		while o <= top:
+			_st_px(mn, p + nrm * o, dk[2] if o > top - 1.2 else dk[1])
+			o += 0.5
+	Chars._layer_on(c, mn, dk[0])
+	Chars._ink(c)
+	return c
+
+# --- steppe ambient ------------------------------------------------------------------------------
+
+## Wind: thin pale streaks and drifting seed fluff blowing east across a 64 px tile (wraps, 6 frames,
+## loops). Unlit, stepped alpha (0.42 / 0.28 / 0.16), for a panel's "over" layer.
+static func _st_wind(sd: int) -> Array:
+	var W := P.WHITE
+	var out: Array = []
+	for f in 6:
+		var im := Px.img(64, 64)
+		var shift := roundi(f * 64.0 / 6.0)
+		for k in 4:
+			var h := Px.hash3(k, 7, sd)
+			var y0 := 6 + k * 16 + h % 6
+			var x0 := (h >> 4) % 64
+			var n := 16 + (h >> 10) % 10
+			for i in n:
+				var m := absf(i - n * 0.5)
+				var al := 0.42 if m < n * 0.2 else (0.28 if m < n * 0.36 else 0.16)
+				var yy := y0 + roundi(1.6 * sin(i * 0.33 + k * 1.7 + f * TAU / 6.0))
+				im.set_pixel(posmod(x0 + shift + i, 64), posmod(yy, 64), Color(W.r, W.g, W.b, al))
+		for k in 3:
+			var h := Px.hash3(k, 9, sd)
+			var x := posmod(h % 64 + roundi(f * 64.0 / 3.0), 64)
+			var y := posmod(10 + k * 21 + (h >> 8) % 8 + roundi(sin(f * TAU / 6.0 + k) * 1.5), 64)
+			im.set_pixel(x, y, Color(W.r, W.g, W.b, 0.42))
+			im.set_pixel(posmod(x + 1, 64), y, Color(W.r, W.g, W.b, 0.42))
+			im.set_pixel(posmod(x - 1, 64), y, Color(W.r, W.g, W.b, 0.16))
+			im.set_pixel(posmod(x - 2, 64), y, Color(W.r, W.g, W.b, 0.16))
+		out.append(im)
+	return out
+
+# --- steppe contract -----------------------------------------------------------------------------
 
 static func _steppe_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["steppe_feather", 6.0, 6.0, 5.0, STEPPE_FEATHER[1]],
+		K_FOREST: ["steppe_short", 5.0, 4.0, 4.0, STEPPE_GRASS[0]],
+		K_ROCK: ["steppe_gravel", 3.0, 4.0, 3.0, STEPPE_GRAVEL[0]],
+		K_SHORE: ["steppe_shore", 2.0, 3.0, 3.0, STEPPE_LOESS[0]],
+		K_WATER: ["steppe_river", 0.0, 0.0, 0.0, STEPPE_RIVER[0]],
+		K_HIGH: ["steppe_loess", 4.0, 4.0, 3.0, STEPPE_LOESS[1]],
+		K_ICE: ["steppe_salt", 2.5, 3.0, 2.0, STEPPE_SALT[0]],
+	}
 
-## The steppe panel (id "steppe"). {} = skipped.
+## The steppe panel (id "steppe"): a slate river with poplar windbreaks winding through silver feather
+## grass; barley plots by the river (every stage in view) and a ripe field west; a salt pan in a loess
+## ring, gravel bars, a dun herd, wind.
 static func _steppe_panel() -> Dictionary:
-	return {}
+	var gr := _steppe_grounds()
+	var g := {".": gr[K_OPEN], ",": gr[K_FOREST], "g": gr[K_ROCK], "s": gr[K_SHORE], "~": gr[K_WATER],
+		"l": gr[K_HIGH], "w": gr[K_ICE], "F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]]}
+	var m := Hub.grid(".")
+	Hub.blob(m, 7, 15, 4.5, 3.5, ",", 10101)
+	Hub.blob(m, 26, 21, 4, 5, ",", 10102)
+	Hub.blob(m, 12, 30, 5, 3.5, ",", 10103)
+	Hub.blob(m, 4.5, 7, 3.5, 2.5, "l", 10104)
+	Hub.blob(m, 28, 10, 3, 2.5, "l", 10105)
+	Hub.blob(m, 7, 28, 4.5, 3, "l", 10106)
+	Hub.blob(m, 7, 28, 3.2, 2, "w", 10107)
+	Hub.blob(m, 10, 4, 2, 1.5, "g", 10108)
+	Hub.blob(m, 28, 31, 2.5, 2, "g", 10109)
+	var path := [Vector2(25, -1), Vector2(23, 5), Vector2(21, 10), Vector2(19.6, 14), Vector2(19.2, 17),
+		Vector2(19.8, 20), Vector2(22, 24), Vector2(23.5, 29), Vector2(21.5, 33), Vector2(19.5, 37)]
+	var dist := {}
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var d := _st_seg_dist(Vector2(x + 0.5, y + 0.5), path) + (Px.noise(x, y, 10110, 3.0) - 0.5) * 0.8
+			dist[Vector2i(x, y)] = d
+			if d < 1.25:
+				Hub.put(m, x, y, "~")
+			elif d < 2.0:
+				Hub.put(m, x, y, "s")
+			elif d < 3.6 and Hub.at(m, x, y) == ".":
+				Hub.put(m, x, y, ",")
+	Hub.blob(m, 21.5, 17.5, 1.3, 1.0, "g", 10111, 0.2, "s,")
+	Hub.blob(m, 20.5, 29, 1.4, 1.1, "g", 10112, 0.2, "s~")
+	var b := "bio/steppe/"
+	var objs: Array = []
+	# Barley plots by the river: every stage side by side in the 2x view.
+	for i in 4:
+		var st2: int = [1, 2, 3, 3][i]
+		Hub.put(m, 12 + i, 15, "F")
+		Hub.put(m, 12 + i, 16, "F")
+		objs.append([b + "barley/%d" % i, (12 + i) * 32 + 16, 15 * 32 + 16, false, false])
+		objs.append([b + "barley/%d" % st2, (12 + i) * 32 + 16, 16 * 32 + 16, false, false])
+	# A ripe field out west behind a poplar windbreak.
+	Hub.fill_rect(m, 3, 20, 8, 22, "F")
+	for y in range(20, 23):
+		for x in range(3, 9):
+			objs.append([b + "barley/%d" % (3 if (x + y) % 5 else 2), x * 32 + 16, y * 32 + 16, false, false])
+	for i in 6:
+		objs.append(Hub.obj(b + "poplar%d" % (i % 3), 3.4 + i * 1.05, 19.3 + (i % 2) * 0.15, i % 2 == 1, true))
+	# Poplars along the river banks (hand-laid in view, scattered elsewhere).
+	objs.append(Hub.obj(b + "poplar1", 16.9, 15.0, false, true))
+	objs.append(Hub.obj(b + "poplar0", 17.0, 18.2, true, true))
+	objs.append(Hub.obj(b + "poplar2", 22.6, 20.6, false, true))
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var d: float = dist[Vector2i(x, y)]
+			var at := Vector2i(x * 32 + 16, y * 32 + 28)
+			if d > 2.3 and d < 3.2 and Hub.at(m, x, y) != "F" and not Hub.VIEW_2X.has_point(at) \
+					and Px.rand01(x, y, 10113) < 0.42:
+				objs.append([b + "poplar%d" % (Px.hash3(x, y, 10114) % 3), at.x, at.y, Px.hash3(x, y, 10115) % 2 == 0, true])
+	# The herd: four in view, a band grazing north-west, one by the far bank.
+	objs.append(Hub.obj(b + "horse/idle", 13.6, 18.7))
+	objs.append(Hub.obj(b + "horse/walk", 15.6, 19.9))
+	objs.append(Hub.obj(b + "horse/idle", 13.0, 20.9, true))
+	objs.append(Hub.obj(b + "horse/walk", 16.8, 21.4, true))
+	for e: Array in [[6.2, 12.4, false, "idle"], [8.4, 13.1, true, "walk"], [9.8, 12.0, false, "idle"],
+			[7.0, 14.2, true, "idle"], [24.5, 7.0, true, "walk"]]:
+		objs.append(Hub.obj(b + "horse/" + e[3], e[0], e[1], e[2]))
+	# Feather-grass tufts on the open sward (never flipped: the wind blows east), wormwood on short
+	# grass and loess.
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if Hub.at(m, x, y) != "." or Px.rand01(x, y, 10120) > 0.55:
+				continue
+			var h := Px.hash3(x, y, 10121)
+			objs.append([b + "feather%d" % (h % 3), x * 32 + 6 + (h >> 4) % 20, y * 32 + 10 + (h >> 9) % 18, false, true])
+	Hub.scatter(m, ",l", [b + "wormwood0", b + "wormwood1"], 0.3, 10130, objs, true)
+	objs.append(Hub.obj(b + "wormwood0", 16.3, 17.2, false, true))
+	objs.append(Hub.obj(b + "wormwood1", 18.1, 20.6, true, true))
+	var over: Array = []
+	for p: Array in [[400, 460], [480, 560], [420, 640], [540, 470], [90, 120], [700, 200], [260, 330],
+			[820, 520], [150, 800], [640, 900], [880, 1000], [330, 1050]]:
+		over.append([b + "wind", p[0], p[1], 0.8])
+	return {"id": "steppe", "title": "Cold steppe", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": STEPPE_RIVER[3], "foam": STEPPE_RIVER[4], "map": Hub.rows(m), "objects": objs, "over": over}
 
 static func _steppe_ramps() -> Dictionary:
-	return {"fixed": _wolf_fixed(WOLF_TAWNY) + _deposit_fixed() + SAMPLE_FIXED, "foliage": [], "ground": [],
-		"water": []}
+	return {
+		"fixed": [STEPPE_HORSE, STEPPE_HORSE_DARK, STEPPE_BARLEY, STEPPE_BARLEY_GOLD] + _wolf_fixed(WOLF_TAWNY) +
+			_deposit_fixed() + SAMPLE_FIXED,
+		"foliage": [
+			{"name": "high summer", "STEPPE_POPLAR": STEPPE_POPLAR, "STEPPE_WORMWOOD": STEPPE_WORMWOOD},
+			{"name": "autumn gold", "STEPPE_POPLAR": _hex("3e3226 6a5228 a07e2e d4b040 f2dc82"),
+				"STEPPE_WORMWOOD": _hex("47403a 6e6456 988c7a c4bca8")},
+			{"name": "spring", "STEPPE_POPLAR": _hex("22382a 36603a 569048 8cbc5c cce48a"),
+				"STEPPE_WORMWOOD": _hex("34443a 52705a 7c9c80 b4d0b0")},
+			{"name": "drought dust", "STEPPE_POPLAR": _hex("2e3230 4a4e3e 6e7050 989864 c8c492"),
+				"STEPPE_WORMWOOD": _hex("444240 6a6660 94908a c6c2ba")},
+		],
+		"ground": [
+			{"name": "late summer", "STEPPE_FEATHER": STEPPE_FEATHER, "STEPPE_GRASS": STEPPE_GRASS,
+				"STEPPE_LOESS": STEPPE_LOESS, "STEPPE_SALT": STEPPE_SALT, "STEPPE_GRAVEL": STEPPE_GRAVEL},
+			{"name": "spring green", "STEPPE_FEATHER": _hex("2c3e2c 44603c 66844c 98ac6a d0d8a8"),
+				"STEPPE_GRASS": _hex("263424 38502e 52703a 7a9648"),
+				"STEPPE_LOESS": _hex("4a3a30 6e5640 927656 b89a74 d8c09a"),
+				"STEPPE_SALT": _hex("4e5662 7a8490 aab4bc dce4e6"), "STEPPE_GRAVEL": _hex("363a3a 545a56 787e74 a0a496")},
+			{"name": "autumn rust", "STEPPE_FEATHER": _hex("4a2e28 7a4a36 a66a44 cc945e ecc894"),
+				"STEPPE_GRASS": _hex("3a3228 584a32 786640 9c8a52"),
+				"STEPPE_LOESS": _hex("5e3e30 8c5c40 b48058 d6a676 eccaa0"),
+				"STEPPE_SALT": _hex("645456 988488 c6b6b4 ece4dc"), "STEPPE_GRAVEL": _hex("443834 66544c 8a7868 b0a08a")},
+			{"name": "first frost", "STEPPE_FEATHER": _hex("4c4a44 74705e a09a80 c8c4ac eeece0"),
+				"STEPPE_GRASS": _hex("3a3c3a 565a50 767a68 9a9c88"),
+				"STEPPE_LOESS": _hex("4e4844 746a60 9a8e7e c0b4a0 e0d8c8"),
+				"STEPPE_SALT": _hex("686a76 9c9ea8 cccfd4 f2f2f0"), "STEPPE_GRAVEL": _hex("3a3c44 585c64 7c8088 a4a8ac")},
+		],
+		"water": [
+			{"name": "slate", "STEPPE_RIVER": STEPPE_RIVER},
+			{"name": "meltwater teal", "STEPPE_RIVER": _hex("1e3e46 285e64 3c8482 66aea4 a6dccc")},
+			{"name": "silty loess", "STEPPE_RIVER": _hex("3a3a30 5a5640 7e7854 a69c70 ccc29a")},
+			{"name": "deep cobalt", "STEPPE_RIVER": _hex("182a54 1f437c 2c64a2 4e8ec2 94c4e0")},
+		],
+	}
 
 # ==================================================================================================
 # PANELS (lead-owned dispatch; each lane builds its panel in its own region as _<biome>_panel()).
