@@ -38,6 +38,13 @@ extends RefCounted
 ##   "famine", "crash", "overcrowding", "unrest", "collapse" (the cause text: civs.summary(from).cause), or
 ##   "opportunity" (frontier: adults only, drawn by the colony's pull; lane civlife).
 ## No colony.families (or no such methods) -> the player is never a destination and gets nobody.
+##
+## Multiplayer (lane MP-WORLD, net/MP_CONTRACT.md): step / advance_to take every player colony, a list indexed by
+## pid (pid order), or one colony (= pid 0, single player and the tests), or null. A group's destination
+## `to` is a civ id (>= 0) or a player colony: dest_of(pid) = -1 - pid (pid 0 = -1 = PLAYER, so old saves and
+## single player keep their group dicts). Each colony is a candidate by its own pull and range; the frontier
+## draw goes to the colony that draws the most (ties: lower pid). Civ news is shared: a player colony is named
+## by `player_names[pid]` (set by civs.gd in multiplayer), "your colony" when that is empty.
 
 const CD = preload("res://sim/civs/civ_defs.gd")
 const LC = preload("res://sim/civs/life_constants.gd")
@@ -47,7 +54,8 @@ const WorldGen = preload("res://sim/world_gen.gd")
 const FOOD := 0
 const GOODS := 1
 const COM_NAMES := ["food", "goods"]
-const PLAYER := -1               # destination id of the player's colony
+const PLAYER := -1               # destination id of player 0's colony (= dest_of(0))
+const AT_ROAD := -(1 << 40)       # _best_dest's `at`: the group stands at no civ (was -2, which is now pid 1)
 const NOWHERE := 1 << 60
 
 var seed := 0
@@ -58,6 +66,10 @@ var news: Array = []             # [tick, civ id, kind, text], newest last
 var next_due := 0                # earliest tick with work (a civ's day or an arrival); sim.gd compares
 var steps := 0                   # civ-days run (tests, bench)
 var trades := 0                  # caravans that moved something
+var player_names: Array = []     # MP-WORLD: pid -> the player's civ name for shared news ("" = "your colony"); never saved
+var _cols: Array = []            # MP-WORLD: pid -> colony (or null) for the step running now; never saved
+var _one: Array = [null]         # the single-colony call shape, without an allocation per step
+var _front_pid := 0              # MP-WORLD: the colony _frontier_leave found drawing the most today
 var player_received := 0         # people the player's families accepted
 var event_counts := {}           # kind -> events since this object was made (stats, soaks; not saved)
 var player_trades := 0           # player_trade calls since this object was made (tests; not saved)
@@ -218,30 +230,62 @@ static func dist(ax: int, ay: int, bx: int, by: int) -> int:
 
 # --- Ticking ----------------------------------------------------------------------------------
 
-## Called by the sim when tick >= next_due (calling it on any other tick is harmless). colony = the
-## player's colony (or a test stub with `home` and optionally `families`); null = no player.
-func step(tick: int, colony) -> void:
+## Called by the sim when tick >= next_due (calling it on any other tick is harmless). colonies = every
+## player colony (Array indexed by pid), or one colony (pid 0: the player's colony, or a test stub with `home`
+## and optionally `families`); null = no player.
+func step(tick: int, colonies) -> void:
 	if tick < next_due:
 		return
+	_set_cols(colonies)
 	while not groups.is_empty() and int(groups[0].arrive) <= tick:
-		_arrive(groups.pop_front(), tick, colony)
+		_arrive(groups.pop_front(), tick)
 	var n := _ring.size()
 	for k in n:                  # the ring is in day order: only its head can be due
 		var c: CS = civ[_ring[_ri]]
 		if c.next > tick:
 			break
-		_day(c, tick, colony)
+		_day(c, tick)
 		c.next += LC.DAY_TICKS
 		if c.next <= tick:
 			c.next = tick + LC.DAY_TICKS
 		_ri = (_ri + 1) % n
 	_update_due()
+	_one[0] = null               # no colony held between steps (colony -> civs -> life -> colony would be a cycle)
+	_cols = _one
 
 ## Run every due step up to and including `tick` (tests, soaks): the same steps, in the same order,
 ## as calling step() on every tick.
-func advance_to(tick: int, colony) -> void:
+func advance_to(tick: int, colonies) -> void:
 	while next_due <= tick:
-		step(next_due, colony)
+		step(next_due, colonies)
+
+func _set_cols(colonies) -> void:
+	if colonies is Array:
+		_cols = colonies
+	else:
+		_one[0] = colonies
+		_cols = _one
+
+## A player colony's destination id (pid 0 = PLAYER = -1) and back (-1 = a civ id, not a player).
+static func dest_of(pid: int) -> int:
+	return -1 - pid
+
+static func pid_of_dest(to: int) -> int:
+	return -1 - to if to < 0 else -1
+
+## The colony of destination `to` (< 0) in the step running now, or null.
+func _col_of(to: int):
+	var pid := -1 - to
+	return _cols[pid] if pid >= 0 and pid < _cols.size() else null
+
+## How shared civ news names a destination.
+func _dest_name(to: int) -> String:
+	if to >= 0:
+		return String(civ[to].name)
+	var pid := -1 - to
+	if pid < player_names.size() and String(player_names[pid]) != "":
+		return String(player_names[pid])
+	return "your colony"
 
 func _update_due() -> void:
 	var due := NOWHERE
@@ -253,7 +297,7 @@ func _update_due() -> void:
 
 # --- One civ's day ----------------------------------------------------------------------------
 
-func _day(c: CS, t: int, colony) -> void:
+func _day(c: CS, t: int) -> void:
 	steps += 1
 	if not c.alive:
 		c.peak = maxi(0, c.peak - c.peak / CD.RUIN_FADE_DAYS)   # ruins crumble (view)
@@ -374,7 +418,7 @@ func _day(c: CS, t: int, colony) -> void:
 	c.stab = c.stab + (tgt - c.stab) / 4 if tgt < c.stab else c.stab + (tgt - c.stab + 3) / 4
 	# 9 collapse (before 8: the last people all leave)
 	if pop < CD.COLLAPSE_POP * 1000:
-		_collapse(c, t, colony)
+		_collapse(c, t)
 		return
 	# 8 push
 	var reason := ""
@@ -392,9 +436,9 @@ func _day(c: CS, t: int, colony) -> void:
 		reason = "unrest"
 		leave = pop * int(CD.EMIG_PERMILLE.unrest) / 1000
 	else:
-		leave = _frontier_leave(c, colony)
+		leave = _frontier_leave(c)
 		if leave > 0:
-			reason = "opportunity"       # no trouble at home: young adults drawn to the player's thriving colony
+			reason = "opportunity"       # no trouble at home: young adults drawn to a player's thriving colony
 	if reason == "":
 		c.emig_acc /= 2                  # the push has passed: most of those ready to go stay
 	else:
@@ -402,9 +446,9 @@ func _day(c: CS, t: int, colony) -> void:
 		c.emig_reason = reason
 		if c.emig_acc >= CD.MIN_GROUP * 1000:
 			if reason == "opportunity":
-				_frontier(c, t, colony)
+				_frontier(c, t)
 			else:
-				_emigrate(c, t, c.emig_acc, reason, colony)
+				_emigrate(c, t, c.emig_acc, reason)
 	# view: peak (abandoned buildings fade), size tier changes
 	pop = _pop(c)
 	c.peak = maxi(pop, c.peak - c.peak / CD.RUIN_FADE_DAYS)
@@ -589,7 +633,7 @@ func pull_of(c: CS) -> int:
 		p /= 4
 	return clampi(p, 0, 100)
 
-func _emigrate(c: CS, t: int, amount: int, reason: String, colony) -> void:
+func _emigrate(c: CS, t: int, amount: int, reason: String) -> void:
 	var pop := _pop(c)
 	if pop <= 0:
 		return
@@ -599,7 +643,7 @@ func _emigrate(c: CS, t: int, amount: int, reason: String, colony) -> void:
 	var el := c.el * amount / pop / 1000
 	if ad + ch + el <= 0 or (ad + ch + el < CD.MIN_GROUP and reason != "collapse"):
 		return
-	var d := _best_dest(c.x, c.y, c.id, [c.id], pull_of(c) if reason != "collapse" else 0, colony, c.id)
+	var d := _best_dest(c.x, c.y, c.id, [c.id], pull_of(c) if reason != "collapse" else 0, c.id)
 	if d.is_empty():
 		if reason == "collapse":
 			c.emig = c.emig + (ad + ch + el) * 1000
@@ -611,16 +655,34 @@ func _emigrate(c: CS, t: int, amount: int, reason: String, colony) -> void:
 	c.emig_acc = maxi(0, c.emig_acc - (ad + ch + el) * 1000)
 	c.emig = c.emig + (ad + ch + el) * 1000
 	var to: int = d[0]
-	var dest_name := "your colony" if to == PLAYER else String(civ[to].name)
+	var dest_name := _dest_name(to)
 	_event(c, t, "emigrants", "%d people left %s for %s: %s" % [ad + ch + el, c.name, dest_name, reason if reason != "famine" else String(c.famine_cause)])
 	_launch({"from": c.id, "to": to, "adults": ad, "children": ch, "elders": el, "reason": reason,
 		"x": c.x, "y": c.y, "tried": [c.id, to], "home": false}, t, int(d[1]))
 
-## Frontier (lane civlife): pm of adults a day drawn to the player's colony from a civ with no trouble of its own:
+## Frontier (lane civlife): pm of adults a day drawn to a player's colony from a civ with no trouble of its own:
 ## FRONTIER_PER_10K per 10,000 adults at pull 100 next door, linear to 0 at FRONTIER_MIN_PULL and at
 ## PLAYER_MIGRATION_RANGE. 0 without families, out of range, or at a low pull (hungry: quartered; closed: 0).
-func _frontier_leave(c: CS, colony) -> int:
-	var fam = _families(colony) if frontier else null
+## MP-WORLD: the sum over every player colony (pid order); _front_pid = the one drawing the most (ties: lower pid).
+## colony: one colony only (tests); null = every colony in _cols.
+func _frontier_leave(c: CS, colony = null) -> int:
+	if not frontier:
+		return 0
+	if colony != null:
+		return _frontier_draw(c, colony)
+	var total := 0
+	var best := 0
+	_front_pid = 0
+	for pid in _cols.size():
+		var v := _frontier_draw(c, _cols[pid])
+		total += v
+		if v > best:
+			best = v
+			_front_pid = pid
+	return total
+
+func _frontier_draw(c: CS, colony) -> int:
+	var fam = _families(colony)
 	if fam == null:
 		return 0
 	var home: Vector2i = colony.home
@@ -633,36 +695,45 @@ func _frontier_leave(c: CS, colony) -> int:
 	var per_day := c.ad * CD.FRONTIER_PER_10K / 10000 * (pp - CD.FRONTIER_MIN_PULL) / (100 - CD.FRONTIER_MIN_PULL)
 	return per_day * (CD.PLAYER_MIGRATION_RANGE - d) / CD.PLAYER_MIGRATION_RANGE
 
-## Frontier group: the gathered adults (MIN_GROUP+) walk to the player's colony (nowhere else; refused, home).
-func _frontier(c: CS, t: int, colony) -> void:
+## Frontier group: the gathered adults (MIN_GROUP+) walk to the colony drawing the most today (_front_pid; nowhere
+## else; refused, home).
+func _frontier(c: CS, t: int) -> void:
 	var n := mini(mini(c.emig_acc, c.ad) / 1000, CD.FRONTIER_GROUP_MAX)
+	var to := dest_of(_front_pid)
+	var colony = _col_of(to)
 	if n < CD.MIN_GROUP or _families(colony) == null:
 		return
 	var home: Vector2i = colony.home
 	c.ad = c.ad - n * 1000
 	c.emig_acc = maxi(0, c.emig_acc - n * 1000)
 	c.emig = c.emig + n * 1000
-	_event(c, t, "emigrants", "%d people left %s for your colony: looking for land and work" % [n, c.name])
-	_launch({"from": c.id, "to": PLAYER, "adults": n, "children": 0, "elders": 0, "reason": "opportunity",
-		"x": c.x, "y": c.y, "tried": [c.id, PLAYER], "home": false}, t, dist(c.x, c.y, home.x, home.y))
+	_event(c, t, "emigrants", "%d people left %s for %s: looking for land and work" % [n, c.name, _dest_name(to)])
+	_launch({"from": c.id, "to": to, "adults": n, "children": 0, "elders": 0, "reason": "opportunity",
+		"x": c.x, "y": c.y, "tried": [c.id, to], "home": false}, t, dist(c.x, c.y, home.x, home.y))
 
-## [dest id (PLAYER = the colony), distance] with the best pull from (x, y), or []. Candidates: living
-## civs in MIGRATION_RANGE not in `tried`, and the player's colony within PLAYER_MIGRATION_RANGE of the
-## group's home civ when the colony has families. Pull >= MIN_PULL and >= home_pull + PULL_MARGIN.
-## Ties: shorter walk, then lower id (the player is -1).
-func _best_dest(x: int, y: int, from_id: int, tried: Array, home_pull: int, colony, at: int) -> Array:
+## [dest id (dest_of(pid) = a player colony), distance] with the best pull from (x, y), or []. Candidates:
+## every player colony (pid order) within PLAYER_MIGRATION_RANGE of the group's home civ when it has families,
+## then living civs in MIGRATION_RANGE; none in `tried`. Pull >= MIN_PULL and >= home_pull + PULL_MARGIN.
+## Ties: shorter walk, then the earlier candidate (players before civs, lower pid first). `at` = the civ the
+## group stands at, AT_ROAD = none.
+func _best_dest(x: int, y: int, from_id: int, tried: Array, home_pull: int, at: int) -> Array:
 	var best: Array = []
 	var best_p := maxi(CD.MIN_PULL, home_pull + CD.PULL_MARGIN) - 1
-	var fam = _families(colony)
-	if fam != null and not tried.has(PLAYER):
+	for pid in _cols.size():
+		var colony = _cols[pid]
+		var fam = _families(colony)
+		var to := dest_of(pid)
+		if fam == null or tried.has(to):
+			continue
 		var home: Vector2i = colony.home
 		var src: CS = civ[from_id]
 		if dist(src.x, src.y, home.x, home.y) <= CD.PLAYER_MIGRATION_RANGE:
 			var pp := clampi(int(fam.pull_score()), 0, 100)
-			if pp > best_p:
-				best = [PLAYER, dist(x, y, home.x, home.y)]
+			var dd := dist(x, y, home.x, home.y)
+			if pp > best_p or (pp == best_p and not best.is_empty() and dd < int(best[1])):
+				best = [to, dd]
 				best_p = pp
-	var cands: Array = _mig[at] if at >= 0 else _within(x, y, CD.MIGRATION_RANGE, -2).slice(0, CD.MIGRATION_DESTS)
+	var cands: Array = _mig[at] if at >= 0 else _within(x, y, CD.MIGRATION_RANGE, AT_ROAD).slice(0, CD.MIGRATION_DESTS)
 	for e in cands:
 		var id: int = e[0]
 		if tried.has(id):
@@ -694,7 +765,7 @@ func _launch(g: Dictionary, t: int, d: int) -> void:
 	groups.insert(i, g)
 	next_due = mini(next_due, int(g.arrive))
 
-func _arrive(g: Dictionary, t: int, colony) -> void:
+func _arrive(g: Dictionary, t: int) -> void:
 	var n := int(g.adults) + int(g.children) + int(g.elders)
 	var to := int(g.to)
 	var acc := 0
@@ -706,7 +777,8 @@ func _arrive(g: Dictionary, t: int, colony) -> void:
 			return
 		_event(h, t, "scattered", "%d people walked home to fallen %s and scattered" % [n, h.name])
 		return
-	if to == PLAYER:
+	var colony = _col_of(to) if to < 0 else null
+	if to < 0:
 		var fam = _families(colony)
 		if fam != null:
 			acc = clampi(int(fam.accept_migrants({"from": int(g.from), "adults": int(g.adults),
@@ -717,7 +789,7 @@ func _arrive(g: Dictionary, t: int, colony) -> void:
 		if d.alive and d.short == 0:
 			acc = mini(n, maxi(0, _room(d) * 1000 - _pop(d)) / 1000)
 	var part := _split(g, acc)
-	if acc > 0 and to != PLAYER:
+	if acc > 0 and to >= 0:
 		var d2: CS = civ[to]
 		d2.ad = d2.ad + int(part[0]) * 1000
 		d2.ch = d2.ch + int(part[1]) * 1000
@@ -732,16 +804,16 @@ func _arrive(g: Dictionary, t: int, colony) -> void:
 		return
 	# refused: the next best, else home
 	var here := Vector2i(int(g.x), int(g.y))
-	if to == PLAYER and colony != null:
+	if to < 0 and colony != null:
 		here = colony.home
-	elif to != PLAYER:
+	elif to >= 0:
 		here = Vector2i(int(civ[to].x), int(civ[to].y))
 	g.x = here.x
 	g.y = here.y
 	var tried: Array = g.tried
 	var nd: Array = []
 	if tried.size() <= CD.MAX_TRIES and String(g.reason) != "opportunity":   # frontier people came for you only
-		nd = _best_dest(here.x, here.y, int(g.from), tried, 0, colony, to if to >= 0 else -2)
+		nd = _best_dest(here.x, here.y, int(g.from), tried, 0, to if to >= 0 else AT_ROAD)
 	if not nd.is_empty():
 		g.to = int(nd[0])
 		tried.append(int(nd[0]))
@@ -777,11 +849,11 @@ func _join(h: CS, g: Dictionary, _n: int) -> void:
 	h.ch = h.ch + int(g.children) * 1000
 	h.el = h.el + int(g.elders) * 1000
 
-func _collapse(c: CS, t: int, colony) -> void:
+func _collapse(c: CS, t: int) -> void:
 	c.fell_t = t
 	c.fell_cause = _trouble(c, t)
 	_event(c, t, "collapse", "%s has fallen (%s); its settlements lie in ruins" % [c.name, c.fell_cause])
-	_emigrate(c, t, _pop(c), "collapse", colony)
+	_emigrate(c, t, _pop(c), "collapse")
 	c.alive = false
 	c.ch = 0
 	c.ad = 0
