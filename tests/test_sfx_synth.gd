@@ -70,4 +70,4 @@ func test_building_all_sounds(t) -> void:
 			if SfxSynth.build(id, v) != null:
 				built += 1
 	print("  sfx_synth: build() of all %d alone: %d ms" % [built, (Time.get_ticks_usec() - t0) / 1000])
-	t.check(built == SfxSynth.IDS.size() * SfxSynth.VARIANTS.size(), "some sounds did not build: %d" % built)
+	t.check(built == SfxSynth.IDS.size() * SfxSynth.VARIANTS, "some sounds did not build: %d" % built)

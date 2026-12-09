@@ -35,7 +35,7 @@ var _rng := RandomNumberGenerator.new()
 var _players := {}                        # loop id -> AudioStreamPlayer (made on first need)
 var _level := {}                          # loop id -> level its fade is heading to
 var _fades := {}                          # loop id -> its running fade Tween
-var _tile := Vector2i(-1 << 30, 0)        # listener tile of the last water look
+var _tile := Vector2i(-1073741824, 0)        # listener tile of the last water look
 var _water := 0.0
 var _fires: Array = []                    # Vector2i campfire tiles (lit = done)
 var _burning: Array = []                  # Vector2i centres of buildings on fire
