@@ -10,25 +10,37 @@ extends RefCounted
 ##     game/citizen_view.gd keeps a child AnimatedSprite2D in step with its person (frame_changed signal, no polling).
 ##   Banner: a small pennant with the family number planted at the front-left corner of every building a family
 ##     owns (sites too). Petition: a sealed scroll. Plan ghost tint: the crest's light tone.
-## Crest n (1, 2, ...) uses ramp (n - 1) % CRESTS.size(); the number on the banner tells families apart past that.
+## Crest n (1, 2, ...) uses ramp (n - 1) % crests().size(); the number on the banner tells families apart past that.
 
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 
-## Crest ramps, dark -> light (4 tones, the cloth ramp's length). Picked from P to read apart at 0.5x zoom; none is
-## teal (the unassigned colonist cloth) and none is the hero's red cape tone.
-const CRESTS := [
-	[Color("#4a1f33"), Color("#7e2c3a"), Color("#b5443e"), Color("#de7449")],   # 1 red      (P.ROOF)
-	[Color("#1e3f6e"), Color("#24609a"), Color("#3f7fd0"), Color("#7fb6f0")],   # 2 blue     (P.WATER, deepened)
-	[Color("#6e4a26"), Color("#b0802f"), Color("#e2b544"), Color("#f8e08a")],   # 3 gold     (P.WHEAT)
-	[Color("#245a48"), Color("#33804f"), Color("#57a854"), Color("#9bd164")],   # 4 green    (P.LEAF)
-	[Color("#2f2550"), Color("#4c3a78"), Color("#7b5fae"), Color("#a98ad6")],   # 5 violet   (P.STALKER)
-	[Color("#8a3a35"), Color("#c4643a"), Color("#e89a45"), Color("#f7cf6a")],   # 6 orange   (P.LEAF_AUTUMN)
-	[Color("#4e1236"), Color("#93204a"), Color("#d83c5a"), Color("#ff8a96")],   # 7 rose     (P.BERRY)
-	[Color("#7a6656"), Color("#b5a184"), Color("#e2d3b2"), Color("#fbf1d8")],   # 8 cream    (P.CLOTH_CREAM)
-	[Color("#2c2f45"), Color("#474e69"), Color("#6b7690"), Color("#98a6b8")],   # 9 slate    (P.STONE)
-	[Color("#3f2330"), Color("#6b3d36"), Color("#9a6242"), Color("#c98d55")],   # 10 brown   (P.WOOD)
-]
+## Crest ramps, dark -> light (4 tones, the cloth ramp's length). Tone 2 (the mid tone) is EXACTLY the crest colour of
+## ui/cit_ui.gd CRESTS (lane cit-ui, 1ed805b: the Government and People screens), same order and count, so a family
+## looks the same in the world as on those screens. Copied here until both lanes are on main; the lead unifies at
+## merge (then read ui/cit_ui.gd crest_color(n) for tone 2). Crest 1 is the colonists' own teal (cit-ui's choice).
+const CREST_MIDS := [P.CLOTH_TEAL[2], P.CLOTH_RED[2], P.WHEAT[2], P.LEAF[3], P.WATER[2], P.STALKER[3], P.FIRE[2],
+	P.CLOTH_CREAM[2], P.BERRY[3], P.LEATHER[1], P.GRASS[3], P.METAL[1]]
+static var _crests: Array = []
+
+## Ramps built from the same palette ramps as CREST_MIDS (darker / lighter tones made where the ramp ends).
+static func crests() -> Array:
+	if _crests.is_empty():
+		_crests = [
+			[P.CLOTH_TEAL[0], P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]],
+			[P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]],
+			[P.WHEAT[0], P.WHEAT[1], P.WHEAT[2], P.WHEAT[3]],
+			[P.LEAF[1], P.LEAF[2], P.LEAF[3], P.LEAF[4]],
+			[P.WATER[0], P.WATER[1], P.WATER[2], P.WATER[3]],
+			[P.STALKER[1], P.STALKER[2], P.STALKER[3], P.STALKER[3].lightened(0.35)],
+			[P.FIRE[0], P.FIRE[1], P.FIRE[2], P.FIRE[3]],
+			[P.CLOTH_CREAM[0], P.CLOTH_CREAM[1], P.CLOTH_CREAM[2], P.CLOTH_CREAM[3]],
+			[P.BERRY[1], P.BERRY[2], P.BERRY[3], P.BERRY[3].lightened(0.35)],
+			[P.LEATHER[0].darkened(0.3), P.LEATHER[0], P.LEATHER[1], P.LEATHER[2]],
+			[P.GRASS[1], P.GRASS[2], P.GRASS[3], P.GRASS[4]],
+			[P.METAL[0].darkened(0.3), P.METAL[0], P.METAL[1], P.METAL[2]],
+		]
+	return _crests
 const SASH := [P.BRASS[1], P.BRASS[2], P.BRASS[3]]   # dark edge, body, top highlight
 const SASH_KINDS := ["colonist", "elder"]            # children are never crew
 const BANNER_SIZE := Vector2i(14, 22)
@@ -54,6 +66,13 @@ uniform vec4 lums;   // luminance of the four cloth tones, dark -> light
 
 float lum(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
+// In fragment() COLOR already holds texture * modulate: keep the bare modulate from vertex() instead.
+varying vec4 tint;
+
+void vertex() {
+	tint = COLOR;
+}
+
 void fragment() {
 	vec4 t = texture(TEXTURE, UV);
 	vec3 p = t.rgb;
@@ -75,7 +94,7 @@ void fragment() {
 			else { o = crest3.rgb; }
 		}
 	}
-	COLOR = vec4(o, t.a) * COLOR;
+	COLOR = vec4(o, t.a) * tint;
 }
 """
 
@@ -86,10 +105,10 @@ static var _sash := {}          # "<art instance id>:<kind>" -> SpriteFrames
 static var _petition: ImageTexture = null
 
 static func ramp_index(n: int) -> int:
-	return posmod(n - 1, CRESTS.size())
+	return posmod(n - 1, crests().size())
 
 static func ramp(n: int) -> Array:
-	return CRESTS[ramp_index(n)]
+	return crests()[ramp_index(n)]
 
 ## The crest's mid tone (UI chips, tag swatches) and light tone (ghost tint).
 static func color(n: int) -> Color:
@@ -102,8 +121,11 @@ static func _lum(c: Color) -> float:
 	return c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 
 ## The shared tunic material for crest n (one per ramp; every member of every family with that colour shares it).
+## Crest 1 is the cloth's own teal: null (no material, the sprite batches as before).
 static func tunic_material(n: int) -> ShaderMaterial:
 	var i := ramp_index(n)
+	if i == 0:
+		return null
 	if _mats.has(i):
 		return _mats[i]
 	if _shader == null:
@@ -111,7 +133,7 @@ static func tunic_material(n: int) -> ShaderMaterial:
 		_shader.code = TUNIC_SHADER
 	var m := ShaderMaterial.new()
 	m.shader = _shader
-	var r: Array = CRESTS[i]
+	var r: Array = crests()[i]
 	for k in 4:
 		m.set_shader_parameter("crest%d" % k, r[k])
 	var t: Array = P.CLOTH_TEAL

@@ -36,6 +36,7 @@ const BUBBLE_S := 7.0
 const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
 const GHOST_ALPHA := 0.42
 const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
+const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
 const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
 
 var main
@@ -84,6 +85,7 @@ func setup(m) -> void:
 	root.add_child(tip)
 	tip_label = Label.new()
 	tip_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART   # long reasons wrap inside TIP_MAX_W
 	GameTheme.set_font(tip_label, 1)
 	tip.add_child(tip_label)
 
@@ -412,8 +414,9 @@ func _draw_tag(at: Vector2, tg: Dictionary, t: float) -> void:
 	var s := GameTheme.ui_scale
 	var inv := t / float(s)
 	var fs := PixelFont.SIZE * s
-	var w := float(maxi(PixelFont.text_width(tg.l1) + 9, PixelFont.text_width(tg.l2)) * s)
-	var h := float(PixelFont.SIZE * 2 * s)
+	var two: bool = main.zoom >= 1.0              # zoomed out (command mode 0.5x): line 1 only, the reason on hover
+	var w := float(maxi(PixelFont.text_width(tg.l1) + 9, PixelFont.text_width(tg.l2) if two else 0) * s)
+	var h := float(PixelFont.SIZE * (2 if two else 1) * s)
 	var box := Rect2(Vector2(0, -h - 4.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
 	draw_set_transform(at, 0.0, Vector2(inv, inv))
 	draw_rect(box.grow(s), P.INK)
@@ -423,7 +426,8 @@ func _draw_tag(at: Vector2, tg: Dictionary, t: float) -> void:
 	draw_rect(sw, CitArt.color(tg.crest))
 	var font := PixelFont.get_font()
 	draw_string(font, box.position + Vector2(12.0 * s, 8.0 * s), tg.l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.UI_TEXT)
-	draw_string(font, box.position + Vector2(3.0 * s, 17.0 * s), tg.l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.INK_SOFT)
+	if two:
+		draw_string(font, box.position + Vector2(3.0 * s, 17.0 * s), tg.l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.INK_SOFT)
 	draw_set_transform(Vector2.ZERO)
 
 ## A speech bubble: [crest] gave icons > got icons.
@@ -433,7 +437,8 @@ func _draw_bubble(at: Vector2, b: Dictionary, t: float, alpha: float) -> void:
 	var art = main.colony_view.art
 	var n_gave: int = b.gave.size()
 	var n_got: int = b.got.size()
-	var w := 6 + (n_gave + n_got) * 11 + 9 + 2
+	var arrow: bool = n_gave > 0 and n_got > 0
+	var w := 6 + (n_gave + n_got) * 11 + (9 if arrow else 0) + 2
 	var box := Rect2(Vector2(-w * 0.5 * s, -14.0 * s), Vector2(w * s, 12.0 * s))
 	var fade := Color(1, 1, 1, alpha)
 	draw_set_transform(at, 0.0, Vector2(inv, inv))
@@ -448,11 +453,11 @@ func _draw_bubble(at: Vector2, b: Dictionary, t: float, alpha: float) -> void:
 	for g in b.gave:
 		_icon(art, int(g[0]), Vector2(x, y), s, fade)
 		x += 11.0 * s
-	# the arrow: gave -> got
-	draw_rect(Rect2(x, y + 4.0 * s, 5.0 * s, 2.0 * s), P.INK_SOFT * fade)
-	draw_colored_polygon(PackedVector2Array([Vector2(x + 5 * s, y + 2 * s), Vector2(x + 8 * s, y + 5 * s),
-		Vector2(x + 5 * s, y + 8 * s)]), P.INK_SOFT * fade)
-	x += 9.0 * s
+	if arrow:                             # gave -> got (a one-sided swap shows its goods only)
+		draw_rect(Rect2(x, y + 4.0 * s, 5.0 * s, 2.0 * s), P.INK_SOFT * fade)
+		draw_colored_polygon(PackedVector2Array([Vector2(x + 5 * s, y + 2 * s), Vector2(x + 8 * s, y + 5 * s),
+			Vector2(x + 5 * s, y + 8 * s)]), P.INK_SOFT * fade)
+		x += 9.0 * s
 	for g in b.got:
 		_icon(art, int(g[0]), Vector2(x, y), s, fade)
 		x += 11.0 * s
@@ -582,8 +587,12 @@ func _show_tip(text: String, sp: Vector2, what: String) -> void:
 	tip_what = what
 	_tip_sp = sp
 	tip_layer.visible = true
-	tip.reset_size()
 	var vp: Vector2 = main.get_viewport().get_visible_rect().size
+	var longest := 0
+	for line in text.split("\n"):
+		longest = maxi(longest, PixelFont.text_width(line))
+	tip_label.custom_minimum_size = Vector2(minf(float(longest * GameTheme.ui_scale) + 2.0, vp.x * TIP_MAX_W), 0)
+	tip.reset_size()
 	var sz := tip.get_combined_minimum_size()
 	var p := sp + Vector2(14, 14)
 	if p.x + sz.x > vp.x:

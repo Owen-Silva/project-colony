@@ -60,7 +60,7 @@ static func _count_named(n: Node, nm: String) -> int:
 
 func test_citizen_view_art(t) -> void:
 	# tunic swap: the four cloth tones land on the crest's four tones; ink, skin and brass stay
-	for n in [1, 2, 7, 11]:
+	for n in [1, 2, 6, 9, 12]:
 		var r: Array = CitArt.ramp(n)
 		for k in 4:
 			var o: Color = CitArt.tunic_rgb(n, P.CLOTH_TEAL[k])
@@ -69,8 +69,12 @@ func test_citizen_view_art(t) -> void:
 				"crest %d tone %d: %s -> %s, want %s" % [n, k, P.CLOTH_TEAL[k], o, want])
 	for c: Color in [P.INK, P.INK_SOFT, P.SKIN[2], P.HAIR[1], P.BRASS[2], P.LEATHER[1], P.WHITE]:
 		t.check(CitArt.tunic_rgb(3, c) == c, "%s must not be recoloured" % c)
-	t.check(CitArt.ramp(11) == CitArt.ramp(1) and CitArt.ramp(2) != CitArt.ramp(1), "crest colours cycle by number")
-	t.check(CitArt.tunic_material(1) == CitArt.tunic_material(11), "one shared material per crest colour")
+	t.check(CitArt.ramp(13) == CitArt.ramp(1) and CitArt.ramp(2) != CitArt.ramp(1), "crest colours cycle by number")
+	t.check(CitArt.tunic_material(2) == CitArt.tunic_material(14) and CitArt.tunic_material(2) != null, "one shared material per crest colour")
+	t.check(CitArt.tunic_material(1) == null, "crest 1 is the cloth's own teal: no material")
+	# tone 2 = ui/cit_ui.gd's crest colour (lane cit-ui), so the world matches the Government / People screens
+	for n in range(1, 13):
+		t.check(CitArt.color(n) == CitArt.CREST_MIDS[n - 1], "crest %d mid tone = the screens' crest colour" % n)
 	# banner: size, the crest tone on the pennant, a digit pixel, ink outline
 	var bt := CitArt.banner(3)
 	var bi: Image = bt.get_image()
