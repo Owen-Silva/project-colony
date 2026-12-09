@@ -250,7 +250,7 @@ static func where_text(w: Dictionary) -> String:
 	return now.substr(0, 1).to_upper() + now.substr(1)
 
 ## The roster: one row per crew member, ascending id: {aid, hid, crest, text, b (job building id, 0 = none),
-## go (world px of their workplace, else of the person)}.
+## gx, gy (integer world px of their workplace, else of the person)}.
 static func crew_rows(sim) -> Array:
 	var out: Array = []
 	if not on(sim):
@@ -263,11 +263,13 @@ static func crew_rows(sim) -> Array:
 		var hid := int(a.get("hh", 0))
 		var cr := int(cit(sim).hh.crest[hid]) if cit(sim).hh.is_alive(hid) else 0
 		var jb = col.building(int(a.b)) if int(a.b) != 0 else null
-		var go := Vector2(float(a.x) * Defs.TILE_PX / Defs.SUB, float(a.y) * Defs.TILE_PX / Defs.SUB)
+		var gx := int(a.x) * Defs.TILE_PX / Defs.SUB      # integer world px (sim/citizens stays integer)
+		var gy := int(a.y) * Defs.TILE_PX / Defs.SUB
 		if jb != null:
-			go = Vector2((float(jb.x) + float(jb.w) * 0.5) * Defs.TILE_PX, (float(jb.y) + float(jb.h) * 0.5) * Defs.TILE_PX)
+			gx = (int(jb.x) * 2 + int(jb.w)) * Defs.TILE_PX / 2
+			gy = (int(jb.y) * 2 + int(jb.h)) * Defs.TILE_PX / 2
 		out.append({"aid": int(aid), "hid": hid, "crest": cr, "text": where_text(where(sim, a)),
-			"b": int(a.b) if jb != null else 0, "go": go})
+			"b": int(a.b) if jb != null else 0, "gx": gx, "gy": gy})
 	return out
 
 ## What the Move picker offers one crew member: {buildings: [{id, kind, n, cap, full, here}] (finished public

@@ -494,7 +494,7 @@ func _refresh_roster(s) -> void:
 		if l != null:
 			_put(l, String(r.text))
 			l.tooltip_text = String(r.text)
-		roster_go[int(r.aid)] = r.go
+		roster_go[int(r.aid)] = Vector2(int(r.gx), int(r.gy))
 	if picker.visible:
 		if not roster_go.has(picker_aid):
 			close_picker()           # they left the crew while the picker was open
