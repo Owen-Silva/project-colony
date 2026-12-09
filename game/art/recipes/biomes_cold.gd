@@ -1580,14 +1580,13 @@ static func _build_taiga_snow(s, seed: int) -> void:
 ## Elk (the Eurasian moose) cell: faces right, origin between the hooves, hoof row y 46.
 const ELK_CELL := Vector2i(60, 48)
 const ELK_ORIGIN := Vector2i(27, 46)
-## One palmate antler as offsets from its burr: a broad shallow palm swept back over the neck, five
-## tines standing up off its upper rim, and a brow tine forking forward.
-const ELK_PALM := [Vector2(0, 0.5), Vector2(1.5, -1.5), Vector2(4.5, -4.5), Vector2(3.5, -5.2),
-	Vector2(1.0, -3.6), Vector2(0.2, -4.6), Vector2(0.8, -8.6), Vector2(-1.2, -8.6), Vector2(-2.0, -5.6),
-	Vector2(-3.2, -10.0), Vector2(-5.0, -10.0), Vector2(-5.4, -6.0), Vector2(-6.8, -10.4),
-	Vector2(-8.6, -10.4), Vector2(-8.8, -5.8), Vector2(-10.6, -9.4), Vector2(-12.2, -9.0), Vector2(-12.0, -5.2),
-	Vector2(-14.6, -7.0), Vector2(-15.6, -6.2), Vector2(-13.4, -3.2), Vector2(-9.0, -1.8),
-	Vector2(-4.0, -1.0), Vector2(-1.0, 1.0)]
+## One palmate antler as offsets from its burr: a compact palm swept up and back off the skull (about a
+## head long), four separate tines on its upper rim, and a brow tine forking forward.
+const ELK_PALM := [Vector2(0.5, 0.5), Vector2(2.0, -1.0), Vector2(3.6, -3.4), Vector2(2.8, -3.9),
+	Vector2(1.0, -2.2), Vector2(0.0, -3.0), Vector2(0.4, -6.8), Vector2(-0.9, -6.8), Vector2(-1.5, -4.3),
+	Vector2(-2.4, -7.8), Vector2(-3.8, -7.8), Vector2(-4.1, -4.7), Vector2(-5.0, -8.0), Vector2(-6.4, -7.8),
+	Vector2(-6.7, -4.5), Vector2(-8.6, -6.6), Vector2(-9.8, -5.8), Vector2(-8.2, -2.9), Vector2(-5.0, -1.5),
+	Vector2(-2.0, -0.5), Vector2(-0.6, 0.8)]
 
 ## bio/taiga/elk/walk (10 fps) and idle (5 fps), 6 frames each, plus their ground shadows.
 static func _build_elk(s) -> void:
@@ -1635,7 +1634,7 @@ static func _elk_antler(L: Image, ax: float, ay: float, near: bool) -> void:
 			if src.get_pixel(x, y).a < 0.5:
 				continue
 			var open_up := Px.get_a(src, x, y - 1) < 0.5
-			if y <= roundi(ay) - 5 and (open_up or Px.get_a(src, x, y - 2) < 0.5):
+			if y <= roundi(ay) - 6 and open_up:
 				L.set_pixel(x, y, tip)
 			elif open_up or Px.get_a(src, x - 1, y) < 0.5:
 				L.set_pixel(x, y, lit)
@@ -1666,13 +1665,14 @@ static func _elk(f: int, walk: bool) -> Image:
 	var hy := 22.0 + by + hb
 	var iy := roundi(hy)
 	var b := Px.img(ELK_CELL.x, ELK_CELL.y)
-	Px.ellipse(b, 14.0, 23.0 + by, 6.5, 6.5, ELK[2])
-	Px.ellipse(b, 23.0, 24.0 + by, 11.0, 6.5, ELK[2])
-	Px.ellipse(b, 31.5, 20.0 + by, 7.0, 7.5, ELK[2])
+	# the back falls away from the tall shoulder hump to a short, lower rump
+	Px.ellipse(b, 15.0, 24.5 + by, 5.8, 5.6, ELK[2])
+	Px.ellipse(b, 23.5, 24.5 + by, 10.0, 6.0, ELK[2])
+	Px.ellipse(b, 31.0, 19.5 + by, 7.0, 8.2, ELK[2])
 	Px.ellipse(b, 35.0, 25.5 + by, 4.5, 5.0, ELK[2])
-	Px.poly(b, PackedVector2Array([Vector2(31, 13.0 + by), Vector2(37, 14.5 + by), Vector2(43, hy - 3.5),
+	Px.poly(b, PackedVector2Array([Vector2(30, 11.8 + by), Vector2(37, 14.0 + by), Vector2(43, hy - 3.5),
 		Vector2(44, hy + 3.0), Vector2(39, 29.5 + by), Vector2(34, 29.5 + by)]), ELK[2])
-	Px.rect(b, 7, 19 + by, 2, 4, ELK[2])
+	Px.rect(b, 8, 20 + by, 2, 3, ELK[2])
 	Chars._shade_blob(b, 25.0, 19.5 + by, 20.0, 11.0, ELK, 1, 3, 0.4)
 	var src := b.duplicate() as Image
 	var ur := src.get_used_rect()
@@ -1923,15 +1923,21 @@ static func _tg_crack(m: Image, x: int, y: int, h: int, n: int, dark: Color, lit
 		Terrain._wput(m, x + i, cy - 1, lit)
 		Terrain._wput(m, x + i, cy, dark)
 
-## Three-octave seamless value noise (16/8/4 px) for organic patch shapes on a 64 px tile.
-static func _tg_n3(seed: int) -> PackedFloat32Array:
+## Three-octave seamless value noise (16/8/4 px, weights w) for organic patch shapes on a 64 px tile.
+static func _tg_n3(seed: int, w: Vector3 = Vector3(0.55, 0.3, 0.15)) -> PackedFloat32Array:
 	var a := PackedFloat32Array()
 	a.resize(64 * 64)
 	for y in 64:
 		for x in 64:
-			a[y * 64 + x] = (Px.noise(x, y, seed, 16.0, 64) * 0.55 + Px.noise(x, y, seed + 1, 8.0, 64) * 0.3
-				+ Px.noise(x, y, seed + 2, 4.0, 64) * 0.15)
+			a[y * 64 + x] = (Px.noise(x, y, seed, 16.0, 64) * w.x + Px.noise(x, y, seed + 1, 8.0, 64) * w.y
+				+ Px.noise(x, y, seed + 2, 4.0, 64) * w.z)
 	return a
+
+## The value below which `frac` of the field lies, so a mask's cover is set exactly, whatever the seed.
+static func _tg_q(a: PackedFloat32Array, frac: float) -> float:
+	var s := a.duplicate()
+	s.sort()
+	return s[clampi(int(frac * float(s.size() - 1)), 0, s.size() - 1)]
 
 ## Spruce forest floor: brown needle litter under raised feather-moss carpets (lit upper rim, dark lip
 ## cast onto the needles below), fallen needles, cones and root hollows.
@@ -1995,11 +2001,13 @@ static func _tg_moss(seed: int) -> Image:
 static func _tg_snowmoss(seed: int) -> Image:
 	var g := MOSS
 	var im := Terrain._base(seed, [g[0], g[1], g[1], g[2]], [0.2, 0.52, 0.86], 9.0)
-	var nv := _tg_n3(seed + 3)
+	# snow lies over about two thirds of the tile; the moss shows in small ragged pockets, not big blots
+	var nv := _tg_n3(seed + 3, Vector3(0.3, 0.45, 0.25))
+	var cut := _tg_q(nv, 0.34)
 	var sn := PackedByteArray()
 	sn.resize(64 * 64)
 	for i in 64 * 64:
-		sn[i] = 1 if nv[i] > 0.44 else 0
+		sn[i] = 1 if nv[i] > cut else 0
 	for y in 64:
 		for x in 64:
 			var here := sn[y * 64 + x] == 1
@@ -2017,7 +2025,7 @@ static func _tg_snowmoss(seed: int) -> Image:
 					c = SNOW[2]
 				elif not up2 and x % 3 != 0:
 					c = SNOW[4]
-				elif nv[y * 64 + x] < 0.5 and (x + y) % 2 == 0:
+				elif nv[y * 64 + x] < cut + 0.03 and (x + y) % 2 == 0:
 					c = SNOW[2]
 				im.set_pixel(x, y, c)
 			elif up:
@@ -2072,14 +2080,17 @@ static func _tg_shore(seed: int) -> Image:
 static func _tg_bog(seed: int) -> Image:
 	var b := BOG
 	var im := Terrain._base(seed, [b[1], b[2], b[2], b[3]], [0.22, 0.52, 0.8], 8.0)
-	var nv := _tg_n3(seed + 3)
+	# black pools over about a third of the peat, broken into many small hollows
+	var nv := _tg_n3(seed + 3, Vector3(0.35, 0.42, 0.23))
+	var cut := _tg_q(nv, 0.3)
+	var deep := _tg_q(nv, 0.12)
 	for y in 64:
 		for x in 64:
 			var v := nv[y * 64 + x]
-			if v < 0.42:
-				var up := nv[posmod(y - 1, 64) * 64 + x] >= 0.42
-				var dn := nv[posmod(y + 1, 64) * 64 + x] >= 0.42
-				im.set_pixel(x, y, LAKE[0] if up else (LAKE[3] if dn else (LAKE[1] if v > 0.36 else LAKE[2])))
+			if v < cut:
+				var up := nv[posmod(y - 1, 64) * 64 + x] >= cut
+				var dn := nv[posmod(y + 1, 64) * 64 + x] >= cut
+				im.set_pixel(x, y, LAKE[0] if up else (LAKE[3] if dn else (LAKE[1] if v > deep else LAKE[2])))
 	Terrain._scatter(im, seed + 4, 6, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
 		if m.get_pixel(posmod(x, 64), posmod(y, 64)).b > m.get_pixel(posmod(x, 64), posmod(y, 64)).r:
 			if h % 2 == 0:
@@ -2432,7 +2443,10 @@ static func _taiga_panel() -> Dictionary:
 	var conifers: Array = []
 	for i in 11:
 		conifers.append(tb + ("spruce0" if i % 2 == 0 else "spruce1"))
-	Hub.scatter(m, "f", conifers + [tb + "larch0", tb + "birch0"], 0.88, 5611, o, true)
+	# wide jitter plus a sparser half-tile-up pass of young spruce, so the stand never lines up in rows
+	Hub.scatter(m, "f", conifers + [tb + "larch0", tb + "birch0"], 0.62, 5611, o, true, Hub.VIEW_2X, 26, 9)
+	Hub.scatter(m, "f", [tb + "spruce1", tb + "spruce1", tb + "spruce0", tb + "larch0"], 0.24, 5618, o, true,
+		Hub.VIEW_2X, 10, 8)
 	Hub.scatter(m, "f", [tb + "spruce1", tb + "spruce0", tb + "spruce1", tb + "spruce0", tb + "spruce1",
 		tb + "larch1"], 0.4, 5612, o, true, Hub.VIEW_2X, 12, 5)
 	Hub.scatter(m, ".", [tb + "blueberry", tb + "lingonberry", tb + "fern", tb + "fern"], 0.22, 5613, o, true,
@@ -2441,9 +2455,10 @@ static func _taiga_panel() -> Dictionary:
 	Hub.scatter(m, ".", [tb + "stump", tb + "log"], 0.03, 5615, o, false)
 	Hub.scatter(m, "^", [tb + "spruce2"], 0.3, 5616, o, true)
 	Hub.scatter(m, "b", [tb + "lingonberry", tb + "blueberry", tb + "fern"], 0.3, 5617, o, true, Hub.VIEW_2X, 22)
-	for t in [["spruce0", 14.2, 14.3], ["spruce1", 18.6, 14.2], ["spruce1", 12.4, 16.4], ["spruce0", 13.3, 15.4],
-			["spruce1", 14.7, 15.9], ["larch0", 16.3, 14.9], ["spruce0", 17.9, 15.3], ["spruce1", 19.3, 15.8],
-			["birch1", 18.8, 16.9]]:
+	# the edge stand sits a tile into the view so its crowns, not just its trunks, frame the clearing
+	for t in [["spruce0", 14.2, 15.3], ["spruce1", 18.6, 15.2], ["spruce1", 12.4, 17.4], ["spruce0", 13.3, 16.4],
+			["spruce1", 14.4, 16.9], ["larch0", 16.3, 15.9], ["spruce0", 17.9, 16.3], ["spruce1", 19.3, 16.8],
+			["birch1", 19.0, 17.9]]:
 		o.append(Hub.obj(tb + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
 	for t in [["blueberry", 13.2, 17.5], ["lingonberry", 14.8, 17.2], ["fern", 12.9, 19.0], ["fern", 18.9, 18.4],
 			["blueberry", 16.9, 21.6], ["lingonberry", 12.8, 21.9], ["fern", 15.6, 21.4]]:
