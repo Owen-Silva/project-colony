@@ -122,6 +122,10 @@ var _gcand := {}                 # perf5 (derived, never saved): 2*id (+1) -> [c
                                  # the square's terrain (lane cit-perf)]
 static var _ring_sl := {}            # perf5 (derived): radius -> _rings(radius)
 static var _ring_inv := {}           # lane cit-perf (derived): radius -> _ring_index(radius)
+static var _pass_bytes := PackedByteArray()   # lane cit-perf (derived): _pass_tab()
+const ENC_WIN := 16                  # lane cit-perf: _enclosed_calc's grid margin round the footprint (tiles)
+const _N4X := [1, -1, 0, 0]          # lane cit-perf: 4-way neighbour order of the floods (+x, -x, +y, -y)
+const _N4Y := [0, 0, 1, -1]
 
 # --- Setup ---------------------------------------------------------------------------
 
@@ -813,11 +817,112 @@ func _enclosed(x: int, y: int, size: Vector2i) -> bool:
 	if _reach_memo.size() > 4096:
 		_reach_memo.clear()
 	var got := _enclosed_calc(x, y, size)
+	if reach_verify and _enclosed_calc_ref(x, y, size) != got:
+		_verify_fail("_enclosed_calc", Vector2i(x, y))
 	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1]]
 	return got[0]
 
 ## [enclosed?, the box of every tile whose passability it read (x from `x`, may run past the seam)].
+## Lane cit-perf: the same flood (same start order, same neighbour order, same stops, so the same answer and the same
+## box) on a byte grid of the ground within ENC_WIN tiles of the footprint: terrain read as row runs
+## (`_tile_rect`), seen / footprint / crate-ring / passability kept as bits, no dictionaries or Vector2i lists;
+## tiles past the grid fall back to the old per-tile reads. A child's play-spot check or a placement flood cost
+## 0.2-0.3 ms each on the cloud runner, 3-4 of them at dawn. `_enclosed_calc_ref` is the old code (reach_verify).
 func _enclosed_calc(x: int, y: int, size: Vector2i) -> Array:
+	var m := ENC_WIN
+	var ww := size.x + 2 * m
+	var wh := size.y + 2 * m
+	var terr := _tile_rect(x - m, y - m, ww, wh)
+	var st := PackedByteArray()        # per grid tile: 1 seen or footprint, 2 crate ring, 4 passability known, 8 passable
+	st.resize(ww * wh)
+	for oy in size.y:
+		for ox in size.x:
+			st[(oy + m) * ww + ox + m] = 1
+	var near_crate := {}
+	if not buildings.is_empty():
+		near_crate = _ring_goals(buildings[0])
+		for k: int in near_crate:
+			var kt := Defs.key_tile(k)
+			var gx := Defs.wrap_dx(kt.x, x) + m
+			var gy := kt.y - y + m
+			if gx >= 0 and gx < ww and gy >= 0 and gy < wh:
+				st[gy * ww + gx] |= 2
+	var far := {}                      # tile key -> true: seen tiles past the grid
+	var qx := PackedInt32Array()       # flood queue, x relative to `x` (unwrapped), y relative to `y`
+	var qy := PackedInt32Array()
+	var blocked: Dictionary = world.blocked
+	var pass_tab := _pass_tab()
+	var w := Defs.WORLD_W
+	for oy in range(-1, size.y + 1):
+		for ox in range(-1, size.x + 1):
+			var j := (oy + m) * ww + ox + m
+			var b := st[j]
+			if b & 1:
+				continue
+			if not (b & 4):
+				b |= 4
+				if pass_tab[terr[j]] == 1 and not blocked.has((y + oy) * w + posmod(x + ox, w)):
+					b |= 8
+				st[j] = b
+			if b & 8:
+				st[j] = b | 1
+				qx.append(ox)
+				qy.append(oy)
+	var seen_n := qx.size()
+	var i := 0
+	var result := true
+	var x0 := -1                      # read box, x relative to `x`
+	var x1 := size.x
+	var y0 := -1                      # (y relative here; absolute in the box)
+	var y1 := size.y
+	while i < qx.size():
+		var rx := qx[i]
+		var ry := qy[i]
+		i += 1
+		var gx0 := rx + m
+		var gy0 := ry + m
+		var goal: bool
+		if gx0 >= 0 and gx0 < ww and gy0 >= 0 and gy0 < wh:
+			goal = (st[gy0 * ww + gx0] & 2) != 0
+		else:
+			goal = near_crate.has((y + ry) * w + posmod(x + rx, w))
+		if goal or seen_n >= Defs.REACH_FLOOD_TILES:
+			result = false
+			break
+		x0 = mini(x0, rx - 1)
+		x1 = maxi(x1, rx + 1)
+		y0 = mini(y0, ry - 1)
+		y1 = maxi(y1, ry + 1)
+		for d in 4:
+			var nx: int = rx + _N4X[d]
+			var ny: int = ry + _N4Y[d]
+			var gx := nx + m
+			var gy := ny + m
+			if gx >= 0 and gx < ww and gy >= 0 and gy < wh:
+				var j := gy * ww + gx
+				var b := st[j]
+				if b & 1:
+					continue
+				if not (b & 4):
+					b |= 4
+					if pass_tab[terr[j]] == 1 and not blocked.has((y + ny) * w + posmod(x + nx, w)):
+						b |= 8
+					st[j] = b
+				if not (b & 8):
+					continue
+				st[j] = b | 1
+			else:
+				var k := Defs.tkey(x + nx, y + ny)
+				if far.has(k) or not world.passable(x + nx, y + ny):
+					continue
+				far[k] = true
+			seen_n += 1
+			qx.append(nx)
+			qy.append(ny)
+	return [result, Rect2i(x + x0, y + y0, x1 - x0 + 1, y1 - y0 + 1)]
+
+## The flood as QA-1 / perf5 wrote it: reach_verify's reference for `_enclosed_calc` (answer and box).
+func _enclosed_calc_ref(x: int, y: int, size: Vector2i) -> Array:
 	var foot := {}
 	for oy in size.y:
 		for ox in size.x:
@@ -1781,28 +1886,38 @@ func _gather_cands_fresh(c: Vector2i, radius: int, tab: PackedByteArray) -> Pack
 ## Lane cit-perf: the terrain of the (2 r + 1)^2 square round `c`, row-major, exactly as world.tile reads it (x wraps,
 ## ice off the map), copied as row runs straight from the chunk arrays.
 func _tile_window(c: Vector2i, r: int) -> PackedByteArray:
-	var w2 := 2 * r + 1
+	return _tile_rect(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1)
+
+## Lane cit-perf: the terrain of the w x h box whose top-left tile is (x0, y0), row-major, as world.tile reads it.
+func _tile_rect(x0: int, y0: int, w: int, h: int) -> PackedByteArray:
 	var cs := Defs.CHUNK_SIZE
 	var out := PackedByteArray()
-	for dy in range(-r, r + 1):
-		var ty := c.y + dy
+	for ty in range(y0, y0 + h):
 		if ty < 0 or ty >= Defs.WORLD_H:
 			var ice := PackedByteArray()
-			ice.resize(w2)
+			ice.resize(w)
 			ice.fill(T.ICE)
 			out.append_array(ice)
 			continue
 		var row := (ty % cs) * cs
 		var cyk := ty / cs
-		var dx := -r
-		while dx <= r:
-			var wx := posmod(c.x + dx, Defs.WORLD_W)
+		var dx := 0
+		while dx < w:
+			var wx := posmod(x0 + dx, Defs.WORLD_W)
 			var lx := wx % cs
-			var run := mini(cs - lx, r - dx + 1)
+			var run := mini(cs - lx, w - dx)
 			var ch: PackedByteArray = world.get_chunk(wx / cs, cyk)
 			out.append_array(ch.slice(row + lx, row + lx + run))
 			dx += run
 	return out
+
+## Lane cit-perf: terrain id -> 1 if Defs.PASSABLE (a byte table for the flood loops).
+static func _pass_tab() -> PackedByteArray:
+	if _pass_bytes.is_empty():
+		_pass_bytes.resize(256)
+		for t in Defs.PASSABLE.size():
+			_pass_bytes[t] = 1 if Defs.PASSABLE[t] else 0
+	return _pass_bytes
 
 ## Lane cit-perf: square index ((oy + r) * (2 r + 1) + ox + r) -> index of (ox, oy) in _rings(r), -1 past RING_MAX.
 static func _ring_index(radius: int) -> PackedInt32Array:

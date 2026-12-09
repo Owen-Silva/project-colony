@@ -314,6 +314,46 @@ func test_citizens_planner_save_mid_search(t) -> void:
 	planner.cancel(3)
 	t.check(planner.pending() == 0 and planner.result(3).is_empty(), "cancel drops a search")
 
+## Lane cit-perf: a save from before the warm parts (33 planner scalars, no `_warm`) still loads: the candidate under
+## its full check redoes its warm parts (the stub has none to do), and the search ends as the unsaved one does.
+func test_citizens_planner_old_save_loads(t) -> void:
+	_fresh(2, {"path": true})
+	var c: Vector2i = host.cit_center()
+	planner.request(1, "shelter", c, tick)
+	planner.request(2, "farm", c, tick)
+	planner.request(3, "forager", c, tick)
+	planner.request(4, "shelter", c, tick)
+	var k := 0
+	while int(planner._warm) == 0 and k < 3000:
+		_step()
+		k += 1
+	t.check(int(planner._warm) > 0, "the search reached a candidate with warm parts done (%d ticks)" % k)
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(planner.to_save()))
+	t.check(saved["st"].size() == 34, "a save holds 34 planner scalars (%d)" % saved["st"].size())
+	saved["st"] = saved["st"].slice(0, 33)
+	var p2 = Planner.new()
+	p2.setup(host, land)
+	p2.from_save(saved)
+	t.check(int(p2._warm) == 0, "an old save loads with no warm parts done")
+	var a: Array = planner.canonical()
+	var b: Array = p2.canonical()
+	var at := 1 + 5 * int(a[0]) + 33
+	a.remove_at(at)
+	b.remove_at(at)
+	t.check(a == b, "everything else survives the old save")
+	var got1: Array = []
+	var got2: Array = []
+	for j in 6000:
+		tick += 1
+		planner.step(tick)
+		p2.step(tick)
+		if planner.pending() == 0 and p2.pending() == 0:
+			break
+	for hid in [1, 2, 3, 4]:
+		got1.append(planner.result(int(hid)))
+		got2.append(p2.result(int(hid)))
+	t.check(got1 == got2 and not got1[3].is_empty(), "the old save's search ends the same: %s vs %s" % [got1, got2])
+
 # --- Land ------------------------------------------------------------------------------------------------------------
 
 func test_citizens_land_trails_and_value(t) -> void:
