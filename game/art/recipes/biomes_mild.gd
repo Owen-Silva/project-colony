@@ -3177,7 +3177,7 @@ static func _bl_meadow(sd: int) -> Image:
 	for y in N:
 		for x in N:
 			var t := Px.noise(x, y, sd, 16.0, N) * 0.65 + Px.noise(x, y, sd + 1, 8.0, N) * 0.35
-			im.set_pixel(x, y, _bl_tone(BL_MEADOW, 1, 3, (t - 0.22) * 1.6, x, y))
+			im.set_pixel(x, y, _bl_tone(BL_MEADOW, 2, 3, (t - 0.3) * 1.3, x, y))
 	_bl_blades(im, 80, sd + 2, BL_MEADOW)
 	for i in 6:
 		_bl_petal(im, Px.hash3(i, sd, 7), Px.hash3(i, sd, 8), i)
@@ -3323,19 +3323,16 @@ static func _bl_pebble(sd: int) -> Image:
 		_bl_petal(im, Px.hash3(i, sd, 6), Px.hash3(i, sd, 7), i + 1)
 	return im
 
-## Clear stream: blue-green water over a pebbly bed (visible as soft mottling), deep cool pools, flow
-## streaks and glints, a few floating petals.
+## Clear stream: calm blue-green water, a few soft deeper patches, flow streaks and glints, floating petals.
 static func _bl_stream(sd: int) -> Image:
 	var im := Px.img(N, N)
 	for y in N:
 		for x in N:
+			# calm: one mid tone, soft deeper patches (no dark checker, no big shapes; the 64 px repeat stays quiet)
 			var t := Px.noise(x, y, sd, 16.0, N) * 0.6 + Px.noise(x, y, sd + 1, 8.0, N) * 0.4
-			var c := _bl_tone(BL_STREAM, 1, 2, (t - 0.25) * 1.7, x, y)
-			if t < 0.3:
-				c = BL_STREAM[0] if (x + y) % 2 == 0 or t < 0.26 else BL_STREAM[1]
-			var bed := _cells(x, y, 8, sd + 3)
-			if bed.x < 2.4 and int(bed.z) % 3 == 0 and t >= 0.3:
-				c = BL_STREAM[2]
+			var c: Color = BL_STREAM[1] if t < 0.33 else BL_STREAM[2]
+			if t >= 0.33 and t < 0.36 and (x + y) % 2 == 0:
+				c = BL_STREAM[1]
 			im.set_pixel(x, y, c)
 	for i in 24:
 		var x := Px.hash3(i, sd, 4) % N
