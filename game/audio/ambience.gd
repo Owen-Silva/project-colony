@@ -6,9 +6,10 @@ extends Node
 ## point, temperate only for now, because biomes are being reworked in another lane), amb_rain + amb_wind in a
 ## storm, amb_water near water, amb_fire near a lit campfire, amb_burn near a burning building.
 ## One-shots: amb_birds (temperate day), amb_owl (night), amb_thunder (storm), via Sfx.play.
-## Cost: a Timer at TICK_S (4 Hz), started only when at least one ambience id has a stream (refresh()); with no
-## picked file and no synth for any of them (today) the timer never runs and nothing here costs a thing. The
-## water look runs only when the listener's tile changes; the fire list is rebuilt every FIRE_EVERY ticks.
+## Cost: a Timer at TICK_S (4 Hz), started only when at least one ambience id has a sound file (refresh()); with
+## none the timer never runs and nothing here costs a thing. The water look runs only when the listener's tile
+## changes; the fire list is rebuilt every FIRE_EVERY ticks. Beds are recorded OGG loops (loop=true in their
+## .import; _loop forces it again on the stream).
 
 const Defs = preload("res://sim/defs.gd")
 const T = Defs.Terrain
@@ -49,13 +50,14 @@ func _ready() -> void:
 	add_child(_timer)
 	refresh()
 
-## Start the timer if any ambience id can sound, else stop it and every bed (after picks or a test injects streams).
+## Start the timer if any ambience id can sound, else stop it and every bed (after a test injects streams).
+## Sfx.has_sound never loads a file, so this costs nothing at startup (the takes are still loading then).
 func refresh() -> void:
 	var s = _sfx()
 	active = false
 	if s != null:
 		for id: String in LOOPS + SHOTS:
-			if s.stream(id) != null:
+			if s.has_sound(id):
 				active = true
 				break
 	if active:
@@ -196,12 +198,7 @@ func _make(s, id: String) -> AudioStreamPlayer:
 	return p
 
 static func _loop(st: AudioStream) -> void:
-	if st is AudioStreamWAV:
-		var w := st as AudioStreamWAV
-		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		w.loop_begin = 0
-		w.loop_end = int(w.get_length() * w.mix_rate)
-	elif "loop" in st:
+	if "loop" in st:                           # AudioStreamOggVorbis
 		st.set("loop", true)
 
 func _silence() -> void:

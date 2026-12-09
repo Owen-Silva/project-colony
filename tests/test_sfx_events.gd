@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane sfx: the sound hooks. game/audio/sfx_events.gd (buttons, hero, creatures, citizens) and
-## game/audio/ambience.gd (beds + one-shots) only READ the sim. Ids with no picked file and no synth stay silent
+## game/audio/ambience.gd (beds + one-shots) only READ the sim. Ids with no sound file stay silent
 ## and cost nothing (no creature walk, no ambience timer). Tests inject a silent tone for an id to make it "sound".
 
 const SfxScript = preload("res://game/audio/sfx.gd")

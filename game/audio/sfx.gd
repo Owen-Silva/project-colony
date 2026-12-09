@@ -9,15 +9,17 @@ extends Node
 ##   Sfx.play(id)                 not positional (UI, the hero's own sounds)
 ##   Sfx.play_at(id, local, grp)  positional under the world node (attach_world): pan + falloff from the camera,
 ##                                culled when off screen or too far. grp overrides the id's group ("citizens").
-## Streams: a picked recording (PICKED[id] -> res:// path) or the synth placeholder (game/audio/sfx_synth.gd);
-## an id with neither is silent and costs nothing (play returns false before touching a player).
+## Streams: recorded OGG takes only (game/audio/sfx/, listed in the generated game/audio/sfx_index.gd FILES:
+## id -> [res:// paths]; tools/sfx_import.js). An id with several takes plays one at random (this node's own _rng).
+## Every take starts loading on the resource loader's threads at _ready, so neither startup nor a first play waits;
+## a play that beats its file's load blocks on that one file. An id with no file is silent and costs nothing.
 ## Voices: each group has a small pool and a cap; ui steals its oldest voice, world groups drop the new sound.
 ## The same id never starts twice within MIN_GAP_MS and never sounds more than PER_ID_MAX times at once.
 ## Idle cost: no _process, no timers; a play is a dictionary lookup + one player.
 
 const Settings = preload("res://ui/settings.gd")
 const AudioExit = preload("res://game/audio/audio_exit.gd")
-const SYNTH_PATH := "res://game/audio/sfx_synth.gd"
+const SfxIndex = preload("res://game/audio/sfx_index.gd")
 
 const CAPS := {"ui": 4, "actions": 6, "ambience": 6, "creatures": 8, "citizens": 6}
 const MIN_GAP_MS := 40
@@ -27,7 +29,7 @@ const FALLOFF := 1.6                 # max_distance = view half diagonal x this
 
 ## id -> group, base dB, pitch spread (+-), and "src" when it reuses another id's sound.
 const SOUNDS := {
-	# UI (synth)
+	# UI
 	"ui_click": {"g": "ui", "db": -4.0, "p": 0.03},
 	"ui_open": {"g": "ui", "db": -4.0, "p": 0.0},
 	"ui_close": {"g": "ui", "db": -4.0, "p": 0.0},
@@ -91,9 +93,6 @@ const SOUNDS := {
 	"cit_anvil": {"g": "citizens", "db": -7.0, "p": 0.06},
 }
 
-## Owen's picks land here (id -> res:// path of an .ogg); empty until he picks. A pick wins over the synth.
-const PICKED := {}
-
 var played := 0                    # sounds started (tests)
 var dropped := 0                   # refused: a cap, the per-id limit, or too soon after the same id
 var culled := 0                    # play_at outside the view / too far
@@ -104,7 +103,10 @@ var enabled := true                # tests and the bench can switch every sound 
 static var current: Node            # the live one (null when none: every static call is then a no-op)
 
 var _rng := RandomNumberGenerator.new()
-var _streams := {}                 # id -> AudioStream, or false = silent (cached either way)
+var _streams := {}                 # id -> AudioStream (its first take; tests may inject one), or false = silent
+var _takes := {}                   # id -> Array of its loaded takes' res:// paths (filled when the id first loads)
+var _cache := {}                   # res:// path -> AudioStream, or false = missing / not audio (one load per path)
+var _pending := {}                 # res:// path -> true: a threaded load from _ready, not collected yet
 var _last_ms := {}                 # id -> Time.get_ticks_msec() of its last start
 var _flat := {}                    # group -> Array[AudioStreamPlayer]
 var _pos := {}                     # group -> Array[AudioStreamPlayer2D]
@@ -113,9 +115,6 @@ var _started := {}                 # player instance id -> start msec (ui steals
 var _bus := {}                     # group -> StringName
 var _bus_idx := {}                 # group -> int
 var _world: Node2D                 # play_at parent (main's world_root); null = play_at plays flat
-var _synth = null
-var _synth_checked := false
-var _warm_task := -1
 
 ## A UI sound from anywhere (options panel, HUD): no-op when no Sfx node is up.
 static func ui(id: String) -> void:
@@ -134,17 +133,25 @@ func _ready() -> void:
 		_bus_idx[g] = Settings.group_bus_index(g)
 		_flat[g] = []
 		_pos[g] = []
-	var sy = _synth_script()
-	if sy != null:
-		_warm_task = WorkerThreadPool.add_task(func(): sy.warm(), false, "sfx synth")
+	_warm()
 
 func _exit_tree() -> void:
 	if current == self:
 		current = null
-	if _warm_task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_warm_task)
-		_warm_task = -1
 	AudioExit.stop_and_flush(all_players())
+	for path: String in _pending:                 # collect every threaded load still out (they are small)
+		ResourceLoader.load_threaded_get(path)
+	_pending.clear()
+
+## Every take of every id starts loading on the resource loader's threads (no main-thread work beyond the
+## requests). The alert sounds are game/audio/chimes.gd's (game/alerts.gd warms them).
+func _warm() -> void:
+	for id: String in SOUNDS:
+		for path: String in _paths(id):
+			if _pending.has(path) or _cache.has(path) or not ResourceLoader.exists(path):
+				continue
+			if ResourceLoader.load_threaded_request(path, "AudioStream") == OK:
+				_pending[path] = true
 
 ## main.gd: positional sounds become children of this node (its local space = break_fx / colony_view local).
 func attach_world(node: Node2D) -> void:
@@ -185,7 +192,19 @@ func group_silent(group: String) -> bool:
 	var bi: int = _bus_idx.get(group, -1)
 	return bi < 0 or AudioServer.is_bus_mute(bi)
 
-## The stream an id plays (a pick, else its synth placeholder); null = silent for now.
+## The res:// takes an id plays (an alias plays its "src" id's files); [] = no file.
+func _paths(id: String) -> Array:
+	var src := String(SOUNDS[id].get("src", id)) if SOUNDS.has(id) else id
+	return SfxIndex.FILES.get(src, [])
+
+## Does `id` have a sound (a loaded or injected stream, or files to load)? Never loads or waits.
+func has_sound(id: String) -> bool:
+	var s = _streams.get(id)
+	if s != null:
+		return s is AudioStream
+	return not _paths(id).is_empty()
+
+## The stream an id plays (its first take; play() picks among all of them); null = silent.
 func stream(id: String) -> AudioStream:
 	var s = _streams.get(id)
 	if s == null:
@@ -194,35 +213,52 @@ func stream(id: String) -> AudioStream:
 	return s if s is AudioStream else null
 
 func _load(id: String):
-	var src := String(SOUNDS[id].get("src", id)) if SOUNDS.has(id) else id
-	var path := String(PICKED.get(src, ""))
-	if path != "" and ResourceLoader.exists(path):
-		var r = load(path)
-		if r is AudioStream:
-			return r
-	var sy = _synth_script()
-	if sy != null and sy.has(src):
-		var w = sy.stream(src, 0)
-		if w != null:
-			return w
-	return false
+	var ok: Array = []
+	for path: String in _paths(id):
+		if _take(path) != null:
+			ok.append(path)
+	_takes[id] = ok
+	return _take(ok[0]) if not ok.is_empty() else false
 
-func _synth_script():
-	if not _synth_checked:
-		_synth_checked = true
-		if ResourceLoader.exists(SYNTH_PATH):
-			_synth = load(SYNTH_PATH)
-	return _synth
+## One take's stream, loaded once: the threaded load from _ready (blocks only if a play beat it), else load().
+func _take(path: String) -> AudioStream:
+	var r = _cache.get(path)
+	if r == null:
+		r = false
+		if _pending.has(path):
+			_pending.erase(path)
+			var got = ResourceLoader.load_threaded_get(path)
+			if got is AudioStream:
+				r = got
+		if not (r is AudioStream) and ResourceLoader.exists(path):
+			var got2 = load(path)
+			if got2 is AudioStream:
+				r = got2
+		_cache[path] = r
+	return r if r is AudioStream else null
 
-## Would `id` make a sound now (known, has a stream, its group's bus not silent)? Callers skip their work when not.
+## The take a play uses: one of the id's files at random (this node's own _rng, never the global one), or its
+## only stream (one take, or a stream a test put in _streams).
+func _pick(id: String) -> AudioStream:
+	var st := stream(id)
+	var paths: Array = _takes.get(id, [])
+	if st == null or paths.size() < 2 or not is_same(_cache.get(paths[0]), st):
+		return st
+	var take := _take(paths[_rng.randi_range(0, paths.size() - 1)])
+	return take if take != null else st
+
+## Would `id` make a sound now (known, has a sound, its group's bus not silent)? Callers skip their work when
+## not. Never loads a file (has_sound), so the hooks can ask every poll.
 func can_play(id: String, group := "") -> bool:
 	if not enabled or not SOUNDS.has(id):
 		return false
-	return not group_silent(group if group != "" else String(SOUNDS[id].g)) and stream(id) != null
+	return not group_silent(group if group != "" else String(SOUNDS[id].g)) and has_sound(id)
 
-## Test hook: drop every cached stream (after PICKED / synth changes).
+## Test hook: drop every cached stream and take (the files' threaded loads are not redone).
 func clear_cache() -> void:
 	_streams.clear()
+	_takes.clear()
+	_cache.clear()
 
 ## A non-positional sound (UI, the hero's own). Returns true if it started.
 func play(id: String, group := "") -> bool:
@@ -252,8 +288,7 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 	var g := group if group != "" else String(info.g)
 	if group_silent(g):
 		return false
-	var st := stream(id)
-	if st == null:
+	if stream(id) == null:
 		return false
 	var now := Time.get_ticks_msec()
 	if now - int(_last_ms.get(id, -100000)) < MIN_GAP_MS:
@@ -293,7 +328,7 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 		free_p = _new_player(g, positional)
 		pool.append(free_p)
 	var p = free_p
-	p.stream = st
+	p.stream = _pick(id)
 	p.volume_db = float(info.get("db", 0.0)) + _rng.randf_range(-1.0, 0.0)
 	var spread := float(info.get("p", 0.0))
 	p.pitch_scale = 1.0 + (_rng.randf_range(-spread, spread) if spread > 0.0 else 0.0)

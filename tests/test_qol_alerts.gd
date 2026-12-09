@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane qol-alerts: done alerts (toast + synthesized chime on the UI bus, lane sfx), the Options rows (Sounds volume,
+## Lane qol-alerts: done alerts (toast + recorded chime on the UI bus, lane sfx-final), the Options rows (Sounds volume,
 ## alert switches, death waypoint) and their settings round-trip.
 
 const Settings = preload("res://ui/settings.gd")
@@ -7,25 +7,25 @@ const OptionsPanel = preload("res://ui/options_panel.gd")
 const Chimes = preload("res://game/audio/chimes.gd")
 const Alerts = preload("res://game/alerts.gd")
 
-func test_chimes_are_generated(t) -> void:
+func test_chimes_are_recorded(t) -> void:
 	var t0 := Time.get_ticks_usec()
 	for k: String in Chimes.KINDS:
 		Chimes._cache.erase(k)
-		var w: AudioStreamWAV = Chimes.stream(k)
-		t.check(w != null and w.data.size() > 4000, "%s chime empty" % k)
-		t.check(w.format == AudioStreamWAV.FORMAT_16_BITS and w.mix_rate == Chimes.RATE and not w.stereo
-				and w.loop_mode == AudioStreamWAV.LOOP_DISABLED, "%s chime format" % k)
-		var len_s := float(w.data.size()) / 2.0 / Chimes.RATE
-		t.check(len_s >= 0.4 and len_s <= 1.5, "%s chime %.2f s (short, soft)" % [k, len_s])
-		# soft: peak about -10 dBFS, not clipped; starts and ends at silence (no clicks)
-		var peak := 0
-		for i in range(0, w.data.size(), 2):
-			peak = maxi(peak, absi(w.data.decode_s16(i)))
-		t.check(peak > 8000 and peak < 12000, "%s chime peak %d" % [k, peak])
-		t.check(absi(w.data.decode_s16(0)) < 200 and absi(w.data.decode_s16(w.data.size() - 2)) < 200, "%s chime clicks" % k)
-		t.check(Chimes.stream(k) == w, "%s chime not cached" % k)
-	print("  chimes built in %d ms" % ((Time.get_ticks_usec() - t0) / 1000))
-	t.check(Chimes.stream("research").data != Chimes.stream("building").data, "kinds share one chime")
+		var path := Chimes.file_of(k)
+		t.check(path.begins_with("res://game/audio/sfx/alert_" + k) and path.ends_with(".ogg"), "%s chime file %s" % [k, path])
+		var s: AudioStream = Chimes.stream(k)
+		t.check(s is AudioStreamOggVorbis, "%s chime is not a recorded OGG (%s)" % [k, s])
+		if not s is AudioStreamOggVorbis:
+			continue
+		t.check(not s.loop, "%s chime loops" % k)
+		var len_s := s.get_length()
+		t.check(len_s >= 0.15 and len_s <= 3.0, "%s chime %.2f s (short)" % [k, len_s])
+		t.check(Chimes.is_cached(k) and Chimes.stream(k) == s, "%s chime not cached" % k)
+	print("  chimes loaded in %d ms" % ((Time.get_ticks_usec() - t0) / 1000))
+	var r: AudioStream = Chimes.stream("research")
+	var b: AudioStream = Chimes.stream("building")
+	t.check(r != null and b != null and r != b and r.resource_path != b.resource_path, "kinds share one chime")
+	t.check(Chimes.stream("no_such_kind") == b, "unknown kind does not fall back to the building chime")
 
 func test_settings_round_trip(t) -> void:
 	var st = Settings.new()

@@ -151,7 +151,7 @@ func scene_test_voice_caps(t) -> void:
 		if s.play("hit_flesh"):
 			n += 1
 	t.check(n == SfxScript.PER_ID_MAX, "per-id limit: %d" % n)
-	# a muted group plays nothing; a silent id (no pick, no synth) plays nothing
+	# a muted group plays nothing; a silent id (no sound file) plays nothing
 	var st = Settings.new()
 	st.set_muted("creatures", true)
 	st.apply_audio()
@@ -185,7 +185,7 @@ func scene_test_positional_culling(t) -> void:
 	world.free()
 
 ## Sounds are view-only: playing every id (flat, positional, break_fx's signal) leaves the sim hash exactly as
-## it was. (The global RNG is covered by the source scan below, so no test here seeds or reads it.)
+## it was. (The global RNG: the source scan below, and tests/test_sfx_files.gd's seeded check.)
 func scene_test_no_hash_change(t) -> void:
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
@@ -211,7 +211,7 @@ func scene_test_no_hash_change(t) -> void:
 ## No audio script calls the global random functions (randi, randf, seed, randomize...): every random pick goes
 ## through the script's own RandomNumberGenerator, so sound can never shift the global RNG. A source scan, so
 ## the test itself never touches the global RNG.
-const AUDIO_SCRIPTS := ["res://game/audio/sfx.gd", "res://game/audio/sfx_synth.gd",
+const AUDIO_SCRIPTS := ["res://game/audio/sfx.gd", "res://game/audio/chimes.gd",
 	"res://game/audio/sfx_events.gd", "res://game/audio/ambience.gd"]
 
 func test_audio_scripts_never_touch_global_rng(t) -> void:

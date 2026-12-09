@@ -13,7 +13,7 @@ extends Node
 ##    moves), cit_saw (a sawmill's output), cit_anvil (a smelter's / machine shop's output).
 ## Cost: one Timer at POLL_S (20 Hz), not per frame; a poll is a few int reads plus a walk of the creatures list
 ## (and the buildings at 2 Hz). A group whose bus is silent (muted / 0 / master off) is skipped whole, and an id
-## with no stream (no pick, no synth) is skipped before any work (Sfx.can_play).
+## with no sound file is skipped before any work (Sfx.can_play).
 
 const Defs = preload("res://sim/defs.gd")
 const T = Defs.Terrain
@@ -129,14 +129,14 @@ func poll() -> void:
 	if _any(s, CREATURE_IDS):
 		_creatures(s, sim)
 	else:
-		_cr_fresh = true                        # muted, or no creature sound picked yet: no walk at all
+		_cr_fresh = true                        # muted, or no creature sound file: no walk at all
 	if polls % CIT_EVERY == 0:
 		if _any(s, CIT_IDS):
 			_citizens(s, sim)
 		else:
 			_bd_fresh = true
 
-## Some id of the group can sound (bus not silent, a picked file or synth exists). Ids with nothing cost nothing.
+## Some id of the group can sound (bus not silent, a sound file exists). Ids with nothing cost nothing.
 static func _any(s: Node, ids: Array) -> bool:
 	for id: String in ids:
 		if s.can_play(id):

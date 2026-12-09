@@ -12,6 +12,7 @@ signal design_changed(id: String)
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const Settings = preload("res://ui/settings.gd")
+const SfxIndex = preload("res://game/audio/sfx_index.gd")
 ## Every artist credited (Owen 12-07); Solace is CC BY 4.0 and needs it. Full lines: game/audio/music/CREDITS.md.
 const MUSIC_CREDITS := "Music: Solace by Scott Buckley (CC BY 4.0) · Meadow Thoughts by écrivain · November Snow by The Cynic Project · Underwater Theme by Cleyton RX (CC0)"
 
@@ -35,6 +36,7 @@ var _music_dragging := false
 var sound_button: Button
 var sound_page: VBoxContainer
 var sound_back: Button
+var sound_credits: Label          # the Sound page's credits line (sound_credits_text(); hidden when there are none)
 var level_sliders := {}           # "master" / "music" / group -> HSlider
 var level_values := {}            # key -> Label
 var mute_checks := {}             # key -> CheckButton (pressed = sound on)
@@ -254,6 +256,42 @@ func _on_music_drag_end(_changed: bool) -> void:
 
 # ---- lane sfx: the Sound page ----
 const LEVEL_LABEL := {"master": "Master", "music": "Music"}
+## The sound-effects credits line is cut to this many characters (the Sound page fits the 720 px window): every
+## CC BY author always shows; CC0 names past the limit become "N more". Every file's full credit (title, link,
+## licence): game/audio/sfx/CREDITS.md.
+const SOUND_CREDITS_MAX := 360
+
+## The Sound page's credits line, built from the generated SfxIndex.CREDITS ([{author, license}], sorted), styled
+## like MUSIC_CREDITS: "Sounds: A, B (CC BY 4.0) · C, D (CC0) · titles and links: game/audio/sfx/CREDITS.md".
+static func sound_credits_text(credits: Array = SfxIndex.CREDITS) -> String:
+	var by := {}                                  # licence -> Array of author names, in CREDITS order
+	for c in credits:
+		var lic := String(c.get("license", ""))
+		if not by.has(lic):
+			by[lic] = []
+		(by[lic] as Array).append(String(c.get("author", "")))
+	if by.is_empty():
+		return ""
+	var lics: Array = by.keys()
+	lics.sort()                                   # "CC BY x" before "CC0": the credits the licence asks for first
+	var keep: int = (by.get("CC0", []) as Array).size()
+	var text := _sound_credits_line(by, lics, keep)
+	while text.length() > SOUND_CREDITS_MAX and keep > 1:
+		keep -= 1
+		text = _sound_credits_line(by, lics, keep)
+	return text
+
+## One credits line naming the first `keep` CC0 authors (the rest become "N more").
+static func _sound_credits_line(by: Dictionary, lics: Array, keep: int) -> String:
+	var parts := PackedStringArray()
+	for lic: String in lics:
+		var names := PackedStringArray(by[lic])
+		if lic == "CC0" and keep < names.size():
+			var more := names.size() - keep
+			names = names.slice(0, keep)
+			names.append("%d more" % more)
+		parts.append(", ".join(names) + " (" + lic + ")")
+	return "Sounds: " + " · ".join(parts) + " · titles and links: game/audio/sfx/CREDITS.md"
 
 func _build_sound_page(m: Control) -> void:
 	sound_page = VBoxContainer.new()
@@ -299,6 +337,15 @@ func _build_sound_page(m: Control) -> void:
 		sound_page.add_child(_row(String(LEVEL_LABEL.get(k, Settings.GROUP_LABEL.get(k, k))), h))
 	sfx_slider = level_sliders["ui"]
 	sfx_value = level_values["ui"]
+	sound_credits = Label.new()
+	sound_credits.name = "SoundCredits"
+	sound_credits.text = sound_credits_text()
+	sound_credits.visible = sound_credits.text != ""
+	sound_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sound_credits.custom_minimum_size = Vector2(464, 0)    # as MusicCredits: an autowrap label needs a width
+	sound_credits.add_theme_font_size_override("font_size", 13)
+	sound_credits.modulate = Color(1, 1, 1, 0.75)
+	sound_page.add_child(sound_credits)
 	sound_back = Button.new()
 	sound_back.name = "SoundBack"
 	sound_back.text = "Back"

@@ -1,6 +1,6 @@
 extends Node
 ## Done alerts (lane qol-alerts; DESIGN "Done alerts": "if a research thing finishes something should come up...
-## maybe even a sound too"). A toast (the HUD's) plus a soft chime (game/audio/chimes.gd, SFX bus) when:
+## maybe even a sound too"). A toast (the HUD's) plus a short recorded chime (game/audio/chimes.gd, UI bus) when:
 ##   research  a tech is researched
 ##   building  a construction site is finished
 ##   milestone a locked menu opens (town charter -> Economy, first civ met -> Trade, stage 5 -> Army) or the
@@ -48,7 +48,7 @@ var _trades := 0
 var _menu_open: Array[bool] = []
 var _pop_best := 0
 var _last_sound_ms := -1000000
-var _warm_task := -1                          # WorkerThreadPool task building the chimes
+var _warm_task := -1                          # WorkerThreadPool task loading the chimes
 
 func _exit_tree() -> void:
 	chimes_ready(true)
@@ -237,7 +237,7 @@ func _raise(items: Array) -> void:
 			break
 	play(kind)
 
-## Are the chimes built? wait = block until they are (exit, tests).
+## Are the chimes loaded? wait = block until they are (exit, tests).
 func chimes_ready(wait := false) -> bool:
 	if _warm_task < 0:
 		return true
@@ -256,9 +256,12 @@ func play(kind: String) -> bool:
 	if st != null and not st.group_audible("ui"):      # lane sfx: Interface group (master + its mute + volume)
 		return false
 	if not chimes_ready():
-		return false                          # still building (the first ~0.4 s after start): toast only
+		return false                          # still loading (the first moment after start): toast only
+	var chime: AudioStream = Chimes.stream(kind)
+	if chime == null:
+		return false                          # no file for it: toast only
 	_last_sound_ms = now
-	player.stream = Chimes.stream(kind)
+	player.stream = chime
 	player.play()
 	last_kind = kind
 	sounds += 1
