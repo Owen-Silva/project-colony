@@ -2485,6 +2485,9 @@ static func _build_highlands(s, seed: int) -> void:
 		b["sh"] = [bsz[v][0] + 2.0, bsz[v][1] * 0.45 + 1.0, 3.0, 0.0]
 		_add(s, w + "boulder%d" % v, b)
 	_build_hl_goat(s)
+	_build_hl_leopard(s)
+	for v in 4:
+		s.add(w + "wind%d" % v, _hl_wind(v, seed + 7300 + v), Vector2i.ZERO)
 
 static func _highlands_grounds() -> Dictionary:
 	return {
@@ -3045,6 +3048,216 @@ static func _hl_goat(f: int, walk: bool) -> Image:
 	Chars._layer_on(im, hn, c[0])
 	Chars._ink(im)
 	return im
+
+const HL_LEO_CELL := Vector2i(64, 30)
+const HL_LEO_ORIGIN := Vector2i(34, 27)
+
+static func _build_hl_leopard(s) -> void:
+	var g := "bio/highlands/snow_leopard/"
+	var walk: Array = []
+	var idle: Array = []
+	for f in 6:
+		walk.append(_hl_leopard(f, true))
+		idle.append(_hl_leopard(f, false))
+	s.add_anim(g + "walk", walk, 10.0, true, HL_LEO_ORIGIN)
+	s.add_anim(g + "idle", idle, 5.0, true, HL_LEO_ORIGIN)
+	var sh := Plants._shadow_sprite(14.0, 2.8, 1.0, 0.0)
+	s.add(g + "walk.shadow", sh["img"], sh["origin"])
+	s.add(g + "idle.shadow", sh["img"], sh["origin"])
+
+## Snow-leopard rosettes: broken dark rings with open centres on a jittered grid that moves with the body
+## (oy), only where the 5x5 around a ring is all coat; ring pixels drop two tones.
+static func _hl_rosettes(im: Image, ramp: Array, sd: int, oy: int, step: int) -> void:
+	var idx := {}
+	for i in ramp.size():
+		idx[(ramp[i] as Color).to_rgba32()] = i
+	var src := im.duplicate() as Image
+	var ring := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]
+	for gyi in range(-1, ceili(im.get_height() / float(step)) + 1):
+		for gxi in range(-1, ceili(im.get_width() / float(step)) + 1):
+			if Px.hash3(gxi, gyi, sd) % 4 == 0:
+				continue
+			var cx: int = gxi * step + (step >> 1) * (gyi & 1) + Px.hash3(gxi, gyi, sd + 1) % 3 - 1
+			var cy: int = gyi * step + oy + Px.hash3(gxi, gyi, sd + 2) % 2
+			var fits := true
+			for dy in range(-2, 3):
+				for dx in range(-2, 3):
+					if not Px.inside(src, cx + dx, cy + dy) or src.get_pixel(cx + dx, cy + dy).a < 0.5:
+						fits = false
+			if not fits:
+				continue
+			var gap: int = Px.hash3(cx, cy, sd + 3) % 8
+			for j in ring.size():
+				if j == gap:
+					continue
+				var p: Vector2i = Vector2i(cx, cy) + ring[j]
+				var key := src.get_pixel(p.x, p.y).to_rgba32()
+				if idx.has(key):
+					im.set_pixel(p.x, p.y, ramp[maxi(int(idx[key]) - 2, 0)])
+
+## Snow-leopard leg: thick, a hock kink on the hind legs, a broad pale paw, one spot.
+static func _hl_paw_leg(L: Image, x: int, top: int, bot: int, c: Array, far: bool, hind: bool) -> void:
+	var d := 1 if far else 2
+	if hind:
+		var hk := top + ((bot - top) >> 1)
+		Px.rect(L, x + 1, top, 3, hk - top, c[d])
+		Px.rect(L, x + 1, top, 1, hk - top, c[d + 1])
+		Px.rect(L, x, hk, 3, bot - hk, c[d])
+		Px.rect(L, x, hk, 1, bot - hk, c[d + 1])
+	else:
+		Px.rect(L, x, top, 3, bot - top, c[d])
+		Px.rect(L, x, top, 1, bot - top, c[d + 1])
+	Px.rect(L, x, bot, 4, 1, c[d] if far else c[d + 1])
+	Px.put(L, x + 3, bot, c[d - 1])
+	Px.put(L, x + 1, top + 2, c[d - 1])
+
+## Snow leopard facing right (64x30, origin (34, 27)): smoky grey, low-slung, rolling shoulder blades
+## above a level, lowered head (the stalk), a long thick tail trailing low and curling up at its dark tip,
+## rosettes on body and tail, pale belly and muzzle, pale green eyes. walk: 6 frames (GAIT_*), the head
+## counter-bobs so it stays level; idle: tail-tip twitch, ear flick, blink.
+static func _hl_leopard(f: int, walk: bool) -> Image:
+	var c: Array = HIGH_LEO
+	var W := HL_LEO_CELL.x
+	var H := HL_LEO_CELL.y
+	var by: int = GAIT_BOB[f] if walk else 0
+	var im := Px.img(W, H)
+	# tail: a cubic path, tube-shaded per pixel, rosette bands, dark tip
+	var tl := Px.img(W, H)
+	var tw: float = ([0.0, 0.5, 1.0, 1.0, 0.5, 0.0] if walk else [0.0, 0.0, 1.0, 2.0, 1.0, 0.0])[f]
+	var p0 := Vector2(20.0, 15.0 + by)
+	var p1 := Vector2(12.0, 23.5 + by)
+	var p2 := Vector2(4.5, 24.0)
+	var p3 := Vector2(2.5 + tw * 0.5, 19.5 - tw)
+	var pts: Array = []
+	for i in 25:
+		var t := i / 24.0
+		var q: Vector2 = p0 * pow(1.0 - t, 3) + p1 * (3.0 * pow(1.0 - t, 2) * t) + p2 * (3.0 * (1.0 - t) * t * t) \
+			+ p3 * pow(t, 3)
+		pts.append(q)
+		Px.ellipse(tl, q.x, q.y, 2.4 + 0.5 * t, 2.2 + 0.4 * t, c[2])
+	var tsrc := tl.duplicate() as Image
+	var tu := tsrc.get_used_rect()
+	for y in range(tu.position.y, tu.end.y):
+		for x in range(tu.position.x, tu.end.x):
+			if tsrc.get_pixel(x, y).a < 0.5:
+				continue
+			var pp := Vector2(x + 0.5, y + 0.5)
+			var bi := 0
+			var bd := 1e9
+			for i in pts.size():
+				var dd := pp.distance_squared_to(pts[i])
+				if dd < bd:
+					bd = dd
+					bi = i
+			var o: Vector2 = (pp - (pts[bi] as Vector2)) / (2.4 + 0.5 * bi / 24.0)
+			var k := clampi(2 + roundi(-(o.x * 0.5 + o.y * 0.9) * 1.3), 1, 4)
+			if bi >= 21:
+				k = 0 if k <= 2 else 1
+			elif bi in [5, 10, 14, 18]:
+				k = maxi(k - 2, 0) if o.length() > 0.45 else maxi(k - 1, 0)
+			tl.set_pixel(x, y, c[k])
+	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
+	var far := Px.img(W, H)
+	var near := Px.img(W, H)
+	var lx := [22, 37, 24, 39]
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = GAIT_ADX[f] if pa else GAIT_BDX[f]
+			lift = GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]
+		_hl_paw_leg(far if i < 2 else near, lx[i] + dx, 19 + by, 27 - lift, c, i < 2, i % 2 == 0)
+	# body: long and low; the shoulder blades roll with the gait
+	var b := Px.img(W, H)
+	Px.ellipse(b, 24.5, 17.2 + by, 5.6, 4.8, c[2])
+	Px.ellipse(b, 32.0, 18.4 + by, 9.0, 3.8, c[2])
+	Px.ellipse(b, 39.5, 17.4 + by, 5.0, 4.8, c[2])
+	var sl: int = [0, 0, -1, -1, 0, 0][f] if walk else 0
+	var sx: float = GAIT_ADX[f] * 0.5 if walk else 0.0
+	Px.ellipse(b, 38.5 + sx, 13.6 + by + sl, 3.2, 2.0, c[2])
+	Chars._shade_blob(b, 32.0, 13.5 + by, 14.0, 7.5, c, 1, 3, 0.4)
+	var src := b.duplicate() as Image
+	var ur := src.get_used_rect()
+	for x in range(ur.position.x, ur.end.x):
+		var bot := -1
+		for y in range(ur.end.y - 1, ur.position.y - 1, -1):
+			if src.get_pixel(x, y).a > 0.5:
+				bot = y
+				break
+		if bot >= 0 and x >= 22 and x <= 43:
+			b.set_pixel(x, bot - 1, c[4] if x > 30 else c[3])
+			b.set_pixel(x, bot, c[3] if x > 30 else c[2])
+	_hl_rosettes(b, c, 41, by, 5)
+	# head and neck, held low and level
+	var h := Px.img(W, H)
+	var hy := 16.0 + (0 if walk else by)
+	var iy := roundi(hy)
+	Px.poly(h, PackedVector2Array([Vector2(37.0, 14.5 + by), Vector2(43.0, hy - 2.5), Vector2(46.0, hy + 2.5),
+		Vector2(41.0, 21.0 + by)]), c[2])
+	Px.ellipse(h, 46.6, hy, 3.4, 2.9, c[2])
+	Px.ellipse(h, 49.8, hy + 1.2, 2.3, 1.8, c[2])
+	Chars._shade_blob(h, 46.0, hy - 1.5, 7.0, 5.5, c, 1, 3, 0.45)
+	var hs := h.duplicate() as Image
+	for y in range(iy, mini(iy + 8, H)):
+		for x in range(40, 54):
+			if hs.get_pixel(x, y).a < 0.5:
+				continue
+			if x >= 49 or (y >= iy + 2 and hs.get_pixel(x, y + 1).a < 0.5):
+				h.set_pixel(x, y, c[4] if y < iy + 2 else c[3])   # pale muzzle, chin, throat
+	for e in [[44, -2], [46, -3], [43, 0], [45, 1], [41, -1]]:
+		Px.put(h, e[0], iy + e[1], c[1])                        # head spots
+	# ears: small and rounded (idle frame 4 flattens the near ear)
+	var fl := 1 if (not walk and f == 4) else 0
+	Px.ellipse(h, 48.4, hy - 3.0, 1.2, 1.1, c[1])
+	Px.ellipse(h, 45.2, hy - 3.3 + fl, 1.5, 1.3, c[2])
+	Px.put(h, 44, iy - 4 + fl, c[3])
+	Px.put(h, 45, iy - 3 + fl, c[0])
+	# eye (pale green, blinks on idle frame 5), nose, mouth
+	var blink := not walk and f == 5
+	Px.put(h, 48, iy - 1, c[1] if blink else HIGH_LEO_EYE[1])
+	Px.put(h, 49, iy - 1, c[1] if blink else P.INK)
+	Px.put(h, 48, iy, c[2] if blink else HIGH_LEO_EYE[0])
+	Px.put(h, 51, iy, P.INK_SOFT)
+	Px.rect(h, 49, iy + 2, 2, 1, P.INK_SOFT)
+	Chars._layer_on(im, tl, c[0])
+	Chars._layer_on(im, far, c[0])
+	Chars._layer_on(im, b, c[0])
+	Chars._layer_on(im, near, c[0])
+	Chars._layer_on(im, h, c[0])
+	Chars._ink(im)
+	return im
+
+## Wind: unlit stepped-alpha streaks and mist wisps (origin (0, 0)) for the panel's "over" layer.
+## 0-1 gust streaks (a long line and a short echo line under it), 2-3 mist wisps trailing a streak.
+static func _hl_wind(v: int, sd: int) -> Image:
+	var tiers := [0.14, 0.24, 0.34]
+	var w: int = [48, 30, 64, 40][v]
+	var h: int = [6, 5, 14, 10][v]
+	var c := Px.img(w, h)
+	if v < 2:
+		for x in w:
+			var u := (x + 0.5) / w
+			var k := 2 if (u > 0.3 and u < 0.75) else (1 if (u > 0.12 and u < 0.9) else 0)
+			var y := roundi(1.0 + 1.5 * sin(u * PI) * (1.0 if v == 0 else 0.6))
+			c.set_pixel(x, h - 1 - y, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[k]))
+			if u > 0.45 and u < 0.85:
+				c.set_pixel(x, h - 1 - y + 2 if h - 1 - y + 2 < h else h - 1, Color(SNOW[3].r, SNOW[3].g, SNOW[3].b, tiers[0]))
+		return c
+	for x in w:
+		var u := (x + 0.5) / w * 2.0 - 1.0
+		var env := clampf(1.0 - pow(absf(u), 3.0), 0.0, 1.0)
+		var lump := Px.noise(x, 0, sd, 8.0) * 0.6 + Px.noise(x, 3, sd + 1, 4.0) * 0.4
+		var th := env * (h - 4) * (0.35 + 0.6 * lump) * (1.0 - 0.5 * maxf(u, 0.0))
+		var bot := h - 3
+		var top := roundi(bot - th)
+		for y in range(top, bot + 1):
+			var depth := (y - top) / maxf(th, 1.0)
+			var k := 0 if (depth < 0.3 or th < 3.0) else (1 if (depth < 0.65 or th < 6.0) else 2)
+			c.set_pixel(x, y, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[k]))
+		if u > -0.2:
+			c.set_pixel(x, h - 1, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[1] if u < 0.6 else tiers[0]))
+	return c
 
 ## The highlands panel (id "highlands"). {} = skipped.
 static func _highlands_panel() -> Dictionary:
