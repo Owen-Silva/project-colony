@@ -154,7 +154,7 @@ Reserved for phase 2 (plan 6), not built in phase 1: `sleep_ready {on}` (player)
   {"pid": 0, "name", "civ", "color", "joined", "present"},                      // identity only
   {"pid": 1, "name", "civ", "color", "joined", "present",
    "hero": [x, y], "prev", "move", "gait", "hero_gather", "hero_work", "hero_health", "attack", "game_over", "pack",
-   "colony", "ground", "explore", "orders", "families", "trade", "citizens"?},  // same key names as the top level
+   "colony", "ground", "explore", "orders", "families", "trade", "citizens"},   // same key names as the top level
   ...
 ]
 ```
@@ -289,3 +289,8 @@ run; the scope test. Full suite: 0 failed, 0 script errors.
     Each colony reads the world's change log through its own `_chg` (the same Array as `world.chg`, trimmed in
     place, never reassigned) and `_chg_base` (set with `world.chg_base` on every colony by `_set_chg_base`;
     `sync_chg()` at colony `_init` and in `Sim._wire_others`).
+12. (merge of main 2933164, cit-bal) **"citizens" is always written, per player.** A colony without citizens saves
+    `CitHost.OFF_SAVE` (`{"off": 1}`); with them, its state. Every player (top level and each `"players"` entry) loads
+    through `CitHost.on_load(sim, saved)` as the acting player: state = attach, the off marker = stays off, no key =
+    an old save, adopted only when `HostColony.adopt_old_saves` (the game) and not sandbox/chartered. A one-player
+    save is byte-equal to main's.

@@ -184,7 +184,8 @@ func test_citizens_integ_flag_off_is_the_old_game(t) -> void:
 	for b in s.colony.buildings:
 		keys = keys or b.has("own")
 	t.check(not keys, "no citizens keys on agents or buildings")
-	t.check(not s.to_dict().has("citizens"), "no citizens save key")
+	var ck = s.to_dict().get("citizens")   # lane cit-bal: only the off marker (absent = an old save, adopted at load)
+	t.check(typeof(ck) == TYPE_DICTIONARY and ck.size() == 1 and ck.has("off"), "citizens save key is the off marker: %s" % str(ck))
 
 ## Save and load with citizens on: same state hash, and the loaded game keeps running identically.
 func test_citizens_integ_save_round_trip(t) -> void:

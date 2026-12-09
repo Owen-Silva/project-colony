@@ -71,6 +71,8 @@ var _type_buttons: Array = []
 var _start_buttons: Array = []
 var _sandbox_box: VBoxContainer
 var _instant_btn: Button
+var _citizens_box: HBoxContainer   # lane cit-bal: the citizens toggle (survival worlds; bound to prefs.citizens)
+var _citizens_btn: Button
 var _type_label: Label
 const WORLD_TYPES := ["survival", "sandbox"]
 const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
@@ -490,6 +492,17 @@ func _page_create() -> Control:
 	_mark_selected_style(_instant_btn)
 	_instant_btn.toggled.connect(func(on: bool): set_instant_build(on))
 	irow.add_child(_instant_btn)
+	_citizens_box = _field_row(v, "Citizens")      # lane cit-bal: the saved setting /citizens on|off also sets
+	_citizens_box.name = "CitizensRow"
+	_citizens_btn = Button.new()
+	_citizens_btn.name = "Citizens"
+	_citizens_btn.theme_type_variation = &"GameButton"
+	_citizens_btn.toggle_mode = true
+	_citizens_btn.custom_minimum_size = Vector2(0, 40)
+	_citizens_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mark_selected_style(_citizens_btn)
+	_citizens_btn.toggled.connect(func(on: bool): set_citizens(on))
+	_citizens_box.add_child(_citizens_btn)
 	set_world_type("survival")
 	var srow := _field_row(v, "Seed")
 	_seed_edit = LineEdit.new()
@@ -565,13 +578,33 @@ func set_world_type(t: String) -> void:
 		_type_buttons[j].set_pressed_no_signal(WORLD_TYPES[j] == world_type)
 	_type_label.text = TYPE_TEXT[world_type]
 	_sandbox_box.visible = world_type == "sandbox"
+	_citizens_box.visible = world_type != "sandbox"   # a sandbox world keeps the old colony
 	set_sandbox_start(sandbox_start)
 	set_instant_build(instant_build)
+	_show_citizens()
 
 func set_sandbox_start(st: String) -> void:
 	sandbox_start = st if SANDBOX_STARTS.has(st) else "town"
 	for j in _start_buttons.size():
 		_start_buttons[j].set_pressed_no_signal(SANDBOX_STARTS[j] == sandbox_start)
+
+## Lane cit-bal: new survival worlds land with self-running citizens (on) or the old colony (off). Saved at once in
+## the ui prefs (game/citizens_new_worlds, default on), the same setting /citizens on|off writes.
+func set_citizens(on: bool) -> void:
+	if prefs != null:
+		prefs.citizens = on
+		prefs.save_cfg()
+	_show_citizens()
+
+func citizens_on() -> bool:
+	return prefs == null or bool(prefs.citizens)
+
+func _show_citizens() -> void:
+	if _citizens_btn == null:
+		return
+	var on := citizens_on()
+	_citizens_btn.set_pressed_no_signal(on)
+	_citizens_btn.text = "Self-running citizens: On" if on else "Self-running citizens: Off"
 
 func set_instant_build(on: bool) -> void:
 	instant_build = on

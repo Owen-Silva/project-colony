@@ -41,6 +41,7 @@ func _new_world(m, citizens: bool, sandbox := false) -> String:
 		meta["instant_build"] = true
 		m.world_store.save_meta(meta)
 	Sim.citizens_new_worlds = citizens
+	m.prefs.citizens = citizens   # lane cit-bal: main's Create New World reads the saved setting (/citizens on|off)
 	m._on_new_world(String(meta.id))
 	Sim.citizens_new_worlds = false
 	return String(meta.id)

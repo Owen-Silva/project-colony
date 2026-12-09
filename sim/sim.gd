@@ -1854,7 +1854,7 @@ func to_dict() -> Dictionary:
 		"families": pd["families"],   # lane families (optional key)
 		"trade": pd["trade"],   # lane trade (optional key; absent = nothing met yet)
 	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {}) \
-		.merged({"citizens": pd["citizens"]} if pd.has("citizens") else {})   # stage 5, citizens: optional keys
+		.merged({"citizens": pd["citizens"]})   # stage 5, citizens (off = marker; lane cit-bal)
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
@@ -1884,8 +1884,7 @@ func _player_dict(p) -> Dictionary:
 		"families": p.families.to_save() if p.families != null else null,
 		"trade": p.trade.to_save() if p.trade != null else null,
 	}
-	if c.cit_host != null:
-		d["citizens"] = c.cit_host.to_save()
+	d["citizens"] = c.cit_host.to_save() if c.cit_host != null else CitHost.OFF_SAVE   # off = marker (lane cit-bal)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1965,8 +1964,7 @@ func from_dict(d: Dictionary) -> void:
 	colony.civs = civs
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
-	if typeof(d.get("citizens")) == TYPE_DICTIONARY:   # citizens (lane cit1): optional key, absent = off
-		CitHost.new().pre(self).attach(d["citizens"])
+	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
 		_load_players(d["players"])
 
@@ -2044,8 +2042,7 @@ func _load_player(e: Dictionary) -> void:
 	colony.civs = civs
 	families = Families.new().setup(self, e.get("families"))
 	trade = Trade.new().setup(self, e.get("trade"))
-	if typeof(e.get("citizens")) == TYPE_DICTIONARY:
-		CitHost.new().pre(self).attach(e["citizens"])
+	CitHost.on_load(self, e.get("citizens"))   # as player 0 (lane cit-bal): saved, the off marker, or none = adopted
 
 ## A saved pack: known resources with a positive count.
 static func _load_pack(pk) -> Dictionary:

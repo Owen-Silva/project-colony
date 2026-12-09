@@ -34,6 +34,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-bal: the game adopts old saves
 const CitUi = preload("res://ui/cit_ui.gd")   # lane cit-ui: Government + People screens (citizens on only)
 const LandingLaws = preload("res://ui/landing_laws.gd")   # lane landing-laws: the first laws of a new citizens world
 const Contract = preload("res://ui/contract.gd")
@@ -181,6 +182,7 @@ func _ready() -> void:
 	settings.apply()
 	prefs = UiPrefs.new()
 	prefs.load_cfg()
+	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
 	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
 	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "":
@@ -503,6 +505,10 @@ func step_zoom(zoom_in: bool) -> void:
 	_set_zoom(ZOOM_PRESETS[i])
 
 # --- Frame ----------------------------------------------------------------------
+
+## Lane cit-bal: a freed game (tests) leaves old-save adoption at the sim's default (off).
+func _exit_tree() -> void:
+	HostColony.adopt_old_saves = false
 
 func _process(delta: float) -> void:
 	_now += delta
@@ -885,6 +891,9 @@ func change_speed(d: int) -> void:
 	sim.enqueue(Commands.set_speed(sim.tick, clampi(s + d, 1, 3)))
 
 func _enqueue_ui_command(cmd: Dictionary) -> void:
+	if String(cmd.get("type", "")) == "cheat" and String(cmd.get("name", "")) == "citizens" and prefs != null:
+		prefs.citizens = String(cmd.get("args", ["on"])[0]) == "on"   # lane cit-bal: /citizens on|off is the saved setting
+		prefs.save_cfg()
 	sim.enqueue(cmd)
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
@@ -1131,10 +1140,15 @@ func load_game(path: String) -> bool:
 	hud.toast("Loaded")
 	return true
 
-## New game: the difficulty goes in as a command at tick 0.
-func start_new_game(seed: int, difficulty: int) -> void:
+## New game: the difficulty goes in as a command at tick 0. citizens (lane cit-bal): 1 = self-running citizens,
+## 0 = the old colony, -1 = whatever Sim.citizens_new_worlds says (tools and tests); the static is restored after.
+func start_new_game(seed: int, difficulty: int, citizens: int = -1) -> void:
+	var was: bool = Sim.citizens_new_worlds
+	if citizens >= 0:
+		Sim.citizens_new_worlds = citizens == 1
 	var s = Sim.new()
 	s.new_game(seed & 0x7fffffff)
+	Sim.citizens_new_worlds = was
 	s.enqueue(Commands.set_difficulty(0, difficulty))
 	_attach(s)
 	hud_survival.show_help()
@@ -1146,7 +1160,8 @@ func _on_new_world(id: String) -> void:
 	if meta.is_empty():
 		hud.toast("World not found")
 		return
-	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)))
+	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
+	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if prefs.citizens else 0)
 	if String(meta.get("world_type", "")) == "sandbox":   # lane sandbox: rules on (+ the developed town) at creation
 		var t0 := Time.get_ticks_usec()
 		preload("res://sim/sandbox.gd").setup_new(sim, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))

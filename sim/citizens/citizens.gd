@@ -80,6 +80,36 @@ func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> vo
 		from_save(saved)
 	_rebuild_index()
 
+## Lane cit-bal: an old world switches to citizens at load (host_colony.adopt, plan section 6 "Old saves"). groups =
+## one Array of agent ids per household, homes[i] = its home building (0 = none; it becomes theirs), crew = agents who
+## keep their public jobs as the works crew (ascending), crew_slots = the crew places, stock = the colony's stock
+## (all public). Laws stay the defaults (Balanced). Deterministic: everything in the given (ascending) order.
+func adopt(tick: int, groups: Array, homes: PackedInt32Array, crew: PackedInt32Array, crew_slots: int, stock: PackedInt64Array) -> void:
+	_tick = tick
+	for r in mini(RES, stock.size()):
+		pub[r] = stock[r]
+	var people := 0
+	var housed := 0
+	for i in groups.size():
+		var hid: int = hh.create(tick)
+		_grow_owned()
+		for aid in groups[i]:
+			_join(int(aid), hid)
+			people += 1
+		if homes[i] > 0:
+			_set_owner(homes[i], hid)
+			hh.home[hid] = homes[i]
+			for aid in groups[i]:
+				host.cit_set_home(int(aid), homes[i])
+			housed += 1
+		_queue(hid)
+	gov.crew_slots = crew_slots
+	for aid in crew:
+		set_job(aid, DC.Job.CREW, 0)
+	_rebuild_index()
+	log_line("The families take over: %d families (%d in their own homes), %d people, a works crew of %d" % [
+		groups.size(), housed, people, crew.size()])
+
 ## The landing party: one household per group of agent ids (the host spawned them; supplies are deposited by the host).
 func form_landing(groups: Array) -> void:
 	var people := 0

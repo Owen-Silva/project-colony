@@ -39,7 +39,8 @@ const KEEP := 4                     # candidates kept for the full check
 const WARM_PARTS := 3               # host.cit_warm parts before a full check (lane cit-perf)
 const NEG := -(1 << 40)             # "rejected" score
 const MAX_ANCHORS := 8              # homes: the centre plus up to 7 existing homes
-const FARM_RING := 20               # farm: rings round home (plan: soil within ~20 tiles)
+const FARM_RING := 28               # farm: rings round home (plan: soil within ~20 tiles; cit-bal 20 -> 28: Easy s10's
+                                    # 8 families found no free soil within 20 tiles 34-44 times in the hour)
 const GATHER_RING := 10             # gatherers: rings round the densest cell's centre
 const PATCH_CELL := 8
 const PATCH_SIDE := 2 * DefsCit.PLAN_PATCH_RADIUS / PATCH_CELL    # 6 cells a side
@@ -437,7 +438,7 @@ func _confirm(tick: int) -> void:
 		return
 	_ci += 1
 	if _ci >= _best_n:
-		_finish(false, 0, 0, 0, "no room for a %s near home" % _kind)
+		_finish(false, 0, 0, 0, "no room for a %s near home (%s)" % [_kind, err])
 
 func _finish(ok: bool, x: int, y: int, score: int, reason: String) -> void:
 	_results[_hid] = {"ok": ok, "kind": _kind, "x": Defs.wrap_x(x), "y": y, "score": score, "reason": reason}

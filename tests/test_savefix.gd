@@ -184,6 +184,7 @@ func scene_test_savefix_quit_then_play_selected(t) -> void:
 	if DirAccess.dir_exists_absolute(SCENE_ROOT):
 		WorldStore._remove_tree(SCENE_ROOT)
 	t.root.add_child(m)
+	m.prefs.citizens = false   # lane cit-bal: QA C2-1 is the old colony (orders to colonists); not saved, setting untouched
 	# QA run 2's state: a killed run left a same-named world with only its tick-0 creation save.
 	var old: Dictionary = m.world_store.create_world("Savefix s7", 7, Defs.Difficulty.CHILL, "")
 	var s0 = Sim.new()
