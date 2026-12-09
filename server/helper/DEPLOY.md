@@ -37,6 +37,13 @@ The player endpoints (`/v1/*`) stay outside Access: only `/review` is locked.
 
 ## 2. What the lead runs (from `server/helper/`)
 
+First, from the repo root on the commit players actually have (the released game, not unreleased work), make
+sure the guide matches it: `<godot console exe> --headless --path . -s tools/gen_helper_guide.gd` and commit
+any change (`tests/test_helper_guide.gd` fails while it is stale). Redeploy after each game release.
+
+The SDK (1.18.0) sends the key as `Authorization: Bearer` with `anthropic-version: 2026-10-21`; that is the
+documented form for API keys on that version, so the Console key works as-is.
+
 ```sh
 npm ci
 npx wrangler login                                # Owen's Cloudflare account, in the browser

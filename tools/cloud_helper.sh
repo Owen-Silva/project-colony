@@ -21,5 +21,5 @@ for r in 1280x720 1920x1080; do
 done
 if [ -f server/helper/package.json ]; then
 	echo "worker tests:"
-	(cd server/helper && npm ci --no-audit --no-fund >/dev/null 2>&1 && npm test 2>&1 | grep -E "^# (tests|pass|fail)|^not ok" | head -20)
+	(cd server/helper && npm ci --no-audit --no-fund >/dev/null 2>&1 && npm test 2>&1 | grep -E "(tests|pass|fail) [0-9]+$|^not ok|✖" | head -20)
 fi
