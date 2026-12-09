@@ -327,7 +327,11 @@ func _cpu200_buildings(host, cit) -> int:
 
 # --- real Sim profile (lane cit-perf) ------------------------------------------------------------------------------
 
-const PCOLS := ["step", "cmds", "cre_ref", "hero", "clock", "creat", "col+cit", "rest", "cit", "think", "place", "col"]
+const PCOLS := ["step", "cmds", "cre_ref", "hero", "clock", "creat", "col+cit", "rest", "cit", "think", "place", "col",
+	"c_1s", "c_s3", "c_agents", "paths", "path_us", "orc_us", "th_room", "th_reach", "th_cands", "full", "f_encl",
+	"f_cut", "f_gath", "f_field", "f_colpe", "land"]
+const Pathfind = preload("res://sim/pathfind.gd")
+const ColonyScript = preload("res://sim/colony.gd")
 
 func _seed_list(v: String) -> Array:
 	var out: Array = []
@@ -346,6 +350,7 @@ func _real() -> void:
 	var minutes: int = opt.minutes if opt.minutes > 0 else 30
 	var on: bool = int(opt.cit) == 1
 	SimScript.prof_on = true
+	ColonyScript.prof_on = true
 	HostColony.prof_on = true
 	HostColony.prof_clock = Callable(Time, "get_ticks_usec")
 	for sd in _seed_list(String(opt.seeds)):
@@ -376,6 +381,9 @@ func _real() -> void:
 				pl0 = int(cit.planner.pending())
 				sp0 = cit._siting.size()
 			HostColony.prof.fill(0)
+			var pc0: int = Pathfind.calls
+			var pu0: int = Pathfind.usec_total
+			var po0: int = Pathfind.oracle_usec
 			var t0 := Time.get_ticks_usec()
 			s.step()
 			var dt := Time.get_ticks_usec() - t0
@@ -387,6 +395,15 @@ func _real() -> void:
 			rows[o + 9] = HostColony.prof[1]
 			rows[o + 10] = HostColony.prof[2]
 			rows[o + 11] = SimScript.prof[5] - HostColony.prof[0]
+			rows[o + 12] = ColonyScript.prof[0]
+			rows[o + 13] = ColonyScript.prof[1]
+			rows[o + 14] = ColonyScript.prof[2]
+			rows[o + 15] = Pathfind.calls - pc0
+			rows[o + 16] = Pathfind.usec_total - pu0
+			rows[o + 17] = Pathfind.oracle_usec - po0
+			for k in 9:
+				rows[o + 18 + k] = HostColony.prof[5 + k]
+			rows[o + 27] = HostColony.prof[3]
 			cit = s.colony.cit
 			if cit != null:
 				var rv1: int = int(cit._stats.get("reviews", 0)) + int(cit._stats.get("event_reviews", 0))
@@ -405,17 +422,18 @@ func _real() -> void:
 			col.sort()
 			print("CITPROF seed=%d col=%-7s mean_us=%.1f p99_us=%d p999_us=%d worst_us=%d" % [int(sd), PCOLS[k],
 				float(sum) / maxi(1, i), col[mini(i - 1, i * 99 / 100)], col[mini(i - 1, i * 999 / 1000)], col[i - 1]])
-		for by in [6, 0]:
+		for by in [0, 6, 8, 11]:          # step, col+cit, cit, col (column index)
 			var order: Array = []
 			for j in i:
-				order.append([rows[j * nc + 1 + by] if by == 6 else rows[j * nc], j])
+				order.append([rows[j * nc + by], j])
 			order.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
 			for q in mini(int(opt.top), order.size()):
 				var j: int = order[q][1]
 				var parts := PackedStringArray()
 				for k in nc:
-					parts.append("%s=%d" % [PCOLS[k], rows[j * nc + k]])
-				print("CITPROF seed=%d top_%s tick=%d %s %s" % [int(sd), "colcit" if by == 6 else "step", j + 1,
-					" ".join(parts), notes[j]])
+					if rows[j * nc + k] != 0:
+						parts.append("%s=%d" % [PCOLS[k], rows[j * nc + k]])
+				print("CITPROF seed=%d top_%s tick=%d %s %s" % [int(sd), PCOLS[by], j + 1, " ".join(parts), notes[j]])
 	HostColony.prof_on = false
+	ColonyScript.prof_on = false
 	SimScript.prof_on = false

@@ -18,11 +18,11 @@ for r in $(seq 1 "$STUB_REPS"); do
 	echo "== stub rep $r"
 	grep -E "SCRIPT ERROR|CITSIM (cpu|worst|bench|result|replay|hash)" cit_prof/stub$r.log | cut -c1-300
 done
-$G --headless --path . -s tools/citizens_sim.gd -- --fixture=real --seeds="$SEEDS" --minutes="$MIN" --cit=1 --top=10 >cit_prof/on.log 2>&1
+$G --headless --path . -s tools/citizens_sim.gd -- --fixture=real --seeds="$SEEDS" --minutes="$MIN" --cit=1 --top=${TOP:-8} >cit_prof/on.log 2>&1
 echo "== real, citizens on"
 grep -E "SCRIPT ERROR|^CITPROF" cit_prof/on.log | cut -c1-420
 if [ "$OFF" = "1" ]; then
-	$G --headless --path . -s tools/citizens_sim.gd -- --fixture=real --seeds="$SEEDS" --minutes="$MIN" --cit=0 --top=4 >cit_prof/off.log 2>&1
+	$G --headless --path . -s tools/citizens_sim.gd -- --fixture=real --seeds="$SEEDS" --minutes="$MIN" --cit=0 --top=3 >cit_prof/off.log 2>&1
 	echo "== real, citizens off"
 	grep -E "SCRIPT ERROR|^CITPROF" cit_prof/off.log | cut -c1-420
 fi
