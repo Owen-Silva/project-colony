@@ -119,7 +119,9 @@ static func petitions_answerable(sim) -> bool:
 ## A citizens constant by name, or `fallback` when this build's defs_cit.gd does not have it (screens keep working
 ## before the sim lane that adds it is merged).
 static func dc(name: String, fallback):
-	return DC.get_script_constant_map().get(name, fallback)
+	# Untyped and loaded: the analyzer rejects DC.get_script_constant_map() ("non-static function on the class").
+	var scr = load("res://sim/citizens/defs_cit.gd")
+	return scr.get_script_constant_map().get(name, fallback)
 
 ## True when the sim runs public bounties (`cit_bounty` post / cancel, c.bounty_rows()).
 static func bounties_on(sim) -> bool:
