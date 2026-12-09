@@ -67,6 +67,10 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 	var fam_wait := {}               # later households: hid -> [founded tick, housed tick or -1]
 	var ledger_bad := ""
 	var pop_min := 1 << 30
+	var last_home := {}              # hid -> [building id, beds] of the last finished home it was seen living in
+	var grew := {}                   # hids that moved into a finished home with more beds than their last one
+	var moves := 0                   # times a family's finished home changed to another finished home
+	var site_seen := {}              # unfinished building id -> first sampled tick (age of open sites, SAMPLE-tick grain)
 	var i := 0
 	while s.tick < end:
 		var t0 := Time.get_ticks_usec()
@@ -100,6 +104,9 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 			if h > 0:
 				hn += 1
 		hmax = maxi(hmax, hn)
+		for sb in c.buildings:
+			if not sb.done and not site_seen.has(int(sb.id)):
+				site_seen[int(sb.id)] = s.tick
 		if c.cit == null:
 			continue
 		var hh = c.cit.hh
@@ -109,6 +116,15 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 			var home := int(hh.home[hid])
 			var b = c.building(home) if home > 0 else null
 			var in_home: bool = b != null and b.done
+			if in_home:
+				var lh: Array = last_home.get(hid, [0, 0])
+				if int(lh[0]) != home:
+					var nb: int = int(Defs.bdef(b.kind).get("beds", 0))
+					if int(lh[0]) > 0:
+						moves += 1
+						if nb > int(lh[1]):
+							grew[hid] = true
+					last_home[hid] = [home, nb]
 			if landing_hids.has(hid):
 				if in_home and not housed_at.has(hid):
 					housed_at[hid] = s.tick
@@ -145,8 +161,13 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 	var homes := 0
 	var fam_farms := 0
 	var pub_built := 0
+	var pub_open := 0                # public construction sites still unfinished at the end, and the oldest one's age
+	var pub_oldest := 0
 	for b in c.buildings:
 		if not b.done:
+			if int(b.get("own", 0)) == 0:
+				pub_open += 1
+				pub_oldest = maxi(pub_oldest, end - int(site_seen.get(int(b.id), end)))
 			continue
 		if int(b.get("own", 0)) > 0:
 			if DC.is_home(b.kind):
@@ -167,7 +188,8 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 		"pop_min": pop_min, "deaths": deaths, "miss": miss, "hmax": hmax, "hungry_end": hungry_end, "food": food,
 		"housed": housed, "fams": c.cit.household_ids().size() if c.cit != null else 0, "fam_wait": wait_max,
 		"fam_open": wait_open, "homes": homes, "fam_food": fam_farms, "pub_built": pub_built,
-		"births": int(st.get("births", 0)), "arrivals": int(st.get("arrivals", 0)), "ledger": ledger_bad,
+		"births": int(st.get("births", 0)), "arrivals": int(st.get("arrivals", 0)), "grew": grew.size(), "moves": moves,
+		"pub_open": pub_open, "pub_oldest": pub_oldest, "ledger": ledger_bad,
 		"hash": s.state_hash()}
 	for w in [["land", 0, TICKS_MIN], ["m30", 29 * TICKS_MIN, 31 * TICKS_MIN], ["m60", end - TICKS_MIN, end]]:
 		var lo: int = clampi(int(w[1]), 0, end)
