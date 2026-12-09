@@ -2433,17 +2433,968 @@ static func _swamp_ramps() -> Dictionary:
 # BAMBOO GROVE (sub-lane bamboo: edit only below this banner)
 # ==================================================================================================
 
-static func _build_bamboo(_s, _seed: int) -> void:
-	pass
+
+const BB_CULM := [Color("#1d3a2c"), Color("#2c5a36"), Color("#46803e"), Color("#74a84c"), Color("#b8d672")]
+const BB_LEAF := [Color("#142e2c"), Color("#1e4a38"), Color("#2e6c40"), Color("#4f944a"), Color("#8fc25c")]
+const BB_TEA := [Color("#162a2e"), Color("#1f4240"), Color("#2d5f48"), Color("#468052"), Color("#7eab68")]
+const BB_MOSS := [Color("#1e3830"), Color("#2c5638"), Color("#43763e"), Color("#67984a"), Color("#a2c268")]
+const BB_LITTER := [Color("#3a3024"), Color("#5a4c2e"), Color("#80703c"), Color("#a89452"), Color("#d2c080")]
+const BB_SOIL := [Color("#2e1f26"), Color("#4c3230"), Color("#6c4838"), Color("#8e6446"), Color("#b2865a")]
+const BB_SAND := [Color("#3e3a3a"), Color("#5e5850"), Color("#847a68"), Color("#aca084"), Color("#d4caa8")]
+const BB_WATER := [Color("#163848"), Color("#1e5464"), Color("#2a7478"), Color("#48988a"), Color("#9cd0bc")]
+const BB_PANDA := [Color("#2a2430"), Color("#3e3646"), Color("#5a5060")]
+const BB_TIGER := [Color("#5c2422"), Color("#a2402a"), Color("#d86a2e"), Color("#f29a44"), Color("#fbc874")]
+const BB_RPANDA := [Color("#3c1a22"), Color("#782c28"), Color("#b24a2c"), Color("#dc7838")]
+const BB_MAPLE := [Color("#3a1630"), Color("#6a1e36"), Color("#a42e3a"), Color("#d24e3e"), Color("#f28452")]
+const BB_JADE := [Color("#14322e"), Color("#1c5446"), Color("#2a7a5e"), Color("#4ca482"), Color("#9ed8b4")]
+const BB_MIST := Color("#e6efe8")
+const BB_FOLIAGE_VARIANTS := [
+	{"name": "jade", "BB_CULM": BB_CULM,
+		"BB_LEAF": BB_LEAF,
+		"BB_TEA": BB_TEA},
+	{"name": "golden", "BB_CULM": [Color("#3d3420"), Color("#6a5a28"), Color("#a08a34"), Color("#d0b84a"), Color("#f2e488")],
+		"BB_LEAF": [Color("#2a3020"), Color("#3f4f26"), Color("#627a30"), Color("#8ea23c"), Color("#cbd468")],
+		"BB_TEA": [Color("#24301f"), Color("#364a28"), Color("#50692f"), Color("#74893a"), Color("#aab55a")]},
+	{"name": "frost", "BB_CULM": [Color("#263240"), Color("#3a4e5e"), Color("#567282"), Color("#7f9ca8"), Color("#c2d6dc")],
+		"BB_LEAF": [Color("#1c2838"), Color("#2a4050"), Color("#3e5e6a"), Color("#628486"), Color("#a4c0b8")],
+		"BB_TEA": [Color("#1e2a34"), Color("#2c3e48"), Color("#40585e"), Color("#5e7a7a"), Color("#96b0a8")]},
+	{"name": "black", "BB_CULM": [Color("#211a2a"), Color("#312538"), Color("#45354a"), Color("#604c62"), Color("#8a7488")],
+		"BB_LEAF": [Color("#10261e"), Color("#18392a"), Color("#245236"), Color("#3a6e40"), Color("#6a9450")],
+		"BB_TEA": [Color("#14221c"), Color("#1e3428"), Color("#2c4a32"), Color("#42663c"), Color("#6c8c50")]},
+]
+const BB_GROUND_VARIANTS := [
+	{"name": "moss", "BB_MOSS": BB_MOSS,
+		"BB_LITTER": BB_LITTER,
+		"BB_SOIL": BB_SOIL,
+		"BB_SAND": BB_SAND},
+	{"name": "autumn", "BB_MOSS": [Color("#3a3424"), Color("#5c5230"), Color("#847a3a"), Color("#ac9e48"), Color("#d8c870")],
+		"BB_LITTER": [Color("#44281e"), Color("#6e3e26"), Color("#9a5a30"), Color("#c47e3c"), Color("#eab05a")],
+		"BB_SOIL": [Color("#36202a"), Color("#583030"), Color("#7c443a"), Color("#a05e44"), Color("#c4805a")],
+		"BB_SAND": [Color("#463a34"), Color("#6a584a"), Color("#907a62"), Color("#b8a07e"), Color("#dccaa2")]},
+	{"name": "frost", "BB_MOSS": [Color("#2a3442"), Color("#3e5060"), Color("#5a7280"), Color("#8298a4"), Color("#c4d6de")],
+		"BB_LITTER": [Color("#34323e"), Color("#4e4c5a"), Color("#6e6e7a"), Color("#94949c"), Color("#c8c8cc")],
+		"BB_SOIL": [Color("#2a2432"), Color("#403646"), Color("#5a4c5c"), Color("#786a78"), Color("#a0929c")],
+		"BB_SAND": [Color("#3a3e4a"), Color("#585e6a"), Color("#7c8490"), Color("#a4acb4"), Color("#d2dadc")]},
+	{"name": "peat", "BB_MOSS": [Color("#142a24"), Color("#1e4030"), Color("#2c5a38"), Color("#447842"), Color("#6e9c52")],
+		"BB_LITTER": [Color("#281e1e"), Color("#403028"), Color("#5c4632"), Color("#7c603e"), Color("#a68252")],
+		"BB_SOIL": [Color("#1e1618"), Color("#322224"), Color("#4a322c"), Color("#644636"), Color("#866044")],
+		"BB_SAND": [Color("#2a2a2e"), Color("#403e40"), Color("#5c5852"), Color("#7c7666"), Color("#a49c86")]},
+]
+const BB_WATER_VARIANTS := [
+	{"name": "stream", "BB_WATER": BB_WATER},
+	{"name": "glacier", "BB_WATER": [Color("#1e3a5a"), Color("#2a5a80"), Color("#3e80a4"), Color("#68aac4"), Color("#b8e2ea")]},
+	{"name": "tea", "BB_WATER": [Color("#2a2a26"), Color("#3e4232"), Color("#5a603e"), Color("#7e8452"), Color("#b8b884")]},
+	{"name": "ink", "BB_WATER": [Color("#141e34"), Color("#1c2c4a"), Color("#283e62"), Color("#3e5a80"), Color("#7890b0")]},
+]
+
+## Culm column tones by width (BB_CULM index, left -> right): lit edge, a highlight stripe, shaded right.
+const BB_CT := {1: [2], 2: [3, 1], 3: [3, 2, 1], 4: [3, 4, 2, 1], 5: [3, 4, 3, 2, 1]}
+## Grove sizes: [height, culms, base span] for tall / mid / short.
+const BB_GROVE := [[108, 5, 66], [74, 4, 56], [44, 3, 44]]
+## The panel's stream centre line: [tile y, tile x].
+const BB_STREAM := [[0.0, 17.0], [12.0, 16.0], [15.0, 15.5], [16.0, 14.5], [17.0, 13.5], [18.0, 13.0],
+	[19.0, 12.0], [20.0, 11.5], [22.0, 11.0], [35.0, 7.0]]
+## Walk cycle (6 frames): leg pair A (near hind + far front) and B (near front + far hind) swing and
+## lift, the body bobs on the passing frames, the head nods a beat later.
+const BB_ADX := [1, 0, -1, -1, 0, 1]
+const BB_ALIFT := [0, 0, 0, 0, 1, 0]
+const BB_BDX := [-1, 0, 1, 1, 0, -1]
+const BB_BLIFT := [0, 1, 0, 0, 0, 0]
+const BB_BOB := [0, -1, 0, 0, -1, 0]
+const BB_HBOB := [0, 0, -1, 0, 0, -1]
+
+static func _build_bamboo(s, seed: int) -> void:
+	var b := "bio/bamboo/"
+	s.add_ground("bamboo_moss", _bb_g_moss(seed + 301))
+	s.add_ground("bamboo_litter", _bb_g_litter(seed + 302))
+	s.add_ground("bamboo_path", _bb_g_path(seed + 303))
+	s.add_ground("bamboo_shore", _bb_g_shore(seed + 304))
+	s.add_ground("bamboo_stream", _bb_g_stream(seed + 305))
+	s.add_ground("bamboo_tea", _bb_g_tea(seed + 306))
+	var zn := ["tall", "mid", "short"]
+	for z in 3:
+		for v in 2:
+			_add(s, b + "bamboo_%s%d" % [zn[z], v], _bb_grove(z, v, seed + 310 + z * 2 + v))
+	for v in 2:
+		_add(s, b + "stump/%d" % v, _bb_stump(v, seed + 320 + v))
+	for st in 3:
+		_add(s, b + "regrow/%d" % st, _bb_regrow(st, seed + 324 + st))
+	for v in 2:
+		_add(s, b + "fern%d" % v, _bb_fern(v, seed + 330 + v))
+		_add(s, b + "maple%d" % v, _bb_maple(v, seed + 333 + v))
+		_add(s, b + "lantern%d" % v, _bb_lantern(v, seed + 336 + v))
+		var mi := _bb_mist(v, seed + 340 + v)
+		s.add(b + "mist%d" % v, mi["img"], mi["origin"])
+	_add(s, b + "rock", _bb_rock(seed + 344))
+	for st in 4:
+		s.add(b + "jade/%d" % st, _bb_jade(st, seed + 346), Vector2i(16, 16))
+		_add(s, b + "tea/%d" % st, _bb_tea(st, seed + 350 + st))
+	var pw := []
+	var pi := []
+	var tw := []
+	var ti := []
+	var ri := []
+	for f in 6:
+		pw.append(_bb_panda(BB_ADX[f], BB_ALIFT[f], BB_BDX[f], BB_BLIFT[f], BB_BOB[f], BB_HBOB[f]))
+		pi.append(_bb_panda(0, 0, 0, 0, [0, 0, -1, -1, 0, 0][f], [0, 1, 0, 1, 0, 0][f]))
+		tw.append(_bb_tiger(BB_ADX[f], BB_ALIFT[f], BB_BDX[f], BB_BLIFT[f], BB_BOB[f], BB_HBOB[f], [0, 1, 1, 0, -1, -1][f]))
+		ti.append(_bb_tiger(0, 0, 0, 0, [0, 0, -1, -1, 0, 0][f], 0, [0, 1, 2, 1, 0, -1][f]))
+		ri.append(_bb_red_panda([0, 1, 2, 1, 0, -1][f], f == 3))
+	var anims := [["panda/walk", pw, 10.0, Vector2i(22, 31), [13.0, 3.5, 1.0, 0.0]],
+		["panda/idle", pi, 4.0, Vector2i(22, 31), [13.0, 3.5, 1.0, 0.0]],
+		["tiger/walk", tw, 10.0, Vector2i(26, 27), [16.0, 3.5, 1.0, 0.0]],
+		["tiger/idle", ti, 4.0, Vector2i(26, 27), [16.0, 3.5, 1.0, 0.0]],
+		["red_panda/idle", ri, 5.0, Vector2i(18, 21), [9.0, 2.5, 0.0, 0.0]]]
+	for a: Array in anims:
+		var org: Vector2i = a[3]
+		s.add_anim(b + a[0], a[1], a[2], true, org)
+		var sz: Array = a[4]
+		var sh := Plants._shadow_sprite(sz[0], sz[1], sz[2], sz[3])
+		s.add(b + a[0] + ".shadow", sh["img"], sh["origin"])
 
 ## Contract grounds(BAMBOO): kind -> look row (see grounds()).
 static func _bamboo_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["bamboo_moss", 6.0, 6.0, 5.0, BB_MOSS[0]],
+		K_FOREST: ["bamboo_litter", 5.0, 4.0, 4.0, BB_LITTER[0]],
+		K_ROCK: ["bamboo_path", 3.0, 2.0, 1.0, P.STONE[0]],
+		K_SHORE: ["bamboo_shore", 3.5, 3.0, 2.5, BB_SAND[0]],
+		K_WATER: ["bamboo_stream", 0.0, 0.0, 0.0, BB_WATER[0]],
+	}
 
 static func _bamboo_ramps() -> Dictionary:
-	return {"fixed": [], "foliage": [{"name": "jade"}], "ground": [{"name": "moss"}], "water": [{"name": "stream"}]}
+	return {
+		"fixed": [BB_PANDA, BB_TIGER, BB_RPANDA, BB_MAPLE, BB_JADE, BB_MIST, P.GRAVEL, P.FIRE] + SAMPLE_FIXED,
+		"foliage": BB_FOLIAGE_VARIANTS, "ground": BB_GROUND_VARIANTS, "water": BB_WATER_VARIANTS,
+	}
 
-## Placeholder panel until the bamboo sub-lane draws the grove.
+# --- Bamboo sprites -------------------------------------------------------------------------------
+
+## One culm on its own layer, from the foot (x0, gy) up `hh` px: node rings every ~10 px (a lit lip that
+## juts a px each side, a dark undercut below it), tapering to a 1 px tip, leaning `lean` px at the top.
+## `sheath` wraps the foot in pale husk. Returns the nodes as Vector3(x, y, t = height fraction).
+static func _bb_culm(lay: Image, x0: float, gy: int, hh: int, w: int, lean: float, bias: int, sd: int,
+		sheath: bool) -> Array:
+	var nodes := {}
+	var out := []
+	var top := gy - hh
+	var y := gy - 5 - Px.hash3(int(x0), gy, sd) % 4
+	while y > top + 4:
+		nodes[y] = true
+		y -= 9 + Px.hash3(y, int(x0), sd + 1) % 3
+	for yy in range(top, gy + 1):
+		var t := float(gy - yy) / float(maxi(hh, 1))
+		var cw := w
+		if t > 0.66:
+			cw -= 1
+		if t > 0.9:
+			cw -= 1
+		cw = clampi(cw, 1, 5)
+		if yy - top < 2:
+			cw = 1
+		var xc := x0 + lean * t * t
+		var xl := roundi(xc - cw * 0.5)
+		var tones: Array = BB_CT[cw]
+		var lip: bool = nodes.has(yy)
+		var under: bool = nodes.has(yy - 1)
+		for i in cw:
+			var k: int = tones[i] + bias
+			if lip:
+				k += 1
+			elif under:
+				k -= 2
+			var col: Color = BB_CULM[clampi(k, 0, 4)]
+			if sheath and gy - yy < 4:
+				col = P.CANVAS[clampi(k - 1, 0, 3)]
+			Px.put(lay, xl + i, yy, col)
+		if lip:
+			if cw >= 2:
+				Px.put(lay, xl - 1, yy, BB_CULM[clampi(3 + bias, 0, 4)])
+				Px.put(lay, xl + cw, yy, BB_CULM[clampi(1 + bias, 0, 4)])
+			out.append(Vector3(xc, yy, t))
+	return out
+
+## A spray off a node: a short twig out to `side`, then three thin drooping blades.
+static func _bb_fan(c: Image, p: Vector3, side: int, bias: int, ln0: float, sd: int) -> void:
+	var h := Px.hash3(int(p.x * 4.0), int(p.y), sd)
+	var tw := 3 + h % 3
+	var ex := p.x + side * tw
+	var ey := p.y - 2.0
+	Chars._seg(c, Vector2(p.x + side, p.y), Vector2(ex, ey), BB_CULM[clampi(1 + bias, 0, 4)])
+	var angs := [-25.0, 5.0, 35.0, 62.0]
+	var skip := (h >> 3) % 4
+	for i in 4:
+		if i == skip:
+			continue
+		var a: float = angs[i]
+		if side < 0:
+			a = 180.0 - a
+		var ln := ln0 + float((h >> (5 + i * 2)) % 4)
+		_frond(c, ex, ey, deg_to_rad(a), ln, 2.0 + 0.25 * ln, 1.5, BB_LEAF, bias, 0, sd + i)
+
+## Fill the 1-2 px holes of a canopy (above `y_max`) with the deepest leaf shade, so the outline pass
+## does not riddle the foliage with ink specks.
+static func _bb_fill_gaps(c: Image, y_max: int) -> void:
+	var w := c.get_width()
+	var h := c.get_height()
+	for y in range(1, mini(y_max, h - 1)):
+		var last := -1
+		for x in w:
+			if c.get_pixel(x, y).a < 0.5:
+				continue
+			var gap := x - last - 1
+			if last >= 0 and gap > 0 and gap <= 2 and (c.get_pixel(last + 1, y - 1).a > 0.5 or c.get_pixel(last + 1, y + 1).a > 0.5):
+				for k in range(last + 1, x):
+					c.set_pixel(k, y, BB_LEAF[0])
+			last = x
+
+## A bamboo clump (z: 0 tall, 1 mid, 2 short; v: look): 3-6 node-ringed culms fanning out from one
+## root, the back ones a tone deeper behind a soft seam, leaf sprays off the upper nodes and the tips.
+static func _bb_grove(z: int, v: int, sd: int) -> Dictionary:
+	var g: Array = BB_GROVE[z]
+	var h: int = g[0]
+	var n: int = g[1] + v
+	var span: int = g[2]
+	var cwid := span + 40
+	var c := Px.img(cwid, h + 24)
+	var cx := cwid / 2.0
+	var gy := h + 20
+	var lays := []
+	var nodes := []
+	var tips := []
+	var backs := []
+	for i in n:
+		var u := (i + 0.5) / n * 2.0 - 1.0
+		var hs := Px.hash3(i, z, sd)
+		var back := i % 2 == 1
+		var x0 := cx + u * span * 0.22 + float(hs % 3 - 1)
+		var hh := roundi(h * (1.0 - 0.38 * absf(u) - 0.1 * Px.rand01(i, z, sd + 7)))
+		if i == n / 2:
+			hh = h
+		var lean := u * h * (0.10 + 0.06 * v) + float((hs >> 4) % 3 - 1)
+		var w := 3
+		if z == 0:
+			w = 4 if back else 5
+		elif z == 1:
+			w = 4
+		var lay := Px.img(cwid, h + 24)
+		nodes.append(_bb_culm(lay, x0, gy, hh, w, lean, -1 if back else 0, sd + i * 7, not back))
+		lays.append(lay)
+		tips.append(Vector3(x0 + lean, gy - hh, 1.0))
+		backs.append(back)
+	var ln0: float = [8.0, 7.0, 6.0][z]
+	for pass_back in [true, false]:
+		if not pass_back:
+			for i in n:
+				if backs[i] == false:
+					Chars._layer_on(c, lays[i], P.INK_SOFT)
+		for i in n:
+			if backs[i] != pass_back:
+				continue
+			var bias := -1 if pass_back else 0
+			var j := 0
+			for nd: Vector3 in nodes[i]:
+				j += 1
+				if nd.z < 0.45 or Px.hash3(int(nd.y), i, sd + 3) % 4 == 0:
+					continue
+				_bb_fan(c, nd, 1 if (j + i) % 2 == 0 else -1, bias, ln0, sd + j * 13 + i)
+			var tp: Vector3 = tips[i]
+			for a in [-160.0, -120.0, -60.0, -20.0]:
+				_frond(c, tp.x, tp.y + 1.0, deg_to_rad(a), ln0 - 1.0, 2.0, 1.4, BB_LEAF, bias, 0, sd + int(a))
+		if pass_back:
+			for i in n:
+				if backs[i]:
+					Chars._layer_on(c, lays[i], P.INK_SOFT)
+	# a few low sprigs at the root
+	for a in [-158.0, -24.0]:
+		_frond(c, cx, gy - 2.0, deg_to_rad(a), 6.0, 2.0, 1.4, BB_LEAF, 0, 0, sd + 5)
+	_bb_fill_gaps(c, gy - 10)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [h * 0.13 + 4.0, 4.0, 2.0, 0.0]
+	return t
+
+## Cut culms (stump/0..1): slanted stubs with a pale cut face ringed dark inside; look 1 has a sprout.
+static func _bb_stump(v: int, sd: int) -> Dictionary:
+	var c := Px.img(34, 26)
+	var cx := 17
+	var gy := 22
+	var stubs := [[-4, 11, 5], [3, 7, 4]] if v == 0 else [[-5, 9, 4], [1, 13, 5], [6, 7, 4]]
+	for st: Array in stubs:
+		var lay := Px.img(34, 26)
+		var w: int = st[2]
+		var hh: int = st[1]
+		var dx: int = st[0]
+		var xl := cx + dx - w / 2
+		var tones: Array = BB_CT[w]
+		for i in w:
+			var top := gy - hh + (i >> 1)
+			for y in range(top, gy + 1):
+				var k: int = tones[i] - 1
+				if y == gy - 4:
+					k += 1
+				elif y == gy - 3:
+					k -= 2
+				var col: Color = BB_CULM[clampi(k, 0, 4)]
+				if y == top:
+					col = P.CANVAS[3] if i == 0 else (P.CANVAS[1] if i == w - 1 else P.CANVAS[2])
+				elif y == top + 1 and i > 0 and i < w - 1:
+					col = P.INK_SOFT
+				Px.put(lay, xl + i, y, col)
+		Chars._layer_on(c, lay, P.INK_SOFT)
+	if v == 1:
+		_frond(c, cx + 4.0, gy - 5.0, deg_to_rad(-35.0), 6.0, 2.0, 1.4, BB_LEAF, 0, 0, sd)
+	var t := Plants._finish(c, Vector2i(cx, gy), 0)
+	t["sh"] = [9.0, 3.0, 1.0, 0.0]
+	return t
+
+## A new shoot: a husk-wrapped cone, banded every 4th row, greening above `green_from` (height fraction).
+static func _bb_shoot(c: Image, cx: int, gy: int, hh: int, bw: int, green_from: float, sd: int) -> void:
+	for y in range(gy - hh, gy + 1):
+		var t := float(gy - y) / float(hh)
+		var w := maxi(roundi(bw * (1.0 - 0.85 * t)), 1)
+		var xl := cx - w / 2
+		for i in w:
+			var k := 3 if i == 0 else (1 if i == w - 1 else 2)
+			if (gy - y) % 4 == 3:
+				k -= 1
+			var col: Color = P.PLANK[clampi(k, 0, 3)]
+			if t > green_from:
+				col = BB_CULM[clampi(k, 0, 4)]
+			elif Px.rand01(xl + i, y, sd) < 0.08:
+				col = P.PLANK[0]
+			Px.put(c, xl + i, y, col)
+
+## Regrowth (regrow/0..2): a shoot breaking the moss, a taller shoot greening at the tip, a young culm.
+static func _bb_regrow(stage: int, sd: int) -> Dictionary:
+	var c := Px.img(40, 50)
+	var cx := 20
+	var gy := 46
+	var sh := [[4.0, 2.0, 0.0, 0.0], [5.0, 2.0, 0.0, 0.0], [7.0, 2.5, 1.0, 0.0]]
+	if stage == 0:
+		_bb_shoot(c, cx, gy, 9, 5, 2.0, sd)
+	elif stage == 1:
+		_bb_shoot(c, cx, gy, 17, 4, 0.72, sd)
+		_frond(c, cx + 0.5, gy - 15.0, deg_to_rad(-55.0), 5.0, 1.5, 1.2, BB_LEAF, 0, 0, sd)
+	else:
+		var nodes := _bb_culm(c, cx - 0.5, gy, 34, 3, 2.0, 0, sd, false)
+		var j := 0
+		for nd: Vector3 in nodes:
+			j += 1
+			if nd.z >= 0.4:
+				_bb_fan(c, nd, 1 if j % 2 == 0 else -1, 0, 5.0, sd + j)
+		for a in [-130.0, -50.0]:
+			_frond(c, cx + 1.5, gy - 33.0, deg_to_rad(a), 6.0, 2.0, 1.3, BB_LEAF, 0, 0, sd + int(a))
+		_bb_shoot(c, cx, gy, 6, 5, 2.0, sd + 3)
+	var t := Plants._finish(c, Vector2i(cx, gy), Plants.SWAY_M)
+	t["sh"] = sh[stage]
+	return t
+
+## Ground fern (fern0..1): the jungle fern's frond fan in the grove's leaf ramp.
+static func _bb_fern(v: int, sd: int) -> Dictionary:
+	var c := Px.img(70, 44)
+	var cx := 35.0
+	var gy := 34
+	var k := 1.0 if v == 0 else 1.3
+	var fr := [[-150.0, 12.0, 5.0, -1], [-118.0, 11.0, 3.0, -1], [-62.0, 11.0, 3.0, -1], [-30.0, 12.0, 5.0, -1],
+		[-172.0, 14.0, 8.0, 0], [-92.0, 10.0, 2.0, 0], [-8.0, 14.0, 8.0, 0]]
+	if v == 1:
+		fr.append([-140.0, 13.0, 9.0, 0])
+		fr.append([-40.0, 13.0, 9.0, 0])
+	for f: Array in fr:
+		_frond(c, cx, gy - 1, deg_to_rad(f[0]), f[1] * k, f[2] * k, 2.6 * k, BB_LEAF, f[3], 2, sd)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [10.0 * k, 3.0, 0.0, 0.0]
+	return t
+
+## Red maple (maple0..1): a short trunk under four lobed tiers, each lower tier casting a seam on the one
+## behind it.
+static func _bb_maple(v: int, sd: int) -> Dictionary:
+	var c := Px.img(70, 64)
+	var cx := 35.0
+	var gy := 58
+	var lean := 4.0 if v == 0 else -5.0
+	Plants._trunk(c, cx, gy - 26, gy, 2.5, 5.0, lean, sd, gy - 22)
+	var top := Vector2(cx + lean, gy - 26)
+	var s := 1.0 if v == 0 else -1.0
+	Chars._seg(c, top + Vector2(0, 3), Vector2(cx + s * 12.0, gy - 33), P.BARK[1], 2)
+	Chars._seg(c, top + Vector2(0, 5), Vector2(cx - s * 10.0, gy - 30), P.BARK[1], 2)
+	var tiers := [[cx - 3.0, gy - 49.0, 8.0, 4.0], [cx + 1.0, gy - 42.0, 13.0, 5.5], [cx + 12.0, gy - 34.0, 11.0, 4.5],
+		[cx - 11.0, gy - 31.0, 12.0, 5.0]]
+	if v == 1:
+		tiers = [[cx + 3.0, gy - 48.0, 9.0, 4.0], [cx - 2.0, gy - 41.0, 13.0, 5.5], [cx - 12.0, gy - 33.0, 11.0, 4.5],
+			[cx + 11.0, gy - 30.0, 12.0, 5.0]]
+	var i := 0
+	for tr: Array in tiers:
+		var tx: float = tr[0]
+		var ty: float = tr[1]
+		var rx: float = tr[2]
+		var ry: float = tr[3]
+		Plants._clump(c, tx + 1.0, ty + 1.0, rx, ry, BB_MAPLE, 0.0, sd + i, BB_MAPLE[0], true, 4.0)
+		Plants._clump(c, tx, ty, rx, ry, BB_MAPLE, 0.3 if i % 2 == 0 else 0.0, sd + i, CLEAR, false, 4.0, 0.03)
+		i += 1
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [16.0, 4.5, 2.0, 0.0]
+	return t
+
+## A cut-stone box: lit left column, mid face, two shaded right columns; a lit top row (or a dark one
+## under an overhang) and a dark foot row.
+static func _bb_box(c: Image, x0: int, y0: int, w: int, h: int, shadow_top: bool) -> void:
+	for y in range(y0, y0 + h):
+		for x in range(x0, x0 + w):
+			var k := 2
+			if x == x0:
+				k = 3
+			elif x >= x0 + w - 2:
+				k = 1
+			if y == y0:
+				k = 0 if shadow_top else k + 1
+			elif y == y0 + h - 1:
+				k -= 1
+			Px.put(c, x, y, P.STONE[clampi(k, 0, 4)])
+
+## Stone lantern (lantern0 lit, lantern1 cold and mossy): plinth, post, platform, firebox with a window,
+## a flared roof with upturned eaves and a knob finial.
+static func _bb_lantern(v: int, sd: int) -> Dictionary:
+	var c := Px.img(30, 44)
+	var cx := 15
+	var gy := 40
+	_bb_box(c, cx - 7, gy - 2, 14, 3, false)
+	_bb_box(c, cx - 3, gy - 13, 6, 11, true)
+	_bb_box(c, cx - 7, gy - 16, 14, 3, false)
+	_bb_box(c, cx - 5, gy - 25, 10, 9, true)
+	for y in range(gy - 23, gy - 18):
+		for x in range(cx - 2, cx + 2):
+			var edge := x == cx - 2 or x == cx + 1 or y == gy - 23 or y == gy - 19
+			var col: Color
+			if v == 0:
+				col = P.FIRE[2] if edge else (P.FIRE[4] if y < gy - 20 else P.FIRE[3])
+			else:
+				col = P.STONE[0] if (x == cx - 2 or y == gy - 23) else P.INK_SOFT
+			Px.put(c, x, y, col)
+	if v == 0:
+		Px.put(c, cx - 1, gy - 16, P.FIRE[2])
+		Px.put(c, cx, gy - 16, P.FIRE[2])
+	for r in 5:
+		var y := gy - 30 + r
+		var hw := 3 + 2 * r
+		for x in range(cx - hw, cx + hw):
+			var k := 2
+			if r == 0:
+				k = 4
+			elif r == 4:
+				k = 2 if x < cx - hw + (2 * hw) / 3 else 1
+			elif x >= cx + hw - 2:
+				k = 1
+			elif x < cx:
+				k = 3
+			Px.put(c, x, y, P.STONE[k])
+	Px.put(c, cx - 11, gy - 27, P.STONE[3])
+	Px.put(c, cx + 10, gy - 27, P.STONE[1])
+	Px.shaded_ellipse(c, cx - 0.5, gy - 32.5, 1.8, 1.8, P.STONE, 1, 4)
+	Px.put(c, cx - 1, gy - 31, P.STONE[2])
+	Px.put(c, cx, gy - 31, P.STONE[1])
+	if v == 1:
+		Plants._clump(c, cx - 3.0, gy - 29.0, 5.0, 1.8, BB_MOSS, 0.8, sd, CLEAR, true, 3.0, 0.0)
+		Plants._clump(c, cx - 4.0, gy - 15.0, 4.0, 1.2, BB_MOSS, 0.6, sd + 1, CLEAR, true, 3.0, 0.0)
+		Plants._clump(c, cx + 3.0, gy - 1.0, 4.0, 1.4, BB_MOSS, 0.6, sd + 2, CLEAR, true, 3.0, 0.0)
+	var t := Plants._finish(c, Vector2i(cx, gy), 0)
+	t["sh"] = [9.0, 3.0, 1.0, 0.0]
+	return t
+
+## Mossy boulder: two faceted rocks under a moss blanket, a fern at the foot.
+static func _bb_rock(sd: int) -> Dictionary:
+	var c := Px.img(60, 46)
+	var cx := 30.0
+	var gy := 38
+	Plants._rock(c, cx + 9.0, gy, 7.5, 6.0, sd + 50)
+	Plants._rock(c, cx - 3.0, gy - 1, 13.0, 11.0, sd)
+	Plants._clump(c, cx - 5.0 + 1.0, gy - 19.0 + 1.0, 8.5, 3.8, BB_MOSS, 0.0, sd, BB_MOSS[1], true, 3.0)
+	Plants._clump(c, cx - 5.0, gy - 19.0, 8.5, 3.8, BB_MOSS, 1.0, sd, CLEAR, false, 3.0, 0.0)
+	Plants._clump(c, cx + 8.5, gy - 11.0, 4.0, 2.2, BB_MOSS, 0.8, sd + 3, CLEAR, false, 3.0, 0.0)
+	_frond(c, cx - 13.0, gy, deg_to_rad(-150.0), 9.0, 3.0, 2.2, BB_LEAF, 0, 2, sd)
+	_frond(c, cx - 13.0, gy, deg_to_rad(-105.0), 8.0, 2.0, 2.2, BB_LEAF, 0, 2, sd)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [17.0, 5.5, 3.0, 0.0]
+	return t
+
+## Jade deposit (jade/0..3, full -> nearly mined): faceted green crystals in a grey stone, one fewer and
+## the stone a size smaller each stage. 32x32, origin (16, 16) like the temperate deposits.
+static func _bb_jade(stage: int, sd: int) -> Image:
+	var c := Px.img(32, 32)
+	Plants._rock(c, 15.0, 27.0, 11.0 - stage, 9.0 - 1.2 * stage, sd)
+	var lay := Px.img(32, 32)
+	var cr := [[12, 22, 5, 12, -1.0], [18, 21, 5, 9, 1.5], [15, 23, 3, 7, 0.0], [21, 24, 3, 6, 2.0]]
+	for q in 4 - stage:
+		var e: Array = cr[q]
+		var bx: int = e[0]
+		var by: int = e[1]
+		var bw: int = e[2]
+		var hg: int = e[3]
+		var ln: float = e[4]
+		var mid := (bw - 1) / 2.0
+		for k in bw:
+			var top := by - hg + roundi(absf(k - mid) * 1.5)
+			for y in range(top, by + 1):
+				var x := bx - bw / 2 + k + roundi(ln * float(by - y) / float(hg))
+				var ti := 2
+				if y == by:
+					ti = 0
+				elif y < top + 2:
+					ti = 4 if k <= mid else 2
+				elif k < mid:
+					ti = 3
+				elif k > mid:
+					ti = 1
+				Px.put(lay, x, y, BB_JADE[ti])
+		if q == 0:
+			Px.put(lay, bx - bw / 2 + 1 + roundi(ln * (hg - 3.0) / hg), by - hg + 3, P.WHITE)
+	Chars._layer_on(c, lay, P.INK_SOFT)
+	Chars._ink(c)
+	return c
+
+## Tea bush (tea/0..3): a seedling, a young round bush, a pruned flat-topped bush, the flush (bright new
+## leaf tips and a few white blossoms) ready to pick.
+static func _bb_tea(stage: int, sd: int) -> Dictionary:
+	var c := Px.img(30, 22)
+	var cx := 15.0
+	var gy := 19
+	if stage == 0:
+		Px.line(c, 15, gy, 15, gy - 3, P.BARK[1])
+		_frond(c, cx, gy - 3.0, deg_to_rad(-150.0), 4.0, 1.0, 1.3, BB_TEA, 0, 0, sd)
+		_frond(c, cx, gy - 3.0, deg_to_rad(-30.0), 4.0, 1.0, 1.3, BB_TEA, 0, 0, sd + 1)
+		_frond(c, cx, gy - 3.0, deg_to_rad(-95.0), 3.0, 0.5, 1.2, BB_TEA, 0, 0, sd + 2)
+		var t0 := Plants._finish(c, Vector2i(15, gy), 0)
+		t0["sh"] = [4.0, 1.5, 0.0, 0.0]
+		return t0
+	var rx: float = [0.0, 7.0, 11.5, 12.0][stage]
+	var ry: float = [0.0, 4.0, 6.0, 6.5][stage]
+	var cy := gy - ry - 2.0
+	for dx in [-3, 0, 3]:
+		Px.line(c, 15 + dx, gy, 15 + dx / 2, int(cy), P.BARK[1])
+	Plants._clump(c, cx, cy, rx, ry, BB_TEA, 0.2, sd, CLEAR, false, 3.0, 0.04)
+	if stage >= 2:
+		var cut := ceili(cy - ry * 0.55)
+		for y in range(0, cut):
+			for x in 30:
+				c.set_pixel(x, y, CLEAR)
+		for x in 30:
+			if c.get_pixel(x, cut).a > 0.5:
+				c.set_pixel(x, cut, BB_TEA[4] if Px.hash3(x, cut, sd) % 5 == 0 else BB_TEA[3])
+		if stage == 3:
+			for x in range(4, 26):
+				if c.get_pixel(x, cut).a > 0.5 and Px.hash3(x, 3, sd) % 3 == 0:
+					c.set_pixel(x, cut - 1, BB_TEA[4])
+			for fx in [9, 15, 21]:
+				var bx: int = fx + Px.hash3(fx, 1, sd) % 3 - 1
+				var by := cut + 1 + Px.hash3(fx, 2, sd) % 2
+				Px.put(c, bx, by, P.WHEAT[2])
+				Px.put(c, bx - 1, by, P.WHITE)
+				Px.put(c, bx + 1, by, P.WHITE)
+				Px.put(c, bx, by - 1, P.WHITE)
+	var t := Plants._finish(c, Vector2i(15, gy), 0)
+	t["sh"] = [rx + 2.0, 2.5, 0.0, 0.0]
+	return t
+
+## Low mist bank for the "over" layer: a lumpy band in three stepped alpha tiers, hard pixel edges.
+static func _bb_mist(v: int, sd: int) -> Dictionary:
+	var w := 120 if v == 0 else 84
+	var h := 22 if v == 0 else 16
+	var c := Px.img(w, h)
+	var tiers := [0.14, 0.24, 0.34]
+	for x in w:
+		var u := (x + 0.5) / w * 2.0 - 1.0
+		var env := clampf(1.0 - pow(absf(u), 4.0), 0.0, 1.0)
+		var lump := Px.noise(x, 0, sd, 9.0) * 0.6 + Px.noise(x, 3, sd + 1, 4.0) * 0.4
+		var th := env * (h - 3) * (0.35 + 0.5 * lump)
+		var bot := h - 1 - roundi(env * 2.0 * Px.noise(x, 7, sd + 2, 6.0))
+		var top := roundi(bot - th)
+		for y in range(top, bot + 1):
+			var depth := (y - top) / maxf(th, 1.0)
+			var k := 0 if (depth < 0.25 or th < 4.0) else (1 if (depth < 0.6 or th < 9.0) else 2)
+			c.set_pixel(x, y, Color(BB_MIST.r, BB_MIST.g, BB_MIST.b, tiers[k]))
+	return {"img": c, "origin": Vector2i(w / 2, h - 1)}
+
+# --- Bamboo animals -------------------------------------------------------------------------------
+
+## A leg column from y0 to the paw row y1: a lit left column, the body tone, a paw row.
+static func _bb_leg(c: Image, x: int, y0: int, y1: int, w: int, body: Color, lit: Color, paw: Color) -> void:
+	for y in range(y0, y1 + 1):
+		for i in w:
+			Px.put(c, x + i, y, paw if y == y1 else (lit if i == 0 and w > 2 else body))
+
+## Swap colours (from[i] -> to[i]) over the opaque pixels of a rect.
+static func _bb_remap(im: Image, from: Array, to: Array, x0: int, x1: int, y0: int, y1: int) -> void:
+	for y in range(maxi(y0, 0), mini(y1, im.get_height())):
+		for x in range(maxi(x0, 0), mini(x1, im.get_width())):
+			var col := im.get_pixel(x, y)
+			if col.a < 0.5:
+				continue
+			for j in from.size():
+				var f: Color = from[j]
+				if col.to_rgba32() == f.to_rgba32():
+					im.set_pixel(x, y, to[j])
+					break
+
+## Giant panda frame (44x34, feet on y 31, facing right): a white barrel with a black shoulder band and
+## haunch, black legs, a round white head with black ears, a slanted eye patch and a pale muzzle.
+static func _bb_panda(ad: int, al: int, bd: int, bl: int, bob: int, hb: int) -> Image:
+	var c := Px.img(44, 34)
+	var d0: Color = BB_PANDA[0]
+	var d1: Color = BB_PANDA[1]
+	var d2: Color = BB_PANDA[2]
+	_bb_leg(c, 14 + bd * 2, 22 + bob, 31 - bl, 4, d0, d0, d0)
+	_bb_leg(c, 29 + ad * 2, 22 + bob, 31 - al, 4, d0, d0, d0)
+	var body := Px.img(44, 34)
+	Px.shaded_ellipse(body, 20.0, 19.0 + bob, 12.5, 8.0, P.WOOL, 1, 3)
+	_bb_remap(body, [P.WOOL[1], P.WOOL[2], P.WOOL[3]], [d0, d1, d2], 24, 30, 0, 34)
+	Px.shaded_ellipse(body, 12.0, 24.0 + bob, 4.5, 4.0, BB_PANDA, 0, 2)
+	Chars._layer_on(c, body, P.INK_SOFT)
+	_bb_leg(c, 10 + ad * 2, 23 + bob, 31 - al, 4, d1, d2, d0)
+	_bb_leg(c, 25 + bd * 2, 23 + bob, 31 - bl, 4, d1, d2, d0)
+	var ears := Px.img(44, 34)
+	Px.shaded_ellipse(ears, 27.5, 7.0 + hb, 2.5, 2.5, BB_PANDA, 0, 2)
+	Px.shaded_ellipse(ears, 35.5, 6.0 + hb, 2.5, 2.5, BB_PANDA, 0, 2)
+	Chars._layer_on(c, ears, P.INK_SOFT)
+	var head := Px.img(44, 34)
+	Px.shaded_ellipse(head, 32.0, 13.0 + hb, 7.0, 6.5, P.WOOL, 1, 3)
+	Px.shaded_ellipse(head, 38.0, 15.0 + hb, 3.0, 2.5, P.WOOL, 2, 3)
+	for p in [Vector2i(35, 11), Vector2i(36, 11), Vector2i(34, 12), Vector2i(35, 12), Vector2i(36, 12),
+			Vector2i(33, 13), Vector2i(34, 13), Vector2i(35, 13), Vector2i(33, 14)]:
+		Px.put(head, p.x, p.y + hb, d0)
+	Px.put(head, 35, 11 + hb, P.WHITE)
+	Px.put(head, 40, 14 + hb, d0)
+	Px.put(head, 41, 14 + hb, d0)
+	Px.put(head, 41, 15 + hb, d1)
+	Px.put(head, 39, 17 + hb, P.INK_SOFT)
+	Chars._layer_on(c, head, P.INK_SOFT)
+	Chars._ink(c)
+	return c
+
+## Tiger frame (52x30, feet on y 27, facing right): a long orange body with broken slanted stripes and a
+## white belly, a ringed tail, a round head with white cheeks and an amber eye.
+static func _bb_tiger(ad: int, al: int, bd: int, bl: int, bob: int, hb: int, tail: int) -> Image:
+	var c := Px.img(52, 30)
+	var dk: Color = BB_PANDA[0]
+	for i in 9:
+		var x := 10 - i
+		var y := 12 + bob + mini(i, 6) + (tail * i) / 8
+		var ring := i >= 7 or (i / 2) % 2 == 1
+		Px.put(c, x, y, dk if ring else BB_TIGER[3])
+		Px.put(c, x, y + 1, dk if ring else BB_TIGER[1])
+	_bb_leg(c, 15 + bd * 2, 17 + bob, 27 - bl, 3, BB_TIGER[1], BB_TIGER[1], P.WOOL[1])
+	_bb_leg(c, 36 + ad * 2, 17 + bob, 27 - al, 3, BB_TIGER[1], BB_TIGER[1], P.WOOL[1])
+	var body := Px.img(52, 30)
+	Px.shaded_ellipse(body, 24.0, 15.0 + bob, 15.0, 6.5, BB_TIGER, 1, 4)
+	for y in 30:
+		for x in 52:
+			if body.get_pixel(x, y).a < 0.5:
+				continue
+			if y >= 21 + bob:
+				body.set_pixel(x, y, P.WOOL[1])
+			elif y >= 19 + bob:
+				body.set_pixel(x, y, P.WOOL[2])
+			elif x >= 12 and x <= 36:
+				var u := roundi(x + (y - 15 - bob) * 0.5)
+				if posmod(u, 5) == 0 and Px.hash3(u / 5, y / 3, 7) % 4 != 0:
+					body.set_pixel(x, y, dk)
+	Chars._layer_on(c, body, P.INK_SOFT)
+	_bb_leg(c, 13 + ad * 2, 18 + bob, 27 - al, 3, BB_TIGER[2], BB_TIGER[3], P.WOOL[2])
+	_bb_leg(c, 34 + bd * 2, 18 + bob, 27 - bl, 3, BB_TIGER[2], BB_TIGER[3], P.WOOL[2])
+	var ears := Px.img(52, 30)
+	Px.shaded_ellipse(ears, 37.5, 6.0 + hb, 2.0, 2.0, BB_TIGER, 1, 3)
+	Px.shaded_ellipse(ears, 43.5, 5.0 + hb, 2.0, 2.0, BB_TIGER, 1, 3)
+	Chars._layer_on(c, ears, P.INK_SOFT)
+	var head := Px.img(52, 30)
+	Px.shaded_ellipse(head, 41.0, 11.0 + hb, 6.0, 5.5, BB_TIGER, 1, 4)
+	Px.shaded_ellipse(head, 45.5, 13.5 + hb, 2.5, 2.0, P.WOOL, 2, 3)
+	for p in [Vector2i(39, 7), Vector2i(40, 6), Vector2i(41, 7), Vector2i(37, 10), Vector2i(36, 11),
+			Vector2i(38, 13), Vector2i(39, 14)]:
+		Px.put(head, p.x, p.y + hb, dk)
+	Px.put(head, 43, 10 + hb, BB_TIGER[4])
+	Px.put(head, 44, 10 + hb, P.INK_SOFT)
+	Px.put(head, 47, 12 + hb, dk)
+	Px.put(head, 48, 12 + hb, dk)
+	Chars._layer_on(c, head, P.INK_SOFT)
+	Chars._ink(c)
+	return c
+
+## Red panda frame (36x24, feet on y 21, facing right): a rust body with a dark belly and legs, a long
+## ringed tail (swinging by `tail`), a round head with pointed pale-rimmed ears and a white muzzle.
+static func _bb_red_panda(tail: int, blink: bool) -> Image:
+	var c := Px.img(36, 24)
+	var r: Array = BB_RPANDA
+	for i in 9:
+		var x := 9 - i
+		var y := 12 + roundi(i * 0.45) + (tail * i) / 8
+		var ring := (i / 2) % 2 == 1
+		var tip := i >= 7
+		Px.put(c, x, y, r[0] if tip else (r[1] if ring else r[3]))
+		Px.put(c, x, y + 1, r[0] if tip else (r[1] if ring else r[2]))
+		Px.put(c, x, y + 2, r[0] if (tip or ring) else r[1])
+	_bb_leg(c, 12, 16, 21, 2, BB_PANDA[0], BB_PANDA[0], BB_PANDA[0])
+	_bb_leg(c, 21, 16, 21, 2, BB_PANDA[0], BB_PANDA[0], BB_PANDA[0])
+	var body := Px.img(36, 24)
+	Px.shaded_ellipse(body, 16.0, 14.0, 8.0, 4.5, r, 1, 3)
+	for y in range(17, 20):
+		for x in 36:
+			if body.get_pixel(x, y).a > 0.5:
+				body.set_pixel(x, y, BB_PANDA[1] if y == 17 else BB_PANDA[0])
+	Chars._layer_on(c, body, P.INK_SOFT)
+	_bb_leg(c, 10, 17, 21, 2, BB_PANDA[1], BB_PANDA[1], BB_PANDA[0])
+	_bb_leg(c, 19, 17, 21, 2, BB_PANDA[1], BB_PANDA[1], BB_PANDA[0])
+	var ears := Px.img(36, 24)
+	for ex in [22, 28]:
+		Px.poly(ears, PackedVector2Array([Vector2(ex - 2, 8), Vector2(ex + 0.5, 3), Vector2(ex + 3, 8)]), r[1])
+		Px.put(ears, ex, 4, P.WOOL[3])
+		Px.put(ears, ex - 1, 6, P.WOOL[3])
+	Chars._layer_on(c, ears, P.INK_SOFT)
+	var head := Px.img(36, 24)
+	Px.shaded_ellipse(head, 26.0, 10.0, 4.5, 4.5, r, 1, 3)
+	Px.shaded_ellipse(head, 29.5, 12.0, 2.0, 1.5, P.WOOL, 2, 3)
+	for p in [Vector2i(26, 7), Vector2i(27, 7), Vector2i(24, 12), Vector2i(25, 13)]:
+		Px.put(head, p.x, p.y, P.WOOL[3])
+	Px.put(head, 27, 10, r[0] if blink else P.INK_SOFT)
+	Px.put(head, 28, 10, r[0] if blink else r[2])
+	Px.put(head, 31, 11, BB_PANDA[0])
+	Chars._layer_on(c, head, P.INK_SOFT)
+	Chars._ink(c)
+	return c
+
+# --- Bamboo grounds -------------------------------------------------------------------------------
+
+## Moss carpet: rounded cushions lit top-left over a dark undercut, a few pebbles, stray dry leaves.
+static func _bb_g_moss(sd: int) -> Image:
+	var gm: Array = BB_MOSS
+	var im := Terrain._base(sd, [gm[1], gm[2], gm[2], gm[3]], [0.22, 0.5, 0.8], 9.0)
+	Terrain._scatter(im, sd + 1, 8, 0.7, func(m: Image, x: int, y: int, _h: int) -> void:
+		for dx in range(-3, 4):
+			Terrain._wput(m, x + dx, y + 3, gm[0])
+		for dy in range(-2, 3):
+			for dx in range(-4, 5):
+				var nx := dx / 3.5
+				var ny := dy / 2.5
+				if nx * nx + ny * ny > 1.0:
+					continue
+				var s := -(nx * 0.55 + ny * 0.7)
+				var k := 4 if s > 0.45 else (3 if s > 0.1 else (2 if s > -0.35 else 1))
+				Terrain._wput(m, x + dx, y + dy, gm[k]))
+	Terrain._scatter(im, sd + 2, 16, 0.45, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, P.STONE[3]); Terrain._wput(m, x + 1, y, P.STONE[2])
+		Terrain._wput(m, x, y + 1, P.STONE[2]); Terrain._wput(m, x + 1, y + 1, P.STONE[1])
+		Terrain._wput(m, x, y + 2, gm[0]); Terrain._wput(m, x + 1, y + 2, gm[0]))
+	Terrain._scatter(im, sd + 3, 13, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		var dir := 1 if h % 2 == 0 else -1
+		for i in 4:
+			Terrain._wput(m, x + i, y + dir * (i >> 1), BB_LITTER[3] if i < 2 else BB_LITTER[2]))
+	return im
+
+## Leaf litter: drifts of fallen bamboo blades (lit near the base, a dark undercut) with moss specks.
+static func _bb_g_litter(sd: int) -> Image:
+	var l: Array = BB_LITTER
+	var im := Terrain._base(sd, [l[1], l[2], l[2], l[3]], [0.25, 0.5, 0.8], 8.0)
+	Terrain._scatter(im, sd + 1, 6, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var o := h % 3
+		var ln := 5 + (h >> 3) % 3
+		var deep := (h >> 6) % 3 == 0
+		for i in ln:
+			var dy := 0 if o == 0 else ((i >> 1) if o == 1 else -(i >> 1))
+			Terrain._wput(m, x + i, y + dy + 1, l[0])
+		for i in ln:
+			var dy := 0 if o == 0 else ((i >> 1) if o == 1 else -(i >> 1))
+			var col: Color = l[2] if deep else (l[4] if i < 2 else l[3])
+			Terrain._wput(m, x + i, y + dy, col))
+	Terrain._scatter(im, sd + 2, 9, 0.5, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, BB_MOSS[2]); Terrain._wput(m, x + 1, y, BB_MOSS[1]))
+	return im
+
+## Stone path: irregular flagstones (cool stone and warm gravel) set in moss joints, each lit on its
+## top-left edge and shaded on its bottom-right, with a little pitting. Seamless (torus Voronoi).
+static func _bb_g_path(sd: int) -> Image:
+	var im := Px.img(64, 64)
+	var pts := []
+	for gy in 4:
+		for gx in 4:
+			var h := Px.hash3(gx, gy, sd)
+			pts.append(Vector2(gx * 16 + 3 + h % 10, gy * 16 + 3 + (h >> 4) % 10))
+	var idx := PackedInt32Array()
+	idx.resize(64 * 64)
+	var joint := PackedByteArray()
+	joint.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			var d1 := 1e9
+			var d2 := 1e9
+			var best := 0
+			for i in pts.size():
+				var p: Vector2 = pts[i]
+				var ax := absf(x + 0.5 - p.x)
+				var ay := absf(y + 0.5 - p.y)
+				ax = minf(ax, 64.0 - ax)
+				ay = minf(ay, 64.0 - ay)
+				var d := sqrt(ax * ax + ay * ay)
+				if d < d1:
+					d2 = d1
+					d1 = d
+					best = i
+				elif d < d2:
+					d2 = d
+			idx[y * 64 + x] = best
+			joint[y * 64 + x] = 1 if d2 - d1 < 1.6 else 0
+	for y in 64:
+		for x in 64:
+			var i := y * 64 + x
+			if joint[i] == 1:
+				im.set_pixel(x, y, BB_MOSS[2] if Px.hash3(x, y, sd + 5) % 5 == 0 else BB_MOSS[1])
+				continue
+			var kind := Px.hash3(idx[i], 0, sd + 1) % 2
+			var r: Array = [P.STONE[1], P.STONE[2], P.STONE[3]] if kind == 0 else [P.GRAVEL[0], P.GRAVEL[1], P.GRAVEL[2]]
+			var lit: bool = joint[posmod(y, 64) * 64 + posmod(x - 1, 64)] == 1 or joint[posmod(y - 1, 64) * 64 + x] == 1
+			var dark: bool = joint[y * 64 + posmod(x + 1, 64)] == 1 or joint[posmod(y + 1, 64) * 64 + x] == 1
+			var k := 1
+			if dark:
+				k = 0
+			elif lit:
+				k = 2
+			elif Px.noise(x, y, sd + 7 + idx[i], 4.0, 64) > 0.74:
+				k = 0
+			im.set_pixel(x, y, r[k])
+	return im
+
+## Pebble shore: grey sand strewn with small two-row pebbles (stone, gravel, sand), lit top-left.
+static func _bb_g_shore(sd: int) -> Image:
+	var sa: Array = BB_SAND
+	var im := Terrain._base(sd, [sa[1], sa[2], sa[2], sa[3]], [0.25, 0.5, 0.82], 8.0)
+	Terrain._scatter(im, sd + 1, 6, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		var w := 2 + h % 2
+		var kind := (h >> 2) % 3
+		var r: Array = P.GRAVEL if kind == 0 else (P.STONE if kind == 1 else sa)
+		var lo := 0 if kind == 0 else (1 if kind == 1 else 2)
+		for i in w:
+			Terrain._wput(m, x + i + 1, y + 2, sa[0])
+		for i in w:
+			Terrain._wput(m, x + i, y, r[lo + 2] if i == 0 else r[lo + 1])
+			Terrain._wput(m, x + i, y + 1, r[lo + 1] if i == 0 else r[lo]))
+	Terrain._scatter(im, sd + 2, 4, 0.35, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, sa[4]))
+	return im
+
+## Misty stream: the shared wet water with a few pale glints.
+static func _bb_g_stream(sd: int) -> Image:
+	var wa: Array = BB_WATER
+	var im := _g_water(sd, wa)
+	Terrain._scatter(im, sd + 9, 12, 0.35, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, wa[4]); Terrain._wput(m, x + 1, y, wa[4]))
+	return im
+
+## Tea-terrace soil: tilled earth stepped by two wavy terrace lips per tile (lit lip, dark riser, a
+## shadow at its foot), clods and a few weeds.
+static func _bb_g_tea(sd: int) -> Image:
+	var so: Array = BB_SOIL
+	var im := Terrain._base(sd, [so[1], so[2], so[2], so[3]], [0.25, 0.5, 0.8], 8.0)
+	Terrain._scatter(im, sd + 1, 6, 0.6, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, so[4]); Terrain._wput(m, x + 1, y, so[3]); Terrain._wput(m, x, y + 1, so[1]))
+	Terrain._scatter(im, sd + 2, 16, 0.5, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, BB_MOSS[3]); Terrain._wput(m, x - 1, y + 1, BB_MOSS[2])
+		Terrain._wput(m, x + 1, y + 1, BB_MOSS[2]); Terrain._wput(m, x, y + 1, BB_MOSS[1]))
+	for x in 64:
+		var ly := 28 + roundi(Px.noise(x, 0, sd, 8.0, 64) * 2.0)
+		for rep in 2:
+			var y0 := ly + rep * 32
+			Terrain._wput(im, x, y0, so[3])
+			Terrain._wput(im, x, y0 + 1, so[1])
+			Terrain._wput(im, x, y0 + 2, so[1])
+			Terrain._wput(im, x, y0 + 3, so[0])
+	return im
+
+# --- Bamboo panel ---------------------------------------------------------------------------------
+
+static func _bb_stream_x(y: float) -> float:
+	for i in BB_STREAM.size() - 1:
+		var a: Array = BB_STREAM[i]
+		var b: Array = BB_STREAM[i + 1]
+		var ay: float = a[0]
+		var by: float = b[0]
+		if y <= by:
+			var ax: float = a[1]
+			var bx: float = b[1]
+			return lerpf(ax, bx, clampf((y - ay) / (by - ay), 0.0, 1.0))
+	return 7.0
+
+## A one-tile path from a to b (tiles), never over the stream.
+static func _bb_path(m: Array, a: Vector2i, b: Vector2i) -> void:
+	var n := maxi(absi(b.x - a.x), absi(b.y - a.y))
+	for i in n + 1:
+		var t := float(i) / float(maxi(n, 1))
+		var x := roundi(lerpf(a.x, b.x, t))
+		var y := roundi(lerpf(a.y, b.y, t))
+		if Hub.at(m, x, y) != "~":
+			Hub.put(m, x, y, "p")
+
 static func _bamboo() -> Dictionary:
-	return {"id": "bamboo", "title": "Bamboo grove", "tag": "start planet",
-		"grounds": {"g": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]]}, "map": Hub.rows(Hub.grid("g")), "objects": []}
+	var b := "bio/bamboo/"
+	var g := {
+		"g": ["bamboo_moss", 6.0, 6.0, 5.0, BB_MOSS[0]],
+		"f": ["bamboo_litter", 5.0, 4.0, 4.0, BB_LITTER[0]],
+		"p": ["bamboo_path", 3.0, 2.0, 1.0, P.STONE[0]],
+		"s": ["bamboo_shore", 3.5, 3.0, 2.5, BB_SAND[0]],
+		"T": ["bamboo_tea", 2.5, 2.0, 1.0, BB_SOIL[0]],
+		"~": ["bamboo_stream", 0.0, 0.0, 0.0, BB_WATER[0]],
+	}
+	var m := Hub.grid("g")
+	for bl: Array in [[5.0, 8.0, 4.0, 3.0], [26.0, 29.0, 4.0, 3.0], [4.0, 18.0, 3.0, 3.0], [9.0, 3.0, 3.0, 2.0],
+			[26.0, 8.0, 3.0, 3.0], [14.0, 30.0, 3.0, 2.5], [29.0, 15.0, 2.5, 2.5]]:
+		Hub.blob(m, bl[0], bl[1], bl[2], bl[3], "f", 70 + int(bl[0]), 0.4)
+	Hub.fill_rect(m, 21, 18, 28, 24, "T")
+	Hub.fill_rect(m, 1, 24, 5, 29, "T")
+	for y in Hub.MAP_H:
+		var sx := _bb_stream_x(y + 0.5)
+		for x in Hub.MAP_W:
+			var d := absf(x + 0.5 - sx)
+			var wv := 1.05 + 0.25 * Px.noise(x, y, 91, 3.0)
+			if d < wv:
+				Hub.put(m, x, y, "~")
+			elif d < wv + 1.2:
+				Hub.put(m, x, y, "s")
+	_bb_path(m, Vector2i(20, 15), Vector2i(31, 4))
+	_bb_path(m, Vector2i(16, 23), Vector2i(18, 35))
+	# the view: the stream and its pebble bank on the left, a mid + short clump at the top right with the
+	# red panda in front, stumps and new shoots, the lit lantern by the path, tea rows bottom right
+	Hub.stamp(m, 11, 12, ["gggs~~sgff", "gggs~~sgff", "ggss~~sggf", "gss~~~sggp", "ss~~~sggpg", "s~~~sggpgg",
+		"s~~sgggpTT", "~~sgggpTTT", "~sggggpTTT", "~sggggpTTT", "~sgggpgTTT"])
+	var o: Array = []
+	var skip := Rect2i(352, 400, 320, 420)
+	Hub.scatter(m, "f", [b + "bamboo_tall0", b + "bamboo_tall1", b + "bamboo_mid0", b + "bamboo_mid1", b + "bamboo_short0"],
+		0.45, 31, o, true, skip)
+	Hub.scatter(m, "g", [b + "bamboo_short0", b + "bamboo_short1", b + "fern0", b + "fern1", b + "bamboo_mid1"],
+		0.1, 32, o, true, skip)
+	Hub.scatter(m, "g", [b + "maple0", b + "maple1"], 0.025, 33, o, true, skip)
+	Hub.scatter(m, "g", [b + "rock", b + "jade/0"], 0.02, 34, o, false, skip)
+	Hub.scatter(m, "s", [b + "regrow/0", b + "stump/0"], 0.04, 35, o, false, skip)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] == "T":
+				var st: int = [3, 2, 1, 0][y % 4]
+				o.append(Hub.obj(b + "tea/%d" % st, x + 0.5, y + 27 / 32.0))
+	o.append(Hub.obj(b + "bamboo_tall1", 20.3, 14.9, false, true))
+	o.append(Hub.obj(b + "bamboo_mid0", 18.6, 16.4, false, true))
+	o.append(Hub.obj(b + "bamboo_short1", 17.3, 16.3, true, true))
+	o.append(Hub.obj(b + "red_panda/idle", 17.0, 17.4))
+	o.append(Hub.obj(b + "tiger/walk", 13.4, 14.9))
+	o.append(Hub.obj(b + "panda/walk", 15.6, 21.8))
+	o.append(Hub.obj(b + "stump/0", 15.3, 18.9))
+	o.append(Hub.obj(b + "stump/1", 16.4, 20.2))
+	o.append(Hub.obj(b + "regrow/2", 14.5, 19.6, false, true))
+	o.append(Hub.obj(b + "regrow/1", 15.5, 19.9, false, true))
+	o.append(Hub.obj(b + "regrow/0", 14.2, 20.8, false, true))
+	o.append(Hub.obj(b + "lantern0", 16.6, 18.5))
+	o.append(Hub.obj(b + "rock", 14.4, 18.4))
+	o.append(Hub.obj(b + "fern1", 13.5, 21.6, false, true))
+	o.append(Hub.obj(b + "lantern1", 24.5, 12.8))
+	o.append(Hub.obj(b + "jade/1", 7.4, 13.6))
+	o.append(Hub.obj(b + "panda/idle", 6.6, 21.5))
+	o.append(Hub.obj(b + "tiger/idle", 25.5, 26.6))
+	var over: Array = [[b + "mist0", 440, 560, 1.0], [b + "mist1", 410, 650, 1.0], [b + "mist0", 540, 270, 1.0],
+		[b + "mist1", 300, 905, 1.0], [b + "mist1", 790, 560, 1.0], [b + "mist0", 170, 300, 1.0]]
+	return {"id": "bamboo", "title": "Bamboo grove", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": Color("#5fa89a"), "foam": Color("#d6ecdc"), "nomirror": ["cliff", "farmland", "bamboo_tea", "bamboo_path"],
+		"map": Hub.rows(m), "objects": o, "over": over}
