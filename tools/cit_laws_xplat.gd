@@ -36,6 +36,9 @@ func _open_petition(s, skip: Array) -> int:
 			return int(h)
 	return 0
 
+## Kinds tried, in order, for the public workplace in the campfire's light (a farm needs soil nearby).
+const LIT_KINDS := ["farm", "woodcutter", "forager", "quarry"]
+
 ## A finished public `kind` placed on the first free tile in Chebyshev rings rmin..rmax around `at` (0 = none).
 func _place_done(s, kind: String, at: Vector2i, rmin: int, rmax: int) -> int:
 	var c = s.colony
@@ -110,8 +113,12 @@ func _init() -> void:
 	var farm_b := 0
 	if fa.size() > 0 and fa == fb:
 		var fat: Vector2i = Vector2i(int(a.colony.building(int(fa[-1])).x), int(a.colony.building(int(fa[-1])).y))
-		farm_a = _place_done(a, "farm", fat, 2, Defs.WARM_RADIUS)
-		farm_b = _place_done(b, "farm", fat, 2, Defs.WARM_RADIUS)
+		for kind in LIT_KINDS:                    # a farm needs soil; else the first gathering kind that fits
+			farm_a = _place_done(a, kind, fat, 2, Defs.WARM_RADIUS)
+			farm_b = _place_done(b, kind, fat, 2, Defs.WARM_RADIUS)
+			if farm_a > 0 or farm_b > 0:
+				print("CITLAWS lit workplace %s" % kind)
+				break
 	print("CITLAWS lit farm %d (twin %d)" % [farm_a, farm_b])
 	if farm_a > 0 and farm_a == farm_b:
 		for dt in [1800, 4200, 7200]:
