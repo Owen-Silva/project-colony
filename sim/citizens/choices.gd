@@ -370,12 +370,8 @@ func _work_pass(tick: int) -> int:
 			if mine2 or builders < DC.MAX_BUILDERS:
 				var sv: int = project_gain * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
-		var cw := -1
 		if cur_job == DC.Job.CREW or _c.crew_open():
-			cw = _crew_value(cur_job == DC.Job.CREW)
-			_consider(DC.Job.CREW, 0, cw, cur_job, cur_jt)
-		if _c.gov.crew_slots > 0:  # CREWDBG (temporary probe)
-			print("CREWDBG t=%d h=%d a=%d ls=%d cur=%d/%d best=%d/%d:%d next=%d/%d:%d crew=%d vF=%d fsat=%d held=%d need2d=%d prod=%d lackL=%d vL=%d site=%d n=%d" % [tick, hid, aid, ls, cur_job, cur_jt, _bj, _bjt, _bv, _sn[0], _sn[1], _sv, cw, v[FOOD], _c.hh.get_sat(hid, DC.Tier.FOOD), held_meals, need_2d, prod_day, lack[Defs.Res.LOGS], v[Defs.Res.LOGS], site, _c.crew_ids().size()])
+			_consider(DC.Job.CREW, 0, _crew_value(cur_job == DC.Job.CREW), cur_job, cur_jt)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:

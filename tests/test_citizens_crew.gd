@@ -84,8 +84,72 @@ func _pub_food(s) -> int:
 		n += int(s.colony.cit.pub[r])
 	return n
 
-## Probe (CIT_CREW_PROBE=1): the per-person crew scoring over 10 game minutes on seed 1 (prints CREWDBG lines from
-## choices.gd while the debug flag is on).
+## The default wage fills the crew: 3 places at 5 meals, hired at minute 1, are full by minute 6 (seed 1); the pay
+## leaves the public food at sunrise; the families that gave a member stay fed; the ledger holds.
+func test_citizens_crew_default_pay_fills(t) -> void:
+	var r := _run(1, 8, 3, DC.CREW_PAY_DEFAULT)
+	print("CITCREW pay %d seed 1, 8 min: %s" % [DC.CREW_PAY_DEFAULT, r])
+	t.check(int(r.filled_at_s) >= 0 and int(r.filled_at_s) <= 6 * 60, "3 places at 5 meals full by minute 6: %ds %s" % [
+		int(r.filled_at_s), r.per_min])
+	t.check(int(r.paid_days) >= 1 and bool(r.paid_ok) and int(r.paid_meals) >= DC.CREW_PAY_DEFAULT,
+		"sunrise pay from the public food: %d days, %d meals, ok %s" % [int(r.paid_days), int(r.paid_meals), r.paid_ok])
+	t.check(int(r.max_hungry_crew_fam) == 0 and int(r.deaths) == 0 and int(r.fed) == int(r.pop),
+		"nobody hungry for the crew: crew families hungry %d, fed %d of %d, deaths %d" % [int(r.max_hungry_crew_fam),
+		int(r.fed), int(r.pop), int(r.deaths)])
+	t.check(r.ledger == "", "claims ledger: %s" % r.ledger)
+
+## A token wage of 1 meal a day: nobody leaves work worth more for it (the plan's "No volunteers at 1 meal a day");
+## an idle adult in a family still short of shelter or food could, a comfortable one asks more. Seed 1: none join.
+func test_citizens_crew_token_pay_stays_empty(t) -> void:
+	var r := _run(1, 8, 3, 1)
+	print("CITCREW pay 1 seed 1, 8 min: %s" % r)
+	t.check(int(r.crew_max) == 0, "1 meal a day: crew stays empty: max %d %s" % [int(r.crew_max), r.per_min])
+
+## The scoring itself (choices._crew_value): no public food, no pay counted; the posted pay is capped by the public
+## food over the crew; a meal of pay counts at least at its base value; a short family values it at its food value;
+## 1 meal a day is worth no more than a comfortable family's ask.
+func test_citizens_crew_value_units(t) -> void:
+	var keep: Array = []
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	keep.append(s)
+	s.new_game(1)
+	Sim.citizens_new_worlds = false
+	var cit = s.colony.cit
+	var ch = cit.ch
+	var hid: int = cit.household_ids()[0]
+	cit.apply_command({"type": "cit_crew", "slots": 3, "pay": 5})
+	ch.value_snapshot(cit, hid)
+	ch._c = cit
+	var base: int = int(DC.BASE_VP[Defs.Res.FOOD])
+	var pf := _pub_food_now(cit)
+	t.check(pf >= 15 and ch._crew_pay_can(false) == 5, "public food %d pays 5: %d" % [pf, ch._crew_pay_can(false)])
+	var vf: int = ch.v[Defs.Res.FOOD]
+	var val: int = ch._crew_value(false)
+	t.check(val >= 5 * base - DC.CREW_ASK_MEALS * base and val == 5 * maxi(vf, base) - DC.CREW_ASK_MEALS * base
+		* (cit.hh.get_sat(hid, DC.Tier.FOOD) + cit.hh.get_sat(hid, DC.Tier.SHELTER) + cit.hh.get_sat(hid, DC.Tier.WARMTH))
+		/ 3 / DC.BP, "5 meals at max(v food %d, base %d) less the ask: %d" % [vf, base, val])
+	cit.gov.crew_pay = 1
+	for k in [DC.Tier.FOOD, DC.Tier.SHELTER, DC.Tier.WARMTH]:
+		cit.hh.set_sat(hid, k, DC.BP)
+	ch.v[Defs.Res.FOOD] = 0                 # a family with its keep full
+	t.check(ch._crew_value(false) == 0, "1 meal to a comfortable family: %d" % ch._crew_value(false))
+	cit.gov.crew_pay = 5
+	for r in Defs.FOOD_EAT_ORDER:            # the public food goes to the family (value moves, stock stays)
+		var n: int = int(cit.pub[r])
+		if n > 0:
+			cit.transfer(0, hid, r, n)
+	t.check(ch._crew_pay_can(false) == 0 and ch._crew_value(false) == 0, "no public food, no pay: %d" %
+		ch._crew_value(false))
+	ch._c = null
+
+func _pub_food_now(cit) -> int:
+	var n := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		n += int(cit.pub[r])
+	return n
+
+## Probe (CIT_CREW_PROBE=1): seeds 1-3 at 5 and 1 meals for 12 game minutes, the per-minute crew size.
 func test_citizens_crew_probe(t) -> void:
 	if OS.get_environment("CIT_CREW_PROBE") != "1":
 		print("SKIP test_citizens_crew.gd:test_citizens_crew_probe (CIT_CREW_PROBE=1)")
