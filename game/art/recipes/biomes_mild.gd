@@ -2729,7 +2729,7 @@ static func _bl_sprites(s, sd: int) -> void:
 		_add(s, "bio/blossom/shrub/%d" % v, _bl_shrub(v, sd + 4 + v))
 		_shadow(s, "bio/blossom/shrub/%d" % v, 12.0, 4.0, 1.0, 0.0)
 		_add(s, "bio/blossom/rock/%d" % v, _bl_rock(v, sd + 6 + v))
-		_shadow(s, "bio/blossom/rock/%d" % v, 10.0 + v * 3.0, 4.0, 3.0, 0.0)
+		_shadow(s, "bio/blossom/rock/%d" % v, 11.0 + v * 2.0, 4.0, 3.0, 0.0)
 		var tf := _tuft(v, [BL_MEADOW[4], BL_MEADOW[3], BL_MEADOW[2], BL_MEADOW[1]])
 		s.add("bio/blossom/tuft/%d" % v, tf["img"], tf["origin"])
 	r.seed = sd + 8
@@ -2794,7 +2794,8 @@ static func _bl_leaves(c: Image, cx: float, cy: float, hw: float, hh: float, sd:
 		c.set_pixel(lx, ly, BL_LEAF[3])
 		c.set_pixel(lx + 1, ly, BL_LEAF[2])
 
-## White plum: a tall oval crown of pale violet-white blossom, a little leaf showing low down.
+## White plum: a tall oval crown of violet-white blossom with pink-eyed flowers, firmly shaded on the
+## right, a little leaf showing low down.
 static func _bl_plum(r: RandomNumberGenerator, sd: int) -> Dictionary:
 	var c := Px.img(110, 130)
 	var hw := 16.5 + r.randf_range(-1.0, 1.0)
@@ -2803,8 +2804,8 @@ static func _bl_plum(r: RandomNumberGenerator, sd: int) -> Dictionary:
 	var cy := 7.0 + hh
 	var gy := int(cy + hh + 12.0)
 	Plants._trunk(c, cx, int(cy), gy, 6.0, 10.0, r.randf_range(-1.0, 1.0), sd, int(cy + hh * 0.86) + 3)
-	Plants._canopy(c, Plants.TALL, cx, cy, hw, hh, BL_PLUM, r, sd, 0.3, -1.2, false,
-		[BL_PLUM[2], BL_PLUM[3], BL_PLUM[4], BL_BLOOM[4]])
+	Plants._canopy(c, Plants.TALL, cx, cy, hw, hh, BL_PLUM, r, sd, 0.9, -1.2, false,
+		[BL_PLUM[2], BL_BLOOM[3], BL_PLUM[4], BL_BLOOM[4]])
 	_bl_leaves(c, cx, cy, hw, hh, sd, [BL_PLUM[1], BL_PLUM[2]])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
 	t["sh"] = [hw * 1.1, hw * 0.5, hw * 0.4, 1.0]
@@ -2861,8 +2862,8 @@ static func _bl_shrub(v: int, sd: int) -> Dictionary:
 ## small stone at its foot.
 static func _bl_rock(v: int, sd: int) -> Dictionary:
 	var c := Px.img(48, 36)
-	var rx := 9.0 + v * 3.0
-	var ry := 7.0 + v * 2.0
+	var rx := 10.5 + v * 2.0
+	var ry := 8.0 + v * 1.5
 	_rock(c, 22.0, 30.0, rx, ry, sd, BL_GRANITE)
 	if v == 1:
 		var L := Px.img(48, 36)
@@ -2936,12 +2937,15 @@ static func _bl_sheaf(im: Image, x: int, by: int, hs: int, ripe: bool) -> void:
 const BL_DEP_STAGES := [
 	[[16.0, 25.0, 7.5, 7.0], [8.0, 27.0, 4.5, 4.0], [24.5, 27.0, 5.0, 4.5]],
 	[[15.0, 25.0, 7.0, 6.5], [23.5, 27.0, 4.5, 4.0]],
-	[[16.0, 26.0, 6.0, 5.0]],
-	[[11.0, 27.0, 2.5, 2.0], [16.0, 26.0, 3.0, 2.5], [21.0, 27.5, 2.5, 2.0], [18.0, 29.0, 1.8, 1.5]]]
+	[[16.0, 26.0, 7.0, 6.0], [8.5, 27.5, 3.2, 2.6]],
+	[[10.5, 27.0, 3.6, 3.0], [16.5, 26.0, 4.2, 3.6], [22.5, 27.5, 3.6, 3.0], [17.0, 29.0, 2.6, 2.0]]]
 
-## Iron or coal in granite: chunks shrink stage by stage; ore nodules in each chunk; stages 0-1 keep a
-## moss cap with a fallen petal.
+## Iron: granite chunks studded with rust-orange ore (every chunk shows ore). Coal: near-black lumps
+## with bright glints on the lit facets. Chunks shrink stage by stage; stages 0-1 keep a moss cap with
+## a fallen petal.
 static func _bl_deposit(st: int, sd: int, ore: Array) -> Image:
+	var coal := ore == BL_COAL
+	var base: Array = BL_COAL if coal else BL_GRANITE
 	var c := Px.img(32, 32)
 	var chunks: Array = (BL_DEP_STAGES[st] as Array).duplicate()
 	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
@@ -2952,16 +2956,26 @@ static func _bl_deposit(st: int, sd: int, ore: Array) -> Image:
 		var rx: float = ch[2]
 		var ry: float = ch[3]
 		var L := Px.img(32, 32)
-		_rock(L, cx, gy, rx, ry, sd + k * 7, BL_GRANITE)
+		_rock(L, cx, gy, rx, ry, sd + k * 7, base)
 		var cy := gy - ry * 0.8
-		for i in int(rx * ry * 0.3) + 1:
-			var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
-			var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.4)
-			var tone := 1 + Px.hash3(k, i, sd + 5) % (ore.size() - 1)
-			Px.tint(L, nx, ny, ore[tone])
-			Px.tint(L, nx + 1, ny, ore[tone - 1])
-			Px.tint(L, nx, ny + 1, ore[0])
-		Chars._layer_on(c, L, BL_GRANITE[0])
+		if coal:
+			for i in int(rx * ry * 0.12) + 2:
+				var gx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.7) * rx * 1.1)
+				var gy2 := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.75) * ry * 1.1)
+				Px.tint(L, gx, gy2, BL_COAL[4])
+				Px.tint(L, gx + 1, gy2, BL_COAL[3])
+		else:
+			Px.tint(L, roundi(cx), roundi(cy), ore[3])
+			Px.tint(L, roundi(cx) + 1, roundi(cy), ore[2])
+			Px.tint(L, roundi(cx), roundi(cy) + 1, ore[1])
+			for i in int(rx * ry * 0.3) + 1:
+				var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.55) * rx * 1.2)
+				var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.2)
+				var tone := 1 + Px.hash3(k, i, sd + 5) % (ore.size() - 1)
+				Px.tint(L, nx, ny, ore[tone])
+				Px.tint(L, nx + 1, ny, ore[tone - 1])
+				Px.tint(L, nx, ny + 1, ore[0])
+		Chars._layer_on(c, L, base[0])
 	if st < 2:
 		var mc: Array = BL_DEP_STAGES[st][0]
 		var mx: float = mc[0] - 2.0
@@ -3058,59 +3072,75 @@ static func _bl_ibex(f: int, walk: bool) -> Image:
 	Chars._ink(c)
 	return c
 
-## Snow leopard facing right (56x30 cell, origin (28, 26)): pale smoky coat lit top-left with dark open
-## rosettes, a low long body, big paws, small round ears, pale green eye and the long thick ringed tail
-## curling up at the tip. walk: 6 frames (tail tip swings); idle: tail twitch, ear flick, blink.
+## Snow leopard facing right (56x30 cell, origin (28, 26)): a lean big cat standing on long legs with big
+## pale paws, smoky coat lit top-left with bold dark open rosettes, a raised head with round dark-backed
+## ears and a pale green eye, and the long thick ringed tail sweeping low, curling up at the dark tip.
+## walk: 6 frames (stride, tail tip swings); idle: tail sway, head dip, ear flick, blink.
 static func _bl_leopard(f: int, walk: bool) -> Image:
 	var l := BL_LEOPARD
 	var by: int = BL_BOB[f] if walk else 0
-	var hb: int = BL_HBOB[f] if walk else 0
-	var sw: int = BL_SWING[f] if walk else (1 if (f == 2 or f == 3) else 0)
+	var hb: int = BL_HBOB[f] if walk else [0, 0, 1, 1, 1, 0][f]
+	var sw: int = BL_SWING[f] if walk else [0, 0, 1, 2, 1, 0][f]
 	var c := Px.img(56, 30)
 	var t := Px.img(56, 30)
-	var tp := [Vector2(13.0, 15.0 + by), Vector2(8.0, 17.5 + by), Vector2(5.0, 20.0 + by),
-		Vector2(3.0, 19.0 + by - sw), Vector2(2.5, 16.0 + by - sw)]
+	var tp := [Vector2(14.0, 11.5 + by), Vector2(10.0, 14.5 + by), Vector2(7.0, 18.5 + by),
+		Vector2(4.0, 20.5 + by), Vector2(2.0, 18.0 + by - sw), Vector2(2.5, 14.0 + by - sw)]
 	for k in tp.size() - 1:
-		Chars._seg(t, tp[k], tp[k + 1], l[3], 3)
-	Chars._shade_blob(t, 7.0, 15.0 + by, 9.0, 7.0, l, 2, 4, 0.5)
-	for k in [1, 2]:
-		var q: Vector2 = tp[k]
-		Px.tint(t, roundi(q.x), roundi(q.y) - 1, l[1])
-		Px.tint(t, roundi(q.x), roundi(q.y), l[1])
-	var tip: Vector2 = tp[4]
-	Px.tint(t, roundi(tip.x), roundi(tip.y), l[0])
-	Px.tint(t, roundi(tip.x) + 1, roundi(tip.y), l[1])
-	Px.tint(t, roundi(tip.x), roundi(tip.y) - 1, l[1])
+		Chars._seg(t, tp[k], tp[k + 1], l[3], 4 if k < 3 else 3)
+	Chars._shade_blob(t, 8.0, 12.0 + by, 10.0, 9.0, l, 2, 4, 0.5)
+	for k in [1, 2, 3]:
+		var q: Vector2 = (tp[k] as Vector2).lerp(tp[k + 1], 0.5)
+		var dv := ((tp[k + 1] as Vector2) - (tp[k] as Vector2)).normalized()
+		for j in range(-3, 4):
+			Px.tint(t, roundi(q.x - dv.y * j), roundi(q.y + dv.x * j), l[0])
+	var tip: Vector2 = tp[5]
+	for o: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(1, -1), Vector2i(0, 1)]:
+		Px.tint(t, roundi(tip.x) + o.x, roundi(tip.y) + o.y, l[0])
 	var far := Px.img(56, 30)
 	var near := Px.img(56, 30)
-	_bl_legs(far, near, [18, 33, 15, 31], 19 + by, 26, 3, [l[2], l[3], l[4]], l[2], f, walk)
+	_bl_legs(far, near, [19, 34, 15, 31], 15 + by, 26, 3, [l[2], l[3], l[4]], l[3], f, walk)
+	for p: Vector2i in [Vector2i(16, 20), Vector2i(17, 22), Vector2i(32, 21), Vector2i(33, 23)]:
+		Px.tint(near, p.x, p.y + by, l[1])
 	var b := Px.img(56, 30)
-	Px.ellipse(b, 25.0, 17.0 + by, 10.5, 4.4, l[3])
-	Px.ellipse(b, 16.0, 16.0 + by, 5.0, 4.8, l[3])
-	Px.ellipse(b, 33.5, 16.5 + by, 5.0, 5.0, l[3])
-	Chars._shade_blob(b, 25.0, 13.5 + by, 16.0, 8.0, l, 2, 4, 0.45)
-	for q: Vector2i in [Vector2i(14, 13), Vector2i(19, 14), Vector2i(24, 13), Vector2i(29, 14), Vector2i(17, 17),
-			Vector2i(22, 17), Vector2i(27, 17), Vector2i(32, 15)]:
+	Px.ellipse(b, 24.5, 13.5 + by, 10.5, 3.9, l[3])
+	Px.ellipse(b, 16.5, 13.0 + by, 5.2, 4.6, l[3])
+	Px.ellipse(b, 32.0, 13.0 + by, 5.0, 5.0, l[3])
+	Chars._seg(b, Vector2(33.0, 11.0 + by), Vector2(38.5, 9.0 + by + hb), l[3], 5)
+	Chars._shade_blob(b, 24.5, 10.0 + by, 16.0, 8.0, l, 2, 4, 0.45)
+	for x in range(15, 35):
+		for y in range(19 + by, 11 + by, -1):
+			if Px.get_a(b, x, y) > 0.5:
+				b.set_pixel(x, y, l[4])
+				break
+	for q: Vector2i in [Vector2i(13, 10), Vector2i(18, 11), Vector2i(23, 10), Vector2i(28, 11), Vector2i(16, 14),
+			Vector2i(21, 14), Vector2i(26, 14), Vector2i(31, 13), Vector2i(34, 9)]:
 		var qy := q.y + by
 		for o: Vector2i in [Vector2i(1, -1), Vector2i(0, 0), Vector2i(2, 0), Vector2i(1, 1)]:
-			Px.tint(b, q.x + o.x, qy + o.y, l[1])
-	var hy := 12.5 + by + hb
+			Px.tint(b, q.x + o.x, qy + o.y, l[0])
+		Px.tint(b, q.x + 1, qy, l[2])
+	var hy := 9.0 + by + hb
 	var iy := roundi(hy)
 	var h := Px.img(56, 30)
-	Px.ellipse(h, 40.5, hy, 4.2, 3.6, l[3])
-	Px.ellipse(h, 44.2, hy + 1.3, 2.2, 1.8, l[3])
-	Chars._shade_blob(h, 41.0, hy - 1.0, 6.0, 5.0, l, 2, 4, 0.5)
-	for p: Vector2i in [Vector2i(42, 3), Vector2i(43, 3), Vector2i(44, 3)]:
-		h.set_pixel(p.x, iy + p.y, l[4])
-	for p: Vector2i in [Vector2i(39, -2), Vector2i(41, -3), Vector2i(38, 0)]:
-		Px.tint(h, p.x, iy + p.y, l[1])
+	Px.ellipse(h, 41.0, hy, 4.0, 3.5, l[3])
+	Px.ellipse(h, 44.6, hy + 1.3, 2.3, 1.9, l[3])
 	var ef := 1 if (not walk and f == 4) else 0
-	for e: Array in [[37, l[2]], [40, l[3]]]:
+	for e: Array in [[37, 0, l[1]], [40, ef, l[3]]]:
 		var ex: int = e[0]
-		Px.rect(h, ex, iy - 4 + ef, 2, 2, e[1])
-		h.set_pixel(ex, iy - 4 + ef, l[1])
-	h.set_pixel(42, iy - 1, l[2] if (not walk and f == 5) else BL_EYE[1])
+		var ey: int = iy - 6 + int(e[1])
+		Px.rect(h, ex, ey + 1, 3, 2, e[2])
+		h.set_pixel(ex + 1, ey, e[2])
+	Chars._shade_blob(h, 41.0, hy - 1.5, 6.0, 5.5, l, 2, 4, 0.5)
+	h.set_pixel(41, iy - 6 + ef, l[0])
+	h.set_pixel(41, iy - 4 + ef, l[1])
+	for p: Vector2i in [Vector2i(39, -2), Vector2i(41, -3), Vector2i(38, 0), Vector2i(40, 1)]:
+		Px.tint(h, p.x, iy + p.y, l[1])
+	for p: Vector2i in [Vector2i(44, 1), Vector2i(45, 1), Vector2i(44, 2)]:
+		Px.tint(h, p.x, iy + p.y, l[4])
+	h.set_pixel(42, iy - 2, l[1])
+	h.set_pixel(43, iy - 2, l[1])
+	h.set_pixel(43, iy - 1, l[1] if (not walk and f == 5) else BL_EYE[1])
 	h.set_pixel(46, iy + 1, P.INK)
+	Px.tint(h, 45, iy + 2, l[1])
 	Chars._layer_on(c, t, l[0])
 	Chars._layer_on(c, far, l[0])
 	Chars._layer_on(c, b, l[0])
@@ -3420,29 +3450,30 @@ static func _blossom() -> Dictionary:
 	Hub.blob(m, 6.0, 29.0, 5.8, 4.6, "t", 141, 0.25)
 	for y in [26, 28, 30, 32]:
 		Hub.fill_rect(m, 3, y, 9, y, "F")
-	# the stream: off the ridge, winding south past the view, out at the south edge
-	for y in range(2, Hub.MAP_H):
+	# the stream: in from beyond the north edge, down off the ridge, winding south past the view and out
+	for y in range(0, Hub.MAP_H):
 		var sc := 20.8 + 2.2 * sin(y * 0.3 + 1.0)
 		var hw := 0.8 + 0.45 * Px.noise(0, y, 142, 3.0)
 		for x in Hub.MAP_W:
 			if absf(x + 0.5 - sc) < hw:
 				Hub.put(m, x, y, "~")
 	Hub.blob(m, 23.0, 31.0, 2.2, 1.6, "~", 143, 0.3)
-	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view); spaces keep the stream
-	Hub.stamp(m, 11, 12, [
-		"oooooo.   ",
-		"oooooo.   ",
-		"ooooo..   ",
-		"oooo...   ",
-		"ooo....   ",
-		"oo.....   ",
-		"o......   ",
-		"o.......  ",
-		"rr......  ",
-		"rrr.....  ",
-		"rrr.......",
-		"rr........",
+	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view): clear meadow (spaces keep the stream),
+	# then an orchard tongue from the north-west and a granite knoll, both blobs so no edge runs straight
+	Hub.stamp(m, 12, 13, [
+		"......   ",
+		"......   ",
+		"......   ",
+		"......   ",
+		"......   ",
+		"......   ",
+		".......  ",
+		".......  ",
+		"........ ",
+		".........",
 	])
+	Hub.blob(m, 12.6, 14.4, 3.0, 3.3, "o", 161, 0.3, ".o")
+	Hub.blob(m, 12.2, 21.8, 2.0, 1.8, "r", 162, 0.3, ".o")
 	# pebble banks round all water (granite keeps its own edge)
 	var sh: Array = []
 	for y in Hub.MAP_H:
@@ -3457,7 +3488,7 @@ static func _blossom() -> Dictionary:
 	var over: Array = []
 	# hand-laid
 	for t in [["cherry/1", 12.9, 15.4, false], ["cherry/0", 15.3, 17.3, true], ["plum/0", 12.7, 19.3, false],
-			["pine/1", 17.3, 15.2, false], ["cherry/0", 19.4, 22.6, true]]:
+			["pine/1", 16.1, 14.6, false], ["cherry/0", 19.4, 22.6, true]]:
 		o.append(Hub.obj(a + t[0], t[1], t[2], t[3], true))
 	for p in [[14.0, 18.2, 0], [17.0, 17.6, 1], [13.6, 16.3, 1]]:
 		o.append(Hub.obj(a + "shrub/%d" % p[2], p[0], p[1], p[0] > 13.8, true))
@@ -3480,9 +3511,24 @@ static func _blossom() -> Dictionary:
 		o.append(Hub.obj(a + "coal/%d" % i, 24.6 + 1.25 * i, 5.0 + 0.35 * (i % 2)))
 	# the rest of the map (the scene kept clear)
 	var skip := Rect2i(352, 416, 320, 384)
-	Hub.scatter(m, "o", [a + "cherry/0", a + "cherry/1", a + "plum/0", a + "cherry/0"], 0.5, 151, o, true, skip)
+	for t in [["plum/0", 3.4, 16.8], ["shrub/1", 6.3, 20.6], ["cherry/1", 7.6, 17.4], ["shrub/0", 1.6, 21.3],
+			["cherry/1", 23.6, 8.7], ["shrub/0", 25.7, 9.8], ["plum/0", 22.8, 10.9]]:
+		o.append(Hub.obj(a + t[0], t[1], t[2], int(t[1]) % 2 == 0, true))
+	var trees: Array = []
+	Hub.scatter(m, "o", [a + "cherry/0", a + "cherry/1", a + "plum/0", a + "cherry/0"], 0.5, 151, trees, true, skip, 26, 10)
+	Hub.scatter(m, ".", [a + "cherry/1", a + "plum/0"], 0.05, 153, trees, true, skip, 26, 10)
+	for e: Array in trees:
+		var room := true
+		for q: Array in o:
+			var qn: String = q[0]
+			if ((qn.contains("/cherry/") or qn.contains("/plum/") or qn.contains("/pine/"))
+					and absi(int(q[1]) - int(e[1])) < 46 and absi(int(q[2]) - int(e[2])) < 34):
+				room = false
+				break
+		if room:
+			o.append(e)
 	Hub.scatter(m, "o", [a + "shrub/0", a + "shrub/1", a + "tuft/0"], 0.25, 152, o, true, skip, 22, 8)
-	Hub.scatter(m, ".", [a + "cherry/1", a + "plum/0", a + "shrub/0", a + "shrub/1"], 0.06, 153, o, true, skip)
+	Hub.scatter(m, ".", [a + "shrub/0", a + "shrub/1"], 0.03, 159, o, true, skip)
 	Hub.scatter(m, ".", [a + "tuft/0", a + "tuft/1", a + "tuft/1"], 0.3, 154, o, true, skip, 18, 8)
 	Hub.scatter(m, "r", [a + "pine/0", a + "pine/1"], 0.3, 155, o, true, skip)
 	Hub.scatter(m, "r", [a + "rock/0", a + "rock/1"], 0.14, 156, o, false, skip, 22, 6)
