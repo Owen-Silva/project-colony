@@ -144,6 +144,13 @@ func _land() -> void:
 	landed = true
 	cit.form_landing(groups)
 
+## Lane cit-sbx: the sandbox Developed town (sim/sandbox.gd) lands its own families instead of the party: the
+## colonists are already spawned (groups = one Array of agent ids per family); no party supplies, crate or campfire.
+func land_town(groups: Array) -> void:
+	cit.difficulty = int(sim.difficulty)
+	landed = true
+	cit.form_landing(groups)
+
 func _land_campfire() -> void:
 	for off: Vector2i in c._rings(6):
 		if maxi(absi(off.x), absi(off.y)) < 2:

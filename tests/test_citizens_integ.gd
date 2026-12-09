@@ -12,13 +12,18 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const MINUTES := 30
 const CHECK_EVERY := 300               # ledger check and samples every 10 s of game time
 
-func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
+## crew_slots > 0 (lane cit-crew): Owen hires that many crew places at crew_pay meals at minute 1 (plan 4's first hour).
+func _run(seed: int, minutes: int, keep: Array = [], crew_slots: int = 0, crew_pay: int = 0) -> Dictionary:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	keep.append(s)
 	s.new_game(seed)
 	Sim.citizens_new_worlds = false
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	if crew_slots > 0:
+		s.enqueue({"type": "cit_crew", "tick": 1800, "slots": crew_slots, "pay": crew_pay})
+	var crew_full_at := -1
+	var crew_max := 0
 	var end: int = minutes * 60 * Defs.TICK_RATE
 	var ledger_bad := ""
 	var max_hungry := 0
@@ -45,6 +50,10 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 				if int(a.get("hun", 0)) > 0:
 					h += 1
 			max_hungry = maxi(max_hungry, h)
+			var nc: int = s.colony.cit.crew_ids().size()
+			crew_max = maxi(crew_max, nc)
+			if crew_slots > 0 and crew_full_at < 0 and nc >= crew_slots:
+				crew_full_at = s.tick
 			if housed_at < 0 and _housed(s) == s.colony.agents.size():
 				housed_at = s.tick
 			for a in s.colony.agents:      # roof wait per person: first seen -> first seen with a roof
@@ -78,7 +87,8 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 		"max_hungry": max_hungry, "rations": int(st.get("rations", 0)), "food": food, "ledger": ledger_bad,
 		"hash": s.state_hash(), "projects_done": int(st.get("projects_done", 0)),
 		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst, "worst_tick": us_worst_t,
-		"roof_wait_max_min": wait_max / 1800}
+		"roof_wait_max_min": wait_max / 1800, "crew": s.colony.cit.crew_ids().size(), "crew_max": crew_max,
+		"crew_full_min": crew_full_at / 1800 if crew_full_at >= 0 else -1}
 
 ## People with a roof: their family's finished home, or a bed (sh) in a finished housing building.
 static func _housed(s) -> int:
@@ -112,6 +122,18 @@ func test_citizens_integ_normal_30_minutes(t) -> void:
 		return
 	for seed in [1, 2, 3]:
 		_check(t, seed, _run(seed, MINUTES))
+
+## The same gate with a works crew of 3 at the default 5 meals hired at minute 1 (lane cit-crew): the crew fills, and
+## taking adults off family work starves nobody and still houses everyone. Cloud only (COLONY_CIT_INTEG=1).
+func test_citizens_integ_crew_30_minutes(t) -> void:
+	if OS.get_environment("COLONY_CIT_INTEG") != "1":
+		print("SKIP test_citizens_integ.gd:test_citizens_integ_crew_30_minutes (COLONY_CIT_INTEG=1 or tools/cloud_cit_integ.sh runs it)")
+		return
+	for seed in [1, 2, 3]:
+		var r := _run(seed, MINUTES, [], 3, DC.CREW_PAY_DEFAULT)
+		print("CITINTEG crew seed %d" % seed)
+		_check(t, seed, r)
+		t.check(int(r.crew_full_min) >= 0, "seed %d: 3 crew places at 5 meals filled: max %d" % [seed, int(r.crew_max)])
 
 ## Suite smoke: one seed, 8 game minutes: the landing party lands, the ledger holds, people eat, families plan.
 func test_citizens_integ_smoke(t) -> void:

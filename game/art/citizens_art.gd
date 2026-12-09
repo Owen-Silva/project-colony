@@ -14,33 +14,29 @@ extends RefCounted
 
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const CitUi = preload("res://ui/cit_ui.gd")
 
-## Crest ramps, dark -> light (4 tones, the cloth ramp's length). Tone 2 (the mid tone) is EXACTLY the crest colour of
-## ui/cit_ui.gd CRESTS (lane cit-ui, 1ed805b: the Government and People screens), same order and count, so a family
-## looks the same in the world as on those screens. Copied here until both lanes are on main; the lead unifies at
-## merge (then read ui/cit_ui.gd crest_color(n) for tone 2). Crest 1 is the colonists' own teal (cit-ui's choice).
-const CREST_MIDS := [P.CLOTH_TEAL[2], P.CLOTH_RED[2], P.WHEAT[2], P.LEAF[3], P.WATER[2], P.STALKER[3], P.FIRE[2],
-	P.CLOTH_CREAM[2], P.BERRY[3], P.LEATHER[1], P.GRASS[3], P.METAL[1]]
+## Crest ramps, dark -> light (4 tones, the cloth ramp's length), one per entry of ui/cit_ui.gd CRESTS (the one crest
+## list: lane cit-view2). Tone 2 (the mid tone) is EXACTLY that crest's colour (CitUi.crest_color), so a family looks
+## the same in the world as on the Government and People screens; tones 0, 1 and 3 are its palette ramp's neighbours
+## (made darker / lighter where the ramp ends). No crest is the colonists' teal, so every family wears a material.
 static var _crests: Array = []
 
-## Ramps built from the same palette ramps as CREST_MIDS (darker / lighter tones made where the ramp ends).
 static func crests() -> Array:
 	if _crests.is_empty():
-		_crests = [
-			[P.CLOTH_TEAL[0], P.CLOTH_TEAL[1], P.CLOTH_TEAL[2], P.CLOTH_TEAL[3]],
-			[P.CLOTH_RED[0], P.CLOTH_RED[1], P.CLOTH_RED[2], P.CLOTH_RED[3]],
-			[P.WHEAT[0], P.WHEAT[1], P.WHEAT[2], P.WHEAT[3]],
-			[P.LEAF[1], P.LEAF[2], P.LEAF[3], P.LEAF[4]],
-			[P.WATER[0], P.WATER[1], P.WATER[2], P.WATER[3]],
-			[P.STALKER[1], P.STALKER[2], P.STALKER[3], P.STALKER[3].lightened(0.35)],
-			[P.FIRE[0], P.FIRE[1], P.FIRE[2], P.FIRE[3]],
-			[P.CLOTH_CREAM[0], P.CLOTH_CREAM[1], P.CLOTH_CREAM[2], P.CLOTH_CREAM[3]],
-			[P.BERRY[1], P.BERRY[2], P.BERRY[3], P.BERRY[3].lightened(0.35)],
-			[P.LEATHER[0].darkened(0.3), P.LEATHER[0], P.LEATHER[1], P.LEATHER[2]],
-			[P.GRASS[1], P.GRASS[2], P.GRASS[3], P.GRASS[4]],
-			[P.METAL[0].darkened(0.3), P.METAL[0], P.METAL[1], P.METAL[2]],
-		]
+		for e: Array in CitUi.CRESTS:
+			_crests.append(ramp_of(e[0], int(e[1])))
 	return _crests
+
+## Four tones round index k of palette ramp `pr`: [k-2, k-1, k, k+1]; past the dark end each step is the previous tone
+## darkened by 0.3, past the light end the mid tone lightened by 0.35.
+static func ramp_of(pr: Array, k: int) -> Array:
+	var r: Array = [pr[k]]
+	for j in [k - 1, k - 2]:
+		r.push_front(pr[j] if j >= 0 else (r[0] as Color).darkened(0.3))
+	r.append(pr[k + 1] if k + 1 < pr.size() else (pr[k] as Color).lightened(0.35))
+	return r
+
 const SASH := [P.BRASS[1], P.BRASS[2], P.BRASS[3]]   # dark edge, body, top highlight
 const SASH_KINDS := ["colonist", "elder"]            # children are never crew
 const BANNER_SIZE := Vector2i(14, 22)
@@ -121,11 +117,8 @@ static func _lum(c: Color) -> float:
 	return c.r * 0.299 + c.g * 0.587 + c.b * 0.114
 
 ## The shared tunic material for crest n (one per ramp; every member of every family with that colour shares it).
-## Crest 1 is the cloth's own teal: null (no material, the sprite batches as before).
 static func tunic_material(n: int) -> ShaderMaterial:
 	var i := ramp_index(n)
-	if i == 0:
-		return null
 	if _mats.has(i):
 		return _mats[i]
 	if _shader == null:

@@ -1123,8 +1123,8 @@ func _cheat(name: String, args: Array) -> void:
 				event("Usage: /wear <building id> <0..100>")
 				return
 			wb.wear = clampi(_arg_int(a1, 50), 0, 100)
-		"sandbox", "instant", "unlockall", "unlock_all", "charter":
-			Sandbox.cheat(self, name.to_lower(), args)   # lane sandbox: /sandbox on|off, /instant on|off, /unlockall, /charter
+		"sandbox", "instant", "unlockall", "unlock_all", "charter", "gift", "law":
+			Sandbox.cheat(self, name.to_lower(), args)   # lane sandbox: /sandbox on|off, /instant on|off, /unlockall, /charter; lane cit-sbx: /gift, /law
 		_:
 			event("Unknown command: %s" % name)
 
