@@ -36,6 +36,23 @@ func _open_petition(s, skip: Array) -> int:
 			return int(h)
 	return 0
 
+## A finished public `kind` placed on the first free tile in Chebyshev rings rmin..rmax around `at` (0 = none).
+func _place_done(s, kind: String, at: Vector2i, rmin: int, rmax: int) -> int:
+	var c = s.colony
+	for r in range(rmin, rmax + 1):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var p := Vector2i(posmod(at.x + dx, Defs.WORLD_W), at.y + dy)
+				if c.placement_error(kind, p.x, p.y) != "":
+					continue
+				var id: int = c.place(kind, p.x, p.y)
+				if id > 0:
+					c.debug_complete(id)
+					return id
+	return 0
+
 ## Unfinished public campfires, ascending id.
 func _fire_sites(s) -> Array:
 	var out: Array = []
@@ -47,7 +64,7 @@ func _fire_sites(s) -> Array:
 
 func _init() -> void:
 	for arg in OS.get_cmdline_user_args():
-		var kv := arg.trim_prefix("--").split("=", true, 1)
+		var kv: PackedStringArray = str(arg).trim_prefix("--").split("=", true, 1)
 		if kv.size() == 2 and opt.has(kv[0]):
 			opt[kv[0]] = int(kv[1])
 	var sd: int = int(opt.seed)
@@ -75,6 +92,7 @@ func _init() -> void:
 		{"type": "cit_petition", "tick": t0, "hid": ha, "answer": "grant"},
 		{"type": "cit_petition", "tick": t0, "hid": ha2, "answer": "decline"},
 		{"type": "cit_bounty", "tick": t0 + 3000, "op": "cancel", "id": 2},
+		{"type": "cit_crew", "tick": t0, "slots": 4, "pay": 2},     # a works crew, so a public post can be staffed
 	]
 	for cmd in cmds:
 		a.enqueue(cmd.duplicate())
@@ -86,6 +104,20 @@ func _init() -> void:
 	if fa.size() > 0 and fa == fb:
 		a.colony.debug_complete(int(fa[-1]))      # the promise kept at once (same on both), so fires has a light
 		b.colony.debug_complete(int(fb[-1]))
+	# A public farm in that light, staffed by the crew (cit_staff, as Owen's + would send it), so fires has someone
+	# to keep at work past the dusk call. Placed the same way on both copies; staffed again later as the crew fills.
+	var farm_a := 0
+	var farm_b := 0
+	if fa.size() > 0 and fa == fb:
+		var fat: Vector2i = Vector2i(int(a.colony.building(int(fa[-1])).x), int(a.colony.building(int(fa[-1])).y))
+		farm_a = _place_done(a, "farm", fat, 2, Defs.WARM_RADIUS)
+		farm_b = _place_done(b, "farm", fat, 2, Defs.WARM_RADIUS)
+	print("CITLAWS lit farm %d (twin %d)" % [farm_a, farm_b])
+	if farm_a > 0 and farm_a == farm_b:
+		for dt in [1800, 4200, 7200]:
+			var st := {"type": "cit_staff", "tick": a.tick + int(dt), "id": farm_a, "n": 2}
+			a.enqueue(st.duplicate())
+			b.enqueue(JSON.parse_string(JSON.stringify(st)))
 	var ga = a.colony.cit.gov
 	var hh = a.colony.cit.hh
 	var eff: bool = int(ga.wpct) == 115 and bool(ga.fires) and int(hh.pet_granted[ha]) > 0 \
@@ -109,9 +141,9 @@ func _init() -> void:
 				night_first = a.tick
 			var late := 0
 			for ag in a.colony.agents:
-				if int(ag.get("hh", 0)) != 0 and not ag.down and String(ag.task.get("k", "")) != "shelter" \
-						and not ag.task.is_empty():
-					late += 1
+				if int(ag.get("hh", 0)) != 0 and int(ag.b) != 0 and not ag.down and not ag.task.is_empty() \
+						and String(ag.task.get("k", "")) != "shelter":
+					late += 1          # at work past the dusk call: only works_late keeps anyone from the shelter call
 			late_max = maxi(late_max, late)
 			if late > 0:
 				late_ticks += 1
@@ -139,6 +171,7 @@ func _init() -> void:
 			c.step()
 		reload = c.state_hash() == he
 	print("CITLAWS reload equal %s (from tick %d, err '%s')" % ["yes" if reload else "NO", mid, err])
-	ok = ok and pair and reload and a.colony.cit.check_ledger() == ""
+	print("CITLAWS lit work seen %s" % ("yes" if late_max > 0 else "NO"))
+	ok = ok and pair and reload and a.colony.cit.check_ledger() == "" and late_max > 0 and farm_a > 0
 	print("CITLAWS OK" if ok else "CITLAWS BAD")
 	quit(0)

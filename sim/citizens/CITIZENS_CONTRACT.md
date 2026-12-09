@@ -280,4 +280,7 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
   citizen (normal = unchanged). `works_late(a)`: with `night_work` "fires", at the dusk call a colonist whose `a.b` is a
   finished building within `Defs.WARM_RADIUS` of a finished campfire keeps working; never in a storm or its warning,
   never the downed, children or someone already sheltering; hauling out of the light meets the usual cold. Both are
-  derived from the laws (gov.wpct / gov.fires, set by the law command and on load) and never saved.
+  derived from the laws (gov.wpct / gov.fires, set by the law command and on load) and never saved. The colony's hot
+  paths read plain copies, `Colony.cit_wpct` (100) and `Colony.cit_fires` (false), which the host sets through
+  `cit_laws_changed()` on attach (new game and load) and after every accepted `cit_law`; a default or citizens-off
+  world pays one int / bool test per call, never a host call. The stub host's `cit_laws_changed()` does nothing.

@@ -96,6 +96,7 @@ func attach(saved: Dictionary = {}) -> void:
 				pins[int(k)] = int(pn[k])
 	for a in c.agents:
 		_fields(a)
+	cit_laws_changed()
 	if saved.is_empty():
 		warm_landing()
 
@@ -679,6 +680,12 @@ func _think(a: Dictionary) -> bool:
 ## 115 per cent, DefsCit.WORK_DAY_PCT).
 func work_pct() -> int:
 	return cit.gov.wpct
+
+## Lane gov-laws: copy the two laws the colony's hot paths read (Colony.cit_wpct / cit_fires: plain fields, so a
+## default world pays one int / bool test, not a call). On attach (new game and load) and after every law change.
+func cit_laws_changed() -> void:
+	c.cit_wpct = int(cit.gov.wpct)
+	c.cit_fires = bool(cit.gov.fires)
 
 ## Lane gov-laws, the night-work law "fires": at the dusk call a colonist keeps working when their workplace is a
 ## finished building within Defs.WARM_RADIUS of a finished campfire. Never in a storm (or its warning), never the

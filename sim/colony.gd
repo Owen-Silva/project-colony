@@ -111,6 +111,8 @@ var econ = null:
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
 var cit_host = null
+var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
+var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var _paths_left := 0
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
@@ -1517,7 +1519,7 @@ func _tick_agent(a: Dictionary) -> void:
 	a.py = a.y
 	# Night, storms and injuries come first: drop the job (keep what you carry) and take shelter.
 	var k: String = a.task.get("k", "")
-	if (night_call and not (cit_host != null and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
+	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
 		if k != "shelter":
 			_release(a)
 			a.wait = 0
@@ -2516,7 +2518,7 @@ func _work(a: Dictionary) -> void:
 	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
-	if cit_host != null: prod = prod * cit_host.work_pct() / 100   # citizens (lane gov-laws): the work-day law
+	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:

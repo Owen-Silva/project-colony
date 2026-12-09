@@ -393,6 +393,10 @@ func cit_depots() -> PackedInt32Array:
 
 ## Children are refused. BUILDING (target bid) / COMMONS (target Res) / SITE (target site bid) / CREW (target 0).
 ## The stub does not enforce a building's worker cap (the facade's job).
+## Lane gov-laws: the colony host copies the work-day / night-work laws to its hot paths; the stub has none.
+func cit_laws_changed() -> void:
+	pass
+
 func cit_set_job(aid: int, job: int, target: int) -> void:
 	if not _aidx.has(aid):
 		return

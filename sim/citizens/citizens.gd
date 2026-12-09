@@ -803,6 +803,8 @@ func apply_command(cmd: Dictionary) -> String:
 	if t == "cit_post":            # lane crew-work: Owen puts a crew member at a public building (0 = back to auto)
 		return host.cit_set_post(int(cmd.get("aid", 0)), int(cmd.get("bid", 0)))
 	var why: String = gov.apply(cmd, self)
+	if why == "" and t == "cit_law":       # lane gov-laws: the colony reads work_day / night_work off plain fields
+		host.cit_laws_changed()
 	if why == "" and t == "cit_crew" and crew_open():
 		_crew_call(0)
 	if why == "" and t == "cit_bounty":    # lane gov-laws: every family weighs a new bounty now; a cancelled one

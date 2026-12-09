@@ -120,7 +120,7 @@ func _give(s, r: int, n: int) -> void:
 ## A load reaching storage under ledger owner `co` (a bounty load when negative), the colony stock alongside.
 func _deliver(s, co: int, r: int, n: int) -> void:
 	s.colony.stock[r] += n
-	s.colony._deliver(s, co, r, n)
+	s.colony.cit.deposit(co, r, n)
 
 func _food(cit, owner: int) -> int:
 	var n := 0
@@ -154,6 +154,7 @@ func test_work_day_scales_citizens_output(t) -> void:
 	for wd in ["normal", "long", "short"]:
 		t.check(_law(s, "work_day", wd) == "", "work day %s accepted" % wd)
 		got[wd + "_pct"] = int(c.cit_host.work_pct())
+		t.check(int(c.cit_wpct) == int(c.cit_host.work_pct()), "the colony's copy of the work day follows the law (%s)" % wd)
 		var b = c.building(site)
 		var p0: int = int(b.progress)
 		a.task = {"k": "build", "s": "work", "b": site}
@@ -446,7 +447,7 @@ func test_bounty_short_food_pays_later(t) -> void:
 func test_bounty_taken_and_delivered_in_play(t) -> void:
 	var s = _world(SEED + 7)
 	var cit = s.colony.cit
-	_give(s, FOOD, 400)
+	_give(s, FOOD, mini(100, maxi(0, s.colony.storage_free() - 60)))   # the pay (20 logs x 50 / 10), room left for the logs
 	t.check(_post(s, LOGS, 20, 50) == "", "post 20 logs at 50 meals per 10")
 	var took := 0
 	var done := 0
@@ -462,7 +463,8 @@ func test_bounty_taken_and_delivered_in_play(t) -> void:
 		done = int(b.done)
 		if done > 0 and took > 0:
 			break
-	print("CITLAWS bounty in play: most takers %d, done %d after %d ticks" % [took, done, ticks])
+	print("CITLAWS bounty in play: most takers %d, done %d after %d ticks (storage free %d)" % [took, done, ticks,
+		s.colony.storage_free()])
 	t.check(took > 0, "families take a well-paid bounty")
 	t.check(done > 0, "and deliver on it (%d after %d ticks)" % [done, ticks])
 	t.check(cit.check_ledger() == "", "the ledger holds: %s" % cit.check_ledger())
@@ -557,6 +559,7 @@ func test_laws_save_load_same_canonical(t) -> void:
 	var b = Sim.new()
 	_keep.append(b)
 	var err := SaveSystem.from_json(j, b)
+	t.check(int(b.colony.cit_wpct) == 115 and bool(b.colony.cit_fires), "load: the colony's copies of the laws come back (long, fires)")
 	var cs := JSON.stringify(s.colony.cit.canonical())
 	var cb := JSON.stringify(b.colony.cit.canonical())
 	t.check(err == "" and cb == cs and _has_gl(b.colony.cit.canonical()) and b.state_hash() == s.state_hash(),
