@@ -87,7 +87,8 @@ func test_citizens_adopt_old_town(t) -> void:
 			t.check(int(b.get("own", 0)) == 0, "%s stays public" % b.kind)
 			staffed += int(b.workers)
 	t.check(crew.size() == 3 and staffed == 3, "the 3 workers became the crew and kept their jobs: crew %d, staffed %d" % [crew.size(), staffed])
-	t.check(cit.gov.crew_slots == 3 + DC.ADOPT_CREW_SPARE, "crew places: %d" % cit.gov.crew_slots)
+	# the fixture has no open public site, so adoption posts no spare crew place (host_colony.adopt, lane cit-bal)
+	t.check(cit.gov.crew_slots == 3, "crew places: %d" % cit.gov.crew_slots)
 	for a in c.agents:
 		if crew.has(int(a.id)):
 			t.check(int(a.gov) == 1 and int(a.b) != 0, "crew %d: gov and job kept" % int(a.id))
