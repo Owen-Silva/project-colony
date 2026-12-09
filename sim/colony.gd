@@ -115,6 +115,7 @@ static var reach_verify := false  # perf5 (tests/bench): every answer the memo k
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
                                   # after a change, misses (no entry), verify mismatches, gather entries patched]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
+static var prof2 := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])   # TEMP cit-perf probe
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
@@ -1305,20 +1306,28 @@ func _tick_agent(a: Dictionary) -> void:
 		a.wait -= 1
 		return
 	if not a.path.is_empty():
+		var m0 := Time.get_ticks_usec() if prof_on else 0
 		_move(a)
+		if prof_on: prof2[9] += Time.get_ticks_usec() - m0
 		return
 	if a.task.is_empty():
+		var q0 := Time.get_ticks_usec() if prof_on else 0
 		_think(a)
+		if prof_on: prof2[0] += Time.get_ticks_usec() - q0
 		if a.task.is_empty():
 			return
 	var t: Dictionary = a.task
+	var g0 := Time.get_ticks_usec() if prof_on else 0
 	if t.get("mv", false):
 		t.mv = false
 		_arrive(a)
+		if prof_on: prof2[6] += Time.get_ticks_usec() - g0
 	elif t.get("w", false):
 		_work(a)
+		if prof_on: prof2[7] += Time.get_ticks_usec() - g0
 	else:
 		_go(a)
+		if prof_on: prof2[8] += Time.get_ticks_usec() - g0
 
 func _move(a: Dictionary) -> void:
 	var nk: int = a.path[a.path.size() - 1]
@@ -1371,7 +1380,10 @@ func _think(a: Dictionary) -> void:
 		if b == null:
 			a.b = 0
 		else:
+			var w0 := Time.get_ticks_usec() if prof_on else 0
 			_think_worker(a, b)
+			if prof_on: prof2[1] += Time.get_ticks_usec() - w0
+			if prof_on: prof2[2] += 1
 			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
 				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
@@ -1383,10 +1395,13 @@ func _think(a: Dictionary) -> void:
 	# _haul_out try, find_haul, food_room...), 2 of its 2.5 ms late game. Nothing an idle search does finishes,
 	# places or removes a building or completes research (it only hands out a task and reservations), so storage
 	# capacity cannot change inside it: compute it once and hold it.
+	var i0 := Time.get_ticks_usec() if prof_on else 0
 	_cap_hold = -1
 	_cap_hold = capacity()
 	_think_idle(a)
 	_cap_hold = -1
+	if prof_on: prof2[3] += Time.get_ticks_usec() - i0
+	if prof_on: prof2[4] += 1
 
 ## Goods in hand and no job (a dropped job, a failed path, a leftover): into storage, as much
 ## as fits (QA-1: partial drop-offs, the rest stays in hand); with no room, to a site or a
