@@ -90,7 +90,7 @@ func scene_test_bldg_crew_off_world_unchanged(t) -> void:
 	var farm := _building(m, "farm")
 	t.check(farm > 0, "off: a farm (%d)" % farm)
 	if farm == 0:
-		m.queue_free()
+		m.free()
 		return
 	m.select_building(farm)
 	t.check(h.panel.visible and h._workers_row.visible, "off: the - / + row shows")
@@ -100,7 +100,7 @@ func scene_test_bldg_crew_off_world_unchanged(t) -> void:
 	m._process(0.05)
 	_steps(m, 1)
 	t.check(int(m.sim.colony.building(farm).workers) == 1, "off: + still adds a worker (%d)" % int(m.sim.colony.building(farm).workers))
-	m.queue_free()
+	m.free()
 
 func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	var m = _new_main(t, true)
@@ -114,7 +114,7 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	var wc := _building(m, "farm")
 	t.check(farm > 0 and wc > 0, "on: two public farms (%d, %d)" % [farm, wc])
 	if farm == 0 or wc == 0:
-		m.queue_free()
+		m.free()
 		return
 	m.select_building(farm)
 	t.check(not h._workers_row.visible, "on: the - / + row is gone")
@@ -127,7 +127,7 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	var crew := _crew(m, 3)
 	t.check(crew.size() == 3, "3 crew (%d)" % crew.size())
 	if crew.size() < 3:
-		m.queue_free()
+		m.free()
 		return
 	var a_id: int = crew[0]
 	var b_id: int = crew[1]
@@ -194,7 +194,7 @@ func scene_test_bldg_crew_public_rows_add_move(t) -> void:
 	t.check(g.picker_open() and g.picker.get_parent() == g.root, "the roster's Move: picker under the open screen")
 	g.close()
 	t.check(not g.picker_open(), "closing the screen closes it")
-	m.queue_free()
+	m.free()
 
 func scene_test_bldg_crew_private(t) -> void:
 	var m = _new_main(t, true)
@@ -209,13 +209,13 @@ func scene_test_bldg_crew_private(t) -> void:
 			break
 	t.check(who != 0, "a landed adult")
 	if who == 0:
-		m.queue_free()
+		m.free()
 		return
 	var hid := int(s.colony.agent(who).hh)
 	var pf := _building(m, "farm", hid)
 	t.check(pf > 0 and int(s.colony.building(pf).own) == hid, "a farm of their family (%d)" % pf)
 	if pf == 0:
-		m.queue_free()
+		m.free()
 		return
 	s.colony.agent(who).b = pf                    # test setup: they work their family's farm
 	s.colony.building(pf).workers = 1
@@ -228,4 +228,4 @@ func scene_test_bldg_crew_private(t) -> void:
 	t.check(h.crew._note.visible and h.crew._note.text == BldgCrew.PRIVATE_NOTE % crest, "private: note '%s'" % h.crew._note.text)
 	h.crew.add_crew()
 	t.check(_queued_posts(m).is_empty(), "private: Add sends nothing even if called")
-	m.queue_free()
+	m.free()

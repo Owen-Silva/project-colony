@@ -110,7 +110,7 @@ func scene_test_flag_off_bar_unchanged(t) -> void:
 	_tap(m, KEY_6)
 	t.check(not m.cit_ui.gov.is_open() and not m.econ_screen.is_open(), "6 stays locked before the charter, no Government")
 	t.check(not m.cit_ui.gov.is_processing() and not m.cit_ui.people.is_processing(), "closed screens do not process")
-	m.queue_free()
+	m.free()
 
 func scene_test_gov_screen_citizens_on(t) -> void:
 	var m = _new_main(t, true)
@@ -202,7 +202,7 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	t.check(not g.is_open() and not g.is_processing(), "Esc closes it")
 	g._process(1.0)
 	t.check(g.polls == p0, "no refresh while closed")
-	m.queue_free()
+	m.free()
 
 func scene_test_people_screen_citizens_on(t) -> void:
 	var m = _new_main(t, true)
@@ -234,7 +234,7 @@ func scene_test_people_screen_citizens_on(t) -> void:
 	t.check(m.overview.is_open() and not p.is_open(), "4 = overview again")
 	_tap(m, KEY_4)                                 # scene tests share one frame: leave no screen open for later files
 	t.check(m.menus.open_slot() == -1, "closed again")
-	m.queue_free()
+	m.free()
 
 ## A finished public building of `kind` near the hero (test setup straight on the colony).
 func _public_building(m, kind: String) -> int:
@@ -269,7 +269,7 @@ func scene_test_crew_roster_and_move(t) -> void:
 	var site := _public_site(m)
 	t.check(farm > 0 and site > 0, "a public farm %d and a public site %d" % [farm, site])
 	if crew.size() < 3 or farm == 0:
-		m.queue_free()
+		m.free()
 		return
 	var g = m.cit_ui.gov
 	_tap(m, KEY_6)
@@ -331,7 +331,7 @@ func scene_test_crew_roster_and_move(t) -> void:
 	if m.command != null and m.command.is_active():
 		t.check(absf(m.command._cy - want.y) < 0.5, "camera centred on the workplace (cy %.1f vs %.1f)" % [m.command._cy, want.y])
 	t.check(m.selection != null and m.selection.selected.has(crew[1]), "Go selects them")
-	m.queue_free()
+	m.free()
 
 ## Lane gov-laws-ui: Petitions tab Grant / Decline (cit_petition) and the granted state line.
 func scene_test_gov_petition_answers(t) -> void:
@@ -343,7 +343,7 @@ func scene_test_gov_petition_answers(t) -> void:
 	var ids := UiApi.family_ids(s)
 	t.check(ids.size() >= 2 and UiApi.petitions_answerable(s), "two families, the sim answers petitions")
 	if ids.size() < 2 or not UiApi.petitions_answerable(s):
-		m.queue_free()
+		m.free()
 		return
 	var a: int = ids[0]
 	var b: int = ids[1]
@@ -370,7 +370,7 @@ func scene_test_gov_petition_answers(t) -> void:
 	t.check(st != null and st.text == "Granted: build it within %d days" % int(UiApi.dc("PROMISE_DAYS", 2)), "granted line: '%s'" % (st.text if st else "none"))
 	t.check(g.root.find_child("PetGrant_%d" % a, true, false) == null, "a granted petition has no buttons")
 	g.close()
-	m.queue_free()
+	m.free()
 
 ## Lane gov-laws-ui: the Bounties tab posts and cancels `cit_bounty`, and the form disables at BOUNTY_MAX open.
 func scene_test_gov_bounties(t) -> void:
@@ -385,7 +385,7 @@ func scene_test_gov_bounties(t) -> void:
 	t.check(UiApi.bounties_on(s), "the sim runs bounties")
 	if not UiApi.bounties_on(s):
 		g.close()
-		m.queue_free()
+		m.free()
 		return
 	_press(g.root, "BountyRes_%d" % Defs.Res.LOGS)
 	_press(g.root, "BountyUnitsUp")                    # 50 -> 60
@@ -401,7 +401,7 @@ func scene_test_gov_bounties(t) -> void:
 	t.check(rows.size() == 1 and int(rows[0].units) == 60 and int(rows[0].reward) == 4, "one bounty open: %s" % str(rows))
 	if rows.is_empty():
 		g.close()
-		m.queue_free()
+		m.free()
 		return
 	var id: int = int(rows[0].id)
 	t.check(g.root.find_child("BountyCancel_%d" % id, true, false) != null and g.bounty_head.text.begins_with("Open bounties: 1"),
@@ -421,4 +421,4 @@ func scene_test_gov_bounties(t) -> void:
 	var pb: Button = g.root.find_child("BountyPost", true, false)
 	t.check(pb.disabled and g.bounty_why.text.contains("cancel one"), "post disabled at %d open: '%s'" % [most, g.bounty_why.text])
 	g.close()
-	m.queue_free()
+	m.free()
