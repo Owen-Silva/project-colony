@@ -9,6 +9,8 @@ const Sim = preload("res://sim/sim.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
+const CitUi = preload("res://ui/cit_ui.gd")
+const CitWhy = preload("res://ui/cit_why.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const SCENE_SEED := 4242
@@ -60,7 +62,7 @@ static func _count_named(n: Node, nm: String) -> int:
 
 func test_citizen_view_art(t) -> void:
 	# tunic swap: the four cloth tones land on the crest's four tones; ink, skin and brass stay
-	for n in [1, 2, 6, 9, 12]:
+	for n in range(1, CitUi.CRESTS.size() + 1):
 		var r: Array = CitArt.ramp(n)
 		for k in 4:
 			var o: Color = CitArt.tunic_rgb(n, P.CLOTH_TEAL[k])
@@ -69,19 +71,21 @@ func test_citizen_view_art(t) -> void:
 				"crest %d tone %d: %s -> %s, want %s" % [n, k, P.CLOTH_TEAL[k], o, want])
 	for c: Color in [P.INK, P.INK_SOFT, P.SKIN[2], P.HAIR[1], P.BRASS[2], P.LEATHER[1], P.WHITE]:
 		t.check(CitArt.tunic_rgb(3, c) == c, "%s must not be recoloured" % c)
-	t.check(CitArt.ramp(13) == CitArt.ramp(1) and CitArt.ramp(2) != CitArt.ramp(1), "crest colours cycle by number")
-	t.check(CitArt.tunic_material(2) == CitArt.tunic_material(14) and CitArt.tunic_material(2) != null, "one shared material per crest colour")
-	t.check(CitArt.tunic_material(1) == null, "crest 1 is the cloth's own teal: no material")
-	# tone 2 = ui/cit_ui.gd's crest colour (lane cit-ui), so the world matches the Government / People screens
-	for n in range(1, 13):
-		t.check(CitArt.color(n) == CitArt.CREST_MIDS[n - 1], "crest %d mid tone = the screens' crest colour" % n)
+	var nc: int = CitUi.CRESTS.size()
+	t.check(CitArt.ramp(nc + 1) == CitArt.ramp(1) and CitArt.ramp(2) != CitArt.ramp(1), "crest colours cycle by number")
+	t.check(CitArt.tunic_material(2) == CitArt.tunic_material(nc + 2) and CitArt.tunic_material(2) != null, "one shared material per crest colour")
+	t.check(CitArt.tunic_material(1) != null, "crest 1 is a crest, not the cloth's own teal: it has a material")
+	# tone 2 = ui/cit_ui.gd's crest colour (the one list), so the world matches the Government / People screens
+	for n in range(1, nc + 1):
+		t.check(CitArt.color(n) == CitUi.crest_color(n), "crest %d mid tone = the screens' crest colour" % n)
+		t.check(CitArt.ramp(n).size() == 4, "crest %d ramp has the cloth's 4 tones" % n)
 	# banner: size, the crest tone on the pennant, a digit pixel, ink outline
 	var bt := CitArt.banner(3)
 	var bi: Image = bt.get_image()
 	t.check(bi.get_size() == CitArt.BANNER_SIZE, "banner size %s" % bi.get_size())
 	t.check(bi.get_pixel(5, 4) == CitArt.ramp(3)[2] or bi.get_pixel(5, 4) == CitArt.ramp(3)[3], "pennant in the crest colour")
 	t.check(CitArt.banner(3) == bt, "banner cached per crest")
-	t.check(CitArt.banner(12).get_image().get_data() != CitArt.banner(2).get_image().get_data(), "12 and 2 differ (the number)")
+	t.check(CitArt.banner(nc + 2).get_image().get_data() != CitArt.banner(2).get_image().get_data(), "%d and 2 differ (the number)" % (nc + 2))
 	# sash: brass only on tunic pixels, through the tunic's centre
 	var fr := Px.img(20, 20)
 	Px.rect(fr, 5, 5, 10, 10, P.CLOTH_TEAL[2])
@@ -97,6 +101,50 @@ func test_citizen_view_art(t) -> void:
 					off += 1
 	t.check(brass >= 20 and off == 0, "sash: %d px, %d off the tunic" % [brass, off])
 	t.check(sh.get_pixel(10, 10).a > 0.0, "sash crosses the centre")
+
+## Lane cit-view2: crest 1 looked like the colonists' default teal (a family with no family). The one crest list
+## (ui/cit_ui.gd CRESTS) holds no colour a player would read as that teal, and its first 8 are clearly apart.
+static func _lab(c: Color) -> Vector3:
+	var lin := func(u: float) -> float: return u / 12.92 if u <= 0.04045 else pow((u + 0.055) / 1.055, 2.4)
+	var r: float = lin.call(c.r)
+	var g: float = lin.call(c.g)
+	var b: float = lin.call(c.b)
+	var xyz := Vector3((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b,
+		(0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
+	var f := func(v: float) -> float: return pow(v, 1.0 / 3.0) if v > 0.008856 else 7.787 * v + 16.0 / 116.0
+	var fx: float = f.call(xyz.x)
+	var fy: float = f.call(xyz.y)
+	var fz: float = f.call(xyz.z)
+	return Vector3(116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+## CIE76 colour difference (about 2.3 = just noticeable; 30+ = plainly different colours).
+static func _de(a: Color, b: Color) -> float:
+	return _lab(a).distance_to(_lab(b))
+
+func test_citizen_view_crest_list(t) -> void:
+	var nc: int = CitUi.CRESTS.size()
+	t.check(nc >= 8, "at least 8 crests (%d)" % nc)
+	for n in range(1, nc + 1):
+		var c: Color = CitUi.crest_color(n)
+		var near := 1000.0
+		for tl: Color in P.CLOTH_TEAL:
+			near = minf(near, _de(c, tl))
+			for k: Color in CitArt.ramp(n):
+				t.check(not k.is_equal_approx(tl), "crest %d's ramp holds no default-teal tone (%s)" % [n, k.to_html(false)])
+		t.check(near >= 30.0, "crest %d (#%s) is far from every default teal tone (closest dE %.1f)" % [n, c.to_html(false), near])
+		var h := c.h * 360.0
+		t.check(c.s < 0.2 or h < 150.0 or h > 250.0, "crest %d (#%s) is not teal or blue (hue %.0f)" % [n, c.to_html(false), h])
+	# the first 8 are clearly distinct from each other; neighbours (and the wrap) far apart
+	for i in range(1, 9):
+		for j in range(i + 1, 9):
+			var d := _de(CitUi.crest_color(i), CitUi.crest_color(j))
+			t.check(d >= 25.0, "crests %d and %d are distinct (dE %.1f)" % [i, j, d])
+	for i in range(1, nc + 1):
+		var d := _de(CitUi.crest_color(i), CitUi.crest_color(i % nc + 1))
+		t.check(d >= 40.0, "neighbour crests %d and %d far apart (dE %.1f)" % [i, i % nc + 1, d])
+	# the People / Government shield texture uses the same colour
+	var im: Image = CitUi.crest_texture(1).get_image()
+	t.check(im.get_pixel(4, 4).is_equal_approx(CitUi.crest_color(1)), "crest 1's shield is crest 1's colour")
 
 func test_citizen_view_api_off(t) -> void:
 	var s = Sim.new()
@@ -123,12 +171,58 @@ func scene_test_citizen_view_flag_off_draws_nothing(t) -> void:
 			tinted += 1
 	t.check(tinted == 0, "no person has a crest material (%d)" % tinted)
 	var marks: int = _count_named(m.ysort, "CrewSash") + _count_named(m.ysort, "CrestBanner") \
+		+ _count_named(m.ysort, "CrestPin") + _count_named(cv, "CrestBanner") \
 		+ _count_named(m.ysort, "PlanGhost") + _count_named(m.ysort, "Petition")
 	t.check(marks == 0, "no citizen marks in the world (%d)" % marks)
 	t.check(cv.plans.is_empty() and cv.bubbles.is_empty() and cv._tags.is_empty(), "no plans, tags or bubbles")
 	t.check(not cv.tip_layer.visible and cv.hover_at(Vector2(32, 32)).is_empty(), "no tooltip")
 	t.check(cv.redraws == 0 and cv.draws <= 1, "draws nothing (%d redraw requests, %d _draw calls)" % [cv.redraws, cv.draws])
 	t.check(m.selection.selectable(int(s.colony.agents[0].id)), "anyone selectable, as before")
+	m.queue_free()
+
+## Lane cit-view2: the citizen tooltip's "Why" line is in words (ui/cit_why.gd, as the People card), so a family whose
+## newest reason carries big raw scores shows none of them; and the labels (tags, bubbles, crest banners) draw on a
+## layer above the night grade while the people (tunic, sash) stay in the world under it.
+func scene_test_citizen_view_tooltip_words_and_night_layer(t) -> void:
+	var s = _cit_sim(SCENE_SEED, 3)
+	var c = s.colony
+	var aid := 0
+	for a in c.agents:
+		if int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0:
+			aid = int(a.id)
+			break
+	t.check(aid != 0, "an adult in a family (test setup)")
+	if aid == 0:
+		return
+	var hid := ViewApi.hid_of(c.agent(aid))
+	c.cit.note(hid, "adult #1: work their forager, worth 64260 a day (next best: gather logs by hand, 41840). Food 40% covered without them.")
+	t.check(ViewApi.last_reason(s, hid).contains("64260"), "the sim's newest reason carries the raw score (test setup)")
+	var m = _main(t, s)
+	var cv = m.selection.cit_view
+	var txt: String = cv.citizen_text(c.agent(aid))
+	var big := RegEx.new()
+	big.compile("\\d{4,}")
+	t.check(big.search(txt) == null and not txt.contains("64260") and not txt.contains("41840"),
+		"no raw score digits in the tooltip:\n%s" % txt)
+	t.check(txt.contains("Why: Adult #1 works their ") and txt.contains("ahead of gathering logs"),
+		"the Why line reads in words:\n%s" % txt)
+	t.check(cv.pin_citizen(aid, Vector2(200, 200)) and cv.tip_layer.visible, "a click pins the tooltip")
+	t.check(big.search(String(cv.tip_label.text)) == null and String(cv.tip_label.text).contains("Why:"),
+		"the shown tooltip has its Why line and no raw score either")
+	# night: labels above the grade, people under it
+	var lay = cv.get_parent()
+	t.check(lay is CanvasLayer and lay == cv.labels and lay.layer > m.night.layer and lay.follow_viewport_enabled,
+		"tags / bubbles / banners on a world-following layer above the night grade (layer %s, night %d)" % [lay.get("layer"), m.night.layer])
+	t.check(lay.layer < 5, "and under the HUD (5+)")
+	var pn: AnimatedSprite2D = m.colony_view._ags[aid].n
+	t.check(pn.get_canvas_layer_node() == null and pn.material != null, "the person (crest tunic) stays in the world, under the night tint")
+	t.check(cv.texture_filter == m.world_root.texture_filter, "labels filter like the world")
+	m.world_root.visible = false
+	cv._process(0.016)
+	t.check(not lay.visible, "world hidden: its labels too")
+	m.world_root.visible = true
+	cv._process(0.016)
+	t.check(lay.visible, "world shown: labels back")
 	m.queue_free()
 
 ## Citizens on: tunics take the family crest, crew wear a sash, and only the crew can be selected (click or box);
@@ -231,14 +325,19 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 	var b: Dictionary = s.colony.building(site)
 	var ghost = _child(e.s, "PlanGhost") if not b.done else null
 	t.check(b.done or (ghost != null and ghost.modulate.a < 0.6), "a faint ghost over the unbuilt site")
-	t.check(_child(e.s, "CrestBanner") != null, "the site carries the family banner")
+	var pin = _child(e.s, "CrestPin")
+	var flag = cv._builds[site].flag if cv._builds.has(site) else null
+	t.check(pin != null and flag != null and flag.get_parent() == cv._banners, "the site carries the family banner (pinned, on the label layer)")
+	if pin != null and flag != null:
+		t.check(flag.global_position.distance_to(pin.global_position) < 0.01, "the banner stands at its pin (%s vs %s)" % [flag.global_position, pin.global_position])
 	var tag: Dictionary = {}
 	for tg in cv._tags:
 		if int(tg.site) == site:
 			tag = tg
 	t.check(not tag.is_empty() and String(tag.l1).contains("Family %d" % int(p.crest)) and String(tag.l1).contains(String(p.kind)),
 		"tag line 1: %s" % [tag.get("l1")])
-	var why: String = p.why
+	var why: String = CitWhy.plain_reason(String(p.why))   # lane cit-view2: the reason in words, as the People card
+	t.check(String(p.why) != "", "the plan has a reason (test setup)")
 	t.check(why != "" and (String(tag.get("l2", "")) == why or String(tag.get("l2", "")).ends_with("...")), "tag shows the reason '%s': %s" % [why, tag.get("l2")])
 	var tile := Vector2i(int(b.x), int(b.y))
 	var hit: Dictionary = {}

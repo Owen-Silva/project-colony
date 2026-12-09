@@ -43,6 +43,11 @@ static func lines(reasons: Array, card: Dictionary, n: int = 0) -> Array:
 		out.append([t, String(pair[1])])                  # the clock time is in the hover (keeps the row on one line)
 	return out
 
+## The newest reason in plain words, no stamp and no scores ("" when none): the in-world citizen tooltip's "Why" line
+## (game/citizen_view.gd, lane cit-view2), the same wording as the People card's top row.
+static func latest(reasons: Array, card: Dictionary) -> String:
+	return String(line(reasons, reasons.size() - 1, card)[0]) if not reasons.is_empty() else ""
+
 ## Reason `i` of `reasons`: [text without stamp, hover (full stamp + text + scores), day, clock].
 static func line(reasons: Array, i: int, card: Dictionary) -> Array:
 	var raw := String(reasons[i])
