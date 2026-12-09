@@ -887,6 +887,10 @@ const DS_WALK_BDX := [-1, 0, 1, 1, 0, -1]
 const DS_WALK_BLIFT := [0, 1, 0, 0, 0, 0]
 const DS_WALK_BOB := [0, -1, 0, 0, -1, 0]
 const DS_WALK_HBOB := [0, 0, -1, 0, 0, -1]   # the head lags the body by a frame
+## The camel's stride: the sheep's adx/bdx with their hold frames (2-3, 5-0) filled, so a planted foot moves
+## back exactly 1 px every frame (ground speed 1 px a frame) and never slides; same lift frames as the sheep.
+const DS_CAMEL_ADX := [1, 0, -1, -2, 0, 2]
+const DS_CAMEL_BDX := [-2, 0, 2, 1, 0, -1]
 const DS_WALK_FPS := 10.0
 const DS_HAZE_W := 64
 const DS_HAZE_H := 16
@@ -896,8 +900,8 @@ const DS_HAZE_ORIGIN := Vector2i(32, 16)
 static func _ds_build_fauna(s, seed: int, m: Dictionary) -> void:
 	var fr: Array = []
 	for i in 6:
-		var a := _ds_stride(DS_WALK_ADX, DS_WALK_ALIFT, i, 2)
-		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 2)
+		var a := _ds_stride(DS_CAMEL_ADX, DS_WALK_ALIFT, i, 2)
+		var b := _ds_stride(DS_CAMEL_BDX, DS_WALK_BLIFT, i, 2)
 		fr.append(_camel_frame({"by": DS_WALK_BOB[i], "hy": DS_WALK_HBOB[i], "legs": [a, b, b, a],
 			"tail": [1, 1, 0, -1, -1, 0][i]}))
 	_an(s, m, "bio/desert/camel/walk", fr, DS_WALK_FPS, true, C_ORIGIN)
@@ -907,37 +911,30 @@ static func _ds_build_fauna(s, seed: int, m: Dictionary) -> void:
 		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 1)
 		fr.append(_scorpion_frame(0, {"by": -1, "legs": [a, b, a, b], "sway": [1.0, 1.0, 0.0, -1.0, -1.0, 0.0][i]}))
 	_an(s, m, "bio/desert/scorpion/walk", fr, DS_WALK_FPS, true, S_ORIGIN)
-	# A/B (temporary, first render only): the far side's legs drawn too
-	fr = []
-	for i in 6:
-		var a := _ds_stride(DS_WALK_ADX, DS_WALK_ALIFT, i, 1)
-		var b := _ds_stride(DS_WALK_BDX, DS_WALK_BLIFT, i, 1)
-		fr.append(_scorpion_frame(0, {"by": -1, "legs": [a, b, a, b], "far": [b, a, b, a],
-			"sway": [1.0, 1.0, 0.0, -1.0, -1.0, 0.0][i]}))
-	_an(s, m, "bio/desert/scorpion/walkab", fr, DS_WALK_FPS, true, S_ORIGIN)
 	fr = []
 	for t in DS_HAZE_N:
 		fr.append(_ds_haze_frame(seed + 2600, t))
 	_an(s, m, "bio/desert/haze", fr, FPS, true, DS_HAZE_ORIGIN)
 
-## One leg's [dx, lift] at frame i of a sheep table, both scaled by k; with k > 1 the foot also peels 1 px
-## the frame before it swings, so the lift ramps 0, 1, 2k, 0 instead of popping.
+## One leg's [dx, lift] at frame i of a walk table, the lift scaled by k; with k > 1 the foot also peels 1 px
+## the frame before it swings, so the lift ramps 0, 1, k, 0 instead of popping.
 static func _ds_stride(dx: Array, lift: Array, i: int, k: int) -> Array:
 	var l: int = lift[i] * k
 	if k > 1 and l == 0 and lift[(i + 1) % 6] > 0:
 		l = 1
-	return [dx[i] * k, l]
+	return [dx[i], l]
 
 ## Blowing sand: short horizontal grain streaks in a low ribbon over the ground and a thin high wisp, all
 ## streaming +x at 2 px a frame. Each row repeats every 16 px and the flow moves 16 px a loop, so the strip
 ## wraps left-right and loops 7 -> 0 seamlessly. Density trims each streak from its tail (a length dither):
-## under 2 px it is not drawn, so no lone pixels. Streak heads in the dense core are DUNE[4], the rest DUNE[3].
+## under 2 px it is not drawn, so no lone pixels. Streak heads (3 px) are DUNE[4] where dense, so they still
+## show on the lit DUNE[3] bands; tails are DUNE[3].
 static func _ds_haze_frame(seed: int, t: int) -> Image:
 	var im := Px.img(DS_HAZE_W, DS_HAZE_H)
 	var tt := TAU * float(t) / float(DS_HAZE_N)
 	for y in DS_HAZE_H:
 		var ph := floori(Px.rand01(y, 1, seed) * 16.0)
-		var ln := 3 + floori(Px.rand01(y, 2, seed) * 4.0)
+		var ln := 4 + floori(Px.rand01(y, 2, seed) * 6.0)
 		for x in DS_HAZE_W:
 			var tip := ln - 1 - posmod(x - 2 * t + ph, 16)   # 0 at the streak's leading pixel
 			if tip < 0:
@@ -945,13 +942,13 @@ static func _ds_haze_frame(seed: int, t: int) -> Image:
 			var w := TAU * float(x) / float(DS_HAZE_W)
 			var low := 12.5 + 1.2 * sin(2.0 * w - tt)
 			var high := 6.5 + 0.8 * sin(3.0 * w + tt + 1.3)
-			var gust := 0.55 + 0.45 * sin(w + 0.7)
-			var d := gust * exp(-pow((float(y) - low) / 1.8, 2.0)) \
-				+ 0.5 * (1.0 - gust) * exp(-pow((float(y) - high) / 1.1, 2.0))
+			var gust := 0.6 + 0.4 * sin(w + 0.7)
+			var d := gust * exp(-pow((float(y) - low) / 2.0, 2.0)) \
+				+ 0.7 * (1.0 - gust * 0.5) * exp(-pow((float(y) - high) / 1.1, 2.0))
 			var n := floori(float(ln) * d)
 			if n < 2 or tip >= n:
 				continue
-			im.set_pixel(x, y, DUNE[4] if tip < 2 and d > 0.6 else DUNE[3])
+			im.set_pixel(x, y, DUNE[4] if tip < 3 and d > 0.4 else DUNE[3])
 	return im
 # ----- [ds:end fauna] ------------------------------------------------------------------------------------
 
