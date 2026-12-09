@@ -143,7 +143,8 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	wm.set_code(code)
 	wm.lock(_host_kh, 0)
 	ls.start_host(sim, my_name, 0)
-	if first:   # a single-player world opens to friends: the host's colony gets its names
+	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
+		# friends, or an mp world from before names): it gets them
 		ls.host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
 		if int(pl.pid) != 0 and bool(pl.present):
