@@ -895,6 +895,158 @@ const WOOD := [Color("#5e3a30"), Color("#8c5e42"), Color("#b8875a"), Color("#dcb
 static func _build_taiga(s, seed: int) -> void:
 	_build_taiga_grounds(s, seed)
 	_build_taiga_flora(s, seed)
+	_build_elk(s)
+
+## Elk (the Eurasian moose) cell: faces right, origin between the hooves, hoof row y 46.
+const ELK_CELL := Vector2i(60, 48)
+const ELK_ORIGIN := Vector2i(27, 46)
+## One palmate antler as offsets from its burr: a broad palm sweeping back, tines along the upper rim
+## and a forward brow tine.
+const ELK_PALM := [Vector2(0, 0), Vector2(-3, -1), Vector2(-7, -2), Vector2(-11, -5), Vector2(-8.5, -5.5),
+	Vector2(-9, -9), Vector2(-6, -7.5), Vector2(-5, -11), Vector2(-2.5, -8), Vector2(-0.5, -11.5),
+	Vector2(0.5, -7.5), Vector2(3, -9.5), Vector2(2.5, -5), Vector2(1.5, -1)]
+
+## bio/taiga/elk/walk (10 fps) and idle (5 fps), 6 frames each, plus their ground shadows.
+static func _build_elk(s) -> void:
+	var walk: Array = []
+	var idle: Array = []
+	for f in 6:
+		walk.append(_elk(f, true))
+		idle.append(_elk(f, false))
+	s.add_anim("bio/taiga/elk/walk", walk, 10.0, true, ELK_ORIGIN)
+	s.add_anim("bio/taiga/elk/idle", idle, 5.0, true, ELK_ORIGIN)
+	var sh := Plants._shadow_sprite(17.0, 3.5, 1.0, 0.0)
+	s.add("bio/taiga/elk/walk.shadow", sh["img"], sh["origin"])
+	s.add("bio/taiga/elk/idle.shadow", sh["img"], sh["origin"])
+
+## One long elk leg: dark upper leg (hind legs set back with a hock), pale stocking below the knee,
+## dark hoof on row `bot`. Far legs one step darker.
+static func _elk_leg(L: Image, x: int, top: int, bot: int, far: bool, hind: bool) -> void:
+	var d := 1 if far else 2
+	var kn := top + roundi((bot - top) * 0.42)
+	var ux := x + 1 if hind else x
+	Px.rect(L, ux, top, 3, kn - top, ELK[d])
+	Px.rect(L, ux, top, 1, kn - top, ELK[d + 1])
+	if hind:
+		Px.put(L, x - 1, kn, ELK[d])
+	Px.rect(L, x, kn, 2, bot - kn, ELK_PALE[d - 1])
+	Px.rect(L, x, kn, 1, bot - kn, ELK_PALE[d])
+	Px.rect(L, x, bot - 1, 2, 1, ELK[d - 1])
+	Px.rect(L, x, bot, 3, 1, ELK[0])
+
+## One palmate antler with its burr at (ax, ay): lit on its upper-left rim, dark on the lower-right,
+## the far antler a step darker.
+static func _elk_antler(L: Image, ax: float, ay: float, near: bool) -> void:
+	var pts := PackedVector2Array()
+	for p in ELK_PALM:
+		pts.append(Vector2(ax, ay) + p)
+	var k := 0 if near else -1
+	Px.poly(L, pts, ANTLER[2 + k])
+	var src := L.duplicate() as Image
+	var ur := src.get_used_rect()
+	for y in range(ur.position.y, ur.end.y):
+		for x in range(ur.position.x, ur.end.x):
+			if src.get_pixel(x, y).a < 0.5:
+				continue
+			if Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x, y - 1) < 0.5:
+				L.set_pixel(x, y, ANTLER[3 + k])
+			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5:
+				L.set_pixel(x, y, ANTLER[1 + k])
+	Px.rect(L, roundi(ax) - 1, roundi(ay) - 1, 2, 2, ANTLER[0])
+
+## Elk facing right (60x48, origin (27, 46)): high shoulder hump, short rump, long pale-stockinged legs,
+## long drooping muzzle, throat bell, palmate antlers. walk: 6 frames (GAIT_*, 1.5x stride, 2 px lift);
+## idle: the head dips to browse, ear flick, blink.
+static func _elk(f: int, walk: bool) -> Image:
+	var by: int = GAIT_BOB[f] if walk else [0, 0, 0, 1, 1, 0][f]
+	var hb: int = GAIT_HBOB[f] if walk else [0, 0, 1, 2, 1, 0][f]
+	var im := Px.img(ELK_CELL.x, ELK_CELL.y)
+	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
+	var far := Px.img(ELK_CELL.x, ELK_CELL.y)
+	var near := Px.img(ELK_CELL.x, ELK_CELL.y)
+	var lx := [12, 33, 15, 36]
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = roundi((GAIT_ADX[f] if pa else GAIT_BDX[f]) * 1.5)
+			lift = (GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]) * 2
+		_elk_leg(far if i < 2 else near, lx[i] + dx, 27 + by, 46 - lift, i < 2, i % 2 == 0)
+	# body: rump, barrel, shoulder hump, chest, shaded as one form
+	var b := Px.img(ELK_CELL.x, ELK_CELL.y)
+	Px.ellipse(b, 14.0, 23.0 + by, 6.5, 6.5, ELK[2])
+	Px.ellipse(b, 23.0, 24.0 + by, 11.0, 6.5, ELK[2])
+	Px.ellipse(b, 32.0, 20.0 + by, 7.0, 7.5, ELK[2])
+	Px.ellipse(b, 35.0, 25.5 + by, 4.5, 5.0, ELK[2])
+	Px.rect(b, 7, 19 + by, 2, 4, ELK[2])
+	Chars._shade_blob(b, 23.0, 19.5 + by, 18.0, 11.0, ELK, 1, 3, 0.4)
+	var src := b.duplicate() as Image
+	var ur := src.get_used_rect()
+	for x in range(ur.position.x, ur.end.x):
+		var top := -1
+		for y in range(ur.position.y, ur.end.y):
+			if src.get_pixel(x, y).a > 0.5:
+				top = y
+				break
+		if top < 0:
+			continue
+		var bot := top
+		while bot + 1 < ELK_CELL.y and src.get_pixel(x, bot + 1).a > 0.5:
+			bot += 1
+		if x >= 25 and x <= 38:   # shaggy dark mane along the hump, sunlit on its rising side
+			b.set_pixel(x, top + 1, ELK[1])
+			b.set_pixel(x, top, ELK[4] if x < 31 else ELK[1])
+			if Px.hash3(x, 3, 11) % 2 == 0 and top > 0:
+				b.set_pixel(x, top - 1, ELK[1])
+		elif x >= 9 and x < 25:   # sunlit back line
+			b.set_pixel(x, top, ELK[3])
+		if x >= 16 and x <= 34:   # dark belly
+			b.set_pixel(x, bot, ELK[0])
+			b.set_pixel(x, bot - 1, ELK[1])
+	# head and neck: long face, overhanging nose, throat bell
+	var h := Px.img(ELK_CELL.x, ELK_CELL.y)
+	var hy := 19.0 + by + hb
+	var iy := roundi(hy)
+	Px.poly(h, PackedVector2Array([Vector2(33, 15 + by), Vector2(41, hy - 2.0), Vector2(44, hy + 4.0),
+		Vector2(39, 29 + by), Vector2(35, 29 + by)]), ELK[2])
+	Px.ellipse(h, 43.5, hy, 3.8, 3.4, ELK[2])
+	Px.poly(h, PackedVector2Array([Vector2(43, hy - 3.0), Vector2(49, hy - 0.5), Vector2(53.5, hy + 3.0),
+		Vector2(53.5, hy + 6.5), Vector2(47, hy + 6.5), Vector2(42, hy + 3.0)]), ELK[2])
+	Px.ellipse(h, 52.0, hy + 4.0, 2.4, 2.6, ELK[2])
+	Chars._shade_blob(h, 44.0, hy - 1.0, 11.0, 9.0, ELK, 1, 3, 0.45)
+	var hs := h.duplicate() as Image
+	for y in range(iy + 1, mini(iy + 8, ELK_CELL.y)):
+		for x in range(47, 56):
+			if hs.get_pixel(x, y).a > 0.5 and hs.get_pixel(x, y - 1).a > 0.5:
+				h.set_pixel(x, y, ELK[3] if y < iy + 4 else ELK[2])
+	Px.rect(h, 48, iy + 6, 5, 1, ELK[1])
+	Px.put(h, 53, iy + 4, P.INK_SOFT)
+	Px.put(h, 52, iy + 4, ELK[1])
+	Px.poly(h, PackedVector2Array([Vector2(42.5, hy + 4.0), Vector2(45.5, hy + 5.0), Vector2(44.5, hy + 10.0),
+		Vector2(43, hy + 11.0), Vector2(42, hy + 6.0)]), ELK[1])
+	Px.put(h, 43, iy + 9, ELK[2])
+	# ear laid back under the palm (flicks on idle frame 2); eye small and high (blinks on idle frame 4)
+	var fl := 1 if (not walk and f == 2) else 0
+	Px.poly(h, PackedVector2Array([Vector2(40.5, hy - 1.0), Vector2(37.0, hy - 5.0 - fl), Vector2(42.5, hy - 2.5)]), ELK[2])
+	Px.put(h, 38, iy - 4 - fl, ELK[3])
+	Px.put(h, 39, iy - 3 - fl, ELK[3])
+	var blink := not walk and f == 4
+	Px.put(h, 45, iy - 1, ELK[1] if blink else P.INK)
+	Px.put(h, 46, iy - 1, ELK[1] if blink else ELK[3])
+	# antlers: the far palm sits up and forward, behind the head
+	var fa := Px.img(ELK_CELL.x, ELK_CELL.y)
+	_elk_antler(fa, 45.5, hy - 4.0, false)
+	var na := Px.img(ELK_CELL.x, ELK_CELL.y)
+	_elk_antler(na, 42.5, hy - 3.0, true)
+	Chars._layer_on(im, far, ELK[0])
+	Chars._layer_on(im, b, ELK[0])
+	Chars._layer_on(im, near, ELK[0])
+	Chars._layer_on(im, fa, ELK[0])
+	Chars._layer_on(im, h, ELK[0])
+	Chars._layer_on(im, na, ELK[0])
+	Chars._ink(im)
+	return im
 
 ## Wolf extras shared by every coat: amber eyes, panting tongue.
 const WOLF_EYE := [Color("#b9782a"), Color("#f1c95a")]
