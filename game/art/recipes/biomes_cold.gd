@@ -105,8 +105,8 @@ static func _highland(seed: int) -> Image:
 	var snow := Px.img(64, 64)
 	for y in 64:
 		for x in 64:
-			var v := Px.noise(x, y, seed + 3, 16.0, 64) * 0.7 + Px.noise(x, y, seed + 4, 6.0, 64) * 0.3
-			if v > 0.46:
+			var v := Px.noise(x, y, seed + 3, 8.0, 64) * 0.6 + Px.noise(x, y, seed + 4, 4.0, 64) * 0.4
+			if v > 0.38:
 				snow.set_pixel(x, y, SNOW[3])
 	for y in 64:
 		for x in 64:
