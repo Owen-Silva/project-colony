@@ -2483,7 +2483,7 @@ const BB_GROUND_VARIANTS := [
 const BB_WATER_VARIANTS := [
 	{"name": "stream", "BB_WATER": BB_WATER},
 	{"name": "glacier", "BB_WATER": [Color("#1e3a5a"), Color("#2a5a80"), Color("#3e80a4"), Color("#68aac4"), Color("#b8e2ea")]},
-	{"name": "tea", "BB_WATER": [Color("#2a1a0e"), Color("#4a2c14"), Color("#70461c"), Color("#9e6a28"), Color("#dcae5a")]},
+	{"name": "tea", "BB_WATER": [Color("#30200c"), Color("#5a3810"), Color("#8e5c16"), Color("#c48a26"), Color("#f2d27a")]},
 	{"name": "ink", "BB_WATER": [Color("#141e34"), Color("#1c2c4a"), Color("#283e62"), Color("#3e5a80"), Color("#7890b0")]},
 ]
 
