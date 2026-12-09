@@ -2906,19 +2906,21 @@ static func _hl_juniper(v: int, sd: int) -> Dictionary:
 
 ## Krummholz specs: [trunk height, lean east, twist, crown tiers [[dx from the trunk, height, rx, ry, bias]]
 ## (low -> high), skirt lobes [[dx, height, rx, ry]], windward dead stubs [[height, length]], shadow].
+## Every tier reaches ~3.5 px west of the trunk so the crown hides it (no bare pole), and the lowest tier
+## sits high enough that a short, thick stretch of trunk shows between the skirt and the crown.
 const HL_KRUMM := [
-	[24.0, 3.0, 1.2, [[8.0, 12.5, 8.5, 4.2, -0.5], [7.0, 17.0, 7.5, 3.9, -0.3], [5.5, 21.0, 6.0, 3.5, 0.0],
-		[3.0, 24.5, 3.8, 2.8, 0.3]],
-		[[-5.0, 1.8, 5.0, 2.8], [3.0, 2.4, 7.0, 3.4], [11.0, 2.0, 6.0, 3.0], [17.0, 1.2, 3.5, 2.0]],
-		[[10.0, 3.0]], [15.0, 4.5, 6.0, 1.0]],
-	[16.0, 2.0, 0.8, [[7.0, 10.0, 7.5, 3.6, -0.4], [4.5, 14.0, 4.8, 3.0, 0.2]],
+	[24.0, 3.0, 1.2, [[7.0, 15.0, 9.5, 4.2, 0.0], [6.0, 19.0, 8.5, 3.9, 0.2], [4.5, 22.5, 6.5, 3.5, 0.4],
+		[2.2, 25.5, 4.2, 2.8, 0.6]],
+		[[-5.0, 1.8, 5.0, 2.8], [4.0, 1.8, 7.0, 2.8], [11.0, 2.0, 6.0, 3.0], [17.0, 1.2, 3.5, 2.0]],
+		[[8.0, 4.0]], [15.0, 4.5, 6.0, 1.0]],
+	[16.0, 2.0, 0.8, [[5.0, 10.0, 7.5, 3.6, 0.0], [2.5, 13.5, 5.0, 3.0, 0.4]],
 		[[-6.0, 1.6, 4.5, 2.6], [1.0, 2.4, 6.5, 3.4], [9.0, 2.6, 7.0, 3.4], [17.0, 1.8, 5.0, 2.6],
 			[22.5, 1.0, 2.8, 1.8]],
-		[[6.0, 2.0]], [15.0, 4.0, 7.0, 1.0]],
-	[32.0, 4.0, 1.8, [[8.5, 13.0, 9.0, 4.2, -0.6], [8.0, 17.5, 8.5, 4.0, -0.4], [6.5, 22.0, 7.0, 3.8, -0.2],
-		[5.0, 26.5, 5.5, 3.4, 0.1], [2.5, 30.5, 3.5, 2.6, 0.4]],
-		[[-6.0, 1.8, 5.0, 2.8], [2.0, 2.2, 6.5, 3.2], [10.0, 1.8, 6.0, 2.8]],
-		[[9.0, 3.0], [15.5, 2.0]], [16.0, 4.5, 7.0, 1.0]],
+		[[6.0, 3.0]], [15.0, 4.0, 7.0, 1.0]],
+	[32.0, 4.0, 1.8, [[7.0, 15.0, 9.5, 4.2, -0.1], [6.5, 19.5, 9.0, 4.0, 0.1], [5.0, 24.0, 7.5, 3.8, 0.3],
+		[3.5, 28.0, 6.0, 3.4, 0.5], [1.5, 31.5, 4.0, 2.6, 0.7]],
+		[[-6.0, 1.8, 5.0, 2.8], [3.0, 1.8, 6.5, 2.8], [10.0, 1.8, 6.0, 2.8]],
+		[[8.0, 4.0], [14.0, 5.0]], [16.0, 4.5, 7.0, 1.0]],
 ]
 
 ## Krummholz: a stunted, wind-flagged conifer (wind from the west). A short thick trunk with a twisted
@@ -2967,7 +2969,7 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 		var x: float = tx.call(ti[1]) + ti[0]
 		var y: float = gy - ti[1]
 		if i > 0:
-			Plants._clump(f, x + 1.0, y + 2.0, ti[2], ti[3], HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[0], true, 2.6)
+			Plants._clump(f, x + 1.0, y + 2.0, ti[2], ti[3], HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[1], true, 2.6)
 		Plants._clump(f, x, y, ti[2] + 1.0, ti[3] + 1.0, HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[1], false, 2.6)
 		Plants._clump(f, x, y, ti[2], ti[3], HIGH_KRUMM, ti[4], sd + i, CLEAR, true, 2.6, 0.06)
 	# needle tips combed out downwind on the lee edge
