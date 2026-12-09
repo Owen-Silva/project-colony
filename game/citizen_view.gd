@@ -13,15 +13,23 @@ extends Node2D
 ##   Petitions: a sealed scroll over the family's home (or over a member while homeless); hover reads it.
 ##   Tooltip (hover any citizen, ghost, owned building or scroll; a click on a private citizen pins it): family, job,
 ##     what they are doing, the family's plan and reason, its petition. Private citizens can't be ordered.
-## Cost: flag off = one null check a frame and nothing else (no nodes, materials, textures or draws). Flag on: the
+## Cost: flag off = one null check a frame and nothing else (no per-citizen nodes, materials, textures or draws;
+## just this node, its empty banner holder and its layer). Flag on: the
 ## crest / sash / banner / ghost / scroll sync runs at SYNC_HZ over agents + buildings (O(n), no allocation per agent
 ## besides new nodes); tags redraw only when a ghost moves, the zoom changes or the plan list changes; bubbles draw
 ## per frame only while some are up (a few seconds after market day). Hover: one hit test per still cursor.
+## Night (lane cit-view2): the night / grade pass (game/night_overlay.gd, a screen-reading ColorRect on CanvasLayer 1)
+## darkens everything drawn under it. Tags, bubbles and crest banners are labels, so this node lives on its own
+## CanvasLayer 2 ("CitizenLabels", follow_viewport: same world coordinates as world_root, drawn after the grade, under
+## the HUD): they keep full brightness, like UI. Banner sprites sit under it too (z -1, below the tags), each placed
+## by a RemoteTransform2D on its building sprite (engine-side, follows the sprite with no script per frame). The
+## world sprites (tunic material, sash, ghost, petition scroll) stay in the world and take the night tint.
 ## Wiring: game/selection_layer.gd setup() makes it (main.selection.cit_view); no main.gd lines.
 
 const Defs = preload("res://sim/defs.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
+const CitWhy = preload("res://ui/cit_why.gd")
 const SelectionPanel = preload("res://ui/selection_panel.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -56,6 +64,8 @@ var _mk_seen := 0       # last market day whose bubbles were shown (or skipped a
 var draws := 0          # _draw calls
 var redraws := 0        # redraw requests (tests: none while nothing changes)
 
+var labels: CanvasLayer  # lane cit-view2: parent of this node, above the night grade (see the header)
+var _banners: Node2D     # crest banner sprites (z -1: under the tags drawn by _draw)
 var tip_layer: CanvasLayer
 var tip: PanelContainer
 var tip_label: Label
@@ -68,7 +78,16 @@ var _pin_t := 0.0
 func setup(m) -> void:
 	main = m
 	name = "CitizenView"
-	m.world_root.add_child(self)
+	labels = CanvasLayer.new()
+	labels.name = "CitizenLabels"
+	labels.layer = 2                     # night overlay = 1 (the grade), HUD 5+
+	labels.follow_viewport_enabled = true
+	m.add_child(labels)
+	labels.add_child(self)
+	_banners = Node2D.new()
+	_banners.name = "CrestBanners"
+	_banners.z_index = -1
+	add_child(_banners)
 	tip_layer = CanvasLayer.new()
 	tip_layer.name = "CitizenTip"
 	tip_layer.layer = 7
@@ -108,6 +127,11 @@ func _process(delta: float) -> void:
 		_sim_id = sim.get_instance_id()
 		_mk_seen = int(ViewApi.cit(sim).get("_mk_day"))   # a loaded world: no bubbles for a market already past
 	_on = true
+	var wr: Node2D = main.world_root
+	if labels.visible != wr.visible:          # the world hidden (map open, title): its labels too
+		labels.visible = wr.visible
+	if texture_filter != wr.texture_filter:   # nearest at zoom >= 1, mipmaps below (main sets it on world_root)
+		texture_filter = wr.texture_filter
 	_acc += delta
 	if _acc >= 1.0 / SYNC_HZ:
 		_acc = 0.0
@@ -270,7 +294,7 @@ func _sync_plans(sim) -> void:
 	_tags.clear()
 	for p in plans:
 		_plan_by_site[int(p.site)] = p
-		var why := String(p.why)
+		var why := CitWhy.plain_reason(String(p.why))
 		if why.length() > TAG_WHY_MAX:
 			why = why.substr(0, TAG_WHY_MAX - 3) + "..."
 		var verb := "plans" if p.state == "supplying" else "builds"
@@ -297,7 +321,7 @@ func _sync_buildings(sim) -> void:
 		if rec == null or rec.s != e.s or rec.crest != cr:
 			if rec != null:
 				_drop_build(rec)
-			rec = {"s": e.s, "crest": cr, "flag": null, "ghost": null, "scroll": null}
+			rec = {"s": e.s, "crest": cr, "flag": null, "pin": null, "ghost": null, "scroll": null}
 			_builds[b.id] = rec
 			if cr > 0:
 				var f := Sprite2D.new()
@@ -305,9 +329,16 @@ func _sync_buildings(sim) -> void:
 				f.texture = CitArt.banner(cr)
 				f.centered = false
 				f.offset = -Vector2(CitArt.BANNER_ORIGIN)
-				f.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
-				e.s.add_child(f)
+				_banners.add_child(f)
+				var pin := RemoteTransform2D.new()    # places the banner at the building's front-left corner
+				pin.name = "CrestPin"
+				pin.position = Vector2(-int(b.w) * TPX * 0.5 + 3.0, -1.0)
+				pin.update_rotation = false
+				pin.update_scale = false
+				e.s.add_child(pin)
+				pin.remote_path = pin.get_path_to(f)
 				rec.flag = f
+				rec.pin = pin
 		var plan = _plan_by_site.get(int(b.id))
 		var want_ghost: bool = plan != null and not b.done
 		if want_ghost and rec.ghost == null:
@@ -334,7 +365,7 @@ func _sync_buildings(sim) -> void:
 			_builds.erase(id)
 
 func _drop_build(rec: Dictionary) -> void:
-	for k in ["flag", "ghost", "scroll"]:
+	for k in ["flag", "pin", "ghost", "scroll"]:
 		var n = rec.get(k)
 		if n != null and is_instance_valid(n):
 			n.queue_free()
@@ -537,8 +568,11 @@ func citizen_text(a: Dictionary) -> String:
 	lines.append("Doing: " + SelectionPanel.activity(sim, a))
 	var p := ViewApi.plan_of(sim, hid)
 	if not p.is_empty():
-		lines.append("Family plan: %s (%s): %s" % [p.kind, p.state, p.why])
-	var why := ViewApi.last_reason(sim, hid)
+		lines.append("Family plan: %s (%s): %s" % [p.kind, p.state, CitWhy.plain_reason(String(p.why))])
+	var why := ""
+	if ViewApi.last_reason(sim, hid) != "":    # lane cit-view2: in words (ui/cit_why.gd, as the People screen), never raw scores
+		var card: Dictionary = ViewApi.cit(sim).card(hid)
+		why = CitWhy.latest(card.get("reasons", []), card)
 	if why != "":
 		lines.append("Why: " + why)
 	var pet := ViewApi.petition_of(sim, hid)
@@ -564,7 +598,7 @@ func _job_line(sim, a: Dictionary) -> String:
 
 func plan_text(p: Dictionary) -> String:
 	var lines: Array = ["Family %d %s a %s" % [p.crest, "plans" if p.state == "supplying" else "is building", p.kind]]
-	lines.append("Why: " + String(p.why))
+	lines.append("Why: " + CitWhy.plain_reason(String(p.why)))
 	if String(p.where) != "":
 		lines.append("Where: " + String(p.where))
 	lines.append("Waiting for goods" if p.state == "supplying" else "Under construction")
