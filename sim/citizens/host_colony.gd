@@ -230,9 +230,23 @@ func think(a: Dictionary) -> bool:
 func _think(a: Dictionary) -> bool:
 	var job := int(a.get("job", 0))
 	if job == DC.Job.COMMONS:
+		if idle_capped(c):
+			return true
 		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
 	if job == DC.Job.CREW and a.b == 0 and not _public_site_open():
+		if idle_capped(c):
+			return true
 		return _commons_task(a, Defs.Res.LOGS, 0)
+	return false
+
+## Lane cit-perf (the dawn burst): with citizens on, a hand-gathering think and a child's play think count against
+## the colony's idle searches a tick (Colony.IDLE_THINKS_PER_TICK, a count, never time); past it the person looks
+## again next tick (the caller returns "handled" with no task). Outside Colony.step (_idle_left -1): no limit.
+static func idle_capped(col) -> bool:
+	if int(col._idle_left) == 0:
+		return true
+	if int(col._idle_left) > 0:
+		col._idle_left = int(col._idle_left) - 1
 	return false
 
 func _public_site_open() -> bool:
