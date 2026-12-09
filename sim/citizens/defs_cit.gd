@@ -17,6 +17,12 @@ const TIER_NAMES := ["food", "shelter", "warmth", "tools", "comfort", "wants"]
 const MULT_BP := [290000, 20000, 10000, 5000, 5000, 3000]
 ## Value of a fully met tier per person per game day (vp): drives the gain of a home / warmth / comfort project.
 const NEED_VP_DAY := [0, 150, 100, 80, 60, 40]
+## Lane cit-grow: the value a day of the bed a full family's next child needs = one more person with every tier met
+## (the sum of NEED_VP_DAY, 430). Valued only as SHELTER (150) a shelter-to-house step scored (150 + comfort 60) x
+## PAYBACK_DAYS = 1260 < the house's 2400, so a full home never grew; at 430 it is (430 + 60) x 6 = 2940 > 2400,
+## while a stone house ((430 + 90) x 6 = 3120 < 7100) still waits for a bigger reason.
+const WANTED_BED_VP_DAY: int = NEED_VP_DAY[Tier.FOOD] + NEED_VP_DAY[Tier.SHELTER] + NEED_VP_DAY[Tier.WARMTH] \
+	+ NEED_VP_DAY[Tier.TOOLS] + NEED_VP_DAY[Tier.COMFORT] + NEED_VP_DAY[Tier.WANTS]
 ## Value points per unit at base (== Trade.CENTS, so caravans and the market day agree; a test pins it).
 const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300]
 ## The tier a good serves (-1 = none: trade value only). Building materials serve shelter (through projects).
