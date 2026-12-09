@@ -28,6 +28,7 @@ const KICK_AFTER_MS := 20000        # a connected player silent this long is dro
 const STALL_NOTICE_MS := 1000
 const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
+const NAME_PATH := "user://player_name.txt"
 
 var ls = Lockstep.new()
 var role := ""                      # "host" / "client"
@@ -475,6 +476,19 @@ func player_key() -> String:
 	if f != null:
 		f.store_string(key)
 	return key
+
+## The player's name as typed last time on the Join page (user://player_name.txt).
+static func saved_name(fallback: String) -> String:
+	if FileAccess.file_exists(NAME_PATH):
+		var n := FileAccess.get_file_as_string(NAME_PATH).strip_edges()
+		if name_error(n) == "":
+			return n
+	return fallback
+
+static func save_name(n: String) -> void:
+	var f := FileAccess.open(NAME_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(n.strip_edges())
 
 ## The server to join: --mp-url=... (after --), COLONY_MP_URL, or DEFAULT_URL.
 static func url_from_args() -> String:

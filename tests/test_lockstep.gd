@@ -33,6 +33,13 @@ class Loop extends RefCounted:
 		cl.desynced.connect(func(i): desyncs.append(i))
 		cl.to_host.connect(func(m): (held if cut else to_host).append(JSON.stringify(m)))
 		cl.reloaded.connect(func(_s): reloads += 1)
+	## Drop the lambdas (they hold this Loop: a cycle) so the sims are freed.
+	func dispose() -> void:
+		for o in [host, cl]:
+			o.stop()
+			for sg in o.get_signal_list():
+				for c in o.get_signal_connection_list(sg.name):
+					o.disconnect(sg.name, c.callable)
 	func join() -> void:
 		host.host_add_player(1, "Guest")
 	func pump() -> void:
@@ -100,6 +107,7 @@ func test_lockstep_loopback_two_players_stay_equal(t) -> void:
 			guest_wp = true
 	t.check(guest_wp, "the guest's waypoint reached the host")
 	t.check(hb.log_cmds > 20 and cb.log_cmds > 20, "both bots acted: %d / %d" % [hb.log_cmds, cb.log_cmds])
+	L.dispose()
 
 func test_lockstep_join_round_trip_mid_game(t) -> void:
 	var L := Loop.new(7)
@@ -112,6 +120,7 @@ func test_lockstep_join_round_trip_mid_game(t) -> void:
 	t.check(Lockstep.state_hash(L.cl.sim) == Lockstep.state_hash(L.host.sim) or L.cl.turn != L.host.turn, "same state right after the join")
 	L.run(200, hb, Bot.new(1))
 	t.check(L.desyncs.is_empty(), "no desync after a mid-game join: %s" % [L.desyncs])
+	L.dispose()
 
 func test_lockstep_desync_is_reported_with_tick(t) -> void:
 	var L := Loop.new(99)
@@ -125,6 +134,7 @@ func test_lockstep_desync_is_reported_with_tick(t) -> void:
 		t.check(int(d.tick) > 0 and int(d.turn) > 0, "desync has a tick: %s" % [d])
 	t.check(L.host.stopped.begins_with("Desync at tick") or L.cl.stopped.begins_with("Desync at tick"),
 		"clear message: '%s' / '%s'" % [L.host.stopped, L.cl.stopped])
+	L.dispose()
 
 func test_lockstep_stalled_player_pauses_the_world(t) -> void:
 	var L := Loop.new(5)
@@ -142,6 +152,7 @@ func test_lockstep_stalled_player_pauses_the_world(t) -> void:
 	L.run(40)
 	t.check(L.host.turn > at + 20, "resumes when the guest is back: %d" % L.host.turn)
 	t.check(L.desyncs.is_empty(), "no desync after a stall")
+	L.dispose()
 
 func test_lockstep_leave_unblocks_the_host(t) -> void:
 	var L := Loop.new(11)
@@ -153,6 +164,7 @@ func test_lockstep_leave_unblocks_the_host(t) -> void:
 	L.host.host_remove_player(1)
 	L.run(20)
 	t.check(L.host.turn >= at + 19, "host runs on after the guest left: %d -> %d" % [at, L.host.turn])
+	L.dispose()
 
 func test_lockstep_pause_and_speed_are_shared(t) -> void:
 	var L := Loop.new(3)
@@ -172,6 +184,7 @@ func test_lockstep_pause_and_speed_are_shared(t) -> void:
 	var u0: int = L.host.turn
 	L.run(10)
 	t.check(L.host.sim.tick - t0 == 3 * (L.host.turn - u0), "3x: 3 ticks per turn (%d ticks / %d turns)" % [L.host.sim.tick - t0, L.host.turn - u0])
+	L.dispose()
 
 func test_lockstep_names_and_codes(t) -> void:
 	t.check(Session.name_error("Owen") == "", "Owen ok")
@@ -261,3 +274,60 @@ func _pump(sessions: Array, done: Callable, ms: int) -> void:
 		for x in sessions:
 			x.tick(0.0)
 		OS.delay_usec(500)
+
+## main.gd wiring: a running game opens to a guest; the guest's join re-attaches the host's view to the reloaded sim;
+## UI commands go out through the session (not straight into the sim); the Esc menu does not pause a shared world;
+## the Join page shows a bad code; Save & Quit closes the session.
+func scene_test_lockstep_main_hosts_a_guest(t) -> void:
+	var m = t._new_main()
+	m._process(0.05)
+	var port := 43000 + OS.get_process_id() % 900
+	m.net = Session.new()
+	m.net.log_lines = false
+	m.net.key_override = "main-host-key-0123456789"
+	m.add_child(m.net)
+	m.net.attached.connect(m._net_attached)
+	t.check(m.net.start_host(m.sim, "Owen", port) == "", "main hosts")
+	var cl = Session.new()
+	cl.log_lines = false
+	cl.key_override = "main-guest-key-0123456789"
+	var got := [null]
+	cl.attached.connect(func(s, _f): got[0] = s)
+	cl.start_join("ws://127.0.0.1:%d" % port, m.net.code, "Sam")
+	var old_sim = m.sim
+	var t0 := Time.get_ticks_msec()
+	while got[0] == null and Time.get_ticks_msec() - t0 < 5000:
+		m.net.tick(0.04)
+		m._process(0.04)
+		cl.tick(0.04)
+		OS.delay_usec(500)
+	t.check(got[0] != null, "guest joined the main game")
+	t.check(m.sim != old_sim and m.sim == m.net.ls.sim, "host view re-attached to the reloaded sim")
+	var q0: int = m.sim.pending_count()
+	m.change_speed(1)
+	t.check(m.sim.pending_count() == q0 and m.net.ls._outbox.size() == 1, "UI command went to the session")
+	m.open_menu()
+	var pauses := 0
+	for c in m.net.ls._outbox:
+		if String(c.get("type", "")) == "pause":
+			pauses += 1
+	t.check(pauses == 0, "Esc menu does not pause a shared world")
+	m.close_menu()
+	t0 = Time.get_ticks_msec()
+	while (cl.ls.sim == null or cl.ls.sim.speed != m.sim.speed or m.sim.speed == 1) and Time.get_ticks_msec() - t0 < 5000:
+		m.net.tick(0.04)
+		m._process(0.04)
+		cl.tick(0.04)
+		OS.delay_usec(500)
+	t.check(m.sim.speed == 2 and cl.ls.sim != null and cl.ls.sim.speed == 2, "speed reached both: %d / %d" % [m.sim.speed, cl.ls.sim.speed if cl.ls.sim != null else -1])
+	m.quit_to_title()
+	t.check(m.net == null, "Save & Quit closes the session")
+	cl.close()
+	cl.free()
+	# The Join page: a bad code never connects and says why.
+	m.title.show_page("join")
+	m.title._join_name.text = "Sam"
+	m.title._join_code.text = "abc"
+	m.title._join_pressed()
+	t.check(m.net == null and m.title._join_label.text.contains("8 letters"), "bad code: '%s'" % m.title._join_label.text)
+	m.queue_free()
