@@ -1,0 +1,243 @@
+## Multiplayer stage 2 contract (lane MP-CORE, 2026-12-08)
+
+MP-WORLD, MP-NET, MP-VIEW, MP-UI (and later MP-CREATURES, MP-VIEW2) build against this file. Plan:
+`research/multiplayer-stage2.md` (sections 1, 3-7, 9). Changes after the first commit are listed at the end.
+
+**The one-line rule.** One `Sim`, one shared world, `sim.players[pid]` per player. With one player and no `by` on any
+command, every line of today's behaviour, save text and `state_hash` is unchanged.
+
+### 1. Player and Hero
+
+`const Player = preload("res://sim/player.gd")`, `const Hero = preload("res://sim/hero.gd")` (RefCounted, no
+`class_name`).
+
+**`sim.players: Array`**, index == pid, pid order, never reordered, never shrinks; a pid is never reused.
+A fresh `Sim.new()` already holds player 0, and `new_game` / `from_dict` rebuild it.
+
+| Player field | Type | Saved | Meaning |
+|---|---|---|---|
+| `pid` | int | yes | 0..5, the seat in the world |
+| `name`, `civ` | String | yes | username, civilization name; "" in single player (MP-NET validates and locks them) |
+| `color` | int | yes | index into `Player.COLORS` (6 colours; the sim never reads them) |
+| `joined` | int | yes | tick the player landed (0 for the founder) |
+| `present` | bool | yes, hashed | online: the hero is in the world. Player 0 in single player is always present |
+| `defeated` | bool | yes, hashed | Hard: colony lost and hero down (was `sim.game_over`) |
+| `hero` | Hero | yes | below |
+| `colony` | `sim/colony.gd` | yes | `colony.pid == pid` |
+| `explore` | `sim/explore.gd` | yes | this player's fog, last-seen terrain, waypoints, `ko_auto` |
+| `orders` | `sim/orders.gd` | yes | `== colony.orders` |
+| `trade` | `sim/trade.gd` or null | yes | per player |
+| `families` | `sim/families.gd` or null | yes | `== colony.families` |
+
+Constants and helpers: `Player.MAX := 6`; `Player.COLORS` (PackedColorArray, 6); `Player.FACTION_BASE := 16`;
+`Player.faction_of(pid)` = `ArmyDefs.Faction.PLAYER` (0) for pid 0, else `FACTION_BASE + pid - 1` (16..20);
+`Player.CIV_BASE := 1000`; `Player.civ_id_of(pid)` = `CIV_BASE + pid` (the player's virtual civ id, plan 1.4);
+`Player.pid_of_civ(id)` = pid or -1; `p.home()` = `p.colony.home`.
+Reserved, not built in phase 1: `p.sleep_ready` (phase 2, plan 6).
+
+**Hero fields** (moved off `Sim`; same meaning, same units): `x, y, prev_x, prev_y, move_dx, move_dy, gait,
+gather, work, hp, down, calm, cold, cd, swing, guard, stuck, attack_on, attack_id, pack` (Dictionary res id -> n).
+`hero.tile() -> Vector2i`. Everything else about the hero goes through the Sim functions in section 2.
+
+### 2. Sim API
+
+**Compat (single player and ~1,600 test references keep working).** These stay readable and writable on `Sim` and
+resolve to **`players[sim.acting]`**: `colony, hero, explore, explored, orders, trade, families, ground, pack,
+game_over, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, gait, hero_gather, hero_work, hero_hp, hero_down,
+hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck, attack_on, attack_id`.
+
+**`sim.acting: int`** is the pid whose command or per-player phase is running, and **0 at every other moment**
+(between steps, in shared phases, in views, in tests). Never saved, never hashed. Lanes must not set it.
+Views and UI: never use the compat names for anyone but player 0. Use `sim.players[me]` or a function's `pid`.
+
+Functions (the trailing `pid` defaults to -1 = `sim.acting`, so every existing call is unchanged):
+
+| Function | Notes |
+|---|---|
+| `add_player(name, civ, color, at := Vector2i(-1, -1)) -> Player` | pid = `players.size()`; null when `Player.MAX` are in. Lands at `at` (tests, bench) or `pick_landing(pid)`. Builds the colony with the normal landing party, copying the world's rules from player 0's colony (difficulty, sandbox, citizens on/off); hero, Explore (revealed round the landing), Orders, Families, Trade. `joined = tick`, `present = true`. Others get the event "<name> (the <civ>) has landed" (to -1). |
+| `pick_landing(pid) -> Vector2i` | plan section 4 rules, deterministic; its own RNG from (seed, pid), never `sim.rng` |
+| `set_present(pid, on)` | offline: the hero leaves the world (not moved, no health tick, no damage, not a vision source; intents cleared; pack kept). Online: the hero stands at home (`_safe_spot` rules). Also for single player opening a multiplayer world (every pid >= 1 offline) |
+| `player(pid) -> Player` | null when out of range |
+| `building_owner(id) -> int`, `agent_owner(id) -> int` | pid or -1 (ids are world-unique, section 4) |
+| `owner_at(x, y) -> int` | pid of the building whose footprint covers the tile, -1 none (`world.blocked` + `building_owner`) |
+| `land_owner(x, y) -> int` | pid whose `Defs.COLONY_RADIUS` disc holds the tile, -1 none |
+| `placement_error(kind, x, y, pid := -1)` | the colony's check, plus: no PRESENT hero on the footprint, never wall any present hero in, and "that land belongs to the <civ>" inside another player's disc |
+| `hero_tile(pid := -1)`, `hero_step(p, pid := -1)`, `hero_work_frac(pid := -1)`, `hero_near_shelter(pid := -1)`, `hero_warm(pid := -1)`, `hero_exposed(pid := -1)`, `can_hero_gather(p, pid := -1)`, `pack_total(pid := -1)`, `pack_limit(pid := -1)`, `pack_count(r, pid := -1)` | as today, for that player |
+| `event(msg, to := -1)` | `to` = recipient pid, -1 = everyone |
+| `mp_world() -> bool` | `players.size() > 1 or players[0].name != ""` (the save then carries `players`) |
+| `world_state() -> Array`, `player_state(pid, with_colony := true) -> Array` | the hashed state split into its shared part and one player's part (for MP-NET's sliced hash) |
+| `Explore.coords_on(sim, pid := -1)` | the one view-facing Explore static that reads a colony |
+
+**Events.** `sim.events` stays an Array of Strings (view-only, not saved, not hashed); new **`sim.event_to`**, an
+Array of int of the same length: the recipient pid, -1 = everyone. Colony messages go to that colony's pid; world
+messages (clock, weather) to -1. A view toasts entries with `event_to[i] == -1 or == me`.
+
+**Step order** (plan 1.2; pid order in every per-player loop; `acting` = that pid inside it, 0 elsewhere):
+commands -> per player `orders.scan_more` -> `creatures.refresh` -> per PRESENT hero (move, unstick, gather,
+attack) -> clock -> per colony night warnings -> weather -> per present hero health -> per colony
+`night_call/cold_now/storm_now/move_pct` -> `creatures.step`, `army.tick` -> per colony `step`, `econ.tick`,
+`cit_host.step`, sandbox top-up -> per player `explore.step` -> `civs.step` -> per player `trade.step` -> per player
+`sync_home` -> every 30 ticks per player `orders.tick`, `families.step` -> per player defeat check.
+With one player this is today's order exactly.
+
+### 3. Commands: `by`, scopes, `sys`
+
+**`by`** (int, set ONLY by the lockstep from the bundle, never trusted from a client):
+- absent: single player, tests, replays. Every command acts on player 0 and every scope is allowed: today exactly.
+- `>= 0`: the sender's pid. PLAYER commands act on `players[by]` only; WORLD and SYS commands are ignored.
+- `-1`: the host's system list. WORLD and SYS commands apply; PLAYER commands are ignored.
+A PLAYER command whose `by` is out of range or names an offline player is ignored. Ignored = a no-op (an event at
+most, which is view-only).
+
+**`Commands.SCOPE`** (Dictionary type -> `Commands.PLAYER` "player" / `Commands.WORLD` "world" / `Commands.SYS`
+"sys") and `Commands.scope_of(type) -> String` ("" = unknown; also resolves the `cit_` and `econ_` prefixes).
+A test fails when any type `Sim._apply` handles has no scope.
+
+| Scope | Types |
+|---|---|
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, cit_*, econ_*` |
+| world | `pause, speed, difficulty, cheat, army_spawn` |
+| sys | `player_join, player_online, player_offline, player_names` |
+
+**Ownership is structural.** A PLAYER command resolves every id inside the sender's own things: buildings and
+colonists in `players[by].colony`, waypoints in its Explore, areas in its Orders, firms and contracts in its econ.
+Another player's id is "not found". Army: for `by >= 0`, `Sim._apply` drops every squad in `army_order.squads` /
+`squad_set.sq` whose `army.squads.faction[sq] != Player.faction_of(by)` before `army.apply_command` (no squads
+left = no-op).
+
+**`cheat`** is WORLD (host only in multiplayer; the console stays as it is in single player). It acts on player
+`int(cmd.get("pid", 0))` (`give`, `tp`, `spawn`, `unlockall`, `charter`, `sandbox`, `instant`).
+`Commands.cheat(tick, name, args, pid := 0)` adds `"pid"` only when it is not 0.
+
+**SYS commands** (constructors in `sim/commands.gd`, all `{type, tick, ...}`):
+
+| Type | Payload | Effect |
+|---|---|---|
+| `player_join` | `pid, name, civ, color` | `add_player(name, civ, color)`; ignored unless `pid == players.size()` |
+| `player_online` | `pid` | `set_present(pid, true)` |
+| `player_offline` | `pid` | `set_present(pid, false)` |
+| `player_names` | `pid, name, civ, color` | sets the identity (first host of a single-player world locks the host's names on pid 0; host admin rename) |
+
+Reserved for phase 2 (plan 6), not built in phase 1: `sleep_ready {on}` (player), `Sim.can_sleep(pid)`,
+`sim.sleeping`, `sim.turn_steps()`.
+
+### 4. Colonies in one world (MP-CORE inside `colony.gd` / `world.gd`)
+
+- **World-unique ids.** Buildings and colonists draw ids from one counter, `world.next_id` (`colony.next_id` reads
+  and writes it). One player gets the same ids as today. `world.blocked[tile] = building id` of ANY colony.
+  Per-player id spaces stay per player: waypoints, order areas, trade caravans and deals, econ firms and contracts
+  (a view keys those by (pid, id)).
+- **Footprints after a load** keep every colony's buildings (`colony.from_dict` no longer wipes the other colonies'
+  footprints).
+- **The building change log** that keeps `_reach_memo` honest lives on `World`, so a colony sees the others'
+  buildings come and go (a loaded or rejoined machine then equals a live one). Each colony keeps a cursor.
+- **Seeds.** `colony.salted_seed(base) -> int` returns `base` for pid 0 and a distinct deterministic value for
+  every other pid. Econ uses it now; citizens and families use it after the hand-offs (section 7).
+- **Shared trees.** A colony's workers skip a tile another colony has reserved (plan bug 4).
+- **Hash slices for MP-NET.** `colony.canonical_keys() -> PackedStringArray` and
+  `colony.canonical_part(key, lo := 0, hi := -1) -> String` (lo/hi = an id range for `buildings` and `agents`;
+  ignored for other keys). `canonical()` is unchanged.
+
+### 5. Save: the optional `players` key (no version bump)
+
+`SAVE_VERSION` stays 5. Player 0 stays at the top level exactly as today. The key is written only when
+`sim.mp_world()`, so a single-player save is byte-identical. Older builds ignore it.
+
+```
+"players": [
+  {"pid": 0, "name", "civ", "color", "joined", "present"},                      // identity only
+  {"pid": 1, "name", "civ", "color", "joined", "present",
+   "hero": [x, y], "prev", "move", "gait", "hero_gather", "hero_work", "hero_health", "attack", "game_over", "pack",
+   "colony", "ground", "explore", "orders", "families", "trade", "citizens"?},  // same key names as the top level
+  ...
+]
+```
+
+Load: no key = one player. The world counter takes the largest `next_id` of all colonies. Keys and mappings
+(`mp.json`) are never in the save (MP-NET).
+
+### 6. Hashing
+
+`sim.state_array()` / `state_hash()`: one player, not `mp_world()` = today's array exactly (cross-OS fixtures need
+no re-record). `mp_world()` adds player 0's identity and `player_state(p)` for every p >= 1. `Lockstep.state_hash`
+(MP-NET's) keeps calling it; slicing uses `world_state()`, `player_state()` and `colony.canonical_part()`.
+
+### 7. What each lane may rely on, and what it owes
+
+**MP-NET** (`net/*`):
+- `_run_bundle` sets `cmd.by = roster[slot].pid` on every `c` command, overwriting anything a client sent.
+- A new bundle key **`sys`** (host-authored commands) is stamped `by = -1` and enqueued BEFORE `c` in the same turn;
+  everything gets `tick = sim.tick`, then one `apply_due()`, as today.
+- The host never puts a non-player-scope command from any slot (its own included) into `c`. It drops SYS ones and
+  turns WORLD ones into requests (votes, or host admin into `sys`). The sim ignores them anyway.
+- Join: `player_join` goes in `sys` and `j` carries `{slot, name, from, pid}` in the same bundle; rejoin:
+  `player_online`; leave or drop: `player_offline`.
+- On first host of a world: `player_names` for pid 0. When hosting starts: `player_offline` for every present pid
+  without a connection.
+- Until `by` is stamped, lockstep runs exactly as today (no `by` = player 0).
+
+**MP-VIEW / MP-VIEW2** (`game/*`):
+- Draw every `p` in `sim.players`: a present hero at `prev -> x/y` (`p.hero`), its colony with the
+  `Player.COLORS[p.color]` tint, name labels. My fog: `sim.players[me].explore`.
+- Building and colonist ids are world-unique, so selection by id stays unambiguous. Owner: `sim.building_owner(id)`
+  / `sim.agent_owner(id)` / `sim.owner_at(x, y)`.
+- Toasts: section 2 "Events". Pass `me` to the section 2 functions.
+- `qol_wp._sync_death`: `waypoint_ko_auto` is now PLAYER-scope on my own Explore. Send it once on join or when the
+  option changes, never per frame.
+
+**MP-UI** (`ui/*`): my colony, explore, orders, trade, families = `sim.players[me].*`. Cheats are WORLD-scope:
+host only.
+
+**MP-WORLD** (`trade, families, civ_life, civs, army*`):
+- Inside per-player phases and PLAYER commands, `sim.colony` / `sim.explore` / `sim.hero_*` already resolve to that
+  player (`sim.acting`), so `trade.step`, `trade.apply_cmd`, `families.step` and `families.setup` act on the right
+  colony unchanged. Anything a view or a shared phase calls must take the player explicitly.
+- Shared phases (`civs.step`, `civ_life`, `army.tick`) see `acting == 0`: iterate `sim.players` yourselves.
+- Factions: `Player.faction_of(pid)`; raise `FACTION_MAX` to 24; two player factions are never hostile.
+  `army_spawn` is WORLD.
+- **`army_focus` is per player** (found here, not in the plan): every camera sends it, so two players
+  ping-pong one list (the death-waypoint bug class). Keep one focus list per pid; the LOD uses the union.
+  Until then the last sender wins: deterministic, LOD only.
+- Virtual civ ids: `Player.civ_id_of(pid)` / `Player.pid_of_civ(id)`. `Families.seed` should use
+  `sim.colony.salted_seed(int(sim.seed))`.
+
+**MP-CREATURES**: targets = PRESENT heroes (`p.present and p.hero.down == 0`) and any colony's colonists (agent ids
+are world-unique); light = every colony's fires; spawn and safe zones per present player.
+
+### 8. Hand-offs to files owned by running lanes (MP-CORE does not edit them)
+
+| File (owner) | Change | Until then |
+|---|---|---|
+| `sim/sandbox.gd` (cit-sbx) | none needed: cheats are gated as WORLD in `Commands.SCOPE`; `econ_command`, `charter`, `cheat` and `top_up` read `sim.colony`, which is the acting player's | |
+| `sim/citizens/host_colony.gd` (cit-crew) | `:65` and `:131`: `c.salted_seed(int(sim.seed))` instead of `int(sim.seed)` | neighbours' households draw the same seed: deterministic, cosmetic |
+| `sim/citizens/host_colony.gd:401` | none: ids are world-unique, so another colony's building is simply not in `_by_id` (stage B confirms in a test) | |
+| `sim/citizens/ui_api.gd`, `view_api.gd` (cit-crew) | take a `pid` (8 + 2 reads of `sim.colony`) for MP-UI | they show player 0 |
+| `sim/creatures.gd` (creature-perf, then MP-CREATURES) | section 7 | creatures see player 0's hero and colony only |
+| `game/citizen_view.gd`, `game/art/citizens_art.gd`, `ui/cit_ui.gd`, `ui/cit_why.gd` (cit-view2, then MP-VIEW2) | read `sim.players[me]` | they show player 0 |
+| `sim/econ/econ.gd` (no running owner) | `host()` returns `sim.colony`: correct inside the sim (acting), but a view calling econ for player >= 1 would get player 0's colony. Bind the econ to its colony (about 3 lines). | sim correct; econ pages show player 0 |
+
+### 9. Deviations from the plan
+
+1. **`sim.acting` instead of "compat always means player 0".** Outside the sim's own per-player work it IS player
+   0, so views, tests and single player see exactly the plan's behaviour. Inside a player's command or phase the
+   compat names follow that player, so citizens, sandbox, econ, trade, families and orders act on the right colony
+   without edits. That removes hand-offs to two running lanes, and phase 1 is not blocked on them. The sim's own
+   code still passes the player explicitly in its hot paths.
+2. **The army ownership check sits in `Sim._apply`** (routing, MP-CORE), not in `army.gd`, so MP-CORE's proof
+   covers "another player's squad is a no-op". MP-WORLD keeps `hostile`, `army_spawn` and `FACTION_MAX`.
+3. **`sandbox.gd` is not edited** (the plan's MP-CORE row listed it): `SCOPE` covers the cheat gate.
+4. **Scopes are Strings** ("player" / "world" / "sys"), so test failures and logs read plainly.
+5. **The plan's bug 4 (shared trees)** is fixed rather than left as a wasted trip. One-player cost: one
+   `is_empty()` per candidate tile.
+
+### 10. MP-CORE proof (stage B)
+
+N=1 bit for bit: cross-OS replay fixtures (seed 11 480/480, town 200/200); main-vs-lane state-hash A/B on several
+seeds and the sandbox Developed town with citizens off and on; old saves load and hash the same. N=1 tick cost:
+mean / p99 / worst, main vs lane. N=2 headless, 60 game minutes (`tests/test_mp_core.gd`): both colonies grow;
+commands on the other player's building, squad or waypoint are no-ops; a mid-run save/load hashes equal to the live
+run; the scope test. Full suite: 0 failed, 0 script errors.
+
+### Changes after the first commit
+
+(none yet)
