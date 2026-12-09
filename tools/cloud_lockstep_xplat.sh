@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Lane lockstep-xplat: same command stream -> same state hashes on every OS / CPU. Downloads Godot 4.7.2 for the
+# runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal), imports, then:
+#   MODE=replay (default): tools/lockstep_replay.gd on FIXTURE (default the committed tools/fixtures/lockstep_xplat.json.gz)
+#     RUNS times in parallel (default 2: same-OS repeatability), EVERY (1800) ticks per checkpoint, optional DENSE=A-B:M.
+#     Logs xplat_out/<os>_run<N>.log (full, with the per-part lines); prints the XPLAT tick/rec/end lines of run 1,
+#     "XPLAT runs equal: yes|NO", "script errors: N" and "XPLAT ok" / "XPLAT BAD".
+#   MODE=record (Linux): tools/lockstep_record.gd for each seed in SEEDS (default "11"), MINUTES (150) game minutes,
+#     in parallel, on this tree (fixture xplat_out/fixture_<seed>.json.gz) AND on a copy whose sim/colony.gd only gains
+#     a static counter of idle-budget hits (exact idle_budget_hits; its hashes must equal the real tree's), then
+#     replays each fixture here (JSON round trip vs the recorder's own hashes). Prints REC end + XPLAT end/match lines.
+# Run from the repo root. Results: grep "^XPLAT\|^REC" in the log; full logs are the artifacts.
+# Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
+# Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
+# Record:  cloudtest --committed --timeout 90 --artifacts "xplat_out/**" -- "MODE=record SEEDS='3 7 11 14' bash tools/cloud_lockstep_xplat.sh"
+# macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
+set -u
+MODE=${MODE:-replay}
+RUNS=${RUNS:-2}
+EVERY=${EVERY:-1800}
+DENSE=${DENSE:-}
+FIXTURE=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json.gz}
+SEEDS=${SEEDS:-11}
+MINUTES=${MINUTES:-150}
+OUT=xplat_out
+mkdir -p "$OUT"
+REL=https://github.com/godotengine/godot/releases/download/4.7.2-stable
+GD=../godot_dl
+mkdir -p "$GD"
+case "$(uname -s)" in
+	Linux*) OSN=linux; ZIP=Godot_v4.7.2-stable_linux.x86_64.zip; G=$GD/Godot_v4.7.2-stable_linux.x86_64 ;;
+	MINGW*|MSYS*|CYGWIN*) OSN=windows; ZIP=Godot_v4.7.2-stable_win64.exe.zip; G=$GD/Godot_v4.7.2-stable_win64_console.exe ;;
+	Darwin*) OSN=macos; ZIP=Godot_v4.7.2-stable_macos.universal.zip; G=$GD/Godot.app/Contents/MacOS/Godot ;;
+	*) echo "unknown OS $(uname -s)"; echo "XPLAT BAD"; exit 1 ;;
+esac
+if [ ! -x "$G" ]; then
+	curl -sSL -o "$GD/g.zip" "$REL/$ZIP" || { echo "godot download failed"; echo "XPLAT BAD"; exit 1; }
+	if command -v unzip >/dev/null 2>&1; then
+		unzip -q -o "$GD/g.zip" -d "$GD"
+	elif [ "$OSN" != "windows" ]; then
+		python3 -m zipfile -e "$GD/g.zip" "$GD"
+	else
+		powershell -NoProfile -Command "Expand-Archive -Force -Path '$(cd "$GD" && pwd -W)/g.zip' -DestinationPath '$(cd "$GD" && pwd -W)'"
+	fi
+	chmod +x "$G" 2>/dev/null
+fi
+[ -x "$G" ] || [ -f "$G" ] || { echo "godot binary missing: $G"; ls "$GD"; echo "XPLAT BAD"; exit 1; }
+echo "os=$OSN arch=$(uname -m) godot=$G"
+git log --oneline -1 2>/dev/null
+"$G" --headless --path . --import >"$OUT/import_$OSN.log" 2>&1
+
+if [ "$MODE" = "record" ]; then
+	ABS=$(pwd)
+	rm -rf ../count_src && mkdir ../count_src
+	tar --exclude=./xplat_out --exclude=./.godot -cf - . | (cd ../count_src && tar -xf -)
+	# The counter: one static var + one increment where Colony._think returns because the idle budget is used up.
+	sed -i 's/^\tif _idle_left == 0:$/\tif _idle_left == 0:\n\t\tidle_hits_dbg += 1/' ../count_src/sim/colony.gd
+	printf '\nstatic var idle_hits_dbg := 0   # lockstep-xplat count copy only\n' >> ../count_src/sim/colony.gd
+	grep -n -A1 "if _idle_left == 0:" ../count_src/sim/colony.gd
+	(cd ../count_src && "$ABS/$G" --headless --path . --import >/dev/null 2>&1)
+	for sd in $SEEDS; do
+		"$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" --every="$EVERY" \
+			--out="$ABS/$OUT/fixture_$sd.json.gz" >"$OUT/record_$sd.log" 2>&1 &
+		(cd ../count_src && "$ABS/$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" \
+			--every="$EVERY" --out="$ABS/$OUT/count_$sd.json.gz") >"$OUT/count_$sd.log" 2>&1 &
+	done
+	wait
+	for sd in $SEEDS; do
+		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/fixture_$sd.json.gz" --every="$EVERY" \
+			>"$OUT/replay_$sd.log" 2>&1 &
+	done
+	wait
+	for sd in $SEEDS; do
+		echo "== seed $sd"
+		grep -h "^REC types" "$OUT/record_$sd.log"
+		grep -h "^REC end" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
+		A=$(grep "^REC tick=\|^REC end" "$OUT/record_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
+		B=$(grep "^REC tick=\|^REC end" "$OUT/count_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
+		[ -n "$A" ] && [ "$A" = "$B" ] && echo "REC count copy same hashes: yes" || echo "REC count copy same hashes: NO ($A | $B)"
+		grep -h "^XPLAT end\|^XPLAT recorder_match\|XPLAT rec tick=[0-9]* DIFF" "$OUT/replay_$sd.log" | head -5
+		ls -l "$OUT/fixture_$sd.json.gz" | awk '{print "fixture bytes", $5}'
+	done
+	ERRS=$(cat "$OUT"/record_*.log "$OUT"/count_*.log "$OUT"/replay_*.log | grep -c "SCRIPT ERROR")
+	echo "script errors: $ERRS"
+	exit 0
+fi
+
+i=1
+while [ "$i" -le "$RUNS" ]; do
+	"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$FIXTURE" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
+		>"$OUT/${OSN}_run$i.log" 2>&1 &
+	i=$((i + 1))
+done
+wait
+grep -h "^XPLAT start\|^XPLAT tick=\|^XPLAT rec \|^XPLAT end\|^XPLAT recorder_match\|^XPLAT note\|^XPLAT error" "$OUT/${OSN}_run1.log"
+EQ=yes
+i=2
+while [ "$i" -le "$RUNS" ]; do
+	a=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$OUT/${OSN}_run1.log" | sed 's/ ms=.*//' | cksum)
+	b=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$OUT/${OSN}_run$i.log" | sed 's/ ms=.*//' | cksum)
+	[ "$a" = "$b" ] || EQ=NO
+	grep -h "^XPLAT end" "$OUT/${OSN}_run$i.log"
+	i=$((i + 1))
+done
+echo "XPLAT runs equal: $EQ (runs=$RUNS os=$OSN)"
+ERRS=$(cat "$OUT/${OSN}"_run*.log | grep -c "SCRIPT ERROR")
+echo "script errors: $ERRS"
+CP=$(grep -c "^XPLAT tick=" "$OUT/${OSN}_run1.log")
+MATCH=$(grep "^XPLAT recorder_match" "$OUT/${OSN}_run1.log")
+echo "XPLAT checkpoints: $CP"
+if [ "$ERRS" = "0" ] && [ "$EQ" = "yes" ] && [ "$CP" -gt 0 ] && echo "$MATCH" | grep -q " diff=0 "; then
+	echo "XPLAT ok"
+else
+	echo "XPLAT BAD"
+fi
