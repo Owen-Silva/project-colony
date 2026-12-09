@@ -2467,7 +2467,7 @@ const BB_GROUND_VARIANTS := [
 		"BB_LITTER": BB_LITTER,
 		"BB_SOIL": BB_SOIL,
 		"BB_SAND": BB_SAND},
-	{"name": "autumn", "BB_MOSS": [Color("#3a3424"), Color("#5c5230"), Color("#847a3a"), Color("#ac9e48"), Color("#d8c870")],
+	{"name": "autumn", "BB_MOSS": [Color("#3c3020"), Color("#634826"), Color("#8c6630"), Color("#b68c3c"), Color("#dfbc62")],
 		"BB_LITTER": [Color("#44281e"), Color("#6e3e26"), Color("#9a5a30"), Color("#c47e3c"), Color("#eab05a")],
 		"BB_SOIL": [Color("#36202a"), Color("#583030"), Color("#7c443a"), Color("#a05e44"), Color("#c4805a")],
 		"BB_SAND": [Color("#463a34"), Color("#6a584a"), Color("#907a62"), Color("#b8a07e"), Color("#dccaa2")]},
@@ -2483,7 +2483,7 @@ const BB_GROUND_VARIANTS := [
 const BB_WATER_VARIANTS := [
 	{"name": "stream", "BB_WATER": BB_WATER},
 	{"name": "glacier", "BB_WATER": [Color("#1e3a5a"), Color("#2a5a80"), Color("#3e80a4"), Color("#68aac4"), Color("#b8e2ea")]},
-	{"name": "tea", "BB_WATER": [Color("#2a2a26"), Color("#3e4232"), Color("#5a603e"), Color("#7e8452"), Color("#b8b884")]},
+	{"name": "tea", "BB_WATER": [Color("#2a1a0e"), Color("#4a2c14"), Color("#70461c"), Color("#9e6a28"), Color("#dcae5a")]},
 	{"name": "ink", "BB_WATER": [Color("#141e34"), Color("#1c2c4a"), Color("#283e62"), Color("#3e5a80"), Color("#7890b0")]},
 ]
 
