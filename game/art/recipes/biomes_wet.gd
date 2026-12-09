@@ -421,15 +421,14 @@ static func _macaw(f: int) -> Image:
 
 ## Weeping willow: a dome crown whose lower half pours into 3 px leaf strands (longest at the sides,
 ## split by 1 px gaps low down), the trunk showing under the middle.
-static func _willow(sd: int) -> Dictionary:
+## hw / hh / gy default to the approved v0 tree (pixel-identical); smaller values grow a young willow.
+static func _willow(sd: int, hw: float = 27.0, hh: float = 19.0, gy: int = 94) -> Dictionary:
 	var r := Px.rng(sd, 0)
 	var c := Px.img(130, 130)
 	var cx := 65.0
-	var hw := 27.0
-	var hh := 19.0
+	var k := hw / 27.0
 	var cy := 6.0 + hh
-	var gy := 94
-	Plants._trunk(c, cx, int(cy), gy, 8.0, 12.0, r.randf_range(-2.0, 2.0), sd, int(cy + hh) + 8)
+	Plants._trunk(c, cx, int(cy), gy, 8.0 * k, 12.0 * k, r.randf_range(-2.0, 2.0), sd, int(cy + hh) + roundi(8.0 * k))
 	Plants._canopy(c, Plants.BROAD, cx, cy, hw, hh, WILLOW, r, sd, 1.1, -0.8, false, WILLOW_HI)
 	var ph := Px.hash3(sd, 1, 1) % 4
 	var xa := int(cx - hw * 1.2)
@@ -448,8 +447,8 @@ static func _willow(sd: int) -> Dictionary:
 		var col := (x + ph) / 4
 		var lane := (x + ph) % 4
 		var y0 := maxi(ys + 3, int(cy - hh * 0.1))
-		var y1 := gy - 6 - Px.hash3(col, 0, sd) % 9 - int(pow(1.0 - minf(absf(u), 1.0), 2.0) * 28.0)
-		y1 -= int(maxf(absf(u) - 0.85, 0.0) * 50.0)
+		var y1 := gy - 6 - Px.hash3(col, 0, sd) % 9 - int(pow(1.0 - minf(absf(u), 1.0), 2.0) * 28.0 * k)
+		y1 -= int(maxf(absf(u) - 0.85, 0.0) * 50.0 * k)
 		var base := 3 if u < -0.4 else (2 if u < 0.35 else 1)
 		for y in range(y0, y1):
 			if lane == 3 and y > y0 + 4 + (col % 3) * 3:
@@ -468,30 +467,32 @@ static func _willow(sd: int) -> Dictionary:
 	return t
 
 ## Mangrove: a dark glossy crown (the jungle leaf ramp) on a short trunk standing on arched prop roots.
-static func _mangrove(sd: int) -> Dictionary:
+## sc = 1.0 is the approved v0 tree (pixel-identical); sc < 1 grows a young mangrove (smaller crown on lower, shorter roots).
+static func _mangrove(sd: int, sc: float = 1.0) -> Dictionary:
 	var r := Px.rng(sd, 1)
 	var c := Px.img(120, 120)
 	var cx := 60.0
-	var hw := 28.0
-	var hh := 17.0
+	var hw := 28.0 * sc
+	var hh := 17.0 * sc
 	var cy := 6.0 + hh
-	var gy := 84
-	var rt := gy - 15
+	var gy := int(cy) + roundi(61.0 * sc)
+	var rt := gy - roundi(15.0 * sc)
+	var tw := roundi(3.0 * sc)
 	for y in range(int(cy), rt + 3):
-		for x in range(int(cx) - 3, int(cx) + 4):
-			var u := (x + 0.5 - cx) / 3.5
+		for x in range(int(cx) - tw, int(cx) + tw + 1):
+			var u := (x + 0.5 - cx) / (tw + 0.5)
 			var i := 3 if u < -0.5 else (2 if u < 0.2 else 1)
 			if y < int(cy + hh) + 2:
 				i -= 1
 			c.set_pixel(x, y, P.BARK[clampi(i, 0, 3)])
 	var ends := [-19.0, 14.0, -11.0, 21.0, -4.0, 7.0]
 	for i in ends.size():
-		var ex: float = ends[i]
+		var ex: float = ends[i] * sc
 		var far := i < 2
 		var lit := ex < 0.0 and not far
-		var s := Vector2(cx + signf(ex) * 1.5, rt - (i % 3) * 3)
+		var s := Vector2(cx + signf(ex) * 1.5, rt - (i % 3) * roundi(3.0 * sc))
 		var e := Vector2(cx + ex, gy + 1)
-		var k := Vector2(cx + ex * 0.75, rt - 6.0 - absf(ex) * 0.2)
+		var k := Vector2(cx + ex * 0.75, rt - 6.0 * sc - absf(ex) * 0.2)
 		for j in 61:
 			var t := j / 60.0
 			var p := s * (1.0 - t) * (1.0 - t) + k * 2.0 * (1.0 - t) * t + e * t * t
@@ -1006,9 +1007,20 @@ static func _swamp() -> Dictionary:
 		"m": ["swamp_mud", 4.0, 3.0, 3.0, MUD[0]],
 		"P": ["swamp_paddy", 2.5, 2.0, 1.0, MUD[0]],
 		"~": ["swamp_water", 0.0, 0.0, 0.0, MURK[0]],
+		"c": ["swamp_coast", 3.0, 4.0, 4.0, MUD[0]],
+		"b": ["swamp_peat", 5.0, 3.0, 3.0, PEAT[0]],
+		"l": ["swamp_lily", 1.0, 1.0, 2.0, MURK[0]],
 	}
 	var m := Hub.grid("g")
-	var ponds := [[7.0, 8.0, 5.0, 3.5], [25.0, 8.0, 4.5, 4.0], [7.0, 28.0, 4.5, 3.2], [24.0, 28.0, 5.5, 4.0], [18.0, 16.0, 5.0, 4.5]]
+	# a mangrove coast along the top edge: open water, then a band of tidal mud
+	for x in Hub.MAP_W:
+		var dep := 1 + int(Px.noise(x, 0, 71, 4.0) * 2.0)
+		for y in dep:
+			Hub.put(m, x, y, "~")
+		for y in range(dep, dep + 2):
+			if Hub.at(m, x, y) == "g":
+				Hub.put(m, x, y, "c")
+	var ponds :=[[7.0, 8.0, 5.0, 3.5], [25.0, 8.0, 4.5, 4.0], [7.0, 28.0, 4.5, 3.2], [24.0, 28.0, 5.5, 4.0], [18.0, 16.0, 5.0, 4.5]]
 	for b: Array in ponds:
 		Hub.blob(m, b[0], b[1], b[2] + 1.8, b[3] + 1.6, "m", 50 + int(b[0]), 0.4)
 	for b: Array in ponds:
@@ -1016,6 +1028,12 @@ static func _swamp() -> Dictionary:
 	for pd: Array in [[26, 17, 29, 20], [2, 17, 5, 19]]:
 		Hub.fill_rect(m, pd[0] - 1, pd[1] - 1, pd[2] + 1, pd[3] + 1, "m")
 		Hub.fill_rect(m, pd[0], pd[1], pd[2], pd[3], "P")
+	# a nursery paddy showing the four rice stages left to right ("Q" until _crops has run, then "P")
+	Hub.fill_rect(m, 13, 4, 18, 8, "m")
+	Hub.fill_rect(m, 14, 5, 17, 7, "Q")
+	Hub.blob(m, 5.5, 27.5, 2.6, 1.8, "l", 73, 0.35, "~")
+	Hub.blob(m, 3.5, 14.5, 3.0, 1.6, "b", 76, 0.35, "g")
+	Hub.blob(m, 26.5, 34.2, 4.0, 1.6, "b", 77, 0.35, "g")
 	# the hand-laid pond: a wobbly shore with a bay, a point and a little island; the paddy ringed by bunds
 	Hub.stamp(m, 11, 12, [
 		"ggggggmmmg",
@@ -1039,6 +1057,13 @@ static func _swamp() -> Dictionary:
 	Hub.scatter(m, "g", [sw + "reeds0"], 0.12, 34, o, true)
 	Hub.scatter(m, "~", [sw + "lily0", sw + "lily1", sw + "lily2"], 0.3, 35, o, false, Hub.VIEW_2X, 18, 6)
 	Hub.scatter(m, "m", [sw + "bog_iron"], 0.03, 36, o)
+	Hub.scatter(m, "c", [sw + "mangrove", sw + "mangrove_young"], 0.22, 37, o, true, trees)
+	Hub.scatter(m, "g", [sw + "willow_young"], 0.04, 38, o, true, trees)
+	Hub.scatter(m, "l", [sw + "lily0", sw + "lily1", sw + "lily2"], 0.2, 39, o, false, Hub.VIEW_2X, 18, 6)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if Hub.at(m, x, y) == "b" and Px.rand01(x, y, 74) < 0.35:
+				o.append([sw + "peat/%d" % (Px.hash3(x, y, 75) % 4), x * Hub.TILE + 16, y * Hub.TILE + 16, false, false])
 	o.append(Hub.obj(sw + "willow", 13.2, 16.4))
 	o.append(Hub.obj(sw + "mangrove", 19.35, 16.8, true, true))
 	o.append(Hub.obj(sw + "bog_iron", 16.6, 21.4))
@@ -1052,9 +1077,23 @@ static func _swamp() -> Dictionary:
 			["reeds1", 18.5, 15.75], ["reeds1", 18.9, 21.4], ["reeds0", 15.6, 21.6], ["cattail", 19.1, 17.6]]:
 		o.append(Hub.obj(sw + e[0], e[1], e[2], int(e[1] * 10.0) % 2 == 0, true))
 	_crops(m, "P", sw + "rice_ripe", sw + "rice_young", 31, o)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if Hub.at(m, x, y) == "Q":
+				Hub.put(m, x, y, "P")
+				o.append([sw + "rice/%d" % clampi(x - 14, 0, 3), x * Hub.TILE + 16, y * Hub.TILE + 31, false, false])
 	var over: Array = [[sw + "fog0", 600, 530, 1.0], [sw + "fog1", 610, 690, 1.0],
 		[sw + "fog0", 230, 270, 1.0], [sw + "fog1", 790, 260, 1.0], [sw + "fog0", 760, 905, 1.0], [sw + "fog1", 220, 905, 1.0]]
+	over.append([sw + "fog/drift", 470, 1010, 1.0])
+	over.append([sw + "fog/drift", 860, 600, 1.0])
 	o.append(Hub.obj(sw + "croc_swim", 24.0, 28.4, true))
+	# wildlife: capybaras grazing and walking the marsh, a croc hauling out of the south-east pond
+	o.append(Hub.obj(sw + "capybara/walk", 13.0, 21.85))
+	o.append(Hub.obj(sw + "capybara/walk", 8.5, 21.0, true))
+	o.append(Hub.obj(sw + "capybara/idle", 4.0, 22.0))
+	o.append(Hub.obj(sw + "capybara/idle", 28.0, 15.6, true))
+	o.append(Hub.obj(sw + "croc/walk", 20.5, 24.4, true))
+	o.append(Hub.obj(sw + "croc/idle", 9.5, 31.8))
 	return {"id": "swamp", "title": "Swamp", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": Color("#5f9c7e"), "foam": Color("#cfdca6"), "nomirror": ["cliff", "farmland", "swamp_paddy"],
 		"map": Hub.rows(m), "objects": o, "over": over}
@@ -1852,23 +1891,525 @@ static func _jungle_ramps() -> Dictionary:
 # existing swamp functions above and _swamp())
 # ==================================================================================================
 
-static func _build_swamp_more(_s, _seed: int) -> void:
-	pass
+## Capybara coat (warm brown, darkest -> lit back) and cut peat (black-brown bog turf).
+const CAPY := [Color("#2c1a16"), Color("#4e2c1e"), Color("#7a4426"), Color("#a8653a"), Color("#cf9259")]
+const PEAT := [Color("#1f1716"), Color("#2e211c"), Color("#412e23"), Color("#58402c"), Color("#735838")]
+# Capybara side profile, facing right: [x, top, bottom] keys (rump -> barrel -> neck -> square snout).
+const CAPY_KEYS := [[3.5, 15.0, 18.0], [5.0, 12.5, 20.0], [7.0, 11.0, 21.0], [10.0, 10.0, 21.5], [14.0, 10.0, 22.0],
+	[18.0, 10.5, 22.0], [21.0, 11.0, 21.0], [23.0, 9.5, 19.5], [25.0, 8.5, 18.5], [28.0, 8.5, 18.0], [31.0, 9.5, 17.5],
+	[33.0, 11.0, 17.0], [34.0, 12.0, 16.5]]
+const CAPY_ORIGIN := Vector2i(18, 26)
+const CROC_ORIGIN := Vector2i(27, 21)
+
+static func _build_swamp_more(s, sd: int) -> void:
+	var w := "bio/swamp/"
+	s.add_ground("swamp_coast", _g_coast(sd + 280))
+	s.add_ground("swamp_lily", _g_lily(sd + 281))
+	s.add_ground("swamp_peat", _g_peat(sd + 282))
+	_add(s, w + "willow_young", _willow(sd + 202, 18.0, 13.0, 68))
+	_add(s, w + "mangrove_young", _mangrove(sd + 203, 0.62))
+	# peat/0..3: a full drying stack -> cut down to one brick (32x32, origin = tile centre)
+	var prx := [13.0, 13.0, 11.0, 8.0]
+	for st in 4:
+		s.add(w + "peat/%d" % st, _peat(st, sd + 290), Vector2i(16, 16))
+		var psh := _sw_shadow(prx[st], 4.0, 1.0, 8.0)
+		s.add(w + "peat/%d.shadow" % st, psh["img"], psh["origin"])
+	# rice/0..3: seedlings, young (= rice_young), heading, ripe (= rice_ripe)
+	for st in 4:
+		var ri := _rice_stage(st, sd)
+		s.add(w + "rice/%d" % st, ri, Vector2i(16, ri.get_height() - 1))
+	# capybara (grazer): idle = graze-chew, ear flick, blink; walk = 6 frames at 10 fps
+	var idle: Array = []
+	var nod := [0, 0, 0, 1, 1, 0, 0, 0]
+	for f in 8:
+		idle.append(_capy_frame(0, nod[f], [[7, 0, 0, false], [10, 0, 0, true], [20, 0, 0, false], [23, 0, 0, true]],
+			f == 7, f == 3 or f == 4, f == 5))
+	s.add_anim(w + "capybara/idle", idle, 5.0, true, CAPY_ORIGIN)
+	var walk: Array = []
+	var adx := [1, 0, -1, -1, 0, 1]
+	var alift := [0, 0, 0, 0, 1, 0]
+	var bdx := [-1, 0, 1, 1, 0, -1]
+	var blift := [0, 1, 0, 0, 0, 0]
+	var bob := [0, -1, 0, 0, -1, 0]
+	var hbob := [0, 0, -1, 0, 0, -1]
+	for f in 6:
+		walk.append(_capy_frame(bob[f], hbob[f], [[7, bdx[f], blift[f], false], [10, adx[f], alift[f], true],
+			[20, adx[f], alift[f], false], [23, bdx[f], blift[f], true]], false, false, false))
+	s.add_anim(w + "capybara/walk", walk, Chars.FPS, true, CAPY_ORIGIN)
+	var csh := Plants._shadow_sprite(11.0, 3.5, 1.0, 0.0)
+	for a in ["capybara/idle", "capybara/walk"]:
+		s.add(w + a + ".shadow", (csh["img"] as Image).duplicate(), csh["origin"])
+	# croc (predator): idle = tail twitch + blink on the bank; walk = belly-low high walk, diagonal leg pairs
+	var cidle: Array = []
+	var ctw := [0, 0, 0, -1, -1, 0, 0, 0]
+	for f in 8:
+		cidle.append(_croc_frame(0, ctw[f], f == 6, [[20, 0, 0, true], [35, 0, 0, true], [18, 0, 0, false], [33, 0, 0, false]]))
+	s.add_anim(w + "croc/idle", cidle, 4.0, true, CROC_ORIGIN)
+	var cwalk: Array = []
+	var cbob := [0, -1, 0, 0, -1, 0]
+	var wtw := [0, -1, -1, 0, 1, 1]
+	var pdx := [2, 1, 0, -1, 0, 1]        # pair A: far hind (20) + near fore (33)
+	var plift := [0, 0, 0, 0, 1, 1]
+	var qdx := [-1, 0, 1, 2, 1, 0]        # pair B: near hind (18) + far fore (35)
+	var qlift := [0, 1, 1, 0, 0, 0]
+	for f in 6:
+		cwalk.append(_croc_frame(-1 + cbob[f], wtw[f], false, [[20, pdx[f], plift[f], true], [35, qdx[f], qlift[f], true],
+			[18, qdx[f], qlift[f], false], [33, pdx[f], plift[f], false]]))
+	s.add_anim(w + "croc/walk", cwalk, Chars.FPS, true, CROC_ORIGIN)
+	var ksh := Plants._shadow_sprite(24.0, 4.0, 0.0, 0.0)
+	for a in ["croc/idle", "croc/walk"]:
+		s.add(w + a + ".shadow", (ksh["img"] as Image).duplicate(), ksh["origin"])
+	# fog/drift: a low bank rolling through itself (the noise scrolls one full period per loop)
+	var fog: Array = []
+	for f in 8:
+		fog.append(_fog_drift(f, sd + 270))
+	s.add_anim(w + "fog/drift", fog, 4.0, true, Vector2i(48, 39))
+
+## Plants._shadow_sprite, but the canvas is padded (not the origin clamped) when the shadow sits dy px
+## below the foot point.
+static func _sw_shadow(rx: float, ry: float, dx: float, dy: float) -> Dictionary:
+	var w := ceili(rx * 2.0) + 4
+	var h0 := ceili(ry * 2.0) + 4
+	var pad := maxi(ceili(dy), 0)
+	var im := Px.img(w, h0 + pad)
+	Px.ground_shadow(im, w / 2.0, h0 / 2.0 + pad, rx, ry)
+	return {"img": im, "origin": Vector2i(roundi(w / 2.0 - dx), roundi(h0 / 2.0 + pad - dy))}
+
+## Linear [x, top, bottom] profile lookup (as _prof, any key table).
+static func _sw_prof(keys: Array, x: float) -> Vector2:
+	for i in keys.size() - 1:
+		var a: Array = keys[i]
+		var b: Array = keys[i + 1]
+		if x >= a[0] and x < b[0]:
+			var t: float = (x - a[0]) / (b[0] - a[0])
+			return Vector2(lerpf(a[1], b[1], t), lerpf(a[2], b[2], t))
+	return Vector2(-1, -1)
+
+static func _sw_ramp(hexes: String) -> Array:
+	var r: Array = []
+	for hx in hexes.split(" "):
+		r.append(Color("#" + hx))
+	return r
+
+# --- peat --------------------------------------------------------------------------------------------
+
+## Cut peat drying in a stack on the bog (the swamp's fuel deposit): stage 0 = full stack of six bricks,
+## then 5, 3, and one brick with crumbs. Bricks are drawn back-to-front, one outline for the stack.
+static func _peat(st: int, sd: int) -> Image:
+	var c := Px.img(32, 32)
+	var bricks := [[4, 25], [12, 25], [20, 25], [9, 20], [17, 20], [13, 15]]
+	var keep := [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4], [0, 1, 3], [1]]
+	for i: int in keep[st]:
+		var b: Array = bricks[i]
+		_peat_block(c, b[0], b[1], sd + i)
+	if st == 3:
+		for cr: Array in [[5, 24], [24, 25], [8, 25]]:
+			Px.rect(c, cr[0], cr[1], 3, 1, PEAT[3])
+			Px.rect(c, cr[0], cr[1] + 1, 3, 1, PEAT[1])
+			Px.put(c, cr[0], cr[1], PEAT[4])
+	Plants._outline(c)
+	return c
+
+## One brick, front face 8x5 with its foot row at by, seen from the front-left: a mossy top and a dark
+## right side receding 3 px up-right, fibrous front face lit on its left edge.
+static func _peat_block(c: Image, x: int, by: int, h: int) -> void:
+	for k in range(1, 4):
+		for y in range(by - 3 - k, by - k + 1):
+			c.set_pixel(x + 7 + k, y, PEAT[0] if y == by - k else PEAT[1])
+		for xx in range(x + k, x + 8 + k):
+			var col: Color = MARSH[3]
+			if xx == x + k:
+				col = MARSH[4]
+			elif Px.hash3(xx, k, h) % 5 == 0:
+				col = MARSH[2]
+			c.set_pixel(xx, by - 4 - k, col)
+	for y in range(by - 4, by + 1):
+		for xx in range(x, x + 8):
+			var col: Color = PEAT[2]
+			if y == by - 4:
+				col = PEAT[3]
+			elif y == by or xx == x + 7:
+				col = PEAT[1]
+			elif xx == x:
+				col = PEAT[3]
+			else:
+				var r := Px.hash3(xx, y, h) % 9
+				if r == 0:
+					col = PEAT[1]
+				elif r == 1:
+					col = PEAT[3]
+				elif r == 2 and y < by - 1:
+					col = PEAT[4]
+			c.set_pixel(xx, y, col)
+
+# --- rice stages -------------------------------------------------------------------------------------
+
+## rice/0..3: 0 = seedlings just planted out, 1 = young (rice_young), 2 = heading (pale panicles just
+## out of the boot), 3 = ripe (rice_ripe). Same 4x4 tuft grid and paddy glints as _rice.
+static func _rice_stage(st: int, sd: int) -> Image:
+	if st == 1:
+		return _rice(false, sd + 230)
+	if st == 3:
+		return _rice(true, sd + 231)
+	var im := Px.img(32, 30 if st == 0 else 38)
+	var base := 5 if st == 0 else 13
+	for row in 4:
+		for k in 4:
+			_rice_tuft(im, k * 8 + 2, base + row * 8, st, Px.hash3(sd + 232 + st, row, k))
+	Plants._outline(im)
+	for row in 4:
+		for k in 4:
+			for dx in [-1, 5]:
+				var x: int = k * 8 + 2 + dx
+				var y := base + row * 8
+				if x >= 0 and x < 32 and im.get_pixel(x, y).a < 0.5:
+					im.set_pixel(x, y, PADDY[3])
+	return im
+
+static func _rice_tuft(im: Image, x: int, by: int, st: int, h: int) -> void:
+	if st == 0:
+		Px.line(im, x + 1, by - 1, x, by - 2 - (h & 1), RICE[2])
+		Px.line(im, x + 3, by - 1, x + 4, by - 3 + ((h >> 1) & 1), RICE[3])
+		if h % 3 != 0:
+			Px.line(im, x + 2, by - 1, x + 2, by - 3, RICE[3])
+	else:
+		var blades := [[0, 5], [2, 7 + (h & 1)], [4, 6 - ((h >> 1) & 1)]]
+		for i in 3:
+			var b: Array = blades[i]
+			var bx: int = b[0]
+			var tx: int = x + bx + (bx - 2) / 2
+			var ty: int = by - int(b[1])
+			Px.line(im, x + 1 + bx / 2, by, tx, ty, RICE[3 - i])
+			if i == 1:
+				Px.put(im, tx, ty, REED[4])
+				Px.put(im, tx + 1, ty, REED[3])
+				Px.put(im, tx + 1, ty + 1, REED[2])
+	Px.rect(im, x + 1, by, 3, 1, RICE[0])
+
+# --- croc idle / walk ----------------------------------------------------------------------------------
+
+## One croc frame on the v0 croc's 60x28 canvas (ground y 21; idle frame 0 = the v0 croc uncropped):
+## body raised -dy px, tail tip swung tw px, legs = [[lx, foot dx, lift, far], ...], blink shuts the eye.
+static func _croc_frame(dy: int, tw: int, blink: bool, legs: Array) -> Image:
+	var c := Px.img(60, 28)
+	for l: Array in legs:
+		if l[3]:
+			_croc_leg(c, l[0], 16 + dy, l[1], l[2], true)
+	for x in range(1, 55):
+		var pr := _prof(x + 0.5)
+		if pr.x < 0.0:
+			continue
+		var o := dy + roundi(tw * clampf((10.0 - x) / 6.0, 0.0, 1.0))
+		for y in range(floori(pr.x), ceili(pr.y)):
+			var f := (y + 0.5 - pr.x) / (pr.y - pr.x)
+			var ti := 3 if f < 0.28 else (2 if f < 0.62 else 1)
+			if ti == 2 and (x + y * 2) % 5 == 0:
+				ti = 1
+			var col: Color = CROC[ti]
+			if y == ceili(pr.y) - 1 and x > 12:
+				col = REED[2]
+			c.set_pixel(x, y + o, col)
+	for x in range(6, 35, 3):
+		var top := floori(_prof(x + 0.5).x) + dy + roundi(tw * clampf((10.0 - x) / 6.0, 0.0, 1.0))
+		Px.put(c, x, top - 1, CROC[3])
+		Px.put(c, x + 1, top - 1, CROC[4])
+		Px.put(c, x + 1, top, CROC[3])
+	for l: Array in legs:
+		if not l[3]:
+			_croc_leg(c, l[0], 16 + dy, l[1], l[2], false)
+	Px.line(c, 39, 17 + dy, 53, 17 + dy, P.INK_SOFT)
+	for tx in [42, 46, 50]:
+		Px.put(c, tx, 16 + dy, P.WHITE)
+	Px.put(c, 37, 10 + dy, CROC[2] if blink else P.BRASS[3])
+	Px.put(c, 38, 10 + dy, CROC[1] if blink else P.INK)
+	Px.put(c, 52, 14 + dy, CROC[0])
+	Plants._outline(c)
+	return c
+
+## A splayed croc leg from the body (top) to the foot row (20 - lift), the foot dx px fore/aft; the near
+## legs are lit on their left edge, the far legs sit in shadow.
+static func _croc_leg(c: Image, lx: int, top: int, dx: int, lift: int, far: bool) -> void:
+	var bot := 20 - lift
+	for y in range(top, bot):
+		var ox := roundi(float(dx * (y - top)) / float(maxi(bot - top, 1)))
+		if far:
+			Px.rect(c, lx + ox, y, 3, 1, CROC[0])
+		else:
+			Px.rect(c, lx + ox, y, 3, 1, CROC[2])
+			Px.put(c, lx + ox, y, CROC[3])
+	if far:
+		Px.rect(c, lx + dx, bot, 5, 1, CROC[0])
+	else:
+		Px.rect(c, lx + dx - 1, bot, 6, 1, CROC[1])
+
+# --- capybara ------------------------------------------------------------------------------------------
+
+## One capybara frame, 36x28, facing right, feet on row 25 (origin row 26 = the outline under the feet):
+## body lifted by bob, head (x >= 23) nodded hy more; legs = [[x, foot dx, lift, far], ...].
+static func _capy_frame(bob: int, hy: int, legs: Array, blink: bool, chew: bool, flick: bool) -> Image:
+	var c := Px.img(36, 28)
+	for l: Array in legs:
+		if l[3]:
+			_capy_leg(c, l[0], 19 + bob, l[1], l[2], true)
+	for x in range(2, 35):
+		var pr := _sw_prof(CAPY_KEYS, x + 0.5)
+		if pr.x < 0.0:
+			continue
+		var o := bob + (hy if x >= 23 else 0)
+		for y in range(floori(pr.x), ceili(pr.y)):
+			var f := (y + 0.5 - pr.x) / (pr.y - pr.x)
+			var ti := 3 if f < 0.22 else (2 if f < 0.62 else 1)
+			if ti == 2 and (x * 3 + y * 5) % 7 == 0:
+				ti = 1
+			if f < 0.1 and x >= 8 and x <= 20:
+				ti = 4
+			if x >= 32:
+				ti = maxi(ti - 1, 0)
+			c.set_pixel(x, y + o, CAPY[ti])
+	for l: Array in legs:
+		if not l[3]:
+			_capy_leg(c, l[0], 19 + bob, l[1], l[2], false)
+	var ho := bob + hy
+	Px.put(c, 24, 7 + ho, CAPY[2])
+	Px.put(c, 25, 7 + ho, CAPY[1])
+	Px.put(c, 25 if flick else 24, 6 + ho, CAPY[2])
+	Px.put(c, 27, 11 + ho, CAPY[1] if blink else P.INK)
+	Px.put(c, 33, 13 + ho, CAPY[0])
+	for mx in range(31 if chew else 30, 34):
+		Px.put(c, mx, 16 + ho, P.INK_SOFT)
+	Plants._outline(c)
+	return c
+
+static func _capy_leg(c: Image, x: int, top: int, dx: int, lift: int, far: bool) -> void:
+	var bot := 25 - lift
+	for y in range(top, bot):
+		var ox := roundi(float(dx * (y - top)) / float(maxi(bot - top, 1)))
+		Px.rect(c, x + ox, y, 3, 1, CAPY[0] if far else CAPY[1])
+		Px.put(c, x + ox, y, CAPY[1] if far else CAPY[2])
+	Px.rect(c, x + dx, bot, 3, 1, CAPY[0])
+
+# --- fog drift -----------------------------------------------------------------------------------------
+
+## A low fog bank (96x40, origin bottom-centre): a fixed soft envelope with noise scrolling through it, in
+## the v0 fog's three alpha tiers.
+static func _fog_drift(f: int, sd: int) -> Image:
+	var c := Px.img(96, 40)
+	var tiers := [0.14, 0.24, 0.34]
+	for y in 40:
+		for x in 96:
+			var u := (x + 0.5 - 48.0) / 46.0
+			var v := (y + 0.5 - 26.0) / (22.0 if y < 26 else 12.0)
+			var e := 1.0 - (u * u + v * v)
+			if e <= 0.0:
+				continue
+			var a := e * (0.4 + 0.9 * Px.noise(x + f * 12, y * 1.6, sd, 12.0, 96))
+			var k := 2 if a > 0.55 else (1 if a > 0.35 else (0 if a > 0.18 else -1))
+			if k >= 0:
+				c.set_pixel(x, y, Color(FOG.r, FOG.g, FOG.b, tiers[k]))
+	return c
+
+# --- grounds -------------------------------------------------------------------------------------------
+
+## Mangrove coast (K_SHORE): tide-flat mud with shallow pools (dark bank above, lit lip below), prop-root
+## arches, crab holes, shell specks.
+static func _g_coast(sd: int) -> Image:
+	var n := 64
+	var d := MUD
+	var im := Terrain._base(sd, [MURK[2], d[1], d[2], d[3]], [0.3, 0.45, 0.75], 11.0)
+	var wet := PackedByteArray()
+	wet.resize(n * n)
+	var pk := rgb24(MURK[2])
+	for y in n:
+		for x in n:
+			wet[y * n + x] = 1 if rgb24(im.get_pixel(x, y)) == pk else 0
+	for y in n:
+		for x in n:
+			if wet[y * n + x] == 0:
+				continue
+			var up := posmod(y - 1, n)
+			var dn := posmod(y + 1, n)
+			if wet[up * n + x] == 0:
+				im.set_pixel(x, y, MURK[1])
+				im.set_pixel(x, up, d[0])
+			elif Px.hash3(x, y, sd + 9) % 17 == 0 and wet[y * n + posmod(x + 1, n)] == 1:
+				im.set_pixel(x, y, MURK[4])
+				im.set_pixel(posmod(x + 1, n), y, MURK[3])
+			if wet[dn * n + x] == 0:
+				im.set_pixel(x, dn, d[4])
+	for gy in range(0, n, 7):
+		for gx in range(0, n, 7):
+			var x := gx + Px.hash3(gx, gy, sd + 5) % 7
+			var y := gy + Px.hash3(gx, gy, sd + 6) % 7
+			if wet[posmod(y, n) * n + posmod(x, n)] == 1 or wet[posmod(y + 1, n) * n + posmod(x + 1, n)] == 1:
+				continue
+			var r := Px.rand01(gx, gy, sd + 4)
+			if r < 0.3:
+				# crab hole: dark burrow, a lit spoil lip under it
+				Terrain._wput(im, x, y, d[0])
+				Terrain._wput(im, x + 1, y, d[0])
+				Terrain._wput(im, x, y + 1, d[3])
+				Terrain._wput(im, x + 1, y + 1, d[4])
+			elif r < 0.5:
+				Terrain._wput(im, x, y, P.CANVAS[3] if Px.hash3(gx, gy, sd + 7) % 2 == 0 else P.CANVAS[2])
+				Terrain._wput(im, x + 1, y, P.CANVAS[1])
+			elif r < 0.65:
+				# wet sheen streak
+				for i in 4:
+					Terrain._wput(im, x + i, y, d[4] if i == 1 else d[3])
+	for gy in range(0, n, 21):
+		for gx in range(0, n, 21):
+			if Px.rand01(gx, gy, sd + 10) > 0.75:
+				continue
+			var x := gx + 2 + Px.hash3(gx, gy, sd + 11) % 12
+			var y := gy + 2 + Px.hash3(gx, gy, sd + 12) % 14
+			var aw := 5 + Px.hash3(gx, gy, sd + 13) % 3
+			# a prop-root arch poking out of the mud: lit left, dark feet, shade under the span
+			for i in range(1, aw - 1):
+				Terrain._wput(im, x + i, y, P.BARK[2] if i * 2 < aw else P.BARK[1])
+				Terrain._wput(im, x + i, y + 2, d[0])
+			Terrain._wput(im, x + 1, y - 1, P.BARK[3])
+			Terrain._wput(im, x, y + 1, P.BARK[2])
+			Terrain._wput(im, x, y + 2, P.BARK[0])
+			Terrain._wput(im, x + aw - 1, y + 1, P.BARK[1])
+			Terrain._wput(im, x + aw - 1, y + 2, P.BARK[0])
+	return im
+
+## Lily murk (K_SPARE): the pond water carpeted with notched pads (lit top-left rim, dark under-shadow),
+## a few pink blossoms.
+static func _g_lily(sd: int) -> Image:
+	var im := _g_murk(sd)
+	for gy in range(0, 64, 16):
+		for gx in range(0, 64, 16):
+			if Px.rand01(gx, gy, sd + 1) > 0.9:
+				continue
+			var cx := gx + 4 + Px.hash3(gx, gy, sd + 2) % 9
+			var cy := gy + 4 + Px.hash3(gx, gy, sd + 3) % 9
+			_lily_pad(im, cx, cy, 3.0 + Px.rand01(gx, gy, sd + 4) * 1.4, Px.hash3(gx, gy, sd + 5), true)
+	for gy in range(4, 64, 8):
+		for gx in range(4, 64, 8):
+			if Px.rand01(gx, gy, sd + 6) > 0.3:
+				continue
+			_lily_pad(im, gx + Px.hash3(gx, gy, sd + 7) % 5, gy + Px.hash3(gx, gy, sd + 8) % 5,
+				1.6 + Px.rand01(gx, gy, sd + 9) * 0.6, Px.hash3(gx, gy, sd + 10), false)
+	return im
+
+static func _lily_pad(im: Image, cx: int, cy: int, r: float, h: int, notch: bool) -> void:
+	var ang := (h % 8) * PI / 4.0
+	var ux := cos(ang) if notch else 0.0
+	var uy := sin(ang) if notch else 0.0
+	var ri := ceili(r) + 1
+	for dy in range(-ri, ri + 2):
+		for dx in range(-ri, ri + 2):
+			if _lily_in(dx - 1, dy - 1, r, ux, uy) and not _lily_in(dx, dy, r, ux, uy):
+				Terrain._wput(im, cx + dx, cy + dy, MURK[0])
+	for dy in range(-ri, ri + 1):
+		for dx in range(-ri, ri + 1):
+			if not _lily_in(dx, dy, r, ux, uy):
+				continue
+			var col: Color = LILY[2]
+			if not _lily_in(dx - 1, dy, r, ux, uy) or not _lily_in(dx, dy - 1, r, ux, uy):
+				col = LILY[3]
+			elif not _lily_in(dx + 1, dy, r, ux, uy) or not _lily_in(dx, dy + 1, r, ux, uy):
+				col = LILY[1]
+			Terrain._wput(im, cx + dx, cy + dy, col)
+	if notch and h % 4 == 0:
+		Terrain._wput(im, cx - 1, cy - 1, P.FLOWER[1])
+		Terrain._wput(im, cx, cy - 1, P.FLOWER[1])
+		Terrain._wput(im, cx - 1, cy - 2, P.FLOWER[1])
+		Terrain._wput(im, cx, cy - 2, P.FLOWER[3])
+
+## Inside a pad of radius r (slightly flattened), minus a narrow notch wedge pointing along (ux, uy).
+static func _lily_in(dx: int, dy: int, r: float, ux: float, uy: float) -> bool:
+	if dx * dx + 1.25 * dy * dy > r * r:
+		return false
+	var l := sqrt(float(dx * dx + dy * dy))
+	return l < 0.9 or (dx * ux + dy * uy) / l < 0.92
+
+## Peat bog (K_ROCK, the deposit's ground): black-brown turf with fibre dashes, sphagnum cushions and a
+## few water-filled cutting trenches (dark back wall, lit far lip).
+static func _g_peat(sd: int) -> Image:
+	var n := 64
+	var im := Terrain._base(sd, [PEAT[1], PEAT[2], PEAT[2], PEAT[3]], [0.2, 0.5, 0.82], 9.0)
+	for gy in range(0, n, 5):
+		for gx in range(0, n, 5):
+			if Px.rand01(gx, gy, sd + 1) > 0.55:
+				continue
+			var x := gx + Px.hash3(gx, gy, sd + 2) % 5
+			var y := gy + Px.hash3(gx, gy, sd + 3) % 5
+			var h := Px.hash3(gx, gy, sd + 4)
+			for i in 2 + h % 2:
+				Terrain._wput(im, x + i, y, PEAT[0] if h % 3 != 0 else PEAT[4])
+	for gy in range(0, n, 13):
+		for gx in range(0, n, 13):
+			if Px.rand01(gx, gy, sd + 5) > 0.6:
+				continue
+			var cx := gx + 2 + Px.hash3(gx, gy, sd + 6) % 9
+			var cy := gy + 2 + Px.hash3(gx, gy, sd + 7) % 9
+			var r := 2.0 + Px.rand01(gx, gy, sd + 8) * 1.2
+			for dy in range(-3, 5):
+				for dx in range(-4, 5):
+					var inn := dx * dx + 1.4 * dy * dy <= r * r
+					if not inn:
+						if dx * dx + 1.4 * (dy - 1) * (dy - 1) <= r * r:
+							Terrain._wput(im, cx + dx, cy + dy, PEAT[0])
+						continue
+					var col: Color = MARSH[2]
+					if dx * dx + 1.4 * (dy + 1) * (dy + 1) > r * r or dx + dy < -2:
+						col = MARSH[3]
+					if Px.hash3(cx + dx, cy + dy, sd + 9) % 7 == 0:
+						col = MARSH[4]
+					Terrain._wput(im, cx + dx, cy + dy, col)
+	for gy in range(0, n, 32):
+		for gx in range(0, n, 32):
+			if Px.rand01(gx, gy, sd + 10) > 0.8:
+				continue
+			var x := gx + 3 + Px.hash3(gx, gy, sd + 11) % 12
+			var y := gy + 4 + Px.hash3(gx, gy, sd + 12) % 18
+			var tw := 8 + Px.hash3(gx, gy, sd + 13) % 5
+			for i in tw:
+				Terrain._wput(im, x + i, y, PEAT[0])
+				Terrain._wput(im, x + i, y + 1, MURK[1] if i == 0 else MURK[2])
+				Terrain._wput(im, x + i, y + 2, MURK[2])
+				Terrain._wput(im, x + i, y + 3, PEAT[4] if i > 0 and i < tw - 1 else PEAT[3])
+			Terrain._wput(im, x + 2, y + 2, MURK[3])
+			Terrain._wput(im, x + 3, y + 2, MURK[4])
+			Terrain._wput(im, x + tw - 3, y + 1, MURK[3])
+	return im
 
 ## Contract grounds(SWAMP): kind -> look row (see grounds()).
 static func _swamp_grounds() -> Dictionary:
 	return {
 		K_OPEN: ["swamp_marsh", 6.0, 6.0, 5.0, MARSH[0]],
 		K_FOREST: ["swamp_mud", 4.0, 3.0, 3.0, MUD[0]],
+		K_ROCK: ["swamp_peat", 5.0, 3.0, 3.0, PEAT[0]],
+		K_SHORE: ["swamp_coast", 3.0, 4.0, 4.0, MUD[0]],
 		K_WATER: ["swamp_water", 0.0, 0.0, 0.0, MURK[0]],
+		K_SPARE: ["swamp_lily", 1.0, 1.0, 2.0, MURK[0]],
 	}
 
+## v0 of each channel is the approved sample look; the mangrove's leaf ramps (borrowed from the jungle)
+## are swamp foliage here, so a variant re-leafs willow, mangrove, reeds and lilies together.
 static func _swamp_ramps() -> Dictionary:
 	return {
-		"fixed": [RICE, FROG, CROC, BOG_IRON, RUST, FOG, JUNGLE_LEAF, JUNGLE_LEAF_HI] + SAMPLE_FIXED,
-		"foliage": [{"name": "willow", "WILLOW": WILLOW, "WILLOW_HI": WILLOW_HI, "LILY": LILY, "REED": REED}],
-		"ground": [{"name": "peat mud", "MUD": MUD, "MARSH": MARSH}],
-		"water": [{"name": "murk", "MURK": MURK, "PADDY": PADDY}],
+		"fixed": [RICE, FROG, CROC, BOG_IRON, RUST, FOG, CAPY, PEAT] + SAMPLE_FIXED,
+		"foliage": [
+			{"name": "willow", "WILLOW": WILLOW, "WILLOW_HI": WILLOW_HI, "LILY": LILY, "REED": REED, "MANGROVE": JUNGLE_LEAF, "MANGROVE_HI": JUNGLE_LEAF_HI},
+			{"name": "grey-blue cypress", "WILLOW": _sw_ramp("1b2a33 2a4048 415b5e 627c78 94a99a"), "WILLOW_HI": _sw_ramp("415b5e 627c78 94a99a c9d3bd"), "LILY": _sw_ramp("17302f 26493f 3b6750 5f8a66"), "REED": _sw_ramp("33343a 4f5248 757560 a09d80 cfc8a8"), "MANGROVE": _sw_ramp("10232b 183839 24504a 3a6c5a 6c9a7c"), "MANGROVE_HI": _sw_ramp("3a6c5a 5a8c70 8bb592 c6dcb6")},
+			{"name": "rusty autumn bog", "WILLOW": _sw_ramp("34202a 622e2c 9a4a2e c97636 eab055"), "WILLOW_HI": _sw_ramp("9a4a2e c97636 eab055 f8de8e"), "LILY": _sw_ramp("3a2a1c 62461f 8e6a26 bd9a38"), "REED": _sw_ramp("3e2c20 68482a 9a7034 c99c44 ecc872"), "MANGROVE": _sw_ramp("2c1a20 4e2628 7a3a2a a8582e d08a40"), "MANGROVE_HI": _sw_ramp("a8582e cc7c3a e8a852 f6d48c")},
+			{"name": "teal mangrove lagoon", "WILLOW": _sw_ramp("0f2c34 134846 1a6a5c 2f8f72 6ec19a"), "WILLOW_HI": _sw_ramp("1a6a5c 2f8f72 6ec19a b4e6c4"), "LILY": _sw_ramp("0e3036 145048 1f765c 3ea07a"), "REED": _sw_ramp("23383a 36564e 4f7a64 78a280 b2cfa6"), "MANGROVE": _sw_ramp("0a2230 0e3a42 135a56 22806a 58b292"), "MANGROVE_HI": _sw_ramp("22806a 3fa680 7ccfa0 c2ecc8")},
+		],
+		"ground": [
+			{"name": "peat mud", "MUD": MUD, "MARSH": MARSH},
+			{"name": "grey cypress silt", "MUD": _sw_ramp("23242c 383c44 50565a 6c7470 929a8e"), "MARSH": _sw_ramp("2c3a34 44574a 5e745a 80936c adb88e")},
+			{"name": "rusty autumn bog", "MUD": _sw_ramp("2e1c1e 4e2a26 72402e 985a38 bd7f4e"), "MARSH": _sw_ramp("43301f 6a4626 92622e b9863c dcb25e")},
+			{"name": "black peat sphagnum", "MUD": _sw_ramp("1e1a1c 322a28 4a3c34 66523f 87704f"), "MARSH": _sw_ramp("233c26 2f5c2c 487e30 74a83a b4d462")},
+		],
+		"water": [
+			{"name": "murk", "MURK": MURK, "PADDY": PADDY},
+			{"name": "black tannin bayou", "MURK": _sw_ramp("1a1614 2c241c 403424 5a4a30 8f7c56"), "PADDY": _sw_ramp("4a4434 6a6248 8e8664 c4bc98")},
+			{"name": "grey-blue cypress", "MURK": _sw_ramp("1a2433 24384a 33505e 4c6c78 8ea4aa"), "PADDY": _sw_ramp("4a6070 66808c 8aa2aa c2d2d2")},
+			{"name": "teal mangrove lagoon", "MURK": _sw_ramp("0c3440 0e4f56 127068 2a9480 7ccab0"), "PADDY": _sw_ramp("2f7a78 46998e 6cbaa6 b0e2cc")},
+		],
 	}
 
 # ==================================================================================================
