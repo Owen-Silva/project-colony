@@ -214,7 +214,7 @@ are world-unique); light = every colony's fires; spawn and safe zones per presen
 | `sim/citizens/ui_api.gd`, `view_api.gd` (cit-crew) | take a `pid` (8 + 2 reads of `sim.colony`) for MP-UI | they show player 0 |
 | `sim/creatures.gd` (creature-perf, then MP-CREATURES) | section 7 | creatures see player 0's hero and colony only |
 | `game/citizen_view.gd`, `game/art/citizens_art.gd`, `ui/cit_ui.gd`, `ui/cit_why.gd` (cit-view2, then MP-VIEW2) | read `sim.players[me]` | they show player 0 |
-| `sim/econ/econ.gd` (no running owner) | `host()` returns `sim.colony`: correct inside the sim (acting), but a view calling econ for player >= 1 would get player 0's colony. Bind the econ to its colony (about 3 lines). | sim correct; econ pages show player 0 |
+| `sim/econ/econ.gd` (no running owner) | MP-CORE does it (lead, decision C): the econ is bound to its own colony, so `host()` is right for views too | |
 
 ### 9. Deviations from the plan
 
@@ -240,4 +240,13 @@ run; the scope test. Full suite: 0 failed, 0 script errors.
 
 ### Changes after the first commit
 
-(none yet)
+1. (lead review, decision A) **Compat names cost nothing to read.** They are plain fields that Sim repoints when
+   it switches the acting player (no GDScript getters). The hero values (`hero_x` ... `pack`, `game_over`) write
+   through to the acting player's `Hero` / `Player`, so `sim.players[p].hero` is always current for every p. Write
+   a hero only through Sim. The hero logic stays in `sim.gd` and runs on the acting player; `sim/hero.gd` holds the
+   values.
+2. **`sim.acting` is read-only.** Its setter refuses. Sim switches only through `_enter_player(p)` /
+   `_leave_player()`. `tests/test_mp_core.gd` fails if `acting != 0` after any `step()` or any command apply,
+   early-returning and refused commands included.
+3. `sim/econ/econ.gd`: MP-CORE binds the econ to its colony (decision C; section 8).
+4. `army_focus` per player goes to MP-WORLD as written (decision B).

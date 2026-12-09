@@ -71,6 +71,9 @@ var cold_now := false            # night: colonists outside shelter and campfire
 var storm_now := false
 var move_pct := 100              # storm slow-down
 var events: Array = []           # the sim's event list (view-only messages)
+var event_to: Array = []         # MP-CORE: recipient pid per `events` entry (-1 = everyone); shared with Sim.event_to
+var pid := 0                     # MP-CORE: the owning player's pid (Sim sets it before land / from_dict)
+var others: Array = []           # MP-CORE: the OTHER colonies of this world, pid order (Sim sets it; [] in single player)
 
 var creatures                    # the sim's creatures (ranch workers lead grazers away); set by Sim
 var orders = null                # lane orders: sim/orders.gd (the player's direct orders); set by Sim
@@ -499,8 +502,18 @@ func dist_to_building(p: Vector2i, b: Dictionary) -> int:
 
 func _event(msg: String) -> void:
 	events.append(msg)
+	event_to.append(pid)   # MP-CORE: colony messages go to this colony's player
 	if events.size() > 20:
 		events.pop_front()
+		if not event_to.is_empty():
+			event_to.pop_front()
+
+## MP-CORE (net/MP_CONTRACT.md 4): a seed salted by this colony's pid, so neighbours don't mirror each other.
+## pid 0 gets `base` unchanged (single player, old saves, fixtures).
+func salted_seed(base: int) -> int:
+	if pid == 0:
+		return base
+	return posmod(base + pid * 0x632BE59BD9B4E019, 0x7fffffffffff)
 
 ## Damage a colonist. Hard: at 0 hp they die (now, or when `defer`, by the caller; returns
 ## true). Chill/Peaceful: at 0 hp they are downed instead and never die.
@@ -2875,7 +2888,8 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
-func from_dict(d0: Dictionary) -> void:
+## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way).
+func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	var d: Dictionary = _ints(d0)
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
