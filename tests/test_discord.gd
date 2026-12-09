@@ -100,6 +100,24 @@ func test_discord_handshake_then_ready_then_first_send(t) -> void:
 	c.tick(2)
 	t.check(fc.activity_frames().size() == 1, "first activity goes out right after READY")
 
+func test_discord_slow_ready_still_counts_then_times_out(t) -> void:
+	var fc := FakeConn.new()
+	fc.peek_every_frame = false             # like the Windows pipe: peeks back off
+	var c = Ipc.Client.new("123", func(_hs): return fc)
+	c.want(Presence.activity("In the menus", 1))
+	for ms in range(0, 6000, 16):
+		c.tick(ms)
+	fc.inbox.append_array(_ready_frame())
+	for ms in range(6000, 8000, 16):
+		c.tick(ms)
+	t.check(c.is_ready(), "a READY 6 s late is still read")
+	var fc2 := FakeConn.new()
+	var c2 = Ipc.Client.new("123", func(_hs): return fc2)
+	c2.want(Presence.activity("In the menus", 1))
+	for ms in range(0, 10100, 16):
+		c2.tick(ms)
+	t.check(c2.state == Ipc.Client.IDLE and fc2.closed, "no READY in 10 s: hang up quietly")
+
 func test_discord_rate_limit_and_only_on_change(t) -> void:
 	var fc := FakeConn.new()
 	var c = _ready_client(fc)

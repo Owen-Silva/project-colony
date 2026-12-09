@@ -280,6 +280,7 @@ class Client:
 		_hs_sent = bool(conn.handshake_written)
 		_ready_deadline = now + READY_TIMEOUT_MS
 		_arm(now)
+		_await_until = _ready_deadline         # keep peeking (backing off) until READY or the timeout
 
 	func _send(now: int, activity: Variant) -> bool:
 		if not conn.write(Ipc.set_activity(pid, activity, _next_nonce())):
