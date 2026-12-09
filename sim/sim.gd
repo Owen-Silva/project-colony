@@ -416,9 +416,13 @@ static func _rng_seed(s: int) -> int:
 ## next to the crate has trees to cut; seed 8 landed 40 tiles from the nearest tree). Forest counts come
 ## from a summed-area table over a box round the start, built in stages (most seeds stop in the first).
 ## BIO-LAND (gen 2, lead-approved): the LANDING_TEMPERATE_RADIUS box (129 x 129) round the landing must also be at least
-## `min_pct` % TEMPERATE (counted from a second summed-area table); none in the whole search: the passing TEMPERATE
-## tile with the highest share (first in search order on ties). Gen 1 skips all of it (unchanged).
-func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -> Vector2i:
+## `min_pct` % TEMPERATE (counted from a second summed-area table). BIO-LAND-3 (lead-approved): none within the
+## stages (r < 400): the same search goes on outward to LANDING_WIDE_STAGES (_land_wide; `wide` false skips it, for
+## tools); none there either: the passing TEMPERATE tile with the highest share within the stages (first in search
+## order on ties), as before. Gen 1 skips all of it (unchanged).
+## Each ring walks only its own tiles (whole top and bottom rows, both ends of the rows between), in the same order
+## as filtering the full square (BIO-LAND-3: that filter cost O(r^3) loop steps, ~85 M at r 400).
+func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT, wide: bool = true) -> Vector2i:
 	var bad := {}
 	var r0 := 0
 	var g2: bool = world.gen_ver >= 2
@@ -431,9 +435,7 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -
 		var tsat := _temperate_sat(sx, sy, tbox) if g2 else PackedInt32Array()
 		for r in range(r0, r_end):
 			for oy in range(-r, r + 1):
-				for ox in range(-r, r + 1):
-					if maxi(absi(ox), absi(oy)) != r:
-						continue
+				for ox in range(-r, r + 1, 1 if r == 0 or absi(oy) == r else 2 * r):
 					var x := posmod(sx + ox, Defs.WORLD_W)
 					var y := sy + oy
 					if bad.has(Defs.tkey(x, y)):
@@ -454,9 +456,116 @@ func find_landing(sx: int, sy: int, min_pct: int = Defs.LANDING_TEMPERATE_PCT) -
 					if _open_land(x, y, bad):
 						return Vector2i(x, y)
 		r0 = r_end
+	if g2 and wide:
+		var far := _land_wide(sx, sy, r0, min_pct, bad)
+		if far.x >= 0:
+			return far
 	if fb.x >= 0:
 		return fb
 	return Vector2i(posmod(sx, Defs.WORLD_W), sy)
+
+## BIO-LAND-3 (gen 2, lead-approved): find_landing's search carried on outward from ring `r_from` to the last
+## LANDING_WIDE_STAGES radius, with the same tests (TEMPERATE tile, clear 3x3, LANDING_FOREST_MIN forest within
+## reach, the temperate share, open land) and the same order (ring, then row, then column). Band by band (stage
+## to stage): each band is cut into four strips (top, bottom, left, right) with their own summed-area tables, read
+## a chunk row at a time (the forest table only once a strip has a tile past the share, biome and 3x3 tests); the
+## band's passing tiles are sorted into ring order and flooded (_open_land, failed pockets into `bad`) in that
+## order. Returns the first that opens onto land (the tile the stage loop run out that far would return), else
+## (-1, -1). Integer only, fixed order: the same on every OS and for every peer.
+func _land_wide(sx: int, sy: int, r_from: int, min_pct: int, bad: Dictionary) -> Vector2i:
+	var need: int = (min_pct * LAND_BOX_AREA + 99) / 100      # n >= need  <=>  land_share_ok(n, min_pct)
+	var rmax: int = Defs.LANDING_WIDE_STAGES[-1]
+	var span := 2 * rmax + 1
+	var ra := r_from
+	for rb: int in Defs.LANDING_WIDE_STAGES:
+		if rb <= ra:
+			continue
+		var keys := PackedInt64Array()   # (ring, row, column) packed so that sorting gives the search order
+		for st: Array in [[-(rb - 1), -(rb - 1), 2 * rb - 1, rb - ra], [-(rb - 1), ra, 2 * rb - 1, rb - ra],
+				[-(rb - 1), -(ra - 1), rb - ra, 2 * ra - 1], [ra, -(ra - 1), rb - ra, 2 * ra - 1]]:
+			keys.append_array(_land_strip(sx, sy, st[0], st[1], st[2], st[3], need, rmax))
+		keys.sort()
+		for k: int in keys:
+			var x := posmod(sx + k % span - rmax, Defs.WORLD_W)
+			var y: int = sy + (k / span) % span - rmax
+			if bad.has(Defs.tkey(x, y)):
+				continue
+			if _open_land(x, y, bad):
+				return Vector2i(x, y)
+		ra = rb
+	return Vector2i(-1, -1)
+
+## BIO-LAND-3: _land_wide's tests over the strip of w x h offsets from (sx + ox0, sy + oy0); returns every tile that
+## passes all but the open-land flood as (ring * span + oy + rmax) * span + ox + rmax (span = 2 * rmax + 1).
+func _land_strip(sx: int, sy: int, ox0: int, oy0: int, w: int, h: int, need: int, rmax: int) -> PackedInt64Array:
+	var keys := PackedInt64Array()
+	if w <= 0 or h <= 0:
+		return keys
+	var trad: int = Defs.LANDING_TEMPERATE_RADIUS
+	var td := 2 * trad + 1
+	var tw := w + 2 * trad + 1          # temperate table row length (the strip plus trad each side, plus the zero column)
+	var tsat := _rect_sat(sx + ox0 - trad, sy + oy0 - trad, w + 2 * trad, h + 2 * trad, false)
+	var frad: int = Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK
+	var fd := 2 * frad + 1
+	var fw := w + 2 * frad + 1
+	var fsat := PackedInt32Array()
+	var span := 2 * rmax + 1
+	for j in h:
+		var t0 := j * tw
+		var t1 := (j + td) * tw
+		var oy := oy0 + j
+		var y := sy + oy
+		for i in w:
+			if tsat[t1 + i + td] - tsat[t1 + i] - tsat[t0 + i + td] + tsat[t0 + i] < need:
+				continue
+			var x := sx + ox0 + i
+			if world.biome(x, y) != Biomes.B.TEMPERATE or not _clear3(x, y):
+				continue
+			if fsat.is_empty():
+				fsat = _rect_sat(sx + ox0 - frad, sy + oy0 - frad, w + 2 * frad, h + 2 * frad, true)
+			var f0 := j * fw
+			var f1 := (j + fd) * fw
+			if fsat[f1 + i + fd] - fsat[f1 + i] - fsat[f0 + i + fd] + fsat[f0 + i] < Defs.LANDING_FOREST_MIN:
+				continue
+			var ox := ox0 + i
+			keys.append((maxi(absi(ox), absi(oy)) * span + oy + rmax) * span + ox + rmax)
+	return keys
+
+## BIO-LAND-3: summed-area table over the w x h tiles from (x0, y0), x wrapping: (w + 1) * (h + 1) ints, row-major,
+## entry [j][i] = matching tiles in local rows < j and columns < i. `forest`: Terrain FOREST (rows off the map have
+## none, as world.tile's ICE); else TEMPERATE biome (rows off the map read the edge row, as world.biome). Same counts
+## as _forest_sat / _temperate_sat, read a chunk row at a time (one cache lookup per 32 tiles).
+func _rect_sat(x0: int, y0: int, w: int, h: int, forest: bool) -> PackedInt32Array:
+	var n := Defs.CHUNK_SIZE
+	var sw := w + 1
+	var want: int = Defs.Terrain.FOREST if forest else Biomes.B.TEMPERATE
+	var sat := PackedInt32Array()
+	sat.resize(sw * (h + 1))
+	for j in h:
+		var y := y0 + j
+		var up := j * sw
+		var at := up + sw
+		if forest and (y < 0 or y >= Defs.WORLD_H):
+			for i in w:
+				sat[at + i + 1] = sat[up + i + 1]
+			continue
+		var yy := clampi(y, 0, Defs.WORLD_H - 1)
+		var ly := (yy % n) * n
+		var row := 0
+		var i := 0
+		while i < w:
+			var wx := posmod(x0 + i, Defs.WORLD_W)
+			var lx := wx % n
+			var c: PackedByteArray = world.get_chunk(wx / n, yy / n) if forest else world.biome_chunk(wx / n, yy / n)
+			var k := ly + lx
+			var stop := i + mini(n - lx, w - i)
+			while i < stop:
+				if c[k] == want:
+					row += 1
+				i += 1
+				k += 1
+				sat[at + i] = sat[up + i] + row
+	return sat
 
 ## BIO-LAND: tiles in the LANDING_TEMPERATE_RADIUS landing box (129 x 129 = 16641).
 const LAND_BOX_AREA := (2 * Defs.LANDING_TEMPERATE_RADIUS + 1) * (2 * Defs.LANDING_TEMPERATE_RADIUS + 1)

@@ -37,11 +37,10 @@ func _initialize() -> void:
 	for row in TG.gen2_landings(10, true):
 		print("GEN2 landing seed %d (%d, %d) %s gen %d | set %s | round it: %s" % [row[0], row[1], row[2],
 			Biomes.NAMES[row[3]], row[6], Array(row[4]).map(func(b): return Biomes.NAMES[b]), TG.hist_text(row[5])])
-		var sw: Array = row[10]
-		print("GEN2 landbox seed %d share %s (rule >= %d%% of %dx%d) | no share rule (%d, %d) %s | sweep: %s" % [row[0],
-			TG.share_text(row[7]), Defs.LANDING_TEMPERATE_PCT, 2 * Defs.LANDING_TEMPERATE_RADIUS + 1,
-			2 * Defs.LANDING_TEMPERATE_RADIUS + 1, row[8].x, row[8].y, TG.share_text(row[9]),
-			" ".join(sw.map(func(e): return "%d%% (%d, %d) %s" % [e[0], e[1].x, e[1].y, TG.share_text(e[2])]))])
+		print("GEN2 landbox seed %d share %s (rule >= %d%% of %dx%d) ring %d (stages to %d, wide to %d) | no share rule (%d, %d) %s" % [
+			row[0], TG.share_text(row[7]), Defs.LANDING_TEMPERATE_PCT, 2 * Defs.LANDING_TEMPERATE_RADIUS + 1,
+			2 * Defs.LANDING_TEMPERATE_RADIUS + 1, row[10], Defs.LANDING_SEARCH_STAGES[-1], Defs.LANDING_WIDE_STAGES[-1],
+			row[8].x, row[8].y, TG.share_text(row[9])])
 		if row[3] != Biomes.B.TEMPERATE:
 			bad.append(row[0])
 	print("GEN2 SUMMARY digest %s/%s eq_mism %d tile_mism %d | worst extra %.3f ms/chunk = %.4f x cal (budget %.3f) | worst gen2/cal %.4f | non-temperate landings %s | %d ms" % [

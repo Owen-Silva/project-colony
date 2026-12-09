@@ -135,7 +135,7 @@ static func hist_text(hist: PackedInt32Array) -> String:
 	return ", ".join(parts)
 
 ## Gen 2 landings of seeds 1..n through Sim.new_game: [seed, x, y, landing biome, set, area hist (129 x 129)].
-static func gen2_landings(n: int, sweep_on: bool = false) -> Array:
+static func gen2_landings(n: int, old_on: bool = false) -> Array:
 	var was: int = Sim.gen_new_worlds
 	Sim.gen_new_worlds = 2
 	var out := []
@@ -150,15 +150,11 @@ static func gen2_landings(n: int, sweep_on: bool = false) -> Array:
 			for ox in range(-64, 65, 2):
 				area[s.world.biome(x + ox, y + oy)] += 1
 		# BIO-LAND: [7] temperate tiles in the landing box, [8] the landing under the old rule (no share) and
-		# [9] its count, [10] landings at each LAND_SWEEP % (tuning data; the rule is Defs.LANDING_TEMPERATE_PCT)
+		# [9] its count; BIO-LAND-3: [10] the search ring the landing is on (Chebyshev distance from the start)
 		var st := landing_start(sd)
-		var old_l: Vector2i = s.find_landing(st.x, st.y, 0) if sweep_on else Vector2i(x, y)
-		var sweep := []
-		for pct in (LAND_SWEEP if sweep_on else []):
-			var l: Vector2i = s.find_landing(st.x, st.y, pct)
-			sweep.append([pct, l, s.landing_temperate(l.x, l.y)])
+		var old_l: Vector2i = s.find_landing(st.x, st.y, 0) if old_on else Vector2i(x, y)
 		out.append([sd, x, y, s.world.biome(x, y), s.world.biome_set(), area, s.world.gen_ver,
-			s.landing_temperate(x, y), old_l, s.landing_temperate(old_l.x, old_l.y), sweep])
+			s.landing_temperate(x, y), old_l, s.landing_temperate(old_l.x, old_l.y), landing_ring(st, Vector2i(x, y))])
 	Sim.gen_new_worlds = was
 	return out
 
@@ -170,8 +166,10 @@ static func landing_start(sd: int) -> Vector2i:
 	var sy := Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
 	return Vector2i(sx, sy)
 
-## BIO-LAND: thresholds the measuring tool sweeps (tools/biomes_gen2.gd "GEN2 landbox" lines).
-const LAND_SWEEP := [30, 35, 40, 45, 50, 55, 65, 70]
+## BIO-LAND-3: the find_landing ring of tile `l` searched from `st` (x wraps): max(|dx|, |dy|).
+static func landing_ring(st: Vector2i, l: Vector2i) -> int:
+	var dx := posmod(l.x - st.x + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	return maxi(absi(dx), absi(l.y - st.y))
 
 ## BIO-LAND: "n/16641 = p%" for a landing box temperate count.
 static func share_text(n: int) -> String:

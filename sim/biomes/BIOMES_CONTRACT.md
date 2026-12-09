@@ -208,13 +208,17 @@ offset and `RIVER_PM` (BIO-GEN), `STORM` kind (BIO-CLIMATE), `GRAZER`/`PREDATOR`
 - **Deposits (gen 2).** Kind from the `DEPOSIT` row of the biome at the deposit's centre tile: COAL when
   `roll * (iron + coal) < coal * 100` (roll = gen 1's `(h / 10000) % 100`). Copper waits for BIO-VOLC (no
   `Defs.Deposit` id yet). Temperate keeps gen 1's 55 % coal. Gen 1 deposits are unchanged.
-- **Landing (gen 2; share rule = lead-approved change, lane BIO-LAND).** `Sim.find_landing` needs
+- **Landing (gen 2; share rule = lead-approved change, lanes BIO-LAND and BIO-LAND-3).** `Sim.find_landing` needs
   `world.biome(x, y) == TEMPERATE`, checked before `_clear3`, AND at least `Defs.LANDING_TEMPERATE_PCT` = 60 % of
-  the `LANDING_FOREST_RADIUS` box round the tile (31 x 31 = 961 tiles) TEMPERATE: `n * 100 >= 60 * 961`, integer
-  only, `n` from a second summed-area table (`_temperate_sat`, `_forest_sat`'s layout), checked after the forest
-  count and before `_open_land`. No tile in the whole search reaches the share: the TEMPERATE tile that passed
-  every other test with the highest share wins (first in search order on ties). Why: seeds 1 and 10 landed on
-  temperate tiles ringed by savanna (fewer trees, rivers) and failed the citizens harness (R1 food, R2 housing).
+  the `LANDING_TEMPERATE_RADIUS` box round the tile (129 x 129 = 16641 tiles) TEMPERATE: `n * 100 >= 60 * 16641`,
+  integer only, `n` from a second summed-area table (`_temperate_sat`, `_forest_sat`'s layout), checked after the
+  forest count and before `_open_land`. The search runs square rings outward from the start (ring, then row, then
+  column) through `Defs.LANDING_SEARCH_STAGES` (to radius 400); when no tile there passes, it carries on outward in
+  the same order through `Defs.LANDING_WIDE_STAGES` (to radius 1200; `_land_wide`, band by band with strip tables,
+  same tests, same first tile). Only when nothing to 1200 passes: the TEMPERATE tile within radius 400 that passed
+  every other test with the highest share wins (first in search order on ties), else the start. Why: seeds 1 and 10
+  landed on temperate tiles ringed by savanna (fewer trees, rivers) and failed the citizens harness (R1 food, R2
+  housing); seed 10 has no 60 % tile within 400.
   `Player.pick_landing` (MP joiners) applies the same two rules in `_land_site`; a site that failed only the share
   is a fallback after the AI-relaxed partials, before the clear-3x3 fallback. Gen 1 skips both rules (unchanged).
 - **Planet.** The home planet is `Climate.new(seed)`: the start-set roll, neutral params. PlanetParams storage
