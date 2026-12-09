@@ -27,7 +27,7 @@ const MARK_C := 1.0                         # world marks: scale k = clamp(MARK_
 const MARK_KMAX := [0.0, 2.0, 3.0, 4.0]     # by the footprint's longer side in tiles (1, 2, 3+)
 const NO_MARK := {"power_pole": true}       # public line pieces: words only (a standard on every pole is clutter)
 const CULL_GROW := 0.75
-const HATCH_A := 0.2
+const HATCH_A := 0.26
 const STRIDE := 4                           # items: [id, code, w, h] per thing
 
 var main
@@ -236,10 +236,10 @@ func _public(r: Rect2, t: float, side_s: float) -> void:
 
 ## Private: a dashed frame (ink under, the family's colour on top) starting at every corner. Gone family: grey.
 func _private(r: Rect2, k: int, t: float, side_s: float) -> void:
-	var col: Color = CitArt.color(k).lerp(P.STONE[2], 0.2) if k > 0 else P.STONE[2]
+	var col: Color = CitArt.color(k).lerp(P.STONE[2], 0.1) if k > 0 else P.STONE[2]
 	var small := side_s < 20.0
-	var dash := (4.0 if small else 6.0) * t
-	var th := (3.0 if small else 4.0) * t
+	var dash := (5.0 if small else 8.0) * t     # long dashes: read as a border at 0.5x, not as specks (shots 12-09)
+	var th := (3.0 if small else 5.0) * t
 	for pass_ in 2:
 		var c: Color = P.INK if pass_ == 0 else col
 		var g := 0.0 if pass_ == 0 else t

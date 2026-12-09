@@ -48,6 +48,7 @@ var _fail := 0
 var _own_at := Vector2i.ZERO     # lane pub-priv: the spot the ownership shots look at
 var _pub_ids: Array = []         # lane pub-priv: the public things placed there (finished first, the site last)
 var _tip_bid := 0                # lane pub-priv: a building whose tooltip is shown just before the shot
+var _tip_crew := false           # lane pub-priv: that tooltip with the works crew selected
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -368,6 +369,7 @@ func _set_night(night: bool, day_t := DAY_T) -> void:
 	_hold()
 	_pin_aid = 0
 	_tip_bid = 0
+	_tip_crew = false
 	_cv()._hide_tip()
 	main.mouse_override = Vector2(-4000, -4000)
 
@@ -625,10 +627,15 @@ func _look_own_tip(priv: bool, crew: bool) -> void:
 			main.selection.selected[int(id)] = true
 		main.command.enter()
 	_tip_bid = int(b.id)
+	_tip_crew = crew
 
 func _tip_at(bid: int) -> void:
 	var b = s.colony.building(bid)
 	var cv = _cv()
+	if _tip_crew:   # run 1 (12-09) showed no crew line: log what the selection held, then select the crew again
+		print("CITVIEW own tip: selection held %d before the tip (crew %s)" % [main.selection.selected.size(), s.colony.cit.crew_ids()])
+		for id in s.colony.cit.crew_ids():
+			main.selection.selected[int(id)] = true
 	for dy in int(b.h):
 		for dx in int(b.w):
 			var sp: Vector2 = main.tile_to_screen(Vector2i(posmod(int(b.x) + dx, Defs.WORLD_W), int(b.y) + dy))
