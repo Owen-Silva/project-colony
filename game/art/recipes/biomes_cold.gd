@@ -3667,11 +3667,9 @@ static func _st_feather_ground(sd: int) -> Image:
 			var w := Px.noise(x * 0.5, y * 1.5, sd + 5, 6.0, 32)
 			var bz := Px.bayer(x, y)
 			var t := 2
-			if w > 0.68 or (w > 0.58 and bz < 0.5):
+			if w > 0.74 or (w > 0.64 and bz < 0.5) or (lv == 2 and bz < 0.125):
 				t = 3
-			elif lv == 2 and bz < 0.375:
-				t = 3
-			elif lv == 0 and bz < 0.25:
+			elif lv == 0 and bz < 0.125:
 				t = 1
 			im.set_pixel(x, y, f[t])
 	for p: Array in _st_pts(sd + 11, 4, 0.75):
@@ -3817,7 +3815,7 @@ static func _st_salt_ground(sd: int) -> Image:
 					elif d < d2:
 						d2 = d
 						id2 = id
-			if d2 - d1 < 1.0 and Px.hash3(mini(id1, id2), maxi(id1, id2), sd + 5) % 4 != 0:
+			if d2 - d1 < 1.0 and Px.hash3(mini(id1, id2), maxi(id1, id2), sd + 5) % 3 != 0:
 				ridge[y * 64 + x] = 1
 	# Pass 2: flat white crust, faint grey damp dither, pale ridges with a white lit crest up-left.
 	for y in 64:
@@ -3827,7 +3825,7 @@ static func _st_salt_ground(sd: int) -> Image:
 				col = c[2]
 			elif ridge[posmod(y + 1, 64) * 64 + posmod(x + 1, 64)]:
 				col = P.WHITE
-			elif _st_level(x, y, sd + 3, [0.28], 14.0) == 0 and Px.bayer(x, y) < 0.25:
+			elif _st_level(x, y, sd + 3, [0.28], 14.0) == 0 and Px.rand01(x, y, sd + 8) < 0.14:
 				col = c[2]
 			elif Px.rand01(x, y, sd + 9) < 0.03:
 				col = P.WHITE
@@ -3977,7 +3975,7 @@ static func _st_feather(sd: int, v: int) -> Dictionary:
 	Px.shaded_ellipse(c, fx, gy - 1, tw, 1.6, g, 2, 3)
 	for i in 6:
 		var bx := fx - tw + 0.5 + i * (tw * 2.0 - 1.0) / 5.0
-		var tip := Vector2(bx + (bx - fx) * 0.5, gy - 5 - r.randi_range(0, 3))
+		var tip := Vector2(bx + (bx - fx) * 0.3, gy - 5 - r.randi_range(0, 3))
 		Chars._seg(c, Vector2(bx, gy - 2), tip, g[3] if i % 2 else g[2])
 		_st_px(c, tip, f[3])
 	var n: int = [3, 2, 4][v]
@@ -3996,6 +3994,16 @@ static func _st_feather(sd: int, v: int) -> Dictionary:
 	var im := Px.img(u.size.x + m * 2, u.size.y + 2)
 	im.blit_rect(c, u, Vector2i(m, 1))
 	Plants._outline(im)
+	# Soft olive edge round the leaf base; plum ink stays only under it (where the pixel above is leaf).
+	var src := im.duplicate() as Image
+	var ink := P.INK.to_rgba32()
+	for y in im.get_height():
+		for x in im.get_width():
+			if src.get_pixel(x, y).to_rgba32() != ink:
+				continue
+			var up: Color = src.get_pixel(x, y - 1) if y > 0 else CLEAR
+			if up.a < 0.5 or up.to_rgba32() == ink:
+				im.set_pixel(x, y, g[1])
 	im.blend_rect(pl, u, Vector2i(m, 1))
 	for y in range(u.position.y, u.end.y):
 		for x in range(u.position.x, u.end.x):
@@ -4278,21 +4286,21 @@ static func _st_horse_frame(b: int, h: int, adx: int, alift: int, bdx: int, blif
 # --- steppe ambient ------------------------------------------------------------------------------
 
 ## Wind: thin pale streaks and drifting seed fluff blowing east across a 64 px tile (wraps, 6 frames,
-## loops). Unlit, stepped alpha (0.42 / 0.28 / 0.16), for a panel's "over" layer.
+## loops). Unlit, stepped alpha (0.56 / 0.36 / 0.2; fluff 0.42 / 0.16), for a panel's "over" layer.
 static func _st_wind(sd: int) -> Array:
 	var W := P.WHITE
 	var out: Array = []
 	for f in 6:
 		var im := Px.img(64, 64)
 		var shift := roundi(f * 64.0 / 6.0)
-		for k in 4:
+		for k in 5:
 			var h := Px.hash3(k, 7, sd)
-			var y0 := 6 + k * 16 + h % 6
+			var y0 := 4 + k * 13 + h % 5
 			var x0 := (h >> 4) % 64
 			var n := 16 + (h >> 10) % 10
 			for i in n:
 				var m := absf(i - n * 0.5)
-				var al := 0.42 if m < n * 0.2 else (0.28 if m < n * 0.36 else 0.16)
+				var al := 0.56 if m < n * 0.2 else (0.36 if m < n * 0.36 else 0.2)
 				var yy := y0 + roundi(1.6 * sin(i * 0.33 + k * 1.7 + f * TAU / 6.0))
 				im.set_pixel(posmod(x0 + shift + i, 64), posmod(yy, 64), Color(W.r, W.g, W.b, al))
 		for k in 3:
@@ -4410,13 +4418,13 @@ static func _steppe_panel() -> Dictionary:
 			if not ",l".contains(Hub.at(m, x, y)) or Hub.VIEW_2X.has_point(Vector2i(x * 32 + 16, y * 32 + 16)):
 				continue
 			var dens := Px.noise(x, y, 10131, 3.5)
-			if Px.rand01(x, y, 10130) > clampf(0.28 + (dens - 0.5) * 1.6, 0.0, 0.8):
+			if Px.rand01(x, y, 10130) > clampf(0.22 + (dens - 0.5) * 1.4, 0.0, 0.65):
 				continue
 			var h := Px.hash3(x, y, 10132)
 			var wx := x * 32 + 6 + h % 20
 			var wy := y * 32 + 14 + (h >> 5) % 14
 			objs.append([b + "wormwood%d" % ((h >> 10) % 2), wx, wy, (h >> 12) % 2 == 0, true])
-			if dens > 0.58 and (h >> 13) % 3 != 0:
+			if dens > 0.62 and (h >> 13) % 2 == 0:
 				objs.append([b + "wormwood1", wx + 7 - (h >> 15) % 15, wy + 4 + (h >> 19) % 4, (h >> 14) % 2 == 0, true])
 	objs.append(Hub.obj(b + "wormwood0", 16.3, 17.2, false, true))
 	objs.append(Hub.obj(b + "wormwood1", 12.2, 19.6, true, true))
