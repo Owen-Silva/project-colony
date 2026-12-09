@@ -11,6 +11,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
@@ -741,15 +742,82 @@ func cit_warm(kind: String, x: int, y: int, part: int) -> bool:
 	match part:
 		0:
 			c._cut_off(xm, y, sz)
+			if d.has("gather"):
+				_warm_reach(kind, xm, y, 0)
 			return true
 		1:
 			c._enclosed(xm, y, sz)
+			if d.has("gather"):
+				_warm_reach(kind, xm, y, 1)
 			return true
 		2:
 			if d.has("gather"):
 				c.gather_tiles(kind, xm, y)
 				return true
 	return false
+
+## Lane cit-warm (a one-off 3.5-6.6 ms citizens step, seed 1 tick ~1411): part 2's reach flood (Colony._gather_reach
+## -> Pathfind.reach_area) generated the never-touched chunks its region and the ring round it read (0.6-1.8 ms each)
+## and labelled them. Parts 0 and 1 ready that area first, so part 2 mostly floods: part 0 generates the first half of
+## the missing chunks (rounded up), part 1 the rest (each at most WARM_GEN_MAX), then each labels up to WARM_LABEL_MAX
+## stale chunks (Pathfind.warm_area, one a call; fixed counts, no clock read, as the rest of sim/citizens).
+## Time only: terrain generation is a pure function of seed and chunk (player diffs re-applied), the chunks are the
+## ones part 2's region reads, labels are derived caches, the placement callers of the component check use `full`
+## (an answer that never depends on what is cached), and the game's chunk streamer adopts chunks into this world at
+## any time already. The part's return value (the planner's schedule) is unchanged.
+const WARM_LABEL_MAX := 3         # warm_area label calls a part at most (~0.2 ms each on the laptop)
+const WARM_GEN_MAX := 2           # chunks generated a part at most (a far frontier site: part 2 does the rest)
+
+func _warm_reach(kind: String, xm: int, y: int, part: int) -> void:
+	var d: Dictionary = Defs.bdef(kind)
+	var sz: Vector2i = d.size
+	var r := int(d.radius)
+	var key := Vector4i(xm, y, r * 64 + sz.x * 8 + sz.y, c.world.pass_ver)
+	var e = c._reach_memo.get(key)
+	if e != null and int(e[1]) == int(c._chg_base) + c._chg.size():
+		return                      # part 2 will read its memo: nothing to ready
+	var starts: Array = []
+	for k in c._ring_goals({"x": xm, "y": y, "w": sz.x, "h": sz.y}):
+		starts.append(Defs.key_tile(k))
+	if starts.is_empty():
+		return
+	var cc := Vector2i(posmod(xm + sz.x / 2, Defs.WORLD_W), y + sz.y / 2)
+	var rect := Rect2i(cc.x - r, cc.y - r, 2 * r + 1, 2 * r + 1)
+	# Pathfind._area_region's goals: the rect's corners grown by 1 and the starts (warm_area(start, box) readies the
+	# chunks of that same region and the ring round it, in its own order).
+	var box := {Defs.tkey(rect.position.x - 1, rect.position.y - 1): true, Defs.tkey(rect.end.x, rect.end.y): true,
+		Defs.tkey(rect.position.x - 1, rect.end.y): true, Defs.tkey(rect.end.x, rect.position.y - 1): true}
+	for st: Vector2i in starts:
+		box[Defs.tkey(st.x, st.y)] = true
+	var s0: Vector2i = starts[0]
+	var reg: Rect2i = Pathfind._region(s0, box)
+	if reg.size.x == 0:
+		return
+	var per := Defs.CHUNK_SIZE / Pathfind.BLOCK
+	var sbx := posmod(s0.x, Defs.WORLD_W) / Pathfind.BLOCK
+	var sby := floori(float(s0.y) / Pathfind.BLOCK)
+	var cx0 := floori(float(sbx + reg.position.x) / per) - 1
+	var cx1 := floori(float(sbx + reg.end.x - 1) / per) + 1
+	var cy0 := maxi(0, floori(float(sby + reg.position.y) / per) - 1)
+	var cy1 := mini(Defs.WORLD_HEIGHT_CHUNKS - 1, floori(float(sby + reg.end.y - 1) / per) + 1)
+	var missing: Array[Vector2i] = []
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			var wx := posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+			if not c.world.has_chunk(wx, cy):
+				missing.append(Vector2i(wx, cy))
+	var ngen := mini(WARM_GEN_MAX, missing.size() if part == 1 else (missing.size() + 1) / 2)
+	for i in ngen:
+		c.world.get_chunk(missing[i].x, missing[i].y)
+	warm_stats[0] += ngen
+	if ngen < missing.size():
+		return                      # part 0 with more to generate: part 1 labels
+	for i in WARM_LABEL_MAX:
+		if not Pathfind.warm_area(c.world, s0, box):
+			break
+		warm_stats[1] += 1
+
+var warm_stats := [0, 0]          # lane cit-warm (debug, never saved): chunks generated, warm_area label calls
 
 ## Lane cit-perf: the planner places the site its full check just passed in the same tick (citizens._poll_siting runs
 ## right after planner.step, nothing moves in between). Sim.placement_error is colony.placement_error plus the hero
