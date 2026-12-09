@@ -2406,18 +2406,25 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	Px.ellipse(b, 13.0, 15.0 + by, 4.6, 4.8, l[3])
 	Px.ellipse(b, 26.5, 16.0 + by, 4.6, 4.8, l[3])
 	Chars._shade_blob(b, 19.5, 13.5 + by, 13.0, 7.0, l, 1, 4, 0.45)
-	for i in 14:
-		var sx := 10 + Px.hash3(i, 0, 91) % 20
-		var sy := 13 + by + Px.hash3(i, 1, 91) % 6
-		if b.get_pixel(sx, sy).is_equal_approx(l[3]) or b.get_pixel(sx, sy).is_equal_approx(l[2]):
+	# dark spots (2 px dashes, on the coat only) and a cream chest
+	for i in 11:
+		var sx := 11 + Px.hash3(i, 0, 91) % 17
+		var sy := 14 + by + Px.hash3(i, 1, 91) % 5
+		if b.get_pixel(sx, sy).a > 0.5 and b.get_pixel(sx + 1, sy).a > 0.5 and b.get_pixel(sx, sy + 1).a > 0.5:
 			b.set_pixel(sx, sy, l[1])
+			b.set_pixel(sx + 1, sy, l[1])
+	for p: Vector2i in [Vector2i(28, 17), Vector2i(29, 17), Vector2i(29, 18), Vector2i(28, 18), Vector2i(29, 16)]:
+		if b.get_pixel(p.x, p.y + by).a > 0.5:
+			b.set_pixel(p.x, p.y + by, l[4])
 	var hy := 11.0 + by + hb
 	var iy := roundi(hy)
 	var h := Px.img(44, 30)
 	Px.ellipse(h, 31.5, hy, 4.0, 3.6, l[3])
 	Px.ellipse(h, 35.0, hy + 1.3, 2.2, 1.8, l[3])
 	Chars._shade_blob(h, 32.0, hy - 1.0, 6.0, 5.0, l, 1, 4, 0.5)
-	for p: Vector2i in [Vector2i(29, 2), Vector2i(30, 3), Vector2i(31, 3), Vector2i(32, 2), Vector2i(33, 3)]:
+	# the cream ruff flares under the jaw to a point (the lynx's beard)
+	for p: Vector2i in [Vector2i(29, 2), Vector2i(30, 3), Vector2i(31, 3), Vector2i(32, 2), Vector2i(33, 3),
+			Vector2i(29, 3), Vector2i(30, 4), Vector2i(31, 4), Vector2i(32, 4), Vector2i(33, 4), Vector2i(31, 5)]:
 		h.set_pixel(p.x, iy + p.y, l[4])
 	h.set_pixel(28, iy + 2, l[1])
 	h.set_pixel(28, iy + 1, l[1])
@@ -2425,9 +2432,8 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	for e: Array in [[29, l[2]], [32, l[3]]]:
 		var ex: int = e[0]
 		Px.rect(h, ex, iy - 5 + ef, 2, 2, e[1])
-		h.set_pixel(ex, iy - 6 + ef, e[1])
+		h.set_pixel(ex, iy - 6 + ef, l[0])
 		h.set_pixel(ex, iy - 7 + ef, l[0])
-		h.set_pixel(ex, iy - 8 + ef, l[0])
 	h.set_pixel(33, iy - 1, l[1] if (not walk and f == 3) else AU_PUMPKIN[4])
 	h.set_pixel(37, iy + 1, P.INK)
 	Chars._layer_on(c, t, l[0])
@@ -2535,14 +2541,14 @@ static func _autumn() -> Dictionary:
 		o.append(Hub.obj(a + t[0], t[1], t[2], t[3], true))
 	o.append(Hub.obj(a + "rock/0", 18.3, 15.0))
 	o.append(Hub.obj(a + "rock/1", 18.9, 16.0))
-	o.append(Hub.obj(a + "mushroom", 13.6, 17.4))
+	o.append(Hub.obj(a + "mushroom", 13.1, 16.6))
 	o.append(Hub.obj(a + "hazel", 15.6, 16.4, false, true))
 	o.append(Hub.obj(a + "log", 17.4, 17.1))
 	o.append(Hub.obj(a + "stump", 16.6, 21.4))
 	for p in [[17.2, 19.7], [14.6, 21.7], [16.0, 17.2], [12.9, 21.5], [18.2, 21.9]]:
 		o.append(Hub.obj(a + "tuft/1", p[0], p[1], int(p[0] * 10.0) % 2 == 0, true))
 	o.append(Hub.obj(a + "deer/idle", 15.9, 19.0))
-	o.append(Hub.obj(a + "lynx/walk", 13.2, 18.0))
+	o.append(Hub.obj(a + "lynx/walk", 14.2, 17.9))
 	for y in range(19, 21):
 		for x in range(11, 21):
 			if m[y][x] == "F":
