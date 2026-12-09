@@ -26,6 +26,7 @@ const AreaStyle = preload("res://game/area_style.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const ViewApi = preload("res://sim/citizens/view_api.gd")   # lane cit-view
 const TPX := Defs.TILE_PX
 
 const ZOOM_MIN := 0.25           # command-mode wheel range (inside main.ZOOM_PRESETS)
@@ -48,6 +49,7 @@ const ERASE_KEY := KEY_C
 const ERASE_KEY_NAME := "C"
 const HINT_IDLE := "Z X F K: area tools  C: erase areas  Drag: pan  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
+const CREW_TIP := "Citizens run themselves: only the works crew can be selected and ordered.\nClick anyone else to see their family and why they do what they do."
 const HINT_ERASE := "Drag: erase every area the box touches  Click: erase the area under the cursor  C again, right-click or Esc: put the tool away  V: leave"
 
 var main
@@ -85,6 +87,8 @@ var _area_from := Vector2i.ZERO
 var _area_to := Vector2i.ZERO
 var _area_sp := Vector2.INF        # lane qol-zones: screen point of the area press
 var _drew_zoom := 0.0
+var crew_chip: Label               # lane cit-view: "CREW n" on the card while citizens are on (who takes orders)
+var _crew_n := -1
 var _mouse_in := false           # the mouse moved inside the window since entering (edge scroll is armed)
 
 var preview: Node2D              # the area-tool rectangle (world_root, local px)
@@ -578,6 +582,14 @@ func _build_ui() -> void:
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(title)
+	crew_chip = Label.new()                   # lane cit-view: citizens on = only the crew take orders
+	GameTheme.set_font(crew_chip, 1)
+	crew_chip.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	crew_chip.add_theme_color_override("font_color", P.BRASS[3])
+	crew_chip.mouse_filter = Control.MOUSE_FILTER_PASS
+	crew_chip.tooltip_text = CREW_TIP
+	crew_chip.visible = false
+	row.add_child(crew_chip)
 	var bar := ColorRect.new()                # brass divider
 	bar.color = P.BRASS[1]
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -712,3 +724,9 @@ func _sync_ui() -> void:
 	var show: bool = active and not main.map_view.visible and not main.title.visible and not main.hud_hidden
 	if ui.visible != show:
 		ui.visible = show
+	if show and crew_chip != null:            # lane cit-view: the crew count (changes rarely: set on change only)
+		var n: int = ViewApi.crew_count(main.sim) if ViewApi.on(main.sim) else -1
+		if n != _crew_n:
+			_crew_n = n
+			crew_chip.visible = n >= 0
+			crew_chip.text = "CREW %d" % maxi(n, 0)
