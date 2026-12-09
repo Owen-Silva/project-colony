@@ -52,7 +52,7 @@ static func _run_trade(s, until: int) -> void:
 	s.tick = maxi(s.tick, until)
 
 ## Citizens world: resource r holds `pub` public units and `fam` units owned by household hid (ledger kept whole).
-static func _set(s, r: int, pub: int, hid: int, fam: int) -> void:
+static func _hold(s, r: int, pub: int, hid: int, fam: int) -> void:
 	var c = s.colony
 	var cit = c.cit
 	for h in cit.household_ids():
@@ -137,9 +137,9 @@ func test_trade_public_share_on_families_goods_apart(t) -> void:
 	s.enqueue(Trade.cmd_policy(R.STONE, 0, null, null))     # keep no stone
 	s.apply_due()
 	var fk: int = tr.keep_of(c, R.FOOD)
-	_set(s, R.LOGS, 60, hid, 40)                          # 60 public logs, 40 the family's
-	_set(s, R.STONE, 0, hid, 20)                          # stone: all the family's
-	_set(s, R.FOOD, 0, hid, fk + 5)                       # food: over the keep, but all the family's
+	_hold(s, R.LOGS, 60, hid, 40)                          # 60 public logs, 40 the family's
+	_hold(s, R.STONE, 0, hid, 20)                          # stone: all the family's
+	_hold(s, R.FOOD, 0, hid, fk + 5)                       # food: over the keep, but all the family's
 	t.check(cit.check_ledger() == "", "on: ledger clean after setup (%s)" % cit.check_ledger())
 	# keep-count and spare read the public share only
 	t.check(tr.spare(c, R.LOGS) == 50, "on: spare logs = public 60 - keep 10 (%d), the family's 40 not counted" % tr.spare(c, R.LOGS))
