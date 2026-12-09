@@ -850,8 +850,194 @@ static func _sv_build_flora(_s, _seed: int, _m: Dictionary) -> void:
 ## --- SV BLOCK: CREATURES + FX (zebra/walk, hyena idle + walk, fireline) ----------------------------
 ## Seeds seed + 1500 .. 1999.
 
-static func _sv_build_fauna(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+## Walk cycle shared by the zebra and the hyena: diagonal leg pairs A (far back + near front) and B
+## (far front + near back), [dx, lift] per frame; B runs three frames behind A; the body rises 1 px
+## at mid-stance.
+const SV_WALK_ADX := [2, 0, -2, -1, 1, 2]
+const SV_WALK_ALIFT := [0, 0, 0, 1, 2, 1]
+const SV_WALK_BDX := [-1, 1, 2, 2, 0, -2]
+const SV_WALK_BLIFT := [1, 2, 1, 0, 0, 0]
+const SV_WALK_BOB := [0, -1, 0, 0, -1, 0]
+
+static func _sv_build_fauna(s, seed: int, m: Dictionary) -> void:
+	var fr: Array = []
+	for i in 6:
+		var a := [SV_WALK_ADX[i], SV_WALK_ALIFT[i]]
+		var b := [SV_WALK_BDX[i], SV_WALK_BLIFT[i]]
+		fr.append(_zebra_frame({"by": SV_WALK_BOB[i], "legs": [a, b, b, a], "tail": [0, -1, -2, -2, -1, 0][i]}))
+	_an(s, m, "bio/savanna/zebra/walk", fr, 10.0, true, Z_ORIGIN)
+	fr = []
+	for i in 4:
+		fr.append(_sv_hyena_frame(seed + 1520, {"ear": 1 if i == 2 else 0, "tail": [0, 1, 1, 0][i], "blink": i == 3}))
+	_an(s, m, "bio/savanna/hyena/idle", fr, 6.0, true, SV_HY_ORIGIN)
+	fr = []
+	for i in 6:
+		var a := [SV_WALK_ADX[i], SV_WALK_ALIFT[i]]
+		var b := [SV_WALK_BDX[i], SV_WALK_BLIFT[i]]
+		# the head rides 1 px lower than the bob on the push-off frames: it never jumps more than 1 px
+		fr.append(_sv_hyena_frame(seed + 1520, {"by": SV_WALK_BOB[i], "legs": [a, b, b, a],
+			"tail": [0, 1, 1, 0, 1, 1][i], "hy": 18.0 + [0, 1, 1, 0, 1, 1][i]}))
+	_an(s, m, "bio/savanna/hyena/walk", fr, 10.0, true, SV_HY_ORIGIN)
+	fr = []
+	for f in 6:
+		fr.append(_sv_fireline_frame(seed + 1700, f))
+	_an(s, m, "bio/savanna/fireline", fr, 8.0, true, SV_FL_ORIGIN)
+
+# --- Spotted hyena (38x30; idle + walk; origin = foot centre on the ground line) ---------------------
+
+const SV_HY_W := 38
+const SV_HY_H := 30
+const SV_HY_FOOT := 26
+const SV_HY_ORIGIN := Vector2i(17, 27)
+
+## Topmost opaque row of column x, or -1.
+static func _sv_hy_top(im: Image, x: int) -> int:
+	for y in im.get_height():
+		if Px.get_a(im, x, y) > 0.5:
+			return y
+	return -1
+
+## One 2 px leg from `top` down to the paw row `bot`; the paw swings `dx` px (sheared); spotted.
+static func _sv_hy_leg(im: Image, x: int, top: int, near: bool, dx: int, bot: int) -> void:
+	var L := Px.img(SV_HY_W, SV_HY_H)
+	for y in range(top, bot + 1):
+		var ox := roundi(dx * (y - top) / float(maxi(bot - top, 1)))
+		for i in 2:
+			var c: Color = (HYENA[2] if i == 0 else HYENA[1]) if near else (HYENA[1] if i == 0 else HYENA[0])
+			if y > top + 1 and y < bot - 1 and posmod(y + x, 3) == 0 and i == posmod(y, 2):
+				c = HYENA_SPOT[1] if near else HYENA_SPOT[0]
+			if y == bot:
+				c = HYENA_SPOT[0]
+			Px.put(L, x + i + ox, y, c)
+	Px.put(L, x + 2 + dx, bot, HYENA_SPOT[0])
+	Ch._layer_on(im, L)
+
+## q: ear / tail / blink / hy (head centre row; 17 idle, 18-19 walking); walk adds "by" and "legs" =
+## [[dx, lift]] for far back, far front, near back, near front (as _zebra_frame).
+## High withers sloping to a low rump, dark crest, thick neck reaching down to a low head with round
+## ears and a long dark muzzle; 2 px spots on the coat and legs.
+static func _sv_hyena_frame(sd: int, q: Dictionary) -> Image:
+	var im := Px.img(SV_HY_W, SV_HY_H)
+	var by: int = q.get("by", 0)
+	var tail: int = q.get("tail", 0)
+	var hy: float = q.get("hy", 17.0)
+	var ear: int = q.get("ear", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	_sv_hy_leg(im, 8, 18, false, legs[0][0], SV_HY_FOOT - by - legs[0][1])
+	_sv_hy_leg(im, 20, 17, false, legs[1][0], SV_HY_FOOT - by - legs[1][1])
+	# short tail with a dark brush
+	var L := Px.img(SV_HY_W, SV_HY_H)
+	Ch._seg(L, Vector2(7, 15), Vector2(5 + tail, 19), HYENA[1])
+	Px.rect(L, 4 + tail, 19, 2, 2, HYENA_SPOT[0])
+	Ch._layer_on(im, L)
+	# body + neck as one mass: straight back sloping up from the rump to the withers
+	L = Px.img(SV_HY_W, SV_HY_H)
+	for x in range(7, 22):
+		var t := roundi(15.0 - (x - 7) * 0.3)
+		Px.rect(L, x, t, 1, 19 - t, HYENA[2])
+	Px.ellipse(L, 9.5, 17.5, 3.8, 3.6, HYENA[2])
+	Px.ellipse(L, 15.0, 16.8, 6.5, 3.6, HYENA[2])
+	Px.ellipse(L, 20.5, 14.8, 4.4, 4.6, HYENA[2])
+	Px.ellipse(L, 22.5, 17.0, 3.0, 3.5, HYENA[2])
+	_tube(L, Vector2(20.5, 13.0), Vector2(25.0, hy - 3.0), Vector2(27.5, hy - 1.0), 3.4, 2.6, HYENA[2])
+	Ch._shade_blob(L, 13.0, 12.5, 11.0, 7.5, HYENA, 1, 3)
+	var src := L.duplicate() as Image
+	# 2 px spots on a staggered grid, only where the coat surrounds them
+	var j := 0
+	for sy in range(14, 20, 2):
+		for sx in range(6 + (j % 2) * 2, 21, 4):
+			var x := sx + Px.hash3(sx, sy, sd) % 2
+			var ok := true
+			for ddx in range(-1, 3):
+				for ddy in range(-1, 2):
+					if Px.get_a(src, x + ddx, sy + ddy) < 0.5:
+						ok = false
+			if not ok:
+				continue
+			for i in 2:
+				var c := src.get_pixel(x + i, sy)
+				var lit := c.is_equal_approx(HYENA[2]) or c.is_equal_approx(HYENA[3])
+				L.set_pixel(x + i, sy, HYENA_SPOT[1] if lit else HYENA_SPOT[0])
+		j += 1
+	# dark crest along the back and neck, thicker over the shoulders
+	for x in range(14, 28):
+		var y := _sv_hy_top(src, x)
+		if y >= 0:
+			L.set_pixel(x, y, HYENA_SPOT[1])
+			if x >= 19 and x % 2 == 0:
+				L.set_pixel(x, y + 1, HYENA_SPOT[1])
+	Ch._layer_on(im, L)
+	_sv_hy_leg(im, 10, 18, true, legs[2][0], SV_HY_FOOT - by - legs[2][1])
+	_sv_hy_leg(im, 22, 17, true, legs[3][0], SV_HY_FOOT - by - legs[3][1])
+	# round ears standing clear of the crest (far ear dark, near ear sunlit with a dark inner)
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.ellipse(L, 28.0, hy - 5.0 - ear, 1.5, 1.9, HYENA[1])
+	Ch._layer_on(im, L)
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.ellipse(L, 30.2, hy - 5.2 - ear, 1.7, 2.1, HYENA[3])
+	Px.put(L, 30, roundi(hy - 5.2 - ear), HYENA_SPOT[1])
+	Px.put(L, 30, roundi(hy - 4.2 - ear), HYENA_SPOT[1])
+	Ch._layer_on(im, L)
+	# head: pale brow and cheek, long dark muzzle, nose, eye
+	L = Px.img(SV_HY_W, SV_HY_H)
+	Px.shaded_ellipse(L, 30.0, hy, 3.4, 2.9, HYENA, 1, 3, false, 0.6)
+	Px.shaded_ellipse(L, 33.4, hy + 0.9, 2.8, 1.8, HYENA_SPOT, 0, 1, false, 0.6)
+	Px.put(L, 36, roundi(hy), P.INK)
+	if q.get("blink", false):
+		Px.rect(L, 30, roundi(hy) - 1, 2, 1, HYENA_SPOT[0])
+	else:
+		Px.put(L, 30, roundi(hy) - 1, P.INK)
+	Ch._layer_on(im, L)
+	if by != 0:
+		im = _bob(im, by)
+	Ch._ink(im)
+	return im
+
+# --- Grass fire front (80x30, 6 frames, origin = base centre; loops on a 6-frame phase) ----------------
+
+const SV_FL_W := 80
+const SV_FL_H := 30
+const SV_FL_ORIGIN := Vector2i(40, 27)
+
+## A burning edge: a glowing ember line along the base and eleven flame tongues (four nested FIRE
+## tones each, dithered tips) whose heights and sway run on one 6-frame cycle; sparks rise and respawn.
+static func _sv_fireline_frame(sd: int, f: int) -> Image:
+	var im := Px.img(SV_FL_W, SV_FL_H)
+	var base := 27
+	var ph := f * TAU / 6.0
+	for x in range(2, 78):
+		Px.put(im, x, base, P.FIRE[2] if Px.hash3(x, f, sd + 2) % 3 == 0 else P.FIRE[1])
+		if Px.hash3(x, f, sd + 3) % 5 == 0:
+			Px.put(im, x, base - 1, P.FIRE[3])
+	var scales := [1.0, 0.72, 0.48, 0.26]
+	for li in 4:
+		for k in 11:
+			var tx := 4 + k * 7.2
+			var hs := Px.hash3(k, 7, sd + 1)
+			var hh0: float = 9 + hs % 9
+			if k == 0 or k == 10:
+				hh0 *= 0.6
+			var p := ((hs >> 4) % 628) / 100.0
+			var hk := hh0 * (0.8 + 0.25 * sin(ph + p))
+			var w0 := 2.6 + ((hs >> 8) % 3) * 0.5
+			var sc: float = scales[li]
+			var hh := hk * sc
+			for y in range(base - ceili(hh), base + 1):
+				var t := (base - y) / hh
+				if t >= 1.0:
+					continue
+				var hw := w0 * sc * pow(1.0 - t, 0.6) * minf(1.0, (t + 0.3) * 2.0)
+				var sx := tx + sin(t * 3.0 + ph + p) * 1.6 * t
+				for x in range(floori(sx - hw), ceili(sx + hw)):
+					if t > 0.85 and Px.bayer(x, y) < 0.5:
+						continue
+					Px.put(im, x, y, P.FIRE[1 + li])
+	for k in 6:
+		var sy := base - 16 - ((f * 2 + k * 5) % 12)
+		var sx := 6 + k * 13 + (f + k) % 3
+		Px.put(im, sx, sy, P.FIRE[3] if k % 2 == 0 else P.FIRE[2])
+	Px.outline(im, P.FIRE[0])
+	return im
 
 ## --- END SV BLOCK: CREATURES + FX ------------------------------------------------------------------
 
