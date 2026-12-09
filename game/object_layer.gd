@@ -21,7 +21,6 @@ const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Px = preload("res://game/art/px.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
-const BV = preload("res://game/biome_view.gd")
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
@@ -336,7 +335,7 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 	var bio := PackedByteArray()
 	var so := PackedByteArray()
 	if g2:
-		bio = BV.biome_chunk(world, k.x, k.y)
+		bio = world.biome_chunk(k.x, k.y)
 		so = _planet.slot_of
 	var sp: Dictionary = {}
 	for lx in n:
@@ -427,7 +426,7 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 	var stumps := _stumps
 	var bush := ["bush/berries", "bush/picked"]
 	if not _sp.is_empty():
-		var sp: Dictionary = _sp[_planet.slot_of[BV.biome_at(world, posmod(wx, Defs.WORLD_W), wy)]]
+		var sp: Dictionary = _sp[_planet.slot_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
 		trees = sp.tree
 		boulders = sp.boulder
 		stumps = sp.stump

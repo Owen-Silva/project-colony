@@ -19,7 +19,6 @@ const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const TM = preload("res://game/art/terrain_material.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
-const BV = preload("res://game/biome_view.gd")
 const Ambient = preload("res://game/art/ambient.gd")
 const IndustryDraw = preload("res://game/art/industry_draw.gd")
 const P = preload("res://game/art/palette.gd")
@@ -69,7 +68,7 @@ var _agen                      # WorldGen owned by the worker task (one task at 
 var _task := -1
 var _task_key := Vector2i.ZERO
 var _task_out := PackedByteArray()
-var _task_bio := PackedByteArray()   # its biome bytes (generate_chunk2; empty before BIO-GEN)
+var _task_bio := PackedByteArray()   # its biome bytes (generate_chunk2; empty on gen 1)
 var adopted_total := 0
 
 # Ground overlay (lane s3b-chunks): ore deposits and roads, drawn in world px into two retained canvas
@@ -123,7 +122,7 @@ func setup(p_world) -> void:
 ## A gen 2 planet bakes its own biomes once (the landing re-bake) and every chunk material switches to it.
 func _sync_planet() -> void:
 	var t0 := Time.get_ticks_usec()
-	var p = Bake.planet(BV.biome_set(world), BV.pal(world))
+	var p = Bake.planet(world.biome_set())   # home planet: neutral palette (no PlanetParams yet)
 	if p == planet and _base != null:
 		return
 	var was_gen1: bool = planet == null or planet.gen1
@@ -193,7 +192,7 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 		if is_same(_agen.civ_sites, world.gen.civ_sites):   # lane civs: bytes cut with stale settlement sites are dropped
 			_adopt(_task_key.x, _task_key.y, _task_out, _task_bio)
 	if _agen == null:
-		_agen = BV.gen_clone(world)               # world.gen.clone(): a gen 2 world's own generator (contract 12)
+		_agen = world.gen.clone()                 # never get_script().new(seed): that makes gen 1 bytes on a gen 2 world (contract 12)
 	_agen.civ_sites = world.gen.civ_sites   # lane civs: clear settlement land like the sim's WorldGen (same read-only dict, no task running)
 	var x0 := floori((cx - half.x) / CHUNK_PX) - PREFETCH
 	var x1 := floori((cx + half.x) / CHUNK_PX) + PREFETCH
@@ -216,18 +215,18 @@ func _pump_async(cx: float, cy: float, half: Vector2) -> void:
 	_task_key = best
 	var g = _agen
 	var job := func():
-		var r: Array = BV.generate2(g, best.x, best.y)
+		var r: Array = g.generate_chunk2(best.x, best.y) if g.gen_ver >= 2 else [g.generate_chunk(best.x, best.y), PackedByteArray()]
 		_task_out = r[0]
 		_task_bio = r[1]
 	_task = WorkerThreadPool.add_task(job, false, "chunk gen")
 
 ## Hand bytes generated off the main thread to the World: World.adopt_chunk is get_chunk's own caching
 ## step (diffs re-applied, cache cap), so the two can't diverge (tests/test_perf.gd: byte-identical).
-## `bio`: the chunk's biome bytes from generate_chunk2 (empty: gen 1 / before BIO-GEN).
+## `bio`: the chunk's biome bytes from generate_chunk2 (empty on gen 1: adopt_chunk ignores it).
 func _adopt(cx: int, cy: int, c: PackedByteArray, bio := PackedByteArray()) -> void:
 	if world.has_chunk(cx, cy) or c.is_empty():
 		return                                     # the sim generated it meanwhile
-	BV.adopt(world, cx, cy, c, bio)
+	world.adopt_chunk(cx, cy, c, bio)
 	adopted_total += 1
 
 ## Finish a running background task (new world / tests): never leave a task writing into a stale buffer.
@@ -315,7 +314,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y))
 	if planet != null and not planet.gen1:          # the weather follows the biome under the camera (ambient.gd)
-		Ambient.view_biome = BV.biome_at(world, posmod(floori(center_x / Defs.TILE_PX), Defs.WORLD_W),
+		Ambient.view_biome = world.biome(posmod(floori(center_x / Defs.TILE_PX), Defs.WORLD_W),
 				clampi(floori(center_y / Defs.TILE_PX), 0, Defs.WORLD_H - 1))
 	elif Ambient.view_biome != 0:
 		Ambient.view_biome = 0
@@ -421,9 +420,9 @@ func _mat_ids(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
 		var sw := sl[(dy + 1) * 3]
 		var sc := sl[(dy + 1) * 3 + 1]
 		var se := sl[(dy + 1) * 3 + 2]
-		var bw: PackedByteArray = BV.biome_chunk(world, k.x - 1, cy) if sw < 0 else none
-		var bc: PackedByteArray = BV.biome_chunk(world, k.x, cy) if sc < 0 else none
-		var be: PackedByteArray = BV.biome_chunk(world, k.x + 1, cy) if se < 0 else none
+		var bw: PackedByteArray = world.biome_chunk(k.x - 1, cy) if sw < 0 else none
+		var bc: PackedByteArray = world.biome_chunk(k.x, cy) if sc < 0 else none
+		var be: PackedByteArray = world.biome_chunk(k.x + 1, cy) if se < 0 else none
 		var sy0 := 0 if dy == 0 else (n - 1 if dy < 0 else 0)
 		var sy1 := n - 1 if dy == 0 else sy0
 		for sy in range(sy0, sy1 + 1):
@@ -454,7 +453,7 @@ func _chunk_slot(cx: int, cy: int) -> int:
 	var key: int = world.chunk_key(cx, cy)
 	var s = _slot_cache.get(key)
 	if s == null:
-		var b := BV.biome_chunk(world, cx, cy)
+		var b: PackedByteArray = world.biome_chunk(cx, cy)
 		s = int(planet.slot_of[b[0]]) if b.count(b[0]) == b.size() else -1
 		if _slot_cache.size() >= 65536:
 			_slot_cache.clear()
