@@ -623,11 +623,27 @@ func _look_own_tip(priv: bool, crew: bool) -> void:
 		return
 	_goto(Vector2i(int(b.x) + int(b.w) / 2 + 3, int(b.y) + 1))
 	if crew:
+		_rehire_crew()
 		for id in s.colony.cit.crew_ids():
 			main.selection.selected[int(id)] = true
 		main.command.enter()
 	_tip_bid = int(b.id)
 	_tip_crew = crew
+
+## Runs 1-2 (12-09): the three set at setup had left by phase 3 (crew_slots 0, so the household review trims them).
+## This shot is the last job, so give the crew three places and hire one person from each of three families again.
+func _rehire_crew() -> void:
+	var c = s.colony
+	if not c.cit.crew_ids().is_empty():
+		return
+	c.cit.gov.crew_slots = maxi(int(c.cit.gov.crew_slots), 3)
+	var seen := {}
+	for a in c.agents:
+		var h := ViewApi.hid_of(a)
+		if h != 0 and not seen.has(h) and seen.size() < 3:
+			seen[h] = true
+			c.cit.set_job(int(a.id), DC.Job.CREW, 0)
+	print("CITVIEW own tip: crew hired again %s" % [c.cit.crew_ids()])
 
 func _tip_at(bid: int) -> void:
 	var b = s.colony.building(bid)

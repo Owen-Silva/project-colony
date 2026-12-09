@@ -735,7 +735,7 @@ func _tip_head(code: int, line: String) -> void:
 	GameTheme.set_min(tip_chip, Vector2(OwnMarks.CHIP_SIZE))
 	tip_chip.texture = OwnMarks.public_chip() if code < 0 else OwnMarks.family_chip(maxi(code, 0))
 	# on the tooltip's parchment: dark brass / the crest darkened (shots 12-09: the light tones washed out)
-	var col: Color = OwnMarks.PUBLIC_TEXT if code < 0 else (CitArt.color(code).darkened(0.4) if code > 0 else P.STONE[1])
+	var col: Color = OwnMarks.PUBLIC_TEXT if code < 0 else (CitArt.color(code).darkened(0.55) if code > 0 else P.STONE[1])
 	tip_head_label.add_theme_color_override("font_color", col)
 	tip_head_label.text = line
 
