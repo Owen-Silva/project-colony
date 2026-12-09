@@ -124,6 +124,40 @@ func test_citizens_adopt_old_town(t) -> void:
 	var s3 = _load(d3)
 	t.check(s3.state_hash() == s.state_hash(), "adopted world round trip: same hash")
 
+## Lane cit-adopt: a home packed to its last bed, with empty homes in town, splits at adoption. Citizens have a child
+## only with a free bed in their own home, so a packed household never grew again (adopt proof Chill s3: 14 vs 16).
+func test_citizens_adopt_packed_home_splits(t) -> void:
+	var old = _old_town()
+	var homes: Array = []
+	for b in old.colony.buildings:
+		if b.done and DC.is_home(String(b.kind)):
+			homes.append(b)
+	homes.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	var ids: Array = []
+	for a in old.colony.agents:
+		ids.append(int(a.id))
+	ids.sort()
+	var four: Array = ids.slice(0, 4)
+	for a in old.colony.agents:      # a night save: four grown-ups sleep in the first shelter, nobody else has a bed
+		a.sh = int(homes[0].id) if four.has(int(a.id)) else 0
+	var s = _load(_as_old_save(old))
+	var cit = s.colony.cit
+	t.check(cit != null, "adopted")
+	if cit == null:
+		return
+	var h0: int = cit.household_of(four[0])
+	var h2: int = cit.household_of(four[2])
+	t.check(h0 == cit.household_of(four[1]) and h2 == cit.household_of(four[3]) and h0 != h2,
+		"the packed shelter splits in two pairs: %d %d / %d %d" % [h0, cit.household_of(four[1]), h2, cit.household_of(four[3])])
+	t.check(int(cit.card(h0).home) == int(homes[0].id), "the lower pair keeps the shelter")
+	t.check(int(cit.card(h2).home) == int(homes[1].id), "the upper pair moves to the empty shelter: home %d" % int(cit.card(h2).home))
+	var housed := 0
+	for hid in cit.household_ids():
+		var cd: Dictionary = cit.card(hid)
+		if int(cd.home) > 0:
+			housed += int(cd.adults) + int(cd.children) + int(cd.elders)
+	t.check(housed == 12, "still every bed in use before anyone goes homeless: %d housed" % housed)
+
 func test_citizens_adopt_off_marker_stays_off(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)

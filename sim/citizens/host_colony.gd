@@ -116,8 +116,9 @@ static func on_load(p_sim, saved) -> void:
 		new().pre(p_sim).adopt()
 
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
-## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save), then
-## people with no bed yet in ascending id, up to its beds. Everyone left over: each adult or elder their own household;
+## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
+## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children); then
+## people with no bed yet in ascending id, up to all but one bed, then up to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
 ## most DC.ADOPT_CREW_SPARE). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
@@ -137,21 +138,50 @@ func adopt() -> void:
 	var taken := {}
 	var groups: Array = []
 	var home_ids := PackedInt32Array()
-	for pass_sh in [true, false]:
-		for hi in homes.size():
-			var b: Dictionary = homes[hi]
-			var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
-			if pass_sh:
-				groups.append([])
-				home_ids.append(int(b.id))
-			var g: Array = groups[hi]
-			for a in ags:
-				if g.size() >= beds:
-					break
-				if taken.has(int(a.id)) or (pass_sh and int(a.sh) != int(b.id)):
-					continue
+	# 1) the people sleeping in each home, up to its beds
+	for b in homes:
+		var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
+		var g: Array = []
+		for a in ags:
+			if g.size() >= beds:
+				break
+			if not taken.has(int(a.id)) and int(a.sh) == int(b.id):
 				g.append(int(a.id))
 				taken[int(a.id)] = true
+		groups.append(g)
+		home_ids.append(int(b.id))
+	# 2) a home packed to its last bed, with an empty home left in town, splits: the higher-id half of its grown-ups
+	#    (4+ of them) move to the first empty home with a bed to spare. Citizens have a child only with a free bed in
+	#    their own home (families._try_conceive) and never trade up a home they exactly fill (choices), so a packed
+	#    home would never grow again (adopt proof Chill s3: 4 adults in a 4-bed shelter, 3 shelters empty, 14 vs 16).
+	for hi in homes.size():
+		var g: Array = groups[hi]
+		if g.size() < int(Defs.bdef(homes[hi].kind).get("beds", 0)):
+			continue
+		var grown: Array = []
+		for aid in g:
+			if int(c.agent(int(aid)).get("ls", Families.ADULT)) != Families.CHILD:
+				grown.append(int(aid))
+		if grown.size() < 4:
+			continue
+		var k: int = grown.size() / 2
+		for hj in homes.size():
+			if groups[hj].is_empty() and int(Defs.bdef(homes[hj].kind).get("beds", 0)) > k:
+				for aid in grown.slice(grown.size() - k):
+					g.erase(aid)
+					groups[hj].append(aid)
+				break
+	# 3) people with no bed yet (ascending id), up to all but one bed of each home, then 4) up to every bed
+	for spare in [1, 0]:
+		for hi in homes.size():
+			var g: Array = groups[hi]
+			var cap: int = int(Defs.bdef(homes[hi].kind).get("beds", 0)) - spare
+			for a in ags:
+				if g.size() >= cap:
+					break
+				if not taken.has(int(a.id)):
+					g.append(int(a.id))
+					taken[int(a.id)] = true
 	var gi := 0
 	while gi < groups.size():            # an empty home stays public
 		if groups[gi].is_empty():
