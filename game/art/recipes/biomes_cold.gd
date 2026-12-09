@@ -334,7 +334,7 @@ static func _tundra() -> Dictionary:
 		for x in Hub.MAP_W:
 			var n := Px.noise(x, y, 21, 4.0)
 			var n2 := Px.noise(x, y, 22, 3.0)
-			if y < 4 + int(n * 4.0):
+			if y < 4 + int(n * 4.0) or (x < 18 and y < 11 + int(n * 3.0)):
 				Hub.put(m, x, y, "^")
 			elif n < 0.34 or (x > 25 and n < 0.5):
 				Hub.put(m, x, y, "t")
@@ -348,11 +348,11 @@ static func _tundra() -> Dictionary:
 		"^^^^^..ttt",
 		"^^^^...ttt",
 		"....mm..tt",
-		"...mmmm...",
+		"...mmmm.tt",
 		"..mmmm....",
 		"...mm...ii",
-		"..m....iii",
-		"...m..iiii",
+		".......iii",
+		"......iiii",
 		"......iii.",
 		"..........",
 	])
@@ -365,8 +365,8 @@ static func _tundra() -> Dictionary:
 		o.append(Hub.obj("bio/tundra/caribou_graze" if e[2] else "bio/tundra/caribou_stand", e[0], e[1], e[2]))
 		o.append(Hub.obj("shadow/l", e[0], e[1]))
 	# hand-laid view (cols 12..19, rows 14..21)
-	for t in [["bio/tundra/pine1", 18.35, 14.7], ["bio/tundra/pine0", 19.55, 14.95], ["bio/tundra/pine2", 18.9, 15.95],
-			["bio/tundra/pine0", 20.1, 16.6]]:
+	for t in [["bio/tundra/pine1", 18.2, 15.6], ["bio/tundra/pine0", 19.5, 15.4], ["bio/tundra/pine2", 18.95, 16.75],
+			["bio/tundra/pine0", 20.1, 17.6], ["bio/tundra/pine1", 17.3, 14.6]]:
 		o.append(Hub.obj(t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
 	o.append(Hub.obj("bio/tundra/cloudberry", 15.1, 15.85))
 	o.append(Hub.obj("bio/tundra/cloudberry", 13.6, 17.6, true))

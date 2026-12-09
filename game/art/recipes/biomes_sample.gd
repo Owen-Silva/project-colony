@@ -158,8 +158,8 @@ static func temperate() -> Dictionary:
 			var n := Px.noise(x, y, 3, 4.0)
 			if y < 11 + int(n * 4.0) or x < 4 + int(n * 4.0):
 				put(m, x, y, "f")
-	blob(m, 26.0, 25.0, 7.0, 9.0, "s", 5, 0.25)
-	blob(m, 26.5, 25.5, 5.6, 7.6, "~", 6, 0.25)
+	blob(m, 25.0, 23.0, 7.5, 10.0, "s", 5, 0.25)
+	blob(m, 25.5, 23.5, 6.0, 8.4, "~", 6, 0.25)
 	blob(m, 7.0, 31.0, 3.2, 2.2, "r", 7, 0.3)
 	blob(m, 20.0, 10.0, 3.0, 2.0, "r", 8, 0.3, "f")
 	# the hand-laid valley (cols 12..19 = the 2x view)
