@@ -60,7 +60,6 @@ const TOWN_BUILD_GOODS := [[Defs.Res.LOGS, 30], [Defs.Res.STONE, 15], [Defs.Res.
 const GIFT_DEFAULT := 100            # /gift <res> without a count
 const GIFT_MAX := 99999
 const NO_CHARTER := "Citizens town: no charter yet (the families run the town; the charter handover is phase 4)."
-const CHARTER_REFUSED := "The charter can't be signed in a citizens world yet: the families' handover to the economy (firms, wages, money) comes in a later update."
 
 ## Sandbox rules on or off for a running world. On: every tech node researched and the stock topped up.
 ## Off: back to survival rules (what is in storage stays; nothing is re-locked).
