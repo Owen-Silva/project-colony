@@ -1119,13 +1119,369 @@ static func _ds_water(seed: int) -> Image:
 # ----- [ds:end grounds] ----------------------------------------------------------------------------------
 
 # ----- [ds:flora] ----------------------------------------------------------------------------------------
-const DS_F_FOLIAGE := []           # foliage-channel ramp const names this block adds
-const DS_F_FIXED := []             # fixed-channel ramp const names (ore, ...)
-const DS_F_SHARED := []
-const DS_FOLIAGE_VARIANTS := [{}]  # curated foliage looks; [0] = {} = the approved look
+# Creosote + tamarisk shrubs, sandstone boulders, a second copper outcrop, a banded-iron outcrop, a barrel
+# cactus and the date-palm crop. Seeds: seed + 2300 .. 2599.
+const DS_CREOSOTE := [Color("#223236"), Color("#374634"), Color("#56603a"), Color("#7b7f44"), Color("#a8a65f")]
+const DS_BLOOM := [Color("#b98a2e"), Color("#e8c24a"), Color("#f7e7a0")]     # creosote's tiny yellow flowers
+const DS_TAMARISK := [Color("#2a3a40"), Color("#42564f"), Color("#627563"), Color("#8a9a7c"), Color("#b7c09c")]
+const DS_PLUME := [Color("#8a4a5e"), Color("#c0708a"), Color("#e6a3b0")]     # tamarisk's pink flower plumes
+const DS_HEMATITE := [Color("#2b1e2b"), Color("#4f3b4b"), Color("#7d6a7b"), Color("#b8aab6")]   # iron ore bands
 
-static func _ds_build_flora(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+const DS_F_FOLIAGE := ["DS_CREOSOTE", "DS_BLOOM", "DS_TAMARISK", "DS_PLUME"]   # foliage-channel ramps added here
+const DS_F_FIXED := ["DS_HEMATITE"]                                           # fixed-channel ramps (ore)
+const DS_F_SHARED := []
+# Curated foliage looks; [0] = {} = the approved look. Same tone count per ramp, hand-picked, never more
+# saturated than the sample.
+const DS_FOLIAGE_VARIANTS := [{}, {
+	"_name": "after the rains",
+	"CACTUS": [Color("#1c3a3f"), Color("#2a604f"), Color("#3b855a"), Color("#63aa68"), Color("#a6d07f")],
+	"PALM_BARK": [Color("#2e2230"), Color("#4c3640"), Color("#6f5250"), Color("#957563"), Color("#b99b7f")],
+	"DATE": [Color("#5b3326"), Color("#93603a"), Color("#cf8f3a"), Color("#ecc160")],
+	"PALM_LEAF": [Color("#1b3d3c"), Color("#27604b"), Color("#348650"), Color("#5cad56"), Color("#a3d56c")],
+	"DS_CREOSOTE": [Color("#21363a"), Color("#334e3a"), Color("#4e6a40"), Color("#72904c"), Color("#a0b868")],
+	"DS_BLOOM": [Color("#c0922f"), Color("#edc94f"), Color("#f9eba8")],
+	"DS_TAMARISK": [Color("#283c3e"), Color("#3e5a4c"), Color("#5c7a5c"), Color("#84a072"), Color("#b2c890")],
+	"DS_PLUME": [Color("#8e4862"), Color("#c46e90"), Color("#e8a6b8")],
+}, {
+	"_name": "dusty drought",
+	"CACTUS": [Color("#2a3238"), Color("#44534a"), Color("#667556"), Color("#8f9a68"), Color("#bfc08e")],
+	"PALM_BARK": [Color("#3a2a30"), Color("#5e4743"), Color("#887057"), Color("#ae9572"), Color("#cfbb94")],
+	"DATE": [Color("#3a1e26"), Color("#5e2e2c"), Color("#8a4632"), Color("#ad6a45")],
+	"PALM_LEAF": [Color("#26383a"), Color("#3a544a"), Color("#577054"), Color("#7e9264"), Color("#b1b886")],
+	"DS_CREOSOTE": [Color("#2a3032"), Color("#423f34"), Color("#615a3e"), Color("#857c4e"), Color("#aca170")],
+	"DS_BLOOM": [Color("#9c8e78"), Color("#cfc3aa"), Color("#ece4d0")],
+	"DS_TAMARISK": [Color("#30383c"), Color("#4a5250"), Color("#6c7266"), Color("#949684"), Color("#bfbea6")],
+	"DS_PLUME": [Color("#7a5260"), Color("#a6808a"), Color("#cdaab0")],
+}, {
+	"_name": "glaucous palms",
+	"CACTUS": [Color("#1e3444"), Color("#2b5458"), Color("#42766c"), Color("#6a9c84"), Color("#a8c8a8")],
+	"PALM_BARK": [Color("#30242e"), Color("#4f3b40"), Color("#74594f"), Color("#977d68"), Color("#b8a286")],
+	"DATE": [Color("#421a2a"), Color("#742c34"), Color("#a6443a"), Color("#cc6c4c")],
+	"PALM_LEAF": [Color("#1c3646"), Color("#285260"), Color("#3c7470"), Color("#63a08a"), Color("#a2ccb0")],
+	"DS_CREOSOTE": [Color("#20303a"), Color("#33443e"), Color("#4e5e4a"), Color("#707e5c"), Color("#9ca67c")],
+	"DS_BLOOM": [Color("#b48a3a"), Color("#e2c25c"), Color("#f4e6ac")],
+	"DS_TAMARISK": [Color("#283844"), Color("#3e5458"), Color("#5c746e"), Color("#84988a"), Color("#b0c0b0")],
+	"DS_PLUME": [Color("#84506a"), Color("#b87894"), Color("#dea8bc")],
+}]
+
+static func _ds_build_flora(s, seed: int, m: Dictionary) -> void:
+	for v in 2:
+		var t := _ds_creosote(seed + 2300) if v == 0 else _ds_tamarisk(seed + 2320)
+		_a(s, m, "bio/desert/shrub/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(13.0, 4.5, 3.0, 0.0)
+		_a(s, m, "bio/desert/shrub/%d.shadow" % v, sh["img"], sh["origin"])
+	for v in 2:
+		var t := _ds_boulder(v, seed + 2400 + v * 20)
+		_a(s, m, "bio/desert/boulder/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(14.5 if v == 0 else 16.0, 5.0 if v == 0 else 4.5, 3.0, 0.0)
+		_a(s, m, "bio/desert/boulder/%d.shadow" % v, sh["img"], sh["origin"])
+	var cu := _ds_copper(seed + 2440)
+	_a(s, m, "bio/desert/deposit/copper/1", cu["img"], cu["origin"])
+	var csh := Plants._shadow_sprite(16.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/desert/deposit/copper/1.shadow", csh["img"], csh["origin"])
+	var fe := _ds_iron(seed + 2460)
+	_a(s, m, "bio/desert/deposit/iron/0", fe["img"], fe["origin"])
+	var fsh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
+	_a(s, m, "bio/desert/deposit/iron/0.shadow", fsh["img"], fsh["origin"])
+	var yi := _ds_date_young(seed + 2480)
+	_a(s, m, "bio/desert/date/young", yi, Vector2i(16, yi.get_height() - 1))
+	var ri := _ds_date_ripe(seed + 2490)
+	_a(s, m, "bio/desert/date/ripe", ri, Vector2i(16, ri.get_height() - 1))
+	var bc := _ds_barrel(seed + 2500)
+	_a(s, m, "bio/desert/cactus/3", bc["img"], bc["origin"])
+	var bsh := Plants._shadow_sprite(10.0, 3.5, 3.0, 0.0)
+	_a(s, m, "bio/desert/cactus/3.shadow", bsh["img"], bsh["origin"])
+
+## {rgba32: tone index} for one ramp, so a tone can be stepped and stay an exact ramp tone.
+static func _ds_f_index(ramp: Array) -> Dictionary:
+	var d := {}
+	for i in ramp.size():
+		d[(ramp[i] as Color).to_rgba32()] = i
+	return d
+
+## Tone index of the pixel in `idx`'s ramp, or -1 (outside the image, clear, or another colour).
+static func _ds_f_tone(im: Image, x: int, y: int, idx: Dictionary) -> int:
+	if x < 0 or y < 0 or x >= im.get_width() or y >= im.get_height():
+		return -1
+	return int(idx.get(im.get_pixel(x, y).to_rgba32(), -1))
+
+## Paint ore onto host rock only (rock tones 1..4): seams, rims of other parts and the clear stay.
+static func _ds_f_ore(im: Image, x: int, y: int, idx: Dictionary, c: Color) -> void:
+	if _ds_f_tone(im, x, y, idx) >= 1:
+		im.set_pixel(x, y, c)
+
+## A 3x3 ore nodule like _deposit's (lit top-left, deep bottom-right), on host rock only.
+static func _ds_f_nugget(im: Image, x: int, y: int, idx: Dictionary, ore: Array) -> void:
+	_ds_f_ore(im, x + 1, y, idx, ore[3]); _ds_f_ore(im, x + 2, y, idx, ore[2])
+	_ds_f_ore(im, x, y + 1, idx, ore[2]); _ds_f_ore(im, x + 1, y + 1, idx, ore[2]); _ds_f_ore(im, x + 2, y + 1, idx, ore[1])
+	_ds_f_ore(im, x + 1, y + 2, idx, ore[1]); _ds_f_ore(im, x + 2, y + 2, idx, ore[0])
+
+## Creosote: thin dark stems fanning out of a bare root crown, small dark-olive leaf tufts at their tips
+## (airy, with see-through dark gaps), tiny yellow flowers on the lit tufts.
+static func _ds_creosote(sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 33
+	var R := DS_CREOSOTE
+	# Small tufts spaced so the stems show between them: an open vase, wider than tall (not a ball).
+	var tufts := [[-3.0, -24.0, 2.8, 0.5], [3.0, -23.0, 2.8, 0.4], [-8.0, -21.0, 2.8, 0.4], [8.0, -20.0, 2.8, 0.2],
+		[0.0, -19.0, 2.6, 0.3], [-13.0, -16.0, 2.6, 0.2], [13.0, -15.0, 2.6, -0.3], [-6.0, -15.0, 2.6, 0.1],
+		[6.0, -14.5, 2.6, -0.1], [-10.0, -10.0, 2.2, -0.2], [10.0, -9.5, 2.2, -0.5], [0.0, -12.0, 2.2, -0.3]]
+	for i in tufts.size():
+		var t: Array = tufts[i]
+		var x0 := int(cx) + (i % 3) - 1
+		Px.line(c, x0, gy - 1, int(cx) + int(t[0]), gy + int(t[1]) + 1, PALM_BARK[2] if i % 2 == 0 else PALM_BARK[1])
+	for i in tufts.size():
+		var t: Array = tufts[i]
+		var px: float = cx + t[0]
+		var py: float = gy + t[1]
+		var pr: float = t[2]
+		Plants._clump(c, px + 0.5, py + 0.5, pr + 1.0, pr * 0.8 + 1.0, R, 0.0, sd + i, R[1], true, 2.5)
+		Plants._clump(c, px, py, pr, pr * 0.8, R, t[3], sd + i, CLEAR, false, 2.5, 0.08)
+	var idx := _ds_f_index(R)
+	var u := c.get_used_rect()
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			var k := _ds_f_tone(c, x, y, idx)
+			if k < 0:
+				continue
+			if k <= 2 and Px.hash3(x, y, sd + 30) % 17 == 0:
+				c.set_pixel(x, y, R[0])            # see-through gap between the small leaves
+			elif k >= 2 and Px.hash3(x, y, sd + 40) % 23 == 0 and _ds_f_tone(c, x + 1, y, idx) >= 1:
+				var lit := x < int(cx) + 3
+				c.set_pixel(x, y, DS_BLOOM[2] if lit else DS_BLOOM[1])
+				c.set_pixel(x + 1, y, DS_BLOOM[1] if lit else DS_BLOOM[0])
+	return Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+
+const DS_PLUME_A := [".a.", "aab", "abb", "abc", ".c."]
+const DS_PLUME_B := ["a.", "ab", "ab", ".c"]
+
+## Tamarisk (salt cedar): reddish stems under a tall mound of feathery grey-green sprays streaked with
+## fine needles, a ragged hanging fringe, pink flower plumes on top.
+static func _ds_tamarisk(sd: int) -> Dictionary:
+	var c := Px.img(48, 42)
+	var cx := 24.0
+	var gy := 35
+	var R := DS_TAMARISK
+	var ends := [-9, -4, 1, 5, 9]
+	for i in ends.size():
+		Px.line(c, int(cx) + (i % 2), gy - 1, int(cx) + int(ends[i]), gy - 12, PALM_BARK[2] if i < 2 else PALM_BARK[1])
+	var sprays := [[-4.0, -19.0, 4.5, 6.5, 0.3], [4.5, -19.0, 4.5, 6.5, 0.0], [-9.0, -13.0, 4.5, 6.0, -0.3],
+		[9.0, -14.0, 4.5, 6.0, -0.6], [0.0, -12.0, 5.5, 6.0, -0.2]]
+	for i in sprays.size():
+		var p: Array = sprays[i]
+		var px: float = cx + p[0]
+		var py: float = gy + p[1]
+		var rx: float = p[2]
+		var ry: float = p[3]
+		Plants._clump(c, px + 1.0, py + 1.0, rx + 1.0, ry + 1.0, R, 0.0, sd + i, R[1], true, 2.5)
+		Plants._clump(c, px, py, rx, ry, R, p[4], sd + i, CLEAR, false, 2.5, 0.05)
+	var idx := _ds_f_index(R)
+	var u := c.get_used_rect()
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			var k := _ds_f_tone(c, x, y, idx)
+			if k >= 1 and Px.rand01(x, floori((y + Px.hash3(x, 0, sd) % 3) / 3.0), sd + 20) < 0.22:
+				c.set_pixel(x, y, R[k - 1])         # short vertical needle streaks
+			elif k >= 3 and y < gy - 17 and Px.hash3(x, y, sd + 30) % 17 == 0:
+				c.set_pixel(x, y, DS_PLUME[1])      # a few flower specks inside the upper sprays
+	for x in range(u.position.x, u.end.x):          # ragged hanging fringe under the sprays
+		var low := -1
+		for y in range(gy - 1, u.position.y - 1, -1):
+			if _ds_f_tone(c, x, y, idx) >= 0:
+				low = y
+				break
+		if low < 0 or low > gy - 6:
+			continue
+		var n := Px.hash3(x, sd, 9) % 3
+		for j in n:
+			if c.get_pixel(x, low + 1 + j).a < 0.5:
+				c.set_pixel(x, low + 1 + j, R[1] if j == n - 1 else R[2])
+	var pal := {"a": DS_PLUME[2], "b": DS_PLUME[1], "c": DS_PLUME[0]}
+	for pl in [[-6, -28, 0], [-2, -27, 1], [3, -28, 0], [7, -26, 1], [-11, -22, 1], [10, -22, 0]]:
+		var rows: Array = DS_PLUME_A if pl[2] == 0 else DS_PLUME_B
+		Plants._stamp(c, int(cx) + int(pl[0]) - 1, gy + int(pl[1]), rows, pal)
+	return Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+
+## Sandstone boulder (v0 one rounded rock, v1 a rock resting on a flat slab + a chip) with wavy bedding.
+static func _ds_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 32
+	if v == 0:
+		_frock(c, cx, gy, 12.5, 9.5, sd, SANDSTONE)
+	else:
+		_frock(c, cx - 1.0, gy, 13.0, 5.5, sd, SANDSTONE)
+		_frock(c, cx - 3.0, gy - 8.0, 7.0, 5.5, sd + 1, SANDSTONE)
+		_frock(c, cx + 12.0, gy, 3.5, 2.5, sd + 2, SANDSTONE)
+	_ds_f_bedding(c, sd + 5)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Wavy, slightly tilted bedding lines: interior rock pixels on a line step one tone darker (rims and
+## seams untouched), broken up by noise so they never read as stripes.
+static func _ds_f_bedding(c: Image, sd: int) -> void:
+	var idx := _ds_f_index(SANDSTONE)
+	var u := c.get_used_rect()
+	var ph := Px.rand01(sd, 1, 2) * TAU
+	for y in range(maxi(u.position.y + 2, 1), mini(u.end.y - 2, c.get_height() - 1)):
+		for x in range(maxi(u.position.x, 1), mini(u.end.x, c.get_width() - 1)):
+			var k := _ds_f_tone(c, x, y, idx)
+			if k < 2:
+				continue
+			if _ds_f_tone(c, x, y - 1, idx) < 0 or _ds_f_tone(c, x, y + 1, idx) < 0 \
+					or _ds_f_tone(c, x - 1, y, idx) < 0 or _ds_f_tone(c, x + 1, y, idx) < 0:
+				continue
+			var w := y + x * 0.18 + 1.1 * sin(x * 0.4 + ph)
+			if posmod(floori(w), 4) == 0 and Px.noise(x, y, sd, 5.0) > 0.3:
+				c.set_pixel(x, y, SANDSTONE[k - 1])
+
+## Copper outcrop #2: a low sandstone ledge with a beaded malachite vein running down it, nodules on the
+## vein, loose green ore chips at its foot.
+static func _ds_copper(sd: int) -> Dictionary:
+	var c := Px.img(44, 34)
+	var cx := 22.0
+	var gy := 28
+	_frock(c, cx + 7.0, gy, 8.5, 6.5, sd + 1, SANDSTONE)
+	_frock(c, cx - 5.0, gy, 11.0, 7.5, sd, SANDSTONE)
+	_frock(c, cx + 14.0, gy, 3.5, 2.5, sd + 2, SANDSTONE)
+	var idx := _ds_f_index(SANDSTONE)
+	var a := Vector2(cx - 13.0, gy - 9.0)
+	var b := Vector2(cx + 11.0, gy - 4.0)
+	var ph := Px.rand01(sd, 3, 4) * TAU
+	for i in 33:
+		var t := float(i) / 32.0
+		var p := a.lerp(b, t) + Vector2(0.0, sin(t * 7.0 + ph) * 1.2)
+		_ds_f_ore(c, roundi(p.x), roundi(p.y), idx, MALACHITE[2])
+		_ds_f_ore(c, roundi(p.x), roundi(p.y) + 1, idx, MALACHITE[1])
+	for t in [0.1, 0.36, 0.62, 0.88]:
+		var p := a.lerp(b, t) + Vector2(0.0, sin(t * 7.0 + ph) * 1.2)
+		_ds_f_nugget(c, roundi(p.x) - 1, roundi(p.y) - 1, idx, MALACHITE)
+	var g := a.lerp(b, 0.1) + Vector2(0.0, sin(0.7 + ph) * 1.2)
+	Px.tint(c, roundi(g.x), roundi(g.y) - 1, P.WHITE)
+	for q in [[-17, -2], [18, -2]]:
+		var qx := int(cx) + int(q[0])
+		var qy := gy + int(q[1])
+		Px.put(c, qx, qy, MALACHITE[2]); Px.put(c, qx + 1, qy, MALACHITE[1])
+		Px.put(c, qx, qy + 1, MALACHITE[1]); Px.put(c, qx + 1, qy + 1, MALACHITE[0])
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Iron outcrop: banded ironstone, tilted grey-black hematite bands through red sandstone (each band
+## keeps the facet shading one step down the ore ramp), kidney-ore nodules, a metal glint.
+static func _ds_iron(sd: int) -> Dictionary:
+	var c := Px.img(44, 34)
+	var cx := 22.0
+	var gy := 28
+	_frock(c, cx + 8.0, gy, 6.0, 5.0, sd + 1, SANDSTONE)
+	_frock(c, cx - 2.0, gy, 9.0, 10.0, sd, SANDSTONE)
+	_frock(c, cx - 11.0, gy, 4.5, 4.0, sd + 2, SANDSTONE)
+	var idx := _ds_f_index(SANDSTONE)
+	var u := c.get_used_rect()
+	var ph := Px.rand01(sd, 5, 6) * TAU
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			var k := _ds_f_tone(c, x, y, idx)
+			if k < 1:
+				continue
+			var w := y - x * 0.3 + 0.7 * sin(x * 0.28 + ph)
+			if posmod(floori(w), 5) < 2:
+				c.set_pixel(x, y, DS_HEMATITE[k - 1])
+	for sp in [[-6, -14], [-1, -9], [6, -6], [-10, -5]]:
+		_ds_f_nugget(c, int(cx) + int(sp[0]), gy + int(sp[1]), idx, DS_HEMATITE)
+	Px.tint(c, int(cx) - 5, gy - 14, P.WHITE)
+	Px.tint(c, int(cx) + 7, gy - 6, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+# Date-palm crop stamps, 7 px wide in an 8 px slot (H/L/M/S fronds lit -> shade, B/b/k bark, o/r/e dates).
+const DS_PUP_L := ["...H...", ".H.L.M.", "H.LLM.S", ".LLLMS.", "..LBS..", "..bBk.."]
+const DS_PUP_S := [".H.M.", "H.LMS", ".LLM.", ".bBk."]
+const DS_DPALM := ["..H.M..", ".HLHMM.", "HL.LM.S", "L.oBkrS", ".orBkeD", "..eBk..", "...bk..", "...Bk..",
+	"...bk..", "..bBkk."]
+
+static func _ds_date_pal() -> Dictionary:
+	return {"H": PALM_LEAF[4], "L": PALM_LEAF[3], "M": PALM_LEAF[2], "S": PALM_LEAF[1], "B": PALM_BARK[3],
+		"b": PALM_BARK[2], "k": PALM_BARK[1], "o": DATE[3], "r": DATE[2], "e": DATE[1], "D": DATE[0]}
+
+## Date offshoots: crop/young's footprint (32x34, 4 rows x 5 plants at 8 px pitch, k % 4 hash so it tiles).
+static func _ds_date_young(sd: int) -> Image:
+	var im := Px.img(32, 34)
+	var pal := _ds_date_pal()
+	for row in 4:
+		var by := 9 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var big := Px.hash3(sd, row, k % 4) % 3 != 0
+			var rows: Array = DS_PUP_L if big else DS_PUP_S
+			var sw: int = (rows[0] as String).length()
+			Plants._stamp(im, off + k * 8 - 4 + ((7 - sw) >> 1), by - rows.size(), rows, pal)
+	Plants._outline(im)
+	return im
+
+## Fruiting date palms: crop/ripe's footprint (32x38), trunks one row shorter on half the hashes.
+static func _ds_date_ripe(sd: int) -> Image:
+	var im := Px.img(32, 38)
+	var pal := _ds_date_pal()
+	for row in 4:
+		var by := 13 + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var rows: Array = DS_DPALM.duplicate()
+			if Px.hash3(sd, row, k % 4) % 2 == 0:
+				rows.remove_at(6)
+			Plants._stamp(im, off + k * 8 - 4, by - rows.size(), rows, pal)
+	Plants._outline(im)
+	return im
+
+## Barrel cactus pair: squat ribbed globes (ribs as meridians, so they bunch toward the rim), pale spines
+## on the rib crests, a ring of small yellow flowers on the big one's crown.
+static func _ds_barrel(sd: int) -> Dictionary:
+	var c := Px.img(32, 30)
+	var gy := 26
+	var L := Px.img(32, 30)
+	_ds_f_globe(L, 21.5 + float(Px.hash3(sd, 2, 3) % 2), gy, 4.5, 5.5, 3.0)
+	Ch._layer_on(c, L, CACTUS[0])
+	L = Px.img(32, 30)
+	_ds_f_globe(L, 14.0, gy, 7.0, 8.5, 4.0)
+	Ch._layer_on(c, L, CACTUS[0])
+	# Crown of small yellow flowers, sitting on the big globe's top row (y 9).
+	Plants._stamp(c, 11, 7, ["..a.b..", ".aabbc.", "..bcc.."], {"a": DS_BLOOM[2], "b": DS_BLOOM[1], "c": DS_BLOOM[0]})
+	return Plants._finish(c, Vector2i(16, gy), 0)
+
+## One ribbed globe: ribs are meridians (`nr` across the visible half) so they bunch toward the rim; a
+## groove steps one tone down, lit crests one up, pale spines on every crest every third row.
+static func _ds_f_globe(L: Image, cx: float, gy: int, rx: float, ry: float, nr: float) -> void:
+	var l := Px.LIGHT.normalized()
+	var cy := gy - ry
+	for y in range(floori(cy - ry) - 1, gy):
+		var ny := (y + 0.5 - cy) / ry
+		var half := sqrt(maxf(1.0 - ny * ny, 0.0)) * rx
+		if half < 0.5:
+			continue
+		for x in range(floori(cx - rx) - 1, ceili(cx + rx) + 1):
+			var nx := (x + 0.5 - cx) / rx
+			var r2 := nx * nx + ny * ny
+			if r2 > 1.0:
+				continue
+			var n := Vector3(nx, ny, sqrt(1.0 - r2) + 0.3).normalized()
+			var s := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999)
+			var i := 1 + int(s * 4.0)
+			var lon := _ds_f_lon(x + 0.5 - cx, half, nr)
+			var d := absf(lon - roundf(lon))             # 0 in a groove, 0.5 on a crest
+			if d < 0.14:
+				i -= 1                                  # rib groove
+			elif d > 0.38 and nx < 0.1:
+				i += 1                                  # lit rib crest
+			if gy - (y + 0.5) < 1.5:
+				i -= 1                                  # contact shade
+			var col: Color = CACTUS[clampi(i, 0, 4)]
+			var l0 := _ds_f_lon(x - cx, half, nr)
+			var l1 := _ds_f_lon(x + 1.0 - cx, half, nr)
+			var crest := floori(l1 - 0.5)
+			if crest != floori(l0 - 0.5) and posmod(y + crest, 3) == 0 and ny > -0.8:
+				col = P.CANVAS[2] if nx < 0.2 else P.CANVAS[1]   # spine on the rib crest
+			Px.put(L, x, y, col)
+
+static func _ds_f_lon(dx: float, half: float, nr: float) -> float:
+	return asin(clampf(dx / half, -1.0, 1.0)) / PI * nr
 # ----- [ds:end flora] ------------------------------------------------------------------------------------
 
 # ----- [ds:fauna] ----------------------------------------------------------------------------------------
