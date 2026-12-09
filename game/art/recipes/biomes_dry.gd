@@ -1528,16 +1528,27 @@ static func _bl_ph(x: int, y: int, seed: int) -> float:
 static func _bl_clay(seed: int) -> Image:
 	var r := BL_CLAY
 	var im := _cracked(seed, r, 5, 0.45)
-	# break the net up (a fine, broken crack net): drop ~40% of the crack runs and their lit lips, back to
-	# the plate tone _cracked laid there (r[2], or r[3] where its seed + 7 noise >= 0.72)
+	# one plate tone: the big lit plates (r[3] where _cracked's seed + 7 noise >= 0.72) read as one blob
+	# repeated every tile, so fold them back to r[2]; crack lips (r[3] under a crack) stay
+	for y in N:
+		for x in N:
+			if im.get_pixel(x, y) == r[3] and im.get_pixel(x, posmod(y - 1, N)) != r[1] \
+					and Px.noise(x, y, seed + 7, 16.0, N) >= 0.72:
+				im.set_pixel(x, y, r[2])
+	# break the net up (a fine, broken crack net): drop ~40% of the crack runs and their lit lips
 	for y in N:
 		for x in N:
 			if im.get_pixel(x, y) != r[1] or Px.noise(x, y, seed + 13, 8.0, N) >= 0.42:
 				continue
-			im.set_pixel(x, y, r[2] if Px.noise(x, y, seed + 7, 16.0, N) < 0.72 else r[3])
+			im.set_pixel(x, y, r[2])
 			var yb := posmod(y + 1, N)
-			if im.get_pixel(x, yb) == r[3] and Px.noise(x, yb, seed + 7, 16.0, N) < 0.72:
+			if im.get_pixel(x, yb) == r[3]:
 				im.set_pixel(x, yb, r[2])
+	# a fine dithered mottle (small cells, so nothing big repeats tile to tile)
+	for y in N:
+		for x in N:
+			if im.get_pixel(x, y) == r[2] and (x + y) % 2 == 0 and Px.noise(x, y, seed + 20, 6.0, N) > 0.7:
+				im.set_pixel(x, y, r[3])
 	for y in N:
 		for x in N:
 			var c := im.get_pixel(x, y)
@@ -1645,17 +1656,22 @@ static func _bl_water(seed: int) -> Image:
 	var w := BL_RIVER
 	var im := Px.img(N, N)
 	for y in N:
-		for x in N:                                        # deep patches drawn out along the flow (y x2)
-			im.set_pixel(x, y, w[1] if Px.noise(x, y * 2, seed, 16.0, N) < 0.27 else w[2])
+		for x in N:                                        # long, low deep lanes along the flow (y x3)
+			var n := Px.noise(x, y * 3, seed, 32.0, N)
+			var deep := n < 0.36 or (n < 0.43 and (x + y) % 2 == 0)
+			im.set_pixel(x, y, w[1] if deep else w[2])
+	# ripple dashes: thin lit lines along the flow (no shadow under them, so they read as water, not sticks)
 	var streak := func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 5 + h % 6
+		var ln := 4 + h % 8
 		for i in ln:
-			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
-			Terrain._wput(m, x + i + 2, y + 1, w[1])
-	Terrain._scatter(im, seed, 10, 0.8, streak)
+			Terrain._wput(m, x + i, y, w[3])
+		if h % 3 == 0:                                 # a paired shorter dash behind
+			for i in ln / 2:
+				Terrain._wput(m, x + i + 3, y + 2, w[3])
+	Terrain._scatter(im, seed, 8, 0.75, streak)
 	var sheen := func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3])
-	Terrain._scatter(im, seed + 1, 16, 0.3, sheen)
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x + 2, y, w[3])
+	Terrain._scatter(im, seed + 1, 13, 0.4, sheen)
 	return im
 
 ## Dry flash-flood wash: a pale sand channel with flow streaks running across, rounded cobbles of caprock
@@ -1813,20 +1829,30 @@ static func _badlands() -> Dictionary:
 		"w": ["badlands_wash", 2.0, 3.0, 2.0, BL_CREAM[1]],
 	}
 	var m := Hub.grid(".")
-	# the mesa: a caprock plateau across the top, its stepped south rim crossing the 2x view
+	# the mesa: a caprock plateau along the top, and a stepped promontory running south into the 2x view
 	for x in Hub.MAP_W:
-		var rim := 10 + int(Px.noise(x, 0, 71, 4.0) * 4.0)
+		var rim := 5 + int(Px.noise(x, 0, 71, 4.0) * 4.0)
 		for y in rim + 1:
 			Hub.put(m, x, y, "M")
-	Hub.stamp(m, 11, 11, [
-		"MMMMMMMMMM",
-		"MMMMMMMMMM",
-		"MMMMMMMMMM",
-		" .MMMMMMM ",
-		"  ..MMMM. ",
+	Hub.stamp(m, 8, 6, [
+		"MMMMMMMMMMMMMMMM",
+		"MMMMMMMMMMMMMMMM",
+		" MMMMMMMMMMMMMMM",
+		" MMMMMMMMMMMMMM ",
+		"  MMMMMMMMMMMMM ",
+		"   MMMMMMMMMMMM ",
+		"   MMMMMMMMMMM  ",
+		"    MMMMMMMMMM  ",
+		"    .MMMMMMM.   ",
+		"     ..MMMM.    ",
 	])
-	# a butte to the south-west
-	Hub.blob(m, 5.0, 26.3, 2.4, 1.6, "M", 72, 0.25)
+	# a stepped butte to the south-west
+	Hub.stamp(m, 3, 24, [
+		" MMMM  ",
+		"MMMMMM ",
+		"MMMMMMM",
+		" MMMMM.",
+	])
 	# scree aprons under every cliff face
 	for y in range(1, Hub.MAP_H):
 		for x in Hub.MAP_W:
@@ -1838,7 +1864,7 @@ static func _badlands() -> Dictionary:
 					Hub.put(m, x, y + 1, "t")
 	# juniper scrub
 	for sb in [[4.5, 21.5, 3.2, 2.0], [18.2, 21.8, 1.8, 1.0], [27.0, 15.5, 2.6, 1.4], [15.0, 25.8, 3.0, 1.5],
-			[24.0, 34.0, 3.5, 1.4], [8.5, 15.2, 2.2, 1.2]]:
+			[24.0, 34.0, 3.5, 1.4], [8.5, 15.2, 2.2, 1.2], [3.2, 11.4, 2.6, 1.3], [27.6, 10.6, 2.4, 1.2]]:
 		Hub.blob(m, sb[0], sb[1], sb[2], sb[3], "s", 75 + int(sb[0]), 0.35, ".t")
 	# the hoodoo ridge: a spine of scree between the wash and the river
 	for i in 6:
@@ -1893,10 +1919,13 @@ static func _badlands() -> Dictionary:
 		o.append(Hub.obj(b + "hoodoo/%d" % (i % 2), 21.6 + i * 1.5, 25.0 - i * 0.5, i % 3 == 1))
 	o.append(Hub.obj(b + "deposit/coal/0", 6.2, 28.4))       # a coal seam at the butte's foot
 	o.append(Hub.obj(b + "deposit/iron/0", 25.5, 15.2))
+	o.append(Hub.obj(b + "deposit/copper/1", 24.0, 24.9))    # every sprite placed at least once by hand
+	o.append(Hub.obj(b + "yucca/1", 2.4, 16.2, false, true))
+	o.append(Hub.obj(b + "yucca/0", 6.8, 13.6, true, true))
 	for i in 6:                                             # a bean patch on the river terrace
-		o.append(Hub.obj(b + ("beans/ripe" if i % 3 == 2 else "beans/young"), 9.6 + (i % 3) * 0.9, 25.7 + (i / 3) * 0.8))
+		o.append(Hub.obj(b + ("beans/ripe" if i % 3 == 2 else "beans/young"), 10.8 + (i % 3) * 0.9, 25.7 + (i / 3) * 0.8))
 	o.append(Hub.obj(b + "flood", 3.0, _bl_wash_y(3) + 0.5))  # a flash flood coming down the wash
-	for pn in [[8.4, 23.2, "graze", false], [9.9, 23.9, "walk", true], [7.2, 24.0, "idle", false], [24.8, 32.6, "graze", true]]:
+	for pn in [[8.4, 23.2, "graze", false], [9.9, 23.9, "walk", true], [6.0, 22.9, "idle", false], [24.8, 32.6, "graze", true]]:
 		o.append(Hub.obj(b + "pronghorn/" + pn[2], pn[0], pn[1], pn[3]))
 		o.append(Hub.obj("shadow/m", pn[0], pn[1]))
 	for cy in [[21.0, 27.0, "walk", false], [28.2, 17.6, "idle", true]]:
