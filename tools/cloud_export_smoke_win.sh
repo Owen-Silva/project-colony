@@ -2,7 +2,8 @@
 # Windows export + smoke on cloud (cloudtest --os windows, Git Bash): installs Godot 4.7.2 win64 + export templates,
 # exports the "Windows Desktop" preset to build/ProjectColony.exe, then runs THAT exe three ways:
 #   1. headless, title screen, --quit-after 1500 frames
-#   2. headless, --no-title --seed=424242 (starts a new world straight away), --quit-after 4000 frames
+#   2. headless, --no-title --seed=424242 (starts a new world straight away), --quit-after 4000 frames, first song
+#      5 s in (--music-first=5) so a song is always playing at quit (the v0.1.5 "resources still in use" leak)
 #   3. windowed (runner desktop; GL compat, ANGLE fallback), --no-title --seed=424242, 40 s timebox
 # Greps every log for SCRIPT ERROR / ERROR: / crash / missing-resource lines and prints "SMOKE OK" or "SMOKE BAD".
 # cloudtest --committed --os windows --timeout 30 --artifacts "build/**" -- "bash tools/cloud_export_smoke_win.sh"
@@ -54,7 +55,7 @@ check title build/smoke_title.log $E
 [ "$E" = "0" ] || BAD=1
 
 S=$(date +%s)
-timeout 240 run/ProjectColony.exe --headless --no-title --seed=424242 --quit-after 4000 --log-file "$PWD/build/smoke_world.log" >build/smoke_world.out 2>&1
+timeout 240 run/ProjectColony.exe --headless --no-title --seed=424242 --quit-after 4000 --music-first=5 --log-file "$PWD/build/smoke_world.log" >build/smoke_world.out 2>&1
 E=$?; echo "new-world headless run took $(( $(date +%s) - S )) s"
 cat build/smoke_world.out >>build/smoke_world.log
 check world build/smoke_world.log $E

@@ -12,6 +12,7 @@ extends Node
 
 const Scheduler = preload("res://game/audio/music_scheduler.gd")
 const Settings = preload("res://ui/settings.gd")
+const AudioExit = preload("res://game/audio/audio_exit.gd")
 
 const SONGS := [
 	"res://game/audio/music/solace.ogg",
@@ -62,6 +63,14 @@ func _ready() -> void:
 		add_child(_timer)
 		_timer.start()
 	_last_us = Time.get_ticks_usec()
+
+## Quit (or leaving the tree): stop the song and wait for the audio thread to drop it, so the song's .ogg is not
+## "still in use at exit" (game/audio/audio_exit.gd). No wait when no song is playing.
+func _exit_tree() -> void:
+	if _tween != null:
+		_tween.kill()
+		_tween = null
+	AudioExit.stop_and_flush([player])
 
 func _on_timer() -> void:
 	var now := Time.get_ticks_usec()
