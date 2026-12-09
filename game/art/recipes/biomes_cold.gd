@@ -3598,18 +3598,25 @@ static func _st_feather_ground(sd: int) -> Image:
 	var im := Px.img(64, 64)
 	for y in 64:
 		for x in 64:
-			var t := 1 + _st_level(x, y, sd, [0.36, 0.7], 11.0)
+			# Soft tones: a straw-silver base, low patches only dithered darker, high patches and the
+			# wind-sheen streaks dithered lighter (no hard camouflage blotches under the tufts).
+			var lv := _st_level(x, y, sd, [0.34, 0.72], 11.0)
 			var w := Px.noise(x * 0.5, y * 1.5, sd + 5, 6.0, 32)
-			if w > 0.68 or (w > 0.6 and Px.bayer(x, y) < 0.5):
-				t = mini(t + 1, 3)
-			elif w < 0.22:
-				t = maxi(t - 1, 1)
+			var bz := Px.bayer(x, y)
+			var t := 2
+			if w > 0.68 or (w > 0.58 and bz < 0.5):
+				t = 3
+			elif lv == 2 and bz < 0.375:
+				t = 3
+			elif lv == 0 and bz < 0.25:
+				t = 1
 			im.set_pixel(x, y, f[t])
 	for p: Array in _st_pts(sd + 11, 4, 0.75):
 		var x: int = p[0]
 		var y: int = p[1]
 		var h: int = p[2]
-		Terrain._wput(im, x, y + 1, f[1])
+		if h % 2 == 0:
+			Terrain._wput(im, x, y + 1, f[1])
 		Terrain._wput(im, x, y, f[3] if h % 3 else f[2])
 		if h % 4 == 0:
 			Terrain._wput(im, x + 1, y - 1, f[3])
@@ -3711,46 +3718,55 @@ static func _st_loess_ground(sd: int) -> Image:
 		Terrain._wput(im, x - 1, y - 1, g[2])
 	return im
 
-## Salt pan: periodic Voronoi crust plates (16 px cells), cracks, a shaded lower-right rim and a lit
-## upper-left lip per plate, damp grey hollows, white glints on the dry crust.
+## Salt pan: a flat white crust of small periodic Voronoi plates (8 px cells, some merged) split by
+## hairline pale ridges with a white crest, faint damp dither, white glints. No bevel shading.
 static func _st_salt_ground(sd: int) -> Image:
 	var c := STEPPE_SALT
 	var im := Px.img(64, 64)
 	var cells: Array = []
-	for j in 4:
-		for i in 4:
+	for j in 8:
+		for i in 8:
 			var h := Px.hash3(i, j, sd)
-			cells.append(Vector2(i * 16 + 3 + h % 10, j * 16 + 3 + (h >> 8) % 10))
+			cells.append(Vector2(i * 8 + 1.5 + h % 6, j * 8 + 1.5 + (h >> 8) % 6))
+	# Pass 1: hairline ridges between small crust plates (some plate pairs merge: no ridge), wrapped.
+	var ridge := PackedByteArray()
+	ridge.resize(4096)
 	for y in 64:
 		for x in 64:
 			var q := Vector2(x + 0.5, y + 0.5)
 			var d1 := 1e9
 			var d2 := 1e9
-			var near := Vector2.ZERO
+			var id1 := 0
+			var id2 := 0
 			for oy in range(-1, 2):
 				for ox in range(-1, 2):
-					var gx := (x >> 4) + ox
-					var gy := (y >> 4) + oy
-					var sp: Vector2 = cells[posmod(gy, 4) * 4 + posmod(gx, 4)]
-					sp += Vector2((gx - posmod(gx, 4)) * 16, (gy - posmod(gy, 4)) * 16)
+					var gx := (x >> 3) + ox
+					var gy := (y >> 3) + oy
+					var id := posmod(gy, 8) * 8 + posmod(gx, 8)
+					var sp: Vector2 = cells[id]
+					sp += Vector2((gx - posmod(gx, 8)) * 8, (gy - posmod(gy, 8)) * 8)
 					var d := sp.distance_to(q)
 					if d < d1:
 						d2 = d1
+						id2 = id1
 						d1 = d
-						near = sp
+						id1 = id
 					elif d < d2:
 						d2 = d
-			var e := (d2 - d1) * 0.5
-			var damp := _st_level(x, y, sd + 3, [0.3], 14.0) == 0
-			var lower := (q.x - near.x) + (q.y - near.y) > 0.0
-			var col: Color = c[2] if damp else c[3]
-			if e < 0.6:
-				col = c[0] if damp else c[1]
-			elif e < 1.7 and lower:
-				col = c[1] if damp else c[2]
-			elif e < 1.5 and not damp and Px.bayer(x, y) < 0.5:
+						id2 = id
+			if d2 - d1 < 1.0 and Px.hash3(mini(id1, id2), maxi(id1, id2), sd + 5) % 4 != 0:
+				ridge[y * 64 + x] = 1
+	# Pass 2: flat white crust, faint grey damp dither, pale ridges with a white lit crest up-left.
+	for y in 64:
+		for x in 64:
+			var col: Color = c[3]
+			if ridge[y * 64 + x]:
+				col = c[2]
+			elif ridge[posmod(y + 1, 64) * 64 + posmod(x + 1, 64)]:
 				col = P.WHITE
-			elif not damp and Px.rand01(x, y, sd + 9) < 0.02:
+			elif _st_level(x, y, sd + 3, [0.28], 14.0) == 0 and Px.bayer(x, y) < 0.25:
+				col = c[2]
+			elif Px.rand01(x, y, sd + 9) < 0.03:
 				col = P.WHITE
 			im.set_pixel(x, y, col)
 	return im
@@ -3858,50 +3874,75 @@ static func _st_river_ground(sd: int) -> Image:
 
 ## A feather-grass awn: thin dark stalk from p0 widening into a silky plume (width w) along the
 ## quadratic curve p0-p1-p2, lit along its upper edge.
-static func _st_plume(c: Image, p0: Vector2, p1: Vector2, p2: Vector2, w: float, f: Array) -> void:
-	for k in 49:
-		var t := k / 48.0
+## One Stipa plume on a quadratic curve p0 -> p1 -> p2: a hair-thin culm (stem colour), then a long silky
+## awn that swells and tapers, silver-white along the spine with ragged straw fuzz either side (no ink).
+static func _st_plume(c: Image, p0: Vector2, p1: Vector2, p2: Vector2, w: float, f: Array, stem: Color) -> void:
+	for k in 73:
+		var t := k / 72.0
 		var a := p0.lerp(p1, t)
 		var b := p1.lerp(p2, t)
 		var p := a.lerp(b, t)
+		if t < 0.32:
+			_st_px(c, p, stem)
+			continue
 		var d := (b - a).normalized()
 		var n := Vector2(d.y, -d.x)
 		if n.y > 0.0:
 			n = -n
-		var hw := 0.0 if t < 0.3 else w * 0.5 * sin(PI * pow(clampf((t - 0.3) / 0.7, 0.0, 1.0), 0.7))
-		if hw < 0.5:
-			_st_px(c, p, f[1] if t < 0.3 else f[3])
-			continue
-		var o := -hw
+		var hw := w * 0.5 * sin(PI * pow(clampf((t - 0.32) / 0.68, 0.0, 1.0), 0.65))
+		_st_px(c, p, f[4] if t > 0.4 else f[3])
+		var o := 0.5
 		while o <= hw + 0.01:
-			_st_px(c, p + n * o, f[2] if o < -hw * 0.35 else (f[4] if o > hw * 0.35 else f[3]))
+			var rag := o > hw - 0.6 and (k + roundi(o * 2.0)) % 3 == 0
+			if not rag:
+				_st_px(c, p + n * o, f[4] if o < hw * 0.6 else f[3])
+				_st_px(c, p - n * o, f[3])
 			o += 0.5
 
-## Feather-grass tussock (Stipa): dense dark leaf base, silky plumes arching up and streaming east.
+## Feather-grass tussock (Stipa): a small wiry grey-green leaf base (the only inked part) under long
+## silver-straw plumes that arch up and stream east. The plumes carry no ink outline, only a thin olive
+## shade line on their underside, so a field of them reads as silk, not as dark hooks.
 static func _st_feather(sd: int, v: int) -> Dictionary:
 	var g := STEPPE_GRASS
 	var f := STEPPE_FEATHER
-	var c := Px.img(44, 34)
-	var fx := 13
+	var c := Px.img(46, 34)
+	var pl := Px.img(46, 34)
+	var fx := 12
 	var gy := 29
-	var tw: float = [6.0, 5.0, 7.0][v]
+	var tw: float = [3.5, 3.0, 4.5][v]
 	var r := Px.rng(sd, v)
-	Px.shaded_ellipse(c, fx, gy - 2, tw, 3.0, g, 0, 3)
-	for i in 9:
-		var bx := fx - tw + 1.0 + i * (tw * 2.0 - 2.0) / 8.0
-		var top := gy - 6 - r.randi_range(1, 4)
-		var tip := Vector2(bx + (bx - fx) * 0.4, top)
-		Chars._seg(c, Vector2(bx, gy - 3), tip, g[2] if i % 2 else g[1])
-		_st_px(c, tip, g[3])
+	Px.shaded_ellipse(c, fx, gy - 1, tw, 1.6, g, 2, 3)
+	for i in 6:
+		var bx := fx - tw + 0.5 + i * (tw * 2.0 - 1.0) / 5.0
+		var tip := Vector2(bx + (bx - fx) * 0.5, gy - 5 - r.randi_range(0, 3))
+		Chars._seg(c, Vector2(bx, gy - 2), tip, g[3] if i % 2 else g[2])
+		_st_px(c, tip, f[3])
 	var n: int = [3, 2, 4][v]
 	for i in n:
-		var x0 := fx - 3 + i * 2 + r.randi_range(-1, 1)
-		var p0 := Vector2(x0, gy - 6)
-		var p1 := Vector2(x0 + 2 + i, gy - 22 + i * 2 + r.randi_range(-1, 1))
-		var p2 := Vector2(x0 + 13 + i + r.randi_range(0, 3), gy - 13 + i * 2)
-		_st_plume(c, p0, p1, p2, 2.6, f)
-	var t := Plants._finish(c, Vector2i(fx, gy), Plants.SWAY_M)
-	t["sh"] = [tw + 1.0, 2.0, 1.0, 0.0]
+		var x0 := fx - 2 + i * 1.5 + r.randi_range(-1, 1)
+		var lift := r.randi_range(-1, 2)
+		var p0 := Vector2(x0, gy - 4)
+		var p1 := Vector2(x0 + 3 + i, gy - 23 + i * 2 - lift)
+		var p2 := Vector2(x0 + 18 + i + r.randi_range(0, 4), gy - 17 + i * 2 - lift + r.randi_range(-1, 1))
+		_st_plume(pl, p0, p1, p2, 3.2, f, g[2] if i % 2 else f[1])
+	# Plants._finish on the whole tuft (same crop and origin), but ink only the leaf base.
+	var full := c.duplicate() as Image
+	full.blend_rect(pl, Rect2i(0, 0, 46, 34), Vector2i.ZERO)
+	var u := full.get_used_rect()
+	var m := 1 + Plants.SWAY_M
+	var im := Px.img(u.size.x + m * 2, u.size.y + 2)
+	im.blit_rect(c, u, Vector2i(m, 1))
+	Plants._outline(im)
+	im.blend_rect(pl, u, Vector2i(m, 1))
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			if pl.get_pixel(x, y).a < 0.5 or y + 1 >= 34 or pl.get_pixel(x, y + 1).a > 0.5:
+				continue
+			var q := Vector2i(x - u.position.x + m, y - u.position.y + 2)
+			if im.get_pixelv(q).a < 0.5 and (x + y) % 4 != 0:
+				im.set_pixelv(q, f[1])
+	var t := {"img": im, "origin": Vector2i(fx, gy) - u.position + Vector2i(m, 1)}
+	t["sh"] = [tw + 1.0, 1.5, 1.0, 0.0]
 	return t
 
 ## Wormwood / sagebrush: a low silver-grey shrub of small feathery lobes with tiny flower spikes.
@@ -4290,15 +4331,30 @@ static func _steppe_panel() -> Dictionary:
 	objs.append(Hub.obj(b + "iron/2", 10.4, 4.3))
 	objs.append(Hub.obj(b + "coal/0", 28.3, 31.2))
 	objs.append(Hub.obj(b + "coal/1", 9.4, 3.8))
-	# Feather-grass tufts on the open sward (never flipped: the wind blows east), wormwood on short
-	# grass and loess.
+	# Feather-grass tufts in drifts on the open sward (about 0.3 a tile, denser and sparser by a slow
+	# noise; never flipped: the wind blows east); wormwood in loose clumps on short grass and loess.
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
-			if Hub.at(m, x, y) != "." or Px.rand01(x, y, 10120) > 0.55:
+			if Hub.at(m, x, y) != ".":
+				continue
+			var dens := Px.noise(x, y, 10122, 4.0)
+			if Px.rand01(x, y, 10120) > clampf(0.3 + (dens - 0.5) * 1.3, 0.0, 0.7):
 				continue
 			var h := Px.hash3(x, y, 10121)
-			objs.append([b + "feather%d" % (h % 3), x * 32 + 6 + (h >> 4) % 20, y * 32 + 10 + (h >> 9) % 18, false, true])
-	Hub.scatter(m, ",l", [b + "wormwood0", b + "wormwood1"], 0.3, 10130, objs, true)
+			objs.append([b + "feather%d" % (h % 3), x * 32 + 3 + (h >> 4) % 26, y * 32 + 6 + (h >> 9) % 24, false, true])
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if not ",l".contains(Hub.at(m, x, y)) or Hub.VIEW_2X.has_point(Vector2i(x * 32 + 16, y * 32 + 16)):
+				continue
+			var dens := Px.noise(x, y, 10131, 3.5)
+			if Px.rand01(x, y, 10130) > clampf(0.28 + (dens - 0.5) * 1.6, 0.0, 0.8):
+				continue
+			var h := Px.hash3(x, y, 10132)
+			var wx := x * 32 + 6 + h % 20
+			var wy := y * 32 + 14 + (h >> 5) % 14
+			objs.append([b + "wormwood%d" % ((h >> 10) % 2), wx, wy, (h >> 12) % 2 == 0, true])
+			if dens > 0.58 and (h >> 13) % 3 != 0:
+				objs.append([b + "wormwood1", wx + 7 - (h >> 15) % 15, wy + 4 + (h >> 19) % 4, (h >> 14) % 2 == 0, true])
 	objs.append(Hub.obj(b + "wormwood0", 16.3, 17.2, false, true))
 	objs.append(Hub.obj(b + "wormwood1", 12.2, 19.6, true, true))
 	var over: Array = []
