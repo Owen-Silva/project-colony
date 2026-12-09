@@ -26,6 +26,9 @@ var _toast_until := 0
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
 var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
+var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
+var _screen_scan := -1
+const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the screen shows this long after it closes
 
 func _ready() -> void:
 	layer = 10
@@ -296,10 +299,78 @@ func _place_toast() -> void:
 		below = maxf(below, card.end.y + 4 * k)
 	var under_card := card.end.y + 4 * k if card.has_area() else pos.y
 	var slid := maxf(4 * k, minf(pos.x, left_of - sz.x))
-	pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz, keep_off,
-		Vector2(pos.x, below))
+	var screens := open_screen_rects()
+	if screens.is_empty():
+		pos = _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)], sz,
+			keep_off, Vector2(pos.x, below))
+	else:
+		pos = _toast_below_screens(screens, sz, keep_off, view, k)
+		if pos.x < 0.0:                  # no free spot round the window: the toast waits until it closes
+			toast_box.visible = false
+			_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+			return
 	toast_box.position = pos
 	toast_box.size = sz
+
+## lane cit-ui2: a full-screen window (Government, People, Economy, Trade, Tech, Build, Storage, Overview...) is open:
+## the toast never covers it (it sat on Government's tab row). ONE rule for all of them: the toast goes into the
+## strip under the window, centred between the window and the menu bar when it fits there, else beside the bar
+## (left, then right), else above the window. No free spot (a window filling the screen) = Vector2(-1, -1): the toast
+## waits hidden and shows for TOAST_WAIT_MS once the window closes.
+func _toast_below_screens(screens: Array, sz: Vector2, keep_off: Array, view: Vector2, k: float) -> Vector2:
+	var keep: Array = keep_off.duplicate()
+	var low := 0.0
+	var high := view.y
+	for r: Rect2 in screens:
+		keep.append(r.grow(2 * k))
+		low = maxf(low, r.end.y)
+		high = minf(high, r.position.y)
+	var bar := Rect2()
+	if _colony_hud != null and is_instance_valid(_colony_hud):
+		bar = _colony_hud.menu_bar_rect()
+		var hot: Rect2 = _colony_hud.bottom_rect()
+		if hot.has_area():
+			keep.append(hot.grow(2 * k))
+	var floor_y := view.y
+	if bar.has_area():
+		keep.append(bar.grow(2 * k))
+		floor_y = bar.position.y
+	var cx := floorf((view.x - sz.x) * 0.5)
+	var spots: Array = [Vector2(cx, floorf(low + (floor_y - low - sz.y) * 0.5))]
+	if bar.has_area():
+		var by := floorf(bar.get_center().y - sz.y * 0.5)
+		spots.append(Vector2(bar.position.x - 6 * k - sz.x, by))
+		spots.append(Vector2(bar.end.x + 6 * k, by))
+	spots.append(Vector2(cx, high - 4 * k - sz.y))
+	var fits: Array = []
+	for p: Vector2 in spots:
+		if p.x >= 0.0 and p.y >= 0.0 and p.x + sz.x <= view.x and p.y + sz.y <= view.y:
+			fits.append(p)
+	return _toast_spot(fits, sz, keep, Vector2(-1, -1))
+
+## Screen rects of the panels of the full-screen windows open now: any sibling (main's child, like this HUD) with a
+## visible click-stopping `root` Control and a visible `panel` Control (the colony HUD's root lets clicks through).
+func open_screen_rects() -> Array:
+	var out: Array = []
+	var par := get_parent()
+	if par == null:
+		return out
+	if par.get_child_count() != _screen_scan:
+		_screen_scan = par.get_child_count()
+		_screen_nodes.clear()
+		for c in par.get_children():
+			if c != self and c.get("root") is Control and c.get("panel") is Control:
+				_screen_nodes.append(c)
+	for c in _screen_nodes:
+		if not is_instance_valid(c):
+			_screen_scan = -1                # a freed window (world swap): rescan next time
+			continue
+		var r: Control = c.get("root")
+		var p: Control = c.get("panel")
+		if r != null and p != null and r.mouse_filter == Control.MOUSE_FILTER_STOP and r.is_visible_in_tree() \
+				and p.is_visible_in_tree():
+			out.append(p.get_global_rect())
+	return out
 
 ## The first of `spots` where a `sz` toast covers none of `keep_off`, else `fallback`.
 static func _toast_spot(spots: Array, sz: Vector2, keep_off: Array, fallback: Vector2) -> Vector2:

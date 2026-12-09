@@ -9,7 +9,8 @@ extends CanvasLayer
 ## `reserve_art` art px above the screen bottom so the menu bar stays visible and clickable under the picker.
 ## Citizens (lane cit-ui, a world with sim.colony.cit): a note under the hint (same header height, so the catalog keeps
 ## its room) says the player places public works; tiles of the kinds families build themselves (UiApi.kind_role
-## "private") carry a parchment "Families" tag and every tooltip says who builds the kind. Private tiles stay pickable
+## "private") carry a small parchment shield mark (cit-ui2; the word chip hid narrow icons) and every tooltip says
+## who builds the kind. Private tiles stay pickable
 ## (placed by the player they are state-owned public works). Recomputed only when the citizens on/off state of the
 ## shown sim changes (open / refresh compare a cached bool); with citizens off the picker is exactly as before.
 ## Never writes the sim.
@@ -39,7 +40,7 @@ const SLOT_NAME_W := 30          # art px a recent-slot name may use (slot 34, f
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
 const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
-const CIT_NOTE := "Citizens: you place public works. Families build their own homes, farms and workshops."
+const CIT_NOTE := "Citizens: you place public works. Families build the shield-marked kinds themselves."
 const CIT_TIP := {
 	"private": "Families build these themselves.\nYours would be state-owned: built by the works crew or the hero from public stock.",
 	"dual": "Families build these too; yours is a public work.",
@@ -93,6 +94,7 @@ static var _icons := {}
 static var _goods: Array = []
 static var _lock_tex: Texture2D
 static var _families_tex: Texture2D
+static var _families_mark: Texture2D
 
 ## Placeholder colours for goods/buildings the ArtSet doesn't draw yet (Art.PENDING_*).
 const GOOD_COLORS := {"wheat": Color8(232, 190, 80), "flour": Color8(240, 234, 214), "bread": Color8(196, 130, 66),
@@ -602,7 +604,9 @@ func _make_tile(e: Dictionary) -> Control:
 	if UiApi.kind_role(id) == "private":     # top-left: "Families" (citizens on only; the tile stays pickable)
 		var tag := TextureRect.new()
 		tag.name = "FamiliesTag"
-		tag.texture = families_tag()
+		# lane cit-ui2: the word chip covered the top of narrow icons (Farm, Mill): the tile shows a 9x10 shield
+		# mark in the corner instead (the lock's size, opposite corner); the note line says what it means.
+		tag.texture = families_mark()
 		tag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -893,6 +897,24 @@ static func lock_icon() -> Texture2D:
 	Px.outline(im, P.INK)
 	_lock_tex = ImageTexture.create_from_image(im)
 	return _lock_tex
+
+## The picker tile's citizens mark (cached, 9x10 like the lock): a parchment shield with a small brown house.
+static func families_mark() -> Texture2D:
+	if _families_mark != null:
+		return _families_mark
+	var im := Px.img(9, 10)
+	for y in range(1, 9):
+		var inset := maxi(0, y - 5)
+		Px.rect(im, 1 + inset, y, 7 - 2 * inset, 1, P.CLOTH_CREAM[3])
+	Px.rect(im, 1, 1, 7, 1, P.CLOTH_CREAM[2])
+	Px.put(im, 4, 2, HEADING)                         # roof
+	Px.rect(im, 3, 3, 3, 1, HEADING)
+	Px.rect(im, 2, 4, 5, 1, HEADING)
+	Px.rect(im, 3, 5, 3, 2, P.ROOF[2])                # walls
+	Px.put(im, 4, 6, P.INK_SOFT)                      # door
+	Px.outline(im, P.INK)
+	_families_mark = ImageTexture.create_from_image(im)
+	return _families_mark
 
 ## The citizens "Families" tag (cached): the word in the pixel font, HEADING brown on a parchment chip with an ink
 ## outline, at art size (1 px border, 1 px air around the 7-row cap height).

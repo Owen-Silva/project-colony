@@ -21,6 +21,7 @@ signal command(cmd: Dictionary)      # the building panel's automation rules (ma
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")  # lane cit-ui2: the citizens line (read-only)
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -40,6 +41,9 @@ const PANEL_MAX := 210               # art px: it widens up to this into the fre
 const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
 
 var root: Control                    # every HUD control lives under this (one theme owner)
+var cit_label: Label                 # lane cit-ui2: third row, citizens worlds only (public / families stock, approval)
+var _cit_next := 0
+const CIT_POLL_MS := 500
 var res_label: Label                 # second row of the resource bar: colonists, storage, FULL / hungry
 var _res_counts: Array = []          # one Label per resource (Res order)
 var _res_icons: Array = []           # one TextureRect per resource
@@ -187,6 +191,10 @@ func _build_resource_bar() -> void:
 		chip.visible = r < BASIC_RES
 	res_label = _label(col, 14)
 	res_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cit_label = _label(col, 14)          # lane cit-ui2: citizens worlds only (hidden = the bar exactly as before)
+	cit_label.name = "CitLine"
+	cit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cit_label.visible = false
 
 ## The bottom column is the menu bar (ui/menu_bar.gd); main wires its registry (menu_bar.setup) and signals.
 func _build_hotbar() -> void:
@@ -255,6 +263,7 @@ func refresh(sim, selected_id: int) -> void:
 	if res_label.text != t:
 		relayout = relayout or res_label.text.length() != t.length()
 		res_label.text = t
+	relayout = _refresh_cit(sim) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
 		_res_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 3 * GameTheme.ui_scale)
@@ -281,6 +290,33 @@ static func _warn(l: Label, on: bool) -> void:
 		l.remove_theme_color_override("font_color")
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
+## lane cit-ui2: with citizens on, one line under the status line splits the stock into public and families' goods
+## and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
+## and never computed. True when the bar must re-fit.
+func _refresh_cit(sim) -> bool:
+	var on := UiApi.on(sim)
+	var now := Time.get_ticks_msec()
+	if on == cit_label.visible and (not on or now < _cit_next):
+		return false
+	_cit_next = now + CIT_POLL_MS
+	var t := cit_text(sim) if on else ""
+	var fit := cit_label.visible != on or cit_label.text.length() != t.length()
+	cit_label.visible = on
+	if cit_label.text != t:
+		cit_label.text = t
+	return fit
+
+## "Public 150  Families 203  Approval 75" (sums over every good in the depots; "" with citizens off).
+static func cit_text(sim) -> String:
+	if not UiApi.on(sim):
+		return ""
+	var pub := 0
+	var fam := 0
+	for row in UiApi.stock_rows(sim):
+		pub += int(row[1])
+		fam += int(row[2])
+	return "Public %d  Families %d  Approval %d" % [pub, fam, UiApi.approval(sim)]
+
 static func status_text(c) -> String:
 	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:

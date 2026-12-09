@@ -15,6 +15,7 @@ signal closed
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const CitWhy = preload("res://ui/cit_why.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -274,7 +275,7 @@ func _fill_detail(c: Dictionary) -> void:
 	var plan: Dictionary = c.plan
 	var pt := "none"
 	if String(plan.state) != "none" and String(plan.kind) != "":
-		pt = "%s: %s" % [state_word(c), String(plan.reason)] if String(plan.reason) != "" else state_word(c)
+		pt = "%s: %s" % [state_word(c), CitWhy.plain_reason(String(plan.reason))] if String(plan.reason) != "" else state_word(c)
 	_put(d["plan"], pt)
 	_put(d["petition"], ("asks for " + String(c.petition)) if String(c.petition) != "" else "none")
 	var goods: Array = []
@@ -300,8 +301,8 @@ func _fill_detail(c: Dictionary) -> void:
 		EUI.clear(why_box)
 		if rs.is_empty():
 			EUI.note(why_box, "No decisions yet: families review about every 2 game minutes.")
-		for i in range(rs.size() - 1, maxi(-1, rs.size() - 1 - REASONS_SHOWN), -1):
-			var l := EUI.hover_label(why_box, String(rs[i]), String(rs[i]))
+		for pair in CitWhy.lines(rs, c, REASONS_SHOWN):    # cit-ui2: plain words; the raw scores in the hover
+			var l := EUI.hover_label(why_box, String(pair[0]), String(pair[1]))
 			l.clip_text = true
 			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 

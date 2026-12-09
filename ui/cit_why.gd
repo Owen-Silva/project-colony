@@ -1,0 +1,222 @@
+extends RefCounted
+## lane cit-ui2: the People card's "Why" lines in plain words (research/self-running-citizens.md risk 5: if Owen
+## cannot see why a family did something, it will feel random). The sim's decision log (sim/citizens, read-only here)
+## writes raw scores: "adult #3: build their forager, worth 1403136 a day (next best: gather logs by hand, 41840).
+## Food 40% covered without them." That becomes: what they did, the need that drove it ("short of food", "no roof of
+## its own", "the market is short of logs") and how it compared with the next best option ("far ahead of gathering
+## logs by hand"). The exact scores stay in the hover only.
+##
+## The need comes from the line itself (its "Food N% covered" figure and the good the job makes) and, for building,
+## from the family's own "plans a <kind>: <why>" line earlier in the log (else its live plan, else the kind's class).
+## Pure and static: no sim access, so the screen calls it only when the reasons change.
+##
+## API: lines(reasons: Array, card: Dictionary) -> Array of [text, hover], NEWEST FIRST (reasons is oldest first, as
+## UiApi.family().reasons gives it). One line per reason; unknown formats pass through with a capital letter.
+
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Defs = preload("res://sim/defs.gd")
+
+static var _re := {}
+
+static func _rx(key: String, pat: String) -> RegEx:
+	if not _re.has(key):
+		var r := RegEx.new()
+		r.compile(pat)
+		_re[key] = r
+	return _re[key]
+
+## Every reason as [text, hover], newest first; `n` caps how many (newest kept), <= 0 = all.
+static func lines(reasons: Array, card: Dictionary, n: int = 0) -> Array:
+	var out: Array = []
+	var last := reasons.size() - 1
+	var stop := -1 if n <= 0 else maxi(-1, last - n)
+	var prev_day := ""
+	for i in range(last, stop, -1):
+		var pair := line(reasons, i, card)
+		var day := String(pair[2])
+		var stamp := String(pair[3])
+		if day != "" and day != prev_day:
+			stamp = "Day %s %s" % [day, stamp]          # the day shows on its newest line only
+		prev_day = day
+		var t := String(pair[0])
+		out.append([(stamp + " " + t) if stamp != "" else t, String(pair[1])])
+	return out
+
+## Reason `i` of `reasons`: [text without stamp, hover (full stamp + text + scores), day, clock].
+static func line(reasons: Array, i: int, card: Dictionary) -> Array:
+	var raw := String(reasons[i])
+	var day := ""
+	var clock := ""
+	var body := raw
+	var m := _rx("stamp", "^Day (\\d+) (\\d+:\\d+) (.*)$").search(raw)
+	if m != null:
+		day = m.get_string(1)
+		clock = m.get_string(2)
+		body = m.get_string(3)
+	var scores := ""
+	var text := ""
+	var w := _rx("work", "^(adult|elder) #(\\d+): (.+?), worth (-?\\d+) a day \\(next best: (.+), (-?\\d+)\\)\\. Food (\\d+)% covered without them\\.$").search(body)
+	if w != null:
+		var who := "%s #%s" % [w.get_string(1).capitalize(), w.get_string(2)]
+		var act := w.get_string(3)
+		var bv := int(w.get_string(4))
+		var alt := w.get_string(5)
+		var sv := int(w.get_string(6))
+		var food := int(w.get_string(7))
+		text = "%s %s: %s; %s" % [who, _does(act), _need(act, food, reasons, i, card), _compare(bv, sv, alt)]
+		scores = "\nScores (value a day to the family): %d, next best %d. Food %d%% covered without them." % [bv, sv, food]
+	else:
+		text = _other(body)
+	var stamp := ("Day %s %s " % [day, clock]) if day != "" else ""
+	return [text, stamp + text + scores, day, clock]
+
+# --- the pieces -----------------------------------------------------------------------------------------------------
+
+## "work their forager" -> "works their forager" (kind ids -> lower-case display names).
+static func _does(act: String) -> String:
+	var a := _named(act)
+	for v in ["work", "gather", "build", "join"]:
+		if a.begins_with(v + " "):
+			return v + "s" + a.substr(v.length())
+	return a
+
+## "gather food by hand" -> "gathering food by hand"; "rest" -> "resting".
+static func _doing(act: String) -> String:
+	var a := _named(act)
+	if a == "rest":
+		return "resting"
+	for v in [["work", "working"], ["gather", "gathering"], ["build", "building"], ["join", "joining"]]:
+		if a.begins_with(String(v[0]) + " "):
+			return String(v[1]) + a.substr(String(v[0]).length())
+	return a
+
+## Plain comparison with the next best option (the friction rule is 15 %, so "level with" happens on a forced move).
+static func _compare(bv: int, sv: int, alt: String) -> String:
+	if alt == "rest" or sv <= 0:
+		return "nothing else was worth the time" if bv > 0 else "nothing pays now"
+	var d := _doing(alt)
+	if bv >= sv * 3:
+		return "far ahead of " + d
+	if bv * 2 >= sv * 3:
+		return "well ahead of " + d
+	if bv * 10 >= sv * 11:
+		return "ahead of " + d
+	return "level with " + d
+
+## The need behind a work choice.
+static func _need(act: String, food: int, reasons: Array, i: int, card: Dictionary) -> String:
+	var a := _rx("act", "^(work their|build their|gather) (.+?)( by hand)?$").search(act)
+	if act == "join the works crew":
+		return _food_need(food) + ", paid in food"
+	if a == null:
+		return _food_need(food)
+	var verb := a.get_string(1)
+	var obj := a.get_string(2)
+	if verb == "build their":
+		var plan := _plan_why(obj, reasons, i, card)
+		return plan if plan != "" else _kind_need(obj)
+	var r := -1
+	if verb == "gather":
+		r = Defs.RES_NAMES.find(obj)
+	elif DC.UNITS_DAY.has(obj):
+		r = int(DC.UNITS_DAY[obj][0])
+	return _good_need(r, food, reasons, i)
+
+static func _food_need(food: int) -> String:
+	if food < 50:
+		return "short of food"
+	if food < 100:
+		return "food only %d%% covered" % food
+	return "food covered"
+
+## Why a good `r` (Defs.Res) is wanted, as of reason i.
+static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
+	if r < 0:
+		return _food_need(food)
+	var tier: int = int(DC.GOOD_TIER[r]) if r < DC.GOOD_TIER.size() else -1
+	if tier == DC.Tier.FOOD:
+		return "short of food" if food < 50 else ("food only %d%% covered" % food if food < 100 else "spare food sells at market")
+	var open := _open_plan(reasons, i)
+	if open != "" and tier == DC.Tier.SHELTER:
+		return "%s for their %s" % [Defs.RES_NAMES[r], _kind_name(open)]
+	if tier == DC.Tier.TOOLS:
+		return "wants tools"
+	if tier == DC.Tier.COMFORT:
+		return "wants comfort"
+	return "%s sells at market" % Defs.RES_NAMES[r]
+
+## The kind of the family's project still open at reason i ("" if none): its newest "plans a K" with no later
+## "finished its K" / "drops its K plan" up to i.
+static func _open_plan(reasons: Array, i: int) -> String:
+	for j in range(i, -1, -1):
+		var s := String(reasons[j])
+		var m := _rx("plan_any", " (plans a|finished its|drops its) ([a-z_]+)").search(s)
+		if m != null:
+			return m.get_string(2) if m.get_string(1) == "plans a" else ""
+	return ""
+
+## The plan's own reason for `kind` in plain words: the newest "plans a <kind>: why" at or before i, else the live
+## card's plan if it is the same kind; "" if neither.
+static func _plan_why(kind: String, reasons: Array, i: int, card: Dictionary) -> String:
+	for j in range(i, -1, -1):
+		var m := _rx("plans", " plans a ([a-z_]+): (.*)$").search(String(reasons[j]))
+		if m != null and m.get_string(1) == kind:
+			return plain_reason(m.get_string(2))
+	var plan: Dictionary = card.get("plan", {})
+	if String(plan.get("kind", "")) == kind and String(plan.get("reason", "")) != "":
+		return plain_reason(String(plan.reason))
+	return ""
+
+## A plan reason from the sim (choices.gd) in plain words.
+static func plain_reason(why: String) -> String:
+	var m := _rx("nohome", "^no home of its own").search(why)
+	if m != null:
+		return "no roof of its own"
+	m = _rx("beds", "^(\\d+) people, (\\d+) beds$").search(why)
+	if m != null:
+		return "not enough beds (%s for %s people)" % [m.get_string(2), m.get_string(1)]
+	m = _rx("grows", "^grows (\\d+) of the (\\d+) meals a day it eats$").search(why)
+	if m != null:
+		return "short of food (grows %s of %s meals a day)" % [m.get_string(1), m.get_string(2)]
+	m = _rx("short", "^(.+) short (\\d+) market days running$").search(why)
+	if m != null:
+		return "the market is short of %s" % m.get_string(1)
+	return why
+
+## Fallback need for building `kind` with no plan line: its class (homes, food, raw goods, workshops).
+static func _kind_need(kind: String) -> String:
+	if DC.FOOD_KINDS.has(kind):
+		return "short of food"
+	if Defs.has_kind(kind) and int(Defs.bdef(kind).get("beds", 0)) > 0:
+		return "needs a home"
+	if DC.UNITS_DAY.has(kind):
+		var r := int(DC.UNITS_DAY[kind][0])
+		if r >= 0 and r < Defs.RES_NAMES.size():
+			return "the market is short of %s" % Defs.RES_NAMES[r]
+	return "wants a " + _kind_name(kind)
+
+## The non-work lines: kind ids to names, a capital first letter.
+static func _other(body: String) -> String:
+	var m := _rx("rests", "^(adult|elder) #(\\d+) rests: .*$").search(body)
+	if m != null:
+		return "%s #%s rests: needs met, nothing they make is short at market" % [m.get_string(1).capitalize(), m.get_string(2)]
+	m = _rx("waits", "^home waits: food only (\\d+)% covered").search(body)
+	if m != null:
+		return "Home waits: food comes first (only %s%% covered)" % m.get_string(1)
+	m = _rx("plansl", "^plans a ([a-z_]+): (.*)$").search(body)
+	if m != null:
+		return "Plans a %s: %s" % [_kind_name(m.get_string(1)), plain_reason(m.get_string(2))]
+	return _cap(_named(body))
+
+## Kind ids in a sentence -> lower-case display names ("stone_house" -> "stone house").
+static func _named(s: String) -> String:
+	var m := _rx("kind", "\\b(their|its|a) ([a-z_]+)").search(s)
+	if m != null and Defs.has_kind(m.get_string(2)):
+		return s.substr(0, m.get_start(2)) + _kind_name(m.get_string(2)) + s.substr(m.get_end(2))
+	return s
+
+static func _kind_name(kind: String) -> String:
+	return String(Defs.bdef(kind).get("name", kind)).to_lower() if Defs.has_kind(kind) else kind.replace("_", " ")
+
+static func _cap(s: String) -> String:
+	return s.substr(0, 1).to_upper() + s.substr(1) if s != "" else s
