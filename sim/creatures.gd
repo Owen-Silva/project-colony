@@ -25,6 +25,11 @@ const Pathfind = preload("res://sim/pathfind.gd")
 
 static var reach_checks := 0      # debug/bench: herd-spot reach checks run (QA-2)
 static var reach_usec := 0        # ... and their total cost in microseconds
+static var warm_calls := 0        # debug/bench (creature-perf): background warm-ups of the home herd area that did work
+static var reach_cold := 0        # debug/bench (creature-perf): reach checks whose area was not ready (search first)
+const HERD_R_MIN := 16            # herd spots: this many tiles (Chebyshev) from the colony / hero at least ...
+const HERD_R_MAX := 40            # ... and at most
+const WARM_GAP := 3               # creature-perf: the home herd area is readied on ticks % WARM_GAP (never a spawn tick)
 
 var list: Array = []
 var next_id := 1
@@ -41,6 +46,8 @@ func step(sim) -> void:
 	if spawn_timer <= 0:
 		spawn_timer = Defs.CREATURE_SPAWN_EVERY
 		_spawn(sim, night)
+	elif int(sim.tick) % WARM_GAP == 0:
+		_warm_home(sim)
 	var gone: Array = []
 	for c in list:
 		c.px = c.x
@@ -109,10 +116,21 @@ func _reaches_colony(sim, p: Vector2i) -> bool:
 	# across water 15 times a game). Here the check runs in full first when the search would be boxed in its area
 	# (`_boxed`: then it never leaves it, so "no open ground joins them there" means it fails); "joined" lets the
 	# search skip its own check (that check only ends searches that can't succeed). Same answer either way.
-	var k := Pathfind.connected(sim.world, p, goals, true) if _boxed(col, p, goals) else -1
+	# creature-perf: the full check generated terrain and labelled chunks when its area was cold (the landing tick, a
+	# herd spot past what the colony had loaded: 2-8 chunks, 6-18 ms on the cloud runner). `_warm_home` now readies the
+	# whole home herd area on spread ticks, so the check runs only when its area is ready (then it is a flood over cached
+	# labels); a cold area (the landing tick) goes straight to the bounded search, whose own check never generates.
+	# The answer is the search's either way: "not joined in the boxed area" == "no path"; time only.
+	var boxed := _boxed(col, p, goals)
+	var k := -1
+	if boxed and Pathfind.area_ready(sim.world, p, goals):
+		k = Pathfind.connected(sim.world, p, goals, true)
+	elif boxed:
+		reach_cold += 1
 	var ok := false
 	if k != 0:
-		ok = Pathfind.find(sim.world, p, goals, col.center(crate), Defs.GRAZER_REACH_EXPAND, k != 1, k != 1) != null
+		ok = Pathfind.find(sim.world, p, goals, col.center(crate), Defs.GRAZER_REACH_EXPAND, k == -1 and not boxed,
+			k != 1) != null
 	reach_checks += 1
 	reach_usec += Time.get_ticks_usec() - t0
 	return ok
@@ -167,6 +185,25 @@ static func _boxed(col, p: Vector2i, goals: Dictionary) -> bool:
 			return false
 	return reg.position.x - sxm + h >= 1 and reg.end.x - 1 - sxm + h <= w - 2 		and reg.position.y - p.y + h >= 1 and reg.end.y - 1 - p.y + h <= w - 2
 
+## creature-perf: ready ONE chunk of the home herd area (Pathfind.warm_area: generate its terrain or label it) while
+## the next spawn check may look for a herd spot by the colony (fewer than GRAZER_HOME_MIN + 1 open grazers near it).
+## The area = every reach check's area at once: the crate's ring plus the two far corners of the spot square
+## (home +- HERD_R_MAX), so any spot's area lies inside it. Time only: labels and generated terrain are caches; the
+## checks' answers and every search's result are a pure function of the world.
+func _warm_home(sim) -> void:
+	var col = sim.colony
+	if col.buildings.is_empty() or count(C.GRAZER) >= Defs.GRAZER_MAX:
+		return
+	var home: Vector2i = col.home
+	if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) > Defs.GRAZER_HOME_MIN:
+		return
+	var goals: Dictionary = col._ring_goals(col.buildings[0]).duplicate()
+	var hy := Defs.WORLD_HEIGHT_CHUNKS * Defs.CHUNK_SIZE - 1
+	goals[Defs.tkey(posmod(home.x - HERD_R_MAX, Defs.WORLD_W), clampi(home.y - HERD_R_MAX, 0, hy))] = true
+	goals[Defs.tkey(posmod(home.x + HERD_R_MAX, Defs.WORLD_W), clampi(home.y + HERD_R_MAX, 0, hy))] = true
+	if Pathfind.warm_area(sim.world, home, goals):
+		warm_calls += 1
+
 func _far(sim, c: Dictionary) -> bool:
 	var p := tile_of(c)
 	return Defs.tile_dist(p, sim.hero_tile()) > Defs.CREATURE_DESPAWN \
@@ -196,7 +233,7 @@ func _spawn(sim, night: bool) -> void:
 				spawn(C.STALKER, p)
 
 func _spawn_herd(sim, around: Vector2i) -> void:
-	var p := _find_spot(sim, around, 16, 40, C.GRAZER)
+	var p := _find_spot(sim, around, HERD_R_MIN, HERD_R_MAX, C.GRAZER)
 	if p.x < 0:
 		return
 	if around == sim.colony.home and not _reaches_colony(sim, p):

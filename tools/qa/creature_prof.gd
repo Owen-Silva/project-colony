@@ -22,6 +22,8 @@ var _herd_n := 0
 var _herd_worst := 0
 var _herd_over1 := 0
 var _cr_over1 := 0
+var _other_rows: Array = []      # [cr usec, row]: non-spawn ticks whose creature step took > 1 ms (lane: the warm-ups)
+var _other_over05 := 0
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -51,6 +53,11 @@ func _step_once(s) -> Array:
 			_herd_over1 += 1
 		if cr > 500:
 			_spawn_rows.append(row)
+	else:
+		if cr > 500:
+			_other_over05 += 1
+		if cr > 1000:
+			_other_rows.append([cr, row])
 	if dt > 5000:
 		_slow_rows.append(row)
 	return r
@@ -67,6 +74,10 @@ func _finish() -> void:
 			srt[n - 1] / 1000.0, srt[mini(n - 1, n * 99 / 100)] / 1000.0, float(sum) / n / 1000.0, end_hash])
 	print("CPROF over1 side=%s seed=%d n=%d herd=%d herd_worst_ms=%.2f herd_over1=%d" % [_side, int(cfg.seed), _cr_over1,
 		_herd_n, _herd_worst / 1000.0, _herd_over1])
+	print("CPROF other side=%s seed=%d over05=%d over1=%d" % [_side, int(cfg.seed), _other_over05, _other_rows.size()])
+	_other_rows.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
+	for i in mini(10, _other_rows.size()):
+		print("COTHER side=%s seed=%d %s" % [_side, int(cfg.seed), _other_rows[i][1]])
 	for row in _spawn_rows:
 		print("CSPAWN side=%s seed=%d %s" % [_side, int(cfg.seed), row])
 	for row in _slow_rows:

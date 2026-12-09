@@ -54,6 +54,7 @@ for sd in ${SEEDS//,/ }; do
 		grep -E "SCRIPT ERROR|SOAK stop" "$L" | head -5
 		grep -E "^CPROF" "$L"
 		grep -E "^CSPAWN" "$L" | sort -t= -k5 -g -r | head -12
+		grep -E "^COTHER" "$L" | head -6
 		grep -E "^CSLOW" "$L" | head -20
 	done
 done
