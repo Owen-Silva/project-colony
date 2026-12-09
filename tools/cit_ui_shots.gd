@@ -279,6 +279,7 @@ func _process(d: float) -> bool:
 		print("CITUI bounties: %s | post disabled %s | '%s'" % [str(UiApi.bounty_rows(s)), _gov().bounty_post.disabled,
 			_gov().bounty_why.text])
 		_shot("18_gov_bounties")
+		s.paused = false
 		_gov().close()
 		# lane bldg-crew: the building panel's crew section (public farm with its 2 kept crew, Move, a family's farm)
 		main.mouse_override = Vector2(4, 4)
@@ -331,6 +332,38 @@ func _process(d: float) -> bool:
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
 	return false
+
+## Lane gov-laws-ui: Long work day + By the fires, two open petitions with one granted, two open bounties. Real
+## commands first (the sim runs them on the next steps); a petition is seeded on two families (petitions come from
+## needs, which a short run may not raise) and pet_granted is seeded only when the grant command did not take.
+func _gov_laws_setup() -> void:
+	var s = main.sim
+	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "work_day", "value": "long"})
+	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "night_work", "value": "fires"})
+	var c = s.colony.cit
+	var ids := UiApi.family_ids(s)
+	var asked: Array = []
+	for hid in ids:
+		if asked.size() >= 2:
+			break
+		if String(c.hh.petition[hid]) == "":
+			c.hh.petition[hid] = "a depot for their goods"
+		asked.append(hid)
+	if not asked.is_empty() and UiApi.petitions_answerable(s):
+		s.enqueue({"type": "cit_petition", "tick": int(s.tick), "hid": int(asked[0]), "answer": "grant"})
+	if UiApi.bounties_on(s):
+		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.LOGS, "units": 60, "reward": 3})
+		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.STONE, "units": 40, "reward": 5})
+	_fast(3)
+	if not asked.is_empty() and UiApi.petitions_answerable(s) and int(c.hh.pet_granted[asked[0]]) == 0:
+		print("CITUI petition grant did not take: seeding pet_granted")
+		if String(c.hh.petition[asked[0]]) == "":
+			c.hh.petition[asked[0]] = "a depot for their goods"
+		c.hh.pet_granted[asked[0]] = int(s.day)
+	for hid in asked:
+		if String(c.hh.petition[hid]) == "":
+			c.hh.petition[hid] = "a depot for their goods"
+	s.paused = true      # hold the three shots still: this world has a depot, so the next review would close the seeded petitions
 
 ## Lane pub-priv-menus: the --pp shots (see the header).
 func _pp_step(s) -> bool:
@@ -436,37 +469,6 @@ func _pp_hover(inv, fam: bool) -> void:
 			return
 	_hov = String(inv.tiles.keys()[0])
 	inv._hover(_hov, inv.tiles[_hov])
-
-## Lane gov-laws-ui: Long work day + By the fires, two open petitions with one granted, two open bounties. Real
-## commands first (the sim runs them on the next steps); a petition is seeded on two families (petitions come from
-## needs, which a short run may not raise) and pet_granted is seeded only when the grant command did not take.
-func _gov_laws_setup() -> void:
-	var s = main.sim
-	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "work_day", "value": "long"})
-	s.enqueue({"type": "cit_law", "tick": int(s.tick), "name": "night_work", "value": "fires"})
-	var c = s.colony.cit
-	var ids := UiApi.family_ids(s)
-	var asked: Array = []
-	for hid in ids:
-		if asked.size() >= 2:
-			break
-		if String(c.hh.petition[hid]) == "":
-			c.hh.petition[hid] = "a depot for their goods"
-		asked.append(hid)
-	if not asked.is_empty() and UiApi.petitions_answerable(s):
-		s.enqueue({"type": "cit_petition", "tick": int(s.tick), "hid": int(asked[0]), "answer": "grant"})
-	if UiApi.bounties_on(s):
-		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.LOGS, "units": 60, "reward": 3})
-		s.enqueue({"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.STONE, "units": 40, "reward": 5})
-	_fast(3)
-	if not asked.is_empty() and UiApi.petitions_answerable(s) and int(c.hh.pet_granted[asked[0]]) == 0:
-		print("CITUI petition grant did not take: seeding pet_granted")
-		if String(c.hh.petition[asked[0]]) == "":
-			c.hh.petition[asked[0]] = "a depot for their goods"
-		c.hh.pet_granted[asked[0]] = int(s.day)
-	for hid in asked:
-		if String(c.hh.petition[hid]) == "":
-			c.hh.petition[hid] = "a depot for their goods"
 
 var _win := 0
 var _opened := false
