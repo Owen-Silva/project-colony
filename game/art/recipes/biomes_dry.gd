@@ -2044,8 +2044,8 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 	_bl_leg(im, 21, top, BL_PH_FOOT - int(l1[1]), false, int(l1[0]), 0, lr, BL_COAL[0])
 	# short white tail against the rump
 	var L := Px.img(BL_PH_W, BL_PH_H)
-	Px.rect(L, 5 - tail, 14 + by - tail, 2, 3, BL_PALE[2])
-	Px.put(L, 5 - tail, 14 + by - tail, BL_PALE[3])
+	Px.rect(L, 5 - tail, 14 + by - tail, 2, 2, BL_PRONGHORN[2])
+	Px.put(L, 5 - tail, 15 + by - tail, BL_PALE[2])
 	Ch._layer_on(im, L)
 	# body: barrel, rump and chest shaded as one tan form; white belly and rump patch with crisp edges
 	L = Px.img(BL_PH_W, BL_PH_H)
@@ -2059,14 +2059,14 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 			if Px.get_a(src, x, y) < 0.5:
 				continue
 			var fy := y - by
-			var rump := Vector2((x + 0.5 - 8.0) / 2.8, (fy + 0.5 - 17.2) / 3.4).length() <= 1.0
+			var rump := Vector2((x + 0.5 - 6.6) / 2.4, (fy + 0.5 - 18.2) / 3.2).length() <= 1.0
 			var belly := fy >= (19 if x > 19 else 20)
 			if not (rump or belly):
 				continue
 			var c: Color = BL_PALE[2]
 			if Px.get_a(src, x, y + 1) < 0.5:
 				c = BL_PALE[1]
-			elif rump and x + fy < 25:
+			elif rump and x + fy < 23:
 				c = BL_PALE[3]
 			L.set_pixel(x, y, c)
 	Ch._layer_on(im, L)
@@ -2077,10 +2077,10 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 	# neck: up and forward (or down to graze), two white bars across the throat side
 	L = Px.img(BL_PH_W, BL_PH_H)
 	var hy := oy + hb
-	var a := Vector2(22.0, 15.5 + oy)
-	var k := Vector2(25.5, 21.0 + oy) if down else Vector2(24.5, 11.5 + hy)
-	var b := Vector2(28.0, 26.5 + oy) if down else Vector2(27.0, 8.0 + hy)
-	_tube(L, a, k, b, 3.4, 2.2, BL_PRONGHORN[2])
+	var a := Vector2(22.5, 16.5 + oy) if down else Vector2(22.0, 15.5 + oy)
+	var k := Vector2(26.5, 20.5 + oy) if down else Vector2(24.5, 11.5 + hy)
+	var b := Vector2(29.5, 24.5 + oy) if down else Vector2(27.0, 8.0 + hy)
+	_tube(L, a, k, b, 3.2 if down else 3.4, 2.0 if down else 2.2, BL_PRONGHORN[2])
 	Ch._shade_blob(L, 24.0, 12.0 + oy, 5.0, 8.0, BL_PRONGHORN, 1, 4)
 	var ax := (b - a).normalized()
 	var fw := Vector2(-ax.y, ax.x)   # throat side
@@ -2095,11 +2095,11 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 			var sd := p.dot(fw)
 			if sd > -0.5 and ((t > 0.3 and t < 0.46) or (t > 0.64 and t < 0.8)):
 				L.set_pixel(x, y, BL_PALE[3] if sd < 1.2 else BL_PALE[2])
-	Ch._layer_on(im, L)
+	Ch._layer_on(im, L, BL_PRONGHORN[1])
 	# head: tan skull, pale jaw, dark nose bridge and cheek patch, big ear behind the horn
 	L = Px.img(BL_PH_W, BL_PH_H)
-	var hc := Vector2(28.5, 27.0 + oy) if down else Vector2(28.0, 7.0 + hy)
-	var mz := Vector2(30.5, 29.5 + oy) if down else Vector2(31.0, 8.5 + hy)
+	var hc := Vector2(30.5, 25.5 + oy) if down else Vector2(28.0, 7.0 + hy)
+	var mz := Vector2(32.0, 28.2 + oy) if down else Vector2(31.0, 8.5 + hy)
 	var hx := roundi(hc.x)
 	var hyi := roundi(hc.y)
 	Px.rect(L, hx - 3, hyi - 3 - ear, 2, 2, BL_PRONGHORN[3])
@@ -2107,17 +2107,22 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 	Ch._layer_on(im, L)
 	L = Px.img(BL_PH_W, BL_PH_H)
 	Px.shaded_ellipse(L, hc.x, hc.y, 2.9, 2.4, BL_PRONGHORN, 2, 4, false, 0.6)
-	Px.shaded_ellipse(L, mz.x, mz.y, 2.0, 1.5, BL_PRONGHORN, 2, 4, false, 0.6)
+	Px.shaded_ellipse(L, mz.x, mz.y, 1.5 if down else 2.0, 1.8 if down else 1.5, BL_PRONGHORN, 2, 4, false, 0.6)
 	var mx := roundi(mz.x)
 	var my := roundi(mz.y)
-	Px.put(L, mx + 1, my - 1, BL_COAL[0])
-	Px.put(L, mx, my - 1, BL_COAL[1])
-	Px.put(L, mx - 1, my - 1, BL_COAL[1])
-	Px.put(L, mx - 1, my, BL_PALE[3])
-	Px.put(L, mx, my, BL_PALE[2])
-	Px.put(L, hx - 2, hyi + 1, BL_COAL[1])
-	if down and int(q.get("chew", 0)) == 1:
-		Px.put(L, mx + 2, my, BL_SAGE[3])
+	if down:
+		Px.put(L, mx, my + 1, BL_COAL[0])
+		Px.put(L, mx + 1, my, BL_COAL[1])
+		Px.put(L, mx - 1, my, BL_PALE[2])
+		if int(q.get("chew", 0)) == 1:
+			Px.put(L, mx + 2, my + 1, BL_SAGE[3])
+	else:
+		Px.put(L, mx + 1, my - 1, BL_COAL[0])
+		Px.put(L, mx, my - 1, BL_COAL[1])
+		Px.put(L, mx - 1, my - 1, BL_COAL[1])
+		Px.put(L, mx - 1, my, BL_PALE[3])
+		Px.put(L, mx, my, BL_PALE[2])
+		Px.put(L, hx - 2, hyi + 1, BL_COAL[1])
 	if q.get("blink", false):
 		Px.put(L, hx, hyi - 1, BL_PRONGHORN[1])
 	else:
@@ -2129,8 +2134,9 @@ static func _bl_ph_frame(q: Dictionary) -> Image:
 	Px.put(L, hx - 1, hyi - 4, BL_COAL[3])
 	Px.put(L, hx, hyi - 5, BL_COAL[2])
 	Px.put(L, hx - 1, hyi - 5, BL_COAL[1])
-	Px.put(L, hx - 1, hyi - 6, BL_COAL[1])
-	Px.put(L, hx - 2, hyi - 7, BL_COAL[0])
+	if not down:
+		Px.put(L, hx - 1, hyi - 6, BL_COAL[1])
+		Px.put(L, hx - 2, hyi - 7, BL_COAL[0])
 	Ch._layer_on(im, L)
 	Ch._ink(im)
 	return im
@@ -2171,9 +2177,9 @@ static func _bl_cy_frame(q: Dictionary) -> Image:
 	Ch._layer_on(im, L)
 	# lean body: level back, tucked belly, deep chest; pale underside
 	L = Px.img(BL_CY_W, BL_CY_H)
-	Px.ellipse(L, 16.0, 14.5 + oy, 8.5, 3.6, BL_COYOTE[2])
-	Px.ellipse(L, 10.0, 14.0 + oy, 3.6, 3.8, BL_COYOTE[2])
-	Px.ellipse(L, 21.5, 14.5 + oy, 3.6, 4.2, BL_COYOTE[2])
+	Px.ellipse(L, 15.5, 13.8 + oy, 8.0, 3.0, BL_COYOTE[2])
+	Px.ellipse(L, 10.0, 14.2 + oy, 3.6, 3.6, BL_COYOTE[2])
+	Px.ellipse(L, 21.0, 14.8 + oy, 3.8, 4.4, BL_COYOTE[2])
 	Ch._shade_blob(L, 16.0, 12.0 + oy, 11.0, 6.0, BL_COYOTE, 1, 4)
 	src = L.duplicate() as Image
 	for y in BL_CY_H:
@@ -2181,9 +2187,9 @@ static func _bl_cy_frame(q: Dictionary) -> Image:
 			if Px.get_a(src, x, y) < 0.5:
 				continue
 			var fy := y - by
-			if fy >= 17 or (x >= 22 and fy >= 16):
+			if x >= 12 and Px.get_a(src, x, y + 2) < 0.5:
 				L.set_pixel(x, y, BL_PALE[1] if Px.get_a(src, x, y + 1) < 0.5 else BL_PALE[2])
-			elif fy == 11 and x >= 12 and x <= 20 and posmod(x, 3) == 0:
+			elif fy == 12 and x >= 12 and x <= 20 and posmod(x, 3) == 0:
 				L.set_pixel(x, y, BL_COYOTE[1])   # grizzled saddle
 	Ch._layer_on(im, L)
 	var l2: Array = legs[2]
@@ -2193,19 +2199,19 @@ static func _bl_cy_frame(q: Dictionary) -> Image:
 	# neck: short and level, running forward to a low head; pale throat
 	L = Px.img(BL_CY_W, BL_CY_H)
 	var hy := oy + hb
-	var a := Vector2(22.0, 13.0 + oy)
-	var k := Vector2(25.5, 13.0 + oy + hb * 0.5)
-	var b := Vector2(28.0, 14.5 + hy)
-	_tube(L, a, k, b, 3.2, 2.6, BL_COYOTE[2])
+	var a := Vector2(21.5, 13.0 + oy)
+	var k := Vector2(25.0, 14.5 + oy + hb * 0.5)
+	var b := Vector2(27.5, 16.5 + hy)
+	_tube(L, a, k, b, 3.2, 2.4, BL_COYOTE[2])
 	Ch._shade_blob(L, 24.0, 11.0 + oy, 5.0, 5.0, BL_COYOTE, 1, 4)
 	src = L.duplicate() as Image
 	for y in BL_CY_H:
 		for x in BL_CY_W:
 			if Px.get_a(src, x, y) > 0.5 and y >= roundi(lerpf(a.y, b.y, clampf((x - a.x) / (b.x - a.x), 0.0, 1.0))) + 2:
 				L.set_pixel(x, y, BL_PALE[2])
-	Ch._layer_on(im, L)
+	Ch._layer_on(im, L, BL_COYOTE[1])
 	# far ear, then head + long narrow muzzle, then the near ear (tall, pointed, dark inside)
-	var hc := Vector2(29.0, 14.5 + hy)
+	var hc := Vector2(28.5, 17.0 + hy)
 	var hx := roundi(hc.x)
 	var hyi := roundi(hc.y)
 	L = Px.img(BL_CY_W, BL_CY_H)
@@ -2214,7 +2220,7 @@ static func _bl_cy_frame(q: Dictionary) -> Image:
 	Ch._layer_on(im, L)
 	L = Px.img(BL_CY_W, BL_CY_H)
 	Px.shaded_ellipse(L, hc.x, hc.y, 2.8, 2.4, BL_COYOTE, 2, 4, false, 0.6)
-	var mz := Vector2(32.6, hc.y + 1.3)
+	var mz := Vector2(32.2, hc.y + 1.2)
 	Px.shaded_ellipse(L, mz.x, mz.y, 2.9, 1.2, BL_COYOTE, 2, 4, false, 0.6)
 	var my := roundi(mz.y - 0.5)
 	Px.put(L, 35, my, P.INK)
@@ -2253,69 +2259,74 @@ const BL_FL_ORIGIN := Vector2i(44, 22)
 static func _bl_flood_frame(sd: int, f: int) -> Image:
 	var im := Px.img(BL_FL_W, BL_FL_H)
 	var ph := TAU * f / float(BL_FL_N)
-	var front := BL_FL_W - 5
+	var front := BL_FL_W - 8
 	var bot := BL_FL_H - 3
 	var tops := PackedInt32Array()
 	tops.resize(BL_FL_W)
-	for x in range(2, front + 1):
-		var u := float(x - 2 * f)
-		var top := 9.0 + sin(TAU * u / 12.0) + 0.5 * sin(TAU * u / 6.0 + 1.3)
+	tops.fill(BL_FL_H)
+	for x in range(1, front + 1):
 		var d := front - x
-		var head := 6.0 + 0.7 * sin(ph)
-		if d < 4:
-			top -= head - (4 - d) * (4 - d) * 0.45
-		elif d < 20:
-			var t := clampf((20.0 - d) / 16.0, 0.0, 1.0)
-			top -= head * t * t * (3.0 - 2.0 * t)
-		if x < 18:
-			top += (18 - x) * 0.32
-		var b := bot - roundi(maxi(18 - x, 0) * 0.2)
+		var u := float(x - 2 * f)
+		# depth: a low sheet that swells into the surge head; the head's rounded nose drops to the bed at the front
+		var dep := 5.0 + 0.6 * sin(TAU * u / 12.0) + 0.4 * sin(TAU * u / 6.0 + 1.3)
+		if x < 10:
+			dep -= (10 - x) * 0.35
+		if d < 24:
+			var t := clampf((24.0 - d) / 18.0, 0.0, 1.0)
+			dep += (7.5 + 0.8 * sin(ph)) * t * t * (3.0 - 2.0 * t)
+		if d < 5:
+			var e := (5.0 - d) / 5.6
+			dep *= sqrt(maxf(1.0 - e * e, 0.0))
+		var top := float(bot) + 1.0 - dep
 		var t0 := ceili(top)
 		tops[x] = t0
-		var fa := clampf(1.0 - d / 14.0, 0.0, 1.0)
-		for y in range(t0, b + 1):
-			var dep := y - top
-			var c1 := 0.6 * sin(TAU * u / 12.0 + y * 1.1) + 0.4 * sin(TAU * float(x - 4 * f) / 24.0 - y * 0.7 + 2.0)
+		var fa := clampf(1.0 - d / 12.0, 0.0, 1.0)
+		for y in range(t0, bot + 1):
+			var dy := y - top
+			# flow streaks: each row carries its own dashes, light or dark, 4 px a frame near the top, 2 lower down
+			var fast := dy < 3.0
+			var per := 24 if fast else 12
+			var r := Px.rand01(sd, y, 7)
+			var w := posmod(x - (4 if fast else 2) * f - int(r * per), per)
 			var ti := 2
-			if dep < 1.0:
+			if r < 0.5 and w * 3 < per:
 				ti = 3
-			elif y >= b - 1:
+			elif r >= 0.5 and w < 3:
 				ti = 1
-			if c1 > 0.5 and Px.bayer(x, y) < (c1 - 0.5) * 4.0:
-				ti += 1
-			elif c1 < -0.5 and Px.bayer(x, y) < (-c1 - 0.5) * 4.0:
-				ti -= 1
-			ti = clampi(ti, 1, 3)
+			if dy < 1.0:
+				ti = 4 if posmod(x - 2 * f + int(r * 12.0), 12) < 2 else 3
+			if y == bot:
+				ti = mini(ti, 1)
+			elif y == bot - 1 and ti > 2:
+				ti = 2
+			# the head churns with foam, thickest at the crest and the nose
 			var fo := sin(x * 0.9 + y * 1.3 + ph) + sin(x * 0.45 - y * 0.8 - 2.0 * ph)
-			var fv := fo + 2.2 * fa - dep * 0.3
-			if fa > 0.0 and fv > 1.3:
+			var fv := fo + 2.4 * fa - dy * 0.4
+			if fa > 0.0 and fv > 1.4:
 				ti = 4
 			elif fa > 0.0 and fv > 0.8:
-				ti = 3
-			elif dep < 1.0 and c1 > 0.6:
-				ti = 4
+				ti = maxi(ti, 3)
 			Px.put(im, x, y, BL_FLOOD[ti])
-		# foam fringe riding the crest of the head
-		if d >= 2 and d < 14 and posmod(x - 2 * f, 4) < 2:
+		# froth heaped on the crest, shifting every frame
+		if d >= 1 and d <= 7 and posmod(x + f, 3) == 0:
 			Px.put(im, x, t0 - 1, BL_FLOOD[4])
-	# foam toe pushed out ahead of the front along the bed
-	for y in range(bot - 2, bot + 1):
-		Px.put(im, front + 1, y, BL_FLOOD[3] if y < bot else BL_FLOOD[4])
-	for y in range(bot - 1, bot + 1):
-		if posmod(front + 2 + y + f, 2) == 0:
-			Px.put(im, front + 2, y, BL_FLOOD[4])
-	# debris: twigs and dark flecks in the fast middle of the flow
+	# foam toe pushed out ahead of the nose along the bed
+	Px.put(im, front + 1, bot - 2, BL_FLOOD[3])
+	Px.put(im, front + 1, bot - 1, BL_FLOOD[4])
+	Px.put(im, front + 1, bot, BL_FLOOD[4])
+	Px.put(im, front + 2, bot, BL_FLOOD[3] if f % 2 == 0 else BL_FLOOD[4])
+	if f % 2 == 0:
+		Px.put(im, front + 2, bot - 1, BL_FLOOD[4])
+	else:
+		Px.put(im, front + 3, bot, BL_FLOOD[4])
+	# debris: dark twigs riding mid-depth at the surface speed (24 px apart, so the loop closes)
 	for k in 4:
 		var x0 := posmod(5 + 4 * f, 24) + 24 * k
-		var x1 := posmod(17 + 4 * f, 24) + 24 * k
-		var j := 1 if Px.rand01(sd, k, 1) < 0.5 else 0   # per-twig depth, fixed across frames
-		if x0 + 2 < front - 16 and x0 > 4 and tops[x0] < 12:
-			Px.put(im, x0, 14 - j, BL_FLOOD[0])
-			Px.put(im, x0 + 1, 14 - j, BL_FLOOD[0])
-			Px.put(im, x0 + 2, 13 - j, BL_FLOOD[1])
-		if x1 + 1 < front - 16 and x1 > 4 and tops[x1] < 15:
-			Px.put(im, x1, 17 + j, BL_FLOOD[0])
-			Px.put(im, x1 + 1, 17 + j, BL_FLOOD[3])
+		var j := 1 if Px.rand01(sd, k, 1) < 0.5 else 0
+		if x0 > 4 and x0 + 2 < front - 14 and tops[x0] < bot - 4:
+			Px.put(im, x0, bot - 3 + j, BL_FLOOD[0])
+			Px.put(im, x0 + 1, bot - 3 + j, BL_FLOOD[0])
+			Px.put(im, x0 + 2, bot - 4 + j, BL_FLOOD[1])
 	Px.outline(im, BL_FLOOD[0])
 	return im
 
