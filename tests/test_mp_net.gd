@@ -355,6 +355,8 @@ func _play(sessions: Array, n: int) -> int:
 	var last := {}
 	var acted := 0
 	var t0 := Time.get_ticks_msec()
+	for x in sessions:
+		x.ls.turns_per_advance = 1          # one turn per tick: the driver sees every turn
 	while h.ls.turn < goal and Time.get_ticks_msec() - t0 < 15000:
 		for x in sessions:
 			var ls = x.ls
@@ -532,12 +534,12 @@ func test_mp_net_websocket_names_refused(t) -> void:
 	if ai != "":
 		tries.append(["Sam", ai.to_upper(), "civ", "That civ name is taken in this world. Pick another."])
 		tries.append([ai, "Sam Folk", "name", "That name is taken in this world. Pick another."])
-	for tr in tries:
+	for e in tries:
 		var n0 := pr.refused.size()
-		c.send_names(tr[0], tr[1])
+		c.send_names(e[0], e[1])
 		_pump([h, c], func(): return pr.refused.size() > n0 or pr.sim != null or pr.ended != "", 3000)
-		t.check(pr.refused.size() == n0 + 1 and pr.refused[-1] == [tr[2], tr[3]],
-			"'%s' / '%s' refused: %s" % [tr[0], tr[1], pr.refused.slice(n0)])
+		t.check(pr.refused.size() == n0 + 1 and pr.refused[-1] == [e[2], e[3]],
+			"'%s' / '%s' refused: %s" % [e[0], e[1], pr.refused.slice(n0)])
 	t.check(pr.sim == null and pr.ended == "", "still picking: '%s'" % pr.ended)
 	c.send_names("Sam", "Sam Folk")
 	_pump([h, c], func(): return pr.sim != null or pr.ended != "", 5000)
