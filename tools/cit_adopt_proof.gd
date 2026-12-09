@@ -17,7 +17,8 @@ extends SceneTree
 ##   miss_cit   (adopted only) cit_harness's own per-person missed-meal count, for comparison with its CITH lines;
 ##   staffed    at the end: people working in finished work buildings (a.b, capped at each building's cap) / the job
 ##              slots of those buildings (Defs cap > 0, homes excluded); staffed0 the same right after the load;
-##   idle       at the end: Colony.idle_count() (can work, no job building); pop start->end.
+##   idle       at the end: Colony.idle_count() (can work, no job building: citizens gathering or building count here
+##              too); cit_jobs = the citizens' own job split (a.job) at the end, adopted side only; pop start->end.
 ## godot --headless --path . -s tools/cit_adopt_proof.gd -- [--seeds=1-3] [--diffs=1] [--build=30] [--minutes=30]
 ## --diffs: 0 = Peaceful, 1 = Chill, 2 = Hard. CPU-heavy: run through cloudtest (tools/cloud_cit_adopt_proof.sh).
 
@@ -64,9 +65,9 @@ func _one(seed: int, diff: int) -> void:
 	for side in ["adopted", "control"]:
 		var r := _hands_off(save.d, side == "adopted", int(opt.minutes) * TICKS_MIN)
 		res[side] = r
-		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed0=%d/%d idle=%d idle0=%d pop=%d->%d miss_cit=%s deaths_by=%s hash=%d" % [
+		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
 			tag, side, r.cit, r.deaths, r.missed, r.hunger_max, str(r.hungry_max) if r.cit == 1 else "n/a",
-			r.staffed, r.slots, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1,
+			r.staffed, r.slots, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
 			str(r.miss_cit) if r.cit == 1 else "n/a", _dict_s(r.deaths_by), r.hash])
 	var a: Dictionary = res.adopted
 	var c: Dictionary = res.control
@@ -164,12 +165,19 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 				hn += 1
 		hungry_max = maxi(hungry_max, hn)
 	var st := _staffing(c)
-	r.merge({"deaths": deaths, "deaths_by": deaths_by, "missed": missed, "hunger_max": hunger_max,
+	var jobs := [0, 0, 0, 0, 0]
+	if c.cit != null:
+		for a in c.agents:
+			jobs[clampi(int(a.get("job", 0)), 0, 4)] += 1
+	r.merge({"pub": "%d/%d" % [st[2], st[3]], "fam": "%d/%d" % [st[0] - st[2], st[1] - st[3]],
+		"cit_jobs": ("idle:%d,work:%d,gather:%d,build:%d,crew:%d" % jobs) if c.cit != null else "n/a",
+		"deaths": deaths, "deaths_by": deaths_by, "missed": missed, "hunger_max": hunger_max,
 		"hungry_max": hungry_max, "miss_cit": miss_cit, "staffed": st[0], "slots": st[1], "idle": c.idle_count(),
 		"pop1": c.agents.size(), "hash": s.state_hash()})
 	return r
 
-## [people working in finished work buildings (capped per building), job slots of those buildings].
+## [people working in finished work buildings (capped per building), job slots of those buildings, the same two for
+## public buildings only (own == 0)]. pub= / fam= on the ADOPT line split them (family-owned = own > 0).
 static func _staffing(c) -> Array:
 	var at := {}
 	for a in c.agents:
@@ -178,6 +186,8 @@ static func _staffing(c) -> Array:
 			at[bid] = int(at.get(bid, 0)) + 1
 	var filled := 0
 	var slots := 0
+	var pf := 0
+	var ps := 0
 	for b in c.buildings:
 		if not b.done or DC.is_home(String(b.kind)):
 			continue
@@ -185,8 +195,12 @@ static func _staffing(c) -> Array:
 		if cap <= 0:
 			continue
 		slots += cap
-		filled += mini(cap, int(at.get(int(b.id), 0)))
-	return [filled, slots]
+		var f := mini(cap, int(at.get(int(b.id), 0)))
+		filled += f
+		if int(b.get("own", 0)) == 0:
+			pf += f
+			ps += cap
+	return [filled, slots, pf, ps]
 
 static func _dict_s(v: Dictionary) -> String:
 	var ds: Array = []
