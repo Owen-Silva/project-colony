@@ -893,7 +893,7 @@ const LINGONBERRY := [Color("#5a1a2a"), Color("#9a2a34"), Color("#d4483e"), Colo
 const WOOD := [Color("#5e3a30"), Color("#8c5e42"), Color("#b8875a"), Color("#dcb47c")]
 
 static func _build_taiga(s, seed: int) -> void:
-	pass
+	_build_taiga_grounds(s, seed)
 
 ## Wolf extras shared by every coat: amber eyes, panting tongue.
 const WOLF_EYE := [Color("#b9782a"), Color("#f1c95a")]
@@ -1035,7 +1035,205 @@ static func _wolf(c: Array, f: int, walk: bool) -> Image:
 	return im
 
 static func _taiga_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["taiga_moss", 6.0, 5.0, 4.0, MOSS[0]],
+		K_FOREST: ["taiga_litter", 7.0, 5.0, 5.0, LITTER[0]],
+		K_ROCK: ["taiga_granite", 3.0, 4.0, 3.0, GRANITE[0]],
+		K_SHORE: ["taiga_shore", 2.0, 3.0, 2.0, SHORE[0]],
+		K_WATER: ["taiga_lake", 0.0, 0.0, 0.0, LAKE[0]],
+		K_HIGH: ["taiga_snowmoss", 9.0, 5.0, 4.0, SNOW[1]],
+		K_ICE: ["taiga_ice", 1.0, 0.0, 0.0, TAIGA_ICE[0]],
+		K_SPARE: ["taiga_bog", 4.0, 3.0, 3.0, BOG[0]],
+	}
+
+# --- Taiga grounds (64x64, tile on every side: period-64 noise, wrapped scatters) -------------------
+
+static func _build_taiga_grounds(s, seed: int) -> void:
+	s.add_ground("taiga_litter", _tg_litter(seed + 5001))
+	s.add_ground("taiga_moss", _tg_moss(seed + 5002))
+	s.add_ground("taiga_snowmoss", _tg_snowmoss(seed + 5003))
+	s.add_ground("taiga_granite", _tg_granite(seed + 5004))
+	s.add_ground("taiga_shore", _tg_shore(seed + 5005))
+	s.add_ground("taiga_bog", _tg_bog(seed + 5006))
+	s.add_ground("taiga_lake", _tg_lake(seed + 5007))
+	s.add_ground("taiga_ice", _tg_ice(seed + 5008))
+
+## A wandering hairline crack (dark) with a lit lip one px above it, wrapping.
+static func _tg_crack(m: Image, x: int, y: int, h: int, n: int, dark: Color, lit: Color) -> void:
+	var cy := y
+	for i in n:
+		if Px.hash3(h, i, 1) % 3 == 0:
+			cy += 1 if Px.hash3(h, i, 2) % 2 == 0 else -1
+		Terrain._wput(m, x + i, cy - 1, lit)
+		Terrain._wput(m, x + i, cy, dark)
+
+## Spruce forest floor: rust needle litter, feather-moss islands, fallen needles and cones.
+static func _tg_litter(seed: int) -> Image:
+	var l := LITTER
+	var im := Terrain._base(seed, [l[1], l[2], l[2], l[3]], [0.24, 0.56, 0.84], 8.0)
+	for y in 64:
+		for x in 64:
+			var v := Px.noise(x, y, seed + 3, 16.0, 64)
+			if v > 0.64:
+				im.set_pixel(x, y, MOSS[2] if v > 0.7 and Px.noise(x, y, seed + 8, 4.0, 64) > 0.45 else MOSS[1])
+	# fallen needles: a lit dash over its own shadow pixel
+	Terrain._scatter(im, seed + 4, 4, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		var d := 1 if h % 2 == 0 else -1
+		Terrain._wput(m, x, y, l[4]); Terrain._wput(m, x + d, y + 1, l[3]); Terrain._wput(m, x + d * 2, y + 2, l[0]))
+	# spruce cones (lit scale top-left, dark foot)
+	Terrain._scatter(im, seed + 6, 13, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, l[4]); Terrain._wput(m, x + 1, y, l[3]); Terrain._wput(m, x, y + 1, l[3])
+		Terrain._wput(m, x + 1, y + 1, l[2]); Terrain._wput(m, x, y + 2, l[2]); Terrain._wput(m, x + 1, y + 2, l[1])
+		Terrain._wput(m, x + 1, y + 3, l[0]); Terrain._wput(m, x + 2, y + 2, l[0]))
+	# dark hollows between roots
+	Terrain._scatter(im, seed + 9, 16, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, l[0]); Terrain._wput(m, x + 1, y, l[0]); Terrain._wput(m, x + 2, y, l[1]))
+	return im
+
+## Open boreal moss: feather moss, pale reindeer-lichen tufts, the odd lingonberry.
+static func _tg_moss(seed: int) -> Image:
+	var g := MOSS
+	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.18, 0.5, 0.84], 9.0)
+	Terrain._scatter(im, seed + 4, 5, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y - 1, g[4] if h % 3 == 0 else g[3])
+		Terrain._wput(m, x - 1, y - 1, g[3]); Terrain._wput(m, x, y + 1, g[1]); Terrain._wput(m, x + 1, y + 1, g[0]))
+	var lc := TAIGA_LICHEN
+	Terrain._scatter(im, seed + 7, 11, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, lc[3]); Terrain._wput(m, x + 1, y, lc[2]); Terrain._wput(m, x - 1, y + 1, lc[2])
+		Terrain._wput(m, x, y + 1, lc[2]); Terrain._wput(m, x + 1, y + 1, lc[1]); Terrain._wput(m, x + 2, y + 1, lc[1])
+		Terrain._wput(m, x, y + 2, lc[0]); Terrain._wput(m, x + 1, y + 2, g[0])
+		if h % 2 == 0:
+			Terrain._wput(m, x + 2, y, lc[2]); Terrain._wput(m, x + 3, y + 1, lc[0]))
+	Terrain._scatter(im, seed + 11, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, LINGONBERRY[3]); Terrain._wput(m, x + 1, y, LINGONBERRY[2])
+		Terrain._wput(m, x + 1, y + 1, LINGONBERRY[1]); Terrain._wput(m, x - 1, y + 1, g[3]))
+	return im
+
+## Patchy old snow over moss: each snow field has a lit upper lip, a blue shaded lower rim and casts a
+## 1 px moss shadow below it.
+static func _tg_snowmoss(seed: int) -> Image:
+	var g := MOSS
+	var im := Terrain._base(seed, [g[1], g[2], g[2], g[3]], [0.2, 0.52, 0.86], 9.0)
+	var sn := PackedByteArray()
+	sn.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			var v := Px.noise(x, y, seed + 3, 16.0, 64) * 0.6 + Px.noise(x, y, seed + 4, 8.0, 64) * 0.4
+			sn[y * 64 + x] = 1 if v > 0.46 else 0
+	for y in 64:
+		for x in 64:
+			var here := sn[y * 64 + x] == 1
+			var up := sn[posmod(y - 1, 64) * 64 + x] == 1
+			var up2 := sn[posmod(y - 2, 64) * 64 + x] == 1
+			var dn := sn[posmod(y + 1, 64) * 64 + x] == 1
+			if here:
+				var c: Color = SNOW[3]
+				if not up:
+					c = SNOW[4]
+				elif not dn:
+					c = SNOW[2]
+				elif not up2 and x % 3 != 0:
+					c = SNOW[4]
+				im.set_pixel(x, y, c)
+			elif up:
+				im.set_pixel(x, y, g[0])
+	# moss tips poking through and sparkles on the snow
+	Terrain._scatter(im, seed + 6, 7, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if m.get_pixel(posmod(x, 64), posmod(y, 64)).is_equal_approx(SNOW[3]):
+			if h % 3 == 0:
+				Terrain._wput(m, x, y, P.WHITE)
+			else:
+				Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x, y + 1, g[1]); Terrain._wput(m, x + 1, y + 1, SNOW[2]))
+	return im
+
+## Lichen-crusted granite: pink-grey slabs, lit-lipped cracks, pale lichen rosettes and moss in the seams.
+static func _tg_granite(seed: int) -> Image:
+	var r := GRANITE
+	var im := Terrain._base(seed, [r[1], r[2], r[2], r[3]], [0.22, 0.5, 0.8], 10.0)
+	# feldspar speckle
+	Terrain._scatter(im, seed + 2, 3, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, r[4] if h % 4 == 0 else (r[1] if h % 4 == 1 else r[3])))
+	Terrain._scatter(im, seed + 5, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		_tg_crack(m, x, y, h, 7 + h % 7, r[0], r[4]))
+	var lc := TAIGA_LICHEN
+	Terrain._scatter(im, seed + 7, 12, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, lc[3]); Terrain._wput(m, x + 1, y, lc[2]); Terrain._wput(m, x - 1, y, lc[2])
+		Terrain._wput(m, x, y - 1, lc[2]); Terrain._wput(m, x, y + 1, lc[1]); Terrain._wput(m, x + 1, y + 1, lc[0])
+		if h % 3 == 0:
+			Terrain._wput(m, x + 2, y + 1, lc[1]); Terrain._wput(m, x + 2, y, lc[2]))
+	Terrain._scatter(im, seed + 9, 16, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, MOSS[3]); Terrain._wput(m, x + 1, y, MOSS[2]); Terrain._wput(m, x + 1, y + 1, MOSS[1])
+		Terrain._wput(m, x, y + 1, MOSS[2]))
+	return im
+
+## Gravel shore: rounded pebbles, each lit top-left with a dark foot, a few granite cobbles.
+static func _tg_shore(seed: int) -> Image:
+	var s := SHORE
+	var im := Terrain._base(seed, [s[1], s[2], s[2], s[3]], [0.25, 0.55, 0.85], 6.0)
+	Terrain._scatter(im, seed + 3, 4, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var hi: Color = s[4] if h % 3 != 0 else s[3]
+		Terrain._wput(m, x, y, hi); Terrain._wput(m, x + 1, y, s[3]); Terrain._wput(m, x, y + 1, s[2])
+		Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[0]); Terrain._wput(m, x + 1, y + 2, s[0]))
+	Terrain._scatter(im, seed + 6, 14, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var g := GRANITE
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y, g[3]); Terrain._wput(m, x + 2, y, g[3])
+		Terrain._wput(m, x - 1, y + 1, g[3]); Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x + 1, y + 1, g[2])
+		Terrain._wput(m, x + 2, y + 1, g[2]); Terrain._wput(m, x + 3, y + 1, g[1]); Terrain._wput(m, x, y + 2, g[2])
+		Terrain._wput(m, x + 1, y + 2, g[1]); Terrain._wput(m, x + 2, y + 2, g[1]); Terrain._wput(m, x + 1, y + 3, g[0])
+		Terrain._wput(m, x + 2, y + 3, g[0]); Terrain._wput(m, x + 3, y + 2, g[0]))
+	return im
+
+## Sphagnum bog: rusty hummocks with lit crowns, black pools with a sky glint, cotton-grass tufts.
+static func _tg_bog(seed: int) -> Image:
+	var b := BOG
+	var im := Terrain._base(seed, [b[1], b[2], b[2], b[3]], [0.22, 0.52, 0.8], 8.0)
+	for y in 64:
+		for x in 64:
+			var v := Px.noise(x, y, seed + 3, 16.0, 64)
+			if v < 0.3:
+				var up := Px.noise(x, posmod(y - 1, 64), seed + 3, 16.0, 64) >= 0.3
+				im.set_pixel(x, y, LAKE[0] if up else (LAKE[1] if v > 0.2 else LAKE[2]))
+	Terrain._scatter(im, seed + 4, 6, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		if m.get_pixel(posmod(x, 64), posmod(y, 64)).b > m.get_pixel(posmod(x, 64), posmod(y, 64)).r:
+			if h % 2 == 0:
+				Terrain._wput(m, x, y, LAKE[4]); Terrain._wput(m, x + 1, y, LAKE[3])
+			return
+		Terrain._wput(m, x, y, b[4]); Terrain._wput(m, x + 1, y, b[3]); Terrain._wput(m, x - 1, y + 1, b[3])
+		Terrain._wput(m, x, y + 1, b[3]); Terrain._wput(m, x + 1, y + 1, b[2]); Terrain._wput(m, x, y + 2, b[0])
+		Terrain._wput(m, x + 1, y + 2, b[0]))
+	Terrain._scatter(im, seed + 8, 13, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, P.WHITE); Terrain._wput(m, x + 2, y + 1, P.WHITE)
+		Terrain._wput(m, x, y + 1, MOSS[3]); Terrain._wput(m, x + 2, y + 2, MOSS[3]); Terrain._wput(m, x + 1, y + 2, MOSS[2]))
+	return im
+
+## Dark lake water: deep blue-black with soft swells, broken ripple glints and a rare sky sparkle.
+static func _tg_lake(seed: int) -> Image:
+	var w := LAKE
+	var im := Terrain._base(seed, [w[0], w[1], w[1], w[2]], [0.28, 0.6, 0.86], 16.0)
+	Terrain._scatter(im, seed + 3, 8, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 3 + h % 4
+		for i in n:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < n - 1 else w[2])
+		Terrain._wput(m, x + 1, y + 1, w[1]))
+	Terrain._scatter(im, seed + 5, 16, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[5]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x - 1, y, w[4]))
+	return im
+
+## Lake ice: pale blue sheet, long lit-lipped cracks, wind-swept snow dust.
+static func _tg_ice(seed: int) -> Image:
+	var c := TAIGA_ICE
+	var im := Terrain._base(seed, [c[1], c[2], c[2], c[2]], [0.3, 0.6, 0.85], 12.0)
+	Terrain._scatter(im, seed + 3, 16, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		_tg_crack(m, x, y, h, 9 + h % 9, c[0], c[3]))
+	Terrain._scatter(im, seed + 5, 10, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 4 + h % 5
+		for i in n:
+			Terrain._wput(m, x + i, y, SNOW[4] if i < n - 2 else SNOW[3])
+			if i > 0 and i < n - 1:
+				Terrain._wput(m, x + i, y + 1, SNOW[3] if i % 2 == 0 else c[3]))
+	Terrain._scatter(im, seed + 7, 13, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, P.WHITE))
+	return im
 
 ## The taiga panel (id "taiga"; see _tundra() and biomes_wet.gd's panels). {} = skipped.
 static func _taiga_panel() -> Dictionary:
