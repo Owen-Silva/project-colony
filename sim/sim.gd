@@ -752,6 +752,8 @@ func _step_multi() -> void:
 	# first (lane mp-core5): each player's pair reads the shared clock, weather, creatures and its own colony and
 	# writes only its own hero, explore waypoint and events (no RNG), so the players are independent of each other;
 	# starting from the player the hero loop left acting and ending on player 0 saves two switches a step.
+	_tick_clock()
+	_tick_weather()
 	var hi := players.size() - 1
 	while hi >= 0:
 		var hp = players[hi]
