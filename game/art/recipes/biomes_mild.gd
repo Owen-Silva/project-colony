@@ -2570,15 +2570,306 @@ static func _autumn() -> Dictionary:
 # Helpers and consts here start with _bl_ / BL_ so the three regions never collide.
 # ==================================================================================================
 
-## Blossom highland (seed offsets 600-799).
-static func _build_blossom(_s, _seed: int) -> void:
+## Blossom highland (seed offsets 600-799): a green highland meadow under pink cherry and white plum
+## orchards, pale granite ridges, dry-stone wheat terraces and a clear blue-green stream. The pinks stay
+## dusky (violet shade, near-white tips) so they never go candy; every shadow is a cool grey-violet.
+const BL_MEADOW := [Color("#25503f"), Color("#3a7448"), Color("#559a4e"), Color("#80b95a"), Color("#b8d878")]
+const BL_ORCHARD := [Color("#2a3b33"), Color("#3d5640"), Color("#557548"), Color("#7a9456"), Color("#a6b56a")]
+const BL_GRANITE := [Color("#4a4657"), Color("#6b6878"), Color("#8f8c98"), Color("#b5b1b8"), Color("#dbd6d6")]
+const BL_TERRACE := [Color("#3d3340"), Color("#5e5058"), Color("#857265"), Color("#ab9a80"), Color("#d2c4a2")]
+const BL_PEBBLE := [Color("#55505e"), Color("#7a7480"), Color("#a29a9e"), Color("#c6bdb5"), Color("#e8dfcf")]
+const BL_BLOOM := [Color("#4f2d52"), Color("#8a4a73"), Color("#c67799"), Color("#eda7c0"), Color("#fcdbe4")]
+const BL_PLUM := [Color("#584866"), Color("#8a7897"), Color("#bcaac3"), Color("#e6d6e2"), Color("#fff3f2")]
+const BL_LEAF := [Color("#1f3f3a"), Color("#2d5e42"), Color("#437f49"), Color("#66a052"), Color("#9cc466")]
+const BL_PINE := [Color("#16313a"), Color("#1e4a48"), Color("#2a6650"), Color("#438658"), Color("#74ad62")]
+const BL_STREAM := [Color("#1d4a5a"), Color("#236e74"), Color("#2f9490"), Color("#52b8a6"), Color("#9ee0c8")]
+const BL_STEM := [Color("#2f5a3a"), Color("#4f8a45"), Color("#7db552")]
+const BL_IRON := [Color("#5a2a24"), Color("#8a4030"), Color("#b8653f"), Color("#d9925a")]
+const BL_COAL := [Color("#1c1820"), Color("#2a2531"), Color("#3d3646"), Color("#5a5266"), Color("#8a83a0")]
+const BL_IBEX := [Color("#3e2a26"), Color("#64463a"), Color("#8e6a4e"), Color("#b8936a"), Color("#dcc39a")]
+const BL_HORN := [Color("#3a3036"), Color("#5e5258"), Color("#8a7c7a"), Color("#b8aa9e")]
+const BL_LEOPARD := [Color("#4a4652"), Color("#726c78"), Color("#9d97a0"), Color("#c8c2c2"), Color("#ece6df")]
+const BL_EYE := [Color("#d8b04a"), Color("#b4c47a")]
+# 6-frame walk: pair A = near fore + far hind, pair B = far fore + near hind (foot dx, foot lift), body bob
+const BL_ADX := [2, 1, -1, -2, -1, 1]
+const BL_ALIFT := [0, 0, 0, 0, 1, 1]
+const BL_BDX := [-2, -1, 1, 2, 1, -1]
+const BL_BLIFT := [0, 1, 1, 0, 0, 0]
+const BL_BOB := [0, -1, 0, 0, -1, 0]
+const BL_HBOB := [0, 0, -1, 0, 0, -1]
+const BL_SWING := [0, 1, 2, 2, 1, 0]
+
+static func _build_blossom(s, seed: int) -> void:
+	var sd := seed + 600
+	s.add_ground("blossom_meadow", _bl_meadow(sd))
+	s.add_ground("blossom_orchard", _bl_orchard(sd + 10))
+	s.add_ground("blossom_granite", _bl_granite(sd + 20))
+	s.add_ground("blossom_terrace", _bl_terrace(sd + 30))
+	s.add_ground("blossom_pebble", _bl_pebble(sd + 40))
+	s.add_ground("blossom_stream", _bl_stream(sd + 50))
+	_bl_sprites(s, sd + 60)
+
+## Trees, shrubs, tufts, rocks, wheat, deposits, ibex, leopard and the petal FX. Not drawn yet (stub).
+static func _bl_sprites(_s, _sd: int) -> void:
 	pass
 
+# --- Blossom grounds (64x64, tile seamlessly: periodic noise, wrapped stamps; lit from the top-left) ---
+
+## Wrapped ground write.
+static func _bl_px(im: Image, x: int, y: int, c: Color) -> void:
+	im.set_pixel(posmod(x, N), posmod(y, N), c)
+
+## ramp[lo..hi] picked from t (0..1) through a 2x2 ordered dither, so tone edges read as pixel texture.
+static func _bl_tone(ramp: Array, lo: int, hi: int, t: float, x: int, y: int) -> Color:
+	var b: float = [0.0, 0.5, 0.75, 0.25][(x & 1) + (y & 1) * 2]
+	var i := lo + floori(clampf(t, 0.0, 0.999) * (hi - lo + 1) + (b - 0.375) * 0.6)
+	return ramp[clampi(i, lo, hi)]
+
+## A fallen petal (2-3 px, pale tip): pink cherry, or white plum every third k.
+static func _bl_petal(im: Image, x: int, y: int, k: int) -> void:
+	var r: Array = BL_PLUM if k % 3 == 2 else BL_BLOOM
+	_bl_px(im, x, y, r[3])
+	_bl_px(im, x + 1, y, r[4])
+	if k % 2 == 0:
+		_bl_px(im, x, y + 1, r[2])
+
+## Grass blades: dark root, mid stem, lit tip (only rooted on rows rows.x..rows.y-1).
+static func _bl_blades(im: Image, n: int, sd: int, ramp: Array, rows: Vector2i = Vector2i(0, N)) -> void:
+	for i in n:
+		var x := Px.hash3(i, sd, 2) % N
+		var y := Px.hash3(i, sd, 3) % N
+		if y < rows.x or y >= rows.y:
+			continue
+		var h := 2 + Px.hash3(i, sd, 4) % 3
+		var lean := 1 if Px.rand01(i, sd, 5) < 0.35 else 0
+		_bl_px(im, x, y, ramp[1])
+		for k in range(1, h + 1):
+			_bl_px(im, x + (lean if k == h else 0), y - k, ramp[4] if k == h else ramp[3])
+
+## Highland meadow: rolling green tones, blades, petals blown in from the orchards, white clover.
+static func _bl_meadow(sd: int) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var t := Px.noise(x, y, sd, 16.0, N) * 0.65 + Px.noise(x, y, sd + 1, 8.0, N) * 0.35
+			im.set_pixel(x, y, _bl_tone(BL_MEADOW, 1, 3, (t - 0.22) * 1.6, x, y))
+	_bl_blades(im, 80, sd + 2, BL_MEADOW)
+	for i in 6:
+		_bl_petal(im, Px.hash3(i, sd, 7), Px.hash3(i, sd, 8), i)
+	for i in 3:
+		var x := Px.hash3(i, sd, 9)
+		var y := Px.hash3(i, sd, 10)
+		_bl_px(im, x, y, BL_PLUM[4])
+		_bl_px(im, x + 1, y + 1, BL_PLUM[3])
+		_bl_px(im, x - 1, y + 1, BL_PLUM[3])
+		_bl_px(im, x, y + 2, BL_MEADOW[1])
+	return im
+
+## Orchard floor: darker turf in cool canopy dapple, drifts of fallen pink and white petals.
+static func _bl_orchard(sd: int) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var t := Px.noise(x, y, sd, 16.0, N) * 0.6 + Px.noise(x, y, sd + 1, 8.0, N) * 0.4
+			var dap := Px.noise(x, y, sd + 2, 32.0, N)
+			im.set_pixel(x, y, _bl_tone(BL_ORCHARD, 0 if dap < 0.38 else 1, 3, (t - 0.22) * 1.6, x, y))
+	_bl_blades(im, 45, sd + 3, BL_ORCHARD)
+	for i in 90:
+		var x := Px.hash3(i, sd, 4) % N
+		var y := Px.hash3(i, sd, 5) % N
+		if i < 12 or Px.noise(x, y, sd + 6, 16.0, N) > 0.55:
+			_bl_petal(im, x, y, i)
+	return im
+
+## Pale granite: warped slabs split by thin dark joints, a lit lip on each slab's top-left edge, a
+## shaded one bottom-right, feldspar speckle and moss in the joints.
+static func _bl_granite(sd: int) -> Image:
+	var im := Px.img(N, N)
+	var crack := PackedByteArray()
+	crack.resize(N * N)
+	var ids := PackedInt32Array()
+	ids.resize(N * N)
+	for y in N:
+		for x in N:
+			var c := _wcells(x, y, 4, sd, 10.0)
+			crack[y * N + x] = 1 if c.y < 1.3 else 0
+			ids[y * N + x] = int(c.z)
+	for y in N:
+		for x in N:
+			var i := y * N + x
+			if crack[i] == 1:
+				im.set_pixel(x, y, BL_GRANITE[0])
+				continue
+			var lit := crack[posmod(y - 1, N) * N + x] == 1 or crack[y * N + posmod(x - 1, N)] == 1
+			var dim := crack[posmod(y + 1, N) * N + x] == 1 or crack[y * N + posmod(x + 1, N)] == 1
+			var base := 2 if ids[i] % 3 == 0 else 3
+			var c: Color = BL_GRANITE[base - (1 if Px.noise(x, y, sd + 3, 8.0, N) < 0.32 else 0)]
+			var sp := Px.rand01(x, y, sd + 4)
+			if lit:
+				c = BL_GRANITE[4]
+			elif dim:
+				c = BL_GRANITE[1]
+			elif sp < 0.04:
+				c = BL_GRANITE[1]
+			elif sp > 0.97:
+				c = BL_GRANITE[4]
+			im.set_pixel(x, y, c)
+	for i in 40:
+		var x := Px.hash3(i, sd, 5) % N
+		var y := Px.hash3(i, sd, 6) % N
+		if crack[y * N + x] == 1:
+			_bl_px(im, x, y, BL_MEADOW[2])
+			_bl_px(im, x + 1, y, BL_MEADOW[3] if i % 2 == 0 else BL_MEADOW[1])
+	for i in 3:
+		_bl_petal(im, Px.hash3(i, sd, 7), Px.hash3(i, sd, 8), i)
+	return im
+
+## Dry-stone terraces: two turf steps per tile, each held by a two-course wall of laid stones (lit
+## tops, dark joints) under a pale coping, casting a cool shadow onto the turf below.
+static func _bl_terrace(sd: int) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var w := int((Px.noise(x, 0, sd + 5, 16.0, N) - 0.5) * 3.0)
+			var v := posmod(y + w, 32)
+			var band := (y + w - v) / 32
+			var c: Color
+			if v < 21:
+				var t := Px.noise(x, y, sd, 16.0, N) * 0.7 + Px.noise(x, y, sd + 1, 4.0, N) * 0.3
+				c = _bl_tone(BL_MEADOW, 1, 3, (t - 0.22) * 1.6 + (0.3 if v >= 18 else 0.0), x, y)
+				if v == 0 and (x & 1) == 0:
+					c = BL_MEADOW[1]
+			elif v == 21:
+				c = BL_TERRACE[4] if Px.rand01(x, band, sd + 6) < 0.8 else BL_TERRACE[3]
+			elif v < 30:
+				var row := v - 22
+				var course := row / 4
+				var sx := posmod(x + course * 4 + band * 3, N)
+				var id := sx / 8
+				var lx := sx % 8
+				var ly := row % 4
+				if lx == 7 or ly == 3:
+					c = BL_TERRACE[0]
+				elif ly == 0:
+					c = BL_TERRACE[4] if lx < 5 else BL_TERRACE[3]
+				else:
+					var tone := 2 + Px.hash3(id, course + band * 2, sd + 7) % 2
+					c = BL_TERRACE[tone + (1 if lx == 0 else 0) - (1 if lx == 6 else 0)]
+			else:
+				c = BL_MEADOW[0] if v == 30 or (x + y) % 2 == 0 else BL_MEADOW[1]
+			im.set_pixel(x, y, c)
+	_bl_blades(im, 60, sd + 8, BL_MEADOW, Vector2i(3, 19))
+	_bl_blades(im, 60, sd + 9, BL_MEADOW, Vector2i(35, 51))
+	for i in 10:
+		var x := Px.hash3(i, sd, 10) % N
+		var y := 22 + 32 * (i % 2) + int((Px.noise(x, 0, sd + 5, 16.0, N) - 0.5) * -3.0)
+		_bl_px(im, x, y, BL_MEADOW[3])
+		_bl_px(im, x + 1, y, BL_MEADOW[2])
+	return im
+
+## Pebble shore: grey-violet grit strewn with rounded pebbles (lit top-left, a dark wet underside).
+static func _bl_pebble(sd: int) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var t := Px.noise(x, y, sd, 8.0, N) * 0.5 + Px.rand01(x, y, sd + 1) * 0.5
+			im.set_pixel(x, y, _bl_tone(BL_PEBBLE, 1, 3, (t - 0.15) * 1.4, x, y))
+	for i in 34:
+		var cx := Px.hash3(i, sd, 2) % N
+		var cy := Px.hash3(i, sd, 3) % N
+		var rx := 1.6 + Px.rand01(i, sd, 4) * 2.2
+		var ry := rx * 0.72
+		var k := Px.hash3(i, sd, 5) % 3
+		for yy in range(-4, 5):
+			for xx in range(-5, 6):
+				var nx := (xx + 0.5) / rx
+				var ny := (yy + 0.5) / ry
+				var r2 := nx * nx + ny * ny
+				if r2 <= 1.0:
+					var c: Color = BL_PEBBLE[2 + k % 2]
+					if nx + ny < -0.75:
+						c = BL_PEBBLE[4]
+					elif nx + ny > 0.8:
+						c = BL_PEBBLE[1] if k == 2 else BL_PEBBLE[2]
+					_bl_px(im, cx + xx, cy + yy, c)
+				elif r2 <= 1.6 and yy >= 0 and xx >= -1:
+					_bl_px(im, cx + xx, cy + yy, BL_PEBBLE[0])
+	for i in 3:
+		_bl_petal(im, Px.hash3(i, sd, 6), Px.hash3(i, sd, 7), i + 1)
+	return im
+
+## Clear stream: blue-green water over a pebbly bed (visible as soft mottling), deep cool pools, flow
+## streaks and glints, a few floating petals.
+static func _bl_stream(sd: int) -> Image:
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var t := Px.noise(x, y, sd, 16.0, N) * 0.6 + Px.noise(x, y, sd + 1, 8.0, N) * 0.4
+			var c := _bl_tone(BL_STREAM, 1, 2, (t - 0.25) * 1.7, x, y)
+			if t < 0.3:
+				c = BL_STREAM[0] if (x + y) % 2 == 0 or t < 0.26 else BL_STREAM[1]
+			var bed := _cells(x, y, 8, sd + 3)
+			if bed.x < 2.4 and int(bed.z) % 3 == 0 and t >= 0.3:
+				c = BL_STREAM[2]
+			im.set_pixel(x, y, c)
+	for i in 24:
+		var x := Px.hash3(i, sd, 4) % N
+		var y := Px.hash3(i, sd, 5) % N
+		var l := 3 + Px.hash3(i, sd, 6) % 6
+		for k in l:
+			_bl_px(im, x + k, y, BL_STREAM[3])
+		if i % 3 == 0:
+			_bl_px(im, x + l / 2, y - 1, BL_STREAM[4])
+			_bl_px(im, x + l / 2 + 1, y - 1, BL_STREAM[4])
+	for i in 4:
+		_bl_petal(im, Px.hash3(i, sd, 7), Px.hash3(i, sd, 8), i)
+	return im
+
 static func _blossom_ramps() -> Dictionary:
-	return {}
+	return {
+		"fixed": [P.BARK, P.WHEAT, BL_STEM, BL_IRON, BL_COAL, BL_IBEX, BL_HORN, BL_LEOPARD, BL_EYE],
+		"foliage": [
+			{"name": "sakura", "bloom": BL_BLOOM, "plum": BL_PLUM, "leaf": BL_LEAF, "pine": BL_PINE},
+			{"name": "white plum", "bloom": _hex("7b6477 a48191 cdaeb6 edd6d9 fefbfa"),
+				"plum": _hex("746376 9f8ea0 cabac7 ebe0e3 fffbf8"), "leaf": _hex("3a5f44 467c45 639a50 8fb363 bfce7c"),
+				"pine": _hex("1d3544 254b52 306860 478368 69a36c")},
+			{"name": "deep magenta", "bloom": _hex("452449 7d3a71 ba5296 df73b3 ee9ac6"),
+				"plum": _hex("4e4467 766993 a292b9 d2b6d7 f7c4dd"), "leaf": _hex("183633 224f3c 336a42 468542 6eb042"),
+				"pine": _hex("10232c 173639 204d43 33674b 50894b")},
+			{"name": "peach", "bloom": _hex("6d3b43 9e544c d08b74 f1b89e fcdecd"),
+				"plum": _hex("7c5965 a6828e cbadb2 e9d3cc fef5e4"), "leaf": _hex("325234 3f6c35 628847 8ba454 bbbf69"),
+				"pine": _hex("20413a 274f3c 336740 498247 85a363")},
+		],
+		"ground": [
+			{"name": "spring", "meadow": BL_MEADOW, "orchard": BL_ORCHARD, "granite": BL_GRANITE,
+				"terrace": BL_TERRACE, "pebble": BL_PEBBLE},
+			{"name": "golden", "meadow": _hex("436636 608541 8ba653 b6bc62 dcce7d"),
+				"orchard": _hex("444f35 5b6643 79814c 9f9c58 bbaa6d"), "granite": _hex("685d61 83787c a09595 beb3af dcd1c7"),
+				"terrace": _hex("614b4b 7b635c 9c8466 baa67e d9c99a"), "pebble": _hex("756766 928481 b2a399 cfbfac e9d9c2")},
+			{"name": "misty", "meadow": _hex("4d6866 628375 769f80 90b28d b4cba7"),
+				"orchard": _hex("4b5858 5c6d66 6a846d 849b7c a1b193"), "granite": _hex("61616e 7d7e8a 9b9ca5 b9bac1 d8d9dd"),
+				"terrace": _hex("55505a 706970 8d8580 aaa49a cac5b8"), "pebble": _hex("6b6a75 898991 a9a8ac c6c4c3 e0dfdb")},
+			{"name": "moss", "meadow": _hex("1c473b 2c6544 3a8443 52a440 84c94b"),
+				"orchard": _hex("21342d 304939 3b623b 567b45 799f4b"), "granite": _hex("434950 5c6369 777d82 94999a b2b5af"),
+				"terrace": _hex("3c383c 554e4e 736758 938669 b3a880"), "pebble": _hex("4f5157 6a6c70 898887 a6a396 c3bea6")},
+		],
+		"water": [
+			{"name": "glacier", "stream": BL_STREAM},
+			{"name": "azure", "stream": _hex("1d3b6d 225384 2b719f 489cbe 8acfde")},
+			{"name": "jade", "stream": _hex("28594e 306d56 3c8663 5aa579 98cba5")},
+			{"name": "dusk", "stream": _hex("2d294b 32335a 3e446f 55638b 8095b3")},
+		],
+	}
 
 static func _blossom_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["blossom_meadow", 6.0, 6.0, 5.0, BL_MEADOW[0]],
+		K_FOREST: ["blossom_orchard", 7.0, 5.0, 5.0, BL_ORCHARD[0]],
+		K_ROCK: ["blossom_granite", 3.0, 4.0, 3.0, BL_GRANITE[0]],
+		K_SHORE: ["blossom_pebble", 2.0, 3.0, 2.0, BL_PEBBLE[0]],
+		K_WATER: ["blossom_stream", 0.0, 0.0, 0.0, BL_STREAM[0]],
+		K_HIGH: ["blossom_terrace", 8.0, 3.0, 3.0, BL_TERRACE[0]],
+	}
 
 ## The blossom panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
 static func _blossom() -> Dictionary:
