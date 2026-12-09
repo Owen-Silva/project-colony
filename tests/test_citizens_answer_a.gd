@@ -105,6 +105,16 @@ func test_citizens_answer_a_public_works(t) -> void:
 		if s.tick % 30 != 0:
 			continue
 		var n: int = cit.crew_ids().size()
+		if s.tick % 1800 == 0 and OS.get_environment("CIT_CREW_PROBE") == "1":
+			var rows: Array = []
+			for h in cit.hh.ids():
+				var on := 0
+				for aid in cit.crew_ids():
+					if int(cit.host.cit_agent(aid).get("hh", 0)) == h:
+						on += 1
+				rows.append("h%d:st%d/%s%s/crew%d" % [h, cit.hh.plan_state[h], cit.hh.plan_kind[h],
+					"/STALL" if cit.stalled(h) else "", on])
+			print("CITANSA probe t=%d crew=%d active=%d %s" % [s.tick, n, cit.active_projects(), " ".join(rows)])
 		if crew_full_at < 0 and n >= CREW:
 			crew_full_at = s.tick
 		var all_ok := n == CREW

@@ -15,7 +15,8 @@ extends SceneTree
 ##   hungry_max the most people hungry at once (a.hun > 0, sampled every second, as cit_harness). Citizens only: the
 ##              old colony has no per-person hunger (n/a on the control side);
 ##   miss_cit   (adopted only) cit_harness's own per-person missed-meal count, for comparison with its CITH lines;
-##   staffed    at the end: people working in finished work buildings (a.b, capped at each building's cap) / the job
+##   staffed    at the end, buildings that stood at the load only (families' later buildings are not public slots;
+##              staffed_all = every building): people working in finished work buildings (a.b, capped at each building's cap) / the job
 ##              slots of those buildings (Defs cap > 0, homes excluded); staffed0 the same right after the load;
 ##   idle       at the end: Colony.idle_count() (can work, no job building: citizens gathering or building count here
 ##              too); cit_jobs = the citizens' own job split (a.job) at the end, adopted side only; pop start->end.
@@ -65,9 +66,9 @@ func _one(seed: int, diff: int) -> void:
 	for side in ["adopted", "control"]:
 		var r := _hands_off(save.d, side == "adopted", int(opt.minutes) * TICKS_MIN)
 		res[side] = r
-		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
+		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed_all=%s staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
 			tag, side, r.cit, r.deaths, r.missed, r.hunger_max, str(r.hungry_max) if r.cit == 1 else "n/a",
-			r.staffed, r.slots, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
+			r.staffed, r.slots, r.all, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
 			str(r.miss_cit) if r.cit == 1 else "n/a", _dict_s(r.deaths_by), r.hash])
 	var a: Dictionary = res.adopted
 	var c: Dictionary = res.control
@@ -124,7 +125,12 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	s.events.clear()
 	var c = s.colony
 	var r := {"cit": 1 if c.cit != null else 0, "pop0": c.agents.size(), "idle0": c.idle_count()}
-	var st0 := _staffing(c)
+	# Lead (cit-bal 5): the staffed gate counts only the buildings that stood at the load (adoption); work buildings
+	# the families built afterwards are their own and are not empty public slots. staffed_all keeps the whole count.
+	var ids0 := {}
+	for b in c.buildings:
+		ids0[int(b.id)] = true
+	var st0 := _staffing(c, ids0)
 	r.staffed0 = st0[0]
 	r.slots0 = st0[1]
 	var deaths_by := {}
@@ -172,7 +178,8 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 			if ah > 0:
 				hn += 1
 		hungry_max = maxi(hungry_max, hn)
-	var st := _staffing(c)
+	var st := _staffing(c, ids0)
+	var st_all := _staffing(c)
 	var jobs := [0, 0, 0, 0, 0]
 	if c.cit != null:
 		for a in c.agents:
@@ -181,12 +188,12 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 		"cit_jobs": ("idle:%d,work:%d,gather:%d,build:%d,crew:%d" % jobs) if c.cit != null else "n/a",
 		"deaths": deaths, "deaths_by": deaths_by, "missed": missed, "hunger_max": hunger_max,
 		"hungry_max": hungry_max, "miss_cit": miss_cit, "staffed": st[0], "slots": st[1], "idle": c.idle_count(),
-		"pop1": c.agents.size(), "hash": s.state_hash()})
+		"pop1": c.agents.size(), "hash": s.state_hash(), "all": "%d/%d" % [st_all[0], st_all[1]]})
 	return r
 
 ## [people working in finished work buildings (capped per building), job slots of those buildings, the same two for
 ## public buildings only (own == 0)]. pub= / fam= on the ADOPT line split them (family-owned = own > 0).
-static func _staffing(c) -> Array:
+static func _staffing(c, only := {}) -> Array:
 	var at := {}
 	for a in c.agents:
 		var bid := int(a.get("b", 0))
@@ -197,7 +204,7 @@ static func _staffing(c) -> Array:
 	var pf := 0
 	var ps := 0
 	for b in c.buildings:
-		if not b.done or DC.is_home(String(b.kind)):
+		if not b.done or DC.is_home(String(b.kind)) or (not only.is_empty() and not only.has(int(b.id))):
 			continue
 		var cap := int(Colony.def(String(b.kind)).get("cap", 0))
 		if cap <= 0:

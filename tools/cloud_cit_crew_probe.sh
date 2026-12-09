@@ -16,7 +16,7 @@ for V in ${VARIANTS:-head food stall ring all}; do
 	cp /tmp/f1 $F1; cp /tmp/f2 $F2; cp /tmp/f3 $F3
 	case $V in food) off_food;; stall) off_stall;; ring) ring20;; all) off_food; off_stall; ring20;; esac
 	echo "=== VARIANT $V (diff lines: $(git diff --numstat | awk '{s+=$1} END {print s+0}'))"
-	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$ONLY $G --headless --path . -s tests/run_tests.gd 2>&1 \
+	CIT_CREW_PROBE=${PROBE:-0} COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$ONLY $G --headless --path . -s tests/run_tests.gd 2>&1 \
 		| grep -E "^(PASS|FAIL)|^  \[|CITANSA|SCRIPT ERROR|passed, " | cut -c1-600
 done
 cp /tmp/f1 $F1; cp /tmp/f2 $F2; cp /tmp/f3 $F3
