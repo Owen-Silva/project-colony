@@ -20,8 +20,8 @@ const T = Defs.Terrain
 const B = Biomes.B
 
 ## Gen 2 golden digests (tools/biomes_gen2.gd prints the same on Linux and Windows). A change here = gen 3.
-const GOLD_GEN2_TERRAIN := "unpinned"
-const GOLD_GEN2_BIOMES := "unpinned"
+const GOLD_GEN2_TERRAIN := "c00860f5fac4378e8c663ce8144c6e49"
+const GOLD_GEN2_BIOMES := "2d02be0e48a649144873543559469650"
 const DIGEST_SEEDS := [1, 77, 424242]
 ## Seven-biome sets (test_biomes_core.gd's): set 1 has both hotspot kinds and every shore / high override.
 const SETS7 := [
