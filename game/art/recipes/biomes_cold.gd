@@ -3673,7 +3673,7 @@ const STEPPE_GRAVEL := [Color("#3e3a3c"), Color("#5e5856"), Color("#837c74"), Co
 const STEPPE_RIVER := [Color("#22364a"), Color("#2f5068"), Color("#47708a"), Color("#6e98aa"), Color("#a8c8cc")]
 # Foliage channel (variant 0).
 const STEPPE_POPLAR := [Color("#1e3230"), Color("#2e4e3c"), Color("#4a7044"), Color("#7a9a52"), Color("#b4c272")]
-const STEPPE_WORMWOOD := [Color("#5c6862"), Color("#879489"), Color("#adb8aa"), Color("#d3dacb")]
+const STEPPE_WORMWOOD := [Color("#56665a"), Color("#7c8f7e"), Color("#a2b29c"), Color("#c6d0ba")]
 # Fixed (creature, crop): never recoloured.
 const STEPPE_HORSE := [Color("#3a2622"), Color("#6e4a32"), Color("#a2764a"), Color("#cc9e64"), Color("#ead096")]
 const STEPPE_HORSE_DARK := [Color("#241c1e"), Color("#3c2c2a"), Color("#5a4234")]
@@ -4087,15 +4087,17 @@ static func _st_feather(sd: int, v: int) -> Dictionary:
 	t["sh"] = [tw, 1.0, 1.0, 0.0]
 	return t
 
-## Wormwood (Artemisia): a low, soft silver-sage bush of small feathery lobes with tiny flower spikes. Its
-## edge is a soft sage line (darker sage underneath); plum ink stays only on the underside at ground contact.
+## Wormwood (Artemisia): a low, soft silver-sage bush of many small speckled lobes, its top broken by
+## feathery frond sprigs and a few flower spikes. Its edge is a soft sage line; darker sage and one row of
+## plum ink stay only at ground contact, so it reads as a soft bush, not a stone.
 static func _st_wormwood(sd: int, v: int) -> Dictionary:
 	var w := STEPPE_WORMWOOD
 	var c := Px.img(34, 26)
 	var cx := 17.0
 	var gy := 22
 	var k: float = [1.0, 0.82][v]
-	var lobes := [[-4.5, -6.0, 5.5, 4.5, -0.45], [4.5, -6.5, 5.5, 4.5, -0.2], [0.0, -4.0, 7.5, 4.5, 0.15]]
+	var lobes := [[-6.0, -4.0, 4.0, 3.5, -0.5], [-2.0, -7.0, 4.5, 4.0, -0.3], [3.0, -7.5, 4.5, 4.0, -0.1],
+		[6.5, -4.0, 4.0, 3.5, 0.1], [0.0, -3.0, 6.5, 3.5, 0.15]]
 	for i in lobes.size():
 		var lb: Array = lobes[i]
 		var lx: float = cx + float(lb[0]) * k
@@ -4103,16 +4105,18 @@ static func _st_wormwood(sd: int, v: int) -> Dictionary:
 		var rx: float = float(lb[2]) * k
 		var ry: float = float(lb[3]) * k
 		if i > 0:
-			Plants._clump(c, lx, ly, rx + 1.0, ry + 1.0, w, 0.0, sd + i, w[1], true, 3.0, 0.0)
-		Plants._clump(c, lx, ly, rx, ry, w, float(lb[4]), sd + i, CLEAR, false, 3.0, 0.06)
+			Plants._clump(c, lx, ly, rx + 1.0, ry + 1.0, w, 0.0, sd + i, w[1], true, 2.0, 0.0)
+		Plants._clump(c, lx, ly, rx, ry, w, float(lb[4]), sd + i, CLEAR, false, 2.0, 0.14)
 	var r := Px.rng(sd, v)
-	for j in 4:
-		var x := roundi(cx - 7.0 * k + j * 4.6 * k) + r.randi_range(-1, 1)
+	# feathery frond sprigs along the top (1-2 px), every third one a taller pale flower spike
+	for j in 9:
+		var x := roundi(cx - 8.5 * k + j * 2.1 * k) + r.randi_range(0, 1)
 		var top := _st_top(c, x)
-		if top < 2:
+		if top < 3:
 			continue
-		for s in range(1, 3 + j % 2):
-			c.set_pixel(x, top - s, w[3] if s > 1 else w[2])
+		var tall := 2 + (1 if j % 3 == 1 else 0)
+		for s in range(1, tall + 1):
+			c.set_pixel(x + (1 if s == tall and j % 2 == 0 else 0), top - s, w[3] if s == tall else w[2])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
 	var im: Image = t["img"]
 	var src := im.duplicate() as Image
@@ -4124,9 +4128,9 @@ static func _st_wormwood(sd: int, v: int) -> Dictionary:
 				continue
 			var up: Color = src.get_pixel(x, y - 1) if y > 0 else CLEAR
 			var under := up.a > 0.5 and up.to_rgba32() != ink
-			if under and y >= hgt - 2:
+			if under and y == hgt - 1:
 				continue
-			im.set_pixel(x, y, w[0] if under else w[1])
+			im.set_pixel(x, y, w[0] if under and y == hgt - 2 else w[1])
 	t["sh"] = [7.5 * k, 2.0, 1.0, 0.0]
 	return t
 
