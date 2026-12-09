@@ -29,7 +29,8 @@ static var warm_calls := 0        # debug/bench (creature-perf): background warm
 static var reach_cold := 0        # debug/bench (creature-perf): reach checks whose area was not ready (search first)
 const HERD_R_MIN := 16            # herd spots: this many tiles (Chebyshev) from the colony / hero at least ...
 const HERD_R_MAX := 40            # ... and at most
-const WARM_GAP := 3               # creature-perf: the home herd area is readied on ticks % WARM_GAP (never a spawn tick)
+const WARM_LEAD := 45             # creature-perf: the home herd area is readied in the last WARM_LEAD ticks before a spawn
+const WARM_GAP := 3               # ... on every WARM_GAP-th of them (15 per spawn cycle; never on a spawn tick)
 
 var list: Array = []
 var next_id := 1
@@ -46,7 +47,7 @@ func step(sim) -> void:
 	if spawn_timer <= 0:
 		spawn_timer = Defs.CREATURE_SPAWN_EVERY
 		_spawn(sim, night)
-	elif int(sim.tick) % WARM_GAP == 0:
+	elif spawn_timer <= WARM_LEAD and spawn_timer % WARM_GAP == 0:
 		_warm_home(sim)
 	var gone: Array = []
 	for c in list:
