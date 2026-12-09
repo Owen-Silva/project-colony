@@ -14,6 +14,7 @@
 - Fixes: sleeping through the night never runs slower than playing at top speed (3x), even on a slow computer. Messages no longer cover an open window or a building's panel. The map's key card no longer slides under the Pack after you resize the window.
 
 **Earlier**
+- v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them. Set the volume (or turn it off) in Options.
 - The game has its own icon: the sprout planet.
 - Build mode (new in v0.1.2): press 1 to plan your town from above with a free camera and a build list; click to place, Del cancels a site.
