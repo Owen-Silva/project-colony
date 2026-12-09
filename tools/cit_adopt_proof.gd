@@ -33,6 +33,8 @@ const HostColony = preload("res://sim/citizens/host_colony.gd")
 
 const TICKS_MIN := Defs.TICK_RATE * 60
 const SAMPLE := 30
+const WIN_MIN := 10                 # windowed staffed share: the mean over the last WIN_MIN game minutes...
+const WIN_EVERY := 600              # ...sampled every WIN_EVERY ticks (20 s), the end tick included
 const DNAME := ["Peaceful", "Chill", "Hard"]
 
 var opt := {"seeds": "1-3", "diffs": "1", "build": 30, "minutes": 30}
@@ -67,9 +69,9 @@ func _one(seed: int, diff: int) -> void:
 	for side in ["adopted", "control"]:
 		var r := _hands_off(save.d, side == "adopted", int(opt.minutes) * TICKS_MIN)
 		res[side] = r
-		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed_all=%s staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
+		print("ADOPT %s side=%s cit=%d deaths=%d missed=%d hunger_max=%d hungry_max=%s staffed=%d/%d staffed_w=%s staffed_all=%s staffed0=%d/%d idle=%d idle0=%d pop=%d->%d pub=%s fam=%s cit_jobs=%s miss_cit=%s deaths_by=%s hash=%d" % [
 			tag, side, r.cit, r.deaths, r.missed, r.hunger_max, str(r.hungry_max) if r.cit == 1 else "n/a",
-			r.staffed, r.slots, r.all, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
+			r.staffed, r.slots, "%.2f/%d" % [r.w_mean, r.w_slots], r.all, r.staffed0, r.slots0, r.idle, r.idle0, r.pop0, r.pop1, r.pub, r.fam, r.cit_jobs,
 			str(r.miss_cit) if r.cit == 1 else "n/a", _dict_s(r.deaths_by), r.hash])
 	var a: Dictionary = res.adopted
 	var c: Dictionary = res.control
@@ -82,13 +84,20 @@ func _one(seed: int, diff: int) -> void:
 		worse.append("missed")
 	if a.hunger_max > c.hunger_max:
 		worse.append("hunger_max")
-	if a.slots > 0 and c.slots > 0 and a.staffed * c.slots < c.staffed * a.slots:
+	# Lead (cit-adopt2): staffed share is judged over the last WIN_MIN minutes (sum of filled slots over the samples
+	# vs sum of slots), the same window on both sides; the one-tick end figure is noted beside it (onetick_staffed).
+	if a.w_slots_sum > 0 and c.w_slots_sum > 0 and a.w_filled * c.w_slots_sum < c.w_filled * a.w_slots_sum:
 		worse.append("staffed_share")
+	var one_worse: bool = a.slots > 0 and c.slots > 0 and a.staffed * c.slots < c.staffed * a.slots
+	var gap_w := 0.0                 # control minus adopted, mean workers over the window (control's share x adopted's slots)
+	if c.w_slots_sum > 0:
+		gap_w = (float(c.w_filled) * float(a.w_slots_sum) / float(c.w_slots_sum) - float(a.w_filled)) / float(maxi(1, a.w_n))
 	if a.idle > c.idle:
 		worse.append("idle")
 	if a.pop1 < c.pop1:
 		worse.append("pop_end")
-	print("ADOPT SUMMARY %s adopted_worse_on=%s" % [tag, ",".join(worse) if not worse.is_empty() else "none"])
+	print("ADOPT SUMMARY %s adopted_worse_on=%s staffed_gap_w=%.2f onetick_staffed=%s" % [tag,
+		",".join(worse) if not worse.is_empty() else "none", gap_w, "worse" if one_worse else "ok"])
 
 ## The balance player builds for `ticks` with citizens off (perf5_bench's loop); returns the old-style save.
 func _build(seed: int, diff: int, ticks: int) -> Dictionary:
@@ -157,6 +166,10 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	var miss_cit := 0
 	var hungry_max := 0
 	var end: int = s.tick + ticks
+	var w0: int = end - mini(ticks, WIN_MIN * TICKS_MIN)
+	var w_filled := 0
+	var w_slots := 0
+	var w_n := 0
 	var popt := int(opt.get("pop", 0))   # --pop=N: population trace (every pop change + a state row every N s)
 	var side := "adopted" if adopt else "control"
 	var npop: int = c.agents.size()
@@ -187,6 +200,11 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 				deaths_by[cause] = int(deaths_by.get(cause, 0)) + 1
 				deaths += 1
 		s.events.clear()
+		if s.tick >= w0 and (end - s.tick) % WIN_EVERY == 0:
+			var stw := _staffing(c, ids0)
+			w_filled += stw[0]
+			w_slots += stw[1]
+			w_n += 1
 		if int(opt.get("trace", 0)) > 0 and c.cit != null and s.tick % (int(opt.trace) * Defs.TICK_RATE) == 0:
 			var rows: Array = []   # --trace=N: who works where every N s (id job:jt b@kind/own task)
 			for a in c.agents:
@@ -222,7 +240,9 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 		"cit_jobs": ("idle:%d,work:%d,gather:%d,build:%d,crew:%d" % jobs) if c.cit != null else "n/a",
 		"deaths": deaths, "deaths_by": deaths_by, "missed": missed, "hunger_max": hunger_max,
 		"hungry_max": hungry_max, "miss_cit": miss_cit, "staffed": st[0], "slots": st[1], "idle": c.idle_count(),
-		"pop1": c.agents.size(), "hash": s.state_hash(), "all": "%d/%d" % [st_all[0], st_all[1]]})
+		"pop1": c.agents.size(), "hash": s.state_hash(), "all": "%d/%d" % [st_all[0], st_all[1]],
+		"w_filled": w_filled, "w_slots_sum": w_slots, "w_n": w_n,
+		"w_mean": float(w_filled) / float(maxi(1, w_n)), "w_slots": w_slots / maxi(1, w_n)})
 	return r
 
 ## [people working in finished work buildings (capped per building), job slots of those buildings, the same two for
