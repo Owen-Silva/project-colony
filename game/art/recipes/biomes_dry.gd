@@ -961,7 +961,7 @@ static func _sv_rock(seed: int) -> Image:
 static func _sv_coast(seed: int) -> Image:
 	var s := SV_SILT
 	var w := SV_WATER
-	var cl := _sv_cells(seed + 21, 5, 0.4)
+	var cl := _sv_cells(seed + 21, 4, 0.4)
 	var gap: PackedFloat32Array = cl["gap"]
 	var im := Px.img(N, N)
 	var dry := PackedByteArray()
@@ -975,16 +975,16 @@ static func _sv_coast(seed: int) -> Image:
 			# wet / dry zones, dithered at the boundary
 			var wn := Px.noise(x, y, seed + 31, 22.0, N)
 			var wet := wn + (Px.bayer(x, y) - 0.5) * 0.1
-			if wn < 0.27:
+			if wn < 0.31:
 				# standing puddle in the trampled hollows
 				dry[k] = 2
-				im.set_pixel(x, y, w[1] if wn < 0.22 else w[2])
+				im.set_pixel(x, y, w[1] if wn < 0.25 else w[2])
 				continue
 			if wet < 0.5:
 				im.set_pixel(x, y, s[1] if v < 0.5 else s[2])
 			else:
 				im.set_pixel(x, y, s[2] if v < 0.8 else s[3])
-			if wet > 0.64:
+			if wet > 0.68:
 				dry[k] = 1
 				if gap[k] < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.3:
 					crack[k] = 1
@@ -1024,7 +1024,7 @@ static func _sv_coast(seed: int) -> Image:
 			Terrain._wput(m, px, py, s[0]); Terrain._wput(m, px + 1, py, s[0])
 			Terrain._wput(m, px, py + 1, w[2] if pool else s[0]); Terrain._wput(m, px + 1, py + 1, w[3] if pool else s[1])
 			Terrain._wput(m, px, py + 2, s[3]); Terrain._wput(m, px + 1, py + 2, s[4] if dry[k] == 1 else s[3])
-	Terrain._scatter(im, seed + 4, 8, 0.62, st8)
+	Terrain._scatter(im, seed + 4, 8, 0.4, st8)
 	return im
 
 ## Murky olive-brown waterhole: soft tone patches, long wave dashes (as Terrain._water) and floating scum.
