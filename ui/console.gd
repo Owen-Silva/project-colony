@@ -18,7 +18,7 @@ const FADE_DELAY := 5.0      # seconds the log stays after closing / the last li
 const FADE_TIME := 1.0
 const HISTORY_MAX := 50
 const COMMANDS := ["time", "weather", "give", "tp", "spawn", "difficulty", "speed", "sandbox", "instant", "unlockall",
-	"charter", "gift", "law", "citizens", "seed", "help"]
+	"charter", "gift", "law", "citizens", "worldgen", "seed", "help"]
 const USAGE := {
 	"time": "/time set day|night|<tick>",
 	"weather": "/weather clear|storm",
@@ -34,6 +34,7 @@ const USAGE := {
 	"gift": "/gift <resource> [1-99999] (families' own stocks; sandbox citizens worlds)",   # lane sbx-cit
 	"law": "/law <name> <value>",            # lane cit-sbx: a government law (citizens worlds)
 	"citizens": "/citizens on|off",          # citizens phase 1: families for new worlds
+	"worldgen": "/worldgen 1|2",             # BIO-GEN: world gen for the next new world (dev/test)
 	"seed": "/seed",
 	"help": "/help",
 }
@@ -314,6 +315,11 @@ static func parse(line: String, tick: int, seed: int) -> Dictionary:
 			if a.size() != 1 or not ["on", "off"].has(a[0].to_lower()):
 				return _usage(name)
 			return _ok(Contract.cheat(tick, name, [a[0].to_lower()]), "Citizens %s for new worlds" % a[0].to_lower())
+		"worldgen":   # BIO-GEN: Sim.gen_new_worlds for the next new world
+			if a.size() != 1 or not _int_in(a[0], 1, 2):
+				return _usage(name)
+			var g: int = a[0].to_int()
+			return _ok(Contract.cheat(tick, name, [g]), "World gen %d for new worlds" % g)
 		"seed":
 			if not a.is_empty():
 				return _usage(name)
@@ -359,6 +365,7 @@ static func complete(text: String) -> String:
 			"spawn": options = creature_kinds() if pos == 0 else []
 			"difficulty": options = difficulty_names() if pos == 0 else []
 			"sandbox", "instant", "citizens": options = ["on", "off"] if pos == 0 else []
+			"worldgen": options = ["1", "2"] if pos == 0 else []
 			"gift": options = Defs.RES_IDS if pos == 0 else []
 			"law": options = DefsCit.LAW_NAMES if pos == 0 else []
 	var word := String(w[w.size() - 1]).to_lower()

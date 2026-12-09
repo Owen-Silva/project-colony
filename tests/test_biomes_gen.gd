@@ -135,7 +135,7 @@ static func hist_text(hist: PackedInt32Array) -> String:
 	return ", ".join(parts)
 
 ## Gen 2 landings of seeds 1..n through Sim.new_game: [seed, x, y, landing biome, set, area hist (129 x 129)].
-static func gen2_landings(n: int) -> Array:
+static func gen2_landings(n: int, sweep_on: bool = false) -> Array:
 	var was: int = Sim.gen_new_worlds
 	Sim.gen_new_worlds = 2
 	var out := []
@@ -149,9 +149,30 @@ static func gen2_landings(n: int) -> Array:
 		for oy in range(-64, 65, 2):
 			for ox in range(-64, 65, 2):
 				area[s.world.biome(x + ox, y + oy)] += 1
-		out.append([sd, x, y, s.world.biome(x, y), s.world.biome_set(), area, s.world.gen_ver])
+		# BIO-LAND: [7] temperate tiles in the landing box, [8] the landing under the old rule (no share) and
+		# [9] its count, [10] landings at 40/50/70 % (tuning data; the rule is Defs.LANDING_TEMPERATE_PCT)
+		var st := landing_start(sd)
+		var old_l: Vector2i = s.find_landing(st.x, st.y, 0) if sweep_on else Vector2i(x, y)
+		var sweep := []
+		for pct in ([40, 50, 70] if sweep_on else []):
+			var l: Vector2i = s.find_landing(st.x, st.y, pct)
+			sweep.append([pct, l, s.landing_temperate(l.x, l.y)])
+		out.append([sd, x, y, s.world.biome(x, y), s.world.biome_set(), area, s.world.gen_ver,
+			s.landing_temperate(x, y), old_l, s.landing_temperate(old_l.x, old_l.y), sweep])
 	Sim.gen_new_worlds = was
 	return out
+
+## BIO-LAND: new_game's landing search start for seed `sd` (its first sim.rng draws).
+static func landing_start(sd: int) -> Vector2i:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = Sim._rng_seed(sd)
+	var sx := rng.randi_range(0, Defs.WORLD_W - 1)
+	var sy := Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
+	return Vector2i(sx, sy)
+
+## BIO-LAND: "n/961 = p%" for a landing box temperate count.
+static func share_text(n: int) -> String:
+	return "%d/961 = %d%%" % [n, n * 100 / 961]
 
 ## Best-of-ROUNDS ms per chunk and calibration ratio: [gen 1 generate_chunk, gen 2 generate_chunk2, extra = gen 2
 ## minus gen 1 (ms), extra / calibration, calibration ms].
