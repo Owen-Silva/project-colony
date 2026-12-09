@@ -2653,7 +2653,7 @@ static func _hl_moor(seed: int) -> Image:
 	var m0 := HIGH_MOOR
 	var hh := HIGH_HEATHER
 	var bl := HIGH_BLOOM
-	var im := Terrain._base(seed, [m0[1], m0[2], m0[2], m0[3]], [0.2, 0.52, 0.84], 8.0)
+	var im := Terrain._base(seed, [m0[1], hh[1], m0[2], hh[2]], [0.24, 0.5, 0.8], 8.0)
 	Terrain._scatter(im, seed + 3, 4, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, hh[3]); Terrain._wput(m, x + 1, y, hh[2])
 		Terrain._wput(m, x - 1, y + 1, hh[2]); Terrain._wput(m, x, y + 1, hh[2]); Terrain._wput(m, x + 1, y + 1, hh[1])
@@ -2693,25 +2693,45 @@ static func _hl_peat(seed: int) -> Image:
 			Terrain._wput(m, x + 3, y + 1, SNOW[4]); Terrain._wput(m, x + 3, y + 2, g[2]); Terrain._wput(m, x + 3, y + 3, g[1]))
 	return im
 
-## Scree: a slope of loose angular granite stones, each lit top-left with a cast shadow down-right.
+## Scree: loose angular granite stones of mixed sizes heaped on dark grit; each stone has a lit top facet and
+## left face, a dark right face and a cast shadow down-right. Small chips first, big blocks on top.
 static func _hl_scree(seed: int) -> Image:
 	var gr := HIGH_GRANITE
-	var im := Terrain._base(seed, [gr[1], gr[2], gr[2], gr[3]], [0.22, 0.55, 0.86], 7.0)
-	for pass_i in 2:
-		Terrain._scatter(im, seed + 3 + pass_i * 17, 5 if pass_i == 0 else 7, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
-			var sw := 2 + h % 3 + pass_i
-			var sh := 1 + (h >> 3) % 2 + pass_i
-			for j in sh:
-				for i in sw:
-					var c: Color = gr[2]
-					if j == 0:
-						c = gr[4] if i < sw - 1 else gr[3]
-					elif i == 0:
-						c = gr[3]
-					Terrain._wput(m, x + i, y + j, c)
-				Terrain._wput(m, x + sw, y + j, gr[1])
-			for i in range(1, sw + 1):
-				Terrain._wput(m, x + i, y + sh, gr[0]))
+	var im := Terrain._base(seed, [gr[0], gr[1], gr[1], gr[2]], [0.18, 0.5, 0.84], 7.0)
+	Terrain._scatter(im, seed + 2, 2, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, gr[2] if h % 3 == 0 else gr[0]))
+	var stone := func(m: Image, x: int, y: int, sw: int, sh: int, cut: int) -> void:
+		for j in sh:
+			var l := x
+			var r := x + sw - 1
+			if j == 0 and sh > 1:
+				if cut == 0: l += 1
+				elif cut == 1: r -= 1
+				else:
+					l += 1; r -= 1
+			elif j == sh - 1 and sh > 2:
+				if cut == 0: r -= 1
+				elif cut == 1: l += 1
+			for i in range(l, r + 1):
+				var c: Color = gr[2]
+				if j == 0:
+					c = gr[4] if i < r else gr[3]
+				elif i == r:
+					c = gr[1]
+				elif i == l or (j == 1 and sh > 2 and i < l + (sw >> 1)):
+					c = gr[3]
+				elif j == sh - 1:
+					c = gr[1] if sh > 2 else gr[2]
+				Terrain._wput(m, i, y + j, c)
+			Terrain._wput(m, r + 1, y + j + 1, gr[0])
+		for i in range(x + 1, x + sw + 1):
+			Terrain._wput(m, i, y + sh, gr[0])
+	Terrain._scatter(im, seed + 37, 4, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		stone.call(m, x, y, 2, 1 + (h >> 3) % 2, h % 3))
+	Terrain._scatter(im, seed + 20, 8, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		stone.call(m, x, y, 3 + h % 2, 2 + (h >> 3) % 2, (h >> 5) % 3))
+	Terrain._scatter(im, seed + 3, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		stone.call(m, x, y, 5 + h % 3, 3 + (h >> 3) % 2, (h >> 5) % 3))
 	Terrain._scatter(im, seed + 41, 12, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, LICHEN[2]); Terrain._wput(m, x + 1, y, LICHEN[1]))
 	return im
