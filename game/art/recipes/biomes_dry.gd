@@ -1401,17 +1401,134 @@ static func _desert() -> Dictionary:
 # #####################################################################################################
 
 # --- Ramps (a later lane moves these into palette.gd) ---
+# Warm, dry high ground: the warm twin of the highlands. Dark tones lean plum / slate (cool shadows),
+# light tones lean peach / cream (warm light). Every hex below is unique across the badlands channels.
 
-const BADLANDS_CHANNELS := {"ground": [], "stone": [], "flora": [], "fauna": []}
-const BADLANDS_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
-const BADLANDS_SHARED := [P.INK, P.INK_SOFT, P.WHITE]
+# ground: striped red-clay hardpan, cream and mauve strata, grey caprock, red silt
+const BL_CLAY := [Color("#4b2238"), Color("#7b3540"), Color("#a84c46"), Color("#c96e54"), Color("#e39672")]
+const BL_CREAM := [Color("#6b4c58"), Color("#9c7c78"), Color("#c6a88e"), Color("#e2cca6"), Color("#f4e6c4")]
+const BL_MAUVE := [Color("#35253f"), Color("#563a55"), Color("#7c5868"), Color("#a27c82"), Color("#c4a29c")]
+const BL_CAP := [Color("#2b2535"), Color("#463c4c"), Color("#675a64"), Color("#8e8080"), Color("#b8aa9e")]
+const BL_SILT := [Color("#8a4a48"), Color("#b06a58"), Color("#cf9070"), Color("#e6b48c")]
+# water: red-brown silty river (lightest = sky sheen on the ripples)
+const BL_RIVER := [Color("#36283e"), Color("#583a48"), Color("#7a5050"), Color("#9e6c5c"), Color("#cfa58c")]
+# foliage: juniper grey-green (+ dusty blue berries), sage silver, yucca blades, cream blooms, shaggy bark
+const BL_JUNIPER := [Color("#1e2a33"), Color("#2c423f"), Color("#43594c"), Color("#62755a"), Color("#8e9a72")]
+const BL_BERRY := [Color("#3c4466"), Color("#5e6c96"), Color("#93a2c4")]
+const BL_SAGE := [Color("#36414a"), Color("#56665f"), Color("#7e8e80"), Color("#a7b6a0"), Color("#ccd6bc")]
+const BL_YUCCA := [Color("#22383b"), Color("#355a4d"), Color("#5a8060"), Color("#93ad78")]
+const BL_BLOOM := [Color("#a89478"), Color("#d4c69c"), Color("#efe6c6")]
+const BL_BARK := [Color("#2a1f2e"), Color("#4a3a3e"), Color("#6e5c56"), Color("#968a78")]
+# fixed: pronghorn tan + white bands, coyote grey-buff, beans, copper (chrysocolla), coal, flash flood
+const BL_PRONGHORN := [Color("#4c2c36"), Color("#7c4a3e"), Color("#aa6e4c"), Color("#cd955e"), Color("#e8ba80")]
+const BL_PALE := [Color("#7e7488"), Color("#aaa2ac"), Color("#d4ccc8"), Color("#f2ece0")]
+const BL_COYOTE := [Color("#382c3a"), Color("#5a4a50"), Color("#807062"), Color("#a8957a"), Color("#cdbb98")]
+const BL_BEAN := [Color("#1c3634"), Color("#2a563c"), Color("#467a42"), Color("#72a050"), Color("#a8c46c")]
+const BL_POD := [Color("#5e4434"), Color("#8e6c4a"), Color("#bc9a64"), Color("#e2c88c")]
+const BL_COPPER := [Color("#1d3f4a"), Color("#2b7882"), Color("#4eaeac"), Color("#98dacb")]
+const BL_COAL := [Color("#221c2a"), Color("#38303f"), Color("#554c5c"), Color("#837a8a")]
+const BL_FLOOD := [Color("#4a2e3c"), Color("#704436"), Color("#985e44"), Color("#c08458"), Color("#e4c49a")]
 
-## Seeds: badlands assets use seed + 3000 .. 3999.
-static func _build_badlands(_s, _seed: int, _m: Dictionary) -> void:
+const BADLANDS_CHANNELS := {
+	"foliage": ["BL_JUNIPER", "BL_BERRY", "BL_SAGE", "BL_YUCCA", "BL_BLOOM", "BL_BARK"],
+	"ground": ["BL_CLAY", "BL_CREAM", "BL_MAUVE", "BL_CAP", "BL_SILT"],
+	"water": ["BL_RIVER"],
+	"fixed": ["BL_PRONGHORN", "BL_PALE", "BL_COYOTE", "BL_BEAN", "BL_POD", "BL_COPPER", "BL_COAL", "BL_FLOOD"],
+}
+const BADLANDS_VARIANTS := {
+	"foliage": [{}, {
+		"_name": "monsoon green",
+		"BL_JUNIPER": [Color("#1c2d30"), Color("#2a4a3c"), Color("#40664a"), Color("#628a56"), Color("#93b06e")],
+		"BL_SAGE": [Color("#34443f"), Color("#526c58"), Color("#789a76"), Color("#a2c092"), Color("#c8dcae")],
+		"BL_YUCCA": [Color("#1f3a36"), Color("#2f6048"), Color("#52895a"), Color("#8cb872")],
+		"BL_BLOOM": [Color("#8a7898"), Color("#b4a2c0"), Color("#ddd0e2")],
+	}, {
+		"_name": "frosted blue",
+		"BL_JUNIPER": [Color("#1e2836"), Color("#2c3e48"), Color("#435a5e"), Color("#62786e"), Color("#8e9e8a")],
+		"BL_BERRY": [Color("#40486e"), Color("#66749e"), Color("#9eacd0")],
+		"BL_SAGE": [Color("#384250"), Color("#58666c"), Color("#808e90"), Color("#aab8b4"), Color("#d0dad4")],
+		"BL_YUCCA": [Color("#243840"), Color("#365656"), Color("#587c6c"), Color("#90a888")],
+		"BL_BLOOM": [Color("#8c8072"), Color("#b8ac94"), Color("#ddd4ba")],
+	}, {
+		"_name": "drought straw",
+		"BL_JUNIPER": [Color("#2a2a30"), Color("#3e4238"), Color("#5a5c44"), Color("#7e7a52"), Color("#aaa06a")],
+		"BL_SAGE": [Color("#45403f"), Color("#6a665a"), Color("#928c76"), Color("#bab294"), Color("#dcd4b4")],
+		"BL_YUCCA": [Color("#2e3634"), Color("#4a5844"), Color("#727c52"), Color("#a8aa6c")],
+		"BL_BLOOM": [Color("#9a7c5c"), Color("#c8a878"), Color("#e8d4a4")],
+	}],
+	"ground": [{}, {
+		"_name": "painted hills",
+		"BL_CLAY": [Color("#4e1f34"), Color("#80303e"), Color("#a94440"), Color("#c9644a"), Color("#e48c62")],
+		"BL_CREAM": [Color("#6e4a40"), Color("#a07450"), Color("#c89a5c"), Color("#e2be78"), Color("#f2dca0")],
+		"BL_MAUVE": [Color("#2a1d32"), Color("#40283e"), Color("#5c3a4c"), Color("#7e5460"), Color("#a07476")],
+	}, {
+		"_name": "pale caprock",
+		"BL_CLAY": [Color("#5a3440"), Color("#8a5250"), Color("#b47a62"), Color("#d4a07c"), Color("#ecc69c")],
+		"BL_CREAM": [Color("#76606a"), Color("#a8948e"), Color("#cec0aa"), Color("#e8dcc2"), Color("#f6eedc")],
+		"BL_MAUVE": [Color("#3e3446"), Color("#625466"), Color("#887a84"), Color("#aca09e"), Color("#ccc2b6")],
+		"BL_CAP": [Color("#33303c"), Color("#524c56"), Color("#767070"), Color("#a09a92"), Color("#c8c2b4")],
+		"BL_SILT": [Color("#987062"), Color("#bc9278"), Color("#d8b496"), Color("#ecd2b0")],
+	}, {
+		"_name": "ochre hoodoos",
+		"BL_CLAY": [Color("#52263a"), Color("#8a3e42"), Color("#ba5a48"), Color("#dc8256"), Color("#f0aa76")],
+		"BL_CREAM": [Color("#784c5a"), Color("#ae7c7c"), Color("#d6a896"), Color("#efccb2"), Color("#fae6d2")],
+		"BL_MAUVE": [Color("#3c2440"), Color("#663a52"), Color("#925866"), Color("#ba7e7e"), Color("#daa496")],
+		"BL_SILT": [Color("#9a5244"), Color("#c27454"), Color("#dc9868"), Color("#f0bc88")],
+	}],
+	"water": [{}, {
+		"_name": "clear spring",
+		"BL_RIVER": [Color("#26344e"), Color("#334e68"), Color("#476c80"), Color("#6a8e96"), Color("#a8c2b8")],
+	}, {
+		"_name": "monsoon mud",
+		"BL_RIVER": [Color("#42283a"), Color("#6a3c40"), Color("#925444"), Color("#b8704e"), Color("#dca070")],
+	}, {
+		"_name": "jade pool",
+		"BL_RIVER": [Color("#1f3440"), Color("#2a4c52"), Color("#3a6a64"), Color("#5a8c78"), Color("#94b89a")],
+	}],
+	"fixed": [{}],
+}
+const BADLANDS_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.METAL]
+
+## Seeds: badlands assets use seed + 3000 .. 3999: grounds 3000-3099, flora / rocks / crop 3100-3499,
+## creatures / FX 3500-3899, panel 3900-3999.
+static func _build_badlands(s, seed: int, m: Dictionary) -> void:
+	_bl_grounds(s, seed, m)
+	_bl_flora(s, seed, m)
+	_bl_fauna(s, seed, m)
+
+# ---- BL GROUNDS + PANEL (sub-lane bl-grounds edits only between this line and its END line) ----
+
+## Kind -> [ground layer, priority, spread, wobble, edge = the ground's darkest tone].
+const BADLANDS_GROUNDS := {
+	0: ["badlands_clay", 6.0, 5.0, 4.0, BL_CLAY[0]],
+	1: ["badlands_scrub", 7.0, 5.0, 5.0, BL_MAUVE[0]],
+	2: ["badlands_talus", 3.0, 4.0, 3.0, BL_CAP[0]],
+	3: ["badlands_coast", 1.0, 4.0, 3.0, BL_SILT[0]],
+	4: ["badlands_water", 0.0, 0.0, 0.0, BL_RIVER[0]],
+	5: ["badlands_mesa", 9.0, 4.0, 2.0, P.INK],
+}
+
+static func _bl_grounds(_s, _seed: int, _m: Dictionary) -> void:
 	pass
 
 static func _badlands() -> Dictionary:
 	return {}
+
+# ---- END BL GROUNDS + PANEL ----
+
+# ---- BL FLORA, ROCKS, CROP (sub-lane bl-flora edits only between this line and its END line) ----
+
+static func _bl_flora(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+# ---- END BL FLORA, ROCKS, CROP ----
+
+# ---- BL CREATURES + FX (sub-lane bl-fauna edits only between this line and its END line) ----
+
+static func _bl_fauna(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+# ---- END BL CREATURES + FX ----
 
 # #####################################################################################################
 # END BADLANDS
