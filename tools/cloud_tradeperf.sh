@@ -61,6 +61,9 @@ s = j["summary"]; st = s.get("slow_ticks", {}); ap = s.get("trade_ap", {})
 print("TRADE AB side=%s seed=%s days=%s pop=%s tick_mean_ms=%s tick_worst_ms=%s over10=%s over20=%s ap_n=%s ap_p50_ms=%.2f ap_max_ms=%.2f hash=%s real_s=%s script_errors=%s" % (
     side, sd, s.get("days"), s.get("pop"), s.get("tick_ms_mean"), s.get("tick_ms_worst"), st.get("over10"), st.get("over20"),
     ap.get("n"), ap.get("p50_us", 0) / 1000.0, ap.get("max_us", 0) / 1000.0, s.get("hash"), s.get("real_s"), s.get("script_errors")))
+wm = s.get("trade_warm", {})
+print("  warm side=%s seed=%s ticks=%s p50_ms=%.3f p99_ms=%.3f max_ms=%.3f" % (side, sd, wm.get("n"), wm.get("p50_us", 0) / 1000.0,
+      wm.get("p99_us", 0) / 1000.0, wm.get("max_us", 0) / 1000.0))
 print("  parts side=%s part10=%s due10=%s" % (side, json.dumps(st.get("part10")), json.dumps(st.get("due10"))))
 for a in ap.get("ticks", []):
     if a[0] >= 3000:

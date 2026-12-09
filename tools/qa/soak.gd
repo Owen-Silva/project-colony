@@ -82,7 +82,7 @@ class ErrLog extends Logger:
 		return out
 
 var cfg := {"mode": "sim", "seed": 7, "days": 10, "sandbox": 0, "tpf": 60, "out": "qa_out/soak", "tour": 1, "keeper": 1,
-	"popcap": 60, "real": 40.0, "save": 1, "prof": 0, "dawn": 0, "dwin": 0, "snap": 0}
+	"popcap": 60, "real": 40.0, "save": 1, "prof": 0, "dawn": 0, "dwin": 0, "snap": 0, "tdiag": 0}
 var worst_ticks: Array = []            # --prof=1: the 6 slowest steps with Sim.prof / Colony.prof and what was due
 var civ_news: Array = []               # civ life events that matter (famine, collapse, migrants...), with text
 var _news_tick := -1
@@ -152,6 +152,8 @@ func _initialize() -> void:
 	OS.add_logger(errlog)
 	Colony.prof_on = int(cfg.prof) == 1
 	Sim.prof_on = int(cfg.prof) == 1
+	if int(cfg.tdiag) == 1:
+		preload("res://sim/trade.gd").ap_diag = true
 	t_real0 = Time.get_ticks_msec()
 	print("SOAK start world=%s cfg=%s display=%s adapter=%s" % [world, cfg, DisplayServer.get_name(),
 		RenderingServer.get_video_adapter_name()])
@@ -229,6 +231,8 @@ var slow := {"over5": 0, "over10": 0, "over20": 0, "part10": {}, "due10": {}, "p
 var slow_list: Array = []
 var ap_ticks: Array = []               # [us, day, day_time]
 var _ap_now := false
+var warm_dts: Array = []               # ticks that are a multiple of 15 with a caravan <= 900 ticks from its approach (the
+                                       # lane's warm ticks; the same ticks on main for comparison): us
 var _last_sim = null
 
 func _tally_slow(s, dt: int, pfd: Dictionary, flags: String) -> void:
@@ -523,10 +527,13 @@ func _step_once(s) -> Array:
 		Pathfind.relabels]
 	var ap_out: Array = []
 	_last_sim = s
+	var warm_tick := false
 	if s.trade != null:
 		for cv in s.trade.caravans:
 			if String(cv.leg) == "out" and int(cv.t1) <= s.tick:
 				ap_out.append(cv)
+			if String(cv.leg) == "out" and int(cv.t1) > s.tick and int(cv.t1) - s.tick <= 900 and s.tick % 15 == 0:
+				warm_tick = true
 	var u0 := Time.get_ticks_usec()
 	s.step()
 	var dt := Time.get_ticks_usec() - u0
@@ -534,6 +541,8 @@ func _step_once(s) -> Array:
 	for cv in ap_out:
 		if String(cv.leg) != "out":
 			_ap_now = true
+	if warm_tick:
+		warm_dts.append(dt)
 	if _ap_now:
 		ap_ticks.append([dt, (s.tick - 1 - start_tick) / DAY, (s.tick - 1) % DAY])
 	if int(cfg.dwin) > 0:
@@ -1221,6 +1230,10 @@ func _finish() -> void:
 	aps.sort()
 	sm["trade_ap"] = {"n": aps.size(), "p50_us": aps[aps.size() / 2] if not aps.is_empty() else 0,
 		"max_us": aps.back() if not aps.is_empty() else 0, "ticks": ap_ticks}
+	var wd := warm_dts.duplicate()
+	wd.sort()
+	sm["trade_warm"] = {"n": wd.size(), "p50_us": wd[wd.size() / 2] if not wd.is_empty() else 0,
+		"p99_us": wd[wd.size() * 99 / 100] if not wd.is_empty() else 0, "max_us": wd.back() if not wd.is_empty() else 0}
 	if _last_sim != null and _last_sim.trade != null and "ap_log" in _last_sim.trade:
 		sm["trade_ap_log"] = _last_sim.trade.ap_log
 	if int(cfg.dawn) == 1:
