@@ -23,6 +23,7 @@ func test_hud_cit_row_names_its_numbers(t) -> void:
 	var before := ColonyHud.cit_text(s)
 	t.check(UiApi.family_ids(s).size() == 0 and before.begins_with("No families") and not before.contains("Approval"),
 		"before the landing tick: no families, no made-up approval: '%s'" % before)
+	t.check(ColonyHud.cit_text(s, true).begins_with("No families  Public "), "compact, no families: '%s'" % ColonyHud.cit_text(s, true))
 	s.step()
 	var n: int = UiApi.family_ids(s).size()
 	var pub := 0
@@ -36,6 +37,14 @@ func test_hud_cit_row_names_its_numbers(t) -> void:
 		"landed: the stores say whose they are (public %d, families %d): '%s'" % [pub, fam, txt])
 	t.check(not txt.contains("Families 0"), "no bare 'Families 0' while families exist: '%s'" % txt)
 	t.check(txt.ends_with("Approval %d" % UiApi.approval(s)), "approval shown once families exist: '%s'" % txt)
+	# the short form a narrow window gets (640x360: the full row would run under the minimap): same numbers, each named,
+	# and never longer than row 2 (the status line), so it does not widen the bar
+	var short := ColonyHud.cit_text(s, true)
+	t.check(short == "%d fam.  Public %d  Family %d  Appr. %d" % [n, pub, fam, UiApi.approval(s)],
+		"compact: every number named: '%s'" % short)
+	var row2 := ColonyHud.status_text(s.colony)
+	t.check(short.length() <= row2.length() and short.length() < txt.length(),
+		"compact row (%d chars) no longer than the status row (%d), shorter than the full one (%d)" % [short.length(), row2.length(), txt.length()])
 	Sim.citizens_new_worlds = false
 	var off = Sim.new()
 	off.new_game(4242)
