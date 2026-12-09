@@ -2438,9 +2438,129 @@ static func _au_fall(f: int, sd: int) -> Image:
 			im.set_pixel(posmod(x + p.x, 64), posmod(y + p.y, 64), col)
 	return im
 
-## The autumn panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
+## The autumn panel (PANEL CONTRACT in biomes_sample.gd): a clearing in the leaf fall (woods to the west,
+## a mossy outcrop and the heath rise to the north, a tarn fed by a brook to the east, a pumpkin patch);
+## under the clearing a showcase band with every pumpkin, coal and iron stage.
 static func _autumn() -> Dictionary:
-	return {}
+	var a := "bio/autumn/"
+	var m := Hub.grid(".")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if y < 3 + int(Px.noise(x, y, 83, 5.0) * 4.0):
+				Hub.put(m, x, y, "h")
+			elif Px.noise(x, y, 81, 4.5) > 0.58:
+				Hub.put(m, x, y, "l")
+	# the woods: a west stand, a north-east stand, a strip along the south edge
+	for b: Array in [[4.5, 13.0, 4.5, 6.0], [27.5, 6.5, 4.0, 3.0], [6.0, 31.0, 5.0, 3.0], [17.0, 33.5, 4.0, 2.0]]:
+		Hub.blob(m, b[0], b[1], b[2], b[3], "l", 84 + int(b[0]), 0.35)
+	# outcrops
+	for b: Array in [[3.5, 23.5, 2.4, 1.8], [29.0, 27.5, 2.2, 1.6], [10.0, 4.5, 2.0, 1.5]]:
+		Hub.blob(m, b[0], b[1], b[2], b[3], "r", 90 + int(b[0]), 0.3)
+	# a brook off the heath into the tarn east of the clearing, out again to the south edge; a woodland pond
+	for y in Hub.MAP_H:
+		if y > 16 and y < 23:
+			continue
+		var sc := 24.5 + 1.5 * sin(y * 0.4) if y <= 16 else 27.0 + 1.5 * sin((y - 23) * 0.35)
+		var hw := 0.7 + 0.5 * Px.noise(0, y, 94, 3.0)
+		for x in Hub.MAP_W:
+			if absf(x + 0.5 - sc) < hw:
+				Hub.put(m, x, y, "~")
+	Hub.blob(m, 24.0, 19.5, 4.0, 3.6, "~", 95, 0.3)
+	Hub.blob(m, 8.5, 9.5, 1.7, 1.2, "~", 96, 0.3)
+	# shore round all water (rock keeps its own edge)
+	var sh: Array = []
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var c: String = m[y][x]
+			if c != "~" and c != "r" and (Hub.at(m, x + 1, y) == "~" or Hub.at(m, x - 1, y) == "~"
+					or Hub.at(m, x, y + 1) == "~" or Hub.at(m, x, y - 1) == "~"):
+				sh.append(Vector2i(x, y))
+	for p: Vector2i in sh:
+		Hub.put(m, p.x, p.y, "c")
+	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view)
+	Hub.stamp(m, 11, 12, [
+		"lllllllhhh",
+		"lllllllrrh",
+		"llllll.rrr",
+		"lllll...rc",
+		"llll....c~",
+		"lll.....c~",
+		"ll.....c~~",
+		"l.FFF..c~~",
+		".FFFF.c~~~",
+		"......c~~~",
+		"l.....cc~~",
+		"ll.....c~~",
+	])
+	# the showcase band under the clearing: a pumpkin plot and an outcrop with the coal and iron stages
+	Hub.fill_rect(m, 10, 24, 13, 25, "F")
+	Hub.blob(m, 17.5, 25.3, 3.0, 1.7, "r", 97, 0.2)
+	for x in range(14, 16):
+		for y in range(24, 26):
+			Hub.put(m, x, y, ".")
+	var o: Array = []
+	var over: Array = []
+	# hand-laid
+	for t in [["oak/1", 13.0, 13.8, true], ["maple/0", 14.5, 15.2, true], ["oak/0", 12.4, 16.4, false],
+			["birch/1", 16.3, 14.5, false], ["birch/0", 11.8, 18.7, false], ["fir/1", 19.5, 14.3, false],
+			["maple/1", 11.5, 22.7, true]]:
+		o.append(Hub.obj(a + t[0], t[1], t[2], t[3], true))
+	o.append(Hub.obj(a + "rock/0", 18.3, 15.0))
+	o.append(Hub.obj(a + "rock/1", 18.9, 16.0))
+	o.append(Hub.obj(a + "mushroom", 13.6, 17.4))
+	o.append(Hub.obj(a + "hazel", 15.6, 16.4, false, true))
+	o.append(Hub.obj(a + "log", 17.4, 17.1))
+	o.append(Hub.obj(a + "stump", 16.6, 21.4))
+	for p in [[17.2, 19.7], [14.6, 21.7], [16.0, 17.2], [12.9, 21.5], [18.2, 21.9]]:
+		o.append(Hub.obj(a + "tuft/1", p[0], p[1], int(p[0] * 10.0) % 2 == 0, true))
+	o.append(Hub.obj(a + "deer/idle", 15.9, 19.0))
+	o.append(Hub.obj(a + "lynx/walk", 13.2, 18.0))
+	for y in range(19, 21):
+		for x in range(11, 21):
+			if m[y][x] == "F":
+				o.append(Hub.obj(a + "pumpkin/%d" % (2 if (x + y) % 3 == 0 else 3), x + 0.5, y + 0.85, (x + y) % 2 == 0, true))
+	# showcase band: pumpkin stages 0..3 (a ripe row behind), coal stages 0..3, iron stages 0..3
+	for i in 4:
+		o.append(Hub.obj(a + "pumpkin/%d" % i, 10.5 + i, 24.85, false, true))
+		o.append(Hub.obj(a + "pumpkin/%d" % [3, 2, 3, 3][i], 10.5 + i, 25.85, i % 2 == 1, true))
+		o.append(Hub.obj(a + "coal/%d" % i, 15.6 + 1.05 * i, 24.6))
+		o.append(Hub.obj(a + "iron/%d" % i, 15.6 + 1.05 * i, 25.9))
+	o.append(Hub.obj(a + "lynx/idle", 8.6, 25.3))
+	o.append(Hub.obj(a + "deer/walk", 22.3, 25.0, true))
+	o.append(Hub.obj(a + "deer/idle", 22.8, 12.4, true))
+	o.append(Hub.obj(a + "deer/walk", 6.5, 19.5))
+	# the rest of the map (the scene and the band kept clear)
+	var skip := Rect2i(320, 384, 400, 496)
+	Hub.scatter(m, "l", [a + "oak/0", a + "oak/1", a + "maple/0", a + "maple/1", a + "birch/0", a + "birch/1",
+		a + "fir/0"], 0.55, 101, o, true, skip)
+	Hub.scatter(m, "h", [a + "fir/0", a + "fir/1", a + "fir/1"], 0.28, 102, o, true, skip)
+	Hub.scatter(m, "h", [a + "tuft/0", a + "tuft/0", a + "rock/1"], 0.35, 103, o, true, skip, 24, 8)
+	Hub.scatter(m, ".", [a + "birch/0", a + "oak/0", a + "maple/1"], 0.06, 104, o, true, skip)
+	Hub.scatter(m, ".", [a + "tuft/1", a + "tuft/1", a + "tuft/0"], 0.3, 105, o, true, skip, 18, 8)
+	Hub.scatter(m, "l", [a + "mushroom", a + "hazel", a + "log", a + "stump", a + "mushroom"], 0.14, 106, o,
+		true, skip, 22, 8)
+	Hub.scatter(m, "r", [a + "rock/0", a + "rock/1"], 0.4, 107, o, false, skip)
+	Hub.scatter(m, "c", [a + "tuft/1"], 0.1, 108, o, true, skip, 20, 6)
+	for d in [["coal/3", 2.6, 23.4], ["coal/2", 4.4, 24.2], ["iron/3", 28.6, 27.3], ["iron/1", 29.9, 28.0],
+			["coal/1", 10.3, 4.5]]:
+		o.append(Hub.obj(a + d[0], d[1], d[2]))
+	_no_flip(o, ["rock/", "log", "stump", "coal/", "iron/"])
+	# leaves falling over the whole map (the 64 px FX tile is seamless)
+	for y in range(0, Hub.MAP_H * Hub.TILE, 64):
+		for x in range(0, Hub.MAP_W * Hub.TILE, 64):
+			over.append([a + "leaves", x, y, 0.9])
+	return {"id": "autumn", "title": "Autumn woods", "tag": "start planet",
+		"grounds": {
+			".": ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
+			"l": ["autumn_litter", 7.0, 5.0, 5.0, AU_LITTER[0]],
+			"r": ["autumn_rock", 3.0, 4.0, 3.0, AU_ROCK[0]],
+			"c": ["autumn_shore", 2.0, 3.0, 2.0, AU_SHORE[0]],
+			"~": ["autumn_water", 0.0, 0.0, 0.0, AU_WATER[0]],
+			"h": ["autumn_high", 8.0, 3.0, 3.0, AU_HEATH[0]],
+			"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
+		},
+		"water": "~", "shallow": AU_WATER[3], "foam": AU_WATER[4],
+		"map": Hub.rows(m), "objects": o, "over": over}
 
 # ------------------------------------------------------------------------------------ end of AUTUMN
 
