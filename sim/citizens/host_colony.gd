@@ -195,6 +195,11 @@ func home_of(a: Dictionary):
 	var b = c.building(bid) if bid > 0 else null
 	return b if b != null and b.done else null
 
+## The family home's id for a.sh after a night (0 = none): people keep their own bed through the day.
+func home_bid(a: Dictionary) -> int:
+	var b = home_of(a)
+	return int(b.id) if b != null else 0
+
 ## A housing building this colonist may sleep in: public ones, or their family's.
 static func may_sleep(a: Dictionary, b: Dictionary) -> bool:
 	var own := int(b.get("own", 0))

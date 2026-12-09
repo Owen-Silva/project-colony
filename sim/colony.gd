@@ -2399,7 +2399,7 @@ func _release(a: Dictionary) -> void:
 			"craft":
 				Industry.release_craft(self, a)
 			"shelter":
-				a.sh = 0
+				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
 	_end(a)
 

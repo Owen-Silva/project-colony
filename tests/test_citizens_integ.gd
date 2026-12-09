@@ -25,12 +25,15 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 	var housed_at := -1
 	var us_sum := 0
 	var us_worst := 0
+	var us_worst_t := 0
 	while s.tick < end:
 		var t0 := Time.get_ticks_usec()
 		s.step()
 		var dt := Time.get_ticks_usec() - t0
 		us_sum += dt
-		us_worst = maxi(us_worst, dt)
+		if dt > us_worst:
+			us_worst = dt
+			us_worst_t = s.tick
 		if s.tick % CHECK_EVERY == 0:
 			var e: String = s.colony.cit.check_ledger()
 			if e != "" and ledger_bad == "":
@@ -62,14 +65,14 @@ func _run(seed: int, minutes: int, keep: Array = []) -> Dictionary:
 		"households": s.colony.cit.household_ids().size(), "homes": homes, "fam_built": fam_built,
 		"max_hungry": max_hungry, "rations": int(st.get("rations", 0)), "food": food, "ledger": ledger_bad,
 		"hash": s.state_hash(), "projects_done": int(st.get("projects_done", 0)),
-		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst}
+		"step_us_avg": us_sum / maxi(1, end), "step_us_worst": us_worst, "worst_tick": us_worst_t}
 
-## People sleeping under a roof of their own family (or a public bed): sh points at a finished housing building.
+## People with a roof: their family's finished home, or a bed (sh) in a finished housing building.
 static func _housed(s) -> int:
 	var n := 0
 	for a in s.colony.agents:
 		var b = s.colony.building(int(a.sh)) if int(a.sh) != 0 else null
-		if b != null and b.done and int(Defs.bdef(b.kind).get("beds", 0)) > 0:
+		if s.colony.cit_host.home_of(a) != null or (b != null and b.done and int(Defs.bdef(b.kind).get("beds", 0)) > 0):
 			n += 1
 	return n
 
