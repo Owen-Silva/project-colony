@@ -4,6 +4,8 @@
 # the whole panel at 1x, grounds tiled at 1x and 2x, every sprite and animation frame, variant sprite rows)
 # into shots/mild/.
 # Optional: MILD_ONLY=volcanic (or autumn, blossom; comma list) renders just those biomes.
+# Pass check: exits 1 unless the log ends with "MILD VARIANTS shots: N, errors: 0" (N > 0); prints "MILD VARIANTS OK"
+# or "MILD VARIANTS BAD". Full log: shots/mild/mildshots.log.
 # cloudtest --committed --display --timeout 20 --artifacts "shots/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_biomes_variants_mild.sh"
 # Digest mode: MILD_DIGESTS=<sha> (needs --fetch-depth 0) builds the biome sample set at <sha> and at HEAD
 # (biomes_sample.gd build_set(): every FILES recipe at ART_SEED + 4242, so a base without biomes_mild.gd works), writes shots/mild/digests_{base,head}.txt ("name md5" per image, frame,
@@ -55,4 +57,13 @@ fi
 $G --headless --path . --import >/dev/null 2>&1
 ONLY=""
 if [ -n "${MILD_ONLY:-}" ]; then ONLY="--only=$MILD_ONLY"; fi
-$G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_variants_mild.gd --no-title -- --out=shots/mild $ONLY 2>&1 | grep -E "MILD|SCRIPT ERROR" | head -120
+LOG=shots/mild/mildshots.log
+$G --path . --resolution 1920x1080 --rendering-driver opengl3 -s tools/biomes_variants_mild.gd --no-title -- --out=shots/mild $ONLY >"$LOG" 2>&1
+echo "godot exit: $?"
+grep -E "MILD|SCRIPT ERROR|^ERROR" "$LOG" | head -160
+if ! grep -qE "^MILD VARIANTS shots: [1-9][0-9]*, errors: 0$" "$LOG"; then
+	echo "MILD VARIANTS BAD (errors line missing, no shots, or errors > 0); last log lines:"
+	tail -20 "$LOG"
+	exit 1
+fi
+echo "MILD VARIANTS OK"

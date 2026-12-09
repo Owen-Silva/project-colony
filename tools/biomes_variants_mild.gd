@@ -11,7 +11,10 @@ extends SceneTree
 ##   mild_<b>_grounds.png        every <b> ground tiled 2x2 at 1x and at 2x, beside temperate grass / dirt / sand
 ##   mild_<b>_sprites.png        every bio/<b>/ image and every animation frame at 2x on the biome's ground, labelled
 ##   mild_<b>_variant_sprites.png  every owned ground + sprite at 1x, one labelled row per curated variant
-## Prints "MILD VARIANTS shots: N, errors: E" at the end (errors = script/engine errors + panel contract warnings).
+## A biome whose panel is still {} gets only its grounds / sprites / variant_sprites sheets (a "note" line, not an
+## error); a biome whose ramps are still {} renders variant 0 only.
+## Prints "MILD VARIANTS shots: N, errors: E" at the end (errors = script/engine errors + panel contract warnings
+## + unknown --only names).
 
 const Hub = preload("res://game/art/recipes/biomes_sample.gd")
 const M = preload("res://game/art/recipes/biomes_mild.gd")
@@ -81,9 +84,14 @@ func _initialize() -> void:
 		for s in w:
 			print("MILD VARIANTS warn: ", s)
 	for b: String in only:
-		if not ps.has(b):
+		if not M.BIOMES.has(b):
 			_warns += 1
-			print("MILD VARIANTS warn: no panel for biome '%s'" % b)
+			print("MILD VARIANTS warn: unknown biome '%s' (want one of %s)" % [b, ", ".join(M.BIOMES)])
+		elif not ps.has(b):
+			# sub-lanes fill panels in parallel: a biome whose panel is still {} gets its grounds / sprites
+			# pages only (tests/test_biomes_art_mild.gd fails the missing panel, not this tool)
+			print("MILD VARIANTS note: no panel yet for biome '%s' (grounds and sprites pages only)" % b)
+	only = only.filter(func(b): return M.BIOMES.has(b))
 	print("MILD VARIANTS biomes: %s, panels: %s" % [", ".join(only), ", ".join(ps.keys())])
 	var reg: Array = [Hub.temperate()]
 	for b: String in only:
@@ -91,16 +99,15 @@ func _initialize() -> void:
 			reg.append(ps[b])
 	pages.append({"kind": "window", "file": "mild_regions.png", "make": _regions_page.bind(reg)})
 	for b: String in only:
-		if not ps.has(b):
-			continue
 		var combos := _combos(b)
 		print("MILD VARIANTS %s combos: %s" % [b, JSON.stringify(combos)])
-		var sets := {}
-		for c: Dictionary in combos:
-			sets[_key(c)] = _variant_set(b, c)
-		pages.append({"kind": "window", "file": "mild_%s_variants.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 1.0)})
-		pages.append({"kind": "window", "file": "mild_%s_variants_2x.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 2.0)})
-		pages.append({"kind": "panel", "file": "mild_%s_panel.png" % b, "make": _whole_page.bind(ps[b])})
+		if ps.has(b):
+			var sets := {}
+			for c: Dictionary in combos:
+				sets[_key(c)] = _variant_set(b, c)
+			pages.append({"kind": "window", "file": "mild_%s_variants.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 1.0)})
+			pages.append({"kind": "window", "file": "mild_%s_variants_2x.png" % b, "make": _variants_page.bind(b, ps[b], combos, sets, 2.0)})
+			pages.append({"kind": "panel", "file": "mild_%s_panel.png" % b, "make": _whole_page.bind(ps[b])})
 		pages.append({"kind": "vp", "file": "mild_%s_grounds.png" % b, "make": _grounds_page.bind(b)})
 		pages.append({"kind": "vp", "file": "mild_%s_sprites.png" % b, "make": _sprites_page.bind(b)})
 		pages.append({"kind": "vp", "file": "mild_%s_variant_sprites.png" % b, "make": _variant_sprites_page.bind(b, combos)})
