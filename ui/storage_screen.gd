@@ -3,6 +3,11 @@ extends CanvasLayer
 ## Deposit all of a resource) and the colony stock (Take 1 / Take 10, clamped to the pack's free room),
 ## plus one big "Deposit all". Emits command Dictionaries built by Contract; main enqueues them. Before the
 ## stage-2 pack API exists it shows the stock read-only with a note, every button disabled.
+## Citizens (lane pub-priv, a world with sim.colony.cit): the depot holds public goods and families' goods, and Take
+## only ever gets the public share (Colony.withdraw). So the Storage column's count is the public share (what Take can
+## get; Take is off at 0), a cell beside it shows the families' share with the crest Family chip (in the crest red,
+## blank at 0), and a key under the column head shows the brass Public and crest Family chips (game/art/own_marks.gd,
+## the same marks the world draws). Made the first time citizens are on; with citizens off the screen is as before.
 
 signal command(cmd: Dictionary)
 signal closed
@@ -12,9 +17,13 @@ const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 
 const FIT_MARGIN := 4                # art px kept clear above and below the panel (and above the menu bar)
 const MIN_ROWS := 40                 # art px of rows each list keeps on a very short screen
+const KEY_PUBLIC := "Public: yours to take"       # lane pub-priv: the key under the Storage head
+const KEY_FAMILY := "Family: theirs"
+const FAMILY_TIP := "Families' goods: theirs, the government can't use them. Take gets only the public goods."
 const NO_PACK_NOTE := "Your pack arrives with the stage-2 update. Until then, everything you gather goes straight into storage."
 
 var storage_id := 0
@@ -38,6 +47,10 @@ var pack_scroll: ScrollContainer  # QA V-4: each column's rows scroll on their o
 var store_scroll: ScrollContainer
 var _grids: Array = []            # the two row grids (pack, storage)
 var _fit_key := ""                # visible rows + viewport the scroll height was fitted for
+var _cit_on := false              # lane pub-priv: citizens on in the shown sim (public counts, family cells, the key)
+var cit_key: Control              # the Public / Family key under the Storage head (made on first citizens on)
+var fam_cells: Array = []         # per resource: the families' share cell (chip + count) after the Storage count
+var _pub: Array = []              # per resource: the public share shown (citizens on)
 
 func _init() -> void:
 	layer = 8
@@ -146,17 +159,30 @@ func refresh(sim) -> void:
 	pack_head.text = "Pack  %d/%d" % [total, limit] if has else "Pack"
 	store_head.text = "Storage  %d/%d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
 	note.visible = not has
+	_apply_cit(sim)
 	for r in Defs.RES_COUNT:
 		var p := Contract.pack_amount(sim, r)
 		var s := int(sim.colony.stock[r])
+		var show := p > 0 or s > 0 or r < 4    # the four basics always show
 		for cell in row_cells[r]:
-			(cell as Control).visible = p > 0 or s > 0 or r < 4    # the four basics always show
+			(cell as Control).visible = show
+		var t := s                             # what Take can get: all of it, or the public share with citizens
+		if _cit_on:
+			t = clampi(UiApi.cit(sim).public_stock(r), 0, s)
+			_pub[r] = t
+			var fc: Control = fam_cells[r]
+			fc.visible = show
+			var fam := s - t
+			var fl := fc.get_node("Word") as Label
+			if fl.text != str(fam):
+				fl.text = str(fam)
+			fc.modulate.a = 1.0 if fam > 0 else 0.0       # blank at 0 (the cell keeps the grid's columns)
 		(pack_count[r] as Label).text = str(p) if has else "-"
-		(store_count[r] as Label).text = str(s)
+		(store_count[r] as Label).text = str(t)
 		(dep1[r] as Button).disabled = not has or p <= 0
 		(dep_all[r] as Button).disabled = not has or p <= 0
-		(take1[r] as Button).disabled = not has or s <= 0 or room <= 0
-		(take10[r] as Button).disabled = not has or s <= 0 or room <= 0
+		(take1[r] as Button).disabled = not has or t <= 0 or room <= 0
+		(take10[r] as Button).disabled = not has or t <= 0 or room <= 0
 	deposit_all_btn.disabled = not has or total <= 0
 	_fit_rows()
 	for arr in [dep1, dep_all, take1, take10, [deposit_all_btn]]:
@@ -190,9 +216,49 @@ func take(res, n: int) -> void:
 		return
 	res = String(Defs.RES_IDS[r])
 	var room := Contract.pack_limit(_sim) - Contract.pack_total(_sim)
-	n = mini(n, mini(room, int(_sim.colony.stock[r])))
+	n = mini(n, mini(room, int(_pub[r]) if _cit_on else int(_sim.colony.stock[r])))
 	if n > 0:
 		command.emit(Contract.pack_withdraw(int(_sim.tick), storage_id, String(res), n))
+
+## Lane pub-priv: citizens on / off for the shown sim changed: the key, the family cells and the Storage grid's columns
+## follow (a bool compare otherwise; refresh() calls it). The nodes are made the first time citizens are on.
+func _apply_cit(sim) -> void:
+	var on := UiApi.on(sim)
+	if on == _cit_on:
+		return
+	_cit_on = on
+	if on and cit_key == null:
+		_make_cit_marks()
+	if cit_key != null:
+		cit_key.visible = on
+		for fc in fam_cells:
+			(fc as Control).visible = on
+	(_grids[1] as GridContainer).columns = 6 if on else 5
+	_fit_key = ""
+
+func _make_cit_marks() -> void:
+	var key := VBoxContainer.new()       # stacked: side by side they'd be wider than the column
+	key.name = "CitKey"
+	GameTheme.set_sep(key, 1)
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.add_child(Inventory.own_key(true, KEY_PUBLIC, true))
+	key.add_child(Inventory.own_key(false, KEY_FAMILY, true))
+	var v := store_head.get_parent()
+	v.add_child(key)
+	v.move_child(key, store_head.get_index() + 1)
+	cit_key = key
+	var grid := _grids[1] as GridContainer
+	_pub.resize(Defs.RES_COUNT)
+	_pub.fill(0)
+	for r in Defs.RES_COUNT:
+		var fc := Inventory.own_key(false, "0", true)
+		fc.name = "Family_" + String(Defs.RES_IDS[r])
+		fc.mouse_filter = Control.MOUSE_FILTER_PASS
+		fc.tooltip_text = FAMILY_TIP
+		var c := store_count[r] as Control
+		grid.add_child(fc)
+		grid.move_child(fc, c.get_index() + 1)
+		fam_cells.append(fc)
 
 # --- Building helpers ---------------------------------------------------------------------------
 
