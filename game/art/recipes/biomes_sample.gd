@@ -48,7 +48,8 @@ const VIEW_2X := Rect2i(395, 444, 235, 264)
 const PLAQUE := Rect2i(395, 444, 92, 30)
 const ORDER := ["temperate", "savanna", "desert", "jungle", "swamp", "tundra", "volcanic", "alien"]
 const FILES := ["res://game/art/recipes/biomes_dry.gd", "res://game/art/recipes/biomes_wet.gd",
-	"res://game/art/recipes/biomes_cold.gd", "res://game/art/recipes/biomes_glow.gd"]
+	"res://game/art/recipes/biomes_cold.gd", "res://game/art/recipes/biomes_glow.gd",
+	"res://game/art/recipes/biomes_mild.gd"]
 
 ## The sample ArtSet: the game's ground materials + every biome file present (or only `only`).
 static func build_set(only: Array = [], pack: bool = true):

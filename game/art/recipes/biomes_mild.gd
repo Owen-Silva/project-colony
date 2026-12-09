@@ -1,0 +1,1076 @@
+extends RefCounted
+## MILD start biomes, production art (lane ART-START-4): VOLCANIC (moved here from biomes_glow.gd, the
+## approved sample art unchanged), AUTUMN woods and BLOSSOM highland.
+## Same hand as plants.gd / characters.gd: chunky silhouettes, ONE 1 px INK outline per sprite, light from
+## the top-left, 3-5 cel tones per material, hue-shifted ramps (shadows cool, highlights warm).
+## Glow is reserved for lava: crisp pixel shapes plus at most two stepped semi-transparent rings (_halo),
+## painted after the outline on empty pixels only. No gradients.
+## Sample grounds (64x64 tileable): volcanic_basalt, volcanic_ash, volcanic_scorch, volcanic_lava (the
+##   panel's "water": the shader's shallows / foam band become the hot shore), volcanic_crag (high
+##   ground), volcanic_cliff (columnar basalt wall).
+## Sample sprites (origin = base centre on the ground line unless noted):
+##   bio/volcanic/ charred_tree/0..1, fire_lily/0..1, tuft/0..1, sulfur, obsidian, basalt/0..1, vent,
+##     salamander (anim), smoke/0..2 ("over" puffs, origin = centre), crack/0..1 (flat glowing ground decals)
+##   + "<name>.shadow" for trees, rocks, deposits and creatures.
+## Production names per biome b (volcanic, autumn, blossom): grounds "<b>_*" (6-8), crop "bio/<b>/<crop>/0..3",
+##   deposits "bio/<b>/<ore>/0..3", grazer + predator "bio/<b>/<animal>/idle" and "/walk" (6 frames), ambient
+##   FX anim, all listed in each biome's region banner below.
+## Sub-lane layout: each biome edits ONLY inside its own region (banner to "end of" marker); shared code
+## above the VOLCANIC PRODUCTION banner and the contract section belong to the lane lead.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const Plants = preload("res://game/art/recipes/plants.gd")
+const Chars = preload("res://game/art/recipes/characters.gd")
+const Terrain = preload("res://game/art/recipes/terrain.gd")
+const Hub = preload("res://game/art/recipes/biomes_sample.gd")
+const ArtSet = preload("res://game/art/art_set.gd")
+
+# --- Volcanic sample ramps (local consts, as dry / wet keep theirs) ---
+const BASALT := [Color("#1e1824"), Color("#2e2533"), Color("#41364a"), Color("#5b4c5e"), Color("#7e6c74")]
+const ASH := [Color("#4d4650"), Color("#6b636b"), Color("#8d8486"), Color("#b1a69f"), Color("#d3c7b6")]
+const SCORCH := [Color("#2b1b22"), Color("#45292a"), Color("#633b31"), Color("#85543d")]
+const CRUST := [Color("#2a1820"), Color("#45222a"), Color("#6a2e2c")]          # cooled lava skin
+const CHAR := [Color("#1f1820"), Color("#2e2329"), Color("#433236"), Color("#64504c")]   # charred wood
+const SULFUR := [Color("#7a5a22"), Color("#b8922c"), Color("#e8c843"), Color("#fdf08a")]
+const OBSIDIAN := [Color("#1a1530"), Color("#272242"), Color("#3c3462"), Color("#6a5f9e"), Color("#b9b0e6")]
+const SALAMANDER := [Color("#3d1531"), Color("#71203a"), Color("#aa363b"), Color("#d9603f")]
+
+const N := 64
+const SWAY := Plants.SWAY_M
+const CLEAR := Color(0, 0, 0, 0)
+
+static func build(s, seed: int) -> void:
+	_build_volcanic_sample(s, seed)
+	_build_volcanic(s, seed)
+	_build_autumn(s, seed)
+	_build_blossom(s, seed)
+
+## The approved sample's volcanic set: names, seed offsets and pixels exactly as biomes_glow.gd drew them.
+static func _build_volcanic_sample(s, seed: int) -> void:
+	# grounds
+	s.add_ground("volcanic_basalt", _basalt(seed + 1))
+	s.add_ground("volcanic_ash", _ash(seed + 2))
+	s.add_ground("volcanic_scorch", _scorch(seed + 3))
+	s.add_ground("volcanic_lava", _lava(seed + 4))
+	s.add_ground("volcanic_crag", _crag(seed + 5))
+	s.add_ground("volcanic_cliff", _cliff(seed + 6))
+	# volcanic sprites
+	for v in 2:
+		var t := _charred(v, seed + 100 + v)
+		s.add("bio/volcanic/charred_tree/%d" % v, t["img"], t["origin"])
+		_shadow(s, "bio/volcanic/charred_tree/%d" % v, 13.0, 4.5, 4.0, 0.5)
+		var l := _lily(v, seed + 110 + v)
+		s.add("bio/volcanic/fire_lily/%d" % v, l["img"], l["origin"])
+		var tf := _tuft(v, [P.WHEAT[3], P.WHEAT[2], P.WHEAT[1], P.WHEAT[0]])
+		s.add("bio/volcanic/tuft/%d" % v, tf["img"], tf["origin"])
+		var b := _basalt_rock(v, seed + 120 + v)
+		s.add("bio/volcanic/basalt/%d" % v, b["img"], b["origin"])
+		_shadow(s, "bio/volcanic/basalt/%d" % v, 10.0 + v * 3.0, 4.0, 3.0, 0.0)
+		var ck := _crack(v, seed + 130 + v)
+		s.add("bio/volcanic/crack/%d" % v, ck["img"], ck["origin"])
+	var su := _sulfur(seed + 140)
+	s.add("bio/volcanic/sulfur", su["img"], su["origin"])
+	_shadow(s, "bio/volcanic/sulfur", 14.0, 5.0, 3.0, 0.0)
+	var ob := _obsidian(seed + 141)
+	s.add("bio/volcanic/obsidian", ob["img"], ob["origin"])
+	_shadow(s, "bio/volcanic/obsidian", 13.0, 4.5, 3.0, 0.0)
+	var vt := _vent(seed + 142)
+	s.add("bio/volcanic/vent", vt["img"], vt["origin"])
+	_shadow(s, "bio/volcanic/vent", 16.0, 5.0, 3.0, 0.0)
+	for v in 3:
+		var sm := _smoke(v, seed + 150 + v)
+		s.add("bio/volcanic/smoke/%d" % v, sm["img"], sm["origin"])
+	var fr: Array[Image] = []
+	for f in 4:
+		fr.append(_salamander(f))
+	s.add_anim("bio/volcanic/salamander", fr, 6.0, true, Vector2i(20, 24))
+	_shadow(s, "bio/volcanic/salamander", 13.0, 3.5, 1.0, 0.0)
+
+static func _shadow(s, name: String, rx: float, ry: float, dx: float, dy: float) -> void:
+	var sh := Plants._shadow_sprite(rx, ry, dx, dy)
+	s.add(name + ".shadow", sh["img"], sh["origin"])
+
+# --- Shared helpers -------------------------------------------------------------------------------
+
+## Crop to the art (+ `side` clear px left/right for sway, `pad` px all round for glow rings) and outline
+## it once with INK. Returns {"img", "origin"}: origin = `foot` mapped into the new image.
+static func _fin(c: Image, foot: Vector2i, side: int = 0, pad: int = 0) -> Dictionary:
+	var u := c.get_used_rect()
+	var mx := 1 + side + pad
+	var my := 1 + pad
+	var im := Px.img(u.size.x + mx * 2, u.size.y + my * 2)
+	im.blit_rect(c, u, Vector2i(mx, my))
+	Plants._outline(im)
+	return {"img": im, "origin": foot - u.position + Vector2i(mx, my)}
+
+## Opaque pixels of `mask`, shifted by `off` (glow sources for _halo).
+static func _pts(mask: Image, off: Vector2i) -> Array:
+	var out: Array = []
+	var u := mask.get_used_rect()
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			if mask.get_pixel(x, y).a > 0.5:
+				out.append(Vector2i(x, y) + off)
+	return out
+
+## Stepped glow: EMPTY pixels within r1 px of a source pixel get `c` at alpha a1, within r2 px at a2.
+## Two crisp rings, never a gradient. Paint after the outline (the INK ring is never touched).
+static func _halo(im: Image, src: Array, c: Color, a1: float, a2: float, r1: float = 2.3, r2: float = 3.3) -> void:
+	var w := im.get_width()
+	var h := im.get_height()
+	var best := PackedFloat32Array()
+	best.resize(w * h)
+	best.fill(99.0)
+	var R := ceili(r2)
+	for p: Vector2i in src:
+		for dy in range(-R, R + 1):
+			var y := p.y + dy
+			if y < 0 or y >= h:
+				continue
+			for dx in range(-R, R + 1):
+				var x := p.x + dx
+				if x < 0 or x >= w:
+					continue
+				var d := sqrt(float(dx * dx + dy * dy))
+				if d < best[y * w + x]:
+					best[y * w + x] = d
+	for y in h:
+		for x in w:
+			var d := best[y * w + x]
+			if d > r2 or im.get_pixel(x, y).a > 0.01:
+				continue
+			im.set_pixel(x, y, Color(c, a1 if d <= r1 else a2))
+
+## Tileable cellular noise (64 px period, k x k jittered cells): x = distance to the nearest cell point,
+## y = distance to the cell border (F2 - F1), z = the cell's id (0..996).
+static func _cells(x: float, y: float, k: int, seed: int) -> Vector3:
+	var cs := float(N) / k
+	var gx := floori(x / cs)
+	var gy := floori(y / cs)
+	var f1 := 1e9
+	var f2 := 1e9
+	var id := 0
+	for j in range(-1, 2):
+		for i in range(-1, 2):
+			var cx := gx + i
+			var cy := gy + j
+			var wx := posmod(cx, k)
+			var wy := posmod(cy, k)
+			var px := (cx + 0.15 + 0.7 * Px.rand01(wx, wy, seed)) * cs
+			var py := (cy + 0.15 + 0.7 * Px.rand01(wx, wy, seed + 1)) * cs
+			var d := Vector2(x + 0.5 - px, y + 0.5 - py).length()
+			if d < f1:
+				f2 = f1
+				f1 = d
+				id = Px.hash3(wx, wy, seed + 2) % 997
+			elif d < f2:
+				f2 = d
+	return Vector3(f1, f2 - f1, id)
+
+## Faceted stone (plants.gd _rock with any 5-tone ramp): Voronoi facets, one cel tone each from the
+## facet normal, lit top-left rim, a crack from the top facet.
+static func _rock(im: Image, cx: float, gy: float, rx: float, ry: float, sd: int, ramp: Array) -> void:
+	var layer := Px.img(im.get_width(), im.get_height())
+	var cy := gy - ry * 0.8
+	var l := Px.LIGHT.normalized()
+	var base := [[0.0, -0.62], [-0.55, -0.28], [0.5, -0.34], [-0.78, 0.32], [0.02, 0.22], [0.72, 0.3], [-0.3, 0.78], [0.38, 0.8]]
+	var seeds: Array[Vector2] = []
+	var tones: Array[float] = []
+	for i in base.size():
+		var sp := Vector2(base[i][0] + (Px.rand01(sd, i, 1) - 0.5) * 0.3, base[i][1] + (Px.rand01(sd, i, 2) - 0.5) * 0.3)
+		seeds.append(sp)
+		var n := Vector3(sp.x, sp.y * 1.1, sqrt(maxf(0.08, 1.0 - sp.length_squared())) + 0.2).normalized()
+		tones.append(clampf((n.dot(l) + 0.2) / 1.1, 0.0, 0.999) * 4.0 + 0.5)
+	for y in range(maxi(floori(cy - ry) - 2, 0), mini(int(gy) + 1, layer.get_height())):
+		for x in range(maxi(floori(cx - rx) - 2, 0), mini(ceili(cx + rx) + 2, layer.get_width())):
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var a := atan2(ny, nx)
+			var rr := 1.0 - 0.16 * Px.noise(cos(a) * 2.2 + 9.0, sin(a) * 2.2 + 9.0, sd, 1.0)
+			if nx * nx + ny * ny > rr * rr or y + 0.5 > gy:
+				continue
+			var p := Vector2(nx, ny)
+			var best := 0
+			var bd := 1e9
+			for i in seeds.size():
+				var d := p.distance_squared_to(seeds[i])
+				if d < bd:
+					bd = d
+					best = i
+			var t: float = tones[best]
+			if gy - (y + 0.5) < 2.0:
+				t -= 1.0
+			layer.set_pixel(x, y, ramp[clampi(floori(t), 0, 4)])
+	Px.edge_light(layer, ramp[4], CLEAR)
+	var kx := int(cx + rx * 0.15)
+	var ky := int(cy - ry * 0.35)
+	Px.tint(layer, kx, ky, ramp[1]); Px.tint(layer, kx + 1, ky + 1, ramp[1])
+	Px.tint(layer, kx + 1, ky + 2, ramp[0]); Px.tint(layer, kx + 2, ky + 3, ramp[1])
+	Px.paste(im, layer, 0, 0)
+
+## Glassy prisms rising from the ground line gy, drawn in list order (back first); each entry
+## [dx, height, half width, lean]. Lit left face, shaded right face with a dark rim, a bright top facet and
+## a glint along the lit edge; overlapping prisms get a ramp[0] seam. `core` adds a glowing inner streak.
+## Every prism pixel is also painted into `mask` (glow source for _halo).
+static func _shards(c: Image, cx: float, gy: float, list: Array, ramp: Array, core: bool, mask: Image) -> void:
+	for e in list:
+		var L := Px.img(c.get_width(), c.get_height())
+		var x0: float = cx + float(e[0])
+		var h: float = e[1]
+		var w: float = e[2]
+		var ln: float = e[3]
+		var tip := Vector2(x0 + ln * h, gy - h)
+		var k := 0.72
+		var sl := Vector2(x0 - w + ln * h * k, gy - h * k)
+		var sr := Vector2(x0 + w + ln * h * k, gy - h * k)
+		var rb := Vector2(x0 - w * 0.1, gy)
+		var rt := Vector2(x0 - w * 0.1 + ln * h * k, gy - h * k)
+		Px.poly(L, PackedVector2Array([Vector2(x0 - w, gy), sl, tip, sr, Vector2(x0 + w, gy)]), ramp[2])
+		Px.poly(L, PackedVector2Array([Vector2(x0 - w, gy), sl, rt, rb]), ramp[3])
+		Px.poly(L, PackedVector2Array([sl, tip, rt]), ramp[4])
+		Px.line(L, roundi(x0 + w) - 1, int(gy) - 1, roundi(sr.x) - 1, roundi(sr.y) + 1, ramp[1])
+		Px.line(L, roundi(x0 - w) + 1, int(gy) - 2, roundi(sl.x) + 1, roundi(sl.y) + 2, ramp[4])
+		if core:
+			var a := Vector2(x0 + w * 0.35, gy - 2.0)
+			var b := Vector2(x0 + w * 0.35 + ln * h * 0.55, gy - h * 0.55)
+			Px.line(L, roundi(a.x), roundi(a.y), roundi(b.x), roundi(b.y), ramp[4])
+			var m := a.lerp(b, 0.5)
+			Px.put(L, roundi(m.x), roundi(m.y), P.WHITE)
+			Px.put(L, roundi(m.x), roundi(m.y) + 1, P.WHITE)
+		Chars._layer_on(c, L, ramp[0])
+		mask.blend_rect(L, Rect2i(Vector2i.ZERO, L.get_size()), Vector2i.ZERO)
+
+## Pixel-map tuft (plants.gd TUFTS) in any 4-tone ramp [sun tip, lit, mid, shade].
+static func _tuft(v: int, r: Array) -> Dictionary:
+	var c := Px.img(20, 14)
+	var rows: Array = Plants.TUFTS[v % Plants.TUFTS.size()]
+	var w: int = (rows[0] as String).length()
+	Plants._stamp(c, 10 - w / 2, 10 - rows.size() + 1, rows, {"h": r[0], "l": r[1], "m": r[2], "d": r[3]})
+	return Plants._finish(c, Vector2i(10, 10), SWAY)
+
+# --- Volcanic grounds -----------------------------------------------------------------------------
+
+## Domain-warped cellular noise (breaks the Voronoi regularity): see _cells.
+static func _wcells(x: int, y: int, k: int, seed: int, amp: float) -> Vector3:
+	var wx := x + (Px.noise(x, y, seed + 20, 16.0, N) - 0.5) * amp
+	var wy := y + (Px.noise(x, y, seed + 21, 16.0, N) - 0.5) * amp
+	return _cells(wx, wy, k, seed)
+
+## Cooled basalt = the worn tops of basalt columns: a thin warped joint network (a dark crack, or pale ash
+## where the joint is filled), each slab one cel tone with a lit top-left lip; lit pebbles, ash specks.
+static func _basalt(seed: int) -> Image:
+	var b := BASALT
+	var im := Px.img(N, N)
+	var seam := PackedByteArray()
+	seam.resize(N * N)
+	var cid := PackedInt32Array()
+	cid.resize(N * N)
+	for y in N:
+		for x in N:
+			var c := _wcells(x, y, 4, seed, 10.0)
+			seam[y * N + x] = 1 if c.y < 0.75 else 0
+			cid[y * N + x] = int(c.z)
+	for y in N:
+		for x in N:
+			var i := y * N + x
+			if seam[i] == 1:
+				im.set_pixel(x, y, ASH[1] if Px.noise(x, y, seed + 31, 9.0, N) > 0.66 else b[0])
+				continue
+			var v := Px.noise(x, y, seed + 5, 8.0, N)
+			var t := 2 if v < 0.68 else 3
+			if cid[i] % 5 == 1 and v > 0.3:
+				t = 3
+			if seam[posmod(y - 1, N) * N + x] == 1 or seam[y * N + posmod(x - 1, N)] == 1:
+				t += 1
+			im.set_pixel(x, y, b[clampi(t, 1, 4)])
+	# grit: a lit pebble with a dark foot; ash caught in hollows
+	Terrain._scatter(im, seed + 9, 7, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, b[4] if h % 4 == 0 else b[3]); Terrain._wput(m, x + 1, y, b[3])
+		Terrain._wput(m, x, y + 1, b[1]); Terrain._wput(m, x + 1, y + 1, b[0]))
+	Terrain._scatter(im, seed + 12, 13, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, ASH[1]); Terrain._wput(m, x + 1, y, ASH[2]); Terrain._wput(m, x + 2, y, ASH[1]))
+	return im
+
+## Grey volcanic ash: soft drifts with wind ripples, dark cinders poking through.
+static func _ash(seed: int) -> Image:
+	var a := ASH
+	var im := Terrain._base(seed, [a[1], a[2], a[2], a[3]], [0.22, 0.48, 0.74], 10.0)
+	Terrain._scatter(im, seed, 7, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 3 + h % 3
+		for i in n:
+			var oy := 0 if i % 3 else -1
+			Terrain._wput(m, x + i, y + oy, a[3] if i < n - 1 else a[4])
+			Terrain._wput(m, x + i, y + oy + 1, a[1]))
+	Terrain._scatter(im, seed + 5, 6, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, BASALT[1])
+		if h % 3 == 0:
+			Terrain._wput(m, x + 1, y, BASALT[2]))
+	return im
+
+## Scorched earth: burnt soil, charcoal flecks with an ash speck, dead blades.
+static func _scorch(seed: int) -> Image:
+	var s := SCORCH
+	var im := Terrain._base(seed, [s[1], s[2], s[2], s[3]], [0.25, 0.55, 0.85], 10.0)
+	Terrain._scatter(im, seed + 4, 6, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, CHAR[1]); Terrain._wput(m, x + 1, y, CHAR[0])
+		Terrain._wput(m, x, y - 1, ASH[2] if h % 2 else s[3]))
+	Terrain._scatter(im, seed, 11, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, P.WHEAT[1]); Terrain._wput(m, x + 1, y - 1, P.WHEAT[2])
+		Terrain._wput(m, x + 1, y, P.WHEAT[0]))
+	return im
+
+## Lava (drawn by the shader's water path): mostly molten. Calm flow bands (red-orange, orange, yellow)
+## with one bright flow line, thin broken veins of cooling crust in the cooler bands only (dark, a crust
+## lip above, a shadowed melt pixel below), a few small crust flakes and hot bubbles. No big shapes, so
+## the 64 px repeat stays quiet.
+static func _lava(seed: int) -> Image:
+	var f := P.FIRE
+	var im := Px.img(N, N)
+	var band := PackedFloat32Array()
+	band.resize(N * N)
+	var vein := PackedByteArray()
+	vein.resize(N * N)
+	for y in N:
+		for x in N:
+			var v := Px.noise(x, y, seed, 16.0, N) * 0.65 + Px.noise(x, y, seed + 1, 7.0, N) * 0.35
+			band[y * N + x] = v
+			if v < 0.56 and absf(Px.noise(x, y, seed + 11, 11.0, N) - 0.5) < 0.02 \
+					and Px.noise(x, y, seed + 13, 9.0, N) > 0.5:
+				vein[y * N + x] = 1
+	for y in N:
+		for x in N:
+			var i := y * N + x
+			var v := band[i]
+			var col: Color = f[1] if v < 0.3 else (f[2] if v < 0.67 else f[3])
+			if absf(v - 0.5) < 0.011:
+				col = f[3]
+			if vein[i] == 1:
+				col = CRUST[1] if Px.rand01(x, y, seed) < 0.7 else CRUST[0]
+			elif vein[posmod(y + 1, N) * N + x] == 1:
+				col = CRUST[2]
+			elif vein[posmod(y - 1, N) * N + x] == 1:
+				col = f[1] if v >= 0.3 else f[0]
+			im.set_pixel(x, y, col)
+	# small crust flakes (cool bands only) and hot bubbles (warm bands only)
+	Terrain._scatter(im, seed + 9, 13, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if band[posmod(y, N) * N + posmod(x, N)] >= 0.5:
+			return
+		var w := 2 + h % 2
+		for k in w:
+			Terrain._wput(m, x + k, y, CRUST[2]); Terrain._wput(m, x + k, y + 1, CRUST[1])
+		Terrain._wput(m, x + w, y + 1, f[3]))
+	Terrain._scatter(im, seed + 10, 11, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		if band[posmod(y, N) * N + posmod(x, N)] < 0.5:
+			return
+		Terrain._wput(m, x, y, f[4]); Terrain._wput(m, x + 1, y, f[3]); Terrain._wput(m, x - 1, y, f[3])
+		Terrain._wput(m, x, y - 1, f[3]))
+	return im
+
+## Basalt high ground: ridged crack network (dark seam, lit lip above), pale ash in the hollows.
+static func _crag(seed: int) -> Image:
+	var b := BASALT
+	var im := Terrain._base(seed, [b[2], b[3], b[3], b[4]], [0.3, 0.6, 0.86], 12.0)
+	for y in N:
+		for x in N:
+			var r := absf(Px.noise(x, y, seed + 11, 14.0, N) - 0.5)
+			if r < 0.03:
+				im.set_pixel(x, y, b[0])
+				im.set_pixel(x, posmod(y - 1, N), b[3])
+			elif r < 0.07:
+				im.set_pixel(x, y, b[1])
+	Terrain._scatter(im, seed, 9, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, ASH[3]); Terrain._wput(m, x + 1, y, ASH[2]); Terrain._wput(m, x, y + 1, ASH[1]))
+	return im
+
+## Columnar basalt wall: narrow prism columns (lit left face, mid right face, dark seams) broken by joints.
+static func _cliff(seed: int) -> Image:
+	var b := BASALT
+	var im := Px.img(N, N)
+	im.fill(b[0])
+	var x := 0
+	var col := 0
+	while x < N:
+		var w := 5 + Px.hash3(col, 0, seed) % 3
+		if x + w > N - 4:
+			w = N - x
+		var y := -(Px.hash3(col, 1, seed) % 20)
+		var k := 0
+		while y < N:
+			var sh := 14 + Px.hash3(col, k + 2, seed) % 14
+			var half := 1 + (w - 1) / 2
+			for yy in range(y + 1, y + sh):
+				for xx in range(x + 1, x + w):
+					var lx := xx - x
+					var ly := yy - y
+					var t: Color = b[3] if lx <= half else b[2]
+					if lx == 1 and ly < 3:
+						t = b[4]
+					elif ly == 1:
+						t = b[4] if lx <= half else b[3]
+					if lx == w - 1 or ly == sh - 1:
+						t = b[1]
+					im.set_pixel(posmod(xx, N), posmod(yy, N), t)
+			y += sh
+			k += 1
+		x += w
+		col += 1
+	return im
+
+# --- Volcanic sprites -----------------------------------------------------------------------------
+
+## A dead, fire-blackened tree: charcoal trunk (plants.gd _trunk recoloured) and bare forked limbs,
+## lit top-left, pale ash settled on the upper surfaces; v0 still smoulders in one crack.
+static func _charred(v: int, sd: int) -> Dictionary:
+	var c := Px.img(100, 120)
+	var r := Px.rng(sd, v)
+	var cx := 50.0
+	var gy := 110
+	var top := gy - (46 if v == 0 else 54)
+	var lean := r.randf_range(-2.0, 2.0)
+	Plants._trunk(c, cx, top, gy, 9.0 if v == 0 else 8.0, 14.0, lean, sd, top)
+	for y in c.get_height():
+		for x in c.get_width():
+			var p := c.get_pixel(x, y)
+			if p.a < 0.5:
+				continue
+			for i in 4:
+				if p.is_equal_approx(P.BARK[i]):
+					c.set_pixel(x, y, CHAR[i])
+					break
+	var L := Px.img(100, 120)
+	var tx := cx + lean
+	# [angle deg, length, width, start drop below the trunk top]
+	var limbs: Array = [[-138.0, 34.0, 6, 4.0], [-52.0, 38.0, 6, 2.0], [-96.0, 18.0, 6, 0.0]] if v == 0 \
+		else [[-122.0, 30.0, 5, 2.0], [-68.0, 42.0, 6, 0.0], [-22.0, 18.0, 4, 18.0]]
+	for lb in limbs:
+		_limb(L, tx + (2.0 if lb[3] > 10.0 else 0.0), top + 3.0 + lb[3], deg_to_rad(lb[0]), lb[1], lb[2], 2, r)
+	Px.paste(c, L, 0, 0)
+	Px.edge_light(c, CHAR[3], CHAR[1])
+	# ash on the upper surfaces (pixels with open sky above), above the root flare
+	var src := c.duplicate() as Image
+	for y in range(1, gy - 8):
+		for x in c.get_width():
+			if src.get_pixel(x, y).a > 0.5 and src.get_pixel(x, y - 1).a < 0.5 and Px.rand01(x, y, sd) < 0.7:
+				c.set_pixel(x, y, ASH[3] if Px.rand01(x, y, sd + 1) < 0.6 else ASH[2])
+	if v == 0:
+		var ex := int(cx) + 1
+		for k in 4:
+			Px.tint(c, ex + k / 2, gy - 22 + k, P.FIRE[1] if k % 3 else P.FIRE[2])
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## One bare limb: three wobbling segments tapering in width (thick limbs stay >= 2 px); twigs fork off
+## the 2nd and 3rd segments, alternating sides.
+static func _limb(im: Image, x: float, y: float, ang: float, ln: float, w: int, depth: int, r: RandomNumberGenerator) -> void:
+	var a := ang
+	var px := x
+	var py := y
+	var side := 1.0 if r.randf() < 0.5 else -1.0
+	for s in 3:
+		a += r.randf_range(-0.2, 0.2)
+		var nx := px + cos(a) * ln / 3.0
+		var ny := py + sin(a) * ln / 3.0
+		var ww := maxi(w - s * maxi(w / 3, 1), 2 if depth == 2 else 1)
+		Px.line(im, roundi(px), roundi(py), roundi(nx), roundi(ny), CHAR[2], ww)
+		if depth > 0 and s >= 1:
+			_limb(im, nx, ny, a + side * r.randf_range(0.5, 0.8), ln * (0.5 if s == 1 else 0.38), maxi(ww - 1, 1), depth - 1, r)
+			side = -side
+		px = nx
+		py = ny
+
+const LILY := [
+	"y.....o",
+	"yo...oO",
+	".oyWoO.",
+	".oOOOr.",
+	"..rOr..",
+	"...r...",
+]
+
+## Fire-lily: a fan of dark strap leaves and 2-3 upturned flame-coloured trumpets on thin stems.
+static func _lily(v: int, sd: int) -> Dictionary:
+	var c := Px.img(30, 32)
+	var cx := 15
+	var gy := 26
+	var L := Px.img(30, 32)
+	for lf in [[-7, -4], [-5, -9], [5, -8], [7, -3], [1, -6]]:
+		Px.line(L, cx, gy, cx + lf[0], gy + lf[1], P.LEAF[2], 2)
+	Px.edge_light(L, P.LEAF[3], P.LEAF[1])
+	Px.paste(c, L, 0, 0)
+	var heads: Array = [[-3, -15], [3, -19]] if v == 0 else [[-4, -13], [2, -18], [6, -11]]
+	var pal := {"y": P.FIRE[3], "o": P.FIRE[2], "O": P.FIRE[1], "r": P.FIRE[0], "W": P.FIRE[4]}
+	for hd in heads:
+		var hx: int = cx + hd[0]
+		var hy: int = gy + hd[1]
+		Px.line(c, cx + hd[0] / 3, gy - 3, hx, hy + 4, P.LEAF[1], 1)
+		Plants._stamp(c, hx - 3, hy - 1, LILY, pal)
+	return _fin(c, Vector2i(cx, gy), SWAY)
+
+## Loose basalt rocks (faceted, dusted with ash on top).
+static func _basalt_rock(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 32
+	if v == 1:
+		_rock(c, cx + 7.0, gy, 6.0, 4.5, sd + 50, BASALT)
+		_rock(c, cx - 2.0, gy - 1, 10.0, 7.5, sd, BASALT)
+	else:
+		_rock(c, cx, gy, 8.0, 6.0, sd, BASALT)
+	_dust(c, sd, gy - 3)
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## Pale ash on the top surfaces of whatever is drawn on `c` (rows above `below`).
+static func _dust(c: Image, sd: int, below: int) -> void:
+	var src := c.duplicate() as Image
+	for y in range(1, below):
+		for x in c.get_width():
+			if src.get_pixel(x, y).a > 0.5 and src.get_pixel(x, y - 1).a < 0.5 and Px.rand01(x, y, sd) < 0.55:
+				c.set_pixel(x, y, ASH[3])
+
+## Sulfur deposit: a basalt outcrop crusted with blocky yellow crystals, nuggets spilled at its foot.
+static func _sulfur(sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 32
+	_rock(c, cx + 8.0, gy, 6.0, 4.5, sd + 1, BASALT)
+	_rock(c, cx - 2.0, gy, 11.0, 8.0, sd, BASALT)
+	# the crust: blocks (and a few spikes) sitting on the rock's top surface, back rows first
+	var tops := {}
+	for x in range(int(cx) - 14, int(cx) + 14):
+		for y in c.get_height():
+			if c.get_pixel(x, y).a > 0.5:
+				tops[x] = y
+				break
+	for x in range(int(cx) - 11, int(cx) + 12, 3):
+		if not tops.has(x):
+			continue
+		var ty: int = tops[x]
+		var s := 3 + Px.hash3(x, 1, sd) % 3
+		if Px.rand01(x, 2, sd) < 0.4 and x < int(cx) + 6:
+			Px.rect(c, x, ty - 6, 2, 7, SULFUR[2])
+			Px.rect(c, x, ty - 6, 1, 6, SULFUR[3])
+			Px.put(c, x + 1, ty, SULFUR[1])
+		_nugget(c, x - 1, ty - s + 2, s)
+		if x < int(cx) + 9:
+			_nugget(c, x + 1, ty + 1, maxi(s - 1, 2))
+	for s in [[-14, -2, 3], [13, -1, 2], [-17, 0, 2]]:
+		_nugget(c, int(cx) + s[0], gy + s[1], s[2])
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## One sulfur crystal block: lit top, body, shaded right column and a dark foot pixel.
+static func _nugget(c: Image, x: int, y: int, s: int) -> void:
+	Px.rect(c, x, y, s, s, SULFUR[2])
+	Px.rect(c, x, y, s, 1, SULFUR[3])
+	Px.rect(c, x + s - 1, y + 1, 1, s - 1, SULFUR[1])
+	Px.put(c, x + s - 1, y + s - 1, SULFUR[0])
+
+## Obsidian outcrop: black volcanic glass shards on a low glassy mound.
+static func _obsidian(sd: int) -> Dictionary:
+	var c := Px.img(52, 48)
+	var cx := 26.0
+	var gy := 40
+	var mask := Px.img(52, 48)
+	Px.shaded_ellipse(c, cx, gy - 2.0, 13.0, 4.5, OBSIDIAN, 0, 3)
+	_shards(c, cx, gy - 1.0, [[-6, 16.0, 4.0, -0.35], [3, 22.0, 4.5, 0.12], [9, 12.0, 3.5, 0.45], [-1, 11.0, 4.0, -0.1]],
+		OBSIDIAN, false, mask)
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## Fumarole: a squat crusted cone with a lava-lit crater, ash streaks and sulfur on the rim.
+static func _vent(sd: int) -> Dictionary:
+	var c := Px.img(64, 48)
+	var cx := 32.0
+	var gy := 40
+	var top := gy - 16.0
+	Px.poly(c, PackedVector2Array([Vector2(cx - 21, gy + 1), Vector2(cx - 12, gy - 8), Vector2(cx - 9, top),
+		Vector2(cx + 9, top), Vector2(cx + 13, gy - 8), Vector2(cx + 21, gy + 1)]), BASALT[2])
+	Chars._shade_blob(c, cx - 2.0, gy - 4.0, 22.0, 19.0, BASALT, 1, 4, 0.2)
+	# ash streaks running down the flanks
+	for k in 6:
+		var sx := int(cx) - 12 + k * 5
+		var dir := -1 if k < 3 else 1
+		for j in 4 + k % 3:
+			Px.tint(c, sx + dir * (j / 3), int(top) + 3 + j * 2, ASH[3] if k < 2 else (ASH[2] if k < 4 else ASH[1]))
+	# crater: lit lip, dark throat, lava glowing at the bottom
+	Px.ellipse(c, cx, top + 0.5, 10.0, 3.8, BASALT[4])
+	Px.ellipse(c, cx + 0.5, top + 1.0, 8.0, 2.8, BASALT[0])
+	Px.ellipse(c, cx + 0.5, top + 1.5, 6.0, 1.8, P.FIRE[1])
+	Px.rect(c, int(cx) - 3, int(top) + 1, 6, 1, P.FIRE[2])
+	Px.rect(c, int(cx) - 1, int(top) + 1, 3, 1, P.FIRE[3])
+	Px.put(c, int(cx), int(top) + 1, P.FIRE[4])
+	for s in [[-8, -1], [-6, -2], [-7, -2], [6, -2], [8, -1], [9, 0]]:
+		Px.tint(c, int(cx) + s[0], int(top) + s[1] + 1, SULFUR[3] if s[0] < 0 else SULFUR[2])
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## Smoke puff ("over" sprite, origin = centre): scalloped pale lobes lit top-left (seams between lobes),
+## no ink; body alpha 0.75 and a 0.4 rim (two crisp steps, pixel edges). Bigger puffs for higher up.
+static func _smoke(v: int, sd: int) -> Dictionary:
+	var r: float = [8.0, 11.0, 14.0][v]
+	var c := Px.img(72, 60)
+	var cx := 36.0
+	var cy := 30.0
+	var ramp := [ASH[2], ASH[3], ASH[4], P.WHITE]
+	var lobes := [[0.25, -0.5, 0.55], [-0.15, 0.0, 0.85], [-0.75, 0.3, 0.55], [0.7, 0.32, 0.6]]
+	for i in lobes.size():
+		var p: Array = lobes[i]
+		var lx: float = cx + float(p[0]) * r
+		var ly: float = cy + float(p[1]) * r
+		var lr: float = r * float(p[2])
+		Plants._clump(c, lx + 0.5, ly + 1.0, lr + 1.0, lr * 0.85 + 1.0, ramp, 0.0, sd + i, ASH[2], true, 4.0)
+		Plants._clump(c, lx, ly, lr, lr * 0.85, ramp, 0.6, sd + i, CLEAR, false, 4.0, 0.0)
+	var src := c.duplicate() as Image
+	for y in c.get_height():
+		for x in c.get_width():
+			if src.get_pixel(x, y).a < 0.5:
+				continue
+			var rim := Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y - 1) < 0.5 \
+					or Px.get_a(src, x, y + 1) < 0.5
+			c.set_pixel(x, y, Color(src.get_pixel(x, y), 0.4 if rim else 0.75))
+	var u := c.get_used_rect()
+	var im := c.get_region(u)
+	return {"img": im, "origin": Vector2i(int(cx) - u.position.x, int(cy) - u.position.y)}
+
+## Glowing lava fissure (flat ground decal, no ink): a jagged crack with a yellow core, orange and red
+## rims, then two stepped glow rings on the rock around it.
+static func _crack(v: int, sd: int) -> Dictionary:
+	var c := Px.img(80, 40)
+	var r := Px.rng(sd, v)
+	var pts: Array[Vector2] = []
+	var n := 9 if v == 0 else 6
+	var span := 60.0 if v == 0 else 40.0
+	var ph := r.randf_range(0.0, TAU)
+	for i in n + 1:
+		pts.append(Vector2(10.0 + span * i / n + r.randf_range(-1.5, 1.5), 20.0 + 5.0 * sin(i * 0.8 + ph) + r.randf_range(-1.5, 1.5)))
+	var core := Px.img(80, 40)
+	for i in n:
+		var w := 2 if (i > 0 and i < n - 1) else 1
+		Px.line(core, roundi(pts[i].x), roundi(pts[i].y), roundi(pts[i + 1].x), roundi(pts[i + 1].y), P.FIRE[3], w)
+	var bi := n / 2
+	var bend := pts[bi] + Vector2(r.randf_range(-6.0, 6.0), -9.0 if v == 0 else 8.0)
+	Px.line(core, roundi(pts[bi].x), roundi(pts[bi].y), roundi(bend.x), roundi(bend.y), P.FIRE[3], 1)
+	# rims: orange then red around the core (4-neighbour dilation)
+	var rim1 := _grow(core)
+	var rim2 := _grow(rim1)
+	for y in c.get_height():
+		for x in c.get_width():
+			if core.get_pixel(x, y).a > 0.5:
+				c.set_pixel(x, y, P.FIRE[4] if Px.rand01(x, y, sd) < 0.18 else P.FIRE[3])
+			elif rim1.get_pixel(x, y).a > 0.5:
+				c.set_pixel(x, y, P.FIRE[2])
+			elif rim2.get_pixel(x, y).a > 0.5 and Px.rand01(x, y, sd + 1) < 0.85:
+				c.set_pixel(x, y, P.FIRE[1])
+	_halo(c, _pts(rim1, Vector2i.ZERO), P.FIRE[2], 0.3, 0.14, 2.3, 3.3)
+	var u := c.get_used_rect()
+	var im := c.get_region(u)
+	return {"img": im, "origin": Vector2i(u.size.x / 2, u.size.y - 1)}
+
+## Mask grown by one pixel (4-neighbour).
+static func _grow(m: Image) -> Image:
+	var o := m.duplicate() as Image
+	for y in m.get_height():
+		for x in m.get_width():
+			if m.get_pixel(x, y).a > 0.5:
+				continue
+			if Px.get_a(m, x - 1, y) > 0.5 or Px.get_a(m, x + 1, y) > 0.5 or Px.get_a(m, x, y - 1) > 0.5 \
+					or Px.get_a(m, x, y + 1) > 0.5:
+				o.set_pixel(x, y, Color.WHITE)
+	return o
+
+## Cinder salamander (40x28 cell, faces right, origin (20, 24)): crimson body with yellow spots, a curled
+## tail; frame f sways the tail tip and pulses the throat.
+static func _salamander(f: int) -> Image:
+	var im := Px.img(40, 28)
+	var R := SALAMANDER
+	var gy := 24
+	var tw: int = [0, 1, 2, 1][f]
+	var L := Px.img(40, 28)
+	# far legs
+	for lx in [14, 27]:
+		Px.rect(L, lx, gy - 5, 2, 4, R[0])
+		Px.rect(L, lx - 1, gy - 1, 4, 1, R[0])
+	Chars._layer_on(im, L)
+	# tail curling up behind
+	L = Px.img(40, 28)
+	Px.poly(L, PackedVector2Array([Vector2(14, gy - 10), Vector2(8, gy - 9), Vector2(4, gy - 12 - tw), Vector2(2, gy - 14 - tw),
+		Vector2(2, gy - 11 - tw), Vector2(5, gy - 6), Vector2(14, gy - 4)]), R[1])
+	Px.line(L, 13, gy - 9, 7, gy - 8, R[2])
+	Chars._layer_on(im, L)
+	# body + head, shaded as one form
+	L = Px.img(40, 28)
+	Px.ellipse(L, 21.0, gy - 7.0, 9.5, 4.2, R[2])
+	Px.ellipse(L, 31.0, gy - 8.5, 5.2, 3.8, R[2])
+	Chars._shade_blob(L, 23.0, gy - 10.0, 14.0, 7.0, R, 0, 3, 0.3)
+	for s in [[15, gy - 10], [20, gy - 11], [25, gy - 10]]:
+		Px.tint(L, s[0], s[1], P.FIRE[3]); Px.tint(L, s[0] + 1, s[1], P.FIRE[3]); Px.tint(L, s[0] + 1, s[1] + 1, P.FIRE[2])
+	Px.tint(L, 32, gy - 10, P.INK); Px.tint(L, 33, gy - 10, P.INK); Px.tint(L, 32, gy - 11, P.WHITE)
+	Px.tint(L, 33, gy - 11, P.INK)
+	for x in range(31, 36):
+		Px.tint(L, x, gy - 7 + (1 if f == 2 and x > 32 else 0), R[0])
+	Chars._layer_on(im, L)
+	# near legs
+	L = Px.img(40, 28)
+	for lx in [16, 29]:
+		Px.rect(L, lx, gy - 5, 3, 4, R[1])
+		Px.rect(L, lx, gy - 5, 1, 3, R[2])
+		Px.rect(L, lx - 1, gy - 1, 5, 1, R[1])
+	Chars._layer_on(im, L)
+	Chars._ink(im)
+	return im
+
+# --- Panels ---------------------------------------------------------------------------------------
+
+static func panels() -> Array:
+	var out: Array = [_volcanic()]
+	for p: Dictionary in [_autumn(), _blossom()]:
+		if not p.is_empty():
+			out.append(p)
+	return out
+
+## Entries whose art is lit from the top-left and must not be mirrored.
+static func _no_flip(o: Array, keys: Array) -> void:
+	for e: Array in o:
+		for k: String in keys:
+			if (e[0] as String).contains(k):
+				e[3] = false
+
+static func _volcanic() -> Dictionary:
+	var m := Hub.grid("b")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if y < 3 + int(Px.noise(x, y, 53, 5.0) * 4.0):
+				Hub.put(m, x, y, "M")
+			elif Px.noise(x, y, 51, 4.5) > 0.6:
+				Hub.put(m, x, y, "a")
+			# south-west: the field ends in scorched earth, then the start planet's grass
+			var sw := float(x) + float(Hub.MAP_H - 1 - y) * 1.1 + Px.noise(x, y, 55, 3.0) * 4.0
+			if sw < 7.0:
+				Hub.put(m, x, y, ".")
+			elif sw < 12.0:
+				Hub.put(m, x, y, "s")
+	# lava: a pool south-east (continues the view's pool), a channel from the crags, small pools
+	for y in range(2, 22):
+		var x := 25 + int((Px.noise(0, y, 64, 3.0) - 0.5) * 5.0)
+		Hub.put(m, x, y, "~")
+		if y > 12:
+			Hub.put(m, x + 1, y, "~")
+	Hub.blob(m, 24.0, 23.0, 5.0, 4.2, "~", 61, 0.3)
+	Hub.blob(m, 27.5, 31.0, 3.0, 2.4, "~", 62, 0.3)
+	Hub.blob(m, 6.5, 10.0, 2.4, 1.8, "~", 63, 0.3)
+	Hub.blob(m, 22.0, 30.0, 3.0, 2.0, "a", 65, 0.35, "b")
+	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view)
+	Hub.stamp(m, 11, 12, [
+		"aaaabbbbbb",
+		"aaaaabbbbb",
+		"aaaaabbbbb",
+		"aaaabbbbbb",
+		"aaaabbbbbb",
+		"aaabbbbbb~",
+		"saabbbbb~~",
+		"ssabbbb~~~",
+		"sssbbb~~~~",
+		"sssbbb~~~~",
+		"ssssbbb~~~",
+		"sssbbbbb~~",
+	])
+	var o: Array = []
+	var over: Array = []
+	# hand-laid
+	o.append(Hub.obj("bio/volcanic/charred_tree/0", 13.5, 18.0))
+	o.append(Hub.obj("bio/volcanic/charred_tree/1", 18.85, 16.85, true))
+	o.append(Hub.obj("bio/volcanic/vent", 16.3, 17.0))
+	for p in [[524, 509, 0.95], [518, 481, 0.75], [527, 450, 0.5]]:
+		over.append(["bio/volcanic/smoke/%d" % (over.size() % 3), p[0], p[1], p[2]])
+	o.append(Hub.obj("bio/volcanic/sulfur", 17.7, 17.7))
+	o.append(Hub.obj("bio/volcanic/crack/0", 16.0, 20.0))
+	o.append(Hub.obj("bio/volcanic/crack/1", 17.6, 19.05))
+	o.append(Hub.obj("bio/volcanic/obsidian", 16.5, 21.4))
+	o.append(Hub.obj("bio/volcanic/salamander", 14.6, 18.9))
+	o.append(Hub.obj("bio/volcanic/basalt/0", 14.6, 15.4))
+	o.append(Hub.obj("bio/volcanic/basalt/1", 14.4, 21.7))
+	for p in [[12.7, 20.3, false], [13.6, 21.1, true], [12.6, 21.8, false]]:
+		o.append(Hub.obj("bio/volcanic/fire_lily/%d" % (o.size() % 2), p[0], p[1], p[2], true))
+	for p in [[14.1, 19.9], [12.4, 19.2], [13.2, 16.2]]:
+		o.append(Hub.obj("bio/volcanic/tuft/%d" % (o.size() % 2), p[0], p[1], false, true))
+	# the rest of the map
+	Hub.scatter(m, "a", ["bio/volcanic/charred_tree/0", "bio/volcanic/charred_tree/1"], 0.16, 71, o)
+	Hub.scatter(m, "b", ["bio/volcanic/basalt/0", "bio/volcanic/basalt/1", "bio/volcanic/crack/0",
+		"bio/volcanic/crack/1"], 0.12, 72, o)
+	Hub.scatter(m, "s", ["bio/volcanic/fire_lily/0", "bio/volcanic/fire_lily/1", "bio/volcanic/tuft/0",
+		"bio/volcanic/tuft/1"], 0.45, 73, o, true)
+	Hub.scatter(m, ".", ["tree/0", "tree/1", "tree/2"], 0.22, 74, o, true)
+	Hub.scatter(m, ".", ["tuft/0", "tuft/1", "tuft/2", "tuft/3"], 0.4, 75, o, true, Hub.VIEW_2X, 18, 8)
+	Hub.scatter(m, "M", ["bio/volcanic/obsidian", "bio/volcanic/basalt/1"], 0.06, 76, o)
+	for p in [[6.5, 22.5], [21.5, 8.5], [29.5, 15.5], [4.5, 15.5], [12.5, 29.5]]:
+		if Hub.at(m, int(p[0]), int(p[1])) == "~":
+			continue
+		o.append(Hub.obj("bio/volcanic/vent", p[0], p[1]))
+		o.append(Hub.obj("bio/volcanic/sulfur", p[0] + 1.2, p[1] + 0.9))
+		var px := roundi(p[0] * 32.0)
+		var py := roundi(p[1] * 32.0)
+		over.append(["bio/volcanic/smoke/0", px + 2, py - 34, 0.95])
+		over.append(["bio/volcanic/smoke/1", px - 4, py - 61, 0.75])
+		over.append(["bio/volcanic/smoke/2", px + 5, py - 92, 0.5])
+	# obsidian along the lava shores, salamanders basking
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "b" or Hub.VIEW_2X.has_point(Vector2i(x * 32 + 16, y * 32 + 16)):
+				continue
+			var lava := Hub.at(m, x + 1, y) == "~" or Hub.at(m, x - 1, y) == "~" or Hub.at(m, x, y + 1) == "~"
+			if lava and Px.rand01(x, y, 77) < 0.22:
+				o.append(Hub.obj("bio/volcanic/obsidian", x + 0.5, y + 0.8))
+			elif lava and Px.rand01(x, y, 78) < 0.12:
+				o.append(Hub.obj("bio/volcanic/salamander", x + 0.5, y + 0.7, Px.rand01(x, y, 79) < 0.5))
+	_no_flip(o, ["basalt/", "sulfur", "obsidian", "vent", "crack/"])
+	return {"id": "volcanic", "title": "Volcanic fields", "tag": "start planet",
+		"grounds": {
+			"b": ["volcanic_basalt", 2.0, 3.0, 2.0, BASALT[0]],
+			"~": ["volcanic_lava", 0.0, 0.0, 0.0, CRUST[0]],
+			"a": ["volcanic_ash", 3.0, 5.0, 4.0, ASH[0]],
+			"s": ["volcanic_scorch", 4.0, 3.0, 3.0, SCORCH[0]],
+			".": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]],
+			"M": ["volcanic_crag", 9.0, 4.0, 2.0, P.INK],
+		},
+		"water": "~", "shallow": P.FIRE[2], "foam": P.FIRE[3],
+		"mountain": "M", "cliff": "volcanic_cliff", "cliff_top": BASALT[4], "nomirror": ["volcanic_cliff"],
+		"map": Hub.rows(m), "objects": o, "over": over}
+
+# ==================================================================================================
+# Variant ramps (shared machinery, as biomes_wet.gd). Per biome:
+#   ramps(biome) -> {"fixed": [ramp or Color, ...],               colours that never vary
+#                    "foliage": [v0, v1, ...], "ground": [...], "water": [...]}
+#       vN = {"name": String, "<RAMP>": [Color, ...], ...}; every vN has v0's keys with ramps of the same
+#       length (tone i of the base ramp -> tone i of the variant ramp). 3-4 variants per channel.
+#   variant_count(biome, channel), variant_map(biome, {"foliage": i, "ground": i, "water": i}) -> rgb24 ->
+#   Color, recolour(im, map) -> Image, palette(biome) -> rgb24 set of every colour the biome may draw,
+#   owns(biome, name): sprite "bio/<biome>/...", swatch "ground/<biome>_..." or ground layer "<biome>_...".
+# ==================================================================================================
+const BIOMES := ["volcanic", "autumn", "blossom"]
+const CHANNELS := ["foliage", "ground", "water"]
+
+static func ramps(biome: String) -> Dictionary:
+	match biome:
+		"volcanic":
+			return _volcanic_ramps()
+		"autumn":
+			return _autumn_ramps()
+		"blossom":
+			return _blossom_ramps()
+	return {}
+
+static func variant_count(biome: String, channel: String) -> int:
+	return (ramps(biome).get(channel, []) as Array).size()
+
+static func variant_name(biome: String, channel: String, v: int) -> String:
+	var vs: Array = ramps(biome).get(channel, [])
+	return String(vs[v].get("name", str(v))) if v >= 0 and v < vs.size() else "?"
+
+## The rgb bytes Image.set_pixel actually stores for c (it truncates; Color.r8 rounds,
+## so r8 misses colours like P.SHADOW whose channels are not whole bytes).
+static func rgb24(c: Color) -> int:
+	var im := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	im.set_pixel(0, 0, Color(c.r, c.g, c.b, 1.0))
+	var d := im.get_data()
+	return (d[0] << 16) | (d[1] << 8) | d[2]
+
+## rgb24 -> Color for one palette slot (channels left out or 0 keep the sample look).
+static func variant_map(biome: String, pal: Dictionary) -> Dictionary:
+	var out := {}
+	var r := ramps(biome)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		var v: int = pal.get(ch, 0)
+		if v <= 0 or v >= vs.size():
+			continue
+		var base: Dictionary = vs[0]
+		var alt: Dictionary = vs[v]
+		for k: String in base:
+			if k == "name" or not alt.has(k):
+				continue
+			var a: Array = base[k]
+			var b: Array = alt[k]
+			for i in mini(a.size(), b.size()):
+				out[rgb24(a[i])] = b[i]
+	return out
+
+## A recoloured copy (alpha kept; colours not in the map kept).
+static func recolour(im: Image, map: Dictionary) -> Image:
+	var c := im.duplicate() as Image
+	if map.is_empty():
+		return c
+	if c.get_format() != Image.FORMAT_RGBA8:
+		c.convert(Image.FORMAT_RGBA8)
+	var to := {}
+	for k: int in map:
+		to[k] = rgb24(map[k])
+	var d := c.get_data()
+	for i in range(0, d.size(), 4):
+		if d[i + 3] == 0:
+			continue
+		var k := (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
+		if to.has(k):
+			var t: int = to[k]
+			d[i] = (t >> 16) & 0xff
+			d[i + 1] = (t >> 8) & 0xff
+			d[i + 2] = t & 0xff
+	return Image.create_from_data(c.get_width(), c.get_height(), false, Image.FORMAT_RGBA8, d)
+
+## Every colour (rgb24 -> true) the biome's sprites and grounds may contain, at variant 0.
+static func palette(biome: String) -> Dictionary:
+	var all: Array = [P.INK, P.INK_SOFT, P.WHITE, P.SHADOW]
+	var r := ramps(biome)
+	for e in r.get("fixed", []):
+		if e is Color:
+			all.append(e)
+		else:
+			all.append_array(e)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		if vs.is_empty():
+			continue
+		for k: String in vs[0]:
+			if k != "name":
+				all.append_array(vs[0][k])
+	var out := {}
+	for c: Color in all:
+		out[rgb24(c)] = true
+	return out
+
+static func owns(biome: String, name: String) -> bool:
+	return name.begins_with("bio/%s/" % biome) or name.begins_with("ground/%s_" % biome) or name.begins_with(biome + "_")
+
+# ==================================================================================================
+# BIOMES_CONTRACT.md section 8 art-recipe interface: grounds(b), variants(b), build_variant(s, seed, b,
+# pal). Biome ids and kinds are Biomes' (sim/biomes/biomes.gd), literals here as in biomes_wet.gd
+# (Biomes.VOLCANIC 8, AUTUMN 11, BLOSSOM 13; Biomes.Kind 0-7).
+# ==================================================================================================
+const IDS := {8: "volcanic", 11: "autumn", 13: "blossom"}
+enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
+
+## Biomes.key(b) for the mild ids ("" for any other id).
+static func key(b: int) -> String:
+	return IDS.get(b, "")
+
+## Biomes.Kind -> [ground layer, priority, spread, wobble, edge Color] (terrain_material look() row) for
+## the kinds this biome restyles; a missing kind uses slot 0's look.
+static func grounds(b: int) -> Dictionary:
+	match key(b):
+		"volcanic":
+			return _volcanic_grounds()
+		"autumn":
+			return _autumn_grounds()
+		"blossom":
+			return _blossom_grounds()
+	return {}
+
+## {"foliage": n, "ground": n, "water": n}: curated ramps per channel (variant 0 = the sample look).
+static func variants(b: int) -> Dictionary:
+	var k := key(b)
+	var out := {}
+	for ch: String in CHANNELS:
+		out[ch] = variant_count(k, ch) if k != "" else 0
+	return out
+
+## The 6-bit palette slot value (contract section 10: foliage bits 0-1, ground 2-3, water 4-5).
+static func pal_dict(pal: int) -> Dictionary:
+	return {"foliage": pal & 3, "ground": (pal >> 2) & 3, "water": (pal >> 4) & 3}
+
+## Adds biome b's grounds, sprites and animations to s under their build() names, recoloured to palette
+## slot value `pal` (pal 0 = build()'s pixels exactly; an index past a channel's count keeps variant 0).
+static func build_variant(s, seed: int, b: int, pal: int) -> void:
+	var k := key(b)
+	if k == "":
+		return
+	var t = ArtSet.new()
+	build(t, seed)
+	var map := variant_map(k, pal_dict(pal))
+	for i in t.ground_names.size():
+		if owns(k, t.ground_names[i]):
+			s.add_ground(t.ground_names[i], recolour(t.ground_images[i], map))
+	for n: String in t.anims:
+		if owns(k, n):
+			var a: Dictionary = t.anims[n]
+			var fr: Array = []
+			for f: String in a["frames"]:
+				fr.append(recolour(t.images[f], map))
+			s.add_anim(n, fr, a["fps"], a["loop"], t.origins[a["frames"][0]])
+	for n: String in t.images:
+		if owns(k, n) and not n.contains("#") and not n.begins_with("ground/"):
+			s.add(n, recolour(t.images[n], map), t.origins[n])
+
+# --- Shared production helpers (lane lead) ---------------------------------------------------------
+
+## Adds a {"img", "origin"} sprite, plus "<name>.shadow" when t has "sh": [rx, ry, dx, dy].
+static func _add(s, name: String, t: Dictionary) -> void:
+	s.add(name, t["img"], t["origin"])
+	if t.has("sh"):
+		var a: Array = t["sh"]
+		var sh := Plants._shadow_sprite(a[0], a[1], a[2], a[3])
+		s.add(name + ".shadow", sh["img"], sh["origin"])
+
+## "3b2226 6a3a2c ..." -> [Color, ...] (variant ramps written compactly).
+static func _hex(s: String) -> Array:
+	var out: Array = []
+	for h in s.split(" "):
+		out.append(Color("#" + h))
+	return out
+
+# ==================================================================================================
+# VOLCANIC PRODUCTION (sub-lane volcanic: edit only between this banner and "end of VOLCANIC", plus
+# _volcanic() above; never the sample functions or _build_volcanic_sample, whose pixels are locked).
+# Helpers and consts here start with _vo_ / VO_ so the three regions never collide.
+# ==================================================================================================
+
+## Production volcanic art added on top of the locked sample (seed offsets 300-399).
+static func _build_volcanic(_s, _seed: int) -> void:
+	pass
+
+static func _volcanic_ramps() -> Dictionary:
+	return {}
+
+static func _volcanic_grounds() -> Dictionary:
+	return {}
+
+# ---------------------------------------------------------------------------------- end of VOLCANIC
+
+
+# ==================================================================================================
+# AUTUMN PRODUCTION (sub-lane autumn: edit only between this banner and "end of AUTUMN").
+# Helpers and consts here start with _au_ / AU_ so the three regions never collide.
+# ==================================================================================================
+
+## Autumn woods (seed offsets 400-599).
+static func _build_autumn(_s, _seed: int) -> void:
+	pass
+
+static func _autumn_ramps() -> Dictionary:
+	return {}
+
+static func _autumn_grounds() -> Dictionary:
+	return {}
+
+## The autumn panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
+static func _autumn() -> Dictionary:
+	return {}
+
+# ------------------------------------------------------------------------------------ end of AUTUMN
+
+
+# ==================================================================================================
+# BLOSSOM PRODUCTION (sub-lane blossom: edit only between this banner and "end of BLOSSOM").
+# Helpers and consts here start with _bl_ / BL_ so the three regions never collide.
+# ==================================================================================================
+
+## Blossom highland (seed offsets 600-799).
+static func _build_blossom(_s, _seed: int) -> void:
+	pass
+
+static func _blossom_ramps() -> Dictionary:
+	return {}
+
+static func _blossom_grounds() -> Dictionary:
+	return {}
+
+## The blossom panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
+static func _blossom() -> Dictionary:
+	return {}
+
+# ----------------------------------------------------------------------------------- end of BLOSSOM
