@@ -115,7 +115,7 @@ static var reach_verify := false  # perf5 (tests/bench): every answer the memo k
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
                                   # after a change, misses (no entry), verify mismatches, gather entries patched]
 static var prof_on := false       # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step):
-static var prof2 := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])   # TEMP cit-perf probe
+static var prof2 := PackedInt64Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])   # TEMP cit-perf probe
 static var prof := PackedInt64Array([0, 0, 0, 0])   # [1 s block before _tick_s3, _tick_s3, agents, whole step]
 
 static var _ring_cache: Array = []
@@ -1368,21 +1368,11 @@ static func _agent_tile(a: Dictionary) -> Vector2i:
 
 func _think(a: Dictionary) -> void:
 	if a.carry >= 0:
-		var k0 := Time.get_ticks_usec() if prof_on else 0
 		_think_carrying(a)
-		if prof_on: prof2[5] += Time.get_ticks_usec() - k0
-		if prof_on: prof2[12] += 1
 		return
-	var h0 := Time.get_ticks_usec() if prof_on else 0
-	if families != null and families.think_child(self, a): 
-		if prof_on: prof2[10] += Time.get_ticks_usec() - h0
-		return   # lane families: children play near home, no work or orders
-	if prof_on: prof2[10] += Time.get_ticks_usec() - h0
-	var o0 := Time.get_ticks_usec() if prof_on else 0
+	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
-		if prof_on: prof2[11] += Time.get_ticks_usec() - o0
 		return
-	if prof_on: prof2[11] += Time.get_ticks_usec() - o0
 	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
 		return
 	if a.b != 0:
