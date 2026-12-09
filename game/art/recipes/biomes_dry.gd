@@ -969,12 +969,12 @@ static func _sv_hyena_frame(sd: int, q: Dictionary) -> Image:
 	Ch._layer_on(im, L)
 	_sv_hy_leg(im, 10, 18, true, legs[2][0], SV_HY_FOOT - by - legs[2][1])
 	_sv_hy_leg(im, 22, 17, true, legs[3][0], SV_HY_FOOT - by - legs[3][1])
-	# round ears standing clear of the crest (far ear dark, near ear sunlit with a dark inner)
+	# round ears standing clear of the crest (far ear dark, near ear mid-tone with a dark inner)
 	L = Px.img(SV_HY_W, SV_HY_H)
 	Px.ellipse(L, 28.0, hy - 5.0 - ear, 1.5, 1.9, HYENA[1])
 	Ch._layer_on(im, L)
 	L = Px.img(SV_HY_W, SV_HY_H)
-	Px.ellipse(L, 30.2, hy - 5.2 - ear, 1.7, 2.1, HYENA[3])
+	Px.ellipse(L, 30.2, hy - 5.2 - ear, 1.7, 2.1, HYENA[2])
 	Px.put(L, 30, roundi(hy - 5.2 - ear), HYENA_SPOT[1])
 	Px.put(L, 30, roundi(hy - 4.2 - ear), HYENA_SPOT[1])
 	Ch._layer_on(im, L)
@@ -987,6 +987,10 @@ static func _sv_hyena_frame(sd: int, q: Dictionary) -> Image:
 		Px.rect(L, 30, roundi(hy) - 1, 2, 1, HYENA_SPOT[0])
 	else:
 		Px.put(L, 30, roundi(hy) - 1, P.INK)
+	# heavy dark brow running into the muzzle: the low, hard predator stare
+	Px.put(L, 29, roundi(hy) - 2, HYENA_SPOT[1])
+	Px.put(L, 30, roundi(hy) - 2, HYENA_SPOT[1])
+	Px.put(L, 31, roundi(hy) - 1, HYENA_SPOT[1])
 	Ch._layer_on(im, L)
 	if by != 0:
 		im = _bob(im, by)
