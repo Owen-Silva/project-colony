@@ -91,6 +91,8 @@ var _ready := {}              # id -> [start tile key, task, path]: a finished s
 ## market) orders apply to government workers only: the econ lane wires that rule here (apply() and the
 ## selection layer both call it). `colony` is passed so the rule can read buildings / jobs.
 static func can_order(colonist: Dictionary, colony = null) -> bool:
+	if colony != null and colony.get("cit") != null and int(colonist.get("gov", 0)) != 1:
+		return false             # citizens (lane cit1): orders reach the works crew only; families can be encouraged
 	return not colonist.is_empty() and can_work(colonist, colony)
 
 ## Lane command (for lane families: children who can't work): false for someone the colony's families say
@@ -589,6 +591,8 @@ func free_pick(c, a: Dictionary, min_prio: int = 0, haul_d: int = -1) -> bool:
 	var id := int(a.id)
 	if by_agent.has(id) or free.has(id) or not can_work(a, c):
 		return false
+	if c.cit != null and int(a.get("gov", 0)) != 1:
+		return false             # citizens (lane cit1): work areas are crew areas
 	for aid in _open:
 		var ar = areas.get(aid)
 		if ar == null:

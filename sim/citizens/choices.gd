@@ -1,0 +1,583 @@
+extends RefCounted
+## Self-running citizens: the household review (plan 1.3 needs and values, 1.4 work and build choices).
+##
+## review(c, hid, tick) takes a snapshot of one household (members, own buildings, open project), recomputes its six
+## need satisfactions, values every good for it (integer value points per unit), then:
+##   1. work: each working member (ascending id) picks the option worth the most a work-day: an own building, gathering
+##      by hand (commons), building its own project, or the works crew. Values are MARGINAL: a person's own food output
+##      is left out while their options are scored, so a family keeps exactly as many on food as it needs. A person
+##      changes job only for SWITCH_BP more value (no flapping); ties keep the lower option index.
+##   2. build: with no open project, the household picks one: a home first when it has none (roofs before the first
+##      night), else the best of home upgrade / food building / raw building / workshop by
+##      gain_day * PAYBACK_DAYS - cost_vp; no non-food project while food is under FOOD_FIRST_BP. A started project
+##      goes to the planner for a site, and the work pass runs again so hands move to it at once.
+## Every change writes one reason line (households.note). `c` is the facade (citizens.gd); this file never touches
+## the colony except through c.host. Integer only.
+
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+
+const RES := DC.RES
+const BP := DC.BP
+const FOOD := Defs.Res.FOOD
+
+var v := PackedInt64Array()       # value per unit to the household under review (vp)
+var lack := PackedInt64Array()    # goods its project (open, or being chosen) still lacks
+var need_r := PackedInt64Array()  # the project's whole remaining need per good (lack = need_r - held, floored at 0)
+var _c = null                     # the facade, during a review
+# snapshot of the household under review
+var hid := 0
+var workers := PackedInt32Array()     # members who work (adults, elders), ascending
+var wls := PackedInt32Array()         # their life stage
+var wjob := PackedInt32Array()        # their job (DC.Job) and target
+var wjt := PackedInt32Array()
+var n_members := 0
+var eat_half := 0
+var need_day := 0                     # meals a day
+var need_2d := 0                      # meals for FOOD_DAYS_FULL days
+var held_meals := 0
+var prod_day := 0                     # food a day from its members' current jobs
+var home_bid := 0
+var beds := 0
+var home_level := 0
+var home_pos := Vector2i.ZERO
+var own_ids := PackedInt32Array()
+var own_kind := PackedStringArray()
+var own_done := PackedByteArray()
+var own_workers := PackedInt32Array()
+var own_cap := PackedInt32Array()
+var levy := 0
+var wpct := 100
+var site := 0
+var site_on_hand := false
+var site_left := 0
+var project_gain := 0
+var stage := 1
+# best option bookkeeping during one person's choice
+var _bj := 0
+var _bjt := 0
+var _bv := -1
+var _bname := ""
+var _sv := -1
+var _sname := ""
+var _cv := -1
+
+func _init() -> void:
+	v.resize(RES)
+	lack.resize(RES)
+	need_r.resize(RES)
+
+## One household review. Returns the number of decisions made (job changes + a project started).
+func review(c, h: int, tick: int) -> int:
+	_c = c
+	_snapshot(h)
+	_needs(-1)
+	_values()
+	var made := _work_pass(tick)
+	if c.hh.plan_state[h] == DC.Plan.NONE and _choose_project(tick):
+		made += 1
+		_snapshot(h)
+		_needs(-1)
+		_values()
+		made += _work_pass(tick)
+	_c = null
+	return made
+
+## Values only (market day offers and wants use the same numbers as the review).
+func value_snapshot(c, h: int) -> void:
+	_c = c
+	_snapshot(h)
+	_needs(-1)
+	_values()
+	_c = null
+
+# --- Snapshot ---------------------------------------------------------------------------------------------------
+
+func _snapshot(h: int) -> void:
+	hid = h
+	var host = _c.host
+	var hh = _c.hh
+	workers.resize(0)
+	wls.resize(0)
+	wjob.resize(0)
+	wjt.resize(0)
+	var mem: PackedInt32Array = hh.members[h]
+	n_members = mem.size()
+	eat_half = 0
+	var hungry := 0
+	for aid in mem:
+		var a: Dictionary = host.cit_agent(aid)
+		var ls: int = int(a.get("ls", 0))
+		if int(a.get("hunger", 0)) > 0:
+			hungry += 1
+		eat_half += int(DC.EAT_HALF[clampi(ls, 0, 2)])
+		if ls != 1:
+			workers.append(aid)
+			wls.append(ls)
+			wjob.append(int(a.get("job", 0)))
+			wjt.append(int(a.get("jt", 0)))
+	hh.hungry[h] = hungry
+	need_day = eat_half * DC.MEALS_PER_DAY / 2
+	need_2d = need_day * DC.FOOD_DAYS_FULL
+	held_meals = 0
+	for r in Defs.FOOD_EAT_ORDER:
+		held_meals += hh.claim(h, r) * int(Defs.MEAL_VALUE[r])
+	levy = _c.gov.levy_bp()
+	wpct = _c.gov.work_pct()
+	stage = int(host.cit_stage())
+	own_ids.resize(0)
+	own_kind.resize(0)
+	own_done.resize(0)
+	own_workers.resize(0)
+	own_cap.resize(0)
+	home_bid = hh.home[h]
+	beds = 0
+	home_level = 0
+	home_pos = host.cit_center()
+	for bid in _c.owned(h):
+		var b: Dictionary = host.cit_building(bid)
+		if b.is_empty():
+			continue
+		var kind: String = str(b.get("kind", ""))
+		own_ids.append(bid)
+		own_kind.append(kind)
+		own_done.append(1 if bool(b.get("done", false)) else 0)
+		own_workers.append(int(b.get("workers", 0)))
+		own_cap.append(int(b.get("cap", 0)))
+		if bid == home_bid:
+			beds = int(b.get("beds", 0))
+			home_level = int(DC.HOME_LEVEL.get(kind, 0))
+			home_pos = Vector2i(int(b.get("x", 0)), int(b.get("y", 0)))
+	lack.fill(0)
+	need_r.fill(0)
+	site = 0
+	site_on_hand = false
+	site_left = 0
+	var st: int = hh.plan_state[h]
+	if st == DC.Plan.SUPPLYING or st == DC.Plan.BUILDING:
+		site = hh.plan_site[h]
+		var sb: Dictionary = host.cit_building(site)
+		if not sb.is_empty():
+			site_left = int(sb.get("left", 0))
+			var nr: Array = sb.get("need_res", [])
+			site_on_hand = true
+			for r in mini(nr.size(), RES):
+				need_r[r] = int(nr[r])
+				var miss: int = int(nr[r]) - hh.claim(h, r)
+				if miss > 0:
+					lack[r] = miss
+					site_on_hand = false
+	elif st == DC.Plan.SITING:
+		_cost_lack(hh.plan_kind[h])
+
+## lack[r] = what the household still needs of a kind's cost.
+func _cost_lack(kind: String) -> void:
+	lack.fill(0)
+	need_r.fill(0)
+	if not Defs.has_kind(kind):
+		return
+	var cost: Array = Defs.bdef(kind)["cost"]
+	for r in mini(cost.size(), RES):
+		need_r[r] = int(cost[r])
+		var miss: int = int(cost[r]) - _c.hh.claim(hid, r)
+		if miss > 0:
+			lack[r] = miss
+
+func _holds_cost(kind: String) -> bool:
+	var cost: Array = Defs.bdef(kind)["cost"]
+	for r in mini(cost.size(), RES):
+		if _c.hh.claim(hid, r) < int(cost[r]):
+			return false
+	return true
+
+# --- Needs and values (plan 1.3) --------------------------------------------------------------------------------
+
+func need_mult(k: int) -> int:
+	return BP + int(DC.MULT_BP[k]) * (BP - _c.hh.get_sat(hid, k)) / BP
+
+## Recompute the six satisfactions; `skip` = a worker index whose own food output is left out (marginal value).
+func _needs(skip: int) -> void:
+	var hh = _c.hh
+	_food_sat(skip)
+	var shelter := DC.SAT_ROUGH
+	var fire: bool = _c.has_campfire()
+	if home_bid > 0:
+		shelter = BP if beds >= n_members else BP * beds / maxi(1, n_members)
+	elif fire:
+		shelter = DC.SAT_CAMPFIRE
+	hh.set_sat(hid, DC.Tier.SHELTER, shelter)
+	hh.set_sat(hid, DC.Tier.WARMTH, BP if home_bid > 0 or fire else 0)
+	var tools := BP
+	if stage >= 3 and workers.size() > 0:
+		tools = mini(BP, hh.claim(hid, Defs.Res.PARTS) * BP / workers.size())
+	hh.set_sat(hid, DC.Tier.TOOLS, tools)
+	var kinds := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		if hh.claim(hid, r) > 0:
+			kinds += 1
+	var comfort: int = home_level * DC.HOME_COMFORT_BP + (2000 if hh.claim(hid, Defs.Res.CLOTH) > 0 else 0) \
+		+ (1500 if kinds >= 2 else 0)
+	hh.set_sat(hid, DC.Tier.COMFORT, comfort)
+	hh.set_sat(hid, DC.Tier.WANTS, BP)
+
+## Tier 1 alone: the only tier a member's own job moves, so the per-person pass recomputes just this (CPU: the
+## other five tiers and the non-food values cannot change while one household's jobs are being chosen).
+func _food_sat(skip: int) -> void:
+	prod_day = _food_prod(skip)
+	var food := BP
+	if need_2d > 0:
+		food = mini(BP, (held_meals + prod_day * DC.FOOD_DAYS_FULL) * BP / need_2d)
+	_c.hh.set_sat(hid, DC.Tier.FOOD, food)
+
+func _values() -> void:
+	var m_food := _food_mult()
+	for r in RES:
+		v[r] = _value_of(r, m_food)
+	# TUNING (cit0, shadow run): a good the open project still lacks is worth at least the project's payback spread
+	# over the units still missing (the same sum the build option uses: gain_day x PAYBACK_DAYS). With the flat x2
+	# alone, a family 1 log short of its forager valued that log at 40 vp while food (70 % covered) beat it, so it
+	# never fetched the log and its project held a colony-wide slot for the whole hour.
+	var pk: String = _c.hh.plan_kind[hid]
+	if pk == "":
+		return
+	var tl := 0
+	for r in RES:
+		tl += lack[r]
+	if tl <= 0:
+		return
+	var pu: int = maxi(_gain_day(pk), DC.cost_vp(pk) / DC.PAYBACK_DAYS + 1) * DC.PAYBACK_DAYS / tl
+	for r in RES:
+		if lack[r] > 0 and int(DC.GOOD_TIER[r]) != DC.Tier.FOOD:
+			v[r] = maxi(v[r], pu)
+
+## Per person in the work pass: only the food-tier goods change value with whose output is left out.
+func _values_food() -> void:
+	var m_food := _food_mult()
+	for r in Defs.FOOD_EAT_ORDER:
+		v[r] = _value_of(r, m_food)
+
+## Food's multiplier: steep while tier 1 is short; surplus (what it fetches at market) once covered; nothing once
+## the family holds FOOD_DAYS_FULL days of meals in hand. TUNING (cit0, from the stub's numbers before any run):
+## with spare goods always worth 30 %, a covered family gathers food, logs and stone for ever (any positive value
+## beats resting); the depots fill, ALL output pauses (food included) and logs that nobody eats can fill the store
+## until the town starves. Nobody works for goods it can neither eat, use nor sell, so past the keep it rests.
+func _food_mult() -> int:
+	if _c.hh.get_sat(hid, DC.Tier.FOOD) < BP:
+		return need_mult(DC.Tier.FOOD)
+	if held_meals >= need_2d:
+		return 0
+	return DC.SURPLUS_BP
+
+func _value_of(r: int, m_food: int) -> int:
+	var tier: int = DC.GOOD_TIER[r]
+	var m := DC.SURPLUS_BP
+	if tier == DC.Tier.FOOD:
+		m = m_food
+	elif lack[r] > 0:
+		m = maxi(need_mult(tier if tier >= 0 else DC.Tier.SHELTER), BP) * DC.PROJECT_BONUS_BP / BP
+	elif _c.hh.claim(hid, r) >= DC.SURPLUS_KEEP or _c.short_days[r] <= 0:
+		# TUNING (cit0): spare goods past a market day's worth are worth nothing (see _food_mult); and (shadow run) a
+		# spare good fetches its 30 % only while the market wants it (short at the last market day): unwanted stone
+		# and logs gathered "to sell" filled the crate, and a full crate pauses all output, food included.
+		m = 0
+	var sb: int = _c.short_bp[r]
+	if sb > 0:
+		m = m * mini(DC.SHORT_CAP_BP, BP + sb) / BP
+	return int(DC.BASE_VP[r]) * m / BP
+
+## Food a day from the members' current jobs (own food buildings, food by hand, crew pay in meals). TUNING (cit0):
+## what they make counts net of the levy (the public's share is not theirs to eat); counted gross, a family's food
+## looked covered while it ate 15 % more than it kept, so its buffer sat at zero and every night ran on rations.
+func _food_prod(skip: int) -> int:
+	var made := 0
+	var paid := 0
+	for i in workers.size():
+		if i == skip:
+			continue
+		var job: int = wjob[i]
+		if job == DC.Job.CREW:
+			paid += _c.gov.crew_pay
+		elif _job_out(job, wjt[i]) == FOOD:
+			made += _job_units(job, wjt[i], wls[i])
+	return made * (BP - levy) / BP + paid
+
+func _pct(ls: int) -> int:
+	return (DC.ELDER_WORK_PCT if ls == 2 else 100) * wpct / 100
+
+func _own_index(bid: int) -> int:
+	return own_ids.find(bid)
+
+## The good a job produces (-1 none) and how many a day for a person of life stage ls.
+func _job_out(job: int, jt: int) -> int:
+	if job == DC.Job.COMMONS:
+		return jt
+	if job == DC.Job.BUILDING:
+		var j := _own_index(jt)
+		if j >= 0 and DC.UNITS_DAY.has(own_kind[j]):
+			return int(DC.UNITS_DAY[own_kind[j]][0])
+	return -1
+
+func _job_units(job: int, jt: int, ls: int) -> int:
+	if job == DC.Job.COMMONS:
+		for k in DC.COMMONS.size():
+			if int(DC.COMMONS[k][0]) == jt:
+				return int(DC.UNITS_DAY[str(DC.COMMONS[k][1])][1]) * DC.COMMONS_PCT / 100 * _pct(ls) / 100
+		return 0
+	if job == DC.Job.BUILDING:
+		var j := _own_index(jt)
+		if j >= 0 and own_done[j] == 1 and DC.UNITS_DAY.has(own_kind[j]):
+			return int(DC.UNITS_DAY[own_kind[j]][1]) * _pct(ls) / 100
+	return 0
+
+# --- Work (plan 1.4) --------------------------------------------------------------------------------------------
+
+func _work_pass(tick: int) -> int:
+	var made := 0
+	var builders := 0
+	for i in workers.size():
+		if wjob[i] == DC.Job.SITE and site > 0 and wjt[i] == site:
+			builders += 1
+	project_gain = 0
+	if site > 0:
+		project_gain = maxi(_gain_day(_c.hh.plan_kind[hid]), DC.cost_vp(_c.hh.plan_kind[hid]) / DC.PAYBACK_DAYS + 1)
+	for i in workers.size():
+		var aid: int = workers[i]
+		var ls: int = wls[i]
+		var cur_job: int = wjob[i]
+		var cur_jt: int = wjt[i]
+		_food_sat(i)
+		_values_food()
+		_bj = DC.Job.NONE
+		_bjt = 0
+		_bv = 0
+		_bname = "rest"
+		_sv = 0
+		_sname = "rest"
+		_cv = 0 if cur_job == DC.Job.NONE else -1
+		for j in own_ids.size():
+			var kind: String = own_kind[j]
+			if own_done[j] == 0 or not DC.UNITS_DAY.has(kind):
+				continue
+			var mine: bool = cur_job == DC.Job.BUILDING and cur_jt == own_ids[j]
+			if not mine and own_workers[j] >= own_cap[j]:
+				continue
+			_consider(DC.Job.BUILDING, own_ids[j], _bld_value(kind, ls), "work their %s" % kind, cur_job, cur_jt)
+		for k in DC.COMMONS.size():
+			var r: int = int(DC.COMMONS[k][0])
+			_consider(DC.Job.COMMONS, r, _commons_value(k, ls), "gather %s by hand" % Defs.RES_NAMES[r], cur_job, cur_jt)
+		if site > 0 and site_on_hand and site_left > 0:
+			var mine2: bool = cur_job == DC.Job.SITE and cur_jt == site
+			if mine2 or builders < DC.MAX_BUILDERS:
+				var sv: int = project_gain * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
+				_consider(DC.Job.SITE, site, sv, "build their %s" % _c.hh.plan_kind[hid], cur_job, cur_jt)
+		if cur_job == DC.Job.CREW or _c.crew_open():
+			_consider(DC.Job.CREW, 0, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, "join the works crew", cur_job, cur_jt)
+		var same: bool = _bj == cur_job and _bjt == cur_jt
+		var go := false
+		if not same:
+			if _cv < 0 or cur_job == DC.Job.NONE:
+				go = _bj != DC.Job.NONE or cur_job != DC.Job.NONE
+			elif _cv == 0:
+				go = true     # its job is worth nothing to the family now: take the best, or rest (no friction)
+			else:
+				go = _bv * BP > _cv * (BP + DC.SWITCH_BP)
+		if go:
+			_c.set_job(aid, _bj, _bjt)
+			if cur_job == DC.Job.BUILDING:
+				var oj := _own_index(cur_jt)
+				if oj >= 0:
+					own_workers[oj] -= 1
+			if _bj == DC.Job.BUILDING:
+				var nj := _own_index(_bjt)
+				if nj >= 0:
+					own_workers[nj] += 1
+			if cur_job == DC.Job.SITE:
+				builders -= 1
+			if _bj == DC.Job.SITE:
+				builders += 1
+			wjob[i] = _bj
+			wjt[i] = _bjt
+			made += 1
+			var who := "elder" if ls == 2 else "adult"
+			if _bj == DC.Job.NONE:
+				_c.note(hid, "%s #%d rests: needs met, and nothing they could make is short at market. Food %d%% covered." % [
+					who, aid, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+			else:
+				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
+					aid, _bname, _bv, _sname, _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+	_needs(-1)
+	_values()
+	return made
+
+func _consider(job: int, jt: int, val: int, name: String, cur_job: int, cur_jt: int) -> void:
+	if job == cur_job and jt == cur_jt:
+		_cv = val
+	if val > _bv:
+		if _bj != DC.Job.NONE or _bv > 0:
+			_sv = _bv
+			_sname = _bname
+		_bj = job
+		_bjt = jt
+		_bv = val
+		_bname = name
+	elif val > _sv:
+		_sv = val
+		_sname = name
+
+func _bld_value(kind: String, ls: int) -> int:
+	var u: Array = DC.UNITS_DAY[kind]
+	var out: int = int(u[0])
+	var units: int = int(u[1]) * _pct(ls) / 100
+	var val: int = units * v[out] * (BP - levy) / BP
+	var inr: int = int(u[2])
+	if inr >= 0:
+		var inn: int = int(u[3]) * _pct(ls) / 100
+		var have: int = _c.hh.claim(hid, inr)
+		if have <= 0 or inn <= 0:
+			return 0
+		if have < inn:
+			val = val * have / inn
+			inn = have
+		val -= inn * v[inr]
+	return maxi(0, val)
+
+func _commons_value(k: int, ls: int) -> int:
+	var r: int = int(DC.COMMONS[k][0])
+	var units: int = int(DC.UNITS_DAY[str(DC.COMMONS[k][1])][1]) * DC.COMMONS_PCT / 100 * _pct(ls) / 100
+	return units * v[r] * (BP - levy) / BP
+
+# --- Build (plan 1.4) -------------------------------------------------------------------------------------------
+
+## What a finished `kind` adds a day for this household (vp).
+func _gain_day(kind: String) -> int:
+	if DC.is_home(kind):
+		var nb: int = int(Defs.bdef(kind).get("beds", 0))
+		var lvl: int = int(DC.HOME_LEVEL.get(kind, 0))
+		var g := 0
+		if home_bid == 0:
+			g = n_members * (int(DC.NEED_VP_DAY[DC.Tier.SHELTER]) * (BP - _c.hh.get_sat(hid, DC.Tier.SHELTER))
+				+ int(DC.NEED_VP_DAY[DC.Tier.WARMTH]) * (BP - _c.hh.get_sat(hid, DC.Tier.WARMTH))) / BP
+		else:
+			g = maxi(0, mini(nb, n_members) - mini(beds, n_members)) * int(DC.NEED_VP_DAY[DC.Tier.SHELTER])
+		g += n_members * int(DC.NEED_VP_DAY[DC.Tier.COMFORT]) * maxi(0, lvl - home_level) * DC.HOME_COMFORT_BP / BP
+		return g
+	if not DC.UNITS_DAY.has(kind):
+		return 0
+	var u: Array = DC.UNITS_DAY[kind]
+	var out: int = int(u[0])
+	var hands: int = mini(2, workers.size())
+	if DC.FOOD_KINDS.has(kind):
+		var commons: int = int(DC.UNITS_DAY["forager"][1]) * DC.COMMONS_PCT / 100
+		var food_v: int = int(DC.BASE_VP[FOOD]) * need_mult(DC.Tier.FOOD) / BP
+		return maxi(0, int(u[1]) - commons) * hands * food_v
+	var vpu: int = int(DC.BASE_VP[out]) * (BP + _c.short_bp[out]) / BP
+	var g2: int = int(u[1]) * vpu
+	var inr: int = int(u[2])
+	if inr >= 0:
+		g2 -= int(u[3]) * int(DC.BASE_VP[inr])
+	elif DC.RAW_KINDS.has(kind):
+		g2 -= int(u[1]) * DC.COMMONS_PCT / 100 * vpu   # better than gathering it by hand
+	return maxi(0, g2) * mini(1, hands)
+
+func _failed(kind: String, tick: int) -> bool:
+	return _c.hh.fail_kind[hid] == kind and tick < _c.hh.fail_until[hid]
+
+func _owns(kind: String) -> bool:
+	return own_kind.has(kind)
+
+func _unlocked(kind: String) -> bool:
+	return stage >= int(DC.KIND_STAGE.get(kind, 99))
+
+## Pick and start at most one project. True if one started.
+func _choose_project(tick: int) -> bool:
+	var hh = _c.hh
+	var limit: int = (hh.count() + DC.PROJECTS_DIV - 1) / DC.PROJECTS_DIV
+	# TUNING (cit0, shadow run): a homeless family's first home is exempt from the colony-wide limit and does not count
+	# toward it (citizens.active_projects); plan 1.4 "roofs before the first night". Counted, the two granted families
+	# finished their shelters in seconds, took both slots for foragers and four families stayed homeless all hour.
+	var limit_hit: bool = _c.active_projects() >= limit
+	if limit_hit and home_bid != 0:
+		return false
+	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
+	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
+	var best := ""
+	var best_score := 0
+	var why := ""
+	# 1. Home: first when it has none (roofs before the first night), an upgrade when beds are short.
+	if home_bid == 0 or beds < n_members:
+		if not food_ok:
+			_c.note_once(hid, "home waits: food only %d%% covered (food first)" % (food_sat / 100))
+		else:
+			for kind in DC.HOME_KINDS:
+				if not _unlocked(kind) or _failed(kind, tick):
+					continue
+				var nb: int = int(Defs.bdef(kind).get("beds", 0))
+				if home_bid > 0 and nb <= beds:
+					continue
+				if kind != "shelter" and not _holds_cost(kind):
+					continue
+				var score: int = _gain_day(kind) * DC.PAYBACK_DAYS - DC.cost_vp(kind)
+				if score > best_score:
+					best = kind
+					best_score = score
+					if home_bid == 0:
+						why = "no home of its own (%d people)" % n_members
+					else:
+						why = "%d people, %d beds" % [n_members, beds]
+			if home_bid == 0 and best != "":
+				return _start(best, why, tick)
+	if limit_hit:
+		return false
+	# 2. Food: its own food buildings make less than it eats.
+	var own_food := 0
+	var food_site := false
+	for j in own_ids.size():
+		if DC.FOOD_KINDS.has(own_kind[j]):
+			if own_done[j] == 1:
+				own_food += int(DC.UNITS_DAY[own_kind[j]][1]) * mini(own_cap[j], workers.size())
+			else:
+				food_site = true
+	if own_food < need_day and not food_site:
+		var fk := "farm"
+		if _c.kind_count("forager") < DC.FORAGERS_MAX and not _failed("forager", tick):
+			fk = "forager"
+		if _failed(fk, tick):
+			fk = "" if fk == "farm" else "farm"
+		if fk != "" and not _failed(fk, tick) and _unlocked(fk):
+			var fs: int = _gain_day(fk) * DC.PAYBACK_DAYS - DC.cost_vp(fk)
+			if fs > best_score:
+				best = fk
+				best_score = fs
+				why = "grows %d of the %d meals a day it eats" % [own_food, need_day]
+	# 3-4. Raw buildings and workshops for goods short at market day after day.
+	if food_ok and workers.size() >= 2:
+		for kind in DC.RAW_KINDS + DC.WORKSHOP_KINDS:
+			if not _unlocked(kind) or _owns(kind) or _failed(kind, tick):
+				continue
+			var u: Array = DC.UNITS_DAY[kind]
+			var out: int = int(u[0])
+			if _c.short_days[out] < DC.SHORT_DAYS_FOR_BUILD:
+				continue
+			var inr: int = int(u[2])
+			if inr >= 0 and hh.claim(hid, inr) <= 0 and _c.short_days[inr] > 0:
+				continue
+			var s3: int = _gain_day(kind) * DC.PAYBACK_DAYS - DC.cost_vp(kind)
+			if s3 > best_score:
+				best = kind
+				best_score = s3
+				why = "%s short %d market days running" % [Defs.RES_NAMES[out], _c.short_days[out]]
+	if best == "":
+		return false
+	return _start(best, why, tick)
+
+func _start(kind: String, why: String, tick: int) -> bool:
+	var hh = _c.hh
+	hh.plan_kind[hid] = kind
+	hh.plan_state[hid] = DC.Plan.SITING
+	hh.plan_site[hid] = 0
+	hh.plan_reason[hid] = why
+	_cost_lack(kind)
+	_c.request_site(hid, kind, home_pos, tick)
+	_c.note(hid, "plans a %s: %s" % [kind, why])
+	_c.count_stat("projects_started")
+	return true

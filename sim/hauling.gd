@@ -447,6 +447,9 @@ func pickup(c, a: Dictionary) -> void:
 	unreserve(tk, want)
 	t.rs = 0
 	if p != null and res_of(int(p[K])) == int(t.r) and int(p[K]) != TRUNK:
+		if c.cit != null:
+			a.co = credit_of(c, p)         # citizens: the pile's building owner gets the credit in storage
+			a.cl = 0                       # (lane cit1b) a pile is new goods: levy due in storage
 		got = take(tk, mini(room, int(p[N])))
 	if got < room:
 		c.storage_incoming -= room - got
@@ -456,7 +459,7 @@ func pickup(c, a: Dictionary) -> void:
 	t.n = int(a.amt)
 	var cap := carry_cap(c, a)
 	if int(a.amt) < cap and int(t.get("grab", 0)) < GRAB_MAX - 1 and int(a.amt) > 0:
-		var nk := _near_same(c, tk, int(t.r))
+		var nk := _near_same(c, tk, int(t.r), int(a.get("co", 0)) if c.cit != null else -1)
 		if nk >= 0:
 			var extra := mini(cap - int(a.amt), mini(free_units(nk), c.room_for(int(t.r))))
 			if extra > 0:
@@ -476,7 +479,7 @@ func pickup(c, a: Dictionary) -> void:
 	t.s = "dst"
 
 ## Nearest same-resource pile (not a trunk) with free units within GRAB_RADIUS of tile key `tk`. -1 = none.
-func _near_same(c, tk: int, r: int) -> int:
+func _near_same(c, tk: int, r: int, co: int = -1) -> int:
 	var at := Defs.key_tile(tk)
 	var best := -1
 	var best_d := 1 << 30
@@ -487,6 +490,8 @@ func _near_same(c, tk: int, r: int) -> int:
 		var p = get_pile(k)
 		if p == null or int(p[K]) != r or int(p[N]) - int(p[RS]) <= 0 or int(p[SKIP]) > c.tick:
 			continue
+		if co >= 0 and credit_of(c, p) != co:
+			continue                       # citizens: one owner per load
 		var d := maxi(absi(off.x), absi(off.y))
 		if d < best_d:
 			best = k
@@ -494,6 +499,14 @@ func _near_same(c, tk: int, r: int) -> int:
 		elif d > best_d:
 			break                          # rings are nearest first
 	return best
+
+## Citizens (lane cit1): who is credited when this pile reaches storage: its building's owner (0 = public).
+static func credit_of(c, p: Array) -> int:
+	var o := int(p[OWN])
+	if o == 0:
+		return 0
+	var b = c.building(o)
+	return int(b.get("own", 0)) if b != null else 0
 
 ## A haul whose pile has no path: haulers ignore it for SKIP_TICKS.
 func mark_skip(c, tk: int) -> void:

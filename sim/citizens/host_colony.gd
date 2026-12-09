@@ -1,0 +1,424 @@
+extends RefCounted
+## Citizens phase 1 (CIT-HOOK, lane cit1): the host interface of CITIZENS_CONTRACT section 3 on the real colony, plus
+## the colony-side citizen rules that the small hooks in sim/colony.gd, hauling.gd, orders.gd, automation.gd and
+## families.gd call. It exists only while citizens are on (Sim.citizens_new_worlds at new_game, or a save holding the
+## "citizens" key): with the flag off, colony.cit and colony.cit_host stay null and every hook is one skipped null test.
+## Contract rule 5: no preload of sim/colony.gd or sim/sim.gd; `c` (Colony) and `sim` (Sim) are duck-typed.
+## Integer only; no RNG (the commons search is the colony's own deterministic _find_gather).
+
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Citizens = preload("res://sim/citizens/citizens.gd")
+const Families = preload("res://sim/families.gd")
+
+## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
+const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
+const COMMONS_RADIUS := 14        # tiles round the family's home (the crate before they have one)
+const COMMONS_ID := 1 << 40       # stand-in building ids for _find_gather's candidate cache (never a real id)
+const AGENT_FIELDS := {"hh": 0, "gov": 0, "job": 0, "jt": 0, "co": 0, "cl": 0, "hun": 0, "mc": 0, "eh": 0}
+
+# No reference cycles (a RefCounted cycle would keep a whole old world alive after New Game or Load): the colony owns
+# the facade and this host, the facade holds this host, and this host sees the sim, the colony and the facade
+# through weak references only.
+var _wsim: WeakRef = null
+var _wc: WeakRef = null
+var sim:
+	get:
+		return _wsim.get_ref() if _wsim != null else null
+var c:
+	get:
+		return _wc.get_ref() if _wc != null else null
+var cit:
+	get:
+		var col = c
+		return col.cit if col != null else null
+var landed := false               # the landing party arrives on the first step (the difficulty command is in by then)
+var crate_store := 0              # the party's crate room (DefsCit.party: 250 + 12 per head)
+var eat_id := 0                   # the colonist fed last: meals go round in ascending id
+var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+
+## Step 1 of turning citizens on: mark the colony (new game: before colony.land, which then skips the old landing
+## party; load: after the colony is restored). Returns self.
+func pre(p_sim):
+	_wsim = weakref(p_sim)
+	_wc = weakref(p_sim.colony)
+	p_sim.colony.cit_host = self
+	return self
+
+## Step 2: the facade (it reads the town centre, so after colony.land).
+func attach(saved: Dictionary = {}) -> void:
+	var mod: Dictionary = saved.duplicate(true)
+	var hs: Dictionary = mod.get("host", {}) if typeof(mod.get("host")) == TYPE_DICTIONARY else {}
+	mod.erase("host")
+	c.cit = Citizens.new()
+	cit.setup(self, int(sim.seed), int(sim.difficulty), mod)
+	if not hs.is_empty():
+		landed = bool(hs.get("landed", true))
+		crate_store = int(hs.get("crate", 0))
+		eat_id = int(hs.get("eat", 0))
+	for a in c.agents:
+		_fields(a)
+
+func to_save() -> Dictionary:
+	var d: Dictionary = cit.to_save()
+	d["host"] = {"landed": landed, "crate": crate_store, "eat": eat_id}
+	return d
+
+func canonical() -> Array:
+	return [cit.canonical(), landed, crate_store, eat_id]
+
+## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
+func step(tick: int) -> void:
+	if not landed:
+		if c.sandbox:
+			_detach()                      # sandbox worlds keep the old colony until CIT-SBX (phase 2)
+			return
+		_land()
+	cit.step(tick)
+
+## Citizens off again before the landing (a sandbox world): the old landing party and stock, as colony.land gives.
+func _detach() -> void:
+	c.cit = null
+	c.cit_host = null
+	if c.agents.is_empty():
+		for r in Defs.RES_COUNT:
+			c.stock[r] = Defs.START_STOCK[r]
+		c.add_colonists(Defs.START_COLONISTS)
+		c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
+
+# --- Landing ----------------------------------------------------------------------------------------------------
+
+## The landing party (plan section 5): families from DefsCit.party(difficulty), their supplies in the crate (public),
+## the bigger crate, and a finished public campfire on Easy and Normal.
+func _land() -> void:
+	var p: Dictionary = DC.party(int(sim.difficulty))
+	cit.difficulty = int(sim.difficulty)
+	crate_store = int(p["crate"])
+	var first: int = c.agents.size()
+	c.add_colonists(int(p["people"]))
+	var groups: Array = []
+	var i := first
+	for f in p["families"]:
+		var g: Array = []
+		for ls in 3:
+			for _k in int(f[ls]):
+				if i >= c.agents.size():
+					break
+				var a: Dictionary = c.agents[i]
+				i += 1
+				_fields(a)
+				if ls != Families.ADULT:
+					a["ls"] = ls
+					a["born"] = DC.arrival_born(int(c.tick), ls, int(a.id), int(sim.seed))
+				g.append(int(a.id))
+		if not g.is_empty():
+			groups.append(g)
+	var sup: Array = p["supplies"]
+	for r in Defs.RES_COUNT:
+		var n: int = int(sup[r])
+		if n > 0:
+			c.stock[r] += n
+			cit.deposit(0, r, n)
+	c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
+	if bool(p["campfire"]):
+		_land_campfire()
+	landed = true
+	cit.form_landing(groups)
+
+func _land_campfire() -> void:
+	for off: Vector2i in c._rings(6):
+		if maxi(absi(off.x), absi(off.y)) < 2:
+			continue
+		var x: int = posmod(c.home.x + off.x, Defs.WORLD_W)
+		var y: int = c.home.y + off.y
+		if c.placement_error("campfire", x, y) == "":
+			var id: int = c.place_checked("campfire", x, y)
+			if id > 0:
+				c.debug_complete(id)
+			return
+
+# --- Events from the colony -------------------------------------------------------------------------------------
+
+## A colonist joined (settler, birth, migrant). parent_aid > 0: the parent's household (arrival: a migrant joining
+## its group's first member); 0: a new household.
+func added(a: Dictionary, parent_aid: int, arrival: bool = false) -> void:
+	_fields(a)
+	if landed:
+		cit.on_agent_added(int(a.id), parent_aid, arrival)
+
+func removed(a: Dictionary) -> void:
+	cit.on_agent_removed(int(a.id))
+
+static func _fields(a: Dictionary) -> void:
+	if not a.has("hh"):
+		a.merge(AGENT_FIELDS, false)
+
+# --- Colony rules (called by the hooks) ---------------------------------------------------------------------------
+
+## Site permission filter (contract 7): a family supplies and builds its own sites; public sites are the crew's.
+static func may_site(a: Dictionary, b: Dictionary) -> bool:
+	var own := int(b.get("own", 0))
+	if own == 0:
+		return int(a.get("gov", 0)) == 1
+	return own == int(a.get("hh", 0))
+
+## Who may take a job at a building through set_workers (the +/- and auto-assign): crew at public buildings only;
+## families staff their own buildings through their reviews.
+static func may_staff(a: Dictionary, b: Dictionary) -> bool:
+	return int(b.get("own", 0)) == 0 and int(a.get("gov", 0)) == 1
+
+## Goods a colonist may draw from stock for building b: the owner's share (public for public buildings).
+func avail_for(b: Dictionary, r: int) -> int:
+	return cit.held(int(b.get("own", 0)), r)
+
+## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
+static func yield_owner(a: Dictionary) -> int:
+	return int(a.task.get("co", 0))
+
+## Extra storage while citizens are on (the party's bigger crate `crate_store`, each finished home's pantry
+## DefsCit.PANTRY) is added by colony.capacity() in its one walk over the buildings (lane cit1b).
+
+## The family's own home for the night (before any free bed or campfire), else null.
+func home_of(a: Dictionary):
+	var h := int(a.get("hh", 0))
+	if h <= 0 or cit.hh == null or not cit.hh.is_alive(h):
+		return null
+	var bid: int = int(cit.hh.home[h])
+	var b = c.building(bid) if bid > 0 else null
+	return b if b != null and b.done else null
+
+## The family home's id for a.sh after a night (0 = none): people keep their own bed through the day.
+func home_bid(a: Dictionary) -> int:
+	var b = home_of(a)
+	return int(b.id) if b != null else 0
+
+## A housing building this colonist may sleep in: public ones, or their family's.
+static func may_sleep(a: Dictionary, b: Dictionary) -> bool:
+	var own := int(b.get("own", 0))
+	return own == 0 or own == int(a.get("hh", 0))
+
+## Before the job: hand gathering (commons) for its family, and the crew's public log gathering when no public site
+## is open. True = a task was handed out.
+func think(a: Dictionary) -> bool:
+	var job := int(a.get("job", 0))
+	if job == DC.Job.COMMONS:
+		return _commons_task(a, int(a.get("jt", 0)), int(a.get("hh", 0)))
+	if job == DC.Job.CREW and a.b == 0 and not _public_site_open():
+		return _commons_task(a, Defs.Res.LOGS, 0)
+	return false
+
+func _public_site_open() -> bool:
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0:
+			return true
+	return false
+
+func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
+	var kind: String = COMMONS_KIND.get(r, "")
+	if kind == "" or c.room_for(r) <= 0:
+		return false
+	var anchor: Vector2i = c.home
+	var hb = home_of(a) if hid > 0 else null
+	if hb != null:
+		anchor = Vector2i(int(hb.x), int(hb.y))
+	var key: int = hid * 8 + r
+	var sb = _commons.get(key)
+	if sb == null or int(sb.x) != anchor.x or int(sb.y) != anchor.y:
+		var sz: Vector2i = Defs.bdef(kind).size
+		sb = {"id": COMMONS_ID + key, "kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": []}
+		_commons[key] = sb
+	var tk: int = c._find_gather(sb, Defs.bdef(kind).gather, COMMONS_RADIUS)
+	if tk < 0:
+		return false
+	c.reserved[tk] = a.id
+	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": hid}
+	if hid > 0:
+		a.task["cm"] = 1          # by hand: DefsCit.COMMONS_PCT of the building's rate (Colony._work)
+	return true
+
+## One meal (Colony._tick_food, citizens on): the next colonist in ascending id eats through the ledger
+## (take_meal: own claims, else rations by law). Children eat every second turn. A loaf or a cut feeds its eater
+## MEAL_VALUE meals.
+func eat() -> void:
+	var n: int = c.agents.size()
+	if n == 0:
+		return
+	var a = null
+	for _k in 2 * n:
+		a = _next_after(eat_id)
+		eat_id = int(a.id)
+		if int(a.get("ls", 0)) == Families.CHILD:
+			a["eh"] = 1 - int(a.get("eh", 0))
+			if int(a["eh"]) == 1:
+				continue
+		break
+	_fields(a)
+	if int(a.mc) > 0:
+		a.mc = int(a.mc) - 1
+		_fed(a)
+		return
+	var r: int = cit.take_meal(int(a.id))
+	if r >= 0:
+		c.stock[r] -= 1
+		a.mc = int(Defs.MEAL_VALUE[r]) - 1
+		_fed(a)
+		return
+	a.hun = mini(int(a.hun) + 1, 10)
+	c.hunger = mini(c.hunger + 1, n * 10)
+
+func _fed(a: Dictionary) -> void:
+	a.hun = maxi(0, int(a.hun) - 1)
+	c.hunger = maxi(0, c.hunger - 1)
+
+func _next_after(id: int) -> Dictionary:
+	for a in c.agents:
+		if int(a.id) > id:
+			return a
+	return c.agents[0]
+
+# --- Host interface (CITIZENS_CONTRACT section 3) ---------------------------------------------------------------
+
+func cit_day_time() -> int:
+	return int(sim.day_time)
+
+func cit_day() -> int:
+	return int(sim.day)
+
+func cit_stage() -> int:
+	return 1
+
+func cit_center() -> Vector2i:
+	return c.home
+
+func cit_radius() -> int:
+	return Defs.COLONY_RADIUS
+
+func cit_stock(r: int) -> int:
+	return int(c.stock[r])
+
+func cit_agent_ids() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for a in c.agents:
+		out.append(int(a.id))
+	return out
+
+func cit_agent(aid: int) -> Dictionary:
+	var a = c.agent(aid)
+	if a == null:
+		return {}
+	return {"id": aid, "hh": int(a.get("hh", 0)), "gov": int(a.get("gov", 0)), "ls": int(a.get("ls", 0)),
+		"b": int(a.b), "sh": int(a.sh), "job": int(a.get("job", 0)), "jt": int(a.get("jt", 0)),
+		"x": int(a.x) / Defs.SUB, "y": int(a.y) / Defs.SUB, "hunger": int(a.get("hun", 0))}
+
+func cit_building_ids() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for b in c.buildings:
+		out.append(int(b.id))
+	return out
+
+func cit_building(bid: int) -> Dictionary:
+	var b = c.building(bid)
+	if b == null:
+		return {}
+	var d: Dictionary = Defs.bdef(b.kind)
+	var cost: Array = d.cost
+	var need_res: Array = []
+	need_res.resize(Defs.RES_COUNT)
+	need_res.fill(0)
+	var need := 0
+	var left := 0
+	if not b.done:
+		for r in mini(cost.size(), Defs.RES_COUNT):
+			var m: int = maxi(0, int(cost[r]) - int(b.delivered[r]))
+			need_res[r] = m
+			need += m
+		left = maxi(0, (int(d.build) * 100 - int(b.progress) + 99) / 100)
+	return {"id": bid, "kind": b.kind, "x": int(b.x), "y": int(b.y), "own": int(b.get("own", 0)), "done": bool(b.done),
+		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
+		"cap": int(d.get("cap", 0))}
+
+func cit_terrain(x: int, y: int) -> int:
+	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))
+
+func cit_road(x: int, y: int) -> int:
+	return 2 if c.roads.has(Defs.tkey(x, y)) else 0
+
+func cit_blocked(x: int, y: int) -> int:
+	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
+
+func cit_placement_error(kind: String, x: int, y: int) -> String:
+	return sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)
+
+func cit_depots() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for b in c.buildings:
+		if b.done and DC.DEPOT_KINDS.has(b.kind):
+			out.append(int(b.id))
+	return out
+
+## Jobs land on the colony's own fields: BUILDING = a.b (the worker logic runs it), COMMONS / CREW = think() above,
+## SITE and NONE = idle (the permission filter keeps a family on its own sites). Children are refused.
+func cit_set_job(aid: int, job: int, target: int) -> void:
+	var a = c.agent(aid)
+	if a == null or int(a.get("ls", 0)) == Families.CHILD:
+		return
+	_fields(a)
+	if job == DC.Job.NONE or job == DC.Job.CREW:
+		target = 0
+	var want_b: int = target if job == DC.Job.BUILDING else 0
+	if want_b != 0:
+		var nb = c.building(want_b)
+		if nb == null or not nb.done:
+			want_b = 0
+	a.job = job
+	a.jt = target
+	if int(a.b) == want_b:
+		return
+	if job == DC.Job.CREW:
+		var cb = c.building(int(a.b))
+		if cb != null and int(cb.get("own", 0)) == 0:
+			return                 # crew keep a public job they were given (set_workers)
+	var keep_shelter: bool = String(a.task.get("k", "")) == "shelter"
+	if not keep_shelter:
+		c._release(a)
+	if int(a.b) != 0:
+		var ob = c.building(int(a.b))
+		if ob != null:
+			ob.workers -= 1
+	a.b = want_b
+	if want_b != 0:
+		c.building(want_b).workers += 1
+
+func cit_set_gov(aid: int, on: bool) -> void:
+	var a = c.agent(aid)
+	if a == null:
+		return
+	a["gov"] = 1 if on else 0
+	if not on and int(a.b) != 0:
+		var b = c.building(int(a.b))
+		if b != null and int(b.get("own", 0)) == 0 and int(a.get("job", 0)) != DC.Job.BUILDING:
+			c._release(a)          # leaves a public job the crew held
+			b.workers -= 1
+			a.b = 0
+
+func cit_set_home(aid: int, bid: int) -> void:
+	var a = c.agent(aid)
+	if a != null:
+		a.sh = bid
+
+func cit_set_hh(aid: int, hid: int) -> void:
+	var a = c.agent(aid)
+	if a != null:
+		_fields(a)
+		a["hh"] = hid
+
+func cit_place(kind: String, x: int, y: int, owner: int) -> int:
+	return c.place_for(kind, posmod(x, Defs.WORLD_W), y, owner)
+
+func cit_set_owner(bid: int, owner: int) -> void:
+	var b = c.building(bid)
+	if b != null:
+		b["own"] = owner
+
+func cit_news(text: String) -> void:
+	c._event(text)
