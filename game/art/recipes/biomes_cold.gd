@@ -368,6 +368,7 @@ static func _tundra() -> Dictionary:
 		"i": ["ice", 1.0, 0.0, 0.0, P.ICE[0]],
 		"^": ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
 	}
+	g.merge(_t_panel_grounds())
 	var m := Hub.grid(".")
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
@@ -395,6 +396,7 @@ static func _tundra() -> Dictionary:
 		"......iii.",
 		"..........",
 	])
+	_t_grow_map(m)
 	var o: Array = []
 	var pines := ["bio/tundra/pine0", "bio/tundra/pine1", "bio/tundra/pine2"]
 	Hub.scatter(m, "t", pines, 0.85, 31, o, true)
@@ -426,6 +428,7 @@ static func _tundra() -> Dictionary:
 		var h := Px.hash3(k, 5, 36)
 		over.append(["bio/tundra/drift%d" % (h % 3), Hub.VIEW_2X.position.x + h % Hub.VIEW_2X.size.x,
 			Hub.VIEW_2X.position.y + (h >> 8) % Hub.VIEW_2X.size.y, 0.8])
+	_t_grow_objects(m, o, over)
 	return {"id": "tundra", "title": "Tundra / taiga", "tag": "start planet", "grounds": g, "mountain": "^",
 		"cliff_top": SNOW[4], "map": Hub.rows(m), "objects": o, "over": over}
 
@@ -770,6 +773,37 @@ static func _deposit(kind: int, st: int, sd: int) -> Image:
 
 static func _build_tundra_more(s, seed: int) -> void:
 	_build_deposits(s, seed)
+	s.add_ground("tundra_gravel", _t_gravel(seed + 6001))
+	s.add_ground("tundra_shore", _t_shore(seed + 6002))
+	s.add_ground("tundra_melt", _t_melt(seed + 6003))
+	s.add_ground("tundra_ice", _t_ice(seed + 6004))
+	s.add_ground("tundra_tussock", _t_tussock(seed + 6005))
+	for n in 2:
+		_add(s, "bio/tundra/willow%d" % n, _t_willow(n, seed + 6010 + n))
+	for n in 3:
+		_add(s, "bio/tundra/cottongrass%d" % n, _t_cotton(n, seed + 6020 + n))
+	_add(s, "bio/tundra/lichen0", _t_lichen_rock(seed + 6030))
+	_add(s, "bio/tundra/lichen1", _t_reindeer(seed + 6031))
+	for n in 2:
+		var tf := _t_sedge_more(n)
+		s.add("bio/tundra/sedge%d" % (n + 3), tf["img"], tf["origin"])
+	# caribou walk (diagonal trot, the shared gait tables) and idle (head nod, tail and ear flick)
+	var walk: Array = []
+	var idle: Array = []
+	for f in 6:
+		walk.append(_caribou_pose(GAIT_BOB[f], GAIT_HBOB[f], [GAIT_ADX[f], GAIT_BDX[f], GAIT_BDX[f], GAIT_ADX[f]],
+			[GAIT_ALIFT[f], GAIT_BLIFT[f], GAIT_BLIFT[f], GAIT_ALIFT[f]], false, false))
+		idle.append(_caribou_pose(CARIBOU_IDLE_BOB[f], CARIBOU_IDLE_HBOB[f], [0, 0, 0, 0], [0, 0, 0, 0], f == 4, f == 1))
+	s.add_anim("bio/tundra/caribou/walk", walk, 10.0, true, CARIBOU_ANIM_ORIGIN)
+	s.add_anim("bio/tundra/caribou/idle", idle, 5.0, true, CARIBOU_ANIM_ORIGIN)
+	var csh := Plants._shadow_sprite(14.0, 3.5, 1.0, 0.0)
+	s.add("bio/tundra/caribou/walk.shadow", csh["img"], csh["origin"])
+	s.add("bio/tundra/caribou/idle.shadow", csh["img"], csh["origin"])
+	# the blizzard storm ambient (over layer)
+	var bz: Array = []
+	for f in BLIZZARD_FRAMES:
+		bz.append(_t_blizzard(f, seed + 6050))
+	s.add_anim("bio/tundra/blizzard", bz, 10.0, true, Vector2i.ZERO)
 
 ## Potato crop stages 0..3 for taiga, tundra and highlands (one rig, same pixels in each biome):
 ## 32x32, origin = tile centre (16, 16). 0 sprouts on hilled rows, 1 leafy, 2 flowering, 3 ripe
@@ -841,20 +875,636 @@ static func _potato(st: int, sd: int) -> Image:
 	im.blend_rect(pl, Rect2i(0, 0, 32, 32), Vector2i.ZERO)
 	return im
 
+# --- Tundra production: grounds, flora, caribou anims, blizzard, panel growth ---------------------
+
+## Frost-sorted gravel and shore stones (ground channel), lake ice and meltwater (water channel),
+## dwarf willow leaves (foliage channel), cotton-grass wool and pale reindeer lichen (fixed).
+const TUNDRA_GRAVEL := [Color("#3a3640"), Color("#5a5560"), Color("#807a7e"), Color("#a8a19c"), Color("#d0cabe")]
+const TUNDRA_ICE := [Color("#3e5a80"), Color("#6688b0"), Color("#94b4d2"), Color("#c4dcec"), Color("#eaf4fa")]
+const TUNDRA_MELT := [Color("#1a2440"), Color("#233756"), Color("#2e4f72"), Color("#4a7696"), Color("#86aec4")]
+const WILLOW := [Color("#23363a"), Color("#3a5a4e"), Color("#5e8262"), Color("#8eac7c"), Color("#c4d4a4")]
+const COTTON := [Color("#9c98b4"), Color("#d4d2e2"), Color("#f4f4f8")]
+const LICHEN_PALE := [Color("#6e7a6a"), Color("#a2ae96"), Color("#cdd4bc"), Color("#eef0e0")]
+
+## Caribou anims: the sample caribou redrawn per pose on a taller canvas (the antler tips clear the
+## top), 5 px lower; origin between the feet. Legs as the sample: far hind, far fore, near hind, near fore.
+const CARIBOU_ANIM_SIZE := Vector2i(46, 46)
+const CARIBOU_SHIFT := 5
+const CARIBOU_ANIM_ORIGIN := Vector2i(20, 42)
+const CARIBOU_LEGS := [[12, false], [26, false], [14, true], [28, true]]
+## Idle (5 fps): a slow breath lifts the barrel, the head dips to nose the snow, an ear flick, a tail flick.
+const CARIBOU_IDLE_BOB := [0, 0, -1, -1, 0, 0]
+const CARIBOU_IDLE_HBOB := [0, 0, 0, 1, 1, 0]
+const BLIZZARD_FRAMES := 8
+
+## Dwarf willow leaf mats [cx, cy, rx, ry], back to front.
+const WILLOW_MATS := [
+	[[20.0, 14.0, 7.0, 4.5], [12.0, 16.0, 6.0, 3.5], [28.0, 16.0, 6.5, 3.5], [17.0, 18.0, 5.0, 2.5], [25.0, 18.0, 5.0, 2.5]],
+	[[22.0, 13.0, 6.0, 5.0], [16.0, 15.0, 5.0, 3.5], [27.0, 16.0, 4.5, 3.0], [20.0, 18.0, 6.0, 2.5]],
+]
+## Cotton-grass stems [top dx, height, lean] per variant; heads a lit wool, b wool, c shade.
+const COTTON_STEMS := [
+	[[-3, 11, -1], [0, 13, 0], [3, 10, 1]],
+	[[-5, 9, -1], [-2, 12, 0], [1, 14, 0], [4, 11, 1], [6, 8, 2]],
+	[[-2, 10, -1], [2, 12, 1]],
+]
+const COTTON_HEAD := [".ab.", "abbc", "bbcc", ".cc."]
+const COTTON_BUD := [".a.", "abc", ".c."]
+const REINDEER_MATS := [[9.0, 9.0, 5.0, 3.5], [16.0, 9.5, 4.5, 3.0], [12.5, 10.5, 4.0, 2.5]]
+## More sedge: h/l/m/d grass, r rust tips, s dark seed spikes.
+const SEDGE_MORE := [
+	["..r....h.", ".rl..h.lr", "rlm.hlmlm", "lmrhlmmrl", "lmmmmmmmd"],
+	["..s....s.", "..s..s.l.", "..l..s.l.", ".hl..l.l.", "hl.hlm.lh", "lmmlmmmml", "lmmmmmmmd"],
+]
+## Sedge tussock for the tussock ground: h lit tips, l lit, m mid, d shade, o drop.
+const TUSSOCK := ["..h..h.", ".hlh.lh", "hllllmd", "lllmmmd", ".mmmdd.", "..ooo.."]
+
+## Plants._stamp that wraps (ground textures tile).
+static func _t_wstamp(im: Image, x: int, y: int, rows: Array, pal: Dictionary) -> void:
+	for j in rows.size():
+		var row: String = rows[j]
+		for i in row.length():
+			if row[i] != ".":
+				Terrain._wput(im, x + i, y + j, pal[row[i]])
+
+## Frost-sorted gravel: raised polygons of grit (lit top-left, shaded bottom-right) ringed by troughs of
+## dark stones with moss in them; a speck of orange lichen here and there. Torus distances so it tiles.
+static func _t_gravel(seed: int) -> Image:
+	var gv: Array = TUNDRA_GRAVEL
+	var im := Px.img(64, 64)
+	var pts: Array = []
+	for j in 4:
+		for i in 4:
+			var h := Px.hash3(i, j, seed)
+			pts.append(Vector2i(i * 16 + 3 + h % 10, j * 16 + 3 + (h >> 8) % 10))
+	var trough := PackedByteArray()
+	trough.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			var d1 := 1e9
+			var d2 := 1e9
+			var off := Vector2i.ZERO
+			for p: Vector2i in pts:
+				var ox: int = posmod(x - p.x + 32, 64) - 32
+				var oy: int = posmod(y - p.y + 32, 64) - 32
+				var d := sqrt(float(ox * ox + oy * oy))
+				if d < d1:
+					d2 = d1
+					d1 = d
+					off = Vector2i(ox, oy)
+				elif d < d2:
+					d2 = d
+			var gap := d2 - d1
+			var edge := 3.0 + Px.noise(x, y, seed + 1, 4.0, 64) * 2.0
+			var c: Color = gv[2]
+			if gap < edge:
+				trough[y * 64 + x] = 1
+				c = gv[0] if gap < 1.3 else gv[1]
+			elif gap < edge + 2.0 and off.x + off.y < 0:
+				c = gv[3]
+			elif gap < edge + 1.5 and off.x + off.y > 0:
+				c = gv[1]
+			elif Px.rand01(x, y, seed + 2) < 0.12:
+				c = gv[3] if Px.rand01(x, y, seed + 3) < 0.5 else gv[1]
+			im.set_pixel(x, y, c)
+	var pb := {"a": gv[4], "b": gv[3], "c": gv[2], "d": gv[1], "o": gv[0]}
+	for gy in range(0, 64, 3):
+		for gx in range(0, 64, 3):
+			var h := Px.hash3(gx, gy, seed + 4)
+			var x: int = (gx + h % 3) & 63
+			var y: int = (gy + (h >> 4) % 3) & 63
+			if trough[y * 64 + x] == 0 or Px.rand01(gx, gy, seed + 5) > 0.55:
+				continue
+			_t_wstamp(im, x, y, ["ab", "cd", "oo"] if h % 3 != 0 else ["abb", "ccd", "ooo"], pb)
+	for y in 64:
+		for x in 64:
+			var r := Px.rand01(x, y, seed + 6)
+			if trough[y * 64 + x] == 1:
+				if Px.noise(x, y, seed + 7, 6.0, 64) > 0.66 and r < 0.7:
+					im.set_pixel(x, y, TUNDRA_GRASS[3] if r < 0.2 else TUNDRA_GRASS[2])
+			elif r < 0.005:
+				im.set_pixel(x, y, LICHEN[2])
+				Terrain._wput(im, x + 1, y, LICHEN[1])
+	return im
+
+## Lake shore: wet gravel with shallow pools (dark bank edge, lit far rim), rimed cobbles, wash lines
+## and stranded sedge.
+static func _t_shore(seed: int) -> Image:
+	var gv: Array = TUNDRA_GRAVEL
+	var mt: Array = TUNDRA_MELT
+	var im := Terrain._base(seed, [gv[1], gv[2], gv[3]], [0.4, 0.64], 7.0)
+	var pool := PackedByteArray()
+	pool.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			if Px.noise(x, y, seed + 1, 12.0, 64) > 0.66:
+				pool[y * 64 + x] = 1
+	for y in 64:
+		for x in 64:
+			if pool[y * 64 + x] == 1:
+				var c: Color = mt[2]
+				if pool[((y + 63) & 63) * 64 + x] == 0:
+					c = mt[1]
+				elif pool[((y + 1) & 63) * 64 + x] == 0:
+					c = TUNDRA_ICE[4]
+				elif Px.rand01(x, y, seed + 2) < 0.04:
+					c = mt[3]
+				im.set_pixel(x, y, c)
+				continue
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(2, 0), Vector2i(-2, 0)]:
+				if pool[((y + o.y) & 63) * 64 + ((x + o.x) & 63)] == 1:
+					im.set_pixel(x, y, gv[1])
+					break
+	var cb := {"a": gv[4], "b": gv[3], "c": gv[2], "o": gv[0]}
+	for gy in range(0, 64, 6):
+		for gx in range(0, 64, 6):
+			if Px.rand01(gx, gy, seed + 4) > 0.55:
+				continue
+			var h := Px.hash3(gx, gy, seed + 3)
+			var x: int = gx + h % 4
+			var y: int = gy + (h >> 4) % 4
+			var wet := false
+			for j in 4:
+				for i in 4:
+					if pool[((y + j) & 63) * 64 + ((x + i) & 63)] == 1:
+						wet = true
+			if wet:
+				continue
+			cb["a"] = SNOW[4] if h % 3 == 0 else gv[4]
+			_t_wstamp(im, x, y, [".ab.", "abbc", ".cc.", ".oo."], cb)
+	for k in 10:
+		var h := Px.hash3(k, 4, seed + 5)
+		var x: int = h % 64
+		var y: int = (h >> 6) % 64
+		for i in 3 + (h >> 12) % 3:
+			if pool[y * 64 + ((x + i) & 63)] == 0:
+				Terrain._wput(im, x + i, y, gv[1])
+	for k in 8:
+		var h := Px.hash3(k, 5, seed + 6)
+		var x: int = h % 64
+		var y: int = (h >> 6) % 64
+		if pool[y * 64 + x] == 0:
+			Terrain._wput(im, x, y, TUNDRA_GRASS[1])
+			Terrain._wput(im, x + 1, y - 1, TUNDRA_GRASS[1])
+			Terrain._wput(im, x + 1, y, TUNDRA_GRASS[2])
+	return im
+
+## Open meltwater: dark lake water with wind ripples (lit crest, dark trough) and a few pancake floes
+## with raised rims casting a shadow on the water.
+static func _t_melt(seed: int) -> Image:
+	var mt: Array = TUNDRA_MELT
+	var ic: Array = TUNDRA_ICE
+	var im := Terrain._base(seed, [mt[1], mt[2]], [0.5], 10.0)
+	for gy in range(0, 64, 5):
+		for gx in range(0, 64, 8):
+			if Px.rand01(gx, gy, seed + 1) > 0.7:
+				continue
+			var h := Px.hash3(gx, gy, seed + 2)
+			var x: int = gx + h % 6
+			var y: int = gy + (h >> 4) % 4
+			for i in 3 + (h >> 8) % 3:
+				Terrain._wput(im, x + i, y, mt[3])
+				Terrain._wput(im, x + i + 1, y + 1, mt[1])
+			if h % 3 == 0:
+				Terrain._wput(im, x, y, mt[4])
+	for k in 4:
+		var h := Px.hash3(k, 7, seed + 3)
+		var cx: float = float(h % 64)
+		var cy: float = float((h >> 6) % 64)
+		var rx: float = 2.6 + float((h >> 12) % 3)
+		var ry: float = rx * 0.62
+		for y in range(floori(cy - ry) - 1, ceili(cy + ry) + 2):
+			for x in range(floori(cx - rx) - 1, ceili(cx + rx) + 1):
+				var nx := (x + 0.5 - cx) / rx
+				var ny := (y + 0.5 - cy) / ry
+				var r2 := nx * nx + ny * ny
+				if r2 <= 1.0:
+					var c: Color = ic[3]
+					if r2 > 0.5:
+						c = ic[4] if ny < 0.15 else ic[2]
+					Terrain._wput(im, x, y, c)
+				else:
+					var ny2 := (y - 0.5 - cy) / ry
+					if nx * nx + ny2 * ny2 <= 1.0:
+						Terrain._wput(im, x, y, mt[0])
+	return im
+
+## Lake ice: pale blue ice with clear black-ice windows, bubble chains, wind-streaked snow skins and
+## white-edged cracks (the sample's own "ice" stays for its pond).
+static func _t_ice(seed: int) -> Image:
+	var ic: Array = TUNDRA_ICE
+	var mt: Array = TUNDRA_MELT
+	var im := Terrain._base(seed, [ic[2], ic[3]], [0.55], 14.0)
+	var win := PackedByteArray()
+	win.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			var n := Px.noise(x, y, seed + 1, 16.0, 64)
+			if n > 0.66:
+				win[y * 64 + x] = 1
+				im.set_pixel(x, y, mt[2] if n > 0.72 else mt[3])
+			else:
+				var sn := Px.noise(x, y * 3, seed + 2, 16.0, 64)
+				if sn > 0.78:
+					im.set_pixel(x, y, SNOW[4])
+				elif sn > 0.7:
+					im.set_pixel(x, y, SNOW[3])
+	for k in 16:
+		var h := Px.hash3(k, 3, seed + 3)
+		var x: int = h % 64
+		var y: int = (h >> 6) % 64
+		if win[y * 64 + x] == 0:
+			continue
+		for j in 3 + h % 3:
+			var bx: int = (x + (j >> 1)) & 63
+			var by: int = (y - j * 2) & 63
+			if win[by * 64 + bx] == 1:
+				im.set_pixel(bx, by, ic[4] if j == 0 else ic[3])
+	for k in 3:
+		var h := Px.hash3(k, 9, seed + 4)
+		var x: int = h % 64
+		var y: int = (h >> 6) % 64
+		var pts: Array = []
+		var bx := 0
+		var by := 0
+		for j in 22 + (h >> 12) % 12:
+			pts.append(Vector2i(x, y))
+			x += 1
+			var r := Px.rand01(k, j, seed + 5)
+			if r < 0.3:
+				y -= 1
+			elif r > 0.7:
+				y += 1
+			if j == 8:
+				bx = x
+				by = y
+		for j in 7:
+			pts.append(Vector2i(bx, by))
+			bx += 1 if j % 2 == 0 else 0
+			by += 1
+		for p: Vector2i in pts:
+			Terrain._wput(im, p.x, p.y - 1, ic[4])
+		for p: Vector2i in pts:
+			Terrain._wput(im, p.x, p.y, ic[1])
+	return im
+
+## Wet tussock tundra: sedge tussocks standing in dark meltwater hollows, some with cotton-grass heads.
+static func _t_tussock(seed: int) -> Image:
+	var g: Array = TUNDRA_GRASS
+	var mt: Array = TUNDRA_MELT
+	var im := Terrain._base(seed, [g[0], g[1], g[2]], [0.35, 0.62], 6.0)
+	var wet := PackedByteArray()
+	wet.resize(64 * 64)
+	for y in 64:
+		for x in 64:
+			if Px.noise(x, y, seed + 1, 10.0, 64) < 0.24:
+				wet[y * 64 + x] = 1
+	for y in 64:
+		for x in 64:
+			if wet[y * 64 + x] == 0:
+				continue
+			var c: Color = mt[2]
+			if wet[((y + 63) & 63) * 64 + x] == 0 or Px.noise(x, y, seed + 1, 10.0, 64) < 0.14:
+				c = mt[1]
+			elif Px.rand01(x, y, seed + 2) < 0.03:
+				c = mt[3]
+			im.set_pixel(x, y, c)
+	var pal := {"h": g[4], "l": g[3], "m": g[2], "d": g[1], "o": g[0]}
+	var hd := {"a": COTTON[2], "b": COTTON[1], "s": g[2]}
+	for gy in range(0, 64, 10):
+		for gx in range(0, 64, 10):
+			if Px.rand01(gx, gy, seed + 3) > 0.8:
+				continue
+			var h := Px.hash3(gx, gy, seed + 4)
+			var x: int = gx + h % 4
+			var y: int = gy + (h >> 4) % 4
+			_t_wstamp(im, x, y, TUSSOCK, pal)
+			if h % 5 < 2:
+				_t_wstamp(im, x + 2 + (h >> 8) % 3, y - 3, ["ab", "bb", ".s", ".s"], hd)
+	return im
+
+## Dwarf (arctic) willow: a knee-high sprawl of leaf mats on creeping stems, with upright catkins
+## (woolly white seed catkins and yellow pollen ones).
+static func _t_willow(v: int, sd: int) -> Dictionary:
+	var c := Px.img(40, 24)
+	var w: Array = WILLOW
+	for k in 4:
+		var h := Px.hash3(sd, k, 1)
+		var y0: int = 19 + h % 2
+		var x1: int = (3 + h % 4) if k % 2 == 0 else (36 - h % 4)
+		var y1: int = 16 + (h >> 4) % 4
+		Px.line(c, 20, y0 - 1, x1, y1 - 1, P.BARK[2])
+		Px.line(c, 20, y0, x1, y1, P.BARK[1])
+	var mats: Array = WILLOW_MATS[v]
+	var front: float = mats[mats.size() - 1][1]
+	for k in mats.size():
+		var m: Array = mats[k]
+		Plants._clump(c, m[0], m[1], m[2], m[3], w, -0.5 if m[1] < front - 2.5 else 0.0, sd + k * 7, CLEAR, false, 3.0, 0.05)
+	for y in 24:
+		for x in 40:
+			var col := c.get_pixel(x, y)
+			if col.is_equal_approx(w[3]) and Px.rand01(x, y, sd + 1) < 0.12:
+				c.set_pixel(x, y, w[4])
+			elif col.is_equal_approx(w[2]) and Px.rand01(x, y, sd + 2) < 0.08:
+				c.set_pixel(x, y, w[0])
+	for j in (5 if v == 0 else 7):
+		var h := Px.hash3(sd, j, 3)
+		var x: int = 8 + h % 24
+		var ty := -1
+		for y in 24:
+			if c.get_pixel(x, y).a > 0.5 and c.get_pixel(x + 1, y).a > 0.5:
+				ty = y
+				break
+		if ty < 3:
+			continue
+		var yellow := (h >> 8) % 3 == 0
+		var hi: Color = LICHEN[3] if yellow else COTTON[2]
+		var mid: Color = LICHEN[2] if yellow else COTTON[1]
+		var lo: Color = LICHEN[1] if yellow else COTTON[0]
+		Px.put(c, x, ty - 3, hi)
+		Px.put(c, x, ty - 2, hi)
+		Px.put(c, x + 1, ty - 2, mid)
+		Px.put(c, x, ty - 1, mid)
+		Px.put(c, x + 1, ty - 1, lo)
+		Px.put(c, x, ty, LICHEN[1])
+	var d := Plants._finish(c, Vector2i(20, 20), Plants.SWAY_M)
+	d["sh"] = [15.0, 3.5, 0.0, 0.0] if v == 0 else [10.0, 3.0, 0.0, 0.0]
+	return d
+
+## Cotton grass: white woolly heads (some still tight buds) on thin stems over a little sedge tuft.
+static func _t_cotton(v: int, sd: int) -> Dictionary:
+	var c := Px.img(24, 22)
+	var g: Array = TUNDRA_GRASS
+	var fx := 12
+	var fy := 19
+	var hp := {"a": COTTON[2], "b": COTTON[1], "c": COTTON[0]}
+	var stems: Array = COTTON_STEMS[v]
+	for k in stems.size():
+		var e: Array = stems[k]
+		var e0: int = e[0]
+		var e1: int = e[1]
+		var e2: int = e[2]
+		var tx: int = fx + e0 + e2
+		var ty: int = fy - e1
+		Px.line(c, fx + (e0 >> 1), fy - 2, tx, ty, g[2])
+		if Px.hash3(sd, k, 1) % 4 == 0:
+			Plants._stamp(c, tx - 1, ty - 2, COTTON_BUD, hp)
+		else:
+			Plants._stamp(c, tx - 1, ty - 3, COTTON_HEAD, hp)
+	Plants._stamp(c, fx - 2, fy - 2, ["h.l.h", "lmlml", "mmmmd"], {"h": g[4], "l": g[3], "m": g[2], "d": g[1]})
+	var d := Plants._finish(c, Vector2i(fx, fy), Plants.SWAY_M)
+	d["sh"] = [6.0, 2.0, 0.0, 0.0]
+	return d
+
+## A small stone spotted with orange map-lichen rosettes.
+static func _t_lichen_rock(sd: int) -> Dictionary:
+	var c := Px.img(28, 18)
+	Plants._rock(c, 14.0, 14.0, 9.0, 5.0, sd)
+	for k in 5:
+		var h := Px.hash3(sd, k, 2)
+		var x: int = 8 + h % 12
+		var y: int = 6 + (h >> 4) % 4
+		Px.tint(c, x, y, LICHEN[2])
+		Px.tint(c, x + 1, y, LICHEN[1])
+		Px.tint(c, x, y + 1, LICHEN[1])
+		if h % 2 == 0:
+			Px.tint(c, x - 1, y, LICHEN[3])
+	var d := Plants._finish(c, Vector2i(14, 14), 0)
+	d["sh"] = [10.0, 3.0, 0.0, 0.0]
+	return d
+
+## Reindeer lichen: pale grey-green coral cushions (the caribou's winter food).
+static func _t_reindeer(sd: int) -> Dictionary:
+	var c := Px.img(26, 14)
+	var lp: Array = LICHEN_PALE
+	for k in REINDEER_MATS.size():
+		var m: Array = REINDEER_MATS[k]
+		Plants._clump(c, m[0], m[1], m[2], m[3], lp, 0.0, sd + k * 5, CLEAR, false, 2.5, 0.08)
+	for y in 14:
+		for x in 26:
+			var col := c.get_pixel(x, y)
+			if col.a < 0.5:
+				continue
+			if Px.rand01(x, y, sd + 1) < 0.1:
+				c.set_pixel(x, y, lp[0])
+			elif col.is_equal_approx(lp[2]) and Px.rand01(x, y, sd + 2) < 0.2:
+				c.set_pixel(x, y, lp[3])
+	var d := Plants._finish(c, Vector2i(13, 13), 0)
+	d["sh"] = [8.0, 2.5, 0.0, 0.0]
+	return d
+
+## Two more sedge clumps (rust-tipped, and one in dark seed).
+static func _t_sedge_more(v: int) -> Dictionary:
+	var c := Px.img(20, 16)
+	var g: Array = TUNDRA_GRASS
+	var rows: Array = SEDGE_MORE[v]
+	var w: int = (rows[0] as String).length()
+	Plants._stamp(c, 10 - (w >> 1), 12 - rows.size() + 1, rows,
+		{"h": g[4], "l": g[3], "m": g[2], "d": g[1], "r": LICHEN[1], "s": CARIBOU[1]})
+	return Plants._finish(c, Vector2i(10, 12), Plants.SWAY_M)
+
+## One caribou anim frame: the sample's standing caribou (same parts, same colours) with the body bobbed,
+## the head bobbed again on top, each hoof stepped dx and lifted, an ear flick and a tail flick.
+static func _caribou_pose(bob: int, hbob: int, dx: Array, lift: Array, ear: bool, tail: bool) -> Image:
+	var cw := CARIBOU_ANIM_SIZE.x
+	var ch := CARIBOU_ANIM_SIZE.y
+	var b: int = bob + CARIBOU_SHIFT
+	var hb: int = bob + hbob + CARIBOU_SHIFT
+	var im := Px.img(cw, ch)
+	var L: Image
+	for k in 4:
+		L = Px.img(cw, ch)
+		var x: int = CARIBOU_LEGS[k][0]
+		var near: bool = CARIBOU_LEGS[k][1]
+		var base: Color = CARIBOU[2] if near else CARIBOU[1]
+		var top: int = 26 + b
+		var fy: int = 40 - int(lift[k])
+		var fx: int = x + int(dx[k])
+		var span: int = maxi(fy - 4 - top, 1)
+		for y in range(top, fy - 3):
+			var lx: int = x + roundi(float(fx - x) * float(y - top) / float(span))
+			Px.rect(L, lx, y, 2, 1, base)
+			if near:
+				Px.put(L, lx, y, CARIBOU[3])
+		Px.rect(L, fx, fy - 3, 2, 2, CARIBOU_PALE[2] if near else CARIBOU_PALE[1])
+		Px.rect(L, fx, fy - 1, 2, 2, CARIBOU[0])
+		Chars._layer_on(im, L)
+	L = Px.img(cw, ch)
+	Px.ellipse(L, 20.0, 24.0 + b, 10.5, 6.0, CARIBOU[2])
+	Px.ellipse(L, 25.5, 21.5 + b, 5.0, 5.0, CARIBOU[2])
+	Chars._shade_blob(L, 19.0, 22.0 + b, 13.0, 8.5, CARIBOU, 1, 4)
+	var src := L.duplicate() as Image
+	for y in ch:
+		for x in cw:
+			if src.get_pixel(x, y).a < 0.5:
+				continue
+			var yy: int = y - b
+			if yy >= 28 and x > 12 and x < 28:
+				L.set_pixel(x, y, CARIBOU_PALE[1] if yy == 28 else CARIBOU_PALE[0])
+			elif x <= 12 and yy >= 19 and yy <= 25:
+				L.set_pixel(x, y, CARIBOU_PALE[3] if yy < 22 else CARIBOU_PALE[2])
+	if tail:
+		Px.rect(L, 10, 18 + b, 2, 2, CARIBOU_PALE[3])
+		Px.put(L, 9, 17 + b, CARIBOU_PALE[2])
+	Chars._layer_on(im, L)
+	L = Px.img(cw, ch)
+	var neck := PackedVector2Array([Vector2(24, 24 + b), Vector2(26, 16 + hb), Vector2(31, 9 + hb), Vector2(36, 10 + hb),
+		Vector2(32, 18 + hb), Vector2(30, 27 + b)])
+	var hx := 35.0
+	var hy := 11.0 + hb
+	Px.poly(L, neck, CARIBOU_PALE[2])
+	Chars._shade_blob(L, hx - 4.0, hy + 4.0, 8.0, 9.0, CARIBOU_PALE, 0, 3)
+	for k in 5:
+		Px.rect(L, 27 + k, 23 - k * 2 + hb, 1, 3, CARIBOU_PALE[1])
+	Chars._layer_on(im, L, CARIBOU[1])
+	L = Px.img(cw, ch)
+	_antler(L, hx + 1.0, hy - 2.0, false, ANTLER[1], ANTLER[1])
+	Chars._layer_on(im, L)
+	L = Px.img(cw, ch)
+	Px.shaded_ellipse(L, hx, hy, 3.6, 2.9, CARIBOU, 2, 4, false, 0.6)
+	Px.shaded_ellipse(L, hx + 3.4, hy + 1.6, 2.6, 2.0, CARIBOU, 1, 3, false, 0.6)
+	Px.put(L, int(hx) + 5, int(hy) + 2, CARIBOU_PALE[2])
+	Px.put(L, int(hx) + 1, int(hy) - 1, P.INK)
+	Px.put(L, int(hx), int(hy) - 1, CARIBOU_PALE[3])
+	if ear:
+		Px.rect(L, int(hx) - 5, int(hy) - 2, 3, 1, CARIBOU[3])
+	else:
+		Px.rect(L, int(hx) - 4, int(hy) - 3, 2, 2, CARIBOU[3])
+	Chars._layer_on(im, L)
+	L = Px.img(cw, ch)
+	_antler(L, hx - 1.0, hy - 2.0, false, ANTLER[2], ANTLER[3])
+	Chars._layer_on(im, L)
+	Chars._ink(im)
+	return im
+
+## Blizzard ambient (bio/tundra/blizzard, 8 frames at 10 fps, a 64 px tile, origin 0,0): unlit snow in
+## three stepped-alpha depths; each depth drifts a whole tile per loop (far 8 px/frame, near 24) so it
+## loops and tiles seamlessly.
+static func _t_blizzard(f: int, sd: int) -> Image:
+	var im := Px.img(64, 64)
+	var far := Color(SNOW[3], 0.35)
+	var mid := Color(SNOW[4], 0.6)
+	var near := Color(P.WHITE, 0.9)
+	for k in 30:
+		var h := Px.hash3(k, 1, sd)
+		im.set_pixel((h % 64 + f * 8) & 63, ((h >> 6) % 64 + ((h >> 12) + f) % 2) & 63, far)
+	for k in 18:
+		var h := Px.hash3(k, 2, sd)
+		var x: int = (h % 64 + f * 16) & 63
+		var y: int = ((h >> 6) % 64 + f * 8) & 63
+		im.set_pixel((x - 1) & 63, y, far)
+		im.set_pixel(x, y, mid)
+	for k in 9:
+		var h := Px.hash3(k, 3, sd)
+		var x: int = (h % 64 + f * 24) & 63
+		var y: int = ((h >> 6) % 64 + f * 8) & 63
+		for j in range(3 + (h >> 12) % 3, -1, -1):
+			var c := near if j == 0 else (mid if j < 3 else far)
+			im.set_pixel((x - j) & 63, (y - ((j * 11) >> 5)) & 63, c)
+	return im
+
+## Panel growth, all outside the sample's hand-laid 2x view (which stays byte-identical): gravel,
+## tussock, shore, lake ice and open melt grounds, a potato field, willows, cotton grass, lichens, a
+## migrating caribou herd, a wolf, iron and coal, and a blizzard rolling in over the ridge.
+static func _t_free(x: int, y: int) -> bool:
+	return x <= 10 or x >= 21 or y <= 11 or y >= 24
+
+## Hub.blob limited to tiles outside the 2x view.
+static func _t_blob(m: Array, cx: float, cy: float, rx: float, ry: float, ch: String, seed: int,
+		rough: float, under: String) -> void:
+	for y in range(floori(cy - ry) - 2, ceili(cy + ry) + 3):
+		for x in range(floori(cx - rx) - 2, ceili(cx + rx) + 3):
+			if x < 0 or y < 0 or x >= Hub.MAP_W or y >= Hub.MAP_H or not _t_free(x, y):
+				continue
+			var d := Vector2((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry).length()
+			var n := (Px.noise(x, y, seed, 2.5) - 0.5) * 2.0 * rough
+			if d < 1.0 + n and under.contains(Hub.at(m, x, y)):
+				Hub.put(m, x, y, ch)
+
+static func _t_panel_grounds() -> Dictionary:
+	return {
+		"g": ["tundra_gravel", 3.0, 4.0, 3.0, TUNDRA_GRAVEL[0]],
+		"u": ["tundra_tussock", 4.0, 3.0, 3.0, TUNDRA_GRASS[0]],
+		"s": ["tundra_shore", 2.0, 4.0, 3.0, TUNDRA_GRAVEL[1]],
+		"I": ["tundra_ice", 1.0, 0.0, 0.0, TUNDRA_ICE[0]],
+		"w": ["tundra_melt", 0.0, 0.0, 0.0, TUNDRA_MELT[0]],
+		"f": ["farmland", 2.0, 2.0, 1.0, P.FARMLAND[0]],
+	}
+
+static func _t_grow_map(m: Array) -> void:
+	_t_blob(m, 23.5, 28.0, 5.6, 3.9, "s", 6061, 0.3, ".tm")
+	_t_blob(m, 23.5, 28.0, 4.5, 3.0, "I", 23, 0.25, "is")
+	_t_blob(m, 24.5, 28.5, 2.0, 1.2, "w", 6062, 0.2, "I")
+	_t_blob(m, 9.0, 17.5, 2.6, 1.8, "g", 6063, 0.35, ".tm")
+	_t_blob(m, 11.0, 26.0, 3.5, 2.0, "u", 6064, 0.35, ".tm")
+	for y in range(9, 11):
+		for x in range(21, 25):
+			Hub.put(m, x, y, "f")
+
+static func _t_grow_objects(m: Array, o: Array, over: Array) -> void:
+	var skip := Hub.VIEW_2X.grow(48)
+	Hub.scatter(m, "m", ["bio/tundra/willow0", "bio/tundra/willow1"], 0.14, 6070, o, true, skip, 26)
+	Hub.scatter(m, ".", ["bio/tundra/willow0"], 0.03, 6071, o, true, skip, 26)
+	Hub.scatter(m, "u", ["bio/tundra/cottongrass0", "bio/tundra/cottongrass1", "bio/tundra/cottongrass2"], 0.6, 6072, o,
+		true, skip, 24)
+	Hub.scatter(m, "u", ["bio/tundra/cottongrass1", "bio/tundra/sedge3"], 0.5, 6073, o, true, skip, 12)
+	Hub.scatter(m, "s", ["bio/tundra/willow1", "bio/tundra/cottongrass1", "bio/tundra/lichen0"], 0.3, 6074, o, false, skip, 26)
+	Hub.scatter(m, "g", ["bio/tundra/lichen0", "bio/tundra/lichen1"], 0.55, 6075, o, false, skip, 24)
+	Hub.scatter(m, "m", ["bio/tundra/lichen1"], 0.12, 6076, o, false, skip, 14)
+	Hub.scatter(m, "m.", ["bio/tundra/sedge3", "bio/tundra/sedge4"], 0.12, 6077, o, true, skip, 18)
+	for e in [[13.0, 25.8], [15.4, 26.5], [17.9, 25.9], [9.3, 22.8]]:
+		o.append(Hub.obj("bio/tundra/caribou/walk", e[0], e[1]))
+	o.append(Hub.obj("bio/tundra/caribou/idle", 21.8, 17.5))
+	o.append(Hub.obj("bio/tundra/caribou/idle", 22.9, 19.0, true))
+	o.append(Hub.obj("bio/tundra/wolf/walk", 10.4, 27.6))
+	o.append(Hub.obj("bio/tundra/wolf/idle", 21.4, 24.9, true))
+	o.append(Hub.obj("bio/tundra/iron/0", 9.6, 18.6))
+	o.append(Hub.obj("bio/tundra/coal/0", 8.4, 16.9))
+	for k in 4:
+		o.append(["bio/tundra/potato/%d" % k, (21 + k) * 32 + 16, 9 * 32 + 16, false, false])
+		o.append(["bio/tundra/potato/%d" % [3, 3, 2, 2][k], (21 + k) * 32 + 16, 10 * 32 + 16, false, false])
+	# the blizzard rolls in over the ridge and down the far side (never over the 2x view)
+	for k in 8:
+		for r in 3:
+			over.append(["bio/tundra/blizzard", 256 + k * 64, 252 + r * 64, [0.65, 0.5, 0.35][r]])
+	for py in range(444, 829, 64):
+		over.append(["bio/tundra/blizzard", 640, py, 0.35])
+		over.append(["bio/tundra/blizzard", 704, py, 0.5])
+
 static func _tundra_grounds() -> Dictionary:
 	return {
 		K_OPEN: ["tundra_snow", 7.0, 6.0, 5.0, SNOW[1]],
 		K_FOREST: ["tundra_moss", 5.0, 4.0, 4.0, TUNDRA_GRASS[0]],
+		K_ROCK: ["tundra_gravel", 3.0, 4.0, 3.0, TUNDRA_GRAVEL[0]],
+		K_SHORE: ["tundra_shore", 2.0, 4.0, 3.0, TUNDRA_GRAVEL[1]],
+		K_WATER: ["tundra_melt", 0.0, 0.0, 0.0, TUNDRA_MELT[0]],
 		K_HIGH: ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
+		K_ICE: ["tundra_ice", 1.0, 0.0, 0.0, TUNDRA_ICE[0]],
+		K_SPARE: ["tundra_tussock", 4.0, 3.0, 3.0, TUNDRA_GRASS[0]],
 	}
 
 static func _tundra_ramps() -> Dictionary:
 	return {
-		"fixed": [LICHEN, CLOUDBERRY, CARIBOU, CARIBOU_PALE, ANTLER] + _wolf_fixed(WOLF_WHITE) + _potato_fixed() +
-			_deposit_fixed() + SAMPLE_FIXED,
-		"foliage": [{"name": "snow pine", "PINE_HI": Plants.PINE_HI, "TUNDRA_LEAF": TUNDRA_LEAF}],
-		"ground": [{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS}],
-		"water": [],
+		"fixed": [LICHEN, CLOUDBERRY, CARIBOU, CARIBOU_PALE, ANTLER, COTTON, LICHEN_PALE] + _wolf_fixed(WOLF_WHITE) +
+			_potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
+		"foliage": [
+			{"name": "snow pine", "PINE_HI": Plants.PINE_HI, "TUNDRA_LEAF": TUNDRA_LEAF, "WILLOW": WILLOW},
+			{"name": "black spruce", "PINE_HI": _hex("121e2a 1a3038 26463f 3a5e48 5c7c56 8aa070"), "TUNDRA_LEAF": _hex("1a2630 283c3c 3e5848 5e7a56 92a676"), "WILLOW": _hex("1e2a32 324640 4e6650 74885e a8b484")},
+			{"name": "autumn rust", "PINE_HI": _hex("1e2a2a 34443a 4e6040 74804a a2a058 d0c070"), "TUNDRA_LEAF": _hex("3a1e22 6a2c26 a0482c cc7a38 ecb458"), "WILLOW": _hex("3a2a1e 6a4a24 9e7a2c cca23c f0d470")},
+			{"name": "hoarfrost", "PINE_HI": _hex("24384a 3a5a64 5a7c7e 7ea092 a8c4aa d4e4c8"), "TUNDRA_LEAF": _hex("28384a 42586a 66807e 92a896 c4d4c0"), "WILLOW": _hex("2c3a4a 4a5e66 72887e 9cb09c cad8c4")},
+		],
+		"ground": [
+			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL},
+			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6")},
+			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0")},
+			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc")},
+		],
+		"water": [
+			{"name": "blue lake", "TUNDRA_ICE": TUNDRA_ICE, "TUNDRA_MELT": TUNDRA_MELT},
+			{"name": "glacial teal", "TUNDRA_ICE": _hex("2e6a78 4e9aa4 80c4c8 b4e2e0 e4f6f4"), "TUNDRA_MELT": _hex("10303a 164450 1e5e68 2e8488 6abcb6")},
+			{"name": "black lake", "TUNDRA_ICE": _hex("343c52 545e78 7e8aa0 aeb8c8 dce2ea"), "TUNDRA_MELT": _hex("0e1220 161c2e 222c42 384660 66788e")},
+			{"name": "silt milk", "TUNDRA_ICE": _hex("5a7a7a 84a4a0 aec8c0 d2e4dc eef6f0"), "TUNDRA_MELT": _hex("2a4440 3a5c56 50786c 6e9886 a4c4b0")},
+		],
 	}
 
 # ==================================================================================================
