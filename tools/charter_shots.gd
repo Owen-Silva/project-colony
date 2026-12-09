@@ -80,6 +80,20 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 4 and _t > 1.5:
 		_shot("4_economy")
+		# lane charter2: the Home marker is now the Capital at the hall (map, then the world)
+		var hw: Dictionary = main.sim.explore.home_wp()
+		print("CHARTER home marker '%s' at %d,%d (hall %s)" % [hw.get("name", "?"), int(hw.get("x", -1)), int(hw.get("y", -1)),
+			Charter.hall(main.sim.colony).x if Charter.hall(main.sim.colony) != null else -1])
+		main.press_menu(main.menus.slot_of("map"))
+		_step = 5
+		_t = 0.0
+	elif _step == 5 and _t > 1.5:
+		_shot("5_capital_map")
+		main.press_menu(main.menus.slot_of("map"))
+		_step = 6
+		_t = 0.0
+	elif _step == 6 and _t > 1.0:
+		_shot("6_capital_world")
 		print("CHARTER SHOTS errors: %d" % _errs.count)
 		return true
 	return false
