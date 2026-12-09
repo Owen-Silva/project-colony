@@ -1,49 +1,48 @@
 extends RefCounted
-## Done-alert chimes (lane qol-alerts; DESIGN "Done alerts"): soft, short bell tones synthesized here from PCM
-## (no audio files; made by us). One AudioStreamWAV per alert kind, built once and cached for the whole run.
-## A note = fundamental + two quieter overtones from a one-cycle wavetable, 6 ms attack, exponential decay
-## (multiplicative recurrence: no exp()/sin() per sample), the last 30 ms faded to silence. Peak -10 dBFS.
+## Done-alert sounds (lane qol-alerts; DESIGN "Done alerts"). Recorded since lane sfx-final (Owen 12-09: no
+## code-made sound anywhere; every sound the same recorded style): one short OGG per alert kind,
+## game/audio/sfx/alert_<kind>.ogg, found through the generated game/audio/sfx_index.gd (FILES["alert_<kind>"];
+## tools/sfx_import.js). Each is loaded once and cached for the whole run; game/alerts.gd runs warm() on a
+## WorkerThreadPool task at startup, so neither a frame nor the first alert waits for a file.
 
-const RATE := 22050
-const TABLE := 512                    # one cycle of the note's waveform
-const PEAK := 0.32                    # -10 dBFS: soft beside the music
+const SfxIndex = preload("res://game/audio/sfx_index.gd")
 const KINDS := ["research", "building", "milestone", "trade"]
+## Each kind's level in dB (the sound picks' final.json "db"; the files sit at the alerts target, -20 LUFS):
+## milestone 1 dB over the rest, the rarest and biggest news.
+const DB := {"research": -1.0, "building": -1.0, "milestone": 0.0, "trade": -1.0}
 
-## kind -> [length s, decay tau s, [[start s, Hz, gain], ...]]
-const SPEC := {
-	# a rising open fifth then the octave: "figured it out"
-	"research": [0.95, 0.30, [[0.0, 440.0, 0.8], [0.08, 659.25, 0.8], [0.16, 880.0, 1.0]]],
-	# a low, warm two-note "done" (G4 -> C5)
-	"building": [0.75, 0.22, [[0.0, 392.0, 0.9], [0.09, 523.25, 1.0]]],
-	# a slow major arpeggio up to the octave, longer tail
-	"milestone": [1.25, 0.40, [[0.0, 523.25, 0.7], [0.10, 659.25, 0.7], [0.20, 783.99, 0.8], [0.30, 1046.5, 1.0]]],
-	# two quick high notes: a coin-like clink
-	"trade": [0.55, 0.15, [[0.0, 987.77, 0.8], [0.06, 1318.51, 1.0]]],
-}
-
-static var _cache := {}               # kind -> AudioStreamWAV (guarded by _lock: game/alerts.gd warms it on a worker thread)
-static var _table := PackedFloat32Array()
+static var _cache := {}               # kind -> AudioStream, or false = no file (guarded by _lock: warm() runs on a worker thread)
 static var _lock := Mutex.new()
 
-## The cached chime for a kind (built on first use; unknown kinds get the building chime).
-static func stream(kind: String) -> AudioStreamWAV:
-	if not SPEC.has(kind):
+## The res:// file a kind plays ("" = none). Alerts never vary: a kind with several takes uses its first.
+static func file_of(kind: String) -> String:
+	var files: Array = SfxIndex.FILES.get("alert_" + kind, [])
+	return String(files[0]) if not files.is_empty() else ""
+
+## The cached sound for a kind (loaded on first use; unknown kinds get the building sound); null = no file.
+static func stream(kind: String) -> AudioStream:
+	if not KINDS.has(kind):
 		kind = "building"
 	_lock.lock()
-	var w: AudioStreamWAV = _cache.get(kind)
+	var s = _cache.get(kind)
 	_lock.unlock()
-	if w == null:
-		w = build(kind)
+	if s == null:
+		var p := file_of(kind)
+		var r = load(p) if p != "" and ResourceLoader.exists(p) else null
+		s = r if r is AudioStream else false
 		_lock.lock()
 		if _cache.has(kind):
-			w = _cache[kind]                  # another thread finished first: one stream per kind
+			s = _cache[kind]                  # another thread finished first: one stream per kind
 		else:
-			_cache[kind] = w
+			_cache[kind] = s
 		_lock.unlock()
-	return w
+	return s if s is AudioStream else null
 
-## Builds every chime (~0.4 s of GDScript in a debug build): game/alerts.gd runs this on a WorkerThreadPool task
-## at startup, so neither a frame nor the first alert pays for it.
+## Loads every kind's sound: game/alerts.gd runs this on a WorkerThreadPool task at startup.
+## A kind's level in dB (unknown kinds play the building sound, so they get its level).
+static func db_of(kind: String) -> float:
+	return float(DB.get(kind if KINDS.has(kind) else "building", 0.0))
+
 static func warm() -> void:
 	for k in KINDS:
 		stream(k)
@@ -53,60 +52,3 @@ static func is_cached(kind: String) -> bool:
 	var has := _cache.has(kind)
 	_lock.unlock()
 	return has
-
-static func _wavetable() -> PackedFloat32Array:
-	_lock.lock()
-	if _table.is_empty():
-		var tab := PackedFloat32Array()
-		tab.resize(TABLE)
-		for i in TABLE:
-			var ph := TAU * float(i) / float(TABLE)
-			tab[i] = sin(ph) + 0.22 * sin(2.0 * ph) + 0.06 * sin(3.0 * ph)
-		_table = tab
-	var out := _table
-	_lock.unlock()
-	return out
-
-static func build(kind: String) -> AudioStreamWAV:
-	var spec: Array = SPEC[kind]
-	var n := int(float(spec[0]) * RATE)
-	var tau: float = spec[1]
-	var buf := PackedFloat32Array()
-	buf.resize(n)
-	var tab := _wavetable()
-	var k := exp(-1.0 / (tau * RATE))                 # per-sample decay
-	var attack := int(0.006 * RATE)
-	for note: Array in spec[2]:
-		var start := int(float(note[0]) * RATE)
-		var inc := float(note[1]) * TABLE / RATE
-		var env: float = note[2]
-		var ph := 0.0
-		for i in range(start, n):
-			var a := env
-			var j := i - start
-			if j < attack:
-				a *= float(j) / attack
-			buf[i] += tab[int(ph) & (TABLE - 1)] * a
-			ph += inc
-			if ph >= TABLE:
-				ph -= TABLE
-			env *= k
-	# fade out the tail, normalise to PEAK, write 16-bit little-endian PCM
-	var fade := int(0.03 * RATE)
-	var peak := 0.0001
-	for i in n:
-		if i >= n - fade:
-			buf[i] *= float(n - i) / fade
-		peak = maxf(peak, absf(buf[i]))
-	var g := PEAK / peak * 32767.0
-	var bytes := PackedByteArray()
-	bytes.resize(n * 2)
-	for i in n:
-		bytes.encode_s16(i * 2, int(buf[i] * g))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = RATE
-	w.stereo = false
-	w.loop_mode = AudioStreamWAV.LOOP_DISABLED
-	w.data = bytes
-	return w

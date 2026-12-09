@@ -1,6 +1,7 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds volume, Done alerts (one switch per kind),
+## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds (opens the
+## Sound page: Master, Music and each sound group, a slider + on/off each; lane sfx), Done alerts (one switch per kind),
 ## Death waypoint, "Title screen" design picker, Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
@@ -10,6 +11,8 @@ signal design_changed(id: String)
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
+const Settings = preload("res://ui/settings.gd")
+const SfxIndex = preload("res://game/audio/sfx_index.gd")
 ## Every artist credited (Owen 12-07); Solace is CC BY 4.0 and needs it. Full lines: game/audio/music/CREDITS.md.
 const MUSIC_CREDITS := "Music: Solace by Scott Buckley (CC BY 4.0) · Meadow Thoughts by écrivain · November Snow by The Cynic Project · Underwater Theme by Cleyton RX (CC0)"
 
@@ -27,10 +30,20 @@ var music_slider: HSlider
 var music_value: Label
 var music_credits: Label
 var _music_dragging := false
-# lane qol-alerts: SFX volume, done-alert switches (Settings.ALERT_KINDS), death waypoint
+# lane qol-alerts: done-alert switches (Settings.ALERT_KINDS), death waypoint.
+# lane sfx: the Sound page (Master, Music, each sound group: slider + on/off). sfx_slider / sfx_value = its
+# Interface row (the alert chimes' group; was the single "Sounds" slider).
+var sound_button: Button
+var sound_page: VBoxContainer
+var sound_back: Button
+var sound_credits: Label          # the Sound page's credits line (sound_credits_text(); hidden when there are none)
+var level_sliders := {}           # "master" / "music" / group -> HSlider
+var level_values := {}            # key -> Label
+var mute_checks := {}             # key -> CheckButton (pressed = sound on)
 var sfx_slider: HSlider
 var sfx_value: Label
-var _sfx_dragging := false
+var _level_dragging := false
+var _main_page: Control
 var alert_checks := {}            # kind -> CheckBox
 var death_wp_check: CheckButton
 const ALERT_LABELS := {"research": "Research", "building": "Buildings", "milestone": "Milestones", "trade": "Trade"}
@@ -98,25 +111,13 @@ func _ready() -> void:
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	v.add_child(music_credits)
 
-	var sh := HBoxContainer.new()
-	sh.add_theme_constant_override("separation", 12)
-	sfx_slider = HSlider.new()
-	sfx_slider.name = "SfxVolume"
-	sfx_slider.min_value = 0
-	sfx_slider.max_value = 100
-	sfx_slider.step = 1
-	sfx_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sfx_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sfx_slider.value_changed.connect(_on_sfx)
-	sfx_slider.drag_started.connect(func(): _sfx_dragging = true)
-	sfx_slider.drag_ended.connect(_on_sfx_drag_end)
-	sh.add_child(sfx_slider)
-	sfx_value = Label.new()
-	sfx_value.add_theme_font_size_override("font_size", 17)
-	sfx_value.custom_minimum_size = Vector2(44, 0)
-	sfx_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	sh.add_child(sfx_value)
-	v.add_child(_row("Sounds", sh))
+	# lane sfx: one button here; the levels (master, music, every sound group: slider + on/off) live on the Sound page
+	sound_button = Button.new()
+	sound_button.name = "SoundLevels"
+	sound_button.text = "Volume and mute..."
+	sound_button.theme_type_variation = &"GameButton"
+	sound_button.pressed.connect(show_sound_page.bind(true))
+	v.add_child(_row("Sounds", sound_button))
 
 	var ah := HBoxContainer.new()
 	ah.name = "Alerts"
@@ -151,6 +152,8 @@ func _ready() -> void:
 	done_button.custom_minimum_size = Vector2(0, 46)
 	done_button.pressed.connect(func(): closed.emit())
 	v.add_child(done_button)
+	_main_page = v
+	_build_sound_page(m)
 	_refresh()
 
 func _row(label: String, ctl: Control) -> Control:
@@ -173,6 +176,8 @@ func _caps() -> Array:
 ## Refresh every row from settings/prefs and focus the first control.
 func open() -> void:
 	visible = true
+	if sound_page != null and sound_page.visible:
+		show_sound_page(false)
 	_refresh()
 	if fps_option:
 		fps_option.grab_focus()
@@ -189,9 +194,7 @@ func _refresh() -> void:
 	music_slider.set_value_no_signal(int(settings.music_volume) if settings != null else 70)
 	music_slider.editable = settings != null
 	_music_text()
-	sfx_slider.set_value_no_signal(int(settings.sfx_volume) if settings != null else 70)
-	sfx_slider.editable = settings != null
-	_sfx_text()
+	_refresh_levels()
 	for k: String in alert_checks:
 		var cb: CheckBox = alert_checks[k]
 		cb.set_pressed_no_signal(settings.alert_on(k) if settings != null else true)
@@ -251,23 +254,188 @@ func _on_music_drag_end(_changed: bool) -> void:
 	if settings != null:
 		settings.save_cfg()
 
-func _sfx_text() -> void:
-	sfx_value.text = "Off" if int(sfx_slider.value) <= 0 else "%d" % int(sfx_slider.value)
+# ---- lane sfx: the Sound page ----
+const LEVEL_LABEL := {"master": "Master", "music": "Music"}
+## Every sound file's full credit (title, author, link, licence) lives in the public repo: an exported game carries
+## no .md files, so the in-game line links there instead of naming a file the player cannot open.
+const SOUND_CREDITS_URL := "https://github.com/Owen-Silva/project-colony/blob/main/game/audio/sfx/CREDITS.md"
+## The Sound page does not scroll (it fits the 720 px window), so the credits are one short summary, not a name
+## list: CC BY authors by name (their licence asks for it; past this many characters the rest become "N more CC BY
+## creators"), every CC0 author counted per site.
+const SOUND_CREDITS_MAX := 360
 
-## Live onto the SFX bus; saved like the music slider (at drag end while dragging).
-func _on_sfx(val: float) -> void:
-	_sfx_text()
+## The Sound page's credits line from the generated SfxIndex.CREDITS ([{author, license, site}], sorted), e.g.
+## "Sound effects: Kenney (kenney.nl) and 32 Freesound.org creators, all CC0. Full list: <SOUND_CREDITS_URL>".
+static func sound_credits_text(credits: Array = SfxIndex.CREDITS) -> String:
+	if credits.is_empty():
+		return ""
+	var named: Array = []                         # "Author (CC BY 4.0)": a CC BY licence asks for the name
+	var sites := {}                               # site -> Array of the CC0 authors there
+	for c in credits:
+		var lic := String(c.get("license", ""))
+		var author := String(c.get("author", ""))
+		if lic.begins_with("CC BY"):
+			named.append("%s (%s)" % [author, lic])
+		else:
+			var site := String(c.get("site", ""))
+			if not sites.has(site):
+				sites[site] = []
+			(sites[site] as Array).append(author)
+	var groups: Array = []                        # one-author sites by name, then "N <Site> creators", most first
+	var counted: Array = []
+	for site: String in sites:
+		var names: Array = sites[site]
+		if names.size() == 1:
+			var one := String(names[0])
+			groups.append(one if site == "" or one.contains(site) else "%s (%s)" % [one, site])
+		else:
+			counted.append([names.size(), site])
+	groups.sort()
+	counted.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or (a[0] == b[0] and String(a[1]) < String(b[1])))
+	for n: Array in counted:
+		var site := String(n[1])
+		groups.append("%d %s creators" % [n[0], site.substr(0, 1).to_upper() + site.substr(1) if site != "" else "other"])
+	var keep := named.size()
+	var text := _sound_credits_line(named, groups, keep)
+	while text.length() > SOUND_CREDITS_MAX and keep > 1:
+		keep -= 1
+		text = _sound_credits_line(named, groups, keep)
+	return text
+
+## "A and B" / "A, B and C".
+static func _and_join(items: Array) -> String:
+	if items.size() <= 1:
+		return "" if items.is_empty() else String(items[0])
+	return ", ".join(PackedStringArray(items.slice(0, items.size() - 1))) + " and " + String(items[-1])
+
+## One credits line naming the first `keep` CC BY authors (the rest become "N more CC BY creators").
+static func _sound_credits_line(named: Array, groups: Array, keep: int) -> String:
+	var by: Array = named.slice(0, keep)
+	if keep < named.size():
+		by.append("%d more CC BY creators" % (named.size() - keep))
+	var body := ""
+	if by.is_empty():
+		body = _and_join(groups) + ", all CC0"
+	elif groups.is_empty():
+		body = _and_join(by)
+	else:
+		body = _and_join(by) + "; CC0: " + _and_join(groups)
+	return "Sound effects: " + body + ". Full list: " + SOUND_CREDITS_URL
+
+func _build_sound_page(m: Control) -> void:
+	sound_page = VBoxContainer.new()
+	sound_page.name = "SoundPage"
+	sound_page.add_theme_constant_override("separation", 10)
+	sound_page.visible = false
+	m.add_child(sound_page)
+	var title := Label.new()
+	title.text = "Sound"
+	title.add_theme_font_size_override("font_size", 30)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sound_page.add_child(title)
+	var keys: Array = ["master", "music"]
+	keys.append_array(Settings.GROUPS)
+	for k: String in keys:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 12)
+		var sl := HSlider.new()
+		sl.name = "Level_" + k
+		sl.min_value = 0
+		sl.max_value = 100
+		sl.step = 1
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sl.value_changed.connect(_on_level.bind(k))
+		sl.drag_started.connect(func(): _level_dragging = true)
+		sl.drag_ended.connect(_on_level_drag_end)
+		h.add_child(sl)
+		var lv := Label.new()
+		lv.add_theme_font_size_override("font_size", 17)
+		lv.custom_minimum_size = Vector2(44, 0)
+		lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		h.add_child(lv)
+		var cb := CheckButton.new()
+		cb.name = "On_" + k
+		cb.tooltip_text = "Sound on / off"
+		cb.add_theme_font_size_override("font_size", 15)
+		cb.toggled.connect(_on_mute.bind(k))
+		h.add_child(cb)
+		level_sliders[k] = sl
+		level_values[k] = lv
+		mute_checks[k] = cb
+		sound_page.add_child(_row(String(LEVEL_LABEL.get(k, Settings.GROUP_LABEL.get(k, k))), h))
+	sfx_slider = level_sliders["ui"]
+	sfx_value = level_values["ui"]
+	sound_credits = Label.new()
+	sound_credits.name = "SoundCredits"
+	sound_credits.text = sound_credits_text()
+	sound_credits.visible = sound_credits.text != ""
+	sound_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sound_credits.custom_minimum_size = Vector2(464, 0)    # as MusicCredits: an autowrap label needs a width
+	sound_credits.add_theme_font_size_override("font_size", 13)
+	sound_credits.modulate = Color(1, 1, 1, 0.75)
+	sound_page.add_child(sound_credits)
+	sound_back = Button.new()
+	sound_back.name = "SoundBack"
+	sound_back.text = "Back"
+	sound_back.theme_type_variation = &"GameButton"
+	sound_back.custom_minimum_size = Vector2(0, 46)
+	sound_back.pressed.connect(show_sound_page.bind(false))
+	sound_page.add_child(sound_back)
+
+## Swap between the main Options page and the Sound page (Back returns; open() always starts on the main page).
+func show_sound_page(on: bool) -> void:
+	if sound_page == null:
+		return
+	_refresh()
+	sound_page.visible = on
+	_main_page.visible = not on
+	if on:
+		level_sliders["master"].grab_focus()
+	elif sound_button:
+		sound_button.grab_focus()
+
+func _refresh_levels() -> void:
+	for k: String in level_sliders:
+		var sl: HSlider = level_sliders[k]
+		sl.set_value_no_signal(settings.level(k) if settings != null else 70)
+		sl.editable = settings != null
+		var cb: CheckButton = mute_checks[k]
+		cb.set_pressed_no_signal(not settings.muted(k) if settings != null else true)
+		cb.disabled = settings == null
+		_level_text(k)
+
+func _level_text(k: String) -> void:
+	var v := int(level_sliders[k].value)
+	level_values[k].text = "Off" if v <= 0 else "%d" % v
+	var cb: CheckButton = mute_checks[k]
+	cb.text = "On" if cb.button_pressed else "Off"
+
+## Live onto the bus; saved at once from keys/clicks, at drag end while dragging (no file write per step).
+func _on_level(val: float, k: String) -> void:
+	_level_text(k)
 	if settings == null:
 		return
-	settings.sfx_volume = int(val)
+	settings.set_level(k, int(val))
 	settings.apply_audio()
-	if not _sfx_dragging:
+	if k == "music" and music_slider:
+		music_slider.set_value_no_signal(int(val))
+		_music_text()
+	if not _level_dragging:
 		settings.save_cfg()
 
-func _on_sfx_drag_end(_changed: bool) -> void:
-	_sfx_dragging = false
+func _on_level_drag_end(_changed: bool) -> void:
+	_level_dragging = false
 	if settings != null:
 		settings.save_cfg()
+
+func _on_mute(on: bool, k: String) -> void:
+	_level_text(k)
+	if settings == null:
+		return
+	settings.set_muted(k, not on)
+	settings.apply_audio()
+	settings.save_cfg()
 
 func _on_alert(on: bool, kind: String) -> void:
 	if settings == null:

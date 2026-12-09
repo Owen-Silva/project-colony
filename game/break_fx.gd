@@ -30,6 +30,9 @@ extends Node2D
 ## objects, ysort)`; it reads colony_view.sim / origin / cam_ux each frame (main sets them).
 
 signal felled(tile: Vector2i, handle: int)
+## lane sfx: a sound moment (game/audio/sfx_events.gd plays it). id = a game/audio/sfx.gd id; wx/wy world px near
+## the camera (x unwrapped like the FX); hero = the hero did it (else a colonist / the world). View-only.
+signal sound(id: String, wx: float, wy: float, hero: bool)
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -552,6 +555,7 @@ func _hit(w: Work) -> void:
 	var x := _near_x(w.wx)
 	var y := w.wy
 	var sd := w.side
+	_sound(HIT_SOUND[w.kind] if w.kind < HIT_SOUND.size() else "", x, y, w)
 	match w.kind:
 		W_TREE:
 			_burst(P_CHIP, S_CHIP_WOOD, 3, x + sd * 3.0, y + 1.0, 4.0, 2 + _rng.randi() % 2, 26.0, 70.0, sd * 22.0, 0.9)
@@ -586,6 +590,10 @@ func _break(w: Work, late: bool) -> void:
 		return
 	var x := _near_x(w.wx)
 	var y := w.wy
+	if w.kind == W_TREE:
+		_sound("tree_fall", x, y, w)
+	elif w.kind == W_BOULDER or w.kind == W_ROCK:
+		_sound("rock_break", x, y, w)
 	match w.kind:
 		W_TREE:
 			var away := Vector2(_wrap_dx(w.wx - w.who.x), w.wy - w.who.y)
@@ -606,6 +614,17 @@ func _break(w: Work, late: bool) -> void:
 					_rng.randf_range(-14.0, 14.0), _rng.randf_range(0.0, 5.0), 18.0, _rng.randf_range(1.2, 1.8))
 		W_CROP:
 			_cut_crop(w)
+
+## lane sfx: hit sound per work kind (index = W_*); "" = none.
+const HIT_SOUND := ["chop", "mine_rock", "mine_rock", "pick_bush", "harvest_crop", "mine_rock"]
+
+func _sound(id: String, x: float, y: float, w: Work) -> void:
+	if id == "" or not has_connections("sound"):
+		return
+	var hero := false
+	if sim != null and w != null:
+		hero = absf(_wrap_dx(w.who.x - float(sim.hero_x) / SUB_PER_PX)) < 3.0 and absf(w.who.y - float(sim.hero_y) / SUB_PER_PX) < 3.0
+	sound.emit(id, x, y, hero)
 
 # --- Trees ----------------------------------------------------------------------------------------
 
@@ -877,6 +896,7 @@ func collapse(b: Dictionary) -> void:
 	var r := Rect2(art.regions[name])
 	var o := Vector2(art.origins[name])
 	var foot := Vector2(b.x * TPX + b.w * TPX * 0.5, b.y * TPX + b.h * TPX - 1)
+	_sound("building_collapse", _near_x(foot.x), foot.y, null)
 	var f := Fx.new()
 	f.kind = FX_COLLAPSE
 	f.wx = foot.x
@@ -1041,6 +1061,7 @@ func _diff_creatures() -> void:
 		if int(cr.get("hp", 1)) <= 0:
 			var stalker: bool = cr.k == Defs.Creature.STALKER
 			knock_down("stalker/idle" if stalker else "sheep/idle", float(cr.x) / SUB_PER_PX, float(cr.y) / SUB_PER_PX, left)
+			_sound("creature_down", _near_x(float(cr.x) / SUB_PER_PX), float(cr.y) / SUB_PER_PX, null)
 	_drop.clear()
 	for cr in sim.creatures.list:
 		if not _ctrack.has(cr.id):
@@ -1058,6 +1079,7 @@ func _diff_agents(c) -> void:
 		_atrack.erase(id)
 		if int(a.get("hp", 1)) <= 0:
 			knock_down("colonist/idle", float(a.x) / SUB_PER_PX, float(a.y) / SUB_PER_PX, int(id) % 2 == 0)
+			_sound("colonist_down", _near_x(float(a.x) / SUB_PER_PX), float(a.y) / SUB_PER_PX, null)
 	_drop.clear()
 	for a in c.agents:
 		if not _atrack.has(a.id):
