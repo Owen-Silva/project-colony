@@ -682,14 +682,144 @@ const WOLF_TAWNY := [Color("#2e2020"), Color("#54382c"), Color("#80583c"), Color
 static func _build_taiga(s, seed: int) -> void:
 	pass
 
+## Wolf extras shared by every coat: amber eyes, panting tongue.
+const WOLF_EYE := [Color("#b9782a"), Color("#f1c95a")]
+const WOLF_MOUTH := [Color("#7a2c3c"), Color("#c95c68")]
+## Wolf cell (faces right; origin between the paws, paw row y 27).
+const WOLF_CELL := Vector2i(46, 30)
+const WOLF_ORIGIN := Vector2i(21, 27)
+
 ## The wolf rig in three coats: bio/taiga/wolf (grey), bio/tundra/wolf (white), bio/steppe/wolf (tawny).
 static func _build_wolves(s, seed: int) -> void:
-	pass
+	var sh := Plants._shadow_sprite(12.5, 3.0, 1.0, 0.0)
+	for e in [["taiga", WOLF_GREY], ["tundra", WOLF_WHITE], ["steppe", WOLF_TAWNY]]:
+		var n: String = "bio/%s/wolf/" % e[0]
+		var walk: Array = []
+		var idle: Array = []
+		for f in 6:
+			walk.append(_wolf(e[1], f, true))
+			idle.append(_wolf(e[1], f, false))
+		s.add_anim(n + "walk", walk, 10.0, true, WOLF_ORIGIN)
+		s.add_anim(n + "idle", idle, 5.0, true, WOLF_ORIGIN)
+		s.add(n + "walk.shadow", sh["img"], sh["origin"])
+		s.add(n + "idle.shadow", sh["img"], sh["origin"])
 
 ## Every colour one wolf coat paints (the coat plus shared eye / nose / tongue tones); tundra and steppe
 ## "fixed" lists append _wolf_fixed(their coat). Grow it here only.
 static func _wolf_fixed(coat: Array) -> Array:
-	return [coat]
+	return [coat, WOLF_EYE, WOLF_MOUTH]
+
+## One wolf leg: fore legs straight, hind legs with a 1 px hock kink; paw row `bot` (toes forward).
+static func _wolf_leg(L: Image, x: int, top: int, bot: int, c: Array, far: bool, hind: bool) -> void:
+	var d := 1 if far else 2
+	if hind:
+		var hk := top + ((bot - top) >> 1)
+		Px.rect(L, x + 1, top, 2, hk - top, c[d])
+		Px.rect(L, x + 1, top, 1, hk - top, c[d + 1])
+		Px.rect(L, x, hk, 2, bot - hk, c[d])
+		Px.rect(L, x, hk, 1, bot - hk, c[d + 1])
+	else:
+		Px.rect(L, x, top, 2, bot - top, c[d])
+		Px.rect(L, x, top, 1, bot - top, c[d + 1])
+	Px.rect(L, x, bot, 3, 1, c[d - 1] if far else c[d])
+
+## Wolf facing right (46x30, origin (21, 27)): deep chest, darker saddle, pale belly / jaw, bushy tail with
+## a dark tip, upright ears. walk: 6 frames (GAIT_*); idle: panting tongue, tail sway, ear flick, blink.
+static func _wolf(c: Array, f: int, walk: bool) -> Image:
+	var by: int = GAIT_BOB[f] if walk else 0
+	var hb: int = GAIT_HBOB[f] if walk else [0, 0, 0, 1, 1, 0][f]
+	var im := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	# bushy tail hanging from the rump, swaying
+	var tl := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	var sw: float = ([0.0, 1.0, 1.0, 0.0, -1.0, -1.0] if walk else [0.0, 0.0, 1.0, 1.0, 0.0, -1.0])[f]
+	var prev := Vector2(10.0, 12.0 + by)
+	for i in range(1, 7):
+		var u := i / 6.0
+		var q := Vector2(10.0 - 6.0 * u - sw * u, 12.0 + by + 9.5 * u - 1.5 * u * u)
+		Chars._seg(tl, prev, q, c[2], 3 if i < 6 else 2)
+		prev = q
+	Chars._shade_blob(tl, 7.0, 14.0 + by, 6.0, 8.0, c, 1, 3, 0.4)
+	for y in range(19 + by, WOLF_CELL.y):
+		for x in 12:
+			if tl.get_pixel(x, y).a > 0.5:
+				tl.set_pixel(x, y, c[0] if y > 20 + by else c[1])
+	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
+	var far := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	var near := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	var lx := [11, 26, 13, 28]
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = GAIT_ADX[f] if pa else GAIT_BDX[f]
+			lift = GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]
+		_wolf_leg(far if i < 2 else near, lx[i] + dx, 17 + by, 27 - lift, c, i < 2, i % 2 == 0)
+	# body: haunch, barrel, deep chest, shaded as one form
+	var b := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	Px.ellipse(b, 12.5, 14.8 + by, 5.0, 4.6, c[2])
+	Px.ellipse(b, 19.0, 15.2 + by, 9.0, 4.0, c[2])
+	Px.ellipse(b, 26.0, 14.4 + by, 5.0, 5.2, c[2])
+	Chars._shade_blob(b, 19.0, 11.5 + by, 14.0, 8.0, c, 1, 3, 0.4)
+	var src := b.duplicate() as Image
+	var ur := src.get_used_rect()
+	for x in range(ur.position.x, ur.end.x):
+		var top := -1
+		for y in range(ur.position.y, ur.end.y):
+			if src.get_pixel(x, y).a > 0.5:
+				top = y
+				break
+		if top < 0:
+			continue
+		var bot := top
+		while bot + 1 < WOLF_CELL.y and src.get_pixel(x, bot + 1).a > 0.5:
+			bot += 1
+		if x >= 10 and x <= 25:   # grizzled dark saddle along the back
+			b.set_pixel(x, top + 1, c[1])
+			if Px.hash3(x, 1, 7) % 3 != 0:
+				b.set_pixel(x, top, c[1] if x > 12 else c[2])
+		if x >= 14 and x <= 30:   # pale belly and brisket
+			b.set_pixel(x, bot - 1, c[4] if x > 22 else c[3])
+			b.set_pixel(x, bot, c[3] if x > 22 else c[2])
+	# head and neck
+	var h := Px.img(WOLF_CELL.x, WOLF_CELL.y)
+	var hy := 10.0 + by + hb
+	var iy := roundi(hy)
+	Px.poly(h, PackedVector2Array([Vector2(25, 16 + by), Vector2(28, hy - 1.0), Vector2(33, hy - 2.0),
+		Vector2(34.5, hy + 3.0), Vector2(31, 18 + by)]), c[2])
+	Px.ellipse(h, 34.0, hy, 3.6, 3.1, c[2])
+	Px.ellipse(h, 38.0, hy + 1.3, 3.2, 1.7, c[2])
+	Chars._shade_blob(h, 33.0, hy - 1.5, 7.5, 6.0, c, 1, 3, 0.45)
+	var hs := h.duplicate() as Image
+	for y in range(iy + 1, mini(iy + 9, WOLF_CELL.y)):
+		for x in range(28, 42):
+			if hs.get_pixel(x, y).a > 0.5 and (x >= 33 or y >= iy + 3) and hs.get_pixel(x, y - 1).a > 0.5:
+				h.set_pixel(x, y, c[4] if x >= 34 or y < iy + 5 else c[3])
+	# ears: far ear darker, near ear lit on its left edge; idle frame 2 flicks the near ear back
+	var fl := 1 if (not walk and f == 2) else 0
+	Px.poly(h, PackedVector2Array([Vector2(33.5, hy - 2.0), Vector2(35.5, hy - 6.5), Vector2(36.5, hy - 1.5)]), c[1])
+	Px.poly(h, PackedVector2Array([Vector2(30.5, hy - 1.5), Vector2(32.0 - fl, hy - 6.5 + fl), Vector2(34.5, hy - 2.0)]), c[2])
+	Px.put(h, 31 - fl, iy - 5 + fl, c[3])
+	Px.put(h, 32, iy - 3, c[0])
+	# eye (blinks on idle frame 5), nose, mouth line, panting tongue on idle frames 0 and 1
+	var blink := not walk and f == 5
+	Px.put(h, 35, iy - 1, c[1] if blink else P.INK)
+	Px.put(h, 36, iy - 1, c[1] if blink else WOLF_EYE[1])
+	Px.put(h, 36, iy, WOLF_EYE[0] if not blink else c[2])
+	Px.put(h, 40, iy, P.INK)
+	Px.put(h, 40, iy + 1, P.INK_SOFT)
+	if not walk and f < 2:
+		Px.rect(h, 37, iy + 3, 2, 1, WOLF_MOUTH[1])
+		Px.put(h, 37, iy + 4, WOLF_MOUTH[0])
+	else:
+		Px.rect(h, 36, iy + 2, 3, 1, P.INK_SOFT)
+	Chars._layer_on(im, tl, c[0])
+	Chars._layer_on(im, far, c[0])
+	Chars._layer_on(im, b, c[0])
+	Chars._layer_on(im, near, c[0])
+	Chars._layer_on(im, h, c[0])
+	Chars._ink(im)
+	return im
 
 static func _taiga_grounds() -> Dictionary:
 	return {}
