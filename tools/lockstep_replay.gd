@@ -3,8 +3,10 @@ extends SceneTree
 ## hashes, so the same stream can be compared across machines / OSes / CPU architectures. Exactly what a lockstep peer
 ## does: Sim.new(), new_game(seed), then every tick the agreed commands for that tick go in through enqueue_net (in
 ## recorded order, AFTER a JSON round trip: ints arrive as floats, as over the network), then step().
+## A fixture with "start": "town" (lane lockstep-xplat2) also runs sim/sandbox.gd setup_new(sim, "town", true) right
+## after new_game, as the recorder did (the sandbox's developed, chartered town; the world-creation step a host does).
 ## Output (grep "^XPLAT"):
-##   XPLAT start seed=S ticks=N cmds=C every=E fixture=...
+##   XPLAT start seed=S start=survival|town ticks=N cmds=C every=E fixture=...
 ##   XPLAT tick=T hash=H                       every E ticks (and every M ticks inside --dense=A-B:M)
 ##   XPLAT parts tick=T <name>=<hash> ...      per part: each state_array() element + each to_dict() key (sorted JSON,
 ##                                             full float precision) + queue contents; names: SA_NAMES, x<i>, d.<key>
@@ -22,6 +24,7 @@ extends SceneTree
 
 const Sim = preload("res://sim/sim.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 const DEFAULT_FIXTURE := "res://tools/fixtures/lockstep_xplat.json"
 
@@ -55,11 +58,14 @@ func _initialize() -> void:
 	var rec_parts := {}          # tick -> {name: hash}
 	for row in fx.get("parts", []):
 		rec_parts[int(row[0])] = row[1]
-	print("XPLAT start seed=%d ticks=%d cmds=%d every=%d fixture=%s os=%s arch=%s" % [int(fx["seed"]), ticks,
-		cmds.size(), every, path, OS.get_name(), Engine.get_architecture_name()])
+	var start := String(fx.get("start", "survival"))
+	print("XPLAT start seed=%d start=%s ticks=%d cmds=%d every=%d fixture=%s os=%s arch=%s" % [int(fx["seed"]), start,
+		ticks, cmds.size(), every, path, OS.get_name(), Engine.get_architecture_name()])
 	var t0 := Time.get_ticks_msec()
 	var s = Sim.new()
 	s.new_game(int(fx["seed"]))
+	if start == "town":
+		Sandbox.setup_new(s, "town", true)
 	var colony_scr: Object = load("res://sim/colony.gd")
 	var exact_on: bool = colony_scr.get("idle_hits_dbg") != null
 	var last_dbg := int(colony_scr.get("idle_hits_dbg")) if exact_on else 0

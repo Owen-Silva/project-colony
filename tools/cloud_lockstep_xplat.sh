@@ -1,26 +1,37 @@
 #!/usr/bin/env bash
 # Lane lockstep-xplat: same command stream -> same state hashes on every OS / CPU. Downloads Godot 4.7.2 for the
 # runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal), imports, then:
-#   MODE=replay (default): tools/lockstep_replay.gd on FIXTURE (default the committed tools/fixtures/lockstep_xplat.json.gz)
-#     RUNS times in parallel (default 2: same-OS repeatability), EVERY (1800) ticks per checkpoint, optional DENSE=A-B:M.
-#     Logs xplat_out/<os>_run<N>.log (full, with the per-part lines); prints the XPLAT tick/rec/end lines of run 1,
-#     "XPLAT runs equal: yes|NO", "script errors: N" and "XPLAT ok" / "XPLAT BAD".
-#   MODE=record (Linux): tools/lockstep_record.gd for each seed in SEEDS (default "11"), MINUTES (150) game minutes,
+#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default both committed fixtures:
+#     tools/fixtures/lockstep_xplat.json = seed 11 balance player, and tools/fixtures/lockstep_xplat_town.json = the
+#     sandbox town driven by two lockstep bots; FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
+#     same-OS repeatability), EVERY (1800) ticks per checkpoint, optional DENSE=A-B:M. Logs
+#     xplat_out/<os>_<fixture name>_run<N>.log (full, with the per-part lines); per fixture prints the XPLAT
+#     tick/rec/end lines of run 1, "XPLAT [<name>] runs equal: yes|NO", checkpoints and "XPLAT [<name>] ok|BAD"; then
+#     "script errors: N" and "XPLAT ok" (every fixture ok) / "XPLAT BAD".
+#   MODE=record (Linux): tools/lockstep_record.gd (START=survival|town, default survival) for each seed in SEEDS
+#     (default "11"), MINUTES (150) game minutes,
 #     in parallel, on this tree (fixture xplat_out/fixture_<seed>.json.gz) AND on a copy whose sim/colony.gd only gains
 #     a static counter of idle-budget hits (exact idle_budget_hits; its hashes must equal the real tree's), then
-#     replays each fixture here (JSON round trip vs the recorder's own hashes). Prints REC end + XPLAT end/match lines.
+#     replays each fixture here (JSON round trip vs the recorder's own hashes). Prints REC end + REC dawns (call drops
+#     at pop >= 40 and their exact idle-budget hits, from the count copy) + XPLAT end/match lines. Fixture file:
+#     xplat_out/fixture_<seed>.json.gz (survival) or fixture_town_<seed>.json.gz.
 # Run from the repo root. Results: grep "^XPLAT\|^REC" in the log; full logs are the artifacts.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_lockstep_xplat.sh"
 # Record:  cloudtest --committed --timeout 120 --artifacts "xplat_out/**" -- "MODE=record SEEDS='3 11 14' MINUTES=480 bash tools/cloud_lockstep_xplat.sh"
 #   (made the committed fixture: seed 11, 480 game min; gunzip xplat_out/fixture_11.json.gz to tools/fixtures/lockstep_xplat.json)
+# Town:    cloudtest --committed --timeout 120 --artifacts "xplat_out/**" -- "MODE=record START=town SEEDS=11 MINUTES=150 bash tools/cloud_lockstep_xplat.sh"
+#   (makes tools/fixtures/lockstep_xplat_town.json: gunzip xplat_out/fixture_town_<seed>.json.gz)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
 set -u
 MODE=${MODE:-replay}
 RUNS=${RUNS:-2}
 EVERY=${EVERY:-1800}
 DENSE=${DENSE:-}
-FIXTURE=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json}
+FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json}
+START=${START:-survival}
+PFX=""
+[ "$START" = "town" ] && PFX="town_"
 SEEDS=${SEEDS:-11}
 MINUTES=${MINUTES:-150}
 OUT=xplat_out
@@ -61,13 +72,13 @@ if [ "$MODE" = "record" ]; then
 	(cd ../count_src && "$ABS/$G" --headless --path . --import >/dev/null 2>&1)
 	for sd in $SEEDS; do
 		"$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" --every="$EVERY" \
-			--out="$ABS/$OUT/fixture_$sd.json.gz" >"$OUT/record_$sd.log" 2>&1 &
+			--start="$START" --out="$ABS/$OUT/fixture_$PFX$sd.json.gz" >"$OUT/record_$sd.log" 2>&1 &
 		(cd ../count_src && "$ABS/$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" \
-			--every="$EVERY" --out="$ABS/$OUT/count_$sd.json.gz") >"$OUT/count_$sd.log" 2>&1 &
+			--every="$EVERY" --start="$START" --out="$ABS/$OUT/count_$PFX$sd.json.gz") >"$OUT/count_$sd.log" 2>&1 &
 	done
 	wait
 	for sd in $SEEDS; do
-		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/fixture_$sd.json.gz" --every="$EVERY" \
+		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/fixture_$PFX$sd.json.gz" --every="$EVERY" \
 			>"$OUT/replay_$sd.log" 2>&1 &
 	done
 	wait
@@ -75,42 +86,55 @@ if [ "$MODE" = "record" ]; then
 		echo "== seed $sd"
 		grep -h "^REC types" "$OUT/record_$sd.log"
 		grep -h "^REC end" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
+		grep -h "^REC dawn" "$OUT/count_$sd.log"
 		A=$(grep "^REC tick=\|^REC end" "$OUT/record_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
 		B=$(grep "^REC tick=\|^REC end" "$OUT/count_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
 		[ -n "$A" ] && [ "$A" = "$B" ] && echo "REC count copy same hashes: yes" || echo "REC count copy same hashes: NO ($A | $B)"
 		grep -h "^XPLAT end\|^XPLAT recorder_match\|XPLAT rec tick=[0-9]* DIFF" "$OUT/replay_$sd.log" | head -5
-		ls -l "$OUT/fixture_$sd.json.gz" | awk '{print "fixture bytes", $5}'
+		ls -l "$OUT/fixture_$PFX$sd.json.gz" | awk '{print "fixture bytes", $5}'
 	done
 	ERRS=$(cat "$OUT"/record_*.log "$OUT"/count_*.log "$OUT"/replay_*.log | grep -c "SCRIPT ERROR")
 	echo "script errors: $ERRS"
 	exit 0
 fi
 
-i=1
-while [ "$i" -le "$RUNS" ]; do
-	"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$FIXTURE" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
-		>"$OUT/${OSN}_run$i.log" 2>&1 &
-	i=$((i + 1))
+for fx in $FIXTURES; do
+	tag=$(basename "$fx"); tag=${tag%.gz}; tag=${tag%.json}
+	i=1
+	while [ "$i" -le "$RUNS" ]; do
+		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$fx" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
+			>"$OUT/${OSN}_${tag}_run$i.log" 2>&1 &
+		i=$((i + 1))
+	done
 done
 wait
-grep -h "^XPLAT start\|^XPLAT tick=\|^XPLAT rec \|^XPLAT end\|^XPLAT recorder_match\|^XPLAT note\|^XPLAT error" "$OUT/${OSN}_run1.log"
-EQ=yes
-i=2
-while [ "$i" -le "$RUNS" ]; do
-	a=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$OUT/${OSN}_run1.log" | sed 's/ ms=.*//' | cksum)
-	b=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$OUT/${OSN}_run$i.log" | sed 's/ ms=.*//' | cksum)
-	[ "$a" = "$b" ] || EQ=NO
-	grep -h "^XPLAT end" "$OUT/${OSN}_run$i.log"
-	i=$((i + 1))
+ALL=ok
+for fx in $FIXTURES; do
+	tag=$(basename "$fx"); tag=${tag%.gz}; tag=${tag%.json}
+	L="$OUT/${OSN}_${tag}"
+	echo "== fixture $tag"
+	grep -h "^XPLAT start\|^XPLAT tick=\|^XPLAT rec \|^XPLAT end\|^XPLAT recorder_match\|^XPLAT note\|^XPLAT error" "${L}_run1.log"
+	EQ=yes
+	i=2
+	while [ "$i" -le "$RUNS" ]; do
+		a=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "${L}_run1.log" | sed 's/ ms=.*//' | cksum)
+		b=$(grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "${L}_run$i.log" | sed 's/ ms=.*//' | cksum)
+		[ "$a" = "$b" ] || EQ=NO
+		grep -h "^XPLAT end" "${L}_run$i.log"
+		i=$((i + 1))
+	done
+	echo "XPLAT [$tag] runs equal: $EQ (runs=$RUNS os=$OSN)"
+	E=$(cat "${L}"_run*.log | grep -c "SCRIPT ERROR")
+	CP=$(grep -c "^XPLAT tick=" "${L}_run1.log")
+	MATCH=$(grep "^XPLAT recorder_match" "${L}_run1.log")
+	echo "XPLAT [$tag] checkpoints: $CP script errors: $E"
+	if [ "$E" = "0" ] && [ "$EQ" = "yes" ] && [ "$CP" -gt 0 ] && echo "$MATCH" | grep -q " diff=0 "; then
+		echo "XPLAT [$tag] ok"
+	else
+		echo "XPLAT [$tag] BAD"
+		ALL=BAD
+	fi
 done
-echo "XPLAT runs equal: $EQ (runs=$RUNS os=$OSN)"
-ERRS=$(cat "$OUT/${OSN}"_run*.log | grep -c "SCRIPT ERROR")
+ERRS=$(cat "$OUT/${OSN}"_*_run*.log | grep -c "SCRIPT ERROR")
 echo "script errors: $ERRS"
-CP=$(grep -c "^XPLAT tick=" "$OUT/${OSN}_run1.log")
-MATCH=$(grep "^XPLAT recorder_match" "$OUT/${OSN}_run1.log")
-echo "XPLAT checkpoints: $CP"
-if [ "$ERRS" = "0" ] && [ "$EQ" = "yes" ] && [ "$CP" -gt 0 ] && echo "$MATCH" | grep -q " diff=0 "; then
-	echo "XPLAT ok"
-else
-	echo "XPLAT BAD"
-fi
+echo "XPLAT $ALL"
