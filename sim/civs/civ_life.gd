@@ -664,9 +664,12 @@ func _emigrate(c: CS, t: int, amount: int, reason: String) -> void:
 ## FRONTIER_PER_10K per 10,000 adults at pull 100 next door, linear to 0 at FRONTIER_MIN_PULL and at
 ## PLAYER_MIGRATION_RANGE. 0 without families, out of range, or at a low pull (hungry: quartered; closed: 0).
 ## MP-WORLD: the sum over every player colony (pid order); _front_pid = the one drawing the most (ties: lower pid).
-func _frontier_leave(c: CS) -> int:
+## colony: one colony only (tests); null = every colony in _cols.
+func _frontier_leave(c: CS, colony = null) -> int:
 	if not frontier:
 		return 0
+	if colony != null:
+		return _frontier_draw(c, colony)
 	var total := 0
 	var best := 0
 	_front_pid = 0
