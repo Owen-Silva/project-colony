@@ -44,9 +44,9 @@ GD
 	git worktree add --detach /tmp/mildbase "$MILD_DIGESTS" >/dev/null 2>&1 || { echo "MILD DIGESTS cannot check out $MILD_DIGESTS"; exit 1; }
 	cp _mild_digests.gd /tmp/mildbase/
 	OUT=$PWD/shots/mild
-	(cd /tmp/mildbase && $G --headless --path . --import >/dev/null 2>&1; $G --headless --path . -s _mild_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep -E "MILD|SCRIPT ERROR")
+	(cd /tmp/mildbase && timeout 600 $G --headless --path . --import >/dev/null 2>&1; timeout 600 $G --headless --path . -s _mild_digests.gd -- "$OUT/digests_base.txt" 2>&1 | grep --line-buffered -E "MILD|SCRIPT ERROR")
 	$G --headless --path . --import >/dev/null 2>&1
-	$G --headless --path . -s _mild_digests.gd -- "$OUT/digests_head.txt" 2>&1 | grep -E "MILD|SCRIPT ERROR"
+	timeout 600 $G --headless --path . -s _mild_digests.gd -- "$OUT/digests_head.txt" 2>&1 | grep --line-buffered -E "MILD|SCRIPT ERROR"
 	rm -f _mild_digests.gd
 	awk 'NR==FNR { h[$1] = $2; nh++; next }
 		{ nb++; if (!($1 in h)) { nm++; print "MILD DIGEST missing " $1 } else if (h[$1] != $2) { nc++; print "MILD DIGEST changed " $1 } else ns++ }
