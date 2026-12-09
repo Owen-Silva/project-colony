@@ -3,12 +3,15 @@ extends CanvasLayer
 ## Menu slot 6 (G) in a world with citizens on (ui/cit_ui.gd swaps it in; citizens off = the Economy slot as today).
 ## Tabs: Laws (landing presets, rations, levy, shelter grant, work day, night work, immigration), Works crew (hire and
 ## fire with `cit_crew`; a hint when public sites wait with no crew), Priorities (public sites waiting, haul priority
-## of public buildings), Petitions (approval + the families' open petitions), Stockpile (public / families / total per
-## good + the last market day's shortages) and Economy (opens the Economy window after the charter).
+## of public buildings), Petitions (approval + the families' open petitions, Grant / Decline with `cit_petition`),
+## Bounties (open public bounties + a post form, `cit_bounty`), Stockpile (public / families / total per good + the
+## last market day's shortages) and Economy (opens the Economy window after the charter).
 ## Every number is live sim state read through sim/citizens/ui_api.gd (read-only). Changes go out only as command dicts
 ## (`command` signal -> main enqueues), and a button shows the sim's value, never a local guess, so a refused command
-## simply leaves the old value lit (the sim toasts why). Laws the colony does not apply yet (work day, night work:
-## UiApi.LAW_APPLIED) show their value with a "Coming" tag and their buttons disabled.
+## simply leaves the old value lit (the sim toasts why). Under each law a plain line says what its current value does
+## (law_effect). A law the colony does not apply (UiApi.LAW_APPLIED false) shows "Coming" with its buttons disabled.
+## Lane gov-laws-ui: petition answers and bounties read the sim through UiApi guards (petitions_answerable,
+## bounties_on), so on a build without them the screen shows no buttons rather than failing.
 ## Cost: closed = nothing (hidden, processing off). Open = one refresh every POLL_S of the shown tab: labels are written
 ## only when their text changes and list rows are rebuilt only when the list's signature changes.
 
@@ -27,7 +30,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
-	["stock", "Stockpile"], ["economy", "Economy"]]
+	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
 const PANEL_ART := Vector2(600, 284)
 const PAGE_ART := Vector2(584, 214)
 const NAME_W := 70                 # art px of a law's name column
@@ -51,12 +54,17 @@ const LAW_ROWS := [
 	["rations", "Rations", [["off", "Off"], ["hungry", "Hungry only"], ["equal", "Equal shares"]],
 		"Public food for families who run out"],
 	["shelter_grant", "Shelter grant", [[0, "Off"], [1, "On"]], "Public logs for a family's first shelter"],
-	["work_day", "Work day", [["short", "Short"], ["normal", "Normal"], ["long", "Long"]], "Hours and output"],
+	["work_day", "Work day", [["short", "Short"], ["normal", "Normal"], ["long", "Long"]], "How hard everyone works"],
 	["night_work", "Night work", [["home", "Home at dusk"], ["fires", "By the fires"]], "Work in campfire light"],
 ]
+## Goods Owen may post a bounty for: [res, label].
+const BOUNTY_GOODS := [[Defs.Res.FOOD, "Food"], [Defs.Res.LOGS, "Logs"], [Defs.Res.STONE, "Stone"]]
+const BOUNTY_UNITS_STEP := 10
+const BOUNTY_UNITS_MAX := 500
+const BOUNTY_REWARD_MAX := 50
 const IMMIGRATION := [["open", "Open"], ["limited", "Limited"], ["closed", "Closed"]]
 const LEVY_STEP := 500
-const COMING := "Coming later: bounties, grants, the public stall, land-use painting, declining a petition."
+const COMING := "Coming later: grants, the public stall, land-use painting."
 const HIRE_FIRST := 3
 
 var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
@@ -74,6 +82,7 @@ var polls := 0                     # refreshes while open (tests: 0 while closed
 var sent: Array = []               # commands emitted (tests read it; capped)
 # Laws
 var law_buttons := {}              # law -> {value: Button}
+var law_effects := {}              # law -> Label (what the current value does)
 var preset_buttons := {}           # preset id -> Button
 var levy_label: Label
 var levy_note: Label
@@ -98,6 +107,18 @@ var picker_aid := 0
 var sites_box: VBoxContainer
 var prio_box: VBoxContainer
 var petitions_box: VBoxContainer
+var petitions_note: Label
+# Bounties
+var bounty_head: Label
+var bounty_box: VBoxContainer
+var bounty_res_buttons := {}       # res -> Button
+var bounty_units_label: Label
+var bounty_reward_label: Label
+var bounty_post: Button
+var bounty_why: Label
+var bounty_res: int = Defs.Res.LOGS
+var bounty_units := 50
+var bounty_reward := 3
 var stock_box: VBoxContainer
 var short_label: Label
 var approval_label: Label
@@ -168,6 +189,7 @@ func _init() -> void:
 	_build_crew(pages["crew"])
 	_build_priorities(pages["priorities"])
 	_build_petitions(pages["petitions"])
+	_build_bounties(pages["bounties"])
 	_build_stock(pages["stock"])
 	_build_economy(pages["economy"])
 	status_label = EUI.note(col, "")
@@ -242,6 +264,7 @@ func refresh() -> void:
 		"crew": _refresh_crew(s)
 		"priorities": _refresh_priorities(s)
 		"petitions": _refresh_petitions(s)
+		"bounties": _refresh_bounties(s)
 		"stock": _refresh_stock(s)
 		"economy": _refresh_economy(s)
 
@@ -278,6 +301,15 @@ func _build_laws(pg: VBoxContainer) -> void:
 			c.name = "Coming_" + law
 			c.add_theme_color_override(&"font_color", WARN)
 		EUI.note(h, String(row[3]))
+		var eh := EUI.hbox(pg, 3)
+		EUI.cell(eh, "", NAME_W)
+		var ef := EUI.note(eh, "")
+		ef.name = "LawEffect_" + law
+		ef.clip_text = true                       # never wider than the page, whatever the font
+		ef.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ef.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ef.mouse_filter = Control.MOUSE_FILTER_PASS
+		law_effects[law] = ef
 	var lv := EUI.hbox(pg, 3)
 	EUI.cell(lv, "Levy", NAME_W)
 	var minus := EUI.button(lv, "-5 %")
@@ -312,6 +344,10 @@ func _refresh_laws(s) -> void:
 		for v in law_buttons[law]:
 			var b: Button = law_buttons[law][v]
 			b.set_pressed_no_signal(v == cur)
+		if law_effects.has(law):
+			var ef: Label = law_effects[law]
+			_put(ef, law_effect(law, cur))
+			ef.tooltip_text = law_effect_tip(law, cur)
 	for p in PRESETS:
 		var on := true
 		var want: Dictionary = p[2]
@@ -323,6 +359,53 @@ func _refresh_laws(s) -> void:
 	_put(levy_label, EUI.pct(levy))
 	_put(levy_note, "of every family deposit goes public" + ("; over 30 % lowers approval" if levy > DC.LEVY_UNPOPULAR
 		else ""))
+
+## What a law's current value does, in one plain line ("" = unknown value). Numbers come from the sim's tables
+## (DC.WORK_DAY_PCT) and gov.update_approval (long -10, short +5).
+static func law_effect(law: String, v) -> String:
+	var vs := str(v)
+	match law:
+		"rations":
+			return ("%s: %s" % [law_label(law, vs), RATION_WORDS[vs]]) if RATION_WORDS.has(vs) else ""
+		"shelter_grant":
+			return ("%s: %s" % [law_label(law, vs), GRANT_WORDS[int(vs)]]) if vs.is_valid_int() and GRANT_WORDS.has(int(vs)) else ""
+		"work_day":
+			var i: int = DC.WORK_DAYS.find(vs)
+			if i < 0:
+				return ""
+			var t := "%s: %d %% work output" % [law_label(law, vs), int(DC.WORK_DAY_PCT[i])]
+			if vs == "long":
+				t += ", families like it less (approval -10)"
+			elif vs == "short":
+				t += ", families like it more (approval +5)"
+			return t
+		"night_work":
+			if vs == "home":
+				return "Home at dusk: everyone stops work and shelters at nightfall"
+			if vs == "fires":
+				return "By the fires: workers near a campfire keep working at night; out of the light they get cold"
+	return ""
+
+## The longer hover text under a law's effect line.
+static func law_effect_tip(law: String, v) -> String:
+	match law:
+		"work_day":
+			return "Short 85 %, Normal 100 %, Long 115 % of the usual work output. Long days lower approval, short days raise it."
+		"night_work":
+			if str(v) == "fires":
+				return ("A worker whose workplace is in a campfire's warmth keeps working through the night (never in a storm).\n"
+					+ "Anyone who walks out of the light gets cold: risky on Hard.")
+			return "Everyone goes home and shelters at dusk. Choose By the fires to keep work going in campfire light."
+	return ""
+
+## The button label of one law value ("long" -> "Long"), or the value itself.
+static func law_label(law: String, vs: String) -> String:
+	for row in LAW_ROWS:
+		if String(row[0]) == law:
+			for ch in row[2]:
+				if str(ch[0]) == vs:
+					return String(ch[1])
+	return vs
 
 func _send_law(law: String, v) -> void:
 	_send({"type": "cit_law", "name": law, "value": v}, "Law: %s = %s" % [law, str(v)])
@@ -731,7 +814,10 @@ func _build_petitions(pg: VBoxContainer) -> void:
 	approval_bar.max_value = 100
 	approval_label = EUI.label(h, "")
 	approval_label.name = "Approval"
-	EUI.note(pg, "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	petitions_note = EUI.note(pg, "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	petitions_note.name = "PetitionsNote"
+	petitions_note.clip_text = true
+	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
 	petitions_box = EUI.scroll(pg, Vector2(0, 160))
 	petitions_box.name = "Petitions"
 
@@ -740,7 +826,11 @@ func _refresh_petitions(s) -> void:
 	approval_bar.value = a
 	_put(approval_label, "%d of 100" % a)
 	var ps := UiApi.petitions(s)
-	var sig := str(ps)
+	var answer := UiApi.petitions_answerable(s)
+	var days: int = int(UiApi.dc("PROMISE_DAYS", 2))
+	_put(petitions_note, ("Grant: a public site for it goes down now; build it within %d days. Decline: approval falls." % days)
+		if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
+	var sig := "%s|%s|%d" % [str(ps), str(answer), int(s.day)]
 	if _sig.get("pet", "") == sig:
 		return
 	_sig["pet"] = sig
@@ -748,9 +838,171 @@ func _refresh_petitions(s) -> void:
 	if ps.is_empty():
 		EUI.note(petitions_box, "No open petitions.")
 	for p in ps:
+		var crest: int = int(p[0])
+		var hid: int = int(p[2])
+		var granted: int = int(p[3]) if p.size() > 3 else 0
 		var h := EUI.hbox(petitions_box, 4)
-		_crest(h, int(p[0]))
-		EUI.label(h, "Family %d asks for %s" % [int(p[0]), String(p[1])])
+		h.name = "Petition_%d" % hid
+		_crest(h, crest)
+		var l := EUI.label(h, "Family %d asks for %s" % [crest, String(p[1])])
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.tooltip_text = l.text
+		if granted > 0:
+			var st := EUI.label(h, granted_text(granted, int(s.day), days))
+			st.name = "PetState_%d" % hid
+			st.add_theme_color_override(&"font_color", WARN if granted + days - int(s.day) <= 0 else EUI.MUTED)
+		elif answer:
+			var g := EUI.button(h, "Grant")
+			g.name = "PetGrant_%d" % hid
+			g.tooltip_text = ("Promise it: the government places it as a public site now (approval +5).\n"
+				+ "Built within %d days: approval +10. Not built in time: approval -15 and they ask again." % days)
+			g.pressed.connect(func(): _answer_petition(hid, crest, "grant"))
+			var d := EUI.button(h, "Decline")
+			d.name = "PetDecline_%d" % hid
+			d.tooltip_text = "Say no: approval -10, and this family will not ask again for %d days." % int(
+				UiApi.dc("DECLINE_QUIET_DAYS", 3))
+			d.pressed.connect(func(): _answer_petition(hid, crest, "decline"))
+
+## The state line of a granted petition: days left to build it (granted on game day `granted`, `days` to keep it).
+static func granted_text(granted: int, today: int, days: int) -> String:
+	var left := granted + days - today
+	if left <= 0:
+		return "Granted: build it today"
+	return "Granted: build it within %d day%s" % [left, "" if left == 1 else "s"]
+
+## Grant or decline a family's petition (`cit_petition`); a refusal comes back as the sim's toast like every command.
+func _answer_petition(hid: int, crest: int, answer: String) -> void:
+	_send({"type": "cit_petition", "hid": hid, "answer": answer}, ("Granted Family %d's petition" if answer == "grant"
+		else "Declined Family %d's petition") % crest)
+
+# --- Bounties (lane gov-laws-ui) ----------------------------------------------------------------------------------
+## Public bounties (`cit_bounty`): Owen offers meals from the public food per 10 units of a good; families whose own
+## work pays less take it, gather by hand and deliver to the public stock, paid as they deliver. At most BOUNTY_MAX
+## open. The form (good, amount, pay) is local until Post; the list is the sim's (UiApi.bounty_rows).
+
+func _build_bounties(pg: VBoxContainer) -> void:
+	var how := EUI.note(pg, "Families take a bounty when it pays better than their own work; each delivery is paid from public food.")
+	how.name = "BountyHow"
+	how.clip_text = true
+	GameTheme.set_min(how, Vector2(PAGE_ART.x - 8, 0))
+	bounty_head = EUI.heading(pg, "")
+	bounty_head.name = "BountyHead"
+	bounty_box = EUI.scroll(pg, Vector2(0, 70))
+	bounty_box.name = "BountyList"
+	EUI.heading(pg, "Post a bounty")
+	var gr := EUI.hbox(pg, 3)
+	EUI.cell(gr, "Good", NAME_W)
+	for g in BOUNTY_GOODS:
+		var r: int = int(g[0])
+		var b := _choice(gr, String(g[1]), 44)
+		b.name = "BountyRes_%d" % r
+		b.pressed.connect(func(): _set_bounty_form(r, bounty_units, bounty_reward))
+		bounty_res_buttons[r] = b
+	var ur := EUI.hbox(pg, 3)
+	EUI.cell(ur, "Amount", NAME_W)
+	var udn := EUI.button(ur, " - ")
+	udn.name = "BountyUnitsDown"
+	udn.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units - BOUNTY_UNITS_STEP, bounty_reward))
+	bounty_units_label = EUI.cell(ur, "", 70, true)
+	bounty_units_label.name = "BountyUnits"
+	var uup := EUI.button(ur, " + ")
+	uup.name = "BountyUnitsUp"
+	uup.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units + BOUNTY_UNITS_STEP, bounty_reward))
+	var pr := EUI.hbox(pg, 3)
+	EUI.cell(pr, "Pay", NAME_W)
+	var pdn := EUI.button(pr, " - ")
+	pdn.name = "BountyRewardDown"
+	pdn.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units, bounty_reward - 1))
+	bounty_reward_label = EUI.cell(pr, "", 130, true)
+	bounty_reward_label.name = "BountyReward"
+	var pup := EUI.button(pr, " + ")
+	pup.name = "BountyRewardUp"
+	pup.pressed.connect(func(): _set_bounty_form(bounty_res, bounty_units, bounty_reward + 1))
+	var po := EUI.hbox(pg, 6)
+	EUI.cell(po, "", NAME_W)
+	bounty_post = EUI.button(po, "Post bounty")
+	bounty_post.name = "BountyPost"
+	bounty_post.pressed.connect(_post_bounty)
+	bounty_why = EUI.note(po, "")
+	bounty_why.name = "BountyWhy"
+	bounty_why.clip_text = true
+	bounty_why.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	bounty_why.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+## "3 meals per 10 logs".
+static func pay_text(res: int, reward: int) -> String:
+	return "%d meal%s per %d %s" % [reward, "" if reward == 1 else "s", BOUNTY_UNITS_STEP, _res_name(res)]
+
+## Who is gathering for a bounty: takers may be a count or a list of families.
+static func takers_text(takers) -> String:
+	var n: int = (takers as Array).size() if takers is Array else (takers.size() if takers is PackedInt32Array else int(takers))
+	if n <= 0:
+		return "nobody on it yet"
+	return "%d famil%s on it" % [n, "y" if n == 1 else "ies"]
+
+static func _res_name(res: int) -> String:
+	return String(Defs.RES_NAMES[res]) if res >= 0 and res < Defs.RES_NAMES.size() else "?"
+
+func _set_bounty_form(res: int, units: int, reward: int) -> void:
+	bounty_res = res
+	bounty_units = clampi(units, BOUNTY_UNITS_STEP, BOUNTY_UNITS_MAX)
+	bounty_reward = clampi(reward, 1, BOUNTY_REWARD_MAX)
+	refresh()
+
+func _refresh_bounties(s) -> void:
+	var on := UiApi.bounties_on(s)
+	var rows := UiApi.bounty_rows(s)
+	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
+	_put(bounty_head, "Open bounties: %d of %d" % [rows.size(), most])
+	var sig := str(on) + str(rows)
+	if _sig.get("bounty", "") != sig:
+		_sig["bounty"] = sig
+		EUI.clear(bounty_box)
+		if not on:
+			EUI.note(bounty_box, "Bounties are not in this build yet.")
+		elif rows.is_empty():
+			EUI.note(bounty_box, "No open bounties. Post one below.")
+		for r in rows:
+			var id: int = int(r.get("id", 0))
+			var res: int = int(r.get("res", 0))
+			var h := EUI.hbox(bounty_box, 4)
+			h.name = "Bounty_%d" % id
+			EUI.cell(h, _res_name(res).capitalize(), 50)
+			EUI.cell(h, "%d / %d" % [int(r.get("done", 0)), int(r.get("units", 0))], 60, true)
+			EUI.cell(h, "", 6)
+			EUI.cell(h, pay_text(res, int(r.get("reward", 0))), 130)
+			EUI.cell(h, takers_text(r.get("takers", 0)), 100)
+			var paid := EUI.cell(h, "paid %d meals" % int(r.get("paid", 0)), 90)
+			paid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var cb := EUI.button(h, "Cancel")
+			cb.name = "BountyCancel_%d" % id
+			cb.tooltip_text = "Take the bounty down: nobody is paid for this good after now"
+			cb.pressed.connect(func(): _send({"type": "cit_bounty", "op": "cancel", "id": id}, "Bounty cancelled"))
+	for r in bounty_res_buttons:
+		(bounty_res_buttons[r] as Button).set_pressed_no_signal(int(r) == bounty_res)
+	_put(bounty_units_label, "%d %s" % [bounty_units, _res_name(bounty_res)])
+	_put(bounty_reward_label, pay_text(bounty_res, bounty_reward))
+	var food := 0
+	for fr in Defs.FOOD_EAT_ORDER:
+		food += s.colony.cit.public_stock(fr)
+	var why := ""
+	if not on:
+		why = "Bounties are not in this build yet"
+	elif rows.size() >= most:
+		why = "%d bounties open: cancel one to post another" % most
+	bounty_post.disabled = why != ""
+	bounty_post.tooltip_text = why
+	_put(bounty_why, why if why != "" else "Costs up to %d meals of public food (now %d), paid as they deliver" % [
+		bounty_units / BOUNTY_UNITS_STEP * bounty_reward, food])
+
+func _post_bounty() -> void:
+	if bounty_post.disabled:
+		return
+	_send({"type": "cit_bounty", "op": "post", "res": bounty_res, "units": bounty_units, "reward": bounty_reward},
+		"Bounty posted: %d %s at %s" % [bounty_units, _res_name(bounty_res), pay_text(bounty_res, bounty_reward)])
 
 # --- Stockpile ---------------------------------------------------------------------------------------------------
 
