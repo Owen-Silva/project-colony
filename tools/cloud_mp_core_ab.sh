@@ -14,6 +14,10 @@
 # cloudtest --committed --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_mp_core_ab.sh"
 # Env (defaults sized for ~25 min on a 4-vCPU Linux runner): SEEDS=1-4 MINUTES=30 REPS=2 CIT=0,1 TOWN_SEEDS=11
 # TOWN_MINUTES=20 TOWN_REPS=1 WARMUP=300 HOLD=600 VARIANTS=1 CASES=balance,town,saves N2=1 N2_SEED=11 N2_MINUTES=30
+# BASE_REF=main: the base side's ref on origin, a branch or a FULL sha. Pin it to a sha (BASE_REF=<sha>) so a main
+# that moves during a run of runs cannot move the base; the log prints "MPAB base sha <sha> (BASE_REF=...)".
+# LANE_REF= (empty): the lane side is this tree. A ref here makes the lane side that ref instead (fetched like the
+# base, with this tree's tools/mp_core_ab.gd copied in): BASE_REF=X LANE_REF=X is an A/A run (the harness's noise).
 # Summary only (e.g. on local logs: *.log in DIR, sides read from the tag= of each line):
 #   PY=python bash tools/cloud_mp_core_ab.sh --summary DIR
 set -u
@@ -32,6 +36,8 @@ CASES=${CASES:-balance,town,saves}
 N2=${N2:-1}
 N2_SEED=${N2_SEED:-11}
 N2_MIN=${N2_MINUTES:-30}
+BASE_REF=${BASE_REF:-main}
+LANE_REF=${LANE_REF:-}
 
 summary() {
 "$PY" - "$1" "$CASES" <<'PY'
@@ -141,6 +147,10 @@ if not_done:
     print("MPAB logs without 'MPAB done' (crashed or cut short): %s" % " ".join(not_done))
 if script_errors or not_done:
     bad = True
+for side in ("base", "lane"):
+    fn = os.path.join(out, side + ".sha")
+    if os.path.exists(fn):
+        print("MPAB %s sha %s" % (side, open(fn).read().strip()))
 print("MPAB VERDICT %s" % ("BAD" if bad else "ok"))
 sys.exit(1 if bad else 0)
 PY
@@ -156,11 +166,25 @@ OUT=$PWD/mp_core_ab
 rm -rf "$OUT"
 mkdir -p "$OUT/saves_base" "$OUT/saves_lane"
 git log --oneline -1
-rm -rf ../main_src
-git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
-cp tools/mp_core_ab.gd ../main_src/tools/mp_core_ab.gd
-(cd ../main_src && git log --oneline -1)
-$G --headless --path . --import >/dev/null 2>&1 &
+# One side's tree from origin: $1 = dir, $2 = ref (branch or full sha), fetched at depth 1, this tree's harness copied in.
+fetch_side() {
+	rm -rf "$1"
+	mkdir -p "$1"
+	(cd "$1" && git init -q && git remote add origin https://github.com/Owen-Silva/project-colony.git \
+		&& git fetch -q --depth 1 origin "$2" && git checkout -q FETCH_HEAD) || { echo "MPAB fetch of $2 failed"; exit 2; }
+	cp tools/mp_core_ab.gd "$1/tools/mp_core_ab.gd"
+}
+fetch_side ../main_src "$BASE_REF"
+LANE_DIR=$PWD
+if [ -n "$LANE_REF" ]; then
+	fetch_side ../lane_src "$LANE_REF"
+	LANE_DIR=$(cd ../lane_src && pwd)
+fi
+git -C ../main_src rev-parse HEAD >"$OUT/base.sha"
+git -C "$LANE_DIR" rev-parse HEAD >"$OUT/lane.sha"
+echo "MPAB base sha $(cat "$OUT/base.sha") (BASE_REF=$BASE_REF)"
+echo "MPAB lane sha $(cat "$OUT/lane.sha") (LANE_REF=${LANE_REF:-this tree})"
+(cd "$LANE_DIR" && $G --headless --path . --import >/dev/null 2>&1) &
 (cd ../main_src && $G --headless --path . --import >/dev/null 2>&1) &
 wait
 COMMON="--warmup=$WARMUP --cit=$CIT"
@@ -169,7 +193,7 @@ both() {
 	local c=$1; shift
 	local t0=$SECONDS
 	for side in base lane; do
-		local dir=.
+		local dir=$LANE_DIR
 		[ "$side" = "base" ] && dir=../main_src
 		local args=()
 		for a in "$@"; do args+=("${a//SIDE/$side}"); done
@@ -190,8 +214,8 @@ case ",$CASES," in *,saves,*)
 	t0=$SECONDS
 	(cd ../main_src && $G --headless --path . -s tools/mp_core_ab.gd -- --tag=base --case=saves --files="$FILES" \
 		--gen="$OUT/saves_base" --own= --hold="$HOLD" --variants="$VARIANTS") >"$OUT/saves_base.log" 2>&1 &
-	$G --headless --path . -s tools/mp_core_ab.gd -- --tag=lane --case=saves --files="$FILES" --gen="$OUT/saves_base" \
-		--own="$OUT/saves_lane" --hold="$HOLD" --variants="$VARIANTS" >"$OUT/saves_lane.log" 2>&1 &
+	(cd "$LANE_DIR" && $G --headless --path . -s tools/mp_core_ab.gd -- --tag=lane --case=saves --files="$FILES" \
+		--gen="$OUT/saves_base" --own="$OUT/saves_lane" --hold="$HOLD" --variants="$VARIANTS") >"$OUT/saves_lane.log" 2>&1 &
 	wait
 	echo "MPAB case saves took $((SECONDS - t0)) s" ;;
 esac
