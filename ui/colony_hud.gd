@@ -288,15 +288,15 @@ func refresh(sim, selected_id: int) -> void:
 ## WARN colour on/off, touched only on a change (an override change re-themes the label and its
 ## container: a relayout + redraw every refresh, which also re-rendered the cache 4x a second).
 ## Lane pub-priv-hud: citizens on, the depot holds public goods and families' goods and the government only ever
-## gets the public share (Colony.withdraw). So each count is the public share in brass (OwnMarks.PUBLIC_TEXT_DARK,
-## the public word on dark wood; the Trade screen's Have does the same) and the chip's tooltip names both shares
+## gets the public share (Colony.withdraw). So each count is the public share in brass (OwnMarks.PUBLIC_TEXT,
+## the public word on parchment, the bar's face; the Trade screen's Have does the same) and the chip's tooltip names both shares
 ## ("Logs: 2 public, yours to take" + "Families hold 10 more: theirs, the government can't use them."). No new
 ## nodes: a colour override and the chip's tooltip. Citizens off: plain count, tooltip = the good's name, as before.
 func _res_pub_mark(r: int, on: bool, n: int, pub: int) -> void:
 	var l: Label = _res_counts[r]
 	if l.has_theme_color_override("font_color") != on:
 		if on:
-			l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT_DARK)
+			l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT)
 		else:
 			l.remove_theme_color_override("font_color")
 		mark_dirty()

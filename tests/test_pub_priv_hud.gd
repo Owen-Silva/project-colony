@@ -1,7 +1,7 @@
 extends RefCounted
 ## Lane pub-priv-hud: the top resource bar under citizens. The depot holds public goods and families' goods and the
 ## government only gets the public share, so with citizens on each count is the public share in brass
-## (OwnMarks.PUBLIC_TEXT_DARK) and the chip's tooltip names the families' share. Citizens off: the bar as before
+## (OwnMarks.PUBLIC_TEXT) and the chip's tooltip names the families' share. Citizens off: the bar as before
 ## (no extra nodes, counts = the stock, no colour override, tooltip = the good's name).
 
 const Defs = preload("res://sim/defs.gd")
@@ -76,7 +76,7 @@ func scene_test_pub_priv_hud_on_public_share(t) -> void:
 	t.check(_count(bar) == n0, "on: still no new nodes in the bar (%d -> %d)" % [n0, _count(bar)])
 	var logs: Label = hud._res_counts[R.LOGS]
 	t.check(logs.text == "2", "on: logs count is the public 2: %s" % logs.text)
-	t.check(logs.has_theme_color_override("font_color") and logs.get_theme_color("font_color") == OwnMarks.PUBLIC_TEXT_DARK,
+	t.check(logs.has_theme_color_override("font_color") and logs.get_theme_color("font_color") == OwnMarks.PUBLIC_TEXT,
 		"on: the count is public brass")
 	var lt: String = (hud._res_chips[R.LOGS] as Control).tooltip_text
 	t.check(lt == "Logs: 2 public, yours to take\nFamilies hold 10 more: theirs, the government can't use them.",
