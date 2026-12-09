@@ -118,6 +118,27 @@ func _shot(name: String) -> void:
 	print("CITVIEW SHOT %s %s zoom %.2f night %.2f people %d tags %d bubbles %d tip '%s' cmd %s" % [p, img.get_size(),
 		main.zoom, main.night.darkness, cv._people.size(), cv._tags.size(), cv.bubbles.size(),
 		cv.tip_what if cv.tip != null and cv.tip.visible else "", main.command.active])
+	# who is on screen: crest -> count, and how many carry the tunic material / a sash
+	var vr: Rect2 = root.get_visible_rect()
+	var hist := {}
+	var mats := 0
+	var sashes := 0
+	var n := 0
+	for aid in cv._people:
+		var rec: Dictionary = cv._people[aid]
+		var spr = rec.n
+		if spr == null or not is_instance_valid(spr) or not spr.is_visible_in_tree():
+			continue
+		var sp: Vector2 = spr.get_global_transform_with_canvas().origin
+		if not vr.has_point(sp):
+			continue
+		n += 1
+		hist[int(rec.crest)] = int(hist.get(int(rec.crest), 0)) + 1
+		if spr.material != null:
+			mats += 1
+		if rec.sash != null:
+			sashes += 1
+	print("CITVIEW   on screen: %d people, crest histogram %s, tunic material on %d, sashes %d" % [n, hist, mats, sashes])
 
 # --- World -------------------------------------------------------------------------------------------------------
 
@@ -213,6 +234,16 @@ func _private_near(at: Vector2i, r: int) -> int:
 				n += 1
 	return n
 
+## Distinct family crests among the citizens outdoors within r tiles.
+func _crests_near(at: Vector2i, r: int) -> int:
+	var seen := {}
+	for a in s.colony.agents:
+		if ViewApi.hid_of(a) != 0 and not a.get("inside", false):
+			var tt := _tile_of(a)
+			if absi(Defs.wrap_dx(tt.x, at.x)) <= r and absi(tt.y - at.y) <= r:
+				seen[ViewApi.crest_of(s, a)] = true
+	return seen.size()
+
 func _look_site(site: int, night: bool) -> void:
 	_set_night(night)
 	var b = s.colony.building(site)
@@ -221,7 +252,7 @@ func _look_site(site: int, night: bool) -> void:
 		_fail += 1
 		return
 	print("CITVIEW ghost: site %d %s at %d,%d %dx%d done %s" % [site, b.kind, b.x, b.y, b.w, b.h, b.done])
-	_goto(Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) + 2))
+	_goto(Vector2i(int(b.x) + int(b.w) / 2 + 4, int(b.y) + int(b.h) / 2))
 
 ## The crew member with the most private citizens within 4 tiles (sash next to crest tunics).
 func _look_crew(night: bool) -> void:
@@ -239,7 +270,7 @@ func _look_crew(night: bool) -> void:
 		_fail += 1
 		return
 	print("CITVIEW sash: crew %d (%s) at %s, %d private citizens within 4 tiles" % [best.id, ViewApi.job_name(best), _tile_of(best), bn])
-	_goto(_tile_of(best) + Vector2i(0, 2))
+	_goto(_tile_of(best) + Vector2i(3, 0))
 
 func _pick_private():
 	var best = null
@@ -259,7 +290,7 @@ func _look_tooltip(night: bool) -> void:
 		print("CITVIEW tooltip: no private citizen outdoors")
 		_fail += 1
 		return
-	_goto(_tile_of(a) + Vector2i(2, 2))
+	_goto(_tile_of(a) + Vector2i(3, -2))
 	_pin_aid = int(a.id)
 	print("CITVIEW tooltip: citizen %d family hid %d at %s" % [a.id, ViewApi.hid_of(a), _tile_of(a)])
 
@@ -347,7 +378,7 @@ func _look_crests(night: bool) -> void:
 	var bn := -1
 	for b in s.colony.buildings:
 		if int(b.get("own", 0)) != 0 and b.done:
-			var n := _private_near(Vector2i(int(b.x), int(b.y)), 6)
+			var n := _crests_near(Vector2i(int(b.x), int(b.y)), 6) * 100 + _private_near(Vector2i(int(b.x), int(b.y)), 6)
 			if n > bn:
 				bn = n
 				best = b
@@ -360,7 +391,7 @@ func _look_crests(night: bool) -> void:
 		print("CITVIEW crests: no family building")
 		_fail += 1
 		return
-	print("CITVIEW crests: building %d %s own %d done %s at %d,%d, %d private citizens within 6" % [best.id, best.kind,
+	print("CITVIEW crests: building %d %s own %d done %s at %d,%d, score %d (crests x100 + private citizens within 6)" % [best.id, best.kind,
 		best.own, best.done, best.x, best.y, bn])
 	_goto(Vector2i(int(best.x) + int(best.w) / 2, int(best.y) + int(best.h) + 1))
 
