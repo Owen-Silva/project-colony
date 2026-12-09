@@ -24,6 +24,7 @@ const Contract = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")   # shared ArtSet icons (+ placeholder chips)
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
+const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
@@ -430,6 +431,15 @@ func bottom_rect() -> Rect2:
 func menu_bar_rect() -> Rect2:
 	return menu_bar.bar_rect() if menu_bar != null and menu_bar.is_visible_in_tree() else Rect2()
 
+## lane charter2: the right-docked panels the toast keeps off (the open building panel, main's minimap), screen rects.
+func side_rects() -> Array:
+	var out: Array = []
+	if panel != null and panel.is_visible_in_tree():
+		out.append(panel.get_global_rect())
+	if _extra != null and _extra.is_visible_in_tree():
+		out.append(_extra.get_global_rect())
+	return out
+
 func show_building(sim, id: int) -> void:
 	var c = sim.colony
 	var b = c.building(id)
@@ -462,6 +472,8 @@ func show_building(sim, id: int) -> void:
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
+	if b.done and Charter.locked_in(c, b):
+		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
 
 static func _rname(r: int) -> String:

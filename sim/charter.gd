@@ -41,6 +41,14 @@ static func refusal(c) -> String:
 		return "Finish the Town Hall first: the charter is signed there."
 	return ""
 
+## lane charter2: once the charter is signed the Town Hall it was signed in can't be taken down by the player
+## (colony.deconstruct asks this; fire, breaking and collapse rules are untouched). Before the charter it is an
+## ordinary building. True for that hall.
+static func locked_in(c, b) -> bool:
+	return b != null and String(b.kind) == KIND and bool(b.done) and chartered(c)
+
+const LOCKED_REASON := "the town charter was signed here"
+
 ## The town's currency name and symbol once chartered, else "".
 static func currency_name(c) -> String:
 	return String(c.econ.currency.name()) if chartered(c) else ""
