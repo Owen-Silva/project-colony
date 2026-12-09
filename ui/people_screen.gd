@@ -1,0 +1,311 @@
+extends CanvasLayer
+## The People screen (lane cit-ui, plan phase 2 CIT-UI): menu slot 4 (Tab) in a world with citizens on (ui/cit_ui.gd
+## swaps it in; citizens off = the colony overview as today, which stays one click away here: "Colony overview").
+## Families as numbered crest colours, no names (Owen 12-05: businesses get names only at the charter).
+## Left: every family (crest, number, size, what it is busy with). Right: the picked family's card: members, home and
+## where it stands, what each member is doing, its open project and WHY (the plan's legibility point: Owen must see
+## why a family did something: its last decision lines, newest first), approval and petition, needs, the goods it
+## owns in the depots (its claims) and its buildings. Bottom: the town log's newest lines.
+## Every value is the live card from sim/citizens/ui_api.gd (read-only); the screen sends no commands.
+## Cost: closed = nothing (hidden, processing off). Open = one refresh every POLL_S: labels written only on change,
+## rows rebuilt only when the family list or the reasons change.
+
+signal open_overview
+signal closed
+
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Defs = preload("res://sim/defs.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+
+const PANEL_ART := Vector2(600, 284)
+const LIST_ART := Vector2(184, 214)
+const POLL_S := 0.5
+const REASONS_SHOWN := 6
+const LOG_SHOWN := 2
+## What a job id means in a sentence (DC.Job: idle, work, gather, build, crew).
+const JOB_WORDS := ["idle", "working at their buildings", "gathering by hand", "building", "in the works crew"]
+const NEED_WORDS := ["Food", "Shelter", "Warmth", "Tools", "Comfort", "Wants"]
+
+var sim_getter: Callable
+var root: Control
+var panel: PanelContainer
+var info: Label
+var list_box: VBoxContainer
+var rows := {}                     # hid -> Button
+var selected := 0                  # hid shown on the right (0 = the first family)
+var detail: VBoxContainer
+var none_label: Label
+var d_title: Label
+var d_crest: TextureRect
+var d := {}                        # key -> value Label (tests read these)
+var need_bars: Array = []
+var why_box: VBoxContainer
+var log_label: Label
+var polls := 0
+var _sig := {}
+var _open := false
+var _since := 0.0
+var _crest_api = null
+
+func _init() -> void:
+	layer = 8
+	root = Control.new()
+	root.name = "PeopleRoot"
+	GameTheme.apply(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.name = "PeoplePanel"
+	panel.theme_type_variation = &"GamePanel"
+	GameTheme.set_min(panel, PANEL_ART)
+	center.add_child(panel)
+	var col := EUI.vbox(panel, 3)
+	var top := EUI.hbox(col, 6)
+	var title := Label.new()
+	title.text = "People"
+	title.theme_type_variation = &"PanelTitle"
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_child(title)
+	info = EUI.note(top, "")
+	info.name = "Info"
+	EUI.spacer(top)
+	var ov := EUI.button(top, "Colony overview")
+	ov.name = "OpenOverview"
+	ov.pressed.connect(func(): open_overview.emit())
+	EUI.note(top, "4 or Esc to close")
+	var body := EUI.hbox(col, 6)
+	var lc := EUI.vbox(body, 1)
+	GameTheme.set_min(lc, LIST_ART)
+	EUI.heading(lc, "Families")
+	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 14))
+	list_box.name = "List"
+	detail = EUI.vbox(body, 2)
+	detail.name = "Detail"
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_build_detail()
+	none_label = EUI.label(body, "No families yet.")
+	none_label.visible = false
+	log_label = EUI.note(col, "")
+	log_label.name = "TownLog"
+	log_label.clip_text = true
+	GameTheme.set_min(log_label, Vector2(PANEL_ART.x - 16, 18))
+	log_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	root.visible = false
+	set_process(false)
+
+func _build_detail() -> void:
+	var h := EUI.hbox(detail, 4)
+	if _crest_api == null:
+		_crest_api = load("res://ui/cit_ui.gd")
+	d_crest = _crest_api.crest_rect(h, 1)
+	d_title = EUI.heading(h, "")
+	d_title.name = "FamilyTitle"
+	EUI.spacer(h)
+	d["approval"] = EUI.note(h, "")
+	for k in ["members", "home", "doing", "plan", "petition", "goods", "owns"]:
+		var r := EUI.hbox(detail, 4)
+		EUI.cell(r, k.capitalize(), 50)
+		var v := EUI.label(r, "")
+		v.name = "D_" + k
+		v.clip_text = true
+		v.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		d[k] = v
+	var g := EUI.grid(detail, 6, 2)
+	g.name = "Needs"
+	for i in DC.TIERS:
+		EUI.cell(g, NEED_WORDS[i], 40, true)
+		var b := EUI.bar(g, 40)
+		b.max_value = DC.BP
+		b.tooltip_text = NEED_WORDS[i] + " need met"
+		need_bars.append(b)
+	EUI.heading(detail, "Why (newest first)")
+	why_box = EUI.scroll(detail, Vector2(0, 56))
+	why_box.name = "Why"
+
+## Godot turns processing on at ready for a script with _process: closed screens stay off.
+func _ready() -> void:
+	set_process(_open)
+
+# --- Open / close ------------------------------------------------------------------------------------------------
+
+func open(_unused = null) -> void:
+	_open = true
+	root.visible = true
+	_since = 0.0
+	_sig.clear()
+	set_process(true)
+	refresh()
+
+func close() -> void:
+	if not _open:
+		return
+	_open = false
+	root.visible = false
+	set_process(false)
+	closed.emit()
+
+func is_open() -> bool:
+	return _open
+
+func select(hid: int) -> void:
+	selected = hid
+	_sig.erase("why")
+	refresh()
+
+func _process(delta: float) -> void:
+	if not _open:
+		return
+	_since += delta
+	if _since >= POLL_S:
+		_since = 0.0
+		refresh()
+
+func _sim():
+	return sim_getter.call() if sim_getter.is_valid() else null
+
+## A family's one-line state for the list.
+static func state_word(c: Dictionary) -> String:
+	var plan: Dictionary = c.get("plan", {})
+	var st := String(plan.get("state", "none"))
+	if st != "none" and String(plan.get("kind", "")) != "":
+		return "%s %s" % [{"siting": "Siting", "supplying": "Supplying", "building": "Building"}.get(st, st),
+			_kind_name(String(plan.kind)).to_lower()]
+	if int(c.get("home", 0)) == 0:
+		return "No home yet"
+	return "Settled"
+
+## "2 working at their buildings, 1 building" from the card's job counts (members only, children included as idle).
+static func doing_text(c: Dictionary) -> String:
+	var jc: Array = c.get("job_counts", [])
+	var parts: Array = []
+	for j in [4, 3, 1, 2, 0]:
+		if j < jc.size() and int(jc[j]) > 0:
+			parts.append("%d %s" % [int(jc[j]), JOB_WORDS[j]])
+	return ", ".join(parts) if not parts.is_empty() else "nothing"
+
+static func home_text(c: Dictionary) -> String:
+	if String(c.get("home_kind", "")) == "":
+		return "none yet: they sleep by a campfire or a public bed"
+	var dx: int = int(c.get("home_dx", 0))
+	var dy: int = int(c.get("home_dy", 0))
+	var where: Array = []
+	if dx != 0:
+		where.append("%d %s" % [absi(dx), "east" if dx > 0 else "west"])
+	if dy != 0:
+		where.append("%d %s" % [absi(dy), "south" if dy > 0 else "north"])
+	return "%s, %s of the landing crate" % [_kind_name(String(c.home_kind)),
+		" and ".join(where) + " tiles" if not where.is_empty() else "next to"]
+
+func refresh() -> void:
+	if not _open:
+		return
+	polls += 1
+	var s = _sim()
+	if not UiApi.on(s):
+		_put(info, "Citizens are off in this world")
+		return
+	var ids := UiApi.family_ids(s)
+	var cards := {}
+	for hid in ids:
+		cards[hid] = UiApi.family(s, hid)
+	var cr := UiApi.crew(s)
+	_put(info, "%d people in %d families   Approval %d   Works crew %d" % [UiApi.people(s), ids.size(),
+		UiApi.approval(s), int(cr.get("hired", 0))])
+	var sig := ""
+	for hid in ids:
+		var c: Dictionary = cards[hid]
+		sig += "%d:%d:%d:%s|" % [hid, int(c.crest), int(c.size), state_word(c)]
+	if not ids.has(selected):
+		selected = ids[0] if ids.size() > 0 else 0
+	if _sig.get("list", "") != sig:
+		_sig["list"] = sig
+		EUI.clear(list_box)
+		rows.clear()
+		for hid in ids:
+			var c: Dictionary = cards[hid]
+			var h := EUI.hbox(list_box, 3)
+			_crest_api.crest_rect(h, int(c.crest))
+			var b := EUI.button(h, "Family %d  (%d)  %s" % [int(c.crest), int(c.size), state_word(c)])
+			b.name = "Family_%d" % int(c.crest)
+			b.toggle_mode = true
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.clip_text = true
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var id: int = hid
+			b.pressed.connect(func(): select(id))
+			rows[hid] = b
+	for hid in rows:
+		(rows[hid] as Button).set_pressed_no_signal(hid == selected)
+	detail.visible = selected != 0
+	none_label.visible = selected == 0
+	if selected != 0:
+		_fill_detail(cards[selected])
+	var lg := UiApi.town_log(s, LOG_SHOWN)
+	lg.reverse()
+	_put(log_label, "\n".join(lg) if not lg.is_empty() else "")
+
+func _fill_detail(c: Dictionary) -> void:
+	d_crest.texture = _crest_api.crest_texture(int(c.crest))
+	_put(d_title, "Family %d" % int(c.crest))
+	_put(d["approval"], "Approval %d" % int(c.approval))
+	var m: Array = []
+	for k in [["adults", "adult"], ["children", "child"], ["elders", "elder"]]:
+		var n: int = int(c.get(k[0], 0))
+		if n > 0:
+			m.append("%d %s" % [n, k[1] if n == 1 else String(k[0])])
+	_put(d["members"], ", ".join(m))
+	_put(d["home"], home_text(c))
+	_put(d["doing"], doing_text(c))
+	var plan: Dictionary = c.plan
+	var pt := "none"
+	if String(plan.state) != "none" and String(plan.kind) != "":
+		pt = "%s: %s" % [state_word(c), String(plan.reason)] if String(plan.reason) != "" else state_word(c)
+	_put(d["plan"], pt)
+	_put(d["petition"], ("asks for " + String(c.petition)) if String(c.petition) != "" else "none")
+	var goods: Array = []
+	var cl: Dictionary = c.claims
+	for rid in cl:
+		var r := Defs.RES_IDS.find(String(rid))
+		goods.append("%s %d" % [Defs.RES_NAMES[r] if r >= 0 else String(rid), int(cl[rid])])
+	_put(d["goods"], ", ".join(goods) if not goods.is_empty() else "nothing in the depots")
+	var ow: Array = []
+	var od: Dictionary = c.get("owned", {})
+	for k in od:
+		var parts := String(k).split(" ")
+		var nm := _kind_name(parts[0]) + (" (site)" if parts.size() > 1 else "")
+		ow.append(nm if int(od[k]) == 1 else "%d %s" % [int(od[k]), nm])
+	_put(d["owns"], ", ".join(ow) if not ow.is_empty() else "no buildings")
+	var sat: Array = c.sat
+	for i in mini(sat.size(), need_bars.size()):
+		(need_bars[i] as ProgressBar).value = int(sat[i])
+	var rs: Array = c.reasons
+	var sig := str(c.hid) + str(rs)
+	if _sig.get("why", "") != sig:
+		_sig["why"] = sig
+		EUI.clear(why_box)
+		if rs.is_empty():
+			EUI.note(why_box, "No decisions yet: families review about every 2 game minutes.")
+		for i in range(rs.size() - 1, maxi(-1, rs.size() - 1 - REASONS_SHOWN), -1):
+			var l := EUI.label(why_box, String(rs[i]))
+			l.clip_text = true
+			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+static func _kind_name(kind: String) -> String:
+	return String(Defs.bdef(kind).get("name", kind))
+
+static func _put(l: Label, t: String) -> void:
+	if l.text != t:
+		l.text = t

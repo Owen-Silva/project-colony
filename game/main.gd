@@ -33,6 +33,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
+const CitUi = preload("res://ui/cit_ui.gd")   # lane cit-ui: Government + People screens (citizens on only)
 const Contract = preload("res://ui/contract.gd")
 const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
 const WaypointDialog = preload("res://ui/waypoint_dialog.gd")       # mapfog
@@ -157,6 +158,7 @@ var inventory                 # ui/inventory.gd
 var storage_screen            # ui/storage_screen.gd
 var overview                  # ui/overview.gd
 var econ_screen               # ui/econ/econ_screen.gd (lane econui)
+var cit_ui                    # ui/cit_ui.gd (lane cit-ui)
 var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's slot 7 reads this exact name)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
@@ -269,6 +271,7 @@ func _ready() -> void:
 	_add_minimap()
 	_add_waypoints()   # mapfog
 	_setup_menus()
+	cit_ui = CitUi.attach(self)   # lane cit-ui: swaps slots 4 and 6 in a citizens world
 	var done_alerts: Node = load("res://game/alerts.gd").new()   # lane qol-alerts: toast + chime when things finish
 	done_alerts.main = self
 	add_child(done_alerts)
@@ -812,6 +815,8 @@ func escape() -> void:
 		econ_screen.close()
 	elif trade_screen.is_open():   # lane trade
 		trade_screen.close()
+	elif cit_ui != null and cit_ui.escape():   # lane cit-ui
+		pass
 	elif hud.menu_open():
 		if hud.back():
 			close_menu()
@@ -1213,6 +1218,7 @@ func _attach(s) -> void:
 	hud.close_menu()
 	playing = true
 	_autosave_t = 0.0
+	if cit_ui != null: cit_ui.sync()   # lane cit-ui
 
 func load_latest() -> void:
 	if world_id != "" and world_store.has_save(world_id):
