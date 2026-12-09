@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_steps = [
 		[func(): pass, 4.0, ""],
 		[_offhand, 0.8, "offhand"],
+		[_shelter_short, 0.8, "shelter_short"],
 		[_sleep_offer, 0.8, "sleep_offer"],
 		[_sleeping, 1.0, "sleeping"],
 		[_wake, 1.0, ""],
@@ -42,6 +43,7 @@ func _initialize() -> void:
 		[func(): pass, 0.8, "map_slide_done"],
 		[_coords_dialog, 0.8, "waypoint_coords"],
 		[_alert, 0.5, "alert_toast"],
+		[_storm_card, 0.5, "storm_toast"],
 		[_command_erase, 1.2, "command_erase"],
 		[_options, 1.0, "options"],
 	]
@@ -72,21 +74,58 @@ func _offhand() -> void:
 	main.set_hand("storage")
 	main.set_hand("shelter")
 
+## Shelters by the hero until the hero is by one AND there is a bed for every colonist (v0.1.5: the shot had
+## one shelter, 4 places for 5 colonists, yet showed all 5 inside, a state the game can't reach: only colonists
+## with a bed go inside, the rest sit at a campfire; so the card said "build shelters" next to "Everyone is sheltered").
 func _shelter_by_hero() -> void:
+	var s = main.sim
+	var h: Vector2i = s.hero_tile()
+	for r in range(2, 12):
+		for dx in range(-r, r + 1):
+			for dy in [-r, r]:
+				if s.hero_near_shelter() and s.colony.shelter_capacity() >= s.colony.population():
+					return
+				var id: int = s.colony.place("shelter", posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
+				if id != 0:
+					s.colony.debug_complete(id)
+
+## Everyone in a bed: what the colonists reach on their own a few seconds into the night (each takes a place in a
+## shelter with room, Colony._refuge), done at once so the shot doesn't wait for the walk.
+## v0.1.5: night with one shelter (4 places) for 5 colonists: the clock card's red shelter line, wrapped at the
+## card's width (it used to stretch the card over the resource bar). No sleep offer (not everyone has a bed).
+func _shelter_short() -> void:
+	main.set_hand("")
+	main.sim.day_time = Defs.NIGHT_START + 60
 	var s = main.sim
 	var h: Vector2i = s.hero_tile()
 	for r in range(2, 9):
 		for dx in range(-r, r + 1):
 			for dy in [-r, r]:
-				if s.hero_near_shelter():
+				if s.colony.shelter_capacity() > 0:
 					return
 				var id: int = s.colony.place("shelter", posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
 				if id != 0:
 					s.colony.debug_complete(id)
 
 func _keep_sheltered() -> void:
-	for a in main.sim.colony.agents:
-		a.inside = true
+	var c = main.sim.colony
+	var free := {}
+	for b in c.buildings:
+		if b.done and c.is_housing_kind(b.kind):
+			free[b.id] = int(c.def(b.kind).get("beds", 0))
+	for a in c.agents:
+		if a.sh != 0 and free.has(a.sh) and int(free[a.sh]) > 0:
+			free[a.sh] = int(free[a.sh]) - 1
+		else:
+			a.sh = 0
+	for a in c.agents:
+		if a.sh == 0:
+			for id in free:
+				if int(free[id]) > 0:
+					a.sh = id
+					free[id] = int(free[id]) - 1
+					break
+		a.inside = a.sh != 0
 
 func _sleep_offer() -> void:
 	main.set_hand("")
@@ -124,8 +163,15 @@ func _alert() -> void:
 	if al != null:
 		al._raise([["research", "Research complete: Surveying."], ["building", "Shelter finished"]])
 
+## v0.1.5 worst case for the clock card: coordinates (2 lines) + a storm line + a two-alert toast. The toast
+## must stay clear of the card and the card of the resource bar.
+func _storm_card() -> void:
+	main.sim.storm_t = 40 * Defs.TICK_RATE
+	_alert()
+
 ## Command mode with the erase tool armed (lane qol-zones), a chop area to erase on screen.
 func _command_erase() -> void:
+	main.sim.storm_t = 0
 	var h: Vector2i = main.sim.hero_tile()
 	main.sim.enqueue(Orders.cmd_area(main.sim.tick, "clear", posmod(h.x - 40, Defs.WORLD_W), h.y - 12, posmod(h.x - 18, Defs.WORLD_W), h.y + 4))
 	main.press_menu(main.menus.slot_of("command"))

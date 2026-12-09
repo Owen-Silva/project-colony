@@ -95,6 +95,7 @@ static func _relayout(m) -> void:
 	if cm != null and cm.is_active():
 		cm.call_deferred("_layout")
 
-## "You 1234, 567   Cursor 1240, 560" (same numbers the console's /tp takes).
+## "You 1234, 567" over "Cursor 1240, 560" (same numbers the console's /tp takes). Two lines (v0.1.5): on one
+## line (~181 art px) the clock card ran into the resource bar once every good shows (3 chip rows, ~316 art px).
 static func line(hero: Vector2i, cursor: Vector2i) -> String:
-	return "You %d, %d   Cursor %d, %d" % [hero.x, hero.y, cursor.x, cursor.y]
+	return "You %d, %d\nCursor %d, %d" % [hero.x, hero.y, cursor.x, cursor.y]

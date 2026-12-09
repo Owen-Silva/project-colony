@@ -1,6 +1,6 @@
 extends PanelContainer
 ## Options panel (used by the title menu, and by the pause menu with show_design_picker = false).
-## Rows: FPS cap, VSync, Music volume (+ the music credits line), Sounds volume, Done alerts (one switch per kind),
+## Rows: FPS cap, VSync, Show on Discord (lane discord, added in _notification), Music volume (+ the music credits line), Sounds volume, Done alerts (one switch per kind),
 ## Death waypoint, "Title screen" design picker, Done. Changes apply and save at once.
 ## The parent sets `settings` (ui/settings.gd) and `prefs` (ui/ui_prefs.gd) before add_child, handles Esc,
 ## and listens to `closed` / `design_changed`.
@@ -49,7 +49,7 @@ func _ready() -> void:
 		m.add_theme_constant_override("margin_" + side, 18)
 	add_child(m)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
+	v.add_theme_constant_override("separation", 10)   # v0.1.5: 10 (was 14) so the Show on Discord row still fits 1280x720
 	m.add_child(v)
 	var title := Label.new()
 	title.text = "Options"
