@@ -240,6 +240,9 @@ func on_death(c, a: Dictionary, cause: String) -> void:
 func think_child(c, a: Dictionary) -> bool:
 	if int(a.get("ls", ADULT)) != CHILD:
 		return false
+	# Lane cit-perf: citizens on only, a play think shares the colony's idle searches a tick (HostColony.idle_capped).
+	if c.cit_host != null and c.cit_host.idle_capped(c):
+		return true
 	var centre: Vector2i = c.home
 	var hb = c.building(int(a.sh)) if int(a.get("sh", 0)) != 0 else null
 	if hb != null:
