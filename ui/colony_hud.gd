@@ -17,6 +17,8 @@ signal workers_delta(delta: int)
 signal cancel_pressed
 signal close_pressed
 signal command(cmd: Dictionary)      # the building panel's automation rules (main enqueues it)
+signal crew_move(aid: int)           # lane bldg-crew: a crew row's Move (cit_ui opens the Government roster's picker)
+signal crew_toast(text: String)      # lane bldg-crew: why Add crew sent nobody (main toasts it)
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -28,6 +30,7 @@ const AutomationPanel = preload("res://ui/automation_panel.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -42,6 +45,7 @@ const PANEL_MAX := 210               # art px: it widens up to this into the fre
 const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
 
 var root: Control                    # every HUD control lives under this (one theme owner)
+var crew = null                      # lane bldg-crew: ui/bldg_crew.gd, made on the first citizens-world panel
 var cit_label: Label                 # lane cit-ui2: third row, citizens worlds only (public / families stock, approval)
 var _cit_next := 0
 const CIT_POLL_MS := 500
@@ -562,14 +566,34 @@ func show_building(sim, id: int) -> void:
 	if auto.out_name.visible and auto.out_name.text != "":
 		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
 	var cap := int(d.cap)
-	_workers_row.visible = b.done and cap > 0
+	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
+	_workers_row.visible = b.done and cap > 0 and not cit_on
 	_workers_label.text = " %d / %d " % [b.workers, cap]
+	_show_crew(sim, b, b.done and cap > 0 and cit_on)
 	_cancel.visible = not b.done
 	_hint.visible = bool(d.get("buildable", true))
 	_hint.text = "Hold left click to remove (refund)" if b.done else "Or hold left click on it to cancel."
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## Lane bldg-crew: the crew section in place of the - / + row (citizens on only; never made with citizens off).
+func _show_crew(sim, b: Dictionary, on: bool) -> void:
+	if not on:
+		if crew != null and crew.visible:
+			crew.visible = false
+		return
+	if crew == null:
+		crew = BldgCrew.new()
+		var v := _workers_row.get_parent()
+		v.add_child(crew)
+		v.move_child(crew, _workers_row.get_index() + 1)
+		crew.command.connect(func(cmd: Dictionary): command.emit(cmd))
+		crew.move.connect(func(aid: int): crew_move.emit(aid))
+		crew.toast.connect(func(t: String): crew_toast.emit(t))
+	if not crew.visible:
+		crew.visible = true
+	crew.show_building(sim, b)
 
 static func _rname(r: int) -> String:
 	return String(Defs.RES_NAMES[r])

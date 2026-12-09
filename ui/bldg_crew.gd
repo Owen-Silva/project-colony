@@ -1,0 +1,212 @@
+extends VBoxContainer
+## Lane bldg-crew (Owen 12-09 "ok good yes and yes"): the building panel's crew section in a citizens world, in place of
+## the old " - " / " + " row (that row stays exactly as it was with citizens off: ui/colony_hud.gd).
+##   Public building (own 0): "Who works here", one row per person working there (crest, family, ", kept here" when
+##     Owen put them there) with Move (the Government roster's own picker: ui/gov_screen.gd open_picker, through
+##     cit_ui), and "Add crew": the nearest works crew member Owen has not put anywhere (no cit_post pin, no order of
+##     his) goes there by cit_post. Nobody free or no room: a toast says why.
+##   Private building (own != 0): who works there (the family's own people), no Add or Move, and one line in the
+##     public / private wording (game/art/own_marks.gd): the government can't move them.
+## UI only: it reads the sim and sends command dicts (`command`, with the tick); the sim (cit_post) decides.
+## Cost: colony_hud refreshes the open panel 4x a second; this walks the agents once then and rebuilds its rows only
+## when the people at the building (or their pins) changed. Never built in a world with citizens off.
+
+signal command(cmd: Dictionary)
+signal move(aid: int)
+signal toast(text: String)
+
+const Defs = preload("res://sim/defs.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Families = preload("res://sim/families.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const CitUi = preload("res://ui/cit_ui.gd")
+
+const HEAD := "Who works here"
+const NOBODY := "Nobody works here yet"
+const ADD := "Add crew"
+const ADD_TIP := "Send the nearest works crew member you haven't put anywhere"
+const MOVE_TIP := "Send them to another public job, a site or a work area"
+const PRIVATE_NOTE := "Family %d's own people. The government can't add or move them."
+const PRIVATE_GONE_NOTE := "Private: the government can't add or move anyone here."
+const NO_CREW := "No works crew yet. Hire them in Government (G)."
+const NONE_FREE := "No free crew: each one is kept at a job or on an order you gave. Move one, or hire more in Government (G)."
+const FULL := "%s is full (%d of %d)."
+
+var building_id := 0
+var rows := {}                 # aid -> the row's HBox (tests read it)
+var add_button: Button
+var _head: Label
+var _note: Label
+var _box: VBoxContainer
+var _sig := ""
+var _pub := true
+var _sim = null
+
+func _init() -> void:
+	name = "BldgCrew"
+	GameTheme.set_sep(self, 1)
+	_head = _label(self, 15)
+	_head.name = "CrewHead"
+	_box = VBoxContainer.new()
+	_box.name = "CrewRows"
+	GameTheme.set_sep(_box, 1)
+	add_child(_box)
+	_note = _label(self, 12)
+	_note.name = "CrewNote"
+	_note.add_theme_color_override("font_color", OwnMarks.FAMILY_TEXT)
+	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(_note, Vector2(150, 0))
+	_note.visible = false
+	add_button = _button(self, ADD)
+	add_button.name = "CrewAdd"
+	add_button.tooltip_text = ADD_TIP
+	add_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	add_button.pressed.connect(add_crew)
+
+static func _label(parent: Node, size: int) -> Label:
+	var l := Label.new()
+	GameTheme.set_font(l, 1 if size < 22 else 2)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+static func _button(parent: Node, text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = &"GameButton"
+	GameTheme.set_font(b, 1)
+	parent.add_child(b)
+	return b
+
+## The panel shows building b (ui/colony_hud.gd show_building, 4x a second while open). Labels change only on a new
+## value; the rows only on a new signature.
+func show_building(sim, b: Dictionary) -> void:
+	_sim = sim
+	building_id = int(b.id)
+	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var k := OwnershipView.code(sim, b)
+	_pub = k < 0
+	var people := rows_at(sim, building_id)
+	var h := "%s  %d/%d" % [HEAD, people.size(), cap]
+	if _head.text != h:
+		_head.text = h
+	var nt := "" if _pub else (PRIVATE_GONE_NOTE if k == 0 else PRIVATE_NOTE % k)
+	if _note.text != nt:
+		_note.text = nt
+		_note.visible = nt != ""
+	if add_button.visible != _pub:
+		add_button.visible = _pub
+	var sig := "%d|%s|" % [building_id, _pub]
+	for r in people:
+		sig += "%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew)]
+	if sig == _sig:
+		return
+	_sig = sig
+	for c in _box.get_children():
+		_box.remove_child(c)
+		c.queue_free()
+	rows.clear()
+	if people.is_empty():
+		_label(_box, 13).text = NOBODY
+	for r in people:
+		var aid := int(r.aid)
+		var row := HBoxContainer.new()
+		row.name = "CrewAt_%d" % aid
+		GameTheme.set_sep(row, 3)
+		_box.add_child(row)
+		CitUi.crest_rect(row, int(r.crest))
+		var l := _label(row, 13)
+		l.text = "Family %d%s" % [int(r.crest), ", kept here" if bool(r.pinned) else ""]
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if _pub and bool(r.crew):
+			var mv := _button(row, "Move")
+			mv.name = "CrewAtMove_%d" % aid
+			mv.tooltip_text = MOVE_TIP
+			mv.pressed.connect(func(): move.emit(aid))
+		rows[aid] = row
+
+## Forget the shown rows (a fresh open rebuilds them).
+func reset() -> void:
+	_sig = ""
+
+## Who works at bid, ascending id: [{aid, hid, crest, pinned (Owen put them here: cit_post), crew (works crew)}].
+static func rows_at(sim, bid: int) -> Array:
+	var out: Array = []
+	if not UiApi.on(sim) or bid == 0:
+		return out
+	var col = sim.colony
+	var c = UiApi.cit(sim)
+	var host = col.cit_host
+	for a in col.agents:
+		if a == null or int(a.b) != bid:
+			continue
+		var aid := int(a.id)
+		var hid := int(a.get("hh", 0))
+		out.append({"aid": aid, "hid": hid, "crest": int(c.hh.crest[hid]) if c.hh.is_alive(hid) else 0,
+			"pinned": host != null and host.pin_of(aid) == bid, "crew": int(a.get("gov", 0)) == 1})
+	out.sort_custom(func(p, q): return int(p.aid) < int(q.aid))
+	return out
+
+## Add crew's pick for public building bid: {aid (0 = nobody), why ("" when someone goes)}. The nearest works crew
+## member who can work (not a child, not hurt), is not already there, and is not where Owen put them: no cit_post pin
+## and no order of his (a build order, a work area...). Distance: straight line to the building's middle, the world
+## wrapping east-west; a tie goes to the lower id. Integer maths only. cit_posts still in the queue count: their person
+## is taken and, sent here, fills a place (rapid clicks never send one person twice or overfill).
+static func add_pick(sim, bid: int) -> Dictionary:
+	if not UiApi.on(sim):
+		return {"aid": 0, "why": ""}
+	var col = sim.colony
+	var b = col.building(bid)
+	if b == null:
+		return {"aid": 0, "why": "That building is gone."}
+	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var sent := {}                                       # cit_posts still queued (rapid clicks): taken, and the room
+	var n := int(b.workers)
+	var queued = sim.get("_queue")
+	if queued != null:
+		for q in queued:
+			if String(q.get("type", "")) == "cit_post":
+				sent[int(q.get("aid", 0))] = true
+				if int(q.get("bid", 0)) == bid:
+					n += 1
+	if n >= cap:
+		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
+	var ids = UiApi.cit(sim).crew_ids()
+	if ids.is_empty():
+		return {"aid": 0, "why": NO_CREW}
+	var host = col.cit_host
+	var cx := (int(b.x) * 2 + int(b.w)) * Defs.SUB          # doubled sub-tile units
+	var cy := (int(b.y) * 2 + int(b.h)) * Defs.SUB
+	var span := Defs.WORLD_W * Defs.SUB * 2
+	var best := 0
+	var best_d := -1
+	for aid in ids:
+		var a = col.agent(int(aid))
+		if a == null or int(a.get("gov", 0)) != 1 or not Families.can_work(a) or bool(a.get("down", false)):
+			continue
+		if int(a.b) == bid or sent.has(int(aid)) or (host != null and host.pin_of(int(aid)) != 0):
+			continue
+		if sim.orders != null and not sim.orders.get_order(int(aid)).is_empty():
+			continue
+		var dx := wrapi(int(a.x) * 2 - cx, -span / 2, span / 2)
+		var dy := int(a.y) * 2 - cy
+		var d := dx * dx + dy * dy
+		if best_d < 0 or d < best_d or (d == best_d and int(aid) < best):
+			best = int(aid)
+			best_d = d
+	if best == 0:
+		return {"aid": 0, "why": NONE_FREE}
+	return {"aid": best, "why": ""}
+
+## The Add crew button: the pick goes out as cit_post (the sim checks it again), or a toast says why not.
+func add_crew() -> void:
+	if not _pub or not UiApi.on(_sim):
+		return
+	var p := add_pick(_sim, building_id)
+	if int(p.aid) == 0:
+		toast.emit(String(p.why))
+		return
+	command.emit({"type": "cit_post", "tick": int(_sim.tick), "aid": int(p.aid), "bid": building_id})
