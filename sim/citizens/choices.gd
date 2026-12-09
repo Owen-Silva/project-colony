@@ -372,6 +372,8 @@ func _work_pass(tick: int) -> int:
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
 		if cur_job == DC.Job.CREW or _c.crew_open():
 			_consider(DC.Job.CREW, 0, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, cur_job, cur_jt)
+		if _c.gov.crew_slots > 0:  # CREWDBG (temporary probe)
+			print("CREWDBG t=%d h=%d a=%d ls=%d cur=%d/%d best=%d/%d:%d next=%d/%d:%d crew=%d vF=%d fsat=%d held=%d need2d=%d prod=%d lackL=%d vL=%d site=%d" % [tick, hid, aid, ls, cur_job, cur_jt, _bj, _bjt, _bv, _sn[0], _sn[1], _sv, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, v[FOOD], _c.hh.get_sat(hid, DC.Tier.FOOD), held_meals, need_2d, prod_day, lack[Defs.Res.LOGS], v[Defs.Res.LOGS], site])
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:
