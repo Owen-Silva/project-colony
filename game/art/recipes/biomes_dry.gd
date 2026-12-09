@@ -2119,6 +2119,16 @@ static func _desert() -> Dictionary:
 	# gibber plains (reg) along the mesa foot: one under the copper outcrop in the 2x view, two off-view
 	for rp in [[12.6, 16.6, 2.6, 1.2], [24.5, 16.8, 4.0, 1.9], [3.5, 14.8, 3.2, 1.6]]:
 		Hub.blob(m, rp[0], rp[1], rp[2], rp[3], "r", 90 + int(rp[0]), 0.35, ".")
+	# close the reg along the mesa foot: a dune cell under the rim with reg beside it read as a flat patch
+	for _pass in 2:
+		var foot_r: Array = []
+		for y in range(1, Hub.MAP_H):
+			for x in Hub.MAP_W:
+				if Hub.at(m, x, y) == "." and Hub.at(m, x, y - 1) == "M" \
+						and (Hub.at(m, x - 1, y) == "r" or Hub.at(m, x + 1, y) == "r"):
+					foot_r.append(Vector2i(x, y))
+		for fc in foot_r:
+			Hub.put(m, fc.x, fc.y, "r")
 	# the oasis (in the 2x view) and a smaller one off to the south-west: spring water in a salt shore,
 	# the damp oasis floor around it (it reaches the water under palm/0 and where the camel grazes)
 	Hub.blob(m, 13.6, 21.3, 4.1, 2.9, "o", 64, 0.3, ".p")
