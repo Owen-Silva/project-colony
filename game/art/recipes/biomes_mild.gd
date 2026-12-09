@@ -1072,6 +1072,17 @@ static func _build_autumn(s, seed: int) -> void:
 	s.add_ground("autumn_shore", _au_shore(seed + 404))
 	s.add_ground("autumn_water", _au_water(seed + 405))
 	s.add_ground("autumn_high", _au_high(seed + 406))
+	# trees (two of each: v1 mirrored / taller)
+	var r := RandomNumberGenerator.new()
+	for v in 2:
+		r.seed = seed + 410 + v
+		_add(s, "bio/autumn/oak/%d" % v, _au_oak(r, v, seed + 410 + v))
+		r.seed = seed + 412 + v
+		_add(s, "bio/autumn/maple/%d" % v, _au_maple(r, v, seed + 412 + v))
+		r.seed = seed + 414 + v
+		_add(s, "bio/autumn/birch/%d" % v, _au_birch(r, v, seed + 414 + v))
+		r.seed = seed + 416 + v
+		_add(s, "bio/autumn/fir/%d" % v, _au_fir(r, v, seed + 416 + v))
 
 # --- autumn grounds (64x64, tileable: every write wraps) ------------------------------------------
 
@@ -1245,6 +1256,106 @@ static func _au_high(sd: int) -> Image:
 			Terrain._wput(m, x + i, y, AU_ROCK[4] if i == 0 else AU_ROCK[3])
 		Terrain._wput(m, x + w, y + 1, AU_ROCK[1]))
 	return im
+
+# --- autumn trees (plants.gd builders, re-inked in the autumn ramps) -----------------------------
+
+## Autumn oak: plants.gd _broadleaf in rust and orange, the sunlit top clumps pale gold. v1 mirrors.
+static func _au_oak(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 120)
+	var hw := 22.0 + r.randf_range(-1.0, 1.5) - v * 1.0
+	var hh := hw * r.randf_range(1.06, 1.12)
+	var cx := 55.0
+	var cy := 6.0 + hh
+	var gy := int(cy + hh + 15.0 + r.randf_range(-1.0, 1.0))
+	Plants._trunk(c, cx, int(cy), gy, 7.0, 11.0, r.randf_range(-1.5, 1.5), sd, int(cy + hh * 0.86) + 3)
+	Plants._canopy(c, Plants.BROAD, cx, cy, hw, hh, AU_OAK.slice(0, 5), r, sd, 1.1, -1.1, v == 1, AU_OAK.slice(2, 6))
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw, hw * 0.42, hw * 0.35, 1.0]
+	return t
+
+## Sugar maple: the tall oval crown (plants.gd _tall) in scarlet, coral-lit on top.
+static func _au_maple(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 130)
+	var hw := 16.5 + r.randf_range(-0.5, 1.5)
+	var hh := 28.0 + r.randf_range(-2.0, 2.0)
+	var cx := 55.0
+	var cy := 7.0 + hh
+	var gy := int(cy + hh + 12.0)
+	Plants._trunk(c, cx, int(cy), gy, 6.0, 10.0, r.randf_range(-1.0, 1.0), sd, int(cy + hh * 0.85) + 3)
+	Plants._canopy(c, Plants.TALL, cx, cy, hw, hh, AU_MAPLE.slice(0, 5), r, sd, 0.3, -1.2, v == 1, AU_MAPLE.slice(2, 6))
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 1.1, hw * 0.5, hw * 0.4, 1.0]
+	return t
+
+## Birch: a slender white trunk (the bark ramp swapped for birch bark, dark lenticel dashes) under a small
+## airy gold crown.
+static func _au_birch(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 130)
+	var hw := 12.5 + r.randf_range(-0.5, 1.0)
+	var hh := 25.0 + r.randf_range(-2.0, 2.0) + v * 3.0
+	var cx := 55.0
+	var cy := 7.0 + hh
+	var gy := int(cy + hh + 17.0)
+	Plants._trunk(c, cx, int(cy), gy, 4.0, 7.0, r.randf_range(-2.0, 2.0), sd, int(cy + hh * 0.85) + 3)
+	var swap := {}
+	for i in 4:
+		swap[(P.BARK[i] as Color).to_rgba32()] = AU_BIRCH_BARK[i]
+	for y in c.get_height():
+		for x in c.get_width():
+			var k := c.get_pixel(x, y)
+			if k.a < 0.5:
+				continue
+			var to: Variant = swap.get(k.to_rgba32())
+			if to != null:
+				c.set_pixel(x, y, to)
+	for y in range(int(cy + hh * 0.5), gy - 2, 3):
+		var h := Px.hash3(y, sd, 5)
+		if h % 4 == 0:
+			continue
+		var x0 := -1
+		var x1 := -1
+		for x in range(35, 75):
+			if c.get_pixel(x, y).a > 0.5:
+				if x0 < 0:
+					x0 = x
+				x1 = x
+		if x0 < 0:
+			continue
+		var ln := 2 + h % 2
+		var xs := x0 + (h >> 3) % maxi(x1 - x0 - ln + 2, 1)
+		for i in ln:
+			if xs + i <= x1:
+				c.set_pixel(xs + i, y, AU_BIRCH_BARK[0])
+				if i < ln - 1 and xs + i + 1 <= x1:
+					c.set_pixel(xs + i + 1, y + 1, AU_BIRCH_BARK[1])
+	Plants._canopy(c, Plants.TALL, cx, cy, hw, hh, AU_BIRCH.slice(0, 5), r, sd, 0.6, -1.0, v == 1, AU_BIRCH.slice(2, 6))
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 1.0, hw * 0.42, hw * 0.35, 1.0]
+	return t
+
+## Fir: plants.gd _pine (drooping tiered skirts) in deep evergreen, the green foil to the turning woods.
+static func _au_fir(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
+	var c := Px.img(110, 130)
+	var tiers := 4 + v
+	var hw := 21.0 + r.randf_range(-1.0, 1.0) - v * 3.0
+	var ch := 66.0 + r.randf_range(-2.0, 2.0) + v * 6.0
+	var cx := 55.0
+	var top := 4.0
+	var gy := int(top + ch + 9.0)
+	Plants._trunk(c, cx, int(top + ch * 0.6), gy, 5.0, 10.0, 0.0, sd, int(top + ch) + 2)
+	var tl := ch / tiers
+	for k in range(tiers - 1, -1, -1):
+		var yb := top + tl * (k + 1)
+		var yt := top if k == 0 else yb - tl * 1.75
+		var wb := hw * (0.4 + 0.6 * float(k + 1) / tiers)
+		var bias := lerpf(2.1, -1.0, float(k) / float(maxi(tiers - 1, 1)))
+		Plants._tier(c, cx, yt, yb, wb, AU_FIR, bias, sd + k, true)
+		Plants._tier(c, cx, yt, yb, wb, AU_FIR, bias, sd + k, false)
+	c.set_pixel(int(cx), int(top) - 1, AU_FIR[5])
+	c.set_pixel(int(cx), int(top) - 2, AU_FIR[4])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
+	t["sh"] = [hw * 0.95, hw * 0.4, hw * 0.3, 1.0]
+	return t
 
 static func _autumn_ramps() -> Dictionary:
 	return {
