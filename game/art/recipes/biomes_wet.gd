@@ -81,6 +81,9 @@ static func build(s, seed: int) -> void:
 	_add(s, w + "frog", _frog())
 	for v in 2:
 		_add(s, w + "fog%d" % v, _fog(v, seed + 260 + v))
+	_build_jungle_more(s, seed)
+	_build_swamp_more(s, seed)
+	_build_bamboo(s, seed)
 
 ## Add a {"img", "origin"} sprite; "sh": [rx, ry, dx, dy] also bakes "<name>.shadow".
 static func _add(s, name: String, t: Dictionary) -> void:
@@ -900,7 +903,7 @@ static func _g_paddy(sd: int) -> Image:
 # --- Panels ---------------------------------------------------------------------------------------
 
 static func panels() -> Array:
-	return [_jungle(), _swamp()]
+	return [_jungle(), _swamp(), _bamboo()]
 
 ## One crop sprite per tile of `ch` (rows y % 3 == 2 young, the rest ripe), skipping nothing.
 static func _crops(m: Array, ch: String, ripe: String, young: String, foot_dy: int, out: Array) -> void:
@@ -1026,3 +1029,151 @@ static func _swamp() -> Dictionary:
 	return {"id": "swamp", "title": "Swamp", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": Color("#5f9c7e"), "foam": Color("#cfdca6"), "nomirror": ["cliff", "farmland", "swamp_paddy"],
 		"map": Hub.rows(m), "objects": o, "over": over}
+
+# ==================================================================================================
+# CURATED RAMP VARIANTS (shared by the three biomes). The BIO-VIEW bake applies a planet's palette slot
+# by ramp remap (zero runtime cost); variant 0 of every channel is always the sample's look, and a
+# ramp never leaves its biome's curated set (no free hue jitter, ever).
+#   ramps(biome) -> {"fixed": [ramp or Color, ...],               colours that never vary
+#                    "foliage": [v0, v1, ...], "ground": [...], "water": [...]}
+#       vN = {"name": String, "<RAMP>": [Color, ...], ...}; every vN has v0's keys with ramps of the same
+#       length (tone i of the base ramp -> tone i of the variant ramp). 3-4 variants per channel.
+#   variant_count(biome, channel), variant_map(biome, {"foliage": i, "ground": i, "water": i}) -> rgb24 ->
+#   Color, recolour(im, map) -> Image, palette(biome) -> rgb24 set of every colour the biome may draw,
+#   owns(biome, name): sprite "bio/<biome>/...", swatch "ground/<biome>_..." or ground layer "<biome>_...".
+# ==================================================================================================
+const BIOMES := ["jungle", "swamp", "bamboo"]
+const CHANNELS := ["foliage", "ground", "water"]
+## Temperate ramps the sample's wet sprites borrow (bark, stone, bunches, the macaw's perch...).
+const SAMPLE_FIXED := [P.BARK, P.BERRY, P.BRASS, P.CANVAS, P.FARMLAND, P.FLOWER, P.LEAF_AUTUMN, P.LEATHER,
+	P.PLANK, P.SHEEP_FACE, P.STONE, P.WATER, P.WHEAT, P.WOOD, P.WOOL]
+
+static func ramps(biome: String) -> Dictionary:
+	match biome:
+		"jungle":
+			return _jungle_ramps()
+		"swamp":
+			return _swamp_ramps()
+		"bamboo":
+			return _bamboo_ramps()
+	return {}
+
+static func variant_count(biome: String, channel: String) -> int:
+	return (ramps(biome).get(channel, []) as Array).size()
+
+static func variant_name(biome: String, channel: String, v: int) -> String:
+	var vs: Array = ramps(biome).get(channel, [])
+	return String(vs[v].get("name", str(v))) if v >= 0 and v < vs.size() else "?"
+
+static func rgb24(c: Color) -> int:
+	return (c.r8 << 16) | (c.g8 << 8) | c.b8
+
+## rgb24 -> Color for one palette slot (channels left out or 0 keep the sample look).
+static func variant_map(biome: String, pal: Dictionary) -> Dictionary:
+	var out := {}
+	var r := ramps(biome)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		var v: int = pal.get(ch, 0)
+		if v <= 0 or v >= vs.size():
+			continue
+		var base: Dictionary = vs[0]
+		var alt: Dictionary = vs[v]
+		for k: String in base:
+			if k == "name" or not alt.has(k):
+				continue
+			var a: Array = base[k]
+			var b: Array = alt[k]
+			for i in mini(a.size(), b.size()):
+				out[rgb24(a[i])] = b[i]
+	return out
+
+## A recoloured copy (alpha kept; colours not in the map kept).
+static func recolour(im: Image, map: Dictionary) -> Image:
+	var c := im.duplicate() as Image
+	if map.is_empty():
+		return c
+	if c.get_format() != Image.FORMAT_RGBA8:
+		c.convert(Image.FORMAT_RGBA8)
+	var d := c.get_data()
+	for i in range(0, d.size(), 4):
+		if d[i + 3] == 0:
+			continue
+		var k := (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
+		if map.has(k):
+			var t: Color = map[k]
+			d[i] = t.r8
+			d[i + 1] = t.g8
+			d[i + 2] = t.b8
+	return Image.create_from_data(c.get_width(), c.get_height(), false, Image.FORMAT_RGBA8, d)
+
+## Every colour (rgb24 -> true) the biome's sprites and grounds may contain, at variant 0.
+static func palette(biome: String) -> Dictionary:
+	var all: Array = [P.INK, P.INK_SOFT, P.WHITE, P.SHADOW]
+	var r := ramps(biome)
+	for e in r.get("fixed", []):
+		if e is Color:
+			all.append(e)
+		else:
+			all.append_array(e)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		if vs.is_empty():
+			continue
+		for k: String in vs[0]:
+			if k != "name":
+				all.append_array(vs[0][k])
+	var out := {}
+	for c: Color in all:
+		out[rgb24(c)] = true
+	return out
+
+static func owns(biome: String, name: String) -> bool:
+	return name.begins_with("bio/%s/" % biome) or name.begins_with("ground/%s_" % biome) or name.begins_with(biome + "_")
+
+# ==================================================================================================
+# JUNGLE production (sub-lane jungle: edit only between this banner and the SWAMP banner, plus the
+# existing jungle functions above and _jungle())
+# ==================================================================================================
+
+static func _build_jungle_more(_s, _seed: int) -> void:
+	pass
+
+static func _jungle_ramps() -> Dictionary:
+	return {
+		"fixed": [MACAW] + SAMPLE_FIXED,
+		"foliage": [{"name": "emerald", "JUNGLE_LEAF": JUNGLE_LEAF, "JUNGLE_LEAF_HI": JUNGLE_LEAF_HI, "JUNGLE_FROND": JUNGLE_FROND}],
+		"ground": [{"name": "leaf litter", "JUNGLE_SOIL": JUNGLE_SOIL, "JUNGLE_MOSS": JUNGLE_MOSS}],
+		"water": [{"name": "jade", "JUNGLE_WATER": JUNGLE_WATER}],
+	}
+
+# ==================================================================================================
+# SWAMP production (sub-lane swamp: edit only between this banner and the BAMBOO banner, plus the
+# existing swamp functions above and _swamp())
+# ==================================================================================================
+
+static func _build_swamp_more(_s, _seed: int) -> void:
+	pass
+
+static func _swamp_ramps() -> Dictionary:
+	return {
+		"fixed": [RICE, FROG, CROC, BOG_IRON, RUST, FOG, JUNGLE_LEAF, JUNGLE_LEAF_HI] + SAMPLE_FIXED,
+		"foliage": [{"name": "willow", "WILLOW": WILLOW, "WILLOW_HI": WILLOW_HI, "LILY": LILY, "REED": REED}],
+		"ground": [{"name": "peat mud", "MUD": MUD, "MARSH": MARSH}],
+		"water": [{"name": "murk", "MURK": MURK, "PADDY": PADDY}],
+	}
+
+# ==================================================================================================
+# BAMBOO GROVE (sub-lane bamboo: edit only below this banner)
+# ==================================================================================================
+
+static func _build_bamboo(_s, _seed: int) -> void:
+	pass
+
+static func _bamboo_ramps() -> Dictionary:
+	return {"fixed": [], "foliage": [{"name": "jade"}], "ground": [{"name": "moss"}], "water": [{"name": "stream"}]}
+
+## Placeholder panel until the bamboo sub-lane draws the grove.
+static func _bamboo() -> Dictionary:
+	return {"id": "bamboo", "title": "Bamboo grove", "tag": "start planet",
+		"grounds": {"g": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]]}, "map": Hub.rows(Hub.grid("g")), "objects": []}
