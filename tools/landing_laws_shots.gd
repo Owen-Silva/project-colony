@@ -4,7 +4,8 @@ extends SceneTree
 ## Creates a world through main's real Create New World path (_on_new_world) with citizens on, then shoots: the card
 ## as it opens (Balanced lit), Free families lit (Right x2) with a toast raised (it must sit clear of the card), and
 ## the world after Esc (card gone, world running). Prints "LANDING SHOT <png> <size>", "LANDING <facts>" lines (real
-## state at the shot) and "LANDING SHOTS errors: N".
+## state at the shot) and "LANDING SHOTS errors: N". Lane land-card: "LANDING camp:" lines (is the landed party and the
+## crate on screen and clear of the card) and the HUD's citizens line at the card shot and after Esc.
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -49,6 +50,29 @@ func _key(k: Key) -> void:
 	e.pressed = true
 	main._unhandled_input(e)
 
+## Lane land-card: where the landed camp sits on screen at the shot. Each colonist's tile centre and the crate tile
+## (colony.home) as screen points: on screen = inside the viewport, clear = on screen and outside the card's panel.
+## "LANDING camp: crate clear=.. party clear a/N" + the HUD citizens line.
+func _camp_report(c) -> void:
+	var vp: Rect2 = root.get_visible_rect()
+	var pr: Rect2 = c.panel.get_global_rect()
+	var col = main.sim.colony
+	var sub: int = Defs.SUB
+	var clear := 0
+	var on := 0
+	for a in col.agents:
+		var p: Vector2 = main.tile_to_screen(Vector2i(int(a.x) / sub, int(a.y) / sub))
+		if vp.has_point(p):
+			on += 1
+			if not pr.has_point(p):
+				clear += 1
+	var cp: Vector2 = main.tile_to_screen(col.home)
+	print("LANDING camp: viewport=%s card=%s crate at %s on_screen=%s clear=%s party on screen %d/%d clear %d/%d" % [
+		vp.size, pr, cp, vp.has_point(cp), vp.has_point(cp) and not pr.has_point(cp), on, col.agents.size(), clear,
+		col.agents.size()])
+	var hl = main.hud_colony.cit_label
+	print("LANDING hud citizens line: visible=%s '%s'" % [hl.visible, hl.text])
+
 func _process(d: float) -> bool:
 	_t += d
 	if _step == 0 and _t > 2.0:
@@ -71,6 +95,7 @@ func _process(d: float) -> bool:
 		var host = main.sim.colony.cit_host   # lane cit-crew2-land: the landing ran before the card
 		print("LANDING behind the card: landed=%s colonists=%d crate=%d" % [host != null and host.landed,
 			main.sim.colony.agents.size(), host.crate_store if host != null else 0])
+		_camp_report(c)
 		_shot("card")
 		_key(KEY_RIGHT)
 		_key(KEY_RIGHT)
@@ -88,6 +113,7 @@ func _process(d: float) -> bool:
 		_t = 0.0
 		_step = 3
 	elif _step == 3 and _t > 1.5:
+		_camp_report(main.landing_laws)
 		var c = main.landing_laws
 		print("LANDING after Esc: open=%s result=%s sent=%d tick=%d laws=%s" % [c.is_open(), c.result, c.sent.size(),
 			main.sim.tick, preload("res://sim/citizens/ui_api.gd").laws(main.sim)])

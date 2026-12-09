@@ -290,8 +290,8 @@ static func _warn(l: Label, on: bool) -> void:
 		l.remove_theme_color_override("font_color")
 
 ## Row 2 of the resource bar: colonists, storage (FULL!) and the hunger hint.
-## lane cit-ui2: with citizens on, one line under the status line splits the stock into public and families' goods
-## and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
+## lane cit-ui2: with citizens on, one line under the status line counts the families, splits the stock into public
+## and families' goods and shows approval (the Government header's numbers). Recomputed at most every CIT_POLL_MS; citizens off = hidden
 ## and never computed. True when the bar must re-fit.
 func _refresh_cit(sim) -> bool:
 	var on := UiApi.on(sim)
@@ -300,14 +300,37 @@ func _refresh_cit(sim) -> bool:
 		return false
 	_cit_next = now + CIT_POLL_MS
 	var t := cit_text(sim) if on else ""
+	if on and _cit_too_wide(t):          # lane land-card: the short form where the full row would reach the minimap
+		t = cit_text(sim, true)
 	var fit := cit_label.visible != on or cit_label.text.length() != t.length()
 	cit_label.visible = on
 	if cit_label.text != t:
 		cit_label.text = t
 	return fit
 
-## "Public 150  Families 203  Approval 75" (sums over every good in the depots; "" with citizens off).
-static func cit_text(sim) -> String:
+## Lane land-card: true when row 3 reading `t` would widen the centred resource bar past the minimap's left edge
+## (or the window's right edge without it), as at 640x360. Measured with the real label, then put back.
+func _cit_too_wide(t: String) -> bool:
+	var old := cit_label.text
+	var was := cit_label.visible
+	cit_label.text = t
+	cit_label.visible = true
+	var w := _res_bar.get_combined_minimum_size().x
+	cit_label.text = old
+	cit_label.visible = was
+	var limit := root.size.x
+	if _extra != null and _extra.is_visible_in_tree():
+		limit = minf(limit, _extra.get_global_rect().position.x)
+	return (root.size.x + w) / 2.0 > limit - GameTheme.px(2)
+
+## "6 families   Public stores 150   Family stores 203   Approval 75" (stores = sums over every good in the depots;
+## "" with citizens off). Lane land-card: the row used to read "Public 360  Families 0  Approval 60" at landing, which
+## looked like a count of families; it was the families' own share of the stock, 0 because the landing party's
+## supplies all go into the public store (host_colony._land deposits them to owner 0) while its 6 families already
+## exist. Every number now names what it counts. No families (none formed yet, or all gone): "No families" and
+## the public stores only; approval is left out, since with nobody to ask it is only the starting value.
+## `compact` (a narrow window, see _cit_too_wide): "6 fam.  Public 150  Family 203  Appr. 75", no wider than row 2.
+static func cit_text(sim, compact := false) -> String:
 	if not UiApi.on(sim):
 		return ""
 	var pub := 0
@@ -315,7 +338,13 @@ static func cit_text(sim) -> String:
 	for row in UiApi.stock_rows(sim):
 		pub += int(row[1])
 		fam += int(row[2])
-	return "Public %d  Families %d  Approval %d" % [pub, fam, UiApi.approval(sim)]
+	var n: int = UiApi.family_ids(sim).size()
+	if n == 0:
+		return ("No families  Public %d" if compact else "No families   Public stores %d") % pub
+	if compact:
+		return "%d fam.  Public %d  Family %d  Appr. %d" % [n, pub, fam, UiApi.approval(sim)]
+	return "%d %s   Public stores %d   Family stores %d   Approval %d" % [n, "family" if n == 1 else "families", pub,
+		fam, UiApi.approval(sim)]
 
 static func status_text(c) -> String:
 	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
@@ -794,6 +823,7 @@ func _attach(it: CanvasItem, vp: SubViewport, cached: bool) -> void:
 
 func _on_view_resized() -> void:
 	_cache_vp.size = Vector2i(get_viewport().get_visible_rect().size)
+	_cit_next = 0                        # lane land-card: re-pick the citizens row's full or short form now
 	mark_dirty()
 	_extra_dirty = true
 
