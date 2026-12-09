@@ -64,7 +64,33 @@ the person leaves their old job (its place opens) and any order and works at `bi
 or quit), the building goes or Owen's own - empties it. `bid` 0 = back to auto (the pin and any order go; a job they
 hold stays until the auto fill needs them). Refused with why: not crew, a child, hurt, building gone, unfinished,
 a family's, full. Pins are saved as host "pins" {aid: bid} (older saves: none) and hashed (tagged) only when set.
-Phase 3 adds `cit_bounty`, `cit_grant`, `cit_stall`, `cit_petition`.
+`{"type": "cit_petition", "tick", "hid": household, "answer": "grant"|"decline"}` (lane gov-laws): Owen answers a
+family's open petition. Grant: the asked-for public work is placed as a public site (a campfire by the family's home,
+else its first member, else the town centre; a storage by the town centre), found by a deterministic ring search (rings
+2..`PETITION_SPOT_RINGS` clockwise from the top-left, footprint plus a one-tile walkway clear, then the host's full
+check, at most `PETITION_SPOT_CHECKS` of them) and `cit_place(kind, x, y, 0)`; an unfinished public site of that kind
+already placed (any depot kind for a depot) is taken as the promise instead. Approval + `GRANT_GAIN` (5) and
+`hh.pet_granted[hid]` = the game day; while granted the open petition does not cost its -5 at the approval update.
+Met (the need is gone) = + 10 as before. Not met within `DC.PROMISE_DAYS` (2) days: - `PROMISE_BROKEN` (15) once, the
+grant lapses (pet_granted 0), the petition stays open and can be granted again. Decline: - `DECLINE_HIT` (10), the
+petition closes and `hh.pet_quiet[hid]` = day + `DECLINE_QUIET_DAYS` (3): no new petition before that day. Refused with
+why: not grant/decline, no such family, no open petition, already granted, no room near the anchor.
+`{"type": "cit_bounty", "tick", "op": "post", "res": FOOD|LOGS|STONE, "units": 10..500 in tens, "reward": 1..50}`
+(meals per 10 delivered) and `{"type": "cit_bounty", "tick", "op": "cancel", "id": n}` (lane gov-laws). At most
+`DC.BOUNTY_MAX` (3) open, in `gov.bounties` ([{id, res, units, reward, done, paid}], ascending id; next id
+`gov.bounty_next_id`, from 1). Families weigh each open bounty as a job (`Job.BOUNTY`, `jt` = bounty id): what one
+person gathers by hand a day (the commons rate, age and the work day) up to what is left, times reward / 10 meals,
+capped by the public food, at a meal's worth (max(v[FOOD], BASE_VP[FOOD])), with the usual switching friction. The
+taker gathers by hand like COMMONS; the load's owner is `-(id * BOUNTY_CO + hid)`, so `deposit` puts it in the PUBLIC
+stock and the bounty counts it (up to what it still asks; the wrong good or a closed bounty: public, unpaid) and pays
+the family from the public food (FOOD_EAT_ORDER) so that the total paid is reward * done / 10 rounded down; short
+food pays what is there, logs once, and the arrears are paid from later deliveries. Filled or cancelled = closed and
+logged; its takers go back to NONE and their families choose again. Refused with why: bad op, good, units, reward,
+4th bounty, unknown id. Read: `cit.bounty_rows()` = `gov.bounty_rows(cit)` -> [{id, res, units, done, reward, paid,
+takers}] ascending id (takers = colonists on it now). Bounties and answered petitions are saved as optional keys
+(`gov` "bounties"/"bounty_next_id", `hh` "pet_granted"/"pet_quiet") and hashed in one tagged `["gl", ...]` block on
+`citizens.canonical()` only when there are any (older saves load with none; default hashes unchanged).
+`cit_grant` and `cit_stall` are still to come (phase 3).
 
 ## 3. Host interface (what the colony must provide; `host_stub.gd` implements all of it)
 
@@ -249,4 +275,12 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 - Jobs: BUILDING = `a.b`; COMMONS = a b-0 gather task near the family's home (`cm`: COMMONS_PCT speed); CREW = idle with
   `gov`, plus public logs when no public site is open; SITE/NONE = idle under the site permission filter.
 - Eating: one person per meal tick in ascending id (children every second turn) through `take_meal`; the colony-wide
-  `hunger` still moves by one per meal or miss. Not wired yet: `walked` (trails), the work_day / night_work laws.
+  `hunger` still moves by one per meal or miss. Not wired yet: `walked` (trails).
+- Laws (lane gov-laws): `work_pct()` (85 / 100 / 115 from `work_day`) scales `Colony._work`'s output for every
+  citizen (normal = unchanged). `works_late(a)`: with `night_work` "fires", at the dusk call a colonist whose `a.b` is a
+  finished building within `Defs.WARM_RADIUS` of a finished campfire keeps working; never in a storm or its warning,
+  never the downed, children or someone already sheltering; hauling out of the light meets the usual cold. Both are
+  derived from the laws (gov.wpct / gov.fires, set by the law command and on load) and never saved. The colony's hot
+  paths read plain copies, `Colony.cit_wpct` (100) and `Colony.cit_fires` (false), which the host sets through
+  `cit_laws_changed()` on attach (new game and load) and after every accepted `cit_law`; a default or citizens-off
+  world pays one int / bool test per call, never a host call. The stub host's `cit_laws_changed()` does nothing.

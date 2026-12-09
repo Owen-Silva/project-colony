@@ -61,6 +61,27 @@ func test_crew_hint_text(t) -> void:
 	t.check(GovScreen.crew_hint_text(3, 3, 0, 15, 10).contains("not enough"), "public food short of the crew's pay")
 	t.check(GovScreen.crew_hint_text(3, 3, 1, 15, 40) == "", "crew hired and paid: no hint")
 
+func test_law_effect_text(t) -> void:
+	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85 % work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))
+	t.check(GovScreen.law_effect("work_day", "normal") == "Normal: 100 % work output", GovScreen.law_effect("work_day", "normal"))
+	t.check(GovScreen.law_effect("work_day", "long") == "Long: 115 % work output, families like it less (approval -10)", GovScreen.law_effect("work_day", "long"))
+	t.check(GovScreen.law_effect("night_work", "home").begins_with("Home at dusk"), "home at dusk line")
+	t.check(GovScreen.law_effect("night_work", "fires").contains("campfire") and GovScreen.law_effect_tip("night_work", "fires").contains("Hard"), "by the fires line + tip")
+	t.check(GovScreen.law_effect("shelter_grant", "0") == "Off: no help with shelters", GovScreen.law_effect("shelter_grant", "0"))
+	t.check(GovScreen.law_effect("work_day", "bogus") == "", "unknown value: no line")
+	for law in ["rations", "shelter_grant", "work_day", "night_work"]:
+		t.check(bool(UiApi.LAW_APPLIED[law]), "%s applied" % law)
+	t.check(GovScreen.granted_text(5, 5, 2) == "Granted: build it within 2 days" and GovScreen.granted_text(5, 6, 2) ==
+		"Granted: build it within 1 day" and GovScreen.granted_text(5, 7, 2) == "Granted: build it today", "granted days left")
+	t.check(GovScreen.pay_text(Defs.Res.LOGS, 3) == "3 meals per 10 logs" and GovScreen.pay_text(Defs.Res.FOOD, 1) == "1 meal per 10 food",
+		GovScreen.pay_text(Defs.Res.LOGS, 3))
+	t.check(GovScreen.takers_text(0) == "nobody on it yet" and GovScreen.takers_text([4]) == "1 family on it" and GovScreen.takers_text(2) == "2 families on it",
+		"takers text")
+
+func test_crew_line(t) -> void:
+	t.check(GovScreen.crew_line(6, 6, 5) == "Works crew: 6 places, 6 hired, 5 meals a day each", GovScreen.crew_line(6, 6, 5))
+	t.check(GovScreen.crew_line(1, 0, 1) == "Works crew: 1 place, 0 hired, 1 meal a day each", GovScreen.crew_line(1, 0, 1))
+
 func test_kind_roles(t) -> void:
 	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")
 	t.check(UiApi.kind_role("farm") == "private" and UiApi.kind_role("sawmill") == "private", "farms, workshops: families")
@@ -112,9 +133,15 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	g.refresh()
 	t.check(int(UiApi.crew(m.sim).slots) == 3 and g.crew_slots_label.text == "3" and not g.hire_button.visible,
 		"crew of 3 hired (sim %d, label %s)" % [int(UiApi.crew(m.sim).slots), g.crew_slots_label.text])
+	var cr3 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(3, int(cr3.hired), int(cr3.pay)), "status line reads the live crew: '%s'" % g.status_label.text)
 	_press(g.root, "CrewUp")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 4, "+ adds a place")
+	g.refresh()
+	var cr4 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay)) and g.status_label.text.contains("4 places"),
+		"status line follows cit_crew: '%s'" % g.status_label.text)
 	_press(g.root, "CrewFireAll")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 0, "fire all")
@@ -129,9 +156,27 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	_press(g.root, "LevyUp")
 	_steps(m, 2)
 	t.check(int(UiApi.laws(m.sim).levy) == lv + 500, "levy +5 %")
+	# Lane gov-laws-ui: work day and night work are live laws with an effect line for the current value.
 	var wd: Button = g.root.find_child("Law_work_day_long", true, false)
-	t.check(wd != null and wd.disabled and g.root.find_child("Coming_work_day", true, false) != null, "work day shown as coming")
-	t.check((g.root.find_child("Law_night_work_fires", true, false) as Button).disabled, "night work shown as coming")
+	t.check(wd != null and not wd.disabled and g.root.find_child("Coming_work_day", true, false) == null, "work day enabled, no Coming tag")
+	var nw: Button = g.root.find_child("Law_night_work_fires", true, false)
+	t.check(nw != null and not nw.disabled and g.root.find_child("Coming_night_work", true, false) == null, "night work enabled")
+	_press(g.root, "Law_work_day_long")
+	_press(g.root, "Law_night_work_fires")
+	t.check(g.sent[-2] == {"type": "cit_law", "tick": int(m.sim.tick), "name": "work_day", "value": "long"}, "long sends cit_law: %s" % str(g.sent[-2]))
+	_steps(m, 2)
+	g.refresh()
+	var l1 := UiApi.laws(m.sim)
+	t.check(String(l1.work_day) == "long" and String(l1.night_work) == "fires", "work day long, night work fires applied: %s" % str(l1))
+	t.check(wd.button_pressed and nw.button_pressed, "Long and By the fires lit")
+	var ewd: Label = g.root.find_child("LawEffect_work_day", true, false)
+	var enw: Label = g.root.find_child("LawEffect_night_work", true, false)
+	t.check(ewd != null and ewd.text.contains("115 %") and ewd.text.contains("approval -10"), "work day effect: '%s'" % (ewd.text if ewd else "none"))
+	t.check(enw != null and enw.text.begins_with("By the fires") and enw.text.contains("campfire"), "night work effect: '%s'" % (enw.text if enw else "none"))
+	var er: Label = g.root.find_child("LawEffect_rations", true, false)
+	t.check(er != null and er.text == "Equal shares: everyone eats public food first", "rations effect: '%s'" % (er.text if er else "none"))
+	t.check(not (g.root.find_child("Page_laws", true, false) as Control).find_children("*", "Label", true, false).any(
+		func(x): return (x as Label).text.contains("bounties") or (x as Label).text.contains("declining")), "Coming line drops bounties and declining")
 	_press(g.root, "Preset_free")
 	_steps(m, 2)
 	g.refresh()
@@ -281,4 +326,94 @@ func scene_test_crew_roster_and_move(t) -> void:
 	if m.command != null and m.command.is_active():
 		t.check(absf(m.command._cy - want.y) < 0.5, "camera centred on the workplace (cy %.1f vs %.1f)" % [m.command._cy, want.y])
 	t.check(m.selection != null and m.selection.selected.has(crew[1]), "Go selects them")
+	m.queue_free()
+
+## Lane gov-laws-ui: Petitions tab Grant / Decline (cit_petition) and the granted state line.
+func scene_test_gov_petition_answers(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var hh = s.colony.cit.hh
+	var ids := UiApi.family_ids(s)
+	t.check(ids.size() >= 2 and UiApi.petitions_answerable(s), "two families, the sim answers petitions")
+	if ids.size() < 2 or not UiApi.petitions_answerable(s):
+		m.queue_free()
+		return
+	var a: int = ids[0]
+	var b: int = ids[1]
+	hh.petition[a] = "a depot for their goods"      # test setup: two open petitions
+	hh.petition[b] = "a depot for their goods"
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("petitions")
+	var gb: Button = g.root.find_child("PetGrant_%d" % a, true, false)
+	t.check(gb != null and g.root.find_child("PetDecline_%d" % a, true, false) != null and g.root.find_child("PetGrant_%d" % b, true, false) != null,
+		"each open petition has Grant and Decline")
+	t.check(gb != null and gb.tooltip_text.contains("+5") and gb.tooltip_text.contains("-15"), "grant tooltip says the consequence")
+	var db: Button = g.root.find_child("PetDecline_%d" % b, true, false)
+	t.check(db != null and db.tooltip_text.contains("-10"), "decline tooltip says the consequence")
+	_press(g.root, "PetGrant_%d" % a)
+	t.check(g.sent[-1] == {"type": "cit_petition", "tick": int(s.tick), "hid": a, "answer": "grant"}, "grant sends: %s" % str(g.sent[-1]))
+	_press(g.root, "PetDecline_%d" % b)
+	t.check(g.sent[-1] == {"type": "cit_petition", "tick": int(s.tick), "hid": b, "answer": "decline"}, "decline sends: %s" % str(g.sent[-1]))
+	# A granted petition: no buttons, the days left to build it.
+	hh.petition[a] = "a depot for their goods"
+	hh.pet_granted[a] = int(s.day)
+	g.refresh()
+	var st: Label = g.root.find_child("PetState_%d" % a, true, false)
+	t.check(st != null and st.text == "Granted: build it within %d days" % int(UiApi.dc("PROMISE_DAYS", 2)), "granted line: '%s'" % (st.text if st else "none"))
+	t.check(g.root.find_child("PetGrant_%d" % a, true, false) == null, "a granted petition has no buttons")
+	g.close()
+	m.queue_free()
+
+## Lane gov-laws-ui: the Bounties tab posts and cancels `cit_bounty`, and the form disables at BOUNTY_MAX open.
+func scene_test_gov_bounties(t) -> void:
+	var m = _new_main(t, true)
+	_steps(m, 3)
+	m.cit_ui.sync()
+	var s = m.sim
+	var g = m.cit_ui.gov
+	_tap(m, KEY_6)
+	g.show_tab("bounties")
+	t.check(g.tab_buttons.has("bounties") and g.root.find_child("BountyPost", true, false) != null, "Bounties tab with a post form")
+	t.check(UiApi.bounties_on(s), "the sim runs bounties")
+	if not UiApi.bounties_on(s):
+		g.close()
+		m.queue_free()
+		return
+	_press(g.root, "BountyRes_%d" % Defs.Res.LOGS)
+	_press(g.root, "BountyUnitsUp")                    # 50 -> 60
+	_press(g.root, "BountyRewardUp")                   # 3 -> 4
+	t.check(g.bounty_units_label.text == "60 logs" and g.bounty_reward_label.text == "4 meals per 10 logs",
+		"form: '%s' / '%s'" % [g.bounty_units_label.text, g.bounty_reward_label.text])
+	_press(g.root, "BountyPost")
+	t.check(g.sent[-1] == {"type": "cit_bounty", "tick": int(s.tick), "op": "post", "res": Defs.Res.LOGS, "units": 60, "reward": 4},
+		"post sends: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	var rows: Array = UiApi.bounty_rows(s)
+	t.check(rows.size() == 1 and int(rows[0].units) == 60 and int(rows[0].reward) == 4, "one bounty open: %s" % str(rows))
+	if rows.is_empty():
+		g.close()
+		m.queue_free()
+		return
+	var id: int = int(rows[0].id)
+	t.check(g.root.find_child("BountyCancel_%d" % id, true, false) != null and g.bounty_head.text.begins_with("Open bounties: 1"),
+		"listed with Cancel: '%s'" % g.bounty_head.text)
+	_press(g.root, "BountyCancel_%d" % id)
+	t.check(g.sent[-1] == {"type": "cit_bounty", "tick": int(s.tick), "op": "cancel", "id": id}, "cancel sends: %s" % str(g.sent[-1]))
+	_steps(m, 2)
+	g.refresh()
+	t.check(UiApi.bounty_rows(s).is_empty(), "cancelled")
+	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
+	for r in [Defs.Res.FOOD, Defs.Res.LOGS, Defs.Res.STONE].slice(0, most):
+		_press(g.root, "BountyRes_%d" % r)
+		_press(g.root, "BountyPost")
+	_steps(m, 2)
+	g.refresh()
+	t.check(UiApi.bounty_rows(s).size() == most, "%d open (%d)" % [most, UiApi.bounty_rows(s).size()])
+	var pb: Button = g.root.find_child("BountyPost", true, false)
+	t.check(pb.disabled and g.bounty_why.text.contains("cancel one"), "post disabled at %d open: '%s'" % [most, g.bounty_why.text])
+	g.close()
 	m.queue_free()

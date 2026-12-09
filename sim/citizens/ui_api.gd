@@ -7,9 +7,9 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
-## Laws the colony host applies today (CITIZENS_CONTRACT 8: "Not wired yet: ... the work_day / night_work laws").
-## The families' choices read work_day when they value a job, but output and hours do not change yet.
-const LAW_APPLIED := {"rations": true, "levy": true, "shelter_grant": true, "work_day": false, "night_work": false}
+## Laws the colony host applies (lane gov-laws: work_day scales work output DC.WORK_DAY_PCT, night_work "fires" keeps
+## workers by a campfire working at night). A law marked false here shows "Coming" with its buttons disabled.
+const LAW_APPLIED := {"rations": true, "levy": true, "shelter_grant": true, "work_day": true, "night_work": true}
 
 static func on(sim) -> bool:
 	return sim != null and sim.colony != null and sim.colony.cit != null
@@ -97,17 +97,40 @@ static func family(sim, hid: int) -> Dictionary:
 	d["owned"] = owned
 	return d
 
-## Open petitions: [[crest, text, hid]] ascending hid.
+## Open petitions: [[crest, text, hid, granted]] ascending hid. granted = the game day Owen granted it (0 = not
+## answered yet; always 0 before the sim keeps hh.pet_granted).
 static func petitions(sim) -> Array:
 	var out: Array = []
 	if not on(sim):
 		return out
 	var c = cit(sim)
+	var has_g := petitions_answerable(sim)
 	for hid in c.household_ids():
 		var p: String = c.hh.petition[hid]
 		if p != "":
-			out.append([int(c.hh.crest[hid]), p, hid])
+			out.append([int(c.hh.crest[hid]), p, hid, int(c.hh.pet_granted[hid]) if has_g else 0])
 	return out
+
+## True when the sim takes `cit_petition` grant / decline (it keeps hh.pet_granted). Older builds: the screen shows
+## petitions without buttons.
+static func petitions_answerable(sim) -> bool:
+	return on(sim) and "pet_granted" in cit(sim).hh
+
+## A citizens constant by name, or `fallback` when this build's defs_cit.gd does not have it (screens keep working
+## before the sim lane that adds it is merged).
+static func dc(name: String, fallback):
+	# Untyped and loaded: the analyzer rejects DC.get_script_constant_map() ("non-static function on the class").
+	var scr = load("res://sim/citizens/defs_cit.gd")
+	return scr.get_script_constant_map().get(name, fallback)
+
+## True when the sim runs public bounties (`cit_bounty` post / cancel, c.bounty_rows()).
+static func bounties_on(sim) -> bool:
+	return on(sim) and cit(sim).has_method("bounty_rows")
+
+## Open public bounties, ascending id: [{id, res, units, done, reward, paid, takers}] (reward = meals per 10 units,
+## takers = families gathering for it). [] when citizens are off or the sim has no bounties.
+static func bounty_rows(sim) -> Array:
+	return cit(sim).bounty_rows() if bounties_on(sim) else []
 
 static func approval(sim) -> int:
 	return cit(sim).approval() if on(sim) else 0

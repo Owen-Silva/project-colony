@@ -49,6 +49,8 @@ var pins := {}                    # lane crew-work: crew member id -> the public
 const STAFF_TICKS := 150
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
+var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
+var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
@@ -94,6 +96,7 @@ func attach(saved: Dictionary = {}) -> void:
 				pins[int(k)] = int(pn[k])
 	for a in c.agents:
 		_fields(a)
+	cit_laws_changed()
 	if saved.is_empty():
 		warm_landing()
 
@@ -662,7 +665,52 @@ func _think(a: Dictionary) -> bool:
 		if idle_capped(c):
 			return true
 		return _commons_task(a, r, 0)
+	if job == DC.Job.BOUNTY:         # lane gov-laws: by hand for Owen's bounty; the load is the bounty's (citizens.deposit)
+		var hid := int(a.get("hh", 0))
+		var jt := int(a.get("jt", 0))
+		var br: int = cit.gov.bounty_res(jt)
+		if br < 0 or hid <= 0:
+			return false
+		if idle_capped(c):
+			return true
+		return _commons_task(a, br, hid, -(jt * DC.BOUNTY_CO + hid))
 	return false
+
+## Lane gov-laws, the work-day law: Colony._work scales every citizen's output by this (short 85 / normal 100 / long
+## 115 per cent, DefsCit.WORK_DAY_PCT).
+func work_pct() -> int:
+	return cit.gov.wpct
+
+## Lane gov-laws: copy the two laws the colony's hot paths read (Colony.cit_wpct / cit_fires: plain fields, so a
+## default world pays one int / bool test, not a call). On attach (new game and load) and after every law change.
+func cit_laws_changed() -> void:
+	c.cit_wpct = int(cit.gov.wpct)
+	c.cit_fires = bool(cit.gov.fires)
+
+## Lane gov-laws, the night-work law "fires": at the dusk call a colonist keeps working when their workplace is a
+## finished building within Defs.WARM_RADIUS of a finished campfire. Never in a storm (or its warning), never the
+## downed, children, or someone already sheltering; "home" (the default) sends everyone in as before.
+func works_late(a: Dictionary) -> bool:
+	if not cit.gov.fires or a.down or int(a.b) == 0 or int(a.get("ls", 0)) == Families.CHILD:
+		return false
+	if String(a.task.get("k", "")) == "shelter":
+		return false
+	if sim.storm_t > 0 or sim.storm_next - sim.tick <= Defs.STORM_CALL:
+		return false
+	if _lit_tick != int(sim.tick):
+		_lit_tick = int(sim.tick)
+		_lit = {}
+		var fires: Array = c.campfire_tiles()
+		if not fires.is_empty():
+			for b in c.buildings:
+				if not b.done:
+					continue
+				var at := Vector2i(int(b.x), int(b.y))
+				for f in fires:
+					if Defs.tile_dist(at, f) <= Defs.WARM_RADIUS:
+						_lit[int(b.id)] = true
+						break
+	return _lit.has(int(a.b))
 
 ## What a free crew member gathers by hand for the public (-1 = nothing: the colony's own idle think supplies and
 ## builds public sites from the public stock, feeds public workshops, hauls). No public site open: logs, as before.
@@ -742,7 +790,7 @@ func _public_site_open() -> bool:
 			return true
 	return false
 
-func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
+func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 	var kind: String = COMMONS_KIND.get(r, "")
 	if probe_on:
 		var q0 := int(prof_clock.call())
@@ -772,7 +820,7 @@ func _commons_task(a: Dictionary, r: int, hid: int) -> bool:
 	if tk < 0:
 		return false
 	c.reserved[tk] = a.id
-	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": hid}
+	a.task = {"k": "gather", "s": "go", "b": 0, "t": tk, "co": co if co != 0 else hid}   # co < 0: a bounty load
 	if hid > 0:
 		a.task["cm"] = 1          # by hand: DefsCit.COMMONS_PCT of the building's rate (Colony._work)
 	return true

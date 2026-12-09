@@ -211,6 +211,17 @@ func step(t: int) -> void:
 					acc3 -= UNIT
 					_add_stock(0, Defs.Res.LOGS, 1)
 				_acc[i] = acc3
+		elif job == DefsCit.Job.BOUNTY:     # lane gov-laws: by hand for Owen's bounty; the load is the bounty's
+			var br: int = cit.gov.bounty_res(_jt[i]) if cit != null else -1
+			if full or _rate[i] <= 0 or br < 0:
+				continue
+			var acc4 := _acc[i] + _rate[i] * pct
+			if acc4 >= UNIT:
+				acc4 -= UNIT
+				_acc[i] = acc4
+				_add_stock(-(_jt[i] * DefsCit.BOUNTY_CO + int(agents[i]["hh"])), br, 1)
+			else:
+				_acc[i] = acc4
 
 ## Owen's public work: a public site (the crew builds it).
 func place_public(kind: String, x: int, y: int) -> int:
@@ -382,6 +393,10 @@ func cit_depots() -> PackedInt32Array:
 
 ## Children are refused. BUILDING (target bid) / COMMONS (target Res) / SITE (target site bid) / CREW (target 0).
 ## The stub does not enforce a building's worker cap (the facade's job).
+## Lane gov-laws: the colony host copies the work-day / night-work laws to its hot paths; the stub has none.
+func cit_laws_changed() -> void:
+	pass
+
 func cit_set_job(aid: int, job: int, target: int) -> void:
 	if not _aidx.has(aid):
 		return
@@ -405,6 +420,9 @@ func cit_set_job(aid: int, job: int, target: int) -> void:
 		_set_rate(i, _b[target])
 	elif job == DefsCit.Job.COMMONS and target >= 0 and target < Defs.RES_COUNT:
 		_rate[i] = _commons_rate[target]
+		_ready[i] = 0
+	elif job == DefsCit.Job.BOUNTY and cit != null and cit.gov.bounty_res(target) >= 0:   # lane gov-laws
+		_rate[i] = _commons_rate[cit.gov.bounty_res(target)]
 		_ready[i] = 0
 	_count_worker(i, 1)
 	_warm[i] = 1 if _warm_at(_job_tile(i)) else 0
