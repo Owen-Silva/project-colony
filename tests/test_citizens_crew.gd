@@ -87,8 +87,8 @@ func _pub_food(s) -> int:
 ## The default wage fills the crew: 3 places at 5 meals, hired at minute 1, are full by minute 6 (seed 1); the pay
 ## leaves the public food at sunrise; the families that gave a member stay fed; the ledger holds.
 func test_citizens_crew_default_pay_fills(t) -> void:
-	var r := _run(1, 8, 3, DC.CREW_PAY_DEFAULT)
-	print("CITCREW pay %d seed 1, 8 min: %s" % [DC.CREW_PAY_DEFAULT, r])
+	var r := _run(1, 11, 3, DC.CREW_PAY_DEFAULT)     # past the first sunrise (minute 10)
+	print("CITCREW pay %d seed 1, 11 min: %s" % [DC.CREW_PAY_DEFAULT, r])
 	t.check(int(r.filled_at_s) >= 0 and int(r.filled_at_s) <= 6 * 60, "3 places at 5 meals full by minute 6: %ds %s" % [
 		int(r.filled_at_s), r.per_min])
 	t.check(int(r.paid_days) >= 1 and bool(r.paid_ok) and int(r.paid_meals) >= DC.CREW_PAY_DEFAULT,
@@ -116,6 +116,8 @@ func test_citizens_crew_value_units(t) -> void:
 	s.new_game(1)
 	Sim.citizens_new_worlds = false
 	var cit = s.colony.cit
+	while cit.household_ids().size() == 0 and s.tick < 600:   # the landing party arrives
+		s.step()
 	var ch = cit.ch
 	var hid: int = cit.household_ids()[0]
 	cit.apply_command({"type": "cit_crew", "slots": 3, "pay": 5})
