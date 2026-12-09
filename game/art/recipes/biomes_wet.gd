@@ -1378,23 +1378,23 @@ static func _jg_beach(sd: int) -> Image:
 			Terrain._wput(m, x + i, yy, b[2])
 			Terrain._wput(m, x + i, yy - 1, b[4]))
 	Terrain._scatter(im, sd + 7, 10, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		match h % 5:
-			0:
-				Terrain._wput(m, x, y, P.WHITE); Terrain._wput(m, x + 1, y, JUNGLE_CORAL[3])
-				Terrain._wput(m, x - 1, y + 1, P.WHITE); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[3]); Terrain._wput(m, x + 1, y + 1, P.WHITE)
-				Terrain._wput(m, x - 1, y + 2, b[1]); Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
-			1:
-				Terrain._wput(m, x, y, JUNGLE_CORAL[3]); Terrain._wput(m, x - 1, y + 1, JUNGLE_CORAL[2])
-				Terrain._wput(m, x + 1, y + 1, JUNGLE_CORAL[2]); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[1])
-				Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
-			2:
-				Terrain._wput(m, x, y, b[4]); Terrain._wput(m, x + 1, y, b[1])
-				Terrain._wput(m, x, y + 1, b[1]); Terrain._wput(m, x + 1, y + 1, b[0])
-			3:
-				Terrain._wput(m, x, y, b[0]); Terrain._wput(m, x + 1, y, b[1]); Terrain._wput(m, x, y + 1, b[4])
-				Terrain._wput(m, x + 3, y + 1, b[2]); Terrain._wput(m, x - 2, y, b[2])
-			_:
-				Terrain._wput(m, x, y, P.WHITE))
+		var k := h % 5
+		if k == 0:
+			Terrain._wput(m, x, y, P.WHITE); Terrain._wput(m, x + 1, y, JUNGLE_CORAL[3])
+			Terrain._wput(m, x - 1, y + 1, P.WHITE); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[3]); Terrain._wput(m, x + 1, y + 1, P.WHITE)
+			Terrain._wput(m, x - 1, y + 2, b[1]); Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
+		elif k == 1:
+			Terrain._wput(m, x, y, JUNGLE_CORAL[3]); Terrain._wput(m, x - 1, y + 1, JUNGLE_CORAL[2])
+			Terrain._wput(m, x + 1, y + 1, JUNGLE_CORAL[2]); Terrain._wput(m, x, y + 1, JUNGLE_CORAL[1])
+			Terrain._wput(m, x, y + 2, b[1]); Terrain._wput(m, x + 1, y + 2, b[1])
+		elif k == 2:
+			Terrain._wput(m, x, y, b[4]); Terrain._wput(m, x + 1, y, b[1])
+			Terrain._wput(m, x, y + 1, b[1]); Terrain._wput(m, x + 1, y + 1, b[0])
+		elif k == 3:
+			Terrain._wput(m, x, y, b[0]); Terrain._wput(m, x + 1, y, b[1]); Terrain._wput(m, x, y + 1, b[4])
+			Terrain._wput(m, x + 3, y + 1, b[2]); Terrain._wput(m, x - 2, y, b[2])
+		else:
+			Terrain._wput(m, x, y, P.WHITE))
 	return im
 
 ## Root mat: wet red-brown mud laced with surface roots, little rain puddles, a few fallen leaves.
@@ -1688,7 +1688,7 @@ static func _j_tapir(f: int, walk: bool) -> Image:
 	Px.ellipse(b, 21.0, 17.5 + by, 13.0, 7.0, t[2])
 	Px.ellipse(b, 14.0, 16.0 + by, 8.0, 7.5, t[2])
 	Px.ellipse(b, 31.0, 16.5 + by, 6.0, 6.0, t[2])
-	var wb: Image = b.duplicate()
+	var wb := b.duplicate() as Image
 	Chars._shade_blob(b, 21.0, 14.5 + by, 15.0, 9.5, t, 0, 3, 0.4)
 	Chars._shade_blob(wb, 21.0, 14.5 + by, 15.0, 9.5, P.WOOL, 0, 3, 0.4)
 	for y in range(6, 26):
