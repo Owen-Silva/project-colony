@@ -1132,12 +1132,80 @@ static func owns(biome: String, name: String) -> bool:
 	return name.begins_with("bio/%s/" % biome) or name.begins_with("ground/%s_" % biome) or name.begins_with(biome + "_")
 
 # ==================================================================================================
+# BIOMES_CONTRACT.md section 8 art-recipe interface (origin/lane/bio-core b0a60fb): grounds(b), variants(b),
+# build_variant(s, seed, b, pal). Biome ids and kinds are Biomes'; sim/biomes/biomes.gd is not on this
+# branch yet, so they are literals here (Biomes.JUNGLE 3, SWAMP 4, BAMBOO 12; Biomes.Kind 0-7).
+# ==================================================================================================
+const ArtSet = preload("res://game/art/art_set.gd")
+const IDS := {3: "jungle", 4: "swamp", 12: "bamboo"}
+enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
+
+## Biomes.key(b) for the wet ids ("" for any other id).
+static func key(b: int) -> String:
+	return IDS.get(b, "")
+
+## Biomes.Kind -> [ground layer, priority, spread, wobble, edge Color] (terrain_material look() row) for
+## the kinds this biome restyles; a missing kind uses slot 0's look.
+static func grounds(b: int) -> Dictionary:
+	match key(b):
+		"jungle":
+			return _jungle_grounds()
+		"swamp":
+			return _swamp_grounds()
+		"bamboo":
+			return _bamboo_grounds()
+	return {}
+
+## {"foliage": n, "ground": n, "water": n}: curated ramps per channel (variant 0 = the sample look).
+static func variants(b: int) -> Dictionary:
+	var k := key(b)
+	var out := {}
+	for ch: String in CHANNELS:
+		out[ch] = variant_count(k, ch) if k != "" else 0
+	return out
+
+## The 6-bit palette slot value (contract section 10: foliage bits 0-1, ground 2-3, water 4-5).
+static func pal_dict(pal: int) -> Dictionary:
+	return {"foliage": pal & 3, "ground": (pal >> 2) & 3, "water": (pal >> 4) & 3}
+
+## Adds biome b's grounds, sprites and animations to s under their build() names, recoloured to palette
+## slot value `pal` (pal 0 = build()'s pixels exactly; an index past a channel's count keeps variant 0).
+static func build_variant(s, seed: int, b: int, pal: int) -> void:
+	var k := key(b)
+	if k == "":
+		return
+	var t = ArtSet.new()
+	build(t, seed)
+	var map := variant_map(k, pal_dict(pal))
+	for i in t.ground_names.size():
+		if owns(k, t.ground_names[i]):
+			s.add_ground(t.ground_names[i], recolour(t.ground_images[i], map))
+	for n: String in t.anims:
+		if owns(k, n):
+			var a: Dictionary = t.anims[n]
+			var fr: Array = []
+			for f: String in a["frames"]:
+				fr.append(recolour(t.images[f], map))
+			s.add_anim(n, fr, a["fps"], a["loop"], t.origins[a["frames"][0]])
+	for n: String in t.images:
+		if owns(k, n) and not n.contains("#") and not n.begins_with("ground/"):
+			s.add(n, recolour(t.images[n], map), t.origins[n])
+
+# ==================================================================================================
 # JUNGLE production (sub-lane jungle: edit only between this banner and the SWAMP banner, plus the
 # existing jungle functions above and _jungle())
 # ==================================================================================================
 
 static func _build_jungle_more(_s, _seed: int) -> void:
 	pass
+
+## Contract grounds(JUNGLE): kind -> look row (see grounds()).
+static func _jungle_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["jungle_moss", 6.0, 6.0, 5.0, JUNGLE_MOSS[0]],
+		K_FOREST: ["jungle_soil", 7.0, 5.0, 5.0, JUNGLE_SOIL[0]],
+		K_WATER: ["jungle_water", 0.0, 0.0, 0.0, JUNGLE_WATER[0]],
+	}
 
 static func _jungle_ramps() -> Dictionary:
 	return {
@@ -1155,6 +1223,14 @@ static func _jungle_ramps() -> Dictionary:
 static func _build_swamp_more(_s, _seed: int) -> void:
 	pass
 
+## Contract grounds(SWAMP): kind -> look row (see grounds()).
+static func _swamp_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["swamp_marsh", 6.0, 6.0, 5.0, MARSH[0]],
+		K_FOREST: ["swamp_mud", 4.0, 3.0, 3.0, MUD[0]],
+		K_WATER: ["swamp_water", 0.0, 0.0, 0.0, MURK[0]],
+	}
+
 static func _swamp_ramps() -> Dictionary:
 	return {
 		"fixed": [RICE, FROG, CROC, BOG_IRON, RUST, FOG, JUNGLE_LEAF, JUNGLE_LEAF_HI] + SAMPLE_FIXED,
@@ -1169,6 +1245,10 @@ static func _swamp_ramps() -> Dictionary:
 
 static func _build_bamboo(_s, _seed: int) -> void:
 	pass
+
+## Contract grounds(BAMBOO): kind -> look row (see grounds()).
+static func _bamboo_grounds() -> Dictionary:
+	return {}
 
 static func _bamboo_ramps() -> Dictionary:
 	return {"fixed": [], "foliage": [{"name": "jade"}], "ground": [{"name": "moss"}], "water": [{"name": "stream"}]}

@@ -217,3 +217,39 @@ func test_wet_panels_valid(t) -> void:
 	for p: Dictionary in W.panels():
 		var w := Hub.check(p, B, main)
 		t.check(w.is_empty(), "panel %s: %s" % [p.get("id", "?"), "; ".join(w)])
+
+## BIOMES_CONTRACT.md section 8: grounds(b) rows point at real grounds, variants(b) matches the ramp table,
+## build_variant(pal 0) is build()'s pixels exactly and a non-zero pal recolours inside the biome's palette.
+func test_wet_contract_interface(t) -> void:
+	var s = _build()
+	for b: int in W.IDS:
+		var k: String = W.IDS[b]
+		var gr: Dictionary = W.grounds(b)
+		for kind in gr:
+			var row: Array = gr[kind]
+			t.check(int(kind) >= 0 and int(kind) <= 7, "%s grounds: kind %s out of Biomes.Kind" % [k, kind])
+			t.check(row.size() == 5 and row[4] is Color, "%s grounds[%s]: want [layer, prio, spread, wobble, Color]" % [k, kind])
+			t.check(s.ground_layer(String(row[0])) >= 0, "%s grounds[%s]: no ground '%s'" % [k, kind, row[0]])
+		var v: Dictionary = W.variants(b)
+		for ch: String in W.CHANNELS:
+			t.check(int(v.get(ch, -1)) == W.variant_count(k, ch), "%s variants()[%s] != ramp table" % [k, ch])
+		var a = ArtSet.new()
+		W.build_variant(a, SEED, b, 0)
+		var names := _names(s, k)
+		t.check(_names(a, k) == names, "%s build_variant(0): name set differs from build()" % k)
+		for n: String in names:
+			if a.images.has(n) and Px.digest(a.images[n]) != Px.digest(s.images[n]):
+				t.check(false, "%s build_variant(0): %s differs from build()" % [k, n])
+				break
+		var hi := 0
+		for ch: String in W.CHANNELS:
+			hi |= (maxi(W.variant_count(k, ch), 1) - 1) << (2 * W.CHANNELS.find(ch))
+		if hi == 0:
+			continue
+		var c = ArtSet.new()
+		W.build_variant(c, SEED, b, hi)
+		var changed := 0
+		for n: String in names:
+			if c.images.has(n) and Px.digest(c.images[n]) != Px.digest(s.images[n]):
+				changed += 1
+		t.check(changed > 0, "%s build_variant(pal %d) changed nothing" % [k, hi])
