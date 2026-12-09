@@ -34,6 +34,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const StorageScreen = preload("res://ui/storage_screen.gd")
 const Overview = preload("res://ui/overview.gd")
 const EconScreen = preload("res://ui/econ/econ_screen.gd")   # lane econui: economy window (G)
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-bal: the game adopts old saves
 const CitUi = preload("res://ui/cit_ui.gd")   # lane cit-ui: Government + People screens (citizens on only)
 const Contract = preload("res://ui/contract.gd")
 const Industry = preload("res://sim/industry.gd")   # the road rule (ROAD_COVER) for the road tool ghost
@@ -179,6 +180,7 @@ func _ready() -> void:
 	settings.apply()
 	prefs = UiPrefs.new()
 	prefs.load_cfg()
+	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
 	world_store = WorldStore.new(worlds_dir)
 	bench_on = _arg("bench") != ""
 	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "":
@@ -495,6 +497,10 @@ func step_zoom(zoom_in: bool) -> void:
 	_set_zoom(ZOOM_PRESETS[i])
 
 # --- Frame ----------------------------------------------------------------------
+
+## Lane cit-bal: a freed game (tests) leaves old-save adoption at the sim's default (off).
+func _exit_tree() -> void:
+	HostColony.adopt_old_saves = false
 
 func _process(delta: float) -> void:
 	_now += delta

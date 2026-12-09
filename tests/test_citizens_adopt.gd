@@ -45,9 +45,12 @@ static func _as_old_save(s) -> Dictionary:
 	d.erase("citizens")
 	return d
 
-static func _load(d: Dictionary):
+## adopt = HostColony.adopt_old_saves for this load (the game's setting); the static goes back to its default (off).
+static func _load(d: Dictionary, adopt := true):
+	HostColony.adopt_old_saves = adopt
 	var s2 = Sim.new()
 	s2.from_dict(d.duplicate(true))
+	HostColony.adopt_old_saves = false
 	return s2
 
 func test_citizens_adopt_old_town(t) -> void:
@@ -130,16 +133,15 @@ func test_citizens_adopt_off_marker_stays_off(t) -> void:
 	var s2 = _load(d)
 	t.check(s2.colony.cit == null and s2.colony.cit_host == null, "... and loads without citizens")
 	t.check(s2.state_hash() == s.state_hash(), "same hash after load")
-	HostColony.adopt_old_saves = false
-	var d2 := _as_old_save(s)
-	var s3 = _load(d2)
-	HostColony.adopt_old_saves = true
+	var s3 = _load(_as_old_save(s), false)
 	t.check(s3.colony.cit == null and s3.state_hash() == s.state_hash(), "adopt_old_saves off (tools): an old save loads as before")
 
 func test_citizens_adopt_main_fixture(t) -> void:
 	var text := FileAccess.get_file_as_string(OLD_FIXTURE)
 	var s = Sim.new()
+	HostColony.adopt_old_saves = true
 	var err: String = SaveSystem.from_json(text, s)
+	HostColony.adopt_old_saves = false
 	t.check(err == "", "main's save loads: '%s'" % err)
 	if err != "":
 		return
@@ -161,3 +163,33 @@ func test_citizens_adopt_skips_sandbox_and_chartered(t) -> void:
 	var s2 = _load(_as_old_save(s))
 	t.check(s2.colony.cit == null, "an old sandbox / chartered save keeps the old colony")
 	t.check(s2.state_hash() == s.state_hash(), "same hash after load")
+
+## Lead decision 2: the Create New World form has a citizens toggle bound to the saved setting (default on).
+func scene_test_citizens_title_toggle(t) -> void:
+	var TitleMenu = load("res://ui/title_menu.gd")
+	var WorldStore = load("res://game/world_store.gd")
+	var UiPrefs = load("res://ui/ui_prefs.gd")
+	var root: String = t.tmp_dir + "cit_title_worlds/"
+	DirAccess.make_dir_recursive_absolute(root)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(root)
+	var p = UiPrefs.new()
+	p.path = t.tmp_dir + "cit_title_prefs.cfg"
+	m.prefs = p
+	m.version_text = "test build"
+	t.root.add_child(m)
+	m.open()
+	m.show_page("create")
+	var b: Button = m.find_child("Citizens", true, false)
+	t.check(b != null and b.button_pressed and b.text.ends_with("On") and m.find_child("CitizensRow", true, false).visible, "citizens toggle on by default, shown for Survival")
+	b.toggled.emit(false)
+	var p2 = UiPrefs.new()
+	p2.path = p.path
+	p2.load_cfg()
+	t.check(not p.citizens and not p2.citizens and b.text.ends_with("Off"), "toggle off saves the setting (citizens_new_worlds = false)")
+	m.set_world_type("sandbox")
+	t.check(not m.find_child("CitizensRow", true, false).visible, "hidden for Sandbox worlds")
+	m.set_world_type("survival")
+	m.set_citizens(true)
+	t.check(b.button_pressed and p.citizens, "back on")
+	m.queue_free()

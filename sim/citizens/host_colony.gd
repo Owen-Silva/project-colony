@@ -73,8 +73,9 @@ func attach(saved: Dictionary = {}) -> void:
 ## Lane cit-bal: the save key of a world without citizens (it chose off, or an Empty sandbox), so that a load can
 ## tell it from an OLD save (no key at all), which becomes a citizens world (Owen's answer B).
 const OFF_SAVE := {"off": 1}
-## Old saves become citizens worlds at load (answer B). Off = they load as before (tools / A-B runs only).
-static var adopt_old_saves := true
+## Old saves become citizens worlds at load (answer B). Default OFF, mirroring Sim.citizens_new_worlds: headless
+## tests, tools and the cross-OS replay fixtures load saves exactly as before. The game turns it on (game/main.gd _ready).
+static var adopt_old_saves := false
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (those keep the old colony, as an Empty sandbox does) or
