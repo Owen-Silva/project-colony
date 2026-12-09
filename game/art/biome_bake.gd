@@ -228,7 +228,7 @@ static func _plan(biomes: PackedByteArray, pv: PackedByteArray) -> Planet:
 
 static func _wait(p: Planet) -> void:
 	if p.task >= 0:
-		WorkerThreadPool.wait_for_group_completion(p.task)
+		WorkerThreadPool.wait_for_group_task_completion(p.task)
 		p.task = -1
 	p.batch = null
 
