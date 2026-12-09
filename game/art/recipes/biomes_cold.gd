@@ -1037,9 +1037,74 @@ static func _highlands_grounds() -> Dictionary:
 static func _highlands_panel() -> Dictionary:
 	return {}
 
+## Highlands colours (v0 = cold upland moor). Foliage: heather (olive stems + purple bloom), juniper
+## (blue-green), krummholz (6 tones, Plants._tier's ramp length). Ground: alpine meadow grass, heather-moor
+## soil, peat, granite. Water: a dark tarn (5 water tones + a sky glint). Snow and lichen are the sample's.
+const HIGH_HEATHER := [Color("#1f2530"), Color("#323a38"), Color("#4b5540"), Color("#6c7450"), Color("#949460")]
+const HIGH_BLOOM := [Color("#35213f"), Color("#5a2d63"), Color("#874785"), Color("#b46aa8"), Color("#dca0cc")]
+const HIGH_JUNIPER := [Color("#15252e"), Color("#1f3d44"), Color("#2f5c5a"), Color("#4c8074"), Color("#82ab98")]
+const HIGH_KRUMM := [Color("#121c26"), Color("#1a3034"), Color("#25463e"), Color("#36604a"), Color("#53805a"),
+	Color("#86a46c")]
+const HIGH_GRASS := [Color("#26323a"), Color("#3d5046"), Color("#5e7350"), Color("#87985e"), Color("#b6bb7e")]
+const HIGH_MOOR := [Color("#251f2c"), Color("#3e3240"), Color("#5a4a4e"), Color("#7c6a5c"), Color("#a29074")]
+const HIGH_PEAT := [Color("#16151e"), Color("#262229"), Color("#3a3232"), Color("#54483e")]
+const HIGH_GRANITE := [Color("#2c2c3c"), Color("#484a5a"), Color("#6a6b78"), Color("#908f98"), Color("#bcb8b8")]
+const HIGH_TARN := [Color("#101a2a"), Color("#182a40"), Color("#24405a"), Color("#386078"), Color("#6a96aa"),
+	Color("#b4d2dc")]
+## Fixed (never recoloured): goat coat / pale beard + belly / horn, snow leopard coat + eye, juniper berries,
+## alpine flowers (gentian blue, saxifrage yellow).
+const HIGH_GOAT := [Color("#262430"), Color("#463e42"), Color("#6e6054"), Color("#998670"), Color("#c6b496")]
+const HIGH_GOAT_PALE := [Color("#8c8478"), Color("#c8bfae"), Color("#ece4d2")]
+const HIGH_HORN := [Color("#3a3030"), Color("#6a5a4c"), Color("#a08c70"), Color("#d0c0a0")]
+const HIGH_LEO := [Color("#3a3a4a"), Color("#63646f"), Color("#9294a0"), Color("#c4c4c8"), Color("#ecebe6")]
+const HIGH_LEO_EYE := [Color("#6f8a6a"), Color("#c8d8a8")]
+const HIGH_BERRY := [Color("#1e2448"), Color("#3a4880"), Color("#7a8cc0"), Color("#c4d0ec")]
+const HIGH_GENTIAN := [Color("#22307a"), Color("#3e5cc8"), Color("#8aaaf2")]
+const HIGH_SAXI := [Color("#a87a1a"), Color("#e8c040"), Color("#fff0a0")]
+
 static func _highlands_ramps() -> Dictionary:
-	return {"fixed": _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
-		"foliage": [], "ground": [], "water": []}
+	return {
+		"fixed": [SNOW, LICHEN, HIGH_GOAT, HIGH_GOAT_PALE, HIGH_HORN, HIGH_LEO, HIGH_LEO_EYE, HIGH_BERRY,
+			HIGH_GENTIAN, HIGH_SAXI] + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
+		"foliage": [
+			{"name": "moor", "HIGH_HEATHER": HIGH_HEATHER, "HIGH_BLOOM": HIGH_BLOOM, "HIGH_JUNIPER": HIGH_JUNIPER,
+				"HIGH_KRUMM": HIGH_KRUMM},
+			{"name": "autumn bracken", "HIGH_HEATHER": _hex("241c22 3e2a28 5e3f30 82593a a87c4e"),
+				"HIGH_BLOOM": _hex("3a1f2a 5e2c36 8a4644 b06a54 d49a74"),
+				"HIGH_JUNIPER": _hex("1c2226 2e3a34 4a5640 6c7650 9c9c6c"),
+				"HIGH_KRUMM": _hex("181a1e 262c26 383f2c 50573a 6e744a 9c9c64")},
+			{"name": "hoar frost", "HIGH_HEATHER": _hex("232838 3a4252 56606c 7a848c a8b0b4"),
+				"HIGH_BLOOM": _hex("2e2a44 4a4468 6e6890 9a94b4 c8c4dc"),
+				"HIGH_JUNIPER": _hex("1a2838 2a4252 44626e 6a8a94 a2bcc4"),
+				"HIGH_KRUMM": _hex("141c2a 1e2e3c 2c4250 405c66 5e7c82 9cb4b8")},
+			{"name": "high bloom", "HIGH_HEATHER": _hex("1e2a26 2e4434 46603e 668048 92a45a"),
+				"HIGH_BLOOM": _hex("3e1a46 6c2470 9c3c98 cc64bc f09ae0"),
+				"HIGH_JUNIPER": _hex("122a2a 1a4844 286a5c 40927a 78c09e"),
+				"HIGH_KRUMM": _hex("0e2020 163628 1f4e30 2e6a3a 46884a 7cb05c")},
+		],
+		"ground": [
+			{"name": "granite moor", "HIGH_GRASS": HIGH_GRASS, "HIGH_MOOR": HIGH_MOOR, "HIGH_PEAT": HIGH_PEAT,
+				"HIGH_GRANITE": HIGH_GRANITE},
+			{"name": "wet moss", "HIGH_GRASS": _hex("1e2e2e 30483e 486648 66864e 92a85e"),
+				"HIGH_MOOR": _hex("1e1c24 32303a 4a4448 66604e 8a8262"),
+				"HIGH_PEAT": _hex("121418 1e2222 2c3230 404a3e"),
+				"HIGH_GRANITE": _hex("26282e 3c3f46 585c62 7a7e80 a4a8a4")},
+			{"name": "red granite", "HIGH_GRASS": _hex("2e2a2c 4c4236 72633e 9c8a50 c8b874"),
+				"HIGH_MOOR": _hex("2a1c22 462c30 66403a 8a5c46 b0845e"),
+				"HIGH_PEAT": _hex("1c1418 2e2022 44302a 5e4634"),
+				"HIGH_GRANITE": _hex("3a2a30 5a4244 7e6058 a4847a cab0a0")},
+			{"name": "limestone", "HIGH_GRASS": _hex("2c3a3e 4a5c52 708262 9aa87a c8d0a4"),
+				"HIGH_MOOR": _hex("2e2c36 4a4650 6a6468 8e8880 b6b0a2"),
+				"HIGH_PEAT": _hex("1e1e26 30303a 46464c 62625e"),
+				"HIGH_GRANITE": _hex("3c4050 5e6270 868a94 b0b2b6 dcdcd8")},
+		],
+		"water": [
+			{"name": "tarn", "HIGH_TARN": HIGH_TARN},
+			{"name": "peat stained", "HIGH_TARN": _hex("140e10 24181a 382620 523a2a 7a6046 b8a488")},
+			{"name": "glacial", "HIGH_TARN": _hex("0e2a36 14424e 1e6068 34868a 6ab4b0 bce4dc")},
+			{"name": "storm steel", "HIGH_TARN": _hex("16181e 262a34 3a404c 56606a 848e96 c4ccd0")},
+		],
+	}
 
 # ==================================================================================================
 # STEPPE production (sub-lane steppe: edit only between this banner and the PANELS banner; the panel
