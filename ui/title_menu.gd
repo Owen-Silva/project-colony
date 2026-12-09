@@ -14,6 +14,7 @@ signal join_world(code: String, name: String)
 
 const Defs = preload("res://sim/defs.gd")
 const Names = preload("res://sim/names.gd")
+const Session = preload("res://net/session.gd")   # lane lockstep: the --mp gate + the saved player name
 const GameTheme = preload("res://ui/game_theme.gd")
 const HomeLoader = preload("res://ui/home/home_loader.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
@@ -100,7 +101,8 @@ func _ready() -> void:
 	_pages["create"] = _page_create()
 	_pages["rename"] = _page_rename()
 	_pages["delete"] = _page_delete()
-	_pages["join"] = _page_join()         # lane lockstep
+	if Session.mp_enabled():
+		_pages["join"] = _page_join()     # lane lockstep: only with --mp (hidden from players until the tunnel is live)
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -307,9 +309,10 @@ func _page_worlds() -> Control:
 	_rename_btn = _button(r2, "Rename", func(): show_page("rename"))
 	_delete_btn = _button(r2, "Delete", func(): show_page("delete"))
 	_button(r2, "Back", back)
-	var r3 := _hrow(v)                     # lane lockstep: multiplayer
-	_button(r3, "Host Selected World", _host_pressed)
-	_button(r3, "Join a Friend", func(): show_page("join"))
+	if Session.mp_enabled():                   # lane lockstep: multiplayer, only with --mp for now
+		var r3 := _hrow(v)
+		_button(r3, "Host Selected World", _host_pressed)
+		_button(r3, "Join a Friend", func(): show_page("join"))
 	return _page_root(v)
 
 func _refresh_worlds() -> void:
@@ -748,7 +751,7 @@ var _join_label: Label
 
 func _page_join() -> Control:
 	var v := _panel("Join a Friend", 520)
-	_join_name = _field(v, "Your name", preload("res://net/session.gd").saved_name(""))
+	_join_name = _field(v, "Your name", Session.saved_name(""))
 	_join_name.max_length = 16
 	_join_code = _field(v, "Invite code", "")
 	_join_code.max_length = 12

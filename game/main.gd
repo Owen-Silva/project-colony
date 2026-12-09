@@ -760,7 +760,7 @@ func _screen_key(e: InputEventKey) -> bool:
 	match k:
 		KEY_Q: stow_hand()                          # empty the hand (lane qol: the building goes to the off-hand)
 		KEY_Z:                                      # lane qol: sleep (night, everyone sheltered)
-			if not sleep.request():
+			if net != null or not sleep.request():   # lane lockstep: no local fast-forward in a shared world
 				return false
 		KEY_F: swap_hand()                          # lane qol: swap hand and off-hand (Minecraft's F; command mode's F = Gather, handled above)
 		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)
@@ -1856,7 +1856,7 @@ func _wp_map_new(sp: Vector2) -> void:
 
 ## Title > Host Selected World: play it, then open it to friends (the invite code shows on top, copied too).
 func host_world(id: String) -> void:
-	if not play_world(id):
+	if not Session.mp_enabled() or not play_world(id):   # multiplayer is hidden unless the game runs with --mp
 		return
 	_net_close()
 	net = Session.new()
@@ -1873,6 +1873,8 @@ func host_world(id: String) -> void:
 
 ## Title > Join a Friend: connect with the invite code; the world arrives from the host.
 func join_world(code: String, name: String) -> void:
+	if not Session.mp_enabled():
+		return
 	_net_close()
 	net = Session.new()
 	add_child(net)

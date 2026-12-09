@@ -279,7 +279,10 @@ func _pump(sessions: Array, done: Callable, ms: int) -> void:
 ## UI commands go out through the session (not straight into the sim); the Esc menu does not pause a shared world;
 ## the Join page shows a bad code; Save & Quit closes the session.
 func scene_test_lockstep_main_hosts_a_guest(t) -> void:
+	var was: int = Session.mp_ui
+	Session.mp_ui = 1                          # as if launched with --mp (the title builds the Join page)
 	var m = t._new_main()
+	Session.mp_ui = was
 	m._process(0.05)
 	var port := 43000 + OS.get_process_id() % 900
 	m.net = Session.new()
@@ -330,4 +333,23 @@ func scene_test_lockstep_main_hosts_a_guest(t) -> void:
 	m.title._join_code.text = "abc"
 	m.title._join_pressed()
 	t.check(m.net == null and m.title._join_label.text.contains("8 letters"), "bad code: '%s'" % m.title._join_label.text)
+	m.queue_free()
+
+## Without --mp nothing about multiplayer shows: no Host / Join buttons, no Join page, and main refuses to host.
+func scene_test_lockstep_hidden_without_mp_flag(t) -> void:
+	var was: int = Session.mp_ui
+	Session.mp_ui = -1
+	t.check(not Session.mp_enabled(), "the suite runs without --mp")
+	Session.mp_ui = 0
+	var m = t._new_main()
+	Session.mp_ui = was
+	var texts := []
+	for b in m.title.find_children("*", "Button", true, false):
+		texts.append(String(b.text))
+	t.check(not texts.has("Host Selected World") and not texts.has("Join a Friend"), "multiplayer buttons shown: %s" % str(texts))
+	t.check(not m.title._pages.has("join"), "Join page built without --mp")
+	m.title.show_page("join")
+	t.check(m.title._page != "join", "Join page opened without --mp")
+	m.join_world("ABCD-1234", "Sam")
+	t.check(m.net == null, "join_world ran without --mp")
 	m.queue_free()

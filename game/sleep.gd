@@ -189,7 +189,7 @@ func _process(delta: float) -> void:
 		return
 	_check_t = CHECK_S
 	var show: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
-		and not main.hud.menu_open() and not main.sim.paused and can_sleep(main.sim)
+		and not main.hud.menu_open() and not main.sim.paused and can_sleep(main.sim) and main.get("net") == null   # lane lockstep: no sleep offer in a shared world
 	if show != offer_visible:
 		offer_visible = show
 		_sync()

@@ -13,10 +13,10 @@ OUT=duo_out
 rm -rf "$OUT"; mkdir -p "$OUT"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
 git log --oneline -1
-$G --headless --path . -s tools/lockstep_duo.gd -- --role=host --minutes="$MIN" --start="$START" --out="$OUT" >"$OUT/host.log" 2>&1 &
+$G --headless --path . -s tools/lockstep_duo.gd -- --mp --role=host --minutes="$MIN" --start="$START" --out="$OUT" >"$OUT/host.log" 2>&1 &
 HP=$!
 sleep 3
-$G --headless --path . -s tools/lockstep_duo.gd -- --role=client --out="$OUT" >"$OUT/client.log" 2>&1 &
+$G --headless --path . -s tools/lockstep_duo.gd -- --mp --role=client --out="$OUT" >"$OUT/client.log" 2>&1 &
 CP=$!
 wait $HP; HE=$?
 wait $CP; CE=$?

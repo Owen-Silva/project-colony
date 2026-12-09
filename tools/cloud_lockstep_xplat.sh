@@ -72,14 +72,14 @@ if [ "$MODE" = "record" ]; then
 	grep -n -A1 "if _idle_left == 0:" ../count_src/sim/colony.gd
 	(cd ../count_src && "$ABS/$G" --headless --path . --import >/dev/null 2>&1)
 	for sd in $SEEDS; do
-		"$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" --every="$EVERY" \
+		"$G" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" --every="$EVERY" \
 			--start="$START" --out="$ABS/$OUT/fixture_$PFX$sd.json.gz" >"$OUT/record_$sd.log" 2>&1 &
-		(cd ../count_src && "$ABS/$G" --headless --path . -s tools/lockstep_record.gd -- --seed="$sd" --minutes="$MINUTES" \
+		(cd ../count_src && "$ABS/$G" --headless --path . -s tools/lockstep_record.gd -- --mp --seed="$sd" --minutes="$MINUTES" \
 			--every="$EVERY" --start="$START" --out="$ABS/$OUT/count_$PFX$sd.json.gz") >"$OUT/count_$sd.log" 2>&1 &
 	done
 	wait
 	for sd in $SEEDS; do
-		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$ABS/$OUT/fixture_$PFX$sd.json.gz" --every="$EVERY" \
+		"$G" --headless --path . -s tools/lockstep_replay.gd -- --mp --fixture="$ABS/$OUT/fixture_$PFX$sd.json.gz" --every="$EVERY" \
 			>"$OUT/replay_$sd.log" 2>&1 &
 	done
 	wait
@@ -103,7 +103,7 @@ for fx in $FIXTURES; do
 	tag=$(basename "$fx"); tag=${tag%.gz}; tag=${tag%.json}
 	i=1
 	while [ "$i" -le "$RUNS" ]; do
-		"$G" --headless --path . -s tools/lockstep_replay.gd -- --fixture="$fx" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
+		"$G" --headless --path . -s tools/lockstep_replay.gd -- --mp --fixture="$fx" --every="$EVERY" ${DENSE:+--dense=$DENSE} \
 			>"$OUT/${OSN}_${tag}_run$i.log" 2>&1 &
 		i=$((i + 1))
 	done
