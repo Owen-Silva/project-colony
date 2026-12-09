@@ -936,9 +936,8 @@ static func own_chip(public: bool) -> TextureRect:
 	return c
 
 ## A chip and a word beside it in the owner's colour on parchment: "Public" (brass) or "Family" (crest red), or
-## `text` instead of the word. 1x font, the chip's height (13 art px). `dark`: on dark wood (the storage columns), the
-## light brass word and the light crest red (own_marks.gd has no dark-ground family colour; CLOTH_RED[3] stands in).
-static func own_key(public: bool, text := "", dark := false) -> HBoxContainer:
+## `text` instead of the word. 1x font, the chip's height (13 art px).
+static func own_key(public: bool, text := "") -> HBoxContainer:
 	var h := HBoxContainer.new()
 	h.name = "PublicKey" if public else "FamilyKey"
 	GameTheme.set_sep(h, 2)
@@ -948,10 +947,7 @@ static func own_key(public: bool, text := "", dark := false) -> HBoxContainer:
 	l.name = "Word"
 	l.text = text if text != "" else (OwnMarks.PUBLIC_WORD if public else OwnMarks.FAMILY_WORD)
 	GameTheme.set_font(l, 1)
-	var col: Color = OwnMarks.PUBLIC_TEXT if public else OwnMarks.FAMILY_TEXT
-	if dark:
-		col = OwnMarks.PUBLIC_TEXT_DARK if public else OwnMarks.P.CLOTH_RED[3]
-	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_color", OwnMarks.PUBLIC_TEXT if public else OwnMarks.FAMILY_TEXT)
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(l)

@@ -241,8 +241,8 @@ func _make_cit_marks() -> void:
 	key.name = "CitKey"
 	GameTheme.set_sep(key, 1)
 	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	key.add_child(Inventory.own_key(true, KEY_PUBLIC, true))
-	key.add_child(Inventory.own_key(false, KEY_FAMILY, true))
+	key.add_child(Inventory.own_key(true, KEY_PUBLIC))
+	key.add_child(Inventory.own_key(false, KEY_FAMILY))
 	var v := store_head.get_parent()
 	v.add_child(key)
 	v.move_child(key, store_head.get_index() + 1)
@@ -251,7 +251,7 @@ func _make_cit_marks() -> void:
 	_pub.resize(Defs.RES_COUNT)
 	_pub.fill(0)
 	for r in Defs.RES_COUNT:
-		var fc := Inventory.own_key(false, "0", true)
+		var fc := Inventory.own_key(false, "0")
 		fc.name = "Family_" + String(Defs.RES_IDS[r])
 		fc.mouse_filter = Control.MOUSE_FILTER_PASS
 		fc.tooltip_text = FAMILY_TIP
