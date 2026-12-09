@@ -373,3 +373,33 @@ func scene_test_bar_redraws_only_on_change(t) -> void:
 	t.check(hc.cache_renders > before, "opening a menu did not re-render the cached bar")
 	_tap(m, KEY_3)
 	m.queue_free()
+
+## Lane cit-ui: in a citizens world slot 4 = People (families) and slot 6 = Government; every other slot and key is
+## unchanged, and the names stay the fixed bar's (a citizens-off world keeps exactly today's entries: test_gov_screen).
+func scene_test_citizens_on_bar_keys(t) -> void:
+	var SimS = load("res://sim/sim.gd")
+	SimS.citizens_new_worlds = true
+	var m = _new_main(t)
+	SimS.citizens_new_worlds = false
+	m.sim.step()
+	m.cit_ui.sync()
+	var names: Array = []
+	for i in MenuRegistry.SLOTS:
+		names.append(String(m.menus.entry(i).get("name", "")))
+	t.check(names == ["Build", "Command mode", "Map", "People", "Tech", "Government", "Trade", "Army", "More"], "bar names %s" % str(names))
+	var keys := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9]
+	var sc := _screens(m)
+	sc[3] = func(): return m.cit_ui.people.is_open()
+	sc[5] = func(): return m.cit_ui.gov.is_open()
+	for i in sc:
+		_tap(m, keys[i])
+		t.check(bool(sc[i].call()) and m.menus.open_slot() == i, "citizens on: key %d did not open its menu (open %d)" % [i + 1, m.menus.open_slot()])
+		_tap(m, keys[i])
+		t.check(not bool(sc[i].call()) and m.menus.open_slot() == -1, "citizens on: key %d again did not close it" % (i + 1))
+	_tap(m, KEY_G)
+	t.check(m.cit_ui.gov.is_open(), "G opens the Government screen")
+	_tap(m, KEY_TAB)
+	t.check(m.cit_ui.people.is_open() and not m.cit_ui.gov.is_open(), "Tab switches to People")
+	_tap(m, KEY_ESCAPE)
+	t.check(m.menus.open_slot() == -1 and not m.hud.menu_open(), "Esc closes People before the pause menu")
+	m.queue_free()

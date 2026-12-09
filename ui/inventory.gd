@@ -7,6 +7,11 @@ extends CanvasLayer
 ## items (tech not researched) show dimmed with a lock mark and "Research <Node> first" in the tooltip; they can't
 ## be picked. Lock states are recomputed on open() and when the researched count changes. The root stops
 ## `reserve_art` art px above the screen bottom so the menu bar stays visible and clickable under the picker.
+## Citizens (lane cit-ui, a world with sim.colony.cit): a note under the hint (same header height, so the catalog keeps
+## its room) says the player places public works; tiles of the kinds families build themselves (UiApi.kind_role
+## "private") carry a parchment "Families" tag and every tooltip says who builds the kind. Private tiles stay pickable
+## (placed by the player they are state-owned public works). Recomputed only when the citizens on/off state of the
+## shown sim changes (open / refresh compare a cached bool); with citizens off the picker is exactly as before.
 ## Never writes the sim.
 
 signal picked(id: String)      # a building was clicked (main: hold it, close the picker)
@@ -19,6 +24,7 @@ const Art = preload("res://game/art/art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 
 const SLOTS := 9
 const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min width, long names widen it)
@@ -32,6 +38,12 @@ const BLOCK_GAP := 8             # art px between category blocks side by side (
 const SLOT_NAME_W := 30          # art px a recent-slot name may use (slot 34, frame 2 each side)
 const LOCKED_TINT := Color(0.78, 0.72, 0.7, 0.5)   # a locked tile's icon + name (the lock mark stays full)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" in the tooltip (palette CLOTH_RED[1], dark on the cream)
+const COST_TEXT := Color("#4a3b2c")  # the build dock's cost colour: the citizens "who builds this" tooltip line
+const CIT_NOTE := "Citizens: you place public works. Families build their own homes, farms and workshops."
+const CIT_TIP := {
+	"private": "Families build these themselves.\nYours would be state-owned: built by the works crew or the hero from public stock.",
+	"dual": "Families build these too; yours is a public work.",
+	"public": "Public work: built by the works crew or the hero from public stock."}
 
 var recent: Array = ["", "", "", "", "", "", "", "", ""]:   # main's recent buildings ("" = none), newest first
 	set(v):
@@ -72,10 +84,15 @@ var _blocks: Array = []          # per category: {"flow": HFlowContainer, "w": A
 var _packed_w := -1.0            # catalog width (art px) the block shapes were packed for
 var _packed_k := 0
 var _fit_k := 0                  # the ui scale fit_to last sized the panel for (the scroll's px size follows it)
+var _cit_on := false             # citizens on in the shown sim (the note, tags and tooltip line follow it)
+var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
+var _cit_tags := {}              # id -> its tile's "Families" tag (private kinds only; shown with citizens on)
+var _tip_cit: Label              # tooltip: who builds the kind (citizens on only)
 
 static var _icons := {}
 static var _goods: Array = []
 static var _lock_tex: Texture2D
+static var _families_tex: Texture2D
 
 ## Placeholder colours for goods/buildings the ArtSet doesn't draw yet (Art.PENDING_*).
 const GOOD_COLORS := {"wheat": Color8(232, 190, 80), "flour": Color8(240, 234, 214), "bread": Color8(196, 130, 66),
@@ -115,8 +132,17 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
-	var hint := _label(top, "Click a building to hold it" + SEP + "Right-click places it" + SEP + "1, E or Esc closes", 14)
+	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
+	GameTheme.set_sep(hint_col, 0)
+	top.add_child(hint_col)
+	var hint := _label(hint_col, "Click a building to hold it" + SEP + "Right-click places it" + SEP + "1, E or Esc closes", 14)
 	hint.modulate = Color(1, 1, 1, 0.75)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cit_note = _label(hint_col, CIT_NOTE, 14)
+	_cit_note.name = "CitNote"
+	_cit_note.add_theme_color_override("font_color", HEADING)
+	_cit_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cit_note.visible = false
 
 	var mid := HBoxContainer.new()
 	GameTheme.set_sep(mid, 7)
@@ -188,6 +214,11 @@ func _init() -> void:
 	_tip_lock.add_theme_color_override("font_color", LOCK_TEXT)
 	_tip_lock.visible = false
 	_tip_cost = _label(tv, "", 15)
+	_tip_cit = _label(tv, "", 15)
+	_tip_cit.add_theme_color_override("font_color", COST_TEXT)
+	_tip_cit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART     # wraps like the description (never widens the tip)
+	GameTheme.set_min(_tip_cit, (Vector2(250, 0)) / 2.0)
+	_tip_cit.visible = false
 	_tip_desc = _label(tv, "", 14)
 	_tip_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(_tip_desc, (Vector2(250, 0)) / 2.0)
@@ -242,6 +273,7 @@ func open(sim) -> void:
 	tip.visible = false
 	_hover_id = ""
 	_apply_locks(sim)
+	_apply_cit(sim)
 	_sync_recent()
 	refresh(sim)
 
@@ -262,6 +294,7 @@ func is_open() -> bool:
 
 func refresh(sim) -> void:
 	_sim = sim
+	_apply_cit(sim)
 	if sim == null:
 		return
 	if _tech_count(sim) != _tech_n:     # research finished while open (an int compare per refresh)
@@ -360,6 +393,27 @@ func _apply_locks(sim) -> void:
 		t.mouse_default_cursor_shape = Control.CURSOR_ARROW if txt != "" else Control.CURSOR_POINTING_HAND
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
+
+## Citizens on in the shown sim?
+func cit_on() -> bool:
+	return _cit_on
+
+## Show / hide the citizens note and the "Families" tags when the on/off state of `sim` changes (a bool compare
+## otherwise: open() and refresh() call it, never a per-frame walk).
+func _apply_cit(sim) -> void:
+	var on := UiApi.on(sim)
+	if on == _cit_on:
+		return
+	_cit_on = on
+	_cit_note.visible = on
+	for id in _cit_tags:
+		(_cit_tags[id] as Control).visible = on
+	if _hover_id != "" and tiles.has(_hover_id):
+		_hover(_hover_id, tiles[_hover_id])
+
+## The tooltip line saying who builds `id` under citizens ("" with citizens off).
+func cit_tip(id: String) -> String:
+	return String(CIT_TIP.get(UiApi.kind_role(id), "")) if _cit_on else ""
 
 func _focus_in_screen() -> Control:
 	if not root.is_inside_tree():
@@ -545,6 +599,20 @@ func _make_tile(e: Dictionary) -> Control:
 	lock.visible = false
 	t.add_child(lock)
 	_lock_marks[id] = lock
+	if UiApi.kind_role(id) == "private":     # top-left: "Families" (citizens on only; the tile stays pickable)
+		var tag := TextureRect.new()
+		tag.name = "FamiliesTag"
+		tag.texture = families_tag()
+		tag.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		tag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		GameTheme.set_min(tag, Vector2(tag.texture.get_size()))
+		tag.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tag.visible = false
+		t.add_child(tag)
+		_cit_tags[id] = tag
 	t.gui_input.connect(_on_tile_input.bind(id))
 	t.mouse_entered.connect(_hover.bind(id, t))
 	t.focus_entered.connect(_hover.bind(id, t))
@@ -621,6 +689,8 @@ func _hover(id: String, t: Control) -> void:
 	elif sz is Vector2i:
 		size_txt = SEP + "%dx%d tiles" % [sz.x, sz.y]
 	_tip_cost.text += size_txt
+	_tip_cit.text = cit_tip(id)
+	_tip_cit.visible = _tip_cit.text != ""
 	_tip_desc.text = String(e.get("desc", ""))
 	_tip_desc.visible = _tip_desc.text != ""
 	tip.reset_size()
@@ -823,3 +893,26 @@ static func lock_icon() -> Texture2D:
 	Px.outline(im, P.INK)
 	_lock_tex = ImageTexture.create_from_image(im)
 	return _lock_tex
+
+## The citizens "Families" tag (cached): the word in the pixel font, HEADING brown on a parchment chip with an ink
+## outline, at art size (1 px border, 1 px air around the 7-row cap height).
+static func families_tag() -> Texture2D:
+	if _families_tex != null:
+		return _families_tex
+	var word := "Families"
+	var w := PixelFont.text_width(word) + 4
+	var h := PixelFont.ASCENT + 4
+	var im := Px.img(w, h)
+	Px.rect(im, 0, 0, w, h, P.INK_SOFT)
+	Px.rect(im, 1, 1, w - 2, h - 2, P.CLOTH_CREAM[3])
+	Px.rect(im, 1, h - 2, w - 2, 1, P.CLOTH_CREAM[2])   # a shaded bottom row (the parchment's lip)
+	var x := 2
+	for i in word.length():
+		var g := PixelFont.glyph(word[i])
+		for gy in mini(PixelFont.ASCENT, g.get_height()):
+			for gx in g.get_width():
+				if g.get_pixel(gx, gy).a > 0.5:
+					Px.put(im, x + gx, 2 + gy, HEADING)
+		x += g.get_width() + 1
+	_families_tex = ImageTexture.create_from_image(im)
+	return _families_tex

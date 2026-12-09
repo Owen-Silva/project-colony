@@ -1,0 +1,73 @@
+extends RefCounted
+## Lane lockstep: a scripted multiplayer player for tests/test_lockstep.gd and tools/lockstep_duo.gd.
+## act(sim, turn) makes ordinary player commands through sim.enqueue (so in a multiplayer world they travel like a
+## real player's): walking, gathering, building near home, workers, roads, waypoints, research, speed, pause and
+## unpause, gifts. It only reads the sim the way the UI does (placement_error, buildings), so it also exercises
+## view-side queries on each machine. Different `slot`s act on different turns.
+
+const Commands = preload("res://sim/commands.gd")
+const Defs = preload("res://sim/defs.gd")
+
+const KINDS := ["campfire", "shelter", "woodcutter", "storage", "forager", "house", "farm", "quarry", "sawmill"]
+
+var slot := 0
+var placed := 0
+var log_cmds := 0
+
+func _init(p_slot: int) -> void:
+	slot = p_slot
+
+func act(s, turn: int) -> void:
+	var k := turn + slot * 17
+	var home: Vector2i = s.colony.home
+	if k % 40 == 0:                                   # walk a little (a new direction each time), then stop
+		var dirs := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 1)]
+		var d: Vector2i = dirs[(turn / 40 + slot) % dirs.size()]
+		_send(s, Commands.move(s.tick, d.x, d.y, "sprint" if (turn / 40) % 3 == 0 else "walk"))
+	elif k % 40 == 15:
+		_send(s, Commands.move(s.tick, 0, 0))
+	if k % 120 == 60:                                 # build the next kind near home
+		var kind: String = KINDS[(placed + slot) % KINDS.size()]
+		var spot := _spot(s, kind, home, placed * 3 + slot * 7)
+		if spot.x >= 0:
+			_send(s, Commands.place(s.tick, kind, spot.x, spot.y))
+		placed += 1
+	if k % 150 == 90:                                 # staff whatever exists
+		for b in s.colony.buildings:
+			if bool(b.get("done", false)) and int(Defs.BUILDINGS.get(String(b.kind), {}).get("cap", 0)) > 0 and int(b.workers) == 0:
+				_send(s, Commands.set_workers(s.tick, int(b.id), 2))
+				break
+	if k % 300 == 200:                                # gifts keep the colony building
+		_send(s, Commands.cheat(s.tick, "give", ["logs", 40]))
+		_send(s, Commands.cheat(s.tick, "give", ["stone", 20]))
+	if k % 210 == 30:
+		var hx: Vector2i = s.hero_tile()
+		_send(s, Commands.gather(s.tick, hx.x + 2, hx.y + 1))
+	if k % 500 == 250:
+		_send(s, Commands.waypoint_add(s.tick, home.x + 5 * slot, home.y - 4, "P%d mark %d" % [slot, turn], slot % 4))
+	if k % 700 == 350:
+		_send(s, Commands.road(s.tick, home.x - 3, home.y + 6 + slot, home.x + 6, home.y + 6 + slot))
+	if k % 900 == 450:
+		_send(s, Commands.research_set(s.tick, "mining"))
+	if slot == 0 and turn == 30:
+		_send(s, Commands.set_speed(s.tick, 3))
+	if slot == 1 and k % 800 == 500:                  # the guest pauses; the host unpauses 40 turns later
+		_send(s, Commands.set_paused(s.tick, true))
+	if slot == 0 and (turn + 17) % 800 == 540:
+		_send(s, Commands.set_paused(s.tick, false))
+	if slot == 1 and k % 1100 == 700:
+		_send(s, Commands.set_speed(s.tick, 2 + (turn / 1100) % 2))
+
+func _send(s, cmd: Dictionary) -> void:
+	log_cmds += 1
+	s.enqueue(cmd)
+
+## A tile where `kind` fits, scanning rings round `near` from a varying start (the UI's ghost check).
+func _spot(s, kind: String, near: Vector2i, salt: int) -> Vector2i:
+	for r in range(3, 16):
+		for i in 16:
+			var a := (i + salt) % 16
+			var p := near + Vector2i(roundi(r * [1, 1, 0, -1, -1, -1, 0, 1][a % 8]) + (a / 8), roundi(r * [0, 1, 1, 1, 0, -1, -1, -1][a % 8]))
+			if s.placement_error(kind, p.x, p.y) == "":
+				return p
+	return Vector2i(-1, -1)

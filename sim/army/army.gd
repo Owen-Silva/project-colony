@@ -174,6 +174,9 @@ func _clear_attackers(v: int) -> void:
 	# its attackers look for the next foe at once (not at their next think slice): hot and warm units alike, so
 	# the side that is winning does not stand idle for a slice after every kill; each thinks at its own detail
 	# (a kill can come from the hot loop, a closing row or the warm pass; closing rows think as hot ones)
+	# lockstep-audit: think in id order, not chain order (a cell's chain is newest-arrival first while running but
+	# id order after a load rebuilds it, so a loaded game gave the first free melee slot to another attacker)
+	ws.sort()
 	var wd := _wide
 	for w in ws:
 		if state[w] == AD.St.FIGHT:
