@@ -172,11 +172,24 @@ func morale_tick(u: int, secs: int) -> void:
 		t -= squads.cas[sq] + squads.shock[sq]
 		if squads.hungry[sq] != 0:
 			t -= AD.HUNGRY_MORALE
-	if sim != null and fu == AD.Faction.PLAYER and sim.hero_down == 0:
-		var hx := Defs.wrap_delta_sub(sim.hero_x, x[u])
-		var hy: int = sim.hero_y - y[u]
-		if hx * hx + hy * hy <= AD.AURA_R * AD.AURA_R:
-			t += AD.HERO_AURA
+	if sim != null:
+		# a unit near its OWN player's hero (pid 0: the compat sim.hero_*, which is player 0 in this shared phase)
+		if fu == AD.Faction.PLAYER:
+			if sim.hero_down == 0 and sim.players[0].present:
+				var hx := Defs.wrap_delta_sub(sim.hero_x, x[u])
+				var hy: int = sim.hero_y - y[u]
+				if hx * hx + hy * hy <= AD.AURA_R * AD.AURA_R:
+					t += AD.HERO_AURA
+		elif fu >= AD.PLAYER_FAC_BASE:
+			var hp_ := AD.faction_pid(fu)
+			if hp_ > 0 and hp_ < sim.players.size():
+				var pl = sim.players[hp_]
+				var h = pl.hero
+				if h.down == 0 and pl.present:
+					var hx := Defs.wrap_delta_sub(h.x, x[u])
+					var hy: int = h.y - y[u]
+					if hx * hx + hy * hy <= AD.AURA_R * AD.AURA_R:
+						t += AD.HERO_AURA
 	if elev[u] > 0 or conc[u] != 0:
 		t += 500
 	# flanked: a blow from behind in the last 2 s. The struck man feels all of it; his squad-mates feel a share that

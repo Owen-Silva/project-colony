@@ -13,9 +13,12 @@ const MILLI := 1000
 const FRAC_BITS := 10                 # damage carries 1/1024 milli-hp remainders per target (never lost)
 
 # --- Ids ----------------------------------------------------------------------------------------------
-## Factions are small ints. 0 is the player colony; later stages append civs. Hostility: ArmyDefs.hostile().
+## Factions are small ints. 0 is the player colony (pid 0); civs count up from CIV_FIRST; players 1..5 take
+## PLAYER_FAC_BASE.. (== Player.faction_of, net/MP_CONTRACT.md 1). Hostility: ArmyDefs.hostile().
 enum Faction { PLAYER, BANDIT, BEAST, CIV_FIRST }
-const FACTION_MAX := 16
+const FACTION_MAX := 24          # 3 fixed + up to 10 civs + room + 6 players (16..20 for pids 1..5)
+const PLAYER_FAC_BASE := 16      # == Player.FACTION_BASE (no preload: Player is a sim file; a test checks they agree)
+const PLAYERS_MAX := 6           # == Player.MAX
 
 ## Unit classes: the rows and columns of the counter matrix. Append only (saves store the class per unit).
 enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED }
@@ -254,9 +257,24 @@ static func kind_index(id: String) -> int:
 			_kind_index[UNITS[i].id] = i
 	return int(_kind_index.get(id, -1))
 
-## True when factions a and b fight each other. Stage 6 diplomacy replaces this table.
+## True when factions a and b fight each other. Two player factions never do (until stage 6 war); stage 6
+## diplomacy replaces this table.
 static func hostile(a: int, b: int) -> bool:
-	return a != b
+	return a != b and not (is_player(a) and is_player(b))
+
+## True for a player's faction: PLAYER (pid 0) or PLAYER_FAC_BASE + pid - 1 for pids 1..5.
+static func is_player(f: int) -> bool:
+	return f == Faction.PLAYER or (f >= PLAYER_FAC_BASE and f < PLAYER_FAC_BASE + PLAYERS_MAX - 1)
+
+## The army faction of player pid (== Player.faction_of).
+static func player_faction(pid: int) -> int:
+	return Faction.PLAYER if pid == 0 else PLAYER_FAC_BASE + pid - 1
+
+## The pid owning faction f, -1 for a non-player faction.
+static func faction_pid(f: int) -> int:
+	if f == Faction.PLAYER:
+		return 0
+	return f - PLAYER_FAC_BASE + 1 if f >= PLAYER_FAC_BASE and f < PLAYER_FAC_BASE + PLAYERS_MAX - 1 else -1
 
 ## Counter multiplier (percent) for attacker class a vs defender class d, bounded.
 static func counter(a: int, d: int) -> int:
