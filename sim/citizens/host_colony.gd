@@ -75,6 +75,15 @@ func attach(saved: Dictionary = {}) -> void:
 				posts[int(k)] = int(ps[k])
 	for a in c.agents:
 		_fields(a)
+	if saved.is_empty():
+		warm_landing()
+
+## Lane cit-bal (landing spike, 1.2-9.5 ms on tick 2 on cloud): the families' first hand-gathering thinks each built
+## the commons reach round the crate cold (Colony._gather_reach: region labels and the flood). A new world works them
+## out here, at creation, outside any tick. Time only: the memo answers what the tick would have computed.
+func warm_landing() -> void:
+	for r in COMMONS_KIND:
+		c._gather_reach(String(COMMONS_KIND[r]), c.home.x, c.home.y, COMMONS_RADIUS)
 
 ## Lane cit-bal: the save key of a world without citizens (it chose off, or an Empty sandbox), so that a load can
 ## tell it from an OLD save (no key at all), which becomes a citizens world (Owen's answer B).
