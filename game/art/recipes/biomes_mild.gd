@@ -3346,8 +3346,128 @@ static func _blossom_grounds() -> Dictionary:
 		K_HIGH: ["blossom_terrace", 8.0, 3.0, 3.0, BL_TERRACE[0]],
 	}
 
-## The blossom panel (PANEL CONTRACT in biomes_sample.gd); {} = not drawn yet.
+## The blossom panel (PANEL CONTRACT in biomes_sample.gd): a granite ridge to the north with pines and the
+## ore, a stream winding down from it between pebble banks, orchard groves on the meadow, a terraced wheat
+## field in the south-west; the 2x view = an orchard corner by the stream with ibex and a snow leopard.
 static func _blossom() -> Dictionary:
-	return {}
+	var a := "bio/blossom/"
+	var m := Hub.grid(".")
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if y < 3 + int(Px.noise(x, y, 113, 5.0) * 4.0):
+				Hub.put(m, x, y, "r")
+			elif Px.noise(x, y, 111, 4.5) > 0.63:
+				Hub.put(m, x, y, "o")
+	# granite spurs carrying the ore; orchard groves
+	for b: Array in [[8.5, 4.6, 4.2, 2.2], [26.5, 5.0, 4.2, 2.2], [3.0, 19.0, 2.2, 1.6], [29.0, 30.5, 2.4, 1.7]]:
+		Hub.blob(m, b[0], b[1], b[2], b[3], "r", 120 + int(b[0]), 0.25)
+	for b: Array in [[5.0, 12.0, 4.0, 3.2], [27.5, 14.0, 3.4, 3.0], [14.0, 29.5, 3.6, 2.4], [25.0, 27.5, 4.0, 3.0]]:
+		Hub.blob(m, b[0], b[1], b[2], b[3], "o", 130 + int(b[0]), 0.35)
+	# the terraced field (south-west): terrace walls with three farmland strips and a stage row below
+	Hub.blob(m, 6.0, 29.0, 5.8, 4.6, "t", 141, 0.25)
+	for y in [26, 28, 30, 32]:
+		Hub.fill_rect(m, 3, y, 9, y, "F")
+	# the stream: off the ridge, winding south past the view, out at the south edge
+	for y in range(2, Hub.MAP_H):
+		var sc := 20.8 + 2.2 * sin(y * 0.3 + 1.0)
+		var hw := 0.8 + 0.45 * Px.noise(0, y, 142, 3.0)
+		for x in Hub.MAP_W:
+			if absf(x + 0.5 - sc) < hw:
+				Hub.put(m, x, y, "~")
+	Hub.blob(m, 23.0, 31.0, 2.2, 1.6, "~", 143, 0.3)
+	# the hand-laid scene (cols 12..19 x rows 14..21 = the 2x view); spaces keep the stream
+	Hub.stamp(m, 11, 12, [
+		"oooooo.   ",
+		"oooooo.   ",
+		"ooooo..   ",
+		"oooo...   ",
+		"ooo....   ",
+		"oo.....   ",
+		"o......   ",
+		"o.......  ",
+		"rr......  ",
+		"rrr.....  ",
+		"rrr.......",
+		"rr........",
+	])
+	# pebble banks round all water (granite keeps its own edge)
+	var sh: Array = []
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			var c: String = m[y][x]
+			if c != "~" and c != "r" and (Hub.at(m, x + 1, y) == "~" or Hub.at(m, x - 1, y) == "~"
+					or Hub.at(m, x, y + 1) == "~" or Hub.at(m, x, y - 1) == "~"):
+				sh.append(Vector2i(x, y))
+	for p: Vector2i in sh:
+		Hub.put(m, p.x, p.y, "p")
+	var o: Array = []
+	var over: Array = []
+	# hand-laid
+	for t in [["cherry/1", 12.9, 15.4, false], ["cherry/0", 15.3, 17.3, true], ["plum/0", 12.7, 19.3, false],
+			["pine/1", 17.3, 15.2, false], ["cherry/0", 19.4, 22.6, true]]:
+		o.append(Hub.obj(a + t[0], t[1], t[2], t[3], true))
+	for p in [[14.0, 18.2, 0], [17.0, 17.6, 1], [13.6, 16.3, 1]]:
+		o.append(Hub.obj(a + "shrub/%d" % p[2], p[0], p[1], p[0] > 13.8, true))
+	o.append(Hub.obj(a + "rock/1", 12.5, 20.6))
+	o.append(Hub.obj(a + "iron/3", 13.5, 21.3))
+	o.append(Hub.obj(a + "rock/0", 18.6, 20.5))
+	for p in [[15.0, 20.2], [17.6, 21.9], [12.6, 17.4], [16.6, 21.8], [18.3, 18.4]]:
+		o.append(Hub.obj(a + "tuft/%d" % (int(p[0] * 10.0) % 2), p[0], p[1], int(p[1] * 10.0) % 2 == 0, true))
+	o.append(Hub.obj(a + "ibex/idle", 16.1, 19.4))
+	o.append(Hub.obj(a + "leopard/walk", 14.8, 21.4, true))
+	# the terraced field: ripe strips, a green strip, the stage row 0..3 (two tiles each)
+	for x in range(3, 10):
+		o.append(Hub.obj(a + "wheat/%d" % (3 if (x * 7) % 5 != 0 else 2), x + 0.5, 26.97, false, true))
+		o.append(Hub.obj(a + "wheat/%d" % (3 if (x * 3) % 4 != 0 else 2), x + 0.5, 28.97, false, true))
+		o.append(Hub.obj(a + "wheat/%d" % (1 if x % 3 != 0 else 2), x + 0.5, 30.97, false, true))
+		o.append(Hub.obj(a + "wheat/%d" % clampi((x - 3) >> 1, 0, 3), x + 0.5, 32.97, false, true))
+	# ore on the granite spurs: iron stages 0..3 north-west, coal stages 0..3 north-east
+	for i in 4:
+		o.append(Hub.obj(a + "iron/%d" % i, 6.6 + 1.25 * i, 4.6 + 0.35 * (i % 2)))
+		o.append(Hub.obj(a + "coal/%d" % i, 24.6 + 1.25 * i, 5.0 + 0.35 * (i % 2)))
+	# the rest of the map (the scene kept clear)
+	var skip := Rect2i(352, 416, 320, 384)
+	Hub.scatter(m, "o", [a + "cherry/0", a + "cherry/1", a + "plum/0", a + "cherry/0"], 0.5, 151, o, true, skip)
+	Hub.scatter(m, "o", [a + "shrub/0", a + "shrub/1", a + "tuft/0"], 0.25, 152, o, true, skip, 22, 8)
+	Hub.scatter(m, ".", [a + "cherry/1", a + "plum/0", a + "shrub/0", a + "shrub/1"], 0.06, 153, o, true, skip)
+	Hub.scatter(m, ".", [a + "tuft/0", a + "tuft/1", a + "tuft/1"], 0.3, 154, o, true, skip, 18, 8)
+	Hub.scatter(m, "r", [a + "pine/0", a + "pine/1"], 0.3, 155, o, true, skip)
+	Hub.scatter(m, "r", [a + "rock/0", a + "rock/1"], 0.14, 156, o, false, skip, 22, 6)
+	Hub.scatter(m, "p", [a + "tuft/1"], 0.12, 157, o, true, skip, 20, 6)
+	Hub.scatter(m, "t", [a + "tuft/0"], 0.1, 158, o, true, skip, 20, 6)
+	# ore and the farm field keep their own ground clear of scatter
+	var keep := [Rect2i(2 * 32, 25 * 32, 9 * 32, 9 * 32), Rect2i(6 * 32, 3 * 32 + 16, 6 * 32, 2 * 32 + 8),
+		Rect2i(24 * 32, 4 * 32, 6 * 32, 2 * 32)]
+	var kept: Array = []
+	for e: Array in o:
+		var n: String = e[0]
+		var clear := true
+		if not (n.contains("/wheat/") or n.contains("/iron/") or n.contains("/coal/")):
+			for k: Rect2i in keep:
+				if k.has_point(Vector2i(int(e[1]), int(e[2]) - 1)):
+					clear = false
+		if clear:
+			kept.append(e)
+	o = kept
+	for c in [["ibex/walk", 9.6, 8.2, false], ["ibex/idle", 28.2, 9.6, true], ["ibex/walk", 17.5, 26.5, true],
+			["leopard/idle", 15.0, 3.2, false], ["leopard/walk", 4.5, 22.6, true]]:
+		if Hub.at(m, int(c[1]), int(c[2])) != "~":
+			o.append(Hub.obj(a + c[0], c[1], c[2], c[3]))
+	# petals drifting over the middle of the map (the 64 px FX tile is seamless)
+	for i in 80:
+		over.append([a + "petals", 256 + (i % 8) * 64, 256 + (i >> 3) * 64, 0.9])
+	_no_flip(o, ["rock/", "iron/", "coal/"])
+	return {"id": "blossom", "title": "Blossom highland", "tag": "start planet",
+		"grounds": {
+			".": ["blossom_meadow", 6.0, 6.0, 5.0, BL_MEADOW[0]],
+			"o": ["blossom_orchard", 7.0, 5.0, 5.0, BL_ORCHARD[0]],
+			"r": ["blossom_granite", 3.0, 4.0, 3.0, BL_GRANITE[0]],
+			"t": ["blossom_terrace", 8.0, 3.0, 3.0, BL_TERRACE[0]],
+			"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
+			"p": ["blossom_pebble", 2.0, 3.0, 2.0, BL_PEBBLE[0]],
+			"~": ["blossom_stream", 0.0, 0.0, 0.0, BL_STREAM[0]],
+		},
+		"water": "~", "shallow": BL_STREAM[3], "foam": BL_STREAM[4], "nomirror": ["blossom_terrace", "farmland"],
+		"map": Hub.rows(m), "objects": o, "over": over}
 
 # ----------------------------------------------------------------------------------- end of BLOSSOM
