@@ -39,7 +39,8 @@ const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fb
 const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
 # Desert
 const DUNE := [Color("#8a4f4c"), Color("#bd7350"), Color("#dc9a62"), Color("#f0c07e"), Color("#fbe2a8")]
-const HARDPAN := [Color("#7d5a5c"), Color("#ad8574"), Color("#d2ae8e"), Color("#ecd3ad")]
+const DUNE_LEE := Color("#cc8658")   # soft ripple shadow, between DUNE[1] and DUNE[2]
+const HARDPAN :=[Color("#7d5a5c"), Color("#ad8574"), Color("#d2ae8e"), Color("#ecd3ad")]
 const SANDSTONE := [Color("#3d2338"), Color("#6c3442"), Color("#9a4c46"), Color("#c47252"), Color("#e39d6b")]
 const CACTUS := [Color("#1d3540"), Color("#27584e"), Color("#387c58"), Color("#5ca263"), Color("#9ecb7a")]
 const PALM_BARK := [Color("#33232f"), Color("#553a3c"), Color("#7d5a4a"), Color("#a37f5f"), Color("#c7a67c")]
@@ -53,10 +54,10 @@ const FPS := 6.0
 static func build(s, seed: int) -> void:
 	s.add_ground("savanna_grass", _gold_grass(seed + 1))
 	s.add_ground("savanna_earth", _red_earth(seed + 2))
-	s.add_ground("savanna_bed", _cracked(seed + 3, DRY_MUD, 5, 0.32))
+	s.add_ground("savanna_bed", _cracked(seed + 3, DRY_MUD, 8, 0.35))
 	s.add_ground("savanna_ash", _ash(seed + 4))
 	s.add_ground("desert_dune", _dune(seed + 5))
-	s.add_ground("desert_pan", _cracked(seed + 6, HARDPAN, 5, 0.4))
+	s.add_ground("desert_pan", _cracked(seed + 6, HARDPAN, 7, 0.4))
 	s.add_ground("desert_mesa", _mesa(seed + 7))
 	s.add_ground("desert_cliff", _strata(seed + 8))
 	# --- savanna ---
@@ -162,7 +163,7 @@ static func _red_earth(seed: int) -> Image:
 ## just below a crack curls up and catches the light. Grit specks on the plates.
 static func _cracked(seed: int, r: Array, n: int, jit: float) -> Image:
 	var im := Px.img(N, N)
-	var top := r.size() - 1
+	var top := 3                                   # lit lip tone; cracks use tone 1 (low contrast)
 	var cs := float(N) / n
 	var pts: Array[Vector2] = []
 	for j in n:
@@ -173,8 +174,7 @@ static func _cracked(seed: int, r: Array, n: int, jit: float) -> Image:
 	crack.resize(N * N)
 	for y in N:
 		for x in N:
-			var v := Px.noise(x, y, seed + 7, 12.0, N) * 0.7 + Px.noise(x, y, seed + 8, 5.0, N) * 0.3
-			im.set_pixel(x, y, r[2] if v < 0.62 else r[top - 1 if top > 3 else 2])
+			im.set_pixel(x, y, r[2] if Px.noise(x, y, seed + 7, 16.0, N) < 0.72 else r[3])
 			var ci := floori(x / cs)
 			var cj := floori(y / cs)
 			var d1 := 1e9
@@ -192,18 +192,14 @@ static func _cracked(seed: int, r: Array, n: int, jit: float) -> Image:
 						d1 = d
 					elif d < d2:
 						d2 = d
-			if d2 - d1 < 0.9 and Px.noise(x, y, seed + 9, 7.0, N) > 0.3:
+			if d2 - d1 < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.36:
 				crack[y * N + x] = 1
-				im.set_pixel(x, y, r[0])
+				im.set_pixel(x, y, r[1])
 	for y in N:
 		for x in N:
-			if crack[y * N + x] == 1:
-				continue
-			if crack[posmod(y - 1, N) * N + x] == 1:
+			if crack[y * N + x] == 0 and crack[posmod(y - 1, N) * N + x] == 1 and Px.rand01(x, y, seed + 4) < 0.6:
 				im.set_pixel(x, y, r[top])
-			elif crack[posmod(y + 1, N) * N + x] == 1 and crack[y * N + posmod(x + 1, N)] == 0:
-				im.set_pixel(x, y, r[1])
-	Terrain._scatter(im, seed + 5, 6, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 5, 6, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
 		if crack[posmod(y, N) * N + posmod(x, N)] == 0:
 			Terrain._wput(m, x, y, r[1] if h % 3 else r[top]))
 	return im
@@ -228,50 +224,45 @@ static func _dune(seed: int) -> Image:
 	for y in N:
 		for x in N:
 			var ph := y + 2.0 * sin(TAU * x / 32.0) + 1.2 * sin(TAU * x * 3.0 / 64.0 + 1.3)
-			# swells run with the ripples: a sunlit face, open sand, a narrow shaded lee (32 px period)
+			# broad calm swells running with the ripples: a sunlit face over open sand (32 px period)
 			var sw := sin(TAU * (ph + 3.0 * sin(TAU * x / 64.0)) / 32.0) + (Px.noise(x, y, seed, 10.0, N) - 0.5) * 0.9
-			var lit := sw > 0.55
-			im.set_pixel(x, y, d[3] if lit else (d[1] if sw < -1.08 else d[2]))
-			if Px.noise(x, y, seed + 5, 16.0, N) < 0.36:
+			var lit := sw > 0.7
+			im.set_pixel(x, y, d[3] if lit else d[2])
+			# a few long soft ripples (16 px apart, close tones), only in drifting patches
+			if lit or Px.noise(x, y, seed + 5, 16.0, N) < 0.55:
 				continue
-			var k := posmod(floori(ph), 8)
+			var k := posmod(floori(ph), 16)
 			if k == 0:
-				im.set_pixel(x, y, d[4] if lit else d[3])
+				im.set_pixel(x, y, d[3])
 			elif k == 1:
-				im.set_pixel(x, y, d[2] if lit else d[1])
-	# grit: dark grains and sun glints
-	Terrain._scatter(im, seed + 7, 7, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, d[0] if h % 3 else d[4]))
+				im.set_pixel(x, y, DUNE_LEE)
+	# rare grains and sun glints
+	Terrain._scatter(im, seed + 7, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, DUNE_LEE if h % 3 else d[4]))
 	return im
 
 ## Mesa top: sun-bleached sandstone slabs, wavy bedding ledges (lit lip over a shaded step), short
 ## slab cracks, loose rocks and the odd tuft of dry grass.
 static func _mesa(seed: int) -> Image:
 	var s := SANDSTONE
-	var im := Terrain._base(seed, [s[3], s[3], s[3], s[4]], [0.2, 0.5, 0.74], 12.0)
+	var im := Px.img(N, N)
 	for y in N:
 		for x in N:
 			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
-			var k := posmod(floori(ph), 16)
-			if Px.noise(x, y, seed + 3, 10.0, N) < 0.35:
-				continue
-			if k == 0:
-				im.set_pixel(x, y, s[4])
-			elif k == 1:
-				im.set_pixel(x, y, s[1])
-			elif k == 2:
-				im.set_pixel(x, y, s[2])
-	# slab cracks: short dark strokes with a lit lower lip (as terrain.gd's rock)
-	Terrain._scatter(im, seed + 4, 12, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 3 + h % 4
+			var c: Color = s[3]
+			# a few long bedding ledges (lit lip over one shaded row), only where the slab is exposed
+			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
+				c = s[4]
+			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
+				c = s[2]
+			im.set_pixel(x, y, c)
+	# short slab cracks (as terrain.gd's rock), sparse
+	Terrain._scatter(im, seed + 4, 16, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 3 + h % 3
 		for i in ln:
 			var oy := i / 2 if h % 2 else -i / 2
-			Terrain._wput(m, x + i, y + oy, s[1]); Terrain._wput(m, x + i, y + oy + 1, s[4]))
-	Terrain._scatter(im, seed + 6, 16, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, SAVANNA_GRASS[3]); Terrain._wput(m, x + 2, y, SAVANNA_GRASS[4])
-		Terrain._wput(m, x, y + 1, SAVANNA_GRASS[2]); Terrain._wput(m, x + 1, y + 1, SAVANNA_GRASS[2])
-		Terrain._wput(m, x + 2, y + 1, SAVANNA_GRASS[1]))
-	Terrain._scatter(im, seed, 11, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+			Terrain._wput(m, x + i, y + oy, s[2]); Terrain._wput(m, x + i, y + oy + 1, s[4]))
+	Terrain._scatter(im, seed, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[4]); Terrain._wput(m, x + 2, y, s[3])
 		Terrain._wput(m, x, y + 1, s[2]); Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[1])
 		Terrain._wput(m, x + 1, y + 2, s[0]))
@@ -912,7 +903,9 @@ static func _cleg(im: Image, x: int, near: bool) -> void:
 				col = CAMEL[o]
 			if y == 38:
 				col = CAMEL[o]
-			L.set_pixel(x + i - (1 if w == 3 and y > 28 else 0), y, col)
+			# knee knob at 29-30; hind shins angle back from the hock
+			var sx := -1 if (x < 20 and y > 30) else 0
+			L.set_pixel(x + i + sx - (1 if w == 3 and y > 28 else 0), y, col)
 	Ch._layer_on(im, L)
 
 static func _camel_frame(q: Dictionary) -> Image:
@@ -927,9 +920,10 @@ static func _camel_frame(q: Dictionary) -> Image:
 	Ch._layer_on(im, L)
 	# body: barrel, hump, haunch and shoulder shaded as one form
 	L = Px.img(CW, CH)
-	Px.ellipse(L, 20.0, 21.0, 10.5, 5.5, CAMEL[2])
-	Px.ellipse(L, 19.0, 14.5, 6.5, 6.0, CAMEL[2])
-	Px.ellipse(L, 13.0, 22.0, 3.8, 4.5, CAMEL[2])
+	Px.ellipse(L, 20.0, 20.5, 10.5, 5.5, CAMEL[2])
+	Px.ellipse(L, 21.0, 23.0, 8.0, 3.5, CAMEL[2])     # round belly
+	Px.ellipse(L, 19.5, 13.5, 6.8, 6.8, CAMEL[2])     # round hump
+	Px.ellipse(L, 13.0, 21.5, 4.0, 4.8, CAMEL[2])
 	Px.ellipse(L, 28.0, 20.0, 4.0, 4.5, CAMEL[2])
 	Ch._shade_blob(L, 19.0, 16.5, 12.5, 9.5, CAMEL, 1, 4)
 	Ch._layer_on(im, L)
@@ -1023,13 +1017,14 @@ const TREE_SKIP := Rect2i(380, 430, 270, 380)
 static func panels() -> Array:
 	return [_savanna(), _desert()]
 
-## Centre line (tile y) of the dry riverbed at column x.
+## Centre line (tile y) of the dry stream at column x: meanders along the bottom of the 2x view,
+## runs down to the south-west and up to the north-east outside it.
 static func _bed_y(x: int) -> float:
-	var y := 21.4 + 0.5 * sin(x * 0.9)
-	if x < 12:
-		y += (12 - x) * 0.5
-	elif x > 15:
-		y -= (x - 15) * 0.75
+	var y := 21.2 + 1.1 * sin(x * 0.6 + 0.5)
+	if x < 11:
+		y += (11 - x) * 0.55
+	elif x > 20:
+		y -= (x - 20) * 0.8
 	return y
 
 static func _savanna() -> Dictionary:
@@ -1040,21 +1035,24 @@ static func _savanna() -> Dictionary:
 		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
 	}
 	var m := Hub.grid(".")
-	var patches := [[12.8, 17.0, 1.9, 1.4], [5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
+	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
 		[27.0, 5.0, 2.0, 1.5], [21.0, 30.0, 1.8, 1.4], [3.0, 19.0, 1.6, 2.4], [17.0, 7.0, 2.0, 1.4]]
 	for i in patches.size():
 		var pt: Array = patches[i]
 		Hub.blob(m, pt[0], pt[1], pt[2], pt[3], "e", 20 + i, 0.35)
-	# dry riverbed with red-earth banks, from the bottom-left under the 2x view to the top-right
+	# dry stream: one tile wide (two where it bends), each column joined to the last; bare earth only
+	# in a few spots along its banks
+	var prev := roundi(_bed_y(0) - 0.5)
 	for x in Hub.MAP_W:
-		var yc := _bed_y(x)
-		var hw := 0.65 + Px.noise(x, 0, 31, 3.0) * 0.45
-		for y in range(floori(yc - hw - 2.0), ceili(yc + hw + 2.0) + 1):
-			var d := absf(y + 0.5 - yc)
-			if d < hw:
-				Hub.put(m, x, y, "m")
-			elif d < hw + 0.7 + Px.noise(x, y, 33, 2.0) * 0.9:
-				Hub.put(m, x, y, "e")
+		var yc := roundi(_bed_y(x) - 0.5)
+		for y in range(mini(prev, yc), maxi(prev, yc) + 1):
+			Hub.put(m, x, y, "m")
+		if Px.noise(x, 0, 31, 3.0) > 0.62:
+			Hub.put(m, x, yc + 1, "m")
+		for dy in [-1, 1, 2]:
+			if Hub.at(m, x, yc + dy) == "." and Px.rand01(x, yc + dy, 33) < 0.12:
+				Hub.put(m, x, yc + dy, "e")
+		prev = yc
 	# burnt corner (top-left) where a grass fire is moving through
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
@@ -1127,22 +1125,28 @@ static func _desert() -> Dictionary:
 	for bp in [[18.5, 18.2, 1.6, 0.9], [4.0, 18.0, 2.5, 1.6], [22.0, 24.0, 2.6, 1.6], [12.0, 31.0, 3.0, 1.8], [29.0, 32.0, 2.0, 1.5]]:
 		Hub.blob(m, bp[0], bp[1], bp[2], bp[3], "p", 70 + int(bp[0]), 0.35, ".")
 	# the oasis (in the 2x view) and a smaller one off to the south-west
-	Hub.blob(m, 13.6, 20.9, 2.9, 2.3, "g", 64, 0.3, ".p")
-	Hub.blob(m, 13.5, 21.0, 1.7, 1.25, "~", 65, 0.2)
+	Hub.blob(m, 13.6, 21.3, 4.1, 2.9, "g", 64, 0.3, ".p")
+	Hub.stamp(m, 11, 19, [          # hand-laid pool: stepped outline inside the 2x view, palms on its rim
+		"ggggggg",
+		"gg~~~gg",
+		"g~~~~~g",
+		"g~~~~gg",
+		"gg~~gg",
+	])
 	Hub.blob(m, 5.5, 31.0, 2.6, 2.0, "g", 66, 0.3, ".p")
 	Hub.blob(m, 5.5, 31.0, 1.4, 1.0, "~", 67, 0.2)
 	var o: Array = []
 	# --- hand-laid 2x view ---
 	o.append(Hub.obj("bio/desert/palm/0", 15.15, 19.75, false, true))
 	o.append(Hub.obj("bio/desert/palm/1", 12.55, 19.45, false, true))
-	o.append(Hub.obj("bio/desert/camel/graze", 16.7, 21.4, true))
-	o.append(Hub.obj("shadow/l", 16.75, 21.4))
+	o.append(Hub.obj("bio/desert/camel/graze", 17.25, 21.5, true))
+	o.append(Hub.obj("shadow/l", 17.3, 21.5))
 	o.append(Hub.obj("bio/desert/cactus/0", 18.75, 19.4))
 	o.append(Hub.obj("bio/desert/cactus/2", 17.0, 18.0))
 	o.append(Hub.obj("bio/desert/cactus/1", 19.3, 22.0))
 	o.append(Hub.obj("bio/desert/copper", 13.2, 16.85))
-	o.append(Hub.obj("bio/desert/scorpion", 17.9, 20.25))
-	o.append(Hub.obj("shadow/s", 17.95, 20.25))
+	o.append(Hub.obj("bio/desert/scorpion", 18.55, 20.4))
+	o.append(Hub.obj("shadow/s", 18.6, 20.4))
 	# --- the rest of the map ---
 	Hub.scatter(m, ".", ["bio/desert/cactus/0", "bio/desert/cactus/1", "bio/desert/cactus/2"], 0.05, 81, o)
 	Hub.scatter(m, "p", ["bio/desert/copper"], 0.12, 82, o)

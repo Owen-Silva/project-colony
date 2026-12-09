@@ -35,7 +35,7 @@ const MOSS := [Color("#16323a"), Color("#1f4e52"), Color("#2c6e69"), Color("#4b9
 const CSAND := [Color("#6a5a86"), Color("#9a86ad"), Color("#c4aecb"), Color("#e8d6dc")]
 const POOL := [Color("#13304a"), Color("#1a4a5e"), Color("#22686e"), Color("#3c9688")]
 const POOL_FOAM := Color("#c9f2d6")
-const CAP := [Color("#43163e"), Color("#74244e"), Color("#ad3a5e"), Color("#de6a6a"), Color("#f7a787")]
+const CAP := [Color("#1b2348"), Color("#1d4a66"), Color("#217782"), Color("#40a796"), Color("#c4e3a0")]   # alien parasol caps
 const STALK := [Color("#5d4c6e"), Color("#8b7d99"), Color("#bcb0bb"), Color("#e8dccd")]
 const SPORE := [Color("#1d5c5a"), Color("#2fa18a"), Color("#74e2a6"), Color("#dcffc2")]
 const CRYSTAL := [Color("#1e2c5c"), Color("#2b5794"), Color("#3b91c2"), Color("#79cfe0"), Color("#d2f6ee")]
@@ -281,24 +281,33 @@ static func _wcells(x: int, y: int, k: int, seed: int, amp: float) -> Vector3:
 	var wy := y + (Px.noise(x, y, seed + 21, 16.0, N) - 0.5) * amp
 	return _cells(wx, wy, k, seed)
 
-## Cooled basalt: tone patches with a broken, wandering crack network (dark seam, lit lip under it),
-## lit pebbles and a little ash in the hollows.
+## Cooled basalt = the worn tops of basalt columns: a thin warped joint network (a dark crack, or pale ash
+## where the joint is filled), each slab one cel tone with a lit top-left lip; lit pebbles, ash specks.
 static func _basalt(seed: int) -> Image:
 	var b := BASALT
-	var im := Terrain._base(seed, [b[1], b[2], b[2], b[3]], [0.24, 0.56, 0.86], 10.0)
+	var im := Px.img(N, N)
 	var seam := PackedByteArray()
 	seam.resize(N * N)
+	var cid := PackedInt32Array()
+	cid.resize(N * N)
 	for y in N:
 		for x in N:
-			var c := _wcells(x, y, 3, seed, 14.0)
-			if c.y < 0.7 and Px.noise(x, y, seed + 30, 7.0, N) > 0.5:
-				seam[y * N + x] = 1
+			var c := _wcells(x, y, 4, seed, 10.0)
+			seam[y * N + x] = 1 if c.y < 0.75 else 0
+			cid[y * N + x] = int(c.z)
 	for y in N:
 		for x in N:
-			if seam[y * N + x] == 1:
-				im.set_pixel(x, y, b[0])
-			elif seam[posmod(y - 1, N) * N + x] == 1:
-				im.set_pixel(x, y, b[3])
+			var i := y * N + x
+			if seam[i] == 1:
+				im.set_pixel(x, y, ASH[1] if Px.noise(x, y, seed + 31, 9.0, N) > 0.66 else b[0])
+				continue
+			var v := Px.noise(x, y, seed + 5, 8.0, N)
+			var t := 2 if v < 0.68 else 3
+			if cid[i] % 5 == 1 and v > 0.3:
+				t = 3
+			if seam[posmod(y - 1, N) * N + x] == 1 or seam[y * N + posmod(x - 1, N)] == 1:
+				t += 1
+			im.set_pixel(x, y, b[clampi(t, 1, 4)])
 	# grit: a lit pebble with a dark foot; ash caught in hollows
 	Terrain._scatter(im, seed + 9, 7, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, b[4] if h % 4 == 0 else b[3]); Terrain._wput(m, x + 1, y, b[3])
@@ -335,40 +344,51 @@ static func _scorch(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y, P.WHEAT[0]))
 	return im
 
-## Lava (drawn by the shader's water path): red-orange melt with thin bright flow lines and bubbles, and
-## islands of cooled crust (lit top-left lip, dark lower-right lip) each ringed by a hot yellow rim.
+## Lava (drawn by the shader's water path): mostly molten. Calm flow bands (red-orange, orange, yellow)
+## with one bright flow line, thin broken veins of cooling crust in the cooler bands only (dark, a crust
+## lip above, a shadowed melt pixel below), a few small crust flakes and hot bubbles. No big shapes, so
+## the 64 px repeat stays quiet.
 static func _lava(seed: int) -> Image:
 	var f := P.FIRE
-	var kind := PackedByteArray()
-	kind.resize(N * N)
+	var im := Px.img(N, N)
+	var band := PackedFloat32Array()
+	band.resize(N * N)
+	var vein := PackedByteArray()
+	vein.resize(N * N)
 	for y in N:
 		for x in N:
-			var cn := Px.noise(x, y, seed + 11, 13.0, N) * 0.75 + Px.noise(x, y, seed + 12, 5.0, N) * 0.25
-			kind[y * N + x] = 3 if cn > 0.655 else (2 if cn > 0.62 else 0)   # 0 melt, 2 hot rim, 3 crust
-	var im := Terrain._base(seed + 3, [f[1], f[2], f[2], f[3]], [0.3, 0.62, 0.88], 11.0)
+			var v := Px.noise(x, y, seed, 16.0, N) * 0.65 + Px.noise(x, y, seed + 1, 7.0, N) * 0.35
+			band[y * N + x] = v
+			if v < 0.56 and absf(Px.noise(x, y, seed + 11, 11.0, N) - 0.5) < 0.02 \
+					and Px.noise(x, y, seed + 13, 9.0, N) > 0.5:
+				vein[y * N + x] = 1
 	for y in N:
 		for x in N:
-			var k := kind[y * N + x]
-			var v := Px.noise(x, y, seed + 7, 7.0, N)
-			if k == 0:
-				# thin bright flow lines through the melt
-				if absf(Px.noise(x, y, seed + 8, 13.0, N) - 0.5) < 0.022:
-					im.set_pixel(x, y, f[3])
-				continue
-			var col: Color = f[3]
-			if k == 3:
-				col = CRUST[1] if v < 0.6 else CRUST[0]
-				if kind[posmod(y - 1, N) * N + x] != 3 or kind[y * N + posmod(x - 1, N)] != 3:
-					col = CRUST[2]
-				elif kind[posmod(y + 1, N) * N + x] != 3 or kind[y * N + posmod(x + 1, N)] != 3:
-					col = CRUST[0]
+			var i := y * N + x
+			var v := band[i]
+			var col: Color = f[1] if v < 0.3 else (f[2] if v < 0.67 else f[3])
+			if absf(v - 0.5) < 0.011:
+				col = f[3]
+			if vein[i] == 1:
+				col = CRUST[1] if Px.rand01(x, y, seed) < 0.7 else CRUST[0]
+			elif vein[posmod(y + 1, N) * N + x] == 1:
+				col = CRUST[2]
+			elif vein[posmod(y - 1, N) * N + x] == 1:
+				col = f[1] if v >= 0.3 else f[0]
 			im.set_pixel(x, y, col)
-	# bubbles in the melt: a hot pixel with a yellow ring
-	Terrain._scatter(im, seed + 9, 12, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
-		if kind[posmod(y, N) * N + posmod(x, N)] != 0:
+	# small crust flakes (cool bands only) and hot bubbles (warm bands only)
+	Terrain._scatter(im, seed + 9, 13, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if band[posmod(y, N) * N + posmod(x, N)] >= 0.5:
+			return
+		var w := 2 + h % 2
+		for k in w:
+			Terrain._wput(m, x + k, y, CRUST[2]); Terrain._wput(m, x + k, y + 1, CRUST[1])
+		Terrain._wput(m, x + w, y + 1, f[3]))
+	Terrain._scatter(im, seed + 10, 11, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		if band[posmod(y, N) * N + posmod(x, N)] < 0.5:
 			return
 		Terrain._wput(m, x, y, f[4]); Terrain._wput(m, x + 1, y, f[3]); Terrain._wput(m, x - 1, y, f[3])
-		Terrain._wput(m, x, y - 1, f[3]); Terrain._wput(m, x, y + 1, f[2]))
+		Terrain._wput(m, x, y - 1, f[3]))
 	return im
 
 ## Basalt high ground: ridged crack network (dark seam, lit lip above), pale ash in the hollows.
@@ -726,9 +746,9 @@ static func _salamander(f: int) -> Image:
 static func _fungus(seed: int) -> Image:
 	var f := FUNGUS
 	var im := Terrain._base(seed, [f[1], f[2], f[2], f[3]], [0.1, 0.55, 0.86], 9.0)
-	Terrain._scatter(im, seed + 4, 5, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 4, 6, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, f[0]); Terrain._wput(m, x + 1, y, f[1])
-		Terrain._wput(m, x, y + 1, f[1]); Terrain._wput(m, x + 1, y + 1, f[4]))
+		Terrain._wput(m, x, y + 1, f[1]); Terrain._wput(m, x + 1, y + 1, f[3]))
 	Terrain._scatter(im, seed + 8, 11, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, f[4]); Terrain._wput(m, x + 1, y, f[3]); Terrain._wput(m, x, y + 1, f[2]))
 	return im
@@ -771,8 +791,8 @@ static func _pool(seed: int) -> Image:
 
 # --- Alien sprites --------------------------------------------------------------------------------
 
-## Giant mushroom: a stout pale stalk (skirt ring, bulb foot) under a wide coral dome with cream spots,
-## a dark gill band and a fringe of short hanging threads, a few tipped with glowing spore beads.
+## Giant parasol mushroom: a stout ringed pale stalk (skirt, bulb foot) under a wide teal cap with radial
+## rib grooves and a lobed rim, a glowing gill band and a fringe of threads tipped with spore beads.
 ## v1: a taller, narrower one with a small mushroom in front of its foot (ink seam between them).
 static func _mushroom(v: int, sd: int) -> Dictionary:
 	var c := Px.img(110, 124)
@@ -786,13 +806,13 @@ static func _mushroom(v: int, sd: int) -> Dictionary:
 	var beads: Array = []
 	_stalk(c, cx, cy, gy, 11.0 if v == 0 else 9.0, 15.0 if v == 0 else 13.0, lean, sd, cy + hh * 0.35 + 5.0, true)
 	_fringe(c, cx + lean, cy + hh * 0.35 + maxf(hh * 0.28, 2.0), hw * 0.82, sd, beads)
-	_cap(c, cx + lean, cy, hw, hh, sd)
+	_cap(c, cx + lean, cy, hw, hh, sd, beads)
 	if v == 1:
 		var L := Px.img(110, 124)
 		var bx := cx - 14.0
 		var by := float(gy - 24)
 		_stalk(L, bx, by, gy + 2, 6.0, 9.0, -3.0, sd + 5, by + 6.0, false)
-		_cap(L, bx - 3.0, by, 11.0, 7.0, sd + 9)
+		_cap(L, bx - 3.0, by, 11.0, 7.0, sd + 9, beads)
 		Chars._layer_on(c, L, P.INK)
 	var t := _fin(c, Vector2i(int(cx), gy), SWAY, 2)
 	var off: Vector2i = t["origin"] - Vector2i(int(cx), gy)
@@ -839,6 +859,8 @@ static func _stalk(c: Image, cx: float, y0: float, gy: int, w_top: float, w_bot:
 				i -= 1
 			if y < shade_to:
 				i -= 1
+			if posmod(y - int(y0), 7) < 2 and y < gy - 5:      # ringed bands up the stalk
+				i -= 1
 			c.set_pixel(x, y, STALK[clampi(i, 0, 3)])
 	# bulb foot
 	var fx := cx
@@ -869,9 +891,9 @@ static func _stalk(c: Image, cx: float, y0: float, gy: int, w_top: float, w_bot:
 					i = 1
 				c.set_pixel(x, y, STALK[i])
 
-## Dome cap: shaded ellipse top, scalloped rim with its lip in shade, a dark gill band under the rim and
-## cream spots (lit top-left).
-static func _cap(c: Image, cx: float, cy: float, hw: float, hh: float, sd: int) -> void:
+## Parasol cap: shaded dome with radial rib grooves and a deeply lobed rim (lip in shade); under the rim a
+## glowing gill band (its lit pixels go to `glow` for the halo).
+static func _cap(c: Image, cx: float, cy: float, hw: float, hh: float, sd: int, glow: Array = []) -> void:
 	var l := Px.LIGHT.normalized()
 	var rim := cy + hh * 0.35
 	var gh := maxf(hh * 0.28, 2.0)
@@ -881,34 +903,29 @@ static func _cap(c: Image, cx: float, cy: float, hw: float, hh: float, sd: int) 
 			var ny := (y + 0.5 - rim) / gh
 			if nx * nx + ny * ny > 1.0:
 				continue
-			c.set_pixel(x, y, CAP[0] if posmod(x + roundi(nx * 3.0), 3) == 0 else CAP[1])
+			var gill := posmod(x + roundi(nx * 3.0), 3) == 0
+			c.set_pixel(x, y, CAP[0] if gill else (SPORE[2] if y + 0.5 > rim + 0.5 else SPORE[1]))
+			if not gill:
+				glow.append(Vector2i(x, y))
 	var ph := Px.rand01(sd, 0, 7)
-	for y in range(floori(cy - hh) - 1, ceili(rim) + 2):
+	var apex := cy - hh * 0.9
+	for y in range(floori(cy - hh) - 1, ceili(rim) + 3):
 		for x in range(floori(cx - hw) - 1, ceili(cx + hw) + 1):
 			var nx := (x + 0.5 - cx) / hw
 			var ny := (y + 0.5 - cy) / hh
 			var r2 := nx * nx + ny * ny
-			var edge := rim + 1.3 * Plants._tri((x + 0.5) / 5.0 + ph)
+			var edge := rim + 2.4 * Plants._tri((x + 0.5) / 7.0 + ph)      # deep scallops: a lobed parasol
 			if r2 > 1.0 or y + 0.5 > edge:
 				continue
 			var n := Vector3(nx, ny, sqrt(1.0 - r2) + 0.3).normalized()
 			var t := clampf((n.dot(l) + 0.15) / 1.15, 0.0, 0.999) * 5.0
+			# radial rib grooves fanning down from the crown
+			var a := atan2(y + 0.5 - apex, x + 0.5 - cx)
+			if ny > -0.5 and fposmod(a / PI * 12.0 + ph, 1.0) < 0.2:
+				t -= 1.0
 			if y + 0.5 > edge - 1.6:
 				t -= 1.2
 			c.set_pixel(x, y, Plants._pick(CAP, t, x, y))
-	var spots := [[-0.45, -0.45, 0.13], [0.15, -0.72, 0.1], [0.5, -0.2, 0.11], [-0.05, -0.12, 0.08], [-0.75, 0.05, 0.08],
-		[0.78, 0.1, 0.07]]
-	for s in spots:
-		var sx: float = cx + float(s[0]) * hw
-		var sy: float = cy + float(s[1]) * hh
-		var sr: float = maxf(float(s[2]) * hw, 1.3)
-		for y in range(floori(sy - sr), ceili(sy + sr) + 1):
-			for x in range(floori(sx - sr), ceili(sx + sr) + 1):
-				var dx := x + 0.5 - sx
-				var dy := (y + 0.5 - sy) * 1.25
-				if dx * dx + dy * dy > sr * sr:
-					continue
-				Px.tint(c, x, y, STALK[3] if dx + dy < sr * 0.3 else STALK[2])
 
 ## Spore plant: curving teal stems from a leafy rosette, each tipped with a glowing bulb (two stepped
 ## glow rings) and a few loose spores drifting off.
