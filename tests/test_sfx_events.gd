@@ -126,6 +126,8 @@ func scene_test_creatures_cost_nothing_until_picked(t) -> void:
 	var ev = m.sfx_events
 	var sim = m.sim
 	ev._timer.stop()
+	for id: String in Ev.CREATURE_IDS:
+		m.sfx._streams[id] = false                  # every id has a recorded file since sfx-final: start with none picked
 	var c := {"id": 987654, "k": Defs.Creature.GRAZER, "x": sim.hero_x, "y": sim.hero_y, "s": "idle", "hit": 0, "cd": 0}
 	sim.creatures.list.append(c)
 	ev.poll()
