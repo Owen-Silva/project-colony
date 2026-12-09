@@ -1037,12 +1037,82 @@ static func _volcanic_grounds() -> Dictionary:
 # Helpers and consts here start with _au_ / AU_ so the three regions never collide.
 # ==================================================================================================
 
+## Autumn foliage (variant channel "foliage", 6 tones dark -> lit; canopies use [0..4] + highlight [2..5]).
+const AU_OAK := [Color("#3d1f2c"), Color("#74332f"), Color("#b0542f"), Color("#dc8636"), Color("#f5c25a"), Color("#fde7a0")]
+const AU_MAPLE := [Color("#381a30"), Color("#6c1f38"), Color("#a82c34"), Color("#d84a36"), Color("#f27a48"), Color("#fdb874")]
+const AU_BIRCH := [Color("#383040"), Color("#6a5a36"), Color("#a6882e"), Color("#d6b43c"), Color("#f2dc6e"), Color("#fdf4b8")]
+const AU_FIR := [Color("#16242e"), Color("#1f3b3a"), Color("#2d5a45"), Color("#4a7d4f"), Color("#7ea566"), Color("#bcd486")]
+## Autumn grounds (variant channel "ground", 5 tones).
+const AU_GRASS := [Color("#1e2e2c"), Color("#2f4a32"), Color("#4a6a38"), Color("#6e8c40"), Color("#a2b65c")]
+const AU_LITTER := [Color("#2e1a22"), Color("#55282a"), Color("#86402e"), Color("#b4643a"), Color("#dc9a50")]
+const AU_ROCK := [Color("#262a3a"), Color("#3e4556"), Color("#5c6574"), Color("#828b94"), Color("#b2b8b8")]
+const AU_SHORE := [Color("#3a3036"), Color("#5e5050"), Color("#857464"), Color("#ab9a80"), Color("#d2c4a4")]
+const AU_HEATH := [Color("#2c2430"), Color("#4a3a34"), Color("#6e5a3c"), Color("#96804a"), Color("#c2ac64")]
+## Autumn water (variant channel "water"): slate brook.
+const AU_WATER := [Color("#1c2338"), Color("#263552"), Color("#344c6c"), Color("#4c6a88"), Color("#7c9cb4")]
+## Fixed ramps (never recoloured).
+const AU_BIRCH_BARK := [Color("#4a4250"), Color("#8a8494"), Color("#c4bec4"), Color("#ece6dc")]
+const AU_PUMPKIN := [Color("#4a1e22"), Color("#8a3422"), Color("#c85a1e"), Color("#ec8a26"), Color("#fcc04a")]
+const AU_VINE := [Color("#1e3328"), Color("#2e5232"), Color("#4a7a3a"), Color("#7aa84a")]
+const AU_DEER := [Color("#2e1e26"), Color("#5a3628"), Color("#8a5a36"), Color("#b88450"), Color("#dcb57c")]
+const AU_ANTLER := [Color("#6a5a4c"), Color("#a89478"), Color("#dccab0")]
+const AU_LYNX := [Color("#2a2430"), Color("#4e4040"), Color("#7a6650"), Color("#a48c68"), Color("#cdb890")]
+const AU_COAL := [Color("#121018"), Color("#1f1c28"), Color("#343044"), Color("#5c5874")]
+const AU_IRON := [Color("#4a2420"), Color("#7e3a26"), Color("#b05e30"), Color("#d88a4a")]
+const AU_CAP := [Color("#5a1a2a"), Color("#9a2a30"), Color("#d04a3a"), Color("#f08060")]
+const AU_STEM := [Color("#8a7a78"), Color("#c8bcae"), Color("#ece2d0")]
+const AU_NUT := [Color("#4a2e24"), Color("#7a4e30"), Color("#b07c48")]
+const AU_HEART := [Color("#7a4a34"), Color("#a8744a"), Color("#d0a46a"), Color("#ecd09a")]
+
 ## Autumn woods (seed offsets 400-599).
 static func _build_autumn(_s, _seed: int) -> void:
 	pass
 
 static func _autumn_ramps() -> Dictionary:
-	return {}
+	return {
+		"fixed": [P.BARK, AU_BIRCH_BARK, AU_PUMPKIN, AU_VINE, AU_DEER, AU_ANTLER, AU_LYNX, AU_COAL, AU_IRON,
+			AU_CAP, AU_STEM, AU_NUT, AU_HEART],
+		"foliage": [
+			{"name": "autumn gold", "AU_OAK": AU_OAK, "AU_MAPLE": AU_MAPLE, "AU_BIRCH": AU_BIRCH, "AU_FIR": AU_FIR},
+			{"name": "scarlet", "AU_OAK": _hex("3a1830 6a1f36 a0303a cc4a3c ea7a4e f9b27a"),
+				"AU_MAPLE": _hex("34142a 621434 981c30 c8283a ec4c4c fc8c78"),
+				"AU_BIRCH": _hex("3a2c38 6c4a30 a8702e d8983a f2c05a fde49a"),
+				"AU_FIR": _hex("14222c 1c3638 28523e 3f7046 6c9658 a8c27a")},
+			{"name": "late brown", "AU_OAK": _hex("2e2228 4e3430 74503a 9a6e46 c09460 e2c08a"),
+				"AU_MAPLE": _hex("302030 52282e 7c3a30 a4543a c47a4c e0a670"),
+				"AU_BIRCH": _hex("34302e 5a4c36 86703e ae9450 cfb46a ead296"),
+				"AU_FIR": _hex("1a2028 263432 344a3e 4a6448 6e8456 a2b07c")},
+			{"name": "first turn", "AU_OAK": _hex("20302a 33502e 557030 82902e b4ae44 e2d47a"),
+				"AU_MAPLE": _hex("3a1e2c 6e3030 a65034 d27a3c eea84c fcd67e"),
+				"AU_BIRCH": _hex("283428 3e5a2e 6a8430 9cac3c cad05a f0ec9a"),
+				"AU_FIR": _hex("162a2a 1f4038 2c5e44 46804c 74a860 b0d084")},
+		],
+		"ground": [
+			{"name": "leaf fall", "AU_GRASS": AU_GRASS, "AU_LITTER": AU_LITTER, "AU_ROCK": AU_ROCK,
+				"AU_SHORE": AU_SHORE, "AU_HEATH": AU_HEATH},
+			{"name": "frost", "AU_GRASS": _hex("26303a 3c4c52 5c706c 8a9c90 c4d0c4"),
+				"AU_LITTER": _hex("2c1e2a 4c2e34 74483e 9c6c58 c8a088"),
+				"AU_ROCK": _hex("2a2e40 444c60 66707e 909aa2 c6ccd0"),
+				"AU_SHORE": _hex("3a3440 5e5660 867c80 b0a8a4 dad4cc"),
+				"AU_HEATH": _hex("2e2a36 4c4448 726a66 9c9488 cac4b4")},
+			{"name": "rain-soaked", "AU_GRASS": _hex("18262a 26402e 3c5c32 5a7c3a 88a050"),
+				"AU_LITTER": _hex("26141e 461f26 6e3028 964c30 bc7a40"),
+				"AU_ROCK": _hex("1e2232 323a4a 4c5464 6c7682 9aa2a8"),
+				"AU_SHORE": _hex("2e262e 4a3e42 6a5c56 8c7c6c b0a28a"),
+				"AU_HEATH": _hex("241e2a 3c3030 5a4a34 7c6a40 a49054")},
+			{"name": "golden", "AU_GRASS": _hex("2a2e28 46502e 6a7634 98a040 ccc664"),
+				"AU_LITTER": _hex("361e20 643228 9a5230 c87c3c ecb45c"),
+				"AU_ROCK": _hex("2e2c38 4a4a54 6e6c70 9a968e cac4b0"),
+				"AU_SHORE": _hex("403434 685a50 928068 baa684 e0d0a8"),
+				"AU_HEATH": _hex("342a2c 584432 806a3a aa9446 d6c262")},
+		],
+		"water": [
+			{"name": "slate", "AU_WATER": AU_WATER},
+			{"name": "teal brook", "AU_WATER": _hex("182a34 1f3e4a 2a5a64 3e7a80 70a8a8")},
+			{"name": "grey-green tarn", "AU_WATER": _hex("1e2a2e 2c3e3e 3e5654 587470 8aa49a")},
+			{"name": "indigo dusk", "AU_WATER": _hex("1a1a38 242858 323c78 4a5896 7c88c0")},
+		],
+	}
 
 static func _autumn_grounds() -> Dictionary:
 	return {}
