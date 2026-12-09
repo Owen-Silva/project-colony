@@ -57,7 +57,7 @@ static func build(s, seed: int) -> void:
 		s.add("bio/alien/fungus/%d" % v, fg["img"], fg["origin"])
 	var mo := _mote()
 	s.add("bio/alien/mote", mo, Vector2i(3, 3))
-	fr = []
+	var fr: Array[Image] = []
 	for f in 4:
 		fr.append(_isopod(f))
 	s.add_anim("bio/alien/isopod", fr, 5.0, true, Vector2i(22, 28))
