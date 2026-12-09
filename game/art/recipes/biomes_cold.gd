@@ -2587,7 +2587,7 @@ static func _hl_meadow(seed: int) -> Image:
 	Terrain._scatter(im, seed + 4, 5, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[4] if h % 3 == 0 else g[3])
 		Terrain._wput(m, x - 1, y + 1, g[1]); Terrain._wput(m, x, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[1]))
-	Terrain._scatter(im, seed + 7, 7, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 7, 8, 0.15, func(m: Image, x: int, y: int, h: int) -> void:
 		match h % 4:
 			0:
 				Terrain._wput(m, x, y, HIGH_GENTIAN[2]); Terrain._wput(m, x + 1, y, HIGH_GENTIAN[1])
@@ -2600,7 +2600,7 @@ static func _hl_meadow(seed: int) -> Image:
 			_:
 				Terrain._wput(m, x, y, HIGH_SAXI[1]); Terrain._wput(m, x + 2, y + 1, HIGH_GENTIAN[1])
 		Terrain._wput(m, x - 1, y + 2, g[1]); Terrain._wput(m, x, y + 2, g[0]))
-	Terrain._scatter(im, seed + 11, 13, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, seed + 11, 16, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, gr[4]); Terrain._wput(m, x + 1, y, gr[3]); Terrain._wput(m, x, y + 1, gr[2])
 		Terrain._wput(m, x + 1, y + 1, gr[1]); Terrain._wput(m, x + 1, y + 2, g[0]); Terrain._wput(m, x + 2, y + 1, g[0]))
 	return im
@@ -2615,10 +2615,10 @@ static func _hl_moor(seed: int) -> Image:
 		Terrain._wput(m, x, y, hh[3]); Terrain._wput(m, x + 1, y, hh[2])
 		Terrain._wput(m, x - 1, y + 1, hh[2]); Terrain._wput(m, x, y + 1, hh[2]); Terrain._wput(m, x + 1, y + 1, hh[1])
 		Terrain._wput(m, x, y + 2, hh[0]); Terrain._wput(m, x + 1, y + 2, m0[0])
-		if h % 3 == 0:
+		if h % 5 == 0:
 			Terrain._wput(m, x, y - 1, bl[3]); Terrain._wput(m, x + 1, y - 1, bl[2]); Terrain._wput(m, x + 1, y, bl[1])
-		elif h % 3 == 1:
-			Terrain._wput(m, x - 1, y, bl[2]); Terrain._wput(m, x, y, bl[3]))
+		elif h % 5 == 1:
+			Terrain._wput(m, x - 1, y, bl[1]); Terrain._wput(m, x, y, bl[2]))
 	Terrain._scatter(im, seed + 8, 9, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
 		Terrain._wput(m, x, y, HIGH_GRASS[3]); Terrain._wput(m, x, y + 1, HIGH_GRASS[2])
 		Terrain._wput(m, x + 2, y + 1, HIGH_GRASS[3]); Terrain._wput(m, x + 2, y + 2, HIGH_GRASS[1]))
@@ -2635,8 +2635,8 @@ static func _hl_peat(seed: int) -> Image:
 		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[2] if h % 2 == 0 else g[3])
 		Terrain._wput(m, x - 1, y + 1, g[2]); Terrain._wput(m, x, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[1])
 		Terrain._wput(m, x + 2, y + 1, g[1]); Terrain._wput(m, x, y + 2, p[0]); Terrain._wput(m, x + 1, y + 2, p[0]))
-	Terrain._scatter(im, seed + 9, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
-		var pw := 4 + h % 4
+	Terrain._scatter(im, seed + 9, 16, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		var pw := 5 + h % 4
 		for i in pw:
 			Terrain._wput(m, x + i, y, p[0])
 			Terrain._wput(m, x + i, y + 1, w[3] if i == 1 else (w[2] if i < pw - 1 else w[1]))
@@ -2891,9 +2891,9 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 				c.set_pixel(x, y, fc)
 	_hl_dust(c, sd, gy - 3, cx + 2.0, 3)
 	# drift heaped against the windward foot
-	Px.ellipse(c, cx + mw * 0.15, gy + 0.5, mw * 0.75, 2.6, SNOW[2])
-	Px.ellipse(c, cx + mw * 0.05, gy - 0.4, mw * 0.6, 1.8, SNOW[3])
-	Px.rect(c, int(cx - mw * 0.4), gy - 1, 4, 1, SNOW[4])
+	Px.ellipse(c, cx - mw * 0.3, gy + 0.6, mw * 0.42, 1.9, SNOW[2])
+	Px.ellipse(c, cx - mw * 0.36, gy + 0.1, mw * 0.3, 1.2, SNOW[3])
+	Px.rect(c, int(cx - mw * 0.55), gy - 1, 3, 1, SNOW[4])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), 1)
 	t["sh"] = [mw * 1.05, mw * 0.32, mw * 0.45, 1.0]
 	return t
@@ -3370,19 +3370,20 @@ static func _highlands_panel() -> Dictionary:
 	Hub.blob(m, 4.5, 32.0, 2.2, 1.4, "p", 7409, 0.3, ".h")
 	for c in [[4.0, 19.5, 1.6, 0.9], [28.5, 22.0, 1.5, 1.0], [17.5, 27.6, 1.4, 0.8]]:
 		Hub.blob(m, c[0], c[1], c[2], c[3], "n", 7410, 0.3, ".")
-	# hand-laid 2x view (cols 12..19, rows 14..21): moor and a krummholz stand, a granite ledge on the
-	# scree, the tarn's west corner, meadow, the peat bog's edge
-	Hub.stamp(m, 11, 13, [
-		"hhhhh.ss~~",
-		"hhhhh..s~~",
-		"hhhh...rs~",
-		"hhhh...rrs",
-		"hhh.......",
-		"hh........",
-		"h.......pp",
-		"hh.....ppp",
-		"hhh...hhpp",
-		"hhhh.hhhhh",
+	# hand-laid 2x view (the page shows cols ~13.1..18.9, rows ~14.7..22.1 under the plaque): a krummholz
+	# stand on the moor top-left, the tarn's west arm top-right with a granite ledge below it, meadow in
+	# the middle, the peat bog's edge bottom-right
+	Hub.stamp(m, 12, 13, [
+		"hhhh.s~~",
+		"hhhh.s~~",
+		"hkkks~~~",
+		"hkkk.s~~",
+		"hhk...s~",
+		"hh...rrs",
+		"h....rr.",
+		"hh.....p",
+		"hhh..ppp",
+		"hhhhhhpp",
 	])
 	Hub.fill_rect(m, 9, 23, 12, 25, "F")
 	var o: Array = []
@@ -3397,16 +3398,17 @@ static func _highlands_panel() -> Dictionary:
 	Hub.scatter(m, "r", [w + "boulder1"], 0.15, 7415, o, false)
 	Hub.scatter(m, "p", [w + "heather1", w + "heather2"], 0.25, 7416, o, true)
 	Hub.scatter(m, "^", [w + "boulder0", w + "boulder1"], 0.04, 7417, o, false)
-	for t in [["krummholz0", 12.5, 15.6], ["krummholz2", 13.9, 14.9], ["krummholz1", 12.9, 17.6],
-			["heather0", 14.4, 16.9], ["heather2", 13.1, 19.2], ["heather1", 12.8, 21.4], ["heather0", 14.4, 22.3],
-			["heather2", 17.3, 21.9], ["heather1", 18.6, 22.2], ["juniper0", 15.4, 17.5], ["juniper1", 17.4, 14.6],
-			["flowers0", 15.2, 19.8], ["flowers1", 17.2, 18.6], ["flowers2", 14.2, 20.6], ["flowers0", 16.4, 21.2]]:
+	for t in [["krummholz0", 13.5, 16.8], ["krummholz2", 14.8, 16.5], ["krummholz1", 13.8, 18.0],
+			["heather0", 13.3, 19.5], ["heather2", 13.6, 21.1], ["heather1", 14.5, 22.0], ["heather0", 15.7, 22.3],
+			["heather1", 18.3, 21.5], ["heather2", 17.4, 22.2], ["juniper0", 16.1, 17.5], ["juniper1", 15.6, 20.5],
+			["flowers0", 16.3, 19.1], ["flowers1", 15.5, 18.5], ["flowers2", 16.9, 20.3], ["flowers0", 14.9, 21.1]]:
 		o.append(Hub.obj(w + t[0], t[1], t[2], int(t[1] * 10.0) % 2 == 0, true))
-	o.append(Hub.obj(w + "boulder0", 18.2, 17.3))
-	o.append(Hub.obj(w + "boulder1", 16.4, 14.2, true))
-	o.append(Hub.obj(w + "goat/idle", 18.5, 16.2, true))
-	o.append(Hub.obj(w + "goat/walk", 16.0, 19.6))
-	o.append(Hub.obj(w + "snow_leopard/walk", 13.6, 18.6))
+	o.append(Hub.obj(w + "boulder1", 16.6, 16.7, true))
+	o.append(Hub.obj(w + "boulder0", 17.1, 19.7))
+	# the goat stands on the ledge watching the leopard stalk in from the stand; a second goat grazes below
+	o.append(Hub.obj(w + "goat/idle", 17.9, 18.6, true))
+	o.append(Hub.obj(w + "snow_leopard/walk", 14.7, 19.9))
+	o.append(Hub.obj(w + "goat/walk", 16.9, 21.6))
 	# 1x view: iron on the outcrop under the ridge, coal low on the right, the potato plot, more goats, the
 	# leopard watching from a rock on the left
 	for i in 4:
