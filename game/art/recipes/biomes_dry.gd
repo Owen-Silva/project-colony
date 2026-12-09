@@ -856,15 +856,266 @@ const PALM_LEAF := P.LEAF   # the palm fronds' tones (= palette LEAF), owned her
 # New top-level names in a block start with DS_ / _ds_ (they share one file with the other biomes).
 
 # ----- [ds:grounds] --------------------------------------------------------------------------------------
-const DS_G_GROUND := []            # ground-channel ramp const names this block adds
-const DS_G_WATER := []             # water-channel ramp const names
-const DS_G_SHARED := []            # extra palette.gd colours / ramps this block draws with
-const DS_GROUND_VARIANTS := [{}]   # curated ground looks; [0] = {} = the approved look
-const DS_WATER_VARIANTS := [{}]    # curated water looks
-const DESERT_GROUNDS := {}         # {Biomes.Kind: [layer, priority, spread, wobble, edge Color]}; {} = not migrated
+const DS_OASIS := [Color("#5a3a3e"), Color("#7f5548"), Color("#a07152"), Color("#bf8f68")]    # damp sand under the palms
+const DS_VARNISH := [Color("#3a2832"), Color("#5a3b3b"), Color("#7e5546"), Color("#a5765a")]  # varnished gibber stones
+const DS_SALT := [Color("#b4a09c"), Color("#e2d5c8"), Color("#f4ece0")]                       # salt crust, never pure white
+const DS_WATER := [Color("#1c4a62"), Color("#22708a"), Color("#2c94a4"), Color("#52bcb8"), Color("#a6e4d8")]  # spring turquoise
 
-static func _ds_build_grounds(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+const DS_G_GROUND := ["DS_OASIS", "DS_VARNISH", "DS_SALT"]   # ground-channel ramp const names this block adds
+const DS_G_WATER := ["DS_WATER"]                             # water-channel ramp const names
+const DS_G_SHARED := []            # extra palette.gd colours / ramps this block draws with (P.GRASS is shared already)
+# Curated ground looks; [0] = {} = the approved look. Each swaps every ground ramp together (SANDSTONE also
+# colours boulders, deposits and the cliff; DUNE the haze).
+const DS_GROUND_VARIANTS := [
+	{},
+	{"_name": "white gypsum",
+		"DUNE": [Color("#8a7a78"), Color("#b5a89c"), Color("#d2c8b8"), Color("#e8e0d0"), Color("#f7f2e6")],
+		"DUNE_LEE": Color("#c4b8a8"),
+		"HARDPAN": [Color("#7a6a6a"), Color("#a3958c"), Color("#c6b9aa"), Color("#e0d6c6")],
+		"SANDSTONE": [Color("#3a2c3a"), Color("#5e4a52"), Color("#85706e"), Color("#ab968a"), Color("#cdbaa8")],
+		"DS_OASIS": [Color("#5a4a4c"), Color("#7e6c64"), Color("#9e8c7c"), Color("#bcab98")],
+		"DS_VARNISH": [Color("#382a32"), Color("#574140"), Color("#7a5e54"), Color("#9c8070")],
+		"DS_SALT": [Color("#a8a0a0"), Color("#ddd8d0"), Color("#f0ece4")]},
+	{"_name": "red erg",
+		"DUNE": [Color("#7c3c40"), Color("#ab5c4a"), Color("#cc7a56"), Color("#e2a070"), Color("#f2c898")],
+		"DUNE_LEE": Color("#bc6a50"),
+		"HARDPAN": [Color("#7a5050"), Color("#a8786a"), Color("#cfa48a"), Color("#ead0b0")],
+		"SANDSTONE": [Color("#3a1e32"), Color("#622c3c"), Color("#92403e"), Color("#b8664e"), Color("#dc8a60")],
+		"DS_OASIS": [Color("#56343a"), Color("#7a4c46"), Color("#9c6650"), Color("#ba8462")],
+		"DS_VARNISH": [Color("#36222e"), Color("#562f34"), Color("#7a4840"), Color("#9e6450")],
+		"DS_SALT": [Color("#b49896"), Color("#e0d0c4"), Color("#f2e8dc")]},
+	{"_name": "noon glare",
+		"DUNE": [Color("#9a6a60"), Color("#c98e6a"), Color("#e2b282"), Color("#f2d29c"), Color("#fbebc4")],
+		"DUNE_LEE": Color("#d6a078"),
+		"HARDPAN": [Color("#8c6e6a"), Color("#b89a88"), Color("#d8c0a4"), Color("#f0e0c4")],
+		"SANDSTONE": [Color("#4c3040"), Color("#7c4a4e"), Color("#a8665a"), Color("#cc8c6c"), Color("#e8b488")],
+		"DS_OASIS": [Color("#684846"), Color("#8e6654"), Color("#ae845e"), Color("#c8a074")],
+		"DS_VARNISH": [Color("#463238"), Color("#684a46"), Color("#8c6a56"), Color("#b08a6c")],
+		"DS_SALT": [Color("#bcaaa4"), Color("#e8dccc"), Color("#f6f0e4")]},
+]
+const DS_WATER_VARIANTS := [        # curated water looks
+	{},
+	{"_name": "deep spring",
+		"DS_WATER": [Color("#1a3c58"), Color("#205a80"), Color("#2c7a9f"), Color("#50a0b6"), Color("#a2d6dc")]},
+	{"_name": "jade pool",
+		"DS_WATER": [Color("#1d4a52"), Color("#2a6e6c"), Color("#3c907e"), Color("#68b49a"), Color("#b0dcc6")]},
+	{"_name": "milky blue",
+		"DS_WATER": [Color("#2c5068"), Color("#3d7590"), Color("#5a9cb0"), Color("#88c2c8"), Color("#c6e6e0")]},
+]
+# {Biomes.Kind: [layer, priority, spread, wobble, edge Color]}. The edge is the ground's darkest tone, except
+# the mesa, which keeps the approved panel's (and the game mountain's) ink outline.
+const DESERT_GROUNDS := {
+	0: ["desert_dune", 3.0, 5.0, 4.0, DUNE[0]],            # OPEN
+	1: ["desert_oasis", 6.0, 6.0, 5.0, DS_OASIS[0]],       # FOREST
+	2: ["desert_reg", 2.5, 3.0, 2.0, DS_VARNISH[0]],       # ROCK: the dune sand drifts over the pavement
+	3: ["desert_coast", 1.0, 4.0, 3.0, HARDPAN[0]],        # SHORE
+	4: ["desert_water", 0.0, 0.0, 0.0, DS_WATER[0]],       # WATER
+	5: ["desert_mesa", 9.0, 4.0, 2.0, P.INK],              # HIGH
+}
+
+static func _ds_build_grounds(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "desert_oasis", _ds_oasis(seed + 2000))
+	_g(s, m, "desert_reg", _ds_reg(seed + 2010))
+	_g(s, m, "desert_coast", _ds_coast(seed + 2020))
+	_g(s, m, "desert_water", _ds_water(seed + 2030))
+
+## Oasis floor: dark damp sand under sparse turf. Short grass lies flat in drifting patches (dithered at
+## their edge) under lit-top clumps as terrain.gd's grass, the odd taller blade; lone clumps, wet seeps and
+## dry grains between them.
+static func _ds_oasis(seed: int) -> Image:
+	var o := DS_OASIS
+	var g := P.GRASS
+	var im := Terrain._base(seed, [o[1], o[2], o[2], o[3]], [0.22, 0.6, 0.9], 10.0)
+	var turf := PackedFloat32Array()
+	turf.resize(N * N)
+	for y in N:
+		for x in N:
+			var t := Px.noise(x, y, seed + 3, 16.0, N) * 0.75 + Px.noise(x, y, seed + 4, 8.0, N) * 0.25
+			turf[y * N + x] = t
+			if t > 0.62 or (t > 0.56 and Px.bayer(x, y) < (t - 0.56) / 0.06):
+				im.set_pixel(x, y, g[1] if Px.noise(x, y, seed + 5, 6.0, N) < 0.55 else g[2])
+	# wet seeps: dark hollows in the bare sand
+	Terrain._scatter(im, seed + 6, 8, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
+		if turf[posmod(y, N) * N + posmod(x, N)] > 0.5:
+			return
+		Terrain._wput(m, x, y, o[0]); Terrain._wput(m, x + 1, y, o[0])
+		Terrain._wput(m, x + (h % 2) * 3 - 1, y, o[1]); Terrain._wput(m, x, y - 1, o[1]))
+	# grass clumps: packed in the patches, lone ones between
+	Terrain._scatter(im, seed + 7, 4, 0.9, func(m: Image, x: int, y: int, h: int) -> void:
+		if turf[posmod(y, N) * N + posmod(x, N)] < 0.48 and h % 9 != 0:
+			return
+		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[3])
+		Terrain._wput(m, x - 1, y + 1, g[1]); Terrain._wput(m, x, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[1]))
+	# taller blades in the patches
+	Terrain._scatter(im, seed + 8, 10, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if turf[posmod(y, N) * N + posmod(x, N)] < 0.52:
+			return
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x + 2, y + 1, g[3])
+		Terrain._wput(m, x + 1, y + 2, g[0]); Terrain._wput(m, x, y + 2, g[1]))
+	# dry grains on the bare sand
+	Terrain._scatter(im, seed + 9, 7, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		if turf[posmod(y, N) * N + posmod(x, N)] < 0.45:
+			Terrain._wput(m, x, y, o[3] if h % 3 else o[0]))
+	return im
+
+## Reg: a desert pavement of packed angular gibber stones (a tileable Voronoi, one stone per cell, each an
+## octagon turned and stretched its own way, 1 px apart), dark with varnish: lit top-left facet, dark lower
+## edge, the odd glint. A pale sandy matrix seats them with a shadow below; bare drifts and grit between.
+static func _ds_reg(seed: int) -> Image:
+	var v := DS_VARNISH
+	var hp := HARDPAN
+	var n := 9
+	var cs := float(N) / n
+	var im := Terrain._base(seed, [hp[2], hp[2], hp[3]], [0.5, 0.82], 8.0)
+	var pts: Array[Vector2] = []
+	var rad: Array[float] = []
+	var ang: Array[float] = []
+	var sx: Array[float] = []
+	for j in n:
+		for i in n:
+			pts.append(Vector2((i + 0.5 + (Px.rand01(i, j, seed + 1) - 0.5) * 0.7) * cs,
+				(j + 0.5 + (Px.rand01(i, j, seed + 2) - 0.5) * 0.7) * cs))
+			var bare := Px.noise(i * cs, j * cs, seed + 3, 24.0, N) < 0.3 or Px.rand01(i, j, seed + 4) < 0.1
+			rad.append(0.0 if bare else 2.3 + Px.rand01(i, j, seed + 5) * 1.5)
+			ang.append(Px.rand01(i, j, seed + 6) * PI)
+			sx.append(0.8 + Px.rand01(i, j, seed + 7) * 0.45)
+	var id := PackedInt32Array()
+	id.resize(N * N)
+	for y in N:
+		for x in N:
+			var ci := floori(x / cs)
+			var cj := floori(y / cs)
+			var d1 := 1e9
+			var d2 := 1e9
+			var best := 0
+			var bd := Vector2.ZERO
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var ii := ci + di
+					var jj := cj + dj
+					var wi := posmod(ii, n)
+					var wj := posmod(jj, n)
+					var p: Vector2 = pts[wj * n + wi] + Vector2((ii - wi) / n * N, (jj - wj) / n * N)
+					var dv := Vector2(x + 0.5, y + 0.5) - p
+					var d := dv.length()
+					if d < d1:
+						d2 = d1
+						d1 = d
+						best = wj * n + wi
+						bd = dv
+					elif d < d2:
+						d2 = d
+			var q := bd.rotated(ang[best])
+			q.x *= sx[best]
+			var oct := maxf(maxf(absf(q.x), absf(q.y)), (absf(q.x) + absf(q.y)) * 0.75)
+			id[y * N + x] = best if oct < rad[best] and d2 - d1 > 1.1 else -1
+	for y in N:
+		for x in N:
+			var k := id[y * N + x]
+			if k < 0:
+				if id[posmod(y - 1, N) * N + x] >= 0 or id[posmod(y - 1, N) * N + posmod(x - 1, N)] >= 0:
+					im.set_pixel(x, y, hp[1])
+				continue
+			var dark := Px.rand01(k, 0, seed + 8) < 0.6          # most stones carry a thick varnish
+			var c: Color = v[1] if dark else v[2]
+			if id[posmod(y + 1, N) * N + x] != k or id[y * N + posmod(x + 1, N)] != k:
+				c = v[0]
+			elif id[posmod(y - 1, N) * N + x] != k or id[y * N + posmod(x - 1, N)] != k:
+				c = v[3] if not dark or Px.rand01(x, y, seed + 9) < 0.2 else v[2]
+			im.set_pixel(x, y, c)
+	# grit: lone pebbles with a shadow, between the stones
+	Terrain._scatter(im, seed + 1, 5, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		for dy in range(-1, 3):
+			if id[posmod(y + dy, N) * N + posmod(x, N)] >= 0:
+				return
+		Terrain._wput(m, x, y, v[2] if h % 3 else v[1]); Terrain._wput(m, x, y + 1, hp[1]))
+	return im
+
+## Salt shore: pale sand crusted with salt. Crust plates (a tileable Voronoi, whole cells in drifting
+## patches) split by thin shaded cracks with a lit, upturned lip below each, a shaded lower rim where a plate
+## ends on sand; salt grains and a few damp grains on the bare sand.
+static func _ds_coast(seed: int) -> Image:
+	var sl := DS_SALT
+	var hp := HARDPAN
+	var n := 6
+	var cs := float(N) / n
+	var im := Terrain._base(seed, [hp[2], hp[3], hp[3]], [0.36, 0.8], 10.0)
+	var pts: Array[Vector2] = []
+	var crust: Array[bool] = []
+	for j in n:
+		for i in n:
+			pts.append(Vector2((i + 0.5 + (Px.rand01(i, j, seed + 1) - 0.5) * 0.8) * cs,
+				(j + 0.5 + (Px.rand01(i, j, seed + 2) - 0.5) * 0.8) * cs))
+			crust.append(Px.noise(i * cs, j * cs, seed + 3, 32.0, N) > 0.42 or Px.rand01(i, j, seed + 4) < 0.15)
+	var st := PackedByteArray()                      # 0 sand, 1 plate, 2 crack
+	st.resize(N * N)
+	for y in N:
+		for x in N:
+			var ci := floori(x / cs)
+			var cj := floori(y / cs)
+			var d1 := 1e9
+			var d2 := 1e9
+			var b1 := 0
+			var b2 := 0
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var ii := ci + di
+					var jj := cj + dj
+					var wi := posmod(ii, n)
+					var wj := posmod(jj, n)
+					var p: Vector2 = pts[wj * n + wi] + Vector2((ii - wi) / n * N, (jj - wj) / n * N)
+					var d := p.distance_to(Vector2(x + 0.5, y + 0.5))
+					if d < d1:
+						d2 = d1
+						b2 = b1
+						d1 = d
+						b1 = wj * n + wi
+					elif d < d2:
+						d2 = d
+						b2 = wj * n + wi
+			if not crust[b1]:
+				continue
+			st[y * N + x] = 2 if d2 - d1 < 0.9 and crust[b2] and Px.noise(x, y, seed + 5, 7.0, N) > 0.3 else 1
+	for y in N:
+		for x in N:
+			var k := st[y * N + x]
+			if k == 0:
+				continue
+			if k == 2:
+				im.set_pixel(x, y, sl[0])
+				continue
+			var up := st[posmod(y - 1, N) * N + x]
+			var dn := st[posmod(y + 1, N) * N + x]
+			var c: Color = sl[1]
+			if dn == 0:
+				c = sl[0]
+			elif up != 1 and Px.rand01(x, y, seed + 6) < 0.7:
+				c = sl[2]
+			elif Px.noise(x, y, seed + 7, 8.0, N) > 0.62 and Px.bayer(x, y) < 0.5:
+				c = sl[2]
+			im.set_pixel(x, y, c)
+	# salt grains and damp grains on the bare sand
+	Terrain._scatter(im, seed + 8, 5, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		if st[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, sl[1] if h % 3 else sl[2]))
+	Terrain._scatter(im, seed + 9, 11, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		if st[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, hp[1] if h % 4 else hp[0]))
+	return im
+
+## Spring water: terrain.gd's water (mottled body, short lit ripples over a shaded trough) in clear
+## turquoise, plus a few sun glints.
+static func _ds_water(seed: int) -> Image:
+	var w := DS_WATER
+	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	Terrain._scatter(im, seed, 10, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 4
+		for i in ln:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[1]))
+	Terrain._scatter(im, seed + 1, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3]))
+	return im
 # ----- [ds:end grounds] ----------------------------------------------------------------------------------
 
 # ----- [ds:flora] ----------------------------------------------------------------------------------------
@@ -1369,8 +1620,10 @@ static func _desert() -> Dictionary:
 	var g := {
 		".": ["desert_dune", 3.0, 5.0, 4.0, DUNE[0]],
 		"p": ["desert_pan", 2.0, 3.0, 2.0, HARDPAN[0]],
-		"g": ["grass", 6.0, 6.0, 5.0, P.GRASS[0]],
-		"~": ["water", 0.0, 0.0, 0.0, P.WATER[0]],
+		"r": ["desert_reg", 2.5, 3.0, 2.0, DS_VARNISH[0]],
+		"o": ["desert_oasis", 6.0, 6.0, 5.0, DS_OASIS[0]],
+		"c": ["desert_coast", 1.0, 4.0, 3.0, HARDPAN[0]],
+		"~": ["desert_water", 0.0, 0.0, 0.0, DS_WATER[0]],
 		"M": ["desert_mesa", 9.0, 4.0, 2.0, P.INK],
 	}
 	var m := Hub.grid(".")
@@ -1393,17 +1646,30 @@ static func _desert() -> Dictionary:
 	# hardpan flats
 	for bp in [[18.5, 18.2, 1.6, 0.9], [4.0, 18.0, 2.5, 1.6], [22.0, 24.0, 2.6, 1.6], [12.0, 31.0, 3.0, 1.8], [29.0, 32.0, 2.0, 1.5]]:
 		Hub.blob(m, bp[0], bp[1], bp[2], bp[3], "p", 70 + int(bp[0]), 0.35, ".")
-	# the oasis (in the 2x view) and a smaller one off to the south-west
-	Hub.blob(m, 13.6, 21.3, 4.1, 2.9, "g", 64, 0.3, ".p")
+	# gibber plains (reg) along the mesa foot: one under the copper outcrop in the 2x view, two off-view
+	for rp in [[12.6, 16.6, 2.6, 1.2], [24.5, 16.8, 4.0, 1.9], [3.5, 14.8, 3.2, 1.6]]:
+		Hub.blob(m, rp[0], rp[1], rp[2], rp[3], "r", 90 + int(rp[0]), 0.35, ".")
+	# the oasis (in the 2x view) and a smaller one off to the south-west: spring water in a salt shore,
+	# the damp oasis floor around it (it reaches the water under palm/0 and where the camel grazes)
+	Hub.blob(m, 13.6, 21.3, 4.1, 2.9, "o", 64, 0.3, ".p")
 	Hub.stamp(m, 11, 19, [          # hand-laid pool: stepped outline inside the 2x view, palms on its rim
-		"ggggggg",
-		"gg~~~gg",
-		"g~~~~~g",
-		"g~~~~gg",
-		"gg~~gg",
+		"ooccooo",
+		"oc~~~co",
+		"c~~~~~o",
+		"c~~~~co",
+		"oc~~co",
+		"  cc",
 	])
-	Hub.blob(m, 5.5, 31.0, 2.6, 2.0, "g", 66, 0.3, ".p")
+	Hub.blob(m, 5.5, 31.0, 3.3, 2.5, "o", 66, 0.3, ".p")
 	Hub.blob(m, 5.5, 31.0, 1.4, 1.0, "~", 67, 0.2)
+	for y in range(26, Hub.MAP_H):
+		for x in 12:
+			if Hub.at(m, x, y) != "o":
+				continue
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if Hub.at(m, x + d.x, y + d.y) == "~":
+					Hub.put(m, x, y, "c")
+					break
 	var o: Array = []
 	# --- hand-laid 2x view ---
 	o.append(Hub.obj("bio/desert/palm/0", 15.15, 19.75, false, true))
@@ -1419,22 +1685,22 @@ static func _desert() -> Dictionary:
 	# --- the rest of the map ---
 	Hub.scatter(m, ".", ["bio/desert/cactus/0", "bio/desert/cactus/1", "bio/desert/cactus/2"], 0.05, 81, o)
 	Hub.scatter(m, "p", ["bio/desert/deposit/copper/0"], 0.12, 82, o)
-	Hub.scatter(m, "g", ["bio/desert/palm/0", "bio/desert/palm/1"], 0.45, 83, o, true, TREE_SKIP)
+	Hub.scatter(m, "o", ["bio/desert/palm/0", "bio/desert/palm/1"], 0.45, 83, o, true, TREE_SKIP)
 	Hub.scatter(m, ".", ["bio/desert/scorpion/idle"], 0.008, 84, o)
 	for cm in [[24.0, 31.5, false], [25.6, 32.3, true], [8.0, 30.5, true], [27.5, 22.5, false]]:
 		o.append(Hub.obj("bio/desert/camel/" + ("idle" if cm[2] else "graze"), cm[0], cm[1], cm[2]))
 		o.append(Hub.obj("shadow/l", cm[0], cm[1]))
-	# green tufts on the oasis grass (the game's own tufts)
+	# green tufts on the oasis floor (the game's own tufts)
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
-			if m[y][x] != "g":
+			if m[y][x] != "o":
 				continue
 			var h := Px.hash3(x, y, 98)
 			if Px.rand01(x, y, 8) < 0.35:
 				o.append(["tuft/%d" % (h % 4), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
 	return {"id": "desert", "title": "Desert", "tag": "start planet", "grounds": g, "water": "~", "mountain": "M",
-		"cliff": "desert_cliff", "cliff_top": SANDSTONE[4], "nomirror": ["desert_cliff", "cliff", "farmland"],
-		"map": Hub.rows(m), "objects": o}
+		"shallow": DS_WATER[3], "cliff": "desert_cliff", "cliff_top": SANDSTONE[4],
+		"nomirror": ["desert_cliff", "cliff", "farmland"], "map": Hub.rows(m), "objects": o}
 
 # #####################################################################################################
 # END DESERT
