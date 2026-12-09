@@ -158,6 +158,49 @@ func test_citizens_adopt_packed_home_splits(t) -> void:
 			housed += int(cd.adults) + int(cd.children) + int(cd.elders)
 	t.check(housed == 12, "still every bed in use before anyone goes homeless: %d housed" % housed)
 
+## Lane cit-adopt2: a person with no bed joins a lone adult (one more makes a couple, and only couples have children),
+## then the lived-in home with the most free beds, not the lowest-id home's spare bed (adopt proof Chill s3: two people
+## with no bed took the two shelters' spare beds while a settler lived alone in a 6-bed house: 15 people vs 16).
+func test_citizens_adopt_bedless_make_couples(t) -> void:
+	var old = _old_town()
+	var homes: Array = []
+	for b in old.colony.buildings:
+		if b.done and DC.is_home(String(b.kind)):
+			homes.append(b)
+	homes.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	t.check(homes.size() == 3 and String(homes[2].kind) == "house", "two shelters and a house: %d homes" % homes.size())
+	if homes.size() != 3:
+		return
+	var ids: Array = []
+	for a in old.colony.agents:
+		ids.append(int(a.id))
+	ids.sort()
+	var sleeps := {}                 # a night save: two pairs in the shelters, one settler alone in the house, 7 bedless
+	sleeps[ids[0]] = int(homes[0].id)
+	sleeps[ids[1]] = int(homes[0].id)
+	sleeps[ids[2]] = int(homes[1].id)
+	sleeps[ids[3]] = int(homes[1].id)
+	sleeps[ids[4]] = int(homes[2].id)
+	for a in old.colony.agents:
+		a.sh = int(sleeps.get(int(a.id), 0))
+	var s = _load(_as_old_save(old))
+	var cit = s.colony.cit
+	t.check(cit != null, "adopted")
+	if cit == null:
+		return
+	var lone: int = cit.household_of(ids[4])
+	t.check(int(cit.card(lone).home) == int(homes[2].id), "the lone settler keeps the house")
+	t.check(cit.household_of(ids[5]) == lone, "the first person with no bed joins the lone settler (a couple), not a shelter's spare bed")
+	t.check(cit.household_of(ids[6]) == lone, "the next goes to the most free beds (house 4 free vs shelters 2)")
+	t.check(cit.household_of(ids[0]) == cit.household_of(ids[1]) and cit.household_of(ids[2]) == cit.household_of(ids[3])
+		and cit.household_of(ids[0]) != cit.household_of(ids[2]), "the shelter pairs stay as they slept")
+	var housed := 0
+	for hid in cit.household_ids():
+		var cd: Dictionary = cit.card(hid)
+		if int(cd.home) > 0:
+			housed += int(cd.adults) + int(cd.children) + int(cd.elders)
+	t.check(housed == 12, "every bed but the spare ones in use: %d housed" % housed)
+
 func test_citizens_adopt_off_marker_stays_off(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
