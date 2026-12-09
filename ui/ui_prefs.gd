@@ -8,6 +8,7 @@ const VERSION := 1
 var path := PATH
 var home_design := ""     # "" = HomeLoader.default_design()
 var minimap := true
+var citizens := true      # lane cit-bal: new worlds land with self-running citizens (/citizens on|off sets it)
 
 func load_cfg() -> void:
 	var cf := ConfigFile.new()
@@ -15,6 +16,7 @@ func load_cfg() -> void:
 		return
 	home_design = str(cf.get_value("home", "design", ""))
 	minimap = bool(cf.get_value("hud", "minimap", true))
+	citizens = bool(cf.get_value("game", "citizens_new_worlds", true))
 
 func save_cfg() -> void:
 	var cf := ConfigFile.new()
@@ -22,4 +24,5 @@ func save_cfg() -> void:
 	cf.set_value("meta", "version", VERSION)
 	cf.set_value("home", "design", home_design)
 	cf.set_value("hud", "minimap", minimap)
+	cf.set_value("game", "citizens_new_worlds", citizens)
 	cf.save(path)

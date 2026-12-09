@@ -70,6 +70,100 @@ func attach(saved: Dictionary = {}) -> void:
 	for a in c.agents:
 		_fields(a)
 
+## Lane cit-bal: the save key of a world without citizens (it chose off, or an Empty sandbox), so that a load can
+## tell it from an OLD save (no key at all), which becomes a citizens world (Owen's answer B).
+const OFF_SAVE := {"off": 1}
+## Old saves become citizens worlds at load (answer B). Off = they load as before (tools / A-B runs only).
+static var adopt_old_saves := true
+
+## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
+## save: adopted (below), unless it is a sandbox world (those keep the old colony, as an Empty sandbox does) or
+## already chartered (the economy runs its people; the citizens' charter handover is plan phase 4, not built).
+static func on_load(p_sim, saved) -> void:
+	if typeof(saved) == TYPE_DICTIONARY:
+		if not saved.has("off"):
+			new().pre(p_sim).attach(saved)
+	elif adopt_old_saves and not bool(p_sim.colony.sandbox) and not (p_sim.colony.econ != null and p_sim.colony.econ.chartered()):
+		new().pre(p_sim).adopt()
+
+## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
+## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save), then
+## people with no bed yet in ascending id, up to its beds. Everyone left over: each adult or elder their own household;
+## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
+## a public building now joins the works crew and keeps the job (crew places = them + DC.ADOPT_CREW_SPARE for the
+## open public sites). The whole stockpile is public; laws are the defaults (Balanced). Crew pay runs on the first
+## step (gov.pay_day 0), so the crew's families eat their own from the start.
+func adopt() -> void:
+	attach()
+	landed = true
+	crate_store = 0
+	eat_id = 0
+	var ags: Array = c.agents.duplicate()
+	ags.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	var homes: Array = []
+	for b in c.buildings:
+		if b.done and DC.is_home(String(b.kind)):
+			homes.append(b)
+	homes.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	var taken := {}
+	var groups: Array = []
+	var home_ids := PackedInt32Array()
+	for pass_sh in [true, false]:
+		for hi in homes.size():
+			var b: Dictionary = homes[hi]
+			var beds: int = int(Defs.bdef(b.kind).get("beds", 0))
+			if pass_sh:
+				groups.append([])
+				home_ids.append(int(b.id))
+			var g: Array = groups[hi]
+			for a in ags:
+				if g.size() >= beds:
+					break
+				if taken.has(int(a.id)) or (pass_sh and int(a.sh) != int(b.id)):
+					continue
+				g.append(int(a.id))
+				taken[int(a.id)] = true
+	var gi := 0
+	while gi < groups.size():            # an empty home stays public
+		if groups[gi].is_empty():
+			groups.remove_at(gi)
+			home_ids.remove_at(gi)
+		else:
+			gi += 1
+	var first_single := -1
+	for a in ags:
+		if taken.has(int(a.id)) or int(a.get("ls", Families.ADULT)) == Families.CHILD:
+			continue
+		if first_single < 0:
+			first_single = groups.size()
+		groups.append([int(a.id)])
+		home_ids.append(0)
+		taken[int(a.id)] = true
+	for a in ags:
+		if taken.has(int(a.id)):
+			continue
+		var to := first_single
+		if to < 0:
+			to = 0
+			for k in groups.size():
+				if groups[k].size() < groups[to].size():
+					to = k
+		if to >= groups.size():
+			groups.append([])
+			home_ids.append(0)
+		groups[to].append(int(a.id))
+	var crew := PackedInt32Array()
+	for a in ags:
+		if int(a.b) == 0 or int(a.get("ls", Families.ADULT)) == Families.CHILD:
+			continue
+		var wb = c.building(int(a.b))
+		if wb != null and wb.done and int(wb.get("own", 0)) == 0:
+			crew.append(int(a.id))
+	var stock := PackedInt64Array()
+	for r in Defs.RES_COUNT:
+		stock.append(int(c.stock[r]))
+	cit.adopt(int(c.tick), groups, home_ids, crew, mini(DC.CREW_SLOTS_MAX, crew.size() + DC.ADOPT_CREW_SPARE), stock)
+
 func to_save() -> Dictionary:
 	var d: Dictionary = cit.to_save()
 	d["host"] = {"landed": landed, "crate": crate_store, "eat": eat_id}

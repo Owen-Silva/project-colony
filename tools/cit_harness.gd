@@ -3,11 +3,13 @@ extends SceneTree
 ## for new worlds). The real Sim with citizens on, default laws (Balanced), NO player input at all: the landing party
 ## of the difficulty (DefsCit.party) runs --minutes game minutes (default 60) on each seed x difficulty.
 ##   godot --headless --path . -s tools/cit_harness.gd -- [--seeds=1-10] [--diffs=0,1,2] [--minutes=60] [--cit=1]
+##         [--trace=N]   (a "CITT" timeline row every N game minutes: people, food, jobs, food buildings, plans)
 ## --diffs: 0 = Easy (Peaceful), 1 = Normal (Chill), 2 = Hard. --cit=0 runs the old world (citizens off; perf baseline).
 ## One "CITH ..." line per run (key=value). tools/cit_harness_verdict.py reads them and prints the HARNESS VERDICT.
 ## Rules (judged by the verdict script, not here):
-##   R1 Easy/Normal: zero starvation deaths (the colony has no starvation death: hunger only slows work, so the line
-##      also carries every death by cause, missed meals `miss` and the most people hungry at once `hmax`);
+##   R1 Easy/Normal: zero starvation deaths. The colony has no starvation death (hunger only slows work), so R1 is
+##      judged on the honest stand-in: zero missed meals (`miss`: a person's turn to eat came and no food was theirs or
+##      the public's to give). The line also carries every death by cause and the most people hungry at once `hmax`;
 ##   R2 every landing family has its own finished home by minute 20 (`housed`: the minute the last one moved in);
 ##   R3 Easy/Normal: population at the end above the landing party (`pop` > `party`);
 ##   R4 Hard: keeps at least half its people (2 * `pop` >= `party`).
@@ -21,7 +23,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const TICKS_MIN := Defs.TICK_RATE * 60
 const SAMPLE := 30                   # people / hunger / homes sampled every second of game time
 
-var opt := {"seeds": "1-10", "diffs": "0,1,2", "minutes": 60, "cit": 1}
+var opt := {"seeds": "1-10", "diffs": "0,1,2", "minutes": 60, "cit": 1, "trace": 0}
 
 func _init() -> void:
 	for arg in OS.get_cmdline_user_args():
@@ -85,6 +87,8 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 		if s.tick % SAMPLE != 0:
 			continue
 		var c = s.colony
+		if int(opt.trace) > 0 and s.tick % (int(opt.trace) * TICKS_MIN) == 0:
+			print(_trace(s, seed, diff))
 		pop_min = mini(pop_min, c.agents.size())
 		var hn := 0
 		for a in c.agents:
@@ -131,6 +135,8 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 	var wait_max := 0                # later families: longest wait for a home, minutes (still waiting: to the end)
 	var wait_open := 0
 	for hid in fam_wait:
+		if c.cit == null or not c.cit.hh.is_alive(hid):
+			continue                 # merged into another family (pairing) or gone: not a family waiting
 		var w: Array = fam_wait[hid]
 		var stop: int = int(w[1]) if int(w[1]) >= 0 else end
 		if int(w[1]) < 0:
@@ -175,6 +181,45 @@ func _run(seed: int, diff: int, minutes: int, cit: bool) -> Dictionary:
 		r["us_" + String(w[0])] = "%d/%d/%d" % [sum / n, part[mini(part.size() - 1, part.size() * 99 / 100)] if part.size() > 0 else 0,
 			part[-1] if part.size() > 0 else 0]
 	return r
+
+## One timeline row: minute, people, hungry, food (public / families), jobs [idle work gather build crew], finished
+## family food buildings + their workers, homes, open plans by state.
+static func _trace(s, seed: int, diff: int) -> String:
+	var c = s.colony
+	var hungry := 0
+	for a in c.agents:
+		if int(a.get("hun", 0)) > 0:
+			hungry += 1
+	if c.cit == null:
+		return "CITT d%d s%d m%d pop=%d hungry=%d" % [diff, seed, s.tick / TICKS_MIN, c.agents.size(), hungry]
+	var jobs := [0, 0, 0, 0, 0]
+	var plans := {}
+	var claims := 0
+	for hid in c.cit.household_ids():
+		var cd: Dictionary = c.cit.card(hid)
+		for k in 5:
+			jobs[k] += int(cd.job_counts[k])
+		var ps := "%s:%s" % [cd.plan.kind, cd.plan.state]
+		if String(cd.plan.kind) != "":
+			plans[ps] = int(plans.get(ps, 0)) + 1
+		for r in Defs.FOOD_EAT_ORDER:
+			claims += c.cit.hh.claim(hid, r)
+	var pubf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pubf += c.cit.public_stock(r)
+	var ff := 0
+	var fw := 0
+	var homes := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) > 0:
+			if b.kind == "farm" or b.kind == "forager":
+				ff += 1
+				fw += int(b.workers)
+			elif DC.is_home(b.kind):
+				homes += 1
+	return "CITT d%d s%d m%d pop=%d hungry=%d food_pub=%d food_fam=%d jobs=%s food_bld=%d/%dw homes=%d crew=%d plans=%s" % [
+		diff, seed, s.tick / TICKS_MIN, c.agents.size(), hungry, pubf, claims, str(jobs).replace(" ", ""), ff, fw, homes,
+		c.cit.crew_ids().size(), str(plans).replace(" ", "")]
 
 static func _line(r: Dictionary) -> String:
 	var parts: Array = ["CITH"]

@@ -1212,7 +1212,7 @@ func to_dict() -> Dictionary:
 		"families": families.to_save() if families != null else null,   # lane families (optional key)
 		"trade": trade.to_save() if trade != null else null,   # lane trade (optional key; absent = nothing met yet)
 	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {}) \
-		.merged({"citizens": colony.cit_host.to_save()} if colony.cit_host != null else {})   # stage 5, citizens: optional keys
+		.merged({"citizens": colony.cit_host.to_save() if colony.cit_host != null else CitHost.OFF_SAVE})   # stage 5, citizens (off = marker; lane cit-bal)
 
 func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
@@ -1289,5 +1289,4 @@ func from_dict(d: Dictionary) -> void:
 	colony.civs = civs
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
-	if typeof(d.get("citizens")) == TYPE_DICTIONARY:   # citizens (lane cit1): optional key, absent = off
-		CitHost.new().pre(self).attach(d["citizens"])
+	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)

@@ -110,6 +110,9 @@ const LEVY_MAX := 5000
 const LEVY_UNPOPULAR := 3000        # approval falls above a 30 % levy
 const CREW_PAY_DEFAULT := 5         # meals a day per crew member (paid at sunrise from the public stock)
 const CREW_SLOTS_MAX := 50
+## Lane cit-bal: an old save switching to citizens (host_colony.adopt) posts this many crew places beyond the people
+## already working public buildings, so the open public sites of the old town still get builders.
+const ADOPT_CREW_SPARE := 2
 ## Lane cit-crew: what a family asks, in meals a day, before a member gives up rest or by-hand work for the crew, at
 ## full comfort (tiers food, shelter, warmth all met); scaled down as those fall short. A comfortable family needs
 ## more pay; a short one less. A posted meal of pay counts at least at its base value (BASE_VP[FOOD]).

@@ -2,7 +2,8 @@
 """CIT-BAL harness verdict: reads the CITH lines of tools/cit_harness.gd (files given, or stdin) and prints one
 summary line per run, then the HARNESS VERDICT line (runs passing every rule that applies / runs, and the worst run
 per rule). Exit 0 only when every run passes. Rules (plan self-running-citizens.md section 5):
-  R1 Easy/Normal: zero starvation deaths      R2 every landing family has its own home by minute 20
+  R1 Easy/Normal: zero starvation deaths, judged as zero missed meals (nothing in the colony dies of hunger)
+  R2 every landing family has its own home by minute 20
   R3 Easy/Normal: population above the party  R4 Hard: keeps at least half its people
 """
 import sys
@@ -52,9 +53,12 @@ def main():
         label = "%s s%d" % (DIFF.get(diff, diff), seed)
         fails = []
         if diff in (0, 1):
+            # The colony has no starvation death (hunger slows work only), so R1 is judged on the honest stand-in:
+            # zero missed meals (and zero deaths by starvation, should a cause ever say so).
             st = deaths(d, True)
-            keep("R1", st * 1000 + int(d["miss"]), label, "%d starvation deaths (%d missed meals, %d hungry at once)" % (st, int(d["miss"]), int(d["hmax"])))
-            if st > 0:
+            miss = int(d["miss"])
+            keep("R1", st * 100000 + miss, label, "%d starvation deaths, %d missed meals, %d hungry at once" % (st, miss, int(d["hmax"])))
+            if st > 0 or miss > 0:
                 fails.append("R1")
             keep("R3", party - pop, label, "pop %d vs party %d" % (pop, party))
             if pop <= party:

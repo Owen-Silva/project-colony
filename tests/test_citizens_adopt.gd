@@ -1,0 +1,163 @@
+extends RefCounted
+## Lane cit-bal: old saves become citizens worlds at load (Owen's answer B; plan section 6 "Old saves";
+## sim/citizens/host_colony.gd adopt + citizens.gd adopt). An old save = a save with no "citizens" key, which is
+## exactly what main wrote for every world (the flag-off game is byte-identical to main: tools/cloud_cit_ab.sh).
+## Worlds saved with citizens off now carry the off marker and load as they were. Sandbox and chartered worlds keep
+## the old colony. The long proof on real mid-game towns (the balance player's, Chill + Hard) is tools/cit_adopt_proof.gd.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Charter = preload("res://sim/charter.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+
+const SEED := 5
+const OLD_FIXTURE := "res://tests/fixtures/charter_pre_save_3fd5885.json"   # a save written by main 3fd5885
+
+## An old-colony town (citizens off): 12 people, two shelters, a house, a farm (2 workers), a woodcutter (1 worker)
+## and a storage site still open, 20 game seconds in. Returns the Sim.
+static func _old_town():
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	s.step()
+	var c = s.colony
+	c.add_colonists(12 - c.agents.size())
+	for kind in ["shelter", "shelter", "house", "farm", "woodcutter"]:
+		var p: Vector2i = Sandbox._spot(s, kind, c.home)
+		var id: int = c.place_checked(kind, p.x, p.y)
+		c.debug_complete(id)
+		if kind == "farm":
+			c.set_workers(id, 2)
+		elif kind == "woodcutter":
+			c.set_workers(id, 1)
+	var ps: Vector2i = Sandbox._spot(s, "storage", c.home)
+	c.place_checked("storage", ps.x, ps.y)
+	for _i in 600:
+		s.step()
+	return s
+
+## Save as main would have (no "citizens" key) and load it into a fresh Sim.
+static func _as_old_save(s) -> Dictionary:
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	d.erase("citizens")
+	return d
+
+static func _load(d: Dictionary):
+	var s2 = Sim.new()
+	s2.from_dict(d.duplicate(true))
+	return s2
+
+func test_citizens_adopt_old_town(t) -> void:
+	var old = _old_town()
+	t.check(old.colony.cit == null, "the old town runs without citizens")
+	var d := _as_old_save(old)
+	var s = _load(d)
+	var c = s.colony
+	var cit = c.cit
+	t.check(cit != null and c.cit_host != null and c.cit_host.landed, "old save adopted: citizens on and landed")
+	if cit == null:
+		return
+	t.check(c.agents.size() == old.colony.agents.size(), "nobody added or lost: %d" % c.agents.size())
+	var seen := {}
+	var in_homes := 0
+	for hid in cit.household_ids():
+		var cd: Dictionary = cit.card(hid)
+		var home := int(cd.home)
+		var n: int = int(cd.adults) + int(cd.children) + int(cd.elders)
+		if home > 0:
+			var b = c.building(home)
+			t.check(b != null and b.done and DC.is_home(b.kind) and int(b.get("own", 0)) == hid, "family %d owns its home %d" % [hid, home])
+			t.check(n <= int(Defs.bdef(b.kind).beds), "family %d fits its home: %d people" % [hid, n])
+			in_homes += n
+		for aid in cit.hh.members[hid]:
+			t.check(not seen.has(aid), "agent %d in one family only" % aid)
+			seen[aid] = true
+	t.check(seen.size() == c.agents.size(), "everyone in a family: %d of %d" % [seen.size(), c.agents.size()])
+	t.check(in_homes == 12, "all 12 beds (4 + 4 + 6 = 14) go to people: %d housed" % in_homes)
+	var crew: PackedInt32Array = cit.crew_ids()
+	var staffed := 0
+	for b in c.buildings:
+		if b.done and not DC.is_home(b.kind):
+			t.check(int(b.get("own", 0)) == 0, "%s stays public" % b.kind)
+			staffed += int(b.workers)
+	t.check(crew.size() == 3 and staffed == 3, "the 3 workers became the crew and kept their jobs: crew %d, staffed %d" % [crew.size(), staffed])
+	t.check(cit.gov.crew_slots == 3 + DC.ADOPT_CREW_SPARE, "crew places: %d" % cit.gov.crew_slots)
+	for a in c.agents:
+		if crew.has(int(a.id)):
+			t.check(int(a.gov) == 1 and int(a.b) != 0, "crew %d: gov and job kept" % int(a.id))
+	for k in DC.LAW_DEFAULTS:
+		t.check(cit.law(k) == DC.LAW_DEFAULTS[k], "law %s is the default (Balanced)" % k)
+	var pub_ok := true
+	for r in Defs.RES_COUNT:
+		pub_ok = pub_ok and cit.public_stock(r) == int(c.stock[r])
+	t.check(pub_ok, "the whole stockpile is public")
+	t.check(cit.check_ledger() == "", "ledger at load: %s" % cit.check_ledger())
+	var s2 = _load(d)
+	t.check(s.state_hash() == s2.state_hash(), "adopting is deterministic (same hash on two loads)")
+	var dead := 0
+	var missed := 0
+	var ledger := ""
+	for i in 3 * 60 * Defs.TICK_RATE:
+		var n0: int = c.agents.size()
+		s.step()
+		s2.step()
+		dead += maxi(0, n0 - c.agents.size())
+		if i % 300 == 0:
+			for a in c.agents:
+				missed += int(a.get("hun", 0))
+			if ledger == "":
+				ledger = cit.check_ledger()
+	t.check(s.state_hash() == s2.state_hash(), "same hash 3 game minutes after two loads")
+	t.check(dead == 0, "nobody died in the 3 minutes after the switch: %d" % dead)
+	t.check(missed == 0, "nobody hungry after the switch (sampled missed meals %d)" % missed)
+	t.check(ledger == "" and cit.check_ledger() == "", "ledger every 10 s and after 3 minutes: '%s' '%s'" % [ledger, cit.check_ledger()])
+	# The adopted world saves its citizens and loads as itself (no second adoption).
+	var d3: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(typeof(d3.get("citizens")) == TYPE_DICTIONARY and not d3["citizens"].has("off"), "adopted world saves its citizens")
+	var s3 = _load(d3)
+	t.check(s3.state_hash() == s.state_hash(), "adopted world round trip: same hash")
+
+func test_citizens_adopt_off_marker_stays_off(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	for _i in 60:
+		s.step()
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(typeof(d.get("citizens")) == TYPE_DICTIONARY and d["citizens"].has("off"), "a world without citizens saves the off marker: %s" % str(d.get("citizens")))
+	var s2 = _load(d)
+	t.check(s2.colony.cit == null and s2.colony.cit_host == null, "... and loads without citizens")
+	t.check(s2.state_hash() == s.state_hash(), "same hash after load")
+	HostColony.adopt_old_saves = false
+	var d2 := _as_old_save(s)
+	var s3 = _load(d2)
+	HostColony.adopt_old_saves = true
+	t.check(s3.colony.cit == null and s3.state_hash() == s.state_hash(), "adopt_old_saves off (tools): an old save loads as before")
+
+func test_citizens_adopt_main_fixture(t) -> void:
+	var text := FileAccess.get_file_as_string(OLD_FIXTURE)
+	var s = Sim.new()
+	var err: String = SaveSystem.from_json(text, s)
+	t.check(err == "", "main's save loads: '%s'" % err)
+	if err != "":
+		return
+	var c = s.colony
+	t.check(c.cit != null and c.cit.household_ids().size() == 5, "5 people, 5 families (no homes yet): %d" % (c.cit.household_ids().size() if c.cit != null else -1))
+	t.check(c.population() == 5 and c.cit.check_ledger() == "", "people kept, ledger holds")
+	for _i in 1800:
+		s.step()
+	t.check(c.population() >= 5 and c.cit.check_ledger() == "", "a game minute later: %d people, ledger '%s'" % [c.population(), c.cit.check_ledger()])
+
+func test_citizens_adopt_skips_sandbox_and_chartered(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	for _i in 60:
+		s.step()
+	t.check(s.colony.cit == null and Charter.chartered(s.colony), "the old sandbox town: chartered, no citizens")
+	var s2 = _load(_as_old_save(s))
+	t.check(s2.colony.cit == null, "an old sandbox / chartered save keeps the old colony")
+	t.check(s2.state_hash() == s.state_hash(), "same hash after load")
