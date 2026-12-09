@@ -24,6 +24,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Inventory = preload("res://ui/inventory.gd")   # its static icon() (the same building icons as the picker)
 const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missing / short colour on parchment
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
 const LOCK_TEXT := Color("#8c2438")  # "Research X first" (palette CLOTH_RED[1])
@@ -44,7 +45,8 @@ var _cost_text := {}                 # id -> its plain cost text
 var _locked := {}                    # id -> "Research X first"
 var _short := {}                     # id -> true: the colony stock can't pay its cost right now
 var _cost_raw := {}                  # id -> the catalog cost ({res_id: n} or per-resource Array)
-var _tips := {}                      # id -> the row's base tooltip
+var _tips := {}                      # id -> the row's base tooltip (name and cost)
+var _descs := {}                     # id -> its catalog "desc" (kinds that have one; shown through Charter.desc)
 var _tech_n := -1
 var _text_w := TEXT_W_MIN
 var _k := 0                          # ui scale the row boxes were styled for
@@ -170,8 +172,10 @@ func _make_row(e: Dictionary) -> Control:
 		tag.visible = false
 		v.add_child(tag)
 		_cit_tags[id] = tag
-	_tips[id] = "%s\n%s%s" % [String(e.get("name", id)), _cost_text[id], ("\n" + String(e.desc)) if e.has("desc") else ""]
-	r.tooltip_text = _tips[id]
+	_tips[id] = "%s\n%s" % [String(e.get("name", id)), _cost_text[id]]
+	if e.has("desc"):
+		_descs[id] = String(e.desc)
+	r.tooltip_text = _tip(id)
 	r.gui_input.connect(_on_row_input.bind(id))
 	rows[id] = r
 	return r
@@ -251,8 +255,12 @@ func _restate(id: String) -> void:
 	l.add_theme_color_override("font_color", LOCK_TEXT if lock != "" else (ColonyHud.WARN if short else COST_TEXT))
 	var r: Control = rows[id]
 	r.mouse_default_cursor_shape = Control.CURSOR_ARROW if lock != "" else Control.CURSOR_POINTING_HAND
-	r.tooltip_text = String(_tips[id]) + ("\nNot enough in stock yet: the site waits for its materials" if short else "") \
+	r.tooltip_text = _tip(id) + ("\nNot enough in stock yet: the site waits for its materials" if short else "") \
 		+ ("\n" + cit_tip(id) if _cit_on else "")
+
+## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
+func _tip(id: String) -> String:
+	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
 
 ## Citizens on in the refreshed sim?
 func cit_on() -> bool:

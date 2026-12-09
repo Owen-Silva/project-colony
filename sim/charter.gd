@@ -37,6 +37,15 @@ const CITIZENS_REASON := "Your families run their own goods, so a self-running c
 static func citizens_world(c) -> bool:
 	return c != null and c.get("cit") != null
 
+## lane th-text: the Town Hall's text in a citizens world, in place of Defs' "Sign the town charter here ..." (it can't
+## sign there: refusal). Every other kind, and the hall in any other world, keeps its Defs text.
+const CITIZENS_DESC := "The seat of the town. One per colony. " + CITIZENS_REASON
+
+## The description the player sees for `kind` (`base` = its Defs "desc"); `citizens` = a self-running citizens world
+## (citizens_world(c), UiApi.on(sim)). The build dock's and E's picker's tooltips show this.
+static func desc(kind: String, base: String, citizens: bool) -> String:
+	return CITIZENS_DESC if citizens and kind == KIND else base
+
 ## "" when an econ_charter command may go ahead now, else the reason the sim shows.
 static func refusal(c) -> String:
 	if chartered(c):

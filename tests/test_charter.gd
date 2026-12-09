@@ -15,6 +15,8 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const CharterPanel = preload("res://ui/charter_panel.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const Inventory = preload("res://ui/inventory.gd")
 
 const SEED := 4242
 const PRE_SAVE := "res://tests/fixtures/charter_pre_save_3fd5885.json"
@@ -143,6 +145,62 @@ func test_charter_refused_in_citizens_world(t) -> void:
 	cp2.free()
 	_send(s2, CE.charter(s2.tick))
 	t.check(Charter.chartered(s2.colony), "non-citizens world: chartered")
+
+const HALL_DESC := "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."
+
+## Lane th-text: a citizens world (setup as test_charter_refused_in_citizens_world) and the same seed without citizens.
+static func _worlds() -> Array:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	s.step()                       # the landing party arrives on the first step
+	var s2 = _sim()
+	s2.step()
+	return [s, s2]
+
+## Lane th-text: the Town Hall's text the player sees (Charter.desc) doesn't tell a self-running citizens world to sign
+## the charter (the sim refuses it there); a world without citizens keeps Defs' text exactly; other kinds never change.
+func test_charter_hall_text_by_world(t) -> void:
+	var w := _worlds()
+	var c = w[0].colony
+	var c2 = w[1].colony
+	t.check(Charter.citizens_world(c) and not Charter.citizens_world(c2), "one citizens world, one without")
+	var base := String(Defs.BUILDINGS_S3[Charter.KIND].desc)
+	t.check(base == HALL_DESC, "Defs text unchanged: '%s'" % base)
+	var txt := Charter.desc(Charter.KIND, base, Charter.citizens_world(c))
+	t.check(txt == Charter.CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_REASON), "citizens: the reason shown: '%s'" % txt)
+	t.check(not txt.contains("Sign") and not txt.contains("charter here") and not txt.contains("start money"),
+		"citizens: no invitation to sign: '%s'" % txt)
+	t.check(Charter.desc(Charter.KIND, base, Charter.citizens_world(c2)) == HALL_DESC, "non-citizens: unchanged")
+	var well := String(Defs.BUILDINGS_S3["well"].desc)
+	t.check(Charter.desc("well", well, true) == well, "citizens: another kind's text unchanged")
+
+## Lane th-text: the same through the UI: the build dock's row tooltip and E's picker's hover tooltip for the Town Hall.
+func scene_test_charter_hall_text_in_ui(t) -> void:
+	var w := _worlds()
+	var s = w[0]
+	var s2 = w[1]
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	var tip := String(dock.rows[Charter.KIND].tooltip_text)
+	t.check(tip.contains(Charter.CITIZENS_DESC) and not tip.contains(HALL_DESC), "citizens: dock tooltip: %s" % tip)
+	dock.refresh(s2)
+	tip = String(dock.rows[Charter.KIND].tooltip_text)
+	t.check(tip.contains(HALL_DESC) and not tip.contains(Charter.CITIZENS_REASON), "non-citizens: dock tooltip: %s" % tip)
+	t.root.remove_child(dock)
+	dock.free()
+	var inv = Inventory.new()
+	t.root.add_child(inv)
+	inv.open(s)
+	inv._hover(Charter.KIND, inv.tiles[Charter.KIND])
+	t.check(inv._tip_desc.text == Charter.CITIZENS_DESC, "citizens: picker tooltip: %s" % inv._tip_desc.text)
+	inv.refresh(s2)                # citizens off now: the open tooltip is redrawn
+	t.check(inv._tip_desc.text == HALL_DESC, "non-citizens: picker tooltip: %s" % inv._tip_desc.text)
+	inv.close()
+	t.root.remove_child(inv)
+	inv.free()
 
 ## The building panel's action, headless: the panel shows only for a finished hall; Sign -> confirm -> the command.
 func test_charter_panel_action(t) -> void:

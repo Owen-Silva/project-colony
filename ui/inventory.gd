@@ -26,6 +26,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
 
 const SLOTS := 9
 const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min width, long names widen it)
@@ -695,7 +696,7 @@ func _hover(id: String, t: Control) -> void:
 	_tip_cost.text += size_txt
 	_tip_cit.text = cit_tip(id)
 	_tip_cit.visible = _tip_cit.text != ""
-	_tip_desc.text = String(e.get("desc", ""))
+	_tip_desc.text = Charter.desc(id, String(e.get("desc", "")), _cit_on)   # lane th-text: no "sign" with citizens
 	_tip_desc.visible = _tip_desc.text != ""
 	tip.reset_size()
 	tip.visible = true
