@@ -623,7 +623,8 @@ const GAIT_HBOB := [0, 0, -1, 0, 0, -1]
 # ==================================================================================================
 # TUNDRA production (sub-lane tundra: edit only between this banner and the TAIGA banner, plus the
 # sample's tundra code above (_snow .. _antler, _tundra()) without changing any variant-0 pixel).
-# Also owns the shared potato crop (bio/taiga|tundra|highlands/potato/0..3) and POTATO_* ramps.
+# Also owns the shared potato crop (bio/taiga|tundra|highlands/potato/0..3), the shared iron / coal
+# deposits (bio/<all four>/iron|coal/0..3), POTATO_* ramps, _potato_fixed() and _deposit_fixed().
 # ==================================================================================================
 
 ## Shared potato crop ramps (fixed in every biome that grows it).
@@ -668,9 +669,9 @@ static func _tundra_ramps() -> Dictionary:
 	}
 
 # ==================================================================================================
-# TAIGA production (sub-lane taiga: edit only between this banner and the HIGHLANDS banner, plus
-# _taiga() in the PANELS section). Also owns the shared wolf rig (bio/taiga|tundra|steppe/wolf/walk
-# and /idle) and the WOLF_* ramps.
+# TAIGA production (sub-lane taiga: edit only between this banner and the HIGHLANDS banner; the panel
+# is _taiga_panel() in here). Also owns the shared wolf rig (bio/taiga|tundra|steppe/wolf/walk and
+# /idle), the WOLF_* ramps and _wolf_fixed().
 # ==================================================================================================
 
 ## Shared wolf coats (fixed in every biome that has the wolf): grey timber, white arctic, tawny steppe.
@@ -693,14 +694,18 @@ static func _wolf_fixed(coat: Array) -> Array:
 static func _taiga_grounds() -> Dictionary:
 	return {}
 
+## The taiga panel (id "taiga"; see _tundra() and biomes_wet.gd's panels). {} = skipped.
+static func _taiga_panel() -> Dictionary:
+	return {}
+
 static func _taiga_ramps() -> Dictionary:
 	return {"fixed": _wolf_fixed(WOLF_GREY) + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [], "ground": [], "water": []}
 
 # ==================================================================================================
-# HIGHLANDS production (sub-lane highlands: edit only between this banner and the STEPPE banner, plus
-# _highlands() in the PANELS section). Predator key: "snow_leopard" (BIO-LIFE's highlands key is
-# "stalker", today's predator; the lead flags the rename).
+# HIGHLANDS production (sub-lane highlands: edit only between this banner and the STEPPE banner; the
+# panel is _highlands_panel() in here). Predator: "snow_leopard" (biome_defs' highlands PREDATOR is the
+# generic "stalker"; tests map stalker -> snow_leopard).
 # ==================================================================================================
 
 static func _build_highlands(s, seed: int) -> void:
@@ -709,13 +714,17 @@ static func _build_highlands(s, seed: int) -> void:
 static func _highlands_grounds() -> Dictionary:
 	return {}
 
+## The highlands panel (id "highlands"). {} = skipped.
+static func _highlands_panel() -> Dictionary:
+	return {}
+
 static func _highlands_ramps() -> Dictionary:
 	return {"fixed": _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [], "ground": [], "water": []}
 
 # ==================================================================================================
-# STEPPE production (sub-lane steppe: edit only between this banner and the PANELS banner, plus
-# _steppe() in the PANELS section)
+# STEPPE production (sub-lane steppe: edit only between this banner and the PANELS banner; the panel
+# is _steppe_panel() in here)
 # ==================================================================================================
 
 static func _build_steppe(s, seed: int) -> void:
@@ -724,22 +733,26 @@ static func _build_steppe(s, seed: int) -> void:
 static func _steppe_grounds() -> Dictionary:
 	return {}
 
+## The steppe panel (id "steppe"). {} = skipped.
+static func _steppe_panel() -> Dictionary:
+	return {}
+
 static func _steppe_ramps() -> Dictionary:
 	return {"fixed": _wolf_fixed(WOLF_TAWNY) + _deposit_fixed() + SAMPLE_FIXED, "foliage": [], "ground": [],
 		"water": []}
 
 # ==================================================================================================
-# PANELS (one function per biome lane; _tundra() is the sample's, above). An empty {} panel is skipped.
+# PANELS (lead-owned dispatch; each lane builds its panel in its own region as _<biome>_panel()).
 # ==================================================================================================
 
 ## TAIGA panel (taiga lane).
 static func _taiga() -> Dictionary:
-	return {}
+	return _taiga_panel()
 
 ## HIGHLANDS panel (highlands lane).
 static func _highlands() -> Dictionary:
-	return {}
+	return _highlands_panel()
 
 ## STEPPE panel (steppe lane).
 static func _steppe() -> Dictionary:
-	return {}
+	return _steppe_panel()
