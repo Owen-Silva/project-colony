@@ -356,41 +356,129 @@ func test_sandbox_citizens_flag_off_unchanged(t) -> void:
 	t.check(s.colony.cit == null and s.colony.econ != null and s.colony.econ.chartered(), "flag off: no citizens, chartered")
 	for b in s.colony.buildings:
 		t.check(int(b.get("own", 0)) == 0, "flag off: %s has no owner" % b.kind)
-	# Empty start with citizens on: still the old colony (detached before the landing), as on main.
-	var e = _cit_town(SEED, Sandbox.START_EMPTY)
+	# Empty start with citizens off: the old colony, as on main.
+	var e = Sim.new(); e.new_game(SEED)
+	Sandbox.setup_new(e, Sandbox.START_EMPTY)
 	_run(e, 2)
-	t.check(e.colony.cit == null and e.colony.agents.size() == Defs.START_COLONISTS, "empty sandbox: old colony (%d people)" % e.colony.agents.size())
+	t.check(e.colony.cit == null and e.colony.cit_host == null and e.colony.agents.size() == Defs.START_COLONISTS, "flag off, empty sandbox: old colony (%d people)" % e.colony.agents.size())
 
+## Lane sbx-cit: an Empty sandbox with citizens on lands the way a citizens Survival world does (the landing party as
+## households on the first step), not the old colony.
+func test_sandbox_citizens_empty_lands_households(t) -> void:
+	var e = _cit_town(SEED, Sandbox.START_EMPTY)
+	var c = e.colony
+	t.check(c.cit != null and c.cit_host != null and not c.cit_host.landed and c.agents.is_empty(), "before the first step: citizens on, nobody landed yet (%d people)" % c.agents.size())
+	_run(e, 2)
+	t.check(c.cit != null and c.cit_host != null and c.cit_host.landed, "empty sandbox: citizens kept and landed")
+	t.check(c.sandbox and c.instant_build, "still a sandbox world")
+	# The same landing party as a citizens Survival world on the same seed and difficulty.
+	Sim.citizens_new_worlds = true
+	var v = Sim.new(); v.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	v.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
+	_run(v, 2)
+	var p: Dictionary = DC.party(Defs.Difficulty.CHILL)
+	var hids: PackedInt32Array = c.cit.household_ids()
+	t.check(c.agents.size() == int(p["people"]) and c.agents.size() == v.colony.agents.size(), "landing party: %d people (survival %d, party %d)" % [c.agents.size(), v.colony.agents.size(), int(p["people"])])
+	t.check(hids.size() > 0 and hids.size() == v.colony.cit.household_ids().size(), "households: %d (survival %d)" % [hids.size(), v.colony.cit.household_ids().size()])
+	for a in c.agents:
+		t.check(int(a.get("hh", 0)) > 0 and hids.has(int(a.hh)), "#%d belongs to a family" % a.id)
+	t.check(c.cit_host.crate_store == v.colony.cit_host.crate_store, "the party's crate (%d)" % c.cit_host.crate_store)
+	t.check(c.cit.check_ledger() == "", "ledger after the landing: %s" % c.cit.check_ledger())
+	t.check(c.stock[Defs.Res.LOGS] >= Sandbox.STOCK and c.cit.public_stock(Defs.Res.LOGS) >= Sandbox.STOCK, "sandbox stock is public (%d)" % c.cit.public_stock(Defs.Res.LOGS))
+	# Two game minutes: the ledger holds and nobody dies; deterministic; a save keeps the families.
+	var bad := ""
+	for i in 2 * 60 * Defs.TICK_RATE:
+		e.step()
+		if bad == "" and i % Defs.TICK_RATE == 0 and c.cit.check_ledger() != "":
+			bad = "tick %d: %s" % [e.tick, c.cit.check_ledger()]
+	t.check(bad == "", "ledger holds for 2 game minutes: %s" % bad)
+	t.check(int(c.cit.stats().get("deaths", 0)) == 0, "nobody dies: %s" % c.cit.stats())
+	var f = _cit_town(SEED, Sandbox.START_EMPTY)
+	_run(f, 2 + 2 * 60 * Defs.TICK_RATE)
+	t.check(f.state_hash() == e.state_hash(), "same seed, same empty citizens sandbox")
+	var w = Sim.new(); w.from_dict(JSON.parse_string(JSON.stringify(e.to_dict())))
+	t.check(w.colony.cit != null and w.colony.sandbox and w.colony.cit.household_ids().size() == hids.size(), "save / load keeps the families")
+	_run(w, 60)
+	_run(e, 60)
+	t.check(w.state_hash() == e.state_hash(), "loaded world runs on identically")
+
+## Lane sbx-cit: /gift puts goods into the families' private stocks (split evenly, remainder to the lowest ids);
+## /give stays the public stockpile. Sandbox citizens worlds only.
 func test_sandbox_gift(t) -> void:
 	var s = _cit_town(SEED)
 	var c = s.colony
 	var r: Dictionary = Console.parse("/gift coal 250", s.tick, s.seed)
 	t.check(r.cmd != null and r.cmd.type == "cheat" and r.cmd.name == "gift" and r.cmd.args == ["coal", 250], "/gift parses to a cheat: %s" % r)
+	t.check(String(r.reply).contains("families"), "console reply names the families: %s" % r.reply)
+	var hids: PackedInt32Array = c.cit.household_ids()
+	var own0: Array = []
+	for h in hids:
+		own0.append(c.cit.held(h, Defs.Res.COAL))
 	var pub0: int = c.cit.public_stock(Defs.Res.COAL)
 	var st0: int = c.stock[Defs.Res.COAL]
 	s.enqueue(r.cmd); s.step()
-	t.check(c.cit.public_stock(Defs.Res.COAL) >= pub0 + 250 - 5 and c.stock[Defs.Res.COAL] >= st0 + 250 - 5, "public coal %d -> %d, stock %d -> %d" % [pub0, c.cit.public_stock(Defs.Res.COAL), st0, c.stock[Defs.Res.COAL]])
-	t.check(_last_event(s).begins_with("Gave the public stockpile 250"), "reply: %s" % _last_event(s))
+	var each: int = 250 / hids.size()
+	var extra: int = 250 % hids.size()
+	var sum := 0
+	for i in hids.size():
+		var d: int = c.cit.held(hids[i], Defs.Res.COAL) - int(own0[i])
+		sum += d
+		t.check(d == each + (1 if i < extra else 0), "household %d got %d coal (want %d)" % [hids[i], d, each + (1 if i < extra else 0)])
+	t.check(sum == 250, "families got all 250 coal (%d)" % sum)
+	t.check(c.cit.public_stock(Defs.Res.COAL) == pub0, "public coal unchanged: %d -> %d" % [pub0, c.cit.public_stock(Defs.Res.COAL)])
+	t.check(c.stock[Defs.Res.COAL] == st0 + 250, "stock %d -> %d" % [st0, c.stock[Defs.Res.COAL]])
+	t.check(_last_event(s).begins_with("Gave %d families 250" % hids.size()), "reply: %s" % _last_event(s))
 	t.check(c.cit.check_ledger() == "", "ledger after /gift: %s" % c.cit.check_ledger())
-	var n0: int = c.stock[Defs.Res.FOOD]
+	# /give still fills the public stockpile, not the families.
+	var fam_parts := 0
+	for h in hids:
+		fam_parts += c.cit.held(h, Defs.Res.PARTS)
+	var pub_parts: int = c.cit.public_stock(Defs.Res.PARTS)
+	_cheat(s, "give", ["parts", 40])
+	var fam_parts1 := 0
+	for h in hids:
+		fam_parts1 += c.cit.held(h, Defs.Res.PARTS)
+	t.check(fam_parts1 == fam_parts and c.cit.public_stock(Defs.Res.PARTS) >= pub_parts + 40, "/give: public %d -> %d, families %d -> %d" % [pub_parts, c.cit.public_stock(Defs.Res.PARTS), fam_parts, fam_parts1])
 	r = Console.parse("/gift food", s.tick, s.seed)
 	t.check(r.cmd != null and r.cmd.args == ["food", Sandbox.GIFT_DEFAULT], "/gift food defaults to %d" % Sandbox.GIFT_DEFAULT)
 	for bad in ["/gift", "/gift gold", "/gift food 0", "/gift food 100000", "/gift food x", "/gift food 5 6"]:
 		t.check(Console.parse(bad, 0, 0).error, "%s is refused by the console" % bad)
+	t.check(Console.help_text().contains("/gift <resource> [1-99999] (families' own stocks") and Console.help_text().contains("/give <resource> <1-9999> (public stockpile)"), "help says where each goes")
 	# The sim refuses bad args too (a command that skipped the console).
 	_cheat(s, "gift", ["gold", 5])
 	t.check(_last_event(s).begins_with("Usage: /gift"), "sim: unknown resource = usage (%s)" % _last_event(s))
+	# Empty citizens sandbox: refused before the landing (no families yet), works after it.
+	var e = _cit_town(SEED, Sandbox.START_EMPTY)
+	e.enqueue(Commands.cheat(e.tick, "gift", ["coal", 10]))
+	e.step()
+	t.check(_last_event(e).contains("no families yet"), "before the landing: %s" % _last_event(e))
+	_cheat(e, "gift", ["coal", 10])
+	var got_e := 0
+	for h in e.colony.cit.household_ids():
+		got_e += e.colony.cit.held(h, Defs.Res.COAL)
+	t.check(got_e == 10 and e.colony.cit.check_ledger() == "", "empty citizens sandbox: families got %d coal" % got_e)
 	# Survival world: refused, nothing given.
 	var v = Sim.new(); v.new_game(SEED)
 	_run(v, 2)
 	var logs0: int = v.colony.stock[Defs.Res.LOGS]
 	_cheat(v, "gift", ["logs", 50])
 	t.check(v.colony.stock[Defs.Res.LOGS] <= logs0 and _last_event(v).contains("sandbox command"), "survival: /gift refused (%s)" % _last_event(v))
-	# Flag-off sandbox: works on the plain stock.
+	# Citizens survival world: refused too (sandbox only).
+	Sim.citizens_new_worlds = true
+	var cs = Sim.new(); cs.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	_run(cs, 2)
+	var coal_cs: int = cs.colony.stock[Defs.Res.COAL]
+	_cheat(cs, "gift", ["coal", 50])
+	t.check(cs.colony.stock[Defs.Res.COAL] <= coal_cs and _last_event(cs).contains("sandbox command"), "citizens survival: /gift refused (%s)" % _last_event(cs))
+	# Flag-off sandbox: refused with a clear message (no families), nothing given.
 	var w = Sim.new(); w.new_game(SEED)
 	Sandbox.setup_new(w, Sandbox.START_EMPTY)
+	_run(w, 2)
+	var parts0: int = w.colony.stock[Defs.Res.PARTS]
 	_cheat(w, "gift", ["parts", 40])
-	t.check(w.colony.stock[Defs.Res.PARTS] >= Sandbox.STOCK + 40 - 5, "flag-off sandbox: /gift adds (%d)" % w.colony.stock[Defs.Res.PARTS])
+	t.check(w.colony.stock[Defs.Res.PARTS] == parts0 and _last_event(w).contains("citizens worlds") and _last_event(w).contains("/give"), "flag-off sandbox: /gift refused (%s)" % _last_event(w))
 
 func test_sandbox_law(t) -> void:
 	var s = _cit_town(SEED)

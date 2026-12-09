@@ -98,7 +98,7 @@ func warm_landing() -> void:
 	for r in COMMONS_KIND:
 		c._gather_reach(String(COMMONS_KIND[r]), c.home.x, c.home.y, COMMONS_RADIUS)
 
-## Lane cit-bal: the save key of a world without citizens (it chose off, or an Empty sandbox), so that a load can
+## Lane cit-bal: the save key of a world without citizens (it chose off), so that a load can
 ## tell it from an OLD save (no key at all), which becomes a citizens world (Owen's answer B).
 const OFF_SAVE := {"off": 1}
 ## Old saves become citizens worlds at load (answer B). Default OFF, mirroring Sim.citizens_new_worlds: headless
@@ -106,7 +106,7 @@ const OFF_SAVE := {"off": 1}
 static var adopt_old_saves := false
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
-## save: adopted (below), unless it is a sandbox world (those keep the old colony, as an Empty sandbox does) or
+## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
 ## already chartered (the economy runs its people; the citizens' charter handover is plan phase 4, not built).
 static func on_load(p_sim, saved) -> void:
 	if typeof(saved) == TYPE_DICTIONARY:
@@ -221,9 +221,7 @@ func canonical() -> Array:
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
 func step(tick: int) -> void:
 	if not landed:
-		if c.sandbox:
-			_detach()                      # sandbox worlds keep the old colony until CIT-SBX (phase 2)
-			return
+		# Lane sbx-cit: an Empty sandbox lands the party as households too (the Developed town landed at creation).
 		var l0 := int(prof_clock.call()) if prof_on else 0
 		_land()
 		if prof_on:
@@ -320,16 +318,6 @@ func _staff_step(tick: int) -> void:
 		if int(pick.workers) == before:
 			return
 		free -= 1
-
-## Citizens off again before the landing (a sandbox world): the old landing party and stock, as colony.land gives.
-func _detach() -> void:
-	c.cit = null
-	c.cit_host = null
-	if c.agents.is_empty():
-		for r in Defs.RES_COUNT:
-			c.stock[r] = Defs.START_STOCK[r]
-		c.add_colonists(Defs.START_COLONISTS)
-		c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
 
 # --- Landing ----------------------------------------------------------------------------------------------------
 
