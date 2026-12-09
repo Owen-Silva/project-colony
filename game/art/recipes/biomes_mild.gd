@@ -1177,6 +1177,22 @@ static func _build_autumn(s, seed: int) -> void:
 		_add(s, "bio/autumn/birch/%d" % v, _au_birch(r, v, seed + 414 + v))
 		r.seed = seed + 416 + v
 		_add(s, "bio/autumn/fir/%d" % v, _au_fir(r, v, seed + 416 + v))
+	# small sprites
+	_add(s, "bio/autumn/mushroom", _au_mushroom(seed + 420))
+	_add(s, "bio/autumn/hazel", _au_hazel(seed + 421))
+	_add(s, "bio/autumn/log", _au_log(seed + 422))
+	_add(s, "bio/autumn/stump", _au_stump(seed + 423))
+	for v in 2:
+		_add(s, "bio/autumn/rock/%d" % v, _au_boulder(v, seed + 424 + v))
+		_shadow(s, "bio/autumn/rock/%d" % v, 10.0 + v * 3.0, 4.0, 3.0, 0.0)
+		var tr: Array = [AU_HEATH[4], AU_HEATH[3], AU_HEATH[2], AU_HEATH[1]] if v == 0 else [AU_GRASS[4], AU_GRASS[3], AU_GRASS[2], AU_GRASS[1]]
+		var tf := _tuft(v, tr)
+		s.add("bio/autumn/tuft/%d" % v, tf["img"], tf["origin"])
+	# crop and deposits (4 stages each)
+	for st in 4:
+		_add(s, "bio/autumn/pumpkin/%d" % st, _au_crop(st, seed + 430))
+		s.add("bio/autumn/coal/%d" % st, _au_deposit(st, seed + 440, AU_COAL), Vector2i(16, 16))
+		s.add("bio/autumn/iron/%d" % st, _au_deposit(st, seed + 450, AU_IRON), Vector2i(16, 16))
 
 # --- autumn grounds (64x64, tileable: every write wraps) ------------------------------------------
 
@@ -1246,8 +1262,8 @@ static func _au_meadow(sd: int) -> Image:
 static func _au_litter(sd: int) -> Image:
 	var s := AU_LITTER
 	var im := Terrain._base(sd, [s[0], s[1], s[1], s[2]], [0.25, 0.5, 0.82], 8.0)
-	_au_leaves(im, sd + 5, 7, 0.9, [AU_LITTER], 2, s[0])
-	_au_leaves(im, sd + 6, 9, 0.75, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[0])
+	_au_leaves(im, sd + 5, 8, 0.7, [AU_LITTER], 2, s[0])
+	_au_leaves(im, sd + 6, 11, 0.6, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[0])
 	Terrain._scatter(im, sd + 9, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
 		var dir := 1 if h % 2 == 0 else -1
 		for i in 5 + h % 4:
@@ -1315,13 +1331,13 @@ static func _au_shore(sd: int) -> Image:
 			Terrain._wput(m, x, y, b[4])
 		else:
 			Terrain._wput(m, x, y, b[1]))
-	_au_leaves(im, sd + 9, 16, 0.35, [AU_LITTER], 1, b[1])
+	_au_leaves(im, sd + 9, 16, 0.35, [AU_OAK, AU_LITTER, AU_MAPLE], 2, b[1])
 	return im
 
 ## Slate brook water: calm deep tones, long soft wave dashes (the shader adds glints), a few floating leaves.
 static func _au_water(sd: int) -> Image:
 	var w := AU_WATER
-	var im := Terrain._base(sd, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	var im := Terrain._base(sd, [w[1], w[2], w[2], w[2]], [0.14, 0.55, 0.9], 12.0)
 	Terrain._scatter(im, sd + 3, 10, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
 		var ln := 4 + h % 4
 		for i in ln:
@@ -1450,6 +1466,303 @@ static func _au_fir(r: RandomNumberGenerator, v: int, sd: int) -> Dictionary:
 	var t := Plants._finish(c, Vector2i(int(cx), gy), SWAY)
 	t["sh"] = [hw * 0.95, hw * 0.4, hw * 0.3, 1.0]
 	return t
+
+# --- autumn small sprites ---------------------------------------------------------------------------
+
+## One toadstool: white stem (lit left) with a gill shadow under the cap, a red dome cap lit top-left,
+## dark underside lip, pale spots.
+static func _au_cap(c: Image, cx: float, rim: float, rx: float, ry: float, base: int, sd: int) -> void:
+	var sw := maxf(1.0, rx * 0.35)
+	for y in range(int(rim), base + 1):
+		for x in range(floori(cx - sw), ceili(cx + sw)):
+			var u := (x + 0.5 - cx) / sw
+			Px.put(c, x, y, AU_STEM[2] if u < -0.3 else (AU_STEM[1] if u < 0.5 else AU_STEM[0]))
+	for x in range(floori(cx - sw), ceili(cx + sw)):
+		Px.put(c, x, int(rim) + 1, AU_STEM[0])
+	var l := Px.LIGHT.normalized()
+	for y in range(floori(rim - ry) - 1, ceili(rim) + 1):
+		for x in range(floori(cx - rx) - 1, ceili(cx + rx) + 1):
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - rim) / ry
+			if nx * nx + ny * ny > 1.0 or y + 0.5 > rim + 1.0:
+				continue
+			if y + 0.5 > rim:
+				Px.put(c, x, y, AU_CAP[0] if absf(nx) < 0.7 else AU_CAP[1])
+				continue
+			var n := Vector3(nx, ny, sqrt(maxf(1.0 - nx * nx - ny * ny, 0.0)) + 0.3).normalized()
+			var t := clampf((n.dot(l) + 0.2) / 1.2, 0.0, 0.999) * 3.0 + 1.0
+			Px.put(c, x, y, AU_CAP[clampi(int(t), 1, 3)])
+	for i in int(rx * 0.8) + 1:
+		var sx := int(cx + (Px.rand01(i, 1, sd) - 0.5) * rx * 1.2)
+		var sy := int(rim - ry * (0.3 + Px.rand01(i, 2, sd) * 0.45))
+		Px.put(c, sx, sy, AU_STEM[2])
+		if rx > 4.0 and i == 0:
+			Px.put(c, sx + 1, sy, AU_STEM[1])
+
+## Toadstool cluster: three fly-agarics, back to front, an ink seam between them.
+static func _au_mushroom(sd: int) -> Dictionary:
+	var c := Px.img(28, 26)
+	var k := 0
+	for m: Array in [[10.0, 10.0, 4.5, 3.5, 19], [17.5, 13.0, 3.5, 2.8, 20], [13.5, 16.0, 2.5, 2.0, 21]]:
+		var L := Px.img(28, 26)
+		_au_cap(L, m[0], m[1], m[2], m[3], m[4], sd + k)
+		Chars._layer_on(c, L)
+		k += 1
+	var t := Plants._finish(c, Vector2i(14, 20))
+	t["sh"] = [7.0, 2.0, 1.0, 0.0]
+	return t
+
+## Hazel: a round shrub of lobed clumps (green turning gold, lit top-left) hung with clusters of nuts.
+static func _au_hazel(sd: int) -> Dictionary:
+	var c := Px.img(44, 36)
+	var ramp := [AU_VINE[0], AU_VINE[1], AU_VINE[2], AU_BIRCH[3], AU_BIRCH[4]]
+	var cl := [[22.0, 15.0, 9.5, 0.6], [13.0, 20.0, 7.5, 0.1], [31.0, 20.5, 7.5, -0.2], [22.0, 23.5, 8.0, -0.8]]
+	for i in cl.size():
+		var k: Array = cl[i]
+		Plants._clump(c, k[0], k[1], k[2] + 1.0, k[2] * 0.85 + 1.0, ramp, 0.0, sd + i, ramp[1])
+		Plants._clump(c, k[0], k[1], k[2], k[2] * 0.85, ramp, k[3], sd + i)
+	for i in 6:
+		var nx := 10 + Px.hash3(i, sd, 1) % 24
+		var ny := 14 + Px.hash3(i, sd, 2) % 12
+		for j in 1 + i % 2:
+			var x := nx + j * 2
+			var y := ny + j
+			if c.get_pixel(x, y).a < 0.5 or c.get_pixel(x + 1, y + 1).a < 0.5:
+				continue
+			c.set_pixel(x, y, AU_NUT[2])
+			c.set_pixel(x + 1, y, AU_NUT[1])
+			c.set_pixel(x, y + 1, AU_NUT[1])
+			c.set_pixel(x + 1, y + 1, AU_NUT[0])
+			c.set_pixel(x, y - 1, AU_VINE[3])
+	var t := Plants._finish(c, Vector2i(22, 31), SWAY)
+	t["sh"] = [13.0, 4.0, 3.0, 1.0]
+	return t
+
+## Fallen log: a bark cylinder lying left-right (lit top, grooves along the grain), the sawn end facing the
+## light in heartwood rings, a moss cushion and two leaves on top.
+static func _au_log(sd: int) -> Dictionary:
+	var c := Px.img(48, 24)
+	var x0 := 9
+	var x1 := 39
+	var cy := 13.0
+	var ry := 5.5
+	for y in range(floori(cy - ry), ceili(cy + ry)):
+		var ny := (y + 0.5 - cy) / ry
+		if absf(ny) > 1.0:
+			continue
+		for x in range(x0, x1 + int(sqrt(1.0 - ny * ny) * 2.5) + 1):
+			var i := 3 if ny < -0.45 else (2 if ny < 0.25 else 1)
+			if ny > 0.7:
+				i = 0
+			if absf(ny) < 0.8 and Px.rand01(x >> 2, y, sd) < 0.3:
+				i -= 1
+			Px.put(c, x, y, P.BARK[clampi(i, 0, 3)])
+	var erx := 3.0
+	for y in range(floori(cy - ry), ceili(cy + ry)):
+		for x in range(x0 - 4, x0 + 4):
+			var nx := (x + 0.5 - x0) / erx
+			var ny := (y + 0.5 - cy) / ry
+			var d := sqrt(nx * nx + ny * ny)
+			if d > 1.0:
+				continue
+			var col: Color = AU_HEART[3] if int(d * 4.0) % 2 == 0 else AU_HEART[2]
+			if d > 0.8:
+				col = P.BARK[3] if ny < 0.0 else P.BARK[2]
+			elif nx * 0.6 + ny > 0.75 or d < 0.15:
+				col = AU_HEART[1]
+			Px.put(c, x, y, col)
+	Px.put(c, x0 + 1, int(cy), AU_HEART[0])
+	Plants._clump(c, 27.0, cy - ry + 1.0, 6.0, 1.8, AU_VINE, 0.9, sd, CLEAR, true, 3.0, 0.0)
+	for lf: Array in [[19, int(cy - ry) + 1, AU_MAPLE], [33, int(cy - ry) + 2, AU_OAK]]:
+		var lr: Array = lf[2]
+		Px.put(c, lf[0], lf[1], lr[4])
+		Px.put(c, lf[0] + 1, lf[1], lr[3])
+		Px.put(c, lf[0] + 1, lf[1] + 1, lr[2])
+	var t := Plants._finish(c, Vector2i(24, int(cy + ry)))
+	t["sh"] = [17.0, 3.5, 2.0, 0.0]
+	return t
+
+## Stump: a short bark column (lit left) flaring into roots, the sawn top in heartwood rings inside a lit
+## bark rim, a little shelf fungus on the shaded side.
+static func _au_stump(sd: int) -> Dictionary:
+	var c := Px.img(32, 30)
+	var cx := 16.0
+	var gy := 24
+	var hw := 6.5
+	var top := 13
+	var tr := 2.6
+	for y in range(top, gy + 1):
+		var t := float(y - top) / float(gy - top)
+		var w := hw + t * t * t * 2.5
+		for x in range(floori(cx - w), ceili(cx + w)):
+			var u := (x + 0.5 - cx) / w
+			var i := 3 if u < -0.5 else (2 if u < 0.2 else 1)
+			if absf(u - 0.1) < 0.14 and Px.rand01(x, int(y / 3.0), sd) < 0.7:
+				i -= 1
+			if u > 0.78:
+				i -= 1
+			Px.put(c, x, y, P.BARK[clampi(i, 0, 3)])
+	for sgn in [-1.0, 1.0]:
+		var bx: float = cx + sgn * (hw + 0.5)
+		var pts := PackedVector2Array([Vector2(bx - sgn * 1.5, gy - 4), Vector2(bx + sgn * 3.5, gy + 1.5), Vector2(bx - sgn * 2.5, gy + 1.5)])
+		Px.poly(c, pts, P.BARK[2] if sgn < 0 else P.BARK[1])
+	for y in range(floori(top - tr), ceili(top + tr) + 1):
+		for x in range(floori(cx - hw), ceili(cx + hw)):
+			var nx := (x + 0.5 - cx) / hw
+			var ny := (y + 0.5 - top) / tr
+			var d := sqrt(nx * nx + ny * ny)
+			if d > 1.0:
+				continue
+			var col: Color = AU_HEART[3] if int(d * 4.5) % 2 == 0 else AU_HEART[2]
+			if d > 0.8:
+				col = P.BARK[3] if nx + ny < 0.3 else P.BARK[2]
+			elif nx + ny > 0.75 or d < 0.12:
+				col = AU_HEART[1]
+			Px.put(c, x, y, col)
+	var L := Px.img(32, 30)
+	Px.shaded_ellipse(L, cx + hw - 0.5, float(gy) - 5.5, 2.6, 1.2, AU_PUMPKIN, 1, 4)
+	Chars._layer_on(c, L, AU_PUMPKIN[0])
+	var tt := Plants._finish(c, Vector2i(int(cx), gy))
+	tt["sh"] = [9.5, 3.0, 2.0, 1.0]
+	return tt
+
+## Boulder (mild _rock in the autumn stone ramp; v1 = a big stone with a small one beside it), a moss cap
+## and a couple of caught leaves.
+static func _au_boulder(v: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 40)
+	var cx := 24.0
+	var gy := 32
+	var my := 22.5
+	if v == 1:
+		_rock(c, cx + 7.0, gy, 6.0, 4.5, sd + 50, AU_ROCK)
+		_rock(c, cx - 2.0, gy - 1, 10.0, 7.5, sd, AU_ROCK)
+		my = 19.0
+	else:
+		_rock(c, cx, gy, 8.0, 6.0, sd, AU_ROCK)
+	Plants._clump(c, cx - 2.0, my, 4.5, 1.6, AU_VINE, 1.0, sd, CLEAR, true, 3.0, 0.0)
+	for i in 2:
+		var x := int(cx) + 1 + i * 3
+		var y := int(my) + 2 + i
+		if c.get_pixel(x, y).a > 0.5 and c.get_pixel(x + 1, y).a > 0.5:
+			c.set_pixel(x, y, AU_MAPLE[4] if i == 0 else AU_OAK[4])
+			c.set_pixel(x + 1, y, AU_MAPLE[3] if i == 0 else AU_OAK[3])
+	return _fin(c, Vector2i(int(cx), gy), 0)
+
+## One gourd (ribbed ellipse, lit top-left, ribs as darker creases, a dimple round the stem).
+static func _au_gourd(L: Image, cx: float, cy: float, rx: float, ry: float, ramp: Array, ribs: float) -> void:
+	var l := Px.LIGHT.normalized()
+	var top := ramp.size() - 1
+	for y in range(floori(cy - ry), ceili(cy + ry)):
+		for x in range(floori(cx - rx), ceili(cx + rx)):
+			var nx := (x + 0.5 - cx) / rx
+			var ny := (y + 0.5 - cy) / ry
+			var r2 := nx * nx + ny * ny
+			if r2 > 1.0:
+				continue
+			var n := Vector3(nx, ny, sqrt(1.0 - r2) + 0.3).normalized()
+			var t := clampf((n.dot(l) + 0.3) / 1.3, 0.0, 0.999) * float(top) + 0.7
+			var lon := asin(clampf(nx / sqrt(maxf(1.0 - ny * ny, 0.04)), -1.0, 1.0)) / PI
+			if fposmod(lon * ribs + 0.5, 1.0) < 0.2 and absf(nx) < 0.9:
+				t -= 1.0
+			if ny < -0.7 and absf(nx) < 0.3:
+				t -= 1.0
+			Px.put(L, x, y, ramp[clampi(int(t), 0, top)])
+	var sx := int(cx)
+	var sy := int(cy - ry)
+	Px.put(L, sx, sy, AU_NUT[1])
+	Px.put(L, sx, sy - 1, AU_NUT[2])
+	Px.put(L, sx + 1, sy - 2, AU_NUT[1])
+
+## Pumpkin patch (4 stages): two seedlings; a runner with big leaves and yellow flowers; small green-gold
+## pumpkins; ripe ribbed orange pumpkins under yellowing leaves.
+static func _au_crop(st: int, sd: int) -> Dictionary:
+	var c := Px.img(48, 36)
+	var gy := 30
+	if st == 0:
+		for x: float in [17.0, 30.0]:
+			Px.line(c, int(x), gy, int(x), gy - 3, AU_VINE[1])
+			Px.shaded_ellipse(c, x - 2.0, gy - 4.0, 2.4, 1.5, AU_VINE, 0, 3)
+			Px.shaded_ellipse(c, x + 2.0, gy - 4.6, 2.4, 1.5, AU_VINE, 0, 3)
+		return Plants._finish(c, Vector2i(24, gy), SWAY)
+	for x in range(6, 43):
+		var y := gy - 1 - roundi(sin(float(x) * 0.35 + float(sd % 7)) * 1.2)
+		Px.put(c, x, y, AU_VINE[1])
+		Px.put(c, x, y + 1, AU_VINE[0])
+	var ramp: Array = AU_VINE if st < 3 else [AU_VINE[0], AU_VINE[1], AU_VINE[2], AU_VINE[3], AU_BIRCH[3]]
+	var leaves := [[8.0, gy - 4.0, 3.5], [40.0, gy - 4.5, 3.5], [13.0, gy - 7.0, 5.0], [33.0, gy - 7.5, 5.0], [23.0, gy - 9.0, 5.5]]
+	for i in leaves.size():
+		var lf: Array = leaves[i]
+		Plants._clump(c, lf[0], lf[1], lf[2] + 1.0, lf[2] * 0.75 + 1.0, ramp, 0.0, sd + i, ramp[1])
+		Plants._clump(c, lf[0], lf[1], lf[2], lf[2] * 0.75, ramp, 0.3, sd + i, CLEAR, false, 3.0)
+	if st == 1:
+		for fl: Array in [[17, gy - 3], [29, gy - 4], [38, gy - 2]]:
+			Px.put(c, fl[0], fl[1], AU_PUMPKIN[4])
+			Px.put(c, fl[0] + 1, fl[1], AU_PUMPKIN[3])
+			Px.put(c, fl[0], fl[1] + 1, AU_PUMPKIN[3])
+			Px.put(c, fl[0] + 1, fl[1] + 1, AU_PUMPKIN[2])
+		return Plants._finish(c, Vector2i(24, gy), SWAY)
+	var L := Px.img(48, 36)
+	if st == 2:
+		var green := [AU_VINE[0], AU_VINE[2], AU_VINE[3], AU_PUMPKIN[3], AU_PUMPKIN[4]]
+		_au_gourd(L, 17.0, gy - 3.0, 3.5, 3.0, green, 4.0)
+		_au_gourd(L, 31.0, gy - 2.5, 3.0, 2.5, green, 4.0)
+		Chars._layer_on(c, L, AU_VINE[0])
+	else:
+		_au_gourd(L, 33.5, gy - 3.5, 4.5, 3.5, AU_PUMPKIN, 4.0)
+		var L2 := Px.img(48, 36)
+		_au_gourd(L2, 19.0, gy - 5.0, 7.5, 5.5, AU_PUMPKIN, 5.0)
+		Chars._layer_on(c, L, AU_PUMPKIN[0])
+		Chars._layer_on(c, L2, AU_PUMPKIN[0])
+	var t := Plants._finish(c, Vector2i(24, gy), SWAY)
+	t["sh"] = [14.0, 3.5, 2.0, 0.0]
+	return t
+
+## Coal / iron outcrop stages (32x32, origin 16,16): chunk table copied from the jungle iron (full, chipped,
+## half, last rubble).
+const AU_DEP_STAGES := [
+	[[16.0, 24.0, 8.0, 7.5], [7.5, 26.0, 4.0, 3.5], [24.5, 26.0, 4.5, 4.0], [20.0, 28.0, 3.0, 2.5]],
+	[[16.0, 24.0, 7.5, 6.5], [7.5, 26.0, 4.0, 3.5], [24.5, 26.0, 4.0, 3.5]],
+	[[15.0, 25.0, 6.0, 5.0], [22.5, 27.0, 3.5, 3.0]],
+	[[11.0, 27.0, 2.5, 2.0], [16.0, 26.0, 3.0, 2.5], [21.0, 27.5, 2.5, 2.0], [18.0, 29.0, 1.8, 1.5]],
+]
+
+## Coal or iron outcrop: faceted autumn stones each on its own layer (seamed), ore nodules tinted on (lit
+## chip, darker neighbour, dark foot); moss and a fallen leaf on the two fuller stages.
+static func _au_deposit(st: int, sd: int, ore: Array) -> Image:
+	var c := Px.img(32, 32)
+	var chunks: Array = (AU_DEP_STAGES[st] as Array).duplicate()
+	chunks.sort_custom(func(a: Array, b: Array) -> bool: return a[1] < b[1])
+	for k in chunks.size():
+		var ch: Array = chunks[k]
+		var cx: float = ch[0]
+		var gy: float = ch[1]
+		var rx: float = ch[2]
+		var ry: float = ch[3]
+		var L := Px.img(32, 32)
+		_rock(L, cx, gy, rx, ry, sd + k * 7, AU_ROCK)
+		var cy := gy - ry * 0.8
+		for i in int(rx * ry * 0.3) + 1:
+			var nx := roundi(cx + (Px.rand01(k, i, sd + 3) - 0.6) * rx * 1.4)
+			var ny := roundi(cy + (Px.rand01(k, i, sd + 4) - 0.55) * ry * 1.4)
+			var tone := 1 + Px.hash3(k, i, sd + 5) % (ore.size() - 1)
+			Px.tint(L, nx, ny, ore[tone])
+			Px.tint(L, nx + 1, ny, ore[tone - 1])
+			Px.tint(L, nx, ny + 1, ore[0])
+		Chars._layer_on(c, L, AU_ROCK[0])
+	if st < 2:
+		var mc: Array = AU_DEP_STAGES[st][0]
+		var mx: float = mc[0] - 2.0
+		var my: float = mc[1] - mc[3] * 1.6
+		Plants._clump(c, mx + 1.0, my + 1.0, 4.5, 1.8, AU_VINE, 0.0, sd, AU_VINE[1], true, 3.0)
+		Plants._clump(c, mx, my, 4.5, 1.8, AU_VINE, 1.0, sd + 1, CLEAR, true, 3.0, 0.0)
+		var lx := int(mc[0]) + 3
+		var ly := int(my) + 2
+		if c.get_pixel(lx, ly).a > 0.5:
+			c.set_pixel(lx, ly, AU_MAPLE[4])
+			c.set_pixel(lx + 1, ly, AU_MAPLE[3])
+			c.set_pixel(lx + 1, ly + 1, AU_MAPLE[2])
+	Chars._ink(c)
+	return c
 
 static func _autumn_ramps() -> Dictionary:
 	return {
