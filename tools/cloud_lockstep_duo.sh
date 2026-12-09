@@ -7,7 +7,7 @@
 # cloudtest --committed --timeout 40 --artifacts "duo_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_lockstep_duo.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
-MIN=${MINUTES:-30}
+MIN=${MINUTES:-32}
 OUT=duo_out
 rm -rf "$OUT"; mkdir -p "$OUT"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
