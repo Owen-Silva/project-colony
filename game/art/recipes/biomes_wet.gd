@@ -967,8 +967,8 @@ static func _jungle() -> Dictionary:
 	])
 	var o: Array = []
 	var jt := "bio/jungle/"
-	Hub.scatter(m, "j", [jt + "tree0", jt + "tree0", jt + "tree1", jt + "tree2", jt + "tree3"], 0.6, 21, o, true, Rect2i(360, 420, 300, 390))
-	Hub.scatter(m, "m", [jt + "tree2"], 0.22, 22, o, true, Rect2i(360, 420, 300, 390))
+	Hub.scatter(m, "j", [jt + "tree0", jt + "tree0", jt + "tree1", jt + "tree2", jt + "tree3"], 0.6, 21, o, true, Rect2i(360, 420, 300, 492))
+	Hub.scatter(m, "m", [jt + "tree2"], 0.22, 22, o, true, Rect2i(360, 420, 300, 492))
 	Hub.scatter(m, "j.", [jt + "fern0", jt + "fern1"], 0.3, 23, o, true, Hub.VIEW_2X, 24, 8)
 	Hub.scatter(m, "r", [jt + "rock", jt + "rock_basalt"], 0.4, 24, o, false, Rect2i(0, 416, 224, 128))
 	Hub.scatter(m, "b", [jt + "tree2"], 0.25, 25, o, true)
@@ -985,16 +985,17 @@ static func _jungle() -> Dictionary:
 	_crops(m, "F", jt + "banana_ripe", jt + "banana_young", 28, o)
 	# production set, outside the 2x view: the full iron deposit stages on the west outcrop, basalt by the
 	# east rocks, a second tapir on the beach and the panther resting; the band under the clearing (inside
-	# the 1x view) gets a cocoa row, an iron outcrop, basalt and the panther stalking the tapir at the water
+	# the 1x view, kept clear of scattered trees down to row 27) gets an iron outcrop and the panther
+	# stalking the tapir at the water, then a cocoa row with basalt on the stream bank
 	for i in 4:
 		o.append(Hub.obj(jt + "iron/%d" % i, 2.5 + 2.0 * (i % 2), 14.5 + 2.0 * (i >> 1)))
-		o.append(Hub.obj(jt + "cocoa/%d" % i, [11.6, 13.0, 14.4, 15.8][i], 25.2, false, true))
-	o.append(Hub.obj(jt + "iron/0", 11.8, 22.9))
-	o.append(Hub.obj(jt + "rock_basalt", 10.2, 24.4))
+		o.append(Hub.obj(jt + "cocoa/%d" % i, [12.0, 13.3, 14.6, 15.9][i], 24.7, false, true))
+	o.append(Hub.obj(jt + "iron/0", 12.6, 22.9))
+	o.append(Hub.obj(jt + "rock_basalt", 17.3, 24.8))
 	o.append(Hub.obj(jt + "rock_basalt", 27.3, 22.5))
 	o.append(Hub.obj(jt + "tapir/idle", 17.5, 23.3))
 	o.append(Hub.obj(jt + "tapir/walk", 25.0, 30.6, true))
-	o.append(Hub.obj(jt + "panther/walk", 14.0, 23.4))
+	o.append(Hub.obj(jt + "panther/walk", 14.5, 23.2))
 	o.append(Hub.obj(jt + "panther/idle", 29.4, 21.8, true))
 	# rain sheets over the 1x view (8 x 10 tiles of 64 px around FOCUS)
 	var over: Array = []
