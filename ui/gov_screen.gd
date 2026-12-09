@@ -518,6 +518,8 @@ func _refresh_crew(s) -> void:
 	_put(crew_slots_label, str(slots))
 	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
 	_put(crew_status, "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"])
+	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim, never the old order
+		_set_status(crew_line(slots, hired, pay))
 	var food := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		food += s.colony.cit.public_stock(r)
@@ -744,7 +746,13 @@ func _send_crew(slots: int, pay: int) -> void:
 	var cr := UiApi.crew(s)
 	var n := clampi(slots, 0, DC.CREW_SLOTS_MAX)
 	var p: int = int(cr.pay) if pay < 0 else clampi(pay, 0, 20)
-	_send({"type": "cit_crew", "slots": n, "pay": p}, "Works crew: %d places at %d meals a day" % [n, p])
+	_send({"type": "cit_crew", "slots": n, "pay": p}, crew_line(n, int(cr.hired), p))
+
+const CREW_LINE_HEAD := "Works crew: "
+## The bottom status line after a crew order; _refresh_crew rewrites it from the sim each poll.
+static func crew_line(slots: int, hired: int, pay: int) -> String:
+	return "%s%d place%s, %d hired, %d meal%s a day each" % [CREW_LINE_HEAD, slots, "" if slots == 1 else "s", hired, pay,
+		"" if pay == 1 else "s"]
 
 func _step_crew(d_slots: int, d_pay: int) -> void:
 	var s = _sim()

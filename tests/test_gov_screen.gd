@@ -78,6 +78,10 @@ func test_law_effect_text(t) -> void:
 	t.check(GovScreen.takers_text(0) == "nobody on it yet" and GovScreen.takers_text([4]) == "1 family on it" and GovScreen.takers_text(2) == "2 families on it",
 		"takers text")
 
+func test_crew_line(t) -> void:
+	t.check(GovScreen.crew_line(6, 6, 5) == "Works crew: 6 places, 6 hired, 5 meals a day each", GovScreen.crew_line(6, 6, 5))
+	t.check(GovScreen.crew_line(1, 0, 1) == "Works crew: 1 place, 0 hired, 1 meal a day each", GovScreen.crew_line(1, 0, 1))
+
 func test_kind_roles(t) -> void:
 	t.check(UiApi.kind_role("storage") == "public" and UiApi.kind_role("town_hall") == "public", "depots and the hall are public")
 	t.check(UiApi.kind_role("farm") == "private" and UiApi.kind_role("sawmill") == "private", "farms, workshops: families")
@@ -129,9 +133,15 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	g.refresh()
 	t.check(int(UiApi.crew(m.sim).slots) == 3 and g.crew_slots_label.text == "3" and not g.hire_button.visible,
 		"crew of 3 hired (sim %d, label %s)" % [int(UiApi.crew(m.sim).slots), g.crew_slots_label.text])
+	var cr3 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(3, int(cr3.hired), int(cr3.pay)), "status line reads the live crew: '%s'" % g.status_label.text)
 	_press(g.root, "CrewUp")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 4, "+ adds a place")
+	g.refresh()
+	var cr4 := UiApi.crew(m.sim)
+	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay)) and g.status_label.text.contains("4 places"),
+		"status line follows cit_crew: '%s'" % g.status_label.text)
 	_press(g.root, "CrewFireAll")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 0, "fire all")
