@@ -10,8 +10,15 @@ extends RefCounted
 ## The host runs the exact JSON text it broadcast, so every machine applies byte-identical commands.
 ## Joins: the host lists the joiner in a bundle ("j"); after running that turn EVERY machine does the same
 ## save -> JSON -> load round trip (no "loaded == ran on" assumption), and the joiner gets the host's text.
-## Desyncs: every HASH_EVERY turns each machine hashes its state; clients send theirs to the host, the host puts its
-## own in a later bundle ("hh"), so both sides compare.
+## Desyncs (MP-NET, sliced): after every turn each machine hashes ONE slice of the state (turn u: slice u mod S of a
+## list built from the shared state: world parts, each player, each colony key, buildings/agents in id ranges) plus a
+## tiny "pulse" (clock, RNG, every player's hero, people and stock). Every HASH_EVERY turns the window's records
+## combine into a checkpoint hash; clients send theirs to the host, the host puts its own in a later bundle ("hh"),
+## so both sides compare. On a mismatch the host asks that client for its records and names the part that differs
+## ("Desync in Sam's colony (agents) at tick T").
+## MP-NET (net/MP_CONTRACT.md 7): slot = a live connection, pid = a colony (roster slot -> pid). Every "c" command is
+## stamped by = its sender's pid; the host's own list "sys" (roster changes, WORLD changes it allowed) runs first with
+## by = -1. A client's WORLD command becomes a request (signal `request`) unless it may act at once (resume, slow down).
 
 signal reloaded(new_sim)            # after a join round trip: the view must re-attach to new_sim
 signal desynced(info: Dictionary)   # {"turn", "tick", "mine", "theirs", "who"}: the run is stopped
@@ -19,9 +26,13 @@ signal bundle_out(text: String)     # host: broadcast this bundle to every activ
 signal to_host(msg: Dictionary)     # client: send this to the host
 signal snapshot_out(slots: Array, turn: int, text: String)   # host: these joiners start at `turn` from `text`
 signal checkpoint(turn: int, tick: int, h: int)   # my hash at a checkpoint (logs, tools)
+signal request(slot: int, pid: int, cmd: Dictionary)   # host: a client asked for a WORLD change; grant = host_sys(cmd)
+signal want_parts(slot: int, u: int)   # host: a client's checkpoint u differs; ask it for its records (window_recs)
+signal desync_part(text: String, info: Dictionary)   # host: the part that differs, named (after host_parts)
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const TURN_HZ := 30
 const TURN_DT := 1.0 / TURN_HZ
@@ -30,12 +41,15 @@ const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
 const KEEP_HASHES := 64
+const KEEP_RECS := 4              # windows of slice records kept (the desync report reads one)
+const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
+const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue"]
 
 var sim
 var is_host := false
 var me := 0                       # my slot (host = 0)
 var turn := 0                     # the next turn to run
-var roster := {}                  # slot -> {"name": String, "from": first turn whose input is required}
+var roster := {}                  # slot -> {"name": String, "from": first turn whose input is required, "pid": colony}
 var pace := true                  # false (tests): run turns as fast as inputs allow
 var stopped := ""                 # non-empty = halted (desync); the reason
 var settings_version := 1
@@ -43,8 +57,13 @@ var settings_version := 1
 var _outbox: Array = []           # my commands since my last input
 var _inputs := {}                 # host: turn -> {slot: Array of commands}
 var _bundles := {}                # client: turn -> bundle (parsed)
-var _joins: Array = []            # host: players to list in the next bundle
+var _joins: Array = []            # host: players to list in the next bundle ({slot, name, pid, new})
 var _leaves: Array = []
+var _sys: Array = []              # host: its own commands for the next bundle (roster changes, allowed WORLD changes)
+var _next_pid := 0                # host: one past the last colony promised to a joiner
+var _recs := {}                   # turn -> [tick, slice name, slice hash, pulse (Array of ints)]
+var hash_us := 0                  # the last turn's slice + pulse hashing time (tools)
+var hash_us_max := 0
 var _hashes := {}                 # turn -> my hash at that checkpoint
 var _host_hash: Array = []        # host: [turn, hash] to put in the next bundle
 var _acc := 0.0
@@ -55,11 +74,11 @@ var last_stall_ms := 0            # Time.get_ticks_msec() when the next turn sta
 
 # --- Setup ---------------------------------------------------------------------------------------------------------
 
-func start_host(p_sim, name: String) -> void:
+func start_host(p_sim, name: String, pid := 0) -> void:
 	is_host = true
 	me = 0
 	turn = 0
-	roster = {0: {"name": name, "from": INPUT_DELAY}}
+	roster = {0: {"name": name, "from": INPUT_DELAY, "pid": pid}}
 	_attach(p_sim)
 
 func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> void:
@@ -68,8 +87,16 @@ func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> vo
 	turn = first_turn
 	roster = {}
 	for k in p_roster:
-		roster[int(k)] = {"name": String(p_roster[k].get("name", "")), "from": int(p_roster[k].get("from", 0))}
+		roster[int(k)] = {"name": String(p_roster[k].get("name", "")), "from": int(p_roster[k].get("from", 0)),
+			"pid": int(p_roster[k].get("pid", int(k)))}
 	_attach(p_sim)
+
+## My colony (pid), or -1 before I am in the roster.
+func my_pid() -> int:
+	return pid_of_slot(me)
+
+func pid_of_slot(slot: int) -> int:
+	return int(roster.get(slot, {}).get("pid", -1))
 
 func _attach(p_sim) -> void:
 	sim = p_sim
@@ -93,18 +120,40 @@ func host_input(slot: int, u: int, cmds: Array) -> void:
 		_inputs[u] = {}
 	_inputs[u][slot] = cmds
 
-## A joiner (validated by the session). It is listed in the next bundle; its input is required from that turn
-## + 1 + INPUT_DELAY (it starts at the turn after the bundle and sends its first input then).
-func host_add_player(slot: int, name: String) -> void:
-	_joins.append({"slot": slot, "name": name})
+## A joiner (validated by the session) playing colony `pid`. It is listed in the next bundle ("j") with its SYS
+## command: player_join for a new colony (pid -1 = the next free one; tests pass no civ name), player_online for a
+## colony coming back. Its input is required from that turn + 1 + INPUT_DELAY (it starts at the turn after the bundle
+## and sends its first input then). Returns the pid.
+func host_add_player(slot: int, name: String, pid := -1, civ := "") -> int:
+	var is_new := pid < 0 or pid >= host_next_pid()
+	if pid < 0:
+		pid = host_next_pid()
+	if is_new:
+		_next_pid = pid + 1
+	_sys.append(Commands.player_join(0, pid, name, civ, pid % 6) if is_new else Commands.player_online(0, pid))
+	_joins.append({"slot": slot, "name": name, "pid": pid, "new": is_new})
+	return pid
 
+## The pid the next new colony gets (pids are never reused; a promised colony counts before it lands).
+func host_next_pid() -> int:
+	return maxi(sim.players.size() if sim != null else 1, _next_pid)
+
+## A connection is gone. Its colony stays, offline: a join still waiting for its turn lands offline (the colony was
+## promised when the welcome went out), a rostered player goes offline in the next bundle.
 func host_remove_player(slot: int) -> void:
 	for i in range(_joins.size() - 1, -1, -1):
 		if int(_joins[i].slot) == slot:
+			_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
 			_joins.remove_at(i)              # left before its turn came: never listed
 	if roster.has(slot):
+		_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
 		roster.erase(slot)
 		_leaves.append(slot)
+
+## Host: a command for the host's own list in the next bundle (SYS roster commands; WORLD changes the host makes as
+## admin or after the players agreed). It runs before the players' commands, with by = -1.
+func host_sys(cmd: Dictionary) -> void:
+	_sys.append(cmd.duplicate(true))
 
 ## Players the next turn is waiting for (host).
 func missing() -> Array:
@@ -124,15 +173,34 @@ func _build_bundle() -> String:
 	var c: Array = []
 	var slots := got.keys()
 	slots.sort()
+	var sys: Array = _sys
+	_sys = []
 	for s in slots:
-		if not (got[s] as Array).is_empty():
-			c.append([s, got[s]])
+		if not roster.has(s):
+			continue
+		var keep: Array = []
+		for cmd in got[s]:
+			if typeof(cmd) != TYPE_DICTIONARY:
+				continue
+			var scope := Commands.scope_of(String(cmd.get("type", "")))
+			if scope == Commands.PLAYER:
+				keep.append(cmd)
+			elif scope == Commands.WORLD:
+				if s == me or _at_once(cmd):
+					sys.append(cmd)          # the host's own (admin), or one anyone may make: resume, slow down
+				else:
+					request.emit(s, pid_of_slot(s), cmd)
+			# SYS or unknown from a player: dropped (only the host writes the roster)
+		if not keep.is_empty():
+			c.append([s, keep])
+	if not sys.is_empty():
+		b["sys"] = sys
 	if not c.is_empty():
 		b["c"] = c
 	if not _joins.is_empty():
 		var j: Array = []
 		for e in _joins:
-			j.append({"slot": e.slot, "name": e.name, "from": u + 1 + INPUT_DELAY})
+			j.append({"slot": e.slot, "name": e.name, "from": u + 1 + INPUT_DELAY, "pid": e.pid})
 		b["j"] = j
 		_joins.clear()
 	if not _leaves.is_empty():
@@ -144,12 +212,22 @@ func _build_bundle() -> String:
 	_inputs.erase(u)
 	return JSON.stringify(b)
 
+## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
+func _at_once(cmd: Dictionary) -> bool:
+	match String(cmd.get("type", "")):
+		"pause":
+			return not bool(cmd.get("on", false))
+		"speed":
+			return sim != null and int(cmd.get("value", 1)) <= int(sim.speed)
+	return false
+
 ## A client's checkpoint hash (host side).
 func host_hash(slot: int, u: int, h: int, tick: int) -> void:
 	if stopped != "" or not _hashes.has(u):
 		return
 	if int(_hashes[u]) != h:
 		_desync(u, tick, int(_hashes[u]), h, slot)
+		want_parts.emit(slot, u)
 
 # --- Client --------------------------------------------------------------------------------------------------------
 
@@ -210,7 +288,7 @@ func run_next() -> void:
 	turns_run += 1
 	if b.has("j") or b.has("l"):
 		for e in b.get("j", []):
-			roster[int(e.slot)] = {"name": String(e.name), "from": int(e.from)}
+			roster[int(e.slot)] = {"name": String(e.name), "from": int(e.from), "pid": int(e.get("pid", int(e.slot)))}
 		for s in b.get("l", []):
 			roster.erase(int(s))
 	if b.has("j"):
@@ -222,9 +300,10 @@ func run_next() -> void:
 		host_input(me, u + INPUT_DELAY, cmds)
 	else:
 		to_host.emit({"t": "in", "u": u + INPUT_DELAY, "c": cmds})
-	# Checkpoint hash.
-	if u % HASH_EVERY == HASH_EVERY - 1:
-		var h := state_hash(sim)
+	# This turn's slice + pulse; every HASH_EVERY turns the window's checkpoint (a joiner skips its partial window).
+	_record(u)
+	if u % HASH_EVERY == HASH_EVERY - 1 and _recs.has(u - HASH_EVERY + 1):
+		var h := _window_hash(u)
 		_hashes[u] = h
 		_hashes.erase(u - HASH_EVERY * KEEP_HASHES)
 		checkpoint.emit(u, sim.tick, h)
@@ -238,10 +317,19 @@ func run_next() -> void:
 			_desync(hu, int(b.hh[2]), int(_hashes[hu]), int(b.hh[1]), 0)
 
 func _run_bundle(b: Dictionary) -> void:
+	for cmd in b.get("sys", []):
+		cmd["tick"] = sim.tick
+		cmd["by"] = -1
+		sim.enqueue_net(cmd)
 	for e in b.get("c", []):
-		ran_cmds[int(e[0])] = int(ran_cmds.get(int(e[0]), 0)) + (e[1] as Array).size()
+		var slot := int(e[0])
+		var pid := pid_of_slot(slot)
+		if pid < 0:
+			continue
+		ran_cmds[slot] = int(ran_cmds.get(slot, 0)) + (e[1] as Array).size()
 		for cmd in e[1]:
 			cmd["tick"] = sim.tick
+			cmd["by"] = pid
 			sim.enqueue_net(cmd)
 	sim.apply_due()
 	if sim.paused:
@@ -270,6 +358,175 @@ func _round_trip(joins: Array) -> void:
 		snapshot_out.emit(slots, turn, text)
 
 # --- Hash ----------------------------------------------------------------------------------------------------------
+
+## After turn u: hash slice u mod S and the pulse (the list is rebuilt from shared state, so every machine picks the
+## same slice).
+func _record(u: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	var nm := slice_pick(sim, u)
+	_recs[u] = [sim.tick, nm, slice_hash(sim, nm), pulse(sim)]
+	_recs.erase(u - HASH_EVERY * KEEP_RECS)
+	hash_us = Time.get_ticks_usec() - t0
+	hash_us_max = maxi(hash_us_max, hash_us)
+
+func _window_hash(u: int) -> int:
+	var a: Array = []
+	for t in range(u - HASH_EVERY + 1, u + 1):
+		var r = _recs.get(t)
+		if r == null:
+			return 0
+		a.append(r[2])
+		a.append(r[3])
+	return hash(a)
+
+## The slices, in order: the world's parts, then per player its hero/map/orders ("p<pid>") and its colony's keys
+## ("c<pid>:<key>"; buildings and agents in id ranges "c<pid>:<key>:<i>").
+static func slice_names(s) -> Array:
+	var out: Array = WORLD_SLICES.duplicate()
+	for pid in s.players.size():
+		out.append("p%d" % pid)
+		var c = s.players[pid].colony
+		var chunks := maxi(1, ceili(float(c.next_id) / SLICE_IDS))
+		for k in c.canonical_keys():
+			if k == "buildings" or k == "agents":
+				for i in chunks:
+					out.append("c%d:%s:%d" % [pid, k, i])
+			else:
+				out.append("c%d:%s" % [pid, k])
+	return out
+
+## slice_names(s)[u % size] without building the list (one name per turn).
+static func slice_pick(s, u: int) -> String:
+	var chunks := maxi(1, ceili(float(s.players[0].colony.next_id) / SLICE_IDS))   # next_id is the world's
+	var ks: Array = []
+	var total: int = WORLD_SLICES.size()
+	for p in s.players:
+		var k: PackedStringArray = p.colony.canonical_keys()
+		ks.append(k)
+		total += 1 + k.size() - 2 + 2 * chunks
+	var i := u % total
+	if i < WORLD_SLICES.size():
+		return WORLD_SLICES[i]
+	i -= WORLD_SLICES.size()
+	for pid in ks.size():
+		if i == 0:
+			return "p%d" % pid
+		i -= 1
+		for k in ks[pid]:
+			if k == "buildings" or k == "agents":
+				if i < chunks:
+					return "c%d:%s:%d" % [pid, k, i]
+				i -= chunks
+			else:
+				if i == 0:
+					return "c%d:%s" % [pid, k]
+				i -= 1
+	return WORLD_SLICES[0]
+
+static func slice_hash(s, nm: String) -> int:
+	match nm:
+		"w:clock":
+			return hash([s.seed, s.tick, s.paused, s.speed, s.rng.state, s._queue.size(), s.difficulty, s.day_time,
+				s.day, s.storm_t, s.storm_next])
+		"w:terrain":
+			return hash(s.world.diffs_to_array())
+		"w:creatures":
+			return hash(s.creatures.canonical())
+		"w:army":
+			return hash(s._army_state())
+		"w:civs":
+			return JSON.stringify(s.civs.to_save(), "", true).hash() if s.civs != null else 0
+		"w:queue":
+			return JSON.stringify(s._queue, "", true).hash()
+	var parts := nm.substr(1).split(":")
+	var pid := int(parts[0])
+	if pid < 0 or pid >= s.players.size():
+		return 0
+	var p = s.players[pid]
+	if nm.begins_with("p"):
+		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined])
+	if parts.size() >= 3:
+		var lo := int(parts[2]) * SLICE_IDS
+		var last := int(parts[2]) + 1 >= maxi(1, ceili(float(p.colony.next_id) / SLICE_IDS))
+		return p.colony.canonical_part(parts[1], lo, -1 if last else lo + SLICE_IDS).hash()
+	return p.colony.canonical_part(parts[1]).hash()
+
+## The per-turn quick check: the clock and RNG, then per player its presence, hero, people and stock.
+static func pulse(s) -> Array:
+	s._flush_hero()
+	var out: Array = [hash([s.tick, s.rng.state, s._queue.size(), s.paused, s.speed])]
+	for p in s.players:
+		var h = p.hero
+		out.append(hash([p.present, h.x, h.y, h.hp, p.colony.population(), p.colony.stock]))
+	return out
+
+## My records of the window ending at turn u: [[turn, tick, slice name, slice hash, pulse], ...] (the desync report).
+func window_recs(u: int) -> Array:
+	var out: Array = []
+	for t in range(u - HASH_EVERY + 1, u + 1):
+		if _recs.has(t):
+			var r: Array = _recs[t]
+			out.append([t, r[0], r[1], r[2], r[3]])
+	return out
+
+## Host: a client's records of window u came back; name the first part that differs. Returns the text ("" = no
+## difference found) and emits desync_part.
+func host_parts(slot: int, u: int, theirs: Array) -> String:
+	var by_turn := {}
+	for r in theirs:
+		if r is Array and (r as Array).size() >= 5:
+			by_turn[int(r[0])] = r
+	var pulse_at := []          # [tick, index] of the first pulse difference
+	var text := ""
+	for t in range(u - HASH_EVERY + 1, u + 1):
+		if not _recs.has(t) or not by_turn.has(t):
+			continue
+		var m: Array = _recs[t]
+		var o: Array = by_turn[t]
+		if pulse_at.is_empty():
+			var pm: Array = m[3]
+			var po: Array = o[4] if o[4] is Array else []
+			for i in maxi(pm.size(), po.size()):
+				if i >= pm.size() or i >= po.size() or int(pm[i]) != int(po[i]):
+					pulse_at = [int(m[0]), i]
+					break
+		if String(o[2]) != String(m[1]):
+			text = "Desync in %s at tick %d (the list of parts differs)." % [part_name(String(m[1])), int(m[0])]
+			break
+		if int(o[3]) != int(m[2]):
+			var tk: int = int(m[0]) if pulse_at.is_empty() else mini(int(pulse_at[0]), int(m[0]))
+			text = "Desync in %s at tick %d." % [part_name(String(m[1])), tk]
+			break
+	if text == "" and not pulse_at.is_empty():
+		var i: int = pulse_at[1]
+		var where := "the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)
+		text = "Desync in %s at tick %d." % [where, int(pulse_at[0])]
+	if text != "":
+		stopped = text
+		desync_part.emit(text, {"turn": u, "who": slot})
+	return text
+
+## A slice name in words: "the world (creatures)", "Sam's colony (agents)", "Sam's hero and map".
+func part_name(nm: String) -> String:
+	match nm:
+		"w:clock": return "the world (clock and weather)"
+		"w:terrain": return "the world (terrain)"
+		"w:creatures": return "the world (creatures)"
+		"w:army": return "the world (armies)"
+		"w:civs": return "the world (other civilizations)"
+		"w:queue": return "the world (command queue)"
+	var parts := nm.substr(1).split(":")
+	if nm.begins_with("p"):
+		return "%s hero and map" % _owner(int(parts[0]))
+	return "%s colony (%s)" % [_owner(int(parts[0])), parts[1] if parts.size() > 1 else "?"]
+
+func _owner(pid: int) -> String:
+	var n := ""
+	if sim != null and pid >= 0 and pid < sim.players.size():
+		n = String(sim.players[pid].name)
+	if n == "":
+		n = "player %d" % pid if pid > 0 else "the host"
+	return n + "'s"
 
 ## The multiplayer desync hash: the sim's state hash plus saved state it does not cover (lockstep-audit: civs are
 ## saved but not hashed, the queue only by size, families only once has_state(); ~+1 ms on a 36-pop town).
