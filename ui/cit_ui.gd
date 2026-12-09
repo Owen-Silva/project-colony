@@ -16,11 +16,13 @@ const UiApi = preload("res://sim/citizens/ui_api.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const P = preload("res://game/art/palette.gd")
 
-## Crest colours by crest number (1-based, cycles): mid tones of the palette's cloth and nature ramps.
-## Ordered so neighbours in the list differ in hue and the first 8 are far apart (teal, red, yellow, green, blue,
-## purple, orange, cream).
-const CRESTS := [P.CLOTH_TEAL[2], P.CLOTH_RED[2], P.WHEAT[2], P.LEAF[3], P.WATER[2], P.STALKER[3], P.FIRE[2],
-	P.CLOTH_CREAM[2], P.BERRY[3], P.LEATHER[1], P.GRASS[3], P.METAL[1]]
+## THE crest list (lane cit-view2: the one source; game/art/citizens_art.gd builds its tunic ramps from it, no copy).
+## Crest n (1-based, cycles) = [palette ramp, index of its mid tone]: the crest colour is ramp[index] (UI chips, tag
+## swatches, the tunic's mid tone); the ramp's neighbours give the tunic its shading. No colour near the colonists'
+## default teal (P.CLOTH_TEAL: a family must never look like it has none), and no blue (the next hue over). Ordered
+## so every neighbour (and 8 -> 1 on the wrap) is far apart: red, gold, pink, green, brown, orange, purple, cream.
+const CRESTS := [[P.CLOTH_RED, 2], [P.WHEAT, 2], [P.BERRY, 3], [P.GRASS, 2], [P.LEATHER, 1], [P.FIRE, 2],
+	[P.STALKER, 3], [P.CLOTH_CREAM, 2]]
 const CREST_W := 9
 const CREST_H := 10
 static var _crest_tex := {}
@@ -128,14 +130,15 @@ func _open_overview() -> void:
 # --- Crests ------------------------------------------------------------------------------------------------
 
 static func crest_color(n: int) -> Color:
-	return CRESTS[posmod(n - 1, CRESTS.size())]
+	var e: Array = CRESTS[posmod(n - 1, CRESTS.size())]
+	return e[0][e[1]]
 
 ## A 9x10 code-drawn shield in the crest's colour (ink outline, light top-left, dark bottom), cached per colour.
 static func crest_texture(n: int) -> Texture2D:
 	var i := posmod(n - 1, CRESTS.size())
 	if _crest_tex.has(i):
 		return _crest_tex[i]
-	var c: Color = CRESTS[i]
+	var c := crest_color(i + 1)
 	var im := Image.create(CREST_W, CREST_H, false, Image.FORMAT_RGBA8)
 	var ink: Color = P.UI_WOOD[0]
 	for y in CREST_H:

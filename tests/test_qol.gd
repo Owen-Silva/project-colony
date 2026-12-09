@@ -28,17 +28,66 @@ func _wheel(m, down: bool, ctrl := false) -> void:
 	m._unhandled_input(e)
 
 ## A finished shelter right next to the hero (so hero_near_shelter() holds). True if one was placed.
+## Lane sleepfix: scene tests use a random seed, and seed 1651574148 put the hero where no 2x2 shelter fit within
+## SHELTER_WARM_RADIUS (the old search also only tried the top / bottom rows of each ring), so sleep never started.
+## Now: every origin whose centre is in reach and whose footprint misses the hero; failing that, a free spot near
+## the colony centre and the hero moved beside it (still the same seed's world, still a plain sim state).
+var _moved_hero := false          # the last _shelter_by_hero had to move the hero (no spot by him)
+
 func _shelter_by_hero(s) -> bool:
+	_moved_hero = false
+	var size: Vector2i = s.colony.def("shelter").size
+	var r := Defs.SHELTER_WARM_RADIUS
 	var h: Vector2i = s.hero_tile()
-	for r in range(2, 9):
-		for dx in range(-r, r + 1):
-			for dy in [-r, r]:
-				var id: int = s.colony.place("shelter", posmod(h.x + dx, Defs.WORLD_W), h.y + dy)
-				if id != 0:
-					s.colony.debug_complete(id)
-					if s.hero_near_shelter():
-						return true
+	for oy in range(-r - size.y + 1, r + 1):
+		for ox in range(-r - size.x + 1, r + 1):
+			if _shelter_at(s, h, h.x + ox, h.y + oy, size):
+				return true
+	_moved_hero = true
+	var home: Vector2i = s.colony.home
+	for d in range(2, Defs.COLONY_RADIUS - 4):
+		for dx in range(-d, d + 1):
+			for dy in range(-d, d + 1):
+				if maxi(absi(dx), absi(dy)) != d:
+					continue
+				var x: int = home.x + dx
+				var y: int = home.y + dy
+				if s.colony.placement_error("shelter", x, y) != "":
+					continue
+				var spot := _hero_spot_by(s, x, y, size)
+				if spot.x < 0:
+					continue
+				s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+				s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+				if _shelter_at(s, spot, x, y, size):
+					return true
 	return s.hero_near_shelter()
+
+func _covers(x: int, y: int, size: Vector2i, p: Vector2i) -> bool:
+	return posmod(p.x - x, Defs.WORLD_W) < size.x and p.y >= y and p.y < y + size.y
+
+## Place + finish a shelter at (x, y) unless its footprint covers the hero tile h. True if the hero is now sheltered.
+func _shelter_at(s, h: Vector2i, x: int, y: int, size: Vector2i) -> bool:
+	if _covers(x, y, size, h) or Defs.tile_dist(Vector2i(posmod(x + size.x / 2, Defs.WORLD_W), y + size.y / 2), h) > Defs.SHELTER_WARM_RADIUS:
+		return false
+	var id: int = s.colony.place("shelter", posmod(x, Defs.WORLD_W), y)
+	if id == 0:
+		return false
+	s.colony.debug_complete(id)
+	return s.hero_near_shelter()
+
+## A walkable, unbuilt tile within SHELTER_WARM_RADIUS of a shelter at (x, y), outside its footprint (-1 = none).
+func _hero_spot_by(s, x: int, y: int, size: Vector2i) -> Vector2i:
+	var c := Vector2i(x + size.x / 2, y + size.y / 2)
+	var r := Defs.SHELTER_WARM_RADIUS
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var p := Vector2i(posmod(c.x + dx, Defs.WORLD_W), c.y + dy)
+			if _covers(x, y, size, p):
+				continue
+			if Defs.is_passable(s.colony.world.tile(p.x, p.y)) and not s.colony.world.blocked.has(Defs.tkey(p.x, p.y)):
+				return p
+	return Vector2i(-1, -1)
 
 # --- 1. speed (existing: verify it) -------------------------------------------------------------------------
 
@@ -107,6 +156,16 @@ func test_qol_sleep_query(t) -> void:
 	s.day_time = 5
 	t.check(SleepNode.wake_reason(s, s.hero_hp) == "Good morning.", "dawn does not wake")
 
+## Lane sleepfix: the seed whose hero had no shelter spot (cloud run 2026-12-09, the "0 ticks" failure) now sets up.
+func test_qol_sleep_setup_any_seed(t) -> void:
+	for sd in [1651574148, 5150]:
+		var s = Sim.new(); s.new_game(sd)
+		var ok := _shelter_by_hero(s)
+		print("  sleep setup seed %d: hero tile %s, sheltered %s, moved %s" % [sd, s.hero_tile(), ok, _moved_hero])
+		t.check(ok and s.hero_near_shelter(), "test setup: no shelter by the hero for seed %d" % sd)
+		var c: Vector2i = s.hero_tile()
+		t.check(Defs.is_passable(s.colony.world.tile(c.x, c.y)) and not s.colony.world.blocked.has(Defs.tkey(c.x, c.y)), "seed %d: the hero stands on a blocked tile" % sd)
+
 func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	var m = t._new_main()
 	var s = m.sim
@@ -123,11 +182,29 @@ func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	t.check(m.sleep.offer_visible and m.sleep._offer.visible, "Sleep card not offered")
 	_tap(m, KEY_Z)
 	t.check(m.sleep.sleeping, "Z did not start sleep")
+	# Fast, without the wall clock: a cheap tick fills the cap; a very slow tick (a contended runner, a slow laptop)
+	# still gets the floor (plain play at SLEEP_FLOOR_SPEED) and never 0.
+	t.check(SleepNode.plan_steps(50.0, 0.0) == SleepNode.SLEEP_MAX_STEPS, "plan: cheap ticks don't fill the cap (%d)" % SleepNode.plan_steps(50.0, 0.0))
+	t.check(SleepNode.plan_steps(1.0e6, 0.0) == 1, "plan: a 1 s tick doesn't still step 1 (%d)" % SleepNode.plan_steps(1.0e6, 0.0))
+	t.check(SleepNode.plan_steps(1.0e6, 4.5) == 4, "plan: the floor doesn't hold on a slow machine (%d)" % SleepNode.plan_steps(1.0e6, 4.5))
+	t.check(SleepNode.plan_steps(50.0, 99.0) == SleepNode.SLEEP_MAX_STEPS, "plan: the floor goes past the cap")
+	# Real frames (lane sleepfix: several, judged against the guarantee rather than one frame against the runner's
+	# speed): every asleep frame steps >= 1 tick and <= the cap, and all of them together at least what plain play at
+	# SLEEP_FLOOR_SPEED would (1.5 ticks a 1/60 s frame at 3x; plain 1x = 0.5).
 	var t0: int = s.tick
-	m._process(1.0 / 60.0)
+	var frames := 0
+	for f in 8:
+		if not m.sleep.sleeping:
+			break
+		var f0: int = s.tick
+		m._process(1.0 / 60.0)
+		frames += 1
+		var d: int = s.tick - f0
+		t.check(d >= 1, "asleep: frame %d stepped 0 ticks" % f)
+		t.check(d <= SleepNode.SLEEP_MAX_STEPS, "asleep: %d ticks in a frame > cap" % d)
 	var stepped: int = s.tick - t0
-	t.check(stepped > 3, "asleep: only %d ticks in a 1/60 s frame (1x = 0.5)" % stepped)
-	t.check(stepped <= SleepNode.SLEEP_MAX_STEPS, "asleep: %d ticks in a frame > cap" % stepped)
+	var floor_ticks := int(frames * (1.0 / 60.0) * SleepNode.SLEEP_FLOOR_SPEED / Defs.TICK_DT)
+	t.check(frames >= 1 and stepped >= floor_ticks, "asleep: %d ticks in %d frames < the %dx floor (%d)" % [stepped, frames, SleepNode.SLEEP_FLOOR_SPEED, floor_ticks])
 	if twin != null:
 		while twin.tick < s.tick:
 			twin.step()
