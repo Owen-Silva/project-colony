@@ -19,6 +19,7 @@ const RECIPES := [
 	# stage 3 (lane s3view): industry buildings; industry icons, fx and ore deposit decals
 	"res://game/art/recipes/industry.gd",
 	"res://game/art/recipes/industry_fx.gd",
+	"res://game/art/recipes/civic.gd",   # lane charter: town_hall building + icon
 	"res://game/art/haul_art.gd",
 	# lane breakfx: chips, dust, leaves, logs, rubble, cracks + axe notches (needs plants.gd first)
 	"res://game/art/break_art.gd",

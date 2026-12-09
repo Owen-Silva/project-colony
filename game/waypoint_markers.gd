@@ -16,6 +16,10 @@ const P = preload("res://game/art/palette.gd")
 ## The pin, art px (tip = bottom centre). '#' ink, h highlight, c colour, d shade, w light dot.
 const PIN := ["..#####..", ".#hhccc#.", "#hhccccd#", "#hcwwccd#", "#hcwwccd#", "#hccccdd#",
 	".#ccccd#.", ".#cccdd#.", "..#cdd#..", "...#d#...", "....#...."]
+## lane qol-wp: the Home / Capital marker (auto "home"), same size and tip: a house on a post, roof in its
+## colour, k = door.
+const HOUSE := ["....#....", "...#c#...", "..#hcc#..", ".#hcccd#.", "#hcccccd#", "#########", ".#wwwww#.",
+	".#wwkww#.", ".#wwkww#.", ".#######.", "....#...."]
 const PIN_W := 9
 const PIN_H := 11
 const EDGE_ART := 8.0         # pinned markers: art px between the pin and the safe-area edge (room for the arrow)
@@ -59,6 +63,8 @@ static func layout(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt
 
 ## layout() against any safe rectangle (screen px): inside it = on screen, else pinned to its edge.
 static func layout_in(hero_screen: Vector2, hero_tile: Vector2, wp: Dictionary, ppt: float, safe: Rect2) -> Dictionary:
+	if safe.size.x < 0.0 or safe.size.y < 0.0:   # lane qol: a view smaller than the margins (the 64 px headless
+		safe = Rect2(safe.get_center(), Vector2.ZERO)   # test viewport, now that every game has a Home marker): pin
 	var off := Explore.wp_offset(hero_tile.x, hero_tile.y, wp)
 	var dist := off.length()
 	var dir := off / dist if dist > 0.0001 else Vector2.UP
@@ -183,7 +189,7 @@ func _draw_markers() -> void:
 			continue
 		var lay := layout_in(hero_screen, hero_tile, wp, ppt, _k_safe)
 		var p: Vector2 = lay.pos
-		var tex := _pin_tex(int(wp.color))
+		var tex := _pin_tex(int(wp.color), wp.auto == "home")
 		var id: int = wp.id
 		if not lay.pinned:
 			var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
@@ -278,19 +284,22 @@ func _pin_label(id: int, d: int, nm: String, font: Font, fs: int) -> Array:
 	return c
 
 ## The pin for colour index i (built once, nearest-filtered when drawn scaled).
-static func _pin_tex(i: int) -> Texture2D:
+static func _pin_tex(i: int, home := false) -> Texture2D:
 	i = posmod(i, Explore.WP_COLORS.size())
-	if _pins.has(i):
-		return _pins[i]
+	var key := i + (100 if home else 0)    # lane qol-wp: house glyph textures cached apart
+	if _pins.has(key):
+		return _pins[key]
 	var base := Color(Explore.WP_COLORS[i])
-	var cols := {"#": P.INK, "h": base.lightened(0.35), "c": base, "d": base.darkened(0.3), "w": Color(1.0, 0.98, 0.9)}
+	var cols := {"#": P.INK, "h": base.lightened(0.35), "c": base, "d": base.darkened(0.3), "w": Color(1.0, 0.98, 0.9),
+		"k": P.WOOD[1]}
+	var bm: Array = HOUSE if home else PIN
 	var img := Image.create(PIN_W, PIN_H, false, Image.FORMAT_RGBA8)
 	for y in PIN_H:
-		var row: String = PIN[y]
+		var row: String = bm[y]
 		for x in PIN_W:
 			var ch := row[x]
 			if cols.has(ch):
 				img.set_pixel(x, y, cols[ch])
 	var tex := ImageTexture.create_from_image(img)
-	_pins[i] = tex
+	_pins[key] = tex
 	return tex

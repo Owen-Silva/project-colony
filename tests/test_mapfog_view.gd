@@ -379,12 +379,12 @@ func scene_test_mapfog_view_list_one_row_per_waypoint(t) -> void:
 	s.explore.knocked_out(h.x + 3, h.y + 4)
 	var wps: Array = s.explore.waypoints
 	var autos := wps.filter(func(w): return w.auto == "ko").size()
-	t.check(wps.size() == 3 and autos == 1, "2 placed + the auto 'Last knocked out' (%d, %d auto)" % [wps.size(), autos])
+	t.check(wps.size() == 4 and autos == 1, "2 placed + the auto 'Last knocked out' + Home (%d, %d auto)" % [wps.size(), autos])
 	var mv = _map_view(t, s)
 	t.check(mv.waypoint_rows() == wps.size(), "one row per waypoint, hidden + auto included (%d rows, %d waypoints)" % [mv.waypoint_rows(), wps.size()])
 	_wp_add(s, h.x, h.y + 12, "Charlie")
 	mv.update_frame(0.016)
-	t.check(mv.waypoint_rows() == 4 and mv.waypoint_rows() == s.explore.waypoints.size(), "a new waypoint adds a row (%d rows)" % mv.waypoint_rows())
+	t.check(mv.waypoint_rows() == 5 and mv.waypoint_rows() == s.explore.waypoints.size(), "a new waypoint adds a row (%d rows)" % mv.waypoint_rows())
 	mv.queue_free()
 
 ## The minimap's "anything changed?" check caches the dots hash per (tick, applied commands, view, counts):

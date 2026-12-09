@@ -12,6 +12,7 @@ const FX_ANIMS := ["fx/fire", "fx/fire_smoke", "fx/gen_smoke", "fx/smelter_spark
 static func _build_fx(seed: int = 1):
 	var s = load("res://game/art/art_set.gd").new()
 	load("res://game/art/recipes/industry_fx.gd").build(s, seed)
+	load("res://game/art/recipes/civic.gd").build(s, seed)    # lane charter: icon/town_hall
 	return s
 
 func test_s3view_resource_and_kind_icons(t) -> void:
@@ -24,7 +25,7 @@ func test_s3view_resource_and_kind_icons(t) -> void:
 	for k: String in Defs.BUILD_ORDER_S3:
 		var n := "icon/" + k
 		t.check(s.has(n) and s.size(n) == Vector2i(16, 16), "%s exists and is 16x16" % n)
-	t.check(Defs.BUILD_ORDER_S3.size() == 8, "8 stage 3 kinds")
+	t.check(Defs.BUILD_ORDER_S3.size() == 9, "9 stage 3 kinds (lane charter: town_hall)")
 	# the resource icons fill their 14x14 box (bold, readable at 32-48 screen px)
 	for r: String in RES_ICONS:
 		var u: Rect2i = s.images["icon/" + r].get_used_rect()

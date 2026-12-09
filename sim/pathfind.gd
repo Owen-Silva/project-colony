@@ -1532,3 +1532,43 @@ static func _pop(heap: Array) -> int:
 		i = c
 	heap[i] = last
 	return top
+
+## lane tradeperf: ready ONE chunk of the component check's area for a search from `start` to `goals` ahead of need
+## (the first chunk, row by row, of the area and one chunk round it, whose terrain is not generated yet or whose labels are stale): generate its terrain,
+## or label it. Returns true if it did that work, false when the whole area is ready (or there is no area). Time
+## only: the check's answer and every search's result are a pure function of the world, whatever the caches hold.
+## Trade's caravans call it on a few spread ticks before their approach search (a cold area made the check answer
+## "don't know", so a search for a storage out of reach used its whole 4000-node budget: ~16 ms on the cloud runner).
+static func warm_area(world, start: Vector2i, goals: Dictionary) -> bool:
+	if goals.is_empty():
+		return false
+	var reg := _region(start, goals)
+	if reg.size.x == 0:
+		return false
+	var per := Defs.CHUNK_SIZE / BLOCK
+	var sbx := posmod(start.x, Defs.WORLD_W) / BLOCK
+	var sby := floori(float(start.y) / BLOCK)
+	# The area's chunks plus one all round (the check reads the borders of every chunk it enters: `_cross`).
+	var cx0 := floori(float(sbx + reg.position.x) / per) - 1
+	var cx1 := floori(float(sbx + reg.end.x - 1) / per) + 1
+	var cy0 := maxi(0, floori(float(sby + reg.position.y) / per) - 1)
+	var cy1 := mini(Defs.WORLD_HEIGHT_CHUNKS - 1, floori(float(sby + reg.end.y - 1) / per) + 1)
+	_sync_world(world)
+	var synced := false
+	for cy in range(cy0, cy1 + 1):
+		for cx in range(cx0, cx1 + 1):
+			var wx := posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
+			if not world.has_chunk(wx, cy):
+				world.get_chunk(wx, cy)
+				return true
+			if not synced:
+				_sync(world)            # the building tiles the labels are checked against (as `connected` does)
+				synced = true
+			var ck := _ckey(wx, cy)
+			if _lab.has(ck) and _snap[ck] == world.get_chunk(wx, cy) and _sblk[ck] == _blk.get(ck, PackedInt32Array()):
+				continue
+			_lbudget = 1
+			_full = false
+			_labels(world, wx, cy)
+			return true
+	return false

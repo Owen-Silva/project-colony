@@ -22,6 +22,7 @@ const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
 const TradeScreen = preload("res://ui/trade_screen.gd")   # lane trade
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
+const SleepNode = preload("res://game/sleep.gd")   # lane qol: sleep through the night
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
@@ -59,7 +60,7 @@ const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
-const RECENT_MAX := 9             # menu bar: recent-buildings strip length
+const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
 var sim
 var clock
@@ -96,7 +97,7 @@ var _sent_gather := -1
 var _sent_gather_tick := -10
 
 # Hands + the menu bar (lane menubar: keys 1-9 open menus; buildings come from the Build picker).
-var recent: Array = []        # recently picked buildings, newest first (<= RECENT_MAX; saved in meta.json)
+var recent: Array = []        # lane qol: the off-hand ([] or [building id]; saved in meta.json as "recent")
 var menus                     # ui/menu_registry.gd: what each of the 9 bar slots opens
 var menu_bar                  # ui/menu_bar.gd (= hud_colony.menu_bar)
 var gait := "walk"            # walk / sprint / sneak (sent with the move intent)
@@ -131,6 +132,7 @@ var civ_layer                 # lane civs: game/civ_layer.gd (other civilization
 var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
+var sleep                     # lane qol: game/sleep.gd (Sleep card, dim, fast night)
 var map_layer: CanvasLayer
 var map_view                  # game/map_view.gd
 var hud_survival              # ui/survival_hud.gd
@@ -161,6 +163,7 @@ var trade_screen              # lane trade: ui/trade_screen.gd (the menu bar's s
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
 var wp_markers                # mapfog: game/waypoint_markers.gd
+var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoint toggle -> sim, Surveying coordinates line
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
 var _road_ghost               # RoadGhost: the road tool's 1x1 ghost (colony_view draws building ghosts)
 var selection                 # game/selection_layer.gd (lane orders): colonist selection + direct orders
@@ -234,6 +237,9 @@ func _ready() -> void:
 	night = NightOverlay.new()
 	add_child(night)
 	night.setup(world_root, "2d" if _arg("lights") == "2d" else "mask")
+	sleep = SleepNode.new()          # lane qol
+	add_child(sleep)
+	sleep.setup(self)
 	map_layer = CanvasLayer.new()
 	map_layer.layer = 3
 	add_child(map_layer)
@@ -265,6 +271,9 @@ func _ready() -> void:
 	_add_minimap()
 	_add_waypoints()   # mapfog
 	_setup_menus()
+	var done_alerts: Node = load("res://game/alerts.gd").new()   # lane qol-alerts: toast + chime when things finish
+	done_alerts.main = self
+	add_child(done_alerts)
 
 	title = TitleMenu.new()
 	title.store = world_store
@@ -386,12 +395,77 @@ func _reset_view() -> void:
 	_sent_gait = "walk"
 
 func _set_zoom(z: float) -> void:
+	var was := zoom
 	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
+	if zoom <= ZOOM_MIN + 0.001 and (was > ZOOM_MIN + 0.001 or _zoom_floor_at < 0.0):
+		_zoom_floor_at = _now       # lane qol: the overscroll beat starts
+	elif zoom > ZOOM_MIN + 0.001:
+		_zoom_floor_at = -1.0
 	camera.zoom = Vector2(zoom, zoom)
 	# >= 1x: nearest (crisp art pixels); < 1x: mipmapped strategy view (no shimmer).
 	world_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	chunks.set_zoom(zoom)
 	colony_view.set_zoom(zoom)
+
+## Lane qol (Owen 12-06: "when you zoom out to the max you can see more then loads in on the map"): one more
+## zoom-out step at the farthest world zoom slides into the map. The map opens at its closest step, which is the
+## same scale as the world at ZOOM_MIN (8 screen px per tile), centred on the same tile, fades in over the world
+## (MAP_SLIDE_S), then eases out one more map step; the map draws (and loads) far more of the world from there.
+## One zoom-in step at the map's closest step slides back out to the world (hero view, farthest zoom).
+const MAP_SLIDE_S := 0.25
+const MAP_OVERSCROLL_S := 0.2   # a zoom-out notch within this long of reaching the farthest zoom stops there (a fast
+								# scroll lands on 0.25x first; the next notch after a beat slides into the map)
+var _map_slide: Tween
+var _world_under_map := false   # the world keeps drawing under the map while it fades in / out
+var _zoom_floor_at := -1.0      # _now when the zoom reached ZOOM_MIN (-1 = not there)
+
+func zoom_out_to_map() -> void:
+	if map_view.visible:
+		return
+	var c := screen_to_world(screen_center())
+	press_menu(menus.slot_of("map"))           # the map menu (closes any other menu, as M / 3 do)
+	if not map_view.visible:
+		return
+	map_view.set_zoom_index(MapView.ZOOMS.size() - 1)
+	map_view.center_on(float(c[0]) / Defs.TILE_PX, float(c[1]) / Defs.TILE_PX)
+	_slide_map(true)
+
+func zoom_in_from_map() -> void:
+	if not map_view.visible:
+		return
+	_set_zoom(ZOOM_MIN)
+	_slide_map(false)
+
+## Lane qol: stop a running slide and leave the map fully drawn (no world under it).
+func _end_map_slide() -> void:
+	if _map_slide != null and _map_slide.is_valid():
+		_map_slide.kill()
+	_world_under_map = false
+	map_view.modulate.a = 1.0
+
+func _slide_map(into: bool) -> void:
+	if _map_slide != null and _map_slide.is_valid():
+		_map_slide.kill()
+	world_root.visible = true                   # the world stays under the map while it fades
+	_world_under_map = true
+	map_view.modulate.a = 0.0 if into else 1.0
+	_map_slide = create_tween()
+	_map_slide.tween_property(map_view, "modulate:a", 1.0 if into else 0.0, MAP_SLIDE_S)
+	if into:
+		var nxt: int = MapView.ZOOMS.size() - 2
+		_map_slide.tween_callback(func() -> void:
+			_world_under_map = false
+			if map_view.visible:
+				world_root.visible = false
+				map_view.set_zoom_index(nxt)
+				map_view.ppt = MapView.ZOOMS[nxt + 1])
+		_map_slide.tween_property(map_view, "ppt", float(MapView.ZOOMS[nxt]), MAP_SLIDE_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	else:
+		_map_slide.tween_callback(func() -> void:
+			_world_under_map = false
+			if map_view.visible:
+				press_menu(menus.slot_of("map"))   # closes it the menu way
+			map_view.modulate.a = 1.0)
 
 ## F5: the next zoom preset above the current zoom (wraps to the first).
 func cycle_zoom() -> void:
@@ -404,6 +478,10 @@ func cycle_zoom() -> void:
 ## Ctrl+wheel: one preset in or out (stops at the ends).
 func step_zoom(zoom_in: bool) -> void:
 	var i := ZOOM_PRESETS.size() - 1 if zoom_in else 0
+	if not zoom_in and zoom <= ZOOM_MIN + 0.001:   # lane qol: past the farthest zoom = the map (after a beat)
+		if _zoom_floor_at >= 0.0 and _now - _zoom_floor_at >= MAP_OVERSCROLL_S:
+			zoom_out_to_map()
+		return
 	for j in ZOOM_PRESETS.size():
 		var z: float = ZOOM_PRESETS[j]
 		if zoom_in and z > zoom + 0.001:
@@ -424,7 +502,7 @@ func _process(delta: float) -> void:
 	_send_attack_intent()
 	var frozen: bool = title.visible or sim.game_over      # title / game-over screen
 	var _p_sim := Time.get_ticks_usec()
-	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else clock.advance(delta))   # lane lockstep: turns run in net/session.gd
+	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim
 	var in_map: bool = map_view.visible
 	if playing and not frozen and not sim.paused:
@@ -449,8 +527,9 @@ func _process(delta: float) -> void:
 		chunks.set_origin(snappedf(px, ChunkRenderer.CHUNK_PX), snappedf(py, ChunkRenderer.CHUNK_PX))
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
-	world_root.visible = not in_map and not title.visible
-	if not in_map and not title.visible:
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible   # lane qol: drawn under a sliding map
+	world_root.visible = world_on
+	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
@@ -466,7 +545,7 @@ func _process(delta: float) -> void:
 		colony_view.hero_pos = fcam.hero_local(render_px)
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
-	if not in_map and not title.visible:
+	if world_on:
 		var _p_sprites := Time.get_ticks_usec()
 		colony_view.update_sprites(delta)
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
@@ -474,7 +553,7 @@ func _process(delta: float) -> void:
 	_hold_place()
 	_update_gather()
 	_update_target()
-	if not in_map:
+	if world_on:
 		colony_view.queue_redraw()
 	else:
 		var pan := Vector2.ZERO
@@ -485,12 +564,13 @@ func _process(delta: float) -> void:
 		map_view.selected_id = selected_id
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
-	night.update_frame(sim, self, delta, not in_map and not title.visible)
+	night.update_frame(sim, self, delta, world_on)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
 	hud_survival.visible = not title.visible and (not hud_hidden or sim.game_over)
 	hud.status_off("f1", hud_hidden)
+	qol_wp.update(self)   # lane qol-wp
 	target.visible = show_hud
 	if minimap != null:
 		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.
@@ -629,7 +709,7 @@ func _unhandled_input(e: InputEvent) -> void:
 				if e.ctrl_pressed or _key(KEY_CTRL):
 					step_zoom(up)
 				else:
-					cycle_hand(-1 if up else 1)   # menu bar: cycles the recent strip while a building is in hand
+					cycle_hand(-1 if up else 1)   # lane qol: swaps hand and off-hand while a building is in hand
 			MOUSE_BUTTON_LEFT:
 				_left_press(e.position)
 			MOUSE_BUTTON_RIGHT:
@@ -678,7 +758,11 @@ func _screen_key(e: InputEventKey) -> bool:
 	if build_mode != null and build_mode.handle_key(e):   # lane buildmode: Del cancels a site, R (hand) can't rotate
 		return true
 	match k:
-		KEY_Q: set_hand("")                         # empty the hand (the recent strip keeps it)
+		KEY_Q: stow_hand()                          # empty the hand (lane qol: the building goes to the off-hand)
+		KEY_Z:                                      # lane qol: sleep (night, everyone sheltered)
+			if not sleep.request():
+				return false
+		KEY_F: swap_hand()                          # lane qol: swap hand and off-hand (Minecraft's F; command mode's F = Gather, handled above)
 		KEY_E: open_picker()   # lane buildmode: E = the full Build picker for the hand (1 = Build mode)
 		KEY_P:
 			if map_view.visible:
@@ -810,7 +894,7 @@ func _setup_menus() -> void:
 	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
 	menu_bar.setup(menus, hud_colony.root)
 	menu_bar.slot_pressed.connect(press_menu)
-	menu_bar.recent_pressed.connect(func(k: String): set_hand(k, false))
+	menu_bar.recent_pressed.connect(func(_k: String): swap_hand())   # lane qol: a click on the off-hand slot swaps
 	menu_bar.more_pressed.connect(_more_action)
 
 ## Key i + 1 or a click on menu slot i: opens it (closing any other menu), the same again closes it; a locked
@@ -845,21 +929,35 @@ func _more_action(a: String) -> void:
 			if not overview.is_open():
 				press_menu(menus.slot_of("people"))
 
-## Hold `kind` ("" = empty hand). remember = move it to the front of the recent strip (a pick); the wheel and a
-## click on the strip don't reorder it. Holding a building leaves command mode (lane orders: right-click places).
+## Hold `kind` ("" = empty hand). Lane qol (off-hand, Minecraft-like): remember = a pick (Build picker, a new
+## building): the building held before goes to the one off-hand slot (`recent`); the wheel / F / a click on the slot
+## swap hand and off-hand instead (swap_hand). Holding a building leaves command mode (lane orders: right-click places).
 func set_hand(kind: String, remember := true) -> void:
+	var prev := build_kind
 	build_kind = kind if Contract.is_buildable(kind) else ""
 	if build_kind != "":
-		if remember:
-			recent.erase(build_kind)
-			recent.push_front(build_kind)
-			if recent.size() > RECENT_MAX:
-				recent.resize(RECENT_MAX)
+		if remember and prev != "" and prev != build_kind:
+			recent = [prev]
 		if selection != null:
 			selection.clear()
 	else:
 		end_build()
 	_sync_hand()
+
+## Lane qol: F / the wheel / a click on the off-hand slot: the building in hand and the off-hand trade places
+## (either may be empty; both empty = nothing).
+func swap_hand() -> void:
+	var off: String = String(recent[0]) if not recent.is_empty() else ""
+	if build_kind == "" and off == "":
+		return
+	recent = [build_kind] if build_kind != "" else []
+	set_hand(off, false)
+
+## Lane qol: Q empties the hand; the building goes to the off-hand so a swap brings it back.
+func stow_hand() -> void:
+	if build_kind != "":
+		recent = [build_kind]
+	set_hand("", false)
 
 func _sync_hand() -> void:
 	hud_colony.set_hand(build_kind, recent)
@@ -869,20 +967,21 @@ func _sync_hand() -> void:
 	if build_mode != null:
 		build_mode.sync_hand()   # lane buildmode: the docked picker frames the building in hand
 
-## Wheel: the next (+1) / previous (-1) building of the recent strip, wrapping. Nothing with an empty hand.
-func cycle_hand(d: int) -> void:
-	if build_kind == "" or recent.is_empty():
+## Wheel (either way) while a building is in hand: swap hand and off-hand (lane qol). Nothing with an empty hand.
+func cycle_hand(_d: int) -> void:
+	if build_kind == "":
 		return
-	set_hand(String(recent[posmod(recent.find(build_kind) + d, recent.size())]), false)
+	swap_hand()
 
 ## A building clicked in the Build picker: hold it, close the picker.
 func _on_picked(kind: String) -> void:
 	inventory.close()
 	set_hand(kind)
 
-## meta.json -> the recent strip: "recent" (this lane), else an old save's 9-slot "hotbar" (its selected slot
-## first, then slot order). Unknown / duplicate ids dropped, <= RECENT_MAX.
-static func recent_from_meta(meta: Dictionary) -> Array:
+## meta.json -> the off-hand: "recent" (menu bar lane: up to 9, newest first; lane qol: 1), else an old save's 9-slot
+## "hotbar" (its selected slot first, then slot order). Unknown / duplicate ids and `hand` (the building in hand:
+## old saves kept it at the front) dropped, <= RECENT_MAX.
+static func recent_from_meta(meta: Dictionary, hand := "") -> Array:
 	var src: Array = []
 	if meta.get("recent") is Array:
 		src = meta.recent
@@ -895,7 +994,7 @@ static func recent_from_meta(meta: Dictionary) -> Array:
 	var out: Array = []
 	for v in src:
 		var id := String(v) if v is String else ""
-		if Contract.is_buildable(id) and not out.has(id) and out.size() < RECENT_MAX:
+		if Contract.is_buildable(id) and id != hand and not out.has(id) and out.size() < RECENT_MAX:
 			out.append(id)
 	return out
 
@@ -1060,9 +1159,9 @@ func play_world(id: String) -> bool:
 func _enter_world(id: String, meta: Dictionary) -> void:
 	world_id = id
 	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
-	recent = recent_from_meta(meta)                # old saves: the hotbar becomes the recent strip
 	var h: String = String(meta.get("hand", "")) if meta.get("hand") is String else ""
-	set_hand(h if recent.has(h) else "", false)    # old saves load with an empty hand
+	recent = recent_from_meta(meta, h)             # lane qol: the off-hand (old saves: the next recent / hotbar building)
+	set_hand(h, false)                             # pre-menu-bar saves have no "hand": they load empty-handed
 	hud_survival.set_planet(planet_name)
 	_play_t = 0.0
 
@@ -1089,6 +1188,8 @@ func save_world() -> String:
 ## mp (lane lockstep): a multiplayer world: never touch the sim's state here (every machine must keep the same).
 func _attach(s, mp := false) -> void:
 	sim = s
+	if sleep != null:
+		sleep.wake_up("")               # lane qol: a load / new game never starts asleep
 	if not mp:
 		sim.paused = false          # a loaded world always starts running (older saves stored the Esc menu's pause)
 	clock.sim = s
@@ -1201,6 +1302,7 @@ func toggle_map() -> void:
 		open_map()
 
 func open_map() -> void:
+	_end_map_slide()   # lane qol: a plain open (M / 3) is never half faded
 	map_view.open(sim, _ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	world_root.visible = false
 	_release_hands()
@@ -1210,6 +1312,8 @@ func close_map() -> void:
 		return
 	map_view.visible = false
 	map_view.ghost = []
+	_world_under_map = false   # lane qol
+	map_view.modulate.a = 1.0
 	world_root.visible = true
 	_map_pressing = false
 	_map_dragging = false
@@ -1219,7 +1323,10 @@ func close_map() -> void:
 func _map_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton:
 		if e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_UP:
-			map_view.zoom_at(e.position, 1)
+			if map_view.at_closest_zoom():         # lane qol: one more step in = back to the world
+				zoom_in_from_map()
+			else:
+				map_view.zoom_at(e.position, 1)
 		elif e.pressed and e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			map_view.zoom_at(e.position, -1)
 		elif e.button_index == MOUSE_BUTTON_LEFT:

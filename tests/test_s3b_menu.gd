@@ -104,7 +104,7 @@ func scene_test_main_inventory_locks(t) -> void:
 	_cheat(m.sim, "unlock_tech", ["smelting"])
 	m.open_build()
 	m.inventory.pick("smelter")
-	t.check(m.build_kind == "smelter" and m.recent[0] == "smelter", "unlocked smelter reaches main's hand: %s" % [m.build_kind])
+	t.check(m.build_kind == "smelter" and not m.recent.has("smelter"), "unlocked smelter reaches main's hand (lane qol: not the off-hand): %s" % [m.build_kind])
 	t.check(not m.inventory.is_open(), "picking did not close the Build picker")
 	m.inventory.close()
 	m.queue_free()

@@ -179,9 +179,10 @@ func test_mapfog_waypoint_commands(t) -> void:
 	s.enqueue(_C().waypoint_add(s.tick, 120, 340, "  Iron hill  ", 3))
 	s.enqueue(_C().waypoint_add(s.tick, -5, 99999, "", 99))
 	s.step()
-	t.check(e.waypoints.size() == 2, "two waypoints: %d" % e.waypoints.size())
-	var a: Dictionary = e.waypoints[0]
-	var b: Dictionary = e.waypoints[1]
+	var mine: Array = e.waypoints.filter(func(w): return w.auto == "")   # lane qol-wp: the built-in Home is there too
+	t.check(mine.size() == 2, "two waypoints: %d" % mine.size())
+	var a: Dictionary = mine[0]
+	var b: Dictionary = mine[1]
 	t.check(a.name == "Iron hill" and a.color == 3 and a.x == 120 and a.y == 340 and not a.hidden, "added: %s" % [a])
 	t.check(b.name == "Waypoint %d" % b.id and b.x == Defs.WORLD_W - 5 and b.y == Defs.WORLD_H - 1, "defaults/clamps: %s" % [b])
 	t.check(b.color >= 0 and b.color < e.WP_COLORS.size(), "colour index wrapped into the palette")
@@ -194,7 +195,7 @@ func test_mapfog_waypoint_commands(t) -> void:
 	s.enqueue(_C().waypoint_delete(s.tick, a.id))
 	s.enqueue(_C().waypoint_delete(s.tick, 777))        # unknown id: ignored
 	s.step()
-	t.check(e.waypoint(a.id).is_empty() and e.waypoints.size() == 1, "deleted")
+	t.check(e.waypoint(a.id).is_empty() and e.waypoints.size() == 2, "deleted (b + Home left)")
 	t.check(not e.waypoint(b.id).hidden, "shown again")
 	var long := "x".repeat(80)
 	s.enqueue(_C().waypoint_add(s.tick, 1, 1, long, 0))
@@ -255,7 +256,8 @@ func test_mapfog_save_roundtrip(t) -> void:
 	var b = Sim.new()
 	b.from_dict(d)
 	t.check(JSON.stringify(b.explore.canonical()) == JSON.stringify(s.explore.canonical()), "explore state round-trips")
-	t.check(b.explore.waypoints.size() == 1 and b.explore.waypoints[0].name == "Camp", "waypoint round-trips")
+	var bw: Array = b.explore.waypoints.filter(func(w): return w.auto == "")   # lane qol-wp: + the built-in Home
+	t.check(bw.size() == 1 and bw[0].name == "Camp" and not b.explore.home_wp().is_empty(), "waypoint round-trips")
 	if f.x >= 0:
 		t.check(b.explore.seen_tile(b.world, f.x, f.y) == s.explore.seen_tile(s.world, f.x, f.y), "last-seen tile round-trips")
 	t.check(b.state_hash() == s.state_hash(), "state hash equal after load")
