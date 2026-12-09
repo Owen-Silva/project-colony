@@ -167,3 +167,49 @@ offset and `RIVER_PM` (BIO-GEN), `STORM` kind (BIO-CLIMATE), `GRAZER`/`PREDATOR`
 | BIO-FARM / LIFE / CLIMATE | their rows in section 9; add helpers to `biome_defs.gd` | climate, ids |
 | SPACE-* | roll PlanetParams, families, `NATIVE_LIFE` weights | the home planet's neutral params |
 | ALIEN-A/B/C | `alien_rules.gd`, alien rows in 9 | the alien ids, centres (gen 3) |
+
+## 12. BIO-GEN API (lane BIO-GEN; gen 2 sits behind a dev switch, gen 1 stays the default)
+
+- **Generation version** `gen_ver` (int). **1** = today's terrain, frozen bit-identical forever (pinned by
+  `GOLD_TERRAIN` in `tests/test_biomes_core.gd` and the per-seed gen 1 pins in `tests/test_biomes_gen.gd`).
+  **2** = biomes. `WorldGen.new(seed, gen_ver := 1)`, `World.new(seed, gen_ver := 1)`. `world.gen` stays the
+  WorldGen object (`world.gen.seed`, `world.gen.terrain_at` unchanged); the version is `world.gen_ver`
+  (== `world.gen.gen_ver`).
+- **Switch.** `Sim.gen_new_worlds` (static int, default **1**); `new_game` builds `World.new(seed,
+  Sim.gen_new_worlds)`; dev chat command `/worldgen 1|2` (new worlds only; a world keeps the gen it was made with).
+  The lead flips the default when all 13 start biomes have art.
+- **Save.** `Sim.to_dict` writes `"gen"` on every save; `from_dict` reads `d.get("gen", 1)` (missing = gen 1, so
+  every older save loads as gen 1). `SaveSystem.SAVE_VERSION` 6 (the v5 -> v6 step adds nothing). The gen is not in
+  `state_hash`; biome bytes are never saved. A join snapshot is a `to_dict`, so it carries the gen.
+- **Gen 2, one pass per tile** (`WorldGen.generate_chunk2`):
+  1. `e` = gen 1's elevation sample; `e_q = int(e * 65536.0)`, and `e_q = 0` on polar ICE (no sample there);
+     `hi = e_q > Climate.HIGH_E`.
+  2. Land biome `lb` = the hotspot biome when the tile is inside the disc of its 512-cell, else
+     `luts[(24 if hi else 0) + cell]` (cell = Climate's climate cell of the tile, section 3).
+  3. Terrain = gen 1's `_classify` with `lb`'s thresholds: FOREST when moisture > `0.12 + FOREST_DT[lb] / 1000.0`;
+     river WATER / SAND half-widths `0.018` / `0.032` x `RIVER_PM[lb] / 1000` (a missing row = gen 1's numbers
+     exactly). Then gen 1's `_feature`, then civ clearings.
+  4. Biome byte = exactly `Climate.biome_chunk(wrapped cx, cy, terrain, e_q)` (a test pins the equality). It is
+     taken before civ clearings, which never make or remove SAND or WATER, so it never changes in play.
+  `FOREST_DT`, `RIVER_PM` and `DEPOSIT` shape generated terrain and deposits, so once gen 2 ships they freeze with
+  it like section 6 (a change = gen 3); until then they are free to tune.
+- **World.** `world.biome(x, y) -> int` (x wraps, y clamped to the map; gen 1 returns 0 with no work).
+  `world.biome_chunk(cx, cy) -> PackedByteArray` (1024 bytes, row-major like terrain; cx wraps; gen 1 = a shared
+  all-zero array; treat it as read-only). Cached in `world._bcache` (cleared wholesale at `CACHE_MAX`); player edits
+  never change a biome. `world.biome_set() -> PackedByteArray` = the planet's biomes in slot order (section 7:
+  slot = index; gen 1 = `[TEMPERATE]`). `world.adopt_chunk(cx, cy, terrain, biome := PackedByteArray())`: pass the
+  biome bytes made off the main thread too, else `biome_chunk` regenerates that chunk on first use.
+- **WorldGen.** `generate_chunk2(cx, cy) -> [terrain, biome]` is pure and thread-safe like `generate_chunk` (gen 1:
+  `[generate_chunk bytes, all zero]`). `generate_chunk(cx, cy)` keeps returning terrain only (gen 2: the same
+  terrain as `generate_chunk2`). `clone()` = a new WorldGen with the same seed, gen_ver and `civ_sites`: **a
+  background generator must be `world.gen.clone()`**, never `get_script().new(seed)` (that makes gen 1 bytes on a
+  gen 2 world). `terrain_at(x, y)` and `biome_at(x, y)` give one tile, equal to the chunk path; in gen 2 they fill
+  a corner memo, so they are main-thread only (the sim's WorldGen; a clone has its own memo).
+- **Deposits (gen 2).** Kind from the `DEPOSIT` row of the biome at the deposit's centre tile: COAL when
+  `roll * (iron + coal) < coal * 100` (roll = gen 1's `(h / 10000) % 100`). Copper waits for BIO-VOLC (no
+  `Defs.Deposit` id yet). Temperate keeps gen 1's 55 % coal. Gen 1 deposits are unchanged.
+- **Landing (gen 2).** `Sim.find_landing` also needs `world.biome(x, y) == TEMPERATE`, checked before `_clear3`;
+  a gen 1 world is all temperate, so its landing is unchanged. `Player.pick_landing` (MP joiners) does not have
+  the rule yet (owner: the MP lane).
+- **Planet.** The home planet is `Climate.new(seed)`: the start-set roll, neutral params. PlanetParams storage
+  for other bodies comes with SPACE-CORE (`Climate` already takes a biome set).
