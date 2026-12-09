@@ -937,14 +937,15 @@ static func _sv_baobab(v: int, sd: int) -> Dictionary:
 		var Tw := Px.img(W, H)
 		for i in tips.size():
 			var p: Vector2 = tips[i]
-			for j in 3:
-				var ang := -PI / 2.0 + (j - 1) * 0.6 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
+			for j in 2:
+				var ang := -PI / 2.0 + (j - 0.5) * 1.1 + (Px.rand01(sd, i, 10 + j) - 0.5) * 0.3
 				var ln := 4.0 + Px.rand01(sd, i, 20 + j) * 3.0
 				Ch._seg(Tw, p, p + Vector2(cos(ang), sin(ang)) * ln, B[1])
-			if i % 2 == 0:
-				var px := roundi(p.x) + (1 if i % 4 == 0 else -1)
+			var uu := (floori(i / 2.0) + 0.5) / n * 2.0 - 1.0
+			if i % 2 == 1 or absf(uu) > 0.5:
+				var px := roundi(p.x) + (1 if Px.hash3(sd, i, 31) % 2 == 0 else -1)
 				var py := roundi(p.y) + 1
-				var sl := 2 + Px.hash3(sd, i, 30) % 3
+				var sl := 3 + Px.hash3(sd, i, 30) % 3
 				for yy in sl:
 					Px.put(Tw, px, py + yy, B[1])
 				var pt := py + sl
