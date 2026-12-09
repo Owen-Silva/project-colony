@@ -22,7 +22,9 @@
 #   (made the committed fixture: seed 11, 480 game min; gunzip xplat_out/fixture_11.json.gz to tools/fixtures/lockstep_xplat.json)
 # Town:    cloudtest --committed --timeout 120 --artifacts "xplat_out/**" -- "MODE=record START=town SEEDS=11 MINUTES=150 bash tools/cloud_lockstep_xplat.sh"
 #   (made the committed tools/fixtures/lockstep_xplat_town.json with SEEDS='11 3' MINUTES=200: seed 3, 360000 ticks,
-#   51055 cmds, pop 36 -> 93; = fixture_town_3.json.gz unzipped, plus the count copy's exact "drops" / end idle counts)
+#   51055 cmds, pop 36 -> 93; = fixture_town_3.json.gz unzipped, plus the count copy's exact "drops" / end idle counts).
+#   Re-recorded 12-09 after merging main 73666a3 (v0.1.5 + charter + tradeperf changed the game): seed 11 480 min
+#   (fixture_11), town seed 3 200 min = count_town_3.json.gz (51054 cmds, pop 36 -> 99); recorder_match diff=0 both)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).
 set -u
 MODE=${MODE:-replay}
