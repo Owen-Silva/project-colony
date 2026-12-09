@@ -365,14 +365,73 @@ const ACACIA_HI := [Color("#527040"), Color("#7f9445"), Color("#b6b860"), Color(
 const IRONSTONE := [Color("#2b1c2c"), Color("#4a2833"), Color("#723a37"), Color("#9c5640"), Color("#c47f55")]
 const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fbf5e8")]
 const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
+const GRANITE := [Color("#3a3240"), Color("#5f5560"), Color("#877a7c"), Color("#ae9f98"), Color("#d2c4b2")]
+const SV_SILT := [Color("#3b3237"), Color("#5c4f48"), Color("#7f6f5b"), Color("#a19073"), Color("#c3b28d")]
+const SV_WATER := [Color("#283630"), Color("#3e4b3c"), Color("#566146"), Color("#737c52"), Color("#9ea173")]
+const BAOBAB := [Color("#33263a"), Color("#57434f"), Color("#7f6463"), Color("#a6877a"), Color("#c9ab92")]
+const MARULA := [Color("#5e5226"), Color("#98902f"), Color("#c8c04a"), Color("#e8e48e")]
+const SORGHUM_LEAF := [Color("#2d4433"), Color("#4a653a"), Color("#748b47"), Color("#a3ad66")]
+const SORGHUM_HEAD := [Color("#47202b"), Color("#77342f"), Color("#a5523a"), Color("#cb7c50")]
+const HYENA := [Color("#4e4146"), Color("#7d6a5e"), Color("#a78f71"), Color("#cbb48d")]
+const HYENA_SPOT := [Color("#2a2130"), Color("#433540")]
 
 const SAVANNA_CHANNELS := {
-	"ground": ["SAVANNA_GRASS", "RED_EARTH", "DRY_MUD", "ASH"],
-	"stone": ["IRONSTONE"],
-	"flora": ["ACACIA_LEAF", "ACACIA_HI"],
-	"fauna": ["ZEBRA", "ZEBRA_STRIPE"],
+	"foliage": ["ACACIA_LEAF", "ACACIA_HI", "BAOBAB", "MARULA"],
+	"ground": ["SAVANNA_GRASS", "RED_EARTH", "DRY_MUD", "ASH", "GRANITE", "SV_SILT"],
+	"water": ["SV_WATER"],
+	"fixed": ["IRONSTONE", "ZEBRA", "ZEBRA_STRIPE", "HYENA", "HYENA_SPOT", "SORGHUM_LEAF", "SORGHUM_HEAD"],
 }
-const SAVANNA_VARIANTS := {"ground": [{}], "stone": [{}], "flora": [{}], "fauna": [{}]}
+const SAVANNA_VARIANTS := {
+	"foliage": [{}, {
+		"_name": "late dry season",
+		"ACACIA_LEAF": [Color("#2b3135"), Color("#494c38"), Color("#6e6a3f"), Color("#9a8c47"), Color("#c3b268")],
+		"ACACIA_HI": [Color("#6e6a3f"), Color("#9a8c47"), Color("#c3b268"), Color("#e3d597")],
+		"MARULA": [Color("#664a22"), Color("#a67c2c"), Color("#d6a843"), Color("#f2d283")],
+	}, {
+		"_name": "after the rains",
+		"ACACIA_LEAF": [Color("#1e3337"), Color("#2e4f37"), Color("#46713b"), Color("#6d983f"), Color("#a3c058")],
+		"ACACIA_HI": [Color("#46713b"), Color("#6d983f"), Color("#a3c058"), Color("#d5e088")],
+		"MARULA": [Color("#3f5a2a"), Color("#6c8a36"), Color("#9cb44c"), Color("#cfdc86")],
+	}, {
+		"_name": "silver thorn",
+		"ACACIA_LEAF": [Color("#24333b"), Color("#394f47"), Color("#597155"), Color("#849665"), Color("#b3b987")],
+		"ACACIA_HI": [Color("#597155"), Color("#849665"), Color("#b3b987"), Color("#dcdaae")],
+	}],
+	"ground": [{}, {
+		"_name": "late dry season",
+		"SAVANNA_GRASS": [Color("#4e4533"), Color("#897849"), Color("#bba565"), Color("#dbc689"), Color("#efe2b2")],
+		"DRY_MUD": [Color("#45343c"), Color("#6d534d"), Color("#967860"), Color("#bb9d78"), Color("#dbc398")],
+	}, {
+		"_name": "after the rains",
+		"SAVANNA_GRASS": [Color("#3b4530"), Color("#657139"), Color("#929f47"), Color("#bebf61"), Color("#e1db95")],
+		"RED_EARTH": [Color("#4f2638"), Color("#7e3c38"), Color("#a65841"), Color("#c98158"), Color("#e3ac7b")],
+		"ASH": [Color("#1f1b29"), Color("#332d3d"), Color("#4b4550"), Color("#675f5d")],
+	}, {
+		"_name": "red laterite",
+		"SAVANNA_GRASS": [Color("#50432f"), Color("#88703a"), Color("#bb9446"), Color("#dbb664"), Color("#f1d99a")],
+		"GRANITE": [Color("#3e2b36"), Color("#654340"), Color("#8b614f"), Color("#ae8366"), Color("#cda784")],
+		"SV_SILT": [Color("#40303a"), Color("#64494a"), Color("#89665a"), Color("#ab8a71"), Color("#caad8c")],
+	}],
+	"water": [{}, {
+		"_name": "after the rains",
+		"SV_WATER": [Color("#36332f"), Color("#52493e"), Color("#70644f"), Color("#918264"), Color("#b5a682")],
+	}, {
+		"_name": "late dry season",
+		"SV_WATER": [Color("#22352d"), Color("#334c38"), Color("#496641"), Color("#68834f"), Color("#94a46e")],
+	}, {
+		"_name": "red laterite",
+		"SV_WATER": [Color("#382a2e"), Color("#553a3a"), Color("#744f45"), Color("#946b56"), Color("#b68f73")],
+	}],
+	"fixed": [{}],
+}
+## Game kinds: 0 OPEN, 1 FOREST, 2 ROCK, 3 SHORE, 4 WATER (priority / spread / wobble as the game's look rows).
+const SAVANNA_GROUNDS := {
+	0: ["savanna_grass", 6.0, 6.0, 5.0, Color("#4d4630")],
+	1: ["savanna_earth", 7.0, 5.0, 5.0, Color("#55283a")],
+	2: ["savanna_rock", 3.0, 4.0, 3.0, Color("#3a3240")],
+	3: ["savanna_coast", 1.0, 4.0, 3.0, Color("#3b3237")],
+	4: ["savanna_water", 0.0, 0.0, 0.0, Color("#283630")],
+}
 const SAVANNA_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BARK, P.FIRE, P.FLOWER, P.WHEAT, P.METAL]
 
 ## Seeds: the sample's assets keep their seeds; new savanna assets use seed + 1000 .. 1999.
@@ -391,9 +450,9 @@ static func _build_savanna(s, seed: int, m: Dictionary) -> void:
 	var tsh := Plants._shadow_sprite(12.0, 4.0, 3.0, 0.0)
 	_a(s, m, "bio/savanna/termite.shadow", tsh["img"], tsh["origin"])
 	var ir := _deposit(seed + 130, IRONSTONE, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]])
-	_a(s, m, "bio/savanna/ironstone", ir["img"], ir["origin"])
+	_a(s, m, "bio/savanna/deposit/iron/0", ir["img"], ir["origin"])
 	var ish := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
-	_a(s, m, "bio/savanna/ironstone.shadow", ish["img"], ish["origin"])
+	_a(s, m, "bio/savanna/deposit/iron/0.shadow", ish["img"], ish["origin"])
 	for v in 3:
 		var tf := _dry_tuft(v)
 		_a(s, m, "bio/savanna/tuft/%d" % v, tf["img"], tf["origin"])
@@ -409,6 +468,7 @@ static func _build_savanna(s, seed: int, m: Dictionary) -> void:
 	for i in 4:
 		fr.append(_fire_frame(i))
 	_an(s, m, "bio/savanna/fire", fr, 8.0, true, F_ORIGIN)
+	_sv_build_new(s, seed, m)
 
 # =====================================================================================================
 # Savanna grounds (64x64 tileable; Terrain._base / _scatter / _wput)
@@ -632,24 +692,30 @@ const ZW := 40
 const ZH := 34
 const Z_ORIGIN := Vector2i(19, 31)
 
-static func _zleg(im: Image, x: int, near: bool) -> void:
+## One 2 px leg from the body (row 19) down to the hoof row `bot`; the hoof swings `dx` px (sheared).
+static func _zleg(im: Image, x: int, near: bool, dx: int = 0, bot: int = 30) -> void:
 	var L := Px.img(ZW, ZH)
-	for y in range(19, 31):
+	for y in range(19, bot + 1):
+		var ox := roundi(dx * (y - 19) / float(bot - 19))
 		for i in 2:
 			var c: Color = (ZEBRA[3] if i == 0 else ZEBRA[2]) if near else ZEBRA[1]
-			if posmod(y, 3) == 0 and y < 29:
+			if posmod(y, 3) == 0 and y < bot - 1:
 				c = ZEBRA_STRIPE[1] if near else ZEBRA_STRIPE[0]
-			if y == 30:
+			if y == bot:
 				c = ZEBRA_STRIPE[0]
-			L.set_pixel(x + i, y, c)
+			L.set_pixel(x + i + ox, y, c)
 	Ch._layer_on(im, L)
 
+## q: down / chew / tail / ear / blink (graze, idle); walk adds "by" (body bob, px) and
+## "legs" = [[dx, lift]] for far back, far front, near back, near front.
 static func _zebra_frame(q: Dictionary) -> Image:
 	var im := Px.img(ZW, ZH)
 	var down: bool = q.get("down", false)
 	var tail: int = q.get("tail", 0)
-	_zleg(im, 11, false)
-	_zleg(im, 23, false)
+	var by: int = q.get("by", 0)
+	var legs: Array = q.get("legs", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	_zleg(im, 11, false, legs[0][0], 30 - by - legs[0][1])
+	_zleg(im, 23, false, legs[1][0], 30 - by - legs[1][1])
 	# tail behind the rump
 	var L := Px.img(ZW, ZH)
 	Ch._seg(L, Vector2(9, 14), Vector2(7 + tail, 21), ZEBRA[1])
@@ -667,8 +733,8 @@ static func _zebra_frame(q: Dictionary) -> Image:
 			return posmod(floori(y + (13 - x) * 0.7), 5) < 2
 		return posmod(floori(x + (y - 15) * 0.45), 5) < 2)
 	Ch._layer_on(im, L)
-	_zleg(im, 13, true)
-	_zleg(im, 25, true)
+	_zleg(im, 13, true, legs[2][0], 30 - by - legs[2][1])
+	_zleg(im, 25, true, legs[3][0], 30 - by - legs[3][1])
 	# neck (stripes run across it) and the striped mane on its crest
 	L = Px.img(ZW, ZH)
 	var a := Vector2(24.0, 14.5)
@@ -712,8 +778,16 @@ static func _zebra_frame(q: Dictionary) -> Image:
 		Px.put(L, roundi(hc.x) + 1, roundi(hc.y) - 1, P.INK)
 		Px.put(L, roundi(hc.x) + 1, roundi(hc.y), P.INK)
 	Ch._layer_on(im, L)
+	if by != 0:
+		im = _bob(im, by)
 	Ch._ink(im)
 	return im
+
+## The frame moved `by` px down (negative = up); the legs were drawn to land on the ground line.
+static func _bob(im: Image, by: int) -> Image:
+	var sh := Px.img(im.get_width(), im.get_height())
+	sh.blit_rect(im, Rect2i(0, maxi(-by, 0), im.get_width(), im.get_height() - absi(by)), Vector2i(0, maxi(by, 0)))
+	return sh
 
 # --- Grass fire (20x28, 4 frames, origin = base centre) ----------------------------------------------
 
@@ -740,6 +814,46 @@ static func _fire_frame(f: int) -> Image:
 		Px.put(im, sx, sy, P.FIRE[3] if k % 2 == 0 else P.FIRE[2])
 	Px.outline(im, P.FIRE[0])
 	return im
+
+# =====================================================================================================
+# Savanna production art (new assets, seeds seed + 1000 .. 1999), in three blocks
+# =====================================================================================================
+
+static func _sv_build_new(s, seed: int, m: Dictionary) -> void:
+	_sv_build_ground(s, seed, m)
+	_sv_build_flora(s, seed, m)
+	_sv_build_fauna(s, seed, m)
+
+
+## --- SV BLOCK: GROUNDS + WATER (savanna_rock, savanna_coast, savanna_water) ------------------------
+## Seeds seed + 1000 .. 1099.
+
+static func _sv_build_ground(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+## --- END SV BLOCK: GROUNDS + WATER -----------------------------------------------------------------
+## (keep this spacer so the blocks merge cleanly)
+## ---------------------------------------------------------------------------------------------------
+
+
+## --- SV BLOCK: FLORA + ROCKS + CROP (baobab, marula bush, kopje boulders, iron/1, sorghum) ---------
+## Seeds seed + 1100 .. 1499.
+
+static func _sv_build_flora(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+## --- END SV BLOCK: FLORA + ROCKS + CROP ------------------------------------------------------------
+## (keep this spacer so the blocks merge cleanly)
+## ---------------------------------------------------------------------------------------------------
+
+
+## --- SV BLOCK: CREATURES + FX (zebra/walk, hyena idle + walk, fireline) ----------------------------
+## Seeds seed + 1500 .. 1999.
+
+static func _sv_build_fauna(_s, _seed: int, _m: Dictionary) -> void:
+	pass
+
+## --- END SV BLOCK: CREATURES + FX ------------------------------------------------------------------
 
 # =====================================================================================================
 # Savanna panel
@@ -791,14 +905,14 @@ static func _savanna() -> Dictionary:
 	# --- hand-laid 2x view ---
 	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
 	o.append(Hub.obj("bio/savanna/termite", 12.95, 17.75))
-	o.append(Hub.obj("bio/savanna/ironstone", 13.9, 20.25))
+	o.append(Hub.obj("bio/savanna/deposit/iron/0", 13.9, 20.25))
 	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
 		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
 		o.append(Hub.obj("shadow/m", z[1], z[2]))
 	# --- the rest of the map ---
 	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
 	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
-	Hub.scatter(m, "e", ["bio/savanna/ironstone"], 0.05, 53, o)
+	Hub.scatter(m, "e", ["bio/savanna/deposit/iron/0"], 0.05, 53, o)
 	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
 		for j in 3:
 			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
