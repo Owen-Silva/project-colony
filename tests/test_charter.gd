@@ -17,6 +17,7 @@ const CharterPanel = preload("res://ui/charter_panel.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const BuildDock = preload("res://ui/build_dock.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const TechScreen = preload("res://ui/tech_screen.gd")
 
 const SEED := 4242
 const PRE_SAVE := "res://tests/fixtures/charter_pre_save_3fd5885.json"
@@ -175,6 +176,34 @@ func test_charter_hall_text_by_world(t) -> void:
 	t.check(Charter.desc(Charter.KIND, base, Charter.citizens_world(c2)) == HALL_DESC, "non-citizens: unchanged")
 	var well := String(Defs.BUILDINGS_S3["well"].desc)
 	t.check(Charter.desc("well", well, true) == well, "citizens: another kind's text unchanged")
+
+const CIVICS_DESC := "Plan a Town Hall, where the camp can sign its town charter: money, taxes, wages and businesses."
+
+## Lane th-text: the Civics tech's text (Charter.tech_desc: the tech screen's card tooltip and detail strip) doesn't tell
+## a citizens world to sign the charter; a world without citizens keeps Tech's text exactly; other nodes never change.
+func test_charter_civics_text_by_world(t) -> void:
+	var w := _worlds()
+	var s = w[0]
+	var s2 = w[1]
+	var base := String(s.colony.tech.node(Charter.CIVICS).desc)
+	t.check(base == CIVICS_DESC, "Tech text unchanged: '%s'" % base)
+	var txt := Charter.tech_desc(Charter.CIVICS, base, Charter.citizens_world(s.colony))
+	t.check(txt == Charter.CIVICS_CITIZENS_DESC and txt.ends_with(Charter.CITIZENS_REASON), "citizens: the reason shown: '%s'" % txt)
+	t.check(not txt.contains("can sign") and not txt.contains("money, taxes"), "citizens: no invitation to sign: '%s'" % txt)
+	t.check(Charter.tech_desc(Charter.CIVICS, base, Charter.citizens_world(s2.colony)) == CIVICS_DESC, "non-citizens: unchanged")
+	var roads := String(s.colony.tech.node("roads").desc)
+	t.check(Charter.tech_desc("roads", roads, true) == roads, "citizens: another node's text unchanged")
+	var ts = TechScreen.new()
+	ts.hovered = Charter.CIVICS
+	ts.refresh(s)
+	t.check(String(ts.cards[Charter.CIVICS].tooltip_text) == Charter.CIVICS_CITIZENS_DESC, "citizens: card tooltip: %s" % ts.cards[Charter.CIVICS].tooltip_text)
+	t.check(ts.detail.text.contains(Charter.CIVICS_CITIZENS_DESC) and not ts.detail.text.contains(CIVICS_DESC),
+		"citizens: detail strip: %s" % ts.detail.text)
+	t.check(String(ts.cards["roads"].tooltip_text) == roads, "citizens: roads card tooltip unchanged")
+	ts.refresh(s2)                 # citizens off now: back to Tech's text
+	t.check(String(ts.cards[Charter.CIVICS].tooltip_text) == CIVICS_DESC, "non-citizens: card tooltip: %s" % ts.cards[Charter.CIVICS].tooltip_text)
+	t.check(ts.detail.text.contains(CIVICS_DESC), "non-citizens: detail strip: %s" % ts.detail.text)
+	ts.free()
 
 ## Lane th-text: the same through the UI: the build dock's row tooltip and E's picker's hover tooltip for the Town Hall.
 func scene_test_charter_hall_text_in_ui(t) -> void:

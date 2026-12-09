@@ -46,6 +46,16 @@ const CITIZENS_DESC := "The seat of the town. One per colony. " + CITIZENS_REASO
 static func desc(kind: String, base: String, citizens: bool) -> String:
 	return CITIZENS_DESC if citizens and kind == KIND else base
 
+## lane th-text: the Civics tech's text in a citizens world, in place of Tech's "... where the camp can sign its town
+## charter ...". Every other node, and Civics in any other world, keeps its Tech text.
+const CIVICS := "civics"
+const CIVICS_CITIZENS_DESC := "Plan a Town Hall, the seat of the town. " + CITIZENS_REASON
+
+## The description the player sees for tech node `id` (`base` = its Tech "desc"); `citizens` as in desc(). The tech
+## screen's card tooltips and detail strip show this.
+static func tech_desc(id: String, base: String, citizens: bool) -> String:
+	return CIVICS_CITIZENS_DESC if citizens and id == CIVICS else base
+
 ## "" when an econ_charter command may go ahead now, else the reason the sim shows.
 static func refusal(c) -> String:
 	if chartered(c):
