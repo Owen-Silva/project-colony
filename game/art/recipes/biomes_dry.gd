@@ -828,8 +828,204 @@ static func _sv_build_new(s, seed: int, m: Dictionary) -> void:
 ## --- SV BLOCK: GROUNDS + WATER (savanna_rock, savanna_coast, savanna_water) ------------------------
 ## Seeds seed + 1000 .. 1099.
 
-static func _sv_build_ground(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _sv_build_ground(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "savanna_rock", _sv_rock(seed + 1001))
+	_g(s, m, "savanna_coast", _sv_coast(seed + 1002))
+	_g(s, m, "savanna_water", _sv_water(seed + 1003))
+
+## Tileable jittered-grid Voronoi on an n x n grid: per pixel the nearest cell ("id") and the gap to the
+## second nearest ("gap", px), so gap < ~1 traces the joints between cells.
+static func _sv_cells(seed: int, n: int, jit: float) -> Dictionary:
+	var cs := float(N) / n
+	var pts: Array[Vector2] = []
+	for j in n:
+		for i in n:
+			pts.append(Vector2((i + 0.5 + (Px.rand01(i, j, seed) - 0.5) * 2.0 * jit) * cs,
+				(j + 0.5 + (Px.rand01(i, j, seed + 1) - 0.5) * 2.0 * jit) * cs))
+	var gap := PackedFloat32Array()
+	var id := PackedInt32Array()
+	gap.resize(N * N)
+	id.resize(N * N)
+	for y in N:
+		for x in N:
+			var ci := floori(x / cs)
+			var cj := floori(y / cs)
+			var d1 := 1e9
+			var d2 := 1e9
+			var best := 0
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var wi := posmod(ci + di, n)
+					var wj := posmod(cj + dj, n)
+					var p: Vector2 = pts[wj * n + wi] + Vector2(float((ci + di - wi) * N) / n, float((cj + dj - wj) * N) / n)
+					var d := p.distance_to(Vector2(x + 0.5, y + 0.5))
+					if d < d1:
+						d2 = d1
+						d1 = d
+						best = wj * n + wi
+					elif d < d2:
+						d2 = d
+			gap[y * N + x] = d2 - d1
+			id[y * N + x] = best
+	return {"gap": gap, "id": id}
+
+## Bevel a joint mask (1 = joint): a slab's top / left rim (facing the top-left light) takes `lit`,
+## its bottom / right rim takes `shade`. Joint pixels are left alone.
+static func _sv_bevel(im: Image, mask: PackedByteArray, lit: Color, lit_side: Color, shade: Color) -> void:
+	for y in N:
+		for x in N:
+			if mask[y * N + x] == 1:
+				continue
+			if mask[posmod(y + 1, N) * N + x] == 1 or mask[y * N + posmod(x + 1, N)] == 1:
+				im.set_pixel(x, y, shade)
+			elif mask[posmod(y - 1, N) * N + x] == 1:
+				im.set_pixel(x, y, lit)
+			elif mask[y * N + posmod(x - 1, N)] == 1:
+				im.set_pixel(x, y, lit_side)
+
+## Nearest joint pixel to (x, y) within r px (wrapping), or Vector2i(-1, -1).
+static func _sv_near(mask: PackedByteArray, x: int, y: int, r: int) -> Vector2i:
+	for d in r + 1:
+		for dy in range(-d, d + 1):
+			for dx in range(-d, d + 1):
+				if maxi(absi(dx), absi(dy)) == d and mask[posmod(y + dy, N) * N + posmod(x + dx, N)] == 1:
+					return Vector2i(x + dx, y + dy)
+	return Vector2i(-1, -1)
+
+## Granite / laterite outcrop: rounded slabs split by joints (lit top-left rims, shaded bottom-right
+## rims), weathering pits, mica glints, a little red grit and dry grass in the cracks.
+static func _sv_rock(seed: int) -> Image:
+	var g := GRANITE
+	var sg := SAVANNA_GRASS
+	var cl := _sv_cells(seed + 11, 4, 0.42)
+	var gap: PackedFloat32Array = cl["gap"]
+	var id: PackedInt32Array = cl["id"]
+	var im := Px.img(N, N)
+	var joint := PackedByteArray()
+	joint.resize(N * N)
+	for y in N:
+		for x in N:
+			var k := y * N + x
+			# slab tone: tileable noise, nudged per slab so neighbouring slabs differ a little
+			var v := Px.noise(x, y, seed, 9.0, N) * 0.7 + Px.noise(x, y, seed + 77, 4.5, N) * 0.3
+			v += (Px.hash3(id[k], 3, seed) % 4) * 0.05 - 0.08
+			im.set_pixel(x, y, g[1] if v < 0.27 else (g[2] if v < 0.64 else g[3]))
+			# joints: broken in places so some slabs run together
+			if gap[k] < 0.9 and Px.noise(x, y, seed + 9, 8.0, N) > 0.27:
+				joint[k] = 1
+				im.set_pixel(x, y, g[0])
+	_sv_bevel(im, joint, g[4], g[3], g[1])
+	# granite grain: dark mica flecks on the slab faces
+	var st1 := func(m: Image, x: int, y: int, h: int) -> void:
+		if joint[posmod(y, N) * N + posmod(x, N)] == 0 and m.get_pixel(posmod(x, N), posmod(y, N)) != g[4]:
+			Terrain._wput(m, x, y, g[1])
+	Terrain._scatter(im, seed + 2, 4, 0.32, st1)
+	# weathering pits: shaded top-left wall, lit bottom-right wall
+	var st2 := func(m: Image, x: int, y: int, h: int) -> void:
+		if _sv_near(joint, x, y, 2).x >= 0:
+			return
+		Terrain._wput(m, x, y, g[0]); Terrain._wput(m, x + 1, y, g[1])
+		Terrain._wput(m, x, y + 1, g[1]); Terrain._wput(m, x + 1, y + 1, g[3])
+		if h % 3 == 0:
+			Terrain._wput(m, x + 2, y, g[1]); Terrain._wput(m, x + 2, y + 1, g[2]); Terrain._wput(m, x + 2, y + 2, g[3])
+	Terrain._scatter(im, seed + 3, 11, 0.6, st2)
+	# mica glints
+	var st3 := func(m: Image, x: int, y: int, h: int) -> void:
+		if joint[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, g[4])
+	Terrain._scatter(im, seed + 5, 6, 0.5, st3)
+	# red grit washed into the joints
+	var st4 := func(m: Image, x: int, y: int, h: int) -> void:
+		var j := _sv_near(joint, x, y, 3)
+		if j.x < 0:
+			return
+		Terrain._wput(m, j.x, j.y, RED_EARTH[1])
+		if h % 2 == 0:
+			Terrain._wput(m, j.x + 1, j.y, RED_EARTH[2])
+	Terrain._scatter(im, seed + 7, 9, 0.5, st4)
+	# dry grass rooted in the cracks: three blades, sunlit tips, foot in the joint
+	var st5 := func(m: Image, x: int, y: int, h: int) -> void:
+		var j := _sv_near(joint, x, y, 4)
+		if j.x < 0:
+			return
+		var bx := j.x - 1
+		var by := j.y - 3
+		Terrain._wput(m, bx, by, sg[4] if h % 3 == 0 else sg[3]); Terrain._wput(m, bx + 2, by + 1, sg[3])
+		Terrain._wput(m, bx, by + 1, sg[3]); Terrain._wput(m, bx, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 2, sg[2])
+		Terrain._wput(m, bx + 2, by + 2, sg[2]); Terrain._wput(m, bx + 1, by + 3, sg[1]); Terrain._wput(m, bx, by + 3, sg[1])
+	Terrain._scatter(im, seed + 8, 12, 0.6, st5)
+	return im
+
+## Waterhole shore: trampled silt, darker where it is still damp, the crust cracked into curling flakes
+## where it has dried, and hoof pocks everywhere (a few still holding water).
+static func _sv_coast(seed: int) -> Image:
+	var s := SV_SILT
+	var w := SV_WATER
+	var cl := _sv_cells(seed + 21, 7, 0.4)
+	var gap: PackedFloat32Array = cl["gap"]
+	var im := Px.img(N, N)
+	var dry := PackedByteArray()
+	dry.resize(N * N)
+	var crack := PackedByteArray()
+	crack.resize(N * N)
+	for y in N:
+		for x in N:
+			var k := y * N + x
+			var v := Px.noise(x, y, seed, 12.0, N) * 0.7 + Px.noise(x, y, seed + 77, 6.0, N) * 0.3
+			# wet / dry zones, dithered at the boundary
+			var wet := Px.noise(x, y, seed + 31, 22.0, N) + (Px.bayer(x, y) - 0.5) * 0.1
+			if wet < 0.44:
+				im.set_pixel(x, y, s[1] if v < 0.42 else s[2])
+			else:
+				im.set_pixel(x, y, s[2] if v < 0.8 else s[3])
+			if wet > 0.56:
+				dry[k] = 1
+				if gap[k] < 0.8 and Px.noise(x, y, seed + 9, 7.0, N) > 0.3:
+					crack[k] = 1
+					im.set_pixel(x, y, s[0])
+	_sv_bevel(im, crack, s[4], s[3], s[1])
+	# damp darks
+	var st6 := func(m: Image, x: int, y: int, h: int) -> void:
+		if dry[posmod(y, N) * N + posmod(x, N)] == 0:
+			Terrain._wput(m, x, y, s[1])
+	Terrain._scatter(im, seed + 6, 5, 0.4, st6)
+	# loose crust flakes
+	var st7 := func(m: Image, x: int, y: int, h: int) -> void:
+		if dry[posmod(y, N) * N + posmod(x, N)] == 0 or crack[posmod(y, N) * N + posmod(x, N)] == 1:
+			return
+		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[3]); Terrain._wput(m, x + 1, y + 1, s[1])
+	Terrain._scatter(im, seed + 2, 7, 0.5, st7)
+	# hoof pocks in staggered pairs: shaded top wall, lit lower lip; in the damp some hold water
+	var st8 := func(m: Image, x: int, y: int, h: int) -> void:
+		for d in 2:
+			var px := x + d * 4
+			var py := y + (1 if (h >> 2) % 2 == 0 else -1) * d * 2
+			var k := posmod(py, N) * N + posmod(px, N)
+			if crack[k] == 1:
+				continue
+			var pool := dry[k] == 0 and (h >> (4 + d)) % 3 == 0
+			Terrain._wput(m, px, py, s[0]); Terrain._wput(m, px + 1, py, s[0])
+			Terrain._wput(m, px, py + 1, w[2] if pool else s[0]); Terrain._wput(m, px + 1, py + 1, w[3] if pool else s[1])
+			Terrain._wput(m, px, py + 2, s[3]); Terrain._wput(m, px + 1, py + 2, s[4] if dry[k] == 1 else s[3])
+	Terrain._scatter(im, seed + 4, 8, 0.62, st8)
+	return im
+
+## Murky olive-brown waterhole: soft tone patches, long wave dashes (as Terrain._water) and floating scum.
+static func _sv_water(seed: int) -> Image:
+	var w := SV_WATER
+	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	var st9 := func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 4 + h % 4
+		for i in n:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < n - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[1])
+	Terrain._scatter(im, seed, 10, 0.8, st9)
+	var st10 := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4] if h % 3 == 0 else w[3])
+		if h % 2 == 0:
+			Terrain._wput(m, x + 1, y, w[3])
+	Terrain._scatter(im, seed + 6, 13, 0.4, st10)
+	return im
 
 ## --- END SV BLOCK: GROUNDS + WATER -----------------------------------------------------------------
 ## (keep this spacer so the blocks merge cleanly)
@@ -876,6 +1072,10 @@ static func _savanna() -> Dictionary:
 		"e": ["savanna_earth", 4.0, 3.0, 3.0, RED_EARTH[0]],
 		"m": ["savanna_bed", 2.0, 3.0, 2.0, DRY_MUD[0]],
 		"b": ["savanna_ash", 5.0, 4.0, 4.0, ASH[0]],
+		"r": ["savanna_rock", 3.0, 4.0, 3.0, GRANITE[0]],
+		"c": ["savanna_coast", 1.0, 4.0, 3.0, SV_SILT[0]],
+		"~": ["savanna_water", 0.0, 0.0, 0.0, SV_WATER[0]],
+		"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
 	}
 	var m := Hub.grid(".")
 	var patches := [[12.9, 17.5, 1.25, 0.95],[5.0, 8.0, 2.5, 1.8], [26.0, 25.0, 2.8, 2.0], [8.0, 31.0, 2.2, 1.6],
@@ -901,6 +1101,24 @@ static func _savanna() -> Dictionary:
 		for x in Hub.MAP_W:
 			if x + y * 0.9 < 9.5 + Px.noise(x, y, 41, 3.0) * 3.0:
 				Hub.put(m, x, y, "b")
+	# waterhole (north-east) where the stream ends: a trampled mud shore all the way round the water
+	Hub.blob(m, 25.5, 11.8, 4.4, 3.2, "c", 61)
+	Hub.blob(m, 25.5, 11.8, 3.0, 2.0, "~", 62, 0.25)
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "~":
+				continue
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var ch: String = Hub.at(m, x + dx, y + dy)
+					if ch != "" and ch != "~" and ch != "c":
+						Hub.put(m, x + dx, y + dy, "c")
+	# granite outcrops (kopjes) west and south-east, and a small sorghum farm in the south-west
+	Hub.blob(m, 3.5, 13.0, 2.0, 1.6, "r", 63)
+	Hub.blob(m, 29.0, 31.0, 2.4, 1.8, "r", 64)
+	for y in range(32, 35):
+		for x in range(3, 7):
+			Hub.put(m, x, y, "F")
 	var o: Array = []
 	# --- hand-laid 2x view ---
 	o.append(Hub.obj("bio/savanna/acacia/0", 17.7, 16.55, false, true))
@@ -909,16 +1127,52 @@ static func _savanna() -> Dictionary:
 	for z in [["graze", 15.3, 18.75, false], ["idle", 17.45, 19.3, true], ["graze", 16.4, 20.25, true]]:
 		o.append(Hub.obj("bio/savanna/zebra/" + z[0], z[1], z[2], z[3]))
 		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	# two hyenas stalking down on the herd from the top-left, and a berry bush behind the acacia
+	for hy in [["walk", 14.6, 16.2], ["idle", 13.6, 15.3]]:
+		o.append(Hub.obj("bio/savanna/hyena/" + hy[0], hy[1], hy[2]))
+		o.append(Hub.obj("shadow/m", hy[1], hy[2]))
+	o.append(Hub.obj("bio/savanna/bush/berries", 18.9, 18.2))
 	# --- the rest of the map ---
+	# at the waterhole: two zebras walking in to drink, one drinking, two hyenas watching from the far bank
+	for z in [["walk", 19.6, 10.8, false], ["walk", 18.4, 11.6, false], ["graze", 21.7, 12.5, false],
+			["hyena/walk", 23.3, 8.9, true], ["hyena/idle", 24.6, 8.4, true]]:
+		var nm: String = z[0]
+		o.append(Hub.obj("bio/savanna/" + (nm if nm.begins_with("hyena") else "zebra/" + nm), z[1], z[2], z[3]))
+		o.append(Hub.obj("shadow/m", z[1], z[2]))
+	for b in [[21.5, 7.5, false], [9.5, 12.5, true], [12.5, 33.0, false]]:
+		o.append(Hub.obj("bio/savanna/baobab/%d" % (1 if b[2] else 0), b[0], b[1], b[2], true))
+	# kopje boulders and the odd ironstone outcrop on the granite, never on the same tile
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] != "r":
+				continue
+			var h := Px.hash3(x, y, 54)
+			var bx := x * TILE + 10 + h % 12
+			var by := y * TILE + 20 + (h >> 4) % 8
+			if Px.rand01(x, y, 54) < 0.4:
+				o.append(["bio/savanna/boulder/%d" % ((h >> 8) % 2), bx, by, (h >> 9) % 2 == 0, false])
+			elif Px.rand01(x, y, 57) < 0.25:
+				o.append(["bio/savanna/deposit/iron/1", bx, by, (h >> 9) % 2 == 0, false])
+	# sorghum rows on the farm: ripe at the back, young at the front
+	for y in range(32, 35):
+		for x in range(3, 7):
+			o.append(["bio/savanna/sorghum/" + ("young" if y == 34 else "ripe"), x * TILE + 16, y * TILE + 31, false, false])
 	Hub.scatter(m, ".", ["bio/savanna/acacia/0", "bio/savanna/acacia/1"], 0.045, 51, o, true, TREE_SKIP)
 	Hub.scatter(m, "e", ["bio/savanna/termite"], 0.1, 52, o)
 	Hub.scatter(m, "e", ["bio/savanna/deposit/iron/0"], 0.05, 53, o)
+	Hub.scatter(m, ".", ["bio/savanna/bush/berries", "bio/savanna/bush/picked"], 0.02, 56, o)
 	for hd in [[6.5, 15.0], [24.5, 29.0], [27.0, 17.5], [9.0, 25.5]]:
 		for j in 3:
 			var zx: float = hd[0] + [0.0, 1.3, -0.9][j]
 			var zy: float = hd[1] + [0.0, 0.6, 1.2][j]
 			o.append(Hub.obj("bio/savanna/zebra/" + ["graze", "idle", "graze"][j], zx, zy, j == 1))
 			o.append(Hub.obj("shadow/m", zx, zy))
+	# the fire front: a burning strip along the grass edge of the burn every third row
+	for y in range(1, Hub.MAP_H, 3):
+		for x in range(1, Hub.MAP_W):
+			if m[y][x] == "." and m[y][x - 1] == "b":
+				o.append(["bio/savanna/fireline", x * TILE + 8, y * TILE + 24, false, false])
+				break
 	# fire line on the grass side of the burn
 	for y in Hub.MAP_H:
 		for x in Hub.MAP_W:
@@ -937,7 +1191,8 @@ static func _savanna() -> Dictionary:
 			var h := Px.hash3(x, y, 99)
 			if Px.rand01(x, y, 7) < (0.42 if ch == "." else 0.08):
 				o.append(["bio/savanna/tuft/%d" % (h % 3), x * TILE + 4 + h % 24, y * TILE + 8 + (h >> 5) % 22, h % 2 == 0, true])
-	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o}
+	return {"id": "savanna", "title": "Savanna", "tag": "start planet", "grounds": g, "map": Hub.rows(m), "objects": o,
+		"water": "~", "shallow": SV_WATER[3], "foam": SV_WATER[4]}
 
 # #####################################################################################################
 # END SAVANNA
