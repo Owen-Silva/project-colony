@@ -82,7 +82,7 @@ func _process(d: float) -> bool:
 		return false
 	if _pin_aid != 0 and _t > SETTLE_S - 0.4 and _t - d <= SETTLE_S - 0.4:
 		_pin(_pin_aid)                                  # re-pin at the citizen's current spot just before the shot
-	if _t > SETTLE_S:
+	if _t > float(job.get("settle", SETTLE_S)):
 		_shot(String(job.name))
 		_next()
 	return false
@@ -279,6 +279,10 @@ func _plan_jobs() -> void:
 		var sfx := "night" if night else "day"
 		_job("c_ghost_" + sfx, func(): _look_site(site, night))
 		_job("b_sash_" + sfx, func(): _look_crew(night))
+		if not night:   # diagnostic: the same view a moment later with every tunic material off (does the swap show?)
+			_job("z_nomat_day", func(): _tunics(false))
+			_jobs[_jobs.size() - 1]["settle"] = 0.25
+			_job("", func(): _tunics(true), func(): return true, 1.0)
 		_job("d_tooltip_" + sfx, func(): _look_tooltip(night))
 	# phase 2: on to day 2's noon market (stepped headless in one frame, then 30 ticks a frame until it clears)
 	_job("", func(): _to_market(), func(): return _market_done(), 60.0)
@@ -334,6 +338,15 @@ func _crests_near(at: Vector2i, r: int) -> int:
 			if absi(Defs.wrap_dx(tt.x, at.x)) <= r and absi(tt.y - at.y) <= r:
 				seen[ViewApi.crest_of(s, a)] = true
 	return seen.size()
+
+## Diagnostic only: tunic materials off (the view keeps its crest cache, so it does not re-apply) / back on.
+func _tunics(on: bool) -> void:
+	for aid in _cv()._people:
+		var rec: Dictionary = _cv()._people[aid]
+		if on:
+			rec.crest = -1          # the next sync re-applies the crest material
+		elif rec.n != null and is_instance_valid(rec.n):
+			rec.n.material = null
 
 func _look_site(site: int, night: bool) -> void:
 	_set_night(night)
