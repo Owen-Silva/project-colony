@@ -523,6 +523,8 @@ func show_building(sim, id: int) -> void:
 	var d: Dictionary = Defs.bdef(b.kind)
 	_title.text = d.name + ("" if b.done else " (construction site)")
 	_info.text = "\n".join(building_lines(sim, b))
+	# Lane pub-priv: citizens worlds lead with who owns it (public / Family N's); unchanged with citizens off.
+	_info.text = preload("res://game/ownership_view.gd").with_own_line(sim, b, _info.text)
 	var al := alert_line(sim, b)
 	if _alert.text != al:
 		_alert.text = al

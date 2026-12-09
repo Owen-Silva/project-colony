@@ -13,6 +13,8 @@ const CitUi = preload("res://ui/cit_ui.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
+const OwnMarks = preload("res://game/art/own_marks.gd")
+const OwnView = preload("res://game/ownership_view.gd")
 const SCENE_SEED := 4242
 
 static func _tmp(t) -> String:
@@ -172,8 +174,13 @@ func scene_test_citizen_view_flag_off_draws_nothing(t) -> void:
 	t.check(tinted == 0, "no person has a crest material (%d)" % tinted)
 	var marks: int = _count_named(m.ysort, "CrewSash") + _count_named(m.ysort, "CrestBanner") \
 		+ _count_named(m.ysort, "CrestPin") + _count_named(cv, "CrestBanner") \
-		+ _count_named(m.ysort, "PlanGhost") + _count_named(m.ysort, "Petition")
+		+ _count_named(m.ysort, "PlanGhost") + _count_named(m.ysort, "Petition") \
+		+ _count_named(m.ysort, "StandardPin") + _count_named(m.ysort, "VacantPin") \
+		+ _count_named(cv, "PublicStandard") + _count_named(cv, "VacantBanner") + _count_named(cv, "OwnershipOverlay")
 	t.check(marks == 0, "no citizen marks in the world (%d)" % marks)
+	t.check(cv.overlay == null and cv.mark_scales == 0, "no ownership overlay made, no mark passes")
+	m.hud_colony.show_building(s, int(s.colony.buildings[0].id))
+	t.check(not String(m.hud_colony._info.text).contains("Public -"), "colony HUD: no ownership line (%s)" % m.hud_colony._info.text)
 	t.check(cv.plans.is_empty() and cv.bubbles.is_empty() and cv._tags.is_empty(), "no plans, tags or bubbles")
 	t.check(not cv.tip_layer.visible and cv.hover_at(Vector2(32, 32)).is_empty(), "no tooltip")
 	t.check(cv.redraws == 0 and cv.draws <= 1, "draws nothing (%d redraw requests, %d _draw calls)" % [cv.redraws, cv.draws])
@@ -356,6 +363,146 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 	cv._process(0.3)
 	t.check(cv.redraws == r0, "no redraw request while nothing moved (%d -> %d)" % [r0, cv.redraws])
 	m.queue_free()
+
+## Lane pub-priv (pure): mark scale per zoom and size; the words; the gone-family pennant.
+func test_citizen_view_ownership_words_and_scale(t) -> void:
+	t.check(OwnView.mark_k(2.0, 2) == 1.0 and OwnView.mark_k(1.0, 3) == 1.0, "1x at zoom >= 1")
+	t.check(OwnView.mark_k(0.5, 1) == 2.0 and OwnView.mark_k(0.5, 2) == 2.0, "2x at 0.5")
+	t.check(OwnView.mark_k(0.25, 1) == 2.0 and OwnView.mark_k(0.25, 2) == 3.0 and OwnView.mark_k(0.25, 3) == 4.0,
+		"capped by size at 0.25 (%s %s %s)" % [OwnView.mark_k(0.25, 1), OwnView.mark_k(0.25, 2), OwnView.mark_k(0.25, 3)])
+	var s = Sim.new()
+	s.new_game(SCENE_SEED)
+	var b: Dictionary = s.colony.buildings[0]
+	t.check(OwnView.own_line(s, b) == "" and OwnView.with_own_line(s, b, "x") == "x", "citizens off: no words")
+	var cs = _cit_sim(SCENE_SEED, 3)
+	var pb: Dictionary = cs.colony.buildings[0]
+	t.check(int(pb.get("own", 0)) == 0 and OwnView.code(cs, pb) == -1, "the start crate is public (test setup)")
+	t.check(OwnView.own_line(cs, pb) == OwnMarks.PUBLIC_LINE and OwnView.crew_line(cs, pb) == "", "public words")
+	t.check(OwnView.with_own_line(cs, pb, "Stores 3") == OwnMarks.PUBLIC_LINE + "\nStores 3", "HUD line on top")
+	var gone := pb.duplicate()
+	gone["own"] = 987654                                      # no such household: its family is gone
+	t.check(OwnView.code(cs, gone) == 0 and OwnView.own_line(cs, gone) == OwnMarks.PRIVATE_GONE_LINE
+		and OwnView.crew_line(cs, gone) == OwnMarks.CREW_NO_GONE_LINE, "a gone family: sane words")
+	var hid: int = int(ViewApi.cit(cs).household_ids()[0])
+	var fam := pb.duplicate()
+	fam["own"] = hid
+	var cr := ViewApi.crest(cs, hid)
+	t.check(cr > 0 and OwnView.own_line(cs, fam) == OwnMarks.PRIVATE_LINE % cr
+		and OwnView.crew_line(cs, fam) == OwnMarks.CREW_NO_LINE % cr, "a family's words: %s" % OwnView.own_line(cs, fam))
+	var vb: ImageTexture = OwnMarks.vacant_banner()
+	t.check(vb.get_size() == Vector2(CitArt.BANNER_SIZE), "the gone-family pennant is the pennant's size")
+
+## Lane pub-priv (Owen 12-09: "an abvious thing so you can tell public stuff from private stuff the government cant
+## use"): the public standard on public things, the family pennant on family things; marks grow only on a zoom
+## change; command mode frames every footprint and redraws only on a change; tooltips and the colony HUD lead with
+## who owns it, and with crew selected a family's thing says why they can't work it.
+func scene_test_citizen_view_public_private_marks(t) -> void:
+	var s = _cit_sim(SCENE_SEED, 3)
+	var cap := 4 * 60 * Defs.TICK_RATE
+	while ViewApi.plans(s).is_empty() and s.tick < cap:
+		s.step()
+	var m = _main(t, s)
+	var cv = m.selection.cit_view
+	var pub := 0
+	var priv := 0
+	for b in s.colony.buildings:
+		var own := int(b.get("own", 0))
+		if not m.colony_view._bld.has(b.id) or (own == 0 and OwnView.NO_MARK.has(String(b.kind))):
+			continue
+		if own == 0 and pub == 0:
+			pub = int(b.id)
+		elif own != 0 and priv == 0 and ViewApi.crest(s, own) > 0:
+			priv = int(b.id)
+	t.check(pub != 0 and priv != 0, "a public and a family thing on the map (test setup: %d, %d)" % [pub, priv])
+	if pub == 0 or priv == 0:
+		m.queue_free()
+		return
+	var pb: Dictionary = s.colony.building(pub)
+	var fb: Dictionary = s.colony.building(priv)
+	var cr := ViewApi.crest(s, int(fb.own))
+	var rp = cv._builds.get(pub)
+	var rf = cv._builds.get(priv)
+	t.check(rp != null and rp.flag != null and String(rp.flag.name).begins_with("PublicStandard")
+		and rp.flag.texture == OwnMarks.standard(), "public: the brass standard")
+	t.check(rf != null and rf.flag != null and String(rf.flag.name).begins_with("CrestBanner")
+		and rf.flag.texture == CitArt.banner(cr), "family: its numbered pennant")
+	if rp == null or rf == null or rp.flag == null:
+		m.queue_free()
+		return
+	var pin = _child(m.colony_view._bld[pub].s, "StandardPin")
+	t.check(pin != null and rp.flag.get_parent() == cv._banners
+		and rp.flag.global_position.distance_to(pin.global_position) < 0.01, "the standard stands at its pin, on the label layer")
+	# marks: 1x at the default zoom; bigger zoomed out; rescaled on a zoom change only
+	m._set_zoom(2.0)
+	cv._process(0.016)
+	var n0: int = cv.mark_scales
+	cv._process(0.016)
+	cv._process(0.3)
+	t.check(cv.mark_scales == n0 and rp.flag.scale == Vector2.ONE, "1x at 2x zoom, no rescale while it holds (%d -> %d)" % [n0, cv.mark_scales])
+	m._set_zoom(0.5)
+	cv._process(0.016)
+	var want := OwnView.mark_k(0.5, int(rp.side))
+	t.check(cv.mark_scales == n0 + 1 and want > 1.0 and is_equal_approx(rp.flag.scale.x, want),
+		"zoomed out: grown to %s (%s), one pass" % [rp.flag.scale, want])
+	t.check(rp.flag.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "crisp at a whole screen scale")
+	m._set_zoom(2.0)
+	cv._process(0.016)
+	# command mode: footprint frames, redrawn only on a change
+	var ov = cv.overlay
+	t.check(ov != null and not ov.visible and ov.redraws == 0, "no frames outside command mode")
+	var codes := {}
+	for i in range(0, ov.items.size(), OwnView.STRIDE):
+		codes[ov.items[i]] = ov.items[i + 1]
+	t.check(codes.get(pub) == -1 and codes.get(priv) == cr, "listed: public -1, family %d (%s, %s)" % [cr, codes.get(pub), codes.get(priv)])
+	m.command.enter()
+	for i in 30:                                  # the enter zoom glide ends
+		m._process(0.016)
+		cv._process(0.016)
+	t.check(ov.visible and ov.redraws > 0, "command mode: frames shown (%d redraws)" % ov.redraws)
+	var r0: int = ov.redraws
+	cv._process(0.016)
+	cv._process(0.3)
+	cv._process(0.016)
+	t.check(ov.redraws == r0, "no redraw while nothing changed (%d -> %d)" % [r0, ov.redraws])
+	# words: tooltip and the colony HUD lead with who owns it
+	var hp := _hover_bld(m, cv, pb)
+	var hf := _hover_bld(m, cv, fb)
+	t.check(String(hp.get("text", "")).begins_with(OwnMarks.PUBLIC_LINE) and int(hp.get("own", 0)) == -1,
+		"public hover leads with the public line:\n%s" % hp.get("text", ""))
+	t.check(String(hf.get("text", "")).begins_with(OwnMarks.PRIVATE_LINE % cr) and int(hf.get("own", 0)) == cr,
+		"family hover leads with the private line:\n%s" % hf.get("text", ""))
+	t.check(not String(hf.get("text", "")).contains("can't work here"), "no crew line with nobody selected")
+	cv._show_tip(String(hp.text), Vector2(200, 200), String(hp.what), int(hp.own))
+	t.check(cv.tip_head != null and cv.tip_head.visible and cv.tip_head_label.text.begins_with("Public")
+		and cv.tip_chip.texture == OwnMarks.public_chip(), "tooltip head: the public chip + line")
+	t.check(not cv.tip_label.text.contains("Public -"), "the line is not repeated in the body")
+	cv._show_tip("Adult of Family 1", Vector2(200, 200), "agent:1")
+	t.check(not cv.tip_head.visible, "a citizen tooltip has no ownership head")
+	m.selection.selected[int(s.colony.agents[0].id)] = true   # citizens on: a selection is the works crew only
+	var hc := _hover_bld(m, cv, fb)
+	var hpc := _hover_bld(m, cv, pb)
+	t.check(String(hc.get("text", "")).contains(OwnMarks.CREW_NO_LINE % cr), "crew selected: why not here:\n%s" % hc.get("text", ""))
+	t.check(not String(hpc.get("text", "")).contains("can't work here"), "crew selected: a public thing has no such line")
+	m.selection.selected.clear()
+	m.hud_colony.show_building(s, pub)
+	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PUBLIC_LINE), "colony HUD leads with the public line:\n%s" % m.hud_colony._info.text)
+	m.hud_colony.show_building(s, priv)
+	t.check(String(m.hud_colony._info.text).begins_with(OwnMarks.PRIVATE_LINE % cr), "colony HUD leads with the family line:\n%s" % m.hud_colony._info.text)
+	m.command.leave(true)
+	cv._process(0.016)
+	t.check(not ov.visible, "frames go with command mode")
+	m.queue_free()
+
+## The hover hit on any tile of b's footprint that names b (a person standing there is skipped).
+static func _hover_bld(m, cv, b: Dictionary) -> Dictionary:
+	for dy in int(b.h):
+		for dx in int(b.w):
+			var sp: Vector2 = m.tile_to_screen(Vector2i(posmod(int(b.x) + dx, Defs.WORLD_W), int(b.y) + dy))
+			var h: Dictionary = cv.hover_at(sp)
+			var w := String(h.get("what", ""))
+			if w == "bld:%d" % int(b.id) or w == "site:%d" % int(b.id):
+				return h
+	return {}
 
 ## Market day: when the noon market clears, a bubble over a member of each family that swapped (gave -> got);
 ## an open petition puts a scroll on the family's home or, while homeless, its first member.

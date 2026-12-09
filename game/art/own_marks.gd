@@ -19,6 +19,9 @@ const PUBLIC_WORD := "Public"
 const FAMILY_WORD := "Family"
 const PUBLIC_LINE := "Public - the government's. Your works crew work here."
 const PRIVATE_LINE := "Private - Family %d's. The government can't use it."
+const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't use it."   # own != 0, household dissolved
+const CREW_NO_LINE := "Your works crew can't work here: it's Family %d's."                # crew selected, private thing
+const CREW_NO_GONE_LINE := "Your works crew can't work here: it's private."
 const PUBLIC_TEXT := Color("#a3632a")       # BRASS[1]: the word on parchment
 const PUBLIC_TEXT_DARK := Color("#ffd86b")  # BRASS[3]: the word on dark wood / in the world
 const PUBLIC_LINE_COLOR := Color("#dc9e36") # BRASS[2]: footprint outline in command mode
@@ -90,6 +93,32 @@ static func family_chip(n: int = 0) -> ImageTexture:
 	var t := ImageTexture.create_from_image(im)
 	_fam_chips[n] = t
 	return t
+
+## Lane pub-priv: the world mark of a private thing whose family is gone (own != 0, the household dissolved): the
+## family pennant's shape (CitArt.banner, BANNER_SIZE, pin it at BANNER_ORIGIN) in faded stone, no number.
+static var _vacant: ImageTexture
+static func vacant_banner() -> ImageTexture:
+	if _vacant != null:
+		return _vacant
+	var im := Px.img(CitArt.BANNER_SIZE.x, CitArt.BANNER_SIZE.y)
+	for y in range(3, 22):
+		im.set_pixel(1, y, P.WOOD[3] if y < 21 else P.WOOD[1])
+		im.set_pixel(2, y, P.WOOD[1])
+	Px.rect(im, 1, 1, 2, 2, P.BRASS[3])
+	im.set_pixel(2, 2, P.BRASS[1])
+	for y in range(3, 13):
+		for x in range(3, 13):
+			if (x == 12 and y >= 6 and y <= 9) or (x == 11 and y >= 7 and y <= 8):
+				continue                              # the swallowtail notch
+			var tone := 2
+			if y == 3:
+				tone = 3
+			elif y >= 11 or x == 3:
+				tone = 1
+			im.set_pixel(x, y, P.STONE[tone])
+	Px.outline(im, P.INK)
+	_vacant = ImageTexture.create_from_image(im)
+	return _vacant
 
 ## Slate cloth x0..x0+w-1, body rows y0..y0+h-1, then cut to a point below; a brass border on its edge.
 static func _cloth(im: Image, x0: int, y0: int, w: int, h: int) -> void:

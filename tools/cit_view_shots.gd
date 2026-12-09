@@ -6,7 +6,11 @@ extends SceneTree
 ##   phase 1 (first plan): c_ghost (ghost + reason tag, 2x), b_sash (a crew member among private citizens, 2x),
 ##     d_tooltip (a private citizen pinned with pin_citizen, 2x);
 ##   phase 2 (the sim stepped on to day 2's real noon market): e_bubble (market-day swap bubbles, 2x),
-##     a_crests (crest tunics + a banner on a family building, 2x), f_zoomout (command mode, 0.5x).
+##     a_crests (crest tunics + a banner on a family building, 2x), f_zoomout (command mode, 0.5x);
+##   phase 3 (lane pub-priv: a public storage, campfire and an unbuilt public site placed beside the family cluster):
+##     g_own (public standards beside family pennants, 2x), h_owncmd (command mode's public / private frames, 0.5x),
+##     i_ownfar / i_ownfarcmd (0.25x, day), j_tip_pub / k_tip_priv (a building's tooltip led by who owns it, day),
+##     l_tip_crew (crew selected in command mode, a family building: "can't work here", day).
 ## Holds for a shot: the hour (sim.day_time), clear weather, and the bubbles' age (so a slow software-rendered frame
 ## never fades them out before the shot). Prints "CITVIEW SHOT <png> <size>" per shot and "CITVIEW SHOTS errors: N".
 
@@ -41,6 +45,9 @@ var _hold_time := -1         # day_time held while a shot settles (-1 = none)
 var _hold_bubbles := false
 var _pin_aid := 0
 var _fail := 0
+var _own_at := Vector2i.ZERO     # lane pub-priv: the spot the ownership shots look at
+var _pub_ids: Array = []         # lane pub-priv: the public things placed there (finished first, the site last)
+var _tip_bid := 0                # lane pub-priv: a building whose tooltip is shown just before the shot
 
 func _initialize() -> void:
 	OS.add_logger(_errs)
@@ -98,6 +105,8 @@ func _process(d: float) -> bool:
 		return false
 	if _pin_aid != 0 and _t > SETTLE_S - 0.4 and _t - d <= SETTLE_S - 0.4:
 		_pin(_pin_aid)                                  # re-pin at the citizen's current spot just before the shot
+	if _tip_bid != 0 and _t > SETTLE_S - 0.4 and _t - d <= SETTLE_S - 0.4:
+		_tip_at(_tip_bid)
 	if _t > float(job.get("settle", SETTLE_S)):
 		_shot(String(job.name))
 		_next()
@@ -160,6 +169,20 @@ func _shot(name: String) -> void:
 	print("CITVIEW   on screen: %d people, crest histogram %s, tunic material on %d, sashes %d" % [n, hist, mats, sashes])
 	print("CITVIEW   tunic census (crest: teal px / crest-ramp px / top saturated colour): %s" % [" ".join(census)])
 	print("CITVIEW   tunic probe (crest: rendered colour of the sprite's own #2f8c8e tunic pixels, want ~crest tone 2): %s" % _probe(img))
+	# lane pub-priv: ownership marks on screen (public standard / family pennant / gone-family pennant) and the frames
+	var own := {"public": 0, "family": 0, "gone": 0}
+	var mk := 0.0
+	for bid in cv._builds:
+		var r: Dictionary = cv._builds[bid]
+		if r.flag == null or not vr.has_point(r.flag.get_global_transform_with_canvas().origin):
+			continue
+		var w := "public" if int(r.crest) < 0 else ("gone" if int(r.crest) == 0 else "family")
+		own[w] = int(own[w]) + 1
+		mk = r.flag.scale.x
+	var ov = cv.overlay
+	print("CITVIEW   ownership marks on screen %s at %.2fx (%d rescales); frames %s: %d things, %d redraws, %d draws" % [own, mk,
+		cv.mark_scales, ov != null and ov.visible, (ov.items.size() >> 2) if ov != null else 0,
+		ov.redraws if ov != null else 0, ov.draws if ov != null else 0])
 
 ## Exact: for a few people of distinct crests, the sprite frame's cloth-teal pixels mapped to the screen, and the
 ## colour the shot shows there (the grade and night tint apply on top, so compare hues, not exact values).
@@ -313,6 +336,17 @@ func _plan_jobs() -> void:
 	for night in [false, true]:
 		var sfx := "night" if night else "day"
 		_job("f_zoomout_" + sfx, func(): _look_zoomout(night))
+	# phase 3 (lane pub-priv): public things beside the family cluster, then public vs private at a glance
+	_job("", func(): _add_public(), func(): return true, 1.0)
+	for night in [false, true]:
+		var sfx := "night" if night else "day"
+		_job("g_own_" + sfx, func(): _look_own(night, 2.0, false))
+		_job("h_owncmd_" + sfx, func(): _look_own(night, 2.0, true))
+	_job("i_ownfar_day", func(): _look_own(false, 0.25, false))
+	_job("i_ownfarcmd_day", func(): _look_own(false, 0.25, true))
+	_job("j_tip_pub_day", func(): _look_own_tip(false, false))
+	_job("k_tip_priv_day", func(): _look_own_tip(true, false))
+	_job("l_tip_crew_day", func(): _look_own_tip(true, true))
 
 # --- Camera ------------------------------------------------------------------------------------------------------
 
@@ -333,6 +367,7 @@ func _set_night(night: bool, day_t := DAY_T) -> void:
 	_hold_time = NIGHT_T if night else day_t
 	_hold()
 	_pin_aid = 0
+	_tip_bid = 0
 	_cv()._hide_tip()
 	main.mouse_override = Vector2(-4000, -4000)
 
@@ -494,6 +529,16 @@ func _release_bubbles() -> void:
 
 func _look_crests(night: bool) -> void:
 	_set_night(night, DC.MARKET_TIME + 60)
+	var best = _best_family()
+	if best == null:
+		print("CITVIEW crests: no family building")
+		_fail += 1
+		return
+	print("CITVIEW crests: building %d %s own %d done %s at %d,%d" % [best.id, best.kind, best.own, best.done, best.x, best.y])
+	_goto(Vector2i(int(best.x) + int(best.w) / 2, int(best.y) + int(best.h) + 1))
+
+## The family building with the most crests about (x100) + private citizens within 6 tiles (finished first).
+func _best_family():
 	var best = null
 	var bn := -1
 	for b in s.colony.buildings:
@@ -507,13 +552,7 @@ func _look_crests(night: bool) -> void:
 			if int(b.get("own", 0)) != 0:
 				best = b
 				break
-	if best == null:
-		print("CITVIEW crests: no family building")
-		_fail += 1
-		return
-	print("CITVIEW crests: building %d %s own %d done %s at %d,%d, score %d (crests x100 + private citizens within 6)" % [best.id, best.kind,
-		best.own, best.done, best.x, best.y, bn])
-	_goto(Vector2i(int(best.x) + int(best.w) / 2, int(best.y) + int(best.h) + 1))
+	return best
 
 func _look_zoomout(night: bool) -> void:
 	_set_night(night, DC.MARKET_TIME + 60)
@@ -521,3 +560,83 @@ func _look_zoomout(night: bool) -> void:
 	if a != null:
 		_goto(_tile_of(a))
 	main.command.enter()
+
+# --- Lane pub-priv: public vs private ----------------------------------------------------------------------------
+
+## Public things beside the family cluster (the start camp may be well off): a finished storage and campfire and an
+## unbuilt public site, all the government's (place_for owner 0), so one view holds both kinds.
+func _add_public() -> void:
+	var fb = _best_family()
+	if fb == null:
+		print("CITVIEW own: no family building")
+		_fail += 1
+		return
+	_own_at = Vector2i(int(fb.x) + int(fb.w) / 2, int(fb.y) + int(fb.h) / 2)
+	var c = s.colony
+	for kind in ["storage", "campfire"]:
+		var id := _place_near(kind, _own_at)
+		if id > 0:
+			c.debug_complete(id)
+			_pub_ids.append(id)
+	for kind in ["woodcutter", "quarry", "storage", "campfire"]:   # the unbuilt site: the first that fits
+		var id := _place_near(kind, _own_at)
+		if id > 0:
+			_pub_ids.append(id)
+			break
+	for id in _pub_ids:
+		var b = c.building(id)
+		print("CITVIEW own: public %s %d at %d,%d done %s (family building %d at %s)" % [b.kind, id, b.x, b.y, b.done, fb.id, _own_at])
+	if _pub_ids.is_empty():
+		print("CITVIEW own: no room for a public thing near %s" % _own_at)
+		_fail += 1
+	_cv().sync_now()
+
+func _place_near(kind: String, at: Vector2i) -> int:
+	for r in range(2, 10):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var x := posmod(at.x + dx, Defs.WORLD_W)
+				if s.colony.placement_error(kind, x, at.y + dy) == "":
+					return s.colony.place_for(kind, x, at.y + dy, 0)
+	return 0
+
+func _look_own(night: bool, z: float, cmd: bool) -> void:
+	_set_night(night, DC.MARKET_TIME + 60)
+	main.selection.selected.clear()
+	_goto(_own_at + Vector2i(0, 1), z)
+	if cmd:
+		main.command.enter()     # from 2x it glides to 0.5x; at 0.25x it stays there
+
+## A building's tooltip as the hover shows it (forced just before the shot: _tip_at). priv: the family building,
+## else the finished public storage; crew: the works crew selected in command mode.
+func _look_own_tip(priv: bool, crew: bool) -> void:
+	_set_night(false, DC.MARKET_TIME + 60)
+	main.selection.selected.clear()
+	var b = _best_family() if priv else (s.colony.building(_pub_ids[0]) if not _pub_ids.is_empty() else s.colony.buildings[0])
+	if b == null:
+		print("CITVIEW own tip: nothing to hover")
+		_fail += 1
+		return
+	_goto(Vector2i(int(b.x) + int(b.w) / 2 + 3, int(b.y) + 1))
+	if crew:
+		for id in s.colony.cit.crew_ids():
+			main.selection.selected[int(id)] = true
+		main.command.enter()
+	_tip_bid = int(b.id)
+
+func _tip_at(bid: int) -> void:
+	var b = s.colony.building(bid)
+	var cv = _cv()
+	for dy in int(b.h):
+		for dx in int(b.w):
+			var sp: Vector2 = main.tile_to_screen(Vector2i(posmod(int(b.x) + dx, Defs.WORLD_W), int(b.y) + dy))
+			var h: Dictionary = cv.hover_at(sp)
+			if String(h.get("what", "")).ends_with(":%d" % bid):
+				main.mouse_override = sp
+				cv._show_tip(String(h.text), sp, String(h.what), int(h.get("own", -2)))
+				print("CITVIEW own tip %s own %d at %s: %s" % [h.what, int(h.get("own", -2)), sp, String(h.text).replace("\n", " | ")])
+				return
+	print("CITVIEW own tip: no hover hit on building %d" % bid)
+	_fail += 1
