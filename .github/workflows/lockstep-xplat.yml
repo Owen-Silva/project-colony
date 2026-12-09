@@ -1,0 +1,93 @@
+# Lane lockstep-xplat: replays the committed command stream (tools/fixtures/lockstep_xplat.json) on Linux x86_64,
+# Windows x86_64 and macOS ARM64 (tools/cloud_lockstep_xplat.sh, 2 runs each) and compares every checkpoint hash
+# across the three. Runs ONLY on a push to a ci/lockstep-xplat* branch (never main, never tags, never a PR):
+#   git push origin HEAD:ci/lockstep-xplat
+# Judge: the compare job's "XPLAT CROSS-OS" line; per-OS logs are the xplat-<os> artifacts.
+name: lockstep-xplat
+
+on:
+  push:
+    branches:
+      - "ci/lockstep-xplat*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lockstep-xplat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Replay (tools/cloud_lockstep_xplat.sh)
+        shell: bash
+        run: |
+          uname -a
+          mkdir -p xplat_out
+          bash tools/cloud_lockstep_xplat.sh 2>&1 | tee xplat_out/console.txt || true
+          grep -qx 'XPLAT ok' xplat_out/console.txt || { echo "::error::no XPLAT ok line"; exit 1; }
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xplat-${{ matrix.os }}
+          path: xplat_out/
+          retention-days: 14
+
+  compare:
+    needs: replay
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download logs
+        uses: actions/download-artifact@v8
+        with:
+          path: logs
+
+      - name: Compare checkpoints across OSes
+        shell: bash
+        run: |
+          ls logs
+          ref=""
+          bad=0
+          n=0
+          for d in logs/xplat-*; do
+            f=$(ls "$d"/*_run1.log 2>/dev/null | head -1)
+            [ -n "$f" ] || { echo "missing run1 log in $d"; bad=1; continue; }
+            grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$f" | tr -d '\r' | sed 's/ ms=.*//' > "$d.ticks"   # Windows logs are CRLF
+            echo "$d: $(grep -c '^XPLAT tick=' "$d.ticks") checkpoints (hash + parts lines compared), $(tail -1 "$d.ticks")"
+            n=$((n + 1))
+            if [ -z "$ref" ]; then ref="$d.ticks"; continue; fi
+            if ! cmp -s "$ref" "$d.ticks"; then
+              bad=1
+              first=$(diff "$ref" "$d.ticks" | grep '^>' | head -1 || true)
+              echo "DIVERGES from $ref: first differing line: $first"
+              t=$(echo "$first" | sed -nE 's/^> XPLAT (parts )?tick=([0-9]+) .*/\2/p' | head -1)
+              rf=$(ls "${ref%.ticks}"/*_run1.log | head -1)
+              of=$(ls "$d"/*_run1.log | head -1)
+              python3 - "$rf" "$of" "$t" <<'PY'
+          import sys
+          def parts(p, t):
+              for line in open(p):
+                  if line.startswith("XPLAT parts tick=%s " % t):
+                      return dict(kv.split("=", 1) for kv in line.split()[3:])
+              return {}
+          a, b = parts(sys.argv[1], sys.argv[3]), parts(sys.argv[2], sys.argv[3])
+          print("parts differing at tick %s: %s" % (sys.argv[3], [k for k in a if a.get(k) != b.get(k)]))
+          PY
+            fi
+          done
+          if [ "$bad" = "0" ] && [ "$n" = "3" ]; then echo "XPLAT CROSS-OS equal on $n OSes"; else echo "XPLAT CROSS-OS NOT equal (n=$n)"; exit 1; fi
