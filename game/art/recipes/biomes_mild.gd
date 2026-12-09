@@ -1613,13 +1613,13 @@ const AU_MAPLE := [Color("#381a30"), Color("#6c1f38"), Color("#a82c34"), Color("
 const AU_BIRCH := [Color("#383040"), Color("#6a5a36"), Color("#a6882e"), Color("#d6b43c"), Color("#f2dc6e"), Color("#fdf4b8")]
 const AU_FIR := [Color("#16242e"), Color("#1f3b3a"), Color("#2d5a45"), Color("#4a7d4f"), Color("#7ea566"), Color("#bcd486")]
 ## Autumn grounds (variant channel "ground", 5 tones).
-const AU_GRASS := [Color("#1e2e2c"), Color("#2f4a32"), Color("#4a6a38"), Color("#6e8c40"), Color("#a2b65c")]
+const AU_GRASS := [Color("#1e2e2c"), Color("#34502f"), Color("#557838"), Color("#7c9a42"), Color("#b0c262")]
 const AU_LITTER := [Color("#2e1a22"), Color("#55282a"), Color("#86402e"), Color("#b4643a"), Color("#dc9a50")]
 const AU_ROCK := [Color("#262a3a"), Color("#3e4556"), Color("#5c6574"), Color("#828b94"), Color("#b2b8b8")]
 const AU_SHORE := [Color("#3a3036"), Color("#5e5050"), Color("#857464"), Color("#ab9a80"), Color("#d2c4a4")]
 const AU_HEATH := [Color("#2c2430"), Color("#4a3a34"), Color("#6e5a3c"), Color("#96804a"), Color("#c2ac64")]
 ## Autumn water (variant channel "water"): slate brook.
-const AU_WATER := [Color("#1c2338"), Color("#263552"), Color("#344c6c"), Color("#4c6a88"), Color("#7c9cb4")]
+const AU_WATER := [Color("#1c2338"), Color("#2a3c5c"), Color("#3a5878"), Color("#56789a"), Color("#88a8c0")]
 ## Fixed ramps (never recoloured).
 const AU_BIRCH_BARK := [Color("#4a4250"), Color("#8a8494"), Color("#c4bec4"), Color("#ece6dc")]
 const AU_PUMPKIN := [Color("#4a1e22"), Color("#8a3422"), Color("#c85a1e"), Color("#ec8a26"), Color("#fcc04a")]
@@ -1742,19 +1742,19 @@ static func _au_leaves(im: Image, sd: int, step: int, chance: float, ramps: Arra
 ## Autumn meadow: tawny-green grass with short lit blades, dry gold stalks and a few blown-in leaves.
 static func _au_meadow(sd: int) -> Image:
 	var g := AU_GRASS
-	var im := Terrain._base(sd, [g[1], g[2], g[2], g[3]], [0.28, 0.52, 0.84], 10.0)
-	Terrain._scatter(im, sd + 4, 5, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+	var im := Terrain._base(sd, [g[2], g[3], g[3], g[3]], [0.24, 0.5, 0.8], 10.0)
+	Terrain._scatter(im, sd + 4, 6, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 2 + h % 2
 		var lean := 1 if (h >> 3) % 3 == 0 else (-1 if (h >> 3) % 3 == 1 else 0)
-		Terrain._wput(m, x + 1, y + 1, g[1])
+		Terrain._wput(m, x + 1, y + 1, g[2])
 		for i in n:
 			Terrain._wput(m, x + (lean if i == n - 1 else 0), y - i, g[4] if i == n - 1 else g[3]))
-	Terrain._scatter(im, sd + 6, 11, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, sd + 6, 14, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
 		var dir := 1 if h % 2 == 0 else -1
-		Terrain._wput(m, x + 1, y + 1, g[0])
+		Terrain._wput(m, x + 1, y + 1, g[1])
 		for i in 3:
 			Terrain._wput(m, x + (i >> 1) * dir, y - i, AU_HEATH[4] if i == 2 else AU_HEATH[3]))
-	_au_leaves(im, sd + 8, 13, 0.28, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[0])
+	_au_leaves(im, sd + 8, 16, 0.2, [AU_LITTER, AU_OAK, AU_LITTER, AU_BIRCH], 2, g[1])
 	return im
 
 ## Leaf litter (forest floor): a deep drift of rust leaves matted into the soil, a fresh fall of oak, maple
@@ -1762,9 +1762,9 @@ static func _au_meadow(sd: int) -> Image:
 static func _au_litter(sd: int) -> Image:
 	var s := AU_LITTER
 	var im := Terrain._base(sd, [s[1], s[1], s[2], s[2]], [0.25, 0.5, 0.8], 8.0)
-	_au_leaves(im, sd + 5, 8, 0.42, [AU_LITTER], 1, s[0])
-	_au_leaves(im, sd + 6, 13, 0.4, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[1])
-	Terrain._scatter(im, sd + 9, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+	_au_leaves(im, sd + 5, 9, 0.36, [AU_LITTER], 1, s[1])
+	_au_leaves(im, sd + 6, 16, 0.3, [AU_OAK, AU_MAPLE, AU_BIRCH, AU_LITTER, AU_OAK], 3, s[1])
+	Terrain._scatter(im, sd + 9, 20, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
 		var dir := 1 if h % 2 == 0 else -1
 		for i in 5 + h % 4:
 			Terrain._wput(m, x + i, y + 1 + dir * (i >> 2), s[0])
@@ -1820,7 +1820,7 @@ static func _au_shore(sd: int) -> Image:
 			var yy := y - roundi(sin(float(i) / float(n) * PI))
 			Terrain._wput(m, x + i, yy, b[1])
 			Terrain._wput(m, x + i, yy - 1, b[4] if i > 0 and i < n - 1 else b[3]))
-	Terrain._scatter(im, sd + 7, 6, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+	Terrain._scatter(im, sd + 7, 8, 0.45, func(m: Image, x: int, y: int, h: int) -> void:
 		var k := h % 6
 		if k < 3:
 			Terrain._wput(m, x + 1, y + 2, b[0]); Terrain._wput(m, x + 2, y + 1, b[0])
@@ -1831,7 +1831,7 @@ static func _au_shore(sd: int) -> Image:
 			Terrain._wput(m, x, y, b[4])
 		else:
 			Terrain._wput(m, x, y, b[1]))
-	_au_leaves(im, sd + 9, 16, 0.35, [AU_OAK, AU_LITTER, AU_MAPLE], 2, b[1])
+	_au_leaves(im, sd + 9, 20, 0.25, [AU_OAK, AU_LITTER, AU_MAPLE], 2, b[1])
 	return im
 
 ## Slate brook water: calm deep tones, long soft wave dashes (the shader adds glints), a few floating leaves.
@@ -2119,28 +2119,25 @@ static func _au_stump(sd: int) -> Dictionary:
 			elif nx + ny > 0.75 or d < 0.12:
 				col = AU_HEART[1]
 			Px.put(c, x, y, col)
-	# shelf fungus on the shaded flank: two stacked half-discs (the lower one wider), each banded from a
-	# deep orange where it roots to a pale rim, with a dark lip of pores under it
-	for tier: Array in [[21.5, 16.0, 3.4, 1.5], [22.0, 19.6, 4.6, 1.8]]:
+	# shelf fungus on the shaded flank: two stacked brackets, each a flat-bottomed half-disc growing out of
+	# the bark (the lower one bigger), banded in growth rings from deep orange at the root to a pale rim,
+	# with a dark lip of pores along its flat underside
+	for tier: Array in [[21.0, 17, 3.6, 2.6], [21.0, 21, 4.8, 3.0]]:
 		var fx: float = tier[0]
-		var fy: float = tier[1]
+		var fy: int = tier[1]
 		var rx: float = tier[2]
 		var ry: float = tier[3]
 		var L := Px.img(32, 30)
-		for y in range(floori(fy - ry), ceili(fy + ry) + 2):
-			for x in range(floori(fx), ceili(fx + rx) + 1):
+		for y in range(fy - ceili(ry), fy):
+			for x in range(floori(fx), ceili(fx + rx)):
 				var nx := (x + 0.5 - fx) / rx
 				var ny := (y + 0.5 - fy) / ry
 				var d := sqrt(nx * nx + ny * ny)
-				if d <= 1.0:
-					var i := 2 if d < 0.45 else 3
-					if d > 0.72:
-						i = 4 if ny < 0.35 else 3
-					Px.put(L, x, y, AU_PUMPKIN[i])
-				else:
-					var ny1 := (y - 0.5 - fy) / ry
-					if ny > 0.0 and nx * nx + ny1 * ny1 <= 1.0:
-						Px.put(L, x, y, AU_PUMPKIN[1])
+				if d > 1.0:
+					continue
+				Px.put(L, x, y, AU_PUMPKIN[4] if d > 0.74 else (AU_PUMPKIN[3] if d > 0.4 else AU_PUMPKIN[2]))
+		for x in range(floori(fx), ceili(fx + rx * 0.85)):
+			Px.put(L, x, fy, AU_PUMPKIN[1])
 		Chars._layer_on(c, L, AU_PUMPKIN[0])
 	var tt := Plants._finish(c, Vector2i(int(cx), gy))
 	tt["sh"] = [9.5, 3.0, 2.0, 1.0]
@@ -2457,10 +2454,19 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	Px.rect(t, 6, 12 + by - tw, 2, 3, l[0])
 	var far := Px.img(44, 30)
 	var near := Px.img(44, 30)
-	_au_legs(far, near, [16, 26, 12, 23], 20 + by, 27, 4, [l[1], l[2], l[3]], l[1], f, walk)
-	# body: round haunch, short barrel, deep chest, a thick neck up to the head
+	# legs [far hind, far fore, near hind, near fore]: near ones 4 px in the lit coat, far ones 3 px in the
+	# shaded coat and set a pixel apart, so each pair reads as two legs (not one block) under a tucked belly
+	var lx := [17, 27, 12, 22]
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx: int = (AU_ADX[f] if pa else AU_BDX[f]) if walk else 0
+		var lift: int = (AU_ALIFT[f] if pa else AU_BLIFT[f]) if walk else 0
+		var fl := i < 2
+		_au_leg(far if fl else near, lx[i] + dx, 20 + by, 27 - lift, 3 if fl else 4,
+			[l[1], l[1], l[3]] if fl else [l[1], l[2], l[3]], fl, l[0] if fl else l[1])
+	# body: round haunch, short tucked barrel, deep chest, a thick neck up to the head
 	var b := Px.img(44, 30)
-	Px.ellipse(b, 19.0, 17.5 + by, 6.5, 4.4, l[3])
+	Px.ellipse(b, 19.0, 17.0 + by, 6.5, 3.8, l[3])
 	Px.ellipse(b, 14.0, 17.0 + by, 5.0, 5.0, l[3])
 	Px.ellipse(b, 24.5, 17.5 + by, 5.0, 5.6, l[3])
 	Chars._seg(b, Vector2(26.5, 15.0 + by), Vector2(30.0, 13.0 + by + hb), l[3], 5)
@@ -2650,7 +2656,7 @@ static func _autumn() -> Dictionary:
 	# leaves falling over the whole map (the 64 px FX tile is seamless)
 	for y in range(0, Hub.MAP_H * Hub.TILE, 64):
 		for x in range(0, Hub.MAP_W * Hub.TILE, 64):
-			over.append([a + "leaves", x, y, 0.7])
+			over.append([a + "leaves", x, y, 0.5])
 	return {"id": "autumn", "title": "Autumn woods", "tag": "start planet",
 		"grounds": {
 			".": ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
