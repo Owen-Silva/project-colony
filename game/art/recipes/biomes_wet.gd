@@ -1,0 +1,999 @@
+extends RefCounted
+## WET BIOMES for the biome style sample (lane biomes-wet): JUNGLE and SWAMP / MARSH, both "start planet".
+## Sample only: the game never loads this file. Drawn with the shared hand of plants.gd (_clump, _canopy,
+## _trunk, _rock, _finish, _outline) and characters.gd (_layer_on, _ink) in the house style: 32 px tile,
+## ONE 1 px INK outline per sprite, light from the top-left, 3-5 cel tones per material, hue-shifted
+## ramps (cool shadows, warm highlights), SHADOW-coloured ground shadows, no soft gradients.
+## Grounds (64x64 tileable): jungle_soil (leaf litter), jungle_moss (clearing), jungle_water (stream),
+##   swamp_mud, swamp_marsh (tussock grass), swamp_water (murk), swamp_paddy (flooded rice field).
+## Sprites (origin = foot: base centre on the ground line; rice = bottom-centre of its 32 px tile):
+##   bio/jungle/tree0 (giant broadleaf) tree1 (emergent umbrella) tree2 (palm) (+ .shadow), fern0..1,
+##   banana_young, banana_ripe, rock (mossy boulder, + .shadow), macaw (anim, on a perch stump)
+##   bio/swamp/willow, mangrove (+ .shadow), reeds0..1, cattail, lily0..2, rice_young, rice_ripe,
+##   bog_iron (deposit, + .shadow), croc (+ .shadow), croc_swim, frog, fog0..1 (stepped alpha, "over")
+## Swaying sprites (trees, ferns, bananas, reeds) keep Plants.SWAY_M clear px left and right.
+
+const P = preload("res://game/art/palette.gd")
+const Px = preload("res://game/art/px.gd")
+const Plants = preload("res://game/art/recipes/plants.gd")
+const Chars = preload("res://game/art/recipes/characters.gd")
+const Terrain = preload("res://game/art/recipes/terrain.gd")
+const Hub = preload("res://game/art/recipes/biomes_sample.gd")
+
+# --- New ramps (a later lane moves these into palette.gd) ---
+const JUNGLE_SOIL := [Color("#251a27"), Color("#38282f"), Color("#4f3833"), Color("#6a4c3a"), Color("#8b6a47")]
+const JUNGLE_MOSS := [Color("#173a36"), Color("#22583e"), Color("#337845"), Color("#57994a"), Color("#97c55a")]
+const JUNGLE_LEAF := [Color("#0f2a2f"), Color("#15423e"), Color("#1d6147"), Color("#31864c"), Color("#69b452")]
+const JUNGLE_LEAF_HI := [Color("#31864c"), Color("#57a94e"), Color("#92cf5b"), Color("#d4e97c")]
+const JUNGLE_FROND := [Color("#163d36"), Color("#21603e"), Color("#388b45"), Color("#68b24e"), Color("#b4da68")]
+const JUNGLE_WATER := [Color("#143446"), Color("#195158"), Color("#21706a"), Color("#3a937c"), Color("#8acda2")]
+const MACAW := [Color("#4a1730"), Color("#8c2438"), Color("#cc3a37"), Color("#f06a47")]
+const MUD := [Color("#2a2130"), Color("#433238"), Color("#5c463c"), Color("#776044"), Color("#967e52")]
+const MARSH := [Color("#263829"), Color("#3a5230"), Color("#546e36"), Color("#7a9044"), Color("#adb764")]
+const MURK := [Color("#182931"), Color("#213f3e"), Color("#2b5446"), Color("#436d50"), Color("#7e9864")]
+const REED := [Color("#363826"), Color("#5a5c2e"), Color("#86843c"), Color("#b5ac58"), Color("#e0d48a")]
+const WILLOW := [Color("#1b3436"), Color("#284f40"), Color("#3d7148"), Color("#669552"), Color("#a6c26a")]
+const WILLOW_HI := [Color("#3d7148"), Color("#669552"), Color("#a6c26a"), Color("#dbe08c")]
+const LILY := [Color("#163a34"), Color("#245f3e"), Color("#3e8945"), Color("#74b455")]
+const RICE := [Color("#1d4834"), Color("#2c7240"), Color("#54a247"), Color("#9ed05c")]
+const FROG := [Color("#29402a"), Color("#4c7a2f"), Color("#89b33d"), Color("#cce272")]
+const CROC := [Color("#1a2826"), Color("#293f31"), Color("#3e5a38"), Color("#5f7c45"), Color("#93a35f")]
+const BOG_IRON := [Color("#2a2233"), Color("#463a4a"), Color("#64535f"), Color("#857078"), Color("#ab948f")]
+const RUST := [Color("#7e3424"), Color("#bd5c2c"), Color("#e99442")]
+const FOG := Color("#dfe7d6")
+
+const CLEAR := Color(0, 0, 0, 0)
+const MACAW_ORIGIN := Vector2i(16, 43)
+
+static func build(s, seed: int) -> void:
+	s.add_ground("jungle_soil", _g_soil(seed + 1))
+	s.add_ground("jungle_moss", _g_moss(seed + 2))
+	s.add_ground("jungle_water", _g_water(seed + 3, JUNGLE_WATER))
+	s.add_ground("swamp_mud", _g_mud(seed + 4))
+	s.add_ground("swamp_marsh", _g_marsh(seed + 5))
+	s.add_ground("swamp_water", _g_murk(seed + 6))
+	s.add_ground("swamp_paddy", _g_paddy(seed + 7))
+	var j := "bio/jungle/"
+	for v in 3:
+		_add(s, j + "tree%d" % v, _jungle_tree(v, seed + 100 + v))
+	for v in 2:
+		_add(s, j + "fern%d" % v, _fern(v, seed + 110 + v))
+	_add(s, j + "banana_young", _banana(false, seed + 120))
+	_add(s, j + "banana_ripe", _banana(true, seed + 121))
+	_add(s, j + "rock", _mossy_rock(seed + 130))
+	s.add_anim(j + "macaw", [_macaw(0), _macaw(1), _macaw(0), _macaw(2)], 3.0, true, MACAW_ORIGIN)
+	var w := "bio/swamp/"
+	_add(s, w + "willow", _willow(seed + 200))
+	_add(s, w + "mangrove", _mangrove(seed + 201))
+	for v in 2:
+		_add(s, w + "reeds%d" % v, _reeds(v, seed + 210 + v, false))
+	_add(s, w + "cattail", _reeds(2, seed + 212, true))
+	for v in 3:
+		_add(s, w + "lily%d" % v, _lily(v, seed + 220 + v))
+	var ry := _rice(false, seed + 230)
+	s.add(w + "rice_young", ry, Vector2i(16, ry.get_height() - 1))
+	var rr := _rice(true, seed + 231)
+	s.add(w + "rice_ripe", rr, Vector2i(16, rr.get_height() - 1))
+	_add(s, w + "bog_iron", _bog_iron(seed + 240))
+	_add(s, w + "croc", _croc())
+	_add(s, w + "croc_swim", _croc_swim())
+	_add(s, w + "frog", _frog())
+	for v in 2:
+		_add(s, w + "fog%d" % v, _fog(v, seed + 260 + v))
+
+## Add a {"img", "origin"} sprite; "sh": [rx, ry, dx, dy] also bakes "<name>.shadow".
+static func _add(s, name: String, t: Dictionary) -> void:
+	s.add(name, t["img"], t["origin"])
+	if t.has("sh"):
+		var a: Array = t["sh"]
+		var sh := Plants._shadow_sprite(a[0], a[1], a[2], a[3])
+		s.add(name + ".shadow", sh["img"], sh["origin"])
+
+# --- Shared helpers -------------------------------------------------------------------------------
+
+## A drooping leaf / frond from (x0, y0): direction `ang` (radians, -PI/2 = up), length `ln`, `droop` px
+## of sag at the tip, half-width `hw` (widest near 40 %). `tooth` > 0 notches the edges every `tooth`
+## px (palm / fern leaflets); 0 = a whole paddle leaf with a few tears (banana). Upper side lit, lower
+## side shaded, a light midrib; `bias` shifts every tone (-1 = a back leaf in shade).
+static func _frond(c: Image, x0: float, y0: float, ang: float, ln: float, droop: float, hw: float,
+		ramp: Array, bias: int, tooth: int, sd: int) -> void:
+	var d := Vector2(cos(ang), sin(ang))
+	var o := Vector2(x0, y0)
+	var steps := maxi(int(ln * 2.0), 2)
+	var prev := o
+	var top := ramp.size() - 1
+	for i in range(1, steps + 1):
+		var t := float(i) / steps
+		var p := o + d * ln * t + Vector2(0.0, droop * t * t)
+		var tg := (p - prev).normalized()
+		prev = p
+		var n := Vector2(-tg.y, tg.x)
+		if n.y > 0.0 or (absf(n.y) < 0.01 and n.x > 0.0):
+			n = -n                                    # n points to the upper (lit) side
+		var w := hw * pow(sin(PI * pow(t, 0.75)), 0.8)
+		var seg := int(t * ln)
+		var k := -w
+		while k <= w:
+			var outer := absf(k) > w * 0.45
+			var skip := false
+			if tooth > 0 and outer and seg % tooth == 0:
+				skip = true
+			elif tooth == 0 and outer and (seg + Px.hash3(sd, 1, 2) % 5) % 7 == 0 and (k > 0.0) == (seg % 2 == 0):
+				skip = true
+			if not skip:
+				var ti := 2
+				if absf(k) < 0.6 and w > 1.4:
+					ti = 4 if t < 0.6 else 3
+				elif k > 0.0:
+					ti = 4 if k > w - 1.0 and t < 0.7 else 3
+				elif k < -w + 1.2:
+					ti = 1
+				var q := p + n * k
+				Px.put(c, floori(q.x), floori(q.y), ramp[clampi(ti + bias, 0, top)])
+			k += 0.5
+
+## The STONE tones of a Plants._rock body recoloured to another 5-tone ramp.
+static func _recolour(c: Image, ramp: Array) -> void:
+	var map := {}
+	for i in P.STONE.size():
+		map[(P.STONE[i] as Color).to_rgba32()] = ramp[i]
+	for y in c.get_height():
+		for x in c.get_width():
+			var k := c.get_pixel(x, y).to_rgba32()
+			if map.has(k):
+				c.set_pixel(x, y, map[k])
+
+# --- Jungle sprites -------------------------------------------------------------------------------
+
+# Canopy layouts ([u, v, r] as plants.gd): a dense giant dome and a wide flat emergent crown.
+const JBROAD := [
+	[0.0, -0.74, 0.34], [-0.42, -0.6, 0.38], [0.42, -0.62, 0.36],
+	[-0.76, -0.16, 0.36], [0.76, -0.12, 0.36], [-0.24, -0.3, 0.42], [0.26, -0.26, 0.42],
+	[-0.58, 0.34, 0.38], [0.6, 0.38, 0.36], [-0.12, 0.38, 0.42], [0.24, 0.58, 0.34], [-0.38, 0.66, 0.30],
+]
+const UMBRELLA := [
+	[-0.48, -0.55, 0.30], [0.08, -0.72, 0.32], [0.56, -0.48, 0.28],
+	[-0.84, 0.05, 0.25], [-0.32, -0.1, 0.34], [0.3, -0.08, 0.34], [0.84, 0.1, 0.25],
+	[-0.55, 0.5, 0.27], [0.02, 0.44, 0.32], [0.55, 0.52, 0.27],
+]
+
+## v0 giant broadleaf, v1 emergent umbrella (tall bare trunk), v2 palm. Buttress roots + hanging vines.
+static func _jungle_tree(v: int, sd: int) -> Dictionary:
+	var r := Px.rng(sd, v)
+	var c := Px.img(150, 150)
+	var cx := 75.0
+	if v == 2:
+		return _palm(c, cx, sd)
+	var hw := 34.0 if v == 0 else 44.0
+	var hh := 32.0 if v == 0 else 15.0
+	var cy := 6.0 + hh
+	var gy := int(cy + hh + (22.0 if v == 0 else 60.0))
+	Plants._trunk(c, cx, int(cy), gy, 10.0 if v == 0 else 8.0, 15.0 if v == 0 else 13.0, r.randf_range(-2.0, 2.0),
+		sd, int(cy + hh * 0.8) + 4)
+	_moss_streaks(c, cx, int(cy + hh), gy - 4, 4.5 if v == 0 else 3.5, sd)
+	_buttress(c, cx, gy, 13.0 if v == 0 else 16.0, 16.0 if v == 0 else 20.0)
+	Plants._canopy(c, JBROAD if v == 0 else UMBRELLA, cx, cy, hw, hh, JUNGLE_LEAF, r, sd, 0.9, -1.3, v == 1,
+		JUNGLE_LEAF_HI)
+	_vines(c, cx, cy, hw, gy - 6, sd, 4 if v == 0 else 5)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 1.0, hw * 0.4, hw * 0.3, 1.0]
+	return t
+
+## Plank roots: two long side fins (lit left, shaded right) and two short ones toward the viewer.
+static func _buttress(c: Image, cx: float, gy: int, reach: float, hgt: float) -> void:
+	var fins := [[-1.0, reach, hgt], [1.0, reach * 0.85, hgt * 0.85], [-0.4, reach * 0.5, hgt * 0.6], [0.5, reach * 0.45, hgt * 0.5]]
+	for f: Array in fins:
+		var sg: float = f[0]
+		var rr: float = f[1]
+		var fh: float = f[2]
+		var top := Vector2(cx + sg * 2.5, gy - fh)
+		var tip := Vector2(cx + sg * rr, gy + 1.5)
+		var base := Vector2(cx - sg * 1.5, gy + 1.5)
+		var mid := top.lerp(tip, 0.5) + Vector2(-sg * rr * 0.14, fh * 0.22)
+		var lit := sg < 0.0
+		Px.poly(c, PackedVector2Array([top, mid, tip, base]), P.BARK[2] if lit else P.BARK[1])
+		var ridge: Color = P.BARK[3] if lit else P.BARK[2]
+		Px.line(c, roundi(top.x), roundi(top.y), roundi(mid.x), roundi(mid.y), ridge)
+		Px.line(c, roundi(mid.x), roundi(mid.y), roundi(tip.x), roundi(tip.y), ridge)
+		if absf(sg) < 0.9:
+			# front fin: a dark seam down its shaded side so it reads in front of the trunk
+			var e := Vector2(cx + sg * 2.5 + 1.0, gy - fh)
+			Px.line(c, roundi(e.x), roundi(e.y), roundi(base.x) + 1, gy + 1, P.BARK[0])
+
+## Green moss streaks on the lit (left) side of a trunk.
+static func _moss_streaks(c: Image, cx: float, y0: int, y1: int, hw: float, sd: int) -> void:
+	for y in range(y0, y1):
+		for x in range(floori(cx - hw), roundi(cx - hw * 0.2)):
+			if c.get_pixel(x, y).a < 0.5:
+				continue
+			var n := Px.noise(x, y, sd + 3, 3.0)
+			if n > 0.62:
+				c.set_pixel(x, y, JUNGLE_MOSS[4] if n > 0.74 and x < cx - hw * 0.6 else JUNGLE_MOSS[3])
+
+## Lianas hanging from under the canopy: 2 px stems with leaf pairs, a leaf tuft at the end.
+static func _vines(c: Image, cx: float, cy: float, hw: float, ymax: int, sd: int, n: int) -> void:
+	for i in n:
+		var u := -0.8 + 1.6 * (float(i) + 0.25 + Px.rand01(sd, i, 41) * 0.5) / n
+		if absf(u) < 0.3:
+			u = 0.34 * signf(u if u != 0.0 else 1.0)
+		var x := int(cx + u * hw)
+		var y := int(cy)
+		while y < c.get_height() - 1 and c.get_pixel(x, y).a > 0.5:
+			y += 1
+		var ln := mini(8 + Px.hash3(sd, i, 42) % 14, ymax - y)
+		var ph := Px.rand01(sd, i, 43) * 6.0
+		for k in range(-2, ln):
+			var ox := roundi(sin((k + ph) * 0.45))
+			Px.put(c, x + ox, y + k, JUNGLE_LEAF[2])
+			Px.put(c, x + ox + 1, y + k, JUNGLE_LEAF[1])
+			if k > 1 and (k + i) % 4 == 0:
+				var sgn := -1 if (k / 4) % 2 == 0 else 2
+				Px.put(c, x + ox + sgn, y + k, JUNGLE_LEAF[3])
+				Px.put(c, x + ox + sgn + (-1 if sgn < 0 else 1), y + k - 1, JUNGLE_LEAF[4])
+		var ex := x + roundi(sin((ln + ph) * 0.45))
+		Px.rect(c, ex - 1, y + ln, 4, 2, JUNGLE_LEAF[2])
+		Px.put(c, ex - 1, y + ln, JUNGLE_LEAF[4])
+		Px.put(c, ex, y + ln + 2, JUNGLE_LEAF[1])
+
+## Palm: a curved ringed trunk, drooping notched fronds (back ones in shade), coconuts at the crown.
+static func _palm(c: Image, cx: float, sd: int) -> Dictionary:
+	var gy := 112
+	var crown := Vector2(cx + 10.0, 36.0)
+	var a := Vector2(cx, gy)
+	var b := Vector2(cx - 4.0, (gy + crown.y) * 0.5 + 6.0)
+	for i in 241:
+		var t := i / 240.0
+		var p := a * (1.0 - t) * (1.0 - t) + b * 2.0 * (1.0 - t) * t + crown * t * t
+		var hw := lerpf(4.5, 2.6, t)
+		var ring := posmod(int(p.y), 4) == 0
+		for x in range(floori(p.x - hw), ceili(p.x + hw)):
+			var u := (x + 0.5 - p.x) / hw
+			var ti := 3 if u < -0.45 else (2 if u < 0.3 else 1)
+			if ring:
+				ti -= 1
+			Px.put(c, x, int(p.y), P.BARK[clampi(ti, 0, 3)])
+	# root flare
+	Px.poly(c, PackedVector2Array([Vector2(cx - 4, gy - 5), Vector2(cx - 8, gy + 1.5), Vector2(cx + 1, gy + 1.5)]), P.BARK[2])
+	Px.poly(c, PackedVector2Array([Vector2(cx + 3, gy - 4), Vector2(cx + 8, gy + 1.5), Vector2(cx, gy + 1.5)]), P.BARK[1])
+	var back := [[-150.0, 24.0, 10.0], [-118.0, 21.0, 7.0], [-88.0, 17.0, 4.0], [-58.0, 21.0, 7.0], [-28.0, 24.0, 10.0]]
+	for f: Array in back:
+		_frond(c, crown.x, crown.y, deg_to_rad(f[0]), f[1], f[2], 4.0, JUNGLE_FROND, -1, 2, sd)
+	for k in 3:
+		Px.shaded_ellipse(c, crown.x - 2.5 + k * 2.5, crown.y + 3.0 + (k % 2), 2.2, 2.2, P.WOOD, 0, 3)
+	var front := [[172.0, 28.0, 17.0], [138.0, 22.0, 14.0], [42.0, 22.0, 14.0], [8.0, 28.0, 17.0], [-100.0, 12.0, 2.0]]
+	for f: Array in front:
+		_frond(c, crown.x, crown.y - 1.0, deg_to_rad(f[0]), f[1], f[2], 4.6, JUNGLE_FROND, 0, 2, sd)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [24.0, 9.0, 10.0, 1.0]
+	return t
+
+## Ground fern: notched fronds fanning from the root, back ones in shade.
+static func _fern(v: int, sd: int) -> Dictionary:
+	var c := Px.img(70, 44)
+	var cx := 35.0
+	var gy := 34
+	var k := 1.0 if v == 0 else 1.3
+	var fr := [[-150.0, 12.0, 5.0, -1], [-118.0, 11.0, 3.0, -1], [-62.0, 11.0, 3.0, -1], [-30.0, 12.0, 5.0, -1],
+		[-172.0, 14.0, 8.0, 0], [-92.0, 10.0, 2.0, 0], [-8.0, 14.0, 8.0, 0]]
+	if v == 1:
+		fr.append([-140.0, 13.0, 9.0, 0])
+		fr.append([-40.0, 13.0, 9.0, 0])
+	for f: Array in fr:
+		_frond(c, cx, gy - 1, deg_to_rad(f[0]), f[1] * k, f[2] * k, 2.6 * k, JUNGLE_FROND, f[3], 2, sd)
+	return Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+
+## Banana plant (the jungle crop): pseudo-stem, big torn paddle leaves; ripe = a yellow bunch and
+## the purple flower bud hanging under it.
+static func _banana(ripe: bool, sd: int) -> Dictionary:
+	var c := Px.img(64, 64)
+	var cx := 32
+	var gy := 54
+	var sh := 13 if ripe else 8
+	var k := 1.0 if ripe else 0.72
+	for y in range(gy - sh, gy + 1):
+		for x in range(cx - 2, cx + 2):
+			var ti := 3 if x == cx - 2 else (2 if x < cx + 1 else 1)
+			c.set_pixel(x, y, JUNGLE_FROND[ti])
+	var top := Vector2(cx, gy - sh)
+	for f: Array in [[-122.0, 17.0, 5.0, -1], [-58.0, 17.0, 5.0, -1]]:
+		_frond(c, top.x, top.y, deg_to_rad(f[0]), f[1] * k, f[2] * k, 4.6 * k, JUNGLE_FROND, f[3], 0, sd)
+	for f: Array in [[-165.0, 19.0, 11.0, 0], [-15.0, 19.0, 11.0, 0], [-92.0, 14.0, 2.0, 0]]:
+		_frond(c, top.x, top.y, deg_to_rad(f[0]), f[1] * k, f[2] * k, 5.0 * k, JUNGLE_FROND, f[3], 0, sd + 1)
+	if ripe:
+		var bx := cx + 4
+		var by := int(top.y) + 3
+		Px.line(c, cx + 1, by - 2, bx + 1, by, JUNGLE_FROND[1], 2)
+		for row in 3:
+			for f in 3 - row / 2:
+				var fx := bx - 2 + f * 2 + (row % 2)
+				var fy := by + 1 + row * 3
+				Px.put(c, fx, fy, P.WHEAT[3])
+				Px.put(c, fx, fy + 1, P.WHEAT[2])
+				Px.put(c, fx + 1, fy + 1, P.WHEAT[1])
+				Px.put(c, fx, fy + 2, P.WHEAT[1])
+		var bud := Vector2(bx + 1.5, by + 12.5)
+		Px.shaded_ellipse(c, bud.x, bud.y, 2.0, 2.8, P.BERRY, 0, 2)
+		Px.put(c, int(bud.x), int(bud.y) - 3, JUNGLE_FROND[1])
+	return Plants._finish(c, Vector2i(cx, gy), Plants.SWAY_M)
+
+## Mossy boulder (the jungle stone deposit): two faceted rocks under a moss blanket, a fern at the foot.
+static func _mossy_rock(sd: int) -> Dictionary:
+	var c := Px.img(60, 46)
+	var cx := 30.0
+	var gy := 38
+	Plants._rock(c, cx + 9.0, gy, 7.5, 6.0, sd + 50)
+	Plants._rock(c, cx - 3.0, gy - 1, 13.0, 11.0, sd)
+	Plants._clump(c, cx - 5.0 + 1.0, gy - 19.0 + 1.0, 8.5, 3.8, JUNGLE_MOSS, 0.0, sd, JUNGLE_MOSS[1], true, 3.0)
+	Plants._clump(c, cx - 5.0, gy - 19.0, 8.5, 3.8, JUNGLE_MOSS, 1.0, sd, CLEAR, false, 3.0, 0.0)
+	Plants._clump(c, cx + 8.5, gy - 11.0, 4.0, 2.2, JUNGLE_MOSS, 0.8, sd + 3, CLEAR, false, 3.0, 0.0)
+	_frond(c, cx - 13.0, gy, deg_to_rad(-150.0), 9.0, 3.0, 2.2, JUNGLE_FROND, 0, 2, sd)
+	_frond(c, cx - 13.0, gy, deg_to_rad(-105.0), 8.0, 2.0, 2.2, JUNGLE_FROND, 0, 2, sd)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [17.0, 5.5, 3.0, 0.0]
+	return t
+
+## Scarlet macaw on a perch stump, facing right (f: 0 rest, 1 head dipped, 2 head raised).
+## 32x46 cell, origin MACAW_ORIGIN = the stump's foot. Parts laid with characters.gd's _layer_on seams.
+static func _macaw(f: int) -> Image:
+	var im := Px.img(32, 46)
+	var hy := 13.0 + (1.0 if f == 1 else (-1.0 if f == 2 else 0.0))
+	# tail: hangs behind the stump, red with a blue tip, shaded right edge
+	var L := Px.img(32, 46)
+	Px.poly(L, PackedVector2Array([Vector2(11, 25), Vector2(16, 27), Vector2(11.5, 42), Vector2(8.5, 41.5)]), MACAW[2])
+	for y in range(24, 44):
+		for x in range(6, 18):
+			if L.get_pixel(x, y).a < 0.5:
+				continue
+			var edge := L.get_pixel(x + 1, y).a < 0.5
+			var col: Color = MACAW[1] if edge else MACAW[2]
+			if y > 35:
+				col = P.WATER[1] if edge else P.WATER[2]
+			L.set_pixel(x, y, col)
+	Chars._layer_on(im, L)
+	# perch stump with a cut top and two root prongs
+	L = Px.img(32, 46)
+	for y in range(31, 44):
+		for x in range(12, 21):
+			var u := (x + 0.5 - 16.5) / 4.5
+			L.set_pixel(x, y, P.BARK[3 if u < -0.5 else (2 if u < 0.25 else 1)])
+	Px.ellipse(L, 16.5, 31.5, 4.5, 1.6, P.BARK[3])
+	Px.ellipse(L, 16.5, 31.5, 3.2, 0.9, P.PLANK[3])
+	Px.poly(L, PackedVector2Array([Vector2(12, 39), Vector2(9, 43.5), Vector2(14, 43.5)]), P.BARK[2])
+	Px.poly(L, PackedVector2Array([Vector2(21, 39), Vector2(24, 43.5), Vector2(19, 43.5)]), P.BARK[1])
+	Chars._layer_on(im, L)
+	# body
+	L = Px.img(32, 46)
+	Px.shaded_ellipse(L, 16.0, 22.5, 5.0, 7.5, MACAW, 1, 3)
+	Chars._layer_on(im, L)
+	# feet gripping the cut
+	for fx in [15, 18]:
+		Px.rect(im, fx, 29, 2, 2, P.SHEEP_FACE[1])
+		Px.put(im, fx, 29, P.SHEEP_FACE[2])
+	# folded wing: red coverts, a yellow band, blue flight feathers lying over the tail
+	L = Px.img(32, 46)
+	Px.poly(L, PackedVector2Array([Vector2(11.5, 16.5), Vector2(18, 18), Vector2(17, 26), Vector2(12, 35), Vector2(9.5, 26)]), MACAW[2])
+	for y in range(15, 36):
+		for x in range(8, 20):
+			if L.get_pixel(x, y).a < 0.5:
+				continue
+			var col: Color
+			if y < 21:
+				col = MACAW[3] if x < 13 else MACAW[2]
+			elif y < 24:
+				col = P.BRASS[3] if x < 14 else P.BRASS[2]
+			else:
+				col = P.WATER[2] if (x + y) % 3 != 0 else P.WATER[1]
+				if x < 11 and (x + y) % 3 != 0:
+					col = P.WATER[3]
+			L.set_pixel(x, y, col)
+	Chars._layer_on(im, L)
+	# head: red skull, cream face patch, eye
+	L = Px.img(32, 46)
+	Px.shaded_ellipse(L, 19.0, hy, 4.6, 4.4, MACAW, 1, 3)
+	Px.ellipse(L, 21.6, hy + 0.6, 2.3, 2.2, P.WOOL[2])
+	Px.put(L, 20, int(hy) - 1, P.WOOL[3])
+	Px.rect(L, 22, int(hy) - 1, 1, 2, P.INK)
+	Chars._layer_on(im, L)
+	# hooked beak: pale upper mandible curling over a dark lower one
+	L = Px.img(32, 46)
+	Plants._stamp(L, 23, int(hy) - 2, ["Uu..", "UUu.", "Luuv", "LL.v", ".L.."],
+		{"U": P.CANVAS[3], "u": P.CANVAS[2], "v": P.CANVAS[1], "L": P.SHEEP_FACE[1]})
+	Chars._layer_on(im, L)
+	Chars._ink(im)
+	return im
+
+# --- Swamp sprites --------------------------------------------------------------------------------
+
+## Weeping willow: a dome crown whose lower half pours into 3 px leaf strands (longest at the sides,
+## split by 1 px gaps low down), the trunk showing under the middle.
+static func _willow(sd: int) -> Dictionary:
+	var r := Px.rng(sd, 0)
+	var c := Px.img(130, 130)
+	var cx := 65.0
+	var hw := 27.0
+	var hh := 19.0
+	var cy := 6.0 + hh
+	var gy := 94
+	Plants._trunk(c, cx, int(cy), gy, 8.0, 12.0, r.randf_range(-2.0, 2.0), sd, int(cy + hh) + 8)
+	Plants._canopy(c, Plants.BROAD, cx, cy, hw, hh, WILLOW, r, sd, 1.1, -0.8, false, WILLOW_HI)
+	var ph := Px.hash3(sd, 1, 1) % 4
+	var xa := int(cx - hw * 1.2)
+	var xb := int(cx + hw * 1.2)
+	var tops := {}
+	for x in range(xa, xb + 1):
+		for y in range(0, int(cy + hh)):
+			if c.get_pixel(x, y).a > 0.5:
+				tops[x] = y
+				break
+	for x in range(xa, xb + 1):
+		if not tops.has(x):
+			continue
+		var ys: int = tops[x]
+		var u := (x + 0.5 - cx) / (hw * 1.15)
+		var col := (x + ph) / 4
+		var lane := (x + ph) % 4
+		var y0 := maxi(ys + 3, int(cy - hh * 0.1))
+		var y1 := gy - 6 - Px.hash3(col, 0, sd) % 9 - int(pow(1.0 - minf(absf(u), 1.0), 2.0) * 28.0)
+		y1 -= int(maxf(absf(u) - 0.85, 0.0) * 50.0)
+		var base := 3 if u < -0.4 else (2 if u < 0.35 else 1)
+		for y in range(y0, y1):
+			if lane == 3 and y > y0 + 4 + (col % 3) * 3:
+				continue
+			var ti := base
+			if lane == 0:
+				ti += 1
+			if lane == 1 and (y + col * 3) % 5 == 0:
+				ti += 1
+			if y > y1 - 3:
+				ti -= 1
+			var fx := x + roundi(u * absf(u) * (y - y0) * 0.16)    # strands flare out into a bell
+			c.set_pixel(fx, y, WILLOW[clampi(ti, 0, 4)])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 1.05, hw * 0.4, hw * 0.3, 1.0]
+	return t
+
+## Mangrove: a dark glossy crown (the jungle leaf ramp) on a short trunk standing on arched prop roots.
+static func _mangrove(sd: int) -> Dictionary:
+	var r := Px.rng(sd, 1)
+	var c := Px.img(120, 120)
+	var cx := 60.0
+	var hw := 28.0
+	var hh := 17.0
+	var cy := 6.0 + hh
+	var gy := 84
+	var rt := gy - 15
+	for y in range(int(cy), rt + 3):
+		for x in range(int(cx) - 3, int(cx) + 4):
+			var u := (x + 0.5 - cx) / 3.5
+			var i := 3 if u < -0.5 else (2 if u < 0.2 else 1)
+			if y < int(cy + hh) + 2:
+				i -= 1
+			c.set_pixel(x, y, P.BARK[clampi(i, 0, 3)])
+	var ends := [-19.0, 14.0, -11.0, 21.0, -4.0, 7.0]
+	for i in ends.size():
+		var ex: float = ends[i]
+		var far := i < 2
+		var lit := ex < 0.0 and not far
+		var s := Vector2(cx + signf(ex) * 1.5, rt - (i % 3) * 3)
+		var e := Vector2(cx + ex, gy + 1)
+		var k := Vector2(cx + ex * 0.75, rt - 6.0 - absf(ex) * 0.2)
+		for j in 61:
+			var t := j / 60.0
+			var p := s * (1.0 - t) * (1.0 - t) + k * 2.0 * (1.0 - t) * t + e * t * t
+			var px := int(p.x)
+			var py := int(p.y)
+			Px.put(c, px, py, P.BARK[1] if far else (P.BARK[2] if lit else P.BARK[1]))
+			Px.put(c, px + 1, py, P.BARK[0] if far else P.BARK[1])
+			Px.put(c, px, py - 1, P.BARK[2] if far else (P.BARK[3] if lit else P.BARK[2]))
+	Plants._canopy(c, Plants.BROAD, cx, cy, hw, hh, JUNGLE_LEAF, r, sd, 1.0, -1.2, true, JUNGLE_LEAF_HI)
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [hw * 1.0, hw * 0.38, hw * 0.3, 1.0]
+	return t
+
+## Reed clump (v0 small, v1 wide) or cattails (v2): green and straw blades, 2 px at the foot, a wet base.
+static func _reeds(v: int, sd: int, cattail: bool) -> Dictionary:
+	var c := Px.img(48, 48)
+	var cx := 24
+	var gy := 40
+	var n := 7 if v == 0 else (11 if v == 1 else 8)
+	var spread := 6.0 if v == 0 else 9.0
+	for i in n:
+		var h := Px.hash3(sd, i, 7)
+		var fx := (float(i) + 0.5) / n * 2.0 - 1.0
+		var bx := cx + roundi(fx * spread) + h % 3 - 1
+		var hgt := 13 + h % 8 + roundi((1.0 - absf(fx)) * 8.0) + (7 if cattail else 0)
+		var lean := (fx * 5.0 + float((h >> 4) % 5 - 2)) * (0.5 if cattail else 1.0)
+		var straw := (h >> 8) % 3 == 0 or (cattail and i % 2 == 0)
+		var lit: Color = REED[3] if straw else MARSH[3]
+		var mid: Color = REED[2] if straw else MARSH[2]
+		var tip: Color = REED[4] if straw else MARSH[4]
+		var lx := bx
+		for k in hgt:
+			var t := float(k) / hgt
+			var x := bx + roundi(lean * t * t)
+			Px.put(c, x, gy - k, tip if t > 0.8 else lit)
+			if t < 0.5:
+				Px.put(c, x + 1, gy - k, mid)
+			lx = x
+		if cattail and i % 2 == 0:
+			var ty := gy - hgt + 3
+			Px.rect(c, lx, ty, 2, 6, P.LEATHER[2])
+			Px.rect(c, lx + 1, ty + 1, 1, 5, P.LEATHER[1])
+			Px.put(c, lx, ty, P.LEATHER[3])
+			Px.put(c, lx, ty - 1, REED[3])
+			Px.put(c, lx, ty - 2, REED[4])
+	Px.rect(c, cx - roundi(spread) - 1, gy, roundi(spread) * 2 + 3, 1, MARSH[1])
+	return Plants._finish(c, Vector2i(cx, gy), Plants.SWAY_M)
+
+## Lily pads seen at a slant: notched discs, lit top-left rim, shaded bottom-right; v2 has a bloom.
+static func _lily(v: int, sd: int) -> Dictionary:
+	var c := Px.img(40, 26)
+	var all := [[[20.0, 13.0, 7.0, 4.0]], [[14.0, 11.0, 5.5, 3.2], [24.0, 15.0, 6.5, 3.8]], [[20.0, 13.0, 7.5, 4.2]]]
+	var pads: Array = all[v]
+	for i in pads.size():
+		var pd: Array = pads[i]
+		var pcx: float = pd[0]
+		var pcy: float = pd[1]
+		var prx: float = pd[2]
+		var pry: float = pd[3]
+		var na := -0.6 + Px.rand01(sd, i, 3) * 2.2
+		for y in range(floori(pcy - pry) - 1, ceili(pcy + pry) + 2):
+			for x in range(floori(pcx - prx) - 1, ceili(pcx + prx) + 2):
+				var nx := (x + 0.5 - pcx) / prx
+				var ny := (y + 0.5 - pcy) / pry
+				var r2 := nx * nx + ny * ny
+				if r2 > 1.0:
+					continue
+				if absf(wrapf(atan2(ny, nx) - na, -PI, PI)) < 0.3 and r2 > 0.03:
+					continue
+				var ti := 2
+				if r2 > 0.5:
+					ti = 3 if nx + ny < -0.25 else (1 if nx + ny > 0.3 else 2)
+				elif Px.rand01(x, y, sd) < 0.07:
+					ti = 3
+				c.set_pixel(x, y, LILY[ti])
+	if v == 2:
+		Plants._stamp(c, 16, 7, ["..p..", ".pPp.", "pPcPp", ".dpd."],
+			{"p": P.FLOWER[1], "P": P.FLOWER[3], "c": P.FLOWER[0], "d": P.BERRY[2]})
+	return Plants._finish(c, Vector2i(20, 14) if v != 1 else Vector2i(19, 14), 0)
+
+## Rice for one flooded paddy tile (4 rows x 5 clumps, 8 px pitch, rows on the paddy's mud ridges).
+static func _rice(ripe: bool, sd: int) -> Image:
+	var im := Px.img(32, 40 if ripe else 34)
+	for row in 4:
+		var by := (15 if ripe else 9) + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			_rice_clump(im, off + k * 8 - 4, by, ripe, Px.hash3(sd, row, k % 4))
+	Plants._outline(im)
+	return im
+
+## Three blades fanning from a dark foot; ripe = straw stems, golden panicles nodding to the right.
+static func _rice_clump(im: Image, x: int, by: int, ripe: bool, h: int) -> void:
+	var hg := 9 if ripe else 5
+	var blades := [[-2, hg - 2], [0, hg + (h & 1)], [2, hg - 1 - ((h >> 1) & 1)]]
+	for i in 3:
+		var b: Array = blades[i]
+		var dx: int = b[0]
+		var tx: int = x + 2 + dx
+		var ty: int = by - int(b[1])
+		var col: Color = RICE[3 - i] if not ripe else (RICE[2] if i == 0 else (REED[3] if i == 1 else RICE[1]))
+		Px.line(im, x + 2 + dx / 2, by, tx, ty, col)
+		if ripe:
+			Px.put(im, tx, ty, P.WHEAT[3])
+			Px.put(im, tx + 1, ty, P.WHEAT[3])
+			Px.put(im, tx + 1, ty + 1, P.WHEAT[2])
+			Px.put(im, tx + 2, ty + 2, P.WHEAT[2])
+			Px.put(im, tx + 2, ty + 3, P.WHEAT[1])
+	Px.put(im, x + 1, by, RICE[1])
+	Px.put(im, x + 2, by, RICE[1])
+	Px.put(im, x + 3, by, RICE[0])
+
+## Bog iron (the swamp deposit): dark rusty boulders studded with orange ore nodules.
+static func _bog_iron(sd: int) -> Dictionary:
+	var c := Px.img(60, 46)
+	var cx := 30.0
+	var gy := 36
+	Plants._rock(c, cx + 9.0, gy, 7.5, 6.0, sd + 50)
+	Plants._rock(c, cx - 3.0, gy - 1, 12.5, 9.5, sd)
+	_recolour(c, BOG_IRON)
+	var nod := [".ab.", "abbc", "bbcc", ".cc."]
+	var placed := 0
+	for i in 40:
+		if placed >= 7:
+			break
+		var nx := int(cx - 14.0 + Px.rand01(sd, i, 1) * 28.0)
+		var ny := int(gy - 5.0 - Px.rand01(sd, i, 2) * 14.0)
+		if c.get_pixel(nx, ny).a < 0.5 or c.get_pixel(nx + 3, ny + 3).a < 0.5 or c.get_pixel(nx + 1, ny + 6).a < 0.5:
+			continue
+		placed += 1
+		for j in 4:
+			for k in 4:
+				var ch: String = (nod[j] as String)[k]
+				if ch != ".":
+					Px.tint(c, nx + k, ny + j, RUST[2] if ch == "a" else (RUST[1] if ch == "b" else RUST[0]))
+		# a rust stain running down from the nodule
+		for j in 2 + i % 3:
+			Px.tint(c, nx + 1 + (i % 2), ny + 4 + j, RUST[0])
+	for b in [[-15, -3, MARSH[3]], [-17, -1, MARSH[2]], [17, -2, MARSH[3]]]:
+		var bx: int = int(cx) + int(b[0])
+		Px.line(c, bx, gy, bx + int(b[1]), gy - 6, b[2])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
+	t["sh"] = [16.0, 5.0, 3.0, 0.0]
+	return t
+
+# Croc side profile: [x, top, bottom] keys (tail tip -> body -> eye bump -> snout tip), ground at y 21.
+const CROC_KEYS := [[1.0, 17.5, 18.5], [8.0, 15.5, 19.0], [16.0, 12.0, 19.5], [21.0, 10.5, 20.0], [32.0, 10.5, 20.0],
+	[35.0, 11.5, 19.5], [36.5, 9.0, 19.0], [39.5, 9.0, 19.0], [41.0, 11.5, 18.8], [46.0, 12.5, 18.5], [52.0, 13.5, 18.5],
+	[54.5, 15.0, 18.0]]
+
+static func _prof(x: float) -> Vector2:
+	for i in CROC_KEYS.size() - 1:
+		var a: Array = CROC_KEYS[i]
+		var b: Array = CROC_KEYS[i + 1]
+		if x >= a[0] and x < b[0]:
+			var t: float = (x - a[0]) / (b[0] - a[0])
+			return Vector2(lerpf(a[1], b[1], t), lerpf(a[2], b[2], t))
+	return Vector2(-1, -1)
+
+## Crocodile basking on the bank, facing right: scute ridge, pale belly line, jaw line with teeth.
+static func _croc() -> Dictionary:
+	var c := Px.img(60, 28)
+	var gy := 21
+	for lx in [17, 32]:
+		Px.rect(c, lx + 3, 16, 3, 4, CROC[0])
+		Px.rect(c, lx + 3, 20, 5, 1, CROC[0])
+	for x in range(1, 55):
+		var pr := _prof(x + 0.5)
+		if pr.x < 0.0:
+			continue
+		for y in range(floori(pr.x), ceili(pr.y)):
+			var f := (y + 0.5 - pr.x) / (pr.y - pr.x)
+			var ti := 3 if f < 0.28 else (2 if f < 0.62 else 1)
+			if ti == 2 and (x + y * 2) % 5 == 0:
+				ti = 1
+			var col: Color = CROC[ti]
+			if y == ceili(pr.y) - 1 and x > 12:
+				col = REED[2]
+			c.set_pixel(x, y, col)
+	for x in range(6, 35, 3):
+		var top := floori(_prof(x + 0.5).x)
+		Px.put(c, x, top - 1, CROC[3])
+		Px.put(c, x + 1, top - 1, CROC[4])
+		Px.put(c, x + 1, top, CROC[3])
+	for lx in [18, 33]:
+		Px.rect(c, lx, 16, 3, 5, CROC[2])
+		Px.rect(c, lx, 16, 1, 5, CROC[3])
+		Px.rect(c, lx - 1, 20, 6, 1, CROC[1])
+	Px.line(c, 39, 17, 53, 17, P.INK_SOFT)
+	for tx in [42, 46, 50]:
+		Px.put(c, tx, 16, P.WHITE)
+	Px.put(c, 37, 10, P.BRASS[3])
+	Px.put(c, 38, 10, P.INK)
+	Px.put(c, 52, 14, CROC[0])
+	var t := Plants._finish(c, Vector2i(27, gy), 0)
+	t["sh"] = [24.0, 4.0, 0.0, 0.0]
+	return t
+
+## The same croc gliding: only the eye bumps, scutes and snout break the surface; the body is a dark
+## stepped shape under the water, pale ripple dashes either side (not inked).
+static func _croc_swim() -> Dictionary:
+	var c := Px.img(56, 22)
+	var wl := 12
+	var humps := [[3, 7, 1], [10, 14, 2], [16, 20, 2], [22, 26, 2], [33, 41, 4], [46, 51, 2]]
+	for hp: Array in humps:
+		var x0: int = hp[0]
+		var x1: int = hp[1]
+		var hh: int = hp[2]
+		for x in range(x0, x1 + 1):
+			var u := (x - x0 + 0.5) / (x1 - x0 + 1.0)
+			var top := wl - maxi(roundi(hh * sin(PI * u)), 1) + 1
+			for y in range(top, wl + 1):
+				c.set_pixel(x, y, CROC[3] if y == top else (CROC[2] if y < wl else CROC[1]))
+	Px.put(c, 35, wl - 3, P.BRASS[3])
+	Px.put(c, 36, wl - 3, P.INK)
+	Px.put(c, 50, wl - 1, CROC[0])
+	Plants._outline(c)
+	var sub := Color(MURK[0].r, MURK[0].g, MURK[0].b, 0.5)
+	for y in range(wl + 2, wl + 7):
+		for x in range(3, 50):
+			var nx := (x + 0.5 - 26.0) / 23.0
+			var ny := (y + 0.5 - (wl + 3.5)) / 3.0
+			if nx * nx + ny * ny <= 1.0 and c.get_pixel(x, y).a < 0.5:
+				c.set_pixel(x, y, sub)
+	for hp: Array in humps:
+		var x0: int = hp[0]
+		var x1: int = hp[1]
+		for k in 3:
+			if c.get_pixel(x0 - 3 + k, wl + 1).a < 0.5:
+				c.set_pixel(x0 - 3 + k, wl + 1, MURK[4])
+			if c.get_pixel(x1 + 2 + k, wl + 1).a < 0.5:
+				c.set_pixel(x1 + 2 + k, wl + 1, MURK[4])
+	return {"img": c, "origin": Vector2i(28, wl + 3)}
+
+## Small frog sitting on a lily pad, facing right: big eye bump, pale throat, folded haunch.
+static func _frog() -> Dictionary:
+	var im := Px.img(22, 18)
+	var L := Px.img(22, 18)
+	Px.shaded_ellipse(L, 9.5, 10.5, 5.5, 3.8, FROG, 1, 3)
+	Chars._layer_on(im, L)
+	L = Px.img(22, 18)
+	Px.shaded_ellipse(L, 7.5, 12.0, 3.2, 2.6, FROG, 1, 3)
+	Px.rect(L, 7, 14, 5, 1, FROG[1])
+	Chars._layer_on(im, L)
+	L = Px.img(22, 18)
+	Px.shaded_ellipse(L, 13.5, 9.5, 3.6, 2.8, FROG, 1, 3)
+	Px.shaded_ellipse(L, 13.0, 7.2, 1.9, 1.8, FROG, 2, 3)
+	Chars._layer_on(im, L)
+	Px.put(im, 13, 7, P.BRASS[3])
+	Px.put(im, 14, 7, P.INK)
+	Px.rect(im, 14, 11, 3, 1, P.CANVAS[3])
+	Px.rect(im, 14, 12, 1, 3, FROG[2])
+	Px.rect(im, 14, 14, 2, 1, FROG[1])
+	Px.put(im, 8, 9, FROG[0])
+	Px.put(im, 10, 8, FROG[0])
+	Chars._ink(im)
+	return {"img": im, "origin": Vector2i(11, 15)}
+
+## Low fog bank for the "over" layer: a lumpy band in three stepped alpha tiers, hard pixel edges.
+static func _fog(v: int, sd: int) -> Dictionary:
+	var w := 112 if v == 0 else 80
+	var h := 20 if v == 0 else 15
+	var c := Px.img(w, h)
+	var tiers := [0.14, 0.24, 0.34]
+	for x in w:
+		var u := (x + 0.5) / w * 2.0 - 1.0
+		var env := clampf(1.0 - pow(absf(u), 4.0), 0.0, 1.0)
+		var lump := Px.noise(x, 0, sd, 9.0) * 0.6 + Px.noise(x, 3, sd + 1, 4.0) * 0.4
+		var th := env * (h - 3) * (0.35 + 0.5 * lump)
+		var bot := h - 1 - roundi(env * 2.0 * Px.noise(x, 7, sd + 2, 6.0))
+		var top := roundi(bot - th)
+		for y in range(top, bot + 1):
+			var depth := (y - top) / maxf(th, 1.0)
+			var k := 0 if (depth < 0.25 or th < 4.0) else (1 if (depth < 0.6 or th < 9.0) else 2)
+			c.set_pixel(x, y, Color(FOG.r, FOG.g, FOG.b, tiers[k]))
+	return {"img": c, "origin": Vector2i(w / 2, h - 1)}
+
+# --- Grounds (64x64 tileable, terrain.gd's _base / _scatter / _wput) ------------------------------
+
+## Jungle floor: dark leaf litter (brown, rust and green leaves over shade), twigs, moss tufts.
+static func _g_soil(sd: int) -> Image:
+	var s := JUNGLE_SOIL
+	var im := Terrain._base(sd, [s[1], s[2], s[2], s[3]], [0.2, 0.5, 0.84], 9.0)
+	Terrain._scatter(im, sd + 4, 5, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var c: Color = [s[3], s[4], P.LEAF_AUTUMN[2], JUNGLE_MOSS[3], s[3], P.LEAF_AUTUMN[1]][h % 6]
+		Terrain._wput(m, x, y, c); Terrain._wput(m, x + 1, y, c); Terrain._wput(m, x + 2, y + (h >> 4) % 2, c)
+		Terrain._wput(m, x, y + 1, s[0]); Terrain._wput(m, x + 1, y + 1, s[1]))
+	Terrain._scatter(im, sd + 9, 11, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		var dir := 1 if h % 2 == 0 else -1
+		for i in 4 + h % 4:
+			Terrain._wput(m, x + i, y + dir * (i >> 1), s[0])
+			Terrain._wput(m, x + i, y - 1 + dir * (i >> 1), s[4] if i % 3 == 0 else s[3]))
+	Terrain._scatter(im, sd + 13, 13, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		var g := JUNGLE_MOSS
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y, g[3]); Terrain._wput(m, x - 1, y + 1, g[2])
+		Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x + 1, y + 1, g[2]); Terrain._wput(m, x, y + 2, g[1]))
+	return im
+
+## Mossy clearing: deep teal-green moss carpet, tiny fern rosettes, rare blossoms.
+static func _g_moss(sd: int) -> Image:
+	var g := JUNGLE_MOSS
+	var im := Terrain._base(sd, [g[1], g[2], g[2], g[3]], [0.22, 0.5, 0.8], 9.0)
+	# moss cushions: lit cap, body, a dark undercut (reads as a carpet of little mounds)
+	Terrain._scatter(im, sd + 4, 5, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x - 1, y, g[3]); Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x + 1, y, g[4] if h % 2 == 0 else g[3])
+		Terrain._wput(m, x - 1, y + 1, g[2]); Terrain._wput(m, x, y + 1, g[3]); Terrain._wput(m, x + 1, y + 1, g[2])
+		Terrain._wput(m, x, y + 2, g[0]); Terrain._wput(m, x + 1, y + 2, g[1]))
+	Terrain._scatter(im, sd, 12, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, g[4]); Terrain._wput(m, x - 2, y + 1, g[3]); Terrain._wput(m, x + 2, y + 1, g[3])
+		Terrain._wput(m, x - 1, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[2]); Terrain._wput(m, x, y + 1, g[1])
+		Terrain._wput(m, x - 1, y + 2, g[1]); Terrain._wput(m, x + 1, y + 2, g[1]))
+	Terrain._scatter(im, sd + 9, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		var c: Color = [P.FLOWER[0], P.FLOWER[1], P.FLOWER[3]][h % 3]
+		Terrain._wput(m, x, y, c); Terrain._wput(m, x, y + 1, g[1]))
+	return im
+
+## Clear stream water (the shader adds shallows, foam and glints).
+static func _g_water(sd: int, w: Array) -> Image:
+	var im := Terrain._base(sd, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)
+	Terrain._scatter(im, sd, 10, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 4
+		for i in ln:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[1]))
+	return im
+
+## Swamp mud: olive-brown with wet puddles (shaded far rim, lit near rim, a sky glint), clods, grass bits.
+static func _g_mud(sd: int) -> Image:
+	var d := MUD
+	var im := Terrain._base(sd, [d[1], d[2], d[2], d[3]], [0.17, 0.55, 0.82], 10.0)
+	Terrain._scatter(im, sd, 6, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, d[4] if h % 3 == 0 else d[3]); Terrain._wput(m, x + 1, y, d[3])
+		Terrain._wput(m, x, y + 1, d[0]); Terrain._wput(m, x + 1, y + 1, d[1]))
+	Terrain._scatter(im, sd + 3, 16, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var pw := 4 + h % 3
+		for i in pw:
+			Terrain._wput(m, x + i, y, MURK[1])
+			Terrain._wput(m, x + i, y + 1, MURK[2] if i > 0 and i < pw - 1 else d[1])
+		Terrain._wput(m, x + 1, y, MURK[4]); Terrain._wput(m, x + 2, y, MURK[3])
+		for i in range(1, pw - 1):
+			Terrain._wput(m, x + i, y - 1, d[0])
+			Terrain._wput(m, x + i, y + 2, d[4]))
+	Terrain._scatter(im, sd + 8, 12, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, MARSH[3]); Terrain._wput(m, x + 1, y - 1, MARSH[4]); Terrain._wput(m, x + 1, y, MARSH[2]))
+	return im
+
+## Marsh: olive tussock grass with green and straw blades, small wet spots.
+static func _g_marsh(sd: int) -> Image:
+	var g := MARSH
+	var im := Terrain._base(sd, [g[1], g[2], g[2], g[3]], [0.16, 0.5, 0.86], 9.0)
+	Terrain._scatter(im, sd + 4, 5, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, g[3]); Terrain._wput(m, x + 1, y, g[3])
+		Terrain._wput(m, x - 1, y + 1, g[1]); Terrain._wput(m, x, y + 1, g[2]); Terrain._wput(m, x + 1, y + 1, g[1]))
+	Terrain._scatter(im, sd, 9, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		var hi: Color = REED[4] if h % 3 == 0 else g[4]
+		var lo: Color = REED[2] if h % 3 == 0 else g[3]
+		Terrain._wput(m, x, y, hi); Terrain._wput(m, x + 2, y + 1, lo); Terrain._wput(m, x, y + 1, lo)
+		Terrain._wput(m, x + 1, y + 2, g[0]); Terrain._wput(m, x, y + 2, g[1]); Terrain._wput(m, x + 2, y + 2, g[1]))
+	Terrain._scatter(im, sd + 7, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, MURK[2]); Terrain._wput(m, x + 1, y, MURK[3]); Terrain._wput(m, x + 2, y, MURK[2])
+		Terrain._wput(m, x + 1, y + 1, MURK[1]))
+	return im
+
+## Murky swamp water: dark slow ripples and duckweed specks.
+static func _g_murk(sd: int) -> Image:
+	var w := MURK
+	var im := Terrain._base(sd, [w[1], w[2], w[2], w[2]], [0.16, 0.5, 0.85], 14.0)
+	Terrain._scatter(im, sd, 11, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 3
+		for i in ln:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
+			Terrain._wput(m, x + i + 1, y + 1, w[0]))
+	Terrain._scatter(im, sd + 5, 4, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, MARSH[4] if h % 4 == 0 else MARSH[3])
+		Terrain._wput(m, x + 1, y, MARSH[3] if h % 3 == 0 else w[2]))
+	return im
+
+## Flooded paddy: pale sky-lit shallow water, broken mud ridges every 8 px (the rice rows sit on them).
+static func _g_paddy(sd: int) -> Image:
+	var w := MURK
+	var im := Terrain._base(sd, [w[2], w[3], w[3], w[2]], [0.3, 0.55, 0.85], 12.0)
+	Terrain._scatter(im, sd, 10, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x + 2, y, w[3]))
+	for y in range(7, Terrain.N, 8):
+		for x in Terrain.N:
+			var n := Px.noise(x, y, sd + 3, 4.0, Terrain.N)
+			if n < 0.28:
+				continue
+			Terrain._wput(im, x, y, MUD[2])
+			Terrain._wput(im, x, y - 1, MUD[3] if n > 0.5 else MUD[2])
+			Terrain._wput(im, x, y + 1, w[1])
+	return im
+
+# --- Panels ---------------------------------------------------------------------------------------
+
+static func panels() -> Array:
+	return [_jungle(), _swamp()]
+
+## One crop sprite per tile of `ch` (rows y % 3 == 2 young, the rest ripe), skipping nothing.
+static func _crops(m: Array, ch: String, ripe: String, young: String, foot_dy: int, out: Array) -> void:
+	for y in Hub.MAP_H:
+		for x in Hub.MAP_W:
+			if m[y][x] == ch:
+				out.append([young if y % 3 == 2 else ripe, x * Hub.TILE + 16, y * Hub.TILE + foot_dy, false, ch == "F"])
+
+static func _jungle() -> Dictionary:
+	var g := {
+		"j": ["jungle_soil", 7.0, 5.0, 5.0, JUNGLE_SOIL[0]],
+		".": ["jungle_moss", 6.0, 6.0, 5.0, JUNGLE_MOSS[0]],
+		"F": ["farmland", 5.0, 2.0, 1.0, P.FARMLAND[0]],
+		"m": ["swamp_mud", 4.0, 3.0, 3.0, MUD[0]],
+		"r": ["rock", 3.0, 4.0, 3.0, P.STONE[0]],
+		"~": ["jungle_water", 0.0, 0.0, 0.0, JUNGLE_WATER[0]],
+	}
+	var m := Hub.grid("j")
+	for b: Array in [[6.0, 25.0, 4.0, 3.0], [26.0, 5.0, 3.5, 3.0], [8.0, 7.0, 3.0, 2.5], [27.0, 31.0, 3.0, 2.5], [10.0, 32.0, 3.0, 2.0]]:
+		Hub.blob(m, b[0], b[1], b[2], b[3], ".", 40 + int(b[0]), 0.35)
+	Hub.blob(m, 4.0, 15.0, 2.2, 1.6, "r", 7, 0.3)
+	Hub.blob(m, 28.5, 22.0, 2.0, 1.5, "r", 8, 0.3)
+	Hub.fill_rect(m, 6, 24, 8, 26, "F")
+	# a winding stream from the top edge to the bottom edge, muddy banks
+	for y in Hub.MAP_H:
+		var sc := 22.0 + 2.0 * sin(y * 0.3) if y < 22 else 19.0 + 2.2 * sin((y - 22) * 0.3)
+		var hw := 1.3 + 0.7 * Px.noise(0, y, 12, 3.0)
+		for x in Hub.MAP_W:
+			var dd := absf(x + 0.5 - sc)
+			if dd < hw:
+				Hub.put(m, x, y, "~")
+			elif dd < hw + 1.2 and Hub.at(m, x, y) != "~":
+				Hub.put(m, x, y, "m")
+	# the hand-laid clearing (cols 12..19, rows 14..21 = the 2x view)
+	Hub.stamp(m, 11, 12, [
+		"jjjjjjjjjj",
+		"jjjjjjjjjj",
+		"jjjjjjjjjm",
+		"jjjjjjjjjm",
+		"jjjj....jm",
+		"jj......mm",
+		"jjFFF..m~~",
+		"j.FFF..m~~",
+		"j.FFF.m~~~",
+		"j....mm~~~",
+		"jj..m~~~~~",
+	])
+	var o: Array = []
+	var jt := "bio/jungle/"
+	Hub.scatter(m, "j", [jt + "tree0", jt + "tree0", jt + "tree1", jt + "tree2"], 0.6, 21, o, true, Rect2i(360, 420, 300, 390))
+	Hub.scatter(m, "m", [jt + "tree2"], 0.22, 22, o, true, Rect2i(360, 420, 300, 390))
+	Hub.scatter(m, "j.", [jt + "fern0", jt + "fern1"], 0.3, 23, o, true, Hub.VIEW_2X, 24, 8)
+	Hub.scatter(m, "r", [jt + "rock"], 0.4, 24, o)
+	for t in [["tree0", 13.6, 15.3, false], ["tree0", 12.4, 16.5, true], ["tree0", 14.7, 16.1, false], ["tree1", 16.7, 16.2, false],
+			["tree0", 18.7, 16.4, true], ["tree2", 19.35, 17.7, false], ["tree0", 11.6, 21.5, true]]:
+		o.append(Hub.obj(jt + t[0], t[1], t[2], t[3], true))
+	for f in [["fern1", 15.4, 17.0], ["fern0", 12.9, 17.5], ["fern0", 18.3, 17.3], ["fern1", 12.7, 21.0],
+			["fern0", 16.4, 21.3], ["fern0", 14.2, 22.0]]:
+		o.append(Hub.obj(jt + f[0], f[1], f[2], int(f[1] * 10.0) % 2 == 0, true))
+	o.append(Hub.obj(jt + "rock", 17.5, 17.15))
+	o.append(Hub.obj(jt + "macaw", 16.45, 18.85))
+	o.append(Hub.obj("shadow/m", 16.45, 18.85))
+	_crops(m, "F", jt + "banana_ripe", jt + "banana_young", 28, o)
+	return {"id": "jungle", "title": "Jungle", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": JUNGLE_WATER[3], "foam": Color("#e2f5df"), "rain": 0.3, "map": Hub.rows(m), "objects": o}
+
+static func _swamp() -> Dictionary:
+	var g := {
+		"g": ["swamp_marsh", 6.0, 6.0, 5.0, MARSH[0]],
+		"P": ["swamp_paddy", 5.0, 2.0, 1.0, MUD[0]],
+		"m": ["swamp_mud", 4.0, 3.0, 3.0, MUD[0]],
+		"~": ["swamp_water", 0.0, 0.0, 0.0, MURK[0]],
+	}
+	var m := Hub.grid("g")
+	var ponds := [[7.0, 8.0, 5.0, 3.5], [25.0, 8.0, 4.5, 4.0], [7.0, 28.0, 4.5, 3.2], [24.0, 28.0, 5.5, 4.0], [17.0, 17.0, 6.0, 5.0]]
+	for b: Array in ponds:
+		Hub.blob(m, b[0], b[1], b[2] + 1.8, b[3] + 1.6, "m", 50 + int(b[0]), 0.4)
+	for b: Array in ponds:
+		Hub.blob(m, b[0], b[1], b[2], b[3], "~", 60 + int(b[1]), 0.35)
+	Hub.fill_rect(m, 26, 17, 29, 20, "P")
+	Hub.fill_rect(m, 2, 17, 5, 19, "P")
+	# the hand-laid pond edge (cols 12..19, rows 14..21 = the 2x view)
+	Hub.stamp(m, 11, 12, [
+		"gggggmmmgg",
+		"ggggmm~~mg",
+		"gggmm~~~~m",
+		"ggmm~~~~~~",
+		"ggm~~~~~~~",
+		"gmmm~~~~~~",
+		"gPPPm~~~~~",
+		"gPPPmm~~~m",
+		"gPPPgmm~mm",
+		"ggggggmmmg",
+		"gggggggggg",
+	])
+	var o: Array = []
+	var sw := "bio/swamp/"
+	var trees := Rect2i(360, 420, 300, 390)
+	Hub.scatter(m, "g", [sw + "willow"], 0.08, 31, o, true, trees)
+	Hub.scatter(m, "~", [sw + "mangrove"], 0.05, 32, o, true, trees)
+	Hub.scatter(m, "m", [sw + "reeds0", sw + "reeds1", sw + "cattail"], 0.45, 33, o, true)
+	Hub.scatter(m, "g", [sw + "reeds0"], 0.12, 34, o, true)
+	Hub.scatter(m, "~", [sw + "lily0", sw + "lily1", sw + "lily2"], 0.3, 35, o, false, Hub.VIEW_2X, 18, 6)
+	Hub.scatter(m, "m", [sw + "bog_iron"], 0.03, 36, o)
+	o.append(Hub.obj(sw + "willow", 13.0, 17.2))
+	o.append(Hub.obj(sw + "mangrove", 19.35, 16.8, true, true))
+	o.append(Hub.obj(sw + "bog_iron", 15.45, 19.85))
+	o.append(Hub.obj(sw + "croc", 17.25, 20.75))
+	o.append(Hub.obj(sw + "croc_swim", 17.4, 17.75))
+	for e in [["lily0", 15.8, 15.9], ["lily1", 15.7, 17.5], ["lily2", 18.3, 18.45], ["lily0", 16.9, 16.3],
+			["lily1", 18.45, 19.45], ["lily2", 16.9, 14.6]]:
+		o.append(Hub.obj(sw + e[0], e[1], e[2]))
+	o.append(Hub.obj(sw + "frog", 16.9, 16.32))
+	for e in [["reeds1", 14.5, 15.8], ["cattail", 15.5, 18.9], ["reeds0", 16.3, 19.8], ["cattail", 19.6, 20.2],
+			["reeds0", 14.3, 17.5], ["reeds1", 18.9, 21.4], ["reeds0", 15.6, 21.6], ["reeds0", 12.4, 21.8]]:
+		o.append(Hub.obj(sw + e[0], e[1], e[2], int(e[1] * 10.0) % 2 == 0, true))
+	_crops(m, "P", sw + "rice_ripe", sw + "rice_young", 31, o)
+	var over: Array = [[sw + "fog0", 600, 530, 1.0], [sw + "fog1", 610, 690, 1.0],
+		[sw + "fog0", 230, 270, 1.0], [sw + "fog1", 790, 260, 1.0], [sw + "fog0", 760, 905, 1.0], [sw + "fog1", 220, 905, 1.0]]
+	o.append(Hub.obj(sw + "croc_swim", 24.0, 28.4, true))
+	return {"id": "swamp", "title": "Swamp", "tag": "start planet", "grounds": g, "water": "~",
+		"shallow": MURK[3], "foam": Color("#c6d49c"), "nomirror": ["cliff", "farmland", "swamp_paddy"],
+		"map": Hub.rows(m), "objects": o, "over": over}
