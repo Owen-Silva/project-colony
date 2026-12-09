@@ -1214,14 +1214,19 @@ static func _cross(world, scx: int, scy: int, dx: int, dy: int, ck: int, reg: Re
 		var oy := dy - (1 if side == 3 else 0)
 		var s := 0 if side == 0 or side == 2 else 1
 		var mine := 1 if side >= 2 else 0
+		var tx := dx + (1 if side == 0 else (-1 if side == 2 else 0))
+		var ty := dy + (1 if side == 1 else (-1 if side == 3 else 0))
+		var x0 := tx * per - sbx
+		var y0 := ty * per - sby
+		# Lane cit-warm2: a full flood (`_full`: never short, so the answer can't depend on this) skips a side whose
+		# neighbour chunk has no block in `reg`: every pair below would be dropped, but `_border` would first generate
+		# and label that chunk (seed 1 Normal tick 1411: 3 such chunks, a 6.3 ms citizens step on the cloud runner).
+		if _full and not reg.intersects(Rect2i(x0, y0, per, per)):
+			continue
 		var pairs := _border(world, scx + ox, scy + oy, s)
 		if pairs.is_empty():
 			continue
-		var tx := dx + (1 if side == 0 else (-1 if side == 2 else 0))
-		var ty := dy + (1 if side == 1 else (-1 if side == 3 else 0))
 		var tblk: PackedInt32Array = _lblk[(scy + ty) * wc + posmod(scx + tx, wc)]
-		var x0 := tx * per - sbx
-		var y0 := ty * per - sby
 		var base := ((tx + 64) * 128 + (ty + 64)) * 4096
 		var j := 0
 		while j < pairs.size():
