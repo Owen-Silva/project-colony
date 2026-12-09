@@ -124,6 +124,7 @@ func _shot(name: String) -> void:
 	var mats := 0
 	var sashes := 0
 	var n := 0
+	var census := []
 	for aid in cv._people:
 		var rec: Dictionary = cv._people[aid]
 		var spr = rec.n
@@ -138,7 +139,44 @@ func _shot(name: String) -> void:
 			mats += 1
 		if rec.sash != null:
 			sashes += 1
+		if census.size() < 8:
+			census.append(_census(img, sp, int(rec.crest)))
 	print("CITVIEW   on screen: %d people, crest histogram %s, tunic material on %d, sashes %d" % [n, hist, mats, sashes])
+	print("CITVIEW   tunic census (crest: teal px / crest-ramp px / top saturated colour): %s" % [" ".join(census)])
+
+## Pixels round a person's foot point in the shot: how many are still colonist teal (the shader's hue window) and how
+## many sit near the person's crest ramp (the swap worked), plus the commonest saturated colour.
+func _census(img: Image, sp: Vector2, crest: int) -> String:
+	const CitArt = preload("res://game/art/citizens_art.gd")
+	var r: Array = CitArt.ramp(crest) if crest > 0 else []
+	var z: float = main.zoom
+	var teal := 0
+	var near := 0
+	var tally := {}
+	for y in range(int(sp.y - 28 * z), int(sp.y)):
+		for x in range(int(sp.x - 10 * z), int(sp.x + 10 * z)):
+			if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+				continue
+			var c := img.get_pixel(x, y)
+			var mx := maxf(c.r, maxf(c.g, c.b))
+			var ch := mx - minf(c.r, minf(c.g, c.b))
+			if mx <= 0.0 or ch / mx <= 0.28:
+				continue
+			var k := c.to_html(false)
+			tally[k] = int(tally.get(k, 0)) + 1
+			if c.r < mx - 0.5 * ch and c.h * 360.0 > 150.0 and c.h * 360.0 < 218.0:
+				teal += 1
+			for rc: Color in r:
+				if absf(rc.r - c.r) + absf(rc.g - c.g) + absf(rc.b - c.b) < 0.12:
+					near += 1
+					break
+	var top := ""
+	var tn := 0
+	for k in tally:
+		if int(tally[k]) > tn:
+			tn = int(tally[k])
+			top = k
+	return "%d:%d/%d/#%s" % [crest, teal, near, top]
 
 # --- World -------------------------------------------------------------------------------------------------------
 

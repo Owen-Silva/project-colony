@@ -74,6 +74,20 @@ func _build() -> void:
 	for i in PRE_TICKS:
 		s.step()
 	if kase == "many":
+		# beds first (migrants need room: housing capacity + 3): government shelters near the home, finished at once
+		var Sandbox = load("res://sim/sandbox.gd")
+		var c = s.colony
+		var placed := 0
+		while c.housing_capacity() < 120 and placed < 40:
+			var p: Vector2i = Sandbox._spot(s, "shelter", c.home)
+			if p.x < 0:
+				break
+			var id: int = c.place_checked("shelter", p.x, p.y)
+			if id == 0:
+				break
+			c.debug_complete(id)
+			placed += 1
+		print("CVB shelters placed %d, beds %d" % [placed, c.housing_capacity()])
 		s.families.policy = "open"
 		var guard := 0
 		while _citizens() < 110 and guard < 80:
@@ -109,13 +123,20 @@ func _process(d: float) -> bool:
 		_boot = false
 		_build()
 		if cpu:
-			_cpu()
-			return true
+			_goto_home()
+			_t = 0.0
+			_phase = -1
+			return false
 		if _cv != null:
 			_cv.set_process(false)
 		_goto_home()
 		_t = 0.0
 		_phase = 0
+		return false
+	if _phase == -1:                                   # cpu: a second of frames so the sprites exist, then time
+		if _t > 1.5:
+			_cpu()
+			return true
 		return false
 	s.storm_t = 0
 	s.storm_next = s.tick + 30 * 3600
@@ -168,7 +189,6 @@ func _cpu() -> void:
 	if _cv == null:
 		print("CVB CPU tag=%s case=%s no view" % [tag, kase])
 		return
-	_goto_home()
 	_cv.set_process(false)
 	_cv.sync_now()                                       # first sync builds the nodes (not timed)
 	var u0 := Time.get_ticks_usec()
