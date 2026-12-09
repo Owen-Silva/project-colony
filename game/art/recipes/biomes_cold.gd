@@ -3603,7 +3603,7 @@ const STEPPE_GRAVEL := [Color("#3e3a3c"), Color("#5e5856"), Color("#837c74"), Co
 const STEPPE_RIVER := [Color("#22364a"), Color("#2f5068"), Color("#47708a"), Color("#6e98aa"), Color("#a8c8cc")]
 # Foliage channel (variant 0).
 const STEPPE_POPLAR := [Color("#1e3230"), Color("#2e4e3c"), Color("#4a7044"), Color("#7a9a52"), Color("#b4c272")]
-const STEPPE_WORMWOOD := [Color("#384240"), Color("#5a6860"), Color("#86948a"), Color("#bcc4b4")]
+const STEPPE_WORMWOOD := [Color("#5c6862"), Color("#879489"), Color("#adb8aa"), Color("#d3dacb")]
 # Fixed (creature, crop): never recoloured.
 const STEPPE_HORSE := [Color("#3a2622"), Color("#6e4a32"), Color("#a2764a"), Color("#cc9e64"), Color("#ead096")]
 const STEPPE_HORSE_DARK := [Color("#241c1e"), Color("#3c2c2a"), Color("#5a4234")]
@@ -3683,43 +3683,41 @@ static func _st_feather_ground(sd: int) -> Image:
 	var im := Px.img(64, 64)
 	for y in 64:
 		for x in 64:
-			# Soft tones: a straw-silver base, low patches only dithered darker, high patches and the
-			# wind-sheen streaks dithered lighter (no hard camouflage blotches under the tufts).
-			var lv := _st_level(x, y, sd, [0.34, 0.72], 11.0)
+			# One even straw sward: base f[2] with a fine random grain of lit and shaded single pixels.
+			# The slow tone drift (small cells) and the wind sheen only nudge the grain's density by a
+			# few percent, so at 1x there are no blotches, just a faint drift under the grain.
+			var lv := _st_level(x, y, sd, [0.38, 0.66], 8.0)
 			var w := Px.noise(x * 0.5, y * 1.5, sd + 5, 6.0, 32)
-			var bz := Px.bayer(x, y)
+			var rn := Px.rand01(x, y, sd + 9)
+			var hi := 0.07 + (0.05 if lv == 2 else 0.0) + (0.06 if w > 0.68 else 0.0)
+			var lo := 0.05 + (0.04 if lv == 0 else 0.0)
 			var t := 2
-			if w > 0.74 or (w > 0.64 and bz < 0.5) or (lv == 2 and bz < 0.125):
+			if rn < hi:
 				t = 3
-			elif lv == 0 and bz < 0.125:
+			elif rn > 1.0 - lo:
 				t = 1
 			im.set_pixel(x, y, f[t])
-	for p: Array in _st_pts(sd + 11, 4, 0.75):
+	# blade ticks: a lit tip over a shaded foot (fine vertical grain)
+	for p: Array in _st_pts(sd + 11, 4, 0.6):
 		var x: int = p[0]
 		var y: int = p[1]
 		var h: int = p[2]
 		if h % 2 == 0:
 			Terrain._wput(im, x, y + 1, f[1])
 		Terrain._wput(im, x, y, f[3] if h % 3 else f[2])
-		if h % 4 == 0:
-			Terrain._wput(im, x + 1, y - 1, f[3])
-	for p: Array in _st_pts(sd + 12, 8, 0.5):
+	# short wind-combed awns lying east: two lit pixels, one silver
+	for p: Array in _st_pts(sd + 12, 8, 0.4):
 		var x: int = p[0]
 		var y: int = p[1]
-		var n: int = 3 + (p[2] as int) % 3
-		for i in n:
-			Terrain._wput(im, x + i + 1, y + i / 2 + 1, f[1])
-		for i in n:
-			Terrain._wput(im, x + i, y + i / 2, f[4] if i < n - 1 else f[3])
-	for p: Array in _st_pts(sd + 13, 32, 0.6):
+		Terrain._wput(im, x, y, f[3])
+		Terrain._wput(im, x + 1, y, f[4] if (p[2] as int) % 3 == 0 else f[3])
+	# a few small bare loess scuffs (warm, no dark rim)
+	for p: Array in _st_pts(sd + 13, 32, 0.4):
 		var x: int = p[0]
 		var y: int = p[1]
-		for i in range(1, 4):
-			Terrain._wput(im, x + i, y, l[1])
-		for i in 5:
-			Terrain._wput(im, x + i, y + 1, l[2])
-		for i in range(1, 4):
-			Terrain._wput(im, x + i, y + 2, l[3] if i == 2 else l[2])
+		for i in 3:
+			Terrain._wput(im, x + i, y, l[2])
+		Terrain._wput(im, x + 1, y + 1, l[3])
 	return im
 
 ## Grazed short grass: olive lawn clumps, dark tussocks, straw flecks.
@@ -3955,25 +3953,25 @@ static func _st_river_ground(sd: int) -> Image:
 
 # --- steppe flora --------------------------------------------------------------------------------
 
-## A feather-grass awn: thin dark stalk from p0 widening into a silky plume (width w) along the
-## quadratic curve p0-p1-p2, lit along its upper edge.
-## One Stipa plume on a quadratic curve p0 -> p1 -> p2: a hair-thin culm (stem colour), then a long silky
-## awn that swells and tapers, silver-white along the spine with ragged straw fuzz either side (no ink).
+## One Stipa plume on a quadratic curve p0 -> p1 -> p2: a hair-thin pale culm (stem colour) for the first
+## fifth, then a long silky awn that swells and tapers: ragged straw fuzz either side first, then an
+## unbroken silver-white spine over it. No ink and no shade line, so it reads as a light-catching wisp.
 static func _st_plume(c: Image, p0: Vector2, p1: Vector2, p2: Vector2, w: float, f: Array, stem: Color) -> void:
+	var spine: Array = []
 	for k in 73:
 		var t := k / 72.0
 		var a := p0.lerp(p1, t)
 		var b := p1.lerp(p2, t)
 		var p := a.lerp(b, t)
-		if t < 0.32:
+		if t < 0.2:
 			_st_px(c, p, stem)
 			continue
+		spine.append([p, f[4] if t > 0.28 else f[3]])
 		var d := (b - a).normalized()
 		var n := Vector2(d.y, -d.x)
 		if n.y > 0.0:
 			n = -n
-		var hw := w * 0.5 * sin(PI * pow(clampf((t - 0.32) / 0.68, 0.0, 1.0), 0.65))
-		_st_px(c, p, f[4] if t > 0.4 else f[3])
+		var hw := w * 0.5 * sin(PI * pow(clampf((t - 0.2) / 0.8, 0.0, 1.0), 0.65))
 		var o := 0.5
 		while o <= hw + 0.01:
 			var rag := o > hw - 0.6 and (k + roundi(o * 2.0)) % 3 == 0
@@ -3981,64 +3979,46 @@ static func _st_plume(c: Image, p0: Vector2, p1: Vector2, p2: Vector2, w: float,
 				_st_px(c, p + n * o, f[4] if o < hw * 0.6 else f[3])
 				_st_px(c, p - n * o, f[3])
 			o += 0.5
+	for e: Array in spine:
+		_st_px(c, e[0], e[1])
 
-## Feather-grass tussock (Stipa): a small wiry grey-green leaf base (the only inked part) under long
-## silver-straw plumes that arch up and stream east. The plumes carry no ink outline, only a thin olive
-## shade line on their underside, so a field of them reads as silk, not as dark hooks.
+## Feather-grass tussock (Stipa): a faint leaf fan in light olive and straw (never darker than the sward,
+## no ink) under two or three silver-straw plumes that rise as an upright fan leaning east and arch over
+## at their tips, so a drift of tufts reads as pale wisps catching the light, never as dark hooks.
 static func _st_feather(sd: int, v: int) -> Dictionary:
 	var g := STEPPE_GRASS
 	var f := STEPPE_FEATHER
 	var c := Px.img(46, 34)
-	var pl := Px.img(46, 34)
 	var fx := 12
 	var gy := 29
-	var tw: float = [3.5, 3.0, 4.5][v]
+	var tw: float = [3.5, 3.0, 4.0][v]
 	var r := Px.rng(sd, v)
-	Px.shaded_ellipse(c, fx, gy - 1, tw, 1.6, g, 2, 3)
-	for i in 6:
-		var bx := fx - tw + 0.5 + i * (tw * 2.0 - 1.0) / 5.0
-		var tip := Vector2(bx + (bx - fx) * 0.3, gy - 5 - r.randi_range(0, 3))
-		Chars._seg(c, Vector2(bx, gy - 2), tip, g[3] if i % 2 else g[2])
-		_st_px(c, tip, f[3])
-	var n: int = [3, 2, 4][v]
-	for i in n:
-		var x0 := fx - 2 + i * 1.5 + r.randi_range(-1, 1)
-		var lift := r.randi_range(-1, 2)
-		var p0 := Vector2(x0, gy - 4)
-		var p1 := Vector2(x0 + 3 + i, gy - 23 + i * 2 - lift)
-		var p2 := Vector2(x0 + 18 + i + r.randi_range(0, 4), gy - 17 + i * 2 - lift + r.randi_range(-1, 1))
-		_st_plume(pl, p0, p1, p2, 3.2, f, g[2] if i % 2 else f[1])
-	# Plants._finish on the whole tuft (same crop and origin), but ink only the leaf base.
-	var full := c.duplicate() as Image
-	full.blend_rect(pl, Rect2i(0, 0, 46, 34), Vector2i.ZERO)
-	var u := full.get_used_rect()
+	for i in 7:
+		var s := (i - 3) / 3.0
+		var root := Vector2(fx + s, gy)
+		var tip := Vector2(fx + s * (tw + 1.0) + 0.5, gy - 4 - r.randi_range(0, 2) + absf(s) * 1.5)
+		Chars._seg(c, root, tip, f[3] if i % 3 == 1 else g[3])
+	var fan: Array = [[-0.10, 0.30, 0.62], [0.02, 0.45], [-0.18, 0.18, 0.5]][v]
+	var lens: Array = [[19.0, 18.0, 15.0], [20.0, 16.0], [17.0, 19.0, 14.0]][v]
+	for i in fan.size():
+		var a: float = float(fan[i]) + r.randf_range(-0.06, 0.06)
+		var ln: float = float(lens[i]) + r.randi_range(-1, 1)
+		var d := Vector2(sin(a), -cos(a))
+		var p0 := Vector2(fx + i - 1, gy - 2)
+		var p1 := p0 + d * ln * 0.72
+		var p2 := p0 + d * ln + Vector2(2.5 + ln * 0.12, 1.0 + a * 4.0)
+		_st_plume(c, p0, p1, p2, 2.8, f, g[3])
+	# same crop and sway margin as Plants._finish, but no outline anywhere
+	var u := c.get_used_rect()
 	var m := 1 + Plants.SWAY_M
 	var im := Px.img(u.size.x + m * 2, u.size.y + 2)
 	im.blit_rect(c, u, Vector2i(m, 1))
-	Plants._outline(im)
-	# Soft olive edge round the leaf base; plum ink stays only under it (where the pixel above is leaf).
-	var src := im.duplicate() as Image
-	var ink := P.INK.to_rgba32()
-	for y in im.get_height():
-		for x in im.get_width():
-			if src.get_pixel(x, y).to_rgba32() != ink:
-				continue
-			var up: Color = src.get_pixel(x, y - 1) if y > 0 else CLEAR
-			if up.a < 0.5 or up.to_rgba32() == ink:
-				im.set_pixel(x, y, g[1])
-	im.blend_rect(pl, u, Vector2i(m, 1))
-	for y in range(u.position.y, u.end.y):
-		for x in range(u.position.x, u.end.x):
-			if pl.get_pixel(x, y).a < 0.5 or y + 1 >= 34 or pl.get_pixel(x, y + 1).a > 0.5:
-				continue
-			var q := Vector2i(x - u.position.x + m, y - u.position.y + 2)
-			if im.get_pixelv(q).a < 0.5 and (x + y) % 4 != 0:
-				im.set_pixelv(q, f[1])
 	var t := {"img": im, "origin": Vector2i(fx, gy) - u.position + Vector2i(m, 1)}
-	t["sh"] = [tw + 1.0, 1.5, 1.0, 0.0]
+	t["sh"] = [tw, 1.0, 1.0, 0.0]
 	return t
 
-## Wormwood / sagebrush: a low silver-grey shrub of small feathery lobes with tiny flower spikes.
+## Wormwood (Artemisia): a low, soft silver-sage bush of small feathery lobes with tiny flower spikes. Its
+## edge is a soft sage line (darker sage underneath); plum ink stays only on the underside at ground contact.
 static func _st_wormwood(sd: int, v: int) -> Dictionary:
 	var w := STEPPE_WORMWOOD
 	var c := Px.img(34, 26)
@@ -4064,7 +4044,20 @@ static func _st_wormwood(sd: int, v: int) -> Dictionary:
 		for s in range(1, 3 + j % 2):
 			c.set_pixel(x, top - s, w[3] if s > 1 else w[2])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
-	t["sh"] = [9.0 * k, 3.0, 1.0, 0.0]
+	var im: Image = t["img"]
+	var src := im.duplicate() as Image
+	var ink := P.INK.to_rgba32()
+	var hgt := im.get_height()
+	for y in hgt:
+		for x in im.get_width():
+			if src.get_pixel(x, y).to_rgba32() != ink:
+				continue
+			var up: Color = src.get_pixel(x, y - 1) if y > 0 else CLEAR
+			var under := up.a > 0.5 and up.to_rgba32() != ink
+			if under and y >= hgt - 2:
+				continue
+			im.set_pixel(x, y, w[0] if under else w[1])
+	t["sh"] = [7.5 * k, 2.0, 1.0, 0.0]
 	return t
 
 ## Lombardy-style poplar: a tall flame-shaped column of leaf tiers on a short trunk (windbreaks). Tiers
@@ -4464,11 +4457,11 @@ static func _steppe_ramps() -> Dictionary:
 		"foliage": [
 			{"name": "high summer", "STEPPE_POPLAR": STEPPE_POPLAR, "STEPPE_WORMWOOD": STEPPE_WORMWOOD},
 			{"name": "autumn gold", "STEPPE_POPLAR": _hex("3e3226 6a5228 a07e2e d4b040 f2dc82"),
-				"STEPPE_WORMWOOD": _hex("47403a 6e6456 988c7a c4bca8")},
+				"STEPPE_WORMWOOD": _hex("6a6153 938671 b9ad94 ddd3ba")},
 			{"name": "spring", "STEPPE_POPLAR": _hex("22382a 36603a 569048 8cbc5c cce48a"),
-				"STEPPE_WORMWOOD": _hex("32463c 52705a 7c9c80 b4d0b0")},
+				"STEPPE_WORMWOOD": _hex("50665a 77967e a1bea2 c9dfc3")},
 			{"name": "drought dust", "STEPPE_POPLAR": _hex("2e3230 4a4e3e 6e7050 989864 c8c492"),
-				"STEPPE_WORMWOOD": _hex("444240 6a6660 94908a c6c2ba")},
+				"STEPPE_WORMWOOD": _hex("686660 928e86 b8b4aa dcd8cf")},
 		],
 		"ground": [
 			{"name": "late summer", "STEPPE_FEATHER": STEPPE_FEATHER, "STEPPE_GRASS": STEPPE_GRASS,
