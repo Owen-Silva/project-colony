@@ -1519,24 +1519,496 @@ static func _badlands() -> Dictionary:
 # ---- BL FLORA, ROCKS, CROP (sub-lane bl-flora edits only between this line and its END line) ----
 
 ## Seeds seed + 3100 .. 3499: plants (juniper, sage, yucca) 3100-3299, rocks + crop 3300-3499.
+## Private copies on badlands ramps (the savanna / plants helpers hard-code their tones):
+## _bl_fl_shade_bark (from _shade_limbs: BL_BARK with stringy fibres), _bl_fl_pad (from _pad:
+## BL_JUNIPER masses with berries), _bl_fl_spire (from _spire + _striped: strata beds in BL_CLAY /
+## BL_CREAM / BL_MAUVE instead of RED_EARTH and ZEBRA_STRIPE).
 static func _bl_flora(s, seed: int, m: Dictionary) -> void:
 	_bl_fl_plants(s, seed, m)
 	_bl_fl_rocks(s, seed, m)
 
 ## -- BL FL PLANTS: juniper, sage, yucca (seeds 3100-3299) --
 
-static func _bl_fl_plants(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _bl_fl_plants(s, seed: int, m: Dictionary) -> void:
+	for v in 2:
+		var t := _bl_fl_juniper(v, seed + 3100 + v * 10)
+		_a(s, m, "bio/badlands/juniper/%d" % v, t["img"], t["origin"])
+		var sh := Plants._shadow_sprite(t["sh"][0], t["sh"][1], t["sh"][2], 1.0)
+		_a(s, m, "bio/badlands/juniper/%d.shadow" % v, sh["img"], sh["origin"])
+	for v in 2:
+		var g := _bl_fl_sage(v, seed + 3140 + v * 10)
+		_a(s, m, "bio/badlands/sage/%d" % v, g["img"], g["origin"])
+		var gsh := Plants._shadow_sprite(g["sh"][0], g["sh"][1], 1.5, 0.0)
+		_a(s, m, "bio/badlands/sage/%d.shadow" % v, gsh["img"], gsh["origin"])
+	for v in 2:
+		var yu := _bl_fl_yucca(v, seed + 3180 + v * 10)
+		_a(s, m, "bio/badlands/yucca/%d" % v, yu["img"], yu["origin"])
+		var ysh := Plants._shadow_sprite(yu["sh"][0], yu["sh"][1], 2.0, 0.0)
+		_a(s, m, "bio/badlands/yucca/%d.shadow" % v, ysh["img"], ysh["origin"])
 
-## -- END BL FL PLANTS --
-## (spacer: keeps the two flora parts merging cleanly)
+## Utah juniper: a gnarled, leaning trunk of shaggy bark twisting into crooked limbs (plus one bleached
+## dead snag), dense grey-green foliage masses lit top-left with gaps that show the limbs, and a
+## sprinkle of dusty-blue berries. Shorter and wider than the acacia; v 0 leans right with its snag
+## out left, v 1 is a low, sprawling twin-stem with its snag out right.
+static func _bl_fl_juniper(v: int, sd: int) -> Dictionary:
+	var W := 100
+	var H := 72
+	var gy := 66
+	var c := Px.img(W, H)
+	var B := Px.img(W, H)       # live bark
+	var D := Px.img(W, H)       # dead snag
+	var k: Color = BL_BARK[2]
+	var cx := 46.0 if v == 0 else 52.0
+	var back: Array
+	var front: Array            # [x, y, rx, ry, berries]
+	var shade_to := 40
+	if v == 0:
+		_tube(B, Vector2(46, 66), Vector2(39, 57), Vector2(44, 51), 4.0, 3.0, k)
+		_tube(B, Vector2(44, 51), Vector2(48, 47), Vector2(52, 44), 3.0, 2.6, k)
+		_tube(B, Vector2(52, 44), Vector2(62, 43), Vector2(71, 34), 2.3, 1.2, k)
+		_tube(B, Vector2(52, 44), Vector2(46, 36), Vector2(35, 30), 2.1, 1.1, k)
+		_tube(B, Vector2(52, 44), Vector2(56, 34), Vector2(52, 24), 1.9, 1.0, k)
+		Px.ellipse(B, 39.0, 59.0, 1.6, 1.5, k)      # burls
+		Px.ellipse(B, 50.5, 46.5, 1.4, 1.2, k)
+		_tube(D, Vector2(45, 37), Vector2(36, 39), Vector2(25, 33), 1.3, 0.6, k)
+		_tube(D, Vector2(31, 36), Vector2(28, 38), Vector2(26, 41), 0.7, 0.5, k)
+		back = [[60.0, 27.0, 11.0, 7.0], [42.0, 25.0, 9.0, 6.0]]
+		front = [[71.0, 32.0, 11.0, 7.0, 3], [34.0, 28.0, 10.0, 6.5, 2], [52.0, 21.0, 9.0, 6.5, 3],
+			[64.0, 41.0, 6.0, 4.0, 1]]
+	else:
+		_tube(B, Vector2(50, 66), Vector2(45, 57), Vector2(37, 47), 3.2, 2.4, k)
+		_tube(B, Vector2(54, 66), Vector2(59, 57), Vector2(57, 45), 3.0, 2.2, k)
+		_tube(B, Vector2(37, 47), Vector2(28, 43), Vector2(19, 40), 2.0, 1.0, k)
+		_tube(B, Vector2(38, 47), Vector2(37, 38), Vector2(41, 31), 1.8, 1.0, k)
+		_tube(B, Vector2(57, 45), Vector2(65, 41), Vector2(71, 37), 1.8, 1.0, k)
+		_tube(B, Vector2(57, 45), Vector2(57, 37), Vector2(53, 30), 1.7, 1.0, k)
+		Px.ellipse(B, 41.5, 57.5, 1.5, 1.4, k)
+		Px.ellipse(B, 60.0, 56.0, 1.4, 1.3, k)
+		_tube(D, Vector2(58, 51), Vector2(69, 48), Vector2(79, 41), 1.2, 0.6, k)
+		_tube(D, Vector2(73, 46), Vector2(75, 48), Vector2(77, 51), 0.7, 0.5, k)
+		back = [[46.0, 27.0, 12.0, 6.5], [65.0, 31.0, 9.0, 6.0]]
+		front = [[21.0, 37.0, 10.0, 6.0, 2], [38.0, 31.0, 10.0, 6.5, 3], [54.0, 28.0, 10.0, 6.0, 2],
+			[71.0, 35.0, 8.0, 5.5, 2]]
+		shade_to = 42
+	# root flare: a low swelling and a splayed prong each side
+	Px.ellipse(B, cx, gy - 0.5, 6.0, 2.0, k)
+	for sg in [-1.0, 1.0]:
+		Px.poly(B, PackedVector2Array([Vector2(cx + sg * 2.0, gy - 5), Vector2(cx + sg * 8.0, gy + 0.5),
+			Vector2(cx, gy + 0.5)]), k)
+	for x in W:
+		for yy in range(gy + 1, H):
+			B.set_pixel(x, yy, CLEAR)
+	for i in back.size():
+		var p: Array = back[i]
+		_bl_fl_pad(c, p[0], p[1], p[2], p[3], sd + 10 + i, true, 0)
+	_bl_fl_shade_bark(D, 0, sd + 1, true)
+	_bl_fl_shade_bark(B, shade_to, sd, false)
+	Ch._layer_on(c, D, BL_BARK[0])
+	Ch._layer_on(c, B, BL_BARK[0])
+	for i in front.size():
+		var p: Array = front[i]
+		_bl_fl_pad(c, p[0], p[1], p[2], p[3], sd + 20 + i, false, p[4])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [27.0, 8.5, 12.0] if v == 0 else [31.0, 9.5, 4.0]
+	return t
+
+## Bark shading for limbs drawn flat (as _shade_limbs, on BL_BARK): lit left/top rim, shaded
+## right/bottom rim, and inside them stringy fibres spiralling up the stem (dark grooves, lit
+## strands). Rows above shade_to sit in the crown's shade; the dead snag is bleached one tone lighter.
+static func _bl_fl_shade_bark(B: Image, shade_to: int, sd: int, dead: bool) -> void:
+	var src := B.duplicate() as Image
+	var r := src.get_used_rect()
+	var k := BL_BARK
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if src.get_pixel(x, y).a < 0.5:
+				continue
+			var i := 2
+			if Px.get_a(src, x - 1, y) < 0.5 or Px.get_a(src, x, y - 1) < 0.5:
+				i = 3
+			elif Px.get_a(src, x + 1, y) < 0.5 or Px.get_a(src, x, y + 1) < 0.5:
+				i = 1
+			else:
+				var f := Px.hash3(x + y / 3, 0, sd) % 4
+				if Px.rand01(x + y / 3, y / 6, sd) < 0.3:
+					f = 2
+				if f == 0:
+					i = 1
+				elif f == 1:
+					i = 3
+				elif Px.get_a(src, x + 2, y) < 0.5:
+					i = 1
+			if dead:
+				i = mini(i + 1, 3)
+			elif y < shade_to:
+				i -= 1
+			B.set_pixel(x, y, k[clampi(i, 0, 3)])
+
+## One juniper foliage mass (as _pad, on BL_JUNIPER, rounded instead of cut flat): two or three
+## overlapping clumps with small shaggy lobes and a dark seam where they overlap, a shaded underside,
+## lit sprays on the top-left (front masses only), `berries` dusty-blue berries inside it.
+static func _bl_fl_pad(c: Image, px: float, py: float, rx: float, ry: float, sd: int, back: bool,
+		berries: int) -> void:
+	var L := Px.img(c.get_width(), c.get_height())
+	var j := BL_JUNIPER
+	var hi := [j[2], j[3], j[4]]
+	var n := 3 if rx >= 8.0 else 2
+	var ks: Array = []
+	for i in n:
+		var u := (float(i) / float(n - 1) - 0.5) * 2.0
+		var kx := px + u * rx * 0.42 + (Px.rand01(sd, i, 1) - 0.5) * 2.0
+		var ky := py + absf(u) * ry * 0.22 + (Px.rand01(sd, i, 2) - 0.5) * 1.5
+		var big := absf(u) < 0.5
+		ks.append(Vector4(kx, ky, rx * (0.72 if big else 0.6), ry * (0.95 if big else 0.78)))
+	var order := [0, n - 1, 1] if n == 3 else [0, 1]
+	for i in order:
+		var q: Vector4 = ks[i]
+		Plants._clump(L, q.x, q.y, q.z + 1.0, q.w + 1.0, j, 0.0, sd + i, j[1], false, 3.4)
+		Plants._clump(L, q.x, q.y, q.z, q.w, j, -0.7 if back else -0.2, sd + i, CLEAR, false, 3.4, 0.05)
+	# shaded underside: the lowest two leaf rows of every column
+	var r := L.get_used_rect()
+	for x in range(r.position.x, r.end.x):
+		for yy in range(r.end.y - 1, maxi(r.position.y, 1) - 1, -1):
+			if L.get_pixel(x, yy).a > 0.5:
+				L.set_pixel(x, yy, j[0])
+				if L.get_pixel(x, yy - 1).a > 0.5:
+					L.set_pixel(x, yy - 1, j[1])
+				break
+	if not back:
+		for i in order:
+			var q: Vector4 = ks[i]
+			var mx := q.x - q.z * 0.3
+			var my := q.y - q.w * 0.42
+			var sx := maxf(q.z * 0.5, 2.5)
+			var sy := maxf(q.w * 0.4, 2.0)
+			Plants._clump(L, mx + 1.0, my + 1.0, sx, sy, j, 0.0, sd, j[2], true, 3.0)
+			Plants._clump(L, mx, my, sx, sy, hi, 0.3, sd + i + 9, CLEAR, false, 3.0, 0.0)
+	for b in berries:
+		var bx := int(px + (Px.rand01(sd, b, 41) - 0.5) * rx * 1.4)
+		var by := int(py + (Px.rand01(sd, b, 42) - 0.4) * ry * 1.1)
+		if Px.get_a(L, bx - 1, by) < 0.5 or Px.get_a(L, bx + 1, by) < 0.5 or Px.get_a(L, bx, by - 1) < 0.5 \
+				or Px.get_a(L, bx, by + 2) < 0.5:
+			continue
+		L.set_pixel(bx, by, BL_BERRY[2] if (bx < px and by < py) else BL_BERRY[1])
+		if b % 2 == 0:
+			L.set_pixel(bx, by + 1, BL_BERRY[0])
+	Ch._layer_on(c, L, j[0])
+
+## Sage tuft clumps per variant: [dx, dy from the foot, rx, ry].
+const BL_FL_SAGE := [
+	[[-3.5, -6.0, 4.8, 3.8], [3.5, -6.5, 5.0, 4.0], [-0.5, -9.0, 5.6, 4.6]],
+	[[-5.0, -5.5, 4.4, 3.4], [4.5, -6.0, 4.8, 3.8], [-1.0, -8.5, 6.2, 5.0], [2.0, -10.5, 3.6, 3.0]],
+]
+
+## Sage tuft: a small round mound of silver-green leaves, its clumps unioned and shaded as ONE soft
+## form with a fine dithered leaf texture, a few woody stems under the skirt; v 1 is in bloom with
+## cream flecks (some poking out of the top).
+static func _bl_fl_sage(v: int, sd: int) -> Dictionary:
+	var c := Px.img(32, 26)
+	var gy := 22
+	var cx := 16.0
+	var g := BL_SAGE
+	for st in [-3, 0, 3]:
+		Px.line(c, int(cx) + st, gy, int(cx) + st + signi(st), gy - 4, BL_BARK[1])
+	var L := Px.img(32, 26)
+	var lay: Array = BL_FL_SAGE[v]
+	for i in lay.size():
+		var e: Array = lay[i]
+		Plants._clump(L, cx + float(e[0]), gy + float(e[1]), float(e[2]), float(e[3]), g, 0.0, sd + i, g[2],
+			false, 2.4)
+	var r := L.get_used_rect()
+	var lv := Px.LIGHT.normalized()
+	var hx := r.size.x * 0.5
+	var hy := r.size.y * 0.5
+	var ox := r.position.x + hx
+	var oy := r.position.y + hy
+	for yy in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if L.get_pixel(x, yy).a < 0.5:
+				continue
+			var nx := (x + 0.5 - ox) / hx
+			var ny := (yy + 0.5 - oy) / hy
+			var n := Vector3(nx, ny, sqrt(1.0 - minf(nx * nx + ny * ny, 1.0)) + 0.35).normalized()
+			var tt := clampf((n.dot(lv) + 0.15) / 1.15, 0.0, 0.999) * 4.0 + 0.6
+			tt += (Px.rand01(x, yy, sd) - 0.5) * 0.9
+			L.set_pixel(x, yy, g[clampi(floori(tt), 1, 4)])
+	Px.edge_light(L, CLEAR, g[1])
+	Ch._layer_on(c, L, g[0])
+	if v == 1:
+		for q in 6:
+			var bx := int(cx) - 6 + q * 2 + Px.hash3(sd, q, 5) % 2
+			var top := -1
+			for yy in range(0, gy):
+				if c.get_pixel(bx, yy).a > 0.5:
+					top = yy
+					break
+			if top < 0:
+				continue
+			if q % 2 == 0:
+				Px.put(c, bx, top - 1, BL_BLOOM[2])
+				Px.put(c, bx, top, BL_BLOOM[1])
+			else:
+				Px.put(c, bx, top + 2, BL_BLOOM[2] if bx < int(cx) else BL_BLOOM[1])
+				Px.put(c, bx, top + 3, BL_BLOOM[0])
+	var t := Plants._finish(c, Vector2i(int(cx), gy), Plants.SWAY_M)
+	t["sh"] = [7.0 + v, 2.5]
+	return t
+
+## Yucca blades per variant: [angle deg from straight up (+ = right), length, tier 0 back .. 2 front].
+const BL_FL_YUCCA := [
+	[[-95, 11, 0], [-66, 15, 0], [-34, 18, 0], [-8, 20, 0], [16, 19, 0], [42, 16, 0], [70, 14, 0], [98, 10, 0],
+		[-50, 14, 1], [-20, 16, 1], [4, 17, 1], [28, 15, 1], [56, 12, 1],
+		[-112, 8, 2], [-78, 11, 2], [-40, 11, 2], [-6, 12, 2], [32, 11, 2], [84, 10, 2], [114, 7, 2]],
+	[[-88, 10, 0], [-55, 13, 0], [-24, 15, 0], [12, 15, 0], [40, 13, 0], [74, 11, 0],
+		[-40, 12, 1], [-8, 13, 1], [24, 12, 1], [56, 10, 1],
+		[-104, 7, 2], [-66, 9, 2], [-28, 9, 2], [10, 9, 2], [44, 9, 2], [100, 7, 2]],
+]
+
+## Yucca: a rosette of stiff spiky blades fanning from one heart, in three tiers back to front (each a
+## tone lighter and seamed onto the one behind), every blade two px wide at the base with a lit
+## sunward edge, one px at the tip; v 1 is smaller and sends up a tall stalk of cream bells.
+static func _bl_fl_yucca(v: int, sd: int) -> Dictionary:
+	var W := 48
+	var H := 64
+	var gy := 58
+	var cx := 24
+	var heart := Vector2(cx, gy - 2)
+	var yk := BL_YUCCA
+	var c := Px.img(W, H)
+	if v == 1:
+		_bl_fl_stalk(c, cx, gy - 4, gy - 46)
+	var blades: Array = BL_FL_YUCCA[v]
+	for tier in 3:
+		var L := Px.img(W, H)
+		for bl in blades:
+			if int(bl[2]) != tier:
+				continue
+			var a := deg_to_rad(float(bl[0]) + (Px.rand01(sd, int(bl[0]) + 200, 1) - 0.5) * 8.0)
+			var ln := float(bl[1]) + (Px.rand01(sd, int(bl[0]) + 200, 2) - 0.5) * 2.0
+			var d := Vector2(sin(a), -cos(a))
+			var tip := heart + d * ln
+			var mid := heart + d * ln * 0.6
+			var sun := Vector2(-1, 0) if absf(d.x) < absf(d.y) else Vector2(0, -1)
+			var body := clampi(tier + (1 if d.x < -0.2 else 0), 0, 3)
+			var edge := mini(body + 1, 3)
+			Px.line(L, int(heart.x), int(heart.y), roundi(tip.x), roundi(tip.y), yk[body])
+			Px.line(L, int(heart.x + sun.x), int(heart.y + sun.y), roundi(mid.x + sun.x), roundi(mid.y + sun.y), yk[edge])
+			if tier == 2:
+				Px.put(L, roundi(tip.x), roundi(tip.y), yk[3])
+		for x in W:
+			for yy in range(gy + 1, H):
+				L.set_pixel(x, yy, CLEAR)
+		Ch._layer_on(c, L, yk[0])
+	var t := Plants._finish(c, Vector2i(cx, gy), Plants.SWAY_M)
+	t["sh"] = [12.0, 3.5] if v == 0 else [10.0, 3.0]
+	return t
+
+## Yucca bloom stalk: a two-px stem from the heart (x, y0) up to `top`, its top 18 rows a panicle of
+## pendant cream bells on alternating sides (lit side left, smaller towards the tip), buds at the tip.
+static func _bl_fl_stalk(c: Image, x: int, y0: int, top: int) -> void:
+	var b := BL_BLOOM
+	var yk := BL_YUCCA
+	var pan := top + 18
+	for yy in range(top, y0 + 1):
+		Px.put(c, x, yy, b[0] if yy < pan else yk[2])
+		Px.put(c, x + 1, yy, yk[1])
+	for by in range(top + 2, pan, 3):
+		var w := 1 if by < top + 6 else 2
+		for dx in w:
+			Px.put(c, x - 1 - dx, by, b[2])
+			Px.put(c, x - 1 - dx, by + 1, b[1])
+			Px.put(c, x + 2 + dx, by + 1, b[1])
+			Px.put(c, x + 2 + dx, by + 2, b[0])
+	Px.put(c, x, top - 1, b[2])
+	Px.put(c, x + 1, top - 1, b[1])
+	Px.put(c, x, top - 2, b[2])
+
 
 ## -- BL FL ROCKS + CROP: hoodoo, deposits, beans (seeds 3300-3499) --
 
-static func _bl_fl_rocks(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _bl_fl_rocks(s, seed: int, m: Dictionary) -> void:
+	for v in 2:
+		var h := _bl_fl_hoodoo(v, seed + 3300 + v * 10)
+		_a(s, m, "bio/badlands/hoodoo/%d" % v, h["img"], h["origin"])
+		var hsh := Plants._shadow_sprite(13.0 + v, 4.5, 3.0, 0.0)
+		_a(s, m, "bio/badlands/hoodoo/%d.shadow" % v, hsh["img"], hsh["origin"])
+	var deps := {
+		"copper/0": _deposit(seed + 3340, BL_CAP, BL_COPPER),
+		"copper/1": _bl_fl_seamrock(seed + 3350, BL_MAUVE, BL_COPPER, -0.4, 2, false),
+		"iron/0": _deposit(seed + 3360, BL_CLAY, [P.METAL[1], P.METAL[2], P.METAL[3], P.METAL[4]]),
+		"coal/0": _bl_fl_seamrock(seed + 3370, BL_CREAM, BL_COAL, 0.08, 3, true),
+	}
+	for k in deps:
+		var d: Dictionary = deps[k]
+		_a(s, m, "bio/badlands/deposit/%s" % k, d["img"], d["origin"])
+		var dsh := Plants._shadow_sprite(15.0, 4.5, 3.0, 0.0)
+		_a(s, m, "bio/badlands/deposit/%s.shadow" % k, dsh["img"], dsh["origin"])
+	var yb := _bl_fl_beans(seed + 3400, false)
+	_a(s, m, "bio/badlands/beans/young", yb, Vector2i(16, yb.get_height() - 1))
+	var rb := _bl_fl_beans(seed + 3410, true)
+	_a(s, m, "bio/badlands/beans/ripe", rb, Vector2i(16, rb.get_height() - 1))
 
-## -- END BL FL ROCKS + CROP --
+## Hoodoo bed id per canvas row, counted from the ground up, beds 2-5 rows thick (one sequence per
+## hoodoo, so the beds line up across its spires).
+static func _bl_fl_beds(sd: int, h: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	out.resize(h)
+	var bed := 0
+	var left := 0
+	for yy in range(h - 1, -1, -1):
+		if left <= 0:
+			bed += 1
+			left = 2 + Px.hash3(sd, bed, 3) % 4
+		out[yy] = bed
+		left -= 1
+	return out
+
+## One banded spire (as _spire + _striped, on strata beds instead of RED_EARTH / ZEBRA_STRIPE): per row
+## a lit-left cylinder in its bed's ramp; hard cream beds jut out, soft mauve beds recess, each bed's
+## top row is a lit lip and its last row an undercut in shade, with a few rain runnels. A `capped`
+## spire pinches to `waist` under its cap and sits in the cap's shadow at the neck; an open one
+## rounds off at the top.
+static func _bl_fl_spire(L: Image, ax: float, top: int, gy: int, hwb: float, waist: float, sd: int,
+		beds: PackedInt32Array, capped: bool) -> void:
+	var rmp := [BL_CLAY, BL_CREAM, BL_CLAY, BL_MAUVE, BL_CREAM, BL_MAUVE, BL_CLAY, BL_CREAM]
+	var hard := [0.0, 0.8, 0.0, -0.6, 0.8, -0.6, 0.0, 0.8]
+	for y in range(top, gy + 1):
+		var t := float(y - top) / float(maxi(gy - top, 1))
+		var bed: int = beds[y]
+		var bi := bed % rmp.size()
+		var ramp: Array = rmp[bi]
+		var hw := waist + (hwb - waist) * pow(t, 1.4) + float(hard[bi]) * (0.4 + 0.6 * t)
+		hw += (Px.noise(3, y, sd, 3.0) - 0.5) * 0.8
+		if not capped and y < top + 3:
+			hw -= float(top + 3 - y) * 0.8
+		var xc := ax + (Px.noise(7, y, sd, 9.0) - 0.5) * 1.4
+		var lip := y > top and beds[y - 1] != bed
+		var under := y + 1 < beds.size() and beds[y + 1] != bed
+		for x in range(floori(xc - hw), ceili(xc + hw)):
+			var u := (x + 0.5 - xc) / hw
+			var i := clampi(int((0.62 - u * 0.5) * 4.0), 1, 4)
+			if lip and u < 0.6:
+				i = mini(i + 1, 4)
+			elif under:
+				i = maxi(i - 1, 0 if u > 0.4 else 1)
+			elif Px.rand01(x, y / 4, sd) < 0.12:
+				i = maxi(i - 1, 1)
+			if capped and y < top + 4:
+				i = maxi(i - 1, 0)
+			Px.put(L, x, y, ramp[i])
+
+## Hoodoo: banded red / cream / mauve spires pinched into a waist under wider grey cap rocks, on a
+## talus skirt with fallen blocks. v 0 = tall, with a small capped sibling behind; v 1 = short and
+## squat (a mushroom cap) with a capless stub in front.
+static func _bl_fl_hoodoo(v: int, sd: int) -> Dictionary:
+	var W := 48
+	var H := 64
+	var gy := 58
+	var c := Px.img(W, H)
+	var beds := _bl_fl_beds(sd + 5, H)
+	var L := Px.img(W, H)
+	var ax := 20.0 if v == 0 else 22.0
+	if v == 0:
+		_bl_fl_spire(L, 31.0, gy - 22, gy, 5.5, 2.2, sd + 1, beds, true)
+		Ch._layer_on(c, L, BL_MAUVE[0])
+		_frock(c, 31.0, float(gy - 20), 4.6, 2.8, sd + 2, BL_CAP)
+		L = Px.img(W, H)
+		_bl_fl_spire(L, ax, gy - 41, gy, 8.0, 2.8, sd, beds, true)
+		Ch._layer_on(c, L, BL_MAUVE[0])
+		_frock(c, ax + 0.5, float(gy - 39), 6.5, 3.8, sd + 3, BL_CAP)
+	else:
+		_bl_fl_spire(L, ax, gy - 25, gy, 10.0, 3.8, sd, beds, true)
+		Ch._layer_on(c, L, BL_MAUVE[0])
+		_frock(c, ax + 0.5, float(gy - 23), 8.5, 4.2, sd + 3, BL_CAP)
+		L = Px.img(W, H)
+		_bl_fl_spire(L, 10.0, gy - 10, gy, 4.8, 3.0, sd + 1, beds, false)
+		Ch._layer_on(c, L, BL_MAUVE[0])
+	L = Px.img(W, H)
+	Px.shaded_ellipse(L, ax + 2.0, gy - 1.0, 14.0, 2.6, BL_CLAY, 1, 4)
+	Px.shaded_ellipse(L, ax + 15.0, gy - 1.0, 2.0, 1.6, BL_CAP, 1, 4)
+	Px.shaded_ellipse(L, ax - 12.0, gy - 0.8, 1.6, 1.3, BL_CREAM, 1, 4)
+	for x in W:
+		for yy in range(gy + 1, H):
+			L.set_pixel(x, yy, CLEAR)
+	Ch._layer_on(c, L, BL_CLAY[0])
+	return Plants._finish(c, Vector2i(int(ax), gy), 0)
+
+## One chunky ore nugget (as in _deposit): lit top-left px, dark bottom-right.
+static func _bl_fl_nugget(c: Image, x: int, y: int, ore: Array) -> void:
+	Px.tint(c, x + 1, y, ore[3]); Px.tint(c, x + 2, y, ore[2])
+	Px.tint(c, x, y + 1, ore[2]); Px.tint(c, x + 1, y + 1, ore[2]); Px.tint(c, x + 2, y + 1, ore[1])
+	Px.tint(c, x + 1, y + 2, ore[1]); Px.tint(c, x + 2, y + 2, ore[0])
+
+## Deposit in the house footprint (44 x 34, foot (22, 28)): three faceted rocks cut by dipping mineral
+## seams. Copper: thin turquoise veins (lit row, shaded row below, sparkles) with nuggets and a glint;
+## coal: thick black seams with a few sheen flecks and coal lumps fallen at the foot.
+static func _bl_fl_seamrock(sd: int, ramp: Array, ore: Array, dip: float, seams: int, coal: bool) -> Dictionary:
+	var c := Px.img(44, 34)
+	var cx := 22.0
+	var gy := 28
+	_frock(c, cx + 9.5, gy, 5.5, 4.5, sd + 50, ramp)
+	_frock(c, cx - 3.0, gy - 1, 11.5, 8.5, sd, ramp)
+	_frock(c, cx - 13.5, gy, 3.5, 2.8, sd + 60, ramp)
+	var glint := Vector2i(-1, -1)
+	for j in seams:
+		var base := gy - 5 - j * (4 if coal else 6) - Px.hash3(sd, j, 3) % 2
+		for x in range(4, 40):
+			var yy := base + roundi((x - cx) * dip + (Px.noise(float(x), float(j), sd, 5.0) - 0.5) * 1.5)
+			var lit := float(x) < cx - 3.0
+			if coal:
+				Px.tint(c, x, yy, ore[1] if lit else ore[0])
+				Px.tint(c, x, yy + 1, ore[0])
+				if Px.hash3(x, j, sd) % 9 == 0:
+					Px.tint(c, x, yy, ore[3])
+			else:
+				Px.tint(c, x, yy, ore[2] if lit else ore[1])
+				if Px.hash3(x, j, sd + 1) % 3 != 0:
+					Px.tint(c, x, yy + 1, ore[1] if lit else ore[0])
+				if Px.hash3(x, j, sd) % 6 == 0:
+					Px.tint(c, x, yy - 1, ore[3])
+				if (j == 0 and (x == int(cx) - 7 or x == int(cx) + 5)) or (j == 1 and x == int(cx) - 1):
+					_bl_fl_nugget(c, x - 1, yy - 2, ore)
+					if glint.x < 0:
+						glint = Vector2i(x, yy - 2)
+	if coal:
+		var L := Px.img(44, 34)
+		Px.shaded_ellipse(L, cx + 3.0, gy - 1.2, 3.2, 2.0, ore, 0, 3)
+		Px.shaded_ellipse(L, cx - 9.0, gy - 0.8, 2.2, 1.5, ore, 0, 3)
+		Ch._layer_on(c, L, ore[0])
+	elif glint.x >= 0:
+		Px.tint(c, glint.x, glint.y, P.WHITE)
+	return Plants._finish(c, Vector2i(int(cx), gy), 0)
+
+## Bean stamps, stem on the middle column: young seedlings (paired leaves) and ripe bushes with
+## drying pods hanging on both sides (H/L/M/D/K/S = BL_BEAN 4 3 2 1 0 1; p/q/r/s = BL_POD 3 2 1 0).
+const BL_FL_BEAN_YOUNG := [
+	["HL.MD", ".LSM.", "..S..", "..S.."],
+	["..HL.", "HLLMD", ".LSM.", "..S..", "..S.."],
+]
+const BL_FL_BEAN_RIPE := [
+	["..HHL..", ".HLLLM.", "HLLMLMD", "LMLDMMD", "pMDMDDq", "pqDSDqr", "q.pS.r.", "r.qS.s.", "..rS..."],
+	[".HL.HL.", "HLLMLLM", "LLMDLMD", ".LDMKMD", "pqDMKDq", "p.qS.qr", "q.rS.r.", "r..S.s.", "...S..."],
+]
+
+## Bean field (crop footprint: 4 rows x 5 plants at 8 px pitch, odd rows offset 4, 32 px wide).
+static func _bl_fl_beans(sd: int, ripe: bool) -> Image:
+	var b := BL_BEAN
+	var o := BL_POD
+	var pal := {"H": b[4], "L": b[3], "M": b[2], "D": b[1], "K": b[0], "S": b[1],
+		"p": o[3], "q": o[2], "r": o[1], "s": o[0]}
+	var top := 11 if ripe else 9
+	var kinds: Array = BL_FL_BEAN_RIPE if ripe else BL_FL_BEAN_YOUNG
+	var im := Px.img(32, top + 25)
+	for row in 4:
+		var by := top + row * 8
+		var off := 4 if row % 2 == 1 else 0
+		for k in 5:
+			var bx := off + k * 8 - 4
+			var rows: Array = kinds[Px.hash3(sd, row, k % 4) % kinds.size()]
+			var sw: int = (rows[0] as String).length()
+			Plants._stamp(im, bx - sw / 2, by - rows.size(), rows, pal)
+	Plants._outline(im)
+	return im
 
 # ---- END BL FLORA, ROCKS, CROP ----
 
