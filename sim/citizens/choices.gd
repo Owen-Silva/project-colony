@@ -570,9 +570,13 @@ func _choose_project(tick: int) -> bool:
 	# TUNING (cit0, shadow run): a homeless family's first home is exempt from the colony-wide limit and does not count
 	# toward it (citizens.active_projects); plan 1.4 "roofs before the first night". Counted, the two granted families
 	# finished their shelters in seconds, took both slots for foragers and four families stayed homeless all hour.
+	# Lane cit-grow: so is a bigger home whose whole cost the family already holds (it starts at once, needs nothing
+	# from the market and takes no slot the colony's food, sawmill or workshop projects need). Behind the limit a full
+	# family held the house's goods all hour and never planned it: 7 households = 3 slots, nearly always all taken, and
+	# the rare free one went to a forager.
 	var active: int = _c.active_projects()
 	var limit_hit: bool = active >= limit
-	if limit_hit and home_bid != 0:
+	if limit_hit and home_bid != 0 and beds >= want:
 		return false
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
@@ -580,11 +584,14 @@ func _choose_project(tick: int) -> bool:
 	var best_score := 0
 	var why := ""
 	# 1. Home: first when it has none (roofs before the first night), an upgrade when beds are short of `want` (a full
-	# home with a couple wants one more: lane cit-grow).
+	# home with a couple wants one more: lane cit-grow). The first home, and an upgrade it holds the whole cost of, start
+	# at once; an upgrade still to buy goods for competes with food and workshops below.
 	if home_bid == 0 or beds < want:
 		if not food_ok:
 			_c.note_once(hid, "home waits: food only %d%% covered (food first)" % (food_sat / 100))
 		else:
+			var funded := ""             # the best bigger home whose whole cost it already holds (housed families)
+			var funded_score := 0
 			for kind in DC.HOME_KINDS:
 				if not _unlocked(kind) or _failed(kind, tick):
 					continue
@@ -597,6 +604,9 @@ func _choose_project(tick: int) -> bool:
 				if kind != "shelter" and active + 1 >= limit and not _holds_cost(kind):
 					continue
 				var score: int = _gain_day(kind) * DC.PAYBACK_DAYS - DC.cost_vp(kind)
+				if home_bid > 0 and score > funded_score and _holds_cost(kind):
+					funded = kind
+					funded_score = score
 				if score > best_score:
 					best = kind
 					best_score = score
@@ -606,6 +616,8 @@ func _choose_project(tick: int) -> bool:
 						why = "%d people, %d beds" % [n_members, beds]
 			if home_bid == 0 and best != "":
 				return _start(best, why, tick)
+			if funded != "":
+				return _start(funded, "%d people, %d beds" % [n_members, beds], tick)
 	if limit_hit:
 		return false
 	# 2. Food: its own food buildings make less than it eats.

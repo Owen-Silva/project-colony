@@ -67,31 +67,19 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 			c.stock[r] = int(c.stock[r]) + int(cost[r])
 			hh.add_claim(hid, r, int(cost[r]))
 	t.check(c.cit.check_ledger() == "", "ledger after the gift: %s" % c.cit.check_ledger())
-	var planned := false
+	var planned := -1                # tick the family first had a house plan open
 	while s.tick < end and hh.home[hid] == shelter:
 		s.step()
-		if hh.plan_kind[hid] == "house":
-			planned = true
-		if s.tick % DC.REVIEW_TICKS == 0:
-			var kinds := []
-			for bid in c.cit.owned(hid):
-				var ob = c.building(bid)
-				kinds.append("%s%s" % [ob.kind, "" if ob.done else "*"])
-			var rs: PackedStringArray = hh.reasons[hid]
-			print("CITGROW t=%d active=%d/%d food=%d plan=%s/%d own=%s why=%s" % [s.tick, c.cit.active_projects(),
-				(hh.count() + DC.PROJECTS_DIV - 1) / DC.PROJECTS_DIV, hh.get_sat(hid, DC.Tier.FOOD), hh.plan_kind[hid],
-				hh.plan_state[hid], kinds, rs[rs.size() - 1] if rs.size() > 0 else ""])
-	print("CITGROW planned=%s home=%d tick=%d plan=%s" % [planned, hh.home[hid], s.tick, hh.plan_kind[hid]])
-	t.check(planned, "the full family planned a house")
+		if planned < 0 and hh.plan_kind[hid] == "house":
+			planned = s.tick
+	t.check(planned >= 0, "the full family planned a house")
 	var home: int = hh.home[hid]
-	t.check(home != shelter and home != 0 and int(c.def(str(c.building(home).kind)).get("beds", 0)) > 4,
-		"it moved into a bigger home (%d)" % home)
-	if home == shelter or home == 0:
-		return
+	var moved: bool = home != shelter and home != 0 and int(c.def(str(c.building(home).kind)).get("beds", 0)) > 4
+	t.check(moved, "it moved into a bigger home (%d)" % home)
 	# 3. A child: conception rolls every tick here (the daily pass rolls ~8 % of days per couple), through the real gates.
 	var n1: int = hh.members[hid].size()
 	var expecting := false
-	while s.tick < end and hh.members[hid].size() == n1:
+	while moved and s.tick < end and hh.members[hid].size() == n1:
 		s.step()
 		if not expecting:
 			for a in c.agents:
@@ -100,7 +88,10 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 			for p in s.families.pregnant:
 				if int(p[1]) == home:
 					expecting = true
-	print("CITGROW expecting=%s members %d -> %d tick=%d" % [expecting, n1, hh.members[hid].size(), s.tick])
+	print("CITGROW planned_tick=%d home=%d moved=%s expecting=%s members %d -> %d tick=%d" % [planned, home, moved,
+		expecting, n1, hh.members[hid].size(), s.tick])
+	if not moved:
+		return
 	t.check(expecting, "a child was conceived in the new home")
 	t.check(hh.members[hid].size() == n1 + 1, "the child was born into the family: %d -> %d" % [n1, hh.members[hid].size()])
 	t.check(c.cit.check_ledger() == "", "ledger at the end: %s" % c.cit.check_ledger())
