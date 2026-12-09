@@ -118,8 +118,8 @@ static func on_load(p_sim, saved) -> void:
 ## An old world switches to self-running citizens (plan section 6 "Old saves", answer B), deterministically:
 ## every finished home (ascending id) goes to one new household: the people sleeping in it (a.sh, a night save); a home
 ## they fill to the last bed sheds the higher-id half of its 4+ grown-ups to an empty home (room for children); then
-## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home (both steps leave one empty home
-## for the next settler); then anyone left, up to all but
+## grown-ups with no bed yet (ascending id) take the homes still empty, two to a home (the split leaves one empty home
+## for the next settler, the pairs two); then anyone left, up to all but
 ## one bed, then up to its beds. Everyone left over: each adult or elder their own household;
 ## a child joins the first of those (else the smallest household). Every other building stays public; whoever works
 ## a public building now joins the works crew and keeps the job (crew places = them + one per open public site, at
@@ -181,11 +181,12 @@ func adopt() -> void:
 				empty -= 1
 				break
 	# 3) grown-ups with no bed yet (ascending id) take a home still empty, two to a home (their own family, not a
-	#    stranger's spare bed: that bed is the family's room for a child), then 4) anyone left, up to all but one bed
+	#    stranger's spare bed: that bed is the family's room for a child), while two empty homes stay for settlers
+	#    and migrants (adopt proof Hard s1: with one left, three 2-person families each pulled a hand off the crew), then 4) anyone left, up to all but one bed
 	#    of each home, then 5) up to every bed
 	for hi in homes.size():
 		var g: Array = groups[hi]
-		if not g.is_empty() or empty < 2:
+		if not g.is_empty() or empty < 3:
 			continue
 		var cap: int = mini(2, int(Defs.bdef(homes[hi].kind).get("beds", 0)) - 1)
 		for a in ags:
