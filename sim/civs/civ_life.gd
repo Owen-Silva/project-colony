@@ -55,7 +55,7 @@ const FOOD := 0
 const GOODS := 1
 const COM_NAMES := ["food", "goods"]
 const PLAYER := -1               # destination id of player 0's colony (= dest_of(0))
-const AT_ROAD := -1 << 40        # _best_dest's `at`: the group stands at no civ (was -2, which is now pid 1)
+const AT_ROAD := -(1 << 40)       # _best_dest's `at`: the group stands at no civ (was -2, which is now pid 1)
 const NOWHERE := 1 << 60
 
 var seed := 0

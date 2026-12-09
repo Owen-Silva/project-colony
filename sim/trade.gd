@@ -242,7 +242,7 @@ func _warm(sim, t: int) -> void:
 		if String(cv.leg) != "out" or int(cv.t1) <= t or int(cv.t1) - t > WARM_LEAD:
 			continue
 		var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
-		var tg := _target(sim, entry)
+		var tg := _target(sim, entry, _col(sim))
 		warm_looks += 1
 		if Pathfind.warm_area(sim.world, entry, tg[2]):
 			warm_work += 1
@@ -648,7 +648,7 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 func _approach(sim, cv: Dictionary) -> void:
 	var u0 := Time.get_ticks_usec()
 	var entry := Vector2i(int(cv.entry[0]), int(cv.entry[1]))
-	var tg := _target(sim, entry)
+	var tg := _target(sim, entry, _col(sim))
 	var best = tg[0]
 	var door: Vector2i = tg[1]
 	var goals: Dictionary = tg[2]
@@ -692,9 +692,11 @@ static func _arr_sub(a: Array, b: Array) -> Array:
 	return out
 
 ## [storage building or null, its door (centre; your crate when none), the search's goal tiles]: your finished
-## storage nearest the approach point and the ring of tiles round it.
-func _target(sim, entry: Vector2i) -> Array:
-	var colony = _col(sim)
+## storage nearest the approach point and the ring of tiles round it. `colony` = whose storage (MP-WORLD: this
+## trade's player, _col(sim)); null = sim.colony (static callers, tests).
+static func _target(sim, entry: Vector2i, colony = null) -> Array:
+	if colony == null:
+		colony = sim.colony
 	var best = null
 	var bd := 1 << 30
 	for b in colony.buildings:
