@@ -54,6 +54,12 @@ static func build(s, seed: int) -> void:
 	for n in 3:
 		var d := _drift(n)
 		s.add("bio/tundra/drift%d" % n, d, Vector2i(d.get_width() / 2, d.get_height() / 2))
+	_build_tundra_more(s, seed)
+	_build_potatoes(s, seed)
+	_build_taiga(s, seed)
+	_build_wolves(s, seed)
+	_build_highlands(s, seed)
+	_build_steppe(s, seed)
 
 # --- Grounds ---------------------------------------------------------------------------------------
 
@@ -347,7 +353,11 @@ static func _antler(L: Image, x: float, y: float, down: bool, c: Color, hi: Colo
 # --- Panel -----------------------------------------------------------------------------------------
 
 static func panels() -> Array:
-	return [_tundra()]
+	var out: Array = [_tundra()]
+	for p: Dictionary in [_taiga(), _highlands(), _steppe()]:
+		if not p.is_empty():
+			out.append(p)
+	return out
 
 static func _tundra() -> Dictionary:
 	var g := {
@@ -418,3 +428,299 @@ static func _tundra() -> Dictionary:
 			Hub.VIEW_2X.position.y + (h >> 8) % Hub.VIEW_2X.size.y, 0.8])
 	return {"id": "tundra", "title": "Tundra / taiga", "tag": "start planet", "grounds": g, "mountain": "^",
 		"cliff_top": SNOW[4], "map": Hub.rows(m), "objects": o, "over": over}
+
+# ==================================================================================================
+# PRODUCTION (lane art-cold). Variant machinery is biomes_wet.gd's: build at variant 0, then recolour
+# exact rgb24 colours from a channel's v0 ramps to the chosen variant's ramps. Rules the tests enforce:
+# every colour a biome draws sits in ONE place (its "fixed" list or one channel's v0 ramps); ramps run
+# dark -> light; v0 = the approved sample look (digest-locked); variants differ (mean gap >= 0.05).
+# ==================================================================================================
+
+const BIOMES := ["taiga", "tundra", "highlands", "steppe"]
+const CHANNELS := ["foliage", "ground", "water"]
+## Palette ramps the sample's cold sprites borrow (pine trunk bark, boulders, the ridge rock).
+const SAMPLE_FIXED := [P.BARK, P.STONE, P.MOUNTAIN]
+
+static func ramps(biome: String) -> Dictionary:
+	match biome:
+		"taiga":
+			return _taiga_ramps()
+		"tundra":
+			return _tundra_ramps()
+		"highlands":
+			return _highlands_ramps()
+		"steppe":
+			return _steppe_ramps()
+	return {}
+
+static func variant_count(biome: String, channel: String) -> int:
+	return (ramps(biome).get(channel, []) as Array).size()
+
+static func variant_name(biome: String, channel: String, v: int) -> String:
+	var vs: Array = ramps(biome).get(channel, [])
+	return String(vs[v].get("name", str(v))) if v >= 0 and v < vs.size() else "?"
+
+## The rgb bytes Image.set_pixel actually stores for c (it truncates; Color.r8 rounds,
+## so r8 misses colours like P.SHADOW whose channels are not whole bytes).
+static func rgb24(c: Color) -> int:
+	var im := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+	im.set_pixel(0, 0, Color(c.r, c.g, c.b, 1.0))
+	var d := im.get_data()
+	return (d[0] << 16) | (d[1] << 8) | d[2]
+
+## rgb24 -> Color for one palette slot (channels left out or 0 keep the sample look).
+static func variant_map(biome: String, pal: Dictionary) -> Dictionary:
+	var out := {}
+	var r := ramps(biome)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		var v: int = pal.get(ch, 0)
+		if v <= 0 or v >= vs.size():
+			continue
+		var base: Dictionary = vs[0]
+		var alt: Dictionary = vs[v]
+		for k: String in base:
+			if k == "name" or not alt.has(k):
+				continue
+			var a: Array = base[k]
+			var b: Array = alt[k]
+			for i in mini(a.size(), b.size()):
+				out[rgb24(a[i])] = b[i]
+	return out
+
+## A recoloured copy (alpha kept; colours not in the map kept).
+static func recolour(im: Image, map: Dictionary) -> Image:
+	var c := im.duplicate() as Image
+	if map.is_empty():
+		return c
+	if c.get_format() != Image.FORMAT_RGBA8:
+		c.convert(Image.FORMAT_RGBA8)
+	var to := {}
+	for k: int in map:
+		to[k] = rgb24(map[k])
+	var d := c.get_data()
+	for i in range(0, d.size(), 4):
+		if d[i + 3] == 0:
+			continue
+		var k := (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]
+		if to.has(k):
+			var t: int = to[k]
+			d[i] = (t >> 16) & 0xff
+			d[i + 1] = (t >> 8) & 0xff
+			d[i + 2] = t & 0xff
+	return Image.create_from_data(c.get_width(), c.get_height(), false, Image.FORMAT_RGBA8, d)
+
+## Every colour (rgb24 -> true) the biome's sprites and grounds may contain, at variant 0.
+static func palette(biome: String) -> Dictionary:
+	var all: Array = [P.INK, P.INK_SOFT, P.WHITE, P.SHADOW]
+	var r := ramps(biome)
+	for e in r.get("fixed", []):
+		if e is Color:
+			all.append(e)
+		else:
+			all.append_array(e)
+	for ch: String in CHANNELS:
+		var vs: Array = r.get(ch, [])
+		if vs.is_empty():
+			continue
+		for k: String in vs[0]:
+			if k != "name":
+				all.append_array(vs[0][k])
+	var out := {}
+	for c: Color in all:
+		out[rgb24(c)] = true
+	return out
+
+static func owns(biome: String, name: String) -> bool:
+	return name.begins_with("bio/%s/" % biome) or name.begins_with("ground/%s_" % biome) or name.begins_with(biome + "_")
+# ==================================================================================================
+# BIOMES_CONTRACT.md section 8 art-recipe interface: grounds(b), variants(b), build_variant(s, seed, b,
+# pal). Biome ids and kinds are sim/biomes/biome_defs.gd's (Biomes.TAIGA 5, TUNDRA 6, HIGHLANDS 7,
+# STEPPE 10; Biomes.Kind 0-7), kept as literals so art never loads sim code (the test cross-checks).
+# ==================================================================================================
+const ArtSet = preload("res://game/art/art_set.gd")
+const IDS := {5: "taiga", 6: "tundra", 7: "highlands", 10: "steppe"}
+enum { K_OPEN, K_FOREST, K_ROCK, K_SHORE, K_WATER, K_HIGH, K_ICE, K_SPARE }
+
+## Biomes.key(b) for the cold ids ("" for any other id).
+static func key(b: int) -> String:
+	return IDS.get(b, "")
+
+## Biomes.Kind -> [ground layer, priority, spread, wobble, edge Color] (terrain_material look() row) for
+## the kinds this biome restyles; a missing kind uses slot 0's look.
+static func grounds(b: int) -> Dictionary:
+	match key(b):
+		"taiga":
+			return _taiga_grounds()
+		"tundra":
+			return _tundra_grounds()
+		"highlands":
+			return _highlands_grounds()
+		"steppe":
+			return _steppe_grounds()
+	return {}
+
+## {"foliage": n, "ground": n, "water": n}: curated ramps per channel (variant 0 = the sample look).
+static func variants(b: int) -> Dictionary:
+	var k := key(b)
+	var out := {}
+	for ch: String in CHANNELS:
+		out[ch] = variant_count(k, ch) if k != "" else 0
+	return out
+
+## The 6-bit palette slot value (contract section 10: foliage bits 0-1, ground 2-3, water 4-5).
+static func pal_dict(pal: int) -> Dictionary:
+	return {"foliage": pal & 3, "ground": (pal >> 2) & 3, "water": (pal >> 4) & 3}
+
+## Adds biome b's grounds, sprites and animations to s under their build() names, recoloured to palette
+## slot value `pal` (pal 0 = build()'s pixels exactly; an index past a channel's count keeps variant 0).
+static func build_variant(s, seed: int, b: int, pal: int) -> void:
+	var k := key(b)
+	if k == "":
+		return
+	var t = ArtSet.new()
+	build(t, seed)
+	var map := variant_map(k, pal_dict(pal))
+	for i in t.ground_names.size():
+		if owns(k, t.ground_names[i]):
+			s.add_ground(t.ground_names[i], recolour(t.ground_images[i], map))
+	for n: String in t.anims:
+		if owns(k, n):
+			var a: Dictionary = t.anims[n]
+			var fr: Array = []
+			for f: String in a["frames"]:
+				fr.append(recolour(t.images[f], map))
+			s.add_anim(n, fr, a["fps"], a["loop"], t.origins[a["frames"][0]])
+	for n: String in t.images:
+		if owns(k, n) and not n.contains("#") and not n.begins_with("ground/"):
+			s.add(n, recolour(t.images[n], map), t.origins[n])
+# --- Shared production helpers (lead-owned; biome lanes read, never edit) -------------------------
+
+## Add a {"img", "origin"} sprite; "sh": [rx, ry, dx, dy] also bakes "<name>.shadow".
+static func _add(s, name: String, t: Dictionary) -> void:
+	s.add(name, t["img"], t["origin"])
+	if t.has("sh"):
+		var a: Array = t["sh"]
+		var sh := Plants._shadow_sprite(a[0], a[1], a[2], a[3])
+		s.add(name + ".shadow", sh["img"], sh["origin"])
+
+## Variant ramp from a space-separated hex list (variant tables only; v0 ramps stay literal consts).
+static func _hex(s: String) -> Array:
+	var out: Array = []
+	for h in s.split(" "):
+		out.append(Color("#" + h))
+	return out
+
+## Walk gait tables (6 frames, the sheep's / the wet lane's): leg pairs a/b step dx and lift, body bob,
+## head bob. Walk anims: 6 frames at 10 fps; idle anims: 6 frames at 5 fps (breathing, ear / tail flick).
+const GAIT_ADX := [2, 1, -1, -2, -1, 1]
+const GAIT_ALIFT := [0, 0, 0, 0, 1, 1]
+const GAIT_BDX := [-2, -1, 1, 2, 1, -1]
+const GAIT_BLIFT := [0, 1, 1, 0, 0, 0]
+const GAIT_BOB := [0, -1, 0, 0, -1, 0]
+const GAIT_HBOB := [0, 0, -1, 0, 0, -1]
+
+# ==================================================================================================
+# TUNDRA production (sub-lane tundra: edit only between this banner and the TAIGA banner, plus the
+# sample's tundra code above (_snow .. _antler, _tundra()) without changing any variant-0 pixel).
+# Also owns the shared potato crop (bio/taiga|tundra|highlands/potato/0..3) and POTATO_* ramps.
+# ==================================================================================================
+
+## Shared potato crop ramps (fixed in every biome that grows it).
+const POTATO_LEAF := [Color("#1e3530"), Color("#2f5340"), Color("#4b774a"), Color("#77a05a"), Color("#b4c87a")]
+const POTATO_TUBER := [Color("#4a2e2a"), Color("#7a4e3a"), Color("#a97a52"), Color("#d4ac78"), Color("#f0d8a4")]
+const POTATO_FLOWER := [Color("#6a5a8a"), Color("#a898c8"), Color("#e8e0f4")]
+
+static func _build_tundra_more(s, seed: int) -> void:
+	pass
+
+## Potato crop stages 0..3 for taiga, tundra and highlands (one rig, same pixels in each biome).
+static func _build_potatoes(s, seed: int) -> void:
+	pass
+
+static func _tundra_grounds() -> Dictionary:
+	return {
+		K_OPEN: ["tundra_snow", 7.0, 6.0, 5.0, SNOW[1]],
+		K_FOREST: ["tundra_moss", 5.0, 4.0, 4.0, TUNDRA_GRASS[0]],
+		K_HIGH: ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
+	}
+
+static func _tundra_ramps() -> Dictionary:
+	return {
+		"fixed": [LICHEN, CLOUDBERRY, CARIBOU, CARIBOU_PALE, ANTLER, WOLF_WHITE, POTATO_LEAF, POTATO_TUBER,
+			POTATO_FLOWER] + SAMPLE_FIXED,
+		"foliage": [{"name": "snow pine", "PINE_HI": Plants.PINE_HI, "TUNDRA_LEAF": TUNDRA_LEAF}],
+		"ground": [{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS}],
+		"water": [],
+	}
+
+# ==================================================================================================
+# TAIGA production (sub-lane taiga: edit only between this banner and the HIGHLANDS banner, plus
+# _taiga() in the PANELS section). Also owns the shared wolf rig (bio/taiga|tundra|steppe/wolf/walk
+# and /idle) and the WOLF_* ramps.
+# ==================================================================================================
+
+## Shared wolf coats (fixed in every biome that has the wolf): grey timber, white arctic, tawny steppe.
+const WOLF_GREY := [Color("#22202c"), Color("#3c3a48"), Color("#5e5c68"), Color("#8a8890"), Color("#bdbcc0")]
+const WOLF_WHITE := [Color("#545a78"), Color("#8890aa"), Color("#bcc2d2"), Color("#e4e6ec"), Color("#faf8f4")]
+const WOLF_TAWNY := [Color("#2e2020"), Color("#54382c"), Color("#80583c"), Color("#a8804e"), Color("#d2ae78")]
+
+static func _build_taiga(s, seed: int) -> void:
+	pass
+
+## The wolf rig in three coats: bio/taiga/wolf (grey), bio/tundra/wolf (white), bio/steppe/wolf (tawny).
+static func _build_wolves(s, seed: int) -> void:
+	pass
+
+static func _taiga_grounds() -> Dictionary:
+	return {}
+
+static func _taiga_ramps() -> Dictionary:
+	return {"fixed": [WOLF_GREY, POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER] + SAMPLE_FIXED,
+		"foliage": [], "ground": [], "water": []}
+
+# ==================================================================================================
+# HIGHLANDS production (sub-lane highlands: edit only between this banner and the STEPPE banner, plus
+# _highlands() in the PANELS section). Predator key: "snow_leopard" (BIO-LIFE's highlands key is
+# "stalker", today's predator; the lead flags the rename).
+# ==================================================================================================
+
+static func _build_highlands(s, seed: int) -> void:
+	pass
+
+static func _highlands_grounds() -> Dictionary:
+	return {}
+
+static func _highlands_ramps() -> Dictionary:
+	return {"fixed": [POTATO_LEAF, POTATO_TUBER, POTATO_FLOWER] + SAMPLE_FIXED,
+		"foliage": [], "ground": [], "water": []}
+
+# ==================================================================================================
+# STEPPE production (sub-lane steppe: edit only between this banner and the PANELS banner, plus
+# _steppe() in the PANELS section)
+# ==================================================================================================
+
+static func _build_steppe(s, seed: int) -> void:
+	pass
+
+static func _steppe_grounds() -> Dictionary:
+	return {}
+
+static func _steppe_ramps() -> Dictionary:
+	return {"fixed": [WOLF_TAWNY] + SAMPLE_FIXED, "foliage": [], "ground": [], "water": []}
+
+# ==================================================================================================
+# PANELS (one function per biome lane; _tundra() is the sample's, above). An empty {} panel is skipped.
+# ==================================================================================================
+
+## TAIGA panel (taiga lane).
+static func _taiga() -> Dictionary:
+	return {}
+
+## HIGHLANDS panel (highlands lane).
+static func _highlands() -> Dictionary:
+	return {}
+
+## STEPPE panel (steppe lane).
+static func _steppe() -> Dictionary:
+	return {}
