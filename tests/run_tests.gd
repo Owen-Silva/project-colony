@@ -1418,8 +1418,14 @@ func test_title_new_game_continue_game_over() -> void:
 	var t0: int = m.sim.tick
 	m._process(0.2)
 	check(m.sim.tick == t0, "the backdrop world ran behind the title")
+	m.prefs.citizens = true   # lane cit-bal: new worlds land with citizens (the default), so the Landing laws card opens
 	var id: String = m.title.create_from_form("Title Test", "12345", Defs.Difficulty.HARD, "Veyra Prime")
 	check(m.playing and not m.title.visible and m.sim.seed == 12345, "Create New World did not start seed 12345")
+	check(m.sim.colony.cit != null and m.landing_laws.is_open(), "a new world did not land with citizens and the Landing laws card")
+	var tl: int = m.sim.tick
+	m._process(0.05)
+	check(m.sim.tick == tl, "the world ran under the Landing laws card")
+	m.landing_laws.close()   # Esc = Balanced; the world runs and the difficulty command lands
 	m._process(0.05)
 	check(m.sim.difficulty == Defs.Difficulty.HARD and m.sim.colony.difficulty == Defs.Difficulty.HARD, "difficulty not set by command")
 	check(m.planet_name == "Veyra Prime" and m.world_id == id, "world/planet not entered (%s, %s)" % [m.world_id, m.planet_name])
