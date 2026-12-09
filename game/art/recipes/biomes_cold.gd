@@ -2484,6 +2484,7 @@ static func _build_highlands(s, seed: int) -> void:
 		var b := _snow_rock(seed + 7180 + v, bsz[v][0], bsz[v][1], v)
 		b["sh"] = [bsz[v][0] + 2.0, bsz[v][1] * 0.45 + 1.0, 3.0, 0.0]
 		_add(s, w + "boulder%d" % v, b)
+	_build_hl_goat(s)
 
 static func _highlands_grounds() -> Dictionary:
 	return {
@@ -2852,6 +2853,198 @@ static func _hl_flowers(v: int, sd: int) -> Dictionary:
 	var t := Plants._finish(c, Vector2i(int(cx), gy), 0)
 	t["sh"] = [8.0, 2.5, 1.0, 0.0]
 	return t
+
+# --- Highlands fauna -------------------------------------------------------------------------------
+
+const HL_GOAT_CELL := Vector2i(44, 34)
+const HL_GOAT_ORIGIN := Vector2i(20, 31)
+
+static func _build_hl_goat(s) -> void:
+	var g := "bio/highlands/goat/"
+	var walk: Array = []
+	var idle: Array = []
+	for f in 6:
+		walk.append(_hl_goat(f, true))
+		idle.append(_hl_goat(f, false))
+	s.add_anim(g + "walk", walk, 10.0, true, HL_GOAT_ORIGIN)
+	s.add_anim(g + "idle", idle, 5.0, true, HL_GOAT_ORIGIN)
+	var sh := Plants._shadow_sprite(11.5, 3.0, 1.0, 0.0)
+	s.add(g + "walk.shadow", sh["img"], sh["origin"])
+	s.add(g + "idle.shadow", sh["img"], sh["origin"])
+
+## Hanging fur strands: sparse 2 px dashes one tone lighter (above ymid) or darker (below) over each coat
+## tone, so a coat reads shaggy without turning to noise.
+static func _hl_strands(im: Image, ramp: Array, sd: int, ymid: float, every: int) -> void:
+	var idx := {}
+	for i in ramp.size():
+		var rc: Color = ramp[i]
+		idx[rc.to_rgba32()] = i
+	var src := im.duplicate() as Image
+	for y in range(1, im.get_height() - 2):
+		for x in im.get_width():
+			var pc := src.get_pixel(x, y)
+			if pc.a < 0.5 or src.get_pixel(x, y - 1).a < 0.5 or Px.hash3(x, y, sd) % every != 0:
+				continue
+			var key := pc.to_rgba32()
+			if not idx.has(key):
+				continue
+			var k: int = idx[key]
+			var k2 := clampi(k + (1 if y < ymid else -1), 0, ramp.size() - 1)
+			im.set_pixel(x, y, ramp[k2])
+			if src.get_pixel(x, y + 1).to_rgba32() == key and src.get_pixel(x, y + 2).a > 0.5:
+				im.set_pixel(x, y + 1, ramp[k2])
+
+## Goat leg: coat-toned above the knee / hock, dark below (ibex socks), a dark cloven hoof.
+static func _hl_hoof_leg(L: Image, x: int, top: int, bot: int, c: Array, far: bool, hind: bool) -> void:
+	var d := 0 if far else 1
+	var kn := top + ((bot - top) >> 1)
+	if hind:
+		Px.rect(L, x + 1, top, 2, kn - top, c[d + 1])
+		Px.rect(L, x + 1, top, 1, kn - top, c[d + 2])
+	else:
+		Px.rect(L, x, top, 2, kn - top, c[d + 1])
+		Px.rect(L, x, top, 1, kn - top, c[d + 2])
+	Px.rect(L, x, kn, 2, bot - kn, c[d])
+	Px.rect(L, x, kn, 1, bot - kn, c[d + 1])
+	Px.rect(L, x, bot, 2, 1, HIGH_HORN[0])
+	Px.put(L, x + 2, bot, HIGH_HORN[0] if far else HIGH_HORN[1])
+
+## One ridged scimitar horn: an arc about ctr (radius r) from the brow sweeping up and back; ridges on
+## the lit outer edge, a dark inner edge and tip. dk = 1 for the far horn (one tone darker).
+static func _hl_horn(L: Image, ctr: Vector2, r: float, hr: Array, dk: int) -> void:
+	var n := 30
+	for i in n + 1:
+		var t := i / float(n)
+		var a := deg_to_rad(lerpf(40.0, 166.0, t))
+		var p := ctr + Vector2(cos(a), -sin(a)) * r
+		var th := lerpf(1.6, 0.8, t)
+		Px.ellipse(L, p.x, p.y, th, th, hr[2 - dk])
+	var u := L.get_used_rect()
+	for y in range(u.position.y, u.end.y):
+		for x in range(u.position.x, u.end.x):
+			if L.get_pixel(x, y).a < 0.5:
+				continue
+			var d := Vector2(x + 0.5, y + 0.5) - ctr
+			var ang := rad_to_deg(atan2(-d.y, d.x))
+			var off := d.length() - r
+			var col: Color = hr[2 - dk]
+			if off > 0.35:
+				col = hr[3 - dk] if int(ang / 11.0) % 2 == 0 else hr[2 - dk]
+			elif off < -0.6:
+				col = hr[1 - dk]
+			if ang > 148.0:
+				col = hr[1 - dk]
+			L.set_pixel(x, y, col)
+
+## Goat facing right (44x34, origin (20, 31)): a shaggy taupe ibex with a dark dorsal stripe and a ragged
+## winter hem, dark socks, pale muzzle / throat bib / beard, and ridged scimitar horns swept back over
+## the neck. walk: 6 frames (GAIT_*); idle: head dips to chew, ear flick, tail flick, blink.
+static func _hl_goat(f: int, walk: bool) -> Image:
+	var c: Array = HIGH_GOAT
+	var pl: Array = HIGH_GOAT_PALE
+	var hr: Array = HIGH_HORN
+	var W := HL_GOAT_CELL.x
+	var H := HL_GOAT_CELL.y
+	var by: int = GAIT_BOB[f] if walk else 0
+	var hb: int = GAIT_HBOB[f] if walk else [0, 0, 1, 1, 0, 0][f]
+	var im := Px.img(W, H)
+	# short upturned tail (idle flicks it up)
+	var tl := Px.img(W, H)
+	var tf: int = 1 if (not walk and (f == 1 or f == 4)) else 0
+	Px.ellipse(tl, 8.5, 12.0 + by - tf, 2.0, 1.5, c[1])
+	Px.put(tl, 7, 11 + by - tf, c[2])
+	Px.put(tl, 9, 13 + by - tf, c[0])
+	# legs: far pair darker; gait pairs a = far hind + near fore, b = near hind + far fore
+	var far := Px.img(W, H)
+	var near := Px.img(W, H)
+	var lx := [12, 26, 14, 28]
+	for i in 4:
+		var pa := i == 0 or i == 3
+		var dx := 0
+		var lift := 0
+		if walk:
+			dx = GAIT_ADX[f] if pa else GAIT_BDX[f]
+			lift = GAIT_ALIFT[f] if pa else GAIT_BLIFT[f]
+		_hl_hoof_leg(far if i < 2 else near, lx[i] + dx, 19 + by, 31 - lift, c, i < 2, i % 2 == 0)
+	# body: haunch, barrel, deep chest as one form; dark dorsal stripe; ragged winter hem (V locks)
+	var b := Px.img(W, H)
+	Px.ellipse(b, 13.0, 16.5 + by, 5.2, 5.0, c[2])
+	Px.ellipse(b, 20.0, 17.0 + by, 8.5, 4.6, c[2])
+	Px.ellipse(b, 27.0, 16.0 + by, 5.0, 5.6, c[2])
+	Chars._shade_blob(b, 20.0, 12.5 + by, 13.5, 8.0, c, 1, 3, 0.4)
+	_hl_strands(b, c, 31, 16.0 + by, 6)
+	var src := b.duplicate() as Image
+	var ur := src.get_used_rect()
+	for x in range(ur.position.x, ur.end.x):
+		var top := -1
+		for y in range(ur.position.y, ur.end.y):
+			if src.get_pixel(x, y).a > 0.5:
+				top = y
+				break
+		if top < 0:
+			continue
+		var bot := top
+		while bot + 1 < H and src.get_pixel(x, bot + 1).a > 0.5:
+			bot += 1
+		if x >= 11 and x <= 28:
+			b.set_pixel(x, top, c[1])
+		if x >= 10 and x <= 30:
+			var n: int = 1 + Px.hash3(x >> 1, 5, 17) % 3 - (x & 1)
+			for k in n:
+				b.set_pixel(x, bot + 1 + k, c[0] if k == n - 1 else c[1])
+	# head and neck, held high; muzzle angled down
+	var h := Px.img(W, H)
+	var hy := 8.0 + by + hb
+	var iy := roundi(hy)
+	Px.poly(h, PackedVector2Array([Vector2(24.5, 16.0 + by), Vector2(28.0, hy + 1.0), Vector2(32.0, hy - 1.5),
+		Vector2(35.0, hy + 2.5), Vector2(31.5, 19.0 + by)]), c[2])
+	Px.ellipse(h, 33.8, hy, 3.0, 2.7, c[2])
+	Px.ellipse(h, 37.0, hy + 2.0, 2.5, 1.7, c[2])
+	Chars._shade_blob(h, 33.0, hy - 1.5, 7.0, 6.0, c, 1, 3, 0.45)
+	var hs := h.duplicate() as Image
+	for y in range(iy, mini(iy + 13, H)):
+		for x in range(26, 41):
+			if hs.get_pixel(x, y).a < 0.5:
+				continue
+			if x >= 38:
+				h.set_pixel(x, y, c[3] if y < iy + 3 else c[2])           # pale muzzle
+			elif y >= iy + 4 and hs.get_pixel(x + 1, y).a < 0.5:
+				h.set_pixel(x, y, pl[1])                                   # throat bib
+				if hs.get_pixel(x - 1, y).a > 0.5:
+					h.set_pixel(x - 1, y, pl[0])
+	# ear swept back (idle frame 2 flicks it up)
+	var fl := 1 if (not walk and f == 2) else 0
+	Px.poly(h, PackedVector2Array([Vector2(31.5, hy - 0.5), Vector2(27.5, hy + 0.5 - fl), Vector2(31.0, hy + 2.0)]), c[1])
+	Px.put(h, 29, iy - fl, c[3])
+	# eye (amber, blinks on idle frame 5), nostril, mouth (chews on idle frames 1 and 3), beard
+	var blink := not walk and f == 5
+	Px.put(h, 34, iy - 1, c[1] if blink else hr[3])
+	Px.put(h, 35, iy - 1, c[1] if blink else P.INK)
+	Px.put(h, 39, iy + 1, P.INK)
+	var chew := not walk and (f == 1 or f == 3)
+	Px.rect(h, 37 if not chew else 38, iy + 3, 2 if not chew else 1, 1, P.INK_SOFT)
+	var sway: int = (1 if chew else 0) + (1 if walk and f % 3 == 1 else 0)
+	for i in 3:
+		var ln: int = [3, 5, 3][i]
+		for k in ln:
+			var col: Color = [pl[2], pl[1], pl[0]][i]
+			if k == ln - 1:
+				col = pl[0] if i < 2 else c[1]
+			Px.put(h, 35 + i + (sway if k >= 2 else 0), iy + 3 + k, col)
+	# horns: far horn behind the head, near horn over it
+	var hf := Px.img(W, H)
+	var hn := Px.img(W, H)
+	_hl_horn(hf, Vector2(30.8, hy + 1.6), 6.3, hr, 1)
+	_hl_horn(hn, Vector2(29.6, hy + 2.4), 7.0, hr, 0)
+	Chars._layer_on(im, tl, c[0])
+	Chars._layer_on(im, far, c[0])
+	Chars._layer_on(im, b, c[0])
+	Chars._layer_on(im, near, c[0])
+	Chars._layer_on(im, hf, c[0])
+	Chars._layer_on(im, h, c[0])
+	Chars._layer_on(im, hn, c[0])
+	Chars._ink(im)
+	return im
 
 ## The highlands panel (id "highlands"). {} = skipped.
 static func _highlands_panel() -> Dictionary:
