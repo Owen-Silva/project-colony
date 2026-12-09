@@ -166,7 +166,10 @@ func scene_test_qol_zoom_into_map(t) -> void:
 	t.check(absf(dx) < 1.0 and absf(m.map_view.mcy - float(c[1]) / Defs.TILE_PX) < 1.0, "map not centred where the world was (%.1f, %.1f)" % [dx, m.map_view.mcy])
 	t.check(is_equal_approx(m.map_view.ppt, float(MapView.ZOOMS[-1])) and is_equal_approx(m.map_view.ppt, Defs.TILE_PX * m.ZOOM_MIN), "map does not open at the world's scale (ppt %.2f)" % m.map_view.ppt)
 	t.check(m.world_root.visible and m.map_view.modulate.a < 0.5, "the map should fade in over the world")
+	m._process(0.016)
+	t.check(m.world_root.visible, "a frame mid-slide hid the world under the fading map")
 	m._map_slide.custom_step(1.0)           # finish the slide
+	m._process(0.016)
 	t.check(not m.world_root.visible and m.map_view.modulate.a > 0.99, "after the slide the world should hide under the map")
 	t.check(is_equal_approx(m.map_view.ppt, float(MapView.ZOOMS[-2])) and not m.map_view.at_closest_zoom(), "the slide should ease one map step out (ppt %.2f)" % m.map_view.ppt)
 	# Wheel in on the map: one step back to its closest zoom, one more = back to the world.

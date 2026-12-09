@@ -412,6 +412,7 @@ const MAP_SLIDE_S := 0.25
 const MAP_OVERSCROLL_S := 0.2   # a zoom-out notch within this long of reaching the farthest zoom stops there (a fast
 								# scroll lands on 0.25x first; the next notch after a beat slides into the map)
 var _map_slide: Tween
+var _world_under_map := false   # the world keeps drawing under the map while it fades in / out
 var _zoom_floor_at := -1.0      # _now when the zoom reached ZOOM_MIN (-1 = not there)
 
 func zoom_out_to_map() -> void:
@@ -431,16 +432,25 @@ func zoom_in_from_map() -> void:
 	_set_zoom(ZOOM_MIN)
 	_slide_map(false)
 
+## Lane qol: stop a running slide and leave the map fully drawn (no world under it).
+func _end_map_slide() -> void:
+	if _map_slide != null and _map_slide.is_valid():
+		_map_slide.kill()
+	_world_under_map = false
+	map_view.modulate.a = 1.0
+
 func _slide_map(into: bool) -> void:
 	if _map_slide != null and _map_slide.is_valid():
 		_map_slide.kill()
 	world_root.visible = true                   # the world stays under the map while it fades
+	_world_under_map = true
 	map_view.modulate.a = 0.0 if into else 1.0
 	_map_slide = create_tween()
 	_map_slide.tween_property(map_view, "modulate:a", 1.0 if into else 0.0, MAP_SLIDE_S)
 	if into:
 		var nxt: int = MapView.ZOOMS.size() - 2
 		_map_slide.tween_callback(func() -> void:
+			_world_under_map = false
 			if map_view.visible:
 				world_root.visible = false
 				map_view.set_zoom_index(nxt)
@@ -448,6 +458,7 @@ func _slide_map(into: bool) -> void:
 		_map_slide.tween_property(map_view, "ppt", float(MapView.ZOOMS[nxt]), MAP_SLIDE_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	else:
 		_map_slide.tween_callback(func() -> void:
+			_world_under_map = false
 			if map_view.visible:
 				press_menu(menus.slot_of("map"))   # closes it the menu way
 			map_view.modulate.a = 1.0)
@@ -512,8 +523,9 @@ func _process(delta: float) -> void:
 		chunks.set_origin(snappedf(px, ChunkRenderer.CHUNK_PX), snappedf(py, ChunkRenderer.CHUNK_PX))
 	var local := Vector2(px - chunks.origin_x, py - chunks.origin_y)
 	camera.position = local
-	world_root.visible = not in_map and not title.visible
-	if not in_map and not title.visible:
+	var world_on: bool = (not in_map or _world_under_map) and not title.visible   # lane qol: drawn under a sliding map
+	world_root.visible = world_on
+	if world_on:
 		var vp := get_viewport().get_visible_rect().size / float(zoom)
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
@@ -529,7 +541,7 @@ func _process(delta: float) -> void:
 		colony_view.hero_pos = fcam.hero_local(render_px)
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
-	if not in_map and not title.visible:
+	if world_on:
 		var _p_sprites := Time.get_ticks_usec()
 		colony_view.update_sprites(delta)
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
@@ -537,7 +549,7 @@ func _process(delta: float) -> void:
 	_hold_place()
 	_update_gather()
 	_update_target()
-	if not in_map:
+	if world_on:
 		colony_view.queue_redraw()
 	else:
 		var pan := Vector2.ZERO
@@ -548,7 +560,7 @@ func _process(delta: float) -> void:
 		map_view.selected_id = selected_id
 		map_view.update_frame(delta)
 	var _p_night := Time.get_ticks_usec()
-	night.update_frame(sim, self, delta, not in_map and not title.visible)
+	night.update_frame(sim, self, delta, world_on)
 	prof["night"] = prof.get("night", 0) + Time.get_ticks_usec() - _p_night
 	var show_hud: bool = not title.visible and not hud_hidden
 	hud_colony.visible = show_hud
@@ -1277,6 +1289,7 @@ func toggle_map() -> void:
 		open_map()
 
 func open_map() -> void:
+	_end_map_slide()   # lane qol: a plain open (M / 3) is never half faded
 	map_view.open(sim, _ux / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	world_root.visible = false
 	_release_hands()
@@ -1286,6 +1299,8 @@ func close_map() -> void:
 		return
 	map_view.visible = false
 	map_view.ghost = []
+	_world_under_map = false   # lane qol
+	map_view.modulate.a = 1.0
 	world_root.visible = true
 	_map_pressing = false
 	_map_dragging = false
