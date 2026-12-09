@@ -23,10 +23,13 @@ static func _sim(on: bool):
 	Sim.citizens_new_worlds = false
 	return s
 
-static func _count(n: Node) -> int:
+## Nodes under n, skipping `skip`'s subtree (the Overview's Buildings grid is rebuilt on every refresh, as before).
+static func _count(n: Node, skip: Node = null) -> int:
+	if n == skip:
+		return 0
 	var k := 1
 	for ch in n.get_children():
-		k += _count(ch)
+		k += _count(ch, skip)
 	return k
 
 ## 12 logs (2 public), 5 stone (all families'), 7 food (all public).
@@ -53,9 +56,10 @@ func scene_test_pub_priv_overview_off_unchanged(t) -> void:
 	t.check(s.colony.cit == null, "off: no citizens")
 	s.colony.stock[R.LOGS] = 12
 	var ov = Overview.new()
-	var n0 := _count(ov)
+	var n0 := _count(ov, ov._bld_grid)
 	ov.refresh(s)
-	t.check(_count(ov) == n0, "off: refresh adds no nodes (%d -> %d)" % [n0, _count(ov)])
+	var n1 := _count(ov, ov._bld_grid)
+	t.check(n1 == n0, "off: refresh adds no nodes outside the Buildings grid (%d -> %d)" % [n0, n1])
 	t.check(ov.cit_key == null and ov.fam_cells.is_empty(), "off: no key or family cells made")
 	t.check(ov.find_child("CitKey", true, false) == null, "off: no CitKey node")
 	t.check((ov._stock[R.LOGS] as Label).text == "12", "off: the count is the stock: %s" % (ov._stock[R.LOGS] as Label).text)
