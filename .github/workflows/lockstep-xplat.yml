@@ -1,6 +1,7 @@
-# Lane lockstep-xplat: replays the committed command stream (tools/fixtures/lockstep_xplat.json) on Linux x86_64,
+# Lane lockstep-xplat: replays the committed command streams (tools/fixtures/lockstep_xplat.json: seed 11 balance
+# player; tools/fixtures/lockstep_xplat_town.json: the sandbox town, pop >= 40, two lockstep bots) on Linux x86_64,
 # Windows x86_64 and macOS ARM64 (tools/cloud_lockstep_xplat.sh, 2 runs each) and compares every checkpoint hash
-# across the three. Runs ONLY on a push to a ci/lockstep-xplat* branch (never main, never tags, never a PR):
+# across the three, fixture by fixture. Runs ONLY on a push to a ci/lockstep-xplat* branch (never main, never tags, never a PR):
 #   git push origin HEAD:ci/lockstep-xplat
 # Judge: the compare job's "XPLAT CROSS-OS" line; per-OS logs are the xplat-<os> artifacts.
 name: lockstep-xplat
@@ -61,24 +62,29 @@ jobs:
         shell: bash
         run: |
           ls logs
-          ref=""
           bad=0
-          n=0
-          for d in logs/xplat-*; do
-            f=$(ls "$d"/*_run1.log 2>/dev/null | head -1)
-            [ -n "$f" ] || { echo "missing run1 log in $d"; bad=1; continue; }
-            grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$f" | tr -d '\r' | sed 's/ ms=.*//' > "$d.ticks"   # Windows logs are CRLF
-            echo "$d: $(grep -c '^XPLAT tick=' "$d.ticks") checkpoints (hash + parts lines compared), $(tail -1 "$d.ticks")"
-            n=$((n + 1))
-            if [ -z "$ref" ]; then ref="$d.ticks"; continue; fi
-            if ! cmp -s "$ref" "$d.ticks"; then
-              bad=1
-              first=$(diff "$ref" "$d.ticks" | grep '^>' | head -1 || true)
-              echo "DIVERGES from $ref: first differing line: $first"
-              t=$(echo "$first" | sed -nE 's/^> XPLAT (parts )?tick=([0-9]+) .*/\2/p' | head -1)
-              rf=$(ls "${ref%.ticks}"/*_run1.log | head -1)
-              of=$(ls "$d"/*_run1.log | head -1)
-              python3 - "$rf" "$of" "$t" <<'PY'
+          mkdir -p cmp
+          # fixture names from the run1 logs: <os>_<fixture>_run1.log
+          tags=$(ls logs/xplat-*/*_run1.log | xargs -n1 basename | sed -E 's/^(linux|windows|macos)_//; s/_run1\.log$//' | sort -u)
+          nt=0
+          for tag in $tags; do
+            nt=$((nt + 1))
+            ref=""
+            n=0
+            tb=0
+            for d in logs/xplat-*; do
+              f=$(ls "$d"/*_"$tag"_run1.log 2>/dev/null | head -1)
+              [ -n "$f" ] || { echo "[$tag] missing run1 log in $d"; tb=1; continue; }
+              grep "^XPLAT tick=\|^XPLAT parts\|^XPLAT end" "$f" | tr -d '\r' | sed 's/ ms=.*//' > "cmp/${d#logs/}.$tag.ticks"   # Windows logs are CRLF
+              echo "[$tag] $d: $(grep -c '^XPLAT tick=' "cmp/${d#logs/}.$tag.ticks") checkpoints (hash + parts lines compared), $(tail -1 "cmp/${d#logs/}.$tag.ticks")"
+              n=$((n + 1))
+              if [ -z "$ref" ]; then ref="cmp/${d#logs/}.$tag.ticks"; rf="$f"; continue; fi
+              if ! cmp -s "$ref" "cmp/${d#logs/}.$tag.ticks"; then
+                tb=1
+                first=$(diff "$ref" "cmp/${d#logs/}.$tag.ticks" | grep '^>' | head -1 || true)
+                echo "[$tag] $d DIVERGES from $ref: first differing line: $first"
+                t=$(echo "$first" | sed -nE 's/^> XPLAT (parts )?tick=([0-9]+) .*/\2/p' | head -1)
+                python3 - "$rf" "$f" "$t" <<'PY'
           import sys
           def parts(p, t):
               for line in open(p):
@@ -88,6 +94,8 @@ jobs:
           a, b = parts(sys.argv[1], sys.argv[3]), parts(sys.argv[2], sys.argv[3])
           print("parts differing at tick %s: %s" % (sys.argv[3], [k for k in a if a.get(k) != b.get(k)]))
           PY
-            fi
+              fi
+            done
+            if [ "$tb" = "0" ] && [ "$n" = "3" ]; then echo "XPLAT CROSS-OS [$tag] equal on $n OSes"; else echo "XPLAT CROSS-OS [$tag] NOT equal (n=$n)"; bad=1; fi
           done
-          if [ "$bad" = "0" ] && [ "$n" = "3" ]; then echo "XPLAT CROSS-OS equal on $n OSes"; else echo "XPLAT CROSS-OS NOT equal (n=$n)"; exit 1; fi
+          if [ "$bad" = "0" ] && [ "$nt" -ge 1 ]; then echo "XPLAT CROSS-OS equal on 3 OSes ($nt fixtures: $(echo $tags))"; else echo "XPLAT CROSS-OS NOT equal ($nt fixtures)"; exit 1; fi
