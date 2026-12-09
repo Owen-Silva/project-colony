@@ -136,7 +136,7 @@ static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
 		return _food_need(food)
 	var tier: int = int(DC.GOOD_TIER[r]) if r < DC.GOOD_TIER.size() else -1
 	if tier == DC.Tier.FOOD:
-		return "short of food" if food < 50 else ("food %d%% covered" % food if food < 100 else "spare food to sell")
+		return "short of food" if food < 50 else ("food %d%% covered" % food if food < 100 else "food to sell")
 	var open := _open_plan(reasons, i)
 	if open != "" and tier == DC.Tier.SHELTER:
 		return "%s for their %s" % [Defs.RES_NAMES[r], _kind_name(open)]
@@ -144,7 +144,7 @@ static func _good_need(r: int, food: int, reasons: Array, i: int) -> String:
 		return "wants tools"
 	if tier == DC.Tier.COMFORT:
 		return "wants comfort"
-	return "spare %s to sell" % Defs.RES_NAMES[r]
+	return "%s to sell" % Defs.RES_NAMES[r]
 
 ## The kind of the family's project still open at reason i ("" if none): its newest "plans a K" with no later
 ## "finished its K" / "drops its K plan" up to i.
