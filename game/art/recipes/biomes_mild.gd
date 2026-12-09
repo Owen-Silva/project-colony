@@ -1019,15 +1019,109 @@ static func _hex(s: String) -> Array:
 # Helpers and consts here start with _vo_ / VO_ so the three regions never collide.
 # ==================================================================================================
 
+const VO_BLACKSAND := [Color("#15131b"), Color("#211e29"), Color("#302b39"), Color("#463f4f"), Color("#8a8295")]
+const VO_SPRING := [Color("#10262e"), Color("#163d45"), Color("#1f5a5c"), Color("#2f7f76"), Color("#6fb8a4")]
+const VO_SHRUB := [Color("#2e3530"), Color("#46514a"), Color("#66726a"), Color("#8f9a8e"), Color("#c2c8b6")]
+const VO_OHIA := [Color("#1e2e2a"), Color("#2c4436"), Color("#3f5e40"), Color("#5e7e4e"), Color("#8ea468")]
+const VO_TORT := [Color("#2a2026"), Color("#46363a"), Color("#665250"), Color("#8c7468")]
+const VO_IRON := [Color("#4a1e1a"), Color("#7e3422"), Color("#b45a2e"), Color("#e08a48")]
+const VO_COAL := [Color("#121116"), Color("#1e1d26"), Color("#2e2d3c"), Color("#4a4860"), Color("#8e8cac")]
+
 ## Production volcanic art added on top of the locked sample (seed offsets 300-399).
-static func _build_volcanic(_s, _seed: int) -> void:
-	pass
+static func _build_volcanic(s, seed: int) -> void:
+	s.add_ground("volcanic_blacksand", _vo_blacksand(seed + 300))
+	s.add_ground("volcanic_spring", _vo_spring(seed + 301))
 
+## Variant 0 of every channel is the sample's own colours, so pal 0 = the approved look.
+## Lava stays fixed: P.FIRE and CRUST paint the lava ground, vents, cracks, fire-lilies, salamander
+## spots, ohia blossoms and embers (and the glow rings around them); recolouring them would stop lava
+## reading as lava. Charcoal, sulfur, obsidian, the animals' hides and the ores are fixed too: they are
+## materials, not the land's mood.
 static func _volcanic_ramps() -> Dictionary:
-	return {}
+	return {
+		"fixed": [P.FIRE, CRUST, CHAR, SULFUR, OBSIDIAN, SALAMANDER, P.WHEAT, VO_TORT, VO_IRON, VO_COAL],
+		"foliage": [
+			{"name": "ohia green", "LEAF": P.LEAF, "SHRUB": VO_SHRUB, "OHIA": VO_OHIA},
+			{"name": "rust scrub", "LEAF": _hex("2a1c22 4a2a26 6e3e2a 985a34 c88a48"),
+				"SHRUB": _hex("3a302c 574840 7a6656 a08a72 cab69a"),
+				"OHIA": _hex("2c1e20 48302a 684634 8a6040 b48a58")},
+			{"name": "silver frost", "LEAF": _hex("1c2a3a 28404e 3a5c66 5a8282 94b8a8"),
+				"SHRUB": _hex("2c3238 444e56 66727a 909ca2 c6ced0"),
+				"OHIA": _hex("1c2830 283c44 3a5656 587670 8aa896")},
+			{"name": "sulfur green", "LEAF": _hex("26301a 3c4a1e 5a6a22 84902c bcc046"),
+				"SHRUB": _hex("3a3a28 565638 78784a a2a062 cecc8a"),
+				"OHIA": _hex("262c1a 3a4422 56622c 7a843a a8ae52")},
+		],
+		"ground": [
+			{"name": "basalt black", "BASALT": BASALT, "ASH": ASH, "SCORCH": SCORCH, "BLACKSAND": VO_BLACKSAND},
+			{"name": "red cinder", "BASALT": _hex("24141a 3a1f24 552c2e 74403a 9a5e4e"),
+				"ASH": _hex("5a4440 7a5e56 9c7e70 bea08a dcc4a8"),
+				"SCORCH": _hex("301a1a 4e2622 70382a 94523a"),
+				"BLACKSAND": _hex("1e1216 2c1a1e 3e2428 583434 9a6a5e")},
+			{"name": "pale tuff", "BASALT": _hex("2e2a2c 464040 625a56 847a70 aaa090"),
+				"ASH": _hex("6e6a60 8e897c aea896 ccc6b0 e8e2cc"),
+				"SCORCH": _hex("3a2c24 56402e 74583a 967448"),
+				"BLACKSAND": _hex("262426 363234 4a4546 625c5a a8a090")},
+			{"name": "olivine", "BASALT": _hex("141c1a 1e2e28 2e4436 445e46 667e58"),
+				"ASH": _hex("3e4a40 5a6a58 7c8a72 a2aa90 c8ccae"),
+				"SCORCH": _hex("1e2418 343a20 50542a 6e6e34"),
+				"BLACKSAND": _hex("0f1612 18241c 26362a 3a4c3a 78a06a")},
+		],
+		"water": [
+			{"name": "hot spring", "SPRING": VO_SPRING},
+			{"name": "milky blue", "SPRING": _hex("1d3a52 2a5b7a 4a86a0 7fb4c4 c8e6e8")},
+			{"name": "acid green", "SPRING": _hex("1c2a14 2c4418 4a6a1e 74962c b4cc5a")},
+			{"name": "rust pool", "SPRING": _hex("2a1414 4a2218 74381e a2582a d89048")},
+		],
+	}
 
+## Contract grounds(VOLCANIC): kind -> look row (see grounds()). Volcanic land is hotspot discs, so
+## every kind but water can fall inside one; K_SPARE is the lava itself.
 static func _volcanic_grounds() -> Dictionary:
-	return {}
+	return {
+		K_OPEN: ["volcanic_ash", 3.0, 5.0, 4.0, ASH[0]],
+		K_FOREST: ["volcanic_scorch", 4.0, 3.0, 3.0, SCORCH[0]],
+		K_ROCK: ["volcanic_basalt", 2.0, 3.0, 2.0, BASALT[0]],
+		K_SHORE: ["volcanic_blacksand", 2.0, 3.0, 2.0, VO_BLACKSAND[0]],
+		K_WATER: ["volcanic_spring", 0.0, 0.0, 0.0, VO_SPRING[0]],
+		K_HIGH: ["volcanic_crag", 9.0, 4.0, 2.0, P.INK],
+		K_SPARE: ["volcanic_lava", 0.0, 0.0, 0.0, CRUST[0]],
+	}
+
+## Black sand beach: volcanic grit in low ripples, glassy glints and the odd pale pumice pebble.
+static func _vo_blacksand(seed: int) -> Image:
+	var k := VO_BLACKSAND
+	var im := Terrain._base(seed, [k[1], k[2], k[2], k[3]], [0.24, 0.52, 0.8], 9.0)
+	Terrain._scatter(im, seed + 1, 8, 0.85, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 4 + h % 3
+		for i in n:
+			var oy := -1 if i > 0 and i < n - 1 else 0
+			Terrain._wput(m, x + i, y + oy, k[3])
+			Terrain._wput(m, x + i, y + oy + 1, k[0]))
+	Terrain._scatter(im, seed + 2, 5, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, k[4] if h % 3 == 0 else k[3]))
+	Terrain._scatter(im, seed + 3, 13, 0.5, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, ASH[3]); Terrain._wput(m, x + 1, y, ASH[2])
+		Terrain._wput(m, x, y + 1, k[0]); Terrain._wput(m, x + 1, y + 1, k[0] if h % 2 else k[1]))
+	return im
+
+## Hot spring: deep teal water with a pale sheen, rising bubbles and sulfur scum.
+static func _vo_spring(seed: int) -> Image:
+	var w := VO_SPRING
+	var im := Terrain._base(seed, [w[1], w[2], w[2], w[3]], [0.28, 0.56, 0.86], 14.0)
+	Terrain._scatter(im, seed + 1, 9, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
+		var n := 3 + h % 4
+		for i in n:
+			Terrain._wput(m, x + i, y, w[4] if i == n - 1 else w[3])
+			Terrain._wput(m, x + i + 1, y + 1, w[1]))
+	Terrain._scatter(im, seed + 2, 11, 0.6, func(m: Image, x: int, y: int, _h: int) -> void:
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3])
+		Terrain._wput(m, x, y + 1, w[3]); Terrain._wput(m, x + 1, y + 1, w[1]))
+	Terrain._scatter(im, seed + 3, 16, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, SULFUR[2])
+		if h % 2 == 0:
+			Terrain._wput(m, x + 1, y, SULFUR[1]))
+	return im
 
 # ---------------------------------------------------------------------------------- end of VOLCANIC
 
