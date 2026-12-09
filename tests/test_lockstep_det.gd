@@ -119,6 +119,7 @@ func test_lockstep_two_runs_same_state(t) -> void:
 			ok = false
 			t.check(false, "state_hash differs at tick %d" % a.tick)
 			break
+	print("LOCKSTEP two runs: %d ticks, day %d, pop %d, end state_hash %d" % [TICKS, a.day, a.colony.population(), a.state_hash()])
 	t.check(ok and _full(a) == _full(b), "two runs of one seed: same full saved state after %d ticks" % TICKS)
 
 func test_lockstep_view_disturbance_changes_nothing(t) -> void:
