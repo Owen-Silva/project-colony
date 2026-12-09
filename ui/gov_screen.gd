@@ -259,6 +259,9 @@ func refresh() -> void:
 		return
 	_put(info, "Day %d   %d people in %d families   Approval %d" % [int(s.day), UiApi.people(s),
 		UiApi.family_ids(s).size(), UiApi.approval(s)])
+	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim on every tab
+		var cr := UiApi.crew(s)
+		_set_status(crew_line(int(cr.slots), int(cr.hired), int(cr.pay)))
 	match current:
 		"laws": _refresh_laws(s)
 		"crew": _refresh_crew(s)
@@ -312,12 +315,12 @@ func _build_laws(pg: VBoxContainer) -> void:
 		law_effects[law] = ef
 	var lv := EUI.hbox(pg, 3)
 	EUI.cell(lv, "Levy", NAME_W)
-	var minus := EUI.button(lv, "-5 %")
+	var minus := EUI.button(lv, "-5%")
 	minus.name = "LevyDown"
 	minus.pressed.connect(func(): _step_levy(-LEVY_STEP))
 	levy_label = EUI.cell(lv, "", 34, true)
 	levy_label.name = "LevyValue"
-	var plus := EUI.button(lv, "+5 %")
+	var plus := EUI.button(lv, "+5%")
 	plus.name = "LevyUp"
 	plus.pressed.connect(func(): _step_levy(LEVY_STEP))
 	levy_note = EUI.note(lv, "")
@@ -357,7 +360,7 @@ func _refresh_laws(s) -> void:
 		(preset_buttons[String(p[0])] as Button).set_pressed_no_signal(on)
 	var levy: int = int(laws.get("levy", 0))
 	_put(levy_label, EUI.pct(levy))
-	_put(levy_note, "of every family deposit goes public" + ("; over 30 % lowers approval" if levy > DC.LEVY_UNPOPULAR
+	_put(levy_note, "of every family deposit goes public" + ("; over 30% lowers approval" if levy > DC.LEVY_UNPOPULAR
 		else ""))
 
 ## What a law's current value does, in one plain line ("" = unknown value). Numbers come from the sim's tables
@@ -373,7 +376,7 @@ static func law_effect(law: String, v) -> String:
 			var i: int = DC.WORK_DAYS.find(vs)
 			if i < 0:
 				return ""
-			var t := "%s: %d %% work output" % [law_label(law, vs), int(DC.WORK_DAY_PCT[i])]
+			var t := "%s: %d%% work output" % [law_label(law, vs), int(DC.WORK_DAY_PCT[i])]
 			if vs == "long":
 				t += ", families like it less (approval -10)"
 			elif vs == "short":
@@ -383,14 +386,14 @@ static func law_effect(law: String, v) -> String:
 			if vs == "home":
 				return "Home at dusk: everyone stops work and shelters at nightfall"
 			if vs == "fires":
-				return "By the fires: workers near a campfire keep working at night; out of the light they get cold"
+				return "By the fires: workplaces near a campfire keep working at night; out of the light it is cold"
 	return ""
 
 ## The longer hover text under a law's effect line.
 static func law_effect_tip(law: String, v) -> String:
 	match law:
 		"work_day":
-			return "Short 85 %, Normal 100 %, Long 115 % of the usual work output. Long days lower approval, short days raise it."
+			return "Short 85%, Normal 100%, Long 115% of the usual work output. Long days lower approval, short days raise it."
 		"night_work":
 			if str(v) == "fires":
 				return ("A worker whose workplace is in a campfire's warmth keeps working through the night (never in a storm).\n"
@@ -518,8 +521,6 @@ func _refresh_crew(s) -> void:
 	_put(crew_slots_label, str(slots))
 	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
 	_put(crew_status, "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"])
-	if status_label.text.begins_with(CREW_LINE_HEAD):     # the crew status line follows the sim, never the old order
-		_set_status(crew_line(slots, hired, pay))
 	var food := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		food += s.colony.cit.public_stock(r)
@@ -791,7 +792,7 @@ func _refresh_priorities(s) -> void:
 			var h := EUI.hbox(sites_box, 4)
 			EUI.cell(h, _kind_name(String(d.kind)), 120)
 			var b: int = maxi(1, int(d.build))
-			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d %% built" % (int(d.progress) / b), 70, true)
+			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d%% built" % (int(d.progress) / b), 70, true)
 	var bl := UiApi.public_buildings(s)
 	var unlocked: bool = s.colony.tech.rule_unlocked("work_orders")
 	sig = str(bl) + str(unlocked)
@@ -944,12 +945,12 @@ func _build_bounties(pg: VBoxContainer) -> void:
 static func pay_text(res: int, reward: int) -> String:
 	return "%d meal%s per %d %s" % [reward, "" if reward == 1 else "s", BOUNTY_UNITS_STEP, _res_name(res)]
 
-## Who is gathering for a bounty: takers may be a count or a list of families.
+## Who is gathering for a bounty: takers is the number of colonists on it (citizens.bounty_takers), or a list of them.
 static func takers_text(takers) -> String:
 	var n: int = (takers as Array).size() if takers is Array else (takers.size() if takers is PackedInt32Array else int(takers))
 	if n <= 0:
 		return "nobody on it yet"
-	return "%d famil%s on it" % [n, "y" if n == 1 else "ies"]
+	return "%d %s on it" % [n, "person" if n == 1 else "people"]
 
 static func _res_name(res: int) -> String:
 	return String(Defs.RES_NAMES[res]) if res >= 0 and res < Defs.RES_NAMES.size() else "?"

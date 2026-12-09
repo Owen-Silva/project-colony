@@ -62,9 +62,9 @@ func test_crew_hint_text(t) -> void:
 	t.check(GovScreen.crew_hint_text(3, 3, 1, 15, 40) == "", "crew hired and paid: no hint")
 
 func test_law_effect_text(t) -> void:
-	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85 % work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))
-	t.check(GovScreen.law_effect("work_day", "normal") == "Normal: 100 % work output", GovScreen.law_effect("work_day", "normal"))
-	t.check(GovScreen.law_effect("work_day", "long") == "Long: 115 % work output, families like it less (approval -10)", GovScreen.law_effect("work_day", "long"))
+	t.check(GovScreen.law_effect("work_day", "short") == "Short: 85% work output, families like it more (approval +5)", GovScreen.law_effect("work_day", "short"))
+	t.check(GovScreen.law_effect("work_day", "normal") == "Normal: 100% work output", GovScreen.law_effect("work_day", "normal"))
+	t.check(GovScreen.law_effect("work_day", "long") == "Long: 115% work output, families like it less (approval -10)", GovScreen.law_effect("work_day", "long"))
 	t.check(GovScreen.law_effect("night_work", "home").begins_with("Home at dusk"), "home at dusk line")
 	t.check(GovScreen.law_effect("night_work", "fires").contains("campfire") and GovScreen.law_effect_tip("night_work", "fires").contains("Hard"), "by the fires line + tip")
 	t.check(GovScreen.law_effect("shelter_grant", "0") == "Off: no help with shelters", GovScreen.law_effect("shelter_grant", "0"))
@@ -75,7 +75,7 @@ func test_law_effect_text(t) -> void:
 		"Granted: build it within 1 day" and GovScreen.granted_text(5, 7, 2) == "Granted: build it today", "granted days left")
 	t.check(GovScreen.pay_text(Defs.Res.LOGS, 3) == "3 meals per 10 logs" and GovScreen.pay_text(Defs.Res.FOOD, 1) == "1 meal per 10 food",
 		GovScreen.pay_text(Defs.Res.LOGS, 3))
-	t.check(GovScreen.takers_text(0) == "nobody on it yet" and GovScreen.takers_text([4]) == "1 family on it" and GovScreen.takers_text(2) == "2 families on it",
+	t.check(GovScreen.takers_text(0) == "nobody on it yet" and GovScreen.takers_text([4]) == "1 person on it" and GovScreen.takers_text(2) == "2 people on it",
 		"takers text")
 
 func test_crew_line(t) -> void:
@@ -142,6 +142,11 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	var cr4 := UiApi.crew(m.sim)
 	t.check(g.status_label.text == GovScreen.crew_line(4, int(cr4.hired), int(cr4.pay)) and g.status_label.text.contains("4 places"),
 		"status line follows cit_crew: '%s'" % g.status_label.text)
+	g.show_tab("laws")                         # the crew line follows the sim on every tab, never a stale order
+	m.sim.colony.cit.gov.crew_slots = 5
+	g.refresh()
+	t.check(g.status_label.text.contains("5 places"), "crew status line live on the Laws tab: '%s'" % g.status_label.text)
+	g.show_tab("crew")
 	_press(g.root, "CrewFireAll")
 	_steps(m, 2)
 	t.check(int(UiApi.crew(m.sim).slots) == 0, "fire all")

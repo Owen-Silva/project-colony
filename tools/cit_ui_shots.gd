@@ -247,6 +247,7 @@ func _process(d: float) -> bool:
 		print("CITUI bounties: %s | post disabled %s | '%s'" % [str(UiApi.bounty_rows(s)), _gov().bounty_post.disabled,
 			_gov().bounty_why.text])
 		_shot("18_gov_bounties")
+		s.paused = false
 		_gov().close()
 		print("CITUI SHOTS errors: %d" % _errs.count)
 		return true
@@ -282,6 +283,7 @@ func _gov_laws_setup() -> void:
 	for hid in asked:
 		if String(c.hh.petition[hid]) == "":
 			c.hh.petition[hid] = "a depot for their goods"
+	s.paused = true      # hold the three shots still: this world has a depot, so the next review would close the seeded petitions
 
 var _win := 0
 var _opened := false
