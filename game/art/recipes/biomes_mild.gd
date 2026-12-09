@@ -1052,6 +1052,29 @@ static func _build_volcanic(s, seed: int) -> void:
 		s.add("bio/volcanic/wheat/%d" % st, w, Vector2i(16, w.get_height() - 1))
 		s.add("bio/volcanic/iron/%d" % st, _vo_ore(st, seed + 310, false), Vector2i(16, 16))
 		s.add("bio/volcanic/coal/%d" % st, _vo_ore(st, seed + 311, true), Vector2i(16, 16))
+	# creatures: lava-field tortoise (grazer) and fire salamander (the sample's 4-frame crawl stays as is),
+	# idle 5 fps and walk 10 fps, 6 frames each
+	var tw: Array[Image] = []
+	var ti: Array[Image] = []
+	var sw: Array[Image] = []
+	var si: Array[Image] = []
+	for f in 6:
+		tw.append(_vo_tortoise(f, true))
+		ti.append(_vo_tortoise(f, false))
+		sw.append(_vo_salamander(f, true))
+		si.append(_vo_salamander(f, false))
+	s.add_anim("bio/volcanic/tortoise/walk", tw, 10.0, true, Vector2i(22, 27))
+	s.add_anim("bio/volcanic/tortoise/idle", ti, 5.0, true, Vector2i(22, 27))
+	s.add_anim("bio/volcanic/salamander/walk", sw, 10.0, true, Vector2i(20, 24))
+	s.add_anim("bio/volcanic/salamander/idle", si, 5.0, true, Vector2i(20, 24))
+	for a in ["walk", "idle"]:
+		_shadow(s, "bio/volcanic/tortoise/%s" % a, 14.0, 4.0, -1.0, 0.0)
+		_shadow(s, "bio/volcanic/salamander/%s" % a, 13.0, 3.5, 1.0, 0.0)
+	# ambient FX: ash drifting down with the odd ember rising, a seamless 64 px tile
+	var ash: Array[Image] = []
+	for f in 12:
+		ash.append(_vo_ashfall(f, seed + 320))
+	s.add_anim("bio/volcanic/ashfall", ash, 6.0, true, Vector2i(0, 0))
 
 ## Variant 0 of every channel is the sample's own colours, so pal 0 = the approved look.
 ## Lava stays fixed: P.FIRE and CRUST paint the lava ground, vents, cracks, fire-lilies, salamander
@@ -1332,6 +1355,203 @@ static func _vo_ore(st: int, sd: int, coal: bool) -> Image:
 		Chars._layer_on(c, L, ramp[0])
 	Chars._ink(c)
 	return c
+
+## Lava-field tortoise, 44x30, facing right, feet on y 27: a high basalt-dark dome shell (scute seams
+## with lit lips, ash dust on top) on elephantine grey-brown legs. Walk: diagonal leg pairs with a
+## slow bob. Idle: grazes (head dips, chews a green sprig, blinks).
+static func _vo_tortoise(f: int, walk: bool) -> Image:
+	var im := Px.img(44, 30)
+	var T := VO_TORT
+	var gy := 27
+	var bob: int = [0, -1, 0, 0, -1, 0][f] if walk else 0
+	var adx: int = [2, 1, -1, -2, -1, 1][f] if walk else 0
+	var alift: int = [0, 0, 0, 0, 1, 1][f] if walk else 0
+	var bdx: int = [-2, -1, 1, 2, 1, -1][f] if walk else 0
+	var blift: int = [0, 1, 1, 0, 0, 0][f] if walk else 0
+	var hdip: int = [0, 0, -1, 0, 0, -1][f] if walk else [0, 1, 2, 2, 1, 0][f]
+	var top := gy - 6 + bob
+	# legs [x, near, pair a]: pair a = near front + far back, pair b = far front + near back
+	var legs := [[13, false, true], [27, false, false], [9, true, false], [29, true, true]]
+	var L := Px.img(44, 30)
+	for near in [false, true]:
+		L = Px.img(44, 30)
+		for lg: Array in legs:
+			if lg[1] != near:
+				continue
+			var lx: int = int(lg[0]) + (adx if lg[2] else bdx)
+			var lift: int = alift if lg[2] else blift
+			var h := gy - lift - top
+			if near:
+				Px.rect(L, lx, top, 5, h, T[1])
+				Px.rect(L, lx, top, 1, h - 1, T[2])
+				Px.rect(L, lx - 1, gy - lift, 7, 1, T[1])
+				Px.put(L, lx + 1, gy - lift, T[2])
+				Px.put(L, lx + 3, gy - lift, T[3])
+				Px.put(L, lx + 5, gy - lift, T[3])
+				Px.put(L, lx + 3, top + 2, T[0])
+				Px.put(L, lx + 2, top + 4, T[0])
+			else:
+				Px.rect(L, lx, top, 4, h, T[0])
+				Px.rect(L, lx, top + 1, 1, h - 2, T[1])
+				Px.rect(L, lx - 1, gy - lift, 6, 1, T[0])
+				Px.put(L, lx + 3, gy - lift, T[1])
+		if not near:
+			# stubby tail behind the shell
+			Px.rect(L, 5, gy - 8 + bob, 3, 2, T[1])
+			Px.put(L, 4, gy - 7 + bob, T[0])
+		Chars._layer_on(im, L)
+	# neck + head, shaded as one form; tucked under the shell's front rim
+	L = Px.img(44, 30)
+	var hy := gy - 11 + bob + hdip
+	Px.poly(L, PackedVector2Array([Vector2(29, gy - 12 + bob), Vector2(35, hy - 2), Vector2(36, hy + 3),
+		Vector2(30, gy - 5 + bob)]), T[1])
+	Px.ellipse(L, 37.5, hy + 0.5, 4.2, 3.2, T[1])
+	Chars._shade_blob(L, 35.5, hy - 1.0, 9.0, 6.0, T, 0, 3, 0.3)
+	Px.tint(L, 32, gy - 9 + bob + hdip / 2, T[0])
+	Px.tint(L, 33, gy - 8 + bob + hdip / 2, T[0])
+	Px.tint(L, 31, gy - 7 + bob, T[0])
+	var chew := not walk and (f == 2 or f == 3)
+	for x in range(38, 42):
+		Px.tint(L, x, hy + 2 + (1 if chew and f == 3 and x > 39 else 0), T[0])
+	if not walk and f == 4:
+		Px.tint(L, 38, hy - 1, T[0]); Px.tint(L, 39, hy - 1, T[0])
+	else:
+		Px.tint(L, 38, hy - 1, P.INK); Px.tint(L, 39, hy - 1, P.INK); Px.tint(L, 39, hy - 2, T[3])
+	if chew:
+		Px.put(L, 42, hy + 2, P.LEAF[3]); Px.put(L, 43, hy + 3, P.LEAF[2]); Px.put(L, 42, hy + 3, P.LEAF[2])
+	Chars._layer_on(im, L)
+	# the dome shell: shaded basalt, scute seams with lit lips, a marginal band, ash dust on top
+	L = Px.img(44, 30)
+	var scx := 20.0
+	var scy := gy - 9.0 + bob
+	var rim := gy - 5 + bob
+	Px.ellipse(L, scx, scy, 13.5, 10.0, BASALT[2])
+	for y in range(rim + 1, 30):
+		for x in 44:
+			L.set_pixel(x, y, CLEAR)
+	Chars._shade_blob(L, scx - 1.0, scy - 1.0, 14.0, 10.0, BASALT, 1, 4, 0.3)
+	for y in range(0, rim - 1):
+		for x in 44:
+			if L.get_pixel(x, y).a < 0.5:
+				continue
+			var ux := (x + 0.5 - scx) / 8.5
+			var uy := (y + 0.5 - scy + 1.0) / 6.0
+			var e := ux * ux + uy * uy
+			var seam := y < scy and absf(e - 1.0) < 0.17
+			if e < 1.0 and (x == int(scx) - 4 or x == int(scx) + 4):
+				seam = true
+			if e > 1.0:
+				for sx in [-9.0, 0.0, 9.0]:
+					var lean: float = sx * 0.12 * (y - (scy - 3.0))
+					if absf(x + 0.5 - (scx + sx + lean)) < 0.6:
+						seam = true
+			if seam:
+				L.set_pixel(x, y, BASALT[0])
+	for x in 44:
+		if L.get_pixel(x, rim).a > 0.5:
+			L.set_pixel(x, rim, BASALT[0] if x % 4 == 1 else BASALT[1])
+		if L.get_pixel(x, rim - 1).a > 0.5:
+			L.set_pixel(x, rim - 1, BASALT[0] if x % 4 == 1 else BASALT[2])
+		if L.get_pixel(x, rim - 2).a > 0.5:
+			L.set_pixel(x, rim - 2, BASALT[0])
+	_vo_lips(L, BASALT)
+	_dust(L, 7, rim - 6)
+	Chars._layer_on(im, L)
+	Chars._ink(im)
+	return im
+
+## Lit lips: a pixel just below or right of a seam (ramp[0]) steps one tone brighter.
+static func _vo_lips(L: Image, ramp: Array) -> void:
+	var src := L.duplicate() as Image
+	for y in range(1, L.get_height()):
+		for x in range(1, L.get_width()):
+			var p := src.get_pixel(x, y)
+			if p.a < 0.5 or p.is_equal_approx(ramp[0]):
+				continue
+			if not (src.get_pixel(x, y - 1).is_equal_approx(ramp[0]) or src.get_pixel(x - 1, y).is_equal_approx(ramp[0])):
+				continue
+			for i in range(1, ramp.size() - 1):
+				if p.is_equal_approx(ramp[i]):
+					L.set_pixel(x, y, ramp[i + 1])
+					break
+
+## Fire salamander walk / idle: the sample's drawing (_salamander), moved. Walk: diagonal leg pairs,
+## swishing tail, a small bob. Idle: tail curls, a forked tongue flicks, a blink.
+static func _vo_salamander(f: int, walk: bool) -> Image:
+	var im := Px.img(40, 28)
+	var R := SALAMANDER
+	var gy := 24
+	var tw: int = [0, 1, 2, 1, 0, -1][f] if walk else [0, 1, 2, 2, 1, 0][f]
+	var bob: int = [0, 0, -1, 0, 0, -1][f] if walk else 0
+	var adx: int = [2, 1, -1, -2, -1, 1][f] if walk else 0
+	var alift: int = [0, 0, 0, 0, 1, 1][f] if walk else 0
+	var bdx: int = [-2, -1, 1, 2, 1, -1][f] if walk else 0
+	var blift: int = [0, 1, 1, 0, 0, 0][f] if walk else 0
+	var by := gy + bob
+	# far legs: back (pair a), front (pair b)
+	var L := Px.img(40, 28)
+	for lg in [[14, true], [27, false]]:
+		var lx: int = int(lg[0]) + (adx if lg[1] else bdx)
+		var lift: int = alift if lg[1] else blift
+		Px.rect(L, lx, by - 5, 2, 4 - lift - bob, R[0])
+		Px.rect(L, lx - 1, gy - 1 - lift, 4, 1, R[0])
+	Chars._layer_on(im, L)
+	L = Px.img(40, 28)
+	Px.poly(L, PackedVector2Array([Vector2(14, by - 10), Vector2(8, by - 9), Vector2(4, by - 12 - tw), Vector2(2, by - 14 - tw),
+		Vector2(2, by - 11 - tw), Vector2(5, by - 6), Vector2(14, by - 4)]), R[1])
+	Px.line(L, 13, by - 9, 7, by - 8, R[2])
+	Chars._layer_on(im, L)
+	L = Px.img(40, 28)
+	Px.ellipse(L, 21.0, by - 7.0, 9.5, 4.2, R[2])
+	Px.ellipse(L, 31.0, by - 8.5, 5.2, 3.8, R[2])
+	Chars._shade_blob(L, 23.0, by - 10.0, 14.0, 7.0, R, 0, 3, 0.3)
+	for s in [[15, by - 10], [20, by - 11], [25, by - 10]]:
+		Px.tint(L, s[0], s[1], P.FIRE[3]); Px.tint(L, s[0] + 1, s[1], P.FIRE[3]); Px.tint(L, s[0] + 1, s[1] + 1, P.FIRE[2])
+	if not walk and f == 5:
+		Px.tint(L, 32, by - 11, R[2]); Px.tint(L, 33, by - 11, R[2])
+		Px.tint(L, 32, by - 10, P.INK); Px.tint(L, 33, by - 10, P.INK)
+	else:
+		Px.tint(L, 32, by - 10, P.INK); Px.tint(L, 33, by - 10, P.INK); Px.tint(L, 32, by - 11, P.WHITE)
+		Px.tint(L, 33, by - 11, P.INK)
+	for x in range(31, 36):
+		Px.tint(L, x, by - 7, R[0])
+	Chars._layer_on(im, L)
+	# near legs: back (pair b), front (pair a)
+	L = Px.img(40, 28)
+	for lg in [[16, false], [29, true]]:
+		var lx: int = int(lg[0]) + (adx if lg[1] else bdx)
+		var lift: int = alift if lg[1] else blift
+		Px.rect(L, lx, by - 5, 3, 4 - lift - bob, R[1])
+		Px.rect(L, lx, by - 5, 1, 3 - lift - bob, R[2])
+		Px.rect(L, lx - 1, gy - 1 - lift, 5, 1, R[1])
+	Chars._layer_on(im, L)
+	Chars._ink(im)
+	if not walk and f == 3:
+		Px.put(im, 37, by - 7, P.FIRE[1]); Px.put(im, 38, by - 7, P.FIRE[1])
+		Px.put(im, 39, by - 8, P.FIRE[2]); Px.put(im, 39, by - 6, P.FIRE[2])
+	return im
+
+## Ashfall, 64x64 seamless tile: pale ash flakes drifting down and swaying (one full tile per loop),
+## and a single ember rising against them.
+static func _vo_ashfall(f: int, sd: int) -> Image:
+	var im := Px.img(64, 64)
+	var u := float(f) / 12.0
+	for i in 16:
+		var x0 := Px.hash3(i, 0, sd) % 64
+		var y0 := Px.hash3(i, 1, sd) % 64
+		var ph := Px.rand01(i, 2, sd)
+		var x := x0 + roundi(2.5 * sin(TAU * (u * 2.0 + ph)))
+		var y := y0 + roundi(u * 64.0)
+		im.set_pixel(posmod(x, 64), posmod(y, 64), ASH[4] if i % 2 == 0 else ASH[3])
+		if i % 4 == 0:
+			im.set_pixel(posmod(x + 1, 64), posmod(y, 64), ASH[3])
+			im.set_pixel(posmod(x, 64), posmod(y + 1, 64), ASH[2])
+	var ex := Px.hash3(7, 3, sd) % 64 + roundi(3.0 * sin(TAU * (u + 0.3)))
+	var ey := Px.hash3(7, 4, sd) % 64 - roundi(u * 64.0)
+	im.set_pixel(posmod(ex, 64), posmod(ey, 64), P.FIRE[3])
+	im.set_pixel(posmod(ex, 64), posmod(ey + 1, 64), P.FIRE[2])
+	im.set_pixel(posmod(ex, 64), posmod(ey + 2, 64), P.FIRE[1])
+	return im
 
 # ---------------------------------------------------------------------------------- end of VOLCANIC
 
