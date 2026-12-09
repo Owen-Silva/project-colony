@@ -374,3 +374,90 @@ func biome_at(x: int, y: int, terrain: int, e_q: int = NO_E) -> int:
 			if dx * dx + dy * dy <= sp[2] * sp[2]:
 				b = sp[3]
 	return b
+
+# --- BIO-GEN helpers (contract section 12): the climate cell before the terrain exists ------------------------
+## Climate cell (tb * 4 + mb, 0-23) per tile of the chunk whose top-left tile is (x0, y0) (x0 = wrapped cx * 32):
+## ONE byte when every tile shares a cell, else 1024 bytes row-major. The same cells biome_chunk reads (it fills a
+## uniform chunk or block from the corner range and bilinears the rest exactly like this). Pure: thread-safe.
+func cell_chunk(x0: int, y0: int) -> PackedByteArray:
+	var ct := PackedInt32Array()
+	var cm := PackedInt32Array()
+	_corners(x0, y0, ct, cm)
+	var tmin := ct[0]
+	var tmax := tmin
+	var mmin := cm[0]
+	var mmax := mmin
+	for k in range(1, 25):
+		tmin = mini(tmin, ct[k])
+		tmax = maxi(tmax, ct[k])
+		mmin = mini(mmin, cm[k])
+		mmax = maxi(mmax, cm[k])
+	var cell := _uniform(tmin, tmax, mmin, mmax)
+	if cell >= 0:
+		return PackedByteArray([cell])
+	var out := PackedByteArray()
+	out.resize(1024)
+	for by in 4:
+		for bx in 4:
+			var c0 := by * 5 + bx
+			var bcell := _uniform(mini(mini(ct[c0], ct[c0 + 1]), mini(ct[c0 + 5], ct[c0 + 6])),
+					maxi(maxi(ct[c0], ct[c0 + 1]), maxi(ct[c0 + 5], ct[c0 + 6])),
+					mini(mini(cm[c0], cm[c0 + 1]), mini(cm[c0 + 5], cm[c0 + 6])),
+					maxi(maxi(cm[c0], cm[c0 + 1]), maxi(cm[c0 + 5], cm[c0 + 6])))
+			if bcell >= 0:
+				for fy in GRID:
+					var k := (by * GRID + fy) * 32 + bx * GRID
+					for fx in GRID:
+						out[k + fx] = bcell
+				continue
+			var t00 := ct[c0]
+			var t10 := ct[c0 + 1]
+			var t01 := ct[c0 + 5]
+			var t11 := ct[c0 + 6]
+			var m00 := cm[c0]
+			var m10 := cm[c0 + 1]
+			var m01 := cm[c0 + 5]
+			var m11 := cm[c0 + 6]
+			for fy in GRID:
+				var tl := t00 * (GRID - fy) + t01 * fy
+				var tr := t10 * (GRID - fy) + t11 * fy
+				var ml := m00 * (GRID - fy) + m01 * fy
+				var mr := m10 * (GRID - fy) + m11 * fy
+				var ts := tl * GRID
+				var ms := ml * GRID
+				var k := (by * GRID + fy) * 32 + bx * GRID
+				for fx in GRID:
+					out[k] = (((ts >> 6) * 6) >> 16) * 4 + (ms >> 20)
+					ts += tr - tl
+					ms += mr - ml
+					k += 1
+	return out
+
+## Climate cell of one tile (x wrapped, 0 <= y < H), equal to cell_chunk's value there. `memo` keeps corner()
+## results (key = corner row * 8192 + corner column); the caller owns and bounds it (not thread-safe with a shared memo).
+func cell_at(x: int, y: int, memo: Dictionary) -> int:
+	var fx := x & 7
+	var fy := y & 7
+	var xb := x - fx
+	var yb := y - fy
+	var c00 := _corner_m(xb, yb, memo)
+	var c10 := c00
+	var c01 := c00
+	var c11 := c00
+	if fx != 0:
+		c10 = _corner_m(xb + GRID, yb, memo)
+	if fy != 0:
+		c01 = _corner_m(xb, yb + GRID, memo)
+		if fx != 0:
+			c11 = _corner_m(xb + GRID, yb + GRID, memo)
+	var t := ((c00 >> 16) * (8 - fx) * (8 - fy) + (c10 >> 16) * fx * (8 - fy) + (c01 >> 16) * (8 - fx) * fy + (c11 >> 16) * fx * fy) >> 6
+	var m := ((c00 & 0xffff) * (8 - fx) * (8 - fy) + (c10 & 0xffff) * fx * (8 - fy) + (c01 & 0xffff) * (8 - fx) * fy + (c11 & 0xffff) * fx * fy) >> 6
+	return _tb(t) * 4 + _mb(m)
+
+func _corner_m(x: int, y: int, memo: Dictionary) -> int:
+	var k := (y >> 3) * 8192 + (x >> 3)
+	var v = memo.get(k)
+	if v == null:
+		v = corner(x, y)
+		memo[k] = v
+	return v

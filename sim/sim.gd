@@ -22,6 +22,11 @@ const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
 const Hero = preload("res://sim/hero.gd")
 static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
+## BIO-GEN (sim/biomes/BIOMES_CONTRACT.md 12): the world gen new games use. 1 = original worlds (default, frozen);
+## 2 = biome worlds (dev/test only until every start biome has art): /worldgen 1|2, or the env COLONY_WORLDGEN=2 for
+## headless tools and cloud runs (the balance harnesses, the suite). A world keeps its gen (saved).
+static var gen_new_worlds := 2 if OS.get_environment("COLONY_WORLDGEN") == "2" else 1
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
 
 var seed: int = 0
 var tick: int = 0
@@ -338,7 +343,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
-	world = World.new(seed)
+	world = World.new(seed, gen_new_worlds)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x if spawn_x >= 0 else rng.randi_range(0, Defs.WORLD_W - 1)
 	var sy := spawn_y if spawn_y >= 0 else Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
@@ -423,7 +428,11 @@ func find_landing(sx: int, sy: int) -> Vector2i:
 						continue
 					var x := posmod(sx + ox, Defs.WORLD_W)
 					var y := sy + oy
-					if bad.has(Defs.tkey(x, y)) or not _clear3(x, y):
+					if bad.has(Defs.tkey(x, y)):
+						continue
+					if world.gen_ver >= 2 and world.biome(x, y) != Biomes.B.TEMPERATE:   # BIO-GEN: land in temperate
+						continue
+					if not _clear3(x, y):
 						continue
 					if _sat_count(sat, box, ox, oy, Defs.LANDING_FOREST_RADIUS - Defs.LANDING_CRATE_SLACK) < Defs.LANDING_FOREST_MIN:
 						continue
@@ -1622,6 +1631,11 @@ func _cheat(name: String, args: Array) -> void:
 				citizens_new_worlds = v == "on"
 			event("Citizens: %s for new worlds (this world: %s). Usage: /citizens on|off" % [
 				"on" if citizens_new_worlds else "off", "on" if colony.cit != null else "off"])
+		"worldgen":   # BIO-GEN: the world gen for new worlds (dev/test); a world keeps the gen it was made with
+			var g := _arg_int(a0, 0)
+			if g == 1 or g == 2:
+				gen_new_worlds = g
+			event("World gen: %d for new worlds (this world: %d). Usage: /worldgen 1|2" % [gen_new_worlds, world.gen_ver])
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
@@ -1848,7 +1862,7 @@ func to_dict() -> Dictionary:
 		q.append(c.duplicate())
 	var pd := _player_dict(players[0])   # MP-CORE: player 0's keys stay at the top level, in today's order
 	var d := {
-		"seed": str(seed), "tick": tick,
+		"seed": str(seed), "tick": tick, "gen": world.gen_ver,   # BIO-GEN: missing on load = 1
 		"hero": pd["hero"], "prev": pd["prev"], "move": pd["move"], "gait": pd["gait"],
 		"paused": paused, "speed": speed, "rng_state": str(rng.state), "queue": q,
 		"difficulty": difficulty, "hero_gather": pd["hero_gather"], "hero_work": pd["hero_work"],
@@ -1901,7 +1915,7 @@ func _player_dict(p) -> Dictionary:
 func from_dict(d: Dictionary) -> void:
 	_reset_players()   # MP-CORE: player 0 loads below exactly as before; "players" (optional) adds the rest at the end
 	seed = String(d["seed"]).to_int()
-	world = World.new(seed)
+	world = World.new(seed, int(d.get("gen", 1)))   # BIO-GEN: saves before v6 have no "gen" = gen 1
 	rng.seed = _rng_seed(seed)
 	rng.state = String(d["rng_state"]).to_int()
 	tick = int(d["tick"])
