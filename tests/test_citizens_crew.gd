@@ -29,25 +29,22 @@ func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Di
 	var per_min := []
 	var max_hungry := 0
 	var max_hungry_crew_fam := 0
-	var pub_food_before_dawn := -1
 	var paid_days := 0
 	var paid_ok := true
-	var last_day: int = s.tick / Defs.DAY_TICKS
+	var paid_meals := 0
 	while s.tick < end:
-		var day_before: int = s.tick / Defs.DAY_TICKS
-		var pf0 := _pub_food(s)
-		s.step()
 		var cit = s.colony.cit
-		var day_now: int = s.tick / Defs.DAY_TICKS
-		if day_now != day_before and day_now != last_day:
-			last_day = day_now
-			# sunrise: the crew's pay left the public food (if anyone was on the crew)
-			var n_crew: int = cit.crew_ids().size()
-			if n_crew > 0 and cit.gov.crew_pay > 0:
-				paid_days += 1
-				var drop: int = pf0 - _pub_food(s)
-				if drop < mini(pf0, n_crew * cit.gov.crew_pay) - 0:
-					paid_ok = false
+		var pd0: int = cit.gov.pay_day
+		var pf0 := _pub_food(s)
+		var n0: int = cit.crew_ids().size()
+		s.step()
+		if cit.gov.pay_day != pd0 and n0 > 0 and cit.gov.crew_pay > 0:
+			# sunrise: the crew's pay left the public food (what the public could cover)
+			paid_days += 1
+			var drop: int = pf0 - _pub_food(s)
+			paid_meals += drop
+			if drop < mini(pf0, n0 * cit.gov.crew_pay):
+				paid_ok = false
 		if s.tick % CHECK_EVERY == 0:
 			var n: int = cit.crew_ids().size()
 			crew_max = maxi(crew_max, n)
@@ -78,7 +75,7 @@ func _run(seed: int, minutes: int, slots: int, pay: int, keep: Array = []) -> Di
 		"filled_at_s": filled_at / Defs.TICK_RATE if filled_at >= 0 else -1, "crew_max": crew_max,
 		"crew_min_after": crew_min_after if crew_min_after < 999 else -1, "per_min": per_min,
 		"crew_end": s.colony.cit.crew_ids().size(), "max_hungry": max_hungry,
-		"max_hungry_crew_fam": max_hungry_crew_fam, "paid_days": paid_days, "paid_ok": paid_ok,
+		"max_hungry_crew_fam": max_hungry_crew_fam, "paid_days": paid_days, "paid_meals": paid_meals, "paid_ok": paid_ok,
 		"pub_food": _pub_food(s), "ledger": s.colony.cit.check_ledger(), "hash": s.state_hash()}
 
 func _pub_food(s) -> int:
@@ -93,7 +90,8 @@ func test_citizens_crew_probe(t) -> void:
 	if OS.get_environment("CIT_CREW_PROBE") != "1":
 		print("SKIP test_citizens_crew.gd:test_citizens_crew_probe (CIT_CREW_PROBE=1)")
 		return
-	for pay in [5, 1]:
-		var r := _run(1, 10, 3, pay)
-		print("CITCREW probe pay %d: %s" % [pay, r])
+	for seed in [1, 2, 3]:
+		for pay in [5, 1]:
+			var r := _run(seed, 12, 3, pay)
+			print("CITCREW probe seed %d pay %d: %s" % [seed, pay, r])
 	t.check(true, "probe")

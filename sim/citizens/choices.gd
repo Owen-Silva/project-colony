@@ -296,7 +296,7 @@ func _food_prod(skip: int) -> int:
 			continue
 		var job: int = wjob[i]
 		if job == DC.Job.CREW:
-			paid += _c.gov.crew_pay
+			paid += _crew_pay_can(true)
 		elif _job_out(job, wjt[i]) == FOOD:
 			made += _job_units(job, wjt[i], wls[i])
 	return made * (BP - levy) / BP + paid
@@ -370,10 +370,12 @@ func _work_pass(tick: int) -> int:
 			if mine2 or builders < DC.MAX_BUILDERS:
 				var sv: int = project_gain * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
+		var cw := -1
 		if cur_job == DC.Job.CREW or _c.crew_open():
-			_consider(DC.Job.CREW, 0, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, cur_job, cur_jt)
+			cw = _crew_value(cur_job == DC.Job.CREW)
+			_consider(DC.Job.CREW, 0, cw, cur_job, cur_jt)
 		if _c.gov.crew_slots > 0:  # CREWDBG (temporary probe)
-			print("CREWDBG t=%d h=%d a=%d ls=%d cur=%d/%d best=%d/%d:%d next=%d/%d:%d crew=%d vF=%d fsat=%d held=%d need2d=%d prod=%d lackL=%d vL=%d site=%d" % [tick, hid, aid, ls, cur_job, cur_jt, _bj, _bjt, _bv, _sn[0], _sn[1], _sv, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, v[FOOD], _c.hh.get_sat(hid, DC.Tier.FOOD), held_meals, need_2d, prod_day, lack[Defs.Res.LOGS], v[Defs.Res.LOGS], site])
+			print("CREWDBG t=%d h=%d a=%d ls=%d cur=%d/%d best=%d/%d:%d next=%d/%d:%d crew=%d vF=%d fsat=%d held=%d need2d=%d prod=%d lackL=%d vL=%d site=%d n=%d" % [tick, hid, aid, ls, cur_job, cur_jt, _bj, _bjt, _bv, _sn[0], _sn[1], _sv, cw, v[FOOD], _c.hh.get_sat(hid, DC.Tier.FOOD), held_meals, need_2d, prod_day, lack[Defs.Res.LOGS], v[Defs.Res.LOGS], site, _c.crew_ids().size()])
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:
@@ -443,6 +445,40 @@ func _job_name(n: PackedInt32Array) -> String:
 		DC.Job.CREW:
 			return "join the works crew"
 	return "rest"
+
+## The works crew (plan 1.4 "the posted pay in kind at v", plan 3 "adults volunteer when the pay beats their best
+## option"; lane cit-crew). Before: pay * v[FOOD] * work pct, so a family with its food covered valued a meal of pay at
+## the 30 % surplus price (or 0 with 2 days in hand) and 5 meals scored ~30-100 a day against 51+ for berries by hand:
+## the crew never filled at any pay. Now, in the same units as the other options (vp a day to this family):
+##   pay  = the posted meals a day, flat per person (a wage: elders and the work-day law do not cut it), but only what
+##          the public food can cover today across the crew (an empty public stock pays nothing, so nobody joins);
+##   each meal counts at the family's value of food (high when it is short) and never below the meal's base value
+##          (the public pays the posted wage every sunrise whatever the family holds; surplus berries only fetch 30 %);
+##   less the family's ask: CREW_ASK_MEALS at full comfort (food, shelter, warmth met), less as they fall short.
+## Who volunteers first: families whose food is covered without this person and with no project short of goods (their
+## other work is worth little); a family short of food values meals highly, but a day by hand yields more of them than
+## the default pay, so it keeps its own hands on food (the starvation guard falls out of the same marginal values).
+func _crew_value(on_crew: bool) -> int:
+	var pay := _crew_pay_can(on_crew)
+	if pay <= 0:
+		return 0
+	var meal: int = maxi(v[FOOD], int(DC.BASE_VP[FOOD]))
+	var hh = _c.hh
+	var comfort: int = (hh.get_sat(hid, DC.Tier.FOOD) + hh.get_sat(hid, DC.Tier.SHELTER)
+		+ hh.get_sat(hid, DC.Tier.WARMTH)) / 3
+	var ask: int = DC.CREW_ASK_MEALS * int(DC.BASE_VP[FOOD]) * comfort / BP
+	return maxi(0, pay * meal - ask)
+
+## Meals a day the public can pay one crew member (the posted pay, capped by public food over the crew incl. them).
+func _crew_pay_can(on_crew: bool) -> int:
+	var pay: int = _c.gov.crew_pay
+	if pay <= 0:
+		return 0
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += int(_c.pub[r])
+	var n: int = _c.crew_ids().size() + (0 if on_crew else 1)
+	return mini(pay, pf / maxi(1, n))
 
 func _bld_value(kind: String, ls: int) -> int:
 	var u: Array = DC.UNITS_DAY[kind]
