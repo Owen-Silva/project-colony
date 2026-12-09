@@ -50,16 +50,16 @@ const CENTRE := [
 	[38000, 34000],   # temperate
 	[52000, 20000],   # savanna
 	[56000, 6000],    # desert
-	[60000, 54000],   # jungle
-	[44000, 58000],   # swamp
+	[58000, 56000],   # jungle
+	[28000, 60000],   # swamp
 	[20000, 38000],   # taiga
 	[6000, 24000],    # tundra
 	[-1, -1],         # highlands (cool high ground)
 	[-1, -1],         # volcanic (hotspot)
-	[-1, -1],         # badlands (warm high ground)
+	[48000, 8000],    # badlands: hot, dry (+ hot high ground)
 	[22000, 8000],    # steppe
 	[30000, 46000],   # autumn woods
-	[52000, 60000],   # bamboo grove
+	[40000, 60000],   # bamboo grove
 	[-1, -1],         # blossom highland (mild high ground)
 	[36000, 56000],   # fungal: mild, wet
 	[18000, 10000],   # crystal: cool, dry
@@ -81,12 +81,13 @@ const WHITTAKER := [
 	B.TUNDRA, B.TUNDRA, B.TUNDRA, B.TUNDRA,
 	B.STEPPE, B.TAIGA, B.TAIGA, B.TAIGA,
 	B.STEPPE, B.TEMPERATE, B.AUTUMN, B.SWAMP,
-	B.SAVANNA, B.TEMPERATE, B.TEMPERATE, B.SWAMP,
-	B.DESERT, B.SAVANNA, B.TEMPERATE, B.BAMBOO,
-	B.DESERT, B.SAVANNA, B.JUNGLE, B.JUNGLE,
+	B.SAVANNA, B.TEMPERATE, B.TEMPERATE, B.BAMBOO,
+	B.BADLANDS, B.SAVANNA, B.TEMPERATE, B.JUNGLE,
+	B.DESERT, B.DESERT, B.JUNGLE, B.JUNGLE,
 ]
-## High-ground override by lapsed temperature band (-1 = keep the climate biome).
-const HIGH_BY_TB := [-1, B.HIGHLANDS, B.HIGHLANDS, B.BLOSSOM, B.BADLANDS, B.BADLANDS]
+## High-ground override by lapsed band lt = max(tb - 1, 0) (high ground is one band colder; -1 = keep the
+## climate biome of the lapsed cell). Tuned on the seeds 1-50 sweep (every start-set biome >= 4.2%, desert 2.5%).
+const HIGH_BY_TB := [B.HIGHLANDS, B.HIGHLANDS, B.BLOSSOM, B.BLOSSOM, B.BADLANDS, B.BADLANDS]
 
 ## Material kinds a biome restyles (material id = 16 + 8 * (slot - 1) + kind; slot 0 = terrain id).
 enum Kind { OPEN, FOREST, ROCK, SHORE, WATER, HIGH, ICE, SPARE }

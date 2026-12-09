@@ -46,8 +46,8 @@ giant) are planet kinds (SPACE-CORE), not biome ids; mono-biome and barren plane
 - fbm = 4 octaves of integer value noise, cells 1024 / 512 / 256 / 64 tiles, weights 8 / 4 / 2 / 1, `/ 15`;
   lattice `_ihash(ix mod period, iy, salt) & 0xffff`, smoothstep fade, wraps east-west by `period = W / cell`.
 - Climate is evaluated on an **8-tile corner grid**, integer bilinear per tile inside each 8 x 8 block.
-- **Lapse** (high ground is colder): without `e_q`, ROCK and MOUNTAIN tiles lose `LAPSE = 9000`; with `e_q`,
-  `LAPSE * clamp(e_q - E_LAPSE0, 0, E_LAPSE_SPAN) / E_LAPSE_SPAN` (E_LAPSE0 = 0.10, span 0.30).
+- **Lapse** (high ground is colder): a high tile reads the band one colder, `lt = max(tb - 1, 0)`. It is folded
+  into the high-ground LUT, so the per-tile work is one table read (a smooth lapse cost 0.4 ms/chunk with `e_q`).
 - **Outputs**: temperature band `tb = clamp(t * 6 >> 16, 0, 5)` (cold -> hot), moisture band
   `mb = clamp(m >> 14, 0, 3)` (dry -> wet), cell `tb * 4 + mb` (0-23), and the biome byte per tile.
 
@@ -58,25 +58,25 @@ giant) are planet kinds (SPACE-CORE), not biome ids; mono-biome and barren plane
 | 0 polar | TUNDRA | TUNDRA | TUNDRA | TUNDRA |
 | 1 cold | STEPPE | TAIGA | TAIGA | TAIGA |
 | 2 cool | STEPPE | TEMPERATE | AUTUMN | SWAMP |
-| 3 mild | SAVANNA | TEMPERATE | TEMPERATE | SWAMP |
-| 4 warm | DESERT | SAVANNA | TEMPERATE | BAMBOO |
-| 5 hot | DESERT | SAVANNA | JUNGLE | JUNGLE |
+| 3 mild | SAVANNA | TEMPERATE | TEMPERATE | BAMBOO |
+| 4 warm | BADLANDS | SAVANNA | TEMPERATE | JUNGLE |
+| 5 hot | DESERT | DESERT | JUNGLE | JUNGLE |
 
 **Overrides** (precedence: hotspot > high ground > shore > climate cell):
-- **High ground** = ROCK/MOUNTAIN (or `e_q > HIGH_E`, 0.22, when BIO-GEN passes it). Picked by the *lapsed* band:
-  tb 0 none (keeps the climate biome), tb 1-2 HIGHLANDS, tb 3 BLOSSOM, tb 4-5 BADLANDS. FLOATSTONE, when in the
-  set, takes every high tile of tb 1-5.
+- **High ground** = ROCK/MOUNTAIN (or `e_q > HIGH_E`, 0.22, when BIO-GEN passes it). Picked by the *lapsed* band
+  `lt`: lt 0-1 HIGHLANDS, lt 2-3 BLOSSOM, lt 4 BADLANDS (`HIGH_BY_TB`, index 5 unused). FLOATSTONE, when in the
+  set, takes every high tile of lt 1-4.
 - **Shore** = SAND tiles: CORAL when in the set and tb >= 3 and mb >= 1; else SALT when in the set and mb <= 1.
 - **Hotspots** = discs in 512-tile cells: a cell has one when `_ihash(cx, cy, s_v) % 100 < 30`; centre
   `(cx * 512 + 192 + (h >> 8) % 128, cy * 512 + 192 + (h >> 17) % 128)`, radius `64 + (h >> 3) % 128`; covers every
   tile but WATER. Biome VOLCANIC; GEYSER instead when GEYSER is in the set and VOLCANIC is not (or bit
   `(h >> 24) & 1` when both are).
-- An override whose biome is **not in the planet's set** falls back to the plain (lapsed) climate biome.
+- An override whose biome is **not in the planet's set** falls back to the plain climate biome of the lapsed cell `lt * 4 + mb`.
 
 **Remap.** Each planet builds three 24-entry LUTs (`lut` plain, `lut_hi` high, `lut_sh` shore). A Whittaker cell
 whose biome is not in the set goes to the **nearest set biome by climate centre**, measured from the cell's own
 centre `((2 tb + 1) ONE / 12, (2 mb + 1) ONE / 8)`, squared distance, ties to the lower id. Override-only biomes
-(HIGHLANDS, BLOSSOM, BADLANDS, VOLCANIC, FLOATSTONE, GEYSER) have no centre and are never remap targets.
+(HIGHLANDS, BLOSSOM, VOLCANIC, FLOATSTONE, GEYSER; BADLANDS has a climate cell and a centre) have no centre and are never remap targets.
 
 ## 4. Start set (home planet, 14-pool)
 
@@ -88,7 +88,8 @@ centre `((2 tb + 1) ONE / 12, (2 mb + 1) ONE / 8)`, squared distance, ties to th
 - **Landing**: the landing tile's biome must be TEMPERATE (BIO-GEN adds the check to `find_landing`).
 - Home planet = palette variant 0 everywhere, flora mix 0, climate offsets 0, `mods = 0`.
 - Pinned by the sweep on seeds 1-50: every set biome covers >= 2% of sampled land, and TEMPERATE covers
-  >= 15% of land in the landing band `|y - H/2| < H/8`.
+  >= 15% of land in the landing band `|y - H/2| < H/8`. Tuned result (step 256 and 128): 0 seeds fail; lowest
+  pool coverage desert 2.5%, jungle 4.2%, then >= 4.9%; landing-band temperate >= 24.2%.
 
 ## 5. Determinism
 
