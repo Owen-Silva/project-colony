@@ -2428,7 +2428,7 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 		h.set_pixel(ex, iy - 6 + ef, e[1])
 		h.set_pixel(ex, iy - 7 + ef, l[0])
 		h.set_pixel(ex, iy - 8 + ef, l[0])
-	h.set_pixel(33, iy - 1, l[1] if (not walk and f == 3) else P.BRASS[3])
+	h.set_pixel(33, iy - 1, l[1] if (not walk and f == 3) else AU_PUMPKIN[4])
 	h.set_pixel(37, iy + 1, P.INK)
 	Chars._layer_on(c, t, l[0])
 	Chars._layer_on(c, far, l[0])
