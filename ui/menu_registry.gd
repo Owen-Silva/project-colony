@@ -35,7 +35,7 @@ const NAMES := {"build": "Build", "command": "Command mode", "map": "Map", "peop
 const HINT_COMING := "Coming soon"
 const HINT_TRADE := "Meet another civilization to trade"
 const HINT_ARMY := "Unlocks at stage 5: Army"
-const HINT_ECONOMY := "Unlocks at stage 4: build the Town Hall and sign the charter"
+const HINT_ECONOMY := "Research Civics, build the Town Hall, then sign the town charter there"   # lane charter: the real path
 
 var entries: Array = []              # one Dictionary per slot, ORDER order
 ## Lane sandbox: () -> bool, true in a sandbox world. Then every slot is unlocked: a slot with a screen opens it
