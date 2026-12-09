@@ -736,13 +736,15 @@ func test_event_recipients(t) -> void:
 		if not before.has(int(b.id)):
 			id = int(b.id)
 	t.check(id != 0, "player 1's place made no building")
-	_apply_now(s, [_by(Commands.cancel(0, id), 1)])
+	# A plain cancel of an empty site is silent (single player too); deconstructing an unfinished site always
+	# says "Construction cancelled: materials returned." (colony.deconstruct), so that is the message to route.
+	_apply_now(s, [_by(Commands.deconstruct(0, id), 1)])
 	t.check(s.event_to.size() == s.events.size(), "event_to %d entries, events %d" % [s.event_to.size(), s.events.size()])
 	var at := -1
 	for i in s.events.size():
 		if String(s.events[i]).begins_with("Construction cancelled"):
 			at = i
-	t.check(at >= 0, "colony 1's cancel left no \"Construction cancelled\" message")
+	t.check(at >= 0, "colony 1's deconstruct left no \"Construction cancelled\" message")
 	if at >= 0 and at < s.event_to.size():
 		t.check(int(s.event_to[at]) == 1, "colony 1's message went to %d (want 1)" % s.event_to[at])
 	s.debug_storm(2)
