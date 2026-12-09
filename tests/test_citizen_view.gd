@@ -10,6 +10,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
 const CitArt = preload("res://game/art/citizens_art.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
+const CitWhy = preload("res://ui/cit_why.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const SCENE_SEED := 4242
@@ -335,7 +336,8 @@ func scene_test_citizen_view_ghost_shows_reason(t) -> void:
 			tag = tg
 	t.check(not tag.is_empty() and String(tag.l1).contains("Family %d" % int(p.crest)) and String(tag.l1).contains(String(p.kind)),
 		"tag line 1: %s" % [tag.get("l1")])
-	var why: String = p.why
+	var why: String = CitWhy.plain_reason(String(p.why))   # lane cit-view2: the reason in words, as the People card
+	t.check(String(p.why) != "", "the plan has a reason (test setup)")
 	t.check(why != "" and (String(tag.get("l2", "")) == why or String(tag.get("l2", "")).ends_with("...")), "tag shows the reason '%s': %s" % [why, tag.get("l2")])
 	var tile := Vector2i(int(b.x), int(b.y))
 	var hit: Dictionary = {}

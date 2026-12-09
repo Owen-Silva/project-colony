@@ -85,7 +85,7 @@ func setup(m) -> void:
 	m.add_child(labels)
 	labels.add_child(self)
 	_banners = Node2D.new()
-	_banners.name = "CrestBanners"
+	_banners.name = "Banners"
 	_banners.z_index = -1
 	add_child(_banners)
 	tip_layer = CanvasLayer.new()
