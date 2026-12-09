@@ -216,6 +216,7 @@ func _run_sim() -> void:
 		if _real_s() > float(cfg.real) * 60.0:
 			print("SOAK stop: real-time cap %.0f min after day %d" % [float(cfg.real), d + 1])
 			break
+	end_hash = s.state_hash()   # lane dawn: the same seed must end in the same state (lockstep)
 
 ## --prof=1 (qanight-sys): every tick over 5 / 10 / 20 ms is counted; for those over 10 ms the biggest part of
 ## Sim.prof (colony.step split by Colony.prof) is tallied, plus pathfinding / chunk generation / what was due, and pop.
@@ -326,6 +327,7 @@ func _dawn_probe(s, json: String) -> void:
 ## --snap=P: the last night tick of every 3rd day with pop >= P writes the save (SaveSystem.to_json) to
 ## <out>/snap_<world>_d<day>.json (lane dawn: load it in tools/dawn_probe.gd to time one dawn tick by hand).
 var dwins: Array = []
+var end_hash := 0
 var _dw: Dictionary = {}
 var _dw_late := PackedInt32Array()     # window ticks, pop >= 40
 var _dw_rel_late := PackedInt32Array() # release ticks only, pop >= 40
@@ -336,7 +338,12 @@ func _dawn_window(s, call0: bool, dt: int) -> void:
 		if not _dw.is_empty():
 			dwins.append(_dw)
 		_dw = {"day": (s.tick - 1 - start_tick) / DAY, "tick": s.tick - 1, "pop": c.population(), "rel_us": dt,
-			"max_us": dt, "sum_us": dt, "n": 1, "wake_delay": 0}
+			"max_us": dt, "sum_us": dt, "n": 1, "wake_delay": 0, "think_delay": 0}
+		_dw_pos = {}
+		_dw_moved = []
+		for a in c.agents:
+			if not a.down:
+				_dw_pos[int(a.id)] = Vector2i(int(a.x), int(a.y))
 		if c.population() >= 40:
 			_dw_rel_late.append(dt)
 			_dw_late.append(dt)
@@ -351,14 +358,36 @@ func _dawn_window(s, call0: bool, dt: int) -> void:
 		_dw_late.append(dt)
 	_dw_held(s)
 
+## wake_delay: ticks after the dawn tick that a colonist still held its shelter task; think_delay: ticks after it that
+## a colonist still stood with no task, no wait and no path (wanted to think, had not yet); moved: per colonist the
+## tick offset of its first step after dawn (summarised p50 / p90 / max in the per-dawn record at the window's end).
+var _dw_pos := {}
+var _dw_moved: Array = []
+
 func _dw_held(s) -> void:
 	var c = s.colony
 	if c.night_call:
 		return
+	var off: int = s.tick - 1 - int(_dw.tick)
 	for a in c.agents:
-		if not a.down and String(a.task.get("k", "")) == "shelter":
-			_dw.wake_delay = s.tick - 1 - int(_dw.tick) + 1   # still in after this many ticks
-			return
+		if a.down:
+			continue
+		if String(a.task.get("k", "")) == "shelter":
+			_dw.wake_delay = off + 1
+		elif a.task.is_empty() and int(a.wait) == 0 and a.path.is_empty():
+			_dw.think_delay = maxi(int(_dw.think_delay), off + 1)
+		var id := int(a.id)
+		if _dw_pos.has(id) and Vector2i(int(a.x), int(a.y)) != _dw_pos[id]:
+			_dw_pos.erase(id)
+			_dw_moved.append(off)
+	if off + 1 >= int(cfg.dwin):
+		_dw_moved.sort()
+		var m: Array = _dw_moved
+		_dw["moved"] = m.size()
+		_dw["unmoved"] = _dw_pos.size()
+		_dw["moved_p50"] = m[m.size() / 2] if not m.is_empty() else -1
+		_dw["moved_p90"] = m[mini(m.size() - 1, m.size() * 9 / 10)] if not m.is_empty() else -1
+		_dw["moved_max"] = m.back() if not m.is_empty() else -1
 
 static func _pct(v: PackedInt32Array, q: float) -> int:
 	if v.is_empty():
@@ -372,12 +401,20 @@ func _dwin_summary() -> Dictionary:
 		dwins.append(_dw)
 		_dw = {}
 	var wd := 0
+	var td := 0
+	var mp50 := PackedInt32Array()
+	var mp90 := PackedInt32Array()
 	for d in dwins:
 		wd = maxi(wd, int(d.wake_delay))
+		td = maxi(td, int(d.get("think_delay", 0)))
+		if int(d.get("moved", 0)) > 0:
+			mp50.append(int(d.moved_p50))
+			mp90.append(int(d.moved_p90))
 	return {"windows": dwins.size(), "late_windows": _dw_rel_late.size(), "late_ticks": _dw_late.size(),
 		"late_p50_us": _pct(_dw_late, 0.5), "late_p99_us": _pct(_dw_late, 0.99), "late_max_us": _pct(_dw_late, 1.0),
 		"late_rel_p50_us": _pct(_dw_rel_late, 0.5), "late_rel_max_us": _pct(_dw_rel_late, 1.0),
-		"wake_delay_max_ticks": wd, "per_dawn": dwins}
+		"wake_delay_max_ticks": wd, "think_delay_max_ticks": td, "moved_p50_max": _pct(mp50, 1.0),
+		"moved_p90_max": _pct(mp90, 1.0), "per_dawn": dwins}
 
 ## Colony._think_idle's steps timed one by one (usec summed over up to 6 jobless adults that found nothing: wander /
 ## wait), on the clone after the wake-up above; each helper is called the way _think_idle calls it.
@@ -1163,6 +1200,7 @@ func _finish() -> void:
 		sm["slow_ticks"] = slow
 	if int(cfg.dawn) == 1:
 		sm["dawns"] = dawns
+	sm["hash"] = end_hash
 	if int(cfg.dwin) > 0:
 		var dws := _dwin_summary()
 		sm["dawn_win"] = dws

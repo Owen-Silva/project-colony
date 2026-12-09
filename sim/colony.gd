@@ -27,6 +27,11 @@ const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie
 const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
 
 const PATHS_PER_TICK := 4
+## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
+## colonist used to search in the same tick (3.5-4 ms each, 100+ ms ticks at pop 47); the rest now look on the next
+## ticks, in agent order. Equal to PATHS_PER_TICK: every idle job starts with a path, so the ones past the budget
+## would have stood waiting for a path anyway. A count per tick (never time): the same game on every machine.
+const IDLE_THINKS_PER_TICK := 4
 const SANDBOX_CAPACITY := 1000000   # lane sandbox: storage room in a sandbox world
 const ECON_SCALE := 5              # citizens per colonist in the economy (ECON_CONTRACT 3.1 "colonists x SCALE")
 const MAX_BUILDERS := 3
@@ -86,6 +91,8 @@ var instant_build := true
 # tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
 var econ = null
 var _paths_left := 0
+var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
+var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 var _by_id := {}                 # derived: id -> building
 var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
 var _beds_tick := -1
@@ -226,14 +233,32 @@ func center(b: Dictionary) -> Vector2i:
 	return Vector2i(posmod(b.x + b.w / 2, Defs.WORLD_W), b.y + b.h / 2)
 
 func capacity() -> int:
+	if _cap_hold >= 0:
+		return _cap_hold          # lane dawn: inside one idle search (see _think)
 	if sandbox:
 		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
 	var c := 0
+	var wh = null
+	var n_wh := 0
 	for b in buildings:
 		if b.done:
-			c += int(def(b.kind).get("store", 0))
-			c += Industry.store_bonus(self, b)
+			c += _store_of(b.kind)
+			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
+				wh = b
+				n_wh += 1
+	if wh != null:
+		c += n_wh * Industry.store_bonus(self, wh)
 	return c
+
+## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
+static var _store_kind := {}
+
+static func _store_of(kind: String) -> int:
+	var v = _store_kind.get(kind)
+	if v == null:
+		v = int(def(kind).get("store", 0))
+		_store_kind[kind] = v
+	return v
 
 func stock_total() -> int:
 	var n := 0
@@ -1068,6 +1093,7 @@ func _remove_building(b: Dictionary) -> void:
 func step(now: int) -> void:
 	tick = now
 	_paths_left = PATHS_PER_TICK
+	_cap_hold = -1
 	var t0 := 0
 	if prof_on:
 		t0 = Time.get_ticks_usec()
@@ -1085,8 +1111,10 @@ func step(now: int) -> void:
 			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
 	_tick_food()
 	var t1 := Time.get_ticks_usec() if prof_on else 0
+	_idle_left = IDLE_THINKS_PER_TICK
 	for a in agents:
 		_tick_agent(a)
+	_idle_left = -1
 	if prof_on:
 		prof[2] = Time.get_ticks_usec() - t1
 		prof[3] = Time.get_ticks_usec() - t0
@@ -1291,7 +1319,18 @@ func _think(a: Dictionary) -> void:
 			if a.task.is_empty() and a.wait >= 60 and orders != null:   # lane command: their job has nothing to do:
 				orders.free_pick(self, a)                                # a tile of an open work area meanwhile
 			return
+	if _idle_left == 0:
+		return                 # lane dawn: this tick's idle searches are used up: look again next tick
+	if _idle_left > 0:
+		_idle_left -= 1
+	# Lane dawn: capacity() (a walk over every building) was asked 10-30 times per idle search (room_for in each
+	# _haul_out try, find_haul, food_room...), 2 of its 2.5 ms late game. Nothing an idle search does finishes,
+	# places or removes a building or completes research (it only hands out a task and reservations), so storage
+	# capacity cannot change inside it: compute it once and hold it.
+	_cap_hold = -1
+	_cap_hold = capacity()
 	_think_idle(a)
+	_cap_hold = -1
 
 ## Goods in hand and no job (a dropped job, a failed path, a leftover): into storage, as much
 ## as fits (QA-1: partial drop-offs, the rest stays in hand); with no room, to a site or a
