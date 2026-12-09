@@ -67,7 +67,6 @@ func _process(d: float) -> bool:
 			if _prewarm == "map_open" and _n == -8:
 				main.close_map()
 				_prewarm = "map_done"
-		0:                                       # closed
 			_n += 1
 			if _n > 0:
 				_closed.append(dt)

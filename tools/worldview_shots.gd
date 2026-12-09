@@ -166,6 +166,8 @@ func _gallery() -> void:
 			m.capital = i == 3 and not m.alien
 			m.color = alien_col if m.alien else int(base.color)
 			m.name = ("Ruins" if i == 1 else "Ruin") if m.ruins else String(names[i])
+			m.size_name = "ruins" if m.ruins else String(names[i]).to_lower()
+			m.pop = 0 if m.ruins else [12, 40, 110, 260][i]
 			m.known = true
 			m.live = true
 			cm.marks[m.sid] = m
