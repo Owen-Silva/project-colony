@@ -1498,18 +1498,290 @@ static func _build_badlands(s, seed: int, m: Dictionary) -> void:
 
 # ---- BL GROUNDS + PANEL (sub-lane bl-grounds edits only between this line and its END line) ----
 
-## Kind -> [ground layer, priority, spread, wobble, edge = the ground's darkest tone].
+## Kind -> [ground layer, priority, spread, wobble, edge = the ground's darkest drawn tone].
 const BADLANDS_GROUNDS := {
-	0: ["badlands_clay", 6.0, 5.0, 4.0, BL_CLAY[0]],
-	1: ["badlands_scrub", 7.0, 5.0, 5.0, BL_MAUVE[0]],
-	2: ["badlands_talus", 3.0, 4.0, 3.0, BL_CAP[0]],
-	3: ["badlands_coast", 1.0, 4.0, 3.0, BL_SILT[0]],
-	4: ["badlands_water", 0.0, 0.0, 0.0, BL_RIVER[0]],
-	5: ["badlands_mesa", 9.0, 4.0, 2.0, P.INK],
+	0: ["badlands_clay", 6.0, 4.0, 3.0, BL_CLAY[1]],       # OPEN: crisp hardpan edge
+	1: ["badlands_scrub", 7.0, 5.0, 5.0, BL_MAUVE[0]],     # FOREST: litter spills over the clay
+	2: ["badlands_talus", 4.0, 4.0, 4.0, BL_MAUVE[0]],     # ROCK: jagged scree edge
+	3: ["badlands_coast", 1.0, 4.0, 3.0, BL_SILT[0]],      # SHORE
+	4: ["badlands_water", 0.0, 0.0, 0.0, BL_RIVER[1]],     # WATER
+	5: ["badlands_mesa", 9.0, 4.0, 2.0, BL_CAP[0]],        # HIGH
 }
 
-static func _bl_grounds(_s, _seed: int, _m: Dictionary) -> void:
-	pass
+static func _bl_grounds(s, seed: int, m: Dictionary) -> void:
+	_g(s, m, "badlands_clay", _bl_clay(seed + 3000))
+	_g(s, m, "badlands_scrub", _bl_scrub(seed + 3001))
+	_g(s, m, "badlands_talus", _bl_talus(seed + 3002))
+	_g(s, m, "badlands_coast", _bl_coast(seed + 3003))
+	_g(s, m, "badlands_water", _bl_water(seed + 3004))
+	_g(s, m, "badlands_wash", _bl_wash(seed + 3005))
+	_g(s, m, "badlands_mesa", _bl_mesa(seed + 3006))
+	_g(s, m, "badlands_cliff", _bl_cliff(seed + 3007))
+
+## Bedding phase (px) at x, y: gently wavy horizontal layers, tileable (64 px period in x).
+static func _bl_ph(x: int, y: int, seed: int) -> float:
+	return y + 1.5 * sin(TAU * x / 64.0 + 0.9) + 1.0 * sin(TAU * x * 2.0 / 64.0 + 1.3) \
+		+ (Px.noise(x, y, seed, 16.0, N) - 0.5) * 2.0
+
+## Striped red-clay hardpan: _cracked plates, two soft lighter bands (dithered edges), two thin broken
+## strata stripes (cream, mauve), sparse grit. The most common tile: calm and low contrast.
+static func _bl_clay(seed: int) -> Image:
+	var r := BL_CLAY
+	var im := _cracked(seed, r, 6, 0.45)
+	for y in N:
+		for x in N:
+			var c := im.get_pixel(x, y)
+			if c == r[1]:
+				continue                                   # cracks and grit stay
+			var ph := _bl_ph(x, y, seed + 11)
+			var b := sin(TAU * ph / 32.0)
+			if c == r[2] and (b > 0.85 or (b > 0.55 and (x + y) % 2 == 0)):
+				im.set_pixel(x, y, r[3])
+			var k := posmod(floori(ph), 64)
+			if (k == 13 or k == 45) and Px.noise(x, y, seed + 12, 12.0, N) > 0.35:
+				im.set_pixel(x, y, BL_CREAM[2] if k == 13 else BL_MAUVE[3])
+	return im
+
+## Juniper-scrub floor: darker mottled clay and mauve, coarse grit (lit top, shaded foot), fallen needle
+## litter and tiny dead twigs (a dark gap under each).
+static func _bl_scrub(seed: int) -> Image:
+	var c := BL_CLAY
+	var u := BL_MAUVE
+	var im := Terrain._base(seed, [u[2], c[1], c[2], c[2]], [0.22, 0.48, 0.82], 9.0)
+	var grit := func(m: Image, x: int, y: int, h: int) -> void:
+		var hi: Color = BL_CREAM[1] if h % 3 == 0 else c[3]
+		Terrain._wput(m, x, y, hi); Terrain._wput(m, x + 1, y, hi if h % 2 else c[2])
+		Terrain._wput(m, x, y + 1, u[1]); Terrain._wput(m, x + 1, y + 1, u[1])
+	Terrain._scatter(im, seed + 4, 5, 0.75, grit)
+	var needles := func(m: Image, x: int, y: int, h: int) -> void:
+		var t: Color = BL_CAP[3] if h % 2 else u[3]
+		var d := 1 if h % 4 < 2 else -1
+		for i in 3:
+			Terrain._wput(m, x + i, y + (i * d) / 2, t)
+		Terrain._wput(m, x + 1, y + 2, u[1])
+	Terrain._scatter(im, seed + 5, 6, 0.6, needles)
+	var twig := func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 4 + h % 3
+		for i in ln:
+			var oy := -i / 3 if h % 2 else i / 3
+			Terrain._wput(m, x + i, y + oy, BL_CAP[4] if i < 2 else BL_CAP[3])
+			Terrain._wput(m, x + i, y + oy + 1, u[0])
+		Terrain._wput(m, x + 3, y - 1, BL_CAP[3])
+	Terrain._scatter(im, seed + 6, 16, 0.55, twig)
+	return im
+
+## Broken banded scree: angular chips and a few slabs of caprock, cream and red clay, each lit on its top
+## edge and left face, shaded on its foot and right, with a dark gap under it; mauve clay dust between.
+static func _bl_talus(seed: int) -> Image:
+	var u := BL_MAUVE
+	var im := Terrain._base(seed, [u[1], u[2], BL_CLAY[1], BL_CLAY[2]], [0.2, 0.45, 0.75], 8.0)
+	var chip := func(m: Image, x: int, y: int, h: int) -> void:
+		var r: Array = [BL_CAP, BL_CREAM, BL_CLAY, BL_CAP, BL_CLAY][h % 5]
+		var big := (h >> 4) % 4 == 0
+		var w := (6 + h % 4) if big else (3 + h % 3)
+		var ht := (3 + (h >> 2) % 2) if big else (2 + (h >> 3) % 2)
+		var sk := 1 if (h >> 6) % 2 else -1             # lean of the side faces
+		var cut := (h >> 7) % 2 == 0                     # which top corner is broken off
+		for j in ht:
+			var x0 := x + (j * sk) / 2
+			for i in w:
+				if j == 0 and ((i == 0 and cut) or (i == w - 1 and not cut)):
+					continue
+				var t: Color = r[2]
+				if j == 0:
+					t = r[4] if i < w - 1 else r[3]
+				elif i == 0:
+					t = r[3]
+				elif j == ht - 1 or i == w - 1:
+					t = r[1]
+				Terrain._wput(m, x0 + i, y + j, t)
+		var xb := x + ((ht - 1) * sk) / 2
+		for i in range(1, w + 1):
+			Terrain._wput(m, xb + i, y + ht, u[0])
+	Terrain._scatter(im, seed + 4, 7, 0.9, chip)
+	var bit := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, BL_CREAM[3] if h % 3 == 0 else BL_CAP[3]); Terrain._wput(m, x, y + 1, u[0])
+	Terrain._scatter(im, seed + 5, 4, 0.45, bit)
+	return im
+
+## Red silt shore: soft mottled silt, ripple marks (lit crest over a shaded trough) in drifting patches,
+## a dried patch of mud cracks (_cracked in silt, dithered in), dark damp specks.
+static func _bl_coast(seed: int) -> Image:
+	var s := BL_SILT
+	var im := Terrain._base(seed, [s[1], s[2], s[2], s[3]], [0.2, 0.55, 0.88], 12.0)
+	var mud := _cracked(seed + 1, s, 4, 0.4)
+	for y in N:
+		for x in N:
+			var dry := Px.noise(x, y, seed + 2, 21.0, N)
+			if dry > 0.64 or (dry > 0.6 and (x + y) % 2 == 0):
+				im.set_pixel(x, y, mud.get_pixel(x, y))
+				continue
+			if Px.noise(x, y, seed + 3, 16.0, N) < 0.45:
+				continue
+			var ph := y + 1.5 * sin(TAU * x / 32.0 + 0.4) + 0.8 * sin(TAU * x * 3.0 / 64.0)
+			var k := posmod(floori(ph), 6)
+			if k == 0:
+				im.set_pixel(x, y, s[3])
+			elif k == 1:
+				im.set_pixel(x, y, s[1])
+	var speck := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, s[0])
+	Terrain._scatter(im, seed + 5, 9, 0.4, speck)
+	return im
+
+## Red-brown silty river: an opaque mottled body, slow current streaks (lit crest, shaded trough below
+## and downstream) and a sparing sky sheen.
+static func _bl_water(seed: int) -> Image:
+	var w := BL_RIVER
+	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.28, 0.55, 0.9], 16.0)
+	var streak := func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 5 + h % 6
+		for i in ln:
+			Terrain._wput(m, x + i, y, w[3] if i > 0 and i < ln - 1 else w[2])
+			Terrain._wput(m, x + i + 2, y + 1, w[1])
+	Terrain._scatter(im, seed, 10, 0.8, streak)
+	var sheen := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3])
+	Terrain._scatter(im, seed + 1, 16, 0.3, sheen)
+	return im
+
+## Dry flash-flood wash: a pale sand channel with flow streaks running across, rounded cobbles of caprock
+## and red clay lying long-way with the flow (lit top-left, shaded foot, a short shadow), pebbles.
+static func _bl_wash(seed: int) -> Image:
+	var c := BL_CREAM
+	var im := Terrain._base(seed, [c[2], c[3], c[3], c[4]], [0.25, 0.6, 0.9], 12.0)
+	var flow := func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 5 + h % 5
+		for i in ln:
+			Terrain._wput(m, x + i, y, c[4] if i < ln - 1 else c[3])
+			Terrain._wput(m, x + i + 1, y + 1, c[2])
+	Terrain._scatter(im, seed + 1, 8, 0.7, flow)
+	var cob := func(m: Image, x: int, y: int, h: int) -> void:
+		var r: Array = BL_CAP if h % 3 else BL_CLAY
+		var rx := 2.0 + h % 3
+		var ry := 1.5 + ((h >> 3) % 2) * 0.5
+		for pass_i in 2:
+			for j in range(-2, 3):
+				for i in range(-4, 6):
+					var nx := (i + 0.5) / rx
+					var ny := (j + 0.5) / ry
+					if nx * nx + ny * ny > 1.0:
+						continue
+					if pass_i == 0:
+						Terrain._wput(m, x + i + 1, y + j + 1, c[1])     # shadow on the sand
+						continue
+					var t: Color = r[2]
+					if nx + ny < -0.7:
+						t = r[4]
+					elif nx + ny < -0.1:
+						t = r[3]
+					elif nx + ny > 0.9:
+						t = r[1]
+					Terrain._wput(m, x + i, y + j, t)
+	Terrain._scatter(im, seed + 2, 9, 0.75, cob)
+	var peb := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, BL_CAP[3]); Terrain._wput(m, x + 1, y, BL_CLAY[3] if h % 2 else BL_CAP[2])
+		Terrain._wput(m, x, y + 1, c[1])
+	Terrain._scatter(im, seed + 3, 5, 0.35, peb)
+	return im
+
+## Mesa top: grey caprock in desert _mesa's hand (long bedding ledges, short slab cracks, loose rocks),
+## a faint dithered mottle and cream grit blown up off the strata.
+static func _bl_mesa(seed: int) -> Image:
+	var s := BL_CAP
+	var im := Px.img(N, N)
+	for y in N:
+		for x in N:
+			var ph := y + 2.0 * sin(TAU * x / 64.0 * 2.0 + 0.7) + 1.0 * sin(TAU * x / 64.0 * 5.0)
+			var c: Color = s[3]
+			if Px.noise(x, y, seed + 9, 12.0, N) > 0.72 and (x + y) % 2 == 0:
+				c = s[2]
+			if posmod(floori(ph), 32) == 0 and Px.noise(x, y, seed + 3, 16.0, N) > 0.5:
+				c = s[4]
+			elif posmod(floori(ph), 32) == 1 and Px.noise(x, y - 1, seed + 3, 16.0, N) > 0.5:
+				c = s[2]
+			im.set_pixel(x, y, c)
+	var crack := func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 3 + h % 3
+		for i in ln:
+			var oy := i / 2 if h % 2 else -i / 2
+			Terrain._wput(m, x + i, y + oy, s[2]); Terrain._wput(m, x + i, y + oy + 1, s[4])
+	Terrain._scatter(im, seed + 4, 16, 0.45, crack)
+	var rock := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, s[4]); Terrain._wput(m, x + 1, y, s[4]); Terrain._wput(m, x + 2, y, s[3])
+		Terrain._wput(m, x, y + 1, s[2]); Terrain._wput(m, x + 1, y + 1, s[1]); Terrain._wput(m, x + 2, y + 1, s[1])
+		Terrain._wput(m, x + 1, y + 2, s[0])
+	Terrain._scatter(im, seed, 16, 0.35, rock)
+	var grit := func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, BL_CREAM[3] if h % 3 else BL_CREAM[2])
+	Terrain._scatter(im, seed + 5, 6, 0.4, grit)
+	return im
+
+## Badlands cliff wall: soft banded strata (red clay, cream, mauve) between hard grey caprock ledges.
+## Each band has a lit top row and a shaded foot; a caprock ledge stands out over a dark undercut; the
+## soft bands are fluted by rain rills (dark groove, its right wall lit) that stop at the next ledge.
+## Unlike desert_cliff's one-stone blocks and varnish.
+static func _bl_cliff(seed: int) -> Image:
+	# Starts sit 2..61 so the +-2 px edge wobble never leaves the tile (keeps the vertical wrap seamless).
+	var bands := [[2, BL_CAP, 3, true], [7, BL_CLAY, 2, false], [16, BL_CREAM, 3, false], [20, BL_CLAY, 3, false],
+		[28, BL_MAUVE, 3, false], [34, BL_CLAY, 2, false], [43, BL_CAP, 3, true], [47, BL_CREAM, 2, false],
+		[51, BL_CLAY, 3, false], [59, BL_MAUVE, 2, false]]
+	var nb := bands.size()
+	var im := Px.img(N, N)
+	var bi := PackedByteArray()
+	bi.resize(N * N)
+	for x in N:
+		var edge: Array[int] = []
+		for b in nb:
+			edge.append(int(bands[b][0]) + roundi((Px.noise(x, b * 7, seed, 9.0, N) - 0.5) * 3.0))
+		for y in N:
+			var b := nb - 1
+			var y0: int = edge[nb - 1] - N
+			for k in range(nb - 1, -1, -1):
+				if y >= edge[k]:
+					b = k
+					y0 = edge[k]
+					break
+			var y1: int = edge[b + 1] if b + 1 < nb else edge[0] + (N if y >= edge[nb - 1] else 0)
+			var ly := y - y0
+			var bh := y1 - y0
+			var r: Array = bands[b][1]
+			var t: int = bands[b][2]
+			var hard: bool = bands[b][3]
+			var under: bool = bands[posmod(b - 1, nb)][3]
+			var c: Color = r[t]
+			if Px.rand01(x, y, seed) > 0.93:
+				c = r[clampi(t + (1 if Px.hash3(x, y, seed) % 2 else -1), 1, 4)]
+			if under and ly <= 1:
+				c = r[maxi(t - 2, 0)] if ly == 0 else r[maxi(t - 1, 1)]
+			elif ly == 0:
+				c = r[mini(t + 1, 4)]
+			elif ly == 1 and hard:
+				c = r[4] if Px.rand01(x, y, seed + 1) > 0.3 else r[3]
+			elif ly == bh - 1:
+				c = r[0] if hard else r[maxi(t - 2, 0)]
+			elif ly == bh - 2 and bh > 4:
+				c = r[maxi(t - 1, 1)]
+			im.set_pixel(x, y, c)
+			bi[y * N + x] = b
+	for k in 12:
+		var x := Px.hash3(k, 11, seed) % N
+		var ys := Px.hash3(k, 12, seed) % N
+		var ln := 5 + Px.hash3(k, 13, seed) % 12
+		for i in ln:
+			var y := posmod(ys + i, N)
+			var b: int = bi[y * N + x]
+			if bands[b][3]:
+				break                                      # a rill stops at a caprock ledge
+			var r: Array = bands[b][1]
+			var t: int = bands[b][2]
+			im.set_pixel(x, y, r[maxi(t - 2, 0)])
+			var x2 := posmod(x + 1, N)
+			var b2: int = bi[y * N + x2]
+			if not bands[b2][3]:
+				var r2: Array = bands[b2][1]
+				im.set_pixel(x2, y, r2[mini(int(bands[b2][2]) + 1, 4)])
+	return im
 
 static func _badlands() -> Dictionary:
 	return {}
