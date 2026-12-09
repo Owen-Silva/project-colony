@@ -52,7 +52,7 @@ func _key(k: Key) -> void:
 func _process(d: float) -> bool:
 	_t += d
 	if _step == 0 and _t > 2.0:
-		var meta: Dictionary = main.world_store.create_world("Landing shots", 424242, Defs.Difficulty.NORMAL, "")
+		var meta: Dictionary = main.world_store.create_world("Landing shots", 424242, Defs.Difficulty.CHILL, "")
 		Sim.citizens_new_worlds = true
 		main._on_new_world(String(meta.id))
 		Sim.citizens_new_worlds = false
