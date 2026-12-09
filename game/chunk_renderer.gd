@@ -35,7 +35,16 @@ var zoom := 2.0
 
 var _base: ShaderMaterial      # template material (shared textures/tables)
 var planet = null              # biome_bake Planet the materials were made for
-var landing_bake_ms := 0.0     # the last planet switch: bake + material table + every chunk material (bench)
+# Landing re-bake (lane bio-view-4): a gen 2 planet's biomes bake on WorkerThreadPool (Bake.begin); the view keeps
+# drawing the art it has (today's gen 1 look on a first world) and update_view swaps every material, the chunk
+# refill and the object layer in ONE frame once the workers are done. Gen 1 never bakes (same frame as before).
+var async_bake := true         # false: bake on the main thread inside setup() (tests' before/after, bench)
+var _bake = null               # Planet still baking on the workers; null when none
+var _bake_t0 := 0              # usec the landing started (setup)
+var _land_ms := 0.0            # the landing call's own main-thread time (plan + task launch)
+var landing_bake_ms := 0.0     # main-thread ms of the last planet switch: landing call + swap frame (bench)
+var landing_swap_ms := 0.0     # the swap frame alone: install bake + material table + every chunk material + objects
+var landing_wait_ms := 0.0     # landing -> swap wall time (the old look stays on screen meanwhile)
 var _slot_cache := {}          # chunk key -> its one biome slot, or -1 when mixed (biomes never change)
 var _live := {}                # Vector2i(ucx, cy) -> Sprite2D
 var _pool: Array = []
@@ -119,17 +128,60 @@ func setup(p_world) -> void:
 		objects.setup(world)
 
 ## The planet's biomes pick the material table. Gen 1 keeps today's one material (made once, never rebuilt).
-## A gen 2 planet bakes its own biomes once (the landing re-bake) and every chunk material switches to it.
+## A gen 2 planet bakes its own biomes once (the landing re-bake) on worker threads; update_view swaps every
+## chunk material to it in one frame when it is ready (see async_bake).
 func _sync_planet() -> void:
 	var t0 := Time.get_ticks_usec()
-	var p = Bake.planet(world.biome_set())   # home planet: neutral palette (no PlanetParams yet)
-	if p == planet and _base != null:
+	var p = Bake.begin(world.biome_set(), PackedByteArray(), async_bake)   # home planet: neutral palette (no PlanetParams yet)
+	if p == _bake:
+		return                                        # already baking for this set
+	_bake = null
+	if Bake.ready(p):
+		if not _switch(Bake.finish(p)):
+			return                                    # same planet (or gen 1 -> gen 1): nothing switched
+		landing_swap_ms = (Time.get_ticks_usec() - t0) / 1000.0
+		landing_bake_ms = landing_swap_ms
+		landing_wait_ms = 0.0
 		return
+	_bake = p
+	_bake_t0 = t0
+	if _base == null:                              # first world: today's gen 1 look until the swap
+		_switch(Bake.plain())
+	_land_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+## A landing bake is still on the worker threads (the view shows the previous art).
+func bake_pending() -> bool:
+	return _bake != null
+
+## Install a landing bake now, waiting for its workers on the main thread (tests, tools).
+func drain_bake() -> void:
+	if _bake != null:
+		_swap_bake()
+
+## The swap frame: install the baked planet (shared art set + species), new material table, every chunk
+## material and refill, and the object layer's species, all in this one call.
+func _swap_bake() -> void:
+	var t0 := Time.get_ticks_usec()
+	var p = _bake
+	_bake = null
+	_switch(Bake.finish(p))
+	if objects != null:
+		objects._sync_planet()
+	var t1 := Time.get_ticks_usec()
+	landing_swap_ms = (t1 - t0) / 1000.0
+	landing_bake_ms = _land_ms + landing_swap_ms
+	landing_wait_ms = (t1 - _bake_t0) / 1000.0
+
+## Point the view at planet p: material table + every pooled/live chunk material (refilled). False when p is
+## already drawn (or both are gen 1: today's one material stays).
+func _switch(p) -> bool:
+	if p == planet and _base != null:
+		return false
 	var was_gen1: bool = planet == null or planet.gen1
 	planet = p
 	_slot_cache.clear()
 	if _base != null and was_gen1 and p.gen1:
-		return
+		return false
 	if p.gen1:
 		_base = TM.make(Art.get_set(), zoom)
 	else:
@@ -142,7 +194,7 @@ func _sync_planet() -> void:
 		spr.material = _base.duplicate()
 		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
 		_fill(k, spr)
-	landing_bake_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	return true
 
 func clear() -> void:
 	for k in _live.keys():
@@ -244,6 +296,8 @@ func _exit_tree() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
+	if _bake != null:
+		Bake.wait_tasks()                          # never leave bake workers unwaited; the swap still runs on re-entry
 
 func refresh_dirty() -> void:
 	if world.dirty_chunks.is_empty():
@@ -269,6 +323,8 @@ func refresh_dirty() -> void:
 
 ## center_*: camera centre in unwrapped world px. view: visible size in world px.
 func update_view(center_x: float, center_y: float, view: Vector2) -> void:
+	if _bake != null and Bake.ready(_bake):
+		_swap_bake()
 	if _colony_world != world or (colony != null and colony.world != world):
 		_find_colony()
 	refresh_dirty()

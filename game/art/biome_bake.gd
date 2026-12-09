@@ -42,17 +42,60 @@ class Planet:
 	var lut := PackedByteArray()       # slot * 16 + terrain -> material id
 	var slot_of := PackedByteArray()   # biome id -> slot (256 entries; unknown ids -> 0)
 	var species: Array = []            # slot -> {"tree": [...], "boulder": [...], "tuft": [...], "flower": [...], "bush": [...]}
-	var ms := {}                       # biome key -> build ms, "extras" (pack), "total"
+	var ms := {}                       # biome key -> build ms, "extras" (pack), "work" (slot bakes, wall), "finish", "total"
+	var task := -1                     # WorkerThreadPool group task baking the slots (begin threaded); -1: none or waited
+	var jobs: Array = []               # SlotJob per slot with a recipe, slot order (workers write only their own job)
+	var batch = null                   # the Batch whose bound method the task runs (a Callable holds no reference)
+	var plan_ms := 0.0
 
 	func mat(slot: int, t: int) -> int:
 		return lut[slot * 16 + t]
 
+## One slot's bake: build_variant into its OWN ArtSet + the recipe's ground rows. Thread-safe: the recipes only
+## draw into the set they are given (no shared set, no statics); the shared set is touched by finish() alone.
+class SlotJob:
+	var slot := 0
+	var b := 0
+	var pal := 0
+	var seed := 0
+	var rec = null
+	var part = null                    # its own empty ArtSet (made on the main thread)
+	var grounds := {}
+	var ms := 0.0
+	var t0 := 0                        # usec start / end (the group's wall time)
+	var t1 := 0
+
+	func run() -> void:
+		t0 = Time.get_ticks_usec()
+		rec.build_variant(part, seed, b, pal)
+		t1 = Time.get_ticks_usec()
+		ms = (t1 - t0) / 1000.0
+		grounds = rec.grounds(b)
+
+## The slot jobs of one planet as a group task's callable (index -> job).
+class Batch:
+	var jobs: Array = []
+
+	func run(i: int) -> void:
+		(jobs[i] as SlotJob).run()
+
 static var _current: Planet = null
+static var _pending: Planet = null     # the planet worker tasks are baking (begin threaded); finish() installs it
+static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
 static var _recipes = null             # Array of [path, Script]
 static var bakes := 0                  # planets baked this process (tests, shots)
 
 ## The planet for a biome set (slot order) + palette values; cached (the same set returns the same object).
+## Bakes on the calling thread (tests, tools); chunk_renderer lands with begin() + ready() + finish().
 static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArray()) -> Planet:
+	return finish(begin(biomes, pal, false))
+
+## Start the planet for a biome set. The current or pending planet of the same set comes back as is. Gen 1 needs
+## no bake. Gen 2 with `threaded`: one WorkerThreadPool task per baked slot (low priority, in parallel) draws the
+## recipes while the main thread keeps running; poll ready(p), then finish(p) puts the extras on the shared set
+## (a few ms). Without `threaded` the slots bake here, one after the other. A pending planet of another set is
+## dropped (its tasks are still waited for).
+static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArray(), threaded := true) -> Planet:
 	if biomes.is_empty():
 		biomes = PackedByteArray([0])
 	var pv := pal.duplicate()
@@ -60,7 +103,109 @@ static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArr
 		pv.resize(biomes.size())
 	if _current != null and _current.biomes == biomes and _current.pal == pv:
 		return _current
+	if _pending != null and _pending.biomes == biomes and _pending.pal == pv:
+		return _pending
+	_reap()
+	if _pending != null:
+		_orphans.append(_pending)
+		_pending = null
 	var t0 := Time.get_ticks_usec()
+	var p := _plan(biomes, pv)
+	if not p.gen1:
+		for s in range(1, mini(biomes.size(), SLOTS)):
+			var rec = recipe_for(biomes[s])       # loads the recipe scripts here (main thread), never on a worker
+			if rec == null:
+				continue
+			var j := SlotJob.new()
+			j.slot = s; j.b = biomes[s]; j.pal = pv[s]; j.rec = rec; j.seed = Art.ART_SEED; j.part = ArtSet.new()
+			p.jobs.append(j)
+	p.plan_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	if p.jobs.is_empty():
+		return p
+	if threaded:
+		var batch := Batch.new()
+		batch.jobs = p.jobs
+		p.batch = batch
+		p.task = WorkerThreadPool.add_group_task(batch.run, batch.jobs.size(), -1, false, "biome bake")
+		_pending = p
+	else:
+		for j: SlotJob in p.jobs:
+			j.run()
+	return p
+
+## True when finish(p) will not wait: p is installed, gen 1, baked here, or its worker tasks are done.
+static func ready(p: Planet) -> bool:
+	_reap()
+	return p.task < 0 or WorkerThreadPool.is_group_task_completed(p.task)
+
+## Install a planet (main thread): waits for its tasks if still running, puts its sprites and ground layers on
+## the shared ArtSet (set_extras), fills its material rows and species, and makes it current().
+static func finish(p: Planet) -> Planet:
+	if p == _current:
+		return p
+	_wait(p)
+	if p == _pending:
+		_pending = null
+	var t0 := Time.get_ticks_usec()
+	var set = Art.get_set()
+	if p.gen1:
+		if _current != null and not _current.gen1:
+			set.set_extras([])
+		p.species[0] = base_species(set)
+		_current = p
+		return p
+	var parts: Array = []
+	var w0 := 0
+	var w1 := 0
+	for j: SlotJob in p.jobs:
+		var s: int = j.slot
+		p.ms[p.keys[s]] = j.ms
+		w0 = j.t0 if w0 == 0 else mini(w0, j.t0)
+		w1 = maxi(w1, j.t1)
+		parts.append(j.part)
+		p.baked[s] = true
+		for k in 8:
+			var e = j.grounds.get(k)
+			if e is Array and e.size() >= 5 and j.part.ground_layer(e[0]) >= 0:
+				p.rows[TC + 8 * (s - 1) + k] = [e[0], float(e[1]) + EDGE_STEP * s, float(e[2]), float(e[3]), e[4]]
+	set.set_extras(parts)
+	p.ms["extras"] = set.ms.get("extras", 0.0)
+	p.species[0] = base_species(set)
+	for s in range(1, p.keys.size()):
+		p.species[s] = slot_species(set, p.keys[s], p.species[0]) if p.baked[s] else p.species[0]
+	p.ms["work"] = (w1 - w0) / 1000.0
+	p.ms["finish"] = (Time.get_ticks_usec() - t0) / 1000.0
+	p.ms["total"] = p.plan_ms + p.ms["work"] + p.ms["finish"]
+	p.jobs = []                                   # the parts now live in the shared set
+	_current = p
+	bakes += 1
+	return p
+
+static func current() -> Planet:
+	return _current
+
+## Today's gen 1 table (slot 0 everywhere) without installing anything: what a view draws with while its first
+## planet bakes. Never current().
+static func plain() -> Planet:
+	return _plan(PackedByteArray([0]), PackedByteArray([0]))
+
+## Wait for every worker task still running (exit, tests); installs nothing.
+static func wait_tasks() -> void:
+	if _pending != null:
+		_wait(_pending)
+	for o: Planet in _orphans:
+		_wait(o)
+	_orphans.clear()
+
+## Forget the cached planet and remove any planet extras (tests).
+static func reset() -> void:
+	wait_tasks()
+	_pending = null
+	if _current != null and not _current.gen1:
+		Art.get_set().set_extras([])
+	_current = null
+
+static func _plan(biomes: PackedByteArray, pv: PackedByteArray) -> Planet:
 	var p := Planet.new()
 	p.biomes = biomes.duplicate()
 	p.pal = pv
@@ -79,48 +224,20 @@ static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArr
 		p.keys.append(Biomes.key(biomes[s]))
 		p.baked.append(false)
 		p.species.append({})
-	var set = Art.get_set()
-	if p.gen1:
-		if _current != null and not _current.gen1:
-			set.set_extras([])
-		p.species[0] = base_species(set)
-		_current = p
-		return p
-	var parts: Array = []
-	for s in range(1, n):
-		var b: int = biomes[s]
-		var rec = recipe_for(b)
-		if rec == null:
-			continue
-		var part = ArtSet.new()
-		var tb := Time.get_ticks_usec()
-		rec.build_variant(part, Art.ART_SEED, b, p.pal[s])
-		p.ms[p.keys[s]] = (Time.get_ticks_usec() - tb) / 1000.0
-		parts.append(part)
-		p.baked[s] = true
-		var g: Dictionary = rec.grounds(b)
-		for k in 8:
-			var e = g.get(k)
-			if e is Array and e.size() >= 5 and part.ground_layer(e[0]) >= 0:
-				p.rows[TC + 8 * (s - 1) + k] = [e[0], float(e[1]) + EDGE_STEP * s, float(e[2]), float(e[3]), e[4]]
-	set.set_extras(parts)
-	p.ms["extras"] = set.ms.get("extras", 0.0)
-	p.species[0] = base_species(set)
-	for s in range(1, n):
-		p.species[s] = slot_species(set, p.keys[s], p.species[0]) if p.baked[s] else p.species[0]
-	p.ms["total"] = (Time.get_ticks_usec() - t0) / 1000.0
-	_current = p
-	bakes += 1
 	return p
 
-static func current() -> Planet:
-	return _current
+static func _wait(p: Planet) -> void:
+	if p.task >= 0:
+		WorkerThreadPool.wait_for_group_completion(p.task)
+		p.task = -1
+	p.batch = null
 
-## Forget the cached planet and remove any planet extras (tests).
-static func reset() -> void:
-	if _current != null and not _current.gen1:
-		Art.get_set().set_extras([])
-	_current = null
+static func _reap() -> void:
+	for i in range(_orphans.size() - 1, -1, -1):
+		var o: Planet = _orphans[i]
+		if o.task < 0 or WorkerThreadPool.is_group_task_completed(o.task):
+			_wait(o)
+			_orphans.remove_at(i)
 
 # ---- recipes ------------------------------------------------------------------------------------------------
 

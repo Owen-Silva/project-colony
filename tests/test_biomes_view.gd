@@ -412,6 +412,7 @@ func scene_test_bv_gen2_idmap_follows_biome(t) -> void:
 	r.async_gen = false
 	t.root.add_child(r)
 	r.setup(w)
+	r.drain_bake()                                 # the landing bake runs on the workers; install it now
 	var p = r.planet
 	t.check(p != null and not p.gen1 and p.biomes == w.biome_set(), "the renderer's planet is the world's set")
 	var keys: Array = []
@@ -464,20 +465,51 @@ func scene_test_bv_landing_rebake(t) -> void:
 	for k: Vector2i in r._live.keys():
 		_block(w2, k)
 	var b0 := Bake.bakes
+	var mat0: ShaderMaterial = r._base
+	var t_land := Time.get_ticks_usec()
 	r.setup(w2)
+	var call_ms := (Time.get_ticks_usec() - t_land) / 1000.0
+	var kept := 0
+	for spr: Sprite2D in r._live.values():
+		if (spr.material as ShaderMaterial).get_shader_parameter("layer_of") == mat0.get_shader_parameter("layer_of"):
+			kept += 1
+	t.check(r.bake_pending() and r.planet.gen1 and is_same(r._base, mat0) and kept == live,
+			"landing: the bake runs on the workers; the view keeps drawing the gen 1 material (%d of %d chunks)" % [kept, live])
+	# Keep "drawing" until the workers are done: the swap happens inside update_view, in one call.
+	var frames := 0
+	var worst := 0.0
+	var swap_call := 0.0
+	while r.bake_pending() and Time.get_ticks_usec() - t_land < 30000000:
+		var f0 := Time.get_ticks_usec()
+		r.update_view(c.x, c.y, view)
+		var f_ms := (Time.get_ticks_usec() - f0) / 1000.0
+		if r.bake_pending():
+			worst = maxf(worst, f_ms)
+			frames += 1
+			OS.delay_msec(5)
+		else:
+			swap_call = f_ms
 	var p = r.planet
-	t.check(not p.gen1 and Bake.bakes == b0 + 1 and r.loaded_count() == live, "landing bakes the planet once and keeps the %d live chunks" % live)
+	t.check(not r.bake_pending() and not p.gen1 and Bake.bakes == b0 + 1 and r.loaded_count() == live,
+			"landing bakes the planet once (swapped after %d frames) and keeps the %d live chunks" % [frames, live])
 	var same := 0
 	for spr: Sprite2D in r._live.values():
 		if (spr.material as ShaderMaterial).get_shader_parameter("kind_of") == p.kinds and (spr.material as ShaderMaterial).get_shader_parameter("layer_of").size() == 64:
 			same += 1
 	t.check(same == live, "every live chunk switched to the planet's material (%d of %d)" % [same, live])
+	var lay := 0
+	for spr: Sprite2D in r._live.values():
+		if (spr.material as ShaderMaterial).get_shader_parameter("layer_of") == r._base.get_shader_parameter("layer_of"):
+			lay += 1
+	t.check(lay == live, "all %d live chunks swapped in the same call (%d on the new table)" % [live, lay])
 	var baked: Array = []
 	for sl in p.keys.size():
 		if p.baked[sl]:
 			baked.append("%s %.1f ms" % [p.keys[sl], p.ms.get(p.keys[sl], -1.0)])
-	print("BIOVIEW landing re-bake: %.1f ms (%d live chunks refilled; set %s; baked %s; extras %.1f ms, bake total %.1f ms)" % [
-			r.landing_bake_ms, live, p.keys, baked, p.ms.get("extras", -1.0), p.ms.get("total", -1.0)])
+	var async_ms: float = r.landing_bake_ms
+	print("BIOVIEW landing re-bake: %.1f ms on the main thread (setup %.1f ms + swap call %.1f ms, swap itself %.1f ms; %d live chunks refilled; set %s; baked %s; extras %.1f ms); workers %.1f ms wall, swap %.1f ms after landing; worst update_view while baking %.2f ms over %d calls; bake total %.1f ms" % [
+			async_ms, call_ms, swap_call, r.landing_swap_ms, live, p.keys, baked, p.ms.get("extras", -1.0),
+			p.ms.get("work", -1.0), r.landing_wait_ms, worst, frames, p.ms.get("total", -1.0)])
 	for i in 4:
 		r.update_view(c.x, c.y, view)
 	t.check(Ambient.view_biome == w2.biome(floori(c.x / Defs.TILE_PX), floori(c.y / Defs.TILE_PX)), "the weather follows the biome under the camera")
@@ -486,6 +518,16 @@ func scene_test_bv_landing_rebake(t) -> void:
 	t.check(r._base.get_shader_parameter("mirror_mask_hi") == 0, "gen 1 material again")
 	r.update_view(c.x, c.y, view)
 	t.check(Ambient.view_biome == 0, "gen 1 weather biome 0")
+	# Before/after: the same landing with the bake on the main thread (async_bake off: this lane's old path).
+	Bake.reset()
+	r.async_bake = false
+	r.setup(w2)
+	var sync_ms: float = r.landing_bake_ms
+	t.check(not r.bake_pending() and not r.planet.gen1 and r.planet.biomes == w2.biome_set(), "sync landing installs inside setup")
+	print("BIOVIEW landing main-thread freeze: sync %.1f ms -> async %.1f ms (%.1f%%)" % [sync_ms, async_ms, 100.0 * async_ms / maxf(sync_ms, 0.001)])
+	t.check(async_ms < 0.25 * sync_ms, "the landing freeze is gone: async %.1f ms vs sync %.1f ms on the main thread" % [async_ms, sync_ms])
+	r.async_bake = true
+	r.setup(w1)
 	r.queue_free()
 	Bake.reset()
 	Ambient.view_biome = 0
@@ -502,6 +544,7 @@ func scene_test_bv_gen2_chunk_build_budget(t) -> void:
 	r.async_gen = false
 	t.root.add_child(r)
 	r.setup(w)
+	r.drain_bake()
 	var n := [0]
 	var best := INF
 	var best_ms := 0.0

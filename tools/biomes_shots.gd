@@ -10,6 +10,7 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const Ambient = preload("res://game/art/ambient.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
 
 class Errs extends Logger:
 	var count := 0
@@ -30,6 +31,7 @@ var _wait := 3.0
 var _shots := 0
 var _wx_missing := 0
 var _wrong := 0
+var _land = null            # a gen 2 landing being timed until its bake is swapped in (see _track_landing)
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -48,8 +50,12 @@ func _initialize() -> void:
 		_q.append({"plan": s})
 		_q.append({"seed": s, "gen": 1})
 		_q.append({"spot": "home", "zoom": 2.0, "tag": "gen1_home"})
+	if not seeds.is_empty():                 # before/after: the first seed's landing again, baked on the main thread
+		_q.append({"seed": seeds[0], "gen": 2, "sync": true})
 
 func _process(d: float) -> bool:
+	if _land != null and _track_landing(d):
+		return false
 	_t += d
 	if _t < _wait:
 		return false
@@ -63,8 +69,17 @@ func _process(d: float) -> bool:
 	var s = main.sim
 	if a.has("seed"):
 		SimS.gen_new_worlds = a.gen
+		var sync: bool = a.get("sync", false)
+		if sync:
+			Bake.reset()                         # the set is cached from this seed's first landing: bake it again
+			main.chunks.async_bake = false
+		var t0 := Time.get_ticks_usec()
 		main.start_new_game(a.seed, 0)
+		var start_ms := (Time.get_ticks_usec() - t0) / 1000.0
+		main.chunks.async_bake = true
 		SimS.gen_new_worlds = 2
+		if a.gen == 2:
+			_land = {"seed": a.seed, "mode": "sync" if sync else "async", "start": start_ms, "n": 0, "worst": 0.0, "first": 0.0, "tail": false}
 		print("BIOSHOT world seed %d gen %d (world gen_ver %d) set %s" % [a.seed, a.gen, main.sim.world.gen_ver,
 			Array(main.sim.world.biome_set()).map(func(b): return Biomes.NAMES[b])])
 		_wait = 2.0
@@ -80,6 +95,28 @@ func _process(d: float) -> bool:
 		_wait = 1.8
 	elif a.has("shot"):
 		_shot(s, a.shot)
+	return false
+
+## Hold the queue while a gen 2 landing's bake is on the workers, then print its timings. Frame 1's delta is
+## the landing frame itself (start_new_game ran in it); "worst" covers the later frames up to and including the
+## one after the swap (its delta holds the swap). Returns false when done.
+func _track_landing(d: float) -> bool:
+	var ms := d * 1000.0
+	_land.n += 1
+	if _land.n == 1:
+		_land.first = ms
+		return true
+	_land.worst = maxf(_land.worst, ms)
+	if main.chunks.bake_pending():
+		return true
+	if not _land.tail:
+		_land.tail = true
+		return true
+	var c = main.chunks
+	print("BIOSHOT landing seed %d %s: start_new_game %.0f ms (landing frame %.0f ms); landing on the main thread %.1f ms (swap %.1f ms); bake on the workers %.0f ms, %d frames; worst frame after the landing frame %.1f ms" % [
+			_land.seed, _land.mode, _land.start, _land.first, c.landing_bake_ms, c.landing_swap_ms, c.landing_wait_ms, _land.n - 2, _land.worst])
+	_land = null
+	_t = 0.0
 	return false
 
 ## The landing, one interior spot per biome of the set (sampled every 64 tiles, the same biome 48 tiles round it),
