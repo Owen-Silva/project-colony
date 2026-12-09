@@ -11,7 +11,11 @@ extends RefCounted
 ##              gets the cheap checks and the integer score of plan 2.2; the best KEEP are kept (ties to the lower
 ##              tile key y * 65536 + wrap_x(x)).
 ##   CONFIRM -> one host.cit_placement_error per PLAN_FULL_EVERY ticks, never when tick % ECON_SLOT_TICKS <=
-##              ECON_SLOT_GUARD, best first; the first "" is the answer.
+##              ECON_SLOT_GUARD, best first; the first "" is the answer. Lane cit-perf: before each candidate's full
+##              check, host.cit_warm(kind, x, y, part) for part 0..WARM_PARTS-1, one part a tick (a part the host
+##              has nothing to do for is skipped in the same tick), so the colony's placement floods (0.2-1 ms
+##              each on the cloud runner, 2-2.7 ms together) land on separate ticks; then the check reads them.
+##              At most one heavy host call (a warm part or the full check) a tick, none on econ slot ticks.
 ## Frontage (plan 2.2 step 1) comes out of the scan's score: a footprint whose side touches a path, road or worn
 ## trail scores +40 (+20 more for a road), worth 20 tiles of commute, so homes line the path when one is near and
 ## form rings round the fire when none is. Homes anchor on the town centre; when its rings hold no spot they try
@@ -32,6 +36,7 @@ enum St { START, COLLECT, PATCH, SCAN, CONFIRM }
 enum Cls { HOME, FARM, GATHER, WORKSHOP, OTHER }
 
 const KEEP := 4                     # candidates kept for the full check
+const WARM_PARTS := 3               # host.cit_warm parts before a full check (lane cit-perf)
 const NEG := -(1 << 40)             # "rejected" score
 const MAX_ANCHORS := 8              # homes: the centre plus up to 7 existing homes
 const FARM_RING := 20               # farm: rings round home (plan: soil within ~20 tiles)
@@ -69,6 +74,7 @@ var cheap_max := 0                  # the most units any step used
 var full_calls := 0                 # cit_placement_error calls made by step
 var full_on_slot := 0               # of those, on an econ slot tick (must stay 0)
 var full_min_gap := 1 << 30         # smallest tick gap between two full checks
+var warm_calls := 0                 # host.cit_warm parts that did work (lane cit-perf)
 
 # --- Head scratch (reused; saved) -----------------------------------------------------------------------------------
 var _state: int = St.START
@@ -104,6 +110,7 @@ var _px := 0
 var _py := 0
 var _best_n := 0
 var _ci := 0
+var _warm := 0                      # CONFIRM: warm parts done for candidate _ci (lane cit-perf)
 var _bids := PackedInt32Array()
 var _homes := PackedInt32Array()    # x, y pairs (top-left)
 var _works := PackedInt32Array()    # x, y pairs
@@ -170,8 +177,9 @@ func pending() -> int:
 
 func step(tick: int) -> void:
 	_used = 0
-	var full_ok: bool = tick - _last_full >= DefsCit.PLAN_FULL_EVERY \
-		and tick % DefsCit.ECON_SLOT_TICKS > DefsCit.ECON_SLOT_GUARD
+	var slot_ok: bool = tick % DefsCit.ECON_SLOT_TICKS > DefsCit.ECON_SLOT_GUARD
+	var full_ok: bool = tick - _last_full >= DefsCit.PLAN_FULL_EVERY and slot_ok
+	var heavy := false                 # one heavy host call a tick: a warm part or the full check
 	var guard := 0
 	while not _q_hid.is_empty() and _used < DefsCit.PLAN_CHEAP_PER_TICK and guard < 64:
 		guard += 1
@@ -202,9 +210,19 @@ func step(tick: int) -> void:
 			else:
 				break     # this tick's budget is spent
 		else:
+			if heavy or not slot_ok:
+				break
+			if _warm < WARM_PARTS:
+				var part := _warm
+				_warm += 1
+				if bool(host.cit_warm(_kind, _best_x[_ci], _best_y[_ci], part)):
+					heavy = true
+					warm_calls += 1
+				continue
 			if not full_ok:
 				break
 			full_ok = false
+			heavy = true
 			_confirm(tick)
 	cheap_last = _used
 	cheap_max = maxi(cheap_max, _used)
@@ -231,6 +249,7 @@ func _start() -> void:
 	_d = 0
 	_k = 0
 	_pc = 0
+	_warm = 0
 	_homes.clear()
 	_works.clear()
 	_deps.clear()
@@ -411,6 +430,7 @@ func _confirm(tick: int) -> void:
 	if tick % DefsCit.ECON_SLOT_TICKS <= DefsCit.ECON_SLOT_GUARD:
 		full_on_slot += 1
 	_last_full = tick
+	_warm = 0
 	var err: String = host.cit_placement_error(_kind, x, y)
 	if err == "":
 		_finish(true, x, y, int(_best_s[_ci]), _reason(x, y, _best_f[_ci]))
@@ -670,12 +690,13 @@ func _reason(x: int, y: int, f: int) -> String:
 func _scalars() -> Array:
 	return [_state, _hid, _cls, _sw, _sh, _hx, _hy, _ax, _ay, _cx, _cy, _rad, _bi, _fire_x, _fire_y, _has_fire,
 		_in_res, _in_x, _in_y, _has_in, _dep_x, _dep_y, _has_dep, _anchor_i, _d, _k, _dmax, _pc, _px, _py,
-		_best_n, _ci, _last_full]
+		_best_n, _ci, _last_full, _warm]
 
 func _set_scalars(a: Array) -> void:
 	if a.size() < 33:
 		_state = St.START
 		return
+	_warm = clampi(int(a[33]), 0, WARM_PARTS) if a.size() > 33 else 0   # lane cit-perf (older saves: none done)
 	_state = int(a[0]); _hid = int(a[1]); _cls = int(a[2]); _sw = int(a[3]); _sh = int(a[4])
 	_hx = int(a[5]); _hy = int(a[6]); _ax = int(a[7]); _ay = int(a[8]); _cx = int(a[9]); _cy = int(a[10])
 	_rad = int(a[11]); _bi = int(a[12]); _fire_x = int(a[13]); _fire_y = int(a[14]); _has_fire = int(a[15])

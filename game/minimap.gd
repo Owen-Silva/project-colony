@@ -20,6 +20,7 @@ extends Control
 ## x1.5 at 1080p, so the minimap grows with the HUD and stays clear of the top-right speed/zoom badge
 ## (at 1080p the badge is ~45 px tall: a fixed 36 px top had it drawn over the minimap's top edge).
 
+const CivMarks = preload("res://game/civ_marks.gd")
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
 
@@ -121,6 +122,8 @@ func setup(p_sim, map_view = null) -> void:
 func _process(_delta: float) -> void:
 	if _map_view != null and _map_view.sim != sim and _map_view.sim != null:
 		setup(_map_view.sim, _map_view)          # main reset the map view for a new game / load
+	if sim != null:
+		CivMarks.of(sim).update(sim)              # lane worldview: copy settlements in sight even while hidden (cheap when idle)
 	if sim == null or not is_visible_in_tree():
 		return
 	if get_viewport_rect().size != _laid_for:
@@ -154,6 +157,10 @@ func _signature() -> int:
 	if regions != null:
 		h = h * 31 + int(regions.chunks_built) * 7919 + int(regions.fog_updates)
 		h = h * 31 + regions.spent.size()
+	var cm = CivMarks.of(sim)                     # lane worldview: remembered civ settlements (drawn by draw_marks)
+	if cm != null:
+		cm.update(sim)
+		h = h * 31 + int(cm.version)
 	return h * 31 + _dots_hash(ex)
 
 ## Buildings (count, done), the hero's state and every dot on the minimap in minimap px (colonists

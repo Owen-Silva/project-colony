@@ -81,6 +81,12 @@ cit_terrain(x: int, y: int) -> int       # Defs.Terrain
 cit_road(x: int, y: int) -> int          # 0 none, 1 path, 2 road
 cit_blocked(x: int, y: int) -> int       # building id whose footprint covers the tile, else 0
 cit_placement_error(kind: String, x: int, y: int) -> String   # "" = can place (the full, expensive check)
+cit_warm(kind: String, x: int, y: int, part: int) -> bool    # lane cit-perf: do part `part` (0..WARM_PARTS-1) of
+                                         # the full check's work ahead of it (fill the host's own memos); true =
+                                         # it did heavy work this call, false = nothing to do (the stub: always
+                                         # false). Never changes an answer: cit_placement_error gives the same
+                                         # result warmed or not. Colony: 0 = cut-off flood, 1 = enclosed flood,
+                                         # 2 = gather tiles (gatherer kinds only).
 cit_depots() -> PackedInt32Array         # finished crate/storage/warehouse ids, ascending
 cit_set_job(aid: int, job: int, target: int) -> void   # DefsCit.Job: NONE / BUILDING (target bid) / COMMONS
                                          # (target Res) / SITE (target site bid) / CREW (target 0). Children: refused.
@@ -150,6 +156,11 @@ request(hid: int, kind: String, home: Vector2i, tick: int) -> void   # queue a s
 cancel(hid: int) -> void
 step(tick: int) -> void          # <= PLAN_CHEAP_PER_TICK cheap checks a tick; <= 1 cit_placement_error per
                                  # PLAN_FULL_EVERY ticks and none when tick % ECON_SLOT_TICKS <= ECON_SLOT_GUARD
+                                 # lane cit-perf: before each candidate's full check, host.cit_warm(kind, x, y,
+                                 # part) for part 0..WARM_PARTS-1 (3), one part a tick on earlier ticks (a part
+                                 # that returns false costs no tick); at most one heavy host call a tick (a warm
+                                 # part or the full check), none on econ slot ticks. Saved: _scalars() gained
+                                 # `_warm` (34 values; a 33-value save loads with _warm = 0).
 result(hid: int) -> Dictionary   # {} = pending/none; else {"ok": bool, "kind", "x", "y", "score", "reason"}; clears it
 pending() -> int
 to_save() -> Dictionary; from_save(d) -> void; canonical() -> Array

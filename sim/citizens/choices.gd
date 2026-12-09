@@ -57,9 +57,9 @@ var stage := 1
 var _bj := 0
 var _bjt := 0
 var _bv := -1
-var _bname := ""
+var _bn := PackedInt32Array([0, 0])   # the best option's name as [job, target] (lane cit-perf: named only for a note)
 var _sv := -1
-var _sname := ""
+var _sn := PackedInt32Array([0, 0])   # the next best's
 var _cv := -1
 
 func _init() -> void:
@@ -350,9 +350,9 @@ func _work_pass(tick: int) -> int:
 		_bj = DC.Job.NONE
 		_bjt = 0
 		_bv = 0
-		_bname = "rest"
+		_bn[0] = DC.Job.NONE
 		_sv = 0
-		_sname = "rest"
+		_sn[0] = DC.Job.NONE
 		_cv = 0 if cur_job == DC.Job.NONE else -1
 		for j in own_ids.size():
 			var kind: String = own_kind[j]
@@ -361,17 +361,17 @@ func _work_pass(tick: int) -> int:
 			var mine: bool = cur_job == DC.Job.BUILDING and cur_jt == own_ids[j]
 			if not mine and own_workers[j] >= own_cap[j]:
 				continue
-			_consider(DC.Job.BUILDING, own_ids[j], _bld_value(kind, ls), "work their %s" % kind, cur_job, cur_jt)
+			_consider(DC.Job.BUILDING, own_ids[j], _bld_value(kind, ls), cur_job, cur_jt)
 		for k in DC.COMMONS.size():
 			var r: int = int(DC.COMMONS[k][0])
-			_consider(DC.Job.COMMONS, r, _commons_value(k, ls), "gather %s by hand" % Defs.RES_NAMES[r], cur_job, cur_jt)
+			_consider(DC.Job.COMMONS, r, _commons_value(k, ls), cur_job, cur_jt)
 		if site > 0 and site_on_hand and site_left > 0:
 			var mine2: bool = cur_job == DC.Job.SITE and cur_jt == site
 			if mine2 or builders < DC.MAX_BUILDERS:
 				var sv: int = project_gain * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
-				_consider(DC.Job.SITE, site, sv, "build their %s" % _c.hh.plan_kind[hid], cur_job, cur_jt)
+				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
 		if cur_job == DC.Job.CREW or _c.crew_open():
-			_consider(DC.Job.CREW, 0, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, "join the works crew", cur_job, cur_jt)
+			_consider(DC.Job.CREW, 0, _c.gov.crew_pay * v[FOOD] * _pct(ls) / 100, cur_job, cur_jt)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
 		if not same:
@@ -404,25 +404,43 @@ func _work_pass(tick: int) -> int:
 					who, aid, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 			else:
 				_c.note(hid, "%s #%d: %s, worth %d a day (next best: %s, %d). Food %d%% covered without them." % [who,
-					aid, _bname, _bv, _sname, _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
+					aid, _job_name(_bn), _bv, _job_name(_sn), _sv, _c.hh.get_sat(hid, DC.Tier.FOOD) / 100])
 	_needs(-1)
 	_values()
 	return made
 
-func _consider(job: int, jt: int, val: int, name: String, cur_job: int, cur_jt: int) -> void:
+func _consider(job: int, jt: int, val: int, cur_job: int, cur_jt: int) -> void:
 	if job == cur_job and jt == cur_jt:
 		_cv = val
 	if val > _bv:
 		if _bj != DC.Job.NONE or _bv > 0:
 			_sv = _bv
-			_sname = _bname
+			_sn[0] = _bn[0]
+			_sn[1] = _bn[1]
 		_bj = job
 		_bjt = jt
 		_bv = val
-		_bname = name
+		_bn[0] = job
+		_bn[1] = jt
 	elif val > _sv:
 		_sv = val
-		_sname = name
+		_sn[0] = job
+		_sn[1] = jt
+
+## An option's words for the family's notes (lane cit-perf: built only when a note is written; the work pass used
+## to format one per option per person). Same text as before.
+func _job_name(n: PackedInt32Array) -> String:
+	match n[0]:
+		DC.Job.BUILDING:
+			var j := _own_index(n[1])
+			return "work their %s" % (own_kind[j] if j >= 0 else "")
+		DC.Job.COMMONS:
+			return "gather %s by hand" % Defs.RES_NAMES[n[1]]
+		DC.Job.SITE:
+			return "build their %s" % _c.hh.plan_kind[hid]
+		DC.Job.CREW:
+			return "join the works crew"
+	return "rest"
 
 func _bld_value(kind: String, ls: int) -> int:
 	var u: Array = DC.UNITS_DAY[kind]
