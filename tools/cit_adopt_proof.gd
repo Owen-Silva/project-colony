@@ -126,6 +126,18 @@ func _hands_off(d: Dictionary, adopt: bool, ticks: int) -> Dictionary:
 	s.events.clear()
 	var c = s.colony
 	var r := {"cit": 1 if c.cit != null else 0, "pop0": c.agents.size(), "idle0": c.idle_count()}
+	if adopt and int(opt.get("conc", 0)) > 0:    # --conc=1 also prints the adoption's households (ADOPTH, lane cit-adopt2)
+		var sl: Array = []
+		for a in d["colony"]["agents"]:
+			sl.append("%d@%d%s" % [int(a.id), int(a.get("sh", 0)), "c" if int(a.get("ls", 0)) == 1 else ""])
+		var hs: Array = []
+		for b in c.buildings:
+			if b.done and DC.is_home(String(b.kind)):
+				hs.append("%d:%s/%d" % [int(b.id), b.kind, int(Defs.bdef(b.kind).get("beds", 0))])
+		print("ADOPTH homes %s | slept %s" % [" ".join(hs), " ".join(sl)])
+		if c.cit != null:
+			for hid in c.cit.household_ids():
+				print("ADOPTH hh=%d home=%d members=%s" % [hid, int(c.cit.card(hid).home), str(c.cit.hh.members[hid])])
 	# Lead (cit-bal 5): the staffed gate counts only the buildings that stood at the load (adoption); work buildings
 	# the families built afterwards are their own and are not empty public slots. staffed_all keeps the whole count.
 	var ids0 := {}
