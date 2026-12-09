@@ -3072,8 +3072,8 @@ static func _bl_ibex(f: int, walk: bool) -> Image:
 	Chars._ink(c)
 	return c
 
-## Snow leopard facing right (56x30 cell, origin (28, 26)): a lean big cat standing on long legs with big
-## pale paws, smoky coat lit top-left with bold dark open rosettes, a raised head with round dark-backed
+## Snow leopard facing right (56x30 cell, origin (28, 26)): a long low-slung big cat on short sturdy
+## shaded legs with big pale paws, smoky coat lit top-left (shadowed underside) with bold dark open rosettes, a raised head with round dark-backed
 ## ears and a pale green eye, and the long thick ringed tail sweeping low, curling up at the dark tip.
 ## walk: 6 frames (stride, tail tip swings); idle: tail sway, head dip, ear flick, blink.
 static func _bl_leopard(f: int, walk: bool) -> Image:
@@ -3083,11 +3083,11 @@ static func _bl_leopard(f: int, walk: bool) -> Image:
 	var sw: int = BL_SWING[f] if walk else [0, 0, 1, 2, 1, 0][f]
 	var c := Px.img(56, 30)
 	var t := Px.img(56, 30)
-	var tp := [Vector2(14.0, 11.5 + by), Vector2(10.0, 14.5 + by), Vector2(7.0, 18.5 + by),
-		Vector2(4.0, 20.5 + by), Vector2(2.0, 18.0 + by - sw), Vector2(2.5, 14.0 + by - sw)]
+	var tp := [Vector2(14.0, 13.5 + by), Vector2(10.0, 16.5 + by), Vector2(7.0, 20.5 + by),
+		Vector2(4.0, 22.5 + by), Vector2(2.0, 20.0 + by - sw), Vector2(2.5, 16.0 + by - sw)]
 	for k in tp.size() - 1:
 		Chars._seg(t, tp[k], tp[k + 1], l[3], 4 if k < 3 else 3)
-	Chars._shade_blob(t, 8.0, 12.0 + by, 10.0, 9.0, l, 2, 4, 0.5)
+	Chars._shade_blob(t, 8.0, 14.0 + by, 10.0, 9.0, l, 2, 4, 0.5)
 	for k in [1, 2, 3]:
 		var q: Vector2 = (tp[k] as Vector2).lerp(tp[k + 1], 0.5)
 		var dv := ((tp[k + 1] as Vector2) - (tp[k] as Vector2)).normalized()
@@ -3098,27 +3098,27 @@ static func _bl_leopard(f: int, walk: bool) -> Image:
 		Px.tint(t, roundi(tip.x) + o.x, roundi(tip.y) + o.y, l[0])
 	var far := Px.img(56, 30)
 	var near := Px.img(56, 30)
-	_bl_legs(far, near, [19, 34, 15, 31], 15 + by, 26, 3, [l[2], l[3], l[4]], l[3], f, walk)
-	for p: Vector2i in [Vector2i(16, 20), Vector2i(17, 22), Vector2i(32, 21), Vector2i(33, 23)]:
-		Px.tint(near, p.x, p.y + by, l[1])
+	_bl_legs(far, near, [19, 34, 15, 31], 17 + by, 26, 3, [l[1], l[2], l[3]], l[3], f, walk)
+	for p: Vector2i in [Vector2i(16, 22), Vector2i(17, 24), Vector2i(32, 22), Vector2i(33, 24)]:
+		Px.tint(near, p.x, p.y + by, l[0])
 	var b := Px.img(56, 30)
-	Px.ellipse(b, 24.5, 13.5 + by, 10.5, 3.9, l[3])
-	Px.ellipse(b, 16.5, 13.0 + by, 5.2, 4.6, l[3])
-	Px.ellipse(b, 32.0, 13.0 + by, 5.0, 5.0, l[3])
-	Chars._seg(b, Vector2(33.0, 11.0 + by), Vector2(38.5, 9.0 + by + hb), l[3], 5)
-	Chars._shade_blob(b, 24.5, 10.0 + by, 16.0, 8.0, l, 2, 4, 0.45)
-	for x in range(15, 35):
-		for y in range(19 + by, 11 + by, -1):
+	Px.ellipse(b, 24.5, 15.5 + by, 10.5, 4.3, l[3])
+	Px.ellipse(b, 16.5, 15.0 + by, 5.4, 5.0, l[3])
+	Px.ellipse(b, 32.0, 15.0 + by, 5.0, 5.0, l[3])
+	Chars._seg(b, Vector2(33.0, 13.0 + by), Vector2(38.5, 11.0 + by + hb), l[3], 5)
+	Chars._shade_blob(b, 24.5, 12.0 + by, 16.0, 8.0, l, 2, 4, 0.45)
+	for x in range(13, 37):
+		for y in range(21 + by, 13 + by, -1):
 			if Px.get_a(b, x, y) > 0.5:
-				b.set_pixel(x, y, l[4])
+				b.set_pixel(x, y, l[2])
 				break
 	for q: Vector2i in [Vector2i(13, 10), Vector2i(18, 11), Vector2i(23, 10), Vector2i(28, 11), Vector2i(16, 14),
 			Vector2i(21, 14), Vector2i(26, 14), Vector2i(31, 13), Vector2i(34, 9)]:
-		var qy := q.y + by
+		var qy := q.y + 2 + by
 		for o: Vector2i in [Vector2i(1, -1), Vector2i(0, 0), Vector2i(2, 0), Vector2i(1, 1)]:
 			Px.tint(b, q.x + o.x, qy + o.y, l[0])
 		Px.tint(b, q.x + 1, qy, l[2])
-	var hy := 9.0 + by + hb
+	var hy := 11.0 + by + hb
 	var iy := roundi(hy)
 	var h := Px.img(56, 30)
 	Px.ellipse(h, 41.0, hy, 4.0, 3.5, l[3])
@@ -3208,12 +3208,15 @@ static func _bl_blades(im: Image, n: int, sd: int, ramp: Array, rows: Vector2i =
 			_bl_px(im, x + (lean if k == h else 0), y - k, ramp[4] if k == h else ramp[3])
 
 ## Highland meadow: rolling green tones, blades, petals blown in from the orchards, white clover.
+## The tile repeats across whole hillsides, so the broad 16 px octave is kept weak and the octave seeds
+## (sd+3/+4/+6) are ones whose column and row means stay flat (no light stripe every 64 px).
 static func _bl_meadow(sd: int) -> Image:
 	var im := Px.img(N, N)
 	for y in N:
 		for x in N:
-			var t := Px.noise(x, y, sd, 16.0, N) * 0.65 + Px.noise(x, y, sd + 1, 8.0, N) * 0.35
-			im.set_pixel(x, y, _bl_tone(BL_MEADOW, 2, 3, (t - 0.3) * 1.3, x, y))
+			var t := Px.noise(x, y, sd + 3, 16.0, N) * 0.3 + Px.noise(x, y, sd + 4, 8.0, N) * 0.45 \
+					+ Px.noise(x, y, sd + 6, 4.0, N) * 0.25
+			im.set_pixel(x, y, _bl_tone(BL_MEADOW, 2, 3, (t - 0.25) * 1.5, x, y))
 	_bl_blades(im, 80, sd + 2, BL_MEADOW)
 	for i in 6:
 		_bl_petal(im, Px.hash3(i, sd, 7), Px.hash3(i, sd, 8), i)
