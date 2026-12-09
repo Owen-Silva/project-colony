@@ -160,7 +160,7 @@ func _case_saves(tag: String) -> void:
 			a.step()
 			if a.tick % 64 == 0:
 				a.events.clear()
-				a.event_to.clear()   # (Sim.event: the parallel recipient list)
+				_clear_event_to(a)
 				Pathfind.fail_log.clear()
 		print("MPAB save tag=%s name=%s h=%d,%s,%d" % [tag, it[0], ha, hb, a.state_hash()])
 
@@ -198,7 +198,7 @@ func _case_n2(tag: String) -> void:
 						slot_sum[k] += Sim.prof[k]
 				if s.tick % 64 == 0:
 					s.events.clear()
-					s.event_to.clear()   # (Sim.event: the parallel recipient list)
+					_clear_event_to(s)
 					Pathfind.fail_log.clear()
 			var st := _stats(us)
 			var slots := PackedStringArray()
@@ -233,7 +233,7 @@ func _drive(s, ticks: int, before: Callable, after: Callable, save_at: int, save
 					slot_sum[k] += Sim.prof[k]
 		if s.tick % 64 == 0:
 			s.events.clear()
-			s.event_to.clear()   # (Sim.event: the parallel recipient list)
+			_clear_event_to(s)
 		after.call()
 		if i == save_at:
 			var f := FileAccess.open(save_path, FileAccess.WRITE)
@@ -328,3 +328,9 @@ static func _as_v2(text: String) -> String:
 			for k in ["hp", "cold", "down", "sh", "inside"]:
 				ag.erase(k)
 	return JSON.stringify(d)
+
+# Sim.event keeps a parallel recipient list (event_to) on the lane; main has none and this file runs unchanged there.
+func _clear_event_to(s) -> void:
+	var et = s.get("event_to")
+	if et != null:
+		et.clear()
