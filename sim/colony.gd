@@ -25,6 +25,7 @@ const Hazards = preload("res://sim/hazards.gd")
 const Families = preload("res://sim/families.gd")   # lane families: ages, children, old age, migrants
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: big things lie on the ground until carried
 const Econ = preload("res://sim/econ/econ.gd")    # stage 4 economy facade (ECON_CONTRACT section 3)
+const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # citizens phase 1 (lane cit1)
 const Charter = preload("res://sim/charter.gd")   # lane charter2: a chartered Town Hall can't be removed
 
 const PATHS_PER_TICK := 4
@@ -91,6 +92,10 @@ var instant_build := true
 # Stage 4 economy facade (ECON_CONTRACT 10): null until the town is chartered (survival play pays one null check a
 # tick); saved as the optional key "econ" only once chartered, so unchartered saves and hashes are unchanged.
 var econ = null
+# Citizens phase 1 (lane cit1, CITIZENS_CONTRACT 7): the facade (sim/citizens/citizens.gd) and its host
+# (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
+var cit = null
+var cit_host = null
 var _paths_left := 0
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
@@ -138,9 +143,10 @@ func land(hero: Vector2i) -> void:
 	var b := _new_building("crate", crate.x, crate.y)
 	b["done"] = true
 	_add_building(b)
-	for r in Defs.RES_COUNT:
-		stock[r] = Defs.START_STOCK[r]
-	add_colonists(Defs.START_COLONISTS)
+	if cit_host == null:     # citizens: the landing party and its supplies arrive on the first step (host_colony)
+		for r in Defs.RES_COUNT:
+			stock[r] = Defs.START_STOCK[r]
+		add_colonists(Defs.START_COLONISTS)
 	eat_timer = Defs.EAT_INTERVAL / maxi(1, agents.size())
 	# perf5 (time only): label the ground round the landing now, at game start, not inside tick 0 (the herd-spot
 	# check by the colony, spots 16-40 tiles out, and the first sites' checks relabelled 1-9 chunks there, ~0.3-1 ms
@@ -168,6 +174,8 @@ func add_colonists(n: int) -> void:
 		if taken:
 			continue
 		agents.append(_new_agent(p))
+		if cit_host != null:
+			cit_host.added(agents[-1], 0)   # citizens: a settler founds a household
 		placed += 1
 
 func _new_agent(p: Vector2i) -> Dictionary:
@@ -241,12 +249,16 @@ func capacity() -> int:
 	var c := 0
 	var wh = null
 	var n_wh := 0
+	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
+	var crate_x := maxi(0, int(cit_host.crate_store) - _store_of("crate")) if on else 0
 	for b in buildings:
 		if b.done:
 			c += _store_of(b.kind)
 			if b.kind == "warehouse":   # the only kind Industry.store_bonus adds to (the same for each)
 				wh = b
 				n_wh += 1
+			elif on:
+				c += crate_x if b.kind == "crate" else int(DefsCit.PANTRY.get(b.kind, 0))
 	if wh != null:
 		c += n_wh * Industry.store_bonus(self, wh)
 	return c
@@ -410,15 +422,32 @@ func _slots_used(shelter_id: int) -> int:
 func add_food(n: int) -> int:
 	var got := mini(n, maxi(0, capacity() - stock_total() - storage_incoming))
 	stock[R.FOOD] += got
+	if cit != null:
+		cit.deposit(0, R.FOOD, got)       # citizens: goods from outside the hauling are public
 	produced[R.FOOD] += n
 	return got
 
-## Put n of resource r into storage, as much as fits. Returns what went in.
-func deposit(r: int, n: int) -> int:
+## Put n of resource r into storage, as much as fits. Returns what went in. `carrier` (citizens only): the agent whose
+## load this is; its goods are credited to their owner (lane cit1b), else they are public.
+func deposit(r: int, n: int, carrier = null) -> int:
 	var got := mini(n, maxi(0, storage_free()))
 	if got > 0:
 		stock[r] += got
+		if cit != null:
+			if carrier != null:
+				_credit_load(carrier, r, got)
+			else:
+				cit.deposit(0, r, got)
 	return got
+
+## Citizens (lane cit1b): a carried load reaching storage is credited to its owner `a.co`. New goods pay the levy;
+## goods that came out of the owner's own claim (`a.cl` 1: a delivery that was cancelled or did not fit) do not,
+## since they paid it when they first came in.
+func _credit_load(a: Dictionary, r: int, n: int) -> void:
+	if int(a.get("cl", 0)) == 1:
+		cit.redeposit(int(a.get("co", 0)), r, n)
+	else:
+		cit.deposit(int(a.get("co", 0)), r, n)
 
 ## QA-2: deposit from outside the colony's own hauling (the hero's pack, the /give cheat): as much
 ## as fits in room_for(r), so non-food goods never fill the food room (seed 11 never grew: storage
@@ -427,11 +456,15 @@ func deposit_goods(r: int, n: int) -> int:
 	var got := mini(n, room_for(r))
 	if got > 0:
 		stock[r] += got
+		if cit != null:
+			cit.deposit(0, r, got)
 	return got
 
 ## Take up to n of resource r out of storage (unreserved goods only). Returns what came out.
 func withdraw(r: int, n: int) -> int:
 	var got := mini(n, maxi(0, stock[r] - stock_reserved[r]))
+	if cit != null:
+		got = cit.take(0, r, got)        # citizens: only the public share leaves this way
 	if got > 0:
 		stock[r] -= got
 	return got
@@ -488,6 +521,8 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	if cit_host != null:
+		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
 
@@ -572,6 +607,13 @@ func place(kind: String, x: int, y: int) -> int:
 	if placement_error(kind, x, y) != "":
 		return 0
 	return place_checked(kind, x, y)
+
+## Citizens (CITIZENS_CONTRACT 7): place() for a site owned by household `owner` (0 = public). 0 = refused.
+func place_for(kind: String, x: int, y: int, owner: int) -> int:
+	var id := place(kind, x, y)
+	if id > 0 and owner != 0:
+		building(id)["own"] = owner
+	return id
 
 ## place() for a caller that has just run placement_error itself (simfix4-spikes: Sim's place command checked every
 ## site twice in one tick, the second check 0.4-0.7 ms on the cloud runner after a building change).
@@ -978,7 +1020,7 @@ func _release_all_for(id: int) -> void:
 			_release(a)
 			a.wait = 0
 			if carried_for_it and a.carry >= 0:
-				var put := deposit(a.carry, a.amt)   # what fits; the rest stays in hand (hauled later)
+				var put := deposit(a.carry, a.amt, a)   # what fits; the rest stays in hand (hauled later)
 				a.amt -= put
 				if a.amt <= 0:
 					a.carry = -1
@@ -1030,13 +1072,13 @@ func deconstruct(id: int) -> String:
 
 func set_workers(id: int, n: int) -> void:
 	var b = building(id)
-	if b == null or not b.done:
-		return
+	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0):
+		return                   # citizens: a family's building is staffed by the family
 	var want := clampi(n, 0, int(def(b.kind).cap))
 	while b.workers < want:
 		var pick = null
 		for a in agents:
-			if a.b == 0 and Families.can_work(a):   # lane families: children don't take jobs
+			if a.b == 0 and Families.can_work(a) and (cit_host == null or cit_host.may_staff(a, b)):   # lane families: children don't take jobs; citizens: crew at public buildings only
 				pick = a
 				break
 		if pick == null:
@@ -1058,6 +1100,8 @@ func complete(b: Dictionary) -> void:
 	b.progress = int(def(b.kind).build) * 100
 	if b.kind == "farm":
 		b.field = _pick_field(b)
+	if cit != null:
+		cit.on_building_done(b.id)
 
 ## Bench/tests: finish a site instantly as if fully supplied and built.
 func debug_complete(id: int) -> void:
@@ -1090,6 +1134,8 @@ func _remove_building(b: Dictionary) -> void:
 			now_open = false
 	_note_change(b, false, now_open, crate0)
 	ground.disown(b.id)        # lane hauling: its piles stay for anyone to carry
+	if cit != null:
+		cit.on_building_removed(b.id)
 
 # --- Tick ---------------------------------------------------------------------------
 
@@ -1129,6 +1175,9 @@ func _tick_food() -> void:
 	if eat_timer > 0:
 		return
 	eat_timer = maxi(1, Defs.EAT_INTERVAL * 100 / (families.eat_weight(self) if families != null else agents.size() * 100))   # lane families: children eat less
+	if cit_host != null:
+		cit_host.eat()            # citizens: one person eats through the ledger (own food, else rations by law)
+		return
 	if meal_credit > 0:
 		meal_credit -= 1          # the rest of a loaf / a cut of meat
 		hunger = maxi(0, hunger - 1)
@@ -1313,6 +1362,8 @@ func _think(a: Dictionary) -> void:
 	if families != null and families.think_child(self, a): return   # lane families: children play near home, no work or orders
 	if orders != null and orders.think(self, a):   # lane orders: a player order comes before the job
 		return
+	if cit_host != null and cit_host.think(a):     # citizens: gathering by hand for the family, the crew's logs
+		return
 	if a.b != 0:
 		var b = building(a.b)
 		if b == null:
@@ -1346,8 +1397,8 @@ func _think_carrying(a: Dictionary) -> void:
 		a.task = {"k": "haul", "s": "dst", "from": -1, "to": 0, "r": r, "n": n}
 		return
 	for b in buildings:
-		if _skip_unreachable(b):
-			continue
+		if _skip_unreachable(b) or (cit_host != null and int(b.get("own", 0)) != int(a.get("co", 0))):
+			continue                       # citizens: goods in hand go only to their owner's buildings
 		var want := 0
 		if not b.done:
 			want = int(def(b.kind).cost[r]) - b.delivered[r] - b.incoming[r]
@@ -1418,13 +1469,16 @@ func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
+	var cit_on := cit_host != null
 	for b in buildings:
-		if b.done or _skip_unreachable(b):
+		if b.done or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):   # citizens: own sites only
 			continue
 		var cost: Array = def(b.kind).cost
 		for r in Defs.RES_COUNT:
 			var rem: int = cost[r] - b.delivered[r] - b.incoming[r]
 			var avail: int = stock[r] - stock_reserved[r]
+			if cit_on and rem > 0:
+				avail = mini(avail, cit_host.avail_for(b, r))   # citizens: from the owner's share
 			if rem > 0 and avail > 0:
 				var n := mini(Defs.CARRY_MAX, mini(rem, avail))
 				stock_reserved[r] += n
@@ -1433,7 +1487,7 @@ func _think_idle(a: Dictionary) -> void:
 				return
 	# 2. Build supplied sites.
 	for b in buildings:
-		if b.done or not _supplied(b) or _skip_unreachable(b):
+		if b.done or not _supplied(b) or _skip_unreachable(b) or (cit_on and not cit_host.may_site(a, b)):
 			continue
 		if _count_tasks("build", b.id) < MAX_BUILDERS:
 			a.task = {"k": "build", "s": "go", "b": b.id}
@@ -1597,6 +1651,8 @@ func _haul_out(a: Dictionary, b: Dictionary, min_n: int) -> bool:
 func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	var space: int = Automation.in_cap(b) - b.inp[r] - b.inp_inc[r]
 	var avail: int = stock[r] - stock_reserved[r]
+	if cit_host != null:
+		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
 	var n := mini(Defs.CARRY_MAX, mini(space, avail))
 	if n <= 0 or (space < 2 and b.inp[r] > 0):
 		return false
@@ -2026,6 +2082,9 @@ func _arrive(a: Dictionary) -> void:
 func _refuge(a: Dictionary):
 	if a.sh != 0 and building(a.sh) != null:
 		return building(a.sh)
+	var own_home = cit_host.home_of(a) if cit_host != null else null   # citizens: the family's home first
+	if own_home != null:
+		return own_home
 	var at := _agent_tile(a)
 	var best = null
 	var best_d := 1 << 30
@@ -2035,7 +2094,7 @@ func _refuge(a: Dictionary):
 				continue
 			if pass_i == 0:
 				var beds := int(def(b.kind).get("beds", 0))
-				if beds == 0 or _slots_used(b.id) >= beds:
+				if beds == 0 or _slots_used(b.id) >= beds or (cit_host != null and not cit_host.may_sleep(a, b)):
 					continue
 			elif b.kind != "campfire":
 				continue
@@ -2054,6 +2113,7 @@ func _work(a: Dictionary) -> void:
 	var prod := productivity()
 	prod = prod * Industry.work_pct(self, t) / 100   # stage 3: tools, power, wear
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
+	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if t.k == "build":
 		var b = building(t.b)
 		if b == null or b.done:
@@ -2098,6 +2158,9 @@ func _work(a: Dictionary) -> void:
 				return
 			a.carry = g[0]
 			a.amt = g[1]
+			if cit_host != null:
+				a.co = cit_host.yield_owner(a)   # citizens: whose goods these are
+				a.cl = 0                         # (lane cit1b) new goods: the levy is due when they reach storage
 			t.s = "back"
 		"farm":
 			var p := Defs.key_tile(t.t)
@@ -2125,6 +2188,9 @@ func _work(a: Dictionary) -> void:
 						a.carry = R.FOOD
 						a.amt = Defs.CROP_YIELD
 					produced[a.carry] += a.amt
+					if cit_host != null:
+						a.co = cit_host.yield_owner(a)   # (a farm worker's harvest goes to the farm's basket)
+						a.cl = 0
 					t.s = "back"
 		"mill":
 			var b = building(t.b)
@@ -2213,6 +2279,9 @@ func _take_yield(a: Dictionary) -> void:
 		return
 	a.carry = r
 	a.amt = got
+	if cit_host != null:
+		a.co = cit_host.yield_owner(a)
+		a.cl = 0
 	t.s = "back"
 
 ## Lane hauling: a gatherer finished cutting its felled trunk into logs.
@@ -2241,6 +2310,11 @@ func _pickup(a: Dictionary) -> void:
 	if t.from == 0:
 		take = mini(n, stock[r])
 		stock_reserved[r] -= n
+		if cit != null:                  # citizens: the destination's owner pays from its share
+			var dst = building(t.to)
+			a.co = int(dst.get("own", 0)) if dst != null else 0
+			a.cl = 1                         # (lane cit1b) out of the owner's claim: levy already paid
+			take = cit.take(a.co, r, take)
 		stock[r] -= take
 	else:
 		var b = building(t.from)
@@ -2248,6 +2322,9 @@ func _pickup(a: Dictionary) -> void:
 			take = mini(n, b.out[r])
 			b.out_res[r] -= n
 			b.out[r] -= take
+			if cit != null:
+				a.co = int(b.get("own", 0))   # citizens: a building's output is its owner's
+				a.cl = 0
 	t.from = -1                     # source settled
 	if take < n:
 		_unreserve_dest(t, n - take)
@@ -2266,6 +2343,8 @@ func _deliver(a: Dictionary) -> void:
 	if t.to == 0:
 		stock[r] += put
 		storage_incoming -= t.n
+		if cit != null:
+			_credit_load(a, r, put)   # citizens: credited to the goods' owner (levy to the public once)
 	else:
 		var b = building(t.to)
 		if b == null:
@@ -2343,7 +2422,7 @@ func _release(a: Dictionary) -> void:
 			"craft":
 				Industry.release_craft(self, a)
 			"shelter":
-				a.sh = 0
+				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
 	_end(a)
 

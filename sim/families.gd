@@ -324,6 +324,8 @@ func accept_migrants(group: Dictionary) -> int:
 			a.ls = ELDER
 		a.task = {"k": "wander", "s": "go", "t": Defs.tkey(goal.x, goal.y)}
 		c.agents.append(a)
+		if c.cit_host != null:   # citizens (lane cit1): the group is one new household (its first member founds it)
+			c.cit_host.added(a, 0 if placed == 0 else int(c.agents[c.agents.size() - 1 - placed].id), true)
 		placed += 1
 	migrants_year += placed
 	migrants_total += placed
@@ -376,6 +378,8 @@ func _try_conceive(c, a: Dictionary) -> void:
 	for p in pregnant:
 		if int(p[1]) == hid:
 			pend += 1
+	if c.cit_host != null and c._slots_used(hid) + pend >= int(c.def(home.kind).get("beds", 0)):
+		return                                    # citizens (lane cit1): a free bed in the family's own home
 	var meals: int = c.food_meals()
 	if meals < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
 		return                                    # not enough food per head: no children
@@ -425,6 +429,8 @@ func _birth(c, p: Array) -> void:
 	var room: bool = home != null and c._slots_used(home.id) < int(c.def(home.kind).get("beds", 0))
 	kid.sh = int(home.id) if room else 0
 	c.agents.append(kid)
+	if c.cit_host != null:
+		c.cit_host.added(kid, int(parent.id))   # citizens (lane cit1): the baby joins the parent's household
 	births_year += 1
 	births_total += 1
 	c._event("A child was born. Population %d." % c.population())

@@ -1,0 +1,924 @@
+extends RefCounted
+## Self-running citizens: the facade (CITIZENS_CONTRACT.md section 2). The game (phase 1) and the stub call only this.
+##
+## Households run themselves (plan section 1): each reviews its needs about every REVIEW_TICKS (an accumulator, at
+## most one review a tick plus one queued event review) and decides who works where and what to build (choices.gd);
+## the planner sites its project (sliced); a daily market day swaps surplus for wants (barter.gd, sliced). Owen's
+## laws, crew, grants and petitions live in gov.gd. Goods ownership is a claims ledger over the colony's shared
+## stock: stock[r] == public[r] + sum of household claims[r] (+ goods held in the market day's escrow while it
+## clears), kept by the ledger hooks below and checked by check_ledger(). Integer only; ascending ids; no shared RNG.
+
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Households = preload("res://sim/citizens/households.gd")
+const Choices = preload("res://sim/citizens/choices.gd")
+const Gov = preload("res://sim/citizens/gov.gd")
+const Planner = preload("res://sim/citizens/planner.gd")
+const Land = preload("res://sim/citizens/land.gd")
+const Barter = preload("res://sim/citizens/barter.gd")
+
+const RES := DC.RES
+const BP := DC.BP
+
+var host = null
+var seed := 0
+var difficulty := 1
+var hh = null            # Households
+var ch = null            # Choices
+var gov = null           # Gov
+var planner = null
+var land = null
+var barter = null
+var pub := PackedInt64Array()          # the public stockpile's share of stock
+var short_days := PackedInt32Array()   # market days running each good was short
+var short_bp := PackedInt32Array()     # the value signal that gives (choices.gd)
+var _short: Array = []                 # last shortage list
+var _log := PackedStringArray()
+var _stats: Dictionary = {}
+var _tick := 0
+var _acc := 0                          # review accumulator
+var _cursor := 0                       # last hid reviewed on the clock
+var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
+var _crew := PackedInt32Array()        # crew agent ids, ascending
+var _siting := PackedInt32Array()      # households waiting for a site
+# indexes rebuilt from the host on load (never saved)
+var _hh_of := PackedInt32Array()       # agent id -> household id
+var _owned: Array = []                 # hid -> PackedInt32Array of building ids, ascending
+var _bown := PackedInt32Array()        # building id -> owner + 1 (0 = not indexed)
+var _bkind := PackedStringArray()      # building id -> kind
+var _kind_n: Dictionary = {}           # kind -> buildings indexed (counts only, never iterated in a decision)
+var _campfires := PackedInt32Array()
+# market day
+var _mk_state := 0                     # 0 idle, 1 preparing (one household a tick), 2 clearing
+var _mk_day := 0                       # last day a market day started
+var _mk_i := 0
+var _mk_ids := PackedInt32Array()
+var _mk_offer := PackedInt64Array()
+var _mk_want := PackedInt64Array()
+var _mk_value := PackedInt64Array()
+var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
+
+func setup(p_host, p_seed: int, p_difficulty: int, saved: Dictionary = {}) -> void:
+	host = p_host
+	seed = p_seed
+	difficulty = p_difficulty
+	hh = Households.new()
+	ch = Choices.new()
+	gov = Gov.new()
+	land = Land.new()
+	land.setup(host)
+	planner = Planner.new()
+	planner.setup(host, land)
+	barter = Barter.new()
+	pub.resize(RES)
+	pub.fill(0)
+	short_days.resize(RES)
+	short_days.fill(0)
+	short_bp.resize(RES)
+	short_bp.fill(0)
+	if not saved.is_empty():
+		from_save(saved)
+	_rebuild_index()
+
+## The landing party: one household per group of agent ids (the host spawned them; supplies are deposited by the host).
+func form_landing(groups: Array) -> void:
+	var people := 0
+	for g in groups:
+		var hid: int = hh.create(_tick)
+		_grow_owned()
+		for aid in g:
+			_join(int(aid), hid)
+			people += 1
+		_queue(hid)
+	_rebuild_index()
+	log_line("Landing: %d families, %d people" % [groups.size(), people])
+
+# --- Tick -------------------------------------------------------------------------------------------------------
+
+func step(tick: int) -> void:
+	_tick = tick
+	if hh == null:
+		return
+	var day: int = int(host.cit_day())
+	gov.pay_crew(self, day)
+	var n: int = hh.count()
+	# CPU (plan 1.7 worst-tick budget): one heavy job a tick. A review is the biggest; a tick that ran one leaves the
+	# event queue, the planner slice and the market day's next household to the following tick (a one-tick delay).
+	var heavy := false
+	if n > 0:
+		_acc += n
+		if _acc >= DC.REVIEW_TICKS:
+			_acc -= DC.REVIEW_TICKS
+			if _acc >= DC.REVIEW_TICKS:
+				_acc = DC.REVIEW_TICKS - 1      # at most one clock review a tick
+			heavy = _review(_next_hid(), false)
+	for _i in DC.EVENT_REVIEWS_PER_TICK:
+		if heavy or _evq.size() == 0:
+			break
+		var e: int = _evq[0]
+		_evq.remove_at(0)
+		heavy = _review(e, true)
+	if not heavy:
+		planner.step(tick)
+	if _siting.size() > 0:
+		_poll_siting(tick)
+	land.step(tick)
+	_market_step(day, heavy)
+
+func _next_hid() -> int:
+	var ids: PackedInt32Array = hh.ids()
+	for h in ids:
+		if h > _cursor:
+			_cursor = h
+			return h
+	_cursor = ids[0] if ids.size() > 0 else 0
+	return _cursor
+
+func _queue(hid: int) -> void:
+	if hid > 0 and not _evq.has(hid):
+		_evq.append(hid)
+
+## One household review; true if it ran (a dead household's queued event is dropped at no cost).
+func _review(hid: int, event: bool) -> bool:
+	if not hh.is_alive(hid):
+		return false
+	count_stat("event_reviews" if event else "reviews")
+	_pair(hid)
+	if not hh.is_alive(hid):
+		return true
+	var st: int = hh.plan_state[hid]
+	if st == DC.Plan.SUPPLYING or st == DC.Plan.BUILDING:
+		var sb: Dictionary = host.cit_building(hh.plan_site[hid])
+		if sb.is_empty():
+			_end_plan(hid, "its %s site is gone" % hh.plan_kind[hid])
+		elif st == DC.Plan.SUPPLYING and int(sb.get("need", 0)) == 0:
+			hh.plan_state[hid] = DC.Plan.BUILDING
+		_grant(hid)
+	_crew_trim(hid)
+	ch.review(self, hid, _tick)
+	gov.update_approval(self, hid)
+	gov.update_petition(self, hid)
+	hh.rations[hid] = 0
+	return true
+
+# --- Sites ------------------------------------------------------------------------------------------------------
+
+func request_site(hid: int, kind: String, home_pos: Vector2i, tick: int) -> void:
+	planner.request(hid, kind, home_pos, tick)
+	if not _siting.has(hid):
+		_siting.append(hid)
+
+func _poll_siting(tick: int) -> void:
+	var i := 0
+	while i < _siting.size():
+		var hid: int = _siting[i]
+		if not hh.is_alive(hid) or hh.plan_state[hid] != DC.Plan.SITING:
+			_siting.remove_at(i)
+			continue
+		var res: Dictionary = planner.result(hid)
+		if res.is_empty():
+			i += 1
+			continue
+		_siting.remove_at(i)
+		var kind: String = hh.plan_kind[hid]
+		var reason: String = str(res.get("reason", ""))
+		var bid := 0
+		if bool(res.get("ok", false)):
+			bid = int(host.cit_place(kind, int(res.get("x", 0)), int(res.get("y", 0)), hid))
+		if bid > 0:
+			hh.plan_site[hid] = bid
+			hh.plan_state[hid] = DC.Plan.SUPPLYING
+			hh.plan_reason[hid] = "%s; %s" % [hh.plan_reason[hid], reason]
+			_index(bid)
+			note(hid, "sites its %s: %s" % [kind, reason])
+			log_line("Family %d plans a %s: %s" % [hh.crest[hid], kind, reason])
+			_grant(hid)
+			_queue(hid)
+		else:
+			hh.fail_kind[hid] = kind
+			hh.fail_until[hid] = tick + DC.REVIEW_TICKS * 2
+			count_stat("sites_failed")
+			_end_plan(hid, reason if reason != "" else "no room for a %s" % kind)
+
+func _end_plan(hid: int, why: String) -> void:
+	note(hid, "drops its %s plan: %s" % [hh.plan_kind[hid], why])
+	planner.cancel(hid)
+	hh.plan_kind[hid] = ""
+	hh.plan_state[hid] = DC.Plan.NONE
+	hh.plan_site[hid] = 0
+
+## Shelter grant (law on by default): the public pays what a homeless family's shelter still lacks, once, while
+## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing").
+func _grant(hid: int) -> void:
+	if not gov.grants_on() or hh.home[hid] != 0 or hh.granted[hid] == 1 or hh.plan_kind[hid] != "shelter":
+		return
+	var sb: Dictionary = host.cit_building(hh.plan_site[hid])
+	if sb.is_empty():
+		return
+	var nr: Array = sb.get("need_res", [])
+	var given := 0
+	var what := ""
+	for r in mini(nr.size(), RES):
+		var miss: int = int(nr[r]) - hh.claim(hid, r)
+		if miss > 0:
+			var x := transfer(0, hid, r, miss)
+			if x > 0:
+				given += x
+				what = "%s%s%d %s" % [what, ", " if what != "" else "", x, Defs.RES_NAMES[r]]
+	if given > 0:
+		hh.granted[hid] = 1
+		count_stat("grants")
+		note(hid, "receives a shelter grant: %s from the public stock" % what)
+		log_line("Shelter grant: %s to Family %d" % [what, hh.crest[hid]])
+
+# --- Market day (plan 1.5) --------------------------------------------------------------------------------------
+
+func _market_step(day: int, heavy: bool) -> void:
+	if _mk_state == 0:
+		if day >= DC.MARKET_FROM_DAY and day > _mk_day and int(host.cit_day_time()) >= DC.MARKET_TIME and hh.count() > 0:
+			_mk_day = day
+			_mk_state = 1
+			_mk_i = 0
+			_mk_ids = hh.ids().duplicate()
+			var n: int = _mk_ids.size() * RES
+			_mk_offer.resize(n)
+			_mk_want.resize(n)
+			_mk_value.resize(n)
+			_mk_escrow.resize(n)
+			_mk_offer.fill(0)
+			_mk_want.fill(0)
+			_mk_value.fill(0)
+			_mk_escrow.fill(0)
+		return
+	if heavy:
+		return            # one heavy job a tick (see step)
+	if _mk_state == 1:
+		if _mk_i < _mk_ids.size():
+			_mk_prepare(_mk_i)
+			_mk_i += 1
+			return
+		barter.begin(day, _mk_ids, _mk_offer, _mk_want, _mk_value)
+		_mk_state = 2
+		return
+	if barter.step():
+		_mk_finish()
+
+## One household's offers (surplus above its keep), wants (deficits) and values; offers move into escrow.
+func _mk_prepare(i: int) -> void:
+	var hid: int = _mk_ids[i]
+	if not hh.is_alive(hid):
+		return
+	ch.value_snapshot(self, hid)
+	var food_keep: int = ch.need_day * DC.RESERVE_FOOD_DAYS
+	for r in RES:
+		var held: int = hh.claim(hid, r)
+		var offer := 0
+		var want := 0
+		if r == Defs.Res.FOOD:
+			offer = maxi(0, held - food_keep)
+			want = maxi(0, food_keep - ch.held_meals)
+		elif int(DC.GOOD_TIER[r]) == DC.Tier.FOOD:
+			offer = 0                                # bread and meat are eaten, not swapped (phase 0)
+		elif ch.need_r[r] > 0:
+			offer = maxi(0, held - int(ch.need_r[r]))
+			want = int(ch.lack[r])
+		else:
+			offer = held
+		var k := i * RES + r
+		_mk_offer[k] = offer
+		_mk_want[k] = want
+		_mk_value[k] = ch.v[r]
+		if offer > 0:
+			hh.add_claim(hid, r, -offer)
+			_mk_escrow[k] = offer
+
+func _mk_finish() -> void:
+	var d: PackedInt64Array = barter.delta()
+	var moved := 0
+	for i in _mk_ids.size():
+		var hid: int = _mk_ids[i]
+		var alive: bool = hh.is_alive(hid)
+		for r in RES:
+			var k := i * RES + r
+			var back: int = _mk_escrow[k] + d[k]
+			if d[k] > 0:
+				moved += d[k]
+			if back == 0:
+				continue
+			if alive:
+				hh.add_claim(hid, r, back)
+			else:
+				pub[r] += back
+	_mk_escrow.fill(0)
+	_mk_state = 0
+	_short = barter.shortage()
+	for r in RES:
+		var is_short := false
+		for row in _short:
+			if int(row[0]) == r:
+				is_short = true
+				break
+		short_days[r] = short_days[r] + 1 if is_short else 0
+		short_bp[r] = mini(DC.SHORT_CAP_BP - BP, short_days[r] * DC.SHORT_BP_PER_DAY)
+	count_stat("market_days")
+	_stats["swapped_units"] = int(_stats.get("swapped_units", 0)) + moved
+	var news: String = barter.news()
+	if news == "":
+		news = "Market day: %d goods changed hands." % moved
+	log_line(news)
+	host.cit_news(news)
+
+# --- Weddings and households ------------------------------------------------------------------------------------
+
+func _join(aid: int, hid: int) -> void:
+	if aid >= _hh_of.size():
+		_hh_of.resize(aid + 64)
+	_hh_of[aid] = hid
+	hh.add_member(hid, aid)
+	host.cit_set_hh(aid, hid)
+
+func household_of(aid: int) -> int:
+	return _hh_of[aid] if aid > 0 and aid < _hh_of.size() else 0
+
+## Two single adults of different households pair up (lowest ids first): the higher household joins the lower.
+func _pair(hid: int) -> void:
+	if not _single_adult(hid):
+		return
+	for h2 in hh.ids():
+		if h2 != hid and _single_adult(h2):
+			var keep: int = mini(hid, h2)
+			var gone: int = maxi(hid, h2)
+			var gm: PackedInt32Array = hh.members[gone]
+			var aid: int = gm[0]
+			hh.remove_member(gone, aid)
+			_join(aid, keep)
+			if hh.home[keep] > 0:
+				host.cit_set_home(aid, hh.home[keep])
+			log_line("Wedding: Families %d and %d are one family now" % [hh.crest[keep], hh.crest[gone]])
+			note(keep, "a wedding: #%d joins the family" % aid)
+			count_stat("weddings")
+			_dissolve(gone, keep)
+			_queue(keep)
+			return
+
+func _single_adult(hid: int) -> bool:
+	var m: PackedInt32Array = hh.members[hid]
+	if m.size() != 1:
+		return false
+	var a: Dictionary = host.cit_agent(m[0])
+	return int(a.get("ls", 0)) == 0
+
+## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
+## to the public.
+func _dissolve(hid: int, heir: int) -> void:
+	if heir < 0:
+		heir = 0
+		var home: int = hh.home[hid]
+		if home > 0:
+			for h in hh.ids():
+				if h == hid:
+					continue
+				for aid in hh.members[h]:
+					if int(host.cit_agent(aid).get("sh", 0)) == home:
+						heir = h
+						break
+				if heir > 0:
+					break
+	for r in RES:
+		var n: int = hh.claim(hid, r)
+		if n != 0:
+			hh.add_claim(hid, r, -n)
+			if heir > 0:
+				hh.add_claim(heir, r, n)
+			else:
+				pub[r] += n
+	var blds: PackedInt32Array = owned(hid).duplicate()
+	for bid in blds:
+		_set_owner(bid, heir)
+		if heir > 0 and hh.home[heir] == 0 and bid == hh.home[hid]:
+			hh.home[heir] = bid
+			for aid in hh.members[heir]:
+				host.cit_set_home(aid, bid)
+	planner.cancel(hid)
+	var si := _siting.find(hid)
+	if si >= 0:
+		_siting.remove_at(si)
+	var ei := _evq.find(hid)
+	if ei >= 0:
+		_evq.remove_at(ei)
+	var crest: int = hh.crest[hid]
+	hh.dissolve(hid)
+	log_line("Family %d is no more; what they had goes to %s" % [crest,
+		("Family %d" % hh.crest[heir]) if heir > 0 else "the public"])
+
+func _set_owner(bid: int, owner: int) -> void:
+	host.cit_set_owner(bid, owner)
+	_unindex(bid)
+	_index(bid)
+
+# --- Building index ---------------------------------------------------------------------------------------------
+
+func _grow_owned() -> void:
+	while _owned.size() < hh.cap:
+		_owned.append(PackedInt32Array())
+
+func owned(hid: int) -> PackedInt32Array:
+	if hid > 0 and hid < _owned.size():
+		return _owned[hid]
+	return PackedInt32Array()
+
+func _index(bid: int) -> void:
+	if bid <= 0:
+		return
+	var b: Dictionary = host.cit_building(bid)
+	if b.is_empty():
+		return
+	if bid >= _bown.size():
+		_bown.resize(bid + 64)
+		_bkind.resize(bid + 64)
+	if _bown[bid] != 0:
+		return
+	var own: int = int(b.get("own", 0))
+	var kind: String = str(b.get("kind", ""))
+	_bown[bid] = own + 1
+	_bkind[bid] = kind
+	_kind_n[kind] = int(_kind_n.get(kind, 0)) + 1
+	if own > 0:
+		_grow_owned()
+		var l: PackedInt32Array = _owned[own]
+		var i := 0
+		while i < l.size() and l[i] < bid:
+			i += 1
+		l.insert(i, bid)
+		_owned[own] = l
+	if kind == "campfire" and bool(b.get("done", false)) and not _campfires.has(bid):
+		_campfires.append(bid)
+
+func _unindex(bid: int) -> void:
+	if bid <= 0 or bid >= _bown.size() or _bown[bid] == 0:
+		return
+	var own: int = _bown[bid] - 1
+	var kind: String = _bkind[bid]
+	_kind_n[kind] = maxi(0, int(_kind_n.get(kind, 0)) - 1)
+	if own > 0 and own < _owned.size():
+		var l: PackedInt32Array = _owned[own]
+		var i := l.find(bid)
+		if i >= 0:
+			l.remove_at(i)
+			_owned[own] = l
+	var ci := _campfires.find(bid)
+	if ci >= 0:
+		_campfires.remove_at(ci)
+	_bown[bid] = 0
+	_bkind[bid] = ""
+
+func _rebuild_index() -> void:
+	_bown.fill(0)
+	_bkind.fill("")
+	_kind_n.clear()
+	_campfires.resize(0)
+	_owned.clear()
+	_grow_owned()
+	for bid in host.cit_building_ids():
+		_index(bid)
+	_hh_of.fill(0)
+	for aid in host.cit_agent_ids():
+		var h: int = int(host.cit_agent(aid).get("hh", 0))
+		if h > 0:
+			if aid >= _hh_of.size():
+				_hh_of.resize(aid + 64)
+			_hh_of[aid] = h
+
+func kind_count(kind: String) -> int:
+	return int(_kind_n.get(kind, 0))
+
+func has_campfire() -> bool:
+	return _campfires.size() > 0
+
+func active_projects() -> int:
+	var n := 0
+	for h in hh.ids():
+		var st: int = hh.plan_state[h]
+		# a homeless family's first home is exempt (choices._choose_project; TUNING cit0)
+		if (st == DC.Plan.SITING or st == DC.Plan.SUPPLYING) and not (hh.home[h] == 0 and DC.is_home(hh.plan_kind[h])):
+			n += 1
+	return n
+
+# --- Jobs and crew ----------------------------------------------------------------------------------------------
+
+func set_job(aid: int, job: int, jt: int) -> void:
+	host.cit_set_job(aid, job, jt)
+	var ci := _crew.find(aid)
+	if job == DC.Job.CREW and ci < 0:
+		var i := 0
+		while i < _crew.size() and _crew[i] < aid:
+			i += 1
+		_crew.insert(i, aid)
+		host.cit_set_gov(aid, true)
+	elif job != DC.Job.CREW and ci >= 0:
+		_crew.remove_at(ci)
+		host.cit_set_gov(aid, false)
+	count_stat("job_changes")
+
+func crew_open() -> bool:
+	return _crew.size() < gov.crew_slots
+
+func crew_ids() -> PackedInt32Array:
+	return _crew
+
+## Fewer crew places than crew: this household's crew members leave first-come at its review.
+func _crew_trim(hid: int) -> void:
+	for aid in hh.members[hid]:
+		if _crew.size() <= gov.crew_slots:
+			return
+		if _crew.has(aid):
+			set_job(aid, DC.Job.NONE, 0)
+			note(hid, "#%d leaves the works crew: fewer places" % aid)
+
+# --- Ledger hooks (CITIZENS_CONTRACT section 4) -----------------------------------------------------------------
+
+func deposit(owner: int, r: int, n: int) -> void:
+	if n <= 0 or r < 0 or r >= RES:
+		return
+	if owner <= 0 or not hh.is_alive(owner):
+		pub[r] += n
+		return
+	var k: int = owner * RES + r
+	var owed: int = n * gov.levy_bp() + hh.carry[k]
+	var p: int = owed / BP
+	hh.carry[k] = owed % BP
+	pub[r] += p
+	hh.claims[k] += n - p
+
+## Goods that left storage out of `owner`'s own claim (take) and come back unused: credited in full, no levy (lane
+## cit1b: the levy is paid once, when the goods first came in; deposit() here charged it again, a leak to public).
+func redeposit(owner: int, r: int, n: int) -> void:
+	if n <= 0 or r < 0 or r >= RES:
+		return
+	if owner <= 0 or not hh.is_alive(owner):
+		pub[r] += n
+		return
+	hh.claims[owner * RES + r] += n
+
+func take(owner: int, r: int, n: int) -> int:
+	if n <= 0 or r < 0 or r >= RES:
+		return 0
+	if owner <= 0 or not hh.is_alive(owner):
+		var x: int = mini(n, pub[r])
+		pub[r] -= x
+		return x
+	var y: int = mini(n, hh.claim(owner, r))
+	hh.add_claim(owner, r, -y)
+	return y
+
+func held(owner: int, r: int) -> int:
+	if r < 0 or r >= RES:
+		return 0
+	if owner <= 0:
+		return pub[r]
+	return hh.claim(owner, r) if hh.is_alive(owner) else 0
+
+## Move goods between owners (0 = public); stock is unchanged. Returns what moved.
+func transfer(from: int, to: int, r: int, n: int) -> int:
+	var x := take(from, r, n)
+	if x <= 0:
+		return 0
+	if to <= 0 or not hh.is_alive(to):
+		pub[r] += x
+	else:
+		hh.add_claim(to, r, x)
+	return x
+
+func take_meal(aid: int) -> int:
+	var hid := household_of(aid)
+	var mode: int = gov.ration_mode()
+	if mode == 2:
+		var r0 := _public_meal()
+		if r0 >= 0:
+			_ration(hid)
+			return r0
+	if hid > 0 and hh.is_alive(hid):
+		for r in Defs.FOOD_EAT_ORDER:
+			if hh.claim(hid, r) > 0:
+				hh.add_claim(hid, r, -1)
+				return r
+	if mode >= 1:
+		var r1 := _public_meal()
+		if r1 >= 0:
+			_ration(hid)
+			return r1
+	return -1
+
+func _public_meal() -> int:
+	for r in Defs.FOOD_EAT_ORDER:
+		if pub[r] > 0:
+			pub[r] -= 1
+			return r
+	return -1
+
+func _ration(hid: int) -> void:
+	count_stat("rations")
+	if hid > 0 and hh.is_alive(hid):
+		hh.rations[hid] += 1
+
+## Goods left stock with no owner: the public loses first, then households by largest remainder of their share.
+func lose(r: int, n: int) -> void:
+	if n <= 0 or r < 0 or r >= RES:
+		return
+	var a: int = mini(n, pub[r])
+	pub[r] -= a
+	var rest: int = n - a
+	if rest <= 0:
+		return
+	var ids: PackedInt32Array = hh.ids()
+	var total := 0
+	for h in ids:
+		total += hh.claim(h, r)
+	if total <= rest:
+		for h in ids:
+			hh.add_claim(h, r, -hh.claim(h, r))
+		return
+	var cut := PackedInt64Array()
+	var frac := PackedInt64Array()
+	cut.resize(ids.size())
+	frac.resize(ids.size())
+	var given := 0
+	for i in ids.size():
+		var c: int = hh.claim(ids[i], r)
+		cut[i] = c * rest / total
+		frac[i] = c * rest % total
+		given += cut[i]
+	while given < rest:
+		var best := -1
+		for i in ids.size():
+			if cut[i] < hh.claim(ids[i], r) and (best < 0 or frac[i] > frac[best]):
+				best = i
+		if best < 0:
+			break
+		cut[best] += 1
+		frac[best] = -1
+		given += 1
+	for i in ids.size():
+		hh.add_claim(ids[i], r, -cut[i])
+
+# --- Events -----------------------------------------------------------------------------------------------------
+
+func on_agent_added(aid: int, parent_aid: int, arrival: bool = false) -> void:
+	var hid := household_of(parent_aid) if parent_aid > 0 else 0
+	if hid > 0 and hh.is_alive(hid):
+		_join(aid, hid)
+		if hh.home[hid] > 0:
+			host.cit_set_home(aid, hh.home[hid])
+		if arrival:              # phase 1: a migrant group is one family; the others join the first one's household
+			count_stat("arrivals")
+		else:
+			log_line("A baby was born to Family %d" % hh.crest[hid])
+			count_stat("births")
+	else:
+		hid = hh.create(_tick)
+		_grow_owned()
+		_join(aid, hid)
+		log_line("A settler arrived and founded Family %d" % hh.crest[hid])
+		count_stat("arrivals")
+	_queue(hid)
+
+func on_agent_removed(aid: int) -> void:
+	count_stat("deaths")
+	var hid := household_of(aid)
+	var ci := _crew.find(aid)
+	if ci >= 0:
+		_crew.remove_at(ci)
+	if hid <= 0:
+		return
+	_hh_of[aid] = 0
+	hh.remove_member(hid, aid)
+	if hh.size_of(hid) == 0:
+		_dissolve(hid, -1)
+	else:
+		_queue(hid)
+
+func on_building_done(bid: int) -> void:
+	_index(bid)
+	var b: Dictionary = host.cit_building(bid)
+	if b.is_empty():
+		return
+	var kind: String = str(b.get("kind", ""))
+	if kind == "campfire" and not _campfires.has(bid):
+		_campfires.append(bid)
+	var own: int = int(b.get("own", 0))
+	if own <= 0 or not hh.is_alive(own):
+		return
+	if hh.plan_site[own] == bid:
+		hh.plan_kind[own] = ""
+		hh.plan_state[own] = DC.Plan.NONE
+		hh.plan_site[own] = 0
+		count_stat("projects_done")
+	if DC.is_home(kind):
+		var old: int = hh.home[own]
+		hh.home[own] = bid
+		for aid in hh.members[own]:
+			host.cit_set_home(aid, bid)
+		if old > 0 and old != bid:
+			_set_owner(old, 0)
+			log_line("Family %d's old home becomes a public home" % hh.crest[own])
+	note(own, "finished its %s" % kind)
+	log_line("Family %d finished their %s" % [hh.crest[own], kind])
+	_queue(own)
+
+func on_building_removed(bid: int) -> void:
+	var own: int = _bown[bid] - 1 if bid > 0 and bid < _bown.size() and _bown[bid] > 0 else 0
+	var kind: String = _bkind[bid] if bid > 0 and bid < _bkind.size() else ""
+	_unindex(bid)
+	if own <= 0 or not hh.is_alive(own):
+		return
+	if hh.home[own] == bid:
+		hh.home[own] = 0
+		for aid in hh.members[own]:
+			host.cit_set_home(aid, 0)
+		log_line("Family %d lost their %s" % [hh.crest[own], kind])
+	if hh.plan_site[own] == bid:
+		_end_plan(own, "the site was removed")
+	_queue(own)
+
+func walked(x: int, y: int) -> void:
+	land.walked(x, y)
+
+# --- Commands and reads -----------------------------------------------------------------------------------------
+
+func apply_command(cmd: Dictionary) -> String:
+	return gov.apply(cmd, self)
+
+func law(name: String) -> Variant:
+	return gov.law(name)
+
+func household_ids() -> PackedInt32Array:
+	return hh.ids()
+
+func card(hid: int) -> Dictionary:
+	if not hh.is_alive(hid):
+		return {}
+	var a := 0
+	var c := 0
+	var e := 0
+	var jobs := [0, 0, 0, 0, 0]
+	for aid in hh.members[hid]:
+		var ag: Dictionary = host.cit_agent(aid)
+		var ls: int = int(ag.get("ls", 0))
+		if ls == 1:
+			c += 1
+		elif ls == 2:
+			e += 1
+		else:
+			a += 1
+		jobs[clampi(int(ag.get("job", 0)), 0, 4)] += 1
+	var s: Array = []
+	for k in DC.TIERS:
+		s.append(hh.get_sat(hid, k))
+	var cl := {}
+	for r in RES:
+		if hh.claim(hid, r) != 0:
+			cl[Defs.RES_IDS[r]] = hh.claim(hid, r)
+	return {"hid": hid, "crest": hh.crest[hid], "adults": a, "children": c, "elders": e, "home": hh.home[hid],
+		"sat": s, "claims": cl, "job_counts": jobs, "plan": {"kind": hh.plan_kind[hid],
+		"state": DC.PLAN_NAMES[hh.plan_state[hid]], "site": hh.plan_site[hid], "reason": hh.plan_reason[hid]},
+		"approval": hh.approval[hid], "petition": hh.petition[hid], "reasons": Array(hh.reasons[hid])}
+
+func reasons(hid: int) -> Array:
+	return Array(hh.reasons[hid]) if hh.is_alive(hid) else []
+
+func town_log(n: int) -> Array:
+	var out: Array = []
+	for i in range(maxi(0, _log.size() - n), _log.size()):
+		out.append(_log[i])
+	return out
+
+func shortage() -> Array:
+	return _short.duplicate(true)
+
+func approval() -> int:
+	var sum := 0
+	var people := 0
+	for h in hh.ids():
+		var n: int = hh.size_of(h)
+		sum += hh.approval[h] * n
+		people += n
+	return sum / people if people > 0 else DC.APPROVAL_START
+
+func public_stock(r: int) -> int:
+	return pub[r] if r >= 0 and r < RES else 0
+
+func check_ledger() -> String:
+	for r in RES:
+		if pub[r] < 0:
+			return "public %s is %d" % [Defs.RES_IDS[r], pub[r]]
+		var sum: int = pub[r]
+		for h in hh.ids():
+			var c: int = hh.claim(h, r)
+			if c < 0:
+				return "Family %d holds %d %s" % [hh.crest[h], c, Defs.RES_IDS[r]]
+			sum += c
+		if _mk_state != 0:
+			for i in _mk_ids.size():
+				sum += _mk_escrow[i * RES + r]
+		var st: int = int(host.cit_stock(r))
+		if st != sum:
+			return "%s: stock %d but public + claims = %d" % [Defs.RES_IDS[r], st, sum]
+	return ""
+
+func stats() -> Dictionary:
+	var s: Dictionary = _stats.duplicate()
+	s["households"] = hh.count()
+	s["approval"] = approval()
+	s["public_food"] = pub[Defs.Res.FOOD]
+	s["crew"] = _crew.size()
+	return s
+
+func count_stat(name: String) -> void:
+	_stats[name] = int(_stats.get(name, 0)) + 1
+
+func note(hid: int, text: String) -> void:
+	hh.note(hid, "%s %s" % [_stamp(), text])
+
+## Note unless the newest line already says this (a waiting household does not fill its log with one sentence).
+func note_once(hid: int, text: String) -> void:
+	var q: PackedStringArray = hh.reasons[hid]
+	if q.size() > 0 and q[q.size() - 1].ends_with(text):
+		return
+	note(hid, text)
+
+func log_line(text: String) -> void:
+	_log.append("%s %s" % [_stamp(), text])
+	while _log.size() > DC.LOG_KEPT:
+		_log.remove_at(0)
+
+func _stamp() -> String:
+	return "Day %d %s" % [int(host.cit_day()), DC.clock_text(int(host.cit_day_time()))]
+
+# --- Save / hash ------------------------------------------------------------------------------------------------
+
+func to_save() -> Dictionary:
+	return {"v": 1, "hh": hh.to_save(), "pub": Array(pub), "gov": gov.to_save(), "planner": planner.to_save(),
+		"land": land.to_save(), "barter": barter.to_save(), "short_days": Array(short_days), "short": _short.duplicate(true),
+		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
+		"evq": Array(_evq), "crew": Array(_crew), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
+		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}
+
+func from_save(d: Dictionary) -> void:
+	hh.from_save(d.get("hh", {}))
+	gov.from_save(d.get("gov", {}))
+	planner.from_save(d.get("planner", {}))
+	land.from_save(d.get("land", {}))
+	barter.from_save(d.get("barter", {}))
+	pub = _i64(d.get("pub", []), RES)
+	short_days = PackedInt32Array(_ints(d.get("short_days", []), RES))
+	for r in RES:
+		short_bp[r] = mini(DC.SHORT_CAP_BP - BP, short_days[r] * DC.SHORT_BP_PER_DAY)
+	_short = []
+	for row in d.get("short", []):
+		var rr: Array = []
+		for x in row:
+			rr.append(int(x))
+		_short.append(rr)
+	_log = PackedStringArray()
+	for s in d.get("log", []):
+		_log.append(str(s))
+	_stats = {}
+	var st: Dictionary = d.get("stats", {})
+	for k in st:
+		_stats[str(k)] = int(st[k])
+	_tick = int(d.get("tick", 0))
+	_acc = int(d.get("acc", 0))
+	_cursor = int(d.get("cursor", 0))
+	var ev: Array = d.get("evq", [])
+	_evq = PackedInt32Array(_ints(ev, ev.size()))
+	var cr: Array = d.get("crew", [])
+	_crew = PackedInt32Array(_ints(cr, cr.size()))
+	var si: Array = d.get("siting", [])
+	_siting = PackedInt32Array(_ints(si, si.size()))
+	_mk_state = int(d.get("mk_state", 0))
+	_mk_day = int(d.get("mk_day", 0))
+	_mk_i = int(d.get("mk_i", 0))
+	var mi: Array = d.get("mk_ids", [])
+	_mk_ids = PackedInt32Array(_ints(mi, mi.size()))
+	var n: int = _mk_ids.size() * RES
+	_mk_offer = _i64(d.get("mk_offer", []), n)
+	_mk_want = _i64(d.get("mk_want", []), n)
+	_mk_value = _i64(d.get("mk_value", []), n)
+	_mk_escrow = _i64(d.get("mk_escrow", []), n)
+
+static func _ints(src: Array, n: int) -> Array:
+	var out: Array = []
+	out.resize(n)
+	for i in n:
+		out[i] = int(src[i]) if i < src.size() else 0
+	return out
+
+static func _i64(src: Array, n: int) -> PackedInt64Array:
+	return PackedInt64Array(_ints(src, n))
+
+## Everything a decision depends on, for the replay hash (CITIZENS_CONTRACT 6).
+func canonical() -> Array:
+	return [Array(pub), Array(short_days), _acc, _cursor, Array(_evq), Array(_crew), Array(_siting), gov.canonical(),
+		hh.canonical(), planner.canonical(), land.canonical(), barter.canonical(), _mk_state, _mk_day, _mk_i,
+		Array(_mk_escrow)]

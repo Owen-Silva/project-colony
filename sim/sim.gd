@@ -17,6 +17,8 @@ const Civs = preload("res://sim/civs/civs.gd")   # lane civs
 const Families = preload("res://sim/families.gd")   # lane families
 const Sandbox = preload("res://sim/sandbox.gd")     # lane sandbox: unlimited stock, all unlocked, instant build, developed town
 const Trade = preload("res://sim/trade.gd")   # lane trade: contact, caravans, automatic barter (coin from stage 4)
+const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 1 (lane cit1): off unless switched on
+static var citizens_new_worlds := false   # citizens phase 1: /citizens on|off, read by new_game (default OFF)
 
 var seed: int = 0
 var tick: int = 0
@@ -111,7 +113,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony.creatures = creatures
 	orders = Orders.new()        # lane orders
 	colony.orders = orders
+	var cit_h = CitHost.new().pre(self) if citizens_new_worlds else null   # citizens (lane cit1)
 	colony.land(hero_tile())
+	if cit_h != null: cit_h.attach()
 	civs = Civs.new()                                   # lane civs: placed from the seed, far from the landing
 	civs.setup_new(seed, world, colony.home, self)
 	colony.civs = civs
@@ -285,6 +289,10 @@ func apply_due() -> void:
 func _apply(cmd: Dictionary) -> void:
 	view_rev += 1   # mapfog
 	var ty := String(cmd.get("type", ""))
+	if ty.begins_with("cit_"):      # citizens (lane cit1, CITIZENS_CONTRACT 2): the families' government commands
+		var why_c: String = colony.cit.apply_command(cmd) if colony.cit != null else "Citizens are off in this world."
+		if why_c != "": event(why_c)
+		return
 	if ty.begins_with("econ_"):     # stage 4 (ECON_CONTRACT 10 item 6): the economy validates and applies its own commands
 		var why: String = Sandbox.econ_command(self, cmd)
 		if why != "":
@@ -434,6 +442,8 @@ func step() -> void:
 	colony.step(tick)
 	if colony.econ != null:
 		colony.econ.tick(self, tick)   # stage 4 (ECON_CONTRACT 10 item 5): null until the charter
+	if colony.cit_host != null:
+		colony.cit_host.step(tick)     # citizens (lane cit1): the households' tick, after colony.step
 	if colony.sandbox and tick % Defs.TICK_RATE == 0:
 		Sandbox.top_up(self)           # lane sandbox: the stock never runs out
 	if prof_on:
@@ -995,6 +1005,12 @@ func _cheat(name: String, args: Array) -> void:
 						" (Length capped at %d s.)" % Defs.CHEAT_STORM_MAX_S if a1 != null and _arg_int(a1, 0) > secs else ""])
 				_:
 					event("Usage: /weather clear|storm")
+		"citizens":   # citizens phase 1 (lane cit1): the flag for new worlds; a world keeps what it landed with
+			var v := _arg_str(a0)
+			if v == "on" or v == "off":
+				citizens_new_worlds = v == "on"
+			event("Citizens: %s for new worlds (this world: %s). Usage: /citizens on|off" % [
+				"on" if citizens_new_worlds else "off", "on" if colony.cit != null else "off"])
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
@@ -1163,7 +1179,8 @@ func state_array() -> Array:
 		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
 		+ ([families.canonical()] if families != null and families.has_state() else []) \
 		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
-		+ _army_state()   # lane orders, lane hauling, lane families, lane trade, stage 5 (army)
+		+ _army_state() \
+		+ ([colony.cit_host.canonical()] if colony.cit_host != null else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 func _army_state() -> Array:
@@ -1194,7 +1211,8 @@ func to_dict() -> Dictionary:
 		"civs": civs.to_save() if civs != null else null,   # lane civs (optional key; absent in older saves)
 		"families": families.to_save() if families != null else null,   # lane families (optional key)
 		"trade": trade.to_save() if trade != null else null,   # lane trade (optional key; absent = nothing met yet)
-	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {})   # stage 5: optional key
+	}.merged({"army": army.to_dict()} if army != null and (army.live > 0 or army.squads.n > 0) else {}) \
+		.merged({"citizens": colony.cit_host.to_save()} if colony.cit_host != null else {})   # stage 5, citizens: optional keys
 
 func from_dict(d: Dictionary) -> void:
 	seed = String(d["seed"]).to_int()
@@ -1271,3 +1289,5 @@ func from_dict(d: Dictionary) -> void:
 	colony.civs = civs
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
+	if typeof(d.get("citizens")) == TYPE_DICTIONARY:   # citizens (lane cit1): optional key, absent = off
+		CitHost.new().pre(self).attach(d["citizens"])
