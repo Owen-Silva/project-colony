@@ -292,3 +292,50 @@ func test_lockstep_orders_save_load(t) -> void:
 		ready_ticks, a.orders.areas.size()])
 	t.check(bad == 0, "%d of %d saves during the first orders play on differently (first at tick %d)" % [bad,
 		saves.size(), first])
+
+## Commands that crossed a JSON wire (numbers come back as floats) change the game exactly like the originals,
+## for the netcode's sake: orders (agent ids), placement, workers, roads, research, waypoints, army spawn / squad
+## settings (a rally [x, y] array) / orders. One machine applies the originals, the other the JSON copies.
+func test_lockstep_json_commands_same_game(t) -> void:
+	var a = _town(SEED + 6)
+	var b = _town(SEED + 6)
+	for i in 30:
+		a.step()
+		b.step()
+	var c = a.colony
+	var h: Vector2i = c.home
+	var ids: Array = []
+	for g in c.agents:
+		ids.append(int(g.id))
+	var wb := -1
+	for bd in c.buildings:
+		if bd.done and int(Defs.bdef(bd.kind).get("cap", 0)) > 1:
+			wb = int(bd.id)
+	var tk: int = a.tick
+	var ax: int = posmod(h.x - 40, Defs.WORLD_W)
+	var cmds: Array = [
+		Commands.order(tk, "area", ids.slice(0, ids.size() / 2), h.x - 12, h.y + 8, h.x + 12, h.y + 30),
+		Commands.set_workers(tk, wb, 1),
+		Commands.place(tk, "house", h.x + 14, h.y - 14),
+		Commands.road(tk, h.x - 3, h.y + 4, h.x + 9, h.y + 4),
+		Commands.research_set(tk, String(preload("res://sim/tech.gd").NODES[0].id)),
+		Commands.waypoint_add(tk, h.x + 30, h.y, "Ford", 2),
+		CA.army_spawn(tk, "militia", AD.Faction.PLAYER, ax, h.y, 4),
+		CA.army_spawn(tk, "bandit_thug", AD.Faction.BANDIT, ax - 6, h.y, 4),
+		CA.squad_set(tk, 0, "rally", [ax + 2, h.y + 2]),
+		CA.army_order(tk, [0], "engage", ax - 6, h.y),
+		CA.army_order(tk, [1], "engage", ax, h.y),
+	]
+	for cmd in cmds:
+		a.enqueue(cmd.duplicate(true))
+		b.enqueue(JSON.parse_string(JSON.stringify(cmd)))
+	var first := -1
+	for i in 900:
+		a.step()
+		b.step()
+		if first < 0 and i % 30 == 29 and a.state_hash() != b.state_hash():
+			first = a.tick
+	print("LOCKSTEP json cmds: areas %d buildings %d army %d roads %d research '%s' waypoints %d workers %d" % [
+		a.orders.areas.size(), c.buildings.size(), a.army.live, c.roads.size(), c.tech.current,
+		a.explore.waypoints.size(), int(c.building(wb).workers) if wb > 0 else -1])
+	t.check(first < 0 and _full(a) == _full(b), "JSON-decoded commands play like the originals (first difference at tick %d)" % first)
