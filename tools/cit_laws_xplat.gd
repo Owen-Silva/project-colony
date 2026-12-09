@@ -146,6 +146,13 @@ func _init() -> void:
 		if a.colony.night_call:
 			if night_first < 0:
 				night_first = a.tick
+				var crew := 0
+				var at_wp: Array = []
+				for ag in a.colony.agents:
+					crew += 1 if int(ag.get("gov", 0)) == 1 else 0
+					if farm_a > 0 and int(ag.b) == farm_a:
+						at_wp.append("%d:%s/%s" % [int(ag.id), String(ag.task.get("k", "")), str(ag.down)])
+				print("CITLAWS dusk crew %d slots %d at lit workplace %s" % [crew, int(a.colony.cit.gov.crew_slots), str(at_wp)])
 			var late := 0
 			for ag in a.colony.agents:
 				if int(ag.get("hh", 0)) != 0 and int(ag.b) != 0 and not ag.down and not ag.task.is_empty() \
