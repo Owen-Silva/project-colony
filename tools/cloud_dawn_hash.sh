@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Lane dawn, same-game check (cloudtest, Linux, headless): tools/perf5_bench.gd (the balance player, MINUTES game
 # minutes per run, REPS runs per seed) on SEEDS for three trees at once:
-#   base = origin/main, hold = this branch with IDLE_THINKS_PER_TICK = 1 << 30 (only the exact capacity hold),
-#   lane = this branch.
+#   base = origin/main, hold = this branch with IDLE_THINKS_PER_TICK = 1 << 30 (only the exact changes: capacity
+#   hold, per-kind store table, one-pass farm job), lane = this branch. Use MINUTES >= 150 for the idle budget to
+#   engage (at 50 game minutes the colonies are too small: lane == base on 16/16 seeds on 380cf5a).
 # Judge: "DAWN HASH hold==base n/N" (the capacity hold changes nothing), "DAWN HASH lane reps same n/N" (the idle
 # budget is deterministic: every rep of a seed ends in the same state hash and quarter hashes) and the distinct count.
 # cloudtest --committed --timeout 60 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_dawn_hash.sh"

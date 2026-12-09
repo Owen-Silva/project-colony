@@ -4,6 +4,9 @@ extends SceneTree
 ## colonist is released and thinks) plus the next 60 ticks, printing per rep the dawn tick's usec, Colony.prof, the
 ## worst tick of the 60 after it and how many colonists thought per tick. Then, on one more fresh load, the parts of
 ## Colony._think_idle are timed one by one for every jobless adult (each part ITER times, usec per call).
+## Also: each released colonist's _think timed once, by kind (DPROBE bykind). CAUTION: a loaded save starts with cold
+## derived caches (chunks, gather reach, Pathfind labels), so the first ticks and some workers (foragers, farms) read
+## far higher than in a running game; judge the dawn by tools/qa/soak.gd --dwin (tools/cloud_dawn.sh).
 ## godot --headless --path . -s tools/dawn_probe.gd -- --snap=C:/path/snap_s11_d42.json [--reps=3] [--iter=20]
 
 const Defs = preload("res://sim/defs.gd")
@@ -64,10 +67,42 @@ func _initialize() -> void:
 				held += 1
 		print("DPROBE rep=%d pop=%d buildings=%d sheltered=%d dawn_us=%d col=%s next60_worst_us=%d at=+%d next60_mean_us=%d still_held=%d hash=%d" % [
 			r, c.population(), c.buildings.size(), sheltered, d, col, worst, worst_i, tot / 60, held, s.state_hash()])
+	_bykind(snap)
 	_split(snap, iter, false)
 	if "_cap_hold" in Colony.new(null, RandomNumberGenerator.new()):
 		_split(snap, iter, true)
 	quit(0)
+
+## Every sheltering colonist released by hand, then each one's _think timed once (no budget outside step()), summed
+## by kind: worker (by building kind), idle, child, carrying.
+func _bykind(snap: String) -> void:
+	var s = _load(snap)
+	var c = s.colony
+	c.night_call = false
+	c.tick = s.tick
+	for a in c.agents:
+		if String(a.task.get("k", "")) == "shelter":
+			c._release(a)
+			a.wait = 0
+	var by := {}
+	var tot := 0
+	for a in c.agents:
+		var k := "idle"
+		if int(a.carry) >= 0:
+			k = "carry"
+		elif int(a.get("ls", 0)) == 1:
+			k = "child"
+		elif int(a.b) != 0 and c.building(int(a.b)) != null:
+			k = "w:" + String(c.building(int(a.b)).kind)
+		var u := Time.get_ticks_usec()
+		c._think(a)
+		var d := Time.get_ticks_usec() - u
+		tot += d
+		if not by.has(k):
+			by[k] = [0, 0]
+		by[k][0] += 1
+		by[k][1] += d
+	print("DPROBE bykind total_us=%d %s" % [tot, JSON.stringify(by)])
 
 ## Every jobless adult released by hand (as Colony._tick_agent does at dawn), then each _think_idle part timed.
 func _split(snap: String, iter: int, hold: bool) -> void:

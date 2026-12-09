@@ -1723,16 +1723,24 @@ static func _types_tab(types: Array) -> PackedByteArray:
 	return tab
 
 ## Next farm job: [tile key, "harvest"|"plant"|"till"] or [].
+## The first free field to harvest, else to plant, else to till (field order). Lane dawn: one pass over the fields
+## (each tile read once) instead of one per job kind; same answer.
 func _farm_job(b: Dictionary) -> Array:
-	for op in ["harvest", "plant", "till"]:
-		for tk in b.field:
-			if reserved.has(tk) or world.blocked.has(tk):
-				continue
-			var p := Defs.key_tile(tk)
-			var t: int = world.tile(p.x, p.y)
-			if (op == "harvest" and t == T.RIPE) or (op == "plant" and t == T.FARMLAND) or (op == "till" and TILLABLE.has(t)):
-				return [tk, op]
-	return []
+	var plant: Array = []
+	var till: Array = []
+	for tk in b.field:
+		if reserved.has(tk) or world.blocked.has(tk):
+			continue
+		var p := Defs.key_tile(tk)
+		var t: int = world.tile(p.x, p.y)
+		if t == T.RIPE:
+			return [tk, "harvest"]
+		if t == T.FARMLAND:
+			if plant.is_empty():
+				plant = [tk, "plant"]
+		elif till.is_empty() and TILLABLE.has(t):
+			till = [tk, "till"]
+	return plant if not plant.is_empty() else till
 
 func _pick_field(b: Dictionary) -> Array:
 	var out: Array = []
