@@ -8,14 +8,14 @@ const Px = preload("res://game/art/px.gd")
 
 const SEED := 4242
 
-func _set(pick: Dictionary = {}):
+func _dry(pick: Dictionary = {}):
 	var s = ArtSet.new()
 	D.build(s, Art.ART_SEED + SEED, pick)
 	return s
 
 func test_dry_builds_and_is_stable(t) -> void:
-	var a = _set()
-	var b = _set()
+	var a = _dry()
+	var b = _dry()
 	t.check(a.images.size() > 0, "the dry biomes add sprites")
 	var bad: Array = []
 	for n: String in a.images:
