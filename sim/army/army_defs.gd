@@ -42,6 +42,13 @@ const F_BREACHER := 32       # prefers walls (sappers)
 const F_LEADER := 64         # boss: leader aura
 const F_CHARGE := 128        # cavalry: charge bonus after a run-up
 const F_HEALER := 256        # medic
+const F_WHEELS := 512        # wagons, guns, anything on wheels or tracks: never swims (bridges come in v0.2.2)
+
+## Swimming: foot soldiers, riders and bandits swim; beasts, swarms, emplacements and wheels don't.
+static func can_swim(cls: int, faction: int, flags: int) -> bool:
+	if faction == Faction.BEAST or (flags & (F_FIXED | F_WHEELS)) != 0:
+		return false
+	return cls != Cls.BEAST and cls != Cls.SWARM and cls != Cls.FIXED
 
 ## Level of detail (Units.lod, Squads.lod). See ARMY_CONTRACT "LOD".
 enum Lod { HOT, WARM, COLD }

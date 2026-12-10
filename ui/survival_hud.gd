@@ -11,11 +11,18 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
+const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
 
 var clock_bar: Control
 var clock_label: Label
 var weather_label: Label
 var hp_bar: Control
+var breath_bar: ProgressBar        # swim lane: shown beside the Health bar only while the hero swims or gets its breath back
+var breath_label: Label
+var _breath_fill: StyleBox = null
+var _breath_red: StyleBox = null
+var _breath_dim: StyleBox = null
+var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
@@ -171,6 +178,20 @@ func _ready() -> void:
 	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
+	# Breath (swim lane): the Health bar's style in water blue, left of it; flashes red when empty (drowning).
+	breath_bar = ProgressBar.new()
+	breath_bar.theme_type_variation = &"HealthBar"
+	breath_bar.show_percentage = false
+	breath_bar.max_value = 100
+	breath_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	breath_bar.visible = false
+	root.add_child(breath_bar)
+	breath_label = _label(breath_bar, 13)
+	breath_label.theme_type_variation = &"HudLabel"
+	breath_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	breath_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	breath_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
 	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bcol := VBoxContainer.new()
@@ -208,6 +229,37 @@ func set_hp_hidden(v: bool) -> void:
 
 func _sync_hp() -> void:
 	hp_bar.visible = not hp_hidden and not (_map != null and _map.visible)
+
+## MY hero's breath, 0..100 (100 = full), or -1 when the bar hides (on land with full breath, or knocked out).
+static func breath_pct(sim) -> int:
+	if Contract.hero_down(sim) > 0:
+		return -1
+	var air := int(Contract.hero_val(sim, "hero_air", "air"))
+	var hx := int(Contract.hero_val(sim, "hero_x", "x"))
+	var hy := int(Contract.hero_val(sim, "hero_y", "y"))
+	if air == 0 and sim.world.tile(hx >> 8, hy >> 8) != Defs.Terrain.WATER:
+		return -1
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	return maxi(0, (full - mini(air, full)) * 100 / full)
+
+func _update_breath(sim) -> void:
+	var pct := breath_pct(sim)
+	breath_bar.visible = pct >= 0 and hp_bar.visible
+	if not breath_bar.visible:
+		return
+	if _breath_k != GameTheme.ui_scale:
+		# the Health capsule's art with a water-blue bubble medallion (not the red gem) and a water-blue fill;
+		# empty: the fill flashes health red / dark red
+		_breath_k = GameTheme.ui_scale
+		breath_bar.add_theme_stylebox_override("background", UiArt.box(UiArt.breath_bg(), _breath_k))
+		_breath_fill = UiArt.box(UiArt.health_fill(UiArt.BREATH), _breath_k)
+		_breath_red = UiArt.box(UiArt.health_fill(), _breath_k)
+		_breath_dim = UiArt.box(UiArt.health_fill(UiArt.BREATH_DIM), _breath_k)
+	var empty := pct <= 0
+	breath_bar.value = 100 if empty else pct      # empty: the whole bar flashes red (bright / dark, 0.5 s each)
+	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
+		else (_breath_red if (Time.get_ticks_msec() / 500) % 2 == 0 else _breath_dim))
+	breath_label.text = "Drowning!" if empty else "Breath"
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
@@ -248,6 +300,11 @@ func _layout() -> void:
 	hp_bar.offset_right = -6 * k
 	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	breath_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	breath_bar.offset_right = -137 * k
+	breath_bar.offset_left = -222 * k
+	breath_bar.offset_bottom = hp_bar.offset_bottom
+	breath_bar.offset_top = hp_bar.offset_top
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
@@ -437,6 +494,7 @@ func refresh(sim) -> void:
 		_place_help()
 	game_over_panel.visible = Contract.defeated(sim)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
+	_update_breath(sim)
 	clock_bar.queue_redraw()
 
 ## The banner: centred under the resource bar, else in the free stretch of its line nearest the centre: clear of

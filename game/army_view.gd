@@ -32,6 +32,10 @@ const ATTACK_TICKS := 9            # ticks an attack pose holds after a blow (3 
 const SNAP_SUB := 6 * Defs.SUB     # a step longer than this snaps (spawn, reused row, teleport)
 const FOG_STRIPES := 8             # a foreign unit re-checks fog once every 8 frames (staggered by row)
 const MAX_BARS := 384
+const MAX_BUBS := 64                   # swim lane: drowning swimmers with a bubble puff drawn per frame
+const WAIST_PX := 12                   # swim lane: a swimmer shows down to this far above its feet (art rows)
+const RIPPLE_COL := Color(0.86, 0.95, 1.0, 0.85)
+const WAKE_COL := Color(0.86, 0.95, 1.0, 0.35)
 const MAX_MARKS := 160
 const MAX_SHOTS := 192
 const MAX_DEAD := 48
@@ -130,6 +134,8 @@ var _bars := PackedFloat32Array()  # x, y, frac, hostile
 var _nbar := 0
 var _marks := PackedFloat32Array() # x, y, faction, Mark
 var _nmark := 0
+var _bubs := PackedFloat32Array()  # swim lane: x, y, phase of each drowning swimmer's bubble puff
+var _nbub := 0
 
 # Shots / sparks / dust: a ring of SHOT_N floats each (world px, x unwrapped near the camera at spawn).
 var _shots := PackedFloat64Array()
@@ -198,6 +204,8 @@ var _shadow := PackedVector2Array()
 var _shadow_big := PackedVector2Array()
 var _ring_pts := PackedVector2Array()
 var _ring_big := PackedVector2Array()
+var _ripple := PackedVector2Array()     # swim lane: the water ring round a swimmer's waist (and its wider wake)
+var _wake := PackedVector2Array()
 var _c_shadow := PackedColorArray()
 var _c_host := PackedColorArray()
 var _c_sel := PackedColorArray()
@@ -213,6 +221,10 @@ func _ready() -> void:
 	_ring_pts.append(_ring_pts[0])
 	_ring_big = _ellipse(17.0, 6.5, 22)
 	_ring_big.append(_ring_big[0])
+	_ripple = _ellipse(8.0, 3.0, 16)
+	_ripple.append(_ripple[0])
+	_wake = _ellipse(12.5, 4.5, 20)
+	_wake.append(_wake[0])
 	_c_shadow = PackedColorArray([SHADOW_COL])
 	_c_host = PackedColorArray([HOSTILE_RING])
 	_c_sel = PackedColorArray([SELECT_RING])
@@ -222,6 +234,7 @@ func _ready() -> void:
 		Vector2(-1, 6), Vector2(-3, 6)])
 	_bars.resize(MAX_BARS * 4)
 	_marks.resize(MAX_MARKS * 4)
+	_bubs.resize(MAX_BUBS * 3)
 	_shots.resize(MAX_SHOTS * SHOT_N)
 	for i in MAX_SHOTS:
 		_shots[i * SHOT_N + 6] = -1.0
@@ -427,7 +440,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_camp_pass(raids, ncamp, ex, replace)
 	if nraid > 0 or _rn > 0:
 		_raid_pass(raids, army, nraid, ex)
-	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _rn > 0
+	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _rn > 0 or _nbub > 0
 	if drew or _drew:
 		queue_redraw()
 	_drew = drew
@@ -516,7 +529,12 @@ func _unit_pass(army, ex) -> void:
 		_grow(nrow)
 	_nbar = 0
 	_nmark = 0
+	_nbub = 0
 	units_drawn = 0
+	var anywet: bool = army._swim_live           # swim lane: no wet reads at all while nobody swims
+	var wet_a: PackedInt32Array = army.wet
+	var air_a: PackedInt32Array = army.air
+	var air_full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
 	var tick: int = sim.tick
 	var now: int = army.now
 	var st_a: PackedInt32Array = army.state
@@ -590,6 +608,9 @@ func _unit_pass(army, ex) -> void:
 		wx += WPX * roundf((cam - wx) / WPX)
 		var lx := wx - _origin.x
 		var ly := (float(_ay[u]) + float(_by[u] - _ay[u]) * fr) * INV_SUB - _origin.y
+		var wt := wet_a[u] if anywet else 0
+		if wt != 0:
+			ly += roundf(sin(_ms * 0.004 + float(u)) * 1.2)   # swimming: a gentle bob
 		var fired := fired_a[u]
 		var shot := fired != _fired[u]
 		_fired[u] = fired
@@ -629,7 +650,7 @@ func _unit_pass(army, ex) -> void:
 		var sq := sq_a[u]
 		var host := _host[f]
 		var big := 1 if (fl_a[u] & AD.F_BIG) != 0 else 0
-		var rk := big
+		var rk := big + (8 if wt != 0 else 0)
 		if sq >= 0 and sq < nsel and _sel[sq] == 1:
 			rk += 4
 		elif host == 1:
@@ -637,10 +658,14 @@ func _unit_pass(army, ex) -> void:
 		if rk != _ring[u]:
 			_ring[u] = rk
 			RenderingServer.canvas_item_clear(ci)
-			RenderingServer.canvas_item_add_polygon(ci, _shadow_big if big == 1 else _shadow, _c_shadow)
-			if rk >= 2:
+			if wt != 0:                         # swimming: a ripple ring and a faint wake in place of the shadow
+				RenderingServer.canvas_item_add_polyline(ci, _wake, PackedColorArray([WAKE_COL]), 1.0)
+				RenderingServer.canvas_item_add_polyline(ci, _ripple, PackedColorArray([RIPPLE_COL]), 1.25)
+			else:
+				RenderingServer.canvas_item_add_polygon(ci, _shadow_big if big == 1 else _shadow, _c_shadow)
+			if (rk & 7) >= 2:
 				RenderingServer.canvas_item_add_polyline(ci, _ring_big if big == 1 else _ring_pts,
-					_c_sel if rk >= 4 else _c_host, 1.5 if rk >= 4 else 1.25)
+					_c_sel if (rk & 7) >= 4 else _c_host, 1.5 if (rk & 7) >= 4 else 1.25)
 		# sprite: animation by state, facing from the octant, colour from the faction
 		var fc := face_a[u]
 		var side := _side[u]
@@ -662,17 +687,28 @@ func _unit_pass(army, ex) -> void:
 		else:
 			fi = int(ms * 0.003) + u
 		var col: int = ART.ANIM_START[anim] + posmod(fi, ART.ANIM_COUNT[anim])
-		var key := ((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + f
+		var key := (((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + f) * 2 + wt
 		if key != _key[u]:
 			_key[u] = key
 			var cs := _cs[u]
 			RenderingServer.canvas_item_clear(cs)
-			RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
-				_tex_rid, ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side), _tints[f])
+			var src := ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side)
+			if wt != 0:                         # waist-deep: the art down to WAIST_PX above the feet, sunk to the water line
+				var keep := ART.UNIT_ORIGIN.y - WAIST_PX
+				src.size.y = keep
+				RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(Vector2(-ART.UNIT_ORIGIN.x, -keep),
+					Vector2(ART.CELL, keep)), _tex_rid, src, _tints[f])
+			else:
+				RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+					_tex_rid, src, _tints[f])
+		if wt != 0 and air_a[u] >= air_full and _nbub < MAX_BUBS:   # drowning: a bubble puff
+			var bb := _nbub * 3
+			_bubs[bb] = lx; _bubs[bb + 1] = ly; _bubs[bb + 2] = float(u)
+			_nbub += 1
 		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
 		var hpv := hp_a[u]
 		var hpm := hpm_a[u]
-		var head := 38.0 if big == 1 else 32.0
+		var head: float = (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
 		if st == AD.St.DOWNED:
 			_mark(lx, ly - 22.0, f, Mark.DOWNED)
 		elif hpv < hpm and _nbar < MAX_BARS and hpm > 0:
@@ -1373,6 +1409,14 @@ func _draw() -> void:
 						Color(0.45, 0.38, 0.30, 1.0 - kc))
 			elif kind == Shot.BURST:
 				_draw_puff(z, age, 520.0, 7.0, Color(0.55, 0.50, 0.45) if not hit else Color(0.50, 0.30, 0.25))
+	# drowning swimmers: bubbles rising from the water line (swim lane)
+	for i in _nbub:
+		var b1 := i * 3
+		var p1 := Vector2(_bubs[b1], _bubs[b1 + 1])
+		for j in 3:
+			var ph := fposmod(_ms * 0.0012 + _bubs[b1 + 2] * 0.37 + float(j) / 3.0, 1.0)
+			var q := p1 + Vector2(-5.0 + 5.0 * j + sin(ph * 9.0 + j) * 1.5, -2.0 - 14.0 * ph)
+			draw_arc(q, 1.2 + 1.3 * ph, 0.0, TAU, 8, Color(0.9, 0.97, 1.0, 0.9 * (1.0 - ph)), 1.0)
 	# health bars
 	for i in _nbar:
 		var b2 := i * 4

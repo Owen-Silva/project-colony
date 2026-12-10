@@ -29,6 +29,16 @@ const HERO_GAIT_PCT := {"walk": 100, "sprint": 150, "sneak": 40}   # move comman
 const HERO_SPEED_DIAG := 45                           # round(64 / sqrt(2))
 const HERO_HALF := 80                                 # half the hero hitbox in SUB units (10 px box)
 
+# --- Swimming (v0.2.0: rivers and lakes until bridges and boats land in v0.2.2) --------------
+## Who swims: the hero and army foot/riders/bandits. Citizens, beasts and anything on wheels never do.
+const SWIM_SPEED_PCT := 40              # swimmers move at this percent of their land speed
+const SWIM_COST_PCT := 300              # water costs ~3x land for a swimmer's route (straight-line steering: see SWIM_RUN_MAX)
+const SWIM_RUN_MAX := 8                 # army never plans a continuous water stretch longer than this many tiles
+const HERO_BREATH_TICKS := 100          # full breath: ~10 tiles at the hero's swim speed (64 * 40% = 25.6 SUB/tick)
+const ARMY_BREATH_TICKS := 300          # full breath: ~10 tiles for a 24 SUB/tick soldier at 40%
+const BREATH_REFILL_TICKS := 90         # on land breath refills fully in 3 s
+const DROWN_PCT_PER_SEC := 10           # empty breath: lose this percent of max HP per second until land
+
 # --- Terrain ----------------------------------------------------------------
 ## 0..6 come from generation; BUSH and BOULDER are generated features; the rest only ever
 ## appear through the world-change layer (player/colony edits stored as diffs).

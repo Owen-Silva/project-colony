@@ -25,6 +25,7 @@ var cd: int = 0            # ticks until the next swing
 var swing: int = 0         # ticks left of the current swing (view)
 var guard: int = 0         # ticks of respawn protection left
 var stuck: int = 0         # ticks pushed without moving
+var air: int = 0           # breath used swimming, 1/BREATH_REFILL_TICKS ticks (0 = full; HERO_BREATH_TICKS * REFILL = empty)
 var attack_on: bool = false
 var attack_id: int = 0
 var pack := {}             # resource id -> count, only non-zero entries
@@ -34,7 +35,7 @@ func tile() -> Vector2i:
 
 ## Sim._flush_hero: every value at once (one call, member stores; `pk` is stored as is, the same Dictionary object).
 func put(px: int, py: int, ppx: int, ppy: int, mdx: int, mdy: int, g: String, gat: int, wk: int, php: int, dn: int,
-		cl: int, co: int, c: int, sw: int, gd: int, st: int, aon: bool, aid: int, pk: Dictionary) -> void:
+		cl: int, co: int, c: int, sw: int, gd: int, st: int, aon: bool, aid: int, pk: Dictionary, ar: int) -> void:
 	x = px
 	y = py
 	prev_x = ppx
@@ -55,3 +56,4 @@ func put(px: int, py: int, ppx: int, ppy: int, mdx: int, mdy: int, g: String, ga
 	attack_on = aon
 	attack_id = aid
 	pack = pk
+	air = ar
