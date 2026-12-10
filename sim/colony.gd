@@ -89,6 +89,9 @@ var families = null              # lane families: sim/families.gd (life stages, 
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
 var power = Power.new()
+const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
+const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
+var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 var roads := {}
 var mined := {}
 var auto_assign := false
@@ -267,6 +270,20 @@ func _add_building(b: Dictionary) -> void:
 	for t in footprint(b):
 		world.blocked[t] = b.id
 	_note_change(b, true, was_open, crate0)
+
+## Army wave 1 (walls.gd hooks): a wall piece enters (on) or leaves world.blocked at (tx, ty), logged like a 1x1
+## building so the path and reach caches see it. Gates never enter (colonists walk through them).
+func wall_block(tx: int, ty: int, on: bool) -> void:
+	var t := Defs.tkey(tx, ty)
+	var crate0 = buildings[0] if not buildings.is_empty() else null
+	var b := {"x": posmod(tx, Defs.WORLD_W), "y": ty, "w": 1, "h": 1}
+	if on:
+		var was_open: bool = world.passable(tx, ty)
+		world.blocked[t] = WALL_BLOCK
+		_note_change(b, true, was_open, crate0)
+	elif int(world.blocked.get(t, 0)) == WALL_BLOCK:
+		world.blocked.erase(t)
+		_note_change(b, false, world.passable(tx, ty), crate0)
 
 # --- Queries (also used by the UI; read-only) ---------------------------------------------
 
@@ -2964,6 +2981,8 @@ func to_dict() -> Dictionary:
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
 	}
+	if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:
+		out["walls"] = walls.to_dict()   # army wave 1 (optional key: absent = never had a wall)
 	if sandbox:
 		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
 	if econ != null and econ.chartered():
@@ -2979,6 +2998,9 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
+	walls = Walls.new()
+	if d.has("walls"):
+		walls.load_dict(d["walls"])   # army wave 1 (the Sim puts the pieces back in world.blocked once every colony loaded)
 	buildings = d.buildings
 	agents = d.agents
 	if keep_blocked:
