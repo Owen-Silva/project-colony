@@ -448,13 +448,21 @@ const LONG_WIRES_PCT := 150             # pole link and reach
 const BIG_STORAGE_PCT := 150            # warehouse capacity
 
 ## Definition of any building kind (stage 1-2 or 3). Cost arrays are RES_COUNT long.
+## Army wave 1 (defences H14): falls back to BUILDINGS_ARMY (the defence pieces and the barracks).
 static func bdef(kind: String) -> Dictionary:
 	if BUILDINGS.has(kind):
 		return BUILDINGS[kind]
-	return BUILDINGS_S3[kind]
+	if BUILDINGS_S3.has(kind):
+		return BUILDINGS_S3[kind]
+	return BUILDINGS_ARMY[kind]
 
 static func has_kind(kind: String) -> bool:
-	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind)
+	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind)
+
+## Army wave 1: a BUILDINGS_ARMY row placed through the walls / defences commands (it has a "piece" key: walls.gd
+## kind, or "" = spike trap), never as a colony building. The barracks has no "piece": it is a colony building.
+static func is_army_piece(kind: String) -> bool:
+	return BUILDINGS_ARMY.has(kind) and BUILDINGS_ARMY[kind].has("piece")
 
 static func is_s3_kind(kind: String) -> bool:
 	return BUILDINGS_S3.has(kind)
@@ -463,6 +471,8 @@ static func is_s3_kind(kind: String) -> bool:
 static func burns(kind: String) -> bool:
 	if BUILDINGS_S3.has(kind):
 		return bool(BUILDINGS_S3[kind].get("wood", false))
+	if BUILDINGS_ARMY.has(kind):
+		return bool(BUILDINGS_ARMY[kind].get("wood", false))
 	return BUILDINGS.has(kind) and not FIREPROOF_KINDS.has(kind)
 
 ## Stage 3 catalog entries (BUILD_ORDER_S3), same shape as catalog() plus "tech" (unlocking node
@@ -505,5 +515,10 @@ const BUILDINGS_ARMY := {
 		"build": 450, "tech": "machining", "wood": false, "ammo": 300, "cat": "Defence", "desc": "Fires at enemies in range while it has ammo. Colonists bring more."},
 	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0],
 		"build": 90, "tech": "smelting", "wood": false, "hp": 80, "cat": "Defence", "desc": "Hurts and slows the first enemy to step on it. Re-arming takes 1 iron."},
+	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
+	# housing_capacity(). tech "" until a "drill" tech exists in sim/tech.gd (then set it here).
+	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"cap": 0, "build": 1200, "hp": 500, "beds": 12, "tech": "", "wood": false, "cat": "Military",
+		"desc": "Trains colonists into soldiers. Sleeps 12."},
 }
 const BUILD_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap"]

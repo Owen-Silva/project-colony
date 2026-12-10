@@ -92,6 +92,9 @@ var power = Power.new()
 const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
 const WALL_BLOCK := -1                              # world.blocked value of a wall piece (building ids are > 0)
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
+const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
+var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
+var defences = null              # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
 var roads := {}
 var mined := {}
 var auto_assign := false
@@ -375,8 +378,9 @@ func idle_count() -> int:
 			n += 1
 	return n
 
+## Soldiers (army barracks B5) still count: they take beds and food, but are not in `agents` (no labour).
 func population() -> int:
-	return agents.size()
+	return agents.size() + (0 if mil == null else mil.count())
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.
@@ -420,7 +424,7 @@ func growth_eta() -> int:
 ## food-poor map still grows); GROWTH_RATE_SURPLUS with a food surplus (stored meals >=
 ## GROWTH_MEALS_PER_COLONIST per colonist).
 func growth_rate() -> int:
-	var pop := agents.size()
+	var pop := population()
 	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
 		return 0
 	if food_meals() >= pop * Defs.GROWTH_MEALS_PER_COLONIST:
@@ -531,6 +535,22 @@ func withdraw(r: int, n: int) -> int:
 		stock[r] -= got
 	return got
 
+## Army wave 1 (raids loot, relations H7 theft): goods taken out of storage by force. Removes up to `want` of Defs.Res
+## `r` from `stock` (never below 0) and returns what it took. Thieves ignore promises: reserved goods can go too, and
+## `stock_reserved` is left as it is, exactly like a hauler's pickup whose stock vanished (it takes mini(n, stock[r])
+## and releases its whole reservation), so every reservation still unwinds to 0. Citizens: the public share goes
+## first, then households (Citizens.lose).
+func stock_take(r: int, want: int) -> int:
+	if r < 0 or r >= stock.size():
+		return 0
+	var got := mini(want, int(stock[r]))
+	if got <= 0:
+		return 0
+	stock[r] -= got
+	if cit != null:
+		cit.lose(r, got)
+	return got
+
 ## A finished storage building (crate, storage, warehouse) by id, else null.
 func storage_building(id: int):
 	var b = building(id)
@@ -611,6 +631,12 @@ func _kill(a: Dictionary, cause: String) -> void:
 func placement_error(kind: String, x: int, y: int) -> String:
 	if not Defs.has_kind(kind) or not def(kind).get("buildable", true):
 		return "unknown building"
+	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
+		if Defs.is_army_piece(kind):
+			return "placed with the wall tool"
+		var at: String = String(def(kind).get("tech", ""))
+		if at != "" and not tech.unlocked(at):
+			return "locked: research %s first" % tech.name_of(at)
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
 		return e3
@@ -2983,6 +3009,8 @@ func to_dict() -> Dictionary:
 	}
 	if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:
 		out["walls"] = walls.to_dict()   # army wave 1 (optional key: absent = never had a wall)
+	if mil != null and not mil.is_empty():
+		out["mil"] = mil.to_dict()                    # army barracks B5 (optional key: absent = no soldiers)
 	if sandbox:
 		out["sandbox"] = {"instant": instant_build}   # lane sandbox (optional key)
 	if econ != null and econ.chartered():
@@ -3001,6 +3029,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	walls = Walls.new()
 	if d.has("walls"):
 		walls.load_dict(d["walls"])   # army wave 1 (the Sim puts the pieces back in world.blocked once every colony loaded)
+	mil = ColonyArmy.load_from(d0.get("mil", {}))   # army barracks B5 (absent = null: old saves load)
 	buildings = d.buildings
 	agents = d.agents
 	if keep_blocked:
@@ -3130,6 +3159,8 @@ func canonical_keys() -> PackedStringArray:
 		k.append("sandbox")
 	if econ != null and econ.chartered():
 		k.append("econ")
+	if mil != null and not mil.is_empty():
+		k.append("mil")
 	k.sort()
 	return k
 
@@ -3187,6 +3218,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"econ":
 			if econ != null and econ.chartered():
 				v = econ.to_dict()
+		"mil":
+			if mil != null and not mil.is_empty():
+				v = mil.to_dict()
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.
