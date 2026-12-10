@@ -356,7 +356,7 @@ func test_letters_net_helper_sees_only_my_letters(t) -> void:
 	sim.letters.couriers = [{"id": 7, "pid": 0, "to": 2, "letter": 7, "leg": 1, "path": PackedInt32Array(), "t0": 0, "res": -1, "n": 0, "lost": true}]
 	var all := ""
 	for me in [0, 1, 2]:
-		var text := "\n".join(snap.mail({"sim": sim, "me": me}).lines)
+		var text := "\n".join(PackedStringArray(snap.mail({"sim": sim, "me": me}).lines))
 		all += text
 		for l in sim.letters.letters:
 			t.check(not text.contains(String(l.text)), "player %d: never a letter's text (%s)" % [me, l.text])
