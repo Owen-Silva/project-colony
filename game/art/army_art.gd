@@ -82,9 +82,8 @@ const SIZE := Vector2i(2 * HW, TOWER_Y + 2 * TPY)            # 2000 x 3274
 const CLASS_REP := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer", "gun_turret",
 	"light_tank", "cannon", "rocket_soldier"]
 ## Recipe kind baked for a UNITS id no recipe draws yet, per class (army_units.gd kinds first, then army_beasts.gd).
-## These are PLACEHOLDERS until the soldier art (game/art/recipes/army_units.gd, lane L13) draws them; today that is
-## axeman, crossbowman, rifler, dragoon, grenadier, trooper, machine_gunner, sniper, rocket_soldier, engineer,
-## bandit_musket, bandit_bomber and bandit_gunner (baked_from() says "fallback:<kind>"). bandit_* ids use the bandit
+## Since the L13 soldier art merged, every UNITS row has its own recipe (baked_from() says "units:", "beasts:" or
+## "vehicles:"); a "fallback:<kind>" placeholder only guards a future row with no recipe. bandit_* ids use the bandit
 ## archer (ranged classes) or the thug. ARMOR / ARTY rows all have vehicle art; their soldier fallback only guards a
 ## future row that has none (a 48 px cell can not hold a vehicle).
 const BAKE_FALLBACK := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer",

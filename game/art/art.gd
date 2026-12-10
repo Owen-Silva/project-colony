@@ -27,6 +27,9 @@ const RECIPES := [
 	"res://game/art/caravan_art.gd",   # lane trade: caravans (traders, pack animals, carts)
 ]
 
+## Recipe file that draws the v0.2.1 arms workshops (build_workshops, not part of its build()).
+const WORKSHOPS_PATH := "res://game/art/recipes/industry.gd"
+
 ## Kinds merged without art yet (empty since phase 2 drew stage 2). tests/test_art.gd fails for any
 ## kind that is neither drawn nor listed here, and for a listed kind that now has art.
 const PENDING_BUILDINGS := []
@@ -49,6 +52,11 @@ static func build(seed: int = ART_SEED, pack: bool = true):
 		var t := Time.get_ticks_usec()
 		load(path).build(s, seed)
 		s.ms[path.get_file().get_basename()] = (Time.get_ticks_usec() - t) / 1000.0
+	# v0.2.1 arms workshops (lane L15): appended after every recipe, so the sprites drawn before stay identical.
+	if ResourceLoader.exists(WORKSHOPS_PATH):
+		var tw := Time.get_ticks_usec()
+		load(WORKSHOPS_PATH).build_workshops(s, seed)
+		s.ms["workshops"] = (Time.get_ticks_usec() - tw) / 1000.0
 	if pack:
 		s.pack()
 	s.ms["total"] = (Time.get_ticks_usec() - t0) / 1000.0
