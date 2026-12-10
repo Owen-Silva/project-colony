@@ -59,6 +59,8 @@ const NO_CREW := "No free crew. Hire more in Government (G); the job fills when 
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
 var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
+var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
+var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
@@ -84,6 +86,7 @@ func pre(p_sim):
 ## this many works crew places at the default pay, filled by volunteers at the families' reviews. Old saves keep their
 ## saved crew (Gov.from_save); Owen can change or fire it on the Government screen (G, Works crew).
 const START_CREW := 3
+const PUB_KEEP := 200             # lane cit-idle2: pub_stocked's line (units of the good, over the open sites' need)
 
 ## Step 2: the facade (it reads the town centre, so after colony.land).
 func attach(saved: Dictionary = {}) -> void:
@@ -408,6 +411,11 @@ func _staff_step(tick: int) -> void:
 	var col = c
 	if not pins.is_empty():
 		_prune_pins()
+	if cit.idle_mode & 16:
+		# Lane cit-idle2: a public camp or workshop at its stock line gives back one unpinned hand a step.
+		for b in col.buildings:
+			if b.done and int(b.workers) > _pinned_at(int(b.id)) and pub_stocked(b):
+				col.set_workers(int(b.id), int(b.workers) - 1)
 	var free := 0
 	for aid in cit.crew_ids():
 		var a = col.agent(int(aid))
@@ -435,7 +443,7 @@ func _staff_step(tick: int) -> void:
 			if not b.done or int(b.get("own", 0)) != 0:
 				continue
 			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
-			if int(b.workers) >= want or not Automation._can_work(col, b):
+			if int(b.workers) >= want or not Automation._can_work(col, b) or pub_stocked(b, 3):
 				continue
 			if pick == null or int(b.workers) < int(pick.workers):
 				pick = b
@@ -479,7 +487,7 @@ func _crew_auto() -> void:
 		if not b.done or int(b.get("own", 0)) != 0:
 			continue
 		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
-		if int(b.workers) < want and Automation._can_work(col, b):
+		if int(b.workers) < want and Automation._can_work(col, b) and not pub_stocked(b, 3):
 			g.crew_slots += 1
 			return
 
@@ -739,8 +747,49 @@ static func may_staff(a: Dictionary, b: Dictionary) -> bool:
 	return int(b.get("own", 0)) == 0 and int(a.get("gov", 0)) == 1
 
 ## Goods a colonist may draw from stock for building b: the owner's share (public for public buildings).
+## Lane cit-idle2 (sites first): a finished building (a recipe input, Colony._haul_in) draws only the share past what
+## the owner's open sites still need, so idle hands feeding a workshop never take the goods a site waits on (the
+## families' idle adults fed the public sawmill the logs the crew gathered for the public storage site).
 func avail_for(b: Dictionary, r: int) -> int:
-	return cit.held(int(b.get("own", 0)), r)
+	var own := int(b.get("own", 0))
+	var have: int = cit.held(own, r)
+	if have <= 0 or not b.done:
+		return have
+	return have - _site_need(own, r)
+
+## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
+func _site_need(own: int, r: int) -> int:
+	var t := int(sim.tick)
+	if _need_tick != t:
+		_need_tick = t
+		_need.clear()
+		var col = c
+		for s in col.buildings:
+			if s.done or col._skip_unreachable(s):
+				continue
+			var cost: Array = Defs.bdef(s.kind).cost
+			var so := int(s.get("own", 0)) * Defs.RES_COUNT
+			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
+				var rem: int = int(cost[q]) - int(s.delivered[q])
+				if rem > 0:
+					_need[so + q] = int(_need.get(so + q, 0)) + rem
+	if _need.is_empty():
+		return 0
+	return int(_need.get(own * Defs.RES_COUNT + r, 0))
+
+## Lane cit-idle2 (the full town, measured s1: the public store held 4,700 of 5,745 stored goods (logs, planks, wool,
+## cut stone) that only public sites use, so the storage stood full, every family's goods went dry and the crew was
+## paid food to make more): a public camp or workshop with no rule set stops (Automation.target_reached) once the
+## public store holds PUB_KEEP of its good past what the open public sites still need. Food is never capped (it is the
+## crew's pay); a building Owen staffed by hand (held) keeps his count. part 4 = the stop line; part 3 = 3/4 of it,
+## the line under which the staffing pass hires again (hysteresis, so a camp near the line never churns its crew).
+func pub_stocked(b: Dictionary, part: int = 4) -> bool:
+	if (cit.idle_mode & 16) == 0 or int(b.get("own", 0)) != 0 or held.has(int(b.id)):
+		return false
+	var r: int = Automation.output_res(c, b)
+	if r < 0 or int(Defs.MEAL_VALUE[r]) > 0:
+		return false
+	return cit.held(0, r) * 4 >= (PUB_KEEP + _site_need(0, r)) * part
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:

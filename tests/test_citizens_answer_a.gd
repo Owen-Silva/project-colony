@@ -222,12 +222,23 @@ func test_citizens_answer_a_public_works(t) -> void:
 	s.step()
 	var placed_at: int = s.tick
 	var short_done := -1
+	var trace := []
 	while s.tick < placed_at + 8 * 60 * Defs.TICK_RATE:
 		s.step()
 		var sb = s.colony.building(sid)
 		if sb != null and sb.done:
 			short_done = s.tick
 			break
+		if (s.tick - placed_at) % (60 * Defs.TICK_RATE) == 0 and sb != null:
+			var kinds := {}
+			for aid in cit.crew_ids():
+				var ca = s.colony.agent(int(aid))
+				if ca != null:
+					var kk := "%s%s" % [String(ca.task.get("k", "-")), "@" if int(ca.b) != 0 else ""]
+					kinds[kk] = int(kinds.get(kk, 0)) + 1
+			trace.append("pub %d del %d inc %d crew %s" % [cit.held(0, Defs.Res.LOGS), int(sb.delivered[Defs.Res.LOGS]),
+				int(sb.incoming[Defs.Res.LOGS]), str(kinds)])
+	print("CITANSA short site trace: %s" % str(trace))
 	var sb2 = s.colony.building(sid)
 	print("CITANSA short site: storage placed at %d with %d public logs, done at %d (delivered %s)" % [placed_at,
 		logs_have, short_done, int(sb2.delivered[Defs.Res.LOGS]) if sb2 != null else -1])

@@ -49,7 +49,7 @@ static func input_list(_c, b: Dictionary) -> Array:
 static func target_reached(c, b: Dictionary) -> bool:
 	var t := int(b.get("target", 0))
 	if t <= 0:
-		return false
+		return c.cit != null and c.cit_host.pub_stocked(b)   # citizens (lane cit-idle2): a public building's default line
 	var r := output_res(c, b)
 	return r >= 0 and int(c.stock[r]) >= t
 

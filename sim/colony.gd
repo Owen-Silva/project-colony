@@ -1763,7 +1763,7 @@ func _think_idle(a: Dictionary) -> void:
 		return
 	# 4. Feed staffed production buildings (sawmill, mill, bakery, weaver, mason) from storage.
 	for b in buildings:
-		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and _haul_in(a, b, int(def(b.kind).recipe["in"])):
+		if b.done and b.workers > 0 and def(b.kind).has("recipe") and Automation.prio(b) == 1 and not _skip_unreachable(b) 				and not (cit_on and cit_host.pub_stocked(b)) and _haul_in(a, b, int(def(b.kind).recipe["in"])):
 			return
 	if Automation.idle_last(self, a):
 		return

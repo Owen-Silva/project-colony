@@ -302,16 +302,32 @@ func test_crew_rows_and_options(t) -> void:
 		return
 	_post(s, crew[0], farm)
 	var rows := UiApi.crew_rows(s)
-	t.check(rows.size() == 2 and int(rows[0].aid) == crew[0], "one row per crew member, ascending id")
-	t.check(String(rows[0].text).begins_with("Farm (1/2 working), kept here"), "row text: '%s'" % rows[0].text)
+	# Lane cit-idle r2: a landing volunteer hired for the day stays till paid at sunrise, so the crew may hold more
+	# than the two this test hires: one row per crew member, ascending id, the test's two among them.
+	var ids: PackedInt32Array = s.colony.cit.crew_ids()
+	var by := {}
+	var asc := true
+	for i in rows.size():
+		by[int(rows[i].aid)] = rows[i]
+		if i > 0 and int(rows[i].aid) <= int(rows[i - 1].aid):
+			asc = false
+	print("CITCREWROWS crew %s, crew_ids %s, slots %d, tick %d" % [str(crew), str(Array(ids)),
+		int(s.colony.cit.gov.crew_slots), int(s.tick)])
+	t.check(rows.size() == ids.size() and asc and by.has(crew[0]) and by.has(crew[1]),
+		"one row per crew member, ascending id: %d rows, crew %s" % [rows.size(), str(Array(ids))])
+	if not by.has(crew[0]) or not by.has(crew[1]):
+		return
+	var r0: Dictionary = by[crew[0]]
+	var r1: Dictionary = by[crew[1]]
+	t.check(String(r0.text).begins_with("Farm (1/2 working), kept here"), "row text: '%s'" % r0.text)
 	var fb = s.colony.building(farm)
 	var want := Vector2((fb.x + fb.w * 0.5) * Defs.TILE_PX, (fb.y + fb.h * 0.5) * Defs.TILE_PX)
-	var got := Vector2(int(rows[0].gx), int(rows[0].gy))
+	var got := Vector2(int(r0.gx), int(r0.gy))
 	t.check(got.distance_to(want) <= 1.0, "Go = the farm's centre: %s vs %s" % [got, want])
 	var a1 = s.colony.agent(crew[1])
 	if int(a1.b) == 0:
 		var ap := Vector2(float(a1.x) * Defs.TILE_PX / Defs.SUB, float(a1.y) * Defs.TILE_PX / Defs.SUB)
-		t.check(Vector2(int(rows[1].gx), int(rows[1].gy)).distance_to(ap) <= 1.5, "no job: Go = the person")
+		t.check(Vector2(int(r1.gx), int(r1.gy)).distance_to(ap) <= 1.5, "no job: Go = the person")
 	var op := UiApi.post_options(s, crew[1])
 	var fo: Dictionary = {}
 	for b in op.buildings:

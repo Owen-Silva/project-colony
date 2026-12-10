@@ -378,6 +378,9 @@ func _work_pass(tick: int) -> int:
 	project_gain = 0
 	if site > 0:
 		project_gain = maxi(_gain_day(_c.hh.plan_kind[hid]), DC.cost_vp(_c.hh.plan_kind[hid]) / DC.PAYBACK_DAYS + 1)
+	# Lane cit-idle r2 (lead, decision C): a token pay (no more than a comfortable family's ask, 1 meal a day) draws
+	# only a family with nothing it can gather: every commons good marked dry. A family with real work keeps at it.
+	var crew_join: bool = _c.gov.crew_pay > DC.CREW_ASK_MEALS or _all_dry()
 	for i in workers.size():
 		var aid: int = workers[i]
 		var ls: int = wls[i]
@@ -421,7 +424,7 @@ func _work_pass(tick: int) -> int:
 			if mine2 or builders < DC.MAX_BUILDERS:
 				var sv: int = pg * DC.PAYBACK_DAYS * DC.DAY_WORK_TICKS / maxi(1, site_left) * _pct(ls) / 100
 				_consider(DC.Job.SITE, site, sv, cur_job, cur_jt)
-		if cur_job == DC.Job.CREW or _c.crew_open():
+		if cur_job == DC.Job.CREW or (crew_join and _c.crew_open()):
 			_consider(DC.Job.CREW, 0, _crew_value(cur_job == DC.Job.CREW), cur_job, cur_jt)
 		for b in _c.gov.bounties:              # lane gov-laws: Owen's bounties, ascending id
 			if _c.commons_dry(hid, int(b.res)):
@@ -549,6 +552,13 @@ func _crew_value(on_crew: bool) -> int:
 		+ hh.get_sat(hid, DC.Tier.WARMTH)) / 3
 	var ask: int = DC.CREW_ASK_MEALS * int(DC.BASE_VP[FOOD]) * comfort / BP
 	return maxi(0, pay * meal - ask)
+
+## Lane cit-idle r2: every commons good of this family is marked dry (no room in storage, or none in reach of home).
+func _all_dry() -> bool:
+	for k in DC.COMMONS.size():
+		if not _c.commons_dry(hid, int(DC.COMMONS[k][0])):
+			return false
+	return true
 
 ## Meals a day the public can pay one crew member (the posted pay, capped by public food over the crew incl. them).
 func _crew_pay_can(on_crew: bool) -> int:

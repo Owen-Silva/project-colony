@@ -65,7 +65,7 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
-	var mode := _arg("mode", "15").to_int()
+	var mode := _arg("mode", "31").to_int()
 	if c.cit != null and "idle_mode" in c.cit:
 		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
@@ -298,6 +298,8 @@ func _deaths_scan(m: int) -> void:
 		var l: Array = _last[aid]
 		var cause: String = str(causes[ci]) if ci < causes.size() else "?"
 		ci += 1
+		if cause == "?" and int(l[6]) > 0:
+			cause = "cold~"          # the event list (20 lines) rolled over: inferred from the last sample's cold count
 		var hid: int = int(l[1])
 		var home := 0
 		var dist := -1
@@ -308,13 +310,13 @@ func _deaths_scan(m: int) -> void:
 				dist = absi(int(l[2]) / Defs.SUB - int(hb.x)) + absi(int(l[3]) / Defs.SUB - int(hb.y))
 		var key := "%s/job%d" % [cause.replace(" ", "_"), int(l[0])]
 		_death_why[key] = int(_death_why.get(key, 0)) + 1
-		print("CITIDLE death m=%d aid=%d cause=%s stage=%s job=%d hh=%d home=%d dist=%d night=%s task=%s" % [m, aid, cause,
-			l[4], int(l[0]), hid, home, dist, night, l[5]])
+		print("CITIDLE death m=%d aid=%d cause=%s stage=%s job=%d hh=%d home=%d dist=%d night=%s task=%s cold=%d hp=%d inside=%s" % [
+			m, aid, cause, l[4], int(l[0]), hid, home, dist, night, l[5], int(l[6]), int(l[7]), l[8]])
 	_last.clear()
 	for a in c.agents:
 		var stg := "child" if not Families.can_work(a) else "adult"
 		_last[int(a.id)] = [int(a.get("job", 0)), int(a.get("hh", 0)), int(a.x), int(a.y), stg,
-			String(a.task.get("k", ""))]
+			String(a.task.get("k", "")), int(a.get("cold", 0)), int(a.get("hp", 0)), bool(a.get("inside", false))]
 
 ## Every 30 game minutes: pop, hungry / starving now, the public food, the crew (members / places), job counts by
 ## DC.Job, the dry marks, job changes and reviews so far.

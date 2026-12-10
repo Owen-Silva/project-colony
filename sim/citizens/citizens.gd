@@ -671,8 +671,9 @@ func crew_stay(aid: int) -> void:
 var _dry := {}
 ## Lane cit-idle tuning knob for tools/cit_idle_measure.gd --mode (never saved, never set by the game): bit 1 dry marks,
 ## bit 2 unused (was choices._next_work picking work worth 0), bit 4 host._crew_auto, bit 8 a "storage full" mark waits
-## for the family's clock review (off: it asks for a review at once, which churned jobs 3x). Default all on.
-var idle_mode := 15
+## for the family's clock review (off: it asks for a review at once, which churned jobs 3x), bit 16 host.pub_stocked
+## (a public camp or workshop stops at its good's public stock). Default all on; 0 = the herd behaviour.
+var idle_mode := 31
 
 ## review: the family looks again soon (an event review), not at its next clock review.
 func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
