@@ -1761,6 +1761,8 @@ func _think_idle(a: Dictionary) -> void:
 			return
 		if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
 			return
+	elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
+		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -1955,8 +1957,8 @@ const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW = supply.ROW_KEY
 func _supply_own(first: int) -> int:
 	if first >= _SUP_ROW and supply.row_pid(first) == pid:
 		return first
-	var tk: PackedInt32Array = defences.t_key
-	var tp: PackedInt32Array = defences.t_pid
+	var tk: PackedInt32Array = defences.t_key if defences != null else PackedInt32Array()
+	var tp: PackedInt32Array = defences.t_pid if defences != null else PackedInt32Array()
 	var best := -1
 	var best_amt := 0
 	for i in tk.size():
@@ -2474,10 +2476,13 @@ func _go(a: Dictionary) -> void:
 				goals = _ring_goals(b)
 				aim = center(b)
 			else:
-				if defences == null:
+				if int(t.j) >= _SUP_ROW:
+					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
+				elif defences == null:
 					_abort(a)
 					return
-				aim = defences.key_tile(int(t.j)) if int(t.j) < _SUP_ROW else supply.row_tile(int(t.j))   # wire-d4: army row
+				else:
+					aim = defences.key_tile(int(t.j))
 				if aim.x < 0:
 					_abort(a)
 					return

@@ -7,6 +7,9 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Commands = preload("res://sim/commands.gd")
+const Core = preload("res://tests/test_army_core.gd")
+const OA = preload("res://sim/army/orders_army.gd")
 
 const SEED_S := 6161
 const SUP_ROW := 1 << 30   # combat.gd SUP_ROW = supply.ROW_KEY
@@ -191,3 +194,81 @@ func test_wd4_row_killed_mid_haul(t) -> void:
 	t.check(stuck == 0, "no colonist still hauls to the dead row (%d)" % stuck)
 	t.check(int(s.colony.stock_reserved[r]) <= res0, "the crates' reservation is released (%d, was %d)" \
 			% [int(s.colony.stock_reserved[r]), res0])
+
+# --- Left 8 (a): raids H10, a player joins while a raid party is in flight -------------------------------------
+
+## The lockstep join (net/lockstep.gd _round_trip): the host applies player_join, then every machine reloads the
+## world from the host's JSON at the same tick. With a raid party on the map the snapshot loads to the live hash,
+## carries the party rows, and the joiner's copy stays equal to the unbroken host run.
+func test_wd4_join_snapshot_raid_in_flight(t) -> void:
+	var s = Sim.new()
+	s.new_game(9001)
+	s.enqueue({"type": "difficulty", "value": 2, "tick": 0})
+	var cap: int = Defs.DAY_TICKS * 5
+	while s.raids.parties.is_empty() and s.tick < cap:
+		s.step()
+	if s.raids.parties.is_empty():
+		t.check(false, "a party materialized within 5 days")
+		return
+	var rid: int = s.raids.party_raids()[0]
+	var n0: int = s.players.size()
+	var jc: Dictionary = Commands.player_join(s.tick, n0, "Late", "Folk", 2)
+	jc["by"] = -1   # the host's system list
+	s.enqueue(jc)
+	s.step()
+	t.check(s.players.size() == n0 + 1, "the joiner landed (%d players)" % s.players.size())
+	t.check(not s.raids.raid_info(rid).is_empty() and not s.raids.parties.is_empty(), "the raid is in flight at the join")
+	var text: String = SaveSystem.to_json(s, 1)
+	var host = Sim.new()
+	var join = Sim.new()
+	var e1: String = SaveSystem.from_json(text, host)
+	var e2: String = SaveSystem.from_json(text, join)
+	t.check(e1 == "" and e2 == "", "the snapshot loads (%s / %s)" % [e1, e2])
+	t.check(host.state_hash() == s.state_hash() and join.state_hash() == s.state_hash(), "join snapshot hash == live hash")
+	t.check(join.raids.parties == s.raids.parties and join.players.size() == n0 + 1, "party rows and the joiner loaded")
+	for k in 900:
+		s.step()
+		join.step()
+		if k % 30 == 0 and s.state_hash() != join.state_hash():
+			t.check(false, "joiner diverged from the host at tick %d" % s.tick)
+			return
+	t.check(s.state_hash() == join.state_hash(), "host and joiner equal 900 ticks after the join")
+
+# --- Left 8 (b): orders O5, the derived fast-path flags any_queued / posted -----------------------------------
+
+## orders.any_queued (an order was pushed) and orders.posted (a post was set) are derived, never saved or hashed:
+## false on a fresh army and after from_dict({}); set by a push / a post; a load recomputes them from what it loaded
+## (orders.from_dict re-pushes the saved queue rows, army.gd from_dict scans the squads' posts).
+func test_wd4_orders_fast_path_flags(t) -> void:
+	var a = Core._arena()
+	var o = a.orders
+	t.check(not o.any_queued and not o.posted, "fresh army: both false")
+	var m: int = Core._squad_of(a, 0, "militia", 6, Core.BX - 10, Core.BY, 3)
+	t.check(not o.any_queued and not o.posted, "a spawned squad sets neither")
+	# a move: pushed (any_queued), started at once, no post until it finishes
+	t.check(o.apply_order(a, OA.order(0, [m], "move", Core.BX - 4, Core.BY), 0) == "", "move accepted")
+	t.check(o.any_queued and not o.posted and o.queue_len(m) == 1, "a push sets any_queued only")
+	t.check(int(a.squads.post_x[m]) < 0, "a running move has no post")
+	# save / load with only the queued (running) move: no post anywhere
+	var b = Core._arena()
+	b.from_dict(Core._json_roundtrip(a.to_dict()))
+	t.check(not b.orders.posted, "queued-only load: posted false")
+	t.check(b.orders.any_queued and b.orders.queue_len(m) == 1, "queued-only load: the queue row re-pushes (any_queued)")
+	t.check(b.canonical() == a.canonical(), "queued-only load: same army hash words")
+	# a hold sets a post at once
+	t.check(o.apply_order(a, OA.order(0, [m], "hold", Core.BX - 6, Core.BY), 0) == "", "hold accepted")
+	t.check(o.posted and int(a.squads.post_x[m]) >= 0, "a hold sets posted (post_x %d)" % int(a.squads.post_x[m]))
+	var c = Core._arena()
+	c.from_dict(Core._json_roundtrip(a.to_dict()))
+	t.check(c.orders.posted, "posted-squad load: posted true")
+	t.check(c.canonical() == a.canonical(), "posted-squad load: same army hash words")
+	# from_dict({}) clears both
+	o.from_dict({})
+	t.check(not o.any_queued and not o.posted, "from_dict({}): both false")
+	# a game with no post and an emptied queue loads with both false
+	var e = Core._arena()
+	var me: int = Core._squad_of(e, 0, "militia", 4, Core.BX + 6, Core.BY, 2)
+	t.check(me >= 0 and e.to_dict().get("orders", {}).is_empty(), "no order: nothing saved")
+	var f = Core._arena()
+	f.from_dict(Core._json_roundtrip(e.to_dict()))
+	t.check(not f.orders.any_queued and not f.orders.posted, "no-order load: both false")
