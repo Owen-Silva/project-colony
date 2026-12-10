@@ -656,6 +656,7 @@ func _sync_rows(wps: Array) -> void:
 		if w.name != _row_names[i]:
 			_row_names[i] = w.name
 			(parts[2] as Label).text = w.name
+			(parts[0] as Control).tooltip_text = _row_tip(w.name)
 		if int(w.color) != _row_cols[i]:
 			_row_cols[i] = int(w.color)
 			(parts[1] as Control).set_meta(&"col", int(w.color))
@@ -703,6 +704,7 @@ func _make_row(w: Dictionary) -> Array:
 	row.focus_mode = Control.FOCUS_NONE
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(row, Vector2(0, WP_ROW_H))
+	row.tooltip_text = _row_tip(w.name)   # lane fix-map-opts: the row had no text and no tooltip (QA icon-only audit)
 	row.pressed.connect(_on_wp_row.bind(id))
 	_wp_rows.add_child(row)
 	var hb := HBoxContainer.new()
@@ -743,12 +745,15 @@ func _make_row(w: Dictionary) -> Array:
 	ed.texture_normal = _glyph(4)
 	ed.texture_hover = _glyph(5)
 	ed.texture_pressed = _glyph(5)
-	ed.tooltip_text = "Edit"
+	ed.tooltip_text = "Edit name and colour"
 	ed.pressed.connect(_on_wp_edit.bind(id))
 	hb.add_child(ed)
 	var parts := [row, sw, nm, dl, eye]
 	_style_row_hidden(parts, w.hidden)
 	return parts
+
+static func _row_tip(nm: String) -> String:
+	return "Centre the map on %s" % nm
 
 func _glyph_button(_id: int, nm: String) -> TextureButton:
 	var b := TextureButton.new()
