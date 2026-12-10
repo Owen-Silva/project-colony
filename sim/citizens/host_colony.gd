@@ -47,6 +47,10 @@ var pins := {}                    # lane crew-work: crew member id -> the public
 ## citizens worlds have on from the start). Owen's + / - (cit_staff) sets a building's count and the auto fill keeps to
 ## it. While a public site is open, half the crew stays free (staff_keep) to supply and build it.
 const STAFF_TICKS := 150
+## Lane cit-food: the public jobs that put meals in the public stock (berries, crops, mutton), filled first while the
+## public food is under FOOD_DAYS days of the crew's pay (food_low).
+const FOOD_KINDS := {"forager": true, "farm": true, "ranch": true}
+const FOOD_DAYS := 2
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
@@ -397,19 +401,17 @@ func _staff_step(tick: int) -> void:
 		var a = col.agent(int(aid))
 		if a != null and _free_crew(a):
 			free += 1
+	# Lane cit-food: the public food short of FOOD_DAYS of the crew's pay: food jobs fill first, before the site's
+	# free hands and the other jobs, and a food job never gives anyone back for a site.
+	var low := food_low()
+	if low:
+		free = _food_first(free)
 	var keep := staff_keep()
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
 		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
-		var most = null
-		var most_n := 0
-		for b in col.buildings:
-			if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0:
-				var n := int(b.workers) - _pinned_at(int(b.id))
-				if n > 0 and (most == null or n >= most_n):
-					most = b
-					most_n = n
+		var most = _busiest(low)
 		if most != null:
 			col.set_workers(int(most.id), int(most.workers) - 1)
 		return
@@ -432,6 +434,77 @@ func _staff_step(tick: int) -> void:
 		if int(pick.workers) == before:
 			return
 		free -= 1
+
+## Lane cit-food (late games ran the public food to ~0: the auto fill put free crew at the emptiest job, food or not,
+## so a crew paid in meals sat at sawmills while the forager and farm stood half empty): the public food (every
+## edible good, in units as pay_crew pays them) is under FOOD_DAYS days of the crew's pay. No crew or no pay: never.
+func food_low() -> bool:
+	var bill: int = cit.crew_ids().size() * int(cit.gov.crew_pay) * FOOD_DAYS
+	if bill <= 0:
+		return false
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += cit.held(0, int(r))
+	return pf < bill
+
+## The public food job with room that the auto fill takes next: fewest workers, then the older (ascending id); null =
+## none (all full, at Owen's count, or unable to work now).
+func _food_pick():
+	var col = c
+	var pick = null
+	for b in col.buildings:
+		if not b.done or int(b.get("own", 0)) != 0 or not FOOD_KINDS.has(String(b.kind)):
+			continue
+		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		if int(b.workers) >= want or not Automation._can_work(col, b):
+			continue
+		if pick == null or int(b.workers) < int(pick.workers):
+			pick = b
+	return pick
+
+## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped.
+func _busiest(skip_food: bool):
+	var most = null
+	var most_n := 0
+	for b in c.buildings:
+		if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0:
+			if skip_food and FOOD_KINDS.has(String(b.kind)):
+				continue
+			var n := int(b.workers) - _pinned_at(int(b.id))
+			if n > 0 and (most == null or n >= most_n):
+				most = b
+				most_n = n
+	return most
+
+## Food first (lane cit-food): free crew fill the open food jobs; none free and a food job still open: the busiest
+## other public job gives one (at most one move a step, so nothing churns). Returns the free crew left.
+func _food_first(free: int) -> int:
+	var col = c
+	var moved := false
+	var guard := 0
+	while guard < 16:
+		guard += 1
+		var pick = _food_pick()
+		if pick == null:
+			break
+		if free <= 0:
+			if moved:
+				break
+			var most = _busiest(true)
+			if most == null:
+				break
+			var had := int(most.workers)
+			col.set_workers(int(most.id), had - 1)
+			moved = true
+			if int(most.workers) == had:
+				break
+			free += 1
+		var before := int(pick.workers)
+		col.set_workers(int(pick.id), before + 1)
+		if int(pick.workers) == before:
+			break
+		free -= 1
+	return free
 
 # --- Posts Owen sets (lane crew-work: the cit_post command) -----------------------------------------------------
 
@@ -747,6 +820,8 @@ func _crew_gather() -> int:
 		if not need:
 			return -1                  # supplied: the crew builds it
 	if not any_site:
+		if food_low():
+			return Defs.Res.FOOD       # lane cit-food: every job full and the public food short: berries by hand
 		short = -1
 		for b in col.buildings:        # a staffed public workshop out of its input, none in the public stock
 			if not b.done or int(b.get("own", 0)) != 0 or int(b.workers) <= 0:
