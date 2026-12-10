@@ -1169,6 +1169,19 @@ static func _down(kind: String, blink_head: Image) -> Image:
 			C._tool(L, "sword", Vector2(8, 40), 8.0)
 		"archer":
 			_bow(L, Vector2(26, 42), Vector2(1, 0), Vector2(0, 1), 2.5, false)
+		"guard":
+			_mace(L, Vector2(14, 41), 190.0)
+		"rifleman":
+			_musket(L, Vector2(25, 41), -3.0)
+		"medic":
+			_staff(L, Vector2(4, 42), Vector2(41, 41))
+		"bandit_archer":
+			_crude_bow(L, Vector2(30, 42), Vector2(1, 0), Vector2(0, 1), 2.0, false)
+		"bandit_sapper":
+			_pick(L, Vector2(13, 42), 190.0)
+			_keg(L, Vector2(43, 37))
+		"bandit_boss":
+			_great_axe(L, Vector2(45, 31), 175.0, 1.0)
 		_:
 			_club(L, Vector2(30, 41), 16.0)
 	C._layer_on(im, L)
@@ -1199,6 +1212,30 @@ static func _down(kind: String, blink_head: Image) -> Image:
 		"archer":
 			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.LEATHER, 1, 3, false, 0.6)
 			C._rim(L, P.LEATHER[0])
+		"guard":
+			Px.shaded_ellipse(L, 23.0, 36.0, 7.5, 5.0, P.METAL, 1, 3, false, 0.5)
+			C._rim(L, P.METAL[0])
+		"rifleman":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, KEY, 1, 3, false, 0.6)
+			C._rim(L, KEY[0])
+			for k in 8:
+				Px.tint(L, 19 + k, 33 + k, P.CLOTH_CREAM[3])
+		"medic":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.CLOTH_CREAM, 1, 3, false, 0.6)
+			C._rim(L, P.CLOTH_CREAM[0])
+			Px.rect(L, 20, 35, 6, 2, KEY[2])
+			Px.rect(L, 22, 33, 2, 6, KEY[2])
+			Px.rect(L, 22, 33, 1, 1, KEY[3])
+			Px.rect(L, 20, 36, 2, 1, KEY[1])
+		"bandit_sapper":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.CANVAS, 0, 2, false, 0.6)
+			C._rim(L, P.CANVAS[0])
+		"bandit_boss":
+			Px.shaded_ellipse(L, 23.0, 36.0, 7.5, 5.2, P.LEATHER, 1, 3, false, 0.6)
+			C._rim(L, P.LEATHER[0])
+			for k in 9:
+				Px.tint(L, 18 + k, 32 + k, KEY[2])
+				Px.tint(L, 19 + k, 32 + k, KEY[1])
 		_:
 			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.DIRT, 1, 3, false, 0.6)
 			C._rim(L, P.DIRT[0])
@@ -1206,19 +1243,28 @@ static func _down(kind: String, blink_head: Image) -> Image:
 		Px.tint(L, 27, y, P.LEATHER[2])
 		Px.tint(L, 28, y, P.LEATHER[1])
 	C._layer_on(im, L)
+	if kind == "bandit_boss":    # the fur mantle bunched up round his neck
+		L = Px.img(CELL, CELL)
+		Px.shaded_ellipse(L, 18.0, 36.0, 3.2, 5.8, P.WOOL, 0, 2, false, 0.4)
+		C._layer_on(im, L)
 	# head turned face-up (rotated the eyes-closed head)
 	var hd := blink_head.duplicate() as Image
 	hd.rotate_90(COUNTERCLOCKWISE)
 	L = Px.img(CELL, CELL)
-	L.blit_rect(hd, Rect2i(Vector2i.ZERO, hd.get_size()), Vector2i(1, 26))
+	_blit_at(L, hd, Vector2i(-4, 23))    # the 26x25 head canvas, face centre lands on (12.5, 36.5)
 	C._layer_on(im, L)
 	if kind == "swordsman":    # the shield fell flat on his chest
 		L = Px.img(CELL, CELL)
 		_shield(L, Vector2(23, 35))
+		C._layer_on(im, L)
+	elif kind == "guard":      # the tower shield too
+		L = Px.img(CELL, CELL)
+		_tower(L, Vector2(24, 35), 5.5, 5.0)
 		C._layer_on(im, L)
 	# near arm limp across the ground
 	L = Px.img(CELL, CELL)
 	C._arm(L, Vector2(21, 37), Vector2(17, 41), sleeve[1], P.SKIN[2], P.SKIN[3])
 	C._layer_on(im, L)
 	C._ink(im)
+	im.fill_rect(Rect2i(0, FLOOR_Y, CELL, CELL - FLOOR_Y), CLEAR)
 	return im
