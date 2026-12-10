@@ -85,7 +85,7 @@ class SlotJob:
 			for k in grounds:
 				var e = grounds[k]
 				if e is Array and e.size() >= 5 and e[4] is Color:
-					e[4] = remap(rec, meth, map, e[4])
+					e[4] = recol(rec, meth, map, e[4])
 		extras = looks(rec, meth, key, b, pal)
 
 	## The proof panel's water and cliff looks for biome b at palette value pal ({} = no panel: slot 0's):
@@ -98,7 +98,7 @@ class SlotJob:
 		var out := raw.duplicate(true)
 		var map := pal_map(r, m, bb, pv)
 		for c in ["shallow", "foam", "cliff_top"]:
-			out[c] = remap(r, m, map, raw[c])
+			out[c] = recol(r, m, map, raw[c])
 		return out
 
 	## {panel id: raw looks} of a recipe's panels(), with the Hub defaults (biomes_sample.gd) filled in.
@@ -139,7 +139,7 @@ class SlotJob:
 			return r.variant_map(k, r.pal_dict(pv)) if k != "" else {}
 		return {}
 
-	static func remap(r, m: Dictionary, map: Dictionary, c: Color) -> Color:
+	static func recol(r, m: Dictionary, map: Dictionary, c: Color) -> Color:
 		if map.is_empty():
 			return c
 		var k: int = c.to_rgba32() if m.has("pal_pick") else r.rgb24(c)

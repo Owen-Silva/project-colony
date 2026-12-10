@@ -17,13 +17,21 @@ if [[ ",$PARTS," == *",suite,"* ]]; then
 fi
 if [[ ",$PARTS," == *",gen1,"* ]]; then
 	echo "===== GEN1"
-	bash tools/cloud_biomes_view_gen1.sh 2>&1 | tee ../gen1.out | tail -40
-	grep -E "^GEN1 PIXELS" ../gen1.out >> ../bioint_judge.txt
+	bash tools/cloud_biomes_view_gen1.sh 2>&1 | tee suite_out/gen1.out | grep -v "^[<>] PIX" | tail -60
+	grep -E "^GEN1 PIXELS" suite_out/gen1.out >> ../bioint_judge.txt
+	if grep -q "^GEN1 PIXELS: DIFFERENT (.*, 0 main lines)" suite_out/gen1.out && [ -d ../mainsrc_pix ]; then
+		echo "----- gen1 main tree printed no PIX lines: its import and run again, unfiltered"
+		G=$(cd ../godot_dl && pwd)/Godot_v4.7.2-stable_linux.x86_64
+		(cd ../mainsrc_pix && "$G" --headless --path . --import > ../main_import.txt 2>&1; echo "main import exit $?"; \
+			grep -E "ERROR|Error" ../main_import.txt | head -20; tail -5 ../main_import.txt; \
+			timeout 300 "$G" --path . --resolution 960x540 --rendering-driver opengl3 -s tools/biomes_view_gen1_pixels.gd --no-title 2>&1 | tail -30; \
+			echo "main run exit ${PIPESTATUS[0]}") 2>&1 | tee suite_out/gen1_main_diag.out
+	fi
 fi
 if [[ ",$PARTS," == *",shots,"* ]]; then
 	echo "===== SHOTS"
-	bash tools/cloud_biomes_view.sh 2>&1 | tee ../shots.out
-	grep -E "^BIOSHOTS" ../shots.out >> ../bioint_judge.txt
+	bash tools/cloud_biomes_view.sh 2>&1 | tee shots/shots.out
+	grep -E "^BIOSHOTS" shots/shots.out >> ../bioint_judge.txt
 fi
 echo "===== JUDGE"
 cat ../bioint_judge.txt
