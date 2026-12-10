@@ -2847,6 +2847,8 @@ func _walls_breached() -> void:
 		for kk in c.walls.breaches:
 			c.wall_block(kk % Defs.WORLD_W, kk / Defs.WORLD_W, false)
 		event("Your wall was breached at %d, %d!" % [b0 % Defs.WORLD_W, b0 / Defs.WORLD_W], p.pid)
+		if p.families != null:
+			p.families.note_raid(tick)   # walls.gd W6b (wire-d): a breach scares migrants off like a raid
 		c.walls.clear_breaches()
 	if any:
 		_walls_view()

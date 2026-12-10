@@ -515,6 +515,10 @@ static func pvp_building_milli(fn: Callable, a_fac: int, b_pid: int, is_hq: bool
 		return milli
 	return int(fn.call(AD.faction_pid(a_fac), b_pid, is_hq, others_left, milli, now))
 
+## Instance form of pvp_building_milli through the bound relations.building_damage (combat.gd strike_wall, H5).
+func building_milli(a_fac: int, b_pid: int, is_hq: bool, others_left: int, milli: int, now: int) -> int:
+	return pvp_building_milli(building_damage_fn, a_fac, b_pid, is_hq, others_left, milli, now)
+
 func _tick_traps(now: int) -> void:
 	var sp = army.spatial
 	for i in r_key.size():
