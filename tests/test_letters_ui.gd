@@ -570,6 +570,7 @@ func scene_test_gift_only_display(t) -> void:
 	t.check(txt != null and txt.text == "A gift to Leo", "sent: %s" % (txt.text if txt != null else "no card"))
 	mb.close()
 	mb.queue_free()
+	gl.read = true                   # (the fake enq never marks it read) only the next one is news
 	# the arrival toast
 	var host := FakeHost.new()
 	host.sim = s
