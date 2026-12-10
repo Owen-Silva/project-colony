@@ -1,0 +1,165 @@
+extends RefCounted
+## Barracks rules (stage 5, army wave 1 lane army-barracks / A4): recruit classes, tick-based training, ranks,
+## refusal strings and the pop floor. Pure tables and static functions; the colony-side state (who is drafted,
+## their kept colonist dicts, training stamps) lives in sim/colony_army.gd, which calls these.
+## Determinism: integers only, no RNG, no wall clock, no Dictionary-order dependence.
+##
+## HOOKS FOR WAVE 1 (army-wire-b applies these; files fenced from this lane: sim/sim.gd, sim/commands.gd,
+## sim/colony.gd, sim/army/army.gd, sim/army/army_defs.gd, sim/defs.gd). `CA` = preload("res://sim/colony_army.gd").
+##  B1 commands.gd constructors (PLAYER scope; add "recruit": PLAYER, "discharge": PLAYER to SCOPE):
+##       static func recruit(t: int, barracks: int, cls: String, n: int) -> Dictionary:
+##           return {"type": "recruit", "tick": t, "barracks": barracks, "cls": cls, "n": n}
+##       static func discharge(t: int, ids: Array, squad: int = -1) -> Dictionary:
+##           return {"type": "discharge", "tick": t, "ids": ids, "squad": squad}
+##     Structural check (no colony needed): `Barracks.validate(cmd) -> String` ("" = ok), usable in the
+##     commands.gd validator. Fields: barracks = building id (int), cls = a CLASSES id ("militia", "guard",
+##     "swordsman", "archer", "rifleman", "rider", "medic"), n = 1..RECRUIT_MAX_PER_CMD (a per-command bound, NOT
+##     an army cap: Owen, no army cap); discharge: ids = army unit ids (any count) or squad >= 0 = every soldier
+##     of this colony in that squad.
+##  B2 sim.gd _apply(), next to the "army_order" branch (`colony` and `_acting` are the sender's):
+##       "recruit":
+##           var e: String = CA.cmd_recruit(colony, army, cmd, _acting, tick)
+##           if e != "": event("Can't recruit: %s." % e, _acting)
+##       "discharge":
+##           var e: String = CA.cmd_discharge(colony, army, cmd, _acting)
+##           if e != "": event("Can't discharge: %s." % e, _acting)
+##     Refusals (all from this file): E_FIELDS, E_CLASS, E_COUNT, E_BARRACKS, E_TECH, E_FLOOR, E_NO_WORKER,
+##     E_NOT_SOLDIER, E_NONE. Recruit and discharge are all-or-nothing (a refusal changes nothing).
+##  B3 sim.gd step(), right after `army.tick(self)`, for each player colony c:
+##       if c.mil != null: CA.tick(c, army, tick)
+##     Zero cost when unused (c.mil stays null until the first recruit and returns to null when the last soldier
+##     leaves); with recruits it returns at once until the next graduation tick (one int compare).
+##  B4 army.gd: soldiers who die in battle must leave the colony's pop. Add `var on_dead := Callable()` and, in
+##     `_die(u, by, cause)` BEFORE `free_row(u)`: `if on_dead.is_valid(): on_dead.call(u, faction[u], cause)`.
+##     Sim (in _reset_survival after creating the army): `army.on_dead = _on_army_dead` with
+##       func _on_army_dead(u: int, fac: int, cause: String) -> void:
+##           var p := AD.faction_pid(fac)
+##           if p >= 0: CA.on_unit_dead(<colony of pid p>, u, cause)
+##     (discharge and garrison hand-offs erase or re-key the record before army.kill, so kill() is a no-op here).
+##     A lane that swaps a soldier's row (garrison) calls `CA.rekey(colony, u_old, u_new)` after spawning the new
+##     row and before killing the old one.
+##  B5 colony.gd (one-liners; `const ColonyArmy = preload("res://sim/colony_army.gd")`):
+##     - field: `var mil = null   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left`
+##     - population(): `return agents.size() + (0 if mil == null else mil.count())`   (pop still counts soldiers)
+##     - growth_rate(): `var pop := population()` instead of `agents.size()` (soldiers take beds and food)
+##     - idle_count() and every labour loop stay as they are: a soldier is not in `agents`, so the labour pool,
+##       job picks, hauling, eating and economy loops never see them (economy tests unchanged).
+##     - to_dict(): `if mil != null and not mil.is_empty(): out["mil"] = mil.to_dict()`
+##     - from_dict(d0, ...): `mil = ColonyArmy.load_from(d0.get("mil", {}))` (absent = null; old saves load)
+##     - canonical_keys(): `if mil != null and not mil.is_empty(): k.append("mil")` (before k.sort());
+##       canonical_part(): `"mil": v = mil.to_dict() if mil != null and not mil.is_empty() else null`
+##       (canonical() is JSON of to_dict(), so the colony hash covers it; peace hashes unchanged).
+##     If the Sim hashes a packed array instead, append `colony.mil.canonical()` only when mil is non-empty.
+##  B6 army.spawn call (inside CA.recruit; no edit needed): `army.spawn(CLASSES[ci].unit, AD.player_faction(pid),
+##     agent.x, agent.y, squad)`; the squad is the colony's auto squad of the class group (melee / ranged / medic),
+##     a new `army.squads.create(faction)` once it holds SQUAD_SIZE.
+##  B7 data rows for sim/defs.gd (defences lane): building kind KIND "barracks": 3x3, cost 20 logs + 20 stone +
+##     10 planks, hp 500, "beds": 12 (counts in housing_capacity()), tech "drill" when that tech exists. Until the
+##     kind exists every recruit is refused with E_BARRACKS. Optional ArmyDefs rows: RANK_XP / TRAIN_XP (this file
+##     keeps its own copy; morale.gd hard-codes the same 60 / 200 / 500 thresholds).
+
+const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+
+const KIND := "barracks"
+
+## Recruit classes. Index = the saved class id. unit = AD.UNITS id; group 0 melee, 1 ranged, 2 medic (auto squads);
+## tech "" = no requirement yet (the army techs drill / armourer / archery / firearms / field_medicine are not in
+## sim/tech.gd yet; the tune lane fills these when they land).
+const CLASSES := [
+	{"id": "militia", "unit": "militia", "group": 0, "tech": ""},
+	{"id": "guard", "unit": "guard", "group": 0, "tech": ""},
+	{"id": "swordsman", "unit": "swordsman", "group": 0, "tech": ""},
+	{"id": "archer", "unit": "archer", "group": 1, "tech": ""},
+	{"id": "rifleman", "unit": "rifleman", "group": 1, "tech": ""},
+	{"id": "rider", "unit": "rider", "group": 0, "tech": ""},
+	{"id": "medic", "unit": "medic", "group": 2, "tech": ""},
+]
+const GROUPS := 3
+const SQUAD_SIZE := 12                     # an auto squad per 12 recruits of a group (army-model 3.4)
+
+const TRAIN_DAYS := 3
+const TRAIN_TICKS := TRAIN_DAYS * Defs.DAY_TICKS
+const RANK_XP := [0, 60, 200, 500]          # == morale.gd thresholds: recruit, regular, veteran, elite
+const RANK_NAMES := ["recruit", "regular", "veteran", "elite"]
+const RANK_MAX := 3
+const TRAIN_XP := 60                        # graduating = regular
+const KILL_XP := 10                         # == combat.gd / army.gd per kill
+
+const RECRUIT_MAX_PER_CMD := 50             # per command only; there is NO army cap (Owen)
+const WORK_FLOOR_MIN := 4                   # the colony always keeps this many able workers
+const WORK_FLOOR_PCT := 0                   # plus this share of pop (0 = none; tune lane knob)
+
+const E_FIELDS := "bad recruit order"
+const E_CLASS := "unknown soldier class"
+const E_COUNT := "recruit 1 to 50 at a time"    # == RECRUIT_MAX_PER_CMD
+const E_BARRACKS := "that is not a finished barracks of yours"
+const E_TECH := "needs the %s tech"
+const E_FLOOR := "too few workers would be left (the colony keeps %d)"
+const E_NO_WORKER := "no free adult to recruit"
+const E_NOT_SOLDIER := "that is not one of your soldiers"
+const E_NONE := "nobody to discharge"
+
+static func cls_index(id: String) -> int:
+	for i in CLASSES.size():
+		if CLASSES[i].id == id:
+			return i
+	return -1
+
+static func group_of(ci: int) -> int:
+	return int(CLASSES[ci].group)
+
+## Rank 0..3 from integer xp (time under fire + KILL_XP per kill).
+static func rank_of(xp: int) -> int:
+	var r := 0
+	for i in range(1, RANK_XP.size()):
+		if xp >= int(RANK_XP[i]):
+			r = i
+	return r
+
+static func rank_for(xp_time: int, kills: int) -> int:
+	return rank_of(xp_time + kills * KILL_XP)
+
+## Graduation tick for a recruit stamped at t0; speed_pct 200 = a training yard (x2).
+static func train_end(t0: int, speed_pct: int = 100) -> int:
+	return t0 + TRAIN_TICKS * 100 / maxi(1, speed_pct)
+
+## Training progress in per mille (0..1000) at `now`; 1000 once graduated (grad < 0).
+static func train_permille(t0: int, grad: int, now: int) -> int:
+	if grad < 0 or grad <= t0:
+		return 1000
+	return clampi((now - t0) * 1000 / (grad - t0), 0, 1000)
+
+## Able workers the colony must keep after a recruit.
+static func work_floor(pop: int) -> int:
+	return maxi(WORK_FLOOR_MIN, pop * WORK_FLOOR_PCT / 100)
+
+static func is_barracks(b) -> bool:
+	return b != null and b is Dictionary and String(b.get("kind", "")) == KIND and bool(b.get("done", false))
+
+## Structural check of a recruit / discharge command (no colony needed). "" = ok.
+static func validate(cmd: Dictionary) -> String:
+	match String(cmd.get("type", "")):
+		"recruit":
+			if not _is_num(cmd.get("barracks")) or not _is_num(cmd.get("n")) or typeof(cmd.get("cls")) != TYPE_STRING:
+				return E_FIELDS
+			if cls_index(String(cmd.cls)) < 0:
+				return E_CLASS
+			var n := int(cmd.n)
+			if n < 1 or n > RECRUIT_MAX_PER_CMD:
+				return E_COUNT
+			return ""
+		"discharge":
+			var ids = cmd.get("ids", [])
+			if not ids is Array:
+				return E_NONE
+			for v in ids:
+				if not _is_num(v):
+					return E_NOT_SOLDIER
+			if ids.is_empty() and int(cmd.get("squad", -1)) < 0:
+				return E_NONE
+			return ""
+	return E_FIELDS
+
+static func _is_num(v) -> bool:
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and float(int(v)) == v)
