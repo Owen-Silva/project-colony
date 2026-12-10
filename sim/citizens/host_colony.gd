@@ -411,7 +411,7 @@ func _staff_step(tick: int) -> void:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
 		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
-		var most := _busiest(low)
+		var most = _busiest(low)
 		if most != null:
 			col.set_workers(int(most.id), int(most.workers) - 1)
 		return
