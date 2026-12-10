@@ -111,6 +111,8 @@ cit_building(bid: int) -> Dictionary     # read only. Keys used: id, kind, x, y 
                                          # to do, 0 when done), beds (0 if none), workers (int), cap (int)
 cit_terrain(x: int, y: int) -> int       # Defs.Terrain
 cit_road(x: int, y: int) -> int          # 0 none, 1 path, 2 road
+cit_building_pos(bid: int) -> Dictionary   # cit_building's kind, x, y, done only ({} = none)
+cit_road_cross(x0: int, y0: int, half: int) -> int   # max cit_road over (x0+i, y0+half-1), (x0+half-1, y0+i), i < VALUE_CELL
 cit_blocked(x: int, y: int) -> int       # building id whose footprint covers the tile, else 0
 cit_placement_error(kind: String, x: int, y: int) -> String   # "" = can place (the full, expensive check)
 cit_warm(kind: String, x: int, y: int, part: int) -> bool    # lane cit-perf: do part `part` (0..WARM_PARTS-1) of

@@ -286,7 +286,7 @@ func _derive_kind() -> void:
 		_cls = Cls.OTHER
 
 func _collect_one(bid: int) -> void:
-	var b: Dictionary = host.cit_building(bid)
+	var b: Dictionary = host.cit_building_pos(bid)   # CPU (lane cit-perf-2): kind, x, y, done only
 	if b.is_empty():
 		return
 	var kind: String = str(b.get("kind", ""))

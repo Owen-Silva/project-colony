@@ -343,9 +343,13 @@ func step(tick: int) -> void:
 		_staff_step(tick)
 		return
 	var t0 := int(prof_clock.call())
+	cit.prof_clock = prof_clock
 	cit.step(tick)
+	var t1 := int(prof_clock.call())
 	_staff_step(tick)
-	prof[0] += int(prof_clock.call()) - t0
+	var t2 := int(prof_clock.call())
+	prof[0] += t2 - t0
+	cit.prof[8] += t2 - t1
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 
@@ -1008,11 +1012,32 @@ func cit_building(bid: int) -> Dictionary:
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
 		"cap": int(d.get("cap", 0))}
 
+## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
+## more; no cost / need arrays built). {} = no such building.
+func cit_building_pos(bid: int) -> Dictionary:
+	var b = c.building(bid)
+	if b == null:
+		return {}
+	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
+
 func cit_terrain(x: int, y: int) -> int:
 	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))
 
 func cit_road(x: int, y: int) -> int:
 	return 2 if c.roads.has(Defs.tkey(x, y)) else 0
+
+## The best of cit_road over a land value cell's middle row (y0 + half - 1) and middle column (x0 + half - 1), i over
+## 0 .. DC.VALUE_CELL - 1 (land.gd _refresh_cell; lane cit-perf-2: one call, not 16). Roads here are 2 or 0, so
+## the first road found answers.
+func cit_road_cross(x0: int, y0: int, half: int) -> int:
+	var roads: Dictionary = c.roads
+	var ry := y0 + half - 1
+	var cx := x0 + half - 1
+	for i in DC.VALUE_CELL:
+		if roads.has(ry * Defs.WORLD_W + posmod(x0 + i, Defs.WORLD_W)) \
+				or roads.has((y0 + i) * Defs.WORLD_W + posmod(cx, Defs.WORLD_W)):
+			return 2
+	return 0
 
 func cit_blocked(x: int, y: int) -> int:
 	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
