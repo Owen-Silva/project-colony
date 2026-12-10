@@ -148,8 +148,8 @@ const SCOPE := {
 	"research_queue": PLAYER, "set_target": PLAYER, "set_restock": PLAYER, "set_priority": PLAYER,
 	"auto_assign": PLAYER, "road": PLAYER, "road_remove": PLAYER, "waypoint": PLAYER, "order": PLAYER,
 	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
-	"squad_set": PLAYER,
-	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD,
+	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER,
+	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
 
@@ -177,3 +177,27 @@ static func player_offline(tick: int, pid: int) -> Dictionary:
 ## SYS: set a player's identity (first host locks the host's names on pid 0; host admin rename).
 static func player_names(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:
 	return {"type": "player_names", "tick": tick, "pid": pid, "name": name, "civ": civ, "color": color}
+
+# --- Stage 5 army wiring (lane army-wire-sim; sim/army/ARMY_CONTRACT.md) ------------------------------------------
+const OrdersArmy = preload("res://sim/army/orders_army.gd")
+
+## PLAYER: army order (sim/army/orders_army.gd). op: move, attack, engage, hold, patrol, retreat, guard, stop, idle at
+## tile (x, y); q = shift-queue behind the running order; arg = guard radius tiles / hold ticks (0 = default);
+## (x2, y2) = the formation drag line's end; target = unit id (attack). All squads must be the sender's.
+static func army_order(tick: int, squads: Array, op: String, x: int = -1, y: int = -1, q: bool = false, arg: int = 0,
+		x2: int = -1, y2: int = -1, target: int = -1) -> Dictionary:
+	return OrdersArmy.order(tick, squads, op, x, y, q, arg, x2, y2, target)
+
+## PLAYER: wall pieces (sim/army/walls.gd KINDS id or name) on an L-shaped run like road (along x first, then y);
+## pass x2 = x, y2 = y for one tile. Each tile is checked and paid on its own; a piece on a road tile is a gate.
+static func wall(tick: int, x: int, y: int, x2: int, y2: int, kind) -> Dictionary:
+	return {"type": "wall", "tick": tick, "x": x, "y": y, "x2": x2, "y2": y2, "kind": kind}
+
+## PLAYER: take down the sender's own wall pieces on the run (refund into its stock: cost x hp / hpmax).
+static func wall_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "wall_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## WORLD (host only): PvP on / off (sim/army/relations.gd set_pvp). The sim default is ON; an unchanged value is a
+## no-op (no notice re-arm, no hash change); OFF -> ON re-arms the 1-day notice.
+static func pvp(tick: int, on: bool) -> Dictionary:
+	return {"type": "pvp", "tick": tick, "on": on}
