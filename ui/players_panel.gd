@@ -33,6 +33,7 @@ const MAX_PLAYERS := 6
 const PANEL_ART := Vector2(330, 0)
 const SWATCH_ART := Vector2(10, 10)
 const ROW_NAME_ART := 96
+const ROW_CIV_ART := 64           # the house name keeps room for "House Alice" (clipped past that) next to the host's buttons
 
 static var removed_pids := {}       # pids the host kicked / banned from a Players panel (the HUD's "was removed by
                                     # the host" toast; set BEFORE the call: kick() emits roster_changed inside)
@@ -510,6 +511,7 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	var civ := EUI.note(h, String(p.get("civ", "")))
 	civ.name = "Civ"
 	civ.clip_text = true
+	GameTheme.set_min(civ, Vector2(ROW_CIV_ART, 0))
 	civ.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if bool(p.get("host", false)):
 		var hm := EUI.heading(h, "Host")
