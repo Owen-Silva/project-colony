@@ -81,7 +81,7 @@ static func _frame(kind: String, anim: String, f: int) -> Image:
 	var ex: Vector2 = s.ex
 	if ex.x >= 0.0 and not s.wreck and not s.fire and (s.blink or (s.walk and f % 2 == 1)):
 		_behind(im, _puffs([Vector3(ex.x - 2, ex.y - 1, 1.6), Vector3(ex.x - 5, ex.y - 3, 2.2)], P.WOOL, 1))
-	if s.fire:
+	if s.fire and (s.m as Vector2).x >= 0.0:
 		_fire_fx(im, s)
 	if s.wreck:
 		_wreck_fx(im, s)
@@ -124,10 +124,10 @@ static func _fire_fx(im: Image, s: Dictionary) -> void:
 static func _wreck_fx(im: Image, s: Dictionary) -> void:
 	var b: Vector2 = s.smoke
 	var dark := [P.INK_SOFT, P.MOUNTAIN[1], P.MOUNTAIN[2], P.MOUNTAIN[3]]
-	_front(im, _puffs([Vector3(b.x, b.y, 3.2), Vector3(b.x - 3, b.y - 6, 4.0), Vector3(b.x + 1, b.y - 13, 4.6),
-		Vector3(b.x - 4, b.y - 20, 4.2), Vector3(b.x - 9, b.y - 26, 3.4)], dark, 0))
-	_front(im, _puffs([Vector3(b.x + 14, b.y + 2, 2.4), Vector3(b.x + 12, b.y - 4, 3.0),
-		Vector3(b.x + 9, b.y - 10, 2.6)], P.WOOL, 0))
+	_front(im, _puffs([Vector3(b.x + 6, b.y + 3, 2.6), Vector3(b.x + 9, b.y + 1, 3.0)], P.WOOL, 0))
+	_front(im, _puffs([Vector3(b.x, b.y + 1, 3.6), Vector3(b.x - 2, b.y - 3, 4.6), Vector3(b.x + 1, b.y - 8, 5.0),
+		Vector3(b.x - 2, b.y - 13, 5.6), Vector3(b.x - 6, b.y - 18, 5.4), Vector3(b.x - 10, b.y - 22, 4.4),
+		Vector3(b.x - 14, b.y - 25, 3.2)], dark, 0))
 	for k in 7:
 		var x := roundi(b.x - 10 + Px.rand01(k, 3, 71) * 28.0)
 		var y := roundi(b.y + 3 + Px.rand01(k, 5, 71) * 6.0)
@@ -166,7 +166,7 @@ static func _char(im: Image) -> void:
 			var l := (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255.0
 			var px := (i / 4) % W
 			var py := (i / 4) / W
-			var j := clampi(int(l * 6.0) + (1 if Px.hash3(px, py, 17) % 5 == 0 else 0), 0, 4)
+			var j := clampi(int(l * 6.0) + (1 if Px.hash3(px, py, 17) % 11 == 0 else 0), 0, 4)
 			c = WRECK[j]
 		d[i] = c.r8; d[i + 1] = c.g8; d[i + 2] = c.b8; d[i + 3] = 255
 	im.set_data(W, H, false, Image.FORMAT_RGBA8, d)
@@ -297,11 +297,11 @@ static func _tread(L: Image, x0: int, x1: int, y0: int, y1: int, rot: int, nw: i
 		Px.shaded_ellipse(L, wx, y0 + rr + (0.0 if big else 0.5), rw, rw, P.METAL, 1, 3, false, 0.4)
 		Px.put(L, floori(wx), floori(y0 + rr), P.METAL[4] if big else P.METAL[0])
 	_tint_row(L, x0 + floori(rr) - 1, x1 - floori(rr) + 1, y0, TYRE[2])
-	for x in range(x0 + 2, x1 - 1):
-		if posmod(x - rot, 4) == 0:
-			Px.tint(L, x, y0, P.MOUNTAIN[4])
-		if posmod(x + rot, 4) == 0:
-			Px.tint(L, x, y1, TYRE[2])
+	for x in range(x0 + floori(rr) - 1, x1 - floori(rr) + 2):
+		if posmod(x - rot, 4) < 2:
+			Px.tint(L, x, y0 + 1, P.MOUNTAIN[3])
+		if posmod(x + rot, 4) < 2:
+			Px.tint(L, x, y1 - 1, P.MOUNTAIN[3])
 
 static func _exhaust(L: Image, x: int, y: int) -> void:
 	Px.rect(L, x, y, 2, 4, P.METAL[1])
@@ -363,8 +363,8 @@ static func _crew(im: Image, cx: int, feet: int, head: Image, cloth: Array, legs
 	if kneel:
 		Px.rect(L, cx - 8, feet - 2, 9, 3, legs[0])
 		Px.rect(L, cx - 8, feet - 2, 9, 1, legs[1])
-		C._seg(L, Vector2(cx + 1, cy + 4), Vector2(cx + 5, cy + 5), legs[0], 3)
-		C._leg(L, cx + 4, int(cy) + 5, feet, legs[0], legs[1])
+		C._seg(L, Vector2(cx + 1, cy + 3), Vector2(cx + 5, feet - 4), legs[0], 3)
+		C._leg(L, cx + 4, feet - 4, feet, legs[0], legs[1])
 	else:
 		C._leg(L, cx - 4 + sx, int(cy) + 4, feet - la, legs[0], legs[1])
 		C._leg(L, cx + 1 - sx, int(cy) + 4, feet - lb, legs[0], legs[1])
@@ -455,11 +455,11 @@ static func _mortar(im: Image, s: Dictionary) -> void:
 	var n := Vector2(-0.707, -0.707) if not wr else Vector2(-0.31, -0.95)
 	C._seg(L, a + n * 3.0, b + n * 3.0, P.METAL[3], 2)
 	C._seg(L, a - n * 3.0, b - n * 3.0, P.METAL[1], 2)
-	C._seg(L, b - n * 5.5, b + n * 5.5, P.METAL[3], 2)
-	C._seg(L, b - n * 5.5 - u, b + n * 5.5 - u, P.METAL[1], 1)
+	C._seg(L, b - n * 6.0, b + n * 6.0, P.METAL[3], 2)
+	C._seg(L, b - n * 6.0 - u, b + n * 6.0 - u, P.METAL[1], 1)
 	var mid := base + u * (4.0 - r)
 	C._seg(L, mid - n * 5.0, mid + n * 5.0, P.METAL[1], 1)
-	Px.ellipse(L, b.x + u.x * 1.2, b.y + u.y * 1.2, 2.6, 2.6, P.INK_SOFT)
+	Px.ellipse(L, b.x + u.x * 1.2, b.y + u.y * 1.2, 3.4, 2.6, P.INK_SOFT)
 	_on(im, L)
 	L = _L()
 	_box(L, 42, 46, 24, 10, P.WOOD, 2)
@@ -532,7 +532,7 @@ static func _armored_car(im: Image, s: Dictionary) -> void:
 	var dy: int = [0, 1, 0, 1][s.f] if s.walk else (2 if wr else 0)
 	var L := _L()
 	if not wr:
-		Px.shaded_ellipse(L, 45, 26.5 + dy, 9.5, 6.5, P.METAL, 1, 4, false, 0.4)
+		Px.shaded_ellipse(L, 45, 26.5 + dy, 9.5, 6.5, P.METAL, 1, 3, false, 0.4)
 		L.fill_rect(Rect2i(0, 27 + dy, W, H), CLEAR)
 		Px.rect(L, 40, 19 + dy, 5, 1, P.METAL[4])
 		_barrel(L, Vector2(53 - r, 23 + dy), Vector2(66 - r, 23 + dy), 2, P.METAL)
@@ -639,7 +639,7 @@ static func _tank(im: Image, s: Dictionary, heavy: bool) -> void:
 		_barrel(L, Vector2(56 - r, 32 + t), Vector2(73 - r, 32 + t + (4 if wr else 0)), 2, P.METAL)
 		_on(im, L)
 		L = _L()
-		Px.shaded_ellipse(L, 47, 37.5 + t, 11, 8, P.METAL, 1, 4, false, 0.4)
+		Px.shaded_ellipse(L, 47, 37.5 + t, 11, 8, P.METAL, 1, 3, false, 0.4)
 		L.fill_rect(Rect2i(0, 37 + t, W, H), CLEAR)
 		Px.rect(L, 42, 29 + t, 4, 1, P.METAL[4])
 		_on(im, L)
@@ -693,12 +693,13 @@ static func _technical(im: Image, s: Dictionary) -> void:
 	var dy: int = [0, 1, 0, 1][s.f] if s.walk else (2 if wr else 0)
 	if not wr:
 		_crew(im, 54, 46 + dy, _hd("sapper", s.blink), KEY, LEGS_BANDIT, 0, s)
-		_crew(im, 22, 45 + dy, _hd("thug", s.blink), KEY, LEGS_BANDIT, 4, s)
+		_crew(im, 13, 45 + dy, _hd("thug", s.blink), KEY, LEGS_BANDIT, 1, s)
 		var L0 := _L()
-		C._seg(L0, Vector2(30, 44 + dy), Vector2(30, 26 + dy), P.METAL[1], 1)
-		_barrel(L0, Vector2(23 - r, 25 + dy), Vector2(52 - r, 25 + dy), 2, P.METAL)
-		Px.rect(L0, 24 - r, 24 + dy, 9, 4, P.METAL[1])
-		Px.rect(L0, 26 - r, 28 + dy, 3, 3, P.BRASS[2])
+		C._seg(L0, Vector2(30, 44 + dy), Vector2(30, 33 + dy), P.METAL[1], 1)
+		_barrel(L0, Vector2(23 - r, 31 + dy), Vector2(52 - r, 31 + dy), 2, P.METAL)
+		Px.rect(L0, 24 - r, 30 + dy, 9, 4, P.METAL[1])
+		Px.rect(L0, 24 - r, 30 + dy, 9, 1, P.METAL[3])
+		Px.rect(L0, 27 - r, 34 + dy, 3, 2, P.BRASS[2])
 		_on(im, L0)
 	var L := _L()
 	var cab := _plate([Vector2(42, 28), Vector2(56, 28), Vector2(64, 37), Vector2(64, 47), Vector2(42, 47)],
@@ -743,7 +744,7 @@ static func _technical(im: Image, s: Dictionary) -> void:
 		else:
 			_tyre(L, wx, 48.0, 7.0, s.rot)
 		_on(im, L)
-	s.m = Vector2(53 - r, 24.5 + dy)
+	s.m = Vector2(53 - r, 30.5 + dy)
 	s.gun = "mg"
 	s.ex = Vector2(6, 44 + dy)
 	s.smoke = Vector2(40, 40)

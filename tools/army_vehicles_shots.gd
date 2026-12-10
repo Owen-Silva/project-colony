@@ -184,15 +184,14 @@ func _motion() -> void:
 
 ## Scale: an army_units rifleman (48x48, feet row 41) standing on the same ground line as the vehicles.
 func _scale() -> void:
-	var g := _grass(400, 84)
+	var g := _grass(4 * 124 + 8, 84)
 	var ground := 75
 	var dx := 4
 	var rif: Image = AU.frames("rifleman")["idle"][0]
 	for k: String in ["light_tank", "cannon", "heavy_tank", "apc"]:
 		g.blend_rect(_tinted(_all[k]["idle"][0], 0), Rect2i(0, 0, V.W, V.H), Vector2i(dx, ground - V.GROUND))
-		dx += 78
-		g.blend_rect(_tinted(rif, 1), Rect2i(0, 0, 48, 48), Vector2i(dx, ground - 41))
-		dx += 18
+		g.blend_rect(_tinted(rif, 1), Rect2i(0, 0, 48, 48), Vector2i(dx + 80, ground - 41))
+		dx += 124
 	_save(g, "scale_1x")
 	_save(Px.scaled(g, 3), "scale_x3")
 
