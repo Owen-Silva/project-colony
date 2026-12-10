@@ -15,6 +15,7 @@ extends RefCounted
 ## hashes of games that never touch goals are unchanged. Old saves load as "no goal".
 
 const Defs = preload("res://sim/defs.gd")
+const Tech = preload("res://sim/tech.gd")
 const Res = Defs.Res
 
 const OFFER_N := 3
@@ -86,12 +87,19 @@ static func step_text(st: Array, c = null) -> String:
 		"t":
 			if String(st[1]) == "":
 				return "Research any tech"
-			return "Research %s" % (c.tech.name_of(String(st[1])) if c != null else String(st[1]))
+			return "Research %s" % tech_name(String(st[1]))
 		"p":
 			return "Make %d %s" % [int(st[2]), Defs.RES_NAMES[int(st[1])].to_lower()]
 		"beds":
 			return "Have %d beds" % int(st[1])
 	return "?"
+
+## A tech's display name from the tree (the id if it is unknown).
+static func tech_name(id: String) -> String:
+	for n in Tech.NODES:
+		if String(n.id) == id:
+			return String(n.name)
+	return id
 
 static func _plural(s: String) -> String:
 	return s + ("es" if s.ends_with("sh") or s.ends_with("ch") else "s")

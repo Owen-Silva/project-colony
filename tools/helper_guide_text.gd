@@ -13,6 +13,7 @@ const MenuBarUI = preload("res://ui/menu_bar.gd")
 const Console = preload("res://ui/console.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const Goals = preload("res://sim/goals.gd")
 
 const MD_PATH := "res://server/helper/guide/GUIDE.md"
 const JS_PATH := "res://server/helper/src/guide.js"
@@ -103,6 +104,7 @@ static func build() -> String:
 		_population(),
 		_citizens(),
 		_tech(),
+		_goals(),
 		_power_industry(),
 		_economy(),
 		_trade_civs(),
@@ -205,6 +207,18 @@ static func _tech() -> String:
 		if not un.is_empty():
 			bits.append("unlocks " + ", ".join(un))
 		out.append("- **%s** (%s): %s" % [n.name, "; ".join(bits), n.desc])
+	return lines(out)
+
+## Lane goal-cards: the goal cards and their checklists, straight from sim/goals.gd.
+static func _goals() -> String:
+	var out: Array = ["## Goal cards", ""]
+	out.append("With no goal chosen, the game offers up to %d goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched. Goals you have finished or already meet are not offered. A step stays ticked once met. The goal is checked every %s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished." % [Goals.OFFER_N, t(Goals.CHECK_TICKS)])
+	out.append("")
+	for cd in Goals.CARDS:
+		var st: Array = []
+		for x in cd.steps:
+			st.append(Goals.step_text(x))
+		out.append("- **%s** (stage %d): %s %s." % [cd.name, int(cd.tier), cd.desc, "; ".join(st)])
 	return lines(out)
 
 static func _controls() -> String:
