@@ -15,7 +15,7 @@ const ORIGIN := Vector2i(24, 42)
 const CLEAR := Color(0, 0, 0, 0)
 const KEY := [Color(1, 0, 200.25 / 255.0), Color(1, 0, 210.25 / 255.0), Color(1, 0, 220.25 / 255.0),
 	Color(1, 0, 230.25 / 255.0)]
-const KINDS := ["rider", "bandit_rider", "brute", "swarmer", "gun_turret", "arc_turret"]
+const KINDS := ["rider", "bandit_rider", "brute", "swarmer", "gun_turret", "arc_turret", "dragoon"]
 
 # Horse gait (dx, lift) per phase; phase = (step + leg) % 4 with legs front near, front far, hind near, hind far.
 const GAIT_F := [[4, 1], [1, 0], [-3, 0], [-2, 4]]
@@ -46,6 +46,8 @@ static func frames(kind: String) -> Dictionary:
 			return _gun_frames()
 		"arc_turret":
 			return _arc_frames()
+		"dragoon":
+			return _dragoon_frames()
 	return {}
 
 # --- Shared helpers ----------------------------------------------------------------------------------
@@ -460,6 +462,278 @@ static func _stamp(dst: Image, src: Image) -> void:
 			var c := src.get_pixel(x, y)
 			if c.a > 0.5:
 				Px.tint(dst, x, y, c)
+
+# --- Dragoon: era-1 gunpowder cavalry. A team-coat rider in a tall black shako on a grey horse with a KEY
+# shabraque: the pistol held straight up (idle/walk), aimed -> FIRE -> smoke; the sabre sheathed at the hip.
+
+## Dragoon arm, relative to the shoulder: raised = upper arm level, forearm vertical, pistol pointing up.
+const DRAGOON_ELBOW := Vector2(7, 0)
+const DRAGOON_HAND := Vector2(7, -6)
+## Dragoon attack poses (straight arm): [hand rel. shoulder, pistol angle (deg), torso lean]: aim -> FIRE
+## (barrel kicked up) -> smoke.
+const DRAGOON_ATK := [[Vector2(7.5, -8.0), -18.0, 1.0], [Vector2(7.5, -8.5), -32.0, 1.0],
+	[Vector2(7.0, -7.5), -38.0, 0.0]]
+
+static func _dragoon_frames() -> Dictionary:
+	var idle: Array = []
+	for i in 2:
+		idle.append(_dragoon({"hb": i, "rb": i, "fl": i, "hr": DRAGOON_HAND, "er": DRAGOON_ELBOW, "deg": -90.0}))
+	var walk: Array = []
+	for g in 4:
+		walk.append(_dragoon({"g": g, "by": HORSE_BY[g], "hb": HORSE_HB[g], "fl": g % 2, "hr": DRAGOON_HAND,
+			"er": DRAGOON_ELBOW, "deg": -90.0}))
+	var atk: Array = []
+	var gs := [3, 0, 1]
+	var bys := [-1, 0, 0]
+	var hbs := [-1, 0, 1]
+	for a in 3:
+		var pose: Array = DRAGOON_ATK[a]
+		atk.append(_dragoon({"g": gs[a], "by": bys[a], "hb": hbs[a], "fl": a % 2, "atk": a, "hr": pose[0],
+			"deg": pose[1], "lean": pose[2]}))
+	var dn := _dragoon({"by": 6, "hb": 17, "down": true})
+	return _pack(idle, walk, atk, dn)
+
+## The same horse build as _mount (same helpers, same layer order) on a STONE grey coat with a KEY shabraque.
+static func _dragoon(q: Dictionary) -> Image:
+	var g: int = q.get("g", -1)
+	var by: int = q.get("by", 0)
+	var hb: int = q.get("hb", 0)
+	var fl: int = q.get("fl", 0)
+	var atk: int = q.get("atk", -1)
+	var down: bool = q.get("down", false)
+	var ramp: Array = P.STONE
+	var hair: Color = P.STONE[0]
+	var far := _layer()
+	var near := _layer()
+	if down:
+		_folded_legs(far, near, ramp)
+	else:
+		for k in 4:
+			var dx: float = STAND_DX[k]
+			var lift := 0.0
+			if g >= 0:
+				var ph := (g + k) % 4
+				var gt: Array = GAIT_F[ph] if k < 2 else GAIT_H[ph]
+				dx = gt[0]
+				lift = gt[1]
+			var hip: Vector2 = HIPS[k]
+			hip.y += by
+			if k % 2 == 1:
+				_horse_leg(far, hip, dx, lift, k < 2, ramp[1])
+			else:
+				_horse_leg(near, hip, dx, lift, k < 2, ramp[2])
+	var tail := _layer()
+	_tail(tail, by, fl, hair, false, down)
+	var body := _layer()
+	Px.ellipse(body, 15.5, 28.5 + by, 6.5, 5.5, ramp[2])
+	Px.ellipse(body, 22.0, 30.0 + by, 9.0, 4.5, ramp[2])
+	Px.ellipse(body, 29.0, 28.5 + by, 5.0, 5.0, ramp[2])
+	C._shade_blob(body, 21.0, 26.5 + by, 14.0, 8.0, ramp, 1, ramp.size() - 1)
+	C._rim(body, ramp[1])
+	var cap := _layer()
+	_shabraque(cap, body, by)
+	var neck := _layer()
+	_horse_head(neck, by, hb, ramp, hair, false, down)
+	var seat := _layer()
+	_saddle(seat, by, false)
+	var F := _layer()
+	for part: Image in [far, tail, body, near, cap, neck, seat]:
+		C._layer_on(F, part)
+	var muzzle := Vector2.ZERO
+	if down:
+		_dragoon_down(F)
+	else:
+		muzzle = _dragoon_rider(F, q)
+	C._ink(F)
+	if atk == 1:
+		var deg: float = q["deg"]
+		_flash(F, muzzle, Vector2.from_angle(deg_to_rad(deg)))
+	elif atk == 2:
+		_gun_smoke(F, muzzle)
+	_clip(F)
+	return F
+
+## Dragoon horse: a KEY shabraque under the saddle (x 13..28) with a pointed rear corner, a cream hem
+## along its lowest pixel per column and a cream front edge.
+static func _shabraque(K: Image, body: Image, by: int) -> void:
+	for x in range(13, 29):
+		var bot: int = 31 + by + maxi(0, 16 - x)
+		for y in range(22 + by, bot + 1):
+			if body.get_pixel(x, y).a > 0.5:
+				Px.put(K, x, y, KEY[2])
+	C._shade_blob(K, 20.0, 25.0 + by, 10.0, 8.0, KEY, 0, 3)
+	for x in range(13, 29):
+		for y in range(34 + by, 21 + by, -1):
+			if K.get_pixel(x, y).a > 0.5:
+				Px.tint(K, x, y, P.CLOTH_CREAM[2])
+				break
+	for y in range(22 + by, 32 + by):
+		Px.tint(K, 28, y, P.CLOTH_CREAM[2])
+
+static func _dragoon_rider(F: Image, q: Dictionary) -> Vector2:
+	var by: int = q.get("by", 0)
+	var rb: int = q.get("rb", 0)
+	var lean: float = q.get("lean", 0.0)
+	var deg: float = q["deg"]
+	var hr: Vector2 = q["hr"]
+	var tx := 21.5 + lean
+	var ty := 18.0 + by + rb
+	var s := Vector2(tx + 1.0, ty - 2.0)
+	var hand := s + hr
+	var elbow: Variant = null
+	if q.has("er"):
+		var er: Vector2 = q["er"]
+		elbow = s + er
+	var T := _layer()
+	_dragoon_body(T, tx, ty)
+	var Sw := _layer()
+	_sabre_sheathed(Sw, Vector2(tx - 0.5, ty + 3.5))
+	var Hd := _layer()
+	_dragoon_head(Hd, 22.0 + lean, 11.0 + by + rb, false)
+	var W := _layer()
+	var muzzle := _pistol(W, hand, deg, 1.0 if elbow != null else -1.0)
+	var A := _layer()
+	_dragoon_arm(A, s, hand, elbow)
+	for part: Image in [T, Sw, Hd, W, A]:
+		C._layer_on(F, part)
+	return muzzle
+
+## Cream breeches, tall black boots, a KEY coat with tails draped over the horse's back, a cream
+## crossbelt and waist belt with a BRASS buckle.
+static func _dragoon_body(T: Image, tx: float, ty: float) -> void:
+	Px.poly(T, PackedVector2Array([Vector2(tx - 6.5, ty + 1.0), Vector2(tx - 1.0, ty + 3.0),
+		Vector2(tx - 3.0, ty + 7.5), Vector2(tx - 8.0, ty + 6.5)]), KEY[1])
+	var knee := Vector2(tx + 3.5, ty + 7.0)
+	var foot := Vector2(tx + 3.0, ty + 11.0)
+	C._seg(T, Vector2(tx, ty + 5.0), knee, P.CLOTH_CREAM[2], 3)
+	C._seg(T, knee, foot, P.LEATHER[0], 2)
+	Px.rect(T, roundi(knee.x) - 1, roundi(knee.y) - 1, 3, 1, P.LEATHER[1])
+	Px.rect(T, roundi(knee.x) - 1, roundi(knee.y), 3, 1, P.LEATHER[0])
+	Px.rect(T, roundi(foot.x) - 1, roundi(foot.y), 4, 2, P.LEATHER[0])
+	Px.shaded_ellipse(T, tx, ty, 4.2, 5.0, KEY, 0, 3, false, 0.6)
+	var ix := roundi(tx)
+	var iy := roundi(ty)
+	for k in 8:
+		Px.tint(T, ix - 3 + k, iy - 4 + k, P.CLOTH_CREAM[3])
+	for x in range(ix - 5, ix + 6):
+		Px.tint(T, x, iy + 2, P.CLOTH_CREAM[2])
+	Px.rect(T, ix + 1, iy + 2, 2, 1, P.BRASS[3])
+
+## Sabre sheathed at the hip `hp`: a METAL scabbard trailing back-down to a BRASS chape, a BRASS guard
+## and a LEATHER grip poking forward-up.
+static func _sabre_sheathed(S: Image, hp: Vector2) -> void:
+	C._seg(S, hp, hp + Vector2(-7.0, 5.5), P.METAL[2], 1)
+	Px.put(S, roundi(hp.x - 7.0), roundi(hp.y + 5.5), P.BRASS[2])
+	C._seg(S, hp + Vector2(1.0, -0.5), hp + Vector2(2.5, -1.5), P.LEATHER[1], 1)
+	C._seg(S, hp + Vector2(0.5, -1.5), hp + Vector2(1.5, 0.5), P.BRASS[2], 1)
+
+## Team-coat sleeve, a cream gauntlet glove, a BRASS epaulette on the shoulder.
+static func _dragoon_arm(A: Image, s: Vector2, h: Vector2, elbow: Variant) -> void:
+	C._arm(A, s, h, KEY[1], P.CLOTH_CREAM[2], P.CLOTH_CREAM[3], elbow)
+	var sx := roundi(s.x)
+	var sy := roundi(s.y)
+	Px.rect(A, sx - 1, sy - 1, 3, 1, P.BRASS[2])
+	Px.put(A, sx - 1, sy - 1, P.BRASS[3])
+
+## Dragoon head: SKIN face with a moustache and a hair queue, a tall flat-topped black shako (KEY top band,
+## BRASS plate, a forward visor) with a KEY pompom. Reads as a tall box, never the knight's round helm.
+static func _dragoon_head(Hd: Image, hx: float, hy: float, shut: bool) -> void:
+	var ix := roundi(hx)
+	var iy := roundi(hy)
+	Px.shaded_ellipse(Hd, hx, hy, 3.4, 3.6, P.SKIN, 1, 3, false, 0.7)
+	Px.rect(Hd, ix - 4, iy - 2, 2, 4, P.HAIR[1])
+	for r in 7:
+		var x0 := ix - 4 if r < 2 else ix - 3
+		Px.rect(Hd, x0, iy - 8 + r, ix + 4 - x0, 1, P.MOUNTAIN[1])
+		Px.put(Hd, x0, iy - 8 + r, P.MOUNTAIN[2])
+	Px.rect(Hd, ix - 4, iy - 8, 8, 1, KEY[2])
+	Px.rect(Hd, ix - 4, iy - 7, 8, 1, KEY[1])
+	Px.put(Hd, ix - 4, iy - 8, KEY[3])
+	Px.rect(Hd, ix - 3, iy - 2, 9, 1, P.MOUNTAIN[0])
+	Px.rect(Hd, ix + 1, iy - 5, 2, 2, P.BRASS[2])
+	Px.put(Hd, ix + 1, iy - 5, P.BRASS[3])
+	Px.rect(Hd, ix, iy - 9, 2, 1, KEY[3])
+	if shut:
+		Px.rect(Hd, ix + 1, iy, 2, 1, P.INK)
+	else:
+		Px.rect(Hd, ix + 1, iy - 1, 1, 2, P.INK)
+	Px.rect(Hd, ix + 1, iy + 1, 3, 1, P.HAIR[1])
+
+## Flintlock pistol held at `h`, barrel along `deg`: WOOD stock, METAL barrel, BRASS lock and butt cap.
+## The grip drops from the hand toward -v (gs -1, aimed) or +v (gs 1, held up). Returns the muzzle.
+static func _pistol(L: Image, h: Vector2, deg: float, gs: float) -> Vector2:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	var butt := h - u * 1.0 + v * (2.0 * gs)
+	C._seg(L, h, butt, P.WOOD[1], 2)
+	Px.put(L, roundi(butt.x), roundi(butt.y), P.BRASS[2])
+	C._seg(L, h, h + u * 3.5, P.WOOD[2], 2)
+	C._seg(L, h + u * 3.0, h + u * 6.5, P.METAL[3], 1)
+	var lk := h + u * 2.5
+	Px.put(L, roundi(lk.x), roundi(lk.y), P.BRASS[3])
+	var tp := h + u * 6.5
+	Px.put(L, roundi(tp.x), roundi(tp.y), P.METAL[4])
+	return h + u * 7.0
+
+## Down: the dragoon slumped over the horse's back, eyes shut, the pistol dropped on the ground below.
+static func _dragoon_down(F: Image) -> void:
+	var T := _layer()
+	C._seg(T, Vector2(17, 29), Vector2(19, 32), P.CLOTH_CREAM[2], 3)
+	C._seg(T, Vector2(19, 32), Vector2(18, 35), P.LEATHER[0], 2)
+	Px.rect(T, 17, 35, 4, 2, P.LEATHER[0])
+	Px.shaded_ellipse(T, 21.0, 27.5, 5.5, 3.6, KEY, 0, 3, false, 0.6)
+	for k in 9:
+		Px.tint(T, 17 + k, roundi(26.0 + k * 0.375), P.CLOTH_CREAM[3])
+	var Sw := _layer()
+	_sabre_sheathed(Sw, Vector2(19.0, 29.5))
+	var Hd := _layer()
+	_dragoon_head(Hd, 27.5, 29.0, true)
+	var W := _layer()
+	Px.rect(W, 21, 42, 4, 1, P.WOOD[2])
+	Px.rect(W, 21, 43, 2, 1, P.WOOD[1])
+	Px.put(W, 23, 42, P.BRASS[3])
+	Px.rect(W, 25, 42, 4, 1, P.METAL[3])
+	var A := _layer()
+	_dragoon_arm(A, Vector2(24, 28), Vector2(26, 35), null)
+	for part: Image in [T, Sw, Hd, W, A]:
+		C._layer_on(F, part)
+
+## Pistol flash at `m` firing along `u` (army_units.gd _muzzle_flash, a shorter tongue for a pistol).
+static func _flash(im: Image, m: Vector2, u: Vector2) -> void:
+	var v := u.orthogonal()
+	var mx := roundi(m.x)
+	var my := roundi(m.y)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			C._fx_put(im, mx + dx, my + dy, P.FIRE[4])
+	Px.put(im, mx, my, P.WHITE)
+	var cols := [P.WHITE, P.FIRE[4], P.FIRE[3], P.FIRE[3], P.FIRE[2], P.FIRE[2]]
+	for o: float in [-1.0, 0.0, 1.0]:
+		var n := 5 if o == 0.0 else 3
+		for i in n:
+			var p := m + u * float(i + 1) + v * o
+			var c: Color = cols[mini(i + (0 if o == 0.0 else 2), 5)]
+			C._fx_put(im, roundi(p.x), roundi(p.y), c)
+	for sg: float in [-1.0, 1.0]:
+		for i in 2:
+			var p := m + v * (sg * float(i + 2))
+			C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[4] if i == 0 else P.FIRE[3])
+
+## Gun smoke after the shot (army_units.gd _smoke, smaller): three soft puffs off the muzzle `m`,
+## on empty pixels only.
+static func _gun_smoke(im: Image, m: Vector2) -> void:
+	var S := _layer()
+	for pf: Vector3 in [Vector3(m.x + 1.5, m.y - 0.5, 2.4), Vector3(m.x - 1.5, m.y - 2.0, 2.0),
+			Vector3(m.x + 3.5, m.y - 2.5, 1.6)]:
+		Px.ellipse(S, pf.x, pf.y, pf.z, pf.z, P.WOOL[2])
+	C._shade_blob(S, m.x, m.y - 2.5, 5.0, 4.0, P.WOOL, 1, 3, 0.4)
+	Px.outline(S, P.WOOL[0])
+	var r := S.get_used_rect()
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var k := S.get_pixel(x, y)
+			if k.a > 0.5:
+				C._fx_put(im, x, y, k)
 
 # --- Brute: a hunched knuckle-walker, DIRT hide, bone back spikes, KEY war-straps -----------------------
 
