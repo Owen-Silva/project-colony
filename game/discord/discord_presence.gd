@@ -7,6 +7,7 @@ extends Node
 ## nothing in the game calls this node.
 
 const Ipc = preload("res://game/discord/discord_ipc.gd")
+const MeView = preload("res://game/me_view.gd")
 
 ## The Discord application "Project Colony" (public id, not a secret). Its art asset key is IMAGE_KEY.
 const APP_ID := "1580014381390102581"
@@ -55,6 +56,18 @@ static func activity(details: String, start_s: int) -> Dictionary:
 		"assets": {"large_image": IMAGE_KEY, "large_text": "Project Colony"},
 	}
 
+## MP-VIEW: the second line in a shared world ("Playing with 2 friends"); friends = other present players.
+static func friends_text(friends: int) -> String:
+	return "Playing with %d friend%s" % [friends, "" if friends == 1 else "s"]
+
+## Other players whose hero is in the world (offline ones are not company).
+static func friends_present(sim, me: int) -> int:
+	var n := 0
+	for pid in sim.players.size():
+		if pid != me and MeView.present(sim, pid):
+			n += 1
+	return n
+
 ## What Discord should show for this main scene (null = show nothing: opted out, or no game scene).
 func desired(main: Node) -> Variant:
 	if main == null or not ("playing" in main):
@@ -71,4 +84,11 @@ func desired(main: Node) -> Variant:
 	if key != _world_key:
 		_world_key = key
 		_world_start_s = int(Time.get_unix_time_from_system())
+	if MeView.is_mp(sim):
+		# MP-VIEW: MY colony's numbers, plus who I am playing with. Single player keeps the line below.
+		var mv = main.get("me")
+		var me: int = int(mv) if mv != null else 0
+		var a := activity(details_text(true, int(sim.day), int(MeView.colony(sim, me).population())), _world_start_s)
+		a["state"] = friends_text(friends_present(sim, me))
+		return a
 	return activity(details_text(true, int(sim.day), int(sim.colony.population())), _world_start_s)

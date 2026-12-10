@@ -11,6 +11,7 @@ extends CanvasLayer
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 36      # sim ticks a frame at most while asleep (3 x SimClock.MAX_STEPS_PER_FRAME)
@@ -18,6 +19,10 @@ const SLEEP_BUDGET_USEC := 8000  # ... and at most this much sim time a frame (k
 const SLEEP_FLOOR_SPEED := 3     # ... but never fewer than plain play at this (top) speed: a slow PC still sleeps >= 3x
 const DIM_ALPHA := 0.6
 const FADE_S := 0.5
+## MP-VIEW: the sim has no shared sleep yet (net/MP_CONTRACT.md reserves `sleep_ready` / `Sim.can_sleep(pid)` /
+## `sim.sleeping` for phase 2). Stepping faster on one machine would leave the others behind, so in a shared world
+## sleep is refused with this toast and never offered.
+const MP_BLOCKED := "Sleep is single player for now: the shared world keeps everyone's time."
 
 var main
 var sleeping := false
@@ -112,6 +117,8 @@ func _place(c: Control) -> void:
 ## The read-only "may we sleep?" query (no sim state touched): night, the hero up and by a finished shelter,
 ## and every colonist inside one. No colonists = the hero alone decides.
 static func can_sleep(sim) -> bool:
+	if sim != null and MeView.is_mp(sim):
+		return false             # MP-VIEW: no local fast-forward in a shared world (MP_BLOCKED)
 	if sim == null or sim.game_over or sim.hero_down > 0 or not sim.is_night():
 		return false
 	for a in sim.colony.agents:
@@ -136,6 +143,10 @@ static func wake_reason(sim, hp0: int) -> String:
 
 ## The Sleep button / Z. True if sleep started.
 func request() -> bool:
+	if not sleeping and main != null and main.sim != null and (MeView.is_mp(main.sim) or main.get("net") != null):
+		if main.hud != null and main.sim.is_night():
+			main.hud.toast(MP_BLOCKED)   # MP-VIEW: Z at night in a shared world says why instead of doing nothing
+		return false
 	if sleeping or main == null or not can_sleep(main.sim):
 		return false
 	sleeping = true
