@@ -329,7 +329,7 @@ static func _open_run(sim, n: int) -> Vector2i:
 	for r in range(12, Defs.COLONY_RADIUS - n - 2):
 		for oy in range(-r, r + 1):
 			var x0 := posmod(c.home.x + r, Defs.WORLD_W)
-			var y := c.home.y + oy
+			var y: int = c.home.y + oy
 			var ok := true
 			for ry in range(-1, 2):
 				for rx in range(-1, n + 1):
