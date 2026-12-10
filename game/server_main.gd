@@ -19,6 +19,7 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Settings = preload("res://ui/settings.gd")
+const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 
 const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
 const EXIT_OK := 0
@@ -38,6 +39,7 @@ var sim                        # the world (after a join round trip the session'
 var net                        # net/session.gd (null until it hosts)
 var state := ""                # "" starting, "ready" hosting, "stopping" saved and flushing, "done", "failed"
 var exit_code := -1            # the code passed to quit (-1 = still running)
+var _lock_dir := ""            # lane sm2-lock: the world folder whose WorldLock this server holds
 var why := ""                  # why it could not start ("" = it did)
 var ready_line := ""
 var saves := 0                 # how many saves ran (tests)
@@ -96,6 +98,11 @@ func start() -> int:
 	var meta: Dictionary = store.world_meta(world_id) if world_id != "" else {}
 	if meta.is_empty():
 		return _fail(EXIT_WORLD, "No world '%s' in %s (give the folder name of a world after --server)." % [world_id, store.root])
+	# Lane sm2-lock: never two processes on one world (two writers of one save). A game that has it open wins.
+	var held: Dictionary = WorldLock.take(store.world_dir(world_id), "server", port)
+	if not held.is_empty():
+		return _fail(EXIT_WORLD, lock_line(world_id, held, WorldLock.path(store.world_dir(world_id))))
+	_lock_dir = store.world_dir(world_id)
 	if store.has_save(world_id):
 		sim = Sim.new()
 		var err: String = store.load_sim(world_id, sim)
@@ -234,6 +241,18 @@ func _finish() -> void:
 	print("COLONY SERVER STOPPED world=%s" % world_id)
 	_quit(EXIT_OK)
 
+## Lane sm2-lock: the one line a refused start prints (held = the live WorldLock of another process).
+static func lock_line(id: String, held: Dictionary, file: String) -> String:
+	if String(held.get("kind", "")) == "server":
+		return "World '%s' is already running as a server on port %d (process %d)." % [id, int(held.get("port", 0)), int(held.get("pid", 0))]
+	return "World '%s' is open in Project Colony (process %d): leave the world there first. (No game has it open? Delete %s.)" % [
+		id, int(held.get("pid", 0)), ProjectSettings.globalize_path(file)]
+
+func _unlock() -> void:
+	if _lock_dir != "":
+		WorldLock.release(_lock_dir, "server")
+		_lock_dir = ""
+
 func _fail(code: int, line: String) -> int:
 	state = "failed"
 	why = line
@@ -245,6 +264,7 @@ func _fail(code: int, line: String) -> int:
 
 func _quit(code: int) -> void:
 	exit_code = code
+	_unlock()
 	if main != null and main.server_quit.is_valid():
 		main.server_quit.call(code)
 	elif is_inside_tree():
@@ -259,6 +279,7 @@ func _notification(what: int) -> void:
 
 ## Leaving the tree some other way (the engine quitting, a test freeing main): still save and let the port go.
 func _exit_tree() -> void:
+	_unlock()   # lane sm2-lock (the save below needs no lock: this process is the only writer until it exits)
 	if state == "ready" or state == "stopping":
 		if state == "ready":
 			save()
