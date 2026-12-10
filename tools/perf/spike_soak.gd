@@ -34,6 +34,16 @@ var _tour_win := {}           # current tour step window: step, step_ms, worst f
 var _last_day := -1
 var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
 const LOAD_N := 8
+# lane prewarm bisect (SPIKE_PROBE=1): after load, before the day-1 tour, one cold first-use at a time, each its own
+# window ("PROBE <world> <name> worst=..."): the world zoomed out (what Build's enter tween shows), the Build dock at
+# full alpha (vs the prewarm's 1%), a real Build enter/leave, a real map open/close. Off by default (it warms the tour).
+const PROBES := [[30, "zoom_out"], [40, "zoom_back"], [50, "build_ui_full"], [56, "build_ui_hide"],
+	[62, "build_enter"], [80, "build_leave"], [95, "map_open"], [110, "map_close"], [125, ""]]
+var _probe_on := false
+var _pf := 0                  # frames recorded so far (world up)
+var _pi := 0                  # next PROBES entry
+var _pw := {}                 # open probe window: name, worst frame
+var _z0 := 1.0
 
 class Marker extends Node:
 	var cb: Callable
@@ -41,6 +51,7 @@ class Marker extends Node:
 		cb.call()
 
 func _initialize() -> void:
+	_probe_on = OS.get_environment("SPIKE_PROBE") == "1"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--spike="):
 			spike_ms = float(a.substr(8))
@@ -130,8 +141,51 @@ func _on_frame_start() -> void:
 	_own = 0
 	_tour = []
 	_frame_no += 1
+	if _probe_on and playing:
+		_probe_tick()
+
+func _probe_tick() -> void:
+	if _pw.has("name") and String(_pw.name) == "zoom_out":
+		main._set_zoom(0.5)               # held (nothing else may move it back meanwhile)
+	if _pi >= PROBES.size() or _pf < int(PROBES[_pi][0]):
+		return
+	var what: String = PROBES[_pi][1]
+	_pi += 1
+	_close_probe()
+	var bm = main.build_mode
+	match what:
+		"zoom_out":
+			_z0 = main.zoom
+			main._set_zoom(0.5)
+		"zoom_back":
+			main._set_zoom(_z0)
+		"build_ui_full":
+			bm.ui.get_child(0).modulate.a = 1.0
+			bm.ui.visible = true
+			bm._layout()
+		"build_ui_hide":
+			bm.ui.visible = false
+		"build_enter", "build_leave":
+			main.press_menu(0)
+		"map_open", "map_close":
+			main.press_menu(2)
+	if what != "":
+		_pw = {"name": what, "zoom": main.zoom, "worst": {}}
+
+func _close_probe() -> void:
+	if _pw.is_empty():
+		return
+	var w: Dictionary = _pw.worst
+	if not w.is_empty():
+		print("PROBE %s %s worst=%.1f draw=%.1f flush=%.1f nodes=%.1f draws=%d d_nodes=%d d_chunks=%d zoom=%.2f frame=%d" % [
+			world, String(_pw.name), float(w.wall), float(w.draw), float(w.flush), float(w.nodes), int(w.draws),
+			int(w.d_nodes), int(w.d_chunks), float(_pw.zoom), int(w.frame)])
+	_pw = {}
 
 func _record(f: Dictionary) -> void:
+	_pf += 1
+	if not _pw.is_empty() and (_pw.worst.is_empty() or float(f.wall) > float(_pw.worst.wall)):
+		_pw.worst = f
 	if _load.size() < LOAD_N:
 		_load.append(float(f.wall))
 		if _load.size() == LOAD_N:

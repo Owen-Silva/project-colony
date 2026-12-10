@@ -13,5 +13,5 @@ sed -e 's#tools/qa/soak.gd#tools/perf/spike_soak.gd#g' \
 MODE=game bash qa_out/cloud_spike_run.sh
 for L in qa_out/soak/*_game.log; do
 	echo "== tracer: $L"
-	grep -E "^(SPIKE|TOUR|FRAMES|LOAD|SCRIPT ERROR|Parse Error)" "$L" | cut -c1-900
+	grep -E "^(SPIKE|TOUR|FRAMES|LOAD|PROBE|SCRIPT ERROR|Parse Error)" "$L" | cut -c1-900
 done
