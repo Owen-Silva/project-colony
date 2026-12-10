@@ -205,8 +205,8 @@ func test_courier_route_real_worlds(t) -> void:
 				if to.x < 0:
 					continue
 				var dist := cheb(from, to)
-				var lo := 250 if band == 0 else 500
-				var hi := 300 if band == 0 else 600
+				var lo: int = 250 if band == 0 else 500
+				var hi: int = 300 if band == 0 else 600
 				if dist < lo or dist > hi:
 					continue
 				var wc = World.new(sd)
@@ -251,8 +251,8 @@ func test_courier_route_wrap(t) -> void:
 	var a := Vector2i(W - 140, wy)
 	var b := Vector2i(140, wy)
 	for dir: int in 2:
-		var from := a if dir == 0 else b
-		var to := b if dir == 0 else a
+		var from: Vector2i = a if dir == 0 else b
+		var to: Vector2i = b if dir == 0 else a
 		var p := CR.plan(w, from, to)
 		if not valid(t, w, p, from, to, "wrap %d" % dir):
 			continue
