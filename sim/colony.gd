@@ -278,7 +278,7 @@ func wall_block(tx: int, ty: int, on: bool) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	var b := {"x": posmod(tx, Defs.WORLD_W), "y": ty, "w": 1, "h": 1}
 	if on:
-		var was_open := world.passable(tx, ty)
+		var was_open: bool = world.passable(tx, ty)
 		world.blocked[t] = WALL_BLOCK
 		_note_change(b, true, was_open, crate0)
 	elif int(world.blocked.get(t, 0)) == WALL_BLOCK:
