@@ -15,6 +15,9 @@ extends RefCounted
 ## world-unique); light comes from every colony's campfires; the safe radius holds round every colony's crate.
 ## Every loop runs in pid order (players, then each colony's agents in list order), so every machine agrees.
 ## With one player each loop has one entry and the RNG draws, targets and saves are exactly the old ones.
+## One player online (single-player, N=1): step() runs _step1 instead, the pre-multiplayer single-hero code
+## (e987d01b's, under *1 names; lane mp-creatures4): the MP path's per-tick player scan and per-creature lookups
+## made a one-player tick ~3% slower. Both paths give the same results with one present player (hashes equal).
 ##
 ## Creature fields: id, k (Defs.Creature), x, y, px, py (SUB; px/py = last tick, for render
 ## interpolation), hp, s (state: idle/walk/flee for grazers, hunt/leave/gone for stalkers),
@@ -53,12 +56,16 @@ var _hero_t: Array[Vector2i] = []
 var _hero_s: Array[Vector2i] = []
 var _home_t: Array[Vector2i] = []
 var _home_s: Array[Vector2i] = []
-var _n1 := false            # exactly one present player (the N=1 fast paths below use _hero0 / _home0)
+var _n1 := false            # exactly one present player of two or more (fast paths below use _hero0 / _home0)
 var _hero0 := Vector2i.ZERO
 var _home0 := Vector2i.ZERO
 var _acol = null            # the colony _agent() found its colonist in
 
 func step(sim) -> void:
+	var ps: Array = sim.players
+	if ps.size() == 1 and ps[0].present:
+		_step1(sim)             # N=1: the single-hero path (one check per tick)
+		return
 	refresh(sim)
 	_scan_players(sim)
 	var night: bool = sim.is_night()
@@ -91,7 +98,7 @@ func step(sim) -> void:
 func refresh(sim) -> void:
 	var ps: Array = sim.players
 	if ps.size() == 1:
-		_fires = ps[0].colony.campfire_tiles()
+		_fires = sim.colony.campfire_tiles()      # one player: always acting (sim.colony is his)
 		return
 	_fires = []
 	for p in ps:
@@ -628,6 +635,226 @@ func hit(sim, c: Dictionary, dmg: int) -> void:
 		_away(sim, c, sim.hero_x, sim.hero_y, SUB / 2, true)    # knock-back
 		if c.hp <= 0:
 			sim.event("Night stalker slain.", sim.acting)
+
+# --- One player (N=1) ------------------------------------------------------------------------
+# lane mp-creatures4: step() runs these when the world has one player and he is online (single-player). They are
+# e987d01b's (pre-multiplayer) step and its single-hero helpers, verbatim but for the *1 names: one hero
+# (sim.hero_x / hero_y, the compat names, always the only player's), one colony (sim.colony), target 0 = the hero.
+# No player scan, no per-creature nearest-hero / nearest-home lookups. With one present player the multiplayer
+# functions above give the same results (same RNG draws, targets, moves; the perf A/B's hashes prove it), so a world
+# can switch paths between ticks (a second player joining or leaving) with nothing to carry over: _step1 reads none
+# of the derived player lists and the multiplayer step() rebuilds them on its first tick.
+
+func _step1(sim) -> void:
+	_fires = sim.colony.campfire_tiles()       # = refresh(sim) with one player
+	var night: bool = sim.is_night()
+	night_ticks = night_ticks + 1 if night else 0
+	spawn_timer -= 1
+	if spawn_timer <= 0:
+		spawn_timer = Defs.CREATURE_SPAWN_EVERY
+		_spawn1(sim, night)
+		_warm_ready = false
+	elif spawn_timer % WARM_GAP == 0 and (not _warm_ready or spawn_timer == WARM_GAP or spawn_timer == WARM_RECHECK):
+		_warm_home1(sim)
+	var gone: Array = []
+	for c in list:
+		c.px = c.x
+		c.py = c.y
+		if c.hit > 0:
+			c.hit -= 1
+		if c.k == C.GRAZER:
+			_tick_grazer1(sim, c)
+		else:
+			_tick_stalker1(sim, c, night)
+		if c.hp <= 0 or c.s == "gone" or _far1(sim, c):
+			gone.append(c)
+	for c in gone:
+		list.erase(c)
+
+func _warm_home1(sim) -> void:
+	var col = sim.colony
+	_warm_ready = true
+	if col.buildings.is_empty() or count(C.GRAZER) >= Defs.GRAZER_MAX:
+		return
+	var home: Vector2i = col.home
+	if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) >= Defs.GRAZER_HOME_MIN:
+		return
+	var goals: Dictionary = col._ring_goals(col.buildings[0]).duplicate()
+	var hy := Defs.WORLD_HEIGHT_CHUNKS * Defs.CHUNK_SIZE - 1
+	goals[Defs.tkey(posmod(home.x - HERD_R_MAX, Defs.WORLD_W), clampi(home.y - HERD_R_MAX, 0, hy))] = true
+	goals[Defs.tkey(posmod(home.x + HERD_R_MAX, Defs.WORLD_W), clampi(home.y + HERD_R_MAX, 0, hy))] = true
+	if Pathfind.warm_area(sim.world, home, goals):
+		warm_calls += 1
+		_warm_ready = false             # more may be left: keep going every WARM_GAP ticks
+
+func _far1(sim, c: Dictionary) -> bool:
+	var p := tile_of(c)
+	return Defs.tile_dist(p, sim.hero_tile()) > Defs.CREATURE_DESPAWN \
+		and Defs.tile_dist(p, sim.colony.home) > Defs.CREATURE_DESPAWN
+
+func _spawn1(sim, night: bool) -> void:
+	var hero: Vector2i = sim.hero_tile()
+	var home: Vector2i = sim.colony.home
+	var away: bool = Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE
+	if count(C.GRAZER) < Defs.GRAZER_MAX:
+		if count_near_open(C.GRAZER, home, Defs.CREATURE_ZONE, int(sim.tick)) < Defs.GRAZER_HOME_MIN:
+			_spawn_herd1(sim, home)
+		elif away and count_near(C.GRAZER, hero, Defs.CREATURE_ZONE) < Defs.GRAZER_HERO_MIN:
+			_spawn_herd1(sim, hero)
+	var per: int = Defs.STALKER_PER_ZONE[sim.difficulty]
+	if not night or per <= 0 or night_ticks < int(Defs.STALKER_FIRST_SPAWN[sim.difficulty]):
+		return
+	var zones: Array = [hero]
+	if away:
+		zones.append(home)
+	for z: Vector2i in zones:
+		if count_near(C.STALKER, z, Defs.CREATURE_ZONE) < per:
+			var p := _find_spot1(sim, z, 22, 34, C.STALKER)
+			if p.x >= 0:
+				spawn(C.STALKER, p)
+
+func _spawn_herd1(sim, around: Vector2i) -> void:
+	var p := _find_spot1(sim, around, HERD_R_MIN, HERD_R_MAX, C.GRAZER)
+	if p.x < 0:
+		return
+	if around == sim.colony.home and not _reaches_colony(sim, p):
+		return                  # QA-2: a herd by the colony must be one its ranch can walk to (seed 2)
+	var n: int = sim.rng.randi_range(2, 4)
+	var made := 0
+	for off in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1), Vector2i(1, 1)]:
+		if made >= n:
+			break
+		var q := Vector2i(posmod(p.x + off.x, Defs.WORLD_W), p.y + off.y)
+		if sim.world.passable(q.x, q.y):
+			var c := spawn(C.GRAZER, q)
+			c.ax = p.x
+			c.ay = p.y
+			c.t = sim.rng.randi_range(10, 120)
+			made += 1
+
+func _find_spot1(sim, center: Vector2i, rmin: int, rmax: int, kind: int) -> Vector2i:
+	var w = sim.world
+	for i in 12:
+		var dx: int = sim.rng.randi_range(-rmax, rmax)
+		var dy: int = sim.rng.randi_range(-rmax, rmax)
+		if maxi(absi(dx), absi(dy)) < rmin:
+			continue
+		var p := Vector2i(posmod(center.x + dx, Defs.WORLD_W), center.y + dy)
+		if not w.passable(p.x, p.y):
+			continue
+		if kind == C.GRAZER:
+			if w.tile(p.x, p.y) != T.GRASS:
+				continue
+		else:
+			if Defs.tile_dist(p, sim.colony.home) <= Defs.SAFE_RADIUS or lit(p) \
+					or Defs.tile_dist(p, sim.hero_tile()) < 16:
+				continue
+		return p
+	return Vector2i(-1, -1)
+
+func _tick_grazer1(sim, c: Dictionary) -> void:
+	if int(c.get("held", 0)) != 0 and c.s != "flee":
+		return                  # stage 2: a ranch worker is coming to lead it away; it waits
+	match c.s:
+		"idle":
+			c.t -= 1
+			if c.t <= 0:
+				var p := Vector2i(posmod(c.ax + sim.rng.randi_range(-5, 5), Defs.WORLD_W), c.ay + sim.rng.randi_range(-5, 5))
+				if sim.world.passable(p.x, p.y):
+					c.tx = p.x * SUB + SUB / 2
+					c.ty = p.y * SUB + SUB / 2
+					c.s = "walk"
+				else:
+					c.t = 30
+		"walk":
+			if _toward(sim, c, c.tx, c.ty, Defs.GRAZER_SPEED, false) != 1:
+				c.s = "idle"
+				c.t = sim.rng.randi_range(60, 200)
+		"flee":
+			c.t -= 1
+			_away(sim, c, sim.hero_x, sim.hero_y, Defs.GRAZER_FLEE_SPEED, false)
+			if c.t <= 0:
+				var p := tile_of(c)
+				c.s = "idle"
+				c.t = 45
+				c.ax = p.x
+				c.ay = p.y
+
+func _tick_stalker1(sim, c: Dictionary, night: bool) -> void:
+	if c.cd > 0:
+		c.cd -= 1
+	var home: Vector2i = sim.colony.home
+	if not night:
+		# Dawn: run off (away from the colony) and vanish.
+		if c.s != "leave":
+			c.s = "leave"
+			c.t = Defs.DAWN_LEAVE_TICKS
+		c.t -= 1
+		_away(sim, c, home.x * SUB + SUB / 2, home.y * SUB + SUB / 2, Defs.STALKER_SPEED * 3 / 2, false)
+		if c.t <= 0:
+			c.s = "gone"
+		return
+	var here := tile_of(c)
+	if lit(here):
+		# A campfire was lit next to it: back out of the light first.
+		var f := _nearest_fire(here)
+		_away(sim, c, f.x * SUB + SUB / 2, f.y * SUB + SUB / 2, Defs.STALKER_SPEED, false)
+		return
+	if c.stun > 0:
+		c.stun -= 1
+		return
+	if (sim.tick + c.id) % 15 == 0 or not _target_ok1(sim, c):
+		_retarget1(sim, c)
+	var tgt := _target_pos1(sim, c)
+	var speed := Defs.STALKER_SPEED if c.tg >= 0 else Defs.STALKER_SPEED / 2
+	if _sub_dist(c.x, c.y, tgt.x, tgt.y) > Defs.STALKER_BITE_REACH:
+		_toward(sim, c, tgt.x, tgt.y, speed, true)
+	if c.tg >= 0 and c.cd <= 0 and _sub_dist(c.x, c.y, tgt.x, tgt.y) <= Defs.STALKER_BITE_REACH:
+		c.cd = Defs.STALKER_BITE_TICKS
+		var dmg: int = Defs.STALKER_DMG[sim.difficulty]
+		if c.tg == 0:
+			sim.hurt_hero(dmg, "a night stalker")
+		else:
+			var a = sim.colony.agent(c.tg)
+			if a != null:
+				sim.colony.hurt(a, dmg, "a night stalker")
+
+## Hero (0) or a colonist out in the open, not downed, not in campfire light.
+func _valid_target1(sim, tg: int) -> bool:
+	if tg == 0:   # QA-1: a hero just back from a knock-out (hero_guard) is left alone
+		return sim.hero_down == 0 and sim.hero_guard == 0 and not lit(sim.hero_tile())
+	var a = sim.colony.agent(tg)
+	return a != null and not a.inside and not a.down and a.hp > 0 \
+		and not lit(Vector2i(a.x / SUB, a.y / SUB))
+
+func _target_ok1(sim, c: Dictionary) -> bool:
+	return c.tg < 0 or _valid_target1(sim, c.tg)
+
+func _retarget1(sim, c: Dictionary) -> void:
+	var here := tile_of(c)
+	c.tg = -1
+	var best_d := Defs.STALKER_AGGRO + 1
+	if _valid_target1(sim, 0):
+		var d := Defs.tile_dist(here, sim.hero_tile())
+		if d < best_d:
+			best_d = d
+			c.tg = 0
+	for a in sim.colony.agents:
+		var d := Defs.tile_dist(here, Vector2i(a.x / SUB, a.y / SUB))
+		if d < best_d and _valid_target1(sim, a.id):
+			best_d = d
+			c.tg = a.id
+
+## Where it is heading (SUB): its target, else prowl toward the hero (or the colony if he is down).
+func _target_pos1(sim, c: Dictionary) -> Vector2i:
+	if c.tg == 0 or (c.tg < 0 and sim.hero_down == 0):
+		return Vector2i(sim.hero_x, sim.hero_y)
+	if c.tg > 0:
+		var a = sim.colony.agent(c.tg)
+		if a != null:
+			return Vector2i(a.x, a.y)
+	var h: Vector2i = sim.colony.home
+	return Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2)
 
 # --- Movement -------------------------------------------------------------------------------
 
