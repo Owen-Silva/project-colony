@@ -453,7 +453,6 @@ func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	m1.free()
 	Session.mp_ui = 0
 	var m = t._new_main()
-	Session.mp_ui = was
 	var texts := []
 	for b in m.title.find_children("*", "Button", true, false):
 		texts.append(String(b.text))
@@ -463,4 +462,5 @@ func scene_test_lockstep_hidden_with_no_mp_flag(t) -> void:
 	t.check(m.title._page != "join", "Join page opened with --no-mp")
 	m.join_world("ABCD-1234", "Sam")
 	t.check(m.net == null, "join_world ran with --no-mp")
+	Session.mp_ui = was                      # only now: join_world reads the flag when called
 	m.queue_free()
