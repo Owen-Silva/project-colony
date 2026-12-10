@@ -156,3 +156,26 @@ func scene_test_colonists_tip_off_under_screens(t) -> void:
 	h._sync_res_tip()
 	t.check(not h.screen_up() and rl.mouse_filter == Control.MOUSE_FILTER_PASS, "hover back after it closes")
 	m.free()
+
+## Item 5: storage is full for goods while free space is held for food (colony.room_for); the banner says so.
+class FakeStore:
+	var cap := 740
+	var stock := 583
+	var food := 0
+	var food_room_n := 370
+	func stock_total() -> int: return stock
+	func capacity() -> int: return cap
+	func storage_free() -> int: return cap - stock
+	func food_room() -> int: return food_room_n
+	func food_stored() -> int: return food
+
+func test_storage_full_names_food_room(t) -> void:
+	var SH = load("res://ui/survival_hud.gd")
+	var c := FakeStore.new()
+	t.check(SH.goods_room(c) == 0 and SH.food_kept(c) == 157, "583/740, 370 food room, no food: goods full, 157 kept (%d, %d)" % [SH.goods_room(c), SH.food_kept(c)])
+	var txt: String = SH.storage_full_text(c)
+	t.check(txt.contains("583/740") and txt.contains("157 kept for food") and txt.contains("production"), "banner: " + txt)
+	c.food = 300                       # food fills most of its room: 87 free for goods
+	t.check(SH.goods_room(c) == 87 and SH.food_kept(c) == 70, "with food stored: %d, %d" % [SH.goods_room(c), SH.food_kept(c)])
+	c.stock = 740
+	t.check(not SH.storage_full_text(c).contains("kept for food"), "truly full: the plain banner")

@@ -411,7 +411,7 @@ func refresh(sim) -> void:
 		hp_label.text = "Knocked out: back at base in %d s" % ceili(Contract.hero_down(sim) / float(Defs.TICK_RATE))
 	else:
 		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
-	if c.storage_free() <= 0:
+	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		var bt := storage_full_text(c)
 		if banner_label.text != bt:
@@ -552,8 +552,22 @@ func _on_place_storage() -> void:
 		m.set_hand("storage")
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
+## Lane ui-follow: storage is full for goods well before stock = capacity: room_for keeps food_room free for food
+## (QA: "583/740" with Deposit all refused: the 157 free were held for food). Then the banner says so.
 static func storage_full_text(c) -> String:
+	var kept := food_kept(c)
+	if kept > 0 and c.storage_free() > 0:
+		return ("STORAGE FULL (%d/%d, the last %d kept for food): gathering and production of everything but food"
+			+ " have stopped.\nBuild more storage (1 or E: Build, right-click to place).") % [c.stock_total(), c.capacity(), kept]
 	return "STORAGE FULL (%d/%d): gathering and production have stopped.\nBuild more storage (1 or E: Build, right-click to place)." % [c.stock_total(), c.capacity()]
+
+## Free space held back for food right now (colony.room_for: non-food goods never fill it).
+static func food_kept(c) -> int:
+	return mini(maxi(0, c.storage_free()), maxi(0, c.food_room() - c.food_stored()))
+
+## Room for goods other than food (= colony.room_for of any non-food resource).
+static func goods_room(c) -> int:
+	return maxi(0, c.storage_free() - maxi(0, c.food_room() - c.food_stored()))
 
 func _draw_clock() -> void:
 	if _sim == null:
