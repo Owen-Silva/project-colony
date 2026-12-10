@@ -246,7 +246,7 @@ func _perf(s, frame_us: int) -> bool:
 				_lt.couriers.append(_c.A)
 				_at(s, _c.A, MID - 4)
 				_pf_next()
-		2:   # the first courier ever showed last frame (cold: the sprite set is built in update_view)
+		2:   # the first courier ever showed last frame (cold: its walker + banner pair; the sprite set was built on frame 1)
 			_cold[0] = int(cl.last_usec)
 			_cold[1] = frame_us
 			if cl.couriers_shown < 1:
@@ -285,8 +285,8 @@ func _perf(s, frame_us: int) -> bool:
 			_warm[1] = frame_us
 			if cl.couriers_shown < 1:
 				_fail("perf: the second appearance is not on screen")
-			print("COURIER FIRST cold_us=%d warm_us=%d cold_frame_us=%d warm_frame_us=%d worst_usec=%d" % [_cold[0], _warm[0],
-				_cold[1], _warm[1], int(cl.worst_usec)])
+			print("COURIER FIRST cold_us=%d warm_us=%d cold_frame_us=%d warm_frame_us=%d worst_usec=%d art_usec=%d" % [_cold[0],
+				_warm[0], _cold[1], _warm[1], int(cl.worst_usec), int(cl.art_usec)])
 			return true
 	return false
 

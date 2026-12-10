@@ -21,11 +21,14 @@ extends Node2D
 ##     letter text is never shown.
 ## Fog: my own couriers always show; anyone else's only on my LIVE vision (MeView.sees_live: the rule for other
 ## players' walking units). x wraps east-west (nearest copy to the camera, like caravan_layer).
-## Cost: no letters object or no courier and nothing on screen = one property read and two compares per frame
-## (no nodes made until the first courier). With couriers: per courier one courier_pos (as caravan_layer's
-## pos_of) and a rect test; node work only for couriers in view; walkers, label plates and textures pooled.
-## One-off costs (lane letters-art perf): the courier sprite set (CourierArt.build: 20 images painted + uploaded)
-## on the first courier ever; a sender's two banner frames on that colour's first courier; the hover card's
+## Cost: no letters object or no courier and nothing on screen = one property read and two compares per frame, plus
+## a main.net read while the sprite set is not built (single player only; no nodes made until the first courier).
+## With couriers: per courier one courier_pos (as caravan_layer's pos_of) and a rect test; node work only for couriers
+## in view; walkers, label plates and textures pooled.
+## One-off costs (lane letters-art perf): the courier sprite set (CourierArt.build: 20 images painted + uploaded,
+## ~8 ms on the cloud's software renderer, art_usec) on a multiplayer world's first frame (a load frame; letters are
+## MP only) or the first frame a letters object exists (tools/tests), never on the first courier's frame; a sender's
+## two banner frames on that colour's first courier; the hover card's
 ## Controls on the first hover (not on the first courier). Per frame per courier nothing is allocated but the
 ## sim's courier_pos result; texture names are precomputed and each walker keeps its sender's banner pair.
 
@@ -132,13 +135,14 @@ var couriers_shown := 0
 var work_frames := 0               # frames that did any courier work (0 while no courier exists)
 var last_usec := 0
 var worst_usec := 0
+var art_usec := -1                 # what building the courier sprite set took (-1 = not built yet)
 var labels_nudged := 0             # labels lifted clear of another label this frame
 var labels_skipped := 0            # labels left out this frame (no clear spot within MAX_NUDGE_LINES)
 
 ## Tests / tools: screen boxes (Array of Rect2, viewport px) to keep labels off instead of the waypoint labels.
 var avoid_override = null
 
-var _art = null                    # courier sprites: {tex, org} (built on the first courier)
+var _art = null                    # courier sprites: {tex, org} (built by _build_art on an MP world's first frame)
 var _shared = null                 # the shared Art set (shadows)
 var _tex := {}                     # banner textures: "rrggbb" -> [flap 0, flap 1]
 var _live := {}                    # courier id -> Walker
@@ -207,6 +211,8 @@ func _pull() -> void:
 func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0) -> void:
 	_pull()
 	var lt = letters_of(sim)
+	if _art == null and (lt != null or (main != null and main.get(&"net") != null)):
+		_build_art()    # an MP world's first frame, not the first courier's (the 8 ms first-courier frame)
 	if (lt == null or lt.couriers.is_empty()) and _live.is_empty() and _lab_was == 0:
 		return
 	var t0 := Time.get_ticks_usec()
@@ -580,16 +586,22 @@ func hover_shown() -> bool:
 
 # --- Pool ---------------------------------------------------------------------------------------------
 
+## The courier sprite set (colour-free: banners are per sender, in _banner_pair) and its texture names, once.
+func _build_art() -> void:
+	var t0 := Time.get_ticks_usec()
+	_art = Sink.new()
+	CourierArt.build(_art)
+	for e in 2:
+		for f in CourierArt.FRAMES:
+			_k_body.append("courier/body/%d/%d" % [e, f])
+			_k_tabard.append("courier/tabard/%d/%d" % [e, f])
+	for f in CourierArt.FRAMES:
+		_k_bundle.append("courier/bundle/%d" % f)
+	art_usec = Time.get_ticks_usec() - t0
+
 func _take() -> Walker:
 	if _art == null:
-		_art = Sink.new()
-		CourierArt.build(_art)
-		for e in 2:
-			for f in CourierArt.FRAMES:
-				_k_body.append("courier/body/%d/%d" % [e, f])
-				_k_tabard.append("courier/tabard/%d/%d" % [e, f])
-		for f in CourierArt.FRAMES:
-			_k_bundle.append("courier/bundle/%d" % f)
+		_build_art()
 	if _ghosts == null:
 		_ghosts = Node2D.new()
 		_ghosts.name = "CourierXray"
