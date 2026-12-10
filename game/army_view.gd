@@ -708,7 +708,7 @@ func _unit_pass(army, ex) -> void:
 		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
 		var hpv := hp_a[u]
 		var hpm := hpm_a[u]
-		var head := (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
+		var head: float = (38.0 if big == 1 else 32.0) - (WAIST_PX if wt != 0 else 0.0)
 		if st == AD.St.DOWNED:
 			_mark(lx, ly - 22.0, f, Mark.DOWNED)
 		elif hpv < hpm and _nbar < MAX_BARS and hpm > 0:

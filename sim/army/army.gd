@@ -1442,6 +1442,11 @@ func _unstick(u: int, v: int) -> void:
 		slot[u] = -1
 	wait_t[u] = now
 
+## Swim pace: SWIM_SPEED_PCT % of a move budget. The dropped fraction is dithered by (tick, unit), so slow units
+## keep the exact mean pace (6 sub/tick would floor to 2 = 33 %) with integer math only (lockstep-safe).
+func _swim_pace(budget: int, u: int) -> int:
+	return (budget * Defs.SWIM_SPEED_PCT + (now * 61 + u * 37) % 100) / 100
+
 ## Move u toward SUB (tx, ty) for dt ticks at its effective speed, tile by tile (walls, terrain, buildings
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
@@ -1450,7 +1455,7 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		budget = budget * defences.speed_pct(u, now) / 100
 	var w0 := wet[u]
 	if w0 != 0:
-		budget = budget * Defs.SWIM_SPEED_PCT / 100     # swimming
+		budget = _swim_pace(budget, u)     # swimming
 	if budget <= 0:
 		return false
 	_stx = tx
@@ -1498,7 +1503,7 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 			break
 		if wet[u] != w0:
 			# into or out of the water mid-window (warm): the rest of the budget at the new pace
-			budget = budget * Defs.SWIM_SPEED_PCT / 100 if w0 == 0 else budget * 100 / Defs.SWIM_SPEED_PCT
+			budget = _swim_pace(budget, u) if w0 == 0 else budget * 100 / Defs.SWIM_SPEED_PCT
 			w0 = wet[u]
 		if x[u] == ptx and y[u] == ty:
 			arrived = true

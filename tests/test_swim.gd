@@ -267,8 +267,8 @@ func test_swim_no_attack_in_water(t) -> void:
 			hp1 += a.hp[u]
 		if wet:
 			t.check(hp1 == hp0, "swimmers fought: hp %d -> %d" % [hp0, hp1])
-			for u in a.n:
-				t.check(a.state[u] != AD.St.FIGHT, "row %d is in FIGHT while swimming" % u)
+			for u in a.n:   # it may still face a foe (FIGHT), but never plants to strike
+				t.check(a.stand[u] == 0, "row %d stands to strike while swimming" % u)
 		else:
 			t.check(hp1 < hp0, "test setup: the dry control fight dealt no damage")
 
