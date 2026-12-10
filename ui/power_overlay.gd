@@ -11,6 +11,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Power = preload("res://sim/power.gd")
 const P = preload("res://game/art/palette.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const OK_COL := Color("#6fd27c")       # enough power (palette STAMINA, a touch brighter for the dark map)
 const LOW_COL := Color("#ffd86b")      # brownout (BRASS[3])
@@ -28,8 +29,9 @@ static func net_color(net: Dictionary) -> Color:
 	return LOW_COL if r > 0 else OFF_COL
 
 ## Finished consumers that don't run at full power: Array of [building, "no power" | "low power"].
-static func flags(sim) -> Array:
-	var c = sim.colony
+## MP-VIEW: `me` = my pid (the view's `me`); in a shared world the overlay shows MY colony's power.
+static func flags(sim, me: int = 0) -> Array:
+	var c = _colony(sim, me)
 	var out: Array = []
 	for b in c.buildings:
 		if not b.done or not Power.is_consumer(b):
@@ -48,14 +50,14 @@ static func flags(sim) -> Array:
 	return out
 
 ## One-line summary for the map's legend chip.
-static func summary(sim) -> String:
-	var c = sim.colony
+static func summary(sim, me: int = 0) -> String:
+	var c = _colony(sim, me)
 	var sup := 0
 	var dem := 0
 	for n in c.power.networks:
 		sup += int(n.supply)
 		dem += int(n.demand)
-	var fl := flags(sim)
+	var fl := flags(sim, me)
 	var s := "POWER  %d network%s   supply %d / demand %d" % [c.power.networks.size(),
 		"" if c.power.networks.size() == 1 else "s", sup, dem]
 	if not fl.is_empty():
@@ -65,8 +67,13 @@ static func summary(sim) -> String:
 static func centre(v, b: Dictionary) -> Vector2:
 	return v.tile_pos_to_screen(b.x + b.w * 0.5, b.y + b.h * 0.5)
 
-static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16) -> void:
-	var c = sim.colony
+## MP-VIEW: my colony = MeView.colony(sim, me) in a shared world; N = 1 (or a stand-in sim): sim.colony, as before.
+static func _colony(sim, me: int):
+	var ps = sim.get(&"players")
+	return MeView.colony(sim, me) if ps != null and ps.size() > 1 else sim.colony
+
+static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16, me: int = 0) -> void:
+	var c = _colony(sim, me)
 	var ppt: float = v.ppt
 	o.draw_rect(Rect2(Vector2.ZERO, view_size), DIM)
 	var colour := {}                      # network id -> Color
@@ -96,7 +103,7 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 		o.draw_line(pa, pb, col, lw)
 	# Text never runs into other text: the network chips and the short-machine flags are placed first, then each
 	# +N / -N goes above its building, else below it, else is left out (its network's chip still sums it up).
-	var fl := flags(sim)
+	var fl := flags(sim, me)
 	var chips: Array = _chips(v, c, colour, font, font_size) if font != null and ppt >= 1.0 else []
 	var taken: Array = []                  # screen rects already holding text, a chip or a flag
 	for ch in chips:

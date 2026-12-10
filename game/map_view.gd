@@ -486,7 +486,7 @@ func update_frame(_delta: float) -> void:
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
 	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
-		var src := PowerOverlay.summary(sim)
+		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
 			_legend_src = src
 			_power_legend.text = legend_text(src)
@@ -1382,7 +1382,7 @@ func _draw_overlay() -> void:
 	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false, wp_label_scale())
 	if power_overlay and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
-		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9)
+		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9, me)
 	if not ghost.is_empty():
 		var d: Dictionary = Defs.bdef(ghost[0])
 		var gp := tile_pos_to_screen(ghost[1].x, ghost[1].y)
@@ -1464,6 +1464,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 	var mp := is_mp(sim)
 	var me := me_of(v) if mp else 0
 	var np: int = sim.players.size() if mp else 1
+	var ex = sim_explore(sim, me)
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
 	if ppt >= DEP_ICON_PPT and v.regions != null:
 		draw_deposit_icons(o, v, v.regions)
@@ -1473,6 +1474,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			c = sim.players[pid].colony
 		for b in c.buildings:
 			if b.done and b.kind == "campfire":
+				if mp and pid != me and not sees_built_b(ex, b):
+					continue                     # MP (PvP fog): a rival's fire only where I have explored
 				var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
 				o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
 	for pid in np:
@@ -1481,6 +1484,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			c = sim.players[pid].colony
 			oc = MeView.color(sim, pid)
 		for b in c.buildings:
+			if mp and pid != me and not sees_built_b(ex, b):
+				continue                         # MP (PvP fog): a rival's building only where I have explored
 			var rect := building_rect(v, b)
 			var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
 			if ppt >= 4.0:
@@ -1500,7 +1505,6 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 					var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
 					o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
 	var dot := maxf(2.0, ppt * 0.8)
-	var ex = sim_explore(sim, me)
 	for pid in np:
 		var mine := pid == me
 		var oc := Color(0.55, 0.8, 1.0)
@@ -1511,7 +1515,7 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		for a in c.agents:
 			if a.inside:
 				continue
-			if not mine and ex != null and not ex.is_live(a.x / Defs.SUB, a.y / Defs.SUB):
+			if not mine and not MeView.sees_live(ex, a.x / Defs.SUB, a.y / Defs.SUB):
 				continue                         # MP: another colony's people show only inside my live vision
 			var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
 			var col := Color(0.95, 0.3, 0.25) if a.down else oc
@@ -1531,6 +1535,10 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 	draw_waypoints(o, v, sim, wp_labels, wp_px, wp_edge, wp_label_k)
 	if hero:
 		draw_hero(o, v, sim)
+
+## MP (PvP fog): a rival building shows only when I have explored its centre tile (MeView.sees_built).
+static func sees_built_b(ex, b: Dictionary) -> bool:
+	return MeView.sees_built(ex, int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
 
 ## The hero: an orange diamond (grey when knocked out), in its exact colour over everything below it.
 ## MP-VIEW (shared world): every present hero, each in its owner's colour (grey when down); the others first,
@@ -1555,6 +1563,7 @@ const OTHER_HERO_K := 0.75   # MP: another player's diamond, relative to mine
 static func _draw_heroes_mp(o, v, sim, hs: float, hh: float) -> void:
 	var me := me_of(v)
 	var n: int = sim.players.size()
+	var ex = sim_explore(sim, me)
 	for pass_mine in 2:
 		for pid in n:
 			if (pid == me) != (pass_mine == 1) or not MeView.present(sim, pid):
@@ -1571,6 +1580,8 @@ static func _draw_heroes_mp(o, v, sim, hs: float, hh: float) -> void:
 				hx = h.x
 				hy = h.y
 				down = h.down
+			if pid != me and not MeView.sees_live(ex, hx / Defs.SUB, hy / Defs.SUB):
+				continue                        # PvP fog: a rival hero only inside my live vision
 			var hp: Vector2 = v.tile_pos_to_screen(hx / float(Defs.SUB), hy / float(Defs.SUB))
 			var s := hs if pass_mine == 1 else hs * OTHER_HERO_K
 			if pass_mine == 1:
