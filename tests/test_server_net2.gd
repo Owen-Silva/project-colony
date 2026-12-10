@@ -152,10 +152,14 @@ func test_server_net2_normal_host_world_requests(t) -> void:
 	t.check(hr.got.size() == 1 and h.world_requests().size() == 1, "Sam asks again: %s" % str(hr.got))
 	if hr.got.size() == 1:
 		var again: Dictionary = hr.got[0][1]
-		var t0: int = h.ls.turn
+		var outs: Array = []   # (the host runs several turns per tick: watch the bundles, not the turn count)
+		var rec := func(text: String): outs.append(text)
+		h.ls.bundle_out.connect(rec)
 		t.check(h.grant(again, 1) == "" and h.world_requests().is_empty(), "Allow: answered")
 		_pump([h, s], func(): return h.ls.sim.paused, 3000)
-		t.check(h.ls.sim.paused and h.ls.turn <= t0 + 2, "the next bundle pauses the host's world (turn %d -> %d)" % [t0, h.ls.turn])
+		h.ls.bundle_out.disconnect(rec)
+		t.check(h.ls.sim.paused and outs.size() > 0 and String(outs[0]).find("\"pause\"") >= 0,
+			"the very next bundle carries the pause (%d bundles out: %s)" % [outs.size(), String(outs[0]).left(160) if outs.size() > 0 else "-"])
 		_pump([h, s], func(): return s.ls.sim.paused, 3000)
 		t.check(s.ls.sim.paused, "and Sam's")
 		_equal(t, h, s, "after the grant")
