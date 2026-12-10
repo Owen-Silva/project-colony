@@ -35,7 +35,7 @@ The controls card (More > Controls) shows:
     WASD move   Ctrl / double-tap W sprint   Shift sneak
     Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
     1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-    E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people   T or / console
+    E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people   Hold ` players + ping (multiplayer)   T or / console
     Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug  F4 ask the helper   F5 zoom
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
