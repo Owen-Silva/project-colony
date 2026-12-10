@@ -71,6 +71,10 @@ func _bake() -> void:
 		if res.size() > 1:
 			s.add("x.glow", IA._glow(res[0], res[1]), B._origin(sp[0], sp[1], sp[2]))
 		parts.append("%s %.1f" % [kind, (Time.get_ticks_usec() - t1) / 1000.0])
+	# citizens_art is loaded lazily by family_banner (preload cycle); time its first load apart from the drawing.
+	var tl := Time.get_ticks_usec()
+	IA._cit_art()
+	parts.append("citizens_art first load %.1f" % ((Time.get_ticks_usec() - tl) / 1000.0))
 	var t2 := Time.get_ticks_usec()
 	IA.standard()
 	for c in PRIV:
@@ -177,18 +181,21 @@ func _pubpriv() -> void:
 	_save(im, "pubpriv_1x")
 	_save(_grey(im), "pubpriv_1x_grey")
 	# the three smallest kinds at x3 for a closer read of the flags over the roofline
-	var sm := _grass(6 + 4 * 80, 3 * 112 + 6)
-	var r2 := 0
-	for k: String in ["smithy", "powder_mill", "arsenal"]:
+	var kinds3: Array[String] = ["smithy", "powder_mill", "arsenal"]
+	var tot := 6
+	for k: String in kinds3:
+		tot += (_set.images["building/" + k] as Image).get_height() + 10
+	var sm := _grass(6 + 4 * 112, tot)
+	var y0 := 6
+	for k: String in kinds3:
 		var bim: Image = _set.images["building/" + k]
 		var o: Vector2i = _set.origins["building/" + k]
 		for c in 4:
 			var flag: Image = IA.standard() if c == 0 else IA.family_banner(PRIV[c - 1][0], PRIV[c - 1][1])
 			var cell := _grass(bim.get_width() + 6, bim.get_height() + 4)
 			_place(cell, k, Vector2i(3 + o.x, cell.get_height() - 2), flag)
-			var sub := cell.get_region(Rect2i(0, 0, mini(cell.get_width(), 78), mini(cell.get_height(), 110)))
-			_blend(sm, sub, Vector2i(6 + c * 80, 6 + r2 * 112))
-		r2 += 1
+			_blend(sm, cell, Vector2i(6 + c * 112, y0))
+		y0 += bim.get_height() + 10
 	var z := Px.scaled(sm, 3)
 	_save(z, "pubpriv_x3")
 	_save(_grey(z), "pubpriv_x3_grey")

@@ -1679,7 +1679,7 @@ static func _engine_works(seed: int) -> Image:
 	var im := B._canvas(3, 3, B.R3)          # 104 x 141, footprint rows 44..139, origin (52, 139)
 	var o := B._origin(3, 3, B.R3)
 	_pole(im, o, "engine_works", 60)         # pole top (12, 18)
-	_stack(im, 85, 16, 10, 90, seed + 301)   # cap y 12
+	_stack(im, 63, 16, 10, 70, seed + 301)   # cap y 12; base hidden behind the sawtooth roof, the yard stays clear for the hoist
 	_sawtooth(im, 4, 3, 24, 94, 16, 32, r)
 	var wall := B._lay(im)
 	B._masonry(wall, 6, 104, 70, 29, r, 4, P.ROOF)
