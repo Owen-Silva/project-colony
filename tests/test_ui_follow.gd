@@ -8,6 +8,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 const OptionsPanel = preload("res://ui/options_panel.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 var TMP := "user://test_tmp/%d/" % OS.get_process_id()
 var ROOT := TMP + "worlds_test_ui_follow/"
@@ -179,3 +180,24 @@ func test_storage_full_names_food_room(t) -> void:
 	t.check(SH.goods_room(c) == 87 and SH.food_kept(c) == 70, "with food stored: %d, %d" % [SH.goods_room(c), SH.food_kept(c)])
 	c.stock = 740
 	t.check(not SH.storage_full_text(c).contains("kept for food"), "truly full: the plain banner")
+
+## Item 8: a card that moves up or left keeps its one-row size (the size was read after offset_left / _top moved,
+## so it stretched to its old bottom-right corner: 182 px tall at 1280 once the STORAGE FULL banner went away).
+func scene_test_command_card_keeps_its_size_when_moved(t) -> void:
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "uifollow_saves8/"
+	m.worlds_dir = t.tmp_dir + "uifollow_worlds8/"
+	t.root.add_child(m)
+	var cm = m.command
+	cm.ui.visible = true
+	for compact in [false, true]:
+		cm._set_compact(compact)
+		var want: Vector2 = cm.card.get_combined_minimum_size()
+		cm._put_card(Vector2(300, 400))
+		cm._put_card(Vector2(100, 60))      # up and to the left of where it was
+		var got: Vector2 = cm.card.size
+		t.check(got.distance_to(want) < 0.5, "compact %s: one row after moving up-left (%s vs %s)" % [compact, got, want])
+		t.check(cm.card.get_global_rect().position.distance_to(Vector2(100, 60)) < 0.5, "compact %s: at the new spot" % compact)
+		t.check(got.y <= 40.0 * GameTheme.ui_scale, "compact %s: a short row (%.0f px at scale %d)" % [compact, got.y, GameTheme.ui_scale])
+	m.free()

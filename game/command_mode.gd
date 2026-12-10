@@ -813,14 +813,18 @@ func _set_compact(on: bool) -> void:
 			GameTheme.set_min(b, Vector2(PixelFont.text_width(b.text) + 26, 0))
 	card.reset_size()
 
+## Ui-follow item 8: the size is read BEFORE the offsets move. Setting offset_left / offset_top first resizes the
+## card (its old right / bottom edges stay put), so reading card.size after them stretched a card that moved up
+## or left to its old corner: 182 px tall at 1280 (it sat under the STORAGE FULL banner, then the banner went).
 func _put_card(at: Vector2) -> void:
+	var sz := card.get_combined_minimum_size()
 	var par := card.get_parent() as Control
 	var o := at - par.get_global_rect().position if par != null else at
 	card.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	card.offset_left = o.x
 	card.offset_top = o.y
-	card.offset_right = o.x + card.size.x
-	card.offset_bottom = o.y + card.size.y
+	card.offset_right = o.x + sz.x
+	card.offset_bottom = o.y + sz.y
 
 func _draw_frame() -> void:
 	var k := float(GameTheme.ui_scale)
