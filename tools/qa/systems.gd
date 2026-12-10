@@ -516,7 +516,8 @@ func _find_target(s, kinds: Array) -> Variant:
 					continue
 				for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 					var q: Vector2i = p + o
-					if s.hero_free(posmod(q.x, Defs.WORLD_W), q.y):
+					# hero_free takes sub-tile units (sim.gd hero_free divides by SUB), not tiles
+					if s.hero_free(posmod(q.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
 						return [p, Vector2i(posmod(q.x, Defs.WORLD_W), q.y)]
 	return null
 
