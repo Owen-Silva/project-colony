@@ -21,7 +21,17 @@ const CLEAR := Color(0, 0, 0, 0)
 const KEY := [Color(1, 0, 200.25 / 255.0), Color(1, 0, 210.25 / 255.0), Color(1, 0, 220.25 / 255.0),
 	Color(1, 0, 230.25 / 255.0)]
 
-const KINDS := ["militia", "swordsman", "archer", "bandit_thug"]
+const KINDS := ["militia", "swordsman", "archer", "bandit_thug", "guard", "rifleman", "medic", "bandit_archer",
+	"bandit_sapper", "bandit_boss"]
+## Two-handed weapons (musket, great axe): the far hand rides the weapon, GRIP px up from the near hand.
+const TWO_HAND := {"rifleman": 7.0, "bandit_boss": 5.0}
+## Heads are drawn on a 20x20 layer, then padded onto a HEAD_W x HEAD_H canvas (20x20 at HEAD_P) so tall
+## or wide headgear (the guard's crest, the boss's horns) has room.
+const HEAD_W := 26
+const HEAD_H := 25
+const HEAD_P := Vector2i(3, 5)
+## Below the ground line nothing is drawn (feet on row 41; rows 45+ stay empty).
+const FLOOR_Y := 45
 const ANIMS := ["idle", "walk", "attack", "down"]
 
 # 4-frame walk: contact / passing / contact / passing. Near leg, far leg [dx, lift], body bob, head (lags a
@@ -34,6 +44,8 @@ const WALK_SW := [-1, 0, 1, 0]
 
 ## {anim: Array[Image]} for one kind: idle 2, walk 4, attack 3, down 1.
 static func frames(kind: String) -> Dictionary:
+	if not kind in KINDS:
+		return {}
 	var heads := {"open": _head(kind, false), "blink": _head(kind, true)}
 	var base: Dictionary = _base_pose(kind)
 	var out := {}
@@ -42,6 +54,7 @@ static func frames(kind: String) -> Dictionary:
 		var q := base.duplicate()
 		q["by"] = i
 		q["hb"] = i
+		q["fi"] = i
 		idle.append(_frame(kind, heads, q))
 	out["idle"] = idle
 	var walk: Array[Image] = []
@@ -51,12 +64,16 @@ static func frames(kind: String) -> Dictionary:
 		q["fl"] = WALK_FL[i]; q["bl"] = WALK_BL[i]; q["by"] = WALK_BY[i]; q["hb"] = WALK_HB[i]
 		q["fh"] = (base["fh"] as Vector2) + Vector2(sw, 0)
 		q["bh"] = (base["bh"] as Vector2) - Vector2(sw, 0)
+		q["fi"] = i
 		walk.append(_frame(kind, heads, q))
 	out["walk"] = walk
 	var atk: Array[Image] = []
+	var ai := 0
 	for q: Dictionary in _attack_poses(kind):
 		var full := base.duplicate()
 		full.merge(q, true)
+		full["fi"] = ai
+		ai += 1
 		atk.append(_frame(kind, heads, full))
 	out["attack"] = atk
 	var dn: Array[Image] = [_down(kind, heads["blink"])]
@@ -73,6 +90,18 @@ static func _base_pose(kind: String) -> Dictionary:
 			return {"fh": Vector2(6, 0), "bh": Vector2(-8, 0), "fa": -118.0}
 		"archer":    # bow held out in front, string at rest
 			return {"fh": Vector2(9, -2), "bh": Vector2(-6, 2), "draw": 0}
+		"guard":     # tower shield planted in front, mace cocked upright behind; taller, wider, heavier
+			return {"fh": Vector2(5, 0), "bh": Vector2(-8, -1), "fa": -100.0, "tall": 1}
+		"rifleman":  # musket held across the body (port arms), bayonet up past the hat
+			return {"fh": Vector2(4, 2), "ta": -60.0}
+		"medic":     # staff upright in the far hand behind, near hand open in front
+			return {"fh": Vector2(7, 0), "bh": Vector2(-9, -1)}
+		"bandit_archer": # crude short bow canted forward, hunched
+			return {"fh": Vector2(9, -1), "bh": Vector2(-6, 2), "draw": 0, "hunch": 1}
+		"bandit_sapper": # pick held forward at chest height, powder keg on the back, hunched
+			return {"fh": Vector2(6, 1), "bh": Vector2(-6, 2), "ta": -35.0, "hunch": 1}
+		"bandit_boss":   # great axe up in both hands, blade by the face; 2 px taller and wider than the thug
+			return {"fh": Vector2(5, 3), "ta": -62.0, "tall": 2}
 		_:           # bandit: club brandished forward-up, hunched forward
 			return {"fh": Vector2(6, 1), "bh": Vector2(-7, 2), "ta": -48.0, "lean": 1, "hunch": 1}
 
@@ -98,6 +127,48 @@ static func _attack_poses(kind: String) -> Array:
 				{"fh": Vector2(9, -3), "bh": Vector2(4, -3), "draw": 1},
 				{"fh": Vector2(10, -3), "bh": Vector2(-3, -5), "draw": 2, "lean": -1},
 				{"fh": Vector2(10, -3), "bh": Vector2(-7, -3), "draw": 3},
+			]
+		"guard":     # mace up overhead -> swing over the shield (smear) -> strike (squash, burst)
+			return [
+				{"bh": Vector2(-5, -11), "fa": -150.0, "lean": -1, "by": -1, "hb": -1},
+				{"bh": Vector2(6, -9), "fa": -40.0, "lean": 1, "fl": [1, 0], "bl": [-2, 0],
+					"smear": [-160.0, -35.0, 18.0, 5.0], "sc": "far"},
+				{"bh": Vector2(8, -5), "fa": 8.0, "lean": 2, "by": 1, "hb": 1, "sq": 1, "fl": [1, 0], "bl": [-2, 0],
+					"hit": true, "smear": [-80.0, 6.0, 16.0, 3.0], "sc": "far"},
+			]
+		"rifleman":  # shoulder + aim -> FIRE (recoil, muzzle flash) -> smoke
+			return [
+				{"fh": Vector2(5, -5), "ta": -4.0, "lean": -1},
+				{"fh": Vector2(4, -5), "ta": -9.0, "lean": -2, "flash": true, "fl": [-1, 0]},
+				{"fh": Vector2(5, -5), "ta": -4.0, "lean": -1, "smoke": true},
+			]
+		"medic":     # hand up (glow) -> reach out with a bandage (sparkles) -> sparkles drift up
+			return [
+				{"fh": Vector2(8, -5), "spark": 1},
+				{"fh": Vector2(11, -1), "lean": 1, "spark": 2, "bandage": true, "fl": [1, 0]},
+				{"fh": Vector2(8, 1), "spark": 3},
+			]
+		"bandit_archer": # nock -> full draw -> release
+			return [
+				{"fh": Vector2(9, -2), "bh": Vector2(4, -2), "draw": 1},
+				{"fh": Vector2(10, -2), "bh": Vector2(-3, -4), "draw": 2, "lean": -1},
+				{"fh": Vector2(10, -2), "bh": Vector2(-7, -2), "draw": 3},
+			]
+		"bandit_sapper": # pick up overhead -> swing (smear) -> point bites the ground (burst)
+			return [
+				{"fh": Vector2(0, -11), "ta": -115.0, "back": true, "lean": -1, "by": -1, "hb": -1, "bh": Vector2(-5, -1)},
+				{"fh": Vector2(7, -5), "ta": -20.0, "lean": 2, "smear": [-150.0, -22.0, 19.0, 5.0], "sc": "near",
+					"fl": [1, 0], "bl": [-2, 0]},
+				{"fh": Vector2(8, 2), "ta": 30.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
+					"fl": [1, 0], "bl": [-2, 0]},
+			]
+		"bandit_boss":   # axe heaved overhead -> cleave (big smear) -> blade bites the ground (burst, squash)
+			return [
+				{"fh": Vector2(-1, -12), "ta": -125.0, "back": true, "lean": -1, "by": -1, "hb": -1},
+				{"fh": Vector2(6, -6), "ta": -25.0, "lean": 2, "smear": [-155.0, -25.0, 21.0, 6.0], "sc": "near",
+					"fl": [1, 0], "bl": [-2, 0]},
+				{"fh": Vector2(7, 0), "ta": 45.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true,
+					"fl": [1, 0], "bl": [-2, 0]},
 			]
 		_:           # bandit: club up overhead -> smash (smear) -> impact on the ground (burst, squash)
 			return [
