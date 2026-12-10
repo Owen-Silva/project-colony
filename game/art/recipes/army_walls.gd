@@ -137,18 +137,20 @@ class _B extends RefCounted:
 						setp(uu, vv, mini(hh, h - dep), STONE)
 			_heap(c, hw, ew, k)
 
-	## A small rubble heap (3 rows, 3/2/1 high) against the wall foot: south of the face at v = hw for an E-W
-	## run, west (k 0) or east (k 1) of the side for an N-S run. Every point touches the wall or the heap.
+	## A rubble heap against the wall foot: four fallen blocks (a 3x2 block 3 high on the wall, a 3x1 block 2 high,
+	## a 2x2 slab and a pebble out front), mirrored for k 1. South of the face at v = hw for an E-W run, west (k 0)
+	## or east (k 1) of the side for an N-S run. Each block stands on the ground, so it reads grounded.
+	const _HEAP := [[-3, -1, 0, 1, 3], [1, 3, 0, 0, 2], [0, 1, 1, 2, 1], [3, 3, 2, 2, 1]]
+
 	func _heap(c: int, hw: int, ew: bool, k: int) -> void:
-		for r in 3:
-			for d in range(-3 + r, 4 - r):
-				var hh := 3 - r - absi(d) / 2
-				if hh < 1:
-					continue
-				var uu := c + d if ew else (-hw - 1 - r if k == 0 else hw + r)
-				var vv := hw + r if ew else c + d
-				if hat(uu, vv) < 0 and absi(vv) <= 15 and absi(uu) <= 15:
-					setp(uu, vv, hh, RUBBLE)
+		for b in _HEAP:
+			for dd in range(b[0], b[1] + 1):
+				var d: int = dd if k == 0 else -dd
+				for r in range(b[2], b[3] + 1):
+					var uu: int = c + d if ew else (-hw - 1 - r if k == 0 else hw + r)
+					var vv: int = hw + r if ew else c + d
+					if hat(uu, vv) < 0 and absi(vv) <= 15 and absi(uu) <= 15:
+						setp(uu, vv, b[4], RUBBLE)
 
 	func palisade(mask: int, st: int) -> void:
 		stage = st
@@ -347,8 +349,8 @@ class _B extends RefCounted:
 			return P.WOOD[0] if h == 0 else P.WOOD[1]
 		if m == RUBBLE:
 			if top:
-				if posmod(u + 2 * v, 4) == 0: return P.STONE[1]
-				return P.STONE[4] if hat(u, v - 1) < H or hat(u - 1, v) < H else P.STONE[3]
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.STONE[4]
+				return P.STONE[2] if hat(u + 1, v) < H else P.STONE[3]
 			return P.STONE[0] if h == 0 else P.STONE[1]
 		if m == STONE or m == MERLON or m == FLOOR:
 			if top:
