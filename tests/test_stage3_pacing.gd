@@ -51,6 +51,9 @@ const HOARD_LOGS := 150                 # past this the hero stops chopping by h
 
 ## Targets once Work orders is in: building name -> storage amount of its output.
 const TARGETS := {"mine_iron": 40, "mine_coal": 60, "smelter": 40}
+const UiApi = preload("res://sim/citizens/ui_api.gd")
+const CREW_EVERY := 900                 # citizens: at most one more works crew place a half game minute
+const CREW_SITE_HANDS := 2              # citizens: crew places kept for the public sites on top of the public jobs
 
 func _quick_only() -> bool:
 	return OS.get_environment("COLONY_S3PACE") != "1"
@@ -106,6 +109,8 @@ class S3Player extends TB.Player:
 	var stores := 0              # extra storages the stage 3 player built
 	var hand_parked := {}        # PLAN3 name -> true: workers taken off by hand (no targets yet)
 	var s3_events: Array = []
+	var crew_at := -CREW_EVERY   # citizens: tick of the last works crew order
+	var crew_raises := 0
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -201,6 +206,9 @@ class S3Player extends TB.Player:
 	func _think() -> void:
 		if hands_off:
 			return
+		if s.colony.cit != null:
+			_cit_store()
+			_cit_crew()
 		if first.has("cloth"):
 			# From here the stage 3 player staffs: Player only re-staffs a parked quarry / sawmill when stone or
 			# planks run low (PARK); buildings it hasn't staffed yet wait for _lend's rules.
@@ -216,6 +224,56 @@ class S3Player extends TB.Player:
 			_staff3()
 			_rules3()
 
+	## Lane cit-progress, citizens worlds: another storage as soon as free room runs low, whatever else is open
+	## (families stop gathering by hand when storage is full: host_colony _commons_task), one storage site at a time.
+	func _cit_store() -> void:
+		var c = s.colony
+		if c.room_for(R.LOGS) >= STORE_SLACK:
+			return
+		var cost: Array = Defs.bdef("storage").cost
+		for r in Defs.RES_COUNT:
+			if _have(r) < int(cost[r]):
+				return
+		for b in c.buildings:
+			if not b.done and b.kind == "storage" and _mine(b):
+				return
+		var sp := _spot3("storage", c.home)
+		if sp.x >= 0:
+			stores += 1
+			s.enqueue(Commands.place(s.tick, "storage", sp.x, sp.y))
+
+	## Lane cit-progress, citizens worlds: keep a works crew big enough for the public side (Government screen, Works
+	## crew). Every place filled, and fewer places than the public buildings' jobs plus a couple of hands for the
+	## public sites: one more place, while a day of crew pay is in the public food. Capped at a third of the people
+	## (the families need hands too).
+	func _cit_crew() -> void:
+		var c = s.colony
+		if s.tick - crew_at < CREW_EVERY:
+			return
+		var cr: Dictionary = UiApi.crew(s)
+		if cr.is_empty():
+			return
+		var slots := int(cr.slots)
+		var pay := int(cr.pay)
+		if int(cr.hired) < slots or slots >= mini(int(cr.max), maxi(3, c.population() / 3)):
+			return
+		var need := 0
+		var site := false
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0:
+				continue
+			if not b.done:
+				site = site or b.kind != "crate"
+			else:
+				need += int(Defs.bdef(b.kind).get("cap", 0))
+		if site:
+			need += CREW_SITE_HANDS
+		if slots >= need or _have(R.FOOD) < (slots + 1) * pay:
+			return
+		crew_at = s.tick
+		crew_raises += 1
+		s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": slots + 1, "pay": pay})
+
 	## A placement the sim refused (the id never appeared): try again next think.
 	func _forget_refused() -> void:
 		for name in ids3.keys():
@@ -226,9 +284,9 @@ class S3Player extends TB.Player:
 	func _place3() -> bool:
 		var c = s.colony
 		for b in c.buildings:
-			if not b.done:
+			if not b.done and _mine(b):
 				return false
-		if c.capacity() - c.stock_total() < STORE_SLACK and int(c.stock[R.LOGS]) >= int(Defs.bdef("storage").cost[R.LOGS]):
+		if c.capacity() - c.stock_total() < STORE_SLACK and _have(R.LOGS) >= int(Defs.bdef("storage").cost[R.LOGS]):
 			var sp := _spot3("storage", c.home)
 			if sp.x >= 0:
 				stores += 1
@@ -244,7 +302,7 @@ class S3Player extends TB.Player:
 				return false
 			var cost: Array = Defs.bdef(kind).cost
 			for r in Defs.RES_COUNT:
-				if int(c.stock[r]) - owed[r] < int(cost[r]):
+				if _have(r) - owed[r] < int(cost[r]):
 					return false
 			var p := _where(name, kind)
 			if p.x < 0:
