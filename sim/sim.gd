@@ -106,7 +106,7 @@ var creatures                             # sim/creatures.gd
 var army                                  # stage 5: sim/army/army.gd (unit rows, squads); empty = ~0 cost
 var raids                                 # army wave 1: sim/army/raids.gd; no camps or raids = unsaved, unhashed
 var relations                             # army wave 1: sim/army/relations.gd; unhashed until relations.hashed()
-var _rel_key := 0                         # relations.gd H3: matrix_key the army's tables were built for (derived)
+var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
@@ -414,7 +414,7 @@ func _reset_survival() -> void:
 	raids.site_ok = _raid_site_ok(world)
 	relations = Relations.new()   # relations.gd H1: PvP on by default (the lobby's setting arrives as a host "pvp" command)
 	relations.setup(difficulty, true)
-	_rel_key = 0   # (the fresh army has the default tables)
+	_rel_key = -1   # (the fresh army has the default tables; the first sync also sets every walls.shield_mask)
 	_walls_on = false
 	events.clear()
 	event_to.clear()
@@ -810,8 +810,8 @@ func _step_multi() -> void:
 	else: _flush_hero()
 	creatures.step(self)
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and relations.active():
-		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies only
+	if relations != null and (relations.active() or _rel_key > 0):
+		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	army.tick(self)     # stage 5: returns at once with no unit rows
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
@@ -2061,8 +2061,9 @@ static func _walls_used(w) -> bool:
 
 ## relations.gd H3 + H6 walls (wire-b): when relations.matrix_key(tick) changes, rebuild the army's hostility tables
 ## (HOS = relations.hostile, HOSM = relations.may_target), hand them to the turrets and set every colony's
-## walls.shield_mask. Called before army.tick and after a load, only while relations.active() (2+ colonies). The
-## tables are a pure function of the key, so a loaded world (key 0, default tables) rebuilds the same ones.
+## walls.shield_mask. Called before army.tick and after a load, only while relations.active() (2+ colonies) or
+## war tables are still up. The tables are a pure function of the key, so a loaded world (key -1, default
+## tables) rebuilds the same ones on its first sync.
 func _rel_sync() -> void:
 	var k: int = relations.matrix_key(tick)
 	if k == _rel_key:

@@ -85,11 +85,11 @@ func test_mpa_factions(t) -> void:
 		for q in Player.MAX:
 			var g := Player.faction_of(q)
 			t.check(not AD.hostile(f, g), "players %d and %d hostile" % [pid, q])
-			t.check(Army.HOS[f * AD.FACTION_MAX + g] == 0, "combat HOS: players %d and %d hostile" % [pid, q])
-			t.check((Army.HOSM[f] & (1 << g)) == 0, "combat HOSM: player %d scans player %d" % [pid, q])
+			t.check(Army.HOS0[f * AD.FACTION_MAX + g] == 0, "combat HOS: players %d and %d hostile" % [pid, q])
+			t.check((Army.HOSM0[f] & (1 << g)) == 0, "combat HOSM: player %d scans player %d" % [pid, q])
 		for o in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 9]:
 			t.check(AD.hostile(f, o) and AD.hostile(o, f), "player %d vs faction %d not hostile" % [pid, o])
-			t.check(Army.HOS[f * AD.FACTION_MAX + o] == 1 and Army.HOS[o * AD.FACTION_MAX + f] == 1, "HOS: player %d vs %d" % [pid, o])
+			t.check(Army.HOS0[f * AD.FACTION_MAX + o] == 1 and Army.HOS0[o * AD.FACTION_MAX + f] == 1, "HOS: player %d vs %d" % [pid, o])
 	for f in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, 15, 21, 22, 23]:
 		t.check(not AD.is_player(f) and AD.faction_pid(f) == -1, "faction %d counted as a player" % f)
 	t.check(AD.hostile(AD.Faction.BANDIT, AD.Faction.BEAST) and not AD.hostile(AD.Faction.BANDIT, AD.Faction.BANDIT),
