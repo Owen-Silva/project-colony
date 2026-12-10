@@ -1,9 +1,9 @@
 extends RefCounted
-## Lane prewarm (2026-12-10): game/prewarm.gd (the Build screen and the map drawn at 1% for 2 frames after a world
+## Lane prewarm (2026-12-10) + prewarm2: game/prewarm.gd (under a cover: real Build mode, the world at Build's zoom and the map, drawn after a world
 ## loads, then put back), the badge's zoom over the map, the UI sounds for refused actions and Q, and the server this
 ## game started being stopped after Save & Quit to Title (window closed from the title, or another world started).
 ## Not testable headless: the shader compile itself (nothing is drawn on the headless display; tools/perf/
-## cloud_spike.sh measures it on llvmpipe), the frame count (Engine.get_frames_drawn does not move here: finish() is
+## cloud_spike.sh measures it on llvmpipe), the frame count (Engine.get_frames_drawn does not move here: step() is
 ## called by hand), the real window close notification and a real second process.
 
 const Prewarm = preload("res://game/prewarm.gd")
@@ -49,6 +49,7 @@ func scene_test_prewarm_shows_both_screens_then_restores(t) -> void:
 	var m = _main(t, "show")
 	var bm = m.build_mode
 	var root: Control = bm.ui.get_child(0)
+	var z0: float = m.zoom
 	t.check(not bm.ui.visible and not m.map_view.visible, "before: no Build screen, no map")
 	Prewarm.done = false
 	t.check(not Prewarm.wanted(), "never on the headless display unless forced")
@@ -57,42 +58,93 @@ func scene_test_prewarm_shows_both_screens_then_restores(t) -> void:
 	if p == null:
 		m.queue_free()
 		return
-	t.check(bm.ui.visible and is_equal_approx(root.modulate.a, Prewarm.ALPHA), "Build screen drawn at 1%% (a %.3f)" % root.modulate.a)
-	t.check(not bm.is_active(), "Build mode is not entered (view only)")
-	t.check(m.map_view.visible and is_equal_approx(m.map_view.modulate.a, Prewarm.ALPHA), "map drawn at 1%")
-	t.check(m.map_view.sim == m.sim, "the map shows this world")
-	m._process(0.016)
-	t.check(m.world_root.visible, "the world keeps drawing under the 1% map")
-	t.check(is_equal_approx(m.badge_zoom(), float(m.zoom)), "the badge keeps the world zoom under the 1% map")
+	t.check(p.cover != null and p.cover.layer == Prewarm.COVER_LAYER and p.cover.get_child_count() == 1, "a full-screen cover over everything")
+	t.check(p.cover.layer > m.title.layer and p.cover.layer > bm.ui.layer and p.cover.layer > m.map_layer.layer, "the cover is above the title, Build and the map")
+	t.check((p.cover.get_child(0) as Control).mouse_filter == Control.MOUSE_FILTER_STOP, "the cover eats clicks")
+	t.check(bm.is_active() and p._own_build and bm.ui.visible and is_equal_approx(root.modulate.a, 1.0), "stage 0: real Build mode (screen + world preview) at full alpha under the cover")
+	t.check(not bm.is_processing_input(), "stage 0: Build's input is off under the cover")
+	t.check(bm._z_t >= 1.0 and is_equal_approx(m.zoom, z0) and not m.map_view.visible, "stage 0: its enter glide held: the hero zoom, no map")
 	t.check(not Prewarm.wanted(), "once per process")
-	p.finish()
-	t.check(not bm.ui.visible and is_equal_approx(root.modulate.a, 1.0), "Build screen put back (hidden, full alpha)")
+	bm.camera_px(m.render_px, 0.5)   # (a long first frame: the held glide must not move the zoom)
+	t.check(is_equal_approx(m.zoom, z0), "the held glide stays put (%s)" % m.zoom)
+	p.step()
+	t.check(p.stage == 1 and is_equal_approx(m.zoom, Prewarm.FAR_ZOOM) and bm.is_active(), "stage 1: Build at %sx (its enter zoom)" % Prewarm.FAR_ZOOM)
+	t.check(m.world_root.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "stage 1: mipmapped")
+	t.check(bm.ui.visible, "stage 1: Build screen still up")
+	p.step()
+	t.check(p.stage == 2 and not bm.is_active() and not p._own_build and is_equal_approx(m.zoom, z0), "stage 2: Build left, the zoom is back (%s)" % m.zoom)
+	t.check(not bm.ui.visible and is_equal_approx(root.modulate.a, 1.0), "stage 2: Build screen hidden (full alpha)")
+	t.check(not bm.steering(), "stage 2: no glide home left running")
+	t.check(m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0) and m.map_view.sim == m.sim, "stage 2: this world's map at full alpha")
+	t.check(not m.world_root.visible, "stage 2: the world hidden under the map, as a real open")
+	m._process(0.016)
+	t.check(not m.world_root.visible and not m._world_under_map, "main keeps the world hidden under the map")
+	var n := 0
+	while p.stage != Prewarm.DONE_STAGE and n < Prewarm.MAP_MAX + 2:
+		p.step()
+		n += 1
+	t.check(p.stage == Prewarm.DONE_STAGE and n >= Prewarm.MAP_MIN and n <= Prewarm.MAP_MAX, "done after %d map frames" % n)
 	t.check(not m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0), "map put back (closed, full alpha)")
 	t.check(m.world_root.visible and not m._world_under_map, "world shown, no slide state left")
+	t.check(p.cover == null and is_equal_approx(m.zoom, z0), "cover gone, hero view as before")
 	p.queue_free()
 	Prewarm.done = false
 	m.queue_free()
 
 func scene_test_prewarm_player_open_wins(t) -> void:
 	var m = _main(t, "player")
+	var z0: float = m.zoom
 	var p = _start(m)
 	if p == null:
 		t.check(false, "no Prewarm node")
 		m.queue_free()
 		return
 	m.open_map()   # the player's M inside the prewarm frames
-	t.check(m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0), "the player's map is at full alpha")
-	p.finish()
-	t.check(m.map_view.visible, "the restore leaves the player's map open")
+	p.step()
+	t.check(is_equal_approx(m.zoom, z0), "the camera stays put while the player's map is up")
+	p.step()
+	p.step()
+	t.check(m.map_view.visible, "the player's map stays open")
+	p.step()
+	t.check(p.stage == Prewarm.DONE_STAGE and m.map_view.visible, "done: the restore leaves the player's map open")
 	m.close_map()
-	# freed early (a quit inside the frames): _exit_tree restores
+	# the player presses B on one of the frames: this node's Build mode goes (with its glide home), nothing re-enters it
+	var pb = _start(m)
+	if pb != null:
+		t.check(m.build_mode.is_active() and pb._own_build, "the warm-up's Build mode is on")
+		pb.step()   # Build at FAR_ZOOM
+		m.build_mode.leave()   # the player's B / Esc: a glide home
+		pb.step()
+		t.check(not m.build_mode.is_active(), "the player's leave stands")
+		pb.finish()
+		for i in 5:
+			m.build_mode.camera_px(m.render_px, 1.0)   # the glide ends
+		t.check(is_equal_approx(m.zoom, z0), "the glide home lands on the player's zoom (%s)" % m.zoom)
+		t.check(not m.map_view.visible and m.world_root.visible, "the warm-up's map closed")
+		pb.queue_free()
+	# the player enters Build on the map frames: their Build closes the warm-up's map; screen and camera stay
+	var p1 = _start(m)
+	if p1 != null:
+		p1.step()
+		p1.step()   # Build left, the map up
+		m.build_mode.enter()
+		var active: bool = m.build_mode.is_active()
+		p1.finish()
+		t.check(active and m.build_mode.is_active() and m.build_mode.ui.visible, "the player's Build screen stays up")
+		t.check(not m.map_view.visible, "their Build closed the warm-up's map")
+		m.build_mode.leave(true)
+		t.check(is_equal_approx(m.zoom, z0), "leaving Build goes back to the player's zoom, not the warm-up's (%s)" % m.zoom)
+		p1.queue_free()
+	# freed early (a quit inside the frames, Build still on at FAR_ZOOM): _exit_tree restores
 	var p2 = _start(m)
 	if p2 != null:
 		var root: Control = m.build_mode.ui.get_child(0)
+		p2.step()
 		m.remove_child(p2)
 		p2.free()
-		t.check(not m.build_mode.ui.visible and is_equal_approx(root.modulate.a, 1.0), "freed early: Build screen put back")
-		t.check(not m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0), "freed early: map put back")
+		t.check(not m.build_mode.is_active() and not m.build_mode.ui.visible and is_equal_approx(root.modulate.a, 1.0), "freed early: Build mode left, screen hidden")
+		t.check(not m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0), "freed early: no map")
+		t.check(is_equal_approx(m.zoom, z0), "freed early: zoom put back (%s)" % m.zoom)
 	Prewarm.done = false
 	m.queue_free()
 
@@ -108,6 +160,62 @@ func scene_test_prewarm_badge_zoom_over_map(t) -> void:
 	t.check(is_equal_approx(m.badge_zoom(), m.map_view.ppt) and m.badge_zoom() < mz, "map zoomed out: the badge follows")
 	m.close_map()
 	t.check(is_equal_approx(m.badge_zoom(), float(m.zoom)), "map closed: the world zoom again")
+	m.queue_free()
+
+static func _key(k: Key, down: bool) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = k
+	e.keycode = k
+	e.pressed = down
+	return e
+
+static func _tap(t, k: Key) -> void:
+	t.root.push_input(_key(k, true))
+	t.root.push_input(_key(k, false))
+
+## Lane prewarm3: under the cover the player's menu, mode and camera keys do nothing unseen, so finish() leaves
+## nothing half-open; once the cover is gone the same keys work again. The quiet label shows after LABEL_MS.
+func scene_test_prewarm_swallows_keys_under_cover(t) -> void:
+	var m = _main(t, "keys")
+	var z0: float = m.zoom
+	var p = _start(m)
+	if p == null:
+		t.check(false, "no Prewarm node")
+		m.queue_free()
+		return
+	t.check(p.label == null, "no label on a fresh cover")
+	_tap(t, KEY_B)
+	_tap(t, KEY_V)
+	t.check(m.build_mode.is_active() and p._own_build and not m.command.is_active(), "stage 0: B / V under the cover change nothing")
+	p._t0 -= Prewarm.LABEL_MS + 50    # the cover has been up longer than LABEL_MS
+	p._process(0.016)
+	t.check(p.label != null and p.cover != null and p.label.get_parent() == p.cover, "the label shows once the cover is LABEL_MS old")
+	if p.label != null:
+		t.check(p.label.text == Prewarm.LABEL_TEXT and p.label.mouse_filter == Control.MOUSE_FILTER_IGNORE, "'%s', clicks go to the still" % p.label.text)
+	while p.stage < 2:
+		p.step()
+	t.check(p._map and m.map_view.visible, "the warm-up's map is up")
+	var slot0: int = m.menus.open_slot()
+	var ppt0: float = m.map_view.ppt
+	for k in [KEY_M, KEY_ESCAPE, KEY_TAB, KEY_1, KEY_2, KEY_5, KEY_V, KEY_G, KEY_R, KEY_P, KEY_E, KEY_T, KEY_F1, KEY_F5, KEY_EQUAL]:
+		_tap(t, k)
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = Vector2(200, 200)
+	t.root.push_input(wheel)
+	t.check(m.map_view.visible and m.menus.open_slot() == slot0, "the map stays the warm-up's own (slot %d -> %d)" % [slot0, m.menus.open_slot()])
+	t.check(not m.build_mode.is_active() and not m.command.is_active() and not m.console.is_open() and not m.hud.menu_open(), "no Build, command mode, console or pause menu opened")
+	t.check(not m.hud_hidden and is_equal_approx(m.map_view.ppt, ppt0), "no HUD toggle, no map zoom")
+	p.finish()
+	t.check(p.cover == null and p.label == null, "finish: cover and label gone")
+	t.check(not m.map_view.visible and m.menus.open_slot() == -1 and not m.build_mode.is_active() and m.world_root.visible, "finish: nothing left half-open")
+	t.check(is_equal_approx(m.zoom, z0) and not m.command.is_active(), "finish: the hero view as before (%s)" % m.zoom)
+	_tap(t, KEY_M)
+	t.check(m.map_view.visible, "after the cover: M opens the map again")
+	m.close_map()
+	p.queue_free()
+	Prewarm.done = false
 	m.queue_free()
 
 func scene_test_prewarm_ui_sounds(t) -> void:

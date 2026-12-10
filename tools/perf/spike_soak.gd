@@ -34,6 +34,26 @@ var _tour_win := {}           # current tour step window: step, step_ms, worst f
 var _last_day := -1
 var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
 const LOAD_N := 8
+var _cover_ms := 0.0         # lane prewarm2: wall ms of the frames drawn while the prewarm cover was up (the real load)
+var _cover_n := 0
+var _cover_done := false
+# lane prewarm3 (steady-state A/B): plain frames (no tour step window, no cover, not the first STEADY_SKIP world frames)
+# before the first daily tour ("pre": after the load) and after it ("post": after the first Build / map opens).
+# "STEADY <world> seg=pre|post n= med= p95= draw_med= draw_p95=" at the end.
+const STEADY_SKIP := 30
+var _in_tour := false
+var _tours_done := 0
+var _steady := {"pre": [], "post": [], "pre_draw": [], "post_draw": []}
+# lane prewarm bisect (SPIKE_PROBE=1): after load, before the day-1 tour, one cold first-use at a time, each its own
+# window ("PROBE <world> <name> worst=..."): the world zoomed out (what Build's enter tween shows), the Build dock at
+# full alpha (vs the prewarm's 1%), a real Build enter/leave, a real map open/close. Off by default (it warms the tour).
+const PROBES := [[24, "zoom_mid"], [30, "zoom_out"], [40, "zoom_back"], [50, "build_ui_full"], [56, "build_ui_hide"],
+	[62, "build_enter"], [80, "build_leave"], [95, "map_open"], [110, "map_close"], [125, ""]]
+var _probe_on := false
+var _pf := 0                  # frames recorded so far (world up)
+var _pi := 0                  # next PROBES entry
+var _pw := {}                 # open probe window: name, worst frame
+var _z0 := 1.0
 
 class Marker extends Node:
 	var cb: Callable
@@ -41,6 +61,7 @@ class Marker extends Node:
 		cb.call()
 
 func _initialize() -> void:
+	_probe_on = OS.get_environment("SPIKE_PROBE") == "1"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--spike="):
 			spike_ms = float(a.substr(8))
@@ -130,8 +151,61 @@ func _on_frame_start() -> void:
 	_own = 0
 	_tour = []
 	_frame_no += 1
+	if _probe_on and playing:
+		_probe_tick()
+
+func _probe_tick() -> void:
+	if _pw.has("name") and String(_pw.name) == "zoom_out":
+		main._set_zoom(0.5)               # held (nothing else may move it back meanwhile)
+	if _pi >= PROBES.size() or _pf < int(PROBES[_pi][0]):
+		return
+	var what: String = PROBES[_pi][1]
+	_pi += 1
+	_close_probe()
+	var bm = main.build_mode
+	match what:
+		"zoom_mid":
+			_z0 = main.zoom
+			main._set_zoom(1.25)            # lane prewarm2: the 1..1.5x band (terrain straight to the screen, nearest)
+		"zoom_out":
+			main._set_zoom(0.5)
+		"zoom_back":
+			main._set_zoom(_z0)
+		"build_ui_full":
+			bm.ui.get_child(0).modulate.a = 1.0
+			bm.ui.visible = true
+			bm._layout()
+		"build_ui_hide":
+			bm.ui.visible = false
+		"build_enter", "build_leave":
+			main.press_menu(0)
+		"map_open", "map_close":
+			main.press_menu(2)
+	if what != "":
+		_pw = {"name": what, "zoom": main.zoom, "worst": {}}
+
+func _close_probe() -> void:
+	if _pw.is_empty():
+		return
+	var w: Dictionary = _pw.worst
+	if not w.is_empty():
+		print("PROBE %s %s worst=%.1f draw=%.1f flush=%.1f nodes=%.1f draws=%d d_nodes=%d d_chunks=%d zoom=%.2f frame=%d" % [
+			world, String(_pw.name), float(w.wall), float(w.draw), float(w.flush), float(w.nodes), int(w.draws),
+			int(w.d_nodes), int(w.d_chunks), float(_pw.zoom), int(w.frame)])
+	_pw = {}
 
 func _record(f: Dictionary) -> void:
+	_pf += 1
+	if not _pw.is_empty() and (_pw.worst.is_empty() or float(f.wall) > float(_pw.worst.wall)):
+		_pw.worst = f
+	if not _cover_done:
+		if main.get_node_or_null("Prewarm") != null:
+			_cover_ms += float(f.wall)
+			_cover_n += 1
+		elif _cover_n > 0 or _pf > 2:
+			_cover_done = true
+			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees)" % [world, _cover_n, _cover_ms])
+	_steady_add(f)
 	if _load.size() < LOAD_N:
 		_load.append(float(f.wall))
 		if _load.size() == LOAD_N:
@@ -154,6 +228,42 @@ func _record(f: Dictionary) -> void:
 		_tour_win = {"step": f.tour[0], "step_ms": f.tour[1], "day": d, "worst": f}
 	elif not _tour_win.is_empty() and float(f.wall) > float(_tour_win.worst.wall):
 		_tour_win.worst = f
+
+func _steady_add(f: Dictionary) -> void:
+	var tr: Array = f.tour
+	if not tr.is_empty():
+		_in_tour = int(tr[0]) < 20
+		if int(tr[0]) == 20:
+			_tours_done += 1
+		return                                   # the frame a step ran in: not plain
+	if _in_tour or _pf <= STEADY_SKIP or main.get_node_or_null("Prewarm") != null:
+		return
+	var seg := "pre" if _tours_done == 0 else "post"
+	(_steady[seg] as Array).append(float(f.wall))
+	(_steady[seg + "_draw"] as Array).append(maxf(0.0, float(f.draw)))
+
+static func _qpct(a: Array, q: float) -> float:
+	if a.is_empty():
+		return -1.0
+	var b := a.duplicate()
+	b.sort()
+	return float(b[clampi(int(round(q * (b.size() - 1))), 0, b.size() - 1)])
+
+func _print_steady() -> void:
+	for seg in ["pre", "post"]:
+		var a: Array = _steady[seg]
+		var d: Array = _steady[seg + "_draw"]
+		print("STEADY %s seg=%s n=%d med=%.1f p95=%.1f mean=%.1f draw_med=%.1f draw_p95=%.1f prewarm_env=%s" % [world, seg,
+			a.size(), _qpct(a, 0.5), _qpct(a, 0.95), _mean(a), _qpct(d, 0.5), _qpct(d, 0.95),
+			OS.get_environment("COLONY_PREWARM") + "/" + OS.get_environment("COLONY_PREWARM_PRESS")])
+
+static func _mean(a: Array) -> float:
+	if a.is_empty():
+		return -1.0
+	var t := 0.0
+	for v in a:
+		t += float(v)
+	return t / a.size()
 
 func _close_tour() -> void:
 	if _tour_win.is_empty():
@@ -180,6 +290,7 @@ func _push_top(arr: Array, f: Dictionary, n: int) -> void:
 
 func _finish() -> void:
 	_print_day()
+	_print_steady()
 	for f in _top:
 		print("SPIKE END %s %s" % [world, JSON.stringify(f)])
 	super._finish()
