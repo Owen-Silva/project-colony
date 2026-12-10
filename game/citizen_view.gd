@@ -53,6 +53,14 @@ const BUBBLE_S := 7.0
 const BUBBLE_RISE := 14.0        # art px a bubble rises over its life
 const GHOST_ALPHA := 0.42
 const TAG_WHY_MAX := 46          # chars of the reason on the tag (the tooltip has all of it)
+# QA 12-10 (tags piled up, ran off the right edge, covered the badge, hotbar and panels): tags are laid out in screen
+# space each time they redraw. Nearest the screen centre first; each sits centred over its site, else stacked or
+# nudged aside (a thin leader back to the site), never on the HUD or another tag. The first TAG_WORDS_MAX keep their
+# words; the rest (or any with no room for words) shrink to a crest chip "[crest] n"; no room at all = not drawn
+# this frame (hovering the site still reads the plan). Sites off screen or under the HUD carry no tag.
+const TAG_WORDS_MAX := 6
+const TAG_SHOWN_MAX := 16        # tags considered per layout (nearest the centre): bounds the per-redraw cost
+const TAG_EDGE := 4.0            # art px kept clear of the screen edge
 const TIP_MAX_W := 0.42          # tooltip text width cap, share of the viewport width
 const TIP_HEAD_MAX_W := 0.5      # ownership head row cap (chip + line), so the public line stays one line at 1280
 const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move."
@@ -70,7 +78,8 @@ var plans: Array = []   # ViewApi.plans() at the last sync (tests read it)
 var _plan_by_site := {} # site building id -> plan dict
 var _pet_by_hid := {}   # hid -> petition text
 var _tags: Array = []   # [{"site": bid, "crest": n, "l1": String, "l2": String}] drawn by _draw
-var _tag_sum := Vector3.INF   # anchors + zoom checksum of the last tag draw
+var _tag_sum: Array = [INF]   # anchors + zoom + camera + HUD keep-outs of the last tag draw
+var _keep_sig = null          # the HUD keep-outs at the last SYNC_HZ tick (panels opening re-lay the tags); null = not read yet
 var bubbles: Array = [] # [{"hid", "crest", "aid", "gave", "got", "t"}]
 var _mk_key := 0
 var _mk_seen := 0       # last market day whose bubbles were shown (or skipped as old)
@@ -178,6 +187,7 @@ func _process(delta: float) -> void:
 	if _acc >= 1.0 / SYNC_HZ:
 		_acc = 0.0
 		sync_now()
+		_keep_sig = _tag_keep_outs() if not _tags.is_empty() else null
 	if main.zoom != _mark_zoom:
 		_scale_marks()
 	overlay.tick()
@@ -221,7 +231,7 @@ func _clear_all() -> void:
 	bubbles.clear()
 	_on = false
 	_sim_id = 0
-	_tag_sum = Vector3.INF
+	_tag_sum = [INF]
 	_mark_zoom = -1.0
 	if overlay != null:
 		overlay.clear()
@@ -349,9 +359,11 @@ func _sync_plans(sim) -> void:
 		if why.length() > TAG_WHY_MAX:
 			why = why.substr(0, TAG_WHY_MAX - 3) + "..."
 		var verb := "plans" if p.state == "supplying" else "builds"
-		_tags.append({"site": int(p.site), "crest": int(p.crest),
-			"l1": "Family %d %s a %s" % [p.crest, verb, p.kind], "l2": why})
-	_tag_sum = Vector3.INF
+		var l1 := "Family %d %s a %s" % [p.crest, verb, p.kind]
+		var num := str(int(p.crest))
+		_tags.append({"site": int(p.site), "crest": int(p.crest), "l1": l1, "l2": why, "num": num,
+			"w1": PixelFont.text_width(l1), "w2": PixelFont.text_width(why), "wn": PixelFont.text_width(num)})
+	_tag_sum = [INF]
 
 # --- Buildings: banner, ghost, home scroll -------------------------------------------------------------------------
 
@@ -480,8 +492,13 @@ func _sync_market(sim) -> void:
 func _tag_t() -> float:
 	return float(GameTheme.ui_scale) / maxf(main.zoom, 0.01)
 
-## Checksum of what the tags depend on: zoom + every ghost's site sprite position.
-func _anchor_sum() -> Vector3:
+## What the tags depend on: zoom + every ghost's site sprite position, and (laid out on screen) the camera, the
+## window size and the HUD keep-outs (sampled at SYNC_HZ). Nothing changes = no redraw.
+func _anchor_sum() -> Array:
+	if _tags.is_empty():
+		return [main.zoom]
+	if _keep_sig == null:
+		_keep_sig = _tag_keep_outs()
 	var sx := 0.0
 	var sy := 0.0
 	var bl: Dictionary = main.colony_view._bld
@@ -490,22 +507,41 @@ func _anchor_sum() -> Vector3:
 		if e != null and e.s != null:
 			sx += e.s.position.x
 			sy += e.s.position.y
-	return Vector3(sx, sy, main.zoom)
+	return [sx, sy, main.zoom, get_global_transform_with_canvas(), get_viewport_rect().size, _keep_sig]
+
+## Screen rects tags stay off: the colony HUD (resource bar, bottom cluster, menu bar, building panel, minimap,
+## Speed/Zoom badge), the clock card and STORAGE FULL banner, and the COMMAND card while it shows.
+func _tag_keep_outs() -> Array:
+	var out: Array = []
+	var hc = main.get("hud_colony")
+	if hc != null and hc.has_method("side_rects"):
+		out.append(hc.top_rect())
+		out.append(hc.bottom_rect())
+		out.append(hc.menu_bar_rect())
+		out.append(hc.badge_rect())
+		out.append_array(hc.side_rects())
+	var hs = main.get("hud_survival")
+	if hs != null:
+		for n in ["_card", "banner"]:
+			var c = hs.get(n)
+			if c is Control and c.is_visible_in_tree():
+				out.append(c.get_global_rect())
+	var cm = main.get("command")
+	if cm != null:
+		var ui = cm.get("ui")
+		var card = cm.get("card")
+		if ui is CanvasLayer and ui.visible and card is Control and card.visible:
+			out.append(card.get_global_rect())
+	return out.filter(func(r: Rect2) -> bool: return r.size.x > 0.0 and r.size.y > 0.0)
 
 func _draw() -> void:
 	draws += 1
 	if not _on:
 		return
 	var cv = main.colony_view
-	var bl: Dictionary = cv._bld
 	var t := _tag_t()
-	for tg in _tags:
-		var e = bl.get(tg.site)
-		if e == null or e.s == null:
-			continue
-		var s: Sprite2D = e.s
-		var top: Vector2 = s.position + Vector2(s.offset.x, s.offset.y) - Vector2(0, 2.0 * t)
-		_draw_tag(top, tg, t)
+	if not _tags.is_empty():
+		_draw_tags(cv._bld)
 	if bubbles.is_empty():
 		return
 	var ags: Dictionary = cv._ags
@@ -518,26 +554,111 @@ func _draw() -> void:
 		var at: Vector2 = e.n.position + Vector2(0, -52.0 - BUBBLE_RISE * life)
 		_draw_bubble(at, b, t, a)
 
-## Two-line parchment tag with the family's crest swatch: "Family 3 plans a home" / its reason.
-func _draw_tag(at: Vector2, tg: Dictionary, t: float) -> void:
-	var s := GameTheme.ui_scale
-	var inv := t / float(s)
-	var fs := PixelFont.SIZE * s
+## Lay the tags out on screen (see TAG_WORDS_MAX) and draw them there (the canvas transform undone).
+func _draw_tags(bl: Dictionary) -> void:
+	var xf := get_global_transform_with_canvas()
+	var view := get_viewport_rect().size
+	var k := float(GameTheme.ui_scale)
+	var edge := TAG_EDGE * k
+	var keep := _tag_keep_outs()
 	var two: bool = main.zoom >= 1.0              # zoomed out (command mode 0.5x): line 1 only, the reason on hover
-	var w := float(maxi(PixelFont.text_width(tg.l1) + 9, PixelFont.text_width(tg.l2) if two else 0) * s)
-	var h := float(PixelFont.SIZE * (2 if two else 1) * s)
-	var box := Rect2(Vector2(0, -h - 4.0 * s), Vector2(w + 6.0 * s, h + 3.0 * s))
-	draw_set_transform(at, 0.0, Vector2(inv, inv))
-	draw_rect(box.grow(s), P.INK)
+	var mid := view * 0.5
+	var order: Array = []                         # [distance to the centre squared, tag index, screen anchor]
+	for i in _tags.size():
+		var e = bl.get(_tags[i].site)
+		if e == null or e.s == null:
+			continue
+		var sp: Sprite2D = e.s
+		var r := sp.get_rect()
+		var a: Vector2 = xf * (sp.position + Vector2(r.position.x + r.size.x * 0.5, r.position.y) * sp.scale)
+		if a.x < 0.0 or a.y < 0.0 or a.x > view.x or a.y > view.y or _hit(a, keep):
+			continue                              # off screen or under the HUD
+		order.append([a.distance_squared_to(mid), i, a])
+	if order.is_empty():
+		return
+	order.sort_custom(func(p: Array, q: Array) -> bool: return p[0] < q[0] or (p[0] == q[0] and p[1] < q[1]))
+	if order.size() > TAG_SHOWN_MAX:
+		order.resize(TAG_SHOWN_MAX)
+	draw_set_transform_matrix(xf.affine_inverse())   # draw in screen px from here
+	var placed: Array = []
+	var words := 0
+	for o in order:
+		var tg: Dictionary = _tags[o[1]]
+		var a: Vector2 = o[2]
+		var spot := Rect2()
+		var lv := 0 if words < TAG_WORDS_MAX else 2
+		while lv <= 2:
+			if lv == 1 and not two:
+				lv = 2                            # zoomed out, level 0 is already one line
+				continue
+			spot = _tag_spot(a, _tag_size(tg, lv, two, k), view, edge, k, keep, placed)
+			if spot.size.x > 0.0:
+				break
+			lv += 1
+		if lv > 2:
+			continue
+		placed.append(spot)
+		if lv < 2:
+			words += 1
+		_draw_tag_box(spot, a, tg, lv, two, k)
+	draw_set_transform(Vector2.ZERO)
+
+static func _hit(p: Vector2, rects: Array) -> bool:
+	for r: Rect2 in rects:
+		if r.has_point(p):
+			return true
+	return false
+
+## Outer size (ink border included) in screen px: 0 = both lines (one zoomed out), 1 = line 1, 2 = crest chip.
+static func _tag_size(tg: Dictionary, lv: int, two: bool, k: float) -> Vector2:
+	if lv == 2:
+		return Vector2((15 + int(tg.wn)) * k + 2.0 * k, (PixelFont.SIZE + 3) * k + 2.0 * k)
+	var lines := 2 if two and lv == 0 else 1
+	var w := maxi(int(tg.w1) + 9, int(tg.w2) if lines == 2 else 0)
+	return Vector2((w + 6) * k + 2.0 * k, (PixelFont.SIZE * lines + 3) * k + 2.0 * k)
+
+## First free spot: centred over the anchor, then nudged left / right, then the same one and two rows up.
+static func _tag_spot(a: Vector2, sz: Vector2, view: Vector2, edge: float, k: float, keep: Array, placed: Array) -> Rect2:
+	var gap := 2.0 * k
+	for row in 3:
+		var y := a.y - 2.0 * k - sz.y - row * (sz.y + gap)
+		if y < edge:
+			break
+		for dx in [0.0, -0.6, 0.6]:
+			var x := clampf(a.x - sz.x * 0.5 + dx * sz.x, edge, maxf(edge, view.x - edge - sz.x))
+			var r := Rect2(roundf(x), roundf(y), sz.x, sz.y)   # whole screen px: crisp pixel font
+			var free := true
+			for q: Rect2 in keep:
+				if q.intersects(r):
+					free = false
+					break
+			if free:
+				var g := r.grow(gap)
+				for q: Rect2 in placed:
+					if q.intersects(g):
+						free = false
+						break
+			if free:
+				return r
+	return Rect2()
+
+## One tag at screen rect `r` (outer, ink border included): parchment, crest swatch, words or the family number.
+## Moved off its site (stacked or nudged): a thin ink leader from the box down to the site.
+func _draw_tag_box(r: Rect2, a: Vector2, tg: Dictionary, lv: int, two: bool, k: float) -> void:
+	var foot := Vector2(clampf(a.x, r.position.x + 2.0 * k, r.end.x - 2.0 * k), r.end.y)
+	if foot.distance_squared_to(a) > 16.0 * k * k:
+		draw_line(foot, a, Color(P.INK, 0.75), k)
+	var box := r.grow(-k)
+	draw_rect(r, P.INK)
 	draw_rect(box, P.PARCHMENT[3])
-	var sw := Rect2(box.position + Vector2(3.0 * s, 2.0 * s), Vector2(6.0 * s, 6.0 * s))
-	draw_rect(sw.grow(s), P.INK)
+	var sw := Rect2(box.position + Vector2(3.0 * k, 2.0 * k), Vector2(6.0 * k, 6.0 * k))
+	draw_rect(sw.grow(k), P.INK)
 	draw_rect(sw, CitArt.color(tg.crest))
 	var font := PixelFont.get_font()
-	draw_string(font, box.position + Vector2(12.0 * s, 8.0 * s), tg.l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.UI_TEXT)
-	if two:
-		draw_string(font, box.position + Vector2(3.0 * s, 17.0 * s), tg.l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.INK_SOFT)
-	draw_set_transform(Vector2.ZERO)
+	var fs := int(PixelFont.SIZE * k)
+	draw_string(font, box.position + Vector2(12.0 * k, 8.0 * k), tg.num if lv == 2 else tg.l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.UI_TEXT)
+	if lv == 0 and two:
+		draw_string(font, box.position + Vector2(3.0 * k, 17.0 * k), tg.l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, P.INK_SOFT)
 
 ## A speech bubble: [crest] gave icons > got icons.
 func _draw_bubble(at: Vector2, b: Dictionary, t: float, alpha: float) -> void:
