@@ -32,11 +32,26 @@ Families, trade, civilizations and the economy are the same on every difficulty.
 ## Controls and menus
 
 The controls card (More > Controls) shows:
-    WASD move   Ctrl / double-tap W sprint   Shift sneak
-    Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
-    1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-    E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people, hold ` ping list   T or / console
-    Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug  F4 ask the helper   F5 zoom
+    WASD / arrows move  Shift sneak
+    Ctrl / double-tap W sprint
+    Left click (hold): gather, attack
+    (on your building: take it down)
+    Right click: place / open
+    1-9 open menus:
+    1 Build  2 Command mode  3 Map
+    4 People  5 Tech  6 Economy
+    7 Trade  8 Army  9 More
+    E Build  V Command mode  M Map
+    R Tech  G Economy  N minimap
+    Tab People, hold ` ping list
+    Q empty hand  Del cancel a site
+    F / wheel: off-hand building
+    Ctrl+wheel / F5 zoom  B waypoint
+    Map: C home  H you  P power
+    T or / console  Esc menu
+    Z sleep  P pause  - / = speed
+    F1 hide HUD  F2 screenshot
+    F3 debug  F4 ask the helper
 In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.
 
 The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:
