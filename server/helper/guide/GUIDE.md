@@ -279,7 +279,7 @@ Priorities (Government > Priorities):
 Research points come from the Research hut: each cycle takes 30 s and uses 2 planks; with 1 cloth added it yields 5 points, without cloth 3 points. Points go to the current project. Pick a project (or a queue of projects) in the Tech screen (slot 5 / R); queuing a project also queues its missing prerequisites first. Points banked on a project are kept when you switch away. Points made while no project is set are lost, and overflow past the last queued project is lost too.
 
 - **Mining** (20 points; needs nothing; unlocks Mine): Dig iron ore and coal from deposits with mines.
-- **Fire safety** (25 points; needs nothing; unlocks Well): Wells help colonists put out fires nearby.
+- **Fire safety** (25 points; needs nothing; unlocks Well): Firebreaks and lightning rods: a fire rarely spreads past the building it started in, and lightning strikes less often. Wells help colonists put out fires nearby.
 - **Surveying** (15 points; needs nothing): Shows tile coordinates (yours and the cursor's) on the HUD and map; type X / Y into waypoints.
 - **Work orders** (30 points; needs nothing): Set production targets and priorities for buildings.
 - **Hand carts** (20 points; needs nothing): Haulers push hand carts: three times the load per trip off the ground, and it feels lighter.
