@@ -42,6 +42,7 @@ class Planet:
 	var lut := PackedByteArray()       # slot * 16 + terrain -> material id
 	var slot_of := PackedByteArray()   # biome id -> slot (256 entries; unknown ids -> 0)
 	var species: Array = []            # slot -> {"tree": [...], "boulder": [...], "tuft": [...], "flower": [...], "bush": [...]}
+	var extras: Array = []             # slot -> {} (slot 0's looks) or its proof panel's water / cliff looks (SlotJob.looks)
 	var ms := {}                       # biome key -> build ms, "extras" (pack), "work" (slot bakes, wall), "finish", "total"
 	var task := -1                     # WorkerThreadPool group task baking the slots (begin threaded); -1: none or waited
 	var jobs: Array = []               # SlotJob per slot with a recipe, slot order (workers write only their own job)
@@ -54,16 +55,23 @@ class Planet:
 ## One slot's bake: build_variant into its OWN ArtSet + the recipe's ground rows. Thread-safe: the recipes only
 ## draw into the set they are given (no shared set, no statics); the shared set is touched by finish() alone.
 class SlotJob:
+	const Pal = preload("res://game/art/palette.gd")
 	var slot := 0
 	var b := 0
 	var pal := 0
 	var seed := 0
+	var key := ""                      # Biomes.key(b): the proof panel id
 	var rec = null
+	var meth := {}                     # the recipe's method names (recipes() entry)
 	var part = null                    # its own empty ArtSet (made on the main thread)
 	var grounds := {}
+	var extras := {}
 	var ms := 0.0
 	var t0 := 0                        # usec start / end (the group's wall time)
 	var t1 := 0
+
+	static var _panels := {}           # recipe path -> {panel id: raw looks}; filled once per recipe, any thread
+	static var _mx := Mutex.new()
 
 	func run() -> void:
 		t0 = Time.get_ticks_usec()
@@ -71,6 +79,74 @@ class SlotJob:
 		t1 = Time.get_ticks_usec()
 		ms = (t1 - t0) / 1000.0
 		grounds = rec.grounds(b)
+		var map := pal_map(rec, meth, b, pal)
+		if not map.is_empty():                    # edge colours follow the palette pick, like the sprites
+			grounds = grounds.duplicate(true)
+			for k in grounds:
+				var e = grounds[k]
+				if e is Array and e.size() >= 5 and e[4] is Color:
+					e[4] = remap(rec, meth, map, e[4])
+		extras = looks(rec, meth, key, b, pal)
+
+	## The proof panel's water and cliff looks for biome b at palette value pal ({} = no panel: slot 0's):
+	## cliff (wall layer), cells (cliff sheet pieces, 0 = classic), shallow / foam / cliff_top (palette-picked
+	## like the sprites), nomirror (layer names), rain (0..1, the panel's storm streaks; not drawn by the bake).
+	static func looks(r, m: Dictionary, k: String, bb: int, pv: int) -> Dictionary:
+		var raw: Dictionary = panel_looks(r, m).get(k, {})
+		if raw.is_empty():
+			return {}
+		var out := raw.duplicate(true)
+		var map := pal_map(r, m, bb, pv)
+		for c in ["shallow", "foam", "cliff_top"]:
+			out[c] = remap(r, m, map, raw[c])
+		return out
+
+	## {panel id: raw looks} of a recipe's panels(), with the Hub defaults (biomes_sample.gd) filled in.
+	static func panel_looks(r, m: Dictionary) -> Dictionary:
+		var path: String = r.resource_path
+		_mx.lock()
+		var have = _panels.get(path)
+		_mx.unlock()
+		if have != null:
+			return have
+		var out := {}
+		if m.has("panels"):
+			for p: Dictionary in r.panels():
+				out[String(p.get("id", ""))] = {
+					"cliff": String(p.get("cliff", "cliff")),
+					"cells": int(p.get("cliff_cells", 0)),
+					"shallow": p.get("shallow", Pal.WATER[3]),
+					"foam": p.get("foam", Pal.FOAM),
+					"cliff_top": p.get("cliff_top", Pal.MOUNTAIN[4]),
+					"nomirror": (p.get("nomirror", ["cliff", "farmland"]) as Array).duplicate(),
+					"rain": float(p.get("rain", 0.0)),
+				}
+		_mx.lock()
+		_panels[path] = out
+		_mx.unlock()
+		return out
+
+	## The recipe's palette pick for pal as {colour key: Color} ({} for pal 0 or no pick): dry's variant_map
+	## keys Color.to_rgba32, the others' rgb24.
+	static func pal_map(r, m: Dictionary, bb: int, pv: int) -> Dictionary:
+		if pv == 0 or not m.has("variant_map"):
+			return {}
+		if m.has("pal_pick") and m.has("key_of"):
+			var k: String = r.key_of(bb)
+			return r.variant_map(k, {k: r.pal_pick(bb, pv)}) if k != "" else {}
+		if m.has("pal_dict") and m.has("key") and m.has("rgb24"):
+			var k: String = r.key(bb)
+			return r.variant_map(k, r.pal_dict(pv)) if k != "" else {}
+		return {}
+
+	static func remap(r, m: Dictionary, map: Dictionary, c: Color) -> Color:
+		if map.is_empty():
+			return c
+		var k: int = c.to_rgba32() if m.has("pal_pick") else r.rgb24(c)
+		if map.has(k):
+			var to: Color = map[k]
+			return Color(to.r, to.g, to.b, c.a)
+		return c
 
 ## The slot jobs of one planet as a group task's callable (index -> job).
 class Batch:
@@ -118,6 +194,7 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 				continue
 			var j := SlotJob.new()
 			j.slot = s; j.b = biomes[s]; j.pal = pv[s]; j.rec = rec; j.seed = Art.ART_SEED; j.part = ArtSet.new()
+			j.key = Biomes.key(biomes[s]); j.meth = methods_of(rec)
 			p.jobs.append(j)
 	p.plan_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	if p.jobs.is_empty():
@@ -164,6 +241,7 @@ static func finish(p: Planet) -> Planet:
 		w1 = maxi(w1, j.t1)
 		parts.append(j.part)
 		p.baked[s] = true
+		p.extras[s] = j.extras
 		for k in 8:
 			var e = j.grounds.get(k)
 			if e is Array and e.size() >= 5 and j.part.ground_layer(e[0]) >= 0:
@@ -224,6 +302,7 @@ static func _plan(biomes: PackedByteArray, pv: PackedByteArray) -> Planet:
 		p.keys.append(Biomes.key(biomes[s]))
 		p.baked.append(false)
 		p.species.append({})
+		p.extras.append({})
 	return p
 
 static func _wait(p: Planet) -> void:
@@ -282,6 +361,20 @@ static func recipe_for(b: int):
 		elif not (scr.grounds(b) as Dictionary).is_empty():
 			return scr
 	return null
+
+## The recipes() method names of a recipe script ({} if it is not one).
+static func methods_of(rec) -> Dictionary:
+	for r in recipes():
+		if r[1] == rec:
+			return r[2]
+	return {}
+
+## Biome b's proof panel water / cliff looks at palette value pal, as a planet slot gets them ({} = slot 0's).
+static func slot_looks(b: int, pal: int = 0) -> Dictionary:
+	var rec = recipe_for(b)
+	if rec == null:
+		return {}
+	return SlotJob.looks(rec, methods_of(rec), Biomes.key(b), b, pal)
 
 # ---- object species -----------------------------------------------------------------------------------------
 

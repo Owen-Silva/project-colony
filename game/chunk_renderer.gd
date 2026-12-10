@@ -223,7 +223,7 @@ func _switch(p) -> bool:
 	if p.gen1:
 		_base = TM.make(Art.get_set(), zoom)
 	else:
-		_base = TM.make(Art.get_set(), zoom, p.rows, p.kinds)
+		_base = TM.make(Art.get_set(), zoom, p.rows, p.kinds, p.extras)
 	for spr: Sprite2D in _pool:
 		spr.material = _base.duplicate()
 		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
