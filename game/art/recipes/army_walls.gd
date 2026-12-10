@@ -119,23 +119,24 @@ class _B extends RefCounted:
 	func _ew(mask: int) -> bool:
 		return (mask & 10) != 0 or (mask & 5) == 0
 
-	## Damage: two clean notches knocked out of the crest across the run (3/6/8 px deep; the merlons go with
-	## them), each with a rubble heap at the wall foot below it. The cracks under them are decals.
+	## Damage: two chunky notches knocked out of the crest across the run, each a flat 5 px bite 8 deep with
+	## 2 px shoulders 4 deep; the crest between them drops 2 and every merlon over the broken span goes, so no
+	## thin spire is left standing. Each notch has a rubble heap at the wall foot below it; the cracks are decals.
 	func bites(mask: int, hw: int, h: int, salt: int) -> void:
 		var ew := _ew(mask)
-		var prof := [3, 6, 8, 8, 8, 6, 3]
 		for k in 2:
-			var c: int = (-6 if k == 0 else 5) + Px.hash3(k, salt, 11) % 3 - 1
-			_notch[k] = c
-			for d in range(-3, 4):
-				var dep: int = prof[d + 3]
-				for w in range(-hw, hw):
-					var uu := c + d if ew else w
-					var vv := w if ew else c + d
-					var hh := hat(uu, vv)
-					if hh >= h - 2:
-						setp(uu, vv, mini(hh, h - dep), STONE)
-			_heap(c, hw, ew, k)
+			_notch[k] = (-6 if k == 0 else 5) + Px.hash3(k, salt, 11) % 3 - 1
+		for t in range(_notch[0] - 4, _notch[1] + 5):
+			var dn := mini(absi(t - _notch[0]), absi(t - _notch[1]))
+			var dep := 8 if dn <= 2 else (4 if dn <= 4 else 2)
+			for w in range(-hw, hw):
+				var uu := t if ew else w
+				var vv := w if ew else t
+				var hh := hat(uu, vv)
+				if hh >= h - 2:
+					setp(uu, vv, mini(hh, h - dep), STONE)
+		for k in 2:
+			_heap(_notch[k], hw, ew, k)
 
 	## A rubble heap against the wall foot: four fallen blocks (a 3x2 block 3 high on the wall, a 3x1 block 2 high,
 	## a 2x2 slab and a pebble out front), mirrored for k 1. South of the face at v = hw for an E-W run, west (k 0)
