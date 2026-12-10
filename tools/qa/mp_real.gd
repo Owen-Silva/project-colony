@@ -618,7 +618,7 @@ func check_wrong_code(item: String, r: String) -> bool:
 	await qa.wait(2.0)   # a late welcome would show up here
 	var got := "ui_join '%s' | join line '%s' | page %s | playing %s | session %s | my pid %d" % [r, join_text(),
 		title_page(), str(main.playing), "none" if net() == null else String(net().role), my_pid()]
-	var ok := r == "refused: " + WRONG_CODE and join_text() == WRONG_CODE and title_page() == "multiplayer" \
+	var ok: bool = r == "refused: " + WRONG_CODE and join_text() == WRONG_CODE and title_page() == "multiplayer" \
 		and not main.playing and net() == null
 	return check(item, "refused: %s, still on the Multiplayer (join) page, not playing, no session" % WRONG_CODE, got, ok)
 

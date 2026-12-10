@@ -26,9 +26,11 @@ run() {   # run <role> <profile> [extra godot args...]
 	else
 		xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=story --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
 	fi
+	PIDS+=("$!")
 	echo "started $role profile $prof pid $!"
 }
 
+PIDS=()
 T0=$(date +%s)
 if [ "$MODE" = perf ]; then
 	export MPQA_N=$N
@@ -48,6 +50,8 @@ else
 	for _ in $(seq 1 1500); do
 		[ -f "$OUT/bus/host_quit" ] && break
 		[ -f "$OUT/bus/end" ] && break
+		alive=0; for p in "${PIDS[@]}"; do kill -0 "$p" 2>/dev/null && alive=1; done
+		[ "$alive" = 0 ] && break   # every game already exited (e.g. a parse error): do not idle 25 min
 		sleep 1
 	done
 	if [ -f "$OUT/bus/host_quit" ]; then run cara2 4; fi
