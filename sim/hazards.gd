@@ -52,7 +52,7 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 					put_out(b)          # switched to Peaceful mid-fire
 		return
 	var d: int = c.difficulty
-	var safe := c.tech.unlocked(FIRE_SAFETY)
+	var safe: bool = c.tech.unlocked(FIRE_SAFETY)
 	if c.storm_now and roll(c, 1) < strike_permil(c, d):
 		var wooden: Array = []
 		var burning := false
