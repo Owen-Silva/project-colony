@@ -24,6 +24,7 @@ func scene_test_chips_hidden_without_squads(t) -> void:
 	s.step()
 	var c = _chips(t, s)
 	t.check(not c.has_squads() and not c.root.visible, "no squads: no strip")
+	t.check(c.layer == 6, "chips sit under full screens (8), the menu hint bubble (9) and toasts (10)")
 	t.check(not c.key_digit(1, false), "no squads: 1 is not a chip key")
 	t.check(not c.clear() and not c.has_selection(), "nothing selected")
 	c.order("hold")   # nothing selected: no command

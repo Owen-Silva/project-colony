@@ -51,7 +51,7 @@ var _tap_n := -1
 var _tap_at := 0.0
 
 func _init() -> void:
-	layer = 10
+	layer = 6   # with the survival HUD: over the map and colony HUD (5), under the goal cards / area menu (7), full screens (8), the menu bar's hint bubble (9) and toasts (10)
 	root = Control.new()
 	root.name = "SquadChips"
 	GameTheme.apply(root)
