@@ -943,11 +943,16 @@ func _tick_clock() -> void:
 
 ## QA-1: a minute before the dusk call, if some colonists would have no bed and there is no
 ## campfire, say so (every difficulty); at nightfall on Hard, say what the night does.
+## CPU (lane cit-idle-perf): the two warning ticks are checked first, so every other tick of the day skips the bed
+## count and the campfire scan (both pure reads). Same events on the same ticks as before.
 func _night_warnings() -> void:
+	var warn_tick := day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
+	if not warn_tick and not (day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
+		return
 	var short: int = colony.population() - colony.shelter_capacity()
 	if short <= 0 or not colony.campfire_tiles().is_empty():
 		return
-	if day_time == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN:
+	if warn_tick:
 		event("Night falls in a minute: %d colonist%s without a bed. Build a shelter, or a campfire to keep them warm." % [short, "" if short == 1 else "s"], _acting)
 	elif day_time == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD:
 		event("Night: colonists outside a shelter or campfire light will freeze and be hunted.", _acting)
