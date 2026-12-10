@@ -363,8 +363,10 @@ func _host_start() -> String:
 	await shot("names_host")
 	note("host names page texts: %s" % str(texts_with("name")))
 	var r := await names_continue("Hosty")
-	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
+	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 20.0)
 	check("host names Continue -> hosting", "playing + invite code", "%s, code '%s'" % [r, String(net().code) if net() else ""], ok)
+	if not ok:
+		ok = await _host_workaround()
 	await qa.wait(0.4)
 	var toast := texts_with("invite code")
 	var code := String(net().code) if net() else ""
@@ -373,6 +375,44 @@ func _host_start() -> String:
 	check("invite code copied to the clipboard", code, clip, clip.strip_edges() == code)
 	await shot("hosting")
 	return code
+
+## QA 12-10 finding: "New World to Host" makes a meta-only world (no world.json), so main.host_world's play_world fails
+## and nothing hosts. The friend workaround, through the same UI: Singleplayer > Create New World (main generates and
+## saves it), Save & Quit, then Multiplayer > select it > Host Selected World > names > Continue.
+func _host_workaround() -> bool:
+	note("WORKAROUND host: single-player create, Save & Quit, then Host Selected World")
+	if title_page() == "names":
+		await click_text("Back")
+	main.title.show_page("worlds")
+	await qa.frames(3)
+	if not await click_text("Create New World"):
+		return false
+	await until(func(): return title_page() == "create", 5.0)
+	await fill_node("WorldName", "QA MP Solo")
+	await fill_node("Seed", "11")
+	var chill := qa.node("Diff_Chill") as Button
+	if chill != null:
+		await press(chill)
+	await click_node("Create")
+	var ok := await until(func(): return main.playing, 60.0)
+	check("workaround: single-player Create opens the world", "playing", str(main.playing), ok)
+	await qa.wait(2.0)
+	ok = await leave_game()
+	check("workaround: Save & Quit to Title", "title", str(ok), ok)
+	await go_multiplayer()
+	var row: Button = qa.button("QA MP Solo", null, true)
+	note("workaround host list row: %s" % (row.text.replace("\n", " / ") if row != null else "none"))
+	if row != null:
+		await press(row)
+	await click_text("Host Selected World")
+	await until(func(): return title_page() == "names" or main.playing, 20.0)
+	var r := "playing"
+	if title_page() == "names":
+		r = await names_continue("Hosty")
+	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
+	check("workaround: Host Selected World on a saved world -> hosting", "playing + invite code",
+		"%s, code '%s'" % [r, String(net().code) if net() else ""], ok)
+	return ok
 
 func _host() -> void:
 	var code := await _host_start()
