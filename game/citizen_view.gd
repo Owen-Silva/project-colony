@@ -42,6 +42,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
+const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
 const SYNC_HZ := 4.0
@@ -58,6 +59,8 @@ const CREW_HINT := "Move them to another job: Government (G) > Works crew > Move
 const PRIVATE_HINT := "Private citizen: families run themselves. Hire crew to give orders."
 
 var main
+var me := 0             # MP-VIEW: MY pid (main._push_me sets it; never derived here; 0 in single player)
+var _mine = null        # MP-VIEW: MyColony stand-in for ViewApi (made on the first shared-world frame)
 var _sim_id := 0
 var _on := false
 var _acc := 0.0
@@ -137,16 +140,30 @@ func is_on() -> bool:
 
 # --- Frame ---------------------------------------------------------------------------------------------------
 
+## MP-VIEW (lane mp-view-a): in a shared world the citizen overlay (crests, sashes, petitions, plans, market, tooltips)
+## is MY colony's. ViewApi reads only `sim.colony`, so it gets a stand-in whose .colony is mine; at N=1 it gets the sim
+## itself (no allocation). Ownership/selection helpers keep the real sim.
+class MyColony extends RefCounted:
+	var colony
+
+func _cit_sim(sim):
+	if sim == null or not MeView.is_mp(sim):
+		return sim
+	if _mine == null:
+		_mine = MyColony.new()
+	_mine.colony = MeView.colony(sim, me)
+	return _mine
+
 func _process(delta: float) -> void:
 	var sim = main.sim if main != null else null
-	if ViewApi.cit(sim) == null:
+	if ViewApi.cit(_cit_sim(sim)) == null:
 		if _on or not _people.is_empty() or not _builds.is_empty():
 			_clear_all()
 		return
 	if sim.get_instance_id() != _sim_id:
 		_clear_all()
 		_sim_id = sim.get_instance_id()
-		_mk_seen = int(ViewApi.cit(sim).get("_mk_day"))   # a loaded world: no bubbles for a market already past
+		_mk_seen = int(ViewApi.cit(_cit_sim(sim)).get("_mk_day"))   # a loaded world: no bubbles for a market already past
 	_on = true
 	var wr: Node2D = main.world_root
 	if labels.visible != wr.visible:          # the world hidden (map open, title): its labels too
@@ -180,12 +197,13 @@ func _process(delta: float) -> void:
 ## call it directly.
 func sync_now() -> void:
 	var sim = main.sim
-	if ViewApi.cit(sim) == null:
+	var cs = _cit_sim(sim)
+	if ViewApi.cit(cs) == null:
 		return
-	_sync_plans(sim)
-	_sync_people(sim)
-	_sync_buildings(sim)
-	_sync_market(sim)
+	_sync_plans(cs)
+	_sync_people(cs)
+	_sync_buildings(cs)
+	_sync_market(cs)
 	if overlay != null:
 		overlay.sync(sim)
 
@@ -565,7 +583,7 @@ func _icon(art, r: int, at: Vector2, s: int, fade: Color) -> void:
 
 ## Pin the tooltip on a person (a click on a private citizen: selection_layer). True when shown.
 func pin_citizen(aid: int, sp: Vector2) -> bool:
-	var a = main.sim.colony.agent(aid) if main.sim != null else null
+	var a = _cit_sim(main.sim).colony.agent(aid) if main.sim != null else null
 	if a == null or not _on:
 		return false
 	_show_tip(citizen_text(a), sp, "agent:%d" % aid)
@@ -604,13 +622,14 @@ func hover_at(sp: Vector2) -> Dictionary:
 	if not _on or main.sim == null:
 		return {}
 	var sim = main.sim
+	var cs = _cit_sim(sim)
 	var id: int = main.selection.colonist_at(sp)
 	if id != 0:
-		var a = sim.colony.agent(id)
+		var a = cs.colony.agent(id)
 		if a != null and ViewApi.hid_of(a) != 0:
 			return {"what": "agent:%d" % id, "text": citizen_text(a)}
 	var bid: int = main.building_at(main.screen_to_tile(sp))
-	var b = sim.colony.building(bid) if bid != 0 else null
+	var b = cs.colony.building(bid) if bid != 0 else null
 	if b == null:
 		return {}
 	var own := int(b.get("own", 0))
@@ -626,24 +645,25 @@ func hover_at(sp: Vector2) -> Dictionary:
 
 func citizen_text(a: Dictionary) -> String:
 	var sim = main.sim
+	var cs = _cit_sim(sim)
 	var hid := ViewApi.hid_of(a)
-	var cr := ViewApi.crest(sim, hid)
+	var cr := ViewApi.crest(cs, hid)
 	var crew := ViewApi.is_crew(a)
 	var age: String = ["Adult", "Child", "Elder"][clampi(int(a.get("ls", 0)), 0, 2)]
 	var lines: Array = []
 	lines.append("%s of Family %d%s" % [age, cr, ", works crew" if crew else ", private citizen"])
-	lines.append("Job: " + _job_line(sim, a))
+	lines.append("Job: " + _job_line(cs, a))
 	lines.append("Doing: " + SelectionPanel.activity(sim, a))
-	var p := ViewApi.plan_of(sim, hid)
+	var p := ViewApi.plan_of(cs, hid)
 	if not p.is_empty():
 		lines.append("Family plan: %s (%s): %s" % [p.kind, p.state, CitWhy.plain_reason(String(p.why))])
 	var why := ""
-	if ViewApi.last_reason(sim, hid) != "":    # lane cit-view2: in words (ui/cit_why.gd, as the People screen), never raw scores
-		var card: Dictionary = ViewApi.cit(sim).card(hid)
+	if ViewApi.last_reason(cs, hid) != "":    # lane cit-view2: in words (ui/cit_why.gd, as the People screen), never raw scores
+		var card: Dictionary = ViewApi.cit(cs).card(hid)
 		why = CitWhy.latest(card.get("reasons", []), card)
 	if why != "":
 		lines.append("Why: " + why)
-	var pet := ViewApi.petition_of(sim, hid)
+	var pet := ViewApi.petition_of(cs, hid)
 	if pet != "":
 		lines.append("Asks the government for " + pet)
 	if not crew:
