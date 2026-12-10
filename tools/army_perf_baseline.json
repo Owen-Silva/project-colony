@@ -1,0 +1,48 @@
+{
+  "what": "Army perf ladder baseline (army plan s5): whole Sim tick + the army's timed share, 60-person colony, fights spawned via army_spawn/army_focus; 900 measured ticks per rung after 60 warm-up ticks. Values in ms; per-run arrays are [run A, run B, run C].",
+  "base_sha": "d3409b89",
+  "ladder_sha": "055546c6",
+  "date": "2026-12-09 (runs 2026-12-10 UTC)",
+  "tool": "tools/army_perf_ladder.gd via tools/cloud_army_perf_ladder.sh",
+  "cloudtest": "cloudtest --committed --timeout 25 --artifacts \"suite_out/**\" --setup \"sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip\" -- \"bash tools/cloud_army_perf_ladder.sh\"",
+  "machine": {"godot": "4.7.2-stable (official)", "cpu": "AMD EPYC 7763 64-Core Processor", "cores": 4, "os": "Linux (GitHub ubuntu runner)"},
+  "budget_ms": {"tick_p95": 33.0, "army_p95": 8.0, "tps": 30},
+  "runs": [
+    {"label": "A", "id": "20261210-013617-f853e7", "gh_run": 48449826468, "final": "ARMY PERF rungs=5 within=2 over=3 over_list=1000,2000,3x400 worst_tick_p95=18.484ms worst_army_p95=17.843ms errors=0"},
+    {"label": "B", "id": "20261210-013716-500f48", "gh_run": 48449958065, "final": "ARMY PERF rungs=5 within=2 over=3 over_list=1000,2000,3x400 worst_tick_p95=18.515ms worst_army_p95=17.957ms errors=0"},
+    {"label": "C", "id": "20261210-013803-ad3dad", "gh_run": 48450074525, "final": "ARMY PERF rungs=5 within=2 over=3 over_list=1000,2000,3x400 worst_tick_p95=18.211ms worst_army_p95=17.826ms errors=0"}
+  ],
+  "rungs": {
+    "none": {"units": 0, "fights": 0, "hot": 0, "warm": 0, "fighting_avg": 0, "live_end": 0,
+      "tick_mean": [0.285, 0.282, 0.277], "tick_p95": [0.605, 0.595, 0.579], "tick_max": [1.104, 1.041, 0.975],
+      "army_mean": [0.000, 0.000, 0.000], "army_p95": [0.001, 0.001, 0.001], "army_max": [0.001, 0.002, 0.001],
+      "share_pct": [0.2, 0.2, 0.2], "verdict": "within"},
+    "400": {"units": 400, "fights": 1, "hot": 400, "warm": 0, "fighting_avg": 127, "live_end": 302,
+      "tick_mean": [1.514, 1.485, 1.456], "tick_p95": [3.643, 3.525, 3.461], "tick_max": [7.242, 7.056, 7.018],
+      "army_mean": [1.184, 1.182, 1.167], "army_p95": [3.255, 3.238, 3.201], "army_max": [6.906, 6.832, 6.791],
+      "share_pct": [78.2, 79.6, 80.1], "verdict": "within"},
+    "1000": {"units": 1000, "fights": 1, "hot": 600, "warm": 400, "fighting_avg": 177, "live_end": 913,
+      "tick_mean": [3.690, 3.552, 3.522], "tick_p95": [13.220, 12.570, 12.627], "tick_max": [22.032, 21.709, 21.258],
+      "army_mean": [3.317, 3.242, 3.229], "army_p95": [12.572, 12.145, 12.244], "army_max": [21.689, 21.462, 21.083],
+      "share_pct": [89.9, 91.3, 91.7], "verdict": "army_p95 over 8 ms (tick within 33 ms)"},
+    "2000": {"units": 2000, "fights": 1, "hot": 600, "warm": 1400, "fighting_avg": 228, "live_end": 1942,
+      "tick_mean": [6.044, 6.127, 5.992], "tick_p95": [18.484, 18.515, 18.211], "tick_max": [22.053, 37.446, 21.931],
+      "army_mean": [5.665, 5.786, 5.695], "army_p95": [17.843, 17.957, 17.826], "army_max": [21.701, 36.283, 21.743],
+      "share_pct": [93.7, 94.4, 95.0], "verdict": "army_p95 over 8 ms (tick within 33 ms; run B tick_max 37.4 ms single spike over 33)"},
+    "3x400": {"units": 1200, "fights": 3, "hot": 600, "warm": 600, "fighting_avg": 350, "live_end": 949,
+      "tick_mean": [3.541, 3.499, 3.485], "tick_p95": [9.270, 9.027, 8.981], "tick_max": [14.107, 14.037, 14.242],
+      "army_mean": [3.181, 3.180, 3.188], "army_p95": [8.673, 8.572, 8.653], "army_max": [13.541, 13.615, 13.984],
+      "share_pct": [89.8, 90.9, 91.5], "verdict": "army_p95 over 8 ms (tick within 33 ms)"}
+  },
+  "noise_band": {
+    "note": "max-min over the 3 runs as % of the median; the sim is deterministic (same fighting_avg / live_end every run), so this is pure runner noise. Compare a later lane's p95 against these bands; max is spiky (2000 tick_max 21.9-37.4).",
+    "tick_mean_pct": {"none": 2.8, "400": 3.9, "1000": 4.7, "2000": 2.2, "3x400": 1.6},
+    "tick_p95_pct": {"none": 4.4, "400": 5.2, "1000": 5.1, "2000": 1.6, "3x400": 3.2},
+    "army_p95_pct": {"400": 1.7, "1000": 3.5, "2000": 0.7, "3x400": 1.2}
+  },
+  "notes": [
+    "HOT is capped at 600 units by the existing LOD; beyond that units run WARM, which is why 2000 units cost ~1.4x 1000, not 2x.",
+    "The army is 78-95 % of the whole tick once fights run; the colony alone is ~0.3 ms mean.",
+    "No army code change was needed to reach 2000 units (all squads spawned, errors=0)."
+  ]
+}
