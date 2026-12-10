@@ -25,6 +25,14 @@ const KEY_PUBLIC := "Public: yours to take"       # lane pub-priv: the key under
 const KEY_FAMILY := "Family: theirs"
 const FAMILY_TIP := "Families' goods: theirs, the government can't use them. Take gets only the public goods."
 const NO_PACK_NOTE := "Your pack arrives with the stage-2 update. Until then, everything you gather goes straight into storage."
+# QA 1210 (sb1366 18, s1 1280 18): the line under Deposit all says why it can't (fully) work; the big button shrinks
+# while the pack is empty. Storage full used to only write a log line.
+const PACK_EMPTY := "Your pack is empty: nothing to deposit."
+const STORE_FULL := "Storage is full: nothing in your pack fits. Build more storage."
+const STORE_SHORT := "Storage is nearly full: not all of your pack may fit."
+const DISABLED_TEXT := Color(0.93, 0.9, 0.86)   # ~4.8:1 on GameButton's disabled grey (theme ink there is ~2.3:1)
+const DEP_ALL_H := 26                            # art px: Deposit all's height (small while the pack is empty)
+const DEP_ALL_SMALL_H := 17
 
 var storage_id := 0
 var root: Control
@@ -34,6 +42,8 @@ var pack_head: Label
 var store_head: Label
 var note: Label
 var deposit_all_btn: Button
+var dep_note: Label               # why Deposit all can't (fully) work: empty pack / storage full ("" = hidden)
+var _dep_small := false           # Deposit all drawn small (the pack is empty)
 var pack_count: Array = []       # Label per resource
 var store_count: Array = []
 var dep1: Array = []             # Buttons per resource
@@ -112,8 +122,14 @@ func _init() -> void:
 	note.add_theme_color_override("font_color", Inventory.HEADING)
 	deposit_all_btn = _button(col, "Deposit all", 22)
 	deposit_all_btn.name = "DepositAll"
-	GameTheme.set_min(deposit_all_btn, (Vector2(0, 52)) / 2.0)
+	GameTheme.set_min(deposit_all_btn, Vector2(0, DEP_ALL_H))
 	deposit_all_btn.pressed.connect(deposit_everything)
+	dep_note = _label(col, "", 15)
+	dep_note.name = "DepositNote"
+	dep_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	GameTheme.set_min(dep_note, Vector2(300, 0))
+	dep_note.add_theme_color_override("font_color", Inventory.HEADING)
+	dep_note.visible = false
 	root.visible = false
 
 func _ready() -> void:
@@ -162,8 +178,11 @@ func refresh(sim) -> void:
 	note.visible = not has
 	var pk := Contract.pack(sim)          # MY pack, read once (Contract.pack_amount reads pid 0)
 	_apply_cit(sim)
+	var fit := 0                          # pack goods storage has room for (each kind alone; room is shared)
 	for r in Defs.RES_COUNT:
 		var p := int(pk.get(Defs.RES_IDS[r], 0))
+		if has and p > 0:
+			fit += mini(p, int(c.room_for(r)))
 		var s := int(c.stock[r])
 		var show := p > 0 or s > 0 or r < 4    # the four basics always show
 		for cell in row_cells[r]:
@@ -186,6 +205,23 @@ func refresh(sim) -> void:
 		(take1[r] as Button).disabled = not has or t <= 0 or room <= 0
 		(take10[r] as Button).disabled = not has or t <= 0 or room <= 0
 	deposit_all_btn.disabled = not has or total <= 0
+	var dn := ""
+	if has and total <= 0:
+		dn = PACK_EMPTY
+	elif has and fit <= 0:
+		dn = STORE_FULL
+	elif has and (fit < total or total > int(c.storage_free())):
+		dn = STORE_SHORT
+	if dep_note.text != dn:
+		dep_note.text = dn
+		dep_note.visible = dn != ""
+		deposit_all_btn.tooltip_text = "" if dn == PACK_EMPTY else dn
+	var small := has and total <= 0
+	if small != _dep_small:
+		_dep_small = small
+		GameTheme.set_font(deposit_all_btn, 1 if small else 2)
+		GameTheme.set_min(deposit_all_btn, Vector2(0, DEP_ALL_SMALL_H if small else DEP_ALL_H))
+		deposit_all_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if small else Control.SIZE_FILL
 	_fit_rows()
 	for arr in [dep1, dep_all, take1, take10, [deposit_all_btn]]:
 		for btn in arr:
@@ -323,6 +359,7 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	b.theme_type_variation = &"GameButton"
 	GameTheme.set_font(b, 1 if size < 22 else 2)
 	GameTheme.set_min(b, (Vector2(0, 34)) / 2.0)
+	b.add_theme_color_override("font_disabled_color", DISABLED_TEXT)
 	parent.add_child(b)
 	return b
 
