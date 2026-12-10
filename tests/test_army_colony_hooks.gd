@@ -196,7 +196,10 @@ func test_army_colony_hooks_restock_rearms_a_trap(t) -> void:
 		return
 	t.check(int(a.task.j) == Defences.tkey(at.x, at.y) and int(a.task.r) == R.IRON, "job = that trap's key, carrying iron")
 	t.check(d.r_claim[0] == int(a.id), "the job is claimed by that colonist")
-	t.check(c.stock_reserved[R.IRON] == Defences.TRAP_REARM_IRON, "the iron is reserved in storage")
+	if a.task.s == "src":
+		t.check(c.stock_reserved[R.IRON] == Defences.TRAP_REARM_IRON, "the iron is reserved in storage")
+	else:                                  # already next to storage: picked up in the same step
+		t.check(a.carry == R.IRON and a.amt == Defences.TRAP_REARM_IRON and c.stock[R.IRON] == 4, "the iron is in hand")
 	t.check(d.job_find(c.pid) == -1, "a claimed job is not offered twice")
 	for i in 6000:
 		s.step()
@@ -236,8 +239,9 @@ func test_army_colony_hooks_restock_release_unclaims(t) -> void:
 		return
 	c._release(a)                          # death, recruit and a dropped job all come through _release
 	t.check(d.r_claim[0] == -1, "released: the claim is gone")
-	t.check(c.stock_reserved[R.IRON] == 0, "released before pickup: the reservation is undone")
-	t.check(c.stock[R.IRON] == 5, "nothing was taken")
+	t.check(c.stock_reserved[R.IRON] == 0, "released: no reservation left")
+	var held: int = a.amt if a.carry == R.IRON else 0
+	t.check(c.stock[R.IRON] + held == 5, "nothing lost: in storage or still in hand (taken back by _think_carrying)")
 	t.check(d.job_find(c.pid) >= 0, "the job is open again")
 
 func test_army_colony_hooks_restock_unreachable_skips(t) -> void:
