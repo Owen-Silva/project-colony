@@ -57,6 +57,9 @@ var _play_btn: Button
 var _rename_btn: Button
 var _delete_btn: Button
 var _create_btn: Button
+var _busy_label: Label           # lane sm2-lock: the picked world runs in another process (world_busy)
+var _busy_btn: Button            # ... "Join the Server" when it runs as a server
+var _busy_id := ""
 # Create New World
 var _name_edit: LineEdit
 var _seed_edit: LineEdit
@@ -332,6 +335,11 @@ func _page_worlds() -> Control:
 	sc.add_child(_list)
 	_empty_label = _label(v, "No worlds yet. Create one and land on your first planet.", 17)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_busy_label = _label(v, "", 16)
+	_busy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_busy_label.visible = false
+	_busy_btn = _button(v, "Join the Server", join_busy)
+	_busy_btn.visible = false
 	var r1 := _hrow(v)
 	_play_btn = _button(r1, "Play Selected World", play_selected)
 	_create_btn = _button(r1, "Create New World", func():
@@ -474,6 +482,7 @@ static func fmt_duration(sec: int) -> String:
 
 ## Test hook + row click: select a world in the list (no-op for unknown ids).
 func select_world(id: String) -> void:
+	world_busy("", "", 0)
 	_selected = id if _rows.has(id) else ""
 	for k in _rows:
 		_rows[k].set_pressed_no_signal(k == _selected)
@@ -491,6 +500,25 @@ func _sel_meta() -> Dictionary:
 func play_selected() -> void:
 	if _selected != "" and store != null and not store.world_meta(_selected).is_empty():
 		play_world.emit(_selected)
+
+## Lane sm2-lock: main would not open world <id>: another process has it (line says which). A world running as a
+## server (port > 0) offers Join the Server instead, the way Run as server joins it.
+func world_busy(id: String, line: String, port: int) -> void:
+	_busy_id = id if port > 0 and _pages.has("multiplayer") else ""
+	if _busy_label != null:
+		_busy_label.text = line
+		_busy_label.visible = line != ""
+	if _busy_btn != null:
+		_busy_btn.visible = _busy_id != ""
+
+func join_busy() -> void:
+	var id := _busy_id
+	world_busy("", "", 0)
+	if id == "" or store == null or store.world_meta(id).is_empty():
+		return
+	show_page("multiplayer")   # (main's join watch runs while the title is on Multiplayer)
+	select_host(id)
+	server_world.emit(id)
 
 # --- Create New World -------------------------------------------------------------
 

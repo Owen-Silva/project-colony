@@ -27,6 +27,7 @@ const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 const WorldStore = preload("res://game/world_store.gd")
+const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TargetOverlay = preload("res://ui/target_overlay.gd")
 const Console = preload("res://ui/console.gd")
@@ -180,6 +181,10 @@ var server = null              # lane server-mode: game/server_main.gd when this
 var _srv_pid := 0              # Run as server: the server process we started and are joining (0 = none)
 var _srv_until := 0            # ... give up joining it at this Time.get_ticks_msec()
 var _srv_retry_at := 0         # ... next connection try while it starts
+var _srv_port := 0             # lane sm2-lock: ... its port (0 = host_port; a running server found by its lock has its own)
+var _srv_own := 0              # lane sm2-lock: the server process this game started (its admin's quit stops it)
+var _srv_in := 0               # lane sm2-lock: instance id of the session joined to that server (0 = none)
+var _lock_id := ""             # lane sm2-lock: the world whose "game" WorldLock this game holds ("" = none)
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -604,6 +609,7 @@ func step_zoom(zoom_in: bool) -> void:
 ## Lane cit-bal: a freed game (tests) leaves old-save adoption at the sim's default (off).
 func _exit_tree() -> void:
 	HostColony.adopt_old_saves = false
+	_unlock_world()   # lane sm2-lock
 
 func _process(delta: float) -> void:
 	_now += delta
@@ -1350,6 +1356,15 @@ func _open_landing_laws() -> void:
 
 ## Play an existing world from the world list.
 func play_world(id: String) -> bool:
+	# Lane sm2-lock: never open a world another process has (a server, or another game): two writers of one save.
+	var held: Dictionary = WorldLock.holder(world_store.world_dir(id)) if id != "" else {}
+	if not held.is_empty():
+		load_error = busy_line(held)
+		if title != null and title.visible and title.current_page() == "worlds" and title.has_method("world_busy"):
+			title.world_busy(id, load_error, int(held.get("port", 0)) if String(held.get("kind", "")) == "server" else 0)
+		else:
+			hud.toast("Load failed: " + load_error)
+		return false
 	var s = Sim.new()
 	var err: String = world_store.load_sim(id, s)
 	load_error = err
@@ -1371,6 +1386,7 @@ func play_world(id: String) -> bool:
 
 func _enter_world(id: String, meta: Dictionary) -> void:
 	world_id = id
+	_lock_world(id)   # lane sm2-lock
 	planet_name = String(meta.get("planet_name", Names.planet_name(sim.seed)))
 	var h: String = String(meta.get("hand", "")) if meta.get("hand") is String else ""
 	recent = recent_from_meta(meta, h)             # lane qol: the off-hand (old saves: the next recent / hotbar building)
@@ -1556,6 +1572,7 @@ func quit_to_title() -> void:
 			hud.toast("Autosaved" if err == "" else "Left without saving: " + err)
 	_net_close()
 	playing = false
+	_unlock_world()   # lane sm2-lock
 	close_map()
 	end_build()
 	deselect()
@@ -2264,13 +2281,16 @@ func _host_failed(why: String) -> void:
 func _host_back_to_title() -> void:
 	playing = false
 	world_id = ""
+	_unlock_world()   # lane sm2-lock
 	title.open()
 	title.show_page("multiplayer")
 
 ## Lane server-mode: Title > Multiplayer > Run as server: start this world in its own headless process (no window, no
 ## colony of its own: game/server_main.gd) and join it on 127.0.0.1 with this install's key, which plays colony 0 there
-## as the server's admin. The server keeps running after this game closes (its admin's Stop server ends it). While it
-## starts, the join is retried every SERVER_RETRY_MS for SERVER_JOIN_MS; every failure is said on the Host column.
+## as the server's admin. Lane sm2-lock: closing this game while it plays there as admin stops that server (saved);
+## a server outlives a killed game, and the next Run as server of that world finds its lock and joins it instead of
+## starting a second one. While it starts, the join is retried every SERVER_RETRY_MS for SERVER_JOIN_MS; every failure
+## is said on the Host column.
 const SERVER_JOIN_MS := 20000
 const SERVER_RETRY_MS := 500
 
@@ -2279,6 +2299,19 @@ func run_server(id: String) -> void:
 		return
 	if _srv_pid != 0:   # one is starting already (Continue pressed again): keep waiting for it
 		title.host_status("Starting the server...")
+		return
+	var held: Dictionary = WorldLock.holder(world_store.world_dir(id))   # lane sm2-lock
+	if String(held.get("kind", "")) == "server":   # it runs already (a game that started it was closed or killed): join it
+		_srv_pid = int(held.get("pid", 0))
+		_srv_port = int(held.get("port", 0))
+		_srv_until = Time.get_ticks_msec() + SERVER_JOIN_MS
+		print("Project Colony: world '%s' already runs as a server (process %d, port %d): joining it" % [id, _srv_pid, _srv_port])
+		title.host_status("Joining the server on port %d..." % _srv_port)
+		_server_join()
+		_server_watch_on()
+		return
+	if not held.is_empty():
+		_host_failed(busy_line(held))
 		return
 	var busy: String = Session.port_problem(host_port)
 	if busy != "":
@@ -2298,12 +2331,12 @@ func run_server(id: String) -> void:
 		return
 	print("Project Colony: started a server for world '%s' (process %d, port %d)" % [id, pid, host_port])
 	_srv_pid = pid
+	_srv_own = pid      # lane sm2-lock
+	_srv_port = host_port
 	_srv_until = Time.get_ticks_msec() + SERVER_JOIN_MS
 	title.host_status("Starting the server...")
 	_server_join()
-	var tree := get_tree()
-	if tree != null and not tree.process_frame.is_connected(_server_watch):
-		tree.process_frame.connect(_server_watch)
+	_server_watch_on()
 
 ## The server process's arguments (the editor binary also needs the project's path; an exported game has it built in).
 ## The --profile of this copy goes along, so the server's host key is this copy's key (= colony 0 there).
@@ -2313,6 +2346,37 @@ static func server_args(id: String, pname: String, civ: String, port: int, profi
 	if profile > 1:
 		a.append("--profile=%d" % profile)
 	return a
+
+## Lane sm2-lock: why this game will not open a world another process has (held: its live WorldLock).
+static func busy_line(held: Dictionary) -> String:
+	if String(held.get("kind", "")) == "server":
+		return "This world is running as a server (port %d). Join it instead, or stop that server first." % int(held.get("port", 0))
+	return "This world is open in another Project Colony (process %d). Leave it there first." % int(held.get("pid", 0))
+
+## Lane sm2-lock: hold world <id>'s folder while this game has it open ("" = no world: a joined one, a dev game).
+func _lock_world(id: String) -> void:
+	if _lock_id != id:
+		_unlock_world()
+	if id == "" or world_store == null:
+		return
+	_lock_id = id
+	var held: Dictionary = WorldLock.take(world_store.world_dir(id), "game")
+	if not held.is_empty():   # (play_world checked first: only a race, or a new world a server opened by hand)
+		print("Project Colony: world '%s' is also held by process %d" % [id, int(held.get("pid", 0))])
+
+func _unlock_world() -> void:
+	if _lock_id != "" and world_store != null:
+		WorldLock.release(world_store.world_dir(_lock_id), "game")
+	_lock_id = ""
+
+func _server_watch_on() -> void:
+	var tree := get_tree()
+	if tree != null and not tree.process_frame.is_connected(_server_watch):
+		tree.process_frame.connect(_server_watch)
+
+## The server being joined still runs: our own child (OS.is_process_running knows only children), else ask the OS.
+func _srv_running() -> bool:
+	return OS.is_process_running(_srv_pid) if _srv_pid == _srv_own else WorldLock.alive(_srv_pid)
 
 ## One try at joining the server (no invite code: this install's key is known there).
 func _server_join() -> void:
@@ -2326,7 +2390,7 @@ func _server_join() -> void:
 	net.status.connect(_server_status)
 	var pname: String = Session.saved_name("Host")
 	var civ: String = title.host_civ if title.host_civ != "" else Session.default_civ(pname)
-	var err: String = net.start_join("ws://127.0.0.1:%d" % host_port, "", pname, civ)
+	var err: String = net.start_join("ws://127.0.0.1:%d" % (_srv_port if _srv_port > 0 else host_port), "", pname, civ)
 	if err != "":
 		_server_gave_up("Could not join the server: " + err)
 
@@ -2337,6 +2401,7 @@ func _server_status(t: String) -> void:
 
 func _server_attached(s, first: bool) -> void:
 	if first and net != null:   # in: from here on it is a normal joined world (_net_attached / _net_ended)
+		_srv_in = net.get_instance_id() if _srv_pid == _srv_own else 0   # lane sm2-lock: on the server we started
 		_srv_pid = 0
 		_server_unwatch()
 		net.attached.disconnect(_server_attached)
@@ -2354,7 +2419,7 @@ func _server_ended(why: String) -> void:
 		return
 	if reached:   # the server answered and said no (or went away while we joined)
 		_server_gave_up(why)
-	elif not (server_spawn.is_valid() or OS.is_process_running(_srv_pid)):
+	elif not (server_spawn.is_valid() or _srv_running()):
 		_server_gave_up("The server stopped before it opened. Another Project Colony may be using this world, or it could not be loaded.")
 	elif Time.get_ticks_msec() >= _srv_until:
 		_server_gave_up("The server did not open within %d seconds." % (SERVER_JOIN_MS / 1000))
