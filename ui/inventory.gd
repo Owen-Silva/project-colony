@@ -22,6 +22,7 @@ signal closed
 
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const Tech = preload("res://sim/tech.gd")   # lane fix-screens: lock_word() (the unlocking tech's name)
 const GameTheme = preload("res://ui/game_theme.gd")
 const Art = preload("res://game/art/art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
@@ -69,6 +70,7 @@ var _slot_icons: Array = []
 var _slot_names: Array = []
 var _stock_labels: Array = []
 var _cap_label: Label
+var _stock_tip_key := PackedInt64Array()   # lane fix-screens: per resource (public << 32 | total) the row tip was made for
 var _pack_box: Control
 var _pack_head: Label
 var _pack_labels: Array = []
@@ -81,6 +83,7 @@ var _sim = null
 var _flows: Array = []           # per-category tile flows (separations rescaled in fit_to)
 var _locked := {}                # id -> "Research X first" for every locked catalog item
 var _lock_marks := {}            # id -> its tile's lock mark (TextureRect, shown when locked)
+var _lock_whys := {}             # id -> its tile's "LockWhy" tag (the unlocking tech's name, shown when locked)
 var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when locked)
 var _tech_n := -1                # researched-node count the lock states were computed for (-1 = never)
 var _tip_lock: Label
@@ -307,8 +310,28 @@ func refresh(sim) -> void:
 	if _tech_count(sim) != _tech_n:     # research finished while open (an int compare per refresh)
 		_apply_locks(sim)
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
-	for r in Defs.RES_COUNT:
-		_show_amount(_stock_labels[r], r, int(c.stock[r]), true)
+	var cit = UiApi.cit(sim)              # lane fix-screens: one stock rule everywhere (the HUD bar's): with citizens on
+	for r in Defs.RES_COUNT:              # a count is the PUBLIC share (a site takes only that share), families' extra in the tip
+		var n := int(c.stock[r])
+		var shown := n
+		if cit != null:
+			shown = clampi(int(cit.public_stock(r)), 0, n)
+		_show_amount(_stock_labels[r], r, shown, true)
+		var key := (shown << 32) | n if cit != null else -1
+		if _stock_tip_key.size() != Defs.RES_COUNT:
+			_stock_tip_key.resize(Defs.RES_COUNT)
+			_stock_tip_key.fill(-2)
+		if _stock_tip_key[r] == key:          # the tip is rebuilt only when a count changes, never per frame
+			continue
+		_stock_tip_key[r] = key
+		var row := (_stock_labels[r] as Label).get_parent() as Control
+		var tip := ""
+		if cit != null:
+			tip = "%s: %d public, yours to build with" % [String(Defs.RES_NAMES[r]).capitalize(), shown]
+			if n > shown:
+				tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - shown)
+		if row.tooltip_text != tip:
+			row.tooltip_text = tip
 	_cap_label.text = "%s / %s" % [short_num(int(c.stock_total())), short_num(int(c.capacity()))]
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
@@ -402,6 +425,8 @@ func _apply_locks(sim) -> void:
 		var t := tiles[id] as Control
 		(_tile_bodies[id] as Control).modulate = LOCKED_TINT if txt != "" else Color.WHITE
 		(_lock_marks[id] as Control).visible = txt != ""
+		if _lock_whys.has(id):
+			(_lock_whys[id] as Control).visible = txt != ""
 		t.mouse_default_cursor_shape = Control.CURSOR_ARROW if txt != "" else Control.CURSOR_POINTING_HAND
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
@@ -488,12 +513,12 @@ func _build_catalog() -> void:
 		var n: int = mini(by_cat[c].size(), 5)
 		var w := 0.0                       # the block is as wide as its first 5 tiles, so tiles never wrap early
 		for j in n:
-			w += tile_width(String(by_cat[c][j].get("name", by_cat[c][j].id)))
+			w += tile_width(String(by_cat[c][j].get("name", by_cat[c][j].id)), String(by_cat[c][j].id))
 		GameTheme.set_min(flow, Vector2(w + (n - 1) * 4, 0))
 		block.add_child(flow)
 		var ws: Array = []
 		for e in by_cat[c]:
-			ws.append(tile_width(String(e.get("name", e.id))))
+			ws.append(tile_width(String(e.get("name", e.id)), String(e.id)))
 		_blocks.append({"flow": flow, "w": ws})
 		for e in by_cat[c]:
 			flow.add_child(_make_tile(e))
@@ -606,7 +631,7 @@ func _make_tile(e: Dictionary) -> Control:
 	var t := PanelContainer.new()
 	t.name = "Tile_" + id
 	t.theme_type_variation = &"Slot"
-	GameTheme.set_min(t, Vector2(tile_width(String(e.get("name", id))), TILE.y / 2.0))
+	GameTheme.set_min(t, Vector2(tile_width(String(e.get("name", id)), id), TILE.y / 2.0))
 	t.focus_mode = Control.FOCUS_ALL
 	t.mouse_filter = Control.MOUSE_FILTER_STOP
 	t.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -639,6 +664,21 @@ func _make_tile(e: Dictionary) -> Control:
 	lock.visible = false
 	t.add_child(lock)
 	_lock_marks[id] = lock
+	var why_txt := lock_word(id)            # lane fix-screens: a locked tile says what unlocks it without a hover (QA 12-10:
+	if why_txt != "":                       # padlock + dim only). Over the lower half of the dimmed icon, outside the dimmed
+		var why := Label.new()              # body so it stays full colour; the full "Research X first" stays on hover.
+		why.name = "LockWhy"
+		why.text = why_txt
+		GameTheme.set_font(why, 1)
+		why.add_theme_color_override("font_color", LOCK_TEXT)
+		why.add_theme_stylebox_override("normal", _why_box())
+		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		why.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		why.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		why.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		why.visible = false
+		t.add_child(why)
+		_lock_whys[id] = why
 	t.gui_input.connect(_on_tile_input.bind(id))
 	t.mouse_entered.connect(_hover.bind(id, t))
 	t.focus_entered.connect(_hover.bind(id, t))
@@ -647,13 +687,39 @@ func _make_tile(e: Dictionary) -> Control:
 	tiles[id] = t
 	return t
 
+## The LockWhy tag's backing (shared): cream, so the red name reads over the dimmed icon.
+static var _why_sb: StyleBoxFlat = null
+static func _why_box() -> StyleBoxFlat:
+	if _why_sb == null:
+		_why_sb = StyleBoxFlat.new()
+		_why_sb.bg_color = Color("#f4e6c4")
+		_why_sb.content_margin_left = 2
+		_why_sb.content_margin_right = 2
+	return _why_sb
+
 ## Width a Label really takes for `text` in art px at the 1x font (each glyph advances its width + 1).
 static func label_width(text: String) -> int:
 	return PixelFont.text_width(text) + 1
 
-## Catalog tile width in art px: TILE, or wider so the whole name shows (Slot frame 4 + 1 px air each side).
-static func tile_width(name: String) -> float:
-	return maxf(TILE.x / 2.0, label_width(name) + 9)
+## Catalog tile width in art px: TILE, or wider so the whole name shows (Slot frame 4 + 2 px air each side; lane
+## fix-screens: was 1, the names touched the frame at 2560) and, for a kind research unlocks, its tech's name too
+## (the "LockWhy" tag on a locked tile, 1 px of tag on each side): the width never changes when the lock does.
+static func tile_width(name: String, id: String = "") -> float:
+	var w := maxf(TILE.x / 2.0, label_width(name) + 11)
+	var why := lock_word(id)
+	return w if why == "" else maxf(w, label_width(why) + 13)
+
+## The tech that unlocks catalog item `id` ("Mining"; "" = never locked): the short reason on a locked tile.
+static func lock_word(id: String) -> String:
+	if id == "":
+		return ""
+	var n := Contract.unlock_node(null, id)
+	if n == "":
+		return ""
+	for d in Tech.NODES:
+		if d.id == n:
+			return String(d.name)
+	return n
 
 ## A recent-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
 ## The slot's tooltip carries the full name. Default 1 px under SLOT_NAME_W: a name that fills the label
