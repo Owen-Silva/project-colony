@@ -578,6 +578,11 @@ func _run_fx() -> void:
 	main._on_new_world(String(meta.id))
 	for i in 30:
 		await process_frame
+	# a new world opens on the Landing laws modal; while it is up the hero never starts the gather (cac3b9 rerun 43a72b)
+	if main.landing_laws != null and main.landing_laws.is_open():
+		main.landing_laws.close()
+		for i in 10:
+			await process_frame
 	var s = main.sim
 	var res := {"world": meta.id}
 	res["tree"] = await _break_seq(s, [T.FOREST], "tree")
