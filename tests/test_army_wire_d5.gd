@@ -248,8 +248,13 @@ func test_wd5_twins_and_save_load_mid_siege(t) -> void:
 	var q = null
 	var seen := false
 	var diverged := -1
+	var ca = a.players[1].colony
+	var fell := false
 	for i in 600:
+		var nb: int = ca.buildings.size()
 		a.step()
+		if ca.buildings.size() < nb:
+			fell = true
 		b.step()
 		if a.tick % 30 == 0 and a.state_hash() != b.state_hash() and diverged < 0:
 			diverged = a.tick
@@ -267,5 +272,4 @@ func test_wd5_twins_and_save_load_mid_siege(t) -> void:
 	t.check(diverged < 0, "twin sims hash equal through the siege (diverged at %d)" % diverged)
 	t.check(q != null and q.state_hash() == a.state_hash() and q.players[1].colony.buildings.size() == a.players[1].colony.buildings.size(),
 		"the loaded copy runs on with an equal hash")
-	t.check(a.players[1].colony.buildings.size() < 3 or a.relations.defeats(1) > 0,
-		"the siege destroyed something (%d bldgs, %d defeats)" % [a.players[1].colony.buildings.size(), a.relations.defeats(1)])
+	t.check(fell, "the siege destroyed a building (%d bldgs, %d defeats)" % [ca.buildings.size(), a.relations.defeats(1)])
