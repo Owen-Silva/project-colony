@@ -312,3 +312,38 @@ of one commit measured 1.033).
     through `CitHost.on_load(sim, saved)` as the acting player: state = attach, the off marker = stays off, no key =
     an old save, adopted only when `HostColony.adopt_old_saves` (the game) and not sandbox/chartered. A one-player
     save is byte-equal to main's.
+
+### Move a colony to a new PC: claim codes (lane mp-claim, 2026-12-09)
+
+A colony belongs to one player key (`user://player_key.txt`; the host keeps `sha256(key) -> pid` in
+`user://worlds/<id>/mp.json`). A friend on a new PC, or one who lost the key file, gets the colony back only through
+the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` (3) are unchanged.
+
+- **Host:** Players panel > "Move to new PC" on another player's row = `Session.new_claim(pid)` (`""` or why:
+  "The host's own colony can't be moved." for pid 0, "That colony has not joined yet." for an unlanded pid, "Only the
+  host can move a colony." on a client). The code is 8 characters from the invite-code alphabet (`ABCD-EFGH`, 31^8),
+  never equal to the invite code or another claim, works for `WorldMp.CLAIM_TTL` (86400 s of real time) and once.
+  A new one replaces the colony's old one; `cancel_claim(pid)` stops it ("That colony has no claim code." if none).
+  `claim_info(pid)` = `{code, expires}` or `{}`; `players_info()` rows carry `"claim"` (host only, `""` otherwise).
+  The host sends the code to the friend privately; it is never in any message the session sends.
+- **Joiner:** Join page > "Claim code" (optional) -> `start_join(url, code, name, civ, claim)` (8 characters after
+  `normalize_code` or empty, else "A claim code has 8 letters and numbers."). The hello is
+  `{t: "hello", proto, ver, code, key, claim}`; `claim` is present only when non-empty. No invite code is needed with a
+  claim: the claim code is the stronger, one-colony secret.
+- **Host `_hello` order:** version, key length, banned key, the host's own key, then with a claim:
+  1. expired -> "That claim code has expired. Ask the host for a new one."
+  2. unknown, used, cancelled, pid 0 or an unlanded pid -> "Wrong claim code. Check it, or ask the host for a new one
+     (each code works once)."
+  3. the key already owns another landed colony -> "This PC already has a colony in this world, so it can't take
+     another one."
+  4. else: the old PC's live connection (if any) gets `refuse` "The host moved your colony to another PC." and is
+     dropped; `WorldMp.take_claim(pid, kh)` (claim erased, old key -> `moved`, new key locked to pid, saved); then
+     `who {known: true}` and `welcome {slot, pid, name, civ, code}` with the colony's own names and
+     `code` = the invite code (the client keeps it for the title's Rejoin list). The join itself is an ordinary
+     rejoin (`player_online`).
+  Without a claim, a key in `moved` (owning nothing) -> "The host moved your colony to another PC. Ask the host if that
+  was a mistake.", before the invite-code check. Every refusal closes the connection: one guess per connection, as for
+  invite codes.
+- **mp.json:** adds `"claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}` and
+  `"moved": ["<sha256 hex>"]`. Pending claims survive a new host session (expiry still applies). An mp.json without
+  them loads with none. Tests: `tests/test_mp_claim.gd`.

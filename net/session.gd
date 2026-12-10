@@ -244,7 +244,7 @@ func _host_msg(id: int, m: Dictionary) -> void:
 			if p.state == "active" and int(p.slot) >= 0:
 				ls.host_resync(int(p.slot), int(info.get("turn", -1)) if info is Dictionary else -1)
 
-## hello {proto, ver, code, key} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
+## hello {proto, ver, code, key[, claim]} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
 ## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
