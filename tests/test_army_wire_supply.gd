@@ -68,7 +68,11 @@ static func _roundtrip(t, s, what: String):
 
 ## Top-left of a free w x h block near c's home: passable, no road, no hero on it.
 static func _free_block(s, c, w: int, h: int) -> Vector2i:
-	var hm: Vector2i = c.home
+	return _free_near(s, c, c.home, w, h)
+
+## The same search around tile o (rows 6..39 below it).
+static func _free_near(s, c, o: Vector2i, w: int, h: int) -> Vector2i:
+	var hm: Vector2i = o
 	var heroes: Array = []
 	heroes.append(s.hero_tile())
 	for p in s.players:
@@ -174,7 +178,9 @@ func test_wsup_hungry_morale(t) -> void:
 func test_wsup_army_turret_dry(t) -> void:
 	var s = _solo(SEED_S)
 	var q = _solo(SEED_S)
-	var at := _free_block(s, s.colony, 7, 1)
+	# 150 tiles out of the colony: no hero, colonist or colony gun near the duel
+	var o := Vector2i(posmod(s.colony.home.x + 150, Defs.WORLD_W), s.colony.home.y)
+	var at := _free_near(s, s.colony, o, 7, 1)
 	if at.x < 0:
 		t.check(false, "no free run")
 		return
@@ -267,9 +273,10 @@ func test_wsup_garrison_holds_and_shoots(t) -> void:
 	var v: int = a.spawn("bandit_thug", AD.Faction.BANDIT, posmod(at.x + 4, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
 	var hp0: int = a.hp[v]
 	var shot := false
+	var aimed := false
 	var moved := false
 	var left := false
-	for i in 120:
+	for i in 300:
 		s.step()
 		var st: int = a.state[u]
 		if st == AD.St.DOWNED or st == AD.St.ROUT or not a.is_live(u):
@@ -278,9 +285,12 @@ func test_wsup_garrison_holds_and_shoots(t) -> void:
 			moved = true
 		if st != AD.St.GARRISON:
 			left = true
-		if not a.is_live(v) or int(a.hp[v]) < hp0:
+		if int(a.target[u]) == v:
+			aimed = true
+		if aimed and (not a.is_live(v) or int(a.hp[v]) < hp0):
 			shot = true
 			break
+	t.check(aimed, "takes the bandit in reach as its target")
 	t.check(shot, "shoots the bandit in reach")
 	t.check(not moved, "never steps off the tower")
 	t.check(not left, "never leaves GARRISON")
