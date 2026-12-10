@@ -42,11 +42,12 @@ var why := ""                  # why it could not start ("" = it did)
 var ready_line := ""
 var saves := 0                 # how many saves ran (tests)
 var save_error := ""           # the last save's error ("" = saved)
-var stop_flush_ms := -1        # -1 = STOP_FLUSH_MS on a real launch, 0 in tests (quit at once)
+var stop_flush_ms := -1        # -1 = STOP_FLUSH_MS on a real launch, 0 in tests (no wait; the 3 frames still apply)
 var _autosave_t := 0.0
 var _play_t := 0.0
 var _was_idle := true
 var _stop_at := 0
+var _stop_frames := 0         # frames since stop(): it quits after 3 (the session polls first each frame: 2 full polls send the refusals)
 
 ## `--server` (with or without its id) in the user args: this process is a server.
 static func wanted(a: Array) -> bool:
@@ -167,7 +168,10 @@ func _idle() -> bool:
 
 func _process(delta: float) -> void:
 	if state == "stopping":
-		if Time.get_ticks_msec() >= _stop_at:
+		# The session (process_priority -10) polls before this every frame, so the refusals and closes it queued at Stop
+		# go out: quit on the 3rd frame counting the Stop's own (2 full polls after it), and not before stop_flush_ms.
+		_stop_frames += 1
+		if _stop_frames >= 3 and Time.get_ticks_msec() >= _stop_at:
 			_finish()
 		return
 	if state != "ready":
@@ -218,9 +222,8 @@ func stop() -> void:
 	var err := save()
 	print("Project Colony server: stopping, world %s" % ("saved" if err == "" else "NOT saved: " + err))
 	state = "stopping"
-	_stop_at = Time.get_ticks_msec() + stop_flush_ms
-	if stop_flush_ms <= 0:
-		_finish()
+	_stop_at = Time.get_ticks_msec() + maxi(stop_flush_ms, 0)
+	_stop_frames = 0   # never quit here (this may run inside the session's tick): _process ends it after the flush frames
 
 func _finish() -> void:
 	if state == "done":

@@ -67,13 +67,22 @@ static func _end(m, was: int) -> void:
 		m.world_store.delete_world(String(w.id))
 	m.queue_free()
 
-static func _pump(sessions: Callable, done: Callable, ms: int) -> void:
+static func _pump(sessions: Callable, done: Callable, ms: int, after := Callable()) -> void:
 	var t0 := Time.get_ticks_msec()
 	while not done.call() and Time.get_ticks_msec() - t0 < ms:
 		for x in sessions.call():
 			if x != null and is_instance_valid(x):
 				x.tick(0.0)
+		if after.is_valid():
+			after.call()   # e.g. server_main._process: it runs after its session each frame (session priority -10)
 		OS.delay_usec(500)
+
+## n engine frames of a server in a synchronous test: its session polls, then server_main._process (their order).
+static func _frames(s, n: int) -> void:
+	for i in n:
+		if s.net != null and is_instance_valid(s.net):
+			s.net.tick(0.0)
+		s._process(0.0)
 
 func test_server_app_args(t) -> void:
 	t.check(ServerMain.wanted(["--server", "w"]) and ServerMain.wanted(["--server=w"]) and not ServerMain.wanted(["--mp"]) and not ServerMain.wanted([]),
@@ -129,6 +138,10 @@ func scene_test_server_app_lands_hosts_stops(t) -> void:
 		t.check(String(s.net.stop_server()) == "", "Stop server accepted")
 	else:
 		s.stop()
+	t.check(s.state == "stopping" and s.exit_code == -1, "Stop waits for the session to send the refusals (state %s)" % s.state)
+	_frames(s, 2)
+	t.check(s.state == "stopping", "still flushing after 2 more frames' polls (state %s)" % s.state)
+	_frames(s, 1)
 	t.check(s.state == "done" and s.exit_code == ServerMain.EXIT_OK and s.saves == 2 and s.save_error == "",
 		"Stop saves, closes and quits 0 (state %s, exit %d, saves %d)" % [s.state, s.exit_code, s.saves])
 	t.check(Session.port_problem(port) == "", "the port is free again")
@@ -280,7 +293,7 @@ func scene_test_server_app_title_joins(t) -> void:
 		t.check(Contract.session() == m.net, "the join is MY session")
 		if m.net.has_method("stop_server"):
 			t.check(String(m.net.stop_server()) == "", "Stop server asked")
-			_pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000)
+			_pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000, func(): srv._process(0.0))
 			t.check(srv.state == "done" and srv.exit_code == ServerMain.EXIT_OK and srv.save_error == "", "the server saved and quit 0 (state %s)" % srv.state)
 			t.check(not m.playing and m.net == null and m.title.visible, "the player is back on the title")
 	_drop_server(t, holder[0])
