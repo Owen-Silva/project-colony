@@ -4,7 +4,7 @@ extends VBoxContainer
 ##   Stop at   [-] 40 [+]  <output icon> logs      production target (0 = off)       needs Work orders
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
-##   [Auto-assign idle workers: Off]                colony-wide toggle                 needs Logistics
+##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
 ## A row whose tech isn't researched is greyed with "Research <Name>" and its buttons disabled; a row
 ## that doesn't apply (no output to count, no inputs) is hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
@@ -25,6 +25,8 @@ const OwnershipView = preload("res://game/ownership_view.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
+## polish-b: what the colony-wide toggle does (sim/automation.gd tick), in the HUD's words.
+const ASSIGN_TIP := "Every %d s, puts workers with no job into open jobs (High priority first), keeping 1 free per %d colonists for hauling. Buildings at their target let their workers go." % [Defs.AUTO_ASSIGN_TICKS / Defs.TICK_RATE, Defs.AUTO_IDLE_PER]
 const BIG := 5                       # shift-click multiplier
 const PENDING_TICKS := Defs.TICK_RATE  # show a clicked value this long while the command is in flight
 const PRIO_NAMES := ["Low", "Normal", "High"]
@@ -89,8 +91,11 @@ func _init() -> void:
 	pr.move_child(lock_notes.prio, -1)
 
 	var ar := _row("auto_assign", "")
-	assign_btn = _button(ar, "Auto-assign idle workers: Off")
+	# polish-b: "free" = colonists with no job (sim/automation.gd tick: c.idle_count(); with citizens set_workers takes
+	# works crew only), the HUD's "idle" (citizens off) / "unassigned" (on), not the people resting for their family.
+	assign_btn = _button(ar, "Auto-assign free workers: Off")
 	assign_btn.name = "AutoAssign"
+	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
 	ar.move_child(lock_notes.auto_assign, -1)
 
@@ -185,7 +190,7 @@ func refresh(sim) -> void:
 	for i in 3:
 		(prio_btns[i] as Button).set_pressed_no_signal(i == pv)
 	var on := bool(_shown("auto_assign", 1 if c.auto_assign else 0))
-	assign_btn.text = "Auto-assign idle workers: %s" % ("On" if on else "Off")
+	assign_btn.text = "Auto-assign free workers: %s" % ("On" if on else "Off")
 	assign_btn.set_pressed_no_signal(on)
 
 ## +/- on the target or restock row (big = shift: 5 steps).
