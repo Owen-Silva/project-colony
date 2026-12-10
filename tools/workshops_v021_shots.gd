@@ -117,7 +117,23 @@ func _soldier() -> Array:
 	var fr: Dictionary = AU.frames("rifleman")
 	if not fr.has("idle"):
 		_err("rifleman has no idle frames"); return []
-	return [fr["idle"][0], Vector2i(24, 42)]
+	return [_team_tint(fr["idle"][0], Color(0.30, 0.55, 0.95)), Vector2i(24, 42)]
+
+## Team-tint the KEY ramp (r255 g0 b200..230) the way the game does, so the scale soldier is not raw magenta.
+func _team_tint(im: Image, tint: Color) -> Image:
+	var out := im.duplicate() as Image
+	var ramp := [tint * 0.45, tint * 0.72, tint, tint.lerp(P.WHITE, 0.38)]
+	for y in im.get_height():
+		for x in im.get_width():
+			var c := im.get_pixel(x, y)
+			if c.a < 0.5 or c.r8 != 255 or c.g8 != 0:
+				continue
+			var k := [200, 210, 220, 230].find(c.b8)
+			if k >= 0:
+				var t: Color = ramp[k]
+				t.a = c.a
+				out.set_pixel(x, y, t)
+	return out
 
 func _row() -> void:
 	var kinds: Array = IA.WORKSHOP_SPEC.keys()
