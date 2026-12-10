@@ -28,6 +28,7 @@ const SleepNode = preload("res://game/sleep.gd")   # lane qol: sleep through the
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const DevBadge = preload("res://ui/dev_badge.gd")   # lane dev-channel
 const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 const UiPrefs = preload("res://ui/ui_prefs.gd")
@@ -224,6 +225,8 @@ var command                   # lane command: game/command_mode.gd (V: free came
 var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
 
 func _ready() -> void:
+	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
+		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
@@ -374,6 +377,8 @@ func _ready() -> void:
 	title.prefs = prefs
 	title.seed_hint = _arg("seed")
 	add_child(title)
+	if DevBadge.wanted():                      # lane dev-channel: "DEV <sha> <date>" (dev builds only)
+		add_child(DevBadge.new())
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
 	title.host_world.connect(host_world)       # lane lockstep

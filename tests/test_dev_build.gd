@@ -1,0 +1,107 @@
+extends RefCounted
+## lane dev-channel: the "Project Colony Dev" build (game/dev_build.gd): version stamp parsing, the DEV badge text,
+## the multiplayer channel words, the dev updater channel (game/updater.gd: releases/tags/dev, build-sha compare) and
+## that the release channel still ignores the dev prerelease. The real exports/user dirs are
+## tools/cloud_export_smoke_dev_win.sh; the badge screenshots tools/cloud_dev_shots.sh.
+
+const DevBuild = preload("res://game/dev_build.gd")
+const Updater = preload("res://game/updater.gd")
+const DevBadge = preload("res://ui/dev_badge.gd")
+const Session = preload("res://net/session.gd")
+
+func _dev_json(extra := {}) -> String:
+	var d := {
+		"tag_name": "dev", "draft": false, "prerelease": true,
+		"name": "Project Colony Dev 0.1.10-dev.abc1234",
+		"body": "Latest reviewed code.\n\nBuild: 0.1.10-dev.abc1234 (2026-12-10)",
+		"html_url": "https://github.com/Owen-Silva/project-colony/releases/tag/dev",
+		"assets": [
+			{"name": "ProjectColony-dev.exe", "browser_download_url": "https://x/ProjectColony-dev.exe"},
+			{"name": "ProjectColony-dev.exe.sha256", "browser_download_url": "https://x/ProjectColony-dev.exe.sha256"},
+		],
+	}
+	d.merge(extra, true)
+	return JSON.stringify(d)
+
+func test_dev_build_version_parts(t) -> void:
+	t.check(not DevBuild.is_dev(), "the suite runs without the dev feature")
+	t.check(DevBuild.sha_of("0.1.10-dev.abc1234") == "abc1234", "sha from stamp")
+	t.check(DevBuild.sha_of("0.1.10-dev.ABC1234def") == "abc1234def", "sha lowercased, longer ok")
+	for v in ["0.1.10", "0.1.10-dev", "0.1.10-dev.", "0.1.10-dev.abc12", "0.1.10-dev.xyz1234", ""]:
+		t.check(DevBuild.sha_of(v) == "", "no sha in '%s'" % v)
+	t.check(DevBuild.is_dev_version("0.1.10-dev.abc1234") and DevBuild.is_dev_version("0.1.10-dev"), "dev versions")
+	t.check(not DevBuild.is_dev_version("0.1.10"), "release version is not dev")
+	t.check(DevBuild.channel_version("0.1.10", false) == "0.1.10", "release keeps its version")
+	t.check(DevBuild.channel_version("0.1.10", true) == "0.1.10-dev", "unstamped dev gets -dev")
+	t.check(DevBuild.channel_version("0.1.10-dev.abc1234", true) == "0.1.10-dev.abc1234", "stamped dev unchanged")
+	t.check(Session.game_version() == DevBuild.channel_version(
+		String(ProjectSettings.get_setting("application/config/version", "0")), false), "session version from source = release")
+
+func test_dev_build_badge_text(t) -> void:
+	t.check(DevBuild.badge_text("0.1.10-dev.abc1234", "2026-12-10") == "DEV abc1234 2026-12-10", "full badge")
+	t.check(DevBuild.badge_text("0.1.10-dev.abc1234", "") == "DEV abc1234", "no date")
+	t.check(DevBuild.badge_text("0.1.10", " ") == "DEV unstamped", "unstamped")
+	t.check(DevBuild.current_badge_text().begins_with("DEV "), "current badge: %s" % DevBuild.current_badge_text())
+	t.check(not DevBadge.wanted(), "no badge in a source run without --dev-badge")
+
+func test_dev_build_mp_words(t) -> void:
+	var a := DevBuild.channel_mismatch_text("0.1.10-dev.abc1234", "0.1.10")
+	t.check(a.begins_with("This is a dev build") and a.contains("v0.1.10"), "dev client, release host: %s" % a)
+	var b := DevBuild.channel_mismatch_text("0.1.10", "0.1.10-dev.abc1234")
+	t.check(b.begins_with("The host runs a dev build") and b.contains("Release builds cannot join"), "release client, dev host: %s" % b)
+	var c := DevBuild.channel_mismatch_text("0.1.10-dev.abc1234", "0.1.10-dev.def5678")
+	t.check(c.begins_with("Dev build mismatch") and c.contains("abc1234") and c.contains("def5678"), "two dev shas: %s" % c)
+	var d := DevBuild.channel_mismatch_text("0.1.9", "0.1.10")
+	t.check(d == "Version mismatch: you have 0.1.9, the host has 0.1.10. Update the game first.", "release words unchanged: %s" % d)
+
+func test_dev_build_updater_parse(t) -> void:
+	var r: Dictionary = Updater.parse_dev_release(_dev_json())
+	t.check(r.get("tag") == "dev" and r.get("version") == "0.1.10-dev.abc1234", "dev release: %s" % r.get("version"))
+	t.check(r.get("sha") == "abc1234", "sha: %s" % r.get("sha"))
+	t.check(r.get("exe_url") == "https://x/ProjectColony-dev.exe", "dev exe url: %s" % r.get("exe_url"))
+	t.check(r.get("sha_url") == "https://x/ProjectColony-dev.exe.sha256", "dev sha url: %s" % r.get("sha_url"))
+	t.check(Updater.asset_urls(r, "windows") == ["https://x/ProjectColony-dev.exe", "https://x/ProjectColony-dev.exe.sha256"],
+		"windows swap downloads the dev exe + sha")
+	var body_only: Dictionary = Updater.parse_dev_release(_dev_json({"name": "Dev"}))
+	t.check(body_only.get("sha") == "abc1234", "version found in the body when the name has none")
+	t.check(Updater.parse_dev_release(_dev_json({"name": "x", "body": "no stamp"})).is_empty(), "no stamp -> {}")
+	t.check(Updater.parse_dev_release(_dev_json({"tag_name": "v0.1.10"})).is_empty(), "other tag -> {}")
+	t.check(Updater.parse_dev_release(_dev_json({"draft": true})).is_empty(), "draft -> {}")
+	t.check(Updater.parse_dev_release("not json {").is_empty(), "bad JSON -> {}")
+	t.check(Updater.parse_dev_release("{\"message\": \"Not Found\"}").is_empty(), "404 body (no dev release yet) -> {}")
+	t.check(Updater.dev_version_in("build v0.1.10-dev.ABC1234 ok") == "0.1.10-dev.abc1234", "dev_version_in v-prefix, case")
+	t.check(Updater.dev_version_in("0.1.10-dev.abc1234z") == "", "no partial hex match")
+	t.check(Updater.dev_version_in("0.1.10") == "", "release version is no dev stamp")
+
+func test_dev_build_updater_compare(t) -> void:
+	t.check(Updater.dev_is_newer("def5678", "0.1.10-dev.abc1234"), "other sha = update")
+	t.check(not Updater.dev_is_newer("abc1234", "0.1.10-dev.abc1234"), "same sha = up to date")
+	t.check(not Updater.dev_is_newer("abc1234def0", "0.1.10-dev.abc1234"), "longer same sha = up to date")
+	t.check(not Updater.dev_is_newer("ABC1234", "0.1.10-dev.abc1234"), "case-insensitive")
+	t.check(Updater.dev_is_newer("abc1234", "0.1.10-dev"), "unstamped dev takes any stamped release")
+	t.check(not Updater.dev_is_newer("", "0.1.10-dev.abc1234") and not Updater.dev_is_newer("abc", "0.1.10-dev"), "no sha never offers")
+
+func test_dev_build_release_channel_ignores_dev(t) -> void:
+	t.check(Updater.parse_release(_dev_json()).is_empty(), "release channel: the dev prerelease is ignored")
+	t.check(Updater.parse_release(_dev_json({"prerelease": false})).is_empty(), "even marked final, tag 'dev' is no version")
+	t.check(Updater.DEV_URL.ends_with("/releases/tags/dev"), "dev channel URL: %s" % Updater.DEV_URL)
+	t.check(Updater.LATEST_URL.ends_with("/releases/latest") and Updater.DEV_URL != Updater.LATEST_URL, "release channel stays releases/latest")
+
+func scene_test_dev_build_updater_dev_check(t) -> void:
+	var u = Updater.new()            # not in the tree: no _ready, no network; drive the dev check handler directly
+	u.dev = true
+	u.current_version = "0.1.10-dev.abc1234"
+	u._handle_dev_check(_dev_json().to_utf8_buffer())
+	t.check(u.latest.is_empty() and u.state == Updater.State.IDLE, "same sha: nothing offered")
+	u._handle_dev_check(_dev_json({"name": "0.1.10-dev.def5678", "body": ""}).to_utf8_buffer())
+	t.check(u.latest.get("sha") == "def5678" and u.state == Updater.State.AVAILABLE, "new sha: offered (state %s)" % u.state)
+	u.free()
+
+func scene_test_dev_build_badge(t) -> void:
+	var b = DevBadge.new()
+	t.root.add_child(b)
+	t.check(b.layer == 99 and b.label != null, "badge layer + label")
+	t.check(b.label.text.begins_with("DEV "), "label: %s" % b.label.text)
+	t.check(b.label.mouse_filter == Control.MOUSE_FILTER_IGNORE, "never takes input")
+	t.check(b.label.theme_type_variation == &"HudLabel", "HudLabel look")
+	b.queue_free()

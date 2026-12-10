@@ -67,6 +67,7 @@ const WorldMp = preload("res://net/world_mp.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const DevBuild = preload("res://game/dev_build.gd")   # lane dev-channel: dev builds only meet the same dev build
 const Ping = preload("res://net/ping.gd")
 const Names = preload("res://sim/names.gd")
 
@@ -381,7 +382,7 @@ func _hello(id: int, m: Dictionary) -> void:
 	var claimed := -1
 	var linking := -1   # a link code: this key is ADDED to that colony
 	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
-		why = "Version mismatch: you have %s, the host has %s. Update the game first." % [String(m.get("ver", "?")), game_version()]
+		why = DevBuild.channel_mismatch_text(String(m.get("ver", "?")), game_version())
 	elif key.length() < 16:
 		why = "Bad player key."
 	elif wm.is_banned(kh):
@@ -1417,8 +1418,10 @@ static func name_error(n: String) -> String:
 		return "A name uses only letters, numbers and spaces."
 	return ""
 
+## Lane dev-channel: a dev build's version carries "-dev.<sha>" (stamped at export), so the exact match above only lets
+## the same dev build in; release and dev never meet (DevBuild.channel_mismatch_text says why).
 static func game_version() -> String:
-	return String(ProjectSettings.get_setting("application/config/version", "0"))
+	return DevBuild.channel_version(String(ProjectSettings.get_setting("application/config/version", "0")), DevBuild.is_dev())
 
 ## A new colony's civ name when the player gave none: "House <name>" (16 characters at most).
 static func default_civ(name: String) -> String:
