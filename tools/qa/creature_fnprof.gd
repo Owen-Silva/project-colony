@@ -15,7 +15,6 @@ extends "res://tools/qa/creature_prof.gd"
 ## end hash must equal the plain run's.
 ## <godot> --headless --path . -s tools/qa/creature_fnprof.gd -- --mode=sim --seed=2 --days=10 --prof=1 --side=lane
 
-const Defs = preload("res://sim/defs.gd")
 const _EVERY := 11
 const _REP := 16
 const _WHAT := ["scan", "far", "target_ok", "target_pos", "retarget", "flee", "dawn"]
