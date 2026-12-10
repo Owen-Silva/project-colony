@@ -6,8 +6,8 @@ extends SceneTree
 ## (idle, walk, attack, down left to right) and all_2x.png (every kind, both teams). Prints one "BEASTS kind" line per
 ## kind (lowest ink row per frame, bbox) and "BEASTS shots: N, errors: E" at the end.
 
-const P = preload("res://art/palette.gd")
-const RECIPE := "res://art/recipes/army_beasts.gd"
+const P = preload("res://game/art/palette.gd")
+const RECIPE := "res://game/art/recipes/army_beasts.gd"
 const ANIMS := ["idle", "walk", "attack", "down"]
 const COUNTS := {"idle": 2, "walk": 4, "attack": 3, "down": 1}
 const SHADE := [0.55, 0.72, 0.88, 1.0]
@@ -89,7 +89,7 @@ func _run() -> void:
 			if im.get_width() != 48 or im.get_height() != 48 or im.get_format() != Image.FORMAT_RGBA8:
 				_fail("%s frame %d: %dx%d fmt %d" % [kind, i, im.get_width(), im.get_height(), im.get_format()])
 				continue
-			distinct[im.get_data().hash()] = true
+			distinct[hash(im.get_data())] = true
 			var low := -1
 			for y in 48:
 				for x in 48:
