@@ -98,7 +98,12 @@ func morale_tick(u: int, secs: int) -> void:
 			mine = true
 			if cf >= 0:
 				fcl = cls[cf]
-		var oy := j % nr - rr
+		# rows nearest first (oy = 0, -1, 1, -2, 2, ...): u's own chains reach fcap friends and own >= foe sooner, so
+		# the walk stops earlier (no result depends on the order, see above)
+		var k := j % nr
+		var oy := (k + 1) >> 1
+		if (k & 1) != 0:
+			oy = -oy
 		var ey := 0
 		if oy > 0:
 			ey = (oy << sh) - fy
