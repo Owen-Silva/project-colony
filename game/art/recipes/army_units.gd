@@ -1364,8 +1364,8 @@ static func _v021_base(kind: String) -> Dictionary:
 			return {"fh": Vector2(6, 0), "ta": 0.0, "kneel": true, "tall": -1}
 		"sniper":         # kneeling, scoped rifle at the shoulder
 			return {"fh": Vector2(6, -4), "ta": -6.0, "kneel": true, "tall": -1}
-		"rocket_soldier": # tube on the shoulder
-			return {"fh": Vector2(6, -3), "ta": -4.0}
+		"rocket_soldier": # tube on the shoulder, the flared back end sticking out behind him
+			return {"fh": Vector2(6, -4), "ta": -4.0}
 		"engineer":       # big wrench up in the near hand
 			return {"fh": Vector2(6, 2), "bh": Vector2(-7, 2), "ta": -62.0}
 		"bandit_musket":  # brass blunderbuss low at the hip, hunched
@@ -1922,10 +1922,11 @@ static func _scoped_rifle(im: Image, h: Vector2, deg: float) -> void:
 static func _launcher(im: Image, h: Vector2, deg: float, fired: bool) -> void:
 	var u := Vector2.from_angle(deg_to_rad(deg))
 	var v := u.orthogonal()
-	Px.poly(im, PackedVector2Array([h - u * 10.0 + v * 2.0, h - u * 12.5 + v * 3.0, h - u * 12.5 - v * 3.0,
-		h - u * 10.0 - v * 2.0]), DRAB[0])
-	C._seg(im, h - u * 10.0, h + u * 9.0, DRAB[1], 3)
-	C._seg(im, h - u * 10.0 + v * 1.0, h + u * 9.0 + v * 1.0, DRAB[2], 1)
+	Px.poly(im, PackedVector2Array([h - u * 16.0 + v * 2.0, h - u * 18.5 + v * 3.5, h - u * 18.5 - v * 3.5,
+		h - u * 16.0 - v * 2.0]), DRAB[0])
+	C._seg(im, h - u * 16.0, h + u * 9.0, DRAB[1], 3)
+	C._seg(im, h - u * 16.0 + v * 1.0, h + u * 9.0 + v * 1.0, DRAB[2], 1)
+	C._seg(im, h - u * 12.0 + v * 1.5, h - u * 12.0 - v * 1.5, KEY[2], 1)
 	C._seg(im, h - u * 1.0, h - u * 1.0 - v * 3.5, DRAB[0], 1)
 	C._seg(im, h + u * 4.0, h + u * 4.0 - v * 2.5, DRAB[0], 1)
 	_pt(im, h + u * 2.0 + v * 2.5, P.METAL[3])
@@ -2082,16 +2083,19 @@ static func _v021_fx(im: Image, kind: String, q: Dictionary, fh: Vector2, fi: in
 						var p := m + u * 8.0 + v * o
 						C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[3])
 				if kind == "rocket_soldier":    # backblast
-					_smoke(im, fh - u * 13.0 + Vector2(0, 3))
-					var b := fh - u * 13.0
+					_smoke(im, fh - u * 19.0 + Vector2(0, 3))
+					var b := fh - u * 19.0
 					for k in 3:
 						var p := b - u * float(k)
 						C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[3] if k == 0 else P.FIRE[2])
 			if q.get("smoke", false):
 				_smoke(im, m)
 			if q.get("casing", false):
-				C._fx_put(im, roundi(fh.x) - 1, roundi(fh.y) - 6, P.BRASS[3])
-				C._fx_put(im, roundi(fh.x) - 3, roundi(fh.y) - 8, P.BRASS[2])
+				# spent brass flips up out of the breech, clear of the head
+				var c1 := fh + u * 6.0 + v * 5.0
+				var c2 := fh + u * 8.0 + v * 8.0
+				C._fx_put(im, roundi(c1.x), roundi(c1.y), P.BRASS[3])
+				C._fx_put(im, roundi(c2.x), roundi(c2.y), P.BRASS[2])
 
 ## Down frame: the dropped weapon on the ground behind the body.
 static func _v021_down_gear(im: Image, kind: String) -> void:

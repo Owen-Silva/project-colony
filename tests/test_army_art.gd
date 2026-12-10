@@ -129,10 +129,11 @@ func test_army_atlas_digest(t) -> void:
 		t.check(d.length() == 32, "digest computed")
 
 ## Silhouettes (lane v021-art L13): the idle frame 0 alpha masks (a > 0.5) of every pair of kinds (army_units.gd and
-## army_beasts.gd) must differ in at least SIL_MIN pixels, so no two kinds read as the same shape at 1x. SIL_MIN = 20:
-## about the area of a hat crest or a short weapon at 1x (a 48x48 cell, a body is ~350 px); one-pixel pose nudges stay
-## under it, a real distinguishing item (weapon, headgear, pack) clears it.
-const SIL_MIN := 20
+## army_beasts.gd) must differ in at least SIL_MIN pixels, so no two kinds read as the same shape at 1x. SIL_MIN = 40:
+## about the area of a short weapon plus its outline, or a hat, at 1x (a 48x48 cell, a body is ~350 px); one-pixel pose
+## nudges and recolours stay well under it, a real distinguishing item (weapon, headgear, pack) clears it. The closest
+## pair when this was set (run 1 of lane L13) was trooper / rocket_soldier at 50 px; every old pair is above 80.
+const SIL_MIN := 40
 const AU = preload("res://game/art/recipes/army_units.gd")
 const AB = preload("res://game/art/recipes/army_beasts.gd")
 
