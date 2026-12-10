@@ -331,6 +331,7 @@ func _material(p: Dictionary, ids: Dictionary, s) -> ShaderMaterial:
 	m.set_shader_parameter("water_id", ids.get(p.get("water", ""), 255))
 	m.set_shader_parameter("mountain_id", ids.get(p.get("mountain", ""), 255))
 	m.set_shader_parameter("cliff_layer", layers.find(cliff))
+	m.set_shader_parameter("cliff_cells", p.get("cliff_cells", 0))   # cliff sheet pieces (0 = classic cliff)
 	m.set_shader_parameter("mirror_mask", mirror)
 	m.set_shader_parameter("zoom", 2.0)
 	m.set_shader_parameter("foam_col", p.get("foam", P.FOAM))
