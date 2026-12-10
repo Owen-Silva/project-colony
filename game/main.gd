@@ -1612,6 +1612,8 @@ static func status_text(paused: bool, speed: int, z: float) -> String:
 
 func _update_hud() -> void:
 	if not sim.events.is_empty():
+		if helper != null:
+			helper.events.feed(sim, me)   # the "?" helper's history of my messages (client-side, never saved)
 		if MeView.is_mp(sim):   # MP-VIEW: the newest of MY messages (to me, or to everyone)
 			for i in range(sim.events.size() - 1, -1, -1):
 				if MeView.event_is_mine(sim, i, me):
