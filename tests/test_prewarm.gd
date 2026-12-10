@@ -65,7 +65,7 @@ func scene_test_prewarm_shows_both_screens_then_restores(t) -> void:
 	t.check(not bm.is_processing_input(), "stage 0: Build's input is off under the cover")
 	t.check(bm._z_t >= 1.0 and is_equal_approx(m.zoom, z0) and not m.map_view.visible, "stage 0: its enter glide held: the hero zoom, no map")
 	t.check(not Prewarm.wanted(), "once per process")
-	bm._process(0.5)   # (a long first frame: the held glide must not move the zoom)
+	bm.camera_px(m.render_px, 0.5)   # (a long first frame: the held glide must not move the zoom)
 	t.check(is_equal_approx(m.zoom, z0), "the held glide stays put (%s)" % m.zoom)
 	p.step()
 	t.check(p.stage == 1 and is_equal_approx(m.zoom, Prewarm.FAR_ZOOM) and bm.is_active(), "stage 1: Build at %sx (its enter zoom)" % Prewarm.FAR_ZOOM)
@@ -117,7 +117,8 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 		pb.step()
 		t.check(not m.build_mode.is_active(), "the player's leave stands")
 		pb.finish()
-		m.build_mode._process(1.0)   # the glide ends
+		for i in 5:
+			m.build_mode.camera_px(m.render_px, 1.0)   # the glide ends
 		t.check(is_equal_approx(m.zoom, z0), "the glide home lands on the player's zoom (%s)" % m.zoom)
 		t.check(not m.map_view.visible and m.world_root.visible, "the warm-up's map closed")
 		pb.queue_free()
