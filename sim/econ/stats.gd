@@ -201,13 +201,14 @@ func _day(e) -> void:
 	ind[DE.Ind.DEBT_GDP_BP] = F.ratio_bp(led.loan(DE.ACC_GOV), ind[DE.Ind.GDP_Y]) if ind[DE.Ind.GDP_Y] > 0 else 0
 	_extras(e, k)
 	_headlines(e)
-	_record_day(s)
+	_record_day(e, s)
 
-## Day close: keep the charted indicators for the Overview (view data; the sim never reads day_r).
-func _record_day(s: int) -> void:
+## Day close: keep the charted indicators for the Overview (view data; the sim never reads day_r). Through
+## e.indicator: pop, treasury, debt, rate and unemployment are read live there and never stored in ind.
+func _record_day(e, s: int) -> void:
 	var w := DAY_KEYS.size()
 	for j in w:
-		day_r[s * w + j] = ind[int(DAY_KEYS[j])]
+		day_r[s * w + j] = e.indicator(int(DAY_KEYS[j]))
 	day_n = mini(day_n + 1, R)
 
 ## Daily history for the UI: {ind id string: [oldest .. newest]} over the last day_n day closes.

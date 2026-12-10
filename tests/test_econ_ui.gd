@@ -132,7 +132,9 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var hist: Dictionary = snap.stats.hist
 	for k in ["treasury", "gdp_y", "u_bp", "infl_bp", "rate_bp", "wage_index", "pop", "gov_debt"]:
 		t.check(hist.has(k) and (hist[k] as Array).size() == 3, "hist.%s has 3 day closes" % k)
-	t.check(int(hist.pop[2]) > 0, "day close recorded the citizens (%d)" % int(hist.pop[2]))
+	t.check(int(hist.pop[2]) > 0 and int(hist.treasury[2]) > 0 and int(hist.rate_bp[2]) > 0,
+		"day close records the live indicators too (pop %d, treasury %d, rate %d)" % [int(hist.pop[2]),
+		int(hist.treasury[2]), int(hist.rate_bp[2])])
 	var e2 = Econ.new()
 	e2.from_dict(e.to_dict())
 	t.check(e2.snapshot().stats.hist == hist and e2.state_hash() == e.state_hash(), "day history survives save/load")
