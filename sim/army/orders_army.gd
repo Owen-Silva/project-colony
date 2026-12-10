@@ -514,22 +514,14 @@ func squad_second(_army, _sq: int) -> void:
 ## Formation slot goal (SUB) of member u of squad sq around the current order point (or the post).
 func slot_goal(army, sq: int, u: int) -> Vector2i:
 	var S = army.squads
-	# each S.* read is a dynamic property lookup on the untyped squads: S.ox[sq] is read once
-	var cx: int = S.ox[sq]
-	var cy: int
-	if cx >= 0:
-		cy = S.oy[sq]
-	else:
-		cx = S.post_x[sq]
-		cy = S.post_y[sq]
+	var cx: int = S.ox[sq] if S.ox[sq] >= 0 else S.post_x[sq]
+	var cy: int = S.oy[sq] if S.ox[sq] >= 0 else S.post_y[sq]
 	if cx < 0:
 		return Vector2i(army.x[u], army.y[u])
 	_ensure(sq)
 	var m: PackedInt32Array = S.members[sq]
-	var ms := m.size()
-	var cnt := mini(ms, NMAX)
-	var frm: int = S.form[sq]
-	if sn[sq] != ms:
+	var cnt := mini(m.size(), NMAX)
+	if sn[sq] != m.size():
 		_sids = m.slice(0, cnt)
 		_roles.resize(cnt)
 		_px.resize(cnt)
@@ -539,20 +531,16 @@ func slot_goal(army, sq: int, u: int) -> Vector2i:
 			_roles[i] = Formations.Role.MEDIC if (f & AD.F_HEALER) != 0 else (Formations.Role.RANGED if (f & AD.F_RANGED) != 0 else Formations.Role.MELEE)
 			_px[i] = Defs.wrap_delta_sub(army.x[_sids[i]], cx)
 			_py[i] = int(army.y[_sids[i]]) - cy
-		Formations.assign(frm, fc[sq], _sids, _roles, _px, _py, _sids.find(int(S.leader[sq])), _out)
+		Formations.assign(S.form[sq], fc[sq], _sids, _roles, _px, _py, _sids.find(int(S.leader[sq])), _out)
 		for i in NMAX:
 			sl[sq * NMAX + i] = _out[i] if i < cnt else -1
-		sn[sq] = ms
+		sn[sq] = m.size()
 	var idx := m.find(u)
 	var s := sl[sq * NMAX + idx] if idx >= 0 and idx < NMAX else -1
 	if s < 0:
 		return Vector2i(cx, cy)
-	# Formations.slot(frm, cnt, fc[sq], s), inline (one static call for the table instead of slot -> base -> _ensure)
-	var tb: PackedInt32Array = Formations.table()
-	var n1 := clampi(cnt, 1, NMAX)
-	var b: int = Formations._base[(clampi(frm, 0, AD.FORMS.size() - 1) * Formations.FACINGS + posmod(fc[sq], Formations.FACINGS)) * (NMAX + 1) + n1] \
-			+ 2 * clampi(s, 0, n1 - 1)
-	return Vector2i(posmod(cx + tb[b], Defs.WORLD_W_SUB), clampi(cy + tb[b + 1], 0, Defs.WORLD_H_SUB - 1))
+	var off := Formations.slot(S.form[sq], cnt, fc[sq], s)
+	return Vector2i(posmod(cx + off.x, Defs.WORLD_W_SUB), clampi(cy + off.y, 0, Defs.WORLD_H_SUB - 1))
 
 # --- Save / hash ----------------------------------------------------------------------------------------
 
