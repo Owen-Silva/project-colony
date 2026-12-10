@@ -297,7 +297,7 @@ func refresh(sim, selected_id: int) -> void:
 		var tip := idle_tip(ip)              # lane fix-screens: who the counts are (citizens on), on change only
 		if res_label.tooltip_text != tip:
 			res_label.tooltip_text = tip
-			res_label.mouse_filter = Control.MOUSE_FILTER_IGNORE if tip == "" else Control.MOUSE_FILTER_PASS
+	_sync_res_tip()
 	relayout = _refresh_cit(sim) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
@@ -444,6 +444,36 @@ static func colonists_text(c, ip: Vector2i) -> String:
 	if ip.y > 0:
 		parts.append("%d resting" % ip.y)
 	return "Colonists %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+
+## Lane ui-follow: the Colonists line's hover stays off while a full screen is up (a bar menu, the overview, the map,
+## the pause menu): it hung over People / Government when the screen opened under a still mouse. Opening one hides
+## the shown tooltip at once (hiding its control cancels it, Viewport._gui_hide_control) and stops new ones.
+func _sync_res_tip() -> void:
+	var off := res_label.tooltip_text == "" or screen_up()
+	var f := Control.MOUSE_FILTER_IGNORE if off else Control.MOUSE_FILTER_PASS
+	if res_label.mouse_filter == f:
+		return
+	res_label.mouse_filter = f
+	if off and res_label.visible:
+		res_label.visible = false
+		res_label.visible = true
+
+## A full screen is open over the game: a bar menu (People, Government, Tech ...), the overview, the map or the
+## pause menu. Duck-typed on the parent (main); false without one (tests).
+func screen_up() -> bool:
+	var m = get_parent()
+	if m == null:
+		return false
+	var menus = m.get("menus")
+	if menus != null and menus.open_slot() >= 0:
+		return true
+	var ov = m.get("overview")
+	if ov != null and ov.is_open():
+		return true
+	if _map != null and _map.visible:
+		return true
+	var h = m.get("hud")
+	return h != null and h.has_method("menu_open") and h.menu_open()
 
 ## The status line's hover (citizens on; "" off). Built only when the line changes.
 static func idle_tip(ip: Vector2i) -> String:

@@ -131,3 +131,28 @@ func test_news_class_words_agree_with_count(t) -> void:
 	var mig2: String = n.text_of({"kind": DE.NewsKind.MIGRATION, "subject": 2, "a": 4, "b": 5})
 	t.check(mig2.begins_with("1 professional moved to town"), "one arrival: %s" % mig2)
 	t.check(News._cls(2, 2) == "professionals" and News._cls(9, 1) == "person", "plural default, unknown class")
+
+## Item 7: the Colonists line's hover is off while a full screen is up, back on after.
+func scene_test_colonists_tip_off_under_screens(t) -> void:
+	var Sim = load("res://sim/sim.gd")
+	Sim.citizens_new_worlds = true
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "uifollow_saves/"
+	m.worlds_dir = t.tmp_dir + "uifollow_worlds/"
+	t.root.add_child(m)
+	Sim.citizens_new_worlds = false
+	var h = m.hud_colony
+	var rl: Label = h.res_label
+	rl.tooltip_text = "who the counts are"
+	h._sync_res_tip()
+	t.check(not h.screen_up(), "no screen open at the start")
+	t.check(rl.mouse_filter == Control.MOUSE_FILTER_PASS, "hover on over the game")
+	m.overview.open(m.sim)
+	h._sync_res_tip()
+	t.check(h.screen_up() and rl.mouse_filter == Control.MOUSE_FILTER_IGNORE, "hover off under the overview")
+	t.check(rl.visible, "the line itself stays shown")
+	m.overview.close()
+	h._sync_res_tip()
+	t.check(not h.screen_up() and rl.mouse_filter == Control.MOUSE_FILTER_PASS, "hover back after it closes")
+	m.free()
