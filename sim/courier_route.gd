@@ -450,10 +450,10 @@ class Run:
 		if goal < 0:
 			return out
 		var rev := PackedInt32Array()
-		var n := goal
-		while n >= 0:
-			rev.append(Defs.tkey(n % FRAME + ox, n / FRAME))
-			n = fpar[n]
+		var cur := goal
+		while cur >= 0:
+			rev.append(Defs.tkey(cur % FRAME + ox, cur / FRAME))
+			cur = fpar[cur]
 		for i: int in range(rev.size() - 1, -1, -1):
 			out.append(rev[i])
 		return out
