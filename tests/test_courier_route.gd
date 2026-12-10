@@ -8,7 +8,6 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
 const CR = preload("res://sim/courier_route.gd")
-const Letters = preload("res://sim/letters.gd")
 
 const SEEDS := [1, 42, 777, 515151, 20261210]
 const SY := 5120          # spots near the middle latitudes (where Sim.find_landing puts colonies)
@@ -179,7 +178,8 @@ func ref_ticks(w, from: Vector2i, to: Vector2i) -> int:
 # --- tests ----------------------------------------------------------------------------------------------
 
 func test_courier_route_constants(t) -> void:
-	t.check(CR.STEP_T == Letters.STEP_T and CR.STEP_TD == Letters.STEP_TD, "step costs match Letters")
+	# = Letters.STEP_T / STEP_TD (16 / 23); not preloaded here: sim/letters.gd does not parse yet on this base (no Defs preload)
+	t.check(CR.STEP_T == 16 and CR.STEP_TD == 23, "step costs 16 / 23 (as Letters)")
 	t.check(CR.BLOCK == 8, "label arrays assume 8x8 blocks")
 	print("ROUTE caps: MAX_REACH=%d MAX_BLOCKS=%d MAX_COARSE=%d MAX_FINE=%d MARGIN_B=%d" % [CR.MAX_REACH,
 		CR.MAX_BLOCKS, CR.MAX_COARSE, CR.MAX_FINE, CR.MARGIN_B])
