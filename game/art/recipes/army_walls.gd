@@ -5,12 +5,18 @@ extends RefCounted
 ## then a crop to the cell. Each cell draws only its own tile's points (the north pad is cleared after the ink,
 ## the south pad is never drawn), so painter's order (rows north to south) composes seamless runs and correct
 ## occlusion even between different kinds. Team parts use only the exact KEY ramp.
+## v0.2.1 (lane v021-art-L15): concrete_wall (wall(), same masks + stages as stone_wall: pale grey blocks, darker
+## seams, a KEY team band; damage = notches with rebar) and the modern defences via defence(kind, stage): bunker,
+## mg_nest, at_gun, landmine. Same WALL_SIZE / WALL_ORIGIN cell (one tile, origin = tile centre on the ground);
+## stage 0 intact, 1 damaged (landmine 1 = spent: a scorched crater). Guns are drawn in screen space over the
+## heightmap (layers with an owner row, so the depth-edge ink still outlines them); they face south-west.
 
 const WALL_SIZE := Vector2i(32, 56)
 const WALL_ORIGIN := Vector2i(16, 40)   # tile centre on the ground; the 32x32 ground footprint is rows 24..55
 const TOWER_SIZE := Vector2i(32, 80)
 const TOWER_ORIGIN := Vector2i(16, 64)
-const KINDS := ["stone_wall", "palisade"]
+const KINDS := ["stone_wall", "palisade", "concrete_wall"]   # army_art.gd bakes its own WALL_KINDS list, not this
+const DEFENCE_KINDS := ["bunker", "mg_nest", "at_gun", "landmine"]
 const KEY := [Color(1, 0, 200.25 / 255.0), Color(1, 0, 210.25 / 255.0), Color(1, 0, 220.25 / 255.0), Color(1, 0, 230.25 / 255.0)]  # team-colour key ramp, dark to light
 
 ## mask bits N=1 E=2 S=4 W=8 = connected neighbour; stage 0 intact, 1 damaged.
@@ -18,8 +24,20 @@ static func wall(kind: String, mask: int, stage: int) -> Image:
 	var b := _B.new(WALL_SIZE.y, WALL_ORIGIN.y)
 	if kind == "palisade":
 		b.palisade(mask, stage)
+	elif kind == "concrete_wall":
+		b.concrete(mask, stage)
 	else:
 		b.stone(mask, 6, 24, stage, 0)
+	return b.finish()
+
+## One-tile modern defence (DEFENCE_KINDS), WALL_SIZE canvas at WALL_ORIGIN; stage 0 intact, 1 damaged / spent.
+static func defence(kind: String, stage: int) -> Image:
+	var b := _B.new(WALL_SIZE.y, WALL_ORIGIN.y)
+	match kind:
+		"bunker": b.bunker(stage)
+		"mg_nest": b.mg_nest(stage)
+		"at_gun": b.at_gun(stage)
+		_: b.landmine(stage)
 	return b.finish()
 
 ## axis 0 = gate in an E-W running wall (passage N-S), axis 1 = gate in an N-S running wall.
@@ -41,7 +59,7 @@ class _B extends RefCounted:
 	const G := 64          # grid side, u,v in [-32,31]
 	const PAD := 16
 	const NONE := -9999
-	enum { STONE = 1, MERLON, STAKE, PLANK, METAL, RUBBLE, POLE, FLOOR, LOG, DOOR, PAVE }
+	enum { STONE = 1, MERLON, STAKE, PLANK, METAL, RUBBLE, POLE, FLOOR, LOG, DOOR, PAVE, CONC, CRUB, REBAR, DOME, BAG, EARTH, MINE, SCORCH }
 	var ch := 56
 	var oy := 40
 	var W := 64
@@ -122,7 +140,7 @@ class _B extends RefCounted:
 	## Damage: two chunky notches knocked out of the crest across the run, each a flat 5 px bite 8 deep with
 	## 2 px shoulders 4 deep; the crest between them drops 2 and every merlon over the broken span goes, so no
 	## thin spire is left standing. Each notch has a rubble heap at the wall foot below it; the cracks are decals.
-	func bites(mask: int, hw: int, h: int, salt: int) -> void:
+	func bites(mask: int, hw: int, h: int, salt: int, m: int = STONE, rub: int = RUBBLE) -> void:
 		var ew := _ew(mask)
 		for k in 2:
 			_notch[k] = (-6 if k == 0 else 5) + Px.hash3(k, salt, 11) % 3 - 1
@@ -134,16 +152,16 @@ class _B extends RefCounted:
 				var vv := w if ew else t
 				var hh := hat(uu, vv)
 				if hh >= h - 2:
-					setp(uu, vv, mini(hh, h - dep), STONE)
+					setp(uu, vv, mini(hh, h - dep), m)
 		for k in 2:
-			_heap(_notch[k], hw, ew, k)
+			_heap(_notch[k], hw, ew, k, rub)
 
 	## A rubble heap against the wall foot: four fallen blocks (a 3x2 block 3 high on the wall, a 3x1 block 2 high,
 	## a 2x2 slab and a pebble out front), mirrored for k 1. South of the face at v = hw for an E-W run, west (k 0)
 	## or east (k 1) of the side for an N-S run. Each block stands on the ground, so it reads grounded.
 	const _HEAP := [[-3, -1, 0, 1, 3], [1, 3, 0, 0, 2], [0, 1, 1, 2, 1], [3, 3, 2, 2, 1]]
 
-	func _heap(c: int, hw: int, ew: bool, k: int) -> void:
+	func _heap(c: int, hw: int, ew: bool, k: int, m: int = RUBBLE) -> void:
 		for b in _HEAP:
 			for dd in range(b[0], b[1] + 1):
 				var d: int = dd if k == 0 else -dd
@@ -151,7 +169,7 @@ class _B extends RefCounted:
 					var uu: int = c + d if ew else (-hw - 1 - r if k == 0 else hw + r)
 					var vv: int = hw + r if ew else c + d
 					if hat(uu, vv) < 0 and absi(vv) <= 15 and absi(uu) <= 15:
-						setp(uu, vv, b[4], RUBBLE)
+						setp(uu, vv, b[4], m)
 
 	func palisade(mask: int, st: int) -> void:
 		stage = st
@@ -377,6 +395,8 @@ class _B extends RefCounted:
 			return P.PLANK[1] if posmod(u, 3) == 0 else P.PLANK[2]
 		if m == POLE:
 			return P.WOOD[3] if top else P.WOOD[1]
+		if m >= CONC:
+			return _shade_modern(m, u, v, h, top, H, r)
 		return P.STONE[2]
 
 	func decals() -> void:
@@ -400,6 +420,8 @@ class _B extends RefCounted:
 			_banner(-9, 10, 38, 12)
 			_banner(5, 10, 38, 12)
 			_pennant()
+		elif _kind in ["concrete", "bunker", "mg_nest", "at_gun", "landmine"]:
+			_decals_modern()
 		elif _kind == "stone" and stage == 1:
 			if _ew(_mask):
 				for k in 2:
@@ -429,13 +451,13 @@ class _B extends RefCounted:
 
 	## Zig-zag crack on face row vf from (u0, h0) down to h1: ink with a lit stone edge on its right, stepping
 	## one column every 2-3 rows (alternating sides) so it reads as one clean break, not noise.
-	func _crack(u0: int, vf: int, h0: int, h1: int, salt: int) -> void:
+	func _crack(u0: int, vf: int, h0: int, h1: int, salt: int, edge: Color = P.STONE[3]) -> void:
 		var u := u0
 		var dir := 1
 		var run := 0
 		for h in range(h0, h1 - 1, -1):
 			dec(u, vf, h, P.INK)
-			dec(u + 1, vf, h, P.STONE[3])
+			dec(u + 1, vf, h, edge)
 			run += 1
 			if run >= 2 + Px.hash3(h, salt, 71) % 2:
 				run = 0
@@ -481,3 +503,314 @@ class _B extends RefCounted:
 				var c: Color = TK[3] if j == 0 else (TK[2] if j < hgt - 1 else TK[0])
 				if stage == 1 and (i + j) % 3 == 0 and i > 2: continue
 				_put(x0 + i, y, 0, c)
+
+	# --- v0.2.1 modern defences (lane v021-art-L15) ----------------------------------------------------------
+
+	## Concrete wall: the stone_wall masks and stages on a lower (20), thinner (10) flat-topped run with no merlons:
+	## pale poured blocks with darker seams and a KEY team band; damage = the same two notches, rust rebar sticking up.
+	func concrete(mask: int, st: int) -> void:
+		stage = st; _mask = mask; _kind = "concrete"
+		plan(mask, 5, 20, CONC)
+		if st == 1:
+			bites(mask, 5, 20, 7 * 16 + mask, CONC, CRUB)
+			var ew := _ew(mask)
+			for k in 2:
+				for j in 2:
+					var t: int = _notch[k] - 1 + j * 2
+					var w := -2 + j * 3
+					setp(t if ew else w, w if ew else t, 16 - j, REBAR)
+
+	## Bunker: an oval concrete pillbox (30 x 23) with 7-high walls under a dome rising to 14; a KEY band above a
+	## dark firing slit on the south face. Stage 1: a chunk blown out of the south-east dome (rebar, rubble).
+	func bunker(st: int) -> void:
+		stage = st; _kind = "bunker"
+		for v in range(-12, 12):
+			for u in range(-15, 15):
+				var du := (u + 0.5) / 14.5
+				var dv := (v + 0.5) / 11.5
+				var d2 := du * du + dv * dv
+				if d2 <= 1.0:
+					setp(u, v, 7 + int(round(7.0 * sqrt(1.0 - d2))), DOME)
+		if st == 1:
+			for v in range(-6, 8):
+				for u in range(1, 14):
+					var hh := hat(u, v)
+					var d := Vector2(u - 7, v - 1).length()
+					if hh >= 0 and d < 6.0 + float(Px.hash3(u, v, 5) % 2):
+						setp(u, v, maxi(4, hh - 7 + int(d * 0.6)), CRUB)
+			setp(6, 0, hat(6, 0) + 4, REBAR)
+			setp(9, 2, hat(9, 2) + 3, REBAR)
+			for v in range(11, 14):
+				for u in range(4, 11):
+					if hat(u, v) < 0 and Px.hash3(u, v, 17) % 4 != 0:
+						setp(u, v, 1 + Px.hash3(u, v, 19) % 3, CRUB)
+
+	## MG nest: a ring of sandbags (outer 13, inner 8.5, two courses, 6 high) open at the back, a dug earth floor,
+	## an MG on a tripod aiming south-west and a KEY pennant on a stake at the back right. Stage 1: the front bags
+	## blown down to one course and the gun knocked over.
+	func mg_nest(st: int) -> void:
+		stage = st; _kind = "mg_nest"
+		for v in range(-13, 13):
+			for u in range(-14, 14):
+				var fu := u + 0.5
+				var fv := (v + 0.5) / 0.85
+				var rr := sqrt(fu * fu + fv * fv)
+				if rr > 13.0:
+					continue
+				if rr < 8.5 or (v < -7 and absi(u * 2 + 1) <= 5):
+					setp(u, v, 0, EARTH)
+				elif st == 1 and v > 0 and u > -3 and u < 8:
+					setp(u, v, 3, BAG)
+				else:
+					setp(u, v, 6, BAG)
+		setp(9, -8, 15, POLE)
+
+	## AT gun: a low sandbag crescent in front of a dug pit, the gun itself in screen space (split trail behind,
+	## two wheels, a slanted shield with a KEY stripe, a long barrel with a muzzle brake aiming south-west).
+	## Stage 1: shield corner torn off, barrel drooped to the ground, the front bags breached.
+	func at_gun(st: int) -> void:
+		stage = st; _kind = "at_gun"
+		for v in range(-12, 13):
+			for u in range(-13, 13):
+				var fu := u + 0.5
+				var fv := (v + 0.5) / 0.85
+				var rr := sqrt(fu * fu + fv * fv)
+				if rr > 12.5:
+					continue
+				if rr >= 9.5 and v >= 1:
+					if st == 0 or u < -1 or u > 4:
+						setp(u, v, 3, BAG)
+				elif rr < 10.5:
+					setp(u, v, 0, EARTH)
+
+	## Landmine: a small dark disc (7 across) half buried in a patch of turned earth, a 2x2 pressure plate with a
+	## KEY dot; clods cover part of the rim. Stage 1 (spent): a scorched crater with a thrown-up earth rim.
+	func landmine(st: int) -> void:
+		stage = st; _kind = "landmine"
+		for v in range(-9, 9):
+			for u in range(-10, 10):
+				var fu := u + 0.5
+				var fv := (v + 0.5) / 0.8
+				var rm := sqrt(fu * fu + fv * fv)
+				var rr := rm + float(Px.hash3(u, v, 9) % 3) * 0.4
+				if st == 0:
+					if rm < 3.6:
+						setp(u, v, 2 if rm < 1.6 else 1, MINE)
+					elif rr < 6.5:
+						setp(u, v, 0, EARTH)
+				else:
+					if rr < 4.0:
+						setp(u, v, 0, SCORCH)
+					elif rr < 6.2:
+						setp(u, v, 1, EARTH)
+					elif rr < 8.5 and Px.hash3(u, v, 13) % 3 == 0:
+						setp(u, v, 0, SCORCH)
+		if st == 0:
+			for p in [[-3, 1], [-2, 2], [-1, 2], [2, 2], [3, 1], [-4, 0], [3, -2]]:
+				setp(p[0], p[1], 2, EARTH)
+			setp(1, -2, 3, MINE)
+
+	func _shade_modern(m: int, u: int, v: int, h: int, top: bool, H: int, r: int) -> Color:
+		if m == CONC:
+			if top:
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.WOOL[2]
+				if hat(u, v + 1) < H or hat(u + 1, v) < H: return P.GRAVEL[2]
+				if posmod(u, 10) == 0 or posmod(v, 10) == 0: return P.GRAVEL[2]
+				return P.GRAVEL[3]
+			if h == 0: return P.GRAVEL[0]
+			if h == 15: return TK[1]
+			if h == 16: return TK[2]
+			var course := h / 6
+			if h % 6 == 5 or posmod(u + (course % 2) * 5, 10) == 0: return P.GRAVEL[1]
+			if h == H - 1: return P.GRAVEL[3]
+			return P.GRAVEL[1] if r % 23 == 0 else P.GRAVEL[2]
+		if m == CRUB:
+			if top:
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.GRAVEL[3]
+				return P.GRAVEL[1] if hat(u + 1, v) < H else P.GRAVEL[2]
+			return P.GRAVEL[0] if h == 0 else P.GRAVEL[1]
+		if m == REBAR:
+			return P.LEATHER[3] if top else P.LEATHER[1]
+		if m == DOME:
+			if top or h >= 7:
+				var gx := maxi(hat(u + 1, v), 0) - maxi(hat(u - 1, v), 0)
+				var gy := maxi(hat(u, v + 1), 0) - maxi(hat(u, v - 1), 0)
+				var l := gx + gy
+				if l >= 2: return P.WOOL[2]
+				if l == 1 or (l == 0 and top): return P.GRAVEL[3]
+				if l >= -2: return P.GRAVEL[2]
+				return P.GRAVEL[1]
+			if h == 0: return P.GRAVEL[0]
+			if h == 5: return TK[1]
+			if h == 6: return TK[2]
+			return P.GRAVEL[1] if h == 1 else P.GRAVEL[2]
+		if m == BAG:
+			if top:
+				var s0 := _bag_seg(u, v)
+				if _bag_seg(u + 1, v) != s0 or _bag_seg(u, v + 1) != s0: return P.CANVAS[1]
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.CANVAS[3]
+				return P.CANVAS[2]
+			if h == 0: return P.CANVAS[0]
+			var sh := (h / 3) * 3
+			if h % 3 == 0 or posmod(u + sh, 6) == 0: return P.CANVAS[1]
+			return P.CANVAS[3] if (h % 3 == 2 and posmod(u + sh, 6) == 2) else P.CANVAS[2]
+		if m == EARTH:
+			if top:
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.DIRT[3]
+				return P.DIRT[1] if r % 5 == 0 else P.DIRT[2]
+			return P.DIRT[0] if h == 0 else P.DIRT[1]
+		if m == MINE:
+			if top:
+				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.METAL[3] if H >= 2 else P.METAL[2]
+				return P.METAL[1]
+			return P.METAL[0]
+		if m == SCORCH:
+			return P.INK_SOFT if r % 3 != 0 else P.DIRT[0]
+		return P.GRAVEL[2]
+
+	func _bag_seg(u: int, v: int) -> int:
+		return int(floor((atan2((v + 0.5) / 0.85, u + 0.5) + PI) / TAU * 20.0))
+
+	## Southmost column of u that is not rubble (the face the viewer sees), or NONE.
+	func _front(u: int) -> int:
+		for v in range(15, -17, -1):
+			var i := u + 32 + (v + 32) * G
+			if hm[i] >= 0 and mt[i] != CRUB:
+				return v
+		return NONE
+
+	func _decals_modern() -> void:
+		var x := 16 + PAD
+		var y := oy + PAD
+		if _kind == "concrete":
+			if stage == 1:
+				if _ew(_mask):
+					for k in 2:
+						_crack(_notch[k], 4, 11, 3, k + _mask, P.GRAVEL[3])
+				else:
+					_crack_top(-1, _mask)
+		elif _kind == "bunker":
+			for u in range(-8, 8):
+				var vf := _front(u)
+				if vf == NONE: continue
+				dec(u, vf, 4, P.INK)
+				dec(u, vf, 3, P.INK)
+				dec(u, vf, 2, P.WOOL[2])
+			if stage == 1:
+				_crack(-11, _front(-11), 6, 0, 5, P.GRAVEL[3])
+		elif _kind == "mg_nest":
+			_mg(x, y)
+			var n := 6 if stage == 0 else 4
+			for i in n:
+				var hgt := 4 - (i * 3) / n
+				for j in hgt:
+					var c: Color = TK[3] if j == 0 else (TK[2] if j < hgt - 1 else TK[0])
+					if stage == 1 and (i + j) % 3 == 0 and i > 1: continue
+					_put(x + 10 + i, y - 8 - 15 + j + i / 3, -8, c)
+		elif _kind == "at_gun":
+			_atg(x, y)
+		elif _kind == "landmine" and stage == 0:
+			dec(-1, 0, 2, TK[2])
+			dec(0, 0, 2, TK[3])
+
+	## MG on a tripod at the nest centre (ground point x, y), barrel to the lower left; owner row 3 so the front
+	## bags hide its feet. Stage 1: knocked over on the floor.
+	func _mg(x: int, y: int) -> void:
+		var vo := 3
+		if stage == 1:
+			_sline(x - 5, y - 1, x + 3, y - 4, vo, P.METAL[1])
+			_sline(x - 4, y - 2, x + 2, y - 5, vo, P.METAL[2])
+			_sline(x + 3, y - 4, x + 6, y - 2, vo, P.METAL[0])
+			_sline(x + 1, y - 1, x + 4, y - 3, vo, P.METAL[0])
+			return
+		_sline(x, y - 8, x - 4, y - 2, vo, P.METAL[0])
+		_sline(x, y - 8, x + 4, y - 2, vo, P.METAL[0])
+		_sline(x + 1, y - 8, x + 2, y - 4, vo, P.METAL[0])
+		_sline(x + 2, y - 10, x + 5, y - 12, vo, P.WOOD[2])
+		_sp(x + 5, y - 11, vo, P.WOOD[1])
+		for i in range(-2, 2):
+			_sp(x + i, y - 10, vo, P.METAL[3])
+			_sp(x + i, y - 9, vo, P.METAL[2])
+			_sp(x + i, y - 8, vo, P.METAL[1])
+		_sp(x + 2, y - 9, vo, P.METAL[1])
+		_sp(x + 2, y - 8, vo, P.METAL[0])
+		_sp(x - 2, y - 7, vo, P.BRASS[3])
+		_sp(x - 3, y - 6, vo, P.BRASS[2])
+		_sp(x - 3, y - 5, vo, P.BRASS[3])
+		_sline(x - 3, y - 10, x - 8, y - 8, vo, P.METAL[2])
+		_sline(x - 3, y - 9, x - 8, y - 7, vo, P.METAL[1])
+		for i in range(4, 9, 2):
+			_sp(x - i, y - 7 - (9 - i) / 2 + 0, vo, P.INK_SOFT)
+		_sline(x - 9, y - 7, x - 13, y - 5, vo, P.METAL[1])
+		_sp(x - 14, y - 5, vo, P.METAL[3])
+		_sp(x - 14, y - 4, vo, P.METAL[2])
+
+	## Anti-tank gun in screen space at ground point (x, y): trail (row -4), far wheel (-3), shield (0), barrel (2),
+	## near wheel (4), so each part inks against the one behind it.
+	func _atg(x: int, y: int) -> void:
+		_sline(x + 1, y - 5, x + 12, y - 12, -4, P.METAL[1])
+		_sline(x + 3, y - 4, x + 14, y - 9, -4, P.METAL[1])
+		_sp(x + 13, y - 12, -4, P.METAL[0])
+		_sp(x + 15, y - 9, -4, P.METAL[0])
+		_disc(x - 4, y - 5, 3, -3)
+		for i in 14:
+			var top := y - 16 + (i * 6) / 13
+			var hgt := 8
+			if stage == 1 and i > 8:
+				hgt -= (i - 8) * 2
+			for j in maxi(hgt, 0):
+				var c: Color = P.METAL[2]
+				if j == 0: c = P.METAL[3]
+				elif j == 3: c = TK[2]
+				elif j == 4: c = TK[1]
+				elif j == hgt - 1: c = P.METAL[0]
+				elif i == 0: c = P.METAL[3]
+				elif i == 13: c = P.METAL[1]
+				if stage == 1 and (i == 4 and j == 2 or i == 6 and j == 5): c = P.INK
+				_sp(x - 7 + i, top + j, 0, c)
+		if stage == 0:
+			_sline(x - 1, y - 12, x - 6, y - 9, 2, P.METAL[3])
+			_sline(x - 1, y - 11, x - 6, y - 8, 2, P.METAL[1])
+			_sline(x - 7, y - 9, x - 15, y - 5, 2, P.METAL[2])
+			_sp(x - 16, y - 6, 2, P.METAL[3])
+			_sp(x - 16, y - 5, 2, P.METAL[2])
+			_sp(x - 16, y - 4, 2, P.METAL[1])
+		else:
+			_sline(x - 1, y - 11, x - 5, y - 7, 2, P.METAL[1])
+			_sline(x - 5, y - 7, x - 11, y - 1, 2, P.METAL[1])
+			_sp(x - 12, y - 1, 2, P.METAL[2])
+		_disc(x + 5, y - 3, 3, 4)
+
+	func _disc(cx: int, cy: int, r: int, vo: int) -> void:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var d2 := dx * dx + dy * dy
+				if d2 <= r * r + 1:
+					var c: Color = P.METAL[2] if d2 == 0 else (P.METAL[1] if d2 <= 2 else P.METAL[0])
+					_sp(cx + dx, cy + dy, vo, c)
+
+	## Screen-space pixel for parts the heightmap can't hold (guns): drawn over anything whose owner row is not
+	## nearer than vo, with owner vo so the depth-edge ink still outlines it against what is behind.
+	func _sp(x: int, y: int, vo: int, c: Color) -> void:
+		if x < 0 or y < 0 or x >= W or y >= Hp:
+			return
+		var i := x + y * W
+		if own[i] == NONE or own[i] <= vo:
+			col[i] = c
+			own[i] = vo
+
+	func _sline(x0: int, y0: int, x1: int, y1: int, vo: int, c: Color) -> void:
+		var dx := absi(x1 - x0)
+		var dy := -absi(y1 - y0)
+		var sx := 1 if x0 < x1 else -1
+		var sy := 1 if y0 < y1 else -1
+		var err := dx + dy
+		while true:
+			_sp(x0, y0, vo, c)
+			if x0 == x1 and y0 == y1:
+				break
+			var e2 := 2 * err
+			if e2 >= dy:
+				err += dy; x0 += sx
+			if e2 <= dx:
+				err += dx; y0 += sy
