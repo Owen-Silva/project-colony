@@ -195,7 +195,10 @@ func cancel_site_at(sp: Vector2) -> bool:
 	var bid: int = main.building_at(main.screen_to_tile(sp))
 	if bid == 0:
 		return false
-	var b = main.sim.colony.building(bid)
+	var b = my_colony().building(bid)
+	if b == null and MeView.is_mp(main.sim):
+		main.hud.toast("That site is not yours")   # MP-VIEW: another colony's building (no cancel for others)
+		return false
 	if b == null or b.done:
 		main.hud.toast("Only construction sites cancel here (open a building's panel to take it down)")
 		return false
@@ -273,7 +276,7 @@ func _draw_preview() -> void:
 	var cv = main.colony_view
 	var z: float = main.zoom
 	var k := maxf(1.0, 1.0 / maxf(z, 0.01))
-	var c = main.sim.colony
+	var c = my_colony()                   # MP-VIEW: MY build zone (single player: sim.colony)
 	var R := Defs.COLONY_RADIUS
 	# The build zone: the square COLONY_RADIUS round the crate (Defs.tile_dist is Chebyshev).
 	var zr := Rect2(cv._tile_pos(c.home.x - R, c.home.y - R), Vector2(2 * R + 1, 2 * R + 1) * TPX)
@@ -296,7 +299,7 @@ func _collect_spots() -> void:
 	_hl.clear()
 	var kind: String = main.build_kind
 	if active and main.sim != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
-		var c = main.sim.colony
+		var c = my_colony()
 		var vs: Vector2 = main.get_viewport().get_visible_rect().size
 		var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)
 		var w := int(ceil(vs.x / main.zoom / TPX)) + 2

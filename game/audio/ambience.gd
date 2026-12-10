@@ -12,6 +12,7 @@ extends Node
 ## .import; _loop forces it again on the stream).
 
 const Defs = preload("res://sim/defs.gd")
+const MeView = preload("res://game/me_view.gd")
 const T = Defs.Terrain
 
 const TICK_S := 0.25
@@ -140,7 +141,13 @@ func _find_fires(sim) -> void:
 	_burning.clear()
 	if sim.colony == null:
 		return
-	for b: Dictionary in sim.colony.buildings:
+	_fires_of(sim.colony)
+	if MeView.is_mp(sim):   # MP-VIEW: a fire is heard by distance from the ear, so every colony's counts (1 Hz)
+		for pid in range(1, sim.players.size()):
+			_fires_of(sim.players[pid].colony)
+
+func _fires_of(col) -> void:
+	for b: Dictionary in col.buildings:
 		var c := Vector2i(int(b.x) + int(b.get("w", 1)) / 2, int(b.y) + int(b.get("h", 1)) / 2)
 		if int(b.get("fire", 0)) > 0:
 			_burning.append(c)

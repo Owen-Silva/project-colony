@@ -36,6 +36,7 @@ const AreaMenu = preload("res://ui/area_menu.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const AreaStyle = preload("res://game/area_style.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")   # lane cit-view
+const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 const DRAG_PX := 6.0             # screen px the mouse must move before a press becomes a drag
 const FLAG_S := 1.6              # seconds a walk flag / target mark takes to fade
@@ -205,6 +206,8 @@ class AreaView extends Node2D:
 		return bits.count(255)
 
 var main
+var me := 0                      # MP-VIEW: my pid (main._push_me). Selection, orders and areas are MY colony's only
+var _me_seen := 0                # the pid the selection / area views belong to (a change clears them, like a new sim)
 var sim                          # the sim last seen (a new game / load clears everything)
 var selected := {}               # colonist id -> true (view only)
 var under: Node2D                # rings, under the y-sorted world
@@ -286,6 +289,14 @@ func setup(m) -> void:
 
 # --- Queries ----------------------------------------------------------------------------------------
 
+## MP-VIEW: MY colony / orders. In a shared world sim.colony / sim.orders are player 0's between steps; single
+## player returns them exactly as before. Others' colonists are never hit-tested, selected or ordered here.
+func _col():
+	return MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony
+
+func _ord():
+	return MeView.orders(sim, me) if MeView.is_mp(sim) else sim.orders
+
 func has_selection() -> bool:
 	return not selected.is_empty()
 
@@ -306,8 +317,9 @@ func ids() -> Array:
 	var out: Array = []
 	if sim == null:
 		return out
-	for a in sim.colony.agents:
-		if selected.has(a.id) and Orders.can_order(a, sim.colony):
+	var col = _col()
+	for a in col.agents:
+		if selected.has(a.id) and Orders.can_order(a, col):
 			out.append(int(a.id))
 	return out
 
@@ -318,7 +330,7 @@ func colonist_at(sp: Vector2) -> int:
 	var best := 0
 	var best_d := INF
 	var z: float = main.zoom
-	for a in sim.colony.agents:
+	for a in _col().agents:
 		if a.inside:
 			continue
 		var s := _to_screen(main.colony_view._lerp_pos(a))
@@ -337,9 +349,10 @@ func area_hit(sp: Vector2, body: bool) -> int:
 	if main == null or main.sim == null:
 		return 0
 	_sync()
-	if sim.orders.areas.is_empty():
+	if _ord().areas.is_empty():
 		return 0
-	if _seen_ver != sim.orders.version or _views.size() != sim.orders.areas.size():
+	var ords = _ord()
+	if _seen_ver != ords.version or _views.size() != ords.areas.size():
 		_sync_views()
 		_update_views(false)
 	var lp := _to_local(sp)
@@ -351,7 +364,7 @@ func area_hit(sp: Vector2, body: bool) -> int:
 	if best != 0 or not body:
 		return best
 	var t: Vector2i = main.screen_to_tile(sp)
-	return sim.orders.area_at(t.x, t.y)
+	return _ord().area_at(t.x, t.y)
 
 func menu_open() -> bool:
 	return menu != null and menu.is_open()
@@ -426,7 +439,7 @@ func _left_press(sp: Vector2, shift: bool) -> bool:
 	var gather_here: bool = Defs.GATHER.has(sim.world.tile(t.x, t.y)) and in_reach
 	var hold_acts := gather_here
 	if bid != 0:
-		var b = sim.colony.building(bid)
+		var b = _col().building(bid)
 		hold_acts = b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and main._dist(t) <= main.BREAK_REACH
 	var id := colonist_at(sp) if (shift or not hold_acts) else 0
 	if id != 0:
@@ -459,7 +472,7 @@ func _cmd_left(sp: Vector2, shift: bool) -> bool:
 func selectable(id: int) -> bool:
 	if sim == null or not ViewApi.on(sim):
 		return true
-	var a = sim.colony.agent(id)
+	var a = _col().agent(id)
 	return a != null and ViewApi.is_crew(a)
 
 func _toggle(id: int, shift: bool) -> void:
@@ -480,8 +493,9 @@ func _box_allowed() -> bool:
 		return true                       # command mode: no hero, no swinging
 	if not _lground and main._left_mode != "swing":
 		return false                      # holding on a tree / own building in reach: main's hold actions
-	var hx: int = sim.hero_x
-	var hy: int = sim.hero_y
+	var pid := me if MeView.is_mp(sim) else 0   # MP-VIEW: MY hero's reach (pid 0 = the compat fields, as before)
+	var hx: int = MeView.hero_x(sim, pid)
+	var hy: int = MeView.hero_y(sim, pid)
 	for c in sim.creatures.list:          # a creature in reach: held left keeps swinging, no box
 		if absi(Defs.wrap_delta_sub(c.x, hx)) <= Defs.HERO_ATTACK_REACH + Defs.SUB and absi(c.y - hy) <= Defs.HERO_ATTACK_REACH + Defs.SUB:
 			return false
@@ -513,7 +527,7 @@ func _select_box(p0: Vector2, p1: Vector2, add: bool) -> void:
 	if not add:
 		selected.clear()
 	var cit := ViewApi.on(sim)
-	for a in sim.colony.agents:
+	for a in _col().agents:
 		if a.inside:
 			continue
 		if cit and not ViewApi.is_crew(a):
@@ -529,7 +543,7 @@ func _order(op: String, a: Vector2i, b: Vector2i) -> void:
 	main.sim.enqueue(Commands.order(main.sim.tick, op, list, a.x, a.y, b.x, b.y))
 	if op == "target":
 		var tk := Defs.tkey(a.x, a.y)
-		var walk: bool = not sim.world.blocked.has(tk) and not Orders.gatherable(sim.colony, tk)
+		var walk: bool = not sim.world.blocked.has(tk) and not Orders.gatherable(_col(), tk)
 		_flags.append([a, _now, "walk" if walk else "target"])
 
 ## Stop button / Esc: the selected people drop their orders (back to normal work). Selection kept.
@@ -537,7 +551,7 @@ func stop_selected() -> void:
 	var list := ids()
 	var any := false
 	for id in list:
-		if sim.orders.has(id):
+		if _ord().has(id):
 			any = true
 	if any:
 		main.sim.enqueue(Commands.order(main.sim.tick, "stop", list))
@@ -568,8 +582,9 @@ func clear() -> void:
 	_rdrag = false
 
 func _sync() -> void:
-	if main.sim != sim:
+	if main.sim != sim or me != _me_seen:
 		sim = main.sim
+		_me_seen = me
 		clear()
 		close_menu()
 		_flags.clear()
@@ -595,7 +610,7 @@ func _menu_closed() -> void:
 	_menu_area = 0
 
 func _refresh_menu() -> void:
-	var ar = sim.orders.areas.get(_menu_area)
+	var ar = _ord().areas.get(_menu_area)
 	if ar == null:
 		close_menu()
 		return
@@ -612,7 +627,7 @@ func _refresh_menu() -> void:
 ## Priority keep it open (it shows the new value once the command has applied).
 func _menu_chose(op: String, v) -> void:
 	var id := _menu_area
-	if id == 0 or sim == null or not sim.orders.areas.has(id):
+	if id == 0 or sim == null or not _ord().areas.has(id):
 		close_menu()
 		return
 	var list: Array = []
@@ -641,10 +656,10 @@ func _process(delta: float) -> void:
 			main._left_released()         # no swinging while drawing a box
 	if _rpress != Vector2.INF and not _rdrag and mp.distance_to(_rpress) > DRAG_PX:
 		_rdrag = true
-	var orders = sim.orders
+	var orders = _ord()
 	_alive.clear()
 	if not selected.is_empty() or not orders.by_agent.is_empty() or _menu_area != 0:
-		for a in sim.colony.agents:
+		for a in _col().agents:
 			_alive[int(a.id)] = a
 		for id in selected.keys():
 			if not _alive.has(id):
@@ -685,7 +700,7 @@ func _process(delta: float) -> void:
 ## The area set (or an area's kind / list) changed: views for new areas, none for gone ones, everything re-counted now.
 func _sync_views() -> void:
 	_look_dirty = true
-	var orders = sim.orders
+	var orders = _ord()
 	_seen_ver = orders.version
 	for id in _views.keys():
 		if not orders.areas.has(id):
@@ -723,10 +738,10 @@ func _new_view(ar: Dictionary) -> AreaView:
 ## have changed (no count published, no worker refresh, no order, no zoom / menu change). Allocates nothing
 ## unless something changed (workers_by_area builds its small dictionary WORKERS_S apart).
 func _update_views(away: bool) -> void:
-	var orders = sim.orders
+	var orders = _ord()
 	if _now >= _workers_t:
 		_workers_t = _now + WORKERS_S
-		_workers = orders.workers_by_area(sim.colony)
+		_workers = orders.workers_by_area(_col())
 		_look_dirty = true
 	var z: float = main.zoom
 	if z != _zoom_seen:
@@ -824,7 +839,7 @@ func _scan(delta: float) -> void:
 		return
 	var budget := clampi(int(ceil(SCAN_RATE * delta)), SCAN_MIN, SCAN_BUDGET)
 	var stop := Time.get_ticks_usec() + SCAN_USEC
-	var areas: Dictionary = sim.orders.areas
+	var areas: Dictionary = _ord().areas
 	var looked := 0
 	while budget > 0 and looked < n:
 		_scan_at %= n
@@ -870,7 +885,7 @@ func _start_pass(v: AreaView, ar: Dictionary) -> bool:
 	var left: Array = ar.left
 	v.due = _now + AREA_RECOUNT_S
 	var quiet: bool = v.count >= 0 and _now - v.last_pass < AREA_QUIET_S and is_same(left, v.sig_list) \
-			and left.size() == v.sig_size and w.blocked.size() == v.sig_blocked and sim.orders.version == v.sig_ver
+			and left.size() == v.sig_size and w.blocked.size() == v.sig_blocked and _ord().version == v.sig_ver
 	if quiet:
 		for i in v.chunks.size():
 			var cc: Vector2i = v.chunks[i]
@@ -882,7 +897,7 @@ func _start_pass(v: AreaView, ar: Dictionary) -> bool:
 	v.sig_list = left
 	v.sig_size = left.size()
 	v.sig_blocked = w.blocked.size()
-	v.sig_ver = sim.orders.version
+	v.sig_ver = _ord().version
 	for i in v.chunks.size():
 		var cc: Vector2i = v.chunks[i]
 		v.snaps[i] = hash(w.get_chunk(cc.x, cc.y))
@@ -911,7 +926,7 @@ func _draw_under() -> void:
 	if _menu_area == 0:
 		return
 	var ws = _workers.get(_menu_area)          # the menu's area: who is on it, rings in the kind's colour
-	var ar = sim.orders.areas.get(_menu_area)
+	var ar = _ord().areas.get(_menu_area)
 	if ws == null or ar == null:
 		return
 	var col := AreaStyle.color(String(ar.get("kind", "clear")))
@@ -928,8 +943,9 @@ func _draw() -> void:
 	# Idle markers: people whose order is done, standing by. A cleared work area: a tick bubble, and one
 	# "Area cleared" tag per group standing together (4 x 4 tile cells), so it reads as finished, not stuck.
 	var tagged := {}
-	for id in sim.orders.by_agent:
-		var o: Dictionary = sim.orders.by_agent[id]
+	var by_agent: Dictionary = _ord().by_agent
+	for id in by_agent:
+		var o: Dictionary = by_agent[id]
 		var a = _alive.get(id)
 		if a == null or a.inside or String(o.k) != "hold" or not a.task.is_empty() or not a.path.is_empty():
 			continue

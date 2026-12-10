@@ -17,6 +17,7 @@ const Chimes = preload("res://game/audio/chimes.gd")
 const AudioExit = preload("res://game/audio/audio_exit.gd")
 const Settings = preload("res://ui/settings.gd")
 const Defs = preload("res://sim/defs.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -29,6 +30,7 @@ const MENU_TEXT := {
 }
 
 var main                                      # game/main.gd: sim, hud, settings, menus, title, playing
+var me := 0                                   # MP-VIEW: my pid (main._push_me); alerts are about MY colony only
 var player: AudioStreamPlayer
 var timer: Timer
 var auto_poll := true                         # tests poll by hand
@@ -40,6 +42,7 @@ var sounds := 0                               # chimes played
 
 var _sim = null                               # the sim the baseline belongs to
 var _sandbox := false
+var _me_seen := 0                             # MP-VIEW: the pid the baseline belongs to (a change re-primes)
 var _tech_n := 0
 var _tech_seen := {}                          # tech id -> true
 var _sites := {}                              # building id -> poll generation it was last seen unfinished
@@ -77,13 +80,13 @@ func _settings():
 func poll() -> void:
 	if main == null or main.sim == null or main.sim.colony == null:
 		return
-	if ("playing" in main and not main.playing) or main.sim.game_over:
+	if ("playing" in main and not main.playing) or _over(main.sim):
 		return
 	if main.title != null and main.title.visible:
 		return
 	var s = main.sim
-	var c = s.colony
-	if s != _sim or bool(c.sandbox) != _sandbox:
+	var c = _col(s)
+	if s != _sim or bool(c.sandbox) != _sandbox or (me != _me_seen and MeView.is_mp(s)):
 		prime()
 		return
 	var items: Array = []                    # [kind, text]
@@ -105,7 +108,8 @@ func poll() -> void:
 ## Take the current state as seen (no alerts).
 func prime() -> void:
 	var s = main.sim
-	var c = s.colony
+	var c = _col(s)
+	_me_seen = me
 	_sim = s
 	_sandbox = bool(c.sandbox)
 	_tech_seen = c.tech.done.duplicate()
@@ -115,7 +119,8 @@ func prime() -> void:
 	for b: Dictionary in c.buildings:
 		if not b.done:
 			_sites[int(b.id)] = 0
-	_trades = int(s.trade.trades) if s.trade != null else 0
+	var tr = _tr(s)
+	_trades = int(tr.trades) if tr != null else 0
 	_menu_open.clear()
 	if "menus" in main and main.menus != null:
 		for i in main.menus.ORDER.size():
@@ -172,20 +177,31 @@ static func _bname(kind: String) -> String:
 	var d: Dictionary = Defs.bdef(kind) if (Defs.BUILDINGS.has(kind) or Defs.BUILDINGS_S3.has(kind)) else {}
 	return String(d.get("name", kind.capitalize()))
 
+## MP-VIEW: MY colony / trade / defeat in a shared world; single player reads the sim's own fields as before.
+func _col(s):
+	return MeView.colony(s, me) if MeView.is_mp(s) else s.colony
+
+func _tr(s):
+	return MeView.trade(s, me) if MeView.is_mp(s) else s.trade
+
+func _over(s) -> bool:
+	return bool(MeView.player(s, me).defeated) if MeView.is_mp(s) else bool(s.game_over)
+
 func _trade(s, items: Array) -> void:
-	if s.trade == null:
+	var tr = _tr(s)
+	if tr == null:
 		return
-	var n := int(s.trade.trades)
+	var n := int(tr.trades)
 	if n == _trades:
 		return
 	var d := n - _trades
 	_trades = n
 	if d <= 0:
 		return
-	var deals: Array = s.trade.deals
+	var deals: Array = tr.deals
 	if d == 1 and not deals.is_empty():
 		var last: Dictionary = deals[deals.size() - 1]
-		items.append(["trade", "Caravan from %s: %s." % [s.trade.civ_name(s, int(last.civ)), s.trade.deal_text(last)]])
+		items.append(["trade", "Caravan from %s: %s." % [tr.civ_name(s, int(last.civ)), tr.deal_text(last)]])
 	else:
 		items.append(["trade", "%d trade deals done" % d])
 

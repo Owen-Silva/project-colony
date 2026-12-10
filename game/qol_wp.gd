@@ -10,12 +10,14 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Explore = preload("res://sim/explore.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const DEATH_KEY := &"death_waypoint"
 const SURVEY := Explore.SURVEY_TECH
 
 var _sid := 0                 # instance id of the sim the state below belongs to
 var _ko_sent := -1            # last ko_auto value sent to that sim (-1 none)
+var _want_seen := -1          # MP: the Options value last acted on (-1 = not since attach)
 var _on := false              # coordinates line shown
 var _hero := Vector2i(-1, -1)
 var _cur := Vector2i(-1, -1)
@@ -30,6 +32,7 @@ func update(m) -> void:
 	if sid != _sid:
 		_sid = sid
 		_ko_sent = -1
+		_want_seen = -1
 		_on = false
 		_hero = Vector2i(-1, -1)
 		text = ""
@@ -41,6 +44,9 @@ func update(m) -> void:
 func _sync_death(m, s) -> void:
 	var v = m.settings.get(DEATH_KEY) if m.settings != null else null
 	var want := true if v == null else bool(v)
+	if MeView.is_mp(s):
+		_sync_death_mp(s, want, MeView.explore(s, my_pid(m)).ko_auto)
+		return
 	var have: bool = s.explore.ko_auto
 	if want == have:
 		_ko_sent = -1
@@ -51,8 +57,27 @@ func _sync_death(m, s) -> void:
 	_ko_sent = wi
 	s.enqueue(Commands.waypoint_ko_auto(s.tick, want))
 
+## MP-VIEW (research/multiplayer-stage2.md section 5): in a shared world the flag is MY Explore's (PLAYER scope) and is
+## sent ONCE on attach (if it differs) and once per Options change, never by a per-frame compare: a compare against a
+## flag in flight (or another player's) is the ping-pong bug class. Single player keeps the path above.
+func _sync_death_mp(s, want: bool, have: bool) -> void:
+	var wi := 1 if want else 0
+	if wi == _want_seen:
+		return
+	_want_seen = wi
+	if want != have:
+		_ko_sent = wi
+		s.enqueue(Commands.waypoint_ko_auto(s.tick, want))
+
+## MY pid: the owning main's `me` (lane M pushes it; absent = 0).
+static func my_pid(m) -> int:
+	var v = m.get("me")
+	return int(v) if v != null else 0
+
 func _coords(m, s) -> void:
-	var on: bool = s.colony.tech.unlocked(SURVEY)
+	var mp: bool = MeView.is_mp(s)
+	var me := my_pid(m) if mp else 0
+	var on: bool = (MeView.colony(s, me) if mp else s.colony).tech.unlocked(SURVEY)
 	if not on:
 		if _on:
 			_on = false
@@ -60,7 +85,7 @@ func _coords(m, s) -> void:
 			m.hud_survival.set_coords("")
 			_relayout(m)
 		return
-	var h: Vector2i = s.hero_tile()
+	var h: Vector2i = MeView.hero_tile(s, me) if mp else s.hero_tile()
 	h.x = posmod(h.x, Defs.WORLD_W)
 	var sp: Vector2 = m._mouse_pos()
 	var in_map: bool = m.map_view.visible

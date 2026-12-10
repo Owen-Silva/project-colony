@@ -38,6 +38,7 @@ const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Industry = preload("res://game/art/recipes/industry.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
+const MeView = preload("res://game/me_view.gd")
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
@@ -152,6 +153,7 @@ var ysort: Node2D
 var art
 var atlas: Texture2D
 var sim
+var me := 0                     # MP-VIEW: my pid (main._push_me); "the hero" for sounds / knock-downs = mine
 var keep_felled := false
 var dropped := 0               # FX refused at a cap (particles + pieces)
 var peak_particles := 0
@@ -330,33 +332,27 @@ func _poll() -> void:
 	var tick: int = sim.tick
 	if sim.hero_gather >= 0 and sim.hero_work > 0 and sim.hero_step(Defs.key_tile(int(sim.hero_gather))) == "cut":
 		_mark(int(sim.hero_gather), sim.hero_work_frac(), -1.0, sim.hero_x, sim.hero_y, tick)   # hauling: the fell step only (buck / pick up come after)
-	var asum := 0
-	for a in c.agents:
-		asum += int(a.id) * 7 + 1
-		var tk = a.task
-		if not (tk is Dictionary) or not tk.get("w", false):
-			continue
-		var k: String = tk.get("k", "")
-		if k == "gather":
-			_mark(int(tk.get("t", -1)), -1.0, float(a.work), a.x, a.y, tick)
-		elif k == "farm" and tk.get("op", "") == "harvest":
-			_mark(int(tk.get("t", -1)), 1.0 - float(a.work) / (Defs.FARM_HARVEST_TICKS * 100), -1.0, a.x, a.y, tick)
-		elif k == "craft":
-			var b = c.building(int(tk.get("b", 0)))
-			if b != null and b.kind == "mine":
-				_mark_mine(b, a, tick)
+	var mp := MeView.is_mp(sim)
+	if mp:
+		# MP-VIEW: every present hero's fell step (pid 0 above reads the compat fields), via the sim's _for queries
+		for pid in range(1, sim.players.size()):
+			var pl = sim.players[pid]
+			if not pl.present:
+				continue
+			var h = pl.hero
+			if int(h.gather) >= 0 and int(h.work) > 0 and sim.hero_step_for(Defs.key_tile(int(h.gather)), pid) == "cut":
+				_mark(int(h.gather), sim.hero_work_frac_for(pid), -1.0, int(h.x), int(h.y), tick)
+	var asum := _poll_agents(c, tick)
+	if mp:
+		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's colonists work and fall (ids world-unique)
+			asum += _poll_agents(sim.players[pid].colony, tick)
 	if asum != _asum:
 		_diff_agents(c)
 		_asum = asum
-	var bsum := 0
-	for b in c.buildings:
-		bsum += int(b.id) * 7 + 1
-		if b.kind == "mine" and b.done:
-			var left: int = c.deposit_left(int(b.get("dep", -1)))
-			var was: int = _mine_left.get(b.id, left)
-			_mine_left[b.id] = left
-			if left == 0 and was > 0:
-				_crumble_pile(b)
+	var bsum := _poll_buildings(c)
+	if mp:
+		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's buildings collapse
+			bsum += _poll_buildings(sim.players[pid].colony)
 	if bsum != _bsum:
 		_diff_buildings(c)
 		_bsum = bsum
@@ -382,6 +378,38 @@ func _poll() -> void:
 		_works.erase(key)
 		_break(w, tick - w.seen > STALE_TICKS)
 	_drop.clear()
+
+## Colony `c`'s colonists at work this tick: marks their works; returns the agent id checksum.
+func _poll_agents(c, tick: int) -> int:
+	var asum := 0
+	for a in c.agents:
+		asum += int(a.id) * 7 + 1
+		var tk = a.task
+		if not (tk is Dictionary) or not tk.get("w", false):
+			continue
+		var k: String = tk.get("k", "")
+		if k == "gather":
+			_mark(int(tk.get("t", -1)), -1.0, float(a.work), a.x, a.y, tick)
+		elif k == "farm" and tk.get("op", "") == "harvest":
+			_mark(int(tk.get("t", -1)), 1.0 - float(a.work) / (Defs.FARM_HARVEST_TICKS * 100), -1.0, a.x, a.y, tick)
+		elif k == "craft":
+			var b = c.building(int(tk.get("b", 0)))
+			if b != null and b.kind == "mine":
+				_mark_mine(b, a, tick)
+	return asum
+
+## Colony `c`'s buildings this tick: mines that ran dry crumble; returns the building id checksum.
+func _poll_buildings(c) -> int:
+	var bsum := 0
+	for b in c.buildings:
+		bsum += int(b.id) * 7 + 1
+		if b.kind == "mine" and b.done:
+			var left: int = c.deposit_left(int(b.get("dep", -1)))
+			var was: int = _mine_left.get(b.id, left)
+			_mine_left[b.id] = left
+			if left == 0 and was > 0:
+				_crumble_pile(b)
+	return bsum
 
 ## A worker is on tile `key`: progress 0..1 (or from `left` work units when progress < 0).
 func _mark(key: int, progress: float, left: float, sx: int, sy: int, tick: int) -> void:
@@ -618,12 +646,17 @@ func _break(w: Work, late: bool) -> void:
 ## lane sfx: hit sound per work kind (index = W_*); "" = none.
 const HIT_SOUND := ["chop", "mine_rock", "mine_rock", "pick_bush", "harvest_crop", "mine_rock"]
 
+## MP-VIEW: my pid in a shared world, else 0 (a stray `me` at N=1 never indexes past players[0]).
+func _my_pid() -> int:
+	return me if MeView.is_mp(sim) and me < sim.players.size() else 0
+
 func _sound(id: String, x: float, y: float, w: Work) -> void:
 	if id == "" or not has_connections("sound"):
 		return
 	var hero := false
 	if sim != null and w != null:
-		hero = absf(_wrap_dx(w.who.x - float(sim.hero_x) / SUB_PER_PX)) < 3.0 and absf(w.who.y - float(sim.hero_y) / SUB_PER_PX) < 3.0
+		var pid := _my_pid()   # MP-VIEW: "the hero" = MY hero (0 at N=1: the compat fields, as before)
+		hero = absf(_wrap_dx(w.who.x - float(MeView.hero_x(sim, pid)) / SUB_PER_PX)) < 3.0 and absf(w.who.y - float(MeView.hero_y(sim, pid)) / SUB_PER_PX) < 3.0
 	sound.emit(id, x, y, hero)
 
 # --- Trees ----------------------------------------------------------------------------------------
@@ -868,8 +901,9 @@ func _update_cut(f: Fx) -> bool:
 # --- Buildings ------------------------------------------------------------------------------------
 
 func _diff_buildings(c) -> void:
+	var mp := MeView.is_mp(sim)
 	for id in _btrack:
-		if c.building(id) == null:
+		if c.building(id) == null and (not mp or _building_gone(id)):
 			_drop.append(id)
 	for id in _drop:
 		var b: Dictionary = _btrack[id]
@@ -880,6 +914,18 @@ func _diff_buildings(c) -> void:
 	for b in c.buildings:
 		if not _btrack.has(b.id):
 			_btrack[b.id] = b
+	if mp:
+		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's buildings are tracked
+			for b in sim.players[pid].colony.buildings:
+				if not _btrack.has(b.id):
+					_btrack[b.id] = b
+
+## MP-VIEW: building `id` is in no colony other than player 0's (player 0's was checked by the caller).
+func _building_gone(id) -> bool:
+	for pid in range(1, sim.players.size()):
+		if sim.players[pid].colony.building(id) != null:
+			return false
+	return true
 
 ## A building (sim dict: kind, x, y, w, h, done) comes down: pieces come off, then it sinks into dust.
 func collapse(b: Dictionary) -> void:
@@ -1071,6 +1117,11 @@ func _diff_agents(c) -> void:
 	var cur := {}
 	for a in c.agents:
 		cur[a.id] = true
+	var mp := MeView.is_mp(sim)
+	if mp:
+		for pid in range(1, sim.players.size()):   # MP-VIEW: a colonist of any colony is still alive
+			for a in sim.players[pid].colony.agents:
+				cur[a.id] = true
 	for id in _atrack:
 		if not cur.has(id):
 			_drop.append(id)
@@ -1084,17 +1135,27 @@ func _diff_agents(c) -> void:
 	for a in c.agents:
 		if not _atrack.has(a.id):
 			_atrack[a.id] = a
+	if mp:
+		for pid in range(1, sim.players.size()):
+			for a in sim.players[pid].colony.agents:
+				if not _atrack.has(a.id):
+					_atrack[a.id] = a
 
 func _track_all() -> void:
-	var c = sim.colony
+	_track_colony(sim.colony)
+	if MeView.is_mp(sim):
+		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony
+			_track_colony(sim.players[pid].colony)
+	for cr in sim.creatures.list:
+		_ctrack[cr.id] = cr
+
+func _track_colony(c) -> void:
 	for b in c.buildings:
 		_btrack[b.id] = b
 		if b.kind == "mine":
 			_mine_left[b.id] = c.deposit_left(int(b.get("dep", -1)))
 	for a in c.agents:
 		_atrack[a.id] = a
-	for cr in sim.creatures.list:
-		_ctrack[cr.id] = cr
 
 ## Something living falls over (away from the hero), lies a moment, then fades. `anim` = "<kind>/<anim>".
 func knock_down(anim: String, wx: float, wy: float, left: bool) -> void:
@@ -1110,7 +1171,7 @@ func knock_down(anim: String, wx: float, wy: float, left: bool) -> void:
 	f.kind = FX_DOWN
 	f.wx = fposmod(roundf(wx), WPX)
 	f.wy = roundf(wy)
-	var hx := _wrap_dx(f.wx - float(sim.hero_x) / SUB_PER_PX) if sim != null else 1.0
+	var hx := _wrap_dx(f.wx - float(MeView.hero_x(sim, _my_pid())) / SUB_PER_PX) if sim != null else 1.0   # away from MY hero
 	f.sgn = 1.0 if hx >= 0.0 else -1.0
 	f.main = p
 	p.position = _local(f.wx, f.wy)

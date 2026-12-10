@@ -1,6 +1,7 @@
 extends Node2D
 ## Other civilizations' trade caravans walking to your storage and home again (lane trade, 2026-12-05). View
-## only: reads sim.trade (caravans, version) and never writes sim state.
+## only: reads sim.trade (caravans, version) and never writes sim state. Multiplayer: every player's caravans
+## (each walks to its own colony; tracks keyed (pid << 32) + caravan id) under MY fog (MeView.explore(sim, me)).
 ##
 ## Walkers (traders with a cloak in their civ's colour, pack oxen or, for aliens, pack beetles, carts pulled
 ## by an ox; art: game/art/caravan_art.gd, names `caravan/...`) are pooled Node2Ds in main's y-sort parent
@@ -28,6 +29,7 @@ const Defs = preload("res://sim/defs.gd")
 const Trade = preload("res://sim/trade.gd")
 const Art = preload("res://game/art/art.gd")
 const P = preload("res://game/art/palette.gd")
+const MeView = preload("res://game/me_view.gd")
 
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -85,6 +87,7 @@ class Track extends RefCounted:
 	var gaps: PackedFloat32Array   # ticks behind the head on the outbound clock
 	var looks: Array = []          # per member: [variant / pack kind, species]
 	var tint := Color.WHITE        # cloak colour
+	var src = null                 # MP only: the player's trade object this track reads (null = sim.trade)
 	var flag_key := ""             # pennant texture key (tint)
 
 var main                           # game/main.gd (optional: tests set the fields below directly)
@@ -93,6 +96,7 @@ var ysort: Node2D
 var origin_x := 0.0
 var origin_y := 0.0
 var alpha := 1.0                   # frame fraction between the last two ticks (main's clock)
+var me := 0                        # MP-VIEW: my pid (pushed by main): whose fog hides walkers
 
 # counters (bench / tests)
 var caravans_drawn := 0
@@ -111,6 +115,9 @@ var _all: Array = []               # every Walker ever made (pool size)
 var _frame := 0
 var _view := Rect2()               # view in tiles, x unwrapped (camera space)
 var _cam_ux := 0.0
+var _mp := false                   # this frame: two or more players (MeView.is_mp)
+var _mp_ref: Array = []            # MP: per pid, the trade object the tracks were built from (empty = not built)
+var _mp_ver := PackedInt64Array()  # MP: per pid, its trade.version at the last build
 
 func _exit_tree() -> void:
 	for w: Walker in _all:
@@ -137,13 +144,25 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	caravans_drawn = 0
 	walkers_shown = 0
 	var tr_obj = sim.trade if sim != null else null
-	if tr_obj == null or ysort == null or (tr_obj.caravans.is_empty() and _live.is_empty()):
+	var was_mp := _mp
+	_mp = sim != null and MeView.is_mp(sim)
+	if _mp != was_mp:
+		_tracks.clear()                    # one player <-> several: tracks are keyed differently
+		_ver = -1
+		_trade_ref = null
+		_mp_ref.clear()
+	if tr_obj == null or ysort == null or ((_mp_empty() if _mp else tr_obj.caravans.is_empty()) and _live.is_empty()):
 		if not _tracks.is_empty():
 			_tracks.clear()
 			_ver = -1
+			if _mp:
+				_mp_ref.clear()
 		last_usec = Time.get_ticks_usec() - t0
 		return
-	if tr_obj != _trade_ref or int(tr_obj.version) != _ver:
+	if _mp:
+		if _mp_stale():
+			_rebuild_mp()
+	elif tr_obj != _trade_ref or int(tr_obj.version) != _ver:
 		_rebuild(tr_obj)
 	_cam_ux = cam_ux
 	_view = Rect2((cam_ux - vp.x * 0.5 - VIEW_PAD) / TPX, (cam_y - vp.y * 0.5 - VIEW_PAD) / TPX,
@@ -163,6 +182,7 @@ func reset() -> void:
 	_tracks.clear()
 	_ver = -1
 	_trade_ref = null
+	_mp_ref.clear()
 
 ## Pool size (tests: stays bounded).
 func pool_size() -> int:
@@ -185,6 +205,51 @@ func _rebuild(tr_obj) -> void:
 			_column(tr_obj, cv, tr)
 		_legs(tr_obj, cv, tr)
 		_tracks[tr.id] = tr
+
+## MP: no player has a caravan out.
+func _mp_empty() -> bool:
+	for p in sim.players:
+		if p.trade != null and not p.trade.caravans.is_empty():
+			return false
+	return true
+
+## MP: did any player's trade object or version move since the last build? (int compares, no allocation)
+func _mp_stale() -> bool:
+	var n: int = sim.players.size()
+	if _mp_ref.size() != n:
+		return true
+	for pid in n:
+		var t = sim.players[pid].trade
+		if t != _mp_ref[pid] or (t != null and int(t.version) != _mp_ver[pid]):
+			return true
+	return false
+
+## MP: every player's caravans, keyed (pid << 32) + caravan id (ids are per trade object, so they repeat
+## across players); each track remembers its trade object (positions, far_ticks).
+func _rebuild_mp() -> void:
+	var n: int = sim.players.size()
+	_mp_ref.resize(n)
+	_mp_ver.resize(n)
+	var old := _tracks
+	_tracks = {}
+	for pid in n:
+		var t = MeView.trade(sim, pid)
+		_mp_ref[pid] = t
+		_mp_ver[pid] = int(t.version) if t != null else -1
+		if t == null:
+			continue
+		for cv: Dictionary in t.caravans:
+			if bool(cv.get("gone", false)):
+				continue
+			var id: int = (pid << 32) + int(cv.id)
+			var tr: Track = old.get(id)
+			if tr == null or tr.src != t:
+				tr = Track.new()
+				tr.id = id
+				tr.src = t
+				_column(t, cv, tr)
+			_legs(t, cv, tr)
+			_tracks[id] = tr
 
 ## Column order (the sim's: members()), gaps from each walker's length, looks.
 func _column(tr_obj, cv: Dictionary, tr: Track) -> void:
@@ -282,14 +347,14 @@ func _near_at(tr: Track, u: float) -> Array:
 # --- Placement ----------------------------------------------------------------------------------------
 
 func _place_caravan(tr: Track, tf: float) -> void:
-	var tr_obj = sim.trade
+	var tr_obj = sim.trade if tr.src == null else tr.src
 	var c := _clock(tr, tf)
 	var head_t := c.x
 	var tail_t := head_t - float(tr.gaps[tr.gaps.size() - 1])
 	if head_t <= 0.0 or not _span_visible(tr_obj, tr, maxf(0.0, tail_t), head_t):
 		return
 	var any := false
-	var ex = sim.explore
+	var ex = MeView.explore(sim, me) if _mp else sim.explore
 	for i in tr.kinds.size():
 		var t := head_t - float(tr.gaps[i])
 		if t <= 0.0:
