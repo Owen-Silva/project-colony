@@ -1,0 +1,330 @@
+extends RefCounted
+## MP-UI title (lane mp-ui-s3): Home > Multiplayer (join, rejoin, host, PvP) and the names page, driven by a fake
+## session. Auto-discovered by tests/run_tests.gd. Uses only user://test_tmp/<pid>/ (worlds_test_mp_title/,
+## ui_prefs_test_mp_title.cfg, mp_title_recent/), removed afterwards. Never writes the player's saved name.
+
+const Session = preload("res://net/session.gd")
+const Contract = preload("res://ui/contract.gd")
+const MpRecent = preload("res://ui/mp_recent.gd")
+const Names = preload("res://sim/names.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
+
+var TMP := "user://test_tmp/%d/" % OS.get_process_id()   # same folder as the runner's t.tmp_dir
+var ROOT := TMP + "worlds_test_mp_title/"
+var PREFS := TMP + "ui_prefs_test_mp_title.cfg"
+var RECENT := TMP + "mp_title_recent/recent.json"
+
+# A stand-in for net/session.gd: the four signals the title binds, plus what it reads and calls.
+const FAKE_NET_SRC := "extends Node\nsignal need_names\nsignal names_refused(field: String, why: String)\n" \
+	+ "signal attached(sim, first: bool)\nsignal ended(why: String)\nvar role := \"client\"\nvar code := \"abcd2345\"\n" \
+	+ "var my_pid := 3\nvar sent: Array = []\nvar closed := false\n" \
+	+ "func send_names(n: String, c := \"\") -> void:\n\tsent.append([n, c])\n" \
+	+ "func close() -> void:\n\tclosed = true\n\trole = \"\"\n"
+const HOLDER_SRC := "extends Node\nvar net = null\n"      # main's part: the title's parent holds `net`
+const SIM_SRC := "extends RefCounted\nvar seed := 42\nvar players: Array = []\n"
+const PLAYER_SRC := "extends RefCounted\nvar name := \"Ann\"\n"
+
+func _init() -> void:
+	DirAccess.make_dir_recursive_absolute(TMP)
+
+static func _script(src: String) -> GDScript:
+	var s := GDScript.new()
+	s.source_code = src
+	s.reload()
+	return s
+
+static func _rm(dir: String) -> void:
+	if DirAccess.dir_exists_absolute(dir):
+		WorldStore._remove_tree(dir)
+
+# --- Pure tests -------------------------------------------------------------------------------
+
+func test_mp_title_pages_and_parents(t) -> void:
+	t.check(TitleMenu.PARENT.get("multiplayer", "") == "home", "Multiplayer's parent page is home")
+	t.check(TitleMenu.PARENT.get("names", "") == "multiplayer", "the names page's parent is Multiplayer")
+	var m = TitleMenu.new()
+	t.check(m.host_pvp == true, "PvP is on by default (host_pvp)")
+	t.check(m.host_civ == "" and m.recent_path == "", "host_civ and recent_path start empty")
+	m.free()
+
+func test_mp_recent_round_trip(t) -> void:
+	var p: String = t.tmp_dir + "mp_recent_rt/recent.json"
+	t.check(MpRecent.load_list(p).is_empty(), "no recent file = no Rejoin entries")
+	for i in 7:
+		MpRecent.add("ABCD%04d" % (2000 + i), "World %d" % i, "Host %d" % i, "ws://x", 100 + i, p)
+	var l := MpRecent.load_list(p)
+	t.check(l.size() == MpRecent.MAX and MpRecent.MAX == 5, "the list keeps at most 5 (got %d)" % l.size())
+	t.check(l[0].code == "ABCD-2006" and l[0].world == "World 6" and l[0].host == "Host 6" and int(l[0].t) == 106,
+		"newest first, display form (got %s)" % str(l[0]))
+	t.check(l[4].code == "ABCD-2002", "the oldest two fell off (last %s)" % str(l[4].code))
+	var l2 := MpRecent.add("abcd-2004", "World 4b", "Host 4", "ws://y", 200, p)   # same code, typed another way
+	var n := 0
+	for e in l2:
+		if Session.normalize_code(String(e.code)) == "ABCD2004":
+			n += 1
+	t.check(n == 1 and l2[0].world == "World 4b" and l2[0].url == "ws://y" and l2.size() == 5,
+		"a rejoined world moves to the top, once (dedup by code)")
+	t.check(JSON.stringify(MpRecent.load_list(p)) == JSON.stringify(l2), "add returns what it saved")
+	t.check(JSON.stringify(MpRecent.add("--", "X", "Y", "", 300, p)) == JSON.stringify(l2), "an entry with no code is ignored")
+	var c := MpRecent.clean([{"code": "AAAA2222", "t": 1}, {"code": "BBBB3333", "t": 5}, "junk", {"world": "no code"}])
+	t.check(c.size() == 2 and c[0].code == "BBBB-3333", "clean sorts newest first and drops bad entries")
+	t.check(MpRecent.display_code("abcd2345") == "ABCD-2345", "display_code adds the dash")
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	f.store_string("{not json")
+	f = null
+	t.check(MpRecent.load_list(p).is_empty(), "a broken file = an empty list")
+	t.check(TitleMenu.rejoin_text({"code": "ABCD-2345", "world": "Veyra", "host": "Ann"}) == "Rejoin Veyra  |  Ann",
+		"Rejoin button text: world | host")
+	t.check(TitleMenu.rejoin_text({"code": "abcd2345", "world": "", "host": ""}) == "Rejoin ABCD-2345",
+		"Rejoin button text without a world name shows the code")
+
+func test_mp_title_name_rules(t) -> void:
+	t.check(Session.name_error("ab") == "A name has 3 to 16 characters.", "too short")
+	t.check(Session.name_error("a".repeat(17)) == "A name has 3 to 16 characters.", "too long")
+	t.check(Session.name_error("Sam!") == "A name uses only letters, numbers and spaces.", "bad characters")
+	t.check(Session.name_error("Sam 2") == "", "a good name")
+	t.check(Session.default_civ("Sam") == "House Sam", "the default civilization")
+
+# --- Scene tests --------------------------------------------------------------------------------
+
+## A title under a holder node (main's stand-in: it has `net`); join/host emits make a fake session there.
+func _menu(t, mp: int) -> Dictionary:
+	_rm(ROOT)
+	_rm(RECENT.get_base_dir())
+	DirAccess.remove_absolute(PREFS)
+	var was: int = Session.mp_ui
+	Session.mp_ui = mp
+	Contract.unbind_net()
+	var holder := Node.new()
+	holder.set_script(_script(HOLDER_SRC))
+	t.root.add_child(holder)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(ROOT)
+	var p = UiPrefs.new()
+	p.path = PREFS
+	m.prefs = p
+	m.version_text = "test build"
+	m.recent_path = RECENT
+	m.remember_name = false
+	holder.add_child(m)
+	m.open()
+	var fake := _script(FAKE_NET_SRC)
+	var rec := {"joins": [], "hosts": [], "created": []}
+	m.join_world.connect(func(code: String, nm: String):
+		rec.joins.append([code, nm])
+		var f = fake.new()
+		holder.add_child(f)
+		holder.set("net", f))
+	m.host_world.connect(func(id: String):
+		rec.hosts.append(id)
+		var f = fake.new()
+		f.role = "host"
+		f.my_pid = 0
+		holder.add_child(f)
+		holder.set("net", f))
+	m.new_world.connect(func(id: String): rec["created"].append(id))
+	return {"m": m, "holder": holder, "rec": rec, "was": was}
+
+func _done(c: Dictionary) -> void:
+	Contract.unbind_net()
+	Session.mp_ui = int(c.was)
+	var holder: Node = c.holder
+	holder.get_parent().remove_child(holder)
+	holder.free()
+	_rm(ROOT)
+	_rm(RECENT.get_base_dir())
+	DirAccess.remove_absolute(PREFS)
+
+static func _button_texts(n: Node) -> Array:
+	var out: Array = []
+	for b in n.find_children("*", "Button", true, false):
+		out.append(String(b.text))
+	return out
+
+static func _find_button(n: Node, text: String) -> Button:
+	for b in n.find_children("*", "Button", true, false):
+		if String(b.text) == text:
+			return b
+	return null
+
+func scene_test_mp_title_button_only_when_mp_on(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	var mb := _find_button(m.design, "Multiplayer")
+	t.check(mb != null, "home shows a Multiplayer button when multiplayer is on (design %s)" % m.design_id())
+	t.check(m._pages.has("multiplayer") and m._pages.has("names") and m._pages.has("join"), "both MP pages exist")
+	if mb != null:
+		mb.pressed.emit()
+		t.check(m.current_page() == "multiplayer", "Multiplayer opens the multiplayer page (on %s)" % m.current_page())
+	m.back()
+	t.check(m.current_page() == "home", "Back from Multiplayer = home")
+	_done(c)
+	var c0 := _menu(t, 0)
+	var m0 = c0.m
+	var texts := _button_texts(m0.design)
+	t.check(not texts.has("Multiplayer") and texts.has("Singleplayer") and texts.has("Options") and texts.has("Quit"),
+		"--no-mp: home keeps Singleplayer / Options / Quit only (%s)" % str(texts))
+	t.check(not m0._pages.has("multiplayer") and not m0._pages.has("names"), "--no-mp: no MP pages")
+	m0.show_page("multiplayer")
+	m0.show_page("names")
+	t.check(m0.current_page() == "home", "--no-mp: the MP pages can't open")
+	_done(c0)
+
+func scene_test_mp_title_pages_render_without_session(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	m.show_page("multiplayer")
+	var page: Control = m._pages["multiplayer"]
+	t.check(m.current_page() == "multiplayer" and page.visible, "the multiplayer page shows with no session")
+	t.check(m._join_label.text == TitleMenu.JOIN_HINT, "the join line starts on the hint")
+	var texts := _button_texts(page)
+	for want in ["Join a Friend", "Host Selected World", "New World to Host", "On", "Off", "Back"]:
+		t.check(texts.has(want), "the multiplayer page has '%s'" % want)
+	t.check(not _button_texts(m._pages["worlds"]).has("Host Selected World"), "Host / Join left the worlds page")
+	var note: Label = page.find_child("PvpNote", true, false)
+	t.check(note != null and note.text == "New colonies are protected for their first 2 days.", "the PvP note")
+	t.check(m._recent_empty.visible and m._host_empty.visible and m._host_btn.disabled,
+		"no recent worlds / no worlds: empty lines, Host disabled")
+	m.preview_recent([{"code": "abcd2345", "world": "Veyra", "host": "Ann", "t": 5},
+		{"code": "WXYZ6789", "world": "Orra", "host": "Bo", "t": 9}])
+	var rj: Array = m._recent_box.find_children("Rejoin_*", "Button", false, false)
+	t.check(rj.size() == 2 and rj[0].text == "Rejoin Orra  |  Bo" and not m._recent_empty.visible,
+		"preview_recent shows Rejoin buttons, newest first")
+	m.show_page("home")
+	m.show_page("join")                              # the old page name (main's _net_ended) = the same page
+	t.check(m.current_page() == "multiplayer" and m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 2,
+		"show_page('join') opens Multiplayer; the preview stays on reopen")
+	m.show_page("names")
+	var np: Control = m._pages["names"]
+	t.check(m.current_page() == "names" and np.visible and not page.visible, "the names page shows with no session")
+	var lock: Label = np.find_child("LockNote", true, false)
+	t.check(lock != null and lock.text == "These can't be changed in this world.", "the names lock line")
+	m._join_name.text = ""                          # (a saved name may prefill it)
+	m.names_check()
+	t.check(m._continue_btn.disabled, "Continue waits for a username")
+	m.back()
+	t.check(m.current_page() == "multiplayer", "Back from names = Multiplayer")
+	_done(c)
+
+func scene_test_mp_title_names_live_errors(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	m.show_page("names")
+	m._join_name.text = "ab"
+	m._name_changed("ab")
+	t.check(m._name_err.text == "A name has 3 to 16 characters." and m._continue_btn.disabled, "short username: error")
+	m._join_name.text = "Sam!"
+	m._name_changed("Sam!")
+	t.check(m._name_err.text == "A name uses only letters, numbers and spaces.", "bad username: error")
+	m._join_name.text = "Sam"
+	m._name_changed("Sam")
+	t.check(m._name_err.text == "" and not m._continue_btn.disabled, "good username: no error, Continue on")
+	t.check(m._civ_edit.placeholder_text == "House Sam", "the civilization hint is the default civ")
+	m._civ_edit.text = "x!"
+	m._civ_changed("x!")
+	t.check(m._civ_err.text == "A name has 3 to 16 characters." and m._continue_btn.disabled, "bad civilization: error")
+	m._civ_edit.text = ""
+	m._civ_changed("")
+	t.check(m._civ_err.text == "" and not m._continue_btn.disabled, "an empty civilization is fine (the default)")
+	t.check(m.names_continue() == false and m._names_note.text.contains("Not connected"),
+		"Continue with no session says so")
+	_done(c)
+
+func scene_test_mp_title_fake_net_drives_pages(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	var holder: Node = c.holder
+	m.show_page("multiplayer")
+	m._join_code.text = "abcd2345"
+	m._join_pressed()
+	t.check(c.rec.joins.size() == 1 and c.rec.joins[0][0] == "abcd2345" and String(c.rec.joins[0][1]) != "",
+		"Join emits join_world(code, a name) (%s)" % str(c.rec.joins))
+	var f = holder.get("net")
+	t.check(f != null and m._live_net() == f, "the title bound main's new session")
+	m.bind_net(f)
+	m.bind_net(f)
+	t.check(f.need_names.get_connections().size() == 1 and f.names_refused.get_connections().size() == 1
+		and f.attached.get_connections().size() == 1 and f.ended.get_connections().size() == 1, "bind_net is idempotent")
+	m._join_pressed()
+	t.check(c.rec.joins.size() == 1, "Join again while joining does nothing")
+	f.need_names.emit()
+	t.check(m.current_page() == "names" and m._names_note.text == TitleMenu.JOIN_NAMES_NOTE, "need_names opens the names page")
+	m._join_name.text = "Sam"
+	m._name_changed("Sam")
+	t.check(m.names_continue() and f.sent == [["Sam", ""]] and m._continue_btn.disabled,
+		"Continue sends the names and waits (%s)" % str(f.sent))
+	f.names_refused.emit("civ", "That colony name is taken.")
+	t.check(m.current_page() == "names" and m._civ_err.text == "That colony name is taken." and m._continue_btn.disabled,
+		"names_refused(civ) shows under Civilization")
+	m._civ_edit.text = "Sam Folk"
+	m._civ_changed("Sam Folk")
+	t.check(m._civ_err.text == "" and not m._continue_btn.disabled, "editing the civilization clears the refusal")
+	f.names_refused.emit("name", "That name is taken.")
+	t.check(m._name_err.text == "That name is taken.", "names_refused(name) shows under Username")
+	m._join_name.text = "Sammy"
+	m._name_changed("Sammy")
+	t.check(m.names_continue() and f.sent.size() == 2 and f.sent[1] == ["Sammy", "Sam Folk"], "Continue again")
+	t.check(Contract.me_pid() == 0, "MY pid stays 0 until attached")
+	var sim = _script(SIM_SRC).new()
+	sim.players.append(_script(PLAYER_SRC).new())
+	f.attached.emit(sim, true)
+	t.check(Contract.me_pid() == 3 and Contract.session() == f, "attached binds MY pid (Contract)")
+	var rl := MpRecent.load_list(m.recent_path)
+	t.check(rl.size() == 1 and rl[0].code == "ABCD-2345" and rl[0].host == "Ann" and rl[0].world == Names.planet_name(42),
+		"attached adds the world to recent.json (%s)" % str(rl))
+	m.show_page("names")
+	f.ended.emit("The host closed the world.")
+	t.check(Contract.me_pid() == 0 and Contract.session() == null, "ended resets MY pid to 0")
+	t.check(m.current_page() == "multiplayer" and m._join_label.text == "The host closed the world.",
+		"ended goes back to Multiplayer with the reason")
+	m.show_page("multiplayer")
+	t.check(m._recent_box.find_children("Rejoin_*", "Button", false, false).size() == 1, "the Rejoin button is there")
+	var rb: Button = m._recent_box.find_children("Rejoin_*", "Button", false, false)[0]
+	rb.pressed.emit()
+	t.check(c.rec.joins.size() == 2 and c.rec.joins[1][0] == "ABCD-2345", "Rejoin joins with its code")
+	var f2 = holder.get("net")
+	f2.need_names.emit()
+	m.back()                                         # names Back: give up this join
+	t.check(f2.closed and m.current_page() == "multiplayer" and m._live_net() == null, "names Back closes the join")
+	_done(c)
+
+func scene_test_mp_title_host_flow(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	var meta: Dictionary = m.store.create_world("Alpha", 7, 1, "Veyra")
+	var id := String(meta.id)
+	m.show_page("multiplayer")
+	t.check(m._host_rows.has(id) and m._host_sel == id and not m._host_btn.disabled, "my world is in the Host list")
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed, "PvP On by default")
+	m._pvp_buttons[1].pressed.emit()
+	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed, "PvP Off")
+	m._pvp_buttons[0].pressed.emit()
+	t.check(m.host_pvp, "PvP On again")
+	t.check(m.host_selected() and m.current_page() == "names" and c.rec.hosts.is_empty(),
+		"a world never hosted asks for names first")
+	t.check(m._names_note.text == TitleMenu.HOST_NAMES_NOTE, "the host's names note")
+	m._join_name.text = "Sam"
+	m._name_changed("Sam")
+	t.check(m.names_continue() and c.rec.hosts == [id] and m.host_civ == "House Sam",
+		"Continue hosts the world with the names (%s / %s)" % [str(c.rec.hosts), m.host_civ])
+	var f = c.holder.get("net")
+	t.check(Contract.session() == f, "the host's session is bound at once")
+	m.show_page("multiplayer")
+	var mpf := FileAccess.open(m.store.world_dir(id) + "mp.json", FileAccess.WRITE)
+	mpf.store_string("{}")
+	mpf = null
+	t.check(m.host_selected() and c.rec.hosts.size() == 2 and m.current_page() == "multiplayer",
+		"a world hosted before hosts at once")
+	m.new_world_to_host()
+	t.check(m.current_page() == "create" and m._host_new, "New World to Host opens Create")
+	m.back()
+	t.check(m.current_page() == "multiplayer" and not m._host_new, "Cancel goes back to Multiplayer")
+	m.new_world_to_host()
+	var nid: String = m.create_from_form("Beta", "12", 1)
+	t.check(nid != "" and c.rec["created"].is_empty() and m.current_page() == "names" and m._host_id == nid,
+		"a new world to host goes to the names page, not into single player")
+	m.back()
+	t.check(m.current_page() == "multiplayer" and m._host_rows.has(nid), "names Back (host) = Multiplayer, new world listed")
+	_done(c)
