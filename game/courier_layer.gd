@@ -10,7 +10,10 @@ extends Node2D
 ##     gift parcel on the back while it carries goods, the sender's banner (colour field, white envelope) on a
 ##     pole over its back; walk frames advance with the distance walked; facing from courier_pos.
 ##   - a world label "Courier · Sam's colony" in the sender's colour (the hero name plates' rules: outlined
-##     pixel font at a fixed screen size, CanvasLayer 2 following the viewport).
+##     pixel font at a fixed screen size, CanvasLayer 2 following the viewport). Lane letters-art (labels): it never
+##     prints over a world label already on screen (the Home / waypoint names and distances: waypoint_markers'
+##     de-clutter boxes) or an earlier courier's label: it is lifted just clear of them (at most MAX_NUDGE_LINES
+##     lines), else left out for that frame (label_shift, the waypoint labels' "never over an earlier one" rule).
 ##   - an x-ray ghost: a faint copy of the courier drawn above the y-sorted world (z GHOST_Z), so a courier
 ##     walking under canopies or behind houses still shows through them; unoccluded it blends to itself.
 ##   - a hover card: "Courier from Sam's colony", "carrying a letter (+ a gift)" / "Courier walking home" /
@@ -21,6 +24,10 @@ extends Node2D
 ## Cost: no letters object or no courier and nothing on screen = one property read and two compares per frame
 ## (no nodes made until the first courier). With couriers: per courier one courier_pos (as caravan_layer's
 ## pos_of) and a rect test; node work only for couriers in view; walkers, label plates and textures pooled.
+## One-off costs (lane letters-art perf): the courier sprite set (CourierArt.build: 20 images painted + uploaded)
+## on the first courier ever; a sender's two banner frames on that colour's first courier; the hover card's
+## Controls on the first hover (not on the first courier). Per frame per courier nothing is allocated but the
+## sim's courier_pos result; texture names are precomputed and each walker keeps its sender's banner pair.
 
 const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
@@ -42,6 +49,8 @@ const LABEL_LIFT := 42.0           # px above the feet: over the banner's finial
 const HIT := Rect2(-15.0, -37.0, 25.0, 38.0)
 const HOVER_LAYER := 2
 const PREFIX := "Courier · "
+const LABEL_GAP := 2.0             # screen px kept between a courier label and another label (waypoint_markers' grow(2))
+const MAX_NUDGE_LINES := 3.0       # a label is lifted at most this many font lines, else left out that frame
 
 ## Tests / shot tools only: read this letters object instead of sim.letters (null in the game).
 static var letters_override = null
@@ -100,6 +109,7 @@ class Walker extends RefCounted:
 	var tint := Color.WHITE
 	var flap := -1
 	var hkey := -1                 # hover text key (leg, lost, gift, viewer) the card was built for
+	var ban: Array = []            # [flap 0, flap 1] banner textures of `pid`'s colour
 
 ## Name plates layer (CanvasLayer 2, follows the viewport): draws the queued labels.
 class Plates extends Node2D:
@@ -122,10 +132,15 @@ var couriers_shown := 0
 var work_frames := 0               # frames that did any courier work (0 while no courier exists)
 var last_usec := 0
 var worst_usec := 0
+var labels_nudged := 0             # labels lifted clear of another label this frame
+var labels_skipped := 0            # labels left out this frame (no clear spot within MAX_NUDGE_LINES)
+
+## Tests / tools: screen boxes (Array of Rect2, viewport px) to keep labels off instead of the waypoint labels.
+var avoid_override = null
 
 var _art = null                    # courier sprites: {tex, org} (built on the first courier)
 var _shared = null                 # the shared Art set (shadows)
-var _tex := {}                     # banner textures: "rrggbb/f" -> Texture2D
+var _tex := {}                     # banner textures: "rrggbb" -> [flap 0, flap 1]
 var _live := {}                    # courier id -> Walker
 var _free: Array = []
 var _all: Array = []
@@ -139,6 +154,8 @@ var _lab_pos := PackedVector2Array()
 var _lab_col := PackedColorArray()
 var _lab_w := PackedFloat32Array()
 var _lab_txt: Array = []
+var _lab_rect: Array = []          # each drawn label's screen box (viewport px) after the de-clutter
+var _avoid: Array = []             # screen boxes taken this frame (reused)
 var _lab_n := 0
 var _lab_was := 0
 var _names := {}                   # pid -> [source name, label text, width]
@@ -147,6 +164,9 @@ var _hover_box: PanelContainer
 var _hover_label: Label
 var _hover_id := -1
 var _hover_at := Vector2.INF
+var _k_body := PackedStringArray()   # texture names by e * FRAMES + f (no string formatting per walk frame)
+var _k_tabard := PackedStringArray()
+var _k_bundle := PackedStringArray()
 
 ## The courier sprite set: the art recipe's s.add() sink (textures + origins).
 class Sink extends RefCounted:
@@ -243,6 +263,13 @@ func label_at(i: int) -> String:
 func label_color(i: int) -> Color:
 	return _lab_col[i] if i >= 0 and i < _lab_n else Color.TRANSPARENT
 
+## Label i's screen box (viewport px, after the de-clutter). Tests / tools.
+func label_rect(i: int) -> Rect2:
+	if i < 0 or i >= _lab_n or i >= _lab_rect.size():
+		return Rect2()
+	var r: Rect2 = _lab_rect[i]
+	return r
+
 ## Is courier `id` drawn this frame (tests)?
 func shown(id: int) -> bool:
 	return _live.has(id)
@@ -281,6 +308,7 @@ func _show(c: Dictionary, pos: Vector2, face: int) -> void:
 		w.tint = MeView.color(sim, pid)
 		(w.sp[3] as Sprite2D).modulate = w.tint
 		(w.gp[3] as Sprite2D).modulate = w.tint
+		w.ban = _banner_pair(w.tint)
 		w.flap = -1
 	var e := 1 if int(c.leg) == 0 and not bool(c.get("lost", false)) else 0
 	var f := int(w.dist / STRIDE) % CourierArt.FRAMES
@@ -288,16 +316,16 @@ func _show(c: Dictionary, pos: Vector2, face: int) -> void:
 	var look := e * 4 + f + (8 if gift else 0)
 	if look != w.look:
 		w.look = look
-		_skin(w, 2, "courier/body/%d/%d" % [e, f])
-		_skin(w, 3, "courier/tabard/%d/%d" % [e, f])
+		_skin(w, 2, _k_body[e * CourierArt.FRAMES + f])
+		_skin(w, 3, _k_tabard[e * CourierArt.FRAMES + f])
 		if gift:
-			_skin(w, 1, "courier/bundle/%d" % f)
+			_skin(w, 1, _k_bundle[f])
 		(w.sp[1] as Sprite2D).visible = gift
 		(w.gp[1] as Sprite2D).visible = gift
 	var fl := int(w.dist / FLAP) % 2
 	if fl != w.flap:
 		w.flap = fl
-		var bt := _banner_tex(w.tint, fl)
+		var bt: Texture2D = w.ban[fl]
 		(w.sp[0] as Sprite2D).texture = bt
 		(w.gp[0] as Sprite2D).texture = bt
 	w.sh.position = pos
@@ -314,14 +342,15 @@ func _skin(w: Walker, i: int, name: String) -> void:
 		a.offset = -_art.org[name]
 		g.offset = a.offset
 
-## The sender's banner for colour `tint`, flap frame f; built once per colour.
-func _banner_tex(tint: Color, f: int) -> Texture2D:
-	var key := "%s/%d" % [tint.to_html(false), f]
-	var t: Texture2D = _tex.get(key)
-	if t == null:
-		t = ImageTexture.create_from_image(CourierArt.banner(tint, f))
-		_tex[key] = t
-	return t
+## The sender's banner for colour `tint`: [flap 0, flap 1], both built on that colour's first courier (then kept
+## on the walker: no lookup per flap).
+func _banner_pair(tint: Color) -> Array:
+	var key := tint.to_html(false)
+	var pair: Array = _tex.get(key, [])
+	if pair.is_empty():
+		pair = [ImageTexture.create_from_image(CourierArt.banner(tint, 0)), ImageTexture.create_from_image(CourierArt.banner(tint, 1))]
+		_tex[key] = pair
+	return pair
 
 # --- Labels -------------------------------------------------------------------------------------------
 
@@ -359,11 +388,98 @@ func _labels_update() -> void:
 		_plates = Plates.new()
 		_plates.cl = self
 		_plates_layer.add_child(_plates)
+	if _lab_n > 0:
+		_declutter()
 	var on := _lab_n > 0 and is_visible_in_tree()    # a CanvasLayer does not inherit the world's visibility
 	if _plates_layer.visible != on:
 		_plates_layer.visible = on
 	_lab_was = _lab_n
 	_plates.queue_redraw()
+
+## A label's screen box: baseline centre `at`, text `w` screen px wide, ui scale `k` (the outline ring included).
+static func label_box_at(at: Vector2, w: float, k: float) -> Rect2:
+	var top := float(PixelFont.ASCENT + 1) * k
+	var h := top + float(PixelFont.SIZE - PixelFont.ASCENT) * k
+	return Rect2(at.x - w * 0.5 - k, at.y - top, w + 2.0 * k, h)
+
+## Lane letters-art (labels): how far (screen px, <= 0 = up) to move label `box` so it overlaps none of `avoid`
+## (Rect2s, each kept LABEL_GAP px clear): 0 when it is clear already; else the label is lifted just over the
+## blockers' tops (again while it lands on another one); NAN when that needs more than `max_up` px (leave it out).
+static func label_shift(box: Rect2, avoid: Array, max_up: float) -> float:
+	var dy := 0.0
+	for _step in 8:
+		var b := Rect2(box.position + Vector2(0.0, dy), box.size)
+		var hit := false
+		var top := 0.0
+		for o in avoid:
+			var r: Rect2 = o
+			if r.grow(LABEL_GAP).intersects(b):
+				var rt: float = r.position.y - LABEL_GAP
+				if not hit or rt < top:
+					top = rt
+				hit = true
+		if not hit:
+			return dy
+		dy = floorf(top - box.end.y)
+		if -dy > max_up:
+			return NAN
+	return NAN
+
+## The world labels on screen now (viewport px): waypoint_markers' de-clutter boxes from its last redraw (the Home /
+## waypoint names and distances, plus the minimap rect, dropped by the caller). Null when there are none.
+func _world_label_boxes():
+	if avoid_override != null:
+		return avoid_override
+	if main == null:
+		return null
+	var wm = main.get("wp_markers")
+	if wm == null or not is_instance_valid(wm):
+		return null
+	if wm is CanvasLayer and not (wm as CanvasLayer).visible:
+		return null
+	return wm.get("_taken")
+
+## Per frame with labels: lift each label clear of the world labels and the courier labels placed before it, or
+## drop it (front to back in queue order). Keeps every drawn label's screen box in _lab_rect.
+func _declutter() -> void:
+	labels_nudged = 0
+	labels_skipped = 0
+	var k := float(GameTheme.ui_scale)
+	var lim := float(PixelFont.size_for(GameTheme.ui_scale)) * 3.0   # label boxes only: not the minimap rect
+	_avoid.clear()
+	var src = _world_label_boxes()
+	if src is Array:
+		for o in src:
+			if o is Rect2:
+				var r: Rect2 = o
+				if r.size.y <= lim:
+					_avoid.append(r)
+	var xf: Transform2D = _plates_layer.get_final_transform()
+	var inv := xf.affine_inverse()
+	var max_up := float(PixelFont.size_for(GameTheme.ui_scale)) * MAX_NUDGE_LINES
+	if _lab_rect.size() < _lab_txt.size():
+		_lab_rect.resize(_lab_txt.size())
+	var keep := 0
+	for i in _lab_n:
+		var at: Vector2 = xf * _lab_pos[i]
+		var box := label_box_at(at, _lab_w[i] * k, k)
+		var dy := label_shift(box, _avoid, max_up)
+		if is_nan(dy):
+			labels_skipped += 1
+			continue
+		if dy != 0.0:
+			labels_nudged += 1
+			box.position.y += dy
+			_lab_pos[i] = inv * (at + Vector2(0.0, dy))
+		_avoid.append(box)
+		if keep != i:
+			_lab_txt[keep] = _lab_txt[i]
+			_lab_w[keep] = _lab_w[i]
+			_lab_pos[keep] = _lab_pos[i]
+			_lab_col[keep] = _lab_col[i]
+		_lab_rect[keep] = box
+		keep += 1
+	_lab_n = keep
 
 ## Plates._draw: the queued labels, outlined pixel font at a fixed screen size (like the hero name plates).
 func _draw_labels(ci: CanvasItem) -> void:
@@ -407,8 +523,6 @@ func _update_hover() -> void:
 			_hover_layer.visible = false
 		_hover_id = -1
 		return
-	if _hover_layer == null:
-		_make_hover()
 	var vp := get_viewport()
 	var scr := Vector2.ZERO
 	var mp := mouse_local
@@ -426,6 +540,11 @@ func _update_hover() -> void:
 			if HIT.has_point(d) and (hit == null or w.node.position.y > hit.node.position.y):
 				hit = w
 	var id := -1 if hit == null else int(hit.c.id)
+	if _hover_layer == null:
+		if hit == null:              # the card's Controls are built on the first hover, not on the first courier
+			_hover_id = -1
+			return
+		_make_hover()
 	if hit != null:
 		var c := hit.c
 		var key := int(c.leg) * 4 + (2 if bool(c.get("lost", false)) else 0) + (1 if int(c.get("n", 0)) > 0 else 0) + me * 8
@@ -465,6 +584,12 @@ func _take() -> Walker:
 	if _art == null:
 		_art = Sink.new()
 		CourierArt.build(_art)
+		for e in 2:
+			for f in CourierArt.FRAMES:
+				_k_body.append("courier/body/%d/%d" % [e, f])
+				_k_tabard.append("courier/tabard/%d/%d" % [e, f])
+		for f in CourierArt.FRAMES:
+			_k_bundle.append("courier/bundle/%d" % f)
 	if _ghosts == null:
 		_ghosts = Node2D.new()
 		_ghosts.name = "CourierXray"
