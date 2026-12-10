@@ -69,8 +69,9 @@ static func _roundtrip(t, s, what: String):
 static func _free_block(s, c, w: int, h: int) -> Vector2i:
 	return _free_near(s, c, c.home, w, h)
 
-## The same search around tile o (rows 6..39 below it).
-static func _free_near(s, c, o: Vector2i, w: int, h: int) -> Vector2i:
+## The same search around tile o (rows 6..39 below it). open: every tile also in plain sight (no concealing terrain:
+## a concealed row is only seen from AD.CONCEAL_DETECT) and a clear line along the block's first row.
+static func _free_near(s, c, o: Vector2i, w: int, h: int, open: bool = false) -> Vector2i:
 	var hm: Vector2i = o
 	var heroes: Array = []
 	heroes.append(s.hero_tile())
@@ -84,11 +85,14 @@ static func _free_near(s, c, o: Vector2i, w: int, h: int) -> Vector2i:
 					var x := posmod(hm.x + dx + ox, Defs.WORLD_W)
 					var y := hm.y + dy + oy
 					if y < 0 or y >= Defs.WORLD_H or not s.world.passable(x, y) or c.roads.has(Defs.tkey(x, y)) \
-							or heroes.has(Vector2i(x, y)):
+							or heroes.has(Vector2i(x, y)) or (open and int(s.army.los.conceal(x, y)) != 0):
 						ok = false
 						break
 				if not ok:
 					break
+			if ok and open and not s.army.los.line(posmod(hm.x + dx, Defs.WORLD_W), hm.y + dy, \
+					posmod(hm.x + dx + w - 1, Defs.WORLD_W), hm.y + dy, false):
+				ok = false
 			if ok:
 				return Vector2i(posmod(hm.x + dx, Defs.WORLD_W), hm.y + dy)
 	return Vector2i(-1, -1)
@@ -179,7 +183,8 @@ func test_wsup_army_turret_dry(t) -> void:
 	var q = _solo(SEED_S)
 	# 150 tiles out of the colony: no hero, colonist or colony gun near the duel
 	var o := Vector2i(posmod(s.colony.home.x + 150, Defs.WORLD_W), s.colony.home.y)
-	var at := _free_near(s, s.colony, o, 7, 1)
+	# open ground: a target on concealing terrain is invisible from 4 tiles (AD.CONCEAL_DETECT = 3), forest blocks the shot
+	var at := _free_near(s, s.colony, o, 5, 1, true)
 	if at.x < 0:
 		t.check(false, "no free run")
 		return
@@ -207,7 +212,8 @@ func test_wsup_army_turret_dry(t) -> void:
 		q.step()
 	var kq: int = SUP_ROW + uq
 	var left: int = q.army.supply.turret_amount(kq, "ammo")
-	t.check(left < int(q.army.ammomax[uq]), "control: the loaded twin shoots (%d rounds left)" % left)
+	t.check(left < int(q.army.ammomax[uq]), "control: the loaded twin shoots (%d rounds left, target %d, state %d, at %s)" \
+			% [left, int(q.army.target[uq]), int(q.army.state[uq]), str(at)])
 	t.check(int(q.army.ammo[uq]) == left, "the row's ammo mirrors the supply (%d)" % int(q.army.ammo[uq]))
 	t.check(int(q.army.hp[vq]) < hp0, "control: its target is hit")
 	t.check(sp.turret_amount(k, "ammo") == 0 and int(s.army.ammo[u]) == 0, "dry: no round spent, ammo mirrors 0")
