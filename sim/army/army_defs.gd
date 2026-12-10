@@ -95,6 +95,10 @@ const STRUCTS := {
 	"stone_wall": {"hp": 800, "arm": 60, "cover": 7500, "los": true, "elev": 0},
 	"gate": {"hp": 600, "arm": 50, "cover": 5000, "los": true, "elev": 0},
 	"tower": {"hp": 900, "arm": 60, "cover": 7500, "los": false, "elev": 2},
+	# army-defences (A3b), appended: stone gate (army-model 6.1) and the gun turret's emplacement piece (hp/arm =
+	# the gun_turret UNITS row; the gun itself lives in sim/army/defences.gd).
+	"stone_gate": {"hp": 1000, "arm": 70, "cover": 7500, "los": true, "elev": 0},
+	"gun_turret": {"hp": 250, "arm": 60, "cover": 5000, "los": false, "elev": 0},
 }
 
 # --- Fight rules (exact maths, no dice) -------------------------------------------------------------
