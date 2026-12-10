@@ -16,6 +16,7 @@ extends Control
 signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
+signal multiplayer_pressed            # only when show_multiplayer (the title sets it before add_child)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const GameTheme = preload("res://ui/theme/game_theme.gd")
@@ -55,7 +56,8 @@ var _logo: TextureRect
 var _dial: TextureRect
 var _dial_key := ""
 var _column: PanelContainer
-var _buttons: Array[Button] = []
+var show_multiplayer := false         # true: a Multiplayer button second (read once, when the buttons are built)
+var _buttons: Array[Button] = []      # Singleplayer, [Multiplayer,] Options, Quit
 var _version: Label
 var _stamp: Label
 var _stamp_key := ""
@@ -154,7 +156,11 @@ func _build_ui() -> void:
 	top.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(top)
-	for spec: Array in [["Singleplayer", _on_singleplayer], ["Options", _on_options], ["Quit", _on_quit]]:
+	var specs: Array = [["Singleplayer", _on_singleplayer]]
+	if show_multiplayer:
+		specs.append(["Multiplayer", _on_multiplayer])
+	specs.append_array([["Options", _on_options], ["Quit", _on_quit]])
+	for spec: Array in specs:
 		var b := Button.new()
 		b.name = String(spec[0])
 		b.text = String(spec[0])
@@ -251,6 +257,11 @@ func _on_singleplayer() -> void:
 	singleplayer_pressed.emit()
 	if _standalone:
 		print("[timelapse] Singleplayer: would open the world list")
+
+func _on_multiplayer() -> void:
+	multiplayer_pressed.emit()
+	if _standalone:
+		print("[timelapse] Multiplayer: would open the multiplayer page")
 
 func _on_options() -> void:
 	options_pressed.emit()

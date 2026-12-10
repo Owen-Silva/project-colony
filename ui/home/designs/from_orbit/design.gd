@@ -11,6 +11,7 @@ extends Control
 signal singleplayer_pressed
 signal options_pressed
 signal quit_pressed
+signal multiplayer_pressed            # only when show_multiplayer (the title sets it before add_child)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
 const P = preload("res://game/art/palette.gd")
@@ -46,7 +47,8 @@ var version_text := GameVersion.text():
 		if _version_label:
 			_version_label.text = v
 
-var buttons: Array = []               # Singleplayer, Options, Quit
+var show_multiplayer := false         # true: a Multiplayer button second (read once, when the buttons are built)
+var buttons: Array = []               # Singleplayer, [Multiplayer,] Options, Quit
 var map_ready := false
 var k := 2                            # screen px per art px (= the theme's ui_scale)
 
@@ -204,7 +206,11 @@ func _build_scene() -> void:
 	_button_row.name = "Buttons"
 	_button_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(_button_row)
-	for spec in [["Singleplayer", singleplayer_pressed], ["Options", options_pressed], ["Quit", quit_pressed]]:
+	var specs := [["Singleplayer", singleplayer_pressed]]
+	if show_multiplayer:
+		specs.append(["Multiplayer", multiplayer_pressed])
+	specs.append_array([["Options", options_pressed], ["Quit", quit_pressed]])
+	for spec in specs:
 		var b := Button.new()
 		b.name = spec[0]
 		b.text = spec[0]
@@ -286,7 +292,7 @@ func _layout() -> void:
 	var bar_h := 44.0
 	_bar.position = Vector2(0, (canvas.y - bar_h) * kk)
 	_bar.size = Vector2(s.x, s.y - _bar.position.y)
-	# Three equal buttons, as wide as the widest label needs (at least 116 art px), centred.
+	# Three (four with Multiplayer) equal buttons, as wide as the widest label needs (at least 116 art px), centred.
 	var bw := 116.0
 	for b in buttons:
 		b.custom_minimum_size = Vector2(0, 28) * kk
@@ -295,7 +301,8 @@ func _layout() -> void:
 		b.custom_minimum_size = Vector2(bw, 28) * kk
 	var gap := 10.0
 	_button_row.add_theme_constant_override(&"separation", int(gap * kk))
-	var row_w := bw * 3.0 + gap * 2.0
+	var n := float(buttons.size())
+	var row_w := bw * n + gap * (n - 1.0)
 	_button_row.position = Vector2(floorf((canvas.x - row_w) / 2.0) * kk + floorf(fposmod(s.x, kk) / 2.0), (canvas.y - bar_h + 9) * kk)
 	_button_row.size = Vector2(row_w, 28) * kk
 	# Logo top-left, version under it.
