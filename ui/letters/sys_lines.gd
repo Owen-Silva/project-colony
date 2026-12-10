@@ -26,7 +26,7 @@ var builds := 0                 # tests: chips built (one per line, never per fr
 var _now_override := -1         # tests / shots: a fixed clock
 
 func _init() -> void:
-	layer = 6
+	layer = 8                     # over the goal cards (7) that fill the bottom-left early on; under the goal panel (9), toasts (10) and modals (12)
 	root = Control.new()
 	root.name = "SysLines"
 	GameTheme.apply(root)
