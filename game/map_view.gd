@@ -72,6 +72,7 @@ const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cach
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
 const MeView = preload("res://game/me_view.gd")
+const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim) (sim.letters, or a test override)
 const Commands = preload("res://sim/commands.gd")
 const CHUNKS_PER_REGION := REGION / Defs.CHUNK_SIZE
 const FOG_CELLS := REGION / Explore.CELL    # vision cells per region side (64)
@@ -1895,7 +1896,7 @@ static var _lm_names: Array = []                # "Sam's colony" per mark
 ## MeView.sees_live(ex, tile) (ex = MY explore). No letters yet (sim.letters null) = one null check.
 static func courier_icons(sim, me: int, ex, out: Array) -> int:
 	out.clear()
-	var lt = sim.get(&"letters") if sim != null else null
+	var lt = CourierLayer.letters_of(sim)
 	if lt == null or lt.couriers.is_empty():
 		return 0
 	var tf := float(sim.tick)
@@ -1936,7 +1937,7 @@ static func _letter_marks(sim, lt, me: int) -> int:
 ## a mark outside the rect = the small envelope pinned to its edge with an arrow (as waypoints do). Zero work
 ## beyond one null check until the first letter, and two is_empty checks while there are no couriers or marks.
 static func draw_letters(o, v, sim, me: int, ex, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
-	var lt = sim.get(&"letters") if sim != null else null
+	var lt = CourierLayer.letters_of(sim)
 	if lt == null:
 		return
 	var nmk := 0

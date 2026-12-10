@@ -24,6 +24,7 @@ const CivMarks = preload("res://game/civ_marks.gd")
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
 const MeView = preload("res://game/me_view.gd")
+const CourierLayer = preload("res://game/courier_layer.gd")   # letters: CourierLayer.letters_of(sim)
 
 const SIZE := Vector2(208, 156)     # px
 const MARGIN := 8.0                 # from the right edge
@@ -220,7 +221,7 @@ func _dots_hash(ex) -> int:
 		if ex != null and not ex.is_live(cr.x / Defs.SUB, cr.y / Defs.SUB):
 			continue
 		h = h * 31 + floori(cr.x * q) * 7919 + floori(cr.y * q)
-	if mp and sim.get(&"letters") != null:        # letters (v0.2.0): only once the first letter exists
+	if mp and CourierLayer.letters_of(sim) != null:       # letters (v0.2.0): only once the first letter exists
 		h = _dots_hash_letters(h, ex)
 	_dots_h = h
 	return h
@@ -235,7 +236,7 @@ func _dots_hash_letters(h: int, ex) -> int:
 	for i in n:
 		var tp: Vector2 = _ci[i][0]
 		h = h * 31 + floori(tp.x * ppt) * 7919 + floori(tp.y * ppt) * 2
-	return h * 31 + int(sim.letters.marks_list.size())
+	return h * 31 + int(CourierLayer.letters_of(sim).marks_list.size())
 
 ## MP-VIEW: the other colonies' buildings I see (on my explored tiles: count, done), their people in my live vision
 ## and every other present hero in my live vision (minimap px, down): the same things MapView.draw_marks draws for
