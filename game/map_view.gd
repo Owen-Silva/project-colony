@@ -1412,7 +1412,7 @@ const DEP_ICONS := ["", "icon/iron ore", "icon/coal"]     # by Defs.Deposit kind
 ## centre's vision cell explored); used-up deposits are drawn faded and grey.
 static func draw_deposit_icons(o, v, regs) -> void:
 	var art = Art.get_set()
-	var ex = sim_explore(regs.sim)
+	var ex = sim_explore(regs.sim, regs.me)
 	var side := 16.0 * maxf(1.0, floorf(float(v.ppt) / 8.0))
 	var view := Rect2(Vector2(-side, -side), (o as Control).size + Vector2(side, side) * 2.0) if o is Control else Rect2(-1e9, -1e9, 2e9, 2e9)
 	for id in regs.dep_marks:
@@ -1459,39 +1459,63 @@ static func me_of(v) -> int:
 static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp_px: int = 1, wp_edge: Rect2 = Rect2(), hero: bool = true, wp_label_k: int = 0) -> void:
 	var c = sim.colony
 	var ppt: float = v.ppt
+	# MP-VIEW: in a shared world every colony is drawn, each building framed in its owner's colour; my pid from
+	# the view. N = 1: one colony (sim.colony), no frame: exactly as before.
+	var mp := is_mp(sim)
+	var me := me_of(v) if mp else 0
+	var np: int = sim.players.size() if mp else 1
 	# Ore deposits (stage 3): the tiles are in the terrain; zoomed in, an ore icon on each centre.
 	if ppt >= DEP_ICON_PPT and v.regions != null:
 		draw_deposit_icons(o, v, v.regions)
 	# Campfire light = where night creatures won't go.
-	for b in c.buildings:
-		if b.done and b.kind == "campfire":
-			var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
-			o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
-	for b in c.buildings:
-		var rect := building_rect(v, b)
-		var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
-		if ppt >= 4.0:
-			_draw_icon(o, b.kind, rect, col, 1.0 if b.done else 0.45)
-		else:
-			o.draw_rect(rect, col if b.done else Color(col, 0.45))
-			o.draw_rect(rect, Color(0.08, 0.06, 0.05), false, 1.0)
-		if not b.done:
-			o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
-		if b.id == selected:
-			o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
-			var d: Dictionary = Defs.bdef(b.kind)
-			if d.has("radius"):
-				var rr := float(d.radius)
-				var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
-				o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
+	for pid in np:
+		if mp:
+			c = sim.players[pid].colony
+		for b in c.buildings:
+			if b.done and b.kind == "campfire":
+				var fp: Vector2 = v.tile_pos_to_screen(b.x + 0.5, b.y + 0.5)
+				o.draw_circle(fp, (Defs.LIGHT_RADIUS + 0.5) * ppt, Color(1.0, 0.6, 0.2, 0.16))
+	for pid in np:
+		var oc := Color.WHITE
+		if mp:
+			c = sim.players[pid].colony
+			oc = MeView.color(sim, pid)
+		for b in c.buildings:
+			var rect := building_rect(v, b)
+			var col: Color = KIND_COLORS.get(b.kind, Color.WHITE)
+			if ppt >= 4.0:
+				_draw_icon(o, b.kind, rect, col, 1.0 if b.done else 0.45)
+				if mp:
+					o.draw_rect(rect, oc, false, 1.0)
+			else:
+				o.draw_rect(rect, col if b.done else Color(col, 0.45))
+				o.draw_rect(rect, oc if mp else Color(0.08, 0.06, 0.05), false, 1.0)
+			if not b.done:
+				o.draw_rect(rect.grow(1), Color(1, 1, 1, 0.6), false, 1.0)
+			if b.id == selected:
+				o.draw_rect(rect.grow(2), Color(1, 0.95, 0.4), false, 2.0)
+				var d: Dictionary = Defs.bdef(b.kind)
+				if d.has("radius"):
+					var rr := float(d.radius)
+					var tl: Vector2 = v.tile_pos_to_screen(b.x + b.w / 2 - rr, b.y + b.h / 2 - rr)
+					o.draw_rect(Rect2(tl, Vector2(2 * rr + 1, 2 * rr + 1) * ppt), Color(1, 0.95, 0.4, 0.5), false, 1.0)
 	var dot := maxf(2.0, ppt * 0.8)
-	for a in c.agents:
-		if a.inside:
-			continue
-		var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
-		var col := Color(0.95, 0.3, 0.25) if a.down else Color(0.55, 0.8, 1.0)
-		o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me)
+	for pid in np:
+		var mine := pid == me
+		var oc := Color(0.55, 0.8, 1.0)
+		if mp:
+			c = sim.players[pid].colony
+			if not mine:
+				oc = MeView.color(sim, pid)
+		for a in c.agents:
+			if a.inside:
+				continue
+			if not mine and ex != null and not ex.is_live(a.x / Defs.SUB, a.y / Defs.SUB):
+				continue                         # MP: another colony's people show only inside my live vision
+			var p: Vector2 = v.tile_pos_to_screen(a.x / float(Defs.SUB), a.y / float(Defs.SUB))
+			var col := Color(0.95, 0.3, 0.25) if a.down else oc
+			o.draw_rect(Rect2(p - Vector2(dot, dot) * 0.5, Vector2(dot, dot)), col)
 	# Foreign things (creatures now; other civilizations' units, buildings and borders in later lanes)
 	# show only where the player sees them now: check ex.is_live(tile) for every foreign mark.
 	for cr in sim.creatures.list:
@@ -1509,16 +1533,52 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		draw_hero(o, v, sim)
 
 ## The hero: an orange diamond (grey when knocked out), in its exact colour over everything below it.
+## MP-VIEW (shared world): every present hero, each in its owner's colour (grey when down); the others first,
+## a little smaller and without the halo, then mine (the view's `me`) on top with the halo.
 static func draw_hero(o, v, sim) -> void:
 	var ppt: float = v.ppt
-	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	var hs := maxf(HERO_MIN_PX, ppt * 1.2)     # integ4: never the old 5 px speck at far zooms
 	var hh := hs + HERO_HALO_PX
+	if is_mp(sim):
+		_draw_heroes_mp(o, v, sim, hs, hh)
+		return
+	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
 	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water
 	o.draw_set_transform(hp, 0.0, Vector2(hs, hs))
 	o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if sim.hero_down > 0 else Color(1.0, 0.55, 0.15))
 	o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / hs)
+	o.draw_set_transform(Vector2.ZERO)
+
+const OTHER_HERO_K := 0.75   # MP: another player's diamond, relative to mine
+
+static func _draw_heroes_mp(o, v, sim, hs: float, hh: float) -> void:
+	var me := me_of(v)
+	var n: int = sim.players.size()
+	for pass_mine in 2:
+		for pid in n:
+			if (pid == me) != (pass_mine == 1) or not MeView.present(sim, pid):
+				continue
+			var hx: int
+			var hy: int
+			var down: int
+			if pid == 0:                        # player 0: the compat fields (live between steps)
+				hx = sim.hero_x
+				hy = sim.hero_y
+				down = sim.hero_down
+			else:
+				var h = sim.players[pid].hero
+				hx = h.x
+				hy = h.y
+				down = h.down
+			var hp: Vector2 = v.tile_pos_to_screen(hx / float(Defs.SUB), hy / float(Defs.SUB))
+			var s := hs if pass_mine == 1 else hs * OTHER_HERO_K
+			if pass_mine == 1:
+				o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
+				o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))
+			o.draw_set_transform(hp, 0.0, Vector2(s, s))
+			o.draw_colored_polygon(_hero_poly, Color(0.5, 0.5, 0.5) if down > 0 else MeView.color(sim, pid))
+			o.draw_polyline(_hero_line, Color(0.1, 0.06, 0.04), 2.0 / s)
 	o.draw_set_transform(Vector2.ZERO)
 
 # --- Waypoint marks (static: shared with the minimap) ----------------------------------------
@@ -1643,7 +1703,7 @@ static func pin_rect(p: Vector2, s: float) -> Rect2:
 ## edge (arrow tip ~4 px inside) with an arrow pointing outward along the ray from the rect's centre, the
 ## shortest way round the wrap (Explore.wp_offset from v.mcx / v.mcy). Nothing is allocated per call.
 static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: Rect2 = Rect2(), label_k: int = 0) -> void:
-	var ex = sim_explore(sim)
+	var ex = sim_explore(sim, me_of(v) if is_mp(sim) else 0)
 	if ex == null or ex.waypoints.is_empty():
 		return
 	var tex := _wp_atlas()
