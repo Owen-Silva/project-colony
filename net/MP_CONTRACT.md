@@ -481,7 +481,7 @@ handoffs/letters.md). Only system lines stay in the session.
   - rate: a token bucket per pid counted in lockstep TURNS (deterministic, testable): burst `LETTER_BURST` 3, then
     one per `LETTER_EVERY` = `TURN_HZ * 10` turns (10 s). A letter over the limit is dropped and
     `letter_dropped(pid, "slow")` fires. The sim still refuses a 4th courier on the road (`Letters.MAX_OUT` 3), a
-    colony with <= 1 colonist, an unknown or offline recipient, and goods the sender lacks.
+    colony with <= 1 colonist, an unknown recipient or the sender itself, and goods the sender lacks (sim lane).
   - `pid < 0` (the host's own system slot) never sends letters: dropped silently.
 - **Packet size:** a max letter is ~1.2 KB of JSON; 6 players x 3 letters per turn ~22 KB, far under
   `WS_BUFFER` (1 MiB), `MAX_BUFFERED` (256 KiB) and the 32 KiB chunking.
