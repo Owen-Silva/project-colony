@@ -2,8 +2,10 @@ extends SceneTree
 ## Lane charter-handover: the citizens town in the running game just before it signs the charter and one game day
 ## after (cloud: tools/cloud_cit_charter_shots.sh).
 ##   godot --path . --resolution 1280x720 -s tools/cit_charter_shots.gd --no-title --seed=424242 -- --out=shots --tag=720
-## Lands the Developed citizens town (8 families, Town Hall), runs it PRE ticks, shoots "1_before", signs through the
-## econ_charter command (as the Town Hall panel does), runs one game day, shoots "2_day_after". Each step prints
+## Lands the charter test's town (tests/test_citizens_charter.gd _town: the Developed citizens town + 12 migrant
+## families = 20, public food trimmed so families work), runs it PRE ticks (8 days, as its day8 scenario), shoots
+## "1_before", signs through the econ_charter command (as the Town Hall panel does), runs one game day, shoots
+## "2_day_after". The mouse is parked off the town (no hover card). Each step prints
 ## "CITSHOT sites=<family workplaces> staffed=<with a worker> workers=<sum> firms=<handover firms> chartered=<bool>".
 ## Prints "CITSHOT <png> <size>" per shot and "CITSHOTS errors: N" at the end.
 
@@ -14,8 +16,9 @@ const Charter = preload("res://sim/charter.gd")
 const Commands = preload("res://sim/commands.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const T = preload("res://tests/test_citizens_charter.gd")
 
-const PRE := Defs.DAY_TICKS / 2
+const PRE := 8 * Defs.DAY_TICKS
 const CHUNK := 900   # ticks stepped per frame while fast-forwarding
 
 class Errs extends Logger:
@@ -78,13 +81,7 @@ func _ff() -> bool:
 func _process(d: float) -> bool:
 	_t += d
 	if _step == 0 and _t > 4.0:
-		Sim.citizens_new_worlds = true
-		s = Sim.new()
-		s.new_game(424242)
-		Sim.citizens_new_worlds = false
-		s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
-		Sandbox.setup_new(s, Sandbox.START_TOWN)
-		s.step()
+		s = T._town(T.SEED)
 		var c = s.colony
 		if not Charter.hall_done(c):
 			c.tech.unlock("civics")
@@ -96,6 +93,7 @@ func _process(d: float) -> bool:
 		if main.title != null and main.title.visible:
 			main.title.visible = false
 		main._set_zoom(0.75)
+		main.mouse_override = Vector2(1270, 640)
 		_until = PRE
 		_step = 1
 	elif _step == 1:
