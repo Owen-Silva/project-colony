@@ -125,8 +125,76 @@ func _svw_make() -> void:
 	root.add_child(sv)
 	_svw = sv
 
+## Draw-state inventory (llvmpipe's fragment variant key: shader x texture static state (format, POT, mips) x
+## sampler (filter, repeat)): every visible canvas item under world_root (tag = child index) and the citizen labels
+## layer (tag L), keyed by class / script / material / base texture / explicit filter + repeat. "load" = the first
+## probe frame (just after the prewarm); later calls print only the kinds that were not there at load.
+var _inv0 := {}
+var _tex_info := {}
+
+func _inv(what: String) -> void:
+	var st := {}
+	var i := 0
+	for c in main.world_root.get_children():
+		_inv_walk(c, str(i), st)
+		i += 1
+	var lab = main.get_node_or_null("CitizenLabels")
+	if lab != null:
+		_inv_walk(lab, "L", st)
+	if what == "load":
+		_inv0 = st
+		print("INV %s %s:load post=%d kinds=%d" % [world, _var, _post, st.size()])
+		for k in st:
+			print("INVK %s %s:load %s x%d" % [world, _var, k, st[k]])
+		return
+	var n := 0
+	for k in st:
+		if not _inv0.has(k):
+			n += 1
+			print("NEWKIND %s %s:%s post=%d %s x%d" % [world, _var, what, _post, k, st[k]])
+	print("INV %s %s:%s post=%d kinds=%d new=%d" % [world, _var, what, _post, st.size(), n])
+
+func _inv_tex(t) -> String:
+	if t == null or not t is Texture2D:
+		return "-"
+	var b: Texture2D = t
+	while b is AtlasTexture and b.atlas != null:
+		b = b.atlas
+	var id := b.get_instance_id()
+	if not _tex_info.has(id):
+		var w := b.get_width()
+		var h := b.get_height()
+		var im: Image = b.get_image()
+		_tex_info[id] = "%s:%s_%dx%d_p%d%d_m%d_f%d" % [b.get_class().left(6), b.resource_path.get_file() if b.resource_path != "" else str(id % 100000),
+			w, h, int(w & (w - 1) == 0), int(h & (h - 1) == 0), int(im.has_mipmaps()) if im != null else -1, im.get_format() if im != null else -1]
+	return _tex_info[id]
+
+func _inv_walk(n: Node, tag: String, st: Dictionary) -> void:
+	if n is CanvasItem:
+		if not n.visible:
+			return
+		var m = n.material
+		var mk := "-"
+		if m is ShaderMaterial and m.shader != null:
+			mk = m.shader.resource_path.get_file() if m.shader.resource_path != "" else "inl%d" % (hash(m.shader.code) % 100000)
+		elif m is CanvasItemMaterial:
+			mk = "cim_b%d_l%d" % [m.blend_mode, m.light_mode]
+		if n.use_parent_material:
+			mk += "+upm"
+		var t = null
+		if n is AnimatedSprite2D and n.sprite_frames != null:
+			t = n.sprite_frames.get_frame_texture(n.animation, n.frame)
+		elif "texture" in n:
+			t = n.get("texture")
+		var scr = n.get_script()
+		var k := "%s|%s|%s|%s|%s|tf%d|tr%d" % [tag, n.get_class(), scr.resource_path.get_file() if scr != null else "", mk, _inv_tex(t), n.texture_filter, n.texture_repeat]
+		st[k] = int(st.get(k, 0)) + 1
+	for c in n.get_children():
+		_inv_walk(c, tag, st)
+
 ## Per world_root child: visible canvas items under it, and their distinct materials / explicit filters.
 func _kidstat(what: String) -> void:
+	_inv(what)
 	var out := []
 	var i := 0
 	for c in main.world_root.get_children():
@@ -301,6 +369,8 @@ func _probe2_tick() -> void:
 	var at := int(PROBES2[_pi][0])
 	if at > 21:
 		at += _late
+	if _inv0.is_empty():
+		_inv("load")
 	if _rw and _rwt >= 0:
 		_rw_tick()
 	if _churn and _post == 40 + _late:
@@ -361,6 +431,8 @@ func _probe2_tick() -> void:
 			print("PRESS %s %s:%s post=%d t=%d up=%s gpid=%d dt=%d dark=%.2f live=%d dc=%d" % [world, _var, what, _post, Time.get_ticks_msec(), _uptime(), OS.get_process_id(),
 				int(main.sim.day_time), preload("res://game/night_overlay.gd").darkness_at(int(main.sim.day_time)), main.chunks._live.size(),
 				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
+			if what == "press2":
+				_inv("press2")
 			main.press_menu(0)
 			if what == "press1":
 				var names := []

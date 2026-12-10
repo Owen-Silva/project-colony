@@ -163,10 +163,12 @@ func step() -> void:
 	match stage:
 		0:
 			_zoom_to(FAR_ZOOM)
+			_sync_labels()
 			stage = 1
 		1:
 			_leave_build()
 			_put_zoom_back()
+			_sync_labels()
 			_put_build_back()
 			_open_map()
 			stage = 2
@@ -204,6 +206,15 @@ func _zoom_to(z: float) -> void:
 		_zoom0 = float(main.zoom)
 		_floor0 = float(main._zoom_floor_at)
 	main._set_zoom(z)
+
+## Lane prewarm6: the citizen labels layer (CitizenView: crests, ghosts, bubbles, tunics) takes world_root's filter
+## in its own _process, which runs before this node's, so on stage 1's frame it still drew nearest and its < 1x
+## (mipmapped) draw state was first compiled on the player's glide (s7 llvmpipe: ~165 ms of the cold Build open, with
+## every world_root child hidden). Copy it now, as that _process would on the next frame.
+func _sync_labels() -> void:
+	var cv = main.get_node_or_null("CitizenLabels/CitizenView")
+	if cv != null and main.world_root != null:
+		cv.texture_filter = main.world_root.texture_filter
 
 func _put_zoom_back() -> void:
 	if _zoom0 < 0.0:
