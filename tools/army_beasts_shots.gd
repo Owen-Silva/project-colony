@@ -55,7 +55,7 @@ func _run() -> void:
 		_fail("recipe does not load or parse")
 		return
 	var kinds: Array = S.KINDS
-	if kinds != ["rider", "bandit_rider", "brute", "swarmer", "gun_turret", "arc_turret"]:
+	if kinds != ["rider", "bandit_rider", "brute", "swarmer", "gun_turret", "arc_turret", "dragoon"]:
 		_fail("KINDS mismatch: %s" % [kinds])
 	if not S.frames("nope").is_empty():
 		_fail("unknown kind did not return {}")

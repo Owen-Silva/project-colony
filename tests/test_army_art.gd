@@ -227,3 +227,47 @@ func test_army_atlas_digest(t) -> void:
 		t.check(d == ATLAS_DIGEST, "atlas digest %s (locked %s): recipes changed; re-look at the sheets" % [d, ATLAS_DIGEST])
 	else:
 		t.check(d.length() == 32, "digest computed")
+
+## Silhouettes (lane v021-art L13): the idle frame 0 alpha masks (a > 0.5) of every pair of kinds (army_units.gd and
+## army_beasts.gd) must differ in at least SIL_MIN pixels, so no two kinds read as the same shape at 1x. SIL_MIN = 40:
+## about the area of a short weapon plus its outline, or a hat, at 1x (a 48x48 cell, a body is ~350 px); one-pixel pose
+## nudges and recolours stay well under it, a real distinguishing item (weapon, headgear, pack) clears it. The closest
+## pair when this was set (run 1 of lane L13) was trooper / rocket_soldier at 50 px; every old pair is above 80.
+const SIL_MIN := 40
+const AU = preload("res://game/art/recipes/army_units.gd")
+const AB = preload("res://game/art/recipes/army_beasts.gd")
+
+func _sil_mask(im: Image) -> PackedByteArray:
+	var m := PackedByteArray()
+	m.resize(48 * 48)
+	for y in 48:
+		for x in 48:
+			m[y * 48 + x] = 1 if im.get_pixel(x, y).a > 0.5 else 0
+	return m
+
+func test_army_silhouettes_differ(t) -> void:
+	var names: Array[String] = []
+	var masks: Array[PackedByteArray] = []
+	for k: String in AU.KINDS:
+		names.append(k)
+		masks.append(_sil_mask(AU.frames(k)["idle"][0]))
+	for k: String in AB.KINDS:
+		names.append("beast:" + k)
+		masks.append(_sil_mask(AB.frames(k)["idle"][0]))
+	var worst := 1 << 30
+	var worst_pair := ""
+	var bad := 0
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			var d := 0
+			for p in masks[i].size():
+				if masks[i][p] != masks[j][p]:
+					d += 1
+			if d < worst:
+				worst = d
+				worst_pair = "%s/%s" % [names[i], names[j]]
+			if d < SIL_MIN:
+				bad += 1
+				t.check(false, "silhouettes %s / %s differ by %d px (< %d)" % [names[i], names[j], d, SIL_MIN])
+	print("    army silhouettes: %d kinds, min diff %d px (%s), floor %d" % [names.size(), worst, worst_pair, SIL_MIN])
+	t.check(bad == 0, "every pair of silhouettes differs by >= %d px" % SIL_MIN)
