@@ -70,7 +70,7 @@ static func _solo():
 	return s
 
 ## Two players, player 1 landed far (~400 tiles) from player 0, so neither has seen the other.
-static func _duo(t):
+static func _duo(t) -> Variant:
 	var s = _solo()
 	var h: Vector2i = s.players[0].colony.home
 	var p = s.add_player("Sam", "", 1, s.find_landing(posmod(h.x + 400, Defs.WORLD_W), h.y))
@@ -89,7 +89,7 @@ static func _see(ex, tx: int, ty: int, live: bool) -> void:
 
 ## A campfire site for player `pid` near its home, placed the way the sim places it (place_checked: dirt under the
 ## footprint, so World._diff_by_chunk records the change). Skips ground that already reads as dirt. Null if none fit.
-static func _camp(s, pid: int, salt := 0):
+static func _camp(s, pid: int, salt := 0) -> Variant:
 	var h: Vector2i = s.players[pid].colony.home
 	for r in range(3, 18):
 		for i in 16:
