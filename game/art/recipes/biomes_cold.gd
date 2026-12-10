@@ -138,8 +138,8 @@ static func _highland(seed: int) -> Image:
 			var h := Px.hash3(gx, gy, seed + 23)
 			if h % 100 >= 42:
 				continue
-			var x: int = gx + (h >> 7) % 6
-			var y: int = gy + (h >> 10) % 6
+			var x: int = gx + (h >> 7) % 8
+			var y: int = gy + (h >> 10) % 8
 			var k: int = (h >> 13) % 10
 			if k < 6:
 				Terrain._wput(im, x, y, mt[4])
@@ -1145,8 +1145,8 @@ static func _t_ice(seed: int) -> Image:
 			var h := Px.hash3(gx, gy, seed + 31)
 			if h % 100 >= 70:
 				continue
-			var x: int = gx + (h >> 7) % 12
-			var y: int = gy + (h >> 11) % 12
+			var x: int = gx + (h >> 7) % 16
+			var y: int = gy + (h >> 11) % 16
 			var d: int = (h >> 15) % 4
 			var dx: int = [1, 1, 1, 0][d]
 			var dy: int = [0, 1, -1, 1][d]
@@ -1161,11 +1161,6 @@ static func _t_ice(seed: int) -> Image:
 						x += 1 if r < 0.11 else -1
 					else:
 						y += 1 if r < 0.11 else -1
-			if (h >> 21) % 3 == 0:
-				var b: Vector2i = pts[pts.size() >> 1]
-				for j in 3:
-					b += Vector2i(1, 1) if d != 1 else Vector2i(1, -1)
-					pts.append(b)
 			for p: Vector2i in pts:
 				Terrain._wput(im, p.x, p.y, ic[4])
 			for i: int in [0, pts.size() >> 1]:
