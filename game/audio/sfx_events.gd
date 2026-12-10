@@ -305,21 +305,27 @@ func _citizens(s: Node, sim) -> void:
 		return
 	var quiet := _bd_fresh
 	_bd_fresh = false
-	var mp := MeView.is_mp(sim)
-	var nb: int = col.buildings.size()
-	if mp:
-		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's builders are heard (positional)
-			nb += sim.players[pid].colony.buildings.size()
+	if not MeView.is_mp(sim):
+		if _bd.size() > col.buildings.size() + 64:
+			_bd.clear()                         # demolished ones: start over (records only this pass)
+			quiet = true
+		_citizens_of(s, col, quiet, null)
+		return
+	var nb := 0
+	for pid in sim.players.size():              # MP-VIEW: every colony's builders are heard (positional)
+		nb += sim.players[pid].colony.buildings.size()
 	if _bd.size() > nb + 64:
-		_bd.clear()                             # demolished ones: start over (records only this pass)
+		_bd.clear()
 		quiet = true
-	_citizens_of(s, col, quiet)
-	if mp:
-		for pid in range(1, sim.players.size()):
-			_citizens_of(s, sim.players[pid].colony, quiet)
+	# PvP fog: a rival's hammer / workshop only inside my live vision (its workers are hidden outside it); mine always.
+	var my := _my_pid(sim)
+	var ex = MeView.explore(sim, my)
+	for pid in sim.players.size():
+		_citizens_of(s, sim.players[pid].colony, quiet, null if pid == my else ex)
 
 ## One colony's sites and workshops: a sound where progress or output went up since the last pass.
-func _citizens_of(s: Node, col, quiet: bool) -> void:
+## `ex` (MP, a rival colony): my explore; the sound plays only if the building's centre is in my live vision.
+func _citizens_of(s: Node, col, quiet: bool, ex) -> void:
 	for b: Dictionary in col.buildings:
 		var id: int = b.id
 		var v := -1
@@ -339,4 +345,6 @@ func _citizens_of(s: Node, col, quiet: bool) -> void:
 		if quiet or was < 0 or v <= was:
 			continue
 		var w: Vector2i = Vector2i(int(b.get("w", 1)), int(b.get("h", 1)))
+		if ex != null and not MeView.sees_live(ex, int(b.x) + w.x / 2, int(b.y) + w.y / 2):
+			continue                            # recorded above: no burst when it comes into view
 		_say_at(s, snd, int(b.x) * SUB + w.x * SUB / 2, int(b.y) * SUB + w.y * SUB / 2)

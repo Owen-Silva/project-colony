@@ -28,6 +28,7 @@ const LOOPS := ["amb_day", "amb_night", "amb_temperate", "amb_rain", "amb_wind",
 const SHOTS := ["amb_birds", "amb_owl", "amb_thunder"]
 
 var main                                  # game/main.gd
+var me := 0                               # MP-VIEW: my pid (main._push_me); a rival's fires are heard only where I have explored
 var active := false                       # some ambience id has a stream (the timer runs)
 var ticks := 0                            # tests / bench
 var want := {}                            # loop id -> 0..1 target level (last tick; tests read it)
@@ -141,17 +142,28 @@ func _find_fires(sim) -> void:
 	_burning.clear()
 	if sim.colony == null:
 		return
-	_fires_of(sim.colony)
-	if MeView.is_mp(sim):   # MP-VIEW: a fire is heard by distance from the ear, so every colony's counts (1 Hz)
-		for pid in range(1, sim.players.size()):
-			_fires_of(sim.players[pid].colony)
+	if not MeView.is_mp(sim):
+		_fires_of(sim.colony, null)
+		return
+	# MP-VIEW: a fire is heard by distance from the ear, so every colony's counts (1 Hz). PvP fog: a rival's
+	# campfire or burning building only where I have explored (MeView.sees_built, as its sprite); mine always.
+	var my := me if me >= 0 and me < sim.players.size() else 0
+	var ex = MeView.explore(sim, my)
+	for pid in sim.players.size():
+		_fires_of(sim.players[pid].colony, null if pid == my else ex)
 
-func _fires_of(col) -> void:
+## `ex` (MP, a rival colony): my explore; null = every fire (mine, or N=1).
+func _fires_of(col, ex) -> void:
 	for b: Dictionary in col.buildings:
+		var burn := int(b.get("fire", 0)) > 0
+		if not burn and not (b.kind == "campfire" and bool(b.done)):
+			continue
 		var c := Vector2i(int(b.x) + int(b.get("w", 1)) / 2, int(b.y) + int(b.get("h", 1)) / 2)
-		if int(b.get("fire", 0)) > 0:
+		if ex != null and not MeView.sees_built(ex, c.x, c.y):
+			continue
+		if burn:
 			_burning.append(c)
-		elif b.kind == "campfire" and bool(b.done):
+		else:
 			_fires.append(c)
 
 static func _closeness(at: Array, ear: Vector2i) -> float:

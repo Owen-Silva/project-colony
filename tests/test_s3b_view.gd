@@ -3,6 +3,7 @@ extends RefCounted
 ## stage 3 lights and glows). A powered block is built straight into the colony (done = true, like the
 ## s3view tools) next to the hero, then the sim is stepped and colony_view.update_sprites called.
 
+const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const SimIndustry = preload("res://sim/industry.gd")
@@ -71,8 +72,23 @@ func _area(m) -> Dictionary:
 	_step(m, 31)                         # one sim second: power writes pw
 	return o
 
+## A fixed world for the industry fx check: the first seed from 1 up whose landing has a deposit within _area's
+## 60-tile look (the mine needs one). The same seed every run; a random boot seed sometimes had none (the old
+## "no deposit near the hero" flake). Most seeds qualify, so this is usually one world generation.
+static func _deposit_seed() -> int:
+	for sd in range(1, 41):
+		var p = Sim.new()
+		p.new_game(sd)
+		var h: Vector2i = p.hero_tile()
+		if not p.world.deposits_in_rect(h.x - 60, h.y - 60, 120, 120).is_empty():
+			return sd
+	return 1
+
 func scene_test_s3b_industry_fx(t) -> void:
 	var m = t._new_main()
+	var sd := _deposit_seed()
+	m.start_new_game(sd, Defs.Difficulty.CHILL)   # fixed world (was the random boot seed)
+	t.check(m.sim.seed == sd, "industry fx runs on the fixed seed %d" % sd)
 	var s = m.sim
 	var c = s.colony
 	var cv = m.colony_view
