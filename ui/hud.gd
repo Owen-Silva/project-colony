@@ -11,6 +11,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")   # lane mp-ui-s4: multiplayer players list
 const PlayersChip = preload("res://ui/players_chip.gd")
+const TabList = preload("res://ui/tab_list.gd")
 const OPTIONS_PATH := "res://ui/options_panel.gd"
 
 var settings
@@ -35,6 +36,7 @@ const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the 
 # panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
 const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
 var players_chip                 # ui/players_chip.gd
+var tab_list                     # ui/tab_list.gd (hold ` for the players list with ping; lane ping-list)
 var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
 var _sess = null                 # the session the chip follows (null = single player)
 var _sess_id := 0
@@ -62,6 +64,8 @@ func _ready() -> void:
 	players_chip = PlayersChip.new()
 	root.add_child(players_chip)
 	players_chip.pressed.connect(open_players)
+	tab_list = TabList.new()
+	root.add_child(tab_list)
 	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
 		options = load(OPTIONS_PATH).new()
@@ -481,6 +485,8 @@ func _follow(s) -> void:
 	PlayersPanel.removed_pids.clear()
 	if s != null and s.has_signal("roster_changed"):
 		s.roster_changed.connect(_on_roster)
+	if tab_list != null:
+		tab_list.follow(s)
 	if players_panel != null and is_instance_valid(players_panel):
 		players_panel.bind(s)
 		if s == null:

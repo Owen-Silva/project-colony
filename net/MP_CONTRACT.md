@@ -317,7 +317,7 @@ of one commit measured 1.033).
 
 A colony belongs to one player key (`user://player_key.txt`; the host keeps `sha256(key) -> pid` in
 `user://worlds/<id>/mp.json`). A friend on a new PC, or one who lost the key file, gets the colony back only through
-the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` (3) are unchanged.
+the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` (3 at the time; 4 since lane ping-list) are unchanged.
 
 - **Host:** Players panel > "Move to new PC" on another player's row = `Session.new_claim(pid)` (`""` or why:
   "The host's own colony can't be moved." for pid 0, "That colony has not joined yet." for an unlanded pid, "Only the
@@ -347,3 +347,28 @@ the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` 
 - **mp.json:** adds `"claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}` and
   `"moved": ["<sha256 hex>"]`. Pending claims survive a new host session (expiry still applies). An mp.json without
   them loads with none. Tests: `tests/test_mp_claim.gd`.
+
+### Ping: the online list with ping (lane ping-list, 2026-12-10, PROTO 4)
+
+Session layer only: no ping data ever enters the sim, the lockstep turns, `Lockstep.state_hash` or a save. `PROTO`
+3 -> 4 (a PROTO 3 peer is refused with the usual version message). Math in `net/ping.gd`.
+
+- **Every `Session.PING_EVERY_MS` (2000 ms)**, from `tick()` while a world is attached (`ls.sim != null`, a role set;
+  one int compare per frame otherwise; single player has no session at all):
+  - **Host:** builds `{pid: ms}` from its active peers' smoothed round trips (peers not measured yet are left out),
+    sends every active peer `{t: "pings", p: {"<pid>": ms}, late: [pid]}` then `{t: "ping", ms: <host ticks>}`, and
+    emits `pings_changed`.
+  - **Client:** sends `{t: "ping", ms: <client ticks>}`.
+- **Echo:** either side answers `{t: "ping", ms}` with `{t: "pong", ms}` (same value) at once; the host only for an
+  active peer. The pinger smooths `now - ms` into its round trip (`Ping.smooth`: EMA 0.3, the first sample as is,
+  samples < 0 or > 60000 ignored): host per peer (`_peers[id].rtt`), client its own (`my_ping`).
+- **Client on `pings`:** replaces its table and late list, emits `pings_changed`.
+- **`wait`** gains `pids` (the lockstep pids the world waits for, alongside the `who` names); the host sets its own
+  late list from `ls.missing()` and both sides emit `pings_changed` when it changes. `{who: [], pids: []}` = nobody.
+- **Reads:** `players_info()` rows gain `"ping"` (ms; -1 = none: offline, the host's own row, not measured yet) and
+  `"late"` (bool). `ping_of(pid)`: pid 0 -> -1 (the list shows "Host"); a client's own row -> `my_ping`; else the table.
+  `late_pids()`, `world_title()` (the planet name, as the title's Rejoin list). `signal pings_changed`. `close()`
+  resets it all.
+- **UI:** `ui/tab_list.gd` (hold backtick / tilde, the key above Tab, which is People; multiplayer only; redraws only
+  on `pings_changed` / `roster_changed` while shown), `ui/players_panel.gd` online rows (bars + ms updated in place),
+  `ui/ping_bars.gd` (3 bars: green < 100 ms, yellow < 250 ms, red >= 250 ms). Tests: `tests/test_ping_list.gd`.

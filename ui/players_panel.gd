@@ -19,6 +19,7 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
+const PingBars = preload("res://ui/ping_bars.gd")
 
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
@@ -41,6 +42,7 @@ var rows := {}                       # pid -> the row's HBoxContainer (tests rea
 var buttons := {}                    # "kick_<pid>" / "ban_<pid>" / "move_<pid>" / "claim_copy_<pid>" /
                                      # "claim_cancel_<pid>" / "copy" / "new_code" -> Button
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
+var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var _open := false
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
 
@@ -176,13 +178,29 @@ func bind(s) -> void:
 	if session != null and is_instance_valid(session) and session.has_signal("roster_changed") \
 			and session.roster_changed.is_connected(_on_roster):
 		session.roster_changed.disconnect(_on_roster)
+	if session != null and is_instance_valid(session) and session.has_signal("pings_changed") \
+			and session.pings_changed.is_connected(_on_pings):
+		session.pings_changed.disconnect(_on_pings)
 	session = s
 	if session != null and session.has_signal("roster_changed"):
 		session.roster_changed.connect(_on_roster)
+	if session != null and session.has_signal("pings_changed"):
+		session.pings_changed.connect(_on_pings)
 
 func _on_roster() -> void:
 	if _open:
 		rebuild()
+
+## A new ping table (~2 s) while open: the online rows' bars + ms update in place (buttons and hover stay put).
+## A row that went online / offline since the last rebuild waits for roster_changed (or the HUD's backstop).
+func _on_pings() -> void:
+	if not _open:
+		return
+	ping_updates += 1
+	for p in infos():
+		var h = rows.get(int(p.get("pid", -1)))
+		if h != null and is_instance_valid(h) and h.has_node("Ping"):
+			PingBars.update_cell(h.get_node("Ping"), p, false)
 
 ## Esc closes the panel before the game sees the key (main reads Esc in _unhandled_input).
 func _input(e: InputEvent) -> void:
@@ -296,6 +314,8 @@ func _row(p: Dictionary, host: bool) -> void:
 	if bool(p.get("host", false)):
 		var hm := EUI.heading(h, "Host")
 		hm.name = "HostMark"
+	if on:
+		PingBars.cell(h, p, false)          # bars + "123 ms" (the host's row has its Host mark, so nothing here)
 	var st := EUI.label(h, "Banned" if banned else ("Online" if on else "Offline"))
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
