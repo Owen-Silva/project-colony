@@ -113,8 +113,9 @@ func _fort() -> void:
 	grid[Vector2i(5, 8)] = ["gate", "", 0]
 	grid[Vector2i(6, 8)] = ["gate", "", 1]
 	grid[Vector2i(1, 4)] = ["gate1", "", 0]
-	var im := _grass(cw * 32, chh * 32)
-	for y in chh * 32:
+	var top := 32   # one tile of margin: the north towers rise 48 px above their tile
+	var im := _grass(cw * 32, chh * 32 + top)
+	for y in chh * 32 + top:
 		for x in range(5 * 32 + 4, 7 * 32 - 4):
 			if Px.hash3(x, y, 5) % 7 != 0: im.set_pixel(x, y, P.DIRT[2] if Px.hash3(x, y, 6) % 5 else P.DIRT[3])
 	for ty in chh:
@@ -134,6 +135,6 @@ func _fort() -> void:
 					piece = _tower(mask, g[2], 0); origin = S.TOWER_ORIGIN
 				"gate": piece = _gate(0, g[2] == 1, 0)
 				_: piece = _gate(1, false, 0)
-			Px.paste(im, piece, tx * 32 + 16 - origin.x, ty * 32 + 16 - origin.y)
+			Px.paste(im, piece, tx * 32 + 16 - origin.x, top + ty * 32 + 16 - origin.y)
 	_save(im, "fort_1x")
 	_save(Px.scaled(im, 3), "fort_3x")

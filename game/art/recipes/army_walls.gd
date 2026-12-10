@@ -90,12 +90,10 @@ class _B extends RefCounted:
 				var i := u + 32 + (v + 32) * G
 				if src[i] != base or mt[i] != m_from:
 					continue
-				var hr := false
-				var vr := false
-				for d in [1, 2]:
-					var dd: int = d
-					if _src_at(src, u, v - dd) < base or _src_at(src, u, v + dd) < base: hr = true
-					if _src_at(src, u - dd, v) < base or _src_at(src, u + dd, v) < base: vr = true
+				var hr := _src_at(src, u, v - 1) < base or _src_at(src, u, v + 1) < base \
+					or _src_at(src, u, v - 2) < base or _src_at(src, u, v + 2) < base
+				var vr := _src_at(src, u - 1, v) < base or _src_at(src, u + 1, v) < base \
+					or _src_at(src, u - 2, v) < base or _src_at(src, u + 2, v) < base
 				if not hr and not vr:
 					for dv in range(-2, 3):
 						for du in range(-2, 3):
@@ -220,47 +218,49 @@ class _B extends RefCounted:
 					_put(x, v + oy + PAD - h, v, shade(m, u, v, h, false, H))
 				_put(x, v + oy + PAD - H, v, shade(m, u, v, H, true, H))
 		decals()
+		# Everything below works on the flat buffers and only touches the Image for the pixels it keeps (the old
+		# per-pixel get_pixel/set_pixel passes over the whole padded canvas were most of the bake time).
+		# Only the cropped cell [PAD, PAD+32) x [PAD, PAD+ch) is output; its 4-neighbours are always inside the
+		# padded canvas, so no bounds checks are needed.
 		# depth-edge ink: a pixel whose 4-neighbour is 3+ rows nearer becomes ink.
 		var ink := PackedByteArray(); ink.resize(W * Hp)
-		for y in Hp:
-			for x in W:
-				var o := own[x + y * W]
+		for y in range(1, Hp - 1):
+			var row := y * W
+			for x in range(1, W - 1):
+				var i := row + x
+				var o := own[i]
 				if o == NONE: continue
-				for n: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-					var xx := x + n.x
-					var yy := y + n.y
-					if xx >= 0 and yy >= 0 and xx < W and yy < Hp and own[xx + yy * W] != NONE and own[xx + yy * W] >= o + 3:
-						ink[x + y * W] = 1
-		var im := Px.img(W, Hp)
-		for y in Hp:
-			for x in W:
-				var i := x + y * W
-				if own[i] != NONE:
-					im.set_pixel(x, y, P.INK if ink[i] == 1 else col[i])
-		Px.outline(im, P.INK)
-		# clear the north pad (the north neighbour draws its own tile), keep ink that edges our own tile.
-		var src := im.duplicate() as Image
-		for y in Hp:
-			for x in W:
-				var i := x + y * W
-				var mine := own[i] >= -16
-				if mine or src.get_pixel(x, y).a < 0.5:
+				var t := o + 3
+				if own[i + 1] >= t or own[i - 1] >= t or own[i + W] >= t or own[i - W] >= t:
+					ink[i] = 1
+		var out := Px.img(32, ch)
+		var keep := PackedByteArray(); keep.resize(32 * ch)
+		for y in range(PAD, PAD + ch):
+			var row := y * W
+			for x in range(PAD, PAD + 32):
+				var i := row + x
+				var o := own[i]
+				var filled := o != NONE
+				var c: Color
+				if filled:
+					c = P.INK if ink[i] == 1 else col[i]
+				elif own[i + 1] != NONE or own[i - 1] != NONE or own[i + W] != NONE or own[i - W] != NONE:
+					c = P.INK   # the 1 px outline
+				else:
 					continue
-				var edge := false
-				if own[i] == NONE or ink[i] == 1:
-					for n: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-						var xx := x + n.x
-						var yy := y + n.y
-						if xx >= 0 and yy >= 0 and xx < W and yy < Hp and own[xx + yy * W] >= -16:
-							edge = true
-				if not edge:
-					im.set_pixel(x, y, Color(0, 0, 0, 0))
-		var out := im.get_region(Rect2i(PAD, PAD, 32, ch))
+				# north pad: the north neighbour draws its own tile; keep only ink that edges our own tile.
+				if o < -16:
+					if filled and ink[i] == 0:
+						continue
+					if not (own[i + 1] >= -16 or own[i - 1] >= -16 or own[i + W] >= -16 or own[i - W] >= -16):
+						continue
+				out.set_pixel(x - PAD, y - PAD, c)
+				keep[x - PAD + (y - PAD) * 32] = 1
 		# drop shadow toward the bottom-right, only on empty ground pixels of this tile.
 		for v in range(-16, 16):
 			for u in range(-16, 16):
 				var y := v + oy
-				if y >= ch or out.get_pixel(u + 16, y).a > 0.01:
+				if y >= ch or keep[u + 16 + y * 32] == 1:
 					continue
 				var hit := 0
 				for d in range(1, 4):
