@@ -32,6 +32,7 @@ uniform vec2 origin_tiles = vec2(0.0); // world tile of the map's top-left (nois
 uniform float zoom = 2.0;              // camera zoom (screen px per art px)
 uniform vec4 foam_col : source_color = vec4(0.92, 0.98, 0.96, 1.0);
 uniform vec4 shallow_col : source_color = vec4(0.34, 0.70, 0.81, 1.0);
+uniform vec4 deep_col : source_color = vec4(0.12, 0.25, 0.43, 1.0);
 uniform vec4 shadow_col : source_color = vec4(0.16, 0.09, 0.24, 0.30);
 uniform vec4 cliff_top_col : source_color = vec4(0.73, 0.67, 0.66, 1.0);
 uniform vec4 ink : source_color = vec4(0.11, 0.09, 0.16, 1.0);
@@ -72,7 +73,9 @@ float vnoise(vec2 p, float cell) {
 }
 
 // TEXTURE is only visible inside fragment(), so the id lookup is a macro.
-#define id_at(t) int(texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r * 255.0 + 0.5)
+#define id_at(t) (int(texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r * 255.0 + 0.5) & 63)
+// OCEANS (gen 2): bit 7 of a water tile's texel = deep ocean (chunk_renderer._deep_mask bakes it).
+#define deep_at(t) (texelFetch(TEXTURE, clamp((t), ivec2(0), ivec2(map_tiles) - 1), 0).r > 0.5 ? 1.0 : 0.0)
 
 uniform int mirror_mask = 0;          // bit per layer 0-31: 64 px cells may be mirrored (breaks tiling)
 uniform int mirror_mask_hi = 0;       // the same for layers 32-63 (planet biome grounds)
@@ -158,6 +161,23 @@ vec4 water_fx(vec4 col, float land_d, vec2 wpx, float lod, float time, int s) {
 		vec2 gp = floor((wpx + vec2(time * 6.0, time * 2.0)) / 3.0);
 		float g = hash(gp + floor(time * 0.7));
 		if (g > 0.993) col = mix(col, foam_c, 0.8);
+	}
+	return col;
+}
+
+// Deep ocean: dv = the 4 nearest tiles' deep flags blended at the pixel, plus a wobble (0 = shelf water). A
+// pixel-crisp step to the deep colour with a drifting light wave line on the shelf edge, flecks out at sea.
+vec4 ocean_fx(vec4 col, float dv, vec2 wpx, float lod, float time) {
+	float sway = 0.035 * sin(time * 0.9 + (wpx.x - wpx.y) * 0.021);
+	if (dv < 0.5 + sway) {
+		if (lod <= 0.0 && dv > 0.44 + sway) col.rgb = mix(col.rgb, foam_col.rgb, 0.22);   // faint line outside the drop
+		return col;
+	}
+	col.rgb = mix(col.rgb, deep_col.rgb, 0.78);
+	if (dv < 0.545 + sway) col.rgb = mix(col.rgb, shallow_col.rgb, 0.55);   // the wave line on the drop
+	else if (lod <= 0.0) {
+		vec2 gp = floor((wpx + vec2(time * 4.0, time * 1.5)) / 4.0);
+		if (hash(gp * 3.0 + floor(time * 0.5)) > 0.996) col.rgb = mix(col.rgb, shallow_col.rgb, 0.6);
 	}
 	return col;
 }
@@ -302,17 +322,30 @@ void fragment() {
 		}
 	}
 
+	float dv = 0.0;   // OCEANS: deep blend (water pixels only; 0 = shelf, lakes, rivers, gen 1)
+	if (is_water(best)) {
+		vec2 g = tp - 0.5;
+		ivec2 g0 = ivec2(floor(g));
+		vec2 gf = fract(g);
+		float d00 = deep_at(g0);
+		float d10 = deep_at(g0 + ivec2(1, 0));
+		float d01 = deep_at(g0 + ivec2(0, 1));
+		float d11 = deep_at(g0 + ivec2(1, 1));
+		if (d00 + d10 + d01 + d11 > 0.0)
+			dv = mix(mix(d00, d10, gf.x), mix(d01, d11, gf.x), gf.y) + (vnoise(wpx, 20.0) - 0.5) * 0.45;
+	}
+
 	vec4 col;
 	if (rounded) {
 		col = ground_px(layer_of[best], wpx, lod);
-		if (is_water(best)) col = water_fx(col, land_d, wpx, lod, TIME, slot_of(best));
+		if (is_water(best)) col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(best));
 		if (has_edge && depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (has_edge && depth <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 		col.rgb = mix(col.rgb, shadow_col.rgb, shade * shadow_col.a);
 	} else if (best == own) {
 		col = ground_px(layer_of[own], wpx, lod);
 		if (is_water(own)) {
-			col = water_fx(col, land_d, wpx, lod, TIME, slot_of(own));
+			col = water_fx(ocean_fx(col, dv, wpx, lod, TIME), land_d, wpx, lod, TIME, slot_of(own));
 		} else if (is_high(own) && !is_high(id_at(t + ivec2(0, 1)))) {
 			// cliff face on the south edge: plateau above, rock wall below
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;

@@ -66,6 +66,7 @@ const KIND_COLORS := {
 ## map, the minimap and every zoom get them for free): id = DEP_ID + Defs.Deposit kind - 1, + 2 when
 ## used up, DEP_NONE (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
 const DEP_ID := 40
+const OCEAN_DEEP := 36                      # OCEANS (gen 2): a deep ocean water tile on the map / minimap
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
 const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
@@ -367,6 +368,7 @@ static func palette_texture() -> ImageTexture:
 		for i in DEP_COLORS.size():
 			img.set_pixel(DEP_ID + i, 0, DEP_COLORS[i])
 		img.set_pixel(DEP_NONE, 0, Color(0, 0, 0, 0))
+		img.set_pixel(OCEAN_DEEP, 0, P.WATER[0].lerp(P.WATER[1], 0.35))
 		img.set_pixel(255, 0, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
 		_palette_tex = ImageTexture.create_from_image(img)
 	return _palette_tex
@@ -1109,6 +1111,7 @@ class Regions extends RefCounted:
 					data = data.duplicate()
 					for i in range(0, patch.size(), 2):
 						data[patch[i]] = patch[i + 1]
+			data = _deep_ocean(data, cx * n, cy * n, n)
 			var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, data)
 			var rk := Vector2i(cx * n / REGION, cy * n / REGION)
 			var reg = regions.get(rk)
@@ -1305,7 +1308,24 @@ class Regions extends RefCounted:
 			return 0
 		return 2 if c.g >= 0.5 else 1
 
-	## Terrain id drawn for a tile (255 = not blitted; -1 = region not built). For tests and tools.
+	## OCEANS (gen 2): the chunk's deep ocean water tiles drawn as OCEAN_DEEP (a copy; `data` is returned as is
+	## when there are none). Pure world data, like the deposits.
+	func _deep_ocean(data: PackedByteArray, x0: int, y0: int, n: int) -> PackedByteArray:
+		var g = sim.world.get(&"gen")
+		if g == null or g.gen_ver < 2 or not data.has(Defs.Terrain.WATER):
+			return data
+		var m: PackedByteArray = g.ocean_deep_rect(x0, y0, n, n)
+		var out := data
+		var copied := false
+		for i in m.size():
+			if m[i] != 0 and data[i] == Defs.Terrain.WATER:
+				if not copied:
+					out = data.duplicate()
+					copied = true
+				out[i] = OCEAN_DEEP
+		return out
+
+	## Terrain id drawn for a tile (255 = not blitted; -1 = region not built; OCEAN_DEEP = deep ocean). For tests and tools.
 	func terrain_texel(x: int, y: int) -> int:
 		var wx := posmod(x, Defs.WORLD_W)
 		var reg = regions.get(Vector2i(wx / REGION, y / REGION))

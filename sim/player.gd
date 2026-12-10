@@ -62,7 +62,8 @@ const LAND_SITE_R := 8           # a site test searches this square radius round
 const LAND_TESTS_FIRST := 4      # site tests (the expensive part: ~2-15 ms each, chunk generation included) on the
 const LAND_TESTS_WIDEN := 2      # first ring, on each widening's new rings, and on the partial fallback: <= 15 per
 const LAND_TESTS_PARTIAL := 3    # call (typical worlds pass on the first or second)
-const LAND_FLOODS_MAX := 4       # open-land floods per site test (each failed one rules out a whole pocket)
+const LAND_TESTS_SCAN := 12      # OCEANS (gen 2): site tests over the shared landmass's nodes when the rings fail
+const LAND_FLOODS_MAX := 4      # open-land floods per site test (each failed one rules out a whole pocket)
 
 ## A fair landing tile for player `p` joining a running world (plan section 4, MP_CONTRACT `pick_landing`).
 ## Candidates sit on square rings (Chebyshev distance) round every other player's home, clockwise from a start
@@ -120,6 +121,8 @@ static func pick_landing(sim, p: int) -> Vector2i:
 					idx += 1
 					if y < lat0 or y >= lat1:
 						continue
+					if not _land_same(sim, x, y):   # OCEANS (gen 2): only on the shared landmass
+						continue
 					var dn := _land_near_v(x, y, homes)
 					if dn < LAND_RING_MIN or dn > r_hi:
 						continue
@@ -138,14 +141,16 @@ static func pick_landing(sim, p: int) -> Vector2i:
 			n += 1
 			var got := _land_site(sim, int(c[3]), int(c[4]))
 			var spot: Vector2i = got[0]
-			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads):
+			if spot.x >= 0 and _land_short(spot.x, spot.y, ai) <= 0 and _land_players_ok(spot, homes, roads) \
+					and _land_same(sim, spot.x, spot.y):
 				return spot
 			var sb: Vector2i = got[2]
-			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads):
+			if int(got[3]) > share_n and sb.x >= 0 and _land_short(sb.x, sb.y, ai) <= 0 and _land_players_ok(sb, homes, roads) \
+					and _land_same(sim, sb.x, sb.y):
 				share_n = int(got[3])
 				share_best = sb
 			var cl: Vector2i = got[1]
-			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+			if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 				clear_best = cl
 	# Best partial site: the AI clearance relaxed (smallest shortfall first), still every player rule and the tests.
 	partial.sort_custom(_land_before)
@@ -153,18 +158,80 @@ static func pick_landing(sim, p: int) -> Vector2i:
 		var c: Array = partial[k]
 		var got := _land_site(sim, int(c[4]), int(c[5]))
 		var spot: Vector2i = got[0]
-		if spot.x >= 0 and _land_players_ok(spot, homes, roads):
+		if spot.x >= 0 and _land_players_ok(spot, homes, roads) and _land_same(sim, spot.x, spot.y):
 			return spot
 		var sb: Vector2i = got[2]
-		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads):
+		if int(got[3]) > share_n and sb.x >= 0 and _land_players_ok(sb, homes, roads) and _land_same(sim, sb.x, sb.y):
 			share_n = int(got[3])
 			share_best = sb
 		var cl: Vector2i = got[1]
-		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads):
+		if clear_best.x < 0 and cl.x >= 0 and _land_players_ok(cl, homes, roads) and _land_same(sim, cl.x, cl.y):
 			clear_best = cl
 	if share_best.x >= 0:
 		return share_best             # BIO-LAND: every test but the temperate share passed; highest share wins
+	if clear_best.x < 0 and sim.world.gen_ver >= 2 and sim.world.gen.home_land >= 0:
+		return _land_scan(sim, homes, roads, ai)   # OCEANS: the rings found nothing on the shared landmass
 	return clear_best
+
+## OCEANS (gen 2), only when the rings found nothing: the shared landmass is small or crowded (its TEMPERATE land
+## taken by AI clearances or out of the rings). Every node of the landmass at least LAND_RING_MIN from every home,
+## least AI shortfall first, then nearest the other homes, then node order; up to LAND_TESTS_SCAN site tests (pass,
+## below-share and clear 3x3 kept as in the rings), then the same nodes with any biome (clear 3x3 + open land).
+## (-1, -1) only when the whole landmass has no such tile.
+static func _land_scan(sim, homes: Array, roads: Array, ai: PackedInt32Array) -> Vector2i:
+	var g = sim.world.gen
+	var nodes: PackedInt32Array = g.land_nodes(g.home_land)
+	var cands: Array = []
+	for i in range(0, nodes.size(), 2):
+		var x: int = nodes[i]
+		var y: int = nodes[i + 1]
+		if y < CD.LAT_MARGIN or y >= Defs.WORLD_H - CD.LAT_MARGIN:
+			continue
+		var dn := _land_near_v(x, y, homes)
+		if dn < LAND_RING_MIN:
+			continue
+		cands.append([maxi(_land_short(x, y, ai), 0), dn, i, x, y])
+	cands.sort_custom(_land_before)
+	var clear := Vector2i(-1, -1)
+	for k in mini(cands.size(), LAND_TESTS_SCAN):
+		var c: Array = cands[k]
+		var got := _land_site(sim, int(c[3]), int(c[4]))
+		for j in [0, 2, 1]:
+			var v: Vector2i = got[j]
+			if v.x >= 0 and _land_players_ok(v, homes, roads) and _land_same(sim, v.x, v.y):
+				if j != 1:
+					return v
+				if clear.x < 0:
+					clear = v
+	if clear.x >= 0:
+		return clear
+	var tested := 0
+	for c: Array in cands:
+		if tested >= LAND_TESTS_SCAN:
+			break
+		tested += 1
+		var bad := {}
+		var cx := int(c[3])
+		var cy := int(c[4])
+		for r in LAND_SITE_R + 1:
+			for oy in range(-r, r + 1):
+				for ox in range(-r, r + 1):
+					if maxi(absi(ox), absi(oy)) != r:
+						continue
+					var x := posmod(cx + ox, Defs.WORLD_W)
+					var y := cy + oy
+					if bad.has(Defs.tkey(x, y)) or not sim._clear3(x, y):
+						continue
+					var v := Vector2i(x, y)
+					if _land_players_ok(v, homes, roads) and _land_same(sim, x, y) and sim._open_land(x, y, bad):
+						return v
+	return Vector2i(-1, -1)
+
+## OCEANS (gen 2): the tile is on the landmass every colony shares (WorldGen.home_land; -1 = no rule; gen 1: always).
+## No boats before v0.2.1, and PvP is on from day 1: every landing must be reachable without crossing the sea.
+static func _land_same(sim, x: int, y: int) -> bool:
+	var g = sim.world.gen
+	return g.gen_ver < 2 or g.home_land < 0 or g.land_label(x, y) == g.home_land
 
 ## Point t (0 .. 8r-1) along the square ring of Chebyshev radius r, clockwise from the east side's top
 ## (integer only: the same tile on every machine).

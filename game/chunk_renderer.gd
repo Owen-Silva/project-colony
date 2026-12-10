@@ -490,9 +490,30 @@ func id_map(k: Vector2i) -> PackedByteArray:
 			ids.append(w[row + n - 1])
 			ids.append_array(c.slice(row, row + n))
 			ids.append(e[row])
-	if planet == null or planet.gen1:
-		return ids
-	return _mat_ids(k, ids)
+	var deep := _deep_mask(k, ids)
+	if not (planet == null or planet.gen1):
+		ids = _mat_ids(k, ids)
+	if not deep.is_empty():
+		for i in deep.size():
+			if deep[i] != 0:
+				ids[i] |= 128   # terrain.gdshader deep_at: bit 7 = deep ocean (material ids stay < 64)
+	return ids
+
+## OCEANS (gen 2): 1 on each water tile of the 34x34 map that is deep ocean (world_gen.ocean_deep_rect), else 0;
+## empty when there is none (gen 1, or no water in the map). Baked once per chunk fill, like the ids.
+func _deep_mask(k: Vector2i, ids: PackedByteArray) -> PackedByteArray:
+	if world.gen.gen_ver < 2 or not ids.has(Defs.Terrain.WATER):
+		return PackedByteArray()
+	var n := Defs.CHUNK_SIZE
+	var m: PackedByteArray = world.gen.ocean_deep_rect(posmod(k.x, Defs.WORLD_WIDTH_CHUNKS) * n - 1, k.y * n - 1, MAP, MAP)
+	var any := false
+	for i in m.size():
+		if m[i] != 0:
+			if ids[i] == Defs.Terrain.WATER:
+				any = true
+			else:
+				m[i] = 0
+	return m if any else PackedByteArray()
 
 ## Gen 2: terrain ids -> material ids by each tile's biome slot (Planet.lut = Biomes.mat_id), reading the same
 ## slices of the 3x3 biome chunks that id_map reads of the terrain. A chunk in one biome maps by its slot without

@@ -135,6 +135,7 @@ static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Arra
 	m.set_shader_parameter("zoom", zoom)
 	m.set_shader_parameter("foam_col", P.FOAM)
 	m.set_shader_parameter("shallow_col", P.WATER[3])
+	m.set_shader_parameter("deep_col", P.WATER[0].lerp(P.WATER[1], 0.35))   # OCEANS: deep ocean (gen 2)
 	m.set_shader_parameter("shadow_col", P.SHADOW)
 	m.set_shader_parameter("cliff_top_col", P.MOUNTAIN[4])
 	m.set_shader_parameter("ink", P.INK)
