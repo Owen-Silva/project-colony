@@ -5,6 +5,7 @@ const AA = preload("res://game/art/army_art.gd")
 const Defs = preload("res://sim/army/army_defs.gd")
 const Player = preload("res://sim/player.gd")
 const Px = preload("res://game/art/px.gd")
+const AV = preload("res://game/art/recipes/army_vehicles.gd")
 
 ## Locked once the sheets were approved (lane army-art2, gate 1). Any change to a recipe changes it: re-look at the
 ## sheets (tools/cloud_army_art_variants.sh), then update. Empty = not locked yet.
@@ -22,23 +23,116 @@ func test_army_atlas_builds_once(t) -> void:
 
 func test_army_atlas_every_unit_resolves(t) -> void:
 	t.check(Defs.UNITS.size() == AA.SPRITES, "SPRITES %d == UNITS %d" % [AA.SPRITES, Defs.UNITS.size()])
+	t.check(AA.sprite_count() == AA.SPRITES + AA.EXTRA.size(), "sprite_count %d" % AA.sprite_count())
 	var im := AA.image()
 	var bounds := Rect2(0, 0, AA.HW, AA.SIZE.y)
-	for s in Defs.UNITS.size():
-		var id: String = Defs.UNITS[s].id
+	for s in AA.sprite_count():
+		var id: String = Defs.UNITS[s].id if s < AA.SPRITES else AA.EXTRA[s - AA.SPRITES]
 		var k := AA.sprite_index(id)
 		t.check(k == s, "%s -> sprite %d" % [id, k])
 		t.check(AA.baked_from(k) != "", "%s baked (%s)" % [id, AA.baked_from(k)])
+		var veh := AA.is_vehicle(k)
+		var cell := Vector2(AA.VEH_SIZE) if veh else Vector2(AA.CELL, AA.CELL)
+		t.check(AA.dest_rect(k).size == cell and AA.dest_rect(k).position == -AA.sprite_origin(k), "%s dest rect" % id)
 		for a in AA.ANIM_NAMES.size():
 			for i in AA.frame_count(a):
 				for facing: int in [1, -1]:
 					var r := AA.frame_rect(k, a, i, facing)
 					t.check(bounds.encloses(r), "%s %s %d %d in bounds" % [id, AA.ANIM_NAMES[a], i, facing])
+					t.check(r.size == cell, "%s %s %d cell size %s" % [id, AA.ANIM_NAMES[a], i, r.size])
+					t.check(r.end.y <= AA.UNITS_H, "%s %s %d above the walls" % [id, AA.ANIM_NAMES[a], i])
 					var ri := Rect2i(r)
 					var used := im.get_region(ri).get_used_rect().size
 					var fill := im.get_region(Rect2i(ri.position + Vector2i(AA.HW, 0), ri.size)).get_used_rect().size
 					t.check(used != Vector2i.ZERO or fill != Vector2i.ZERO, "%s %s %d not empty" % [id, AA.ANIM_NAMES[a], i])
 	t.check(AA.frame_rect(0, AA.Anim.WALK, 5, 1) == AA.frame_rect(0, AA.Anim.WALK, 1, 1), "frame index wraps")
+	t.check(AA.frame_rect(-1, 0, 0, 1) == AA.frame_rect(0, 0, 0, 1) and AA.frame_rect(999, 0, 0, 1) == AA.frame_rect(0, 0, 0, 1),
+		"out-of-range sprite -> sprite 0")
+
+## Sprite blocks never overlap each other or the wall rows.
+func test_army_atlas_blocks_disjoint(t) -> void:
+	var blocks: Array[Rect2] = []
+	for s in AA.sprite_count():
+		var b := AA.frame_rect(s, 0, 0, 1)
+		for a in AA.ANIM_NAMES.size():
+			for i in AA.frame_count(a):
+				b = b.merge(AA.frame_rect(s, a, i, 1)).merge(AA.frame_rect(s, a, i, -1))
+		blocks.append(b)
+	var hit := 0
+	for i in blocks.size():
+		for j in range(i + 1, blocks.size()):
+			if blocks[i].intersects(blocks[j]):
+				hit += 1
+				t.check(false, "sprite %d block %s overlaps sprite %d %s" % [i, blocks[i], j, blocks[j]])
+	t.check(hit == 0, "%d overlapping sprite blocks" % hit)
+	var nu := 0
+	var nv := 0
+	for s in AA.SPRITES:
+		if AA.is_vehicle(s):
+			nv += 1
+		else:
+			nu += 1
+	t.check(nu == AA.UNIT_SLOTS, "UNIT_SLOTS %d == non-vehicle rows %d" % [AA.UNIT_SLOTS, nu])
+	t.check(AA.VEH_SLOTS == AV.KINDS.size() and nv + AA.EXTRA.size() == AV.KINDS.size(),
+		"VEH_SLOTS %d == vehicle kinds %d (rows %d + extra %d)" % [AA.VEH_SLOTS, AV.KINDS.size(), nv, AA.EXTRA.size()])
+
+## Every vehicle recipe kind bakes from army_vehicles.gd into a VEH_SIZE block; the atlas matches the recipe's size,
+## ground point and pennant anchor; the left-facing row is the right one mirrored.
+func test_army_atlas_vehicles(t) -> void:
+	t.check(AA.VEH_SIZE == Vector2i(AV.W, AV.H), "VEH_SIZE == recipe %dx%d" % [AV.W, AV.H])
+	t.check(AA.VEH_ORIGIN == Vector2(AV.ORIGIN), "VEH_ORIGIN == recipe ORIGIN")
+	t.check(AA.PENNANT_ANCHOR == AV.PENNANT_ANCHOR, "PENNANT_ANCHOR reachable")
+	t.check(AA.pennant_offset(1) == Vector2(AV.PENNANT_ANCHOR) - Vector2(AV.ORIGIN), "pennant offset, facing right")
+	t.check(AA.pennant_offset(-1).y == AA.pennant_offset(1).y and AA.pennant_offset(-1).x == -AA.pennant_offset(1).x - 2.0 + float(AV.W - 2 * AV.ORIGIN.x),
+		"pennant offset mirrors")
+	for kind: String in AV.KINDS:
+		var k := AA.sprite_index(kind)
+		t.check(k > 0 or kind == String(Defs.UNITS[0].id), "%s has a sprite" % kind)
+		t.check(AA.is_vehicle(k), "%s is a vehicle sprite" % kind)
+		t.check(AA.baked_from(k) == "vehicles:" + kind, "%s baked from %s" % [kind, AA.baked_from(k)])
+	for s in AA.SPRITES:
+		var u: Dictionary = Defs.UNITS[s]
+		if int(u.get("flags", 0)) & Defs.F_VEHICLE:
+			t.check(AA.is_vehicle(s), "F_VEHICLE row %s draws as a vehicle" % u.id)
+		if AA.is_vehicle(s):
+			t.check(AV.KINDS.has(u.id), "vehicle sprite %s has a recipe" % u.id)
+	var im := AA.image()
+	var tank := AA.sprite_index("light_tank")
+	var r := Rect2i(AA.frame_rect(tank, AA.Anim.IDLE, 0, 1))
+	var l := Rect2i(AA.frame_rect(tank, AA.Anim.IDLE, 0, -1))
+	var right := im.get_region(r)
+	right.flip_x()
+	t.check(Px.digest(right) == Px.digest(im.get_region(l)), "left row = right row mirrored (detail)")
+	var rf := im.get_region(Rect2i(r.position + Vector2i(AA.HW, 0), r.size))
+	rf.flip_x()
+	t.check(rf.get_used_rect().size != Vector2i.ZERO, "light tank carries team fill")
+	t.check(Px.digest(rf) == Px.digest(im.get_region(Rect2i(l.position + Vector2i(AA.HW, 0), l.size))), "fill mirrored too")
+	# the composite at the frame equals the recipe frame where it is not team-coloured (no KEY pixel there)
+	var src: Image = AV.frames("light_tank")["idle"][0]
+	var comp := AA.composite_rect(Rect2(r), Color(1, 1, 1))
+	t.check(comp.get_size() == src.get_size(), "composite size")
+	t.check(comp.get_used_rect() == src.get_used_rect(), "composite covers the recipe frame %s vs %s" % [comp.get_used_rect(), src.get_used_rect()])
+
+## Ids with no recipe yet bake a per-class placeholder that a recipe really draws (dropped when the soldier art lands).
+func test_army_atlas_placeholders(t) -> void:
+	var beasts: Script = load(AA.BEASTS_PATH) if ResourceLoader.exists(AA.BEASTS_PATH) else null
+	var n := 0
+	for s in AA.SPRITES:
+		var src := AA.baked_from(s)
+		if not src.begins_with("fallback:"):
+			continue
+		n += 1
+		var kind := src.get_slice(":", 1)
+		var ok := AU_KINDS().has(kind) or (beasts != null and beasts.KINDS.has(kind))
+		t.check(ok, "%s placeholder %s is drawn by a recipe" % [Defs.UNITS[s].id, kind])
+		t.check(not AA.is_vehicle(s), "%s placeholder is a 48 px cell" % Defs.UNITS[s].id)
+	print("    army atlas: %d placeholder sprites" % n)
+	for c in AA.BAKE_FALLBACK.size():
+		var fb: String = AA.BAKE_FALLBACK[c]
+		t.check(AU_KINDS().has(fb) or (beasts != null and beasts.KINDS.has(fb)), "class %d fallback %s is drawn" % [c, fb])
+
+static func AU_KINDS() -> Array:
+	return AA.AU.KINDS
 
 func test_army_atlas_fallback_by_class(t) -> void:
 	for c in AA.CLASS_REP.size():
@@ -112,8 +206,9 @@ func test_army_frame_rect_no_alloc(t) -> void:
 	var acc := 0.0
 	acc += AA.frame_rect(1, AA.Anim.WALK, 1, -1).position.x       # warm
 	var mem0 := OS.get_static_memory_usage()
+	var ns := AA.sprite_count()
 	for n in 20000:
-		var r := AA.frame_rect(n & 15, n & 3, n, 1 - (n & 2))
+		var r := AA.frame_rect(n % ns, n & 3, n, 1 - (n & 2))
 		acc += r.position.x + r.position.y
 		acc += AA.wall_rect(n & 1, n & 15, n & 1).position.y + AA.team_tint(n % 7 - 1).r
 	var grew := OS.get_static_memory_usage() - mem0

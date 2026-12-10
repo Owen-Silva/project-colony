@@ -10,17 +10,23 @@ extends RefCounted
 ## Without material() the KEY parts draw as faint shading only. composite_rect() is the same blend on the CPU.
 ##
 ## Layout (all rects are in the detail half; never address the fill half directly):
-##   units:  one block of 2 rows per UNITS entry (row 0 faces right, row 1 = the same frames flipped, faces left),
-##           10 cells of CELL x CELL at PITCH: idle 0-1, walk 2-5, attack 6-8, down 9. Ground point UNIT_ORIGIN.
-##   walls:  below the units: stone_wall and palisade rows (16 masks each, stage 0 then 1), one gate row (E-W closed,
-##           E-W open, N-S closed, N-S open, then the same four damaged), then two tower rows (16 masks, stage 0
-##           then 1).
-## Lookups are arithmetic on ints and return Rect2 values: nothing allocates per call. Resolve a unit once with
-## sprite_index(id, cls) and keep the int.
+##   units:    one block per non-vehicle sprite, two blocks side by side per band (x 0 and x UNIT_BLOCK_W): 2 rows
+##             (row 0 faces right, row 1 = the same frames flipped, faces left), 10 cells of CELL x CELL at PITCH:
+##             idle 0-1, walk 2-5, attack 6-8, down 9. Ground point UNIT_ORIGIN.
+##   vehicles: below the units, one block per vehicle recipe kind (army_vehicles.gd KINDS, in that order: the UNITS
+##             rows it draws plus EXTRA kinds such as the arms cart): 2 rows (right, then flipped) of 10 cells of
+##             VEH_SIZE at VPX x VPY, same frame columns. Ground point VEH_ORIGIN.
+##   walls:    below the vehicles (from UNITS_H): stone_wall and palisade rows (16 masks each, stage 0 then 1), one gate
+##             row (E-W closed, E-W open, N-S closed, N-S open, then the same four damaged), then two tower rows (16
+##             masks, stage 0 then 1).
+## Lookups are arithmetic on ints and packed arrays and return Rect2 values: nothing allocates per call. Resolve a
+## unit once with sprite_index(id, cls) and keep the int; frame_rect() returns the right cell size for it and
+## dest_rect() the matching draw rect around its ground point.
 
 const Px = preload("res://game/art/px.gd")
 const Defs = preload("res://sim/army/army_defs.gd")
 const AU = preload("res://game/art/recipes/army_units.gd")
+const AV = preload("res://game/art/recipes/army_vehicles.gd")
 const BEASTS_PATH := "res://game/art/recipes/army_beasts.gd"
 const WALLS_PATH := "res://game/art/recipes/army_walls.gd"
 
@@ -39,7 +45,19 @@ const CELL := 48
 const PITCH := 50
 const UNIT_ORIGIN := Vector2(24, 42)
 const FRAMES := 10
-const SPRITES := 16                     # == Defs.UNITS.size() (checked by tests)
+const SPRITES := 38                     # == Defs.UNITS.size() (checked by tests); sprite s draws UNITS row s
+## Vehicle recipe kinds that are not UNITS rows: sprite SPRITES + i (sprite_index("arms_cart") finds them).
+const EXTRA := ["arms_cart"]
+const UNIT_SLOTS := 29                  # UNITS rows without a vehicle recipe (checked by tests)
+const VEH_SLOTS := 10                   # == AV.KINDS.size() (checked by tests)
+
+const VEH_SIZE := Vector2i(96, 64)      # == AV.W x AV.H
+const VEH_ORIGIN := Vector2(48, 56)     # == AV.ORIGIN
+const VPX := 98                         # vehicle cell pitch
+const VPY := 66
+## Top pixel of the arms cart's pennant pole (columns x, x + 1) in its right-facing cell; pennant_offset() is the
+## same point relative to the ground point for either facing.
+const PENNANT_ANCHOR := AV.PENNANT_ANCHOR
 
 enum Wall { STONE, PALISADE }
 const WALL_KINDS := ["stone_wall", "palisade"]
@@ -50,18 +68,27 @@ const TOWER_ORIGIN := Vector2(16, 64)
 const WPX := 34                         # wall / tower column pitch
 const WPY := 58                         # wall row pitch
 const TPY := 82                         # tower row pitch
-const UNITS_H := SPRITES * 2 * PITCH    # 1600
+const UNIT_BLOCK_W := FRAMES * PITCH     # 500
+const UNIT_BAND := 2 * PITCH            # 100: one unit block's two facing rows
+const VEH_Y := (UNIT_SLOTS + 1) / 2 * UNIT_BAND              # 1500: vehicles start
+const UNITS_H := VEH_Y + VEH_SLOTS * 2 * VPY                 # 2820: walls start
 const GATE_Y := UNITS_H + 4 * WPY       # after 2 kinds x 2 stages of walls
 const TOWER_Y := GATE_Y + WPY
-const HW := 16 * WPX                    # 544: half width (the wall rows are the widest; units use 500)
-const SIZE := Vector2i(2 * HW, TOWER_Y + 2 * TPY)
+const HW := 2 * UNIT_BLOCK_W            # 1000: half width (two unit blocks; a vehicle row is 980, walls 544)
+const SIZE := Vector2i(2 * HW, TOWER_Y + 2 * TPY)            # 2000 x 3274
 
-## Representative sprite per Defs.Cls (SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED) for an id
-## the atlas has never heard of.
-const CLASS_REP := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer", "gun_turret"]
-## Recipe kind baked for a UNITS id no recipe draws yet (per class; bandit_* ids use the thug).
-const BAKE_FALLBACK := ["militia", "swordsman", "archer", "archer", "swordsman", "militia", "bandit_thug",
-	"bandit_thug", "swordsman"]
+## Representative sprite per Defs.Cls (SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY,
+## AT) for an id the atlas has never heard of.
+const CLASS_REP := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer", "gun_turret",
+	"light_tank", "cannon", "rocket_soldier"]
+## Recipe kind baked for a UNITS id no recipe draws yet, per class (army_units.gd kinds first, then army_beasts.gd).
+## These are PLACEHOLDERS until the soldier art (game/art/recipes/army_units.gd, lane L13) draws them; today that is
+## axeman, crossbowman, rifler, dragoon, grenadier, trooper, machine_gunner, sniper, rocket_soldier, engineer,
+## bandit_musket, bandit_bomber and bandit_gunner (baked_from() says "fallback:<kind>"). bandit_* ids use the bandit
+## archer (ranged classes) or the thug. ARMOR / ARTY rows all have vehicle art; their soldier fallback only guards a
+## future row that has none (a 48 px cell can not hold a vehicle).
+const BAKE_FALLBACK := ["militia", "swordsman", "archer", "rifleman", "rider", "medic", "brute", "swarmer",
+	"gun_turret", "guard", "rifleman", "rifleman"]
 
 const SHADER := """shader_type canvas_item;
 uniform vec2 fill_offset = vec2(0.5, 0.0);
@@ -87,29 +114,85 @@ static var _src := PackedStringArray()   # what each sprite was baked from ("uni
 static var _walls_ok := false
 static var build_ms := 0.0
 static var _bake_lock := Mutex.new()
+## Per sprite (SPRITES + EXTRA.size()): top-left of its block and 1 for a vehicle block. Built once at load from
+## Defs.UNITS and AV.KINDS (pure ints, so frame_rect works before the bake).
+static var _bx := PackedInt32Array()
+static var _by := PackedInt32Array()
+static var _bv := PackedInt32Array()
+static var _layout_ok := _layout()
+
+static func _layout() -> bool:
+	var n := Defs.UNITS.size() + EXTRA.size()
+	_bx.resize(n)
+	_by.resize(n)
+	_bv.resize(n)
+	var nu := 0
+	for s in n:
+		var id: String = Defs.UNITS[s].id if s < Defs.UNITS.size() else EXTRA[s - Defs.UNITS.size()]
+		var v := AV.KINDS.find(id)
+		if v >= 0:
+			_bv[s] = 1
+			_bx[s] = 0
+			_by[s] = VEH_Y + v * 2 * VPY
+		else:
+			_bv[s] = 0
+			_bx[s] = (nu & 1) * UNIT_BLOCK_W
+			_by[s] = (nu >> 1) * UNIT_BAND
+			nu += 1
+	return true
 
 ## --- lookups (no allocation) ---------------------------------------------------------------------------------
 
-## Sprite block for a unit_def id. Unknown id: the class representative when cls (a Defs.Cls) is given, else 0.
+## Sprite block for a unit_def id (or an EXTRA vehicle kind). Unknown id: the class representative when cls (a
+## Defs.Cls) is given, else 0.
 static func sprite_index(id: String, cls: int = -1) -> int:
 	if _index.is_empty():
 		for s in Defs.UNITS.size():
 			_index[String(Defs.UNITS[s].id)] = s
+		for e in EXTRA.size():
+			_index[String(EXTRA[e])] = Defs.UNITS.size() + e
 	var s: int = _index.get(id, -1)
 	if s < 0 and cls >= 0 and cls < CLASS_REP.size():
 		s = _index.get(CLASS_REP[cls], 0)
 	return maxi(s, 0)
 
+static func sprite_count() -> int:
+	return _bx.size()
+
 static func frame_count(anim: int) -> int:
 	var c: int = ANIM_COUNT[anim]
 	return c
 
+## True when sprite `kind` is a vehicle (VEH_SIZE cell, VEH_ORIGIN ground point).
+static func is_vehicle(kind: int) -> bool:
+	return kind >= 0 and kind < _bv.size() and _bv[kind] == 1
+
 ## Atlas region of frame i (wrapped) of anim for sprite `kind` (from sprite_index). facing >= 0 right, < 0 left.
+## CELL x CELL for a unit, VEH_SIZE for a vehicle.
 static func frame_rect(kind: int, anim: int, i: int, facing: int) -> Rect2:
 	var c: int = ANIM_COUNT[anim]
 	var col: int = ANIM_START[anim] + posmod(i, c)
-	var row := kind * 2 + (1 if facing < 0 else 0)
-	return Rect2(col * PITCH, row * PITCH, CELL, CELL)
+	if kind < 0 or kind >= _bx.size():
+		kind = 0
+	if _bv[kind] == 1:
+		return Rect2(_bx[kind] + col * VPX, _by[kind] + (VPY if facing < 0 else 0), VEH_SIZE.x, VEH_SIZE.y)
+	return Rect2(_bx[kind] + col * PITCH, _by[kind] + (PITCH if facing < 0 else 0), CELL, CELL)
+
+## Draw rect for sprite `kind` with its ground point at (0, 0): pass it with frame_rect() to the draw call.
+static func dest_rect(kind: int) -> Rect2:
+	if is_vehicle(kind):
+		return Rect2(-VEH_ORIGIN, Vector2(VEH_SIZE))
+	return Rect2(-UNIT_ORIGIN, Vector2(CELL, CELL))
+
+## Ground point of sprite `kind` inside its cell.
+static func sprite_origin(kind: int) -> Vector2:
+	return VEH_ORIGIN if is_vehicle(kind) else UNIT_ORIGIN
+
+## Top of the arms cart's pennant pole relative to its ground point, for the given facing (the left-facing cell is
+## the right one flipped; the pole is 2 px wide, so its left column mirrors to W - 2 - x).
+static func pennant_offset(facing: int) -> Vector2:
+	var x := PENNANT_ANCHOR.x if facing >= 0 else VEH_SIZE.x - 2 - PENNANT_ANCHOR.x
+	return Vector2(x, PENNANT_ANCHOR.y) - VEH_ORIGIN
 
 static func wall_kind(id: String) -> int:
 	return Wall.PALISADE if id == "palisade" else Wall.STONE
@@ -197,37 +280,48 @@ static func _build() -> void:
 	var im := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
 	var beasts: Variant = _recipe(BEASTS_PATH)
 	var walls: Variant = _recipe(WALLS_PATH)
-	var baked := {}
+	var baked := {}                         # source key -> frames dict
+	var split := {}                         # source frame Image -> [detail, fill, detail flipped, fill flipped]
+	var nu := Defs.UNITS.size()
 	_src = PackedStringArray()
-	for s in Defs.UNITS.size():
-		var u: Dictionary = Defs.UNITS[s]
-		var id: String = u.id
+	for s in _bx.size():
+		var id: String = Defs.UNITS[s].id if s < nu else EXTRA[s - nu]
 		var key := ""
-		if AU.KINDS.has(id):
+		if _bv[s] == 1:
+			key = "vehicles:" + id
+		elif AU.KINDS.has(id):
 			key = "units:" + id
 		elif beasts != null and beasts.KINDS.has(id):
 			key = "beasts:" + id
 		else:
-			var fb: String = BAKE_FALLBACK[int(u.cls)]
+			var cls: int = clampi(int(Defs.UNITS[s].cls), 0, BAKE_FALLBACK.size() - 1)
+			var fb: String = BAKE_FALLBACK[cls]
 			if id.begins_with("bandit_"):
-				fb = "bandit_thug"
+				fb = "bandit_archer" if cls == Defs.Cls.ARCHER or cls == Defs.Cls.RIFLE or cls == Defs.Cls.AT \
+					else "bandit_thug"
 			key = "fallback:" + fb
 		_src.append(key)
 		if not baked.has(key):
 			var kind := key.get_slice(":", 1)
-			if key.begins_with("beasts:"):
+			if key.begins_with("vehicles:"):
+				baked[key] = AV.frames(kind)
+			elif key.begins_with("beasts:") or (key.begins_with("fallback:") and not AU.KINDS.has(kind) \
+					and beasts != null and beasts.KINDS.has(kind)):
 				baked[key] = beasts.frames(kind)
 			else:
-				baked[key] = AU.frames(kind)
+				baked[key] = AU.frames(kind if AU.KINDS.has(kind) else "militia")
 		var fr: Dictionary = baked[key]
+		var veh := _bv[s] == 1
 		for a in ANIM_NAMES.size():
 			var arr: Array = fr.get(ANIM_NAMES[a], [])
+			if arr.is_empty():
+				continue
 			for i in int(ANIM_COUNT[a]):
-				if arr.is_empty():
-					continue
 				var f: Image = arr[mini(i, arr.size() - 1)]
-				var x: int = (int(ANIM_START[a]) + i) * PITCH
-				_blit_split(im, f, x, s * 2 * PITCH, true)
+				if not split.has(f):
+					split[f] = _split(f, true)
+				var r := frame_rect(s, a, i, 1)
+				_put(im, split[f], int(r.position.x), int(r.position.y), VPY if veh else PITCH)
 	_walls_ok = walls != null
 	if _walls_ok:
 		for k in WALL_KINDS.size():
@@ -251,6 +345,21 @@ static func _build() -> void:
 ## Split one frame into detail + fill and blit both at (x, y) (fill at x + HW); with `mirror`, also the flipped pair
 ## one PITCH row down.
 static func _blit_split(dst: Image, src: Image, x: int, y: int, mirror: bool) -> void:
+	_put(dst, _split(src, mirror), x, y, PITCH if mirror else 0)
+
+## Blit a split frame at (x, y) (fill at x + HW); dy > 0 also blits the flipped pair dy rows down.
+static func _put(dst: Image, p: Array, x: int, y: int, dy: int) -> void:
+	var det: Image = p[0]
+	var full := Rect2i(Vector2i.ZERO, det.get_size())
+	dst.blit_rect(det, full, Vector2i(x, y))
+	dst.blit_rect(p[1], full, Vector2i(x + HW, y))
+	if dy > 0 and p.size() > 2:
+		dst.blit_rect(p[2], full, Vector2i(x, y + dy))
+		dst.blit_rect(p[3], full, Vector2i(x + HW, y + dy))
+
+## [detail, fill] of one frame (+ [detail flipped, fill flipped] with `mirror`). Only the frame's used rect is
+## scanned (the rest is clear in both halves).
+static func _split(src: Image, mirror: bool) -> Array:
 	var f := src
 	if f.get_format() != Image.FORMAT_RGBA8:
 		f = src.duplicate() as Image
@@ -260,32 +369,34 @@ static func _blit_split(dst: Image, src: Image, x: int, y: int, mirror: bool) ->
 	var d := f.get_data()
 	var m := PackedByteArray()
 	m.resize(d.size())
-	var n := d.size()
-	var k := 0
-	while k < n:
-		if d[k] == 255 and d[k + 1] == 0 and d[k + 3] > 0 and d[k + 2] >= 195 and d[k + 2] <= 235:
-			var tone: int = clampi(int((d[k + 2] - 195) * 0.1), 0, 3)
-			var al: int = d[k + 3]
-			m[k] = 255
-			m[k + 1] = 255
-			m[k + 2] = 255
-			m[k + 3] = al
-			var c: Array = _WHITE8 if tone == 3 else _INK8
-			d[k] = c[0]
-			d[k + 1] = c[1]
-			d[k + 2] = c[2]
-			d[k + 3] = int(round(float(_TONE_A[tone]) * al))
-		k += 4
+	var used := f.get_used_rect()
+	var stride := w * 4
+	for y in range(used.position.y, used.end.y):
+		var k := y * stride + used.position.x * 4
+		var n := y * stride + used.end.x * 4
+		while k < n:
+			if d[k] == 255 and d[k + 1] == 0 and d[k + 3] > 0 and d[k + 2] >= 195 and d[k + 2] <= 235:
+				var tone: int = clampi(int((d[k + 2] - 195) * 0.1), 0, 3)
+				var al: int = d[k + 3]
+				m[k] = 255
+				m[k + 1] = 255
+				m[k + 2] = 255
+				m[k + 3] = al
+				var c: Array = _WHITE8 if tone == 3 else _INK8
+				d[k] = c[0]
+				d[k + 1] = c[1]
+				d[k + 2] = c[2]
+				d[k + 3] = int(round(float(_TONE_A[tone]) * al))
+			k += 4
 	var det := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, d)
 	var fil := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, m)
-	var full := Rect2i(0, 0, w, h)
-	dst.blit_rect(det, full, Vector2i(x, y))
-	dst.blit_rect(fil, full, Vector2i(x + HW, y))
-	if mirror:
-		det.flip_x()
-		fil.flip_x()
-		dst.blit_rect(det, full, Vector2i(x, y + PITCH))
-		dst.blit_rect(fil, full, Vector2i(x + HW, y + PITCH))
+	if not mirror:
+		return [det, fil]
+	var detf := det.duplicate() as Image
+	var filf := fil.duplicate() as Image
+	detf.flip_x()
+	filf.flip_x()
+	return [det, fil, detf, filf]
 
 ## The wall recipe draws gates intact only, so the bake breaks a copy for stage 1 (hp under half, as walls and
 ## towers): a closed gate's door / gatehouse face gets a smashed, jagged top and a split down its middle; every

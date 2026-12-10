@@ -667,7 +667,7 @@ func _unit_pass(army, ex) -> void:
 			_key[u] = key
 			var cs := _cs[u]
 			RenderingServer.canvas_item_clear(cs)
-			RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+			RenderingServer.canvas_item_add_texture_rect_region(cs, ART.dest_rect(k),
 				_tex_rid, ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side), _tints[f])
 		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
 		var hpv := hp_a[u]
@@ -749,7 +749,7 @@ func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
 	RenderingServer.canvas_item_clear(it2)
 	RenderingServer.canvas_item_add_polygon(it2, _shadow, _c_shadow)
 	RenderingServer.canvas_item_clear(its2)
-	RenderingServer.canvas_item_add_texture_rect_region(its2, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+	RenderingServer.canvas_item_add_texture_rect_region(its2, ART.dest_rect(k),
 		_tex_rid, ART.frame_rect(k, ART.Anim.DOWN, 0, side), _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
 	RenderingServer.canvas_item_set_modulate(it2, Color(1, 1, 1, 1))
 	RenderingServer.canvas_item_set_transform(it2, Transform2D(0.0, Vector2(_near_x(wx) - _origin.x, wy - _origin.y)))
@@ -1289,7 +1289,7 @@ func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> vo
 		_mkey[i] = key
 		var its := _mcs[i]
 		RenderingServer.canvas_item_clear(its)
-		RenderingServer.canvas_item_add_texture_rect_region(its, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+		RenderingServer.canvas_item_add_texture_rect_region(its, ART.dest_rect(k),
 			_tex_rid, ART.frame_rect(k, ART.Anim.WALK, fi, side), _tints[AD.Faction.BANDIT])
 
 # ---------------------------------------------------------------- overlay (above the world)
