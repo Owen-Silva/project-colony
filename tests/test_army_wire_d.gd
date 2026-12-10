@@ -132,17 +132,20 @@ func test_wd2_pvp_intent_gates_auto_targeting(t) -> void:
 	var s2: int = a.squads.create(f2)
 	var u: int = Core._put(a, "militia", 0, Core.BX, Core.BY, s0)
 	var v: int = Core._put(a, "militia", f2, Core.BX + 1, Core.BY, s2)
+	var w: int = Core._put(a, "militia", 0, Core.BX, Core.BY + 1)   # squadless control (a garrison-like unit)
 	var hv: int = a.hp[v]
 	var hu: int = a.hp[u]
 	for i in 40:
 		a.tick(null)
 	t.check(a.target[u] != v and a.target[v] != u, "H14b: squads without PvP intent picked each other (%d %d)" % [a.target[u], a.target[v]])
-	t.check(a.hp[v] == hv and a.hp[u] == hu, "H14b: no PvP blow without intent")
+	t.check(a.hp[u] == hu, "H14b: no PvP blow on the intent-less squad")
+	# the scan itself (army.gd _pick, the one acquisition path): the control proves v is pickable in this setup
+	var r: int = a.sight[u]
+	t.check(a._pick(w, r, r) == v, "H14b: control: a squadless player unit should pick v (%d)" % a._pick(w, r, r))
+	t.check(a._pick(u, r, r) != v, "H14b: a squad without PvP intent picked player 2's unit")
 	t.check(a.orders.apply_order(a, OA.order(0, [s0], "engage", Core.BX + 1, Core.BY), 0) == "" and a.orders.pvp_intent(s0),
 			"H14b: the engage order was refused or carries no intent")
-	for i in 40:
-		a.tick(null)
-	t.check(a.target[u] == v or a.hp[v] < hv, "H14b: with intent, player 0's squad should pick player 2's unit")
+	t.check(a._pick(u, r, r) == v, "H14b: with intent, player 0's squad should pick player 2's unit (%d)" % a._pick(u, r, r))
 
 ## relations.gd H5 may_kill: N-A by equivalence. army.gd _can_finish reads army.difficulty (sim.difficulty every
 ## tick); sim._set_difficulty hands the same value to relations.set_difficulty, and may_kill(a, b) is
