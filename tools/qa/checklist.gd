@@ -13,7 +13,7 @@ extends SceneTree
 ## priority / type / pause / Esc / remove), B waypoints (new, Esc, typed name + Enter, map pin, edit, delete with
 ## confirm) and Trade slot 7 (+ Economy slot 6 state). Then once (res "sandbox_<last size>"): Save & Quit to Title,
 ## a Sandbox / Developed town world created by clicks, the town (buildings, colonists, charter), every slot opens or
-## hints "This screen is being built", nothing locked in the picker, instant build. Keys of screens not on this
+## hints MenuRegistry.HINT_BUILDING, nothing locked in the picker, instant build. Keys of screens not on this
 ## build print SKIP with the reason, never FAIL.
 ##
 ## Output: one line per item `CHECK PASS|FAIL|SKIP <res> <item>: expected <x> got <y>`, `CHECKLIST <res>: ...`

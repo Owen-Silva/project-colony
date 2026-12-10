@@ -242,7 +242,16 @@ static func is_private(kind: String) -> bool:
 static func is_home(kind: String) -> bool:
 	return HOME_KINDS.has(kind)
 
-## "12:30" from a day time in ticks (sunrise = 06:00, 10-minute day = 24 h).
+## Minutes past midnight for a day time in ticks, the HUD clock's way: the day part (0 .. NIGHT_START) runs
+## 06:00-20:00, the night 20:00-06:00. Integer math, so the town log and the HUD clock (ui/survival_hud.gd
+## clock_text, which calls this) agree to the minute. Text only: never in a state hash.
+static func clock_mins(day_time: int) -> int:
+	var t := posmod(day_time, Defs.DAY_TICKS)
+	if t < Defs.NIGHT_START:
+		return 360 + 840 * t / Defs.NIGHT_START
+	return (1200 + 600 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)) % 1440
+
+## "12:30" from a day time in ticks, the HUD clock's way (clock_mins).
 static func clock_text(day_time: int) -> String:
-	var mins := (day_time * 1440 / Defs.DAY_TICKS + 360) % 1440
+	var mins := clock_mins(day_time)
 	return "%02d:%02d" % [mins / 60, mins % 60]

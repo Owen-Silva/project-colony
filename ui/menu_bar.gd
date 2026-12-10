@@ -37,7 +37,7 @@ const NAME_SHOW_S := 2.0                 # the hand's name fades after this long
 const HINT_S := 2.5                      # a locked slot's hint bubble stays this long after a press
 const FLASH_S := 1.2                     # an opened menu's name flashes over its slot this long
 const MORE_ITEMS := [["options", "Options"], ["save", "Save"], ["help", "Controls"], ["console", "Console  (T)"],
-	["overview", "Overview  (Tab)"]]
+	["overview", "Overview"]]   # QA 12-10: the colony overview (Tab = slot 4, People with citizens on)
 ## Art px kept free at the bottom of the screen for the bar (bottom margin 4 + bar 26 + gap 4): full screens
 ## that should leave the bar usable fit above it (fit_above).
 const RESERVE_ART := 34

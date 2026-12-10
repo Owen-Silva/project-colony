@@ -56,6 +56,7 @@ const TechDefs = preload("res://sim/tech.gd")
 const R = Defs.Res
 const Charter = preload("res://sim/charter.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const MenuRegistry = preload("res://ui/menu_registry.gd")
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
 
@@ -1435,7 +1436,7 @@ func _tour() -> void:
 		await qa.frames(3)
 		var open: bool = reg.is_open(i)
 		var hint = qa.node("MenuHint")
-		var building: bool = String(reg.hint(i)) == "This screen is being built"   # sandbox: unlocked, no screen yet
+		var building: bool = String(reg.hint(i)) == MenuRegistry.HINT_BUILDING   # sandbox: unlocked, no screen yet
 		if building:
 			qa.say("TOUR", "slot %d (%s): no screen in this build, hint '%s' shown %s" % [i + 1, reg.entry(i).id, reg.hint(i), hint != null])
 		elif unlocked and not open and reg.entry(i).get("id") != "more":
@@ -1451,7 +1452,7 @@ func _tour() -> void:
 				_anomaly("menubar", "key %d again did not close %s" % [i + 1, reg.entry(i).id], "HIGH")
 		await qa.esc_clear()
 	for i in 9:
-		if not reg.is_unlocked(i) or reg.entry(i).id == "command" or String(reg.hint(i)) == "This screen is being built":
+		if not reg.is_unlocked(i) or reg.entry(i).id == "command" or String(reg.hint(i)) == MenuRegistry.HINT_BUILDING:
 			continue
 		var slot := qa.node("Menu%d" % (i + 1)) as Control
 		var under: Control = qa.ui_at(qa.center_of(slot)) if slot != null else null

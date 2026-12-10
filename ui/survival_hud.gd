@@ -8,6 +8,7 @@ signal title_pressed
 signal place_storage_pressed      # the STORAGE FULL banner's button (storage in hand; see _on_place_storage)
 
 const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 
@@ -274,16 +275,10 @@ func _build_game_over() -> void:
 	game_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	game_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
-## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00.
+## "Day 2  14:30": the day part maps to 06:00-20:00, the night to 20:00-06:00. The time is the citizens town log's
+## own (sim/citizens/defs_cit.gd clock_text), so the log and this clock never disagree (QA 12-10).
 static func clock_text(day: int, t: int) -> String:
-	var hours: float
-	if t < Defs.NIGHT_START:
-		hours = 6.0 + 14.0 * t / Defs.NIGHT_START
-	else:
-		hours = 20.0 + 10.0 * (t - Defs.NIGHT_START) / (Defs.DAY_TICKS - Defs.NIGHT_START)
-	var h := int(hours) % 24
-	var mins := int((hours - floorf(hours)) * 60.0)
-	return "Day %d  %02d:%02d" % [day, h, mins]
+	return "Day %d  %s" % [day, DC.clock_text(t)]
 
 ## lane qol-wp: the coordinates line under the clock ("" hides it). Called only when the text changes.
 func set_coords(text: String) -> void:

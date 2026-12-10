@@ -34,14 +34,14 @@ const NAMES := {"build": "Build", "command": "Command mode", "map": "Map", "peop
 ## Hints for the slots that start locked (Owen-facing text).
 const HINT_COMING := "Coming soon"
 const HINT_TRADE := "Meet another civilization to trade"
-const HINT_ARMY := "Unlocks at stage 5: Army"
+const HINT_ARMY := "Arrives with the army update"   # QA 12-10: v0.1.10 has no army; plain locked state, no stage talk
 const HINT_ECONOMY := "Research Civics, build the Town Hall, then sign the town charter there"   # lane charter: the real path
 
 var entries: Array = []              # one Dictionary per slot, ORDER order
 ## Lane sandbox: () -> bool, true in a sandbox world. Then every slot is unlocked: a slot with a screen opens it
 ## whatever its own unlock rule says; a slot whose screen isn't built yet shows HINT_BUILDING, never a padlock.
 var sandbox: Callable = Callable()
-const HINT_BUILDING := "Coming in a later update"   # QA 12-10: reads as planned, not unfinished (Army: "Army: Coming in a later update")
+const HINT_BUILDING := "Arrives in a later update"   # QA 12-10: reads as planned, not unfinished ("Army: Arrives in a later update")
 
 func _init() -> void:
 	for id in ORDER:

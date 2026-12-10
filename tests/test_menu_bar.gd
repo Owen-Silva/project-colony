@@ -108,7 +108,7 @@ func test_registry_fixed_order_and_locks(t) -> void:
 	t.check(not r.close_all(), "close_all with nothing open = false")
 	# Army / trade style lock: unlocked() false keeps the hint.
 	r.register("army", {"open": func(): pass, "unlocked": func(): return false, "hint": MenuRegistry.HINT_ARMY})
-	t.check(r.press(7) == "locked" and r.hint(7) == "Unlocks at stage 5: Army", "army locked: %s" % r.hint(7))
+	t.check(r.press(7) == "locked" and r.hint(7) == MenuRegistry.HINT_ARMY, "army locked: %s" % r.hint(7))
 
 func test_registry_adapter_noop_when_lane_missing(t) -> void:
 	var r = MenuRegistry.new()
@@ -263,7 +263,7 @@ func scene_test_recent_strip_and_wheel(t) -> void:
 func scene_test_locked_menus_show_hint(t) -> void:
 	var m = _new_main(t)
 	m.hud_colony.refresh(m.sim, 0)
-	for pair in [[7, KEY_8, "Unlocks at stage 5: Army"], [6, KEY_7, "Meet another civilization to trade"]]:
+	for pair in [[7, KEY_8, MenuRegistry.HINT_ARMY], [6, KEY_7, "Meet another civilization to trade"]]:
 		var i: int = pair[0]
 		_tap(m, pair[1])
 		t.check(m.menus.open_slot() == -1, "locked slot %d opened something" % (i + 1))
