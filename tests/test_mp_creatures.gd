@@ -253,6 +253,9 @@ func _night_run(t, seed: int, save_at: int):
 		return null
 	var s = r[0]
 	var p = r[1]
+	# Army Decision 2: the Sim attaches its raids to creatures, so a new colony is creature-shielded for its first 2
+	# days. This night run tests creatures alone (no raid shields), as before the army wiring.
+	s.creatures.raids = null
 	s.day_time = Defs.NIGHT_START - 600
 	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
 	var seen := {}
@@ -330,6 +333,7 @@ func test_determinism_and_save_load(t) -> void:
 	var err = SaveSystem.from_json(String(a[1].save), copy)
 	t.check(String(err) == "", "load failed: %s" % [err])
 	t.check(copy.state_hash() == int(a[1].hash_at_save), "hash differs right after the load")
+	copy.creatures.raids = null   # as in _night_run (the load re-attaches the Sim's raids)
 	for i in range(half, n):
 		if i == 2 * n / 3:
 			copy.set_present(1, true)
@@ -359,6 +363,7 @@ func _shield_run(t, seed: int, mode: int):
 	if r.is_empty():
 		return null
 	var s = r[0]
+	s.creatures.raids = null   # mode 0 = no raids object (the Sim attaches its own since army Decision 2)
 	if mode > 0:
 		var rd = Raids.new()
 		rd.setup(seed, s.difficulty)
