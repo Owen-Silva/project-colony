@@ -802,6 +802,8 @@ func _notification(what: int) -> void:
 		_right_held = false
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and playing and not bench_on and sim != null and not my_defeated():
 		autosave()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_leave_on_close()   # lane sm2-lock
 
 func _unhandled_input(e: InputEvent) -> void:
 	if title.visible:
@@ -2377,6 +2379,38 @@ func _server_watch_on() -> void:
 ## The server being joined still runs: our own child (OS.is_process_running knows only children), else ask the OS.
 func _srv_running() -> bool:
 	return OS.is_process_running(_srv_pid) if _srv_pid == _srv_own else WorldLock.alive(_srv_pid)
+
+## Lane sm2-lock: the window closes. Let the world go; as the admin of the server this game started, stop that server
+## (it saves, refuses everyone with "The server was stopped." and exits 0) and quit once the stop went out.
+func _leave_on_close() -> void:
+	_unlock_world()
+	if _stop_own_server() and is_inside_tree():
+		get_tree().set_auto_accept_quit(false)   # (the close notification reaches nodes before the tree's own quit)
+		_quit_after_stop()
+
+## Ask the server this game started to stop, if this game plays there as its admin now. True = asked (and flushed).
+## Never a server it only joined (found by its lock, or a friend's).
+func _stop_own_server() -> bool:
+	if net == null or String(net.role) != "client" or _srv_own == 0 or _srv_in == 0 or net.get_instance_id() != _srv_in:
+		return false
+	if not net.has_method("stop_server") or not bool(net.is_admin()) or String(net.stop_server()) != "":
+		return false
+	var ws = net.get("_ws")
+	if ws != null:
+		ws.poll()   # send the ask now
+	print("Project Colony: asked the server this game started (process %d) to stop" % _srv_own)
+	return true
+
+const STOP_QUIT_MS := 1000
+
+## At least 2 frames (the session polls the ask out), then until the server closes us, at most STOP_QUIT_MS.
+func _quit_after_stop() -> void:
+	var until := Time.get_ticks_msec() + STOP_QUIT_MS
+	var frames := 0
+	while frames < 2 or (net != null and Time.get_ticks_msec() < until):
+		await get_tree().process_frame
+		frames += 1
+	get_tree().quit()
 
 ## One try at joining the server (no invite code: this install's key is known there).
 func _server_join() -> void:

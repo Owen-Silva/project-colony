@@ -1092,7 +1092,7 @@ func _poll_client() -> void:
 		if _ws.get_close_code() == 4001 and r != "":   # _refuse: the close frame can overtake the "refuse" message
 			_end(r)
 		else:
-			_end("The host closed the world." if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
+			_end(("The server closed." if _srv else "The host closed the world.") if ls.sim != null else ("Could not reach the host (%s)." % (r if r != "" else "code %d" % _ws.get_close_code())))
 
 func _snap_chunk(pkt: PackedByteArray) -> void:
 	if _snap.is_empty():
