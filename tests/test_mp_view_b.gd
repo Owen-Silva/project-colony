@@ -6,6 +6,7 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const MapView = preload("res://game/map_view.gd")
+const Explore = preload("res://sim/explore.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
 const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const SEED := 4242
@@ -63,11 +64,11 @@ static func _duo(t):
 
 ## Test poke: tile (tx, ty) explored and live in explore `ex`.
 static func _see(ex, tx: int, ty: int) -> void:
-	var cx := posmod(tx, Defs.WORLD_W) / ex.CELL
-	var cy := ty / ex.CELL
-	var ck: int = ex.chunk_of_cell(cx, cy)
-	ex.masks[ck] = ex._mask(ex.masks.get(ck, 0)) | ex.cell_bit(cx, cy)
-	ex.counts[ex.cell_key(cx, cy)] = 1
+	var cx := posmod(tx, Defs.WORLD_W) / Explore.CELL
+	var cy := ty / Explore.CELL
+	var ck := Explore.chunk_of_cell(cx, cy)
+	ex.masks[ck] = Explore._mask(ex.masks.get(ck, 0)) | Explore.cell_bit(cx, cy)
+	ex.counts[Explore.cell_key(cx, cy)] = 1
 
 func test_mp_view_b_solo_reads_compat_fields(t) -> void:
 	var s = _solo()
