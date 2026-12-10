@@ -60,10 +60,9 @@ const CREW_PAY_DAYS := 3                # citizens: raise only while the public 
 ## Lane cit-progress-2 (diag run 3: s7 pay 13 x 8 crew = 104 meals a day against ~33 a day of public farm + forager
 ## output; the public food ran 279 -> 8 in 45 min, the crew could no longer be paid and left, and with no public food
 ## nobody rejoins at any pay: choices.gd _crew_pay_can caps the pay at public food / crew). What a player does when the
-## sunrise pay drains the stock: cut the pay back toward the default, then cut places, before it runs out.
+## sunrise pay drains the stock: cut places (keep the pay) before it runs out.
 const CREW_LOW_DAYS := 2                # citizens: public food under this many days of the crew's pay -> cut back
 const CREW_CUT_WAIT := 3600             # citizens: at most one cut every 2 game minutes (a fifth of a day: see it bite)
-const CREW_PAY_FLOOR := 5               # citizens: never below the default pay (defs_cit.gd CREW_PAY_DEFAULT)
 const CREW_SLOTS_FLOOR := 3             # citizens: never below the starting crew (host_colony.gd START_CREW)
 
 func _quick_only() -> bool:
@@ -124,7 +123,7 @@ class S3Player extends TB.Player:
 	var crew_raises := 0
 	var pay_raises := 0          # citizens: crew pay raises (places sat empty: the screen's hint says raise the pay)
 	var crew_open_at := -1       # citizens: tick the crew was first seen short of its places (-1 = full)
-	var pay_cuts := 0            # citizens: pay cut back / places cut while the public food ran low (lane cit-progress-2)
+	var crew_cuts := 0           # citizens: places cut while the public food ran low (lane cit-progress-2)
 	var cut_at := -CREW_CUT_WAIT
 
 	func _init(sd: int, diff: int) -> void:
@@ -272,21 +271,15 @@ class S3Player extends TB.Player:
 		var pay := int(cr.pay)
 		var bill: int = maxi(1, int(cr.hired)) * pay       # meals a day the sunrise pay takes from the public food
 		if _pub_food() < bill * CREW_LOW_DAYS:
-			# Lane cit-progress-2: the pay drains the public food faster than the public farms refill it. Cut the pay back
-			# toward the default first, then a place; never raise anything while it is low.
-			if s.tick - cut_at < CREW_CUT_WAIT:
+			# Lane cit-progress-2: the pay drains the public food faster than the public farms refill it: cut places (down
+			# to one under the people hired, floor 3) and keep the pay. Cutting the pay emptied the crew outright in
+			# run 48506116721 (s7 13 -> 7: 6 crew -> 0; s11 11 -> 7: 4 -> 0, never back): the families' own work pays more.
+			if s.tick - cut_at < CREW_CUT_WAIT or slots <= CREW_SLOTS_FLOOR:
 				return
-			if pay > CREW_PAY_FLOOR:
-				cut_at = s.tick
-				crew_at = s.tick
-				crew_open_at = -1
-				pay_cuts += 1
-				s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": slots, "pay": maxi(CREW_PAY_FLOOR, pay - CREW_PAY_STEP)})
-			elif slots > CREW_SLOTS_FLOOR and _pub_food() < bill:
-				cut_at = s.tick
-				crew_at = s.tick
-				pay_cuts += 1
-				s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": slots - 1, "pay": pay})
+			cut_at = s.tick
+			crew_at = s.tick
+			crew_cuts += 1
+			s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": maxi(CREW_SLOTS_FLOOR, mini(slots, int(cr.hired)) - 1), "pay": pay})
 			return
 		if int(cr.hired) < slots:
 			# Places sit empty: families judged the pay below what they make themselves (the gov screen's hint: "raise

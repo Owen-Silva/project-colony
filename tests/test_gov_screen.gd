@@ -258,6 +258,10 @@ func _public_building(m, kind: String) -> int:
 func scene_test_crew_roster_and_move(t) -> void:
 	var DC = load("res://sim/citizens/defs_cit.gd")
 	var m = _new_main(t, true)
+	# Lane cit-progress-2: written for a world that opens with no crew places. With START_CREW the families fill 3
+	# places in the first steps and their queued reviews later pull a hand-made crew member off the crew (run
+	# 48506116721: crew[1] gone from roster_go, SCRIPT ERROR at the Go check). Close the places before the first tick.
+	m.sim.colony.cit.gov.crew_slots = 0
 	_steps(m, 3)
 	m.cit_ui.sync()
 	var s = m.sim

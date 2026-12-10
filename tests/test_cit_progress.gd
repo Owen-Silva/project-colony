@@ -94,10 +94,10 @@ static func _state(p) -> String:
 		if not p.ids.has(i):
 			next = String(S3.TB.PLAN[i][0])
 			break
-	return ("pop=%d crew=%d/%d pay=%d raises=%d pay_raises=%d pay_cuts=%d stores=%d pub_workers=%d/%d idle=%d food_pub=%d logs_pub=%d "
+	return ("pop=%d crew=%d/%d pay=%d raises=%d pay_raises=%d crew_cuts=%d stores=%d pub_workers=%d/%d idle=%d food_pub=%d logs_pub=%d "
 		+ "stone_pub=%d planks_pub=%d stock=%d/%d room_logs=%d fam_sites=%d next=%s techs=%s cur=%s pub=%s sites=%s why=%s") % [
 		c.population(), int(cr.get("hired", 0)), int(cr.get("slots", 0)), int(cr.get("pay", 0)), int(p.crew_raises),
-		int(p.pay_raises), int(p.pay_cuts), int(p.stores), pw, pcap,
+		int(p.pay_raises), int(p.crew_cuts), int(p.stores), pw, pcap,
 		c.idle_count(), int(c.cit.held(0, R.FOOD)), int(c.cit.held(0, R.LOGS)), int(c.cit.held(0, R.STONE)),
 		int(c.cit.held(0, R.PLANKS)), c.stock_total(), c.capacity(), c.room_for(R.LOGS), fam_sites, next,
 		str(c.tech.done.keys()), String(c.tech.current), ",".join(pub_done), ";".join(sites), _crew_why(c)]
