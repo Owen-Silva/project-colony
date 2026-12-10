@@ -2180,7 +2180,7 @@ static func _tg_lake(seed: int) -> Image:
 			var v := Px.noise(x, y, seed, 16.0, 64) * 0.7 + Px.noise(x, y, seed + 77, 8.0, 64) * 0.3
 			var c: Color = w[1]
 			if Px.bayer(x, y) < 0.5:
-				c = w[0] if v < 0.28 else (w[2] if v > 0.86 else w[1])
+				c = w[0] if v < 0.22 else (w[2] if v > 0.86 else w[1])
 			im.set_pixel(x, y, c)
 	Terrain._scatter(im, seed + 3, 8, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 3 + h % 4
@@ -2567,7 +2567,7 @@ static func _taiga_panel() -> Dictionary:
 		if wet < 4:
 			over.append([tb + "snow", ox, oy, 0.7 if wet == 0 else 0.3])
 	return {"id": "taiga", "title": "Taiga", "tag": "start planet", "grounds": g, "water": "~",
-		"shallow": LAKE[3], "foam": TAIGA_ICE[3], "mountain": "^", "cliff_top": SNOW[4], "map": Hub.rows(m),
+		"shallow": LAKE[3], "foam": LAKE[5], "mountain": "^", "cliff_top": SNOW[4], "map": Hub.rows(m),
 		"objects": o, "over": over}
 
 static func _taiga_ramps() -> Dictionary:
@@ -4577,7 +4577,7 @@ static func _steppe_ramps() -> Dictionary:
 		"water": [
 			{"name": "slate", "STEPPE_RIVER": STEPPE_RIVER},
 			{"name": "meltwater teal", "STEPPE_RIVER": _hex("1e3e46 285e64 3c8482 66aea4 a6dccc")},
-			{"name": "silty loess", "STEPPE_RIVER": _hex("1e2420 383f34 5a5c42 8f8a5e cfcaa8")},
+			{"name": "silty loess", "STEPPE_RIVER": _hex("1c2421 343e37 515b48 878b66 cfcdae")},
 			{"name": "deep cobalt", "STEPPE_RIVER": _hex("182a54 1f437c 2c64a2 4e8ec2 94c4e0")},
 		],
 	}
