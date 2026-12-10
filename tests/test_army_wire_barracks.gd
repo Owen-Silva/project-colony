@@ -89,22 +89,31 @@ func test_wbar_recruit_and_discharge(t) -> void:
 	var ev0: int = s.events.size()
 	_apply_now(s, [Commands.recruit(0, bid + 99999, "militia", 1)])
 	t.check(s.events.size() > ev0 and c.mil == null and c.agents.size() == ag0, "a bad barracks id is refused with an event, nothing changes")
-	_apply_now(s, [Commands.recruit(0, bid, "militia", 2)])
-	t.check(c.mil != null and c.mil.count() == 2, "B2: recruit command drafts 2 soldiers")
-	t.check(c.agents.size() == ag0 - 2 and c.population() == pop0, "soldiers leave the labour pool, pop still counts them")
+	var room: int = mini(2, CA.labour(c) - B.work_floor(pop0))
+	t.check(room >= 1, "room above the work floor (labour %d)" % CA.labour(c))
+	if room < 1:
+		return
+	ev0 = s.events.size()
+	_apply_now(s, [Commands.recruit(0, bid, "militia", CA.labour(c) - B.work_floor(pop0) + 1)])
+	t.check(s.events.size() > ev0 and c.mil == null and c.agents.size() == ag0, "past the work floor: refused with an event, nothing changes")
+	_apply_now(s, [Commands.recruit(0, bid, "militia", room)])
+	t.check(c.mil != null and c.mil.count() == room, "B2: recruit command drafts %d soldier(s)" % room)
+	t.check(c.agents.size() == ag0 - room and c.population() == pop0, "soldiers leave the labour pool, pop still counts them")
 	var ids: PackedInt32Array = CA.soldiers(c)
-	var fac_ok := ids.size() == 2
+	if ids.size() != room:
+		return
+	var fac_ok := true
 	for u in ids:
 		fac_ok = fac_ok and s.army.is_live(u) and s.army.faction[u] == AD.player_faction(0)
 	t.check(fac_ok, "B6: each soldier is a live player-0 army row")
 	t.check(s.state_hash() != h0, "the hash covers the soldiers")
 	t.check(SaveSystem.to_json(s, 1).find("\"mil\"") >= 0, "the save carries \"mil\"")
 	var copy = _roundtrip(t, s, "recruited")
-	t.check(copy.colony.mil != null and copy.colony.mil.count() == 2, "soldiers survive a round trip")
+	t.check(copy.colony.mil != null and copy.colony.mil.count() == room, "soldiers survive a round trip")
 	_apply_now(s, [Commands.discharge(0, Array(ids))])
 	t.check(c.mil == null, "B2: discharge of every soldier drops colony.mil")
 	t.check(c.agents.size() == ag0 and c.population() == pop0, "discharged colonists are back in the labour pool")
-	t.check(not s.army.is_live(ids[0]) and not s.army.is_live(ids[1]), "their army rows are gone")
+	t.check(not s.army.is_live(ids[0]) and not s.army.is_live(ids[ids.size() - 1]), "their army rows are gone")
 	ev0 = s.events.size()
 	_apply_now(s, [Commands.discharge(0, [ids[0]])])
 	t.check(s.events.size() > ev0, "discharging a non-soldier is refused with an event")
@@ -127,7 +136,7 @@ func test_wbar_graduation_ticks_in_sim(t) -> void:
 	var due: int = s.tick + 3
 	c.mil.sol[u][CA.R_GRAD] = due
 	c.mil._refresh_grad()
-	while s.tick < due:
+	while s.tick <= due:   # (the Sim ticks the army, then the clock: CA.tick sees `due` on the step that leaves it)
 		s.step()
 	t.check(c.mil.next_grad == -1 and s.army.is_live(u) and s.army.rank[u] >= 1, "B3: the Sim graduates the soldier on its tick")
 
