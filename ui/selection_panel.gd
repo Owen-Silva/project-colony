@@ -8,6 +8,7 @@ signal stop_pressed
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const T = Defs.Terrain
 ## Activities in display order (activity() returns one of these).
 const ORDER := ["Chopping", "Mining", "Picking berries", "Harvesting", "Carrying", "Hauling", "Building",
@@ -89,12 +90,13 @@ func refresh(sim, ids: Array, show: bool, now: float, command := false) -> void:
 	_next = now + REFRESH_S
 	var counts := {}
 	var ordered := 0
-	for a in sim.colony.agents:
+	var ords = Contract.orders(sim)
+	for a in Contract.colony(sim).agents:
 		if not ids.has(int(a.id)):
 			continue
 		var act := activity(sim, a)
 		counts[act] = int(counts.get(act, 0)) + 1
-		if sim.orders.has(int(a.id)):
+		if ords.has(int(a.id)):
 			ordered += 1
 	var text := ""
 	for act in ORDER:
@@ -119,7 +121,7 @@ static func line(act: String, n: int) -> String:
 static func activity(sim, a: Dictionary) -> String:
 	if a.down:
 		return "Hurt"
-	var o: Dictionary = sim.orders.get_order(int(a.id))
+	var o: Dictionary = Contract.orders(sim).get_order(int(a.id))
 	var t: Dictionary = a.task
 	match String(t.get("k", "")):
 		"gather":

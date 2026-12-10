@@ -306,15 +306,17 @@ func refresh(sim) -> void:
 		return
 	if _tech_count(sim) != _tech_n:     # research finished while open (an int compare per refresh)
 		_apply_locks(sim)
+	var c = Contract.colony(sim)          # MY colony, read once per refresh
 	for r in Defs.RES_COUNT:
-		_show_amount(_stock_labels[r], r, int(sim.colony.stock[r]), true)
-	_cap_label.text = "%s / %s" % [short_num(int(sim.colony.stock_total())), short_num(int(sim.colony.capacity()))]
+		_show_amount(_stock_labels[r], r, int(c.stock[r]), true)
+	_cap_label.text = "%s / %s" % [short_num(int(c.stock_total())), short_num(int(c.capacity()))]
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
 	if has:
 		_pack_head.text = "Pack  %d/%d" % [Contract.pack_total(sim), Contract.pack_limit(sim)]
+		var pk := Contract.pack(sim)      # MY pack, read once (Contract.pack_amount reads pid 0)
 		for r in Defs.RES_COUNT:
-			_show_amount(_pack_labels[r], r, Contract.pack_amount(sim, r))
+			_show_amount(_pack_labels[r], r, int(pk.get(Defs.RES_IDS[r], 0)))
 
 ## Hold `id` (a click or Enter on its tile, or on a recent slot). Locked items can't be picked.
 func pick(id: String) -> void:
@@ -378,9 +380,12 @@ func is_locked(id: String) -> bool:
 	return _locked.has(id)
 
 static func _tech_count(sim) -> int:
-	if sim == null or sim.colony == null or not ("tech" in sim.colony) or sim.colony.tech == null:
+	if sim == null or sim.colony == null:
 		return 0
-	return int(sim.colony.tech.done.size())
+	var c = Contract.colony(sim)
+	if c == null or not ("tech" in c) or c.tech == null:
+		return 0
+	return int(c.tech.done.size())
 
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.

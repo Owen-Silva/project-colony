@@ -282,7 +282,7 @@ func cit_tip(id: String) -> String:
 static func can_afford(sim, cost) -> bool:
 	if sim == null or not ("colony" in sim) or sim.colony == null:
 		return true
-	var st = sim.colony.stock
+	var st = Contract.colony(sim).stock
 	if cost is Dictionary:
 		for key in cost:
 			var r := Defs.res_index(key)

@@ -10,6 +10,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Power = preload("res://sim/power.gd")
+const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony (pid 0 in single player)
 const P = preload("res://game/art/palette.gd")
 
 const OK_COL := Color("#6fd27c")       # enough power (palette STAMINA, a touch brighter for the dark map)
@@ -29,7 +30,7 @@ static func net_color(net: Dictionary) -> Color:
 
 ## Finished consumers that don't run at full power: Array of [building, "no power" | "low power"].
 static func flags(sim) -> Array:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var out: Array = []
 	for b in c.buildings:
 		if not b.done or not Power.is_consumer(b):
@@ -49,7 +50,7 @@ static func flags(sim) -> Array:
 
 ## One-line summary for the map's legend chip.
 static func summary(sim) -> String:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var sup := 0
 	var dem := 0
 	for n in c.power.networks:
@@ -66,7 +67,7 @@ static func centre(v, b: Dictionary) -> Vector2:
 	return v.tile_pos_to_screen(b.x + b.w * 0.5, b.y + b.h * 0.5)
 
 static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, font_size: int = 16) -> void:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	var ppt: float = v.ppt
 	o.draw_rect(Rect2(Vector2.ZERO, view_size), DIM)
 	var colour := {}                      # network id -> Color
