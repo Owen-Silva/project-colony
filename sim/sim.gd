@@ -12,6 +12,7 @@ const Hazards = preload("res://sim/hazards.gd")
 const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army core
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
+const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
 const Walls = preload("res://sim/army/walls.gd")           # army wave 1 (walls.gd hooks): colony.walls layers
 const AD = preload("res://sim/army/army_defs.gd")         # army wave 1: faction ids (relations.gd H3 tables)
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
@@ -106,6 +107,7 @@ var creatures                             # sim/creatures.gd
 var army                                  # stage 5: sim/army/army.gd (unit rows, squads); empty = ~0 cost
 var raids                                 # army wave 1: sim/army/raids.gd; no camps or raids = unsaved, unhashed
 var relations                             # army wave 1: sim/army/relations.gd; unhashed until relations.hashed()
+var defences                              # army wave 1: sim/army/defences.gd; none placed = unsaved, unhashed, never ticked
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
@@ -257,6 +259,7 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 	colony.event_to = event_to
 	colony.fx = fx
 	colony.creatures = creatures
+	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
 	colony.orders = orders
 	colony.civs = civs
 	var cit_h = CitHost.new().pre(self) if c0 != null and c0.cit_host != null else null
@@ -372,6 +375,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	colony.event_to = event_to   # MP-CORE (colony.pid stays 0)
 	colony.fx = fx
 	colony.creatures = creatures
+	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
 	orders = Orders.new()        # lane orders
 	colony.orders = orders
 	var cit_h = CitHost.new().pre(self) if citizens_new_worlds else null   # citizens (lane cit1)
@@ -414,6 +418,14 @@ func _reset_survival() -> void:
 	raids.site_ok = _raid_site_ok(world)
 	relations = Relations.new()   # relations.gd H1: PvP on by default (the lobby's setting arrives as a host "pvp" command)
 	relations.setup(difficulty, true)
+	defences = Defences.new()   # defences.gd H1 (fresh; no turret / trap / garrison = not saved, hashed or ticked)
+	defences.set_army(army)
+	defences.pvp_hit_fn = relations.pvp_hit
+	defences.building_damage_fn = relations.building_damage
+	army.defences = defences   # defences.gd H7 (trap slows, read only while defences.has_slows())
+	for p in players:   # (new_game, add_player and a load set the ref on the colonies they build)
+		if p.colony != null:
+			p.colony.defences = defences
 	_rel_key = -1   # (the fresh army has the default tables; the first sync also sets every walls.shield_mask)
 	_walls_on = false
 	events.clear()
@@ -707,6 +719,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			_wall_run(cmd)
 		"wall_remove":
 			_wall_unrun(cmd)
+		"gate_lock":   # defences.gd H4 via colony.gate_lock (it also moves the gate in / out of world.blocked)
+			if not colony.gate_lock(int(cmd.get("x", 0)), int(cmd.get("y", 0)), bool(cmd.get("on", true))):
+				event("Can't lock that: no gate of yours there.", _acting)
 		"waypoint":
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
@@ -813,6 +828,8 @@ func _step_multi() -> void:
 	if relations != null and (relations.active() or _rel_key > 0):
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	army.tick(self)     # stage 5: returns at once with no unit rows
+	if not defences.is_empty():
+		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -921,6 +938,8 @@ func step() -> void:
 	if army.live != 0:
 		_flush_hero()
 	army.tick(self)     # stage 5: returns at once with no unit rows
+	if not defences.is_empty():
+		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -1908,6 +1927,9 @@ func to_dict() -> Dictionary:
 	var rd: Dictionary = raids.to_dict() if raids != null else {}
 	if not rd.is_empty():
 		d["raids"] = rd   # raids.gd H8 (optional key: absent = fresh)
+	var dd: Dictionary = defences.to_dict() if defences != null else {}
+	if not dd.is_empty():
+		d["defences"] = dd   # defences.gd H11 (optional key: absent = none placed)
 	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
 	if not ld.is_empty():
 		d["relations"] = ld   # relations.gd H13 (optional key: absent = rebuilt from the players' joined ticks)
@@ -1977,6 +1999,7 @@ func from_dict(d: Dictionary) -> void:
 	colony.event_to = event_to   # MP-CORE (colony.pid stays 0)
 	colony.fx = fx
 	colony.creatures = creatures
+	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
 	if typeof(d.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(d["colony"])
 	else:
@@ -2014,6 +2037,8 @@ func from_dict(d: Dictionary) -> void:
 		army.from_dict(d["army"])
 	if typeof(d.get("raids")) == TYPE_DICTIONARY:   # raids.gd H8 (optional: absent = fresh from _reset_survival)
 		raids.from_dict(d["raids"])
+	if typeof(d.get("defences")) == TYPE_DICTIONARY:   # defences.gd H11 (optional: absent = none placed)
+		defences.load_dict(d["defences"])
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
@@ -2071,6 +2096,7 @@ func _rel_sync() -> void:
 	_rel_key = k
 	if k == 0:
 		army.set_hostility(PackedByteArray(), PackedInt32Array())
+		defences.set_hostility(PackedByteArray())   # defences.gd H2: back to HOS0 (no PvP fire)
 	else:
 		var n := AD.FACTION_MAX
 		var hos := PackedByteArray()
@@ -2084,6 +2110,7 @@ func _rel_sync() -> void:
 				if b != a and relations.may_target(a, b, tick):
 					hosm[a] |= 1 << b
 		army.set_hostility(hos, hosm)
+		defences.set_hostility(hos)   # defences.gd H2: the turrets read the army's table (re-injected every rebuild)
 	var m: int = relations.shield_mask(tick)
 	for p in players:
 		if p.colony != null and p.colony.walls != null:
@@ -2103,7 +2130,16 @@ func _war_state() -> Array:
 	for p in players:
 		if p.colony != null and _walls_used(p.colony.walls):
 			a.append([p.pid, p.colony.walls.canonical()])
+	if defences != null and not defences.is_empty():
+		a.append(defences.canonical())   # defences.gd H12 (only with a turret, trap or garrison)
 	return a
+
+## defences.gd H3: after army.tick (army.sim still bound, so a turret kill takes the army's normal death path), only
+## while a turret, trap or garrison exists. Garrisons have no command yet, so `evicted` is only cleared here.
+func _defences_tick() -> void:
+	defences.tick(tick)
+	if not defences.evicted.is_empty():
+		defences.evicted.clear()
 
 ## The army sees the walls once any colony has a piece: that colony's own layer with one player, a WallsView over
 ## every layer with more (the same answers); no piece anywhere = null (the army's unwalled paths, exactly as before).
@@ -2120,6 +2156,8 @@ func _walls_view() -> void:
 		army.set_walls(players[0].colony.walls)
 	else:
 		army.set_walls(WallsView.new(players))
+	if defences != null:
+		defences.set_walls(army.los.walls)   # defences.gd H1: the same view the army reads (null = no piece anywhere)
 
 ## After a load: every colony's non-gate pieces back into world.blocked (the colony loads rebuilt it from buildings).
 func _walls_attach() -> void:
@@ -2179,6 +2217,7 @@ func _wall_run(cmd: Dictionary) -> void:
 	var y := int(cmd.get("y", 0))
 	var why := ""
 	var placed := 0
+	var turrets: Array = []
 	for t in Industry.road_run(x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y))):
 		var tx: int = t.x
 		var ty: int = t.y
@@ -2196,10 +2235,14 @@ func _wall_run(cmd: Dictionary) -> void:
 		placed += 1
 		if k != Walls.GATE:
 			c.wall_block(tx, ty, true)
+		if k == Walls.TURRET:
+			turrets.append(Vector2i(tx, ty))   # defences.gd H4: the gun registers once the walls view sees the piece
 	if why != "":
 		event("Can't build wall: %s." % why, pid)
 	if placed > 0:
 		_walls_view()
+	for tt: Vector2i in turrets:
+		defences.add_turret(tt.x, tt.y, pid, tick, true)   # defences.gd H4 (paid with the piece; starts full)
 
 ## "wall_remove" (PLAYER): the acting colony's own pieces along the run come down, refunded (walls.gd remove_by).
 func _wall_unrun(cmd: Dictionary) -> void:
@@ -2217,6 +2260,7 @@ func _wall_unrun(cmd: Dictionary) -> void:
 				if why == "" and p.colony != null and p.colony != c and p.colony.walls.piece_at(tx, ty) >= 0:
 					why = "not your wall"
 			continue
+		var was_turret: bool = c.walls.kind_at(tx, ty) == Walls.TURRET
 		var e: String = c.walls.remove_by(c.stock, tx, ty, pid)
 		if e != "":
 			if why == "":
@@ -2224,6 +2268,8 @@ func _wall_unrun(cmd: Dictionary) -> void:
 			continue
 		removed += 1
 		c.wall_block(tx, ty, false)
+		if was_turret:
+			defences.remove_turret(tx, ty)   # defences.gd H4: the gun goes with its piece
 	if why != "":
 		event("Can't remove wall: %s." % why, pid)
 	if removed > 0:
@@ -2244,6 +2290,9 @@ class WallsView:
 	func piece_at(tx: int, ty: int) -> int:
 		var w = _at(tx, ty)
 		return -1 if w == null else w.piece_at(tx, ty)
+	func passable(tx: int, ty: int, fac: int, hos: PackedByteArray = PackedByteArray()) -> bool:   # defences.gd gates
+		var w = _at(tx, ty)
+		return w == null or w.passable(tx, ty, fac, hos)
 	func blocks_move(tx: int, ty: int, fac: int) -> bool:
 		var w = _at(tx, ty)
 		return w != null and w.blocks_move(tx, ty, fac)
@@ -2333,6 +2382,7 @@ func _load_player(e: Dictionary) -> void:
 	colony.event_to = event_to
 	colony.fx = fx
 	colony.creatures = creatures
+	colony.defences = defences   # army wave 1 (defences H9 restock jobs; runtime ref, not saved)
 	if typeof(e.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(e["colony"], true)   # keep the other colonies' footprints
 	else:

@@ -24,6 +24,7 @@ var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pa
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
+var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -1254,6 +1255,8 @@ func _unstick(u: int, v: int) -> void:
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
+	if defences != null and defences.has_slows():   # defences.gd H7: a sprung spike trap slows (one check when none)
+		budget = budget * defences.speed_pct(u, now) / 100
 	if budget <= 0:
 		return false
 	var moved := 0
