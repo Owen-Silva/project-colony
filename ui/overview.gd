@@ -27,10 +27,15 @@ const WARN := Color(1.0, 0.55, 0.45)
 const FIT_MARGIN := 4             # art px kept clear above and below the panel (and above the menu bar)
 const MIN_BODY := 80              # art px of cards the body scroll keeps on a very short screen
 const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls inside its card)
+## polish-1210b: the footer says what the keys do. Tab = menu slot 4 and Esc both close the overview in either mode, but
+## with citizens on slot 4 is the People screen (ui/cit_ui.gd), so Tab from the game opens People, not this overview.
+const FOOTER_OFF := "Tab or Esc to close"
+const FOOTER_CIT := "Tab or Esc to close. Tab again opens People."
 
 var root: Control
 var panel: PanelContainer
 var clock_label: Label
+var footer: Label                  # polish-1210b: FOOTER_OFF / FOOTER_CIT (set in _apply_cit, on change only)
 var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel); hidden in single player
 var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
@@ -154,7 +159,9 @@ func _init() -> void:
 	_bld_grid.add_theme_constant_override("h_separation", 14)
 	_bld_grid.add_theme_constant_override("v_separation", 5)
 	bld_scroll.add_child(_bld_grid)
-	_label(col, "Tab or Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
+	footer = _label(col, FOOTER_OFF, 14)
+	footer.name = "Footer"
+	footer.modulate = Color(1, 1, 1, 0.7)
 	root.visible = false
 
 func _ready() -> void:
@@ -258,6 +265,7 @@ func _apply_cit(c) -> void:   # c = MY colony (Contract.colony; UiApi.on reads p
 	if on == _cit_on:
 		return
 	_cit_on = on
+	footer.text = FOOTER_CIT if on else FOOTER_OFF
 	if on and cit_key == null:
 		_make_cit_marks()
 	if cit_key != null:

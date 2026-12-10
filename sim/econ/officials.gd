@@ -232,13 +232,19 @@ func _salary_for(skill: int) -> int:
 		w = DE.WAGE_LAB_START * int(DE.CLS_WAGE_MULT_BP[DE.Cls.PRO]) / DE.BP
 	return F.mulbp(w, DE.BP + skill * SAL_SKILL_BP)
 
+## polish-1210b: a role that is not in the game yet, in a player's words (never "stage N"): the army roles (stage 5)
+## as the 8 Army slot says it (ui MenuRegistry.HINT_ARMY), anything later as "a later update". One wording for the
+## hire refusal below and the Officials page (ui/econ/page_officials.gd). Text only: no state, no RNG.
+static func later_words(role: int) -> String:
+	return "Arrives with the army update" if int(DE.ROLES[role].get("stage", 4)) == 5 else "Arrives in a later update"
+
 ## "" when the role can be filled now, else why not.
 func _hire_block(role: int) -> String:
 	if role < 0 or role >= DE.ROLE_COUNT:
 		return "Unknown office."
 	var ro: Dictionary = DE.ROLES[role]
 	if int(ro.stage) > 4:
-		return "The %s arrives in stage %d." % [String(ro.name).to_lower(), int(ro.stage)]
+		return "The %s %s." % [String(ro.name).to_lower(), later_words(role).to_lower()]   # polish-1210b: no stage talk
 	if ro.cmds.is_empty() and role != R_AC and role != R_STAT:
 		return "The %s has nothing to run yet." % String(ro.name).to_lower()
 	return ""

@@ -376,6 +376,9 @@ func refresh(sim) -> void:
 	detail.text = describe(tech, show, _cit_on) if show != "" else "Hover a card to read it. Research huts turn planks and cloth into points."
 	stop_btn.disabled = cur == ""
 	clear_btn.disabled = tech.queue.is_empty()
+	var all_done: bool = done_n == cards.size()   # polish-1210b: nothing left to research or queue: no Stop / Clear
+	stop_btn.visible = not all_done or cur != ""
+	clear_btn.visible = not all_done or not tech.queue.is_empty()
 	if restyled:                         # wires + the brass ring only change with a card's state
 		wires.queue_redraw()
 	_fit()                               # a longer hover text can make the panel taller
