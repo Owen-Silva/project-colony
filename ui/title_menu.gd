@@ -312,7 +312,7 @@ func _dodge_continue() -> void:
 	b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
 	if design == null or not (design is Control):
 		return
-	var others: Array = design.find_children("*", "Button", true, false)
+	var others: Array = _continue_obstacles()
 	for _pass in others.size():
 		var r := Rect2(b.global_position, b.size)
 		var hit := false
@@ -330,13 +330,24 @@ func _dodge_continue() -> void:
 		if not hit:
 			return
 
-## The Continue button's rect does not overlap any visible design button (tests + QA read this).
+## What Continue must not cover: every design button, plus a design's bottom bar strip (from_orbit draws its
+## button bar on a Control named "Bar"; a short strip, never a full-screen layer).
+func _continue_obstacles() -> Array:
+	var out: Array = design.find_children("*", "Button", true, false)
+	var dh := (design as Control).size.y
+	for o in design.find_children("*Bar*", "Control", true, false):
+		var c := o as Control
+		if c != null and c.size.y > 0.0 and c.size.y < dh * 0.4:
+			out.append(c)
+	return out
+
+## The Continue button's rect does not overlap any visible design button or bar strip (tests + QA read this).
 func continue_clear_of_design() -> bool:
 	var b := _continue_btn_home
-	if b == null or not b.visible or design == null:
+	if b == null or not b.visible or design == null or not (design is Control):
 		return true
 	var r := Rect2(b.global_position, b.size)
-	for o in design.find_children("*", "Button", true, false):
+	for o in _continue_obstacles():
 		var c := o as Control
 		if c != null and c.is_visible_in_tree() and r.intersects(c.get_global_rect()):
 			return false
