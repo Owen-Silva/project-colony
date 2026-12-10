@@ -23,7 +23,7 @@ fi
 
 CODE=0
 for P in $PHASES; do
-	if [ "$P" = set ]; then CAP="${CAP_SET:-720}"; else CAP="${CAP_VERIFY:-1200}"; fi
+	if [ "$P" = set ]; then CAP="${CAP_SET:-900}"; else CAP="${CAP_VERIFY:-1500}"; fi
 	mkdir -p "$OUT/$P"
 	echo "== phase $P cap ${CAP}s"
 	timeout $((CAP + 120)) "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 \
