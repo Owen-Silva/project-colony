@@ -71,6 +71,12 @@ func pre(p_sim):
 	p_sim.colony.cit_host = self
 	return self
 
+## Lane cit-progress (QA 12-10: every citizens play run sat at 0 techs with a crew of 0 all game; public sites are
+## built only by the crew or the hero, so the player's first site never finished): a new citizens world opens with
+## this many works crew places at the default pay, filled by volunteers at the families' reviews. Old saves keep their
+## saved crew (Gov.from_save); Owen can change or fire it on the Government screen (G, Works crew).
+const START_CREW := 3
+
 ## Step 2: the facade (it reads the town centre, so after colony.land).
 func attach(saved: Dictionary = {}) -> void:
 	var mod: Dictionary = saved.duplicate(true)
@@ -98,6 +104,7 @@ func attach(saved: Dictionary = {}) -> void:
 		_fields(a)
 	cit_laws_changed()
 	if saved.is_empty():
+		cit.gov.crew_slots = START_CREW
 		warm_landing()
 
 ## Lane cit-bal (landing spike, 1.2-9.5 ms on tick 2 on cloud): the families' first hand-gathering thinks each built

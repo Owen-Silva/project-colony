@@ -8,6 +8,7 @@ const MenuRegistry = preload("res://ui/menu_registry.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane cit-progress: START_CREW
 
 static func _key(k: Key, pressed := true) -> InputEventKey:
 	var e := InputEventKey.new()
@@ -121,8 +122,11 @@ func scene_test_gov_screen_citizens_on(t) -> void:
 	var g = m.cit_ui.gov
 	_tap(m, KEY_6)
 	t.check(g.is_open() and m.menus.open_slot() == 5, "6 opens the Government screen")
+	t.check(int(UiApi.crew(m.sim).slots) == HostColony.START_CREW, "a new citizens world opens with %d crew places: %d" % [
+		HostColony.START_CREW, int(UiApi.crew(m.sim).slots)])
+	m.sim.colony.cit.gov.crew_slots = 0        # lane cit-progress: the hire flow below starts from a crew of 0 (an old save's)
 	g.show_tab("crew")
-	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew starts at 0 with the hire button shown")
+	t.check(g.hire_button.visible and g.crew_slots_label.text == "0", "crew at 0 shows the hire button")
 	var site := _public_site(m)
 	t.check(site > 0, "placed a public site")
 	g.refresh()
