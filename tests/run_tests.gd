@@ -180,6 +180,8 @@ func _init() -> void:
 	# Scene-level tests need the tree running; they run on the first frame (_process below).
 
 var _scene_done := false
+var _scene_files: Array = []  # lane files whose scene_test_* methods are still to run, one file per frame
+var _scene_next := -1         # index into _scene_files; -1 = the built-in scene tests have not run yet
 var _only := ""             # COLONY_TEST_ONLY filter ("" = everything)
 var _settle := 0            # frames run after the scene tests, before the summary
 const SETTLE_FRAMES := 10   # lets nodes the scene tests left in the tree run; their errors count too
@@ -191,7 +193,16 @@ func _process(_delta: float) -> bool:
 		if _settle == SETTLE_FRAMES:
 			_summary()
 		return false
-	_scene_done = true
+	if _scene_next >= 0:
+		# One lane file per frame: the frame end flushes the engine's message queue (deferred calls, redraws, the
+		# Scaler's first _check) and deletes what the file queue_free'd. All files in one frame overflowed the
+		# 32 MB queue in v0.1.8 (crash in test_music after 865 tests).
+		if _scene_next < _scene_files.size():
+			_run_file(_scene_files[_scene_next], "scene_test_")
+			_scene_next += 1
+			return false
+		_scene_done = true
+		return false
 	for t in ([] if _only != "" else ["test_main_input_wiring", "test_render_crosses_seam_smoothly",
 			"test_mouse_picking_near_seam", "test_build_mode_places_via_command", "test_map_view_picks_building",
 			"test_title_new_game_continue_game_over"]):
@@ -207,7 +218,8 @@ func _process(_delta: float) -> bool:
 		else:
 			passed += 1
 		print(("FAIL " if _test_failed else "PASS ") + t)
-	_run_files("scene_test_")
+	_scene_files = _test_files()
+	_scene_next = 0
 	return false
 
 ## The summary: "N passed, M failed" (format fixed, other tools grep it), then "script errors: N" for the whole run
@@ -236,39 +248,47 @@ func _print_errors(from: int) -> void:
 
 ## Lane test files: every res://tests/test_*.gd (sorted by name) is loaded once; each method whose
 ## name starts with `prefix` is called with this runner as its only argument (use t.check(cond, msg),
-## t.root for scene tests). "test_" methods run in _init (pure), "scene_test_" ones on the first frame.
+## t.root for scene tests). "test_" methods run in _init (pure), "scene_test_" ones from the first frame on, one file per frame.
 ## A file that fails to parse/load/instantiate counts as ONE failure "<file>:LOAD" (with the errors
 ## shown); a file with no test_*/scene_test_* methods counts as one failure "<file>:EMPTY". Either way
 ## the remaining files still run. Script errors inside a test are caught by the ErrorCounter.
 var _file_objs := {}
 func _run_files(prefix: String) -> void:
+	for f in _test_files():
+		_run_file(f, prefix)
+
+## Every res://tests/test_*.gd (filtered by COLONY_TEST_ONLY), sorted by name.
+func _test_files() -> Array:
 	var files: Array = []
 	for f in DirAccess.get_files_at("res://tests"):
 		if f.begins_with("test_") and f.ends_with(".gd") and (_only == "" or f.contains(_only)):
 			files.append(f)
 	files.sort()
-	for f in files:
-		if not _file_objs.has(f):
-			_file_objs[f] = _load_file(f)
-		var obj = _file_objs[f]
-		if obj == null:
-			continue  # already counted once as <file>:LOAD or <file>:EMPTY
-		for m in obj.get_script().get_script_method_list():
-			var name: String = m.name
-			if not name.begins_with(prefix):
-				continue
-			_cur = f + ":" + name
-			_beat()
-			_test_failed = false
-			var e0 := _errs.count
-			obj.call(name, self)
-			if _errs.count > e0:
-				check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
-			if _test_failed:
-				failed += 1
-			else:
-				passed += 1
-			print(("FAIL " if _test_failed else "PASS ") + _cur)
+	return files
+
+## Runs the `prefix` methods of one lane file (loaded once, on first use).
+func _run_file(f: String, prefix: String) -> void:
+	if not _file_objs.has(f):
+		_file_objs[f] = _load_file(f)
+	var obj = _file_objs[f]
+	if obj == null:
+		return  # already counted once as <file>:LOAD or <file>:EMPTY
+	for m in obj.get_script().get_script_method_list():
+		var name: String = m.name
+		if not name.begins_with(prefix):
+			continue
+		_cur = f + ":" + name
+		_beat()
+		_test_failed = false
+		var e0 := _errs.count
+		obj.call(name, self)
+		if _errs.count > e0:
+			check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
+		if _test_failed:
+			failed += 1
+		else:
+			passed += 1
+		print(("FAIL " if _test_failed else "PASS ") + _cur)
 
 ## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
 ## would abort _run_files and silently drop every later file). Returns null after counting a failure.
