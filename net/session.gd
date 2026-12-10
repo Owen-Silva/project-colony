@@ -42,6 +42,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ping = preload("res://net/ping.gd")
+const Names = preload("res://sim/names.gd")
 
 const PROTO := 4                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
 									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
@@ -545,6 +546,10 @@ func ping_of(pid: int) -> int:
 	if role == "client" and pid == my_pid:
 		return my_ping
 	return int(_pings.get(pid, -1))
+
+## The world's name for lists (the planet name, as the title's Rejoin list shows it), "" before a world is attached.
+func world_title() -> String:
+	return Names.planet_name(int(ls.sim.seed)) if ls.sim != null else ""
 
 ## Pids the world is waiting for right now (the host's "Waiting for ..." line).
 func late_pids() -> Array:
