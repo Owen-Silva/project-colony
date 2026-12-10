@@ -22,9 +22,12 @@ const KEY := [Color(1, 0, 200.25 / 255.0), Color(1, 0, 210.25 / 255.0), Color(1,
 	Color(1, 0, 230.25 / 255.0)]
 
 const KINDS := ["militia", "swordsman", "archer", "bandit_thug", "guard", "rifleman", "medic", "bandit_archer",
-	"bandit_sapper", "bandit_boss"]
+	"bandit_sapper", "bandit_boss",
+	"axeman", "crossbowman", "rifler", "grenadier", "trooper", "machine_gunner", "sniper", "rocket_soldier",
+	"engineer", "bandit_musket", "bandit_bomber", "bandit_gunner"]
 ## Two-handed weapons (musket, great axe): the far hand rides the weapon, GRIP px up from the near hand.
-const TWO_HAND := {"rifleman": 7.0, "bandit_boss": 5.0}
+const TWO_HAND := {"rifleman": 7.0, "bandit_boss": 5.0, "crossbowman": 5.0, "rifler": 7.0, "trooper": 6.0,
+	"machine_gunner": 6.0, "sniper": 7.0, "rocket_soldier": 6.0, "bandit_musket": 6.0, "bandit_gunner": 7.0}
 ## Heads are drawn on a 20x20 layer, then padded onto a HEAD_W x HEAD_H canvas (20x20 at HEAD_P) so tall
 ## or wide headgear (the guard's crest, the boss's horns) has room.
 const HEAD_W := 26
@@ -53,6 +56,7 @@ static func frames(kind: String) -> Dictionary:
 		return {}
 	var heads := {"open": _head(kind, false), "blink": _head(kind, true)}
 	var base: Dictionary = _base_pose(kind)
+	var wb: Dictionary = WALK_BASE.get(kind, base)
 	var out := {}
 	var idle: Array[Image] = []
 	for i in 2:
@@ -64,11 +68,11 @@ static func frames(kind: String) -> Dictionary:
 	out["idle"] = idle
 	var walk: Array[Image] = []
 	for i in 4:
-		var q := base.duplicate()
+		var q := wb.duplicate()
 		var sw: int = WALK_SW[i]
 		q["fl"] = WALK_FL[i]; q["bl"] = WALK_BL[i]; q["by"] = WALK_BY[i]; q["hb"] = WALK_HB[i]
-		q["fh"] = (base["fh"] as Vector2) + Vector2(sw, 0)
-		q["bh"] = (base.get("bh", Vector2(-7, 2)) as Vector2) - Vector2(sw, 0)
+		q["fh"] = (wb["fh"] as Vector2) + Vector2(sw, 0)
+		q["bh"] = (wb.get("bh", Vector2(-7, 2)) as Vector2) - Vector2(sw, 0)
 		q["fi"] = i
 		walk.append(_frame(kind, heads, q))
 	out["walk"] = walk
@@ -88,6 +92,8 @@ static func frames(kind: String) -> Dictionary:
 # --- Poses -----------------------------------------------------------------------------------------
 
 static func _base_pose(kind: String) -> Dictionary:
+	if kind in V021:
+		return _v021_base(kind)
 	match kind:
 		"militia":   # spear upright in the near hand, tip well above the hat
 			return {"fh": Vector2(6, 1), "bh": Vector2(-6, 2), "ta": -90.0, "sb": 8.0}
@@ -111,6 +117,8 @@ static func _base_pose(kind: String) -> Dictionary:
 			return {"fh": Vector2(6, 1), "bh": Vector2(-7, 2), "ta": -48.0, "lean": 1, "hunch": 1}
 
 static func _attack_poses(kind: String) -> Array:
+	if kind in V021:
+		return _v021_attack(kind)
 	match kind:
 		"militia":   # draw back -> thrust (lunge, speed lines, hit) -> recover
 			return [
@@ -223,6 +231,10 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 		else:
 			_keg(L, keg)
 		C._layer_on(im, L)
+	if kind in V021_BACK:
+		L = Px.img(CELL, CELL)
+		_v021_back(L, kind, cx, cy)
+		C._layer_on(im, L)
 	# far arm (+ the swordsman's blade, the guard's mace, the medic's staff)
 	if (kind == "swordsman" or kind == "guard" or kind == "medic") and not mfront:
 		L = Px.img(CELL, CELL)
@@ -232,12 +244,15 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 	C._arm(L, sb, bh, sleeve[0], P.SKIN[1], P.SKIN[2])
 	C._layer_on(im, L)
 	# legs: far, near (the guard and the boss stand on thicker legs)
-	L = Px.img(CELL, CELL)
-	_leg_of(L, kind, 20 + bl[0], 37 + by - tall, 41 - bl[1], legs[0], legs[1], false)
-	C._layer_on(im, L)
-	L = Px.img(CELL, CELL)
-	_leg_of(L, kind, 25 + fl[0], 37 + by - tall, 41 - fl[1], legs[1], legs[2], true)
-	C._layer_on(im, L)
+	if q.get("kneel", false):
+		_kneel_legs(im, kind, legs)
+	else:
+		L = Px.img(CELL, CELL)
+		_leg_of(L, kind, 20 + bl[0], 37 + by - tall, 41 - bl[1], legs[0], legs[1], false)
+		C._layer_on(im, L)
+		L = Px.img(CELL, CELL)
+		_leg_of(L, kind, 25 + fl[0], 37 + by - tall, 41 - fl[1], legs[1], legs[2], true)
+		C._layer_on(im, L)
 	# torso
 	L = Px.img(CELL, CELL)
 	_torso(L, kind, cx, cy, sq)
@@ -275,6 +290,9 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 			_sparkles(im, fh, q.get("spark", 0))
 		"bandit_sapper":
 			_fuse_spark(im, keg + KEG_FUSE, fi)
+		_:
+			if kind in V021:
+				_v021_fx(im, kind, q, fh, fi)
 	var sm: Array = q.get("smear", [])
 	if not sm.is_empty():
 		C._smear(im, sb if q.get("sc", "near") == "far" else sf, sm[2], sm[3], sm[0], sm[1])
@@ -289,6 +307,8 @@ static func _frame(kind: String, heads: Dictionary, q: Dictionary) -> Image:
 
 ## Where the weapon lands (for the impact burst).
 static func _tip(kind: String, q: Dictionary, fh: Vector2, bh: Vector2) -> Vector2:
+	if kind in V021:
+		return _v021_tip(kind, q, fh)
 	match kind:
 		"militia":
 			var sb: float = q.get("sb", 8.0)
@@ -335,6 +355,9 @@ static func _near(im: Image, kind: String, q: Dictionary, sf: Vector2, fh: Vecto
 			_pick(L, fh, q.get("ta", -35.0))
 		"bandit_boss":
 			_great_axe(L, fh, q.get("ta", -62.0), 1.0)
+		_:
+			if kind in V021:
+				_v021_weapon(L, kind, q, fh)
 	C._layer_on(im, L)
 	L = Px.img(CELL, CELL)
 	C._arm(L, sf, fh, sleeve, P.SKIN[2], P.SKIN[3])
@@ -353,9 +376,16 @@ static func _near(im: Image, kind: String, q: Dictionary, sf: Vector2, fh: Vecto
 		"medic":
 			if q.get("bandage", false):
 				_bandage(L, fh)
+		"grenadier", "bandit_bomber":
+			for g: Vector3 in _thrown(kind, q, fh):
+				_bomb(L, Vector2(g.x, g.y), g.z)
+		"engineer":
+			_armband(im, sf, fh)
 	C._layer_on(im, L)
 
 static func _sleeves(kind: String) -> Array:
+	if kind in V021:
+		return _v021_sleeves(kind)
 	match kind:
 		"swordsman", "guard": return [P.METAL[1], P.METAL[2]]
 		"bandit_thug", "bandit_boss": return [P.SKIN[1], P.SKIN[2]]      # bare, brawny arms
@@ -365,6 +395,8 @@ static func _sleeves(kind: String) -> Array:
 		_: return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2]]   # padded gambeson sleeves / the medic's tunic
 
 static func _legs(kind: String) -> Array:
+	if kind in V021:
+		return _v021_legs(kind)
 	match kind:
 		"swordsman", "guard": return [P.METAL[0], P.METAL[1], P.METAL[2]]    # greaves
 		"bandit_thug", "bandit_archer", "bandit_sapper", "bandit_boss": return [P.BARK[0], P.BARK[1], P.BARK[2]]
@@ -381,7 +413,9 @@ static func _leg_of(im: Image, kind: String, x: int, top: int, bottom: int, base
 		Px.rect(im, lx, bottom - 1, 2, 1, hi)
 		return
 	C._leg(im, x, top, bottom, base, hi)
-	if kind == "rifleman":
+	if kind in ERA2:
+		_boots(im, x, bottom, near)
+	if kind == "rifleman" or kind == "grenadier":
 		var g0: Color = P.STONE[1] if near else P.STONE[0]
 		var g1: Color = P.STONE[2] if near else P.STONE[1]
 		for y in range(bottom - 2, bottom + 1):
@@ -402,6 +436,9 @@ static func _torso(im: Image, kind: String, cx: float, cy: float, sq: int) -> vo
 	var ry := 6.0 - sq * 0.5
 	var ix := int(cx)
 	var iy := int(cy) + 1
+	if kind in V021:
+		_v021_torso(im, kind, cx, cy, rx, ry, ix, iy)
+		return
 	match kind:
 		"militia":   # team tabard over a cream gambeson
 			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
@@ -539,6 +576,9 @@ static func _belt(im: Image, ix: int, iy: int, hi: Color, lo: Color) -> void:
 static func _head(kind: String, blink: bool) -> Image:
 	var big := Px.img(HEAD_W, HEAD_H)
 	big.blit_rect(_face(kind, blink), Rect2i(0, 0, 20, 20), HEAD_P)
+	if kind in V021:
+		_v021_head(big, kind, blink)
+		return big
 	match kind:
 		"guard":
 			_great_helm(big)
@@ -1188,7 +1228,10 @@ static func _down(kind: String, blink_head: Image) -> Image:
 		"bandit_boss":
 			_great_axe(L, Vector2(45, 31), 175.0, 1.0)
 		_:
-			_club(L, Vector2(30, 41), 16.0)
+			if kind in V021:
+				_v021_down_gear(L, kind)
+			else:
+				_club(L, Vector2(30, 41), 16.0)
 	C._layer_on(im, L)
 	# far arm flung up behind the head
 	L = Px.img(CELL, CELL)
@@ -1235,6 +1278,19 @@ static func _down(kind: String, blink_head: Image) -> Image:
 		"bandit_sapper":
 			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.CANVAS, 0, 2, false, 0.6)
 			C._rim(L, P.CANVAS[0])
+		"axeman", "rifler", "grenadier", "trooper", "machine_gunner", "sniper", "rocket_soldier", "engineer":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, KEY, 1, 3, false, 0.6)
+			C._rim(L, KEY[0])
+			_v021_down_marks(L, kind)
+		"crossbowman":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.CLOTH_CREAM, 1, 3, false, 0.6)
+			C._rim(L, P.CLOTH_CREAM[0])
+			for k in 8:
+				Px.tint(L, 19 + k, 33 + k, KEY[2])
+				Px.tint(L, 20 + k, 33 + k, KEY[1])
+		"bandit_bomber":
+			Px.shaded_ellipse(L, 23.0, 36.0, 6.5, 4.6, P.LEATHER, 1, 3, false, 0.6)
+			C._rim(L, P.LEATHER[0])
 		"bandit_boss":
 			Px.shaded_ellipse(L, 23.0, 36.0, 7.5, 5.2, P.LEATHER, 1, 3, false, 0.6)
 			C._rim(L, P.LEATHER[0])
@@ -1273,3 +1329,815 @@ static func _down(kind: String, blink_head: Image) -> Image:
 	C._ink(im)
 	im.fill_rect(Rect2i(0, FLOOR_Y, CELL, CELL - FLOOR_Y), CLEAR)
 	return im
+
+# --- v0.2.1 (L13): nine more soldiers and three more bandits ----------------------------------------
+# All drawn from the same body (characters.gd) and the same _frame as the first ten kinds; every hook into the
+# shared functions is a `kind in V021` branch, so the first ten kinds stay pixel-identical.
+
+const V021 := ["axeman", "crossbowman", "rifler", "grenadier", "trooper", "machine_gunner", "sniper",
+	"rocket_soldier", "engineer", "bandit_musket", "bandit_bomber", "bandit_gunner"]
+## Era-2 troops: drab helmets / webbing / trousers, black ankle boots; the jacket stays team colour.
+const ERA2 := ["trooper", "machine_gunner", "sniper", "rocket_soldier", "engineer"]
+## Kinds with something on the back (drawn behind the far arm).
+const V021_BACK := ["crossbowman", "engineer", "bandit_bomber"]
+## Kinds that kneel to shoot walk upright: their walk cycle starts from this pose instead of the base pose.
+const WALK_BASE := {
+	"machine_gunner": {"fh": Vector2(5, 2), "ta": -14.0},
+	"sniper": {"fh": Vector2(4, 2), "ta": -72.0},
+}
+## Olive drab (helmets, webbing, trousers, the launcher tube): no palette ramp is olive, so it is mixed here.
+const DRAB := [Color(0.18, 0.2, 0.14), Color(0.29, 0.33, 0.2), Color(0.42, 0.455, 0.27), Color(0.58, 0.6, 0.37)]
+
+static func _v021_base(kind: String) -> Dictionary:
+	match kind:
+		"axeman":         # bearded axe held up in the near hand, blade forward by the face
+			return {"fh": Vector2(6, 1), "bh": Vector2(-7, 2), "ta": -78.0}
+		"crossbowman":    # crossbow levelled at the hip, cocked; the pavise on his back
+			return {"fh": Vector2(7, 0), "bh": Vector2(2, 1), "ta": -12.0, "cocked": true}
+		"rifler":         # long rifle sloped on the shoulder, muzzle straight up
+			return {"fh": Vector2(4, 2), "ta": -80.0}
+		"grenadier":      # a lit grenade in the low near hand
+			return {"fh": Vector2(6, 3), "bh": Vector2(-7, 2)}
+		"trooper":        # carbine at the low ready
+			return {"fh": Vector2(5, 1), "ta": -28.0}
+		"machine_gunner": # kneeling behind the gun, bipod down
+			return {"fh": Vector2(6, 0), "ta": 0.0, "kneel": true, "tall": -1}
+		"sniper":         # kneeling, scoped rifle at the shoulder
+			return {"fh": Vector2(6, -4), "ta": -6.0, "kneel": true, "tall": -1}
+		"rocket_soldier": # tube on the shoulder
+			return {"fh": Vector2(6, -3), "ta": -4.0}
+		"engineer":       # big wrench up in the near hand
+			return {"fh": Vector2(6, 2), "bh": Vector2(-7, 2), "ta": -62.0}
+		"bandit_musket":  # brass blunderbuss low at the hip, hunched
+			return {"fh": Vector2(6, 2), "ta": -20.0, "hunch": 1, "lean": 1}
+		"bandit_bomber":  # a fat fizzing bomb in the low near hand, the sack of bombs on his back
+			return {"fh": Vector2(6, 4), "bh": Vector2(-7, 2), "hunch": 1, "lean": 1}
+		_:                # bandit_gunner: drum gun at the hip, hunched
+			return {"fh": Vector2(6, 3), "ta": -10.0, "hunch": 1, "lean": 1}
+
+static func _v021_attack(kind: String) -> Array:
+	match kind:
+		"axeman":         # wind up overhead -> chop (smear) -> blade bites low (burst)
+			return [
+				{"fh": Vector2(1, -9), "ta": -150.0, "back": true, "lean": -1, "by": -1, "hb": -1},
+				{"fh": Vector2(7, -4), "ta": -30.0, "lean": 2, "smear": [-150.0, -25.0, 17.0, 5.0], "sc": "near",
+					"fl": [1, 0], "bl": [-2, 0]},
+				{"fh": Vector2(8, 2), "ta": 40.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true, "fl": [1, 0],
+					"bl": [-2, 0]},
+			]
+		"crossbowman":    # shoulder + aim -> loose (bolt streak) -> crank it back, bow tipped down
+			return [
+				{"fh": Vector2(6, -5), "bh": Vector2(1, -4), "ta": -3.0, "lean": -1},
+				{"fh": Vector2(5, -5), "bh": Vector2(0, -4), "ta": -6.0, "lean": -2, "bolt": true, "cocked": false},
+				{"fh": Vector2(5, 1), "bh": Vector2(1, 4), "ta": 40.0, "cocked": false},
+			]
+		"rifler":         # shoulder + aim -> FIRE (recoil, flash) -> smoke
+			return [
+				{"fh": Vector2(5, -6), "ta": -3.0, "lean": -1},
+				{"fh": Vector2(4, -6), "ta": -8.0, "lean": -2, "flash": true, "fl": [-1, 0]},
+				{"fh": Vector2(5, -6), "ta": -3.0, "lean": -1, "smoke": true},
+			]
+		"grenadier":      # wind back behind the head -> throw (smear) -> the grenade arcs away
+			return [
+				{"fh": Vector2(-7, -7), "back": true, "lean": -1, "hb": -1},
+				{"fh": Vector2(7, -8), "lean": 2, "smear": [-160.0, -40.0, 15.0, 4.0], "nade": false,
+					"fly": Vector2(5, -5), "fl": [1, 0], "bl": [-2, 0]},
+				{"fh": Vector2(8, -2), "lean": 1, "nade": false, "fly": Vector2(11, -11)},
+			]
+		"trooper":        # aim -> fire -> fire again (a spent case flies)
+			return [
+				{"fh": Vector2(5, -5), "ta": -3.0, "lean": -1},
+				{"fh": Vector2(4, -5), "ta": -7.0, "lean": -2, "flash": true},
+				{"fh": Vector2(5, -5), "ta": -4.0, "lean": -1, "flash": true, "casing": true},
+			]
+		"machine_gunner": # a burst: flash -> cases -> flash
+			return [
+				{"flash": true},
+				{"ta": -2.0, "casing": true},
+				{"flash": true, "casing": true},
+			]
+		"sniper":         # hold breath -> crack (flash) -> smoke
+			return [
+				{"ta": -5.0},
+				{"ta": -10.0, "lean": -1, "flash": true},
+				{"ta": -6.0, "smoke": true},
+			]
+		"rocket_soldier": # aim -> fire (flash out the front, backblast out the back) -> smoke, tube empty
+			return [
+				{"ta": -6.0, "lean": -1},
+				{"ta": -8.0, "lean": -2, "fired": true, "flash": true, "fl": [-1, 0]},
+				{"ta": -5.0, "lean": -1, "fired": true, "smoke": true},
+			]
+		"engineer":       # raise -> swing (smear) -> clang (burst)
+			return [
+				{"fh": Vector2(2, -8), "ta": -120.0, "back": true, "lean": -1, "by": -1, "hb": -1},
+				{"fh": Vector2(8, -3), "ta": -20.0, "lean": 2, "smear": [-130.0, -15.0, 15.0, 4.0], "sc": "near"},
+				{"fh": Vector2(8, 2), "ta": 30.0, "lean": 2, "by": 1, "hb": 2, "sq": 1, "hit": true},
+			]
+		"bandit_musket":  # bring it up -> BOOM (big flash, recoil) -> smoke
+			return [
+				{"fh": Vector2(6, -3), "ta": -4.0, "lean": 0},
+				{"fh": Vector2(4, -3), "ta": -12.0, "lean": -1, "flash": true, "fl": [-1, 0]},
+				{"fh": Vector2(6, -3), "ta": -4.0, "lean": 0, "smoke": true},
+			]
+		"bandit_bomber":  # swing back low -> underarm lob (speed lines) -> the bomb sails off
+			return [
+				{"fh": Vector2(-5, 5), "lean": 0},
+				{"fh": Vector2(8, -1), "lean": 2, "nade": false, "fly": Vector2(4, -6), "lines": true},
+				{"fh": Vector2(8, -3), "lean": 1, "nade": false, "fly": Vector2(10, -13)},
+			]
+		_:                # bandit_gunner: spray from the hip
+			return [
+				{"ta": -8.0, "flash": true},
+				{"ta": -12.0, "lean": 0, "casing": true},
+				{"ta": -8.0, "flash": true, "casing": true},
+			]
+
+static func _v021_sleeves(kind: String) -> Array:
+	match kind:
+		"axeman", "bandit_gunner": return [P.LEATHER[1], P.LEATHER[2]]
+		"crossbowman": return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2]]
+		"sniper": return [DRAB[1], DRAB[2]]
+		"bandit_musket": return [P.DIRT[1], P.DIRT[2]]
+		"bandit_bomber": return [P.SKIN[1], P.SKIN[2]]
+		_: return [KEY[1], KEY[2]]
+
+static func _v021_legs(kind: String) -> Array:
+	match kind:
+		"crossbowman": return [P.WOOL[0], P.WOOL[1], P.WOOL[2]]
+		"rifler": return [P.STONE[0], P.STONE[1], P.STONE[2]]
+		"grenadier": return [P.CLOTH_CREAM[1], P.CLOTH_CREAM[2], P.CLOTH_CREAM[3]]
+		"bandit_musket", "bandit_bomber", "bandit_gunner": return [P.BARK[0], P.BARK[1], P.BARK[2]]
+		"axeman": return [P.LEATHER[0], P.LEATHER[1], P.LEATHER[2]]
+		_: return [DRAB[0], DRAB[1], DRAB[2]]
+
+## Black ankle boots on an era-2 leg (the boot rows of C._leg).
+static func _boots(im: Image, x: int, bottom: int, near: bool) -> void:
+	for y in range(bottom - 2, bottom + 1):
+		for xx in range(x, x + 4):
+			if Px.get_a(im, xx, y) > 0.5:
+				var top_left := xx == x and y == bottom - 2
+				im.set_pixel(xx, y, P.STONE[2] if top_left else (P.STONE[1] if near else P.STONE[0]))
+
+## Kneeling legs: far knee on the ground with the shin flat out behind, near thigh forward, near boot planted.
+static func _kneel_legs(im: Image, kind: String, legs: Array) -> void:
+	var boot: Color = P.STONE[0] if kind in ERA2 else P.LEATHER[0]
+	var L := Px.img(CELL, CELL)
+	Px.rect(L, 19, 37, 3, 4, legs[0])
+	Px.rect(L, 12, 39, 9, 3, legs[0])
+	Px.rect(L, 12, 39, 9, 1, legs[1])
+	Px.rect(L, 9, 38, 3, 4, boot)
+	C._layer_on(im, L)
+	L = Px.img(CELL, CELL)
+	Px.rect(L, 24, 35, 10, 3, legs[1])
+	Px.rect(L, 24, 35, 10, 1, legs[2])
+	Px.rect(L, 31, 37, 3, 3, legs[1])
+	Px.rect(L, 31, 37, 1, 3, legs[2])
+	Px.rect(L, 31, 40, 5, 2, boot)
+	Px.rect(L, 31, 40, 2, 1, P.STONE[2] if kind in ERA2 else P.LEATHER[1])
+	C._layer_on(im, L)
+
+static func _v021_torso(im: Image, kind: String, cx: float, cy: float, rx: float, ry: float, ix: int, iy: int) -> void:
+	var top := int(cy) - 5
+	match kind:
+		"axeman":   # team tunic over a mail shirt (the mail shows at the hem), fur collar, leather belt
+			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
+			C._rim(im, KEY[0])
+			var hem := int(cy + ry)
+			for x in range(ix - 7, ix + 8):
+				Px.tint(im, x, hem - 1, P.METAL[2] if (x + hem) % 2 == 0 else P.METAL[1])
+				Px.tint(im, x, hem, P.METAL[1] if (x + hem) % 2 == 0 else P.METAL[0])
+			Px.rect(im, ix - 3, top - 1, 7, 2, P.HAIR[2])
+			Px.rect(im, ix - 3, top - 1, 7, 1, P.HAIR[3])
+			_belt(im, ix, iy, P.LEATHER[2], P.LEATHER[1])
+		"crossbowman":    # quilted cream gambeson, a wide team sash across it
+			Px.shaded_ellipse(im, cx, cy, rx, ry, P.CLOTH_CREAM, 1, 3, false, 0.6)
+			C._rim(im, P.CLOTH_CREAM[0])
+			for x in range(ix - 6, ix + 7, 3):
+				for y in range(int(cy - ry) + 2, int(cy + ry)):
+					Px.tint(im, x, y, P.CLOTH_CREAM[1])
+			for k in 12:
+				Px.tint(im, ix - 6 + k, top + k, KEY[2])
+				Px.tint(im, ix - 5 + k, top + k, KEY[2])
+				Px.tint(im, ix - 4 + k, top + k, KEY[1])
+			_belt(im, ix, iy, P.LEATHER[2], P.LEATHER[1])
+		"rifler":   # short team jacket, black crossbelt, brass buttons
+			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
+			C._rim(im, KEY[0])
+			for k in 11:
+				Px.tint(im, ix + 4 - k, top + k, P.STONE[0])
+				Px.tint(im, ix + 5 - k, top + k, P.STONE[1])
+			for y in range(top + 2, iy, 2):
+				Px.tint(im, ix + 4, y, P.BRASS[3])
+			_belt(im, ix, iy, P.STONE[1], P.STONE[0])
+		"grenadier":     # team coat, crossed cream belts, the grenade pouch on the hip
+			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
+			C._rim(im, KEY[0])
+			for k in 11:
+				Px.tint(im, ix + 4 - k, top + k, P.CLOTH_CREAM[3])
+				Px.tint(im, ix - 5 + k, top + k, P.CLOTH_CREAM[2])
+			_belt(im, ix, iy, P.CLOTH_CREAM[3], P.CLOTH_CREAM[1])
+			Px.rect(im, ix - 7, iy - 1, 4, 4, P.LEATHER[1])
+			Px.rect(im, ix - 7, iy - 1, 4, 1, P.LEATHER[2])
+			Px.put(im, ix - 6, iy + 1, P.BRASS[3])
+		"trooper", "machine_gunner", "sniper", "rocket_soldier", "engineer":
+			# team field jacket under drab webbing: one strap over the shoulder, belt, two pouches
+			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
+			C._rim(im, KEY[0])
+			if kind == "sniper":    # drab camo patches; the team colour still shows between them
+				for p: Vector2i in [Vector2i(-4, -2), Vector2i(2, 1), Vector2i(-1, -4), Vector2i(4, -3), Vector2i(-5, 2)]:
+					Px.tint(im, ix + p.x, int(cy) + p.y, DRAB[1])
+					Px.tint(im, ix + p.x + 1, int(cy) + p.y, DRAB[2])
+			if kind == "machine_gunner":    # brass ammo belt over the shoulder
+				for k in 11:
+					Px.tint(im, ix + 4 - k, top + k, P.BRASS[3] if k % 2 == 0 else P.BRASS[1])
+					Px.tint(im, ix + 5 - k, top + k, P.BRASS[2])
+			else:
+				for y in range(top, iy):
+					Px.tint(im, ix + 1, y, DRAB[2])
+					Px.tint(im, ix + 2, y, DRAB[1])
+			_belt(im, ix, iy, DRAB[2], DRAB[0])
+			for px: int in [ix + 4, ix - 6]:
+				Px.rect(im, px, iy - 2, 3, 2, DRAB[1])
+				Px.rect(im, px, iy - 2, 3, 1, DRAB[2])
+			if kind == "engineer":    # tool pouch with a hammer handle sticking out
+				Px.rect(im, ix - 2, iy + 2, 3, 2, P.LEATHER[1])
+				Px.put(im, ix - 1, iy + 1, P.WOOD[3])
+		"bandit_musket":   # rags like the other bandits, a powder horn on a strap
+			_rags(im, cx, cy, rx, ry, ix, iy, P.DIRT)
+			for k in 9:
+				Px.tint(im, ix - 4 + k, top + k, P.LEATHER[1])
+			Px.poly(im, PackedVector2Array([Vector2(ix + 1, iy - 1), Vector2(ix + 6, iy - 3), Vector2(ix + 6, iy),
+				Vector2(ix + 2, iy + 1)]), P.CLOTH_CREAM[3])
+			Px.rect(im, ix + 1, iy, 4, 1, P.CLOTH_CREAM[1])
+			Px.put(im, ix + 6, iy - 3, P.BRASS[2])
+		"bandit_bomber":   # open leather vest over a bare chest, soot, rope belt
+			Px.shaded_ellipse(im, cx, cy, rx, ry, P.LEATHER, 1, 3, false, 0.6)
+			C._rim(im, P.LEATHER[0])
+			for y in range(int(cy - ry) + 1, iy):
+				Px.tint(im, ix + 3, y, P.SKIN[2])
+				Px.tint(im, ix + 4, y, P.SKIN[3])
+				Px.tint(im, ix + 5, y, P.SKIN[2])
+			for p: Vector2i in [Vector2i(-3, -1), Vector2i(-2, 1), Vector2i(1, -3)]:
+				Px.tint(im, ix + p.x, int(cy) + p.y, P.STONE[1])
+			_belt(im, ix, iy, P.ROPE[1], P.ROPE[0])
+		_:    # bandit_gunner: rags under two crossed brass bandoliers
+			_rags(im, cx, cy, rx, ry, ix, iy, P.DIRT)
+			for k in 11:
+				Px.tint(im, ix + 4 - k, top + k, P.BRASS[3] if k % 2 == 0 else P.BRASS[1])
+				Px.tint(im, ix - 5 + k, top + k, P.BRASS[2] if k % 2 == 0 else P.BRASS[1])
+
+## The bandits' torn tunic (same recipe as the thug's) in ramp `r`, with the rope belt.
+static func _rags(im: Image, cx: float, cy: float, rx: float, ry: float, ix: int, iy: int, r: Array) -> void:
+	Px.shaded_ellipse(im, cx, cy, rx, ry, r, 1, 3, false, 0.6)
+	var hem := int(cy + ry)
+	for k in range(-6, 7, 3):
+		Px.poly(im, PackedVector2Array([Vector2(ix + k - 1, hem - 1), Vector2(ix + k + 2, hem - 1),
+			Vector2(ix + k + 0.5, hem + 2)]), r[1])
+	C._rim(im, r[0])
+	Px.rect(im, ix - 5, int(cy) - 3, 3, 3, P.CLOTH_CREAM[1])
+	Px.put(im, ix - 5, int(cy) - 3, P.INK_SOFT)
+	Px.put(im, ix - 3, int(cy) - 1, P.INK_SOFT)
+	_belt(im, ix, iy, P.ROPE[1], P.ROPE[0])
+
+# --- v0.2.1 heads ------------------------------------------------------------------------------------
+
+static func _v021_head(big: Image, kind: String, blink: bool) -> void:
+	match kind:
+		"axeman":
+			_spike_helm(big, blink)
+		"crossbowman":
+			_sallet(big, blink)
+		"rifler":
+			_shako(big, blink)
+		"grenadier":
+			_mitre(big, blink)
+		"trooper", "machine_gunner", "rocket_soldier", "engineer":
+			_helmet(big, kind, blink)
+		"sniper":
+			_boonie(big, blink)
+		"bandit_musket":    # the rag hood, plus an eye patch
+			_rag_hood(big, blink)
+			Px.rect(big, 17, 16, 3, 2, P.INK)
+			C._seg(big, Vector2(17, 16), Vector2(12, 14), P.INK_SOFT, 1)
+		"bandit_bomber":    # the bandana, plus a scruffy singed beard
+			_bandana(big, blink)
+			Px.poly(big, PackedVector2Array([Vector2(12, 21), Vector2(20.5, 20.5), Vector2(18.5, 24.5),
+				Vector2(13, 24.5)]), P.HAIR[1])
+			Px.rect(big, 17, 20, 3, 1, P.HAIR[0])
+		_:
+			_beanie_mask(big, blink)
+
+static func _face_bits(big: Image, blink: bool) -> void:
+	_brow_shadow(big, 12, 15)
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 18, 19, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
+
+## Axeman: a conical steel helm with a spike and a nose guard over a big bushy beard.
+static func _spike_helm(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 14, 4, 5, P.HAIR[2])
+	Px.rect(big, 4, 14, 2, 3, P.HAIR[1])
+	_face_bits(big, blink)
+	Px.poly(big, PackedVector2Array([Vector2(10, 19), Vector2(21, 19.5), Vector2(21, 22), Vector2(17.5, 26),
+		Vector2(12, 25), Vector2(9.5, 21.5)]), P.HAIR[2])
+	Px.rect(big, 11, 23, 6, 2, P.HAIR[1])
+	Px.rect(big, 17, 20, 3, 1, P.HAIR[0])
+	Px.put(big, 19, 21, P.HAIR[3])
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(h, 12.0, 14.5, 8.4, 6.8, P.METAL[2])
+	Px.poly(h, PackedVector2Array([Vector2(7.5, 10), Vector2(11.5, 0.5), Vector2(16.5, 10)]), P.METAL[2])
+	C._shade_blob(h, 9.5, 8.0, 9.5, 9.5, P.METAL, 1, 3, 0.35)
+	h.fill_rect(Rect2i(0, 15, HEAD_W, HEAD_H - 15), CLEAR)
+	Px.rect(h, 3, 14, 18, 1, P.METAL[1])
+	Px.rect(h, 16, 15, 2, 3, P.METAL[2])
+	Px.put(h, 16, 15, P.METAL[3])
+	Px.put(h, 9, 6, P.METAL[4])
+	C._rim(h, P.METAL[0])
+	C._layer_on(big, h)
+
+## Crossbowman: a sallet, the steel tail swept down over the nape, a team tuft on top.
+static func _sallet(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[1])
+	_face_bits(big, blink)
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(h, 12.0, 14.0, 8.5, 6.8, P.METAL[2])
+	h.fill_rect(Rect2i(0, 14, HEAD_W, HEAD_H - 14), CLEAR)
+	Px.poly(h, PackedVector2Array([Vector2(7, 11), Vector2(1, 15.5), Vector2(0.5, 18), Vector2(3.5, 17.5),
+		Vector2(8, 14)]), P.METAL[2])
+	C._shade_blob(h, 9.0, 9.0, 9.5, 9.0, P.METAL, 1, 3, 0.35)
+	Px.rect(h, 6, 13, 15, 1, P.METAL[3])
+	Px.put(h, 9, 8, P.METAL[4])
+	C._rim(h, P.METAL[0])
+	Px.rect(h, 9, 5, 4, 2, KEY[2])
+	Px.rect(h, 8, 6, 2, 2, KEY[1])
+	C._layer_on(big, h)
+
+## Rifler: a tall black shako with a peak, a brass plate, a team cord and a team pompom.
+static func _shako(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[1])
+	_face_bits(big, blink)
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.rect(h, 7, 4, 11, 10, P.STONE[1])
+	Px.rect(h, 7, 4, 3, 10, P.STONE[2])
+	Px.rect(h, 16, 4, 2, 10, P.STONE[0])
+	Px.rect(h, 6, 4, 13, 1, P.STONE[2])
+	Px.rect(h, 7, 11, 11, 1, KEY[1])
+	Px.rect(h, 7, 12, 11, 1, KEY[2])
+	Px.rect(h, 13, 6, 3, 3, P.BRASS[2])
+	Px.put(h, 13, 6, P.BRASS[3])
+	C._rim(h, P.STONE[0])
+	Px.poly(h, PackedVector2Array([Vector2(12, 13), Vector2(21, 13), Vector2(20, 15), Vector2(13, 14.5)]), P.INK_SOFT)
+	Px.ellipse(h, 11.5, 2.2, 2.0, 2.2, KEY[2])
+	Px.put(h, 11, 1, KEY[3])
+	C._layer_on(big, h)
+
+## Grenadier: a tall pointed team mitre cap with a brass front plate and band, and a moustache.
+static func _mitre(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[1])
+	_face_bits(big, blink)
+	Px.rect(big, 16, 20, 5, 1, P.HAIR[1])
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.poly(h, PackedVector2Array([Vector2(5.5, 14), Vector2(7, 6), Vector2(11, 1), Vector2(14.5, 0.5),
+		Vector2(17.5, 3.5), Vector2(19.5, 14)]), KEY[2])
+	C._shade_blob(h, 9.0, 5.0, 10.0, 11.0, KEY, 1, 3, 0.35)
+	Px.poly(h, PackedVector2Array([Vector2(12.5, 13), Vector2(13, 5.5), Vector2(15.5, 3.5), Vector2(18, 13)]),
+		P.BRASS[2])
+	C._seg(h, Vector2(13, 12), Vector2(13.5, 6), P.BRASS[3], 1)
+	C._rim(h, KEY[0])
+	Px.rect(h, 5, 12, 15, 2, P.BRASS[1])
+	Px.rect(h, 5, 12, 15, 1, P.BRASS[3])
+	Px.put(h, 14, 0, P.CLOTH_CREAM[3])
+	Px.put(h, 15, 0, P.CLOTH_CREAM[2])
+	C._layer_on(big, h)
+
+## Era-2: a drab steel helmet with a lip all round (plus per-kind extras: scrim, moustache, ear muffs, goggles).
+static func _helmet(big: Image, kind: String, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[1])
+	_face_bits(big, blink)
+	if kind == "machine_gunner":
+		Px.rect(big, 16, 20, 5, 1, P.HAIR[1])
+	if kind == "trooper":    # stubble
+		for p: Vector2i in [Vector2i(14, 21), Vector2i(16, 21), Vector2i(18, 21), Vector2i(15, 22), Vector2i(17, 22)]:
+			Px.tint(big, p.x, p.y, P.SKIN[1])
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.shaded_ellipse(h, 12.0, 14.0, 8.5, 7.2, DRAB, 1, 3, false, 0.35)
+	h.fill_rect(Rect2i(0, 14, HEAD_W, HEAD_H - 14), CLEAR)
+	Px.rect(h, 2, 13, 21, 2, DRAB[1])
+	Px.rect(h, 3, 13, 19, 1, DRAB[2])
+	Px.put(h, 9, 8, DRAB[3])
+	if kind == "trooper":    # a net / scrim on the dome
+		for p: Vector2i in [Vector2i(8, 10), Vector2i(12, 8), Vector2i(16, 10), Vector2i(10, 11), Vector2i(14, 11),
+				Vector2i(18, 12), Vector2i(6, 12)]:
+			Px.tint(h, p.x, p.y, DRAB[0])
+	C._rim(h, DRAB[0])
+	if kind == "engineer":   # goggles pushed up on the helmet
+		Px.rect(h, 11, 10, 9, 2, P.LEATHER[0])
+		Px.rect(h, 13, 9, 3, 3, P.BRASS[2])
+		Px.rect(h, 17, 9, 3, 3, P.BRASS[2])
+		Px.put(h, 14, 10, P.METAL[4])
+		Px.put(h, 18, 10, P.METAL[4])
+	C._layer_on(big, h)
+	if kind == "rocket_soldier":    # ear defenders
+		var e := Px.img(HEAD_W, HEAD_H)
+		Px.rect(e, 8, 15, 4, 4, P.STONE[1])
+		Px.rect(e, 8, 15, 4, 1, P.STONE[2])
+		C._layer_on(big, e)
+
+## Sniper: a floppy drab boonie hat pulled low and drab face paint.
+static func _boonie(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[1])
+	_brow_shadow(big, 12, 15)
+	_brow_shadow(big, 12, 16)
+	C._eyes(big, 15, 17, blink)
+	for p: Vector2i in [Vector2i(12, 19), Vector2i(13, 20), Vector2i(17, 20), Vector2i(18, 20), Vector2i(20, 19)]:
+		Px.tint(big, p.x, p.y, DRAB[2])
+	var h := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(h, 12.5, 12.0, 7.0, 5.0, DRAB[2])
+	h.fill_rect(Rect2i(0, 14, HEAD_W, HEAD_H - 14), CLEAR)
+	Px.poly(h, PackedVector2Array([Vector2(0.5, 16.5), Vector2(4, 13), Vector2(21, 13), Vector2(24.5, 16),
+		Vector2(22, 16.5), Vector2(19, 15), Vector2(5, 15), Vector2(2.5, 17)]), DRAB[1])
+	C._shade_blob(h, 10.0, 8.0, 9.0, 7.0, DRAB, 1, 3, 0.35)
+	Px.rect(h, 5, 12, 15, 1, DRAB[0])
+	C._rim(h, DRAB[0])
+	C._layer_on(big, h)
+
+## Bandit gunner: a dark knit beanie and a team rag mask with knot tails.
+static func _beanie_mask(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 15, 4, 3, P.HAIR[0])
+	_brow_shadow(big, 12, 15)
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 14, 15, 3, 1, P.INK)
+	for y in range(19, 23):
+		for x in range(10, 23):
+			if _is_skin(big.get_pixel(x, y)):
+				big.set_pixel(x, y, KEY[2] if y == 19 else KEY[1])
+	Px.rect(big, 4, 19, 4, 1, KEY[1])
+	Px.rect(big, 2, 20, 3, 1, KEY[0])
+	var b := Px.img(HEAD_W, HEAD_H)
+	Px.shaded_ellipse(b, 12.0, 13.5, 8.6, 6.8, P.STONE, 0, 2, false, 0.4)
+	b.fill_rect(Rect2i(0, 14, HEAD_W, HEAD_H - 14), CLEAR)
+	for x in range(5, 20, 3):
+		for y in range(8, 13):
+			Px.tint(b, x, y, P.STONE[0])
+	Px.rect(b, 3, 13, 19, 2, P.STONE[1])
+	Px.rect(b, 3, 13, 19, 1, P.STONE[2])
+	C._rim(b, P.INK_SOFT)
+	C._layer_on(big, b)
+
+# --- v0.2.1 gear ---------------------------------------------------------------------------------------
+
+static func _pt(im: Image, p: Vector2, c: Color) -> void:
+	Px.put(im, roundi(p.x), roundi(p.y), c)
+
+static func _v021_weapon(im: Image, kind: String, q: Dictionary, fh: Vector2) -> void:
+	var ta: float = q.get("ta", 0.0)
+	match kind:
+		"axeman":
+			_axe(im, fh, ta)
+		"crossbowman":
+			_crossbow(im, fh, ta, q.get("cocked", false))
+		"rifler":
+			_long_rifle(im, fh, ta)
+		"trooper":
+			_carbine(im, fh, ta)
+		"machine_gunner":
+			_mg(im, fh, ta, q.get("kneel", false))
+		"sniper":
+			_scoped_rifle(im, fh, ta)
+		"rocket_soldier":
+			_launcher(im, fh, ta, q.get("fired", false))
+		"engineer":
+			_wrench(im, fh, ta)
+		"bandit_musket":
+			_blunderbuss(im, fh, ta)
+		"bandit_gunner":
+			_drum_gun(im, fh, ta)
+
+## Bearded axe: haft with the hand low on it, a wide blade on the -v side near the top, a small back spike.
+static func _axe(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	C._seg(im, h - u * 3.0, h + u * 15.0, P.WOOD[1], 2)
+	C._seg(im, h - u * 3.0, h + u * 15.0, P.WOOD[2], 1)
+	var B := Px.img(CELL, CELL)
+	var bl := PackedVector2Array()
+	for o: Vector2 in [u * 10.0 - v * 0.5, u * 9.0 - v * 4.0, u * 10.0 - v * 6.5, u * 14.0 - v * 7.0,
+			u * 16.5 - v * 5.5, u * 15.5 - v * 0.5]:
+		bl.append(h + o)
+	Px.poly(B, bl, P.METAL[2])
+	Px.poly(B, PackedVector2Array([h + u * 12.0 + v * 0.5, h + u * 13.0 + v * 3.0, h + u * 14.0 + v * 0.5]),
+		P.METAL[2])
+	var bc := h + u * 13.0 - v * 4.0
+	C._shade_blob(B, bc.x - 2.0, bc.y - 2.0, 6.0, 6.0, P.METAL, 1, 3, 0.45)
+	C._seg(B, h + u * 10.0 - v * 6.5, h + u * 14.0 - v * 7.0, P.METAL[4], 1)
+	C._seg(B, h + u * 14.0 - v * 7.0, h + u * 16.5 - v * 5.5, P.METAL[4], 1)
+	Px.paste(im, B, 0, 0)
+
+## Crossbow: stock along u, a steel prod across it bent forward; the string drawn back to the nut when cocked.
+static func _crossbow(im: Image, h: Vector2, deg: float, cocked: bool) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.0 + v * 1.0, h - u * 6.0 - v * 2.5, h - u * 2.0 - v * 1.0,
+		h - u * 2.0 + v * 1.0]), P.WOOD[2])
+	C._seg(im, h - u * 3.0, h + u * 9.0, P.WOOD[1], 2)
+	C._seg(im, h - u * 3.0 + v * 0.5, h + u * 8.0 + v * 0.5, P.WOOD[3], 1)
+	var t0 := h + u * 6.0 + v * 5.0
+	var t1 := h + u * 6.0 - v * 5.0
+	var mid := h + u * 9.0
+	var nut := h + u * 1.0 if cocked else h + u * 6.0
+	C._seg(im, t0, nut, P.WOOL[2], 1)
+	C._seg(im, t1, nut, P.WOOL[2], 1)
+	C._seg(im, t0, mid, P.METAL[2], 1)
+	C._seg(im, mid, t1, P.METAL[1], 1)
+	_pt(im, t0, P.METAL[3])
+	if cocked:    # a bolt on the groove
+		C._seg(im, h + u * 1.0 + v * 1.0, h + u * 10.0 + v * 1.0, P.WOOD[3], 1)
+		_pt(im, h + u * 10.5 + v * 1.0, P.METAL[3])
+
+## Rifler's long rifle: musket stock, a long browned barrel with brass bands, no bayonet.
+static func _long_rifle(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.5 + v * 1.0, h - u * 6.5 - v * 2.5, h - u * 1.0 - v * 1.0,
+		h + u * 0.5 - v * 0.5, h + u * 0.5 + v * 1.0]), P.WOOD[1])
+	C._seg(im, h - u * 5.5 - v * 1.5, h - u * 1.5 - v * 0.5, P.WOOD[0], 1)
+	C._seg(im, h, h + u * 12.0, P.WOOD[1], 2)
+	C._seg(im, h + u * 1.0 + v * 1.0, h + u * 17.0 + v * 1.0, P.METAL[1], 1)
+	C._seg(im, h + u * 4.0 + v * 1.0, h + u * 15.0 + v * 1.0, P.METAL[2], 1)
+	_pt(im, h + u * 6.0 + v * 0.5, P.BRASS[3])
+	_pt(im, h + u * 11.0 + v * 0.5, P.BRASS[3])
+	_pt(im, h + u * 1.5 + v * 1.5, P.METAL[3])
+
+## Trooper's carbine: wooden stock, short steel body, a magazine hanging below.
+static func _carbine(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.0 + v * 0.5, h - u * 6.0 - v * 2.5, h - u * 1.0 - v * 1.0,
+		h - u * 1.0 + v * 1.0]), P.WOOD[2])
+	C._seg(im, h - u * 1.0, h + u * 9.0, P.METAL[1], 2)
+	C._seg(im, h + u * 0.0 + v * 0.5, h + u * 8.0 + v * 0.5, P.METAL[2], 1)
+	C._seg(im, h + u * 9.0, h + u * 14.0, P.METAL[1], 1)
+	C._seg(im, h + u * 4.0 - v * 1.0, h + u * 5.0 - v * 4.0, P.METAL[0], 2)
+	C._seg(im, h + u * 6.0, h + u * 10.0, P.WOOD[2], 1)
+	_pt(im, h + u * 12.5 + v * 1.0, P.METAL[2])
+
+## Machine gun: heavy receiver, a perforated barrel jacket, a brass belt hanging off the side, bipod.
+static func _mg(im: Image, h: Vector2, deg: float, bipod_down: bool) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.0 + v * 1.0, h - u * 6.0 - v * 2.5, h - u * 1.0 - v * 1.5,
+		h - u * 1.0 + v * 1.5]), P.WOOD[1])
+	C._seg(im, h - u * 1.0, h + u * 6.0, P.METAL[1], 3)
+	C._seg(im, h - u * 1.0 + v * 1.0, h + u * 6.0 + v * 1.0, P.METAL[2], 1)
+	C._seg(im, h + u * 6.0, h + u * 13.0, P.METAL[2], 2)
+	for k in 3:
+		_pt(im, h + u * (7.5 + k * 2.0), P.METAL[0])
+	C._seg(im, h + u * 13.0, h + u * 16.0, P.METAL[1], 1)
+	_pt(im, h + u * 15.5 + v * 1.0, P.METAL[2])
+	for k in 4:    # the belt of brass rounds dangling from the feed
+		var p := h + u * (2.0 - k * 0.6) - v * (2.0 + k)
+		_pt(im, p, P.BRASS[3] if k % 2 == 0 else P.BRASS[2])
+		_pt(im, p + u, P.BRASS[1])
+	var bp := h + u * 12.0
+	if bipod_down:
+		C._seg(im, bp, Vector2(bp.x + 2.0, 41.0), P.METAL[0], 1)
+		C._seg(im, bp, Vector2(bp.x - 1.0, 41.0), P.METAL[1], 1)
+	else:
+		C._seg(im, bp - v * 1.5, bp - u * 5.0 - v * 1.5, P.METAL[0], 1)
+
+## Sniper's rifle: drab stock, long thin barrel, a scope on top with a glint.
+static func _scoped_rifle(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.5 + v * 1.0, h - u * 6.5 - v * 2.5, h - u * 1.0 - v * 1.0,
+		h + u * 0.5 + v * 1.0]), DRAB[2])
+	C._seg(im, h, h + u * 9.0, DRAB[1], 2)
+	C._seg(im, h + u * 9.0 + v * 0.5, h + u * 16.0 + v * 0.5, P.METAL[1], 1)
+	C._seg(im, h + u * 1.0 + v * 2.5, h + u * 7.0 + v * 2.5, P.METAL[0], 2)
+	_pt(im, h + u * 7.5 + v * 3.0, P.METAL[4])
+	_pt(im, h + u * 2.0 + v * 1.5, P.METAL[1])
+	_pt(im, h + u * 6.0 + v * 1.5, P.METAL[1])
+
+## Rocket launcher: a drab tube over the shoulder, flared at the back, the warhead poking out the front.
+static func _launcher(im: Image, h: Vector2, deg: float, fired: bool) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 10.0 + v * 2.0, h - u * 12.5 + v * 3.0, h - u * 12.5 - v * 3.0,
+		h - u * 10.0 - v * 2.0]), DRAB[0])
+	C._seg(im, h - u * 10.0, h + u * 9.0, DRAB[1], 3)
+	C._seg(im, h - u * 10.0 + v * 1.0, h + u * 9.0 + v * 1.0, DRAB[2], 1)
+	C._seg(im, h - u * 1.0, h - u * 1.0 - v * 3.5, DRAB[0], 1)
+	C._seg(im, h + u * 4.0, h + u * 4.0 - v * 2.5, DRAB[0], 1)
+	_pt(im, h + u * 2.0 + v * 2.5, P.METAL[3])
+	C._seg(im, h + u * 8.5 + v * 1.5, h + u * 8.5 - v * 1.5, KEY[2], 1)
+	if not fired:
+		Px.poly(im, PackedVector2Array([h + u * 9.0 + v * 2.0, h + u * 13.0, h + u * 9.0 - v * 2.0]), P.METAL[2])
+		_pt(im, h + u * 10.0 + v * 1.0, P.METAL[3])
+
+## Engineer's big open-ended wrench.
+static func _wrench(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	C._seg(im, h - u * 2.0, h + u * 9.0, P.METAL[1], 2)
+	C._seg(im, h - u * 2.0 + v * 0.5, h + u * 8.0 + v * 0.5, P.METAL[3], 1)
+	Px.poly(im, PackedVector2Array([h + u * 8.0 + v * 3.0, h + u * 12.5 + v * 3.0, h + u * 12.5 + v * 0.8,
+		h + u * 10.5 + v * 0.8, h + u * 10.5 - v * 0.8, h + u * 12.5 - v * 0.8, h + u * 12.5 - v * 3.0,
+		h + u * 8.0 - v * 3.0]), P.METAL[2])
+	C._seg(im, h + u * 8.5 + v * 2.5, h + u * 12.0 + v * 2.5, P.METAL[3], 1)
+
+## Bandit blunderbuss: a crude stock and a short brass barrel with a flared bell mouth.
+static func _blunderbuss(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.0 + v * 1.0, h - u * 6.0 - v * 3.0, h - u * 1.0 - v * 1.0,
+		h + u * 0.5 - v * 0.5, h + u * 0.5 + v * 1.0]), P.WOOD[1])
+	C._seg(im, h - u * 5.0 - v * 1.5, h - u * 1.5 - v * 0.5, P.WOOD[0], 1)
+	C._seg(im, h + v * 0.5, h + u * 10.5 + v * 0.5, P.BRASS[2], 2)
+	C._seg(im, h + u * 1.0 + v * 1.5, h + u * 10.0 + v * 1.5, P.BRASS[3], 1)
+	Px.poly(im, PackedVector2Array([h + u * 10.0 + v * 2.0, h + u * 13.5 + v * 3.8, h + u * 13.5 - v * 2.3,
+		h + u * 10.0 - v * 0.5]), P.BRASS[2])
+	C._seg(im, h + u * 13.5 + v * 3.5, h + u * 13.5 - v * 2.0, P.BRASS[4], 1)
+	C._seg(im, h + u * 3.0 - v * 0.5, h + u * 6.0 - v * 0.5, P.ROPE[1], 1)
+
+## Bandit drum gun: wooden stock, a short barrel, a big round drum magazine under it, a front grip.
+static func _drum_gun(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.0 + v * 1.0, h - u * 6.0 - v * 2.5, h - u * 1.0 - v * 1.0,
+		h - u * 1.0 + v * 1.0]), P.WOOD[2])
+	C._seg(im, h - u * 1.0, h + u * 8.0, P.METAL[1], 2)
+	C._seg(im, h + u * 8.0, h + u * 13.0, P.METAL[2], 1)
+	for k in 3:
+		_pt(im, h + u * (9.0 + k * 1.5) - v * 0.5, P.METAL[0])
+	var dc := h + u * 3.5 - v * 3.0
+	Px.shaded_ellipse(im, dc.x, dc.y, 3.0, 3.0, P.METAL, 0, 2, false, 0.4)
+	_pt(im, dc, P.BRASS[2])
+	C._seg(im, h + u * 8.0, h + u * 8.0 - v * 3.0, P.WOOD[1], 1)
+
+## Grenadier's grenade / bomber's bomb: a round black shell with a short fuse.
+static func _bomb(im: Image, p: Vector2, r: float) -> void:
+	Px.shaded_ellipse(im, p.x, p.y, r, r, P.STONE, 0, 2, false, 0.4)
+	_pt(im, p + Vector2(-r * 0.4, -r * 0.4), P.STONE[3])
+	C._seg(im, p + Vector2(0, -r), p + Vector2(1.5, -r - 2.0), P.ROPE[0], 1)
+
+## The grenades / bombs to draw: (x, y, radius). One in the hand unless "nade" is false; one in flight at "fly".
+static func _thrown(kind: String, q: Dictionary, fh: Vector2) -> Array:
+	var r := 2.5 if kind == "grenadier" else 3.5
+	var out := []
+	if q.get("nade", true):
+		out.append(Vector3(fh.x + 1.0, fh.y - r + 0.5, r))
+	if q.has("fly"):
+		var f: Vector2 = fh + (q["fly"] as Vector2)
+		out.append(Vector3(f.x, f.y, r))
+	return out
+
+## Engineer's yellow armband on the near sleeve.
+static func _armband(im: Image, sf: Vector2, fh: Vector2) -> void:
+	var p := sf.lerp(fh, 0.3)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			Px.tint(im, roundi(p.x) + dx, roundi(p.y) + dy, P.FLOWER[0])
+
+## Back gear: the crossbowman's pavise, the engineer's pack + shovel, the bomber's sack of bombs.
+static func _v021_back(im: Image, kind: String, cx: float, cy: float) -> void:
+	match kind:
+		"crossbowman":    # tall team pavise slung on the back
+			var x0 := int(cx) - 14
+			var y0 := int(cy) - 12
+			Px.poly(im, PackedVector2Array([Vector2(x0, y0 + 2), Vector2(x0 + 4, y0), Vector2(x0 + 8, y0 + 2),
+				Vector2(x0 + 8, y0 + 17), Vector2(x0, y0 + 17)]), KEY[2])
+			C._shade_blob(im, x0 + 2.0, y0 + 3.0, 9.0, 14.0, KEY, 1, 3, 0.4)
+			Px.rect(im, x0 + 3, y0 + 2, 2, 14, P.CLOTH_CREAM[2])
+			Px.rect(im, x0 + 3, y0 + 2, 1, 14, P.CLOTH_CREAM[3])
+			C._rim(im, P.WOOD[1])
+		"engineer":       # drab pack, a shovel strapped to it blade-up behind the head
+			C._seg(im, Vector2(cx - 9.0, cy + 2.0), Vector2(cx - 11.0, cy - 15.0), P.WOOD[2], 1)
+			Px.poly(im, PackedVector2Array([Vector2(cx - 13.5, cy - 15.0), Vector2(cx - 8.5, cy - 15.0),
+				Vector2(cx - 9.0, cy - 19.0), Vector2(cx - 11.0, cy - 20.5), Vector2(cx - 13.0, cy - 19.0)]), P.METAL[2])
+			C._seg(im, Vector2(cx - 12.5, cy - 18.5), Vector2(cx - 12.5, cy - 15.5), P.METAL[3], 1)
+			var p := Px.img(CELL, CELL)
+			Px.rect(p, int(cx) - 13, int(cy) - 6, 6, 9, DRAB[1])
+			Px.rect(p, int(cx) - 13, int(cy) - 6, 6, 2, DRAB[2])
+			Px.rect(p, int(cx) - 13, int(cy) - 1, 6, 1, DRAB[0])
+			C._rim(p, DRAB[0])
+			C._layer_on(im, p)
+		_:                # bandit_bomber: lumpy canvas sack, bomb tops poking out
+			Px.shaded_ellipse(im, cx - 10.0, cy - 7.0, 2.4, 2.4, P.STONE, 0, 2, false, 0.4)
+			Px.shaded_ellipse(im, cx - 13.0, cy - 6.0, 2.2, 2.2, P.STONE, 0, 2, false, 0.4)
+			C._seg(im, Vector2(cx - 10, cy - 9.5), Vector2(cx - 9, cy - 12), P.ROPE[0], 1)
+			var s := Px.img(CELL, CELL)
+			Px.shaded_ellipse(s, cx - 11.0, cy - 0.5, 4.5, 6.0, P.CANVAS, 0, 2, false, 0.5)
+			Px.rect(s, int(cx) - 15, int(cy) - 5, 8, 1, P.ROPE[1])
+			C._rim(s, P.CANVAS[0])
+			C._layer_on(im, s)
+
+## Where a gun's muzzle is.
+static func _muzzle(kind: String, q: Dictionary, fh: Vector2) -> Vector2:
+	var u := Vector2.from_angle(deg_to_rad(q.get("ta", 0.0)))
+	var v := u.orthogonal()
+	match kind:
+		"rifler": return fh + u * 17.0 + v * 1.0
+		"trooper": return fh + u * 14.0
+		"machine_gunner": return fh + u * 16.0
+		"sniper": return fh + u * 16.0 + v * 0.5
+		"rocket_soldier": return fh + u * 13.0
+		"bandit_musket": return fh + u * 13.5 + v * 0.8
+		"bandit_gunner": return fh + u * 13.0
+		"crossbowman": return fh + u * 10.0
+	return fh + u * 10.0
+
+static func _v021_tip(kind: String, q: Dictionary, fh: Vector2) -> Vector2:
+	var u := Vector2.from_angle(deg_to_rad(q.get("ta", 0.0)))
+	match kind:
+		"axeman": return fh + u * 13.5 - u.orthogonal() * 5.0
+		"engineer": return fh + u * 11.0
+		"grenadier", "bandit_bomber":
+			var t: Array = _thrown(kind, q, fh)
+			if not t.is_empty():
+				var g: Vector3 = t[t.size() - 1]
+				return Vector2(g.x, g.y)
+			return fh
+	return _muzzle(kind, q, fh)
+
+## Effects (empty pixels only): fuse sparks, bolt streak, muzzle flash / backblast / smoke, spent cases.
+static func _v021_fx(im: Image, kind: String, q: Dictionary, fh: Vector2, fi: int) -> void:
+	var u := Vector2.from_angle(deg_to_rad(q.get("ta", 0.0)))
+	var v := u.orthogonal()
+	match kind:
+		"grenadier", "bandit_bomber":
+			for g: Vector3 in _thrown(kind, q, fh):
+				_fuse_spark(im, Vector2(g.x + 1.5, g.y - g.z - 2.0), fi)
+		"crossbowman":
+			if q.get("bolt", false):
+				C._fx_seg(im, fh + u * 11.0 + v * 1.0, fh + u * 21.0 + v * 1.0, P.WHITE)
+				C._fx_seg(im, fh + u * 13.0, fh + u * 19.0, P.WOOL[1])
+		"axeman", "engineer":
+			pass
+		_:
+			var m := _muzzle(kind, q, fh)
+			if q.get("flash", false):
+				_muzzle_flash(im, m, u)
+				if kind == "bandit_musket":    # scattershot
+					for o: float in [-3.0, 3.0]:
+						var p := m + u * 8.0 + v * o
+						C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[3])
+				if kind == "rocket_soldier":    # backblast
+					_smoke(im, fh - u * 13.0 + Vector2(0, 3))
+					var b := fh - u * 13.0
+					for k in 3:
+						var p := b - u * float(k)
+						C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[3] if k == 0 else P.FIRE[2])
+			if q.get("smoke", false):
+				_smoke(im, m)
+			if q.get("casing", false):
+				C._fx_put(im, roundi(fh.x) - 1, roundi(fh.y) - 6, P.BRASS[3])
+				C._fx_put(im, roundi(fh.x) - 3, roundi(fh.y) - 8, P.BRASS[2])
+
+## Down frame: the dropped weapon on the ground behind the body.
+static func _v021_down_gear(im: Image, kind: String) -> void:
+	match kind:
+		"axeman":
+			_axe(im, Vector2(40, 42), 184.0)
+		"crossbowman":
+			_crossbow(im, Vector2(29, 40), -3.0, false)
+		"rifler":
+			_long_rifle(im, Vector2(25, 41), -3.0)
+		"grenadier":
+			_bomb(im, Vector2(38, 41), 2.5)
+		"trooper":
+			_carbine(im, Vector2(27, 41), -3.0)
+		"machine_gunner":
+			_mg(im, Vector2(26, 41), -3.0, false)
+		"sniper":
+			_scoped_rifle(im, Vector2(26, 41), -3.0)
+		"rocket_soldier":
+			_launcher(im, Vector2(31, 40), -3.0, true)
+		"engineer":
+			_wrench(im, Vector2(31, 41), -8.0)
+		"bandit_musket":
+			_blunderbuss(im, Vector2(28, 41), -3.0)
+		"bandit_bomber":
+			_bomb(im, Vector2(37, 41), 3.5)
+			_bomb(im, Vector2(43, 41), 3.0)
+		_:
+			_drum_gun(im, Vector2(27, 40), -3.0)
+
+## Down frame: team-coloured torso marks (belts, webbing) for the soldier kinds.
+static func _v021_down_marks(im: Image, kind: String) -> void:
+	match kind:
+		"rifler":
+			for k in 8:
+				Px.tint(im, 19 + k, 33 + k, P.STONE[0])
+		"grenadier":
+			for k in 8:
+				Px.tint(im, 19 + k, 33 + k, P.CLOTH_CREAM[3])
+				Px.tint(im, 26 - k, 33 + k, P.CLOTH_CREAM[2])
+		"machine_gunner":
+			for k in 8:
+				Px.tint(im, 19 + k, 33 + k, P.BRASS[3] if k % 2 == 0 else P.BRASS[1])
+		"axeman":
+			for y in range(32, 41):
+				Px.tint(im, 17, y, P.METAL[2] if y % 2 == 0 else P.METAL[1])
+		_:
+			for k in 8:
+				Px.tint(im, 19 + k, 33 + k, DRAB[2])
