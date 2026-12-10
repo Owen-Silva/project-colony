@@ -40,7 +40,7 @@ func _process(d: float) -> bool:
 		0:
 			if _t > 3.0:
 				var s = main.sim
-				s.colony.tech.unlock_all()      # direct: the Mine needs Mining researched
+				s.colony.tech.unlock_all(true)      # direct: the Mine needs Mining researched
 				_find_spots(s)
 				print("BUILDMODE seed %d hero %s home %s mine %s far %s" % [seed_n, s.hero_tile(), s.colony.home, _mine, _far])
 				_key(KEY_1)

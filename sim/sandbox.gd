@@ -68,7 +68,7 @@ static func enable(sim, on: bool) -> void:
 	var c = sim.colony
 	c.sandbox = on
 	if on:
-		c.tech.unlock_all()
+		c.tech.unlock_all(true)   # v0.2.1: the sandbox opens the modern tree too
 		top_up(sim)
 
 ## Once a sim second in a sandbox world: every resource back up to STOCK.
@@ -294,7 +294,7 @@ static func cheat(sim, name: String, args: Array) -> void:
 			c.instant_build = not c.instant_build if a0 == "" else a0 == "on"
 			sim.event("Instant build %s." % ("on" if c.instant_build else "off"))
 		"unlockall", "unlock_all":
-			c.tech.unlock_all()
+			c.tech.unlock_all(true)
 			var why := charter(sim) if c.econ == null or not c.econ.chartered() else ""
 			sim.event("Unlocked every tech%s." % (" and chartered the town economy" if why == "" and c.econ != null else ""))
 			if why != "" and why != "The town already has a charter.":

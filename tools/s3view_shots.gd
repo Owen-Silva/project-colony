@@ -117,7 +117,7 @@ func _run() -> void:
 ## nearest other deposit used up. Buildings are dropped in finished (still life, no stepping).
 func _colony() -> Dictionary:
 	var c = sim.colony
-	c.tech.unlock_all()
+	c.tech.unlock_all(true)
 	var ht: Vector2i = sim.hero_tile()
 	# explore a wide area so the map has terrain and deposits round the colony
 	var wc := Defs.WORLD_WIDTH_CHUNKS

@@ -82,7 +82,7 @@ const NODES := [
 ]
 
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
-## these unless asked for the modern tree too, so a sandbox world's saved / hashed tech list is byte-identical to v0.2.0.
+## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
 const BASE_NODE_COUNT := 18
 ## Era (army-modern plan 3.1): derived from researched nodes on every call, never saved or cached. Both lockstep
 ## peers read the same `done`, so they agree.
@@ -240,8 +240,8 @@ func unlock(id: String) -> void:
 	if current == id:
 		current = _pop_queue()
 
-## modern false (every caller today: sandbox, /unlock_tech all, bench) = the v0.2.0 tree only, so sandbox worlds keep
-## their v0.2.0 save / hash. true = the modern nodes as well (flip the callers on purpose, with fixtures re-recorded).
+## modern false (the default) = the v0.2.0 tree only. true = the modern nodes as well: the sandbox, /unlock_tech all
+## and bench pass true since v0.2.1 (sandbox hashes changed then; the xplat TOWN fixture was re-recorded).
 func unlock_all(modern: bool = false) -> void:
 	for i in (NODES.size() if modern else BASE_NODE_COUNT):
 		var n: Dictionary = NODES[i]

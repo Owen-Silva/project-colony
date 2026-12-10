@@ -109,7 +109,7 @@ func test_tech_modern_v020_state(t) -> void:
 	var again = Tech.new()
 	again.from_dict(JSON.parse_string(JSON.stringify(tech.to_dict())))
 	t.check(JSON.stringify(again.to_dict()) == s_old, "second round trip identical")
-	# unlock_all() (sandbox, /unlock_tech all, bench) saves exactly the v0.2.0 list, in v0.2.0 order.
+	# unlock_all() (default; the sandbox, /unlock_tech all and bench pass true since v0.2.1) saves exactly the v0.2.0 list, in v0.2.0 order.
 	var sb = Tech.new()
 	sb.unlock_all()
 	var want: Array = []

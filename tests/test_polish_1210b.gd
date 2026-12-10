@@ -69,7 +69,7 @@ func scene_test_polish_1210b_research_all_done_hides_stop_clear(t) -> void:
 	sv.add_child(ts)
 	ts.open(s)
 	t.check(ts.stop_btn.visible and ts.clear_btn.visible, "fresh tree: Stop and Clear queue shown")
-	s.colony.tech.unlock_all()
+	s.colony.tech.unlock_all(true)   # v0.2.1: every card, modern ones too
 	s.colony.tech.queue_clear()
 	ts.refresh(s)
 	t.check(ts.status.text.begins_with("Research complete"), "all done: %s" % ts.status.text)

@@ -5,7 +5,7 @@ const Defs = preload("res://sim/defs.gd")
 const Tech = preload("res://sim/tech.gd")
 
 func test_tech_nodes_shape(t) -> void:
-	t.check(Tech.NODES.size() == 18, "18 nodes (lane hauling added carts, lane qol-wp surveying, lane charter civics): %d" % Tech.NODES.size())
+	t.check(Tech.NODES.size() == 34, "34 nodes (lane hauling added carts, lane qol-wp surveying, lane charter civics, v0.2.1 16 modern military): %d" % Tech.NODES.size())
 	var seen := {}
 	var cells := {}
 	for n in Tech.NODES:
