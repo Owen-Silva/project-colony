@@ -98,7 +98,8 @@ func _name_new() -> void:
 			skipped.append("squad %s not created" % pe[0])
 	pending.clear()
 
-func _order(names: Array, op: String, at: Vector2i, arg: int = 0, by: int = -2, at2: Vector2i = Vector2i(-1, -1)) -> void:
+func _order(names: Array, op: String, at: Vector2i, arg: int = 0, by: int = -2, at2: Vector2i = Vector2i(-1, -1),
+		q: bool = false, target: int = -1) -> void:
 	var ids: Array = []
 	for nm in names:
 		if int(sq.get(nm, -1)) >= 0:
@@ -106,7 +107,23 @@ func _order(names: Array, op: String, at: Vector2i, arg: int = 0, by: int = -2, 
 	if ids.is_empty():
 		skipped.append("order %s %s: no squad" % [op, str(names)])
 		return
-	_send(Commands.army_order(0, ids, op, at.x, at.y, false, arg, at2.x, at2.y), by)
+	_send(Commands.army_order(0, ids, op, at.x, at.y, q, arg, at2.x, at2.y, target), by)
+
+## The first live member (army unit id) of squad `name`, -1 if none (read-only; used as an attack target / garrison id).
+func _unit_of(name: String, k: int = 0) -> int:
+	var i := int(sq.get(name, -1))
+	if i < 0 or s.army == null or not s.army.squads.is_live(i):
+		return -1
+	var m = s.army.squads.members[i]
+	return int(m[k]) if k < m.size() else -1
+
+## Every army_order op once, plus q / arg / the drag line (a drill on squad `own` with enemy squad `foe` as target).
+func _drill(own: String, foe: String, at: Vector2i, by: int = -2) -> void:
+	_order([own], "move", at, 0, by, at + Vector2i(0, 3))
+	_order([own], "hold", at, 120, by, Vector2i(-1, -1), true)
+	_order([own], "idle", at, 0, by)
+	_order([own], "attack", at, 0, by, Vector2i(-1, -1), false, _unit_of(foe))
+	_order([own], "move", at + Vector2i(2, 0), 0, by, Vector2i(-1, -1), true)
 
 ## A w x h rectangle of open ground (passable, nothing built) near `near`, scanning rings outward like
 ## Sandbox._spot; Vector2i(-1, -1) if none within 30 tiles.
@@ -277,16 +294,9 @@ func _act_army(t: int) -> void:
 			_recruit_send()
 
 func _gate_lock(gate: Vector2i, on: bool) -> void:
-	if not hk.get("gate_lock", false):
-		if on:
-			skipped.append("gate_lock (command not on this tree)")
-		return
-	_send(_cmds_scr().call("gate_lock", 0, gate.x, gate.y, on))
+	_send(Commands.gate_lock(0, gate.x, gate.y, on))
 
 func _recruit(h: Vector2i) -> void:
-	if not hk.get("recruit", false):
-		skipped.append("recruit (barracks recruit not on this tree)")
-		return
 	var at := Sandbox._spot(s, "barracks", h)
 	if at.x < 0:
 		skipped.append("recruit (no barracks spot)")
@@ -301,7 +311,7 @@ func _recruit_send() -> void:
 	var at: Vector2i = _a["barracks_at"]
 	for b in s.colony.buildings:
 		if String(b.get("kind", "")) == "barracks" and int(b.get("x", -1)) == at.x and int(b.get("y", -1)) == at.y:
-			_send(_cmds_scr().call("recruit", 0, int(b.get("id", -1)), "militia", 3))
+			_send(Commands.recruit(0, int(b.get("id", -1)), "militia", 3))
 			notes["barracks_done"] = bool(b.get("done", false))
 			return
 	skipped.append("recruit (barracks not placed)")
@@ -409,8 +419,3 @@ func _act_pvp(t: int) -> void:
 			_send(Commands.player_online(0, C), -1)
 		54000:
 			_order(["A1"], "retreat", _home(A), 0, A)
-
-## commands.gd as a plain Variant, so constructors a newer tree adds (gate_lock, recruit) are called by name at run
-## time (a direct Commands.gate_lock() would not parse on a tree without it).
-func _cmds_scr():
-	return load("res://sim/commands.gd")
