@@ -2537,7 +2537,7 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	var iy := roundi(hy)
 	var h := Px.img(44, 30)
 	Px.ellipse(h, 31.5, hy, 4.0, 3.6, l[3])
-	Px.ellipse(h, 35.0, hy + 1.3, 2.2, 1.8, l[3])
+	Px.ellipse(h, 34.0, hy + 1.3, 2.2, 1.8, l[3])
 	Chars._shade_blob(h, 32.0, hy - 1.0, 6.0, 5.0, l, 1, 4, 0.5)
 	# the cream ruff flares under the jaw to a point (the lynx's beard)
 	for p: Vector2i in [Vector2i(29, 2), Vector2i(30, 3), Vector2i(31, 3), Vector2i(32, 2), Vector2i(33, 3),
@@ -2552,7 +2552,7 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 		h.set_pixel(ex, iy - 6 + ef, l[0])
 		h.set_pixel(ex, iy - 7 + ef, l[0])
 	h.set_pixel(33, iy - 1, l[1] if (not walk and f == 3) else AU_PUMPKIN[4])
-	h.set_pixel(37, iy + 1, P.INK)
+	h.set_pixel(36, iy + 1, P.INK)
 	Chars._layer_on(c, t, l[0])
 	Chars._layer_on(c, far, l[0])
 	Chars._layer_on(c, b, l[0])
