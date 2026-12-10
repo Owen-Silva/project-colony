@@ -39,7 +39,7 @@ func _probe(cit, hid: int, kind: String, out: int) -> bool:
 	var ch = cit.ch
 	ch._c = cit
 	ch.hid = hid
-	ch._pipeline()
+	ch._pipeline(0)           # tick 0: no family's siting failure is open
 	var ok: bool = ch._entry_open(kind, out)
 	ch._c = null
 	return ok

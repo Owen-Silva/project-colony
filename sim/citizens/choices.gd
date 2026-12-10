@@ -170,7 +170,7 @@ func _snapshot(h: int) -> void:
 	for j in own_ids.size():
 		if own_done[j] == 1 and DC.UNITS_DAY.has(own_kind[j]):
 			var su: Array = DC.UNITS_DAY[own_kind[j]]
-			sell_cap[int(su[0])] += int(su[1]) * own_cap[j]
+			sell_cap[int(su[0])] += int(su[1]) * own_cap[j] * (DC.FOOD_SELL_DAYS if int(su[0]) == FOOD else 1)
 	lack.fill(0)
 	need_r.fill(0)
 	site = 0
@@ -266,6 +266,8 @@ func _project_floor() -> void:
 	var pk: String = _c.hh.plan_kind[hid]
 	if pk == "":
 		return
+	if not DC.FOOD_KINDS.has(pk) and _c.hh.get_sat(hid, DC.Tier.FOOD) < DC.FLOOR_FOOD_BP:
+		return                     # lane cit-herd: food first (FLOOR_FOOD_BP); a food project keeps its floor (cit-bal)
 	var tl := 0
 	for r in RES:
 		tl += lack[r]
@@ -550,7 +552,14 @@ func _bld_value(kind: String, ls: int) -> int:
 	var u: Array = DC.UNITS_DAY[kind]
 	var out: int = int(u[0])
 	var units: int = int(u[1]) * _pct(ls) / 100
-	var val: int = units * v[out] * (BP - levy) / BP
+	# Lane cit-herd: a food business sells. While food was short at the last market day (wanted > offered, so the
+	# clearing price heads to its cap) its output below the sale stock is worth that price, not the 30 % a spare
+	# hand-gathered meal fetches: at 30 % a farm's 15 a day lost to 42 logs by hand, so built farms stood idle
+	# while families went hungry (no-player seed 2: 3 farms, nobody on them).
+	var vo: int = v[out]
+	if out == FOOD and vo > 0 and _c.short_days[FOOD] > 0:
+		vo = maxi(vo, int(DC.BASE_VP[FOOD]) * DC.MARKET_MAX_BP / BP)
+	var val: int = units * vo * (BP - levy) / BP
 	var inr: int = int(u[2])
 	if inr >= 0:
 		var inn: int = int(u[3]) * _pct(ls) / 100

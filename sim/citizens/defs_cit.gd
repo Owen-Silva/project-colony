@@ -73,6 +73,13 @@ const ENTRY_COVER_DAYS := 2
 ## Food (lane cit-herd): while food is short SHORT_DAYS_FOR_BUILD market days running, a food business may also open
 ## while the town's food businesses (ENTRY_HANDS each) make under FOOD_ENTRY_PCT of what the town eats a day.
 const FOOD_ENTRY_PCT := 100
+## Lane cit-herd (no-player seed 2 probe): a food business keeps FOOD_SELL_DAYS days of its output for sale (the town's
+## granary now that families no longer each farm); with one day the town held ~4 meals a head and the births gate
+## (10 a head) never opened.
+const FOOD_SELL_DAYS := 2
+## A household whose tier-1 food is under this does not lift project goods to the project's payback (food first): a
+## starving family of 2 fetched logs for its sawmill for 3 game days with no food in hand.
+const FLOOR_FOOD_BP := 5000
 
 enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
 const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
