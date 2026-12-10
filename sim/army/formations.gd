@@ -66,7 +66,7 @@ static func _local(form: int, n: int, f_loc: PackedInt32Array, s_loc: PackedInt3
 	while i < n:
 		var rw := mini(w, n - i)
 		# centre-out order: k = 0, 1, -1, 2, -2 ... over half-steps (2j - (rw - 1)) * sp / 2
-		var order := PackedInt32Array()
+		var order := []     # table build only (once): Array, since PackedInt32Array has no sort_custom
 		for j in rw:
 			order.append(j)
 		order.sort_custom(func(p, q): return _centre_before(p, q, rw))
