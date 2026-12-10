@@ -50,48 +50,38 @@ static func _done(sv: SubViewport, keep: int) -> void:
 	sv.free()
 	GameTheme.ui_scale = keep
 
-## Citizens on, every good in stock, and one of every kind built (six farms, all staffed: "12 / 12"): a Buildings
-## list long enough to scroll at every size, beside the tallest middle column (as the s3 shots).
-static func _busy_sim():
+## Citizens on and every good in stock: the tallest middle column (as polish-1210c and the s3 shots).
+static func _s3_like_sim():
 	var keep: bool = Sim.citizens_new_worlds
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	s.new_game(4242)
 	Sim.citizens_new_worlds = keep
-	var c = s.colony
-	c.sandbox = true   # placing only (costs, unlocks); off again before the overview opens (its Stored stays 4-digit)
 	for r in Defs.RES_COUNT:
-		c.stock[r] = 10006 + r * 7
-	var kinds: Array = Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3 + ["farm", "farm", "farm", "farm", "farm", "house", "house"]
-	var why := {}   # kind -> the last refusal (only shown when the list comes out too short)
-	for kind in kinds:   # the first free spot near home (as test_families' _place_done)
-		for off: Vector2i in c._rings(20):
-			if maxi(absi(off.x), absi(off.y)) < 2:
-				continue
-			var x: int = c.home.x + off.x
-			var y: int = c.home.y + off.y
-			var err: String = c.placement_error(kind, x, y)
-			why[kind] = err
-			if err == "":
-				var id: int = c.place(kind, x, y)
-				if id > 0:
-					c.debug_complete(id)
-					break
-	for b in c.buildings:
-		if String(b.kind) == "farm" and bool(b.get("done", true)):
-			b["workers"] = int(Defs.bdef("farm").get("cap", 0))
-	s.set_meta(&"why", why)
-	c.sandbox = false
-	for r in Defs.RES_COUNT:
-		c.stock[r] = 300 + r * 7
+		s.colony.stock[r] = 300 + r * 7
 	return s
+
+## What the Buildings list reads (building_counts: kind / done / workers): the crate, one of every kind with a worker,
+## and six staffed farms ("12 / 12"). Long enough to scroll at every size; placing real ones near home runs out of
+## reachable ground and the stage-3 kinds are locked in a fresh world.
+class FakeColony extends RefCounted:
+	var buildings: Array = []
+	func _init() -> void:
+		buildings.append({"kind": "crate", "done": true})
+		for kind in Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3:
+			if kind != "farm":
+				buildings.append({"kind": kind, "done": true, "workers": 1})
+		for i in 6:
+			buildings.append({"kind": "farm", "done": true, "workers": 2})
+		buildings.append({"kind": "house", "done": false})
 
 func scene_test_polish_1210d_buildings_scrollbar_clears_last_column(t) -> void:
 	var keep: int = GameTheme.ui_scale
-	var s = _busy_sim()
-	var counts := Overview.building_counts(s.colony)
-	t.check(counts.has("farm") and int(counts["farm"][3]) >= 10,
-		"the test world has a two-digit farm cap (%s; %d kinds; refusals %s)" % [counts.get("farm", []), counts.size(), s.get_meta(&"why")])
+	var s = _s3_like_sim()
+	var fake := FakeColony.new()
+	var counts := Overview.building_counts(fake)
+	t.check(counts.has("farm") and int(counts["farm"][3]) == 12 and int(counts["farm"][2]) == 12,
+		"the test list has a staffed farm row with a two-digit cap (%s)" % [counts.get("farm", [])])
 	for vp: Vector2i in SIZES:
 		var sv := _viewport(t, vp)
 		var ov = Overview.new()
@@ -101,6 +91,7 @@ func scene_test_polish_1210d_buildings_scrollbar_clears_last_column(t) -> void:
 		var fam = ov.panel.find_child("FamiliesPanel", true, false)
 		if fam != null:
 			fam.refresh(s)
+		ov._fill_buildings(fake)
 		_layout(ov.root)
 		ov._fit()
 		_layout(ov.root)
