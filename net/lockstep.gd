@@ -21,7 +21,8 @@ extends RefCounted
 ## by = -1. A client's WORLD command becomes a request (signal `request`) unless it may act at once (resume, slow down).
 
 signal reloaded(new_sim)            # after a join round trip: the view must re-attach to new_sim
-signal desynced(info: Dictionary)   # {"turn", "tick", "mine", "theirs", "who"}: the run is stopped
+signal desynced(info: Dictionary)   # {"turn", "tick", "mine", "theirs", "who", "why", host: "healing"}: the run goes
+                                    # on; the host reloads that player's world from its own (host_resync)
 signal bundle_out(text: String)     # host: broadcast this bundle to every active client
 signal to_host(msg: Dictionary)     # client: send this to the host
 signal snapshot_out(slots: Array, turn: int, text: String)   # host: these joiners start at `turn` from `text`
@@ -29,6 +30,9 @@ signal checkpoint(turn: int, tick: int, h: int)   # my hash at a checkpoint (log
 signal request(slot: int, pid: int, cmd: Dictionary)   # host: a client asked for a WORLD change; grant = host_sys(cmd)
 signal want_parts(slot: int, u: int)   # host: a client's checkpoint u differs; ask it for its records (window_recs)
 signal desync_part(text: String, info: Dictionary)   # host: the part that differs, named (after host_parts)
+signal resynced(info: Dictionary)   # a desync healed: client = the host's world replaced mine {"turn", "count"};
+                                    # host = it sent its world to these players {"turn", "slots"}
+signal resync_refused(slot: int, why: String)   # host: this player desyncs again and again; the session drops them
 
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -42,6 +46,8 @@ const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
 const KEEP_HASHES := 64
 const KEEP_RECS := 4              # windows of slice records kept (the desync report reads one)
+const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN turns; the next desync drops them instead
+const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue"]
 
@@ -51,7 +57,9 @@ var me := 0                       # my slot (host = 0)
 var turn := 0                     # the next turn to run
 var roster := {}                  # slot -> {"name": String, "from": first turn whose input is required, "pid": colony}
 var pace := true                  # false (tests): run turns as fast as inputs allow
-var stopped := ""                 # non-empty = halted (desync); the reason
+var stopped := ""                 # non-empty = halted (a reload failed, or the host said stop); the reason
+var out_of_step := ""             # client: non-empty = my world differs from the host's (the reason); a reload is coming
+var resyncs := 0                  # client: times my world was reloaded from the host's; host: reloads it sent
 var settings_version := 1
 
 var _outbox: Array = []           # my commands since my last input
@@ -66,6 +74,11 @@ var hash_us := 0                  # the last turn's slice + pulse hashing time (
 var hash_us_max := 0
 var _hashes := {}                 # turn -> my hash at that checkpoint
 var _host_hash: Array = []        # host: [turn, hash] to put in the next bundle
+var _resyncs: Array = []          # host: slots whose world is reloaded from mine after the next bundle ("rs")
+var _resync_at := {}              # host: slot -> turn of its last "rs" bundle (its hashes up to then are stale)
+var _resync_log := {}             # host: slot -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
+var _await_snap := false          # client: I ran my "rs" bundle; the turns wait for the host's world
+var _snap_ready = null            # client: [sim, turn, roster] from the host, kept until I reach my "rs" bundle
 var _acc := 0.0
 var turns_run := 0
 var turns_per_advance := MAX_TURNS_PER_FRAME   # tools that act between turns set 1
@@ -85,11 +98,14 @@ func start_client(p_sim, slot: int, first_turn: int, p_roster: Dictionary) -> vo
 	is_host = false
 	me = slot
 	turn = first_turn
+	_set_roster(p_roster)
+	_attach(p_sim)
+
+func _set_roster(p_roster: Dictionary) -> void:
 	roster = {}
 	for k in p_roster:
 		roster[int(k)] = {"name": String(p_roster[k].get("name", "")), "from": int(p_roster[k].get("from", 0)),
 			"pid": int(p_roster[k].get("pid", int(k)))}
-	_attach(p_sim)
 
 ## My colony (pid), or -1 before I am in the roster.
 func my_pid() -> int:
@@ -145,6 +161,9 @@ func host_remove_player(slot: int) -> void:
 		if int(_joins[i].slot) == slot:
 			_sys.append(Commands.player_offline(0, int(_joins[i].pid)))
 			_joins.remove_at(i)              # left before its turn came: never listed
+	_resyncs.erase(slot)                     # a slot may come back as someone else: no reloads carried over
+	_resync_at.erase(slot)
+	_resync_log.erase(slot)
 	if roster.has(slot):
 		_sys.append(Commands.player_offline(0, pid_of_slot(slot)))
 		roster.erase(slot)
@@ -206,6 +225,16 @@ func _build_bundle() -> String:
 	if not _leaves.is_empty():
 		b["l"] = _leaves.duplicate()
 		_leaves.clear()
+	if not _resyncs.is_empty():
+		var rs: Array = []
+		for s in _resyncs:
+			if roster.has(s) and s != me:
+				rs.append(s)
+				_resync_at[s] = u
+				(_resync_log.get_or_add(s, []) as Array).append(u)
+		_resyncs.clear()
+		if not rs.is_empty():
+			b["rs"] = rs
 	if not _host_hash.is_empty():
 		b["hh"] = _host_hash
 		_host_hash = []
@@ -223,11 +252,35 @@ func _at_once(cmd: Dictionary) -> bool:
 
 ## A client's checkpoint hash (host side).
 func host_hash(slot: int, u: int, h: int, tick: int) -> void:
-	if stopped != "" or not _hashes.has(u):
+	if stopped != "" or not _hashes.has(u) or _stale(slot, u):
 		return
 	if int(_hashes[u]) != h:
 		_desync(u, tick, int(_hashes[u]), h, slot)
 		want_parts.emit(slot, u)
+
+## Host: a hash or report from this player about turn u predates a reload of its world (already being healed).
+func _stale(slot: int, u: int) -> bool:
+	return _resyncs.has(slot) or u <= int(_resync_at.get(slot, -1))
+
+## Host: this player's world differs from mine (checkpoint u, -1 = unknown). Every machine re-loads its world at the
+## next bundle, as for a join, and this player loads MINE instead of its own: the desync heals without a rejoin and
+## nobody else stops. false = it already desynced RESYNC_MAX times within RESYNC_SPAN turns (a reload does not fix
+## that bug): resync_refused, and the session drops the player (they can rejoin).
+func host_resync(slot: int, u := -1) -> bool:
+	if not is_host or slot == me or not roster.has(slot):
+		return false
+	if _resyncs.has(slot) or (u >= 0 and _stale(slot, u)):
+		return true
+	var recent: Array = []
+	for t in _resync_log.get(slot, []):
+		if turn - int(t) < RESYNC_SPAN:
+			recent.append(t)
+	_resync_log[slot] = recent
+	if recent.size() >= RESYNC_MAX:
+		resync_refused.emit(slot, "Your world keeps falling out of step with the host's. Rejoin to load it again.")
+		return false
+	_resyncs.append(slot)
+	return true
 
 # --- Client --------------------------------------------------------------------------------------------------------
 
@@ -265,7 +318,7 @@ func advance(delta: float) -> float:
 
 ## The next turn can run now (host: every needed input is in; client: its bundle arrived).
 func ready() -> bool:
-	return stopped == "" and sim != null and (_host_ready() if is_host else _bundles.has(turn))
+	return stopped == "" and not _await_snap and sim != null and (_host_ready() if is_host else _bundles.has(turn))
 
 ## Milliseconds the next turn has been waiting (0 = not waiting).
 func stall_ms() -> int:
@@ -291,8 +344,23 @@ func run_next() -> void:
 			roster[int(e.slot)] = {"name": String(e.name), "from": int(e.from), "pid": int(e.get("pid", int(e.slot)))}
 		for s in b.get("l", []):
 			roster.erase(int(s))
-	if b.has("j"):
-		_round_trip(b.j)
+	# Joiners, and players whose world fell out of step ("rs"), start from the host's world after this turn: every
+	# machine re-loads its own world here; a client listed in "rs" waits for the host's instead.
+	var rt: Array = []
+	for e in b.get("j", []):
+		rt.append(int(e.slot))
+	var rs: Array = []
+	for s in b.get("rs", []):
+		rs.append(int(s))
+	rt.append_array(rs)
+	var reload_mine := not is_host and rs.has(me)
+	if reload_mine:
+		_await_snap = true
+	elif not rt.is_empty():
+		_round_trip(rt)
+		if is_host and not rs.is_empty() and stopped == "":
+			resyncs += rs.size()
+			resynced.emit({"turn": turn, "slots": rs})
 	# My input for u + INPUT_DELAY (the host keeps its own; a client sends it).
 	var cmds := _outbox
 	_outbox = []
@@ -300,6 +368,10 @@ func run_next() -> void:
 		host_input(me, u + INPUT_DELAY, cmds)
 	else:
 		to_host.emit({"t": "in", "u": u + INPUT_DELAY, "c": cmds})
+	if reload_mine:
+		if _snap_ready != null:
+			_apply_snap()
+		return                                   # my world is replaced: nothing of it to hash
 	# This turn's slice + pulse; every HASH_EVERY turns the window's checkpoint (a joiner skips its partial window).
 	_record(u)
 	if u % HASH_EVERY == HASH_EVERY - 1 and _recs.has(u - HASH_EVERY + 1):
@@ -340,8 +412,42 @@ func _run_bundle(b: Dictionary) -> void:
 		if sim.paused:
 			break
 
-## After a join: every machine re-loads its own state from JSON at the same turn; the host sends its text on.
-func _round_trip(joins: Array) -> void:
+## Client: the host's world for my "rs" bundle (the session loaded it). It replaces mine once I have run that bundle.
+func client_snap(p_sim, first_turn: int, p_roster: Dictionary) -> void:
+	_snap_ready = [p_sim, first_turn, p_roster]
+	if _await_snap:
+		_apply_snap()
+
+## Client: waiting for the host's world (my "rs" bundle ran; the turns hold).
+func awaiting_world() -> bool:
+	return _await_snap
+
+func _apply_snap() -> void:
+	var p_sim = _snap_ready[0]
+	var first_turn: int = _snap_ready[1]
+	var p_roster: Dictionary = _snap_ready[2]
+	_snap_ready = null
+	_await_snap = false
+	if first_turn != turn:
+		_stop("Could not reload the host's world (it is turn %d, mine is %d)." % [first_turn, turn])
+		return
+	if sim != null:
+		sim.net_out = null
+	_set_roster(p_roster)
+	_attach(p_sim)
+	_recs.clear()                                # my old records describe the old world: the next full window hashes
+	_hashes.clear()
+	for k in _bundles.keys():
+		if int(k) < turn:
+			_bundles.erase(k)
+	out_of_step = ""
+	resyncs += 1
+	reloaded.emit(p_sim)
+	resynced.emit({"turn": turn, "count": resyncs})
+
+## After a join or a resync: every machine re-loads its own state from JSON at the same turn; the host sends its
+## text on to these slots.
+func _round_trip(slots: Array) -> void:
 	var text := SaveSystem.to_json(sim, settings_version)
 	var s2 = Sim.new()
 	var err := SaveSystem.from_json(text, s2)
@@ -352,9 +458,6 @@ func _round_trip(joins: Array) -> void:
 	_attach(s2)
 	reloaded.emit(s2)
 	if is_host:
-		var slots: Array = []
-		for e in joins:
-			slots.append(int(e.slot))
 		snapshot_out.emit(slots, turn, text)
 
 # --- Hash ----------------------------------------------------------------------------------------------------------
@@ -502,7 +605,6 @@ func host_parts(slot: int, u: int, theirs: Array) -> String:
 		var where := "the world (clock)" if i == 0 else "%s (hero, people or stock)" % _owner(i - 1)
 		text = "Desync in %s at tick %d." % [where, int(pulse_at[0])]
 	if text != "":
-		stopped = text
 		desync_part.emit(text, {"turn": u, "who": slot})
 	return text
 
@@ -538,10 +640,21 @@ static func state_hash(s) -> int:
 		parts.append(String(s.families.canonical()).hash())
 	return hash(parts)
 
+## A checkpoint differs. Nobody stops: the host reloads that player's world from its own (host_resync); a client
+## marks itself out of step and keeps running until its "rs" bundle (the host hears of it twice: its own compare and
+## the client's desync_seen, which also covers a lost compare).
 func _desync(u: int, tick: int, mine: int, theirs: int, who: int) -> void:
 	var info := {"turn": u, "tick": tick, "mine": mine, "theirs": theirs, "who": who}
-	_stop("Desync at tick %d (turn %d): this world no longer matches %s." % [tick, u,
-		"the host's" if not is_host else "%s's" % String(roster.get(who, {}).get("name", "player %d" % who))])
+	var why := "Desync at tick %d (turn %d): this world no longer matches %s." % [tick, u,
+		"the host's" if not is_host else "%s's" % String(roster.get(who, {}).get("name", "player %d" % who))]
+	info["why"] = why
+	push_warning("Lockstep: " + why)
+	if is_host:
+		info["healing"] = host_resync(who, u)
+	elif out_of_step != "" or _await_snap:
+		return                                   # already being healed: one report per episode
+	else:
+		out_of_step = why
 	desynced.emit(info)
 
 func _stop(why: String) -> void:
