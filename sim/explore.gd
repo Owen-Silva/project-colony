@@ -69,6 +69,14 @@ var hero_src := Vector3i(-1, -1, 0)   # registered (cell x, cell y, radius tiles
 var src_a := {}       # colonist id -> Vector3i(cell x, cell y, radius)
 var src_b := {}       # building id -> Vector3i(cell x, cell y, radius)
 var src_c := {}       # army unit row -> Vector3i(cell x, cell y, radius): this player's own units in the field (lane world-fog)
+## lane world-fog2: army sources are stamped once per occupied cell, not once per unit (a marching block puts a dozen
+## units in each cell, so most cell steps only move a unit between two cells that stay lit). counts then holds, per
+## cell, the hero + colonists + buildings + one per distinct army cell whose disc covers it; the set of cells seen
+## (counts' keys, live, masks, the hash) is exactly the same as stamping every unit.
+var _acell := {}      # army source cell key -> number of my units registered there (> 0 only)
+var _akey := PackedInt32Array()   # army row -> its src_c cell key, -1 = no source (mirror of src_c for the skip test)
+var _amir := false    # _akey/_acell built from src_c (false after a load)
+var _ahi := 0         # every src_c row is below this (the high-water scan only runs when the army shrank under it)
 var waypoints: Array = []   # Dicts {id, name, color, x, y, hidden, auto ("", "ko" or "home")}, id order
 var wp_next := 1
 var ko_auto := true         # lane qol-wp: death waypoints on (Options "Death waypoint"; op "ko_auto")
@@ -251,32 +259,80 @@ static func _faction(sim) -> int:
 ## (another faction now: rows are reused) drops its source. Rows past the high-water mark go too.
 func _sync_army(army, fac: int, first: int, stride: int) -> void:
 	var n: int = army.n
+	if not _amir:
+		_army_mirror()
+	if _akey.size() < n:
+		var o := _akey.size()
+		_akey.resize(n)
+		for i in range(o, n):
+			_akey[i] = -1
 	var fa: PackedInt32Array = army.faction
 	var st: PackedInt32Array = army.state
 	var ax: PackedInt32Array = army.x
 	var ay: PackedInt32Array = army.y
 	for u in range(first, n, stride):
 		var s: int = st[u]
+		var had: int = _akey[u]
 		if fa[u] != fac or s == AD.St.FREE or s == AD.St.DOWNED or s == AD.St.GARRISON:
-			if src_c.has(u):
-				_move(src_c[u], Vector3i(-1, -1, 0))
+			if had >= 0:
+				_amove(src_c[u], Vector3i(-1, -1, 0))
 				src_c.erase(u)
+				_akey[u] = -1
 			continue
-		var cx: int = ax[u] / SUB_CELL
 		var cy: int = clampi(ay[u] / SUB_CELL, 0, CELLS_H - 1)
-		var old = src_c.get(u)
-		if old == null:
-			old = Vector3i(-1, -1, 0)
-		elif old.x == cx and old.y == cy:
+		var cx: int = posmod(ax[u] / SUB_CELL, CELLS_W)
+		var k: int = cy * CELLS_W + cx
+		if k == had:
 			continue
-		var c := Vector3i(posmod(cx, CELLS_W), cy, ARMY_VISION)
-		_move(old, c)
+		var c := Vector3i(cx, cy, ARMY_VISION)
+		_amove(src_c[u] if had >= 0 else Vector3i(-1, -1, 0), c)
 		src_c[u] = c
-	if not src_c.is_empty() and first == 0:       # once per round: rows above the high-water mark (army shrank)
+		_akey[u] = k
+		if u >= _ahi:
+			_ahi = u + 1
+	if n < _ahi and first == 0:       # once per round: rows above the high-water mark (army shrank)
 		for u in src_c.keys():
 			if u >= n:
-				_move(src_c[u], Vector3i(-1, -1, 0))
+				_amove(src_c[u], Vector3i(-1, -1, 0))
 				src_c.erase(u)
+				if u < _akey.size():
+					_akey[u] = -1
+		_ahi = n
+
+## One army unit's source from cell a to cell b (x -1 = none): the disc is stamped only when a cell gets its first
+## unit and unstamped when it loses its last.
+func _amove(a: Vector3i, b: Vector3i) -> void:
+	if a.x >= 0:
+		var ka: int = a.y * CELLS_W + a.x
+		var m: int = _acell.get(ka, 1) - 1
+		if m > 0:
+			_acell[ka] = m
+			a = Vector3i(-1, -1, 0)
+		else:
+			_acell.erase(ka)
+	if b.x >= 0:
+		var kb: int = b.y * CELLS_W + b.x
+		var m2: int = _acell.get(kb, 0)
+		_acell[kb] = m2 + 1
+		if m2 > 0:
+			b = Vector3i(-1, -1, 0)
+	if a.x >= 0 or b.x >= 0:
+		_move(a, b)
+
+## Rebuild the row mirror (and the high-water mark) from src_c. The cells are already stamped (load_dict uses _amove).
+func _army_mirror() -> void:
+	_amir = true
+	_ahi = 0
+	for i in _akey.size():
+		_akey[i] = -1
+	for u in src_c:
+		if u >= _akey.size():
+			var o := _akey.size()
+			_akey.resize(u + 1)
+			for i in range(o, u + 1):
+				_akey[i] = -1
+		_akey[u] = src_c[u].y * CELLS_W + src_c[u].x
+		_ahi = maxi(_ahi, u + 1)
 
 static func building_vision(b: Dictionary) -> int:
 	return int(KIND_VISION.get(b.kind, BUILDING_VISION)) + maxi(int(b.w), int(b.h)) / 2
@@ -718,6 +774,9 @@ func load_dict(sim, d: Dictionary) -> void:
 					src_a[src[i + 1]] = c
 				elif src[i] == 2:
 					src_c[src[i + 1]] = c
+					_amove(Vector3i(-1, -1, 0), c)
+					_amir = false
+					continue
 				else:
 					src_b[src[i + 1]] = c
 				_move(Vector3i(-1, -1, 0), c)
