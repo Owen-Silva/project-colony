@@ -309,3 +309,30 @@ func test_army_colony_hooks_own_gates(t) -> void:
 		c.wall_block(w.x, w.y, true)
 		t.check(not c.world.passable(w.x, w.y) and not c.colonist_passes_wall(w.x, w.y), "a wall is never walkable")
 		t.check(not c.gate_lock(w.x, w.y, false), "gate_lock ignores walls")
+
+# --- defences H14: Defs reads BUILDINGS_ARMY -------------------------------------------------------------------
+
+func test_army_colony_hooks_defs_army_fallback(t) -> void:
+	for kind in Defs.CATALOG_ORDER_ARMY:
+		t.check(Defs.has_kind(kind), "has_kind knows %s" % kind)
+		t.check(Defs.bdef(kind) == Defs.BUILDINGS_ARMY[kind], "bdef falls back to BUILDINGS_ARMY for %s" % kind)
+	t.check(not Defs.has_kind("no_such_kind"), "unknown kinds stay unknown")
+	t.check(Defs.bdef("house") == Defs.BUILDINGS["house"], "stage 1-2 rows win")
+	t.check(Defs.CATALOG_ORDER_ARMY.slice(0, Defs.BUILD_ORDER_ARMY.size()) == Defs.BUILD_ORDER_ARMY, "menu order = BUILD_ORDER_ARMY first")
+	var ids: Array = []
+	for e in Defs.catalog_army():
+		ids.append(e.id)
+		var d: Dictionary = Defs.BUILDINGS_ARMY[e.id]
+		t.check(e.name == d.name and e.size == d.size and e.category == d.cat and e.tech == d.get("tech", ""), "catalog row mirrors %s" % e.id)
+		t.check(e.has("piece") == d.has("piece"), "piece key only on wall/defence pieces (%s)" % e.id)
+		for rid in e.cost:
+			t.check(int(e.cost[rid]) == int(d.cost[Defs.RES_IDS.find(rid)]) and int(e.cost[rid]) > 0, "cost %s of %s" % [rid, e.id])
+	t.check(ids == Defs.CATALOG_ORDER_ARMY, "catalog_army lists CATALOG_ORDER_ARMY in order")
+	t.check(not e_has(Defs.catalog(), "barracks") and not e_has(Defs.catalog(), "palisade"), "the stage 1-2 catalog is unchanged")
+	t.check(not Defs.BUILDINGS.has("barracks") and not Defs.BUILDINGS_S3.has("barracks"), "art / tech tables untouched")
+
+static func e_has(cat: Array, id: String) -> bool:
+	for e in cat:
+		if e.id == id:
+			return true
+	return false
