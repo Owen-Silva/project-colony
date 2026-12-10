@@ -2924,22 +2924,20 @@ static func _hl_granite(seed: int) -> Image:
 			Terrain._wput(m, x, y, LICHEN[2]); Terrain._wput(m, x + 1, y, LICHEN[1]); Terrain._wput(m, x, y + 1, LICHEN[1]))
 	return im
 
-## Snowfield: white snow with faint pale-blue hollows (low contrast, drawn unmirrored, so no blotch lattice) and a few long, gently arched drift ridges (lit crest
+## Snowfield: plain white snow (rare faint hollows, drawn unmirrored, so no blotch lattice) and a few sparse, gently arched drift ridges (lit crest
 ## over a blue-grey lee that fades out). Low density and irregular lengths, so no dot lattice.
 static func _hl_snow(seed: int) -> Image:
 	var sn := HIGH_SNOW
-	var im := Terrain._base(seed, [sn[3], sn[4], sn[4], sn[4]], [0.26, 0.4, 0.74], 14.0)
-	Terrain._scatter(im, seed + 3, 16, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 12 + h % 13
+	var im := Terrain._base(seed, [sn[3], sn[4]], [0.14], 14.0)
+	Terrain._scatter(im, seed + 3, 16, 0.55, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 8 + h % 15
 		var arch := 1.0 + float((h >> 4) % 3)
 		for i in ln:
 			var u := float(i) / float(ln)
 			var oy := -roundi(sin(u * PI) * arch)
 			Terrain._wput(m, x + i, y + oy, sn[4])
-			if i > 1 and i < ln - 2:
+			if i > 1 and i < ln - 2 and u > 0.3 and u < 0.7:
 				Terrain._wput(m, x + i, y + oy + 1, sn[2])
-				if i > 3 and i < ln - 4 and (i + h) % 2 == 0:
-					Terrain._wput(m, x + i, y + oy + 2, sn[3])
 			else:
 				Terrain._wput(m, x + i, y + oy + 1, sn[3]))
 	return im
