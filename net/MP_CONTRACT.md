@@ -529,8 +529,8 @@ handoffs/letters.md). Only system lines stay in the session.
   sender's peer `{"t": "letter_no", why: "slow"}` -> "Slow down: one letter every 10 seconds." (at most one per pid
   per second, so a flood cannot flood the notes); `{"t": "letter_no", why: "route"}` -> "That road crosses water or
   a building." (each one already spent a letter credit, so the rate limit bounds them).
-- **PROTO stays 5** for `route`: the key is optional on the wire (an old build never sends letters: PROTO 5 builds
-  before route3 were never released), and the host gate drops a letter without one.
+- **PROTO stays 5** for `route`: the key is optional on the wire and the old build never sends letters; a current
+  host's gate drops any letter without a valid route.
 - **Save and hash:** the `letters` save key and `Sim.state_array` entry are optional and appear only after the first
   letter, so a world with no letters saves and hashes exactly as before (fixtures unchanged). Letters on the road
   keep walking while the recipient is offline and are delivered into their inbox (offline delivery).
