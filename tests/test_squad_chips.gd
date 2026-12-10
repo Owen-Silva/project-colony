@@ -115,12 +115,20 @@ func scene_test_chips_keep_clear_of_bars_and_the_key_card(t) -> void:
 	if (r[2] as Array).is_empty():
 		t.check(false, "no squad")
 		return
-	var c = _chips(t, s)
+	# A 1280x720 SubViewport: the suite's own root window is tiny when headless (about 64 px), too small for a strip
+	# that has to clear anything (run 20261210-185438-440e8d saw it start at y 4 in a 64 px wide view).
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	var c = SquadChips.new()
+	sv.add_child(c)
+	c.setup(s, 0)
 	var vp: Vector2 = c._row.get_viewport().get_visible_rect().size
+	t.check(vp.is_equal_approx(Vector2(1280, 720)), "the chips measure their own viewport (%s)" % [vp])
 	var r0 := _strip(c)
 	t.check(r0.size.x > 0.0 and r0.end.y <= vp.y and r0.position.y > vp.y * 0.5, "the strip starts at the bottom (%s)" % [r0])
 	var holder := Control.new()
-	t.root.add_child(holder)
+	sv.add_child(holder)
 	var bar := Control.new()
 	holder.add_child(bar)
 	bar.position = Vector2(r0.position.x - 20.0, r0.position.y + 4.0)
@@ -145,8 +153,8 @@ func scene_test_chips_keep_clear_of_bars_and_the_key_card(t) -> void:
 	card.visible = false
 	c.refresh()
 	t.check(_strip(c).is_equal_approx(r0), "both hidden: the strip is back (%s)" % [_strip(c)])
-	holder.queue_free()
-	c.queue_free()
+	t.root.remove_child(sv)
+	sv.free()
 
 func scene_test_chips_refresh_does_not_rebuild_when_nothing_changed(t) -> void:
 	var r := AS._with_squad(SEED)
