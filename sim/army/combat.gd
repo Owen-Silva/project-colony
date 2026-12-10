@@ -127,6 +127,19 @@ func _pvp_lands(fa: int, b_pid: int) -> bool:
 		return false
 	return sim.relations.pvp_hit(AD.faction_pid(fa), b_pid, now)
 
+## defences.gd H5 / relations.gd H6 (wire-d): player fa's strike on player b_pid's structure (wall piece, turret, trap)
+## goes through Defences.pvp_building_milli -> relations.building_damage at damage time: pvp_hit's war, protection and
+## offline-shield gates plus the Chill floor (others_left = b_pid's buildings). Returns the milli to apply (0 = none).
+func _pvp_struct_milli(fa: int, b_pid: int, milli: int) -> int:
+	if sim == null or sim.relations == null:
+		return 0
+	var df = get(&"defences")
+	if df == null:
+		return milli if _pvp_lands(fa, b_pid) else 0
+	var pl = sim.player(b_pid)
+	var left: int = pl.colony.buildings.size() if pl != null and pl.colony != null else 0
+	return int(df.building_milli(fa, b_pid, false, left, milli, now))
+
 static func _mk_hosm() -> PackedInt32Array:
 	var t := PackedInt32Array()
 	t.resize(AD.FACTION_MAX)
@@ -362,16 +375,16 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var a := int(w.armour_at(tx, ty))
 	var hm := int(w.hpmax_at(tx, ty))
 	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
+	var milli := q >> AD.FRAC_BITS
 	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(faction[u]) else -1
-	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0 and not _pvp_lands(faction[u], op):
-		pass    # relations.gd H6 / defences.gd H5 (wire-b): another player's piece, the hit does not land
-	elif walls_by:
-		if w.damage_by(tx, ty, q >> AD.FRAC_BITS, faction[u]):   # walls.gd hooks: PvP wall protection at damage time
-			var df = get(&"defences")   # defences.gd H5 (wire-b8): a broken turret piece takes its gun with it at once
-			if df != null:
-				df.remove_turret(tx, ty)   # no turret there = a no-op
-	else:
-		w.damage(tx, ty, q >> AD.FRAC_BITS)   # arena walls (tools/army_scenarios.gd)
+	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0:
+		milli = _pvp_struct_milli(faction[u], op, milli)   # defences.gd H5 / relations.gd H6 (wire-d): 0 = no landing
+	if not walls_by:
+		w.damage(tx, ty, milli)   # arena walls (tools/army_scenarios.gd)
+	elif milli > 0 and w.damage_by(tx, ty, milli, faction[u]):   # walls.gd hooks: PvP wall protection at damage time
+		var df = get(&"defences")   # defences.gd H5 (wire-b8): a broken turret piece takes its gun with it at once
+		if df != null:
+			df.remove_turret(tx, ty)   # no turret there = a no-op
 	ready[u] = maxi(ready[u], now) + cdmax[u]
 	fired[u] = now
 	face[u] = Los.dir8(Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u]), ty * AD.SUB + AD.SUB / 2 - y[u])   # it faces the piece it hacks

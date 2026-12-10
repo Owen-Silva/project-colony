@@ -496,16 +496,18 @@ func avoids(tx: int, ty: int, fac: int) -> bool:
 ## (others_left = the owner's standing non-HQ buildings, this one included). True when the trap broke.
 func damage_trap(tx: int, ty: int, milli: int, a_fac: int, others_left: int, now: int) -> bool:
 	var i := _find(r_key, tkey(tx, ty))
-	if i < 0:
+	if i < 0 or not _trap_hit(i, milli, a_fac, others_left, now):
 		return false
+	_drop_trap(i)
+	return true
+
+## damage_trap on row i without the drop (the PvP gate, then the hp): true when the trap is broken (hp <= 0).
+func _trap_hit(i: int, milli: int, a_fac: int, others_left: int, now: int) -> bool:
 	milli = pvp_building_milli(building_damage_fn, a_fac, r_pid[i], false, others_left, milli, now)
 	if milli <= 0:
 		return false
 	r_hp[i] -= milli
-	if r_hp[i] > 0:
-		return false
-	_drop_trap(i)
-	return true
+	return r_hp[i] <= 0
 
 ## Building damage after the PvP rule: a player attacker on a player-owned structure goes through
 ## relations.building_damage (bound as `fn`); everything else is unchanged.
@@ -515,8 +517,13 @@ static func pvp_building_milli(fn: Callable, a_fac: int, b_pid: int, is_hq: bool
 		return milli
 	return int(fn.call(AD.faction_pid(a_fac), b_pid, is_hq, others_left, milli, now))
 
+## Instance form of pvp_building_milli through the bound relations.building_damage (combat.gd strike_wall, H5).
+func building_milli(a_fac: int, b_pid: int, is_hq: bool, others_left: int, milli: int, now: int) -> int:
+	return pvp_building_milli(building_damage_fn, a_fac, b_pid, is_hq, others_left, milli, now)
+
 func _tick_traps(now: int) -> void:
 	var sp = army.spatial
+	var broke := false
 	for i in r_key.size():
 		if r_armed[i] == 0 or now < r_next[i]:
 			continue
@@ -539,13 +546,18 @@ func _tick_traps(now: int) -> void:
 				continue
 			if best < 0 or v < best:
 				best = v
-		if best >= 0:
-			_spring(i, best, now)
+		if best >= 0 and _spring(i, best, now):
+			broke = true
+	if broke:   # (rows leave after the scan, so the loop's indices stay valid; only a broken trap has hp <= 0)
+		for i in range(r_key.size() - 1, -1, -1):
+			if r_hp[i] <= 0:
+				_drop_trap(i)
 
-func _spring(i: int, v: int, now: int) -> void:
+## Trap i fires on unit v. Returns true when v's blow back broke the trap (the caller drops it after its scan).
+func _spring(i: int, v: int, now: int) -> bool:
 	var vf: int = army.faction[v]
 	if AD.is_player(vf) and pvp_hit_fn.is_valid() and not bool(pvp_hit_fn.call(r_pid[i], AD.faction_pid(vf), now)):
-		return
+		return false
 	r_armed[i] = 0
 	var q := Combat.damage_q(TRAP_DMG * AD.MILLI, 10000, 100, maxi(0, army.arm[v]), 1000, army.hpmax[v])
 	var milli := q >> AD.FRAC_BITS
@@ -557,6 +569,24 @@ func _spring(i: int, v: int, now: int) -> void:
 	else:
 		s_u.insert(j, v)
 		s_until.insert(j, now + TRAP_SLOW_TICKS)
+	# H5c (wire-d3): a victim still standing strikes back at the trap with one blow (combat.gd strike_wall's
+	# maths, no armour) through _trap_hit's PvP gate (relations.building_damage at damage time: protection,
+	# offline shield, the Chill floor with others_left = the owner's buildings). Event-only cost.
+	var st: int = army.state[v]
+	if st == AD.St.FREE or st == AD.St.DOWNED:
+		return false
+	var blow := Combat.damage_q(army.dmg[v] * AD.MILLI * army.strc[v] / 1000, AD.HIT_MAX, 100, 0, 1000,
+			TRAP_HP * AD.MILLI) >> AD.FRAC_BITS
+	return _trap_hit(i, blow, vf, _buildings_left(r_pid[i]) if AD.is_player(vf) else 0, now)
+
+## Player pid's standing buildings (the Chill floor's others_left), through the army's Sim back-reference (bound
+## for the whole Sim tick, defences.tick included); 0 without a Sim (arena).
+func _buildings_left(pid: int) -> int:
+	var sm = army.sim
+	if sm == null:
+		return 0
+	var pl = sm.player(pid)
+	return pl.colony.buildings.size() if pl != null and pl.colony != null else 0
 
 func has_slows() -> bool:
 	return not s_u.is_empty()
