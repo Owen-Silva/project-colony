@@ -6,6 +6,9 @@ shader_type canvas_item;
 // small drop shadow on the lower terrain. Water gets an animated foam band and moving glints;
 // mountain tiles above a non-mountain tile become a cliff face. Pixels are quantised to the
 // 32 px/tile art grid at zoom >= 1 (crisp); below 1x the ground is mip-sampled (strategy view).
+// Variants (terrain_material.gd shader_for): NO_SHEETS compiles the cliff-sheet code out and NO_SLOTS makes every
+// id draw slot 0's water / cliff looks, for materials that never use them (a gen 1 world: both). Same pixels;
+// branches that never run still cost on llvmpipe and weak GPUs when compiled in.
 
 uniform sampler2DArray ground : filter_nearest_mipmap, repeat_enable;
 uniform int layer_of[64];          // material id -> ground layer (0-15 = terrain ids, 16+ = planet biomes)
@@ -96,7 +99,11 @@ uniform int cliff_cells = 0;
 
 // Material id -> planet biome slot (0 = the shared ids 0-15; BIOMES_CONTRACT.md section 7), and that slot's
 // cliff layer / sheet pieces.
+#ifdef NO_SLOTS
+int slot_of(int id) { return 0; }
+#else
 int slot_of(int id) { return id < 16 ? 0 : (id - 16) / 8 + 1; }
+#endif
 int cl_layer(int s) { return s == 0 ? cliff_layer : bio_cliff_layer[s - 1]; }
 int cl_cells(int s) { return s == 0 ? cliff_cells : bio_cliff_cells[s - 1]; }
 
@@ -255,6 +262,7 @@ void fragment() {
 			}
 			if (prio[n] <= prio[own]) continue;
 			float reach = spread[n] + wobble[n] * (n1 * 0.75 + n2 * 0.25 - 0.5);
+#ifndef NO_SHEETS
 			if (dy <= 0 && is_high(n) && cl_cells(slot_of(n)) > 0) {
 				// cliff sheet: the foot of the face above, and at the sides the plateau edge (snow, then the
 				// lip) over a rounded face end; corners above add nothing (the foot and the sides cover them)
@@ -278,6 +286,7 @@ void fragment() {
 				}
 				continue;
 			}
+#endif
 			if (is_high(n) && dy == -1 && dx == 0) reach += 12.0;   // cliff wall hangs into the tile below
 			float inside = reach - d;
 			if (inside > 0.0) {
@@ -309,6 +318,7 @@ void fragment() {
 			float top = 8.0 + 3.0 * (n1 - 0.5) * 2.0;
 			float y = f.y * TILE;
 			int cs = slot_of(own);
+#ifndef NO_SHEETS
 			if (cl_cells(cs) > 0) {
 				col = cliff_wall(wpx, y, top, lod, col, cs);
 				float s = spread[own] + wobble[own] * (n1 * 0.75 + n2 * 0.25 - 0.5);
@@ -328,7 +338,9 @@ void fragment() {
 						else if (s - ds <= 2.0 && lod <= 0.0) col.rgb = mix(col.rgb, edge_col[own].rgb, 0.35);
 					}
 				}
-			} else if (y > top + 1.0) {
+			} else
+#endif
+			if (y > top + 1.0) {
 				col = ground_px(cl_layer(cs), wpx, lod);
 				col.rgb *= mix(1.0, 0.74, clamp((y - top) / 24.0, 0.0, 1.0));
 			} else if (y > top) col = ink;
@@ -345,6 +357,7 @@ void fragment() {
 		if (depth <= 1.0 && lod <= 0.0) col = edge_col[best];
 		else if (depth <= 2.0 && lod <= 0.0 && !is_high(best)) col.rgb = mix(col.rgb, edge_col[best].rgb, 0.35);
 	}
+#ifndef NO_SHEETS
 	if ((foot_in > 0.0 || side_in > 0.0) && !is_high(own)) {   // set only next to a cliff sheet slot's face
 		if (foot_in > 0.0) {
 			// the foot of the face above (talus, scree fans; alpha 0 = this tile's ground), rounded off
@@ -363,6 +376,7 @@ void fragment() {
 		}
 		if (side_in > 0.0) col = side_c;
 	}
+#endif
 	// large-scale tone drift (sunny / shady patches) so no two screens look tiled
 	if (!is_water(best)) {
 		float mv = vnoise(wpx + vec2(1000.0), 160.0) * 0.7 + vnoise(wpx + vec2(37.0), 48.0) * 0.3;

@@ -212,3 +212,38 @@ func test_bb_gen1_material_params_unchanged(t) -> void:
 		t.check(cl[i] == s.ground_layer("cliff") and cc[i] == 0 and fo[i] == P.FOAM and sh[i] == P.WATER[3] and ct[i] == P.MOUNTAIN[4],
 				"gen 1 bio slot %d = slot 0's looks" % (i + 1))
 	Bake.reset()
+
+func test_bb_shader_variant_compiles_out_unused_biome_code(t) -> void:
+	Bake.reset()
+	var s = Art.get_set()
+	var full: Shader = load(TM.SHADER)
+	t.check(TM.shader_for(false, false) == full, "full variant = the shader file itself")
+	var m0 := TM.make(s, 2.0)
+	var code: String = m0.shader.code
+	t.check(code.contains("#define NO_SHEETS") and code.contains("#define NO_SLOTS"), "gen 1 material: sheet and slot code compiled out")
+	t.check(code.replace("\n#define NO_SHEETS", "").replace("\n#define NO_SLOTS", "") == full.code, "lean = the shader file + two defines")
+	t.check(TM.make(s, 2.0).shader == m0.shader, "one shared shader per variant")
+	var p1 = Bake.planet(PackedByteArray([B.TEMPERATE]))
+	t.check(TM.make(s, 2.0, p1.rows, p1.kinds, p1.extras).shader == m0.shader, "gen 1 planet material: the lean shader")
+	var any_sheet := false
+	var any_full := false
+	for bs: Array in SETS:
+		var p = Bake.planet(PackedByteArray(bs))
+		var m := TM.make(s, 2.0, p.rows, p.kinds, p.extras)
+		var cl: PackedInt32Array = m.get_shader_parameter("bio_cliff_layer")
+		var cc: PackedInt32Array = m.get_shader_parameter("bio_cliff_cells")
+		var fo: PackedColorArray = m.get_shader_parameter("bio_foam")
+		var sh: PackedColorArray = m.get_shader_parameter("bio_shallow")
+		var ct: PackedColorArray = m.get_shader_parameter("bio_cliff_top")
+		var sheets := false
+		var same := true
+		for i in 6:
+			sheets = sheets or cc[i] > 0
+			same = same and cc[i] == 0 and cl[i] == s.ground_layer("cliff") and fo[i] == P.FOAM and sh[i] == P.WATER[3] and ct[i] == P.MOUNTAIN[4]
+		var c: String = m.shader.code
+		t.check(c.contains("#define NO_SHEETS") != sheets, "planet %s: sheet code compiled in iff a slot has a sheet (%s)" % [bs, sheets])
+		t.check(c.contains("#define NO_SLOTS") == same, "planet %s: slot looks compiled out iff every slot looks like slot 0 (%s)" % [bs, same])
+		any_sheet = any_sheet or sheets
+		any_full = any_full or m.shader == full
+	t.check(any_sheet and any_full, "some earth set needs the full shader (a cliff sheet slot)")
+	Bake.reset()

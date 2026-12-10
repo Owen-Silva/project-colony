@@ -334,7 +334,7 @@ func _material(p: Dictionary, ids: Dictionary, s) -> ShaderMaterial:
 		kind_of[ids[p["water"]]] = 4
 	if ids.has(p.get("mountain", "")):
 		kind_of[ids[p["mountain"]]] = 5
-	m.set_shader_parameter("kind_of", kind_of)
+	TM.set_kinds(m, kind_of)                # kind_of + the water / high-ground bit masks
 	m.set_shader_parameter("cliff_cells", p.get("cliff_cells", 0))   # cliff sheet pieces (0 = classic cliff)
 	m.set_shader_parameter("cliff_layer", layers.find(cliff))
 	m.set_shader_parameter("mirror_mask", mirror)

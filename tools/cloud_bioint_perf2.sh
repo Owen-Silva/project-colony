@@ -6,6 +6,7 @@
 #   a16    HEAD shader, uniform arrays [64] -> [16] (diagnostic only: gen 2 needs 64)
 #   mir    HEAD shader, mirror select back to one mask (diagnostic)
 #   newsh  cc0d9f0d (pre bio-view code) + HEAD's terrain.gdshader + terrain_material.gd
+#   full   HEAD, every material on the full shader (no NO_SHEETS / NO_SLOTS variant; lane bio-int)
 # Interleaved REPS times. Prints per run the BENCH result and BENCH ab lines, then medians per variant of the
 # result keys, the ab shown/hidden ms and the prof keys. FPS is software GL: compare variants inside one run only.
 # cloudtest --committed --display --timeout 50 --fetch-depth 0 --setup "$SGL" --artifacts "bench_out/**" -- "bash tools/cloud_bioint_perf2.sh"
@@ -35,6 +36,8 @@ for v in $VARS; do
 			perl -pi -e 's/\Q(((layer < 32 ? mirror_mask : (layer < 64 ? mirror_mask_hi : 0)) >> (layer & 31)) & 1)\E/((mirror_mask >> layer) & 1)/' "$d/$SH"
 			echo "BIPERF2 mir one-mask lines: $(grep -c '((mirror_mask >> layer) & 1)' "$d/$SH")" ;;
 		newsh) d=$(mk newsh cc0d9f0d); cp $SH "$d/$SH"; cp game/art/terrain_material.gd "$d/game/art/terrain_material.gd" ;;
+		full) d=$(mk full HEAD); sed -i 's/m.shader = shader_for(not bx\["sheets"\], not bx\["slots"\])/m.shader = shader_for(false, false)/' "$d/game/art/terrain_material.gd"
+			echo "BIPERF2 full shader_for(false, false) lines: $(grep -c 'm.shader = shader_for(false, false)' "$d/game/art/terrain_material.gd")" ;;
 		*) echo "BIPERF2 unknown variant $v"; exit 1 ;;
 	esac
 	echo "BIPERF2 tree $v $(git -C "$d" log --oneline -1 | cut -c1-60) diff: $(git -C "$d" diff --stat HEAD | tail -1)"

@@ -33,7 +33,7 @@ one() {   # side rep dir env extra-args
 SIDES=""
 for rep in $(seq 1 ${BENCH_REPS:-4}); do
 	for s in $SHAS; do one g1_$s $rep "${DIR[$s]}"; done
-	for s in $GEN2_SHAS; do one g2_$s $rep "${DIR[$s]}" COLONY_WORLDGEN=2; done
+	for s in $GEN2_SHAS; do one g2_$s $rep "${DIR[$s]}" COLONY_BIPERF=1 --worldgen=2; done
 done
 for rep in $(seq 1 ${AB_REPS:-2}); do
 	for s in $AB_SHAS; do
