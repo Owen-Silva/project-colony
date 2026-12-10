@@ -1330,7 +1330,8 @@ func save_world() -> String:
 func _pick_me() -> int:
 	var k := 0
 	if net != null and int(net.my_pid) >= 0:
-		k = int(net.my_pid)
+		Contract.bind_net(net)   # MP-UI hand-off 1: the UI's MY pid reads this same session (idempotent)
+		k = Contract.me_pid()    # = net.my_pid (or a test's Contract.me_override): main.me and the UI agree
 	elif _arg("me") != "":
 		k = _arg("me").to_int()
 	if sim == null:
