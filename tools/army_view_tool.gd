@@ -4,13 +4,17 @@ extends SceneTree
 ## Runs on 8f58332c too (copied into a clone for the A/B), so it preloads nothing from the lane: the view is
 ## main.get("army_view") (null there).
 ##   shots: godot --path . --resolution 1280x720 -s tools/army_view_tool.gd --no-title -- --shots --out=shots/av --tag=1280x720
-##   bench: godot --path . --resolution 1280x720 -s tools/army_view_tool.gd --no-title -- --bench=empty|battle|big [--off] [--secs=20] [--tag=A]
-## World: seed 4242 (--wseed), Chill, PRE_TICKS stepped headless, the stock topped up (walls are paid from it).
+##   bench: godot --path . --resolution 1280x720 -s tools/army_view_tool.gd --no-title -- --avbench=empty|battle|big [--off] [--secs=20] [--tag=A]
+## (--avbench, not --bench: main.gd reads --bench=N as its own 10 s bench and quits.)
+## World: seed 4242 (--wseed), Chill, PRE_TICKS stepped headless. Walls are paid from the stock: the tool tops it
+## up around each wall command and puts it back (no STORAGE FULL banner over the shots).
+## Shots frame each scene with the free camera (command mode, as a player watches a battle), centred on the
+## scene's own squads every frame; the hero stays home, out of the action.
 ## The TOOL sets each scene up on its own live test sim (spawns, orders, walls, hp, a forced raid); the view never
 ## writes the sim. Shots, each scene built just before the camera goes there, each at 1x and ZOOM_IN:
 ##   march (two squads in column on the move), fight (militia + archers vs bandit thugs, archers, a boss),
 ##   gate (palisade + stone runs, towers, a damaged gate and pieces), turrets (gun turrets on a wall vs bandits),
-##   beasts (brutes + swarmers vs militia), pvp (a second player's squads vs mine: their colour, hostile ring),
+##   beasts (brutes + swarmers vs militia), pvp (a second player's squads vs mine at war: their colour, red ring),
 ##   raid_march (a forced raid's column on the march + the cue; also 0.5x), raid_arrive (the party at its approach
 ##   edge, walking in, + the cue). Prints "AVT SHOT <png> ..." per shot and "AVT SHOTS errors: N".
 ## Bench: frame ms = wall time between SceneTree _process calls (vsync off, max_fps 0); view us = the view's own
@@ -26,6 +30,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Commands = preload("res://sim/commands.gd")
 const Player = preload("res://sim/player.gd")
+const Rel = preload("res://sim/army/relations.gd")
 
 const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
 const PAN_TPS := 1.5
@@ -57,7 +62,9 @@ var _j := -1
 var _used: Array = []        # Rect2i boxes already given to a scene
 var _home := Vector2i.ZERO
 var _rid := -1
-var _hold := Vector2i(-1, -1)   # tile the hero is held on while a shot settles
+var _hold := Vector2i(-1, -1)   # bench: tile the hero is held on (the camera follows him)
+var _focus := Vector2i(-1, -1)  # shots: the scene's tile; the free camera centres on its squads near it
+var _sqs := PackedInt32Array()  # shots: the squads of the current scene
 var _ok := true
 # bench
 var _phase := 0
@@ -74,9 +81,9 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--shots":
 			mode = "shots"
-		elif a.begins_with("--bench="):
+		elif a.begins_with("--avbench="):
 			mode = "bench"
-			kase = a.substr(8)
+			kase = a.substr(10)
 		elif a == "--off":
 			off = true
 		elif a.begins_with("--out="):
@@ -110,10 +117,6 @@ func _build() -> void:
 	for i in PRE_TICKS:
 		s.step()
 	_home = s.colony.home
-	var st = s.colony.stock
-	for i in st.size():
-		st[i] = 5000
-	s.colony.stock = st
 	main._attach(s)
 	main.set_hand("")
 	main.mouse_override = Vector2(-4000, -4000)
@@ -136,6 +139,39 @@ func _goto(tx: int, ty: int, z: float) -> void:
 	s.prev_y = s.hero_y
 	main._set_zoom(z)
 	main._reset_view()
+
+## Shots: the free camera on tile (tx, ty) at zoom z (no enter tween, so the zoom holds).
+func _frame(tx: int, ty: int, z: float) -> void:
+	_focus = Vector2i(tx, ty)
+	_sqs = PackedInt32Array()
+	_centre(Vector2(float(tx), float(ty)))
+	main.command._z_t = 1.0
+	main._set_zoom(z)
+
+func _centre(t: Vector2) -> void:
+	var tp := float(Defs.TILE_PX)
+	main.command.centre_on(Vector2(fposmod(t.x, float(Defs.WORLD_W)) * tp + tp * 0.5, t.y * tp + tp * 0.5))
+
+## Each shot frame: the camera on the mean position of the scene's live units (else the scene's tile).
+func _track() -> void:
+	if _focus.x < 0 and _focus.y < 0:
+		return
+	var a = s.army
+	var w := float(Defs.WORLD_W)
+	var sx := 0.0
+	var sy := 0.0
+	var n := 0
+	for u in int(a.n):
+		var st := int(a.state[u])
+		if st == AD.St.FREE or st == AD.St.DOWNED or not _sqs.has(int(a.squad[u])):
+			continue
+		sx += fposmod(float(a.x[u]) / AD.SUB - float(_focus.x) + w * 0.5, w) - w * 0.5
+		sy += float(a.y[u]) / AD.SUB - float(_focus.y)
+		n += 1
+	var c := Vector2(float(_focus.x), float(_focus.y))
+	if n > 0:
+		c += Vector2(sx / n, sy / n)
+	_centre(c)
 
 func _pass(tx: int, ty: int) -> bool:
 	return ty >= 1 and ty < Defs.WORLD_H - 1 and s.world.passable(posmod(tx, Defs.WORLD_W), ty)
@@ -178,6 +214,8 @@ func _squad(fac: int, kind: String, n: int, cx: int, cy: int, cols: int, sq: int
 	var a = s.army
 	if sq < 0:
 		sq = a.squads.create(fac)
+	if not _sqs.has(sq):
+		_sqs.append(sq)
 	var placed := 0
 	var i := 0
 	while placed < n and i < n * 3:
@@ -196,9 +234,15 @@ func _order(sq: int, op: int, tx: int, ty: int, stance: int, form: int = AD.Form
 	s.army.set_order(sq, op, posmod(tx, Defs.WORLD_W), ty)
 
 func _wall(x: int, y: int, x2: int, y2: int, kind: String) -> void:
+	var keep = s.colony.stock          # walls are paid from the stock: top it up for the command, then put it back
+	var st = keep.duplicate()
+	for i in st.size():
+		st[i] = maxi(int(st[i]), 5000)
+	s.colony.stock = st
 	var c := Commands.wall(s.tick, posmod(x, Defs.WORLD_W), y, posmod(x2, Defs.WORLD_W), y2, kind)
 	s.enqueue(c)
 	s.apply_due()
+	s.colony.stock = keep
 
 ## Knock a placed piece down to pct % of its hp (the damage stages).
 func _hurt(x: int, y: int, pct: int) -> void:
@@ -216,8 +260,7 @@ func _sc_march() -> void:
 	var b := _find(30, 10, 12, 44)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 10, b.y + 6)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 6, b.y + 3, 1.0)
 	var m := _squad(AD.Faction.PLAYER, "militia", 10, b.x + 3, b.y + 2, 2)
 	var r := _squad(AD.Faction.PLAYER, "archer", 8, b.x + 2, b.y + 4, 2)
 	_order(m, AD.Op.MOVE, b.x + 28, b.y + 2, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
@@ -227,8 +270,7 @@ func _sc_fight() -> void:
 	var b := _find(26, 12, 12, 44)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 11, b.y + 7)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 13, b.y + 4, 1.0)
 	var m := _squad(AD.Faction.PLAYER, "militia", 12, b.x + 7, b.y + 3, 4)
 	var r := _squad(AD.Faction.PLAYER, "archer", 8, b.x + 3, b.y + 3, 4)
 	var t := _squad(AD.Faction.BANDIT, "bandit_thug", 10, b.x + 20, b.y + 3, 4)
@@ -243,8 +285,7 @@ func _sc_gate() -> void:
 	var b := _find(18, 9, 10, 40)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 8, b.y + 4)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 8, b.y + 4, 1.0)
 	var y1 := b.y + 2
 	var y2 := b.y + 6
 	_wall(b.x + 1, y1, b.x + 1, y1, "tower")
@@ -266,8 +307,7 @@ func _sc_turrets() -> void:
 	var b := _find(16, 13, 10, 40)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 8, b.y + 9)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 8, b.y + 5, 1.0)
 	var y := b.y + 7
 	_wall(b.x + 2, y, b.x + 4, y, "palisade")
 	_wall(b.x + 5, y, b.x + 5, y, "gun_turret")
@@ -278,14 +318,14 @@ func _sc_turrets() -> void:
 	var ba := _squad(AD.Faction.BANDIT, "bandit_archer", 4, b.x + 8, b.y, 4)
 	_order(t, AD.Op.ENGAGE, b.x + 7, y - 1, AD.Stance.AGGRESSIVE)
 	_order(ba, AD.Op.ENGAGE, b.x + 8, y - 3, AD.Stance.AGGRESSIVE)
+	_sqs = PackedInt32Array()   # the camera holds on the wall and its turrets
 	print("AVT turret scene: turrets %d" % _turrets())
 
 func _sc_beasts() -> void:
 	var b := _find(22, 10, 12, 44)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 10, b.y + 6)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 11, b.y + 3, 1.0)
 	var m := _squad(AD.Faction.PLAYER, "militia", 10, b.x + 5, b.y + 2, 4)
 	var br := _squad(AD.Faction.BEAST, "brute", 2, b.x + 16, b.y + 2, 2)
 	var sw := _squad(AD.Faction.BEAST, "swarmer", 10, b.x + 18, b.y + 4, 5)
@@ -300,8 +340,8 @@ func _sc_pvp() -> void:
 	var b := _find(22, 10, 12, 44)
 	if b.x < 0 and b.y < 0:
 		return
-	_hold = Vector2i(b.x + 10, b.y + 6)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(b.x + 10, b.y + 3, 1.0)
+	_war()
 	var f1: int = Player.faction_of(1)
 	var m := _squad(AD.Faction.PLAYER, "militia", 8, b.x + 5, b.y + 2, 4)
 	var r := _squad(AD.Faction.PLAYER, "archer", 6, b.x + 3, b.y + 5, 3)
@@ -311,7 +351,23 @@ func _sc_pvp() -> void:
 	_order(r, AD.Op.HOLD, b.x + 3, b.y + 5, AD.Stance.AGGRESSIVE)
 	_order(e, AD.Op.ENGAGE, b.x + 7, b.y + 3, AD.Stance.AGGRESSIVE)
 	_order(er, AD.Op.ENGAGE, b.x + 7, b.y + 5, AD.Stance.AGGRESSIVE)
-	print("AVT pvp: faction %d hostile to mine %s" % [f1, AD.hostile(AD.Faction.PLAYER, f1)])
+	var rel = s.relations
+	print("AVT pvp: faction %d war %s hostile to mine %s shield %d/%d" % [f1, rel.war(s.tick),
+		rel.hostile(AD.Faction.PLAYER, f1, s.tick), rel.shield_state(0, s.tick), rel.shield_state(1, s.tick)])
+
+## The pvp shot's war (tool only, on its test sim): both colonies live and online, no return shield, PvP on and armed.
+func _war() -> void:
+	var rel = s.relations
+	if not rel.pvp_setting:
+		rel.pvp_setting = true
+	rel.armed_at = mini(int(rel.armed_at), s.tick)
+	for pid in 2:
+		rel.ensure_colony(pid, 0)
+		rel.set_presence(pid, true, s.tick)
+	var cols: PackedInt64Array = rel.cols
+	for pid in 2:
+		cols[pid * Rel.K_N + Rel.K_BACK_UNTIL] = -Rel.NEVER
+	rel.cols = cols
 
 ## A forced raid on my colony (the tool calls the raid scheduler's own launch; protection lifted on this test sim),
 ## stepped to the middle of its march.
@@ -335,8 +391,8 @@ func _sc_raid_march() -> void:
 	for i in half:
 		s.step()
 	var p := _raid_pos()
-	_hold = Vector2i(p.x, p.y + 3)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(p.x, p.y, 1.0)
+	_sqs = rz.party_squads(_rid)
 	print("AVT raid %d: camp %d at %d,%d units %d launch %d arrive %d now %d column at %s state %d" % [_rid, c, cx, cy,
 		int(info.units), int(info.launch), int(info.arrive), s.tick, p, int(rz.raid_info(_rid).state)])
 
@@ -349,7 +405,11 @@ func _raid_pos() -> Vector2i:
 	return Vector2i(int(f[0]) + int(dx * k), int(lerpf(float(f[1]), float(e[1]), k)))
 
 func _sc_raid_wide() -> void:
-	main._set_zoom(0.5)
+	if _rid < 0:
+		return
+	var p := _raid_pos()
+	var dx := posmod(_home.x - p.x + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	_frame(p.x + dx / 2, (p.y + _home.y) / 2, 0.5)
 
 func _sc_raid_arrive() -> void:
 	if _rid < 0:
@@ -360,8 +420,8 @@ func _sc_raid_arrive() -> void:
 		guard += 1
 	var info: Dictionary = s.raids.raid_info(_rid)
 	var e: Array = info.edge
-	_hold = Vector2i(int(e[0]) - 3, int(e[1]) - 5)
-	_goto(_hold.x, _hold.y, 1.0)
+	_frame(int(e[0]), int(e[1]), 1.0)
+	_sqs = s.raids.party_squads(_rid)
 	print("AVT raid %d arrived after %d more ticks: state %d squads %d edge %s" % [_rid, guard, int(info.state),
 		s.raids.party_squads(_rid).size(), e])
 
@@ -384,9 +444,7 @@ func _shots_step(d: float) -> bool:
 			av.worst_usec if av != null else -1])
 		return true
 	_pin_light()
-	if _hold.x >= 0 or _hold.y >= 0:   # the hero stays on the shot's spot (the camera follows him)
-		s.hero_x = posmod(_hold.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
-		s.hero_y = _hold.y * Defs.SUB + Defs.SUB / 2
+	_track()   # the free camera stays on the scene's squads (the hero stays home)
 	var job: Dictionary = _jobs[_j]
 	if _t > float(job.settle):
 		_shot(String(job.name))

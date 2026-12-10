@@ -85,6 +85,7 @@ static var _index := {}
 static var _src := PackedStringArray()   # what each sprite was baked from ("units:militia", "fallback:swordsman")
 static var _walls_ok := false
 static var build_ms := 0.0
+static var _bake_lock := Mutex.new()
 
 ## --- lookups (no allocation) ---------------------------------------------------------------------------------
 
@@ -147,11 +148,16 @@ static func material() -> ShaderMaterial:
 		_mat.set_shader_parameter("fill_offset", Vector2(float(HW) / SIZE.x, 0.0))
 	return _mat
 
-## The baked atlas image (CPU side; tools and tests read it).
+## The baked atlas image (CPU side; tools and tests read it). Thread-safe: the view bakes it on a worker thread at boot
+## (game/army_view.gd _ready) so the first army frame never waits ~1 s on the bake; a caller that comes while that bake
+## runs waits for it instead of baking twice.
 static func image() -> Image:
+	_bake_lock.lock()
 	if _img == null:
 		_build()
-	return _img
+	var im := _img
+	_bake_lock.unlock()
+	return im
 
 static func baked_from(kind: int) -> String:
 	image()

@@ -81,10 +81,12 @@ var _epoch := 0
 var _frame := 0
 var _alpha := 1.0
 var _tex_rid := RID()
+var _bake := -1                      # WorkerThreadPool task baking the army atlas (started in _ready, windowed only)
 var _mat_rid := RID()
 var _tints := PackedColorArray()   # per army faction
 var _host := PackedByteArray()     # per army faction: 1 = hostile to me
 var _tint_me := -1                 # (me, players) the tables were built for
+var _rel_key := -1                # relations.matrix_key the hostile table was built for (PvP war on/off, shields)
 var _myfac := 0
 var _sel := PackedByteArray()      # per squad id: 1 = selected
 var _busy := false                 # any army thing last frame (so an emptied world clears once)
@@ -232,6 +234,11 @@ func _ready() -> void:
 	_k_archer = ART.sprite_index("bandit_archer")
 	_k_sapper = ART.sprite_index("bandit_sapper")
 	_k_boss = ART.sprite_index("bandit_boss")
+	if DisplayServer.get_name() != "headless":   # bake the atlas now, off the main thread (headless: lazily, as needed)
+		_bake = WorkerThreadPool.add_task(_bake_art, false, "army atlas bake")
+
+func _bake_art() -> void:
+	ART.image()
 
 static func _ellipse(rx: float, ry: float, n: int) -> PackedVector2Array:
 	var out := PackedVector2Array()
@@ -271,6 +278,7 @@ func reset() -> void:
 		_mvis[i] = 0
 	_tr.resize(0); _trk.resize(0)
 	_tint_me = -1
+	_rel_key = -1
 	_nbar = 0
 	_nmark = 0
 	_busy = false
@@ -377,9 +385,18 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	_vy0 = cam_y - vp.y * 0.5 - VIEW_PAD - _origin.y
 	_vy1 = cam_y + vp.y * 0.5 + VIEW_PAD + 40.0 - _origin.y
 	if _tex_rid == RID():
+		if _bake >= 0:
+			if not WorkerThreadPool.is_task_completed(_bake):
+				last_usec = Time.get_ticks_usec() - t_us   # still baking (only in the first second after boot)
+				return
+			WorkerThreadPool.wait_for_task_completion(_bake)
+			_bake = -1
 		_tex_rid = ART.texture().get_rid()
 		_mat_rid = ART.material().get_rid()
-	if _tint_me != me * 16 + nplay:
+	var rel = sim.relations
+	var rk: int = rel.matrix_key(sim.tick) if rel != null else 0   # O(players), no allocation
+	if _tint_me != me * 16 + nplay or rk != _rel_key:
+		_rel_key = rk
 		_build_tints(nplay)
 	var band := int(floorf(cam_ux / BAND_PX))
 	var replace: bool = band != _band or _origin.x != _ox or _origin.y != _oy
@@ -420,6 +437,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 func _build_tints(nplay: int) -> void:
 	_tint_me = me * 16 + nplay
 	_myfac = AD.player_faction(me)
+	var rel = sim.relations
+	var t: int = sim.tick
 	_tints.resize(AD.FACTION_MAX)
 	_host.resize(AD.FACTION_MAX)
 	for f in AD.FACTION_MAX:
@@ -433,7 +452,9 @@ func _build_tints(nplay: int) -> void:
 		else:
 			c = Color.from_hsv(fposmod(0.07 + 0.137 * float(f), 1.0), 0.42, 0.72)
 		_tints[f] = c
-		_host[f] = 1 if AD.hostile(f, _myfac) else 0
+		# Another player's soldiers ring red only while the two of us are at war (relations.hostile = the sim's
+		# own targeting table; non-player factions keep AD.hostile).
+		_host[f] = 1 if (rel.hostile(f, _myfac, t) if rel != null else AD.hostile(f, _myfac)) else 0
 	for i in _rows:
 		_key[i] = -1
 		_ring[i] = -1
@@ -464,6 +485,9 @@ func _grow(nr: int) -> void:
 	_rows = to
 
 func _exit_tree() -> void:
+	if _bake >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake)
+		_bake = -1
 	for r in _cs:
 		RenderingServer.free_rid(r)    # children first, then their parents
 	for r in _dcs:

@@ -28,12 +28,12 @@ run() {  # tag dir args...
 		"$@" --secs=$SECS --tag=$t) 2>&1 | grep -E "AVT|SCRIPT ERROR|Parse Error" | tee -a "$OUT/all.log"
 }
 for rep in $(seq 1 $REPS); do
-	run A ../main_src --bench=empty
-	run B . --bench=empty
-	run C . --bench=battle
-	run D . --bench=battle --off
-	run E . --bench=big
-	run F . --bench=big --off
+	run A ../main_src --avbench=empty
+	run B . --avbench=empty
+	run C . --avbench=battle
+	run D . --avbench=battle --off
+	run E . --avbench=big
+	run F . --avbench=big --off
 done
 python3 - "$OUT/all.log" <<'PY'
 import re, sys
