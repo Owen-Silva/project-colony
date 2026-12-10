@@ -19,6 +19,8 @@ extends RefCounted
 ## marks_list: Array of {to, from, x, y}: the first delivered letter from a colony to a player places a map
 ##   marker at the sender's home tile (x, y) for that recipient.
 
+const Defs = preload("res://sim/defs.gd")   # (not an autoload: every sim file preloads it)
+
 const MAX_TEXT := 280
 const MAX_OUT := 3          # couriers on the road (either leg) per player
 const KEEP := 50            # letters kept per player (sent + received); older ones are dropped
