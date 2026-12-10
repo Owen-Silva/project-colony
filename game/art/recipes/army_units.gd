@@ -68,7 +68,7 @@ static func frames(kind: String) -> Dictionary:
 		var sw: int = WALK_SW[i]
 		q["fl"] = WALK_FL[i]; q["bl"] = WALK_BL[i]; q["by"] = WALK_BY[i]; q["hb"] = WALK_HB[i]
 		q["fh"] = (base["fh"] as Vector2) + Vector2(sw, 0)
-		q["bh"] = (base["bh"] as Vector2) - Vector2(sw, 0)
+		q["bh"] = (base.get("bh", Vector2(-7, 2)) as Vector2) - Vector2(sw, 0)
 		q["fi"] = i
 		walk.append(_frame(kind, heads, q))
 	out["walk"] = walk
