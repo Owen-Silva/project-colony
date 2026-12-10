@@ -186,11 +186,14 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 	var centre := size * 0.5
 	var i := 0
 	var np: int = sim.players.size() if MeView.is_mp(sim) else 1   # MP: every colony's lights; N=1: sim.colony only
+	var ex = MeView.explore(sim, me) if np > 1 else null   # PvP fog: a rival's lights only on tiles I explored
+	var fme: int = me if me >= 0 and me < np else 0
 	for kind in LIT:
 		var spec: Array = LIT[kind]
 		var found: Array = []
 		for pid in np:
 			var mine: bool = np == 1 or pid == me
+			var fog: bool = np > 1 and pid != fme
 			for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):
 				if not b.done or b.kind != kind:
 					continue
@@ -198,7 +201,7 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 					continue     # works lights: only my colony's industry view knows (ids are per colony)
 				var tl: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) - Vector2(0.5, 0.5) * tpx
 				var p: Vector2 = tl + (spec[3] as Vector2) * tpx
-				if view.has_point(p):
+				if view.has_point(p) and not (fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2)):
 					found.append(p)
 		found.sort_custom(func(a, b): return a.distance_squared_to(centre) < b.distance_squared_to(centre))
 		for p: Vector2 in found:
@@ -212,13 +215,14 @@ func _collect(sim, main, size: Vector2, iv = null) -> Array:
 			out.append(Vector4(p.x, p.y, spec[0] * tpx * (1.0 + fl * 0.5), clampf(str_ * (1.0 + fl), 0.0, 1.0)))
 			i += 1
 	for pid in np:
+		var fog: bool = np > 1 and pid != fme
 		for b in (sim.colony.buildings if np == 1 else sim.players[pid].colony.buildings):   # fires: a light per burning building, by day a little too
 			if out.size() >= MAX_LIGHTS - 1:
 				break
 			if int(b.get("fire", 0)) <= 0:
 				continue
 			var c: Vector2 = main.tile_to_screen(Vector2i(b.x, b.y)) + (Vector2(b.w, b.h) * 0.5 - Vector2(0.5, 0.75)) * tpx
-			if not view.has_point(c):
+			if not view.has_point(c) or fog and not MeView.sees_built(ex, b.x + b.w / 2, b.y + b.h / 2):
 				continue
 			var ff: float = FIRE_LIGHT[2] * (sin(_t * 13.0 + b.id * 1.7) * 0.5 + sin(_t * 19.1 + b.id) * 0.5)
 			var rad: float = (maxf(b.w, b.h) * 0.5 + FIRE_LIGHT[0]) * tpx

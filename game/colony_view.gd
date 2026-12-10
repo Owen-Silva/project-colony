@@ -71,6 +71,19 @@ var _name_w := PackedFloat32Array()   # text width in font px (plain face), per 
 var _name_src := PackedStringArray()  # the player name each cached label was made from, per pid
 var _name_txt := PackedStringArray()  # the cached label (MeView.label), per pid
 var _name_pid := PackedInt32Array()   # plate -> pid
+# PvP fog (lead decision 2026-12-09; MP only): a rival's buildings, standard, embers and building marks draw only on
+# tiles I have explored (MeView.sees_built); its colonists and hero only inside my live vision (MeView.sees_live).
+# Explored land never shrinks, so a rival thing once found explored stays drawn; one still in fog is re-checked only
+# when my explore's version moves (or for an id not seen yet): a dict lookup per rival building per frame, no
+# allocation once warm. A fogged rival colonist keeps its pooled rig, hidden (no node churn at the vision edge).
+var _fog_ex = null               # MY explore this frame (MeView.explore(sim, me)); null = sees everything
+var _fog_b := {}                 # key (building id, or -1 - pid for a standard) -> -1 explored, else the version it was fogged at
+var _fog_ver := -1               # _fog_ex.version this frame
+var _fog_me := -1                # me / explore the cache was taken for (a change starts it over)
+var _fog_exo = null
+var _fog_mine := 0               # the pid drawn as mine this frame (me, or 0 when me is out of range, as MeView does)
+var fog_gen := 0                 # bumped whenever a rival building comes out of fog (industry_view re-lists wires on it)
+const FOG_CACHE_MAX := 8192      # _fog_b entries before it starts over (ids of gone buildings)
 const HV_X := 0
 const HV_Y := 1
 const HV_PX := 2
@@ -111,6 +124,8 @@ func attach(p_ysort: Node2D, p_shadows: Node2D, p_ambient_parent: Node2D) -> voi
 
 ## Drop every pooled sprite (new game / load: sim ids start over).
 func reset() -> void:
+	_fog_b.clear()
+	_fog_me = -1
 	for id in _bld.keys():
 		_free_building(id)
 	for id in _ags.keys():
@@ -198,10 +213,18 @@ func update_sprites(delta: float) -> void:
 	var mp := MeView.is_mp(sim)
 	_seen.clear()
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
-		for pl in sim.players:
-			if pl.colony != null:
-				for b in pl.colony.buildings:
+		_fog_begin()
+		for pid in sim.players.size():
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			if pid == _fog_mine:
+				for b in pc.buildings:
 					_update_building(b)
+			else:
+				for b in pc.buildings:   # PvP fog: a rival building on land I have not explored is not drawn (swept below)
+					if _fog_tile(b.id, b.x + b.w / 2, b.y + b.h / 2):
+						_update_building(b)
 	else:
 		for b in c.buildings:
 			_update_building(b)
@@ -210,10 +233,19 @@ func update_sprites(delta: float) -> void:
 			_free_building(id)
 	_seen.clear()
 	if mp:
-		for pl in sim.players:
-			if pl.colony != null:
-				for a in pl.colony.agents:
+		for pid in sim.players.size():
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			if pid == _fog_mine:
+				for a in pc.agents:
 					_update_agent(a)
+			else:
+				for a in pc.agents:   # PvP fog: a rival colonist draws only inside my live vision
+					if MeView.sees_live(_fog_ex, a.x / Defs.SUB, a.y / Defs.SUB):
+						_update_agent(a)
+					else:
+						_fog_agent(a)
 	else:
 		for a in c.agents:
 			_update_agent(a)
@@ -240,6 +272,43 @@ func update_sprites(delta: float) -> void:
 ## Feed the trees' canopy fade: the hero, then (>= 1x zoom) the colonists closest to the hero within
 ## FADE_RANGE px, all as canvas-px foot points (the nodes are placed by their foot).
 const FADE_RANGE := 260.0
+## MP: my explore, its version and the pid drawn as mine, for this frame's fog checks (see _fog_b).
+func _fog_begin() -> void:
+	_fog_ex = MeView.explore(sim, me)
+	_fog_mine = me if me >= 0 and me < sim.players.size() else 0
+	if me != _fog_me or _fog_ex != _fog_exo or _fog_b.size() > FOG_CACHE_MAX:
+		_fog_me = me
+		_fog_exo = _fog_ex
+		_fog_b.clear()
+		fog_gen += 1
+	_fog_ver = int(_fog_ex.version) if _fog_ex != null else 0
+
+## PvP fog, built things: is tile (tx, ty) explored by me? Cached per key (explored stays explored; a fogged key is
+## looked up again only when my explore's version moved).
+func _fog_tile(key: int, tx: int, ty: int) -> bool:
+	var v: int = _fog_b.get(key, -2)
+	if v == -1:
+		return true
+	if v == _fog_ver:
+		return false
+	if MeView.sees_built(_fog_ex, tx, ty):
+		_fog_b[key] = -1
+		fog_gen += 1
+		return true
+	_fog_b[key] = _fog_ver
+	return false
+
+## PvP fog: a rival colonist out of my live vision keeps its rig (if it has one), hidden; nothing new is made.
+func _fog_agent(a: Dictionary) -> void:
+	_seen[a.id] = true
+	var e = _ags.get(a.id)
+	if e != null and e.n.visible:
+		e.n.visible = false
+		e.sh.visible = false
+		if e.ico != null:
+			e.ico.visible = false
+		e.last = Vector2.INF      # back in view: no walk / facing from the jump
+
 func _update_canopy_fade() -> void:
 	if objects == null or not objects.has_method("set_fade_points") or hero_node == null:
 		return
@@ -556,12 +625,15 @@ func _update_others() -> void:
 	if hero_node.visible and me >= 0 and me < n:
 		_plate(me, hero_node.position)
 	var k := 0
+	var ex = MeView.explore(sim, me)   # PvP fog: another hero draws (rig and name) only inside my live vision
 	for pid in n:
 		if pid == me or k >= _others.size() or not MeView.present(sim, pid):
 			continue
+		_read_hero(pid)
+		if not MeView.sees_live(ex, _hv[HV_X] / Defs.SUB, _hv[HV_Y] / Defs.SUB):
+			continue                     # its rig stays free (parked below with the unused ones)
 		var r: Dictionary = _others[k]
 		k += 1
-		_read_hero(pid)
 		var dx: int = Defs.wrap_delta_sub(_hv[HV_X], _hv[HV_PX])
 		var fx: float = _hv[HV_PX] + dx * alpha
 		var fy: float = lerpf(_hv[HV_PY], _hv[HV_Y], alpha)
@@ -618,12 +690,13 @@ func _draw_names(ci: CanvasItem) -> void:
 		ci.draw_string(font, Vector2(-_name_w[pid] * s * 0.5, 0.0), _name_txt[pid], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _name_col[i])
 	ci.draw_set_transform(Vector2.ZERO)
 
-## Each colony's owner standard (OwnerArt: a flag in the owner's colour) planted behind its landing crate.
+## Each colony's owner standard (OwnerArt: a flag in the owner's colour) planted behind its landing crate. PvP fog:
+## a rival's standard only once I have explored its crate's tile.
 func _update_flags() -> void:
 	for pid in sim.players.size():
 		var c = sim.players[pid].colony
 		var f = _flags.get(pid)
-		if c == null:
+		if c == null or pid != _fog_mine and not _fog_tile(-1 - pid, c.home.x, c.home.y):
 			if f != null:
 				f.visible = false
 			continue
@@ -669,18 +742,19 @@ func _update_ambient(delta: float) -> void:
 	ambient.clear_sources()
 	var view := Rect2(cam_local - Vector2(700, 400), Vector2(1400, 800))
 	if MeView.is_mp(sim):   # MP: every colony's campfires (the view still centres on MY hero: hero_pos)
-		for pl in sim.players:
-			if pl.colony != null:
-				_add_embers(pl.colony, view)
+		for pid in sim.players.size():
+			var pc = sim.players[pid].colony
+			if pc != null:
+				_add_embers(pc, view, pid != _fog_mine)
 	else:
 		_add_embers(sim.colony, view)
 	if objects != null:
 		for p in objects.canopies_in(view, 8):
 			ambient.add_leaf_source(p - ambient.position, 14.0)
 
-func _add_embers(c, view: Rect2) -> void:
+func _add_embers(c, view: Rect2, fog := false) -> void:
 	for b in c.buildings:
-		if b.done and b.kind == "campfire":
+		if b.done and b.kind == "campfire" and not (fog and not _bld.has(b.id)):   # PvP fog: a rival fire only if drawn
 			var f := _building_foot(b)
 			if view.has_point(f):
 				ambient.add_embers(f + Vector2(0, -14) - ambient.position)
@@ -695,10 +769,17 @@ func _lerp_pos(a: Dictionary) -> Vector2:
 func _draw() -> void:
 	if sim == null:
 		return
-	if MeView.is_mp(sim):   # MP: every colony's build bars, stocks and colonist health
-		for pl in sim.players:
-			if pl.colony != null:
-				_draw_colony_marks(pl.colony)
+	if MeView.is_mp(sim):   # MP: every colony's build bars, stocks and colonist health (a rival's under my fog)
+		_fog_ex = MeView.explore(sim, me)
+		var mine := me if me >= 0 and me < sim.players.size() else 0
+		for pid in sim.players.size():
+			var pc = sim.players[pid].colony
+			if pc == null:
+				continue
+			if pid == mine:
+				_draw_colony_marks(pc)
+			else:
+				_draw_rival_marks(pc)
 	else:
 		_draw_colony_marks(sim.colony)
 	for cr in sim.creatures.list:
@@ -739,6 +820,23 @@ func _draw_colony_marks(c) -> void:
 		if a.down:
 			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
 		elif a.hp < Defs.COLONIST_HP:
+			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+
+## MP, PvP fog: a rival colony's marks, only on its drawn buildings (explored: update_sprites made them) and over its
+## colonists in my live vision.
+func _draw_rival_marks(c) -> void:
+	for b in c.buildings:
+		if _bld.has(b.id):
+			_draw_building_marks(b)
+	for a in c.agents:
+		if a.inside or not a.down and a.hp >= Defs.COLONIST_HP:
+			continue
+		if not MeView.sees_live(_fog_ex, a.x / Defs.SUB, a.y / Defs.SUB):
+			continue
+		var p := _lerp_pos(a).round()
+		if a.down:
+			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
+		else:
 			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
 
 ## Small health bar centred above a point (ink frame, like the HUD).

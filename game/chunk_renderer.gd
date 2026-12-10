@@ -20,6 +20,7 @@ const IndustryDraw = preload("res://game/art/industry_draw.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const MeView = preload("res://game/me_view.gd")
+const Explore = preload("res://sim/explore.gd")
 const CHUNK_PX := Defs.CHUNK_SIZE * Defs.TILE_PX
 const MAP := Defs.CHUNK_SIZE + 2        # id map side incl. the apron
 
@@ -95,6 +96,18 @@ var _mp_roads := {}            # MP: every colony's roads merged (refilled in pl
 var _mp_roads_n := -1          # sum of the colonies' road counts when merged; -1 = stale
 var _road_idx := {}            # chunk key -> Array of road tile keys (from colony.roads)
 var _road_idx_n := -1          # roads.size() when indexed; -1 = stale
+# MP fog: a rival's road tile is merged only once I have explored it (explored land only grows).
+var _road_seen := {}           # rival road tiles found explored (sticky; cleared with the explore)
+var _road_ex = null            # the explore _road_seen / the fog lists were filled from
+var _road_fogc := {}           # explore cell key -> Array of rival road tiles there not explored yet
+var _road_fogk := PackedInt64Array()   # keys of _road_fogc (re-checked a slice per update; swap-removed)
+var _road_cur := 0             # next _road_fogk index to re-check; 0 = between passes
+var _road_ver := -1            # my explore version when the last pass began
+var _road_wait := 0            # update_view calls since the last pass ended
+var _road_hit := {}            # chunk key -> true: chunks that gained a road this step (reused)
+const ROAD_FOG_FRAMES := 15    # a pass over the fogged cells starts at most every N updates, only if explore changed
+const ROAD_FOG_SLICE := 64     # fogged cells re-checked per update during a pass
+const ROAD_SEEN_MAX := 65536
 var _spent := {}               # deposit ids already seen used up
 var _blocked_n := -1           # world.blocked.size() at the last look
 var _spent_tick := 0
@@ -246,6 +259,8 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	if _colony_world != world or (colony != null and colony.world != world) or (_sim != null and _sim.players.size() != _pn):
 		_find_colony()
 	refresh_dirty()
+	if _pn > 1 and colony != null:
+		_road_fog_step()
 	_check_ground()
 	var half := view * 0.5
 	if async_gen:
@@ -459,11 +474,98 @@ func _roads() -> Dictionary:
 		tot += p.colony.roads.size()
 	if tot != _mp_roads_n:
 		_mp_roads.clear()
-		for p in _sim.players:
-			_mp_roads.merge(p.colony.roads)
+		_road_fogc.clear()
+		_road_fogk.resize(0)
+		_road_cur = 0
+		_road_wait = 0
+		var ex = MeView.explore(_sim, me)
+		if ex != _road_ex or _road_seen.size() > ROAD_SEEN_MAX:
+			_road_ex = ex
+			_road_seen.clear()
+		_road_ver = int(ex.version) if ex != null else 0
+		var mine := me if me >= 0 and me < _sim.players.size() else 0
+		var ww := Defs.WORLD_W
+		var cw := ww / Explore.CELL
+		for pid in _sim.players.size():
+			var r: Dictionary = _sim.players[pid].colony.roads
+			if pid == mine:
+				_mp_roads.merge(r)
+				continue
+			for tk: int in r:
+				if _road_seen.has(tk):
+					_mp_roads[tk] = 1
+					continue
+				var tx := tk % ww
+				var ty := tk / ww
+				var ck := (ty / Explore.CELL) * cw + tx / Explore.CELL
+				var lst = _road_fogc.get(ck)
+				if lst == null:
+					if MeView.sees_built(ex, tx, ty):
+						_road_seen[tk] = true
+						_mp_roads[tk] = 1
+						continue
+					lst = []
+					_road_fogc[ck] = lst
+					_road_fogk.append(ck)
+				lst.append(tk)
 		_mp_roads_n = tot
 		_road_idx_n = -1
 	return _mp_roads
+
+## MP: rival road tiles come out of fog once I explore them. A pass over the fogged explore cells (one check
+## per cell: a cell is explored as a whole) starts at most every ROAD_FOG_FRAMES updates and only when my
+## explore changed, ROAD_FOG_SLICE cells per update; only live chunks that gained a road (and neighbours,
+## whose road joins cross the edge) re-record. Allocates nothing unless a road comes out of fog.
+func _road_fog_step() -> void:
+	if _road_fogk.is_empty() or _sim == null:
+		return
+	var ex = MeView.explore(_sim, me)
+	if ex != _road_ex:
+		_colony_world = null                      # explore replaced (load / reset): re-pick + refill next update
+		return
+	if _road_cur == 0:
+		_road_wait += 1
+		var v: int = int(ex.version) if ex != null else 0
+		if _road_wait < ROAD_FOG_FRAMES or v == _road_ver:
+			return
+		_road_wait = 0
+		_road_ver = v
+	var ww := Defs.WORLD_W
+	var i := _road_cur
+	var budget := ROAD_FOG_SLICE
+	while budget > 0 and i < _road_fogk.size():
+		budget -= 1
+		var ck: int = _road_fogk[i]
+		var lst: Array = _road_fogc[ck]
+		var t0: int = lst[0]
+		if not MeView.sees_built(ex, t0 % ww, t0 / ww):
+			i += 1
+			continue
+		for tk: int in lst:
+			_road_seen[tk] = true
+			_mp_roads[tk] = 1
+			_road_hit[world.chunk_key((tk % ww) / Defs.CHUNK_SIZE, (tk / ww) / Defs.CHUNK_SIZE)] = true
+		_road_fogc.erase(ck)
+		var last := _road_fogk.size() - 1
+		_road_fogk[i] = _road_fogk[last]
+		_road_fogk.resize(last)
+	_road_cur = i if i < _road_fogk.size() else 0
+	if _road_hit.is_empty():
+		return
+	_road_idx_n = -1
+	for k: Vector2i in _live:
+		var own := _road_hit.has(world.chunk_key(k.x, k.y))
+		var hit := own
+		if not own:
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					if k.y + dy >= 0 and _road_hit.has(world.chunk_key(k.x + dx, k.y + dy)):
+						hit = true
+		if hit:
+			if own and objects != null:
+				objects.rebuild(k)
+			_ground_refresh(k, _live[k], own)
+	_road_hit.clear()
 
 ## Cheap per-update look for deposit changes that mark no chunk dirty: a building footprint placed or
 ## removed (world.blocked size, every call) and deposits used up (colony.mined, every SPENT_CHECK_FRAMES).

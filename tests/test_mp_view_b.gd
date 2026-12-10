@@ -124,6 +124,8 @@ func test_mp_view_b_night_lights_every_colony(t) -> void:
 		n.free()
 		return
 	c1.buildings[0]["fire"] = 5
+	var b0 = c1.buildings[0]                    # PvP fog (lane mp-view-fogw): a rival fire lights only explored land
+	preload("res://tests/test_mp_view_fogw.gd").reveal(s.players[0].explore, b0.x, b0.y, 16, false)
 	var after: int = n._collect(s, m, Vector2(100, 100)).size()
 	t.check(after == before + 1, "another colony's fire lights the night (%d -> %d)" % [before, after])
 	c1.buildings[0]["fire"] = 0

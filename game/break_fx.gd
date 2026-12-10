@@ -207,6 +207,10 @@ var _cleft := {}               # creature id -> faces left
 var _atrack := {}              # colonist id -> dict
 var _asum := -1
 var _mine_left := {}           # mine id -> deposit units left last poll
+# PvP fog (MP): a rival's building FX only on tiles I explored; a rival's colonist / hero FX only in my live vision.
+var _rival := {}               # tracked building / colonist id -> true: it belongs to a colony other than mine
+var _fog_ex = null             # my explore this poll (MP only)
+var _rival_me := 0             # _my_pid() _rival was flagged for (re-flagged if main pushes another me)
 
 func setup(p_colony_view, p_objects, p_ysort: Node2D) -> void:
 	colony_view = p_colony_view
@@ -298,7 +302,7 @@ func reset(s) -> void:
 	_n = 0
 	sim = s
 	_last_tick = int(s.tick) if s != null else -1
-	_btrack.clear(); _ctrack.clear(); _atrack.clear(); _cleft.clear(); _mine_left.clear()
+	_btrack.clear(); _ctrack.clear(); _atrack.clear(); _cleft.clear(); _mine_left.clear(); _rival.clear()
 	_bsum = -1; _csum = -1; _asum = -1
 	if s != null:
 		_track_all()
@@ -330,9 +334,14 @@ func fx_live() -> int:
 func _poll() -> void:
 	var c = sim.colony
 	var tick: int = sim.tick
-	if sim.hero_gather >= 0 and sim.hero_work > 0 and sim.hero_step(Defs.key_tile(int(sim.hero_gather))) == "cut":
-		_mark(int(sim.hero_gather), sim.hero_work_frac(), -1.0, sim.hero_x, sim.hero_y, tick)   # hauling: the fell step only (buck / pick up come after)
 	var mp := MeView.is_mp(sim)
+	var my := _my_pid()
+	_fog_ex = MeView.explore(sim, my) if mp else null
+	if my != _rival_me:
+		_reflag(my)
+	if sim.hero_gather >= 0 and sim.hero_work > 0 and sim.hero_step(Defs.key_tile(int(sim.hero_gather))) == "cut":
+		if not mp or my == 0 or MeView.sees_live(_fog_ex, sim.hero_x / Defs.SUB, sim.hero_y / Defs.SUB):   # PvP fog: a rival hero in my vision
+			_mark(int(sim.hero_gather), sim.hero_work_frac(), -1.0, sim.hero_x, sim.hero_y, tick)   # hauling: the fell step only (buck / pick up come after)
 	if mp:
 		# MP-VIEW: every present hero's fell step (pid 0 above reads the compat fields), via the sim's _for queries
 		for pid in range(1, sim.players.size()):
@@ -341,18 +350,19 @@ func _poll() -> void:
 				continue
 			var h = pl.hero
 			if int(h.gather) >= 0 and int(h.work) > 0 and sim.hero_step_for(Defs.key_tile(int(h.gather)), pid) == "cut":
-				_mark(int(h.gather), sim.hero_work_frac_for(pid), -1.0, int(h.x), int(h.y), tick)
-	var asum := _poll_agents(c, tick)
+				if pid == my or MeView.sees_live(_fog_ex, int(h.x) / Defs.SUB, int(h.y) / Defs.SUB):
+					_mark(int(h.gather), sim.hero_work_frac_for(pid), -1.0, int(h.x), int(h.y), tick)
+	var asum := _poll_agents(c, tick, mp and my != 0)
 	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's colonists work and fall (ids world-unique)
-			asum += _poll_agents(sim.players[pid].colony, tick)
+			asum += _poll_agents(sim.players[pid].colony, tick, pid != my)
 	if asum != _asum:
 		_diff_agents(c)
 		_asum = asum
-	var bsum := _poll_buildings(c)
+	var bsum := _poll_buildings(c, mp and my != 0)
 	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's buildings collapse
-			bsum += _poll_buildings(sim.players[pid].colony)
+			bsum += _poll_buildings(sim.players[pid].colony, pid != my)
 	if bsum != _bsum:
 		_diff_buildings(c)
 		_bsum = bsum
@@ -380,12 +390,15 @@ func _poll() -> void:
 	_drop.clear()
 
 ## Colony `c`'s colonists at work this tick: marks their works; returns the agent id checksum.
-func _poll_agents(c, tick: int) -> int:
+## `fog` (MP, a rival colony): only colonists in my live vision mark works.
+func _poll_agents(c, tick: int, fog := false) -> int:
 	var asum := 0
 	for a in c.agents:
 		asum += int(a.id) * 7 + 1
 		var tk = a.task
 		if not (tk is Dictionary) or not tk.get("w", false):
+			continue
+		if fog and not MeView.sees_live(_fog_ex, int(a.x) / Defs.SUB, int(a.y) / Defs.SUB):
 			continue
 		var k: String = tk.get("k", "")
 		if k == "gather":
@@ -399,7 +412,8 @@ func _poll_agents(c, tick: int) -> int:
 	return asum
 
 ## Colony `c`'s buildings this tick: mines that ran dry crumble; returns the building id checksum.
-func _poll_buildings(c) -> int:
+## `fog` (MP, a rival colony): a mine crumbles only on tiles I explored.
+func _poll_buildings(c, fog := false) -> int:
 	var bsum := 0
 	for b in c.buildings:
 		bsum += int(b.id) * 7 + 1
@@ -407,7 +421,7 @@ func _poll_buildings(c) -> int:
 			var left: int = c.deposit_left(int(b.get("dep", -1)))
 			var was: int = _mine_left.get(b.id, left)
 			_mine_left[b.id] = left
-			if left == 0 and was > 0:
+			if left == 0 and was > 0 and not (fog and not _sees_b(b)):
 				_crumble_pile(b)
 	return bsum
 
@@ -648,7 +662,7 @@ const HIT_SOUND := ["chop", "mine_rock", "mine_rock", "pick_bush", "harvest_crop
 
 ## MP-VIEW: my pid in a shared world, else 0 (a stray `me` at N=1 never indexes past players[0]).
 func _my_pid() -> int:
-	return me if MeView.is_mp(sim) and me < sim.players.size() else 0
+	return me if MeView.is_mp(sim) and me >= 0 and me < sim.players.size() else 0
 
 func _sound(id: String, x: float, y: float, w: Work) -> void:
 	if id == "" or not has_connections("sound"):
@@ -909,16 +923,29 @@ func _diff_buildings(c) -> void:
 		var b: Dictionary = _btrack[id]
 		_btrack.erase(id)
 		_mine_left.erase(id)
+		if _rival.has(id):
+			_rival.erase(id)
+			if not _sees_b(b):
+				continue                              # PvP fog: a rival building off my explored land falls unseen
 		collapse(b)
 	_drop.clear()
+	var my := _my_pid()
 	for b in c.buildings:
 		if not _btrack.has(b.id):
 			_btrack[b.id] = b
+			if mp and my != 0:
+				_rival[b.id] = true
 	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony's buildings are tracked
 			for b in sim.players[pid].colony.buildings:
 				if not _btrack.has(b.id):
 					_btrack[b.id] = b
+					if pid != my:
+						_rival[b.id] = true
+
+## PvP fog (MP): rival building `b` stands on a tile I explored (its centre tile).
+func _sees_b(b: Dictionary) -> bool:
+	return MeView.sees_built(MeView.explore(sim, _my_pid()), int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
 
 ## MP-VIEW: building `id` is in no colony other than player 0's (player 0's was checked by the caller).
 func _building_gone(id) -> bool:
@@ -1128,34 +1155,63 @@ func _diff_agents(c) -> void:
 	for id in _drop:
 		var a: Dictionary = _atrack[id]
 		_atrack.erase(id)
-		if int(a.get("hp", 1)) <= 0:
+		var seen := true
+		if _rival.has(id):                        # PvP fog: a rival colonist falls visibly only in my live vision
+			_rival.erase(id)
+			seen = MeView.sees_live(MeView.explore(sim, _my_pid()), int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
+		if seen and int(a.get("hp", 1)) <= 0:
 			knock_down("colonist/idle", float(a.x) / SUB_PER_PX, float(a.y) / SUB_PER_PX, int(id) % 2 == 0)
 			_sound("colonist_down", _near_x(float(a.x) / SUB_PER_PX), float(a.y) / SUB_PER_PX, null)
 	_drop.clear()
+	var my := _my_pid()
 	for a in c.agents:
 		if not _atrack.has(a.id):
 			_atrack[a.id] = a
+			if mp and my != 0:
+				_rival[a.id] = true
 	if mp:
 		for pid in range(1, sim.players.size()):
 			for a in sim.players[pid].colony.agents:
 				if not _atrack.has(a.id):
 					_atrack[a.id] = a
+					if pid != my:
+						_rival[a.id] = true
+
+## PvP fog: re-mark which tracked ids are a rival's after `me` changed (rare: main pushes me once).
+func _reflag(my: int) -> void:
+	_rival_me = my
+	_rival.clear()
+	for pid in sim.players.size():
+		if pid == my:
+			continue
+		var c = sim.players[pid].colony
+		for b in c.buildings:
+			_rival[b.id] = true
+		for a in c.agents:
+			_rival[a.id] = true
 
 func _track_all() -> void:
-	_track_colony(sim.colony)
-	if MeView.is_mp(sim):
+	var mp := MeView.is_mp(sim)
+	var my := _my_pid()
+	_rival_me = my
+	_track_colony(sim.colony, mp and my != 0)
+	if mp:
 		for pid in range(1, sim.players.size()):   # MP-VIEW: every colony
-			_track_colony(sim.players[pid].colony)
+			_track_colony(sim.players[pid].colony, pid != my)
 	for cr in sim.creatures.list:
 		_ctrack[cr.id] = cr
 
-func _track_colony(c) -> void:
+func _track_colony(c, rival := false) -> void:
 	for b in c.buildings:
 		_btrack[b.id] = b
+		if rival:
+			_rival[b.id] = true
 		if b.kind == "mine":
 			_mine_left[b.id] = c.deposit_left(int(b.get("dep", -1)))
 	for a in c.agents:
 		_atrack[a.id] = a
+		if rival:
+			_rival[a.id] = true
 
 ## Something living falls over (away from the hero), lies a moment, then fades. `anim` = "<kind>/<anim>".
 func knock_down(anim: String, wx: float, wy: float, left: bool) -> void:

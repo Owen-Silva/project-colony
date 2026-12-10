@@ -4,8 +4,10 @@ extends RefCounted
 ## owner standard per colony; a guest (me = 1) sees pid 0 as the other hero; an offline hero is parked.
 
 const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const MeView = preload("res://game/me_view.gd")
+const Fogw = preload("res://tests/test_mp_view_fogw.gd")
 
 func _view(s):
 	var cv = ColonyView.new()
@@ -36,6 +38,10 @@ func test_mp_view_a_shared_world(t) -> void:
 	s.new_game(31337)
 	s.add_player("Bea", "", 1)
 	t.check(s.players.size() == 2 and s.players[1].colony != null, "a second player with a colony")
+	for pid in 2:                               # PvP fog (lane mp-view-fogw): each sees the other's colony and hero
+		var o = s.players[1 - pid]
+		Fogw.reveal(s.players[pid].explore, o.colony.home.x, o.colony.home.y, 48, true)
+		Fogw.reveal(s.players[pid].explore, int(o.hero.x) / Defs.SUB, int(o.hero.y) / Defs.SUB, 8, true)
 	var cv = _view(s)
 	cv.update_sprites(0.016)
 	t.check(cv._others.size() == 1 and cv._others[0].on and cv._others[0].n.visible, "the other hero has a visible rig")
