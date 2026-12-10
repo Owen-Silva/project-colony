@@ -30,6 +30,7 @@ var _payload := ""
 var _sent := false
 var _code := 0
 var _body := PackedByteArray()
+var _body_len := -1               # the response's Content-Length (-1 = unknown or chunked)
 var _t0 := 0.0
 var _clock := 0.0                # seconds since start(), advanced by poll(delta)
 
@@ -52,6 +53,7 @@ func start(path: String, fields: Dictionary = {}) -> bool:
 	_sent = false
 	_code = 0
 	_body = PackedByteArray()
+	_body_len = -1
 	_clock = 0.0
 	_http = HTTPClient.new()
 	_http.blocking_mode_enabled = false
@@ -83,11 +85,16 @@ func poll(delta: float = 0.0) -> Dictionary:
 			return {}
 		HTTPClient.STATUS_CANT_RESOLVE, HTTPClient.STATUS_CANT_CONNECT, HTTPClient.STATUS_CONNECTION_ERROR, \
 				HTTPClient.STATUS_TLS_HANDSHAKE_ERROR:
+			if _body_complete():
+				return _finish("")   # the server hung up after the whole body: that is a full answer
 			return _finish("offline" if not _sent or _code == 0 else "bad_response")
 		HTTPClient.STATUS_CONNECTED:
 			if not _sent:
+				# No "Connection: close": over TLS, a server that hangs up right after the body can drop the
+				# body's last record before it is read (seen live: HTTP 200 with an empty body). cancel() and
+				# _finish() close the socket themselves.
 				var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json",
-					"User-Agent: ProjectColony-helper", "Connection: close"])
+					"User-Agent: ProjectColony-helper"])
 				if _http.request(HTTPClient.METHOD_POST, _path, headers, _payload) != OK:
 					return _finish("offline")
 				_sent = true
@@ -98,17 +105,26 @@ func poll(delta: float = 0.0) -> Dictionary:
 			return {}
 		HTTPClient.STATUS_BODY:
 			_code = _http.get_response_code()
-			var chunk := _http.read_response_body_chunk()
-			if chunk.size() > 0:
+			_body_len = _http.get_response_body_length()
+			# Read everything that has arrived (non-blocking reads), not one chunk per frame.
+			while _http.get_status() == HTTPClient.STATUS_BODY:
+				var chunk := _http.read_response_body_chunk()
+				if chunk.is_empty():
+					break
 				_body.append_array(chunk)
 				if _body.size() > MAX_BODY:
 					return _finish("bad_response")
+			if _body_complete():
+				return _finish("")
 			return {}
 		HTTPClient.STATUS_DISCONNECTED:
 			if _sent and _code != 0:
 				return _finish("")
 			return _finish("offline")
 	return {}
+
+func _body_complete() -> bool:
+	return _sent and _code != 0 and _body_len >= 0 and _body.size() >= _body_len
 
 ## Stops any running request without a result (the panel closing never leaves a socket open).
 func cancel() -> void:

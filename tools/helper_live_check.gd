@@ -38,5 +38,9 @@ func _process(delta: float) -> bool:
 	print("answer[0:80]: %s" % answer.substr(0, 80).replace("\n", " "))
 	print("remaining: %s  limit: %s" % [str(d.get("remaining", "")), str(d.get("limit", ""))])
 	print("seconds: %.1f" % _wall)
+	if not r.get("ok", false):
+		var raw: PackedByteArray = _client._body
+		print("debug: body bytes %d (content-length %d): %s" % [raw.size(), _client._body_len,
+			raw.get_string_from_utf8().substr(0, 200).replace("\n", " ")])
 	quit(0 if r.get("ok", false) else 1)
 	return true

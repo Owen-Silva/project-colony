@@ -16,6 +16,8 @@ class FakeServer:
 	var replies := {}            # path -> [status, body String]
 	var delay_ms := 0
 	var silent := false
+	var hangup := false         # close the socket right after the reply
+	var cut := 0                 # send this many bytes fewer than Content-Length says
 	var requests: Array = []
 
 	func start() -> bool:
@@ -69,8 +71,10 @@ class FakeServer:
 			var bytes := String(rep[1]).to_utf8_buffer()
 			var hdr := "HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" \
 				% [int(rep[0]), bytes.size()]
-			s.put_data(hdr.to_ascii_buffer() + bytes)
+			s.put_data(hdr.to_ascii_buffer() + bytes.slice(0, bytes.size() - cut))
 			p.done = true
+			if hangup:
+				s.disconnect_from_host()
 
 ## Steps `client` (and the server) until a result comes back. Records the slowest single poll() in "worst_us".
 func _run(client, srv: FakeServer, max_ms := 4000, delta := 0.016) -> Dictionary:
@@ -161,6 +165,8 @@ func test_helper_status_and_ask_send_only_id_and_question(t) -> void:
 	t.check(ask.body.install_id == id and ask.body.question == "How does the sawmill work?", "ask body: %s" % [ask.body])
 	for h: String in ask.headers:
 		t.check(not h.to_lower().begins_with("cookie") and not h.to_lower().begins_with("authorization"), "unexpected header: %s" % h)
+		# "Connection: close" made the live (TLS) server hang up after the body, and the body was lost.
+		t.check(h.to_lower().replace(" ", "") != "connection:close", "client asks the server to close: %s" % h)
 	srv.stop()
 
 func test_helper_error_codes_reach_the_caller(t) -> void:
@@ -225,6 +231,28 @@ func test_helper_offline_and_timeout(t) -> void:
 	r = _run(c, srv, 4000, 1.0)   # 1 s of game time per step: the TIMEOUT_S budget runs out fast
 	t.check(not r.ok and r.error == "timeout", "silent server: %s" % r)
 	t.check(not c.busy(), "client still busy after a timeout")
+	srv.stop()
+
+## A server that hangs up the moment the reply is sent still gives a full answer; a body cut short does not.
+func test_helper_server_hangs_up_after_reply(t) -> void:
+	var srv := FakeServer.new()
+	srv.start()
+	srv.hangup = true
+	srv.replies["/v1/ask"] = [200, JSON.stringify({"ok": true, "kind": "answer", "answer": "Farms grow grain.", "remaining": 3, "limit": 150, "resets_at": 0})]
+	var c = _client(t, srv)
+	c.start("/v1/ask", {"question": "q"})
+	var r := _run(c, srv)
+	t.check(r.get("ok", false) and String(r.data.get("answer", "")) == "Farms grow grain.", "hang-up after reply: %s" % r)
+	srv.stop()
+	srv = FakeServer.new()
+	srv.start()
+	srv.hangup = true
+	srv.cut = 5
+	srv.replies["/v1/ask"] = [200, JSON.stringify({"ok": true, "kind": "answer", "answer": "Farms grow grain.", "remaining": 3, "limit": 150, "resets_at": 0})]
+	c = _client(t, srv)
+	c.start("/v1/ask", {"question": "q"})
+	r = _run(c, srv)
+	t.check(not r.get("ok", false) and r.error == "bad_response", "cut body: %s" % r)
 	srv.stop()
 
 ## Contract: the game waits longer than the Worker can take (Anthropic timeout x attempts), or a slow answer is
