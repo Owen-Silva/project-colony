@@ -1,8 +1,8 @@
 **New in v0.1.10**
-- **Multiplayer: play in the same world as your friends.** On the home screen press **Multiplayer**, type the invite code and press **Join**. You land with your own colony in the shared world: your own hero, landing party, storage, research, trade and families. Up to 6 colonies per world.
-- **Who hosts:** for now the shared world runs on Owen's computer. When he's hosting, he shares the invite code; when he isn't, Join says "Could not reach the host". (There's a Host button too, but friends can't reach a world hosted on any other computer yet.)
+- **Multiplayer: play in the same world as your friends.** On the home screen press **Multiplayer**, type the invite code and press **Join a Friend**. You land with your own colony in the shared world: your own hero, landing party, storage, research, trade and families. Up to 6 colonies per world.
+- **Who hosts:** for now the shared world runs on Owen's computer. When he's hosting, he shares the invite code; when he isn't, joining says "Could not reach the host". (There's a Host button too, but friends can't reach a world hosted on any other computer yet.)
 - The first time you join a world you pick a username and a civilization name. They stay yours in that world, tied to your copy of the game.
-- **Rejoin:** worlds you've played are listed on the Multiplayer page. Rejoin and your colony and hero are where you left them.
+- **Rejoin:** worlds you've joined are listed under **Rejoin a recent world** on the Multiplayer page; rejoin and your colony and hero are where you left them.
 - **See each other:** other players' heroes walk the map with their names in their own colour, and every colony plants a flag in its owner's colour. An "online" count on screen (click it) and a **Players** button (on the People screen and the Colony overview) show who's online, and a note pops up when someone joins or leaves.
 - **Fog between colonies:** you see another colony's buildings, fields, roads and fires only on land you've explored, and its settlers and hero only while they're in your sight.
 - Creatures hunt whoever is online, not just one player.
