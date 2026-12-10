@@ -161,6 +161,7 @@ const SCOPE := {
 	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
 	"goal": PLAYER,   # lane goal-cards (sim/goals.gd)
 	"gift": PLAYER,   # lane chat-gift (Sim._gift)
+	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -180,6 +181,15 @@ static func scope_of(type: String) -> String:
 ## and `to` has room for n.
 static func gift(tick: int, to: int, res: String, n: int) -> Dictionary:
 	return {"type": "gift", "tick": tick, "to": to, "res": res, "n": n}
+
+## PLAYER (lane letters, sim/letters.gd): send a letter to player `to`, carried by a courier colonist who walks there and
+## back. text is plain (Letters.clean, max 280 chars); optional gift: n (1..Letters.GIFT_CAP) of GIFTABLE resource res.
+static func letter(tick: int, to: int, text: String, res := "", n := 0) -> Dictionary:
+	return {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n}
+
+## PLAYER (lane letters): mark letters `ids` (Array of letter ids sent to the acting player) as read.
+static func letter_read(tick: int, ids: Array) -> Dictionary:
+	return {"type": "letter_read", "tick": tick, "ids": ids}
 
 ## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
 ## them, so each colony still climbs its own workshop and smelter ladder.
