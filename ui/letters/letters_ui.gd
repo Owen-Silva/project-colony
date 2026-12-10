@@ -50,6 +50,11 @@ func _init() -> void:
 	button.pressed.connect(toggle_mailbox)
 	set_process(false)
 
+## Godot turns processing on at READY for any script with _process (after _init), so set it again here: off
+## until a session is attached (single player never attaches = zero per-frame cost).
+func _ready() -> void:
+	set_process(session != null)
+
 ## Start following a session (MP). `p_host` = main. Safe to call again on a re-attach (after someone joined).
 func attach(p_host, p_session) -> void:
 	host = p_host

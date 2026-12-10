@@ -61,6 +61,10 @@ func bind(s) -> void:
 			if ln is Dictionary and now - int(ln.get("ms", 0)) < SHOW_MS:
 				_add(ln, int(ln.get("ms", now)) + SHOW_MS)
 
+## Godot turns processing on at READY for any script with _process; only fade while a line is shown.
+func _ready() -> void:
+	set_process(not shown.is_empty())
+
 func clear() -> void:
 	for e in shown:
 		(e.node as Node).queue_free()
