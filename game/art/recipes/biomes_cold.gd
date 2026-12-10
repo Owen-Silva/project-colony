@@ -131,26 +131,21 @@ static func _spread(seed: int, r: float, avoid: Array = [], avoid_r: float = 0.0
 	return pts
 
 ## Snowy highland (the ridge plateau): the same wind-packed snow as tundra_snow (flat SNOW[3], so it is the
-## same white beside it), with a little frost-shattered scree showing through: tiny lit stones, blue dimples
-## in the crust and rare sparkles, each a pixel or two and each kind spread evenly on its own (_spread), so the
-## unmirrored 64 px cell ("nomirror" lists it) has no cluster to find again one cell over.
+## same white beside it), pocked by the wind: tiny blue pits and two-pixel scratches in the crust, one colour
+## only and each kind spread evenly on its own (_spread). A rare mark of another colour would sit on a 64 px
+## lattice in the unmirrored cell ("nomirror" lists it) and give the repeat away, so there is none.
 static func _highland(seed: int) -> Image:
 	var sn: Array = SNOW
-	var mt: Array = P.MOUNTAIN
 	var im := Terrain._base(seed, [sn[3]], [], 12.0)
 	var taken: Array = []
-	# scree: tiny stones, lit pale grey with a blue shadow to the lower right
-	for p: Vector2i in _spread(seed + 23, 16.0):
-		Terrain._wput(im, p.x, p.y, mt[4])
-		Terrain._wput(im, p.x + 1, p.y + 1, sn[2])
-		taken.append(p)
-		taken.append(Vector2i(p.x + 1, p.y + 1))
-	# rare sparkles, as on the lowland snow
-	var glints := _spread(seed + 24, 18.0, taken, 5.5)
-	for p: Vector2i in glints:
-		Terrain._wput(im, p.x, p.y, P.WHITE)
-	# blue dimples in the wind-packed crust
-	for p: Vector2i in _spread(seed + 21, 5.5, taken + glints, 5.5):
+	# scratches: two blue pixels on a diagonal
+	for p: Vector2i in _spread(seed + 23, 13.0):
+		var dy: int = 1 if Px.hash3(p.x, p.y, seed + 22) % 2 == 0 else -1
+		for j in 2:
+			Terrain._wput(im, p.x + j, p.y + dy * j, sn[2])
+			taken.append(Vector2i(p.x + j, p.y + dy * j))
+	# pits: single blue pixels
+	for p: Vector2i in _spread(seed + 21, 5.5, taken, 5.5):
 		Terrain._wput(im, p.x, p.y, sn[2])
 	return im
 
