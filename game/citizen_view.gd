@@ -42,6 +42,8 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const P = preload("res://game/art/palette.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
+const Explore = preload("res://sim/explore.gd")
+const WaypointMarkers = preload("res://game/waypoint_markers.gd")
 const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
 
@@ -580,6 +582,8 @@ func _draw_tags(bl: Dictionary) -> void:
 	if order.size() > TAG_SHOWN_MAX:
 		order.resize(TAG_SHOWN_MAX)
 	draw_set_transform_matrix(xf.affine_inverse())   # draw in screen px from here
+	var wpb := _tag_wp_boxes(view)
+	var spot_keep: Array = keep if wpb.is_empty() else keep + wpb   # waypoint names: never cover, never cull
 	var placed: Array = []
 	var shown: Array = []                         # [spot, anchor, tag, level], drawn after placement
 	var words := 0
@@ -592,7 +596,7 @@ func _draw_tags(bl: Dictionary) -> void:
 			if lv == 1 and not two:
 				lv = 2                            # zoomed out, level 0 is already one line
 				continue
-			spot = _tag_spot(a, _tag_size(tg, lv, two, k), view, edge, k, keep, placed)
+			spot = _tag_spot(a, _tag_size(tg, lv, two, k), view, edge, k, spot_keep, placed)
 			if spot.size.x > 0.0:
 				break
 			lv += 1
@@ -607,6 +611,37 @@ func _draw_tags(bl: Dictionary) -> void:
 	for d in shown:
 		_draw_tag_box(d[0], d[2], d[3], two, k)
 	draw_set_transform(Vector2.ZERO)
+
+## Screen boxes (pin, name above, distance below) of the waypoint markers on screen, so a tag never sits on one.
+## Mirrors game/waypoint_markers.gd: the hero at the view centre, unpinned markers only (pinned ones hug the edge).
+func _tag_wp_boxes(view: Vector2) -> Array:
+	var out: Array = []
+	var wm = main.get("wp_markers")
+	if wm == null or main.sim == null or main.sim.get("explore") == null:
+		return out
+	var cv = wm.get("canvas")
+	if not (cv is CanvasItem and cv.visible):
+		return out
+	var ex = wm._ex(main.sim)
+	if ex == null or ex.waypoints.is_empty():
+		return out
+	var sc := float(GameTheme.ui_scale)
+	var fs := PixelFont.size_for(GameTheme.ui_scale, 1)
+	var font := PixelFont.get_font_outlined()
+	var ps := WaypointMarkers.pin_scale()
+	var ht: Vector2 = main.render_px / float(Defs.TILE_PX)
+	var ppt := float(Defs.TILE_PX) * float(main.zoom)
+	var mid := view * 0.5
+	for wp in ex.waypoints:
+		if wp.hidden:
+			continue
+		var p: Vector2 = mid + Explore.wp_offset(ht.x, ht.y, wp) * ppt
+		if p.x < 0.0 or p.y < 0.0 or p.x > view.x or p.y > view.y:
+			continue
+		var w := maxf(float(wm._name_width(int(wp.id), String(wp.name), font, fs)), WaypointMarkers.PIN_W * ps)
+		var top := p.y - WaypointMarkers.PIN_H * ps - 3.0 * sc - fs
+		out.append(Rect2(p.x - w * 0.5 - sc, top, w + 2.0 * sc, p.y + fs + 2.0 * sc - top))
+	return out
 
 static func _hit(p: Vector2, rects: Array) -> bool:
 	for r: Rect2 in rects:
