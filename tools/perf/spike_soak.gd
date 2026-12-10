@@ -242,7 +242,7 @@ func _steady_add(f: Dictionary) -> void:
 	(_steady[seg] as Array).append(float(f.wall))
 	(_steady[seg + "_draw"] as Array).append(maxf(0.0, float(f.draw)))
 
-static func _pct(a: Array, q: float) -> float:
+static func _qpct(a: Array, q: float) -> float:
 	if a.is_empty():
 		return -1.0
 	var b := a.duplicate()
@@ -254,7 +254,7 @@ func _print_steady() -> void:
 		var a: Array = _steady[seg]
 		var d: Array = _steady[seg + "_draw"]
 		print("STEADY %s seg=%s n=%d med=%.1f p95=%.1f mean=%.1f draw_med=%.1f draw_p95=%.1f prewarm_env=%s" % [world, seg,
-			a.size(), _pct(a, 0.5), _pct(a, 0.95), _mean(a), _pct(d, 0.5), _pct(d, 0.95),
+			a.size(), _qpct(a, 0.5), _qpct(a, 0.95), _mean(a), _qpct(d, 0.5), _qpct(d, 0.95),
 			OS.get_environment("COLONY_PREWARM") + "/" + OS.get_environment("COLONY_PREWARM_PRESS")])
 
 static func _mean(a: Array) -> float:
