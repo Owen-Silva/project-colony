@@ -16,7 +16,10 @@ extends RefCounted
 ##   _pick/_target_ok -> skip a target v when not orders.leash_ok(self, sq, x[v], y[v]); GUARD acquisition
 ##   radius >= post_r for AGGRESSIVE squads (_think ~614-680); Op.HOLD idle members walk back to slot_goal;
 ##   squads.destroy(sq) -> orders.clear(sq); to_dict/from_dict/canonical (~1479-1566) carry the orders when
-##   non-empty. squad_second() exists only so `army.orders = orders` is safe today (no-op).
+##   non-empty. squad_second() is a no-op kept for callers of the old hook (army.gd no longer calls it).
+## - Fast paths (wire-b7, derived, never saved or hashed): `any_queued` (some order was ever pushed) and `posted` (some
+##   post was ever set; army.gd from_dict recomputes it from the loaded squads). tick() returns at once while both
+##   are false; army.gd reads `posted` once a tick so it skips its post / leash reads while no squad has a post.
 ## - PvP relations lane: a player squad starts PvP only while orders.pvp_intent(sq) (attack/engage/guard).
 ## Commands carry ints; JSON turns them into floats, so every field is cast with int() (as commands_army.gd).
 
@@ -76,6 +79,8 @@ var fc := PackedInt32Array()     # facing of the current formation (0..7)
 var qfac := PackedInt32Array()   # squad faction when queued (-1); a mismatch means the id was reused
 var sn := PackedInt32Array()     # member count the slot cache was built for, -1 none
 var sl := PackedInt32Array()     # cap * NMAX slot index per member index
+var any_queued := false          # some order was pushed since creation / load (sticky; derived, never saved)
+var posted := false              # some post was set since creation / load (sticky; derived; army.gd from_dict sets it)
 var _ids := PackedInt32Array()
 var _sids := PackedInt32Array()
 var _roles := PackedInt32Array()
@@ -274,6 +279,7 @@ func _push(sq: int, kind: int, x: int, y: int, x2: int, y2: int, tgt: int, arg: 
 	q[b + F_ARG] = arg
 	q[b + F_FACE] = face
 	ql[sq] += 1
+	any_queued = true
 
 ## Forget every order of squad sq (squads.destroy, a reused id, stop). Posts are the squad's own.
 func clear(sq: int) -> void:
@@ -340,6 +346,7 @@ func _centre(army, sq: int) -> Vector2i:
 	return Vector2i(posmod(rx + sx / c, Defs.WORLD_W_SUB), sy / c)
 
 func _set_post(S, sq: int, tx: int, ty: int, r: int) -> void:
+	posted = true
 	S.post_x[sq] = tx * SUB + SUB / 2
 	S.post_y[sq] = ty * SUB + SUB / 2
 	S.post_r[sq] = r
@@ -493,11 +500,11 @@ func _leash_members(army, sq: int) -> void:
 
 ## Run once per tick (army.tick, after `now` is set). Each squad is looked at every CHECK_EVERY ticks.
 func tick(army, now: int) -> void:
-	if cap == 0:
-		return
+	if cap == 0 or not (any_queued or posted):
+		return     # no squad was ever queued an order or given a post (slot_goal alone grows cap)
 	var n := mini(cap, int(army.squads.n))
 	for sq in range(posmod(-now, CHECK_EVERY), n, CHECK_EVERY):
-		if ql[sq] > 0 or army.squads.post_x[sq] >= 0:
+		if ql[sq] > 0 or (posted and army.squads.post_x[sq] >= 0):
 			_check(army, sq)
 
 ## army.gd's existing once-a-second hook; the queues run from tick().
@@ -568,6 +575,8 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	cap = 0
+	any_queued = false
+	posted = false     # army.gd from_dict sets it from the loaded squads' posts
 	q.resize(0)
 	qh.resize(0)
 	ql.resize(0)
