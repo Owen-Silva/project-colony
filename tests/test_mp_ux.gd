@@ -108,6 +108,18 @@ func scene_test_tab_hold_vs_tap(t) -> void:
 	t.check(tl.shown, "backtick still shows the list")
 	hud.get_viewport().push_input(_key(TabList.HOLD_KEY, false))
 	t.check(not tl.shown and not tl.is_processing_input(), "backtick release hides")
+	# the "You are <name>" notice sits where the list opens: it steps aside (time held) while the list is held
+	hud.notice("You are Owen, gold", "Your colour is your colony flag.")
+	hud.set_status("1x")
+	t.check(hud.notice_box.visible, "notice up")
+	hud.get_viewport().push_input(_key(TabList.HOLD_KEY))
+	hud.set_status("1x")
+	t.check(tl.shown and not hud.notice_box.visible, "held list up: notice hidden, not covering it")
+	hud.get_viewport().push_input(_key(TabList.HOLD_KEY, false))
+	hud.set_status("1x")
+	t.check(not tl.shown and hud.notice_box.visible, "list released: notice back")
+	hud.notice("x", "", Color(0, 0, 0, 0), 0)
+	hud.set_status("1x")
 	# backtick shown, Tab pressed and released: no People
 	tl._unhandled_key_input(_key(TabList.HOLD_KEY))
 	tl.tab_down()
