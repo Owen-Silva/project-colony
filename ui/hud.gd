@@ -675,7 +675,7 @@ func _tick_notice() -> void:
 		_notice_until = 0
 		notice_box.visible = false
 		return
-	var hold := not _status_off.is_empty() or not open_screen_rects().is_empty() \
+	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
 		or (tab_list != null and tab_list.shown)
 	if hold:
 		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
