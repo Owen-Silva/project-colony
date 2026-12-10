@@ -322,7 +322,7 @@ func _show_detail() -> void:
 	if on:
 		_show_holder(row.get("official", {}))
 	elif later:
-		later_note.text = "This office opens in stage %d." % _stage(sel)
+		later_note.text = later_words(sel) + "."   # polish-1210: no stage talk
 	else:
 		_show_cands()
 
