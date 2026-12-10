@@ -61,6 +61,7 @@ func _init() -> void:
 	orders = OrdersArmy.new()
 	supply = Supply.new()          # wire-c H1 (combat.gd member): squads' food / ammo, army turret rows' rounds
 	supply.attach_squads(squads)   # supply writes squads.hungry / squads.food (morale reads hungry: H6, no morale_bp)
+	supply.attach_army(self)       # wire-d4: army turret rows' owner / tile / ammo mirror (weak ref)
 	for i in AD.WARM_K:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)

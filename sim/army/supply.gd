@@ -102,6 +102,8 @@ var _tu_keys := PackedInt32Array()       # ascending
 var _away := PackedInt32Array()          # ascending squad ids that are away (the slice list)
 
 var squads_ref = null                    # squads.gd object (H1); supply writes hungry / food when set
+const ROW_KEY := 1 << 30                 # = combat.gd SUP_ROW: army turret row u's key is ROW_KEY + u (sorts last)
+var _army_w: WeakRef = null              # wire-d4: the army (weak: army owns this object), runtime only, never saved
 
 func _init() -> void:
 	define_res("food", 1000, true, REQ_PCT)
@@ -246,6 +248,70 @@ func has_squad(sq: int) -> bool:
 
 func has_turret(key: int) -> bool:
 	return _tu.has(key)
+
+# --- wire-d4 (Left 7): army turret rows (keys >= ROW_KEY) restocked by colony haulers ----------------------------
+
+## army.gd _init: rows' owner / tile / ammo mirror are read through a weak ref (no RefCounted cycle).
+func attach_army(a) -> void:
+	_army_w = weakref(a)
+
+## Some army turret row is tracked (O(1): ascending keys, rows sort last). False = the row paths cost nothing.
+func has_rows() -> bool:
+	var nk := _tu_keys.size()
+	return nk > 0 and _tu_keys[nk - 1] >= ROW_KEY
+
+## The pid owning army turret row `key` (its faction's player), -1 = not a live player row / no army.
+func row_pid(key: int) -> int:
+	if key < ROW_KEY or _army_w == null:
+		return -1
+	var A = _army_w.get_ref()
+	var u := key - ROW_KEY
+	if A == null or u >= int(A.n) or not A.is_live(u):
+		return -1
+	return AD.faction_pid(int(A.faction[u]))
+
+## The tile an army turret row stands on, (-1, -1) when gone (the hauler then drops the job).
+func row_tile(key: int) -> Vector2i:
+	if row_pid(key) < 0:
+		return Vector2i(-1, -1)
+	var A = _army_w.get_ref()
+	return Defs.key_tile(int(A.tk[key - ROW_KEY]))
+
+## Fill of resource `id` at turret `key` in basis points (find_request's order), 10001 = untracked.
+func fill_bp(key: int, id: String) -> int:
+	var h: int = _tu.get(key, -1)
+	var r := res_index(id)
+	if h < 0 or r < 0 or cap[h * R + r] <= 0:
+		return 10001
+	return amt[h * R + r] * 10000 / cap[h * R + r]
+
+## The most urgent open, unclaimed `id` request among player pid's army turret rows (lowest fill, ties to the lower
+## key: find_request's order), -1 none. Scans only the row keys (bsearch to the first ROW_KEY).
+func own_row_request(pid: int, id: String = "ammo") -> int:
+	var r := res_index(id)
+	if r < 0 or pid < 0:
+		return -1
+	var best := -1
+	var best_bp := 10001
+	var nk := _tu_keys.size()
+	for j in range(_tu_keys.bsearch(ROW_KEY), nk):
+		var key: int = _tu_keys[j]
+		var i: int = _tu[key] * R + r
+		if req[i] > 0 and claim[i] < 0 and cap[i] > 0:
+			var bp := amt[i] * 10000 / cap[i]
+			if bp < best_bp and row_pid(key) == pid:
+				best_bp = bp
+				best = key
+	return best
+
+## A delivery re-arms the army row: its unit ammo mirrors the supply (combat H4 sets 0 when dry; _act reads ammo).
+func _mirror_row(key: int, a: int) -> void:
+	if _army_w == null:
+		return
+	var A = _army_w.get_ref()
+	var u := key - ROW_KEY
+	if A != null and u < int(A.n) and A.is_live(u):
+		A.ammo[u] = a
 
 # --- Squads: burn, home, out of supply --------------------------------------------------------------------
 
@@ -511,6 +577,8 @@ func deliver(key: int, id: String, n: int, by: int, now: int) -> int:
 	req[i] = 0
 	req_t[i] = -1
 	_check_req(h, r, now)
+	if key >= ROW_KEY and put > 0 and id == "ammo":
+		_mirror_row(key, amt[i])   # wire-d4: a dry army turret row fires again
 	return put
 
 func unclaim(key: int, id: String) -> void:

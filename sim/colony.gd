@@ -1947,8 +1947,14 @@ func _think_supply(a: Dictionary) -> bool:
 
 ## The most urgent open, unclaimed ammo request among this colony's turrets (defences.t_pid == pid): `first` (the
 ## sim-wide most urgent) when it is ours, else the fewest rounds, ties to the lower key (all turrets share one cap,
-## so this is supply's own order). -1 none. Single-player: `first` is always ours.
+## so this is supply's own order). -1 none. wire-d4 (Left 7): this colony's army turret rows (F_FIXED gun_turret unit
+## rows, supply keys _SUP_ROW + u, owned by the row's faction's pid) are restocked the same way; a row wins over the
+## defences pick only on a strictly lower fill (ties to the lower key = the defences one). No rows: one O(1) check.
+const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW = supply.ROW_KEY
+
 func _supply_own(first: int) -> int:
+	if first >= _SUP_ROW and supply.row_pid(first) == pid:
+		return first
 	var tk: PackedInt32Array = defences.t_key
 	var tp: PackedInt32Array = defences.t_pid
 	var best := -1
@@ -1965,6 +1971,10 @@ func _supply_own(first: int) -> int:
 		if best < 0 or am < best_amt or (am == best_amt and key < best):
 			best = key
 			best_amt = am
+	if supply.has_rows():
+		var rk: int = supply.own_row_request(pid, "ammo")
+		if rk >= 0 and (best < 0 or supply.fill_bp(rk, "ammo") < supply.fill_bp(best, "ammo")):
+			best = rk
 	return best
 
 ## Ranch worker: shear ready fleeces, butcher a sheep when the pen is crowded, else bring in
@@ -2467,7 +2477,10 @@ func _go(a: Dictionary) -> void:
 				if defences == null:
 					_abort(a)
 					return
-				aim = defences.key_tile(int(t.j))
+				aim = defences.key_tile(int(t.j)) if int(t.j) < _SUP_ROW else supply.row_tile(int(t.j))   # wire-d4: army row
+				if aim.x < 0:
+					_abort(a)
+					return
 				goals = _tile_goals(aim, true)
 		"herd":
 			if t.s == "go":
