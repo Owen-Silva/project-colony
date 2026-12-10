@@ -48,6 +48,7 @@ var _page := "home"
 var _overlay: Control
 var _pages := {}
 var _options: Control
+var _continue_btn_home: Button   # ui-follow: one-click Continue on the home page (the last-played world)
 # World list
 var _list: VBoxContainer
 var _empty_label: Label
@@ -132,6 +133,7 @@ func _ready() -> void:
 		prefs.home_design = resolved
 		prefs.save_cfg()
 	_apply_design(resolved)
+	_build_continue()
 	show_page("home")
 
 # --- Design -----------------------------------------------------------------------
@@ -220,9 +222,12 @@ func open() -> void:
 func current_page() -> String:
 	return _page
 
-## Esc: a sub-page goes to its parent page; home does nothing.
+## Esc: a sub-page goes to its parent page; home does nothing. Options' own Sound page goes back to Options first
+## (ui-follow: Esc on Title > Options > Sound went straight home).
 func back() -> void:
 	if _page == "home":
+		return
+	if _page == "options" and _options != null and _options.has_method("back") and _options.back():
 		return
 	if _page == "create" and _host_new:      # MP-UI: Create opened from "New World to Host"
 		_host_new = false
@@ -231,6 +236,68 @@ func back() -> void:
 		names_back()
 	else:
 		show_page(PARENT.get(_page, "home"))
+
+## ui-follow: a focused text box (Create New World's name / seed / planet, Multiplayer's code and names, Rename)
+## takes Esc for itself, so Esc did nothing on those pages. Esc there now goes back one page like everywhere else.
+func _input(ev: InputEvent) -> void:
+	if not visible or _page == "home" or not (ev is InputEventKey) or not ev.pressed or ev.echo:
+		return
+	if (ev as InputEventKey).physical_keycode != KEY_ESCAPE:
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	if f is LineEdit and _overlay.is_ancestor_of(f):
+		back()
+		get_viewport().set_input_as_handled()
+
+# --- Continue (ui-follow) ------------------------------------------------------------------
+
+## The last-played world (store order: last_played, newest first), or {} when there is none.
+func last_world() -> Dictionary:
+	if store == null:
+		return {}
+	var w: Array = store.list_worlds()
+	return w[0] if not w.is_empty() else {}
+
+static func continue_text(m: Dictionary) -> String:
+	var n := row_name(m)
+	if n.length() > 24:
+		n = n.left(23) + "..."
+	return "Continue: " + n
+
+## One click from home back into the last-played world. Goes through the world list's own Play, so a world another
+## process holds shows its busy line (and Join the Server) there instead of failing silently on the home page.
+func continue_last() -> bool:
+	var m := last_world()
+	if m.is_empty():
+		return false
+	show_page("worlds")
+	select_world(String(m.id))
+	play_selected()
+	return true
+
+## A title-owned button in the home page's bottom-right corner (every design keeps its own buttons; the corner is
+## clear of each design's logo, buttons and version line). Hidden when there is no world yet.
+func _build_continue() -> void:
+	_continue_btn_home = Button.new()
+	_continue_btn_home.name = "ContinueLast"
+	_continue_btn_home.theme_type_variation = &"GameButton"
+	_continue_btn_home.custom_minimum_size = Vector2(240, 44)
+	_continue_btn_home.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	_continue_btn_home.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_continue_btn_home.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_continue_btn_home.pressed.connect(func(): continue_last())
+	GameTheme.apply(_continue_btn_home)
+	add_child(_continue_btn_home)
+	_continue_btn_home.visible = false
+
+func _refresh_continue() -> void:
+	if _continue_btn_home == null:
+		return
+	var m := last_world()
+	_continue_btn_home.visible = _page == "home" and not m.is_empty()
+	if not m.is_empty():
+		_continue_btn_home.text = continue_text(m)
+		_continue_btn_home.tooltip_text = "Play %s again, right where you left it." % row_name(m)
 
 func show_page(name: String) -> void:
 	if name == "join":
@@ -244,6 +311,7 @@ func show_page(name: String) -> void:
 	for k in _pages:
 		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
+	_refresh_continue()
 	match name:
 		"home":
 			_host_new = false
