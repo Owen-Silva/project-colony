@@ -5,6 +5,7 @@ extends CanvasLayer
 
 signal load_last_pressed
 signal title_pressed
+signal place_storage_pressed      # the STORAGE FULL banner's button (storage in hand; see _on_place_storage)
 
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -25,15 +26,46 @@ var root: Control
 var _card: PanelContainer
 var _help_t := 0.0
 var help_close: Button            # the card's x (tooltip "Close (Esc)")
+var help_more: Button             # qa-1210: "More keys" / "Fewer keys" (starter card <-> the full list)
+var help_label: Label
+var help_full := false            # the card shows HELP_TEXT (true) or STARTER_TEXT
+var banner_button: Button         # qa-1210: the STORAGE FULL banner's one-click "Place storage"
+var _banner_dodge := Rect2()      # the help card rect the banner was last placed clear of
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
 
-const HELP_TEXT := "WASD move   Ctrl / double-tap W sprint   Shift sneak
-" 	+ "Left click (hold): gather, attack   (on your building: take it down)   Right click: place / open
-" 	+ "1-9 open menus:   1 Build  2 Command  3 Map   4 People  5 Tech  6 Economy   7 Trade  8 Army  9 More
-" 	+ "E build   Q empty hand   F / wheel: off-hand building   R tech   M map   B waypoint   Tab people, hold ` ping list   T or / console
-" 	+ "Esc menu  Z sleep   P pause (map: power overlay)   - / = speed   F1 hide HUD   F2 screenshot   F3 debug  F4 ask the helper   F5 zoom"
+## The full controls list (More > Controls, the card's "More keys", the pause menu, the helper's guide). One control
+## group a line, at most ~32 characters (the card stays narrower than the gap left of the health bar at 640 art px),
+## and the screens named as the menu bar names them (ui/menu_registry.gd NAMES). qa-1210: V, G, N, the arrows,
+## Ctrl+wheel, Del and the map's C / H were missing.
+const HELP_TEXT := "WASD / arrows move  Shift sneak
+" 	+ "Ctrl / double-tap W sprint
+" 	+ "Left click (hold): gather, attack
+" 	+ "(on your building: take it down)
+" 	+ "Right click: place / open
+" 	+ "1-9 open menus:
+" 	+ "1 Build  2 Command mode  3 Map
+" 	+ "4 People  5 Tech  6 Economy
+" 	+ "7 Trade  8 Army  9 More
+" 	+ "E Build  V Command mode  M Map
+" 	+ "R Tech  G Economy  N minimap
+" 	+ "Tab People, hold ` ping list
+" 	+ "Q empty hand  Del cancel a site
+" 	+ "F / wheel: off-hand building
+" 	+ "Ctrl+wheel / F5 zoom  B waypoint
+" 	+ "Map: C home  H you  P power
+" 	+ "T or / console  Esc menu
+" 	+ "Z sleep  P pause  - / = speed
+" 	+ "F1 hide HUD  F2 screenshot
+" 	+ "F3 debug  F4 ask the helper"
+## qa-1210: a new world's card is a short starter (the 26-line list was a wall on the first screen); its "More keys"
+## button opens the full HELP_TEXT in place.
+const STARTER_TEXT := "WASD move  Ctrl sprint
+" 	+ "Left click (hold): gather, attack
+" 	+ "E Build, right click to place
+" 	+ "1-9 open the menus on the bar
+" 	+ "F4 ask the helper"
 const HELP_SECONDS := 45.0
 ## v0.1.5: the clock card's text column is at most this wide (art px) or its widest fixed line (clock, planet,
 ## coordinates), whichever is wider; longer warning lines wrap. The night line "Sheltered 3/5 (shelter places 4): build shelters or a campfire"
@@ -95,9 +127,8 @@ func _ready() -> void:
 	ht.text = "Controls"
 	ht.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ht.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var hl := _label(hcol, 13)
-	hl.text = HELP_TEXT.replace("   ", "
-")
+	help_label = _label(hcol, 13)
+	help_label.text = STARTER_TEXT
 	help_close = Button.new()
 	help_close.text = "x"
 	help_close.tooltip_text = "Close (Esc)"
@@ -107,6 +138,15 @@ func _ready() -> void:
 	help_close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	help_close.pressed.connect(close_help)
 	hrow.add_child(help_close)
+	help_more = Button.new()
+	help_more.text = "More keys"
+	help_more.tooltip_text = "Show every control"
+	help_more.focus_mode = Control.FOCUS_NONE
+	help_more.theme_type_variation = &"GameButton"
+	GameTheme.set_font(help_more, 1)
+	help_more.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	help_more.pressed.connect(func(): set_help_full(not help_full))
+	hcol.add_child(help_more)
 	help.visible = false
 	card.resized.connect(func(): if help.visible: _place_help())
 
@@ -126,9 +166,23 @@ func _ready() -> void:
 
 	banner = PanelContainer.new()
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	banner_label = _label(banner, 15)
+	var bcol := VBoxContainer.new()
+	bcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_sep(bcol, 1)
+	banner.add_child(bcol)
+	banner_label = _label(bcol, 15)
 	banner_label.theme_type_variation = &"HudLabel"
 	banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# qa-1210: one click puts storage in hand (then right-click to place it), instead of only naming the keys.
+	banner_button = Button.new()
+	banner_button.text = "Place storage"
+	banner_button.tooltip_text = "Put a storage building in your hand, then right-click to place it"
+	banner_button.focus_mode = Control.FOCUS_NONE
+	banner_button.theme_type_variation = &"GameButton"
+	GameTheme.set_font(banner_button, 1)
+	banner_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	banner_button.pressed.connect(_on_place_storage)
+	bcol.add_child(banner_button)
 	banner.visible = false
 	root.add_child(banner)
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -163,8 +217,7 @@ func _layout() -> void:
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
-	banner.reset_size()
-	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * k)
+	_place_banner(true)
 
 func _label(parent: Node, size: int) -> Label:
 	var l := Label.new()
@@ -275,10 +328,24 @@ func set_planet(name: String) -> void:
 
 ## The controls card. seconds > 0 (the world-start show): hides itself after that long, paused or not;
 ## 0 (More > Controls): stays until closed (Esc, More > Controls again, its x, any menu-bar key).
+## qa-1210: the world-start show is the short starter card; More > Controls (seconds 0) is the full list.
 func show_help(seconds := HELP_SECONDS) -> void:
 	help.visible = true
-	_place_help()
+	set_help_full(seconds <= 0.0)
 	_help_t = seconds
+
+## Starter card <-> the full list (the card's "More keys" / "Fewer keys"). Opening the full list from the timed
+## world-start card stops its timer: it stays until closed, like More > Controls.
+func set_help_full(full: bool) -> void:
+	help_full = full
+	help_label.text = HELP_TEXT if full else STARTER_TEXT
+	help_more.text = "Fewer keys" if full else "More keys"
+	help_more.tooltip_text = "Back to the short list" if full else "Show every control"
+	if full:
+		_help_t = 0.0
+	_place_help()
+	if banner.visible:
+		_place_banner(false)
 
 ## More > Controls: opens the card with no timer, or closes it if it is up.
 func toggle_help() -> void:
@@ -290,6 +357,8 @@ func close_help() -> bool:
 	var was: bool = help.visible and visible
 	help.visible = false
 	_help_t = 0.0
+	if banner.visible:
+		_place_banner(false)
 	return was
 
 func _process(delta: float) -> void:
@@ -297,6 +366,8 @@ func _process(delta: float) -> void:
 		_help_t -= delta
 		if _help_t <= 0.0:
 			help.visible = false
+			if banner.visible:
+				_place_banner(false)
 
 func refresh(sim) -> void:
 	_sim = sim
@@ -330,13 +401,62 @@ func refresh(sim) -> void:
 		var bt := storage_full_text(c)
 		if banner_label.text != bt:
 			banner_label.text = bt
-			banner.reset_size()
-			banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * GameTheme.ui_scale)
+			_place_banner(true)
+		else:
+			_place_banner(false)
 	else:
 		banner.visible = false
 	game_over_panel.visible = Contract.defeated(sim)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	clock_bar.queue_redraw()
+
+## The banner: centred under the resource bar, slid right of the Controls card while that card is up and would be
+## covered (qa-1210: at 1366x768 it hid the card's x). `force` re-places it; otherwise only when the card rect changed.
+func _place_banner(force: bool) -> void:
+	var k := GameTheme.ui_scale
+	var dodge := help_rect()
+	if not force and dodge == _banner_dodge:
+		return
+	_banner_dodge = dodge
+	banner.reset_size()
+	banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 60 * k)
+	if not dodge.has_area():
+		return
+	var view_w := root.size.x if root.size.x > 0.0 else float(get_viewport().get_visible_rect().size.x)
+	var sz := banner.get_combined_minimum_size()
+	var left := floorf((view_w - sz.x) * 0.5)
+	var top := 60.0 * k
+	if not Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
+		return
+	left = minf(dodge.end.x + 4 * k, view_w - 4 * k - sz.x)
+	if Rect2(left, top, sz.x, sz.y).intersects(dodge.grow(2 * k)):
+		top = dodge.end.y + 4 * k      # too wide to sit beside the card: under it instead
+		left = floorf((view_w - sz.x) * 0.5)
+	banner.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	banner.position = Vector2(left, top)
+	banner.size = sz
+
+## The Controls card's on-screen rect (empty while hidden): the banner and the HUD's toast keep clear of it.
+func help_rect() -> Rect2:
+	if help == null or not help.visible or not visible:
+		return Rect2()
+	return Rect2(help.global_position, help.size.max(help.get_combined_minimum_size()))
+
+## The banner's on-screen rect (empty while hidden): the HUD's toast keeps clear of it (qa-1210: "Saved" sat on it).
+func banner_rect() -> Rect2:
+	if banner == null or not banner.visible or not visible:
+		return Rect2()
+	return Rect2(banner.global_position, banner.size.max(banner.get_combined_minimum_size()))
+
+## "Place storage": storage in hand (main.set_hand, the Build picker's own path), so a right-click places it. The
+## signal is for main to take over later; until something connects it, the parent (main) is called by duck typing.
+func _on_place_storage() -> void:
+	place_storage_pressed.emit()
+	if place_storage_pressed.get_connections().size() > 0:
+		return
+	var m = get_parent()   # main (untyped: set_hand is its own method)
+	if m != null and m.has_method("set_hand"):
+		m.set_hand("storage")
 
 ## The storage-full banner: generic (every gatherer and recipe building stops, not one kind).
 static func storage_full_text(c) -> String:
