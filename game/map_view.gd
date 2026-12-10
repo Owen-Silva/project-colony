@@ -63,11 +63,13 @@ const KIND_COLORS := {
 	"town_hall": P.BRASS[2],   # lane charter
 }
 ## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
-## map, the minimap and every zoom get them for free): id = DEP_ID + Defs.Deposit kind - 1, + 2 when
-## used up, DEP_NONE (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
+## map, the minimap and every zoom get them for free): id = dep_tile_id(kind, used): iron/coal DEP_ID + kind - 1,
+## + 2 when used up; v0.2.1 saltpeter/oil after them (DEP_ID + 4 + kind - 3, + 2 when used up), DEP_NONE
+## (transparent) elsewhere. The terrain id image stays exactly the World's tiles.
 const DEP_ID := 40
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
-const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e")]   # iron, coal, iron spent, coal spent
+const DEP_COLORS := [Color("#d0683a"), Color("#2a2236"), Color("#7d6660"), Color("#58525e"),   # iron, coal, iron spent, coal spent
+	Color("#e4dcc0"), Color("#3a3018"), Color("#a8a396"), Color("#5e584a")]   # v0.2.1: saltpeter, oil, saltpeter spent, oil spent
 const SPENT_CHECK_FRAMES := 30              # how often (frames) the region cache looks for newly used-up deposits
 const Explore = preload("res://sim/explore.gd")
 const CivMarks = preload("res://game/civ_marks.gd")
@@ -356,6 +358,12 @@ static func draw_fog_backdrop(ci: CanvasItem, view_size: Vector2, cy: float, p_p
 	var bottom := minf(view_size.y, view_size.y * 0.5 + (Defs.WORLD_H - cy) * p_ppt)
 	if bottom > top:
 		ci.draw_texture_rect(Regions.fog_flat(FOG_DEEP), Rect2(0.0, top, view_size.x, bottom - top), false)
+
+## Palette id of a deposit tile (Defs.Deposit kind > 0): iron/coal keep their v0.2.0 ids 40..43; saltpeter/oil
+## take 44..47 (they collided with the used-up iron/coal ids before).
+static func dep_tile_id(kind: int, used: bool) -> int:
+	var base := kind - 1 if kind <= 2 else kind + 1
+	return DEP_ID + base + (2 if used else 0)
 
 ## The 256x1 terrain palette (id -> colour, 255 and unknown ids = UNEXPLORED), built once.
 static func palette_texture() -> ImageTexture:
@@ -922,7 +930,8 @@ class Regions extends RefCounted:
 			var used: bool = _dep_colony().deposit_left(int(d.id)) <= 0
 			if used:
 				spent[int(d.id)] = true
-			var id: int = DEP_ID + int(d.kind) - 1 + (2 if used else 0)
+			var dk := int(d.kind)   # = MapView.dep_tile_id(dk, used), inlined (inner class)
+			var id: int = DEP_ID + (dk - 1 if dk <= 2 else dk + 1) + (2 if used else 0)
 			var clx := posmod(int(d.cx) - x0, Defs.WORLD_W)
 			if clx < n and int(d.cy) >= y0 and int(d.cy) < y0 + n:
 				dep_marks[int(d.id)] = [Vector2(int(d.cx) + 0.5, int(d.cy) + 0.5), int(d.kind)]
@@ -1465,7 +1474,7 @@ static func draw_deposit_icons(o, v, regs) -> void:
 	var view := Rect2(Vector2(-side, -side), (o as Control).size + Vector2(side, side) * 2.0) if o is Control else Rect2(-1e9, -1e9, 2e9, 2e9)
 	for id in regs.dep_marks:
 		var m: Array = regs.dep_marks[id]
-		var name: String = DEP_ICONS[clampi(int(m[1]), 0, 2)]
+		var name: String = DEP_ICONS[int(m[1])] if int(m[1]) >= 0 and int(m[1]) < DEP_ICONS.size() else ""   # no saltpeter/oil icon yet
 		if name == "" or not art.has(name):
 			continue
 		var p: Vector2 = v.tile_pos_to_screen(m[0].x, m[0].y)

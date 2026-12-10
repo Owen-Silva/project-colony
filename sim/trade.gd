@@ -62,12 +62,12 @@ const MEMBER_GAP_TICKS := 28         # walkers in a column: this many ticks apar
 const FOOD := 0
 const GOODS := 1
 ## Per resource (Defs.Res order: logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut stone, coal,
-## iron ore, iron, parts): the civ commodity it counts as, coin cents per unit at base prices (a civ food unit = 5
+## iron ore, iron, parts; v0.2.1: saltpeter, steel, oil, fuel, gunpowder, explosive, engine): the civ commodity it counts as, coin cents per unit at base prices (a civ food unit = 5
 ## meals = 100 cents; a civ goods unit = 300 cents), the tech tier that makes it, the auto "keep at least".
-const COM := [1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1]
-const CENTS := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300]
-const TIER := [0, 0, 0, 1, 1, 2, 2, 0, 1, 0, 1, 2, 2, 3, 4]
-const AUTO_KEEP := [40, 30, 30, 20, 20, 10, 10, 10, 10, 10, 20, 20, 20, 10, 10]
+const COM := [1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+const CENTS := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300, 40, 120, 60, 90, 80, 160, 600]   # == DefsCit.BASE_VP
+const TIER := [0, 0, 0, 1, 1, 2, 2, 0, 1, 0, 1, 2, 2, 3, 4, 2, 3, 3, 4, 2, 4, 4]
+const AUTO_KEEP := [40, 30, 30, 20, 20, 10, 10, 10, 10, 10, 20, 20, 20, 10, 10, 10, 10, 10, 10, 10, 10, 0]
 const FOOD_KEEP_PER_PERSON := 10     # auto food reserve = 2 days of meals per colonist (at least AUTO_KEEP)
 
 # --- State (saved) ------------------------------------------------------------------------------

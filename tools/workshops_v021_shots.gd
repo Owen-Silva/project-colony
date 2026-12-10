@@ -149,7 +149,7 @@ func _row() -> void:
 		var bw: int = _set.images["building/" + k].get_width()
 		var o: Vector2i = _set.origins["building/" + k]
 		var at := Vector2i(x + o.x, h - 12)
-		var flag: Image = IA.standard() if (i % 2 == 0 or k == "depot") else IA.family_banner(3, 12)
+		var flag: Image = IA.standard() if (i % 2 == 0 or k == "vehicle_depot") else IA.family_banner(3, 12)
 		_place(im, k, at, flag)
 		if not sol.is_empty():
 			_blend(im, sol[0], Vector2i(x + bw + 4, h - 10) - sol[1])
@@ -190,7 +190,7 @@ func _pubpriv() -> void:
 		var bim: Image = _set.images["building/" + k]
 		var o: Vector2i = _set.origins["building/" + k]
 		for c in 4:
-			if c > 0 and k == "depot":
+			if c > 0 and k == "vehicle_depot":
 				break
 			var flag: Image = IA.standard() if c == 0 else IA.family_banner(PRIV[c - 1][0], PRIV[c - 1][1])
 			_place(im, k, Vector2i(6 + c * cw + o.x, tops[r] + bim.get_height() - 1), flag)

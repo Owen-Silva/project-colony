@@ -28,7 +28,8 @@ const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300,
 	40, 120, 60, 90, 80, 160, 600]   # v0.2.1 L3: saltpeter, steel, oil, fuel, gunpowder, explosive, engine
 ## The tier a good serves (-1 = none: trade value only). Building materials serve shelter (through projects).
 const GOOD_TIER := [Tier.SHELTER, Tier.SHELTER, Tier.FOOD, Tier.SHELTER, -1, -1, Tier.FOOD, -1, Tier.COMFORT,
-	Tier.FOOD, Tier.SHELTER, -1, -1, -1, Tier.TOOLS]
+	Tier.FOOD, Tier.SHELTER, -1, -1, -1, Tier.TOOLS,
+	-1, -1, -1, -1, -1, -1, -1]   # v0.2.1 L3 goods: trade value only
 const SURPLUS_BP := 3000            # a good held beyond its keep target is worth 30 % (what it fetches at market)
 ## TUNING (cit0): a spare good (no need, no project lacks it) is worth SURPLUS_BP only until the family holds this
 ## many (about what one market day takes off its hands); beyond it nothing, so idle hands rest instead of filling the

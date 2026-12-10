@@ -17,7 +17,7 @@ const ROAD_COVER := {Defs.Terrain.BUSH: "bush", Defs.Terrain.BUSH_PICKED: "bush"
 # --- Placement -----------------------------------------------------------------------------
 
 static func placement_error(c, kind: String, x: int, y: int) -> String:
-	if not Defs.is_s3_kind(kind):
+	if not Defs.is_s3_kind(kind) and not Defs.is_modern_kind(kind):   # v0.2.1: modern rows get the same locks
 		return ""
 	var d := Defs.bdef(kind)
 	if not c.tech.kind_unlocked(kind):
@@ -27,21 +27,30 @@ static func placement_error(c, kind: String, x: int, y: int) -> String:
 			if String(b.kind) == kind:
 				return "the colony already has a %s" % String(d.name)
 	if d.get("deposit", false):
-		var dep := mine_deposit(c, x, y, d.size)
+		var dep := mine_deposit(c, x, y, d.size, dep_mask(d))
+		var what := "%s deposit" % String(Defs.DEPOSIT_NAMES[int(d.dep_kind)]) if d.has("dep_kind") else "ore or coal deposit"
 		if dep == -1:
-			return "must be placed on an ore or coal deposit"
+			return ("must be placed on an " if "aeiou".contains(what[0]) else "must be placed on a ") + what
 		if dep == -2:
-			return "that deposit is used up: pick another ore or coal deposit"
+			return "that deposit is used up: pick another " + what
 	return ""
 
+## The deposit kinds a deposit building can sit on, as a bit mask over Defs.Deposit: its "dep_kind" (v0.2.1
+## saltpeter works, oil pump), else iron and coal (the mine; it never digs saltpeter or oil).
+static func dep_mask(d: Dictionary) -> int:
+	if d.has("dep_kind"):
+		return 1 << int(d.dep_kind)
+	return (1 << Defs.Deposit.IRON) | (1 << Defs.Deposit.COAL)
+
 ## The deposit a footprint at (x, y) would mine: the one with the most footprint tiles that still
-## has ore (ties: lowest id). -1 = none under it, -2 = only used-up ones.
-static func mine_deposit(c, x: int, y: int, size: Vector2i) -> int:
+## has ore (ties: lowest id), among the kinds in `mask` (bits over Defs.Deposit). -1 = none under it,
+## -2 = only used-up ones.
+static func mine_deposit(c, x: int, y: int, size: Vector2i, mask: int) -> int:
 	var count := {}
 	for oy in size.y:
 		for ox in size.x:
 			var id: int = c.world.deposit_id_at(x + ox, y + oy)
-			if id >= 0:
+			if id >= 0 and (mask >> int(c.world.deposit(id).kind)) & 1 == 1:
 				count[id] = int(count.get(id, 0)) + 1
 	if count.is_empty():
 		return -1
@@ -59,7 +68,7 @@ static func mine_deposit(c, x: int, y: int, size: Vector2i) -> int:
 static func on_place(c, b: Dictionary) -> void:
 	var d := Defs.bdef(b.kind)
 	if d.get("deposit", false):
-		b.dep = mine_deposit(c, b.x, b.y, d.size)
+		b.dep = mine_deposit(c, b.x, b.y, d.size, dep_mask(d))
 		var dd: Dictionary = c.world.deposit(b.dep) if b.dep >= 0 else {}
 		b.ore = int(Defs.DEPOSIT_RES[int(dd.kind)]) if not dd.is_empty() else -1
 	if d.has("power_gen") and d.has("craft"):

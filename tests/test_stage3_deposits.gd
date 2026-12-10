@@ -150,7 +150,7 @@ func test_deposits_shape_and_amounts(t) -> void:
 			var x0 := ccx * c
 			var y0 := ccy * c
 			kinds[d.kind] = true
-			t.check(d.kind == Defs.Deposit.IRON or d.kind == Defs.Deposit.COAL, "kind %d" % d.kind)
+			t.check(d.kind >= Defs.Deposit.IRON and d.kind <= Defs.Deposit.OIL, "kind %d" % d.kind)   # v0.2.1: + saltpeter, oil
 			t.check(d.cx >= x0 and d.cx < x0 + c and d.cy >= y0 and d.cy < y0 + c, "centre outside cell")
 			var lo: int = Defs.DEPOSIT_AMOUNT[d.kind]
 			var hi: int = lo + Defs.DEPOSIT_AMOUNT_VAR[d.kind]
@@ -165,7 +165,7 @@ func test_deposits_shape_and_amounts(t) -> void:
 				var k := Defs.tkey(p.x, p.y)
 				t.check(k > prev, "tiles not row-major")
 				prev = k
-		t.check(kinds.size() == 2, "seed %d: both kinds should occur, got %s" % [s, kinds.keys()])
+		t.check(kinds.has(Defs.Deposit.IRON) and kinds.has(Defs.Deposit.COAL), "seed %d: iron and coal should occur, got %s" % [s, kinds.keys()])
 	var w2 = World.new(1)
 	t.check(w2.deposit(-1).is_empty() and w2.deposit(CW * (Defs.WORLD_H / Defs.DEPOSIT_CELL)).is_empty(), "out-of-range ids")
 	t.check(w2.deposit_at(5, -1) == 0 and w2.deposit_id_at(5, Defs.WORLD_H) == -1, "outside the world")

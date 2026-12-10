@@ -40,7 +40,7 @@ func test_s3view_map_draws_deposits(t) -> void:
 		r.update(d.cx, d.cy, 100000)
 		if r.pending.is_empty():
 			break
-	var want: int = MapView.DEP_ID + int(d.kind) - 1
+	var want: int = MapView.dep_tile_id(int(d.kind), false)
 	var bad := 0
 	for tl: Vector2i in d.tiles:
 		if r.dep_texel(tl.x, tl.y) != want:
@@ -77,7 +77,7 @@ func test_s3view_map_palette_has_deposits(t) -> void:
 		var c := img.get_pixel(MapView.DEP_ID + i, 0)
 		t.check(c.a == 1.0 and c.is_equal_approx(MapView.DEP_COLORS[i]), "deposit palette entry %d" % i)
 	t.check(not MapView.DEP_COLORS[0].is_equal_approx(MapView.DEP_COLORS[1]), "iron and coal differ")
-	for i in 2:
+	for i in [0, 1, 4, 5]:
 		t.check(MapView.DEP_COLORS[i + 2].s < MapView.DEP_COLORS[i].s or MapView.DEP_COLORS[i + 2].v > MapView.DEP_COLORS[i].v,
 			"spent colour %d is duller" % i)
 	for kind in Defs.BUILD_ORDER_S3:

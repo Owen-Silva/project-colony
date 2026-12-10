@@ -77,7 +77,7 @@ static func _through_check(s) -> void:
 	s.step()
 
 ## A spot for a mine: on a deposit within 90 tiles of home, else (-1, -1).
-static func _mine_spot(s) -> Vector2i:
+static func _mine_spot(s, kind := "mine") -> Vector2i:
 	var h: Vector2i = s.colony.home
 	for r in range(2, 90):
 		for oy in range(-r, r + 1):
@@ -86,7 +86,7 @@ static func _mine_spot(s) -> Vector2i:
 					continue
 				var x := posmod(h.x + ox, Defs.WORLD_W)
 				var y := h.y + oy
-				if s.world.deposit_id_at(x, y) >= 0 and s.placement_error("mine", x, y) == "":
+				if s.world.deposit_id_at(x, y) >= 0 and s.placement_error(kind, x, y) == "":   # v0.2.1: a mine skips saltpeter/oil
 					return Vector2i(x, y)
 	return Vector2i(-1, -1)
 
@@ -98,7 +98,7 @@ static func _build(s, kind: String) -> int:
 		for n in Tech.NODES:
 			if n.kinds.has(kind):
 				c.tech.done[String(n.id)] = true
-	var p: Vector2i = _mine_spot(s) if bool(Defs.bdef(kind).get("deposit", false)) else Sandbox._spot(s, kind, c.home)
+	var p: Vector2i = _mine_spot(s, kind) if bool(Defs.bdef(kind).get("deposit", false)) else Sandbox._spot(s, kind, c.home)
 	if p.x < 0:
 		return 0
 	var n0: int = c.buildings.size()

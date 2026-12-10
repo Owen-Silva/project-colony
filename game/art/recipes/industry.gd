@@ -940,7 +940,7 @@ const WORKSHOP_SPEC := {
 	"engine_works": [3, 3, 44],       # canvas 104 x 141, origin (52, 139)
 	"arms_factory": [4, 3, 48],       # canvas 136 x 145, origin (68, 143)
 	"vehicle_factory": [4, 4, 40],    # canvas 136 x 169, origin (68, 167)
-	"depot": [3, 4, 36],              # canvas 104 x 165, origin (52, 163)
+	"vehicle_depot": [3, 4, 36],         # canvas 104 x 165, origin (52, 163)
 }
 ## Kinds with a .glow sprite.
 const WORKSHOP_GLOW := ["smithy", "steel_mill", "refinery"]
@@ -954,7 +954,7 @@ const FLAG_POLE := {
 	"engine_works": Vector2i(-40, -121),
 	"arms_factory": Vector2i(-56, -125),
 	"vehicle_factory": Vector2i(-54, -137),
-	"depot": Vector2i(-33, -153),
+	"vehicle_depot": Vector2i(-33, -153),
 }
 ## Hoist point inside a flag image: draw the flag at origin + FLAG_POLE[kind] - FLAG_HOIST.
 const FLAG_HOIST := Vector2i(0, 1)
@@ -986,7 +986,7 @@ static func _workshop(kind: String, seed: int) -> Array:
 		"engine_works": return [_engine_works(seed)]
 		"arms_factory": return [_arms_factory(seed)]
 		"vehicle_factory": return [_vehicle_factory(seed)]
-		"depot": return [_depot(seed)]
+		"vehicle_depot": return [_depot(seed)]
 	return [Px.img(8, 8)]
 
 # --- Flags -----------------------------------------------------------------------------------------------
@@ -1930,10 +1930,10 @@ static func _vehicle_factory(seed: int) -> Image:
 ## pump with drums in the yard on the right.
 static func _depot(seed: int) -> Image:
 	var r := Px.rng(seed, 330)
-	var rise: int = WORKSHOP_SPEC["depot"][2]
+	var rise: int = WORKSHOP_SPEC["vehicle_depot"][2]
 	var im := B._canvas(3, 4, rise)          # 104 x 165, footprint rows 36..163, origin (52, 163)
 	var o := B._origin(3, 4, rise)
-	_pole(im, o, "depot", 34)                # pole top (19, 10), on the tower roof
+	_pole(im, o, "vehicle_depot", 34)                # pole top (19, 10), on the tower roof
 	# office tower: slate hip, brick shaft, lit windows
 	_slate(im, B._pv([13, 29, 27, 29, 35, 41, 5, 41]), seed + 331)
 	var tw := B._lay(im)
