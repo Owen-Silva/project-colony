@@ -168,6 +168,8 @@ func take_best(item: int, n: int) -> Array:
 	return out
 
 func kit_ok(kit) -> bool:
+	if not (kit is Array or kit is PackedInt32Array):
+		return false
 	var k: int = kit.size()
 	if k > KIT_MAX:
 		return false
