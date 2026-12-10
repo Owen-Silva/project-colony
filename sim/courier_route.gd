@@ -171,12 +171,23 @@ static func land_ok(world, start: Vector2i, route: String) -> String:
 
 ## Resumable, time-sliced route search. step(budget_usec) does work until the budget is spent (the clock is
 ## read every CHECK_EVERY work units, so pauses fall only between units) and returns true when finished.
+## Every unit is small: chunk generation is a unit of its own (_ensure) and is not started when the slice has
+## already done work and the slowest generation timed so far would overrun the budget; the corridor, the
+## blocked-tile scan and the trace are cut into batches. None of this changes the result, only where pauses fall.
 class Job:
 	extends RefCounted
 	const PH_INIT := 0
 	const PH_COARSE := 1
 	const PH_COR := 2
 	const PH_FINE := 3
+	const PH_BLK := 4      # bucket world.blocked into chunks, BLK_BATCH keys per unit
+	const PH_START := 5    # label the from/to blocks, seed the coarse heap
+	const PH_CORB := 6     # corridor: one route block (and its 8 neighbours) per unit
+	const PH_SIZE := 7     # size the dense fine arrays, waypoints
+	const PH_TRACE := 8    # walk fpar back, TRACE_BATCH tiles per unit
+	const BLK_BATCH := 256
+	const TRACE_BATCH := 64
+	const GEN_EST_US := 1500   # assumed cost of one chunk generation until one has been timed
 
 	var done := false
 	var keys := PackedInt32Array()     # empty = no land route
@@ -248,6 +259,24 @@ class Job:
 	var snid := -1
 	var tnid := -1
 	var _nb := PackedInt32Array([-1, -1, -1, -1, -1, -1, -1, -1])
+	# unit bookkeeping (slicing only: none of it changes the result)
+	var sbx0 := 0
+	var sby0 := 0
+	var _bkeys: Array = []
+	var _bpos := 0
+	var _rpos := 0
+	var cbx0 := 0
+	var cbx1 := -1
+	var cby0 := 0
+	var cby1 := -1
+	var _tn := -1
+	var _tout := PackedInt32Array()
+	var _t0 := 0
+	var _budget := 0
+	var _did := 0
+	var _yield := false
+	var _gen_us := 0                   # slowest timed chunk generation so far (0 = none timed yet)
+	var worst_gen_us := 0              # debug/tests
 
 	func _init(w, from: Vector2i, to: Vector2i) -> void:
 		world = w
@@ -258,23 +287,73 @@ class Job:
 		if done:
 			return true
 		nsteps += 1
-		var t0 := Time.get_ticks_usec()
+		_t0 = Time.get_ticks_usec()
+		_budget = budget_usec
+		_did = 0
+		_yield = false
 		while not done:
-			match phase:
-				PH_INIT:
-					_init_unit()
-				PH_COARSE:
-					_coarse_unit()
-				PH_COR:
-					_cor_unit()
-				_:
-					_fine_unit()
+			if phase == PH_FINE:
+				_fine_unit()
+			elif phase == PH_COARSE:
+				_coarse_unit()
+			elif phase == PH_COR:
+				_cor_unit()
+			elif phase == PH_CORB:
+				_corb_unit()
+			elif phase == PH_TRACE:
+				_trace_unit()
+			elif phase == PH_BLK:
+				_blk_unit()
+			elif phase == PH_START:
+				_start_unit()
+			elif phase == PH_SIZE:
+				_size_unit()
+			else:
+				_init_unit()
+			if _yield:
+				break
+			_did += 1
 			_wk += 1
 			if _wk >= CHECK_EVERY:
 				_wk = 0
-				if Time.get_ticks_usec() - t0 >= budget_usec:
+				if Time.get_ticks_usec() - _t0 >= budget_usec:
 					break
 		return done
+
+	## Local block (bx, by)'s chunk is cached (or off the map): true. Otherwise generate it as a unit of its own and
+	## return false (the caller returns and its unit runs again), or, when this slice has already done work and the
+	## generation would overrun the budget, set _yield and return false without generating.
+	func _ensure(bx: int, by: int) -> bool:
+		if by < 0 or by >= HB:
+			return true
+		var cx := posmod(bx * BLOCK + ox, Defs.WORLD_W) / CS
+		var cy := (by * BLOCK) / CS
+		var ck := cy * Defs.WORLD_WIDTH_CHUNKS + cx
+		if chunks.has(ck):
+			return true
+		var est := _gen_us if _gen_us > 0 else GEN_EST_US
+		var now := Time.get_ticks_usec()
+		if _did > 0 and now - _t0 + est > _budget:
+			_yield = true
+			return false
+		_load_chunk(cx, cy, ck)
+		var dt := Time.get_ticks_usec() - now
+		_gen_us = maxi(_gen_us, dt)
+		worst_gen_us = _gen_us
+		_wk = CHECK_EVERY
+		return false
+
+	func _load_chunk(cx: int, cy: int, ck: int) -> PackedByteArray:
+		var bytes: PackedByteArray = world.get_chunk(cx, cy)
+		chunks[ck] = bytes
+		var op := not bchunks.has(ck)
+		if op:
+			for t: int in closed_ids:
+				if bytes.count(t) > 0:
+					op = false
+					break
+		copen[ck] = op
+		return bytes
 
 	func _finish(out: PackedInt32Array) -> void:
 		keys = out
@@ -305,8 +384,8 @@ class Job:
 			if not pa[t]:
 				closed_ids.append(t)
 		var bl: Dictionary = world.blocked
-		for k: int in bl:
-			bchunks[((k / Defs.WORLD_W) / CS) * Defs.WORLD_WIDTH_CHUNKS + (k % Defs.WORLD_W) / CS] = true
+		_bkeys = bl.keys()
+		_bpos = 0
 		sx = fx - ox
 		sy = fy
 		tx = sx + dxt
@@ -326,12 +405,30 @@ class Job:
 		wbx1 = mini(FRAME_BW - 1, maxi(sbx, tbx) + MARGIN_B)
 		wby0 = maxi(0, mini(sby, tby) - MARGIN_B)
 		wby1 = mini(HB - 1, maxi(sby, tby) + MARGIN_B)
-		var ls := label(sbx, sby)
+		sbx0 = sbx
+		sby0 = sby
+		phase = PH_BLK
+
+	func _blk_unit() -> void:
+		var n := mini(_bpos + BLK_BATCH, _bkeys.size())
+		for i: int in range(_bpos, n):
+			var k: int = _bkeys[i]
+			bchunks[((k / Defs.WORLD_W) / CS) * Defs.WORLD_WIDTH_CHUNKS + (k % Defs.WORLD_W) / CS] = true
+		_bpos = n
+		_wk += 4
+		if _bpos >= _bkeys.size():
+			_bkeys = []
+			phase = PH_START
+
+	func _start_unit() -> void:
+		if not _ensure(sbx0, sby0) or not _ensure(tbx, tby):
+			return
+		var ls := label(sbx0, sby0)
 		var lt := label(tbx, tby)
 		var snode := (sbk << 6) | ls[si]
 		cgoal = (tbk << 6) | lt[ti]
 		cg[snode] = 0
-		_push(_cprio(sbx, sby, 0), snode)
+		_push(_cprio(sbx0, sby0, 0), snode)
 		phase = PH_COARSE
 
 	## Labels of local block (bx, by): 4-way components of its open tiles, numbered in row-major order of
@@ -353,17 +450,9 @@ class Job:
 		var ck := cy * Defs.WORLD_WIDTH_CHUNKS + cx
 		var hasb := bchunks.has(ck)
 		var bytes = chunks.get(ck)
-		if bytes == null:
-			bytes = world.get_chunk(cx, cy)
-			chunks[ck] = bytes
-			_wk += CHECK_EVERY
-			var op := not hasb
-			if op:
-				for t: int in closed_ids:
-					if bytes.count(t) > 0:
-						op = false
-						break
-			copen[ck] = op
+		if bytes == null:   # fallback only: every caller _ensure()s the chunk first
+			bytes = _load_chunk(cx, cy, ck)
+			_wk = CHECK_EVERY
 		if copen[ck]:
 			labs[bk] = full
 			return full
@@ -480,9 +569,25 @@ class Job:
 		if hp.is_empty():
 			_finish(PackedInt32Array())
 			return
-		var node := _pop()
+		var node := hn[0]
 		if cclosed.has(node):
+			_pop()
 			return
+		var c := node & 63
+		var bk := node >> 6
+		var bx := bk % FRAME_BW
+		var by := bk / FRAME_BW
+		# chunks first (each one a unit of its own), so the expansion below never generates terrain
+		if not _ensure(bx, by):
+			return
+		for s: int in 4:
+			var ex: int = bx + SIDE_X[s]
+			var ey: int = by + SIDE_Y[s]
+			if ex < wbx0 or ex > wbx1 or ey < wby0 or ey > wby1:
+				continue
+			if not _ensure(ex, ey):
+				return
+		_pop()
 		cclosed[node] = true
 		cpops += 1
 		if cpops > MAX_COARSE or nlab > MAX_BLOCKS:
@@ -491,10 +596,6 @@ class Job:
 		if node == cgoal:
 			_route(node)
 			return
-		var c := node & 63
-		var bk := node >> 6
-		var bx := bk % FRAME_BW
-		var by := bk / FRAME_BW
 		var la := label(bx, by)
 		var g: int = cg[node]
 		for s: int in 4:
@@ -523,14 +624,17 @@ class Job:
 				cpar[m] = node
 				_push(_cprio(nx, ny, g + 1), m)
 
-	## Coarse route found: list its blocks, build the corridor (route blocks + 8 neighbours, each tagged with
-	## the highest route index it touches) and size the dense fine arrays.
+	## Coarse route found: list its blocks. The corridor (route blocks + 8 neighbours, each tagged with the highest
+	## route index it touches) is built one route block per unit (PH_CORB), then sized (PH_SIZE).
 	func _route(goal: int) -> void:
 		var chain := PackedInt32Array()
-		var n = goal
-		while n != null:
+		var n: int = goal
+		while true:
 			chain.append(n >> 6)
-			n = cpar.get(n)
+			var p = cpar.get(n)
+			if p == null:
+				break
+			n = p
 		chain.reverse()
 		rblocks = chain.size()
 		rbx.resize(rblocks)
@@ -538,31 +642,44 @@ class Job:
 		for i: int in rblocks:
 			rbx[i] = chain[i] % FRAME_BW
 			rby[i] = chain[i] / FRAME_BW
-		var bx0 := FRAME_BW
-		var bx1 := -1
-		var by0 := HB
-		var by1 := -1
-		for i: int in rblocks:
-			for dy: int in range(-1, 2):
-				var by := rby[i] + dy
-				if by < 0 or by >= HB:
+		cbx0 = FRAME_BW
+		cbx1 = -1
+		cby0 = HB
+		cby1 = -1
+		_rpos = 0
+		hp = PackedInt64Array()
+		hn = PackedInt64Array()
+		phase = PH_CORB
+
+	func _corb_unit() -> void:
+		var i := _rpos
+		for dy: int in range(-1, 2):
+			var by := rby[i] + dy
+			if by < 0 or by >= HB:
+				continue
+			for dx: int in range(-1, 2):
+				var bx := rbx[i] + dx
+				if bx < 0 or bx >= FRAME_BW:
 					continue
-				for dx: int in range(-1, 2):
-					var bx := rbx[i] + dx
-					if bx < 0 or bx >= FRAME_BW:
-						continue
-					var k := by * FRAME_BW + bx
-					if not cidx.has(k):
-						ckeys.append(k)
-					cidx[k] = i
-					bx0 = mini(bx0, bx)
-					bx1 = maxi(bx1, bx)
-					by0 = mini(by0, by)
-					by1 = maxi(by1, by)
-		gx0 = bx0
-		gy0 = by0
-		gw = bx1 - bx0 + 1
-		gh = by1 - by0 + 1
+				var k := by * FRAME_BW + bx
+				if not cidx.has(k):
+					ckeys.append(k)
+				cidx[k] = i
+				cbx0 = mini(cbx0, bx)
+				cbx1 = maxi(cbx1, bx)
+				cby0 = mini(cby0, by)
+				cby1 = maxi(cby1, by)
+		_rpos += 1
+		if _rpos >= rblocks:
+			phase = PH_SIZE
+
+	## Dense fine arrays (slot = corridor block, node = slot * 64 + tile index) and the waypoints: centre of every
+	## WAYPT_K-th route block, then `to`; vrem = octile chain length after each waypoint.
+	func _size_unit() -> void:
+		gx0 = cbx0
+		gy0 = cby0
+		gw = cbx1 - cbx0 + 1
+		gh = cby1 - cby0 + 1
 		gslot.resize(gw * gh)
 		gslot.fill(-1)
 		var ns := ckeys.size()
@@ -582,26 +699,6 @@ class Job:
 		fg.fill(0x7fffffff)
 		fpar.resize(ns * 64)
 		fpar.fill(-1)
-		hp = PackedInt64Array()
-		hn = PackedInt64Array()
-		cpos = 0
-		phase = PH_COR
-
-	func _cor_unit() -> void:
-		var k := ckeys[cpos]
-		var lab := label(k % FRAME_BW, k / FRAME_BW)
-		var base := cpos << 6
-		if lab[64] == 1:
-			for i: int in 64:
-				fopen[base + i] = 1
-		else:
-			for i: int in 64:
-				if lab[i] != 0:
-					fopen[base + i] = 1
-		cpos += 1
-		if cpos < ckeys.size():
-			return
-		# waypoints: centre of every WAYPT_K-th route block, then `to`; vrem = chain length after each
 		var j := WAYPT_K
 		while j < rblocks - 1:
 			vxa.append(rbx[j] * BLOCK + 4)
@@ -616,9 +713,32 @@ class Job:
 			var ax := absi(vxa[q] - vxa[q + 1])
 			var ay := absi(vya[q] - vya[q + 1])
 			vrem[q] = STEP_T * maxi(ax, ay) + (STEP_TD - STEP_T) * mini(ax, ay) + vrem[q + 1]
-		for s: int in ckeys.size():
-			var ci: int = cidx[ckeys[s]]
-			snv[s] = mini(ci / WAYPT_K, nv - 1)
+		_wk += 8
+		cpos = 0
+		phase = PH_COR
+
+	## One corridor block per unit: its open tiles (its chunk generated first, as a unit of its own) and its
+	## waypoint index. After the last one, seed the fine heap.
+	func _cor_unit() -> void:
+		var k := ckeys[cpos]
+		var bx := k % FRAME_BW
+		var by := k / FRAME_BW
+		if not _ensure(bx, by):
+			return
+		var lab := label(bx, by)
+		var base := cpos << 6
+		if lab[64] == 1:
+			for i: int in 64:
+				fopen[base + i] = 1
+		else:
+			for i: int in 64:
+				if lab[i] != 0:
+					fopen[base + i] = 1
+		var ci: int = cidx[k]
+		snv[cpos] = mini(ci / WAYPT_K, vxa.size() - 1)
+		cpos += 1
+		if cpos < ckeys.size():
+			return
 		snid = _tid(sx, sy)
 		tnid = _tid(tx, ty)
 		if snid < 0 or tnid < 0:
@@ -651,7 +771,9 @@ class Job:
 		fcl[nid] = 1
 		fexp += 1
 		if nid == tnid:
-			_trace()
+			_tn = tnid
+			_tout = PackedInt32Array()
+			phase = PH_TRACE
 			return
 		var s := nid >> 6
 		var x := sbxa[s] * BLOCK + (nid & 7)
@@ -664,7 +786,7 @@ class Job:
 			if m < 0 or fcl[m] == 1:
 				continue
 			var cost := STEP_T
-			if d & 1:
+			if (d & 1) == 1:
 				if _nb[d - 1] < 0 or _nb[(d + 1) & 7] < 0:
 					continue
 				cost = STEP_TD
@@ -682,14 +804,18 @@ class Job:
 			var cr := mini(absi((mx - sx) * ldy - (my - sy) * ldx) / lnorm, CR_MAX)
 			_push(((ng + h) << 40) | (cr << 20) | mini(h, CR_MAX), m)
 
-	func _trace() -> void:
-		var out := PackedInt32Array()
-		var n := tnid
-		while n >= 0:
-			var s := n >> 6
-			out.append(Defs.tkey(sbxa[s] * BLOCK + (n & 7) + ox, sbya[s] * BLOCK + ((n >> 3) & 7)))
-			n = fpar[n]
-		out.reverse()
-		if out.size() - 1 > MAX_STEPS:
-			out = PackedInt32Array()
-		_finish(out)
+	## Walk fpar back from `to`, TRACE_BATCH tiles per unit.
+	func _trace_unit() -> void:
+		var c := 0
+		while _tn >= 0 and c < TRACE_BATCH:
+			var s := _tn >> 6
+			_tout.append(Defs.tkey(sbxa[s] * BLOCK + (_tn & 7) + ox, sbya[s] * BLOCK + ((_tn >> 3) & 7)))
+			_tn = fpar[_tn]
+			c += 1
+		_wk += 2
+		if _tn >= 0:
+			return
+		_tout.reverse()
+		if _tout.size() - 1 > MAX_STEPS:
+			_tout = PackedInt32Array()
+		_finish(_tout)
