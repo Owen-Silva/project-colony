@@ -55,7 +55,7 @@ for V in $VARS; do
 	RC=$?
 	echo "== $WORLD $V rc=$RC $(( $(date +%s) - T0 ))s script_errors=$(grep -c -E '^(SCRIPT ERROR|USER SCRIPT ERROR|Parse Error)' "$L")"
 	grep -E "^(PROBE|TRACE|PRESS|PERFSTART|LOAD|PREWARM|SCRIPT ERROR|Parse Error)" "$L" | cut -c1-300
-	grep -E "^(WORLDKIDS|HIDE|SKIP|RW|WARMV|INV|NEWKIND)" "$L" | cut -c1-1200
+	grep -E "^(WORLDKIDS|HIDE|SKIP|RW|WARMV|INV |INVC|NEWKIND|NEWCLASS|SWATCH)" "$L" | cut -c1-1200
 	case "$V" in *perf*)
 		for w in cold warm; do
 			P=press1; [ "$w" = "warm" ] && P=press2

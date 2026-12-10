@@ -30,6 +30,15 @@ extends Node
 ## turns the whole thing off (perf A/B only; unset = shipped behaviour).
 ## Round 3 probe (removed): also warming the menu press path (bar SlotSelected + name bubble) left the cold s7 Build
 ## open at ~466 ms vs ~465 without (draw ~430 ms either way): the residual is not the bar; it is Build's own first frame.
+## Lane prewarm7 (the SWATCH): what stage 1 cannot warm by itself is a draw state that is not on screen at load: the
+## llvmpipe probe (tools/perf/spike_soak.gd's draw-class inventory) found the cold Build open's new classes, all at the
+## < 1x filter: the tunic shader on the art atlas (citizens with a crest), objects.gdshader on the atlas (object rows
+## still queued at load; decor is off at that zoom), the crew sash (an NPOT mipmapped strip, no material), and the
+## citizen labels layer's own draws (tags: rects, leader lines, the pixel fonts; bubbles: polygons, atlas icons; a
+## banner at the parent filter). So stage 1 also draws one tiny, near-transparent SWATCH of each of those classes at
+## the screen centre (under the cover, the world and the labels layer each), and it is freed before stage 2's frame.
+## Nothing of it is ever seen (the cover is on top, and it is gone before the cover goes). COLONY_PREWARM_SWATCH=0
+## turns it off (perf A/B only).
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
@@ -39,6 +48,10 @@ const ALPHA := 0.01            # main.badge_zoom: a map at or under 2x this is n
 const LABEL_MS := 250          # the cover's "Loading world..." label shows once the cover has been up this long
 const LABEL_TEXT := "Loading world\u2026"
 const GameTheme = preload("res://ui/game_theme.gd")
+const CitArt = preload("res://game/art/citizens_art.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const SWATCH_PX := 6.0         # world px per swatch piece (3 screen px at FAR_ZOOM)
+const SWATCH_ALPHA := 0.05     # near-transparent as well as under the cover (0 would be culled: no draw, no compile)
 
 static var done := false          # this process has prewarmed (tests reset it)
 static var force := false         # tests: prewarm on the headless display too
@@ -57,6 +70,23 @@ var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll bea
 var _over := false
 var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
+var _swatch: Array = []           # stage 1's swatch roots (the world one, the labels one); freed after that frame
+static var _sash_tex: ImageTexture = null   # the swatch's NPOT mipmapped strip stand-in (made once)
+
+## One swatch piece that draws as the labels layer does (citizen_view._draw: tag boxes, leader lines, the two pixel
+## fonts; bubbles: polygons, an atlas icon). Same draw calls, so the same draw states; the size does not matter.
+class SwatchDraw extends Node2D:
+	var icon: Texture2D = null
+	func _draw() -> void:
+		var s := 1.0
+		draw_rect(Rect2(0, 0, 4 * s, 3 * s), Color(0.1, 0.1, 0.1))
+		draw_line(Vector2(0, 0), Vector2(4 * s, 3 * s), Color(0.1, 0.1, 0.1, 0.75), s)
+		draw_line(Vector2(0, 3 * s), Vector2(4 * s, 0), Color(0.1, 0.1, 0.1, 0.75), -1.0)
+		draw_colored_polygon(PackedVector2Array([Vector2(0, 0), Vector2(4 * s, 0), Vector2(2 * s, 3 * s)]), Color(0.9, 0.8, 0.6))
+		draw_string(PixelFont.get_font(), Vector2(0, 4 * s), "A1", HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.SIZE, Color(0.9, 0.8, 0.6))
+		draw_string(PixelFont.get_font_outlined(), Vector2(0, 4 * s), "A1", HORIZONTAL_ALIGNMENT_LEFT, -1, PixelFont.SIZE, Color(0.9, 0.8, 0.6))
+		if icon != null:
+			draw_texture_rect(icon, Rect2(0, 0, 4 * s, 4 * s), false)
 
 ## Should a world entry prewarm now? Not twice per process, never on the headless display.
 static func wanted() -> bool:
@@ -164,8 +194,10 @@ func step() -> void:
 		0:
 			_zoom_to(FAR_ZOOM)
 			_sync_labels()
+			_put_swatch()
 			stage = 1
 		1:
+			_drop_swatch()
 			_leave_build()
 			_put_zoom_back()
 			_sync_labels()
@@ -216,6 +248,90 @@ func _sync_labels() -> void:
 	if cv != null and main.world_root != null:
 		cv.texture_filter = main.world_root.texture_filter
 
+## Lane prewarm7: the swatch (see the header) for stage 1's frame. Null-safe: a missing part only skips its pieces.
+func _put_swatch() -> void:
+	_drop_swatch()
+	if OS.get_environment("COLONY_PREWARM_SWATCH") == "0" or main.get("world_root") == null:
+		return
+	var cam = main.get("camera")
+	var c: Vector2 = cam.get_screen_center_position() if cam is Camera2D else Vector2.ZERO
+	var icon: Texture2D = null
+	var atlas: Texture2D = null
+	var omat: Material = null
+	var ol = main.get("objects")
+	if ol != null and is_instance_valid(ol):
+		atlas = ol.get("atlas")
+		omat = ol.get("mat")
+		var art = ol.get("art")
+		if art != null and art.has_method("has") and art.has("icon/logs"):
+			icon = art.tex("icon/logs")   # (a bubble icon: citizen_view._icon)
+	if icon == null and atlas != null:
+		var a := AtlasTexture.new()
+		a.atlas = atlas
+		a.region = Rect2(0, 0, 8, 8)
+		icon = a
+	# the world (y-sorted citizens, object rows, sashes; anything world-space that draws like the labels)
+	var w := _swatch_root("PrewarmSwatch", c)
+	if atlas != null:
+		var at := AtlasTexture.new()
+		at.atlas = atlas
+		at.region = Rect2(0, 0, 8, 8)
+		at.filter_clip = true
+		_swatch_sprite(w, at, CitArt.tunic_material(1), 0)
+		if omat != null:
+			_swatch_sprite(w, at, omat, 1)
+	_swatch_sprite(w, _sash_strip(), null, 2)
+	var wd := SwatchDraw.new()
+	wd.icon = icon
+	wd.position = Vector2(3, 0) * SWATCH_PX
+	w.add_child(wd)
+	main.world_root.add_child(w)
+	_swatch.append(w)
+	# the citizen labels layer (its own filter, synced above): tags, bubbles, a banner at the parent filter
+	var cv = main.get_node_or_null("CitizenLabels/CitizenView")
+	if cv != null:
+		var l := _swatch_root("PrewarmSwatch", c)
+		var ld := SwatchDraw.new()
+		ld.icon = icon
+		l.add_child(ld)
+		_swatch_sprite(l, CitArt.banner(1), null, 1)
+		cv.add_child(l)
+		_swatch.append(l)
+
+func _swatch_root(nm: String, at: Vector2) -> Node2D:
+	var r := Node2D.new()
+	r.name = nm
+	r.modulate.a = SWATCH_ALPHA
+	r.position = at   # (world_root and the follow-viewport labels layer: world px = their canvas px)
+	return r
+
+func _swatch_sprite(parent: Node2D, tex: Texture2D, mat: Material, slot: int) -> void:
+	if tex == null:
+		return
+	var sp := Sprite2D.new()
+	sp.texture = tex
+	sp.centered = false
+	sp.material = mat
+	sp.position = Vector2(slot, 1) * SWATCH_PX
+	sp.scale = Vector2.ONE * (SWATCH_PX / maxf(1.0, float(tex.get_width())))
+	parent.add_child(sp)
+
+## A 6x6 RGBA8 texture with mipmaps: both sides not a power of two, as the crew sash strip (citizens_art.sash_frames).
+static func _sash_strip() -> ImageTexture:
+	if _sash_tex == null:
+		var im := Image.create_empty(6, 6, false, Image.FORMAT_RGBA8)
+		im.fill(Color(0.6, 0.2, 0.2))
+		im.generate_mipmaps()
+		_sash_tex = ImageTexture.create_from_image(im)
+	return _sash_tex
+
+func _drop_swatch() -> void:
+	for n in _swatch:
+		if n != null and is_instance_valid(n):
+			n.visible = false
+			n.queue_free()
+	_swatch.clear()
+
 func _put_zoom_back() -> void:
 	if _zoom0 < 0.0:
 		return
@@ -253,6 +369,7 @@ func finish() -> void:
 		return
 	_over = true
 	stage = DONE_STAGE
+	_drop_swatch()
 	_leave_build()
 	_put_zoom_back()
 	_put_build_back()

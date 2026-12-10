@@ -127,36 +127,52 @@ func _svw_make() -> void:
 
 ## Draw-state inventory (llvmpipe's fragment variant key: shader x texture static state (format, POT, mips) x
 ## sampler (filter, repeat)): every visible canvas item under world_root (tag = child index) and the citizen labels
-## layer (tag L), keyed by class / script / material / base texture / explicit filter + repeat. "load" = the first
-## probe frame (just after the prewarm); later calls print only the kinds that were not there at load.
+## layer (tag L). Lane prewarm7: keys are normalized to that key (texture CLASS p<pow2 w><pow2 h>_m<mips>_f<format>,
+## not its id or size; also the "tex" property row Items draw) and each item also counts toward a DRAW CLASS =
+## effective material (use_parent_material resolved) | texture class | effective filter (PARENT resolved, a mipmap
+## filter on a texture without mips = its plain filter, as GLES3's gl_set_filter) | effective repeat.
+## "load" = the first probe frame (just after the prewarm; INVC = its draw classes); later calls print only the kinds
+## (NEWKIND) and draw classes (NEWCLASS, with where they occur) that were not there at load.
 var _inv0 := {}
+var _cls0 := {}
 var _tex_info := {}
 
 func _inv(what: String) -> void:
 	var st := {}
+	var cl := {}
 	var i := 0
 	for c in main.world_root.get_children():
-		_inv_walk(c, str(i), st)
+		_inv_walk(c, str(i), st, cl, int(main.world_root.texture_filter) if main.world_root.texture_filter != 0 else 1, 1, "-")
 		i += 1
 	var lab = main.get_node_or_null("CitizenLabels")
 	if lab != null:
-		_inv_walk(lab, "L", st)
+		for c in lab.get_children():
+			_inv_walk(c, "L", st, cl, 1, 1, "-")
 	if what == "load":
 		_inv0 = st
-		print("INV %s %s:load post=%d kinds=%d" % [world, _var, _post, st.size()])
+		_cls0 = cl
+		print("INV %s %s:load post=%d kinds=%d classes=%d" % [world, _var, _post, st.size(), cl.size()])
 		for k in st:
 			print("INVK %s %s:load %s x%d" % [world, _var, k, st[k]])
+		for k in cl:
+			print("INVC %s %s:load %s x%d at %s" % [world, _var, k, cl[k]["n"], ",".join(cl[k]["at"].keys())])
 		return
 	var n := 0
 	for k in st:
 		if not _inv0.has(k):
 			n += 1
 			print("NEWKIND %s %s:%s post=%d %s x%d" % [world, _var, what, _post, k, st[k]])
-	print("INV %s %s:%s post=%d kinds=%d new=%d" % [world, _var, what, _post, st.size(), n])
+	var nc := 0
+	for k in cl:
+		if not _cls0.has(k):
+			nc += 1
+			print("NEWCLASS %s %s:%s post=%d %s x%d at %s eg %s" % [world, _var, what, _post, k, cl[k]["n"], ",".join(cl[k]["at"].keys()), cl[k]["eg"]])
+	print("INV %s %s:%s post=%d kinds=%d new=%d classes=%d newclasses=%d" % [world, _var, what, _post, st.size(), n, cl.size(), nc])
 
-func _inv_tex(t) -> String:
+## [texture class, example "Class:name WxH", has mipmaps] for a texture (AtlasTexture: its base).
+func _inv_tex(t) -> Array:
 	if t == null or not t is Texture2D:
-		return "-"
+		return ["-", "-", false]
 	var b: Texture2D = t
 	while b is AtlasTexture and b.atlas != null:
 		b = b.atlas
@@ -165,11 +181,15 @@ func _inv_tex(t) -> String:
 		var w := b.get_width()
 		var h := b.get_height()
 		var im: Image = b.get_image()
-		_tex_info[id] = "%s:%s_%dx%d_p%d%d_m%d_f%d" % [b.get_class().left(6), b.resource_path.get_file() if b.resource_path != "" else str(id % 100000),
-			w, h, int(w & (w - 1) == 0), int(h & (h - 1) == 0), int(im.has_mipmaps()) if im != null else -1, im.get_format() if im != null else -1]
+		var mips: bool = im != null and im.has_mipmaps()
+		_tex_info[id] = ["p%d%d_m%d_f%d" % [int(w & (w - 1) == 0), int(h & (h - 1) == 0), int(mips) if im != null else -1, im.get_format() if im != null else -1],
+			"%s:%s_%dx%d" % [b.get_class().left(6), b.resource_path.get_file() if b.resource_path != "" else str(id % 100000), w, h], mips]
 	return _tex_info[id]
 
-func _inv_walk(n: Node, tag: String, st: Dictionary) -> void:
+func _inv_walk(n: Node, tag: String, st: Dictionary, cl: Dictionary, pf: int, pr: int, pm: String) -> void:
+	var f := pf
+	var r := pr
+	var me := pm
 	if n is CanvasItem:
 		if not n.visible:
 			return
@@ -179,18 +199,34 @@ func _inv_walk(n: Node, tag: String, st: Dictionary) -> void:
 			mk = m.shader.resource_path.get_file() if m.shader.resource_path != "" else "inl%d" % (hash(m.shader.code) % 100000)
 		elif m is CanvasItemMaterial:
 			mk = "cim_b%d_l%d" % [m.blend_mode, m.light_mode]
+		me = pm if n.use_parent_material else mk
 		if n.use_parent_material:
 			mk += "+upm"
+		if n.texture_filter != 0:
+			f = n.texture_filter
+		if n.texture_repeat != 0:
+			r = n.texture_repeat
 		var t = null
 		if n is AnimatedSprite2D and n.sprite_frames != null:
 			t = n.sprite_frames.get_frame_texture(n.animation, n.frame)
 		elif "texture" in n:
 			t = n.get("texture")
+		elif "tex" in n:
+			t = n.get("tex")
+		var ti: Array = _inv_tex(t)
 		var scr = n.get_script()
-		var k := "%s|%s|%s|%s|%s|tf%d|tr%d" % [tag, n.get_class(), scr.resource_path.get_file() if scr != null else "", mk, _inv_tex(t), n.texture_filter, n.texture_repeat]
+		var k := "%s|%s|%s|%s|%s|tf%d|tr%d" % [tag, n.get_class(), scr.resource_path.get_file() if scr != null else "", mk, ti[0], n.texture_filter, n.texture_repeat]
 		st[k] = int(st.get(k, 0)) + 1
+		var ef := f
+		if not ti[2] and ef >= 3 and ef <= 4:
+			ef -= 2   # (NEAREST/LINEAR_WITH_MIPMAPS on a texture without mips samples as NEAREST/LINEAR)
+		var ck := "%s|%s|f%d|r%d" % [me, ti[0], ef, r]
+		if not cl.has(ck):
+			cl[ck] = {"n": 0, "at": {}, "eg": "%s/%s/%s" % [tag, n.get_class(), ti[1]]}
+		cl[ck]["n"] += 1
+		cl[ck]["at"][tag] = true
 	for c in n.get_children():
-		_inv_walk(c, tag, st)
+		_inv_walk(c, tag, st, cl, f, r, me)
 
 ## Per world_root child: visible canvas items under it, and their distinct materials / explicit filters.
 func _kidstat(what: String) -> void:
