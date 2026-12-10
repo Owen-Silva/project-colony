@@ -1,6 +1,8 @@
 ## Recent multiplayer worlds: the title's Rejoin buttons (MP-UI). One JSON file, user://mp/recent.json:
-## [{code, world, host, url, t}] newest first, at most MAX, one entry per invite code (the code compared without its
-## dash and case). Every function takes the file path ("" = PATH) so tests and shot tools never touch the real file.
+## [{code, world, host, url, t}] newest first, at most MAX, one entry per world + host (compared trimmed, any case), so a
+## host's new invite code replaces the old one instead of adding a second Rejoin button. The newest entry wins, so it keeps
+## the newest code. Entries with no world and no host fall back to the invite code (without its dash and case). Old files
+## (written when the list was keyed by code) clean up on the next load the same way. Every function takes the file path ("" = PATH) so tests and shot tools never touch the real file.
 extends RefCounted
 
 const Session = preload("res://net/session.gd")
@@ -11,7 +13,7 @@ const MAX := 5
 static func _path(p: String) -> String:
 	return p if p != "" else PATH
 
-## The saved list, cleaned: entries with a code, newest first, deduped by code, capped. A missing or broken file = [].
+## The saved list, cleaned: entries with a code, newest first, deduped by world + host (and by code), capped. A missing or broken file = [].
 static func load_list(p := "") -> Array:
 	var fp := _path(p)
 	if not FileAccess.file_exists(fp):
@@ -43,7 +45,8 @@ static func add(code: String, world: String, host: String, url: String, t: int =
 	save_list(list, p)
 	return list
 
-## Valid entries only, newest first (a stable sort: equal times keep their order), one per code, at most MAX.
+## Valid entries only, newest first (a stable sort: equal times keep their order), one per world + host and one per
+## code (an older entry sharing either with a newer one is dropped), at most MAX.
 static func clean(list: Array) -> Array:
 	var out: Array = []
 	for e in list:
@@ -60,14 +63,24 @@ static func clean(list: Array) -> Array:
 	var seen := {}
 	var res: Array = []
 	for e in sorted:
-		var k := Session.normalize_code(String(e.code))
-		if seen.has(k):
+		var kc := "c:" + Session.normalize_code(String(e.code))
+		var kw := key(e)
+		if seen.has(kc) or seen.has(kw):
 			continue
-		seen[k] = true
+		seen[kc] = true
+		seen[kw] = true
 		res.append(e)
 		if res.size() >= MAX:
 			break
 	return res
+
+## The dedup key of an entry: "w:<world>|<host>" (trimmed, lower case), or "c:<CODE>" when both are blank.
+static func key(e: Dictionary) -> String:
+	var w := String(e.get("world", "")).strip_edges().to_lower()
+	var h := String(e.get("host", "")).strip_edges().to_lower()
+	if w == "" and h == "":
+		return "c:" + Session.normalize_code(String(e.get("code", "")))
+	return "w:" + w + "|" + h
 
 ## "abcd1234" / "ABCD-1234" -> "ABCD-1234" (8 characters get the dash; anything else is shown as typed, upper case).
 static func display_code(c: String) -> String:

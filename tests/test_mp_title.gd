@@ -68,6 +68,18 @@ func test_mp_recent_round_trip(t) -> void:
 	t.check(n == 1 and l2[0].world == "World 4b" and l2[0].url == "ws://y" and l2.size() == 5,
 		"a rejoined world moves to the top, once (dedup by code)")
 	t.check(JSON.stringify(MpRecent.load_list(p)) == JSON.stringify(l2), "add returns what it saved")
+	var l3 := MpRecent.add("WXYZ9999", " world 4B ", "HOST 4", "ws://z", 250, p)   # same world + host, a new invite code
+	var nw := 0
+	for e in l3:
+		if MpRecent.key(e) == "w:world 4b|host 4":
+			nw += 1
+	t.check(nw == 1 and l3[0].code == "WXYZ-9999" and l3.size() == 5,
+		"a host's new invite code replaces the old entry (one per world + host, newest code kept; got %s)" % str(l3))
+	var mig := MpRecent.clean([{"code": "AAAA1111", "world": "Veyra", "host": "Ann", "t": 1},
+		{"code": "BBBB2222", "world": "Veyra", "host": "Ann", "t": 9}, {"code": "CCCC3333", "t": 5}])
+	t.check(mig.size() == 2 and mig[0].code == "BBBB-2222" and mig[1].code == "CCCC-3333",
+		"an old code-keyed file migrates: one entry per world + host, newest code kept (got %s)" % str(mig))
+	l2 = l3
 	t.check(JSON.stringify(MpRecent.add("--", "X", "Y", "", 300, p)) == JSON.stringify(l2), "an entry with no code is ignored")
 	var c := MpRecent.clean([{"code": "AAAA2222", "t": 1}, {"code": "BBBB3333", "t": 5}, "junk", {"world": "no code"}])
 	t.check(c.size() == 2 and c[0].code == "BBBB-3333", "clean sorts newest first and drops bad entries")
