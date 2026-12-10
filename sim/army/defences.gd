@@ -458,6 +458,28 @@ func _drop_trap(i: int) -> void:
 func has_trap(tx: int, ty: int) -> bool:
 	return _find(r_key, tkey(tx, ty)) >= 0
 
+## Owner pid of the trap at (tx, ty), -1 none (wire-b8: "trap_remove" is owner-only).
+func trap_pid(tx: int, ty: int) -> int:
+	var i := _find(r_key, tkey(tx, ty))
+	return -1 if i < 0 else r_pid[i]
+
+## Build cost of one spike trap (Defs.BUILDINGS_ARMY.spike_trap, RES_COUNT ints; wire-b8 "trap" pays it).
+static func trap_cost() -> Array:
+	return Defs.BUILDINGS_ARMY["spike_trap"]["cost"]
+
+## Removal refund of the trap at (tx, ty), the walls rule (walls.gd refund_of): cost x Walls.REFUND_PCT% x hp / hpmax
+## per resource, floored (a sprung trap refunds by its hp too). Empty Array = no trap.
+func trap_refund(tx: int, ty: int) -> Array:
+	var i := _find(r_key, tkey(tx, ty))
+	if i < 0:
+		return []
+	var c := trap_cost()
+	var out: Array = []
+	out.resize(Defs.RES_COUNT)
+	for r in Defs.RES_COUNT:
+		out[r] = int(c[r]) * Walls.REFUND_PCT * r_hp[i] / (100 * TRAP_HP * AD.MILLI)
+	return out
+
 func trap_armed(tx: int, ty: int) -> bool:
 	var i := _find(r_key, tkey(tx, ty))
 	return i >= 0 and r_armed[i] != 0
@@ -693,21 +715,110 @@ static func enclosed(w, tx: int, ty: int, fac: int, hos_tbl: PackedByteArray = P
 			q.append(ni)
 	return true
 
+## Ring order round a tile: E, SE, S, SW, W, NW, N, NE (even = 4-neighbours; neighbours in the list are 4-adjacent).
+const _RX := [1, 1, 0, -1, -1, -1, 0, 1]
+const _RY := [0, 1, 1, 1, 0, -1, -1, -1]
+
+## Walkable for the enclosure checks: on the map, walls.passable for fac (owner gates open) and not `blocked`.
+static func _open(w, wx: int, wy: int, fac: int, hos_tbl: PackedByteArray, blocked: Callable) -> bool:
+	if wy < 0 or wy >= Defs.WORLD_H:
+		return false
+	if w != null and not w.passable(wx, wy, fac, hos_tbl):
+		return false
+	return not (blocked.is_valid() and bool(blocked.call(wx, wy)))
+
+## Exact local test (wire-b8): false when blocking (tx, ty) cannot change who reaches what, i.e. its walkable
+## 4-neighbours all join up through its 8-neighbour ring (one run of walkable ring tiles holds them all). A straight
+## wall, a wall along a forest or a river, a piece on open ground: all false. Eight tile reads.
+static func cuts(w, tx: int, ty: int, fac: int, hos_tbl: PackedByteArray = PackedByteArray(),
+		blocked: Callable = Callable()) -> bool:
+	var op := PackedByteArray()
+	op.resize(8)
+	var first_shut := -1
+	for i in 8:
+		if _open(w, posmod(tx + _RX[i], W), ty + _RY[i], fac, hos_tbl, blocked):
+			op[i] = 1
+		elif first_shut < 0:
+			first_shut = i
+	if first_shut < 0:
+		return false            # nothing blocked round it: the ring itself goes round
+	var runs := 0
+	var in_run := false
+	var has4 := false
+	for j in range(1, 9):       # start just after a blocked ring tile, so no run wraps
+		var i := (first_shut + j) % 8
+		if op[i] == 1:
+			if not in_run:
+				in_run = true
+				has4 = false
+			if (i & 1) == 0:
+				has4 = true
+		else:
+			if in_run and has4:
+				runs += 1
+			in_run = false
+	return runs >= 2
+
 ## Placement check (H4): the first anchor tile key (ascending) that a blocking piece at (tx, ty) would newly wall
-## in for faction fac, or -1. A piece touching fewer than two blocked 8-neighbours cannot close a ring (fast path).
+## in for faction fac, or -1. Anchors must be walkable tiles (building door tiles, the hero's tile); an anchor on
+## (tx, ty) itself is skipped. wire-b8: cuts() first (exact, eight reads); only a piece that splits its ring floods,
+## from each walkable 4-neighbour inside the box of half-size `radius` round the piece with the piece blocked. A
+## flood that reaches the box edge (or a tile an earlier flood reached it from) is the outside; one that runs out is
+## a pocket the piece closes. Nothing reaches the edge = it was all walled in already (not "newly"). The anchors
+## inside a pocket are the ones closed off. Bounded; placement-time only.
 static func closes_off(w, tx: int, ty: int, fac: int, anchors: PackedInt32Array,
 		hos_tbl: PackedByteArray = PackedByteArray(), radius: int = ENCLOSE_RADIUS, blocked: Callable = Callable()) -> int:
-	var nb := 0
-	for oy in range(-1, 2):
-		for ox in range(-1, 2):
-			if ox == 0 and oy == 0:
-				continue
-			var bx := posmod(tx + ox, W)
-			var by := ty + oy
-			if by < 0 or by >= Defs.WORLD_H or (w != null and not w.passable(bx, by, fac, hos_tbl)) \
-					or (blocked.is_valid() and bool(blocked.call(bx, by))):
-				nb += 1
-	if nb < 2:
+	if anchors.is_empty() or not cuts(w, tx, ty, fac, hos_tbl, blocked):
+		return -1
+	var side := radius * 2 + 1
+	var mark := PackedByteArray()     # 0 unseen, 1 outside, 2 pocket, 3 shut, 4 this flood
+	mark.resize(side * side)
+	var centre := radius * side + radius
+	mark[centre] = 3
+	var any_out := false
+	var any_pocket := false
+	var q := PackedInt32Array()
+	for d in 4:
+		var s0: int = (radius + _DY[d]) * side + radius + _DX[d]
+		if mark[s0] != 0:
+			continue
+		if not _open(w, posmod(tx + _DX[d], W), ty + _DY[d], fac, hos_tbl, blocked):
+			mark[s0] = 3
+			continue
+		q.clear()
+		q.append(s0)
+		mark[s0] = 4
+		var head := 0
+		var out := false
+		while head < q.size() and not out:
+			var li := q[head]
+			head += 1
+			var lx := li % side
+			var ly := li / side
+			if lx == 0 or ly == 0 or lx == side - 1 or ly == side - 1:
+				out = true
+				break
+			for e in 4:
+				var ni: int = (ly + _DY[e]) * side + lx + _DX[e]
+				var m := mark[ni]
+				if m == 1:
+					out = true
+					break
+				if m != 0:
+					continue
+				if _open(w, posmod(tx + lx + _DX[e] - radius, W), ty + ly + _DY[e] - radius, fac, hos_tbl, blocked):
+					mark[ni] = 4
+					q.append(ni)
+				else:
+					mark[ni] = 3
+		var to := 1 if out else 2
+		for li in q:
+			mark[li] = to
+		if out:
+			any_out = true
+		else:
+			any_pocket = true
+	if not (any_out and any_pocket):
 		return -1
 	var nk := tkey(tx, ty)
 	var sorted := anchors.duplicate()
@@ -715,12 +826,11 @@ static func closes_off(w, tx: int, ty: int, fac: int, anchors: PackedInt32Array,
 	for a in sorted:
 		if a == nk:
 			continue
-		var ax: int = a % W
-		var ay: int = a / W
-		var dx: int = posmod(ax - tx + W / 2, W) - W / 2
-		if absi(dx) > radius or absi(ay - ty) > radius:
+		var dx: int = posmod(a % W - tx + W / 2, W) - W / 2
+		var dy: int = a / W - ty
+		if absi(dx) > radius or absi(dy) > radius:
 			continue
-		if enclosed(w, ax, ay, fac, hos_tbl, radius, blocked, nk) and not enclosed(w, ax, ay, fac, hos_tbl, radius, blocked):
+		if mark[(dy + radius) * side + dx + radius] == 2:
 			return a
 	return -1
 
