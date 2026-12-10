@@ -406,9 +406,11 @@ func _rebuild_wires_all(sim) -> void:
 	_anchor_wx = float((mine if mine != null else sim.colony).home.x * TPX)
 	var lists := {}
 	wire_count = 0
-	for pl in sim.players:
-		if pl.colony != null:
-			_wire_lists(pl.colony, lists)
+	var mine := cv.me if cv.me >= 0 and cv.me < sim.players.size() else 0
+	for pid in sim.players.size():
+		var pc = sim.players[pid].colony
+		if pc != null:
+			_wire_lists(pc, lists, pid != mine)
 	_apply_wire_lists(lists)
 
 func _wire_sig_all(sim) -> int:
@@ -416,14 +418,17 @@ func _wire_sig_all(sim) -> int:
 	for pl in sim.players:
 		if pl.colony != null:
 			sig = sig * 31 + (pl.colony.power.links.hash() ^ pl.colony.buildings.size())
-	return sig
+	return sig * 31 + cv.fog_gen   # PvP fog: a rival building out of fog (or a new me) re-lists the wires
 
-## One colony's spanning wires into `lists` (cell -> PackedVector2Array of segment ends).
-func _wire_lists(c, lists: Dictionary) -> void:
+## One colony's spanning wires into `lists` (cell -> PackedVector2Array of segment ends). `fog` (MP, a rival's
+## colony): a wire only between two buildings colony_view draws (both on land I have explored).
+func _wire_lists(c, lists: Dictionary, fog := false) -> void:
 	var by_id := {}
 	for b in c.buildings:
 		by_id[b.id] = b
 	for l in spanning_links(c.power.links, by_id):
+		if fog and not (cv._bld.has(l[0]) and cv._bld.has(l[1])):
+			continue
 		var a = by_id[l[0]]
 		var b = by_id[l[1]]
 		var fa := _foot(a)
