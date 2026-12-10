@@ -2731,71 +2731,120 @@ static func _hl_meadow(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, gr[1]); Terrain._wput(m, x + 1, y + 2, g[0]); Terrain._wput(m, x + 2, y + 1, g[0]))
 	return im
 
-## Heather moor: a carpet of heather cushions (5-7 px domes: dark underside, olive body, lit top-left),
-## most of them carrying purple bloom on their tops; the dusky peaty soil shows only in the gaps.
+## Heather moor: a carpet of low heather on dusky peaty soil, in irregular tufts 2-5 px across and 1-3 rows
+## tall (lit top-left, darker underside, a dark pixel or two under them) that bloom purple in loose drifts: on a
+## blooming tuft most top pixels are pink, and single bloom pixels lie between the tufts. Tufts and bloom sit on
+## mirror-safe blue noise (_hl_marks) and are blob-shaped, so the mirrored cells show no grid, rows or rings.
 static func _hl_moor(seed: int) -> Image:
 	var m0 := HIGH_MOOR
 	var hh := HIGH_HEATHER
 	var bl := HIGH_BLOOM
 	var im := Terrain._base(seed, [m0[1], hh[1], hh[1], hh[2]], [0.16, 0.42, 0.8], 8.0)
-	var cushion := func(m: Image, x: int, y: int, h: int) -> void:
-		var cw := 5 + h % 3
-		var kind := (h >> 3) % 10
-		var mid := cw / 2
-		for i in range(1, cw):
-			Terrain._wput(m, x + i, y + 3, hh[0])
-		for i in cw:
-			Terrain._wput(m, x + i, y + 2, hh[2] if i < mid else hh[1])
-			var c1: Color = hh[3] if i < mid else hh[2]
-			if kind < 4:
-				c1 = bl[2] if i < mid else bl[1]
-			elif kind < 7 and (i + h) % 3 == 0:
-				c1 = bl[2]
-			Terrain._wput(m, x + i, y + 1, c1)
-		for i in range(1, cw - 1):
-			var c0: Color = hh[4] if i < mid else hh[3]
-			if kind < 4:
-				c0 = bl[3] if i < mid else bl[2]
-			elif kind < 7 and (i + h) % 2 == 0:
-				c0 = bl[3] if i < mid else bl[2]
-			Terrain._wput(m, x + i, y, c0)
-	Terrain._scatter(im, seed + 3, 6, 0.92, cushion)
-	Terrain._scatter(im, seed + 4, 9, 0.5, cushion)
-	Terrain._scatter(im, seed + 8, 11, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, HIGH_GRASS[3]); Terrain._wput(m, x, y + 1, HIGH_GRASS[2])
-		Terrain._wput(m, x + 2, y + 1, HIGH_GRASS[3]); Terrain._wput(m, x + 2, y + 2, HIGH_GRASS[1]))
+	var drift := func(x: int, y: int) -> float:
+		return Px.noise(x, y, seed + 5, 16.0, 64) * 0.75 + Px.rand01(x, y, seed + 6) * 0.35
+	for p: Vector2i in _hl_marks(seed + 3, 5.0):
+		var h := Px.hash3(p.x, p.y, seed + 4)
+		var rx := 1.2 + float(h % 100) / 100.0 * 1.0
+		var ry := 1.0 + float((h >> 7) % 100) / 100.0 * 0.6
+		var bloom: bool = float(drift.call(p.x, p.y)) > 0.52
+		var inside := func(dx: int, dy: int) -> bool:
+			var q := (dx / rx) * (dx / rx) + (dy / ry) * (dy / ry)
+			return q + (Px.rand01(p.x + dx, p.y + dy, h) - 0.5) * 0.9 < 1.0
+		for dy in range(-2, 3):
+			for dx in range(-3, 4):
+				if not inside.call(dx, dy):
+					continue
+				var r := Px.rand01(p.x + dx, p.y + dy, seed + 7)
+				var c: Color = hh[2]
+				if not inside.call(dx, dy - 1):
+					c = hh[3] if dx <= 0 else hh[2]
+					if bloom and r < 0.7:
+						c = bl[4] if (dx < 0 and r < 0.08) else (bl[3] if dx <= 0 else bl[2])
+				elif not inside.call(dx, dy + 1):
+					c = bl[1] if (bloom and r < 0.3) else hh[1]
+					if not inside.call(dx, dy + 2) and r > 0.3:
+						Terrain._wput(im, p.x + dx, p.y + dy + 1, hh[0])
+				elif bloom and r < 0.3:
+					c = bl[2]
+				Terrain._wput(im, p.x + dx, p.y + dy, c)
+	# loose bloom between the tufts: single pink pixels, some with a dark pixel under them, in the drifts only
+	for p: Vector2i in _hl_marks(seed + 8, 3.0):
+		if float(drift.call(p.x, p.y)) < 0.56:
+			continue
+		var r := Px.rand01(p.x, p.y, seed + 9)
+		Terrain._wput(im, p.x, p.y, bl[3] if r < 0.45 else bl[2])
+		if r > 0.6:
+			Terrain._wput(im, p.x, p.y + 1, bl[1])
+	for p: Vector2i in _hl_marks(seed + 10, 12.0):
+		if Px.rand01(p.x, p.y, seed + 11) < 0.4:
+			continue
+		Terrain._wput(im, p.x, p.y, HIGH_GRASS[3]); Terrain._wput(im, p.x, p.y + 1, HIGH_GRASS[2])
+		Terrain._wput(im, p.x + 2, p.y + 1, HIGH_GRASS[3]); Terrain._wput(im, p.x + 2, p.y + 2, HIGH_GRASS[1])
 	return im
 
-## Peat bog: dark wet peat with soft sheen streaks (no open water), rounded sphagnum hummocks (green, some
-## rusty red) and rare small clusters of cotton grass on stems.
+## Marks for a mirrored highlands ground: _spread's even blue noise without the marks whose centre lies within
+## (r - 1) / 2 px of a cell edge, so a mark and its twin across a mirrored seam are r px apart too (no doubled
+## marks along the 64 px seams).
+static func _hl_marks(seed: int, r: float) -> Array:
+	var e := (r - 1.0) * 0.5
+	var out: Array = []
+	for p: Vector2i in _spread(seed, r):
+		if minf(p.x, 63 - p.x) >= e and minf(p.y, 63 - p.y) >= e:
+			out.append(p)
+	return out
+
+## Peat bog: dark wet peat with soft sheen glints of uneven length (some step a row, a few shadow pixels under
+## them; no open water), rounded sphagnum hummocks of mixed size (green, some rusty red) and rare small
+## clusters of cotton grass on stems, all on mirror-safe blue noise (_hl_marks): no grid and no stripes.
 static func _hl_peat(seed: int) -> Image:
 	var p := HIGH_PEAT
 	var g := HIGH_GRASS
 	var im := Terrain._base(seed, [p[0], p[1], p[1], p[2]], [0.2, 0.55, 0.86], 9.0)
-	Terrain._scatter(im, seed + 9, 12, 0.6, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 4 + h % 6
+	for q: Vector2i in _hl_marks(seed + 9, 11.0):
+		var h := Px.hash3(q.x, q.y, seed + 10)
+		var ln := 2 + h % 5
+		var x := q.x - ln / 2
+		var y := q.y
 		for i in ln:
-			Terrain._wput(m, x + i, y, p[3] if (i > 0 and i < ln - 1) else p[2])
-			Terrain._wput(m, x + i + 1, y + 1, p[0]))
-	Terrain._scatter(im, seed + 5, 7, 0.72, func(m: Image, x: int, y: int, h: int) -> void:
-		var red := h % 4 == 0
+			if i > 0 and ((h >> (5 + i)) & 7) == 0:
+				y += 1 if ((h >> 13) & 1) == 0 else -1
+			var mid := i > 0 and i < ln - 1 and ((h >> (16 + i)) % 3) != 0
+			Terrain._wput(im, x + i, y, p[3] if mid else p[2])
+			if ((h >> (8 + i)) % 3) == 0:
+				Terrain._wput(im, x + i + 1, y + 1, p[0])
+	for q: Vector2i in _hl_marks(seed + 5, 6.5):
+		var h := Px.hash3(q.x, q.y, seed + 6)
+		var size := h % 10
+		if minf(q.x, 63 - q.x) < 4 or minf(q.y, 63 - q.y) < 4:
+			size = mini(size, 7)
+		var red := ((h >> 5) % 4) == 0
 		var hi: Color = LICHEN[1] if red else g[3]
 		var bo: Color = LICHEN[0] if red else g[2]
 		var lo: Color = p[3] if red else g[1]
-		var cw := 4 + h % 2
+		var cw := 3 if size < 3 else (6 if size > 7 else 4 + ((h >> 8) % 2))
+		var rows := 2 if size < 3 else 3
+		var x := q.x - cw / 2
+		var y := q.y - rows / 2
+		var nick := (h >> 10) % 3
 		for i in range(1, cw - 1):
-			Terrain._wput(m, x + i, y, hi if i == 1 else bo)
+			if not (i == cw - 2 and nick == 0 and cw > 4):
+				Terrain._wput(im, x + i, y, hi if i == 1 else bo)
 		for i in cw:
-			Terrain._wput(m, x + i, y + 1, hi if i == 0 else (bo if i < cw - 1 else lo))
-		for i in cw:
-			Terrain._wput(m, x + i, y + 2, bo if i < 2 else lo)
-		for i in range(1, cw + 1):
-			Terrain._wput(m, x + i, y + 3, p[0]))
-	Terrain._scatter(im, seed + 13, 16, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+			Terrain._wput(im, x + i, y + 1, hi if i == 0 else (bo if i < cw - 1 else lo))
+		if rows == 3:
+			for i in range(0 if nick != 1 else 1, cw):
+				Terrain._wput(im, x + i, y + 2, bo if i < 2 else lo)
+		for i in range(1, cw + (1 if nick != 2 else 0)):
+			if ((h >> (14 + i)) % 4) != 0:
+				Terrain._wput(im, x + i, y + rows, p[0])
+	for q: Vector2i in _hl_marks(seed + 13, 18.0):
+		var h := Px.hash3(q.x, q.y, seed + 14)
+		if h % 5 < 2:
+			continue
 		for k in 2 + h % 2:
-			var hx := x + k * 2
-			var hy := y + (k + h) % 2
-			Terrain._wput(m, hx, hy, HIGH_SNOW[3]); Terrain._wput(m, hx, hy + 1, g[2]); Terrain._wput(m, hx, hy + 2, g[1]))
+			var hx := q.x - 2 + k * 2
+			var hy := q.y + (k + h) % 2
+			Terrain._wput(im, hx, hy, HIGH_SNOW[3]); Terrain._wput(im, hx, hy + 1, g[2]); Terrain._wput(im, hx, hy + 2, g[1])
 	return im
 
 ## Scree: loose angular granite stones of mixed sizes heaped on dark grit; each stone has a lit top facet and
@@ -2897,154 +2946,202 @@ static func _hl_tarn(seed: int) -> Image:
 		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3]))
 	return im
 
-## Cliff face under the snow ridge (the panel's "cliff" layer, never mirrored). The shader shows rows ~9-31
-## of a mountain tile and spills rows 0-12 into the tile below, so the face is a 64x32 strip tiled twice:
-## fy = rows below the lip. Granite buttresses 6-14 px wide with stepped, jagged sides rise to different
-## heights (rim-lit left edge, lit left face, dark right face, snow caps, slanting snow ledges); the gaps
-## between them are snow couloirs that run down from the lip and pinch out; talus and low crags at the foot.
+## Cliff face under the snow ridge (the panel's "cliff" layer, never mirrored), drawn as a sheet of four 16 px
+## pieces: the shader (cliff_cells = 4) picks one per 16 px world column by hash, so a long cliff never repeats in
+## step. Rows 8-31 are the face under the ink line, rows 32-51 the foot that spills into the tile below
+## (transparent outside the rock); rows 0-7 and 52-63 are unused. Each piece is built from smooth profiles that
+## reach the same joint values at both edges, so any two pieces meet: a snow drape of varying depth (lit left
+## flanks, drips, a bare notch or a deep lobe), granite with lit facets, slanting ledges (some snow-capped) and
+## fissures, a ragged base line, and below it talus fans of grit and stones, fallen blocks and a soft contact shadow.
 static func _hl_cliff(seed: int) -> Image:
 	var gr := HIGH_GRANITE
 	var sn := HIGH_SNOW
-	var s := Px.img(64, 32)
-	# back: a snow band along the lip (lit, then shaded lower), shadowed rock recesses below, grit at the foot
-	for y in 32:
-		var fy := posmod(y - 9, 32)
-		for x in 64:
-			var nb := Px.noise(x, 0, seed, 6.0, 64)
-			var r := Px.rand01(x, y, seed + 1)
-			var c: Color = gr[0] if r < 0.4 else gr[1]
-			var sb := 3.0 + nb * 6.0
-			if fy < sb:
-				c = sn[3] if fy < sb * 0.5 else sn[2]
-				if fy == 0 or (fy < 3 and r < 0.35):
-					c = sn[4]
-				elif fy > sb - 2.0 and r < 0.5:
-					c = sn[1]
-			elif fy > 21:
-				c = gr[0] if r < 0.45 else gr[1]
-			s.set_pixel(x, y, c)
-	# buttresses: tall granite pillars with stepped, jagged sides, tips at different heights, snow on
-	# their caps and on slanting ledges; the gaps between them are snow couloirs that run down and pinch out
-	var bs: Array = []
-	var cur_x := Px.hash3(0, 0, seed) % 64
-	var x_end := cur_x + 64
-	var k := 0
-	while cur_x < x_end:
-		var h := Px.hash3(k, 1, seed + 2)
-		var w := 6 + h % 9
-		var gap := 1 + (h >> 4) % 4
-		bs.append([cur_x, w, gap, h, k])
-		cur_x += w + gap
-		k += 1
-	# the couloirs first (behind the rock): snow from the lip down, lit on the left, pinching out
-	for b: Array in bs:
-		var gx0: int = b[0] + b[1]
-		var gap: int = b[2]
-		var cd := 10 + (int(b[3]) >> 23) % 11
-		for gx in range(gx0 - 1, gx0 + gap + 1):
-			for fy in range(0, cd + 1):
-				var mid := gx >= gx0 and gx < gx0 + gap
-				if not mid and fy > cd - 6:
-					continue
-				if fy > cd - 3 and gap > 2 and gx == gx0 + gap - 1:
-					continue
-				var c: Color = sn[3] if gx <= gx0 else sn[2]
-				if fy > cd - 3:
-					c = sn[1]
-				s.set_pixel(posmod(gx, 64), posmod(fy + 9, 32), c)
-	for b: Array in bs:
-		var bx: int = b[0]
-		var w: int = b[1]
-		var h: int = b[3]
-		var bk: int = b[4]
-		var tip := (h >> 7) % 9
-		var foot := 21 + (h >> 11) % 6
-		var lean := ((h >> 14) % 3 - 1) * 0.1
-		var rf := 0.3 + 0.3 * Px.rand01(bk, 2, seed + 3)
-		var ledge_a := tip + 4 + (h >> 17) % 6
-		var ledge_b := ledge_a + 6 + (h >> 20) % 6
-		var lo := 0
-		var ro := 0
-		for fy in range(tip, foot + 1):
-			var d := fy - tip
-			if fy % 3 == 0:
-				lo = Px.hash3(bk, fy, seed + 4) % 3 - 1
-				ro = Px.hash3(bk, fy, seed + 5) % 3 - 1
-			var cx := float(bx) + w * 0.5 + d * lean
-			var hw := w * 0.5 * minf(1.0, (d + 1.5) / 4.0)
-			var lx := roundi(cx - hw) + lo
-			var rx := roundi(cx + hw) + ro
-			if fy > foot - 3 and Px.rand01(bk, fy, seed + 6) < 0.5:
-				lx += 1
-			var ridge := lx + (rx - lx) * rf
-			var row := posmod(fy + 9, 32)
-			for xx in range(lx, rx + 1):
-				var c: Color
-				var lit := float(xx) < ridge
-				if lit:
-					c = gr[3]
-					if xx == lx and d < 14:
-						c = gr[4]
-					elif d > 10 and Px.rand01(xx, fy, seed + 7) < 0.25 + d * 0.015:
-						c = gr[2]
-				else:
-					c = gr[2] if float(xx) < ridge + 1.5 else gr[1]
-					if xx == rx:
-						c = gr[0]
-				# slanting ledges (one row lower every 3 px): snow on top, a dark crack under it
-				for la: int in [ledge_a, ledge_b]:
-					var ly := la + (xx - lx) / 3
-					if fy == ly - 1 and xx > lx and xx < rx - 1:
-						c = sn[3] if lit else sn[2]
-					elif fy == ly and xx > lx and xx < rx:
-						c = gr[0]
-				if d < 1:
-					c = sn[4] if lit else sn[3]
-				elif d < 2 and xx < rx:
-					c = sn[3] if lit else sn[2]
-				s.set_pixel(posmod(xx, 64), row, c)
-	# a few low crags in front of the foot, so the base line is not one straight edge
-	for i in 4:
-		var h := Px.hash3(i, 7, seed + 8)
-		var cx := h % 64
-		var cw := 3 + (h >> 6) % 4
-		var ctip := 15 + (h >> 9) % 4
-		for fy in range(ctip, 25):
-			var d := fy - ctip
-			var hw := mini(cw, d + 1)
-			for xx in range(cx - hw / 2, cx + hw - hw / 2 + 1):
-				var c: Color = gr[3] if xx < cx else gr[1]
-				if d == 0:
-					c = sn[3]
-				elif xx == cx - hw / 2:
-					c = gr[4]
-				elif xx == cx + hw - hw / 2:
-					c = gr[0]
-				s.set_pixel(posmod(xx, 64), posmod(fy + 9, 32), c)
-	# talus at the foot: small angular stones (lit top, dark right, grit shadow) and snow pockets
-	for i in 26:
-		var h := Px.hash3(i, 9, seed + 6)
-		var tx := h % 64
-		var fy := 22 + (h >> 6) % 9
-		var tw := 2 + (h >> 10) % 4
-		var th := 1 + (h >> 13) % 2
-		if (h >> 15) % 4 == 0:
-			for xx in tw + 2:
-				s.set_pixel(posmod(tx + xx, 64), posmod(fy + 9, 32), sn[3] if xx < tw else sn[2])
-			continue
-		for j in th + 1:
-			for xx in tw + 1:
-				var c: Color = gr[2]
-				if j == 0:
-					c = gr[4] if xx < tw - 1 else gr[3]
-				if xx == tw:
-					c = gr[1]
-				if j == th:
-					c = gr[0]
-				s.set_pixel(posmod(tx + xx, 64), posmod(fy + 9 + j, 32), c)
+	var shade: Color = gr[0]
 	var im := Px.img(64, 64)
-	im.blit_rect(s, Rect2i(0, 0, 64, 32), Vector2i(0, 0))
-	im.blit_rect(s, Rect2i(0, 0, 64, 32), Vector2i(0, 32))
+	var prof := func(x: int, bumps: Array) -> float:
+		var v := 0.0
+		for b: Array in bumps:
+			var t: float = (float(x) - float(b[0])) / float(b[1])
+			v += float(b[2]) * exp(-t * t)
+		return v * sqrt(sin(PI * float(x) / 16.0))
+	# drape/base/facet: profile bumps [x, width, height]; ledges: [row, shift bumps, strength bumps];
+	# fis: fissures [x, top row, length]; drips: columns; fans: [apex x, half width, height]; blocks: [x, w, h]
+	var pieces: Array = [
+		{"drape": [[7, 2.6, 6], [13, 1.4, -2]], "base": [[8, 3, 3.5]], "facet": [[4, 3, 1], [11, 2.5, -0.8]],
+			"ledges": [[16, [[5, 3, 2]], [[3, 2, 0.9]]], [24, [[11, 3, -1.5]], [[12, 2.5, 1.0]]]],
+			"fis": [[8, 20, 20], [12, 13, 6]], "drips": [6, 9], "fans": [[8, 6, 11]], "blocks": []},
+		{"drape": [[8.5, 2.2, -4], [3, 1.4, 2]], "base": [[5, 2.5, -2.5]], "facet": [[9, 3, 0.9]],
+			"ledges": [[16, [[9, 2.5, -2]], [[9, 3, 1]]], [24, [[4, 3, 1.5]], [[5, 2, 0.7]]]],
+			"fis": [[11, 12, 9], [3, 22, 6]], "drips": [], "fans": [[4, 3, 7], [12, 2, 5]], "blocks": []},
+		{"drape": [[4, 2, 2.5], [10.5, 2.5, -1.5]], "base": [[11, 2.5, 3]], "facet": [[6, 2.5, -0.9], [12, 2, 0.8]],
+			"ledges": [[16, [[12, 2, 1.5]], [[7, 3, 1]]], [24, [[6, 3.5, 2]], [[4, 2, 0.8]]]],
+			"fis": [[6, 14, 8], [10, 23, 20]], "drips": [4], "fans": [[10, 4, 9]], "blocks": []},
+		{"drape": [[10, 2.2, 4], [4, 1.8, -2]], "base": [[6, 3.5, -1.5]], "facet": [[3, 2, 0.8], [9, 3, -0.6]],
+			"ledges": [[16, [[3, 2.5, -1.5]], [[4, 2.5, 0.9]]], [24, [[10, 3, -2]], [[10, 3, 1]]]],
+			"fis": [[5, 18, 7], [12, 17, 6]], "drips": [10], "fans": [], "blocks": [[4, 4, 3], [10, 3, 2]]},
+	]
+	for k in pieces.size():
+		var pc: Dictionary = pieces[k]
+		var ox := k * 16
+		var hk := seed + 101 * (k + 1)
+		var dep: Array[int] = []
+		var base: Array[int] = []
+		for x in 16:
+			var inner := x > 0 and x < 15
+			var jd: int = [0, 0, 0, 1, -1][Px.hash3(x, k, hk) % 5] if inner else 0
+			var jb: int = [0, 0, 1, -1][Px.hash3(x, k, hk + 1) % 4] if inner else 0
+			dep.append(clampi(3 + roundi(float(prof.call(x, pc["drape"]))) + jd, 0, 10))
+			base.append(clampi(37 + roundi(float(prof.call(x, pc["base"]))) + jb, 33, 43))
+		# granite: noise facets (lit share set by the facet profile), then the two ledges
+		for x in 16:
+			var sx := ox + x
+			var lit := 0.45 + 0.3 * float(prof.call(x, pc["facet"]))
+			for y in 8:
+				im.set_pixel(sx, y, sn[3])
+			for y in range(8, base[x]):
+				var v := Px.noise(sx, y * 1.6, hk + 3, 2.5, 64) * 0.75 + Px.rand01(sx, y, hk + 4) * 0.25
+				var c: Color = gr[2] if v < lit else gr[1]
+				if v < lit * 0.25:
+					c = gr[3]
+				elif v > 0.92:
+					c = gr[0]
+				im.set_pixel(sx, y, c)
+			for ld: Array in pc["ledges"]:
+				var st := float(prof.call(x, ld[2]))
+				var ly: int = int(ld[0]) + roundi(float(prof.call(x, ld[1])))
+				if st < 0.12 or ly <= 8 + dep[x] or ly + 1 >= base[x]:
+					continue
+				var r := Px.rand01(sx, ly, hk + 5)
+				if st < 0.3:
+					if r < 0.5:
+						im.set_pixel(sx, ly, gr[1])
+					continue
+				var top: Color = gr[2]
+				if st > 0.65 and r < 0.45:
+					top = sn[3]
+				elif st > 0.45:
+					top = gr[3]
+				im.set_pixel(sx, ly, top)
+				im.set_pixel(sx, ly + 1, gr[0] if st > 0.45 else gr[1])
+		# fissures: dark cracks that wander a pixel every 3 rows, lit on the left lip
+		for f: Array in pc["fis"]:
+			var fx: int = f[0]
+			var fh := Px.hash3(k, fx, hk + 6)
+			var y0: int = f[1]
+			var ln: int = f[2]
+			for i in ln:
+				var y := y0 + i
+				if i > 0 and i % 3 == 0:
+					fx = clampi(fx + (1 if ((fh >> i) & 1) == 1 else -1), 2, 13)
+				if y >= base[fx]:
+					break
+				if y < 8 + dep[fx]:
+					continue
+				im.set_pixel(ox + fx, y, gr[1] if i == ln - 1 else gr[0])
+				if Px.rand01(fx, y, hk + 7) < 0.55:
+					im.set_pixel(ox + fx - 1, y, gr[3])
+		# snow drape from the lip: lit top row and left flanks, shaded bottom and right flanks, drips, cast shadow
+		for x in 16:
+			var sx := ox + x
+			var d: int = dep[x]
+			var dl: int = dep[x - 1] if x > 0 else 3
+			var dr: int = dep[x + 1] if x < 15 else 3
+			if d == 0:
+				im.set_pixel(sx, 8, gr[3])
+				continue
+			for i in d:
+				var c: Color = sn[2]
+				if i == 0 or (d > dl and i >= dl):
+					c = sn[3]
+				elif (d > dr and i >= dr) or i == d - 1:
+					c = sn[1]
+				im.set_pixel(sx, 8 + i, c)
+			var n := 0
+			if (pc["drips"] as Array).has(x):
+				n = 1 + Px.hash3(x, k, hk + 8) % 3
+			for i in n:
+				im.set_pixel(sx, 8 + d + i, sn[1] if i == n - 1 else sn[2])
+			var sy := 8 + d + n
+			if sy < base[x]:
+				im.set_pixel(sx, sy, gr[0])
+			if d + n >= 5 and sy + 1 < base[x]:
+				im.set_pixel(sx, sy + 1, gr[1])
+		# talus fans: grit thinning downwards and outwards from an apex at the wall foot, a few lit stones on top
+		for fan: Array in pc["fans"]:
+			var cx: int = fan[0]
+			var hw: float = fan[1]
+			var ht: int = fan[2]
+			var ap: int = base[cx] - 1
+			for t in ht + 1:
+				var y := ap + t
+				if y > 51:
+					break
+				var u := float(t) / float(ht)
+				var h := 0.7 + hw * pow(u, 0.65)
+				for x in range(maxi(1, cx - ceili(h)), mini(14, cx + ceili(h)) + 1):
+					var e := absf(float(x - cx)) / h
+					if y < base[x] - 1 or e > 1.0:
+						continue
+					if Px.rand01(ox + x, y, hk + 9) > 1.05 - 0.6 * u - 0.45 * e * e:
+						continue
+					var r2 := Px.rand01(ox + x, y, hk + 10)
+					var c: Color = gr[1]
+					if r2 < 0.12:
+						c = gr[0]
+					elif r2 < (0.62 if x < cx else 0.38):
+						c = gr[2]
+					im.set_pixel(ox + x, y, c)
+			for s in int(hw * ht * 0.22):
+				var sh := Px.hash3(s, cx, hk + 11)
+				var t := 1 + sh % ht
+				var y := ap + t
+				var hl := 0.7 + hw * pow(float(t) / float(ht), 0.65)
+				var x := clampi(cx + roundi((float((sh >> 8) % 1000) / 500.0 - 1.0) * hl * 0.8), 1, 13)
+				var w := 1 + (sh >> 20) % 2
+				if y > 50 or y < base[x] or y < base[x + w - 1]:
+					continue
+				for i in w:
+					im.set_pixel(ox + x + i, y, gr[4] if (i == 0 and ((sh >> 22) & 1) == 0) else gr[3])
+					im.set_pixel(ox + x + i, y + 1, gr[1])
+			if hw >= 5.0:
+				var py := ap + ht / 3
+				im.set_pixel(ox + cx - 2, py, sn[3])
+				im.set_pixel(ox + cx - 1, py, sn[2])
+		# fallen blocks against the wall foot: lit top and left face, dark right face and bottom, shadow under
+		for b: Array in pc["blocks"]:
+			var bx: int = b[0]
+			var bw: int = b[1]
+			var bh: int = b[2]
+			var by := base[bx] - 1
+			for j in bh:
+				for i in bw:
+					var c: Color = gr[1]
+					if j == 0:
+						c = gr[4] if i == 0 else gr[3]
+					elif i == 0:
+						c = gr[2]
+					elif i == bw - 1 or j == bh - 1:
+						c = gr[0]
+					im.set_pixel(ox + bx + i, by + j, c)
+			for i in range(1, bw + 1):
+				if im.get_pixel(ox + bx + i, by + bh).a == 0.0:
+					im.set_pixel(ox + bx + i, by + bh, Color(shade, 0.55))
+		# a few stray stones out on the foot
+		for s in 3:
+			var sh := Px.hash3(s, k, hk + 12)
+			var x := 1 + sh % 14
+			var y: int = base[x] + 2 + (sh >> 8) % 6
+			if y > 50 or im.get_pixel(ox + x, y).a > 0.0:
+				continue
+			im.set_pixel(ox + x, y, gr[3] if ((sh >> 12) & 1) == 0 else gr[2])
+			im.set_pixel(ox + x, y + 1, gr[0])
+		# soft contact shadow where the wall meets the ground (transparent pixels only)
+		for x in 16:
+			var sx := ox + x
+			if im.get_pixel(sx, base[x]).a == 0.0:
+				im.set_pixel(sx, base[x], Color(shade, 0.55))
+			if im.get_pixel(sx, base[x] + 1).a == 0.0 and Px.rand01(sx, base[x], hk + 13) < 0.6:
+				im.set_pixel(sx, base[x] + 1, Color(shade, 0.3))
 	return im
 
 # --- Highlands flora -------------------------------------------------------------------------------
@@ -3896,7 +3993,7 @@ static func _highlands_panel() -> Dictionary:
 		over.append([w + "wind%d" % ((h >> 4) % 4), 260 + h % 480, 300 + (h >> 9) % 540, 1.0])
 	return {"id": "highlands", "title": "Highlands", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": HIGH_TARN[3], "foam": HIGH_TARN[5], "mountain": "^", "cliff": "highlands_cliff",
-		"cliff_top": HIGH_SNOW[4], "nomirror": ["highlands_cliff", "cliff", "farmland", "highlands_snow"],
+		"cliff_top": HIGH_SNOW[4], "cliff_cells": 4, "nomirror": ["highlands_cliff", "cliff", "farmland", "highlands_snow"],
 		"map": Hub.rows(m), "objects": o, "over": over}
 
 ## Highlands colours (v0 = cold upland moor). Foliage: heather (olive stems + purple bloom), juniper
