@@ -34,6 +34,7 @@ var _tour_win := {}           # current tour step window: step, step_ms, worst f
 var _last_day := -1
 var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
 const LOAD_N := 8
+var _cover_walls: Array = []  # lane prewarm7: each covered frame's wall ms (stage 0, 1 = the swatch's frame, map ...)
 var _cover_ms := 0.0         # lane prewarm2: wall ms of the frames drawn while the prewarm cover was up (the real load)
 var _cover_n := 0
 var _cover_done := false
@@ -298,6 +299,8 @@ func _initialize() -> void:
 	_b = _var.get_slice("+", 0)
 	_perf = _var == "perf" or _var.contains("+perf")
 	_late = LATE if _var.contains("+late") else 0
+	if _var.contains("+nosw"):
+		OS.set_environment("COLONY_PREWARM_SWATCH", "0")   # lane prewarm7: the prewarm without its swatch (A/B)
 	_hide_at = "press2" if _var.contains("+p2") else "press1"
 	_skip1 = _b.begins_with("c67")
 	_churn = _var.contains("+churn")
@@ -599,9 +602,10 @@ func _record(f: Dictionary) -> void:
 		if main.get_node_or_null("Prewarm") != null:
 			_cover_ms += float(f.wall)
 			_cover_n += 1
+			_cover_walls.append("%.0f" % float(f.wall))
 		elif _cover_n > 0 or _pf > 2:
 			_cover_done = true
-			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees)" % [world, _cover_n, _cover_ms])
+			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees) walls=%s" % [world, _cover_n, _cover_ms, ",".join(_cover_walls)])
 	else:
 		_post += 1
 	_steady_add(f)
