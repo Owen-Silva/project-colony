@@ -373,6 +373,15 @@ func cit_road(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return 0 if g < 0 else int(road[g])
 
+## The best of cit_road over a land value cell's middle row and column (host_colony.gd cit_road_cross).
+func cit_road_cross(x0: int, y0: int, half: int) -> int:
+	var best := 0
+	for i in DefsCit.VALUE_CELL:
+		best = maxi(best, maxi(cit_road(x0 + i, y0 + half - 1), cit_road(x0 + half - 1, y0 + i)))
+		if best >= 2:
+			break
+	return best
+
 func cit_blocked(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return 0 if g < 0 else block[g]

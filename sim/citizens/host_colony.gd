@@ -1018,6 +1018,19 @@ func cit_terrain(x: int, y: int) -> int:
 func cit_road(x: int, y: int) -> int:
 	return 2 if c.roads.has(Defs.tkey(x, y)) else 0
 
+## The best of cit_road over a land value cell's middle row (y0 + half - 1) and middle column (x0 + half - 1), i over
+## 0 .. DC.VALUE_CELL - 1 (land.gd _refresh_cell; lane cit-perf-2: one call, not 16). Roads here are 2 or 0, so
+## the first road found answers.
+func cit_road_cross(x0: int, y0: int, half: int) -> int:
+	var roads: Dictionary = c.roads
+	var ry := y0 + half - 1
+	var cx := x0 + half - 1
+	for i in DC.VALUE_CELL:
+		if roads.has(ry * Defs.WORLD_W + posmod(x0 + i, Defs.WORLD_W)) \
+				or roads.has((y0 + i) * Defs.WORLD_W + posmod(cx, Defs.WORLD_W)):
+			return 2
+	return 0
+
 func cit_blocked(x: int, y: int) -> int:
 	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
 

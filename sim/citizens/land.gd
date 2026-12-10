@@ -142,15 +142,18 @@ func step(_tick: int) -> void:
 	var r: int = host.cit_radius()
 	if r != _r and r > 0:
 		_regrid(r)
-	# Trail decay slice.
+	# Trail decay slice: the next cnt cells from _decay_pos (wrapping), each worn cell one less.
+	# CPU (lane cit-perf-2): as one or two contiguous runs, and a run with no worn cell (one native slice + count)
+	# skips the per-cell loop. Same cells touched, same values, same _decay_pos as the old one-cell-at-a-time loop.
 	var n := _wear.size()
 	var cnt := mini(DefsCit.TRAIL_DECAY_PER_TICK, n)
-	for _i in cnt:
-		if _wear[_decay_pos] > 0:
-			_wear[_decay_pos] -= 1
-		_decay_pos += 1
-		if _decay_pos >= n:
-			_decay_pos = 0
+	if cnt > 0:
+		var end := _decay_pos + cnt
+		var e1 := mini(end, n)
+		_decay_run(_decay_pos, e1)
+		if end > n:
+			_decay_run(0, end - n)
+		_decay_pos = end - n if end >= n else end
 	# Value sweep slice.
 	if _phase == 0:
 		if _bpos == 0 and _bids.is_empty():
@@ -174,6 +177,16 @@ func step(_tick: int) -> void:
 			_phase = 0
 			_bpos = 0
 			_bids = PackedInt32Array()
+
+func _decay_run(a: int, b: int) -> void:
+	if b <= a:
+		return
+	var seg := _wear.slice(a, b)
+	if seg.count(0) == b - a:
+		return
+	for i in range(a, b):
+		if _wear[i] > 0:
+			_wear[i] -= 1
 
 ## Add one building's influence to the cells it reaches.
 func _influence(bid: int) -> void:
@@ -216,13 +229,7 @@ func _refresh_cell(c: int) -> void:
 	var d := maxi(absi(cxi * DefsCit.VALUE_CELL + half - _r), absi(cyi * DefsCit.VALUE_CELL + half - _r))
 	var v := VALUE_BASE + maxi(0, VALUE_CENTRE - d * VALUE_CENTRE / maxi(1, _r))
 	# A path or road crossing the cell: its middle row and middle column (every straight line crosses one).
-	var best := 0
-	for i in DefsCit.VALUE_CELL:
-		var a: int = host.cit_road(tx0 + i, ty0 + half - 1)
-		var b: int = host.cit_road(tx0 + half - 1, ty0 + i)
-		best = maxi(best, maxi(a, b))
-		if best >= 2:
-			break
+	var best: int = host.cit_road_cross(tx0, ty0, half)   # CPU (lane cit-perf-2): one host call, not 16
 	if best == 1:
 		v += VALUE_PATH
 	elif best >= 2:
