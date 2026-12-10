@@ -55,9 +55,10 @@ func _ready() -> void:
 
 func _on_title() -> bool:
 	var main := get_parent()
-	if main == null or not ("title" in main) or main.title == null:
+	var tm = main.get("title") if main != null else null    # main.title = the TitleMenu (a Window's own title is a String)
+	if not (tm is Node) or not ("visible" in tm):
 		return true
-	return main.title.visible
+	return tm.visible
 
 func _process(delta: float) -> void:
 	if int(_on_title()) != _title_mode:
