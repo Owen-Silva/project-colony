@@ -41,7 +41,7 @@ class _B extends RefCounted:
 	const G := 64          # grid side, u,v in [-32,31]
 	const PAD := 16
 	const NONE := -9999
-	enum { STONE = 1, MERLON, STAKE, PLANK, METAL, RUBBLE, POLE, FLOOR }
+	enum { STONE = 1, MERLON, STAKE, PLANK, METAL, RUBBLE, POLE, FLOOR, LOG, DOOR, PAVE }
 	var ch := 56
 	var oy := 40
 	var W := 64
@@ -51,6 +51,9 @@ class _B extends RefCounted:
 	var col := PackedColorArray()
 	var own := PackedInt32Array()
 	var stage := 0
+	var _mask := 0
+	var _kind := ""
+	var _notch := [0, 0]
 
 	func _init(cell_h: int, origin_y: int) -> void:
 		ch = cell_h; oy = origin_y; Hp = cell_h + 2 * PAD
@@ -106,33 +109,46 @@ class _B extends RefCounted:
 		return src[clampi(u, -32, 31) + 32 + (clampi(v, -32, 31) + 32) * G]
 
 	func stone(mask: int, hw: int, h: int, st: int, salt: int) -> void:
-		stage = st
+		stage = st; _mask = mask; _kind = "stone"
 		plan(mask, hw, h, STONE)
 		merlons(h, STONE)
 		if st == 1:
-			bites(hw, salt)
+			bites(mask, hw, h, salt * 16 + mask)
 
-	## Damage: 3 round bites into the crest within |u|,|v| <= 10, rubble south of the wall.
-	func bites(hw: int, salt: int) -> void:
-		for k in 3:
-			var cu := (Px.hash3(k, salt, 11) % 17) - 8
-			var cv := (Px.hash3(k, salt, 12) % 9) - 4
-			if hat(cu, cv) < 6:
-				cu = (Px.hash3(k, salt, 13) % 9) - 4; cv = 0
-			for v in range(cv - 5, cv + 6):
-				for u in range(cu - 5, cu + 6):
-					var d := absi(u - cu) + absi(v - cv)
-					if absi(u) > 10 or absi(v) > 10 or d > 6:
-						continue
-					var hh := hat(u, v)
-					if hh > 6:
-						setp(u, v, maxi(10, hh - (7 - d) * 2 + 1), STONE)
-		for k in 7:
-			var ru := (Px.hash3(k, salt, 21) % 21) - 10
-			var rv := hw + 1 + Px.hash3(k, salt, 22) % 3
-			if hat(ru, rv) < 0 and rv <= 13:
-				setp(ru, rv, 1 + Px.hash3(k, salt, 23) % 2, RUBBLE)
-				if hat(ru + 1, rv) < 0: setp(ru + 1, rv, 1, RUBBLE)
+	## True when the piece runs E-W (or is a lone pillar): its long south face is the one the viewer sees.
+	func _ew(mask: int) -> bool:
+		return (mask & 10) != 0 or (mask & 5) == 0
+
+	## Damage: two clean notches knocked out of the crest across the run (3/6/8 px deep; the merlons go with
+	## them), each with a rubble heap at the wall foot below it. The cracks under them are decals.
+	func bites(mask: int, hw: int, h: int, salt: int) -> void:
+		var ew := _ew(mask)
+		var prof := [3, 6, 8, 8, 8, 6, 3]
+		for k in 2:
+			var c: int = (-6 if k == 0 else 5) + Px.hash3(k, salt, 11) % 3 - 1
+			_notch[k] = c
+			for d in range(-3, 4):
+				var dep: int = prof[d + 3]
+				for w in range(-hw, hw):
+					var uu := c + d if ew else w
+					var vv := w if ew else c + d
+					var hh := hat(uu, vv)
+					if hh >= h - 2:
+						setp(uu, vv, mini(hh, h - dep), STONE)
+			_heap(c, hw, ew, k)
+
+	## A small rubble heap (3 rows, 3/2/1 high) against the wall foot: south of the face at v = hw for an E-W
+	## run, west (k 0) or east (k 1) of the side for an N-S run. Every point touches the wall or the heap.
+	func _heap(c: int, hw: int, ew: bool, k: int) -> void:
+		for r in 3:
+			for d in range(-3 + r, 4 - r):
+				var hh := 3 - r - absi(d) / 2
+				if hh < 1:
+					continue
+				var uu := c + d if ew else (-hw - 1 - r if k == 0 else hw + r)
+				var vv := hw + r if ew else c + d
+				if hat(uu, vv) < 0 and absi(vv) <= 15 and absi(uu) <= 15:
+					setp(uu, vv, hh, RUBBLE)
 
 	func palisade(mask: int, st: int) -> void:
 		stage = st
@@ -152,55 +168,79 @@ class _B extends RefCounted:
 					if Px.hash3(stake, 7, 31) % 3 == 0:
 						h = 7 + Px.hash3(stake, 7, 32) % 5
 				setp(u, v, h, STAKE)
+		_mask = mask
 		if st == 1:
-			for k in 4:
-				var ru := (Px.hash3(k, 3, 41) % 19) - 9
-				var rv := 5 + Px.hash3(k, 3, 42) % 4
-				if hat(ru, rv) < 0: setp(ru, rv, 1, RUBBLE)
+			# two broken stakes lying at the foot of the run: south of an E-W run, beside an N-S run.
+			var ew := _ew(mask)
+			for k in 2:
+				var c := (-8 if k == 0 else 3) + Px.hash3(k, 3, 41) % 3
+				for i in 6:
+					for t in 2:
+						var uu := c + i if ew else (-5 + t if k == 0 else 3 + t)
+						var vv := 3 + t if ew else c + i - 1
+						if hat(uu, vv) < 0 and absi(vv) <= 15:
+							setp(uu, vv, 2, LOG)
 
 	func gate(axis: int, open: bool) -> void:
+		_kind = "gate"
 		if axis == 0:
+			# E-W wall broken by an open gap between two pillars; the paved passage runs N-S through it, so the
+			# ground beyond shows through the gap. Closed = a plank door set in the gap; open = the two leaves
+			# swung back against the pillars.
 			plan(2 | 8, 6, 24, STONE)
-			box(-6, -6, 5, 5, 24, STONE)
+			box(-7, -6, 6, 5, -1, 0)
 			merlons(24, STONE)
 			box(-13, -7, -8, 6, 30, STONE)
 			box(7, -7, 12, 6, 30, STONE)
 			for s: int in [-13, 7]:
 				for u in range(s, s + 6, 2):
 					setp(u, -7, 33, MERLON); setp(u, 6, 33, MERLON)
-		else:
-			plan(1 | 4, 6, 24, STONE)
-			merlons(24, STONE)
-			box(-7, -13, 6, -8, 30, STONE)
-			box(-7, 7, 6, 12, 30, STONE)
-			for s: int in [-13, 7]:
-				for v in range(s, s + 6, 2):
-					setp(-7, v, 33, MERLON); setp(6, v, 33, MERLON)
-			box(-6, -7, 5, 6, -1, 0)
+			box(-7, -8, 6, 7, 0, PAVE)
 			if open:
-				box(-6, -7, -3, -7, 16, PLANK); box(2, 6, 5, 6, 16, PLANK)
+				box(-7, -7, -6, -2, 18, DOOR); box(5, -7, 6, -2, 18, DOOR)
 			else:
-				box(-2, -7, 1, 6, 18, PLANK)
+				box(-7, -1, 6, 0, 19, DOOR)
+		else:
+			# N-S wall: an E-W passage can never show inside the wall column (the wall south of it covers that
+			# ground), so the gate is a gatehouse block across the wall, wider than it, with the door on its visible
+			# south face, a paved forecourt and the road crossing the wall line below it.
+			plan(1, 6, 24, STONE)
+			merlons(24, STONE)
+			box(-6, -6, 5, 5, -1, 0)
+			box(-14, -3, 13, 2, 0, PAVE)
+			box(-9, -6, 8, -4, 0, PAVE)
+			box(-9, -13, 8, -7, 27, STONE)
+			merlons(27, STONE)
+			for v in range(-13, -9):
+				for u in range(-9, 9):
+					if hat(u, v) > v + 40:
+						setp(u, v, 27, STONE)   # merlons that would poke out of the top of the cell
 		_gate_axis = axis; _gate_open = open
 
 	var _gate_axis := -1
 	var _gate_open := false
 
+	## Tower: a sunken plank deck (44) inside a crenellated stone parapet (46, merlons 50). Damaged = the SE
+	## corner knocked off, a west merlon gone, cracks down the face and a rubble heap at the foot.
 	func tower(mask: int, st: int) -> void:
-		stage = st
+		stage = st; _kind = "tower"
 		plan(mask, 6, 24, STONE)
 		merlons(24, STONE)
-		box(-11, -11, 10, 10, 44, STONE)
+		box(-11, -11, 10, 10, 46, STONE)
 		box(-9, -9, 8, 8, 44, FLOOR)
-		merlons(44, STONE)
+		merlons(46, STONE)
 		if st == 1:
-			for k in 3:
-				var cu := (Px.hash3(k, 5, 51) % 18) - 9
-				for v in range(-11, 11):
-					for u in range(cu - 3, cu + 3):
-						var hh := hat(u, v)
-						if absi(u) <= 11 and hh >= 44 and (v >= 7 or v <= -9 or absi(u) >= 9):
-							setp(u, v, hh - 5 - (3 - absi(u - cu)) * 2, MERLON)
+			var drop := [36, 36, 39, 39, 42, 43]
+			for v in range(5, 11):
+				for u in range(5, 11):
+					var d := (10 - u) + (10 - v)
+					if d <= 5:
+						setp(u, v, drop[d], STONE)
+			for v in range(0, 4):
+				for u in range(-11, -9):
+					if hat(u, v) > 46:
+						setp(u, v, 46, STONE)
+			_heap(8, 11, true, 0)
 		setp(0, 0, 63 if st == 0 else 56, POLE)
 
 	# --- render ------------------------------------------------------------------------------------------
@@ -284,17 +324,40 @@ class _B extends RefCounted:
 
 	func shade(m: int, u: int, v: int, h: int, top: bool, H: int) -> Color:
 		var r := Px.hash3(posmod(u, 32), posmod(v, 32), h * 7 + m)
-		if m == STONE or m == MERLON or m == RUBBLE:
+		if m == FLOOR and top:
+			# deck boards run E-W, 3 rows each (lit row, mid row, dark seam) with butt joints staggered per board;
+			# the parapet (and the flag pole) throw a 2-px shadow onto the deck's north and west edges.
+			if hat(u, v - 1) > H or hat(u - 1, v) > H: return P.PLANK[0]
+			if hat(u, v - 2) > H or hat(u - 2, v) > H: return P.PLANK[1]
+			var bv := posmod(v, 3)
+			if bv == 2 or posmod(u + ((v - bv) / 3) * 5, 9) == 0: return P.PLANK[1]
+			return P.PLANK[3] if bv == 0 else P.PLANK[2]
+		if m == PAVE:
+			var row := posmod(v, 3)
+			var off := 2 if posmod((v - row) / 3, 2) == 1 else 0
+			if row == 2 or posmod(u + off, 4) == 3: return P.GRAVEL[1]
+			return P.GRAVEL[3] if row == 0 else P.GRAVEL[2]
+		if m == DOOR:
+			if top: return P.PLANK[1]
+			if h == 0: return P.PLANK[0]
+			if h == 4 or h == 13: return P.METAL[3] if posmod(u, 3) == 1 else P.METAL[1]
+			return P.PLANK[1] if posmod(u, 3) == 0 else P.PLANK[2]
+		if m == LOG:
+			if top: return P.WOOD[3] if hat(u, v - 1) != H or hat(u - 1, v) != H else P.WOOD[2]
+			return P.WOOD[0] if h == 0 else P.WOOD[1]
+		if m == RUBBLE:
+			if top:
+				if posmod(u + 2 * v, 4) == 0: return P.STONE[1]
+				return P.STONE[4] if hat(u, v - 1) < H or hat(u - 1, v) < H else P.STONE[3]
+			return P.STONE[0] if h == 0 else P.STONE[1]
+		if m == STONE or m == MERLON or m == FLOOR:
 			if top:
 				if hat(u, v - 1) < H or hat(u - 1, v) < H: return P.STONE[4]
 				if hat(u, v + 1) < H or hat(u + 1, v) < H: return P.STONE[2]
-				if m == RUBBLE: return P.STONE[3]
 				return P.STONE[4] if r % 13 == 0 else (P.STONE[2] if r % 17 == 0 else P.STONE[3])
 			if h == 0: return P.STONE[0]
-			if m == RUBBLE: return P.STONE[1]
 			var course := h / 4
 			if h % 4 == 3 or posmod(u + (course % 2) * 4, 8) == 0: return P.STONE[1]
-			if stage == 1 and r % 9 == 0 and h < H - 2: return P.INK_SOFT
 			if h == 1: return P.STONE[1]
 			return P.STONE[3] if (h % 4 == 2 and posmod(u + (course % 2) * 4, 8) == 1) else P.STONE[2]
 		if m == STAKE:
@@ -306,7 +369,7 @@ class _B extends RefCounted:
 			if h == 5 or h == 6 or h == 13: return P.ROPE[1] if h != 6 else P.ROPE[0]
 			if h == 0: return P.WOOD[0]
 			return [P.WOOD[0], P.WOOD[3], P.WOOD[2], P.WOOD[1]][idx]
-		if m == PLANK or m == FLOOR:
+		if m == PLANK:
 			if top: return P.PLANK[3] if posmod(u, 4) != 0 else P.PLANK[1]
 			return P.PLANK[1] if posmod(u, 3) == 0 else P.PLANK[2]
 		if m == POLE:
@@ -315,22 +378,16 @@ class _B extends RefCounted:
 
 	func decals() -> void:
 		if _gate_axis == 0:
-			for u in range(-6, 6):
-				for h in range(0, 31):
-					var arch := h < 17 or (h < 19 and absi(u * 2 + 1) < 9)
-					if arch:
-						var c: Color = P.INK_SOFT
-						if _gate_open:
-							if u <= -5 or u >= 4: c = P.PLANK[2] if u == -6 or u == 5 else P.PLANK[1]
-						else:
-							c = P.PLANK[2] if posmod(u, 3) != 0 else P.PLANK[1]
-							if h == 4 or h == 12: c = P.METAL[2]
-							if h == 0: c = P.PLANK[0]
-						dec(u, 5, h, c)
-			_banner(-2, 5, 26, 5)
+			_banner(-12, 6, 27, 6)
+			_banner(8, 6, 27, 6)
 		elif _gate_axis == 1:
-			_banner(-3, 12, 26, 7)
-		elif hat(0, 0) >= 44:
+			_door(-7, -4, 3, 15, _gate_open)
+			_banner(-8, -7, 25, 6)
+			_banner(4, -7, 25, 6)
+		elif _kind == "tower":
+			if stage == 1:
+				_crack(9, 10, 35, 19, 1)
+				_crack(-6, 10, 16, 3, 2)
 			for u in range(-3, 3):
 				for h in range(0, 12):
 					if h < 10 or absi(u * 2 + 1) < 5:
@@ -340,15 +397,62 @@ class _B extends RefCounted:
 			_banner(-9, 10, 38, 12)
 			_banner(5, 10, 38, 12)
 			_pennant()
-		if stage == 1:
-			for k in 2:
-				var cu := (Px.hash3(k, 9, 61) % 16) - 8
-				var vf := 5 if hat(cu, 5) >= 10 else (10 if hat(cu, 10) >= 40 else -99)
-				if vf == -99: continue
-				var u := cu
-				for h in range(2, 16):
-					dec(u, vf, h, P.INK_SOFT)
-					u += 1 if Px.hash3(k, h, 62) % 3 == 0 else 0
+		elif _kind == "stone" and stage == 1:
+			if _ew(_mask):
+				for k in 2:
+					_crack(_notch[k], 5, 15, 5, k + _mask)
+			else:
+				_crack_top(-1, _mask)
+
+	## Arched door on face row vf, columns u0..u1, arch crown at height htop, in a dark stone frame.
+	## Closed = vertical planks with two iron bands; open = a dark passage (lighter floor line) with the two leaves
+	## folded back against the jambs.
+	func _door(vf: int, u0: int, u1: int, htop: int, open: bool) -> void:
+		for u in range(u0, u1 + 1):
+			var e := mini(u - u0, u1 - u)
+			var top := htop - maxi(0, 2 - e)
+			for h in range(0, top + 1):
+				var c: Color
+				if e == 0 or h == top:
+					c = P.STONE[1]
+				elif open:
+					if e <= 2: c = P.PLANK[2] if e == 1 else P.PLANK[1]
+					else: c = P.INK_SOFT if h <= 1 else P.INK
+				else:
+					c = P.PLANK[1] if posmod(u - u0, 3) == 0 else P.PLANK[2]
+					if h == 3 or h == htop - 5: c = P.METAL[3] if posmod(u - u0, 3) == 2 else P.METAL[1]
+					if h == 0: c = P.PLANK[0]
+				dec(u, vf, h, c)
+
+	## Zig-zag crack on face row vf from (u0, h0) down to h1: ink with a lit stone edge on its right, stepping
+	## one column every 2-3 rows (alternating sides) so it reads as one clean break, not noise.
+	func _crack(u0: int, vf: int, h0: int, h1: int, salt: int) -> void:
+		var u := u0
+		var dir := 1
+		var run := 0
+		for h in range(h0, h1 - 1, -1):
+			dec(u, vf, h, P.INK)
+			dec(u + 1, vf, h, P.STONE[3])
+			run += 1
+			if run >= 2 + Px.hash3(h, salt, 71) % 2:
+				run = 0
+				u += dir
+				dir = -dir
+				dec(u, vf, h, P.INK)
+
+	## The same break running E-W across the top of an N-S run (the only face such a run shows).
+	func _crack_top(v0: int, salt: int) -> void:
+		var v := v0
+		var dir := 1
+		var run := 0
+		for u in range(-5, 5):
+			dec(u, v, hat(u, v), P.INK)
+			run += 1
+			if run >= 2 + Px.hash3(u, salt, 73) % 2:
+				run = 0
+				v += dir
+				dir = -dir
+				dec(u, v, hat(u, v), P.INK)
 
 	## Hanging KEY banner on the face of row vf: left column u0, top at height htop, length n.
 	func _banner(u0: int, vf: int, htop: int, n: int) -> void:
