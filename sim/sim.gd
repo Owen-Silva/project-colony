@@ -856,7 +856,7 @@ func _step_multi() -> void:
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	if tick % 30 == 0 and relations != null and relations.active():
-		_rel_pass()   # relations.gd H7 theft (two or more colonies only)
+		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -976,7 +976,7 @@ func step() -> void:
 	if not raids.parties.is_empty() and tick % Raids.PARTY_CHECK_TICKS == 0:
 		_raids_parties()   # raids.gd H6: raiders on the map (no party = this one check)
 	if tick % 30 == 0 and relations != null and relations.active():
-		_rel_pass()   # relations.gd H7 theft (two or more colonies only)
+		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -2505,10 +2505,21 @@ func _rel_defeated(att: int, vic: int) -> void:
 		event("You defeated a rival colony.", att)
 
 ## Relations hooks that run every 30 ticks while relations.active() (two or more colonies; never in single player),
-## in both step paths after the army's passes: H7 theft.
+## in both step paths after the army's passes: H7 theft, H12 elimination.
 func _rel_pass() -> void:
 	if army.live != 0 and relations.war(tick):
 		_rel_rob()
+	if difficulty == Defs.Difficulty.HARD and relations.pvp_on():
+		_rel_elim()
+
+## relations.gd H12 (Hard, PvP on, two or more colonies): a colony whose last building is gone by any path but a PvP
+## hit (fire: hazards.gd _remove_building on Hard; demolish) is eliminated, killer -1 (check_eliminated flips the
+## hash gate and queues the restart, H11). No HQ concept yet: hq_left is false. Checked every 30 ticks, pid order.
+func _rel_elim() -> void:
+	for p in players:
+		if p.colony != null and p.colony.buildings.is_empty():
+			if relations.check_eliminated(p.pid, false, 0, -1, tick):
+				event("Your colony was eliminated.", p.pid)
 
 ## relations.gd H7 theft (wire-b5, the wire-b3 design; Owen 2026-12-10: "a successful assault on a storage or depot
 ## lets the attacker carry off up to 10% of stored goods per assault, capped, never more"). A live player squad set
