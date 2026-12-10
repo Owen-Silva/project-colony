@@ -132,7 +132,9 @@ func test_wire_commands_roundtrip(t) -> void:
 	if sq >= 0:
 		_apply_now(s, [Commands.army_order(0, [sq], "patrol", c.home.x + 10, c.home.y + 5),
 			Commands.army_order(0, [sq], "patrol", c.home.x + 14, c.home.y + 5, true)])
-		t.check(s.army.orders.queue_len(sq) == 2, "patrol queue %d (want 2)" % s.army.orders.queue_len(sq))
+		# a fresh patrol point also queues the return point where the squad stands (orders_army.apply_order), so
+		# patrol A + queued patrol B = [A, start, B]
+		t.check(s.army.orders.queue_len(sq) == 3, "patrol queue %d (want 3: A, start, B)" % s.army.orders.queue_len(sq))
 		for i in 30:
 			s.step()
 		t.check(s.army.orders.queue_len(sq) >= 1, "patrol vanished after 30 ticks (queue %d)" % s.army.orders.queue_len(sq))
