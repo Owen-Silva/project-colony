@@ -327,9 +327,10 @@ func test_swim_no_auto_chase_into_water(t) -> void:
 	for fac in [0, AD.Faction.BANDIT]:
 		var foe: int = AD.Faction.BANDIT if fac == 0 else 0
 		var a = _lake_arena([[1, 3]], 40)
-		var m: int = Core._squad_of(a, fac, "militia" if fac == 0 else "bandit_thug", 1, BX - 3, BY, 1)
+		# three chasers on one foe: a lone man facing a stronger one wavers (no advance) or routs, which is not this test
+		var m: int = Core._squad_of(a, fac, "militia" if fac == 0 else "bandit_thug", 3, BX - 3, BY - 1, 1)
 		a.squads.stance[m] = AD.Stance.AGGRESSIVE
-		var u: int = a.squads.members[m][0]
+		var u: int = a.squads.members[m][1]
 		var b: int = Core._squad_of(a, foe, "bandit_thug" if fac == 0 else "militia", 1, BX + 5, BY, 1)
 		a.squads.stance[b] = AD.Stance.HOLD_FIRE     # a passive target that stays on the far bank
 		a.set_order(b, AD.Op.HOLD, -1, -1)
@@ -338,13 +339,15 @@ func test_swim_no_auto_chase_into_water(t) -> void:
 		var wet_ticks := 0
 		for i in 10 * Defs.TICK_RATE:
 			a.tick(null)
-			picked = picked or a.target[u] == v
-			if a.wet[u] != 0:
-				wet_ticks += 1
-			t.check(_tile_x(a, u) <= 0, "fac %d tick %d: stepped onto the water (tile %+d)" % [fac, i, _tile_x(a, u)])
+			for w in a.squads.members[m]:
+				picked = picked or a.target[w] == v
+				if a.wet[w] != 0:
+					wet_ticks += 1
+				t.check(_tile_x(a, w) <= 0, "fac %d tick %d: row %d stepped onto the water (tile %+d)" % [fac, i, w, _tile_x(a, w)])
 		t.check(picked, "fac %d: test setup: never picked the enemy across the river" % fac)
 		t.check(wet_ticks == 0, "fac %d: %d wet ticks on an auto chase" % [fac, wet_ticks])
-		t.check(a.target[u] != v or _tile_x(a, u) == 0, "fac %d: still chasing at tile %+d" % [fac, _tile_x(a, u)])
+		for w in a.squads.members[m]:
+			t.check(a.target[w] != v or _tile_x(a, w) == 0, "fac %d: row %d still chasing at tile %+d" % [fac, w, _tile_x(a, w)])
 		# Owen's ATTACK order on the same enemy crosses: it swims (no fighting while wet), then fights on the far bank
 		a.set_order(m, AD.Op.ATTACK, BX + 5, BY, v)
 		var swam := false
@@ -355,8 +358,9 @@ func test_swim_no_auto_chase_into_water(t) -> void:
 			if a.wet[u] == 0 and _tile_x(a, u) >= 4 and a.target[u] == v and a.state[u] == AD.St.FIGHT:
 				fought = true
 				break
-		t.check(swam, "fac %d: the ATTACK order never took it into the water" % fac)
-		t.check(fought, "fac %d: the ATTACK order never got it fighting on the far bank (tile %+d, wet %d)" % [fac, _tile_x(a, u), a.wet[u]])
+		t.check(swam, "fac %d: the ATTACK order never took it into the water (morale %d)" % [fac, a.morale[u]])
+		t.check(fought, "fac %d: the ATTACK order never got it fighting on the far bank (tile %+d, wet %d, state %d, morale %d)" \
+				% [fac, _tile_x(a, u), a.wet[u], a.state[u], a.morale[u]])
 
 # --- Determinism --------------------------------------------------------------------------------------------
 
