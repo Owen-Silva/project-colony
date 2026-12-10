@@ -524,29 +524,36 @@ func _row(p: Dictionary, host: bool, server := false) -> void:
 	if not host or banned:
 		return
 	var own := bool(p.get("host", false)) or bool(p.get("me", false)) or (server and pid == 0)   # colony 0: never kicked
+	# polish-1210c: the host's buttons sit in one right-aligned box, so a row's ping + status can be held in line with
+	# the other rows while its Move / Link buttons step aside for "Ban for good?" (_ban_asking keeps the box's width).
+	if own and not _linkable(p, server):
+		return
+	var acts := EUI.hbox(h, 4)
+	acts.name = "Actions"
+	acts.alignment = BoxContainer.ALIGNMENT_END
 	if own:
-		if _linkable(p, server):
-			_link_button(h, p)            # a server's admin links another PC to their own colony 0
+		_link_button(acts, p)             # a server's admin links another PC to their own colony 0
 		return
 	if on:
-		var k := EUI.button(h, "Kick")
+		var k := EUI.button(acts, "Kick")
 		k.name = "Kick"
 		k.tooltip_text = "Remove %s now. Their colony stays and they can rejoin." % name_of(p)
 		k.pressed.connect(kick_player.bind(pid))
 		buttons["kick_%d" % pid] = k
 	if session.has_method("new_claim"):
-		var mv := EUI.button(h, "Move to new PC")
-		mv.visible = _ban_ask != pid          # hidden while this row asks "Ban for good?" (keeps the house name in view)
+		var mv := EUI.button(acts, "Move to new PC")   # hidden while this row asks "Ban for good?" (_ban_asking)
 		mv.name = "Move"
 		mv.tooltip_text = "%s is on a new PC or lost their save? Make a one-time claim code that moves their colony there." % name_of(p)
 		mv.pressed.connect(move_player.bind(pid))
 		buttons["move_%d" % pid] = mv
-	_link_button(h, p)
-	var b := EUI.button(h, "Ban for good?" if _ban_ask == pid else "Ban")
+	_link_button(acts, p)
+	var b := EUI.button(acts, "Ban")
 	b.name = "Ban"
 	b.tooltip_text = "Remove %s and never let them back in. Their colony stays." % name_of(p)
 	b.pressed.connect(_ban_pressed.bind(pid))
 	buttons["ban_%d" % pid] = b
+	if _ban_ask == pid:
+		_ban_asking(pid, true)            # a rebuild mid-ask (roster / pings) keeps the ask and the row's width
 
 func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 	if not session.has_method("new_link"):
@@ -557,7 +564,6 @@ func _link_button(h: HBoxContainer, p: Dictionary) -> void:
 	lk.tooltip_text = "Make a one-time link code that adds another PC to %s. Both PCs can play it." % (
 		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
 	lk.pressed.connect(link_pc.bind(pid))
-	lk.visible = _ban_ask != pid
 	buttons["link_%d" % pid] = lk
 
 ## A small code-drawn colour square with the ink outline (dimmed when the player is offline).
@@ -604,10 +610,18 @@ func _ban_pressed(pid: int) -> void:
 	ban_player(pid)
 
 ## One row's ban ask on or off: the button reads "Ban for good?" and that row's Move / Link buttons step aside so the
-## wider button doesn't squeeze the house name out of the row.
+## wider button doesn't squeeze the house name out of the row. polish-1210c: the row's button box keeps the width it
+## had with every button shown (measured before they step aside), so its ping + Online stay in line with the other rows.
+## Runs on a press or a rebuild only, never per frame.
 func _ban_asking(pid: int, on: bool) -> void:
 	var b: Button = buttons.get("ban_%d" % pid)
 	if b != null:
+		var acts := b.get_parent() as Control
+		if acts != null and acts.name == "Actions":
+			if on and acts.custom_minimum_size.x <= 0.0:
+				acts.custom_minimum_size.x = acts.get_combined_minimum_size().x   # Move / Link still shown, "Ban"
+			elif not on:
+				acts.custom_minimum_size.x = 0.0
 		b.text = "Ban for good?" if on else "Ban"
 	for k in ["move_%d" % pid, "link_%d" % pid]:
 		var o: Button = buttons.get(k)
