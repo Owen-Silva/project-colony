@@ -521,4 +521,7 @@ const BUILDINGS_ARMY := {
 		"cap": 0, "build": 1200, "hp": 500, "beds": 12, "tech": "", "wood": false, "cat": "Military",
 		"desc": "Trains colonists into soldiers. Sleeps 12."},
 }
+## Army wave 1 (defences H9): the stock good a colonist carries for each restock job kind of sim/army/defences.gd
+## (job_want(k)[0]). One "ammo" crate = 1 iron = Defences.ROUNDS_PER_AMMO rounds (provisional: no ammo good yet).
+const ARMY_JOB_RES := {"ammo": Res.IRON, "iron": Res.IRON}
 const BUILD_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap"]

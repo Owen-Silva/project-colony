@@ -147,3 +147,112 @@ func test_army_colony_hooks_stock_take(t) -> void:
 	c.stock[R.STONE] = 5
 	t.check(c.stock_take(R.STONE, 0) == 0 and c.stock_take(R.STONE, -3) == 0 and c.stock[R.STONE] == 5, "want <= 0 takes nothing")
 	t.check(c.stock_take(-1, 5) == 0 and c.stock_take(Defs.RES_COUNT, 5) == 0, "bad resource: 0")
+
+# --- defences H9: colonist restock jobs ---------------------------------------------------------------------
+
+const Defences = preload("res://sim/army/defences.gd")
+
+## A real colony with a sprung trap of its own on a free tile near home, the Defences attached, citizens off.
+func _trap_colony() -> Array:
+	var s = _sim()
+	var c = s.colony
+	c.cit = null
+	var d = Defences.new()
+	var at := Vector2i(-1, -1)
+	for off: Vector2i in Colony._rings(12):
+		var x: int = posmod(c.home.x + off.x + 4, Defs.WORLD_W)
+		var y: int = c.home.y + off.y
+		if c.world.passable(x, y) and c.world.passable(x + 1, y) and c.world.passable(x - 1, y):
+			at = Vector2i(x, y)
+			break
+	d.add_trap(at.x, at.y, c.pid, c.tick)
+	d.r_armed[0] = 0                       # sprung: wants TRAP_REARM_IRON iron
+	c.defences = d
+	return [s, c, d, at]
+
+func _arm_agent(c):
+	for a in c.agents:
+		if a.task.get("k", "") == "arm":
+			return a
+	return null
+
+func test_army_colony_hooks_restock_rearms_a_trap(t) -> void:
+	var r := _trap_colony()
+	var s = r[0]
+	var c = r[1]
+	var d = r[2]
+	var at: Vector2i = r[3]
+	t.check(d.job_find(c.pid) == Defences.tkey(at.x, at.y), "the sprung trap is an open job")
+	c.stock[R.IRON] = 5
+	c.stock_reserved[R.IRON] = 0
+	var a = null
+	for i in 600:
+		s.step()
+		a = _arm_agent(c)
+		if a != null:
+			break
+	t.check(a != null, "an idle colonist takes the restock job")
+	if a == null:
+		return
+	t.check(int(a.task.j) == Defences.tkey(at.x, at.y) and int(a.task.r) == R.IRON, "job = that trap's key, carrying iron")
+	t.check(d.r_claim[0] == int(a.id), "the job is claimed by that colonist")
+	t.check(c.stock_reserved[R.IRON] == Defences.TRAP_REARM_IRON, "the iron is reserved in storage")
+	t.check(d.job_find(c.pid) == -1, "a claimed job is not offered twice")
+	for i in 6000:
+		s.step()
+		if d.trap_armed(at.x, at.y):
+			break
+	t.check(d.trap_armed(at.x, at.y), "the colonist carries the iron out and re-arms the trap")
+	t.check(c.stock[R.IRON] + (a.amt if a.carry == R.IRON else 0) == 5 - Defences.TRAP_REARM_IRON, "exactly the rearm iron was spent")
+	t.check(c.stock_reserved[R.IRON] == 0 and d.r_claim[0] == -1, "no reservation or claim left behind")
+
+func test_army_colony_hooks_restock_needs_stock(t) -> void:
+	var r := _trap_colony()
+	var s = r[0]
+	var c = r[1]
+	var d = r[2]
+	c.stock[R.IRON] = 0
+	c.stock_reserved[R.IRON] = 0
+	for i in 300:
+		s.step()
+	t.check(_arm_agent(c) == null and d.r_claim[0] == -1, "no iron in storage: nobody claims the job")
+	t.check(c.stock_reserved[R.IRON] == 0, "nothing reserved")
+
+func test_army_colony_hooks_restock_release_unclaims(t) -> void:
+	var r := _trap_colony()
+	var s = r[0]
+	var c = r[1]
+	var d = r[2]
+	c.stock[R.IRON] = 5
+	c.stock_reserved[R.IRON] = 0
+	var a = null
+	for i in 600:
+		s.step()
+		a = _arm_agent(c)
+		if a != null:
+			break
+	t.check(a != null, "a colonist took the job")
+	if a == null:
+		return
+	c._release(a)                          # death, recruit and a dropped job all come through _release
+	t.check(d.r_claim[0] == -1, "released: the claim is gone")
+	t.check(c.stock_reserved[R.IRON] == 0, "released before pickup: the reservation is undone")
+	t.check(c.stock[R.IRON] == 5, "nothing was taken")
+	t.check(d.job_find(c.pid) >= 0, "the job is open again")
+
+func test_army_colony_hooks_restock_unreachable_skips(t) -> void:
+	var r := _trap_colony()
+	var c = r[1]
+	var d = r[2]
+	var at: Vector2i = r[3]
+	c.stock[R.IRON] = 5
+	c.stock_reserved[R.IRON] = 0
+	var a: Dictionary = c.agents[0]
+	a.task = {}
+	a["ask"] = [Defences.tkey(at.x, at.y), c.tick + 100]
+	t.check(not c._think_arm(a), "a piece this colonist could not reach is skipped until the retry tick")
+	t.check(d.r_claim[0] == -1 and c.stock_reserved[R.IRON] == 0, "skipping claims and reserves nothing")
+	a["ask"] = [Defences.tkey(at.x, at.y), c.tick]
+	t.check(c._think_arm(a) and a.task.k == "arm", "after the retry tick it is offered again")
+	c._release(a)
+	t.check(d.r_claim[0] == -1 and c.stock_reserved[R.IRON] == 0, "release undoes it")
