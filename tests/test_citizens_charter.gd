@@ -44,6 +44,14 @@ static func _send(s, cmd: Dictionary) -> void:
 	s.enqueue(cmd)
 	s.step()
 
+## The event a command added ("" = none). s.events is a capped ring (view-only, not saved or hashed), so its size
+## stops growing in a long game: empty it first, then read the first event (commands apply first in a step).
+static func _send_why(s, cmd: Dictionary) -> String:
+	s.events.clear()
+	s.event_to.clear()
+	_send(s, cmd)
+	return String(s.events[0]) if not s.events.is_empty() else ""
+
 static func _last_event(s) -> String:
 	return String(s.events[s.events.size() - 1]) if not s.events.is_empty() else ""
 
@@ -261,13 +269,9 @@ static func _scenario(seed: int, pre: int, post: int, win: int) -> Dictionary:
 	for cmd in [{"type": "cit_law", "name": "rations", "value": "equal"}, {"type": "cit_law", "name": "levy", "value": 500},
 			{"type": "cit_law", "name": "shelter_grant", "value": 1},
 			{"type": "cit_bounty", "op": "post", "res": Defs.Res.LOGS, "units": 10, "reward": 5}]:
-		var n0: int = s.events.size()
-		_send(s, cmd)
-		refusals["%s %s" % [cmd.type, cmd.get("name", cmd.get("op", ""))]] = _last_event(s) if s.events.size() > n0 else ""
+		refusals["%s %s" % [cmd.type, cmd.get("name", cmd.get("op", ""))]] = _send_why(s, cmd)
 	r.refusals = refusals
-	var n1: int = s.events.size()
-	_send(s, CE.set_benefit(s.tick, 0))
-	r.econ_cmd = _last_event(s) if s.events.size() > n1 else ""
+	r.econ_cmd = _send_why(s, CE.set_benefit(s.tick, 0))
 	# Run on.
 	var t0: int = s.tick
 	var d1: int = _deaths(c)
