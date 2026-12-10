@@ -11,6 +11,8 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
 const COMMONS_KIND := {Defs.Res.FOOD: "forager", Defs.Res.LOGS: "woodcutter", Defs.Res.STONE: "quarry"}
@@ -127,7 +129,8 @@ static var adopt_old_saves := false
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
-## already chartered (the economy runs its people; the citizens' charter handover is plan phase 4, not built).
+## already chartered (an old save signed without citizens: the economy runs its people; the citizens' charter
+## handover, lane charter-handover, applies to towns that signed as citizens).
 static func on_load(p_sim, saved) -> void:
 	if typeof(saved) == TYPE_DICTIONARY:
 		if not saved.has("off"):
@@ -341,15 +344,74 @@ func step(tick: int) -> void:
 	if not prof_on:
 		cit.step(tick)
 		_staff_step(tick)
+		if cit.chartered:
+			_firm_sync()
 		return
 	var t0 := int(prof_clock.call())
 	cit.prof_clock = prof_clock
 	cit.step(tick)
 	var t1 := int(prof_clock.call())
 	_staff_step(tick)
+	if cit.chartered:
+		_firm_sync()
 	var t2 := int(prof_clock.call())
 	prof[0] += t2 - t0
 	cit.prof[8] += t2 - t1
+
+# --- Chartered town: the firms' people (lane charter-handover; CITIZENS_CONTRACT 4.4) -----------------------------
+
+## After the charter each family workplace is a firm in the economy (ECON_CONTRACT 3.1a). The town shows its people:
+## a firm's building keeps min(cap, ceil(firm workers / ECON_SCALE)) visible workers. Every tick (after the economy's
+## hour ran), a few compares per firm; a building over the count lets its highest-id workers go, one under it takes
+## idle grown-ups: the owning family's first, then anyone's, ascending id. Nothing here when the counts already match.
+func _firm_sync() -> void:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return
+	var scale := ECON_SCALE
+	for row in e.handover_firms():
+		var b = c.building(int(row[0]))
+		if b == null or not b.done:
+			continue
+		var w := 0
+		for k in DE.WORK_CLS:
+			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
+		var want: int = mini(int(Defs.bdef(b.kind).get("cap", 0)), (w + scale - 1) / scale)
+		var have := int(b.workers)
+		if have > want:
+			_firm_shed(int(b.id), have - want)
+		elif have < want:
+			_firm_take(int(b.id), int(row[2]), want - have)
+
+func _firm_shed(bid: int, n: int) -> void:
+	var i: int = c.agents.size() - 1
+	while i >= 0 and n > 0:
+		var a = c.agents[i]
+		i -= 1
+		if int(a.b) == bid:
+			cit_set_job(int(a.id), DC.Job.NONE, 0)
+			n -= 1
+
+func _firm_take(bid: int, owner: int, n: int) -> void:
+	if owner > 0 and cit.hh.is_alive(owner):
+		for aid in cit.hh.members[owner]:
+			if n <= 0:
+				return
+			var a = c.agent(int(aid))
+			if a != null and _firm_idle(a):
+				cit_set_job(int(aid), DC.Job.BUILDING, bid)
+				if int(a.b) == bid:
+					n -= 1
+	for a in c.agents:
+		if n <= 0:
+			return
+		if _firm_idle(a):
+			cit_set_job(int(a.id), DC.Job.BUILDING, bid)
+			if int(a.b) == bid:
+				n -= 1
+
+static func _firm_idle(a) -> bool:
+	return int(a.b) == 0 and not a.get("down", false) and int(a.get("gov", 0)) == 0 and Families.can_work(a)
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 

@@ -2374,10 +2374,7 @@ func _stage4() -> void:
 	var info_t: String = info.text if info != null else "<no CharterInfo>"
 	var can: bool = sign != null and sign.is_visible_in_tree() and not sign.disabled
 	qa.say("STATE", "Town Hall panel: sign usable %s info '%s' refusal '%s'" % [can, info_t, Charter.refusal(c)])
-	if Charter.citizens_world(c):
-		await _tres("charter", "PASS" if not can else "FAIL", "citizens world: no usable Sign button, the reason shown",
-			"sign usable %s, info '%s'" % [can, info_t], "MED")
-	elif not can:
+	if not can:
 		await _tres("charter", "FAIL", "a usable 'Sign the town charter' button on the done Town Hall", "sign usable %s, info '%s'" % [can, info_t], "HIGH")
 	else:
 		await qa.click(sign)

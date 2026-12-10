@@ -46,6 +46,8 @@ func _initialize() -> void:
 	var t0 := Time.get_ticks_msec()
 	var start: String = String(args.get("start", "survival"))
 	var town := start == "town"
+	var cit_town := start == "cit_town"     # lane charter-handover: citizens town, charter signed at --charter_at
+	var charter_at := int(args.get("charter_at", str(ticks / 2)))
 	var p = null
 	var s
 	var bots: Array = []
@@ -55,6 +57,8 @@ func _initialize() -> void:
 		s.new_game(sd)
 		Sandbox.setup_new(s, "town", true)
 		bots = [Bot.new(0), Bot.new(1)]
+	elif cit_town:
+		s = R.cit_town_start(sd)
 	else:
 		p = TB.Player.new(sd, Defs.Difficulty.CHILL)
 		s = p.s
@@ -77,7 +81,10 @@ func _initialize() -> void:
 	var hashes: Array = []
 	var part_rows: Array = []
 	for i in ticks:
-		if town:
+		if cit_town:
+			if s.tick == charter_at:
+				s.net_out.call({"type": "econ_charter", "tick": s.tick})
+		elif town:
 			for b in bots:
 				b.act(s, s.tick)
 		else:
@@ -106,9 +113,9 @@ func _initialize() -> void:
 		if s.tick % 64 == 0:
 			s.events.clear()
 			s.event_to.clear()   # (Sim.event: the parallel recipient list)
-			if town:
+			if town or cit_town:
 				Pathfind.fail_log.clear()
-		if not town:
+		if p != null:
 			p._note()
 		if s.tick % every == 0:
 			var h: int = s.state_hash()
@@ -133,9 +140,17 @@ func _initialize() -> void:
 			big["with_hits"] = int(big["with_hits"]) + (1 if int(d["hits"]) > 0 else 0)
 			big["hits"] = int(big["hits"]) + int(d["hits"])
 	end["big_pop_drops"] = big
+	if cit_town:
+		var e = s.colony.econ
+		end["charter_at"] = charter_at
+		end["chartered"] = e != null and e.chartered()
+		end["handover_firms"] = e.handover_firms().size() if e != null else 0
+		end["cit_chartered"] = s.colony.cit_host != null and s.colony.cit_host.cit.chartered
+		print("REC charter at=%d chartered=%s handover_firms=%d cit_chartered=%s" % [charter_at, str(end["chartered"]),
+			int(end["handover_firms"]), str(end["cit_chartered"])])
 	var doc := {"seed": sd, "start": start, "difficulty": Defs.Difficulty.CHILL, "ticks": ticks, "every": every,
 		"cmds": rec, "hashes": hashes, "parts": part_rows, "end": end, "drops": drops,
-		"made_by": "tools/lockstep_record.gd (%s)" % ("sandbox town, 2 lockstep bots" if town else "balance player, Chill"),
+		"made_by": "tools/lockstep_record.gd (%s)" % ("sandbox town, 2 lockstep bots" if town else ("citizens sandbox town, charter signed at tick %d" % charter_at if cit_town else "balance player, Chill")),
 		"engine": Engine.get_version_info().string,
 		"os": OS.get_name(), "arch": Engine.get_architecture_name()}
 	var text := JSON.stringify(doc)

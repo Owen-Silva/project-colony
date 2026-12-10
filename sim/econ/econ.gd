@@ -58,6 +58,8 @@ var world_seed := 0
 var difficulty := 1
 var charter_tick := 0
 var shocks: Array = []           # pending [kind, subject, mag_bp, days, cause], drained at slot 0
+var cit_hand := {}               # lane charter-handover: a citizens town's handover record (ECON_CONTRACT 3.1a; saved as
+                                 # "cit" only when a citizens world signed): claims_value, capital, goods, rows, tick
 
 # Transient (never saved or hashed).
 var sim = null                   # the Sim (or host stub) during tick/apply_command only
@@ -85,6 +87,7 @@ func _reset_all() -> void:
 	phase_next = 0
 	charter_tick = 0
 	shocks = []
+	cit_hand = {}
 	inv_fail = 0
 	inv_first = ""
 	_snap_dirty = true
@@ -133,29 +136,139 @@ func charter(inp: Dictionary, t: int) -> String:
 	ledger.charter_grant(DE.ACC_HH + DE.Cls.OWN, own_grant, DE.Cause.CHARTER)
 	for c in DE.WORK_CLS:
 		ledger.charter_grant(DE.ACC_HH + c, subsist * households.pop(c) * DE.CHARTER_HH_DAYS, DE.Cause.CHARTER)
+	if x.has("households"):
+		_handover(x, t)
 	news.log(DE.NewsKind.CHARTER, 0, DE.Cause.CHARTER, 0, households.pop_total(), gov_grant)
 	_snap_dirty = true
 	return ""
 
-## Adds "pub_jobs" [[bldg, sector, lab, skl, pro]] and "jobs_cls" [lab, skl, pro] to the charter input copy.
+## Adds "pub_jobs" [[bldg, sector, lab, skl, pro]] and "jobs_cls" [lab, skl, pro] to the charter input copy. A
+## citizens town (the input has "households", ECON_CONTRACT 3.1a): a family's finished workplace (a row with "own" > 0
+## and a sector) is not a public job; it goes to "firm_jobs" [[bldg, sector, lab, skl, pro, owner]] (rows with no
+## workers too: the firm is made either way), and "jobs_all" counts both (the labour force is sized on it). Homes and
+## other private rows with no sector are neither.
 func _derive_jobs(x: Dictionary) -> void:
 	var rows: Array = []
+	var frows: Array = []
 	var tot := F.zeros(DE.WORK_CLS)
+	var all := F.zeros(DE.WORK_CLS)
+	var cit: bool = x.has("households")
 	var bl: Array = x.get("buildings", [])
 	var order: Array = []
 	for b in bl:
-		if bool(b.get("done", true)) and int(b.get("workers", 0)) > 0:
+		var own := int(b.get("own", 0)) if cit else 0
+		if own > 0:
+			if bool(b.get("done", true)) and DE.sector(String(b.kind)) >= 0:
+				order.append(b)
+		elif bool(b.get("done", true)) and int(b.get("workers", 0)) > 0:
 			order.append(b)
 	order.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
 	for b in order:
 		var si := DE.sector(String(b.kind))
 		var mix: Array = DE.SECTORS[si].cls_bp if si >= 0 else DE.PUBLIC_DEFAULT_CLS_BP
 		var split := F.alloc_largest_remainder(int(b.workers), F.pack(mix))
-		rows.append([int(b.id), si, split[0], split[1], split[2]])
+		var own := int(b.get("own", 0)) if cit else 0
+		if own > 0:
+			frows.append([int(b.id), si, split[0], split[1], split[2], own])
+		else:
+			rows.append([int(b.id), si, split[0], split[1], split[2]])
+			for c in DE.WORK_CLS:
+				tot[c] += split[c]
 		for c in DE.WORK_CLS:
-			tot[c] += split[c]
+			all[c] += split[c]
 	x["pub_jobs"] = rows
 	x["jobs_cls"] = F.unpack(tot)
+	if cit:
+		x["firm_jobs"] = frows
+		x["jobs_all"] = F.unpack(all)
+
+# --- Citizens handover (ECON_CONTRACT 3.1a; lane charter-handover) --------------------------------------------------
+
+## A citizens town signs: each family workplace becomes a firm the owners hold (ACC_HH + OWN) with the people
+## already working there (no hiring round, nobody laid off), its working capital minted like every charter grant;
+## the goods the families held (their claims, which the citizens layer hands to the public stockpile) are minted
+## to the households at market prices, split by class head count. All explicit CHARTER mints, logged.
+func _handover(x: Dictionary, t: int) -> void:
+	var p: PackedInt64Array = market.prices
+	var W := DE.WORK_CLS
+	# 1 the families' goods, at market prices
+	var goods := F.zeros(Defs.RES_COUNT)
+	for hrow in x.get("households", []):
+		var cl: Array = hrow.get("claims", [])
+		for r in mini(cl.size(), Defs.RES_COUNT):
+			goods[r] += maxi(0, int(cl[r]))
+	var value := 0
+	for r in Defs.RES_COUNT:
+		var g := DE.good_of_res(r)
+		if g >= 0 and goods[r] > 0:
+			value += int(goods[r]) * int(p[g])
+	var wts := PackedInt64Array()
+	for c in DE.CLS_COUNT:
+		wts.append(households.pop(c))
+	var share := F.alloc_largest_remainder(value, wts)
+	for c in DE.CLS_COUNT:
+		ledger.charter_grant(DE.ACC_HH + c, share[c], DE.Cause.CHARTER)
+	# 2 the family workplaces become firms with their workers
+	var left := PackedInt64Array()
+	for c in W:
+		var gw: int = labor.workers_at(DE.ACC_GOV, c)
+		left.append(gw)
+	var hrows: Array = []
+	var capital := 0
+	for fr in x.get("firm_jobs", []):
+		var si := int(fr[1])
+		var w := 0
+		for c in W:
+			w += int(fr[2 + c])
+		var lvl := 1
+		while lvl < DE.LEVEL_MULT.size() and firms.jobs_at(si, lvl) < w:
+			lvl += 1
+		var fid: int = firms.create(String(DE.SECTORS[si].kind), -1, DE.ACC_HH + DE.Cls.OWN)
+		if fid < 0:
+			continue
+		var acct := DE.ACC_FIRM + fid
+		var cash: int = DE.sector_wage(si, labor.wage(0)) * maxi(w, int(DE.SECTORS[si].jobs)) * Government.PRIV_WORKING_DAYS
+		firms.activate(fid, lvl)
+		ledger.charter_grant(acct, cash, DE.Cause.CHARTER)
+		firms.note_capital(fid, cash)   # working capital is financing, not first-day profit (as privatize)
+		capital += cash
+		labor._ensure(acct)
+		for c in W:
+			var k: int = mini(int(fr[2 + c]), left[c])
+			left[c] -= k
+			var i := acct * DE.WORK_CLS + c
+			labor.em_work[i] = k
+			labor.em_want[i] = maxi(int(labor.em_want[i]), k)
+			if labor.em_wage[i] == 0:
+				labor.em_wage[i] = labor.wage(c)
+			var j: int = fid * DE.CLS_COUNT + c
+			firms.workers_c[j] = k
+			firms.want_c[j] = maxi(int(firms.want_c[j]), k)
+			if firms.wage_c[j] == 0:
+				firms.wage_c[j] = labor.wage(c)
+		hrows.append([int(fr[0]), fid, int(fr[5]), int(firms.serial_of(fid))])
+	for c in W:
+		labor.em_work[DE.ACC_GOV * DE.WORK_CLS + c] = left[c]
+	cit_hand = {"claims_value": value, "capital": capital, "goods": F.unpack(goods), "rows": hrows, "tick": t}
+
+## Lane charter-handover: the firm a citizens family workplace became at the charter, else -1 (gone, or never one).
+func firm_of_building(bid: int) -> int:
+	for row in cit_hand.get("rows", []):
+		if int(row[0]) == bid:
+			var fid := int(row[1])
+			if fid >= 0 and fid < firms.n and firms.status[fid] != DE.FS_FREE and int(firms.serial_of(fid)) == int(row[3]):
+				return fid
+			return -1
+	return -1
+
+## Lane charter-handover: the firms of citizens workplaces, [[bldg, fid, owner household]] (live ones only).
+func handover_firms() -> Array:
+	var out: Array = []
+	for row in cit_hand.get("rows", []):
+		var fid := firm_of_building(int(row[0]))
+		if fid >= 0:
+			out.append([int(row[0]), fid, int(row[2])])
+	return out
 
 # --- Tick and schedule (ECON_CONTRACT 4) -------------------------------------------------------------------------
 
@@ -528,6 +641,8 @@ func to_dict() -> Dictionary:
 		"ledger": ledger.to_dict()}
 	for i in MOD_KEYS.size():
 		d[MOD_KEYS[i]] = _mods[i].to_dict()
+	if not cit_hand.is_empty():
+		d["cit"] = cit_hand.duplicate(true)      # lane charter-handover: optional (absent = not a citizens charter)
 	return d
 
 func from_dict(d0: Dictionary) -> void:
@@ -545,6 +660,8 @@ func from_dict(d0: Dictionary) -> void:
 	difficulty = int(d.get("difficulty", 1))
 	charter_tick = int(d.get("charter_tick", 0))
 	shocks = d.get("shocks", []).duplicate(true)
+	var ch = d.get("cit", {})
+	cit_hand = ch.duplicate(true) if typeof(ch) == TYPE_DICTIONARY else {}
 	ledger.from_dict(d.get("ledger", {}))
 	for i in MOD_KEYS.size():
 		var md = d.get(MOD_KEYS[i], {})
