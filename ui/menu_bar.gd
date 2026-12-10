@@ -64,6 +64,12 @@ var more: PanelContainer                 # the More popup
 var more_buttons := {}                   # action -> Button
 var hint_box: PanelContainer
 var hint_label: Label
+## QA 12-10: the hint bubble sat on the HUD's layer (5), under GovPanel and the other full screens (8), so a
+## locked press with a screen open showed a sliver ("Hrmy"). It lives on its own layer above them (below pause, 10);
+## a CanvasLayer breaks theme inheritance, so its root borrows the HUD's theme each time the bubble shows.
+const HINT_LAYER := 9
+var _hint_layer: CanvasLayer
+var _hint_root: Control
 var _hint_t := 0.0
 var _hint_slot := -1
 var _open := -2                          # slot drawn as open (-1 none; -2 = not synced yet)
@@ -153,7 +159,16 @@ func setup(reg, parent: Control) -> void:
 	registry = reg
 	popup_parent = parent
 	parent.add_child(more)
-	parent.add_child(hint_box)
+	_hint_layer = CanvasLayer.new()
+	_hint_layer.name = "MenuHintLayer"
+	_hint_layer.layer = HINT_LAYER
+	_hint_root = Control.new()
+	_hint_root.name = "MenuHintRoot"
+	_hint_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hint_layer.add_child(_hint_root)
+	_hint_root.add_child(hint_box)
+	parent.add_child(_hint_layer)
 	if not reg.changed.is_connected(_on_registry_changed):
 		reg.changed.connect(_on_registry_changed)
 	_on_registry_changed()
@@ -359,6 +374,7 @@ func show_hint(i: int) -> void:
 		return
 	var e: Dictionary = registry.entry(i)
 	hint_label.text = "%s: %s" % [String(e.get("name", "")), String(registry.hint(i))]
+	_sync_hint_layer()
 	hint_box.reset_size()
 	_hint_slot = i
 	_hint_t = HINT_S
@@ -371,6 +387,7 @@ func flash_name(i: int) -> void:
 	if registry == null or i < 0 or i >= SLOTS:
 		return
 	hint_label.text = "%d  %s" % [i + 1, String(registry.entry(i).get("name", ""))]
+	_sync_hint_layer()
 	hint_box.reset_size()
 	_hint_slot = i
 	_hint_t = FLASH_S
@@ -379,6 +396,20 @@ func flash_name(i: int) -> void:
 	if hint_box.visible and _over_screen(hint_box.get_global_rect()):
 		_hint_t = 0.0                    # the opened menu is a full screen: it names itself; the flash would peek under it
 		hint_box.visible = false
+
+## The hint layer borrows the HUD root's theme (looked up only when a bubble shows) and hides with the HUD,
+## as it did when the bubble was a child of the HUD root.
+func _sync_hint_layer() -> void:
+	if _hint_root == null or popup_parent == null:
+		return
+	var n: Node = popup_parent
+	while n != null:
+		if n is Control and (n as Control).theme != null:
+			if _hint_root.theme != (n as Control).theme:
+				_hint_root.theme = (n as Control).theme
+			break
+		n = n.get_parent()
+	_hint_layer.visible = popup_parent.is_visible_in_tree()
 
 ## A full screen kept above the bar (fit_above: People, Tech, Trade) is open in this viewport and overlaps `r`.
 func _over_screen(r: Rect2) -> bool:
@@ -398,6 +429,8 @@ func _process(delta: float) -> void:
 		_hint_t -= delta
 		if _hint_t <= 0.0:
 			hint_box.visible = false
+		elif _hint_layer != null and _hint_layer.visible != popup_parent.is_visible_in_tree():
+			_hint_layer.visible = popup_parent.is_visible_in_tree()   # the HUD hid (or came back) under the bubble
 	_fade_name(delta)
 
 func _fade_name(delta: float) -> void:

@@ -65,7 +65,7 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 8 Army: always locked (hint "Unlocks at stage 5: Army"); there is no army screen yet
 - 9 More: Options, Save, Controls, Console (T), Overview (Tab)
 More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its "Colony overview" button opens the colony overview.
-In a sandbox world every slot opens (a slot whose screen does not exist yet says "This screen is being built").
+In a sandbox world every slot opens (a slot whose screen does not exist yet says "Coming in a later update").
 
 Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:
 - /time set day|night|<tick>
@@ -339,7 +339,7 @@ Research points come from the Research hut: each cycle takes 30 s and uses 2 pla
 
 ## Army (stage 5)
 
-- Not playable in this version. The Army menu (slot 8) is locked with "Unlocks at stage 5: Army", and nothing in normal play unlocks it; in a sandbox world it says "This screen is being built". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
+- Not playable in this version. The Army menu (slot 8) is locked with "Unlocks at stage 5: Army", and nothing in normal play unlocks it; in a sandbox world it says "Coming in a later update". There are no soldiers to recruit or command, and the console cannot spawn any. Combat in the current game is the hero against night stalkers and grazers.
 
 ## Common causes (why did this happen)
 
