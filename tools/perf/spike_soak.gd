@@ -32,6 +32,8 @@ var _top: Array = []          # the 8 worst frames (dicts)
 var _day_top: Array = []
 var _tour_win := {}           # current tour step window: step, step_ms, worst frame dict
 var _last_day := -1
+var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
+const LOAD_N := 8
 
 class Marker extends Node:
 	var cb: Callable
@@ -130,6 +132,13 @@ func _on_frame_start() -> void:
 	_frame_no += 1
 
 func _record(f: Dictionary) -> void:
+	if _load.size() < LOAD_N:
+		_load.append(float(f.wall))
+		if _load.size() == LOAD_N:
+			var sum := 0.0
+			for w in _load:
+				sum += float(w)
+			print("LOAD %s first%d_ms=%.1f frames=%s" % [world, LOAD_N, sum, JSON.stringify(_load)])
 	var d: int = int(f.day)
 	if d != _last_day:
 		if _last_day >= 0:
