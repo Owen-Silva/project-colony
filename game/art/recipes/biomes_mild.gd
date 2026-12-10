@@ -2439,6 +2439,29 @@ static func _au_deer(f: int, walk: bool) -> Image:
 	Chars._ink(c)
 	return c
 
+## One lynx leg from the body (`top`) down to its paw (`bot`), drawn bottom-up as [x offset, width] rows: a
+## forward-toed paw, a slim wrist or shank, and above it the forearm (fore) or the shin stepping forward to the
+## knee so the hock shows at the back (hind). Near legs: 2-3 px, lit left edge; far legs: 2 px, a tone
+## darker. The paw swings the full `dx`, the top half of it, so a swinging leg slants.
+static func _au_lynx_leg(L: Image, x: int, dx: int, top: int, bot: int, hind: bool, near: bool, l: Array) -> void:
+	var rows: Array
+	if near:
+		rows = [[0, 4], [0, 3], [0, 2], [0, 2], [1, 3]] if hind else [[0, 4], [0, 3], [0, 2], [0, 2], [0, 3]]
+	else:
+		rows = [[0, 3], [0, 2], [0, 2], [1, 2]] if hind else [[0, 3], [0, 2]]
+	var n := bot - top
+	for y in range(bot, top - 1, -1):
+		var k := bot - y
+		var r: Array = rows[mini(k, rows.size() - 1)]
+		var sx: int = x + r[0] + roundi(dx * (1.0 - 0.5 * float(k) / float(maxi(n, 1))))
+		for j in int(r[1]):
+			var col: Color
+			if near:
+				col = l[3] if (j == 0 and k > 0) or (k == 1 and j == 1) else l[2]
+			else:
+				col = l[1] if k == 0 or j > 0 else l[2]
+			L.set_pixel(sx + j, y, col)
+
 ## Lynx facing right (44x30 cell, origin (22, 27)): a compact cat, a round haunch and a deep chest on short
 ## thick legs with big paws, a black-tipped bob tail, a tawny-grey coat with dark spots, cream chest and
 ## beard ruff, black ear tufts. walk: 6 frames; idle: tail twitch, ear flick, blink.
@@ -2454,16 +2477,16 @@ static func _au_lynx(f: int, walk: bool) -> Image:
 	Px.rect(t, 6, 12 + by - tw, 2, 3, l[0])
 	var far := Px.img(44, 30)
 	var near := Px.img(44, 30)
-	# legs [far hind, far fore, near hind, near fore]: near ones 4 px in the lit coat, far ones 3 px in the
-	# shaded coat and set a pixel apart, so each pair reads as two legs (not one block) under a tucked belly
-	var lx := [17, 27, 12, 22]
+	# legs [far hind, far fore, near hind, near fore]: slim columns in two pairs (hind under the haunch, fore
+	# under the chest) with a clear gap inside each pair and a wide one between the pairs; the far pair is a
+	# tone darker and stands a pixel higher (further back)
+	var lx := [15, 27, 11, 23]
 	for i in 4:
 		var pa := i == 0 or i == 3
 		var dx: int = (AU_ADX[f] if pa else AU_BDX[f]) if walk else 0
 		var lift: int = (AU_ALIFT[f] if pa else AU_BLIFT[f]) if walk else 0
 		var fl := i < 2
-		_au_leg(far if fl else near, lx[i] + dx, 20 + by, 27 - lift, 3 if fl else 4,
-			[l[1], l[1], l[3]] if fl else [l[1], l[2], l[3]], fl, l[0] if fl else l[1])
+		_au_lynx_leg(far if fl else near, lx[i], dx, 21 + by, (26 if fl else 27) - lift, i % 2 == 0, not fl, l)
 	# body: round haunch, short tucked barrel, deep chest, a thick neck up to the head
 	var b := Px.img(44, 30)
 	Px.ellipse(b, 19.0, 17.0 + by, 6.5, 3.8, l[3])
