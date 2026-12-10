@@ -94,9 +94,10 @@ func test_tech_modern_has(t) -> void:
 	t.check(tech.has("rifling") == tech.unlocked("rifling"), "has == unlocked")
 
 func test_tech_modern_v020_state(t) -> void:
-	# A v0.2.0 save's tech dict (only old ids): loads, re-saves byte-identical, era 0, no modern kind open.
+	# A v0.2.0 save's tech dict (only old ids, written in NODES order as to_dict writes it): loads, re-saves
+	# byte-identical, era 0, no modern kind open.
 	var old := {"done": ["mining", "fire_safety", "smelting", "better_tools", "power", "machining", "deep_mining",
-		"blast_furnace"], "current": "long_wires", "points": [["long_wires", 12], ["work_orders", 7]],
+		"blast_furnace"], "current": "long_wires", "points": [["work_orders", 7], ["long_wires", 12]],
 		"queue": ["maintenance", "big_storage"]}
 	var s_old := JSON.stringify(old)
 	var tech = Tech.new()
