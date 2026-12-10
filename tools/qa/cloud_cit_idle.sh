@@ -33,6 +33,8 @@ for sv in $SIDES; do
 		rm -rf "$d"
 		git -C ../idle_full worktree add -q --detach "$d" "$sha" || { echo "CITIDLE no commit $sha" >&2; exit 1; }
 		mkdir -p "$d/tools" && cp "$TOOL" "$d/tools/cit_idle_measure.gd"
+		# v0.1.9's stage 3 brain has no works crew manager: drop the override there (player == default on that side)
+		grep -q "func _cit_crew" "$d/tests/test_stage3_pacing.gd" || sed -i '/^\tfunc _cit_crew/,/^\t\t\tsuper._cit_crew()/d' "$d/tools/cit_idle_measure.gd"
 		(cd "$d" && $G --headless --path . --import >"$OUT/import_$n.log" 2>&1)
 		DIR[$n]=$d
 	fi

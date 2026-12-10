@@ -24,6 +24,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Families = preload("res://sim/families.gd")
 const Automation = preload("res://sim/automation.gd")
+const Host = preload("res://sim/citizens/host_colony.gd")
 const S3 = preload("res://tests/test_stage3_pacing.gd")
 const TPM := 1800
 const STEP := 900
@@ -281,15 +282,16 @@ func _why(a: Dictionary, bk: String, biz: Dictionary, slots: int, hired: int, pu
 				r = Defs.Res.LOGS
 			if bk == "bounty":
 				r = int(c.cit.gov.bounty_res(int(a.get("jt", 0))))
+			var rn: String = str(Defs.RES_NAMES[r]).replace(" ", "_") if r >= 0 else "none"
 			if r >= 0 and int(c.room_for(r)) <= 0:
-				return ws + bk + "_storage_full"
-			return ws + bk + "_no_target_or_wait"
-		"biz":
-			return ws + "biz_wait"
+				return ws + bk + "_storage_full_" + rn
+			return ws + bk + "_" + rn + ("_tile" if _has_tile(a, r, hid0(a, bk)) else "_notile") + "_" + (k if k != "" else "none")
+		"biz", "crew_at":
+			var b = c.building(int(a.b))
+			var st: String = str(c.building_status(b)).replace(" ", "_") if b != null else "nob"
+			return ws + bk + "_wait_" + st.left(24)
 		"site":
 			return ws + "site_wait"
-		"crew_at":
-			return ws + "crew_at_wait"
 		"haul", "other":
 			return ws + bk
 	# job NONE
@@ -303,6 +305,28 @@ func _why(a: Dictionary, bk: String, biz: Dictionary, slots: int, hired: int, pu
 	if crew_open:
 		return ws + "crew_open_" + fam + ("_pub_open" if pub_open > 0 else "")
 	return ws + "no_pub_work_" + fam + ("_wander" if k == "wander" else "")
+
+func hid0(a: Dictionary, bk: String) -> int:
+	return 0 if bk == "crew_free" else int(a.get("hh", 0))
+
+## Read-only: would the host's commons search find a tile for this person now (their family's search spot and its
+## skip list, as host_colony._commons_task builds it; a copy without an id, so no cache is touched)?
+func _has_tile(a: Dictionary, r: int, hid: int) -> bool:
+	var h = c.cit_host
+	var kind: String = str(Host.COMMONS_KIND.get(r, ""))
+	if kind == "":
+		return false
+	var anchor: Vector2i = c.home
+	var hb = h.home_of(a) if hid > 0 else null
+	if hb != null:
+		anchor = Vector2i(int(hb.x), int(hb.y))
+	var sz: Vector2i = Defs.bdef(kind).size
+	var skip: Array = []
+	var sb0 = h._commons.get(hid * 8 + r)
+	if sb0 != null:
+		skip = (sb0.skip as Array).duplicate(true)
+	var sb := {"kind": kind, "x": anchor.x, "y": anchor.y, "w": sz.x, "h": sz.y, "skip": skip}
+	return int(c._find_gather(sb, Defs.bdef(kind).gather, Host.COMMONS_RADIUS)) >= 0
 
 static func _kv(d: Dictionary) -> String:
 	var ks := d.keys()
