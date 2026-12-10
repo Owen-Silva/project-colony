@@ -13,6 +13,11 @@ const Defs = preload("res://sim/defs.gd")
 const Art = preload("res://game/art/art.gd")
 const Ambient = preload("res://game/art/ambient.gd")
 const IndustryView = preload("res://game/industry_view.gd")
+const MeView = preload("res://game/me_view.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const P = preload("res://game/art/palette.gd")
+const OwnerArt = preload("res://game/art/owner_art.gd")
 const TPX := Defs.TILE_PX
 const SUB_PER_PX := Defs.SUB / Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
@@ -50,6 +55,35 @@ var _mill_hub = null             # Vector2i from buildings.gd MILL_HUB (art lane
 var _pen := PEN_DEFAULT
 var _seen := {}
 var _hero_left := false
+# MP-VIEW (lane mp-view-a): everything below is touched only when MeView.is_mp(sim) (two or more players). At N=1
+# none of it is allocated or read, and every hero read is the compat field it always was.
+var me := 0                      # MY pid (main._push_me sets it; never derived here; 0 in single player)
+var _others: Array = []          # pooled rigs of the other heroes {"n","sh","left","p","on","hp","down","swing"}; grows to players-1
+var _hv := PackedInt32Array()    # scratch: one hero's values (HV_* order), filled by _read_hero (no per-frame allocation)
+var _names = null                # HeroNames (on its own CanvasLayer): every present hero's name in its owner colour
+var _names_layer: CanvasLayer = null
+var _flags := {}                 # pid -> Sprite2D: the owner standard planted behind that colony's landing crate
+var _mp_shown := false           # any MP extra is up (so leaving MP parks them once, and N=1 never looks)
+var _name_n := 0                 # name plates this frame
+var _name_pos := PackedVector2Array()
+var _name_col := PackedColorArray()
+var _name_w := PackedFloat32Array()   # text width in font px (plain face), per pid
+var _name_src := PackedStringArray()  # the player name each cached label was made from, per pid
+var _name_txt := PackedStringArray()  # the cached label (MeView.label), per pid
+var _name_pid := PackedInt32Array()   # plate -> pid
+const HV_X := 0
+const HV_Y := 1
+const HV_PX := 2
+const HV_PY := 3
+const HV_DOWN := 4
+const HV_SWING := 5
+const HV_WORK := 6
+const HV_GATHER := 7
+const HV_COLD := 8
+const HV_HP := 9
+const HV_N := 10
+const NAME_LIFT := 46.0          # world px above a hero's foot where its name plate's baseline sits (over the hp bar at -40)
+const FLAG_AT := Vector2(3, 12)  # owner standard's foot from the crate tile's top-left: behind the crate's back-left corner
 
 func _init() -> void:
 	art = Art.get_set()
@@ -86,6 +120,8 @@ func reset() -> void:
 	_amb_anchor = Vector2.INF
 	if industry != null:
 		industry.reset()
+	if _mp_shown:
+		_hide_mp()
 
 func set_zoom(z: float) -> void:
 	zoom = z
@@ -159,15 +195,28 @@ func update_sprites(delta: float) -> void:
 	if sim == null or ysort == null:
 		return
 	var c = sim.colony
+	var mp := MeView.is_mp(sim)
 	_seen.clear()
-	for b in c.buildings:
-		_update_building(b)
+	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
+		for pl in sim.players:
+			if pl.colony != null:
+				for b in pl.colony.buildings:
+					_update_building(b)
+	else:
+		for b in c.buildings:
+			_update_building(b)
 	for id in _bld.keys():
 		if not _seen.has(id):
 			_free_building(id)
 	_seen.clear()
-	for a in c.agents:
-		_update_agent(a)
+	if mp:
+		for pl in sim.players:
+			if pl.colony != null:
+				for a in pl.colony.agents:
+					_update_agent(a)
+	else:
+		for a in c.agents:
+			_update_agent(a)
 	for id in _ags.keys():
 		if not _seen.has(id):
 			_free_entry(_ags, id)
@@ -180,6 +229,11 @@ func update_sprites(delta: float) -> void:
 	if industry != null:
 		industry.update(delta)
 	_update_hero()
+	if mp:
+		_update_others()
+		_update_flags()
+	elif _mp_shown:
+		_hide_mp()                               # back to a one-player world: park the MP extras (kept for reuse)
 	_update_ambient(delta)
 	_update_canopy_fade()
 
@@ -386,27 +440,215 @@ func _update_creature(cr: Dictionary) -> void:
 	else:
 		n.modulate = Color.WHITE
 
+## MY hero (hero_node = main.hero_sprite). main places it (hero_pos follows my hero). At N=1 / me == 0 every value
+## is the compat field it always was; a guest (me > 0) reads its own Hero (sim.players[me].hero).
 func _update_hero() -> void:
 	var n := hero_node
 	n.position = hero_pos.round()
 	_hero_shadow.position = n.position
-	var down: bool = sim.hero_down > 0
-	_hero_shadow.visible = not down
+	var h = _my_hero()
+	if h == null:
+		var down: bool = sim.hero_down > 0
+		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
+		_pose_hero(n, _hero_shadow, down, moving, sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0, sim.hero_cold > 0)
+	else:
+		_pose_hero(n, _hero_shadow, h.down > 0, h.x != h.prev_x or h.y != h.prev_y, h.swing > 0 or h.work > 0 and h.gather >= 0, h.cold > 0)
+	if absf(hero_face.x) > 0.01:
+		_hero_left = hero_face.x < 0
+	_face(n, _hero_left)
+
+## One hero's pose (mine and every other player's: the same art and animations).
+func _pose_hero(n: AnimatedSprite2D, sh: Sprite2D, down: bool, moving: bool, attacking: bool, cold: bool) -> void:
+	sh.visible = not down
 	if down:
 		_play(n, "idle")
 		n.rotation = PI * 0.5
 		n.modulate = Color(0.6, 0.6, 0.6)
 	else:
 		n.rotation = 0.0
-		var moving: bool = sim.hero_x != sim.prev_x or sim.hero_y != sim.prev_y
-		if sim.hero_swing > 0 or sim.hero_work > 0 and sim.hero_gather >= 0:
+		if attacking:
 			_play(n, "attack")
 		else:
 			_play(n, "walk" if moving else "idle")
-		n.modulate = Color(0.75, 0.88, 1.0) if sim.hero_cold > 0 else Color.WHITE
-	if absf(hero_face.x) > 0.01:
-		_hero_left = hero_face.x < 0
-	_face(n, _hero_left)
+		n.modulate = Color(0.75, 0.88, 1.0) if cold else Color.WHITE
+
+## My Hero when I am not pid 0 in a shared world; null = read the compat fields (single player, or I am pid 0: they
+## are player 0's live values between steps).
+func _my_hero():
+	return sim.players[me].hero if me > 0 and me < sim.players.size() else null
+
+# --- MP: the other heroes, every hero's name, every colony's owner standard (lane mp-view-a) ----------------------
+# Reached only from update_sprites / _draw when MeView.is_mp(sim); the pools grow once and are reused every frame.
+
+## Every present hero's name in its owner colour, on its own CanvasLayer (2: above the night grade, under the HUD,
+## follow_viewport: the same world coordinates as this overlay, like citizen_view's CitizenLabels).
+class HeroNames extends Node2D:
+	var cv
+	func _process(_d: float) -> void:
+		var on: bool = cv._name_n > 0 and cv.is_visible_in_tree()   # a CanvasLayer does not inherit world_root's visibility
+		if cv._names_layer.visible != on:
+			cv._names_layer.visible = on
+	func _draw() -> void:
+		cv._draw_names(self)
+
+## Size the scratch and name tables to the player count; make the name layer once.
+func _ensure_mp() -> void:
+	if _hv.size() != HV_N:
+		_hv.resize(HV_N)
+	var n: int = sim.players.size()
+	if _name_txt.size() < n:
+		_name_pos.resize(n)
+		_name_col.resize(n)
+		_name_w.resize(n)
+		_name_pid.resize(n)
+		_name_src.resize(n)
+		_name_txt.resize(n)
+	if _names == null:
+		_names_layer = CanvasLayer.new()
+		_names_layer.name = "HeroNames"
+		_names_layer.layer = 2
+		_names_layer.follow_viewport_enabled = true
+		add_child(_names_layer)
+		_names = HeroNames.new()
+		_names.cv = self
+		_names_layer.add_child(_names)
+
+## One hero's values into _hv (HV_* order). pid 0 reads the compat fields (player 0's live values, as MeView does);
+## any other pid reads its Hero once.
+func _read_hero(pid: int) -> void:
+	if pid == 0:
+		_hv[HV_X] = sim.hero_x
+		_hv[HV_Y] = sim.hero_y
+		_hv[HV_PX] = sim.prev_x
+		_hv[HV_PY] = sim.prev_y
+		_hv[HV_DOWN] = sim.hero_down
+		_hv[HV_SWING] = sim.hero_swing
+		_hv[HV_WORK] = sim.hero_work
+		_hv[HV_GATHER] = sim.hero_gather
+		_hv[HV_COLD] = sim.hero_cold
+		_hv[HV_HP] = sim.hero_hp
+		return
+	var h = sim.players[pid].hero
+	_hv[HV_X] = h.x
+	_hv[HV_Y] = h.y
+	_hv[HV_PX] = h.prev_x
+	_hv[HV_PY] = h.prev_y
+	_hv[HV_DOWN] = h.down
+	_hv[HV_SWING] = h.swing
+	_hv[HV_WORK] = h.work
+	_hv[HV_GATHER] = h.gather
+	_hv[HV_COLD] = h.cold
+	_hv[HV_HP] = h.hp
+
+## The other present heroes (same art and poses as mine), interpolated prev -> x/y by the frame alpha and wrapped
+## next to the camera; offline heroes are parked. Also queues every present hero's name plate (mine first).
+func _update_others() -> void:
+	_ensure_mp()
+	_mp_shown = true
+	var n: int = sim.players.size()
+	while _others.size() < n - 1:
+		var nr := {"n": _anim("hero", "idle"), "sh": art.make_sprite("shadow/m"), "left": false, "p": Vector2.ZERO,
+			"on": false, "hp": 0, "down": 0, "swing": 0}
+		ysort.add_child(nr.n)
+		shadows.add_child(nr.sh)
+		_others.append(nr)
+	_name_n = 0
+	if hero_node.visible and me >= 0 and me < n:
+		_plate(me, hero_node.position)
+	var k := 0
+	for pid in n:
+		if pid == me or k >= _others.size() or not MeView.present(sim, pid):
+			continue
+		var r: Dictionary = _others[k]
+		k += 1
+		_read_hero(pid)
+		var dx: int = Defs.wrap_delta_sub(_hv[HV_X], _hv[HV_PX])
+		var fx: float = _hv[HV_PX] + dx * alpha
+		var fy: float = lerpf(_hv[HV_PY], _hv[HV_Y], alpha)
+		var p := Vector2(near_x(fx / SUB_PER_PX) - origin.x, fy / SUB_PER_PX - origin.y).round()
+		var nd: AnimatedSprite2D = r.n
+		var sh: Sprite2D = r.sh
+		nd.position = p
+		sh.position = p
+		nd.visible = true
+		if dx != 0:
+			r.left = dx < 0
+		_pose_hero(nd, sh, _hv[HV_DOWN] > 0, dx != 0 or _hv[HV_Y] != _hv[HV_PY],
+			_hv[HV_SWING] > 0 or _hv[HV_WORK] > 0 and _hv[HV_GATHER] >= 0, _hv[HV_COLD] > 0)
+		_face(nd, r.left)
+		r.p = p
+		r.on = true
+		r.hp = _hv[HV_HP]
+		r.down = _hv[HV_DOWN]
+		r.swing = _hv[HV_SWING]
+		_plate(pid, p)
+	while k < _others.size():
+		_park(_others[k])
+		k += 1
+	_names.queue_redraw()
+
+func _park(r: Dictionary) -> void:
+	r.on = false
+	r.n.visible = false
+	r.sh.visible = false
+
+## Queue a name plate over a hero's foot. The label (MeView.label) and its width are rebuilt only when the name changes.
+func _plate(pid: int, foot: Vector2) -> void:
+	var nm: String = sim.players[pid].name
+	if _name_txt[pid] == "" or _name_src[pid] != nm:
+		_name_src[pid] = nm
+		_name_txt[pid] = MeView.label(sim, pid)
+		_name_w[pid] = float(PixelFont.text_width(_name_txt[pid]))
+	_name_pos[_name_n] = (foot + Vector2(0, -NAME_LIFT)).round()
+	_name_col[_name_n] = MeView.color(sim, pid)
+	_name_pid[_name_n] = pid
+	_name_n += 1
+
+## HeroNames._draw: the queued plates, outlined pixel font at a fixed screen size (like the citizen tags).
+func _draw_names(ci: CanvasItem) -> void:
+	if _name_n == 0:
+		return
+	var s := GameTheme.ui_scale
+	var inv := 1.0 / maxf(zoom, 0.01)
+	var fs := PixelFont.size_for(s)
+	var font := PixelFont.get_font_outlined()
+	for i in _name_n:
+		var pid := _name_pid[i]
+		ci.draw_set_transform(_name_pos[i], 0.0, Vector2(inv, inv))
+		ci.draw_string(font, Vector2(-_name_w[pid] * s * 0.5, 0.0), _name_txt[pid], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _name_col[i])
+	ci.draw_set_transform(Vector2.ZERO)
+
+## Each colony's owner standard (OwnerArt: a flag in the owner's colour) planted behind its landing crate.
+func _update_flags() -> void:
+	for pid in sim.players.size():
+		var c = sim.players[pid].colony
+		var f = _flags.get(pid)
+		if c == null:
+			if f != null:
+				f.visible = false
+			continue
+		if f == null:
+			f = Sprite2D.new()
+			f.centered = false
+			f.offset = -Vector2(OwnerArt.BANNER_ORIGIN)
+			ysort.add_child(f)
+			_flags[pid] = f
+		var tex := OwnerArt.banner(MeView.color(sim, pid))
+		if f.texture != tex:
+			f.texture = tex
+		f.position = _tile_pos(c.home.x, c.home.y) + FLAG_AT
+		f.visible = true
+
+## Leaving MP (or a reset): park every extra; the pools stay for the next shared world.
+func _hide_mp() -> void:
+	_mp_shown = false
+	for r in _others:
+		_park(r)
+	for pid in _flags:
+		_flags[pid].visible = false
+	_name_n = 0
+	if _names_layer != null:
+		_names_layer.visible = false
 
 ## Embers at campfires, butterflies by day near the hero, leaves from trees in view (refreshed 2x/s).
 func _update_ambient(delta: float) -> void:
@@ -426,14 +668,22 @@ func _update_ambient(delta: float) -> void:
 	_amb_t = 0.5
 	ambient.clear_sources()
 	var view := Rect2(cam_local - Vector2(700, 400), Vector2(1400, 800))
-	for b in sim.colony.buildings:
+	if MeView.is_mp(sim):   # MP: every colony's campfires (the view still centres on MY hero: hero_pos)
+		for pl in sim.players:
+			if pl.colony != null:
+				_add_embers(pl.colony, view)
+	else:
+		_add_embers(sim.colony, view)
+	if objects != null:
+		for p in objects.canopies_in(view, 8):
+			ambient.add_leaf_source(p - ambient.position, 14.0)
+
+func _add_embers(c, view: Rect2) -> void:
+	for b in c.buildings:
 		if b.done and b.kind == "campfire":
 			var f := _building_foot(b)
 			if view.has_point(f):
 				ambient.add_embers(f + Vector2(0, -14) - ambient.position)
-	if objects != null:
-		for p in objects.canopies_in(view, 8):
-			ambient.add_leaf_source(p - ambient.position, 14.0)
 
 func _lerp_pos(a: Dictionary) -> Vector2:
 	var fx: float = a.px + Defs.wrap_delta_sub(a.x, a.px) * alpha
@@ -445,26 +695,23 @@ func _lerp_pos(a: Dictionary) -> Vector2:
 func _draw() -> void:
 	if sim == null:
 		return
-	var c = sim.colony
-	for b in c.buildings:
-		_draw_building_marks(b)
-	for a in c.agents:
-		if a.inside:
-			continue
-		var p := _lerp_pos(a).round()
-		if a.down:
-			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
-		elif a.hp < Defs.COLONIST_HP:
-			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+	if MeView.is_mp(sim):   # MP: every colony's build bars, stocks and colonist health
+		for pl in sim.players:
+			if pl.colony != null:
+				_draw_colony_marks(pl.colony)
+	else:
+		_draw_colony_marks(sim.colony)
 	for cr in sim.creatures.list:
 		var full: int = Defs.GRAZER_HP if cr.k == Defs.Creature.GRAZER else Defs.STALKER_HP
 		if cr.hp < full:
 			_bar(_lerp_pos(cr).round() + Vector2(0, -34), float(cr.hp) / full, Color(0.95, 0.35, 0.3))
 	_draw_hero_extras()
-	if sim.hero_gather >= 0:
-		var t := Defs.key_tile(sim.hero_gather)
+	var h = _my_hero()   # my gather bar (null = the compat fields, as always)
+	var gather: int = sim.hero_gather if h == null else h.gather
+	if gather >= 0:
+		var t := Defs.key_tile(gather)
 		var tp := _tile_pos(t.x, t.y)
-		var f := float(sim.hero_work) / Defs.HERO_WORK_TICKS
+		var f := float(sim.hero_work if h == null else h.work) / Defs.HERO_WORK_TICKS
 		draw_rect(Rect2(tp + Vector2(2, -8), Vector2(28, 6)), Color(0.11, 0.09, 0.16, 0.8))
 		draw_rect(Rect2(tp + Vector2(4, -6), Vector2(24.0 * f, 2)), Color(1.0, 0.85, 0.3))
 	if ghost_kind != "":
@@ -481,21 +728,44 @@ func _draw() -> void:
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4, 0.22) if ghost_ok else Color(1.0, 0.25, 0.2, 0.35))
 		draw_rect(Rect2(gp, size), Color(0.3, 1.0, 0.4) if ghost_ok else Color(1.0, 0.3, 0.2), false, 2.0)
 
+## One colony's building marks and its colonists' health bars.
+func _draw_colony_marks(c) -> void:
+	for b in c.buildings:
+		_draw_building_marks(b)
+	for a in c.agents:
+		if a.inside:
+			continue
+		var p := _lerp_pos(a).round()
+		if a.down:
+			_bar(p + Vector2(0, -26), float(a.hp) / Defs.COLONIST_HP, Color(0.95, 0.3, 0.25))
+		elif a.hp < Defs.COLONIST_HP:
+			_bar(p + Vector2(0, -34), float(a.hp) / Defs.COLONIST_HP, Color(0.4, 0.9, 0.4))
+
 ## Small health bar centred above a point (ink frame, like the HUD).
 func _bar(at: Vector2, f: float, col: Color) -> void:
 	draw_rect(Rect2(at + Vector2(-12, 0), Vector2(24, 6)), Color(0.11, 0.09, 0.16, 0.85))
 	draw_rect(Rect2(at + Vector2(-10, 2), Vector2(20.0 * clampf(f, 0.0, 1.0), 2)), col)
 
-## The hero's swing arc and health bar.
+## The heroes' swing arcs and health bars: mine (compat fields at N=1 / pid 0), then the other present heroes (MP).
 func _draw_hero_extras() -> void:
-	if sim.hero_down > 0:
+	var h = _my_hero()
+	if h == null:
+		_hero_extras(hero_pos.round(), hero_face, sim.hero_down, sim.hero_swing, sim.hero_hp)
+	else:
+		_hero_extras(hero_pos.round(), hero_face, h.down, h.swing, h.hp)
+	for r in _others:   # empty at N=1
+		if r.on:
+			_hero_extras(r.p, Vector2.LEFT if r.left else Vector2.RIGHT, r.down, r.swing, r.hp)
+
+func _hero_extras(at: Vector2, face: Vector2, down: int, swing: int, hp: int) -> void:
+	if down > 0:
 		return
-	if sim.hero_swing > 0:
-		var f := 1.0 - float(sim.hero_swing) / 6.0
-		var ang := hero_face.angle()
-		draw_arc(hero_pos.round() + Vector2(0, -14), 24.0, ang - 1.1 + f * 0.6, ang + 0.5 + f * 0.6, 10, Color(1, 1, 0.85, 0.9 - f * 0.6), 3.0)
-	if sim.hero_hp < Defs.HERO_HP:
-		_bar(hero_pos.round() + Vector2(0, -40), float(sim.hero_hp) / Defs.HERO_HP, Color(0.4, 0.9, 0.4))
+	if swing > 0:
+		var f := 1.0 - float(swing) / 6.0
+		var ang := face.angle()
+		draw_arc(at + Vector2(0, -14), 24.0, ang - 1.1 + f * 0.6, ang + 0.5 + f * 0.6, 10, Color(1, 1, 0.85, 0.9 - f * 0.6), 3.0)
+	if hp < Defs.HERO_HP:
+		_bar(at + Vector2(0, -40), float(hp) / Defs.HERO_HP, Color(0.4, 0.9, 0.4))
 
 func _draw_building_marks(b: Dictionary) -> void:
 	var p := _tile_pos(b.x, b.y)
