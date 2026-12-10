@@ -39,6 +39,13 @@ extends Node
 ## joining key to that colony (hello "claim" carries it; the host tries move codes first, then link codes). One
 ## connection per colony: a colony opened on another PC drops the old connection ("Opened on another PC").
 ## Normal hosting refuses keys of colony 0 other than its own ("The host's colony is played on the host's PC.").
+## WORLD requests (lane sm2-net): a client's pause / speed / difficulty / cheat / army change reaches the host as
+## ls.request (resume and slowing down run at once). Normal hosting: world_request(pid, cmd) on the host, which answers
+## grant(cmd, pid) / deny(cmd, pid); nothing new on the wire. Server: colony 0's run at once (the admin); anyone else's
+## go to the admin as world_ask {id, pid, cmd}, so world_request fires on the admin client with the same grant / deny;
+## its answer is admin {op: "grant"|"deny", pid, id} -> world_done {id, op, why} (why "" = done, else world_note(why)).
+## The server runs the cmd it holds, never the admin's copy. With no admin online the request is dropped (a log line).
+## One request waits per colony per type (a newer one replaces it) for ASK_SECONDS; world_requests() lists them.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -50,6 +57,7 @@ signal roster_changed               # host: someone joined, left, was kicked or 
 signal pings_changed                # a ping table went out (host) or arrived (client), or who the world waits for changed
 signal admin_note(op: String, why: String)   # admin client (server mode): the host's answer to an admin op ("" = done)
 signal stop_requested               # host (server mode): the admin asked to stop the server (main saves, then quits)
+signal world_note(why: String)      # admin client (server mode): the server could not apply a WORLD answer (world_done)
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
@@ -76,6 +84,8 @@ const CODE_ALPHABET := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const KEY_PATH := "user://player_key.txt"
 const NAME_PATH := "user://player_name.txt"
 const NOT_ADMIN := "Only the host can do that."
+const ASK_SECONDS := 30               # a WORLD request waits this long for an answer
+const ASK_GONE := "That request is gone (it was answered or it ran out of time)."
 
 var ls = Lockstep.new()
 var role := ""                      # "host" / "client"
@@ -105,6 +115,8 @@ var _admin_info := {}               # client (admin): the last admin_info from t
 var _unsent := false                # host: a roster/SYS command waits for the next bundle (idle(); _queued)
 var _unsent_next := false           # host: one was queued while a bundle was being built: it waits for the bundle after
 var _in_build := false              # host: ls.request fired, so a bundle is being built (bundle_out ends it)
+var _asks := {}                     # WORLD requests waiting: "<pid>:<type>" -> {id, pid, cmd, until} (host; admin client)
+var _ask_n := 0                     # host: the last request id
 
 var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
@@ -757,6 +769,9 @@ func _admin_msg(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var op := String(m.get("op", ""))
 	var pid := int(m.get("pid", -1)) if (m.get("pid") is float or m.get("pid") is int) else -1
+	if server and (op == "grant" or op == "deny"):   # the answer to a world_ask (normal hosting: admin_result as before)
+		_world_answer(id, p, op, String(m.get("id", "")))
+		return
 	var why := NOT_ADMIN
 	if server and int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
 		match op:
@@ -808,14 +823,86 @@ func _send_admin_info() -> void:
 	for id in to:
 		_queue(id, msg)
 
-## ls.request: a player's WORLD change. On a server colony 0's player is the admin: granted (next bundle). Otherwise
-## world_request (the host decides: grant(cmd)).
+## ls.request: a player's WORLD change. On a server colony 0's player is the admin: granted (next bundle); anyone
+## else's goes to the admin (world_ask), or is dropped with a log line when no admin is online. Normal hosting:
+## world_request (the host decides: grant(cmd, pid) / deny(cmd, pid)).
 func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
 	_in_build = true   # (the lockstep asks while it builds a bundle: what we queue now goes in the next one)
 	if server and role == "host" and pid == 0:
 		_host_sys(cmd)
-	else:
+		return
+	_ask_n += 1
+	var ask_id := str(_ask_n)
+	if not server:
+		_hold(ask_id, pid, cmd)
 		world_request.emit(pid, cmd)
+		return
+	var to := _admin_peer()
+	if to < 0:
+		_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
+		return
+	_hold(ask_id, pid, cmd)
+	_queue(to, JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
+
+## Host (server): the connection playing colony 0 (the admin), -1 = none online.
+func _admin_peer() -> int:
+	for id in _peers:
+		var p: Dictionary = _peers[id]
+		if int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+			return id
+	return -1
+
+## Keep a WORLD request for an answer: one per colony per type (a newer one replaces it), for ASK_SECONDS.
+func _hold(ask_id: String, pid: int, cmd: Dictionary) -> void:
+	_asks["%d:%s" % [pid, String(cmd.get("type", ""))]] = {"id": ask_id, "pid": pid, "cmd": cmd, "until": _now() + ASK_SECONDS}
+
+func _prune_asks() -> void:
+	var t := _now()
+	for k in _asks.keys():
+		if int(_asks[k].until) <= t:
+			_asks.erase(k)
+
+## The waiting request for exactly cmd from pid (-1 = anyone's, the oldest); "" = none.
+func _ask_key(cmd: Dictionary, pid: int) -> String:
+	_prune_asks()
+	var best := ""
+	for k in _asks:
+		var a: Dictionary = _asks[k]
+		if (pid < 0 or int(a.pid) == pid) and a.cmd == cmd and (best == "" or int(a.id) < int(_asks[best].id)):
+			best = k
+	return best
+
+## The WORLD requests waiting for this end's answer, oldest first: [{id, pid, cmd}] (the host; a server's admin client
+## gets them through world_ask; anyone else: []).
+func world_requests() -> Array:
+	_prune_asks()
+	var out: Array = []
+	for k in _asks:
+		var a: Dictionary = _asks[k]
+		out.append({"id": String(a.id), "pid": int(a.pid), "cmd": a.cmd})
+	out.sort_custom(func(x, y): return int(x.id) < int(y.id))
+	return out
+
+## Host (server): the admin's answer to world_ask {id}: grant runs the cmd this host holds (next bundle), deny forgets
+## it; the answer goes back as world_done {id, op, why} (not admin_result: the player list's notes stay for admin ops).
+func _world_answer(id: int, p: Dictionary, op: String, ask_id: String) -> void:
+	var why := NOT_ADMIN
+	if int(p.pid) == 0 and (p.state == "joining" or p.state == "active"):
+		_prune_asks()
+		var hit := ""
+		for k in _asks:
+			if String(_asks[k].id) == ask_id:
+				hit = k
+		why = ASK_GONE
+		if hit != "":
+			var a: Dictionary = _asks[hit]
+			_asks.erase(hit)
+			if op == "grant":
+				_host_sys(a.cmd)
+			why = ""
+			_log("admin %s colony %d's world request (%s)" % [op, int(a.pid), String(a.cmd.get("type", "?"))])
+	if _peers.has(id) and String(p.state) != "closing":
+		_queue(id, JSON.stringify({"t": "world_done", "id": ask_id, "op": op, "why": why}))
 
 ## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned, claim, ping, late}] (host and
 ## clients; claim = the host's working claim code for that colony, "" otherwise and always "" on clients; ping = ping_of;
@@ -876,10 +963,31 @@ func _ping_round(now: int) -> void:
 	elif role == "client":
 		_send_client({"t": "ping", "ms": now})
 
-## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
-func grant(cmd: Dictionary) -> void:
+## Answer a WORLD request (world_request / world_requests): grant runs cmd for everyone in the next bundle, deny drops
+## it. pid = who asked (-1 = whoever asked for exactly this, the oldest). The host applies cmd (any cmd, as always); a
+## server's admin client sends the answer for the request it holds (the server runs its own copy). "" or why not.
+func grant(cmd: Dictionary, pid := -1) -> String:
+	return _answer("grant", cmd, pid)
+
+func deny(cmd: Dictionary, pid := -1) -> String:
+	return _answer("deny", cmd, pid)
+
+func _answer(op: String, cmd: Dictionary, pid: int) -> String:
+	var k := _ask_key(cmd, pid)
 	if role == "host":
-		_host_sys(cmd)
+		if k != "":
+			_asks.erase(k)
+		if op == "grant":
+			_host_sys(cmd)
+		return ""
+	if role != "client" or not _admin:
+		return NOT_ADMIN
+	if k == "":
+		return ASK_GONE
+	var a: Dictionary = _asks[k]
+	_asks.erase(k)
+	_send_client({"t": "admin", "op": op, "pid": int(a.pid), "id": String(a.id)})
+	return ""
 
 func _peer_of_pid(pid: int) -> int:
 	for id in _peers:
@@ -1087,6 +1195,13 @@ func _poll_client() -> void:
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
+			"world_ask":   # (server mode, the admin: a player's WORLD request waits for my grant / deny)
+				if _admin and m.get("cmd") is Dictionary and (m.get("pid") is float or m.get("pid") is int):
+					_hold(String(m.get("id", "")), int(m.pid), m.cmd)
+					world_request.emit(int(m.pid), m.cmd)
+			"world_done":   # (server mode, the admin: the server's answer to my grant / deny)
+				if String(m.get("why", "")) != "":
+					world_note.emit(String(m.why))
 			"parts?":
 				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
 			"ping":   # the host measuring me: echo at once
@@ -1172,6 +1287,7 @@ func close() -> void:
 	_unsent = false
 	_unsent_next = false
 	_in_build = false
+	_asks.clear()
 
 func _end(why: String) -> void:
 	_ended = true

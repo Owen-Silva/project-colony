@@ -386,7 +386,27 @@ only when the world runs as a server. The sim, pids and `Lockstep.state_hash` ar
 - **Colony 0 on a server:** the server's own key (`_host_kh`, never refused) or any key linked to pid 0 plays
   colony 0 from a client. Its welcome adds `"admin": true`, and it is the admin (`is_admin()`; on a normal host,
   only the host is the admin). Its WORLD changes (pause, speed up) are granted at once (`host_sys`). Other players'
-  WORLD requests go to `world_request` as before.
+  WORLD requests go to the admin (next item).
+- **WORLD requests** (lane sm2-net): a client's WORLD command that the lockstep does not run at once (pause, speed
+  up, difficulty, cheat, army_spawn; resume and slowing down still run at once) reaches the host as `ls.request`.
+  The session keeps one request per colony per type (a newer one replaces it) for `Session.ASK_SECONDS` (30 s), each
+  with an id. `world_requests()` = `[{id, pid, cmd}]`, oldest first, on whichever end answers.
+  - Normal hosting: `world_request(pid, cmd)` on the host; `grant(cmd, pid := -1)` runs cmd in the next bundle and
+    `deny(cmd, pid := -1)` drops it (both return "" or why not; the host's grant runs any cmd, as before).
+    Nothing new on the wire: hello/welcome and every message are unchanged.
+  - Server: the server queues `{t: "world_ask", id, pid, cmd}` to the admin (the pid-0 peer, joining or active) and
+    does not emit `world_request` itself. The admin client keeps it and emits `world_request(pid, cmd)`, so it has
+    the same `grant` / `deny`; they send `{t: "admin", op: "grant"|"deny", pid, id}` ("" once sent;
+    "That request is gone (it was answered or it ran out of time)." = `Session.ASK_GONE` when it holds no such
+    request; `NOT_ADMIN` on a plain client). The server checks that the sender is the pid-0 peer and that the id is
+    still waiting, then runs the cmd IT holds (`host_sys`, next bundle; never the admin's copy) or forgets it, and
+    answers `{t: "world_done", id, op, why}` (not admin_result, so the player list shows no note). why is "" (done),
+    ASK_GONE, or NOT_ADMIN for anyone else (the request stays waiting). A client gets `world_note(why)` for a
+    non-empty why.
+  - No admin online on a server: the request is dropped with a log line (nobody is asked; the player sees nothing
+    happen). An admin who joins later does not get requests made before it joined.
+  - UI: `ui/world_requests.gd` (attached by main) shows "<name> asks to <plain words>" with Allow / Deny on whichever
+    end `is_admin()`.
 - **One PC per colony:** a key that gets in on a colony (a rejoin or a link) drops any other live connection playing
   that pid. That slot goes now, and the reason is "Opened on another PC" (refuse + 4001 close).
 - **Admin over the wire** (server only): client `{t: "admin", op, pid, id}`, where op is kick, ban, rotate_code,
@@ -414,8 +434,9 @@ only when the world runs as a server. The sim, pids and `Lockstep.state_hash` ar
   from its colony."). Errors: "Only a linked PC can be removed." and "That PC is not linked to this colony.".
   ban bans every key of the colony. Move to new PC (`take_claim`) drops every older key, linked ones too.
 - **Stop:** `stop_server()` (the admin's "stop"; "This world is not running as a server." otherwise) refuses every
-  peer with "The server was stopped.", then emits `stop_requested`. main saves and quits; let a frame or two pass
-  so the close frames go out.
+  peer with "The server was stopped.", then emits `stop_requested`. game/server_main.gd saves, never quits inside
+  the session's tick, and quits on the 3rd frame counting the Stop's own (the session polls first each frame, so 2
+  full polls send the refusals and close frames), and not before `STOP_FLUSH_MS` (500 ms) on a real launch.
 - **mp.json:** adds `"linked": {"<key hash>": unix seconds}` (keys added by a link; `lock` keeps them, and only the
   colony's own key is replaced) and `"links": {"<pid>": {code, expires}}`, each only when non-empty. `keys_of(pid)`
   lists the own key first, then linked keys by time; `pid_key(pid)` is the first. Tests: `tests/test_mp_link.gd`,

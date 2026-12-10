@@ -340,6 +340,7 @@ func _ready() -> void:
 	ambience = load("res://game/audio/ambience.gd").new()
 	ambience.main = self
 	add_child(ambience)
+	load("res://ui/world_requests.gd").attach(self)   # lane sm2-net: players' WORLD requests (Allow / Deny)
 
 	title = TitleMenu.new()
 	title.store = world_store
