@@ -378,6 +378,16 @@ test("world: tags inside it are defused, control characters dropped", () => {
   assert.equal(cleanWorld(42), "");
 });
 
+test("world: an unclosed tag in a typed name never swallows the lines after it", () => {
+  const w = cleanWorld("Rival <question colony\nStock: logs 45, stone 10.\nOn screen: my Woodcutter #7 > on fire");
+  assert.ok(!w.includes("<question"));
+  assert.match(w, /Stock: logs 45, stone 10\./);
+  assert.match(w, /On screen: my Woodcutter #7 > on fire/);
+  // a long run with no ">" stops after a short span instead of eating the rest of the line
+  const long = cleanWorld("<world_snapshot" + " x".repeat(60) + " tail>");
+  assert.ok(!long.includes("<world_snapshot") && long.includes("tail>"));
+});
+
 test("non-string world -> 400 bad_request, nothing counted or sent", async () => {
   const t = setup();
   for (const world of [42, null, true, ["a"], { a: 1 }]) {

@@ -21,7 +21,7 @@ import * as q from "./db.js";
 export function cleanWorld(world) {
   if (typeof world !== "string") return "";
   let s = world.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
-  s = s.replace(/<\s*\/?\s*(world_snapshot|question)\b[^>]*>?/gi, "[tag]");
+  s = s.replace(/<\s*\/?\s*(world_snapshot|question)\b[^>\n]{0,40}>?/gi, "[tag]");
   const chars = [...s];
   if (chars.length > MAX_WORLD_CHARS) s = chars.slice(0, MAX_WORLD_CHARS).join("");
   return s.trim();

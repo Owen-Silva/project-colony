@@ -322,7 +322,7 @@ func scene_test_helper_panel_ask_limit_request_more(t) -> void:
 	# The privacy text, word for word, and the three claims the brief requires.
 	var priv: String = p.privacy_label.text
 	t.check(priv == HelperPanel.PRIVACY_TEXT, "privacy label differs from PRIVACY_TEXT")
-	for claim in ["Owen's server", "Anthropic", "only what you can see", "never chat or letters", "never stored", "never the answers", "after 30 days", "review"]:
+	for claim in ["Owen's server", "Anthropic", "only what you can see", "never chat or letters", "never stores the summary", "never the answers", "after 30 days", "review"]:
 		t.check(priv.contains(claim), "privacy text lacks \"%s\"" % claim)
 	# Ask: the answer lands in the log (typography folded for the pixel font), the count drops.
 	srv.replies["/v1/ask"] = [200, JSON.stringify({"ok": true, "kind": "answer", "answer": "A sawmill saws 1 log into 2 planks — every 6 s per worker.", "remaining": 149, "limit": 150, "resets_at": reset})]
