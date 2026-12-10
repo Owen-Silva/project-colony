@@ -42,7 +42,7 @@ func tile(tx: int, ty: int) -> int:
 	return c[((ty & 31) << 5) | (wx & 31)]
 
 ## Can a unit of `fac` enter tile (tx, ty)? Terrain, building footprints and walls (gates pass owners).
-func walkable(tx: int, ty: int, fac: int) -> bool:
+func walkable(tx: int, ty: int, fac: int, swim: bool = false) -> bool:
 	var wx := posmod(tx, Defs.WORLD_W)
 	var t := T.ICE
 	if ty >= 0 and ty < Defs.WORLD_H:
@@ -56,7 +56,7 @@ func walkable(tx: int, ty: int, fac: int) -> bool:
 			_cg[s] = _gen
 		var c: PackedByteArray = _ca[s]
 		t = c[((ty & 31) << 5) | (wx & 31)]
-	if not Defs.PASSABLE[t]:
+	if not Defs.PASSABLE[t] and not (swim and t == T.WATER):
 		return false
 	if world.blocked.has(ty * Defs.WORLD_W + wx):     # Defs.tkey(tx, ty)
 		return false
@@ -94,6 +94,44 @@ func elev(tx: int, ty: int) -> int:
 		e = maxi(e, walls.elev_at(tx, ty))
 	return e
 
+## Continuous water a swimmer would cross going in a straight line from tile (ax, ay) toward tile (bx, by): the
+## water tiles counted from (ax, ay) on, stopping at the first dry tile, at (bx, by), or once past `cap`.
+func water_run(ax: int, ay: int, bx: int, by: int, cap: int) -> int:
+	var dx := Defs.wrap_dx(bx, ax)
+	var dy := by - ay
+	var steps := maxi(absi(dx), absi(dy))
+	var nrun := 0
+	for i in steps + 1:
+		var tx := ax + (dx * i / steps if steps > 0 else 0)
+		var ty := ay + (dy * i / steps if steps > 0 else 0)
+		if tile(tx, ty) != T.WATER:
+			break
+		nrun += 1
+		if nrun > cap:
+			break
+	return nrun
+
+## The longest stretch of continuous water on the straight line from tile (ax, ay) to (bx, by) (both ends
+## counted); stops counting once past `cap`.
+func max_water_run(ax: int, ay: int, bx: int, by: int, cap: int) -> int:
+	var dx := Defs.wrap_dx(bx, ax)
+	var dy := by - ay
+	var steps := maxi(absi(dx), absi(dy))
+	var best := 0
+	var cur := 0
+	for i in steps + 1:
+		var tx := ax + (dx * i / steps if steps > 0 else 0)
+		var ty := ay + (dy * i / steps if steps > 0 else 0)
+		if tile(tx, ty) == T.WATER:
+			cur += 1
+			if cur > best:
+				best = cur
+				if best > cap:
+					break
+		else:
+			cur = 0
+	return best
+
 func conceal(tx: int, ty: int) -> int:
 	return 1 if AD.CONCEAL_TERRAIN[tile(tx, ty)] else 0
 
@@ -102,7 +140,9 @@ func conceal(tx: int, ty: int) -> int:
 ## then elev(ntx, nty) and conceal(ntx, nty)): -1 = it may not step there, else elev * 2 + conceal.
 ## The target tile is read once: its terrain id serves the passable check, the concealment and (inside a chunk)
 ## the high-ground check.
-func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int) -> int:
+## A swimmer (`swim`, Units.swm) may also enter WATER: then the answer is WET (elevation 0, no concealment).
+const WET := 0x10000
+func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int, swim: bool = false) -> int:
 	var wx := posmod(ntx, Defs.WORLD_W)
 	var t := T.ICE
 	var c := PackedByteArray()
@@ -119,12 +159,18 @@ func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int) -> int:
 		c = _ca[s]
 		t = c[(ly << 5) | lx]
 	if not Defs.PASSABLE[t]:
-		return -1
+		if not swim or t != T.WATER:
+			return -1
+		if walls != null and walls.blocks_move(ntx, nty, fac):
+			return -1
+		if ntx != otx and nty != oty and (not walkable(ntx, oty, fac, true) or not walkable(otx, nty, fac, true)):
+			return -1
+		return WET
 	if world.blocked.has(nty * Defs.WORLD_W + wx):     # Defs.tkey(ntx, nty)
 		return -1
 	if walls != null and walls.blocks_move(ntx, nty, fac):
 		return -1
-	if ntx != otx and nty != oty and (not walkable(ntx, oty, fac) or not walkable(otx, nty, fac)):
+	if ntx != otx and nty != oty and (not walkable(ntx, oty, fac, swim) or not walkable(otx, nty, fac, swim)):
 		return -1     # no squeezing diagonally between two blocked tiles
 	var e := 0
 	if nty >= 0 and nty < Defs.WORLD_H and lx > 0 and lx < 31 and ly > 0 and ly < 31:

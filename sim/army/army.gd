@@ -49,6 +49,9 @@ var _foe := PackedInt32Array()      # 1 if any row hostile to faction f exists (
 var _fmask := -1                    # bit g: faction g had rows when _foe was last computed
 var _wide := false                  # true on the warm pass (think every step, no quarter-rate idle scans)
 var _close := PackedInt32Array()    # rows with closing == 1, ascending (derived; see _act and _closing_tick)
+var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
+var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
+var _sty := 0
 
 func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
@@ -103,6 +106,9 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	tk[u] = Defs.tkey(tx, ty)
 	elev[u] = los.elev(tx, ty)
 	conc[u] = los.conceal(tx, ty)
+	if los.tile(tx, ty) == Defs.Terrain.WATER:
+		wet[u] = 1
+		_swim_live = true
 	_occ_inc(tk[u], fac)
 	fac_n[fac] += 1
 	if sq >= 0 and squads.is_live(sq):
@@ -501,6 +507,8 @@ func tick(s) -> void:
 		if state[u] != AD.St.IDLE:
 			_act(u, AD.WARM_K)
 	_wide = false
+	if _swim_live:
+		_breath_tick()
 	var sph := now % AD.MORALE_TICKS
 	for sq in range(sph, squads.n, AD.MORALE_TICKS):
 		if squads.alive[sq] != 0:
@@ -737,6 +745,7 @@ func _think(u: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
 		gx[u] = g.x
 		gy[u] = g.y
+		_dry_goal(u)
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
 		state[u] = AD.St.IDLE
@@ -748,6 +757,7 @@ func _order_goal(u: int, sq: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
 		gx[u] = g.x
 		gy[u] = g.y
+		_dry_goal(u)
 		return
 	var m: PackedInt32Array = squads.members[sq]
 	var idx := m.find(u)
@@ -766,6 +776,30 @@ func _order_goal(u: int, sq: int) -> void:
 		px = off
 	gx[u] = posmod(squads.ox[sq] + px, Defs.WORLD_W_SUB)
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
+	_dry_goal(u)
+
+## A move never ends in water: a swimmer whose goal tile is water goes to the nearest dry walkable tile instead
+## (rings out to SWIM_RUN_MAX, each scanned row by row; the first found wins). None in reach: the goal stays.
+func _dry_goal(u: int) -> void:
+	if swm[u] == 0:
+		return
+	var gtx := gx[u] >> 8
+	var gty := gy[u] >> 8
+	if los.tile(gtx, gty) != Defs.Terrain.WATER:
+		return
+	var f := faction[u]
+	for r in range(1, Defs.SWIM_RUN_MAX + 1):
+		for dy in range(-r, r + 1):
+			var edge := dy == -r or dy == r
+			var dx := -r
+			while dx <= r:
+				var tx := posmod(gtx + dx, Defs.WORLD_W)
+				var ty := gty + dy
+				if ty >= 0 and ty < Defs.WORLD_H and los.tile(tx, ty) != Defs.Terrain.WATER and los.walkable(tx, ty, f):
+					gx[u] = tx * AD.SUB + AD.SUB / 2
+					gy[u] = ty * AD.SUB + AD.SUB / 2
+					return
+				dx += 1 if edge else 2 * r
 
 ## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
 ## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
@@ -1240,6 +1274,8 @@ func _act(u: int, dt: int) -> void:
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
+		if can and wet[u] != 0:
+			can = false    # swimming: no fighting from the water (it can still be hit)
 		if can:
 			_strikes(u, v, d2, fallback, dt)
 			return
@@ -1324,7 +1360,7 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 	var dx := Defs.wrap_delta_sub(hx, x[u])
 	var dy: int = hy - y[u]
 	var reach := maxi(rng[u], MELEE_REACH)
-	if dx * dx + dy * dy <= reach * reach:
+	if dx * dx + dy * dy <= reach * reach and wet[u] == 0:
 		stand[u] = 1
 		if ready[u] < now + dt:
 			strike_hero(u, pid)
@@ -1335,7 +1371,7 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 		_step(u, hx, hy, dt)
 		return
 	var k := _walk_in(u, hx, hy, reach, dt)
-	if k > 0 and k < dt:
+	if k > 0 and k < dt and wet[u] == 0:
 		stand[u] = 1
 		if ready[u] < now + k:
 			ready[u] = now + k
@@ -1344,6 +1380,8 @@ func _act_hero(u: int, dt: int, pid: int) -> void:
 
 ## Breaking a wall piece in the way (melee units blocked for STUCK_TICKS by a hostile wall).
 func _act_break(u: int, dt: int) -> void:
+	if wet[u] != 0:
+		return     # no hacking at a wall from the water
 	var w = los.walls
 	var bk := brk[u]
 	var bx := bk % Defs.WORLD_W
@@ -1410,8 +1448,13 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
 	if _slows:   # defences.gd H7: a sprung spike trap slows (defences.has_slows(), read once at the top of tick)
 		budget = budget * defences.speed_pct(u, now) / 100
+	var w0 := wet[u]
+	if w0 != 0:
+		budget = budget * Defs.SWIM_SPEED_PCT / 100     # swimming
 	if budget <= 0:
 		return false
+	_stx = tx
+	_sty = ty
 	var moved := 0
 	var arrived := false
 	var ptx := posmod(tx, Defs.WORLD_W_SUB)
@@ -1453,6 +1496,10 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 		else:
 			stuck[u] += dt
 			break
+		if wet[u] != w0:
+			# into or out of the water mid-window (warm): the rest of the budget at the new pace
+			budget = budget * Defs.SWIM_SPEED_PCT / 100 if w0 == 0 else budget * 100 / Defs.SWIM_SPEED_PCT
+			w0 = wet[u]
 		if x[u] == ptx and y[u] == ty:
 			arrived = true
 			break
@@ -1505,9 +1552,18 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
 	# walkable, no squeezing diagonally between two blocked tiles (wall corners, a plugged gap), then the new
 	# tile's elev and conceal: one los call (Los.enter_info), -1 = refused
-	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f)
+	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f, swm[u] != 0)
 	if ei < 0:
 		return false
+	var w := 0
+	if ei >= Los.WET:
+		# wading in from dry land: only for a swim it can finish (no more than SWIM_RUN_MAX tiles of open water toward
+		# where it is going); else it stops at the bank (a router, a man already swimming keep going)
+		if wet[u] == 0 and los.water_run(ntx, nty, _stx >> 8, _sty >> 8, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX:
+			return false
+		w = 1
+		ei -= Los.WET
+		_swim_live = true
 	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
 	var ok0 := tk[u]
 	var oo: int = occ.get(ok0, 0)
@@ -1524,8 +1580,55 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	tk[u] = nk
 	elev[u] = ei >> 1
 	conc[u] = ei & 1
+	wet[u] = w
 	spatial.move(u, nx, ny)
 	return true
+
+## Once a tick while anyone swims or is getting their breath back: a swimmer uses BREATH_REFILL_TICKS of `air` a
+## tick (ARMY_BREATH_TICKS ticks of breath); with none left it drowns, DROWN_PCT_PER_SEC of max hp a second, down to
+## death (a knocked-out man in the water drowns at the next one). On dry land the breath comes back in
+## BREATH_REFILL_TICKS ticks. Ascending ids, integers only.
+func _breath_tick() -> void:
+	var full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	var any := false
+	for u in n:
+		var a := air[u]
+		if wet[u] == 0:
+			if a == 0:
+				continue
+			a = mini(a, full) - Defs.ARMY_BREATH_TICKS
+			air[u] = a if a > 0 else 0
+			any = any or a > 0
+			continue
+		if state[u] == AD.St.FREE:
+			wet[u] = 0
+			air[u] = 0
+			continue
+		any = true
+		var hit := false
+		if a < full:
+			a += Defs.BREATH_REFILL_TICKS
+			if a >= full:
+				a = full
+				hit = true        # out of breath: the first mouthful of water now
+		else:
+			a += 1
+			if a >= full + Defs.TICK_RATE:
+				a = full
+				hit = true
+		air[u] = a
+		if hit:
+			_drown(u)
+	_swim_live = any
+
+func _drown(u: int) -> void:
+	if state[u] != AD.St.DOWNED:
+		hp[u] -= hpmax[u] * Defs.DROWN_PCT_PER_SEC / 100
+		if hp[u] > 0:
+			return
+	_die(u, -1, "drowned")
+	wet[u] = 0
+	air[u] = 0
 
 ## A 1-tile gap for `fac`: blocked (wall, terrain, building) on both sides along x or along y. One fighting man
 ## fills it (_enter), so a gap in a wall really is held by whoever stands in it.
@@ -1700,6 +1803,12 @@ func to_dict() -> Dictionary:
 		var od: Dictionary = orders.to_dict()     # {} while no squad has orders (older saves have no key)
 		if not od.is_empty():
 			d["orders"] = od
+	var ad := {}
+	for u in n:
+		if air[u] != 0 and state[u] != AD.St.FREE:
+			ad[str(u)] = air[u]
+	if not ad.is_empty():
+		d["air"] = ad     # swimmers' breath (only while someone is short of it: older saves have no key)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1731,6 +1840,11 @@ func from_dict(d: Dictionary) -> void:
 				hero_frac_mp.resize(pid)
 			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
+	var ad: Dictionary = d.get("air", {})
+	for k in ad:
+		var u := int(k)
+		if u >= 0 and u < n:
+			air[u] = int(ad[k])
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
 		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
@@ -1750,9 +1864,14 @@ func _rebuild_derived() -> void:
 	spatial.ensure(maxi(n, 1))
 	occ.clear()
 	fac_n.fill(0)
+	_swim_live = false
 	for u in n:
 		if state[u] == AD.St.FREE:
 			continue
+		swm[u] = 1 if AD.can_swim(cls[u], faction[u], flags[u]) else 0
+		wet[u] = 1 if los.tile(x[u] >> 8, y[u] >> 8) == Defs.Terrain.WATER else 0
+		if wet[u] != 0 or air[u] != 0:
+			_swim_live = true
 		fac_n[faction[u]] += 1
 		spatial.insert(u, x[u], y[u], faction[u])
 		if state[u] != AD.St.DOWNED:
@@ -1789,6 +1908,12 @@ func canonical() -> PackedInt32Array:
 			out.append(-3000)
 			out.append(oc.size())
 			out.append_array(oc)
+	if _swim_live:
+		# swimmers' breath, only while someone is short of it (a dry army hashes as before)
+		for u in n:
+			if air[u] != 0 and state[u] != AD.St.FREE:
+				out.append(-4000 - u)
+				out.append(air[u])
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------
