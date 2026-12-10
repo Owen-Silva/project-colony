@@ -81,6 +81,12 @@ static func make(s, zoom: float = 2.0, rows: Array = [], kind := PackedInt32Arra
 	m.set_shader_parameter("wobble", wobble)
 	m.set_shader_parameter("edge_col", edge)
 	m.set_shader_parameter("kind_of", kind)
+	var kb := [0, 0, 0, 0]                              # water_lo, water_hi, high_lo, high_hi: kind_of as bit masks
+	for id in MAT_COUNT:
+		if kind[id] == Biomes.Kind.WATER or kind[id] == Biomes.Kind.HIGH:
+			kb[(2 if kind[id] == Biomes.Kind.HIGH else 0) + (id >> 5)] |= 1 << (id & 31)
+	for i in 4:
+		m.set_shader_parameter(["water_lo", "water_hi", "high_lo", "high_hi"][i], kb[i] - (1 << 32 if kb[i] >= 1 << 31 else 0))
 	m.set_shader_parameter("cliff_layer", s.ground_layer("cliff"))
 	var mirror := 0
 	var mirror_hi := 0
