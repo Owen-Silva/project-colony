@@ -302,7 +302,7 @@ func _scan(i: int) -> int:
 	var k := t_key[i]
 	var px := (k % W) * AD.SUB + AD.SUB / 2
 	var py := (k / W) * AD.SUB + AD.SUB / 2
-	var cells := (T_RNG >> sp.shift) + 1
+	var cells: int = (T_RNG >> sp.shift) + 1
 	var cnt: int = sp.query(px, py, cells, _buf)
 	var best := -1
 	var bd := T_RNG * T_RNG + 1
@@ -715,9 +715,9 @@ static func closes_off(w, tx: int, ty: int, fac: int, anchors: PackedInt32Array,
 	for a in sorted:
 		if a == nk:
 			continue
-		var ax := a % W
-		var ay := a / W
-		var dx := posmod(ax - tx + W / 2, W) - W / 2
+		var ax: int = a % W
+		var ay: int = a / W
+		var dx: int = posmod(ax - tx + W / 2, W) - W / 2
 		if absi(dx) > radius or absi(ay - ty) > radius:
 			continue
 		if enclosed(w, ax, ay, fac, hos_tbl, radius, blocked, nk) and not enclosed(w, ax, ay, fac, hos_tbl, radius, blocked):
