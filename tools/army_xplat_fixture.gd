@@ -32,6 +32,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 const R = preload("res://tools/lockstep_replay.gd")
 const PR = preload("res://tools/army_pvp_replay.gd")
+const Defences = preload("res://sim/army/defences.gd")
 
 const E_PID := 5
 const C_PID := 3
@@ -164,6 +165,8 @@ func _run(ticks: int, every: int, act: Callable, probe) -> Dictionary:
 		s.step()
 		_name_new()
 		probe.step(s)
+		if obs.is_valid():
+			obs.call()
 		if s.tick % 64 == 0:
 			s.events.clear()
 			s.event_to.clear()
@@ -226,19 +229,23 @@ func _gen_army(sd: int, ticks: int, every: int, out: String) -> bool:
 	if r2.x < 0:
 		skipped.append("no 1x13 open ground for the stone wall")
 	var probe = PR.Probe.new(-1)
+	obs = _obs_army
 	var run := _run(ticks, every, _act_army, probe)
+	obs = Callable()
+	print("GEN reached army %s" % _reached_line(["a", "b", "c", "d"]))
 	var w = s.colony.walls
 	notes = {"walls": w.n, "squads": s.army.squads.n if s.army != null else 0,
 		"fx_head": s.army.fx_head if s.army != null else 0, "squad_ids": sq}
 	print("GEN army end tick=%d hash=%d walls=%d squads=%d fx_head=%d skipped=%s" % [s.tick, s.state_hash(), w.n,
 		notes["squads"], notes["fx_head"], str(skipped)])
-	return _write(out, _doc(sd, "town", ticks, every, run, {"scenario": "army", "notes": notes}))
+	return _write(out, _doc(sd, "town", ticks, every, run, {"scenario": "army", "notes": notes, "reached": reached}))
 
 func _act_army(t: int) -> void:
 	var r1: Vector2i = _a["r1"]
 	var r2: Vector2i = _a["r2"]
 	var h: Vector2i = _a["h"]
 	var gate := r1 + Vector2i(5, 6)
+	_act_army_x(t)
 	match t:
 		30:
 			_send(Commands.cheat(0, "give", ["logs", 400]))
@@ -419,3 +426,134 @@ func _act_pvp(t: int) -> void:
 			_send(Commands.player_online(0, C), -1)
 		54000:
 			_order(["A1"], "retreat", _home(A), 0, A)
+
+# --- army scenario: every command type + behaviours (a) trap struck back, (b) bandit steps around an armed trap,
+# (c) "No way out: add a gate." (hero on the pen's gate when it locks), (d) haulers restock a dry turret row ----------
+
+const NO_WAY := "No way out: add a gate."
+const RING := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1),
+	Vector2i(-1, 1)]
+var reached := {}            # behaviour -> first tick seen (read-only observation of sim state)
+var obs := Callable()        # called after each step (before the event clear)
+
+func _act_army_x(t: int) -> void:
+	var r1: Vector2i = _a["r1"]
+	var h: Vector2i = _a["h"]
+	var gate := r1 + Vector2i(5, 6)
+	var tower := Vector2i(gate.x + 1, r1.y)
+	if t == 0:
+		_send(Commands.pvp(0, true))        # sim default is on: a no-op that puts the type in the stream
+	elif t == 31:
+		for g in [["iron", 400], ["planks", 300], ["parts", 60]]:
+			_send(Commands.cheat(0, "give", g))
+	elif t == 330:   # (a) a 3 x 3 trap field; (b) a trap line across the bandits' road approach
+		var tf := _free_rect(h + Vector2i(6, 9), 3, 3)
+		_a["tf"] = tf
+		if tf.x >= 0:
+			for k in 3:
+				_send(Commands.trap(0, tf.x, tf.y + k, tf.x + 2, tf.y + k))
+		else:
+			skipped.append("no 3x3 ground for the trap field")
+		if r1.x >= 0:
+			_send(Commands.trap(0, r1.x + 12, r1.y + 3, r1.x + 12, r1.y + 9))
+	elif t == 340:   # (d) gun turrets near the bandit waves; a defence through place (refused: wall tool) on record
+		if r1.x >= 0:
+			_send(Commands.wall(0, r1.x + 8, r1.y + 2, r1.x + 8, r1.y + 2, "gun_turret"))
+			_send(Commands.wall(0, r1.x + 8, r1.y + 10, r1.x + 8, r1.y + 10, "gun_turret"))
+		_send(Commands.place(0, "gun_turret", h.x + 5, h.y - 5))
+	elif t == 350:   # (c) a pen round the hero: seven palisades + a gate on its west side
+		var hh: Vector2i = s.hero_tile_for(0)
+		_a["pen"] = hh
+		for o: Vector2i in RING:
+			_send(Commands.wall(0, hh.x + o.x, hh.y + o.y, hh.x + o.x, hh.y + o.y, "palisade"))
+		_send(Commands.wall(0, hh.x - 1, hh.y, hh.x - 1, hh.y, "gate"))
+	elif t == 400:
+		_send(Commands.move(0, -1, 0))      # the hero walks west through the pen gate
+	elif t > 400 and t < 1400 and _a.has("pen") and not _a.has("pen_locked"):
+		var pg: Vector2i = _a["pen"] + Vector2i(-1, 0)
+		if s.hero_tile_for(0) == pg:        # the hero stands on the gate: lock it
+			_send(Commands.move(0, 0, 0))
+			_send(Commands.gate_lock(0, pg.x, pg.y, true))
+			_a["pen_locked"] = t
+		elif t == 1399:
+			_send(Commands.move(0, 0, 0))
+			skipped.append("pen: the hero never stood on the gate")
+	if _a.has("pen_locked") and t == int(_a["pen_locked"]) + 300:
+		var pg2: Vector2i = _a["pen"] + Vector2i(-1, 0)
+		_send(Commands.gate_lock(0, pg2.x, pg2.y, false))
+	match t:
+		600:
+			_order(["P2"], "move", tower + Vector2i(-1, 1))
+		1000:
+			var g := [_unit_of("P2", 0), _unit_of("P2", 1)]
+			_a["garr"] = g
+			_send(Commands.garrison(0, tower.x, tower.y, g))
+		1200:
+			if _a.has("tf") and _a["tf"].x >= 0:
+				_spawn("B3", "bandit_thug", AD.Faction.BANDIT, _a["tf"] + Vector2i(1, 1), 5)
+		2000:
+			_send(Commands.ungarrison(0, _a.get("garr", [])))
+		2100:
+			_drill("P2", "B1", h + Vector2i(4, 4))
+		7500:
+			_send(Commands.discharge(0, [_unit_of("P2", 2)]))
+			_send(Commands.discharge(0, [], int(sq.get("P1", -1))))
+		8000:
+			if r1.x >= 0:
+				_send(Commands.trap_remove(0, r1.x + 12, r1.y + 3, r1.x + 12, r1.y + 4))
+	if t >= 1500 and t <= 6100 and (t - 1500) % 700 == 0:   # bandit waves for the turrets
+		_spawn("W%d" % t, "bandit_thug", AD.Faction.BANDIT, _bandit_at(t / 700 % 3), 8)
+
+func _obs_army() -> void:
+	var t: int = s.tick
+	var d = s.defences
+	if not reached.has("c") and s.events.has(NO_WAY):
+		reached["c"] = t
+	if d == null:
+		return
+	var full: int = Defences.TRAP_HP * AD.MILLI
+	var nt: int = d.r_key.size()
+	if not reached.has("a"):
+		for i in nt:
+			if d.r_hp[i] < full:
+				reached["a"] = t
+				break
+		if nt < int(_a.get("traps_n", 0)) and t < 8000:
+			reached["a"] = t   # a trap broke under the blow back
+	_a["traps_n"] = nt
+	if not reached.has("b") and t % 4 == 0 and nt > 0 and s.army != null:
+		var ar = s.army
+		var cand: Dictionary = _a.get("b_cand", {})
+		for u in ar.n:
+			if not ar.is_live(u) or int(ar.faction[u]) != AD.Faction.BANDIT:
+				continue
+			var ux: int = posmod(int(ar.x[u]), Defs.WORLD_W_SUB) >> 8
+			var uy: int = int(ar.y[u]) >> 8
+			for i in nt:
+				var k: int = d.r_key[i]
+				var kx: int = k % Defs.WORLD_W
+				var ky: int = k / Defs.WORLD_W
+				if d.r_armed[i] == 1 and maxi(absi(kx - ux), absi(ky - uy)) == 1 and not cand.has(k):
+					cand[k] = t
+		for k in cand:
+			if t - int(cand[k]) >= 40 and d.trap_armed(int(k) % Defs.WORLD_W, int(k) / Defs.WORLD_W):
+				reached["b"] = int(cand[k])
+				break
+		_a["b_cand"] = cand
+	if not reached.has("d"):
+		var last: Dictionary = _a.get("ammo", {})
+		for k in d.t_key:
+			var am: int = d.turret_ammo(k % Defs.WORLD_W, k / Defs.WORLD_W)
+			var lo: int = int(last.get(-k - 1, am))
+			if am < lo:
+				last[-k - 1] = am
+			elif am > lo and lo * 100 <= 300 * Defences.REQ_PCT:
+				reached["d"] = t   # a turret at or below the request line got rounds back
+			last[k] = am
+		_a["ammo"] = last
+
+func _reached_line(keys: Array) -> String:
+	var parts: PackedStringArray = []
+	for k in keys:
+		parts.append("%s=%s" % [k, ("yes@%d" % int(reached[k])) if reached.has(k) else "no"])
+	return " ".join(parts)
