@@ -7,6 +7,7 @@ import {
   MAX_WORLD_CHARS,
   badRequest,
   costMicroUsd,
+  describeError,
   json,
   nextMidnight,
   readConfig,
@@ -132,7 +133,9 @@ export async function handleAsk(request, env, deps) {
     await q.refundQuestion(db, installId, day);
     if (err?.usage) await q.addSpend(db, day, costMicroUsd(err.usage, cfg.prices));
     const status = err instanceof Anthropic.APIError ? (err.status ?? "connection") : err?.name;
-    deps.log("upstream failure", status, err instanceof UpstreamError ? err.message : "");
+    // UpstreamError messages are our own fixed strings. Anything else (SDK API/connection errors, a TypeError from
+    // a bad header value, ...) logs its name and message, redacted so a quoted key never reaches the log.
+    deps.log("upstream failure", status, err instanceof UpstreamError ? err.message : describeError(err, [env.ANTHROPIC_API_KEY]));
     return json(502, { ok: false, error: "upstream" });
   }
 

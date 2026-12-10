@@ -466,3 +466,68 @@ test("world is never stored in any table and never logged (success and upstream 
   assert.ok(t.logs.length >= 2, "failures were logged");
   for (const line of t.logs) assert.ok(!line.includes(MARK) && !line.includes("colony"), `world text in log: ${line}`);
 });
+
+// Upstream failure logging (lane helper-errlog): every failure logs a reason; keys never reach the log.
+const FAKE_KEY = "sk-ant-api03-FAKEFAKEFAKEFAKEFAKEFAKE_fake-FAKE0123456789abcdefAA";
+const assertNotCounted = (t, r) => {
+  assert.equal(r.status, 502);
+  assert.deepEqual(r.data, { ok: false, error: "upstream" });
+  assert.equal(t.db.dump("questions").length, 0);
+  assert.equal(t.db.dump("installs").length, 0);
+};
+const assertCleanLogs = (t, key) => {
+  for (const line of t.logs) {
+    assert.ok(!line.includes(key) && !line.includes("FAKE") && !line.includes("sk-"), `key in log: ${line}`);
+    assert.ok(!line.includes("farms") && !line.includes(id(1)), `question text or id in log: ${line}`);
+  }
+};
+
+test("non-Upstream error (network TypeError) logs name + message of the error and its cause", async () => {
+  const t = setup();
+  t.upstream.queue.push({ throw: new TypeError("fetch failed: getaddrinfo ENOTFOUND api.anthropic.com") });
+  assertNotCounted(t, await t.ask("How do farms work?"));
+  assert.equal(t.logs.length, 1);
+  assert.equal(
+    t.logs[0],
+    "upstream failure connection APIConnectionError: Connection to api.anthropic.com failed: TypeError (cause TypeError: fetch failed: getaddrinfo ENOTFOUND api.anthropic.com)",
+  );
+});
+
+test("a TypeError quoting the API key is redacted in the log", async () => {
+  const t = setup();
+  t.upstream.queue.push({ throw: new TypeError(`Headers.append: "${FAKE_KEY}" is an invalid header value.`) });
+  assertNotCounted(t, await t.ask("How do farms work?"));
+  assert.equal(t.logs.length, 1);
+  assert.match(t.logs[0], /^upstream failure connection APIConnectionError: .*TypeError: Headers\.append: "<redacted>" is an invalid header value\.\)$/);
+  assertCleanLogs(t, FAKE_KEY);
+});
+
+for (const [label, badKey] of [
+  ["non-ASCII mask character", `${FAKE_KEY}…`],
+  ["CR LF in the middle", `${FAKE_KEY}\r\nx-extra: 1`],
+]) {
+  test(`a bad pasted key (${label}) logs a real reason and never the key`, async () => {
+    const t = setup({ env: { ANTHROPIC_API_KEY: badKey } });
+    assertNotCounted(t, await t.ask("How do farms work?"));
+    assert.equal(t.logs.length, 1);
+    assert.match(t.logs[0], /^upstream failure \S+ \w*Error: \S/, `a reason was logged: ${t.logs[0]}`);
+    assertCleanLogs(t, FAKE_KEY);
+  });
+}
+
+test("API errors log status plus the SDK's error name and message", async () => {
+  const t = setup();
+  t.upstream.queue.push({ status: 500, body: { type: "error", error: { type: "api_error", message: "boom" } } });
+  assertNotCounted(t, await t.ask("How do farms work?"));
+  assert.match(t.logs[0], /^upstream failure 500 InternalServerError: 500 .*boom/);
+});
+
+test("UpstreamError logging is unchanged", async () => {
+  const t = setup();
+  t.upstream.queue.push({ status: 200, body: message({ text: "Farms make food." }) });
+  assertNotCounted(t, await t.ask("How do farms work?"));
+  t.advance(3000);
+  t.upstream.queue.push({ status: 200, body: message({ stop: "max_tokens", text: '{"kind":"answer","answer":"Far' }) });
+  assert.equal((await t.ask("again?")).status, 502);
+  assert.deepEqual(t.logs, ["upstream failure Error output is not JSON", "upstream failure Error stop_reason max_tokens"]);
+});

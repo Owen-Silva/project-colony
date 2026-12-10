@@ -72,6 +72,7 @@ export function setup({ env: envOver = {}, now = T0 } = {}) {
       const headers = new Headers(req ? req.headers : init.headers);
       upstream.requests.push({ url, body: JSON.parse(bodyText), headers });
       const next = upstream.queue.shift() ?? { status: 200, body: message() };
+      if (next.throw) throw next.throw; // a network-level failure (the SDK wraps it in APIConnectionError)
       return new Response(JSON.stringify(next.body), {
         status: next.status,
         headers: { "content-type": "application/json", "request-id": "req_test" },
