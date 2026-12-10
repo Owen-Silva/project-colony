@@ -372,3 +372,51 @@ Session layer only: no ping data ever enters the sim, the lockstep turns, `Locks
 - **UI:** `ui/tab_list.gd` (hold backtick / tilde, the key above Tab, which is People; multiplayer only; redraws only
   on `pings_changed` / `roster_changed` while shown), `ui/players_panel.gd` online rows (bars + ms updated in place),
   `ui/ping_bars.gd` (3 bars: green < 100 ms, yellow < 250 ms, red >= 250 ms). Tests: `tests/test_ping_list.gd`.
+
+### Server mode + Link another PC (lane server-mode, 2026-12-10, PROTO stays 4)
+
+Normal hosting is byte-identical: a world with no links keeps the old mp.json shape, and hello/welcome gain fields
+only when the world runs as a server. The sim, pids and `Lockstep.state_hash` are unchanged.
+
+- **Server mode:** set `Session.server = true` before `start_host`. The host process plays no colony
+  (`my_pid = -1`; lockstep slot 0 has pid -1), and colony 0 goes offline with everyone else at the start.
+  `server_mode()` is true on the server and on every client whose welcome said `"server": true`.
+  `idle()` is true while no peer is joining or active and no roster change is pending; `tick()` then runs no turns
+  until someone joins.
+- **Colony 0 on a server:** the server's own key (`_host_kh`, never refused) or any key linked to pid 0 plays
+  colony 0 from a client. Its welcome adds `"admin": true`, and it is the admin (`is_admin()`; on a normal host,
+  only the host is the admin). Its WORLD changes (pause, speed up) are granted at once (`host_sys`). Other players'
+  WORLD requests go to `world_request` as before.
+- **One PC per colony:** a key that gets in on a colony (a rejoin or a link) drops any other live connection playing
+  that pid. That slot goes now, and the reason is "Opened on another PC" (refuse + 4001 close).
+- **Admin over the wire** (server only): client `{t: "admin", op, pid, id}`, where op is kick, ban, rotate_code,
+  new_claim, cancel_claim, new_link, cancel_link, unlink or stop. The server answers
+  `{t: "admin_result", op, why}` ("" = done, which a client receives as `admin_note(op, why)`), then
+  `{t: "admin_info", code, claims, links, pcs, banned}`. admin_info is also sent to pid-0 peers on every roster change.
+  On a client, kick/ban/new_claim/cancel_claim/new_link/cancel_link/unlink/stop_server return "" once asked, or
+  "Only the host can do that." (`Session.NOT_ADMIN`) without asking when not the admin. rotate_code returns "".
+  claim_info/link_info/linked_pcs/players_info "banned" read the last admin_info. A non-admin's admin message
+  gets admin_result NOT_ADMIN. Ops from anyone except a pid-0 peer are refused.
+- **Link another PC:** `new_link(pid)` gives a one-time code (`CLAIM_TTL`, unique across the invite code and every
+  claim and link; a new code replaces the old one). Errors: "The host's colony can be linked only when the world runs
+  as a server." for pid 0 on a normal host; "That colony has not joined yet.". The code itself is `link_info(pid).code`.
+  `cancel_link(pid)` ("That colony has no link code."). The joiner sends it in hello `claim` (the same Join-page
+  field). The host checks claim codes first, then link codes:
+  - an expired link code: "That link code has expired. Ask the host for a new one.";
+  - an unlanded pid: WRONG;
+  - pid 0 on a normal host: "The host's colony is played on the host's PC.";
+  - the key owns another landed colony: TAKEN;
+  - otherwise the key is ADDED to the colony (`WorldMp.take_link`), and the welcome carries `code`.
+  On a normal host, a key mapped to pid 0 by a link is refused with the same host-colony line.
+- **Linked PCs:** `linked_pcs(pid)` = `[{id, added, linked, online}]`. id is the first 8 hex characters of the key
+  HASH (never the key). added is the unix time it was linked (0 = the colony's own PC). The own PC comes first, then
+  linked PCs by time. `unlink(pid, id)` forgets a linked key and drops it if it is playing ("This PC was unlinked
+  from its colony."). Errors: "Only a linked PC can be removed." and "That PC is not linked to this colony.".
+  ban bans every key of the colony. Move to new PC (`take_claim`) drops every older key, linked ones too.
+- **Stop:** `stop_server()` (the admin's "stop"; "This world is not running as a server." otherwise) refuses every
+  peer with "The server was stopped.", then emits `stop_requested`. main saves and quits; let a frame or two pass
+  so the close frames go out.
+- **mp.json:** adds `"linked": {"<key hash>": unix seconds}` (keys added by a link; `lock` keeps them, and only the
+  colony's own key is replaced) and `"links": {"<pid>": {code, expires}}`, each only when non-empty. `keys_of(pid)`
+  lists the own key first, then linked keys by time; `pid_key(pid)` is the first. Tests: `tests/test_mp_link.gd`,
+  `tests/test_server_mode.gd`.
