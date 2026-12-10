@@ -167,6 +167,7 @@ var worlds_dir := "user://worlds/"   # tests point this elsewhere
 var world_store
 var world_id := ""            # "" = a dev game with no world folder
 var net = null                # lane lockstep: net/session.gd while a multiplayer world runs (host or guest)
+var host_pvp := true          # MP-UI hand-off 3: the title's PvP choice when this machine hosts (no sim/net rule yet)
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -2122,6 +2123,8 @@ func _wp_map_new(sp: Vector2) -> void:
 # --- Multiplayer (lane lockstep) ----------------------------------------------------------------------------------
 
 ## Title > Host Selected World: play it, then open it to friends (the invite code shows on top, copied too).
+## MP-UI hand-off 5: the session is made here, synchronously, and stays in `net` (the title binds it right after the
+## emit); a failed start leaves `net` null.
 func host_world(id: String) -> void:
 	if not Session.mp_enabled() or not play_world(id):   # multiplayer is hidden unless the game runs with --mp
 		return
@@ -2130,11 +2133,19 @@ func host_world(id: String) -> void:
 	net.players_path = "user://mp/players_%s.json" % id
 	add_child(net)
 	net.attached.connect(_net_attached)
+	# MP-UI hand-off 2: the host's civilization from the title's names page (else the default for the saved name).
+	net.my_civ = title.host_civ if title.host_civ != "" else Session.default_civ(Session.saved_name("Host"))
+	# MP-UI hand-off 3: the PvP choice. No session/sim PvP rule exists yet (mp-world / mp-net-int own it): main keeps
+	# it, and hands it over only once the session has the field.
+	host_pvp = bool(title.host_pvp)
+	if "pvp" in net:
+		net.pvp = host_pvp
 	var err: String = net.start_host(sim, Session.saved_name("Host"), Session.PORT)
 	if err != "":
 		hud.toast("Could not host: " + err)
 		_net_close()
 		return
+	Contract.bind_net(net)   # MP-UI hand-off 6: the host's session is MY session at once (the title binds it too)
 	DisplayServer.clipboard_set(net.code)
 	hud.toast("Hosting. Invite code %s (copied)" % net.code)
 
@@ -2153,10 +2164,13 @@ func join_world(code: String, name: String) -> void:
 		title.join_status(err)
 		_net_close()
 		return
-	Session.save_name(name)
+	if name != TitleMenu.PLACEHOLDER_NAME:   # MP-UI hand-off 4: the title's stand-in name is never saved as mine
+		Session.save_name(name)
+	_watch_join()                            # MP-UI hand-off 8: Back off the Multiplayer page gives this join up
 
 ## A world from the session: the first one (we joined) or a re-load after someone else joined (same view).
 func _net_attached(s, first: bool) -> void:
+	Contract.bind_net(net)        # MP-UI hand-off 6: MY pid for the UI even if the title is gone (idempotent)
 	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
 	if first:
 		_enter_world("", {})
@@ -2174,3 +2188,32 @@ func _net_close() -> void:
 		net.close()
 		net.queue_free()
 		net = null
+		Contract.unbind_net()   # MP-UI hand-off 7: no session = MY pid 0 again (session end, quit to title, a failed start)
+
+## MP-UI hand-off 8: a join still waiting for its world is given up when the title leaves the Multiplayer page (its
+## Back button or Esc; the page's Names step is still the join). title.back() only closes it from the Names page, so
+## main watches: connected only while a client join is pending (never in single player), a few field reads a frame,
+## and it disconnects itself once the world opens or the session is gone.
+const JOIN_PAGES := ["multiplayer", "names"]
+
+func _watch_join() -> void:
+	var tree := get_tree()
+	if tree != null and not tree.process_frame.is_connected(_join_watch):
+		tree.process_frame.connect(_join_watch)
+
+func _join_watch() -> void:
+	if net == null or playing:
+		_unwatch_join()
+		return
+	if String(net.role) != "client":   # the title's Names Back closed it (role ""): free it too
+		_unwatch_join()
+		_net_close()
+		return
+	if title.visible and not (title.current_page() in JOIN_PAGES):
+		_unwatch_join()
+		_net_close()
+
+func _unwatch_join() -> void:
+	var tree := get_tree()
+	if tree != null and tree.process_frame.is_connected(_join_watch):
+		tree.process_frame.disconnect(_join_watch)
