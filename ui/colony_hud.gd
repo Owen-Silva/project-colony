@@ -31,6 +31,8 @@ const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the 
 const Charter = preload("res://sim/charter.gd")              # lane charter2: a chartered hall stays
 const Power = preload("res://sim/power.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")             # lane bldg-crew: who works here (citizens worlds)
+const Orders = preload("res://sim/orders.gd")                 # lane fix-screens: idle_parts (read-only can_work)
+const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens: DC.Job.NONE = resting
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
@@ -268,11 +270,16 @@ func refresh(sim, selected_id: int) -> void:
 		if _res_chips[r].visible != _res_seen[r]:
 			_res_chips[r].visible = _res_seen[r]
 			relayout = true
-	var t := status_text(c)
+	var ip := idle_parts(c)
+	var t := status_text(c, ip)
 	_warn(res_label, c.storage_free() <= 0)
 	if res_label.text != t:
 		relayout = relayout or res_label.text.length() != t.length()
 		res_label.text = t
+		var tip := idle_tip(ip)              # lane fix-screens: who the counts are (citizens on), on change only
+		if res_label.tooltip_text != tip:
+			res_label.tooltip_text = tip
+			res_label.mouse_filter = Control.MOUSE_FILTER_IGNORE if tip == "" else Control.MOUSE_FILTER_PASS
 	relayout = _refresh_cit(sim) or relayout
 	if relayout:                     # shrink/grow the bar to its content, kept centred
 		_res_bar.reset_size()
@@ -378,8 +385,60 @@ static func cit_text(sim, compact := false) -> String:
 	return "%d %s   Public stores %d   Family stores %d   Approval %d" % [n, "family" if n == 1 else "families", pub,
 		fam, UiApi.approval(sim)]
 
-static func status_text(c) -> String:
-	var t := "Colonists %d (%d idle)   Storage %d/%d" % [c.population(), c.orders.idle_count(c) if c.orders != null else c.idle_count(), c.stock_total(), c.capacity()]
+## lane fix-screens (qa-fun #5): who the HUD's old "(N idle)" really counted. Citizens off: Vector2i(idle, -1), the
+## old count (jobless, no order: they really stand idle). Citizens on, most of those people were not idle: family
+## members their family's review left on Job.NONE "rest" (choices.gd "rests: needs met"; the People screen's
+## "resting"), family members gathering / building / on a bounty for their family were busy. So: Vector2i(
+## unassigned, resting) where unassigned = works crew with no job and nothing to do (the crew roster's "Idle": the
+## only people Add crew can place) + anyone holding after your order; resting = family members on Job.NONE.
+## Read-only: one walk of c.agents (as orders.idle_count), no allocation.
+static func idle_parts(c) -> Vector2i:
+	var ord = c.orders
+	if not ("cit_host" in c) or c.cit_host == null:
+		return Vector2i(ord.idle_count(c) if ord != null else c.idle_count(), -1)
+	var unas := 0
+	var rest := 0
+	for a in c.agents:
+		if not Orders.can_work(a, c):
+			continue                             # children (as idle_count)
+		var o = ord.by_agent.get(int(a.id)) if ord != null else null
+		if o != null:
+			if String(o.k) == "hold":
+				unas += 1                        # waiting where you sent them
+			continue
+		if int(a.b) != 0:
+			continue
+		if int(a.get("gov", 0)) == 1:
+			if String(a.task.get("k", "")) == "" and int(a.task.get("ar", 0)) == 0:
+				unas += 1
+		elif int(a.get("job", 0)) == DC.Job.NONE:
+			rest += 1
+	return Vector2i(unas, rest)
+
+## The status line's colonist part: "Colonists 20 (14 idle)" (citizens off), "Colonists 20 (2 unassigned, 8 resting)", zero parts left out, "(all working)" when both are 0.
+static func colonists_text(c, ip: Vector2i) -> String:
+	if ip.y < 0:
+		return "Colonists %d (%d idle)" % [c.population(), ip.x]
+	var parts: Array = []
+	if ip.x > 0:
+		parts.append("%d unassigned" % ip.x)
+	if ip.y > 0:
+		parts.append("%d resting" % ip.y)
+	return "Colonists %d (%s)" % [c.population(), "all working" if parts.is_empty() else ", ".join(parts)]
+
+## The status line's hover (citizens on; "" off). Built only when the line changes.
+static func idle_tip(ip: Vector2i) -> String:
+	if ip.y < 0:
+		return ""
+	return ("Unassigned: %d. Works crew with no job (or waiting where you sent them): put them to work with Add crew"
+		+ " on a public building.\nResting: %d. Family members whose family has no work for them right now; their"
+		+ " family's review sets them to work (People, 4).\nEveryone else is working: at a building, gathering or"
+		+ " building for their family, or in the works crew.") % [ip.x, ip.y]
+
+static func status_text(c, ip := Vector2i(-1, -1)) -> String:
+	if ip == Vector2i(-1, -1):
+		ip = idle_parts(c)
+	var t := "%s   Storage %d/%d" % [colonists_text(c, ip), c.stock_total(), c.capacity()]
 	if c.storage_free() <= 0:
 		t += "  FULL!"
 	if c.productivity() < 100:
