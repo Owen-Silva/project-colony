@@ -115,6 +115,7 @@ func _initialize() -> void:
 	for i in samples:
 		p.run(STEP, "")
 		ns += 1
+		_deaths_scan((i + 1) * STEP / TPM)
 		if (i + 1) * STEP % (TPM * 30) == 0 and c.cit != null:
 			_series(tag, (i + 1) * STEP / TPM)
 		var night: bool = int(p.s.day_time) >= Defs.NIGHT_START
@@ -250,9 +251,70 @@ func _initialize() -> void:
 	print("CITIDLE %s tech first=%s first_id=%s done=%d" % [tag, str(first_tech) if first_tech >= 0 else "never",
 		first_tech_id if first_tech_id != "" else "-", c.tech.done.size()])
 	print("CITIDLE %s stats %s" % [tag, _kv(stt)])
+	var dk := _death_why.keys()
+	dk.sort()
+	var dp := PackedStringArray()
+	for k in dk:
+		dp.append("%s=%d" % [k, int(_death_why[k])])
+	print("CITIDLE %s deaths_by %s" % [tag, " ".join(dp) if dp.size() > 0 else "-"])
 	print("CITIDLE END %s min=%d pop=%d hh=%d deaths=%d cpu=%ds hash=%d" % [tag, minutes, c.population(),
 		c.cit.household_ids().size(), int(p.deaths), (Time.get_ticks_msec() - t0) / 1000, p.s.state_hash()])
 	quit(0)
+
+## Round 2 (read-only): each death this sample: the cause from the colony's event lines ("A colonist died (X)"),
+## and who vanished: life stage, last job, whether their family had a home, night or day, and where they were from
+## the family home (tiles). Totals by cause and last job go on the deaths_by line.
+var _ev_prev: Array = []
+var _last := {}          # aid -> [job, hh, x, y, age-stage text]
+var _death_why := {}
+
+func _deaths_scan(m: int) -> void:
+	var ev: Array = c.events
+	var k := 0
+	var best := 0
+	for k0 in range(mini(ev.size(), _ev_prev.size()), 0, -1):
+		var ok := true
+		for j in k0:
+			if str(ev[j]) != str(_ev_prev[_ev_prev.size() - k0 + j]):
+				ok = false
+				break
+		if ok:
+			best = k0
+			break
+	var causes: Array = []
+	for j in range(best, ev.size()):
+		var e := str(ev[j])
+		if e.begins_with("A colonist died ("):
+			causes.append(e.substr(17, e.find(")") - 17))
+	_ev_prev = ev.duplicate()
+	var seen := {}
+	for a in c.agents:
+		seen[int(a.id)] = true
+	var night: bool = int(p.s.day_time) >= Defs.NIGHT_START
+	var ci := 0
+	for aid in _last.keys():
+		if seen.has(aid):
+			continue
+		var l: Array = _last[aid]
+		var cause: String = str(causes[ci]) if ci < causes.size() else "?"
+		ci += 1
+		var hid: int = int(l[1])
+		var home := 0
+		var dist := -1
+		if hid > 0 and c.cit.hh != null and c.cit.hh.is_alive(hid):
+			home = int(c.cit.hh.home[hid])
+			var hb = c.building(home) if home > 0 else null
+			if hb != null:
+				dist = absi(int(l[2]) / Defs.SUB - int(hb.x)) + absi(int(l[3]) / Defs.SUB - int(hb.y))
+		var key := "%s/job%d" % [cause.replace(" ", "_"), int(l[0])]
+		_death_why[key] = int(_death_why.get(key, 0)) + 1
+		print("CITIDLE death m=%d aid=%d cause=%s stage=%s job=%d hh=%d home=%d dist=%d night=%s task=%s" % [m, aid, cause,
+			l[4], int(l[0]), hid, home, dist, night, l[5]])
+	_last.clear()
+	for a in c.agents:
+		var stg := "child" if not Families.can_work(a) else "adult"
+		_last[int(a.id)] = [int(a.get("job", 0)), int(a.get("hh", 0)), int(a.x), int(a.y), stg,
+			String(a.task.get("k", ""))]
 
 ## Every 30 game minutes: pop, hungry / starving now, the public food, the crew (members / places), job counts by
 ## DC.Job, the dry marks, job changes and reviews so far.
@@ -274,6 +336,14 @@ func _series(tag: String, m: int) -> void:
 	var js := PackedStringArray()
 	for j in 6:
 		js.append(str(int(jobs.get(j, 0))))
+	var gs := PackedStringArray()
+	for r in c.stock.size():
+		var n := int(c.stock[r])
+		if n >= 5:
+			gs.append("%s:%d(p%d)" % [Defs.RES_NAMES[r], n, int(cit.pub[r])])
+	print("CITIDLE %s store m=%d cap=%d stock=%d free=%d food_room=%d food=%d incoming=%d goods=%s" % [tag, m,
+		c.capacity(), c.stock_total(), c.storage_free(), c.food_room(), c.food_stored(), int(c.storage_incoming),
+		",".join(gs)])
 	var stt: Dictionary = cit.stats()
 	print("CITIDLE %s series m=%d pop=%d hungry=%d starving=%d pubfood=%d crew=%d/%d jobs(n,b,c,s,cr,bo)=%s dry=%d jc=%d rv=%d ev=%d" % [
 		tag, m, c.population(), hu, st, pf, cit.crew_ids().size(), int(cit.gov.crew_slots), ",".join(js),
