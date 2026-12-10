@@ -77,6 +77,7 @@ func _ready() -> void:
 	root.add_child(players_chip)
 	players_chip.pressed.connect(open_players)
 	tab_list = TabList.new()
+	tab_list.hud = self
 	root.add_child(tab_list)
 	_layout()
 	if ResourceLoader.exists(OPTIONS_PATH):
