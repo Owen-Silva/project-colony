@@ -2,11 +2,12 @@ extends SceneTree
 ## QA lane qa-mp (2026-12-10): multiplayer through the REAL game UI, one process per player on one machine
 ## (the host listens on 127.0.0.1:41730; clients pass --mp-url=ws://127.0.0.1:41730 and --profile=N for their own
 ## player key). The processes coordinate through flag files in <out>/bus. Every check prints
-##   MPQA CHECK <role> PASS|FAIL <item> | expected <e> | got <g>
+##   MPQA CHECK <role> PASS|FAIL|SKIP|N/A <item> | expected <e> | got <g>   (SKIP / N/A: "got" is the reason)
 ## and notes / shots print "MPQA NOTE <role> ..." / "MPQA SHOT <role> <file>". Roles (story mode):
 ##   host  : Multiplayer > New World to Host > Create > names > hosting; Players panel; kick, ban, new code; desync
-##           watch; kills cara (drop); Save & Quit; hosts again; final roster
-##   alice : wrong code, bad / duplicate names, joins; chat; leaves + rejoins with the OLD code; desync (perturbs her
+##           watch; kills cara (closed socket); Save & Quit; hosts again; final roster; freezes cara2 (SIGSTOP: a silent
+##           peer, dropped after KICK_AFTER_MS) and wakes it (SIGCONT). Chat: N/A (no network chat in this build).
+##   alice : wrong code, bad / duplicate names, joins; leaves + rejoins with the OLD code; desync (perturbs her
 ##           own sim); host-gone message; rejoins after the re-host
 ##   bob   : joins; banned; refused on rejoin
 ##   cara  : joins; kicked; rejoins; is killed (drop). cara2 = cara restarted: rejoins from the Recent list
@@ -29,7 +30,10 @@ var role := "host"
 var mode := "story"
 var play_s := 120.0
 var cap_s := 1500.0
-var counts := {"PASS": 0, "FAIL": 0}
+var counts := {"PASS": 0, "FAIL": 0, "SKIP": 0, "N/A": 0}
+var quit_n := 0      # probes: hud.quit_to_title / hud.resume_pressed emits (the pause menu's buttons)
+var resume_n := 0
+var _leave_got := ""
 var _done := false
 
 func _initialize() -> void:
@@ -67,6 +71,16 @@ func check(item: String, expected: String, got: String, ok: bool) -> bool:
 	counts["PASS" if ok else "FAIL"] += 1
 	print("MPQA CHECK %s %s %s | expected %s | got %s" % [role, "PASS" if ok else "FAIL", item, expected, got.replace("\n", " / ")])
 	return ok
+
+## A check that could not run here (the reason in "got"); never counted as a pass or a fail.
+func skip(item: String, why: String) -> void:
+	counts["SKIP"] += 1
+	print("MPQA CHECK %s SKIP %s | expected (not run) | got %s" % [role, item, why.replace("\n", " / ")])
+
+## A check that does not apply to this build (the reason in "got").
+func na(item: String, why: String) -> void:
+	counts["N/A"] += 1
+	print("MPQA CHECK %s N/A %s | expected (not applicable) | got %s" % [role, item, why.replace("\n", " / ")])
 
 func shot(name: String) -> void:
 	if DisplayServer.get_name() == "headless":
@@ -240,17 +254,124 @@ func names_continue(name: String, civ := "") -> String:
 			return "left names page: %s / %s" % [title_page(), join_text()]
 	return "timeout"
 
-func leave_game() -> bool:
-	qa.esc_clear()
-	await qa.frames(2)
-	qa.tap(KEY_ESCAPE)
-	await qa.wait(0.5)
-	await shot("pause_menu")
-	note("pause menu buttons: %s" % str(texts_with("quit")))
-	if not await click_text("Save & Quit to Title"):
-		main.quit_to_title()
-		note("FALLBACK main.quit_to_title()")
-	return await until(func(): return main.title.visible and not main.playing, 30.0)
+## Every layer that takes an Esc before the pause menu would open (main.escape() order, plus the Players panel, which
+## eats Esc in its own _input), by name. Used for notes only.
+func open_layers() -> Array:
+	var l: Array = []
+	var p = panel()
+	if p != null and is_instance_valid(p) and p.is_open():
+		l.append("players panel")
+	if main.landing_laws != null and main.landing_laws.is_open():
+		l.append("landing laws")
+	if main._wp_open():
+		l.append("waypoint dialog")
+	if main.console != null and main.console.is_open():
+		l.append("console")
+	if main.menu_bar != null and main.menu_bar.more_open():
+		l.append("more menu")
+	var screens := {"inventory": main.inventory, "storage": main.storage_screen, "tech": main.tech_screen,
+		"overview": main.overview, "econ": main.econ_screen, "trade": main.trade_screen}
+	for k in screens:
+		var scr = screens[k]
+		if scr != null and scr.is_open():
+			l.append(String(k))
+	if main.hud.panel.visible:
+		l.append("pause menu")
+	elif main.hud.menu_open():
+		l.append("options")
+	if main.selected_id != 0:
+		l.append("selection")
+	if main.map_view.visible:
+		l.append("map")
+	if main.command != null and main.command.is_active():
+		l.append("command mode")
+	if main.build_mode != null and bool(main.build_mode.get("active")):
+		l.append("build mode")
+	var sel = main.selection.get("selected") if main.selection != null else null
+	if (sel is Array or sel is Dictionary) and not sel.is_empty():
+		l.append("colonist selection")
+	return l
+
+## Awaited: close the Players panel (it eats Esc itself; qa.esc_clear does not count it), then every other layer
+## qa.esc_clear knows, so the next Esc reaches main.escape(). Every Esc here is awaited (qa-mp3: an unawaited clear
+## raced the pause menu and closed it just before the click).
+func clear_ui() -> bool:
+	for i in 4:
+		var p = panel()
+		if p == null or not is_instance_valid(p) or not p.is_open():
+			break
+		note("clear_ui: Esc closes the Players panel")
+		await qa.tap(KEY_ESCAPE)
+		await qa.frames(2)
+	var ok: bool = await qa.esc_clear()
+	var left := open_layers()
+	if not ok or left.has("players panel"):
+		note("clear_ui: still open %s" % str(left))
+	return ok and not left.has("players panel")
+
+## Esc until the pause menu (hud.panel) shows, at most 4 presses; each press notes the layers it had to peel.
+func open_pause_menu() -> bool:
+	for i in 4:
+		if main.hud.panel.visible:
+			return true
+		note("open_pause_menu: Esc %d, open layers %s" % [i + 1, str(open_layers())])
+		await qa.tap(KEY_ESCAPE)
+		await until(func(): return main.hud.panel.visible, 1.0)
+	return main.hud.panel.visible
+
+func _on_quit_probe() -> void:
+	quit_n += 1
+
+func _on_resume_probe() -> void:
+	resume_n += 1
+
+## Counters on the pause menu's two buttons (connected once per hud; main's own handlers run first).
+func probe_hud() -> void:
+	if main.hud == null:
+		return
+	if not main.hud.quit_to_title.is_connected(_on_quit_probe):
+		main.hud.quit_to_title.connect(_on_quit_probe)
+	if not main.hud.resume_pressed.is_connected(_on_resume_probe):
+		main.hud.resume_pressed.connect(_on_resume_probe)
+
+## One Save & Quit try through real input: an awaited clear, Esc until the pause menu shows, a real click on
+## "Save & Quit to Title". Reached = title open, not playing, no session, and the button's signal fired.
+func _leave_attempt(n: int) -> bool:
+	await clear_ui()
+	var q0 := quit_n
+	var r0 := resume_n
+	var menu := await open_pause_menu()
+	await shot("pause_menu" if n == 1 else "pause_menu_retry")
+	var b: Button = qa.button("Save & Quit to Title") if menu else null
+	note("leave attempt %d before the click: menu visible %s, button %s at %s, layers %s, pause menu buttons %s" % [n,
+		str(main.hud.panel.visible), "found" if b != null else "none", str(QaLib.rect_of(b)) if b != null else "-",
+		str(open_layers()), str(texts_with("quit"))])
+	if b == null:
+		_leave_got = "attempt %d: no pause menu or no visible Save & Quit button (menu %s, layers %s)" % [n,
+			str(main.hud.panel.visible), str(open_layers())]
+		note(_leave_got)
+		return false
+	await press(b)
+	var ok := await until(func(): return main.title.visible and not main.playing and main.net == null, 30.0)
+	_leave_got = "attempt %d: quit signal x%d, resume x%d, playing %s, title %s, menu %s, net %s" % [n, quit_n - q0,
+		resume_n - r0, str(main.playing), str(main.title.visible), str(main.hud.panel.visible),
+		"none" if main.net == null else String(main.net.role)]
+	note("leave attempt %d after the click: %s" % [n, _leave_got])
+	return ok and quit_n > q0
+
+## Save & Quit to Title. The check `item` passes only when attempt 1 reached the title; one real retry (same input
+## path, no direct game call) keeps the story going. Returns: on the title now.
+func leave_game(item: String) -> bool:
+	probe_hud()
+	var ok1 := await _leave_attempt(1)
+	var got1 := _leave_got
+	var ok := ok1
+	if not ok1:
+		ok = await _leave_attempt(2)
+		note("leave retry: %s" % _leave_got)
+		got1 += " | retry " + _leave_got
+	check(item, "attempt 1: Esc -> pause menu -> click Save & Quit -> title, not playing, no session", got1, ok1)
+	return ok
 
 func open_players() -> bool:
 	var chip = main.hud.players_chip if main.hud != null else null
@@ -420,8 +541,7 @@ func _host_workaround() -> bool:
 	var ok := await until(func(): return main.playing, 60.0)
 	check("workaround: single-player Create opens the world", "playing", str(main.playing), ok)
 	await qa.wait(2.0)
-	ok = await leave_game()
-	check("workaround: Save & Quit to Title", "title", str(ok), ok)
+	ok = await leave_game("workaround: Save & Quit to Title")
 	await go_multiplayer()
 	note("workaround host row: %s" % str(await select_host_row("QA MP Solo")))
 	await click_text("Host Selected World")
@@ -455,13 +575,8 @@ func _host() -> void:
 	check("Players panel online count", "4/6 online", cnt, cnt == "4/6 online")
 	note("panel code label '%s'" % (String(p.code_label.text) if p != null else ""))
 	await shot("panel_four")
-	# --- chat
-	flag("chat_go")
-	await wait_flag("chat_sent", 60.0)
-	await qa.wait(2.0)
-	var seen := texts_with("hello from alice")
-	check("chat: alice's line reaches the host", "'hello from alice' visible on the host", str(seen), not seen.is_empty())
-	await shot("after_chat")
+	# --- chat: this build has no network chat (T opens the local command console; typed text never leaves the game)
+	na("chat: a player's line reaches the others", "no network chat in this build (T = the local command console)")
 	# --- kick cara
 	if not p.is_open():
 		await open_players()
@@ -504,7 +619,7 @@ func _host() -> void:
 	await qa.wait(1.0)
 	note("roster after code change: " + roster_names())
 	# --- desync
-	qa.esc_clear()
+	await clear_ui()
 	flag("desync_go")
 	var t0 := Time.get_ticks_msec()
 	var lines := {}
@@ -557,8 +672,7 @@ func _host() -> void:
 	var pids := {"Alice": pid_of("Alice"), "Dan": pid_of("Dan"), "Cara": pid_of("Cara")}
 	flag("pids", JSON.stringify(pids))
 	flag("host_quitting")
-	var left := await leave_game()
-	check("host Save & Quit to Title", "title", str(left), left)
+	await leave_game("host Save & Quit to Title")
 	flag("host_quit")
 	await qa.wait(8.0)
 	await go_multiplayer()
@@ -583,7 +697,7 @@ func _host() -> void:
 	await open_players()
 	await shot("panel_rehost")
 	# --- version / protocol mismatch
-	qa.esc_clear()
+	await clear_ui()
 	flag("vers_go")
 	await wait_flag("vers_done", 120.0)
 	# --- a short calm stretch with 4 players to sample the status line
@@ -677,25 +791,12 @@ func _alice() -> void:
 	note("join toast texts: %s" % str(texts_with("joined")))
 	await shot("ingame")
 	flag("alice_in", str(pid0))
-	# --- chat
-	await wait_flag("chat_go", 240.0)
-	qa.tap(KEY_T)
-	await qa.wait(0.4)
-	qa.type_text("hello from alice")
-	await qa.wait(0.3)
-	await shot("chat_typing")
-	qa.tap(KEY_ENTER)
-	await qa.wait(1.0)
-	note("alice console after Enter: %s" % str(texts_with("hello") + texts_with("command") + texts_with("unknown")))
-	await shot("chat_sent")
-	flag("chat_sent")
-	qa.esc_clear()
+	# (chat: N/A in this build, no network chat; the host prints the N/A line. qa-mp3: typing here leaked hotkeys.)
 	# --- leave and rejoin with the OLD code (known player)
-	await wait_flag("code2", 400.0)
+	await wait_flag("code2", 600.0)
 	await qa.wait(1.0)
 	var colony_before := _colony_line(pid0)
-	ok = await leave_game()
-	check("alice Save & Quit to Title (leave)", "title", str(ok), ok)
+	ok = await leave_game("alice Save & Quit to Title (leave)")
 	note("alice after leaving: join line '%s'" % join_text())
 	await shot("left")
 	await qa.wait(2.0)
