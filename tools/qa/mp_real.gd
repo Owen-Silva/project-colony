@@ -364,9 +364,17 @@ func _host_start() -> String:
 	note("host names page texts: %s" % str(texts_with("name")))
 	var r := await names_continue("Hosty")
 	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 20.0)
-	check("host names Continue -> hosting", "playing + invite code", "%s, code '%s'" % [r, String(net().code) if net() else ""], ok)
-	if not ok:
+	check("host names Continue -> hosting (real Multiplayer > New World to Host path)", "playing + invite code",
+		"%s, code '%s', page %s, toast/join '%s'" % [r, String(net().code) if net() else "", title_page(), join_text()], ok)
+	if not ok and OS.get_environment("MPQA_HOST_WORKAROUND") == "1":
 		ok = await _host_workaround()
+	if not ok:
+		await shot("host_not_hosting")
+		var why := "HOST DID NOT START: New World to Host -> names -> Continue never reached playing + invite code (%s)" % r
+		flag("host_failed", why)
+		flag("end", why)
+		_finish(why)
+		return ""
 	await qa.wait(0.4)
 	var toast := texts_with("invite code")
 	var code := String(net().code) if net() else ""
@@ -594,6 +602,26 @@ func _host() -> void:
 
 # --- clients -----------------------------------------------------------------------------------------------------
 
+## Clients: the invite code, or stop loudly if the host never started hosting (bus flag host_failed).
+func wait_code(sec: float) -> String:
+	await until(func(): return has_flag("code") or has_flag("host_failed"), sec)
+	if has_flag("host_failed") or not has_flag("code"):
+		_finish("no invite code: the host never started hosting (%s)" % read_flag("host_failed"))
+		return ""
+	return read_flag("code")
+
+## A wrong / old invite code: net/session.gd _hello refuses with exactly "Wrong invite code." -> client _end -> main
+## _net_ended -> title.show_page("join") (= the Multiplayer page) + join_status(why) on the JoinStatus label. Assert
+## that exact line, that page, and that the client did NOT join (not playing, no session, no colony), 2 s later too.
+const WRONG_CODE := "Wrong invite code."
+func check_wrong_code(item: String, r: String) -> bool:
+	await qa.wait(2.0)   # a late welcome would show up here
+	var got := "ui_join '%s' | join line '%s' | page %s | playing %s | session %s | my pid %d" % [r, join_text(),
+		title_page(), str(main.playing), "none" if net() == null else String(net().role), my_pid()]
+	var ok := r == "refused: " + WRONG_CODE and join_text() == WRONG_CODE and title_page() == "multiplayer" \
+		and not main.playing and net() == null
+	return check(item, "refused: %s, still on the Multiplayer (join) page, not playing, no session" % WRONG_CODE, got, ok)
+
 func _join_new(code: String, name: String) -> bool:
 	var r := await ui_join(code)
 	if r == "names":
@@ -606,11 +634,13 @@ func _join_new(code: String, name: String) -> bool:
 	return ok
 
 func _alice() -> void:
-	var code := await wait_flag("code", 240.0)
+	var code := await wait_code(240.0)
+	if code == "":
+		return
 	await go_multiplayer()
 	await shot("title_mp")
 	var r := await ui_join("ZZZZ-9999", 20.0)
-	check("wrong invite code refused with a clear message", "refused: Wrong invite code.", r, r.begins_with("refused") and r.to_lower().contains("code"))
+	await check_wrong_code("wrong invite code refused with the exact message, client not joined", r)
 	await shot("wrong_code")
 	r = await ui_join("ABC", 10.0)
 	note("short code: %s" % r)
@@ -747,7 +777,9 @@ func _colony_line(pid: int) -> String:
 	return "buildings %d agents %d" % [nb, na]
 
 func _bob() -> void:
-	var code := await wait_flag("code", 240.0)
+	var code := await wait_code(240.0)
+	if code == "":
+		return
 	await wait_flag("alice_in", 300.0)
 	if not await _join_new(code, "Bob"):
 		return
@@ -765,7 +797,9 @@ func _bob() -> void:
 	await wait_flag("end", 900.0)
 
 func _cara() -> void:
-	var code := await wait_flag("code", 240.0)
+	var code := await wait_code(240.0)
+	if code == "":
+		return
 	await wait_flag("alice_in", 300.0)
 	if not await _join_new(code, "Cara"):
 		return
@@ -820,10 +854,12 @@ func _cara2() -> void:
 	await wait_flag("end", 600.0)
 
 func _dan() -> void:
-	var code := await wait_flag("code", 240.0)
+	var code := await wait_code(240.0)
+	if code == "":
+		return
 	var code2 := await wait_flag("code2", 900.0)
 	var r := await ui_join(code, 20.0)
-	check("old invite code refused for a new player after New code", "refused: Wrong invite code.", r, r.begins_with("refused"))
+	await check_wrong_code("old invite code refused for a new player after New code (exact message, not joined)", r)
 	await shot("old_code")
 	r = await ui_join(code2, 30.0)
 	if r == "names":
@@ -845,7 +881,10 @@ func _dan() -> void:
 	await wait_flag("end", 400.0)
 
 func _vers() -> void:
-	await wait_flag("vers_go", 1500.0)
+	await until(func(): return has_flag("vers_go") or has_flag("host_failed"), 1500.0)
+	if has_flag("host_failed"):
+		_finish("no invite code: the host never started hosting")
+		return
 	var code := read_flag("code3")
 	# (1) a raw hello with an older protocol (what a v0.1.9 game sends: proto 2)
 	var ws := WebSocketPeer.new()
