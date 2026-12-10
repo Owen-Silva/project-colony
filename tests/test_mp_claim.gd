@@ -140,7 +140,7 @@ func _sam(t, h, url: String, stay := false):
 ## the moved reason (even with the invite code); the used code is refused; the new key rejoins without a code.
 func test_mp_claim_websocket_happy_path(t) -> void:
 	var port := _port(0)
-	var mp := t.tmp_dir + "claim_happy/mp.json"
+	var mp: String = t.tmp_dir + "claim_happy/mp.json"
 	var h = _host(t, port, mp)
 	if h == null:
 		return
@@ -319,7 +319,7 @@ func test_mp_claim_websocket_host_banned_taken(t) -> void:
 
 ## Pending claims and moved keys survive a reopen (a new host session) with everything else; expiry still applies.
 func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
-	var path := t.tmp_dir + "claim_wm/mp.json"
+	var path: String = t.tmp_dir + "claim_wm/mp.json"
 	var a = WorldMp.new()
 	a.open(path)
 	a.set_code("ABCD-EFGH")
@@ -352,7 +352,7 @@ func test_mp_claim_world_mp_keeps_pending_claims(t) -> void:
 
 ## An mp.json written before claims (no "claims", no "moved") loads with none and its locks intact.
 func test_mp_claim_old_mp_json_loads(t) -> void:
-	var path := t.tmp_dir + "claim_old/mp.json"
+	var path: String = t.tmp_dir + "claim_old/mp.json"
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	var sam := WorldMp.key_hash(SAM_KEY)
 	var bad := WorldMp.key_hash(ODD_KEY)
