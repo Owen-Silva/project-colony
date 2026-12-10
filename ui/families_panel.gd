@@ -16,6 +16,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 
 const P = preload("res://game/art/palette.gd")
 const TITLE := P.BRASS[1]                 # overview's amber head is too faint on the parchment ResourceBar
+const COL_GAP := 12                      # art px between the two Counts columns (polish-1210c)
 const POLICY_NAMES := {"open": "Open", "limited": "Limited", "closed": "Closed"}
 
 var _sim = null
@@ -41,11 +42,19 @@ func _init() -> void:
 	_body = VBoxContainer.new()
 	GameTheme.set_sep(_body, 2)
 	v.add_child(_body)
+	# polish-1210c: the age bands and the year's births / deaths / migrants sit side by side (two columns of three rows,
+	# not six rows), so the card ends with its Immigration buttons above the fold of the overview at 1280x720.
+	var cols := HBoxContainer.new()
+	cols.name = "Counts"
+	GameTheme.set_sep(cols, COL_GAP)
+	_body.add_child(cols)
+	var bands_col := _col(cols)
+	var flows_col := _col(cols)
 	for k in ["children", "adults", "elders"]:
-		_bands[k] = _kv(_body, String(k).capitalize(), "Band_" + k)
-	_births = _kv(_body, "Births", "Births")
-	_deaths = _kv(_body, "Deaths", "Deaths")
-	_migrants = _kv(_body, "Migrants", "Migrants")
+		_bands[k] = _kv(bands_col, String(k).capitalize(), "Band_" + k, 0)
+	_births = _kv(flows_col, "Births", "Births", 0)
+	_deaths = _kv(flows_col, "Deaths", "Deaths", 0)
+	_migrants = _kv(flows_col, "Migrants", "Migrants", 0)
 	var lever_head := _label(_body, "Immigration", 17)
 	lever_head.modulate = Color(1, 1, 1, 0.8)
 	var row := HBoxContainer.new()
@@ -142,13 +151,21 @@ func _put_text(l: Label, text: String) -> void:
 	if l.text != text:
 		l.text = text
 
-func _kv(parent: Control, key: String, value_name: String) -> Label:
+## One column of key/value rows inside the Counts row (both columns share the card's width).
+func _col(parent: Control) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	GameTheme.set_sep(v, 2)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(v)
+	return v
+
+func _kv(parent: Control, key: String, value_name: String, key_art_w := 60) -> Label:
 	var h := HBoxContainer.new()
 	GameTheme.set_sep(h, 6)
 	parent.add_child(h)
 	var k := _label(h, key, 17)
 	k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	GameTheme.set_min(k, (Vector2(120, 0)) / 2.0)
+	GameTheme.set_min(k, Vector2(key_art_w, 0))
 	k.modulate = Color(1, 1, 1, 0.8)
 	var v := _label(h, "-", 18)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

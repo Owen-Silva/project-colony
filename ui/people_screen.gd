@@ -148,6 +148,10 @@ func _build_detail() -> void:
 			v.max_lines_visible = PLAN_LINES
 			v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 			head.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			# polish-1210c: and one line tall at the top of the row, so "Plan" reads on the first line like the other
+			# headings (filling the 2-line row, it was drawn centred between the lines).
+			head.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+			head.name = "H_plan"
 		d[k] = v
 	var g := EUI.grid(detail, 6, 2)
 	g.name = "Needs"
