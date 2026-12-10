@@ -95,8 +95,27 @@ const WALL_BLOCK := -1                              # world.blocked value of a w
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
 var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
-var defences = null              # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
-var supply = null                # army wave 1 (supply H5): the Sim's Supply (runtime ref, set by the Sim; never saved or hashed)
+var defences = null:             # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
+	set(v):
+		defences = v
+		_def_gate = _gate_of(v)
+var supply = null:               # army wave 1 (supply H5): the Sim's Supply (runtime ref, set by the Sim; never saved or hashed)
+	set(v):
+		supply = v
+		_sup_gate = _gate_of(v)
+# Perf (lane army-perf-n1): the `gate` Arrays of defences / supply (shared by reference, see defences.gd / supply.gd).
+# [0] == 0 = no piece / no army turret row ever: _think_idle skips its two method calls on one typed read each.
+# null -> _GATE_OFF (the old checks were false); an object without a gate (a test stub) -> _GATE_ON (always check).
+const _GATE_OFF := [0]
+const _GATE_ON := [1]
+var _def_gate: Array = _GATE_OFF
+var _sup_gate: Array = _GATE_OFF
+
+static func _gate_of(o) -> Array:
+	if o == null:
+		return _GATE_OFF
+	var g = o.get("gate")
+	return g if g is Array else _GATE_ON
 var roads := {}
 var mined := {}
 var auto_assign := false
@@ -1756,13 +1775,14 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
-	if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
-		if _think_arm(a):                               # defences H9: restock
+	if _def_gate[0] != 0 or _sup_gate[0] != 0:   # army-perf-n1: both 0 = defences empty and no army turret row (no-op)
+		if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
+			if _think_arm(a):                               # defences H9: restock
+				return
+			if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
+				return
+		elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
 			return
-		if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
-			return
-	elif supply != null and supply.has_rows() and _think_supply(a):   # wire-d4: army turret rows only (O(1) when none)
-		return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:
@@ -2467,26 +2487,6 @@ func _go(a: Dictionary) -> void:
 				return
 			goals = _ring_goals(b)
 			aim = center(b)
-		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile
-			if t.s == "src":
-				var b = _nearest_storage(a)
-				if b == null:
-					_abort(a)
-					return
-				goals = _ring_goals(b)
-				aim = center(b)
-			else:
-				if int(t.j) >= _SUP_ROW:
-					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
-				elif defences == null:
-					_abort(a)
-					return
-				else:
-					aim = defences.key_tile(int(t.j))
-				if aim.x < 0:
-					_abort(a)
-					return
-				goals = _tile_goals(aim, true)
 		"herd":
 			if t.s == "go":
 				var c = creatures.by_id(t.c) if creatures != null else null
@@ -2520,6 +2520,26 @@ func _go(a: Dictionary) -> void:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
 			goals = _ring_goals(b)
 			aim = center(b)
+		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile (last: perf, army-perf-n1)
+			if t.s == "src":
+				var b = _nearest_storage(a)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
+			else:
+				if int(t.j) >= _SUP_ROW:
+					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
+				elif defences == null:
+					_abort(a)
+					return
+				else:
+					aim = defences.key_tile(int(t.j))
+				if aim.x < 0:
+					_abort(a)
+					return
+				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
@@ -2566,12 +2586,12 @@ func _target_building(a: Dictionary):
 		"haul":
 			var bid: int = t.from if t.s == "src" else t.to
 			return _nearest_storage(a) if bid == 0 else building(bid)
-		"arm":
-			return _nearest_storage(a) if t.s == "src" else null
 		"build", "mill", "tend", "shelter", "craft", "douse":
 			return building(int(t.get("b", t.get("dest", 0))))
 		"gather", "farm", "herd":
 			return building(t.b) if t.s != "go" else null
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			return _nearest_storage(a) if t.s == "src" else null
 	return null
 
 ## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
@@ -2622,11 +2642,6 @@ func _arrive(a: Dictionary) -> void:
 				_pickup(a)
 			else:
 				_deliver(a)
-		"arm":
-			if t.s == "src":
-				_arm_pickup(a)
-			else:
-				_arm_deliver(a)
 		"gather":
 			if t.s == "go":
 				var p := Defs.key_tile(t.t)
@@ -2712,6 +2727,11 @@ func _arrive(a: Dictionary) -> void:
 				return
 			a.inside = is_housing_kind(b.kind)
 			t.w = true             # stay until the call is over (see _tick_agent)
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			if t.s == "src":
+				_arm_pickup(a)
+			else:
+				_arm_deliver(a)
 
 ## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
 ## with room, else the nearest campfire (warm, lit), else the nearest storage (cold, dark).
@@ -3058,13 +3078,13 @@ func _release(a: Dictionary) -> void:
 					g.t = 45
 			"craft":
 				Industry.release_craft(self, a)
-			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job
-				if t.s == "src":
-					stock_reserved[int(t.r)] -= int(t.n)
-				_arm_unclaim(t, int(a.id))
 			"shelter":
 				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
+			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job (last: perf)
+				if t.s == "src":
+					stock_reserved[int(t.r)] -= int(t.n)
+				_arm_unclaim(t, int(a.id))
 	_end(a)
 
 func _abort(a: Dictionary) -> void:

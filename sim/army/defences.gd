@@ -154,6 +154,10 @@ var g_u := PackedInt32Array()
 var g_key := PackedInt32Array()      # tower tile key
 # trap slows, by unit id
 var s_u := PackedInt32Array()
+## Perf gate (lane army-perf-n1): gate[0] != 0 once any insert into t_key / r_key / g_u / s_u ran (load included).
+## Never cleared, so gate[0] == 0 implies is_empty(); the Sim and every colony hold this same Array (by reference)
+## and test gate[0] (a typed member read) before calling is_empty(). Not saved, not hashed, no sim effect.
+var gate: Array = [0]
 var s_until := PackedInt32Array()
 
 var evicted := PackedInt32Array()    # derived: garrison members dropped by the last tick (wire reads + clears)
@@ -221,7 +225,7 @@ func add_turret(tx: int, ty: int, pid: int, now: int, full: bool = true) -> Stri
 	var i := t_key.bsearch(k)
 	if i < t_key.size() and t_key[i] == k:
 		return "there is a turret here already"
-	t_key.insert(i, k)
+	t_key.insert(i, k); gate[0] = 1
 	t_pid.insert(i, pid)
 	t_ammo.insert(i, T_CAP if full else 0)
 	t_ready.insert(i, now)
@@ -375,7 +379,7 @@ func garrison_add(tx: int, ty: int, u: int, fac: int) -> bool:
 	if _find(g_u, u) >= 0 or garrison_count(tx, ty) >= GARRISON_SLOTS:
 		return false
 	var i := g_u.bsearch(u)
-	g_u.insert(i, u)
+	g_u.insert(i, u); gate[0] = 1
 	g_key.insert(i, tkey(tx, ty))
 	return true
 
@@ -436,7 +440,7 @@ func add_trap(tx: int, ty: int, pid: int, now: int) -> String:
 		return why
 	var k := tkey(tx, ty)
 	var i := r_key.bsearch(k)
-	r_key.insert(i, k)
+	r_key.insert(i, k); gate[0] = 1
 	r_pid.insert(i, pid)
 	r_hp.insert(i, TRAP_HP * AD.MILLI)
 	r_armed.insert(i, 1)
@@ -567,7 +571,7 @@ func _spring(i: int, v: int, now: int) -> bool:
 	if j < s_u.size() and s_u[j] == v:
 		s_until[j] = now + TRAP_SLOW_TICKS
 	else:
-		s_u.insert(j, v)
+		s_u.insert(j, v); gate[0] = 1
 		s_until.insert(j, now + TRAP_SLOW_TICKS)
 	# H5c (wire-d3): a victim still standing strikes back at the trap with one blow (combat.gd strike_wall's
 	# maths, no armour) through _trap_hit's PvP gate (relations.building_damage at damage time: protection,
@@ -916,7 +920,7 @@ func load_dict(d: Dictionary) -> void:
 		var k := int(t[i])
 		var j := t_key.bsearch(k)
 		if j >= t_key.size() or t_key[j] != k:
-			t_key.insert(j, k); t_pid.insert(j, int(t[i + 1])); t_ammo.insert(j, int(t[i + 2]))
+			t_key.insert(j, k); t_pid.insert(j, int(t[i + 1])); t_ammo.insert(j, int(t[i + 2])); gate[0] = 1
 			t_ready.insert(j, int(t[i + 3])); t_tgt.insert(j, int(t[i + 4])); t_scan.insert(j, int(t[i + 5]))
 			t_claim.insert(j, int(t[i + 6]))
 		i += 7
@@ -926,7 +930,7 @@ func load_dict(d: Dictionary) -> void:
 		var k := int(r[i])
 		var j := r_key.bsearch(k)
 		if j >= r_key.size() or r_key[j] != k:
-			r_key.insert(j, k); r_pid.insert(j, int(r[i + 1])); r_hp.insert(j, int(r[i + 2]))
+			r_key.insert(j, k); r_pid.insert(j, int(r[i + 1])); r_hp.insert(j, int(r[i + 2])); gate[0] = 1
 			r_armed.insert(j, int(r[i + 3])); r_next.insert(j, int(r[i + 4])); r_claim.insert(j, int(r[i + 5]))
 		i += 6
 	var g: Array = d.get("g", [])
@@ -935,7 +939,7 @@ func load_dict(d: Dictionary) -> void:
 		var u := int(g[i])
 		var j := g_u.bsearch(u)
 		if j >= g_u.size() or g_u[j] != u:
-			g_u.insert(j, u); g_key.insert(j, int(g[i + 1]))
+			g_u.insert(j, u); g_key.insert(j, int(g[i + 1])); gate[0] = 1
 		i += 2
 	var s: Array = d.get("s", [])
 	i = 0
@@ -943,7 +947,7 @@ func load_dict(d: Dictionary) -> void:
 		var u := int(s[i])
 		var j := s_u.bsearch(u)
 		if j >= s_u.size() or s_u[j] != u:
-			s_u.insert(j, u); s_until.insert(j, int(s[i + 1]))
+			s_u.insert(j, u); s_until.insert(j, int(s[i + 1])); gate[0] = 1
 		i += 2
 
 static func from_dict(d: Dictionary):
