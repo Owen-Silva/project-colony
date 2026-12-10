@@ -695,8 +695,8 @@ static func _horned_helm(big: Image, blink: bool) -> void:
 static func _cut_face(hood: Image, fx: float, fy: float, rx: float, ry: float) -> void:
 	for y in hood.get_height():
 		for x in hood.get_width():
-			var dx := (x + 0.5 - fx) / rx
-			var dy := (y + 0.5 - fy) / ry
+			var dx: float = (x + 0.5 - fx) / rx
+			var dy: float = (y + 0.5 - fy) / ry
 			if dx * dx + dy * dy <= 1.0:
 				hood.set_pixel(x, y, CLEAR)
 
@@ -829,23 +829,6 @@ static func _bow(im: Image, h: Vector2, a: Vector2, f: Vector2, bend: float, dra
 		var tip := h + a * (half * s) - f * bend
 		Px.put(im, roundi(tip.x), roundi(tip.y), P.BRASS[3])
 
-## The bow string + (on release) the arrow streak: thin light lines on empty pixels, no ink around them.
-static func _bow_string(im: Image, fh: Vector2, bh: Vector2, draw: int) -> void:
-	var bend := 5.0 if draw == 2 else 3.0
-	var half := 7.0 if draw == 2 else 8.0
-	var top := fh + Vector2(-bend, -half)
-	var bot := fh + Vector2(-bend, half)
-	var s := P.CLOTH_CREAM[3]
-	if draw == 2:
-		C._fx_seg(im, top, bh, s)
-		C._fx_seg(im, bh, bot, s)
-	else:
-		var off := 1.0 if draw == 3 else 0.0
-		C._fx_seg(im, top + Vector2(off, 0), bot + Vector2(off, 0), s)
-	if draw == 3:
-		for k in 2:
-			C._fx_seg(im, Vector2(fh.x + 5 + k * 3, fh.y - 1 + k * 2), Vector2(fh.x + 13 + k * 3, fh.y - 1 + k * 2), P.WHITE)
-
 static func _arrow(im: Image, nock: Vector2, head: Vector2) -> void:
 	C._seg(im, nock, head, P.PLANK[3], 1)
 	var u := (head - nock).normalized()
@@ -902,6 +885,275 @@ static func _club(im: Image, h: Vector2, deg: float) -> void:
 		Px.put(im, roundi(p.x), roundi(p.y), P.METAL[3])
 	var g := k + Vector2(-1.2, -1.2)
 	Px.put(im, roundi(g.x), roundi(g.y), P.WOOD[4])
+
+## Flanged mace: haft in hand `h`, steel ball head out along `deg`, a spike on the end.
+static func _mace(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	C._seg(im, h - u * 2.0, h + u * 7.0, P.WOOD[1], 2)
+	var pm := h - u * 2.5
+	Px.put(im, roundi(pm.x), roundi(pm.y), P.METAL[2])
+	var k := h + u * 9.0
+	C._seg(im, k + u * 2.0, k + u * 4.5, P.METAL[3], 1)
+	Px.shaded_ellipse(im, k.x, k.y, 2.8, 2.8, P.METAL, 1, 3, false, 0.5)
+	for d: Vector2 in [v, -v, (u + v).normalized(), (u - v).normalized()]:
+		var p := k + d * 3.4
+		Px.put(im, roundi(p.x), roundi(p.y), P.METAL[3])
+	Px.put(im, roundi(k.x) - 1, roundi(k.y) - 1, P.METAL[4])
+
+## Tall team tower shield centred on `s`, half-size hw x hh: steel edge, boss and four corner rivets.
+static func _tower(im: Image, s: Vector2, hw: float, hh: float) -> void:
+	var L := Px.img(CELL, CELL)
+	var pts := PackedVector2Array()
+	for o: Vector2 in [Vector2(-hw, -hh + 1.5), Vector2(-hw + 1.5, -hh), Vector2(hw - 1.5, -hh), Vector2(hw, -hh + 1.5),
+			Vector2(hw, hh - 2.5), Vector2(hw - 2.5, hh), Vector2(-hw + 2.5, hh), Vector2(-hw, hh - 2.5)]:
+		pts.append(s + o)
+	Px.poly(L, pts, KEY[2])
+	C._shade_blob(L, s.x - 2.0, s.y - 3.0, hw * 1.4, hh * 1.2, KEY, 1, 3, 0.55)
+	var d := L.duplicate() as Image
+	var r := L.get_used_rect()
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			if d.get_pixel(x, y).a < 0.5:
+				continue
+			var rgt := Px.get_a(d, x + 1, y) < 0.5 or Px.get_a(d, x, y + 1) < 0.5
+			var lft := Px.get_a(d, x - 1, y) < 0.5 or Px.get_a(d, x, y - 1) < 0.5
+			if rgt:
+				L.set_pixel(x, y, P.METAL[1])
+			elif lft:
+				L.set_pixel(x, y, P.METAL[3])
+	var bx := roundi(s.x) - 1
+	var byy := roundi(s.y) - 1
+	Px.rect(L, bx, byy, 3, 3, P.METAL[2])
+	Px.put(L, bx, byy, P.METAL[4])
+	Px.put(L, bx + 2, byy + 2, P.METAL[1])
+	for o: Vector2 in [Vector2(-hw + 2.0, -hh + 2.0), Vector2(hw - 2.0, -hh + 2.0), Vector2(-hw + 2.0, hh - 3.0),
+			Vector2(hw - 2.0, hh - 3.0)]:
+		var p := s + o
+		Px.put(L, roundi(p.x), roundi(p.y), P.METAL[4])
+	Px.paste(im, L, 0, 0)
+
+## Medic's staff from foot `a` to the brass-capped head `b`, a team ribbon tied under the cap.
+static func _staff(im: Image, a: Vector2, b: Vector2) -> void:
+	C._seg(im, a, b, P.WOOD[2], 2)
+	C._seg(im, a, b, P.WOOD[3], 1)
+	Px.rect(im, roundi(b.x) - 1, roundi(b.y) - 1, 3, 2, P.BRASS[2])
+	Px.put(im, roundi(b.x) - 1, roundi(b.y) - 1, P.BRASS[3])
+	var d := (b - a).normalized()
+	var r0 := b - d * 2.5
+	C._seg(im, r0, r0 + Vector2(-3.0, 2.0), KEY[2], 1)
+	C._seg(im, r0 - d, r0 - d + Vector2(-2.5, 3.0), KEY[1], 1)
+
+## Musket with bayonet: hand `h` at the wrist of the stock, barrel out along `deg`.
+static func _musket(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	Px.poly(im, PackedVector2Array([h - u * 6.5 + v * 1.0, h - u * 6.5 - v * 2.5, h - u * 1.0 - v * 1.0,
+		h + u * 0.5 - v * 0.5, h + u * 0.5 + v * 1.0]), P.WOOD[2])
+	C._seg(im, h - u * 5.5 - v * 1.5, h - u * 1.5 - v * 0.5, P.WOOD[1], 1)
+	C._seg(im, h - u * 6.5 + v * 1.0, h - u * 6.5 - v * 2.5, P.BRASS[2], 1)
+	C._seg(im, h, h + u * 10.0, P.WOOD[2], 2)
+	C._seg(im, h + u * 1.0 + v * 1.0, h + u * 14.0 + v * 1.0, P.METAL[2], 1)
+	C._seg(im, h + u * 4.0 + v * 1.0, h + u * 12.0 + v * 1.0, P.METAL[3], 1)
+	var lk := h + u * 1.5 + v * 1.5
+	Px.put(im, roundi(lk.x), roundi(lk.y), P.METAL[3])
+	var hm := h + u * 0.5 + v * 2.5
+	Px.put(im, roundi(hm.x), roundi(hm.y), P.METAL[1])
+	C._seg(im, h + u * 14.0 + v * 1.0, h + u * 19.5 + v * 1.0, P.METAL[3], 1)
+	var tp := h + u * 19.5 + v * 1.0
+	Px.put(im, roundi(tp.x), roundi(tp.y), P.METAL[4])
+
+## Short crude bow held at `h`: limbs along +-`a`, tips bent back toward -`f` by `bend`; knotty wood,
+## a rag grip, cord-bound tips.
+static func _crude_bow(im: Image, h: Vector2, a: Vector2, f: Vector2, bend: float, drawn: bool) -> void:
+	var half := 5.5 if drawn else 6.0
+	for sg: float in [-1.0, 1.0]:
+		var prev := h
+		for i in range(1, 7):
+			var t := float(i) / 6.0
+			var p := h + a * (half * t * sg) - f * (bend * t * t)
+			C._seg(im, prev, p, P.WOOD[1], 2)
+			C._seg(im, prev, p, P.WOOD[2], 1)
+			prev = p
+		Px.put(im, roundi(prev.x), roundi(prev.y), P.ROPE[1])
+	var kn := h - a * (half * 0.5) - f * (bend * 0.25)
+	Px.put(im, roundi(kn.x), roundi(kn.y), P.WOOD[0])
+	Px.rect(im, roundi(h.x) - 1, roundi(h.y) - 1, 2, 3, P.CANVAS[2])
+
+## Bow string (+ release streaks on draw 3). The bow's limb axis is `a` and its facing `f`; the
+## army archer's upright longbow uses the defaults, the bandit's canted crude bow passes its own.
+static func _bow_string(im: Image, fh: Vector2, bh: Vector2, draw: int, a: Vector2 = Vector2(0, 1),
+		f: Vector2 = Vector2(1, 0), crude: bool = false) -> void:
+	var bend := 5.0 if draw == 2 else 3.0
+	var half := 7.0 if draw == 2 else 8.0
+	if crude:
+		bend = 4.0 if draw == 2 else 2.5
+		half = 5.5 if draw == 2 else 6.0
+	var top := fh - a * half - f * bend
+	var bot := fh + a * half - f * bend
+	var s: Color = P.ROPE[2] if crude else P.CLOTH_CREAM[3]
+	if draw == 2:
+		C._fx_seg(im, top, bh, s)
+		C._fx_seg(im, bh, bot, s)
+	else:
+		var off := f * (1.0 if draw == 3 else 0.0)
+		C._fx_seg(im, top + off, bot + off, s)
+	if draw == 3:
+		for k in 2:
+			C._fx_seg(im, Vector2(fh.x + 5 + k * 3, fh.y - 1 + k * 2), Vector2(fh.x + 13 + k * 3, fh.y - 1 + k * 2), P.WHITE)
+
+## Pickaxe: haft in hand `h`, the curved steel head across its top, `deg` along the haft.
+static func _pick(im: Image, h: Vector2, deg: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	C._seg(im, h - u * 2.0, h + u * 8.0, P.WOOD[2], 2)
+	C._seg(im, h - u * 2.0, h + u * 8.0, P.WOOD[3], 1)
+	var k := h + u * 8.5
+	for sg: float in [-1.0, 1.0]:
+		var t := k + v * (4.5 * sg) - u * 1.5
+		C._seg(im, k, t, P.METAL[2], 2)
+		Px.put(im, roundi(t.x), roundi(t.y), P.METAL[4])
+	C._seg(im, k + u * 0.5 + v * 3.0, k + u * 0.5 - v * 3.0, P.METAL[3], 1)
+	Px.put(im, roundi(k.x), roundi(k.y), P.METAL[1])
+
+## Powder keg slung on the back, centre `p`: flat-ended barrel, staves, two iron hoops, fuse out the top.
+static func _keg(im: Image, p: Vector2) -> void:
+	var L := Px.img(CELL, CELL)
+	Px.shaded_ellipse(L, p.x, p.y, 4.5, 6.5, P.WOOD, 1, 3, false, 0.5)
+	var iy := roundi(p.y)
+	var ix := roundi(p.x)
+	L.fill_rect(Rect2i(0, 0, CELL, iy - 5), CLEAR)
+	L.fill_rect(Rect2i(0, iy + 6, CELL, CELL - iy - 6), CLEAR)
+	for y in range(iy - 5, iy + 6):
+		Px.tint(L, ix - 2, y, P.WOOD[1])
+		Px.tint(L, ix + 1, y, P.WOOD[1])
+	for y: int in [iy - 3, iy + 3]:
+		for x in range(ix - 5, ix + 6):
+			Px.tint(L, x, y, P.METAL[2] if x < ix else P.METAL[1])
+	for x in range(ix - 5, ix + 6):
+		Px.tint(L, x, iy - 5, P.WOOD[3])
+	C._seg(L, p + Vector2(0, -5), p + Vector2(-1, -8), P.ROPE[0], 1)
+	C._seg(L, p + Vector2(-1, -8), p + KEG_FUSE, P.ROPE[0], 1)
+	Px.paste(im, L, 0, 0)
+
+## Boss's great axe: haft with the hand `h` low on it, a big bearded blade on the -v side near the top,
+## a back spike and a top spike; `s` scales the head.
+static func _great_axe(im: Image, h: Vector2, deg: float, s: float) -> void:
+	var u := Vector2.from_angle(deg_to_rad(deg))
+	var v := u.orthogonal()
+	C._seg(im, h - u * 4.0, h + u * 15.0, P.WOOD[1], 2)
+	C._seg(im, h - u * 4.0, h + u * 15.0, P.WOOD[2], 1)
+	C._seg(im, h - u * 1.5, h + u * 1.5, P.LEATHER[2], 2)
+	var pm := h - u * 4.5
+	Px.put(im, roundi(pm.x), roundi(pm.y), P.BRASS[2])
+	var B := Px.img(CELL, CELL)
+	var bl := PackedVector2Array()
+	for o: Vector2 in [u * 8.0 - v * 1.0, u * 6.0 - v * 5.0, u * 8.5 - v * 7.5, u * 12.0 - v * 8.0,
+			u * 15.5 - v * 7.0, u * 17.0 - v * 4.5, u * 15.0 - v * 1.0]:
+		bl.append(h + o * s)
+	Px.poly(B, bl, P.METAL[2])
+	Px.poly(B, PackedVector2Array([h + (u * 10.0 + v * 1.0) * s, h + (u * 11.5 + v * 3.5) * s,
+		h + (u * 13.0 + v * 1.0) * s]), P.METAL[2])
+	var bc := h + (u * 11.0 - v * 4.5) * s
+	C._shade_blob(B, bc.x - 2.0, bc.y - 2.0, 7.0, 7.0, P.METAL, 1, 3, 0.45)
+	C._seg(B, h + (u * 8.5 - v * 7.5) * s, h + (u * 12.0 - v * 8.0) * s, P.METAL[4], 1)
+	C._seg(B, h + (u * 12.0 - v * 8.0) * s, h + (u * 15.5 - v * 7.0) * s, P.METAL[4], 1)
+	C._seg(B, h + u * 15.0 * s, h + u * 17.0 * s, P.METAL[3], 1)
+	Px.paste(im, B, 0, 0)
+
+## Three loose arrows stuffed through the back of the belt, fletching up behind the shoulder.
+static func _belt_arrows(im: Image, cx: float, cy: float) -> void:
+	var base := Vector2(cx - 4.0, cy + 3.0)
+	for t: Vector2 in [Vector2(cx - 12.0, cy - 7.0), Vector2(cx - 9.5, cy - 8.5), Vector2(cx - 13.5, cy - 3.5)]:
+		C._seg(im, base, t, P.PLANK[3], 1)
+		var d := (t - base).normalized()
+		var n := d.orthogonal()
+		for j: float in [1.0, 2.0]:
+			var p := t - d * j
+			Px.put(im, roundi(p.x + n.x), roundi(p.y + n.y), P.WHITE)
+			Px.put(im, roundi(p.x - n.x), roundi(p.y - n.y), P.CANVAS[2])
+
+## A rolled bandage in the hand, a strip unrolling forward.
+static func _bandage(im: Image, fh: Vector2) -> void:
+	Px.shaded_ellipse(im, fh.x + 1.5, fh.y, 1.8, 1.8, P.CLOTH_CREAM, 2, 3, false, 0.5)
+	C._seg(im, fh + Vector2(2, 1), fh + Vector2(6, 3), P.CLOTH_CREAM[3], 1)
+	C._seg(im, fh + Vector2(6, 3), fh + Vector2(8, 2), P.WHITE, 1)
+
+# --- Effects (drawn after the ink pass, mostly onto empty pixels) ----------------------------------------
+
+## Muzzle flash at `m` firing along `u`: white-hot core, a long flame tongue forward, short side spits.
+static func _muzzle_flash(im: Image, m: Vector2, u: Vector2) -> void:
+	var v := u.orthogonal()
+	var mx := roundi(m.x)
+	var my := roundi(m.y)
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			C._fx_put(im, mx + dx, my + dy, P.FIRE[4])
+	Px.put(im, mx, my, P.WHITE)
+	var cols := [P.WHITE, P.FIRE[4], P.FIRE[4], P.FIRE[3], P.FIRE[3], P.FIRE[2], P.FIRE[2]]
+	for o: float in [-1.0, 0.0, 1.0]:
+		var n := 7 if o == 0.0 else 5
+		for i in n:
+			var p := m + u * float(i + 1) + v * o
+			var c: Color = cols[mini(i + (0 if o == 0.0 else 2), 6)]
+			C._fx_put(im, roundi(p.x), roundi(p.y), c)
+	for sg: float in [-1.0, 1.0]:
+		for i in 3:
+			var p := m + v * (sg * float(i + 2))
+			C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[4] if i == 0 else P.FIRE[3])
+		for i in 2:
+			var p := m + (u + v * sg) * float(i + 1)
+			C._fx_put(im, roundi(p.x), roundi(p.y), P.FIRE[3])
+
+## Gun smoke after the shot: three soft grey puffs rising off the muzzle `m`, round the sprite.
+static func _smoke(im: Image, m: Vector2) -> void:
+	var S := Px.img(CELL, CELL)
+	for pf: Vector3 in [Vector3(m.x + 2.0, m.y - 2.0, 2.6), Vector3(m.x - 2.0, m.y - 5.0, 2.4),
+			Vector3(m.x + 4.0, m.y - 6.5, 1.8)]:
+		Px.ellipse(S, pf.x, pf.y, pf.z, pf.z, P.WOOL[2])
+	C._shade_blob(S, m.x - 1.0, m.y - 6.0, 6.0, 5.0, P.WOOL, 1, 3, 0.4)
+	Px.outline(S, P.WOOL[0])
+	_fx_layer(im, S)
+
+## Copy a whole effect layer onto the empty pixels of `im`.
+static func _fx_layer(im: Image, S: Image) -> void:
+	var r := S.get_used_rect()
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var k := S.get_pixel(x, y)
+			if k.a > 0.5:
+				C._fx_put(im, x, y, k)
+
+## Healing sparkles round the hand: white-centred yellow plus-stars, rising and shrinking by `stage`.
+static func _sparkles(im: Image, fh: Vector2, stage: int) -> void:
+	var pts: Array = []
+	match stage:
+		1:
+			pts = [Vector3(2, -4, 2)]
+		2:
+			pts = [Vector3(6, -6, 2), Vector3(9, -1, 1), Vector3(5, 3, 1)]
+		3:
+			pts = [Vector3(4, -9, 1), Vector3(8, -6, 2), Vector3(10, -11, 1), Vector3(12, -3, 1)]
+	for st: Vector3 in pts:
+		var cx := roundi(fh.x + st.x)
+		var cy := roundi(fh.y + st.y)
+		for i in range(1, int(st.z) + 1):
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				Px.put(im, cx + d.x * i, cy + d.y * i, P.FLOWER[0] if i == 1 else P.FIRE[3])
+		Px.put(im, cx, cy, P.WHITE)
+
+## Fizzing fuse spark at `p` (the fuse tip), flickering between a + and an x shape by frame `fi`.
+static func _fuse_spark(im: Image, p: Vector2, fi: int) -> void:
+	var cx := roundi(p.x)
+	var cy := roundi(p.y)
+	var dirs: Array = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	if fi % 2 == 1:
+		dirs = [Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]
+	for d: Vector2i in dirs:
+		Px.put(im, cx + d.x, cy + d.y, P.FIRE[4])
+		C._fx_put(im, cx + d.x * 2, cy + d.y * 2, P.FIRE[3])
+	Px.put(im, cx, cy, P.WHITE)
+	C._fx_put(im, cx - 2 + fi % 3, cy - 3, P.FIRE[2])
 
 # --- Down (killed / knocked out): lying on the back, weapon dropped -----------------------------------
 
