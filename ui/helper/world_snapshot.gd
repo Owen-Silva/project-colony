@@ -140,12 +140,12 @@ static func context(main, events = null) -> Dictionary:
 ## runs as a server (session.server_mode()) say so, plus admin (session.is_admin()) for the client that runs it.
 static func net_mode(net) -> String:
 	var client := String(net.get("role")) == "client"
-	var server := net is Object and net.has_method("server_mode") and bool(net.server_mode())
+	var server: bool = net is Object and net.has_method("server_mode") and bool(net.server_mode())
 	if not server:
 		return "multiplayer client" if client else "multiplayer host"
 	if not client:
 		return "multiplayer server (plays no colony)"
-	var admin := net.has_method("is_admin") and bool(net.is_admin())
+	var admin: bool = net.has_method("is_admin") and bool(net.is_admin())
 	return "multiplayer client of a server, admin (may kick, ban, move and link PCs)" if admin \
 		else "multiplayer client of a server"
 
