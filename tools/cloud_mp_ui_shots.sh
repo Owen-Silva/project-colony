@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Multiplayer UI screenshots on cloud (cloudtest, Linux + xvfb + llvmpipe): tools/mp_ui_shots.gd, both phases,
-# every shot at 1920x1080 and 1280x720: home designs + title multiplayer pages (title phase), HUD players chip +
-# Players panel host / client views (game phase, --no-title). Screenshots only: frame times there mean nothing.
+# every shot at 1920x1080 and 1280x720: home designs + title multiplayer pages incl. the claim code (title phase), HUD players chip +
+# Players panel host / claim / client views (game phase, --no-title). Screenshots only: frame times there mean nothing.
 # cloudtest --committed --display --timeout 15 --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq libgl1 libgl1-mesa-dri unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" --artifacts "shots/*.png" -- "bash tools/cloud_mp_ui_shots.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
