@@ -70,7 +70,7 @@ func _ready() -> void:
 	_set_margins()
 	add_child(m)
 	var v := VBoxContainer.new()
-	GameTheme.set_sep(v, 3)
+	GameTheme.set_sep(v, 2)       # 2 art px: the panel fits between a 3-row resource bar and the menu bar at 768
 	m.add_child(v)
 	var title := Label.new()
 	title.text = "Options"
@@ -194,8 +194,10 @@ static func _inner_w() -> int:
 func _set_margins() -> void:
 	if _margin == null:
 		return
-	for side in ["left", "right", "top", "bottom"]:
+	for side in ["left", "right"]:
 		_margin.add_theme_constant_override("margin_" + side, MARGIN * GameTheme.ui_scale)
+	for side in ["top", "bottom"]:
+		_margin.add_theme_constant_override("margin_" + side, GameTheme.ui_scale)
 
 ## fix-map-opts: keys on the FPS cap / Title screen pickers. Left / Right step the choice while the button has focus
 ## (Up / Down still move between rows); the list opens on the current choice, so Down + Enter picks the next one. If
