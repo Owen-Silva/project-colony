@@ -6,7 +6,7 @@ extends RefCounted
 ## sim (players + tick), so these tests need no world generation.
 ## Covered: the label text, the hover privacy rule (only sender / recipient read where it goes; never the letter
 ## text), zero work while there is no courier, fog (another sender's courier only on my live vision, my own
-## always), facing, the gift parcel, the pool staying bounded.
+## always), facing, the gift parcel, the pool staying bounded, labels kept off world labels (lane letters-art).
 
 const Defs = preload("res://sim/defs.gd")
 const Letters = preload("res://sim/letters.gd")
@@ -149,7 +149,73 @@ func test_courier_map_icons_fog(t) -> void:
 	n = MapView.courier_icons(s, 1, AllVision.new(), out)
 	t.check(n == 0 and out.is_empty(), "map: no letters object = no icons")
 
+## Lane letters-art (labels): the de-clutter rule, pure geometry (screen px). A label overlapping a world label
+## ("Home" at 2560x1440) is lifted just over it; stacked blockers lift it over all; too far = NAN (left out).
+func test_courier_label_shift(t) -> void:
+	var k := 4.0
+	var box := CourierLayer.label_box_at(Vector2(200, 120), 160.0, k)
+	t.check(box.size.x == 160.0 + 2.0 * k and box.end.y > 120.0 and box.position.y < 120.0 - 7.0 * k,
+		"label box covers the text and its outline: %s" % box)
+	var far := [Rect2(600, 100, 40, 36)]
+	t.check(CourierLayer.label_shift(box, far, 200.0) == 0.0, "clear of every world label: not moved")
+	var home := Rect2(180, 110, 60, 36)                  # "Home" under the label's middle
+	var dy := CourierLayer.label_shift(box, [home], 200.0)
+	var moved := Rect2(box.position + Vector2(0, dy), box.size)
+	t.check(not is_nan(dy) and dy < 0.0, "overlapping Home: lifted (dy %s)" % dy)
+	t.check(not moved.intersects(home.grow(CourierLayer.LABEL_GAP)), "lifted clear of Home (+gap): %s vs %s" % [moved, home])
+	t.check(moved.end.y >= home.position.y - CourierLayer.LABEL_GAP - 1.0, "lifted just clear, no further (%s)" % moved)
+	var stack := [home, Rect2(150, home.position.y - 40.0, 100, 36)]    # a second label right above Home
+	var dy2 := CourierLayer.label_shift(box, stack, 400.0)
+	var moved2 := Rect2(box.position + Vector2(0, dy2), box.size)
+	var clear2 := not is_nan(dy2)
+	for r: Rect2 in stack:
+		if clear2 and moved2.intersects(r.grow(CourierLayer.LABEL_GAP)):
+			clear2 = false
+	t.check(clear2 and dy2 < dy, "stacked labels: lifted over both (dy %s)" % dy2)
+	t.check(is_nan(CourierLayer.label_shift(box, stack, 20.0)), "no clear spot within the limit: left out (NAN)")
+	t.check(CourierLayer.label_shift(box, [], 0.0) == 0.0, "nothing to avoid: not moved")
+
 # --- scene --------------------------------------------------------------------------------------------
+
+## The layer applies the rule: a world label on the courier label's spot lifts it, a tall stack drops it, and two
+## couriers side by side never print their labels over each other.
+func scene_test_courier_label_declutter(t) -> void:
+	var s := _sim()
+	var c := _courier(s, 1, 0, 1, 14, 20)
+	var lt = _letters(s, [c])
+	CourierLayer.letters_override = lt
+	var m := _make(t, s, 2)
+	var layer = m[0]
+	layer.avoid_override = []
+	_go(layer, Vector2(20, 20))
+	t.check(layer.label_count() == 1 and layer.labels_nudged == 0, "nothing in the way: label at its spot")
+	var natural: Rect2 = layer.label_rect(0)
+	t.check(natural.size.x > 0.0, "label box known (%s)" % natural)
+	var home := Rect2(natural.get_center() - Vector2(30, 10), Vector2(60, natural.size.y))
+	layer.avoid_override = [home]
+	_go(layer, Vector2(20, 20))
+	var r: Rect2 = layer.label_rect(0)
+	t.check(layer.label_count() == 1 and layer.labels_nudged == 1, "over a world label: lifted (%d nudged)" % layer.labels_nudged)
+	t.check(not r.intersects(home.grow(CourierLayer.LABEL_GAP)) and r.position.y < natural.position.y, "clear of it: %s vs %s" % [r, home])
+	var wall := Rect2(natural.position.x - 50.0, natural.position.y - natural.size.y * 6.0, natural.size.x + 100.0, natural.size.y * 1.2)
+	layer.avoid_override = [home, Rect2(home.position - Vector2(0, natural.size.y), home.size), wall]
+	var blocks: Array = layer.avoid_override
+	for i in 6:   # a stack taller than MAX_NUDGE_LINES lines over the label
+		blocks.append(Rect2(natural.position + Vector2(0, -natural.size.y * float(i)), natural.size))
+	_go(layer, Vector2(20, 20))
+	t.check(layer.label_count() == 0 and layer.labels_skipped == 1, "no clear spot: left out (%d labels)" % layer.label_count())
+	t.check(layer.shown(1), "the courier itself still drawn")
+	# two couriers side by side: the second label lifts over the first
+	layer.avoid_override = []
+	lt.couriers.append(_courier(s, 2, 1, 0, 14, 20))
+	_go(layer, Vector2(20, 20))
+	t.check(layer.label_count() == 2, "both labelled (%d)" % layer.label_count())
+	if layer.label_count() == 2:
+		var a: Rect2 = layer.label_rect(0)
+		var b: Rect2 = layer.label_rect(1)
+		t.check(not a.intersects(b), "courier labels never overlap: %s / %s" % [a, b])
+	layer.avoid_override = null
+	_done(m)
 
 func scene_test_courier_zero_work_without_couriers(t) -> void:
 	var s := _sim()
