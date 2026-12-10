@@ -248,6 +248,14 @@ func _gen_army(sd: int, ticks: int, every: int, out: String) -> bool:
 	var run := _run(ticks, every, _act_army, probe)
 	obs = Callable()
 	print("GEN reached army %s" % _reached_line(["a", "b", "c", "d"]))
+	print("GEN army corridor at=%s events=%s" % [_a.get("cor", Vector2i(-1, -1)), str(_a.get("cor_ev", []))])
+	if s.defences != null:
+		var tl: PackedStringArray = []
+		var am: Dictionary = _a.get("ammo", {})
+		for k in s.defences.t_key:
+			tl.append("%d,%d:min=%d end=%d" % [k % Defs.WORLD_W, k / Defs.WORLD_W, int(am.get(-k - 1, -1)),
+				s.defences.turret_ammo(k % Defs.WORLD_W, k / Defs.WORLD_W)])
+		print("GEN army turrets n=%d %s" % [s.defences.t_key.size(), " ".join(tl)])
 	var w = s.colony.walls
 	notes = {"walls": w.n, "squads": s.army.squads.n if s.army != null else 0,
 		"fx_head": s.army.fx_head if s.army != null else 0, "squad_ids": sq}
@@ -434,12 +442,14 @@ func _act_pvp(t: int) -> void:
 			_spawn("C1", "guard", AD.player_faction(C), _home(B) + Vector2i(10, -6), 6, -1)
 		36008:
 			_spawn("D1", "militia", AD.player_faction(D), _home(D) + Vector2i(2, 2), 4, -1)
-		36009:
-			_spawn("E1", "militia", AD.player_faction(E_PID), _home(E_PID) + Vector2i(1, 1), 6, -1)
+		36009:   # E1 holds far from A3's walk to E's home: a protected colony whose unit strikes first ends its own
+			# protection (relations.pvp_hit: A3 cannot target protected E, so E is never retaliating)
+			_p["e1"] = _e_post()
+			_spawn("E1", "militia", AD.player_faction(E_PID), _p["e1"], 6, -1)
 		37800:
 			_order(["A1", "A2"], "engage", _home(B) + Vector2i(-14, -3), 0, A)
 			_order(["A3"], "engage", _home(E_PID), 0, A)
-			_order(["E1"], "guard", _home(E_PID), 8, E_PID)
+			_order(["E1"], "hold", _p.get("e1", _home(E_PID)), 0, E_PID)
 			_order(["D1"], "patrol", _home(D) + Vector2i(6, 0), 0, D, _home(D) + Vector2i(-6, 0))
 			_order(["B1", "B2"], "engage", _home(B) + Vector2i(-14, -3), 0, B)
 		38400:
@@ -455,11 +465,10 @@ func _act_pvp(t: int) -> void:
 			_order(["A1"], "retreat", _home(A), 0, A)
 
 # --- army scenario: every command type + behaviours (a) trap struck back, (b) bandit steps around an armed trap,
-# (c) "No way out: add a gate." (hero on the pen's gate when it locks), (d) haulers restock a dry turret row ----------
+# (c) "No way out: add a gate." (a palisade corridor wider than the enclosure box shuts a campfire site in), (d) haulers
+# restock a turret the bandit waves ran below the request line -----------------------------------------------------
 
 const NO_WAY := "No way out: add a gate."
-const RING := [Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1),
-	Vector2i(-1, 1)]
 var reached := {}            # behaviour -> first tick seen (read-only observation of sim state)
 var obs := Callable()        # called after each step (before the event clear)
 
@@ -488,26 +497,32 @@ func _act_army_x(t: int) -> void:
 			_send(Commands.wall(0, r1.x + 8, r1.y + 2, r1.x + 8, r1.y + 2, "gun_turret"))
 			_send(Commands.wall(0, r1.x + 8, r1.y + 10, r1.x + 8, r1.y + 10, "gun_turret"))
 		_send(Commands.place(0, "gun_turret", h.x + 5, h.y - 5))
-	elif t == 350:   # (c) a pen round the hero: seven palisades + a gate on its west side
-		var hh: Vector2i = s.hero_tile_for(0)
-		_a["pen"] = hh
-		for o: Vector2i in RING:
-			_send(Commands.wall(0, hh.x + o.x, hh.y + o.y, hh.x + o.x, hh.y + o.y, "palisade"))
-		_send(Commands.wall(0, hh.x - 1, hh.y, hh.x - 1, hh.y, "gate"))
+	elif t == 352:   # (c) a campfire site, then a 38 x 4 palisade corridor round it (below)
+		var cr := _corridor_rect(h + Vector2i(-19, -22), h)
+		_a["cor"] = cr
+		if cr.x < 0:
+			skipped.append("no 40 x 6 open ground for the corridor")
+		else:
+			_send(Commands.cheat(0, "give", ["logs", 300]))
+			_send(Commands.place(0, "campfire", cr.x + 18, cr.y + 1))   # its door (cr + (18, 2)) is an anchor
+	elif t == 356 and _a.get("cor", Vector2i(-1, -1)).x >= 0:
+		var c0: Vector2i = _a["cor"]   # every piece but the west end's lower one: open ground, no ring split yet
+		_send(Commands.wall(0, c0.x, c0.y, c0.x + 37, c0.y, "palisade"))
+		_send(Commands.wall(0, c0.x, c0.y + 3, c0.x + 37, c0.y + 3, "palisade"))
+		_send(Commands.wall(0, c0.x + 37, c0.y + 1, c0.x + 37, c0.y + 2, "palisade"))
+		_send(Commands.wall(0, c0.x, c0.y + 1, c0.x, c0.y + 1, "palisade"))
+	elif t == 360 and _a.get("cor", Vector2i(-1, -1)).x >= 0:
+		# The last piece shuts the corridor. Its inside runs 36 tiles east, past the 32-tile box, so _closes_why's
+		# floods both reach the box edge and let it through; _gateless_note then finds the campfire door shut in.
+		var c1: Vector2i = _a["cor"]
+		_send(Commands.wall(0, c1.x, c1.y + 2, c1.x, c1.y + 2, "palisade"))
 	elif t == 400:
-		_send(Commands.move(0, -1, 0))      # the hero walks west through the pen gate
-	elif t > 400 and t < 1400 and _a.has("pen") and not _a.has("pen_locked"):
-		var pg: Vector2i = _a["pen"] + Vector2i(-1, 0)
-		if s.hero_tile_for(0) == pg:        # the hero stands on the gate: lock it
-			_send(Commands.move(0, 0, 0))
-			_send(Commands.gate_lock(0, pg.x, pg.y, true))
-			_a["pen_locked"] = t
-		elif t == 1399:
-			_send(Commands.move(0, 0, 0))
-			skipped.append("pen: the hero never stood on the gate")
-	if _a.has("pen_locked") and t == int(_a["pen_locked"]) + 300:
-		var pg2: Vector2i = _a["pen"] + Vector2i(-1, 0)
-		_send(Commands.gate_lock(0, pg2.x, pg2.y, false))
+		_send(Commands.move(0, 0, 1))      # a hero step (the move command type)
+	elif t == 404:
+		_send(Commands.move(0, 0, 0))
+	elif t == 420 and _a.get("cor", Vector2i(-1, -1)).x >= 0:
+		var c2: Vector2i = _a["cor"]       # open the corridor again
+		_send(Commands.wall_remove(0, c2.x, c2.y + 2, c2.x, c2.y + 2))
 	match t:
 		600:
 			_order(["P2"], "move", tower + Vector2i(-1, 1))
@@ -528,12 +543,53 @@ func _act_army_x(t: int) -> void:
 		8000:
 			if r1.x >= 0:
 				_send(Commands.trap_remove(0, r1.x + 12, r1.y + 3, r1.x + 12, r1.y + 4))
-	if t >= 1500 and t <= 6100 and (t - 1500) % 700 == 0:   # bandit waves for the turrets
-		_spawn("W%d" % t, "bandit_thug", AD.Faction.BANDIT, _bandit_at(t / 700 % 3), 8)
+	# (d) bandit waves in the turrets' reach (11 tiles), hard enough to run a gun below the request line; quiet after
+	# 4500 so the haulers can restock
+	if t >= 1500 and t <= 4500 and (t - 1500) % 300 == 0:
+		var wat := _free_rect(_bandit_at((t / 300) % 3 - 1), 3, 3)
+		if wat.x >= 0:
+			_spawn("W%d" % t, "bandit_thug", AD.Faction.BANDIT, wat + Vector2i(1, 1), 10)
+		else:
+			skipped.append("no open ground for wave W%d" % t)
+
+## (c) The top-left of a 38 x 4 corridor whose tiles and a 1-tile margin (40 x 6) are open ground with no road (a
+## road piece would be a gate), trap, wall piece or building, inside the colony radius and 3+ tiles from the hero (a
+## wall skips the hero's tile); rings outward from `near`, (-1, -1) if none within 24.
+func _corridor_rect(near: Vector2i, home: Vector2i) -> Vector2i:
+	var hero: Vector2i = s.hero_tile_for(0)
+	for r in range(0, 24):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x := posmod(near.x + ox, Defs.WORLD_W)
+				if _corridor_ok(x, near.y + oy, home, hero):
+					return Vector2i(x, near.y + oy)
+	return Vector2i(-1, -1)
+
+func _corridor_ok(x: int, y: int, home: Vector2i, hero: Vector2i) -> bool:
+	for ry in range(-1, 5):
+		var ty := y + ry
+		if ty < 0 or ty >= Defs.WORLD_H:
+			return false
+		for rx in range(-1, 39):
+			var tx := posmod(x + rx, Defs.WORLD_W)
+			var k := Defs.tkey(tx, ty)
+			if Defs.tile_dist(Vector2i(tx, ty), home) > Defs.COLONY_RADIUS - 2 or Defs.tile_dist(Vector2i(tx, ty), hero) <= 2 \
+					or s.world.blocked.has(k) or not s.world.passable(tx, ty) or s.colony.roads.has(k) \
+					or s.colony.walls.piece_at(tx, ty) >= 0 or (s.defences != null and s.defences.has_trap(tx, ty)):
+				return false
+	return true
 
 func _obs_army() -> void:
 	var t: int = s.tick
 	var d = s.defences
+	if t >= 352 and t <= 362:   # diagnostics: what the corridor's commands said
+		for e in s.events:
+			var es := str(e)
+			if es.contains("wall") or es.contains("close") or es.contains("way out") or es.contains("place") \
+					or es.contains("reach"):
+				_a["cor_ev"] = _a.get("cor_ev", []) + ["%d:%s" % [t, es]]
 	if not reached.has("c") and s.events.has(NO_WAY):
 		reached["c"] = t
 	if d == null:
@@ -589,6 +645,29 @@ func _reached_line(keys: Array) -> String:
 # (A5 on B's remote barracks until it falls) -----------------------------------------------------------------------
 
 var _p := {}
+
+## E1's post: of a few spots ~24 tiles out from E's home, the open one farthest from every home and from A3's spawn
+## (out of the 12-tile sight of anything that walks to a home).
+func _e_post() -> Vector2i:
+	var he := _home(E_PID)
+	var best := he + Vector2i(1, 1)
+	var best_d := -1
+	for off: Vector2i in [Vector2i(24, 0), Vector2i(0, 24), Vector2i(0, -24), Vector2i(18, 18), Vector2i(18, -18),
+			Vector2i(-18, 18), Vector2i(-18, -18), Vector2i(-24, 0)]:
+		var at := _free_rect(he + off, 3, 3)
+		if at.x < 0:
+			continue
+		at += Vector2i(1, 1)
+		var dmin := Defs.tile_dist(at, he + Vector2i(-12, 0))
+		for p in s.players.size():
+			if s.players[p].colony != null:
+				dmin = mini(dmin, Defs.tile_dist(at, s.players[p].colony.home))
+		if dmin > best_d:
+			best_d = dmin
+			best = at
+	if best_d < 16:
+		skipped.append("E1 post only %d tiles from a home or A3" % best_d)
+	return best
 
 func _crate(pid: int) -> Vector2i:
 	var c = s.players[pid].colony if pid < s.players.size() else null
