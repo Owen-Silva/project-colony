@@ -1,0 +1,211 @@
+extends RefCounted
+## Lane cit-herd (Owen: "every family won't have a farm", they buy from each other's businesses): before, every family
+## reviewed the same market shortage, scored the same business the same, and planned it at once (nine "Family N plans
+## a sawmill" on one screen), and every family built its own farm or forager to feed itself. Now a business opens only
+## for a gap the town's pipeline (built, under construction, planned by another family) cannot cover, one open plan
+## per kind, and food is a business like any other, with a starvation guard: food short and no food building at all,
+## planned or built, starts one at once. Pure tests on the host stub (choices internals driven directly), plus a
+## 15-minute lockstep pair that also checks the one-plan-per-kind invariant every second. Auto-discovered.
+
+const Defs = preload("res://sim/defs.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const Citizens = preload("res://sim/citizens/citizens.gd")
+const HostStub = preload("res://sim/citizens/host_stub.gd")
+
+const FOOD := Defs.Res.FOOD
+const PLANKS := Defs.Res.PLANKS
+const STONE := Defs.Res.STONE
+
+func _colony(seed: int = 1) -> Array:
+	var host = HostStub.new(seed, 1, {})
+	var cit = Citizens.new()
+	cit.setup(host, seed, 1)
+	host.attach(cit)
+	cit.form_landing(host.landing_groups())
+	for h in cit.hh.ids():
+		if cit.hh.plan_state[h] != DC.Plan.NONE:
+			cit._end_plan(h, "test reset")
+	return [host, cit]
+
+## Last market day's shortage rows, as Citizens._mk_finish leaves them: [good, wanted, offered].
+func _market(cit, rows: Array, days: int) -> void:
+	cit._short = rows
+	cit.short_days.fill(0)
+	for row in rows:
+		cit.short_days[int(row[0])] = days
+
+## Would household hid's next project choice open `kind` (making good `out`) under coordinated entry?
+func _probe(cit, hid: int, kind: String, out: int) -> bool:
+	var ch = cit.ch
+	ch._c = cit
+	ch.hid = hid
+	ch._pipeline()
+	var ok: bool = ch._entry_open(kind, out)
+	ch._c = null
+	return ok
+
+func _cover_of(kind: String, n: int) -> int:
+	return n * int(DC.UNITS_DAY[kind][1]) * DC.ENTRY_HANDS * DC.ENTRY_COVER_DAYS
+
+func _place_done(host, kind: String, owner: int) -> int:
+	var p: Vector2i = host.free_spot(kind, host.cit_center())
+	if p.x < 0:
+		return 0
+	return host.place_done(kind, p.x, p.y, owner)
+
+func _open_plans(cit, kind: String) -> int:
+	var n := 0
+	for h in cit.hh.ids():
+		if cit.hh.plan_state[h] != DC.Plan.NONE and cit.hh.plan_kind[h] == kind:
+			n += 1
+	return n
+
+func test_herd_entry_needs_gap_over_cover(t) -> void:
+	var pair := _colony(1)
+	var host = pair[0]
+	var cit = pair[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	t.check(ids.size() >= 2, "landing has at least two households (%d)" % ids.size())
+	if ids.size() < 2:
+		return
+	var h1: int = ids[0]
+	t.check(cit.kind_count("sawmill") == 0, "no sawmill at landing")
+	_market(cit, [[PLANKS, 500, 0]], DC.SHORT_DAYS_FOR_BUILD - 1)
+	t.check(not _probe(cit, h1, "sawmill", PLANKS), "planks short one market day too few: no sawmill yet")
+	_market(cit, [[PLANKS, 500, 0]], DC.SHORT_DAYS_FOR_BUILD)
+	t.check(_probe(cit, h1, "sawmill", PLANKS), "planks short %d days, gap 500, nothing built: sawmill opens" % DC.SHORT_DAYS_FOR_BUILD)
+	_market(cit, [], 0)
+	t.check(not _probe(cit, h1, "sawmill", PLANKS), "no planks gap: no sawmill")
+	var saw := _place_done(host, "sawmill", ids[1])
+	t.check(saw > 0 and cit.kind_count("sawmill") == 1, "a finished sawmill counts in the pipeline (%d)" % cit.kind_count("sawmill"))
+	var cover := _cover_of("sawmill", 1)
+	_market(cit, [[PLANKS, cover + 40, 40]], 3)
+	t.check(not _probe(cit, h1, "sawmill", PLANKS), "gap %d = what one sawmill covers: no second sawmill" % cover)
+	_market(cit, [[PLANKS, cover + 41, 40]], 3)
+	t.check(_probe(cit, h1, "sawmill", PLANKS), "gap %d outgrows one sawmill: a second may open" % (cover + 1))
+
+func test_herd_one_open_plan_per_kind(t) -> void:
+	var pair := _colony(1)
+	var cit = pair[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	if ids.size() < 3:
+		t.check(false, "landing has at least three households (%d)" % ids.size())
+		return
+	var h1: int = ids[0]
+	var h2: int = ids[1]
+	_market(cit, [[STONE, 9000, 0], [PLANKS, 9000, 0]], 3)
+	for st in [DC.Plan.SITING, DC.Plan.SUPPLYING, DC.Plan.BUILDING]:
+		cit.hh.plan_kind[h2] = "sawmill"
+		cit.hh.plan_state[h2] = st
+		t.check(not _probe(cit, h1, "sawmill", PLANKS),
+			"another family's sawmill plan (%s) is open: no second sawmill however big the gap" % DC.PLAN_NAMES[st])
+		t.check(_probe(cit, h1, "quarry", STONE), "a different kind still opens (%s)" % DC.PLAN_NAMES[st])
+		t.check(_probe(cit, h2, "sawmill", PLANKS), "the chooser never counts itself")
+	cit.hh.plan_kind[h2] = ""
+	cit.hh.plan_state[h2] = DC.Plan.NONE
+	t.check(_probe(cit, h1, "sawmill", PLANKS), "plan gone: the sawmill is open again")
+	# A forager being sited covers food for the farm check: same good, other kind.
+	cit.hh.plan_kind[h2] = "forager"
+	cit.hh.plan_state[h2] = DC.Plan.SITING
+	var cover := _cover_of("forager", 1)
+	_market(cit, [[FOOD, cover, 0]], 3)
+	t.check(not _probe(cit, h1, "farm", FOOD), "a forager being sited covers a %d food gap: no farm" % cover)
+	_market(cit, [[FOOD, cover + 1, 0]], 3)
+	t.check(_probe(cit, h1, "farm", FOOD), "a food gap past the forager's %d: a farm may open" % cover)
+
+## The starvation guard: food short, no farm or forager anywhere (built, being built or planned): the first family
+## to choose opens one, ahead of the project limit; the next family does not open a second.
+func test_herd_starvation_guard_starts_exactly_one(t) -> void:
+	var pair := _colony(3)
+	var cit = pair[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	t.check(cit.kind_count("farm") + cit.kind_count("forager") == 0, "no food building at landing")
+	_market(cit, [[FOOD, 30, 0]], 1)
+	var ch = cit.ch
+	var food_plans := 0
+	var first_why := ""
+	for h in ids:
+		ch._c = cit
+		ch._snapshot(h)
+		ch._needs(-1)
+		ch._values()
+		ch.home_bid = maxi(ch.home_bid, 1)    # housed, so the home step is skipped: only food and businesses
+		ch.beds = 99
+		ch.want = 0
+		var started: bool = ch._choose_project(0)
+		ch._c = null
+		if started and DC.FOOD_KINDS.has(cit.hh.plan_kind[h]):
+			food_plans += 1
+			if first_why == "":
+				first_why = cit.hh.plan_reason[h]
+	t.check(food_plans == 1, "food short with no food building: exactly one family opens one (%d)" % food_plans)
+	t.check(first_why.begins_with("nobody farms"), "the reason says why: %s" % first_why)
+
+## A family's own finished business keeps a day of its output for sale: the good holds its sale value up to that
+## stock (not just SURPLUS_KEEP) while the market is short of it; a family without the business holding the same
+## amount values it at nothing (it sells it all).
+func test_herd_sell_cap_keeps_a_day_for_sale(t) -> void:
+	var pair := _colony(1)
+	var host = pair[0]
+	var cit = pair[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	var h1: int = ids[0]
+	var h2: int = ids[1]
+	var saw := _place_done(host, "sawmill", h1)
+	t.check(saw > 0, "sawmill placed for family %d" % h1)
+	var cap: int = int(host.cit_building(saw).get("cap", 0))
+	var day: int = int(DC.UNITS_DAY["sawmill"][1]) * cap
+	var held := maxi(DC.SURPLUS_KEEP, day / 2)
+	cit.hh.add_claim(h1, PLANKS, held)
+	cit.hh.add_claim(h2, PLANKS, held)
+	_market(cit, [[PLANKS, 500, 0]], 1)
+	var ch = cit.ch
+	ch.value_snapshot(cit, h1)
+	t.check(ch.sell_cap[PLANKS] == day, "sale stock = a day of the sawmill (%d = %d)" % [ch.sell_cap[PLANKS], day])
+	var v_owner: int = ch.v[PLANKS]
+	ch.value_snapshot(cit, h2)
+	t.check(ch.sell_cap[PLANKS] == 0, "no business, no sale stock")
+	var v_other: int = ch.v[PLANKS]
+	t.check(v_owner > 0 and v_other == 0, "%d planks: the sawmill family keeps them for sale (%d vp), the other sells (%d vp)" % [held, v_owner, v_other])
+
+## Two runs of the same seed step in lockstep for 15 game minutes: never two open plans of one business kind, and the
+## same canonical state and plan history on both.
+func test_herd_lockstep_pair_no_herding(t) -> void:
+	var a := _colony(7)
+	var b := _colony(7)
+	var ticks := 30 * 60 * 15
+	var worst := 0
+	var worst_kind := ""
+	var food_seen := false
+	var hist_a: Array = []
+	var hist_b: Array = []
+	for tk in ticks:
+		a[0].step(tk)
+		a[1].step(tk)
+		b[0].step(tk)
+		b[1].step(tk)
+		if tk % 30 != 0:
+			continue
+		for kind in DC.BUSINESS_KINDS:
+			var n := _open_plans(a[1], kind)
+			if n > worst:
+				worst = n
+				worst_kind = kind
+		if a[1].kind_count("farm") + a[1].kind_count("forager") + _open_plans(a[1], "farm") + _open_plans(a[1], "forager") > 0:
+			food_seen = true
+		if tk % 1800 == 0:
+			for pr in [[a[1], hist_a], [b[1], hist_b]]:
+				var row: Array = []
+				for h in pr[0].hh.ids():
+					row.append("%d:%s:%d" % [h, pr[0].hh.plan_kind[h], pr[0].hh.plan_state[h]])
+				pr[1].append(str(row))
+	t.check(worst <= 1, "never two open plans of one business kind (worst %d, %s)" % [worst, worst_kind])
+	t.check(food_seen, "a food business was planned or built within 15 minutes")
+	t.check(hist_a.size() == 15 and str(hist_a) == str(hist_b), "same plan history on both machines (%d samples)" % hist_a.size())
+	var ha: String = JSON.stringify(a[1].canonical()).sha256_text()
+	var hb: String = JSON.stringify(b[1].canonical()).sha256_text()
+	t.check(ha == hb, "same canonical state on both machines (%s)" % ha.substr(0, 12))
+	var built := PackedStringArray()
+	for kind in DC.BUSINESS_KINDS:
+		built.append("%s=%d" % [kind, a[1].kind_count(kind)])
+	print("CITHERD lockstep seed 7 15 min: %s worst=%d %s" % [ha.substr(0, 12), worst, " ".join(built)])
