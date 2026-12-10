@@ -287,6 +287,15 @@ func _tap(m, k: Key) -> void:
 	m._unhandled_input(_key(k))
 	m._input(_key(k, false))
 
+## The strip's chips and buttons as one screen rect (the row spans the width and centres them).
+func _strip(ch) -> Rect2:
+	var r: Rect2 = ch._row.get_global_rect()
+	var w: float = ch._row.get_combined_minimum_size().x
+	return Rect2(r.position.x + (r.size.x - w) * 0.5, r.position.y, w, r.size.y)
+
+func _clear_of(ch, c) -> bool:
+	return c == null or not c.is_visible_in_tree() or not _strip(ch).intersects(c.get_global_rect())
+
 func scene_test_main_digits_pick_squads_on_the_map(t) -> void:
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
@@ -312,6 +321,8 @@ func scene_test_main_digits_pick_squads_on_the_map(t) -> void:
 	m.squad_chips.refresh()
 	t.check(m.squad_chips.has_squads(), "the chips show my squad")
 	var sq: int = m.squad_chips._ids[0] if m.squad_chips.has_squads() else -1
+	t.check(_clear_of(m.squad_chips, m.hud_survival.hp_bar) and _clear_of(m.squad_chips, m.hud_colony.pack_box),
+		"in the world the chips sit clear of the health and pack bars (%s)" % [_strip(m.squad_chips)])
 	# World view: 1 is still the Build menu.
 	_tap(m, KEY_1)
 	t.check(not m.squad_chips.has_selection(), "in the world view 1 does not pick a squad")
@@ -322,6 +333,11 @@ func scene_test_main_digits_pick_squads_on_the_map(t) -> void:
 	t.check(m.squad_chips.selected == PackedInt32Array([sq]), "on the map 1 picks squad chip 1 (%s)" % [m.squad_chips.selected])
 	t.check(m.map_view.visible and m.menus.open_slot() == 2, "and the map stays open (slot %d)" % m.menus.open_slot())
 	t.check(m.army_screen._selected == PackedInt32Array([sq]), "the Army screen follows the selection (%s)" % [m.army_screen._selected])
+	m.squad_chips.refresh()
+	var keys = m.map_view.find_child("MapKeys", true, false)
+	t.check(keys != null and m.squad_chips.beside.has(keys), "main hands the map's key card to the chips")
+	t.check(_clear_of(m.squad_chips, keys), "on the map the chips stay off the key card (%s vs %s)"
+		% [_strip(m.squad_chips), keys.get_global_rect() if keys != null else Rect2()])
 	# A right-click on the map now orders the squad through the command queue.
 	var u := _member(s, sq)
 	var before := 0

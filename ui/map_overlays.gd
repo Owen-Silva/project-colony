@@ -21,6 +21,8 @@ const Formations = preload("res://sim/army/formations.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const MeView = preload("res://game/me_view.gd")
 const SquadChips = preload("res://ui/squad_chips.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
 const PICK_PX := 14.0                     # screen px around a soldier that counts as clicking it
@@ -31,6 +33,9 @@ const OK_LINE := Color(0.45, 0.95, 0.55, 0.9)
 const BAD_FILL := Color(0.95, 0.3, 0.25, 0.32)
 const BAD_LINE := Color(1.0, 0.4, 0.35, 0.9)
 const SHADOW := Color(0.07, 0.05, 0.07, 0.85)
+const TEXT := Color(1.0, 0.96, 0.88)                 # the placement label (the font carries its own ink outline)
+const BAD_TEXT := Color(1.0, 0.52, 0.45)
+const HINT_TEXT := Color(1.0, 0.96, 0.88, 0.85)
 ## Order path colour by OrdersArmy.Kind: move, attack, engage, hold, patrol, retreat, guard.
 const KIND_COL := [Color(0.95, 0.93, 0.85), Color(1.0, 0.4, 0.35), Color(1.0, 0.55, 0.3), Color(0.98, 0.78, 0.35),
 	Color(0.5, 0.75, 1.0), Color(0.7, 0.7, 0.75), Color(0.6, 0.9, 0.6)]
@@ -354,7 +359,7 @@ func _draw_all() -> void:
 	if not _wants_draw():
 		return
 	if _font == null:
-		_font = root.get_theme_default_font()
+		_font = PixelFont.get_font_outlined()   # the game's pixel letters, ink outline built in
 	var army = _army()
 	if army != null and chips != null and chips.has_selection():
 		var map := _in_map()
@@ -474,11 +479,13 @@ func _draw_place() -> void:
 		label += " - " + _why
 	if _in_map() and not main.map_view.can_place():
 		label = "Zoom the map in to place " + nm
-	var at := _mouse + Vector2(18, 28)
-	var fs := 16
-	root.draw_string_outline(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, SHADOW)
-	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_LINE if _why != "" else Color(1, 0.96, 0.88))
+	var k := float(GameTheme.ui_scale)
+	var fs := PixelFont.size_for(GameTheme.ui_scale)
 	var hint := "Drag to lay a line. Right-click or Esc to stop." if _place_kind in RUN_KINDS \
 		else "Click to place. Right-click or Esc to stop."
-	root.draw_string_outline(_font, at + Vector2(0, 20), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 4, SHADOW)
-	root.draw_string(_font, at + Vector2(0, 20), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 0.96, 0.88, 0.85))
+	var w := maxf(_font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x,
+		_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var at := _mouse + Vector2(10.0, 18.0) * k
+	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - 4.0 * k))   # near the right edge it stays on screen
+	root.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, BAD_TEXT if _why != "" else TEXT)
+	root.draw_string(_font, at + Vector2(0.0, fs + 2.0 * k), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, HINT_TEXT)

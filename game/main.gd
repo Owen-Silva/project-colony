@@ -2741,6 +2741,11 @@ func _army_ui_init() -> void:
 	squad_chips.command.connect(_enqueue_ui_command)
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
+	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
+	squad_chips.above.append(hud_colony.pack_box)
+	var keys := map_view.find_child("MapKeys", true, false) as Control
+	if keys != null:
+		squad_chips.beside.append(keys)               # and left of the map's key card
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)

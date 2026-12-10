@@ -33,6 +33,11 @@ var sim = null
 var selected := PackedInt32Array()     # selected squad ids, ascending
 var root: Control
 var shown := true: set = set_shown     # main: false while the HUD is hidden
+## What the strip keeps clear of (main fills these): `above` = bars it sits above while any is shown (the hero's
+## health and pack, which leave too little room under them); `beside` = cards at the right edge it stays left of
+## while one reaches into its row (the map's key card).
+var above: Array[Control] = []
+var beside: Array[Control] = []
 
 var _row: HBoxContainer
 var _more: Label
@@ -89,16 +94,29 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_place)
 	_place()
 
-## Bottom centre, just above the menu bar's reserve.
+## Bottom centre, just above the menu bar's reserve, lifted over the hero's bars and moved left of the map's key
+## card while those are shown (refresh calls this, so it follows the map opening and the HUD's own layout).
 func _place() -> void:
 	if _row == null or not _row.is_inside_tree():
 		return
 	var vp := _row.get_viewport().get_visible_rect().size
-	var k := float(GameTheme.scale_for(vp))
-	var h := _row.get_combined_minimum_size().y
-	var bottom := vp.y - GameMenuBar.reserve_px(vp) - GAP_ART * k
+	var gap := GAP_ART * float(GameTheme.scale_for(vp))
+	var min_size := _row.get_combined_minimum_size()
+	var h := min_size.y
+	var bottom := vp.y - GameMenuBar.reserve_px(vp) - gap
+	for i in above.size():
+		var a = above[i]   # untyped on purpose: a freed bar is skipped, not an error
+		if is_instance_valid(a) and a.is_visible_in_tree():
+			bottom = minf(bottom, a.get_global_rect().position.y - gap)
+	var right := vp.x
+	for i in beside.size():
+		var c = beside[i]
+		if is_instance_valid(c) and c.is_visible_in_tree():
+			var r: Rect2 = c.get_global_rect()
+			if r.position.y < bottom and r.end.y > bottom - h and (vp.x + min_size.x) * 0.5 > r.position.x - gap:
+				right = minf(right, r.position.x - gap)
 	_row.position = Vector2(0, bottom - h)
-	_row.size = Vector2(vp.x, h)
+	_row.size = Vector2(maxf(right, min_size.x), h)
 
 func setup(p_sim, p_me: int) -> void:
 	sim = p_sim

@@ -19,5 +19,6 @@ echo "AMAP CMD lines: $(grep -c 'AMAP CMD' amap_godot.log)"
 grep -m 6 "AMAP CMD" amap_godot.log | cut -c1-240
 echo "AMAP SHOT lines: $(grep -c 'AMAP SHOT ' amap_godot.log)"
 echo "AMAP OFFSCREEN lines: $(grep 'AMAP SHOT ' amap_godot.log | grep -c 'OFFSCREEN')"
+echo "AMAP OVERLAP lines: $(grep -c 'AMAP OVERLAP' amap_godot.log)"; grep 'AMAP OVERLAP' amap_godot.log | head -20
 echo "SCRIPT ERROR lines: $(grep -c 'SCRIPT ERROR' amap_godot.log)"
 ls shots | grep amap | head -20

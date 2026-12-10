@@ -11,7 +11,8 @@ extends SceneTree
 ##   map_drag                         map: a right-drag formation line in progress
 ##   world_place                      world view: the palisade tool mid-drag (green run + cost of each tile)
 ##   map_place_far                    map: a palisade run across the colony's edge (red tiles + the reason)
-## Judge by the "AMAP SHOT" lines (14), "AMAP DONE", no SCRIPT ERROR; each SHOT line says where the squad is.
+## Judge by the "AMAP SHOT" lines (14), "AMAP DONE", no SCRIPT ERROR and no "AMAP OVERLAP" (the chip strip on the
+## hero's bars or the map's key card); each SHOT line says where the squad is.
 ## Run: see tools/qa/cloud_army_map_shots.sh.
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
@@ -243,3 +244,12 @@ func _shot(name: String) -> void:
 	var on := sp.x >= 0 and sp.y >= 0 and sp.x <= vp.x and sp.y <= vp.y
 	print("AMAP SHOT %s %dx%d squad at %s %s map %s placing '%s' selected %s" % [name, img.get_width(), img.get_height(),
 		sp, "on-screen" if on else "OFFSCREEN", main.map_view.visible, main.army_overlay.placing(), main.squad_chips.selected])
+	# The chip strip must not sit on the hero's bars or the map's key card.
+	var ch = main.squad_chips
+	if ch.root.visible:
+		var r: Rect2 = ch._row.get_global_rect()
+		var w: float = ch._row.get_combined_minimum_size().x
+		var strip := Rect2(r.position.x + (r.size.x - w) * 0.5, r.position.y, w, r.size.y)
+		for c in [main.hud_survival.hp_bar, main.hud_colony.pack_box, main.map_view.find_child("MapKeys", true, false)]:
+			if c != null and c.is_visible_in_tree() and strip.intersects(c.get_global_rect()):
+				print("AMAP OVERLAP %s strip %s on %s %s" % [name, strip, c.name, c.get_global_rect()])
