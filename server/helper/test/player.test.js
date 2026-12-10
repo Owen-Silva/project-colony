@@ -134,19 +134,28 @@ test("global daily cap: spend from usage, paused 503 once over, resets next day"
   assert.equal(t.db.dump("installs")[0].day_count, 2, "paused is not counted");
   const s = await t.call("/v1/status", { body: { install_id: id(1) } });
   assert.equal(s.data.paused, true);
+  assert.equal(s.data.unavailable, false, "the budget pause is not the manual pause");
   t.clock.now = Date.UTC(2026, 11, 9, 0, 0, 5);
   assert.equal((await t.ask("d")).status, 200);
 });
 
-test("HELPER_ENABLED=0 or missing key pauses", async () => {
+test("HELPER_ENABLED=0 or missing key: 503 unavailable (no reset time), distinct from the budget pause", async () => {
   const t = setup({ env: { HELPER_ENABLED: "0" } });
-  assert.equal((await t.ask("a")).status, 503);
+  const r = await t.ask("a");
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.data, { ok: false, error: "unavailable" });
   const s = await t.call("/v1/status", { body: { install_id: id(1) } });
   assert.equal(s.data.paused, true);
+  assert.equal(s.data.unavailable, true);
   const t2 = setup({ env: { ANTHROPIC_API_KEY: "" } });
-  assert.equal((await t2.ask("a")).status, 503);
+  const r2 = await t2.ask("a");
+  assert.equal(r2.status, 503);
+  assert.deepEqual(r2.data, { ok: false, error: "unavailable" });
+  const s2 = await t2.call("/v1/status", { body: { install_id: id(1) } });
+  assert.equal(s2.data.paused, true);
+  assert.equal(s2.data.unavailable, true);
   assert.equal(t.upstream.requests.length + t2.upstream.requests.length, 0);
-  assert.equal(t.db.dump("installs").length, 0);
+  assert.equal(t.db.dump("installs").length + t2.db.dump("installs").length, 0);
 });
 
 test("strategy and off_topic: fixed lines, counted, stored with kind", async () => {
@@ -231,7 +240,7 @@ test("status: correct numbers and stores nothing", async () => {
   const t = setup();
   const s = await t.call("/v1/status", { body: { install_id: id(9) } });
   assert.equal(s.status, 200);
-  assert.deepEqual(s.data, { ok: true, remaining: 150, limit: 150, resets_at: NEXT_MIDNIGHT, request_pending: false, paused: false });
+  assert.deepEqual(s.data, { ok: true, remaining: 150, limit: 150, resets_at: NEXT_MIDNIGHT, request_pending: false, paused: false, unavailable: false });
   for (const table of t.db.tables()) assert.equal(t.db.dump(table).length, 0, table);
   await askMany(t, 2, id(9));
   const before = JSON.stringify(t.db.tables().map((x) => t.db.dump(x)));

@@ -25,7 +25,8 @@ install, kept in the game's `user://helper_id.cfg`. Nothing else about the playe
 | 400 | `{"ok": false, "error": "bad_request", "message": "<why>"}` |
 | 429 | `{"ok": false, "error": "burst", "retry_after": int}` (seconds; 1 question per 3 s per install) |
 | 429 | `{"ok": false, "error": "limit", "remaining": 0, "limit": int, "resets_at": int, "request_pending": bool}` |
-| 503 | `{"ok": false, "error": "paused", "resets_at": int}` (the day's global budget is used up, or the helper is switched off) |
+| 503 | `{"ok": false, "error": "paused", "resets_at": int}` (the day's global budget is used up; back at `resets_at`) |
+| 503 | `{"ok": false, "error": "unavailable"}` (the helper is switched off, `HELPER_ENABLED = "0"`, or has no API key; no reset time) |
 | 502 | `{"ok": false, "error": "upstream"}` (Anthropic failed; the question is not counted and not stored) |
 
 `kind` other than `answer` comes with a fixed short line chosen by the Worker (strategy questions such as army
@@ -34,7 +35,9 @@ against the daily limit. `resets_at` = the next 00:00 UTC as unix seconds; days 
 
 ### `POST /v1/status` `{"install_id": "..."}`
 
-200 `{"ok": true, "remaining": int, "limit": int, "resets_at": int, "request_pending": bool, "paused": bool}`.
+200 `{"ok": true, "remaining": int, "limit": int, "resets_at": int, "request_pending": bool, "paused": bool, "unavailable": bool}`.
+`paused` is true whenever asks are refused (budget used up or switched off); `unavailable` is true only when switched
+off or without a key (no reset time). Older game builds ignore `unavailable`.
 Read-only: it stores nothing.
 
 ### `POST /v1/request-more` `{"install_id": "..."}`

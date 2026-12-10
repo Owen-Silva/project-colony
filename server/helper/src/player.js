@@ -56,9 +56,11 @@ async function callClaude(client, question) {
   return { kind, answer, usage };
 }
 
-async function isPaused(env, db, cfg, nowMs) {
-  if (!cfg.enabled || !env.ANTHROPIC_API_KEY) return true;
-  return (await q.spentToday(db, nowMs)) >= cfg.dailyCapMicroUsd;
+// Why asks are refused right now: "off" (HELPER_ENABLED = "0" or no API key: paused by hand, no set end),
+// "budget" (the day's global spend cap is used up: back at the next 00:00 UTC), or null (open).
+async function pauseReason(env, db, cfg, nowMs) {
+  if (!cfg.enabled || !env.ANTHROPIC_API_KEY) return "off";
+  return (await q.spentToday(db, nowMs)) >= cfg.dailyCapMicroUsd ? "budget" : null;
 }
 
 export async function handleAsk(request, env, deps) {
@@ -79,7 +81,11 @@ export async function handleAsk(request, env, deps) {
 
   // Global switch and daily budget, checked before the call. Calls already in flight can still finish,
   // so the day's spend can overshoot the cap by at most (calls in flight) x (cost of one call).
-  if (await isPaused(env, db, cfg, nowMs)) return json(503, { ok: false, error: "paused", resets_at: resetsAt });
+  // "off" gets its own error (no reset time: it isn't coming back at midnight). Older game builds don't know
+  // "unavailable" and show their generic "try again later" line, which is still true.
+  const pause = await pauseReason(env, db, cfg, nowMs);
+  if (pause === "off") return json(503, { ok: false, error: "unavailable" });
+  if (pause === "budget") return json(503, { ok: false, error: "paused", resets_at: resetsAt });
 
   const reserved = await q.reserveQuestion(db, installId, nowMs, cfg);
   if (!reserved) {
@@ -131,13 +137,15 @@ export async function handleStatus(request, env, deps) {
   const cur = await q.getInstall(env.DB, installId, nowMs, cfg);
   const limit = cur ? cur.limit : cfg.dailyLimit;
   const count = cur ? cur.count : 0;
+  const pause = await pauseReason(env, env.DB, cfg, nowMs);
   return json(200, {
     ok: true,
     remaining: Math.max(0, limit - count),
     limit,
     resets_at: nextMidnight(nowMs),
     request_pending: await q.hasPendingRequest(env.DB, installId, nowMs),
-    paused: await isPaused(env, env.DB, cfg, nowMs),
+    paused: pause !== null,
+    unavailable: pause === "off",
   });
 }
 

@@ -38,6 +38,7 @@ const MSG := {
 	"bad_response": "Something went wrong talking to the helper. Try again later.",
 	"upstream": "The helper couldn't answer just now. Try again in a moment (that one didn't count).",
 	"paused": "The helper is resting until the daily reset (00:00 UTC). Try again later.",
+	"unavailable": "The helper is paused for now. Try again later.",
 	"request_today": "You already sent a request today.",
 }
 
@@ -58,7 +59,8 @@ var remaining := -1               # -1 = not known yet
 var limit := 0
 var resets_at := 0                # unix seconds (UTC midnight)
 var request_pending := false
-var paused := false
+var paused := false               # asks are refused right now (either reason)
+var unavailable := false          # ...because the host switched it off (no reset time), not the daily budget
 var last_error := ""
 var _open := false
 var _status_age := INF
@@ -289,10 +291,12 @@ func _on_result(r: Dictionary) -> void:
 		if bool(r.get("ok", false)):
 			_status_age = 0.0
 			paused = bool(d.get("paused", false))
+			unavailable = paused and bool(d.get("unavailable", false))
 	elif path.ends_with("/v1/ask"):
 		if bool(r.get("ok", false)):
 			_status_age = 0.0
 			paused = false
+			unavailable = false
 			_add_entry("Helper", String(d.get("answer", "")), Color.WHITE)
 		elif err == "burst":
 			_add_entry("Helper", "One question every %d seconds, please. Try again in a moment." \
@@ -302,8 +306,9 @@ func _on_result(r: Dictionary) -> void:
 		elif err == "bad_request":
 			_add_entry("Helper", String(d.get("message", "That question couldn't be sent.")), WARN)
 		else:
-			if err == "paused":
+			if err == "paused" or err == "unavailable":
 				paused = true
+				unavailable = err == "unavailable"
 			_add_entry("Helper", String(MSG.get(err, MSG.bad_response)), WARN)
 	elif path.ends_with("/v1/request-more"):
 		if bool(r.get("ok", false)):
@@ -339,7 +344,7 @@ func _render_status() -> void:
 	elif client.busy() or not _queue.is_empty():
 		t = "Checking..."
 	elif paused:
-		t = "The helper is resting until the daily reset."
+		t = "The helper is paused for now. Try again later." if unavailable else "The helper is resting until the daily reset."
 		col = WARN
 	elif remaining < 0:
 		t = "Offline: can't reach the helper." if last_error in ["offline", "timeout"] else "Questions left today: checking..."

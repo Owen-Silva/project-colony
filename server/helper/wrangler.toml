@@ -30,7 +30,7 @@ database_id = "00000000-0000-0000-0000-000000000000" # replace with the id print
 migrations_dir = "migrations"
 
 [vars]
-HELPER_ENABLED = "1"            # "0" switches the helper off (asks get 503 paused)
+HELPER_ENABLED = "1"            # "0" switches the helper off (asks get 503 unavailable)
 DAILY_LIMIT = "150"             # questions per install per UTC day
 RAISED_LIMIT = "300"            # daily limit after "Approve: raise"
 BURST_SECONDS = "3"             # at most one question per install per this many seconds
