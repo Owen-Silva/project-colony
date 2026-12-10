@@ -175,7 +175,7 @@ func _rung(r: String, ticks: int, warm: int, colony: String) -> Dictionary:
 					fight_sum += 1
 	var ts := _stats(tick_s)
 	var ar := _stats(army_s)
-	var share := 100.0 * ar.sum / maxf(1.0, ts.sum)
+	var share: float = 100.0 * ar.sum / maxf(1.0, ts.sum)
 	var res := {"rung": r, "units": fights * per, "fights": fights, "per_fight": per, "squads": plan.size(),
 		"hot": hot0, "warm": warm0, "fighting": fight_sum / maxi(1, fight_n), "live_end": a.live, "ticks": ticks,
 		"tick_mean_us": ts.mean, "tick_p95_us": ts.p95, "tick_max_us": ts.max,
