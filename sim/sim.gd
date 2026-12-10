@@ -2408,33 +2408,29 @@ func _war_state() -> Array:
 		a.append(army.supply.canonical())   # wire-c H7 (only while a squad or turret is tracked)
 	return a
 
-## wire-c H7: the army's Supply from a save (key "army_supply"), or an older save migrated: a defences turret gets
-## its saved own-mode rounds (supply then owns them, defences H8), a player squad its full rations. Then garrisoned
-## rows saved outside St.GARRISON (the old per-tick pin reset them) are put back in it, and army.gd's turret-row
-## flag is rebuilt. Runs after army.from_dict and defences.load_dict.
+## wire-c H7: the army's Supply from a save (key "army_supply"), or an older save migrated: each turret (a defences
+## gun turret, an army F_FIXED row) gets its saved own-mode rounds (supply then owns them: defences H8, combat H4), each
+## live player squad its full rations (at home; army.gd's once-a-second pass marks it away). Then garrisoned rows
+## saved outside St.GARRISON (the old per-tick pin reset them) are put back in it, and army.gd's turret-row flag is
+## rebuilt. Runs after army.from_dict and defences.load_dict.
+const _SUP_ROW := 1 << 30   # = combat.gd SUP_ROW: an army row u's supply turret key is _SUP_ROW + u
+
 func _supply_load(sd) -> void:
 	var sp = army.supply
 	if typeof(sd) == TYPE_DICTIONARY:
 		sp.load_dict(sd)
 	else:
-		var ar: int = sp.res_index("ammo")
-		for i in defences.t_key.size():
-			var k: int = defences.t_key[i]
-			sp.add_turret(k, tick, {"ammo": Defences.T_CAP}, true)
-			var h: int = sp._tu.get(k, -1)
-			if h < 0 or ar < 0:
-				continue
-			var j: int = h * int(sp.R) + ar
-			var am: PackedInt32Array = sp.amt
-			am[j] = clampi(defences.t_ammo[i], 0, Defences.T_CAP)
-			sp.amt = am
-			var rq: PackedInt32Array = sp.req
-			rq[j] = 0
-			sp.req = rq
-			sp._check_req(h, ar, tick)
+		var tk: PackedInt32Array = defences.t_key
+		var ta: PackedInt32Array = defences.t_ammo
+		for i in tk.size():
+			_supply_turret(sp, tk[i], Defences.T_CAP, ta[i])
+		var an: int = army.n
+		for u in an:
+			if army.is_live(u) and (int(army.flags[u]) & AD.F_FIXED) != 0 and int(army.ammomax[u]) > 0:
+				_supply_turret(sp, _SUP_ROW + u, int(army.ammomax[u]), int(army.ammo[u]))
 		var sq_n: int = army.squads.n
 		for sq in sq_n:
-			if army.squads.is_live(sq) and AD.is_player(army.squads.faction[sq]):
+			if army.squads.is_live(sq) and AD.is_player(int(army.squads.faction[sq])):
 				sp.add_squad(sq, tick)
 	var gu: PackedInt32Array = defences.g_u
 	for i in gu.size():
@@ -2447,6 +2443,22 @@ func _supply_load(sd) -> void:
 			army.stand[u] = 0
 			army.state[u] = AD.St.GARRISON
 	army.sup_sync()
+
+## Old-save migration: turret key k tracked by sp with cap rounds, holding `rounds` (its request opened if low).
+func _supply_turret(sp, k: int, cap: int, rounds: int) -> void:
+	sp.add_turret(k, tick, {"ammo": cap}, true)
+	var h: int = sp._tu.get(k, -1)
+	var ar: int = sp.res_index("ammo")
+	if h < 0 or ar < 0:
+		return
+	var j: int = h * int(sp.R) + ar
+	var am: PackedInt32Array = sp.amt
+	am[j] = clampi(rounds, 0, cap)
+	sp.amt = am
+	var rq: PackedInt32Array = sp.req
+	rq[j] = 0
+	sp.req = rq
+	sp._check_req(h, ar, tick)
 
 ## defences.gd H3: after army.tick (army.sim still bound, so a turret kill takes the army's normal death path), only
 ## while a turret, trap or garrison exists. Garrisons have no command yet, so `evicted` is only cleared here.
