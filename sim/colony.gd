@@ -95,6 +95,7 @@ const WALL_BLOCK := -1                              # world.blocked value of a w
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
 var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
+var couriers := 0                # letters: colonists away as couriers (sim/letters.gd holds them; derived, not saved)
 var defences = null:             # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
 	set(v):
 		defences = v
@@ -414,9 +415,10 @@ func idle_count() -> int:
 			n += 1
 	return n
 
-## Soldiers (army barracks B5) still count: they take beds and food, but are not in `agents` (no labour).
+## Soldiers (army barracks B5) and couriers away with a letter still count: they take beds and food, but are not in
+## `agents` (no labour).
 func population() -> int:
-	return agents.size() + (0 if mil == null else mil.count())
+	return agents.size() + couriers + (0 if mil == null else mil.count())
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.

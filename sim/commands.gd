@@ -160,6 +160,7 @@ const SCOPE := {
 	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
 	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
 	"goal": PLAYER,   # lane goal-cards (sim/goals.gd)
+	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -172,6 +173,21 @@ static func scope_of(type: String) -> String:
 	if type.begins_with("cit_") or type.begins_with("econ_"):
 		return PLAYER
 	return ""
+
+## PLAYER (lane letters, sim/letters.gd): send a letter to player `to`, carried by a courier colonist who walks there and
+## back. text is plain (Letters.clean, max 280 chars); optional gift: n (1..Letters.GIFT_CAP) of GIFTABLE resource res.
+## A letter with a gift may have empty text. route = CourierRoute.encode(keys) of the sender's planned land route
+## from its colony.home to the recipient's colony.home (the sim checks its geometry, never plans).
+static func letter(tick: int, to: int, text: String, res := "", n := 0, route := "") -> Dictionary:
+	return {"type": "letter", "tick": tick, "to": to, "text": text, "res": res, "n": n, "route": route}
+
+## PLAYER (lane letters): mark letters `ids` (Array of letter ids sent to the acting player) as read.
+static func letter_read(tick: int, ids: Array) -> Dictionary:
+	return {"type": "letter_read", "tick": tick, "ids": ids}
+
+## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
+## them, so each colony still climbs its own workshop and smelter ladder.
+const GIFTABLE := ["logs", "stone", "food", "wheat", "wool", "meat", "bread", "coal", "iron_ore"]
 
 ## SYS: a new player lands (Sim.add_player). Ignored unless pid == sim.players.size().
 static func player_join(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:

@@ -61,6 +61,7 @@ signal pings_changed                # a ping table went out (host) or arrived (c
 signal admin_note(op: String, why: String)   # admin client (server mode): the host's answer to an admin op ("" = done)
 signal stop_requested               # host (server mode): the admin asked to stop the server (main saves, then quits)
 signal world_note(why: String)      # admin client (server mode): the server could not apply a WORLD answer (world_done)
+signal sys_line(line: Dictionary)   # lane letters-net: a system line arrived (sys_lines; shape in _sys_add)
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
@@ -69,9 +70,12 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ping = preload("res://net/ping.gd")
 const Names = preload("res://sim/names.gd")
+const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 4                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
+const PROTO := 5                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
 									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
+									# 5: sys / letter_no messages and the letter / letter_read PLAYER commands (lanes chat-gift,
+									#    letters: courier-carried letters replace chat; MP_CONTRACT "Letters and couriers")
 const PING_EVERY_MS := 2000         # ping round + pings table broadcast interval
 const MAX_COLONIES := 6
 const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
@@ -138,6 +142,9 @@ var _ended := false
 var _label: Label
 var _note := ""                     # a short line shown for NOTE_MS (a healed desync), then the usual line again
 var _note_until := 0
+var sys_lines: Array = []           # lane letters-net: the last SYS_KEEP system lines, oldest first (_sys_add)
+var ms_override := -1               # tests: the line clock in ms (-1 = Time.get_ticks_msec())
+var _lost_said := {}                # letter id -> true: its sender already got the "lost" line (_letter_news)
 const NOTE_MS := 5000
 
 func _init() -> void:
@@ -151,6 +158,7 @@ func _init() -> void:
 	ls.resynced.connect(_on_resynced)
 	ls.resync_refused.connect(_on_resync_refused)
 	ls.request.connect(_on_request)
+	ls.letter_dropped.connect(_on_letter_dropped)
 	roster_changed.connect(_send_admin_info)   # (a no-op unless this is a server with its admin connected)
 
 func _ready() -> void:
@@ -201,6 +209,10 @@ func tick(delta: float) -> void:
 		_poll_client()
 	if ls.sim != null and ls.stopped == "" and not idle():
 		alpha = ls.advance(delta)
+	if ls.sim != null:
+		var lt = ls.sim.get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
+		if lt != null and not (lt.news as Array).is_empty():
+			_letter_news(lt)
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
 	if role == "host":
@@ -570,6 +582,8 @@ func _drop(id: int, why: String) -> void:
 		p.slot = -1
 		_log("%s %s" % [String(p.name), why])
 		_say("%s %s" % [String(p.name), why])
+		if p.state == "active" and why != "reconnected" and int(p.pid) >= 0:
+			_sys_out(int(p.pid), "leave", why)
 		roster_changed.emit()
 	if p.ws.get_ready_state() != WebSocketPeer.STATE_CLOSED:
 		p.ws.close()
@@ -1065,6 +1079,8 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 		for i in parts:
 			_queue(id, z.slice(i * CHUNK, mini((i + 1) * CHUNK, z.size())))
 		p.state = "active"
+		if not again and int(p.pid) >= 0:
+			_sys_out(int(p.pid), "join", "joined")
 		_log("sent the world to %s%s: %d KB (%d KB packed), turn %d" % [p.name, " again (desync)" if again else "",
 			raw.size() / 1024, z.size() / 1024, turn])
 
@@ -1233,6 +1249,18 @@ func _poll_client() -> void:
 				if String(m.get("code", "")) != "":
 					code = String(m.code)
 				roster_changed.emit()
+			"sys":   # lane letters-net: a join / leave line from the host (name cleaned and worded here)
+				var kind := String(m.get("kind", ""))
+				if (m.get("pid") is float or m.get("pid") is int) and kind in ["join", "leave"]:
+					var col = m.get("color", -1)
+					_sys_who(int(m.pid), kind, String(m.get("why", "")), clean_name(String(m.get("name", ""))),
+						int(col) if (col is float or col is int) else -1)
+			"letter_no":   # lane letters-net: the host dropped my letter (Lockstep.letter_gate: rate limit / road)
+				var why_no := String(m.get("why", ""))
+				if why_no == "slow":
+					_sys_add("slow", T_SLOW)
+				elif why_no == "route":
+					_sys_add("route", T_ROUTE)
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -1306,6 +1334,180 @@ func _send_client(m: Dictionary) -> void:
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_ws.send_text(JSON.stringify(m))
 
+# --- System lines and letters (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") -----------------------
+## There is no free-text chat. Players write letters (sim/letters.gd) that couriers carry; a letter travels as a PLAYER
+## command in the lockstep stream (letter / letter_read), and the host's Lockstep.letter_gate drops malformed ones and
+## enforces the rate limit BEFORE they enter a bundle. The session keeps the bottom-left SYSTEM lines: sys_lines (the
+## last SYS_KEEP, oldest first) and the sys_line(line) signal for each new one.
+##   line = {kind, text, pid, color, ms}: kind "join" | "leave" | "letter" | "gift" | "lost" | "stopped" | "slow" |
+##   "route";
+##   text = plain text already worded for THIS player; pid = the other player the line is about (-1 = nobody);
+##   color = that player's colour index (Player.COLORS, -1 = none); ms = when it was added (_ms()).
+## Wire (session layer only, never the sim): the host sends {"t": "sys", "kind": "join"|"leave", "pid", "name",
+## "color", "why"} to every active player (named by the host's seat table; the client cleans the name and words the
+## line), and {"t": "letter_no", "why": "slow" | "route"} to the sender of a letter it dropped: "slow" for the rate
+## limit, "route" when the letter's road crosses water or a building on the host's map (CourierRoute.land_ok).
+## Letter lines never come from the wire: every machine drains its own sim.letters.news (_letter_news; a server too,
+## so the queue never grows) right after the sim advances, and words lines for its own player only.
+
+const Letters = preload("res://sim/letters.gd")
+const SYS_KEEP := 100               # lines kept
+const NAME_CHARS := 40              # a relayed name is cut to this
+const SLOW_NOTE_MS := 1000          # host: at most one "slow" note per colony per second
+# The wording, in one place (the UI lane may change the mailbox key in T_ARRIVED).
+const T_ARRIVED := "A letter from %s arrived (L to read)"
+const T_GIFT_ARRIVED := "A gift from %s arrived (L to read)"   # a gift-only letter (no text; the mailbox: "A gift from X")
+const T_SENT := "Your courier left for %s's colony"
+const T_WITH := " with %s"
+const T_GIFT := "%s sent you %s"
+const T_GIFT_PART := "%s sent you %s: %d fit in storage, %d went back"
+const T_GIFT_NONE := "%s sent you %s: none fit in storage, so it all went back"
+const T_HOME := "Your courier is back from %s's colony"
+const T_HOME_LEFT := " with %s that didn't fit"
+const T_HOME_LOST := "Your courier is back home."
+const T_LOST := "Your courier to %s never arrived."
+const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
+const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
+const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
+const T_JOINED := "%s joined"
+const T_YOU_JOINED := "You joined"
+const T_LEFT := "%s left"
+const T_DROPPED := "%s lost connection"
+
+var _slow_at := {}                  # host: pid -> _ms() of the last "slow" note sent
+
+func _ms() -> int:
+	return ms_override if ms_override >= 0 else Time.get_ticks_msec()
+
+func _color_of(pid: int) -> int:
+	var s = ls.sim
+	return int(s.players[pid].color) if s != null and pid >= 0 and pid < s.players.size() else -1
+
+func _name_of(pid: int) -> String:
+	var n := clean_name(String(_seat(pid)[0])) if pid >= 0 else ""
+	return n if n != "" else "player %d" % pid
+
+## A typed name as plain one-line text (Letters.clean), at most NAME_CHARS characters.
+static func clean_name(s: String) -> String:
+	return Letters.clean(s).left(NAME_CHARS).strip_edges()
+
+## Add a line (shape in the section header) and tell the view.
+func _sys_add(kind: String, text: String, pid := -1, color := -1) -> void:
+	if pid >= 0 and color < 0:
+		color = _color_of(pid)
+	var ln := {"kind": kind, "text": text, "pid": pid, "color": color, "ms": _ms()}
+	sys_lines.append(ln)
+	if sys_lines.size() > SYS_KEEP:
+		sys_lines.pop_front()
+	sys_line.emit(ln)
+
+## Host: a join / leave line to every active player and to my own list (a host player sees it; a server keeps it).
+func _sys_out(pid: int, kind: String, why: String) -> void:
+	var name := _name_of(pid)
+	var color := _color_of(pid)
+	var pkt := JSON.stringify({"t": "sys", "kind": kind, "pid": pid, "name": name, "color": color, "why": why})
+	for id in _peers:
+		if _peers[id].state == "active":
+			_queue(id, pkt)
+	_sys_who(pid, kind, why, name, color)
+
+## A join / leave line worded for me ("Sam joined", "You joined", "Sam left", "Sam lost connection").
+func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> void:
+	if name == "":
+		name = _name_of(pid)
+	var text: String
+	if kind == "join":
+		text = T_YOU_JOINED if pid == my_pid else T_JOINED % name
+	else:
+		text = T_LEFT % name if why == "left" else T_DROPPED % name
+	_sys_add(kind, text, pid, color)
+
+## Host: Lockstep.letter_gate dropped a letter from colony pid ("slow" or "route"): tell its player (me, or its
+## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
+## limit bounds them.
+func _on_letter_dropped(pid: int, why: String) -> void:
+	if not (why in ["slow", "route"]) or pid < 0:
+		return
+	if why == "slow":
+		var now := _ms()
+		if _slow_at.has(pid) and now - int(_slow_at[pid]) < SLOW_NOTE_MS:
+			return
+		_slow_at[pid] = now
+	if pid == my_pid:
+		if why == "slow":
+			_sys_add("slow", T_SLOW)
+		else:
+			_sys_add("route", T_ROUTE)
+		return
+	for id in _peers:
+		if _peers[id].state == "active" and int(_peers[id].pid) == pid:
+			_queue(id, JSON.stringify({"t": "letter_no", "why": why}))
+
+## What the sim's letters did since the last frame (sim.letters.news: view-only, not saved or hashed; every machine
+## drains its own copy), worded for MY player only; third parties get nothing. Then the queue is cleared.
+## News {kind, from, to, letter, res, n, kept[, by]}: "sent" / "home" / "lost" -> the sender; "arrived" -> the
+## recipient (a letter line, or "A gift from X arrived" for a gift-only letter, plus a gift line when it carried
+## goods: n sent, kept = what fit; only the text's emptiness is read, never the text); "stopped" -> the
+## soldiers' owner (by) and, when no "lost" came for that letter, the sender.
+func _letter_news(lt) -> void:
+	var me := my_pid
+	for nw in lt.news:
+		if me < 0 or not (nw is Dictionary):
+			continue
+		var kind := String(nw.get("kind", ""))
+		var from := int(nw.get("from", -1))
+		var to := int(nw.get("to", -1))
+		var id := int(nw.get("letter", -1))
+		var n := maxi(0, int(nw.get("n", 0)))
+		var goods := _goods(nw.get("res", -1), n)
+		match kind:
+			"sent":
+				if from == me:
+					_sys_add("letter", T_SENT % _name_of(to) + (T_WITH % goods if goods != "" else ""), to)
+			"arrived":
+				if to == me:
+					var who := _name_of(from)
+					var al: Dictionary = lt.letter(id)
+					var gift_only: bool = goods != "" and not al.is_empty() and String(al.get("text", "")) == ""
+					_sys_add("letter", (T_GIFT_ARRIVED if gift_only else T_ARRIVED) % who, from)
+					if goods != "":
+						var kept := clampi(int(nw.get("kept", n)), 0, n)
+						var text := T_GIFT % [who, goods]
+						if kept == 0:
+							text = T_GIFT_NONE % [who, goods]
+						elif kept < n:
+							text = T_GIFT_PART % [who, goods, kept, n - kept]
+						_sys_add("gift", text, from)
+			"home":
+				if from == me:
+					var l: Dictionary = lt.letter(id)
+					if String(l.get("state", "")) == "lost":
+						_sys_add("letter", T_HOME_LOST, to)
+					else:
+						_sys_add("letter", T_HOME % _name_of(to) + (T_HOME_LEFT % goods if goods != "" else ""), to)
+			"lost", "stopped":
+				if from == me and not (id >= 0 and _lost_said.has(id)):
+					if id >= 0:
+						if _lost_said.size() > 256:
+							_lost_said.clear()
+						_lost_said[id] = true
+					_sys_add("lost", T_LOST % _name_of(to), to)
+				if kind == "stopped" and int(nw.get("by", -1)) == me:
+					_sys_add("stopped", T_STOPPED % _name_of(from), from)
+	(lt.news as Array).clear()
+
+## "20 logs" for a resource (index into Defs.RES_NAMES, or a Defs.RES_IDS name) and a count; "" when n is 0.
+static func _goods(res, n: int) -> String:
+	if n <= 0:
+		return ""
+	var i := -1
+	if res is int or res is float:
+		i = int(res)
+	elif res is String:
+		i = Defs.RES_IDS.find(res)
+	var what := String(Defs.RES_NAMES[i]) if i >= 0 and i < Defs.RES_NAMES.size() else "goods"
+	return "%d %s" % [n, what]
+
 # --- Both ----------------------------------------------------------------------------------------------------------
 
 func close() -> void:
@@ -1329,6 +1531,9 @@ func close() -> void:
 	_unsent_next = false
 	_in_build = false
 	_asks.clear()
+	sys_lines.clear()
+	_lost_said.clear()
+	_slow_at.clear()
 
 func _end(why: String) -> void:
 	_ended = true
