@@ -1,0 +1,74 @@
+extends SceneTree
+## Citizens-on N=1 sim tick bench (lane cit-perf-0110, 2026-12-10). One fresh sim per process: seed 77, Chill,
+## Sim.citizens_new_worlds = true (as a new world in the real game), warmed WARM ticks, then two timed windows:
+##   early  EARLY ticks straight after the warm-up (the goal_bench window: a young colony)
+##   mid    MID ticks after that (the same colony a few game minutes on)
+## Each window prints avg ms per tick and its ratio to calibrate() (the perf gate's calibration loop, timed just before),
+## plus a census (colonists, buildings, state hash at the end) so an A/B can tell a cost change from a workload change.
+## Only uses Sim APIs that exist on main v0.1.9 too, so tools/cloud_cit_perf.sh copies it into other trees unchanged.
+## Lines: "CITBENCH <window> avg_ms=<x> ratio=<r> cal_ms=<c>", "CITBENCH census colonists=<n> buildings=<b> hash=<h>".
+## Usage: <godot> --headless --path . -s tools/perf/cit_tick_bench.gd [-- --warm=600 --early=3000 --mid=9000 --cit=on]
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+
+var WARM := 600
+var EARLY := 3000
+var MID := 9000
+var CIT := true
+
+static func calibrate() -> float:   # copy of tests/test_perf_gate.gd calibrate()
+	var t0 := Time.get_ticks_usec()
+	var d := {}
+	var a: Array = []
+	var acc := 0.0
+	for i in 20000:
+		var h := (i * 1597334677) ^ (i >> 3)
+		h = (h ^ (h >> 13)) & 0xffff
+		d[h & 1023] = h
+		a.append(float(h) * 0.5)
+		acc += sqrt(float(h)) * 0.01 + sin(float(i) * 0.001)
+	for i in a.size():
+		acc += a[i] * 0.0001 + float(d.get(i & 1023, 0))
+	if acc < -1.0:
+		print(acc)
+	return (Time.get_ticks_usec() - t0) / 1000.0
+
+func _cal() -> float:   # best of 3: one spike should not move the ratio
+	var best := INF
+	for i in 3:
+		best = minf(best, calibrate())
+	return best
+
+func _window(s, name: String, n: int) -> void:
+	var c := _cal()
+	var t0 := Time.get_ticks_usec()
+	for i in n:
+		s.step()
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0 / n
+	print("CITBENCH %s avg_ms=%.5f ratio=%.5f cal_ms=%.2f" % [name, ms, ms / c, c])
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--warm="):
+			WARM = a.substr(7).to_int()
+		elif a.begins_with("--early="):
+			EARLY = a.substr(8).to_int()
+		elif a.begins_with("--mid="):
+			MID = a.substr(6).to_int()
+		elif a.begins_with("--cit="):
+			CIT = a.substr(6) == "on"
+	Sim.citizens_new_worlds = CIT
+	var s = Sim.new()
+	s.new_game(77)
+	Sim.citizens_new_worlds = false
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	for i in WARM:
+		s.step()
+	_window(s, "early", EARLY)
+	_window(s, "mid", MID)
+	var col = s.colony
+	var nc = col.get("colonists")
+	print("CITBENCH census cit=%s colonists=%d buildings=%d hash=%d" % ["on" if col.cit != null else "off",
+		nc.size() if nc is Array else -1, col.buildings.size(), s.state_hash()])
+	quit()
