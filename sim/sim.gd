@@ -150,12 +150,15 @@ func _init() -> void:
 	_enter_player(players[0])
 
 ## Colonies point at each other through `others` (a RefCounted cycle with two or more players): break it when the
-## Sim goes, so a dropped multiplayer Sim frees its colonies.
+## Sim goes, so a dropped multiplayer Sim frees its colonies. The army and its defences point at each other too
+## (army.defences / defences.army): break that as well, or every Sim leaks its army, defences and world at exit.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		for p in players:
 			if p.colony != null:
 				p.colony.others = []
+		if defences != null:
+			defences.set_army(null)
 
 # --- Players (MP-CORE, net/MP_CONTRACT.md 2) ---------------------------------------------
 
@@ -426,6 +429,8 @@ func _reset_survival() -> void:
 	explore = Explore.new()                  # mapfog
 	explored = explore.masks
 	creatures = Creatures.new()
+	if defences != null:
+		defences.set_army(null)   # the replaced army <-> defences pair would otherwise keep each other alive (see _notification)
 	army = Army.new()   # stage 5: fresh army, bound to this world (new_game and from_dict)
 	army.attach(self)
 	army.sim = null    # no Sim <-> Army RefCounted cycle (it would leak every Sim); tick(self) rebinds it
