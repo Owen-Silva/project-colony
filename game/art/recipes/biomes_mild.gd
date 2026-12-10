@@ -2679,10 +2679,13 @@ static func _autumn() -> Dictionary:
 		o.append(Hub.obj(a + d[0], d[1], d[2]))
 	_no_flip(o, ["rock/", "log", "stump", "coal/", "iron/"])
 	# leaves falling over the whole map (the 64 px FX tile is seamless)
+	var dbg := OS.get_environment("AU_DBG")  # TEMP debug toggle (nofall / nomirror), removed after the proof
 	for y in range(0, Hub.MAP_H * Hub.TILE, 64):
 		for x in range(0, Hub.MAP_W * Hub.TILE, 64):
-			over.append([a + "leaves", x, y, 0.5])
+			if dbg != "nofall":
+				over.append([a + "leaves", x, y, 0.5])
 	return {"id": "autumn", "title": "Autumn woods", "tag": "start planet",
+		"nomirror": ["cliff", "farmland", "autumn_meadow"] if dbg == "nomirror" else ["cliff", "farmland"],
 		"grounds": {
 			".": ["autumn_meadow", 6.0, 6.0, 5.0, AU_GRASS[0]],
 			"l": ["autumn_litter", 7.0, 5.0, 5.0, AU_LITTER[0]],
