@@ -103,65 +103,55 @@ static func _moss(seed: int) -> Image:
 		Terrain._wput(m, x + 1, y + 1, SNOW[1]))
 	return im
 
-## Snowy highland (the ridge plateau): the same wind-packed snow as tundra_snow (SNOW[3], so it is the same
-## white beside it), with frost-shattered scree showing through: small, low-contrast grey stones, grit and
-## blue dimples spread evenly on jittered grids, a few faint wind ripples, rare sparkles. No large shape and
-## no tone blotch, so at 1x the 64 px cell has no landmark to find (drawn unmirrored: "nomirror" lists it).
+## Even spread of marks over the wrapping 64 px cell (blue noise): hashed darts, each kept only if no earlier
+## mark lies within r px and no avoided pixel within avoid_r px, measured across the wrap. No clumps and no
+## gaps, so no group of marks is a landmark that an unmirrored cell would repeat every 64 px.
+static func _spread(seed: int, r: float, avoid: Array = [], avoid_r: float = 0.0) -> Array:
+	var mask := PackedByteArray()
+	mask.resize(64 * 64)
+	mask.fill(0)
+	var pts: Array = []
+	for i in avoid.size() + 3000:
+		var p: Vector2i
+		var rr := r
+		if i < avoid.size():
+			p = avoid[i]
+			rr = avoid_r
+		else:
+			var h := Px.hash3(i - avoid.size(), 0, seed)
+			p = Vector2i(h % 64, (h >> 8) % 64)
+			if mask[p.y * 64 + p.x] != 0:
+				continue
+			pts.append(p)
+		var ri := ceili(rr)
+		for dy in range(-ri, ri + 1):
+			for dx in range(-ri, ri + 1):
+				if dx * dx + dy * dy < rr * rr:
+					mask[posmod(p.y + dy, 64) * 64 + posmod(p.x + dx, 64)] = 1
+	return pts
+
+## Snowy highland (the ridge plateau): the same wind-packed snow as tundra_snow (flat SNOW[3], so it is the
+## same white beside it), with a little frost-shattered scree showing through: tiny lit stones, blue dimples
+## in the crust and rare sparkles, each a pixel or two and each kind spread evenly on its own (_spread), so the
+## unmirrored 64 px cell ("nomirror" lists it) has no cluster to find again one cell over.
 static func _highland(seed: int) -> Image:
 	var sn: Array = SNOW
 	var mt: Array = P.MOUNTAIN
 	var im := Terrain._base(seed, [sn[3]], [], 12.0)
-	# fine grit: single pale-grey or blue-dimple pixels on a tight jittered grid (texture, no pattern)
-	for gy in range(0, 64, 4):
-		for gx in range(0, 64, 4):
-			var h := Px.hash3(gx, gy, seed + 21)
-			if h % 100 >= 13:
-				continue
-			var c: Color = mt[4] if (h >> 11) % 3 == 0 else sn[2]
-			Terrain._wput(im, gx + (h >> 7) % 4, gy + (h >> 9) % 4, c)
-	# faint wind ripples: a short lit dash over a soft shadow, sparser than the lowland snow's
-	for gy in range(0, 64, 8):
-		for gx in range(0, 64, 16):
-			var h := Px.hash3(gx, gy, seed + 22)
-			if h % 100 >= 45:
-				continue
-			var x0: int = gx + (h >> 7) % 12
-			var y0: int = gy + (h >> 11) % 6
-			var ln: int = 3 + (h >> 15) % 3
-			for i in ln:
-				Terrain._wput(im, x0 + i, y0, sn[4])
-				if i > 0:
-					Terrain._wput(im, x0 + i, y0 + 1, sn[2])
-	# scree: small stones poking through the snow, lit top-left, a blue shadow to the lower right
-	for gy in range(0, 64, 8):
-		for gx in range(0, 64, 8):
-			var h := Px.hash3(gx, gy, seed + 23)
-			if h % 100 >= 42:
-				continue
-			var x: int = gx + (h >> 7) % 8
-			var y: int = gy + (h >> 10) % 8
-			var k: int = (h >> 13) % 10
-			if k < 6:
-				Terrain._wput(im, x, y, mt[4])
-				Terrain._wput(im, x + 1, y + 1, sn[2])
-			elif k < 9:
-				Terrain._wput(im, x, y, mt[4])
-				Terrain._wput(im, x + 1, y, mt[3])
-				Terrain._wput(im, x + 1, y + 1, sn[2])
-				Terrain._wput(im, x + 2, y + 1, sn[2])
-			else:
-				Terrain._wput(im, x, y, mt[4])
-				Terrain._wput(im, x + 1, y, mt[4])
-				Terrain._wput(im, x + 2, y, mt[4])
-				Terrain._wput(im, x + 1, y + 1, mt[3])
-				Terrain._wput(im, x + 2, y + 1, sn[2])
-				Terrain._wput(im, x, y + 1, sn[2])
+	var taken: Array = []
+	# scree: tiny stones, lit pale grey with a blue shadow to the lower right
+	for p: Vector2i in _spread(seed + 23, 16.0):
+		Terrain._wput(im, p.x, p.y, mt[4])
+		Terrain._wput(im, p.x + 1, p.y + 1, sn[2])
+		taken.append(p)
+		taken.append(Vector2i(p.x + 1, p.y + 1))
 	# rare sparkles, as on the lowland snow
-	for gy in range(0, 64, 11):
-		for gx in range(0, 64, 11):
-			var h := Px.hash3(gx, gy, seed + 24)
-			if h % 100 < 22:
-				Terrain._wput(im, gx + (h >> 7) % 11, gy + (h >> 11) % 11, P.WHITE)
+	var glints := _spread(seed + 24, 18.0, taken, 5.5)
+	for p: Vector2i in glints:
+		Terrain._wput(im, p.x, p.y, P.WHITE)
+	# blue dimples in the wind-packed crust
+	for p: Vector2i in _spread(seed + 21, 5.5, taken + glints, 5.5):
+		Terrain._wput(im, p.x, p.y, sn[2])
 	return im
 
 # --- Plants ----------------------------------------------------------------------------------------
@@ -1133,49 +1123,23 @@ static func _t_melt(seed: int) -> Image:
 						Terrain._wput(im, x, y, mt[0])
 	return im
 
-## Lake ice: one calm sheet of pale-blue ice. A fine frost mottle, short pale hairline cracks with a dark nick and
-## a few wind-blown streaks of snow dust, all small and low-contrast on jittered grids, so the frozen lake has
-## no repeating landmark (the open-water hole is tundra_melt; the sample's own "ice" stays for its pond).
+## Lake ice: one calm, flat sheet of pale-blue ice with frost on it: single-pixel frost specks and very short
+## diagonal hairlines, each kind spread evenly on its own (_spread), so the unmirrored 64 px cell has no
+## cluster to find again one cell over (the open-water hole is tundra_melt; the pond in the sample's 2x view
+## is the game's "ice" ground).
 static func _t_ice(seed: int) -> Image:
 	var ic: Array = TUNDRA_ICE
-	var im := Terrain._base(seed, [ic[3], ic[3], ic[4]], [0.6, 0.8], 6.0)
-	# hairline cracks: at most one per jittered 16 px cell, short pale fracture lines with a small dark nick
-	for gy in range(0, 64, 16):
-		for gx in range(0, 64, 16):
-			var h := Px.hash3(gx, gy, seed + 31)
-			if h % 100 >= 70:
-				continue
-			var x: int = gx + (h >> 7) % 16
-			var y: int = gy + (h >> 11) % 16
-			var d: int = (h >> 15) % 4
-			var dx: int = [1, 1, 1, 0][d]
-			var dy: int = [0, 1, -1, 1][d]
-			var pts: Array = []
-			for j in 3 + (h >> 18) % 5:
-				pts.append(Vector2i(x, y))
-				var r := Px.rand01(gx + j, gy, seed + 32)
-				x += dx
-				y += dy
-				if r < 0.22:
-					if dx == 0:
-						x += 1 if r < 0.11 else -1
-					else:
-						y += 1 if r < 0.11 else -1
-			for p: Vector2i in pts:
-				Terrain._wput(im, p.x, p.y, ic[4])
-			for i: int in [0, pts.size() >> 1]:
-				var p: Vector2i = pts[i]
-				Terrain._wput(im, p.x + 1, p.y + 1, ic[2])
-	# snow dust: short pale streaks blown along the wind
-	for gy in range(0, 64, 8):
-		for gx in range(0, 64, 8):
-			var h := Px.hash3(gx, gy, seed + 33)
-			if h % 100 >= 20:
-				continue
-			var x: int = gx + (h >> 7) % 8
-			var y: int = gy + (h >> 10) % 8
-			for i in 2 + (h >> 13) % 3:
-				Terrain._wput(im, x + i, y, SNOW[4])
+	var im := Terrain._base(seed, [ic[3]], [], 12.0)
+	var taken: Array = []
+	# hairline frost cracks: two pixels on a diagonal
+	for p: Vector2i in _spread(seed + 31, 14.0):
+		var dy: int = 1 if Px.hash3(p.x, p.y, seed + 32) % 2 == 0 else -1
+		for j in 2:
+			Terrain._wput(im, p.x + j, p.y + dy * j, ic[4])
+			taken.append(Vector2i(p.x + j, p.y + dy * j))
+	# frost specks
+	for p: Vector2i in _spread(seed + 33, 7.5, taken, 7.5):
+		Terrain._wput(im, p.x, p.y, ic[4])
 	return im
 
 ## Wet tussock tundra: sedge tussocks standing in dark meltwater hollows, some with cotton-grass heads.
