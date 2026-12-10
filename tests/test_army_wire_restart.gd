@@ -108,11 +108,11 @@ func test_wr_pvp_kill_credits_loot(t) -> void:
 	var s = w[0]
 	_to_pass(s)
 	var old = s.players[1].colony
-	old.stock[Defs.Res.WOOD] += 40
+	old.stock[Defs.Res.LOGS] += 40
 	var total: int = old.stock_total()
 	var want: int = Relations.elim_loot(total)
 	var k0 = s.players[0].colony
-	var room: int = k0.room_for(Defs.Res.WOOD)
+	var room: int = k0.room_for(Defs.Res.LOGS)
 	_raze(old)
 	var b0: int = k0.stock_total()
 	t.check(s.relations.check_eliminated(1, false, 0, 0, s.tick), "a PvP kill by pid 0 queues the restart")
