@@ -62,8 +62,12 @@ func _initialize() -> void:
 	print("XPLAT start seed=%d start=%s ticks=%d cmds=%d every=%d fixture=%s os=%s arch=%s" % [int(fx["seed"]), start,
 		ticks, cmds.size(), every, path, OS.get_name(), Engine.get_architecture_name()])
 	var t0 := Time.get_ticks_msec()
-	var s = Sim.new()
-	s.new_game(int(fx["seed"]))
+	var s
+	if start == "cit_town":
+		s = cit_town_start(int(fx["seed"]))
+	else:
+		s = Sim.new()
+		s.new_game(int(fx["seed"]))
 	if start == "town":
 		Sandbox.setup_new(s, "town", true)
 	var colony_scr: Object = load("res://sim/colony.gd")
@@ -140,6 +144,16 @@ static func load_fixture(path: String):
 
 ## Colonists that ended the tick jobless, empty-handed, up, with no task and no wait: what an agent the idle budget
 ## skipped looks like (an idle search that finds nothing leaves a wander task or wait 30).
+## Lane charter-handover: "start": "cit_town" = a citizens world (self-running families) with the sandbox's
+## developed town, NOT chartered; the recorder signs the charter mid-run as an ordinary econ_charter command.
+static func cit_town_start(sd: int):
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(sd)
+	Sim.citizens_new_worlds = false
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	return s
+
 static func idle_free(s) -> int:
 	var n := 0
 	for a in s.colony.agents:

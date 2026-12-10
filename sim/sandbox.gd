@@ -60,7 +60,7 @@ const TOWN_INPUT_DAYS := 2           # and this many days of each owned workshop
 const TOWN_BUILD_GOODS := [[Defs.Res.LOGS, 30], [Defs.Res.STONE, 15], [Defs.Res.PLANKS, 10]]   # for its own projects
 const GIFT_DEFAULT := 100            # /gift <res> without a count
 const GIFT_MAX := 99999
-const NO_CHARTER := "Citizens town: no charter yet (the families run the town; the charter handover is phase 4)."
+const NO_CHARTER := "Citizens town: no charter yet (sign it at the Town Hall; the families' workplaces become firms)."
 
 ## Sandbox rules on or off for a running world. On: every tech node researched and the stock topped up.
 ## Off: back to survival rules (what is in storage stays; nothing is re-locked).
@@ -251,6 +251,8 @@ static func charter(sim, warmup: int = 0) -> String:
 	if why != "":
 		return why
 	c.econ = e
+	if c.cit_host != null:
+		c.cit_host.cit.handover()   # lane charter-handover: the families' goods go public, the market day stops
 	for i in warmup:
 		e.hour(sim)
 	return ""

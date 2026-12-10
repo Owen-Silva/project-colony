@@ -21,6 +21,7 @@ const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
 const ArmyView = preload("res://game/army_view.gd")   # lane army-view
+const CourierLayer = preload("res://game/courier_layer.gd")   # lane letters
 const TradeScreen = preload("res://ui/trade_screen.gd")   # lane trade
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
@@ -28,6 +29,7 @@ const SleepNode = preload("res://game/sleep.gd")   # lane qol: sleep through the
 const MapView = preload("res://game/map_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
+const DevBadge = preload("res://ui/dev_badge.gd")   # lane dev-channel
 const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")   # lane sm2-lock: one process per world folder
 const UiPrefs = preload("res://ui/ui_prefs.gd")
@@ -51,6 +53,8 @@ const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to t
 const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
+const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
+const LettersView = preload("res://ui/letters/letters_view.gd")
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -69,6 +73,7 @@ const BREAK_REACH := 5            # tiles (Chebyshev): break/gather, take down a
 const PLACE_REACH := 8            # tiles: place, open/use a building (the map view places anywhere in the build zone)
 const DECON_HOLD_S := 1.6         # hold left on your own building this long to take it down
 const SPRINT_TAP_S := 0.3         # double-tap W within this to sprint
+const STOW_DB := -9.0                 # lane mp-ux: the Q stow click, this many dB under ui_click (soft, same ui bus)
 const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "only one thing at a time similar to minecrafts off hand")
 
 var sim
@@ -152,6 +157,7 @@ var objects                   # game/object_layer.gd (trees, bushes, rocks, crop
 var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
 var army_view                 # lane army-view: game/army_view.gd (soldiers, bandits, beasts, walls, camps, shots, raid cue)
+var courier_layer             # lane letters: game/courier_layer.gd (letter couriers walking between colonies)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var sleep                     # lane qol: game/sleep.gd (Sleep card, dim, fast night)
@@ -213,6 +219,7 @@ var squad_chips               # army-ui: ui/squad_chips.gd (my squads; the squad
 var army_overlay              # army-ui: ui/map_overlays.gd (rings, order paths, right-click orders, army placement)
 var minimap                   # game/minimap.gd (map lane) or null
 var wp_dialog                 # mapfog: ui/waypoint_dialog.gd
+var letters_ui = null         # lane letters-ui: ui/letters/letters_ui.gd, made on the first multiplayer attach (never in SP)
 var wp_markers                # mapfog: game/waypoint_markers.gd
 var qol_wp = preload("res://game/qol_wp.gd").new()   # lane qol-wp: death-waypoint toggle -> sim, Surveying coordinates line
 var tech_screen               # ui/tech_screen.gd (R toggles; modal like the inventory)
@@ -223,6 +230,8 @@ var command                   # lane command: game/command_mode.gd (V: free came
 var build_mode                # lane buildmode: game/build_mode.gd (1: free camera + docked picker, place anywhere in the zone)
 
 func _ready() -> void:
+	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
+		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
@@ -268,6 +277,7 @@ func _ready() -> void:
 	world_root.add_child(objects)
 	civ_layer = CivLayer.new(); civ_layer.main = self; world_root.add_child(civ_layer)   # lane civs
 	caravan_layer = CaravanLayer.new(); caravan_layer.main = self; world_root.add_child(caravan_layer)   # lane trade (shadows here, walkers in ysort)
+	courier_layer = CourierLayer.new(); courier_layer.main = self; world_root.add_child(courier_layer)   # lane letters (shadows + x-ray here, couriers in ysort, labels/hover on CanvasLayer 2)
 	var shadow_layer := Node2D.new()
 	world_root.add_child(shadow_layer)
 	ysort = Node2D.new()
@@ -328,6 +338,8 @@ func _ready() -> void:
 	hud.prefs = prefs
 	add_child(hud)
 	hud.quit_to_title.connect(quit_to_title)
+	if hud.tab_list != null:   # lane mp-ux: a Tab tap in multiplayer (a hold shows the players list instead)
+		hud.tab_list.people_tapped.connect(func(): press_menu(menus.slot_of("people")))
 	hud.resume_pressed.connect(close_menu)
 	hud_colony = ColonyHud.new()
 	add_child(hud_colony)
@@ -371,6 +383,8 @@ func _ready() -> void:
 	title.prefs = prefs
 	title.seed_hint = _arg("seed")
 	add_child(title)
+	if DevBadge.wanted():                      # lane dev-channel: "DEV <sha> <date>" (dev builds only)
+		add_child(DevBadge.new())
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
 	title.host_world.connect(host_world)       # lane lockstep
@@ -524,6 +538,7 @@ func _reset_view() -> void:
 	civ_layer.reset()   # lane civs
 	caravan_layer.reset()   # lane trade
 	army_view.reset()   # lane army-view
+	courier_layer.reset()   # lane letters
 	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(MeView.hero_y(sim, me) / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -681,6 +696,7 @@ func _process(delta: float) -> void:
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
+		courier_layer.update_view(px, py, vp, alpha)   # lane letters
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -749,7 +765,7 @@ func _process(delta: float) -> void:
 
 ## A screen that takes the keyboard/mouse: pause menu, console, inventory, storage.
 func _modal() -> bool:
-	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui
+	return (landing_laws != null and landing_laws.is_open()) or hud.menu_open() or console.is_open() or inventory.is_open() or storage_screen.is_open() or tech_screen.is_open() or econ_screen.is_open() or _wp_open() or trade_screen.is_open() or (helper != null and helper.is_open()) or (army_screen != null and army_screen.is_open()) or (letters_ui != null and letters_ui.is_open())   # mapfog, lane econui, lane trade, lane helper, army-ui, lane letters-ui
 
 func _send_move_intent() -> void:
 	var m := Vector2i.ZERO
@@ -885,6 +901,8 @@ func _screen_key(e: InputEventKey) -> bool:
 		return landing_laws.key(k)
 	if _wp_open():   # mapfog: the waypoint dialog swallows keys (Enter saves)
 		return wp_dialog.key(k)
+	if letters_ui != null and letters_ui.is_open():   # lane letters-ui: the mailbox / write dialog swallow keys (L closes the mailbox)
+		return letters_ui.key(k)
 	# While a screen is open only its own toggle key (and Esc) does anything.
 	if console.is_open():
 		return false
@@ -940,7 +958,14 @@ func _screen_key(e: InputEventKey) -> bool:
 		KEY_M: press_menu(menus.slot_of("map"))      # old shortcuts = the same menus as 3 / 4 (one menu at a time)
 		KEY_N: toggle_minimap()
 		KEY_B: open_waypoint_here()   # mapfog
-		KEY_TAB: press_menu(menus.slot_of("people"))
+		KEY_L:                        # lane letters-ui: the mailbox (multiplayer only; never while typing in a field)
+			if net == null or letters_ui == null or not letters_ui.is_on() or LettersView.typing(get_viewport()):
+				return false
+			letters_ui.toggle_mailbox()
+		KEY_TAB:   # lane mp-ux: multiplayer = hold for the players list, tap (on release) for People; open People closes at once
+			var people: int = menus.slot_of("people")
+			if menus.open_slot() == people or hud.tab_list == null or not hud.tab_list.tab_down():
+				press_menu(people)
 		KEY_V: press_menu(menus.slot_of("command"))   # lane command: command mode (= menu slot 2)
 		KEY_G: press_menu(menus.slot_of("economy"))   # lane econui: economy window (= menu slot 6; locked before the charter)
 		KEY_T: open_console("")
@@ -963,6 +988,8 @@ func escape() -> void:
 		landing_laws.close()
 	elif _wp_open():   # mapfog
 		wp_dialog.close()
+	elif letters_ui != null and letters_ui.is_open():   # lane letters-ui
+		letters_ui.escape()
 	elif console.is_open():
 		console.close()
 	elif menu_bar != null and menu_bar.more_open():
@@ -1175,7 +1202,7 @@ func swap_hand() -> void:
 func stow_hand() -> void:
 	if build_kind != "":
 		recent = [build_kind]
-		ui_sound("ui_click")   # lane prewarm: the building went to the off-hand (an empty hand stays silent)
+		ui_sound("ui_click", STOW_DB)   # lane prewarm / mp-ux: a soft click as it goes to the off-hand (an empty hand stays silent)
 	set_hand("", false)
 
 func _sync_hand() -> void:
@@ -1593,6 +1620,7 @@ func _repoint_view() -> void:
 	civ_layer.reset()
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
+	courier_layer.reset()   # lane letters
 	if selected_id != 0:
 		if my_colony().building(selected_id) != null:
 			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)
@@ -2006,9 +2034,10 @@ func try_place() -> bool:
 	return true
 
 ## Lane sfx: a UI / build sound (game/audio/sfx.gd). View-only: no state, no RNG; silent when there is no Sfx node.
-func ui_sound(id: String) -> void:
+## db: added to the id's own level (lane mp-ux: the soft Q stow click).
+func ui_sound(id: String, db := 0.0) -> void:
 	if sfx != null:
-		sfx.play(id)
+		sfx.play(id, "", db)
 
 func _update_ghost() -> void:
 	if selection != null and selection.hides_ghost() and not map_view.visible:
@@ -2265,6 +2294,7 @@ func _add_waypoints() -> void:
 	wp_markers = WaypointMarkers.new()
 	wp_markers.main = self
 	add_child(wp_markers)
+	colony_view.wp_markers = wp_markers   # lane letters-int: hero name plates keep off the pins/labels
 	if "wp_dialog" in map_view:
 		map_view.wp_dialog = wp_dialog
 
@@ -2687,6 +2717,10 @@ func join_world(code: String, name: String) -> void:
 func _net_attached(s, first: bool) -> void:
 	Contract.bind_net(net)        # MP-UI hand-off 6: MY pid for the UI even if the title is gone (idempotent)
 	_attach(s, true, not first)   # MP-VIEW: a re-attach (after a join) keeps the view
+	if letters_ui == null:        # lane letters-ui: letters exist in multiplayer only
+		letters_ui = LettersUI.new()
+		add_child(letters_ui)
+	letters_ui.attach(self, net)
 	if first:
 		_enter_world("", {})
 		hud.toast("Joined %s" % planet_name)
@@ -2699,6 +2733,8 @@ func _net_ended(why: String) -> void:
 	title.join_status(why)
 
 func _net_close() -> void:
+	if letters_ui != null:   # lane letters-ui: no session = no letters UI (button, key, panels all off)
+		letters_ui.detach()
 	if net != null:
 		net.close()
 		net.queue_free()

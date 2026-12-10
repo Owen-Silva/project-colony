@@ -1,7 +1,7 @@
 extends PanelContainer
-## Multiplayer: the hold-to-show players list with ping (lane ping-list), Minecraft Tab-list style. Tab already opens
-## People (game/main.gd), so the list shows while the key right above it is held: backtick / tilde (physical
-## KEY_QUOTELEFT). Centred at the top of the screen, under the session's status line. Built by ui/hud.gd on its root.
+## Multiplayer: the hold-to-show players list with ping (lane ping-list), Minecraft Tab-list style. It shows while
+## Tab is held (lane mp-ux, below; a tap still opens People) or while the key right above it is held: backtick /
+## tilde (physical KEY_QUOTELEFT). Centred at the top of the screen, under the session's status line. Built by ui/hud.gd on its root.
 ## Header: the world's name and "n/6 online". Rows: everyone online (host first, then me, then by name): colour swatch,
 ## name, civ, a "waiting" mark on the player(s) lockstep is waiting for, signal bars + "123 ms" ("Host" on the host's
 ## row). Then offline colonies, dimmed, with no ping.
@@ -9,6 +9,12 @@ extends PanelContainer
 ## signals connected. Shown = rows rebuilt only on pings_changed (~2 s) and roster_changed. Never per frame.
 ## Never shown while a text field (console, chat, a dialog) has focus: the field eats the key and the guard below
 ## checks the focus owner too.
+## Lane mp-ux: Tab too, Minecraft style. In multiplayer main.gd hands its Tab press to tab_down(): holding Tab for
+## TAB_HOLD_S shows the list until the release; a release before that is a tap (the list never appeared), which
+## emits people_tapped and main opens People exactly as before. Single player never calls tab_down (Tab = People on
+## the press, unchanged). Cost: _process runs only between a Tab press and the threshold (or the release).
+
+signal people_tapped                  # a Tab tap in multiplayer: main.gd toggles People
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -17,6 +23,8 @@ const PingBars = preload("res://ui/ping_bars.gd")
 
 const HOLD_KEY := KEY_QUOTELEFT       # physical key; Tab is People (game/main.gd)
 const KEY_NAME := "`"
+const TAB_KEY := KEY_TAB
+const TAB_HOLD_S := 0.2               # Tab held this long = the list; released sooner = a tap (People)
 const LIST_ART := Vector2(220, 0)
 const NAME_ART := 84
 const CIV_ART := 70
@@ -25,6 +33,7 @@ var hud = null                         # ui/hud.gd (set by it): the resource bar
 
 var session = null                    # the followed (duck-typed) session, or null (single player)
 var shown := false
+var tab_held := -1.0                  # seconds Tab has been down (lane mp-ux); -1 = Tab not held
 var builds := 0                       # tests: rebuilds (never per frame)
 var title_label: Label
 var count_label: Label
@@ -49,7 +58,8 @@ func _init() -> void:
 	list_box.name = "Rows"
 
 func _ready() -> void:
-	set_process_input(false)                         # on only while shown (catches the key's release first)
+	set_process(false)                               # on only while Tab is down and the list has not shown yet
+	set_process_input(false)                         # on only while shown or Tab is down (catches the release first)
 	set_process_unhandled_key_input(session != null)
 
 ## Follow this session (null = single player: hidden, key processing off). The HUD calls it from _follow().
@@ -57,6 +67,7 @@ func follow(s) -> void:
 	if s == session and is_instance_valid(s):
 		return
 	hide_list()
+	_tab_reset()
 	session = s
 	if is_inside_tree():
 		set_process_unhandled_key_input(s != null)
@@ -77,15 +88,66 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	else:
 		hide_list()
 
-## The release, seen before any GUI control can eat it (only while shown).
+## The release, seen before any GUI control can eat it (only while shown or Tab is down).
 func _input(e: InputEvent) -> void:
 	var k := e as InputEventKey
-	if k != null and not k.pressed and k.physical_keycode == HOLD_KEY:
+	if k == null or k.pressed:
+		return
+	if k.physical_keycode == HOLD_KEY:
 		hide_list()
+	elif k.physical_keycode == TAB_KEY:
+		tab_up()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_tab_reset()
 		hide_list()
+
+## Main's Tab press (pressed, not echo). True = taken (multiplayer: the hold has started, or a text field has the
+## keyboard and neither key fires); false = single player, main opens People itself as always.
+func tab_down() -> bool:
+	if not _live():
+		return false
+	if _typing():
+		return true
+	if tab_held >= 0.0 or shown:
+		return true
+	tab_held = 0.0
+	if is_inside_tree():
+		set_process(true)
+		set_process_input(true)
+	return true
+
+## Tab released: the list showed = hide it; it never showed = a tap (People). tab_held stops counting at the
+## threshold, so below it = released in time.
+func tab_up() -> void:
+	if tab_held < 0.0:
+		return
+	var tap := tab_held < TAB_HOLD_S and not shown
+	_tab_reset()
+	if tap:
+		people_tapped.emit()
+	else:
+		hide_list()
+
+func _process(delta: float) -> void:
+	if tab_held < 0.0:
+		set_process(false)
+		return
+	tab_held += delta
+	if tab_held >= TAB_HOLD_S and not shown:
+		set_process(false)                           # the release now only hides (no per-frame work while shown)
+		if _typing():
+			_tab_reset()
+			return
+		show_list()
+
+func _tab_reset() -> void:
+	tab_held = -1.0
+	if is_inside_tree():
+		set_process(false)
+		if not shown:
+			set_process_input(false)
 
 ## A text field has the keyboard: never show the list over typing.
 func _typing() -> bool:
@@ -110,7 +172,7 @@ func hide_list() -> void:
 		return
 	shown = false
 	visible = false
-	if is_inside_tree():
+	if is_inside_tree() and tab_held < 0.0:
 		set_process_input(false)
 	if _live():
 		if session.has_signal("pings_changed") and session.pings_changed.is_connected(rebuild):

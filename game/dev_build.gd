@@ -1,0 +1,76 @@
+extends RefCounted
+## Dev channel (lane dev-channel): the "Project Colony Dev" build of the newest reviewed integration code. A dev build
+## is the "Windows Dev" export preset (export_presets.cfg), which adds the custom feature tag "dev". Everything here
+## is static and pure where it can be (tests pass the inputs in; OS.has_feature("dev") is false in a source run).
+##
+## What the tag changes (release builds are untouched):
+##   - user data: project.godot application/config/name.dev = "Project Colony Dev", so saves, prefs and logs live in
+##     .../Godot/app_userdata/Project Colony Dev (never the release folder);
+##   - version: tools/cloud_export_dev.sh stamps "<config/version>-dev.<shortsha>" and colony/dev/build_date into the
+##     RUNNER's project.godot only (nothing committed), e.g. "0.1.10-dev.c2755ac";
+##   - updater (game/updater.gd): follows the rolling GitHub prerelease tagged "dev" (DEV_URL), compares build shas;
+##   - multiplayer (net/session.gd game_version()): the stamped version must match exactly, so a dev build only joins a
+##     dev host on the same sha; release and dev refuse each other with channel_mismatch_text();
+##   - a small "DEV <sha> <date>" badge on the title screen and in a world (ui/dev_badge.gd);
+##   - new worlds: nothing to flip. Every system lands on by default already (citizens via ui/ui_prefs.gd citizens =
+##     true, and a dev build starts from a fresh prefs file in its own user folder); the console's cheats are ungated
+##     in single player and for the host (ui/console.gd), so /unlockall, /sandbox, /charter, /instant just work.
+
+const FEATURE := "dev"
+const DEV_MARK := "-dev."
+const DATE_SETTING := "colony/dev/build_date"
+
+## This run is a dev build (the "Windows Dev" preset).
+static func is_dev() -> bool:
+	return OS.has_feature(FEATURE)
+
+## The short sha in a dev version ("0.1.10-dev.c2755ac" -> "c2755ac"); "" when the version is not a stamped dev one.
+static func sha_of(version: String) -> String:
+	var i := version.find(DEV_MARK)
+	if i < 0:
+		return ""
+	var s := version.substr(i + DEV_MARK.length()).strip_edges().to_lower()
+	if s.length() < 7 or s.length() > 40:
+		return ""
+	for c in s:
+		if not "0123456789abcdef".contains(c):
+			return ""
+	return s
+
+## A dev version string? ("0.1.10-dev.c2755ac" yes, "0.1.10" no, an unstamped "0.1.10-dev" yes.)
+static func is_dev_version(version: String) -> bool:
+	return version.contains("-dev")
+
+## The version this run reports (multiplayer hello, title line). A dev build always carries "-dev" even when it was
+## exported without the stamp, so it can never pass for a release.
+static func channel_version(version: String, dev: bool) -> String:
+	if dev and not is_dev_version(version):
+		return version + "-dev"
+	return version
+
+## The badge text: "DEV c2755ac 2026-12-10" ("DEV" + whatever is known).
+static func badge_text(version: String, date: String) -> String:
+	var parts := ["DEV"]
+	var s := sha_of(version)
+	parts.append(s if s != "" else "unstamped")
+	if date.strip_edges() != "":
+		parts.append(date.strip_edges())
+	return " ".join(parts)
+
+## This run's badge text (only meaningful when is_dev()).
+static func current_badge_text() -> String:
+	return badge_text(String(ProjectSettings.get_setting("application/config/version", "")),
+		String(ProjectSettings.get_setting(DATE_SETTING, "")))
+
+## Multiplayer refusal line for a version mismatch (client `theirs`, host `ours`). Release <-> dev and dev <-> other dev
+## sha get their own words; anything else keeps the old line.
+static func channel_mismatch_text(theirs: String, ours: String) -> String:
+	var td := is_dev_version(theirs)
+	var od := is_dev_version(ours)
+	if td and not od:
+		return "This is a dev build (%s). It can only join a dev host on the same build; the host runs release v%s." % [theirs, ours]
+	if od and not td:
+		return "The host runs a dev build (%s). Release builds cannot join it; you have v%s." % [ours, theirs]
+	if td and od:
+		return "Dev build mismatch: you have %s, the host has %s. Both players need the same dev build." % [theirs, ours]
+	return "Version mismatch: you have %s, the host has %s. Update the game first." % [theirs, ours]

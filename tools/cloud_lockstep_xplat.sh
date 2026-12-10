@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Lane lockstep-xplat: same command stream -> same state hashes on every OS / CPU. Downloads Godot 4.7.2 for the
 # runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal), imports, then:
-#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default the three committed fixtures:
+#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default the four committed fixtures:
 #     tools/fixtures/lockstep_xplat.json = seed 11 balance player, tools/fixtures/lockstep_xplat_town.json = the
 #     sandbox town driven by two lockstep bots, tools/fixtures/lockstep_xplat_army.json = the N=1 army fixture: walls,
-#     a gate, a tower, squads with patrol / guard / focus / engage, a bandit band; FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
+#     a gate, a tower, squads with patrol / guard / focus / engage, a bandit band, tools/fixtures/lockstep_xplat_cit_town.json = a citizens town (8 families) that signs the charter at tick 54000 (lane charter-handover); FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
 #     same-OS repeatability), EVERY (1800) ticks per checkpoint, optional DENSE=A-B:M. Logs
 #     xplat_out/<os>_<fixture name>_run<N>.log (full, with the per-part lines); per fixture prints the XPLAT
 #     tick/rec/end lines of run 1, "XPLAT [<name>] runs equal: yes|NO", checkpoints and "XPLAT [<name>] ok|BAD"; then
@@ -46,10 +46,11 @@ MODE=${MODE:-replay}
 RUNS=${RUNS:-2}
 EVERY=${EVERY:-1800}
 DENSE=${DENSE:-}
-FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json res://tools/fixtures/lockstep_xplat_army.json}
+FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json res://tools/fixtures/lockstep_xplat_army.json res://tools/fixtures/lockstep_xplat_cit_town.json}
 START=${START:-survival}
 PFX=""
 [ "$START" = "town" ] && PFX="town_"
+[ "$START" = "cit_town" ] && PFX="cit_town_"
 SEEDS=${SEEDS:-11}
 MINUTES=${MINUTES:-150}
 OUT=xplat_out
@@ -117,7 +118,7 @@ if [ "$MODE" = "record" ]; then
 	for sd in $SEEDS; do
 		echo "== seed $sd"
 		grep -h "^REC types" "$OUT/record_$sd.log"
-		grep -h "^REC end" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
+		grep -h "^REC end\|^REC charter" "$OUT/record_$sd.log" "$OUT/count_$sd.log"
 		grep -h "^REC dawn" "$OUT/count_$sd.log"
 		A=$(grep "^REC tick=\|^REC end" "$OUT/record_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')
 		B=$(grep "^REC tick=\|^REC end" "$OUT/count_$sd.log" | sed -E 's/.*hash=([0-9-]+).*/\1/' | tr '\n' ' ')

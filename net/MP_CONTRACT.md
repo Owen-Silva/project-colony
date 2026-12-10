@@ -101,7 +101,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 
 | Scope | Types |
 |---|---|
-| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal` (v0.2.0: `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
+| player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read` (v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
 | sys | `player_join, player_online, player_offline, player_names` |
 
@@ -456,3 +456,87 @@ only when the world runs as a server. The sim, pids and `Lockstep.state_hash` ar
   colony's own key is replaced) and `"links": {"<pid>": {code, expires}}`, each only when non-empty. `keys_of(pid)`
   lists the own key first, then linked keys by time; `pid_key(pid)` is the first. Tests: `tests/test_mp_link.gd`,
   `tests/test_server_mode.gd`.
+
+### Letters and couriers (lane letters-net, 2026-12-10, PROTO stays 5, v0.2.0)
+
+Free-text chat is GONE (Owen, 12-10: "insted of a regular chat i want it to be letters that are sent and someone has
+to deliver it to other colonys"). A letter is a PLAYER command; a colonist of the sender walks it, with any gift, to
+the other colony (sim/letters.gd, sim/courier_route.gd; data shape and read API binding there and in
+handoffs/letters.md). Only system lines stay in the session.
+
+- **Commands (PLAYER scope, `by` = sender):** `Commands.letter(tick, to, text, res := "", n := 0, route := "")` ->
+  `{type: "letter", tick, to, text, res (GIFTABLE resource id or ""), n, route}` (`route` always present);
+  `Commands.letter_read(tick, ids)` ->
+  `{type: "letter_read", tick, ids}`. `Commands.gift`, `Sim._gift` and `sim.gifts` are removed; goods ride with the
+  courier (at most `Letters.GIFT_CAP` 20 units of one GIFTABLE resource).
+- **Gift-only letters (route3, coordinator 12-10):** a letter HAS A GIFT when `res` is a non-empty GIFTABLE name and
+  `n > 0`. A letter with a gift may have empty (cleaned) text; a letter with no gift must have text. The UI shows a
+  gift-only letter as "A gift from X".
+- **Route (route3):** the letter command carries `route` = `CourierRoute.encode(keys)` of the road the SENDER planned
+  (the UI's sliced `CourierRoute.Job`) from the sender's `colony.home` to the recipient's: one char per step, each
+  '0'-'7' (a direction: 0 E, 1 SE, 2 S, 3 SW, 4 W, 5 NW, 6 N, 7 NE), 1..4096 chars (`CourierRoute.MAX_STEPS` ==
+  `Lockstep.LETTER_ROUTE`). The sim checks only its shape (`CourierRoute.check`) and refuses "No land route to X's
+  colony." otherwise; it never plans a route itself.
+  - Route trust: the sender's client plans the route and the sim checks only its shape (CourierRoute.check: 1..4096 chars '0'-'7', every tile on the map, last tile within 2 tiles of the target home); the host's net gate rejects the letter (letter_dropped "route") unless CourierRoute.land_ok passes on the host's map: no step tile except the two homes is inside a building, and every one is passable land wherever the host has that chunk loaded (terrain in chunks the host has not loaded is trusted: same generator, same seed). What is left to trust: a route through terrain the host has not loaded could cross water; there is no speed gain over the straight 8-neighbour line; at most a letter reaches a water-separated colony.
+  - Host time: `land_ok` runs AFTER the letter's rate-limit credit is consumed, so a bad route still costs credit and
+    the rate limit caps how often it runs. Worst case ~1.5 ms of host time for a hand-built 4096-step route (1483 us
+    on a GitHub Linux runner); real planned routes take 0.1-0.35 ms. Accepted (coordinator 12-10, call A); MAX_STEPS
+    stays 4096 because far colonies may need long routes.
+- **Host gate (`Lockstep.letter_gate`, inside `_build_bundle`, before the command enters the turn bundle).** It runs
+  on whatever process is the lockstep host: a player's PC, or the friends server (a dedicated headless relay running
+  Session with `server = true`, pid -1, which is the lockstep host; tools/cloud_server_gate.sh). The host runs the
+  same JSON it broadcasts, so a dropped or rebuilt command keeps every peer identical. Dropped, never forwarded:
+  - malformed: keys other than `type, tick, to, text, res, n, route` (+ `by`); `route` missing, not a String, empty,
+    over `LETTER_ROUTE` 4096 chars or any char outside '0'-'7'; `to` not a whole number in 0..4095; `text`
+    not a String or over `LETTER_CHARS` 280 characters or `LETTER_BYTES` 1120 UTF-8 bytes; `res` not "" or a
+    GIFTABLE id; `n` not whole or outside 0..20; `n > 0` with no `res`; empty text (after `Letters.clean`) with no
+    gift (empty text WITH a gift passes). Kept letters are REBUILT from the known keys with the cleaned text (plain
+    text only: `Letters.clean` strips control characters and BBCode brackets) and the route unchanged.
+  - `letter_read`: `ids` must be an Array of at most `Letters.KEEP` 50 whole ids >= 0; rebuilt.
+  - rate: a token bucket per pid counted in lockstep TURNS (deterministic, testable): burst `LETTER_BURST` 3, then
+    one per `LETTER_EVERY` = `TURN_HZ * 10` turns (10 s). A letter over the limit is dropped and
+    `letter_dropped(pid, "slow")` fires. The sim still refuses a 4th courier on the road (`Letters.MAX_OUT` 3), a
+    colony with <= 1 colonist, an unknown recipient or the sender itself, and goods the sender lacks (sim lane).
+  - land: after the credit is consumed, `CourierRoute.land_ok(sim.world, sim.players[pid].colony.home, route)` on
+    the host's map; any non-empty reason ("length", "start", "char", "edge", "building", "water") drops the letter
+    and `letter_dropped(pid, "route")` fires. Host only (letter_gate runs only inside the host's `_build_bundle`);
+    land_ok never generates chunks, so sim state and hashes are unchanged.
+  - `pid < 0` (the host's own system slot) never sends letters: dropped silently.
+- **Packet size (route3):** the text cap `LETTER_BYTES` 1120 covers text only; the route has its own cap
+  `LETTER_ROUTE` 4096 (ASCII, so chars == bytes). A max letter (280 four-byte chars, a 4096-char route, a gift) is
+  ~5.3 KB of JSON; the rate limit lets at most 3 per colony into one bundle, so 3 max letters ~16 KB and 6 colonies
+  x 3 ~96 KB per turn: under `MAX_BUFFERED` (256 KiB, a send hold) and `WS_BUFFER` (1 MiB, the socket buffer = the
+  real per-message limit). Bundles are sent whole (only snapshots use the 32 KiB chunks). tests/test_letters_net.gd
+  measures it.
+- **Session system lines** (replace `chat_line` / `chat_lines`): `signal sys_line(line: Dictionary)` and
+  `var sys_lines: Array` (the last `SYS_KEEP` 100, oldest first). A line is
+  `{kind, text, pid, color, ms}`: kind `join | leave | letter | gift | lost | stopped | slow | route`; pid = the other player
+  (-1 none); color = that player's colour int (-1 none); ms = `Time.get_ticks_msec()` (or `ms_override` in tests).
+  Lines are VIEW ONLY: never saved, never hashed, never in a command.
+- **Letter lines** come from `sim.letters.news`, drained by `Session.tick()` right after `ls.advance` and then
+  cleared; each peer words only the news about ITS OWN player (`my_pid`), so nobody sees other players' mail:
+  - sender: `sent` -> "Your courier left for X's colony" (+ " with 20 logs"); `home` -> "Your courier is back from
+    X's colony" (+ " with N <res> that didn't fit"), or "Your courier is back home." after a loss; `lost` /
+    `stopped` -> "Your courier to X never arrived." (once per letter);
+  - recipient: `arrived` -> "A letter from X arrived (L to read)" ("A gift from X arrived (L to read)" for a
+    gift-only letter: only the text's emptiness is read, never the text), and with goods "X sent you 20 logs", or
+    "X sent you 20 logs: K fit in storage, M went back", or "X sent you 20 logs: none fit in storage, so it all went
+    back";
+  - stopper: `stopped` news may carry `by` (the pid whose soldiers stopped it; SIM LANE OWES this key) ->
+    "Your soldiers stopped a courier from X's colony.".
+- **Wire messages** (PROTO 5; the old `chat` / `chat_no` are gone): host -> peers `{"t": "sys", kind: "join" |
+  "leave", pid, name, color, why}` (join/leave lines; names cut to 40 chars and cleaned on receipt); host -> the
+  sender's peer `{"t": "letter_no", why: "slow"}` -> "Slow down: one letter every 10 seconds." (at most one per pid
+  per second, so a flood cannot flood the notes); `{"t": "letter_no", why: "route"}` -> "That road crosses water or
+  a building." (each one already spent a letter credit, so the rate limit bounds them).
+- **PROTO stays 5** for `route`: the key is optional on the wire and the old build never sends letters; a current
+  host's gate drops any letter without a valid route.
+- **Save and hash:** the `letters` save key and `Sim.state_array` entry are optional and appear only after the first
+  letter, so a world with no letters saves and hashes exactly as before (fixtures unchanged). Letters on the road
+  keep walking while the recipient is offline and are delivered into their inbox (offline delivery).
+- **Helper privacy:** `ui/helper/world_snapshot.gd` `mail()` reads ONLY `sim.letters.visible_to(me)` and
+  `out_count(me)`: counts, and for the latest 5 letters who, which way, the state and any gift, NEVER the text. A
+  letter between two other players never reaches the summary (tests/test_letters_net.gd). The helper's privacy line
+  reads "never what letters say".
+- Tests: `tests/test_letters_net.gd` (gate, rate limit, wording per role, sys lines over a real websocket, helper
+  filter); the sim side in `tests/test_letters.gd`.

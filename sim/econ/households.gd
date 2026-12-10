@@ -73,7 +73,7 @@ func _derive() -> void:
 ## Uses inp.jobs_cls (public jobs per working class, added by the facade). Puts the employed on the public row.
 func charter_init(inp: Dictionary) -> void:
 	var pop := maxi(0, int(inp.get("pop", 0)))
-	var jobs: Array = inp.get("jobs_cls", [0, 0, 0])
+	var jobs: Array = inp.get("jobs_all", inp.get("jobs_cls", [0, 0, 0]))   # lane charter-handover: firm jobs count too
 	var own := DE.OWN_SHARE_BP * pop / DE.BP
 	var working := pop - own
 	var part := DE.PARTICIPATION_BP

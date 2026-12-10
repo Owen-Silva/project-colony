@@ -100,6 +100,7 @@ var dropped := 0                   # refused: a cap, the per-id limit, or too so
 var culled := 0                    # play_at outside the view / too far
 var last_id := ""
 var last_group := ""
+var last_db := 0.0                  # tests: the volume_db the last play started at
 var enabled := true                # tests and the bench can switch every sound off
 
 static var current: Node            # the live one (null when none: every static call is then a no-op)
@@ -263,8 +264,9 @@ func clear_cache() -> void:
 	_cache.clear()
 
 ## A non-positional sound (UI, the hero's own). Returns true if it started.
-func play(id: String, group := "") -> bool:
-	return _start(id, group, false, Vector2.ZERO, 0.0)
+## db: added to the id's base level (a quieter variant of a sound, e.g. the soft Q stow click; 0 = as listed).
+func play(id: String, group := "", db := 0.0) -> bool:
+	return _start(id, group, false, Vector2.ZERO, 0.0, db)
 
 ## A positional sound at `local` (the attached world node's local space). Culled when off screen or too far.
 func play_at(id: String, local: Vector2, group := "") -> bool:
@@ -281,7 +283,7 @@ func play_at(id: String, local: Vector2, group := "") -> bool:
 		reach = half.length() * FALLOFF
 	return _start(id, group, true, local, reach)
 
-func _start(id: String, group: String, positional: bool, local: Vector2, reach: float) -> bool:
+func _start(id: String, group: String, positional: bool, local: Vector2, reach: float, db := 0.0) -> bool:
 	if not enabled or not SOUNDS.has(id):
 		return false
 	var info: Dictionary = SOUNDS[id]
@@ -331,7 +333,7 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 		pool.append(free_p)
 	var p = free_p
 	p.stream = _pick(id)
-	p.volume_db = float(info.get("db", 0.0)) + _rng.randf_range(-1.0, 0.0)
+	p.volume_db = float(info.get("db", 0.0)) + db + _rng.randf_range(-1.0, 0.0)
 	var spread := float(info.get("p", 0.0))
 	p.pitch_scale = 1.0 + (_rng.randf_range(-spread, spread) if spread > 0.0 else 0.0)
 	if positional:
@@ -345,6 +347,7 @@ func _start(id: String, group: String, positional: bool, local: Vector2, reach: 
 	played += 1
 	last_id = id
 	last_group = g
+	last_db = p.volume_db
 	return true
 
 func _new_player(g: String, positional: bool) -> Node:

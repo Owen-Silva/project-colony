@@ -62,6 +62,7 @@ var _others: Array = []          # pooled rigs of the other heroes {"n","sh","le
 var _hv := PackedInt32Array()    # scratch: one hero's values (HV_* order), filled by _read_hero (no per-frame allocation)
 var _names = null                # HeroNames (on its own CanvasLayer): every present hero's name in its owner colour
 var _names_layer: CanvasLayer = null
+var wp_markers = null            # lane letters-int: game/waypoint_markers.gd (main sets it); name plates step off its pins/labels
 var _flags := {}                 # pid -> Sprite2D: the owner standard planted behind that colony's landing crate
 var _mp_shown := false           # any MP extra is up (so leaving MP parks them once, and N=1 never looks)
 var _name_n := 0                 # name plates this frame
@@ -684,11 +685,43 @@ func _draw_names(ci: CanvasItem) -> void:
 	var inv := 1.0 / maxf(zoom, 0.01)
 	var fs := PixelFont.size_for(s)
 	var font := PixelFont.get_font_outlined()
+	var marks: Array = wp_markers.mark_rects() if wp_markers != null else []
+	var xf := ci.get_global_transform_with_canvas() if not marks.is_empty() else Transform2D.IDENTITY
 	for i in _name_n:
 		var pid := _name_pid[i]
-		ci.draw_set_transform(_name_pos[i], 0.0, Vector2(inv, inv))
+		var at: Vector2 = _name_pos[i]
+		if not marks.is_empty():
+			# Lane letters-int: a plate over a waypoint pin or its name/distance steps aside (screen px, then back).
+			var sp: Vector2 = xf * at
+			var w: float = _name_w[pid] * s
+			var off := plate_spot(Rect2(sp.x - w * 0.5, sp.y - fs, w, fs + s), marks, 2.0 * s)
+			if off != Vector2.ZERO:
+				at = (xf.affine_inverse() * (sp + off)).round()
+		ci.draw_set_transform(at, 0.0, Vector2(inv, inv))
 		ci.draw_string(font, Vector2(-_name_w[pid] * s * 0.5, 0.0), _name_txt[pid], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _name_col[i])
 	ci.draw_set_transform(Vector2.ZERO)
+
+## Lane letters-int: where a name plate's box (screen px) goes so it meets none of `marks`: as is, else just right
+## of the marks it meets, else just left, else just above; all blocked = right. Returns the offset to add.
+static func plate_spot(box: Rect2, marks: Array, gap: float) -> Vector2:
+	var hit := Rect2()
+	for m: Rect2 in marks:
+		if m.intersects(box):
+			hit = m if hit.size == Vector2.ZERO else hit.merge(m)
+	if hit.size == Vector2.ZERO:
+		return Vector2.ZERO
+	var tries := [Vector2(hit.end.x + gap - box.position.x, 0.0), Vector2(hit.position.x - gap - box.end.x, 0.0),
+		Vector2(0.0, hit.position.y - gap - box.end.y)]
+	for t: Vector2 in tries:
+		var b := Rect2(box.position + t, box.size)
+		var free := true
+		for m: Rect2 in marks:
+			if m.intersects(b):
+				free = false
+				break
+		if free:
+			return t
+	return tries[0]
 
 ## Each colony's owner standard (OwnerArt: a flag in the owner's colour) planted behind its landing crate. PvP fog:
 ## a rival's standard only once I have explored its crate's tile.

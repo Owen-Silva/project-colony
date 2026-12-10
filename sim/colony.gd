@@ -95,6 +95,7 @@ const WALL_BLOCK := -1                              # world.blocked value of a w
 var walls = Walls.new()                             # army wave 1: saved only once it ever held a piece
 const ColonyArmy = preload("res://sim/colony_army.gd")   # army wave 1 (barracks B5)
 var mil = null                   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left
+var couriers := 0                # letters: colonists away as couriers (sim/letters.gd holds them; derived, not saved)
 var defences = null:             # army wave 1: the Sim's Defences (runtime ref, set by the Sim; never saved or hashed)
 	set(v):
 		defences = v
@@ -414,9 +415,10 @@ func idle_count() -> int:
 			n += 1
 	return n
 
-## Soldiers (army barracks B5) still count: they take beds and food, but are not in `agents` (no labour).
+## Soldiers (army barracks B5) and couriers away with a letter still count: they take beds and food, but are not in
+## `agents` (no labour).
 func population() -> int:
-	return agents.size() + (0 if mil == null else mil.count())
+	return agents.size() + couriers + (0 if mil == null else mil.count())
 
 ## Work speed in percent (100 = normal). The single place that scales colonist output:
 ## hunger now; part B adds cold/night/storm modifiers here.
@@ -3342,13 +3344,40 @@ func econ_charter_input() -> Dictionary:
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE
-		rows.append({"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)})
+		var row := {"id": int(b.id), "kind": String(b.kind), "workers": w, "cap": cap, "done": bool(b.done)}
+		if cit != null:
+			row["own"] = int(b.get("own", 0))   # lane charter-handover: the owning household (0 = public)
+		rows.append(row)
 	var reserve := Defs.zeros()
 	for r in Defs.FOOD_EAT_ORDER:
 		reserve[r] = agents.size() * 2
-	return {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
+	var x := {"seed": salted_seed(int(world.gen.seed)), "tick": tick, "difficulty": difficulty,   # MP-CORE: pid 0 = the world seed
 		"pop": agents.size() * ECON_SCALE, "beds": housing_capacity() * ECON_SCALE,
 		"stock": stock.duplicate(), "reserve": reserve, "buildings": rows}
+	if cit != null:
+		_cit_charter_input(x)
+	return x
+
+## Lane charter-handover (ECON_CONTRACT 3.1a): a citizens town's charter input also carries "households"
+## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods) and "public_stock"
+## (the public stores' share of stock). Absent in every other world.
+func _cit_charter_input(x: Dictionary) -> void:
+	var cz = cit
+	var esc := {}
+	if int(cz._mk_state) != 0:
+		for i in cz._mk_ids.size():
+			esc[int(cz._mk_ids[i])] = i
+	var hhs: Array = []
+	for h in cz.hh.ids():
+		var cl: Array = []
+		for r in Defs.RES_COUNT:
+			var v: int = int(cz.hh.claim(h, r))
+			if esc.has(int(h)):
+				v += int(cz._mk_escrow[int(esc[int(h)]) * Defs.RES_COUNT + r])
+			cl.append(v)
+		hhs.append({"hid": int(h), "members": cz.hh.members[h].size(), "claims": cl})
+	x["households"] = hhs
+	x["public_stock"] = Array(cz.pub)
 
 func econ_stock(r: int) -> int:
 	return int(stock[r]) if r >= 0 and r < stock.size() else 0
