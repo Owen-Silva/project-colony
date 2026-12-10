@@ -21,6 +21,11 @@ extends Node
 ## another PC") and the welcome is the colony's own (its names; plus "code" = the invite code, for Rejoin). A wrong,
 ## used or expired claim code is refused and the connection closes (one guess per connection, like the invite code).
 ## The host's colony can't be claimed; a banned key can't claim. Ownership data only: the sim and its hash never change.
+## Ping (lane ping-list, PROTO 4): outside the lockstep stream. Every PING_EVERY_MS the host sends each active peer
+## ping {ms} (its own clock), the peer echoes pong {ms}, and the host keeps a smoothed round trip per peer (net/ping.gd);
+## the host then broadcasts pings {p: {"<pid>": ms}, late: [pid]} to every active peer. A client pings the host the same
+## way for its own row (my_ping). "wait" also carries "pids" (who the world waits for). players_info() rows gain
+## "ping" (ms, -1 = none: offline, the host's row, not measured yet) and "late". Never in the sim or the hash.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -29,14 +34,18 @@ signal need_names                   # client: the host does not know this key; c
 signal names_refused(field: String, why: String)   # client: pick again ("name" / "civ"); unconnected = ended(why)
 signal world_request(pid: int, cmd: Dictionary)   # host: a player asked for a WORLD change (grant: grant(cmd))
 signal roster_changed               # host: someone joined, left, was kicked or banned (players_info changed)
+signal pings_changed                # a ping table went out (host) or arrived (client), or who the world waits for changed
 
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldMp = preload("res://net/world_mp.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const Ping = preload("res://net/ping.gd")
 
-const PROTO := 3                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
+const PROTO := 4                    # 3: bundles may carry "rs" (a desynced player reloads the host's world)
+									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
+const PING_EVERY_MS := 2000         # ping round + pings table broadcast interval
 const MAX_COLONIES := 6
 const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
 const PORT := 41730
@@ -68,10 +77,14 @@ var claim := ""                     # client: a claim code to send in the hello 
 var clock_override := -1            # tests: the host's unix time for claims (-1 = the real clock)
 var line := ""                      # the current status line
 var log_lines := true               # print joins / leaves / desyncs
+var my_ping := -1                   # client: my smoothed round trip to the host in ms (-1 = not measured yet)
+var _pings := {}                    # pid -> smoothed round trip ms (host: its own measurements; client: the last table)
+var _late: Array = []               # pids the world waits for right now (host: ls.missing(); client: "wait".pids)
+var _ping_at := 0                   # next ping round (Time.get_ticks_msec)
 
 var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/naming/joining/active/closing), "q", "t0",
-									#   "seen", "name", "civ", "kh", "pid"}
+									#   "seen", "name", "civ", "kh", "pid", "rtt" (smoothed ms, -1 = none yet)}
 var _next_peer := 1
 var _next_slot := 1
 var _host_kh := ""
@@ -129,6 +142,8 @@ func tick(delta: float) -> void:
 		_poll_client()
 	if ls.sim != null and ls.stopped == "":
 		alpha = ls.advance(delta)
+	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
+		_ping_round(Time.get_ticks_msec())
 	if role == "host":
 		_flush_all()
 	_update_line()
@@ -190,7 +205,7 @@ func _poll_host() -> void:
 		ws.max_queued_packets = 8192
 		ws.accept_stream(_server.take_connection())
 		_peers[_next_peer] = {"ws": ws, "slot": -1, "state": "hello", "q": [], "t0": Time.get_ticks_msec(),
-			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1}
+			"seen": Time.get_ticks_msec(), "name": "", "civ": "", "kh": "", "pid": -1, "rtt": -1}
 		_next_peer += 1
 	var now := Time.get_ticks_msec()
 	for id in _peers.keys():
@@ -238,6 +253,12 @@ func _host_msg(id: int, m: Dictionary) -> void:
 		"hash":
 			if p.state == "active":
 				ls.host_hash(int(p.slot), int(m.get("u", -1)), int(m.get("h", 0)), int(m.get("tick", 0)))
+		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
+			if p.state == "active":
+				_queue(id, JSON.stringify({"t": "pong", "ms": m.get("ms", 0)}))
+		"pong":
+			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
+				p.rtt = Ping.smooth(int(p.rtt), Time.get_ticks_msec() - int(m.ms))
 		"desync_seen":
 			var info = m.get("info", {})
 			_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info)])
@@ -494,8 +515,9 @@ func cancel_claim(pid: int) -> String:
 func _now() -> int:
 	return clock_override if clock_override >= 0 else WorldMp.now()
 
-## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned, claim}] (host and clients;
-## claim = the host's working claim code for that colony, "" otherwise and always "" on clients).
+## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned, claim, ping, late}] (host and
+## clients; claim = the host's working claim code for that colony, "" otherwise and always "" on clients; ping = ping_of;
+## late = the world is waiting for this player now).
 func players_info() -> Array:
 	var out: Array = []
 	var s = ls.sim
@@ -511,8 +533,42 @@ func players_info() -> Array:
 			"color": int(s.players[pid].color) if pid < s.players.size() else pid % 6,
 			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
 			"banned": role == "host" and wm.is_banned(wm.pid_key(pid)),
-			"claim": String(wm.claim_of(pid, _now()).get("code", "")) if role == "host" else ""})
+			"claim": String(wm.claim_of(pid, _now()).get("code", "")) if role == "host" else "",
+			"ping": ping_of(pid) if on.has(pid) else -1, "late": _late.has(pid)})
 	return out
+
+## A player's round trip in ms, or -1 (the host's own colony: the list shows "Host"; not measured yet; offline).
+## A client's own row is its own measurement; everyone else's comes from the host's table.
+func ping_of(pid: int) -> int:
+	if pid == 0:
+		return -1
+	if role == "client" and pid == my_pid:
+		return my_ping
+	return int(_pings.get(pid, -1))
+
+## Pids the world is waiting for right now (the host's "Waiting for ..." line).
+func late_pids() -> Array:
+	return _late.duplicate()
+
+## Every PING_EVERY_MS. Host: broadcast the table measured so far, then ping every active peer. Client: ping the host.
+func _ping_round(now: int) -> void:
+	_ping_at = now + PING_EVERY_MS
+	if role == "host":
+		var table := {}
+		for id in _peers:
+			var p: Dictionary = _peers[id]
+			if p.state == "active" and int(p.slot) >= 0 and int(p.pid) >= 0 and int(p.rtt) >= 0:
+				table[int(p.pid)] = int(p.rtt)
+		_pings = table
+		var msg := JSON.stringify({"t": "pings", "p": Ping.to_wire(table), "late": _late})
+		var ping := JSON.stringify({"t": "ping", "ms": now})
+		for id in _peers:
+			if _peers[id].state == "active":
+				_queue(id, msg)
+				_queue(id, ping)
+		pings_changed.emit()
+	elif role == "client":
+		_send_client({"t": "ping", "ms": now})
 
 ## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
 func grant(cmd: Dictionary) -> void:
@@ -713,6 +769,15 @@ func _poll_client() -> void:
 				_say("Downloading the world...")
 			"parts?":
 				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
+			"ping":   # the host measuring me: echo at once
+				_send_client({"t": "pong", "ms": m.get("ms", 0)})
+			"pong":
+				if m.get("ms") is float or m.get("ms") is int:
+					my_ping = Ping.smooth(my_ping, Time.get_ticks_msec() - int(m.ms))
+			"pings":
+				_pings = Ping.parse_table(m.get("p", {}))
+				_late = _int_list(m.get("late", []))
+				pings_changed.emit()
 			"desync_part":
 				_log("DESYNC PART %s %s" % [String(m.get("why", "")), JSON.stringify(m.get("info", {}))])
 			"snap":
@@ -722,6 +787,10 @@ func _poll_client() -> void:
 					_snap_chunk(PackedByteArray())
 			"wait":
 				_host_wait = m.get("who", [])
+				var late := _int_list(m.get("pids", []))
+				if late != _late:
+					_late = late
+					pings_changed.emit()
 			"desync":
 				ls._stop(String(m.get("why", "Desync")))
 				_say(ls.stopped)
@@ -773,6 +842,9 @@ func close() -> void:
 	if _ws != null:
 		_ws.close()
 	role = ""
+	_pings.clear()
+	_late = []
+	my_ping = -1
 
 func _end(why: String) -> void:
 	_ended = true
@@ -792,27 +864,41 @@ func _update_line() -> void:
 	elif ls.sim != null and ls.stall_ms() > STALL_NOTICE_MS:
 		if role == "host":
 			var names: Array = []
+			var pids: Array = []
 			for s in ls.missing():
 				names.append(String(ls.roster.get(s, {}).get("name", "player %d" % s)))
+				pids.append(int(ls.roster.get(s, {}).get("pid", s)))
 			t = "Waiting for %s..." % ", ".join(names)
 			if names != _waiting_sent:
 				_waiting_sent = names
+				_late = pids
+				pings_changed.emit()
 				for id in _peers:
 					if _peers[id].state == "active":
-						_queue(id, JSON.stringify({"t": "wait", "who": names}))
+						_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
 		else:
 			t = "Waiting for %s..." % (", ".join(_host_wait) if not _host_wait.is_empty() else "the host")
 	elif role == "host":
 		if not _waiting_sent.is_empty():
 			_waiting_sent = []
+			_late = []
+			pings_changed.emit()
 			for id in _peers:
 				if _peers[id].state == "active":
-					_queue(id, JSON.stringify({"t": "wait", "who": []}))
+					_queue(id, JSON.stringify({"t": "wait", "who": [], "pids": []}))
 		t = "Hosting: invite code %s  |  %d player%s" % [code, ls.roster.size(), "" if ls.roster.size() == 1 else "s"]
 	elif ls.sim == null:
 		t = line
 	if _label != null:
 		_label.text = t
+
+static func _int_list(raw) -> Array:
+	var out: Array = []
+	if raw is Array:
+		for v in raw:
+			if v is int or v is float:
+				out.append(int(v))
+	return out
 
 func _say(t: String) -> void:
 	line = t
