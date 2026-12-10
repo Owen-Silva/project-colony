@@ -295,3 +295,93 @@ func test_army_walls_bench_5000(t) -> void:
 	t.check(n2 == 4999, "the edit is visible in the rebuilt sorted walk")
 	# O(1) guard, loose on purpose (a slow CI box is fine; a scan over 5000 pieces per query is not)
 	t.check(ns_per < 20000, "blocks_move stays O(1): %d ns/query" % ns_per)
+
+# --- v0.2.1 art (lane v021-art-L15): concrete_wall + modern defences in game/art/recipes/army_walls.gd ----------
+
+const WArt = preload("res://game/art/recipes/army_walls.gd")
+const WPx = preload("res://game/art/px.gd")
+## Silhouette floor: every new kind's alpha mask differs from every other kind's (both stages each, same canvas and
+## origin) by at least this many pixels. 40 px = 2.2% of the 32x56 cell, about a 6x7 block: at 1x that is a whole
+## soldier's head-and-shoulders of shape, so two kinds that pass can't be mistaken for each other by outline alone.
+const ART_MIN_XOR := 40
+
+static func _art_new() -> Array:
+	var out: Array = []
+	for st in 2:
+		for mask in 16:
+			out.append(["concrete_wall", "concrete_wall m%d s%d" % [mask, st], WArt.wall("concrete_wall", mask, st)])
+	for kind: String in WArt.DEFENCE_KINDS:
+		for st in 2:
+			out.append([kind, "%s s%d" % [kind, st], WArt.defence(kind, st)])
+	return out
+
+static func _art_key_px(im: Image) -> Array:   # [on-ramp count, off-ramp count]
+	var on := 0
+	var off := 0
+	for y in im.get_height():
+		for x in im.get_width():
+			var c := im.get_pixel(x, y)
+			if c.a < 0.5 or c.r8 != 255 or c.g8 != 0:
+				continue
+			if c.b8 in [200, 210, 220, 230]: on += 1
+			else: off += 1
+	return [on, off]
+
+static func _art_xor(a: Image, b: Image) -> int:
+	var n := 0
+	for y in a.get_height():
+		for x in a.get_width():
+			if (a.get_pixel(x, y).a > 0.5) != (b.get_pixel(x, y).a > 0.5): n += 1
+	return n
+
+func test_army_walls_art_v021_sizes(t) -> void:
+	t.check(WArt.KINDS.slice(0, 2) == ["stone_wall", "palisade"] and "concrete_wall" in WArt.KINDS, "KINDS keeps the old order, adds concrete_wall")
+	t.check(WArt.DEFENCE_KINDS == ["bunker", "mg_nest", "at_gun", "landmine"], "DEFENCE_KINDS ids")
+	var bad := 0
+	var empty := 0
+	var t0 := Time.get_ticks_usec()
+	var all := _art_new()
+	var ms := (Time.get_ticks_usec() - t0) / 1000.0
+	for e: Array in all:
+		var im: Image = e[2]
+		if im.get_size() != WArt.WALL_SIZE: bad += 1
+		if im.get_used_rect().size.x < 6: empty += 1
+	t.check(bad == 0, "every concrete_wall mask x stage and defence x stage is WALL_SIZE (%d wrong)" % bad)
+	t.check(empty == 0, "no new sprite is empty (%d)" % empty)
+	print("    v0.2.1 walls/defences: %d sprites baked in %.1f ms" % [all.size(), ms])
+
+func test_army_walls_art_v021_key_ramp(t) -> void:
+	for e: Array in _art_new():
+		var k := _art_key_px(e[2])
+		t.check(k[1] == 0, "%s: no r255/g0 pixel off the KEY ramp (%d)" % [e[1], k[1]])
+		var spent: bool = e[0] == "landmine" and String(e[1]).ends_with("s1")
+		if not spent:
+			t.check(k[0] >= 2, "%s: carries team KEY pixels (%d)" % [e[1], k[0]])
+
+func test_army_walls_art_v021_silhouettes(t) -> void:
+	var ims: Array = []
+	for kind: String in ["stone_wall", "palisade", "concrete_wall"]:
+		for st in 2:
+			ims.append([kind, "%s m10 s%d" % [kind, st], WArt.wall(kind, 10, st)])
+	for kind: String in WArt.DEFENCE_KINDS:
+		for st in 2:
+			ims.append([kind, "%s s%d" % [kind, st], WArt.defence(kind, st)])
+	var lo := 1 << 30
+	var lo_pair := ""
+	for i in ims.size():
+		for j in range(i + 1, ims.size()):
+			var ki: String = ims[i][0]
+			var kj: String = ims[j][0]
+			if ki == kj or (ki in ["stone_wall", "palisade"] and kj in ["stone_wall", "palisade"]):
+				continue
+			var n := _art_xor(ims[i][2], ims[j][2])
+			if n < lo:
+				lo = n; lo_pair = "%s vs %s" % [ims[i][1], ims[j][1]]
+			t.check(n >= ART_MIN_XOR, "%s vs %s silhouettes differ by %d px (>= %d)" % [ims[i][1], ims[j][1], n, ART_MIN_XOR])
+	print("    v0.2.1 silhouette min XOR %d px (%s), N=%d" % [lo, lo_pair, ART_MIN_XOR])
+
+func test_army_walls_art_v021_stages_differ(t) -> void:
+	for e in [["concrete_wall", 10], ["concrete_wall", 5], ["concrete_wall", 0]]:
+		t.check(WPx.digest(WArt.wall(e[0], e[1], 0)) != WPx.digest(WArt.wall(e[0], e[1], 1)), "%s m%d: damaged stage differs" % [e[0], e[1]])
+	for kind: String in WArt.DEFENCE_KINDS:
+		t.check(WPx.digest(WArt.defence(kind, 0)) != WPx.digest(WArt.defence(kind, 1)), "%s: damaged stage differs" % kind)
