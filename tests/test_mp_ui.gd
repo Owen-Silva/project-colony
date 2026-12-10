@@ -8,6 +8,7 @@ const Console = preload("res://ui/console.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Hud = preload("res://ui/hud.gd")
 const PeopleScreen = preload("res://ui/people_screen.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 ## Stands in for the session (duck-typed like game/net): roster_changed, role, code, my_pid, players_info(), and
 ## kick / ban / rotate_code that record their calls. `quiet` = never emit (a client's session).
@@ -290,4 +291,76 @@ func scene_test_console_client_refused(t) -> void:
 	c.submit("/speed 3")
 	t.check(got.size() == 2, "host cheat goes through")
 	c.queue_free()
+	_done()
+
+## Lane mp-quit-polish-hud: a session with a status line (net/session.gd place_line); records where the HUD put it.
+class FakeLineSession extends FakeSession:
+	var placed: Array = []
+	func place_line(y: float, font_px: int, outline_px: int) -> float:
+		placed.append([y, font_px, outline_px])
+		return 20.0
+
+## The session's status line goes just under the resource bar (here: no colony HUD, so the top), scaled to the UI;
+## the toast starts under its strip; placing happens on follow only, never per frame; single player has no strip.
+func scene_test_hud_session_line_under_bar(t) -> void:
+	_done()
+	var hud = Hud.new()
+	t.root.add_child(hud)
+	var k: int = GameTheme.ui_scale
+	var s := FakeLineSession.new()
+	s.list = _three().list
+	hud.bind_session(s)
+	t.check(not s.placed.is_empty(), "following a session places its line")
+	var last: Array = s.placed[s.placed.size() - 1]
+	t.check(is_equal_approx(float(last[0]), 2.0 * k) and int(last[1]) == 8 * k, "line under the bar, scaled: %s" % [last])
+	t.check(is_equal_approx(hud._bars().x, 2.0 * k + 20.0), "the strip counts as top HUD: %s" % hud._bars().x)
+	var n := s.placed.size()
+	for i in 30:
+		hud.set_status("1x")
+	t.check(s.placed.size() == n, "no per-frame placing: %d -> %d" % [n, s.placed.size()])
+	hud.toast("Hosting. Invite code ABCD-1234 (copied)")
+	t.check(hud.toast_box.position.y >= 2.0 * k + 20.0, "toast under the line: %s" % hud.toast_box.position.y)
+	hud.bind_session(null)
+	t.check(is_equal_approx(hud._bars().x, 0.0), "single player: no strip: %s" % hud._bars().x)
+	hud.queue_free()
+	_done()
+
+## The Esc menu: "Paused" in single player; "Menu" + a line saying the world keeps running in multiplayer.
+func scene_test_hud_menu_title_sp_mp(t) -> void:
+	_done()
+	var hud = Hud.new()
+	t.root.add_child(hud)
+	hud.open_menu()
+	t.check(hud.menu_title.text == "Paused" and not hud._menu_note.visible, "single player: Paused: %s" % hud.menu_title.text)
+	hud.close_menu()
+	hud.bind_session(_three())
+	hud.open_menu()
+	t.check(hud.menu_title.text == "Menu" and hud._menu_note.visible, "multiplayer: Menu: %s" % hud.menu_title.text)
+	t.check(hud._menu_note.text == "The world keeps running in multiplayer.", "note: %s" % hud._menu_note.text)
+	var view: Vector2 = hud._view()
+	var r := Rect2(hud.panel.position, hud.panel.size)
+	t.check(r.position.y >= 0.0 and r.end.y <= view.y and r.end.x <= view.x, "menu fits the screen: %s in %s" % [r, view])
+	hud.close_menu()
+	hud.bind_session(null)
+	hud.open_menu()
+	t.check(hud.menu_title.text == "Paused" and not hud._menu_note.visible, "back to single player: Paused")
+	hud.queue_free()
+	_done()
+
+## A guest's HUD can follow the session before the welcome: the first roster is who is already here, not news.
+func scene_test_hud_first_roster_no_toast(t) -> void:
+	_done()
+	var hud = Hud.new()
+	t.root.add_child(hud)
+	var s := FakeSession.new()
+	s.role = "client"
+	s.my_pid = 1
+	hud.bind_session(s)
+	s.list = [_p(0, "Owen", "", true, false, true), _p(1, "Mia", "", true, true), _p(2, "Leo", "", true)]
+	s.roster_changed.emit()
+	t.check(hud._toast == "", "first roster: no 'Owen joined, Leo joined' toast: %s" % hud._toast)
+	s.list.append(_p(3, "Ana", "", true))
+	s.roster_changed.emit()
+	t.check(hud._toast == "Ana joined", "a real join still toasts: %s" % hud._toast)
+	hud.queue_free()
 	_done()
