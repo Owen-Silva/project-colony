@@ -147,6 +147,63 @@ func test_herd_starvation_guard_starts_exactly_one(t) -> void:
 	t.check(food_plans == 1, "food short with no food building: exactly one family opens one (%d)" % food_plans)
 	t.check(first_why.begins_with("nobody farms"), "the reason says why: %s" % first_why)
 
+## Food follows what the town eats (lane cit-herd, choices._food_entry_open): food short two market days running with a
+## gap the pipeline covers, the forager the guard opened is not enough for the town's daily eating, so a farm opens
+## (the forager's own plan is still open, so not a second forager), skipping the project limit, and then no third: one
+## open plan per kind. With the town's need covered by finished farms, nothing more opens.
+func test_herd_food_follows_town_eating(t) -> void:
+	var pair := _colony(3)
+	var host = pair[0]
+	var cit = pair[1]
+	var ids: PackedInt32Array = cit.hh.ids()
+	_market(cit, [[FOOD, 10, 0]], DC.SHORT_DAYS_FOR_BUILD)
+	var ch = cit.ch
+	var kinds := []
+	var whys := []
+	for h in ids:
+		ch._c = cit
+		ch._snapshot(h)
+		ch._needs(-1)
+		ch._values()
+		ch.home_bid = maxi(ch.home_bid, 1)
+		ch.beds = 99
+		ch.want = 0
+		var started: bool = ch._choose_project(0)
+		if started and DC.FOOD_KINDS.has(cit.hh.plan_kind[h]):
+			kinds.append(cit.hh.plan_kind[h])
+			whys.append(cit.hh.plan_reason[h])
+		ch._c = null
+	t.check(kinds == ["forager", "farm"], "the guard's forager, then one farm for the town's eating: %s" % [kinds])
+	t.check(whys.size() == 2 and str(whys[1]).contains("the town eats"), "the farm says why: %s" % [whys])
+	# Covered: every open plan ended, finished family farms enough for the town's need, and no food business opens.
+	for h in ids:
+		if cit.hh.plan_state[h] != DC.Plan.NONE:
+			cit._end_plan(h, "test reset")
+	ch._c = cit
+	ch.hid = ids[0]
+	var need: int = ch._town_need_day()
+	ch._c = null
+	var per: int = int(DC.UNITS_DAY["farm"][1]) * DC.ENTRY_HANDS
+	var n := 0
+	while n * per * 100 < need * DC.FOOD_ENTRY_PCT and n < ids.size():
+		if _place_done(host, "farm", ids[ids.size() - 1 - n]) == 0:
+			break
+		n += 1
+	t.check(n > 0 and n * per * 100 >= need * DC.FOOD_ENTRY_PCT, "%d family farms cover the town's %d meals a day" % [n, need])
+	var more := 0
+	for i in ids.size() - n:
+		ch._c = cit
+		ch._snapshot(ids[i])
+		ch._needs(-1)
+		ch._values()
+		ch.home_bid = maxi(ch.home_bid, 1)
+		ch.beds = 99
+		ch.want = 0
+		if ch._choose_project(0) and DC.FOOD_KINDS.has(cit.hh.plan_kind[ids[i]]):
+			more += 1
+		ch._c = null
+	t.check(more == 0, "covered, no family opens another food business (%d)" % more)
+
 ## A family's own finished business keeps a day of its output for sale: the good holds its sale value up to that
 ## stock (not just SURPLUS_KEEP) while the market is short of it; a family without the business holding the same
 ## amount values it at nothing (it sells it all).

@@ -14,7 +14,12 @@ OUT=$PWD/perf_out
 mkdir -p "$OUT"
 $G --headless --path . --import >/dev/null 2>&1
 rm -rf ../main_src
-git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
+# BASE=<sha> (lane cit-herd): the "main" side is that commit of the public repo instead of the default branch tip.
+if [ -n "${BASE:-}" ]; then
+	git clone -q https://github.com/Owen-Silva/project-colony.git ../main_src && git -C ../main_src checkout -q "$BASE"
+else
+	git clone -q --depth 1 https://github.com/Owen-Silva/project-colony.git ../main_src
+fi
 (cd ../main_src && git log --oneline -1 && $G --headless --path . --import >/dev/null 2>&1)
 [ -f ../main_src/tools/perf/cit_tick_bench.gd ] || { mkdir -p ../main_src/tools/perf && cp tools/perf/cit_tick_bench.gd ../main_src/tools/perf/; }
 git log --oneline -1

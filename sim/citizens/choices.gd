@@ -624,8 +624,9 @@ func _choose_project(tick: int) -> bool:
 	# the rare free one went to a forager.
 	var active: int = _c.active_projects()
 	var limit_hit: bool = active >= limit
-	if limit_hit and home_bid != 0 and beds >= want and _c.own_kind_count("farm") + _c.own_kind_count("forager") > 0:
-		return false        # (with no family food business anywhere, the starvation guard below may still start one)
+	if limit_hit and home_bid != 0 and beds >= want and _c.own_kind_count("farm") + _c.own_kind_count("forager") > 0 \
+			and _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
+		return false        # (the starvation guard and a food business for food short days running skip the limit)
 	var food_sat: int = hh.get_sat(hid, DC.Tier.FOOD)
 	var food_ok: bool = food_sat >= DC.FOOD_FIRST_BP
 	var best := ""
@@ -676,22 +677,25 @@ func _choose_project(tick: int) -> bool:
 	for j in own_ids.size():
 		if DC.FOOD_KINDS.has(own_kind[j]):
 			own_food_b = true
+	# Food is tier 1: a food business that may open skips the project limit (homes and workshops wait behind it, food
+	# never), and when the forager's entry is closed (another family's forager plan is open) a farm may open instead.
 	var fk := ""
+	var fk2 := ""
 	if not own_food_b:
 		if _pn_all[1] < DC.FORAGERS_MAX and not _failed("forager", tick) and _unlocked("forager"):
 			fk = "forager"
-		elif not _failed("farm", tick) and _unlocked("farm"):
-			fk = "farm"
+		if not _failed("farm", tick) and _unlocked("farm"):
+			if fk == "":
+				fk = "farm"
+			else:
+				fk2 = "farm"
 	if fk != "" and _pn_all[0] + _pn_all[1] == 0 and (food_sat < BP or _c.short_days[FOOD] > 0):
 		return _start(fk, "nobody farms and food is short (%d%% covered)" % (food_sat / 100), tick)
+	for f in [fk, fk2]:
+		if f != "" and _food_entry_open(f):
+			return _start(f, _food_why(), tick)
 	if limit_hit:
 		return false
-	if fk != "" and _entry_open(fk, FOOD):
-		var fs: int = _gain_day(fk) * DC.PAYBACK_DAYS - DC.cost_vp(fk)
-		if fs > best_score:
-			best = fk
-			best_score = fs
-			why = _entry_why(FOOD)
 	# 3-4. Raw buildings and workshops for goods short at market day after day, under the same coordinated entry.
 	if food_ok and workers.size() >= 2:
 		for kind in DC.RAW_KINDS + DC.WORKSHOP_KINDS:
@@ -744,6 +748,35 @@ func _entry_open(kind: String, out: int) -> bool:
 	if _c.short_days[out] < DC.SHORT_DAYS_FOR_BUILD:
 		return false
 	return _c.short_gap(out) > _cover(out)
+
+## Food entry (lane cit-herd): a food kind opens under _entry_open, or, food short SHORT_DAYS_FOR_BUILD market days
+## running, while the town's food businesses (ENTRY_HANDS each) make less a day than the town eats (FOOD_ENTRY_PCT of
+## every household's need_day). The market gap alone counts what households lack in stock (at most RESERVE_FOOD_DAYS
+## of eating each), not the daily eating that a food business has to keep up with, so on it alone a town with no
+## public food stayed hungry: three businesses for 25 people, each making ~36 meals a day of the ~100 eaten.
+func _food_entry_open(kind: String) -> bool:
+	if _entry_open(kind, FOOD):
+		return true
+	var k: int = DC.BUSINESS_KINDS.find(kind)
+	if k < 0 or _pn_plan[k] > 0 or _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
+		return false
+	return _cover(FOOD) * 100 < _town_need_day() * DC.ENTRY_COVER_DAYS * DC.FOOD_ENTRY_PCT
+
+func _food_why() -> String:
+	var cap: int = _cover(FOOD) / DC.ENTRY_COVER_DAYS
+	if _c.short_gap(FOOD) > _cover(FOOD):
+		return _entry_why(FOOD)
+	return "food short %d market days running, the town eats %d meals a day and its food businesses make %d" % [
+		_c.short_days[FOOD], _town_need_day(), cap]
+
+## Meals every household eats a day (need_day summed; only asked when a food entry is in question).
+func _town_need_day() -> int:
+	var hh = _c.hh
+	var half := 0
+	for h in hh.ids():
+		for aid in hh.members[h]:
+			half += int(DC.EAT_HALF[clampi(int(_c.host.cit_agent(aid).get("ls", 0)), 0, 2)])
+	return half * DC.MEALS_PER_DAY / 2
 
 ## Units of good `out` the pipeline makes in ENTRY_COVER_DAYS (every business kind making it, ENTRY_HANDS each).
 func _cover(out: int) -> int:

@@ -70,6 +70,9 @@ const FORAGERS_MAX := 2             # colony-wide: beyond this the bushes run ou
 ## And never a second of one kind while another family's plan of it is open (siting, supplying or building).
 const ENTRY_HANDS := 2
 const ENTRY_COVER_DAYS := 2
+## Food (lane cit-herd): while food is short SHORT_DAYS_FOR_BUILD market days running, a food business may also open
+## while the town's food businesses (ENTRY_HANDS each) make under FOOD_ENTRY_PCT of what the town eats a day.
+const FOOD_ENTRY_PCT := 100
 
 enum Job { NONE, BUILDING, COMMONS, SITE, CREW, BOUNTY }
 const JOB_NAMES := ["idle", "work", "gather", "build", "crew", "bounty"]
