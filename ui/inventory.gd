@@ -73,6 +73,7 @@ var _stock_labels: Array = []
 var _cap_label: Label
 var _stock_tip_key := PackedInt64Array()   # lane fix-screens: per resource (public << 32 | total) the row tip was made for
 var _shown := PackedInt32Array()           # polish-1210: the stock column's shown counts (reused: no alloc per refresh)
+var _stock_seen := PackedByteArray()       # v0.2.1: a modern good (Res >= MODERN_FROM) joins the stock column once held (sticky)
 var _pack_box: Control
 var _pack_head: Label
 var _pack_labels: Array = []
@@ -324,7 +325,11 @@ func refresh(sim) -> void:
 	for r in Defs.RES_COUNT:
 		var n := int(c.stock[r])
 		var shown := _shown[r]
-		_show_amount(_stock_labels[r], r, shown, true, kf)
+		if _stock_seen.size() != Defs.RES_COUNT:
+			_stock_seen.resize(Defs.RES_COUNT)
+		if n > 0:
+			_stock_seen[r] = 1
+		_show_amount(_stock_labels[r], r, shown, r < MODERN_FROM or _stock_seen[r] == 1, kf)
 		var key := (shown << 32) | n if cit != null else -1
 		if _stock_tip_key.size() != Defs.RES_COUNT:
 			_stock_tip_key.resize(Defs.RES_COUNT)
@@ -826,6 +831,8 @@ func _side_box(parent: Control) -> VBoxContainer:
 	box.add_child(v)
 	return v
 
+const MODERN_FROM := 15   # v0.2.1: Res SALTPETER..ENGINE: hidden in both columns until held (the 15 classic goods keep their layout)
+
 ## Two resources per row. Tight rows (2 px apart): with 15 resources the stock and pack boxes must still fit the
 ## side column at 1280x720 (tests/test_uifix2.gd: scene_test_catalog_fills_panel_and_fits).
 func _res_grid(parent: Control) -> GridContainer:
@@ -837,7 +844,8 @@ func _res_grid(parent: Control) -> GridContainer:
 	return g
 
 ## Pack: resources you carry none of are hidden (the four basics always show). Colony stock (`all`): every
-## resource always shows, zero dimmed, so the box lists the whole economy.
+## classic resource always shows, zero dimmed, so the box lists the whole economy; a modern good (MODERN_FROM..)
+## joins once the colony has held it (refresh passes `all` for it from then on).
 func _show_amount(l: Label, r: int, n: int, all: bool = false, k_from: int = 10000) -> void:
 	l.text = short_num(n, k_from)
 	var row := l.get_parent() as Control
@@ -864,6 +872,7 @@ func _res_row(parent: Control, goods: Array, r: int) -> Label:
 	var h := HBoxContainer.new()
 	GameTheme.set_sep(h, 3)
 	GameTheme.set_min(h, (Vector2(134, 0)) / 2.0)
+	h.visible = r < MODERN_FROM             # modern goods: shown by refresh once held
 	parent.add_child(h)
 	var ic := TextureRect.new()
 	ic.texture = good_icon(r)

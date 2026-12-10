@@ -48,6 +48,7 @@ var _cards: Control
 var _fit_key := ""
 var _open := false
 var _stock_box: VBoxContainer     # the Stock card's column (the citizens key goes under its head)
+var _stock_grid: GridContainer    # v0.2.1: the Stock card's grid (2 wide, 3 wide past 16 goods shown)
 var _cit_on := false              # lane pub-priv-stock: citizens on in the shown sim (public counts, family cells, key)
 var cit_key: Control              # the Public / Family key under the Stock head (made on first citizens on)
 var fam_cells: Array = []         # per resource: the families' share cell (chip + count) after the stock count
@@ -126,6 +127,7 @@ func _init() -> void:
 	_stock_box = stock
 	var sg := GridContainer.new()          # two resources per row; empty ones hidden (basics always show)
 	sg.columns = 2
+	_stock_grid = sg
 	sg.add_theme_constant_override("h_separation", 16)
 	sg.add_theme_constant_override("v_separation", 4)
 	stock.add_child(sg)
@@ -244,6 +246,7 @@ func refresh(sim) -> void:
 	var stored := int(c.stock_total())
 	var cap := int(c.capacity())
 	_apply_cit(c)
+	var shown_n := 0
 	for r in Defs.RES_COUNT:
 		var n := int(c.stock[r])
 		var t := n                             # all of it, or the public share with citizens
@@ -254,7 +257,14 @@ func refresh(sim) -> void:
 				fl.text = str(n - t)
 			(fam_cells[r] as Control).modulate.a = 1.0 if n > t else 0.0   # blank at 0 (keeps the row's width)
 		(_stock[r] as Label).text = str(t)
-		(_stock[r] as Label).get_parent().visible = n > 0 or r < 4
+		var on := n > 0 or r < 4
+		(_stock[r] as Label).get_parent().visible = on
+		shown_n += int(on)
+	# v0.2.1: past 16 goods (the 7 modern ones in stock) the grid goes 3 wide, so the column stays as tall as the old
+	# 15-good one and the Families card's Immigration row + pull line still fit at 720p
+	var cols := 3 if shown_n > 16 else 2
+	if _stock_grid != null and _stock_grid.columns != cols:
+		_stock_grid.columns = cols
 	_put("Stored", "%d / %d" % [stored, cap], WARN if stored >= cap else Color.WHITE)
 	var food := int(c.stock[Defs.Res.FOOD])
 	_put("Food", str(food), WARN if food < pop * 2 else Color.WHITE)

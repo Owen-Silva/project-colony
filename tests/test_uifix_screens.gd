@@ -202,7 +202,12 @@ func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 			bottom = maxf(bottom, block.position.y + block.get_combined_minimum_size().y)
 			names.append((block.get_child(0) as Label).text)
 		t.check(names.has("Power"), "picker: no Power group (%s)" % [names])
-		t.check(bottom <= sc.size.y + 1, "picker at %s with 5-digit stock: groups %.0f px tall, %.0f visible (Power below the fold)" % [vp, bottom, sc.size.y])
+		var row_w := ""                       # diagnostics: which stock row sets the side column's width
+		for l: Label in inv._stock_labels:
+			var row := l.get_parent() as Control
+			if row.visible:
+				row_w += "%s=%.0f " % [(row.get_child(1) as Label).text, row.get_combined_minimum_size().x]
+		t.check(bottom <= sc.size.y + 1, "picker at %s with 5-digit stock: groups %.0f px tall, %.0f visible (Power below the fold; catalog w %.0f, side w %.0f, rows %s)" % [vp, bottom, sc.size.y, sc.size.x, inv._side.size.x, row_w])
 		inv.close()
 		_done(sv, keep)
 

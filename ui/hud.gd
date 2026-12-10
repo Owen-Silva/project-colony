@@ -429,6 +429,11 @@ func _place_toast() -> void:
 	# it, then under the card and left of it, else under everything. Runs on placement only (a few rect tests).
 	var card := _clock_card_rect()
 	var keep_off: Array = [card.grow(2 * k)] if card.has_area() else []
+	# v0.2.1: nor over the resource bar itself (22 goods = a 4th chip row, taller than the clock card, so the "under
+	# the card" spots landed on the bar's last row)
+	var top: Rect2 = _colony_hud.top_rect() if _colony_hud != null else Rect2()
+	if top.has_area():
+		keep_off.append(top.grow(2 * k))
 	var side: Array = _colony_hud.side_rects() if _colony_hud != null and _colony_hud.has_method("side_rects") else []
 	var left_of := view.x
 	var below := pos.y

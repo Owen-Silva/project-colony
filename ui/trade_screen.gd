@@ -45,6 +45,8 @@ const ICON := 11                         # icon size in art px (as the inventory
 const ROW_H := 11                        # one text line with an icon
 const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
 const SPLIT := 8                         # goods 0..SPLIT-1 in the left column, the rest on the right
+const MODERN_FROM := 15                  # v0.2.1: Res.SALTPETER..ENGINE (15-21) are hidden until the colony has some
+const MODERN_LEFT := 3                   # ... and split 3 left / 4 right under the old two columns (11 + 11 rows at most)
 const NEWS_ROWS := 12                    # news lines kept on the tab (the scroll shows DEAL_ROWS of them)
 const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
 const LEVER_PAD := 2                     # art px kept clear inside the Your goods frame (right of Buy, under the last row)
@@ -90,6 +92,8 @@ var _civ_tick := -1
 var _deal_n := -1
 var _deal_last = null
 var _c_have := PackedInt32Array()
+var _lever_rows: Array = []              # v0.2.1: Good_<r> row per resource (index r), for the modern goods' reveal
+var _lever_seen := PackedByteArray()     # v0.2.1: a modern good (SALTPETER..) shows once this colony has had some
 var _c_raw := PackedInt32Array()
 var _c_keep := PackedInt32Array()
 var _c_res := PackedInt32Array()
@@ -281,6 +285,7 @@ func _on_defaults() -> void:
 
 func _reset_caches() -> void:
 	_ver = -1
+	_lever_seen = PackedByteArray()
 	_civ_tick = -1
 	_deal_n = -1
 	_deal_last = null
@@ -323,8 +328,15 @@ func _sync_levers(s, tr) -> void:
 	var cit = c.cit if c != null else null   # MY colony's citizens (UiApi.cit reads player 0)
 	if (cit != null) != _cit_on:
 		_set_cit(cit != null)
+	if _lever_seen.size() != Defs.RES_COUNT:
+		_lever_seen.resize(Defs.RES_COUNT)
+		_lever_seen.fill(0)
 	for r in Defs.RES_COUNT:
 		var total := int(c.stock[r])
+		if r >= MODERN_FROM and _lever_seen[r] == 0 and (total > 0 or int(tr.keep[r]) >= 0):
+			_lever_seen[r] = 1
+			if r < _lever_rows.size() and _lever_rows[r] != null:
+				(_lever_rows[r] as Control).visible = true
 		var have := total                # with citizens: the public share (traders never get families' goods)
 		if cit != null:
 			have = clampi(int(cit.public_stock(r)), 0, total)
@@ -599,7 +611,7 @@ func _build_levers(mid: Control) -> void:
 	var b := _lever_table(cols)
 	_gap(cols, LEVER_PAD)          # QA sb2560 07: the Buy column sat on the card's right frame
 	for r in Defs.RES_COUNT:
-		_lever_row(a if r < SPLIT else b, r)
+		_lever_row(a if _left_col(r) else b, r)
 	var foot := Control.new()      # ... and the last row (Wool) on its bottom frame
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_min(foot, Vector2(0, LEVER_PAD))
@@ -636,12 +648,20 @@ func _lever_table(parent: Control) -> VBoxContainer:
 	buy.tooltip_text = "May traders bring this good when you have less than you keep?"
 	return t
 
+## Which lever column good `r` sits in: 0..SPLIT-1 left, SPLIT..14 right, then the modern goods 3 left / 4 right.
+static func _left_col(r: int) -> bool:
+	return r < SPLIT or (r >= MODERN_FROM and r < MODERN_FROM + MODERN_LEFT)
+
 func _lever_row(parent: Control, r: int) -> void:
 	var h := HBoxContainer.new()
 	GameTheme.set_sep(h, 2)
 	h.mouse_filter = Control.MOUSE_FILTER_PASS
 	h.name = "Good_%d" % r
 	parent.add_child(h)
+	if _lever_rows.size() <= r:
+		_lever_rows.resize(r + 1)
+	_lever_rows[r] = h
+	h.visible = r < MODERN_FROM          # the modern goods wait for _sync_levers to see some
 	_icon(h, r).mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var nm := _label(h, _res_name(r))
 	GameTheme.set_min(nm, Vector2(_w.name, 0))

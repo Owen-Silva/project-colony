@@ -60,7 +60,7 @@ func _area(m) -> Dictionary:
 	o.smelter = _put(s, "smelter", base + Vector2i(-3, -1))
 	o.shop = _put(s, "machine_shop", base + Vector2i(10, -2))
 	o.turbine = _put(s, "wind_turbine", base + Vector2i(5, -3))
-	var deps: Array = s.world.deposits_in_rect(h.x - 60, h.y - 60, 120, 120)
+	var deps: Array = _mine_deps(s.world.deposits_in_rect(h.x - 60, h.y - 60, 120, 120))
 	o.mine = {}
 	if not deps.is_empty():
 		var tile: Vector2i = deps[0].tiles[0]
@@ -80,9 +80,17 @@ static func _deposit_seed() -> int:
 		var p = Sim.new()
 		p.new_game(sd)
 		var h: Vector2i = p.hero_tile()
-		if not p.world.deposits_in_rect(h.x - 60, h.y - 60, 120, 120).is_empty():
+		if not _mine_deps(p.world.deposits_in_rect(h.x - 60, h.y - 60, 120, 120)).is_empty():
 			return sd
 	return 1
+
+## v0.2.1: a mine digs only iron and coal deposits (saltpeter works / oil pumps take the new SALTPETER / OIL ones).
+static func _mine_deps(deps: Array) -> Array:
+	var out: Array = []
+	for d: Dictionary in deps:
+		if int(d.get("kind", 0)) in [Defs.Deposit.IRON, Defs.Deposit.COAL]:
+			out.append(d)
+	return out
 
 func scene_test_s3b_industry_fx(t) -> void:
 	var m = t._new_main()
