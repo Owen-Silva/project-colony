@@ -15,6 +15,7 @@ const Spatial = preload("res://sim/army/spatial.gd")
 const Squads = preload("res://sim/army/squads.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const Supply = preload("res://sim/army/supply.gd")
+const Vehicles = preload("res://sim/army/vehicles.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
@@ -27,6 +28,7 @@ var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every sq
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
+var veh = null                      # Vehicles (v0.2.1 lane L7): paths, repair, wrecks, bail-out records; saved when non-empty
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
 # derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
 # trap slows pays no untyped reads per think / pick / step:
@@ -62,6 +64,7 @@ func _init() -> void:
 	supply = Supply.new()          # wire-c H1 (combat.gd member): squads' food / ammo, army turret rows' rounds
 	supply.attach_squads(squads)   # supply writes squads.hungry / squads.food (morale reads hungry: H6, no morale_bp)
 	supply.attach_army(self)       # wire-d4: army turret rows' owner / tile / ammo mirror (weak ref)
+	veh = Vehicles.new()
 	for i in AD.WARM_K:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)
@@ -115,6 +118,8 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 	if (flags[u] & AD.F_FIXED) != 0 and ammomax[u] > 0:
 		supply.add_turret(SUP_ROW + u, _sup_now(), {"ammo": ammomax[u]})   # wire-c H4: army turret rows' rounds
 		_sup_tu = true
+	if (flags[u] & (AD.F_VEHICLE | AD.F_REPAIR)) != 0:
+		veh.dirty = true
 	_lists_dirty = true
 	return u
 
@@ -154,6 +159,8 @@ func _die(u: int, by: int, cause: String) -> void:
 	if by >= 0 and is_live(by):
 		xp[by] += 10
 	fac_n[faction[u]] -= 1
+	if (flags[u] & (AD.F_VEHICLE | AD.F_REPAIR | AD.F_CREW)) != 0:
+		veh.on_dead(self, u, now, cause)   # v0.2.1 L7: wreck, bail-out record (lane L5 spawns the crew)
 	if on_dead.is_valid():
 		dead_by = by   # raids.gd H7: the Sim credits a fallen camp to the last hitter
 		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
@@ -430,6 +437,8 @@ func tick(s) -> void:
 	_slows = defences != null and defences.has_slows()
 	_avoid = defences != null and not defences.r_key.is_empty()   # (traps are added/removed by commands, never mid-tick)
 	los.begin_tick()
+	if veh.busy(self):
+		veh.tick(self, now)        # v0.2.1 L7: queued vehicle paths (<= 4 a tick), mechanics' repairs once a second
 	var fm := 0
 	for g in AD.FACTION_MAX:
 		if fac_n[g] > 0:
@@ -1407,6 +1416,8 @@ func _unstick(u: int, v: int) -> void:
 ## Move u toward SUB (tx, ty) for dt ticks at its effective speed, tile by tile (walls, terrain, buildings
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
+	if mover[u] != 0:
+		return _vstep(u, tx, ty, dt)   # v0.2.1 L7: vehicles (foot rows take the walk below unchanged)
 	var budget := spe[u] * dt
 	if _slows:   # defences.gd H7: a sprung spike trap slows (defences.has_slows(), read once at the top of tick)
 		budget = budget * defences.speed_pct(u, now) / 100
@@ -1477,6 +1488,107 @@ func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 			else:
 				face[u] = 3 if fdy >= 0 else 5
 	return arrived
+
+## v0.2.1 (lane L7): a vehicle row's move (mover != FOOT). An empty tank stands still (it still fights); a vehicle
+## stuck Vehicles.STUCK_PATH ticks queues an A* path (vehicles.gd: one per squad and mover) and drives its
+## waypoints, then steers straight to the goal again. Returns true on arrival.
+func _vstep(u: int, tx: int, ty: int, dt: int) -> bool:
+	if fuelmax[u] > 0 and fuel[u] <= 0:
+		return false
+	if vwp[u] > 0:
+		var k: int = veh.waypoint(self, u, Defs.tkey(posmod(tx, Defs.WORLD_W_SUB) >> 8, ty >> 8))
+		vwp[u] = veh.wp_vwp
+		if k >= 0:
+			_vmove(u, (k % Defs.WORLD_W) * AD.SUB + AD.SUB / 2, (k / Defs.WORLD_W) * AD.SUB + AD.SUB / 2, dt)
+			if stuck[u] >= Vehicles.STUCK_PATH * 4:
+				vwp[u] = 0     # blocked on its path (men, a new building): steer straight, ask again
+			return false
+	var arrived := _vmove(u, tx, ty, dt)
+	if not arrived and stuck[u] >= Vehicles.STUCK_PATH and vwp[u] == 0:
+		veh.request(self, u, tx, ty, now)
+	return arrived
+
+## _step's walk for a vehicle: speed by the tile it stands on (wheeled on a road x1.5, tracked in forest x0.5),
+## tile changes through _venter (mover profile, fuel burn); stops when the tank runs dry.
+func _vmove(u: int, tx: int, ty: int, dt: int) -> bool:
+	var mv := mover[u]
+	var budget := spe[u] * dt
+	if _slows:
+		budget = budget * defences.speed_pct(u, now) / 100
+	budget = budget * Vehicles.speed_pct(mv, los.tile(x[u] >> 8, y[u] >> 8),
+		mv == AD.Mover.WHEELED and veh.is_road(self, tk[u])) / 100
+	if budget <= 0:
+		return false
+	var moved := 0
+	var arrived := false
+	var ptx := posmod(tx, Defs.WORLD_W_SUB)
+	while budget > 0:
+		var dx := tx - x[u]
+		if dx > HALF_W or dx <= -HALF_W:
+			dx = Defs.wrap_delta_sub(tx, x[u])
+		var dy := ty - y[u]
+		var adx := dx if dx >= 0 else -dx
+		var ady := dy if dy >= 0 else -dy
+		if adx == 0 and ady == 0:
+			arrived = true
+			break
+		var dist := (adx if adx > ady else ady) + ((ady if adx > ady else adx) * 106 >> 8)
+		var s := budget if budget < 192 else 192
+		var nx: int
+		var ny: int
+		var ox0 := x[u]
+		var oy0 := y[u]
+		if dist <= s:
+			nx = tx
+			ny = ty
+			s = dist
+		else:
+			nx = ox0 + dx * s / dist
+			ny = oy0 + dy * s / dist
+		budget -= s
+		if _venter(u, nx, ny):
+			moved += s
+		elif posmod(nx, Defs.WORLD_W_SUB) != ox0 and _venter(u, nx, oy0):
+			moved += s
+		elif ny != oy0 and _venter(u, ox0, ny):
+			moved += s
+		else:
+			stuck[u] += dt
+			break
+		if x[u] == ptx and y[u] == ty:
+			arrived = true
+			break
+		if fuelmax[u] > 0 and fuel[u] <= 0:
+			break
+	if moved > 0:
+		mvt[u] += dt if dt == 1 else mini(dt, (moved + spe[u] - 1) / spe[u])
+		run[u] += moved
+		stuck[u] = 0
+		if not arrived:
+			face[u] = Los.dir8(Defs.wrap_delta_sub(tx, x[u]), ty - y[u])
+	return arrived
+
+## _enter for a vehicle: its mover profile may refuse the new tile (wheeled: forest, boulders; on a diagonal both
+## side tiles too); each tile changed burns fuel (Vehicles.burn; fuelmax 0 never burns).
+func _venter(u: int, nx: int, ny: int) -> bool:
+	var mv := mover[u]
+	var ntx := posmod(nx, Defs.WORLD_W_SUB) >> 8
+	var nty := ny >> 8
+	var otx := x[u] >> 8
+	var oty := y[u] >> 8
+	if ntx == otx and nty == oty:
+		return _enter(u, nx, ny)
+	if mv == AD.Mover.WHEELED:
+		if not Vehicles.may_enter(mv, los.tile(ntx, nty)):
+			return false
+		if ntx != otx and nty != oty and (not Vehicles.may_enter(mv, los.tile(ntx, oty))
+				or not Vehicles.may_enter(mv, los.tile(otx, nty))):
+			return false
+	if not _enter(u, nx, ny):
+		return false
+	if fuelmax[u] > 0:
+		fuel[u] = maxi(0, fuel[u] - Vehicles.burn(mv))
+	return true
 
 ## Put u at SUB (nx, ny) if it may stand there. Tile changes check terrain, buildings, walls and enemy-held
 ## tiles, then refresh the cached tile, elevation, concealment, occupancy and hash cell.
@@ -1700,6 +1812,9 @@ func to_dict() -> Dictionary:
 		var od: Dictionary = orders.to_dict()     # {} while no squad has orders (older saves have no key)
 		if not od.is_empty():
 			d["orders"] = od
+	var vd: Dictionary = veh.to_dict()            # v0.2.1 L7: {} with no wrecks / records / paths (older saves: no key)
+	if not vd.is_empty():
+		d["veh"] = vd
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1731,6 +1846,7 @@ func from_dict(d: Dictionary) -> void:
 				hero_frac_mp.resize(pid)
 			hero_frac_mp[pid - 1] = int(hf[k])
 	lod_force = int(d.get("lod_force", -1))
+	veh.from_dict(d.get("veh", {}))
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
 		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
@@ -1758,6 +1874,7 @@ func _rebuild_derived() -> void:
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true
+	veh.dirty = true
 	# combat.gd _sqft: each squad's latest member rear blow, from the loaded flank_t
 	_sqft.resize(squads.n)
 	_sqft.fill(-AD.FLANK_MEMORY - 1)
@@ -1789,6 +1906,11 @@ func canonical() -> PackedInt32Array:
 			out.append(-3000)
 			out.append(oc.size())
 			out.append_array(oc)
+	var vc: PackedInt32Array = veh.canonical()        # v0.2.1 L7: empty with no vehicle state: hash as before
+	if not vc.is_empty():
+		out.append(-5000)
+		out.append(vc.size())
+		out.append_array(vc)
 	return out
 
 # --- Cold battles (lane A4) ----------------------------------------------------------------------------

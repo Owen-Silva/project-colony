@@ -12,7 +12,13 @@ const FIELDS := ["kind", "faction", "squad", "cls", "flags", "dom", "x", "y", "g
 	"hp", "hpf", "hpmax", "arm", "dmg", "cdmax", "rng", "pen", "hitb", "spd", "sps", "slots", "sight", "threat", "strc",
 	"state", "target", "ready", "morale", "supp", "ammo", "ammomax", "xp", "rank", "loyalty", "fat", "mvt",
 	"aware", "fired", "flank_t", "down_t", "slot", "mmask", "stuck", "los_ok", "los_a", "los_b", "run", "lod",
-	"wait_t", "elev", "conc", "tk", "brk", "spe", "stand", "closing"]
+	"wait_t", "elev", "conc", "tk", "brk", "spe", "stand", "closing",
+	# v0.2.1 (army-modern 7.2 / 9.2, lane L7), appended: every one is 0 on a foot soldier, so old saves (no such
+	# columns) load as 0 and rows whose new fields are all 0 hash exactly as before (rows_canonical's tail).
+	"fuel", "fuelmax", "mover", "crew", "qual", "vwp"]
+## FIELDS before v0.2.1: rows_canonical hashes these per row; the appended ones go in a tail (only rows with any set).
+const FIELDS_V020 := 58
+const FIELDS_NEW := ["fuel", "fuelmax", "mover", "crew", "qual", "vwp"]
 
 var n := 0                 # high-water mark: rows 0..n-1 exist (live or free)
 var live := 0              # rows not FREE
@@ -83,6 +89,13 @@ var brk := PackedInt32Array()       # wall tile key it is breaking, -1 none
 var spe := PackedInt32Array()       # effective speed SUB/tick (wounds, fatigue, formation; updated once a second)
 var stand := PackedInt32Array()     # 1 = standing in reach of its target (skips the per-tick check while cooling down)
 var closing := PackedInt32Array()   # 1 = WARM, closing in on its target: acts every tick until its next warm step
+# v0.2.1 vehicles (lane L7; sim/army/vehicles.gd). All 0 for foot soldiers.
+var fuel := PackedInt32Array()      # fuel points left (F_VEHICLE with fuelmax > 0 burns 1 wheeled / 2 tracked per tile)
+var fuelmax := PackedInt32Array()   # from the row; 0 = never burns (bandit technical, every non-vehicle)
+var mover := PackedInt32Array()     # ArmyDefs.Mover: 0 foot, 1 wheeled, 2 tracked (picks the nav cost profile)
+var crew := PackedInt32Array()      # soldiers inside (F_CREW); they bail out when it dies (vehicles.gd bail-out records)
+var qual := PackedInt32Array()      # arms grade 0..2 (army-modern 3.4; set by barracks at enlist, read by combat)
+var vwp := PackedInt32Array()       # vehicle path follow: 1 + waypoint index into its owner's path, 0 = none
 
 func _grow(want: int) -> void:
 	if want <= cap:
@@ -124,6 +137,8 @@ func alloc(k: int, fac: int, px: int, py: int) -> int:
 	aware[u] = 0; fired[u] = -AD.REVEAL_TICKS - 1; flank_t[u] = -AD.FLANK_MEMORY - 1; down_t[u] = 0
 	slot[u] = -1; mmask[u] = 0; stuck[u] = 0; los_ok[u] = 0; los_a[u] = -1; los_b[u] = -1; run[u] = 0
 	lod[u] = AD.Lod.HOT; stand[u] = 0; closing[u] = 0; wait_t[u] = 0; elev[u] = 0; conc[u] = 0; tk[u] = -1; brk[u] = -1
+	fuelmax[u] = int(row.fuelmax) if (int(row.flags) & AD.F_VEHICLE) != 0 else 0
+	fuel[u] = fuelmax[u]; mover[u] = int(row.mover); crew[u] = int(row.crew); qual[u] = 0; vwp[u] = 0
 	live += 1
 	return u
 
@@ -209,11 +224,20 @@ func rows_from_dict(d: Dictionary) -> void:
 			a[u] = int(r[int(col[f])]) if col.has(f) and int(col[f]) < r.size() else 0
 		if state[u] != AD.St.FREE:
 			live += 1
+			if not col.has("mover"):
+				# a pre-v0.2.1 save: vehicle / crew stats from the unit table (full tank); foot rows stay all 0
+				var row: Dictionary = AD.UNITS[kind[u]]
+				fuelmax[u] = int(row.fuelmax) if (int(row.flags) & AD.F_VEHICLE) != 0 else 0
+				fuel[u] = fuelmax[u]
+				mover[u] = int(row.mover)
+				crew[u] = int(row.crew)
 	for u in range(n - 1, -1, -1):
 		if state[u] == AD.St.FREE:
 			free_ids.append(u)
 
-## Deterministic summary for Sim.state_array (live rows, every saved field).
+## Deterministic summary for Sim.state_array (live rows, every saved field). The v0.2.0 fields go per row as
+## before; the fields appended in v0.2.1 follow as a tail of [marker, rows, (id, fields...) ...] holding only rows
+## with any of them non-zero, and no tail at all when there is none (an army without vehicles hashes as before).
 func rows_canonical() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	out.append(n)
@@ -221,6 +245,19 @@ func rows_canonical() -> PackedInt32Array:
 		if state[u] == AD.St.FREE:
 			continue
 		out.append(u)
-		for f in FIELDS:
-			out.append(get(f)[u])
+		for i in FIELDS_V020:
+			out.append(get(FIELDS[i])[u])
+	var k := 0
+	var at := out.size()
+	for u in n:
+		if state[u] == AD.St.FREE or (fuel[u] | fuelmax[u] | mover[u] | crew[u] | qual[u] | vwp[u]) == 0:
+			continue
+		if k == 0:
+			out.append(-4000)
+			out.append(0)
+		k += 1
+		out.append(u)
+		out.append(fuel[u]); out.append(fuelmax[u]); out.append(mover[u]); out.append(crew[u]); out.append(qual[u]); out.append(vwp[u])
+	if k > 0:
+		out[at + 1] = k
 	return out
