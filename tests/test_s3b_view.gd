@@ -89,6 +89,8 @@ func scene_test_s3b_industry_fx(t) -> void:
 	var sd := _deposit_seed()
 	m.start_new_game(sd, Defs.Difficulty.CHILL)   # fixed world (was the random boot seed)
 	t.check(m.sim.seed == sd, "industry fx runs on the fixed seed %d" % sd)
+	m._process(0.016)   # repoints colony_view at the new sim (only main._process does); else it draws the boot world
+	t.check(m.colony_view.sim == m.sim, "colony_view draws the new world")
 	var s = m.sim
 	var c = s.colony
 	var cv = m.colony_view
