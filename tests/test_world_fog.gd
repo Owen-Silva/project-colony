@@ -102,7 +102,7 @@ func test_world_fog_army_unit_reveals(t) -> void:
 	# Save round trip keeps the source (a loaded game's live cells match).
 	var d: Dictionary = ex.to_dict()
 	var ex2 = Explore.new()
-	ex2.load_dict(s, d)
+	ex2.load_dict(s, {"explore": d})          # the sim save wraps it (a bare dict = the older-save path)
 	t.check(ex2.src_c.size() == 1 and ex2.src_c.get(mine) == ex.src_c[mine], "a save keeps my army source")
 	t.check(str(ex2.canonical()) == str(ex.canonical()), "and the hash part is the same after load")
 	# Gone from the field: the source drops, the land stays explored (remembered, not live).

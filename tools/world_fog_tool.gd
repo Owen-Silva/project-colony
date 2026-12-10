@@ -34,6 +34,7 @@ var wseed := 4242
 var secs := 12.0
 var vz := 1.0
 var ticks := 3600
+var march := false
 var _t := 0.0
 var _boot := true
 var _phase := 0
@@ -53,6 +54,8 @@ func _initialize() -> void:
 			mode = "shots"
 		elif a == "--tick":
 			mode = "tick"
+		elif a == "--march":             # tick bench variant: both blocks are my militia, walking (every unit a live source)
+			march = true
 		elif a.begins_with("--view="):
 			mode = "view"
 			vz = a.substr(7).to_float()
@@ -131,22 +134,29 @@ func _tick_bench() -> void:
 			i += 1
 			if not _pass(tx, ty):
 				continue
-			var fac: int = AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT
+			var fac: int = AD.Faction.PLAYER if side == 0 or march else AD.Faction.BANDIT
 			if placed % 12 == 0:
 				sq = s.army.squads.create(fac)
 				(left if side == 0 else right).append(sq)
-			s.army.spawn("militia" if side == 0 else "bandit_thug", fac,
+			s.army.spawn("militia" if side == 0 or march else "bandit_thug", fac,
 				posmod(tx, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
 			placed += 1
 			units += 1
+	var op: int = AD.Op.MOVE if march else AD.Op.ENGAGE
 	for sq in left:
-		s.army.set_order(int(sq), AD.Op.ENGAGE, posmod(b.x + 50, Defs.WORLD_W), b.y + 10)
+		s.army.set_order(int(sq), op, posmod(b.x + 50, Defs.WORLD_W), b.y + 10)
 	for sq in right:
-		s.army.set_order(int(sq), AD.Op.ENGAGE, posmod(b.x + 20, Defs.WORLD_W), b.y + 10)
+		s.army.set_order(int(sq), op, posmod(b.x + 20, Defs.WORLD_W), b.y + 10)
 	Sim.prof_on = true
 	var st := PackedInt64Array()
 	var s6 := PackedInt64Array()
 	for i in ticks:
+		if march and i > 0 and i % 900 == 0:   # march: the blocks swap ends again (keeps every unit walking)
+			var back := (i / 900) % 2 == 1
+			for sq in left:
+				s.army.set_order(int(sq), AD.Op.MOVE, posmod(b.x + (10 if back else 50), Defs.WORLD_W), b.y + 10)
+			for sq in right:
+				s.army.set_order(int(sq), AD.Op.MOVE, posmod(b.x + (60 if back else 20), Defs.WORLD_W), b.y + 10)
 		var t0 := Time.get_ticks_usec()
 		s.step()
 		st.append(Time.get_ticks_usec() - t0)
@@ -160,8 +170,8 @@ func _tick_bench() -> void:
 					by[k] = int(by.get(k, 0)) + 1
 			print("WFT SRC tag=%s tick=%d army_src=%d acting=%s mine_by_state=%s" % [tag, s.tick, sc.size() if sc != null else -1, s.get("_acting"), by])
 	var src = s.explore.get("src_c")
-	print("WFT TICK tag=%s units=%d live=%d ticks=%d step_us=%.1f step_p99=%d slot6_us=%.1f slot6_p99=%d army_src=%d hash=%d" % [
-		tag, units, s.army.live, ticks, _mean(st), _pct(st, 0.99), _mean(s6), _pct(s6, 0.99),
+	print("WFT TICK tag=%s%s units=%d live=%d ticks=%d step_us=%.1f step_p99=%d slot6_us=%.1f slot6_p99=%d army_src=%d hash=%d" % [
+		tag, "/march" if march else "", units, s.army.live, ticks, _mean(st), _pct(st, 0.99), _mean(s6), _pct(s6, 0.99),
 		src.size() if src != null else -1, s.state_hash() if s.has_method("state_hash") else 0])
 
 static func _mean(a) -> float:
