@@ -45,7 +45,7 @@ const CARDS := [
 	{"id": "iron", "tier": 3, "name": "Iron age", "desc": "Dig ore and smelt iron.",
 		"steps": [["t", "smelting"], ["b", "mine", 1], ["b", "smelter", 1], ["p", Res.IRON, 10]]},
 	{"id": "power", "tier": 3, "name": "Power up", "desc": "Coal power and a machine shop making parts.",
-		"steps": [["b", "coal_generator", 1], ["b", "power_pole", 1], ["b", "machine_shop", 1], ["p", Res.PARTS, 1]]},
+		"steps": [["b", "coal_generator", 1], ["b", "power_pole", 1], ["b", "machine_shop", 1], ["p", Res.PARTS, 5]]},
 	{"id": "safe", "tier": 3, "name": "Safe town", "desc": "Wells for fires and wind for power.",
 		"steps": [["t", "fire_safety"], ["b", "well", 1], ["t", "wind_power"], ["b", "wind_turbine", 1]]},
 	{"id": "town", "tier": 3, "name": "Found a town", "desc": "Civics, a town hall and stone houses.",

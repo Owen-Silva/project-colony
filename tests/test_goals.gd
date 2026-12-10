@@ -1,0 +1,542 @@
+extends RefCounted
+## Lane goal-cards (sim/goals.gd): the goal cards' rules, pure tests (no nodes).
+##
+## - offer filtering on a stand-in colony: the tier rule, done / already-met cards skipped, the current tier first and
+##   the lower tiers filling up to 3, rotation by done count + pid, [] with an active goal, deterministic;
+## - can_pick's reasons and the "goal" command (pick / drop / dismiss / show) through Sim.enqueue + step;
+## - completion on a real sandbox colony: sticky steps, only on the 30-tick cadence, done grows, a fresh offer;
+## - saves: single player and pid 1 of a 2-player world, old saves (no "goals" key), pick-then-drop hashes as untouched;
+## - every card completable: static (kinds, techs, produced resources exist) and dynamic (a fresh sandbox colony
+##   places each card's buildings for real, researches its techs by marking them done, counts its production by
+##   raising colony.produced, and steps the sim until the cadence check finishes the card, one card after another).
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const Commands = preload("res://sim/commands.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Goals = preload("res://sim/goals.gd")
+const Tech = preload("res://sim/tech.gd")
+const Res = Defs.Res
+
+const SEED := 4243
+
+# ---- a stand-in colony for the offer rules (only what sim/goals.gd reads) ----
+
+class FakeTech:
+	var done := {}
+	func unlocked(id: String) -> bool:
+		return done.has(id)
+
+class FakeColony:
+	var tech := FakeTech.new()
+	var buildings: Array = []
+	var produced := Defs.zeros()
+	var beds := 0
+	func housing_capacity() -> int:
+		return beds
+	func add(kind: String, n := 1) -> void:
+		for i in n:
+			buildings.append({"kind": kind, "done": true})
+
+static func _fake(t: int) -> FakeColony:
+	var c := FakeColony.new()
+	if t >= 2:
+		c.beds = 4
+	if t >= 3:
+		c.tech.done["surveying"] = true
+	return c
+
+# ---- real sims ----
+
+static func _sim():
+	var s = Sim.new()
+	s.new_game(SEED)
+	return s
+
+## A sandbox world (instant build, endless stock); every tech is cleared again unless `keep_tech`.
+static func _sbx(keep_tech := false):
+	var s = _sim()
+	Sandbox.setup_new(s, Sandbox.START_EMPTY)
+	if not keep_tech:
+		s.colony.tech.done.clear()
+	return s
+
+static func _steps(s, n: int) -> void:
+	for i in n:
+		s.step()
+
+## Step until the next step runs the goal check (the sim's tick % 30 pass), not running it.
+static func _to_check(s) -> void:
+	while s.tick % Goals.CHECK_TICKS != 0:
+		s.step()
+
+## Step through the next goal check (it runs in the step that starts on tick % 30 == 0).
+static func _through_check(s) -> void:
+	_to_check(s)
+	s.step()
+
+## A spot for a mine: on a deposit within 90 tiles of home, else (-1, -1).
+static func _mine_spot(s) -> Vector2i:
+	var h: Vector2i = s.colony.home
+	for r in range(2, 90):
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var x := posmod(h.x + ox, Defs.WORLD_W)
+				var y := h.y + oy
+				if s.world.deposit_id_at(x, y) >= 0 and s.placement_error("mine", x, y) == "":
+					return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+## Place a finished `kind` the way a player does (the place command; the sandbox builds it at once). Unlocks the
+## tech that gates an S3 kind first. Returns the building id, 0 if no spot was found.
+static func _build(s, kind: String) -> int:
+	var c = s.colony
+	if Defs.is_s3_kind(kind):
+		for n in Tech.NODES:
+			if n.kinds.has(kind):
+				c.tech.done[String(n.id)] = true
+	var p: Vector2i = _mine_spot(s) if bool(Defs.bdef(kind).get("deposit", false)) else Sandbox._spot(s, kind, c.home)
+	if p.x < 0:
+		return 0
+	var n0: int = c.buildings.size()
+	s.enqueue(Commands.place(s.tick, kind, p.x, p.y))
+	s.step()
+	if c.buildings.size() <= n0:
+		return 0
+	var b = c.buildings[c.buildings.size() - 1]
+	if String(b.kind) != kind:
+		return 0
+	if not b.done:
+		c.debug_complete(int(b.id))
+	return int(b.id) if b.done else 0
+
+static func _count(c, kind: String) -> int:
+	var n := 0
+	for b in c.buildings:
+		if b.done and String(b.kind) == kind:
+			n += 1
+	return n
+
+static func _pick(s, id: String) -> void:
+	s.enqueue(Commands.goal_pick(s.tick, id))
+	s.step()
+
+static func _op(s, op: String) -> void:
+	s.enqueue(Commands.goal_op(s.tick, op))
+	s.step()
+
+static func _reload(s):
+	var s2 = Sim.new()
+	var err := SaveSystem.from_json(SaveSystem.to_json(s, 1), s2)
+	return s2 if err == "" else null
+
+# ---- 1. offers ----
+
+func test_goals_tier_rule(t) -> void:
+	t.check(Goals.tier(_fake(1)) == 1, "no beds, no tech: tier 1")
+	t.check(Goals.tier(_fake(2)) == 2, "beds: tier 2")
+	t.check(Goals.tier(_fake(3)) == 3, "a tech done: tier 3")
+	var c := FakeColony.new()
+	c.tech.done["mining"] = true
+	t.check(Goals.tier(c) == 3, "a tech done without beds: tier 3")
+	# The same on a real colony: the landing, then a finished shelter, then a tech.
+	var s = _sim()
+	var rc = s.colony
+	t.check(rc.housing_capacity() == 0 and rc.tech.done.is_empty(), "the landing has no beds and no tech")
+	t.check(Goals.tier(rc) == 1, "the landing is tier 1")
+	var g = s.players[0].goals
+	t.check(g.can_pick(rc, "homes") == "not yet" and g.can_pick(rc, "iron") == "not yet", "tier 2/3 cards locked at the landing")
+	var p := Sandbox._spot(s, "shelter", rc.home)
+	var id: int = rc.place_checked("shelter", p.x, p.y)
+	rc.debug_complete(id)
+	t.check(rc.housing_capacity() > 0 and Goals.tier(rc) == 2, "a finished shelter: tier 2 (beds %d)" % rc.housing_capacity())
+	t.check(g.can_pick(rc, "homes") == "" and g.can_pick(rc, "iron") == "not yet", "tier 2 open, tier 3 not")
+	rc.tech.done["surveying"] = true
+	t.check(Goals.tier(rc) == 3 and g.can_pick(rc, "iron") == "", "a tech done: tier 3, iron pickable")
+
+func test_goals_offer_tiers_and_fill(t) -> void:
+	var g = Goals.new()
+	t.check(g.offer(_fake(1), 0) == ["roof", "food", "lumber"], "tier 1 offer: %s" % [g.offer(_fake(1), 0)])
+	t.check(g.offer(_fake(2), 0) == ["homes", "bread", "cloth"], "tier 2 offer: %s" % [g.offer(_fake(2), 0)])
+	t.check(g.offer(_fake(3), 0) == ["iron", "power", "safe"], "tier 3 offer: %s" % [g.offer(_fake(3), 0)])
+	# Current tier first, then the lower tiers' leftovers in list order to fill 3.
+	g.done = ["iron", "power", "safe"]
+	t.check(g.offer(_fake(3), 0) == ["town", "homes", "bread"], "tier 3 with one card left fills from tier 2: %s" % [g.offer(_fake(3), 0)])
+	g.done = ["iron", "power", "safe", "town", "homes", "bread", "cloth"]
+	t.check(g.offer(_fake(3), 0) == ["stonework", "lab", "roof"], "fills through tier 2 into tier 1: %s" % [g.offer(_fake(3), 0)])
+	g.done = []
+	for cd in Goals.CARDS:
+		g.done.append(cd.id)
+	t.check(g.offer(_fake(3), 0).is_empty(), "every card done: no offer")
+	t.check(Goals.OFFER_N == 3, "offers hold 3 cards")
+
+func test_goals_offer_skips_done_and_met(t) -> void:
+	var g = Goals.new()
+	g.done = ["food"]
+	var o: Array = g.offer(_fake(1), 0)
+	t.check(not o.has("food") and o.size() == 2, "a done card is not offered: %s" % [o])
+	g.done = []
+	var c := _fake(1)
+	c.add("shelter"); c.add("campfire")
+	t.check(g.offer(c, 0).has("roof"), "a partly met card is still offered")
+	c.add("storage")
+	o = g.offer(c, 0)
+	t.check(not o.has("roof") and o == ["food", "lumber"], "an already met card is not offered: %s" % [o])
+	# Met in a lower tier too (stonework all built on a tier 3 colony with one tier 3 card left).
+	var c3 := _fake(3)
+	c3.add("quarry"); c3.add("mason"); c3.add("warehouse")
+	g.done = ["iron", "power", "safe"]
+	o = g.offer(c3, 0)
+	t.check(o == ["town", "homes", "bread"] and not o.has("stonework"), "met lower-tier card skipped: %s" % [o])
+	c3.add("house", 2)
+	c3.beds = 16
+	o = g.offer(c3, 0)
+	t.check(o == ["town", "bread", "cloth"], "homes met too: %s" % [o])
+	# A production step counts too.
+	var cf := _fake(1)
+	cf.add("forager"); cf.add("farm")
+	t.check(g.offer(cf, 0).has("food"), "food offered before 20 wheat")
+	cf.produced[Res.WHEAT] = 20
+	t.check(not g.offer(cf, 0).has("food"), "food met with 20 wheat: not offered")
+
+func test_goals_offer_rotation(t) -> void:
+	var g = Goals.new()
+	var c := _fake(1)
+	t.check(g.offer(c, 1) == ["food", "lumber", "roof"], "pid 1 rotates by 1: %s" % [g.offer(c, 1)])
+	t.check(g.offer(c, 2) == ["lumber", "roof", "food"], "pid 2 rotates by 2: %s" % [g.offer(c, 2)])
+	t.check(g.offer(c, 3) == g.offer(c, 0), "rotation wraps (3 cards, pid 3 = pid 0)")
+	var c2 := _fake(2)
+	t.check(g.offer(c2, 1) == ["bread", "cloth", "stonework"], "tier 2 pid 1: %s" % [g.offer(c2, 1)])
+	g.done = ["homes"]
+	t.check(g.offer(c2, 0) == ["cloth", "stonework", "lab"], "one done (row of 4) rotates by 1: %s" % [g.offer(c2, 0)])
+	t.check(g.offer(c2, 1) == ["stonework", "lab", "bread"], "one done + pid 1 rotates by 2: %s" % [g.offer(c2, 1)])
+	# Done cards in another tier still count for the rotation of this tier's row.
+	g.done = ["roof", "food"]
+	t.check(g.offer(c2, 0) == ["cloth", "stonework", "lab"], "two done (tier 1) rotate tier 2 by 2: %s" % [g.offer(c2, 0)])
+	# The lower tiers' fill is not rotated.
+	g.done = ["iron", "power", "safe"]
+	t.check(g.offer(_fake(3), 1) == ["town", "homes", "bread"], "fill from a lower tier is in list order: %s" % [g.offer(_fake(3), 1)])
+
+func test_goals_offer_empty_when_active_and_deterministic(t) -> void:
+	var g = Goals.new()
+	var c := _fake(2)
+	var a: Array = g.offer(c, 1)
+	t.check(a == g.offer(c, 1), "same state, same offer")
+	var g2 = Goals.new()
+	t.check(g2.offer(c, 1) == a, "another Goals with the same state: same offer")
+	t.check(g.can_pick(c, "homes") == "", "homes pickable")
+	t.check(g.run(c, {"op": "pick", "goal": "homes"}) == "", "pick runs")
+	t.check(g.offer(c, 0).is_empty() and g.offer(c, 1).is_empty(), "no offer with an active goal")
+	g.run(c, {"op": "drop"})
+	t.check(g.offer(c, 1) == a, "dropped: the same offer again")
+
+# ---- 2. can_pick and the command ----
+
+func test_goals_can_pick_reasons(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var g = s.players[0].goals
+	t.check(g.can_pick(c, "nope") == "unknown goal", "unknown id")
+	t.check(g.can_pick(c, "") == "unknown goal", "empty id")
+	t.check(g.can_pick(c, "iron") == "not yet", "tier 3 at tier 1")
+	t.check(g.can_pick(c, "roof") == "", "tier 1 pickable")
+	g.done.append("food")
+	t.check(g.can_pick(c, "food") == "already done", "done card")
+	g.done.clear()
+	g.active = "roof"
+	t.check(g.can_pick(c, "roof") == "already chosen", "active card")
+	t.check(g.run(c, {"op": "pick", "goal": "roof"}) == "already chosen", "run returns the reason")
+	t.check(g.run(c, {"op": "bogus"}) == "unknown op", "unknown op")
+	g.active = ""
+
+func test_goals_commands_through_sim(t) -> void:
+	var s = _sim()
+	var g = s.players[0].goals
+	var h0: int = s.state_hash()
+	# A bad pick changes nothing (the hash is that of an untouched game: compare with a twin stepped the same).
+	var twin = _sim()
+	_pick(s, "iron")
+	twin.step()
+	t.check(g.active == "" and not g.has_state(), "a 'not yet' pick did nothing")
+	_pick(s, "nope")
+	twin.step()
+	t.check(g.active == "" and not g.has_state(), "an unknown pick did nothing")
+	t.check(s.state_hash() == twin.state_hash() and h0 != 0, "bad picks leave the state as untouched")
+	_pick(s, "roof")
+	t.check(g.active == "roof" and g.steps == 0, "pick: active roof")
+	t.check(g.has_state(), "a picked goal is state")
+	var before: Array = g.canonical()
+	_pick(s, "nope")
+	t.check(g.canonical() == before, "a bad pick with an active goal changes nothing")
+	_pick(s, "roof")
+	t.check(g.canonical() == before, "picking the active card again changes nothing")
+	_op(s, "drop")
+	t.check(g.active == "" and g.steps == 0, "drop clears the goal")
+	t.check(not g.done.has("roof"), "a dropped goal is not done")
+	_op(s, "dismiss")
+	t.check(g.dismissed and g.has_state(), "dismiss hides the offer (state)")
+	t.check(not g.offer(s.colony, 0).is_empty(), "the offer itself is still computed while dismissed")
+	_op(s, "show")
+	t.check(not g.dismissed, "show brings it back")
+	_op(s, "dismiss")
+	_pick(s, "food")
+	t.check(g.active == "food" and not g.dismissed, "a pick clears dismissed")
+	_op(s, "drop")
+	t.check(not g.has_state(), "picked, dropped, shown: no state left")
+
+# ---- 3. completion ----
+
+func test_goals_completion_sticky_and_cadence(t) -> void:
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	t.check(g.offer(c, 0) == ["roof", "food", "lumber"], "sandbox start (tech cleared): tier 1 offer %s" % [g.offer(c, 0)])
+	_pick(s, "roof")
+	t.check(g.active == "roof", "picked roof")
+	var shelter := _build(s, "shelter")
+	var fire := _build(s, "campfire")
+	t.check(shelter > 0 and fire > 0, "shelter %d and campfire %d built" % [shelter, fire])
+	_through_check(s)
+	t.check(g.active == "roof" and g.steps == 3, "two steps met after the check: steps %d" % g.steps)
+	t.check(g.next_step(c) == 2, "next step: storage (%d)" % g.next_step(c))
+	# Remove the campfire: its step stays met.
+	s.enqueue(Commands.deconstruct(s.tick, fire))
+	s.step()
+	t.check(_count(c, "campfire") == 0, "the campfire is gone")
+	t.check(not Goals.step_met(c, Goals.card("roof").steps[1]), "campfire step not met now")
+	_through_check(s)
+	t.check(g.steps == 3 and g.is_met(c, 1), "the campfire step stays met (sticky): steps %d" % g.steps)
+	# The last step met just after a check: nothing happens until the next tick % 30 pass.
+	s.step()   # now past the check tick
+	var store := _build(s, "storage")
+	t.check(store > 0 and Goals.all_met(c, Goals.card("roof")) == false, "storage built; campfire gone so all_met is false (the sticky bit carries it)")
+	var early := 0
+	while s.tick % Goals.CHECK_TICKS != 0:
+		if g.active != "roof":
+			early += 1
+		s.step()
+	t.check(early == 0, "no completion between checks")
+	t.check(g.active == "roof" and g.done.is_empty(), "still active right before the check (tick %d)" % s.tick)
+	s.step()
+	t.check(g.active == "" and g.done == ["roof"] and g.steps == 0, "completed on the check: done %s active '%s'" % [g.done, g.active])
+	var o: Array = g.offer(c, 0)
+	t.check(not o.is_empty() and not o.has("roof"), "a fresh offer without roof: %s" % [o])
+	t.check(g.can_pick(c, "roof") == "already done", "roof can't be picked again")
+	# No check without an active goal: nothing changes over a few checks.
+	var before: Array = g.canonical()
+	_steps(s, 70)
+	t.check(g.canonical() == before, "no goal: state unchanged")
+
+func test_goals_no_completion_without_check(t) -> void:
+	# check() itself completes at once when all steps hold; the sim only calls it on the cadence.
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	_build(s, "shelter"); _build(s, "campfire"); _build(s, "storage")
+	t.check(Goals.all_met(c, Goals.card("roof")), "roof all met before picking")
+	t.check(not g.offer(c, 0).has("roof"), "an already met card is not offered")
+	_to_check(s)
+	s.step()                        # a check passes with no goal
+	_pick(s, "roof")                # picking it is still allowed (can_pick does not test all_met)
+	t.check(g.active == "roof", "picked while met")
+	var n := 0
+	while g.active == "roof" and n < 40:
+		s.step()
+		n += 1
+	t.check(g.done == ["roof"] and n <= 30, "completed within one cadence (%d steps)" % n)
+
+# ---- 4. saves ----
+
+func test_goals_save_round_trip_single(t) -> void:
+	var s = _sbx()
+	var g = s.players[0].goals
+	_pick(s, "roof")
+	_build(s, "shelter")
+	_through_check(s)
+	g.done = ["food", "lumber"]
+	g.dismissed = true
+	t.check(g.active == "roof" and g.steps == 1, "state to save: roof, step 0 met (steps %d)" % g.steps)
+	t.check(s.to_dict().has("goals"), "the save has a goals key")
+	var s2 = _reload(s)
+	t.check(s2 != null, "the save loads")
+	if s2 == null:
+		return
+	var g2 = s2.players[0].goals
+	t.check(g2.canonical() == g.canonical(), "goals round trip: %s vs %s" % [g2.canonical(), g.canonical()])
+	t.check(s2.state_hash() == s.state_hash(), "same state hash after load")
+	_steps(s, 45); _steps(s2, 45)
+	t.check(s2.state_hash() == s.state_hash(), "same state hash after stepping on")
+
+func test_goals_save_round_trip_two_players(t) -> void:
+	var s = _sim()
+	var p = s.add_player("Sam", "Free Folk", 1)
+	if p == null:
+		var h: Vector2i = s.players[0].colony.home
+		p = s.add_player("Sam", "Free Folk", 1, s.find_landing(posmod(h.x + 400, Defs.WORLD_W), h.y))
+	t.check(p != null and s.players.size() == 2, "a second player")
+	if p == null:
+		return
+	var cmd: Dictionary = Commands.goal_pick(s.tick, "food")
+	cmd["by"] = 1
+	s.enqueue(cmd)
+	_pick(s, "roof")
+	t.check(s.players[0].goals.active == "roof" and s.players[1].goals.active == "food",
+		"each player's own goal: '%s' / '%s'" % [s.players[0].goals.active, s.players[1].goals.active])
+	s.players[1].goals.done = ["lumber"]
+	var c1: Dictionary = Commands.goal_op(s.tick, "dismiss")
+	c1["by"] = 1
+	s.enqueue(c1)
+	s.step()
+	t.check(s.players[1].goals.dismissed and not s.players[0].goals.dismissed, "pid 1's dismiss is pid 1's only")
+	var s2 = _reload(s)
+	t.check(s2 != null and s2.players.size() == 2, "two players after load")
+	if s2 == null or s2.players.size() != 2:
+		return
+	t.check(s2.players[0].goals.canonical() == s.players[0].goals.canonical(), "pid 0's goals survive")
+	t.check(s2.players[1].goals.canonical() == s.players[1].goals.canonical(), "pid 1's goals survive: %s" % [s2.players[1].goals.canonical()])
+	t.check(s2.state_hash() == s.state_hash(), "same state hash after load")
+
+func test_goals_old_save_loads_as_no_goal(t) -> void:
+	var s = _sim()
+	_pick(s, "roof")
+	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
+	t.check(d.sim.has("goals"), "the save has goals")
+	d.sim.erase("goals")
+	var s2 = Sim.new()
+	var err := SaveSystem.from_json(JSON.stringify(d), s2)
+	t.check(err == "", "an old save loads: '%s'" % err)
+	t.check(s2.players[0].goals.active == "" and not s2.players[0].goals.has_state(), "no goals key: no goal")
+	t.check(s2.players[0].goals.offer(s2.colony, 0) == ["roof", "food", "lumber"], "and the landing offer")
+	# Bad values load as no goal too.
+	var g = Goals.new()
+	g.load_save({"active": "nope", "steps": 7, "done": ["roof", "bogus", "roof"], "dismissed": false})
+	t.check(g.active == "" and g.steps == 0 and g.done == ["roof"], "bad ids dropped: %s" % [g.canonical()])
+	g.load_save(null)
+	t.check(not g.has_state(), "null: no goal")
+	g.load_save("junk")
+	t.check(not g.has_state(), "junk: no goal")
+
+func test_goals_pick_then_drop_hashes_as_untouched(t) -> void:
+	var a = _sim()
+	var b = _sim()
+	_pick(a, "roof")
+	b.step()
+	t.check(a.state_hash() != b.state_hash(), "an active goal is in the hash")
+	_op(a, "drop")
+	b.step()
+	t.check(not a.players[0].goals.has_state(), "picked then dropped: no state")
+	t.check(a.state_hash() == b.state_hash(), "same hash as a game that never touched goals")
+	t.check(not a.to_dict().has("goals"), "no goals key in the save")
+	_steps(a, 40); _steps(b, 40)
+	t.check(a.state_hash() == b.state_hash(), "still the same after stepping on")
+
+# ---- 6. every card completable ----
+
+## Resources some building outputs (recipe / craft "out"); wheat is grown by farms (Colony.grows_wheat).
+static func _made_by(r: int) -> Array:
+	var out: Array = []
+	for table in [Defs.BUILDINGS, Defs.BUILDINGS_S3]:
+		for k in table:
+			var d: Dictionary = table[k]
+			for key in ["recipe", "craft"]:
+				if d.has(key) and typeof(d[key].get("out")) == TYPE_INT and int(d[key].out) == r:
+					out.append(k)
+	if r == Res.WHEAT and Defs.has_kind("farm"):
+		out.append("farm")
+	return out
+
+func test_goals_cards_static(t) -> void:
+	var ids := {}
+	var techs := {}
+	for n in Tech.NODES:
+		techs[String(n.id)] = true
+	for cd in Goals.CARDS:
+		var id := String(cd.id)
+		t.check(not ids.has(id), "duplicate card id %s" % id)
+		ids[id] = true
+		t.check(int(cd.tier) >= 1 and int(cd.tier) <= 3, "%s: tier %d" % [id, int(cd.tier)])
+		t.check(String(cd.get("name", "")) != "" and String(cd.get("desc", "")) != "", "%s: name and desc" % id)
+		t.check(not cd.steps.is_empty() and cd.steps.size() <= 30, "%s: %d steps" % [id, cd.steps.size()])
+		for st in cd.steps:
+			match String(st[0]):
+				"b":
+					t.check(st.size() == 3 and Defs.has_kind(String(st[1])) and int(st[2]) >= 1, "%s: building step %s" % [id, st])
+					if Defs.has_kind(String(st[1])):
+						t.check(bool(Defs.bdef(String(st[1])).get("buildable", true)), "%s: %s is buildable" % [id, st[1]])
+					else:
+						continue
+				"t":
+					t.check(st.size() == 2 and (String(st[1]) == "" or techs.has(String(st[1]))), "%s: tech step %s" % [id, st])
+				"p":
+					t.check(st.size() == 3 and int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT and int(st[2]) >= 1, "%s: production step %s" % [id, st])
+					if int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT:
+						t.check(not _made_by(int(st[1])).is_empty(), "%s: nothing makes %s" % [id, Defs.RES_IDS[int(st[1])]])
+				"beds":
+					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: beds step %s" % [id, st])
+				_:
+					t.check(false, "%s: unknown step kind %s" % [id, st])
+					continue
+			var tx := Goals.step_text(st)
+			t.check(tx != "?" and tx != "", "%s: step text for %s" % [id, st])
+	t.check(Goals.CARDS.size() == 12, "12 cards (%d)" % Goals.CARDS.size())
+	for tr in [1, 2, 3]:
+		var n := 0
+		for cd in Goals.CARDS:
+			if int(cd.tier) == tr:
+				n += 1
+		t.check(n >= Goals.OFFER_N, "tier %d has at least %d cards (%d)" % [tr, Goals.OFFER_N, n])
+
+## Bring every step of `id` true on the sandbox colony the way a player would (buildings placed for real; techs marked
+## researched; production counted in colony.produced; beds from extra shelters). Returns "" or what failed.
+static func _do_card(s, id: String) -> String:
+	var c = s.colony
+	for st in Goals.card(id).steps:
+		match String(st[0]):
+			"b":
+				var kind := String(st[1])
+				var guard := 0
+				while _count(c, kind) < int(st[2]) and guard < 6:
+					if _build(s, kind) == 0:
+						return "could not place %s" % kind
+					guard += 1
+			"t":
+				var tid := String(st[1])
+				c.tech.done[tid if tid != "" else "surveying"] = true
+			"p":
+				c.produced[int(st[1])] = maxi(int(c.produced[int(st[1])]), int(st[2]))
+			"beds":
+				var guard := 0
+				while c.housing_capacity() < int(st[1]) and guard < 10:
+					if _build(s, "shelter") == 0:
+						return "could not place a shelter"
+					guard += 1
+	return ""
+
+func test_goals_every_card_completable(t) -> void:
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	for cd in Goals.CARDS:
+		var id := String(cd.id)
+		if g.done.has(id):
+			continue
+		var why: String = g.can_pick(c, id)
+		t.check(why == "", "%s pickable in list order (tier %d): '%s'" % [id, Goals.tier(c), why])
+		if why != "":
+			continue
+		_pick(s, id)
+		t.check(g.active == id, "%s picked" % id)
+		var e := _do_card(s, id)
+		t.check(e == "", "%s: %s" % [id, e])
+		var n := 0
+		while g.active == id and n < Goals.CHECK_TICKS + 2:
+			s.step()
+			n += 1
+		t.check(g.done.has(id) and g.active == "", "%s completed by the check (%d steps; steps %d, next %d)" % [id, n, g.steps, g.next_step(c)])
+		if g.active == id:
+			_op(s, "drop")
+	t.check(g.done.size() == Goals.CARDS.size(), "every card done: %s" % [g.done])
+	t.check(g.offer(c, 0).is_empty(), "nothing left to offer")
