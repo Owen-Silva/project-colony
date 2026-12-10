@@ -357,11 +357,16 @@ func _clear() -> void:
 	await qa.esc_clear(8)
 	# Lane ui-follow item 12: qa._anything_open() does not count the colony overview or the citizens screens
 	# (People / Government), so one left by More > Overview survived _clear and the pause shot's Esc closed it
-	# instead of pausing ('Esc did not open the pause menu' at 2560). Esc them shut here (main.escape order).
+	# instead of pausing ('Esc did not open the pause menu' at 2560). Close them directly (main.escape order): a
+	# tapped Esc here opened the pause menu after the People shot (05_m5_tech then shot with [pause] up).
 	for i in 4:
 		if not _screen_left():
 			break
-		await qa.tap(KEY_ESCAPE)
+		var cu = main.get("cit_ui")
+		if main.overview.is_open():
+			main.overview.close()
+		elif cu != null:
+			cu.escape()
 		await qa.frames(2)
 	if main.hud_survival.help.visible:
 		if main.hud_survival.help_close != null and main.hud_survival.help_close.is_visible_in_tree():
