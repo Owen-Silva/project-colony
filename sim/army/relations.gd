@@ -510,7 +510,7 @@ func take_restarts() -> PackedInt32Array:
 ## on every peer. "Two colonies with PvP on" alone never hashes, so a multiplayer world where nobody fights
 ## hashes exactly as before relations existed, at any PvP setting. Pure queries never flip it.
 func hashed() -> bool:
-	return pvp_seen or not _restarts.is_empty()
+	return pvp_seen or not _restarts.is_empty() or not bdmg.is_empty()
 
 ## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
