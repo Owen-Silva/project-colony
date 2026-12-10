@@ -13,6 +13,10 @@ const INFL_ON_BP := 800              # INFLATION news above 8 %/yr, cleared unde
 const INFL_OFF_BP := 500
 const DEFL_ON_BP := -200             # DEFLATION news under -2 %/yr, cleared above 0
 const MIN_DAYS_NEWS := 6
+## Indicators kept day by day (last R days) for the Overview charts, change arrows and trend advice (lane
+## late-clarity). Recorded at each day close from `ind`; view data only: nothing in the sim reads it back.
+const DAY_KEYS := [DE.Ind.TREASURY, DE.Ind.GDP_Y, DE.Ind.U_BP, DE.Ind.INFL_BP, DE.Ind.RATE_BP, DE.Ind.WAGE_INDEX,
+	DE.Ind.POP, DE.Ind.GOV_DEBT]
 const CONF_EMA_BP := 2500
 
 ## Model 6.1 extras: now DE.Ind entries (values live in `ind`); these aliases keep the old stats names readable.
@@ -54,6 +58,8 @@ var news_seq := 0                    # news already scanned for firm events
 var fev_w := PackedInt64Array()      # decaying weekly firm events: flat (0 open, 1 bankrupt, 2 mothball) * CAUSE_COUNT
 var flags := 0                       # 1 recession, 2 inflation, 4 deflation
 var u_prev := 0
+var day_r := PackedInt64Array()      # DAY_KEYS values at each day close, flat slot * DAY_KEYS.size() (slot = _slot)
+var day_n := 0                       # days in day_r (0 after loading a save made before it existed)
 
 func reset() -> void:
 	ind = F.zeros(DE.IND_COUNT)
@@ -81,6 +87,8 @@ func reset() -> void:
 	fev_w = F.zeros(3 * DE.CAUSE_COUNT)
 	flags = 0
 	u_prev = 0
+	day_r = F.zeros(R * DAY_KEYS.size())
+	day_n = 0
 
 ## Charter: the starting basket is the needs table (cheapest meal good for meals), the wage index base the charter
 ## wages weighted by charter employment.
@@ -193,6 +201,26 @@ func _day(e) -> void:
 	ind[DE.Ind.DEBT_GDP_BP] = F.ratio_bp(led.loan(DE.ACC_GOV), ind[DE.Ind.GDP_Y]) if ind[DE.Ind.GDP_Y] > 0 else 0
 	_extras(e, k)
 	_headlines(e)
+	_record_day(e, s)
+
+## Day close: keep the charted indicators for the Overview (view data; the sim never reads day_r). Through
+## e.indicator: pop, treasury, debt, rate and unemployment are read live there and never stored in ind.
+func _record_day(e, s: int) -> void:
+	var w := DAY_KEYS.size()
+	for j in w:
+		day_r[s * w + j] = e.indicator(int(DAY_KEYS[j]))
+	day_n = mini(day_n + 1, R)
+
+## Daily history for the UI: {ind id string: [oldest .. newest]} over the last day_n day closes.
+func day_hist() -> Dictionary:
+	var out := {}
+	var w := DAY_KEYS.size()
+	for j in w:
+		var a: Array = []
+		for i in day_n:
+			a.append(day_r[_slot(day_n - 1 - i) * w + j])
+		out[DE.IND_IDS[int(DAY_KEYS[j])]] = a
+	return out
 
 ## Real growth: the last year vs the year before (or the two halves of what exists so far).
 func _growth(ring: PackedInt64Array) -> int:
@@ -474,7 +502,8 @@ func to_dict() -> Dictionary:
 		"hist_n": hist_n, "dn": dn, "gdp_r": F.unpack(gdp_r), "real_r": F.unpack(real_r), "cpi_r": F.unpack(cpi_r),
 		"comp_r": F.unpack(comp_r), "bk_r": F.unpack(bk_r), "loans_r": F.unpack(loans_r), "basket": F.unpack(basket),
 		"bp0": F.unpack(bp0), "cpi_base": cpi_base, "basket_acc": F.unpack(basket_acc), "wage0": F.unpack(wage0),
-		"wgt0": F.unpack(wgt0), "news_seq": news_seq, "fev_w": F.unpack(fev_w), "flags": flags, "u_prev": u_prev}
+		"wgt0": F.unpack(wgt0), "news_seq": news_seq, "fev_w": F.unpack(fev_w), "flags": flags, "u_prev": u_prev,
+		"day_r": F.unpack(day_r), "day_n": day_n}
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -509,9 +538,11 @@ func from_dict(d: Dictionary) -> void:
 	fev_w = F.pack(d.get("fev_w", []), 3 * DE.CAUSE_COUNT)
 	flags = int(d.get("flags", 0))
 	u_prev = int(d.get("u_prev", 0))
+	day_r = F.pack(d.get("day_r", []), R * DAY_KEYS.size())
+	day_n = clampi(int(d.get("day_n", 0)), 0, R)
 
 func snapshot_part() -> Dictionary:
 	var ext := {}
 	for i in range(X_FIRST, DE.IND_COUNT):
 		ext[DE.IND_IDS[i]] = ind[i]
-	return {"years": hist_n, "days": dn, "ext": ext}
+	return {"years": hist_n, "days": dn, "ext": ext, "hist": day_hist()}

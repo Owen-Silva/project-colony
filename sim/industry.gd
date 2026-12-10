@@ -31,7 +31,7 @@ static func placement_error(c, kind: String, x: int, y: int) -> String:
 		if dep == -1:
 			return "must be placed on an ore or coal deposit"
 		if dep == -2:
-			return "that deposit is used up"
+			return "that deposit is used up: pick another ore or coal deposit"
 	return ""
 
 ## The deposit a footprint at (x, y) would mine: the one with the most footprint tiles that still
@@ -154,7 +154,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
-						c._event("A deposit is used up: the mine has nothing left to dig.")
+						c._event("A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.")
 			"research":
 				for id in c.tech.add_points(n):
 					c._event("Research complete: %s." % c.tech.name_of(id))
