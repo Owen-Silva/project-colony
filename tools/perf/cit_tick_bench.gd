@@ -11,11 +11,14 @@ extends SceneTree
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
+const Colony = preload("res://sim/colony.gd")
+const CitHost = preload("res://sim/citizens/host_colony.gd")
 
 var WARM := 600
 var EARLY := 3000
 var MID := 9000
 var CIT := true
+var PROF := false
 
 static func calibrate() -> float:   # copy of tests/test_perf_gate.gd calibrate()
 	var t0 := Time.get_ticks_usec()
@@ -56,6 +59,8 @@ func _initialize() -> void:
 			EARLY = a.substr(8).to_int()
 		elif a.begins_with("--mid="):
 			MID = a.substr(6).to_int()
+		elif a == "--prof":
+			PROF = true
 		elif a.begins_with("--cit="):
 			CIT = a.substr(6) == "on"
 	Sim.citizens_new_worlds = CIT
@@ -65,10 +70,45 @@ func _initialize() -> void:
 	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
 	for i in WARM:
 		s.step()
-	_window(s, "early", EARLY)
-	_window(s, "mid", MID)
+	if PROF:
+		Sim.prof_on = true
+		Colony.prof_on = true
+		CitHost.prof_on = true
+		CitHost.prof_clock = Time.get_ticks_usec
+		_prof_window(s, "early", EARLY)
+		_prof_window(s, "mid", MID)
+	else:
+		_window(s, "early", EARLY)
+		_window(s, "mid", MID)
 	var col = s.colony
 	var nc = col.get("colonists")
 	print("CITBENCH census cit=%s colonists=%d buildings=%d hash=%d" % ["on" if col.cit != null else "off",
 		nc.size() if nc is Array else -1, col.buildings.size(), s.state_hash()])
 	quit()
+
+## --prof: the sim's own profiling hooks on (Sim, Colony, citizens host; all exist on main v0.1.9), summed per window and
+## printed as avg usec per tick per slot. Attribution only: the hooks cost time themselves, so compare prof to prof.
+## "CITPROF <window> sim=<7 slots> colony=<4 slots> cit=<first 5 slots> total_us=<x>"
+func _prof_window(s, name: String, n: int) -> void:
+	var ss := PackedInt64Array(); ss.resize(7)
+	var cs := PackedInt64Array(); cs.resize(4)
+	var hs := PackedInt64Array(); hs.resize(5)
+	var tot := 0
+	for i in n:
+		for k in CitHost.prof.size():
+			CitHost.prof[k] = 0
+		var t0 := Time.get_ticks_usec()
+		s.step()
+		tot += Time.get_ticks_usec() - t0
+		for k in 7:
+			ss[k] += Sim.prof[k]
+		for k in 4:
+			cs[k] += Colony.prof[k]
+		for k in 5:
+			hs[k] += CitHost.prof[k]
+	var f := func(a: PackedInt64Array) -> String:
+		var o: PackedStringArray = []
+		for x in a:
+			o.append("%.2f" % (float(x) / n))
+		return ",".join(o)
+	print("CITPROF %s sim=%s colony=%s cit=%s total_us=%.2f" % [name, f.call(ss), f.call(cs), f.call(hs), float(tot) / n])

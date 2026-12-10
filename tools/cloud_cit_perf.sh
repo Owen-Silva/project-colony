@@ -42,7 +42,7 @@ for r in $(seq 1 "$REPS"); do
 	for k in $(seq 0 $((np - 1))); do
 		p=${pts[$(( (k + r) % np ))]}
 		(cd "${DIR[$p]}" && $G --headless --path . -s tools/perf/cit_tick_bench.gd -- $ARGS 2>&1) \
-			| grep -E "^CITBENCH|SCRIPT ERROR|ERROR" | sed "s/^/$p r$r: /" | tee -a "$OUT/cit.log"
+			| grep -E "^CITBENCH|^CITPROF|SCRIPT ERROR|ERROR" | sed "s/^/$p r$r: /" | tee -a "$OUT/cit.log"
 	done
 done
 python3 - "$OUT/cit.log" "${pts[0]}" <<'PY'
@@ -71,4 +71,15 @@ for w in ("early", "mid"):
             w, p, med, statistics.median(ms), min(r), max(r), min(ms), max(ms), len(a), base, med / bm))
 for p in order:
     print("CITPERF census %-9s %s" % (p, " / ".join(sorted(census.get(p, ["none"])))))
+prof = {}
+for line in open(sys.argv[1]):
+    m = re.match(r"(\S+) r\d+: CITPROF (\w+) sim=(\S+) colony=(\S+) cit=(\S+) total_us=([0-9.]+)", line)
+    if m:
+        row = [float(x) for x in (m.group(3) + "," + m.group(4) + "," + m.group(5)).split(",")] + [float(m.group(6))]
+        prof.setdefault((m.group(1), m.group(2)), []).append(row)
+for (p, w), rows in sorted(prof.items(), key=lambda kv: (kv[0][1], order.index(kv[0][0]) if kv[0][0] in order else 99)):
+    med = [statistics.median(r[k] for r in rows) for k in range(len(rows[0]))]
+    print("CITPROF median %-5s %-9s sim=%s | colony=%s | cit=%s | total %.2f us n %d" % (w, p,
+        ",".join("%.1f" % x for x in med[0:7]), ",".join("%.1f" % x for x in med[7:11]),
+        ",".join("%.1f" % x for x in med[11:16]), med[16], len(rows)))
 PY
