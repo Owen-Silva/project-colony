@@ -15,6 +15,8 @@ const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Hauling = preload("res://sim/hauling.gd")
 const Goals = preload("res://sim/goals.gd")
 const Raids = preload("res://sim/army/raids.gd")   # v0.2.0: bandit raids (army wave 1)
+const Barracks = preload("res://sim/army/barracks.gd")   # army-ui: the Army screen's Recruit rules
+const TitleMenu = preload("res://ui/title_menu.gd")   # army-ui: the Host column's PvP note
 const Overview = preload("res://ui/overview.gd")
 const Hazards = preload("res://sim/hazards.gd")
 
@@ -235,7 +237,7 @@ static func _controls() -> String:
 	var hints := {
 		"economy": "locked (hint \"%s\") until the town is chartered; key G is the same as 6" % MenuRegistry.HINT_ECONOMY,
 		"trade": "locked (hint \"%s\") until you meet another civilization" % MenuRegistry.HINT_TRADE,
-		"army": "always locked (hint \"%s\"); there is no army screen yet" % MenuRegistry.HINT_ARMY,
+		"army": "the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)",
 		"build": "Build mode (also E for the full picker)", "command": "also V", "map": "also M", "people": "also Tab", "tech": "also R"}
 	for i in MenuRegistry.ORDER.size():
 		var id := String(MenuRegistry.ORDER[i])
@@ -302,7 +304,7 @@ static func _intro() -> String:
 	out.append("- Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.")
 	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).")
 	out.append("- Trade: the Trade menu opens on first contact with another civilization.")
-	out.append("- Army (stage 5): bandit raids are in the game (see Army), but the Army menu stays locked: there are no soldiers, walls or defences to build yet.")
+	out.append("- Army (stage 5): the Army menu is open from the start: build a Barracks, recruit soldiers, order their squads on the map, and build walls, gates, towers, turrets and traps against bandit raids (see Army).")
 	return lines(out)
 
 static func _difficulty() -> String:
@@ -614,8 +616,29 @@ static func _army() -> String:
 		Raids.CAMP_DIST_MIN, Raids.CAMP_DIST_MAX, Raids.CAMPS_PER_COLONY_MAX, Raids.FIRST_RAID_DAY[Defs.Difficulty.CHILL],
 		Raids.FIRST_RAID_DAY[Defs.Difficulty.HARD], Raids.PROTECTION_DAYS, Raids.OFFLINE_GRACE_TICKS / (60 * 30)])
 	out.append("- When a raid arrives, News says \"Bandits are raiding your colony (<n> of them).\" The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most %d%% of the stock per raid; on Hard there is no cap and they come to fight." % Raids.LOOT_CAP_PCT[Defs.Difficulty.CHILL])
-	out.append("- Not playable yet: bandits and their camps are not drawn on the map, and nothing in the game can fight them (the hero's attack only hits creatures). Soldiers, the barracks, walls, gates, towers, turrets and spike traps are in the game's rules but in no menu. The Army menu (slot 8) is locked with \"%s\", and nothing in normal play unlocks it; in a sandbox world it says \"%s\". The console cannot spawn soldiers. Combat the player can take part in is the hero against night stalkers and grazers." % [MenuRegistry.HINT_ARMY, MenuRegistry.HINT_BUILDING])
+	out.append("- The hero's attack only hits creatures; soldiers are what fight bandits (and other players, see Multiplayer).")
+	out.append("- The Army screen (slot 8, key 8) has six tabs: Recruit, Squads, Supply, Raids, Relations and Defences.")
+	var bar_cost: Array = []
+	var bc: Array = Defs.bdef(Barracks.KIND).get("cost", [])
+	for r in mini(bc.size(), Defs.RES_COUNT):
+		if int(bc[r]) > 0:
+			bar_cost.append("%d %s" % [int(bc[r]), res_name(r)])
+	var classes: Array = []
+	for row in Barracks.CLASSES:
+		classes.append(String(row.id).capitalize())
+	out.append("- Recruit: soldiers train at a Barracks (3x3, costs %s; \"Place Barracks\" on this tab). Pick a finished barracks, a class (%s) and how many (1 to %d per order), then \"Recruit\". Recruits are adults from your colony, free ones first; the colony always keeps at least %d workers, so an order that would leave fewer is refused. Training takes %d game days, and recruits fight at half strength until trained. Recruits form squads by class, up to %d soldiers per squad." % [
+		", ".join(bar_cost), ", ".join(classes), Barracks.RECRUIT_MAX_PER_CMD, Barracks.WORK_FLOOR_MIN, Barracks.TRAIN_DAYS, Barracks.SQUAD_SIZE])
+	out.append("- Squads: every squad you own, with its formation (Line, Column, Tight, Loose), its stance (Hold fire, Defensive, Aggressive), Select, and Discharge (press again to confirm; the soldiers go back to being colonists). Supply shows each squad's food (days left, \"OUT OF SUPPLY\" in red) and ammunition and each gun turret's ammo, Raids shows raids on your colony and the bandit camps, Relations shows the other players.")
+	out.append("- Defences: palisade, stone wall, gate, stone gate, watchtower, gun turret (needs %s) and spike trap (needs %s), each with its cost; \"Place\" picks one. Palisades, stone walls and spike traps are laid in a line: press on the first tile and drag to the last. Gates, towers and turrets go one per click; the barracks goes once and the tool closes. Every tile shows green (can go) or red (cannot), with the reason under the cursor (for example \"too far from your colony\"). Right-click or Esc stops placing." % [
+		_tech_name(String(Defs.bdef("gun_turret").get("tech", ""))), _tech_name(String(Defs.bdef("spike_trap").get("tech", "")))])
+	out.append("- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection.")
 	return lines(out)
+
+static func _tech_name(id: String) -> String:
+	for row in Tech.NODES:
+		if String(row.id) == id:
+			return String(row.name)
+	return id
 
 static func _sandbox_saves() -> String:
 	var out: Array = ["## Worlds, saving and sandbox", ""]
@@ -666,5 +689,5 @@ static func _multiplayer() -> String:
 	out.append("- Kick and ban (host's Players panel): Kick removes an online player now; they see \"You were kicked.\", their colony stays and they can rejoin. Ban asks first (\"Ban for good?\": \"Press again to ban <name> for good. Their colony stays.\"); the banned player sees \"You were banned from this world.\", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and \"New invite code\": a new code stops the old one for new players; everyone with a colony there can still rejoin.")
 	out.append("- Moving a colony to a new PC: the host presses \"Move to new PC\" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony (\"The host moved your colony to another PC.\"). A bad code says \"Wrong claim code. Check it, or ask the host for a new one (each code works once).\" or \"That claim code has expired. Ask the host for a new one.\" The host's own colony can't be moved this way. \"Link another PC\" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.")
 	out.append("- There is no player-to-player chat. The T console only runs commands (anything else is \"Unknown command\").")
-	out.append("- PvP (fighting other players) is not playable in this version: there are no soldiers, so players cannot attack each other's colonies, heroes or colonists.")
+	out.append("- PvP (fighting other players): the Host a World column has a \"PvP\" row with On and Off (On by default). The choice is saved with the world, and \"Run as server\" uses it too. With PvP on, soldiers can fight other players' soldiers and attack their colonies; %s Peaceful worlds always have PvP off." % TitleMenu.PVP_NOTE)
 	return lines(out)

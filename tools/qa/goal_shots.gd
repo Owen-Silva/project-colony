@@ -10,14 +10,20 @@ extends SceneTree
 ##   wait_banner_pressed  the same press with STORAGE FULL up too: the full strip still has no room, so the compact
 ##                strip (descriptions folded) shows (lane goal-cards-4)
 ##   wait_panel   the same press with the compact strip turned off (shots only): the centred "Choose a goal" panel
+## Build mode (lane army-ui-pvp), at 1280x720, 1366x768, 1920x1080 and 2560x1440, with the Build picker docked on the
+## left (its citizens key "Family: families build these for themselves" under the title):
+##   build_reopen the small "Goals" button   build_check the checklist   build_strip the strip of 3 cards
 ## Each shot also saves a nearest-neighbour crop of the left column ("goal_<name>_<height>_crop.png", 2x at 720).
 ## Goal state is set directly on sim.players[me].goals (a shot-only edit) and the UI is refreshed by hand.
-## Every shot logs "GOAL SHOT <name> <w>x<h>" (8 a size = 16) plus "GOAL RECT" / "GOAL OVERLAP" / "GOAL CLEAR" lines:
-## the column's rect against the Controls card, the banner, the toast, the res bar, the bottom cluster and the menu bar.
+## Every shot logs "GOAL SHOT <name> <w>x<h>" (8 a size = 16, plus 3 Build shots a size at 4 sizes = 12: 28) plus
+## "GOAL RECT" / "GOAL OVERLAP" / "GOAL CLEAR" lines: the column's rect against the Controls card, the banner, the toast,
+## the res bar, the bottom cluster, the menu bar and every open side panel (Build mode's picker "buildpanel", the
+## colony HUD's right-docked "side<i>": the building panel, the minimap).
 ## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/goal_shots.gd -- --no-title --out=DIR
 ## Cloud: tools/qa/cloud_goal_shots.sh
 
 const SIZES := [Vector2i(1280, 720), Vector2i(2560, 1440)]
+const BUILD_SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 
 var main
 var out := "shots"
@@ -41,6 +47,12 @@ func _initialize() -> void:
 		_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])
 		_q.append([1.0, func(): print("GOAL window %s (asked %s) ui_scale %s" % [root.get_window().size, sz, load("res://ui/game_theme.gd").ui_scale])])
 		_steps(tag)
+	for i in BUILD_SIZES.size():
+		var sz: Vector2i = BUILD_SIZES[i]
+		var tag := str(sz.y)
+		_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])
+		_q.append([1.0, func(): print("GOAL window %s (asked %s) ui_scale %s" % [root.get_window().size, sz, load("res://ui/game_theme.gd").ui_scale])])
+		_build_steps(tag)
 	_q.append([0.3, func(): print("GOAL SHOTS total %d" % _shots); print("GOAL DONE")])
 
 func _process(d: float) -> bool:
@@ -119,6 +131,25 @@ func _steps(tag: String) -> void:
 	_q.append([0.5, func(): _fill(true); _goal_state("check"); _shot("busy_check_%s" % tag)])
 	_q.append([0.1, func(): _sh().close_help(); _fill(false); _goal_state("reopen")])
 	_q.append([0.6, func(): _goal_state("reopen"); _shot("reopen_%s" % tag)])
+
+## Build mode on (key 1: the picker docked on the left), then the "Goals" button, the checklist and the strip over it.
+func _build_steps(tag: String) -> void:
+	_q.append([0.1, func(): _sh().close_help(); _fill(false); _build_on(true); _goal_state("reopen")])
+	_q.append([0.8, func(): _goal_state("reopen"); _shot("build_reopen_%s" % tag)])
+	_q.append([0.1, func(): _goal_state("check")])
+	_q.append([0.6, func(): _goal_state("check"); _shot("build_check_%s" % tag)])
+	_q.append([0.1, func(): _goal_state("strip")])
+	_q.append([0.6, func(): _goal_state("strip"); _shot("build_strip_%s" % tag)])
+	_q.append([0.1, func(): _build_on(false)])
+
+func _build_on(on: bool) -> void:
+	var bm = main.build_mode
+	if on and not bm.active:
+		bm.enter()
+	elif not on and bm.active:
+		bm.leave(true)
+	print("GOAL BUILD %s active=%s dock=%s" % ["on" if on else "off", bm.active,
+		bm.dock.get_global_rect() if bm.dock != null and bm.dock.is_visible_in_tree() else Rect2()])
 
 ## The held-back strip's "Goals" wait button, pressed (lane goal-cards-3): the Controls card goes away and the strip
 ## shows. Logs "GOAL WAIT PRESS <tag> <case> ok|FAIL|INFO before=<shown> after=<shown> help=<rect>".
@@ -214,6 +245,12 @@ func _check(name: String) -> void:
 		"clock": hs.card_rect(), "controls": hs.help_rect(), "banner": hs.banner_rect(),
 		"resbar": hc.top_rect(), "bottom": hc.bottom_rect(), "menubar": hc.menu_bar_rect(),
 	}
+	var bm = main.build_mode
+	if bm != null and bm.active and bm.dock != null and bm.dock.is_visible_in_tree():
+		others["buildpanel"] = bm.dock.get_global_rect()
+	var sr: Array = hc.side_rects()
+	for i in sr.size():
+		others["side%d" % i] = sr[i]
 	var tb = main.hud.toast_box
 	others["toast"] = tb.get_global_rect() if tb != null and tb.is_visible_in_tree() else Rect2()
 	var bad := PackedStringArray()

@@ -49,7 +49,7 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Left click (hold): gather, attack
 " 	+ "(on your building: take it down)
 " 	+ "Right click: place / open
-" 	+ "1-9 open menus:
+" 	+ "1-9 menus (map: squads):
 " 	+ "1 Build  2 Command mode  3 Map
 " 	+ "4 People  5 Tech  6 Economy
 " 	+ "7 Trade  8 Army  9 More
@@ -60,6 +60,8 @@ const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "F / wheel: off-hand building
 " 	+ "Ctrl+wheel/F5 zoom  B waypoint
 " 	+ "Map: C home  H you  P power
+" 	+ "Squads: click, right click order
+" 	+ "Shift queue, right-drag a line
 " 	+ "T or / console  Esc menu
 " 	+ "Z sleep  P pause  - / = speed
 " 	+ "F1 hide HUD  F2 screenshot

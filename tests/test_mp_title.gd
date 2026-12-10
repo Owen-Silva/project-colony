@@ -202,17 +202,18 @@ func scene_test_mp_title_pages_render_without_session(t) -> void:
 	for want in ["Join a Friend", "Host Selected World", "New World to Host", "Back"]:
 		t.check(texts.has(want), "the multiplayer page has '%s'" % want)
 	t.check(not _button_texts(m._pages["worlds"]).has("Host Selected World"), "Host / Join left the worlds page")
-	# PvP is not built yet (army update, v0.2.0): the row and note exist in code but show only when SHOW_PVP is on.
+	# PvP (v0.2.0, the army update): the On / Off row and the 2-day note show on the Host column.
 	var row: Control = page.find_child("PvpRow", true, false)
 	var note: Label = page.find_child("PvpNote", true, false)
+	t.check(TitleMenu.SHOW_PVP, "v0.2.0: SHOW_PVP is on")
 	t.check(row != null and note != null and note.text == "New colonies are protected for their first 2 days.",
-		"the PvP row and note are still built")
-	t.check(row != null and note != null and row.visible == TitleMenu.SHOW_PVP and note.visible == TitleMenu.SHOW_PVP,
-		"the PvP row and note show only when SHOW_PVP is on")
-	t.check(not TitleMenu.SHOW_PVP or (texts.has("On") and texts.has("Off")), "PvP On / Off buttons when shown")
-	if not TitleMenu.SHOW_PVP:
-		t.check(row != null and note != null and not row.is_visible_in_tree() and not note.is_visible_in_tree(),
-			"v0.1.10: no PvP row or note on the page")
+		"the PvP row and note are built")
+	t.check(row != null and note != null and row.is_visible_in_tree() and note.is_visible_in_tree(),
+		"v0.2.0: the PvP row and note show on the page")
+	t.check(row != null and note != null and row.get_parent() == m._host_btn.get_parent()
+		and note.get_parent() == m._host_btn.get_parent(), "the PvP row and note are on the Host column")
+	t.check(texts.has("On") and texts.has("Off"), "PvP On / Off buttons")
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed, "no world selected: PvP On")
 	t.check(m._recent_empty.visible and m._host_empty.visible and m._host_btn.disabled,
 		"no recent worlds / no worlds: empty lines, Host disabled")
 	m.preview_recent([{"code": "abcd2345", "world": "Veyra", "host": "Ann", "t": 5},
@@ -387,14 +388,12 @@ func scene_test_mp_title_host_flow(t) -> void:
 	m.show_page("multiplayer")
 	t.check(m._host_rows.has(id) and m._host_sel == id and not m._host_btn.disabled, "my world is in the Host list")
 	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed, "PvP On by default")
-	m.set_host_pvp(false)                    # direct: the buttons are hidden while SHOW_PVP is off
-	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed, "PvP Off")
-	m.set_host_pvp(true)
-	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed, "PvP On again")
-	m._pvp_buttons[1].pressed.emit()         # the (hidden) buttons still drive host_pvp for when the flag flips
-	t.check(not m.host_pvp, "PvP Off from the button")
+	m._pvp_buttons[1].pressed.emit()         # the row drives host_pvp (main reads it when it hosts)
+	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed,
+		"PvP Off from the button")
 	m._pvp_buttons[0].pressed.emit()
-	t.check(m.host_pvp, "PvP On from the button")
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed,
+		"PvP On from the button")
 	t.check(m.host_selected() and m.current_page() == "names" and c.rec.hosts.is_empty(),
 		"a world never hosted asks for names first")
 	t.check(m._names_note.text == TitleMenu.HOST_NAMES_NOTE, "the host's names note")
@@ -420,4 +419,80 @@ func scene_test_mp_title_host_flow(t) -> void:
 		"a new world to host goes to the names page, not into single player")
 	m.back()
 	t.check(m.current_page() == "multiplayer" and m._host_rows.has(nid), "names Back (host) = Multiplayer, new world listed")
+	_done(c)
+
+static func _write_mp(m, id: String, d: Dictionary) -> void:
+	var f := FileAccess.open(m.store.world_dir(id) + "mp.json", FileAccess.WRITE)
+	f.store_string(JSON.stringify(d))
+
+## The world's saved "settings.pvp" straight from its mp.json: "on" / "off", or "default" (no file, or no setting:
+## net/world_mp.gd saves "settings" only once a setting left its default, so a world back at On drops the key).
+static func _file_pvp(m, id: String) -> String:
+	var p: String = m.store.world_dir(id) + "mp.json"
+	if not FileAccess.file_exists(p):
+		return "default"
+	var d = JSON.parse_string(FileAccess.get_file_as_string(p))
+	if typeof(d) != TYPE_DICTIONARY or typeof(d.get("settings")) != TYPE_DICTIONARY or not d.settings.has("pvp"):
+		return "default"
+	return "on" if bool(d.settings.pvp) else "off"
+
+## v0.2.0: the PvP row starts at the selected world's saved setting (never hosted = On) and the choice is saved with
+## the world: Run as server writes it into mp.json before the server starts (the server's session reads it);
+## Host Selected World hands host_pvp to main, which saves it (net.set_pvp after start_host; not driven here).
+func scene_test_mp_title_pvp_saved_with_world(t) -> void:
+	var c := _menu(t, 1)
+	var m = c.m
+	var a := String(m.store.create_world("Alpha", 7, 1, "Veyra").id)
+	var b := String(m.store.create_world("Beta", 8, 1, "Veyra").id)
+	var n := String(m.store.create_world("Gamma", 9, 1, "Veyra").id)
+	_write_mp(m, a, {"code": "", "players": {}})
+	_write_mp(m, b, {"code": "", "players": {}, "settings": {"pvp": false}})
+	m.show_page("multiplayer")
+	m.select_host(n)
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and m.saved_pvp(n), "a world never hosted: PvP On")
+	m.select_host(a)
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and m.saved_pvp(a), "hosted, no saved setting: PvP On")
+	m.select_host(b)
+	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed,
+		"the selected world's saved Off seeds the row")
+	m._pvp_buttons[0].pressed.emit()
+	m.show_page("multiplayer")               # a refresh of the page keeps a pick on the same world
+	t.check(m._host_sel == b and m.host_pvp, "a pick on the row survives a page refresh")
+	m.select_host(a)
+	m.select_host(b)
+	t.check(not m.host_pvp and _file_pvp(m, b) == "off", "picking without hosting saves nothing (row back to Off)")
+	# Run as server: the row's choice is in the world's mp.json before main starts the server process
+	var servers: Array = []
+	m.server_world.connect(func(id: String): servers.append(id))
+	m.select_host(a)
+	m._pvp_buttons[1].pressed.emit()
+	t.check(m.server_selected() and servers == [a] and c.rec.hosts.is_empty(), "Run as server (hosted before)")
+	t.check(_file_pvp(m, a) == "off" and not m.saved_pvp(a), "Run as server saves PvP Off with the world")
+	m.select_host(b)
+	m.select_host(a)
+	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed, "next time the row starts at the saved Off")
+	m._pvp_buttons[0].pressed.emit()
+	t.check(m.server_selected() and servers == [a, a] and _file_pvp(m, a) == "default" and m.saved_pvp(a),
+		"Run as server saves PvP On again")
+	t.check(m.server_selected() and _file_pvp(m, a) == "default", "the same choice writes nothing new")
+	m.select_host(b)
+	t.check(m.server_selected() and servers.size() == 4 and _file_pvp(m, b) == "off",
+		"Run as server with the saved Off keeps it")
+	# Host Selected World: main saves it (net.set_pvp after net.start_host); the title hands host_pvp over unchanged
+	m.select_host(a)
+	m._pvp_buttons[1].pressed.emit()
+	t.check(m.host_selected() and c.rec.hosts == [a] and not m.host_pvp and _file_pvp(m, a) == "default",
+		"Host Selected World hands PvP Off to main (main writes mp.json, not the title)")
+	# New World to Host: a new world is On unless the player picked Off
+	m.show_page("multiplayer")
+	m.select_host(b)
+	m.select_host(b)
+	t.check(not m.host_pvp, "back on the world saved Off")
+	m.new_world_to_host()
+	t.check(m.host_pvp and m.current_page() == "create", "New World to Host starts with PvP On")
+	m.back()
+	m._pvp_buttons[1].pressed.emit()
+	m.new_world_to_host()
+	t.check(not m.host_pvp, "New World to Host keeps a picked Off")
+	m.back()
 	_done(c)

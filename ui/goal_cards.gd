@@ -14,7 +14,10 @@ extends CanvasLayer
 ## - Ignoring goals is fine: nothing here ever blocks play.
 ## Placement: the left column under the clock card, under the Controls card while that is up, under the STORAGE
 ## FULL banner when it reaches the column, and above the bottom cluster and the menu bar; when it does not fit it
-## waits (hidden) until it does. Layer 7: over the clock HUD (6), under the toasts and menus (10), so a toast is
+## waits (hidden) until it does. Open side panels are never covered (lane army-ui-pvp): with Build mode's picker
+## docked on the left the column moves right of it (the checklist stays readable while building), and a right-docked
+## panel (the building panel, the minimap) that reaches the column takes its room away like the menu bar does.
+## Layer 7: over the clock HUD (6), under the toasts and menus (10), so a toast is
 ## never covered. Hidden under every modal (main._modal()), the title screen and after a lost game.
 ## Attached by game/alerts.gd (the done-alerts view, which also raises the "Goal complete" toast and chime).
 
@@ -383,15 +386,19 @@ func _place() -> void:
 	if shown == "panel":
 		_place_panel(view, sz)
 		return
-	var x := 6.0 * k
-	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, false)
+	var sides := side_rects()
+	var x := _clear_x(6.0 * k, sz.x, view, sides)
+	# Moved right of a left side panel, the column can reach the centred toasts (a checklist at 1920x1080 with Build
+	# open met "Shelter finished"), so it then starts under a toast it meets, like the centred panel does.
+	var toast := x > 6.0 * k + 0.5
+	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, toast, sides)
 	var top := room.x
 	var bottom := room.y
 	if shown == "strip" and form == "":
 		_full_size = sz
 	elif shown == "strip" and form == "compact" and _full_size != Vector2.ZERO:
 		# The compact strip goes back to the full one once that fits again (a few rect tests; rebuilt next refresh).
-		var fr := _room(Rect2(x, 0.0, _full_size.x, view.y), view, false)
+		var fr := _room(Rect2(x, 0.0, _full_size.x, view.y), view, toast, sides)
 		if fr.x + _full_size.y <= fr.y:
 			form = ""
 			_sig = ""
@@ -399,6 +406,10 @@ func _place() -> void:
 		# No room now (the Controls card is up on a small screen): a waiting strip shows the small "Goals" button
 		# in its place; anything else waits hidden.
 		var bs := wait_btn.get_combined_minimum_size()
+		if bs.x > sz.x:   # (the button is narrower than the strip as a rule; re-check its own room when not)
+			var br := _room(Rect2(x, 0.0, bs.x, view.y), view, toast, sides)
+			top = br.x
+			bottom = br.y
 		if shown == "strip" and top + bs.y <= bottom:
 			_show("wait")
 			wait_btn.size = bs
@@ -412,8 +423,9 @@ func _place() -> void:
 
 ## Vector2(top, bottom) of the free room for a column over `span`'s x range: under the clock card, the Controls card,
 ## the banner and the res bar where they meet it, above the bottom cluster and the menu bar (and, for the panel,
-## under a toast too).
-func _room(span: Rect2, view: Vector2, toast: bool) -> Vector2:
+## under a toast too). An open side panel that still meets the span (a right-docked one on a narrow window) takes the
+## room on its side of the middle: one in the lower half ends the room above it, one in the upper half starts it below.
+func _room(span: Rect2, view: Vector2, toast: bool, sides: Array = []) -> Vector2:
 	var k := GameTheme.ui_scale
 	var top := 4.0 * k
 	var bottom := view.y - 4.0 * k
@@ -433,14 +445,67 @@ func _room(span: Rect2, view: Vector2, toast: bool) -> Vector2:
 		var t: Rect2 = main.hud.toast_box.get_global_rect()
 		if t.has_area() and _cols_meet(t, span):
 			top = maxf(top, t.end.y + GAP * k)
+	for r: Rect2 in sides:
+		if r.has_area() and _cols_meet(r, span) and r.end.y > top and r.position.y < bottom:
+			if r.get_center().y > (top + bottom) * 0.5:
+				bottom = minf(bottom, r.position.y - GAP * k)
+			else:
+				top = maxf(top, r.end.y + GAP * k)
 	return Vector2(top, bottom)
+
+## The open side panels the goal UI never covers, as screen rects: Build mode's docked picker (left edge, while the
+## mode is on) and the colony HUD's right-docked panels (ui/colony_hud.gd side_rects: the open building panel, the
+## minimap). Shots and tests read it too.
+func side_rects() -> Array:
+	var out: Array = []
+	var bm = main.get("build_mode") if main != null else null
+	if bm != null and bm.get("active") == true:
+		var d = bm.get("dock")
+		if d is Control and d.is_visible_in_tree():
+			out.append(d.get_global_rect())
+	var hc = main.get("hud_colony") if main != null else null
+	if hc != null and hc.has_method("side_rects"):
+		out.append_array(hc.side_rects())
+	return out
+
+## The column's left edge: x0, moved right past every open LEFT side panel (its middle in the screen's left half)
+## that its x range meets. Right-docked panels are left to _room.
+static func _clear_x(x0: float, w: float, view: Vector2, sides: Array) -> float:
+	var x := x0
+	for _pass in sides.size():
+		var moved := false
+		for r: Rect2 in sides:
+			if r.has_area() and r.get_center().x < view.x * 0.5 and r.position.x < x + w and r.end.x > x:
+				x = r.end.x + GAP * GameTheme.ui_scale
+				moved = true
+		if not moved:
+			break
+	return x
+
+## The free x range between the open left and right side panels (the whole width when none is open).
+static func _free_span(view: Vector2, sides: Array) -> Vector2:
+	var a := 0.0
+	var b := view.x
+	for r: Rect2 in sides:
+		if not r.has_area():
+			continue
+		if r.get_center().x < view.x * 0.5:
+			a = maxf(a, r.end.x + GAP * GameTheme.ui_scale)
+		else:
+			b = minf(b, r.position.x - GAP * GameTheme.ui_scale)
+	return Vector2(a, b)
 
 ## The "Choose a goal" panel: centred across the screen, under the banner (never over its text), the clock card, the
 ## res bar and a toast; centred in the room above the bottom cluster when it fits there, else straight under the
-## top things (it sits above the HUD layers, so it may reach over the bottom cluster on a tiny window).
+## top things (it sits above the HUD layers, so it may reach over the bottom cluster on a tiny window). With side panels
+## open it is centred in the free width between them when it fits there.
 func _place_panel(view: Vector2, sz: Vector2) -> void:
+	var sides := side_rects()
 	var x := maxf(0.0, floorf((view.x - sz.x) * 0.5))
-	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, true)
+	var free := _free_span(view, sides)
+	if free.y - free.x >= sz.x:   # centred between the open side panels (Build mode's picker) when it fits there
+		x = floorf(free.x + (free.y - free.x - sz.x) * 0.5)
+	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, true, sides)
 	var y := room.x
 	if room.x + sz.y <= room.y:
 		y = floorf(room.x + (room.y - room.x - sz.y) * 0.5)
