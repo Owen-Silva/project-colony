@@ -337,9 +337,13 @@ func _impact(i: int) -> void:
 	var cx := px >> SP_FSHIFT
 	var cy := py >> SP_FSHIFT
 	var rr := (r + (1 << SP_FSHIFT) - 1) >> SP_FSHIFT
-	var hm: int = HOSM[fa]
-	for g in AD.FACTION_MAX:
-		if (hm & (1 << g)) == 0:
+	var hm: int = spatial.fpres & HOSM[fa]     # only hostile factions with linked rows (their fine chains exist)
+	var g := -1
+	while hm != 0:
+		g += 1
+		var on := (hm & 1) != 0
+		hm >>= 1
+		if not on:
 			continue
 		var fb := g << SP_FBITS
 		for oy in range(-rr, rr + 1):
