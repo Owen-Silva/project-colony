@@ -283,7 +283,8 @@ func test_letters_travel_corridor_real_route(t) -> void:
 	var s = _duo(t, 517, false)
 	if s == null:
 		return
-	# A grass corridor 280 steps long with water all round, the homes 282 tiles apart (the route ends within 2).
+	# A grass corridor 280 steps long with water all round, the recipient's home on its last tile (route2 plans to the
+	# home tile itself, which it forces open; a home 2 tiles past the corridor end would be an island of one tile).
 	var h: Vector2i = s.players[0].colony.home
 	var x0 := posmod(h.x + 1500, Defs.WORLD_W)
 	var y0 := clampi(h.y, 20, Defs.WORLD_H - 20)
@@ -297,7 +298,7 @@ func test_letters_travel_corridor_real_route(t) -> void:
 		w.set_tile(tx, y0, Defs.Terrain.GRASS if on else Defs.Terrain.WATER)
 		w.blocked.erase(Defs.tkey(tx, y0))
 	s.players[0].colony.home = Vector2i(x0, y0)
-	s.players[1].colony.home = Vector2i(posmod(x0 + TILES + 2, Defs.WORLD_W), y0)
+	s.players[1].colony.home = Vector2i(posmod(x0 + TILES, Defs.WORLD_W), y0)
 	var planned: PackedInt32Array = CourierRoute.plan(w, s.players[0].colony.home, s.players[1].colony.home)
 	_send(s, 0, 1, "down the corridor", "", 0, CourierRoute.encode(planned))
 	t.check(s.letters != null and s.letters.couriers.size() == 1, "the real route found the corridor (%s)" %

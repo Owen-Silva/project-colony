@@ -6,7 +6,8 @@ extends Node
 ## Per frame (MP only): one field read and an int compare (sim.letters.version, or nothing while sim.letters is
 ## null). Only when the version moves: recount my unread letters, update the badge, rebuild an open mailbox, and
 ## when a NEW unread letter is there (not ones already there when the world loaded) toast "A letter from Sam
-## arrived (L to read)" with Sam in their colour and play a soft code-made chime.
+## arrived (L to read)" with Sam in their colour and play the recorded "trade" chime
+## (game/audio/chimes.gd: no code-made sound anywhere, Owen 12-09).
 
 const Letters = preload("res://sim/letters.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
@@ -14,6 +15,7 @@ const WriteDialog = preload("res://ui/letters/write_dialog.gd")
 const Mailbox = preload("res://ui/letters/mailbox.gd")
 const SysLines = preload("res://ui/letters/sys_lines.gd")
 const LettersButton = preload("res://ui/letters/letters_button.gd")
+const Chimes = preload("res://game/audio/chimes.gd")
 
 const GROUP := &"letters_ui"
 const TOAST_MS := 6000       # an arrival toast stays longer than the default 2.5 s
@@ -216,40 +218,19 @@ func _play_chime() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if _chime == null:
+		var st: AudioStream = Chimes.stream("trade")
+		if st == null:
+			return
 		_chime = AudioStreamPlayer.new()
 		_chime.name = "Chime"
-		_chime.stream = chime_stream()
-		_chime.volume_db = -10.0
+		_chime.stream = st
+		_chime.volume_db = Chimes.db_of("trade")
 		for b in [&"ui", &"UI"]:
 			if AudioServer.get_bus_index(b) >= 0:
 				_chime.bus = b
 				break
 		add_child(_chime)
 	_chime.play()
-
-## A soft two-note bell (E6 then B6, sine partials with a quick attack and a long decay), made once in code.
-static func chime_stream() -> AudioStreamWAV:
-	var rate := 22050
-	var n := int(rate * 0.9)
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	var notes := [[1318.5, 0.0], [1975.5, 0.12]]
-	for i in n:
-		var t := float(i) / rate
-		var v := 0.0
-		for nt in notes:
-			var dt: float = t - float(nt[1])
-			if dt < 0.0:
-				continue
-			var env := minf(1.0, dt / 0.006) * exp(-dt * 5.5)
-			v += env * (sin(TAU * float(nt[0]) * dt) + 0.25 * sin(TAU * float(nt[0]) * 2.0 * dt))
-		data.encode_s16(i * 2, int(clampf(v * 0.32, -1.0, 1.0) * 32767.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
-	w.stereo = false
-	w.data = data
-	return w
 
 func _sim():
 	return host.get("sim") if host != null else null
