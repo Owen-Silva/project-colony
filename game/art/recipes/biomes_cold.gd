@@ -2742,7 +2742,7 @@ static func _hl_moor(seed: int) -> Image:
 	var im := Terrain._base(seed, [m0[1], hh[1], hh[1], hh[2]], [0.16, 0.42, 0.8], 8.0)
 	var drift := func(x: int, y: int) -> float:
 		return Px.noise(x, y, seed + 5, 16.0, 64) * 0.75 + Px.rand01(x, y, seed + 6) * 0.35
-	for p: Vector2i in _hl_marks(seed + 3, 5.0):
+	for p: Vector2i in _hl_marks(seed + 3, 5.0, 2.0):
 		var h := Px.hash3(p.x, p.y, seed + 4)
 		var rx := 1.2 + float(h % 100) / 100.0 * 1.0
 		var ry := 1.0 + float((h >> 7) % 100) / 100.0 * 0.6
@@ -2768,14 +2768,14 @@ static func _hl_moor(seed: int) -> Image:
 					c = bl[2]
 				Terrain._wput(im, p.x + dx, p.y + dy, c)
 	# loose bloom between the tufts: single pink pixels, some with a dark pixel under them, in the drifts only
-	for p: Vector2i in _hl_marks(seed + 8, 3.0):
+	for p: Vector2i in _hl_marks(seed + 8, 3.0, 1.0):
 		if float(drift.call(p.x, p.y)) < 0.56:
 			continue
 		var r := Px.rand01(p.x, p.y, seed + 9)
 		Terrain._wput(im, p.x, p.y, bl[3] if r < 0.45 else bl[2])
 		if r > 0.6:
 			Terrain._wput(im, p.x, p.y + 1, bl[1])
-	for p: Vector2i in _hl_marks(seed + 10, 12.0):
+	for p: Vector2i in _hl_marks(seed + 10, 12.0, 2.0):
 		if Px.rand01(p.x, p.y, seed + 11) < 0.4:
 			continue
 		Terrain._wput(im, p.x, p.y, HIGH_GRASS[3]); Terrain._wput(im, p.x, p.y + 1, HIGH_GRASS[2])
@@ -2783,10 +2783,10 @@ static func _hl_moor(seed: int) -> Image:
 	return im
 
 ## Marks for a mirrored highlands ground: _spread's even blue noise without the marks whose centre lies within
-## (r - 1) / 2 px of a cell edge, so a mark and its twin across a mirrored seam are r px apart too (no doubled
-## marks along the 64 px seams).
-static func _hl_marks(seed: int, r: float) -> Array:
-	var e := (r - 1.0) * 0.5
+## e px (the mark's own half-size) of a cell edge, so a mark never merges with its mirrored twin across a seam.
+## The noise has no rows or columns, so the few twins never line up into stripes or rings, and the margin is too
+## thin to leave an empty lane along the seams.
+static func _hl_marks(seed: int, r: float, e: float) -> Array:
 	var out: Array = []
 	for p: Vector2i in _spread(seed, r):
 		if minf(p.x, 63 - p.x) >= e and minf(p.y, 63 - p.y) >= e:
@@ -2800,7 +2800,7 @@ static func _hl_peat(seed: int) -> Image:
 	var p := HIGH_PEAT
 	var g := HIGH_GRASS
 	var im := Terrain._base(seed, [p[0], p[1], p[1], p[2]], [0.2, 0.55, 0.86], 9.0)
-	for q: Vector2i in _hl_marks(seed + 9, 11.0):
+	for q: Vector2i in _hl_marks(seed + 9, 11.0, 2.0):
 		var h := Px.hash3(q.x, q.y, seed + 10)
 		var ln := 2 + h % 5
 		var x := q.x - ln / 2
@@ -2812,7 +2812,7 @@ static func _hl_peat(seed: int) -> Image:
 			Terrain._wput(im, x + i, y, p[3] if mid else p[2])
 			if ((h >> (8 + i)) % 3) == 0:
 				Terrain._wput(im, x + i + 1, y + 1, p[0])
-	for q: Vector2i in _hl_marks(seed + 5, 6.5):
+	for q: Vector2i in _hl_marks(seed + 5, 6.5, 2.5):
 		var h := Px.hash3(q.x, q.y, seed + 6)
 		var size := h % 10
 		if minf(q.x, 63 - q.x) < 4 or minf(q.y, 63 - q.y) < 4:
@@ -2837,7 +2837,7 @@ static func _hl_peat(seed: int) -> Image:
 		for i in range(1, cw + (1 if nick != 2 else 0)):
 			if ((h >> (14 + i)) % 4) != 0:
 				Terrain._wput(im, x + i, y + rows, p[0])
-	for q: Vector2i in _hl_marks(seed + 13, 18.0):
+	for q: Vector2i in _hl_marks(seed + 13, 18.0, 2.0):
 		var h := Px.hash3(q.x, q.y, seed + 14)
 		if h % 5 < 2:
 			continue
@@ -2952,7 +2952,7 @@ static func _hl_tarn(seed: int) -> Image:
 ## (transparent outside the rock); rows 0-7 and 52-63 are unused. Each piece is built from smooth profiles that
 ## reach the same joint values at both edges, so any two pieces meet: a snow drape of varying depth (lit left
 ## flanks, drips, a bare notch or a deep lobe), granite with lit facets, slanting ledges (some snow-capped) and
-## fissures, a ragged base line, and below it talus fans of grit and stones, fallen blocks and a soft contact shadow.
+## fissures, a ragged base line, and below it an even grit spill, small talus fans, fallen blocks and a contact shadow.
 static func _hl_cliff(seed: int) -> Image:
 	var gr := HIGH_GRANITE
 	var sn := HIGH_SNOW
@@ -2963,22 +2963,26 @@ static func _hl_cliff(seed: int) -> Image:
 		for b: Array in bumps:
 			var t: float = (float(x) - float(b[0])) / float(b[1])
 			v += float(b[2]) * exp(-t * t)
-		return v * sqrt(sin(PI * float(x) / 16.0))
+		return v * clampf(minf(float(x) + 0.5, 15.5 - float(x)) / 3.0, 0.0, 1.0)
 	# drape/base/facet: profile bumps [x, width, height]; ledges: [row, shift bumps, strength bumps];
 	# fis: fissures [x, top row, length]; drips: columns; fans: [apex x, half width, height]; blocks: [x, w, h]
 	var pieces: Array = [
-		{"drape": [[7, 2.6, 6], [13, 1.4, -2]], "base": [[8, 3, 3.5]], "facet": [[4, 3, 1], [11, 2.5, -0.8]],
-			"ledges": [[16, [[5, 3, 2]], [[3, 2, 0.9]]], [24, [[11, 3, -1.5]], [[12, 2.5, 1.0]]]],
-			"fis": [[8, 20, 20], [12, 13, 6]], "drips": [6, 9], "fans": [[8, 6, 11]], "blocks": []},
-		{"drape": [[8.5, 2.2, -4], [3, 1.4, 2]], "base": [[5, 2.5, -2.5]], "facet": [[9, 3, 0.9]],
+		{"drape": [[6, 2.2, 5], [12.5, 1.6, -2]], "base": [[4, 2, 1.5], [11, 2.5, -1.5]],
+			"facet": [[3, 2, 0.7], [9, 2, -0.6], [13.5, 1.5, 0.5]],
+			"ledges": [[16, [[5, 3, 2]], [[3, 2, 0.9], [13, 1.5, 0.6]]], [24, [[11, 3, -1.5]], [[10, 2.5, 1.0]]]],
+			"fis": [[8, 21, 9], [12, 13, 6]], "drips": [5, 8], "fans": [[4, 4, 6]], "blocks": []},
+		{"drape": [[8.5, 2.2, -4], [2.5, 1.4, 2], [13.5, 1.2, 1.5]], "base": [[3, 2, -1.5], [10, 3, 2]],
+			"facet": [[9, 3, 0.6], [2, 1.5, -0.5]],
 			"ledges": [[16, [[9, 2.5, -2]], [[9, 3, 1]]], [24, [[4, 3, 1.5]], [[5, 2, 0.7]]]],
-			"fis": [[11, 12, 9], [3, 22, 6]], "drips": [], "fans": [[4, 3, 7], [12, 2, 5]], "blocks": []},
-		{"drape": [[4, 2, 2.5], [10.5, 2.5, -1.5]], "base": [[11, 2.5, 3]], "facet": [[6, 2.5, -0.9], [12, 2, 0.8]],
+			"fis": [[11, 12, 9], [3, 22, 6]], "drips": [], "fans": [[11, 3, 5]], "blocks": []},
+		{"drape": [[4, 2, 2.5], [10.5, 2.5, -1.5], [14, 1.2, 1]], "base": [[7, 2, 1.5], [13, 1.5, -1]],
+			"facet": [[6, 2.5, -0.6], [12, 2, 0.6]],
 			"ledges": [[16, [[12, 2, 1.5]], [[7, 3, 1]]], [24, [[6, 3.5, 2]], [[4, 2, 0.8]]]],
-			"fis": [[6, 14, 8], [10, 23, 20]], "drips": [4], "fans": [[10, 4, 9]], "blocks": []},
-		{"drape": [[10, 2.2, 4], [4, 1.8, -2]], "base": [[6, 3.5, -1.5]], "facet": [[3, 2, 0.8], [9, 3, -0.6]],
+			"fis": [[6, 14, 8], [10, 23, 10]], "drips": [4, 13], "fans": [[13, 3, 5]], "blocks": []},
+		{"drape": [[10, 2.2, 4], [4, 1.8, -2]], "base": [[2.5, 2, 1], [9, 3, -2]],
+			"facet": [[3, 2, 0.6], [9, 3, -0.5]],
 			"ledges": [[16, [[3, 2.5, -1.5]], [[4, 2.5, 0.9]]], [24, [[10, 3, -2]], [[10, 3, 1]]]],
-			"fis": [[5, 18, 7], [12, 17, 6]], "drips": [10], "fans": [], "blocks": [[4, 4, 3], [10, 3, 2]]},
+			"fis": [[5, 18, 7], [12, 17, 6]], "drips": [10], "fans": [], "blocks": [[5, 3, 2], [12, 2, 2]]},
 	]
 	for k in pieces.size():
 		var pc: Dictionary = pieces[k]
@@ -2995,7 +2999,7 @@ static func _hl_cliff(seed: int) -> Image:
 		# granite: noise facets (lit share set by the facet profile), then the two ledges
 		for x in 16:
 			var sx := ox + x
-			var lit := 0.45 + 0.3 * float(prof.call(x, pc["facet"]))
+			var lit := 0.45 + 0.25 * float(prof.call(x, pc["facet"]))
 			for y in 8:
 				im.set_pixel(sx, y, sn[3])
 			for y in range(8, base[x]):
@@ -3035,10 +3039,10 @@ static func _hl_cliff(seed: int) -> Image:
 					fx = clampi(fx + (1 if ((fh >> i) & 1) == 1 else -1), 2, 13)
 				if y >= base[fx]:
 					break
-				if y < 8 + dep[fx]:
+				if y < 8 + dep[fx] or Px.rand01(fx, y, hk + 14) < 0.15:
 					continue
 				im.set_pixel(ox + fx, y, gr[1] if i == ln - 1 else gr[0])
-				if Px.rand01(fx, y, hk + 7) < 0.55:
+				if Px.rand01(fx, y, hk + 7) < 0.35:
 					im.set_pixel(ox + fx - 1, y, gr[3])
 		# snow drape from the lip: lit top row and left flanks, shaded bottom and right flanks, drips, cast shadow
 		for x in 16:
@@ -3082,16 +3086,18 @@ static func _hl_cliff(seed: int) -> Image:
 					var e := absf(float(x - cx)) / h
 					if y < base[x] - 1 or e > 1.0:
 						continue
-					if Px.rand01(ox + x, y, hk + 9) > 1.05 - 0.6 * u - 0.45 * e * e:
+					if Px.rand01(ox + x, y, hk + 9) > 0.9 - 0.75 * u - 0.55 * e * e:
 						continue
 					var r2 := Px.rand01(ox + x, y, hk + 10)
 					var c: Color = gr[1]
-					if r2 < 0.12:
+					if r2 < 0.1:
 						c = gr[0]
-					elif r2 < (0.62 if x < cx else 0.38):
+					elif r2 > 0.9:
+						c = gr[3]
+					elif r2 < (0.55 if x < cx else 0.35):
 						c = gr[2]
 					im.set_pixel(ox + x, y, c)
-			for s in int(hw * ht * 0.22):
+			for s in int(hw * ht * 0.35):
 				var sh := Px.hash3(s, cx, hk + 11)
 				var t := 1 + sh % ht
 				var y := ap + t
@@ -3126,10 +3132,19 @@ static func _hl_cliff(seed: int) -> Image:
 			for i in range(1, bw + 1):
 				if im.get_pixel(ox + bx + i, by + bh).a == 0.0:
 					im.set_pixel(ox + bx + i, by + bh, Color(shade, 0.55))
+		# an even spill of grit along the whole foot (same in every piece, so no 16 px rhythm), thinning downwards
+		for x in 16:
+			for t in 7:
+				var y: int = base[x] + t
+				var pr := 0.55 * pow(1.0 - float(t) / 7.0, 2.0)
+				if im.get_pixel(ox + x, y).a > 0.0 or Px.rand01(ox + x, y, hk + 15) > pr:
+					continue
+				var r3 := Px.rand01(ox + x, y, hk + 16)
+				im.set_pixel(ox + x, y, gr[2] if r3 < 0.45 else (gr[3] if r3 > 0.88 else gr[1]))
 		# a few stray stones out on the foot
-		for s in 3:
+		for s in 4:
 			var sh := Px.hash3(s, k, hk + 12)
-			var x := 1 + sh % 14
+			var x := sh % 15
 			var y: int = base[x] + 2 + (sh >> 8) % 6
 			if y > 50 or im.get_pixel(ox + x, y).a > 0.0:
 				continue
