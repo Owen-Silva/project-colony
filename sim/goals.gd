@@ -56,6 +56,8 @@ var active := ""          # the chosen card id ("" = no goal)
 var steps := 0            # bit i = the active card's step i met (sticky)
 var done: Array = []      # finished card ids, in order
 var dismissed := false    # the player hid the offer (the "goal" command, op "show", brings it back)
+var _cnt := {}            # scratch for count_kinds (kind -> finished count), reused so the cadence check allocates nothing
+var _kinds := {}          # every card's "b" kind -> 0 (_all_kinds), filled on the first offer()
 
 # ---- card data ----
 
@@ -104,12 +106,39 @@ static func tech_name(id: String) -> String:
 static func _plural(s: String) -> String:
 	return s + ("es" if s.ends_with("sh") or s.ends_with("ch") else "s")
 
-## Step `st` met by colony c now.
-static func step_met(c, st: Array) -> bool:
+## Finished buildings per kind, in ONE pass over c.buildings, for the "b" steps of `sts` whose bit is not in `skip`
+## (lane goal-cards-2: was one pass per step). `cnt` is cleared and filled (kind -> count); empty = no such step.
+## Pass it to step_met / step_progress so they read it instead of walking the buildings again.
+static func count_kinds(c, sts: Array, cnt: Dictionary, skip := 0) -> Dictionary:
+	cnt.clear()
+	for i in sts.size():
+		var st: Array = sts[i]
+		if not (skip & (1 << i)) and String(st[0]) == "b":
+			cnt[String(st[1])] = 0
+	if cnt.is_empty():
+		return cnt
+	for b in c.buildings:
+		if b.done and cnt.has(b.kind):
+			cnt[b.kind] += 1
+	return cnt
+
+## Every "b" kind on any card, kind -> 0 (offer()'s count set; the same for every call).
+static func _all_kinds() -> Dictionary:
+	var d := {}
+	for cd in CARDS:
+		for st in cd.steps:
+			if String(st[0]) == "b":
+				d[String(st[1])] = 0
+	return d
+
+## Step `st` met by colony c now. `cnt` = count_kinds' result (a "b" step whose kind is in it reads the count).
+static func step_met(c, st: Array, cnt = null) -> bool:
 	match String(st[0]):
 		"b":
 			var kind := String(st[1])
 			var need := int(st[2])
+			if cnt != null and cnt.has(kind):
+				return int(cnt[kind]) >= need
 			var n := 0
 			for b in c.buildings:
 				if b.done and b.kind == kind:
@@ -128,9 +157,11 @@ static func step_met(c, st: Array) -> bool:
 	return false
 
 ## Progress of a step for the checklist: [have, need] (need 1 for a yes/no step).
-static func step_progress(c, st: Array) -> Array:
+static func step_progress(c, st: Array, cnt = null) -> Array:
 	match String(st[0]):
 		"b":
+			if cnt != null and cnt.has(String(st[1])):
+				return [mini(int(cnt[String(st[1])]), int(st[2])), int(st[2])]
 			var n := 0
 			for b in c.buildings:
 				if b.done and b.kind == String(st[1]):
@@ -140,12 +171,12 @@ static func step_progress(c, st: Array) -> Array:
 			return [mini(int(c.produced[int(st[1])]), int(st[2])), int(st[2])]
 		"beds":
 			return [mini(c.housing_capacity(), int(st[1])), int(st[1])]
-	return [1 if step_met(c, st) else 0, 1]
+	return [1 if step_met(c, st, cnt) else 0, 1]
 
-## Every step of card `cd` met now (a card already complete is never offered).
-static func all_met(c, cd: Dictionary) -> bool:
+## Every step of card `cd` met now (a card already complete is never offered). `cnt` as step_met.
+static func all_met(c, cd: Dictionary, cnt = null) -> bool:
 	for st in cd.steps:
-		if not step_met(c, st):
+		if not step_met(c, st, cnt):
 			return false
 	return true
 
@@ -171,14 +202,23 @@ func offer(c, pid := 0) -> Array:
 	var out: Array = []
 	if active != "":
 		return out
-	var t := tier(c)
+	var top := tier(c)     # once: tier() walks the buildings (housing_capacity)
+	var t := top
+	# One pass over the buildings counts every card's "b" kinds (lane goal-cards-2: was one pass per step per card).
+	if _kinds.is_empty():
+		_kinds = _all_kinds()
+	_cnt.clear()
+	_cnt.merge(_kinds)
+	for b in c.buildings:
+		if b.done and _cnt.has(b.kind):
+			_cnt[b.kind] += 1
 	while t >= 1 and out.size() < OFFER_N:
 		var row: Array = []
 		for cd in CARDS:
-			if int(cd.tier) == t and not done.has(cd.id) and not all_met(c, cd):
+			if int(cd.tier) == t and not done.has(cd.id) and not all_met(c, cd, _cnt):
 				row.append(cd.id)
 		if not row.is_empty():
-			var r := (done.size() + pid) % row.size() if t == tier(c) else 0
+			var r := (done.size() + pid) % row.size() if t == top else 0
 			for i in row.size():
 				if out.size() >= OFFER_N:
 					break
@@ -212,7 +252,7 @@ func run(c, cmd: Dictionary) -> String:
 
 ## The cadence check (Sim._goal_check, every CHECK_TICKS ticks, only with an active goal): marks newly met steps
 ## (sticky) and returns true when the goal just finished (then it is in `done` and `active` is "").
-## No allocation: walks the card's const step list and the colony.
+## One pass over the buildings for the unmet "b" steps (count_kinds into the reused _cnt), then the steps.
 func check(c) -> bool:
 	var cd := card(active)
 	if cd.is_empty():
@@ -220,12 +260,13 @@ func check(c) -> bool:
 		steps = 0
 		return false
 	var sts: Array = cd.steps
+	count_kinds(c, sts, _cnt, steps)
 	var all := true
 	for i in sts.size():
 		var bit := 1 << i
 		if steps & bit:
 			continue
-		if step_met(c, sts[i]):
+		if step_met(c, sts[i], _cnt):
 			steps |= bit
 		else:
 			all = false
@@ -236,23 +277,37 @@ func check(c) -> bool:
 	steps = 0
 	return true
 
-## Index of the first step not met yet (-1 = none): the checklist's highlighted step.
-func next_step(c) -> int:
+## Index of the first step not met yet (-1 = none): the checklist's highlighted step. `cnt` as step_met.
+func next_step(c, cnt = null) -> int:
 	var cd := card(active)
 	if cd.is_empty():
 		return -1
 	var sts: Array = cd.steps
 	for i in sts.size():
-		if not (steps & (1 << i)) and not step_met(c, sts[i]):
+		if not (steps & (1 << i)) and not step_met(c, sts[i], cnt):
 			return i
 	return -1
 
-## Step i of the active goal is met (sticky bit, or met now).
-func is_met(c, i: int) -> bool:
+## Step i of the active goal is met (sticky bit, or met now). `cnt` as step_met.
+func is_met(c, i: int, cnt = null) -> bool:
 	var cd := card(active)
 	if cd.is_empty() or i >= cd.steps.size():
 		return false
-	return bool(steps & (1 << i)) or step_met(c, cd.steps[i])
+	return bool(steps & (1 << i)) or step_met(c, cd.steps[i], cnt)
+
+## The active goal's checklist in one pass over the buildings: per step [met, have, need] (the UI's refresh).
+## [] with no active goal.
+func checklist(c) -> Array:
+	var out: Array = []
+	var cd := card(active)
+	if cd.is_empty():
+		return out
+	var sts: Array = cd.steps
+	count_kinds(c, sts, _cnt)
+	for i in sts.size():
+		var pr: Array = step_progress(c, sts[i], _cnt)
+		out.append([bool(steps & (1 << i)) or step_met(c, sts[i], _cnt), int(pr[0]), int(pr[1])])
+	return out
 
 func has_state() -> bool:
 	return active != "" or not done.is_empty() or dismissed
