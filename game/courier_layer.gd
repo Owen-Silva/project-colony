@@ -32,7 +32,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const TPX := Defs.TILE_PX
 const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
 const VIEW_PAD := 64.0             # px round the view: couriers just off screen are placed too (no pop-in)
-const STRIDE := 5.0                # px walked per walk frame (4 frames = one full step cycle)
+const STRIDE := 6.0                # px walked per walk frame (4 frames = one step cycle; a trader's stride)
 const FLAP := 9.0                  # px walked per banner flap frame
 const TELEPORT_PX := 96.0          # a jump this big (load, seam copy change) restarts the walk cycle
 const GHOST_Z := 1                 # x-ray copy: above the y-sorted world (trees, houses), like civ smoke
