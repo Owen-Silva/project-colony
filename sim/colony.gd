@@ -2487,26 +2487,6 @@ func _go(a: Dictionary) -> void:
 				return
 			goals = _ring_goals(b)
 			aim = center(b)
-		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile
-			if t.s == "src":
-				var b = _nearest_storage(a)
-				if b == null:
-					_abort(a)
-					return
-				goals = _ring_goals(b)
-				aim = center(b)
-			else:
-				if int(t.j) >= _SUP_ROW:
-					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
-				elif defences == null:
-					_abort(a)
-					return
-				else:
-					aim = defences.key_tile(int(t.j))
-				if aim.x < 0:
-					_abort(a)
-					return
-				goals = _tile_goals(aim, true)
 		"herd":
 			if t.s == "go":
 				var c = creatures.by_id(t.c) if creatures != null else null
@@ -2540,6 +2520,26 @@ func _go(a: Dictionary) -> void:
 					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
 			goals = _ring_goals(b)
 			aim = center(b)
+		"arm":                                     # army wave 1 (defences H9): storage, then the piece's tile (last: perf, army-perf-n1)
+			if t.s == "src":
+				var b = _nearest_storage(a)
+				if b == null:
+					_abort(a)
+					return
+				goals = _ring_goals(b)
+				aim = center(b)
+			else:
+				if int(t.j) >= _SUP_ROW:
+					aim = supply.row_tile(int(t.j)) if supply != null else Vector2i(-1, -1)   # wire-d4: army row
+				elif defences == null:
+					_abort(a)
+					return
+				else:
+					aim = defences.key_tile(int(t.j))
+				if aim.x < 0:
+					_abort(a)
+					return
+				goals = _tile_goals(aim, true)
 	if _paths_left <= 0:
 		return               # out of path budget this tick: try again next tick
 	_paths_left -= 1
@@ -2586,12 +2586,12 @@ func _target_building(a: Dictionary):
 		"haul":
 			var bid: int = t.from if t.s == "src" else t.to
 			return _nearest_storage(a) if bid == 0 else building(bid)
-		"arm":
-			return _nearest_storage(a) if t.s == "src" else null
 		"build", "mill", "tend", "shelter", "craft", "douse":
 			return building(int(t.get("b", t.get("dest", 0))))
 		"gather", "farm", "herd":
 			return building(t.b) if t.s != "go" else null
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			return _nearest_storage(a) if t.s == "src" else null
 	return null
 
 ## QA-1: a building nobody can walk to (walled in, across water) is flagged (UI hook:
@@ -2642,11 +2642,6 @@ func _arrive(a: Dictionary) -> void:
 				_pickup(a)
 			else:
 				_deliver(a)
-		"arm":
-			if t.s == "src":
-				_arm_pickup(a)
-			else:
-				_arm_deliver(a)
 		"gather":
 			if t.s == "go":
 				var p := Defs.key_tile(t.t)
@@ -2732,6 +2727,11 @@ func _arrive(a: Dictionary) -> void:
 				return
 			a.inside = is_housing_kind(b.kind)
 			t.w = true             # stay until the call is over (see _tick_agent)
+		"arm":                                 # army wave 1 (last: perf, army-perf-n1)
+			if t.s == "src":
+				_arm_pickup(a)
+			else:
+				_arm_deliver(a)
 
 ## Where to sit out the night/storm: the shelter we have a place in, else the nearest shelter
 ## with room, else the nearest campfire (warm, lit), else the nearest storage (cold, dark).
@@ -3078,13 +3078,13 @@ func _release(a: Dictionary) -> void:
 					g.t = 45
 			"craft":
 				Industry.release_craft(self, a)
-			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job
-				if t.s == "src":
-					stock_reserved[int(t.r)] -= int(t.n)
-				_arm_unclaim(t, int(a.id))
 			"shelter":
 				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
 				a.inside = false
+			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job (last: perf)
+				if t.s == "src":
+					stock_reserved[int(t.r)] -= int(t.n)
+				_arm_unclaim(t, int(a.id))
 	_end(a)
 
 func _abort(a: Dictionary) -> void:
