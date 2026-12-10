@@ -147,7 +147,6 @@ func _pvp_struct_milli(fa: int, b_pid: int, milli: int, aflags: int = 0) -> int:
 
 ## ---- v0.2.1 modern combat (plan §6.4, §7.3): era gate, quality, shells, splash, indirect and area fire ----
 
-const Tech = preload("res://sim/tech.gd")
 ## §6.4: vehicles and indirect fire do no PvP damage to a colony whose era is at least ERA_GAP below the attacker's.
 const ERA_GAP := 2
 const ERA_GATED := AD.F_VEHICLE | AD.F_INDIRECT
@@ -202,7 +201,7 @@ static func _mk_k(f: String, mode: int) -> PackedInt32Array:
 		t[k] = v
 	return t
 
-## Colony era of player pid this tick (Tech.era_of; cached per tick, derived).
+## Colony era of player pid this tick (sim/tech.gd era_of; cached per tick, derived).
 func _era_pid(pid: int) -> int:
 	if pid < 0 or sim == null:
 		return 0
@@ -215,8 +214,9 @@ func _era_pid(pid: int) -> int:
 		for i in range(k, pid + 1):
 			_era_c[i] = -1
 	if _era_c[pid] < 0:
-		var pl = sim.player(pid)
-		_era_c[pid] = Tech.era_of(pl.colony) if pl != null else 0
+		var pl = sim.player(pid)     # Tech.era_of(colony), inline (no preload of sim/tech.gd from the army)
+		var t = pl.colony.get("tech") if pl != null and pl.colony != null else null
+		_era_c[pid] = 0 if t == null else int(t.era())
 	return _era_c[pid]
 
 ## §6.4: may a blow with row flags aflags by player faction fa hurt player b_pid at all? Foot always may.
@@ -354,17 +354,12 @@ func _impact(i: int) -> void:
 						var dy := y[w] - py
 						if dx * dx + dy * dy <= r2:
 							var j := mini(cnt, AD.SPLASH_MAX - 1)
-							var dup := false
-							for z in cnt:
-								if _spb[z] == w:
-									dup = true
-							if not dup:
-								while j > 0 and _spb[j - 1] > w:
-									_spb[j] = _spb[j - 1]
-									j -= 1
-								_spb[j] = w
-								if cnt < AD.SPLASH_MAX:
-									cnt += 1
+							while j > 0 and _spb[j - 1] > w:
+								_spb[j] = _spb[j - 1]
+								j -= 1
+							_spb[j] = w
+							if cnt < AD.SPLASH_MAX:
+								cnt += 1
 					w = nxt[w]
 	var hit := shells[b + SH_HIT]
 	var dm := shells[b + SH_DM]
