@@ -125,6 +125,9 @@ func _init() -> void:
 	log_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(log_box, 4)
 	log_scroll.add_child(log_box)
+	# A wrapped label gets its real height a frame or two after it is added, so the deferred scroll alone can stop
+	# one line short (the newest line half hidden). Follow the end whenever the log's range grows.
+	log_scroll.get_v_scroll_bar().changed.connect(_scroll_end)
 
 	var row := HBoxContainer.new()
 	GameTheme.set_sep(row, 4)
