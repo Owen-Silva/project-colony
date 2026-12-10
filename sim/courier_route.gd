@@ -79,7 +79,6 @@ class Run:
 	var ox := 0                  # world x of local x 0 (a multiple of CS: blocks never straddle chunks)
 	var labs := {}               # block key -> PackedByteArray(65): [0..63] labels (0 closed), [64] 1 = all open
 	var chunks := {}             # chunk key -> terrain bytes (world.get_chunk)
-	var copen := {}              # chunk key -> true when no building tile lies in it
 	var bchunks := {}            # chunk keys holding building tiles
 	var closed_ids: Array = []   # impassable terrain ids
 	var full := PackedByteArray()
