@@ -964,6 +964,13 @@ static func seed_from_text(t: String) -> int:
 # only when a page opens (no per-frame work).
 
 const JOIN_HINT := "Ask the host for the invite code on their screen."
+# The host's refusal lines (net/session.gd kick() / ban(); the host sends them, the tests and QA pin them there), said
+# plainly on the join line. A ban also drops that world from the Rejoin list (it would only be refused again).
+const HOST_KICKED := "Removed by the host"
+const HOST_BANNED := "You can't join this world"
+const KICKED_LINE := "You were kicked."
+const BANNED_LINE := "You were banned from this world."
+const ERR_INK := Color("#a8282f")      # the panels' error ink on cream (= ui/econ/econ_ui.gd BAD, the Players panel's "Banned")
 # The PvP row + note stay hidden until PvP and new-colony protection exist in the sim/net (the army update, v0.2.0,
 # turns this on). The row, host_pvp and set_host_pvp are still built so that update only flips this flag.
 const SHOW_PVP := false
@@ -1008,6 +1015,8 @@ var _continue_btn: Button
 var _refused := {}                     # field -> the host's last refusal, shown until that field is edited
 var _names_wait := false               # Continue sent the names; waiting for attached / names_refused / ended
 var _net_wr: WeakRef = null            # the session bound with bind_net
+var _join_try := ""                    # the invite code of the last Join a Friend / Rejoin (normalized), for a ban's Rejoin cleanup
+var _joined := {}                      # {code, world, host} of the world this join attached to ({} until attached)
 
 func _page_multiplayer() -> Control:
 	var v := _panel("Multiplayer", 940)
@@ -1054,7 +1063,7 @@ func _page_multiplayer() -> Control:
 	_host_label = _label(hr, "", 16)
 	_host_label.name = "HostStatus"
 	_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_host_label.add_theme_color_override("font_color", GameTheme.AMBER)
+	_host_label.add_theme_color_override("font_color", ERR_INK)
 	_host_label.visible = false
 	var pvp_row := _field_row(hr, "PvP")
 	pvp_row.name = "PvpRow"
@@ -1155,6 +1164,7 @@ func _snap_list(sc: ScrollContainer) -> void:
 func _open_multiplayer(fresh: bool) -> void:
 	if fresh:
 		_join_label.text = JOIN_HINT
+		_ink_join(JOIN_HINT)
 		host_status("")
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
@@ -1235,6 +1245,8 @@ func _join_pressed() -> void:
 		return
 	_names_mode = "join"
 	_names_wait = false
+	_join_try = Session.normalize_code(_join_code.text)
+	_joined = {}
 	var saved := Session.saved_name("")
 	join_world.emit(_join_code.text, saved if saved != "" else PLACEHOLDER_NAME)
 	_bind_after_emit()
@@ -1243,9 +1255,36 @@ func _join_pressed() -> void:
 func join_status(text: String) -> void:
 	if text == "" or _join_label == null:
 		return
+	text = plain_why(text)
+	if text == BANNED_LINE:
+		_forget_banned()
 	_join_label.text = text
+	_ink_join(text)
 	if _page == "names" and _names_mode != "host" and _names_note != null:
 		_names_note.text = text
+
+## The join line's ink: progress ("Connecting...", "Joining..."), "Pick your names" and the hint keep the page's ink;
+## anything else is why a join failed or a session ended (wrong code, kicked, banned, lost the host), in ERR_INK.
+func _ink_join(text: String) -> void:
+	if text.ends_with("...") or text == "Pick your names" or text == JOIN_HINT:
+		_join_label.remove_theme_color_override("font_color")
+	else:
+		_join_label.add_theme_color_override("font_color", ERR_INK)
+
+## The host's kick / ban refusal said plainly; any other line as it came.
+static func plain_why(why: String) -> String:
+	match why.strip_edges():
+		HOST_KICKED:
+			return KICKED_LINE
+		HOST_BANNED:
+			return BANNED_LINE
+	return why
+
+## Banned: no Rejoin button for that world any more (the world this join attached to, and the code it tried).
+func _forget_banned() -> void:
+	MpRecent.forget(_join_try, String(_joined.get("world", "")), String(_joined.get("host", "")), recent_path)
+	if _recent_preview == null and _recent_box != null:
+		_refresh_recent(MpRecent.load_list(recent_path))
 
 func _refresh_host_list() -> void:
 	for c in _host_list.get_children():
@@ -1359,11 +1398,16 @@ func _emit_host(id: String) -> void:
 	_bind_after_emit()
 
 ## Lane server-mode step 0: main could not host (port busy, the world would not open or save). Said on the page the
-## player is on: the names page (its Continue tries again) and the Multiplayer page's Host column.
+## player is on: the names page (its Continue tries again) and the Multiplayer page's Host column. A progress line
+## ("Starting the server...") keeps the page's own ink; anything else is a failure, in ERR_INK.
 func host_status(text: String) -> void:
 	if _host_label != null:
 		_host_label.text = text
 		_host_label.visible = text != ""
+		if text.ends_with("..."):
+			_host_label.remove_theme_color_override("font_color")
+		else:
+			_host_label.add_theme_color_override("font_color", ERR_INK)
 	if _page == "names" and _names_note != null and text != "":
 		_names_mode = "host"
 		_names_wait = false
@@ -1397,7 +1441,7 @@ func _page_names() -> Control:
 	_button(row, "Back", names_back)
 	return _page_root(v)
 
-## An amber line under a names field (one line kept even when empty, so the page doesn't jump).
+## An error line (ERR_INK) under a names field (one line kept even when empty, so the page doesn't jump).
 func _err_label(parent: Node, n: String) -> Label:
 	var h := _hrow(parent, 12)
 	var pad := Control.new()
@@ -1405,7 +1449,7 @@ func _err_label(parent: Node, n: String) -> Label:
 	h.add_child(pad)
 	var l := _label(h, "", 15)
 	l.name = n
-	l.add_theme_color_override("font_color", GameTheme.AMBER)
+	l.add_theme_color_override("font_color", ERR_INK)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.custom_minimum_size = Vector2(0, 20)
@@ -1540,6 +1584,7 @@ func _on_attached(sim, first: bool) -> void:
 	if first and String(n.get("role")) == "client" and _join_claim != null:
 		_join_claim.text = ""                    # a claim code works once: never send it again
 	if first and String(n.get("role")) == "client":
+		_joined = {"code": String(n.get("code")), "world": _sim_world(sim), "host": _sim_host(sim)}
 		MpRecent.add(String(n.get("code")), _sim_world(sim), _sim_host(sim), Session.url_from_args(), -1, recent_path)
 
 func _on_ended(why: String) -> void:

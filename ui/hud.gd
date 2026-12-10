@@ -23,6 +23,13 @@ var panel: PanelContainer        # the pause menu
 var options: Control             # ui/options_panel.gd (null if missing)
 var planet_label: Label
 var _resume: Button
+## Lane mp-quit-polish-hud: the pause menu's title ("Paused" alone; "Menu" + _menu_note in multiplayer, where the
+## world keeps running). Set when the menu opens, never per frame.
+const MENU_TITLE_SP := "Paused"
+const MENU_TITLE_MP := "Menu"
+const MENU_NOTE_MP := "The world keeps running in multiplayer."
+var menu_title: Label
+var _menu_note: Label
 var _toast := ""
 var _clock_hud                     # ui/survival_hud.gd (found by card_rect()), for the toast
 var _toast_until := 0
@@ -104,6 +111,7 @@ func _layout() -> void:
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
 	status_label.offset_top = top
 	status_label.offset_bottom = top
+	_place_session_line()
 	_place_menu()
 	_place_toast()
 	_place_chip()
@@ -169,10 +177,19 @@ func _build_menu() -> void:
 	GameTheme.set_sep(v, 5)
 	h.add_child(v)
 	var title := Label.new()
-	title.text = "Paused"
+	title.text = MENU_TITLE_SP
 	title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(title, 2)
 	v.add_child(title)
+	menu_title = title
+	_menu_note = Label.new()                    # multiplayer only; wraps to the buttons' width (never widens the panel)
+	_menu_note.text = MENU_NOTE_MP
+	GameTheme.set_font(_menu_note, 1)
+	GameTheme.set_min(_menu_note, Vector2(130, 0))
+	_menu_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_menu_note.modulate = Color(1, 1, 1, 0.8)
+	_menu_note.visible = false
+	v.add_child(_menu_note)
 	planet_label = Label.new()
 	GameTheme.set_font(planet_label, 1)
 	v.add_child(planet_label)
@@ -192,6 +209,8 @@ func _build_menu() -> void:
 		keys.modulate = Color(1, 1, 1, 0.8)
 		h.add_child(keys)
 	panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	# the multiplayer note wraps (its height settles once it has a width): place the menu again, on change only
+	panel.minimum_size_changed.connect(_place_menu)
 
 ## The pause menu / options panel: centred, but below the resource bar and above the bottom cluster (menu bar,
 ## pack box, health bar) when the centre would overlap them (the 3-row sandbox resource bar reached the centred
@@ -225,7 +244,8 @@ func _view() -> Vector2:
 	return get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(1280, 720)
 
 ## (bottom of the top HUD row, top of the bottom cluster, top of the menu bar or -1) in screen px, from the
-## sibling colony HUD (main's child like this one; looked up once).
+## sibling colony HUD (main's child like this one; looked up once). In multiplayer the top edge includes the session's
+## status line strip under the resource bar (see _place_session_line).
 func _bars() -> Vector3:
 	var view := _view()
 	var out := Vector3(0.0, view.y, -1.0)
@@ -247,7 +267,53 @@ func _bars() -> Vector3:
 		var mb: Rect2 = _colony_hud.menu_bar_rect()
 		if mb.has_area():
 			out.z = mb.position.y
+	if _line_h > 0.0:                           # multiplayer: the session's status line strip under the bar
+		out.x = maxf(out.x, 0.0) + 2.0 * GameTheme.ui_scale + _line_h
 	return out
+
+## Lane mp-quit-polish-hud: the multiplayer status line ("Hosting: invite code ...", "Waiting for ...", "Your world
+## fell out of step ...") is the session's own label (layer 18, above this HUD). It drew over the resource bar's first
+## row; now this HUD puts it just under the bar, sized to the UI scale, and _bars() counts its strip so the toast,
+## the notice card and the pause menu start under it. Runs on follow / resize / the bar changing height, never per
+## frame. Single player (no session) or headless (no label): no strip.
+var _line_h := 0.0
+var _line_y := -1.0               # where the line was last put (the bar's bottom): the bar's resize acts on change only
+var _res_watch = null             # the resource bar whose `resized` we listen to
+
+func _place_session_line() -> void:
+	var s = _sess if is_instance_valid(_sess) else null
+	if s == null or not s.has_method("place_line"):
+		_line_h = 0.0
+		return
+	_line_h = 0.0
+	var bar_bottom := maxf(_bars().x, 0.0)      # (with _line_h at 0: the bar's own bottom)
+	_watch_res_bar()
+	var k := GameTheme.ui_scale
+	_line_y = bar_bottom
+	_line_h = float(s.place_line(bar_bottom + 2.0 * k, 8 * k, roundi(2.5 * k)))
+
+## Hook the resource bar's `resized` once (it grows a row as goods appear): the line follows it.
+func _watch_res_bar() -> void:
+	if _colony_hud == null or not is_instance_valid(_colony_hud):
+		return
+	var rb = _colony_hud.get("_res_bar")
+	if not (rb is Control):
+		return
+	if is_instance_valid(_res_watch):
+		if _res_watch == rb:
+			return
+		if (_res_watch as Control).resized.is_connected(_on_res_bar_resized):
+			(_res_watch as Control).resized.disconnect(_on_res_bar_resized)
+	_res_watch = rb
+	(rb as Control).resized.connect(_on_res_bar_resized)
+
+## The bar resizes when its numbers widen too: only a new bottom edge moves the line (one compare otherwise).
+func _on_res_bar_resized() -> void:
+	if _line_h <= 0.0 or _colony_hud == null or not is_instance_valid(_colony_hud):
+		return
+	var t: Rect2 = _colony_hud.top_rect()
+	if t.has_area() and t.end.y != _line_y:
+		_layout()
 
 func menu_open() -> bool:
 	return panel.visible or (options != null and options.visible)
@@ -255,6 +321,9 @@ func menu_open() -> bool:
 func open_menu(planet: String = "") -> void:
 	planet_label.text = ("Planet " + planet) if planet != "" else ""
 	planet_label.visible = planet != ""
+	var mp: bool = _live_session() != null      # single player: no session; multiplayer never pauses the world
+	menu_title.text = MENU_TITLE_MP if mp else MENU_TITLE_SP
+	_menu_note.visible = mp
 	panel.visible = true
 	_place_menu()
 	_resume.grab_focus()
@@ -699,6 +768,8 @@ func _follow(s) -> void:
 		if s == null:
 			players_panel.close()
 	_refresh_chip(false)
+	if status_label != null:
+		_layout()                                # the session's status line under the resource bar (or none)
 
 func _on_roster() -> void:
 	_refresh_chip(true)
@@ -709,7 +780,9 @@ func _roster() -> Array:
 ## Redraw the chip from the roster; with `news` also toast who joined / left / was removed since the last one.
 func _refresh_chip(news: bool) -> void:
 	var list := _roster()
-	if news:
+	# lane mp-quit-polish-hud: the first roster after following a session (a guest's, when the HUD follows before the
+	# welcome) is who is already here, not news: it toasted "Owen joined, Mia joined, ..." over "Joined <planet>".
+	if news and not _seen.is_empty():
 		var ev := roster_events(_seen, list, PlayersPanel.removed_pids)
 		if not ev.is_empty():
 			toast(_news_text(ev), roster_news_parts(ev))
