@@ -182,6 +182,16 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	_say("Hosting: friends join with code %s" % code)
 	return ""
 
+## Lane server-mode: "" when this PC can host on `port`, else a plain line saying why not (one host per port: another
+## copy of the game, or a Colony server, already hosts here). The probe listens and lets go at once.
+static func port_problem(port: int = PORT) -> String:
+	var probe := TCPServer.new()
+	var err := probe.listen(port, "127.0.0.1")
+	probe.stop()
+	if err == OK:
+		return ""
+	return "Port %d is busy: another Project Colony (or a Colony server) is already hosting on this PC. Close it, then host again." % port
+
 ## mp.json: mp_path, else user://worlds/<world_id>/mp.json (the id also comes from the old players_path). The old
 ## user://mp/players_<id>.json name locks move in for colonies whose names match.
 func _open_world(sim) -> void:
