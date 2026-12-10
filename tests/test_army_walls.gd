@@ -106,7 +106,7 @@ func test_army_walls_hp_and_breach(t) -> void:
 	t.check(not w.damage(BX, BY, 0) and not w.damage(BX, BY, -5) and w.hp_at(BX, BY) == mx, "zero/negative damage does nothing")
 	t.check(not w.damage(BX, BY, mx / 4), "a hit that leaves hp does not break")
 	t.check(w.hp_at(BX, BY) == mx - mx / 4 and w.nav_version == v0, "hits lower hp without bumping nav_version")
-	t.check(w.repair_need_at(BX, BY) == 0, "75% hp: no repair yet (threshold %d%%)" % Walls.REPAIR_BELOW_PCT)
+	t.check(w.repair_need_at(BX, BY) == 0, "75%% hp: no repair yet (threshold %d%%)" % Walls.REPAIR_BELOW_PCT)
 	w.damage(BX, BY, mx / 4)
 	t.check(w.repair_need_at(BX, BY) == mx / 2, "50% hp: repair need is the missing hp")
 	t.check(Walls.repair_res("palisade") == Defs.Res.LOGS and Walls.repair_res("stone_wall") == Defs.Res.CUT_STONE, "repair resource per kind")
