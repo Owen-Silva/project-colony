@@ -27,6 +27,7 @@ const WARN := Color(1.0, 0.55, 0.45)
 const FIT_MARGIN := 4             # art px kept clear above and below the panel (and above the menu bar)
 const MIN_BODY := 80              # art px of cards the body scroll keeps on a very short screen
 const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls inside its card)
+const BAR_GAP := 3                # art px between the Buildings list's last column and its scrollbar
 ## polish-1210b: the footer says what the keys do. Tab = menu slot 4 and Esc both close the overview in either mode, but
 ## with citizens on slot 4 is the People screen (ui/cit_ui.gd), so Tab from the game opens People, not this overview.
 const FOOTER_OFF := "Tab or Esc to close"
@@ -41,6 +42,7 @@ var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
 var _bld_grid: GridContainer
 var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
+var bld_pad: MarginContainer     # lane polish-1210d: the Buildings grid's right margin = the list's scrollbar + BAR_GAP
 var body: ScrollContainer        # the card row: all of it when it fits above the menu bar, else it scrolls
 var _cards: Control
 var _fit_key := ""
@@ -165,11 +167,16 @@ func _init() -> void:
 	bld_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL     # as tall as the card row; the list scrolls inside
 	GameTheme.set_min(bld_scroll, Vector2(0, MIN_BUILDINGS))
 	bcard.add_child(bld_scroll)
+	# lane polish-1210d: the list sits in a margin that keeps the scrollbar's width (+ a gap) clear on its right, so
+	# when the list scrolls the bar never covers the Workers column ("1 / 12" shows in full). Set in _fit (scale).
+	bld_pad = MarginContainer.new()
+	bld_pad.name = "BuildingsPad"
+	bld_scroll.add_child(bld_pad)
 	_bld_grid = GridContainer.new()
 	_bld_grid.columns = 4
 	_bld_grid.add_theme_constant_override("h_separation", 14)
 	_bld_grid.add_theme_constant_override("v_separation", 5)
-	bld_scroll.add_child(_bld_grid)
+	bld_pad.add_child(_bld_grid)
 	footer = _label(col, FOOTER_OFF, 14)
 	footer.name = "Footer"
 	footer.modulate = Color(1, 1, 1, 0.7)
@@ -363,6 +370,7 @@ func _fit() -> void:
 	root.offset_bottom = -reserve
 	for sc: ScrollContainer in [body, bld_scroll]:
 		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	bld_pad.add_theme_constant_override("margin_right", int(ceilf((Inventory.SCROLLBAR_W + BAR_GAP) * k)))
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	body.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_BODY * k), want)))
 
