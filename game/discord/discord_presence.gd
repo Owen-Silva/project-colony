@@ -84,7 +84,7 @@ func desired(main: Node) -> Variant:
 	if key != _world_key:
 		_world_key = key
 		_world_start_s = int(Time.get_unix_time_from_system())
-	if MeView.is_mp(sim):
+	if sim.get("players") != null and MeView.is_mp(sim):
 		# MP-VIEW: MY colony's numbers, plus who I am playing with. Single player keeps the line below.
 		var mv = main.get("me")
 		var me: int = int(mv) if mv != null else 0
