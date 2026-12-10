@@ -246,6 +246,7 @@ func _host_msg(id: int, m: Dictionary) -> void:
 
 ## hello {proto, ver, code, key[, claim]} -> who {known, name, civ}. A key that owns a colony here comes back to it at once
 ## (no invite code needed: the code only lets new players in). A new key needs the code and a free colony, then names.
+## A claim code (host: new_claim) moves its colony to this key instead; see the header and net/MP_CONTRACT.md.
 func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var why := ""

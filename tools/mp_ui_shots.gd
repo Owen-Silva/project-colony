@@ -6,9 +6,11 @@ extends SceneTree
 ##                           design has that property (set before add_child, as the title will)
 ##     title_<page>          (b) the title's "multiplayer" and "names" pages when they exist (preview_recent([...])
 ##                           first when the title has it); a missing page logs "MP UI SKIP <name> <why>"
+##     title_multiplayer_claim  the multiplayer page with the Join column's claim code filled in (Move to new PC)
 ##   --phase=game (pass --no-title too: straight into a game):
 ##     chip                  (d) the HUD players chip on a fake 4-player roster (one offline) plus a join toast
 ##     panel_host            (c) the Players panel, host view (Kick / Ban / invite code)
+##     panel_claim           the host's panel after "Move to new PC" on Leo: the Claims row (code, Copy, Cancel)
 ##     panel_client          (c) the same roster seen by a client (no host buttons)
 ## The fake session is bound to the HUD only (hud.bind_session): Contract and the sim stay single player.
 ## Every saved shot logs "MP UI SHOT <name> <size>".
@@ -28,13 +30,27 @@ class FakeSession extends RefCounted:
 	var my_pid := 0
 	var list: Array = []
 	func players_info() -> Array:
-		return list.duplicate(true)
+		var out := list.duplicate(true)
+		for p in out:
+			p["claim"] = String(claims.get(int(p["pid"]), "")) if role == "host" else ""
+		return out
 	func kick(_pid: int) -> String:
 		return ""
 	func ban(_pid: int) -> String:
 		return ""
 	func rotate_code() -> String:
 		return code
+	var claims := {}                                     # pid -> claim code (Move to new PC)
+	func new_claim(pid: int) -> String:
+		claims[pid] = "KQ7R-M2XH"
+		roster_changed.emit()
+		return ""
+	func claim_info(pid: int) -> Dictionary:
+		return {"code": claims[pid], "expires": 0} if claims.has(pid) else {}
+	func cancel_claim(pid: int) -> String:
+		claims.erase(pid)
+		roster_changed.emit()
+		return ""
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(1280, 720)]
 ## Title phase only: the title pages (not the home designs) also at these sizes ("title_<page>_768/_1440.png").
@@ -103,6 +119,10 @@ func _title_steps(tag: String, pages_only := false) -> void:
 	for page in ["multiplayer", "names"]:
 		_q.append([0.3, func(): _show_title_page(page, tag)])
 		_q.append([0.9, func(): _shot_title_page(page, tag)])
+		if page == "multiplayer":
+			_q.append([0.1, func(): _set_claim_text("KQ7R-M2XH")])
+			_q.append([0.5, func(): _shot_title_page("multiplayer", tag, "title_multiplayer_claim_%s" % tag)])
+			_q.append([0.1, func(): _set_claim_text("")])
 	if pages_only:
 		return
 	var ids: Array = HomeLoader.list_designs()
@@ -141,9 +161,18 @@ func _show_title_page(page: String, tag: String) -> void:
 		_skip("preview_recent_%s" % tag, "the title has no preview_recent()")
 	t.show_page(page)
 
-func _shot_title_page(page: String, tag: String) -> void:
+func _shot_title_page(page: String, tag: String, shot_name := "") -> void:
 	if _title_has(page):
-		_shot("title_%s_%s" % [page, tag])
+		_shot(shot_name if shot_name != "" else "title_%s_%s" % [page, tag])
+
+## The Join column's claim code box (Move to new PC), when the title has one.
+func _set_claim_text(text: String) -> void:
+	var t = _title()
+	var f = t.find_child("ClaimCode", true, false) if t != null else null
+	if f is LineEdit:
+		(f as LineEdit).text = text
+	elif text != "":
+		_skip("title_multiplayer_claim", "the title has no ClaimCode field")
 
 func _show_design(id: String) -> void:
 	_drop_holder()
@@ -197,6 +226,9 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.6, func(): _shot("chip_%s" % tag)])
 	_q.append([0.1, func(): _open_panel(_host)])
 	_q.append([0.6, func(): _shot("panel_host_%s" % tag)])
+	_q.append([0.1, func(): _host.new_claim(2)])     # Leo is on a new PC: the host makes him a claim code
+	_q.append([0.6, func(): _shot("panel_claim_%s" % tag)])
+	_q.append([0.1, func(): _host.cancel_claim(2)])
 	_q.append([0.1, func(): _open_panel(_client)])
 	_q.append([0.6, func(): _shot("panel_client_%s" % tag)])
 	_q.append([0.1, func(): _close_panel()])
