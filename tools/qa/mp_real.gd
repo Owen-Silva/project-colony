@@ -204,13 +204,18 @@ func ui_join(code: String, sec := 40.0) -> String:
 	var hint := join_text()
 	await click_text("Join a Friend")
 	var t0 := Time.get_ticks_msec()
+	var saw_session := false   # qa-mp3: a refusal with the SAME text as the stale line (banned twice) still counts
 	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
 		await qa.frames(1)
 		if main.playing:
 			return "playing"
 		if title_page() == "names":
 			return "names"
+		if main.net != null:
+			saw_session = true
 		var j := join_text()
+		if saw_session and main.net == null and j != "" and not j.begins_with("Connecting") and not j.begins_with("Joining"):
+			return "refused: " + j
 		if j != "" and j != hint and not j.begins_with("Connecting") and not j.begins_with("Joining") \
 				and not j.to_lower().contains("waiting") and (main.net == null or String(main.net.role) == ""):
 			return "refused: " + j
