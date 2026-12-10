@@ -70,6 +70,7 @@ const RECENT_MAX := 1             # lane qol: the off-hand slot (Owen 12-06: "on
 var sim
 ## MP-VIEW: my pid (net/MP_CONTRACT.md 2): net.my_pid in a session, else the --me=K debug flag, else 0. Set in _attach
 ## (and at boot); a change hands it to every view that declares `var me := 0` (_push_me). Never derive it elsewhere.
+var me_flag := _arg("me")   # the --me=K debug flag ("" = off; tests set it): view (and HUD) as player K with no session
 var me := 0:
 	set(v):
 		if v != me:
@@ -1330,14 +1331,19 @@ func save_world() -> String:
 ## else 0; clamped to the sim's players so a bad flag (or a pid not in this world yet) never indexes past them.
 func _pick_me() -> int:
 	var k := 0
+	var flag := false
 	if net != null and int(net.my_pid) >= 0:
 		Contract.bind_net(net)   # MP-UI hand-off 1: the UI's MY pid reads this same session (idempotent)
 		k = Contract.me_pid()    # = net.my_pid (or a test's Contract.me_override): main.me and the UI agree
-	elif _arg("me") != "":
-		k = _arg("me").to_int()
+	elif me_flag != "":
+		k = me_flag.to_int()
+		flag = true
 	if sim == null:
 		return 0
-	return clampi(k, 0, sim.players.size() - 1)
+	k = clampi(k, 0, sim.players.size() - 1)
+	if flag:
+		Contract.me_override = k   # lead 12-09: --me=K (debug flag only) -> the HUD's Contract.me() is the viewed player too
+	return k
 
 ## MP-VIEW: hand `me` to every node under main that declares it (`var me := 0`), and to main's own helper objects that
 ## live outside the tree (RefCounted views held in a main variable). Runs at every attach and whenever `me` changes;
