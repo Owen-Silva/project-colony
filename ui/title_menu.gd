@@ -112,6 +112,7 @@ func _ready() -> void:
 		_pages["multiplayer"] = _page_multiplayer()
 		_pages["join"] = _pages["multiplayer"]   # the old Join page's name (main's _net_ended) opens the same page
 		_pages["names"] = _page_names()
+		get_viewport().size_changed.connect(func(): _fit_multiplayer.call_deferred())
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -817,6 +818,8 @@ const LOCK_NOTE := "These can't be changed in this world."
 const JOIN_NAMES_NOTE := "Your friend's world needs a name for you and your colony."
 const HOST_NAMES_NOTE := "Pick your names before you host this world."
 const PLACEHOLDER_NAME := "Player"     # main's join fallback name; never prefilled as a real one
+const MP_ROWS := 3                     # the Rejoin and Host lists are this many WHOLE rows tall (more rows scroll)
+const MP_W_PER_SCALE := 470.0          # Multiplayer panel width per ui scale step: 940 at 720p, 1410 at 1080p, 1880 at 1440p
 
 var host_pvp := true                   # the PvP toggle (default ON); main reads it when it hosts (not saved yet)
 var host_civ := ""                     # the host's civilization from the names page ("" = Session.default_civ)
@@ -835,6 +838,8 @@ var _join_label: Label                 # the join line: the hint, Connecting...,
 var _recent_box: VBoxContainer
 var _recent_empty: Label
 var _recent_preview = null             # preview_recent(list): shown instead of the file (shot tools)
+var _mp_panel: Control                 # the Multiplayer GamePanel (its width follows the ui scale: _fit_multiplayer)
+var _mp_lists: Array = []              # the page's ScrollContainers (Rejoin, Host): whole rows, bar beside the rows
 var _names_mode := ""                  # "join" (need_names) / "host" (first time hosting); "" = join
 var _join_name: LineEdit               # names page: Username
 var _civ_edit: LineEdit                # names page: Civilization
@@ -848,6 +853,7 @@ var _net_wr: WeakRef = null            # the session bound with bind_net
 
 func _page_multiplayer() -> Control:
 	var v := _panel("Multiplayer", 940)
+	_mp_panel = v.get_parent().get_parent() as Control
 	var cols := _hrow(v, 24)
 	# Join (left)
 	var jl := _column(cols)
@@ -864,13 +870,13 @@ func _page_multiplayer() -> Control:
 	_join_label.custom_minimum_size = Vector2(0, 42)
 	_join_label.modulate = Color(1, 0.88, 0.7)
 	_label(jl, "Rejoin a recent world", 18)
-	_recent_box = _scroll_list(jl, 168, "Recent")
+	_recent_box = _scroll_list(jl, 40, "Recent")
 	_recent_empty = _label(_recent_box, "No recent worlds yet.", 15)
 	_recent_empty.modulate = Color(1, 1, 1, 0.75)
 	# Host (right)
 	var hr := _column(cols)
 	_label(hr, "Host a World", 21)
-	_host_list = _scroll_list(hr, 190, "HostList")
+	_host_list = _scroll_list(hr, 58, "HostList")
 	_host_empty = _label(_host_list, "No worlds yet. Make a new one to host.", 15)
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
 	_host_btn = _button(hr, "Host Selected World", host_selected)
@@ -891,9 +897,12 @@ func _column(parent: Node) -> VBoxContainer:
 	parent.add_child(c)
 	return c
 
-func _scroll_list(parent: Node, height: float, list_name: String) -> VBoxContainer:
+## A list of rows (min height `row_h` each) that shows MP_ROWS whole rows and scrolls a row at a time (_fit_list).
+func _scroll_list(parent: Node, row_h: float, list_name: String) -> VBoxContainer:
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(0, height)
+	sc.name = list_name + "Scroll"
+	sc.set_meta(&"row_h", row_h)
+	sc.custom_minimum_size = Vector2(0, MP_ROWS * row_h + (MP_ROWS - 1) * 6)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
 	var l := VBoxContainer.new()
@@ -901,13 +910,75 @@ func _scroll_list(parent: Node, height: float, list_name: String) -> VBoxContain
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l.add_theme_constant_override("separation", 6)
 	sc.add_child(l)
+	sc.gui_input.connect(func(e: InputEvent): _list_wheel(sc, e))
+	var bar := sc.get_v_scroll_bar()
+	bar.value_changed.connect(func(_v: float):
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):   # a grabber drag snaps when it lets go
+			_snap_list(sc))
+	bar.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and not e.pressed:
+			_snap_list.call_deferred(sc))
+	_mp_lists.append(sc)
 	return l
+
+## Multiplayer page sizes for this window (built, opened, lists refreshed, window resized): the panel widens with the
+## ui scale (the buttons' text grows with it), each list is exactly MP_ROWS whole rows tall, the scroll bar beside them.
+func _fit_multiplayer() -> void:
+	if _mp_panel == null or not is_instance_valid(_mp_panel) or not _mp_panel.is_inside_tree():
+		return
+	var vp := _mp_panel.get_viewport_rect().size
+	var k := GameTheme.scale_for(vp)
+	_mp_panel.custom_minimum_size.x = maxf(minf(MP_W_PER_SCALE * k, vp.x - 16.0 * k), 0.0)
+	for sc: ScrollContainer in _mp_lists:
+		_fit_list(sc, k)
+
+## One list: height = MP_ROWS rows + the gaps between them (a row = its tallest row's minimum height, so a row never
+## shows in half), the scroll bar its art's full width (8 art px) with a 3 art px gap before the rows.
+func _fit_list(sc: ScrollContainer, k: int) -> void:
+	var box := sc.get_child(0) as VBoxContainer
+	var row_h := float(sc.get_meta(&"row_h", 40.0))
+	for c in box.get_children():
+		if c is Button:
+			row_h = maxf(row_h, c.get_combined_minimum_size().y)
+			if c.has_meta(&"rejoin"):
+				_fit_rejoin(c)
+	var sep := box.get_theme_constant("separation")
+	sc.set_meta(&"pitch", row_h + sep)
+	sc.custom_minimum_size.y = MP_ROWS * row_h + (MP_ROWS - 1) * sep
+	sc.get_v_scroll_bar().custom_minimum_size.x = 8 * k
+	sc.add_theme_constant_override("scrollbar_h_separation", 3 * k)   # the gap between the rows and the bar
+	sc.add_theme_constant_override("scrollbar_v_separation", 3 * k)
+	_snap_list(sc)
+
+## Mouse wheel over a list: one whole row per notch (the default step would stop between rows).
+func _list_wheel(sc: ScrollContainer, e: InputEvent) -> void:
+	var mb := e as InputEventMouseButton
+	if mb == null or not mb.pressed or not (mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]):
+		return
+	var pitch := float(sc.get_meta(&"pitch", 0.0))
+	var bar := sc.get_v_scroll_bar()
+	if pitch <= 0.0 or not bar.visible:
+		return
+	var step := pitch if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN else -pitch
+	bar.value = clampf(snappedf(bar.value, pitch) + step, 0.0, maxf(bar.max_value - bar.page, 0.0))
+	sc.accept_event()
+
+## Scroll to the nearest whole row (keyboard focus already lands on whole rows: the list is MP_ROWS rows tall).
+func _snap_list(sc: ScrollContainer) -> void:
+	var pitch := float(sc.get_meta(&"pitch", 0.0))
+	var bar := sc.get_v_scroll_bar()
+	if pitch <= 0.0:
+		return
+	var v := snappedf(bar.value, pitch)
+	if absf(v - bar.value) > 0.5:
+		bar.value = v
 
 func _open_multiplayer(fresh: bool) -> void:
 	if fresh:
 		_join_label.text = JOIN_HINT
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
+	_fit_multiplayer.call_deferred()
 	if _join_code.is_inside_tree():
 		_join_code.grab_focus()
 
@@ -932,16 +1003,40 @@ func _refresh_recent(list: Array) -> void:
 		b.custom_minimum_size = Vector2(0, 40)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
+		b.set_meta(&"rejoin", e)
+		b.resized.connect(func(): _fit_rejoin(b))
 		var code := String(e.code)
 		b.pressed.connect(func(): rejoin(code))
 		_recent_box.add_child(b)
+	_fit_multiplayer.call_deferred()
 
 ## "Rejoin <world>  |  <host>" (only glyphs the pixel font has; the code when the world has no name).
-static func rejoin_text(e: Dictionary) -> String:
+static func rejoin_text(e: Dictionary, max_w: float = -1.0, font: Font = null, fs: int = 16) -> String:
 	var w := WorldStore.clean_text(String(e.get("world", "")))
 	var h := WorldStore.clean_text(String(e.get("host", "")))
-	var s := "Rejoin " + (w if w != "" else MpRecent.display_code(String(e.get("code", ""))))
-	return s + SEP + h if h != "" else s
+	var head := w if w != "" else MpRecent.display_code(String(e.get("code", "")))
+	var tail := SEP + h if h != "" else ""
+	var s := "Rejoin " + head + tail
+	if font == null or max_w <= 0.0 or _text_w(font, s, fs) <= max_w:
+		return s
+	while head.length() > 1:             # too wide: cut the world name short; the host's name always shows whole
+		head = head.substr(0, head.length() - 1).strip_edges()
+		s = "Rejoin " + head + "..." + tail
+		if _text_w(font, s, fs) <= max_w:
+			break
+	return s
+
+static func _text_w(font: Font, s: String, fs: int) -> float:
+	return font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+
+## A Rejoin button's text for its width (rejoin_text cut to fit; the tooltip keeps the whole line when it is cut).
+func _fit_rejoin(b: Button) -> void:
+	var e: Dictionary = b.get_meta(&"rejoin", {})
+	var sb := b.get_theme_stylebox("normal")
+	var room := b.size.x - (sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT) if sb != null else 0.0) - 2.0
+	b.text = rejoin_text(e, room, b.get_theme_font("font"), b.get_theme_font_size("font_size"))
+	var full := rejoin_text(e)
+	b.tooltip_text = full if b.text != full else ""
 
 func rejoin(code: String) -> void:
 	_join_code.text = MpRecent.display_code(code)
@@ -979,6 +1074,7 @@ func _refresh_host_list() -> void:
 		var b := _host_row(m, group)
 		_host_list.add_child(b)
 		_host_rows[String(m.id)] = b
+	_fit_multiplayer.call_deferred()
 	if not _host_rows.has(_host_sel):
 		_host_sel = String(worlds[0].id) if not worlds.is_empty() else ""
 	select_host(_host_sel)
