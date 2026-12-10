@@ -25,8 +25,12 @@ FF=${FF:-1}
 WORLD=${WORLD:-survival}
 TOUR=${TOUR:--2}
 EXTRA=${EXTRA:-}
+CIT=${CIT:-default}       # lane qa-play-1210: create form Citizens toggle (default|on|off)
+SBSTART=${SBSTART:-town}  # sandbox start: town (Developed town) | empty (Empty land)
 OUT="qa_out/play_s${SEED}_${DIFF}"
 [ "$WORLD" != survival ] && OUT="${OUT}_${WORLD}"
+[ "$CIT" != default ] && OUT="${OUT}_cit${CIT}"
+[ "$SBSTART" != town ] && OUT="${OUT}_${SBSTART}"
 mkdir -p "$OUT"
 echo "== import"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
@@ -34,9 +38,11 @@ echo "== play seed=$SEED diff=$DIFF world=$WORLD tour=$TOUR minutes=$MINUTES rea
 # The driver caps itself at REAL minutes; the outer timeout is a backstop (+4 min).
 timeout $(( (REAL + 4) * 60 )) $G --path . --rendering-driver opengl3 --resolution "$RES" -s tools/qa/play_driver.gd -- \
 	--seed="$SEED" --diff="$DIFF" --minutes="$MINUTES" --real="$REAL" --stop="$STOP" --speed="$SPEED" --ff="$FF" \
-	--world="$WORLD" --tour="$TOUR" --out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
+	--world="$WORLD" --tour="$TOUR" --citizens="$CIT" --sbstart="$SBSTART" --out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
 echo "godot exit: $?"
-grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-500 | head -220
+grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|EXTRA|PLAY END)|SCRIPT ERROR|^ERROR" "$OUT/godot.log" | cut -c1-500 | head -220
+echo "== status rows (every 5 game min)"
+grep -E "^STATUS" "$OUT/godot.log" | cut -c1-420 | head -60
 ERRS=$(grep -c "SCRIPT ERROR" "$OUT/godot.log")
 echo "script errors: $ERRS"
 grep -A3 "SCRIPT ERROR" "$OUT/godot.log" | head -30

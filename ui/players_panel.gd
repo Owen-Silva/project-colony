@@ -1,10 +1,20 @@
 extends CanvasLayer
 ## Multiplayer: the Players panel (lane mp-ui-s4). One row per player with a colony in this world: their colour
 ## swatch (Player.COLORS[info.color]), name, civ, online / offline, "(you)" and a Host marker. The host also gets
-## Kick (online players), Ban (asks once more first) and the invite code with Copy and "New invite code".
+## Kick (online players), Ban (asks once more first), "Move to new PC" (a one-time claim code for that colony, shown
+## under the invite code with Copy and Cancel, to send to the friend privately) and the invite code with Copy and
+## "New invite code".
 ## Opens from the People screen's "Players" button and from the HUD's "<n>/6 online" chip (multiplayer only).
 ## The session is duck-typed (net/session.gd, or a fake in tests and tools/mp_ui_shots.gd): players_info(),
-## signal roster_changed, vars role / code, funcs kick(pid) / ban(pid) -> "" or why not, rotate_code() -> code.
+## signal roster_changed, vars role / code, funcs kick(pid) / ban(pid) -> "" or why not, rotate_code() -> code;
+## optional new_claim(pid) / cancel_claim(pid) -> "" or why not, claim_info(pid) -> {code, expires} (info.claim).
+## Server mode (lane sm-app; net/session.gd's admin API, every part optional): is_admin() gates the admin controls
+## (else role == "host"), so a server's own process shows none and the client playing colony 0 gets them all;
+## server_mode() adds "Stop server" (asks once more); new_link(pid) / cancel_link(pid) / link_info(pid) {code, expires}
+## = "Link another PC" (a code that adds a PC to a colony; both PCs keep playing it); linked_pcs(pid) ->
+## [{id, added, linked, online}] lists a colony's PCs (short id = first 8 hex of the key hash) with Remove ->
+## unlink(pid, id); stop_server(); signal admin_note(op, why) (an admin client's outcome: "" = done) -> msg_label.
+## On an admin client the calls return "" at once and the outcome arrives as admin_note + roster_changed.
 ## Cost: closed = nothing (hidden, not connected). Open = rows rebuilt only on roster_changed (never per frame).
 
 signal closed
@@ -16,6 +26,7 @@ const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
+const PingBars = preload("res://ui/ping_bars.gd")
 
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
@@ -32,12 +43,21 @@ var count_label: Label
 var list_box: VBoxContainer
 var host_box: VBoxContainer          # host only: the invite code row
 var code_label: Label
+var claim_box: VBoxContainer         # host only: the working claim codes (Move to new PC), hidden when none
 var msg_label: Label                 # the last action's result, in friendly words
 var rows := {}                       # pid -> the row's HBoxContainer (tests read these)
-var buttons := {}                    # "kick_<pid>" / "ban_<pid>" / "copy" / "new_code" -> Button
+var buttons := {}                    # "kick_<pid>" / "ban_<pid>" / "move_<pid>" / "claim_copy_<pid>" /
+                                     # "claim_cancel_<pid>" / "copy" / "new_code" -> Button; server mode adds
+                                     # "link_<pid>" / "link_copy_<pid>" / "link_cancel_<pid>" / "unlink_<pid>_<id>"
+                                     # / "stop"
+var link_box: VBoxContainer          # admin only: the working link codes (Link another PC), hidden when none
+var stop_button: Button              # admin of a server only: "Stop server" (asks once more)
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
+var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var _open := false
 var _ban_ask := -1                   # pid whose Ban button asks "Ban for good?" (second press bans)
+var _stop_ask := false               # "Stop server" asks "Stop for everyone?" (second press stops)
+var _asked := {}                     # op -> pid the admin client last asked for (names the admin_note line)
 
 func _init() -> void:
 	layer = 12
@@ -95,6 +115,18 @@ func _init() -> void:
 	nc.pressed.connect(new_code)
 	buttons["new_code"] = nc
 	EUI.note(host_box, "A new code stops the old one for new players. Everyone with a colony here can still rejoin.")
+	claim_box = EUI.vbox(host_box, 2)
+	claim_box.name = "Claims"
+	claim_box.visible = false
+	link_box = EUI.vbox(host_box, 2)
+	link_box.name = "Links"
+	link_box.visible = false
+	stop_button = EUI.button(host_box, "Stop server")
+	stop_button.name = "StopServer"
+	stop_button.tooltip_text = "Save the world and stop the server. Everyone is disconnected."
+	stop_button.pressed.connect(_stop_pressed)
+	stop_button.visible = false
+	buttons["stop"] = stop_button
 	msg_label = EUI.note(col, "")
 	msg_label.name = "Message"
 	msg_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -147,6 +179,7 @@ func open(s = null) -> void:
 	_open = true
 	root.visible = true
 	_ban_ask = -1
+	_stop_ask = false
 	_say("")
 	rebuild()
 
@@ -156,6 +189,7 @@ func close() -> void:
 	_open = false
 	root.visible = false
 	_ban_ask = -1
+	_stop_ask = false
 	closed.emit()
 
 func is_open() -> bool:
@@ -168,13 +202,34 @@ func bind(s) -> void:
 	if session != null and is_instance_valid(session) and session.has_signal("roster_changed") \
 			and session.roster_changed.is_connected(_on_roster):
 		session.roster_changed.disconnect(_on_roster)
+	if session != null and is_instance_valid(session) and session.has_signal("pings_changed") \
+			and session.pings_changed.is_connected(_on_pings):
+		session.pings_changed.disconnect(_on_pings)
+	if session != null and is_instance_valid(session) and session.has_signal("admin_note") \
+			and session.admin_note.is_connected(_on_admin_note):
+		session.admin_note.disconnect(_on_admin_note)
 	session = s
 	if session != null and session.has_signal("roster_changed"):
 		session.roster_changed.connect(_on_roster)
+	if session != null and session.has_signal("pings_changed"):
+		session.pings_changed.connect(_on_pings)
+	if session != null and session.has_signal("admin_note"):
+		session.admin_note.connect(_on_admin_note)
 
 func _on_roster() -> void:
 	if _open:
 		rebuild()
+
+## A new ping table (~2 s) while open: the online rows' bars + ms update in place (buttons and hover stay put).
+## A row that went online / offline since the last rebuild waits for roster_changed (or the HUD's backstop).
+func _on_pings() -> void:
+	if not _open:
+		return
+	ping_updates += 1
+	for p in infos():
+		var h = rows.get(int(p.get("pid", -1)))
+		if h != null and is_instance_valid(h) and h.has_node("Ping"):
+			PingBars.update_cell(h.get_node("Ping"), p, false)
 
 ## Esc closes the panel before the game sees the key (main reads Esc in _unhandled_input).
 func _input(e: InputEvent) -> void:
@@ -193,8 +248,26 @@ func _on_backdrop_input(e: InputEvent) -> void:
 func _live() -> bool:
 	return session != null and is_instance_valid(session)
 
+## The admin controls show: session.is_admin() when the session has it (a server's admin client yes, the server's
+## own process no), else today's role == "host".
+func is_admin() -> bool:
+	if not _live():
+		return false
+	if session.has_method("is_admin"):
+		return bool(session.is_admin())
+	return String(session.role) == "host"
+
+## Old name of is_admin() (kept for callers).
 func is_host() -> bool:
-	return _live() and String(session.role) == "host"
+	return is_admin()
+
+## The world runs as a server (session.server_mode(); false for a session without it).
+func server_mode() -> bool:
+	return _live() and session.has_method("server_mode") and bool(session.server_mode())
+
+## The admin talks to a server over the network: calls return "" at once, the outcome comes as admin_note.
+func _remote() -> bool:
+	return _live() and String(session.role) == "client"
 
 func infos() -> Array:
 	return session.players_info() if _live() else []
@@ -221,19 +294,208 @@ func rebuild() -> void:
 	EUI.clear(list_box)
 	rows.clear()
 	for k in buttons.keys():
-		if String(k).begins_with("kick_") or String(k).begins_with("ban_"):
+		var ks := String(k)
+		if ks.begins_with("kick_") or ks.begins_with("ban_") or ks.begins_with("move_") or ks.begins_with("claim_") \
+				or ks.begins_with("link_") or ks.begins_with("unlink_"):
 			buttons.erase(k)
-	var host := is_host()
+	var host := is_admin()
+	var server := server_mode()
 	count_label.text = "%d/%d online" % [online_count(list), MAX_PLAYERS]
 	for p in list:
-		_row(p, host)
+		_row(p, host, server)
+		if host and _linkable(p, server):
+			_pcs(p)
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
 	if host:
 		code_label.text = String(session.code) if String(session.code) != "" else "(none)"
+	_claims(list if host else [])
+	_links(list if host else [], server)
+	stop_button.visible = host and server and session.has_method("stop_server")
+	stop_button.text = "Stop for everyone?" if _stop_ask else "Stop server"
 
-func _row(p: Dictionary, host: bool) -> void:
+## Link UI for this colony: other players' colonies always; the admin's own (colony 0) only on a server (a normal
+## host plays colony 0 on the host PC). Banned colonies get none.
+func _linkable(p: Dictionary, server: bool) -> bool:
+	if bool(p.get("banned", false)):
+		return false
+	var own := bool(p.get("host", false)) or bool(p.get("me", false))
+	return not own or (server and int(p.get("pid", -1)) == 0)
+
+## The working claim codes: "Claim code for Sam  ABCD-EFGH  [Copy] [Cancel]" plus how to use it.
+func _claims(list: Array) -> void:
+	EUI.clear(claim_box)
+	var any := false
+	for p in list:
+		var c := String(p.get("claim", ""))
+		if c == "" and _remote() and session.has_method("claim_info"):
+			c = String(session.claim_info(int(p.get("pid", 0))).get("code", ""))   # an admin client: from admin_info
+		if c == "" or bool(p.get("host", false)):
+			continue
+		if not any:
+			EUI.heading(claim_box, "Move to a new PC")
+			any = true
+		var pid := int(p.get("pid", 0))
+		var r := EUI.hbox(claim_box, 4)
+		r.name = "Claim_%d" % pid
+		EUI.label(r, "Claim code for %s" % name_of(p))
+		var cl := EUI.label(r, c)
+		cl.name = "ClaimCode"
+		EUI.spacer(r)
+		var cp := EUI.button(r, "Copy")
+		cp.name = "ClaimCopy"
+		cp.pressed.connect(copy_claim.bind(pid))
+		buttons["claim_copy_%d" % pid] = cp
+		var cx := EUI.button(r, "Cancel")
+		cx.name = "ClaimCancel"
+		cx.tooltip_text = "Stop this claim code. %s's colony stays with their old PC." % name_of(p)
+		cx.pressed.connect(cancel_claim.bind(pid))
+		buttons["claim_cancel_%d" % pid] = cx
+	if any:
+		var n := EUI.note(claim_box, "Send it to them privately. On the new PC they type it in Join > \"Moving to a new PC?\". "
+			+ "It works once, for 24 hours; their old PC can't play that colony after.")
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		n.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
+	claim_box.visible = any
+
+## The working link codes: "Link code for Sam  ABCD-EFGH  23 h left  [Copy] [Cancel]" plus how to use it.
+func _links(list: Array, server: bool) -> void:
+	EUI.clear(link_box)
+	var any := false
+	if _live() and session.has_method("link_info"):
+		var now := int(Time.get_unix_time_from_system())
+		for p in list:
+			if not _linkable(p, server):
+				continue
+			var pid := int(p.get("pid", 0))
+			var info = session.link_info(pid)
+			if not info is Dictionary or String(info.get("code", "")) == "":
+				continue
+			if not any:
+				EUI.heading(link_box, "Link another PC")
+				any = true
+			var r := EUI.hbox(link_box, 4)
+			r.name = "Link_%d" % pid
+			EUI.label(r, "Link code for %s" % _whose(p))
+			var cl := EUI.label(r, String(info.get("code", "")))
+			cl.name = "LinkCode"
+			var ex := EUI.note(r, expires_text(int(info.get("expires", 0)), now))
+			ex.name = "LinkExpires"
+			EUI.spacer(r)
+			var cp := EUI.button(r, "Copy")
+			cp.name = "LinkCopy"
+			cp.pressed.connect(copy_link.bind(pid))
+			buttons["link_copy_%d" % pid] = cp
+			var cx := EUI.button(r, "Cancel")
+			cx.name = "LinkCancel"
+			cx.tooltip_text = "Stop this link code. No new PC is added."
+			cx.pressed.connect(cancel_link.bind(pid))
+			buttons["link_cancel_%d" % pid] = cx
+	if any:
+		var n := EUI.note(link_box, "Type it on the other PC in Join > \"Moving to a new PC?\". It works once, for 24 hours; "
+			+ "after that both PCs can play the colony. Send it only to its player.")
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		n.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
+	link_box.visible = any
+
+## "23 h left" / "40 min left" / "expired" for a code's expiry (unix seconds; 0 = unknown -> "").
+static func expires_text(expires: int, now: int) -> String:
+	if expires <= 0:
+		return ""
+	var left := expires - now
+	if left <= 0:
+		return "expired"
+	if left >= 3600:
+		return "%d h left" % ceili(left / 3600.0)
+	return "%d min left" % ceili(left / 60.0)
+
+## The colony's PCs under its row (only once it has a linked PC, so one-PC colonies look as before):
+## "o PC 1a2b3c4d  linked 2026-12-09  [Remove]" (Remove on linked PCs only). The id shown is the first 8 hex of the key hash, never a key.
+func _pcs(p: Dictionary) -> void:
+	if not session.has_method("linked_pcs"):
+		return
+	var pid := int(p.get("pid", 0))
+	var pcs = session.linked_pcs(pid)
+	if not pcs is Array:
+		return
+	var any := false
+	for pc in pcs:
+		if pc is Dictionary and pc_is_linked(pc):
+			any = true
+	if not any:
+		return
+	var box := EUI.vbox(list_box, 1)
+	box.name = "PCs_%d" % pid
+	for pc in pcs:
+		if not pc is Dictionary:
+			continue
+		var id := String(pc.get("id", ""))
+		var on := bool(pc.get("online", false))
+		var r := EUI.hbox(box, 4)
+		r.name = "PC_%s" % short_id(id)
+		var pad := Control.new()
+		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		GameTheme.set_min(pad, Vector2(SWATCH_ART.x, 0))
+		r.add_child(pad)
+		r.add_child(dot(on))
+		var at := pc_linked_at(pc)
+		var when := ("linked " + date_text(at)) if pc_is_linked(pc) and at > 0 else ("linked" if pc_is_linked(pc) else "first PC")
+		var l := EUI.note(r, "PC %s  %s" % [short_id(id), when])
+		l.name = "PCLabel"
+		l.tooltip_text = "Online now" if on else "Offline"
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not pc_is_linked(pc):
+			continue                      # the colony's own PC: Move to new PC replaces it, Remove never
+		var rm := EUI.button(r, "Remove")
+		rm.name = "Remove"
+		rm.tooltip_text = "This PC can no longer play %s. The other PCs keep it." % (
+			"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
+		rm.pressed.connect(remove_pc.bind(pid, id))
+		buttons["unlink_%d_%s" % [pid, id]] = rm
+
+## A PC entry was added by a link code (the colony's first PC is not).
+static func pc_is_linked(pc: Dictionary) -> bool:
+	var v = pc.get("linked")
+	if v is bool:
+		return v
+	return pc_linked_at(pc) > 0
+
+## Unix seconds the PC was linked (0 = unknown / the first PC).
+static func pc_linked_at(pc: Dictionary) -> int:
+	for k in ["added", "linked"]:
+		var v = pc.get(k)
+		if (v is int or v is float) and int(v) > 0:
+			return int(v)
+	return 0
+
+## The short key id shown in the UI: the first 8 characters of the key hash the session gives (never a key).
+static func short_id(id: String) -> String:
+	return id.substr(0, 8)
+
+## A local calendar date for unix seconds ("2026-12-09").
+static func date_text(unix: int) -> String:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
+	return Time.get_date_string_from_unix_time(unix + bias * 60)
+
+## A small round online / offline dot (code-drawn, like the swatch).
+static func dot(on: bool) -> Panel:
+	var d := Panel.new()
+	d.name = "Dot"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = EUI.GOOD if on else EUI.MUTED
+	sb.set_corner_radius_all(int(GameTheme.px(4)))
+	d.add_theme_stylebox_override(&"panel", sb)
+	GameTheme.set_min(d, Vector2(6, 6))
+	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return d
+
+func _whose(p: Dictionary) -> String:
+	return "your colony" if bool(p.get("me", false)) else name_of(p)
+
+func _row(p: Dictionary, host: bool, server := false) -> void:
 	var pid := int(p.get("pid", 0))
 	var on := bool(p.get("online", false))
 	var banned := bool(p.get("banned", false))
@@ -252,10 +514,17 @@ func _row(p: Dictionary, host: bool) -> void:
 	if bool(p.get("host", false)):
 		var hm := EUI.heading(h, "Host")
 		hm.name = "HostMark"
+	if on:
+		PingBars.cell(h, p, false)          # bars + "123 ms" (the host's row has its Host mark, so nothing here)
 	var st := EUI.label(h, "Banned" if banned else ("Online" if on else "Offline"))
 	st.name = "Status"
 	st.add_theme_color_override(&"font_color", EUI.BAD if banned else (EUI.GOOD if on else EUI.MUTED))
-	if not host or bool(p.get("host", false)) or bool(p.get("me", false)) or banned:
+	if not host or banned:
+		return
+	var own := bool(p.get("host", false)) or bool(p.get("me", false)) or (server and pid == 0)   # colony 0: never kicked
+	if own:
+		if _linkable(p, server):
+			_link_button(h, p)            # a server's admin links another PC to their own colony 0
 		return
 	if on:
 		var k := EUI.button(h, "Kick")
@@ -263,11 +532,29 @@ func _row(p: Dictionary, host: bool) -> void:
 		k.tooltip_text = "Remove %s now. Their colony stays and they can rejoin." % name_of(p)
 		k.pressed.connect(kick_player.bind(pid))
 		buttons["kick_%d" % pid] = k
+	if session.has_method("new_claim"):
+		var mv := EUI.button(h, "Move to new PC")
+		mv.name = "Move"
+		mv.tooltip_text = "%s is on a new PC or lost their save? Make a one-time claim code that moves their colony there." % name_of(p)
+		mv.pressed.connect(move_player.bind(pid))
+		buttons["move_%d" % pid] = mv
+	_link_button(h, p)
 	var b := EUI.button(h, "Ban for good?" if _ban_ask == pid else "Ban")
 	b.name = "Ban"
 	b.tooltip_text = "Remove %s and never let them back in. Their colony stays." % name_of(p)
 	b.pressed.connect(_ban_pressed.bind(pid))
 	buttons["ban_%d" % pid] = b
+
+func _link_button(h: HBoxContainer, p: Dictionary) -> void:
+	if not session.has_method("new_link"):
+		return
+	var pid := int(p.get("pid", 0))
+	var lk := EUI.button(h, "Link another PC")
+	lk.name = "Link"
+	lk.tooltip_text = "Make a one-time link code that adds another PC to %s. Both PCs can play it." % (
+		"your colony" if bool(p.get("me", false)) else "%s's colony" % name_of(p))
+	lk.pressed.connect(link_pc.bind(pid))
+	buttons["link_%d" % pid] = lk
 
 ## A small code-drawn colour square with the ink outline (dimmed when the player is offline).
 static func swatch(c: Color, on: bool = true) -> Panel:
@@ -289,11 +576,12 @@ static func swatch(c: Color, on: bool = true) -> Panel:
 # --- Host actions ------------------------------------------------------------------------------------------------
 
 func kick_player(pid: int) -> String:
-	if not is_host():
+	if not is_admin():
 		return _say("Only the host can remove players.")
 	var who := _name_of_pid(pid)
 	removed_pids[pid] = true
 	removing.emit(pid)
+	_asked["kick"] = pid
 	var err := String(session.kick(pid))
 	if err != "":
 		removed_pids.erase(pid)
@@ -313,11 +601,12 @@ func _ban_pressed(pid: int) -> void:
 
 func ban_player(pid: int) -> String:
 	_ban_ask = -1
-	if not is_host():
+	if not is_admin():
 		return _say("Only the host can ban players.")
 	var who := _name_of_pid(pid)
 	removed_pids[pid] = true
 	removing.emit(pid)
+	_asked["ban"] = pid
 	var err := String(session.ban(pid))
 	if err != "":
 		removed_pids.erase(pid)
@@ -328,19 +617,181 @@ func ban_player(pid: int) -> String:
 		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
 	return ""
 
+## Move to new PC: a new one-time claim code for this colony (the old one stops), shown under the invite code.
+func move_player(pid: int) -> String:
+	if not is_admin() or not session.has_method("new_claim"):
+		return _say("Only the host can move a colony.")
+	var who := _name_of_pid(pid)
+	_asked["new_claim"] = pid
+	var err := String(session.new_claim(pid))
+	if err != "":
+		return _say(friendly(err, who))
+	if _open:
+		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
+	if _remote():
+		return _say("Making a claim code for %s..." % who)    # the server's answer comes as admin_note
+	return _say(_claim_made(pid))
+
+func _claim_made(pid: int) -> String:
+	return "Claim code for %s: %s. Send it to them privately." % [_name_of_pid(pid), claim_of(pid)]
+
+func claim_of(pid: int) -> String:
+	if not is_admin() or not session.has_method("claim_info"):
+		return ""
+	return String(session.claim_info(pid).get("code", ""))
+
+func copy_claim(pid: int) -> void:
+	var c := claim_of(pid)
+	if c == "":
+		return
+	DisplayServer.clipboard_set(c)
+	_say("Claim code copied. Send it only to %s." % _name_of_pid(pid))
+
+func cancel_claim(pid: int) -> String:
+	if not is_admin() or not session.has_method("cancel_claim"):
+		return _say("Only the host can move a colony.")
+	_asked["cancel_claim"] = pid
+	var err := String(session.cancel_claim(pid))
+	if err != "":
+		return _say(err)
+	if _open:
+		rebuild()
+	return _say("Claim code for %s cancelled." % _name_of_pid(pid))
+
 func new_code() -> String:
-	if not is_host():
+	if not is_admin():
 		return _say("Only the host can make a new invite code.")
 	var c := String(session.rotate_code())
+	if c == "" and _remote():
+		_asked["rotate_code"] = -1
+		_say("Asking the server for a new invite code...")    # the new code comes with admin_note
+		return ""
 	code_label.text = c
 	_say("New invite code %s. The old code no longer lets new players in." % c)
 	return c
 
 func copy_code() -> void:
-	if not is_host() or String(session.code) == "":
+	if not is_admin() or String(session.code) == "":
 		return
 	DisplayServer.clipboard_set(String(session.code))
 	_say("Invite code copied. Send it to your friends.")
+
+# --- Link another PC / linked PCs / Stop server (server mode) -------------------------------------------------------
+
+## Link another PC: a one-time link code that adds a PC to this colony (both keep playing it), shown under the
+## invite code. A refusal (e.g. the host's own colony on a normal host) is said, not hidden.
+func link_pc(pid: int) -> String:
+	if not is_admin() or not session.has_method("new_link"):
+		return _say("Only the host can link another PC.")
+	var who := _name_of_pid(pid)
+	_asked["new_link"] = pid
+	var err := String(session.new_link(pid))
+	if err != "":
+		return _say(friendly(err, who))
+	if _open:
+		rebuild()                          # the session emits roster_changed too; this covers a quiet fake
+	if _remote() or link_of(pid) == "":
+		return _say("Making a link code for %s..." % who)
+	return _say(_link_made(pid))
+
+func _link_made(pid: int) -> String:
+	return "Link code for %s: %s. Type it on the other PC in Join > \"Moving to a new PC?\"." % [
+		_name_of_pid(pid), link_of(pid)]
+
+func link_of(pid: int) -> String:
+	if not is_admin() or not session.has_method("link_info"):
+		return ""
+	var info = session.link_info(pid)
+	return String(info.get("code", "")) if info is Dictionary else ""
+
+func copy_link(pid: int) -> void:
+	var c := link_of(pid)
+	if c == "":
+		return
+	DisplayServer.clipboard_set(c)
+	_say("Link code copied. Send it only to %s." % _name_of_pid(pid))
+
+func cancel_link(pid: int) -> String:
+	if not is_admin() or not session.has_method("cancel_link"):
+		return _say("Only the host can link another PC.")
+	_asked["cancel_link"] = pid
+	var err := String(session.cancel_link(pid))
+	if err != "":
+		return _say(err)
+	if _open:
+		rebuild()
+	return _say("Link code for %s cancelled." % _name_of_pid(pid))
+
+## Remove: that PC (key) can no longer play this colony; the colony and its other PCs stay.
+func remove_pc(pid: int, id: String) -> String:
+	if not is_admin() or not session.has_method("unlink"):
+		return _say("Only the host can remove a PC.")
+	_asked["unlink"] = pid
+	var err := String(session.unlink(pid, id))
+	if err != "":
+		return _say(friendly(err, _name_of_pid(pid)))
+	if _open:
+		rebuild()
+	return _say("PC %s can no longer play %s's colony." % [short_id(id), _name_of_pid(pid)])
+
+func _stop_pressed() -> void:
+	if not _stop_ask:
+		_stop_ask = true
+		stop_button.text = "Stop for everyone?"
+		return
+	stop_server()
+
+## Stop server (the admin of a server): the server saves the world, tells everyone and quits.
+func stop_server() -> String:
+	_stop_ask = false
+	stop_button.text = "Stop server"
+	if not is_admin() or not server_mode() or not session.has_method("stop_server"):
+		return _say("Only the host can stop the server.")
+	_asked["stop"] = -1
+	var err := String(session.stop_server())
+	if err != "":
+		return _say(err)
+	return _say("Stopping the server. It saves the world first, then everyone is disconnected.")
+
+## An admin client's outcome from the server (admin_result): the line in friendly words, the rows rebuilt.
+func _on_admin_note(op, why) -> void:
+	var o := String(op)
+	var w := String(why)
+	var pid := int(_asked.get(o, -1))
+	_asked.erase(o)
+	if w != "" and (o == "kick" or o == "ban") and pid >= 0:
+		removed_pids.erase(pid)
+		kept.emit(pid)
+	if _open:
+		rebuild()
+	_say(note_text(o, w, pid))
+
+## admin_note(op, why) in friendly words ("" why = it was done).
+func note_text(op: String, why: String, pid := -1) -> String:
+	var who := _name_of_pid(pid) if pid >= 0 else "That player"
+	if why != "":
+		return friendly(why, who)
+	match op:
+		"kick":
+			return "%s was removed. Their colony stays; they can rejoin." % who
+		"ban":
+			return "%s is banned from this world. Their colony stays." % who
+		"rotate_code":
+			return "New invite code %s. The old code no longer lets new players in." % String(session.code) if _live() \
+				else "New invite code made."
+		"new_claim":
+			return _claim_made(pid) if pid >= 0 and claim_of(pid) != "" else "Claim code made."
+		"cancel_claim":
+			return "Claim code for %s cancelled." % who
+		"new_link":
+			return _link_made(pid) if pid >= 0 and link_of(pid) != "" else "Link code made."
+		"cancel_link":
+			return "Link code for %s cancelled." % who
+		"unlink":
+			return "That PC can no longer play %s's colony." % who
+		"stop":
+			return "The server is stopping. It saves the world first."
+	return "Done."
 
 ## The session's refusal in friendly words (unknown texts pass through as they are).
 static func friendly(err: String, who: String) -> String:

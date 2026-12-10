@@ -7,6 +7,17 @@ extends RefCounted
 ## ran wear 1% per WEAR_SECONDS; worn ones run slower (never break); 1 part resets it.
 ## Chance rolls hash the tick and the landing tile (no draws from the sim RNG, so stage 1-2 RNG
 ## streams are untouched). View effects go to colony.fx (never saved or hashed).
+## Fire safety (lane fire-tame, QA S1): before it a fire is a real threat (above). After it:
+## firebreaks (a fire jumps with FIRE_SAFE_SPREAD_PCT, and a fire that was itself caught from a
+## neighbour, `b.caught`, never jumps again, so a fire stays at its first building and the ones
+## touching it) and lightning rods (strikes at FIRE_SAFE_STRIKE_PERMIL, never while a fire burns).
+## Why: lightning only strikes in storms, and storms (then often the dusk call) send everyone to
+## shelter, so a lightning fire burns unfought for minutes while each burning building rolls its
+## own spread: before this the tech changed nothing until a well was built within 12 tiles.
+
+const FIRE_SAFETY := "fire_safety"
+const FIRE_SAFE_SPREAD_PCT := [0, 8, 15]     # vs Defs.FIRE_SPREAD_PCT [0, 35, 60]
+const FIRE_SAFE_STRIKE_PERMIL := [0, 2, 4]   # vs Defs.FIRE_STRIKE_PERMIL [0, 5, 10]
 
 const Defs = preload("res://sim/defs.gd")
 const R = Defs.Res
@@ -38,22 +49,42 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 		if c.difficulty == Defs.Difficulty.PEACEFUL:
 			for b in c.buildings:
 				if b.has("fire"):
-					b.erase("fire")     # switched to Peaceful mid-fire
+					put_out(b)          # switched to Peaceful mid-fire
 		return
 	var d: int = c.difficulty
-	if c.storm_now and roll(c, 1) < int(Defs.FIRE_STRIKE_PERMIL[d]):
+	var safe: bool = c.tech.unlocked(FIRE_SAFETY)
+	if c.storm_now and roll(c, 1) < strike_permil(c, d):
 		var wooden: Array = []
+		var burning := false
 		for b in c.buildings:
-			if b.done and Defs.burns(b.kind) and int(b.get("fire", 0)) == 0:
+			if int(b.get("fire", 0)) > 0:
+				burning = true
+			elif b.done and Defs.burns(b.kind):
 				wooden.append(b)
-		if not wooden.is_empty():
+		if not wooden.is_empty() and not (safe and burning):   # lightning rods: one fire at a time
 			var b: Dictionary = wooden[roll(c, 2) * wooden.size() / 1000]
 			fx(c, "lightning", b)
 			ignite(c, b)
 	for b in c.buildings.duplicate():
 		if int(b.get("fire", 0)) > 0:
-			_burn(c, b, d)
+			_burn(c, b, d, safe)
 	_wear(c, running, gens, d)
+
+## Lightning chance per storm second, in tenths of a percent (lower after Fire safety).
+static func strike_permil(c, d: int) -> int:
+	return int((FIRE_SAFE_STRIKE_PERMIL if c.tech.unlocked(FIRE_SAFETY) else Defs.FIRE_STRIKE_PERMIL)[d])
+
+## Chance (percent) that burning building `b` jumps to a neighbour on a spread try: after Fire
+## safety lower, and 0 for a fire that was itself caught from a neighbour (firebreaks).
+static func spread_pct(c, b: Dictionary, d: int) -> int:
+	if not c.tech.unlocked(FIRE_SAFETY):
+		return int(Defs.FIRE_SPREAD_PCT[d])
+	return 0 if b.has("caught") else int(FIRE_SAFE_SPREAD_PCT[d])
+
+## The fire is over (doused, burned out, Peaceful): clear its keys.
+static func put_out(b: Dictionary) -> void:
+	b.erase("fire")
+	b.erase("caught")
 
 static func ignite(c, b: Dictionary) -> bool:
 	if int(b.get("fire", 0)) > 0 or not Defs.burns(b.kind):
@@ -63,12 +94,14 @@ static func ignite(c, b: Dictionary) -> bool:
 	c._event("Fire! The %s is burning." % String(Defs.bdef(b.kind).name).to_lower())
 	return true
 
-static func _burn(c, b: Dictionary, d: int) -> void:
+static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 	b.fire = int(b.fire) + 1
-	if int(b.fire) % Defs.FIRE_SPREAD_SECONDS == 0 and roll(c, 100 + b.id) < int(Defs.FIRE_SPREAD_PCT[d]) * 10:
+	if int(b.fire) % Defs.FIRE_SPREAD_SECONDS == 0 and roll(c, 100 + b.id) < spread_pct(c, b, d) * 10:
 		for o in c.buildings:
 			if o.id != b.id and o.done and Defs.burns(o.kind) and int(o.get("fire", 0)) == 0 and gap(b, o) <= Defs.FIRE_SPREAD_GAP:
 				o.fire = 1
+				if safe:
+					o.caught = 1      # firebreaks: this one won't jump on (only marked after the tech)
 				fx(c, "fire_spread", o)
 				c._event("The fire spread to the %s." % String(Defs.bdef(o.kind).name).to_lower())
 				break
@@ -80,7 +113,7 @@ static func _burn(c, b: Dictionary, d: int) -> void:
 			c._free_sheep(b, int(b.get("herd", 0)))
 		c._remove_building(b)
 	elif int(Defs.FIRE_BURNOUT[d]) > 0 and int(b.fire) >= int(Defs.FIRE_BURNOUT[d]):
-		b.erase("fire")
+		put_out(b)
 		for r in Defs.RES_COUNT:
 			b.out[r] = 0
 			b.inp[r] = 0
@@ -123,7 +156,7 @@ static func douse(c, a: Dictionary, b) -> void:
 		return
 	var pct: int = int(Defs.DOUSE_PCT[c.difficulty]) + (Defs.WELL_BONUS_PCT if well_near(c, b) else 0)
 	if roll(c, 5000 + a.id) < pct * 10:
-		b.erase("fire")
+		put_out(b)
 		fx(c, "fire_out", b)
 		c._event("The fire in the %s is out." % String(Defs.bdef(b.kind).name).to_lower())
 

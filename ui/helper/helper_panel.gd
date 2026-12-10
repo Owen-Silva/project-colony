@@ -11,6 +11,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const HelperClient = preload("res://ui/helper/helper_client.gd")
+const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")
 
 const KEY := KEY_F4
 const PANEL_W := 380              # art px (the HUD canvas is 640 x 360 art px)
@@ -23,12 +24,16 @@ const DIM := Color(1, 1, 1, 0.72)
 const WARN := Color(1.0, 0.55, 0.45)
 
 ## The player-facing privacy text. Each claim is enforced in code: what the game sends = HelperClient.start()
-## (install id + question only); "no save data" = nothing else is put in the body; what the server keeps and for how
-## long = server/helper (questions table, never answers; hourly purge of rows older than 30 days).
+## (install id + question + the world summary from ui/helper/world_snapshot.gd, built only when you press Ask);
+## "only what you can see" = WorldSnapshot reads your own colony and uses the renderer's fog/vision rules for
+## anyone else, and never includes chat, letters or agreements; "never stores the summary" = server/helper never
+## writes or logs `world` (test/player.test.js); what the server keeps and for how long = server/helper (questions table,
+## never answers; hourly purge of rows older than 30 days).
 const PRIVACY_TEXT := "Your question goes to Owen's server, which passes it to Claude, an AI made by Anthropic, " \
-	+ "and sends back the answer. The game sends only your question and a random id for this copy of the game. " \
-	+ "No save data is sent. Owen's server keeps your questions (never the answers) with that id so he can review " \
-	+ "requests for more questions, and deletes each one after 30 days. Answers come from an AI and can be wrong."
+	+ "and sends back the answer. With it the game sends a random id for this copy of the game and a short text " \
+	+ "summary of what's happening in your game right now (only what you can see; never chat or letters). " \
+	+ "Owen's server never stores the summary. It keeps your questions (never the answers) with that id so he can " \
+	+ "review requests for more questions, and deletes each one after 30 days. Answers come from an AI and can be wrong."
 const INTRO_TEXT := "Ask how something in Project Colony works, or why something happened. " \
 	+ "The helper explains facts and rules; it won't pick strategy for you."
 
@@ -44,6 +49,7 @@ const MSG := {
 
 var main                          # game/main.gd (null in some tests)
 var client := HelperClient.new()
+var events = WorldSnapshot.Events.new()   # my recent messages (main._update_hud feeds it; sent in "world")
 var root: Control
 var center: CenterContainer
 var panel: PanelContainer
@@ -213,6 +219,18 @@ func can_open() -> bool:
 		return false
 	return not main._modal()
 
+## The "world" an ask sends (ui/helper/world_snapshot.gd): what is really going on in my game, at most
+## HelperClient.WORLD_MAX characters; "" (no world key sent) without a game or when it can't be built.
+func world_text() -> String:
+	if main == null or not is_instance_valid(main):
+		return ""
+	# Untyped on purpose: if building it ever hits a script error the call returns null, and the question must
+	# still go (with no world key) rather than abort ask().
+	var w = WorldSnapshot.new().build(main, events)
+	if typeof(w) != TYPE_STRING:
+		return ""
+	return w if w.length() <= HelperClient.WORLD_MAX else w.substr(0, HelperClient.WORLD_MAX)
+
 ## Sends the question (trimmed, at most 400 characters). Ignored while a question is on its way.
 func ask(text: String) -> void:
 	var q := HelperClient.clean_question(text)
@@ -220,7 +238,11 @@ func ask(text: String) -> void:
 		return
 	edit.text = ""
 	_add_entry("You", q, AMBER)
-	_send("/v1/ask", {"question": q})
+	var fields := {"question": q}
+	var w := world_text()
+	if w != "":
+		fields["world"] = w
+	_send("/v1/ask", fields)
 	_render_status()
 
 func request_more() -> void:

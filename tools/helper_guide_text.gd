@@ -109,6 +109,7 @@ static func build() -> String:
 		_army(),
 		_why(),
 		_sandbox_saves(),
+		_multiplayer(),
 	]
 	var text := "\n".join(parts)
 	return text.strip_edges() + "\n"
@@ -211,6 +212,7 @@ static func _controls() -> String:
 	out.append("The controls card (More > Controls) shows:")
 	for l in SurvivalHud.HELP_TEXT.split("\n"):
 		out.append("    " + l.strip_edges())
+	out.append("In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.")
 	out.append("")
 	out.append("The menu bar has %d fixed slots (keys 1-%d or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:" % [MenuRegistry.SLOTS, MenuRegistry.SLOTS])
 	var hints := {
@@ -229,9 +231,10 @@ static func _controls() -> String:
 				items.append(String(it[1]).replace("  ", " "))
 			line += ": " + ", ".join(items)
 		out.append(line)
+	out.append("More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its \"Colony overview\" button opens the colony overview.")
 	out.append("In a sandbox world every slot opens (a slot whose screen does not exist yet says \"%s\")." % MenuRegistry.HINT_BUILDING)
 	out.append("")
-	out.append("Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands:")
+	out.append("Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:")
 	for c in Console.COMMANDS:
 		out.append("- " + String(Console.USAGE[c]))
 	return lines(out)
@@ -280,7 +283,7 @@ static func _intro() -> String:
 	out.append("The game talks about stages, but there is no stage counter in the game: each layer opens on its own rule.")
 	out.append("- Survival, housing and food chains (stages 1-2): available from the start.")
 	out.append("- Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.")
-	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered (see Economy).")
+	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).")
 	out.append("- Trade: the Trade menu opens on first contact with another civilization.")
 	out.append("- Army (stage 5): not in the game yet; the Army menu stays locked.")
 	return lines(out)
@@ -402,7 +405,7 @@ static func _day_night() -> String:
 	out.append("- The hero cannot go inside; he is warm within %d tiles of a housing building or %d tiles of a campfire, and moves at %d%% when cold." % [Defs.SHELTER_WARM_RADIUS, Defs.WARM_RADIUS, Defs.HERO_COLD_SLOW_PCT])
 	out.append("- Health: colonists have %d hp and heal %d hp/s inside housing, %d hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at %d%% speed and gets up at %d hp." % [
 		Defs.COLONIST_HP, Defs.HEAL_SHELTER, Defs.HEAL_WARM, Defs.DOWN_SPEED_PCT, Defs.DOWN_UP_HP])
-	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot." % [
+	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot (an Options setting, on by default)." % [
 		Defs.HERO_HP, t(Defs.HERO_REGEN_EVERY), t(Defs.HERO_REGEN_DELAY), t(Defs.HERO_RESPAWN_TICKS), t(Defs.HERO_RESPAWN_GUARD)])
 	out.append("- Warning: \"Night falls in a minute\" shows %s before the dusk call when there are more colonists than beds and no campfire." % t(Defs.NIGHT_WARN))
 	return lines(out)
@@ -448,9 +451,9 @@ static func _population() -> String:
 		Families.BIRTH_MEALS_PER_HEAD, bp(Families.BIRTH_CHANCE), Families.BIRTH_MEALS_PER_HEAD, Families.BIRTH_MEALS_FULL, day_len(Families.PREGNANCY_DAYS)])
 	out.append("- Migrants come from other civilizations within %d tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of %d-%d young adults from healthy ones while your pull is above %d. They walk in from %d tiles out." % [
 		CivDefs.PLAYER_MIGRATION_RANGE, CivDefs.MIN_GROUP, CivDefs.FRONTIER_GROUP_MAX, CivDefs.FRONTIER_MIN_PULL, Families.MIGRANT_EDGE_TILES])
-	out.append("- Pull (0-100, recomputed daily; the People screen shows it as \"People want to move here\"): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age and after raids). Anyone hungry divides the pull by %d." % [
+	out.append("- Pull (0-100, recomputed daily; the Families card shows it as \"People want to move here: <word>\": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
-	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
+	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab; with citizens on, People > \"Colony overview\", and the Government Laws tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
 	return lines(out)
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
@@ -538,9 +541,12 @@ static func _power_industry() -> String:
 	out.append("- Research huts do nothing until a project is chosen (\"no research set\").")
 	return lines(out)
 
+const Charter = preload("res://sim/charter.gd")
+
 static func _economy() -> String:
 	var out: Array = ["## Economy (stage 4)", ""]
-	out.append("- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says \"%s\", but this version has no Town Hall building: the charter is signed with the console command /charter (or /unlockall), and a sandbox world started as a \"Developed town\" comes chartered. Sandbox worlds open every menu anyway." % MenuRegistry.HINT_ECONOMY)
+	out.append("- The Economy menu (slot 6, or G) opens once the town is chartered. Its lock hint says \"%s\". The steps: research Civics, build the Town Hall (Housing, 3x3, one per colony), and once it is finished open its panel and press \"Sign the town charter\", then \"Sign it\" (or \"Not yet\"). Signing can't be undone. With fewer than %d people it warns that businesses start slowly (%d or more is better), but you can still sign. Without a finished Town Hall the charter is refused (\"Build the Town Hall first: the charter is signed there.\" or \"Finish the Town Hall first: the charter is signed there.\"). After signing, the panel names the new money and points to the Economy menu (G)." % [MenuRegistry.HINT_ECONOMY, Charter.WARN_POP, Charter.WARN_POP])
+	out.append("- With citizens on (self-running families), the charter can't be signed yet: \"%s\" In a sandbox world with citizens off the charter needs no Town Hall, and a \"Developed town\" start comes already chartered. The console cheat /charter (and /unlockall) signs it at once." % Charter.CITIZENS_REASON)
 	out.append("- The charter costs nothing and changes nothing for the colonists: their food, health, work and buildings run exactly as before. The economy is a model of the town on top: each colonist counts as %d citizens, and every worker becomes a public job (builders and haulers count as jobs at the crate). Wages, prices, taxes and unemployment do not affect colonists. The only link to colony storage is the state trading office (below), and once chartered, trade caravans can be paid in coin." % Colony.ECON_SCALE)
 	out.append("- Money: a currency with a generated name and 3-letter symbol, fixed at the charter. Opening money is created once at the charter (treasury, owners and each working class); after that, new money only comes from bank loans. Amounts show with 2 decimals.")
 	out.append("- Time: one economy hour is %s, one economy day is a game day (%s), a quarter is 3 days, a year %d days." % [t(DE.HOUR_TICKS), t(Defs.DAY_TICKS), LC.YEAR_DAYS])
@@ -592,16 +598,16 @@ static func _army() -> String:
 static func _sandbox_saves() -> String:
 	var out: Array = ["## Worlds, saving and sandbox", ""]
 	out.append("- The title screen lists worlds, most recently played first, with Create, Rename and Delete. Creating a world sets its name, type (Survival or Sandbox), difficulty and seed.")
-	out.append("- The game autosaves every %d real seconds (paused time counts) and when the window closes. Esc opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within %d s leaves without saving. The previous good save is kept as a backup." % [int(Main.AUTOSAVE_SECONDS), Main.QUIT_RETRY_MS / 1000])
-	out.append("- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. The Esc menu also pauses.")
-	out.append("- Sandbox worlds: every resource is topped up to %d each second and storage is effectively unlimited (costs are still paid), every technology is researched and every menu opens. People still eat, work, have children, and hazards still happen. Options at creation: start on empty land or in a developed town (%d colonists, finished staffed buildings, chartered economy), and instant build (on by default: sites finish at once). Console: /sandbox on|off, /instant on|off; turning sandbox off restores normal rules but keeps the stock and technologies." % [Sandbox.STOCK, Sandbox.TOWN_COLONISTS])
+	out.append("- The game autosaves every %d real seconds (paused time counts) and when the window closes. Esc first closes the topmost open panel, menu or mode; with nothing open it opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within %d s leaves without saving. The previous good save is kept as a backup." % [int(Main.AUTOSAVE_SECONDS), Main.QUIT_RETRY_MS / 1000])
+	out.append("- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. In single player the Esc menu also pauses; in multiplayer it does not (see Multiplayer).")
+	out.append("- Sandbox worlds: every resource is topped up to %d each second and storage is effectively unlimited (costs are still paid), every technology is researched and every menu opens. People still eat, work, have children, and hazards still happen. Options at creation: start on empty land or in a developed town (%d colonists, finished staffed buildings, chartered economy with citizens off; with citizens on the town is run by families and not chartered), and instant build (on by default: sites finish at once). Console: /sandbox on|off, /instant on|off; turning sandbox off restores normal rules but keeps the stock and technologies." % [Sandbox.STOCK, Sandbox.TOWN_COLONISTS])
 	return lines(out)
 
 static func _modes() -> String:
 	var out: Array = ["## Build mode, command mode, orders and the map", ""]
-	out.append("- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority). V or Esc leaves.")
-	out.append("- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered.")
-	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero (up to %d, names up to %d characters, colours)." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
+	out.append("- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all, C erases areas; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority; Del removes it). V or Esc leaves (Esc first closes an open area menu or drops the armed tool).")
+	out.append("- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered. With citizens on, only the works crew can be selected and ordered; clicking anyone else shows their family.")
+	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero from the main view or the map (up to %d, names up to %d characters, colours)." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
 	out.append("- Build mode (slot 1): free camera with a building picker; left-click places, right-click or Esc drops the held building, Del or Backspace cancels a site with a refund. E opens the full picker.")
 	return lines(out)
 
@@ -618,4 +624,22 @@ static func _why() -> String:
 	out.append("- A colonist died: only on Hard (cold, storm or night stalker bites), or of old age on any difficulty.")
 	out.append("- The hero was knocked out: night cold on Hard (on Chill, cold alone stops at %d hp), storm damage (Hard) or night stalker bites; he respawns after %s and keeps his pack." % [int(Defs.HERO_COLD_FLOOR[1]), t(Defs.HERO_RESPAWN_TICKS)])
 	out.append("- A building cannot be placed: messages include \"too far from the colony\" (over %d tiles from the crate), \"blocked by terrain\", \"overlaps a building\", \"belongs to <civilization>\", \"no ... in range\" or \"only N ... in range (needs %d)\" for gatherers, \"no soil for fields here\" and \"colonists can't reach it\"; stage 3 buildings also need their tech." % [Defs.COLONY_RADIUS, Defs.GATHER_MIN_TILES])
+	return lines(out)
+
+const Player = preload("res://sim/player.gd")
+
+static func _multiplayer() -> String:
+	var out: Array = ["## Multiplayer", ""]
+	out.append("- Multiplayer is in this version: up to %d colonies share one world, one per player. Each player has their own hero, landing party, colonists, storage, research, trade and families. Multiplayer questions are about this game." % Player.MAX)
+	out.append("- The home screen has \"Singleplayer\" and \"Multiplayer\". The Multiplayer page has \"Join a Friend's World\" (an \"Invite code\" box and the \"Join a Friend\" button; ask the host for the invite code on their screen), \"Rejoin a recent world\" (worlds you joined before) and \"Host a World\" (pick a world and press \"Host Selected World\", or \"New World to Host\"), plus \"Back\".")
+	out.append("- The first time you join or host a world you pick a Username and a Civilization name. They can't be changed in that world. Your colony is tied to this install's own secret key, so rejoining from the same install brings your colony and hero back where you left them.")
+	out.append("- Right now the shared world runs on Owen's computer: when he is not hosting, joining fails with \"Could not reach the host\". The Host button works, but friends cannot reach a world hosted on another computer yet. Multiplayer needs an internet connection. What is sent: your username, civilization name, the random key and your moves. The save file stays with the host; a guest's game never saves.")
+	out.append("- Other players' heroes show with their names in their own colour, and every colony plants a flag in its owner's colour. The \"<n>/%d online\" chip on the HUD (click it) and the \"Players\" button (People screen and Colony overview) open the Players panel: one row per player with colour, name, civilization, online or offline, \"(you)\" and the host marker. A note pops up when someone joins or leaves." % Player.MAX)
+	out.append("- What you can see of other colonies: their buildings, fields, roads and fires only on land you have explored, and their colonists and hero only while they are in your sight. Their storage, research and trade are their own.")
+	out.append("- Land: you cannot build inside another player's colony land (\"that land belongs to the <civilization>\"). New players land on a ring around the existing colonies, clear of the computer civilizations.")
+	out.append("- Leaving or losing the connection: your hero leaves the world (keeping his pack) but your colony stays and keeps running: colonists work, eat and sleep while you are away. Rejoining puts your hero back at home. If the host closes the world everyone is sent back with \"The host closed the world.\" Creatures hunt whichever players are online. If the players' games ever fall out of step, the game reloads the host's world by itself.")
+	out.append("- Time in a shared world: pause and speed apply to everyone and the host controls them; a guest's pause or speed-up does not take effect, though a guest can resume or slow down. The Esc menu does not pause a shared world, and Sleep (Z) is off. Cheat commands are host only (\"Only the host can use cheats in multiplayer.\"); /help and /seed work for everyone.")
+	out.append("- The host's Players panel adds Kick (an online player; they can rejoin), Ban (for good; that player cannot join again), the invite code with Copy, and \"New invite code\" (players already in the world still rejoin).")
+	out.append("- There is no player-to-player chat. The T console only runs commands (anything else is \"Unknown command\").")
+	out.append("- PvP (fighting other players) is not in this version. Players cannot attack each other's colonies, heroes or colonists.")
 	return lines(out)

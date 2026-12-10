@@ -91,7 +91,8 @@ func show_building(sim, b: Dictionary) -> void:
 	var k := OwnershipView.code(sim, b)
 	_pub = k < 0
 	var people := rows_at(sim, building_id)
-	var h := "%s  %d/%d" % [HEAD, people.size(), cap]
+	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
+	var h := "%s  %d/%d" % [NOBODY if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
 	var nt := "" if _pub else (PRIVATE_GONE_NOTE if k == 0 else PRIVATE_NOTE % k)
@@ -110,10 +111,16 @@ func show_building(sim, b: Dictionary) -> void:
 		_box.remove_child(c)
 		c.queue_free()
 	rows.clear()
-	if people.is_empty():
-		_label(_box, 13).text = NOBODY
+	# a private building: one row per family ("Family 5 x2"), not one per person; the government can't
+	# move them, so a row each only repeats the name (QA 1210 s3 1280 20). rows[] keys the first member.
+	var fam_row := {}                  # crest -> [label, count] (private only)
 	for r in people:
 		var aid := int(r.aid)
+		if not _pub and fam_row.has(int(r.crest)):
+			var fr: Array = fam_row[int(r.crest)]
+			fr[1] = int(fr[1]) + 1
+			(fr[0] as Label).text = "Family %d  x%d" % [int(r.crest), int(fr[1])]
+			continue
 		var row := HBoxContainer.new()
 		row.name = "CrewAt_%d" % aid
 		GameTheme.set_sep(row, 3)
@@ -122,6 +129,8 @@ func show_building(sim, b: Dictionary) -> void:
 		var l := _label(row, 13)
 		l.text = "Family %d%s" % [int(r.crest), ", kept here" if bool(r.pinned) else ""]
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if not _pub:
+			fam_row[int(r.crest)] = [l, 1]
 		if _pub and bool(r.crew):
 			var mv := _button(row, "Move")
 			mv.name = "CrewAtMove_%d" % aid

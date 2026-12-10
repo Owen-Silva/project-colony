@@ -6,10 +6,15 @@ extends SceneTree
 ##                           design has that property (set before add_child, as the title will)
 ##     title_<page>          (b) the title's "multiplayer" and "names" pages when they exist (preview_recent([...])
 ##                           first when the title has it); a missing page logs "MP UI SKIP <name> <why>"
+##     title_multiplayer_claim  the multiplayer page with the Join column's claim code filled in (Move to new PC)
 ##   --phase=game (pass --no-title too: straight into a game):
 ##     chip                  (d) the HUD players chip on a fake 4-player roster (one offline) plus a join toast
 ##     panel_host            (c) the Players panel, host view (Kick / Ban / invite code)
+##     panel_claim           the host's panel after "Move to new PC" on Leo: the Claims row (code, Copy, Cancel)
 ##     panel_client          (c) the same roster seen by a client (no host buttons)
+##     overview_mp           the Colony overview's Players button (multiplayer only)
+##     tab_list_2p / _6p     the hold-` players list with ping (lane ping-list): host + 1 friend; a client's view of
+##                           6 colonies (mixed pings, one offline, one the world is waiting for)
 ## The fake session is bound to the HUD only (hud.bind_session): Contract and the sim stay single player.
 ## Every saved shot logs "MP UI SHOT <name> <size>".
 ## Usage: <godot> --path . --resolution 1920x1080 -s tools/mp_ui_shots.gd -- --phase=title --out=DIR
@@ -23,18 +28,36 @@ const Contract = preload("res://ui/contract.gd")
 
 class FakeSession extends RefCounted:
 	signal roster_changed
+	signal pings_changed
 	var role := "host"
+	var world := "Maple Hollow"
+	func world_title() -> String:
+		return world
 	var code := "MAPLE-4821"
 	var my_pid := 0
 	var list: Array = []
 	func players_info() -> Array:
-		return list.duplicate(true)
+		var out := list.duplicate(true)
+		for p in out:
+			p["claim"] = String(claims.get(int(p["pid"]), "")) if role == "host" else ""
+		return out
 	func kick(_pid: int) -> String:
 		return ""
 	func ban(_pid: int) -> String:
 		return ""
 	func rotate_code() -> String:
 		return code
+	var claims := {}                                     # pid -> claim code (Move to new PC)
+	func new_claim(pid: int) -> String:
+		claims[pid] = "KQ7R-M2XH"
+		roster_changed.emit()
+		return ""
+	func claim_info(pid: int) -> Dictionary:
+		return {"code": claims[pid], "expires": 0} if claims.has(pid) else {}
+	func cancel_claim(pid: int) -> String:
+		claims.erase(pid)
+		roster_changed.emit()
+		return ""
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(1280, 720)]
 ## Title phase only: the title pages (not the home designs) also at these sizes ("title_<page>_768/_1440.png").
@@ -48,6 +71,8 @@ var _t := 0.0
 var _holder: CanvasLayer
 var _host: FakeSession
 var _client: FakeSession
+var _tab2: FakeSession
+var _tab6: FakeSession
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -103,6 +128,10 @@ func _title_steps(tag: String, pages_only := false) -> void:
 	for page in ["multiplayer", "names"]:
 		_q.append([0.3, func(): _show_title_page(page, tag)])
 		_q.append([0.9, func(): _shot_title_page(page, tag)])
+		if page == "multiplayer":
+			_q.append([0.1, func(): _set_claim_text("KQ7R-M2XH")])
+			_q.append([0.5, func(): _shot_title_page("multiplayer", tag, "title_multiplayer_claim_%s" % tag)])
+			_q.append([0.1, func(): _set_claim_text("")])
 	if pages_only:
 		return
 	var ids: Array = HomeLoader.list_designs()
@@ -141,9 +170,18 @@ func _show_title_page(page: String, tag: String) -> void:
 		_skip("preview_recent_%s" % tag, "the title has no preview_recent()")
 	t.show_page(page)
 
-func _shot_title_page(page: String, tag: String) -> void:
+func _shot_title_page(page: String, tag: String, shot_name := "") -> void:
 	if _title_has(page):
-		_shot("title_%s_%s" % [page, tag])
+		_shot(shot_name if shot_name != "" else "title_%s_%s" % [page, tag])
+
+## The Join column's claim code box (Move to new PC), when the title has one.
+func _set_claim_text(text: String) -> void:
+	var t = _title()
+	var f = t.find_child("ClaimCode", true, false) if t != null else null
+	if f is LineEdit:
+		(f as LineEdit).text = text
+	elif text != "":
+		_skip("title_multiplayer_claim", "the title has no ClaimCode field")
 
 func _show_design(id: String) -> void:
 	_drop_holder()
@@ -177,19 +215,29 @@ func _drop_holder() -> void:
 
 # --- Game phase: (d) the HUD chip + a toast, (c) the Players panel host / client views ------------------------------
 
-static func _p(pid: int, nm: String, civ: String, on: bool, me := false, host := false) -> Dictionary:
-	return {"pid": pid, "name": nm, "civ": civ, "color": pid, "online": on, "host": host, "me": me, "banned": false}
+static func _p(pid: int, nm: String, civ: String, on: bool, me := false, host := false, ms := -1, late := false) -> Dictionary:
+	return {"pid": pid, "name": nm, "civ": civ, "color": pid, "online": on, "host": host, "me": me, "banned": false,
+		"ping": ms if on else -1, "late": late}
 
 func _sessions() -> void:
 	_host = FakeSession.new()
-	_host.list = [_p(0, "Owen", "Riverfolk", true, true, true), _p(1, "Mia", "Stonehold", true),
+	_host.list = [_p(0, "Owen", "Riverfolk", true, true, true), _p(1, "Mia", "Stonehold", true, false, false, 48),
 		_p(2, "Leo", "Ashen Clans", false)]
 	_client = FakeSession.new()
 	_client.role = "client"
 	_client.my_pid = 1
 	_client.code = ""
-	_client.list = [_p(0, "Owen", "Riverfolk", true, false, true), _p(1, "Mia", "Stonehold", true, true),
-		_p(2, "Leo", "Ashen Clans", false), _p(3, "Ana", "Tidewater", true)]
+	_client.list = [_p(0, "Owen", "Riverfolk", true, false, true), _p(1, "Mia", "Stonehold", true, true, false, 48),
+		_p(2, "Leo", "Ashen Clans", false), _p(3, "Ana", "Tidewater", true, false, false, 312)]
+	_tab2 = FakeSession.new()                       # the hold-` list, host view: me + one friend
+	_tab2.list = [_p(0, "Owen", "Riverfolk", true, true, true), _p(1, "Mia", "Stonehold", true, false, false, 48)]
+	_tab6 = FakeSession.new()                       # client view (me = Mia): mixed pings, one offline, one stalling
+	_tab6.role = "client"
+	_tab6.my_pid = 1
+	_tab6.code = ""
+	_tab6.list = [_p(0, "Owen", "Riverfolk", true, false, true), _p(1, "Mia", "Stonehold", true, true, false, 48),
+		_p(2, "Leo", "Ashen Clans", false), _p(3, "Ana", "Tidewater", true, false, false, 312, true),
+		_p(4, "Kai", "Emberfall", true, false, false, 172), _p(5, "Alexandrina", "Northwatch Frontier", true, false, false, 95)]
 
 func _game_steps(tag: String) -> void:
 	_q.append([0.1, func(): _start_roster()])
@@ -197,12 +245,20 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.6, func(): _shot("chip_%s" % tag)])
 	_q.append([0.1, func(): _open_panel(_host)])
 	_q.append([0.6, func(): _shot("panel_host_%s" % tag)])
+	_q.append([0.1, func(): _host.new_claim(2)])     # Leo is on a new PC: the host makes him a claim code
+	_q.append([0.6, func(): _shot("panel_claim_%s" % tag)])
+	_q.append([0.1, func(): _host.cancel_claim(2)])
 	_q.append([0.1, func(): _open_panel(_client)])
 	_q.append([0.6, func(): _shot("panel_client_%s" % tag)])
 	_q.append([0.1, func(): _close_panel()])
 	_q.append([0.1, func(): _open_overview()])
 	_q.append([0.6, func(): _shot("overview_mp_%s" % tag)])
 	_q.append([0.1, func(): _close_overview()])
+	_q.append([0.1, func(): _show_tab(_tab2)])
+	_q.append([0.6, func(): _shot("tab_list_2p_%s" % tag)])
+	_q.append([0.1, func(): _show_tab(_tab6)])
+	_q.append([0.6, func(): _shot("tab_list_6p_%s" % tag)])
+	_q.append([0.1, func(): _show_tab(null)])
 
 func _hud():
 	return main.hud if main != null and "hud" in main and main.hud != null else null
@@ -239,6 +295,18 @@ func _open_panel(s) -> void:
 	else:
 		p.open(s)
 	print("MP UI panel role=%s rows=%d host_box=%s" % [s.role, p.rows.size(), p.host_box.visible])
+
+## The hold-` players list (ui/tab_list.gd) on a fake session, as if the key were held; null = hide, back to none.
+func _show_tab(s) -> void:
+	var h = _hud()
+	if h == null or not ("tab_list" in h) or h.tab_list == null:
+		_skip("tab_list", "no HUD tab_list")
+		return
+	h.bind_session(s)
+	if s != null:
+		h.tab_list.show_list()
+		print("MP UI tab_list rows=%d shown=%s title='%s' count='%s'" % [h.tab_list.rows.size(), h.tab_list.shown,
+			h.tab_list.title_label.text, h.tab_list.count_label.text])
 
 func _close_panel() -> void:
 	var p = PlayersPanel.find(main)

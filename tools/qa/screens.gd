@@ -24,6 +24,7 @@ const S3P = preload("res://tests/test_stage3_pacing.gd")
 const TB = preload("res://tests/test_balance.gd")
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
+const Orders = preload("res://sim/orders.gd")
 const SimScript = preload("res://sim/sim.gd")
 const ColonyScript = preload("res://sim/colony.gd")
 
@@ -354,6 +355,19 @@ func _clear() -> void:
 	if main.command != null and main.command.is_active():
 		main.command.leave(true)
 	await qa.esc_clear(8)
+	# Lane ui-follow item 12: qa._anything_open() does not count the colony overview or the citizens screens
+	# (People / Government), so one left by More > Overview survived _clear and the pause shot's Esc closed it
+	# instead of pausing ('Esc did not open the pause menu' at 2560). Close them directly (main.escape order): a
+	# tapped Esc here opened the pause menu after the People shot (05_m5_tech then shot with [pause] up).
+	for i in 4:
+		if not _screen_left():
+			break
+		var cu = main.get("cit_ui")
+		if main.overview.is_open():
+			main.overview.close()
+		elif cu != null:
+			cu.escape()
+		await qa.frames(2)
 	if main.hud_survival.help.visible:
 		if main.hud_survival.help_close != null and main.hud_survival.help_close.is_visible_in_tree():
 			await qa.click(main.hud_survival.help_close)
@@ -361,6 +375,27 @@ func _clear() -> void:
 			main.hud_survival.close_help()
 	await qa.point(_center() + Vector2(0, -_vp().size.y * 0.3))   # cursor off any panel
 	await qa.frames(3)
+
+## Which main.escape layer the next Esc will close (for the pause shot's note).
+func _esc_layer() -> String:
+	if main.selected_id != 0:
+		return "selected %d" % main.selected_id
+	if main.map_view.visible:
+		return "map"
+	if main.command != null and main.command.is_active():
+		return "command"
+	if main.build_mode != null and main.build_mode.get("active") == true:
+		return "build mode"
+	if main.hud_survival.help.visible:
+		return "help"
+	if _screen_left():
+		return "overview/citizens"
+	return "selection or unknown"
+
+func _screen_left() -> bool:
+	var cu = main.get("cit_ui")
+	return main.overview.is_open() or (cu != null and ((cu.people != null and cu.people.is_open()) \
+		or (cu.gov != null and (cu.gov.is_open() or cu.gov.picker_open()))))
 
 ## A menu-bar slot by its key: open, wait, shot (the screen's panel or the hint bubble), close.
 func _slot(i: int, id: String, panel_of: Callable, settle := 0.4) -> void:
@@ -457,18 +492,46 @@ func _more_rows() -> void:
 		await qa.wait(0.2)
 		await _shot("more_console", main.console.box, "More > Console")
 	if await _more_click("overview"):
-		await qa.until(func(): return main.overview.is_open(), 2.0)
-		await qa.wait(0.3)
-		await _shot("more_overview", main.overview.panel, "More > Overview")
+		# lane ui-follow: with citizens on, More > Overview opens the citizens People screen (main.gd press_menu
+		# "people"); the colony overview is one more click, its "Colony overview" button. Take that click so the
+		# shot shows what it names.
+		var note := "More > Overview"
+		var cu = main.get("cit_ui")
+		if not await qa.until(func(): return main.overview.is_open(), 1.0) and cu != null and cu.people != null \
+				and cu.people.is_open():
+			var ov: Control = cu.people.find_child("OpenOverview", true, false)
+			if ov != null and ov.is_visible_in_tree():
+				await qa.click(ov)
+				note = "More > Overview (People) > Colony overview"
+		if await qa.until(func(): return main.overview.is_open(), 2.0):
+			await qa.wait(0.3)
+			await _shot("more_overview", main.overview.panel, note)
+		else:
+			await _shot("more_overview", null, "%s: the overview did not open" % note)
+			_missing("more_overview", "More > Overview did not open the colony overview")
 
 func _pause() -> void:
 	await _clear()
-	await qa.tap(KEY_ESCAPE)
-	if not await qa.until(func(): return main.hud.panel.visible, 2.0):
-		_missing("pause", "Esc did not open the pause menu")
+	# Lane ui-follow item 12: Esc peels one layer at a time (main.escape: ... selected, map, command, build hand,
+	# selection, help, then the pause menu). At 2560 a layer _clear cannot see survived (run 4), so tap again and
+	# name what each extra Esc closed in the note; MISSING only if 4 Escs never reach the menu.
+	var peeled: Array = []
+	var opened := false
+	for i in 4:
+		var layer := _esc_layer()
+		await qa.tap(KEY_ESCAPE)
+		if await qa.until(func(): return main.hud.panel.visible, 1.0 if i < 3 else 2.0):
+			opened = true
+			break
+		peeled.append(layer)
+	if not opened:
+		_missing("pause", "Esc did not open the pause menu (4 Escs closed: %s)" % ", ".join(peeled))
 		return
 	await qa.wait(0.2)
-	await _shot("pause", main.hud.panel, "Esc")
+	var note := "Esc" if peeled.is_empty() else "Esc x%d (first closed: %s)" % [peeled.size() + 1, ", ".join(peeled)]
+	if not peeled.is_empty():
+		print("SCREENS NOTE pause: %s" % note)
+	await _shot("pause", main.hud.panel, note)
 	var opt: Button = qa.button("Options", main.hud.panel)
 	if opt == null:
 		opt = qa.button("Options")
@@ -557,7 +620,12 @@ func _map_screens() -> void:
 		await qa.wait(0.3)
 		await _shot("waypoint_dialog", main.wp_dialog.panel, "key B")
 		await qa.fill(main.wp_dialog.edit, "QA camp")
-		await qa.tap(KEY_ENTER)
+		# One world is shot at every resolution, so saving each pass piled up identical "QA camp" pins (3-5 in the
+		# sandbox shots). Save it once; later passes shoot the same dialog and cancel it (Esc), keeping one.
+		if qa.wp_find("QA camp").is_empty():
+			await qa.tap(KEY_ENTER)
+		else:
+			await qa.tap(KEY_ESCAPE)
 		await qa.until(func(): return not main.wp_dialog.is_open(), 2.0)
 	await _clear()
 	await qa.tap(KEY_M)
@@ -575,6 +643,38 @@ func _map_screens() -> void:
 	else:
 		_missing("map_fog_waypoint", "M did not open the map")
 
+const AREA_HALF := Vector2(110, 70)
+
+## lane ui-follow: the screen point nearest the centre whose drag rect (+-AREA_HALF) holds forest to chop, clear of
+## the Command card and the screen edges (HUD bars). Falls back to the centre.
+func _chop_spot(cm) -> Vector2:
+	var col = cm.my_colony()
+	if col == null:
+		return _center()
+	var ex = main.sim.get("explore")
+	var vp := _vp()
+	var safe := vp.grow(-100.0)
+	var card: Rect2 = QaLib.rect_of(cm.card) if cm.card != null and cm.card.is_visible_in_tree() else Rect2()
+	var pts: Array = []
+	var step := 40.0
+	var y := safe.position.y + AREA_HALF.y
+	while y <= safe.end.y - AREA_HALF.y:
+		var x := safe.position.x + AREA_HALF.x
+		while x <= safe.end.x - AREA_HALF.x:
+			pts.append(Vector2(x, y))
+			x += step
+		y += step
+	var mid := _center()
+	pts.sort_custom(func(a, b): return a.distance_squared_to(mid) < b.distance_squared_to(mid))
+	for p in pts:
+		var box := Rect2(p - AREA_HALF, AREA_HALF * 2.0)
+		if card.size != Vector2.ZERO and card.grow(16.0).intersects(box):
+			continue
+		var r: Array = cm._rect(main.screen_to_tile(p - AREA_HALF), main.screen_to_tile(p + AREA_HALF))
+		if Orders._scan(col, int(r[0]), int(r[1]), int(r[2]), int(r[3]), "chop", ex).size() >= 6:
+			return p
+	return mid
+
 func _command_area() -> void:
 	await _clear()
 	var cm = main.command
@@ -588,10 +688,18 @@ func _command_area() -> void:
 	await qa.wait(1.2)
 	await qa.tap(KEY_Z)
 	await qa.frames(3)
-	var c := _center()
-	await qa.drag(c - Vector2(110, 70), c + Vector2(110, 70), MOUSE_BUTTON_LEFT, 10)
+	# lane ui-follow: the drag used to sit on the screen centre (the camp), where there is nothing to chop, so the
+	# sim refused the area ("Nothing to chop in that area") and the right click had no area to open a menu on.
+	# Drag over the nearest on-screen patch of forest instead, and wait for the area to exist before the click.
+	var c := _chop_spot(cm)
+	var orders = cm.my_orders()
+	var had: int = orders.areas.size() if orders != null else 0
+	await qa.drag(c - AREA_HALF, c + AREA_HALF, MOUSE_BUTTON_LEFT, 10)
+	var made: bool = await qa.until(func(): return orders != null and orders.areas.size() > had, 3.0)
 	await qa.wait(0.4)
-	await _shot("command_area", cm.card, "V, Z, left drag (tool '%s')" % cm.tool)
+	await _shot("command_area", cm.card, "V, Z, left drag over forest at %s (tool '%s', area made %s)" % [c, cm.tool, made])
+	if not made:
+		_missing("command_area", "the dragged chop area was not created (areas %d)" % had)
 	await qa.tap(KEY_Z)            # disarm the tool so the right click goes to the area
 	await qa.frames(2)
 	await qa.click(c, MOUSE_BUTTON_RIGHT)

@@ -10,6 +10,7 @@ signal play_world(id: String)
 signal new_world(id: String)
 signal quit_pressed
 signal host_world(id: String)                  # lane lockstep: multiplayer
+signal server_world(id: String)                # lane server-mode: Run as server (main starts the server and joins it)
 signal join_world(code: String, name: String)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
@@ -47,6 +48,7 @@ var _page := "home"
 var _overlay: Control
 var _pages := {}
 var _options: Control
+var _continue_btn_home: Button   # ui-follow: one-click Continue on the home page (the last-played world)
 # World list
 var _list: VBoxContainer
 var _empty_label: Label
@@ -56,6 +58,9 @@ var _play_btn: Button
 var _rename_btn: Button
 var _delete_btn: Button
 var _create_btn: Button
+var _busy_label: Label           # lane sm2-lock: the picked world runs in another process (world_busy)
+var _busy_btn: Button            # ... "Join the Server" when it runs as a server
+var _busy_id := ""
 # Create New World
 var _name_edit: LineEdit
 var _seed_edit: LineEdit
@@ -128,6 +133,7 @@ func _ready() -> void:
 		prefs.home_design = resolved
 		prefs.save_cfg()
 	_apply_design(resolved)
+	_build_continue()
 	show_page("home")
 
 # --- Design -----------------------------------------------------------------------
@@ -162,6 +168,8 @@ func _apply_design(id: String) -> void:
 	move_child(design, 0)
 	if design is Control:
 		(design as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		(design as Control).resized.connect(func(): _dodge_continue.call_deferred())
+	_dodge_continue.call_deferred()
 	_lock_design(_page != "home")
 	if _page == "home" and visible:
 		_focus_design()
@@ -216,9 +224,12 @@ func open() -> void:
 func current_page() -> String:
 	return _page
 
-## Esc: a sub-page goes to its parent page; home does nothing.
+## Esc: a sub-page goes to its parent page; home does nothing. Options' own Sound page goes back to Options first
+## (ui-follow: Esc on Title > Options > Sound went straight home).
 func back() -> void:
 	if _page == "home":
+		return
+	if _page == "options" and _options != null and _options.has_method("back") and _options.back():
 		return
 	if _page == "create" and _host_new:      # MP-UI: Create opened from "New World to Host"
 		_host_new = false
@@ -227,6 +238,120 @@ func back() -> void:
 		names_back()
 	else:
 		show_page(PARENT.get(_page, "home"))
+
+## ui-follow: a focused text box (Create New World's name / seed / planet, Multiplayer's code and names, Rename)
+## takes Esc for itself, so Esc did nothing on those pages. Esc there now goes back one page like everywhere else.
+func _input(ev: InputEvent) -> void:
+	if not visible or _page == "home" or not (ev is InputEventKey) or not ev.pressed or ev.echo:
+		return
+	if (ev as InputEventKey).physical_keycode != KEY_ESCAPE:
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	if f is LineEdit and _overlay.is_ancestor_of(f):
+		back()
+		get_viewport().set_input_as_handled()
+
+# --- Continue (ui-follow) ------------------------------------------------------------------
+
+## The last-played world (store order: last_played, newest first), or {} when there is none.
+func last_world() -> Dictionary:
+	if store == null:
+		return {}
+	var w: Array = store.list_worlds()
+	return w[0] if not w.is_empty() else {}
+
+static func continue_text(m: Dictionary) -> String:
+	var n := row_name(m)
+	if n.length() > 24:
+		n = n.left(23) + "..."
+	return "Continue: " + n
+
+## One click from home back into the last-played world. Goes through the world list's own Play, so a world another
+## process holds shows its busy line (and Join the Server) there instead of failing silently on the home page.
+func continue_last() -> bool:
+	var m := last_world()
+	if m.is_empty():
+		return false
+	show_page("worlds")
+	select_world(String(m.id))
+	play_selected()
+	return true
+
+## A title-owned button in the home page's bottom-right corner (every design keeps its own buttons; the corner is
+## clear of each design's logo, buttons and version line). Hidden when there is no world yet.
+func _build_continue() -> void:
+	_continue_btn_home = Button.new()
+	_continue_btn_home.name = "ContinueLast"
+	_continue_btn_home.theme_type_variation = &"GameButton"
+	_continue_btn_home.custom_minimum_size = Vector2(240, 44)
+	_continue_btn_home.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	_continue_btn_home.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_continue_btn_home.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_continue_btn_home.pressed.connect(func(): continue_last())
+	GameTheme.apply(_continue_btn_home)
+	add_child(_continue_btn_home)
+	_continue_btn_home.visible = false
+	get_viewport().size_changed.connect(func(): _dodge_continue.call_deferred())
+
+func _refresh_continue() -> void:
+	if _continue_btn_home == null:
+		return
+	var m := last_world()
+	_continue_btn_home.visible = _page == "home" and not m.is_empty()
+	if not m.is_empty():
+		_continue_btn_home.text = continue_text(m)
+		_continue_btn_home.tooltip_text = "Play %s again, right where you left it." % row_name(m)
+	_dodge_continue.call_deferred()
+
+## Some designs run their button bar to the bottom-right corner (valley_dawn's Quit sat under Continue at 1280x720).
+## Start in the corner, then step up above any design button the Continue button would cover.
+func _dodge_continue() -> void:
+	var b := _continue_btn_home
+	if b == null or not is_instance_valid(b) or not b.visible:
+		return
+	b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	if design == null or not (design is Control):
+		return
+	var others: Array = _continue_obstacles()
+	for _pass in others.size():
+		var r := Rect2(b.global_position, b.size)
+		var hit := false
+		for o in others:
+			var c := o as Control
+			if c == null or not c.is_visible_in_tree():
+				continue
+			var cr := c.get_global_rect()
+			if r.grow(4).intersects(cr):
+				var dy := r.end.y - cr.position.y + 12.0
+				b.offset_top -= dy
+				b.offset_bottom -= dy
+				hit = true
+				break
+		if not hit:
+			return
+
+## What Continue must not cover: every design button, plus a design's bottom bar strip (from_orbit draws its
+## button bar on a Control named "Bar"; a short strip, never a full-screen layer).
+func _continue_obstacles() -> Array:
+	var out: Array = design.find_children("*", "Button", true, false)
+	var dh := (design as Control).size.y
+	for o in design.find_children("*Bar*", "Control", true, false):
+		var c := o as Control
+		if c != null and c.size.y > 0.0 and c.size.y < dh * 0.4:
+			out.append(c)
+	return out
+
+## The Continue button's rect does not overlap any visible design button or bar strip (tests + QA read this).
+func continue_clear_of_design() -> bool:
+	var b := _continue_btn_home
+	if b == null or not b.visible or design == null or not (design is Control):
+		return true
+	var r := Rect2(b.global_position, b.size)
+	for o in _continue_obstacles():
+		var c := o as Control
+		if c != null and c.is_visible_in_tree() and r.intersects(c.get_global_rect()):
+			return false
+	return true
 
 func show_page(name: String) -> void:
 	if name == "join":
@@ -240,6 +365,7 @@ func show_page(name: String) -> void:
 	for k in _pages:
 		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
+	_refresh_continue()
 	match name:
 		"home":
 			_host_new = false
@@ -331,6 +457,11 @@ func _page_worlds() -> Control:
 	sc.add_child(_list)
 	_empty_label = _label(v, "No worlds yet. Create one and land on your first planet.", 17)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_busy_label = _label(v, "", 16)
+	_busy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_busy_label.visible = false
+	_busy_btn = _button(v, "Join the Server", join_busy)
+	_busy_btn.visible = false
 	var r1 := _hrow(v)
 	_play_btn = _button(r1, "Play Selected World", play_selected)
 	_create_btn = _button(r1, "Create New World", func():
@@ -473,6 +604,7 @@ static func fmt_duration(sec: int) -> String:
 
 ## Test hook + row click: select a world in the list (no-op for unknown ids).
 func select_world(id: String) -> void:
+	world_busy("", "", 0)
 	_selected = id if _rows.has(id) else ""
 	for k in _rows:
 		_rows[k].set_pressed_no_signal(k == _selected)
@@ -490,6 +622,25 @@ func _sel_meta() -> Dictionary:
 func play_selected() -> void:
 	if _selected != "" and store != null and not store.world_meta(_selected).is_empty():
 		play_world.emit(_selected)
+
+## Lane sm2-lock: main would not open world <id>: another process has it (line says which). A world running as a
+## server (port > 0) offers Join the Server instead, the way Run as server joins it.
+func world_busy(id: String, line: String, port: int) -> void:
+	_busy_id = id if port > 0 and _pages.has("multiplayer") else ""
+	if _busy_label != null:
+		_busy_label.text = line
+		_busy_label.visible = line != ""
+	if _busy_btn != null:
+		_busy_btn.visible = _busy_id != ""
+
+func join_busy() -> void:
+	var id := _busy_id
+	world_busy("", "", 0)
+	if id == "" or store == null or store.world_meta(id).is_empty():
+		return
+	show_page("multiplayer")   # (main's join watch runs while the title is on Multiplayer)
+	select_host(id)
+	server_world.emit(id)
 
 # --- Create New World -------------------------------------------------------------
 
@@ -835,9 +986,13 @@ var _host_rows := {}                   # id -> Host-list row Button
 var _host_list: VBoxContainer
 var _host_empty: Label
 var _host_btn: Button
+var _server_btn: Button                # lane server-mode: Run as server (enabled with Host Selected World)
+var _as_server := false                # lane server-mode: the host flow in progress is Run as server
+var _host_label: Label                 # lane server-mode: why hosting failed (hidden while empty: no layout change)
 var _pvp_buttons: Array = []
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
 var _join_label: Label                 # the join line: the hint, Connecting..., or why the host said no
+var _join_claim: LineEdit              # optional claim code (the host's "Move to new PC"): main.join_world reads claim_text()
 var _recent_box: VBoxContainer
 var _recent_empty: Label
 var _recent_preview = null             # preview_recent(list): shown instead of the file (shot tools)
@@ -866,6 +1021,15 @@ func _page_multiplayer() -> Control:
 	_join_code.placeholder_text = "ABCD-1234"
 	_join_code.max_length = 12
 	_join_code.text_submitted.connect(func(_t: String): _join_pressed())
+	var mv := _label(jl, "Moving to a new PC? Add the claim code from the host:", 15)
+	mv.name = "ClaimHint"
+	mv.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mv.modulate = Color(1, 1, 1, 0.75)
+	_join_claim = _field(jl, "Claim code", "")
+	_join_claim.name = "ClaimCode"
+	_join_claim.placeholder_text = "optional"
+	_join_claim.max_length = 12
+	_join_claim.text_submitted.connect(func(_t: String): _join_pressed())
 	_button(jl, "Join a Friend", _join_pressed)
 	_join_label = _label(jl, JOIN_HINT, 16)
 	_join_label.name = "JoinStatus"
@@ -883,7 +1047,15 @@ func _page_multiplayer() -> Control:
 	_host_empty = _label(_host_list, "No worlds yet. Make a new one to host.", 15)
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
 	_host_btn = _button(hr, "Host Selected World", host_selected)
+	_server_btn = _button(hr, "Run as server", server_selected)
+	_server_btn.name = "RunAsServer"
+	_server_btn.tooltip_text = "Runs this world in the background with no window, then joins it. Friends can play while you are away from it."
 	_button(hr, "New World to Host", new_world_to_host)
+	_host_label = _label(hr, "", 16)
+	_host_label.name = "HostStatus"
+	_host_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_host_label.add_theme_color_override("font_color", GameTheme.AMBER)
+	_host_label.visible = false
 	var pvp_row := _field_row(hr, "PvP")
 	pvp_row.name = "PvpRow"
 	pvp_row.visible = SHOW_PVP             # hidden rows take no space or separation in the column (no gap)
@@ -983,6 +1155,7 @@ func _snap_list(sc: ScrollContainer) -> void:
 func _open_multiplayer(fresh: bool) -> void:
 	if fresh:
 		_join_label.text = JOIN_HINT
+		host_status("")
 	_refresh_host_list()
 	_refresh_recent(_recent_preview if _recent_preview != null else MpRecent.load_list(recent_path))
 	_fit_multiplayer.call_deferred()
@@ -1047,7 +1220,13 @@ func _fit_rejoin(b: Button) -> void:
 
 func rejoin(code: String) -> void:
 	_join_code.text = MpRecent.display_code(code)
+	if _join_claim != null:
+		_join_claim.text = ""                    # a Rejoin is my own colony already: no claim
 	_join_pressed()
+
+## The Join page's claim code box (moving my colony to this PC), "" when empty or no page.
+func claim_text() -> String:
+	return _join_claim.text.strip_edges() if _join_claim != null else ""
 
 ## Join a Friend: main.join_world makes the session; a new colony's names come from the names page (need_names).
 func _join_pressed() -> void:
@@ -1128,11 +1307,20 @@ func select_host(id: String) -> void:
 	for k in _host_rows:
 		_host_rows[k].set_pressed_no_signal(k == _host_sel)
 	_host_btn.disabled = _host_sel == ""
+	if _server_btn != null:
+		_server_btn.disabled = _host_btn.disabled
 
 func host_selected() -> bool:
+	_as_server = false
+	return begin_host(_host_sel)
+
+## Lane server-mode: Run as server: the same names-first flow as Host Selected World, then server_world.
+func server_selected() -> bool:
+	_as_server = true
 	return begin_host(_host_sel)
 
 func new_world_to_host() -> void:
+	_as_server = false
 	show_page("create")
 	_host_new = true                         # Create's Create / Cancel come back here (create_from_page, back)
 
@@ -1164,8 +1352,23 @@ func hosted_before(id: String) -> bool:
 func _emit_host(id: String) -> void:
 	_names_mode = ""
 	_names_wait = false
+	if _as_server:   # main runs the server and joins it (its join session is not bound here: its retries end often)
+		server_world.emit(id)
+		return
 	host_world.emit(id)
 	_bind_after_emit()
+
+## Lane server-mode step 0: main could not host (port busy, the world would not open or save). Said on the page the
+## player is on: the names page (its Continue tries again) and the Multiplayer page's Host column.
+func host_status(text: String) -> void:
+	if _host_label != null:
+		_host_label.text = text
+		_host_label.visible = text != ""
+	if _page == "names" and _names_note != null and text != "":
+		_names_mode = "host"
+		_names_wait = false
+		_continue_btn.disabled = false
+		_names_note.text = text
 
 func _page_names() -> Control:
 	var v := _panel("Choose Your Names", 640)
@@ -1334,6 +1537,8 @@ func _on_attached(sim, first: bool) -> void:
 	Contract.bind_net(n)
 	_names_wait = false
 	_names_mode = ""
+	if first and String(n.get("role")) == "client" and _join_claim != null:
+		_join_claim.text = ""                    # a claim code works once: never send it again
 	if first and String(n.get("role")) == "client":
 		MpRecent.add(String(n.get("code")), _sim_world(sim), _sim_host(sim), Session.url_from_args(), -1, recent_path)
 

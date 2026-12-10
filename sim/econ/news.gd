@@ -29,6 +29,8 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"your decision", "people living off the land", "an official's decision", "corruption",
 	"market mood"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
+## Lane ui-follow: the one-person words, so a count of 1 reads "1 skilled worker", not "1 skilled workers".
+const CLS_ONE := ["labourer", "skilled worker", "professional", "owner"]
 const TAX_WORDS := ["Income", "Profit", "Sales", "Land"]
 const SHOCK_WORDS := ["fire", "storm", "raid", "depleted deposit", "technology change", "population change"]
 ## Importance by DE.NewsKind (3 = crisis, 2 = decisions and firms, 1 = routine market moves).
@@ -224,9 +226,9 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.FIRM_BANKRUPT:
 			t = "%s went bankrupt: %s; %d jobs lost." % [_firm(s), c, b]
 		DE.NewsKind.HIRE:
-			t = "%d %s hired%s: %s." % [a, _cls(s), (" (%d by the state)" % b) if b > 0 else "", c]
+			t = "%d %s hired%s: %s." % [a, _cls(s, a), (" (%d by the state)" % b) if b > 0 else "", c]
 		DE.NewsKind.LAYOFF:
-			t = "%d %s lost their jobs: %s." % [a, _cls(s), c]
+			t = "%d %s lost %s: %s." % [a, _cls(s, a), "their job" if a == 1 else "their jobs", c]
 		DE.NewsKind.RATE_CHANGE:
 			t = "Interest rate %s to %s (was %s): %s." % [_updown(b - a, "raised", "cut"), _pct(b), _pct(a), c]
 		DE.NewsKind.TAX_CHANGE:
@@ -284,11 +286,11 @@ func text_of(rec: Dictionary) -> String:
 					t = "The fiscal crisis is over: the state pays its bills again."
 		DE.NewsKind.MIGRATION:
 			if b >= 0 and b < DE.CLS_COUNT and b != s:
-				t = "%d %s became %s: %s." % [a, _cls(b), _cls(s), c]
+				t = "%d %s became %s: %s." % [a, _cls(b, a), _cls_as(s, a), c]
 			elif b >= a:
-				t = "%d %s moved to town: %s." % [b - a, _cls(s), c]
+				t = "%d %s moved to town: %s." % [b - a, _cls(s, b - a), c]
 			else:
-				t = "%d %s left town: %s." % [a - b, _cls(s), c]
+				t = "%d %s left town: %s." % [a - b, _cls(s, a - b), c]
 		DE.NewsKind.EXCHANGE_OPEN:
 			t = "The stock exchange opened with %d companies listed." % a
 		DE.NewsKind.OFFICIAL_HIRED:
@@ -368,8 +370,18 @@ func _money(m: int) -> String:
 func _good(g: int) -> String:
 	return DE.GOOD_NAMES[g] if g >= 0 and g < DE.G else "Goods"
 
-func _cls(c: int) -> String:
-	return CLS_WORDS[c] if c >= 0 and c < CLS_WORDS.size() else "people"
+## The class word for n people (n == 1: the singular; the default reads as a group: "wages for labourers").
+static func _cls(c: int, n := 2) -> String:
+	if c < 0 or c >= CLS_WORDS.size():
+		return "person" if n == 1 else "people"
+	return CLS_ONE[c] if n == 1 else CLS_WORDS[c]
+
+## What n people became: "a professional" / "an owner" for one, the plural for more.
+static func _cls_as(c: int, n: int) -> String:
+	var w := _cls(c, n)
+	if n != 1:
+		return w
+	return ("an " if "aeiou".contains(w.left(1)) else "a ") + w
 
 func _firm(fid: int) -> String:
 	var e = econ()

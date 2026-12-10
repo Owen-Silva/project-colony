@@ -312,3 +312,132 @@ of one commit measured 1.033).
     through `CitHost.on_load(sim, saved)` as the acting player: state = attach, the off marker = stays off, no key =
     an old save, adopted only when `HostColony.adopt_old_saves` (the game) and not sandbox/chartered. A one-player
     save is byte-equal to main's.
+
+### Move a colony to a new PC: claim codes (lane mp-claim, 2026-12-09)
+
+A colony belongs to one player key (`user://player_key.txt`; the host keeps `sha256(key) -> pid` in
+`user://worlds/<id>/mp.json`). A friend on a new PC, or one who lost the key file, gets the colony back only through
+the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` (3 at the time; 4 since lane ping-list) are unchanged.
+
+- **Host:** Players panel > "Move to new PC" on another player's row = `Session.new_claim(pid)` (`""` or why:
+  "The host's own colony can't be moved." for pid 0, "That colony has not joined yet." for an unlanded pid, "Only the
+  host can move a colony." on a client). The code is 8 characters from the invite-code alphabet (`ABCD-EFGH`, 31^8),
+  never equal to the invite code or another claim, works for `WorldMp.CLAIM_TTL` (86400 s of real time) and once.
+  A new one replaces the colony's old one; `cancel_claim(pid)` stops it ("That colony has no claim code." if none).
+  `claim_info(pid)` = `{code, expires}` or `{}`; `players_info()` rows carry `"claim"` (host only, `""` otherwise).
+  The host sends the code to the friend privately; it is never in any message the session sends.
+- **Joiner:** Join page > "Claim code" (optional) -> `start_join(url, code, name, civ, claim)` (8 characters after
+  `normalize_code` or empty, else "A claim code has 8 letters and numbers."). The hello is
+  `{t: "hello", proto, ver, code, key, claim}`; `claim` is present only when non-empty. No invite code is needed with a
+  claim: the claim code is the stronger, one-colony secret.
+- **Host `_hello` order:** version, key length, banned key, the host's own key, then with a claim:
+  1. expired -> "That claim code has expired. Ask the host for a new one."
+  2. unknown, used, cancelled, pid 0 or an unlanded pid -> "Wrong claim code. Check it, or ask the host for a new one
+     (each code works once)."
+  3. the key already owns another landed colony -> "This PC already has a colony in this world, so it can't take
+     another one."
+  4. else: the old PC's live connection (if any) loses its slot (as kick) and gets `_refuse` "The host moved your colony to another PC." (refuse + 4001 close
+     carrying the reason, so the close frame cannot overtake it); `WorldMp.take_claim(pid, kh)` (claim erased, old key -> `moved`, new key locked to pid, saved); then
+     `who {known: true}` and `welcome {slot, pid, name, civ, code}` with the colony's own names and
+     `code` = the invite code (the client keeps it for the title's Rejoin list). The join itself is an ordinary
+     rejoin (`player_online`).
+  Without a claim, a key in `moved` (owning nothing) -> "The host moved your colony to another PC. Ask the host if that
+  was a mistake.", before the invite-code check. Every refusal closes the connection: one guess per connection, as for
+  invite codes.
+- **mp.json:** adds `"claims": {"<pid>": {"code": "ABCD-EFGH", "expires": unix seconds}}` and
+  `"moved": ["<sha256 hex>"]`. Pending claims survive a new host session (expiry still applies). An mp.json without
+  them loads with none. Tests: `tests/test_mp_claim.gd`.
+
+### Ping: the online list with ping (lane ping-list, 2026-12-10, PROTO 4)
+
+Session layer only: no ping data ever enters the sim, the lockstep turns, `Lockstep.state_hash` or a save. `PROTO`
+3 -> 4 (a PROTO 3 peer is refused with the usual version message). Math in `net/ping.gd`.
+
+- **Every `Session.PING_EVERY_MS` (2000 ms)**, from `tick()` while a world is attached (`ls.sim != null`, a role set;
+  one int compare per frame otherwise; single player has no session at all):
+  - **Host:** builds `{pid: ms}` from its active peers' smoothed round trips (peers not measured yet are left out),
+    sends every active peer `{t: "pings", p: {"<pid>": ms}, late: [pid]}` then `{t: "ping", ms: <host ticks>}`, and
+    emits `pings_changed`.
+  - **Client:** sends `{t: "ping", ms: <client ticks>}`.
+- **Echo:** either side answers `{t: "ping", ms}` with `{t: "pong", ms}` (same value) at once; the host only for an
+  active peer. The pinger smooths `now - ms` into its round trip (`Ping.smooth`: EMA 0.3, the first sample as is,
+  samples < 0 or > 60000 ignored): host per peer (`_peers[id].rtt`), client its own (`my_ping`).
+- **Client on `pings`:** replaces its table and late list, emits `pings_changed`.
+- **`wait`** gains `pids` (the lockstep pids the world waits for, alongside the `who` names); the host sets its own
+  late list from `ls.missing()` and both sides emit `pings_changed` when it changes. `{who: [], pids: []}` = nobody.
+- **Reads:** `players_info()` rows gain `"ping"` (ms; -1 = none: offline, the host's own row, not measured yet) and
+  `"late"` (bool). `ping_of(pid)`: pid 0 -> -1 (the list shows "Host"); a client's own row -> `my_ping`; else the table.
+  `late_pids()`, `world_title()` (the planet name, as the title's Rejoin list). `signal pings_changed`. `close()`
+  resets it all.
+- **UI:** `ui/tab_list.gd` (hold backtick / tilde, the key above Tab, which is People; multiplayer only; redraws only
+  on `pings_changed` / `roster_changed` while shown), `ui/players_panel.gd` online rows (bars + ms updated in place),
+  `ui/ping_bars.gd` (3 bars: green < 100 ms, yellow < 250 ms, red >= 250 ms). Tests: `tests/test_ping_list.gd`.
+
+### Server mode + Link another PC (lane server-mode, 2026-12-10, PROTO stays 4)
+
+Normal hosting is byte-identical: a world with no links keeps the old mp.json shape, and hello/welcome gain fields
+only when the world runs as a server. The sim, pids and `Lockstep.state_hash` are unchanged.
+
+- **Server mode:** set `Session.server = true` before `start_host`. The host process plays no colony
+  (`my_pid = -1`; lockstep slot 0 has pid -1), and colony 0 goes offline with everyone else at the start.
+  `server_mode()` is true on the server and on every client whose welcome said `"server": true`.
+  `idle()` is true while no peer is joining or active and no roster change is pending; `tick()` then runs no turns
+  until someone joins.
+- **Colony 0 on a server:** the server's own key (`_host_kh`, never refused) or any key linked to pid 0 plays
+  colony 0 from a client. Its welcome adds `"admin": true`, and it is the admin (`is_admin()`; on a normal host,
+  only the host is the admin). Its WORLD changes (pause, speed up) are granted at once (`host_sys`). Other players'
+  WORLD requests go to the admin (next item).
+- **WORLD requests** (lane sm2-net): a client's WORLD command that the lockstep does not run at once (pause, speed
+  up, difficulty, cheat, army_spawn; resume and slowing down still run at once) reaches the host as `ls.request`.
+  The session keeps one request per colony per type (a newer one replaces it) for `Session.ASK_SECONDS` (30 s), each
+  with an id. `world_requests()` = `[{id, pid, cmd}]`, oldest first, on whichever end answers.
+  - Normal hosting: `world_request(pid, cmd)` on the host; `grant(cmd, pid := -1)` runs cmd in the next bundle and
+    `deny(cmd, pid := -1)` drops it (both return "" or why not; the host's grant runs any cmd, as before).
+    Nothing new on the wire: hello/welcome and every message are unchanged.
+  - Server: the server queues `{t: "world_ask", id, pid, cmd}` to the admin (the pid-0 peer, joining or active) and
+    does not emit `world_request` itself. The admin client keeps it and emits `world_request(pid, cmd)`, so it has
+    the same `grant` / `deny`; they send `{t: "admin", op: "grant"|"deny", pid, id}` ("" once sent;
+    "That request is gone (it was answered or it ran out of time)." = `Session.ASK_GONE` when it holds no such
+    request; `NOT_ADMIN` on a plain client). The server checks that the sender is the pid-0 peer and that the id is
+    still waiting, then runs the cmd IT holds (`host_sys`, next bundle; never the admin's copy) or forgets it, and
+    answers `{t: "world_done", id, op, why}` (not admin_result, so the player list shows no note). why is "" (done),
+    ASK_GONE, or NOT_ADMIN for anyone else (the request stays waiting). A client gets `world_note(why)` for a
+    non-empty why.
+  - No admin online on a server: the request is dropped with a log line (nobody is asked; the player sees nothing
+    happen). An admin who joins later does not get requests made before it joined.
+  - UI: `ui/world_requests.gd` (attached by main) shows "<name> asks to <plain words>" with Allow / Deny on whichever
+    end `is_admin()`.
+- **One PC per colony:** a key that gets in on a colony (a rejoin or a link) drops any other live connection playing
+  that pid. That slot goes now, and the reason is "Opened on another PC" (refuse + 4001 close).
+- **Admin over the wire** (server only): client `{t: "admin", op, pid, id}`, where op is kick, ban, rotate_code,
+  new_claim, cancel_claim, new_link, cancel_link, unlink or stop. The server answers
+  `{t: "admin_result", op, why}` ("" = done, which a client receives as `admin_note(op, why)`), then
+  `{t: "admin_info", code, claims, links, pcs, banned}`. admin_info is also sent to pid-0 peers on every roster change.
+  On a client, kick/ban/new_claim/cancel_claim/new_link/cancel_link/unlink/stop_server return "" once asked, or
+  "Only the host can do that." (`Session.NOT_ADMIN`) without asking when not the admin. rotate_code returns "".
+  claim_info/link_info/linked_pcs/players_info "banned" read the last admin_info. A non-admin's admin message
+  gets admin_result NOT_ADMIN. Ops from anyone except a pid-0 peer are refused.
+- **Link another PC:** `new_link(pid)` gives a one-time code (`CLAIM_TTL`, unique across the invite code and every
+  claim and link; a new code replaces the old one). Errors: "The host's colony can be linked only when the world runs
+  as a server." for pid 0 on a normal host; "That colony has not joined yet.". The code itself is `link_info(pid).code`.
+  `cancel_link(pid)` ("That colony has no link code."). The joiner sends it in hello `claim` (the same Join-page
+  field). The host checks claim codes first, then link codes:
+  - an expired link code: "That link code has expired. Ask the host for a new one.";
+  - an unlanded pid: WRONG;
+  - pid 0 on a normal host: "The host's colony is played on the host's PC.";
+  - the key owns another landed colony: TAKEN;
+  - otherwise the key is ADDED to the colony (`WorldMp.take_link`), and the welcome carries `code`.
+  On a normal host, a key mapped to pid 0 by a link is refused with the same host-colony line.
+- **Linked PCs:** `linked_pcs(pid)` = `[{id, added, linked, online}]`. id is the first 8 hex characters of the key
+  HASH (never the key). added is the unix time it was linked (0 = the colony's own PC). The own PC comes first, then
+  linked PCs by time. `unlink(pid, id)` forgets a linked key and drops it if it is playing ("This PC was unlinked
+  from its colony."). Errors: "Only a linked PC can be removed." and "That PC is not linked to this colony.".
+  ban bans every key of the colony. Move to new PC (`take_claim`) drops every older key, linked ones too.
+- **Stop:** `stop_server()` (the admin's "stop"; "This world is not running as a server." otherwise) refuses every
+  peer with "The server was stopped.", then emits `stop_requested`. game/server_main.gd saves, never quits inside
+  the session's tick, and quits on the 3rd frame counting the Stop's own (the session polls first each frame, so 2
+  full polls send the refusals and close frames), and not before `STOP_FLUSH_MS` (500 ms) on a real launch.
+- **mp.json:** adds `"linked": {"<key hash>": unix seconds}` (keys added by a link; `lock` keeps them, and only the
+  colony's own key is replaced) and `"links": {"<pid>": {code, expires}}`, each only when non-empty. `keys_of(pid)`
+  lists the own key first, then linked keys by time; `pid_key(pid)` is the first. Tests: `tests/test_mp_link.gd`,
+  `tests/test_server_mode.gd`.

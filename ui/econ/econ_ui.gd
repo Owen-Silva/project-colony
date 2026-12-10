@@ -8,6 +8,7 @@ extends RefCounted
 const DE = preload("res://sim/econ/defs_econ.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
+const Colony = preload("res://sim/colony.gd")
 
 ## Readable words for DE.Cause (index = cause id). Short, plain, lower case: used inside sentences.
 const CAUSE_TEXT := ["no clear cause", "demand rose", "demand fell", "a shortage", "a glut", "input costs rose",
@@ -130,10 +131,23 @@ static func trend_color(v: int, good_up: bool = true) -> Color:
 		return P.UI_TEXT
 	return GOOD if (v > 0) == good_up else BAD
 
-## "Year 3, day 5, 14:00".
+## "Charter year 3, day 5": the economy's own calendar, counted from the charter (a charter year is DE.YEAR_DAYS
+## world days). No hour: the world clock in the top bar is the one clock.
 static func date_text(snap: Dictionary) -> String:
 	var d: int = int(snap.get("day", 0))
-	return "Year %d, day %d, %02d:00" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1, int(snap.get("hour_of_day", 0))]
+	return "Charter year %d, day %d" % [int(snap.get("year", 0)) + 1, d % DE.YEAR_DAYS + 1]
+
+## Tooltip for the date: how the charter calendar lines up with the world's "Day N".
+static func calendar_note(day: int) -> String:
+	return "Day %d is the world day on the game clock. The economy keeps its own calendar from the charter: a charter year is %d days." % [day, DE.YEAR_DAYS]
+
+## One short line on what "citizens" are (they are not the colonists you see walking around); citizens_tip says more.
+static func citizens_note() -> String:
+	return "Citizens are the economy's people, not your colonists: %d per colonist at the charter." % Colony.ECON_SCALE
+
+static func citizens_tip() -> String:
+	return ("The economy counts its own people: %d citizens for each colonist at the charter. Since then they move in and"
+		+ " out with jobs, satisfaction and free beds. Your colonists are counted apart, in the top bar.") % Colony.ECON_SCALE
 
 # --- Words --------------------------------------------------------------------------------------------------
 

@@ -421,12 +421,22 @@ class Player extends RefCounted:
 				if b.kind == want[0] and b.x == want[1] and b.y == want[2]:
 					ids[i] = b.id
 
+	## Lane cit-progress: in a citizens world the player's goods are the public stock and his sites the public ones
+	## (the families build and pay for their own sites; a family site never holds up his plan). Without citizens
+	## both are the whole colony's, as before.
+	func _have(r: int) -> int:
+		var c = s.colony
+		return int(c.cit.held(0, r)) if c.cit != null else int(c.stock[r])
+
+	func _mine(b) -> bool:
+		return s.colony.cit == null or int(b.get("own", 0)) == 0
+
 	func _think() -> void:
 		_resolve_pending()
 		var c = s.colony
 		var open_sites := 0
 		for b in c.buildings:
-			open_sites += int(not b.done)
+			open_sites += int(not b.done and _mine(b))
 		# simfix3: a site the colonists can't reach (the "can't find a way" event) is taken down and the plan item
 		# placed again elsewhere; it used to hold the one-site-at-a-time player forever (seeds 7, 14).
 		for i in PLAN.size():
@@ -447,13 +457,13 @@ class Player extends RefCounted:
 			var cost: Array = Defs.bdef(kind).cost
 			var owed: Array = Defs.zeros()
 			for b in c.buildings:
-				if not b.done:
+				if not b.done and _mine(b):
 					for r in Defs.RES_COUNT:
 						owed[r] += int(Defs.bdef(b.kind).cost[r]) - int(b.delivered[r])
 			var ok := true
 			var raw_only := true      # short only on logs/stone: save up for it rather than skip ahead
 			for r in Defs.RES_COUNT:
-				if int(c.stock[r]) - owed[r] < int(cost[r]):
+				if _have(r) - owed[r] < int(cost[r]):
 					ok = false
 					raw_only = raw_only and (r == R.LOGS or r == R.STONE)
 			if not ok and raw_only:
@@ -499,7 +509,7 @@ class Player extends RefCounted:
 				s.enqueue(Commands.set_workers(s.tick, hut.id, 0))
 		# A sensible player adds storage when it fills up (seeds 11, 12, 14 stalled with every producer "storage
 		# full"): one more storage near the crate whenever fewer than 40 slots are left for goods.
-		if open_sites == 0 and c.room_for(R.LOGS) < 40 and int(c.stock[R.LOGS]) >= int(Defs.bdef("storage").cost[R.LOGS]):
+		if open_sites == 0 and c.room_for(R.LOGS) < 40 and _have(R.LOGS) >= int(Defs.bdef("storage").cost[R.LOGS]):
 			var sp := _spot("storage", c.home)
 			if sp.x >= 0:
 				s.enqueue(Commands.place(s.tick, "storage", sp.x, sp.y))

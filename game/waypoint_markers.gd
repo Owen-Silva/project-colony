@@ -45,7 +45,7 @@ var _k_mm := Rect2()
 var _k_scale := 0
 var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
-var _taken: Array[Rect2] = []  # pinned label boxes drawn this redraw (de-clutter; reused)
+var _taken: Array[Rect2] = []  # label boxes drawn this redraw (de-clutter; reused)
 var _pin_s := {}              # waypoint id -> [int distance, name, "Lake  328 t", width px, font size] (pinned)
 
 func _init() -> void:
@@ -200,8 +200,17 @@ func _draw_markers() -> void:
 			canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
 			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
 			var nw := _name_width(id, String(wp.name), font, fs)
-			canvas.draw_string(font, Vector2(roundf(p.x - nw * 0.5), tl.y - 3.0 * sc), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
-			canvas.draw_string(font, Vector2(roundf(p.x - float(dist[2]) * 0.5), p.y + fs + sc), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+			# lane polish (10c): the name and the distance never print over an earlier marker's ("QA camp" sat on
+			# "Home" at 0.5x): the usual spot (name above the pin, distance under its tip), else right of the pin,
+			# else left of it; all taken = the usual spot.
+			var side := PIN_W * ps * 0.5 + 2.0 * sc
+			var dw := float(dist[2])
+			var nb := _free_box([Vector2(p.x, tl.y - 3.0 * sc), Vector2(p.x + side + nw * 0.5, tl.y + fs),
+				Vector2(p.x - side - nw * 0.5, tl.y + fs)], nw, fs)
+			var db := _free_box([Vector2(p.x, p.y + fs + sc), Vector2(p.x + side + dw * 0.5, p.y),
+				Vector2(p.x - side - dw * 0.5, p.y)], dw, fs)
+			canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
+			canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 			continue
 		# Pinned: keep clear of the minimap, then pin + arrow pointing the way + the distance.
 		if mm_pad.has_point(p):
@@ -240,6 +249,18 @@ func _draw_markers() -> void:
 func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
 	var lx := clampf(base.x - w * 0.5, 2.0, _k_view.x - w - 2.0)
 	return Rect2(Vector2(roundf(lx), roundf(base.y) - fs), Vector2(w, fs))
+
+## Lane polish (10c): the first of `spots` (label baselines, centred) whose box is clear of the labels drawn so far,
+## else the first; the box is taken either way.
+func _free_box(spots: Array, w: float, fs: int) -> Rect2:
+	var box := _label_box(spots[0], w, fs)
+	for sp: Vector2 in spots:
+		var b := _label_box(sp, w, fs)
+		if not _overlaps(b):
+			box = b
+			break
+	_taken.append(box)
+	return box
 
 func _overlaps(r: Rect2) -> bool:
 	for o in _taken:

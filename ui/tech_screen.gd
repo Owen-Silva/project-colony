@@ -33,6 +33,14 @@ const GAP := Vector2(14, 6)          # art px between cards (wires run in the co
 const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/3/8/4)
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
 const MIN_TREE := 60                 # art px of card tree the scroll keeps on a very short screen
+const BAR_ROOM := 2                  # art px between the last card column and the tree's scrollbar (QA sb2560 05)
+## qa-fun #8: what each multi-card branch is for, from what its cards unlock (Tech.NODES kinds / effects / rules):
+## mining -> mines, smelters, coal generators, poles, machine shops, wind turbines, faster tools / mines / smelters;
+## work_orders -> work orders, logistics (haulers restock), big storage, the Town Hall (civics).
+const BRANCH := {
+	"mining": "Industry branch: ore, iron, power and machine parts.",
+	"work_orders": "Town branch: work orders, haulers, storage and the Town Hall.",
+}
 ## Card icon for nodes that unlock no building (effect / rule nodes): an existing atlas icon.
 const NODE_ICON := {
 	"work_orders": "icon/storage", "logistics": "icon/crate", "roads": "icon/cut stone",
@@ -224,6 +232,8 @@ static func cost_text(tech, id: String) -> String:
 static func describe(tech, id: String, citizens := false) -> String:
 	var n: Dictionary = tech.node(id)
 	var s := "%s (%d pts): %s" % [n.name, int(n.cost), Charter.tech_desc(id, String(n.desc), citizens)]
+	if BRANCH.has(id):
+		s += "  " + String(BRANCH[id])
 	if not n.req.is_empty():
 		var names: Array = []
 		for r in n.req:
@@ -303,6 +313,8 @@ func refresh(sim) -> void:
 	var col = Contract.colony(sim)
 	var tech = col.tech
 	var restyled := false
+	var open_n := 0                      # cards the player can start now (the bright ones)
+	var done_n := 0
 	var on := Charter.citizens_world(col)
 	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
 		_cit_on = on
@@ -310,6 +322,10 @@ func refresh(sim) -> void:
 			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(Tech.NODES[_index(id)].desc), on)
 	for id in cards:
 		var st := node_state(tech, id)
+		if st == State.AVAILABLE:
+			open_n += 1
+		elif st == State.DONE:
+			done_n += 1
 		var p: Dictionary = parts[id]
 		(p.cost as Label).text = cost_text(tech, id)
 		var qi: int = tech.queue.find(id)
@@ -341,8 +357,15 @@ func refresh(sim) -> void:
 				(p.cost as Label).add_theme_color_override(&"font_color", P.UI_TEXT_LIGHT)
 		(p.icon as TextureRect).modulate = Color(1, 1, 1, 0.55) if st == State.LOCKED else Color.WHITE
 	var cur: String = tech.current
-	var line := "Researching: nothing. Pick a glowing card." if cur == "" else \
-		"Researching: %s  %d / %d pts" % [tech.name_of(cur), tech.progress(cur), tech.cost(cur)]
+	var line: String
+	if cur != "":
+		line = "Researching: %s  %d / %d pts" % [tech.name_of(cur), tech.progress(cur), tech.cost(cur)]
+	elif open_n > 0:                     # QA sb2560 05: only point at cards that can actually be started
+		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
+	elif done_n == cards.size():
+		line = "Researching: nothing. Every card is done."
+	else:
+		line = "Researching: nothing. No card is open yet: each needs the cards wired before it."
 	if not tech.queue.is_empty():
 		var qn: Array = []
 		for q in tech.queue:
@@ -479,7 +502,8 @@ func _rescale() -> void:
 		box.offset_bottom = -2.0 * k
 		box.add_theme_constant_override(&"separation", int(k))
 	var sz := Vector2(grid_size.x * CARD.x + (grid_size.x - 1) * GAP.x, grid_size.y * CARD.y + (grid_size.y - 1) * GAP.y)
-	tree.custom_minimum_size = sz * k
+	# QA sb2560 05: room for the scrollbar right of the last card column, so it never sits over a card
+	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
 	wires.size = sz * k
 	grid.size = sz * k
 	detail.custom_minimum_size.x = sz.x * k

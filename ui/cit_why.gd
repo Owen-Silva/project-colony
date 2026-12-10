@@ -173,8 +173,28 @@ static func _plan_why(kind: String, reasons: Array, i: int, card: Dictionary) ->
 		return plain_reason(String(plan.reason))
 	return ""
 
-## A plan reason from the sim (choices.gd) in plain words.
+## A plan reason from the sim (choices.gd) in plain words. Once sited the family's plan reason is "<need>; <site>"
+## (citizens.gd), and the planner's site reasons start with the kind ("farm: on soil 4 tiles from home", "home: ...",
+## planner.gd) that the line around them already names ("plans a farm: farm: on soil"): polish-b drops that lead word
+## from every part, so each reads once ("Plans a farm: on soil 4 tiles from home").
 static func plain_reason(why: String) -> String:
+	if not why.contains("; "):
+		return _plain_part(why)
+	var parts := PackedStringArray()
+	for p: String in why.split("; "):
+		parts.append(_plain_part(p))
+	return "; ".join(parts)
+
+## The planner's "<kind>: " lead (a building kind id, or "home"), "" if `why` has none.
+static func site_lead(why: String) -> String:
+	var m := _rx("lead", "^([a-z_]+): ").search(why)
+	if m == null:
+		return ""
+	var k := m.get_string(1)
+	return m.get_string(0) if k == "home" or Defs.has_kind(k) else ""
+
+static func _plain_part(part: String) -> String:
+	var why := part.substr(site_lead(part).length())
 	var m := _rx("nohome", "^no home of its own").search(why)
 	if m != null:
 		return "no roof of its own"
@@ -212,6 +232,9 @@ static func _other(body: String) -> String:
 	m = _rx("plansl", "^plans a ([a-z_]+): (.*)$").search(body)
 	if m != null:
 		return "Plans a %s: %s" % [_kind_name(m.get_string(1)), plain_reason(m.get_string(2))]
+	m = _rx("sites", "^sites its ([a-z_]+): (.*)$").search(body)     # polish-b: "sites its farm: farm: on soil"
+	if m != null:
+		return "Sites its %s: %s" % [_kind_name(m.get_string(1)), plain_reason(m.get_string(2))]
 	return _cap(_named(body))
 
 ## Kind ids in a sentence -> lower-case display names ("stone_house" -> "stone house").

@@ -107,7 +107,8 @@ var chunks_built: int:         # debug/bench
 var power_overlay := false    # stage 3: networks / wires / short machines (toggle_power_overlay; P in main)
 var _power_btn: Button
 var _power_legend: Label
-var _zi := 3
+const DEFAULT_ZI := 3            # ZOOMS[3] = 3 px per tile: the zoom every open starts at
+var _zi := DEFAULT_ZI
 var _terrain: Control
 var _overlay: Control
 var _fogbg: Control
@@ -192,6 +193,12 @@ func _ready() -> void:
 	_keys_panel.name = "MapKeys"
 	_keys_panel.theme_type_variation = &"GamePanel"
 	_keys_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# lane fix-map-opts: anchored to the bottom-right corner and grown up / left, so a minimum size that changes after
+	# the last layout (a fresh theme's font sizes reach the labels a frame late) still leaves the card on screen. It was
+	# placed at (viewport - stale minimum) and then grew rightwards off the edge at 1920 / 2560 (MapKeys @1550 495 wide).
+	_keys_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_keys_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_keys_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	# in a full-screen holder like PowerUI below (every direct child of the map view fills the screen)
 	var kui := Control.new()
 	kui.name = "KeysUI"
@@ -373,6 +380,10 @@ func open(p_sim, center_x: float, center_y: float) -> void:
 		reset(p_sim)
 	mcx = center_x
 	mcy = center_y
+	# lane fix-map-opts: every open starts at the default zoom (3 px per tile). It kept the last zoom, so after a
+	# far zoom-out the next open showed the island as a ~40 px blob with no waypoint labels. zoom_out_to_map
+	# (main.gd) sets its own zoom right after this.
+	set_zoom_index(DEFAULT_ZI)
 	visible = true
 
 func center_on(x: float, y: float) -> void:
@@ -495,7 +506,7 @@ func update_frame(_delta: float) -> void:
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
 	if get_viewport_rect().size != _laid_for or _power_legend.visible != _laid_legend or _left_top() != _laid_top \
-			or _keys_panel.size != _keys_panel.get_combined_minimum_size():
+			or _keys_panel.size != _keys_panel.get_combined_minimum_size() or _keys_panel.get_rect().end != _keys_end():
 		_layout_ui()
 	_update_wp_list()
 	_update_civ_tip()
@@ -568,10 +579,19 @@ func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
 	var grid := _keys_panel.get_child(0) as GridContainer
 	grid.add_theme_constant_override("h_separation", int(6.0 * k))
 	grid.add_theme_constant_override("v_separation", 0)
-	_keys_panel.reset_size()
 	var ms := _keys_panel.get_combined_minimum_size()
-	_keys_panel.position = (vs - ms - Vector2(4, 4) * k).floor()
-	_keys_panel.size = ms
+	var m := floorf(4.0 * k)
+	# offsets from the bottom-right anchors (lane fix-map-opts): the card ends 4 art px from both edges whatever its size
+	_keys_panel.offset_right = -m
+	_keys_panel.offset_bottom = -m
+	_keys_panel.offset_left = -m - ms.x
+	_keys_panel.offset_top = -m - ms.y
+
+## Where the key card's bottom-right corner belongs: 4 art px in from its full-screen holder's corner (in the
+## holder's coordinates, like get_rect()).
+func _keys_end() -> Vector2:
+	var holder := _keys_panel.get_parent() as Control
+	return holder.size - Vector2.ONE * floorf(4.0 * float(GameTheme.scale_for(get_viewport_rect().size)))
 
 ## The power legend's lines from PowerOverlay.summary ("POWER  1 network   supply 9 / demand 6   1 machine
 ## short   (green enough, ...)"): one fact per line; the colour key is drawn under them (swatches), so the
@@ -636,6 +656,7 @@ func _sync_rows(wps: Array) -> void:
 		if w.name != _row_names[i]:
 			_row_names[i] = w.name
 			(parts[2] as Label).text = w.name
+			(parts[0] as Control).tooltip_text = _row_tip(w.name)
 		if int(w.color) != _row_cols[i]:
 			_row_cols[i] = int(w.color)
 			(parts[1] as Control).set_meta(&"col", int(w.color))
@@ -683,6 +704,7 @@ func _make_row(w: Dictionary) -> Array:
 	row.focus_mode = Control.FOCUS_NONE
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_min(row, Vector2(0, WP_ROW_H))
+	row.tooltip_text = _row_tip(w.name)   # lane fix-map-opts: the row had no text and no tooltip (QA icon-only audit)
 	row.pressed.connect(_on_wp_row.bind(id))
 	_wp_rows.add_child(row)
 	var hb := HBoxContainer.new()
@@ -723,12 +745,15 @@ func _make_row(w: Dictionary) -> Array:
 	ed.texture_normal = _glyph(4)
 	ed.texture_hover = _glyph(5)
 	ed.texture_pressed = _glyph(5)
-	ed.tooltip_text = "Edit"
+	ed.tooltip_text = "Edit name and colour"
 	ed.pressed.connect(_on_wp_edit.bind(id))
 	hb.add_child(ed)
 	var parts := [row, sw, nm, dl, eye]
 	_style_row_hidden(parts, w.hidden)
 	return parts
+
+static func _row_tip(nm: String) -> String:
+	return "Centre the map on %s" % nm
 
 func _glyph_button(_id: int, nm: String) -> TextureButton:
 	var b := TextureButton.new()
@@ -798,25 +823,47 @@ func _wp_px() -> int:
 	return maxi(1, GameTheme.scale_for(get_viewport_rect().size) - 1)
 
 ## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
-## 3 px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+## WP_HIT_GROW px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+## Lane late-clarity (QA F10): while a building is in hand (ghost set) the right click also means "place
+## here", so only a drawn pixel of the pin counts (no grow, not its clear corners): at 3 px a tile the grown
+## rect took a click 2 tiles from the pin and opened its editor instead of placing. Editing stays: right-click
+## the pin itself (in hand or not), anywhere on the grown rect with nothing in hand, or the waypoint list's pencil.
+const WP_HIT_GROW := 3.0
 func waypoint_at(sp: Vector2) -> int:
 	var ex = sim_explore(sim, me)
 	if ex == null:
 		return 0
 	var s := float(_wp_px())
+	var placing := not ghost.is_empty()
 	var best := 0
 	var best_d := INF
 	for w in ex.waypoints:
 		if w.hidden:
 			continue
-		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s).grow(3.0)
-		if not r.has_point(sp):
-			continue
+		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s)
+		if placing:
+			if not _pin_pixel_at(WP_HOME if w.auto == "home" else WP_PIN, r, s, sp):
+				continue
+		else:
+			r = r.grow(WP_HIT_GROW)
+			if not r.has_point(sp):
+				continue
 		var d := sp.distance_squared_to(r.get_center())
 		if d <= best_d:
 			best_d = d
 			best = int(w.id)
 	return best
+
+## True when sp is on a drawn (not '.') pixel of bitmap bm placed in rect r at s screen px per pin pixel.
+static func _pin_pixel_at(bm: Array, r: Rect2, s: float, sp: Vector2) -> bool:
+	if not r.has_point(sp):
+		return false
+	var row := int((sp.y - r.position.y) / s)
+	var col := int((sp.x - r.position.x) / s)
+	if row < 0 or row >= bm.size():
+		return false
+	var line := String(bm[row])
+	return col >= 0 and col < line.length() and line[col] != "."
 
 ## Right-click on the map (main.gd): edit the waypoint under sp, else a new one on the tile under sp.
 ## Does nothing while wp_dialog is null.
@@ -1717,6 +1764,7 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 	var ex = sim_explore(sim, me_of(v) if is_mp(sim) else 0)
 	if ex == null or ex.waypoints.is_empty():
 		return
+	_wp_taken.clear()
 	var tex := _wp_atlas()
 	var s := float(maxi(1, px))
 	var small := edge.has_area()
@@ -1758,7 +1806,39 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 			o.draw_texture_rect_region(tex, r, fsrc, col)
 			o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
 		if font != null:     # caps (7 font px) centred on the pin's head (head centre ~ 3.5 pin px down)
-			o.draw_string(font, Vector2(r.end.x + 2.0 * lk, roundf(r.position.y + 3.5 * s + 3.5 * lk)), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+			var at := _wp_label_at(r, String(w.name), font, fs, float(lk), s)
+			o.draw_string(font, at, w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+
+## Lane polish (10c): name boxes drawn this call (reused) and name widths (name -> [font size, width]).
+static var _wp_taken: Array[Rect2] = []
+static var _wp_name_w := {}
+
+## Lane polish (10c): where a waypoint's name goes (baseline start): right of its pin as before, unless that box
+## overlaps a name drawn earlier this call ("QA camp" on "Home" when zoomed out); then left of the pin, a line
+## under, a line over; all taken = right of the pin. The box is taken either way.
+static func _wp_label_at(r: Rect2, nm: String, font: Font, fs: int, lk: float, s: float) -> Vector2:
+	var c = _wp_name_w.get(nm)
+	if c == null or int(c[0]) != fs:
+		c = [fs, font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x]
+		_wp_name_w[nm] = c
+	var w: float = c[1]
+	var base := roundf(r.position.y + 3.5 * s + 3.5 * lk)
+	var h := 8.0 * lk                    # caps (7 font px) + a px
+	var right := r.end.x + 2.0 * lk
+	var spots: Array = [Vector2(right, base), Vector2(r.position.x - 2.0 * lk - w, base), Vector2(right, base + h + lk),
+		Vector2(right, base - h - lk)]
+	var pick: Vector2 = spots[0]
+	for sp: Vector2 in spots:
+		var ok := true
+		for t: Rect2 in _wp_taken:
+			if t.intersects(Rect2(sp.x, sp.y - 7.0 * lk, w, h).grow(lk)):
+				ok = false
+				break
+		if ok:
+			pick = sp
+			break
+	_wp_taken.append(Rect2(pick.x, pick.y - 7.0 * lk, w, h))
+	return pick
 
 ## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
 ## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
