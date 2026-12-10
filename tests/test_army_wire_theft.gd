@@ -42,7 +42,7 @@ static func _set_stock(c, vals: Dictionary) -> void:
 		c.stock[i] = int(vals.get(i, 0))
 
 ## [sim, store building] : pid 1 joined, pid 0's squad of MEN militia guarding a tile next to pid 1's first finished
-## store building; pid 1's protection opened when `open`. [] on a setup failure (already reported).
+## store building; pid 1's protection opened (after the setup step) when `open`. [] on a setup failure (already reported).
 static func _theft_world(t, open: bool) -> Array:
 	var s = Sim.new()
 	s.new_game(SEED)
@@ -70,9 +70,9 @@ static func _theft_world(t, open: bool) -> Array:
 		return []
 	_apply_now(s, [CA.army_order(0, [sq], "guard", at.x, at.y)])
 	t.check(s.army.orders == null or s.army.orders.pvp_intent(sq), "a guard order is PvP intent")
+	s.step()   # (protection still on: the 30-tick pass cannot start the assault on the setup's own stock)
 	if open:
 		s.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = s.tick
-	s.step()
 	var ld: int = s.army.squads.leader[sq]
 	if ld < 0:
 		ld = s.army.squads.members[sq][0]
