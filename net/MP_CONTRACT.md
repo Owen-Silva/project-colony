@@ -336,8 +336,8 @@ the host. Ownership data only: the sim, pids, `Lockstep.state_hash` and `PROTO` 
      (each code works once)."
   3. the key already owns another landed colony -> "This PC already has a colony in this world, so it can't take
      another one."
-  4. else: the old PC's live connection (if any) gets `refuse` "The host moved your colony to another PC." and is
-     dropped; `WorldMp.take_claim(pid, kh)` (claim erased, old key -> `moved`, new key locked to pid, saved); then
+  4. else: the old PC's live connection (if any) loses its slot (as kick) and gets `_refuse` "The host moved your colony to another PC." (refuse + 4001 close
+     carrying the reason, so the close frame cannot overtake it); `WorldMp.take_claim(pid, kh)` (claim erased, old key -> `moved`, new key locked to pid, saved); then
      `who {known: true}` and `welcome {slot, pid, name, civ, code}` with the colony's own names and
      `code` = the invite code (the client keeps it for the title's Rejoin list). The join itself is an ordinary
      rejoin (`player_online`).

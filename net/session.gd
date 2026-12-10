@@ -295,10 +295,15 @@ func _hello(id: int, m: Dictionary) -> void:
 			_drop(other, "reconnected")
 	if claimed >= 0:
 		for other in _peers.keys():   # the colony's old PC, if it is still here, goes (its key no longer owns it)
-			if other != id and int(_peers[other].pid) == claimed:
-				_queue(other, JSON.stringify({"t": "refuse", "why": "The host moved your colony to another PC."}))
-				_flush(other)
-				_drop(other, "moved to a new PC")
+			if other != id and int(_peers[other].pid) == claimed and String(_peers[other].state) != "closing":
+				var op: Dictionary = _peers[other]
+				if int(op.slot) >= 0:            # as kick(): the slot goes now, the reason rides on a 4001 close
+					ls.host_remove_player(int(op.slot))
+					op.slot = -1
+					_log("%s moved to a new PC" % String(op.name))
+					_say("%s moved to a new PC" % String(op.name))
+					roster_changed.emit()
+				_refuse(other, "The host moved your colony to another PC.")
 		wm.take_claim(claimed, kh)
 		_log("colony %d moved to a new PC (claim code used)" % claimed)
 	p.kh = kh
