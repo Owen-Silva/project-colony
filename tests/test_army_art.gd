@@ -234,7 +234,6 @@ func test_army_atlas_digest(t) -> void:
 ## nudges and recolours stay well under it, a real distinguishing item (weapon, headgear, pack) clears it. The closest
 ## pair when this was set (run 1 of lane L13) was trooper / rocket_soldier at 50 px; every old pair is above 80.
 const SIL_MIN := 40
-const AU = preload("res://game/art/recipes/army_units.gd")
 const AB = preload("res://game/art/recipes/army_beasts.gd")
 
 func _sil_mask(im: Image) -> PackedByteArray:
