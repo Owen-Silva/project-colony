@@ -62,8 +62,8 @@ static func _ground(w: int, h: int, dirt: bool) -> Image:
 
 func _raw() -> void:
 	var AU = load("res://game/art/recipes/army_units.gd")
-	if AU == null:
-		_err("army_units.gd did not load")
+	if AU == null or not (AU as GDScript).can_instantiate():
+		_err("army_units.gd did not compile")
 		return
 	var t0 := Time.get_ticks_msec()
 	var rows: Array = []

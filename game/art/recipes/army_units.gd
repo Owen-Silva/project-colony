@@ -399,7 +399,7 @@ static func _bow(im: Image, h: Vector2, a: Vector2, f: Vector2, bend: float, dra
 		var t := k / 8.0
 		var p := h + a * (half * t) - f * (bend * t * t) + f * 0.6
 		Px.put(im, roundi(p.x), roundi(p.y), P.WOOD[3])
-	for s in [-1.0, 1.0]:
+	for s: float in [-1.0, 1.0]:
 		var tip := h + a * (half * s) - f * bend
 		Px.put(im, roundi(tip.x), roundi(tip.y), P.BRASS[3])
 
