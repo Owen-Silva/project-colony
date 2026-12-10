@@ -456,7 +456,8 @@ static func _torso(im: Image, kind: String, cx: float, cy: float, sq: int) -> vo
 			C._rim(im, P.CLOTH_CREAM[0])
 			for k in 10:
 				Px.tint(im, ix + 5 - k, int(cy) - 5 + k, P.LEATHER[1])
-			var ty := int(cy)
+			# the cross sits 2 px lower than the first cut, so the coif's chin no longer hides its top arm (it read as a V)
+			var ty := int(cy) + 2
 			Px.rect(im, ix - 2, ty - 4, 3, 7, KEY[1])
 			Px.rect(im, ix - 4, ty - 2, 7, 3, KEY[1])
 			Px.rect(im, ix - 2, ty - 4, 2, 6, KEY[2])
@@ -624,6 +625,9 @@ static func _coif(big: Image, blink: bool) -> void:
 static func _rag_hood(big: Image, blink: bool) -> void:
 	var hood := Px.img(HEAD_W, HEAD_H)
 	Px.ellipse(hood, 11.5, 15.9, 9.0, 8.1, P.GRAVEL[2])
+	# a short cowl point flopped back and down (the archer's point stands long and straight; this one droops)
+	Px.poly(hood, PackedVector2Array([Vector2(10.5, 8.0), Vector2(4.5, 4.0), Vector2(1.0, 6.5),
+		Vector2(1.5, 10.5), Vector2(4.5, 13.0)]), P.GRAVEL[2])
 	for t: Vector2 in [Vector2(3.5, 19.0), Vector2(6.0, 22.0), Vector2(9.5, 23.0)]:
 		Px.poly(hood, PackedVector2Array([t + Vector2(-1.5, -1.5), t + Vector2(1.5, -1.0), t + Vector2(-1.0, 3.0)]),
 			P.GRAVEL[2])
