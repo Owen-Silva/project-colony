@@ -14,6 +14,7 @@ const Settings = preload("res://ui/settings.gd")
 const Hud = preload("res://ui/hud.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const Bench = preload("res://game/bench.gd")
+const Prewarm = preload("res://game/prewarm.gd")   # lane prewarm
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
@@ -185,6 +186,14 @@ var _srv_port := 0             # lane sm2-lock: ... its port (0 = host_port; a r
 var _srv_own := 0              # lane sm2-lock: the server process this game started (its admin's quit stops it)
 var _srv_in := 0               # lane sm2-lock: instance id of the session joined to that server (0 = none)
 var _lock_id := ""             # lane sm2-lock: the world whose "game" WorldLock this game holds ("" = none)
+var _srv_own_port := 0         # lane prewarm: the port of the server this game started (_srv_own)
+var _srv_own_world := ""       # lane prewarm: ... and its world
+var _stopper = null            # lane prewarm: a session that joined that server only to ask it to stop
+var _stop_until := 0           # ... give up at this Time.get_ticks_msec()
+var _stop_asked := false       # ... the stop went out
+var _stop_ended := false       # ... the server closed the session (it stopped)
+var _quit_when_stopped := false   # ... the window was closed: quit once the stopper is done
+var game_quit: Callable        # lane prewarm: tests: called instead of get_tree().quit() when the window closes
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -1087,6 +1096,7 @@ func press_menu(i: int) -> void:
 	var r: String = menus.press(i)
 	if r == "locked" or r == "building":       # lane sandbox: "building" = unlocked, screen not in the game yet
 		menu_bar.show_hint(i)
+		ui_sound("ui_deny")                     # lane prewarm: a refused key is heard, not only seen
 	elif r == "opened" or r == "ran":
 		menu_bar.flash_name(i)                  # integ4: the menu's name over its slot (icons alone read poorly at 720p)
 	menu_bar.sync_open()
@@ -1136,6 +1146,7 @@ func swap_hand() -> void:
 func stow_hand() -> void:
 	if build_kind != "":
 		recent = [build_kind]
+		ui_sound("ui_click")   # lane prewarm: the building went to the off-hand (an empty hand stays silent)
 	set_hand("", false)
 
 func _sync_hand() -> void:
@@ -1243,6 +1254,7 @@ func open_console(prefix: String) -> void:
 func toggle_minimap() -> void:
 	if minimap == null:
 		hud.toast("No minimap yet")
+		ui_sound("ui_deny")   # lane prewarm
 		return
 	var on: bool = not minimap.visible if hud_colony.panel.visible else not prefs.minimap
 	_minimap_over_panel = on and hud_colony.panel.visible
@@ -1254,11 +1266,13 @@ func take_screenshot() -> String:
 	last_screenshot = ""
 	if DisplayServer.get_name() == "headless":
 		hud.toast("Screenshot needs a window")
+		ui_sound("ui_deny")   # lane prewarm
 		return ""
 	var tex := get_viewport().get_texture()
 	var img: Image = tex.get_image() if tex != null else null
 	if img == null or img.is_empty():
 		hud.toast("Screenshot failed (no image)")
+		ui_sound("ui_deny")   # lane prewarm
 		return ""
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(screenshot_dir))
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
@@ -1327,6 +1341,7 @@ func _on_new_world(id: String) -> void:
 	if world_store.world_meta(id).is_empty():
 		hud.toast("World not found")
 		return
+	_stop_other_server(id)   # lane prewarm
 	_land_new_world(id)
 	_open_landing_laws()
 
@@ -1374,6 +1389,7 @@ func play_world(id: String) -> bool:
 	if err != "":
 		hud.toast("Load failed: " + err)
 		return false
+	_stop_other_server(id)   # lane prewarm
 	_attach(s)
 	_enter_world(id, world_store.world_meta(id))
 	var note: String = world_store.load_note
@@ -1396,6 +1412,17 @@ func _enter_world(id: String, meta: Dictionary) -> void:
 	set_hand(h, false)                             # pre-menu-bar saves have no "hand": they load empty-handed
 	hud_survival.set_planet(planet_name)
 	_play_t = 0.0
+	prewarm()   # lane prewarm
+
+## Lane prewarm (the day-2 hitch): the first Build open and the first map open compiled their shaders on the
+## player's first press (llvmpipe: ~1.2 s and ~0.65 s frames). game/prewarm.gd draws both screens at 1% for 2 frames
+## right after a world comes up, once per process, never on the headless display.
+func prewarm() -> void:
+	if not Prewarm.wanted() or not is_inside_tree():
+		return
+	var p = Prewarm.new(self)
+	add_child(p)
+	p.start()
 
 ## Save the running world into its folder (dev games: rotating autosaves in save_dir). "" = ok.
 func save_world() -> String:
@@ -1630,9 +1657,14 @@ func toggle_map() -> void:
 	else:
 		open_map()
 
+## The map's centre when it opens (tiles): the camera's x, the hero's row. Lane prewarm uses it too.
+func map_centre() -> Vector2:
+	return Vector2(_ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
+
 func open_map() -> void:
 	_end_map_slide()   # lane qol: a plain open (M / 3) is never half faded
-	map_view.open(sim, _ux / float(Defs.SUB), MeView.hero_y(sim, me) / float(Defs.SUB))
+	var c := map_centre()
+	map_view.open(sim, c.x, c.y)
 	world_root.visible = false
 	_release_hands()
 
@@ -1699,6 +1731,14 @@ static func status_text(paused: bool, speed: int, z: float) -> String:
 	var zs := ("%d" % int(z)) if is_equal_approx(z, roundf(z)) else String.num(z, 2)
 	return "%s   Zoom %sx" % ["PAUSED" if paused else "Speed %dx" % speed, zs]
 
+## Lane prewarm: the badge's zoom: the map's own zoom (px per tile) while the map is up, else the world camera's.
+## (It always passed the world zoom, so over the map it said e.g. "Zoom 2x" while the map drew 3 px per tile.)
+## A map drawn at the prewarm's 1% is not "up".
+func badge_zoom() -> float:
+	if map_view != null and map_view.visible and map_view.modulate.a > Prewarm.ALPHA * 2.0:
+		return map_view.zoom_readout()
+	return zoom
+
 func _update_hud() -> void:
 	if not sim.events.is_empty():
 		if helper != null:
@@ -1712,7 +1752,7 @@ func _update_hud() -> void:
 			hud.toast(sim.events[sim.events.size() - 1])     # newest message (view-only list)
 		sim.events.clear()
 		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
-	hud.set_status(status_text(sim.paused, sim.speed, zoom))
+	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
 	if build_mode != null and build_mode.is_active():
@@ -2229,9 +2269,10 @@ func host_world(id: String) -> void:
 		return
 	# Lane server-mode step 0: every failure says why on the page the player is looking at (the title until the
 	# world opens, the game after), never a dead Continue button.
+	_stop_other_server(id)   # lane prewarm
 	var busy: String = Session.port_problem(host_port)
 	if busy != "":
-		_host_failed(busy)
+		_host_failed(_stopping_line(busy))
 		return
 	if not world_store.has_save(id):   # New World to Host: Create wrote only the meta; land it and save it first
 		if world_store.world_meta(id).is_empty():
@@ -2303,6 +2344,7 @@ func run_server(id: String) -> void:
 	if _srv_pid != 0:   # one is starting already (Continue pressed again): keep waiting for it
 		title.host_status("Starting the server...")
 		return
+	_stop_other_server(id)   # lane prewarm
 	var held: Dictionary = WorldLock.holder(world_store.world_dir(id))   # lane sm2-lock
 	if String(held.get("kind", "")) == "server":   # it runs already (a game that started it was closed or killed): join it
 		_srv_pid = int(held.get("pid", 0))
@@ -2318,7 +2360,7 @@ func run_server(id: String) -> void:
 		return
 	var busy: String = Session.port_problem(host_port)
 	if busy != "":
-		_host_failed(busy)
+		_host_failed(_stopping_line(busy))
 		return
 	if world_store.world_meta(id).is_empty():
 		_host_failed("That world is gone. Pick another one.")
@@ -2336,6 +2378,8 @@ func run_server(id: String) -> void:
 	_srv_pid = pid
 	_srv_own = pid      # lane sm2-lock
 	_srv_port = host_port
+	_srv_own_port = host_port   # lane prewarm
+	_srv_own_world = id
 	_srv_until = Time.get_ticks_msec() + SERVER_JOIN_MS
 	title.host_status("Starting the server...")
 	_server_join()
@@ -2385,9 +2429,25 @@ func _srv_running() -> bool:
 ## (it saves, refuses everyone with "The server was stopped." and exits 0) and quit once the stop went out.
 func _leave_on_close() -> void:
 	_unlock_world()
-	if _stop_own_server() and is_inside_tree():
-		get_tree().set_auto_accept_quit(false)   # (the close notification reaches nodes before the tree's own quit)
+	if not is_inside_tree():
+		return
+	if _stop_own_server():
+		_hold_quit()
 		_quit_after_stop()
+	elif _stop_own_server_later():   # lane prewarm: Save & Quit to Title closed that session; a short one asks
+		_hold_quit()
+		_quit_when_stopped = true
+
+## The close notification reaches nodes before the tree's own quit: hold it while the stop goes out.
+func _hold_quit() -> void:
+	if not game_quit.is_valid():
+		get_tree().set_auto_accept_quit(false)
+
+func _game_quit() -> void:
+	if game_quit.is_valid():
+		game_quit.call()
+	elif is_inside_tree():
+		get_tree().quit()
 
 ## Ask the server this game started to stop, if this game plays there as its admin now. True = asked (and flushed).
 ## Never a server it only joined (found by its lock, or a friend's).
@@ -2411,7 +2471,89 @@ func _quit_after_stop() -> void:
 	while frames < 2 or (net != null and Time.get_ticks_msec() < until):
 		await get_tree().process_frame
 		frames += 1
-	get_tree().quit()
+	_game_quit()
+
+## Lane prewarm: the server this game started may outlive its session. Save & Quit to Title closes that session
+## (net = null), so neither a window close from the title nor another world could stop it, and it kept running (it
+## holds the world and the port). Here a short extra session joins it once more, as its admin (this install's key =
+## colony 0 there), only to ask it to stop; the server saves, refuses everyone and exits 0. Never a server this game
+## only joined (found by its lock, a friend's). True = a stop is under way (_stop_watch ends it).
+const STOP_JOIN_MS := 4000
+
+func _stop_own_server_later() -> bool:
+	if _stopper != null and is_instance_valid(_stopper):
+		return true
+	if _srv_own == 0 or _srv_own_port <= 0:
+		return false
+	if net != null and _srv_in != 0 and net.get_instance_id() == _srv_in:
+		return false   # still on it: _stop_own_server asks through that session
+	if not server_spawn.is_valid() and not OS.is_process_running(_srv_own):
+		_srv_own = 0   # (it is gone already)
+		return false
+	var s = Session.new()
+	if mp_key != "":
+		s.key_override = mp_key
+	s.log_lines = false
+	add_child(s)
+	_stop_ended = false
+	_stop_asked = false
+	s.ended.connect(func(_why: String) -> void: _stop_ended = true)
+	var err: String = s.start_join("ws://127.0.0.1:%d" % _srv_own_port, "", Session.saved_name("Host"), "")
+	if err != "":
+		print("Project Colony: could not reach the server this game started (process %d): %s" % [_srv_own, err])
+		s.queue_free()
+		return false
+	_stopper = s
+	_stop_until = Time.get_ticks_msec() + STOP_JOIN_MS
+	print("Project Colony: stopping the server this game started (process %d, port %d)" % [_srv_own, _srv_own_port])
+	var tree := get_tree()
+	if tree != null and not tree.process_frame.is_connected(_stop_watch):
+		tree.process_frame.connect(_stop_watch)
+	return true
+
+## Each frame while the stopper runs: ask once it is the admin there; done when the server closed it, or on time.
+func _stop_watch() -> void:
+	var s = _stopper
+	var live: bool = s != null and is_instance_valid(s) and not _stop_ended and Time.get_ticks_msec() < _stop_until
+	if live and not _stop_asked and bool(s.is_admin()) and String(s.stop_server()) == "":
+		_stop_asked = true
+		var ws = s.get("_ws")
+		if ws != null:
+			ws.poll()   # send the ask now
+		print("Project Colony: asked the server this game started (process %d) to stop" % _srv_own)
+		_srv_own = 0
+		_srv_own_port = 0
+		_srv_own_world = ""
+		_stop_until = mini(_stop_until, Time.get_ticks_msec() + STOP_QUIT_MS)   # then until it closes us
+	if live:
+		return
+	if not _stop_asked:
+		print("Project Colony: the server this game started (process %d) did not take the stop" % _srv_own)
+	var tree := get_tree()
+	if tree != null and tree.process_frame.is_connected(_stop_watch):
+		tree.process_frame.disconnect(_stop_watch)
+	if s != null and is_instance_valid(s):
+		s.close()
+		s.queue_free()
+	_stopper = null
+	if _quit_when_stopped:
+		_quit_when_stopped = false
+		_game_quit()
+
+## Another world starts (played, landed, hosted, run as a server, joined): the server this game started for an
+## earlier world is stopped (the same world is joined again instead: run_server finds it by its lock).
+func _stop_other_server(id: String, url := "") -> void:
+	if _srv_own == 0 or (id != "" and id == _srv_own_world):
+		return
+	if url != "" and (url.ends_with("127.0.0.1:%d" % _srv_own_port) or url.ends_with("localhost:%d" % _srv_own_port)):
+		return   # (joining it)
+	_stop_own_server_later()
+
+## Hosting while our old server still lets its port go: say so instead of only "port busy".
+func _stopping_line(busy: String) -> String:
+	if _stopper != null and is_instance_valid(_stopper):
+		return "Stopping the server you started for your other world. Try again in a moment."
+	return busy
 
 ## One try at joining the server (no invite code: this install's key is known there).
 func _server_join() -> void:
@@ -2489,6 +2631,7 @@ func _server_unwatch() -> void:
 func join_world(code: String, name: String) -> void:
 	if not Session.mp_enabled():
 		return
+	_stop_other_server("", Session.url_from_args())   # lane prewarm
 	_net_close()
 	net = Session.new()
 	add_child(net)
