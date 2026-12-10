@@ -126,8 +126,14 @@ func walked(x: int, y: int) -> void:
 		_wear[i] += 1
 
 func trail(x: int, y: int) -> int:
-	var i := _idx(x, y)
-	return 0 if i < 0 else int(_wear[i])
+	# _idx(x, y) with Defs.wrap_dx inlined (lane cit-perf-3: planner._check reads up to ~12 of these per candidate).
+	var dx := posmod(x - _cx, Defs.WORLD_W)
+	if dx > Defs.WORLD_W / 2:
+		dx -= Defs.WORLD_W
+	var dy := y - _cy
+	if dx < -_r or dx > _r or dy < -_r or dy > _r:
+		return 0
+	return int(_wear[(dy + _r) * _side + (dx + _r)])
 
 func is_trail(x: int, y: int) -> bool:
 	return trail(x, y) >= DefsCit.TRAIL_WORN

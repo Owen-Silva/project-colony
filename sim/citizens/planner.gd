@@ -38,6 +38,7 @@ enum Cls { HOME, FARM, GATHER, WORKSHOP, OTHER }
 const KEEP := 4                     # candidates kept for the full check
 const WARM_PARTS := 3               # host.cit_warm parts before a full check (lane cit-perf)
 const NEG := -(1 << 40)             # "rejected" score
+const TC_SIDE := 64                 # tile cache window side, tiles (lane cit-perf-3; see _tc_v)
 const MAX_ANCHORS := 8              # homes: the centre plus up to 7 existing homes
 const FARM_RING := 28               # farm: rings round home (plan: soil within ~20 tiles; cit-bal 20 -> 28: Easy s10's
                                     # 8 families found no free soil within 20 tiles 34-44 times in the hour)
@@ -128,6 +129,17 @@ var _used := 0
 var _rx := 0
 var _ry := 0
 var _c_front := 0
+# Tile cache (lane cit-perf-3): host.cit_tile3 values read during the current step, in a TC_SIDE square window placed at
+# the step's first read (reads outside it go straight to the host). Lifetime = one step() up to its next heavy host
+# call: _tc_gen moves on at the start of every step and after every cit_warm / full check, so a cached value is only
+# ever reused while no sim code but the planner's own pure reads has run, and the planner writes nothing in the world.
+# Consecutive ring candidates share most of their footprint + ring tiles, so a step's scan does far fewer host calls.
+# Never saved (a value never outlives the step that read it).
+var _tc_v := PackedInt32Array()
+var _tc_g := PackedInt32Array()     # generation stamp per window cell; a cell is valid when == _tc_gen
+var _tc_gen := 1
+var _tc_x0 := 0                     # window origin (x wrapped), -1 << 30 in y = not placed this generation
+var _tc_y0 := -(1 << 30)
 
 # Profiling (lane cit-perf-3, bench only: tools/perf/cit_tick_bench.gd --prof): citizens._step_prof hands over its
 # prof_clock (a usec counter; nothing here reads a clock itself); usec summed into `prof` per state served by step:
@@ -142,6 +154,9 @@ func _init() -> void:
 	_best_x.resize(KEEP)
 	_best_y.resize(KEEP)
 	_best_f.resize(KEEP)
+	_tc_v.resize(TC_SIDE * TC_SIDE)
+	_tc_g.resize(TC_SIDE * TC_SIDE)
+	_tc_g.fill(0)
 
 func setup(h, l) -> void:
 	host = h
@@ -188,6 +203,7 @@ func step(tick: int) -> void:
 	var full_ok: bool = tick - _last_full >= DefsCit.PLAN_FULL_EVERY and slot_ok
 	var heavy := false                 # one heavy host call a tick: a warm part or the full check
 	var guard := 0
+	_tc_new()
 	var pon := prof_clock.is_valid()
 	var p_slot := -1
 	var p_t := 0
@@ -237,7 +253,9 @@ func step(tick: int) -> void:
 			if _warm < WARM_PARTS:
 				var part := _warm
 				_warm += 1
-				if bool(host.cit_warm(_kind, _best_x[_ci], _best_y[_ci], part)):
+				var warmed := bool(host.cit_warm(_kind, _best_x[_ci], _best_y[_ci], part))
+				_tc_new()
+				if warmed:
 					heavy = true
 					warm_calls += 1
 				continue
@@ -246,6 +264,7 @@ func step(tick: int) -> void:
 			full_ok = false
 			heavy = true
 			_confirm(tick)
+			_tc_new()
 	if pon and p_slot >= 0:
 		prof[p_slot] += int(prof_clock.call()) - p_t
 	cheap_last = _used
@@ -515,7 +534,7 @@ func _check(x: int, y: int) -> int:
 				dx -= Defs.WORLD_W
 			if absi(dx) > _rad:
 				return NEG
-			var v: int = host.cit_tile3(tx, ty)
+			var v := _tile3(tx, ty)
 			var t := v >> 12
 			if t < 0 or t >= Defs.TERRAIN_COUNT or not Defs.PASSABLE[t]:
 				return NEG
@@ -547,7 +566,7 @@ func _check(x: int, y: int) -> int:
 				continue
 			var tx2 := x + rx
 			var ty2 := y + ry
-			var v2: int = host.cit_tile3(tx2, ty2)
+			var v2 := _tile3(tx2, ty2)
 			if (v2 & 1) != 0:
 				return NEG
 			var corner := not inside_x and not inside_y
@@ -634,6 +653,31 @@ func _keep(s: int, x: int, y: int, f: int) -> void:
 	_best_n = mini(_best_n + 1, KEEP)
 
 # --- Helpers --------------------------------------------------------------------------------------------------------
+
+## A new tile cache generation: every cached value is dropped and the window is placed again at the next read.
+func _tc_new() -> void:
+	_tc_gen += 1
+	_tc_y0 = -(1 << 30)
+	if _tc_gen >= (1 << 30):
+		_tc_gen = 1
+		_tc_g.fill(0)
+
+## host.cit_tile3(x, y) through the step's tile cache (same value: the host's tiles cannot change inside a generation).
+func _tile3(x: int, y: int) -> int:
+	if _tc_y0 == -(1 << 30):
+		_tc_x0 = posmod(x - TC_SIDE / 2, Defs.WORLD_W)
+		_tc_y0 = y - TC_SIDE / 2
+	var gx := posmod(x - _tc_x0, Defs.WORLD_W)
+	var gy := y - _tc_y0
+	if gx >= TC_SIDE or gy < 0 or gy >= TC_SIDE:
+		return int(host.cit_tile3(x, y))
+	var i := gy * TC_SIDE + gx
+	if _tc_g[i] == _tc_gen:
+		return _tc_v[i]
+	var v := int(host.cit_tile3(x, y))
+	_tc_v[i] = v
+	_tc_g[i] = _tc_gen
+	return v
 
 func _dist(ax: int, ay: int, bx: int, by: int) -> int:
 	return maxi(absi(Defs.wrap_dx(ax, bx)), absi(ay - by))
