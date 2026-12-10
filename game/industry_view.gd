@@ -406,11 +406,11 @@ func _rebuild_wires_all(sim) -> void:
 	_anchor_wx = float((mine if mine != null else sim.colony).home.x * TPX)
 	var lists := {}
 	wire_count = 0
-	var mine := cv.me if cv.me >= 0 and cv.me < sim.players.size() else 0
+	var me_i: int = cv.me if cv.me >= 0 and cv.me < sim.players.size() else 0
 	for pid in sim.players.size():
 		var pc = sim.players[pid].colony
 		if pc != null:
-			_wire_lists(pc, lists, pid != mine)
+			_wire_lists(pc, lists, pid != me_i)
 	_apply_wire_lists(lists)
 
 func _wire_sig_all(sim) -> int:
