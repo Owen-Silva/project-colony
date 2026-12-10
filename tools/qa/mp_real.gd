@@ -376,6 +376,16 @@ func _host_start() -> String:
 	await shot("hosting")
 	return code
 
+## Host-list rows are text-less Buttons named Host_<world id> (title_menu.gd _host_row): find the id by world name.
+func select_host_row(world_name: String) -> bool:
+	for m in main.world_store.list_worlds():
+		if String(m.get("name", "")) == world_name:
+			var b := qa.node("Host_" + String(m.id)) as Button
+			if b != null:
+				await press(b)
+				return main.title._host_sel == String(m.id)
+	return false
+
 ## QA 12-10 finding: "New World to Host" makes a meta-only world (no world.json), so main.host_world's play_world fails
 ## and nothing hosts. The friend workaround, through the same UI: Singleplayer > Create New World (main generates and
 ## saves it), Save & Quit, then Multiplayer > select it > Host Selected World > names > Continue.
@@ -400,10 +410,7 @@ func _host_workaround() -> bool:
 	ok = await leave_game()
 	check("workaround: Save & Quit to Title", "title", str(ok), ok)
 	await go_multiplayer()
-	var row: Button = qa.button("QA MP Solo", null, true)
-	note("workaround host list row: %s" % (row.text.replace("\n", " / ") if row != null else "none"))
-	if row != null:
-		await press(row)
+	note("workaround host row: %s" % str(await select_host_row("QA MP Solo")))
 	await click_text("Host Selected World")
 	await until(func(): return title_page() == "names" or main.playing, 20.0)
 	var r := "playing"
@@ -545,9 +552,7 @@ func _host() -> void:
 	await shot("title_rehost")
 	var rows := texts_with("QA MP Night")
 	note("host list rows: %s" % str(rows))
-	var row: Button = qa.button("QA MP Night", null, true)
-	if row != null:
-		await press(row)
+	note("re-host row: %s" % str(await select_host_row("QA MP Night")))
 	await click_text("Host Selected World")
 	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
 	var code3 := String(net().code) if net() else ""
