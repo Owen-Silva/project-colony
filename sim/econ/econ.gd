@@ -262,13 +262,25 @@ func firm_of_building(bid: int) -> int:
 	return -1
 
 ## Lane charter-handover: the firms of citizens workplaces, [[bldg, fid, owner household]] (live ones only).
+## (Lane charter-perf: one pass over the rows; each workplace has one row, so this is firm_of_building per row.)
 func handover_firms() -> Array:
 	var out: Array = []
 	for row in cit_hand.get("rows", []):
-		var fid := firm_of_building(int(row[0]))
-		if fid >= 0:
+		var fid := int(row[1])
+		if fid >= 0 and fid < firms.n and firms.status[fid] != DE.FS_FREE and int(firms.serial[fid]) == int(row[3]):
 			out.append([int(row[0]), fid, int(row[2])])
 	return out
+
+## Lane charter-perf: a copy of everything handover_firms() and labor.workers_at read, for a host that caches what it
+## derives from them (the citizens host's firm sync, every tick): handover_same(snap) is true while none of it changed
+## (a few packed-array compares, nothing allocated). Never saved; the sim never reads it.
+func handover_snap() -> Array:
+	return [cit_hand.get("rows"), firms.n, labor.em_work.duplicate(), firms.status.duplicate(),
+		firms.serial.duplicate()]
+
+func handover_same(snap: Array) -> bool:
+	return snap.size() == 5 and is_same(snap[0], cit_hand.get("rows")) and int(snap[1]) == firms.n \
+		and snap[2] == labor.em_work and snap[3] == firms.status and snap[4] == firms.serial
 
 # --- Tick and schedule (ECON_CONTRACT 4) -------------------------------------------------------------------------
 

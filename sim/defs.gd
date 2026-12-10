@@ -273,6 +273,10 @@ const LANDING_FOREST_RADIUS := 15       # QA-2: forest tiles counted in this squ
 const LANDING_FOREST_MIN := 12          # ... at least this many (a grove a woodcutter beside the crate can use)
 const LANDING_CRATE_SLACK := 6          # the crate lands up to 6 tiles from the landing tile: forest is counted that much closer
 const LANDING_SEARCH_STAGES := [48, 160, 400]  # find_landing ring radii per forest-table stage (cheap first)
+const LANDING_TEMPERATE_PCT := 60       # BIO-LAND (gen 2): >= this % of the LANDING_TEMPERATE_RADIUS box round the landing is TEMPERATE
+const LANDING_WIDE_STAGES := [600, 800, 1000, 1200]  # BIO-LAND-3 (gen 2): no tile within the last search stage passes -> find_landing
+                                        # keeps going outward (same order) band by band to these radii, before its fallback
+const LANDING_TEMPERATE_RADIUS := 64    # BIO-LAND (gen 2): the temperate share is counted in this square radius (129 x 129 = 16641 tiles)
 const NIGHT_WARN := 30 * 60             # "night in a minute" warning when colonists lack shelter or a campfire
 
 # --- Exploration (map view) ---------------------------------------------------------

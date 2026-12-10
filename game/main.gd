@@ -258,10 +258,12 @@ func _ready() -> void:
 	var seed := _arg("seed").to_int() if _arg("seed") != "" else _random_seed()
 	seed = seed & 0x7fffffff
 	sim = Sim.new()
+	# BIO-GEN: the boot world (bench, shots, --seed) is gen 1 unless --worldgen=2 (Create New World lands Sim.GEN_GAME)
+	var gen := 2 if _arg("worldgen") == "2" else 1
 	if bench_on:
-		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed), 12, 16))   # colony on the seam
+		sim.new_game(seed, Defs.WORLD_W - 3, Sim.seam_row(World.new(seed, gen), 12, 16), gen)   # colony on the seam
 	else:
-		sim.new_game(seed)
+		sim.new_game(seed, -1, -1, gen)
 	if _arg("mp-players") != "":   # MP-VIEW debug: N colonies in the boot world (bench, shots), before the first attach
 		add_debug_players(sim, _arg("mp-players").to_int())
 	me = _pick_me()                # MP-VIEW: --me=K (no session at boot); pushed to the views at the end of _ready
@@ -399,6 +401,9 @@ func _ready() -> void:
 			print("Project Colony: migrated %d stage-1B save(s) into worlds" % n)
 		title.open()
 		playing = false
+		# BIO-INT: the boot world is gen 1; load the biome recipe scripts on the loader threads while the title is
+		# up, so the first Create New World / gen 2 load does not load them on the main thread (~0.75 s freeze).
+		ChunkRenderer.Bake.preload_recipes()
 	else:
 		title.visible = false
 		playing = true
@@ -1365,20 +1370,22 @@ func load_game(path: String) -> bool:
 
 ## New game: the difficulty goes in as a command at tick 0. citizens (lane cit-bal): 1 = self-running citizens,
 ## 0 = the old colony, -1 = whatever Sim.citizens_new_worlds says (tools and tests); the static is restored after.
-func start_new_game(seed: int, difficulty: int, citizens: int = -1) -> void:
-	var s = new_sim(seed, difficulty, citizens)
+## gen (BIO-GEN): the world gen, Sim.GEN_GAME (biome worlds) unless a tool asks for 1.
+func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME) -> void:
+	var s = new_sim(seed, difficulty, citizens, gen)
 	_attach(s)
 	hud_survival.show_help()
 	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
 
-## A new game's sim (seed, difficulty; citizens 1 / 0 = on / off, -1 = Sim's default). Lane server-mode: shared with
-## game/server_main.gd, which lands a world with no view.
-static func new_sim(seed: int, difficulty: int, citizens: int = -1):
+## A new game's sim (seed, difficulty; citizens 1 / 0 = on / off, -1 = Sim's default; gen = the world gen, by default
+## Sim.GEN_GAME: every world the game creates is a biome world). Lane server-mode: shared with game/server_main.gd,
+## which lands a world with no view.
+static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME):
 	var was: bool = Sim.citizens_new_worlds
 	if citizens >= 0:
 		Sim.citizens_new_worlds = citizens == 1
 	var s = Sim.new()
-	s.new_game(seed & 0x7fffffff)
+	s.new_game(seed & 0x7fffffff, -1, -1, gen)
 	Sim.citizens_new_worlds = was
 	s.enqueue(Commands.set_difficulty(0, difficulty))
 	return s

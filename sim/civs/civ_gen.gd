@@ -234,6 +234,9 @@ static func _clear_of(p: Vector2i, r: int, circles: Array, gap: int) -> bool:
 
 ## Open land under most of the site; the centre (plaza + hall) fully open; nothing explored (old saves).
 static func _site_ok(gen, p: Vector2i, r: int, explored: Dictionary, seen_pts: Array) -> bool:
+	var gv = gen.get("gen_ver")   # test stand-ins (terrain_at only) have no gen_ver: no landmass rule
+	if gv != null and int(gv) >= 2 and gen.home_land >= 0 and gen.land_label(p.x, p.y) != gen.home_land:
+		return false   # OCEANS (gen 2): AI colonies only on the players' landmass (no boats before v0.2.1)
 	for sp: Vector2i in seen_pts:
 		var dx := Defs.wrap_dx(p.x, sp.x)
 		var dy := p.y - sp.y
