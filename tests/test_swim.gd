@@ -103,7 +103,7 @@ func test_swim_who_swims(t) -> void:
 # --- Army breath and drowning ----------------------------------------------------------------------------
 
 func test_swim_army_breath_drains_and_drowns(t) -> void:
-	var a = _lake_arena([[-6, 6]])
+	var a = _lake_arena([[-12, 12]])    # no bank within SWIM_RUN_MAX: it cannot wade out, so it stays and drowns
 	var u: int = Core._put(a, "militia", 0, BX, BY)
 	var full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
 	t.check(a.wet[u] == 1 and a._swim_live, "a militia spawned in water is not swimming")
@@ -130,7 +130,7 @@ func test_swim_army_breath_drains_and_drowns(t) -> void:
 	t.check(a.wet[u] == 0 and a.air[u] == 0, "a drowned row keeps wet/air")
 
 func test_swim_army_breath_refills(t) -> void:
-	var a = _lake_arena([[-6, 6]])
+	var a = _lake_arena([[-12, 12]])    # no bank in reach: the idle row stays put
 	var u: int = Core._put(a, "militia", 0, BX, BY)
 	_ticks(a, 150)
 	t.check(a.air[u] == 150 * Defs.BREATH_REFILL_TICKS, "breath after 150 ticks: %d" % a.air[u])
@@ -267,10 +267,57 @@ func test_swim_no_attack_in_water(t) -> void:
 			hp1 += a.hp[u]
 		if wet:
 			t.check(hp1 == hp0, "swimmers fought: hp %d -> %d" % [hp0, hp1])
-			for u in a.n:   # it may still face a foe (FIGHT), but never plants to strike
+			for u in a.n:   # no bank in reach (21 wide): they tread water, never FIGHT, never plant to strike
 				t.check(a.stand[u] == 0, "row %d stands to strike while swimming" % u)
+				t.check(a.state[u] != AD.St.FIGHT and a.target[u] == -1, "row %d keeps a fight while swimming" % u)
 		else:
 			t.check(hp1 < hp0, "test setup: the dry control fight dealt no damage")
+
+func test_swim_fighter_in_water_wades_to_bank(t) -> void:
+	# a militia fighting at a river's west bank is put into the river (as a chase could step it in): it drops its
+	# target, takes no FIGHT state, wades back to the nearest bank without drowning, and fights again once dry
+	var a = _lake_arena([[1, 4]], 40)
+	var u: int = Core._put(a, "militia", 0, BX - 1, BY)
+	var b: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 3, BX - 3, BY, 1)
+	a.squads.stance[b] = AD.Stance.HOLD_FIRE     # passive targets
+	a.set_order(b, AD.Op.HOLD, -1, -1)
+	var fought := -1
+	for i in 120:
+		a.tick(null)
+		if a.state[u] == AD.St.FIGHT and a.target[u] >= 0:
+			fought = i
+			break
+	t.check(fought >= 0, "test setup: the militia never started fighting on the bank")
+	a._stx = (BX + 6) * SUB      # the step's heading (east, over the 4-tile river): a short swim
+	a._sty = BY * SUB + SUB / 2
+	t.check(a._enter(u, (BX + 2) * SUB + SUB / 2, BY * SUB + SUB / 2), "test setup: could not step into the river")
+	t.check(a.wet[u] == 1, "test setup: the militia is not swimming")
+	var full := Defs.ARMY_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	var dropped := false
+	var dry_at := -1
+	var refought := false
+	var max_air := 0
+	for i in 20 * Defs.TICK_RATE:
+		a.tick(null)
+		if not a.is_live(u):
+			break
+		max_air = maxi(max_air, a.air[u])
+		if a.wet[u] != 0:
+			if i >= 8:     # by its next think
+				dropped = true
+				t.check(a.state[u] != AD.St.FIGHT and a.target[u] == -1, "tick %d: still fighting from the water" % i)
+				t.check(a.state[u] == AD.St.MOVE, "tick %d: idle in the water (state %d), not wading out" % [i, a.state[u]])
+		elif dry_at < 0:
+			dry_at = i
+			t.check(_tile_x(a, u) == 0, "waded out at tile %d, want the near (west) bank 0" % _tile_x(a, u))
+		elif a.state[u] == AD.St.FIGHT and a.target[u] >= 0:
+			refought = true
+		if dry_at >= 0 and refought and i > dry_at + 60:
+			break
+	t.check(dropped, "test setup: never saw it in the water after a think")
+	t.check(dry_at >= 0, "never reached the bank")
+	t.check(max_air < full, "ran out of breath (air %d of %d)" % [max_air, full])
+	t.check(refought, "never picked a target again once dry")
 
 # --- Determinism --------------------------------------------------------------------------------------------
 

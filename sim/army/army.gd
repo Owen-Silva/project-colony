@@ -687,6 +687,14 @@ func _think(u: int) -> void:
 		stn = squads.stance[sq]
 	var v := target[u]
 	var lost := st == AD.St.FIGHT   # still fighting but its target fell or got away: look for the next one now
+	var dry := wet[u] == 0
+	if not dry:
+		# swimming: no fighting from the water. It drops its target and takes no FIGHT state; it follows its order or
+		# wades to the nearest bank (below), and picks targets again once dry
+		if v != -1:
+			release_target(u)
+			v = -1
+		lost = false
 	if v >= 0 and not _target_ok(u, v, op):
 		release_target(u)
 		stand[u] = 0
@@ -696,7 +704,7 @@ func _think(u: int) -> void:
 		stand[u] = 0
 		v = -1
 	var acq := 0
-	if stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
+	if dry and stn != AD.Stance.HOLD_FIRE and op != AD.Op.RETREAT:
 		acq = sight[u] * env_sight_pct / 100
 		if op == AD.Op.HOLD:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
@@ -707,7 +715,7 @@ func _think(u: int) -> void:
 			acq = maxi(acq, squads.post_r[sq])    # an aggressive guard sees its whole post (the leash keeps it there)
 		if morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0:   # _wavers(u), inline
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
-	if op == AD.Op.ATTACK and sq >= 0:
+	if dry and op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
 		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and HOS[faction[u] * AD.FACTION_MAX + faction[ot]] != 0:
 			_set_target(u, ot)
@@ -715,7 +723,7 @@ func _think(u: int) -> void:
 	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
 	# but at once when struck with no target or given a new order (wait_t < 0, set by strike and set_order)
 	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
-	var scan := v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0))
+	var scan := dry and (v != -1 or lost or (_foe[faction[u]] != 0 and (look or wait_t[u] < 0)))
 	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
 		var best := _pick(u, acq, sight[u] * env_sight_pct / 100)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
@@ -749,6 +757,14 @@ func _think(u: int) -> void:
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
 		state[u] = AD.St.IDLE
+	if not dry and state[u] == AD.St.IDLE:
+		# idle in the water (a fight that spilled in, a slot or goal on the water): wade to the nearest bank rather
+		# than tread water till it drowns. None within SWIM_RUN_MAX tiles: it stays (and drowns)
+		gx[u] = x[u]
+		gy[u] = y[u]
+		_dry_goal(u)
+		if gx[u] != x[u] or gy[u] != y[u]:
+			state[u] = AD.St.MOVE
 
 ## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
