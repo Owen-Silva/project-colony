@@ -55,7 +55,7 @@ func test_army_supply_drawdown_and_refill(t) -> void:
 	t.check(s.amount(sq, "food", t0 + DAY / 2) == 2500, "half a day away: 2.5 days left")
 	t.check(s.amount(sq, "food", t0 + DAY) == 2000 and s.days_left(sq, t0 + DAY) == 200, "one day away: 2 days left")
 	t.check(s.amount(sq, "ammo", t0 + DAY) == Supply.SQUAD_AMMO_CAP, "ammo does not burn with time")
-	_ticks(s, t0 + DAY, t0 + DAY + Supply.SLICE)
+	_ticks(s, t0 + DAY - Supply.SLICE + 1, t0 + DAY + 1)       # the slice lands within the last SLICE ticks: food 2000..2002
 	t.check(q.food[sq] == 200, "a slice writes squads.food (days x 100): %d" % q.food[sq])
 	t.check(s.draw(sq, "ammo", 50, t0 + DAY) == 50 and s.amount(sq, "ammo", t0 + DAY) == 70, "draw takes from the reserve")
 	var back := t0 + DAY + 100
