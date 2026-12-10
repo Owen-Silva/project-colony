@@ -19,6 +19,7 @@ const CitWhy = preload("res://ui/cit_why.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
 
 const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
@@ -49,6 +50,7 @@ var _sig := {}
 var _open := false
 var _since := 0.0
 var _crest_api = null
+var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel)
 
 func _init() -> void:
 	layer = 8
@@ -82,6 +84,11 @@ func _init() -> void:
 	info = EUI.note(top, "")
 	info.name = "Info"
 	EUI.spacer(top)
+	players_btn = EUI.button(top, "Players")
+	players_btn.name = "OpenPlayers"
+	players_btn.tooltip_text = "Who is in this world, online or not"
+	players_btn.visible = false
+	players_btn.pressed.connect(open_players)
 	var ov := EUI.button(top, "Colony overview")
 	ov.name = "OpenOverview"
 	ov.pressed.connect(func(): open_overview.emit())
@@ -148,6 +155,7 @@ func open(_unused = null) -> void:
 	root.visible = true
 	_since = 0.0
 	_sig.clear()
+	players_btn.visible = PlayersPanel.live_session(self) != null     # single player: exactly as before
 	set_process(true)
 	refresh()
 
@@ -157,7 +165,19 @@ func close() -> void:
 	_open = false
 	root.visible = false
 	set_process(false)
+	if is_inside_tree():
+		var pp = get_tree().get_first_node_in_group(PlayersPanel.GROUP)
+		if pp != null and pp.is_open():
+			pp.close()
 	closed.emit()
+
+## The Players panel on the live session (multiplayer only; the button is hidden otherwise).
+func open_players() -> void:
+	var s = PlayersPanel.live_session(self)
+	if s == null:
+		players_btn.visible = false
+		return
+	PlayersPanel.shared(get_parent() if get_parent() != null else self).open(s)
 
 func is_open() -> bool:
 	return _open
