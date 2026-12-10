@@ -149,6 +149,7 @@ const SCOPE := {
 	"auto_assign": PLAYER, "road": PLAYER, "road_remove": PLAYER, "waypoint": PLAYER, "order": PLAYER,
 	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
 	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER,
+	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2): scope only, constructors + handlers in wire-b
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }

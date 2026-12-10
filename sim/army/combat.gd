@@ -11,6 +11,7 @@ const Los = preload("res://sim/army/los.gd")
 
 var now := 0                   # current tick (set at the top of Army.tick)
 var los                        # sim/army/los.gd (terrain reads)
+var walls_by := false          # los.walls has damage_by (the sim's colony walls); arena walls only damage (set_walls)
 var spatial                    # sim/army/spatial.gd (units, 8-tile cells)
 var squads                     # sim/army/squads.gd
 var sim = null                 # the Sim (hero, difficulty, events); null in the arena harness
@@ -292,7 +293,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var a := int(w.armour_at(tx, ty))
 	var hm := int(w.hpmax_at(tx, ty))
 	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
-	w.damage(tx, ty, q >> AD.FRAC_BITS)
+	if walls_by:
+		w.damage_by(tx, ty, q >> AD.FRAC_BITS, faction[u])   # walls.gd hooks: PvP wall protection at damage time
+	else:
+		w.damage(tx, ty, q >> AD.FRAC_BITS)   # arena walls (tools/army_scenarios.gd)
 	ready[u] = maxi(ready[u], now) + cdmax[u]
 	fired[u] = now
 	face[u] = Los.dir8(Defs.wrap_delta_sub(tx * AD.SUB + AD.SUB / 2, x[u]), ty * AD.SUB + AD.SUB / 2 - y[u])   # it faces the piece it hacks

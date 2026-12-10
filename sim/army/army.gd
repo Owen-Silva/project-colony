@@ -68,6 +68,7 @@ func attach_world(w) -> void:
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:
 	los.walls = w
+	walls_by = w != null and w.has_method("damage_by")
 
 func is_empty() -> bool:
 	return live == 0
