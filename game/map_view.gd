@@ -1655,6 +1655,20 @@ const WP_HOME := ["....#....", "...#o#...", "..#hoo#..", ".#hooos#.", "#hooooos#
 	".#wwwww#.", ".#wwdww#.", ".#wwdww#.", ".#######.", "...#s#...", "....#...."]
 const WP_HOME_SMALL := ["...#...", "..#o#..", ".#hoo#.", "#hooos#", "#######", ".#wdw#.", ".#wdw#.",
 	".#####.", "...#..."]
+## Letters (v0.2.0): a courier's envelope ('o' body = the SENDER's colour, 'h' the light flap above the V, '#' INK
+## outline and V flap line, 's' shade), map and minimap size; drawn centred on the courier.
+const WP_ENV := ["#########", "##hhhhh##", "#o#hhh#o#", "#oo#h#oo#", "#ooo#ooo#", "#oooooss#", "#########"]
+const WP_ENV_SMALL := ["#######", "##hhh##", "#o#h#o#", "#oo#os#", "#######"]
+## The sender-colony marker: the envelope on a post ('d' post wood), the same size and tip as the pin / small
+## pin (pin_rect, the label rule and the tip-on-tile-centre placement hold).
+const WP_LETTER := ["#########", "##hhhhh##", "#o#hhh#o#", "#oo#h#oo#", "#ooo#ooo#", "#oooooss#", "#########",
+	"...#d#...", "...#d#...", "...#d#...", "...#d#...", "....#...."]
+const WP_LETTER_SMALL := ["#######", "##hhh##", "#o#h#o#", "#oo#os#", "#######", "..#d#..", "..#d#..",
+	"..#d#..", "...#..."]
+const _SRC_ENV := 10                            # _wp_src index of each letters bitmap's fill (+ 1 = its ink layer)
+const _SRC_ENV_SMALL := 12
+const _SRC_LETTER := 14
+const _SRC_LETTER_SMALL := 16
 ## List glyphs ('#' ink, y / r / w = pencil wood, eraser, lead): eye, pencil.
 const WP_EYE := ["....###....", "..##...##..", ".#..###..#.", "#..#####..#", ".#..###..#.", "..##...##..",
 	"....###...."]
@@ -1663,7 +1677,8 @@ const WP_PENCIL := [".......##", "......#rr", ".....#yy#", "....#yy#.", "...#yy#
 const WP_LABEL_COL := Color("#fbf1d8")          # P.UI_TEXT_LIGHT on the HUD's outlined pixel font
 static var _wp_tex: ImageTexture
 static var _wp_src: Array = []                  # Rect2: pin fill, pin ink, small fill, small ink, disc fill, disc ink,
-                                                # home fill, home ink, small home fill, small home ink (lane qol-wp)
+                                                # home fill, home ink, small home fill, small home ink (lane qol-wp),
+                                                # then letters: envelope, small envelope, marker, small marker (_SRC_*)
 static var _wp_cols: Array = []                 # Color per Explore.WP_COLORS (parsed once)
 static var _glyphs: Array = []                  # ImageTexture: eye, eye hover, eye shut, eye shut hover, pencil, pencil hover
 ## Minimap edge arrow: unit triangle, base on x = 0, tip at x = 1 (drawn with a transform).
@@ -1675,7 +1690,7 @@ static var _wp_arrow_line := PackedVector2Array([Vector2(1, 0), Vector2(0, -0.8)
 static func _wp_atlas() -> ImageTexture:
 	if _wp_tex != null:
 		return _wp_tex
-	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL]
+	var bms := [WP_PIN, WP_PIN_SMALL, WP_DISC, WP_HOME, WP_HOME_SMALL, WP_ENV, WP_ENV_SMALL, WP_LETTER, WP_LETTER_SMALL]
 	var iw := 0
 	for bm in bms:
 		iw += 2 * (String(bm[0]).length() + 1)
