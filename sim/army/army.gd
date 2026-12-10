@@ -32,6 +32,7 @@ var dead_by := -1                   # raids.gd H7: the killer row of the unit on
 # trap slows pays no untyped reads per think / pick / step:
 var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
 var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
+var _avoid := false                 # defences.gd H7b: some trap exists this tick (bandits treat armed hostile traps as blocked)
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -426,6 +427,7 @@ func tick(s) -> void:
 		_posts = false
 	supply.tick(now)               # wire-c H1: the away squads' slice (returns at once with none away)
 	_slows = defences != null and defences.has_slows()
+	_avoid = defences != null and not defences.r_key.is_empty()   # (traps are added/removed by commands, never mid-tick)
 	los.begin_tick()
 	var fm := 0
 	for g in AD.FACTION_MAX:
@@ -1488,6 +1490,8 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		y[u] = ny
 		return true
 	var f := faction[u]
+	if _avoid and f == AD.Faction.BANDIT and defences.avoids(ntx, nty, f):
+		return false   # defences.gd H7b: bandits step around an armed trap (the slide in _step tries the other axes)
 	# enemy-held tile first (the common refusal in a press; every check here is a pure read, so the order
 	# does not change the answer)
 	var nk := nty * Defs.WORLD_W + ntx     # Defs.tkey (ntx is already in 0..WORLD_W-1)

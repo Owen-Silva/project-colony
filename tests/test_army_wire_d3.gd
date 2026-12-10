@@ -140,3 +140,59 @@ func test_wd3_player_strike_back_pvp_gate(t) -> void:
 	t.check(not d.damage_trap(at.x, at.y, 30 * AD.MILLI, f0, 5, t2) and _trap_hp(d, at.x, at.y) == hp1,
 		"H5c: a direct player hit on an offline-shielded owner's trap takes zero")
 	a.sim = null
+
+# --- Job 2 (H7b): bandits step around an armed trap ------------------------------------------------------------------
+
+## One bandit thug marched from (BX, BY) to (BX + 4, BY + 4) for 300 ticks; returns x, y per tick. mode 0 = no
+## defences bound, 1 = empty defences, 2 = one trap far off the line, 3 = a trap on the line at (BX + 2, BY + 2).
+static func _march(mode: int) -> PackedInt32Array:
+	var a = Core._arena(BX, BY)
+	if mode > 0:
+		var d := _arena_defences(a)
+		a.defences = d
+		if mode == 2:
+			d.add_trap(BX - 10, BY - 10, 0, 0)
+		elif mode == 3:
+			d.add_trap(BX + 2, BY + 2, 0, 0)
+	var sq: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 1, BX, BY, 1)
+	a.set_order(sq, AD.Op.MOVE, BX + 4, BY + 4)
+	var u: int = a.squads.members[sq][0]
+	var out := PackedInt32Array()
+	for i in 300:
+		a.tick(null)
+		out.append(a.x[u])
+		out.append(a.y[u])
+	return out
+
+static func _visits(p: PackedInt32Array, tx: int, ty: int) -> bool:
+	for i in range(0, p.size(), 2):
+		if (p[i] >> 8) == tx and (p[i + 1] >> 8) == ty:
+			return true
+	return false
+
+func test_wd3_bandit_steps_around_armed_trap(t) -> void:
+	var p0 := _march(0)
+	t.check(_visits(p0, BX + 2, BY + 2), "setup: the straight march crosses (BX + 2, BY + 2)")
+	t.check(_march(1) == p0, "H7b: empty defences bound = the same march, tick for tick")
+	t.check(_march(2) == p0, "H7b: a trap off the line = the same march, tick for tick")
+	var p3 := _march(3)
+	t.check(not _visits(p3, BX + 2, BY + 2), "H7b: the bandit never steps on the armed trap")
+	var n := p3.size()
+	var ex: int = (p3[n - 2] >> 8) - (BX + 4)
+	var ey: int = (p3[n - 1] >> 8) - (BY + 4)
+	t.check(maxi(absi(ex), absi(ey)) <= 1, "H7b: it still gets there (ends %d, %d off the goal)" % [ex, ey])
+	# a sprung (disarmed) trap is not avoided
+	var a = Core._arena(BX, BY)
+	var d := _arena_defences(a)
+	a.defences = d
+	d.add_trap(BX + 2, BY + 2, 0, 0)
+	d.r_armed[0] = 0
+	var sq: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 1, BX, BY, 1)
+	a.set_order(sq, AD.Op.MOVE, BX + 4, BY + 4)
+	var u: int = a.squads.members[sq][0]
+	var p4 := PackedInt32Array()
+	for i in 300:
+		a.tick(null)
+		p4.append(a.x[u])
+		p4.append(a.y[u])
+	t.check(p4 == p0, "H7b: a sprung trap is walked over like open ground")
