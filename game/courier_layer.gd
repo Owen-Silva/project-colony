@@ -36,7 +36,7 @@ const STRIDE := 6.0                # px walked per walk frame (4 frames = one st
 const FLAP := 9.0                  # px walked per banner flap frame
 const TELEPORT_PX := 96.0          # a jump this big (load, seam copy change) restarts the walk cycle
 const GHOST_Z := 1                 # x-ray copy: above the y-sorted world (trees, houses), like civ smoke
-const GHOST_ALPHA := 0.42
+const GHOST_ALPHA := 0.62          # strong enough to read under a canopy at 1x (0.42 was murky in run 2's forest shot)
 const LABEL_LIFT := 42.0           # px above the feet: over the banner's finial
 ## Hover box round the feet (px, facing right): body, letter and banner.
 const HIT := Rect2(-15.0, -37.0, 25.0, 38.0)

@@ -138,28 +138,37 @@ func _process(d: float) -> bool:
 				_shot("map")
 				var vp: Vector2 = root.get_visible_rect().size
 				_crop("map_crop", vp * 0.5, Vector2i(320, 180), 3)
+				# then half-way to Ana's colony: her first-letter marker clears the goal cards on the left
+				var hm: Vector2i = s.players[2].colony.home
+				main.map_view.center_on(float(_home.x + hm.x) * 0.5 + 0.5, float(_home.y + hm.y) * 0.5 + 0.5)
+				_next()
+		13:
+			if _t > 0.6:
+				_shot("map_west")
+				var vp: Vector2 = root.get_visible_rect().size
+				_crop("map_west_crop", vp * 0.5, Vector2i(640, 300), 2)
 				main.close_map()
 				_forest = _find_forest(s)
 				if _forest.x < 0:
 					_fail("no forest found near home")
 					return _done()
-				_hero_to(s, _passable_near(s, _forest + Vector2i(0, 4)))
+				_hero_to(s, _passable_near(s, _forest + Vector2i(0, 2)))   # close: at 2x the courier must clear the top bar
 				_next()
-		13:
+		14:
 			if _t > 2.5:
 				_place_forest(s)
 				_next()
-		14:
+		15:
 			if _t > 0.4:
 				_shot("forest_1x")
 				_crop("forest_1x_crop", _screen_of(int(_c.F.id)), Vector2i(200, 130), 4)
 				main._set_zoom(2.0)
 				_next()
-		15:
+		16:
 			if _t > 1.0:
 				_place_forest(s)
 				_next()
-		16:
+		17:
 			if _t > 0.4:
 				_shot("forest_2x")
 				_crop("forest_2x_crop", _screen_of(int(_c.F.id)), Vector2i(260, 170), 3)
@@ -191,10 +200,11 @@ func _courier(id: int, pid: int, to: int, mid: Vector2i, dir: int, n: int = 0, l
 func _setup_letters(s) -> void:
 	_lt = Letters.new()
 	var h := _home
-	_c.A = _courier(1, 1, 0, h + Vector2i(4, 2), -1, 4)        # Jake -> me, a gift, walking west
-	_c.B = _courier(2, 0, 2, h + Vector2i(-5, -3), 1)          # mine -> Ana, walking east
-	_c.C = _courier(3, 2, 1, h + Vector2i(-3, 5), 1)           # Ana -> Jake (I am neither)
-	_c.D = _courier(4, 2, 0, h + Vector2i(7, -5), 1, 0, 1)     # Ana's, delivered to me, walking home
+	# A, B, D stand on open land (real couriers never walk on water); C stays at the forest edge for the x-ray look
+	_c.A = _courier(1, 1, 0, _land(s, h + Vector2i(10, 3), -1), -1, 4)   # Jake -> me, a gift, walking west
+	_c.B = _courier(2, 0, 2, _land(s, h + Vector2i(-5, -3), 1), 1)       # mine -> Ana, walking east
+	_c.C = _courier(3, 2, 1, h + Vector2i(-3, 5), 1)                     # Ana -> Jake (I am neither)
+	_c.D = _courier(4, 2, 0, _land(s, h + Vector2i(2, -4), 1), 1, 0, 1)  # Ana's, delivered to me, walking home
 	for k in ["A", "B", "C", "D"]:
 		var c: Dictionary = _c[k]
 		_lt.couriers.append(c)
@@ -235,7 +245,7 @@ func _hover_shot(name: String, k: String) -> void:
 	if txt.contains("private letter"):
 		_fail("%s: the letter text shows" % name)
 	_shot(name)
-	_crop(name + "_crop", _screen_of(int(_c[k].id)), Vector2i(260, 150), 3)
+	_crop(name + "_crop", _screen_of(int(_c[k].id)) + Vector2(90, -20), Vector2i(340, 150), 3)   # the card sits above-right
 
 # --- forest -----------------------------------------------------------------------------------------------------
 
@@ -266,6 +276,26 @@ func _find_forest(s) -> Vector2i:
 			sum += col[x] - col[x - 14]
 	print("COURIER SHOT forest at %s: %d of 70 tiles forest" % [at, best])
 	return at
+
+## The nearest tile to t (rings out to 7) where a courier walking `dir` stands on open land: the tile behind it and
+## the next three ahead are passable and not forest.
+func _land(s, t: Vector2i, dir: int) -> Vector2i:
+	for r in 8:
+		for oy in range(-r, r + 1):
+			for ox in range(-r, r + 1):
+				if maxi(absi(ox), absi(oy)) != r:
+					continue
+				var ok := true
+				for k in range(-1, 4):
+					var x := t.x + ox + dir * k
+					var y := t.y + oy
+					if not s.world.passable(x, y) or s.world.tile(x, y) == T.FOREST:
+						ok = false
+						break
+				if ok:
+					return t + Vector2i(ox, oy)
+	print("COURIER SHOT no open land near %s" % t)
+	return t
 
 func _passable_near(s, t: Vector2i) -> Vector2i:
 	for r in 8:
