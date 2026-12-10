@@ -20,6 +20,7 @@ const ColonyView = preload("res://game/colony_view.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
+const ArmyView = preload("res://game/army_view.gd")   # lane army-view
 const TradeScreen = preload("res://ui/trade_screen.gd")   # lane trade
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const NightOverlay = preload("res://game/night_overlay.gd")
@@ -150,6 +151,7 @@ var world_root: Node2D
 var objects                   # game/object_layer.gd (trees, bushes, rocks, crops, decor)
 var civ_layer                 # lane civs: game/civ_layer.gd (other civilizations' settlements)
 var caravan_layer             # lane trade: game/caravan_layer.gd (other civilizations' trade caravans)
+var army_view                 # lane army-view: game/army_view.gd (soldiers, bandits, beasts, walls, camps, shots, raid cue)
 var ysort: Node2D             # shared y-sort parent: object rows, buildings, colonists, creatures, hero
 var night                     # game/night_overlay.gd
 var sleep                     # lane qol: game/sleep.gd (Sleep card, dim, fast night)
@@ -274,6 +276,10 @@ func _ready() -> void:
 	objects.ysort = ysort
 	chunks.objects = objects
 	chunks.setup(sim.world)
+	# --- lane army-view: the army in the world (view only, reads the sim; game/army_view.gd).
+	# Units, corpses, walls and camps are canvas items y-sorted inside ysort; the node itself draws health bars,
+	# banners, shots and the raid cue above ysort and below the ambient / night layers. Fed in _process, reset with the view.
+	army_view = ArmyView.new(); army_view.main = self; army_view.ysort = ysort; world_root.add_child(army_view)
 	var ambient_layer := Node2D.new()
 	world_root.add_child(ambient_layer)
 	colony_view = ColonyView.new()
@@ -517,6 +523,7 @@ func _reset_view() -> void:
 	colony_view.reset()
 	civ_layer.reset()   # lane civs
 	caravan_layer.reset()   # lane trade
+	army_view.reset()   # lane army-view
 	chunks.set_origin(snappedf(hx / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX), snappedf(MeView.hero_y(sim, me) / float(SUB_PER_PX), ChunkRenderer.CHUNK_PX))
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
@@ -673,6 +680,7 @@ func _process(delta: float) -> void:
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
+		army_view.update_view(px, py, vp, alpha)   # lane army-view
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -1584,6 +1592,7 @@ func _repoint_view() -> void:
 	colony_view.reset()
 	civ_layer.reset()
 	caravan_layer.reset()
+	army_view.reset()   # lane army-view
 	if selected_id != 0:
 		if my_colony().building(selected_id) != null:
 			select_building(selected_id)        # (the building panel re-reads the re-loaded sim)

@@ -1,0 +1,1469 @@
+extends Node2D
+## Army view (lane army-view): every army thing in the world, drawn from the sim READ-ONLY
+## (sim/army/ARMY_CONTRACT.md: unit rows, the fx ring, walls / defences / raids read APIs; never a write).
+## Soldiers, bandits and beasts by type and team colour (each player's own colour in multiplayer), squad
+## banners and a pick API for the army UI, raid camps, raid columns on the march, walls / gates / towers /
+## turret emplacements with damage states, shots and hits, deaths, and a raid-incoming cue.
+##
+## Layers: units, corpses, march figures, wall rows and camps are RenderingServer canvas items parented to
+## main.ysort's canvas item, so they y-sort with trees, buildings and colonists. One item per unit draws its
+## shadow (and the red hostile ring / white selection ring); a child item with the atlas team shader draws the
+## sprite. This node itself draws ABOVE the world: health bars, squad banners, shots, sparks, dust, the cue.
+##
+## Cost: no army, no walls, no camps, no raids = one early return. With an army: one pass over unit rows (a
+## transform set only for a unit that moved, a sprite redraw only when its frame / facing / colour changes);
+## fx ring: new entries only; walls: rebuilt on nav_version / count change, hp scanned for damage stages every
+## frame in a fight, 4x a second otherwise. No per-frame allocations (preallocated Packed*Array pools).
+## Fog: a foreign unit shows only on a live vision cell of MY explore (MeView.explore(sim, me)), like caravans.
+
+const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Walls = preload("res://sim/army/walls.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const ART = preload("res://game/art/army_art.gd")
+const MeView = preload("res://game/me_view.gd")
+
+const TPX := Defs.TILE_PX
+const WPX := float(Defs.WORLD_W * Defs.TILE_PX)
+const WSUB := Defs.WORLD_W * Defs.SUB
+const INV_SUB := float(Defs.TILE_PX) / float(Defs.SUB)    # px per SUB (1/8)
+const VIEW_PAD := 72.0             # px round the view: units just off screen are placed too (no pop-in)
+const ATTACK_TICKS := 9            # ticks an attack pose holds after a blow (3 frames at 10 fps)
+const SNAP_SUB := 6 * Defs.SUB     # a step longer than this snaps (spawn, reused row, teleport)
+const FOG_STRIPES := 8             # a foreign unit re-checks fog once every 8 frames (staggered by row)
+const MAX_BARS := 384
+const MAX_MARKS := 160
+const MAX_SHOTS := 192
+const MAX_DEAD := 48
+const DEAD_HOLD_MS := 2600.0
+const DEAD_FADE_MS := 1400.0
+const MARCH_FIGS := 9              # figures drawn for a raid column on the march (closed-form: no unit rows yet)
+const WCH := 16                    # wall row items: one per tile row per 16-tile span
+const BAND_PX := 512.0             # wrap copies / camp + wall anchors are re-placed when the camera changes band
+const SHOT_N := 9                  # floats per shot: x0 y0 x1 y1 t0 travel kind hit seed
+enum Shot { ARROW, BULLET, ZAP, SPARK, CLANG, DUST, BURST, FLASH }
+enum Mark { BANNER, DOWNED }
+
+const HOSTILE_RING := Color(0.95, 0.18, 0.12, 0.9)
+const SELECT_RING := Color(1.0, 0.97, 0.86, 0.95)
+const SHADOW_COL := Color(0.05, 0.03, 0.06, 0.30)
+const BEAST_TINT := Color(0.60, 0.42, 0.20)
+const BAR_BG := Color(0.07, 0.05, 0.09, 0.85)
+const BAR_OWN := Color(0.42, 0.86, 0.36)
+const BAR_LOW := Color(0.98, 0.78, 0.22)
+const BAR_FOE := Color(0.95, 0.22, 0.16)
+const RAID_RED := Color(0.96, 0.20, 0.14)
+const ARROW_COL := Color(0.30, 0.20, 0.12)
+const TRACER := Color(1.0, 0.92, 0.55)
+const ZAP_COL := Color(0.62, 0.86, 1.0)
+const DUST_COL := Color(0.62, 0.55, 0.46)
+
+var main = null
+var sim = null
+var ysort: Node2D = null
+var me := 0
+## Army UI: squad ids drawn with a white ring under every member (set_selected()).
+var selected := PackedInt32Array()
+var last_usec := 0
+var worst_usec := 0
+var units_drawn := 0
+var turret_fired := 0               # turret rounds seen leave a barrel (the shot tool waits on it)
+
+var _origin := Vector2.ZERO
+var _cam_ux := 0.0
+var _cam_y := 0.0
+var _vx0 := 0.0
+var _vx1 := 0.0
+var _vy0 := 0.0
+var _vy1 := 0.0
+var _upp := 1.0                    # world px per screen px (1 / zoom)
+var _ms := 0.0                     # ms since reset (wall clock: cosmetic effects only)
+var _epoch := 0
+var _frame := 0
+var _alpha := 1.0
+var _tex_rid := RID()
+var _bake := -1                      # WorkerThreadPool task baking the army atlas (started in _ready, windowed only)
+var _mat_rid := RID()
+var _tints := PackedColorArray()   # per army faction
+var _host := PackedByteArray()     # per army faction: 1 = hostile to me
+var _tint_me := -1                 # (me, players) the tables were built for
+var _rel_key := -1                # relations.matrix_key the hostile table was built for (PvP war on/off, shields)
+var _myfac := 0
+var _sel := PackedByteArray()      # per squad id: 1 = selected
+var _busy := false                 # any army thing last frame (so an emptied world clears once)
+var _drew := false                 # the overlay drew something last frame
+var _k_gun := 0                    # sprite kinds looked up once
+var _k_arc := 0
+var _k_thug := 0
+var _k_archer := 0
+var _k_sapper := 0
+var _k_boss := 0
+var _band := -999999
+var _ox := INF                     # origin the anchors were placed for
+var _oy := INF
+
+# Unit rows (view shadow of the sim's rows; index = army row id).
+var _rows := 0
+var _ci: Array[RID] = []           # parent item in ysort: shadow + ring
+var _cs: Array[RID] = []           # child item: sprite (team shader)
+var _st := PackedInt32Array()      # last state seen (St.FREE = no unit)
+var _kd := PackedInt32Array()
+var _fa := PackedInt32Array()
+var _ax := PackedInt32Array()      # SUB: the current step runs from a to b
+var _ay := PackedInt32Array()
+var _bx := PackedInt32Array()
+var _by := PackedInt32Array()
+var _t0 := PackedInt32Array()      # sim tick the step started
+var _dur := PackedInt32Array()     # ticks the step lasts (1 HOT, WARM_K WARM)
+var _key := PackedInt32Array()     # sprite draw key, -1 none
+var _ring := PackedInt32Array()    # shadow / ring draw key, -1 none
+var _mod := PackedByteArray()      # 1 = drawn see-through (own concealed unit)
+var _side := PackedInt32Array()    # 1 faces right, -1 left
+var _fired := PackedInt32Array()   # last `fired` tick seen
+var _fog := PackedByteArray()      # 0 hidden, 1 seen, 2 unknown (foreign units)
+var _vis := PackedByteArray()      # 1 = shown this frame
+var _lx := PackedFloat32Array()    # local px drawn this frame (pick API)
+var _ly := PackedFloat32Array()
+
+# Overlay lists, rebuilt every frame into preallocated buffers.
+var _bars := PackedFloat32Array()  # x, y, frac, hostile
+var _nbar := 0
+var _marks := PackedFloat32Array() # x, y, faction, Mark
+var _nmark := 0
+
+# Shots / sparks / dust: a ring of SHOT_N floats each (world px, x unwrapped near the camera at spawn).
+var _shots := PackedFloat64Array()
+var _snext := 0
+var _slive := 0
+var _fx_seen := -1
+
+# Corpses: a ring of y-sorted items showing the DOWN frame, then fading.
+var _dci: Array[RID] = []           # corpse: shadow item (no material)
+var _dcs: Array[RID] = []           # corpse: sprite child (team shader)
+var _dwx := PackedFloat64Array()
+var _dwy := PackedFloat64Array()
+var _dt := PackedFloat64Array()    # spawn ms, -1 free
+var _dnext := 0
+var _dlive := 0
+
+# Walls: one item per (tile row, 16-tile span); pieces cached flat over every player's walls.
+var _wsig := -1
+var _wobj: Array = []              # walls object per player index (rebuild only)
+var _wci: Array[RID] = []          # row item pool
+var _wax := PackedFloat64Array()   # row anchor: world px x of the span's west edge
+var _way := PackedFloat64Array()   # row anchor y: the row's tile centre
+var _wrid := PackedInt32Array()    # row id (ty * 4096 + span)
+var _wn := 0
+var _pp := PackedInt32Array()      # piece: player index
+var _ps := PackedInt32Array()      # piece: slot in that walls object
+var _pk := PackedInt32Array()      # piece: tile key
+var _prow := PackedInt32Array()    # piece: row item index
+var _phm := PackedInt32Array()     # piece: max hp (milli)
+var _php := PackedInt32Array()     # piece: hp last seen
+var _pst := PackedByteArray()      # piece: damage stage drawn
+var _popen := PackedByteArray()    # gate: drawn open
+var _pn := 0
+var _gates := PackedInt32Array()   # piece index of each gate
+var _gate_at := {}                 # tile key (gate + 4 neighbours) -> gate list index (rebuild only)
+var _gate_t := PackedInt32Array()  # frame an owner's unit last stood at / beside the gate
+var _gate_own := PackedInt32Array()  # gate's owner army faction
+var _wscan := 0.0
+var _wdirty := PackedByteArray()   # per row item: redraw due
+
+# Defences turrets: last shot ticks seen.
+var _tr := PackedInt32Array()
+var _trk := PackedInt32Array()
+
+# Camps (procedural; no atlas art): one item per camp.
+var _cci: Array[RID] = []
+var _cdraw := PackedByteArray()    # 0 hidden, 1 alive, 2 razed
+var _cscan := 0.0
+
+# Raids: cached from raid_info() (allocates) twice a second; march figures pooled.
+const RN := 15                     # ints per cached raid: pid state launch arrive fx fy ex ey units mine hx hy seen kx ky
+var _raid := PackedInt32Array()
+var _rn := 0
+var _rsig := -1
+var _rscan := 0.0
+var _rkinds := PackedInt32Array()  # MARCH_FIGS sprite kinds per raid
+var _rlabel: Array[String] = []
+var _rsec := PackedInt32Array()    # seconds shown in the label
+var _mci: Array[RID] = []          # march figure items: shadow (no material)
+var _mcs: Array[RID] = []          # march figure sprite children (team shader)
+var _mkey := PackedInt32Array()
+var _mvis := PackedByteArray()
+
+# Prebuilt shapes (built once; drawing never allocates).
+var _shadow := PackedVector2Array()
+var _shadow_big := PackedVector2Array()
+var _ring_pts := PackedVector2Array()
+var _ring_big := PackedVector2Array()
+var _c_shadow := PackedColorArray()
+var _c_host := PackedColorArray()
+var _c_sel := PackedColorArray()
+var _pennant := PackedVector2Array()
+var _tri := PackedVector2Array()
+var _chev := PackedVector2Array()
+var _font: Font = null
+
+func _ready() -> void:
+	_shadow = _ellipse(9.0, 3.5, 14)
+	_shadow_big = _ellipse(15.0, 5.5, 18)
+	_ring_pts = _ellipse(11.0, 4.5, 18)
+	_ring_pts.append(_ring_pts[0])
+	_ring_big = _ellipse(17.0, 6.5, 22)
+	_ring_big.append(_ring_big[0])
+	_c_shadow = PackedColorArray([SHADOW_COL])
+	_c_host = PackedColorArray([HOSTILE_RING])
+	_c_sel = PackedColorArray([SELECT_RING])
+	_pennant = PackedVector2Array([Vector2(0, 0), Vector2(11, 3), Vector2(0, 7)])
+	_tri = PackedVector2Array([Vector2(9, 0), Vector2(-6, -7), Vector2(-3, 0), Vector2(-6, 7)])
+	_chev = PackedVector2Array([Vector2(5, 0), Vector2(-3, -6), Vector2(-1, -6), Vector2(7, 0),
+		Vector2(-1, 6), Vector2(-3, 6)])
+	_bars.resize(MAX_BARS * 4)
+	_marks.resize(MAX_MARKS * 4)
+	_shots.resize(MAX_SHOTS * SHOT_N)
+	for i in MAX_SHOTS:
+		_shots[i * SHOT_N + 6] = -1.0
+	_dwx.resize(MAX_DEAD); _dwy.resize(MAX_DEAD); _dt.resize(MAX_DEAD)
+	_dt.fill(-1.0)
+	_font = ThemeDB.fallback_font
+	_epoch = Time.get_ticks_msec()
+	_k_gun = ART.sprite_index("gun_turret")
+	_k_arc = ART.sprite_index("arc_turret")
+	_k_thug = ART.sprite_index("bandit_thug")
+	_k_archer = ART.sprite_index("bandit_archer")
+	_k_sapper = ART.sprite_index("bandit_sapper")
+	_k_boss = ART.sprite_index("bandit_boss")
+	if DisplayServer.get_name() != "headless":   # bake the atlas now, off the main thread (headless: lazily, as needed)
+		_bake = WorkerThreadPool.add_task(_bake_art, false, "army atlas bake")
+
+func _bake_art() -> void:
+	ART.image()
+
+static func _ellipse(rx: float, ry: float, n: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in n:
+		var a := TAU * float(i) / float(n)
+		out.append(Vector2(cos(a) * rx, sin(a) * ry))
+	return out
+
+## New game / load: drop every item and cache (the sim's rows, walls and raids are new).
+func reset() -> void:
+	for i in _rows:
+		RenderingServer.canvas_item_set_visible(_ci[i], false)
+		_st[i] = AD.St.FREE
+		_key[i] = -1
+		_ring[i] = -1
+		_vis[i] = 0
+	for i in _dci.size():
+		RenderingServer.canvas_item_set_visible(_dci[i], false)
+		_dt[i] = -1.0
+	_dlive = 0
+	for i in MAX_SHOTS:
+		_shots[i * SHOT_N + 6] = -1.0
+	_slive = 0
+	_fx_seen = -1
+	_wsig = -1
+	for i in _wci.size():
+		RenderingServer.canvas_item_clear(_wci[i])
+	_wn = 0
+	_pn = 0
+	for i in _cci.size():
+		RenderingServer.canvas_item_set_visible(_cci[i], false)
+		_cdraw[i] = 0
+	_rsig = -1
+	_rn = 0
+	for i in _mci.size():
+		RenderingServer.canvas_item_set_visible(_mci[i], false)
+		_mvis[i] = 0
+	_tr.resize(0); _trk.resize(0)
+	_tint_me = -1
+	_rel_key = -1
+	_nbar = 0
+	_nmark = 0
+	_busy = false
+	queue_redraw()
+
+## Army UI: draw these squads selected (white ring under each member). Empty = none.
+func set_selected(squads: PackedInt32Array) -> void:
+	selected = squads
+	_sel.fill(0)
+	for sq in squads:
+		if sq >= 0:
+			if sq >= _sel.size():
+				_sel.resize(sq + 64)
+			_sel[sq] = 1
+	for i in _rows:
+		_ring[i] = -1                  # rings redraw on the next frame
+
+## Army UI pick: the unit drawn under world point `wp` (world px, the space of main's camera px: x unwrapped
+## near the camera, as local + origin), -1 none. Nearest body within `radius` px; own units win ties.
+func unit_at(wp: Vector2, radius: float = 14.0) -> int:
+	var lx := wp.x - _origin.x
+	var ly := wp.y - _origin.y
+	var best := -1
+	var bd := radius * radius
+	for u in _rows:
+		if _vis[u] == 0:
+			continue
+		var dx := _lx[u] - lx
+		var dy := (_ly[u] - 13.0) - ly       # body centre ~13 px above the feet
+		var d2 := dx * dx + dy * dy * 0.55
+		if _fa[u] == _myfac:
+			d2 *= 0.8
+		if d2 < bd:
+			bd = d2
+			best = u
+	return best
+
+## Army UI pick: the squad of the unit under `wp`, -1 none.
+func squad_at(wp: Vector2, radius: float = 14.0) -> int:
+	var u := unit_at(wp, radius)
+	if u < 0 or sim == null or sim.army == null:
+		return -1
+	return int(sim.army.squad[u])
+
+## Where unit row `u` is drawn this frame (world px, x unwrapped near the camera); false visible = off screen.
+func unit_world(u: int) -> Vector2:
+	if u < 0 or u >= _rows or _vis[u] == 0:
+		return Vector2(INF, INF)
+	return Vector2(_lx[u] + _origin.x, _ly[u] + _origin.y)
+
+## Raid camp under `wp` (world px), -1 none.
+func camp_at(wp: Vector2, radius: float = 40.0) -> int:
+	if sim == null or sim.raids == null:
+		return -1
+	var nc: int = sim.raids.camp_count()
+	for c in mini(nc, _cdraw.size()):
+		if _cdraw[c] == 0:
+			continue
+		var t: Vector2i = sim.raids.camp_xy(c)
+		var cx := _near_x(float(t.x * TPX + TPX / 2))
+		var cy := float(t.y * TPX + TPX / 2)
+		if absf(cx - wp.x) < radius and absf(cy - wp.y) < radius:
+			return c
+	return -1
+
+func _near_x(wx: float) -> float:
+	return wx + WPX * roundf((_cam_ux - wx) / WPX)
+
+# ---------------------------------------------------------------- per frame
+
+func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0) -> void:
+	if main == null:
+		return
+	sim = main.sim
+	if sim == null or sim.army == null or ysort == null:
+		return
+	var t_us := Time.get_ticks_usec()
+	var army = sim.army
+	var raids = sim.raids
+	var defs = sim.defences
+	var nplay: int = sim.players.size()
+	# Empty world: nothing of the army anywhere and nothing left on screen = one early return.
+	var wsig := 0
+	for p in nplay:
+		var w = sim.players[p].colony.walls
+		if w != null and (int(w.n) > 0 or int(w.nav_version) > 0):
+			wsig += (int(w.nav_version) * 1000003 + int(w.n) * 7 + 1) * (p + 1)
+	var ncamp: int = raids.camp_count() if raids != null else 0
+	var nraid: int = raids.raid_count() if raids != null else 0
+	var nturret: int = defs.t_key.size() if defs != null else 0
+	if int(army.n) == 0 and wsig == 0 and ncamp == 0 and nraid == 0 and nturret == 0 and not _busy:
+		last_usec = Time.get_ticks_usec() - t_us
+		return
+	_frame += 1
+	_ms = float(Time.get_ticks_msec() - _epoch)
+	_alpha = p_alpha
+	me = int(main.me)
+	_origin = Vector2(main.chunks.origin_x, main.chunks.origin_y)
+	_cam_ux = cam_ux
+	_cam_y = cam_y
+	_upp = vp.x / maxf(1.0, get_viewport_rect().size.x)
+	_vx0 = cam_ux - vp.x * 0.5 - VIEW_PAD - _origin.x
+	_vx1 = cam_ux + vp.x * 0.5 + VIEW_PAD - _origin.x
+	_vy0 = cam_y - vp.y * 0.5 - VIEW_PAD - _origin.y
+	_vy1 = cam_y + vp.y * 0.5 + VIEW_PAD + 40.0 - _origin.y
+	if _tex_rid == RID():
+		if _bake >= 0:
+			if not WorkerThreadPool.is_task_completed(_bake):
+				last_usec = Time.get_ticks_usec() - t_us   # still baking (only in the first second after boot)
+				return
+			WorkerThreadPool.wait_for_task_completion(_bake)
+			_bake = -1
+		_tex_rid = ART.texture().get_rid()
+		_mat_rid = ART.material().get_rid()
+	var rel = sim.relations
+	var rk: int = rel.matrix_key(sim.tick) if rel != null else 0   # O(players), no allocation
+	if _tint_me != me * 16 + nplay or rk != _rel_key:
+		_rel_key = rk
+		_build_tints(nplay)
+	var band := int(floorf(cam_ux / BAND_PX))
+	var replace: bool = band != _band or _origin.x != _ox or _origin.y != _oy
+	_band = band
+	_ox = _origin.x
+	_oy = _origin.y
+	var ex = MeView.explore(sim, me)
+
+	_fx_pass(army)
+	_unit_pass(army, ex)
+	if _dlive > 0 or replace:
+		_dead_pass()
+	if wsig != _wsig:
+		_walls_rebuild(nplay, army)
+		_wsig = wsig
+		replace = true
+	if _pn > 0:
+		var fight: bool = int(army.n_hot) > 0
+		if fight or _ms - _wscan > 250.0:
+			_wscan = _ms
+			_walls_scan()
+		if replace:
+			_walls_place()
+	if nturret > 0:
+		_turret_pass(defs, army)
+	if ncamp > 0:
+		_camp_pass(raids, ncamp, ex, replace)
+	if nraid > 0 or _rn > 0:
+		_raid_pass(raids, army, nraid, ex)
+	var drew: bool = _nbar > 0 or _nmark > 0 or _slive > 0 or _rn > 0
+	if drew or _drew:
+		queue_redraw()
+	_drew = drew
+	_busy = drew or int(army.n) > 0 or _dlive > 0 or _pn > 0 or ncamp > 0 or nraid > 0 or nturret > 0
+	last_usec = Time.get_ticks_usec() - t_us
+	worst_usec = maxi(worst_usec, last_usec)
+
+func _build_tints(nplay: int) -> void:
+	_tint_me = me * 16 + nplay
+	_myfac = AD.player_faction(me)
+	var rel = sim.relations
+	var t: int = sim.tick
+	_tints.resize(AD.FACTION_MAX)
+	_host.resize(AD.FACTION_MAX)
+	for f in AD.FACTION_MAX:
+		var c: Color
+		if AD.is_player(f):
+			c = ART.team_tint(AD.faction_pid(f))
+		elif f == AD.Faction.BANDIT:
+			c = ART.team_tint(-1)
+		elif f == AD.Faction.BEAST:
+			c = BEAST_TINT
+		else:
+			c = Color.from_hsv(fposmod(0.07 + 0.137 * float(f), 1.0), 0.42, 0.72)
+		_tints[f] = c
+		# Another player's soldiers ring red only while the two of us are at war (relations.hostile = the sim's
+		# own targeting table; non-player factions keep AD.hostile).
+		_host[f] = 1 if (rel.hostile(f, _myfac, t) if rel != null else AD.hostile(f, _myfac)) else 0
+	for i in _rows:
+		_key[i] = -1
+		_ring[i] = -1
+
+func _grow(nr: int) -> void:
+	var to := (nr + 63) & ~63
+	var parent := ysort.get_canvas_item()
+	var was := _rows
+	_st.resize(to); _kd.resize(to); _fa.resize(to); _ax.resize(to); _ay.resize(to); _bx.resize(to)
+	_by.resize(to); _t0.resize(to); _dur.resize(to); _key.resize(to); _ring.resize(to); _mod.resize(to)
+	_side.resize(to); _fired.resize(to); _fog.resize(to); _vis.resize(to); _lx.resize(to); _ly.resize(to)
+	for u in range(was, to):
+		var ci := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(ci, parent)
+		RenderingServer.canvas_item_set_visible(ci, false)
+		var cs := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(cs, ci)
+		RenderingServer.canvas_item_set_material(cs, _mat_rid)
+		_ci.append(ci)
+		_cs.append(cs)
+		_st[u] = AD.St.FREE
+		_key[u] = -1
+		_ring[u] = -1
+		_mod[u] = 0
+		_side[u] = 1
+		_dur[u] = 1
+		_vis[u] = 0
+	_rows = to
+
+func _exit_tree() -> void:
+	if _bake >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake)
+		_bake = -1
+	for r in _cs:
+		RenderingServer.free_rid(r)    # children first, then their parents
+	for r in _dcs:
+		RenderingServer.free_rid(r)
+	for r in _mcs:
+		RenderingServer.free_rid(r)
+	for r in _ci:
+		RenderingServer.free_rid(r)
+	for r in _dci:
+		RenderingServer.free_rid(r)
+	for r in _wci:
+		RenderingServer.free_rid(r)
+	for r in _cci:
+		RenderingServer.free_rid(r)
+	for r in _mci:
+		RenderingServer.free_rid(r)
+	_ci.clear(); _cs.clear(); _dci.clear(); _dcs.clear(); _wci.clear(); _cci.clear(); _mci.clear(); _mcs.clear()
+	_rows = 0
+
+# ---------------------------------------------------------------- units
+
+func _unit_pass(army, ex) -> void:
+	var nrow: int = army.n
+	if nrow > _rows:
+		_grow(nrow)
+	_nbar = 0
+	_nmark = 0
+	units_drawn = 0
+	var tick: int = sim.tick
+	var now: int = army.now
+	var st_a: PackedInt32Array = army.state
+	var kd_a: PackedInt32Array = army.kind
+	var fa_a: PackedInt32Array = army.faction
+	var sq_a: PackedInt32Array = army.squad
+	var x_a: PackedInt32Array = army.x
+	var y_a: PackedInt32Array = army.y
+	var face_a: PackedInt32Array = army.face
+	var hp_a: PackedInt32Array = army.hp
+	var hpm_a: PackedInt32Array = army.hpmax
+	var fl_a: PackedInt32Array = army.flags
+	var fired_a: PackedInt32Array = army.fired
+	var lod_a: PackedInt32Array = army.lod
+	var tg_a: PackedInt32Array = army.target
+	var conc_a: PackedInt32Array = army.conc
+	var tk_a: PackedInt32Array = army.tk
+	var lead_a: PackedInt32Array = army.squads.leader
+	var nlead := lead_a.size()
+	var nsel := _sel.size()
+	var gates := _gates.size() > 0
+	var alpha := _alpha
+	var ms := _ms
+	var cam := _cam_ux
+	for u in nrow:
+		var st := st_a[u]
+		if st == AD.St.FREE:
+			if _st[u] != AD.St.FREE:
+				_gone(u, hp_a[u] <= 0 or _st[u] == AD.St.DOWNED)
+			continue
+		var k := kd_a[u]
+		var f := fa_a[u]
+		var xu := x_a[u]
+		var yu := y_a[u]
+		if _st[u] == AD.St.FREE or k != _kd[u] or f != _fa[u]:
+			if _st[u] != AD.St.FREE:
+				_gone(u, _st[u] == AD.St.DOWNED or _st[u] == AD.St.FIGHT)   # row reused within one frame
+			_kd[u] = k
+			_fa[u] = f
+			_ax[u] = xu; _ay[u] = yu; _bx[u] = xu; _by[u] = yu
+			_t0[u] = tick - 1000
+			_dur[u] = 1
+			_key[u] = -1
+			_ring[u] = -1
+			_fired[u] = fired_a[u]
+			_fog[u] = 2
+			_side[u] = 1 if (f & 1) == 0 else -1
+		_st[u] = st
+		if xu != _bx[u] or yu != _by[u]:
+			var sdx := xu - _bx[u]
+			if sdx > WSUB / 2:
+				sdx -= WSUB
+			elif sdx < -WSUB / 2:
+				sdx += WSUB
+			if absi(sdx) > SNAP_SUB or absi(yu - _by[u]) > SNAP_SUB:
+				_ax[u] = xu; _ay[u] = yu
+			else:
+				_ax[u] = _bx[u]; _ay[u] = _by[u]
+			_bx[u] = xu; _by[u] = yu
+			_t0[u] = tick
+			_dur[u] = AD.WARM_K if lod_a[u] == AD.Lod.WARM else 1
+		# where it is drawn: the step a -> b at this frame's sub-tick, nearest east-west copy to the camera
+		var dur := _dur[u]
+		var fr := clampf((float(tick - _t0[u]) - 1.0 + alpha) / float(dur), 0.0, 1.0)
+		var dx := _bx[u] - _ax[u]
+		if dx > WSUB / 2:
+			dx -= WSUB
+		elif dx < -WSUB / 2:
+			dx += WSUB
+		var wx := (float(_ax[u]) + float(dx) * fr) * INV_SUB
+		wx += WPX * roundf((cam - wx) / WPX)
+		var lx := wx - _origin.x
+		var ly := (float(_ay[u]) + float(_by[u] - _ay[u]) * fr) * INV_SUB - _origin.y
+		var fired := fired_a[u]
+		var shot := fired != _fired[u]
+		_fired[u] = fired
+		if lx < _vx0 or lx > _vx1 or ly < _vy0 or ly > _vy1:
+			if _vis[u] != 0:
+				_vis[u] = 0
+				RenderingServer.canvas_item_set_visible(_ci[u], false)
+			continue
+		var mine := f == _myfac
+		var see_through := false
+		if not mine:
+			if _fog[u] == 2 or (u + _frame) % FOG_STRIPES == 0:
+				_fog[u] = 1 if ex == null or ex.is_live(xu / Defs.SUB, yu / Defs.SUB) else 0
+			var hidden: bool = conc_a[u] != 0 and now - fired > AD.REVEAL_TICKS
+			if _fog[u] == 0 or hidden:
+				if _vis[u] != 0:
+					_vis[u] = 0
+					RenderingServer.canvas_item_set_visible(_ci[u], false)
+				continue
+		else:
+			see_through = conc_a[u] != 0 and now - fired > AD.REVEAL_TICKS
+		units_drawn += 1
+		var ci := _ci[u]
+		if _vis[u] == 0:
+			_vis[u] = 1
+			RenderingServer.canvas_item_set_visible(ci, true)
+			_lx[u] = INF
+		if lx != _lx[u] or ly != _ly[u]:
+			_lx[u] = lx
+			_ly[u] = ly
+			RenderingServer.canvas_item_set_transform(ci, Transform2D(0.0, Vector2(lx, ly)))
+		var m := 1 if see_through else 0
+		if m != _mod[u]:
+			_mod[u] = m
+			RenderingServer.canvas_item_set_modulate(ci, Color(1, 1, 1, 0.45 if m == 1 else 1.0))
+		# shadow + ring
+		var sq := sq_a[u]
+		var host := _host[f]
+		var big := 1 if (fl_a[u] & AD.F_BIG) != 0 else 0
+		var rk := big
+		if sq >= 0 and sq < nsel and _sel[sq] == 1:
+			rk += 4
+		elif host == 1:
+			rk += 2
+		if rk != _ring[u]:
+			_ring[u] = rk
+			RenderingServer.canvas_item_clear(ci)
+			RenderingServer.canvas_item_add_polygon(ci, _shadow_big if big == 1 else _shadow, _c_shadow)
+			if rk >= 2:
+				RenderingServer.canvas_item_add_polyline(ci, _ring_big if big == 1 else _ring_pts,
+					_c_sel if rk >= 4 else _c_host, 1.5 if rk >= 4 else 1.25)
+		# sprite: animation by state, facing from the octant, colour from the faction
+		var fc := face_a[u]
+		var side := _side[u]
+		if fc == 7 or fc <= 1:
+			side = 1
+		elif fc >= 3 and fc <= 5:
+			side = -1
+		_side[u] = side
+		var anim := 0
+		var fi := 0
+		if st == AD.St.DOWNED:
+			anim = ART.Anim.DOWN
+		elif fired > 0 and now - fired <= ATTACK_TICKS:
+			anim = ART.Anim.ATTACK
+			fi = mini((now - fired) * 10 / 30, 2)
+		elif tick - _t0[u] <= dur:
+			anim = ART.Anim.WALK
+			fi = int(ms * 0.008) + u * 3
+		else:
+			fi = int(ms * 0.003) + u
+		var col: int = ART.ANIM_START[anim] + posmod(fi, ART.ANIM_COUNT[anim])
+		var key := ((k * 16 + col) * 2 + (1 if side < 0 else 0)) * 32 + f
+		if key != _key[u]:
+			_key[u] = key
+			var cs := _cs[u]
+			RenderingServer.canvas_item_clear(cs)
+			RenderingServer.canvas_item_add_texture_rect_region(cs, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+				_tex_rid, ART.frame_rect(k, anim, fi if anim != ART.Anim.ATTACK else fi, side), _tints[f])
+		# overlay: health bar when hurt, banner over a squad leader, a cross over a downed unit
+		var hpv := hp_a[u]
+		var hpm := hpm_a[u]
+		var head := 38.0 if big == 1 else 32.0
+		if st == AD.St.DOWNED:
+			_mark(lx, ly - 22.0, f, Mark.DOWNED)
+		elif hpv < hpm and _nbar < MAX_BARS and hpm > 0:
+			var b := _nbar * 4
+			_bars[b] = lx; _bars[b + 1] = ly - head; _bars[b + 2] = float(hpv) / float(hpm)
+			_bars[b + 3] = float(host)
+			_nbar += 1
+		if sq >= 0 and sq < nlead and lead_a[sq] == u:
+			_mark(lx, ly - head - 4.0, f, Mark.BANNER)
+		# a gate opens for its owner's units at / beside it (checked every 4th frame per unit)
+		if gates and ((u + _frame) & 3) == 0:
+			var g: int = _gate_at.get(tk_a[u], -1)
+			if g >= 0 and _gate_own[g] == f:
+				_gate_t[g] = _frame
+		# a ranged shot: projectile from the shooter to its target (the hit / miss is cosmetic, AD.NS_FX)
+		if shot and (fl_a[u] & AD.F_RANGED) != 0:
+			var t := tg_a[u]
+			if t >= 0 and t < nrow and st_a[t] != AD.St.FREE:
+				var hit := _cosmetic_hit(army, u, t, fired)
+				var kindv := Shot.ARROW
+				var c := int(army.cls[u])
+				if c == AD.Cls.RIFLE:
+					kindv = Shot.BULLET
+				elif c == AD.Cls.FIXED:
+					kindv = Shot.ZAP if k == _k_arc else Shot.BULLET
+				var tx := float(x_a[t]) * INV_SUB
+				tx += WPX * roundf((cam - tx) / WPX)
+				var muzzle := 22.0 if c == AD.Cls.FIXED else 16.0
+				_spawn(kindv, wx, ly + _origin.y - muzzle, tx, float(y_a[t]) * INV_SUB - 12.0, hit)
+
+func _cosmetic_hit(army, u: int, v: int, t: int) -> bool:
+	var bp := clampi(int(army.hitb[u]) + int(army.rank[u]) * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX)
+	return AD.ihash(AD.NS_FX, t, u, v) % 10000 < bp
+
+func _mark(x: float, y: float, f: int, what: int) -> void:
+	if _nmark >= MAX_MARKS:
+		return
+	var b := _nmark * 4
+	_marks[b] = x; _marks[b + 1] = y; _marks[b + 2] = float(f); _marks[b + 3] = float(what)
+	_nmark += 1
+
+## Row u's unit is gone: hide it; a death leaves a fading body where it stood.
+func _gone(u: int, died: bool) -> void:
+	var was_vis := _vis[u] != 0
+	_st[u] = AD.St.FREE
+	_key[u] = -1
+	_ring[u] = -1
+	if was_vis:
+		_vis[u] = 0
+		RenderingServer.canvas_item_set_visible(_ci[u], false)
+		if died:
+			_corpse(_lx[u] + _origin.x, _ly[u] + _origin.y, _kd[u], _fa[u], _side[u])
+
+# ---------------------------------------------------------------- deaths
+
+func _corpse(wx: float, wy: float, k: int, f: int, side: int) -> void:
+	if _dci.size() < MAX_DEAD:
+		var it := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
+		var its := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(its, it)
+		RenderingServer.canvas_item_set_material(its, _mat_rid)
+		_dci.append(it)
+		_dcs.append(its)
+	var i := _dnext % _dci.size()
+	_dnext = (i + 1) % MAX_DEAD
+	var it2 := _dci[i]
+	if _dt[i] < 0.0:
+		_dlive += 1
+	_dt[i] = _ms
+	_dwx[i] = wx
+	_dwy[i] = wy
+	var its2 := _dcs[i]
+	RenderingServer.canvas_item_clear(it2)
+	RenderingServer.canvas_item_add_polygon(it2, _shadow, _c_shadow)
+	RenderingServer.canvas_item_clear(its2)
+	RenderingServer.canvas_item_add_texture_rect_region(its2, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+		_tex_rid, ART.frame_rect(k, ART.Anim.DOWN, 0, side), _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT)
+	RenderingServer.canvas_item_set_modulate(it2, Color(1, 1, 1, 1))
+	RenderingServer.canvas_item_set_transform(it2, Transform2D(0.0, Vector2(_near_x(wx) - _origin.x, wy - _origin.y)))
+	RenderingServer.canvas_item_set_visible(it2, true)
+	_spawn(Shot.BURST, wx, wy - 8.0, wx, wy - 8.0, true)
+
+func _dead_pass() -> void:
+	for i in _dci.size():
+		var t := _dt[i]
+		if t < 0.0:
+			continue
+		var age := _ms - t
+		var it := _dci[i]
+		if age > DEAD_HOLD_MS + DEAD_FADE_MS:
+			_dt[i] = -1.0
+			_dlive -= 1
+			RenderingServer.canvas_item_set_visible(it, false)
+			continue
+		RenderingServer.canvas_item_set_transform(it, Transform2D(0.0, Vector2(_near_x(_dwx[i]) - _origin.x, _dwy[i] - _origin.y)))
+		if age > DEAD_HOLD_MS:
+			RenderingServer.canvas_item_set_modulate(it, Color(1, 1, 1, 1.0 - (age - DEAD_HOLD_MS) / DEAD_FADE_MS))
+
+# ---------------------------------------------------------------- shots, hits, dust
+
+func _spawn(kind: int, x0: float, y0: float, x1: float, y1: float, hit: bool) -> void:
+	var lx0 := _near_x(x0) - _origin.x
+	var lx1 := _near_x(x1) - _origin.x
+	var ly0 := y0 - _origin.y
+	var ly1 := y1 - _origin.y
+	if (lx0 < _vx0 or lx0 > _vx1 or ly0 < _vy0 or ly0 > _vy1) and (lx1 < _vx0 or lx1 > _vx1 or ly1 < _vy0 or ly1 > _vy1):
+		return                         # neither end on screen
+	var i := _snext
+	_snext = (_snext + 1) % MAX_SHOTS
+	var b := i * SHOT_N
+	if _shots[b + 6] < 0.0:
+		_slive += 1
+	var d := Vector2(x1 - x0, y1 - y0).length()
+	var travel := 0.0
+	match kind:
+		Shot.ARROW:
+			travel = clampf(d * 1.6, 120.0, 420.0)
+		Shot.BULLET:
+			travel = clampf(d * 0.35, 40.0, 120.0)
+		Shot.ZAP:
+			travel = 0.0
+	_shots[b] = x0; _shots[b + 1] = y0; _shots[b + 2] = x1; _shots[b + 3] = y1
+	_shots[b + 4] = _ms; _shots[b + 5] = travel; _shots[b + 6] = float(kind); _shots[b + 7] = 1.0 if hit else 0.0
+	_shots[b + 8] = float((i * 7919 + int(_ms)) % 997)
+
+## New fx ring entries (melee blows that landed): a spark on the target.
+func _fx_pass(army) -> void:
+	var head: int = army.fx_head
+	if _fx_seen < 0 or head < _fx_seen:
+		_fx_seen = head
+		return
+	if head == _fx_seen:
+		return
+	var fx: PackedInt32Array = army.fx
+	var ring := fx.size() / 4
+	if ring == 0:
+		_fx_seen = head
+		return
+	var nrow: int = army.n
+	var fl_a: PackedInt32Array = army.flags
+	var st_a: PackedInt32Array = army.state
+	var x_a: PackedInt32Array = army.x
+	var y_a: PackedInt32Array = army.y
+	for h in range(maxi(_fx_seen, head - ring), head):
+		var i := (h % ring) * 4
+		var a := fx[i + 1]
+		var v := fx[i + 2]
+		if a < 0 or a >= nrow or v < 0 or v >= nrow or st_a[v] == AD.St.FREE:
+			continue
+		if (fl_a[a] & AD.F_RANGED) != 0:
+			continue                     # ranged hits show when the projectile lands
+		var hit := _cosmetic_hit(army, a, v, fx[i])
+		var vx := float(x_a[v]) * INV_SUB
+		var vy := float(y_a[v]) * INV_SUB - 14.0
+		_spawn(Shot.SPARK if hit else Shot.CLANG, vx, vy, vx, vy, hit)
+	_fx_seen = head
+
+func _turret_pass(defs, army) -> void:
+	var keys: PackedInt32Array = defs.t_key
+	var rdy: PackedInt32Array = defs.t_ready
+	var tgt: PackedInt32Array = defs.t_tgt
+	var nt := keys.size()
+	if _tr.size() != nt:
+		_tr = rdy.duplicate()
+		_trk = keys.duplicate()
+		return
+	var nrow: int = army.n
+	var st_a: PackedInt32Array = army.state
+	for i in nt:
+		if rdy[i] == _tr[i]:
+			continue
+		var same := keys[i] == _trk[i]
+		_tr[i] = rdy[i]
+		_trk[i] = keys[i]
+		var v := tgt[i]
+		if not same or v < 0 or v >= nrow or st_a[v] == AD.St.FREE:
+			continue
+		var tx := float((keys[i] % Defs.WORLD_W) * TPX + TPX / 2)
+		var ty := float((keys[i] / Defs.WORLD_W) * TPX + TPX / 2) - 22.0
+		var vx := float(army.x[v]) * INV_SUB
+		var vy := float(army.y[v]) * INV_SUB - 12.0
+		turret_fired += 1
+		_spawn(Shot.FLASH, tx, ty, tx, ty, true)
+		_spawn(Shot.BULLET, tx, ty, vx, vy, _cosmetic_turret(i, v, rdy[i]))
+
+func _cosmetic_turret(i: int, v: int, t: int) -> bool:
+	return AD.ihash(AD.NS_FX, t, 100000 + i, v) % 10000 < 6500
+
+# ---------------------------------------------------------------- walls, gates, towers, emplacements
+
+func _walls_rebuild(nplay: int, army) -> void:
+	# Old pieces that vanished at low hp broke: a burst of rubble where they stood.
+	var old := {}
+	for c in _pn:
+		old[_pk[c]] = 1 if _php[c] * 3 < _phm[c] * 2 else 0
+	_wobj.clear()
+	_pn = 0
+	_gate_at.clear()
+	_gates.resize(0)
+	_gate_own.resize(0)
+	var rows := {}
+	var tw := Defs.WORLD_W
+	for p in nplay:
+		var w = sim.players[p].colony.walls
+		_wobj.append(w)
+		if w == null:
+			continue
+		var wn: int = w.n
+		for s in wn:
+			var key: int = w.key[s]
+			var c := _pn
+			_pn += 1
+			if _pp.size() < _pn:
+				var to := _pn + 64
+				_pp.resize(to); _ps.resize(to); _pk.resize(to); _prow.resize(to); _phm.resize(to)
+				_php.resize(to); _pst.resize(to); _popen.resize(to)
+			var tx := key % tw
+			var ty := key / tw
+			_pp[c] = p
+			_ps[c] = s
+			_pk[c] = key
+			_phm[c] = maxi(1, int(w.hpmax_at(tx, ty)))
+			var hpv: int = w.hp[s]
+			_php[c] = hpv
+			_pst[c] = 1 if hpv * 2 < _phm[c] else 0
+			_popen[c] = 0
+			old.erase(key)
+			var rid := ty * 4096 + tx / WCH
+			var r: int = rows.get(rid, -1)
+			if r < 0:
+				r = rows.size()
+				rows[rid] = r
+				if _wci.size() <= r:
+					var it := RenderingServer.canvas_item_create()
+					RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
+					RenderingServer.canvas_item_set_material(it, _mat_rid)
+					_wci.append(it)
+				if _wrid.size() <= r:
+					_wrid.resize(r + 32); _wax.resize(r + 32); _way.resize(r + 32); _wdirty.resize(r + 32)
+				_wrid[r] = rid
+				_wax[r] = float((tx / WCH) * WCH * TPX)
+				_way[r] = float(ty * TPX + TPX / 2)
+			_prow[c] = r
+			var kd := int(w.kind[s])
+			if kd == Walls.GATE or kd == Walls.STONE_GATE:
+				var g := _gates.size()
+				_gates.append(c)
+				_gate_own.append(int(w.own[s]))
+				_gate_at[key] = g
+				_gate_at[Defs.tkey(tx + 1, ty)] = g
+				_gate_at[Defs.tkey(tx - 1, ty)] = g
+				_gate_at[Defs.tkey(tx, ty + 1)] = g
+				_gate_at[Defs.tkey(tx, ty - 1)] = g
+	_gate_t.resize(_gates.size())
+	_gate_t.fill(-100)
+	var nr := rows.size()
+	for r in _wci.size():
+		RenderingServer.canvas_item_clear(_wci[r])
+	_wn = nr
+	for r in nr:
+		_wdirty[r] = 1
+	_walls_draw()
+	_walls_place()
+	for key in old:
+		if int(old[key]) == 1:
+			var bx := float((int(key) % tw) * TPX + TPX / 2)
+			var by := float((int(key) / tw) * TPX + TPX / 2)
+			_spawn(Shot.BURST, bx, by - 10.0, bx, by - 10.0, false)
+			_spawn(Shot.DUST, bx, by - 4.0, bx, by - 4.0, false)
+
+## Redraw every dirty row item from the cached pieces.
+func _walls_draw() -> void:
+	for r in _wn:
+		if _wdirty[r] == 1:
+			RenderingServer.canvas_item_clear(_wci[r])
+	for c in _pn:
+		var r := _prow[c]
+		if _wdirty[r] == 1:
+			_draw_piece(c)
+	for r in _wn:
+		_wdirty[r] = 0
+
+func _draw_piece(c: int) -> void:
+	var w = _wobj[_pp[c]]
+	var s := _ps[c]
+	var key := _pk[c]
+	var tw := Defs.WORLD_W
+	var tx := key % tw
+	var ty := key / tw
+	var r := _prow[c]
+	var kd := int(w.kind[s])
+	var stage := int(_pst[c])
+	var tint := ART.team_tint(int(w.pid[s]))
+	if (int(w.flags[s]) & Walls.F_SITE) != 0:
+		tint.a = 0.5
+	var mask := 0
+	if _joins(w, tx, ty - 1):
+		mask |= 1
+	if _joins(w, tx + 1, ty):
+		mask |= 2
+	if _joins(w, tx, ty + 1):
+		mask |= 4
+	if _joins(w, tx - 1, ty):
+		mask |= 8
+	var ox := float(tx * TPX + TPX / 2) - _wax[r]
+	var src: Rect2
+	var org: Vector2
+	var size: Vector2
+	if kd == Walls.GATE or kd == Walls.STONE_GATE:
+		var axis := 1 if (mask & 10) == 0 and (mask & 5) != 0 else 0
+		src = ART.gate_rect(axis, _popen[c] == 1, stage)
+		org = ART.WALL_ORIGIN
+		size = Vector2(ART.WALL_SIZE)
+	elif kd == Walls.TOWER:
+		src = ART.tower_rect(mask, stage)
+		org = ART.TOWER_ORIGIN
+		size = Vector2(ART.TOWER_SIZE)
+	elif kd == Walls.TURRET:
+		src = ART.frame_rect(_k_gun, ART.Anim.IDLE, 0, 1)
+		org = ART.UNIT_ORIGIN
+		size = Vector2(ART.CELL, ART.CELL)
+		if stage == 1:
+			tint = tint.darkened(0.3)
+	else:
+		src = ART.wall_rect(ART.wall_kind(String(Walls.KINDS[kd])), mask, stage)
+		org = ART.WALL_ORIGIN
+		size = Vector2(ART.WALL_SIZE)
+	RenderingServer.canvas_item_add_texture_rect_region(_wci[r], Rect2(Vector2(ox, 0.0) - org, size), _tex_rid, src, tint)
+
+func _joins(w, tx: int, ty: int) -> bool:
+	var k: int = w.kind_at(tx, ty)
+	return k >= 0 and k != Walls.TURRET
+
+## Row anchors -> local px at the nearest east-west copy (on an origin shift / camera band change only).
+func _walls_place() -> void:
+	for r in _wn:
+		RenderingServer.canvas_item_set_transform(_wci[r],
+			Transform2D(0.0, Vector2(_near_x(_wax[r] + WCH * TPX * 0.5) - WCH * TPX * 0.5 - _origin.x, _way[r] - _origin.y)))
+
+## hp scan: damage stages (redraw that row), hits (dust), gates opening for their owner's units.
+func _walls_scan() -> void:
+	var any := false
+	var tw := Defs.WORLD_W
+	for c in _pn:
+		var w = _wobj[_pp[c]]
+		var s := _ps[c]
+		var hpv: int = w.hp[s]
+		if hpv != _php[c]:
+			if hpv < _php[c]:
+				var bx := float((_pk[c] % tw) * TPX + TPX / 2)
+				var by := float((_pk[c] / tw) * TPX + TPX / 2)
+				_spawn(Shot.DUST, bx, by - 14.0, bx, by - 14.0, true)
+			_php[c] = hpv
+			var stg := 1 if hpv * 2 < _phm[c] else 0
+			if stg != _pst[c]:
+				_pst[c] = stg
+				_wdirty[_prow[c]] = 1
+				any = true
+	for g in _gates.size():
+		var c := _gates[g]
+		var w = _wobj[_pp[c]]
+		var locked: bool = (int(w.flags[_ps[c]]) & Walls.F_LOCKED) != 0
+		var op := 1 if not locked and _frame - _gate_t[g] < 24 else 0
+		if op != _popen[c]:
+			_popen[c] = op
+			_wdirty[_prow[c]] = 1
+			any = true
+	if any:
+		_walls_draw()
+
+# ---------------------------------------------------------------- raid camps
+
+func _camp_pass(raids, nc: int, ex, replace: bool) -> void:
+	var grew := false
+	while _cci.size() < nc:
+		var it := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(it, ysort.get_canvas_item())
+		RenderingServer.canvas_item_set_visible(it, false)
+		_cci.append(it)
+		_cdraw.append(0)
+		grew = true
+	if not grew and not replace and _ms - _cscan < 500.0:
+		return
+	_cscan = _ms
+	for c in nc:
+		var t: Vector2i = raids.camp_xy(c)
+		var want := 0
+		if ex == null or ex.tile_state(t.x, t.y) > 0:
+			want = 1 if raids.camp_alive(c) else 2
+		var it2 := _cci[c]
+		if want != _cdraw[c]:
+			_cdraw[c] = want
+			RenderingServer.canvas_item_clear(it2)
+			if want == 0:
+				RenderingServer.canvas_item_set_visible(it2, false)
+				continue
+			_draw_camp(it2, want == 2)
+			RenderingServer.canvas_item_set_visible(it2, true)
+		if want != 0:
+			var wx := float(t.x * TPX + TPX / 2)
+			RenderingServer.canvas_item_set_transform(it2, Transform2D(0.0,
+				Vector2(_near_x(wx) - _origin.x, float(t.y * TPX + TPX) - _origin.y)))
+
+## A bandit camp, drawn in code (no atlas art): hide tents round a fire, a stake fence, a red war banner.
+## Razed: ash, charred stakes, a torn banner. Origin = the camp's front edge (y-sorts with the world).
+func _draw_camp(it: RID, razed: bool) -> void:
+	var ash := Color(0.18, 0.15, 0.14, 0.55)
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(Vector2(0, -16), 44.0, 20.0, 20), PackedColorArray([ash if razed else Color(0.30, 0.24, 0.16, 0.35)]))
+	var stake := Color(0.22, 0.15, 0.10) if razed else Color(0.42, 0.29, 0.17)
+	for i in 13:
+		var a := PI * 0.95 + float(i) / 12.0 * PI * 1.1
+		var p := Vector2(cos(a) * 46.0, -16.0 + sin(a) * 22.0)
+		var hgt := 6.0 if razed and i % 3 != 0 else 12.0
+		RenderingServer.canvas_item_add_line(it, p, p + Vector2(0, -hgt), stake, 2.0)
+	if razed:
+		for i in 3:
+			var p2 := Vector2(-22.0 + i * 22.0, -24.0 + (i % 2) * 8.0)
+			RenderingServer.canvas_item_add_polygon(it, _ellipse_at(p2, 9.0, 4.0, 10), PackedColorArray([Color(0.08, 0.07, 0.07, 0.8)]))
+		RenderingServer.canvas_item_add_line(it, Vector2(26, -8), Vector2(26, -40), Color(0.15, 0.11, 0.09), 2.0)
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([Vector2(27, -40), Vector2(36, -37), Vector2(31, -34), Vector2(27, -33)]),
+			PackedColorArray([Color(0.40, 0.10, 0.10)]))
+		return
+	var hide := Color(0.48, 0.30, 0.20)
+	var hide_dk := Color(0.32, 0.19, 0.13)
+	var tents := [Vector2(-24, -26), Vector2(20, -30), Vector2(-4, -6)]
+	for i in tents.size():
+		var b: Vector2 = tents[i]
+		RenderingServer.canvas_item_add_polygon(it, _ellipse_at(b + Vector2(0, 1), 12.0, 3.5, 10), _c_shadow)
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-12, 0), b + Vector2(0, -18), b + Vector2(0, 0)]), PackedColorArray([hide_dk]))
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(0, -18), b + Vector2(12, 0), b + Vector2(0, 0)]), PackedColorArray([hide]))
+		RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([b + Vector2(-3, 0), b + Vector2(0, -8), b + Vector2(3, 0)]), PackedColorArray([Color(0.10, 0.07, 0.06)]))
+		RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(-3, -22), hide_dk, 1.0)
+		RenderingServer.canvas_item_add_line(it, b + Vector2(0, -18), b + Vector2(3, -22), hide_dk, 1.0)
+	# fire: stones, logs, flames (static; the banner carries the colour)
+	var fp := Vector2(6, -16)
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(fp, 6.0, 2.5, 10), PackedColorArray([Color(0.35, 0.33, 0.32)]))
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([fp + Vector2(-4, 0), fp + Vector2(0, -9), fp + Vector2(4, 0)]), PackedColorArray([Color(0.98, 0.55, 0.15)]))
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([fp + Vector2(-2, 0), fp + Vector2(0, -5), fp + Vector2(2, 0)]), PackedColorArray([Color(1.0, 0.88, 0.45)]))
+	# war banner: tall pole, red cloth with a black notch, team-less (bandits)
+	var pole := Vector2(30, -10)
+	RenderingServer.canvas_item_add_line(it, pole, pole + Vector2(0, -44), Color(0.20, 0.13, 0.08), 2.0)
+	RenderingServer.canvas_item_add_polygon(it, PackedVector2Array([pole + Vector2(1, -44), pole + Vector2(16, -40), pole + Vector2(10, -35), pole + Vector2(16, -30), pole + Vector2(1, -28)]),
+		PackedColorArray([ART.NEUTRAL_TINT.lightened(0.15)]))
+	RenderingServer.canvas_item_add_polygon(it, _ellipse_at(pole + Vector2(6, -36), 2.5, 2.5, 8), PackedColorArray([Color(0.08, 0.05, 0.06)]))
+
+static func _ellipse_at(c: Vector2, rx: float, ry: float, n: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in n:
+		var a := TAU * float(i) / float(n)
+		out.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return out
+
+# ---------------------------------------------------------------- raids: columns on the march + the cue
+
+func _raid_pass(raids, army, nraid: int, ex) -> void:
+	var sig: int = nraid * 1000003 + int(raids.next_raid_id) * 131 + int(raids.launched)
+	if sig != _rsig or _ms - _rscan > 500.0:
+		_rsig = sig
+		_rscan = _ms
+		_raid_cache(raids, army, nraid)
+	var tick: int = sim.tick
+	var fig := 0
+	for r in _rn:
+		var b := r * RN
+		var st := _raid[b + 1]
+		var hx: float
+		var hy: float
+		if st == Raids.RS_MARCH:
+			var span := maxi(1, _raid[b + 3] - _raid[b + 2])
+			var f := clampf((float(tick - _raid[b + 2]) - 1.0 + _alpha) / float(span), 0.0, 1.0)
+			var ddx := _raid[b + 6] - _raid[b + 4]
+			if ddx > Defs.WORLD_W / 2:
+				ddx -= Defs.WORLD_W
+			elif ddx < -Defs.WORLD_W / 2:
+				ddx += Defs.WORLD_W
+			hx = (float(_raid[b + 4]) + float(ddx) * f) * TPX + TPX * 0.5
+			hy = (float(_raid[b + 5]) + float(_raid[b + 7] - _raid[b + 5]) * f) * TPX + TPX * 0.5
+			# march column: figures trail behind the head, two files, walking
+			var dir := Vector2(float(ddx), float(_raid[b + 7] - _raid[b + 5])).normalized()
+			if dir == Vector2.ZERO:
+				dir = Vector2.RIGHT
+			var side := 1 if dir.x >= 0.0 else -1
+			var nfig := mini(MARCH_FIGS, _raid[b + 8])
+			var seen: bool = ex == null or ex.is_live(int(floorf(hx / TPX)), int(floorf(hy / TPX)))
+			for i in nfig:
+				var off := float(i / 2) * 15.0 + float(i % 2) * 7.0
+				var perp := Vector2(-dir.y, dir.x) * (5.0 if i % 2 == 0 else -5.0)
+				var p := Vector2(hx, hy) - dir * off + perp
+				_march_fig(fig, p, _rkinds[r * MARCH_FIGS + i], side, seen, i)
+				fig += 1
+		else:
+			hx = float(_raid[b + 10])
+			hy = float(_raid[b + 11])
+		_raid[b + 10] = int(hx)
+		_raid[b + 11] = int(hy)
+		_raid[b + 12] = 1 if ex == null or ex.is_live(int(floorf(hx / TPX)), int(floorf(hy / TPX))) else 0
+	for i in range(fig, _mci.size()):
+		if _mvis[i] != 0:
+			_mvis[i] = 0
+			RenderingServer.canvas_item_set_visible(_mci[i], false)
+	# labels: once a second (strings allocate)
+	for r in _rn:
+		var b2 := r * RN
+		var secs := maxi(0, (_raid[b2 + 3] - tick) / 30) if _raid[b2 + 1] == Raids.RS_MARCH else -1
+		if secs != _rsec[r]:
+			_rsec[r] = secs
+			_rlabel[r] = ("Raid  %d:%02d" % [secs / 60, secs % 60]) if secs >= 0 else "Raid!"
+
+func _raid_cache(raids, army, nraid: int) -> void:
+	_rn = 0
+	var need := nraid * RN
+	if _raid.size() < need:
+		_raid.resize(need)
+		_rkinds.resize(nraid * MARCH_FIGS)
+	while _rlabel.size() < nraid:
+		_rlabel.append("")
+		_rsec.append(-2)
+	var rows: PackedInt64Array = raids.raids
+	for r in nraid:
+		var rid := int(rows[r * Raids.R_N + Raids.R_ID])
+		var info: Dictionary = raids.raid_info(rid)
+		if info.is_empty():
+			continue
+		var b := _rn * RN
+		var pid: int = info.pid
+		var st: int = info.state
+		if st == Raids.RS_LEAVING:
+			continue
+		var from: Array = info.from
+		var edge: Array = info.edge
+		_raid[b] = pid
+		_raid[b + 1] = st
+		_raid[b + 2] = info.launch
+		_raid[b + 3] = info.arrive
+		_raid[b + 4] = from[0]; _raid[b + 5] = from[1]
+		_raid[b + 6] = edge[0]; _raid[b + 7] = edge[1]
+		_raid[b + 8] = info.units
+		_raid[b + 9] = 1 if pid == me else 0
+		var kt: Array = info.target
+		_raid[b + 12] = 0
+		_raid[b + 13] = kt[0]
+		_raid[b + 14] = kt[1]
+		if st != Raids.RS_MARCH:
+			# assault: the cue follows the party's squads (their leaders' mean position)
+			var sqs: PackedInt32Array = raids.party_squads(rid)
+			var sx := 0.0
+			var sy := 0.0
+			var cnt := 0
+			var ax0 := -1.0
+			for sq in sqs:
+				var u: int = army.squads.leader[sq] if sq >= 0 and sq < army.squads.leader.size() else -1
+				if u < 0 or u >= int(army.n) or int(army.state[u]) == AD.St.FREE:
+					continue
+				var ux := float(army.x[u]) * INV_SUB
+				if ax0 < 0.0:
+					ax0 = ux
+				ux = ax0 + float(Defs.wrap_delta_sub(int(army.x[u]), int(ax0 / INV_SUB))) * INV_SUB
+				sx += ux
+				sy += float(army.y[u]) * INV_SUB
+				cnt += 1
+			if cnt == 0:
+				_raid[b + 10] = edge[0] * TPX + TPX / 2      # arrived, rows not spawned yet: the edge point
+				_raid[b + 11] = edge[1] * TPX + TPX / 2
+			else:
+				_raid[b + 10] = int(sx / cnt)
+				_raid[b + 11] = int(sy / cnt)
+		var kinds: Dictionary = info.kinds
+		var seq := PackedInt32Array()
+		for i in int(kinds.get("bandit_boss", 0)):
+			seq.append(_k_boss)
+		for i in int(kinds.get("bandit_thug", 0)):
+			seq.append(_k_thug)
+		for i in int(kinds.get("bandit_archer", 0)):
+			seq.append(_k_archer)
+		for i in int(kinds.get("bandit_sapper", 0)):
+			seq.append(_k_sapper)
+		var thug := _k_thug
+		for i in MARCH_FIGS:
+			_rkinds[_rn * MARCH_FIGS + i] = seq[i * seq.size() / MARCH_FIGS] if seq.size() > 0 else thug
+		_rsec[_rn] = -2
+		_rn += 1
+
+func _march_fig(i: int, p: Vector2, k: int, side: int, seen: bool, n: int) -> void:
+	while _mci.size() <= i:
+		var ci := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(ci, ysort.get_canvas_item())
+		RenderingServer.canvas_item_set_visible(ci, false)
+		RenderingServer.canvas_item_add_polygon(ci, _shadow, _c_shadow)
+		var cs := RenderingServer.canvas_item_create()
+		RenderingServer.canvas_item_set_parent(cs, ci)
+		RenderingServer.canvas_item_set_material(cs, _mat_rid)
+		_mci.append(ci)
+		_mcs.append(cs)
+		_mkey.append(-1)
+		_mvis.append(0)
+	var lx := _near_x(p.x) - _origin.x
+	var ly := p.y - _origin.y
+	var on := seen and lx >= _vx0 and lx <= _vx1 and ly >= _vy0 and ly <= _vy1
+	var it := _mci[i]
+	if not on:
+		if _mvis[i] != 0:
+			_mvis[i] = 0
+			RenderingServer.canvas_item_set_visible(it, false)
+		return
+	if _mvis[i] == 0:
+		_mvis[i] = 1
+		RenderingServer.canvas_item_set_visible(it, true)
+	RenderingServer.canvas_item_set_transform(it, Transform2D(0.0, Vector2(lx, ly)))
+	var fi := int(_ms * 0.008) + n * 3
+	var col: int = ART.ANIM_START[ART.Anim.WALK] + posmod(fi, ART.ANIM_COUNT[ART.Anim.WALK])
+	var key := (k * 16 + col) * 2 + (1 if side < 0 else 0)
+	if key != _mkey[i]:
+		_mkey[i] = key
+		var its := _mcs[i]
+		RenderingServer.canvas_item_clear(its)
+		RenderingServer.canvas_item_add_texture_rect_region(its, Rect2(-ART.UNIT_ORIGIN, Vector2(ART.CELL, ART.CELL)),
+			_tex_rid, ART.frame_rect(k, ART.Anim.WALK, fi, side), _tints[AD.Faction.BANDIT])
+
+# ---------------------------------------------------------------- overlay (above the world)
+
+func _draw() -> void:
+	var ox := _origin.x
+	var oy := _origin.y
+	# shots, sparks, dust
+	if _slive > 0:
+		for i in MAX_SHOTS:
+			var b := i * SHOT_N
+			var kind := int(_shots[b + 6])
+			if kind < 0:
+				continue
+			var age := _ms - _shots[b + 4]
+			var travel := _shots[b + 5]
+			var life := travel + (520.0 if kind == Shot.DUST or kind == Shot.BURST else 240.0)
+			if age > life or age < -50.0:
+				_shots[b + 6] = -1.0
+				_slive -= 1
+				continue
+			var a := Vector2(_near_x(_shots[b]) - ox, _shots[b + 1] - oy)
+			var z := Vector2(_near_x(_shots[b + 2]) - ox, _shots[b + 3] - oy)
+			var hit := _shots[b + 7] > 0.5
+			var sd := _shots[b + 8]
+			if kind == Shot.FLASH:
+				var k1 := 1.0 - clampf(age / 90.0, 0.0, 1.0)
+				if k1 > 0.0:
+					draw_circle(a, 2.0 + 4.0 * k1, Color(1.0, 0.85, 0.4, k1))
+				continue
+			if kind == Shot.ZAP:
+				if age < 160.0:
+					var ka := 1.0 - age / 160.0
+					var prev := a
+					for s in 5:
+						var t := float(s + 1) / 5.0
+						var j := 0.0 if s == 4 else sin(sd + float(s) * 2.3 + age * 0.05) * 6.0
+						var nxt := a.lerp(z, t) + Vector2(-(z - a).y, (z - a).x).normalized() * j
+						draw_line(prev, nxt, Color(ZAP_COL, ka), 2.0)
+						draw_line(prev, nxt, Color(1, 1, 1, ka), 1.0)
+						prev = nxt
+				if hit:
+					_draw_spark(z, age, Color(0.7, 0.9, 1.0), 1.0)
+				continue
+			if kind == Shot.ARROW or kind == Shot.BULLET:
+				if age < travel:
+					var t2 := age / travel
+					var p := a.lerp(z, t2)
+					if kind == Shot.ARROW:
+						var h := a.distance_to(z) * 0.18
+						p.y -= 4.0 * h * t2 * (1.0 - t2)
+						var dv := (z - a) + Vector2(0.0, -4.0 * h * (1.0 - 2.0 * t2))
+						var dn := dv.normalized()
+						draw_line(p - dn * 8.0, p, ARROW_COL, 1.5)
+						draw_line(p - dn * 1.5, p, Color(0.85, 0.85, 0.9), 1.5)
+						draw_line(p - dn * 8.0, p - dn * 6.0, Color(0.92, 0.9, 0.8), 2.0)
+					else:
+						var dn2 := (z - a).normalized()
+						draw_line(p - dn2 * 14.0, p, Color(TRACER, 0.85), 1.5)
+						if age < 50.0:
+							draw_circle(a, 3.0, Color(1.0, 0.85, 0.4, 1.0 - age / 50.0))
+					continue
+				var hage := age - travel
+				if hit:
+					_draw_spark(z, hage, Color(1.0, 0.45, 0.25), 1.0)
+				else:
+					var mz := z + Vector2(sin(sd) * 10.0, 6.0 + cos(sd) * 4.0)
+					_draw_puff(mz, hage, 240.0, 3.0, DUST_COL)
+				continue
+			if kind == Shot.SPARK:
+				_draw_spark(z, age, Color(1.0, 0.42, 0.22), 1.0)
+			elif kind == Shot.CLANG:
+				_draw_spark(z, age, Color(0.95, 0.95, 1.0), 0.6)
+			elif kind == Shot.DUST:
+				_draw_puff(z + Vector2(-5, 0), age, 520.0, 5.0, DUST_COL)
+				_draw_puff(z + Vector2(5, -3), age - 60.0, 460.0, 4.0, DUST_COL)
+				var kc := clampf(age / 300.0, 0.0, 1.0)
+				for c in 3:
+					var dirc := Vector2(cos(sd + c * 2.1), -0.6 - 0.4 * sin(sd + c))
+					draw_rect(Rect2(z + dirc * (4.0 + 14.0 * kc) + Vector2(0.0, 18.0 * kc * kc), Vector2(2, 2)),
+						Color(0.45, 0.38, 0.30, 1.0 - kc))
+			elif kind == Shot.BURST:
+				_draw_puff(z, age, 520.0, 7.0, Color(0.55, 0.50, 0.45) if not hit else Color(0.50, 0.30, 0.25))
+	# health bars
+	for i in _nbar:
+		var b2 := i * 4
+		var p2 := Vector2(_bars[b2] - 8.0, _bars[b2 + 1])
+		var fr := clampf(_bars[b2 + 2], 0.0, 1.0)
+		draw_rect(Rect2(p2 - Vector2(1, 1), Vector2(18, 4)), BAR_BG)
+		var c2 := BAR_FOE if _bars[b2 + 3] > 0.5 else (BAR_OWN if fr > 0.5 else BAR_LOW)
+		draw_rect(Rect2(p2, Vector2(16.0 * fr, 2)), c2)
+	# squad banners and downed crosses
+	for i in _nmark:
+		var b3 := i * 4
+		var p3 := Vector2(_marks[b3], _marks[b3 + 1])
+		var f := int(_marks[b3 + 2])
+		if int(_marks[b3 + 3]) == Mark.DOWNED:
+			var pulse := 0.6 + 0.4 * sin(_ms * 0.006)
+			draw_rect(Rect2(p3 + Vector2(-1.5, -4.5), Vector2(3, 9)), Color(0.95, 0.2, 0.2, pulse))
+			draw_rect(Rect2(p3 + Vector2(-4.5, -1.5), Vector2(9, 3)), Color(0.95, 0.2, 0.2, pulse))
+			continue
+		var tint := _tints[f] if f >= 0 and f < _tints.size() else ART.NEUTRAL_TINT
+		var foe := f >= 0 and f < _host.size() and _host[f] == 1
+		draw_line(p3, p3 + Vector2(0, -12), Color(0.16, 0.11, 0.08), 1.5)
+		draw_set_transform(p3 + Vector2(0.5, -12))
+		draw_colored_polygon(_pennant, RAID_RED if foe else tint.lightened(0.1))
+		if foe:
+			draw_rect(Rect2(Vector2(2, 2), Vector2(3, 3)), Color(0.08, 0.05, 0.06))
+		draw_set_transform(Vector2.ZERO)
+	# raid cue: pulsing ring + chevrons at the party, an arrow at the screen edge when it is off screen
+	if _rn > 0:
+		var c0 := Vector2(_cam_ux - ox, _cam_y - oy)
+		var half := Vector2((_vx1 - _vx0 - VIEW_PAD * 2.0) * 0.5, (_vy1 - _vy0 - VIEW_PAD * 2.0 - 40.0) * 0.5)
+		var pulse2 := 0.55 + 0.45 * sin(_ms * 0.008)
+		for r in _rn:
+			var b4 := r * RN
+			var mine := _raid[b4 + 9] == 1
+			var hp4 := Vector2(_near_x(float(_raid[b4 + 10])) - ox, float(_raid[b4 + 11]) - oy)
+			var tgt := Vector2(_near_x(float(_raid[b4 + 13] * TPX + TPX / 2)) - ox, float(_raid[b4 + 14] * TPX + TPX / 2) - oy)
+			var d := hp4 - c0
+			var inside := absf(d.x) < half.x and absf(d.y) < half.y
+			if inside and (mine or _raid[b4 + 12] == 1):
+				draw_arc(hp4, 22.0 + 4.0 * pulse2, 0.0, TAU, 28, Color(RAID_RED, 0.35 + 0.4 * pulse2), 2.0)
+				if mine:
+					var dir := tgt - hp4
+					if dir.length() < 8.0:
+						dir = Vector2.RIGHT
+					var ang := dir.angle()
+					for k2 in 3:
+						var q := hp4 + Vector2.from_angle(ang) * (34.0 + 16.0 * k2)
+						var aa := clampf(pulse2 - 0.25 * k2 + 0.3, 0.15, 1.0)
+						draw_set_transform(q, ang, Vector2.ONE)
+						draw_colored_polygon(_chev, Color(RAID_RED, aa))
+						draw_set_transform(Vector2.ZERO)
+				_label(hp4 + Vector2(0, -44.0), _rlabel[r], RAID_RED, 1.0)
+			elif mine:
+				var m := 30.0 * _upp
+				var hx := maxf(1.0, half.x - m)
+				var hy := maxf(1.0, half.y - m)
+				var s := minf(hx / maxf(absf(d.x), 0.001), hy / maxf(absf(d.y), 0.001))
+				var ep := c0 + d * s
+				var ang2 := d.angle()
+				draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.6 + 0.25 * pulse2))
+				draw_colored_polygon(_tri, Color(0.08, 0.04, 0.05, 0.7))
+				draw_set_transform(ep, ang2, Vector2(_upp, _upp) * (1.3 + 0.25 * pulse2))
+				draw_colored_polygon(_tri, RAID_RED)
+				draw_set_transform(Vector2.ZERO)
+				var lab := ep - d.normalized() * 26.0 * _upp
+				_label(lab + Vector2(0, 4.0 * _upp), _rlabel[r], RAID_RED, _upp)
+
+func _label(p: Vector2, text: String, col: Color, sc: float) -> void:
+	if _font == null or text == "":
+		return
+	draw_set_transform(p, 0.0, Vector2(sc, sc))
+	draw_string_outline(_font, Vector2(-40, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, 4, Color(0.06, 0.03, 0.04, 0.9))
+	draw_string(_font, Vector2(-40, 0), text, HORIZONTAL_ALIGNMENT_CENTER, 80.0, 11, col)
+	draw_set_transform(Vector2.ZERO)
+
+func _draw_spark(p: Vector2, age: float, col: Color, size: float) -> void:
+	var k := clampf(age / 200.0, 0.0, 1.0)
+	if k >= 1.0:
+		return
+	var r0 := 2.0 + 5.0 * k * size
+	var r1 := r0 + 4.0 * size * (1.0 - k)
+	var c := Color(col, 1.0 - k)
+	for i in 4:
+		var a := float(i) * PI * 0.5 + 0.6
+		var dv := Vector2(cos(a), sin(a))
+		draw_line(p + dv * r0, p + dv * r1, c, 1.5)
+	if k < 0.4:
+		draw_circle(p, 2.5 * size * (1.0 - k * 2.0), Color(1, 1, 0.9, 1.0 - k * 2.0))
+
+func _draw_puff(p: Vector2, age: float, life: float, r: float, col: Color) -> void:
+	if age < 0.0 or age > life:
+		return
+	var k := age / life
+	draw_circle(p + Vector2(0, -6.0 * k), r * (0.6 + 1.2 * k), Color(col, 0.55 * (1.0 - k)))
