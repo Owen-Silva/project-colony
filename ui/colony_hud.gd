@@ -525,6 +525,13 @@ func _place_panel() -> void:
 	var p := panel_spot(root.size, sz, tops, cluster)
 	if bar.has_area() and Rect2(p, sz).intersects(cluster) and Rect2(p, sz).intersects(bar):
 		p = panel_spot(root.size, sz, tops, bar)   # can't clear the whole bottom cluster: keep off the menu bar at least
+	if cluster.has_area() and Rect2(p, sz).intersects(cluster):
+		# lane fix-screens (QA sb2560 19): too tall to sit above the bottom cluster, it covered the pack bar's right
+		# end. Narrow it to the room right of the cluster when its minimum width allows, so it sits beside the bar.
+		var w := floorf(root.size.x - GameTheme.px(5) - cluster.end.x - GameTheme.px(2)) - 1.0
+		if w < sz.x and w >= panel.get_combined_minimum_size().x:
+			sz.x = w
+			p = panel_spot(root.size, sz, tops, cluster)
 	var off := Vector4(p.x - root.size.x, p.y, p.x + sz.x - root.size.x, p.y + sz.y)
 	if Vector4(panel.offset_left, panel.offset_top, panel.offset_right, panel.offset_bottom) == off:
 		return
