@@ -33,6 +33,7 @@ var cap_s := 1500.0
 var counts := {"PASS": 0, "FAIL": 0, "SKIP": 0, "N/A": 0}
 var quit_n := 0      # probes: hud.quit_to_title / hud.resume_pressed emits (the pause menu's buttons)
 var resume_n := 0
+var join_n := 0      # probe: title.join_world emits (the Join a Friend press reached main)
 var _leave_got := ""
 var _done := false
 
@@ -216,16 +217,22 @@ func ui_join(code: String, sec := 40.0) -> String:
 	await go_multiplayer()
 	await fill_node("InviteCode", code)
 	var hint := join_text()
+	if not main.title.join_world.is_connected(_on_join_probe):
+		main.title.join_world.connect(_on_join_probe)
+	var j0 := join_n
 	await click_text("Join a Friend")
 	var t0 := Time.get_ticks_msec()
-	var saw_session := false   # qa-mp3: a refusal with the SAME text as the stale line (banned twice) still counts
+	# qa-mp3: a refusal with the SAME text as the stale line (banned twice) still counts. mp-quit-gates story #1: the
+	# session can open and be refused before the first poll, so the Join press itself (main.join_world makes the
+	# session inside the emit) also counts as "a session was tried".
+	var saw_session := false
 	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
 		await qa.frames(1)
 		if main.playing:
 			return "playing"
 		if title_page() == "names":
 			return "names"
-		if main.net != null:
+		if main.net != null or join_n > j0:
 			saw_session = true
 		var j := join_text()
 		if saw_session and main.net == null and j != "" and not j.begins_with("Connecting") and not j.begins_with("Joining"):
@@ -321,6 +328,9 @@ func open_pause_menu() -> bool:
 
 func _on_quit_probe() -> void:
 	quit_n += 1
+
+func _on_join_probe(_code: String, _name: String) -> void:
+	join_n += 1
 
 func _on_resume_probe() -> void:
 	resume_n += 1
@@ -977,7 +987,9 @@ func _bob() -> void:
 	await shot("banned")
 	await qa.wait(2.0)
 	var r := await ui_join(code, 30.0)
-	check("banned Bob refused at rejoin with a clear message", "refused: You can't join this world", r, r.begins_with("refused"))
+	# the host refuses with "You can't join this world"; the title says it plainly (ui/title_menu.gd BANNED_LINE)
+	check("banned Bob refused at rejoin with a clear message", "refused: You were banned from this world.", r,
+		r == "refused: You were banned from this world.")
 	await shot("ban_refused")
 	flag("bob_refused", r)
 	await wait_flag("end", 900.0)
