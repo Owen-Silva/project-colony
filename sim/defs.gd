@@ -43,15 +43,18 @@ const PASSABLE := [true, true, true, true, false, false, false, true, true,
 # --- Resources --------------------------------------------------------------
 ## Every per-resource Array in the sim (stock, costs, building buffers) is RES_COUNT long, in
 ## this order. Stage 2 added WHEAT..CUT_STONE (saves v4 pad older 4-long arrays).
-enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS }
-const RES_COUNT := 15
-const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts"]
+enum Res { LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS,
+	SALTPETER, STEEL, OIL, FUEL, GUNPOWDER, EXPLOSIVE, ENGINE }   # v0.2.1 (army-modern 3.3): 15-21 appended, ordinary materials
+const RES_COUNT := 22
+const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut stone", "coal", "iron ore", "iron", "parts",
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine"]
 ## Machine ids (no spaces): the hero pack's keys, the catalog's cost keys, command/cheat "res" args.
 ## Defs.res_index() also accepts the display name or the index.
-const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts"]
+const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts",
+	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine"]
 ## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
 ## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
-const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0]
+const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const FOOD_EAT_ORDER := [Res.FOOD, Res.MEAT, Res.BREAD]
 
 ## What gathering a tile gives and what it turns into. terrain -> [res, amount, becomes, work ticks]
@@ -73,7 +76,7 @@ const HUNGER_STEP := [8, 15, 25]
 const HUNGER_FLOOR := [60, 40, 20]
 const EAT_INTERVAL := 30 * 120          # each colonist eats 1 food every 2 min of game time
 const START_COLONISTS := 5
-const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
+const START_STOCK := [45, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]   # in the supply crate (Res order). BALANCE 12-05: 45 logs (was 40) = a first shelter
 const COLONY_RADIUS := 64               # tiles from the landing crate where you may build
 const CARRY_MAX := 5
 const COLONIST_SPEED := 24              # SUB/tick = 2.8 tiles/s
@@ -342,17 +345,20 @@ static func catalog() -> Array:
 	return out
 
 # --- Stage 3: industry and automation (lane s3sim; contract in NOTES "Stage 3 contract") -----
-## Resources COAL, IRON_ORE, IRON, PARTS were appended to Res (RES_COUNT 15). Stage 1-2 cost
+## Resources COAL, IRON_ORE, IRON, PARTS were appended to Res (RES_COUNT 15); v0.2.1 appended SALTPETER..ENGINE
+## (RES_COUNT 22). Older saves' shorter per-Res arrays are padded with 0 on load (Colony._pad). Stage 1-2 cost
 ## arrays stay 11 long in the source; _static_init pads them, so every reader sees RES_COUNT.
 
 ## Ore deposits are their own layer over the terrain (World.deposit_at), never terrain ids.
 ## One possible deposit per DEPOSIT_CELL x DEPOSIT_CELL cell (WORLD_W % 16 == 0, so cells wrap).
-enum Deposit { NONE, IRON, COAL }
-const DEPOSIT_NAMES := ["", "iron ore", "coal"]
-const DEPOSIT_RES := [-1, Res.IRON_ORE, Res.COAL]       # what a mine on it produces
+## v0.2.1: SALTPETER and OIL appended. They are placed by a separate post-pass (WorldGen.deposit_cell, own hash
+## streams) only on cells the iron/coal pass left empty, so every older deposit stays bit-identical.
+enum Deposit { NONE, IRON, COAL, SALTPETER, OIL }
+const DEPOSIT_NAMES := ["", "iron ore", "coal", "saltpeter", "oil"]
+const DEPOSIT_RES := [-1, Res.IRON_ORE, Res.COAL, Res.SALTPETER, Res.OIL]       # what a mine on it produces
 const DEPOSIT_CELL := 16
-const DEPOSIT_AMOUNT := [0, 900, 1100]                   # base units in a deposit (finite but large) ...
-const DEPOSIT_AMOUNT_VAR := [0, 300, 400]                # ... plus up to this much (seeded)
+const DEPOSIT_AMOUNT := [0, 900, 1100, 700, 1000]                   # base units in a deposit (finite but large) ...
+const DEPOSIT_AMOUNT_VAR := [0, 300, 400, 300, 400]                # ... plus up to this much (seeded)
 
 ## Stage 3 building kinds. Kept out of BUILDINGS so stage 1-2 readers (art tests, catalog())
 ## don't see them before the view lane draws them: read every kind through bdef(kind).
@@ -360,7 +366,8 @@ const DEPOSIT_AMOUNT_VAR := [0, 300, 400]                # ... plus up to this m
 ## "deposit" (mine: the deposit's ore) / "research" (points) / "fuel" (generator seconds), out_n,
 ## ticks), power_use / power_gen (units), pole, well, deposit (must sit on a deposit), wood (burns),
 ## wears (machine wear). Cost arrays are RES_COUNT long:
-## [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron, parts]
+## [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron, parts,
+##  saltpeter, steel, oil, fuel, gunpowder, explosive, engine]
 const RESEARCH_TICKS := 900             # research hut: 2 planks (+ 1 cloth, optional) -> RESEARCH_PER_CYCLE(_PLANKS) points per 30 s
 const RESEARCH_PER_CYCLE := 5               # ... with the optional cloth (the normal rate)
 const RESEARCH_PER_CYCLE_PLANKS := 3        # simfix2 (lead decision): planks alone research at this lower rate (seed 2 has no cloth)
@@ -371,38 +378,38 @@ const STOKE_TICKS := 60                 # a stoker feeds 1 coal = GEN_FUEL_PER_C
 const GEN_FUEL_PER_COAL := 45
 const GEN_FUEL_MAX := 180               # stokers stop at this many seconds of fuel
 const BUILDINGS_S3 := {
-	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+	"research_hut":   {"name": "Research hut", "size": Vector2i(2, 2), "cost": [10, 6, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
 		"tech": "", "wood": true,
 		"craft": {"ins": [[Res.PLANKS, 2]], "opt": [[Res.CLOTH, 1]], "out": "research", "out_n": RESEARCH_PER_CYCLE, "out_n_plain": RESEARCH_PER_CYCLE_PLANKS, "ticks": RESEARCH_TICKS},
 		"cat": "Industry", "desc": "Workers turn planks and cloth into research points for the current project."},
-	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
+	"mine":           {"name": "Mine", "size": Vector2i(2, 2), "cost": [12, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 360,
 		"tech": "mining", "wood": true, "deposit": true,
 		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": MINE_TICKS},
 		"cat": "Industry", "desc": "Place on an iron or coal deposit. Workers dig ore or coal until the deposit runs out."},
-	"smelter":        {"name": "Smelter", "size": Vector2i(2, 2), "cost": [6, 20, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0], "cap": 2, "build": 420,
+	"smelter":        {"name": "Smelter", "size": Vector2i(2, 2), "cost": [6, 20, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 420,
 		"tech": "smelting", "wood": false,
 		"craft": {"ins": [[Res.IRON_ORE, 1], [Res.COAL, 1]], "out": Res.IRON, "out_n": 1, "ticks": SMELT_TICKS},
 		"cat": "Industry", "desc": "Smelts iron ore with coal into iron."},
-	"machine_shop":   {"name": "Machine shop", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0], "cap": 2, "build": 600,
+	"machine_shop":   {"name": "Machine shop", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "machining", "wood": false, "power_use": 6, "wears": true,
 		"craft": {"ins": [[Res.IRON, 2]], "out": Res.PARTS, "out_n": 1, "ticks": MACHINE_TICKS},
 		"cat": "Industry", "desc": "Makes parts from iron. Needs power."},
-	"coal_generator": {"name": "Coal generator", "size": Vector2i(2, 2), "cost": [0, 15, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0], "cap": 1, "build": 420,
+	"coal_generator": {"name": "Coal generator", "size": Vector2i(2, 2), "cost": [0, 15, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 420,
 		"tech": "power", "wood": false, "power_gen": 10, "wears": true,
 		"craft": {"ins": [[Res.COAL, 1]], "out": "fuel", "out_n": GEN_FUEL_PER_COAL, "ticks": STOKE_TICKS},
 		"cat": "Power", "desc": "A stoker burns coal for 10 power. Connect it with power poles."},
-	"wind_turbine":   {"name": "Wind turbine", "size": Vector2i(1, 1), "cost": [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0], "cap": 0, "build": 300,
+	"wind_turbine":   {"name": "Wind turbine", "size": Vector2i(1, 1), "cost": [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 300,
 		"tech": "wind_power", "wood": false, "power_gen": 4, "wears": true,
 		"cat": "Power", "desc": "Free power that rises and falls with the wind; doubled in storms."},
-	"power_pole":     {"name": "Power pole", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], "cap": 0, "build": 60,
+	"power_pole":     {"name": "Power pole", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 60,
 		"tech": "power", "wood": true, "pole": true,
 		"cat": "Power", "desc": "Carries power between poles in range and to nearby generators and machines."},
-	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
+	"well":           {"name": "Well", "size": Vector2i(1, 1), "cost": [2, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 150,
 		"tech": "fire_safety", "wood": false, "well": true, "radius": 12,
 		"cat": "Survival", "desc": "Colonists fighting a fire nearby put it out much faster."},
 	# lane charter (stage 4 gate, DESIGN "Stage 4 scope: Economy" L1b): public works, one per colony (`unique`). Its panel
 	# signs the town charter (econ_charter); the sim refuses that command without a finished Town Hall (Sandbox.econ_command).
-	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0], "cap": 0, "build": 1800,
+	"town_hall":      {"name": "Town Hall", "size": Vector2i(3, 3), "cost": [40, 0, 0, 100, 0, 0, 0, 0, 20, 0, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 0, "build": 1800,
 		"tech": "civics", "wood": false, "unique": true,
 		"cat": "Housing", "desc": "The seat of the town. One per colony. Sign the town charter here to start money, taxes and businesses."},
 }
@@ -454,10 +461,12 @@ static func bdef(kind: String) -> Dictionary:
 		return BUILDINGS[kind]
 	if BUILDINGS_S3.has(kind):
 		return BUILDINGS_S3[kind]
+	if BUILDINGS_MODERN.has(kind):
+		return BUILDINGS_MODERN[kind]
 	return BUILDINGS_ARMY[kind]
 
 static func has_kind(kind: String) -> bool:
-	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind)
+	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind)
 
 ## Army wave 1: a BUILDINGS_ARMY row placed through the walls / defences commands (it has a "piece" key: walls.gd
 ## kind, or "" = spike trap), never as a colony building. The barracks has no "piece": it is a colony building.
@@ -473,6 +482,8 @@ static func burns(kind: String) -> bool:
 		return bool(BUILDINGS_S3[kind].get("wood", false))
 	if BUILDINGS_ARMY.has(kind):
 		return bool(BUILDINGS_ARMY[kind].get("wood", false))
+	if BUILDINGS_MODERN.has(kind):
+		return bool(BUILDINGS_MODERN[kind].get("wood", false))
 	return BUILDINGS.has(kind) and not FIREPROOF_KINDS.has(kind)
 
 ## Stage 3 catalog entries (BUILD_ORDER_S3), same shape as catalog() plus "tech" (unlocking node
@@ -501,23 +512,23 @@ static func _static_init() -> void:
 # (the spike trap lives in sim/army/defences.gd). "build" ticks are provisional (no construction site yet).
 # cost order: LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS
 const BUILDINGS_ARMY := {
-	"palisade":   {"name": "Palisade", "piece": "palisade", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"palisade":   {"name": "Palisade", "piece": "palisade", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 90, "tech": "", "wood": true, "cat": "Defence", "desc": "A sharpened log wall. Cheap, quick, burns."},
-	"stone_wall": {"name": "Stone wall", "piece": "stone_wall", "size": Vector2i(1, 1), "cost": [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+	"stone_wall": {"name": "Stone wall", "piece": "stone_wall", "size": Vector2i(1, 1), "cost": [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 150, "tech": "", "wood": false, "cat": "Defence", "desc": "A thick stone wall that blocks shots and does not burn."},
-	"gate":       {"name": "Gate", "piece": "gate", "size": Vector2i(1, 1), "cost": [4, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"gate":       {"name": "Gate", "piece": "gate", "size": Vector2i(1, 1), "cost": [4, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 120, "tech": "", "wood": true, "cat": "Defence", "desc": "Opens for your people and allies, shuts for enemies. Lock it to keep everyone out."},
-	"stone_gate": {"name": "Stone gate", "piece": "stone_gate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0],
+	"stone_gate": {"name": "Stone gate", "piece": "stone_gate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 180, "tech": "", "wood": false, "cat": "Defence", "desc": "A gate in stone: tougher than wood and fireproof."},
-	"tower":      {"name": "Watchtower", "piece": "tower", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0],
+	"tower":      {"name": "Watchtower", "piece": "tower", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 600, "tech": "", "wood": false, "garrison": 2, "cat": "Defence", "desc": "Holds two soldiers, who shoot further from up high."},
-	"gun_turret": {"name": "Gun turret", "piece": "gun_turret", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 4],
+	"gun_turret": {"name": "Gun turret", "piece": "gun_turret", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 4, 0, 0, 0, 0, 0, 0, 0],
 		"build": 450, "tech": "machining", "wood": false, "ammo": 300, "cat": "Defence", "desc": "Fires at enemies in range while it has ammo. Colonists bring more."},
-	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0],
+	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0],
 		"build": 90, "tech": "smelting", "wood": false, "hp": 80, "cat": "Defence", "desc": "Hurts and slows the first enemy to step on it. Re-arming takes 1 iron."},
 	# Barracks (sim/army/barracks.gd B7): a colony building (no "piece"), recruits train here; its 12 beds count in
 	# housing_capacity(). tech "" until a "drill" tech exists in sim/tech.gd (then set it here).
-	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	"barracks":   {"name": "Barracks", "size": Vector2i(3, 3), "cost": [20, 20, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"cap": 0, "build": 1200, "hp": 500, "beds": 12, "tech": "", "wood": false, "cat": "Military",
 		"desc": "Trains colonists into soldiers. Sleeps 12."},
 }
@@ -549,4 +560,171 @@ static func catalog_army() -> Array:
 		if d.has("piece"):
 			e["piece"] = d.piece
 		out.append(e)
+	return out
+
+# --- v0.2.1 modern army: workshops (lane v021-L3, army-modern plan 3.3 / 7.1 / 10.3) ------------------------------
+## Material works and arms workshops. Kept apart from BUILDINGS / BUILDINGS_S3 / BUILDINGS_ARMY (those drive the
+## stage 1-3 art tests, the stage 3 tech tree and the defences menu); bdef / has_kind / burns fall back to it.
+## Kind names follow sim/tech.gd NODES "kinds" (tech.kind_unlocked gates them by node). Cost arrays are RES_COUNT
+## (22) long. Fields as BUILDINGS_S3 (name, size, cost, cap = workers, build, tech, wood, power_use, cat, desc,
+## deposit), plus:
+##   owner      "dual" = a family or the government may build and own it (a family one draws inputs from the owner's
+##              claims and works only to order); "public" = government only (the vehicle depot, which trains crews).
+##   flag       true = the building carries a flag pole (10.3): public ones fly the brass standard, family ones the
+##              owner's swallow-tail banner. Every arms workshop, the depot and the four material workshops with
+##              the industry look (powder mill, steel mill, refinery, engine works); not the pits/beds/pumps.
+##   arms_shop  true = an arms workshop (its arms output goes to the armoury or to a deal, never to Res stock).
+##   dep_kind   Deposit id it must sit on (with deposit: true): saltpeter works -> SALTPETER, oil pump -> OIL.
+##   craft      legacy single recipe (stage 3 shape, {ins, out, out_n, ticks}); only on material works, equal to
+##              crafts[0]. Readers prefer crafts and fall back to craft.
+##   crafts     FROZEN FORMAT (plan 7.1). Array of recipes, in menu order:
+##              {"out": id, "arms": bool, "n": out_count, "in": [[res, n], ...], "ticks": t, "tech": "node or ''"}
+##              arms true: out is an Arms id (sim/army/arms.gd, 0..ARMS_COUNT-1); false: out is a Res id.
+##              in: Res inputs ([] on a deposit recipe: the works digs its deposit). tech: extra node the recipe
+##              needs beyond the building's own ("" = none). Optional "arms_in": [[arms_id, n], ...] = armoury
+##              inputs (only SP_ARTILLERY: 1 artillery gun), absent on every other recipe.
+## Arms ids used below (sim/army/arms.gd Arms): SPEAR 0, SWORD 1, AXE 2, SHIELD 3, BOW 4, CROSSBOW 5, MUSKET 6,
+## RIFLE 7, PISTOL 8, GRENADE 9, CANNON 10, MORTAR 11, ASSAULT_RIFLE 12, MACHINE_GUN 13, SNIPER_RIFLE 14,
+## ROCKET_LAUNCHER 15, ARTILLERY_GUN 16, LANDMINE 17, ARROWS 18, SHOT 19, SHELLS 20, CARTRIDGES 21, ROCKETS 22,
+## ARMORED_CAR 23, APC 24, LIGHT_TANK 25, HEAVY_TANK 26, SP_ARTILLERY 27.
+## Cost order: [logs, stone, food, planks, wheat, flour, bread, wool, cloth, meat, cut_stone, coal, iron_ore, iron,
+##  parts, saltpeter, steel, oil, fuel, gunpowder, explosive, engine]
+const BUILDINGS_MODERN := {
+	"smithy":          {"name": "Smithy", "size": Vector2i(2, 2), "cost": [20, 15, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "armoury", "wood": false, "power_use": 0, "owner": "dual", "flag": true, "arms_shop": true,
+		"crafts": [
+			{"out": 0, "arms": true, "n": 1, "in": [[Res.IRON, 1], [Res.PLANKS, 1]], "ticks": 240, "tech": ""},
+			{"out": 1, "arms": true, "n": 1, "in": [[Res.IRON, 2]], "ticks": 300, "tech": ""},
+			{"out": 2, "arms": true, "n": 1, "in": [[Res.IRON, 1], [Res.PLANKS, 1]], "ticks": 240, "tech": ""},
+			{"out": 3, "arms": true, "n": 1, "in": [[Res.PLANKS, 2], [Res.IRON, 1]], "ticks": 240, "tech": ""},
+			{"out": 4, "arms": true, "n": 1, "in": [[Res.PLANKS, 2], [Res.WOOL, 1]], "ticks": 240, "tech": ""},
+			{"out": 5, "arms": true, "n": 1, "in": [[Res.PLANKS, 2], [Res.IRON, 1], [Res.PARTS, 1]], "ticks": 360, "tech": "crossbows"},
+			{"out": 18, "arms": true, "n": 20, "in": [[Res.PLANKS, 1], [Res.IRON, 1]], "ticks": 120, "tech": ""},
+		],
+		"cat": "Military", "desc": "Forges spears, swords, axes, shields, bows, crossbows and arrows."},
+	"saltpeter_works": {"name": "Saltpeter works", "size": Vector2i(2, 2), "cost": [10, 10, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
+		"tech": "saltpeter", "wood": false, "power_use": 0, "owner": "dual", "flag": false, "arms_shop": false,
+		"deposit": true, "dep_kind": Deposit.SALTPETER,
+		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": 240},
+		"crafts": [
+			{"out": Res.SALTPETER, "arms": false, "n": 1, "in": [], "ticks": 240, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Place on a saltpeter deposit. Workers dig saltpeter until it runs out."},
+	"nitre_bed":       {"name": "Nitre bed", "size": Vector2i(2, 2), "cost": [15, 5, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 300,
+		"tech": "saltpeter", "wood": true, "power_use": 0, "owner": "dual", "flag": false, "arms_shop": false,
+		"craft": {"ins": [[Res.FOOD, 2], [Res.LOGS, 1]], "out": Res.SALTPETER, "out_n": 1, "ticks": 600},
+		"crafts": [
+			{"out": Res.SALTPETER, "arms": false, "n": 1, "in": [[Res.FOOD, 2], [Res.LOGS, 1]], "ticks": 600, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Slowly rots food and wood into saltpeter. Works anywhere, no deposit needed."},
+	"powder_mill":     {"name": "Powder mill", "size": Vector2i(2, 2), "cost": [0, 20, 0, 10, 0, 0, 0, 0, 0, 0, 10, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 600,
+		"tech": "gunpowder", "wood": false, "power_use": 0, "owner": "dual", "flag": true, "arms_shop": false,
+		"craft": {"ins": [[Res.SALTPETER, 1], [Res.COAL, 1]], "out": Res.GUNPOWDER, "out_n": 2, "ticks": 300},
+		"crafts": [
+			{"out": Res.GUNPOWDER, "arms": false, "n": 2, "in": [[Res.SALTPETER, 1], [Res.COAL, 1]], "ticks": 300, "tech": ""},
+			{"out": Res.EXPLOSIVE, "arms": false, "n": 2, "in": [[Res.GUNPOWDER, 2], [Res.FUEL, 1]], "ticks": 300, "tech": "explosives"},
+		],
+		"cat": "Industry", "desc": "Grinds saltpeter and coal into gunpowder; later mixes explosive."},
+	"arsenal":         {"name": "Arsenal", "size": Vector2i(3, 3), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 20, 0, 0, 15, 6, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1200,
+		"tech": "firearms", "wood": false, "power_use": 4, "owner": "dual", "flag": true, "arms_shop": true,
+		"crafts": [
+			{"out": 6, "arms": true, "n": 1, "in": [[Res.IRON, 2], [Res.PLANKS, 1], [Res.PARTS, 1]], "ticks": 450, "tech": ""},
+			{"out": 8, "arms": true, "n": 1, "in": [[Res.IRON, 1], [Res.PARTS, 1]], "ticks": 300, "tech": ""},
+			{"out": 7, "arms": true, "n": 1, "in": [[Res.IRON, 2], [Res.PARTS, 2], [Res.PLANKS, 1]], "ticks": 600, "tech": "rifling"},
+			{"out": 9, "arms": true, "n": 4, "in": [[Res.IRON, 1], [Res.GUNPOWDER, 1]], "ticks": 150, "tech": ""},
+			{"out": 10, "arms": true, "n": 1, "in": [[Res.IRON, 12], [Res.PLANKS, 4], [Res.PARTS, 2]], "ticks": 1800, "tech": "cannon"},
+			{"out": 11, "arms": true, "n": 1, "in": [[Res.IRON, 6], [Res.PARTS, 2]], "ticks": 1200, "tech": "cannon"},
+			{"out": 19, "arms": true, "n": 20, "in": [[Res.IRON, 1], [Res.GUNPOWDER, 1]], "ticks": 120, "tech": ""},
+			{"out": 20, "arms": true, "n": 5, "in": [[Res.IRON, 2], [Res.GUNPOWDER, 2]], "ticks": 300, "tech": ""},
+		],
+		"cat": "Military", "desc": "Makes muskets, pistols, rifles, grenades, cannon, mortars, shot and shells."},
+	"steel_mill":      {"name": "Steel mill", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 20, 8, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
+		"tech": "steelmaking", "wood": false, "power_use": 10, "owner": "dual", "flag": true, "arms_shop": false,
+		"craft": {"ins": [[Res.IRON, 2], [Res.COAL, 1]], "out": Res.STEEL, "out_n": 1, "ticks": 300},
+		"crafts": [
+			{"out": Res.STEEL, "arms": false, "n": 1, "in": [[Res.IRON, 2], [Res.COAL, 1]], "ticks": 300, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Turns iron and coal into steel (powered)."},
+	"oil_pump":        {"name": "Oil pump", "size": Vector2i(2, 2), "cost": [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 4, 0, 0, 0, 0, 0, 0, 0], "cap": 1, "build": 600,
+		"tech": "oil", "wood": false, "power_use": 4, "owner": "dual", "flag": false, "arms_shop": false,
+		"deposit": true, "dep_kind": Deposit.OIL,
+		"craft": {"ins": [], "out": "deposit", "out_n": 1, "ticks": 240},
+		"crafts": [
+			{"out": Res.OIL, "arms": false, "n": 1, "in": [], "ticks": 240, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Place on an oil deposit. Pumps oil until it runs out (powered)."},
+	"refinery":        {"name": "Refinery", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 10, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
+		"tech": "oil", "wood": false, "power_use": 8, "owner": "dual", "flag": true, "arms_shop": false,
+		"craft": {"ins": [[Res.OIL, 2]], "out": Res.FUEL, "out_n": 2, "ticks": 300},
+		"crafts": [
+			{"out": Res.FUEL, "arms": false, "n": 2, "in": [[Res.OIL, 2]], "ticks": 300, "tech": ""},
+			{"out": Res.FUEL, "arms": false, "n": 1, "in": [[Res.COAL, 3]], "ticks": 600, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Refines oil into fuel; burns coal into fuel when there is no oil (powered)."},
+	"engine_works":    {"name": "Engine works", "size": Vector2i(3, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 20, 12, 0, 0, 0, 0, 0, 0, 0], "cap": 3, "build": 1500,
+		"tech": "combustion", "wood": false, "power_use": 10, "owner": "dual", "flag": true, "arms_shop": false,
+		"craft": {"ins": [[Res.STEEL, 4], [Res.PARTS, 3]], "out": Res.ENGINE, "out_n": 1, "ticks": 1800},
+		"crafts": [
+			{"out": Res.ENGINE, "arms": false, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 3]], "ticks": 1800, "tech": ""},
+		],
+		"cat": "Industry", "desc": "Builds engines from steel and parts (powered)."},
+	"arms_factory":    {"name": "Arms factory", "size": Vector2i(4, 3), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 12, 0, 30, 0, 0, 0, 0, 0], "cap": 4, "build": 1800,
+		"tech": "automatic_weapons", "wood": false, "power_use": 12, "owner": "dual", "flag": true, "arms_shop": true,
+		"crafts": [
+			{"out": 12, "arms": true, "n": 1, "in": [[Res.STEEL, 2], [Res.PARTS, 2]], "ticks": 450, "tech": ""},
+			{"out": 13, "arms": true, "n": 1, "in": [[Res.STEEL, 4], [Res.PARTS, 3]], "ticks": 900, "tech": ""},
+			{"out": 14, "arms": true, "n": 1, "in": [[Res.STEEL, 2], [Res.PARTS, 3]], "ticks": 900, "tech": ""},
+			{"out": 15, "arms": true, "n": 1, "in": [[Res.STEEL, 2], [Res.PARTS, 2], [Res.EXPLOSIVE, 1]], "ticks": 900, "tech": "explosives"},
+			{"out": 16, "arms": true, "n": 1, "in": [[Res.STEEL, 15], [Res.PARTS, 6]], "ticks": 2700, "tech": "explosives"},
+			{"out": 17, "arms": true, "n": 2, "in": [[Res.STEEL, 1], [Res.EXPLOSIVE, 1]], "ticks": 300, "tech": ""},
+			{"out": 21, "arms": true, "n": 40, "in": [[Res.STEEL, 1], [Res.GUNPOWDER, 1]], "ticks": 150, "tech": ""},
+			{"out": 22, "arms": true, "n": 2, "in": [[Res.STEEL, 1], [Res.EXPLOSIVE, 1]], "ticks": 300, "tech": ""},
+			{"out": 20, "arms": true, "n": 8, "in": [[Res.STEEL, 2], [Res.EXPLOSIVE, 2]], "ticks": 300, "tech": ""},
+		],
+		"cat": "Military", "desc": "Mass-produces automatic weapons, launchers, artillery guns, mines and ammunition (powered)."},
+	"vehicle_factory": {"name": "Vehicle factory", "size": Vector2i(4, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 20, 0, 50, 0, 0, 0, 0, 0], "cap": 4, "build": 2400,
+		"tech": "motor_vehicles", "wood": false, "power_use": 20, "owner": "dual", "flag": true, "arms_shop": true,
+		"crafts": [
+			{"out": 23, "arms": true, "n": 1, "in": [[Res.STEEL, 12], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 3600, "tech": ""},
+			{"out": 24, "arms": true, "n": 1, "in": [[Res.STEEL, 16], [Res.ENGINE, 1], [Res.PARTS, 4]], "ticks": 4500, "tech": ""},
+			{"out": 25, "arms": true, "n": 1, "in": [[Res.STEEL, 24], [Res.ENGINE, 1], [Res.PARTS, 8]], "ticks": 5400, "tech": "armour"},
+			{"out": 26, "arms": true, "n": 1, "in": [[Res.STEEL, 45], [Res.ENGINE, 2], [Res.PARTS, 12]], "ticks": 9000, "tech": "heavy_armour"},
+			{"out": 27, "arms": true, "n": 1, "in": [[Res.STEEL, 20], [Res.ENGINE, 1], [Res.PARTS, 6]], "arms_in": [[16, 1]], "ticks": 7200, "tech": "armour"},
+		],
+		"cat": "Military", "desc": "Builds armored cars, APCs, tanks and self-propelled guns (powered)."},
+	"vehicle_depot":   {"name": "Vehicle depot", "size": Vector2i(3, 4), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 8, 0, 20, 0, 0, 0, 0, 0], "cap": 2, "build": 1200,
+		"tech": "motor_vehicles", "wood": false, "power_use": 6, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [],
+		"cat": "Military", "desc": "Trains vehicle crews, refuels vehicles from public fuel and repairs them. Government only."},
+}
+const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_mill", "arsenal", "steel_mill", "oil_pump",
+	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
+
+static func is_modern_kind(kind: String) -> bool:
+	return BUILDINGS_MODERN.has(kind)
+
+## The recipe list of any building row: "crafts" when present, else its legacy "craft" as one frozen-format row
+## (out "deposit"/"research"/"fuel" kept as is), else []. Allocates; for menus and tests, not per tick.
+static func crafts_of(kind: String) -> Array:
+	if not has_kind(kind):
+		return []
+	var d: Dictionary = bdef(kind)
+	if d.has("crafts"):
+		return d.crafts
+	if d.has("craft"):
+		var c: Dictionary = d.craft
+		return [{"out": c.out, "arms": false, "n": int(c.get("out_n", 1)), "in": c.get("ins", []), "ticks": int(c.ticks), "tech": ""}]
+	return []
+
+## v0.2.1 catalog entries (BUILD_ORDER_MODERN), catalog_s3() shape plus owner / flag. Locked kinds are listed too.
+static func catalog_modern() -> Array:
+	var out: Array = []
+	for kind in BUILD_ORDER_MODERN:
+		var d: Dictionary = BUILDINGS_MODERN[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc,
+			"tech": d.tech, "owner": d.owner, "flag": d.flag})
 	return out

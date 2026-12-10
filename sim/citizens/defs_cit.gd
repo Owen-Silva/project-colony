@@ -24,7 +24,8 @@ const NEED_VP_DAY := [0, 150, 100, 80, 60, 40]
 const WANTED_BED_VP_DAY: int = NEED_VP_DAY[Tier.FOOD] + NEED_VP_DAY[Tier.SHELTER] + NEED_VP_DAY[Tier.WARMTH] \
 	+ NEED_VP_DAY[Tier.TOOLS] + NEED_VP_DAY[Tier.COMFORT] + NEED_VP_DAY[Tier.WANTS]
 ## Value points per unit at base (== Trade.CENTS, so caravans and the market day agree; a test pins it).
-const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300]
+const BASE_VP := [20, 20, 20, 50, 15, 30, 60, 40, 100, 40, 60, 40, 50, 150, 300,
+	40, 120, 60, 90, 80, 160, 600]   # v0.2.1 L3: saltpeter, steel, oil, fuel, gunpowder, explosive, engine
 ## The tier a good serves (-1 = none: trade value only). Building materials serve shelter (through projects).
 const GOOD_TIER := [Tier.SHELTER, Tier.SHELTER, Tier.FOOD, Tier.SHELTER, -1, -1, Tier.FOOD, -1, Tier.COMFORT,
 	Tier.FOOD, Tier.SHELTER, -1, -1, -1, Tier.TOOLS]

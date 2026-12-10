@@ -18,6 +18,9 @@ var _radius: float
 var _salt_cell: int
 var _salt_tile: int
 var _salt_dep: int
+var _salt_dep_modern: int
+## v0.2.1: the SALTPETER / OIL post-pass in deposit_cell (tests switch it off to compare against the old layer).
+var modern_deposits := true
 ## lane civs: settlement sites (chunk key -> [[cx, cy, r], ...]) clear trees/bushes/boulders; set once by
 ## sim/civs/civs.gd before any of those chunks is used, read-only after (thread-safe). Empty = no civs.
 var civ_sites := {}
@@ -33,6 +36,7 @@ func _init(world_seed: int) -> void:
 	_setup(_moist, 3, 1.0 / 70.0, 3)
 	_setup(_polar, 4, 1.0 / 40.0, 2)
 	_salt_dep = _mix(seed, 7)
+	_salt_dep_modern = _mix(seed, 8)    # v0.2.1 deposit post-pass: its own stream, never touches salts 1-7
 
 func _setup(n: FastNoiseLite, salt: int, freq: float, octaves: int) -> void:
 	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -160,6 +164,59 @@ const DEP_MIN_TILES := 8
 ## Uses generated terrain only (player edits never move or remove a deposit).
 ## {id, kind (Defs.Deposit), cx, cy (centre tile, wrapped), tiles: Array[Vector2i] (row-major), amount}
 func deposit_cell(ccx: int, ccy: int) -> Dictionary:
+	var base := _deposit_cell_base(ccx, ccy)
+	if not base.is_empty() or not modern_deposits:
+		return base
+	return _deposit_cell_modern(ccx, ccy)
+
+## v0.2.1 post-pass (army-modern 3.3): a cell the iron/coal pass left EMPTY may hold a SALTPETER or OIL deposit.
+## Own hash stream (_salt_dep_modern), so every iron/coal deposit (id, kind, centre, tiles, amount) is
+## bit-identical to v0.2.0. Same shape and tile filter as the base pass. Saltpeter sits on dry ground (grass, bush,
+## boulder, rock centre); oil on grass, forest or bush centres. Integer math only.
+const DEP_P_SALTPETER := 9    # chance (per 100) an empty cell with a dry centre holds saltpeter
+const DEP_P_OIL := 8          # ... and, on the next 100-roll band, oil
+
+func _deposit_cell_modern(ccx: int, ccy: int) -> Dictionary:
+	var c := Defs.DEPOSIT_CELL
+	var cw := Defs.WORLD_W / c
+	if ccy < 0 or ccy >= Defs.WORLD_H / c:
+		return {}
+	var wcx := posmod(ccx, cw)
+	var h := _ihash(wcx, ccy, _salt_dep_modern)
+	var cx := wcx * c + 3 + h % 10
+	var cy := ccy * c + 3 + (h / 10) % 10
+	var roll := (h / 100) % 100
+	var kind := Defs.Deposit.NONE
+	if roll < DEP_P_SALTPETER:
+		kind = Defs.Deposit.SALTPETER
+	elif roll < DEP_P_SALTPETER + DEP_P_OIL:
+		kind = Defs.Deposit.OIL
+	else:
+		return {}
+	var ct := terrain_at(cx, cy)
+	if kind == Defs.Deposit.SALTPETER:
+		if not (ct == T.GRASS or ct == T.BUSH or ct == T.BOULDER or ct == T.ROCK):
+			return {}
+	elif not (ct == T.GRASS or ct == T.FOREST or ct == T.BUSH):
+		return {}
+	var r := 2 + (h / 1000000) % 2
+	var tiles: Array[Vector2i] = []
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy > r * r + 1:
+				continue
+			var t := terrain_at(cx + dx, cy + dy)
+			if t == T.GRASS or t == T.FOREST or t == T.ROCK or t == T.BUSH or t == T.BOULDER:
+				tiles.append(Vector2i(posmod(cx + dx, Defs.WORLD_W), cy + dy))
+	if tiles.size() < DEP_MIN_TILES:
+		return {}
+	var h2 := _ihash(h & 0xffff, h >> 16, _salt_dep_modern)
+	var amount: int = int(Defs.DEPOSIT_AMOUNT[kind]) + h2 % (int(Defs.DEPOSIT_AMOUNT_VAR[kind]) + 1)
+	return {"id": ccy * cw + wcx, "kind": kind, "cx": posmod(cx, Defs.WORLD_W), "cy": cy,
+		"tiles": tiles, "amount": amount}
+
+## The v0.2.0 iron/coal pass, unchanged.
+func _deposit_cell_base(ccx: int, ccy: int) -> Dictionary:
 	var c := Defs.DEPOSIT_CELL
 	var cw := Defs.WORLD_W / c
 	if ccy < 0 or ccy >= Defs.WORLD_H / c:
