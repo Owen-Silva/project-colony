@@ -1,0 +1,825 @@
+extends CanvasLayer
+## Lane army-ui-screen (v0.2.0): the Army screen (bar slot 8). Six tabs: Recruit, Squads, Supply, Raids,
+## Relations, Defences. Read-only on the sim: every change goes out through `command` (main enqueues it), and the
+## build pieces through `place` (main enters build mode). Refreshes on a REFRESH_HZ timer only while open and
+## rebuilds the tab's rows only when a cheap integer signature of what it shows changes; closed = not processing.
+
+signal command(cmd: Dictionary)
+signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece kind; the screen closes after
+signal select_squads(ids: Array)    # main selects those squads; the screen closes after
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const CommandsArmy = preload("res://sim/army/commands_army.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const B = preload("res://sim/army/barracks.gd")
+const CA = preload("res://sim/colony_army.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const Supply = preload("res://sim/army/supply.gd")
+const Tech = preload("res://sim/tech.gd")
+const MeView = preload("res://game/me_view.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+const Inventory = preload("res://ui/inventory.gd")
+
+const HEADING := Color("#5e3424")
+const DIM := Color("#7d5c47")
+const WARN := Color("#9c2f22")
+const GOOD := Color("#3d6b2c")
+const PANEL_W := 600                 # art px (the canvas is 640 wide)
+const FIT_MARGIN := 4
+const SCROLL_MAX := 250              # art px: the tab body never grows past this (it scrolls)
+const REFRESH_HZ := 3.0
+const SOLDIER_ROWS := 12             # soldier lines shown per squad (the rest is a "+N more" line)
+const TRAIN_ROWS := 10
+const TABS := ["Recruit", "Squads", "Supply", "Raids", "Relations", "Defences"]
+enum { T_RECRUIT, T_SQUADS, T_SUPPLY, T_RAIDS, T_RELATIONS, T_DEFENCES }
+const STANCE_NAMES := ["Hold fire", "Defensive", "Aggressive"]
+const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
+const WOUND_NAMES := ["", "wounded", "badly wounded"]
+
+var me := 0
+var root: Control
+var sim
+var panel: PanelContainer
+var scroll: ScrollContainer
+var body: VBoxContainer              # the current tab's rows (rebuilt on a signature change)
+var tab_buttons: Array = []
+var tab := T_RECRUIT
+var refreshes := 0                   # tests: _refresh runs
+var builds := 0                      # tests: row rebuilds
+
+var _open := false
+var _acc := 0.0
+var _sig := -1
+var _fit_key := ""
+var _small: Array = []               # buttons drawn compact (static ones)
+var _styles := {}                    # compact styleboxes at the current scale
+var _selected := PackedInt32Array()  # squad ids main has selected
+var _bar := -1                       # chosen barracks id (-1 = first)
+var _cls := 0                        # B.CLASSES index
+var _n := 1                          # recruits per click
+var _confirm := -1                   # squad id waiting for a discharge confirm
+
+func _init() -> void:
+	layer = 11
+	root = Control.new()
+	root.name = "ArmyRoot"
+	var scaler = GameTheme.apply(root)
+	scaler.connect("rescaled", _restyle)
+	scaler.connect("rescaled", func(_s): _fit())
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(root)
+	var dim := ColorRect.new()
+	dim.color = Color(0.05, 0.03, 0.06, 0.45)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(center)
+	panel = PanelContainer.new()
+	panel.theme_type_variation = &"GamePanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	GameTheme.set_min(panel, Vector2(PANEL_W, 0))
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	GameTheme.set_sep(col, 4)
+	panel.add_child(col)
+	var title := Label.new()
+	title.text = "Army"
+	title.theme_type_variation = &"PanelTitle"
+	GameTheme.set_font(title, 2)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var tabs := HBoxContainer.new()
+	tabs.name = "Tabs"
+	GameTheme.set_sep(tabs, 2)
+	col.add_child(tabs)
+	var grp := ButtonGroup.new()
+	for i in TABS.size():
+		var b := _small_button(tabs, TABS[i], Vector2.ZERO, true)
+		b.name = "Tab_%s" % TABS[i]
+		b.toggle_mode = true
+		b.button_group = grp
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(show_tab.bind(i))
+		tab_buttons.append(b)
+	tab_buttons[0].set_pressed_no_signal(true)
+	var card := PanelContainer.new()
+	card.theme_type_variation = &"ResourceBar"
+	col.add_child(card)
+	scroll = ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card.add_child(scroll)
+	body = VBoxContainer.new()
+	body.name = "Body"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(body, 2)
+	scroll.add_child(body)
+	var foot := Label.new()
+	foot.text = "Esc to close"
+	GameTheme.set_font(foot, 1)
+	foot.add_theme_color_override(&"font_color", DIM)
+	col.add_child(foot)
+	root.visible = false
+	set_process(false)
+	_restyle(GameTheme.ui_scale)
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_fit)
+	set_process(_open)
+	_fit()
+
+## Root stops above the menu bar; the tab body gets the height the rest of the panel leaves (capped at
+## SCROLL_MAX art px), the same for every tab so switching tabs never jumps the panel.
+func _fit() -> void:
+	if root == null or not root.is_inside_tree():
+		return
+	var vp := root.get_viewport().get_visible_rect().size
+	var k := float(GameTheme.scale_for(vp))
+	var reserve := GameMenuBar.reserve_px(vp)
+	var other := panel.get_combined_minimum_size().y - scroll.custom_minimum_size.y
+	var key := "%s|%d" % [vp, int(other)]
+	if key == _fit_key:
+		return
+	_fit_key = key
+	root.offset_bottom = -reserve
+	scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
+	scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, 40.0 * k, SCROLL_MAX * k)))
+
+# --- Public API --------------------------------------------------------------------------------
+
+func open(p_sim = null) -> void:
+	if p_sim != null:
+		sim = p_sim
+	_open = true
+	root.visible = true
+	_confirm = -1
+	_acc = 0.0
+	set_process(true)
+	_refresh(true)
+	_fit()
+
+func close() -> void:
+	_open = false
+	root.visible = false
+	_confirm = -1
+	set_process(false)
+
+func is_open() -> bool:
+	return _open
+
+func menu_unlocked() -> bool:
+	return true
+
+func menu_hint() -> String:
+	return "Recruit soldiers, command squads, watch supply and raids"
+
+## Main tells the screen which squads are selected (they are marked in the Squads tab).
+func set_selected(ids: Array) -> void:
+	var p := PackedInt32Array()
+	for v in ids:
+		p.append(int(v))
+	if p == _selected:
+		return
+	_selected = p
+	if _open:
+		_refresh(true)
+
+func show_tab(i: int) -> void:
+	tab = clampi(i, 0, TABS.size() - 1)
+	(tab_buttons[tab] as Button).set_pressed_no_signal(true)
+	_confirm = -1
+	if _open:
+		_refresh(true)
+
+func _process(dt: float) -> void:
+	if not _open:
+		set_process(false)
+		return
+	_acc += dt
+	if _acc < 1.0 / REFRESH_HZ:
+		return
+	_acc = 0.0
+	_refresh(false)
+
+# --- Refresh ------------------------------------------------------------------------------------
+
+func _refresh(force: bool) -> void:
+	if not _open or sim == null:
+		return
+	refreshes += 1
+	var sig := _signature()
+	if not force and sig == _sig:
+		return
+	_sig = sig
+	_rebuild()
+
+static func _mix(h: int, v: int) -> int:
+	return (h * 31 + v) & 0x3fffffffffff
+
+func _colony():
+	return MeView.colony(sim, me)
+
+func _army():
+	return sim.get("army")
+
+func _mine(s: int) -> bool:
+	var a = _army()
+	return a != null and a.squads.is_live(s) and int(a.squads.faction[s]) == AD.player_faction(me)
+
+## A cheap integer over what the open tab shows; no Dictionaries, no strings.
+func _signature() -> int:
+	var h := _mix(tab + 1, _confirm + 7)
+	h = _mix(h, _cls * 1000 + _n)
+	h = _mix(h, _bar)
+	for v in _selected:
+		h = _mix(h, v)
+	var c = _colony()
+	var a = _army()
+	var t: int = sim.tick
+	match tab:
+		T_RECRUIT:
+			for bd in c.buildings:
+				if String(bd.get("kind", "")) == B.KIND:
+					h = _mix(h, int(bd.id) * 2 + int(bool(bd.get("done", false))))
+			h = _mix(h, CA.labour(c))
+			h = _mix(h, CA.population(c))
+			if c.mil != null:
+				for u in c.mil.sol:
+					h = _mix(h, u * 1009 + CA.train_permille(c, u, t) / 10)
+		T_SQUADS, T_SUPPLY:
+			if a != null:
+				var sq = a.squads
+				var sup = a.get("supply")
+				for s in sq.n:
+					if not _mine(s):
+						continue
+					h = _mix(h, s)
+					h = _mix(h, int(sq.op[s]) * 100 + int(sq.form[s]) * 10 + int(sq.stance[s]))
+					for u in (sq.members[s] as PackedInt32Array):
+						h = _mix(h, u)
+						if tab == T_SQUADS:
+							h = _mix(h, int(a.hp[u]) / 1000 + int(a.morale[u]) / 500 * 7 + int(a.rank[u]) * 3 + int(a.state[u]))
+						else:
+							h = _mix(h, int(a.ammo[u]))
+					if tab == T_SUPPLY and sup != null:
+						h = _mix(h, sup.days_left(s, t) / 10 + (1000000 if sup.is_out(s, t) else 0))
+				if tab == T_SUPPLY and sup != null:
+					for key in sup._tu_keys:
+						if sup.row_pid(key) == me:
+							h = _mix(h, key)
+							h = _mix(h, sup.turret_amount(key, "ammo"))
+		T_RAIDS:
+			var rd = sim.get("raids")
+			if rd != null:
+				h = _mix(h, t / AD.TPS)
+				for r in rd.raid_count():
+					var q: int = r * Raids.R_N
+					h = _mix(h, int(rd.raids[q + Raids.R_ID]) * 4 + int(rd.raids[q + Raids.R_STATE]))
+		T_RELATIONS:
+			var rel = sim.get("relations")
+			h = _mix(h, sim.players.size())
+			if rel != null:
+				h = _mix(h, int(rel.pvp_on()) + 2 * int(rel.war(t)))
+				h = _mix(h, t / (AD.TPS * 10))
+				for p in sim.players.size():
+					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
+		T_DEFENCES:
+			for row in Defs.catalog_army():
+				h = _mix(h, int(_locked(String(row.get("tech", ""))) != ""))
+	return h
+
+func _rebuild() -> void:
+	builds += 1
+	for ch in body.get_children():
+		body.remove_child(ch)
+		ch.queue_free()
+	match tab:
+		T_RECRUIT: _build_recruit()
+		T_SQUADS: _build_squads()
+		T_SUPPLY: _build_supply()
+		T_RAIDS: _build_raids()
+		T_RELATIONS: _build_relations()
+		T_DEFENCES: _build_defences()
+	_fit()
+
+# --- Recruit ------------------------------------------------------------------------------------
+
+## My finished barracks, id order; under construction ones go to `building`.
+func _barracks(building: Array = []) -> Array:
+	var out: Array = []
+	for bd in _colony().buildings:
+		if String(bd.get("kind", "")) != B.KIND:
+			continue
+		if B.is_barracks(bd):
+			out.append(int(bd.id))
+		else:
+			building.append(int(bd.id))
+	return out
+
+func _build_recruit() -> void:
+	var c = _colony()
+	var pending: Array = []
+	var bars := _barracks(pending)
+	if bars.is_empty():
+		_head(body, "Build a Barracks")
+		if pending.is_empty():
+			_wrap(body, "Soldiers train at a Barracks. Place one in your colony, then recruit colonists here.", DIM)
+		else:
+			_wrap(body, "Your Barracks is still being built. Recruiting opens when it is finished.", DIM)
+		var row := _hbox(body)
+		var cost := _cost_text(Defs.bdef(B.KIND).get("cost", {}))
+		_label(row, cost, DIM)
+		var pb := _small_button(row, "Place Barracks", Vector2.ZERO)
+		pb.name = "PlaceBarracks"
+		pb.pressed.connect(_on_place.bind(B.KIND))
+		return
+	if not bars.has(_bar):
+		_bar = int(bars[0])
+	if bars.size() > 1:
+		var br := _hbox(body)
+		_label(br, "Barracks:", HEADING)
+		var g := ButtonGroup.new()
+		for i in bars.size():
+			var b := _small_button(br, "#%d" % (i + 1), Vector2.ZERO)
+			b.name = "Bar_%d" % int(bars[i])
+			b.toggle_mode = true
+			b.button_group = g
+			b.set_pressed_no_signal(int(bars[i]) == _bar)
+			b.pressed.connect(_on_bar.bind(int(bars[i])))
+	_head(body, "Class")
+	var cr := HFlowContainer.new()
+	GameTheme.set_sep(cr, 2)
+	body.add_child(cr)
+	var cg := ButtonGroup.new()
+	for i in B.CLASSES.size():
+		var row: Dictionary = B.CLASSES[i]
+		var b := _small_button(cr, String(row.id).capitalize(), Vector2.ZERO)
+		b.name = "Cls_%s" % row.id
+		b.toggle_mode = true
+		b.button_group = cg
+		var lock := _locked(String(row.get("tech", "")))
+		b.disabled = lock != ""
+		b.tooltip_text = lock if lock != "" else _unit_tip(String(row.unit))
+		b.set_pressed_no_signal(i == _cls)
+		b.pressed.connect(_on_cls.bind(i))
+	var pop: int = CA.population(c)
+	var lab: int = CA.labour(c)
+	var floor_: int = B.work_floor(pop)
+	var room := maxi(0, lab - floor_)
+	var nr := _hbox(body)
+	_label(nr, "How many:", HEADING)
+	var minus := _small_button(nr, "-", Vector2(14, 0))
+	minus.name = "Minus"
+	minus.pressed.connect(_on_n.bind(-1))
+	var nl := _label(nr, str(_n))
+	nl.name = "Count"
+	var plus := _small_button(nr, "+", Vector2(14, 0))
+	plus.name = "Plus"
+	plus.pressed.connect(_on_n.bind(1))
+	var go := _small_button(nr, "Recruit", Vector2.ZERO)
+	go.name = "Recruit"
+	go.disabled = _n > room
+	go.pressed.connect(_on_recruit)
+	_wrap(body, "Workers %d -> %d   Population %d (soldiers still count)   Keeps at least %d workers" %
+		[lab, lab - mini(_n, room) if _n <= room else lab, pop, floor_], DIM if _n <= room else WARN)
+	if _n > room:
+		_wrap(body, "Not enough free workers: %d can be recruited now." % room, WARN)
+	_wrap(body, "Training takes %s. Recruits fight at half strength until trained." % _fmt_ticks(B.TRAIN_TICKS), DIM)
+	var ids: PackedInt32Array = CA.soldiers(c)
+	var training: Array = []
+	for u in ids:
+		var pm: int = CA.train_permille(c, u, sim.tick)
+		if pm < 1000:
+			training.append([u, pm])
+	_head(body, "Training (%d)   Soldiers %d" % [training.size(), ids.size()])
+	if training.is_empty():
+		_label(body, "Nobody in training.", DIM)
+	var a = _army()
+	for i in mini(training.size(), TRAIN_ROWS):
+		var u: int = training[i][0]
+		var l := _label(body, "%s  %d%%" % [_unit_name(a, u, c), int(training[i][1]) / 10])
+		l.name = "Train_%d" % u
+	if training.size() > TRAIN_ROWS:
+		_label(body, "+%d more" % (training.size() - TRAIN_ROWS), DIM)
+
+func _on_bar(id: int) -> void:
+	_bar = id
+	_refresh(true)
+
+func _on_cls(i: int) -> void:
+	_cls = i
+	_refresh(true)
+
+func _on_n(d: int) -> void:
+	_n = clampi(_n + d, 1, B.RECRUIT_MAX_PER_CMD)
+	_refresh(true)
+
+func _on_recruit() -> void:
+	if _bar < 0 or sim == null:
+		return
+	command.emit(Commands.recruit(sim.tick, _bar, String(B.CLASSES[_cls].id), _n))
+
+func _on_place(kind: String) -> void:
+	place.emit(kind)
+	close()
+
+# --- Squads ---------------------------------------------------------------------------------------
+
+func _my_squads() -> Array:
+	var out: Array = []
+	var a = _army()
+	if a == null:
+		return out
+	for s in a.squads.n:
+		if _mine(s):
+			out.append(s)
+	return out
+
+func _build_squads() -> void:
+	var a = _army()
+	var sqs := _my_squads()
+	if sqs.is_empty():
+		_head(body, "No squads")
+		_wrap(body, "Recruit soldiers at a Barracks: they form squads by class.", DIM)
+		return
+	var top := _hbox(body)
+	_label(top, "%d squad%s" % [sqs.size(), "" if sqs.size() == 1 else "s"], HEADING)
+	var all := _small_button(top, "Select all", Vector2.ZERO)
+	all.name = "SelectAll"
+	all.pressed.connect(_on_select.bind(sqs.duplicate()))
+	var c = _colony()
+	var sq = a.squads
+	for s in sqs:
+		var mem: PackedInt32Array = sq.members[s]
+		var mor := 0
+		for u in mem:
+			mor += int(a.morale[u])
+		mor = mor / maxi(1, mem.size()) * 100 / AD.MORALE_MAX
+		var op := int(sq.op[s])
+		var order := String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "order %d" % op
+		var sel := _selected.has(s)
+		var hl := _label(body, "%sSquad %d   %d men   morale %d%%   %s%s" % ["> " if sel else "", s + 1, mem.size(), mor,
+			order, "   (hungry)" if int(sq.hungry[s]) != 0 else ""], HEADING if not sel else GOOD)
+		hl.name = "Squad_%d" % s
+		var pr := HFlowContainer.new()
+		GameTheme.set_sep(pr, 2)
+		body.add_child(pr)
+		var fg := ButtonGroup.new()
+		for f in AD.FORMS.size():
+			var b := _small_button(pr, String(AD.FORMS[f].id).capitalize(), Vector2.ZERO)
+			b.name = "Form_%d_%d" % [s, f]
+			b.toggle_mode = true
+			b.button_group = fg
+			b.set_pressed_no_signal(int(sq.form[s]) == f)
+			b.pressed.connect(_on_set.bind(s, "formation", f))
+		_gap(pr, 4)
+		var stg := ButtonGroup.new()
+		for k in STANCE_NAMES.size():
+			var b := _small_button(pr, STANCE_NAMES[k], Vector2.ZERO)
+			b.name = "Stance_%d_%d" % [s, k]
+			b.toggle_mode = true
+			b.button_group = stg
+			b.set_pressed_no_signal(int(sq.stance[s]) == k)
+			b.pressed.connect(_on_set.bind(s, "stance", k))
+		_gap(pr, 4)
+		var sb := _small_button(pr, "Select", Vector2.ZERO)
+		sb.name = "Select_%d" % s
+		sb.pressed.connect(_on_select.bind([s]))
+		if _confirm == s:
+			var y := _small_button(pr, "Discharge %d?" % mem.size(), Vector2.ZERO)
+			y.name = "Confirm_%d" % s
+			y.add_theme_color_override(&"font_color", WARN)
+			y.pressed.connect(_on_discharge.bind(s))
+			var no := _small_button(pr, "Keep", Vector2.ZERO)
+			no.name = "Cancel_%d" % s
+			no.pressed.connect(_on_confirm.bind(-1))
+		else:
+			var d := _small_button(pr, "Discharge", Vector2.ZERO)
+			d.name = "Discharge_%d" % s
+			d.tooltip_text = "Send these soldiers back to work (they lose rank and experience)"
+			d.pressed.connect(_on_confirm.bind(s))
+		for i in mini(mem.size(), SOLDIER_ROWS):
+			var u: int = mem[i]
+			var bits := PackedStringArray([_unit_name(a, u, c), String(B.RANK_NAMES[clampi(int(a.rank[u]), 0, 3)]).capitalize(),
+				"%d/%d hp" % [int(a.hp[u]) / 1000, int(a.hpmax[u]) / 1000]])
+			var w: int = a.wound(u)
+			if w > 0 and w < WOUND_NAMES.size():
+				bits.append(WOUND_NAMES[w])
+			if c.mil != null and c.mil.sol.has(u):
+				var pm: int = CA.train_permille(c, u, sim.tick)
+				bits.append("trained" if pm >= 1000 else "training %d%%" % (pm / 10))
+			if int(a.state[u]) == AD.St.DOWNED:
+				bits.append("down")
+			elif int(a.state[u]) == AD.St.ROUT:
+				bits.append("fleeing")
+			var l := _label(body, "    " + "   ".join(bits), WARN if w > 0 else null)
+			l.name = "Soldier_%d" % u
+		if mem.size() > SOLDIER_ROWS:
+			_label(body, "    +%d more" % (mem.size() - SOLDIER_ROWS), DIM)
+
+func _on_set(s: int, key: String, value: int) -> void:
+	if sim == null:
+		return
+	command.emit(CommandsArmy.squad_set(sim.tick, s, key, value))
+
+func _on_select(ids: Array) -> void:
+	select_squads.emit(ids)
+	close()
+
+func _on_confirm(s: int) -> void:
+	_confirm = s
+	_refresh(true)
+
+func _on_discharge(s: int) -> void:
+	_confirm = -1
+	var a = _army()
+	if sim == null or a == null or not a.squads.is_live(s):
+		_refresh(true)
+		return
+	var ids: Array = []
+	for u in (a.squads.members[s] as PackedInt32Array):
+		ids.append(u)
+	command.emit(Commands.discharge(sim.tick, ids, s))
+	_refresh(true)
+
+# --- Supply ---------------------------------------------------------------------------------------
+
+func _build_supply() -> void:
+	var a = _army()
+	var sup = a.get("supply") if a != null else null
+	var t: int = sim.tick
+	_head(body, "Squads")
+	var sqs := _my_squads()
+	if sqs.is_empty():
+		_label(body, "No squads.", DIM)
+	for s in sqs:
+		var mem: PackedInt32Array = a.squads.members[s]
+		var am := 0
+		var amx := 0
+		for u in mem:
+			am += int(a.ammo[u])
+			amx += int(a.ammomax[u])
+		var bits := PackedStringArray(["Squad %d" % (s + 1)])
+		var out := false
+		if sup != null:
+			var dl: int = sup.days_left(s, t)
+			bits.append("food %d.%d days" % [dl / 100, dl % 100 / 10])
+			out = sup.is_out(s, t)
+			bits.append("OUT OF SUPPLY" if out else ("in the field" if sup.is_away(s) else "at home"))
+		bits.append("ammo %d/%d" % [am, amx] if amx > 0 else "no ranged ammo needed")
+		var l := _label(body, "   ".join(bits), WARN if out else null)
+		l.name = "Supply_%d" % s
+	_head(body, "Turrets")
+	var n := 0
+	if sup != null:
+		for key in sup._tu_keys:
+			if sup.row_pid(key) != me:
+				continue
+			n += 1
+			var tl: Vector2i = sup.row_tile(key)
+			var amt: int = sup.turret_amount(key, "ammo")
+			var ok: bool = sup.can_fire(key)
+			var l := _label(body, "Turret at %d, %d   ammo %d/%d%s" % [tl.x, tl.y, amt, Supply.TURRET_AMMO_CAP,
+				"" if ok else "   cannot fire"], null if ok else WARN)
+			l.name = "Turret_%d" % key
+	if n == 0:
+		_label(body, "No turrets. Gun turrets need ammo carried from your stores.", DIM)
+
+# --- Raids ----------------------------------------------------------------------------------------
+
+func _build_raids() -> void:
+	var rd = sim.get("raids")
+	var t: int = sim.tick
+	var n := 0
+	_head(body, "Raids on your colony")
+	if rd != null:
+		for r in rd.raid_count():
+			var q: int = r * Raids.R_N
+			if int(rd.raids[q + Raids.R_PID]) != me:
+				continue
+			var info: Dictionary = rd.raid_info(int(rd.raids[q + Raids.R_ID]))
+			if info.is_empty():
+				continue
+			var st := int(info.state)
+			if st == Raids.RS_LEAVING:
+				continue
+			n += 1
+			var dir := _compass(info["from"], info["target"])
+			var when := "arrives in %s" % _fmt_ticks(maxi(0, int(info.arrive) - t)) if st == Raids.RS_MARCH else (
+				"at the edge of your colony" if st == Raids.RS_ARRIVED else "attacking now")
+			var kinds := PackedStringArray()
+			for k in info.kinds:
+				if int(info.kinds[k]) > 0:
+					kinds.append("%d %s" % [int(info.kinds[k]), String(k).trim_prefix("bandit_")])
+			var l := _label(body, "%d bandits from the %s   %s" % [int(info.units), dir, when], WARN)
+			l.name = "Raid_%d" % int(info.id)
+			if not kinds.is_empty():
+				_label(body, "    " + ", ".join(kinds), DIM)
+	if n == 0:
+		_label(body, "No raids coming.", GOOD)
+	if rd != null:
+		var camps := 0
+		for c in rd.camp_count():
+			if rd.camp_alive(c):
+				camps += 1
+		_head(body, "Bandit camps")
+		_label(body, "%d camp%s in the world. Raids grow with your wealth; walls and soldiers deter them." %
+			[camps, "" if camps == 1 else "s"], DIM)
+
+## 8-point compass word for where `from` lies seen from `to` (tiles; x wraps).
+static func _compass(from: Array, to: Array) -> String:
+	var dx := posmod(int(from[0]) - int(to[0]) + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	var dy := int(from[1]) - int(to[1])
+	if dx == 0 and dy == 0:
+		return "north"
+	var names := ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"]
+	var k := posmod(int(roundf(atan2(float(dy), float(dx)) / (PI / 4.0))), 8)
+	return names[k]
+
+# --- Relations ------------------------------------------------------------------------------------
+
+func _build_relations() -> void:
+	var rel = sim.get("relations")
+	var t: int = sim.tick
+	var np: int = sim.players.size()
+	if rel == null:
+		_label(body, "No other players.", DIM)
+		return
+	var on: bool = rel.pvp_on()
+	var pl := _label(body, "PvP: %s" % ("ON - players can attack each other" if on else "OFF - players cannot harm each other"),
+		WARN if on else GOOD)
+	pl.name = "PvP"
+	if on and not rel.war(t) and rel.notice_left(t) > 0:
+		_label(body, "War starts in %s." % _fmt_ticks(rel.notice_left(t)), WARN)
+	var mine: int = rel.protected_left(me, t)
+	var ml := _label(body, "Your protection: %s" % (_fmt_ticks(mine) + " left" if mine > 0 else "none"), GOOD if mine > 0 else DIM)
+	ml.name = "MyProtection"
+	_head(body, "Players")
+	var n := 0
+	for p in np:
+		if p == me:
+			continue
+		n += 1
+		var bits := PackedStringArray([MeView.label(sim, p)])
+		if not rel.live(p):
+			bits.append("gone")
+		else:
+			bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
+			var pt: int = rel.protected_left(p, t)
+			if pt > 0:
+				bits.append("protected %s" % _fmt_ticks(pt))
+			var ss: int = rel.shield_state(p, t)
+			if ss > 0 and ss < SHIELD_NAMES.size():
+				bits.append(SHIELD_NAMES[ss])
+			if not MeView.present(sim, p):
+				bits.append("offline")
+		var l := _label(body, "   ".join(bits), WARN if bits.has("HOSTILE") else null)
+		l.name = "Rel_%d" % p
+	if n == 0:
+		_label(body, "You are alone in this world.", DIM)
+
+# --- Defences -------------------------------------------------------------------------------------
+
+func _build_defences() -> void:
+	for row in Defs.catalog_army():
+		var id := String(row.id)
+		var r := _hbox(body)
+		var v := VBoxContainer.new()
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		GameTheme.set_sep(v, 0)
+		r.add_child(v)
+		_label(v, "%s   %s" % [String(row.name), _cost_text(row.get("cost", {}))], HEADING)
+		var lock := _locked(String(row.get("tech", "")))
+		_wrap(v, lock if lock != "" else String(row.get("desc", "")), WARN if lock != "" else DIM)
+		var b := _small_button(r, "Place", Vector2.ZERO)
+		b.name = "Place_%s" % id
+		b.disabled = lock != ""
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b.pressed.connect(_on_place.bind(id))
+
+# --- Helpers --------------------------------------------------------------------------------------
+
+## "" when the tech is known (or none is needed), else "Research <name> first".
+func _locked(tech: String) -> String:
+	if tech == "" or sim == null:
+		return ""
+	var c = _colony()
+	if c.tech != null and c.tech.unlocked(tech):
+		return ""
+	for nd in Tech.NODES:
+		if String(nd.id) == tech:
+			return "Research %s first" % String(nd.name)
+	return "Research %s first" % tech.capitalize()
+
+func _unit_name(a, u: int, c) -> String:
+	if c != null and c.mil != null and c.mil.sol.has(u):
+		var ci := int(c.mil.sol[u][0])
+		if ci >= 0 and ci < B.CLASSES.size():
+			return String(B.CLASSES[ci].id).capitalize()
+	if a != null:
+		var k := int(a.kind[u])
+		if k >= 0 and k < AD.UNITS.size():
+			return String(AD.UNITS[k].id).capitalize()
+	return "Soldier"
+
+func _unit_tip(unit: String) -> String:
+	for row in AD.UNITS:
+		if String(row.id) == unit:
+			return "%s: %d hp, armour %d, damage %d" % [unit.capitalize(), int(row.hp), int(row.arm), int(row.dmg)]
+	return unit.capitalize()
+
+## A cost as text; `cost` is a Defs row's per-resource Array or a catalog {res id: n} Dictionary.
+static func _cost_text(cost) -> String:
+	var parts := PackedStringArray()
+	if cost is Array:
+		for i in mini((cost as Array).size(), Defs.RES_NAMES.size()):
+			if int(cost[i]) > 0:
+				parts.append("%d %s" % [int(cost[i]), Defs.RES_NAMES[i]])
+	elif cost is Dictionary:
+		for r in cost:
+			var i := Defs.RES_IDS.find(r)
+			parts.append("%d %s" % [int(cost[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
+	return ", ".join(parts) if not parts.is_empty() else "free"
+
+## Real time at 1x: "1h 05m", "3:07".
+static func _fmt_ticks(ticks: int) -> String:
+	var s := ticks / AD.TPS
+	if s >= 3600:
+		return "%dh %02dm" % [s / 3600, s % 3600 / 60]
+	return "%d:%02d" % [s / 60, s % 60]
+
+func _head(parent: Control, text: String) -> Label:
+	return _label(parent, text, HEADING)
+
+func _hbox(parent: Control) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	GameTheme.set_sep(h, 3)
+	parent.add_child(h)
+	return h
+
+func _gap(parent: Control, art: int) -> void:
+	var g := Control.new()
+	GameTheme.set_min(g, Vector2(art, 1))
+	parent.add_child(g)
+
+func _small_button(parent: Control, text: String, art_min: Vector2, keep := false) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.theme_type_variation = &"GameButton"
+	b.focus_mode = Control.FOCUS_NONE
+	GameTheme.set_font(b, 1)
+	if art_min != Vector2.ZERO:
+		GameTheme.set_min(b, art_min)
+	for st in _styles:
+		b.add_theme_stylebox_override(st, _styles[st])
+	parent.add_child(b)
+	if keep:
+		_small.append(b)
+	return b
+
+func _label(parent: Control, text: String, color = null) -> Label:
+	var l := Label.new()
+	l.text = text
+	GameTheme.set_font(l, 1)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if color != null:
+		l.add_theme_color_override(&"font_color", color)
+	parent.add_child(l)
+	return l
+
+func _wrap(parent: Control, text: String, color = null) -> Label:
+	var l := _label(parent, text, color)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return l
+
+## Compact button styleboxes at the current scale (as the trade screen's), for the tabs and every row button.
+func _restyle(scale: int = -1) -> void:
+	if scale < 1:
+		scale = GameTheme.ui_scale
+	var th: Theme = root.theme
+	if th == null:
+		return
+	_styles = {}
+	for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
+		var type := &"GameButton" if th.has_stylebox(st, &"GameButton") else &"Button"
+		if not th.has_stylebox(st, type):
+			continue
+		var sb: StyleBox = th.get_stylebox(st, type).duplicate()
+		sb.set_content_margin(SIDE_LEFT, 2 * scale)
+		sb.set_content_margin(SIDE_RIGHT, 2 * scale)
+		sb.set_content_margin(SIDE_TOP, maxf(0.0, sb.get_content_margin(SIDE_TOP) - scale))
+		sb.set_content_margin(SIDE_BOTTOM, maxf(0.0, sb.get_content_margin(SIDE_BOTTOM) - 3 * scale))
+		_styles[st] = sb
+	for b in _small:
+		for st in _styles:
+			(b as Button).add_theme_stylebox_override(st, _styles[st])
+	if _open:
+		_refresh(true)
