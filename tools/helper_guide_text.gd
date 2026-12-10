@@ -231,9 +231,10 @@ static func _controls() -> String:
 				items.append(String(it[1]).replace("  ", " "))
 			line += ": " + ", ".join(items)
 		out.append(line)
+	out.append("More > Overview (Tab) opens the People screen, the same as key 4. With citizens on, that screen is the families list, and its \"Colony overview\" button opens the colony overview.")
 	out.append("In a sandbox world every slot opens (a slot whose screen does not exist yet says \"%s\")." % MenuRegistry.HINT_BUILDING)
 	out.append("")
-	out.append("Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands:")
+	out.append("Console (T opens it, / opens it with / typed; Enter runs, Esc closes, Up/Down history, Tab completes). These are cheat and debug commands, except /seed and /help. In multiplayer only the host can use the cheats:")
 	for c in Console.COMMANDS:
 		out.append("- " + String(Console.USAGE[c]))
 	return lines(out)
@@ -404,7 +405,7 @@ static func _day_night() -> String:
 	out.append("- The hero cannot go inside; he is warm within %d tiles of a housing building or %d tiles of a campfire, and moves at %d%% when cold." % [Defs.SHELTER_WARM_RADIUS, Defs.WARM_RADIUS, Defs.HERO_COLD_SLOW_PCT])
 	out.append("- Health: colonists have %d hp and heal %d hp/s inside housing, %d hp/s when warm elsewhere or by day (not in a second they took damage). A downed colonist crawls to housing at %d%% speed and gets up at %d hp." % [
 		Defs.COLONIST_HP, Defs.HEAL_SHELTER, Defs.HEAL_WARM, Defs.DOWN_SPEED_PCT, Defs.DOWN_UP_HP])
-	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot." % [
+	out.append("- The hero has %d hp and regenerates 1 hp every %s after %s without damage while not cold. At 0 hp he is knocked out for %s and respawns at full health beside a campfire, else housing, else the crate, safe from damage for %s. A \"Last knocked out\" waypoint marks the spot (an Options setting, on by default)." % [
 		Defs.HERO_HP, t(Defs.HERO_REGEN_EVERY), t(Defs.HERO_REGEN_DELAY), t(Defs.HERO_RESPAWN_TICKS), t(Defs.HERO_RESPAWN_GUARD)])
 	out.append("- Warning: \"Night falls in a minute\" shows %s before the dusk call when there are more colonists than beds and no campfire." % t(Defs.NIGHT_WARN))
 	return lines(out)
@@ -450,9 +451,9 @@ static func _population() -> String:
 		Families.BIRTH_MEALS_PER_HEAD, bp(Families.BIRTH_CHANCE), Families.BIRTH_MEALS_PER_HEAD, Families.BIRTH_MEALS_FULL, day_len(Families.PREGNANCY_DAYS)])
 	out.append("- Migrants come from other civilizations within %d tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of %d-%d young adults from healthy ones while your pull is above %d. They walk in from %d tiles out." % [
 		CivDefs.PLAYER_MIGRATION_RANGE, CivDefs.MIN_GROUP, CivDefs.FRONTIER_GROUP_MAX, CivDefs.FRONTIER_MIN_PULL, Families.MIGRANT_EDGE_TILES])
-	out.append("- Pull (0-100, recomputed daily; the People screen shows it as \"People want to move here\"): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age). Anyone hungry divides the pull by %d." % [
+	out.append("- Pull (0-100, recomputed daily; the Families card shows it as \"People want to move here: <word>\": very low under 20, low under 40, moderate under 60, high under 80, very high from 80): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
-	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
+	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab; with citizens on, People > \"Colony overview\", and the Government Laws tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
 	return lines(out)
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
@@ -597,16 +598,16 @@ static func _army() -> String:
 static func _sandbox_saves() -> String:
 	var out: Array = ["## Worlds, saving and sandbox", ""]
 	out.append("- The title screen lists worlds, most recently played first, with Create, Rename and Delete. Creating a world sets its name, type (Survival or Sandbox), difficulty and seed.")
-	out.append("- The game autosaves every %d real seconds (paused time counts) and when the window closes. Esc opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within %d s leaves without saving. The previous good save is kept as a backup." % [int(Main.AUTOSAVE_SECONDS), Main.QUIT_RETRY_MS / 1000])
-	out.append("- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. The Esc menu also pauses.")
+	out.append("- The game autosaves every %d real seconds (paused time counts) and when the window closes. Esc first closes the topmost open panel, menu or mode; with nothing open it opens the pause menu (Resume, Options, Save & Quit to Title); More > Save saves at once. Nothing is saved after a Hard game over. If a save fails, Save & Quit keeps you in the world; pressing it again within %d s leaves without saving. The previous good save is kept as a backup." % [int(Main.AUTOSAVE_SECONDS), Main.QUIT_RETRY_MS / 1000])
+	out.append("- Speed: 1x, 2x or 3x (- and = keys, or /speed); P pauses. In single player the Esc menu also pauses; in multiplayer it does not (see Multiplayer).")
 	out.append("- Sandbox worlds: every resource is topped up to %d each second and storage is effectively unlimited (costs are still paid), every technology is researched and every menu opens. People still eat, work, have children, and hazards still happen. Options at creation: start on empty land or in a developed town (%d colonists, finished staffed buildings, chartered economy with citizens off; with citizens on the town is run by families and not chartered), and instant build (on by default: sites finish at once). Console: /sandbox on|off, /instant on|off; turning sandbox off restores normal rules but keeps the stock and technologies." % [Sandbox.STOCK, Sandbox.TOWN_COLONISTS])
 	return lines(out)
 
 static func _modes() -> String:
 	var out: Array = ["## Build mode, command mode, orders and the map", ""]
-	out.append("- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority). V or Esc leaves.")
-	out.append("- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered.")
-	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero (up to %d, names up to %d characters, colours)." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
+	out.append("- Command mode (slot 2 or V): a zoomed-out live view; the hero stands still while the world runs. Pan with WASD/arrows, drag or screen edge; the wheel zooms. Area tools: Z Chop, X Mine, F Gather, K Clear all, C erases areas; drag to mark an area any free worker works on. Shift+drag selects colonists; right-click an area for its menu (remove, pause, change type, assign selected, priority; Del removes it). V or Esc leaves (Esc first closes an open area menu or drops the armed tool).")
+	out.append("- Orders: select colonists (click, Shift+click, or drag a box), then right-click: a construction site (they build it), a building (they take a job there if a slot is free), a tree, rock, bush or ripe crop (gather once), or ground (walk there). Right-drag marks a work area (up to 64x64 tiles) for them. Ordered colonists skip their building job until stopped (Esc or the Stop button); night, storms and injuries still come first. Children cannot be ordered. With citizens on, only the works crew can be selected and ordered; clicking anyone else shows their family.")
+	out.append("- Map (slot 3 or M): explored land only. Wheel zooms, drag pans, C centres on the crate, H on the hero, P shows the power overlay. Left-click a building to open it; right-click places the held building or makes a waypoint. Waypoints: B makes one at the hero from the main view or the map (up to %d, names up to %d characters, colours)." % [Explore.WP_MAX, Explore.WP_NAME_MAX])
 	out.append("- Build mode (slot 1): free camera with a building picker; left-click places, right-click or Esc drops the held building, Del or Backspace cancels a site with a refund. E opens the full picker.")
 	return lines(out)
 
