@@ -149,7 +149,7 @@ const SCOPE := {
 	"auto_assign": PLAYER, "road": PLAYER, "road_remove": PLAYER, "waypoint": PLAYER, "order": PLAYER,
 	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
 	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER, "gate_lock": PLAYER,
-	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2): scope only, constructors + handlers in wire-b
+	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -202,6 +202,16 @@ static func wall_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = 
 ## wall to everyone, its own colonists included, and enters world.blocked).
 static func gate_lock(tick: int, x: int, y: int, on: bool) -> Dictionary:
 	return {"type": "gate_lock", "tick": tick, "x": x, "y": y, "on": on}
+
+## PLAYER: draft n colonists at barracks building id `barracks` as class `cls` (barracks.gd B1; colony_army.gd recruit:
+## all or nothing; Barracks.validate checks the fields, n = 1..RECRUIT_MAX_PER_CMD).
+static func recruit(tick: int, barracks: int, cls: String, n: int) -> Dictionary:
+	return {"type": "recruit", "tick": tick, "barracks": barracks, "cls": cls, "n": n}
+
+## PLAYER: return soldiers to the labour pool (barracks.gd B1): army unit ids, or squad >= 0 = every soldier of the
+## sender's colony in that squad. All or nothing.
+static func discharge(tick: int, ids: Array, squad: int = -1) -> Dictionary:
+	return {"type": "discharge", "tick": tick, "ids": ids, "squad": squad}
 
 ## WORLD (host only): PvP on / off (sim/army/relations.gd set_pvp). The sim default is ON; an unchanged value is a
 ## no-op (no notice re-arm, no hash change); OFF -> ON re-arms the 1-day notice.

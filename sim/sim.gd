@@ -13,6 +13,7 @@ const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army c
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
+const CA = preload("res://sim/colony_army.gd")            # army wave 1 (barracks.gd B2-B4): soldiers of a colony
 const Walls = preload("res://sim/army/walls.gd")           # army wave 1 (walls.gd hooks): colony.walls layers
 const AD = preload("res://sim/army/army_defs.gd")         # army wave 1: faction ids (relations.gd H3 tables)
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
@@ -423,6 +424,7 @@ func _reset_survival() -> void:
 	defences.pvp_hit_fn = relations.pvp_hit
 	defences.building_damage_fn = relations.building_damage
 	army.defences = defences   # defences.gd H7 (trap slows, read only while defences.has_slows())
+	army.on_dead = _on_army_dead   # barracks.gd B4 (a Callable holds the object id, not a reference: no Sim <-> Army cycle)
 	for p in players:   # (new_game, add_player and a load set the ref on the colonies they build)
 		if p.colony != null:
 			p.colony.defences = defences
@@ -719,6 +721,14 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			_wall_run(cmd)
 		"wall_remove":
 			_wall_unrun(cmd)
+		"recruit":   # barracks.gd B2 (colony_army.gd: all or nothing)
+			var e: String = CA.cmd_recruit(colony, army, cmd, _acting, tick)
+			if e != "":
+				event("Can't recruit: %s." % e, _acting)
+		"discharge":   # barracks.gd B2
+			var e: String = CA.cmd_discharge(colony, army, cmd, _acting)
+			if e != "":
+				event("Can't discharge: %s." % e, _acting)
 		"gate_lock":   # defences.gd H4 via colony.gate_lock (it also moves the gate in / out of world.blocked)
 			if not colony.gate_lock(int(cmd.get("x", 0)), int(cmd.get("y", 0)), bool(cmd.get("on", true))):
 				event("Can't lock that: no gate of yours there.", _acting)
@@ -830,6 +840,8 @@ func _step_multi() -> void:
 	army.tick(self)     # stage 5: returns at once with no unit rows
 	if not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
+	if army.live != 0:
+		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -940,6 +952,8 @@ func step() -> void:
 	army.tick(self)     # stage 5: returns at once with no unit rows
 	if not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
+	if army.live != 0:
+		_mil_tick()   # barracks.gd B3: graduations (no unit rows = no soldiers = this one check)
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -2136,6 +2150,18 @@ func _war_state() -> Array:
 
 ## defences.gd H3: after army.tick (army.sim still bound, so a turret kill takes the army's normal death path), only
 ## while a turret, trap or garrison exists. Garrisons have no command yet, so `evicted` is only cleared here.
+## barracks.gd B3: each colony with soldiers ticks its graduations (ColonyArmy returns at once until the next one).
+func _mil_tick() -> void:
+	for p in players:
+		if p.colony != null and p.colony.mil != null:
+			CA.tick(p.colony, army, tick)
+
+## barracks.gd B4: an army row died; a soldier's colonist leaves its colony (pop, household, family counts).
+func _on_army_dead(u: int, fac: int, cause: String) -> void:
+	var pl = player(AD.faction_pid(fac))
+	if pl != null and pl.colony != null and pl.colony.mil != null:
+		CA.on_unit_dead(pl.colony, u, cause)
+
 func _defences_tick() -> void:
 	defences.tick(tick)
 	if not defences.evicted.is_empty():

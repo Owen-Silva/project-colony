@@ -25,6 +25,7 @@ var focus_mp: Array = []            # army_focus points of pids 1.. (index pid -
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
+var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -129,6 +130,8 @@ func _die(u: int, by: int, cause: String) -> void:
 	if by >= 0 and is_live(by):
 		xp[by] += 10
 	fac_n[faction[u]] -= 1
+	if on_dead.is_valid():
+		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
 	free_row(u)
 
 func _down(v: int, by: int) -> void:
