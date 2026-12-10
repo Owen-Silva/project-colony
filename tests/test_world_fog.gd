@@ -54,7 +54,8 @@ func _cam(m) -> Vector2:
 
 ## A tile `dx` tiles east of the hero, same row (wrapped).
 static func _east(sim, dx: int) -> Vector2i:
-	return Vector2i(posmod(int(sim.hero_x) + dx, Defs.WORLD_W), int(sim.hero_y))
+	var h: Vector2i = sim.hero_tile()          # hero_x / hero_y are sub-tile units
+	return Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y)
 
 ## Hold `k` for n frames.
 func _hold(m, k: Key, n: int) -> void:
@@ -122,7 +123,7 @@ func scene_test_world_fog_covers_unexplored_only(t) -> void:
 	t.check(wf != null and wf.get_parent() == m.world_root, "the fog is a world layer")
 	t.check(wf.z_index >= 1 and m.selection.z_index > wf.z_index, "above the world, under the selection UI (z %d < %d)" % [wf.z_index, m.selection.z_index])
 	t.check(m.world_root.get_child(m.world_root.get_child_count() - 1) == wf or _after_all_z1(m, wf), "drawn after every other z-1 world layer")
-	var home := Vector2i(int(m.sim.hero_x), int(m.sim.hero_y))
+	var home: Vector2i = m.sim.hero_tile()
 	var far := _east(m.sim, 2000)
 	t.check(not wf.hides_tile(home) and not wf.covers_tile(home), "the hero's tile is clear")
 	t.check(wf.hides_tile(far) and wf.covers_tile(far), "2000 tiles east is fogged")
@@ -150,6 +151,8 @@ func scene_test_world_fog_hover_and_pick_hide(t) -> void:
 	var cv = m.selection.get("cit_view")
 	t.check(cv == null or cv.hover_at(sp).is_empty(), "no citizen hover under the fog")
 	var list: Array = m.sim.creatures.list
+	if list.is_empty():                      # this seed may start with none nearby: add one (moved below anyway)
+		m.sim.creatures.spawn(Defs.Creature.GRAZER, m.sim.hero_tile())
 	t.check(not list.is_empty(), "the test world has creatures")
 	if list.is_empty():
 		m.queue_free()
