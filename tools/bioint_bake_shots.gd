@@ -26,7 +26,7 @@ func _plan(s) -> Array:
 				var b: int = g.biome_at(x, y)
 				if b in set_:
 					if t == Defs.Terrain.WATER and not water.has(b):
-						# a shore: land within 6 tiles east or west, and the 4 neighbours of the land side same biome
+						# a shore: land of the same biome 6 tiles east or west (the hero stands there, the water in view)
 						for dx in [-6, 6]:
 							if g.terrain_at(x + dx, y) != Defs.Terrain.WATER and g.biome_at(x + dx, y) == b:
 								water[b] = Vector2i(x + dx, y)
