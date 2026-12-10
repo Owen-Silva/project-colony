@@ -13,6 +13,7 @@ const PeopleScreen = preload("res://ui/people_screen.gd")
 ## kick / ban / rotate_code that record their calls. `quiet` = never emit (a client's session).
 class FakeSession extends RefCounted:
 	signal roster_changed
+	signal pings_changed
 	var role := "host"
 	var code := "ABCD-1234"
 	var my_pid := 0
@@ -54,7 +55,8 @@ class FakeSession extends RefCounted:
 		return code
 
 static func _p(pid: int, nm: String, civ: String, on: bool, me := false, host := false) -> Dictionary:
-	return {"pid": pid, "name": nm, "civ": civ, "color": pid, "online": on, "host": host, "me": me, "banned": false}
+	return {"pid": pid, "name": nm, "civ": civ, "color": pid, "online": on, "host": host, "me": me, "banned": false,
+		"ping": -1, "late": false}
 
 ## Three players: me = the host (pid 0), Mia online, Leo offline.
 static func _three(role := "host") -> FakeSession:
