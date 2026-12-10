@@ -2,9 +2,13 @@ extends CanvasLayer
 ## Letters (lane letters-ui): the write dialog. "To" (another colony, prefilled from the Players panel row or a
 ## Reply), the letter (plain text, x/280), an optional gift (one GIFTABLE resource, 1..min(GIFT_CAP, free public
 ## stock)), how long the courier takes ("about N min") and Send. Every reason the letter can't go shows inline
-## (LettersView.check) and greys Send out. Send hands Commands.letter (text through Letters.clean) to `enq`
-## (main._enq: the PLAYER command gets `by = me`). Built in the waypoint dialog's look (GamePanel, dim behind).
-## Rebuilt only on open / an edit, never per frame.
+## (LettersView.check) and greys Send out. Send is on when the cleaned text is non-empty OR a gift is picked (C3).
+## Send first finds the courier's road (C5): a CourierRoute.Job from my colony's home to theirs, stepped once per
+## frame (STEP_US) from _process, which runs ONLY while a Job does ("Finding a road to X's colony...", Send off).
+## No road = the inline error "No land route to X's colony."; a road = Commands.letter (text through Letters.clean)
+## with route = CourierRoute.encode(keys), handed to `enq` (main._enq: the PLAYER command gets `by = me`). send()
+## -> _send_now() is the ONLY Commands.letter call. Closing the dialog (and detach, via close) drops the Job.
+## Built in the waypoint dialog's look (GamePanel, dim behind). Rebuilt only on open / an edit, never per frame.
 
 signal closed
 
@@ -15,6 +19,9 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const CourierRoute = preload("res://sim/courier_route.gd")
+
+const STEP_US := 2000         # one Job.step budget per frame (2 ms)
 
 const BODY_ART := Vector2(286, 74)
 
@@ -46,6 +53,11 @@ var sends := 0                # tests: letters handed to enq
 var _pids: Array = []         # to_pick index -> pid
 var _gifts: Array = []        # gift_pick index - 1 -> [id, name, free]
 var _open := false
+var job = null                # the running CourierRoute.Job (or a test / shot stand-in with step(), done, keys)
+var job_fn: Callable          # tests / shots: func(world, from: Vector2i, to: Vector2i) -> a Job-like object
+var job_to := -1              # who the running Job routes to
+var route_error := ""         # "No land route to X's colony." until the recipient changes or the dialog reopens
+var jobs := 0                 # tests: road searches started
 
 func _init() -> void:
 	layer = 12
@@ -147,6 +159,11 @@ func _init() -> void:
 	GameTheme.set_min(send_btn, Vector2(50, 17))
 	send_btn.pressed.connect(send)
 	root.visible = false
+	set_process(false)
+
+## Godot turns processing on at READY for any script with _process: off again until a Job runs (zero idle cost).
+func _ready() -> void:
+	set_process(job != null)
 
 # --- Public API ------------------------------------------------------------------------
 
@@ -157,6 +174,8 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 	roster = p_roster
 	enq = p_enq
 	_open = true
+	_drop_job()
+	route_error = ""
 	body.text = ""
 	res = ""
 	amount = 0
@@ -168,6 +187,7 @@ func open(p_sim, p_me: int, p_to: int, p_roster: Dictionary, p_enq: Callable) ->
 		body.grab_focus()
 
 func close() -> void:
+	_drop_job()
 	if not _open:
 		return
 	_open = false
@@ -181,6 +201,9 @@ func is_open() -> bool:
 	return _open
 
 func pick_to(pid: int) -> void:
+	if pid != to:
+		_drop_job()
+		route_error = ""
 	to = pid
 	_refresh()
 
@@ -200,16 +223,70 @@ func set_amount(n: int) -> void:
 func reason() -> String:
 	return LettersView.check(sim, me, to, body.text, res, amount)
 
-## Send: the cleaned text and the gift go to the sim as one PLAYER command; the dialog closes.
+func is_routing() -> bool:
+	return job != null
+
+## Send: find the courier's road first (a Job stepped per frame); when it is found, _send_now hands the cleaned
+## text, the gift and the encoded route to the sim as one PLAYER command and the dialog closes.
 func send() -> void:
+	if not _open or job != null or route_error != "" or reason() != "":
+		_refresh()
+		return
+	var a := _home_of(me)
+	var b := _home_of(to)
+	job_to = to
+	jobs += 1
+	if job_fn.is_valid():
+		job = job_fn.call(sim.get("world"), a, b)
+	else:
+		job = CourierRoute.Job.new(sim.get("world"), a, b)
+	set_process(job != null)
+	_refresh()
+
+## One Job step per frame while a road search runs (processing is off otherwise).
+func _process(_dt: float) -> void:
+	if job == null:
+		set_process(false)
+		return
+	var fin: bool = bool(job.step(STEP_US))
+	if not fin:
+		return
+	var keys: PackedInt32Array = job.keys
+	var tgt := job_to
+	_drop_job()
+	if not _open or tgt != to:
+		_refresh()
+		return
+	var route: String = CourierRoute.encode(keys) if keys.size() >= 2 else ""
+	if route == "":
+		route_error = LettersView.no_route_text(LettersView.name_of(sim, tgt, roster))
+		_refresh()
+		return
+	_send_now(route)
+
+## The ONLY Commands.letter call: the checks again (the player may have edited while the road was found), then send.
+func _send_now(route: String) -> void:
 	if not _open or reason() != "":
 		_refresh()
 		return
-	var cmd := Commands.letter(int(sim.tick), to, Letters.clean(body.text), res, amount if res != "" else 0)
+	var gift_n: int = amount if res != "" else 0
+	var cmd: Dictionary = Commands.letter(int(sim.tick), to, Letters.clean(body.text), res, gift_n)
+	cmd["route"] = route          # C1/C2: Commands.letter(..., route) puts the same key; set here so either signature works
 	sends += 1
 	if enq.is_valid():
 		enq.call(cmd)
 	close()
+
+func _drop_job() -> void:
+	job = null
+	job_to = -1
+	set_process(false)
+
+func _home_of(pid: int) -> Vector2i:
+	if not LettersView.player_ok(sim, pid) or sim.players[pid].colony == null:
+		return Vector2i.ZERO
+	var h: Vector2i = sim.players[pid].colony.home
+	return h
 
 ## Keys main forwards while the dialog is up and the body box is not focused: everything is swallowed.
 func key(_k: Key) -> bool:
@@ -264,9 +341,14 @@ func _refresh() -> void:
 	else:
 		travel_label.text = "No other colony to write to yet."
 	var why := reason()
-	# An empty letter is the normal starting state: say it quietly, not in red.
+	var quiet := why == "Write something first."   # the normal starting state: say it quietly, not in red
+	if why == "" and job != null:
+		why = LettersView.finding_text(LettersView.name_of(sim, job_to, roster))
+		quiet = true
+	elif why == "" and route_error != "":
+		why = route_error
 	reason_label.text = why
-	reason_label.add_theme_color_override(&"font_color", EUI.MUTED if why == "Write something first." else EUI.BAD)
+	reason_label.add_theme_color_override(&"font_color", EUI.MUTED if quiet else EUI.BAD)
 	send_btn.disabled = why != ""
 	send_btn.tooltip_text = why
 

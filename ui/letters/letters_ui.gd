@@ -62,6 +62,7 @@ func attach(p_host, p_session) -> void:
 	sys_lines.bind(p_session)
 	var sel = _field(_field(_field(host, "selection_layer"), "panel"), "card")
 	sys_lines.avoid = sel if sel is Control else null
+	sys_lines.covered = screen_up
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(button)
 	_seen_version = -1
@@ -81,6 +82,22 @@ func detach() -> void:
 	unread = 0
 	_known = {}
 	button.set_unread(0)
+
+## A full screen (they share the system lines' layer 8) or a modal is up: the lines hide under it. Called only while
+## a line is on screen (SysLines._process), never otherwise.
+const SCREENS := ["overview", "gov_screen", "people_screen", "world_requests", "army_screen", "tech_screen",
+	"econ_screen", "storage_screen", "inventory", "trade_screen", "helper"]
+
+func screen_up() -> bool:
+	if host == null or not is_instance_valid(host):
+		return false
+	if host.has_method(&"_modal") and bool(host.call(&"_modal")):
+		return true
+	for f in SCREENS:
+		var o = _field(host, String(f))
+		if o != null and o is Object and is_instance_valid(o) and o.has_method(&"is_open") and bool(o.call(&"is_open")):
+			return true
+	return false
 
 func is_on() -> bool:
 	return session != null and is_processing()
@@ -180,8 +197,9 @@ func _arrived(news: Array) -> void:
 	var col := LettersView.color_of(_sim(), from, roster())
 	var parts: Array
 	if news.size() == 1:
-		last_toast = "A letter from %s arrived (L to read)" % nm
-		parts = [["A letter from"], [nm, col], ["arrived (L to read)"]]
+		var lead: String = "A gift from" if LettersView.gift_only(l) else "A letter from"   # C3: a gift sent on its own
+		last_toast = "%s %s arrived (L to read)" % [lead, nm]
+		parts = [[lead], [nm, col], ["arrived (L to read)"]]
 	else:
 		last_toast = "%d letters arrived (L to read)" % news.size()
 		parts = []

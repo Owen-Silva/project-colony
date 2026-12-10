@@ -60,6 +60,25 @@ class FakeSession extends RefCounted:
 	func players_info() -> Array:
 		return list.duplicate(true)
 
+## A stand-in CourierRoute.Job: done after `finish_after` steps with `result` as its keys (empty = no land route).
+class StubJob extends RefCounted:
+	var done := false
+	var keys := PackedInt32Array()
+	var result := PackedInt32Array()
+	var finish_after := 1
+	var steps := 0
+	func step(_budget_usec: int) -> bool:
+		steps += 1
+		if steps >= finish_after:
+			done = true
+			keys = result
+		return done
+
+## Three tiles east from (x, y): encodes to "00".
+static func _keys_east(h: Vector2i) -> PackedInt32Array:
+	var k0: int = h.y * Defs.WORLD_W + h.x
+	return PackedInt32Array([k0, k0 + 1, k0 + 2])
+
 static func _p(pid: int, nm: String, on: bool, me := false) -> Dictionary:
 	return {"pid": pid, "name": nm, "civ": "", "color": pid, "online": on, "host": pid == 0, "me": me, "banned": false,
 		"ping": -1, "late": false}
@@ -109,6 +128,12 @@ func test_checks_and_text(t) -> void:
 	var why := LettersView.check(s, 0, 1, "hi", "stone", 3)
 	t.check(why.begins_with("Not enough") and why.ends_with("0 free in the public store."), "not enough stock: %s" % why)
 	t.check(LettersView.check(s, 0, 1, "hi", "logs", 12) == "", "a gift in stock can go")
+	t.check(LettersView.check(s, 0, 1, "  \n ", "logs", 5) == "", "C3: a gift with no text can go")
+	t.check(LettersView.check(s, 0, 1, "", "logs", 0) == "Write something first.", "C3: no text and no gift amount")
+	t.check(LettersView.check(s, 0, 1, "", "", 0) == "Write something first.", "C3: neither")
+	t.check(LettersView.card_text({"text": "", "res": 0, "n": 3}, false, "Mia") == "A gift from Mia", "gift-only inbox text")
+	t.check(LettersView.card_text({"text": "", "res": 0, "n": 3}, true, "Mia") == "A gift to Mia", "gift-only sent text")
+	t.check(LettersView.card_text({"text": "hi"}, false, "Mia") == "hi", "a letter's own text")
 	t.check(LettersView.gift_max(s.players[0].colony, "logs") == Letters.GIFT_CAP, "gift max = the cap")
 	var lt = Letters.new()
 	for i in Letters.MAX_OUT:
@@ -180,6 +205,7 @@ func scene_test_single_player_hidden(t) -> void:
 	ui.open_write(1)
 	t.check(not ui.is_open(), "off: L and Write do nothing")
 	t.check(not ui.is_processing(), "off: no per-frame work")
+	t.check(not ui.write_dialog.is_processing() and not ui.sys_lines.is_processing(), "off: the dialog and lines idle too")
 	t.check(not ui.button.visible and ui.button.get_parent() == null, "off: no HUD button")
 	var hud = Hud.new()
 	t.root.add_child(hud)
@@ -321,10 +347,17 @@ func scene_test_send_cleans(t) -> void:
 	t.check(wd.body.text.length() == Letters.MAX_TEXT, "text stops at 280: %d" % wd.body.text.length())
 	wd.body.text = "  Hello\n\nthere   friend  "
 	wd._on_text()
+	wd.job_fn = func(_w, a: Vector2i, _b: Vector2i):
+		var j := StubJob.new()
+		j.result = _keys_east(a)
+		return j
 	wd.send()
+	t.check(sent.size() == 0 and wd.is_routing(), "Send finds the road first")
+	wd._process(0.0)
 	t.check(sent.size() == 1, "one command")
 	if sent.size() == 1:
 		var c: Dictionary = sent[0]
+		t.check(String(c.get("route", "")) == "00", "the route rides on the letter: %s" % str(c.get("route", "")))
 		t.check(String(c.type) == "letter" and int(c.to) == 2, "a letter to Leo: %s" % str(c))
 		t.check(String(c.text) == Letters.clean("  Hello\n\nthere   friend  "), "text cleaned: %s" % c.text)
 		t.check(String(c.res) == "logs" and int(c.n) == 12, "gift: %s %d" % [c.res, int(c.n)])
@@ -376,6 +409,14 @@ func scene_test_sys_lines(t) -> void:
 	t.check(sl.shown.size() == 1, "backlog: only lines younger than 10 s: %d" % sl.shown.size())
 	s.sys_line.emit({"text": "Leo joined", "pid": 2, "color": 2, "ms": 50000})
 	t.check(sl.shown.size() == 2, "a new line shows")
+	var up := [true]
+	sl.covered = func(): return bool(up[0])
+	s.sys_line.emit({"text": "Mia sent a letter", "pid": 1, "color": 1, "ms": 50000})
+	t.check(not sl.root.visible, "a full screen is open: the lines hide")
+	up[0] = false
+	sl._process(0.0)
+	t.check(sl.root.visible and sl.shown.size() == 3, "it closes: they come back")
+	sl.covered = Callable()
 	sl._now_override = 50000 + SysLines.SHOW_MS + 10
 	sl._process(0.0)
 	t.check(sl.shown.is_empty() and not sl.is_processing(), "faded out, then no per-frame work")
@@ -383,4 +424,168 @@ func scene_test_sys_lines(t) -> void:
 	s.sys_line.emit({"text": "Ana joined", "pid": 3, "color": 3, "ms": 60000})
 	t.check(sl.shown.is_empty(), "unbound: nothing")
 	sl.queue_free()
+	_done()
+
+func scene_test_send_enabled_rules(t) -> void:
+	_done()
+	var s := _sim()
+	var wd = WriteDialog.new()
+	t.root.add_child(wd)
+	wd.open(s, 0, 1, LettersView.roster_map(_session().list), func(_c): pass)
+	t.check(wd.send_btn.disabled and wd.reason_label.text == "Write something first.", "neither text nor gift: Send off")
+	wd.body.text = "hello"
+	wd._on_text()
+	t.check(not wd.send_btn.disabled, "text only: Send on")
+	wd.body.text = "   "
+	wd._on_text()
+	wd.pick_gift("logs")
+	t.check(wd.amount >= 1 and not wd.send_btn.disabled, "gift only: Send on (%d logs)" % wd.amount)
+	t.check(wd.gift_pick.selected >= 1, "the dropdown shows the picked gift")
+	wd.pick_gift("")
+	t.check(wd.send_btn.disabled, "the gift taken off again: Send off")
+	wd.close()
+	wd.queue_free()
+	_done()
+
+func scene_test_route_job(t) -> void:
+	_done()
+	var s := _sim()
+	var sent: Array = []
+	var args: Array = []
+	var stubs: Array = []
+	var want_keys := [true]          # false = the next stub finds no land route
+	var wd = WriteDialog.new()
+	t.root.add_child(wd)
+	t.check(not wd.is_processing(), "idle dialog: no per-frame work")
+	wd.job_fn = func(_w, a: Vector2i, b: Vector2i):
+		args.append([a, b])
+		var j := StubJob.new()
+		j.finish_after = 3
+		j.result = _keys_east(a) if bool(want_keys[0]) else PackedInt32Array()
+		stubs.append(j)
+		return j
+	var roster := LettersView.roster_map(_session().list)
+	wd.open(s, 0, 2, roster, func(c): sent.append(c))
+	wd.body.text = "Wolves on the ridge."
+	wd._on_text()
+	wd.send()
+	t.check(wd.is_routing() and wd.is_processing(), "Send starts a Job and turns processing on")
+	t.check(args.size() == 1 and args[0] == [Vector2i(10, 10), Vector2i(90, 10)], "from my home to theirs: %s" % str(args))
+	t.check(wd.reason_label.text == "Finding a road to Leo's colony...", "status: %s" % wd.reason_label.text)
+	t.check(wd.send_btn.disabled, "Send off while the road is found")
+	wd.send()
+	t.check(wd.jobs == 1, "a second Send while routing starts nothing")
+	wd._process(0.0)
+	wd._process(0.0)
+	t.check(sent.is_empty() and wd.is_routing(), "two steps: still looking")
+	wd._process(0.0)
+	t.check(sent.size() == 1 and not wd.is_routing() and not wd.is_processing(), "found: one letter, processing off")
+	if sent.size() == 1:
+		var c: Dictionary = sent[0]
+		t.check(String(c.get("route", "")) == "00" and String(c.text) == "Wolves on the ridge.", "route + text: %s" % str(c))
+	t.check(not wd.is_open(), "sent: the dialog closes")
+	# no land route: the inline error, nothing sent, Send stays off
+	want_keys[0] = false
+	wd.open(s, 0, 2, roster, func(c): sent.append(c))
+	wd.body.text = "Hello?"
+	wd._on_text()
+	wd.send()
+	for i in 3:
+		wd._process(0.0)
+	t.check(sent.size() == 1 and wd.is_open() and not wd.is_routing(), "no route: nothing sent, dialog stays")
+	t.check(wd.reason_label.text == "No land route to Leo's colony.", "error: %s" % wd.reason_label.text)
+	t.check(wd.send_btn.disabled and not wd.is_processing(), "Send off, processing off")
+	wd.send()
+	t.check(wd.jobs == 2, "Send after the error starts nothing")
+	wd.pick_to(1)
+	t.check(wd.reason_label.text == "" and not wd.send_btn.disabled, "another recipient clears it: %s" % wd.reason_label.text)
+	# the Job is dropped on close
+	want_keys[0] = true
+	wd.send()
+	t.check(wd.is_routing(), "routing to Mia")
+	wd.close()
+	t.check(not wd.is_routing() and not wd.is_processing(), "close drops the Job")
+	for i in 4:
+		wd._process(0.0)
+	t.check(sent.size() == 1, "a dropped Job never sends")
+	# a gift on its own
+	wd.open(s, 0, 1, roster, func(c): sent.append(c))
+	wd.pick_gift("logs")
+	wd.set_amount(5)
+	wd.send()
+	for i in 3:
+		wd._process(0.0)
+	t.check(sent.size() == 2, "a gift-only letter goes")
+	if sent.size() == 2:
+		var g: Dictionary = sent[1]
+		t.check(String(g.text) == "" and String(g.res) == "logs" and int(g.n) == 5 and String(g.get("route", "")) != "",
+			"empty text, 5 logs, a route: %s" % str(g))
+	wd.queue_free()
+	# detach (the session ended) drops a running Job too
+	var host := FakeHost.new()
+	host.sim = _sim()
+	t.root.add_child(host)
+	var ui = LettersUI.new()
+	t.root.add_child(ui)
+	ui.attach(host, _session())
+	ui.open_write(1)
+	ui.write_dialog.job_fn = func(_w, _a: Vector2i, _b: Vector2i):
+		var j := StubJob.new()
+		j.finish_after = 100
+		return j
+	ui.write_dialog.body.text = "hi"
+	ui.write_dialog._on_text()
+	ui.write_dialog.send()
+	t.check(ui.write_dialog.is_routing(), "routing under the controller")
+	ui.detach()
+	t.check(not ui.write_dialog.is_routing() and not ui.write_dialog.is_processing(), "detach drops the Job")
+	t.check(host.sent.is_empty(), "nothing sent")
+	ui.queue_free()
+	host.queue_free()
+	_done()
+
+func scene_test_gift_only_display(t) -> void:
+	_done()
+	var s := _sim()
+	var lt = Letters.new()
+	LettersView.stand_in = lt
+	var gl := _letter(lt, 1, 1, 0, "", 300)
+	gl.res = Defs.res_index("logs")
+	gl.n = 6
+	gl.got = 6
+	var gs := _letter(lt, 2, 0, 2, "", 310, false, "road")
+	gs.res = Defs.res_index("stone")
+	gs.n = 4
+	var mb = Mailbox.new()
+	t.root.add_child(mb)
+	mb.open(s, 0, LettersView.roster_map(_session().list), func(_c): pass)
+	var card: Node = mb.list.find_child("Letter_1", true, false)
+	var txt: Label = card.find_child("Text", true, false) as Label if card != null else null
+	t.check(txt != null and txt.text == "A gift from Mia", "inbox: %s" % (txt.text if txt != null else "no card"))
+	var gift: Label = card.find_child("Gift", true, false) as Label if card != null else null
+	t.check(gift != null and gift.text == "+ 6 logs", "and the gift line: %s" % (gift.text if gift != null else "none"))
+	mb.show_tab("sent")
+	card = mb.list.find_child("Letter_2", true, false)
+	txt = card.find_child("Text", true, false) as Label if card != null else null
+	t.check(txt != null and txt.text == "A gift to Leo", "sent: %s" % (txt.text if txt != null else "no card"))
+	mb.close()
+	mb.queue_free()
+	gl.read = true                   # (the fake enq never marks it read) only the next one is news
+	# the arrival toast
+	var host := FakeHost.new()
+	host.sim = s
+	t.root.add_child(host)
+	var ui = LettersUI.new()
+	t.root.add_child(ui)
+	LettersView.stand_in = null
+	ui.attach(host, _session())
+	LettersView.stand_in = lt
+	var g2 := _letter(lt, 3, 2, 0, "", 400)
+	g2.res = Defs.res_index("food")
+	g2.n = 10
+	ui._check()
+	t.check(ui.last_toast == "A gift from Leo arrived (L to read)", "toast: %s" % ui.last_toast)
+	ui.detach()
+	ui.queue_free()
+	host.queue_free()
 	_done()

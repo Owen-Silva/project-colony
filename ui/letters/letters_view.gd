@@ -111,7 +111,7 @@ static func check(sim, me: int, to: int, text: String, res: String, n: int) -> S
 		return "Pick who the letter is for."
 	if bool(sim.players[to].defeated):
 		return "That colony is gone."
-	if Letters.clean(text) == "":
+	if Letters.clean(text) == "" and not has_gift(res, n):
 		return "Write something first."
 	var col = sim.players[me].colony
 	if colonists(col) <= 1:
@@ -131,6 +131,28 @@ static func check(sim, me: int, to: int, text: String, res: String, n: int) -> S
 		if n > f:
 			return "Not enough %s: %d free in the public store." % [res_name(r), f]
 	return ""
+
+## C3: a letter has a gift when it names a GIFTABLE resource and n > 0. With a gift the text may be empty.
+static func has_gift(res: String, n: int) -> bool:
+	return res != "" and (res in Commands.GIFTABLE) and n > 0
+
+## A delivered / sent letter with no text (a gift on its own): the card and the toast say who it is from / for.
+static func gift_only(l: Dictionary) -> bool:
+	return String(l.get("text", "")).strip_edges() == ""
+
+## What a letter card shows as its text: the letter, or "A gift from Mia" (inbox) / "A gift to Mia" (sent) for a
+## gift on its own.
+static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
+	if not gift_only(l):
+		return String(l.get("text", ""))
+	return ("A gift to %s" if sent_view else "A gift from %s") % who
+
+## The road search shown while the write dialog's courier route Job runs, and its failure.
+static func finding_text(who: String) -> String:
+	return "Finding a road to %s's colony..." % who
+
+static func no_route_text(who: String) -> String:
+	return "No land route to %s's colony." % who
 
 ## Straight-line (Chebyshev, x wraps) tiles between two colonies' homes.
 static func home_dist(sim, a: int, b: int) -> int:

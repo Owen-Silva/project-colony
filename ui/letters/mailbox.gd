@@ -3,6 +3,7 @@ extends CanvasLayer
 ##   Inbox: letters delivered to me, unread first (marked "New"), then newest; who sent it (name in their colour),
 ##          when, the text, any gift, and Reply (opens the write dialog to that colony).
 ##   Sent:  my letters, newest first: on the way / delivered / lost, and the gift (how many the other colony kept).
+## A gift sent on its own (no text, C3) reads "A gift from Mia" in the Inbox and "A gift to Mia" in Sent.
 ## Showing the Inbox marks every unread letter read with ONE Commands.letter_read (ids batched); the "New" marks
 ## stay until the mailbox closes so the player still sees which ones were new. Rebuilt only on open, a tab switch
 ## or sim.letters.version changing (the controller calls refresh()), never per frame.
@@ -194,7 +195,7 @@ func _inbox_card(l: Dictionary) -> void:
 		nw.name = "New"
 		nw.add_theme_color_override(&"font_color", EUI.GOOD)
 	EUI.note(h, LettersView.ago_text(int(sim.tick), int(l.get("at", l.sent))))
-	_text(card, String(l.text))
+	_text(card, LettersView.card_text(l, false, LettersView.name_of(sim, int(l.from), roster)))
 	var foot := EUI.hbox(card, 4)
 	var g := LettersView.gift_text(l, false)
 	if g != "":
@@ -224,7 +225,7 @@ func _sent_card(l: Dictionary) -> void:
 		_:
 			st.add_theme_color_override(&"font_color", EUI.MUTED)
 	EUI.note(h, LettersView.ago_text(int(sim.tick), int(l.sent)))
-	_text(card, String(l.text))
+	_text(card, LettersView.card_text(l, true, LettersView.name_of(sim, to, roster)))
 	var g := LettersView.gift_text(l, true, LettersView.name_of(sim, to, roster))
 	if g != "":
 		var gl := EUI.note(card, "Gift: " + g)
