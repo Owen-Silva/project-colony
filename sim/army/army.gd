@@ -771,7 +771,7 @@ func _order_goal(u: int, sq: int) -> void:
 func _think_garrison(u: int) -> void:
 	var v := target[u]
 	var sq := squad[u]
-	var arm := (flags[u] & AD.F_RANGED) != 0 and (ammomax[u] == 0 or ammo[u] > 0) \
+	var arm: bool = (flags[u] & AD.F_RANGED) != 0 and (ammomax[u] == 0 or ammo[u] > 0) \
 			and (sq < 0 or squads.stance[sq] != AD.Stance.HOLD_FIRE)
 	if v != -1 and (not arm or v <= -2 or _garrison_d2(u, v) < 0):
 		if v >= 0:
