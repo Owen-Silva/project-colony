@@ -1255,9 +1255,12 @@ func _poll_client() -> void:
 					var col = m.get("color", -1)
 					_sys_who(int(m.pid), kind, String(m.get("why", "")), clean_name(String(m.get("name", ""))),
 						int(col) if (col is float or col is int) else -1)
-			"letter_no":   # lane letters-net: the host dropped my letter (Lockstep.letter_gate: over the rate limit)
-				if String(m.get("why", "")) == "slow":
+			"letter_no":   # lane letters-net: the host dropped my letter (Lockstep.letter_gate: rate limit / road)
+				var why_no := String(m.get("why", ""))
+				if why_no == "slow":
 					_sys_add("slow", T_SLOW)
+				elif why_no == "route":
+					_sys_add("route", T_ROUTE)
 			"admin_result":
 				admin_note.emit(String(m.get("op", "")), String(m.get("why", "")))
 				roster_changed.emit()
@@ -1336,12 +1339,14 @@ func _send_client(m: Dictionary) -> void:
 ## command in the lockstep stream (letter / letter_read), and the host's Lockstep.letter_gate drops malformed ones and
 ## enforces the rate limit BEFORE they enter a bundle. The session keeps the bottom-left SYSTEM lines: sys_lines (the
 ## last SYS_KEEP, oldest first) and the sys_line(line) signal for each new one.
-##   line = {kind, text, pid, color, ms}: kind "join" | "leave" | "letter" | "gift" | "lost" | "stopped" | "slow";
+##   line = {kind, text, pid, color, ms}: kind "join" | "leave" | "letter" | "gift" | "lost" | "stopped" | "slow" |
+##   "route";
 ##   text = plain text already worded for THIS player; pid = the other player the line is about (-1 = nobody);
 ##   color = that player's colour index (Player.COLORS, -1 = none); ms = when it was added (_ms()).
 ## Wire (session layer only, never the sim): the host sends {"t": "sys", "kind": "join"|"leave", "pid", "name",
 ## "color", "why"} to every active player (named by the host's seat table; the client cleans the name and words the
-## line), and {"t": "letter_no", "why": "slow"} to the sender of a letter it dropped for the rate limit.
+## line), and {"t": "letter_no", "why": "slow" | "route"} to the sender of a letter it dropped: "slow" for the rate
+## limit, "route" when the letter's road crosses water or a building on the host's map (CourierRoute.land_ok).
 ## Letter lines never come from the wire: every machine drains its own sim.letters.news (_letter_news; a server too,
 ## so the queue never grows) right after the sim advances, and words lines for its own player only.
 
@@ -1351,6 +1356,7 @@ const NAME_CHARS := 40              # a relayed name is cut to this
 const SLOW_NOTE_MS := 1000          # host: at most one "slow" note per colony per second
 # The wording, in one place (the UI lane may change the mailbox key in T_ARRIVED).
 const T_ARRIVED := "A letter from %s arrived (L to read)"
+const T_GIFT_ARRIVED := "A gift from %s arrived (L to read)"   # a gift-only letter (no text; the mailbox: "A gift from X")
 const T_SENT := "Your courier left for %s's colony"
 const T_WITH := " with %s"
 const T_GIFT := "%s sent you %s"
@@ -1362,6 +1368,7 @@ const T_HOME_LOST := "Your courier is back home."
 const T_LOST := "Your courier to %s never arrived."
 const T_STOPPED := "Your soldiers stopped a courier from %s's colony."
 const T_SLOW := "Slow down: one letter every 10 seconds."   # == Lockstep.LETTER_EVERY (tests check)
+const T_ROUTE := "That road crosses water or a building."   # the host's land check dropped my letter
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
 const T_LEFT := "%s left"
@@ -1415,16 +1422,22 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 		text = T_LEFT % name if why == "left" else T_DROPPED % name
 	_sys_add(kind, text, pid, color)
 
-## Host: Lockstep.letter_gate dropped a letter from colony pid ("slow"): tell its player (me, or its connection).
+## Host: Lockstep.letter_gate dropped a letter from colony pid ("slow" or "route"): tell its player (me, or its
+## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
+## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if why != "slow" or pid < 0:
+	if not (why in ["slow", "route"]) or pid < 0:
 		return
-	var now := _ms()
-	if _slow_at.has(pid) and now - int(_slow_at[pid]) < SLOW_NOTE_MS:
-		return
-	_slow_at[pid] = now
+	if why == "slow":
+		var now := _ms()
+		if _slow_at.has(pid) and now - int(_slow_at[pid]) < SLOW_NOTE_MS:
+			return
+		_slow_at[pid] = now
 	if pid == my_pid:
-		_sys_add("slow", T_SLOW)
+		if why == "slow":
+			_sys_add("slow", T_SLOW)
+		else:
+			_sys_add("route", T_ROUTE)
 		return
 	for id in _peers:
 		if _peers[id].state == "active" and int(_peers[id].pid) == pid:
@@ -1433,7 +1446,8 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 ## What the sim's letters did since the last frame (sim.letters.news: view-only, not saved or hashed; every machine
 ## drains its own copy), worded for MY player only; third parties get nothing. Then the queue is cleared.
 ## News {kind, from, to, letter, res, n, kept[, by]}: "sent" / "home" / "lost" -> the sender; "arrived" -> the
-## recipient (a letter line, plus a gift line when it carried goods: n sent, kept = what fit); "stopped" -> the
+## recipient (a letter line, or "A gift from X arrived" for a gift-only letter, plus a gift line when it carried
+## goods: n sent, kept = what fit; only the text's emptiness is read, never the text); "stopped" -> the
 ## soldiers' owner (by) and, when no "lost" came for that letter, the sender.
 func _letter_news(lt) -> void:
 	var me := my_pid
@@ -1453,7 +1467,9 @@ func _letter_news(lt) -> void:
 			"arrived":
 				if to == me:
 					var who := _name_of(from)
-					_sys_add("letter", T_ARRIVED % who, from)
+					var al: Dictionary = lt.letter(id)
+					var gift_only: bool = goods != "" and not al.is_empty() and String(al.get("text", "")) == ""
+					_sys_add("letter", (T_GIFT_ARRIVED if gift_only else T_ARRIVED) % who, from)
 					if goods != "":
 						var kept := clampi(int(nw.get("kept", n)), 0, n)
 						var text := T_GIFT % [who, goods]
