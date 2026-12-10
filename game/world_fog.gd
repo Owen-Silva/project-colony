@@ -243,22 +243,19 @@ static func explored_box(e) -> PackedFloat64Array:
 		x1 = (last if last >= first else last + wc) * cpc + colmax[last] + 1
 	return PackedFloat64Array([x0 * cpx, x1 * cpx, y0 * cpx, (y1 + 1) * cpx])
 
-## Soft clamp of a free camera centre p (unwrapped world px) to my explored box + half the view at `zoom` each
-## side, never past the world's rows. prev = the centre before this frame's move: a centre already outside (zoomed
-## in at the edge, the box's margin shrank) may move back in but never further out, so nothing ever snaps back.
-func clamp_center(p: Vector2, prev: Vector2, view_size: Vector2, zoom: float) -> Vector2:
-	var out := p
-	var ylo := 0.0
-	var yhi := float(Defs.WORLD_H * Defs.TILE_PX)
+## Soft clamp of a free camera centre (x, y) (unwrapped world px, 64-bit: a Vector2 round trip would move it) to
+## my explored box + half the view at `zoom` each side, never past the world's rows. (px, py) = the centre before
+## this frame's move: a centre already outside (zoomed in at the edge, the box's margin shrank) may move back in but
+## never further out, so nothing ever snaps back. Returns [x, y]; an axis not clamped comes back unchanged (==).
+func clamp_center(x: float, y: float, px: float, py: float, view_size: Vector2, zoom: float) -> PackedFloat64Array:
+	var hi_y := float(Defs.WORLD_H * Defs.TILE_PX)
 	var b := explored_box_px()
 	if b.size() == 4:
 		var mx := view_size.x * 0.5 / zoom
 		var my := view_size.y * 0.5 / zoom
-		ylo = maxf(ylo, b[2] - my)
-		yhi = minf(yhi, b[3] + my)
 		var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
 		if b[1] - b[0] < wpx:
-			var shift := roundf((prev.x - (b[0] + b[1]) * 0.5) / wpx) * wpx   # the box's copy nearest the camera
-			out.x = clampf(p.x, minf(b[0] + shift - mx, prev.x), maxf(b[1] + shift + mx, prev.x))
-		out.y = clampf(p.y, minf(ylo, prev.y), maxf(yhi, prev.y))
-	return Vector2(out.x, clampf(out.y, 0.0, float(Defs.WORLD_H * Defs.TILE_PX)))
+			var shift := roundf((px - (b[0] + b[1]) * 0.5) / wpx) * wpx   # the box's copy nearest the camera
+			x = clampf(x, minf(b[0] + shift - mx, px), maxf(b[1] + shift + mx, px))
+		y = clampf(y, minf(maxf(0.0, b[2] - my), py), maxf(minf(hi_y, b[3] + my), py))
+	return PackedFloat64Array([x, clampf(y, 0.0, hi_y)])

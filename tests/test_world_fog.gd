@@ -73,8 +73,8 @@ static func _bound(m) -> Array:
 ## The x of p unwrapped into the box's copy (the box can straddle x = 0).
 static func _in_x(p: float, b: Array) -> bool:
 	var wpx := float(Defs.WORLD_W * Defs.TILE_PX)
-	var mid := (b[0] + b[1]) * 0.5
-	var x := mid + (fposmod(p - mid + wpx * 0.5, wpx) - wpx * 0.5)
+	var mid: float = (b[0] + b[1]) * 0.5
+	var x: float = mid + (fposmod(p - mid + wpx * 0.5, wpx) - wpx * 0.5)
 	return x >= b[0] and x <= b[1]
 
 # --- Pure: army vision --------------------------------------------------------------------------------------------

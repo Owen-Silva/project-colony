@@ -318,7 +318,8 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 	if absf(_vy) < 0.5 and wy == 0.0:
 		_vy = 0.0
 	var z: float = main.zoom
-	var p0 := Vector2(_cx, _cy)      # lane world-fog: where this frame's move started (the soft clamp below)
+	var p0x := _cx                   # lane world-fog: where this frame's move started (the soft clamp below)
+	var p0y := _cy
 	_cx += _vx * delta / z
 	_cy += _vy * delta / z
 	# Zoom tween: the world point under the anchor stays under it.
@@ -341,13 +342,13 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_cy = _grab_y - (mp.y - c.y) / z
 	var wf = main.get("world_fog")   # lane world-fog: the free camera stays over my explored land + half a screen
 	if wf != null:
-		var cc: Vector2 = wf.clamp_center(Vector2(_cx, _cy), p0, vs, z)
-		if cc.x != _cx:
+		var cc: PackedFloat64Array = wf.clamp_center(_cx, _cy, p0x, p0y, vs, z)
+		if cc[0] != _cx:
 			_vx = 0.0                # stopped at the edge: no velocity piles up behind it
-		if cc.y != _cy:
+		if cc[1] != _cy:
 			_vy = 0.0
-		_cx = cc.x
-		_cy = cc.y
+		_cx = cc[0]
+		_cy = cc[1]
 	_cy = clampf(_cy, 0.0, float(Defs.WORLD_H * TPX))
 	if _area_on:
 		var t := _tile_at(mp, c, z)

@@ -196,7 +196,7 @@ func step(sim) -> void:
 	for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
 		_sync_agent(ag[i])
 	var army = sim.get("army")
-	if army != null and (army.n > 0 or not src_c.is_empty()):
+	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
 	if sim.tick % SWEEP_TICKS == 0:
 		_sweep(sim, false)
@@ -209,7 +209,7 @@ func reveal_now(sim) -> void:
 	for a in sim.colony.agents:
 		_sync_agent(a)
 	var army = sim.get("army")
-	if army != null and (army.n > 0 or not src_c.is_empty()):
+	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), 0, 1)
 	_sweep(sim, true)
 	_settle(sim.world)
