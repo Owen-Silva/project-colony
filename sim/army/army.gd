@@ -1365,19 +1365,27 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		if _narrow(ntx, nty, f) and state[u] != AD.St.ROUT and (state[u] == AD.St.FIGHT or stuck[u] < AD.GAP_SQUEEZE):
 			return false     # a 1-tile gap holds one man: the rest queue (routers push through; a marcher stuck
 			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
-	if not los.walkable(ntx, nty, f):
+	# walkable, no squeezing diagonally between two blocked tiles (wall corners, a plugged gap), then the new
+	# tile's elev and conceal: one los call (Los.enter_info), -1 = refused
+	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f)
+	if ei < 0:
 		return false
-	var otx := x[u] >> 8
-	var oty := y[u] >> 8
-	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
-		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
-	_occ_dec(tk[u])
-	_occ_inc(nk, f)
+	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
+	var ok0 := tk[u]
+	var oo: int = occ.get(ok0, 0)
+	if oo != 0:
+		oo -= 1
+		if (oo & 0xffff) == 0:
+			occ.erase(ok0)
+		else:
+			occ[ok0] = oo
+	oo = occ.get(nk, 0)
+	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
 	x[u] = nx
 	y[u] = ny
 	tk[u] = nk
-	elev[u] = los.elev(ntx, nty)
-	conc[u] = los.conceal(ntx, nty)
+	elev[u] = ei >> 1
+	conc[u] = ei & 1
 	spatial.move(u, nx, ny)
 	return true
 

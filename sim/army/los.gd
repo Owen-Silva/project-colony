@@ -97,6 +97,46 @@ func elev(tx: int, ty: int) -> int:
 func conceal(tx: int, ty: int) -> int:
 	return 1 if AD.CONCEAL_TERRAIN[tile(tx, ty)] else 0
 
+## Army._enter's terrain checks for a step from tile (otx, oty) into (ntx, nty) in ONE call (pure perf: the same
+## answers as walkable(ntx, nty, fac), then for a diagonal step walkable(ntx, oty, fac) and walkable(otx, nty, fac),
+## then elev(ntx, nty) and conceal(ntx, nty)): -1 = it may not step there, else elev * 2 + conceal.
+## The target tile is read once: its terrain id serves the passable check, the concealment and (inside a chunk)
+## the high-ground check.
+func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int) -> int:
+	var wx := posmod(ntx, Defs.WORLD_W)
+	var t := T.ICE
+	var c := PackedByteArray()
+	var lx := wx & 31
+	var ly := nty & 31
+	if nty >= 0 and nty < Defs.WORLD_H:
+		var cx := wx >> 5
+		var cy := nty >> 5
+		var s := (cx * 7 + cy * 13) & (SLOTS - 1)
+		if _ck[s] != cy * Defs.WORLD_WIDTH_CHUNKS + cx or _cg[s] != _gen:
+			_ca[s] = world.get_chunk(cx, cy)
+			_ck[s] = cy * Defs.WORLD_WIDTH_CHUNKS + cx
+			_cg[s] = _gen
+		c = _ca[s]
+		t = c[(ly << 5) | lx]
+	if not Defs.PASSABLE[t]:
+		return -1
+	if world.blocked.has(nty * Defs.WORLD_W + wx):     # Defs.tkey(ntx, nty)
+		return -1
+	if walls != null and walls.blocks_move(ntx, nty, fac):
+		return -1
+	if ntx != otx and nty != oty and (not walkable(ntx, oty, fac) or not walkable(otx, nty, fac)):
+		return -1     # no squeezing diagonally between two blocked tiles
+	var e := 0
+	if nty >= 0 and nty < Defs.WORLD_H and lx > 0 and lx < 31 and ly > 0 and ly < 31:
+		var i := (ly << 5) | lx      # elev's one-chunk case on the bytes read above (c[i] == t)
+		if t == T.ROCK or c[i + 1] == T.MOUNTAIN or c[i - 1] == T.MOUNTAIN or c[i + 32] == T.MOUNTAIN or c[i - 32] == T.MOUNTAIN:
+			e = 1
+		if walls != null:
+			e = maxi(e, walls.elev_at(ntx, nty))
+	else:
+		e = elev(ntx, nty)
+	return e * 2 + (1 if AD.CONCEAL_TERRAIN[t] else 0)
+
 ## Cover in bp for a target at SUB (vx, vy) shot from SUB (sx, sy): the best of its own tile (standing among
 ## trees) and the tile adjacent to it on the line toward the shooter (terrain, building footprint, wall).
 ## No cover when the shooter is within COVER_MIN_DIST (point blank). A `raised` shooter (higher than the target)
