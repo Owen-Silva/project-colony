@@ -982,11 +982,9 @@ func _draw_piece(c: int) -> void:
 	var size: Vector2
 	if kd == Walls.GATE or kd == Walls.STONE_GATE:
 		var axis := 1 if (mask & 10) == 0 and (mask & 5) != 0 else 0
-		src = ART.gate_rect(axis, _popen[c] == 1)
+		src = ART.gate_rect(axis, _popen[c] == 1, stage)
 		org = ART.WALL_ORIGIN
 		size = Vector2(ART.WALL_SIZE)
-		if stage == 1:
-			tint = tint.darkened(0.25)
 	elif kd == Walls.TOWER:
 		src = ART.tower_rect(mask, stage)
 		org = ART.TOWER_ORIGIN

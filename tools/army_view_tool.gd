@@ -31,6 +31,7 @@ const Raids = preload("res://sim/army/raids.gd")
 const Commands = preload("res://sim/commands.gd")
 const Player = preload("res://sim/player.gd")
 const Rel = preload("res://sim/army/relations.gd")
+const Explore = preload("res://sim/explore.gd")
 
 const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
 const PAN_TPS := 1.5
@@ -125,6 +126,10 @@ func _build() -> void:
 	var al = main.get_node_or_null("Alerts")
 	if al != null and "goal_ui" in al and al.goal_ui != null:
 		al.goal_ui.refresh()
+	# Shot-only: the waypoint pins are laid out around the hero, not the free camera (pre-existing mapfog bug,
+	# reported, not this lane's file), so in a framed army shot "Home" lands on whatever wall is at that spot.
+	if "wp_markers" in main and main.wp_markers != null:
+		main.wp_markers.visible = false
 	main.set_hand("")
 	main.mouse_override = Vector2(-4000, -4000)
 	var av = _av()
@@ -338,7 +343,11 @@ func _sc_turrets() -> void:
 	_order(t, AD.Op.ENGAGE, b.x + 7, y - 1, AD.Stance.AGGRESSIVE)
 	_order(ba, AD.Op.ENGAGE, b.x + 8, y - 3, AD.Stance.AGGRESSIVE)
 	_sqs = PackedInt32Array()   # the camera holds on the wall and its turrets
-	print("AVT turret scene: turrets %d" % _turrets())
+	var ex = s.players[int(main.me)].explore
+	var was: bool = ex == null or ex.is_live(b.x + 8, b.y + 1)
+	_sight(b.x + 8, b.y + 4)
+	print("AVT turret scene: turrets %d box %s home %s hero %s live before %s after %s" % [_turrets(), b, _home,
+		s.hero_tile(), was, ex == null or ex.is_live(b.x + 8, b.y + 1)])
 
 func _sc_beasts() -> void:
 	var b := _find(22, 10, 12, 44)
@@ -512,12 +521,31 @@ func _shots_step(d: float) -> bool:
 		_next()
 	return false
 
+## Shot-only: a vision source on a scene the hero and colonists do not see (only they and buildings light the
+## mapfog; soldiers, walls and turrets do not), so the view shows its enemies. Dropped when the next scene starts.
+var _vsrc := Vector3i(-1, -1, 0)
+
+func _sight(tx: int, ty: int) -> void:
+	var ex = s.players[int(main.me)].explore
+	if ex == null:
+		return
+	var c := Vector3i(posmod(tx, Defs.WORLD_W) / Explore.CELL, clampi(ty, 0, Defs.WORLD_H - 1) / Explore.CELL,
+		Explore.COLONIST_VISION)
+	ex._move(_vsrc, c)
+	_vsrc = c
+	ex._settle(s.world)
+
 func _next() -> void:
 	_j += 1
 	_t = 0.0
 	if _j < _jobs.size():
 		var job: Dictionary = _jobs[_j]
 		if job.setup != null:
+			if _vsrc.x >= 0:
+				var ex = s.players[int(main.me)].explore
+				ex._move(_vsrc, Vector3i(-1, -1, 0))
+				ex._settle(s.world)
+				_vsrc = Vector3i(-1, -1, 0)
 			job.setup.call()
 		main._set_zoom(float(job.zoom))
 

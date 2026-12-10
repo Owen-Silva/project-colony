@@ -13,7 +13,8 @@ extends RefCounted
 ##   units:  one block of 2 rows per UNITS entry (row 0 faces right, row 1 = the same frames flipped, faces left),
 ##           10 cells of CELL x CELL at PITCH: idle 0-1, walk 2-5, attack 6-8, down 9. Ground point UNIT_ORIGIN.
 ##   walls:  below the units: stone_wall and palisade rows (16 masks each, stage 0 then 1), one gate row (E-W closed,
-##           E-W open, N-S closed, N-S open), then two tower rows (16 masks, stage 0 then 1).
+##           E-W open, N-S closed, N-S open, then the same four damaged), then two tower rows (16 masks, stage 0
+##           then 1).
 ## Lookups are arithmetic on ints and return Rect2 values: nothing allocates per call. Resolve a unit once with
 ## sprite_index(id, cls) and keep the int.
 
@@ -117,9 +118,10 @@ static func wall_kind(id: String) -> int:
 static func wall_rect(kind: int, mask: int, stage: int) -> Rect2:
 	return Rect2((mask & 15) * WPX, UNITS_H + (kind * 2 + (stage & 1)) * WPY, WALL_SIZE.x, WALL_SIZE.y)
 
-## axis 0 = gate in an E-W wall, 1 = in an N-S wall. Origin WALL_ORIGIN.
-static func gate_rect(axis: int, open: bool) -> Rect2:
-	return Rect2(((axis & 1) * 2 + (1 if open else 0)) * WPX, GATE_Y, WALL_SIZE.x, WALL_SIZE.y)
+## axis 0 = gate in an E-W wall, 1 = in an N-S wall; stage 0 intact, 1 damaged (cells 4-7, baked by _damage_gate).
+## Origin WALL_ORIGIN.
+static func gate_rect(axis: int, open: bool, stage: int = 0) -> Rect2:
+	return Rect2(((stage & 1) * 4 + (axis & 1) * 2 + (1 if open else 0)) * WPX, GATE_Y, WALL_SIZE.x, WALL_SIZE.y)
 
 ## Origin TOWER_ORIGIN.
 static func tower_rect(mask: int, stage: int) -> Rect2:
@@ -234,8 +236,11 @@ static func _build() -> void:
 					var r := wall_rect(k, mask, st)
 					_blit_split(im, walls.wall(WALL_KINDS[k], mask, st), int(r.position.x), int(r.position.y), false)
 		for g in 4:
+			var gi: Image = walls.gate(g >> 1, (g & 1) == 1)
 			var r := gate_rect(g >> 1, (g & 1) == 1)
-			_blit_split(im, walls.gate(g >> 1, (g & 1) == 1), int(r.position.x), int(r.position.y), false)
+			_blit_split(im, gi, int(r.position.x), int(r.position.y), false)
+			r = gate_rect(g >> 1, (g & 1) == 1, 1)
+			_blit_split(im, _damage_gate(gi, (g & 1) == 1), int(r.position.x), int(r.position.y), false)
 		for st in 2:
 			for mask in 16:
 				var r := tower_rect(mask, st)
@@ -281,3 +286,97 @@ static func _blit_split(dst: Image, src: Image, x: int, y: int, mirror: bool) ->
 		fil.flip_x()
 		dst.blit_rect(det, full, Vector2i(x, y + PITCH))
 		dst.blit_rect(fil, full, Vector2i(x + HW, y + PITCH))
+
+## The wall recipe draws gates intact only, so the bake breaks a copy for stage 1 (hp under half, as walls and
+## towers): a closed gate's door / gatehouse face gets a smashed, jagged top and a split down its middle; every
+## gate loses a bite from its right-hand post and drops splinters at its foot. Cut edges get the 1 px INK outline
+## like the recipes' own notches. Same cell and origin; nothing cut at or below the ground line (paving, road).
+static func _damage_gate(src: Image, open: bool) -> Image:
+	var im := src.duplicate() as Image
+	if im.get_format() != Image.FORMAT_RGBA8:
+		im.convert(Image.FORMAT_RGBA8)
+	var w := im.get_width()
+	var h := im.get_height()
+	var used := im.get_used_rect()
+	if used.size.x < 10:
+		return im
+	var ink := Color8(_INK8[0], _INK8[1], _INK8[2])
+	var none := Color(0, 0, 0, 0)
+	var ground := WALL_ORIGIN.y - 3
+	var x0 := used.position.x
+	var uw := used.size.x
+	var cut := PackedByteArray()
+	cut.resize(w * h)
+	var top := PackedInt32Array()
+	top.resize(w)
+	for x in w:
+		top[x] = -1
+		for y in h:
+			if im.get_pixel(x, y).a > 0.5:
+				top[x] = y
+				break
+	var chip := Color(0, 0, 0, 0)
+	var spans: Array = [[x0 + uw - 7, x0 + uw - 3, [5, 5, 5, 5]]]   # [from, to, depth per column]
+	if not open:
+		var jag := [3, 6, 9, 5, 2, 7, 10, 6, 4, 8, 5, 3]
+		var a := x0 + uw * 3 / 10
+		var b := x0 + uw * 7 / 10
+		var d := []
+		for x in range(a, b):
+			d.append(jag[(x - a) % jag.size()])
+		spans.append([a, b, d])
+	for sp in spans:
+		var dd: Array = sp[2]
+		for x in range(int(sp[0]), int(sp[1])):
+			if x < 0 or x >= w or top[x] < 0:
+				continue
+			for y in range(top[x], mini(top[x] + int(dd[x - int(sp[0])]), ground)):
+				var c := im.get_pixel(x, y)
+				if chip.a == 0.0 and c.a > 0.5 and not (c.r > 0.99 and c.g < 0.01):
+					chip = c
+				im.set_pixel(x, y, none)
+				cut[y * w + x] = 1
+	# Ink every surviving pixel that now borders a cut one.
+	for y in h:
+		for x in w:
+			if cut[y * w + x] == 1 or im.get_pixel(x, y).a <= 0.5:
+				continue
+			if (x > 0 and cut[y * w + x - 1] == 1) or (x < w - 1 and cut[y * w + x + 1] == 1) \
+					or (y > 0 and cut[(y - 1) * w + x] == 1) or (y < h - 1 and cut[(y + 1) * w + x] == 1):
+				im.set_pixel(x, y, ink)
+	# The split: a zig-zag ink line down the middle of a closed door, from the broken top toward the ground.
+	if not open:
+		var cx := x0 + uw / 2
+		var y := 0
+		while y < h and (cut[y * w + cx] == 1 or im.get_pixel(cx, y).a <= 0.5):
+			y += 1
+		var zig := [0, 0, 1, 1, 0, 0, -1, -1, 0, 0, 1, 1]
+		for i in zig.size():
+			var yy := y + i
+			var xx := cx + int(zig[i])
+			if yy >= ground or yy >= h:
+				break
+			if im.get_pixel(xx, yy).a > 0.5:
+				im.set_pixel(xx, yy, ink)
+	# Splinters / broken stone at the foot, in front of the gate: three ink-ringed chips of what broke off.
+	if chip.a == 0.0:
+		chip = Color8(0x6f, 0x6c, 0x78)
+	var foot := WALL_ORIGIN.y + 5
+	var chx := [4, uw / 2 + 2, uw - 9]
+	var chy := [1, 4, 0]
+	for k in 3:
+		var cx2: int = x0 + int(chx[k])
+		var cy2: int = foot + int(chy[k])
+		var cells := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1)]
+		if k == 1:
+			cells = [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]
+		for o in cells:
+			for n in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1)]:
+				var q: Vector2i = Vector2i(cx2, cy2) + o + n
+				if q.x >= 0 and q.x < w and q.y >= 0 and q.y < h and not cells.has(o + n):
+					im.set_pixelv(q, ink)
+		for o in cells:
+			var q: Vector2i = Vector2i(cx2, cy2) + o
+			if q.x >= 0 and q.x < w and q.y >= 0 and q.y < h:
+				im.set_pixelv(q, chip)
+	return im

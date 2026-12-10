@@ -58,8 +58,8 @@ func test_army_atlas_walls(t) -> void:
 		for st in 2:
 			for mask in 16:
 				rects.append(AA.wall_rect(kind, mask, st))
-	for g in 4:
-		rects.append(AA.gate_rect(g >> 1, (g & 1) == 1))
+	for g in 8:
+		rects.append(AA.gate_rect((g >> 1) & 1, (g & 1) == 1, g >> 2))
 	for st in 2:
 		for mask in 16:
 			rects.append(AA.tower_rect(mask, st))
