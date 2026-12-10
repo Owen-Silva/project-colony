@@ -21,9 +21,10 @@ const Climate = preload("res://sim/biomes/climate.gd")
 const T = Defs.Terrain
 const B = Biomes.B
 
-## Gen 2 golden digests (tools/biomes_gen2.gd prints the same on Linux and Windows). A change here = gen 3.
-const GOLD_GEN2_TERRAIN := "c00860f5fac4378e8c663ce8144c6e49"
-const GOLD_GEN2_BIOMES := "2d02be0e48a649144873543559469650"
+## Gen 2 golden digests (tools/biomes_gen2.gd prints the same on Linux and Windows). A change here = gen 3 (re-pinned
+## once for OCEANS before v0.2.0 shipped: no gen 2 world was ever saved or sent).
+const GOLD_GEN2_TERRAIN := "3d62b4cda9162f6aeee3c36a2abfd8c8"
+const GOLD_GEN2_BIOMES := "16a7081df8d7cd96fece77de94e9550f"
 const DIGEST_SEEDS := [1, 77, 424242]
 ## Seven-biome sets (test_biomes_core.gd's): set 1 has both hotspot kinds and every shore / high override.
 const SETS7 := [

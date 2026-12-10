@@ -236,7 +236,9 @@ func test_oceans_landing_coast(t) -> void:
 		t.check(lab >= 0 and lab == g.home_land, "seed %d landing on a landmass (%d, home_land %d)" % [sd, lab, g.home_land])
 		t.check(g.land_size(lab) >= BIG_NODES or lab == g.land_biggest(), "seed %d landing on a big landmass" % sd)
 		t.check(cd >= 0 and cd <= Sim.OCEAN_COAST_MAX, "seed %d landing %d tiles from the sea (<= %d)" % [sd, cd, Sim.OCEAN_COAST_MAX])
-		t.check(not g.is_ocean(h.x, h.y) and s.world.passable(h.x, h.y), "seed %d landing tile is dry land" % sd)
+		var tt: int = g.terrain_at(h.x, h.y)   # generated terrain (the hall now stands on the home tile)
+		t.check(not g.is_ocean(h.x, h.y) and tt != Defs.Terrain.WATER and tt != Defs.Terrain.MOUNTAIN \
+				and tt != Defs.Terrain.ICE, "seed %d landing tile is dry land (terrain %d)" % [sd, tt])
 	Sim.gen_new_worlds = was
 	print("OCEANS landing %d seeds: farthest from the sea %d tiles" % [LANDING_SEEDS, worst])
 
