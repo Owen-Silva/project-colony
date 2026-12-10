@@ -60,7 +60,7 @@ for st in $STAGES; do
 			;;
 		cshots)
 			bash tools/cloud_courier_shots.sh >"$L" 2>&1
-			grep -E 'COURIER|SCRIPT ERROR|ERROR' "$L" | head -60 | sed 's/^/[cshots] /' | tee -a "$SUM"
+			grep -E 'COURIER|SCRIPT ERROR|ERROR' "$L" | head -120 | sed 's/^/[cshots] /' | tee -a "$SUM"
 			note "[cshots] pngs: $(ls shots/*.png 2>/dev/null | wc -l)"
 			;;
 		gate)

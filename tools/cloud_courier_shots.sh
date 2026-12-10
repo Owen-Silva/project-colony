@@ -11,7 +11,7 @@ RUN=()
 if command -v xvfb-run >/dev/null 2>&1; then
 	RUN=(xvfb-run -a -s "-screen 0 2560x1600x24")   # big enough for the 2560x1440 shot
 fi
-timeout 300 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/courier_shots.gd -- \
+timeout 600 "${RUN[@]}" $G --path . --rendering-driver opengl3 --resolution 1280x720 -s tools/courier_shots.gd -- \
 	--no-title --mp-players=3 --seed=${SEED:-11} --out=shots 2>&1 \
 	| grep -E "COURIER (SHOT|HOVER|FAIL|PERF|FIRST|LABEL)|SCRIPT ERROR|ERROR|at: " | head -160
 ls -la shots
