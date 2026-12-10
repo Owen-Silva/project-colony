@@ -124,7 +124,7 @@ static func _fire_fx(im: Image, s: Dictionary) -> void:
 static func _wreck_fx(im: Image, s: Dictionary) -> void:
 	var b: Vector2 = s.smoke
 	var dark := [P.INK_SOFT, P.MOUNTAIN[1], P.MOUNTAIN[2], P.MOUNTAIN[3]]
-	_front(im, _puffs([Vector3(b.x + 6, b.y + 3, 2.6), Vector3(b.x + 9, b.y + 1, 3.0)], P.WOOL, 0))
+	_front(im, _puffs([Vector3(b.x + 6, b.y + 3, 1.8), Vector3(b.x + 8, b.y + 1, 2.2)], [P.MOUNTAIN[1], P.MOUNTAIN[2], P.MOUNTAIN[3], P.MOUNTAIN[4]], 0))
 	_front(im, _puffs([Vector3(b.x, b.y + 1, 3.6), Vector3(b.x - 2, b.y - 3, 4.6), Vector3(b.x + 1, b.y - 8, 5.0),
 		Vector3(b.x - 2, b.y - 13, 5.6), Vector3(b.x - 6, b.y - 18, 5.4), Vector3(b.x - 10, b.y - 22, 4.4),
 		Vector3(b.x - 14, b.y - 25, 3.2)], dark, 0))
@@ -299,9 +299,9 @@ static func _tread(L: Image, x0: int, x1: int, y0: int, y1: int, rot: int, nw: i
 	_tint_row(L, x0 + floori(rr) - 1, x1 - floori(rr) + 1, y0, TYRE[2])
 	for x in range(x0 + floori(rr) - 1, x1 - floori(rr) + 2):
 		if posmod(x - rot, 4) < 2:
-			Px.tint(L, x, y0 + 1, P.MOUNTAIN[3])
+			Px.tint(L, x, y0 + 1, P.MOUNTAIN[4])
 		if posmod(x + rot, 4) < 2:
-			Px.tint(L, x, y1 - 1, P.MOUNTAIN[3])
+			Px.tint(L, x, y1 - 1, P.MOUNTAIN[4])
 
 static func _exhaust(L: Image, x: int, y: int) -> void:
 	Px.rect(L, x, y, 2, 4, P.METAL[1])
@@ -436,8 +436,8 @@ static func _cannon(im: Image, s: Dictionary) -> void:
 		_spokes(L, 54, 46.5, 9.0, s.rot, P.WOOD)
 	_on(im, L)
 	if not wr:
-		_crew(im, 32, GROUND, hd, KEY, LEGS_E1, 2, s)
-		_crew(im, 14, GROUND, hd, KEY, LEGS_E1, 1, s, "rammer")
+		_crew(im, 33, GROUND, hd, KEY, LEGS_E1, 2, s)
+		_crew(im, 12, GROUND, hd, KEY, LEGS_E1, 1, s, "rammer")
 	s.m = Vector2(bx + 39, by - 0.5)
 	s.smoke = Vector2(54, 40)
 
