@@ -51,22 +51,30 @@ var design_option: OptionButton
 var done_button: Button
 var _design_row: Control
 var _design_ids: Array = []
+var _margin: MarginContainer
+## fix-map-opts: every size below is in ART px (x GameTheme.ui_scale on screen, re-applied on resize by the Scaler), and
+## every font is a PixelFont multiple (GameTheme.set_font), so the panel scales like the rest of the UI (it was a fixed
+## ~500 px panel with tiny text at 2560, and the 17/15/13 px fonts were off-grid, so the pixel font drew smeared at 1366).
+## PANEL_W keeps it clear of the clock card and the minimap on the 640 art px wide canvas (it covered the clock at 1280).
+const PANEL_W := 344
+const MARGIN := 4                 # inside GamePanel's own 11/10 art px
+const ROW_H := 16                 # one carved button: 9 px font + 3/4 px margins
 
 func _ready() -> void:
 	theme_type_variation = &"GamePanel"
 	if theme == null:
 		GameTheme.apply(self)
-	custom_minimum_size = Vector2(500, 0)
+	GameTheme.set_min(self, Vector2(PANEL_W, 0))
 	var m := MarginContainer.new()
-	for side in ["left", "right", "top", "bottom"]:
-		m.add_theme_constant_override("margin_" + side, 18)
+	_margin = m
+	_set_margins()
 	add_child(m)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 10)   # v0.1.5: 10 (was 14) so the Show on Discord row still fits 1280x720
+	GameTheme.set_sep(v, 2)       # 2 art px: the panel fits between a 3-row resource bar and the menu bar at 768
 	m.add_child(v)
 	var title := Label.new()
 	title.text = "Options"
-	title.add_theme_font_size_override("font_size", 30)
+	GameTheme.set_font(title, 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(title)
 
@@ -79,11 +87,12 @@ func _ready() -> void:
 
 	vsync_check = CheckButton.new()
 	vsync_check.name = "VSync"
+	vsync_check.tooltip_text = "Sync frames to the monitor's refresh rate (no tearing; caps the FPS at the refresh rate)"
 	vsync_check.toggled.connect(_on_vsync)
 	v.add_child(_row("VSync", vsync_check))
 
 	var mh := HBoxContainer.new()
-	mh.add_theme_constant_override("separation", 12)
+	GameTheme.set_sep(mh, 6)
 	music_slider = HSlider.new()
 	music_slider.name = "MusicVolume"
 	music_slider.min_value = 0
@@ -96,8 +105,8 @@ func _ready() -> void:
 	music_slider.drag_ended.connect(_on_music_drag_end)
 	mh.add_child(music_slider)
 	music_value = Label.new()
-	music_value.add_theme_font_size_override("font_size", 17)
-	music_value.custom_minimum_size = Vector2(44, 0)
+	GameTheme.set_font(music_value, 1)
+	GameTheme.set_min(music_value, Vector2(22, 0))
 	music_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mh.add_child(music_value)
 	v.add_child(_row("Music", mh))
@@ -105,9 +114,9 @@ func _ready() -> void:
 	music_credits.name = "MusicCredits"
 	music_credits.text = MUSIC_CREDITS
 	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	# The panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
-	music_credits.custom_minimum_size = Vector2(464, 0)
-	music_credits.add_theme_font_size_override("font_size", 13)
+	# Under the panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
+	GameTheme.set_min(music_credits, Vector2(_inner_w(), 0))
+	GameTheme.set_font(music_credits, 1)
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	v.add_child(music_credits)
 
@@ -119,14 +128,17 @@ func _ready() -> void:
 	sound_button.pressed.connect(show_sound_page.bind(true))
 	v.add_child(_row("Sounds", sound_button))
 
-	var ah := HBoxContainer.new()
+	var ah := GridContainer.new()        # fix-map-opts: 2 x 2 (one row of 4 made the panel ~650 px wide at 720p)
 	ah.name = "Alerts"
-	ah.add_theme_constant_override("separation", 6)
+	ah.columns = 2
+	GameTheme.set_sep(ah, 3)
 	for k: String in ALERT_LABELS:
 		var cb := CheckBox.new()
 		cb.name = "Alert_" + k
 		cb.text = ALERT_LABELS[k]
-		cb.add_theme_font_size_override("font_size", 15)
+		GameTheme.set_font(cb, 1)
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.tooltip_text = "Chime and show a note for %s" % ALERT_LABELS[k].to_lower()
 		cb.toggled.connect(_on_alert.bind(k))
 		alert_checks[k] = cb
 		ah.add_child(cb)
@@ -135,6 +147,7 @@ func _ready() -> void:
 	death_wp_check = CheckButton.new()
 	death_wp_check.name = "DeathWaypoint"
 	death_wp_check.text = "Last knocked out"
+	death_wp_check.tooltip_text = "Put a waypoint where your hero was last knocked out"
 	death_wp_check.toggled.connect(_on_death_wp)
 	v.add_child(_row("Death waypoint", death_wp_check))
 
@@ -149,26 +162,85 @@ func _ready() -> void:
 	done_button.name = "Done"
 	done_button.text = "Done"
 	done_button.theme_type_variation = &"GameButton"
-	done_button.custom_minimum_size = Vector2(0, 46)
+	GameTheme.set_min(done_button, Vector2(0, ROW_H + 2))
+	GameTheme.set_font(done_button, 1)
 	done_button.pressed.connect(func(): closed.emit())
 	v.add_child(done_button)
 	_main_page = v
 	_build_sound_page(m)
+	_wire_keys(fps_option)
+	_wire_keys(design_option)
 	_refresh()
 
 func _row(label: String, ctl: Control) -> Control:
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 16)
+	GameTheme.set_sep(h, 8)
 	var l := Label.new()
 	l.text = label
-	l.add_theme_font_size_override("font_size", 18)
-	l.custom_minimum_size = Vector2(164, 0)    # v0.1.5: 164 (was 150) fits "Show on Discord", so every control lines up
+	GameTheme.set_font(l, 1)
+	GameTheme.set_min(l, Vector2(82, 0))    # fits "Show on Discord", so every control lines up
 	h.add_child(l)
 	ctl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ctl.custom_minimum_size = Vector2(0, 40)
-	ctl.add_theme_font_size_override("font_size", 17)
+	if not ctl is Container:
+		GameTheme.set_min(ctl, Vector2(0, ROW_H))
+		GameTheme.set_font(ctl, 1)
 	h.add_child(ctl)
 	return h
+
+## The content width inside GamePanel (11 art px a side) and the margin.
+static func _inner_w() -> int:
+	return PANEL_W - 2 * 11 - 2 * MARGIN - 4
+
+func _set_margins() -> void:
+	if _margin == null:
+		return
+	for side in ["left", "right"]:
+		_margin.add_theme_constant_override("margin_" + side, MARGIN * GameTheme.ui_scale)
+	for side in ["top", "bottom"]:
+		_margin.add_theme_constant_override("margin_" + side, GameTheme.ui_scale)
+
+## fix-map-opts: keys on the FPS cap / Title screen pickers. Left / Right step the choice while the button has focus
+## (Up / Down still move between rows); the list opens on the current choice, so Down + Enter picks the next one. If
+## the open list has no key focus (an embedded popup that never took it), _input drives it: Up / Down / Enter / Esc.
+func _wire_keys(o: OptionButton) -> void:
+	if o == null:
+		return
+	o.gui_input.connect(_on_option_key.bind(o))
+	var pop := o.get_popup()
+	pop.about_to_popup.connect(func(): pop.set_focused_item(o.selected))
+
+func _on_option_key(ev: InputEvent, o: OptionButton) -> void:
+	if o.disabled or o.item_count == 0 or not (ev.is_action_pressed(&"ui_left", true) or ev.is_action_pressed(&"ui_right", true)):
+		return
+	var step := -1 if ev.is_action_pressed(&"ui_left", true) else 1
+	var i := clampi(o.selected + step, 0, o.item_count - 1)
+	o.accept_event()
+	if i != o.selected:
+		o.select(i)
+		o.item_selected.emit(i)
+
+func _input(ev: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	for o: OptionButton in [fps_option, design_option]:
+		if o == null or not o.get_popup().visible:
+			continue
+		var pop := o.get_popup()
+		var f := pop.get_focused_item()
+		if ev.is_action_pressed(&"ui_down", true) or ev.is_action_pressed(&"ui_up", true):
+			var d := 1 if ev.is_action_pressed(&"ui_down", true) else -1
+			pop.set_focused_item(clampi((f if f >= 0 else o.selected) + d, 0, o.item_count - 1))
+		elif ev.is_action_pressed(&"ui_accept"):
+			pop.hide()
+			if f >= 0 and f != o.selected:
+				o.select(f)
+				o.item_selected.emit(f)
+		elif ev.is_action_pressed(&"ui_cancel"):
+			pop.hide()
+		else:
+			return
+		get_viewport().set_input_as_handled()
+		return
 
 func _caps() -> Array:
 	return settings.FPS_CAPS if settings != null else [0, 60, 120, 144]
@@ -325,19 +397,19 @@ static func _sound_credits_line(named: Array, groups: Array, keep: int) -> Strin
 func _build_sound_page(m: Control) -> void:
 	sound_page = VBoxContainer.new()
 	sound_page.name = "SoundPage"
-	sound_page.add_theme_constant_override("separation", 10)
+	GameTheme.set_sep(sound_page, 3)
 	sound_page.visible = false
 	m.add_child(sound_page)
 	var title := Label.new()
 	title.text = "Sound"
-	title.add_theme_font_size_override("font_size", 30)
+	GameTheme.set_font(title, 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sound_page.add_child(title)
 	var keys: Array = ["master", "music"]
 	keys.append_array(Settings.GROUPS)
 	for k: String in keys:
 		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 12)
+		GameTheme.set_sep(h, 6)
 		var sl := HSlider.new()
 		sl.name = "Level_" + k
 		sl.min_value = 0
@@ -350,14 +422,14 @@ func _build_sound_page(m: Control) -> void:
 		sl.drag_ended.connect(_on_level_drag_end)
 		h.add_child(sl)
 		var lv := Label.new()
-		lv.add_theme_font_size_override("font_size", 17)
-		lv.custom_minimum_size = Vector2(44, 0)
+		GameTheme.set_font(lv, 1)
+		GameTheme.set_min(lv, Vector2(22, 0))
 		lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		h.add_child(lv)
 		var cb := CheckButton.new()
 		cb.name = "On_" + k
 		cb.tooltip_text = "Sound on / off"
-		cb.add_theme_font_size_override("font_size", 15)
+		GameTheme.set_font(cb, 1)
 		cb.toggled.connect(_on_mute.bind(k))
 		h.add_child(cb)
 		level_sliders[k] = sl
@@ -371,15 +443,16 @@ func _build_sound_page(m: Control) -> void:
 	sound_credits.text = sound_credits_text()
 	sound_credits.visible = sound_credits.text != ""
 	sound_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sound_credits.custom_minimum_size = Vector2(464, 0)    # as MusicCredits: an autowrap label needs a width
-	sound_credits.add_theme_font_size_override("font_size", 13)
+	GameTheme.set_min(sound_credits, Vector2(_inner_w(), 0))    # as MusicCredits: an autowrap label needs a width
+	GameTheme.set_font(sound_credits, 1)
 	sound_credits.modulate = Color(1, 1, 1, 0.75)
 	sound_page.add_child(sound_credits)
 	sound_back = Button.new()
 	sound_back.name = "SoundBack"
 	sound_back.text = "Back"
 	sound_back.theme_type_variation = &"GameButton"
-	sound_back.custom_minimum_size = Vector2(0, 46)
+	GameTheme.set_min(sound_back, Vector2(0, ROW_H + 2))
+	GameTheme.set_font(sound_back, 1)
 	sound_back.pressed.connect(show_sound_page.bind(false))
 	sound_page.add_child(sound_back)
 
@@ -469,6 +542,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_READY and vsync_check != null and discord_check == null:
 		discord_check = CheckButton.new()
 		discord_check.name = "ShowOnDiscord"
+		discord_check.tooltip_text = "Show what you are playing on your Discord profile"
 		discord_check.toggled.connect(_on_discord)
 		var vrow := vsync_check.get_parent()
 		vrow.get_parent().add_child(_row("Show on Discord", discord_check))
@@ -476,6 +550,8 @@ func _notification(what: int) -> void:
 		_discord_sync()
 	elif what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree() and discord_check != null:
 		_discord_sync()
+	elif what == NOTIFICATION_THEME_CHANGED:
+		_set_margins()           # fix-map-opts: the Scaler re-themes on resize; the margin follows ui_scale
 
 func _discord_sync() -> void:
 	var has: bool = settings != null and settings.has_method("discord_on")

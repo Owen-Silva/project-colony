@@ -83,6 +83,7 @@ func _init() -> void:
 	GameTheme.set_min(edit, Vector2(270, 0))
 	edit.text_submitted.connect(func(_t): save())
 	edit.gui_input.connect(_on_edit_input)
+	edit.draw.connect(_draw_sel_lead)     # fix-map-opts: keeps the first letter's left stroke off the dark box edge
 	col.add_child(edit)
 
 	var row := HBoxContainer.new()
@@ -282,6 +283,7 @@ func _show(heading: String, nm: String) -> void:
 	hide_btn.text = "Show" if bool(w.get("hidden", false)) else "Hide"
 	_refresh_delete()
 	info.text = info_text(sim, tile, _me(sim))
+	_drop_tooltips()       # fix-map-opts K-4: a lingering bar tooltip would take the first Esc
 	root.visible = true
 	for b in swatches:
 		(b as Button).queue_redraw()
@@ -307,6 +309,48 @@ static func info_text(p_sim, t: Vector2i, p_me: int = -1) -> String:
 	var hy: float = float(MeView.hero_y(p_sim, pid) if mp else p_sim.hero_y) / Defs.SUB
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
+
+## fix-map-opts K-4: hide any tooltip still showing (e.g. "Command mode (2)" from a bar click). An open tooltip popup
+## takes the next key as ui_cancel and hides itself, so the dialog's "Esc cancel" needed a second Esc. Hidden, never
+## freed: the viewport still holds the popup and frees it itself on the next mouse move. Runs once per open, not per frame.
+func _drop_tooltips() -> void:
+	if not root.is_inside_tree():
+		return
+	var todo: Array[Node] = [root.get_tree().root]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		var pp := n as PopupPanel
+		if pp != null and pp.visible and pp.theme_type_variation == &"TooltipPanel":
+			pp.hide()
+			continue
+		todo.append_array(n.get_children(true))
+
+## fix-map-opts K-4 backstop: Esc closes the dialog before any other _input handler or a focused box sees it.
+func _input(ev: InputEvent) -> void:
+	if not _open:
+		return
+	var k := ev as InputEventKey
+	if k != null and k.pressed and not k.echo and k.physical_keycode == KEY_ESCAPE:
+		close()
+		get_viewport().set_input_as_handled()
+
+## fix-map-opts: the name box opens with its text selected. The brass highlight starts exactly on the first glyph's
+## ink, so a W's left stroke (dark) merged into the dark box and read as "Naypoint". Extend the highlight one art px
+## to the left whenever the selection starts at column 0 and the text is not scrolled.
+func _draw_sel_lead() -> void:
+	if not edit.has_focus() or not edit.has_selection() or edit.get_selection_from_column() != 0 \
+			or edit.get_scroll_offset() > 0.0:
+		return
+	var sb := edit.get_theme_stylebox(&"normal")     # the focus ring is drawn over it; margins come from normal
+	var font := edit.get_theme_font(&"font")
+	if sb == null or font == null:
+		return
+	var s := float(GameTheme.ui_scale)
+	var th := font.get_height(edit.get_theme_font_size(&"font_size"))
+	var area := edit.size.y - sb.get_minimum_size().y
+	var y := sb.get_offset().y + floorf((area - th) * 0.5)
+	var x := sb.get_margin(SIDE_LEFT)
+	edit.draw_rect(Rect2(x - s, y, s, th), edit.get_theme_color(&"selection_color"))
 
 func _on_edit_input(ev: InputEvent) -> void:
 	var k := ev as InputEventKey

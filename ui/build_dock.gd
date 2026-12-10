@@ -282,15 +282,17 @@ func cit_tip(id: String) -> String:
 static func can_afford(sim, cost) -> bool:
 	if sim == null or not ("colony" in sim) or sim.colony == null:
 		return true
-	var st = Contract.colony(sim).stock
-	if cost is Dictionary:
+	var col = Contract.colony(sim)
+	var st = col.stock
+	var cit = col.cit if "cit" in col else null   # lane fix-screens: citizens on = a site takes only the public share,
+	if cost is Dictionary:                            # so that is what pays (the HUD bar and E's stock show the same)
 		for key in cost:
 			var r := Defs.res_index(key)
-			if r >= 0 and r < st.size() and int(cost[key]) > int(st[r]):
+			if r >= 0 and r < st.size() and int(cost[key]) > (int(st[r]) if cit == null else int(cit.public_stock(r))):
 				return false
 	elif cost is Array:
 		for r in mini(cost.size(), st.size()):
-			if int(cost[r]) > int(st[r]):
+			if int(cost[r]) > (int(st[r]) if cit == null else int(cit.public_stock(r))):
 				return false
 	return true
 

@@ -65,7 +65,6 @@ const BOUNTY_UNITS_MAX := 500
 const BOUNTY_REWARD_MAX := 50
 const IMMIGRATION := [["open", "Open"], ["limited", "Limited"], ["closed", "Closed"]]
 const LEVY_STEP := 500
-const COMING := "Coming later: grants, the public stall, land-use painting."
 const HIRE_FIRST := 3
 
 var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
@@ -335,7 +334,6 @@ func _build_laws(pg: VBoxContainer) -> void:
 		b.pressed.connect(func(): _send({"type": "set_immigration_policy", "policy": v}, "Immigration: " + v))
 		law_buttons["immigration"][v] = b
 	EUI.note(im, "Who may settle here")
-	EUI.note(pg, COMING)
 
 func _refresh_laws(s) -> void:
 	var laws := UiApi.laws(s)
