@@ -265,6 +265,7 @@ func scene_test_server_app_title_joins(t) -> void:
 		return
 	var srv = holder[0].server
 	srv.net.log_lines = false
+	srv.net.ls.pace = false   # turns every tick (tick(0.0) has no frame time), as tests/test_server_mode.gd does
 	if m.net != null:
 		m.net.log_lines = false
 	_pump(func(): return [srv.net, m.net], func(): return m.playing or m._srv_pid == 0, 15000)
