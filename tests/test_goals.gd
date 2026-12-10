@@ -585,3 +585,23 @@ func test_goals_counts_match_per_step(t) -> void:
 		for st in cd.steps:
 			t.check(Goals.step_met(c2, st, cnt) == Goals.step_met(c, st) and Goals.step_progress(c2, st, cnt) == Goals.step_progress(c, st),
 				"%s %s: loaded colony counts = original walk" % [cd.id, st])
+
+## Lane army-ui-pvp: the goal column moves right past an open LEFT side panel (Build mode's picker) instead of covering
+## it, right-docked panels (the building panel, the minimap) leave its x alone, and the centred panel's free span lies
+## between the two.
+func test_goals_cards_clear_side_panels(t) -> void:
+	var GC = load("res://ui/goal_cards.gd")
+	var view := Vector2(1280, 720)
+	var dock := Rect2(6, 80, 260, 560)
+	var right := Rect2(900, 100, 370, 400)
+	t.check(is_equal_approx(GC._clear_x(6.0, 200.0, view, []), 6.0), "no side panel: the column stays at x=6")
+	var x: float = GC._clear_x(6.0, 200.0, view, [dock])
+	t.check(x >= dock.end.x, "left dock: the column moves right of it (x=%s, dock ends %s)" % [x, dock.end.x])
+	t.check(not Rect2(x, 80, 200, 300).intersects(dock), "left dock: the moved column does not meet it")
+	t.check(is_equal_approx(GC._clear_x(6.0, 200.0, view, [right]), 6.0), "right panel: the column's x is unchanged")
+	t.check(is_equal_approx(GC._clear_x(6.0, 200.0, view, [Rect2()]), 6.0), "an empty rect is ignored")
+	var span: Vector2 = GC._free_span(view, [dock, right])
+	t.check(span.x >= dock.end.x and span.y <= right.position.x and span.x < span.y,
+		"free span %s lies between the dock (ends %s) and the right panel (starts %s)" % [span, dock.end.x, right.position.x])
+	var whole: Vector2 = GC._free_span(view, [])
+	t.check(is_equal_approx(whole.x, 0.0) and is_equal_approx(whole.y, view.x), "no side panel: the whole width")
