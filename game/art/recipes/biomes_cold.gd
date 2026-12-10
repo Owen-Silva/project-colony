@@ -2916,20 +2916,19 @@ static func _hl_granite(seed: int) -> Image:
 			Terrain._wput(m, x + i, y + oy + 1, gr[4] if deep and i % 3 == 0 else gr[3])
 			if deep:
 				Terrain._wput(m, x + i, y + oy - 1, gr[1]))
-	Terrain._scatter(im, seed + 9, 11, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
-		if h % 3 == 0:
+	Terrain._scatter(im, seed + 9, 11, 0.3, func(m: Image, x: int, y: int, h: int) -> void:
+		if h % 2 == 0:
 			Terrain._wput(m, x, y, HIGH_GRASS[3]); Terrain._wput(m, x + 1, y, HIGH_GRASS[2])
 			Terrain._wput(m, x, y + 1, HIGH_GRASS[2]); Terrain._wput(m, x + 1, y + 1, HIGH_GRASS[1])
 		else:
-			Terrain._wput(m, x, y, LICHEN[3]); Terrain._wput(m, x + 1, y, LICHEN[2]); Terrain._wput(m, x, y + 1, LICHEN[2])
-			Terrain._wput(m, x + 1, y + 1, LICHEN[1]))
+			Terrain._wput(m, x, y, LICHEN[2]); Terrain._wput(m, x + 1, y, LICHEN[1]); Terrain._wput(m, x, y + 1, LICHEN[1]))
 	return im
 
-## Snowfield: soft white snow with blue-grey hollows and a few long, gently arched drift ridges (lit crest
+## Snowfield: white snow with faint pale-blue hollows (low contrast, drawn unmirrored, so no blotch lattice) and a few long, gently arched drift ridges (lit crest
 ## over a blue-grey lee that fades out). Low density and irregular lengths, so no dot lattice.
 static func _hl_snow(seed: int) -> Image:
 	var sn := HIGH_SNOW
-	var im := Terrain._base(seed, [sn[2], sn[3], sn[4], sn[4]], [0.1, 0.4, 0.74], 14.0)
+	var im := Terrain._base(seed, [sn[3], sn[4], sn[4], sn[4]], [0.26, 0.4, 0.74], 14.0)
 	Terrain._scatter(im, seed + 3, 16, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
 		var ln := 12 + h % 13
 		var arch := 1.0 + float((h >> 4) % 3)
@@ -2948,7 +2947,7 @@ static func _hl_snow(seed: int) -> Image:
 ## Tarn: deep cold water, wind ripples (lit crest over a dark trough) and sparse sky glints.
 static func _hl_tarn(seed: int) -> Image:
 	var w := HIGH_TARN
-	var im := Terrain._base(seed, [w[1], w[2], w[2], w[3]], [0.25, 0.6, 0.93], 16.0)
+	var im := Terrain._base(seed, [w[2], w[2], w[2], w[3]], [0.25, 0.6, 0.84], 16.0)
 	Terrain._scatter(im, seed + 2, 9, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
 		var ln := 2 + h % 8
 		for i in ln:
@@ -3958,7 +3957,7 @@ static func _highlands_panel() -> Dictionary:
 		over.append([w + "wind%d" % ((h >> 4) % 4), 260 + h % 480, 300 + (h >> 9) % 540, 1.0])
 	return {"id": "highlands", "title": "Highlands", "tag": "start planet", "grounds": g, "water": "~",
 		"shallow": HIGH_TARN[3], "foam": HIGH_TARN[5], "mountain": "^", "cliff": "highlands_cliff",
-		"cliff_top": HIGH_SNOW[4], "nomirror": ["highlands_cliff", "cliff", "farmland"],
+		"cliff_top": HIGH_SNOW[4], "nomirror": ["highlands_cliff", "cliff", "farmland", "highlands_snow"],
 		"map": Hub.rows(m), "objects": o, "over": over}
 
 ## Highlands colours (v0 = cold upland moor). Foliage: heather (olive stems + purple bloom), juniper
