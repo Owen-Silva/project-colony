@@ -478,8 +478,10 @@ static func _cheb(ax: int, ay: int, bx: int, by: int) -> int:
 	var dx := absi(posmod(ax - bx + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2)
 	return maxi(dx, absi(ay - by))
 
-## Adds a camp row (also the public spawn for world gen / tests). Returns its id.
+## Adds a camp row (also the public spawn for world gen / tests). Returns its id. A camp placed from outside the
+## schedule cannot be rebuilt on load, so it wakes a lazy raids (Decision 1: hashed and saved from here on).
 func add_camp(tx: int, ty: int, home: int, t: int) -> int:
+	awake = true
 	return _add_camp(posmod(tx, Defs.WORLD_W), ty, home, t)
 
 func _add_camp(tx: int, ty: int, home: int, t: int) -> int:

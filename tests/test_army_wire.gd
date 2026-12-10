@@ -341,7 +341,8 @@ func test_wire_peace_guard(t) -> void:
 	for i in 120:
 		m.step()
 	_peace_check(t, m, "N=2")
-	t.check(m.relations.pvp_setting == true and m.raids.camps.is_empty(), "N=2: fresh raids/relations")
+	t.check(m.relations.pvp_setting == true and not m.raids.awake and m.raids.canonical().is_empty(),
+		"N=2: fresh raids/relations (dormant camps are not state)")
 
 func test_wire_difficulty_reaches_raids_relations(t) -> void:
 	var s = Sim.new()
@@ -368,7 +369,7 @@ func test_wire_old_save_loads(t) -> void:
 	var err: String = SaveSystem.from_json(JSON.stringify(parsed), copy)
 	t.check(err == "", "old save load error %s" % err)
 	t.check(copy.state_hash() == s.state_hash(), "old save: loaded hash != source")
-	t.check(copy.raids != null and copy.raids.camps.is_empty() and copy.relations != null
+	t.check(copy.raids != null and not copy.raids.awake and copy.raids.camps == s.raids.camps and copy.relations != null
 		and copy.relations.pvp_setting == true and copy.colony.walls.n == 0 and copy.army.los.walls == null,
 		"old save: raids/relations/walls not fresh")
 	# A save with every new key stripped (as written before wave 1) loads as fresh state too.
@@ -384,7 +385,8 @@ func test_wire_old_save_loads(t) -> void:
 	var c2 = Sim.new()
 	err = SaveSystem.from_json(JSON.stringify(p2), c2)
 	t.check(err == "", "stripped save load error %s" % err)
-	t.check(c2.raids.camps.is_empty() and c2.colony.walls.n == 0 and c2.army.los.walls == null,
+	t.check(not c2.raids.awake and c2.raids.camps.size() < s.raids.camps.size() and c2.colony.walls.n == 0
+		and c2.army.los.walls == null,
 		"stripped save kept war state")
 	if at.x >= 0:
 		t.check(c2.world.passable(at.x, at.y), "stripped save left a wall tile blocked")
