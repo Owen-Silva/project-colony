@@ -23,6 +23,7 @@ const FADE_S := 0.5
 ## `sim.sleeping` for phase 2). Stepping faster on one machine would leave the others behind, so in a shared world
 ## sleep is refused with this toast and never offered.
 const MP_BLOCKED := "Sleep is single player for now: the shared world keeps everyone's time."
+const MP_WOKE := "Woke up: the world is shared now."
 
 var main
 var sleeping := false
@@ -157,6 +158,10 @@ func request() -> bool:
 	_sync()
 	return true
 
+## MP-VIEW: the world became shared (another player in it, or a net session attached).
+func _shared() -> bool:
+	return main != null and main.sim != null and (MeView.is_mp(main.sim) or main.get("net") != null)
+
 func wake_up(reason: String) -> void:
 	if not sleeping:
 		return
@@ -177,6 +182,8 @@ static func plan_steps(avg_usec: float, owed: float) -> int:
 ## ticks via the same SimClock in chunks of its own cap, stopping exactly at the planned tick (stop_at_tick), so a
 ## frame steps the same sim.step() calls plain play would, just more of them. Only a wake or a pause stops it early.
 func advance(clock, delta: float) -> float:
+	if sleeping and _shared():
+		wake_up(MP_WOKE)         # MP-VIEW: never fast-forward a shared world (this frame steps as plain play)
 	if not sleeping or main.sim.paused:
 		_owed = 0.0
 		return clock.advance(delta)
@@ -207,6 +214,8 @@ func _process(delta: float) -> void:
 		_dim.color.a = DIM_ALPHA * _fade
 		_dim.visible = _fade > 0.0
 	if sleeping:
+		if _shared():
+			wake_up(MP_WOKE)     # MP-VIEW: someone joined (or a session attached) while asleep
 		return
 	_check_t -= delta
 	if _check_t > 0.0:
