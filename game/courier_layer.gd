@@ -538,7 +538,8 @@ func _update_hover() -> void:
 		scr = main.mouse_override if main != null and main.mouse_override != null else vp.get_mouse_position()
 		mp = get_global_transform_with_canvas().affine_inverse() * scr
 	var hit: Walker = null
-	if mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr):
+	var fogged: bool = main != null and main.has_method(&"fog_hides_at") and main.fog_hides_at(scr)   # lane world-fog
+	if not fogged and (mouse_local != Vector2.INF or vp.get_visible_rect().has_point(scr)):
 		for k in _live:
 			var w: Walker = _live[k]
 			var d := mp - w.node.position
