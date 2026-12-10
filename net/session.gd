@@ -14,6 +14,9 @@ extends Node
 ## (net/world_mp.gd) when the welcome goes out. Slot = this connection, pid = the colony (never reused). Leaving or
 ## dropping takes the hero out of the world (player_offline); rejoining brings it back home (player_online).
 ## Host admin: kick (they can rejoin), ban (refused at hello), new invite code (known players still rejoin).
+## Lobby settings (host only, kept in mp.json with the world, MP_CONTRACT "Lobby settings"): "pvp" (default on). The
+## sim default is on, so the host grants {"type": "pvp", "on": false} once at start when the world's setting is off,
+## and set_pvp(on) grants {"type": "pvp", "on": on} only when the value changes. Single player never sends it.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -154,6 +157,8 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
 		if int(pl.pid) != 0 and bool(pl.present):
 			ls.host_sys(Commands.player_offline(0, int(pl.pid)))
+	if not pvp():   # the sim starts with PvP on: tell it once that this world has it off
+		grant(pvp_cmd(false))
 	_say("Hosting: friends join with code %s" % code)
 	return ""
 
@@ -440,6 +445,23 @@ func players_info() -> Array:
 func grant(cmd: Dictionary) -> void:
 	if role == "host":
 		ls.host_sys(cmd)
+
+## The world's PvP lobby setting (default true; the host's mp.json, read before hosting too).
+func pvp() -> bool:
+	return bool(wm.setting("pvp"))
+
+## Host: switch PvP for this world. Saved in mp.json; a change grants {"type": "pvp", "on": on} (runs for everyone
+## in the next bundle); the same value grants nothing. Returns "" or why it was refused (not the host).
+func set_pvp(on: bool) -> String:
+	if role != "host":
+		return "only the host can change PvP"
+	if wm.set_setting("pvp", on):
+		grant(pvp_cmd(on))
+	return ""
+
+## The WORLD command for the "pvp" lobby setting (the sim side: relations H9).
+static func pvp_cmd(on: bool) -> Dictionary:
+	return {"type": "pvp", "on": on}
 
 func _peer_of_pid(pid: int) -> int:
 	for id in _peers:

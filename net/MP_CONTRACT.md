@@ -261,6 +261,20 @@ The seven hero setters and the Hero layout stay as they are. The N=1 cost check 
 the median lane/base ratio of 3 runs is at most 1.015 at both citizens settings and no run exceeds 1.035 (an A/A run
 of one commit measured 1.033).
 
+### 11. Lobby settings (host only; lane army-pvp-lobby, relations H10)
+
+The host's lobby settings live in `mp.json` under the optional key `"settings"` (`net/world_mp.gd`
+`SETTINGS_DEFAULT`, `setting(k)`, `set_setting(k, v) -> changed`); a missing key, a missing file or a value of the
+wrong type reads as the default, unknown keys are ignored. They never go into the save or the hash themselves: each
+reaches the sim only as a WORLD command the host grants (`Session.grant` -> `ls.host_sys`, stamped `by = -1` and the
+turn's tick by the lockstep). Single player has no session and sends nothing (the sim default applies).
+
+| Key | Type, default | Who sets it | Command it emits | When |
+|---|---|---|---|---|
+| `pvp` | bool, `true` | the host only: `Session.set_pvp(on) -> ""` or why refused (not the host); read with `Session.pvp()` | `{"type": "pvp", "on": bool}` (`Session.pvp_cmd(on)`; WORLD scope, sim side relations H9) | `start_host` (host start = world open): `on: false` once, only when the setting is off (the sim default is on). During play: `set_pvp(on)` only when the value changes; the same value grants nothing |
+
+`difficulty` joins this table later (wave 2 lobby UI); it is not wired here.
+
 ### Changes after the first commit
 
 1. (lead review, decision A) **Compat names cost nothing to read.** They are plain fields that Sim repoints when
