@@ -138,8 +138,17 @@ enum { C_X, C_Y, C_HOME, C_STR, C_TIER, C_STOCK, C_HUNGRY, C_GROW, C_ALIVE, C_NE
 	C_GRUDGE_PID, C_GRUDGE_UNTIL, C_REGROW_AT, C_WALLS_SEEN, C_AWAY, C_N }
 # Raid row fields (flat, stride R_N; rows removed on resolve, ids ascending).
 enum { R_ID, R_CAMP, R_PID, R_UNITS, R_MELEE, R_RANGED, R_SAPPER, R_BOSS, R_LAUNCH, R_ARRIVE, R_STATE,
-	R_NEED, R_LURE, R_PATIENCE, R_GRUDGE, R_RISK, R_MOD_BP, R_N }
-enum { RS_MARCH, RS_ARRIVED }
+	R_NEED, R_LURE, R_PATIENCE, R_GRUDGE, R_RISK, R_MOD_BP, R_LOOT, R_N }
+# MARCH (a closed-form Force) -> ARRIVED (take_arrived) -> ASSAULT (unit rows, heading in; the sim's H2) ->
+# LEAVING (loot taken, broke off or out of time: walking back to the edge) -> resolve_raid (wiped or home).
+enum { RS_MARCH, RS_ARRIVED, RS_ASSAULT, RS_LEAVING }
+
+# Party tunables (H2/H6, the sim's party pass; army-model 7.3-7.5).
+const PARTY_CHECK_TICKS := 30              # the sim looks at its parties every second (only while one exists)
+const LOOT_REACH_TILES := 6                # a party this close to the target's home takes its loot and turns back
+const CARRY_PER_UNIT := 10                 # goods one raider carries home
+const STAY_TICKS := DAY / 2                # time on site before a party gives up (its rations, army-model 7.5)
+const LEAVE_TICKS := APPROACH_TILES * MARCH_TICKS_PER_TILE * 2   # the walk back out; then it is gone anyway
 # Colony slot fields (flat, stride K_N, one slot per pid).
 enum { K_ON, K_X, K_Y, K_WEALTH, K_DEF, K_PROT_FROM, K_WALLS, K_ONLINE, K_OFF_SINCE, K_BACK_UNTIL, K_LAST_RAID,
 	K_RAIDS, K_N }
@@ -161,6 +170,7 @@ var called_off := 0                        # raids that reached a target that wa
 var _next_world := 0                       # next world day boundary
 var _next_event := 0
 var _arrived := PackedInt32Array()         # raid ids arrived this tick; the sim takes them at once (H2)
+var parties := PackedInt64Array()          # [rid, army squad] rows, ascending (H2/H6; saved and hashed when any)
 
 # --- Dormant rule (wave 1 coordinator Decision 1; army-model 7.1 lazy sources) -----------------------------
 # The Sim sets `lazy`. A lazy Raids is DORMANT until its first army event (a raid launches, a player squad
@@ -711,10 +721,82 @@ func resolve_raid(rid: int, survivors: int, loot_taken: int, _t: int) -> bool:
 		if _arrived[i] == rid:
 			_arrived.remove_at(i)
 			break
+	party_drop(rid)
 	_recompute_next()
 	return true
 
-# --- Camps under attack (H7) --------------------------------------------------------------------------------
+# --- Parties on the map (H2/H6: the sim's army squads for a materialized raid) ---------------------------------
+
+func raid_state(rid: int) -> int:
+	var r := _raid_row(rid)
+	return int(raids[r * R_N + R_STATE]) if r >= 0 else -1
+
+func set_raid_state(rid: int, st: int) -> void:
+	var r := _raid_row(rid)
+	if r >= 0:
+		raids[r * R_N + R_STATE] = st
+
+## Goods the party carries (taken from the target by the sim's party pass; fed to the camp on a return).
+func raid_loot(rid: int) -> int:
+	var r := _raid_row(rid)
+	return int(raids[r * R_N + R_LOOT]) if r >= 0 else 0
+
+func add_loot(rid: int, n: int) -> void:
+	var r := _raid_row(rid)
+	if r >= 0 and n > 0:
+		raids[r * R_N + R_LOOT] += n
+
+func party_add(rid: int, sq: int) -> void:
+	var i := parties.size()
+	parties.resize(i + 2)
+	while i > 0 and (parties[i - 2] > rid or (parties[i - 2] == rid and parties[i - 1] > sq)):
+		parties[i] = parties[i - 2]
+		parties[i + 1] = parties[i - 1]
+		i -= 2
+	parties[i] = rid
+	parties[i + 1] = sq
+
+## The raid a squad fights for, -1 for none.
+func party_raid(sq: int) -> int:
+	for i in range(0, parties.size(), 2):
+		if parties[i + 1] == sq:
+			return int(parties[i])
+	return -1
+
+## The squads of a raid, ascending.
+func party_squads(rid: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in range(0, parties.size(), 2):
+		if parties[i] == rid:
+			out.append(int(parties[i + 1]))
+	return out
+
+## Forget one squad (it died out); returns its raid id, -1 if it was none.
+func party_drop_sq(sq: int) -> int:
+	for i in range(0, parties.size(), 2):
+		if parties[i + 1] == sq:
+			var rid := int(parties[i])
+			parties = parties.slice(0, i) + parties.slice(i + 2)
+			return rid
+	return -1
+
+func party_drop(rid: int) -> void:
+	var keep := PackedInt64Array()
+	for i in range(0, parties.size(), 2):
+		if parties[i] != rid:
+			keep.append(parties[i])
+			keep.append(parties[i + 1])
+	parties = keep
+
+## Raid ids with squads on the map, ascending.
+func party_raids() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for i in range(0, parties.size(), 2):
+		if out.is_empty() or out[out.size() - 1] != parties[i]:
+			out.append(int(parties[i]))
+	return out
+
+# --- Camps under attack (H7)--------------------------------------------------------------------------------
 
 ## Defenders a player squad meets at the camp: the men at home.
 func camp_garrison(c: int) -> int:
@@ -788,6 +870,10 @@ func canonical() -> PackedInt32Array:
 		out.append(v & 0xffffffff)
 	for v in cols:
 		out.append(v & 0xffffffff)
+	if not parties.is_empty():   # squads on the map (H2): only while a party exists
+		out.append(parties.size())
+		for v in parties:
+			out.append(v & 0xffffffff)
 	return out
 
 ## Plain ints only (JSON-safe: every value stays at or under 2^50; the seed is a string, as in Sim.to_dict).
@@ -803,6 +889,8 @@ func to_dict() -> Dictionary:
 		d["awake"] = true
 	if pinned:
 		d["pinned"] = true
+	if not parties.is_empty():
+		d["parties"] = Array(parties)
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = fresh (keeps seed/difficulty).
@@ -823,6 +911,7 @@ func from_dict(d: Dictionary) -> void:
 	_next_event = int(d.get("next_event", 0))
 	camps = _ints(d.get("camps", []), C_N)
 	raids = _ints(d.get("raids", []), R_N)
+	parties = _ints(d.get("parties", []), 2)
 	var kc := _ints(d.get("cols", []), K_N)
 	if kc.size() == PLAYERS * K_N:
 		cols = kc
@@ -846,6 +935,7 @@ func rebuild(regs: Array, t_last: int) -> void:
 	_next_world = 0
 	_next_event = 0
 	_arrived = PackedInt32Array()
+	parties = PackedInt64Array()
 	awake = false
 	pinned = false
 	_ran = false
