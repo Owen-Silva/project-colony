@@ -3,7 +3,8 @@ extends SceneTree
 ##   strip        the strip of 3 cards on a fresh colony
 ##   check        a picked goal ("Full bellies"): step 0 met ([x], dimmed), step 1 the next (highlighted)
 ##   busy_strip   the strip with the starter Controls card, STORAGE FULL and a "Saved" toast
-##   busy_check   the checklist with the FULL Controls card, STORAGE FULL and a "Saved" toast
+##   busy_check   the checklist under the starter Controls card, with STORAGE FULL and a "Saved" toast
+##                (busy_strip: the strip is taller than the room left, so it waits hidden while the card is up)
 ##   reopen       the dismissed state (the small "Goals" button)
 ## Each shot also saves a nearest-neighbour crop of the left column ("goal_<name>_<height>_crop.png", 2x at 720).
 ## Goal state is set directly on sim.players[me].goals (a shot-only edit) and the UI is refreshed by hand.
@@ -99,7 +100,7 @@ func _steps(tag: String) -> void:
 	_q.append([0.6, func(): _goal_state("check"); _shot("check_%s" % tag)])
 	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(false); _fill(true); main.hud.toast("Saved"); _goal_state("strip")])
 	_q.append([0.5, func(): _fill(true); _goal_state("strip"); _shot("busy_strip_%s" % tag)])
-	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(true); _fill(true); main.hud.toast("Saved"); _goal_state("check")])
+	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(false); _fill(true); main.hud.toast("Saved"); _goal_state("check")])
 	_q.append([0.5, func(): _fill(true); _goal_state("check"); _shot("busy_check_%s" % tag)])
 	_q.append([0.1, func(): _sh().close_help(); _fill(false); _goal_state("reopen")])
 	_q.append([0.6, func(): _goal_state("reopen"); _shot("reopen_%s" % tag)])
