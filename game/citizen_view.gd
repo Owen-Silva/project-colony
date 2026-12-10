@@ -896,7 +896,18 @@ func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 		p.x = sp.x - sz.x - 8
 	if p.y + sz.y > vp.y:
 		p.y = sp.y - sz.y - 8
-	tip.position = Vector2(maxf(0.0, p.x), maxf(0.0, p.y))
+	p = Vector2(maxf(0.0, p.x), maxf(0.0, p.y))
+	# QA 12-10: the Speed/Zoom badge (hud layer 10) printed over a tooltip (layer 7) shown near the minimap.
+	# Placed once per show, so it costs nothing per frame: drop below the badge, else sit left of it.
+	var hc = main.get("hud_colony")
+	if hc != null and hc.has_method("badge_rect"):
+		var b: Rect2 = hc.badge_rect()
+		if b.size.x > 0.0 and Rect2(p, sz).intersects(b):
+			if b.end.y + 4.0 + sz.y <= vp.y:
+				p.y = b.end.y + 4.0
+			else:
+				p.x = maxf(0.0, b.position.x - sz.x - 4.0)
+	tip.position = p
 
 func _tip_head(code: int, line: String) -> void:
 	if tip_head == null:
