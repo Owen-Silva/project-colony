@@ -16,13 +16,19 @@ extends Node
 ## the block would work); the storm still comes. Prints a BENCH s3 line; --shot adds bench_s3.png early.
 ## --bench-off=industry: colony_view's industry view stopped (reset, hidden, detached) and the chunk ground
 ## layers (deposit decals + roads) hidden, kept hidden as chunks stream in.
+## Multiplayer (--mp-players=N, --me=K; lane mp-view-d): the scripted colony is MY colony (main.me), every other
+## player's colony gets the same scripted build (so the view draws N full colonies), and the stalker / result line
+## read my hero and colony. Setup commands for player K carry "by" = K (cheats: the "pid" arg), exactly as a
+## lockstep bundle would. N=1: every line below runs exactly as before (pid 0, no "by").
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const ChunkR = preload("res://game/chunk_renderer.gd")
+const MeView = preload("res://game/me_view.gd")
 const T = Defs.Terrain
 
 var main
+var me := 0                      # my pid (main.me; main._push_me sets it too). 0 in single player.
 var seconds := 40.0
 var shot := false
 var _proc_ms := 0.0
@@ -161,10 +167,19 @@ func _ready() -> void:
 			node.visible = false
 			print("BENCH off: " + n)
 	var sim = main.sim
-	var c = sim.colony
+	_add_players(sim, clampi(_flag("mp-players").to_int(), 0, 6))
+	var mp: bool = MeView.is_mp(sim)
+	if mp and "me" in main:
+		me = int(main.me)
+	var c = MeView.colony(sim, me) if mp else sim.colony
 	var h: Vector2i = c.home
 	sim.enqueue(Commands.set_difficulty(sim.tick, Defs.Difficulty.HARD))
-	_ids = build_colony(sim, COLONISTS)
+	_ids = build_colony(sim, COLONISTS, me)
+	if mp:
+		for p in sim.players:
+			if p.pid != me:
+				build_colony(sim, COLONISTS, p.pid)
+		print("BENCH mp: players=%d me=%d homes=%s" % [sim.players.size(), me, str(sim.players.map(func(q): return q.colony.home))])
 	sim.enqueue(Commands.set_speed(sim.tick, 3))
 	sim.day_time = Defs.NIGHT_START - 30 * 12          # dusk: the whole run is night
 	var gp := _nearest(sim, [T.GRASS], h + Vector2i(10, -8))
@@ -331,8 +346,9 @@ func _s3_report() -> void:
 ## The stage 2 bench colony (also used by tools/game_shots.gd): every building kind, finished,
 ## staffed (2 workers where it takes any), stocked for every production chain, a herd in the ranch.
 ## Returns kind -> building id for the staffed ones.
-static func build_colony(sim, colonists: int) -> Dictionary:
-	var c = sim.colony
+## pid: whose colony (0 = today's call, no "by"); kinds: only these building kinds ([] = the whole plan).
+static func build_colony(sim, colonists: int, pid := 0, kinds: Array = []) -> Dictionary:
+	var c = sim.colony if pid == 0 else sim.players[pid].colony
 	var h: Vector2i = c.home
 	var ids := {}
 	var plan := [
@@ -346,12 +362,14 @@ static func build_colony(sim, colonists: int) -> Dictionary:
 		["forager", _nearest(sim, [T.BUSH], h)],
 	]
 	for e in plan:
-		var p := _spot(sim, e[0], e[1])
+		if not kinds.is_empty() and not kinds.has(e[0]):
+			continue
+		var p := _spot(sim, e[0], e[1], pid)
 		if p.x < 0:
 			print("BENCH warning: no spot for ", e[0])
 			continue
 		var id: int = c.next_id
-		sim.enqueue(Commands.place(sim.tick, e[0], p.x, p.y))
+		sim.enqueue(_by(Commands.place(sim.tick, e[0], p.x, p.y), pid))
 		sim.step()
 		var b = c.building(id)
 		if b != null:
@@ -362,10 +380,43 @@ static func build_colony(sim, colonists: int) -> Dictionary:
 				b.herd = 7                             # a flock in the pen from the start (view + wool)
 	c.add_colonists(colonists - c.population())
 	for k in ids:
-		sim.enqueue(Commands.set_workers(sim.tick, ids[k], 2))
+		sim.enqueue(_by(Commands.set_workers(sim.tick, ids[k], 2), pid))
 	for g in [["wheat", 30], ["wool", 20], ["flour", 10], ["planks", 40], ["stone", 40], ["logs", 40], ["food", 40]]:
-		sim.enqueue(Commands.cheat(sim.tick, "give", g))
+		sim.enqueue(Commands.cheat(sim.tick, "give", g, pid))
 	return ids
+
+## --mp-players=N without lane M's main.gd hook: tops the world up to N colonies through the sim's public
+## add_player, colour = pid, landed NEAR player 0's (so the view has them all close by): find_landing about
+## 150 tiles east / west per pid (> 2 * COLONY_RADIUS apart), Player.pick_landing when that finds nothing.
+## With the hook main already added them before the first attach, so this adds nothing. N <= 1 (no flag):
+## nothing, the single-player bench.
+static func _add_players(sim, want: int) -> void:
+	var h: Vector2i = sim.players[0].colony.home
+	while want > 1 and sim.players.size() < want:
+		var pid: int = sim.players.size()
+		var off: int = ((pid + 1) >> 1) * 150 * (1 if pid % 2 == 1 else -1)
+		var at: Vector2i = sim.find_landing(posmod(h.x + off, Defs.WORLD_W), h.y)
+		var p = sim.add_player("Bench %d" % pid, "", pid, at) if at.x >= 0 else null
+		if p == null:
+			p = sim.add_player("Bench %d" % pid, "", pid)
+		if p == null:
+			print("BENCH mp warning: add_player(%d) found no landing site" % pid)
+			return
+
+## The value of --name=value on the command line ("1" for a bare --name, "" when absent).
+static func _flag(name: String) -> String:
+	for a in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		if a == "--" + name:
+			return "1"
+		if a.begins_with("--" + name + "="):
+			return a.substr(name.length() + 3)
+	return ""
+
+## A PLAYER command as player `pid` sends it (the lockstep's "by"); pid 0 = unchanged (single player).
+static func _by(cmd: Dictionary, pid: int) -> Dictionary:
+	if pid != 0:
+		cmd["by"] = pid
+	return cmd
 
 static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 	for r in 40:
@@ -376,7 +427,7 @@ static func _nearest(sim, types: Array, from: Vector2i) -> Vector2i:
 	return from
 
 ## A valid spot near `near` with a free walkway ring around the footprint.
-static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
+static func _spot(sim, kind: String, near: Vector2i, pid := 0) -> Vector2i:
 	var sz: Vector2i = Defs.bdef(kind).size
 	for r in range(2, 30):
 		for oy in range(-r, r + 1):
@@ -385,7 +436,7 @@ static func _spot(sim, kind: String, near: Vector2i) -> Vector2i:
 					continue
 				var x := posmod(near.x + ox, Defs.WORLD_W)
 				var y := near.y + oy
-				if sim.placement_error(kind, x, y) != "":
+				if (sim.placement_error(kind, x, y) if pid == 0 else sim.placement_error_for(kind, x, y, pid)) != "":
 					continue
 				var ok := true
 				for ry in range(-1, sz.y + 1):
@@ -481,7 +532,7 @@ func _process(delta: float) -> void:
 		sim.debug_storm(30 * 40)                       # 40 game s = ~13 s at 3x
 	if not _stalker_done and f >= 0.5:
 		_stalker_done = true                           # one guaranteed on screen for the shot
-		var ht: Vector2i = sim.hero_tile()
+		var ht: Vector2i = MeView.hero_tile(sim, me) if MeView.is_mp(sim) else sim.hero_tile()
 		sim.creatures.spawn(Defs.Creature.STALKER, _nearest(sim, [T.GRASS, T.FOREST], ht + Vector2i(9, -3)))
 	if fixed_zoom <= 0.0 and f >= MAP_FROM and f < MAP_TO and not main.map_view.visible:
 		main.open_map()
@@ -789,8 +840,9 @@ func _finish() -> void:
 	var worst_sum := 0.0
 	for i in range(n - k, n):
 		worst_sum += sorted[i]
-	var t: Vector2i = main.sim.hero_tile()
-	var c = main.sim.colony
+	var mp: bool = MeView.is_mp(main.sim)
+	var t: Vector2i = MeView.hero_tile(main.sim, me) if mp else main.sim.hero_tile()
+	var c = MeView.colony(main.sim, me) if mp else main.sim.colony
 	var clk = main.clock
 	print("BENCH result: renderer=%s avg_fps=%.1f low1_fps=%.1f worst_frame_ms=%.2f worst_tick_ms=%.2f avg_tick_ms=%.3f ticks=%d worst_chunk_gen_ms=%.2f worst_chunk_build_ms=%.2f chunks_built=%d frames=%d seam_crossed=%s hero_tile=%d,%d" % [
 		main.renderer_name(), n / total, k / worst_sum, sorted[n - 1] * 1000.0,
@@ -821,7 +873,7 @@ func _finish() -> void:
 		ch.build_ms_total / maxf(1.0, ch.built_total), _proc_ms / nf, _draws / nf, JSON.stringify(_kinds(c))])
 	print("BENCH 1B: lights_mode=%s max_lights=%d max_creatures=%d max_stalkers=%d storm_frames=%d map_frames=%d map_chunks=%d night=%s colonists=%d sheltered=%d downed=%d hero_hp=%d" % [
 		main.night.mode, _max_lights, _max_creatures, _max_stalkers, _storm_frames, _map_frames, main.map_view.chunks_built,
-		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), main.sim.hero_hp])
+		str(main.sim.is_night()), c.population(), c.sheltered_count(), c.downed_count(), MeView.hero_hp(main.sim, me) if mp else main.sim.hero_hp])
 	if s3:
 		_s3_report()
 	get_tree().quit()
