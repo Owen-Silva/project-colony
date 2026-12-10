@@ -106,13 +106,13 @@ static func _moss(seed: int) -> Image:
 ## Snowy highland (the ridge plateau): grey rock hollows in wind-packed snow. Light from the top-left:
 ## each snow field has a lit upper and west lip and a blue shaded underside, and casts a short shadow onto
 ## the rock above-left of it. Drawn to tile UNMIRRORED (the panel lists it in "nomirror"): many warped,
-## lopsided hollows of mixed size, so no cell shape repeats at 1x. Snow = HIGH_SNOW (grade-compensated:
+## lopsided hollows of mixed size, so no cell shape repeats at 1x. Snow = TH_SNOW (grade-compensated:
 ## the world grade cuts blue, so these read white in game, not cream).
-const HIGH_SNOW := [Color("#a4b8e2"), Color("#c6d8f4"), Color("#dcecff")]
+const TH_SNOW := [Color("#a4b8e2"), Color("#c6d8f4"), Color("#dcecff")]
 
 static func _highland(seed: int) -> Image:
 	var mt := P.MOUNTAIN
-	var hs: Array = HIGH_SNOW
+	var hs: Array = TH_SNOW
 	var im := Terrain._base(seed, [mt[2], mt[3], mt[3], mt[4]], [0.3, 0.62, 0.86], 9.0)
 	var sn := PackedByteArray()
 	sn.resize(64 * 64)
@@ -1617,10 +1617,10 @@ static func _tundra_ramps() -> Dictionary:
 			{"name": "hoarfrost", "PINE_HI": _hex("24384a 3a5a64 5a7c7e 7ea092 a8c4aa d4e4c8"), "TUNDRA_LEAF": _hex("28384a 42586a 66807e 92a896 c4d4c0"), "WILLOW": _hex("2c3a4a 4a5e66 72887e 9cb09c cad8c4")},
 		],
 		"ground": [
-			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL, "HIGH_SNOW": HIGH_SNOW},
-			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6"), "HIGH_SNOW": _hex("a2acc0 c4cede dee6f4")},
-			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0"), "HIGH_SNOW": _hex("aeaccc cecee6 e6e8f8")},
-			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc"), "HIGH_SNOW": _hex("7e8ad0 aab6ec d2dcfc")},
+			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL, "TH_SNOW": TH_SNOW},
+			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6"), "TH_SNOW": _hex("a2acc0 c4cede dee6f4")},
+			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0"), "TH_SNOW": _hex("aeaccc cecee6 e6e8f8")},
+			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc"), "TH_SNOW": _hex("7e8ad0 aab6ec d2dcfc")},
 		],
 		"water": [
 			{"name": "blue lake", "TUNDRA_ICE": TUNDRA_ICE, "TUNDRA_MELT": TUNDRA_MELT},
