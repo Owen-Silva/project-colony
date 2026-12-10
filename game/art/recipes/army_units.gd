@@ -137,15 +137,15 @@ static func _attack_poses(kind: String) -> Array:
 			return [
 				{"bh": Vector2(-5, -11), "fa": -150.0, "lean": -1, "by": -1, "hb": -1},
 				{"bh": Vector2(6, -9), "fa": -40.0, "lean": 1, "fl": [1, 0], "bl": [-2, 0],
-					"smear": [-160.0, -35.0, 18.0, 5.0], "sc": "far", "mfront": true},
+					"smear": [-160.0, -35.0, 18.0, 5.0], "sc": "far"},
 				{"bh": Vector2(8, -5), "fa": 8.0, "lean": 2, "by": 1, "hb": 1, "sq": 1, "fl": [1, 0], "bl": [-2, 0],
-					"hit": true, "smear": [-80.0, 6.0, 16.0, 3.0], "sc": "far", "mfront": true},
+					"hit": true, "smear": [-80.0, 6.0, 16.0, 3.0], "sc": "far"},
 			]
 		"rifleman":  # shoulder + aim -> FIRE (recoil, muzzle flash) -> smoke
 			return [
-				{"fh": Vector2(5, -5), "ta": -4.0, "lean": -1},
-				{"fh": Vector2(4, -5), "ta": -9.0, "lean": -2, "flash": true, "fl": [-1, 0]},
-				{"fh": Vector2(5, -5), "ta": -4.0, "lean": -1, "smoke": true},
+				{"fh": Vector2(5, -6), "ta": -4.0, "lean": -1},
+				{"fh": Vector2(4, -6), "ta": -9.0, "lean": -2, "flash": true, "fl": [-1, 0]},
+				{"fh": Vector2(5, -6), "ta": -4.0, "lean": -1, "smoke": true},
 			]
 		"medic":     # hand up (glow) -> reach out with a bandage (sparkles) -> sparkles drift up
 			return [
@@ -426,7 +426,91 @@ static func _torso(im: Image, kind: String, cx: float, cy: float, sq: int) -> vo
 			for k in 9:
 				Px.tint(im, ix - 4 + k, int(cy) - 5 + k, P.LEATHER[0])
 			_belt(im, ix, iy, P.LEATHER[1], P.LEATHER[0])
-		_:           # bandit rags: patched, rope belt, torn zig-zag hem
+		"guard":     # plate cuirass: a bright ridge, a fauld lame below the belt, two big pauldrons
+			Px.shaded_ellipse(im, cx, cy, rx + 1.5, ry + 0.5, P.METAL, 1, 3, false, 0.5)
+			C._rim(im, P.METAL[0])
+			for y in range(int(cy) - 4, iy - 1):
+				Px.tint(im, ix + 2, y, P.METAL[4])
+			_belt(im, ix, iy, P.LEATHER[2], P.LEATHER[1])
+			for x in range(ix - 10, ix + 11):
+				Px.tint(im, x, iy + 3, P.METAL[1])
+			var pa := Px.img(CELL, CELL)
+			for s: Vector2 in [Vector2(cx - 6.5, cy - 4.0), Vector2(cx + 5.0, cy - 4.5)]:
+				Px.shaded_ellipse(pa, s.x, s.y, 4.2, 3.2, P.METAL, 1, 4, false, 0.4)
+			for x in range(ix - 12, ix + 11):
+				Px.tint(pa, x, int(cy) - 3, P.METAL[1])
+			C._layer_on(im, pa)
+		"rifleman":  # team coat with tails behind, cream crossbelts + brass plate, cream collar
+			Px.poly(im, PackedVector2Array([Vector2(cx - 7.5, cy), Vector2(cx - 1.0, cy + 2.0),
+				Vector2(cx - 3.0, cy + 7.5), Vector2(cx - 8.0, cy + 6.5)]), KEY[1])
+			Px.shaded_ellipse(im, cx, cy, rx, ry, KEY, 1, 3, false, 0.6)
+			C._rim(im, KEY[0])
+			for k in 10:
+				Px.tint(im, ix - 4 + k, int(cy) - 5 + k, P.CLOTH_CREAM[3])
+				Px.tint(im, ix + 5 - k, int(cy) - 5 + k, P.CLOTH_CREAM[2])
+			Px.rect(im, ix, int(cy) - 1, 2, 2, P.BRASS[2])
+			Px.put(im, ix, int(cy) - 1, P.BRASS[3])
+			Px.rect(im, ix - 2, int(cy) - 5, 5, 1, P.CLOTH_CREAM[3])
+		"medic":     # cream tunic, big team cross, satchel strap down to a leather bag at the hip
+			Px.shaded_ellipse(im, cx, cy, rx, ry, P.CLOTH_CREAM, 1, 3, false, 0.6)
+			C._rim(im, P.CLOTH_CREAM[0])
+			for k in 10:
+				Px.tint(im, ix + 5 - k, int(cy) - 5 + k, P.LEATHER[1])
+			var ty := int(cy)
+			Px.rect(im, ix - 2, ty - 4, 3, 7, KEY[1])
+			Px.rect(im, ix - 4, ty - 2, 7, 3, KEY[1])
+			Px.rect(im, ix - 2, ty - 4, 2, 6, KEY[2])
+			Px.rect(im, ix - 4, ty - 2, 6, 2, KEY[2])
+			Px.rect(im, ix - 2, ty - 4, 2, 1, KEY[3])
+			Px.rect(im, ix - 4, ty - 2, 2, 1, KEY[3])
+			Px.rect(im, ix + 1, ty - 2, 1, 1, KEY[3])
+			var bag := Px.img(CELL, CELL)
+			Px.rect(bag, ix - 11, iy - 1, 6, 5, P.LEATHER[1])
+			Px.rect(bag, ix - 11, iy - 1, 6, 2, P.LEATHER[2])
+			Px.rect(bag, ix - 11, iy - 1, 5, 1, P.LEATHER[3])
+			Px.put(bag, ix - 8, iy, P.BRASS[3])
+			C._layer_on(im, bag)
+		"bandit_sapper": # sooty canvas shirt, torn hem, patch, the keg strap over the shoulder, rope belt
+			Px.shaded_ellipse(im, cx, cy, rx, ry, P.CANVAS, 0, 2, false, 0.6)
+			var hem := int(cy + ry)
+			for k in range(-6, 7, 4):
+				Px.poly(im, PackedVector2Array([Vector2(ix + k - 1, hem - 1), Vector2(ix + k + 2, hem - 1),
+					Vector2(ix + k + 0.5, hem + 2)]), P.CANVAS[0])
+			C._rim(im, P.CANVAS[0])
+			Px.rect(im, ix - 6, int(cy) - 2, 3, 3, P.DIRT[2])
+			Px.put(im, ix - 6, int(cy) - 2, P.INK_SOFT)
+			for k in 10:
+				Px.tint(im, ix + 4 - k, int(cy) - 5 + k, P.ROPE[2])
+				Px.tint(im, ix + 5 - k, int(cy) - 5 + k, P.ROPE[1])
+			for p: Vector2i in [Vector2i(ix + 3, int(cy) + 2), Vector2i(ix + 4, int(cy) + 3), Vector2i(ix - 2, int(cy) - 3)]:
+				Px.tint(im, p.x, p.y, P.STONE[2])
+			_belt(im, ix, iy, P.ROPE[1], P.ROPE[0])
+		"bandit_boss":   # studded leather, team sash, big brass buckle, a grey fur mantle over the shoulders
+			Px.shaded_ellipse(im, cx, cy, rx + 2.0, ry + 1.0, P.LEATHER, 1, 3, false, 0.6)
+			C._rim(im, P.LEATHER[0])
+			for y: int in [int(cy) - 4, int(cy) - 1, int(cy) + 4]:
+				for x in range(ix - 7, ix + 8, 4):
+					Px.tint(im, x + (2 if y == int(cy) - 1 else 0), y, P.METAL[3])
+			_belt(im, ix, iy, P.LEATHER[0], P.INK_SOFT)
+			for k in 13:
+				Px.tint(im, ix + 6 - k, int(cy) - 6 + k, KEY[3])
+				Px.tint(im, ix + 6 - k, int(cy) - 5 + k, KEY[2])
+				Px.tint(im, ix + 6 - k, int(cy) - 4 + k, KEY[1])
+			Px.rect(im, ix - 8, iy + 1, 2, 5, KEY[1])                 # sash tails at the hip
+			Px.rect(im, ix - 6, iy + 2, 2, 4, KEY[0])
+			Px.rect(im, ix + 1, iy - 1, 4, 4, P.BRASS[1])             # big buckle
+			Px.rect(im, ix + 1, iy - 1, 3, 3, P.BRASS[2])
+			Px.rect(im, ix + 1, iy - 1, 3, 1, P.BRASS[3])
+			Px.put(im, ix + 2, iy + 1, P.INK_SOFT)
+			var m := Px.img(CELL, CELL)
+			Px.shaded_ellipse(m, cx - 0.5, cy - 5.0, 11.0, 4.5, P.WOOL, 0, 2, false, 0.4)
+			for k in range(-10, 10, 3):
+				Px.poly(m, PackedVector2Array([Vector2(cx + k - 1.0, cy - 1.5), Vector2(cx + k + 2.0, cy - 1.5),
+					Vector2(cx + k + 0.5, cy + 1.5)]), P.WOOL[0])
+			for k in range(-9, 9, 4):
+				Px.tint(m, ix + k, int(cy) - 7, P.WOOL[3])
+			C._layer_on(im, m)
+		_:           # bandit rags (thug, archer): patched, rope belt, torn zig-zag hem
 			Px.shaded_ellipse(im, cx, cy, rx, ry, P.DIRT, 1, 3, false, 0.6)
 			var hem := int(cy + ry)
 			for k in range(-6, 7, 3):                                        # torn hem teeth
@@ -437,6 +521,9 @@ static func _torso(im: Image, kind: String, cx: float, cy: float, sq: int) -> vo
 			Px.put(im, ix - 5, int(cy) - 3, P.INK_SOFT)
 			Px.put(im, ix - 3, int(cy) - 1, P.INK_SOFT)
 			_belt(im, ix, iy, P.ROPE[1], P.ROPE[0])
+			if kind == "bandit_archer":    # a second, leather patch low on the front
+				Px.rect(im, ix - 1, iy + 2, 3, 2, P.LEATHER[2])
+				Px.put(im, ix + 1, iy + 3, P.INK_SOFT)
 
 static func _belt(im: Image, ix: int, iy: int, hi: Color, lo: Color) -> void:
 	for x in range(ix - 9, ix + 10):
@@ -445,9 +532,182 @@ static func _belt(im: Image, ix: int, iy: int, hi: Color, lo: Color) -> void:
 	Px.rect(im, ix + 1, iy, 2, 2, P.BRASS[2])
 	Px.rect(im, ix + 1, iy, 1, 1, P.BRASS[3])
 
-# --- Heads (20x20; centre lands on (cx + 0.5, 23.5 + head bob)) ----------------------------------------
+# --- Heads: the 20x20 face is pasted at HEAD_P into a HEAD_W x HEAD_H canvas, so helms, crests, hats and horns
+# --- can overhang it. Face centre (12.5, 16.5) in the canvas lands on (cx + 0.5, 23.5 + head bob); eyes at (15, 17).
 
 static func _head(kind: String, blink: bool) -> Image:
+	var big := Px.img(HEAD_W, HEAD_H)
+	big.blit_rect(_face(kind, blink), Rect2i(0, 0, 20, 20), HEAD_P)
+	match kind:
+		"guard":
+			_great_helm(big)
+		"rifleman":
+			_tricorn(big, blink)
+		"medic":
+			_coif(big, blink)
+		"bandit_archer":
+			_rag_hood(big, blink)
+		"bandit_sapper":
+			_bandana(big, blink)
+		"bandit_boss":
+			_horned_helm(big, blink)
+	return big
+
+## Great helm: flat top, eye slit, a T strip, breathing holes, rivets; a tall team crest fanned on top.
+static func _great_helm(big: Image) -> void:
+	big.fill(CLEAR)
+	var crest := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(crest, 12.0, 9.0, 6.8, 7.8, KEY[2])
+	crest.fill_rect(Rect2i(0, 9, HEAD_W, HEAD_H - 9), CLEAR)
+	C._shade_blob(crest, 10.0, 5.0, 8.0, 6.0, KEY, 1, 3, 0.45)
+	for x: int in [8, 11, 14, 17]:
+		for y in range(3, 9):
+			Px.tint(crest, x, y, KEY[1])
+	Px.paste(big, crest, 0, 0)
+	var hm := Px.img(HEAD_W, HEAD_H)
+	Px.poly(hm, PackedVector2Array([Vector2(5, 8), Vector2(20, 8), Vector2(21.5, 10.5), Vector2(21.5, 22),
+		Vector2(19.5, 24), Vector2(5.5, 24), Vector2(3.5, 22), Vector2(3.5, 10.5)]), P.METAL[2])
+	C._shade_blob(hm, 9.5, 11.5, 11.0, 12.0, P.METAL, 1, 3, 0.45)
+	C._rim(hm, P.METAL[0])
+	for x in range(4, 22):
+		Px.tint(hm, x, 9, P.METAL[3])
+		Px.tint(hm, x, 15, P.METAL[3])
+	for x in range(12, 22):                    # eye slit
+		Px.tint(hm, x, 16, P.INK)
+		Px.tint(hm, x, 17, P.INK_SOFT)
+	for y in range(18, 24):                    # the T strip down the face
+		Px.tint(hm, 17, y, P.METAL[3])
+		Px.tint(hm, 18, y, P.METAL[1])
+	for p: Vector2i in [Vector2i(20, 19), Vector2i(20, 21)]:
+		Px.tint(hm, p.x, p.y, P.INK_SOFT)
+	for p: Vector2i in [Vector2i(6, 12), Vector2i(6, 19), Vector2i(10, 12)]:
+		Px.tint(hm, p.x, p.y, P.METAL[4])
+	C._layer_on(big, hm)
+
+## Tricorn over a tied queue: dark felt, upturned front + back points, brass lace along the brim.
+static func _tricorn(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 14, 5, 5, P.HAIR[1])
+	Px.rect(big, 4, 14, 2, 3, P.HAIR[0])
+	C._seg(big, Vector2(5, 19), Vector2(3, 23), P.HAIR[1], 2)
+	Px.rect(big, 4, 19, 2, 1, P.INK_SOFT)
+	_brow_shadow(big, 12, 15)
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 18, 19, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
+	var hat := Px.img(HEAD_W, HEAD_H)
+	Px.shaded_ellipse(hat, 12.5, 11.0, 6.5, 5.0, P.STONE, 0, 2, false, 0.35)
+	hat.fill_rect(Rect2i(0, 11, HEAD_W, HEAD_H - 11), CLEAR)
+	Px.poly(hat, PackedVector2Array([Vector2(1.5, 5.5), Vector2(6.0, 10.0), Vector2(12.5, 11.0), Vector2(19.0, 10.0),
+		Vector2(23.5, 5.5), Vector2(23.0, 9.5), Vector2(19.5, 12.5), Vector2(12.5, 14.0), Vector2(5.5, 12.5),
+		Vector2(2.0, 9.5)]), P.STONE[1])
+	C._rim(hat, P.STONE[0])
+	var lace := [Vector2(1.5, 5.5), Vector2(6.0, 10.0), Vector2(12.5, 11.0), Vector2(19.0, 10.0), Vector2(23.5, 5.5)]
+	for k in 4:
+		C._seg(hat, lace[k], lace[k + 1], P.BRASS[2], 1)
+	C._layer_on(big, hat)
+
+## Cream coif round the face with a team band across the brow.
+static func _coif(big: Image, blink: bool) -> void:
+	var hood := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(hood, 11.5, 15.7, 8.8, 7.9, P.CLOTH_CREAM[2])
+	C._shade_blob(hood, 11.0, 14.5, 9.5, 9.0, P.CLOTH_CREAM, 1, 3, 0.35)
+	_cut_face(hood, 15.9, 18.1, 5.7, 5.3)
+	for x in HEAD_W:
+		Px.tint(hood, x, 11, KEY[2])
+		Px.tint(hood, x, 12, KEY[1])
+	C._layer_on(big, hood, P.CLOTH_CREAM[0])
+	_brow_shadow(big, 12, 15)
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 18, 19, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
+
+## Bandit archer: a ragged grey hood (round, no point, tatters at the back hem, a patch), a big team kerchief.
+static func _rag_hood(big: Image, blink: bool) -> void:
+	var hood := Px.img(HEAD_W, HEAD_H)
+	Px.ellipse(hood, 11.5, 15.9, 9.0, 8.1, P.GRAVEL[2])
+	for t: Vector2 in [Vector2(3.5, 19.0), Vector2(6.0, 22.0), Vector2(9.5, 23.0)]:
+		Px.poly(hood, PackedVector2Array([t + Vector2(-1.5, -1.5), t + Vector2(1.5, -1.0), t + Vector2(-1.0, 3.0)]),
+			P.GRAVEL[2])
+	C._shade_blob(hood, 10.5, 14.0, 9.5, 9.5, P.GRAVEL, 0, 2, 0.35)
+	_cut_face(hood, 16.2, 18.0, 6.0, 5.6)
+	Px.rect(hood, 6, 11, 3, 3, P.DIRT[2])
+	Px.put(hood, 6, 11, P.INK_SOFT)
+	Px.put(hood, 8, 13, P.INK_SOFT)
+	Px.paste(big, hood, 0, 0)
+	for y in range(19, 23):
+		for x in range(10, 23):
+			if _is_skin(big.get_pixel(x, y)):
+				big.set_pixel(x, y, KEY[2] if y == 19 else KEY[1])
+	Px.poly(big, PackedVector2Array([Vector2(12.5, 21.5), Vector2(19.5, 21.0), Vector2(14.5, 24.8)]), KEY[1])
+	Px.rect(big, 14, 22, 2, 1, KEY[0])
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 14, 15, 3, 1, P.INK)
+	Px.put(big, 17, 16, P.INK)
+
+## Sapper: a team bandana knotted at the back, soot on the cheek, stubble.
+static func _bandana(big: Image, blink: bool) -> void:
+	Px.rect(big, 4, 14, 4, 4, P.HAIR[1])
+	Px.rect(big, 4, 14, 2, 2, P.HAIR[0])
+	for p: Vector2i in [Vector2i(14, 21), Vector2i(16, 21), Vector2i(18, 21), Vector2i(15, 22), Vector2i(17, 22)]:
+		Px.tint(big, p.x, p.y, P.SKIN[1])
+	for p: Vector2i in [Vector2i(19, 19), Vector2i(18, 20), Vector2i(9, 20)]:
+		Px.tint(big, p.x, p.y, P.STONE[2])
+	_brow_shadow(big, 12, 15)
+	C._eyes(big, 15, 17, blink)
+	var b := Px.img(HEAD_W, HEAD_H)
+	Px.shaded_ellipse(b, 12.0, 14.8, 8.5, 6.6, KEY, 1, 3, false, 0.4)
+	b.fill_rect(Rect2i(0, 14, HEAD_W, HEAD_H - 14), CLEAR)
+	Px.rect(b, 2, 11, 3, 3, KEY[2])
+	C._seg(b, Vector2(3, 13), Vector2(0.5, 17.5), KEY[1], 2)
+	C._seg(b, Vector2(3.5, 13.5), Vector2(3.0, 19.0), KEY[0], 1)
+	C._layer_on(big, b)
+
+## Boss: a steel dome with a nose guard and two big curving horns, a bushy beard, an angry brow.
+static func _horned_helm(big: Image, blink: bool) -> void:
+	var bd := Px.img(HEAD_W, HEAD_H)
+	Px.poly(bd, PackedVector2Array([Vector2(9.5, 16.5), Vector2(12.0, 19.0), Vector2(17.0, 19.0), Vector2(21.5, 19.5),
+		Vector2(21.5, 22.0), Vector2(18.5, 24.8), Vector2(12.5, 24.8), Vector2(9.0, 21.0)]), P.HAIR[1])
+	C._shade_blob(bd, 13.0, 18.0, 9.0, 8.0, P.HAIR, 0, 2, 0.4)
+	Px.rect(bd, 17, 21, 3, 1, P.INK_SOFT)
+	C._layer_on(big, bd, P.HAIR[0])
+	C._eyes(big, 15, 17, blink)
+	Px.rect(big, 13, 15, 4, 1, P.INK)
+	Px.put(big, 17, 16, P.INK)
+	var hn := Px.img(HEAD_W, HEAD_H)
+	for s: float in [-1.0, 1.0]:
+		var o := 12.5 + s * 6.0
+		C._seg(hn, Vector2(o, 11.5), Vector2(o + s * 3.5, 9.5), P.CANVAS[2], 3)
+		C._seg(hn, Vector2(o + s * 3.5, 9.5), Vector2(o + s * 5.0, 6.0), P.CANVAS[2], 2)
+		C._seg(hn, Vector2(o + s * 5.0, 6.0), Vector2(o + s * 5.5, 2.5), P.CANVAS[3], 1)
+		C._seg(hn, Vector2(o, 10.5), Vector2(o + s * 3.5, 8.5), P.CANVAS[3], 1)
+		C._seg(hn, Vector2(o, 12.5), Vector2(o + s * 3.0, 11.0), P.CANVAS[1], 1)
+	C._layer_on(big, hn)
+	var hm := Px.img(HEAD_W, HEAD_H)
+	Px.shaded_ellipse(hm, 12.2, 15.0, 8.7, 7.4, P.METAL, 1, 3, false, 0.3)
+	hm.fill_rect(Rect2i(0, 15, HEAD_W, HEAD_H - 15), CLEAR)
+	for x in HEAD_W:
+		Px.tint(hm, x, 13, P.METAL[3])
+		Px.tint(hm, x, 14, P.METAL[1])
+	Px.rect(hm, 16, 14, 2, 5, P.METAL[2])
+	Px.rect(hm, 16, 14, 1, 5, P.METAL[3])
+	Px.rect(hm, 8, 9, 2, 1, P.METAL[4])
+	C._layer_on(big, hm)
+
+## Clear an elliptical face opening out of a hood layer.
+static func _cut_face(hood: Image, fx: float, fy: float, rx: float, ry: float) -> void:
+	for y in hood.get_height():
+		for x in hood.get_width():
+			var dx := (x + 0.5 - fx) / rx
+			var dy := (y + 0.5 - fy) / ry
+			if dx * dx + dy * dy <= 1.0:
+				hood.set_pixel(x, y, CLEAR)
+
+static func _is_skin(k: Color) -> bool:
+	for s: Color in P.SKIN:
+		if k.is_equal_approx(s):
+			return true
+	return false
+
+## The 20x20 face: skin + ear for everyone, then the original four kinds' hats and hair.
+static func _face(kind: String, blink: bool) -> Image:
 	var im := Px.img(20, 20)
 	var cx := 9.5
 	var cy := 11.5
@@ -509,7 +769,7 @@ static func _head(kind: String, blink: bool) -> Image:
 			_brow_shadow(im, ix, iy - 1)
 			C._eyes(im, ix + 3, iy + 1, blink)
 			Px.rect(im, ix + 6, iy + 3, 2, 1, P.SKIN[3].lerp(P.BERRY[3], 0.55))
-		_:           # bandit: spiky wild hair, scowl, rag mask over the mouth with knot tails behind
+		"bandit_thug": # spiky wild hair, scowl, rag mask over the mouth with knot tails behind
 			var hair := Px.img(20, 20)
 			Px.shaded_ellipse(hair, cx - 1.0, cy - 1.5, 8.8, 7.0, P.HAIR, 0, 2, false, 0.35)
 			for s: Array in [[cx - 7, cy - 6, -1.0], [cx - 3, cy - 8, -0.4], [cx + 1, cy - 8, 0.2], [cx - 9, cy - 2, -1.3]]:
@@ -525,10 +785,10 @@ static func _head(kind: String, blink: bool) -> Image:
 			C._eyes(im, ix + 3, iy + 1, blink)
 			Px.rect(im, ix + 2, iy - 1, 3, 1, P.INK)              # angry brow
 			Px.rect(im, ix + 5, iy - 1 + 1, 1, 1, P.INK)
-			Px.rect(im, ix + 1, iy + 4, 10, 3, P.CLOTH_RED[1])    # rag mask
-			Px.rect(im, ix + 1, iy + 4, 10, 1, P.CLOTH_RED[2])
-			Px.rect(im, ix - 6, iy + 4, 3, 1, P.CLOTH_RED[1])     # knot tails
-			Px.rect(im, ix - 8, iy + 5, 3, 1, P.CLOTH_RED[0])
+			Px.rect(im, ix + 1, iy + 4, 10, 3, KEY[1])    # team rag mask
+			Px.rect(im, ix + 1, iy + 4, 10, 1, KEY[2])
+			Px.rect(im, ix - 6, iy + 4, 3, 1, KEY[1])     # knot tails
+			Px.rect(im, ix - 8, iy + 5, 3, 1, KEY[0])
 	return im
 
 static func _brow_shadow(im: Image, ix: int, y: int) -> void:
