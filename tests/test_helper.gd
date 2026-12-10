@@ -439,3 +439,45 @@ func _push(t, k: Key) -> void:
 		e.physical_keycode = k
 		e.pressed = down
 		t.root.push_input(e)
+
+## A stand-in for game/main.gd: just the fields world_snapshot.gd reads (no camera: no on-screen view part).
+class FakeMain:
+	extends Node
+	var sim
+	var me := 0
+	var net = null
+	var selected_id := 0
+
+## Lane helper-world: with a game behind the panel an ask sends exactly install_id + question + world, and the
+## world is at most HelperClient.WORLD_MAX; with none (title screen) no world key (the test above: body.size() 2).
+func scene_test_helper_panel_ask_sends_world(t) -> void:
+	var srv := FakeServer.new()
+	t.check(srv.start(), "fake server did not start")
+	var reset := _now() + 3600
+	srv.replies["/v1/status"] = [200, JSON.stringify({"ok": true, "remaining": 150, "limit": 150, "resets_at": reset, "request_pending": false, "paused": false})]
+	srv.replies["/v1/ask"] = [200, JSON.stringify({"ok": true, "kind": "answer", "answer": "ok", "remaining": 149, "limit": 150, "resets_at": reset})]
+	var p = _panel(t, srv)
+	var fm := FakeMain.new()
+	fm.sim = load("res://sim/sim.gd").new()
+	fm.sim.new_game(4242)
+	t.root.add_child(fm)
+	p.main = fm
+	p.open()
+	t.check(_drive(p, srv) >= 0, "status never came back")
+	p.ask("why is nobody working?")
+	t.check(_drive(p, srv) >= 0, "ask never came back")
+	var ask: Dictionary = srv.requests[srv.requests.size() - 1]
+	var keys: Array = ask.body.keys()
+	keys.sort()
+	t.check(keys == ["install_id", "question", "world"], "ask with a game sends: %s" % [keys])
+	var w := String(ask.body.get("world", ""))
+	t.check(w.length() > 0 and w.length() <= HelperClient.WORLD_MAX, "world length %d" % w.length())
+	t.check(w.contains("== Game") and w.contains("== My colony =="), "world lacks its sections: %s" % w.substr(0, 300))
+	# No game: no world key.
+	p.main = null
+	p.ask("and now?")
+	t.check(_drive(p, srv) >= 0, "second ask never came back")
+	ask = srv.requests[srv.requests.size() - 1]
+	t.check(ask.body.size() == 2 and not ask.body.has("world"), "ask without a game sent: %s" % [ask.body.keys()])
+	fm.queue_free()
+	srv.stop()
