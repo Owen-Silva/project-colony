@@ -113,7 +113,7 @@ func scene_test_polish_1210c_overview_immigration_row_visible(t) -> void:
 		sv.add_child(ov)
 		_scale(ov)
 		ov.open(s)
-		var fam: Control = ov.panel.find_child("FamiliesPanel", true, false)
+		var fam = ov.panel.find_child("FamiliesPanel", true, false)
 		t.check(fam != null, "%s: the Families card is in the overview" % vp)
 		if fam == null:
 			_done(sv, keep)
