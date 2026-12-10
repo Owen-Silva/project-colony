@@ -10,6 +10,7 @@ signal closed
 
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
 const DefsCit = preload("res://sim/citizens/defs_cit.gd")   # lane cit-sbx: /law names
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -38,6 +39,8 @@ const USAGE := {
 	"help": "/help",
 }
 const ERROR_COLOR := Color(1.0, 0.55, 0.45)
+const HOST_ONLY := "Only the host can use cheats in multiplayer."
+const OPEN_TO_ALL := ["seed", "help"]   # read-only lines anyone may use (everything else is a cheat)
 const INFO_COLOR := Color(1.0, 0.96, 0.88)
 
 var seed_value := 0
@@ -179,7 +182,7 @@ func submit(text: String) -> void:
 			history.append(line)
 			while history.size() > HISTORY_MAX:
 				history.pop_front()
-		var r := parse(line, _tick(), seed_value)
+		var r := parse(line, _tick(), seed_value, _is_host())
 		if String(r.reply) != "":
 			print_line(String(r.reply), bool(r.error))
 		if r.cmd is Dictionary:
@@ -212,7 +215,8 @@ func tab_complete() -> String:
 
 ## line -> {"cmd": Dictionary or null, "reply": String, "error": bool}. The leading "/" is optional and
 ## command words are case-insensitive; numbers become ints, words lowercase Strings.
-static func parse(line: String, tick: int, seed: int) -> Dictionary:
+## `host` false = a multiplayer client: cheats are refused (seed and help still answer). Single player passes true.
+static func parse(line: String, tick: int, seed: int, host := true) -> Dictionary:
 	var s := line.strip_edges()
 	if s.begins_with("/"):
 		s = s.substr(1).strip_edges()
@@ -220,6 +224,8 @@ static func parse(line: String, tick: int, seed: int) -> Dictionary:
 	if w.is_empty():
 		return _err("Type a command. Try /help")
 	var name := String(w[0]).to_lower()
+	if not host and COMMANDS.has(name) and not OPEN_TO_ALL.has(name):
+		return _err(HOST_ONLY)
 	var a: Array = []
 	for i in range(1, w.size()):
 		a.append(String(w[i]))
@@ -404,6 +410,12 @@ func _tick() -> int:
 	if p != null and "sim" in p and p.sim != null:
 		return int(p.sim.tick)
 	return 0
+
+## False only for a multiplayer client (single player and the host may cheat). Reads the bound session through
+## Contract, else main's `net` (the same lookup as the Players panel).
+func _is_host() -> bool:
+	var s = PlayersPanel.live_session(self)
+	return s == null or String(s.get("role")) != "client"
 
 func _set_text(s: String) -> void:
 	edit.text = s
