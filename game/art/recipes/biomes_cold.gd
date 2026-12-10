@@ -2628,6 +2628,7 @@ static func _build_highlands(s, seed: int) -> void:
 	s.add_ground("highlands_granite", _hl_granite(seed + 7005))
 	s.add_ground("highlands_snow", _hl_snow(seed + 7006))
 	s.add_ground("highlands_tarn", _hl_tarn(seed + 7007))
+	s.add_ground("highlands_cliff", _hl_cliff(seed + 7008))
 	var w := "bio/highlands/"
 	for v in 3:
 		_add(s, w + "heather%d" % v, _hl_heather(v, seed + 7100 + v))
@@ -2654,8 +2655,8 @@ static func _highlands_grounds() -> Dictionary:
 		K_ROCK: ["highlands_granite", 3.0, 4.0, 3.0, HIGH_GRANITE[0]],
 		K_SHORE: ["highlands_scree", 3.5, 3.0, 3.0, HIGH_GRANITE[0]],
 		K_WATER: ["highlands_tarn", 0.0, 0.0, 0.0, HIGH_TARN[0]],
-		K_HIGH: ["highlands_snow", 8.0, 5.0, 4.0, SNOW[1]],
-		K_ICE: ["highlands_snow", 8.0, 5.0, 4.0, SNOW[1]],
+		K_HIGH: ["highlands_snow", 8.0, 5.0, 4.0, HIGH_SNOW[1]],
+		K_ICE: ["highlands_snow", 8.0, 5.0, 4.0, HIGH_SNOW[1]],
 		K_SPARE: ["highlands_peat", 4.0, 4.0, 4.0, HIGH_PEAT[0]],
 	}
 
@@ -2832,6 +2833,113 @@ static func _hl_tarn(seed: int) -> Image:
 		Terrain._wput(m, x, y, w[5]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x - 1, y, w[3]))
 	return im
 
+## Cliff face under the snow ridge (the panel's "cliff" layer, never mirrored). The shader shows rows ~9-31
+## of a mountain tile and spills rows 0-12 into the tile below, so the face is a 64x32 strip tiled twice:
+## fy = rows below the lip. Snow gullies at the top run down between granite ribs; each rib is a jagged
+## crag (rim-lit left edge, lit left facet, dark right facet, crevice on its right, snow on its tip and on
+## a ledge or two); talus and snow pockets at the foot. Ribs vary 7-19 px wide, lean and stop at different
+## heights, so the face never reads as a row of planks.
+static func _hl_cliff(seed: int) -> Image:
+	var gr := HIGH_GRANITE
+	var sn := HIGH_SNOW
+	var s := Px.img(64, 32)
+	# back: gully snow at the top (lit, then shaded lower), shaded rock below, dark grit at the foot
+	for y in 32:
+		var fy := posmod(y - 9, 32)
+		for x in 64:
+			var nb := Px.noise(x, 0, seed, 6.0, 64)
+			var r := Px.rand01(x, y, seed + 1)
+			var c: Color = gr[1]
+			var sb := 7.0 + nb * 8.0
+			if fy < sb:
+				c = sn[3] if fy < sb * 0.45 else sn[2]
+				if fy == 0 or (fy < 3 and r < 0.35):
+					c = sn[4]
+				elif fy > sb - 2.0 and r < 0.5:
+					c = sn[1]
+			elif fy > 21:
+				c = gr[0] if r < 0.3 else gr[1]
+			elif r < 0.18:
+				c = gr[0]
+			s.set_pixel(x, y, c)
+	# ribs: back row first (taller tips), then a front row of shorter crags between them
+	for pass_i in 2:
+		var x := Px.hash3(pass_i, 0, seed) % 9 + pass_i * 6
+		var k := 0
+		var x_end := x + 64
+		while x < x_end:
+			var h := Px.hash3(k, pass_i, seed + 2)
+			var w := 7 + h % 13
+			var ax := float(x) + w * (0.35 + 0.3 * Px.rand01(k, pass_i, seed + 3))
+			var tip := 1 + (h >> 4) % 8 if pass_i == 0 else 7 + (h >> 4) % 7
+			var foot := 22 + (h >> 8) % 6
+			var lean := ((h >> 12) % 5 - 2) * 0.12
+			var sl := 0.55 + ((h >> 15) % 4) * 0.18
+			var sr := 0.55 + ((h >> 18) % 4) * 0.18
+			var ledge := tip + 5 + (h >> 21) % 6
+			for fy in range(tip, foot + 1):
+				var d := float(fy - tip)
+				var lx := roundi(maxf(ax - 0.5 - d * sl, ax - w * 0.6))
+				var rx := roundi(minf(ax + 0.5 + d * sr, ax + w * 0.6))
+				# a ragged foot: the rib breaks up into blocks over its last rows
+				if fy > foot - 3 and Px.rand01(k, fy, seed + 4) < 0.4:
+					lx += 1 + (fy & 1)
+				var ridge := ax + d * lean
+				var row := posmod(fy + 9, 32)
+				for xx in range(lx, rx + 1):
+					var c: Color
+					if float(xx) < ridge:
+						c = gr[3]
+						if xx == lx and d < 12.0:
+							c = gr[4]
+						elif d > 12.0 and Px.rand01(xx, fy, seed + 5) < 0.3:
+							c = gr[2]
+					else:
+						c = gr[2] if float(xx) < ridge + 1.5 else gr[1]
+						if xx == rx:
+							c = gr[0]
+					if fy == ledge and xx > lx and xx < rx:
+						c = gr[0]
+					elif fy == ledge - 1 and xx > lx and float(xx) < ridge + 2.0:
+						c = sn[3] if float(xx) < ridge else sn[2]
+					elif fy == ledge + 1 and float(xx) < ridge and xx > lx:
+						c = gr[4]
+					if d < 1.5:
+						c = sn[4] if float(xx) < ridge else sn[3]
+					elif d < 2.5 and float(xx) < ridge - 1.0:
+						c = sn[3]
+					s.set_pixel(posmod(xx, 64), row, c)
+				# crevice shadow cast to the right of the rib
+				if fy > tip + 1:
+					s.set_pixel(posmod(rx + 1, 64), row, gr[0])
+			x += w - 1 - (h >> 24) % 3
+			k += 1
+	# talus at the foot: small angular stones (lit top, dark right, grit shadow) and snow pockets
+	for i in 26:
+		var h := Px.hash3(i, 9, seed + 6)
+		var tx := h % 64
+		var fy := 22 + (h >> 6) % 9
+		var tw := 2 + (h >> 10) % 4
+		var th := 1 + (h >> 13) % 2
+		if (h >> 15) % 4 == 0:
+			for xx in tw + 2:
+				s.set_pixel(posmod(tx + xx, 64), posmod(fy + 9, 32), sn[3] if xx < tw else sn[2])
+			continue
+		for j in th + 1:
+			for xx in tw + 1:
+				var c: Color = gr[2]
+				if j == 0:
+					c = gr[4] if xx < tw - 1 else gr[3]
+				if xx == tw:
+					c = gr[1]
+				if j == th:
+					c = gr[0]
+				s.set_pixel(posmod(tx + xx, 64), posmod(fy + 9 + j, 32), c)
+	var im := Px.img(64, 64)
+	im.blit_rect(s, Rect2i(0, 0, 64, 32), Vector2i(0, 0))
+	im.blit_rect(s, Rect2i(0, 0, 64, 32), Vector2i(0, 32))
+	return im
+
 # --- Highlands flora -------------------------------------------------------------------------------
 
 ## Snow dusting on the top edge of every column above row ymax (the sample cloudberry's look).
@@ -2841,9 +2949,9 @@ static func _hl_dust(c: Image, sd: int, ymax: int, split_x: float, every: int) -
 		for y in range(0, ymax):
 			if src.get_pixel(x, y).a > 0.5:
 				if Px.hash3(x, 3, sd) % every != 0:
-					c.set_pixel(x, y, SNOW[4] if x < split_x else SNOW[3])
+					c.set_pixel(x, y, HIGH_SNOW[4] if x < split_x else HIGH_SNOW[3])
 					if Px.hash3(x, 4, sd) % 2 == 0 and y + 1 < ymax and src.get_pixel(x, y + 1).a > 0.5:
-						c.set_pixel(x, y + 1, SNOW[2])
+						c.set_pixel(x, y + 1, HIGH_SNOW[2])
 				break
 
 ## The sample's two-pass shrub: a flat dark back rim per lobe, then lit lobes painted over it.
@@ -3021,7 +3129,7 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 		var p: Array = skirt[i]
 		Plants._clump(sk, cx + p[0], gy - p[1], p[2], p[3], HIGH_KRUMM, 0.0, sd + 30 + i, CLEAR, true, 2.6, 0.06)
 	# a small drift against the windward foot
-	Px.ellipse(c, cx + float(skirt[0][0]) - 2.0, gy + 0.4, 3.5, 1.4, SNOW[2])
+	Px.ellipse(c, cx + float(skirt[0][0]) - 2.0, gy + 0.4, 3.5, 1.4, HIGH_SNOW[2])
 	for y in 60:
 		for x in 64:
 			var fc := f.get_pixel(x, y)
@@ -3046,9 +3154,9 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 			if hh % 5 == 0:
 				continue
 			var lim := split - 3.0 if on_f else cx - 5.0
-			c.set_pixel(x, y, SNOW[4] if x < lim else SNOW[3])
+			c.set_pixel(x, y, HIGH_SNOW[4] if x < lim else HIGH_SNOW[3])
 			if hh % 2 == 0 and c.get_pixel(x, y + 1).a > 0.5:
-				c.set_pixel(x, y + 1, SNOW[2])
+				c.set_pixel(x, y + 1, HIGH_SNOW[2])
 	var t := Plants._finish(c, Vector2i(int(cx), gy), 1)
 	t["sh"] = sp[6]
 	return t
@@ -3477,9 +3585,9 @@ static func _hl_wind(v: int, sd: int) -> Image:
 			var u := (x + 0.5) / w
 			var k := 2 if (u > 0.3 and u < 0.75) else (1 if (u > 0.12 and u < 0.9) else 0)
 			var y := roundi(1.0 + 1.5 * sin(u * PI) * (1.0 if v == 0 else 0.6))
-			c.set_pixel(x, h - 1 - y, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[k]))
+			c.set_pixel(x, h - 1 - y, Color(HIGH_SNOW[4].r, HIGH_SNOW[4].g, HIGH_SNOW[4].b, tiers[k]))
 			if u > 0.45 and u < 0.85:
-				c.set_pixel(x, h - 1 - y + 2 if h - 1 - y + 2 < h else h - 1, Color(SNOW[3].r, SNOW[3].g, SNOW[3].b, tiers[0]))
+				c.set_pixel(x, h - 1 - y + 2 if h - 1 - y + 2 < h else h - 1, Color(HIGH_SNOW[3].r, HIGH_SNOW[3].g, HIGH_SNOW[3].b, tiers[0]))
 		return c
 	for x in w:
 		var u := (x + 0.5) / w * 2.0 - 1.0
@@ -3491,9 +3599,9 @@ static func _hl_wind(v: int, sd: int) -> Image:
 		for y in range(top, bot + 1):
 			var depth := (y - top) / maxf(th, 1.0)
 			var k := 0 if (depth < 0.3 or th < 3.0) else (1 if (depth < 0.65 or th < 6.0) else 2)
-			c.set_pixel(x, y, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[k]))
+			c.set_pixel(x, y, Color(HIGH_SNOW[4].r, HIGH_SNOW[4].g, HIGH_SNOW[4].b, tiers[k]))
 		if u > -0.2:
-			c.set_pixel(x, h - 1, Color(SNOW[4].r, SNOW[4].g, SNOW[4].b, tiers[1] if u < 0.6 else tiers[0]))
+			c.set_pixel(x, h - 1, Color(HIGH_SNOW[4].r, HIGH_SNOW[4].g, HIGH_SNOW[4].b, tiers[1] if u < 0.6 else tiers[0]))
 	return c
 
 ## The highlands panel (id "highlands"): a snow ridge with a cliff along the top, scree fans and granite
@@ -3605,7 +3713,8 @@ static func _highlands_panel() -> Dictionary:
 		var h := Px.hash3(i, 3, 7420)
 		over.append([w + "wind%d" % ((h >> 4) % 4), 260 + h % 480, 300 + (h >> 9) % 540, 1.0])
 	return {"id": "highlands", "title": "Highlands", "tag": "start planet", "grounds": g, "water": "~",
-		"shallow": HIGH_TARN[3], "foam": HIGH_TARN[5], "mountain": "^", "cliff_top": SNOW[4],
+		"shallow": HIGH_TARN[3], "foam": HIGH_TARN[5], "mountain": "^", "cliff": "highlands_cliff",
+		"cliff_top": HIGH_SNOW[4], "nomirror": ["highlands_cliff", "cliff", "farmland"],
 		"map": Hub.rows(m), "objects": o, "over": over}
 
 ## Highlands colours (v0 = cold upland moor). Foliage: heather (olive stems + purple bloom), juniper
@@ -3622,6 +3731,9 @@ const HIGH_PEAT := [Color("#16151e"), Color("#262229"), Color("#3a3232"), Color(
 const HIGH_GRANITE := [Color("#2c2c3c"), Color("#484a5a"), Color("#6a6b78"), Color("#908f98"), Color("#bcb8b8")]
 const HIGH_TARN := [Color("#101a2a"), Color("#182a40"), Color("#24405a"), Color("#386078"), Color("#6a96aa"),
 	Color("#b4d2dc")]
+## Highlands snow (fixed): the sample SNOW ramp pre-compensated for the world grade (warmth + day tint cut blue
+## ~15%, so SNOW[4] f6f6f0 lands cream). These land cool white (dddfda) over blue-grey shades in the game.
+const HIGH_SNOW := [Color("#50629c"), Color("#7890c8"), Color("#a0b6ea"), Color("#bed2fc"), Color("#d0e0fe")]
 ## Fixed (never recoloured): goat coat / pale beard + belly / horn, snow leopard coat + eye, juniper berries,
 ## alpine flowers (gentian blue, saxifrage yellow).
 const HIGH_GOAT := [Color("#262430"), Color("#463e42"), Color("#6e6054"), Color("#998670"), Color("#c6b496")]
@@ -3635,7 +3747,7 @@ const HIGH_SAXI := [Color("#a87a1a"), Color("#e8c040"), Color("#fff0a0")]
 
 static func _highlands_ramps() -> Dictionary:
 	return {
-		"fixed": [SNOW, LICHEN, HIGH_GOAT, HIGH_GOAT_PALE, HIGH_HORN, HIGH_LEO, HIGH_LEO_EYE, HIGH_BERRY,
+		"fixed": [SNOW, HIGH_SNOW, LICHEN, HIGH_GOAT, HIGH_GOAT_PALE, HIGH_HORN, HIGH_LEO, HIGH_LEO_EYE, HIGH_BERRY,
 			HIGH_GENTIAN, HIGH_SAXI] + _potato_fixed() + _deposit_fixed() + SAMPLE_FIXED,
 		"foliage": [
 			{"name": "moor", "HIGH_HEATHER": HIGH_HEATHER, "HIGH_BLOOM": HIGH_BLOOM, "HIGH_JUNIPER": HIGH_JUNIPER,
@@ -3660,10 +3772,10 @@ static func _highlands_ramps() -> Dictionary:
 				"HIGH_MOOR": _hex("1e1c24 32303a 4a4448 66604e 8a8262"),
 				"HIGH_PEAT": _hex("121418 1e2222 2c3230 404a3e"),
 				"HIGH_GRANITE": _hex("26282e 3c3f46 585c62 7a7e80 a4a8a4")},
-			{"name": "red granite", "HIGH_GRASS": _hex("2e2a2c 4c4236 72633e 9c8a50 c8b874"),
+			{"name": "red granite", "HIGH_GRASS": _hex("22343a 365240 557548 7c9c58 a8c47c"),
 				"HIGH_MOOR": _hex("2a1c22 462c30 66403a 8a5c46 b0845e"),
 				"HIGH_PEAT": _hex("1c1418 2e2022 44302a 5e4634"),
-				"HIGH_GRANITE": _hex("3a2a30 5a4244 7e6058 a4847a cab0a0")},
+				"HIGH_GRANITE": _hex("3a282e 603c4c 8a5e72 b08898 d2bad0")},
 			{"name": "limestone", "HIGH_GRASS": _hex("2c3a3e 4a5c52 708262 9aa87a c8d0a4"),
 				"HIGH_MOOR": _hex("2e2c36 4a4650 6a6468 8e8880 b6b0a2"),
 				"HIGH_PEAT": _hex("1e1e26 30303a 46464c 62625e"),
@@ -3671,7 +3783,7 @@ static func _highlands_ramps() -> Dictionary:
 		],
 		"water": [
 			{"name": "tarn", "HIGH_TARN": HIGH_TARN},
-			{"name": "peat stained", "HIGH_TARN": _hex("140e10 24181a 382620 523a2a 7a6046 b8a488")},
+			{"name": "peat stained", "HIGH_TARN": _hex("120a0c 281610 44260f 7a4a1c b49c80 e4dccc")},
 			{"name": "glacial", "HIGH_TARN": _hex("0e2a36 14424e 1e6068 34868a 6ab4b0 bce4dc")},
 			{"name": "storm steel", "HIGH_TARN": _hex("16181e 262a34 3a404c 56606a 848e96 c4ccd0")},
 		],
