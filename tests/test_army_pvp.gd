@@ -269,8 +269,13 @@ func test_army_pvp_empty_state_adds_nothing(t) -> void:
 	re.colony_founded(1, 500)
 	var direct = _world(CHILL, 1)
 	direct.colony_founded(1, 500)
+	t.check(re.canonical().is_empty() and direct.canonical().is_empty(), "two colonies, no PvP event: no hash")
+	t.check(_json(re.to_dict()) == _json(direct.to_dict()) and not re.to_dict().is_empty(),
+		"join snapshot without the key + ensure_colony = the host's state (saved timers)")
+	re.pvp_hit(0, 1, P + 600)
+	direct.pvp_hit(0, 1, P + 600)
 	t.check(re.canonical() == direct.canonical() and not re.canonical().is_empty(),
-		"join snapshot without the key + ensure_colony = the host's state")
+		"the same first hit on both: the same hash words")
 
 func test_army_pvp_save_round_trip(t) -> void:
 	var a = Relations.new()
@@ -302,3 +307,170 @@ func test_army_pvp_matrix_key_edges(t) -> void:
 	r.set_pvp(false, -1, P + 200)
 	t.check(r.matrix_key(P + 300) == 0, "PvP off: key 0")
 	t.check(AD.faction_pid(_fac(3)) == 3 and AD.faction_pid(AD.Faction.BANDIT) == -1, "faction <-> pid mapping")
+
+# --- Hash gate: only a recorded PvP event hashes ----------------------------------------------------------
+
+## Every pure query at tick tt (the ones the wiring calls for targeting, previews, walls and the view).
+static func _queries(r, tt: int) -> void:
+	for a in 3:
+		for b in 3:
+			r.hostile(_fac(a), _fac(b), tt)
+			r.may_target(_fac(a), _fac(b), tt)
+			r.can_damage(a, b, tt)
+			r.can_rob(a, b, tt)
+			r.pair_war(a, b, tt)
+			r.retaliating(a, b, tt)
+			r.may_kill(a, b)
+		r.protected(a, tt)
+		r.protected_left(a, tt)
+		r.shielded(a, tt)
+		r.shield_state(a, tt)
+		r.live(a)
+		r.eliminated(a)
+		r.killer(a)
+		r.defeats(a)
+	r.matrix_key(tt)
+	r.shield_mask(tt)
+	r.war(tt)
+	r.notice_left(tt)
+	r.theft_cap(5000)
+	r.restart_count()
+
+func test_army_pvp_two_colonies_no_event_never_hash(t) -> void:
+	var r = _world(CHILL, 2)
+	t.check(r.ever_war and r.war(P), "two colonies + PvP on: war is possible")
+	var ev := [P + 1000, P + 1000 + GRACE * 2, P * 2, P * 2 + 3000, P * 3]   # command ticks, ascending
+	var done := 0
+	var bad := 0
+	var tt := 0
+	while tt < P * 4:
+		while done < ev.size() and tt >= int(ev[done]):
+			match done:
+				0: r.set_presence(1, false, tt)
+				1: r.set_presence(1, true, tt)
+				2: r.set_pvp(false, -1, tt)
+				3: r.set_pvp(true, 0, tt)
+				4: r.set_difficulty(HARD, tt)
+			done += 1
+		_queries(r, tt)
+		if r.hashed() or not r.canonical().is_empty():
+			bad += 1
+		tt += 997
+	t.check(done == ev.size(), "every command ran")
+	t.check(bad == 0, "no event over %d ticks: hashed() false and canonical() empty (bad=%d)" % [P * 4, bad])
+	r.colony_founded(2, P * 4)
+	r.ensure_colony(0, 0)
+	r.remove_colony(2)
+	t.check(not r.hashed() and r.canonical().is_empty(), "found / ensure / remove never hash")
+	t.check(not r.to_dict().is_empty(), "the multiplayer timers still save")
+
+func test_army_pvp_first_hit_flips_hash(t) -> void:
+	var r = _world(CHILL, 2)
+	var at := P + 10
+	r.set_presence(1, false, at)
+	t.check(not r.pvp_hit(0, 1, at + GRACE) and not r.hashed(), "a refused hit (shielded) records nothing, no hash")
+	r.set_presence(1, true, at + GRACE + 1)
+	var hit := at + GRACE + BACK + 5
+	t.check(not r.hashed() and r.canonical().is_empty(), "the tick before the first hit: no hash")
+	t.check(r.pvp_hit(0, 1, hit), "the first hit lands")
+	t.check(r.hashed() and not r.canonical().is_empty(), "hashed from the tick of the first hit")
+	var q = _world(CHILL, 2)
+	t.check(not q.pvp_hit(0, 1, 5) and q.hashed(), "a hit on a protected colony is still a recorded attempt")
+	t.check(not q.protected(0, 5), "and it ended the attacker's protection (state the hash must see)")
+
+func test_army_pvp_theft_wall_elim_flip_hash(t) -> void:
+	var at := P + 1
+	var a = _world(CHILL, 2)
+	t.check(a.rob(0, 1, 5000, 100, at) == 100 and a.hashed(), "theft flips the hash gate")
+	var w = _world(CHILL, 2)
+	t.check(w.building_damage(0, 1, false, 10, 50, at) == 50 and w.hashed(), "building damage flips it")
+	var hq = _world(CHILL, 2)
+	t.check(hq.building_damage(0, 1, true, 10, 50, at) == 0 and hq.hashed(), "an immune HQ hit is still an event")
+	var wall = _world(CHILL, 2)
+	t.check(wall.pvp_hit(0, 1, at) and wall.hashed(), "a wall hit (pvp_hit before walls.damage_by) flips it")
+	var d = _world(CHILL, 2)
+	t.check(d.building_lost(0, 1, false, true, 3, at) and d.hashed(), "a Chill defeat flips it")
+	var e = _world(HARD, 2)
+	t.check(e.check_eliminated(1, false, 0, -1, at) and e.hashed(), "an elimination flips it")
+	e.take_restarts()
+	t.check(e.hashed() and not e.canonical().is_empty(), "still hashed after the restart is taken")
+	e.colony_founded(1, at + 10)
+	t.check(e.hashed(), "and after the restarted colony is founded")
+	var z = _world(CHILL, 2)
+	t.check(z.rob(0, 1, 5000, 0, at) == 0 and z.building_damage(0, 1, false, 10, 0, at) == 0 and not z.hashed(),
+		"zero-amount calls return before recording: no hash")
+
+func test_army_pvp_off_world_never_hashes(t) -> void:
+	for diff in [CHILL, HARD, PEACEFUL]:
+		var r = _world(diff, 3, false)
+		var tt := 0
+		while tt < P * 3:
+			_queries(r, tt)
+			r.pvp_hit(0, 1, tt)
+			r.rob(1, 2, 5000, 100, tt)
+			r.building_damage(2, 0, false, 10, 50, tt)
+			r.building_lost(0, 1, true, false, 0, tt)
+			r.check_eliminated(2, false, 0, -1, tt)
+			tt += 4999
+		t.check(not r.hashed() and r.canonical().is_empty() and r.restart_count() == 0,
+			"PvP off (difficulty %d): every call refused, never hashes" % diff)
+	var p = _world(PEACEFUL, 2, true)
+	p.pvp_hit(0, 1, P * 2)
+	p.check_eliminated(1, false, 0, 0, P * 2)
+	t.check(not p.hashed() and p.canonical().is_empty(), "Peaceful with the setting on: never hashes")
+	var sp = _world(HARD, 1)
+	t.check(not sp.check_eliminated(0, false, 0, -1, P) and not sp.hashed(), "single player Hard: no elimination, no hash")
+
+func test_army_pvp_seen_flag_round_trip(t) -> void:
+	var a = _world(CHILL, 3)
+	a.set_presence(1, false, 77)
+	var d: Dictionary = a.to_dict()
+	t.check(not d.is_empty() and d.get("seen", true) == false, "no event: saved, flag false")
+	var b = Relations.new()
+	b.from_dict(_json(d))
+	t.check(not b.hashed() and _json(b.to_dict()) == _json(d), "round trip without an event: same save, no hash")
+	t.check(b.shield_state(1, 77 + GRACE) == 2 and b.protected_left(0, 5) == P - 5, "timers survive the round trip")
+	t.check(a.pvp_hit(0, 2, P + 3) and b.pvp_hit(0, 2, P + 3), "the same hit lands on both")
+	var d2: Dictionary = a.to_dict()
+	t.check(d2.get("seen", false) == true and a.canonical() == b.canonical(), "after the hit: flag saved, same hash")
+	var c = Relations.new()
+	c.from_dict(_json(d2))
+	t.check(c.hashed() and c.canonical() == a.canonical(), "round trip keeps the flag and the hash words")
+	var old: Dictionary = _json(d2)
+	old.erase("seen")
+	var o = Relations.new()
+	o.from_dict(old)
+	t.check(not o.hashed() and o.canonical().is_empty(), "an older dict without the flag loads as false")
+	var g = _world(CHILL, 2)
+	g.remove_colony(1)
+	var gd: Dictionary = g.to_dict()
+	var g2 = Relations.new()
+	g2.from_dict(_json(gd))
+	t.check(not gd.is_empty() and g2.ever_war, "war-possible worlds keep ever_war through a save")
+
+func test_army_pvp_shield_mask(t) -> void:
+	var r = _world(CHILL, 3)
+	var all := (1 << Relations.PLAYERS) - 1
+	t.check((r.shield_mask(P - 1) & 7) == 7, "every new colony is protected: bits 0-2 set")
+	t.check(r.shield_mask(P) == 0, "protection over: no bits")
+	r.set_presence(1, false, P + 10)
+	t.check(r.shield_mask(P + 10 + GRACE - 1) == 0, "grace: not shielded yet")
+	t.check(r.shield_mask(P + 10 + GRACE) == 2, "offline shield up: bit 1")
+	r.set_presence(1, true, P + 10 + GRACE * 2)
+	var back := P + 10 + GRACE * 2
+	t.check(r.shield_mask(back + BACK - 1) == 2 and r.shield_mask(back + BACK) == 0, "return window, then nothing")
+	r.building_lost(0, 2, false, true, 3, back + BACK)
+	t.check(r.shield_mask(back + BACK) == 4, "a Chill defeat re-protects: bit 2")
+	var bad := 0
+	for tt in [P - 1, P, P + 10 + GRACE, back + BACK - 1, back + BACK, back + BACK + P]:
+		for p in Relations.PLAYERS:
+			var bit: bool = ((r.shield_mask(tt) >> p) & 1) != 0
+			if r.war(tt) and bit != (r.protected(p, tt) or r.shielded(p, tt)):
+				bad += 1
+	t.check(bad == 0, "every bit matches protected or shielded (bad=%d)" % bad)
+	r.set_pvp(false, -1, back + BACK + 1)
+	t.check(r.shield_mask(back + BACK + 2) == all, "PvP off: every slot's walls are shielded")
+	var h: bool = r.hashed()
+	r.shield_mask(back + BACK + 3)
+	t.check(r.hashed() == h, "shield_mask is a pure query")
+	t.check(_world(CHILL, 1).shield_mask(P * 3) == all, "single colony: no war, all bits")
