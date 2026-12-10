@@ -473,6 +473,10 @@ func _compute_pull(c) -> int:
 		if b.done:
 			open += maxi(0, int(c.def(b.kind).get("cap", 0)) - int(b.workers))
 	var jobs := mini(PULL_JOBS, maxi(0, open - int(c.idle_count())) * PULL_JOBS / 5)
+	if c.cit != null and (int(c.cit.idle_mode) & 32) != 0:
+		# Lane cit-idle2 (round 2, s11 Hard: open jobs drew 44 settlers vs 16, and homeless groups of 3 died outside):
+		# a job draws a newcomer only as far as a bed waits (full at 6 free beds, as the beds part)
+		jobs = jobs * mini(6, maxi(0, int(c.housing_capacity()) - pop)) / 6
 	var safety := maxi(0, PULL_SAFETY - 5 * _bad.size() - 10 * _raids.size())
 	var p := beds + food + jobs + safety
 	if c.hunger > 0:

@@ -61,6 +61,8 @@ var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit w
 var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
 var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
 var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
+var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
+var _short := false              # derived: pub_food_short() at _short_tick
 var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
 # [cit.step, think (commons / crew logs, inside colony.step), cit_place (inside cit.step), landing, think calls,
@@ -490,6 +492,26 @@ func _crew_auto() -> void:
 		if int(b.workers) < want and Automation._can_work(col, b) and not pub_stocked(b, 3):
 			g.crew_slots += 1
 			return
+
+## Lane cit-idle2 (round 2 measure: herd's public food came from the levy on hand gatherers who kept gathering food
+## worth nothing more to their fed family; the lane let them rest, and s1 public food fell 955 -> 47 while the crew
+## shrank to 3 under ten open public places): the public food could not pay one more works-crew place, by the same
+## test _crew_auto grows by (income, and a reserve of 2 x FOOD_DAYS of the bill). No crew pay: never. Per tick cache.
+func pub_food_short() -> bool:
+	var t: int = int(c.tick)
+	if t == _short_tick:
+		return _short
+	_short_tick = t
+	var g = cit.gov
+	var pay: int = int(g.crew_pay)
+	_short = false
+	if pay > 0:
+		var pf := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			pf += cit.held(0, int(r))
+		var want: int = (int(g.crew_slots) + 1) * pay
+		_short = pf < want * FOOD_DAYS * 2 or want > int(g.food_income())
+	return _short
 
 ## Lane cit-food (late games ran the public food to ~0: the auto fill put free crew at the emptiest job, food or not,
 ## so a crew paid in meals sat at sawmills while the forager and farm stood half empty): the public food (every

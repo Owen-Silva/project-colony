@@ -485,8 +485,13 @@ func _work_pass(tick: int) -> int:
 ## the food and ran the public food down (s1 pop 54 vs 56, public food 165 vs 583), so nothing is picked at 0 today.
 ## J1 (v0.2.1 wage jobs): after the charter a posted wage job paid in coins is picked here (_pick0, value left at 0
 ## so any option worth something still wins at the next review).
+## Lane cit-idle2 (bit 2, round 2 measure): an adult with nothing worth doing gathers food by hand while the public
+## food could not pay one more crew place (host.pub_food_short): the levy on it is what pays the works crew (herd got
+## its public food this way). Food only (the dearest good filled the storage, above); never a good marked dry (no
+## room, or none in reach of home), so the old idle stander with no food in reach still rests.
 func _next_work(_cur_job: int, _cur_jt: int, _builders: int) -> void:
-	pass
+	if (_c.idle_mode & 2) != 0 and not _c.commons_dry(hid, FOOD) and _c.host.pub_food_short():
+		_pick0(DC.Job.COMMONS, FOOD)
 
 func _pick0(job: int, jt: int) -> void:
 	_bj = job

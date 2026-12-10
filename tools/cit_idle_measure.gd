@@ -65,7 +65,7 @@ func _initialize() -> void:
 	Sim.citizens_new_worlds = was
 	p.crew_auto = crew_mode != "default"
 	c = p.s.colony
-	var mode := _arg("mode", "31").to_int()
+	var mode := _arg("mode", "63").to_int()
 	if c.cit != null and "idle_mode" in c.cit:
 		c.cit.idle_mode = mode
 	var tag := "seed=%d diff=%d crew=%s" % [sd, diff, crew_mode]
