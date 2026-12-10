@@ -1,0 +1,567 @@
+extends SceneTree
+## Lane army-view: proof shots and a frame-cost bench of game/army_view.gd in the running game.
+## Cloud: tools/cloud_army_view.sh (shots at 1280x720 and 1920x1080) and tools/cloud_army_view_ab.sh (A/B bench).
+## Runs on 8f58332c too (copied into a clone for the A/B), so it preloads nothing from the lane: the view is
+## main.get("army_view") (null there).
+##   shots: godot --path . --resolution 1280x720 -s tools/army_view_tool.gd --no-title -- --shots --out=shots/av --tag=1280x720
+##   bench: godot --path . --resolution 1280x720 -s tools/army_view_tool.gd --no-title -- --bench=empty|battle|big [--off] [--secs=20] [--tag=A]
+## World: seed 4242 (--wseed), Chill, PRE_TICKS stepped headless, the stock topped up (walls are paid from it).
+## The TOOL sets each scene up on its own live test sim (spawns, orders, walls, hp, a forced raid); the view never
+## writes the sim. Shots, each scene built just before the camera goes there, each at 1x and ZOOM_IN:
+##   march (two squads in column on the move), fight (militia + archers vs bandit thugs, archers, a boss),
+##   gate (palisade + stone runs, towers, a damaged gate and pieces), turrets (gun turrets on a wall vs bandits),
+##   beasts (brutes + swarmers vs militia), pvp (a second player's squads vs mine: their colour, hostile ring),
+##   raid_march (a forced raid's column on the march + the cue; also 0.5x), raid_arrive (the party at its approach
+##   edge, walking in, + the cue). Prints "AVT SHOT <png> ..." per shot and "AVT SHOTS errors: N".
+## Bench: frame ms = wall time between SceneTree _process calls (vsync off, max_fps 0); view us = the view's own
+## update_view (army_view.last_usec, read every frame). empty = the cit bench pan (2x east, then command mode 0.5x
+## west); battle = 6 squads x 12 + a wall with gate, tower and 2 gun turrets, camera fixed at 1x; big = 1200 units
+## (50 squads a side) closing, camera fixed at 0.5x. --off detaches the view (army_view.main = null) in the same
+## world, so the view's whole cost (CPU + draw) = on - off.
+## Prints "AVT RESULT tag=.. case=.. off=.. frames=N avg_ms=.. p99_ms=.. view_us=.. worst_us=.. units=N drawn=N".
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Raids = preload("res://sim/army/raids.gd")
+const Commands = preload("res://sim/commands.gd")
+const Player = preload("res://sim/player.gd")
+
+const PRE_TICKS := 2 * 60 * Defs.TICK_RATE
+const PAN_TPS := 1.5
+const ZOOM_IN := 2.5
+const SETTLE_S := 2.5
+
+class Errs extends Logger:
+	var count := 0
+	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
+			_bt: Array[ScriptBacktrace]) -> void:
+		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
+			count += 1
+			print("AVT error: %s:%d: %s" % [file, line, why if why != "" else code])
+
+var main
+var s
+var mode := "shots"
+var kase := "empty"
+var off := false
+var tag := "x"
+var out := "shots/av"
+var wseed := 4242
+var secs := 20.0
+var _errs := Errs.new()
+var _t := 0.0
+var _boot := true
+var _jobs: Array = []        # [{"name": String, "setup": Callable|null, "settle": float, "zoom": float}]
+var _j := -1
+var _used: Array = []        # Rect2i boxes already given to a scene
+var _home := Vector2i.ZERO
+var _rid := -1
+var _hold := Vector2i(-1, -1)   # tile the hero is held on while a shot settles
+var _ok := true
+# bench
+var _phase := 0
+var _last := 0
+var _frames := PackedFloat64Array()
+var _vus := 0
+var _vn := 0
+var _vworst := 0
+var _x0 := 0
+var _y0 := 0
+
+func _initialize() -> void:
+	OS.add_logger(_errs)
+	for a in OS.get_cmdline_user_args():
+		if a == "--shots":
+			mode = "shots"
+		elif a.begins_with("--bench="):
+			mode = "bench"
+			kase = a.substr(8)
+		elif a == "--off":
+			off = true
+		elif a.begins_with("--out="):
+			out = a.substr(6)
+		elif a.begins_with("--tag="):
+			tag = a.substr(6)
+		elif a.begins_with("--wseed="):
+			wseed = a.substr(8).to_int()
+		elif a.begins_with("--secs="):
+			secs = a.substr(7).to_float()
+	Engine.max_fps = 0
+	if mode == "bench":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	else:
+		DirAccess.make_dir_recursive_absolute(out)
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+
+func _av():
+	return main.get("army_view")
+
+# --- world + scene helpers -------------------------------------------------------------------------------
+
+func _build() -> void:
+	var t0 := Time.get_ticks_msec()
+	s = Sim.new()
+	s.new_game(wseed)
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	if mode == "shots":
+		s.add_player("Sam", "Free Folk", 1)   # the pvp shot: a second player's squads in their own colour
+	for i in PRE_TICKS:
+		s.step()
+	_home = s.colony.home
+	var st = s.colony.stock
+	for i in st.size():
+		st[i] = 5000
+	s.colony.stock = st
+	main._attach(s)
+	main.set_hand("")
+	main.mouse_override = Vector2(-4000, -4000)
+	var av = _av()
+	if off and av != null:
+		av.main = null
+	print("AVT world tag=%s mode=%s case=%s seed %d tick %d players %d home %s camps %d view %s off %s, %d ms" % [tag,
+		mode, kase, wseed, s.tick, s.players.size(), _home, s.raids.camp_count(), av != null, off,
+		Time.get_ticks_msec() - t0])
+
+func _pin_light() -> void:
+	s.storm_t = 0
+	s.storm_next = s.tick + 30 * 3600
+	s.day_time = Defs.DAY_TICKS * 3 / 10
+
+func _goto(tx: int, ty: int, z: float) -> void:
+	s.hero_x = posmod(tx, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	s.hero_y = ty * Defs.SUB + Defs.SUB / 2
+	s.prev_x = s.hero_x
+	s.prev_y = s.hero_y
+	main._set_zoom(z)
+	main._reset_view()
+
+func _pass(tx: int, ty: int) -> bool:
+	return ty >= 1 and ty < Defs.WORLD_H - 1 and s.world.passable(posmod(tx, Defs.WORLD_W), ty)
+
+## Top-left tile of a w x h box (rings rmin..rmax round home) with at least `need` % passable tiles and clear of
+## the boxes given out before (3-tile margin). (-1, -1) when none.
+func _find(w: int, h: int, rmin: int, rmax: int, need: int = 100) -> Vector2i:
+	for r in range(rmin, rmax + 1, 2):
+		for k in range(-r, r + 1, 2):
+			for side in 4:
+				var cx := _home.x + (k if side < 2 else (r if side == 2 else -r))
+				var cy := _home.y + ((r if side == 0 else -r) if side < 2 else k)
+				var bx := cx - w / 2
+				var by := cy - h / 2
+				var box := Rect2i(bx - 3, by - 3, w + 6, h + 6)
+				var clash := false
+				for u in _used:
+					if (u as Rect2i).intersects(box):
+						clash = true
+						break
+				if clash or by < 2 or by + h >= Defs.WORLD_H - 2:
+					continue
+				var bad := 0
+				var lim := w * h * (100 - need) / 100
+				for yy in h:
+					for xx in w:
+						if not _pass(bx + xx, by + yy):
+							bad += 1
+					if bad > lim:
+						break
+				if bad <= lim:
+					_used.append(Rect2i(bx, by, w, h))
+					return Vector2i(bx, by)
+	print("AVT no open %dx%d box round home (r %d..%d)" % [w, h, rmin, rmax])
+	_ok = false
+	return Vector2i(-1, -1)
+
+## n units of `kind` in a block centred on (cx, cy), `cols` wide, 1 tile apart (only on passable tiles).
+func _squad(fac: int, kind: String, n: int, cx: int, cy: int, cols: int, sq: int = -1) -> int:
+	var a = s.army
+	if sq < 0:
+		sq = a.squads.create(fac)
+	var placed := 0
+	var i := 0
+	while placed < n and i < n * 3:
+		var tx := cx - cols / 2 + i % cols
+		var ty := cy + i / cols
+		i += 1
+		if not _pass(tx, ty):
+			continue
+		a.spawn(kind, fac, posmod(tx, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+		placed += 1
+	return sq
+
+func _order(sq: int, op: int, tx: int, ty: int, stance: int, form: int = AD.Form.LINE) -> void:
+	s.army.squads.stance[sq] = stance
+	s.army.squads.form[sq] = form
+	s.army.set_order(sq, op, posmod(tx, Defs.WORLD_W), ty)
+
+func _wall(x: int, y: int, x2: int, y2: int, kind: String) -> void:
+	var c := Commands.wall(s.tick, posmod(x, Defs.WORLD_W), y, posmod(x2, Defs.WORLD_W), y2, kind)
+	s.enqueue(c)
+	s.apply_due()
+
+## Knock a placed piece down to pct % of its hp (the damage stages).
+func _hurt(x: int, y: int, pct: int) -> void:
+	var w = s.colony.walls
+	var tx := posmod(x, Defs.WORLD_W)
+	if w.piece_at(tx, y) < 0:
+		print("AVT no wall piece at %d,%d to damage" % [tx, y])
+		return
+	var hm: int = w.hpmax_at(tx, y)
+	w.damage(tx, y, hm - hm * pct / 100)
+
+# --- scenes (the tool mutates its own test sim; the view only reads) ----------------------------------------
+
+func _sc_march() -> void:
+	var b := _find(30, 10, 12, 44)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 10, b.y + 6)
+	_goto(_hold.x, _hold.y, 1.0)
+	var m := _squad(AD.Faction.PLAYER, "militia", 10, b.x + 3, b.y + 2, 2)
+	var r := _squad(AD.Faction.PLAYER, "archer", 8, b.x + 2, b.y + 4, 2)
+	_order(m, AD.Op.MOVE, b.x + 28, b.y + 2, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
+	_order(r, AD.Op.MOVE, b.x + 27, b.y + 4, AD.Stance.DEFENSIVE, AD.Form.COLUMN)
+
+func _sc_fight() -> void:
+	var b := _find(26, 12, 12, 44)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 11, b.y + 7)
+	_goto(_hold.x, _hold.y, 1.0)
+	var m := _squad(AD.Faction.PLAYER, "militia", 12, b.x + 7, b.y + 3, 4)
+	var r := _squad(AD.Faction.PLAYER, "archer", 8, b.x + 3, b.y + 3, 4)
+	var t := _squad(AD.Faction.BANDIT, "bandit_thug", 10, b.x + 20, b.y + 3, 4)
+	_squad(AD.Faction.BANDIT, "bandit_boss", 1, b.x + 20, b.y + 6, 1, t)
+	var ba := _squad(AD.Faction.BANDIT, "bandit_archer", 6, b.x + 24, b.y + 3, 3)
+	_order(m, AD.Op.ENGAGE, b.x + 18, b.y + 4, AD.Stance.AGGRESSIVE)
+	_order(r, AD.Op.HOLD, b.x + 3, b.y + 3, AD.Stance.AGGRESSIVE)
+	_order(t, AD.Op.ENGAGE, b.x + 8, b.y + 4, AD.Stance.AGGRESSIVE)
+	_order(ba, AD.Op.HOLD, b.x + 24, b.y + 3, AD.Stance.AGGRESSIVE)
+
+func _sc_gate() -> void:
+	var b := _find(18, 9, 10, 40)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 8, b.y + 4)
+	_goto(_hold.x, _hold.y, 1.0)
+	var y1 := b.y + 2
+	var y2 := b.y + 6
+	_wall(b.x + 1, y1, b.x + 1, y1, "tower")
+	_wall(b.x + 2, y1, b.x + 7, y1, "palisade")
+	_wall(b.x + 8, y1, b.x + 8, y1, "gate")
+	_wall(b.x + 9, y1, b.x + 14, y1, "palisade")
+	_wall(b.x + 15, y1, b.x + 15, y1, "tower")
+	_wall(b.x + 3, y2, b.x + 7, y2, "stone_wall")
+	_wall(b.x + 8, y2, b.x + 8, y2, "stone_gate")
+	_wall(b.x + 9, y2, b.x + 13, y2, "stone_wall")
+	_hurt(b.x + 8, y1, 35)    # the damaged gate
+	_hurt(b.x + 5, y1, 20)
+	_hurt(b.x + 15, y1, 40)
+	_hurt(b.x + 8, y2, 45)
+	_hurt(b.x + 11, y2, 30)
+	print("AVT gate scene: %d wall pieces" % s.colony.walls.size())
+
+func _sc_turrets() -> void:
+	var b := _find(16, 13, 10, 40)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 8, b.y + 9)
+	_goto(_hold.x, _hold.y, 1.0)
+	var y := b.y + 7
+	_wall(b.x + 2, y, b.x + 4, y, "palisade")
+	_wall(b.x + 5, y, b.x + 5, y, "gun_turret")
+	_wall(b.x + 6, y, b.x + 9, y, "palisade")
+	_wall(b.x + 10, y, b.x + 10, y, "gun_turret")
+	_wall(b.x + 11, y, b.x + 13, y, "palisade")
+	var t := _squad(AD.Faction.BANDIT, "bandit_thug", 8, b.x + 8, b.y + 1, 4)
+	var ba := _squad(AD.Faction.BANDIT, "bandit_archer", 4, b.x + 8, b.y, 4)
+	_order(t, AD.Op.ENGAGE, b.x + 7, y - 1, AD.Stance.AGGRESSIVE)
+	_order(ba, AD.Op.ENGAGE, b.x + 8, y - 3, AD.Stance.AGGRESSIVE)
+	print("AVT turret scene: turrets %d" % _turrets())
+
+func _sc_beasts() -> void:
+	var b := _find(22, 10, 12, 44)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 10, b.y + 6)
+	_goto(_hold.x, _hold.y, 1.0)
+	var m := _squad(AD.Faction.PLAYER, "militia", 10, b.x + 5, b.y + 2, 4)
+	var br := _squad(AD.Faction.BEAST, "brute", 2, b.x + 16, b.y + 2, 2)
+	var sw := _squad(AD.Faction.BEAST, "swarmer", 10, b.x + 18, b.y + 4, 5)
+	_order(m, AD.Op.HOLD, b.x + 5, b.y + 2, AD.Stance.AGGRESSIVE)
+	_order(br, AD.Op.ENGAGE, b.x + 6, b.y + 3, AD.Stance.AGGRESSIVE)
+	_order(sw, AD.Op.ENGAGE, b.x + 6, b.y + 4, AD.Stance.AGGRESSIVE)
+
+func _sc_pvp() -> void:
+	if s.players.size() < 2:
+		print("AVT pvp: no second player")
+		return
+	var b := _find(22, 10, 12, 44)
+	if b.x < 0 and b.y < 0:
+		return
+	_hold = Vector2i(b.x + 10, b.y + 6)
+	_goto(_hold.x, _hold.y, 1.0)
+	var f1: int = Player.faction_of(1)
+	var m := _squad(AD.Faction.PLAYER, "militia", 8, b.x + 5, b.y + 2, 4)
+	var r := _squad(AD.Faction.PLAYER, "archer", 6, b.x + 3, b.y + 5, 3)
+	var e := _squad(f1, "swordsman", 8, b.x + 16, b.y + 2, 4)
+	var er := _squad(f1, "rider", 4, b.x + 18, b.y + 5, 2)
+	_order(m, AD.Op.ENGAGE, b.x + 14, b.y + 3, AD.Stance.AGGRESSIVE)
+	_order(r, AD.Op.HOLD, b.x + 3, b.y + 5, AD.Stance.AGGRESSIVE)
+	_order(e, AD.Op.ENGAGE, b.x + 7, b.y + 3, AD.Stance.AGGRESSIVE)
+	_order(er, AD.Op.ENGAGE, b.x + 7, b.y + 5, AD.Stance.AGGRESSIVE)
+	print("AVT pvp: faction %d hostile to mine %s" % [f1, AD.hostile(AD.Faction.PLAYER, f1)])
+
+## A forced raid on my colony (the tool calls the raid scheduler's own launch; protection lifted on this test sim),
+## stepped to the middle of its march.
+func _sc_raid_march() -> void:
+	var rz = s.raids
+	var cx := posmod(_home.x + 92, Defs.WORLD_W)
+	var cy := clampi(_home.y + 6, 10, Defs.WORLD_H - 11)
+	var c: int = rz.add_camp(cx, cy, 0, s.tick)
+	if c < 0:
+		print("AVT raid: add_camp failed")
+		_ok = false
+		return
+	var cols: PackedInt64Array = rz.cols
+	cols[Raids.K_PROT_FROM] = s.tick - Raids.PROTECTION_TICKS - 10   # my slot (pid 0): protection over
+	rz.cols = cols
+	rz._launch(c, 0, 12, s.tick, 0, 0, 0, 0, 0, 10000)
+	rz._recompute_next()
+	_rid = int(rz.next_raid_id) - 1
+	var info: Dictionary = rz.raid_info(_rid)
+	var half: int = (int(info.arrive) - s.tick) / 2
+	for i in half:
+		s.step()
+	var p := _raid_pos()
+	_hold = Vector2i(p.x, p.y + 3)
+	_goto(_hold.x, _hold.y, 1.0)
+	print("AVT raid %d: camp %d at %d,%d units %d launch %d arrive %d now %d column at %s state %d" % [_rid, c, cx, cy,
+		int(info.units), int(info.launch), int(info.arrive), s.tick, p, int(rz.raid_info(_rid).state)])
+
+func _raid_pos() -> Vector2i:
+	var info: Dictionary = s.raids.raid_info(_rid)
+	var f: Array = info.from
+	var e: Array = info.edge
+	var k := clampf(float(s.tick - int(info.launch)) / maxf(1.0, float(int(info.arrive) - int(info.launch))), 0.0, 1.0)
+	var dx := float(posmod(int(e[0]) - int(f[0]) + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2)
+	return Vector2i(int(f[0]) + int(dx * k), int(lerpf(float(f[1]), float(e[1]), k)))
+
+func _sc_raid_wide() -> void:
+	main._set_zoom(0.5)
+
+func _sc_raid_arrive() -> void:
+	if _rid < 0:
+		return
+	var guard := 0
+	while int(s.raids.raid_info(_rid).state) == Raids.RS_MARCH and guard < 3000:
+		s.step()
+		guard += 1
+	var info: Dictionary = s.raids.raid_info(_rid)
+	var e: Array = info.edge
+	_hold = Vector2i(int(e[0]) - 3, int(e[1]) - 5)
+	_goto(_hold.x, _hold.y, 1.0)
+	print("AVT raid %d arrived after %d more ticks: state %d squads %d edge %s" % [_rid, guard, int(info.state),
+		s.raids.party_squads(_rid).size(), e])
+
+# --- shots ---------------------------------------------------------------------------------------------------
+
+func _plan() -> void:
+	var sc := [["march", _sc_march, 2.5], ["fight", _sc_fight, 4.0], ["gate", _sc_gate, 2.0],
+		["turrets", _sc_turrets, 3.0], ["beasts", _sc_beasts, 3.0], ["pvp", _sc_pvp, 3.5],
+		["raid_march", _sc_raid_march, 2.5], ["raid_arrive", _sc_raid_arrive, 2.0]]
+	for x in sc:
+		_jobs.append({"name": "%s_1x" % x[0], "setup": x[1], "settle": float(x[2]), "zoom": 1.0})
+		_jobs.append({"name": "%s_z" % x[0], "setup": null, "settle": 0.9, "zoom": ZOOM_IN})
+		if x[0] == "raid_march":
+			_jobs.append({"name": "raid_wide", "setup": _sc_raid_wide, "settle": 1.5, "zoom": 0.5})
+
+func _shots_step(d: float) -> bool:
+	if _j >= _jobs.size():
+		var av = _av()
+		print("AVT SHOTS errors: %d%s view worst %d us" % [_errs.count + (0 if _ok else 1), "" if _ok else " (setup failed)",
+			av.worst_usec if av != null else -1])
+		return true
+	_pin_light()
+	if _hold.x >= 0 or _hold.y >= 0:   # the hero stays on the shot's spot (the camera follows him)
+		s.hero_x = posmod(_hold.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+		s.hero_y = _hold.y * Defs.SUB + Defs.SUB / 2
+	var job: Dictionary = _jobs[_j]
+	if _t > float(job.settle):
+		_shot(String(job.name))
+		_next()
+	return false
+
+func _next() -> void:
+	_j += 1
+	_t = 0.0
+	if _j < _jobs.size():
+		var job: Dictionary = _jobs[_j]
+		if job.setup != null:
+			job.setup.call()
+		main._set_zoom(float(job.zoom))
+
+func _shot(name: String) -> void:
+	var img: Image = root.get_texture().get_image()
+	var p := out.path_join("av_%s_%s.png" % [name, tag])
+	img.save_png(p)
+	var av = _av()
+	var a = s.army
+	var fac := PackedInt32Array()
+	fac.resize(4)
+	for u in int(a.n):
+		if int(a.state[u]) != AD.St.FREE:
+			var f: int = int(a.faction[u])
+			fac[mini(f, 3)] += 1
+	print("AVT SHOT %s %s zoom %.2f tick %d units player/bandit/beast/other %d/%d/%d/%d drawn %d walls %d turrets %d raids %d view %d us" % [
+		p, img.get_size(), main.zoom, s.tick, fac[0], fac[1], fac[2], fac[3], av.units_drawn if av != null else -1,
+		s.colony.walls.size(), _turrets(), s.raids.raid_count(), av.last_usec if av != null else -1])
+
+# --- bench ---------------------------------------------------------------------------------------------------
+
+func _bench_setup() -> void:
+	if kase == "battle":
+		var b := _find(30, 18, 10, 40, 90)
+		_hold = Vector2i(b.x + 15, b.y + 13)
+		_goto(_hold.x, _hold.y, 1.0)
+		var y := b.y + 8
+		_wall(b.x + 4, y, b.x + 4, y, "tower")
+		_wall(b.x + 5, y, b.x + 9, y, "palisade")
+		_wall(b.x + 10, y, b.x + 10, y, "gun_turret")
+		_wall(b.x + 11, y, b.x + 14, y, "palisade")
+		_wall(b.x + 15, y, b.x + 15, y, "gate")
+		_wall(b.x + 16, y, b.x + 19, y, "palisade")
+		_wall(b.x + 20, y, b.x + 20, y, "gun_turret")
+		_wall(b.x + 21, y, b.x + 25, y, "palisade")
+		_hurt(b.x + 15, y, 40)
+		var p1 := _squad(AD.Faction.PLAYER, "militia", 12, b.x + 10, b.y + 10, 6)
+		var p2 := _squad(AD.Faction.PLAYER, "archer", 12, b.x + 20, b.y + 10, 6)
+		var p3 := _squad(AD.Faction.PLAYER, "swordsman", 12, b.x + 15, b.y + 13, 6)
+		var e1 := _squad(AD.Faction.BANDIT, "bandit_thug", 12, b.x + 9, b.y + 1, 6)
+		var e2 := _squad(AD.Faction.BANDIT, "bandit_archer", 12, b.x + 21, b.y + 1, 6)
+		var e3 := _squad(AD.Faction.BANDIT, "bandit_thug", 11, b.x + 15, b.y + 3, 6)
+		_squad(AD.Faction.BANDIT, "bandit_boss", 1, b.x + 15, b.y + 5, 1, e3)
+		_order(p1, AD.Op.HOLD, b.x + 10, b.y + 10, AD.Stance.AGGRESSIVE)
+		_order(p2, AD.Op.HOLD, b.x + 20, b.y + 10, AD.Stance.AGGRESSIVE)
+		_order(p3, AD.Op.HOLD, b.x + 15, b.y + 12, AD.Stance.AGGRESSIVE)
+		_order(e1, AD.Op.ENGAGE, b.x + 15, y + 1, AD.Stance.AGGRESSIVE)
+		_order(e2, AD.Op.ENGAGE, b.x + 21, y - 4, AD.Stance.AGGRESSIVE)
+		_order(e3, AD.Op.ENGAGE, b.x + 15, y + 1, AD.Stance.AGGRESSIVE)
+	elif kase == "big":
+		var b := _find(70, 22, 12, 60, 75)
+		_hold = Vector2i(b.x + 35, b.y + 20)
+		_goto(_hold.x, _hold.y, 0.5)
+		var left := []
+		var right := []
+		for side in 2:
+			var x0 := b.x + (0 if side == 0 else 40)
+			var placed := 0
+			var sq := -1
+			var i := 0
+			while placed < 600 and i < 30 * 24:
+				var tx := x0 + i % 30
+				var ty := b.y + i / 30
+				i += 1
+				if not _pass(tx, ty):
+					continue
+				if placed % 12 == 0:
+					sq = s.army.squads.create(AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT)
+					(left if side == 0 else right).append(sq)
+				s.army.spawn("militia" if side == 0 else "bandit_thug", AD.Faction.PLAYER if side == 0 else AD.Faction.BANDIT,
+					posmod(tx, Defs.WORLD_W) * AD.SUB + AD.SUB / 2, ty * AD.SUB + AD.SUB / 2, sq)
+				placed += 1
+		for sq in left:
+			_order(int(sq), AD.Op.ENGAGE, b.x + 50, b.y + 10, AD.Stance.AGGRESSIVE)
+		for sq in right:
+			_order(int(sq), AD.Op.ENGAGE, b.x + 20, b.y + 10, AD.Stance.AGGRESSIVE)
+	else:
+		var h: Vector2i = s.colony.home
+		_goto(h.x, h.y + 2, 2.0)
+	_x0 = s.hero_x
+	_y0 = s.hero_y
+	print("AVT bench %s: units %d walls %d turrets %d" % [kase, _live(), s.colony.walls.size(), _turrets()])
+
+func _turrets() -> int:
+	return s.defences.t_key.size() if s.defences != null else 0
+
+func _live() -> int:
+	var n := 0
+	var a = s.army
+	for u in int(a.n):
+		if int(a.state[u]) != AD.St.FREE:
+			n += 1
+	return n
+
+func _bench_step(d: float) -> bool:
+	_pin_light()
+	var av = _av()
+	if _phase > 0 and av != null and not off:
+		_vus += int(av.last_usec)
+		_vn += 1
+		_vworst = maxi(_vworst, int(av.last_usec))
+	var now := Time.get_ticks_usec()
+	if _phase > 0 and _last > 0:
+		_frames.append((now - _last) / 1000.0)
+	_last = now
+	if _phase == 0:
+		if _t > 2.0:
+			_phase = 1
+			_t = 0.0
+		return false
+	if kase != "empty":
+		s.hero_x = posmod(_hold.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2   # the camera stays on the battle
+		s.hero_y = _hold.y * Defs.SUB + Defs.SUB / 2
+		if _t >= secs:
+			_report()
+			return true
+		return false
+	var half := secs * 0.5
+	if _phase == 1:
+		s.hero_x = int(_x0 + _t * PAN_TPS * Defs.SUB)
+		s.prev_x = s.hero_x
+		if _t >= half:
+			_phase = 2
+			_t = 0.0
+			main.command.enter()
+		return false
+	main.command._cx -= PAN_TPS * 4.0 * Defs.TILE_PX * d
+	if _t >= half:
+		_report()
+		return true
+	return false
+
+func _report() -> void:
+	var f := _frames.duplicate()
+	f.sort()
+	var sum := 0.0
+	for v in f:
+		sum += v
+	var n := f.size()
+	var avg := sum / maxf(1.0, n)
+	var p99: float = f[mini(n - 1, int(n * 0.99))] if n > 0 else 0.0
+	var av = _av()
+	print("AVT RESULT tag=%s case=%s off=%d frames=%d avg_ms=%.2f p99_ms=%.2f view_us=%.1f worst_us=%d units=%d drawn=%d errors=%d" % [
+		tag, kase, 1 if off else 0, n, avg, p99, float(_vus) / maxf(1.0, _vn) if _vn > 0 else -1.0, _vworst if _vn > 0 else -1,
+		_live(), av.units_drawn if av != null and not off else -1, _errs.count])
+
+# --- main loop -----------------------------------------------------------------------------------------------
+
+func _process(d: float) -> bool:
+	_t += d
+	if _boot:
+		if _t < 3.0:
+			return false
+		_boot = false
+		_build()
+		_t = 0.0
+		if mode == "bench":
+			_bench_setup()
+			_phase = 0
+			return false
+		_plan()
+		_next()
+		return false
+	if mode == "bench":
+		return _bench_step(d)
+	return _shots_step(d)
