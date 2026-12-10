@@ -26,7 +26,7 @@ crons = ["17 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "colony-helper"
-database_id = "00000000-0000-0000-0000-000000000000" # replace with the id printed by `wrangler d1 create colony-helper`
+database_id = "a920864d-1b12-4bcb-b872-6a704500902a"
 migrations_dir = "migrations"
 
 [vars]

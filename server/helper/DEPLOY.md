@@ -47,8 +47,8 @@ documented form for API keys on that version, so the Console key works as-is.
 ```sh
 npm ci
 npx wrangler login                                # Owen's Cloudflare account, in the browser
-npx wrangler d1 create colony-helper              # prints database_id
-#   -> put it in wrangler.toml: [[d1_databases]] database_id = "<database-id>"
+npx wrangler d1 create colony-helper              # already done (colony-helper, WNAM)
+#   -> database_id is set in wrangler.toml; skip this line
 npx wrangler d1 migrations apply colony-helper --remote
 npx wrangler secret put ANTHROPIC_API_KEY         # paste the Console key (step 1.3)
 npx wrangler secret put ACCESS_TEAM_DOMAIN        # <team>.cloudflareaccess.com
