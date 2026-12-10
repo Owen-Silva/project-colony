@@ -1,0 +1,296 @@
+extends RefCounted
+## Lane server-mode (sm-app-server): the server process (game/server_main.gd, `-- --server <world_id>`) and the
+## title's Multiplayer > Run as server (game/main.gd run_server). The server runs in-process here: main gets its args
+## in `server_argv` and a `server_quit` hook instead of quitting the test run; the title's spawn goes through
+## `server_spawn`. The real two-process run (a headless server + a client joining it) is tools/cloud_server_win.sh.
+## Uses only user://test_tmp/<pid>/server_app*/, fixed test keys and ports from 41790: never the player's key or name.
+
+const Session = preload("res://net/session.gd")
+const Contract = preload("res://ui/contract.gd")
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const ServerMain = preload("res://game/server_main.gd")
+
+const KEY := "5e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e00"
+
+static func _tmp(t) -> String:
+	var d = t.get("tmp_dir")
+	return String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()
+
+## A port nobody listens on (never the game's own 41730).
+static func free_port(from := 41790) -> int:
+	for p in range(from, from + 200):
+		if Session.port_problem(p) == "":
+			return p
+	return -1
+
+## net/session.gd has this field (sm-net's server mode).
+static func _session_has(field: String) -> bool:
+	for p in Session.get_script_property_list():
+		if String(p.name) == field:
+			return true
+	return false
+
+## A main that runs as a server: `args` are its user args (after --), its worlds under `dir`.
+static func _server(t, dir: String, args: Array):
+	var m = load("res://game/main.gd").new()
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	m.mp_key = KEY
+	m.server_argv = args
+	m.server_quit = func(_code: int): pass   # (server_main keeps the code in exit_code)
+	t.root.add_child(m)
+	return m
+
+## A normal main (title up), its worlds under `dir`.
+static func _game(t, dir: String):
+	var m = load("res://game/main.gd").new()
+	m.save_dir = dir + "saves/"
+	m.worlds_dir = dir + "worlds/"
+	t.root.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m.mp_key = KEY
+	m.host_port = free_port()
+	m.title.remember_name = false   # never the player's saved name
+	return m
+
+static func _drop_server(t, m) -> void:
+	if m == null:
+		return
+	if m.is_inside_tree():
+		t.root.remove_child(m)   # (server_main._exit_tree saves a running world and lets the port go)
+	m.free()
+
+static func _end(m, was: int) -> void:
+	m._srv_pid = 0
+	m._server_unwatch()
+	if m.net != null:
+		m._net_close()
+	Contract.unbind_net()
+	Session.mp_ui = was
+	for w in m.world_store.list_worlds():
+		m.world_store.delete_world(String(w.id))
+	m.queue_free()
+
+static func _pump(sessions: Callable, done: Callable, ms: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	while not done.call() and Time.get_ticks_msec() - t0 < ms:
+		for x in sessions.call():
+			if x != null and is_instance_valid(x):
+				x.tick(0.0)
+		OS.delay_usec(500)
+
+func test_server_app_args(t) -> void:
+	t.check(ServerMain.wanted(["--server", "w"]) and ServerMain.wanted(["--server=w"]) and not ServerMain.wanted(["--mp"]) and not ServerMain.wanted([]),
+		"--server (or --server=<id>) in the user args makes a server")
+	t.check(ServerMain.server_id(["--port=5", "--server", "my-world"]) == "my-world" and ServerMain.server_id(["--server=w2"]) == "w2"
+		and ServerMain.server_id(["--server", "--port=5"]) == "", "the world id follows --server")
+	t.check(ServerMain.opt(["--name=Ann B", "--port=41801"], "port") == "41801" and ServerMain.opt(["--name=Ann B"], "name") == "Ann B"
+		and ServerMain.opt([], "civ") == "", "--<name>=<value> options")
+	var Main = load("res://game/main.gd")
+	var dev: Array = Main.server_args("w1", "Ann", "Ann Folk", 41801, 1, false, "C:/games/colony/")
+	t.check(dev == ["--path", "C:/games/colony", "--headless", "--", "--server", "w1", "--name=Ann", "--civ=Ann Folk", "--port=41801"],
+		"editor build: the project's path, headless, the world, names and port (%s)" % [dev])
+	var ex: Array = Main.server_args("w1", "Ann", "Ann Folk", 41801, 3, true, "res://")
+	t.check(ex == ["--headless", "--", "--server", "w1", "--name=Ann", "--civ=Ann Folk", "--port=41801", "--profile=3"],
+		"exported build: no --path; this copy's --profile goes along (%s)" % [ex])
+	t.check(ServerMain.READY_LINE % [41801, "w1", "ABCD-EFGH"] == "COLONY SERVER READY port=41801 world=w1 code=ABCD-EFGH", "the READY line")
+
+## A world with only its meta (as Create leaves it) lands, is saved, and is hosted as a server; Stop saves and exits 0;
+## a second server on it loads that save and keeps its invite code.
+func scene_test_server_app_lands_hosts_stops(t) -> void:
+	var dir := _tmp(t) + "server_app_land/"
+	var store = WorldStore.new(dir + "worlds/")
+	var meta: Dictionary = store.create_world("Srv Land", 2468, Defs.Difficulty.CHILL, "")
+	var id := String(meta.get("id", ""))
+	t.check(id != "" and not store.has_save(id), "a meta-only world (%s)" % id)
+	var port := free_port()
+	var m = _server(t, dir, ["--server", id, "--port=%d" % port, "--name=Admin", "--civ=Testers"])
+	var s = m.server
+	t.check(s != null and m.title == null and m.hud == null and not m.is_processing(), "main handed over to the server: no title, HUD or game loop")
+	if s == null:
+		_drop_server(t, m)
+		return
+	t.check(s.state == "ready" and s.exit_code == -1 and s.why == "", "the server is up (state %s, exit %d, why '%s')" % [s.state, s.exit_code, s.why])
+	if s.net == null:
+		_drop_server(t, m)
+		store.delete_world(id)
+		return
+	s.net.log_lines = false
+	t.check(String(s.net.role) == "host" and m.net == s.net, "its session hosts (role %s)" % s.net.role)
+	if _session_has("server"):
+		t.check(bool(s.net.server) and int(s.net.my_pid) == -1, "server mode: the server plays no colony (my_pid %d)" % s.net.my_pid)
+	t.check(String(s.net.my_name) == "Admin" and String(s.net.my_civ) == "Testers", "colony 0's names from --name / --civ")
+	t.check(Session.port_problem(port) != "", "it listens on --port %d" % port)
+	t.check(s.ready_line == "COLONY SERVER READY port=%d world=%s code=%s" % [port, id, s.net.code], "READY line: %s" % s.ready_line)
+	t.check(not s.ready_line.contains(KEY) and not s.ready_line.contains(KEY.substr(0, 8)), "the READY line never shows the key")
+	t.check(store.has_save(id) and s.saves == 1 and s.save_error == "", "the new world was saved before hosting")
+	var back = Sim.new()
+	t.check(store.load_sim(id, back) == "" and back.seed == 2468, "the saved world loads (seed %d)" % back.seed)
+	t.check(FileAccess.file_exists(store.world_dir(id) + "mp.json"), "mp.json next to the world's save")
+	t.check(m.sim == s.sim and m.world_id == id and not bool(s.sim.paused), "main.sim / world_id are the server's world, not paused")
+	var code := String(s.net.code)
+	# Stop (the admin's Stop server: the session's stop_requested; else server_main.stop()).
+	if s.net.has_method("stop_server"):
+		t.check(String(s.net.stop_server()) == "", "Stop server accepted")
+	else:
+		s.stop()
+	t.check(s.state == "done" and s.exit_code == ServerMain.EXIT_OK and s.saves == 2 and s.save_error == "",
+		"Stop saves, closes and quits 0 (state %s, exit %d, saves %d)" % [s.state, s.exit_code, s.saves])
+	t.check(Session.port_problem(port) == "", "the port is free again")
+	_drop_server(t, m)
+	# Again: the saved world loads (no new landing) and keeps its invite code.
+	var m2 = _server(t, dir, ["--server=" + id, "--port=%d" % port])
+	var s2 = m2.server
+	t.check(s2 != null and s2.state == "ready" and s2.saves == 0 and s2.sim.seed == 2468, "a second run loads the save (state %s)" % (s2.state if s2 != null else "none"))
+	if s2 != null and s2.net != null:
+		s2.net.log_lines = false
+		t.check(String(s2.net.code) == code, "the invite code is kept (%s)" % s2.net.code)
+		t.root.remove_child(m2)   # leaving the tree while hosting: saves and lets the port go
+		t.check(s2.saves == 1 and s2.state == "done" and Session.port_problem(port) == "", "closing a running server saves it (saves %d)" % s2.saves)
+	_drop_server(t, m2)
+	store.delete_world(id)
+
+## Every way it can't start says why on one line and quits with its code: port busy 2, no world 3, bad --port 4.
+func scene_test_server_app_start_failures(t) -> void:
+	var dir := _tmp(t) + "server_app_fail/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Srv Fail", 1111, Defs.Difficulty.CHILL, "").get("id", ""))
+	var port := free_port()
+	var hold := TCPServer.new()
+	t.check(hold.listen(port, "127.0.0.1") == OK, "the test holds port %d" % port)
+	var m = _server(t, dir, ["--server", id, "--port=%d" % port])
+	var s = m.server
+	t.check(s.state == "failed" and s.exit_code == ServerMain.EXIT_PORT and s.net == null and s.why == Session.port_problem(port),
+		"port busy: exit 2 with the port line (exit %d, '%s')" % [s.exit_code, s.why])
+	t.check(not store.has_save(id), "a busy port lands nothing")
+	_drop_server(t, m)
+	hold.stop()
+	m = _server(t, dir, ["--server", "no-such-world", "--port=%d" % port])
+	t.check(m.server.exit_code == ServerMain.EXIT_WORLD and m.server.why.contains("no-such-world"), "no such world: exit 3 ('%s')" % m.server.why)
+	_drop_server(t, m)
+	m = _server(t, dir, ["--server", "--port=%d" % port])
+	t.check(m.server.exit_code == ServerMain.EXIT_WORLD, "no world id: exit 3")
+	_drop_server(t, m)
+	m = _server(t, dir, ["--server", id, "--port=abc"])
+	t.check(m.server.exit_code == ServerMain.EXIT_HOST and m.server.why.contains("--port=abc"), "a bad --port: exit 4 ('%s')" % m.server.why)
+	_drop_server(t, m)
+	store.delete_world(id)
+
+## Title > Multiplayer > Run as server: names first (never hosted), then the server process is started with this
+## copy's arguments (never a key), the Host column says it is starting, retries while it starts, and says every failure.
+func scene_test_server_app_title_spawn(t) -> void:
+	var was: int = Session.mp_ui
+	Session.mp_ui = 1
+	var m = _game(t, _tmp(t) + "server_app_spawn/")
+	var id := String(m.world_store.create_world("Spawn World", 1357, Defs.Difficulty.CHILL, "").get("id", ""))
+	var calls: Array = []
+	m.server_spawn = func(exe: String, args: Array) -> int:
+		calls.append([exe, args])
+		return 4242
+	m.title.show_page("multiplayer")
+	m.title.select_host(id)
+	t.check(m.title._server_btn != null and not m.title._server_btn.disabled and m.title._server_btn.text == "Run as server",
+		"Run as server is on the Host column, enabled with a world selected")
+	t.check(m.title.server_selected() and m.title.current_page() == "names", "a never-hosted world asks for names first (page %s)" % m.title.current_page())
+	m.title._join_name.text = "Hosty"
+	m.title._name_changed("Hosty")
+	t.check(m.title.names_continue(), "names Continue accepted")
+	t.check(calls.size() == 1, "the server process was started once (%d)" % calls.size())
+	if calls.size() != 1:
+		_end(m, was)
+		return
+	var args: Array = calls[0][1]
+	t.check(String(calls[0][0]) == OS.get_executable_path(), "this game's own executable")
+	var tail: Array = args.slice(args.find("--"))
+	t.check(args.has("--headless") and tail.slice(0, 3) == ["--", "--server", id] and tail.has("--port=%d" % m.host_port)
+		and tail.has("--civ=" + m.title.host_civ), "args: headless, --server <id>, the names page's civ, the port (%s)" % [args])
+	t.check(args.has("--path") == not OS.has_feature("template"), "--path only when not exported")
+	var leak := false
+	for a in args:
+		leak = leak or String(a).contains(KEY) or String(a).contains(KEY.substr(0, 8))
+	t.check(not leak, "no key in the arguments")
+	t.check(not m.world_store.has_save(id) and not m.playing and m.title.visible, "the title lands nothing itself (the server does)")
+	t.check(m._srv_pid == 4242 and m.net != null and String(m.net.role) == "client", "joining 127.0.0.1:%d" % m.host_port)
+	t.check(m.title._host_label.text == "Starting the server..." and m.title._host_label.visible, "Host column: '%s'" % m.title._host_label.text)
+	t.check(m.title.names_continue() and calls.size() == 1 and m.title._host_label.text == "Starting the server...",
+		"Continue again while it starts: no second server")
+	if m.net != null:
+		m.net.log_lines = false
+	# Nothing listens there: the join fails, and is tried again while the server starts.
+	_pump(func(): return [m.net], func(): return m.net == null, 6000)
+	t.check(m.net == null and m._srv_pid == 4242 and m._srv_retry_at > 0, "an unreachable server is tried again (pid %d)" % m._srv_pid)
+	t.check(m.title._host_label.text == "Starting the server...", "no 'Could not reach' flash while it starts ('%s')" % m.title._host_label.text)
+	m._srv_retry_at = 0
+	m._server_watch()
+	t.check(m.net != null and String(m.net.role) == "client", "the next try")
+	if m.net != null:
+		m.net.log_lines = false
+	m._srv_until = 0   # 20 s gone
+	_pump(func(): return [m.net], func(): return m.net == null, 6000)
+	t.check(m._srv_pid == 0 and m.net == null and m.title._host_label.text.contains("did not open"),
+		"after 20 s it gives up and says so ('%s')" % m.title._host_label.text)
+	# A process that would not start, and a busy port.
+	m.server_spawn = func(_exe: String, _args: Array) -> int: return -1
+	m.run_server(id)
+	t.check(m.title._host_label.text == "Could not start the server." and m.net == null, "a failed start says so ('%s')" % m.title._host_label.text)
+	var hold := TCPServer.new()
+	hold.listen(m.host_port, "127.0.0.1")
+	calls.clear()
+	m.server_spawn = func(exe: String, args2: Array) -> int:
+		calls.append([exe, args2])
+		return 1
+	m.run_server(id)
+	t.check(calls.is_empty() and m.title._host_label.text == Session.port_problem(m.host_port), "a busy port starts nothing and says why ('%s')" % m.title._host_label.text)
+	hold.stop()
+	_end(m, was)
+
+## The whole Run as server flow with the server in this process: the title's join gets colony 0 (this install's key)
+## as the server's admin; Stop server saves, ends the server with 0 and sends the player back to the title.
+func scene_test_server_app_title_joins(t) -> void:
+	if not _session_has("server"):
+		t.check(true, "net/session.gd has no server mode yet: join check skipped")
+		return
+	var was: int = Session.mp_ui
+	Session.mp_ui = 1
+	var dir := _tmp(t) + "server_app_join/"
+	var m = _game(t, dir)
+	var id := String(m.world_store.create_world("Joined World", 9753, Defs.Difficulty.CHILL, "").get("id", ""))
+	var holder: Array = []
+	m.server_spawn = func(_exe: String, args: Array) -> int:
+		holder.append(_server(t, dir, args.slice(args.find("--") + 1)))
+		return 777
+	m.title.show_page("multiplayer")
+	m.title.select_host(id)
+	m.title.server_selected()
+	m.title._join_name.text = "Hosty"
+	m.title._name_changed("Hosty")
+	m.title.names_continue()
+	t.check(holder.size() == 1 and holder[0].server != null and holder[0].server.state == "ready", "the server started")
+	if holder.size() != 1 or holder[0].server == null or holder[0].server.net == null:
+		for x in holder:
+			_drop_server(t, x)
+		_end(m, was)
+		return
+	var srv = holder[0].server
+	srv.net.log_lines = false
+	if m.net != null:
+		m.net.log_lines = false
+	_pump(func(): return [srv.net, m.net], func(): return m.playing or m._srv_pid == 0, 15000)
+	t.check(m.playing and not m.title.visible and m.net != null, "the title's join is in the world (label '%s')" % m.title._host_label.text)
+	if m.playing and m.net != null:
+		t.check(String(m.net.role) == "client" and int(m.net.my_pid) == 0, "this install's key plays colony 0 (pid %d)" % m.net.my_pid)
+		if m.net.has_method("is_admin"):
+			t.check(bool(m.net.is_admin()), "and is the server's admin")
+		t.check(m.sim != null and m.sim.seed == 9753 and m.world_store.has_save(id), "the server's world (seed %d), saved by the server" % (m.sim.seed if m.sim != null else -1))
+		t.check(m._srv_pid == 0 and m.net.ended.is_connected(m._net_ended) and not m.net.ended.is_connected(m._server_ended),
+			"handed over to the normal joined-world handlers")
+		t.check(Contract.session() == m.net, "the join is MY session")
+		if m.net.has_method("stop_server"):
+			t.check(String(m.net.stop_server()) == "", "Stop server asked")
+			_pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000)
+			t.check(srv.state == "done" and srv.exit_code == ServerMain.EXIT_OK and srv.save_error == "", "the server saved and quit 0 (state %s)" % srv.state)
+			t.check(not m.playing and m.net == null and m.title.visible, "the player is back on the title")
+	_drop_server(t, holder[0])
+	_end(m, was)

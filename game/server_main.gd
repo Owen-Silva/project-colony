@@ -1,0 +1,264 @@
+extends Node
+## Lane server-mode: this process hosts one world with no window and no colony of its own.
+##   <exe> --headless -- --server <world_id> [--name=N] [--civ=C] [--port=P] [--profile=N]
+## (the editor binary needs `--path <project>` too). main._ready sees `--server` and hands over here before it builds
+## any view, HUD or title. The world loads from user://worlds/<id>/ (a world with only its meta, as Create New World
+## and New World to Host leave it, lands and is saved first), then a Session with `server = true` (net/session.gd)
+## hosts it on 127.0.0.1:<port> (default Session.PORT), mp.json next to the save as a normal host. Players join as
+## usual; this install's key (same --profile) and the keys linked to colony 0 play colony 0 and are its admin.
+## stdout: exactly one `COLONY SERVER READY port=<p> world=<id> code=<invite>` once it listens (never the key), or
+## one line saying why it could not start. Exit codes: 0 stopped (the admin's Stop, or a close request: saved first),
+## 2 port busy (the Session.port_problem line is printed: one server per world/port), 3 world missing or could not
+## load / land / save, 4 could not host.
+## Saves: every main.AUTOSAVE_SECONDS while players are on, once when the last one leaves (the session goes idle), on
+## stop and on a clean exit. Real launches only (not tests): 60 frames a second while players are on, IDLE_FPS while
+## nobody is (headless Godot otherwise spins a whole core).
+
+const Session = preload("res://net/session.gd")
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Settings = preload("res://ui/settings.gd")
+
+const READY_LINE := "COLONY SERVER READY port=%d world=%s code=%s"
+const EXIT_OK := 0
+const EXIT_PORT := 2
+const EXIT_WORLD := 3
+const EXIT_HOST := 4
+const PLAY_FPS := 60
+const IDLE_FPS := 10
+const STOP_FLUSH_MS := 500     # after a stop, the session keeps polling this long so the refusals go out
+
+var main                       # game/main.gd: world_store, prefs, mp_key, server_quit, new_sim / land_sandbox
+var args: Array = []           # the user args (after --)
+var real := false              # a real launch (not a test): frame cap, and a close request saves before quitting
+var world_id := ""
+var port: int = Session.PORT
+var sim                        # the world (after a join round trip the session's ls.sim: see live_sim())
+var net                        # net/session.gd (null until it hosts)
+var state := ""                # "" starting, "ready" hosting, "stopping" saved and flushing, "done", "failed"
+var exit_code := -1            # the code passed to quit (-1 = still running)
+var why := ""                  # why it could not start ("" = it did)
+var ready_line := ""
+var saves := 0                 # how many saves ran (tests)
+var save_error := ""           # the last save's error ("" = saved)
+var stop_flush_ms := -1        # -1 = STOP_FLUSH_MS on a real launch, 0 in tests (quit at once)
+var _autosave_t := 0.0
+var _play_t := 0.0
+var _was_idle := true
+var _stop_at := 0
+
+## `--server` (with or without its id) in the user args: this process is a server.
+static func wanted(a: Array) -> bool:
+	for x in a:
+		if String(x) == "--server" or String(x).begins_with("--server="):
+			return true
+	return false
+
+## The world id after --server (or --server=<id>); "" = none given.
+static func server_id(a: Array) -> String:
+	for i in a.size():
+		var x := String(a[i])
+		if x.begins_with("--server="):
+			return x.substr(9)
+		if x == "--server" and i + 1 < a.size() and not String(a[i + 1]).begins_with("--"):
+			return String(a[i + 1])
+	return ""
+
+## --<name>=<value> from the user args ("" = not given).
+static func opt(a: Array, key: String) -> String:
+	for x in a:
+		if String(x).begins_with("--" + key + "="):
+			return String(x).substr(key.length() + 3)
+	return ""
+
+func _ready() -> void:
+	if stop_flush_ms < 0:
+		stop_flush_ms = STOP_FLUSH_MS if real else 0
+	if real:
+		Engine.max_fps = IDLE_FPS
+		get_tree().set_auto_accept_quit(false)   # a close request saves first (_notification)
+	start()
+
+## Land or load the world, then host it. Returns the exit code it failed with, or -1 when it is hosting.
+func start() -> int:
+	world_id = server_id(args)
+	var p := opt(args, "port")
+	if p != "":
+		if not p.is_valid_int() or int(p) < 1 or int(p) > 65535:
+			return _fail(EXIT_HOST, "--port=%s is not a port number." % p)
+		port = int(p)
+	var busy: String = Session.port_problem(port)
+	if busy != "":
+		return _fail(EXIT_PORT, busy)
+	var store = main.world_store
+	var meta: Dictionary = store.world_meta(world_id) if world_id != "" else {}
+	if meta.is_empty():
+		return _fail(EXIT_WORLD, "No world '%s' in %s (give the folder name of a world after --server)." % [world_id, store.root])
+	if store.has_save(world_id):
+		sim = Sim.new()
+		var err: String = store.load_sim(world_id, sim)
+		if err != "":
+			return _fail(EXIT_WORLD, "Could not load world '%s': %s" % [world_id, err])
+		if String(store.load_note) != "":
+			print("Project Colony server: world '%s': %s" % [world_id, store.load_note])
+		settle(sim)
+	else:
+		# A world with only its meta lands here, like main._land_new_world (same sim recipe, same order), and is
+		# saved at once so it can be played again.
+		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if main.prefs.citizens else 0)
+		settle(sim)
+		main.land_sandbox(sim, meta)
+		var serr := save()
+		if serr != "":
+			return _fail(EXIT_WORLD, "Could not save the new world '%s' (%s), so it was not hosted." % [world_id, serr])
+	main.sim = sim
+	main.world_id = world_id
+	net = Session.new()
+	if "server" in net:
+		net.server = true
+	net.players_path = "user://mp/players_%s.json" % world_id
+	net.mp_path = store.world_dir(world_id) + "mp.json"   # next to the world's save (= main.host_world)
+	if String(main.mp_key) != "":
+		net.key_override = main.mp_key
+	add_child(net)
+	main.net = net
+	net.attached.connect(_on_attached)
+	if net.has_signal("stop_requested"):
+		net.stop_requested.connect(stop)
+	var host_name := opt(args, "name").strip_edges()
+	if host_name == "" or Session.name_error(host_name) != "":
+		host_name = Session.saved_name("Host")
+	var civ := opt(args, "civ").strip_edges()
+	net.my_civ = civ if civ != "" and Session.name_error(civ) == "" else Session.default_civ(host_name)
+	var herr: String = net.start_host(sim, host_name, port)
+	if herr != "":
+		return _fail(EXIT_HOST, "Could not host world '%s': %s" % [world_id, herr])
+	state = "ready"
+	_was_idle = _idle()
+	ready_line = READY_LINE % [port, world_id, String(net.code)]
+	print(ready_line)
+	return -1
+
+## As main._attach does for a world it opens (normal hosting does the same before start_host): never paused, and the
+## host colony's held intents (move, attack, gather) stopped at the loaded tick.
+static func settle(s) -> void:
+	s.paused = false
+	var stop_move: Dictionary = Commands.move(s.tick, 0, 0)
+	stop_move["gait"] = "walk"
+	s.enqueue(stop_move)
+	s.enqueue(Commands.attack(s.tick, false, 0))
+	s.enqueue(Commands.gather(s.tick, -1, 0))
+
+## The world as it runs now: after a join round trip every machine reloads, and the session's lockstep holds the
+## reloaded sim.
+func live_sim():
+	if net != null and net.ls != null and net.ls.sim != null:
+		return net.ls.sim
+	return sim
+
+func _on_attached(s, _first: bool) -> void:
+	sim = s
+	main.sim = s
+
+## The session holds the world still: nobody joining or playing (before net/session.gd has idle(): never).
+func _idle() -> bool:
+	return net != null and net.has_method("idle") and bool(net.idle())
+
+func _process(delta: float) -> void:
+	if state == "stopping":
+		if Time.get_ticks_msec() >= _stop_at:
+			_finish()
+		return
+	if state != "ready":
+		return
+	var idle := _idle()
+	if real:
+		Engine.max_fps = IDLE_FPS if idle else PLAY_FPS
+	if idle:
+		if not _was_idle:
+			_report(save(), "the last player left")
+	else:
+		_play_t += delta
+		_autosave_t += delta
+		if _autosave_t >= main.AUTOSAVE_SECONDS:
+			_report(save(), "")
+	_was_idle = idle
+
+## Save the world into its folder (meta + play time + the save, as main.save_world). "" = saved.
+func save() -> String:
+	_autosave_t = 0.0
+	saves += 1
+	var s = live_sim()
+	var store = main.world_store
+	var meta: Dictionary = store.world_meta(world_id)
+	if s == null or meta.is_empty():
+		save_error = "the world is gone"
+		return save_error
+	if s.colony != null and bool(s.colony.sandbox):
+		meta["world_type"] = "sandbox"        # the world list tag follows /sandbox on|off (as main.save_world)
+	else:
+		meta.erase("world_type")
+	store.save_meta(meta)
+	store.add_play_time(world_id, _play_t)
+	_play_t = 0.0
+	save_error = store.save_sim(world_id, s, Settings.VERSION)
+	return save_error
+
+func _report(err: String, when: String) -> void:
+	if err != "":
+		print("Project Colony server: autosave failed: " + err)
+	elif when != "":
+		print("Project Colony server: saved (%s)" % when)
+
+## The admin's Stop (session stop_requested), or a close request: save, let the refusals go out, close, quit(0).
+func stop() -> void:
+	if state != "ready":
+		return
+	var err := save()
+	print("Project Colony server: stopping, world %s" % ("saved" if err == "" else "NOT saved: " + err))
+	state = "stopping"
+	_stop_at = Time.get_ticks_msec() + stop_flush_ms
+	if stop_flush_ms <= 0:
+		_finish()
+
+func _finish() -> void:
+	if state == "done":
+		return
+	state = "done"
+	if net != null:
+		net.close()
+	print("COLONY SERVER STOPPED world=%s" % world_id)
+	_quit(EXIT_OK)
+
+func _fail(code: int, line: String) -> int:
+	state = "failed"
+	why = line
+	print(line)
+	if net != null:
+		net.close()
+	_quit(code)
+	return code
+
+func _quit(code: int) -> void:
+	exit_code = code
+	if main != null and main.server_quit.is_valid():
+		main.server_quit.call(code)
+	elif is_inside_tree():
+		get_tree().quit(code)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if state == "ready":
+			stop()
+		elif state != "stopping" and real:
+			_quit(exit_code if exit_code >= 0 else EXIT_OK)
+
+## Leaving the tree some other way (the engine quitting, a test freeing main): still save and let the port go.
+func _exit_tree() -> void:
+	if state == "ready" or state == "stopping":
+		if state == "ready":
+			save()
+		state = "done"
+		if net != null:
+			net.close()

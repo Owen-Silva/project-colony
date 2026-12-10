@@ -47,6 +47,7 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MINIMAP_PATH := "res://game/minimap.gd"   # map lane's minimap: added to the HUD (N toggles) when the file exists
 const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of one player's things (me = my pid)
 const Player = preload("res://sim/player.gd")
+const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
 
 ## World scale contract (art phase 2): Defs.TILE_PX = 32 art px per tile; zoom = screen px per art px.
 ## Players step through ZOOM_PRESETS (F5 cycles, Ctrl+wheel steps): >= 1x is pixel-crisp (nearest),
@@ -172,6 +173,13 @@ var host_pvp := true          # MP-UI hand-off 3: the title's PvP choice when th
 var host_port: int = Session.PORT   # lane server-mode: the port host_world listens on (tests pick a free one)
 var load_error := ""          # lane server-mode: why the last play_world failed ("" = it loaded)
 var mp_key := ""              # lane server-mode: tests/tools: the session's player key ("" = this install's key)
+var server_argv: Array = []    # lane server-mode: tests: the --server args instead of OS.get_cmdline_user_args()
+var server_quit: Callable      # lane server-mode: tests: called with the exit code instead of get_tree().quit
+var server_spawn: Callable     # lane server-mode: tests: (exe, args) -> pid instead of OS.create_process (never spawns)
+var server = null              # lane server-mode: game/server_main.gd when this process is a server (no title, no view)
+var _srv_pid := 0              # Run as server: the server process we started and are joining (0 = none)
+var _srv_until := 0            # ... give up joining it at this Time.get_ticks_msec()
+var _srv_retry_at := 0         # ... next connection try while it starts
 var planet_name := ""
 var _play_t := 0.0
 var target                    # ui/target_overlay.gd
@@ -203,6 +211,19 @@ func _ready() -> void:
 	prefs.load_cfg()
 	HostColony.adopt_old_saves = true   # lane cit-bal: old saves load as citizens worlds in the game (off in tools/tests)
 	world_store = WorldStore.new(worlds_dir)
+	# Lane server-mode: `-- --server <world_id>`: this process hosts that world headless (game/server_main.gd) and
+	# builds no view, HUD or title. The normal game below is untouched.
+	var sargs: Array = server_argv if not server_argv.is_empty() else Array(OS.get_cmdline_user_args())
+	if ServerMain.wanted(sargs):
+		set_process(false)
+		set_process_input(false)
+		set_process_unhandled_input(false)
+		server = ServerMain.new()
+		server.main = self
+		server.args = sargs
+		server.real = server_argv.is_empty()
+		add_child(server)
+		return
 	bench_on = _arg("bench") != ""
 	if bench_on or _arg("no-title") != "" or _arg("game-shots") != "" or _arg("mp-shots") != "":
 		show_title = false
@@ -329,6 +350,7 @@ func _ready() -> void:
 	title.new_world.connect(_on_new_world)
 	title.play_world.connect(play_world)
 	title.host_world.connect(host_world)       # lane lockstep
+	title.server_world.connect(run_server)     # lane server-mode: Run as server
 	title.join_world.connect(join_world)
 	title.quit_pressed.connect(func(): get_tree().quit())
 	_reset_view()
@@ -745,6 +767,8 @@ func _input(e: InputEvent) -> void:
 			_right_held = false
 
 func _notification(what: int) -> void:
+	if server != null:   # lane server-mode: game/server_main.gd saves on a close request itself
+		return
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_held.clear()
 		_left_released()
@@ -1242,6 +1266,14 @@ func load_game(path: String) -> bool:
 ## New game: the difficulty goes in as a command at tick 0. citizens (lane cit-bal): 1 = self-running citizens,
 ## 0 = the old colony, -1 = whatever Sim.citizens_new_worlds says (tools and tests); the static is restored after.
 func start_new_game(seed: int, difficulty: int, citizens: int = -1) -> void:
+	var s = new_sim(seed, difficulty, citizens)
+	_attach(s)
+	hud_survival.show_help()
+	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
+
+## A new game's sim (seed, difficulty; citizens 1 / 0 = on / off, -1 = Sim's default). Lane server-mode: shared with
+## game/server_main.gd, which lands a world with no view.
+static func new_sim(seed: int, difficulty: int, citizens: int = -1):
 	var was: bool = Sim.citizens_new_worlds
 	if citizens >= 0:
 		Sim.citizens_new_worlds = citizens == 1
@@ -1249,9 +1281,16 @@ func start_new_game(seed: int, difficulty: int, citizens: int = -1) -> void:
 	s.new_game(seed & 0x7fffffff)
 	Sim.citizens_new_worlds = was
 	s.enqueue(Commands.set_difficulty(0, difficulty))
-	_attach(s)
-	hud_survival.show_help()
-	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
+	return s
+
+## Lane sandbox: a sandbox world's rules (+ the developed town) at creation, from its meta (else nothing). Lane
+## server-mode: shared with game/server_main.gd.
+static func land_sandbox(s, meta: Dictionary) -> void:
+	if String(meta.get("world_type", "")) != "sandbox":
+		return
+	var t0 := Time.get_ticks_usec()
+	preload("res://sim/sandbox.gd").setup_new(s, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
+	print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
 
 ## Create New World finished on the title: land, then save at once so the world can be played again.
 func _on_new_world(id: String) -> void:
@@ -1270,10 +1309,7 @@ func _land_new_world(id: String) -> String:
 		return "world not found"
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
 	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), 1 if prefs.citizens else 0)
-	if String(meta.get("world_type", "")) == "sandbox":   # lane sandbox: rules on (+ the developed town) at creation
-		var t0 := Time.get_ticks_usec()
-		preload("res://sim/sandbox.gd").setup_new(sim, String(meta.get("sandbox_start", "town")), bool(meta.get("instant_build", true)))
-		print("Sandbox world created (%s) in %.1f ms" % [String(meta.get("sandbox_start", "town")), (Time.get_ticks_usec() - t0) / 1000.0])
+	land_sandbox(sim, meta)   # lane sandbox: rules on (+ the developed town) at creation
 	_enter_world(id, meta)
 	return save_world()
 
@@ -2209,6 +2245,124 @@ func _host_back_to_title() -> void:
 	world_id = ""
 	title.open()
 	title.show_page("multiplayer")
+
+## Lane server-mode: Title > Multiplayer > Run as server: start this world in its own headless process (no window, no
+## colony of its own: game/server_main.gd) and join it on 127.0.0.1 with this install's key, which plays colony 0 there
+## as the server's admin. The server keeps running after this game closes (its admin's Stop server ends it). While it
+## starts, the join is retried every SERVER_RETRY_MS for SERVER_JOIN_MS; every failure is said on the Host column.
+const SERVER_JOIN_MS := 20000
+const SERVER_RETRY_MS := 500
+
+func run_server(id: String) -> void:
+	if not Session.mp_enabled():
+		return
+	if _srv_pid != 0:   # one is starting already (Continue pressed again): keep waiting for it
+		title.host_status("Starting the server...")
+		return
+	var busy: String = Session.port_problem(host_port)
+	if busy != "":
+		_host_failed(busy)
+		return
+	if world_store.world_meta(id).is_empty():
+		_host_failed("That world is gone. Pick another one.")
+		return
+	var pname: String = Session.saved_name("Host")
+	var civ: String = title.host_civ if title.host_civ != "" else Session.default_civ(pname)
+	var args: Array = server_args(id, pname, civ, host_port, Session.profile(), OS.has_feature("template"),
+		ProjectSettings.globalize_path("res://"))
+	var exe := OS.get_executable_path()
+	var pid: int = int(server_spawn.call(exe, args)) if server_spawn.is_valid() else OS.create_process(exe, args, false)
+	if pid <= 0:
+		_host_failed("Could not start the server.")
+		return
+	print("Project Colony: started a server for world '%s' (process %d, port %d)" % [id, pid, host_port])
+	_srv_pid = pid
+	_srv_until = Time.get_ticks_msec() + SERVER_JOIN_MS
+	title.host_status("Starting the server...")
+	_server_join()
+	var tree := get_tree()
+	if tree != null and not tree.process_frame.is_connected(_server_watch):
+		tree.process_frame.connect(_server_watch)
+
+## The server process's arguments (the editor binary also needs the project's path; an exported game has it built in).
+## The --profile of this copy goes along, so the server's host key is this copy's key (= colony 0 there).
+static func server_args(id: String, pname: String, civ: String, port: int, profile: int, exported: bool, res_path: String) -> Array:
+	var a: Array = [] if exported else ["--path", res_path.trim_suffix("/")]
+	a.append_array(["--headless", "--", "--server", id, "--name=" + pname, "--civ=" + civ, "--port=%d" % port])
+	if profile > 1:
+		a.append("--profile=%d" % profile)
+	return a
+
+## One try at joining the server (no invite code: this install's key is known there).
+func _server_join() -> void:
+	_net_close()
+	net = Session.new()
+	if mp_key != "":
+		net.key_override = mp_key
+	add_child(net)
+	net.attached.connect(_server_attached)
+	net.ended.connect(_server_ended)
+	net.status.connect(_server_status)
+	var pname: String = Session.saved_name("Host")
+	var civ: String = title.host_civ if title.host_civ != "" else Session.default_civ(pname)
+	var err: String = net.start_join("ws://127.0.0.1:%d" % host_port, "", pname, civ)
+	if err != "":
+		_server_gave_up("Could not join the server: " + err)
+
+## The session's lines once it reached the server (before that every try would flash "Could not reach").
+func _server_status(t: String) -> void:
+	if net != null and bool(net.get("_hello_sent")):
+		title.host_status(t)
+
+func _server_attached(s, first: bool) -> void:
+	if first and net != null:   # in: from here on it is a normal joined world (_net_attached / _net_ended)
+		_srv_pid = 0
+		_server_unwatch()
+		net.attached.disconnect(_server_attached)
+		net.ended.disconnect(_server_ended)
+		net.status.disconnect(_server_status)
+		net.attached.connect(_net_attached)
+		net.ended.connect(_net_ended)
+		title.host_status("")
+	_net_attached(s, first)
+
+func _server_ended(why: String) -> void:
+	var reached: bool = net != null and bool(net.get("_hello_sent"))
+	_net_close()
+	if _srv_pid == 0:
+		return
+	if reached:   # the server answered and said no (or went away while we joined)
+		_server_gave_up(why)
+	elif not (server_spawn.is_valid() or OS.is_process_running(_srv_pid)):
+		_server_gave_up("The server stopped before it opened. Another Project Colony may be using this world, or it could not be loaded.")
+	elif Time.get_ticks_msec() >= _srv_until:
+		_server_gave_up("The server did not open within %d seconds." % (SERVER_JOIN_MS / 1000))
+	else:
+		_srv_retry_at = Time.get_ticks_msec() + SERVER_RETRY_MS   # still starting: _server_watch tries again
+
+func _server_gave_up(why: String) -> void:
+	_srv_pid = 0
+	_server_unwatch()
+	_net_close()
+	_host_failed(why)
+
+## Every frame while a Run as server join is pending: the next try once due; give up if the player left the page.
+func _server_watch() -> void:
+	if _srv_pid == 0 or playing:
+		_server_unwatch()
+		return
+	if title.visible and not (title.current_page() in JOIN_PAGES):   # (the server runs on; only this join stops)
+		_srv_pid = 0
+		_server_unwatch()
+		_net_close()
+		return
+	if net == null and Time.get_ticks_msec() >= _srv_retry_at:
+		_server_join()
+
+func _server_unwatch() -> void:
+	var tree := get_tree()
+	if tree != null and tree.process_frame.is_connected(_server_watch):
+		tree.process_frame.disconnect(_server_watch)
 
 ## Title > Join a Friend: connect with the invite code; the world arrives from the host.
 func join_world(code: String, name: String) -> void:
