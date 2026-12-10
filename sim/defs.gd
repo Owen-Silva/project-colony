@@ -496,8 +496,8 @@ static func _static_init() -> void:
 
 # --- Army defences (lane army-defences, appended) ------------------------------------------------------------
 # Build-menu rows for the defence pieces. Kept apart from BUILDINGS / BUILDINGS_S3 (those drive art, the tech
-# tree and colony buildings; bdef / has_kind do not read this table yet: the army-view lane wires it with the
-# art). "piece" = the sim/army/walls.gd kind placed (cost must equal Walls.COSTS for it); "" = not a walls piece
+# tree and colony buildings; bdef / has_kind fall back to it and catalog_army() lists it (defences H14); the
+# army-view lane wires the menu with the art). "piece" = the sim/army/walls.gd kind placed (cost must equal Walls.COSTS for it); "" = not a walls piece
 # (the spike trap lives in sim/army/defences.gd). "build" ticks are provisional (no construction site yet).
 # cost order: LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS
 const BUILDINGS_ARMY := {
@@ -521,4 +521,29 @@ const BUILDINGS_ARMY := {
 		"cap": 0, "build": 1200, "hp": 500, "beds": 12, "tech": "", "wood": false, "cat": "Military",
 		"desc": "Trains colonists into soldiers. Sleeps 12."},
 }
+## Army wave 1 (defences H9): the stock good a colonist carries for each restock job kind of sim/army/defences.gd
+## (job_want(k)[0]). One "ammo" crate = 1 iron = Defences.ROUNDS_PER_AMMO rounds (provisional: no ammo good yet).
+const ARMY_JOB_RES := {"ammo": Res.IRON, "iron": Res.IRON}
 const BUILD_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap"]
+## Army build menu: BUILD_ORDER_ARMY, then the army's colony buildings (barracks). Kept apart so BUILD_ORDER_ARMY
+## stays "wall/defence pieces only" (tests read row.piece for each).
+const CATALOG_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap", "barracks"]
+
+## Army wave 1 (defences H14): the army build catalog, same shape as catalog_s3() plus "piece" (the walls.gd kind
+## or "" = spike trap; absent = a colony building such as the barracks, placed with the normal build command).
+## Not merged into catalog(): stage 1-2 menus and their tests keep their kinds. Filter locked rows with
+## colony.tech.unlocked(tech) when tech != "".
+static func catalog_army() -> Array:
+	var out: Array = []
+	for kind in CATALOG_ORDER_ARMY:
+		var d: Dictionary = BUILDINGS_ARMY[kind]
+		var cost := {}
+		for r in mini(RES_COUNT, d.cost.size()):
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		var e := {"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc,
+			"tech": d.get("tech", "")}
+		if d.has("piece"):
+			e["piece"] = d.piece
+		out.append(e)
+	return out
