@@ -142,6 +142,7 @@ func _session(key: String):
 		print("DUO cp u=%d tick=%d h=%d" % [u, tk, h]))
 	s.ls.desynced.connect(func(info): print("DUO desync %s" % JSON.stringify(info)))
 	s.ls.desync_part.connect(func(text, info): print("DUO desync part %s %s" % [text, JSON.stringify(info)]))
+	s.ls.resynced.connect(func(info): print("DUO resynced %s" % JSON.stringify(info)))   # a desync healed (still a fail)
 	s.attached.connect(_on_attached)
 	s.ended.connect(_on_ended)
 	root.add_child(s)

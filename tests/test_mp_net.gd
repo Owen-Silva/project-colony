@@ -50,7 +50,7 @@ class Hub extends RefCounted:
 				q[k].append(["snap", [u, text, JSON.stringify(host.roster)]])
 	func _on_host_desync(info: Dictionary) -> void:
 		desyncs.append(info)
-		firsts.append(host.stopped)
+		firsts.append(String(info.get("why", "")))
 	func _on_client_desync(info: Dictionary) -> void:
 		desyncs.append(info)
 	func _on_part(text: String, info: Dictionary) -> void:
@@ -86,7 +86,10 @@ class Hub extends RefCounted:
 				else:
 					var s2 = Sim.new()
 					SaveSystem.from_json(m[1][1], s2)
-					cl.start_client(s2, k, m[1][0], JSON.parse_string(m[1][2]))
+					if cl.sim != null:
+						cl.client_snap(s2, m[1][0], JSON.parse_string(m[1][2]))   # a resync (Session._snap_chunk)
+					else:
+						cl.start_client(s2, k, m[1][0], JSON.parse_string(m[1][2]))
 			q[k].clear()
 		var batch := up
 		up = []
@@ -300,8 +303,18 @@ func test_mp_net_sliced_desync_names_the_part(t) -> void:
 	if not H.parts.is_empty():
 		var text: String = H.parts[0][0]
 		t.check(text.begins_with("Desync in Sam's colony (produced) at tick "), "names the part: '%s'" % text)
-		t.check(H.host.stopped == text, "the host shows the part: '%s'" % H.host.stopped)
 		t.check(int(H.parts[0][1].get("who", -1)) == 1, "the report names slot 1: %s" % [H.parts[0][1]])
+	# The report is for the log; the desync heals by itself: Sam loads the host's world, nobody stops.
+	t.check(H.host.stopped == "" and H.cls[1].stopped == "", "nobody stops: '%s' / '%s'" % [H.host.stopped,
+		H.cls[1].stopped])
+	t.check(H.host.resyncs == 1 and H.cls[1].resyncs == 1, "one reload sent and loaded (%d, %d)" % [H.host.resyncs,
+		H.cls[1].resyncs])
+	var n := H.desyncs.size()
+	H.run(Lockstep.HASH_EVERY * 5)
+	t.check(H.desyncs.size() == n, "no desync after the reload: %s" % [H.desyncs.slice(n)])
+	H.settle()
+	t.check(H.cls[1].turn == H.host.turn and Lockstep.state_hash(H.cls[1].sim) == Lockstep.state_hash(H.host.sim),
+		"same world after the reload (turn %d / %d)" % [H.cls[1].turn, H.host.turn])
 	H.dispose()
 
 # --- WebSocket -----------------------------------------------------------------------------------------------------
