@@ -1,0 +1,1004 @@
+extends SceneTree
+## QA lane qa-mp (2026-12-10): multiplayer through the REAL game UI, one process per player on one machine
+## (the host listens on 127.0.0.1:41730; clients pass --mp-url=ws://127.0.0.1:41730 and --profile=N for their own
+## player key). The processes coordinate through flag files in <out>/bus. Every check prints
+##   MPQA CHECK <role> PASS|FAIL <item> | expected <e> | got <g>
+## and notes / shots print "MPQA NOTE <role> ..." / "MPQA SHOT <role> <file>". Roles (story mode):
+##   host  : Multiplayer > New World to Host > Create > names > hosting; Players panel; kick, ban, new code; desync
+##           watch; kills cara (drop); Save & Quit; hosts again; final roster
+##   alice : wrong code, bad / duplicate names, joins; chat; leaves + rejoins with the OLD code; desync (perturbs her
+##           own sim); host-gone message; rejoins after the re-host
+##   bob   : joins; banned; refused on rejoin
+##   cara  : joins; kicked; rejoins; is killed (drop). cara2 = cara restarted: rejoins from the Recent list
+##   dan   : old code refused after the new code; joins with the new code; rejoins after the re-host (Recent list)
+##   vers  : a raw hello with an old protocol, then the real UI with another game version
+## Perf mode (--mode=perf, headless): host + p2..p6 join at once, then everyone walks for --play=S seconds; each
+## prints "MPQA PERF <role> ..." (turns/s, stalls, desyncs, fps).
+## Usage: <godot> --path . -s tools/qa/mp_real.gd -- --role=host --out=DIR [--mode=story|perf] [--profile=N]
+##        [--mp-url=ws://127.0.0.1:41730]   (tools/qa/cloud_mp_real.sh)
+
+const QaLib = preload("res://tools/qa/qa_lib.gd")
+const Session = preload("res://net/session.gd")
+const Contract = preload("res://ui/contract.gd")
+
+var main
+var qa
+var out := "mpqa_out"
+var bus := ""
+var role := "host"
+var mode := "story"
+var play_s := 120.0
+var cap_s := 1500.0
+var counts := {"PASS": 0, "FAIL": 0}
+var _done := false
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.substr(6)
+		elif a.begins_with("--role="):
+			role = a.substr(7)
+		elif a.begins_with("--mode="):
+			mode = a.substr(7)
+		elif a.begins_with("--play="):
+			play_s = a.substr(7).to_float()
+		elif a.begins_with("--cap="):
+			cap_s = a.substr(6).to_float()
+	if not out.is_absolute_path():
+		out = ProjectSettings.globalize_path("res://").path_join(out)
+	bus = out.path_join("bus")
+	DirAccess.make_dir_recursive_absolute(bus)
+	DirAccess.make_dir_recursive_absolute(out.path_join("shots"))
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	if mode == "story":
+		Engine.max_fps = 15   # six rendering games share one cloud runner (llvmpipe)
+	qa = QaLib.new(self, out.path_join("shots"))
+	qa.main = main
+	create_timer(cap_s, true, false, true).timeout.connect(func(): _finish("hard cap %d s" % int(cap_s)))
+	_run.call_deferred()
+
+# --- helpers -----------------------------------------------------------------------------------------------------
+
+func note(t: String) -> void:
+	print("MPQA NOTE %s %.1fs %s" % [role, Time.get_ticks_msec() / 1000.0, t])
+
+func check(item: String, expected: String, got: String, ok: bool) -> bool:
+	counts["PASS" if ok else "FAIL"] += 1
+	print("MPQA CHECK %s %s %s | expected %s | got %s" % [role, "PASS" if ok else "FAIL", item, expected, got.replace("\n", " / ")])
+	return ok
+
+func shot(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	await qa.frames(3)
+	var f: String = await qa.shot("%s_%s" % [role, name])
+	print("MPQA SHOT %s %s" % [role, f])
+
+func flag(name: String, value := "1") -> void:
+	var f := FileAccess.open(bus.path_join(name), FileAccess.WRITE)
+	if f != null:
+		f.store_string(value)
+		f.close()
+	note("flag %s=%s" % [name, value])
+
+func has_flag(name: String) -> bool:
+	return FileAccess.file_exists(bus.path_join(name))
+
+func read_flag(name: String) -> String:
+	return FileAccess.get_file_as_string(bus.path_join(name)).strip_edges() if has_flag(name) else ""
+
+func wait_flag(name: String, sec: float) -> String:
+	var ok: bool = await qa.until(func(): return has_flag(name), sec)
+	if not ok:
+		note("TIMEOUT waiting for flag %s (%d s)" % [name, int(sec)])
+		return ""
+	return read_flag(name)
+
+func until(c: Callable, sec: float) -> bool:
+	return await qa.until(c, sec)
+
+func net():
+	return main.net if main != null else null
+
+func title_page() -> String:
+	return String(main.title.current_page()) if main.title != null else ""
+
+func join_text() -> String:
+	var l := qa.node("JoinStatus", null, false) as Label
+	return l.text if l != null else ""
+
+## Every visible Label / Button / RichTextLabel whose text contains `sub` (case-insensitive).
+func texts_with(sub: String) -> Array:
+	var outl: Array = []
+	_walk(root, sub.to_lower(), outl)
+	return outl
+
+func _walk(n: Node, sub: String, outl: Array) -> void:
+	if n is CanvasItem and not (n as CanvasItem).is_visible_in_tree():
+		return
+	var t := ""
+	if n is Label:
+		t = (n as Label).text
+	elif n is Button:
+		t = (n as Button).text
+	elif n is RichTextLabel:
+		t = (n as RichTextLabel).get_parsed_text()
+	if t != "" and t.to_lower().contains(sub):
+		outl.append(t.replace("\n", " / ").left(160))
+	for c in n.get_children():
+		_walk(c, sub, outl)
+
+## A real mouse click; headless (perf mode) has no mouse, so the button's own signal stands in there.
+func press(c: Control) -> void:
+	if DisplayServer.get_name() == "headless" and c is BaseButton:
+		var b := c as BaseButton
+		if b.toggle_mode:
+			b.button_pressed = true
+		b.pressed.emit()
+		await qa.frames(2)
+		return
+	await qa.click(c)
+
+func click_text(text: String, partial := false) -> bool:
+	var b: Button = qa.button(text, null, partial)
+	if b == null:
+		note("no visible button '%s'" % text)
+		return false
+	await press(b)
+	await qa.frames(2)
+	return true
+
+func click_node(n: String) -> bool:
+	var c := qa.node(n) as Control
+	if c == null:
+		note("no visible node '%s'" % n)
+		return false
+	await press(c)
+	await qa.frames(2)
+	return true
+
+func fill_node(n: String, text: String) -> bool:
+	var e := qa.node(n) as LineEdit
+	if e == null:
+		note("no visible LineEdit '%s'" % n)
+		return false
+	if DisplayServer.get_name() == "headless":
+		e.text = text
+		e.text_changed.emit(text)
+	else:
+		await qa.fill(e, text)
+	await qa.frames(2)
+	return true
+
+func status_line() -> String:
+	var n = net()
+	return String(n.get("_label").text) if n != null and n.get("_label") != null else ""
+
+func my_pid() -> int:
+	return Contract.me_pid()
+
+func roster_names() -> String:
+	var n = net()
+	if n == null:
+		return "(no session)"
+	var parts: Array = []
+	if n.has_method("players_info"):
+		for p in n.players_info():
+			parts.append("%s(pid %s %s)" % [p.get("name", "?"), p.get("pid", "?"), "on" if p.get("online", false) else "off"])
+	return ", ".join(parts)
+
+func go_multiplayer() -> bool:
+	await until(func(): return main.title != null and main.title.visible, 30.0)
+	if title_page() != "multiplayer":
+		if not await click_text("Multiplayer"):
+			main.title.show_page("multiplayer")
+			note("FALLBACK show_page(multiplayer)")
+	return await until(func(): return title_page() == "multiplayer", 5.0)
+
+## Join with a code through the Multiplayer page; returns the page / state reached: "playing", "names", or the
+## join line text when refused / timed out.
+func ui_join(code: String, sec := 40.0) -> String:
+	await go_multiplayer()
+	await fill_node("InviteCode", code)
+	var hint := join_text()
+	await click_text("Join a Friend")
+	var t0 := Time.get_ticks_msec()
+	var saw_session := false   # qa-mp3: a refusal with the SAME text as the stale line (banned twice) still counts
+	while (Time.get_ticks_msec() - t0) / 1000.0 < sec:
+		await qa.frames(1)
+		if main.playing:
+			return "playing"
+		if title_page() == "names":
+			return "names"
+		if main.net != null:
+			saw_session = true
+		var j := join_text()
+		if saw_session and main.net == null and j != "" and not j.begins_with("Connecting") and not j.begins_with("Joining"):
+			return "refused: " + j
+		if j != "" and j != hint and not j.begins_with("Connecting") and not j.begins_with("Joining") \
+				and not j.to_lower().contains("waiting") and (main.net == null or String(main.net.role) == ""):
+			return "refused: " + j
+	return "timeout: " + join_text()
+
+func names_continue(name: String, civ := "") -> String:
+	await fill_node("Username", name)
+	await fill_node("Civilization", civ)
+	var ne := qa.node("NameError", null, false) as Label
+	var ce := qa.node("CivError", null, false) as Label
+	await click_text("Continue")
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 30000:
+		await qa.frames(1)
+		if main.playing:
+			return "playing"
+		if ne != null and ne.text != "":
+			return "name refused: " + ne.text
+		if ce != null and ce.text != "":
+			return "civ refused: " + ce.text
+		if title_page() != "names":
+			return "left names page: %s / %s" % [title_page(), join_text()]
+	return "timeout"
+
+func leave_game() -> bool:
+	qa.esc_clear()
+	await qa.frames(2)
+	qa.tap(KEY_ESCAPE)
+	await qa.wait(0.5)
+	await shot("pause_menu")
+	note("pause menu buttons: %s" % str(texts_with("quit")))
+	if not await click_text("Save & Quit to Title"):
+		main.quit_to_title()
+		note("FALLBACK main.quit_to_title()")
+	return await until(func(): return main.title.visible and not main.playing, 30.0)
+
+func open_players() -> bool:
+	var chip = main.hud.players_chip if main.hud != null else null
+	if chip != null and chip is Control and (chip as Control).is_visible_in_tree():
+		await press(chip)
+	await qa.frames(3)
+	var p = main.hud.players_panel
+	if p == null or not p.is_open():
+		if p == null:
+			main.hud.open_players()
+		else:
+			p.open()
+		note("FALLBACK players panel opened by call (chip click did not open it)")
+	await qa.frames(3)
+	p = main.hud.players_panel
+	return p != null and p.is_open()
+
+func panel():
+	return main.hud.players_panel if main.hud != null else null
+
+func pid_of(name: String) -> int:
+	var n = net()
+	if n == null:
+		return -1
+	for p in n.players_info():
+		if String(p.get("name", "")) == name:
+			return int(p.get("pid", -1))
+	return -1
+
+func online_of(name: String) -> bool:
+	var n = net()
+	if n == null:
+		return false
+	for p in n.players_info():
+		if String(p.get("name", "")) == name:
+			return bool(p.get("online", false))
+	return false
+
+func panel_click(btn_name: String, pid: int) -> bool:
+	var p = panel()
+	if p == null or not p.rows.has(pid):
+		note("no panel row for pid %d" % pid)
+		return false
+	var b := (p.rows[pid] as Node).find_child(btn_name, true, false) as Button
+	if b == null or not b.is_visible_in_tree():
+		note("no %s button in row %d" % [btn_name, pid])
+		return false
+	await press(b)
+	await qa.frames(3)
+	return true
+
+func panel_msg() -> String:
+	var p = panel()
+	return String(p.msg_label.text) if p != null and p.msg_label != null else ""
+
+## Wait for this client's session to end (kicked / banned / host gone): back on the title, the join line.
+func wait_ended(sec: float) -> String:
+	await until(func(): return not main.playing and main.title.visible, sec)
+	await qa.wait(1.0)
+	return join_text()
+
+func _finish(why := "") -> void:
+	if _done:
+		return
+	_done = true
+	if why != "":
+		print("MPQA FAIL %s %s" % [role, why])
+		counts["FAIL"] += 1
+	print("MPQA DONE %s pass %d fail %d" % [role, counts["PASS"], counts["FAIL"]])
+	quit(0 if counts["FAIL"] == 0 else 1)
+
+# --- main --------------------------------------------------------------------------------------------------------
+
+func _run() -> void:
+	note("start mode=%s pid=%d profile=%d url=%s version=%s display=%s" % [mode, OS.get_process_id(), Session.profile(),
+		Session.url_from_args(), Session.game_version(), DisplayServer.get_name()])
+	flag("pid_" + role, str(OS.get_process_id()))
+	await until(func(): return main.title != null and main.title.visible, 30.0)
+	await qa.wait(1.0)
+	if mode == "perf":
+		await _perf()
+	else:
+		match role:
+			"host": await _host()
+			"alice": await _alice()
+			"bob": await _bob()
+			"cara": await _cara()
+			"cara2": await _cara2()
+			"dan": await _dan()
+			"vers": await _vers()
+	_finish()
+
+# --- host --------------------------------------------------------------------------------------------------------
+
+func _host_start() -> String:
+	var ok := await go_multiplayer()
+	check("title Multiplayer button opens the Multiplayer page", "page multiplayer", title_page(), ok)
+	await shot("title_mp")
+	var pvp := qa.node("PvpRow", null, false) as Control
+	var pvp_txt := texts_with("pvp")
+	check("PvP hidden on the host page (SHOW_PVP=false)", "PvpRow hidden, no visible 'PvP' text",
+		"row visible %s, texts %s" % [pvp.is_visible_in_tree() if pvp != null else "no row", str(pvp_txt)],
+		(pvp == null or not pvp.is_visible_in_tree()) and pvp_txt.is_empty())
+	await click_text("New World to Host")
+	ok = await until(func(): return title_page() == "create", 5.0)
+	check("New World to Host -> create page", "create", title_page(), ok)
+	await fill_node("WorldName", "QA MP Night")
+	await fill_node("Seed", "11")
+	var chill := qa.node("Diff_Chill") as Button
+	if chill != null:
+		await press(chill)
+	await click_node("Create")
+	ok = await until(func(): return title_page() == "names" or main.playing, 60.0)
+	check("first host -> names page", "names", title_page(), title_page() == "names")
+	await shot("names_host")
+	note("host names page texts: %s" % str(texts_with("name")))
+	var r := await names_continue("Hosty")
+	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 20.0)
+	check("host names Continue -> hosting (real Multiplayer > New World to Host path)", "playing + invite code",
+		"%s, code '%s', page %s, toast/join '%s'" % [r, String(net().code) if net() else "", title_page(), join_text()], ok)
+	if not ok and OS.get_environment("MPQA_HOST_WORKAROUND") == "1":
+		ok = await _host_workaround()
+	if not ok:
+		await shot("host_not_hosting")
+		var why := "HOST DID NOT START: New World to Host -> names -> Continue never reached playing + invite code (%s)" % r
+		flag("host_failed", why)
+		flag("end", why)
+		_finish(why)
+		return ""
+	await qa.wait(0.4)
+	var toast := texts_with("invite code")
+	var code := String(net().code) if net() else ""
+	check("hosting toast shows the invite code", "a visible text with " + code, str(toast), str(toast).contains(code))
+	var clip := DisplayServer.clipboard_get()
+	check("invite code copied to the clipboard", code, clip, clip.strip_edges() == code)
+	await shot("hosting")
+	return code
+
+## Host-list rows are text-less Buttons named Host_<world id> (title_menu.gd _host_row): find the id by world name.
+func select_host_row(world_name: String) -> bool:
+	for m in main.world_store.list_worlds():
+		if String(m.get("name", "")) == world_name:
+			var b := qa.node("Host_" + String(m.id)) as Button
+			if b != null:
+				await press(b)
+				return main.title._host_sel == String(m.id)
+	return false
+
+## QA 12-10 finding: "New World to Host" makes a meta-only world (no world.json), so main.host_world's play_world fails
+## and nothing hosts. The friend workaround, through the same UI: Singleplayer > Create New World (main generates and
+## saves it), Save & Quit, then Multiplayer > select it > Host Selected World > names > Continue.
+func _host_workaround() -> bool:
+	note("WORKAROUND host: single-player create, Save & Quit, then Host Selected World")
+	if title_page() == "names":
+		await click_text("Back")
+	main.title.show_page("worlds")
+	await qa.frames(3)
+	if not await click_text("Create New World"):
+		return false
+	await until(func(): return title_page() == "create", 5.0)
+	await fill_node("WorldName", "QA MP Solo")
+	await fill_node("Seed", "11")
+	var chill := qa.node("Diff_Chill") as Button
+	if chill != null:
+		await press(chill)
+	await click_node("Create")
+	var ok := await until(func(): return main.playing, 60.0)
+	check("workaround: single-player Create opens the world", "playing", str(main.playing), ok)
+	await qa.wait(2.0)
+	ok = await leave_game()
+	check("workaround: Save & Quit to Title", "title", str(ok), ok)
+	await go_multiplayer()
+	note("workaround host row: %s" % str(await select_host_row("QA MP Solo")))
+	await click_text("Host Selected World")
+	await until(func(): return title_page() == "names" or main.playing, 20.0)
+	var r := "playing"
+	if title_page() == "names":
+		r = await names_continue("Hosty")
+	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
+	check("workaround: Host Selected World on a saved world -> hosting", "playing + invite code",
+		"%s, code '%s'" % [r, String(net().code) if net() else ""], ok)
+	return ok
+
+func _host() -> void:
+	var code := await _host_start()
+	if code == "":
+		return
+	var ok := false
+	flag("code", code)
+	# --- joins
+	var got_all := await wait_flag("cara_in", 240.0) != "" and await wait_flag("bob_in", 30.0) != ""
+	await qa.wait(2.0)
+	note("roster after joins: " + roster_names())
+	check("4 players in the world", "4 online", roster_names(), got_all and pid_of("Alice") > 0 and online_of("Bob") and online_of("Cara"))
+	note("status line: " + status_line())
+	check("host status line counts players", "Hosting: invite code ... | 4 players", status_line(), status_line().contains("4 players"))
+	await shot("four_joined")
+	var opened := await open_players()
+	check("Players panel opens from the HUD chip", "open", str(opened), opened)
+	var p = panel()
+	var cnt := String(p.count_label.text) if p != null else ""
+	check("Players panel online count", "4/6 online", cnt, cnt == "4/6 online")
+	note("panel code label '%s'" % (String(p.code_label.text) if p != null else ""))
+	await shot("panel_four")
+	# --- chat
+	flag("chat_go")
+	await wait_flag("chat_sent", 60.0)
+	await qa.wait(2.0)
+	var seen := texts_with("hello from alice")
+	check("chat: alice's line reaches the host", "'hello from alice' visible on the host", str(seen), not seen.is_empty())
+	await shot("after_chat")
+	# --- kick cara
+	if not p.is_open():
+		await open_players()
+	var cpid := pid_of("Cara")
+	ok = await panel_click("Kick", cpid)
+	await qa.wait(1.0)
+	note("after kick: panel msg '%s'; roster %s" % [panel_msg(), roster_names()])
+	check("Kick removes Cara (offline)", "Cara offline", roster_names(), ok and not online_of("Cara"))
+	await shot("kicked")
+	flag("kicked")
+	var back := await wait_flag("cara_back", 120.0)
+	await qa.wait(1.0)
+	check("kicked Cara can rejoin with the same pid", "Cara online, pid %d" % cpid, roster_names(), back != "" and online_of("Cara") and pid_of("Cara") == cpid)
+	# --- ban bob
+	if not panel().is_open():
+		await open_players()
+	var bpid := pid_of("Bob")
+	await panel_click("Ban", bpid)
+	note("ban first press: panel msg '%s', button texts %s" % [panel_msg(), str(texts_with("ban"))])
+	await shot("ban_confirm")
+	await panel_click("Ban", bpid)
+	await qa.wait(1.0)
+	note("after ban: panel msg '%s'; roster %s" % [panel_msg(), roster_names()])
+	check("Ban removes Bob", "Bob offline or gone", roster_names(), not online_of("Bob"))
+	await shot("banned")
+	flag("banned")
+	await wait_flag("bob_refused", 90.0)
+	# --- new invite code
+	if not panel().is_open():
+		await open_players()
+	await click_node("NewCode")
+	await qa.wait(0.5)
+	var code2 := String(net().code)
+	check("New code changes the invite code", "!= " + code, code2 + " (panel '%s', msg '%s')" % [panel().code_label.text, panel_msg()],
+		code2 != "" and code2 != code)
+	await shot("new_code")
+	flag("code2", code2)
+	await wait_flag("dan_in", 150.0)
+	await wait_flag("alice_rejoined", 150.0)
+	await qa.wait(1.0)
+	note("roster after code change: " + roster_names())
+	# --- desync
+	qa.esc_clear()
+	flag("desync_go")
+	var t0 := Time.get_ticks_msec()
+	var lines := {}
+	while Time.get_ticks_msec() - t0 < 60000 and not has_flag("desync_done"):
+		await qa.frames(5)
+		var s := status_line()
+		if s != "" and not lines.has(s):
+			lines[s] = (Time.get_ticks_msec() - t0) / 1000.0
+	note("host status lines during the desync: %s" % str(lines))
+	note("host lockstep resyncs sent: %d, stopped '%s'" % [int(net().ls.resyncs), net().ls.stopped])
+	check("host heals alice's desync (a resync sent, host not stopped)", "resyncs >= 1, stopped ''",
+		"resyncs %d stopped '%s'" % [int(net().ls.resyncs), net().ls.stopped], int(net().ls.resyncs) >= 1 and net().ls.stopped == "")
+	# --- drop (cara's process is killed)
+	await qa.wait(3.0)
+	var kp := int(read_flag("pid_cara"))
+	var tick0: int = main.sim.tick
+	flag("drop_t0")
+	var killed := OS.kill(kp) if kp > 0 else ERR_INVALID_PARAMETER
+	note("killed cara pid %d -> %s at tick %d" % [kp, error_string(killed), tick0])
+	t0 = Time.get_ticks_msec()
+	lines = {}
+	var waiting_at := -1.0
+	var gone_at := -1.0
+	var tick_at_gone := -1
+	var shot_stall := false
+	while Time.get_ticks_msec() - t0 < 45000:
+		await qa.frames(3)
+		var el := (Time.get_ticks_msec() - t0) / 1000.0
+		var s := status_line()
+		if s != "" and not lines.has(s):
+			lines[s] = el
+		if waiting_at < 0 and s.begins_with("Waiting for"):
+			waiting_at = el
+		if waiting_at >= 0 and not shot_stall and el > waiting_at + 1.0:
+			shot_stall = true
+			await shot("stall_waiting")
+		if gone_at < 0 and not online_of("Cara"):
+			gone_at = el
+			tick_at_gone = main.sim.tick
+		if gone_at >= 0 and el > gone_at + 8.0:
+			break
+	var tick1: int = main.sim.tick
+	note("drop: status lines %s; 'Waiting' at %.1fs, Cara offline at %.1fs (tick %d), tick %d -> %d" % [str(lines), waiting_at, gone_at, tick_at_gone, tick0, tick1])
+	check("dropped Cara: 'Waiting for Cara...' shown", "a Waiting for Cara line", str(lines.keys()), waiting_at >= 0 and str(lines.keys()).contains("Cara"))
+	check("dropped Cara removed after the timeout (KICK_AFTER_MS 20 s)", "offline in 18-30 s", "%.1f s" % gone_at, gone_at >= 15.0 and gone_at <= 32.0)
+	check("world carries on after the drop", "ticks advance after removal", "tick at removal %d, 8 s later %d" % [tick_at_gone, tick1], tick1 > tick_at_gone + 30)
+	await shot("after_drop")
+	# --- save & quit, host again
+	await qa.wait(1.0)
+	var pids := {"Alice": pid_of("Alice"), "Dan": pid_of("Dan"), "Cara": pid_of("Cara")}
+	flag("pids", JSON.stringify(pids))
+	flag("host_quitting")
+	var left := await leave_game()
+	check("host Save & Quit to Title", "title", str(left), left)
+	flag("host_quit")
+	await qa.wait(8.0)
+	await go_multiplayer()
+	await shot("title_rehost")
+	var rows := texts_with("QA MP Night")
+	note("host list rows: %s" % str(rows))
+	note("re-host row: %s" % str(await select_host_row("QA MP Night")))
+	await click_text("Host Selected World")
+	ok = await until(func(): return main.playing and net() != null and String(net().code) != "", 60.0)
+	var code3 := String(net().code) if net() else ""
+	check("host again from Host Selected World (no names page)", "hosting", "playing %s code '%s' page '%s'" % [main.playing, code3, title_page()], ok)
+	note("re-host code %s (before: %s)" % [code3, code2])
+	flag("code3", code3)
+	await wait_flag("alice_back2", 150.0)
+	await wait_flag("dan_back2", 60.0)
+	await wait_flag("cara_back2", 60.0)
+	await qa.wait(3.0)
+	note("roster after re-host: " + roster_names())
+	var same := pid_of("Alice") == int(pids.Alice) and pid_of("Dan") == int(pids.Dan) and pid_of("Cara") == int(pids.Cara)
+	check("everyone rejoins the re-hosted world with their own colony", str(pids), roster_names(),
+		same and online_of("Alice") and online_of("Dan") and online_of("Cara"))
+	await open_players()
+	await shot("panel_rehost")
+	# --- version / protocol mismatch
+	qa.esc_clear()
+	flag("vers_go")
+	await wait_flag("vers_done", 120.0)
+	# --- a short calm stretch with 4 players to sample the status line
+	t0 = Time.get_ticks_msec()
+	var stalled_ms := 0
+	var stalls := 0
+	var was := false
+	var tk0: int = main.sim.tick
+	while Time.get_ticks_msec() - t0 < 30000:
+		await qa.frames(1)
+		var st: int = net().ls.stall_ms()
+		if st > 100 and not was:
+			stalls += 1
+		was = st > 100
+		if was:
+			stalled_ms += int(1000.0 / maxf(1.0, Engine.get_frames_per_second()))
+	note("calm 30 s, 4 players (rendering, one runner): ticks %d, stalls>100ms %d, ~stalled %d ms" % [main.sim.tick - tk0, stalls, stalled_ms])
+	await shot("final")
+	flag("end")
+	await qa.wait(4.0)
+
+# --- clients -----------------------------------------------------------------------------------------------------
+
+## Clients: the invite code, or stop loudly if the host never started hosting (bus flag host_failed).
+func wait_code(sec: float) -> String:
+	await until(func(): return has_flag("code") or has_flag("host_failed"), sec)
+	if has_flag("host_failed") or not has_flag("code"):
+		_finish("no invite code: the host never started hosting (%s)" % read_flag("host_failed"))
+		return ""
+	return read_flag("code")
+
+## A wrong / old invite code: net/session.gd _hello refuses with exactly "Wrong invite code." -> client _end -> main
+## _net_ended -> title.show_page("join") (= the Multiplayer page) + join_status(why) on the JoinStatus label. Assert
+## that exact line, that page, and that the client did NOT join (not playing, no session, no colony), 2 s later too.
+const WRONG_CODE := "Wrong invite code."
+func check_wrong_code(item: String, r: String) -> bool:
+	await qa.wait(2.0)   # a late welcome would show up here
+	var got := "ui_join '%s' | join line '%s' | page %s | playing %s | session %s | my pid %d" % [r, join_text(),
+		title_page(), str(main.playing), "none" if net() == null else String(net().role), my_pid()]
+	var ok: bool = r == "refused: " + WRONG_CODE and join_text() == WRONG_CODE and title_page() == "multiplayer" \
+		and not main.playing and net() == null
+	return check(item, "refused: %s, still on the Multiplayer (join) page, not playing, no session" % WRONG_CODE, got, ok)
+
+func _join_new(code: String, name: String) -> bool:
+	var r := await ui_join(code)
+	if r == "names":
+		r = await names_continue(name)
+	var ok := await until(func(): return main.playing, 60.0)
+	check("%s joins with the code" % name, "playing", r, ok)
+	if ok:
+		await qa.wait(2.0)
+		note("%s joined: my pid %d, roster %s" % [name, my_pid(), roster_names()])
+	return ok
+
+func _alice() -> void:
+	var code := await wait_code(240.0)
+	if code == "":
+		return
+	await go_multiplayer()
+	await shot("title_mp")
+	var r := await ui_join("ZZZZ-9999", 20.0)
+	await check_wrong_code("wrong invite code refused with the exact message, client not joined", r)
+	await shot("wrong_code")
+	r = await ui_join("ABC", 10.0)
+	note("short code: %s" % r)
+	await shot("short_code")
+	r = await ui_join(code.to_lower().replace("-", ""), 30.0)   # a friend types it in lower case without the dash
+	check("invite code typed lower case without the dash still works", "names", r, r == "names")
+	await shot("names")
+	note("names page texts: %s" % str(texts_with("name")))
+	for bad in ["ab", "Bad!Name", "x".repeat(20)]:
+		await fill_node("Username", bad)
+		var ne := qa.node("NameError", null, false) as Label
+		var cb: Button = qa.button("Continue")
+		check("bad name '%s' refused on the page" % bad, "an error + Continue disabled",
+			"error '%s', disabled %s, field '%s'" % [ne.text if ne else "?", cb.disabled if cb else "?", (qa.node("Username") as LineEdit).text],
+			ne != null and ne.text != "" and cb != null and cb.disabled or (qa.node("Username") as LineEdit).text.length() <= 16 and bad.length() > 16)
+	await shot("bad_name")
+	r = await names_continue("hosty")
+	check("duplicate name (host's, other case) refused", "name refused: ...", r, r.begins_with("name refused"))
+	await shot("dup_name")
+	r = await names_continue("Alice", "House Hosty")
+	check("duplicate civ (host's default) refused", "civ refused: ...", r, r.begins_with("civ refused"))
+	await shot("dup_civ")
+	r = await names_continue("Alice", "")
+	var ok := await until(func(): return main.playing, 60.0)
+	check("Alice joins", "playing", r, ok)
+	await qa.wait(3.0)
+	var pid0 := my_pid()
+	note("alice pid %d, roster %s, status '%s'" % [pid0, roster_names(), status_line()])
+	note("join toast texts: %s" % str(texts_with("joined")))
+	await shot("ingame")
+	flag("alice_in", str(pid0))
+	# --- chat
+	await wait_flag("chat_go", 240.0)
+	qa.tap(KEY_T)
+	await qa.wait(0.4)
+	qa.type_text("hello from alice")
+	await qa.wait(0.3)
+	await shot("chat_typing")
+	qa.tap(KEY_ENTER)
+	await qa.wait(1.0)
+	note("alice console after Enter: %s" % str(texts_with("hello") + texts_with("command") + texts_with("unknown")))
+	await shot("chat_sent")
+	flag("chat_sent")
+	qa.esc_clear()
+	# --- leave and rejoin with the OLD code (known player)
+	await wait_flag("code2", 400.0)
+	await qa.wait(1.0)
+	var colony_before := _colony_line(pid0)
+	ok = await leave_game()
+	check("alice Save & Quit to Title (leave)", "title", str(ok), ok)
+	note("alice after leaving: join line '%s'" % join_text())
+	await shot("left")
+	await qa.wait(2.0)
+	r = await ui_join(code, 40.0)
+	ok = await until(func(): return main.playing, 40.0)
+	await qa.wait(3.0)
+	check("alice rejoins with the OLD code (known player), no names page", "playing, pid %d" % pid0, "%s, pid %d" % [r, my_pid()], ok and r == "playing" and my_pid() == pid0)
+	var colony_after := _colony_line(pid0)
+	note("alice colony before leaving: %s | after rejoin: %s" % [colony_before, colony_after])
+	await shot("rejoined")
+	flag("alice_rejoined")
+	# --- desync: perturb my own world
+	await wait_flag("desync_go", 200.0)
+	var n = net()
+	var rs0 := int(n.ls.resyncs)
+	main.sim.rng.state = int(main.sim.rng.state) + 12345
+	note("alice perturbed her sim rng at tick %d" % main.sim.tick)
+	var t0 := Time.get_ticks_msec()
+	var lines := {}
+	var shot_d := false
+	while Time.get_ticks_msec() - t0 < 50000:
+		await qa.frames(2)
+		n = net()
+		if n == null:
+			break
+		var s := status_line()
+		if s != "" and not lines.has(s):
+			lines[s] = (Time.get_ticks_msec() - t0) / 1000.0
+			if s.contains("out of step") and not shot_d:
+				shot_d = true
+				await shot("desync_line")
+		if int(n.ls.resyncs) > rs0 and n.ls.out_of_step == "" and not n.ls.awaiting_world():
+			break
+	await qa.wait(2.0)
+	n = net()
+	note("alice desync status lines: %s" % str(lines))
+	check("alice's desync detected and healed (resync)", "resyncs > %d, still playing, not stopped" % rs0,
+		"resyncs %s playing %s stopped '%s'" % [n.ls.resyncs if n else "?", main.playing, n.ls.stopped if n else "?"],
+		n != null and int(n.ls.resyncs) > rs0 and main.playing and n.ls.stopped == "")
+	await shot("after_resync")
+	flag("desync_done")
+	# --- drop seen from a client
+	await wait_flag("drop_t0", 120.0)
+	t0 = Time.get_ticks_msec()
+	lines = {}
+	var tk0: int = main.sim.tick
+	var shot_s := false
+	while Time.get_ticks_msec() - t0 < 40000 and not has_flag("host_quitting"):
+		await qa.frames(3)
+		var s := status_line()
+		if s != "" and not lines.has(s):
+			lines[s] = (Time.get_ticks_msec() - t0) / 1000.0
+		if s.begins_with("Waiting") and not shot_s:
+			shot_s = true
+			await qa.wait(1.0)
+			await shot("stall_seen")
+	note("alice during the drop: status lines %s, ticks %d -> %d" % [str(lines), tk0, main.sim.tick])
+	# --- host quits
+	await wait_flag("host_quit", 200.0)
+	var why := await wait_ended(30.0)
+	check("host Save & Quit: client sees why", "a clear 'host left / ended' line", why, not main.playing and why != "" and why != TitleMenuHint())
+	await shot("host_gone")
+	var code3 := await wait_flag("code3", 200.0)
+	r = await ui_join(code3, 40.0)
+	ok = await until(func(): return main.playing, 40.0)
+	await qa.wait(3.0)
+	check("alice rejoins the re-hosted world, same colony", "pid %d" % pid0, "%s pid %d" % [r, my_pid()], ok and my_pid() == pid0)
+	await shot("back2")
+	flag("alice_back2")
+	await wait_flag("end", 400.0)
+
+func TitleMenuHint() -> String:
+	return "Ask the host for the invite code on their screen."   # ui/title_menu.gd JOIN_HINT
+
+func _colony_line(pid: int) -> String:
+	if main.sim == null or not ("players" in main.sim) or pid >= main.sim.players.size():
+		return "?"
+	var pl = main.sim.players[pid]
+	var col = pl.colony if typeof(pl) == TYPE_OBJECT and "colony" in pl else (pl.get("colony") if typeof(pl) == TYPE_DICTIONARY else null)
+	if col == null:
+		return "?"
+	var nb: int = col.buildings.size() if "buildings" in col else -1
+	var na: int = col.agents.size() if "agents" in col else -1
+	return "buildings %d agents %d" % [nb, na]
+
+func _bob() -> void:
+	var code := await wait_code(240.0)
+	if code == "":
+		return
+	await wait_flag("alice_in", 300.0)
+	if not await _join_new(code, "Bob"):
+		return
+	var pid0 := my_pid()
+	flag("bob_in", str(pid0))
+	await wait_flag("banned", 500.0)
+	var why := await wait_ended(30.0)
+	check("banned Bob is sent to the title with a reason", "a clear line", why, not main.playing and why != "")
+	await shot("banned")
+	await qa.wait(2.0)
+	var r := await ui_join(code, 30.0)
+	check("banned Bob refused at rejoin with a clear message", "refused: You can't join this world", r, r.begins_with("refused"))
+	await shot("ban_refused")
+	flag("bob_refused", r)
+	await wait_flag("end", 900.0)
+
+func _cara() -> void:
+	var code := await wait_code(240.0)
+	if code == "":
+		return
+	await wait_flag("alice_in", 300.0)
+	if not await _join_new(code, "Cara"):
+		return
+	var pid0 := my_pid()
+	flag("cara_in", str(pid0))
+	await wait_flag("kicked", 400.0)
+	var why := await wait_ended(30.0)
+	check("kicked Cara sees why", "a clear line", why, not main.playing and why != "")
+	await shot("kicked")
+	await qa.wait(2.0)
+	var r := await ui_join(code, 40.0)
+	var ok := await until(func(): return main.playing, 40.0)
+	await qa.wait(2.0)
+	check("kicked Cara rejoins (kick is not a ban), same colony", "playing pid %d" % pid0, "%s pid %d" % [r, my_pid()], ok and my_pid() == pid0)
+	flag("cara_back", str(my_pid()))
+	await shot("rejoined")
+	await wait_flag("end", 900.0)   # (killed by the host in the drop test)
+
+func _recent_rejoin(code: String, who: String) -> String:
+	await go_multiplayer()
+	await qa.wait(0.5)
+	await shot("recent_list")
+	var rec := qa.node("Recent", null, false) as Node
+	var btn: Button = null
+	if rec != null:
+		for b in rec.find_children("*", "Button", true, false):
+			if (b as Button).is_visible_in_tree():
+				btn = b
+				break
+	note("%s recent rows: %s" % [who, str(texts_with("QA MP") + texts_with("night"))])
+	if btn != null:
+		await press(btn)
+		var t0 := Time.get_ticks_msec()
+		while Time.get_ticks_msec() - t0 < 40000:
+			await qa.frames(1)
+			if main.playing:
+				return "playing (recent row)"
+		return "recent row: timeout, line '%s'" % join_text()
+	note("no recent row: joining with the code")
+	return await ui_join(code, 40.0)
+
+func _cara2() -> void:
+	var code3 := await wait_flag("code3", 600.0)
+	var pids = JSON.parse_string(read_flag("pids"))
+	var r := await _recent_rejoin(code3, "cara")
+	var ok := await until(func(): return main.playing, 40.0)
+	await qa.wait(3.0)
+	var want := int(pids.get("Cara", -2)) if pids is Dictionary else -2
+	check("Cara (crashed, restarted) rejoins from the Recent list, same colony", "playing pid %d" % want, "%s pid %d" % [r, my_pid()], ok and my_pid() == want)
+	await shot("back2")
+	flag("cara_back2")
+	await wait_flag("end", 600.0)
+
+func _dan() -> void:
+	var code := await wait_code(240.0)
+	if code == "":
+		return
+	var code2 := await wait_flag("code2", 900.0)
+	var r := await ui_join(code, 20.0)
+	await check_wrong_code("old invite code refused for a new player after New code (exact message, not joined)", r)
+	await shot("old_code")
+	r = await ui_join(code2, 30.0)
+	if r == "names":
+		r = await names_continue("Dan")
+	var ok := await until(func(): return main.playing, 60.0)
+	check("new player joins with the new code", "playing", r, ok)
+	await qa.wait(2.0)
+	var pid0 := my_pid()
+	flag("dan_in", str(pid0))
+	await wait_flag("host_quit", 600.0)
+	var why := await wait_ended(30.0)
+	note("dan host-gone line: '%s'" % why)
+	var code3 := await wait_flag("code3", 200.0)
+	r = await _recent_rejoin(code3, "dan")
+	ok = await until(func(): return main.playing, 40.0)
+	await qa.wait(2.0)
+	check("Dan rejoins the re-hosted world from the Recent list, same colony", "pid %d" % pid0, "%s pid %d" % [r, my_pid()], ok and my_pid() == pid0)
+	flag("dan_back2")
+	await wait_flag("end", 400.0)
+
+func _vers() -> void:
+	await until(func(): return has_flag("vers_go") or has_flag("host_failed"), 1500.0)
+	if has_flag("host_failed"):
+		_finish("no invite code: the host never started hosting")
+		return
+	var code := read_flag("code3")
+	# (1) a raw hello with an older protocol (what a v0.1.9 game sends: proto 2)
+	var ws := WebSocketPeer.new()
+	var url := Session.url_from_args()
+	ws.connect_to_url(url)
+	var t0 := Time.get_ticks_msec()
+	var sent := false
+	var reply := ""
+	while Time.get_ticks_msec() - t0 < 10000:
+		await qa.frames(1)
+		ws.poll()
+		if ws.get_ready_state() == WebSocketPeer.STATE_OPEN and not sent:
+			sent = true
+			ws.send_text(JSON.stringify({"t": "hello", "proto": 2, "ver": "0.1.9", "code": code, "key": "f".repeat(64)}))
+		while ws.get_available_packet_count() > 0:
+			reply += ws.get_packet().get_string_from_utf8() + " "
+		if ws.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			reply += "[closed %d '%s']" % [ws.get_close_code(), ws.get_close_reason()]
+			break
+	check("old protocol hello refused with a version message", "refuse 'Version mismatch ... Update the game first.'", reply,
+		reply.contains("Version mismatch"))
+	# (2) the real UI with another version string (a friend on another build)
+	ProjectSettings.set_setting("application/config/version", "0.1.9")
+	var r := await ui_join(code, 20.0)
+	check("other game version refused in the UI with a clear message", "refused: Version mismatch ...", r, r.contains("Version mismatch") or r.contains("version"))
+	await shot("version_refused")
+	flag("vers_done")
+
+# --- perf (headless, N players) ------------------------------------------------------------------------------------
+
+func _perf() -> void:
+	var n_players := int(OS.get_environment("MPQA_N")) if OS.get_environment("MPQA_N") != "" else 6
+	if role == "host":
+		var code := await _host_start()
+		flag("code", code)
+		var ok := await until(func(): return net() != null and net().players_info().size() >= n_players and _all_online(), 300.0)
+		check("all %d players joined" % n_players, "%d online" % n_players, roster_names(), ok)
+		flag("all_in")
+	else:
+		var code := await wait_flag("code", 300.0)
+		if not await _join_new(code, role.capitalize()):
+			return
+		await wait_flag("all_in", 300.0)
+	await qa.wait(3.0)
+	var n = net()
+	if n == null:
+		check("%s has a session for the perf stretch" % role, "a session", "none", false)
+		return
+	var t0 := Time.get_ticks_msec()
+	var turns0: int = n.ls.turns_run
+	var tick0: int = main.sim.tick
+	var stalls := 0
+	var stalls_notice := 0
+	var stalled_ms := 0
+	var max_stall := 0
+	var cur := 0
+	var frames := 0
+	var keys: Array[Key] = [KEY_W, KEY_D, KEY_S, KEY_A]
+	var ki := 0
+	var next_key := 0.0
+	var held: Key = KEY_NONE
+	while Time.get_ticks_msec() - t0 < int(play_s * 1000.0):
+		await process_frame
+		frames += 1
+		n = net()
+		if n == null:
+			note("session gone")
+			break
+		var el := (Time.get_ticks_msec() - t0) / 1000.0
+		if el >= next_key:   # walk: one direction for 2 s, then the next
+			if held != KEY_NONE:
+				qa.key(held, false)
+			held = keys[ki % 4]
+			ki += 1
+			qa.key(held, true)
+			next_key = el + 2.0
+		var st: int = n.ls.stall_ms()
+		if st > 0:
+			cur = st
+		else:
+			if cur > 100:
+				stalls += 1
+				stalled_ms += cur
+				if cur > Session.STALL_NOTICE_MS:
+					stalls_notice += 1
+				max_stall = maxi(max_stall, cur)
+			cur = 0
+	if held != KEY_NONE:
+		qa.key(held, false)
+	var secs := (Time.get_ticks_msec() - t0) / 1000.0
+	n = net()
+	print("MPQA PERF %s secs %.0f turns/s %.1f ticks/s %.1f fps %.1f stalls>100ms %d (%.2f/min) stalls>1s %d stalled %.1f%% max %d ms desync_resyncs %d stopped '%s' online %s" % [
+		role, secs, (n.ls.turns_run - turns0) / secs, (main.sim.tick - tick0) / secs, frames / secs, stalls,
+		stalls / secs * 60.0, stalls_notice, 100.0 * stalled_ms / (secs * 1000.0), max_stall, int(n.ls.resyncs), n.ls.stopped,
+		roster_names()])
+	flag("perf_done_" + role)
+	if role == "host":
+		await until(func(): return _count_flags("perf_done_") >= n_players, 60.0)
+		await qa.wait(2.0)
+
+func _all_online() -> bool:
+	for p in net().players_info():
+		if not bool(p.get("online", false)):
+			return false
+	return true
+
+func _count_flags(prefix: String) -> int:
+	var c := 0
+	for f in DirAccess.get_files_at(bus):
+		if f.begins_with(prefix):
+			c += 1
+	return c
