@@ -20,8 +20,10 @@ extends RefCounted
 ## fenced files (sim/sim.gd, sim/commands.gd, sim/army/*.gd, sim/families.gd, net/*) need these edits:
 ##  H1 sim.gd _reset_survival() (~379): `relations = Relations.new(); relations.setup(difficulty, pvp_setting)`
 ##     (pvp_setting from the lobby, default true). In single player nothing else happens: one colony = inactive.
-##  H2 sim.gd add_player() (MP_CONTRACT `add_player`) and the pid-0 colony start: `relations.colony_founded(pid,
-##     tick)` (starts the 2-day protection). From two colonies on, relations is active (hash and save).
+##  H2 sim.gd add_player() (MP_CONTRACT `add_player`) and the pid-0 colony start, at founding: `relations.
+##     colony_founded(pid, tick)` (starts the 2-day protection). Wire together with H13's ensure_colony on load.
+##     From two colonies on, relations SAVES (is_empty false) but does NOT hash: colony_founded never flips the
+##     hash gate; only a recorded PvP event does (see "Hash gate" below).
 ##  H3 army.gd hostility (army.gd ~645, ~702, ~727, ~1354; combat.gd _mk_hos/_mk_hosm ~80-95, which build HOS
 ##     from AD.hostile): HOS/HOSM become per-army instance tables rebuilt from `relations.hostile(a, b, t)` when
 ##     `relations.matrix_key(t)` changes (compare once per army.tick; the key only changes on a toggle, a
@@ -32,17 +34,22 @@ extends RefCounted
 ##     (protected / shielded colonies are not picked; one-way, so a protected colony still defends itself).
 ##  H4 army.gd _strikes() (~1093) and damage() (~1341), at DAMAGE APPLICATION (never at order time): when both
 ##     factions are players (AD.faction_pid >= 0, different pids) call `relations.pvp_hit(att_pid, vic_pid, now)`
-##     and apply the hit only when it returns true. Same for defences.gd turret shots and walls.gd/buildings HP
-##     damage dealt by a player squad.
+##     and apply the hit only when it returns true. Same for defences.gd turret shots. FLIPS the hash gate (any
+##     call past the war check, landed or not). Never call it for targeting: use may_target / can_damage there.
 ##  H5 army.gd _can_finish() (~722): a downed player soldier hit by another player's unit is finished only when
 ##     `relations.may_kill(att_pid, vic_pid)` (false on Chill: knocked out, not killed).
-##  H6 building HP damage by a player squad (army-defences / army-walls-wire, buildings and walls take raid HP
-##     damage): `dmg = relations.building_damage(att_pid, vic_pid, is_hq, others_left, dmg, t)`; when the
-##     building falls: `relations.building_lost(att_pid, vic_pid, is_hq, hq_left, others_left_after, t)`.
-##     A true result on Chill means "defeated": also call `raids.reprotect(vic_pid, t)` (raids.gd H11) and log it.
+##  H6 building HP damage by a player squad (army-defences / army-walls-wire): `dmg = relations.building_damage(
+##     att_pid, vic_pid, is_hq, others_left, dmg, t)` (calls pvp_hit: FLIPS the hash gate); when the building
+##     falls: `relations.building_lost(att_pid, vic_pid, is_hq, hq_left, others_left_after, t)` (FLIPS on a Chill
+##     defeat or a Hard elimination). A true result on Chill means "defeated": also call `raids.reprotect(vic_pid,
+##     t)` (raids.gd H11) and log it. Walls (walls.gd damage_by): before `walls.damage_by(tx, ty, milli, att_fac)`
+##     on another player's piece call `relations.pvp_hit(att_pid, owner_pid, t)` and skip the damage when false
+##     (FLIPS); set `walls.shield_mask = relations.shield_mask(t)` whenever matrix_key(t) changes (same compare as
+##     H3) and right after load, before army.tick. shield_mask() is a pure query and never flips anything.
 ##  H7 theft in assaults (army-raids-wire, sim/army/raids.gd loot path + sim/colony.gd stock removal): a player
 ##     squad looting a storage or depot takes `got = relations.rob(att_pid, vic_pid, stock_now, want, t)` and
-##     moves exactly `got`; bandit raids keep their own cap (raids.gd LOOT_CAP_PCT), never this function.
+##     moves exactly `got` (FLIPS the hash gate once past can_rob, even when got is 0). Bandit raids keep their
+##     own cap (raids.gd LOOT_CAP_PCT), never this function. UI previews use can_rob / theft_cap (pure).
 ##  H8 sim.gd _apply() "player_online"/"player_offline" (~699, SYS, stamped by the host): also call
 ##     `relations.set_presence(pid, online, tick)` and `raids.set_presence(pid, online, tick)` (raids.gd H4).
 ##     Bandit/creature raids on a shielded colony use raids.gd's reduced strength (OFFLINE_RAID_BP), not this file.
@@ -54,15 +61,22 @@ extends RefCounted
 ##  H11 colony restart (sim.gd step, after army.tick): only when `relations.restart_count() > 0`: for each pid in
 ##     `relations.take_restarts()`: found a fresh starter colony at `pick_landing(pid)` (name/username locked),
 ##     then `relations.colony_founded(pid, tick)` (fresh 2-day protection) and `raids.set_colony(...)`; credit
-##     `relations.elim_loot(stock)` of the old stock once to `relations.killer(pid)` (when >= 0).
+##     `relations.elim_loot(stock)` of the old stock once to `relations.killer(pid)` (when >= 0). The world is
+##     already hashed here (the elimination flipped the gate; it stays flipped after take_restarts).
 ##  H12 colony state for Hard elimination: H6's building_lost() eliminates on Hard when hq_left is false and
 ##     others_left_after == 0. Any other path that removes a player's last building (fire, decay) calls
-##     `relations.check_eliminated(pid, hq_left, others_left, -1, t)`.
+##     `relations.check_eliminated(pid, hq_left, others_left, -1, t)` (FLIPS the hash gate when it eliminates).
 ##  H13 save/hash (sim.gd to_dict ~1845, from_dict ~1901, state_array ~1787) and the join snapshot (mp-net-int):
 ##     `d["relations"] = relations.to_dict()` only when non-empty; `relations.from_dict(d.get("relations", {}))`
 ##     (absent = fresh), then `relations.ensure_colony(p.pid, p.joined)` for every player (rebuilds the unsaved
-##     single-colony state); state_array appends `relations.canonical()` (empty until `hashed()`: peace,
-##     PvP-off and single-player hashes unchanged). No version bump (the lead bumps at integration).
+##     single-colony state; never flips the gate); state_array appends `relations.canonical()` only when it is
+##     non-empty (empty until `hashed()`, i.e. until the first recorded PvP event: peace, PvP-off, single-player
+##     and "two colonies, nobody fought" hashes unchanged). The save keeps the timers of any multiplayer world
+##     and the gate flag ("seen"; absent in older dicts = false), so a load is exact. No version bump.
+##     Hash gate flips ONLY in: pvp_hit (H4, H6 walls), building_damage (H6), rob (H7), building_lost / reprotect
+##     (H6 Chill defeat), check_eliminated (H6 Hard, H12). Never in: setup, set_pvp, set_difficulty,
+##     colony_founded, ensure_colony, remove_colony, set_presence, or any query (hostile, may_target, can_damage,
+##     can_rob, pair_war, shield_mask, matrix_key, protected, shielded, war, theft_cap, may_kill, retaliating).
 ##  H14 orders (orders_army.gd on lane/army-orders): a player squad picks a player target only while
 ##     `orders.pvp_intent(sq)`; relations does not read orders (H4 gates damage, intent gates targeting).
 ##  H15 view (read only): `protected_left(pid, t)`, `shield_state(pid, t)`, `war(t)`, `notice_left(t)` for the
@@ -101,7 +115,8 @@ enum { P_LAST_HIT, P_AS_LAST, P_AS_BASE, P_AS_TAKEN, P_N }
 var difficulty: int = Defs.Difficulty.CHILL
 var pvp_setting := PVP_DEFAULT             # the host's lobby choice (saved even while Peaceful forces it off)
 var armed_at := 0                          # PvP damage allowed from this tick (OFF->ON notice)
-var ever_war := false                      # PvP was effective with 2+ colonies at some point
+var ever_war := false                      # PvP was effective with 2+ colonies at some point (war possible)
+var pvp_seen := false                      # a PvP event was recorded (hit, theft, defeat, elimination): hash gate
 var cols := PackedInt64Array()
 var pairs := PackedInt64Array()
 var _n_on := 0
@@ -262,6 +277,17 @@ func shield_state(pid: int, t: int) -> int:
 		return 2 if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS else 1
 	return 3 if t < cols[o + K_BACK_UNTIL] else 0
 
+## walls.gd `shield_mask` at tick t (H6): bit p set = pid p's walls take no PvP damage (no war at t: every slot;
+## else protected or shielded). Pure, O(PLAYERS), no allocation; changes only when matrix_key(t) does.
+func shield_mask(t: int) -> int:
+	if not war(t):
+		return (1 << PLAYERS) - 1
+	var m := 0
+	for p in PLAYERS:
+		if protected(p, t) or shielded(p, t):
+			m |= 1 << p
+	return m
+
 ## Faction hostility for targeting (H3): non-player pairs keep AD.hostile; two players are hostile while
 ## pair_war(). Pure; the wiring caches a table keyed by matrix_key(t).
 func hostile(fa: int, fb: int, t: int) -> bool:
@@ -319,6 +345,7 @@ func matrix_key(t: int) -> int:
 func pvp_hit(a: int, b: int, t: int) -> bool:
 	if not pair_war(a, b, t):
 		return false
+	pvp_seen = true
 	pairs[(a * PLAYERS + b) * P_N + P_LAST_HIT] = t
 	if t < cols[a * K_N + K_PROT_UNTIL] and not retaliating(a, b, t):
 		cols[a * K_N + K_PROT_UNTIL] = t          # protection ends the moment a attacks another player
@@ -342,6 +369,7 @@ func building_damage(a: int, b: int, is_hq: bool, others_left: int, dmg: int, t:
 func rob(a: int, b: int, stock_now: int, want: int, t: int) -> int:
 	if want <= 0 or stock_now <= 0 or not can_rob(a, b, t):
 		return 0
+	pvp_seen = true
 	var o := (a * PLAYERS + b) * P_N
 	if t - pairs[o + P_AS_LAST] > ASSAULT_GAP_TICKS:
 		pairs[o + P_AS_BASE] = stock_now
@@ -370,18 +398,24 @@ func building_lost(a: int, b: int, _is_hq: bool, hq_left: bool, others_left_afte
 		return false
 	return check_eliminated(b, hq_left, others_left_after, a, t)
 
-## Chill defeat (or any rebuild): the same 2-day window again from t.
+## Chill defeat: the same 2-day window again from t. Records a PvP event (flips the hash gate).
 func reprotect(pid: int, t: int) -> void:
 	if not live(pid):
 		return
+	pvp_seen = true
 	var o := pid * K_N
 	cols[o + K_PROT_UNTIL] = t + PROTECTION_TICKS
 	cols[o + K_DEFEATS] += 1
 
-## Hard: a colony with no HQ and no buildings is eliminated; its player gets a restart request (H11).
+## Hard: a colony with no HQ and no buildings is eliminated; its player gets a restart request (H11). An
+## elimination records a PvP event (flips the hash gate), whatever removed the last building. Only in a PvP world
+## (two or more colonies, PvP effective): single-player and PvP-off worlds never eliminate, so never hash.
 func check_eliminated(pid: int, hq_left: bool, others_left: int, by: int, t: int) -> bool:
 	if difficulty != Defs.Difficulty.HARD or not live(pid) or hq_left or others_left > 0:
 		return false
+	if _n_on < 2 or not pvp_on():                # no PvP world (single player, PvP off): no elimination
+		return false
+	pvp_seen = true
 	var o := pid * K_N
 	cols[o + K_ELIM] = t + 1                     # > 0 = eliminated (tick + 1 so tick 0 still reads as set)
 	cols[o + K_KILLER] = by if _ok(by) and by != pid else -1
@@ -413,15 +447,17 @@ func take_restarts() -> PackedInt32Array:
 
 # --- Save and hash -------------------------------------------------------------------------------------------
 
-## Hash gate: PvP has never been possible (fewer than two colonies while PvP was effective). Peace, PvP-off and
-## single-player worlds stay unhashed; from the first tick two colonies exist with PvP on, every word below is.
+## Hash gate: no PvP event has been recorded yet. Only the recording mutations flip it (pvp_hit incl. through
+## building_damage, rob past its gate, reprotect / building_lost on Chill, check_eliminated), on the same tick
+## on every peer. "Two colonies with PvP on" alone never hashes, so a multiplayer world where nobody fights
+## hashes exactly as before relations existed, at any PvP setting. Pure queries never flip it.
 func hashed() -> bool:
-	return ever_war or not _restarts.is_empty()
+	return pvp_seen or not _restarts.is_empty()
 
 ## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
 func is_empty() -> bool:
-	return not hashed() and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0
+	return not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0
 
 ## Hash words; empty until hashed(), so peace, PvP-off and single-player hashes are unchanged.
 func canonical() -> PackedInt32Array:
@@ -429,7 +465,7 @@ func canonical() -> PackedInt32Array:
 	if not hashed():
 		return out
 	out.append_array(PackedInt32Array([VERSION, difficulty, 1 if pvp_setting else 0, armed_at & 0xffffffff,
-		1 if ever_war else 0, _n_on, _restarts.size()]))
+		1 if ever_war else 0, 1 if pvp_seen else 0, _n_on, _restarts.size()]))
 	for v in cols:
 		out.append(v & 0xffffffff)
 		out.append((v >> 32) & 0xffffffff)
@@ -445,7 +481,7 @@ func to_dict() -> Dictionary:
 	if is_empty():
 		return {}
 	return {"v": VERSION, "diff": difficulty, "pvp": pvp_setting, "armed": armed_at, "war": ever_war,
-		"cols": Array(cols), "pairs": Array(pairs), "restarts": Array(_restarts)}
+		"seen": pvp_seen, "cols": Array(cols), "pairs": Array(pairs), "restarts": Array(_restarts)}
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = keep the fresh state; the sim
 ## then calls ensure_colony() for every existing player (H13), which rebuilds an inactive state exactly.
@@ -456,6 +492,7 @@ func from_dict(d: Dictionary) -> void:
 	pvp_setting = bool(d.get("pvp", pvp_setting))
 	armed_at = int(d.get("armed", 0))
 	ever_war = bool(d.get("war", false))
+	pvp_seen = bool(d.get("seen", false))          # absent (older saves) = no PvP event yet
 	var kc := _ints(d.get("cols", []))
 	if kc.size() == PLAYERS * K_N:
 		cols = kc
