@@ -483,3 +483,27 @@ static func _static_init() -> void:
 		var c: Array = BUILDINGS[kind].cost
 		while c.size() < RES_COUNT:
 			c.append(0)
+
+# --- Army defences (lane army-defences, appended) ------------------------------------------------------------
+# Build-menu rows for the defence pieces. Kept apart from BUILDINGS / BUILDINGS_S3 (those drive art, the tech
+# tree and colony buildings; bdef / has_kind do not read this table yet: the army-view lane wires it with the
+# art). "piece" = the sim/army/walls.gd kind placed (cost must equal Walls.COSTS for it); "" = not a walls piece
+# (the spike trap lives in sim/army/defences.gd). "build" ticks are provisional (no construction site yet).
+# cost order: LOGS, STONE, FOOD, PLANKS, WHEAT, FLOUR, BREAD, WOOL, CLOTH, MEAT, CUT_STONE, COAL, IRON_ORE, IRON, PARTS
+const BUILDINGS_ARMY := {
+	"palisade":   {"name": "Palisade", "piece": "palisade", "size": Vector2i(1, 1), "cost": [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"build": 90, "tech": "", "wood": true, "cat": "Defence", "desc": "A sharpened log wall. Cheap, quick, burns."},
+	"stone_wall": {"name": "Stone wall", "piece": "stone_wall", "size": Vector2i(1, 1), "cost": [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+		"build": 150, "tech": "", "wood": false, "cat": "Defence", "desc": "A thick stone wall that blocks shots and does not burn."},
+	"gate":       {"name": "Gate", "piece": "gate", "size": Vector2i(1, 1), "cost": [4, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+		"build": 120, "tech": "", "wood": true, "cat": "Defence", "desc": "Opens for your people and allies, shuts for enemies. Lock it to keep everyone out."},
+	"stone_gate": {"name": "Stone gate", "piece": "stone_gate", "size": Vector2i(1, 1), "cost": [0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0],
+		"build": 180, "tech": "", "wood": false, "cat": "Defence", "desc": "A gate in stone: tougher than wood and fireproof."},
+	"tower":      {"name": "Watchtower", "piece": "tower", "size": Vector2i(1, 1), "cost": [0, 15, 0, 10, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0],
+		"build": 600, "tech": "", "wood": false, "garrison": 2, "cat": "Defence", "desc": "Holds two soldiers, who shoot further from up high."},
+	"gun_turret": {"name": "Gun turret", "piece": "gun_turret", "size": Vector2i(1, 1), "cost": [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 4],
+		"build": 450, "tech": "machining", "wood": false, "ammo": 300, "cat": "Defence", "desc": "Fires at enemies in range while it has ammo. Colonists bring more."},
+	"spike_trap": {"name": "Spike trap", "piece": "", "size": Vector2i(1, 1), "cost": [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0],
+		"build": 90, "tech": "smelting", "wood": false, "hp": 80, "cat": "Defence", "desc": "Hurts and slows the first enemy to step on it. Re-arming takes 1 iron."},
+}
+const BUILD_ORDER_ARMY := ["palisade", "stone_wall", "gate", "stone_gate", "tower", "gun_turret", "spike_trap"]

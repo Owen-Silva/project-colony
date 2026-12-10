@@ -103,14 +103,20 @@ const ROAD_BECOMES_GATE := true
 const PATH_WARN_TILES := 40
 
 ## Piece kinds. APPEND-ONLY (saves store the index). Each must be a row of AD.STRUCTS (a test checks).
-const KINDS := ["palisade", "stone_wall", "gate", "tower"]
+const KINDS := ["palisade", "stone_wall", "gate", "tower", "stone_gate", "gun_turret"]
 const GATE := 2
+const TOWER := 3
+const STONE_GATE := 4               # army-defences (A3b): a gate like GATE, in stone
+const TURRET := 5                   # army-defences (A3b): the gun turret's emplacement (blocks; its gun is in defences.gd)
+const GATES := ["gate", "stone_gate"]   # kinds that pass their owner (and, via passable(), non-hostile factions)
 ## Build cost per kind (army-model 6.1), as [resource, count] pairs; expanded to RES_COUNT arrays at load.
 const COSTS := [
 	[[Defs.Res.LOGS, 2]],                                                       # palisade
 	[[Defs.Res.STONE, 2], [Defs.Res.CUT_STONE, 1]],                             # stone_wall
 	[[Defs.Res.LOGS, 4], [Defs.Res.PLANKS, 2]],                                 # gate (wood)
 	[[Defs.Res.STONE, 15], [Defs.Res.PLANKS, 10], [Defs.Res.CUT_STONE, 6]],     # tower
+	[[Defs.Res.CUT_STONE, 4], [Defs.Res.PLANKS, 2]],                            # stone_gate
+	[[Defs.Res.PLANKS, 8], [Defs.Res.IRON, 12], [Defs.Res.PARTS, 4]],           # gun_turret
 ]
 
 const F_LOCKED := 1                # gate locked shut: blocks its owner too
@@ -135,7 +141,7 @@ static func _static_init() -> void:
 		K_COVER.append(int(s.cover))
 		K_LOS.append(1 if bool(s.los) else 0)
 		K_ELEV.append(int(s.elev))
-		K_GATE.append(1 if i == GATE else 0)
+		K_GATE.append(1 if GATES.has(KINDS[i]) else 0)
 		K_WOOD.append(1 if WOODEN.has(KINDS[i]) else 0)
 		var c: Array = []
 		c.resize(Defs.RES_COUNT)
@@ -397,6 +403,29 @@ func blocks_move(tx: int, ty: int, fac: int) -> bool:
 	if s < 0:
 		return false
 	return K_GATE[kind[s]] == 0 or own[s] != fac or (flags[s] & F_LOCKED) != 0
+
+## army-defences (A3b) gate query: true when a walker of faction `fac` may step onto (tx, ty). Empty tiles pass;
+## non-gate pieces block; a locked gate blocks everyone; an open gate passes its owner and, when `hos` (the army's
+## per-faction hostility table, hos[a * AD.FACTION_MAX + b] == 1 when a and b are hostile, rebuilt from
+## relations.hostile when matrix_key changes) is given, every faction not hostile to the owner. Without `hos` this
+## is exactly `not blocks_move(tx, ty, fac)`. O(1); reads no Dictionary order.
+func passable(tx: int, ty: int, fac: int, hos: PackedByteArray = PackedByteArray()) -> bool:
+	var s: int = _slot.get(ty * W + posmod(tx, W), -1)
+	if s < 0:
+		return true
+	if K_GATE[kind[s]] == 0 or (flags[s] & F_LOCKED) != 0:
+		return false
+	var o: int = own[s]
+	if o == fac:
+		return true
+	if hos.is_empty() or o < 0 or fac < 0 or o >= AD.FACTION_MAX or fac >= AD.FACTION_MAX:
+		return false
+	return hos[o * AD.FACTION_MAX + fac] == 0
+
+## True when (tx, ty) holds a gate (any gate kind).
+func is_gate(tx: int, ty: int) -> bool:
+	var s: int = _slot.get(ty * W + posmod(tx, W), -1)
+	return s >= 0 and K_GATE[kind[s]] != 0
 
 func blocks_los(tx: int, ty: int) -> bool:
 	var s: int = _slot.get(ty * W + posmod(tx, W), -1)
