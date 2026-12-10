@@ -181,11 +181,20 @@ func scene_test_mp_title_pages_render_without_session(t) -> void:
 	t.check(m.current_page() == "multiplayer" and page.visible, "the multiplayer page shows with no session")
 	t.check(m._join_label.text == TitleMenu.JOIN_HINT, "the join line starts on the hint")
 	var texts := _button_texts(page)
-	for want in ["Join a Friend", "Host Selected World", "New World to Host", "On", "Off", "Back"]:
+	for want in ["Join a Friend", "Host Selected World", "New World to Host", "Back"]:
 		t.check(texts.has(want), "the multiplayer page has '%s'" % want)
 	t.check(not _button_texts(m._pages["worlds"]).has("Host Selected World"), "Host / Join left the worlds page")
+	# PvP is not built yet (army update, v0.2.0): the row and note exist in code but show only when SHOW_PVP is on.
+	var row: Control = page.find_child("PvpRow", true, false)
 	var note: Label = page.find_child("PvpNote", true, false)
-	t.check(note != null and note.text == "New colonies are protected for their first 2 days.", "the PvP note")
+	t.check(row != null and note != null and note.text == "New colonies are protected for their first 2 days.",
+		"the PvP row and note are still built")
+	t.check(row != null and note != null and row.visible == TitleMenu.SHOW_PVP and note.visible == TitleMenu.SHOW_PVP,
+		"the PvP row and note show only when SHOW_PVP is on")
+	t.check(not TitleMenu.SHOW_PVP or (texts.has("On") and texts.has("Off")), "PvP On / Off buttons when shown")
+	if not TitleMenu.SHOW_PVP:
+		t.check(row != null and note != null and not row.is_visible_in_tree() and not note.is_visible_in_tree(),
+			"v0.1.10: no PvP row or note on the page")
 	t.check(m._recent_empty.visible and m._host_empty.visible and m._host_btn.disabled,
 		"no recent worlds / no worlds: empty lines, Host disabled")
 	m.preview_recent([{"code": "abcd2345", "world": "Veyra", "host": "Ann", "t": 5},
@@ -346,10 +355,14 @@ func scene_test_mp_title_host_flow(t) -> void:
 	m.show_page("multiplayer")
 	t.check(m._host_rows.has(id) and m._host_sel == id and not m._host_btn.disabled, "my world is in the Host list")
 	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed and not m._pvp_buttons[1].button_pressed, "PvP On by default")
-	m._pvp_buttons[1].pressed.emit()
-	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed, "PvP Off")
+	m.set_host_pvp(false)                    # direct: the buttons are hidden while SHOW_PVP is off
+	t.check(not m.host_pvp and m._pvp_buttons[1].button_pressed and not m._pvp_buttons[0].button_pressed, "PvP Off")
+	m.set_host_pvp(true)
+	t.check(m.host_pvp and m._pvp_buttons[0].button_pressed, "PvP On again")
+	m._pvp_buttons[1].pressed.emit()         # the (hidden) buttons still drive host_pvp for when the flag flips
+	t.check(not m.host_pvp, "PvP Off from the button")
 	m._pvp_buttons[0].pressed.emit()
-	t.check(m.host_pvp, "PvP On again")
+	t.check(m.host_pvp, "PvP On from the button")
 	t.check(m.host_selected() and m.current_page() == "names" and c.rec.hosts.is_empty(),
 		"a world never hosted asks for names first")
 	t.check(m._names_note.text == TitleMenu.HOST_NAMES_NOTE, "the host's names note")

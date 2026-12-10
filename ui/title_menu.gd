@@ -807,12 +807,15 @@ static func seed_from_text(t: String) -> int:
 
 # --- Multiplayer (MP-UI) -----------------------------------------------------------------
 # Home > Multiplayer: join a friend with the invite code, Rejoin a recent world, Host one of my worlds (or a new one),
-# PvP on/off. Home > Multiplayer > names: the username + civilization a new colony gets (a joiner after need_names;
+# PvP on/off (hidden: SHOW_PVP). Home > Multiplayer > names: the username + civilization a new colony gets (a joiner after need_names;
 # the host the first time a world is hosted). main creates the session inside join_world / host_world; right after
 # the emit the title binds it (bind_net) for need_names / names_refused / attached / ended. Built once; refreshed
 # only when a page opens (no per-frame work).
 
 const JOIN_HINT := "Ask the host for the invite code on their screen."
+# The PvP row + note stay hidden until PvP and new-colony protection exist in the sim/net (the army update, v0.2.0,
+# turns this on). The row, host_pvp and set_host_pvp are still built so that update only flips this flag.
+const SHOW_PVP := false
 const PVP_NOTE := "New colonies are protected for their first 2 days."
 const LOCK_NOTE := "These can't be changed in this world."
 const JOIN_NAMES_NOTE := "Your friend's world needs a name for you and your colony."
@@ -881,9 +884,13 @@ func _page_multiplayer() -> Control:
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
 	_host_btn = _button(hr, "Host Selected World", host_selected)
 	_button(hr, "New World to Host", new_world_to_host)
-	_pvp_buttons = _choice_buttons(_field_row(hr, "PvP"), "Pvp", ["On", "Off"], func(i: int): set_host_pvp(i == 0))
+	var pvp_row := _field_row(hr, "PvP")
+	pvp_row.name = "PvpRow"
+	pvp_row.visible = SHOW_PVP             # hidden rows take no space or separation in the column (no gap)
+	_pvp_buttons = _choice_buttons(pvp_row, "Pvp", ["On", "Off"], func(i: int): set_host_pvp(i == 0))
 	var note := _label(hr, PVP_NOTE, 15)
 	note.name = "PvpNote"
+	note.visible = SHOW_PVP
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.modulate = Color(1, 1, 1, 0.75)
 	set_host_pvp(host_pvp)
