@@ -390,6 +390,10 @@ func cit_blocked(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return 0 if g < 0 else block[g]
 
+## cit_terrain * 4096 + 2 * cit_road + (1 if cit_blocked != 0 else 0) (host_colony.gd cit_tile3).
+func cit_tile3(x: int, y: int) -> int:
+	return cit_terrain(x, y) * 4096 + 2 * cit_road(x, y) + (1 if cit_blocked(x, y) != 0 else 0)
+
 func cit_placement_error(kind: String, x: int, y: int) -> String:
 	full_checks += 1
 	var e := _placement_error(kind, x, y)

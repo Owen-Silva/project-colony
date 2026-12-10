@@ -1042,6 +1042,18 @@ func cit_road_cross(x0: int, y0: int, half: int) -> int:
 func cit_blocked(x: int, y: int) -> int:
 	return int(c.world.blocked.get(Defs.tkey(x, y), 0))
 
+## cit_terrain, cit_blocked and cit_road of one tile in one call (planner._check; lane cit-perf-3: 1 host call per tile,
+## not 3): cit_terrain * 4096 + 2 * cit_road + (1 if cit_blocked != 0 else 0). Same reads as the three calls.
+func cit_tile3(x: int, y: int) -> int:
+	var wx := posmod(x, Defs.WORLD_W)
+	var k := y * Defs.WORLD_W + wx
+	var v := int(c.world.tile(wx, y)) * 4096
+	if int(c.world.blocked.get(k, 0)) != 0:
+		v += 1
+	if c.roads.has(k):
+		v += 4
+	return v
+
 func cit_placement_error(kind: String, x: int, y: int) -> String:
 	if not probe_on:
 		var e: String = sim.placement_error(kind, posmod(x, Defs.WORLD_W), y)

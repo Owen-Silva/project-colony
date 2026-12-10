@@ -500,24 +500,35 @@ func _check(x: int, y: int) -> int:
 	_c_front = 0
 	var on_res := 0
 	var zone_ok := false
+	# Lane cit-perf-3: one host.cit_tile3 per tile (terrain, building, road) instead of three calls; no zone reads
+	# while land holds no zone (zone_at is then Zone.OPEN everywhere: never RESERVE, forbids nothing, matches nothing).
+	var zones := land != null and bool(land.has_zones())
+	var half_w := Defs.WORLD_W / 2
 	for oy in _sh:
+		var ty := y + oy
+		if absi(ty - _cy) > _rad:
+			return NEG
 		for ox in _sw:
 			var tx := x + ox
-			var ty := y + oy
-			if absi(Defs.wrap_dx(tx, _cx)) > _rad or absi(ty - _cy) > _rad:
+			var dx := posmod(tx - _cx, Defs.WORLD_W)        # Defs.wrap_dx(tx, _cx), inlined
+			if dx > half_w:
+				dx -= Defs.WORLD_W
+			if absi(dx) > _rad:
 				return NEG
-			var t: int = host.cit_terrain(tx, ty)
+			var v: int = host.cit_tile3(tx, ty)
+			var t := v >> 12
 			if t < 0 or t >= Defs.TERRAIN_COUNT or not Defs.PASSABLE[t]:
 				return NEG
 			if _cls == Cls.FARM and not _is_soil(t):
 				return NEG
-			if int(host.cit_blocked(tx, ty)) != 0 or int(host.cit_road(tx, ty)) != 0:
+			if (v & 4095) != 0:
 				return NEG
-			var z := _zone(tx, ty)
-			if z == DefsCit.Zone.RESERVE or _forbids(z):
-				return NEG
-			if ox == 0 and oy == 0 and _matches(z):
-				zone_ok = true
+			if zones:
+				var z := int(land.zone_at(tx, ty))
+				if z == DefsCit.Zone.RESERVE or _forbids(z):
+					return NEG
+				if ox == 0 and oy == 0 and _matches(z):
+					zone_ok = true
 			if _gather.has(t):
 				on_res += 1
 	# The 1-tile ring: no building (gap rule); impassable ground on two opposite sides = a lane plugged.
@@ -536,10 +547,11 @@ func _check(x: int, y: int) -> int:
 				continue
 			var tx2 := x + rx
 			var ty2 := y + ry
-			if int(host.cit_blocked(tx2, ty2)) != 0:
+			var v2: int = host.cit_tile3(tx2, ty2)
+			if (v2 & 1) != 0:
 				return NEG
 			var corner := not inside_x and not inside_y
-			var t2: int = host.cit_terrain(tx2, ty2)
+			var t2 := v2 >> 12
 			if t2 < 0 or t2 >= Defs.TERRAIN_COUNT or not Defs.PASSABLE[t2]:
 				if not corner:
 					if ry < 0:
@@ -555,7 +567,7 @@ func _check(x: int, y: int) -> int:
 				soil += 1
 			if corner:
 				continue
-			var rd: int = host.cit_road(tx2, ty2)
+			var rd := (v2 >> 1) & 2047
 			if rd > road_f:
 				road_f = rd
 			elif rd == 0 and not trail_f and _trail(tx2, ty2) >= DefsCit.TRAIL_WORN:

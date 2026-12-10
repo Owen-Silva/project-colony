@@ -94,6 +94,10 @@ func _cell(x: int, y: int) -> int:
 func zone_at(x: int, y: int) -> int:
 	return int(_zones.get(Defs.tkey(x, y), DefsCit.Zone.OPEN))
 
+## False while no tile holds a zone, i.e. zone_at is Zone.OPEN everywhere (planner._check skips its reads; cit-perf-3).
+func has_zones() -> bool:
+	return not _zones.is_empty()
+
 ## Paint a rectangle (inclusive corners, any order; x wraps). Zone.OPEN erases.
 func paint(x0: int, y0: int, x1: int, y1: int, zone: int) -> void:
 	# Clipped to the radius square (zones are only read inside it), so a huge rectangle from a command costs at
