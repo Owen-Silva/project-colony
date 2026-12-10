@@ -2871,11 +2871,13 @@ static func _hl_granite(seed: int) -> Image:
 	Terrain._scatter(im, seed + 6, 13, 0.75, func(m: Image, x: int, y: int, h: int) -> void:
 		var ln := 7 + h % 8
 		var dir := 1 if (h >> 4) % 2 == 0 else -1
+		var deep := h % 3 == 0
 		for i in ln:
 			var oy := dir * (i / 3)
-			Terrain._wput(m, x + i, y + oy, gr[0])
-			Terrain._wput(m, x + i, y + oy + 1, gr[4] if i % 2 == 0 else gr[3])
-			Terrain._wput(m, x + i, y + oy - 1, gr[1]))
+			Terrain._wput(m, x + i, y + oy, gr[0] if deep or i % 3 == 1 else gr[1])
+			Terrain._wput(m, x + i, y + oy + 1, gr[4] if deep and i % 3 == 0 else gr[3])
+			if deep:
+				Terrain._wput(m, x + i, y + oy - 1, gr[1]))
 	Terrain._scatter(im, seed + 9, 11, 0.4, func(m: Image, x: int, y: int, h: int) -> void:
 		if h % 3 == 0:
 			Terrain._wput(m, x, y, HIGH_GRASS[3]); Terrain._wput(m, x + 1, y, HIGH_GRASS[2])
@@ -2909,13 +2911,14 @@ static func _hl_snow(seed: int) -> Image:
 static func _hl_tarn(seed: int) -> Image:
 	var w := HIGH_TARN
 	var im := Terrain._base(seed, [w[1], w[2], w[2], w[3]], [0.25, 0.6, 0.93], 16.0)
-	Terrain._scatter(im, seed + 2, 9, 0.8, func(m: Image, x: int, y: int, h: int) -> void:
-		var ln := 3 + h % 5
+	Terrain._scatter(im, seed + 2, 9, 0.7, func(m: Image, x: int, y: int, h: int) -> void:
+		var ln := 2 + h % 8
 		for i in ln:
-			Terrain._wput(m, x + i, y, w[4] if i == 1 and h % 3 == 0 else w[3])
-			Terrain._wput(m, x + i + 1, y + 1, w[1]))
-	Terrain._scatter(im, seed + 6, 15, 0.35, func(m: Image, x: int, y: int, h: int) -> void:
-		Terrain._wput(m, x, y, w[5]); Terrain._wput(m, x + 1, y, w[4]); Terrain._wput(m, x - 1, y, w[3]))
+			Terrain._wput(m, x + i, y, w[4] if i == 1 and h % 5 == 0 else w[3])
+			if i > 0 and (h >> 6) % 3 != 0:
+				Terrain._wput(m, x + i, y + 1, w[1]))
+	Terrain._scatter(im, seed + 6, 19, 0.22, func(m: Image, x: int, y: int, h: int) -> void:
+		Terrain._wput(m, x, y, w[4]); Terrain._wput(m, x + 1, y, w[3]))
 	return im
 
 ## Cliff face under the snow ridge (the panel's "cliff" layer, never mirrored). The shader shows rows ~9-31
@@ -3772,7 +3775,7 @@ static func _hl_leopard(f: int, walk: bool) -> Image:
 ## Wind: unlit stepped-alpha streaks and mist wisps (origin (0, 0)) for the panel's "over" layer.
 ## 0-1 gust streaks (a long line and a short echo line under it), 2-3 mist wisps trailing a streak.
 static func _hl_wind(v: int, sd: int) -> Image:
-	var tiers := [0.14, 0.24, 0.34]
+	var tiers := [0.22, 0.4, 0.58]
 	var w: int = [48, 30, 64, 40][v]
 	var h: int = [6, 5, 14, 10][v]
 	var c := Px.img(w, h)
@@ -3782,6 +3785,8 @@ static func _hl_wind(v: int, sd: int) -> Image:
 			var k := 2 if (u > 0.3 and u < 0.75) else (1 if (u > 0.12 and u < 0.9) else 0)
 			var y := roundi(1.0 + 1.5 * sin(u * PI) * (1.0 if v == 0 else 0.6))
 			c.set_pixel(x, h - 1 - y, Color(HIGH_SNOW[4].r, HIGH_SNOW[4].g, HIGH_SNOW[4].b, tiers[k]))
+			if k == 2:
+				c.set_pixel(x, h - y, Color(HIGH_SNOW[3].r, HIGH_SNOW[3].g, HIGH_SNOW[3].b, tiers[0]))
 			if u > 0.45 and u < 0.85:
 				c.set_pixel(x, h - 1 - y + 2 if h - 1 - y + 2 < h else h - 1, Color(HIGH_SNOW[3].r, HIGH_SNOW[3].g, HIGH_SNOW[3].b, tiers[0]))
 		return c
