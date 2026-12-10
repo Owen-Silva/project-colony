@@ -6,6 +6,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
+const Families = preload("res://sim/families.gd")
 
 const DAY := Defs.DAY_TICKS
 const CHILL := Defs.Difficulty.CHILL
@@ -196,28 +197,119 @@ func test_army_raids_offline_and_protection(t) -> void:
 	r.setup(9, CHILL)
 	r.set_colony(0, 1000, 2000, 10000, 0, 0, false)
 	r.set_colony(1, 2000, 2000, 10000, 0, DAY, false)
+	t.check(Raids.OFFLINE_RAID_BP == 0 and Raids.PROTECTED_RAID_BP == 0, "Owen's table: both are full shields")
+	t.check(Raids.OFFLINE_GRACE_TICKS == 5 * 60 * 30 and Raids.RETURN_WINDOW_TICKS == 2 * 60 * 30 \
+		and Defs.DAY_TICKS == 30 * 600, "5 min grace / 2 min return at 30 tps")
+	t.check(Raids.PROTECTION_TICKS == 2 * DAY, "protection = 2 in-game days")
 	t.check(r.colony_protected(0, DAY - 1) and not r.colony_protected(0, 2 * DAY), "2-day protection from founding")
-	t.check(r.colony_mod_bp(0, DAY) == Raids.PROTECTED_RAID_BP, "protected: reduced strength, not a shield")
+	t.check(r.colony_mod_bp(0, DAY) == 0 and r.colony_shielded(0, DAY), "protected: full shield")
+	t.check(r.colony_mod_bp(0, 2 * DAY - 1) == 0 and r.colony_mod_bp(0, 2 * DAY) == 10000, "shield ends at 2 days")
 	t.check(r.colony_mod_bp(1, DAY / 2) == 10000, "protection starts at the founding tick")
 	t.check(r.colony_mod_bp(0, 3 * DAY) == 10000, "full strength after protection")
+	t.check(r.colony_mod_bp(5, 0) == 10000 and r.colony_mod_bp(-1, 0) == 10000, "unknown colony: no shield")
 	t.check(r.present_players() == 2, "both online")
 	var off := 3 * DAY
 	r.set_presence(0, false, off)
 	t.check(r.present_players() == 1, "offline players do not count as present")
-	t.check(r.colony_mod_bp(0, off + 10) == 10000, "grace: no reduction right after a disconnect")
-	t.check(r.colony_mod_bp(0, off + Raids.OFFLINE_GRACE_TICKS) == Raids.OFFLINE_RAID_BP, "offline: reduced")
+	t.check(r.colony_mod_bp(0, off + Raids.OFFLINE_GRACE_TICKS - 1) == 10000, "grace: no shield right after a disconnect")
+	t.check(r.colony_mod_bp(0, off + Raids.OFFLINE_GRACE_TICKS) == 0, "offline after the grace: full shield")
 	var back := off + Raids.OFFLINE_GRACE_TICKS + 5000
 	r.set_presence(0, true, back)
-	t.check(r.colony_mod_bp(0, back + 1) == Raids.OFFLINE_RAID_BP, "return window after reconnecting")
-	t.check(r.colony_mod_bp(0, back + Raids.RETURN_WINDOW_TICKS) == 10000, "full strength after the return window")
+	t.check(r.colony_mod_bp(0, back + 1) == 0, "return window after reconnecting: still shielded")
+	t.check(r.colony_mod_bp(0, back + Raids.RETURN_WINDOW_TICKS - 1) == 0 \
+		and r.colony_mod_bp(0, back + Raids.RETURN_WINDOW_TICKS) == 10000, "shield drops 2 minutes after reconnect")
 	# A short drop (under the grace) gives no return window.
 	r.set_presence(0, false, back + 100000)
 	r.set_presence(0, true, back + 100100)
 	t.check(r.colony_mod_bp(0, back + 100101) == 10000, "a short drop is not an exploit")
 	# Chill re-protection after a defeat.
 	r.reprotect(0, 20 * DAY)
-	t.check(r.colony_mod_bp(0, 21 * DAY) == Raids.PROTECTED_RAID_BP, "reprotect gives the 2-day window again")
-	t.check(Raids.strength_mod_bp(true, true) == mini(Raids.OFFLINE_RAID_BP, Raids.PROTECTED_RAID_BP), "min, not product")
+	t.check(r.colony_mod_bp(0, 21 * DAY) == 0, "reprotect gives the same full 2-day shield")
+	t.check(r.colony_mod_bp(0, 22 * DAY) == 10000, "reprotect ends after 2 days")
+	t.check(Raids.strength_mod_bp(true, true) == 0 and Raids.strength_mod_bp(true, false) == 0 \
+		and Raids.strength_mod_bp(false, true) == 0 and Raids.strength_mod_bp(false, false) == 10000, "mod table")
+	t.check(Raids.raid_units(30, HARD, 99999, 6, r.colony_mod_bp(0, 21 * DAY)) == 0, "mod 0: an empty party is never sized")
+
+## A shielded colony is never a target; when every colony is shielded no raid launches.
+func test_army_raids_shielded_never_targeted(t) -> void:
+	var r = Raids.new()
+	r.setup(5, CHILL)
+	r.set_colony(0, 1000, 2000, 10000, 0, -10 * DAY, false)
+	r.set_colony(1, 1200, 2000, 30000, 0, -10 * DAY, false)
+	var c: int = r.add_camp(1100, 2000, 0, 0)
+	var tk := 10 * DAY
+	t.check(r.pick_target(c, tk) == 1, "richest unshielded colony first")
+	r.reprotect(1, tk - 10)
+	t.check(r.pick_target(c, tk) == 0, "the shielded richest colony is skipped")
+	r.set_presence(0, false, tk - Raids.OFFLINE_GRACE_TICKS)
+	t.check(r.pick_target(c, tk) == -1, "every colony shielded: no target")
+	t.check(r.pick_target(c, tk) == r.pick_target(c, tk), "deterministic")
+	# Whole world shielded for 20 days (everyone offline): nothing launches; online again: raids come.
+	var w = _world(24680, HARD, 2)
+	for p in 2:
+		w.set_presence(p, false, 0)
+	_drive(w, 0, 20 * DAY)
+	t.check(w.launched == 0 and w.raid_count() == 0, "all shielded -> no raid launched (%d)" % w.launched)
+	var w2 = _world(24680, HARD, 2)
+	_drive(w2, 0, 20 * DAY)
+	t.check(w2.launched > 0, "same world unshielded is raided (%d)" % w2.launched)
+
+## A raid marching at a colony that is shielded by the time it arrives is called off: no party, men go home.
+func test_army_raids_called_off_on_arrival(t) -> void:
+	var m = _world(24680, HARD, 2)
+	var tk := 0
+	while m.raid_count() == 0 and tk < 20 * DAY:
+		tk += 30
+		m.run_until(tk)
+	t.check(m.raid_count() >= 1, "a raid on the march")
+	if m.raid_count() == 0:
+		return
+	var rid: int = m.raids[Raids.R_ID]
+	var pid: int = m.raids[Raids.R_PID]
+	var cid: int = m.raids[Raids.R_CAMP]
+	var sent: int = m.raids[Raids.R_UNITS]
+	var away_before: int = m.camp_field(cid, Raids.C_AWAY)
+	var arrive: int = m.raids[Raids.R_ARRIVE]
+	m.reprotect(pid, tk)
+	m.run_until(arrive)
+	var arrived: PackedInt32Array = m.take_arrived()
+	t.check(not arrived.has(rid), "no party for a shielded target")
+	t.check(m.raid_info(rid).is_empty() and m.called_off == 1, "the raid is gone (called off %d)" % m.called_off)
+	t.check(m.camp_field(cid, Raids.C_AWAY) == away_before - sent, "the men walked home (away %d -> %d, sent %d)" % [away_before, m.camp_field(cid, Raids.C_AWAY), sent])
+	var d: Dictionary = JSON.parse_string(JSON.stringify(m.to_dict()))
+	var m2 = Raids.new()
+	m2.from_dict(d)
+	t.check(m2.called_off == 1 and m2.canonical() == m.canonical(), "called-off count saved and hashed")
+
+## Creature packs: the shared rule (H12).
+func test_army_raids_creature_pack(t) -> void:
+	t.check(Raids.creature_pack(4, 10000) == 4 and Raids.creature_pack(2, 10000) == 2, "full strength: unchanged")
+	t.check(Raids.creature_pack(4, 0) == 0 and Raids.creature_pack(2, 0) == 0, "full shield: no pack")
+	t.check(Raids.creature_pack(4, 5000) == 2 and Raids.creature_pack(1, 1) == 1, "scaled half up, at least 1")
+	t.check(Raids.creature_pack(0, 10000) == 0, "no creatures on Peaceful")
+	var r = Raids.new()
+	r.setup(1, HARD)
+	r.set_colony(0, 1000, 2000, 0, 0, 0, false)
+	t.check(Raids.creature_pack(4, r.colony_mod_bp(0, DAY)) == 0, "a protected colony gets no pack")
+	t.check(Raids.creature_pack(4, r.colony_mod_bp(0, 3 * DAY)) == 4, "after protection: the full pack")
+
+## Families: note_raid is integer, ascending, saved, and leaves raid-free families unchanged.
+func test_army_raids_families_note_raid(t) -> void:
+	var f = Families.new()
+	t.check(not f.has_state(), "fresh families: no state (hash and save unchanged)")
+	f.note_raid(1200)
+	f.note_raid(900)
+	t.check(f.has_state(), "a noted raid is state")
+	var d: Dictionary = JSON.parse_string(JSON.stringify(f.to_save()))
+	var g = Families.new()
+	g._from_save(d)
+	t.check(g._raids.size() == 2 and typeof(g._raids[0]) == TYPE_INT and int(g._raids[1]) == 1200,
+		"round trip, ints, ascending (%s)" % [g._raids])
+	t.check(g.canonical() == f.canonical(), "canonical equal after load")
+	d.erase("raids")
+	var old = Families.new()
+	old._from_save(d)
+	t.check(old._raids.is_empty(), "an old save without the key loads with no raids")
 
 # --- Camps ------------------------------------------------------------------------------------------------------
 
