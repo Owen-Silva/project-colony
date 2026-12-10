@@ -322,14 +322,14 @@ func test_swim_fighter_in_water_wades_to_bank(t) -> void:
 # --- Determinism --------------------------------------------------------------------------------------------
 
 static func _swim_scene():
-	var a = _lake_arena([[2, 6], [12, 30]])
+	var a = _lake_arena([[2, 6], [12, 32]])
 	var o = OA.new()
 	var sq: int = a.squads.create(0)
 	for i in 4:
 		Core._put(a, "militia", 0, BX - 4, BY - 2 + i, sq)
 		Core._put(a, "rider", 0, BX - 5, BY - 2 + i, sq)
 	o.apply_order(a, OA.order(0, [sq], "move", BX + 9, BY), 0)
-	var bq: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 3, BX + 21, BY, 3)   # stranded far out: drowns
+	var bq: int = Core._squad_of(a, AD.Faction.BANDIT, "bandit_thug", 3, BX + 21, BY, 3)   # stranded far out (tiles 21-23, 10+ from either bank, so no bank to wade to): drowns
 	a.squads.stance[bq] = AD.Stance.HOLD_FIRE
 	a.set_order(bq, AD.Op.HOLD, -1, -1)
 	return [a, o]
@@ -345,7 +345,7 @@ func test_swim_deterministic(t) -> void:
 		air_seen = air_seen or p[0].air[u] != 0
 	t.check(air_seen, "test setup: nobody short of breath at tick 200")
 	# save/load mid-swim, then both run on through the drowning
-	var b = _lake_arena([[2, 6], [12, 30]])
+	var b = _lake_arena([[2, 6], [12, 32]])
 	b.from_dict(Core._json_roundtrip(p[0].to_dict()))
 	var ob = OA.new()
 	ob.from_dict(Core._json_roundtrip(p[1].to_dict()))
