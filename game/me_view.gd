@@ -97,3 +97,15 @@ static func event_is_mine(sim, i: int, me: int) -> bool:
 		return true   # (a caller cleared only `events`: treat as everyone's, as today)
 	var to := int(sim.event_to[i])
 	return to == -1 or to == me
+
+## PvP fog (lead decision 2026-12-09, PvP is on for the friends server). `ex` = MY explore (`explore(sim, me)`, read
+## once per frame); call these only for ANOTHER player's things, only in MP (`is_mp`); my own things always draw.
+## A rival's building (and anything that stays put on its tiles: roads, piles, fires, lights, building FX) draws only
+## where I have explored (it looks as it is now: the last-seen look is fine). A rival's hero and colonists (anything
+## that walks) draw only inside my LIVE vision. `ex == null` (a sim without exploration) sees everything, as the fog does.
+## Tiles in tile units (fixed-point positions divide by Defs.SUB first). Allocation-free: two dictionary lookups at most.
+static func sees_built(ex, tx: int, ty: int) -> bool:
+	return ex == null or ex.is_explored(tx, ty)
+
+static func sees_live(ex, tx: int, ty: int) -> bool:
+	return ex == null or ex.is_live(tx, ty)
