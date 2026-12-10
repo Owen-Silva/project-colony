@@ -53,6 +53,9 @@ var _hero_t: Array[Vector2i] = []
 var _hero_s: Array[Vector2i] = []
 var _home_t: Array[Vector2i] = []
 var _home_s: Array[Vector2i] = []
+var _n1 := false            # exactly one present player (the N=1 fast paths below use _hero0 / _home0)
+var _hero0 := Vector2i.ZERO
+var _home0 := Vector2i.ZERO
 var _acol = null            # the colony _agent() found its colonist in
 
 func step(sim) -> void:
@@ -126,6 +129,10 @@ func _scan_players(sim) -> void:
 		_home_t[i] = h
 		_home_s[i] = Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2)
 		i += 1
+	_n1 = n == 1
+	if _n1:
+		_hero0 = _hero_t[0]
+		_home0 = _home_t[0]
 
 ## Target code of player `pid`'s hero: 0 for player 0 (as before multiplayer: saves and hashes unchanged), -1 - pid
 ## for the others (-2, -3, ...; -1 stays "no target"; colonists are > 0).
@@ -152,7 +159,11 @@ static func _hero_down(sim, pid: int) -> bool:
 
 ## Colonist `id` in any colony (pid order; ids are world-unique), or null. Sets _acol to its colony.
 func _agent(sim, id: int):
-	for p in sim.players:
+	var ps: Array = sim.players
+	if ps.size() == 1:
+		_acol = ps[0].colony
+		return _acol.agent(id) if _acol != null else null
+	for p in ps:
 		if p.colony == null:
 			continue
 		var a = p.colony.agent(id)
@@ -343,6 +354,8 @@ func _warm_home(sim) -> void:
 ## Far from every present hero and every present player's home (an offline player keeps nothing alive).
 func _far(c: Dictionary) -> bool:
 	var p := tile_of(c)
+	if _n1:
+		return Defs.tile_dist(p, _hero0) > Defs.CREATURE_DESPAWN and Defs.tile_dist(p, _home0) > Defs.CREATURE_DESPAWN
 	for z: Vector2i in _hero_t:
 		if Defs.tile_dist(p, z) <= Defs.CREATURE_DESPAWN:
 			return false
