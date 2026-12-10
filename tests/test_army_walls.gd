@@ -385,3 +385,26 @@ func test_army_walls_art_v021_stages_differ(t) -> void:
 		t.check(WPx.digest(WArt.wall(e[0], e[1], 0)) != WPx.digest(WArt.wall(e[0], e[1], 1)), "%s m%d: damaged stage differs" % [e[0], e[1]])
 	for kind: String in WArt.DEFENCE_KINDS:
 		t.check(WPx.digest(WArt.defence(kind, 0)) != WPx.digest(WArt.defence(kind, 1)), "%s: damaged stage differs" % kind)
+
+## Public vs private (Owen: "an obvious thing so you can tell public stuff from private stuff the government
+## cant use"): the brass government standard and a family's swallow-tail banner must differ in SHAPE, not just
+## colour, so they read in greyscale / to a colour-blind player. Alpha masks must differ by >= ART_MIN_XOR px
+## for every crest and number, and the banner's mask must not depend on crest or number (one shape = private).
+const WInd = preload("res://game/art/recipes/industry.gd")
+
+func test_army_walls_art_v021_flag_masks(t) -> void:
+	var std: Image = WInd.standard()
+	t.check(std.get_size() == WInd.FLAG_SIZE, "standard() is FLAG_SIZE (%s)" % str(std.get_size()))
+	var ref: Image = WInd.family_banner(1, 1)
+	var lo := 1 << 30
+	for crest in [1, 2, 3, 7, 12]:
+		for number in [1, 7, 42, 99, 123]:
+			var fam: Image = WInd.family_banner(crest, number)
+			t.check(fam.get_size() == WInd.FLAG_SIZE, "family_banner(%d, %d) is FLAG_SIZE" % [crest, number])
+			var n := _art_xor(std, fam)
+			lo = mini(lo, n)
+			t.check(n >= ART_MIN_XOR, "standard vs family_banner(%d, %d) alpha masks differ by %d px (>= %d)" % [crest, number, n, ART_MIN_XOR])
+			t.check(_art_xor(ref, fam) == 0, "family_banner(%d, %d) keeps the one private shape" % [crest, number])
+	for y in WInd.FLAG_SIZE.y:
+		t.check(std.get_pixel(0, y).a == 0.0 and ref.get_pixel(0, y).a == 0.0, "hoist column 0 row %d left clear for the pole" % y)
+	print("    v0.2.1 flags: standard vs family banner min mask XOR %d px" % lo)
