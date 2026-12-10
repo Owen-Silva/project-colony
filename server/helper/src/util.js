@@ -66,6 +66,42 @@ export function costMicroUsd(usage, prices) {
   return Math.ceil(micro);
 }
 
+// Log-safe text: anything that looks like an API key becomes "<redacted>". A header-value TypeError quotes the
+// bad value, which can be the key (or a masked copy of it), so "sk-" runs (including mask characters such as
+// * or the ellipsis) and any 20+ character base64/hex-like run that contains a digit are replaced. Exact
+// values in `secrets` (e.g. the configured key) are replaced too. Pure; never throws.
+const SK_RUN_RE = /sk-[^\s"'`<>()[\]{},;]+/g;
+const LONG_TOKEN_RE = /[A-Za-z0-9+/=_-]{20,}/g;
+export function redactSecrets(text, secrets = []) {
+  let out = String(text ?? "");
+  for (const s of secrets) {
+    if (typeof s === "string" && s.length >= 8) out = out.split(s).join("<redacted>");
+  }
+  return out.replace(SK_RUN_RE, "<redacted>").replace(LONG_TOKEN_RE, (m) => (/\d/.test(m) ? "<redacted>" : m));
+}
+
+// "Name: message" for any thrown value, plus one level of `cause` (the SDK wraps fetch failures in an
+// APIConnectionError whose cause is the real TypeError). Redacted, then cut to `max`.
+export const MAX_ERROR_LOG_CHARS = 200;
+export function describeError(err, secrets = [], max = MAX_ERROR_LOG_CHARS) {
+  const one = (e) => {
+    if (e === null || e === undefined) return String(e);
+    if (typeof e !== "object") return `${typeof e}: ${String(e)}`;
+    const name = typeof e.name === "string" && e.name ? e.name : "Error";
+    return typeof e.message === "string" && e.message ? `${name}: ${e.message}` : name;
+  };
+  let text;
+  try {
+    text = one(err);
+    const cause = err && typeof err === "object" ? err.cause : undefined;
+    if (cause !== undefined && cause !== null) text += ` (cause ${one(cause)})`;
+  } catch {
+    text = "unreadable error";
+  }
+  const safe = redactSecrets(text, secrets).replace(/\s+/g, " ").trim();
+  return safe.length > max ? safe.slice(0, max - 1) + "…" : safe;
+}
+
 export function json(status, body, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
