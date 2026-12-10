@@ -653,10 +653,12 @@ func crew_open() -> bool:
 ## hid * 8 + r (hid 0 = the crew), value = the tick it lapses. Saved and hashed only when any is set.
 var _dry := {}
 ## Lane cit-idle tuning knob for tools/cit_idle_measure.gd --mode (never saved, never set by the game): bit 1 dry marks,
-## bit 2 choices._next_work, bit 4 host._crew_auto, bit 8 the crew step of _next_work. Default all on.
+## bit 2 unused (was choices._next_work picking work worth 0), bit 4 host._crew_auto, bit 8 a "storage full" mark waits
+## for the family's clock review (off: it asks for a review at once, which churned jobs 3x). Default all on.
 var idle_mode := 15
 
-func mark_dry(hid: int, r: int, ticks: int) -> void:
+## review: the family looks again soon (an event review), not at its next clock review.
+func mark_dry(hid: int, r: int, ticks: int, review: bool = true) -> void:
 	if (idle_mode & 1) == 0:
 		return
 	var key := hid * 8 + r
@@ -669,7 +671,8 @@ func mark_dry(hid: int, r: int, ticks: int) -> void:
 	for k in gone:
 		_dry.erase(k)
 	_dry[key] = _tick + ticks
-	_queue(hid)                       # the family looks again soon, not at its next clock review
+	if review or (idle_mode & 8) == 0:
+		_queue(hid)                   # the family looks again soon, not at its next clock review
 
 func commons_dry(hid: int, r: int) -> bool:
 	return not _dry.is_empty() and int(_dry.get(hid * 8 + r, 0)) > _tick

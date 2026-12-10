@@ -924,9 +924,13 @@ func _commons_task(a: Dictionary, r: int, hid: int, co: int = 0) -> bool:
 		prof[5] += int(prof_clock.call()) - q0
 	if kind == "":
 		return false
+	if hid > 0 and cit.commons_dry(hid, r):
+		return false              # lane cit-idle: marked dry, the family's review moves them on; the idle think meanwhile
 	if c.room_for(r) <= 0:
 		if hid > 0:
-			cit.mark_dry(hid, r, COMMONS_FULL_TICKS)   # lane cit-idle: no room for it: other work meanwhile
+			# lane cit-idle: no room for it: other work at the family's next clock review (an event review at once
+			# churned the jobs: storage frees and fills again within a review period); hauling meanwhile
+			cit.mark_dry(hid, r, COMMONS_FULL_TICKS, false)
 		return false
 	var anchor: Vector2i = c.home
 	var hb = home_of(a) if hid > 0 else null

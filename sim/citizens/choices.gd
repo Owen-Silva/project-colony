@@ -427,7 +427,7 @@ func _work_pass(tick: int) -> int:
 				continue
 			_consider(DC.Job.BOUNTY, int(b.id), _bounty_meals(int(b.id), ls) * maxi(v[FOOD], int(DC.BASE_VP[FOOD])),
 				cur_job, cur_jt)
-		if _bj == DC.Job.NONE and _c.idle_mode & 2:
+		if _bj == DC.Job.NONE:
 			_next_work(cur_job, cur_jt, builders)
 		var same: bool = _bj == cur_job and _bjt == cur_jt
 		var go := false
@@ -469,46 +469,17 @@ func _work_pass(tick: int) -> int:
 	_values()
 	return made
 
-## Lane cit-idle, the next work for an able adult or elder whose every option is worth 0 to the family (needs met,
-## nothing short at market, the hand gathering dry): useful work rather than standing about. In order:
-##   1. the family's own business (a free job there) or its own site (goods on hand, under MAX_BUILDERS);
-##   2. an open bounty on a good they can reach (paid in public meals);
-##   3. the works crew, a place open and the public food able to pay (the crew staffs empty public buildings and builds
-##      public sites; before the charter the pay is meals from the public food, gov.pay_crew);
-##   4. hand gathering of a good not marked dry (room in storage, some in reach), the dearest first (kept or sold);
-##   5. else no job: the colony's idle think hauls and feeds workshops (Colony._think_idle).
-## Sets _bj / _bjt with _bv left at 0 (so any option worth something still wins at the next review, no friction).
-## J1 (v0.2.1 wage jobs) extends this: after the charter a posted wage job is paid in coins and slots in at step 3.
-func _next_work(cur_job: int, cur_jt: int, builders: int) -> void:
-	for j in own_ids.size():
-		if own_done[j] == 0 or not DC.UNITS_DAY.has(own_kind[j]):
-			continue
-		if (cur_job == DC.Job.BUILDING and cur_jt == own_ids[j]) or own_workers[j] < own_cap[j]:
-			_pick0(DC.Job.BUILDING, own_ids[j])
-			return
-	if site > 0 and site_on_hand and site_left > 0:
-		if (cur_job == DC.Job.SITE and cur_jt == site) or builders < DC.MAX_BUILDERS:
-			_pick0(DC.Job.SITE, site)
-			return
-	for b in _c.gov.bounties:
-		if not _c.commons_dry(hid, int(b.res)) and _bounty_meals(int(b.id), 0) > 0:
-			_pick0(DC.Job.BOUNTY, int(b.id))
-			return
-	var on_crew: bool = cur_job == DC.Job.CREW
-	if _c.idle_mode & 8 and (on_crew or _c.crew_open()) and _crew_pay_can(on_crew) > 0:
-		_pick0(DC.Job.CREW, 0)
-		return
-	var best := -1
-	var best_v := -1
-	for k in DC.COMMONS.size():
-		var r: int = int(DC.COMMONS[k][0])
-		if _c.commons_dry(hid, r):
-			continue
-		if v[r] > best_v:
-			best = r
-			best_v = v[r]
-	if best >= 0:
-		_pick0(DC.Job.COMMONS, best)
+## Lane cit-idle, the hook for an able adult or elder whose every option is worth 0 to the family (J1 slots in here).
+## The step-2 order is already kept by the values above: the family's own business or site, then a bounty, then the
+## works crew (always worth its pay while a place is open and the public food can pay it; host._crew_auto opens places
+## while public jobs stand empty), then hand gathering of a good not marked dry; else no job, and the colony's idle
+## think hauls and feeds workshops (Colony._think_idle). Measured (cit-idle ablation, s1/s11 180 min): picking work
+## worth 0 here (own business, the dearest commons good) filled the town storage with goods nobody needed, crowded out
+## the food and ran the public food down (s1 pop 54 vs 56, public food 165 vs 583), so nothing is picked at 0 today.
+## J1 (v0.2.1 wage jobs): after the charter a posted wage job paid in coins is picked here (_pick0, value left at 0
+## so any option worth something still wins at the next review).
+func _next_work(_cur_job: int, _cur_jt: int, _builders: int) -> void:
+	pass
 
 func _pick0(job: int, jt: int) -> void:
 	_bj = job
