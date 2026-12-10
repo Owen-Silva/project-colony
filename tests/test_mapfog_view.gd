@@ -369,6 +369,35 @@ func scene_test_mapfog_view_waypoint_at_picks_visible_ignores_hidden(t) -> void:
 	t.check(mv.waypoint_at(_pin_pt(mv, s, b)) == b, "Bravo shown again -> its id %d (got %d)" % [b, mv.waypoint_at(_pin_pt(mv, s, b))])
 	mv.queue_free()
 
+## Lane late-clarity (QA F10): with a building in hand a right click just beside a pin, or on its clear corner,
+## places (only the pin's drawn pixels count); the pin itself still opens the editor, and with nothing in hand the
+## grown margin still helps.
+func scene_test_mapfog_view_waypoint_hit_while_placing(t) -> void:
+	var s = _sim()
+	var h: Vector2i = s.hero_tile()
+	var a := _wp_add(s, h.x + 8, h.y, "Pin")
+	var mv = _map_view(t, s)
+	var px := float(mv._wp_px())
+	var r: Rect2 = MapView.pin_rect(mv.tile_pos_to_screen(float(h.x + 8) + 0.5, float(h.y) + 0.5), px)
+	var beside := Vector2(r.position.x - 2.0, r.get_center().y)     # 2 px left of the pin: in the grown margin only
+	var corner := r.position + Vector2(0.5, 0.5) * px               # WP_PIN row 0 col 0 is clear ('.')
+	var body := r.position + Vector2(4.5, 6.5) * px                 # WP_PIN row 6 col 4 is fill ('o')
+	t.check(mv.ghost.is_empty() and mv.waypoint_at(beside) == a and mv.waypoint_at(corner) == a,
+		"nothing in hand: beside the pin and its corner -> edit (%d, %d)" % [mv.waypoint_at(beside), mv.waypoint_at(corner)])
+	mv.ghost = ["campfire", Vector2i(h.x + 6, h.y - 2), true]
+	t.check(mv.waypoint_at(beside) == 0, "building in hand: beside the pin -> 0, so main places (got %d)" % mv.waypoint_at(beside))
+	t.check(mv.waypoint_at(corner) == 0, "building in hand: the pin's clear corner -> 0 (got %d)" % mv.waypoint_at(corner))
+	t.check(mv.waypoint_at(body) == a, "building in hand: on the pin itself -> edit (got %d)" % mv.waypoint_at(body))
+	# The QA case (1280x720: 1 screen px per pin pixel, map at 3 px a tile): a click 2 tiles left and 2 up of the
+	# waypoint's tile is off the pin.
+	var qa_pt: Vector2 = mv.tile_pos_to_screen(float(h.x + 6) + 0.5, float(h.y - 2) + 0.5)
+	if px == 1.0 and is_equal_approx(mv.ppt, 3.0):
+		t.check(mv.waypoint_at(qa_pt) == 0, "QA F10 click 2 tiles from the pin, building in hand -> places (got %d)" % mv.waypoint_at(qa_pt))
+	else:
+		print("waypoint_hit_while_placing: QA-case check needs 1 px pins at 3 px a tile (px %s, ppt %s)" % [px, mv.ppt])
+	mv.ghost = []
+	mv.queue_free()
+
 func scene_test_mapfog_view_list_one_row_per_waypoint(t) -> void:
 	var s = _sim()
 	var h: Vector2i = s.hero_tile()

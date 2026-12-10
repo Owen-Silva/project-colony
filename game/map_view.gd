@@ -823,25 +823,47 @@ func _wp_px() -> int:
 	return maxi(1, GameTheme.scale_for(get_viewport_rect().size) - 1)
 
 ## Id of the visible (not hidden) waypoint whose pin is under screen point sp (the pin's rect grown
-## 3 px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+## WP_HIT_GROW px; the nearest pin centre wins, the later one = drawn on top on a tie), or 0.
+## Lane late-clarity (QA F10): while a building is in hand (ghost set) the right click also means "place
+## here", so only a drawn pixel of the pin counts (no grow, not its clear corners): at 3 px a tile the grown
+## rect took a click 2 tiles from the pin and opened its editor instead of placing. Editing stays: right-click
+## the pin itself (in hand or not), anywhere on the grown rect with nothing in hand, or the waypoint list's pencil.
+const WP_HIT_GROW := 3.0
 func waypoint_at(sp: Vector2) -> int:
 	var ex = sim_explore(sim, me)
 	if ex == null:
 		return 0
 	var s := float(_wp_px())
+	var placing := not ghost.is_empty()
 	var best := 0
 	var best_d := INF
 	for w in ex.waypoints:
 		if w.hidden:
 			continue
-		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s).grow(3.0)
-		if not r.has_point(sp):
-			continue
+		var r := pin_rect(tile_pos_to_screen(float(w.x) + 0.5, float(w.y) + 0.5), s)
+		if placing:
+			if not _pin_pixel_at(WP_HOME if w.auto == "home" else WP_PIN, r, s, sp):
+				continue
+		else:
+			r = r.grow(WP_HIT_GROW)
+			if not r.has_point(sp):
+				continue
 		var d := sp.distance_squared_to(r.get_center())
 		if d <= best_d:
 			best_d = d
 			best = int(w.id)
 	return best
+
+## True when sp is on a drawn (not '.') pixel of bitmap bm placed in rect r at s screen px per pin pixel.
+static func _pin_pixel_at(bm: Array, r: Rect2, s: float, sp: Vector2) -> bool:
+	if not r.has_point(sp):
+		return false
+	var row := int((sp.y - r.position.y) / s)
+	var col := int((sp.x - r.position.x) / s)
+	if row < 0 or row >= bm.size():
+		return false
+	var line := String(bm[row])
+	return col >= 0 and col < line.length() and line[col] != "."
 
 ## Right-click on the map (main.gd): edit the waypoint under sp, else a new one on the tile under sp.
 ## Does nothing while wp_dialog is null.
