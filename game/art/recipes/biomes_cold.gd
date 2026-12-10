@@ -407,7 +407,6 @@ static func _tundra() -> Dictionary:
 		".": ["tundra_snow", 7.0, 6.0, 5.0, SNOW[1]],
 		"t": ["tundra_snow", 7.0, 6.0, 5.0, SNOW[1]],
 		"m": ["tundra_moss", 5.0, 4.0, 4.0, TUNDRA_GRASS[0]],
-		"r": ["rock", 3.0, 4.0, 3.0, P.STONE[0]],
 		"i": ["ice", 1.0, 0.0, 0.0, P.ICE[0]],
 		"^": ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
 	}
@@ -424,7 +423,8 @@ static func _tundra() -> Dictionary:
 			elif n2 > 0.6:
 				Hub.put(m, x, y, "m")
 	Hub.blob(m, 23.5, 28.0, 4.5, 3.0, "i", 23, 0.25)
-	Hub.blob(m, 6.0, 25.0, 2.0, 1.4, "r", 24, 0.3)
+	# the stony patch is tundra gravel (the game's tundra rock ground), not the generic mirrored "rock"
+	Hub.blob(m, 6.0, 25.0, 2.0, 1.4, "g", 24, 0.3)
 	Hub.stamp(m, 11, 11, [
 		"^^^^^^^ttt",
 		"^^^^^^.ttt",
@@ -473,7 +473,9 @@ static func _tundra() -> Dictionary:
 			Hub.VIEW_2X.position.y + (h >> 8) % Hub.VIEW_2X.size.y, 0.8])
 	_t_grow_objects(m, o, over)
 	return {"id": "tundra", "title": "Tundra / taiga", "tag": "start planet", "grounds": g, "mountain": "^",
-		"cliff_top": SNOW[4], "nomirror": ["cliff", "farmland", "tundra_highland"], "map": Hub.rows(m), "objects": o,
+		"cliff_top": SNOW[4], "nomirror": ["cliff", "farmland", "tundra_highland", "tundra_snow",
+		"tundra_moss", "tundra_gravel", "tundra_tussock", "tundra_shore", "tundra_ice", "tundra_melt"],
+		"map": Hub.rows(m), "objects": o,
 		"over": over}
 
 # ==================================================================================================
@@ -1309,6 +1311,33 @@ static func _t_cotton(v: int, sd: int) -> Dictionary:
 	# thin pale stalks go on after the outline: an inked 1 px stalk reads as a black insect leg
 	var im: Image = d["img"]
 	var off: Vector2i = d["origin"] - Vector2i(fx, fy)
+	# soft wool: the ink ring round each head goes (white heads ringed in black read as a bug); only the
+	# ring pixel right under a head stays, in the wool shade
+	var w := im.get_width()
+	var hgt := im.get_height()
+	var src := im.duplicate()
+	var ink := P.INK.to_rgba32()
+	var wool := [COTTON[0].to_rgba32(), COTTON[1].to_rgba32(), COTTON[2].to_rgba32()]
+	for y in hgt:
+		for x in w:
+			if src.get_pixel(x, y).to_rgba32() != ink:
+				continue
+			var by_wool := false
+			var by_other := false
+			for dv: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q := Vector2i(x, y) + dv
+				if q.x < 0 or q.y < 0 or q.x >= w or q.y >= hgt:
+					continue
+				var qc: Color = src.get_pixel(q.x, q.y)
+				if qc.a < 0.5 or qc.to_rgba32() == ink:
+					continue
+				if wool.has(qc.to_rgba32()):
+					by_wool = true
+				else:
+					by_other = true
+			if by_wool and not by_other:
+				var up := y > 0 and wool.has(src.get_pixel(x, y - 1).to_rgba32())
+				im.set_pixel(x, y, COTTON[0] if up else Color(0, 0, 0, 0))
 	for k in tops.size():
 		var e: Array = stems[k]
 		var t: Vector2i = tops[k] + off
@@ -1532,7 +1561,7 @@ static func _t_blob(m: Array, cx: float, cy: float, rx: float, ry: float, ch: St
 static func _t_panel_grounds() -> Dictionary:
 	return {
 		"g": ["tundra_gravel", 3.0, 4.0, 3.0, TUNDRA_GRAVEL[0]],
-		"u": ["tundra_tussock", 4.0, 3.0, 3.0, TUNDRA_GRASS[0]],
+		"u": ["tundra_tussock", 4.0, 4.0, 5.0, TUNDRA_GRASS[0]],
 		"s": ["tundra_shore", 2.0, 4.0, 3.0, TUNDRA_GRAVEL[1]],
 		"I": ["tundra_ice", 1.0, 0.0, 0.0, TUNDRA_ICE[0]],
 		"w": ["tundra_melt", 0.0, 0.0, 0.0, TUNDRA_MELT[0]],
@@ -1542,9 +1571,17 @@ static func _t_panel_grounds() -> Dictionary:
 static func _t_grow_map(m: Array) -> void:
 	_t_blob(m, 23.5, 28.0, 5.6, 3.9, "s", 6061, 0.3, ".tm")
 	_t_blob(m, 23.5, 28.0, 4.5, 3.0, "I", 23, 0.25, "is")
-	_t_blob(m, 24.5, 28.5, 2.0, 1.2, "w", 6062, 0.2, "I")
+	# the melt hole: a slanted two-row pool (a round 3x3 blob rendered as a heart)
+	for p: Vector2i in [Vector2i(23, 28), Vector2i(24, 28), Vector2i(25, 28), Vector2i(24, 29), Vector2i(25, 29),
+			Vector2i(26, 29)]:
+		if Hub.at(m, p.x, p.y) == "I":
+			Hub.put(m, p.x, p.y, "w")
 	_t_blob(m, 9.0, 17.5, 2.6, 1.8, "g", 6063, 0.35, ".tm")
-	_t_blob(m, 11.0, 26.0, 3.5, 2.0, "u", 6064, 0.35, ".tm")
+	# tussock: a main blob set low enough that the 2x view cap (row 24) does not square its top, plus two
+	# offset lobes so no edge runs straight along a tile row or column
+	_t_blob(m, 11.2, 26.7, 3.4, 1.9, "u", 6064, 0.5, ".tm")
+	_t_blob(m, 8.4, 25.4, 1.5, 1.2, "u", 6065, 0.45, ".tm")
+	_t_blob(m, 14.2, 27.9, 1.7, 1.1, "u", 6066, 0.45, ".tm")
 	for y in range(9, 11):
 		for x in range(21, 25):
 			Hub.put(m, x, y, "f")
@@ -1603,7 +1640,7 @@ static func _tundra_grounds() -> Dictionary:
 		K_WATER: ["tundra_melt", 0.0, 0.0, 0.0, TUNDRA_MELT[0]],
 		K_HIGH: ["tundra_highland", 9.0, 4.0, 2.0, P.INK],
 		K_ICE: ["tundra_ice", 1.0, 0.0, 0.0, TUNDRA_ICE[0]],
-		K_SPARE: ["tundra_tussock", 4.0, 3.0, 3.0, TUNDRA_GRASS[0]],
+		K_SPARE: ["tundra_tussock", 4.0, 4.0, 5.0, TUNDRA_GRASS[0]],
 	}
 
 static func _tundra_ramps() -> Dictionary:
@@ -1619,7 +1656,7 @@ static func _tundra_ramps() -> Dictionary:
 		"ground": [
 			{"name": "blue snow", "SNOW": SNOW, "TUNDRA_GRASS": TUNDRA_GRASS, "TUNDRA_GRAVEL": TUNDRA_GRAVEL, "TH_SNOW": TH_SNOW},
 			{"name": "windswept grey", "SNOW": _hex("555a6e 80869c acb2c2 d6dae2 f4f4f2"), "TUNDRA_GRASS": _hex("34363a 545748 7a7c58 a6a370 d0c898"), "TUNDRA_GRAVEL": _hex("3c3a3e 5e5c60 86827e aeaaa2 d6d2c6"), "TH_SNOW": _hex("a2acc0 c4cede dee6f4")},
-			{"name": "spring thaw", "SNOW": _hex("5c5874 8c88a2 b8b4c4 dedae0 f8f6ee"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0"), "TH_SNOW": _hex("aeaccc cecee6 e6e8f8")},
+			{"name": "spring thaw", "SNOW": _hex("525e7a 7e8ca8 a8b8d4 cadaf2 e4f0fe"), "TUNDRA_GRASS": _hex("2e3a2c 4a5e38 6e8640 9cae54 ccd480"), "TUNDRA_GRAVEL": _hex("3e3430 62524a 8a7666 b29e88 d8c8b0"), "TH_SNOW": _hex("a6b6d4 c6d6ee dceafe")},
 			{"name": "polar dusk", "SNOW": _hex("3a3c78 5c64ac 8c96d4 bcc4ec e8eaf8"), "TUNDRA_GRASS": _hex("262a40 3e4652 5e6a5e 868c6e b4b090"), "TUNDRA_GRAVEL": _hex("302c44 4c4664 6e6a86 9894a8 c4c0cc"), "TH_SNOW": _hex("7e8ad0 aab6ec d2dcfc")},
 		],
 		"water": [
