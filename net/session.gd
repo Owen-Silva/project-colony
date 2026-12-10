@@ -14,6 +14,13 @@ extends Node
 ## (net/world_mp.gd) when the welcome goes out. Slot = this connection, pid = the colony (never reused). Leaving or
 ## dropping takes the hero out of the world (player_offline); rejoining brings it back home (player_online).
 ## Host admin: kick (they can rejoin), ban (refused at hello), new invite code (known players still rejoin).
+## Move to a new PC (claims): the host makes a one-time claim code for one colony (new_claim(pid); 8 characters like the
+## invite code, 24 h of real time, a new one replaces it, cancel_claim(pid)); it lives in mp.json only and is never sent
+## to anyone. A hello carrying it, hello {proto, ver, code, key, claim}, rebinds that colony to the new key (no invite
+## code needed: the claim code is the stronger, one-colony proof), the old key lets go (refused afterwards: "moved to
+## another PC") and the welcome is the colony's own (its names; plus "code" = the invite code, for Rejoin). A wrong,
+## used or expired claim code is refused and the connection closes (one guess per connection, like the invite code).
+## The host's colony can't be claimed; a banned key can't claim. Ownership data only: the sim and its hash never change.
 
 signal attached(sim, first: bool)   # show this sim (first = we just joined; false = re-attach after a join round trip)
 signal ended(why: String)           # the session is over (refused, host gone, connection lost)
@@ -57,6 +64,8 @@ var players_path := ""              # host, before MP-NET: user://mp/players_<id
 var wm = WorldMp.new()              # host: the world's mp.json (code, key -> pid, bans)
 var my_civ := ""
 var my_pid := -1                    # client: my colony (from the welcome)
+var claim := ""                     # client: a claim code to send in the hello (move my colony to this PC), or ""
+var clock_override := -1            # tests: the host's unix time for claims (-1 = the real clock)
 var line := ""                      # the current status line
 var log_lines := true               # print joins / leaves / desyncs
 
@@ -243,6 +252,8 @@ func _hello(id: int, m: Dictionary) -> void:
 	var key := String(m.get("key", ""))
 	var kh := WorldMp.key_hash(key)
 	var pid := -1
+	var claim_c := normalize_code(String(m.get("claim", "")))
+	var claimed := -1
 	if int(m.get("proto", 0)) != PROTO or String(m.get("ver", "")) != game_version():
 		why = "Version mismatch: you have %s, the host has %s. Update the game first." % [String(m.get("ver", "?")), game_version()]
 	elif key.length() < 16:
@@ -251,6 +262,20 @@ func _hello(id: int, m: Dictionary) -> void:
 		why = "You can't join this world"
 	elif kh == _host_kh:
 		why = "That is the host's own player key. To run a second copy on this PC, start it with --profile=2."
+	elif claim_c != "":   # move a colony to this PC
+		var cp := wm.claim_pid(claim_c, _now())
+		var mine := wm.pid_of(kh)
+		if cp == -2:
+			why = "That claim code has expired. Ask the host for a new one."
+		elif cp <= 0 or cp >= ls.host_next_pid():
+			why = "Wrong claim code. Check it, or ask the host for a new one (each code works once)."
+		elif mine >= 0 and mine != cp and mine < ls.host_next_pid():
+			why = "This PC already has a colony in this world, so it can't take another one."
+		else:
+			claimed = cp
+			pid = cp
+	elif wm.was_moved(kh):
+		why = "The host moved your colony to another PC. Ask the host if that was a mistake."
 	else:
 		pid = wm.pid_of(kh)
 		if pid >= ls.host_next_pid():   # locked, but its colony never landed (the host closed first): start over
@@ -267,11 +292,19 @@ func _hello(id: int, m: Dictionary) -> void:
 	for other in _peers.keys():   # the same player again (a crash, a new window): the old connection goes
 		if other != id and String(_peers[other].kh) == kh:
 			_drop(other, "reconnected")
+	if claimed >= 0:
+		for other in _peers.keys():   # the colony's old PC, if it is still here, goes (its key no longer owns it)
+			if other != id and int(_peers[other].pid) == claimed:
+				_queue(other, JSON.stringify({"t": "refuse", "why": "The host moved your colony to another PC."}))
+				_flush(other)
+				_drop(other, "moved to a new PC")
+		wm.take_claim(claimed, kh)
+		_log("colony %d moved to a new PC (claim code used)" % claimed)
 	p.kh = kh
 	if pid >= 0:
 		var nm := _seat(pid)
 		_queue(id, JSON.stringify({"t": "who", "known": true, "name": nm[0], "civ": nm[1]}))
-		_welcome(id, pid, nm[0], nm[1])
+		_welcome(id, pid, nm[0], nm[1], code if claimed >= 0 else "")
 	else:
 		p.state = "naming"
 		p.t0 = Time.get_ticks_msec()
@@ -328,7 +361,7 @@ func names_problem(name: String, civ: String) -> Array:
 		return ["civ", "That civ name is taken in this world. Pick another."]
 	return []
 
-func _welcome(id: int, pid: int, name: String, civ: String) -> void:
+func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> void:
 	var p: Dictionary = _peers[id]
 	p.slot = _next_slot
 	_next_slot += 1
@@ -337,7 +370,10 @@ func _welcome(id: int, pid: int, name: String, civ: String) -> void:
 	p.pid = pid
 	p.state = "joining"
 	ls.host_add_player(int(p.slot), name, pid, civ)
-	_queue(id, JSON.stringify({"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}))
+	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
+	if invite != "":   # a claim: the joiner never typed the invite code (the title's Rejoin list keeps it)
+		w["code"] = invite
+	_queue(id, JSON.stringify(w))
 	_log("%s is joining (slot %d, colony %d)" % [name, p.slot, pid])
 	roster_changed.emit()
 
@@ -418,7 +454,42 @@ func rotate_code() -> String:
 	_say("New invite code: %s" % code)
 	return code
 
-## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned}] (host and clients).
+## Move colony pid to a new PC: a new one-time claim code for it (any older one stops). Returns "" or why not;
+## the code is claim_info(pid).code.
+func new_claim(pid: int) -> String:
+	if role != "host":
+		return "Only the host can move a colony."
+	if pid == 0 or pid == my_pid:
+		return "The host's own colony can't be moved."
+	if pid < 0 or pid >= ls.host_next_pid():
+		return "That colony has not joined yet."
+	var c := new_code()
+	while c == code or wm.claim_pid(normalize_code(c), -1) >= 0:   # never equal to the invite or another claim
+		c = new_code()
+	wm.set_claim(pid, c, _now())
+	_log("made a claim code for colony %d" % pid)
+	roster_changed.emit()
+	return ""
+
+## Host: colony pid's working claim {code, expires (unix seconds)}, or {}.
+func claim_info(pid: int) -> Dictionary:
+	return wm.claim_of(pid, _now()) if role == "host" else {}
+
+## Host: stop colony pid's claim code. Returns "" or why not.
+func cancel_claim(pid: int) -> String:
+	if role != "host":
+		return "Only the host can move a colony."
+	if wm.claim_of(pid, _now()).is_empty():
+		return "That colony has no claim code."
+	wm.cancel_claim(pid)
+	roster_changed.emit()
+	return ""
+
+func _now() -> int:
+	return clock_override if clock_override >= 0 else WorldMp.now()
+
+## Everyone with a colony here: [{pid, name, civ, color, online, host, me, banned, claim}] (host and clients;
+## claim = the host's working claim code for that colony, "" otherwise and always "" on clients).
 func players_info() -> Array:
 	var out: Array = []
 	var s = ls.sim
@@ -433,7 +504,8 @@ func players_info() -> Array:
 		out.append({"pid": pid, "name": nm[0], "civ": nm[1],
 			"color": int(s.players[pid].color) if pid < s.players.size() else pid % 6,
 			"online": on.has(pid), "host": pid == 0, "me": pid == my_pid,
-			"banned": role == "host" and wm.is_banned(wm.pid_key(pid))})
+			"banned": role == "host" and wm.is_banned(wm.pid_key(pid)),
+			"claim": String(wm.claim_of(pid, _now()).get("code", "")) if role == "host" else ""})
 	return out
 
 ## Host: grant a WORLD request (world_request) as asked; it runs for everyone in the next bundle.
@@ -553,13 +625,16 @@ func _on_desync_part(text: String, info: Dictionary) -> void:
 ## Join a world. name / civ are used if the host does not know this player key yet (a new colony): with nothing
 ## connected to need_names they are sent at once; MP-UI connects need_names and calls send_names itself. A player
 ## who already has a colony there comes back to it (its names are kept; the code may be blank or old).
-func start_join(url: String, p_code: String, name: String, civ := "") -> String:
+func start_join(url: String, p_code: String, name: String, civ := "", p_claim := "") -> String:
 	var why := name_error(name.strip_edges()) if name.strip_edges() != "" or need_names.get_connections().is_empty() else ""
 	if why != "":
 		return why
 	var nc := normalize_code(p_code).length()
 	if nc != 8 and nc != 0:
 		return "An invite code has 8 letters and numbers."
+	var cc := normalize_code(p_claim).length()
+	if cc != 8 and cc != 0:
+		return "A claim code has 8 letters and numbers."
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = WS_BUFFER
 	_ws.outbound_buffer_size = WS_BUFFER
@@ -569,6 +644,7 @@ func start_join(url: String, p_code: String, name: String, civ := "") -> String:
 		return "Could not connect (%s)." % error_string(err)
 	role = "client"
 	code = p_code
+	claim = p_claim.strip_edges()
 	my_name = name.strip_edges()
 	my_civ = civ.strip_edges()
 	_say("Connecting...")
@@ -586,7 +662,10 @@ func _poll_client() -> void:
 	var st := _ws.get_ready_state()
 	if st == WebSocketPeer.STATE_OPEN and not _hello_sent:
 		_hello_sent = true
-		_send_client({"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "key": player_key()})
+		var hello := {"t": "hello", "proto": PROTO, "ver": game_version(), "code": code, "key": player_key()}
+		if normalize_code(claim) != "":
+			hello["claim"] = claim
+		_send_client(hello)
 		_say("Joining...")
 	while _ws.get_available_packet_count() > 0 and not _ended:   # (also after a close: a refusal arrives just before it)
 		var pkt := _ws.get_packet()
@@ -623,6 +702,8 @@ func _poll_client() -> void:
 				my_name = String(m.get("name", my_name))
 				my_civ = String(m.get("civ", my_civ))
 				my_pid = int(m.get("pid", -1))
+				if String(m.get("code", "")) != "":   # a claim: the invite code for the Rejoin list
+					code = String(m.code)
 				_say("Downloading the world...")
 			"parts?":
 				_send_client({"t": "parts", "u": int(m.get("u", -1)), "p": ls.window_recs(int(m.get("u", -1)))})
