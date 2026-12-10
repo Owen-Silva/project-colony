@@ -827,7 +827,7 @@ func test_s3_save_roundtrip(t) -> void:
 	var a = _stage3_colony(t)
 	var path: String = t.tmp_dir + "s3_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(FileAccess.get_file_as_string(path).contains("\"version\": 5"), "not a v5 save")
+	t.check(FileAccess.get_file_as_string(path).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "not a current-version save")
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(not a.fx.is_empty() and b.fx.is_empty(), "fx should not be saved")
@@ -842,7 +842,7 @@ func test_s3_save_roundtrip(t) -> void:
 		t.check(a.state_hash() == b.state_hash(), "loaded game diverged by tick %d" % a.tick)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
-## A v4 save (stage 2: 11 resources, no stage 3 keys) loads with stage 3 defaults and re-saves as v5.
+## A v4 save (stage 2: 11 resources, no stage 3 keys) loads with stage 3 defaults and re-saves at the current version.
 func test_s3_migrates_v4_saves(t) -> void:
 	var s = _sim(D.CHILL)
 	_build(t, s, "storage")
@@ -871,7 +871,7 @@ func test_s3_migrates_v4_saves(t) -> void:
 	_steps(s, 600)
 	_steps(b, 600)
 	t.check(b.state_hash() == s.state_hash(), "migrated game diverged")
-	t.check(SaveSystem.to_json(b, 1).contains("\"version\": 5"), "re-save is not v5")
+	t.check(SaveSystem.to_json(b, 1).contains("\"version\": %d" % SaveSystem.SAVE_VERSION), "re-save is not the current version")
 
 # --- 9. Determinism -------------------------------------------------------------------------------
 

@@ -30,9 +30,15 @@ var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)
 var _dep_cache := {}      # deposit cell key -> [deposit dict or {}, {tile key: true}]
+## BIO-GEN (BIOMES_CONTRACT.md section 12): 1 = original worlds (no biomes: every tile TEMPERATE), 2 = biome worlds.
+var gen_ver := 1
+var _bcache := {}         # gen 2: chunk key -> PackedByteArray of biome ids (generated layer; edits never change it)
+var _b0 := PackedByteArray()   # gen 1: the one shared all-TEMPERATE chunk (read-only)
 
-func _init(world_seed: int) -> void:
-	gen = WorldGen.new(world_seed)
+func _init(world_seed: int, p_gen_ver: int = 1) -> void:
+	gen_ver = p_gen_ver
+	gen = WorldGen.new(world_seed, gen_ver)
+	_b0.resize(Defs.CHUNK_SIZE * Defs.CHUNK_SIZE)
 
 static func chunk_key(cx: int, cy: int) -> int:
 	return cy * Defs.WORLD_WIDTH_CHUNKS + posmod(cx, Defs.WORLD_WIDTH_CHUNKS)
@@ -46,6 +52,10 @@ func get_chunk(cx: int, cy: int) -> PackedByteArray:
 	if c != null:
 		return c
 	var t0 := Time.get_ticks_usec()
+	if gen_ver >= 2:
+		var tb: Array = gen.generate_chunk2(cx, cy)
+		last_gen_usec = Time.get_ticks_usec() - t0
+		return adopt_chunk(cx, cy, tb[0], tb[1])
 	c = gen.generate_chunk(cx, cy)
 	last_gen_usec = Time.get_ticks_usec() - t0
 	return adopt_chunk(cx, cy, c)
@@ -54,8 +64,13 @@ func get_chunk(cx: int, cy: int) -> PackedByteArray:
 ## the main thread by a WorldGen with the same seed, e.g. game/chunk_renderer.gd's background task):
 ## player diffs re-applied, cache cleared wholesale at CACHE_MAX. A chunk already cached keeps its bytes
 ## (returned as they are); empty bytes are ignored. cx wraps. Returns the cached bytes.
-func adopt_chunk(cx: int, cy: int, c: PackedByteArray) -> PackedByteArray:
+## BIO-GEN: `b` = the chunk's biome bytes from the same WorldGen.generate_chunk2 call (gen 2; kept when 1024 long).
+func adopt_chunk(cx: int, cy: int, c: PackedByteArray, b: PackedByteArray = PackedByteArray()) -> PackedByteArray:
 	var k := chunk_key(cx, cy)
+	if gen_ver >= 2 and b.size() == Defs.CHUNK_SIZE * Defs.CHUNK_SIZE and not _bcache.has(k):
+		if _bcache.size() >= CACHE_MAX:
+			_bcache.clear()
+		_bcache[k] = b
 	var have = _cache.get(k)
 	if have != null or c.is_empty():
 		return have if have != null else c
@@ -71,6 +86,36 @@ func adopt_chunk(cx: int, cy: int, c: PackedByteArray) -> PackedByteArray:
 
 func cached_count() -> int:
 	return _cache.size()
+
+# --- BIO-GEN: the biome layer (generated only; read-only) ------------------------------------------------
+## Biome ids of a chunk (1024 bytes, row-major; Biomes.B). cx wraps; cy must be in range. Gen 1: the shared
+## all-zero (TEMPERATE) array: never write into it. Gen 2: generated with the terrain (one pass) and cached.
+func biome_chunk(cx: int, cy: int) -> PackedByteArray:
+	if gen_ver < 2:
+		return _b0
+	var b = _bcache.get(chunk_key(cx, cy))
+	if b != null:
+		return b
+	var t0 := Time.get_ticks_usec()
+	var tb: Array = gen.generate_chunk2(cx, cy)
+	last_gen_usec = Time.get_ticks_usec() - t0
+	adopt_chunk(cx, cy, tb[0], tb[1])
+	return tb[1]
+
+## Biome id at a tile (Biomes.B). x wraps east-west; y is clamped into the map. Gen 1: always 0 (TEMPERATE).
+func biome(x: int, y: int) -> int:
+	if gen_ver < 2:
+		return 0
+	var n := Defs.CHUNK_SIZE
+	var wx := posmod(x, Defs.WORLD_W)
+	var cy := clampi(y, 0, Defs.WORLD_H - 1)
+	return biome_chunk(wx / n, cy / n)[(cy % n) * n + wx % n]
+
+## The planet's biome set in slot order (Biomes.B ids; slot = art material slot). Gen 1: [TEMPERATE].
+func biome_set() -> PackedByteArray:
+	if gen_ver < 2:
+		return PackedByteArray([0])
+	return gen.climate.biomes
 
 ## Terrain at a tile. x wraps east-west; y outside the map is ice (impassable).
 func tile(x: int, y: int) -> int:
