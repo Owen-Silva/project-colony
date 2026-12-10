@@ -54,6 +54,8 @@ const Automation = preload("res://sim/automation.gd")
 const AutoPanel = preload("res://ui/automation_panel.gd")
 const TechDefs = preload("res://sim/tech.gd")
 const R = Defs.Res
+const Charter = preload("res://sim/charter.gd")
+const UiApi = preload("res://sim/citizens/ui_api.gd")
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
 
@@ -62,7 +64,12 @@ var main
 var p                                    # S3Player (brain)
 var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.0, "stop": "none", "speed": 2,
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
-	"continue": "", "prev": "", "save": 1}
+	"continue": "", "prev": "", "save": 1,
+	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1}
+# Lane qa-play-1210: --citizens=default|on|off (survival create form's Citizens toggle; default = leave the pref,
+# which is ON for new worlds), --sbstart=town|empty (sandbox start), --laws=<preset id> (landing laws card tile;
+# "" = the lit default), --status=N (a STATUS line every N game min, play.json "status"), --stage4=1 (build the
+# Town Hall once civics is in, open its panel and sign the charter by clicks; a citizens world must refuse).
 # Chunking (lane qanight-play): a run is played in chunks of <= ~20 real min. At the end of a chunk the world is saved
 # by real input (Esc, Save & Quit to Title); the next chunk (--continue=<world name> --prev=<previous chunk's
 # play.json>) loads it from the title (Singleplayer, the world's row, Play Selected World), re-derives the brain's
@@ -189,6 +196,7 @@ func _end(why: String) -> void:
 		"ff_uses": ff_uses.slice(0, 400), "cursor_fallbacks": fb, "end_state": es,
 		"pop": c.population() if c != null else 0, "shots": qa.shots, "tour": tour_res, "tour_counts": tc,
 		"chunk": chunk, "real_s_total": real_base + qa.real_s(), "saved_tick": saved_tick, "focus_resends": focus_resends, "focus_outs": focus_outs, "extras": extras,
+		"status": status_rows, "deaths": deaths, "stage4": s4,
 		"world_id": world_id, "world_name": String(cfg.name),
 		"carry": {"got": got, "tech_seen": _tech_seen, "tour_done": tour_done, "road_state": road_state,
 			"trade_state": trade_state, "start_tick": start_tick, "stuck_count": stuck_count,
@@ -231,6 +239,18 @@ func _title_new_world() -> bool:
 	await qa.fill(qa.node("WorldName", t), String(cfg.name))
 	await qa.fill(qa.node("Seed", t), str(cfg.seed))
 	await qa.click(qa.node("Diff_" + Defs.DIFFICULTY_NAMES[_diff_index()], t))
+	if String(cfg.world) != "sandbox" and String(cfg.citizens) != "default":
+		var want_cit: bool = String(cfg.citizens) == "on"
+		var cb := qa.node("Citizens", t) as Button
+		if cb == null:
+			_anomaly("title", "--citizens=%s: no Citizens toggle on the create form" % cfg.citizens, "HIGH")
+		else:
+			if bool(t.citizens_on()) != want_cit:
+				await qa.click(cb)
+			await qa.wait(0.3)
+			if bool(t.citizens_on()) != want_cit:
+				_anomaly("title", "Citizens toggle click: citizens_on %s, wanted %s" % [t.citizens_on(), want_cit], "HIGH")
+	qa.say("STATE", "create form citizens_on %s (asked %s)" % [t.citizens_on() if t.has_method("citizens_on") else "?", cfg.citizens])
 	if String(cfg.world) == "sandbox":
 		var tb := qa.node("Type_Sandbox", t) as Control
 		if tb == null:
@@ -240,6 +260,14 @@ func _title_new_world() -> bool:
 		if not await qa.until(func(): return qa.node("SandboxOptions", t) != null and str(t.get("world_type")) == "sandbox", 2.0):
 			_anomaly("title", "Type_Sandbox click: world_type '%s', sandbox options shown %s" % [t.get("world_type"), qa.node("SandboxOptions", t) != null], "HIGH")
 			return false
+		if String(cfg.sbstart) == "empty":
+			var eb := qa.node("Start_Emptyland", t) as Control
+			if eb == null:
+				_anomaly("title", "--sbstart=empty: no Start_Emptyland button", "HIGH")
+			else:
+				await qa.click(eb)
+				await qa.wait(0.3)
+				qa.say("STATE", "sandbox start %s" % t.get("sandbox_start"))
 	await qa.shot("create_form")
 	var name_ok: bool = (qa.node("WorldName", t) as LineEdit).text == String(cfg.name)
 	var seed_ok: bool = (qa.node("Seed", t) as LineEdit).text == str(cfg.seed)
@@ -257,7 +285,39 @@ func _title_new_world() -> bool:
 		main.sim.difficulty if main.sim.get("difficulty") != null else -1, main.planet_name])
 	if String(cfg.world) == "sandbox" and not bool(main.sim.colony.get("sandbox")):
 		_anomaly("title", "created a Sandbox world but colony.sandbox is false", "HIGH")
+	await _landing_card()
 	return true
+
+## Lane qa-play-1210: a new citizens world opens the landing laws card (sim frozen). Shot it, check the sim holds,
+## click a tile (cfg.laws or the lit default), check it closes, shot what follows (the controls card).
+func _landing_card() -> void:
+	var ll = main.get("landing_laws")
+	var cw: bool = Charter.citizens_world(main.sim.colony)
+	qa.say("STATE", "citizens world %s" % cw)
+	if ll == null:
+		return
+	if not await qa.until(func(): return ll.is_open(), 3.0):
+		if cw:
+			_anomaly("landing", "citizens world but the landing laws card did not open within 3 s", "MED")
+		return
+	var t0: int = main.sim.tick
+	await qa.shot("landing_laws")
+	await qa.wait(1.0)
+	if main.sim.tick != t0:
+		_anomaly("landing", "the sim ran %d ticks while the landing laws card was open" % (main.sim.tick - t0), "MED")
+	var want: String = String(cfg.laws) if String(cfg.laws) != "" else String(ll.selected)
+	var tile = ll.tiles.get(want)
+	if tile == null:
+		_anomaly("landing", "no landing laws tile '%s' (have %s); Esc" % [want, ll.tiles.keys()], "MED")
+		await qa.tap(KEY_ESCAPE)
+	else:
+		await qa.click(tile)
+	if not await qa.until(func(): return not ll.is_open(), 2.0):
+		await _shot_anomaly("landing", "clicking the %s tile did not close the landing laws card" % want, "HIGH")
+		await qa.tap(KEY_ESCAPE)
+	qa.say("STATE", "landing laws picked %s result '%s' commands sent %d" % [want, ll.get("result"), (ll.get("sent") as Array).size() if ll.get("sent") != null else -1])
+	await qa.wait(1.0)
+	await qa.shot("after_landing")
 
 ## The home design's Singleplayer button (by text, any case; else by node name), or null.
 func _singleplayer_button() -> Control:
@@ -490,6 +550,7 @@ func _plan3_short() -> Dictionary:
 
 func _brain_extras() -> void:
 	var c = main.sim.colony
+	await _stage4()
 	var short := _plan3_short()
 	for r in short:
 		if not MAKER.has(r) or c.idle_count() < 1:
@@ -597,6 +658,7 @@ func _play() -> void:
 			await qa.tap(KEY_P)
 		p._note()
 		await _milestones()
+		_status()
 		if String(cfg.stop) == "complete":
 			# first parts and the whole tech tree (lane qanight-play)
 			if got.has("first_parts") and s.colony.tech.done.size() >= TechDefs.NODES.size():
@@ -1235,6 +1297,10 @@ func _milestones() -> void:
 		if not got.has("first_trade") and int(tr.trades) > 0: _mile("first_trade")
 	if not got.has("charter") and c.get("econ") != null:
 		_mile("charter")
+	if not got.has("town_hall") and Charter.hall_done(c):
+		_mile("town_hall")
+	if not got.has("chartered") and Charter.chartered(c):
+		_mile("chartered")
 	while not _shot_later.is_empty():
 		await qa.shot(_shot_later.pop_front())
 
@@ -2117,3 +2183,140 @@ func _tour_trade() -> void:
 	if not await qa.until(func(): return not ts.is_open(), 1.0):
 		_anomaly("trade", "key %d again did not close the Trade screen" % (i + 1), "HIGH")
 		await qa.esc_clear()
+
+# --- Lane qa-play-1210: status rows + stage 4 (Town Hall, charter) ---------------------------------
+
+var status_rows: Array = []
+var _next_status := 0.0
+var _alive := {}
+var deaths := 0
+var s4 := ""                 # "" working, "done"
+var _s4_retry := 0           # tick of the next try after a failed place / open
+var _s4_fails := 0
+const S4_MAKER := {R.STONE: "quarry", R.CUT_STONE: "mason", R.PLANKS: "sawmill", R.LOGS: "woodcutter", R.CLOTH: "weaver"}
+
+## A STATUS line every cfg.status game minutes: time of day, storm, hero, people, food, deaths, creatures, citizens, econ.
+func _status() -> void:
+	var gm: float = qa.game_min()
+	if gm < _next_status:
+		return
+	_next_status = gm + float(cfg.status)
+	var s = main.sim
+	var c = s.colony
+	var now := {}
+	for a in c.agents:
+		now[int(a.id)] = true
+	var gone := 0
+	for id in _alive:
+		if not now.has(id):
+			gone += 1
+	deaths += gone
+	_alive = now
+	var taskless := 0
+	for a in c.agents:
+		if int(a.b) == 0:
+			taskless += 1
+	var row := {"game_min": snappedf(gm, 0.1), "night": s.is_night(), "storm": int(s.storm_t) > 0, "hero_hp": int(s.hero_hp),
+		"pop": c.population(), "idle": c.idle_count(), "no_building": taskless, "hunger": int(c.hunger),
+		"food": c.food_stored(), "prod": c.productivity(), "gone": gone, "deaths": deaths,
+		"creatures": (s.creatures.list as Array).size() if s.get("creatures") != null else -1,
+		"buildings": c.buildings.size(), "techs": c.tech.done.size(),
+		"logs": int(c.stock[R.LOGS]), "planks": int(c.stock[R.PLANKS]), "stone": int(c.stock[R.STONE])}
+	if UiApi.on(s):
+		row["families"] = UiApi.family_ids(s).size()
+		row["approval"] = UiApi.approval(s)
+		row["petitions"] = UiApi.petitions(s).size()
+		row["shortage"] = str(UiApi.shortage(s)).left(160)
+	row["chartered"] = Charter.chartered(c)
+	if Charter.chartered(c):
+		row["econ"] = str(c.econ.snapshot().get("ind", {})).left(300)
+	status_rows.append(row)
+	qa.say("STATUS", str(row))
+
+## Stage 4 by real input: once civics is in and the stage 3 plan is placed, staff makers for the Town Hall's cost,
+## place it (Build picker), and when it is done open its panel and sign the charter (Sign, then Sign it). A citizens
+## world must refuse (no enabled Sign button, the reason shown). Then the economy / government window (G) gets a shot.
+func _stage4() -> void:
+	if int(cfg.stage4) != 1 or s4 == "done" or main.sim.tick < _s4_retry:
+		return
+	var c = main.sim.colony
+	var hall = Charter.hall(c)
+	if hall == null:
+		if not c.tech.kind_unlocked("town_hall"):
+			return
+		for e in S3P.PLAN3:
+			if not p.ids3.has(e[0]) and not got.has("first_parts"):
+				return
+		var cost: Array = Defs.bdef("town_hall").cost
+		var short := {}
+		for r in Defs.RES_COUNT:
+			if int(c.stock[r]) < int(cost[r]):
+				short[r] = int(cost[r]) - int(c.stock[r])
+		if not short.is_empty():
+			for r in short:
+				if not S4_MAKER.has(r) or c.idle_count() < 1:
+					continue
+				for b in c.buildings:
+					if b.done and b.kind == String(S4_MAKER[r]) and int(b.workers) == 0:
+						_extra("s4_staff_" + b.kind, "Town Hall is %d %s short: staff the %s %d" % [short[r], Defs.RES_NAMES[r], b.kind, b.id])
+						await _act("workers", await _workers(int(b.id), 1), Commands.set_workers(main.sim.tick, int(b.id), 1))
+						break
+			_extra("s4_wait", "Town Hall waits for goods: short %s" % [short])
+			_s4_retry = main.sim.tick + TPM
+			return
+		var spot: Vector2i = p._spot3("town_hall", c.home)
+		if spot.x < 0:
+			_anomaly("stage4", "no free 3x3 spot for the Town Hall near home", "MED")
+			s4 = "done"
+			return
+		_extra("s4_place", "place the Town Hall at %s (civics in, %d techs)" % [spot, c.tech.done.size()])
+		var ok: bool = await _place("town_hall", spot.x, spot.y)
+		_count("place_town_hall", ok)
+		if not ok:
+			_s4_fails += 1
+			_s4_retry = main.sim.tick + 2 * TPM
+			if _s4_fails >= 4:
+				_anomaly("stage4", "placing the Town Hall failed 4 times", "HIGH")
+				s4 = "done"
+		return
+	if not bool(hall.done):
+		return
+	var panel: Control = main.hud_colony.panel
+	var hid := int(hall.id)
+	if not await _use(hid, func(): return panel.visible and main.selected_id == hid, "town_hall"):
+		_s4_fails += 1
+		_s4_retry = main.sim.tick + TPM
+		if _s4_fails >= 6:
+			_anomaly("stage4", "could not open the Town Hall panel", "HIGH")
+			s4 = "done"
+		return
+	await qa.wait(0.5)
+	await qa.shot("panel_town_hall")
+	var info := qa.node("CharterInfo", panel) as Label
+	var sign := qa.node("SignCharter", panel) as Button
+	var info_t: String = info.text if info != null else "<no CharterInfo>"
+	var can: bool = sign != null and sign.is_visible_in_tree() and not sign.disabled
+	qa.say("STATE", "Town Hall panel: sign usable %s info '%s' refusal '%s'" % [can, info_t, Charter.refusal(c)])
+	if Charter.citizens_world(c):
+		await _tres("charter", "PASS" if not can else "FAIL", "citizens world: no usable Sign button, the reason shown",
+			"sign usable %s, info '%s'" % [can, info_t], "MED")
+	elif not can:
+		await _tres("charter", "FAIL", "a usable 'Sign the town charter' button on the done Town Hall", "sign usable %s, info '%s'" % [can, info_t], "HIGH")
+	else:
+		await qa.click(sign)
+		await qa.wait(0.4)
+		await qa.shot("charter_confirm")
+		var yes := qa.node("ConfirmCharter", panel) as Button
+		if yes != null and yes.is_visible_in_tree():
+			await qa.click(yes)
+		var signed: bool = await qa.until(func(): return Charter.chartered(main.sim.colony), 8.0)
+		await qa.shot("charter_signed")
+		await _tres("charter", "PASS" if signed else "FAIL", "Sign, then Sign it: the colony is chartered",
+			"chartered %s, confirm shown %s" % [signed, yes != null and yes.is_visible_in_tree()], "HIGH")
+	await qa.esc_clear()
+	await qa.tap(KEY_G)
+	await qa.wait(0.8)
+	await qa.shot("economy_window")
+	qa.say("STATE", "G: econ_screen open %s modal %s" % [main.econ_screen.is_open(), qa.modal()])
+	await qa.esc_clear()
+	s4 = "done"
