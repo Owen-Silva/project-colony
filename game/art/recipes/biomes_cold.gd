@@ -2920,85 +2920,128 @@ static func _hl_tarn(seed: int) -> Image:
 
 ## Cliff face under the snow ridge (the panel's "cliff" layer, never mirrored). The shader shows rows ~9-31
 ## of a mountain tile and spills rows 0-12 into the tile below, so the face is a 64x32 strip tiled twice:
-## fy = rows below the lip. Snow gullies at the top run down between granite ribs; each rib is a jagged
-## crag (rim-lit left edge, lit left facet, dark right facet, crevice on its right, snow on its tip and on
-## a ledge or two); talus and snow pockets at the foot. Ribs vary 7-19 px wide, lean and stop at different
-## heights, so the face never reads as a row of planks.
+## fy = rows below the lip. Granite buttresses 6-14 px wide with stepped, jagged sides rise to different
+## heights (rim-lit left edge, lit left face, dark right face, snow caps, slanting snow ledges); the gaps
+## between them are snow couloirs that run down from the lip and pinch out; talus and low crags at the foot.
 static func _hl_cliff(seed: int) -> Image:
 	var gr := HIGH_GRANITE
 	var sn := HIGH_SNOW
 	var s := Px.img(64, 32)
-	# back: gully snow at the top (lit, then shaded lower), shaded rock below, dark grit at the foot
+	# back: a snow band along the lip (lit, then shaded lower), shadowed rock recesses below, grit at the foot
 	for y in 32:
 		var fy := posmod(y - 9, 32)
 		for x in 64:
 			var nb := Px.noise(x, 0, seed, 6.0, 64)
 			var r := Px.rand01(x, y, seed + 1)
-			var c: Color = gr[1]
-			var sb := 7.0 + nb * 8.0
+			var c: Color = gr[0] if r < 0.4 else gr[1]
+			var sb := 3.0 + nb * 6.0
 			if fy < sb:
-				c = sn[3] if fy < sb * 0.45 else sn[2]
+				c = sn[3] if fy < sb * 0.5 else sn[2]
 				if fy == 0 or (fy < 3 and r < 0.35):
 					c = sn[4]
 				elif fy > sb - 2.0 and r < 0.5:
 					c = sn[1]
 			elif fy > 21:
-				c = gr[0] if r < 0.3 else gr[1]
-			elif r < 0.18:
-				c = gr[0]
+				c = gr[0] if r < 0.45 else gr[1]
 			s.set_pixel(x, y, c)
-	# ribs: back row first (taller tips), then a front row of shorter crags between them
-	for pass_i in 2:
-		var x := Px.hash3(pass_i, 0, seed) % 9 + pass_i * 6
-		var k := 0
-		var x_end := x + 64
-		while x < x_end:
-			var h := Px.hash3(k, pass_i, seed + 2)
-			var w := 7 + h % 13
-			var ax := float(x) + w * (0.35 + 0.3 * Px.rand01(k, pass_i, seed + 3))
-			var tip := 1 + (h >> 4) % 8 if pass_i == 0 else 7 + (h >> 4) % 7
-			var foot := 22 + (h >> 8) % 6
-			var lean := ((h >> 12) % 5 - 2) * 0.12
-			var sl := 0.55 + ((h >> 15) % 4) * 0.18
-			var sr := 0.55 + ((h >> 18) % 4) * 0.18
-			var ledge := tip + 5 + (h >> 21) % 6
-			for fy in range(tip, foot + 1):
-				var d := float(fy - tip)
-				var lx := roundi(maxf(ax - 0.5 - d * sl, ax - w * 0.6))
-				var rx := roundi(minf(ax + 0.5 + d * sr, ax + w * 0.6))
-				# a ragged foot: the rib breaks up into blocks over its last rows
-				if fy > foot - 3 and Px.rand01(k, fy, seed + 4) < 0.4:
-					lx += 1 + (fy & 1)
-				var ridge := ax + d * lean
-				var row := posmod(fy + 9, 32)
-				for xx in range(lx, rx + 1):
-					var c: Color
-					if float(xx) < ridge:
-						c = gr[3]
-						if xx == lx and d < 12.0:
-							c = gr[4]
-						elif d > 12.0 and Px.rand01(xx, fy, seed + 5) < 0.3:
-							c = gr[2]
-					else:
-						c = gr[2] if float(xx) < ridge + 1.5 else gr[1]
-						if xx == rx:
-							c = gr[0]
-					if fy == ledge and xx > lx and xx < rx:
-						c = gr[0]
-					elif fy == ledge - 1 and xx > lx and float(xx) < ridge + 2.0:
-						c = sn[3] if float(xx) < ridge else sn[2]
-					elif fy == ledge + 1 and float(xx) < ridge and xx > lx:
+	# buttresses: tall granite pillars with stepped, jagged sides, tips at different heights, snow on
+	# their caps and on slanting ledges; the gaps between them are snow couloirs that run down and pinch out
+	var bs: Array = []
+	var cur_x := Px.hash3(0, 0, seed) % 64
+	var x_end := cur_x + 64
+	var k := 0
+	while cur_x < x_end:
+		var h := Px.hash3(k, 1, seed + 2)
+		var w := 6 + h % 9
+		var gap := 1 + (h >> 4) % 4
+		bs.append([cur_x, w, gap, h, k])
+		cur_x += w + gap
+		k += 1
+	# the couloirs first (behind the rock): snow from the lip down, lit on the left, pinching out
+	for b: Array in bs:
+		var gx0: int = b[0] + b[1]
+		var gap: int = b[2]
+		var cd := 10 + (int(b[3]) >> 23) % 11
+		for gx in range(gx0 - 1, gx0 + gap + 1):
+			for fy in range(0, cd + 1):
+				var mid := gx >= gx0 and gx < gx0 + gap
+				if not mid and fy > cd - 6:
+					continue
+				if fy > cd - 3 and gap > 2 and gx == gx0 + gap - 1:
+					continue
+				var c: Color = sn[3] if gx <= gx0 else sn[2]
+				if fy > cd - 3:
+					c = sn[1]
+				s.set_pixel(posmod(gx, 64), posmod(fy + 9, 32), c)
+	for b: Array in bs:
+		var bx: int = b[0]
+		var w: int = b[1]
+		var h: int = b[3]
+		var bk: int = b[4]
+		var tip := (h >> 7) % 9
+		var foot := 21 + (h >> 11) % 6
+		var lean := ((h >> 14) % 3 - 1) * 0.1
+		var rf := 0.3 + 0.3 * Px.rand01(bk, 2, seed + 3)
+		var ledge_a := tip + 4 + (h >> 17) % 6
+		var ledge_b := ledge_a + 6 + (h >> 20) % 6
+		var lo := 0
+		var ro := 0
+		for fy in range(tip, foot + 1):
+			var d := fy - tip
+			if fy % 3 == 0:
+				lo = Px.hash3(bk, fy, seed + 4) % 3 - 1
+				ro = Px.hash3(bk, fy, seed + 5) % 3 - 1
+			var cx := float(bx) + w * 0.5 + d * lean
+			var hw := w * 0.5 * minf(1.0, (d + 1.5) / 4.0)
+			var lx := roundi(cx - hw) + lo
+			var rx := roundi(cx + hw) + ro
+			if fy > foot - 3 and Px.rand01(bk, fy, seed + 6) < 0.5:
+				lx += 1
+			var ridge := lx + (rx - lx) * rf
+			var row := posmod(fy + 9, 32)
+			for xx in range(lx, rx + 1):
+				var c: Color
+				var lit := float(xx) < ridge
+				if lit:
+					c = gr[3]
+					if xx == lx and d < 14:
 						c = gr[4]
-					if d < 1.5:
-						c = sn[4] if float(xx) < ridge else sn[3]
-					elif d < 2.5 and float(xx) < ridge - 1.0:
-						c = sn[3]
-					s.set_pixel(posmod(xx, 64), row, c)
-				# crevice shadow cast to the right of the rib
-				if fy > tip + 1:
-					s.set_pixel(posmod(rx + 1, 64), row, gr[0])
-			x += w - 1 - (h >> 24) % 3
-			k += 1
+					elif d > 10 and Px.rand01(xx, fy, seed + 7) < 0.25 + d * 0.015:
+						c = gr[2]
+				else:
+					c = gr[2] if float(xx) < ridge + 1.5 else gr[1]
+					if xx == rx:
+						c = gr[0]
+				# slanting ledges (one row lower every 3 px): snow on top, a dark crack under it
+				for la: int in [ledge_a, ledge_b]:
+					var ly := la + (xx - lx) / 3
+					if fy == ly - 1 and xx > lx and xx < rx - 1:
+						c = sn[3] if lit else sn[2]
+					elif fy == ly and xx > lx and xx < rx:
+						c = gr[0]
+				if d < 1:
+					c = sn[4] if lit else sn[3]
+				elif d < 2 and xx < rx:
+					c = sn[3] if lit else sn[2]
+				s.set_pixel(posmod(xx, 64), row, c)
+	# a few low crags in front of the foot, so the base line is not one straight edge
+	for i in 4:
+		var h := Px.hash3(i, 7, seed + 8)
+		var cx := h % 64
+		var cw := 3 + (h >> 6) % 4
+		var ctip := 15 + (h >> 9) % 4
+		for fy in range(ctip, 25):
+			var d := fy - ctip
+			var hw := mini(cw, d + 1)
+			for xx in range(cx - hw / 2, cx + hw - hw / 2 + 1):
+				var c: Color = gr[3] if xx < cx else gr[1]
+				if d == 0:
+					c = sn[3]
+				elif xx == cx - hw / 2:
+					c = gr[4]
+				elif xx == cx + hw - hw / 2:
+					c = gr[0]
+				s.set_pixel(posmod(xx, 64), posmod(fy + 9, 32), c)
 	# talus at the foot: small angular stones (lit top, dark right, grit shadow) and snow pockets
 	for i in 26:
 		var h := Px.hash3(i, 9, seed + 6)
