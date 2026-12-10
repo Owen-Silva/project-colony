@@ -235,7 +235,9 @@ func _probe2_tick() -> void:
 			print("PERFSTART %s %s pid=%d post=%d t=%d up=%s" % [world, tag, pid, _post, Time.get_ticks_msec(), _uptime()])
 			return
 		"press1", "press2":
-			print("PRESS %s %s:%s post=%d t=%d up=%s gpid=%d" % [world, _var, what, _post, Time.get_ticks_msec(), _uptime(), OS.get_process_id()])
+			print("PRESS %s %s:%s post=%d t=%d up=%s gpid=%d dt=%d dark=%.2f live=%d dc=%d" % [world, _var, what, _post, Time.get_ticks_msec(), _uptime(), OS.get_process_id(),
+				int(main.sim.day_time), preload("res://game/night_overlay.gd").darkness_at(int(main.sim.day_time)), main.chunks._live.size(),
+				int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))])
 			main.press_menu(0)
 			if what == "press1":
 				match _b:
