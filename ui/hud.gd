@@ -32,6 +32,8 @@ var _toast_row: HBoxContainer    # _toast_label, then (roster news only) the col
 ## qa-1210: a short card under the toast ("Stage 3 reached" + what it unlocked; "You are Ana, blue" on joining a
 ## shared world). Its own box so it never replaces a toast; hidden while a screen / F1 hides the badge.
 const NOTICE_MS := 7000
+## The notice card's title: a deep amber (GameTheme.AMBER is too pale on the cream tooltip card).
+const NOTICE_TITLE_COL := Color(0.6, 0.33, 0.04)
 const COLOR_WORDS := ["gold", "blue", "red", "green", "purple", "teal"]   # sim/player.gd COLORS, same order
 var notice_box: PanelContainer
 var notice_text := ""            # title + ": " + line of the last notice (tests, tools)
@@ -547,7 +549,7 @@ func _build_notice() -> void:
 	_notice_title = Label.new()
 	GameTheme.set_font(_notice_title, 1)
 	_notice_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_notice_title.add_theme_color_override(&"font_color", GameTheme.AMBER)
+	_notice_title.add_theme_color_override(&"font_color", NOTICE_TITLE_COL)
 	_notice_head.add_child(_notice_title)
 	_notice_line = Label.new()
 	GameTheme.set_font(_notice_line, 1)

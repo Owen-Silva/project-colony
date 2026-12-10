@@ -39,7 +39,7 @@ var _weather_raw := ""           # the warning text before _fit_card() wraps it
 ## group a line, at most ~32 characters (the card stays narrower than the gap left of the health bar at 640 art px),
 ## and the screens named as the menu bar names them (ui/menu_registry.gd NAMES). qa-1210: V, G, N, the arrows,
 ## Ctrl+wheel, Del and the map's C / H were missing.
-const HELP_TEXT := "WASD / arrows move  Shift sneak
+const HELP_TEXT := "WASD/arrows move  Shift sneak
 " 	+ "Ctrl / double-tap W sprint
 " 	+ "Left click (hold): gather, attack
 " 	+ "(on your building: take it down)
@@ -51,9 +51,9 @@ const HELP_TEXT := "WASD / arrows move  Shift sneak
 " 	+ "E Build  V Command mode  M Map
 " 	+ "R Tech  G Economy  N minimap
 " 	+ "Tab People, hold ` ping list
-" 	+ "Q empty hand  Del cancel a site
+" 	+ "Q empty hand  Del cancel site
 " 	+ "F / wheel: off-hand building
-" 	+ "Ctrl+wheel / F5 zoom  B waypoint
+" 	+ "Ctrl+wheel/F5 zoom  B waypoint
 " 	+ "Map: C home  H you  P power
 " 	+ "T or / console  Esc menu
 " 	+ "Z sleep  P pause  - / = speed
