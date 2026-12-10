@@ -172,9 +172,9 @@ func sync_hero_bars() -> void:
 	var hs = main.get("hud_survival")
 	var hc = main.get("hud_colony")
 	if hs != null and hs.hp_bar != null:
-		hs.hp_bar.visible = not active
+		hs.set_hp_hidden(active)       # the HUDs also hide them while the map is up (lane polish)
 	if hc != null and hc.pack_box != null:
-		hc.pack_box.visible = not active and Contract.has_pack(main.sim)
+		hc.set_pack_hidden(active)
 
 ## The dock's framed row follows the hand (main._sync_hand).
 func sync_hand() -> void:

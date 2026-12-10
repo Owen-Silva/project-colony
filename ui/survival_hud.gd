@@ -16,6 +16,8 @@ var clock_label: Label
 var weather_label: Label
 var hp_bar: Control
 var hp_label: Label
+var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
+var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
@@ -189,6 +191,18 @@ func _ready() -> void:
 
 	_build_game_over()
 	_layout()
+	var mv = get_parent().get("map_view") if get_parent() != null else null
+	if mv is CanvasItem:
+		_map = mv
+		mv.visibility_changed.connect(_sync_hp)
+
+## The Health bar shows unless Build mode or the map is up (it drew over the map; lane polish). On change only.
+func set_hp_hidden(v: bool) -> void:
+	hp_hidden = v
+	_sync_hp()
+
+func _sync_hp() -> void:
+	hp_bar.visible = not hp_hidden and not (_map != null and _map.visible)
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
