@@ -244,6 +244,20 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 	p.joined = tick
 	p.present = true
 	players.append(p)
+	_found_colony(p, spot)
+	if relations != null:
+		relations.colony_founded(pid, tick)   # relations.gd H2: founding starts the 2-day protection
+	if raids != null and p.colony != null:
+		raids.set_colony(pid, p.colony.home.x, p.colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding
+	event(("%s (the %s) has landed." % [p_name, p_civ]) if p_civ != "" else "%s has landed." % p_name)
+	return p
+
+## The founding body (add_player; a Hard restart after elimination, relations.gd H11): p's hero at `spot`, a fresh
+## explore map, the colony with its landing party, families and trade, copying the world's rules from player 0's
+## colony (difficulty, sandbox, citizens on/off); then every colony's `others`. The acting player is kept. p must
+## not be the acting player when its hero, orders or colony were replaced (_enter_player returns at once then).
+func _found_colony(p, spot: Vector2i) -> void:
+	var pid: int = p.pid
 	var c0 = players[0].colony
 	var was := _acting
 	_enter_player(p)
@@ -275,12 +289,6 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 		colony.instant_build = c0.instant_build
 	_enter_player(players[was])
 	_wire_others()
-	if relations != null:
-		relations.colony_founded(pid, tick)   # relations.gd H2: founding starts the 2-day protection
-	if raids != null and p.colony != null:
-		raids.set_colony(pid, p.colony.home.x, p.colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding
-	event(("%s (the %s) has landed." % [p_name, p_civ]) if p_civ != "" else "%s has landed." % p_name)
-	return p
 
 ## Every colony's `others`: the other colonies, pid order.
 func _wire_others() -> void:
@@ -2511,6 +2519,8 @@ func _rel_pass() -> void:
 		_rel_rob()
 	if difficulty == Defs.Difficulty.HARD and relations.pvp_on():
 		_rel_elim()
+	if relations.restart_count() > 0:
+		_rel_restarts()   # H11: whatever the setting is now, a queued restart is always served
 
 ## relations.gd H12 (Hard, PvP on, two or more colonies): a colony whose last building is gone by any path but a PvP
 ## hit (fire: hazards.gd _remove_building on Hard; demolish) is eliminated, killer -1 (check_eliminated flips the
@@ -2520,6 +2530,99 @@ func _rel_elim() -> void:
 		if p.colony != null and p.colony.buildings.is_empty():
 			if relations.check_eliminated(p.pid, false, 0, -1, tick):
 				event("Your colony was eliminated.", p.pid)
+
+## relations.gd H11 restarts (wire-b6; the plan of wire-b2): every pid relations.take_restarts() returns, in that
+## order, gets a fresh starter colony. The old one is cleaned first: its soldiers and squads leave the army, its wall
+## pieces leave world.blocked, its turrets, traps and garrisons leave the defences (its ground piles go with the old
+## colony object). The killer (relations.killer, when >= 0) is credited Relations.elim_loot(old stock) once, taken
+## out of the old stock by the raiders' split and deposited into its storage (deposit_goods: what does not fit is
+## lost). Then the colony is founded at Player.pick_landing (name, civ, colour and joined kept; a fresh hero, orders,
+## explore map, families and trade), relations.colony_founded gives the fresh 2-day protection and the raids slot is
+## founded again (remove_colony + set_colony: protection from now, as a join; a dormant raids state pins).
+## Only reached with a queued restart: no cost otherwise.
+func _rel_restarts() -> void:
+	var was := _acting
+	for pid in relations.take_restarts():
+		var p = player(pid)
+		if p != null:
+			_rel_restart(p)
+	_walls_view()
+	_rel_key = -1   # the new colony's walls layer gets its shield_mask at the next sync (wire-b2)
+	_enter_player(players[was])
+
+func _rel_restart(p) -> void:
+	var pid: int = p.pid
+	var old = p.colony
+	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
+		_enter_player(players[1 if pid == 0 else 0])
+	_rel_clear_army(pid, old)
+	var home := Vector2i(-1, -1)
+	var got := 0
+	var by: int = relations.killer(pid)
+	var kp = player(by) if by != pid else null
+	if old != null:
+		home = old.home
+		if not old.walls.is_empty():
+			for kk in old.walls.sorted_keys():
+				var tx: int = kk % Defs.WORLD_W
+				var ty: int = kk / Defs.WORLD_W
+				if old.walls.kind_at(tx, ty) == Walls.TURRET:
+					defences.remove_turret(tx, ty)
+				old.wall_block(tx, ty, false)   # (a no-op unless the tile is blocked: unlocked gates are not)
+		if kp != null and kp.colony != null:
+			var total: int = old.stock_total()
+			got = _take_split(old, Relations.elim_loot(total), total, kp.colony)
+		old.others = []   # (break the old colony's `others` cycle, as _reset_players)
+	var spot: Vector2i = Player.pick_landing(self, pid)
+	if spot.x < 0 and home.x >= 0:
+		spot = find_landing(home.x, home.y)
+	if spot.x < 0:
+		spot = home
+	p.hero = Hero.new()
+	p.orders = Orders.new()
+	p.defeated = false
+	_found_colony(p, spot)   # (replaces colony, explore, families and trade; the old colony still gives pid 0's rules)
+	relations.colony_founded(pid, tick)   # relations.gd H2: fresh 2-day protection
+	if raids != null and p.colony != null:
+		raids.remove_colony(pid)
+		raids.set_colony(pid, p.colony.home.x, p.colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding
+	event("Your people make a fresh start at a new landing.", pid)
+	if got > 0:
+		event("You took %d goods from the fallen colony of %s." % [got, p.name], by)
+
+## H11 cleanup: pid's army rows (garrisons first, then the rows, "removed": no casualty effects), every squad left of
+## its faction, and its turrets and traps. The old colony's `mil` goes first so the death hook finds no record.
+func _rel_clear_army(pid: int, old) -> void:
+	var fac: int = Player.faction_of(pid)
+	if old != null:
+		old.mil = null
+	if army != null and army.live != 0:
+		var n: int = army.n
+		for u in n:
+			if army.is_live(u) and int(army.faction[u]) == fac:
+				if defences != null:
+					defences.garrison_remove(u)
+				army.kill(u)
+		for sq in army.squads.n:
+			if army.squads.is_live(sq) and int(army.squads.faction[sq]) == fac:
+				army.squads.destroy(sq)
+				if army.orders != null:
+					army.orders.clear(sq)
+	if defences != null and not defences.is_empty():
+		var keys := PackedInt32Array()
+		for i in defences.t_key.size():
+			if int(defences.t_pid[i]) == pid:
+				keys.append(int(defences.t_key[i]))
+		for k in keys:
+			var t: Vector2i = Defences.key_tile(k)
+			defences.remove_turret(t.x, t.y)
+		keys.clear()
+		for i in defences.r_key.size():
+			if int(defences.r_pid[i]) == pid:
+				keys.append(int(defences.r_key[i]))
+		for k in keys:
+			var t: Vector2i = Defences.key_tile(k)
+			defences.remove_trap(t.x, t.y)
 
 ## relations.gd H7 theft (wire-b5, the wire-b3 design; Owen 2026-12-10: "a successful assault on a storage or depot
 ## lets the attacker carry off up to 10% of stored goods per assault, capped, never more"). A live player squad set
