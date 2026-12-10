@@ -15,6 +15,7 @@ const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relati
 const Defences = preload("res://sim/army/defences.gd")     # army wave 1 (defences.gd H1): turrets, traps, garrisons
 const CA = preload("res://sim/colony_army.gd")            # army wave 1 (barracks.gd B2-B4): soldiers of a colony
 const Walls = preload("res://sim/army/walls.gd")           # army wave 1 (walls.gd hooks): colony.walls layers
+const CommandsArmy = preload("res://sim/army/commands_army.gd")   # wire-b8: garrison rows (defences.gd H3 / H4)
 const AD = preload("res://sim/army/army_defs.gd")         # army wave 1: faction ids (relations.gd H3 tables)
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
 const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
@@ -744,8 +745,26 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			if e != "":
 				event("Can't discharge: %s." % e, _acting)
 		"gate_lock":   # defences.gd H4 via colony.gate_lock (it also moves the gate in / out of world.blocked)
-			if not colony.gate_lock(int(cmd.get("x", 0)), int(cmd.get("y", 0)), bool(cmd.get("on", true))):
+			var lx := int(cmd.get("x", 0))
+			var ly := int(cmd.get("y", 0))
+			var lon := bool(cmd.get("on", true))
+			# wire-b8 (H4): locking runs the enclosure check with the gate counted as a wall (an unlocked gate never does)
+			var shut := ""
+			if lon and Walls.KINDS[maxi(0, colony.walls.kind_at(lx, ly))] in Walls.GATES \
+					and colony.walls.owner_at(lx, ly) == Player.faction_of(_acting) and not colony.walls.is_locked(lx, ly):
+				shut = _closes_why(colony, _acting, lx, ly)
+			if shut != "":
+				event("This closes off the %s: add a gate." % shut, _acting)
+			elif not colony.gate_lock(lx, ly, lon):
 				event("Can't lock that: no gate of yours there.", _acting)
+		"trap":   # wire-b8 (defences.gd H4): spike traps along a run, each paid on its own
+			_trap_run(cmd)
+		"trap_remove":
+			_trap_unrun(cmd)
+		"garrison":   # wire-b8 (defences.gd H4): soldiers climb into a watchtower (CommandsArmy.garrison_in)
+			_garrison_cmd(cmd)
+		"ungarrison":
+			_ungarrison_cmd(cmd)
 		"waypoint":
 			explore.apply_cmd(self, cmd)    # mapfog: add / edit / hide / delete (sim/explore.gd)
 		"order":                     # lane orders
@@ -2380,6 +2399,8 @@ func _mil_tick() -> void:
 ## barracks.gd B4: an army row died; a soldier's colonist leaves its colony (pop, household, family counts).
 ## raids.gd H6 wipe: the last man of a raid's last squad fell = the party is resolved (no survivors; its loot is lost).
 func _on_army_dead(u: int, fac: int, cause: String) -> void:
+	if not defences.g_u.is_empty():
+		defences.garrison_remove(u)   # wire-b8 (H3): at once, before the row frees, so a reused id is never garrisoned
 	if fac == AD.Faction.BANDIT:
 		var sq: int = army.squad[u]
 		if not raids.garr.is_empty() and sq >= 0:
@@ -2688,8 +2709,12 @@ func _rel_guarded(vf: int, at: Vector2i, reach: int) -> bool:
 
 func _defences_tick() -> void:
 	defences.tick(tick)
-	if not defences.evicted.is_empty():
+	if not defences.evicted.is_empty():   # H3: the sweep dropped these garrison members (tower gone, faction changed)
+		for u in defences.evicted:
+			CommandsArmy.garrison_out(army, u)
 		defences.evicted.clear()
+	if not defences.g_u.is_empty():
+		CommandsArmy.pin(army, defences)   # wire-b8: holds garrisoned rows on their towers (army.gd think hand-off)
 
 ## The army sees the walls once any colony has a piece: that colony's own layer with one player, a WallsView over
 ## every layer with more (the same answers); no piece anywhere = null (the army's unwalled paths, exactly as before).
@@ -2751,6 +2776,8 @@ func _wall_tile_why(c, tx: int, ty: int) -> String:
 			return "someone is standing there"
 	if not world.passable(tx, ty):
 		return "the ground there is blocked"
+	if defences.has_trap(tx, ty):
+		return "there is a trap here"
 	return ""
 
 ## "wall" (PLAYER): pieces along Industry.road_run (x, y) -> (x2, y2), paid from the acting colony's stock. Over one
@@ -2777,6 +2804,11 @@ func _wall_run(cmd: Dictionary) -> void:
 				why = e
 			continue
 		var k: int = Walls.GATE if Walls.ROAD_BECOMES_GATE and c.roads.has(Defs.tkey(tx, ty)) else k0
+		if not (Walls.KINDS[k] in Walls.GATES):   # wire-b8 (H4): gates never close off
+			var shut := _closes_why(c, pid, tx, ty)
+			if shut != "":
+				event("This closes off the %s: add a gate." % shut, pid)   # the run stops here; nothing of this piece changes
+				break
 		e = c.walls.place_paid(c.stock, tx, ty, k, Player.faction_of(pid), pid)
 		if e != "":
 			if why == "":
@@ -2824,6 +2856,174 @@ func _wall_unrun(cmd: Dictionary) -> void:
 		event("Can't remove wall: %s." % why, pid)
 	if removed > 0:
 		_walls_view()
+
+# --- wire-b8: enclosure refusal, spike traps, garrisons (defences.gd H3 / H4) -----------------------------------
+
+## Enclosure checks' blocked test: ground a colonist cannot cross (terrain, building footprints, wall pieces and
+## locked gates, all in world.blocked).
+func _enc_blocked(x: int, y: int) -> bool:
+	return not world.passable(x, y)
+
+## The walls the enclosure checks read: the acting colony's layer with one player, a WallsView over every layer with
+## more. Live (not army.los.walls): pieces placed earlier in the same run count.
+func _enc_walls():
+	return colony.walls if players.size() == 1 else WallsView.new(players)
+
+## Anchors for c's enclosure check, tile key -> name: one door per building (sites and the crate included; id order,
+## the first building claims a shared door) = the ring tile under its middle column if walkable, else its lowest-key
+## walkable ring tile; plus pid's hero tile. `skip` (the piece's own tile) is never a door.
+func _enc_anchors(c, pid: int, skip: int) -> Dictionary:
+	var out := {}
+	for b in c.buildings:
+		var bx: int = b.x
+		var by: int = b.y
+		var bw: int = b.w
+		var bh: int = b.h
+		var door := -1
+		var dx: int = bx + bw / 2
+		if by + bh < Defs.WORLD_H and world.passable(dx, by + bh) and Defs.tkey(dx, by + bh) != skip:
+			door = Defs.tkey(dx, by + bh)
+		else:
+			for oy in range(-1, bh + 1):
+				for ox in range(-1, bw + 1):
+					if ox >= 0 and ox < bw and oy >= 0 and oy < bh:
+						continue
+					var ry: int = by + oy
+					if ry < 0 or ry >= Defs.WORLD_H or not world.passable(bx + ox, ry):
+						continue
+					var rk: int = Defs.tkey(bx + ox, ry)
+					if rk != skip and (door < 0 or rk < door):
+						door = rk
+		if door >= 0 and not out.has(door):
+			out[door] = str(Defs.bdef(str(b.kind)).get("name", b.kind)).to_lower()
+	var h := hero_tile_for(pid)
+	if h.y >= 0 and h.y < Defs.WORLD_H and world.passable(h.x, h.y):
+		var hk: int = Defs.tkey(h.x, h.y)
+		if hk != skip and not out.has(hk):
+			out[hk] = "hero"
+	return out
+
+## "" = a blocking piece on (tx, ty) closes off nothing of c's; else the name of what it closes off (H4: the lowest
+## anchor key in a pocket the piece makes). The eight-read ring test runs first; anchors are built only for a piece
+## that splits its ring.
+func _closes_why(c, pid: int, tx: int, ty: int) -> String:
+	var w = _enc_walls()
+	var fac: int = Player.faction_of(pid)
+	var h: PackedByteArray = defences.hos
+	if not Defences.cuts(w, tx, ty, fac, h, _enc_blocked):
+		return ""
+	var an: Dictionary = _enc_anchors(c, pid, Defs.tkey(tx, ty))
+	var keys := PackedInt32Array(an.keys())
+	keys.sort()
+	var hit: int = Defences.closes_off(w, tx, ty, fac, keys, h, Defences.ENCLOSE_RADIUS, _enc_blocked)
+	return "" if hit < 0 else str(an[hit])
+
+## "trap" (PLAYER): spike traps along Industry.road_run, each on open walkable ground in the colony's radius with no
+## piece, trap or building, paid from the acting colony's stock (Defences.trap_cost); stops at the first it cannot pay.
+func _trap_run(cmd: Dictionary) -> void:
+	var c = colony
+	var pid := _acting
+	var x := int(cmd.get("x", 0))
+	var y := int(cmd.get("y", 0))
+	var why := ""
+	var cost: Array = Defences.trap_cost()
+	for t in Industry.road_run(x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y))):
+		var tx: int = posmod(t.x, Defs.WORLD_W)
+		var ty: int = t.y
+		var e := ""
+		if ty < 0 or ty >= Defs.WORLD_H:
+			e = "off the map"
+		elif Defs.tile_dist(Vector2i(tx, ty), c.home) > Defs.COLONY_RADIUS:
+			e = "too far from your colony"
+		elif not world.passable(tx, ty):
+			e = "the ground there is blocked"
+		else:
+			e = defences.can_add_trap(tx, ty)
+		if e != "":
+			if why == "":
+				why = e
+			continue
+		var short := false
+		for r in cost.size():
+			if int(c.stock[r]) < int(cost[r]):
+				short = true
+		if short:
+			if why == "":
+				why = "not enough materials"
+			break
+		for r in cost.size():
+			c.stock[r] = int(c.stock[r]) - int(cost[r])
+		e = defences.add_trap(tx, ty, pid, tick)
+		if e != "":   # can_add_trap passed: unreachable, but never keep the payment for nothing
+			for r in cost.size():
+				c.stock[r] = int(c.stock[r]) + int(cost[r])
+			if why == "":
+				why = e
+	if why != "":
+		event("Can't set trap: %s." % why, pid)
+
+## "trap_remove" (PLAYER): the sender's own traps on the run come up, refunded (Defences.trap_refund: cost x hp / hpmax).
+func _trap_unrun(cmd: Dictionary) -> void:
+	var c = colony
+	var pid := _acting
+	var x := int(cmd.get("x", 0))
+	var y := int(cmd.get("y", 0))
+	var why := ""
+	for t in Industry.road_run(x, y, int(cmd.get("x2", x)), int(cmd.get("y2", y))):
+		var tx: int = posmod(t.x, Defs.WORLD_W)
+		var ty: int = t.y
+		if ty < 0 or ty >= Defs.WORLD_H or not defences.has_trap(tx, ty):
+			continue
+		if defences.trap_pid(tx, ty) != pid:
+			if why == "":
+				why = "not your trap"
+			continue
+		var back: Array = defences.trap_refund(tx, ty)
+		for r in back.size():
+			c.stock[r] = int(c.stock[r]) + int(back[r])
+		defences.remove_trap(tx, ty)
+	if why != "":
+		event("Can't remove trap: %s." % why, pid)
+
+## "garrison" (PLAYER) {x, y, ids}: the sender's soldiers climb into its watchtower at (x, y), ascending id, each
+## on its own (the first refusal is reported). Army rows are written in CommandsArmy (never army.gd).
+func _garrison_cmd(cmd: Dictionary) -> void:
+	var tx: int = posmod(int(cmd.get("x", 0)), Defs.WORLD_W)
+	var ty: int = int(cmd.get("y", 0))
+	var fac: int = Player.faction_of(_acting)
+	var why := ""
+	for u: int in _ids_sorted(cmd.get("ids", [])):
+		var e: String = CommandsArmy.garrison_in(army, defences, u, tx, ty, fac)
+		if e != "" and why == "":
+			why = e
+	if why != "":
+		event("Can't garrison: %s." % why, _acting)
+
+## "ungarrison" (PLAYER) {ids}: the sender's garrisoned soldiers climb down.
+func _ungarrison_cmd(cmd: Dictionary) -> void:
+	var fac: int = Player.faction_of(_acting)
+	for u: int in _ids_sorted(cmd.get("ids", [])):
+		if u < 0 or u >= int(army.n) or int(army.faction[u]) != fac or defences.garrison_tower(u) < 0:
+			continue
+		defences.garrison_remove(u)
+		CommandsArmy.garrison_out(army, u)
+
+## A command's id list as ascending unique ints (peers may send any order or repeats; ints / floats only).
+static func _ids_sorted(v) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if typeof(v) != TYPE_ARRAY and typeof(v) != TYPE_PACKED_INT32_ARRAY:
+		return out
+	for e in v:
+		if typeof(e) == TYPE_INT or typeof(e) == TYPE_FLOAT:
+			out.append(int(e))
+	out.sort()
+	var j := 0
+	for i in out.size():
+		if i == 0 or out[i] != out[j - 1]:
+			out[j] = out[i]
+			j += 1
+	out.resize(j)
+	return out
 
 ## The army's walls view over every player colony's layer (two or more players). A tile holds at most one piece in
 ## the world (the "wall" command refuses a tile any layer holds), so the first layer holding it answers. Holds the

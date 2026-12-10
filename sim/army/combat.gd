@@ -354,7 +354,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0 and not _pvp_lands(faction[u], op):
 		pass    # relations.gd H6 / defences.gd H5 (wire-b): another player's piece, the hit does not land
 	elif walls_by:
-		w.damage_by(tx, ty, q >> AD.FRAC_BITS, faction[u])   # walls.gd hooks: PvP wall protection at damage time
+		if w.damage_by(tx, ty, q >> AD.FRAC_BITS, faction[u]):   # walls.gd hooks: PvP wall protection at damage time
+			var df = get(&"defences")   # defences.gd H5 (wire-b8): a broken turret piece takes its gun with it at once
+			if df != null:
+				df.remove_turret(tx, ty)   # no turret there = a no-op
 	else:
 		w.damage(tx, ty, q >> AD.FRAC_BITS)   # arena walls (tools/army_scenarios.gd)
 	ready[u] = maxi(ready[u], now) + cdmax[u]

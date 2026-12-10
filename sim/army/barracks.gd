@@ -40,6 +40,9 @@ extends RefCounted
 ##     (discharge and garrison hand-offs erase or re-key the record before army.kill, so kill() is a no-op here).
 ##     A lane that swaps a soldier's row (garrison) calls `CA.rekey(colony, u_old, u_new)` after spawning the new
 ##     row and before killing the old one.
+##     wire-b8: the watchtower garrison keeps the soldier's row (St.GARRISON on the same id, CommandsArmy.garrison_in /
+##     garrison_out), so it needs no rekey: the record stays keyed by u through in and out. CA.rekey stays for any
+##     later lane that does swap rows.
 ##  B5 colony.gd (one-liners; `const ColonyArmy = preload("res://sim/colony_army.gd")`):
 ##     - field: `var mil = null   # ColonyArmy (lane army-barracks); null = no soldiers ever / none left`
 ##     - population(): `return agents.size() + (0 if mil == null else mil.count())`   (pop still counts soldiers)
