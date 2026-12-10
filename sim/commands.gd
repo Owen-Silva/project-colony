@@ -150,6 +150,7 @@ const SCOPE := {
 	"trade": PLAYER, "set_immigration_policy": PLAYER, "army_order": PLAYER, "army_focus": PLAYER,
 	"squad_set": PLAYER, "wall": PLAYER, "wall_remove": PLAYER, "gate_lock": PLAYER,
 	"recruit": PLAYER, "discharge": PLAYER,   # army wave 1b (barracks.gd B1/B2)
+	"trap": PLAYER, "trap_remove": PLAYER, "garrison": PLAYER, "ungarrison": PLAYER,   # army wire-b8 (defences.gd H4)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -202,6 +203,24 @@ static func wall_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = 
 ## wall to everyone, its own colonists included, and enters world.blocked).
 static func gate_lock(tick: int, x: int, y: int, on: bool) -> Dictionary:
 	return {"type": "gate_lock", "tick": tick, "x": x, "y": y, "on": on}
+
+## PLAYER: spike traps (Defs.BUILDINGS_ARMY.spike_trap cost each) on the L-shaped run like wall; one tile = x2 = x,
+## y2 = y. Each tile is checked and paid on its own; stops at the first it cannot pay for (defences.gd H4).
+static func trap(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "trap", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## PLAYER: take up the sender's own spike traps on the run (refund into its stock: cost x hp / hpmax, as walls).
+static func trap_remove(tick: int, x: int, y: int, x2: int = -999999, y2: int = -999999) -> Dictionary:
+	return {"type": "trap_remove", "tick": tick, "x": x, "y": y, "x2": x if x2 == -999999 else x2, "y2": y if y2 == -999999 else y2}
+
+## PLAYER: the sender's soldiers `ids` (army row ids) climb into its watchtower at (x, y) (defences.gd GARRISON_SLOTS;
+## each must stand within CommandsArmy.GARRISON_REACH tiles of it). In the tower: +Defences.GARRISON_RANGE reach.
+static func garrison(tick: int, x: int, y: int, ids: Array) -> Dictionary:
+	return {"type": "garrison", "tick": tick, "x": x, "y": y, "ids": ids.duplicate()}
+
+## PLAYER: the sender's garrisoned soldiers `ids` climb down (onto a free tile next to their tower).
+static func ungarrison(tick: int, ids: Array) -> Dictionary:
+	return {"type": "ungarrison", "tick": tick, "ids": ids.duplicate()}
 
 ## PLAYER: draft n colonists at barracks building id `barracks` as class `cls` (barracks.gd B1; colony_army.gd recruit:
 ## all or nothing; Barracks.validate checks the fields, n = 1..RECRUIT_MAX_PER_CMD).
