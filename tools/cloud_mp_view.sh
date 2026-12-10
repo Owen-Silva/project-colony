@@ -7,7 +7,9 @@
 #      when main.gd has no hook, so this half needs no other lane), MP_REPS each.
 #   2. Shots, N=1: tools/game_shots.gd (--game-shots) on base and on the tree, plus the tree once more as the
 #      noise floor; per scene "identical" / "DIFF" (base != tree while tree == tree again) / "noisy" (the tree
-#      differs from itself: timing-dependent, not judged), by Image.compute_image_metrics.
+#      differs from itself: timing-dependent, not judged; "noisy SUSPECT" when base~tree > 3x that noise + 0.05,
+#      listed for a look, not judged), by Image.compute_image_metrics (mean channel error, 0..255). game_shots is
+#      timing-dependent under llvmpipe (first run: all 21 scenes noisy), so the N=1 pixel check is a look-list.
 #   3. Shots, N=2: tools/mp_view_shots.gd (--mp-players=2 --me=K --mp-shots=DIR) for me=0 and me=1. Needs lane M's
 #      main.gd flags (--mp-shots / --mp-players / --me); without them this part prints SKIP and is not judged.
 # Last line: "MPVIEW SUMMARY ... VERDICT ok|BAD" (BAD: a script error, a missing bench line, N=1 tree FPS below
@@ -105,6 +107,7 @@ func _init() -> void:
 	var same := 0
 	var diff := 0
 	var noisy := 0
+	var suspect := 0
 	var names := DirAccess.get_files_at(a[1])
 	for f in names:
 		if not f.ends_with(".png"):
@@ -122,7 +125,11 @@ func _init() -> void:
 				continue
 			r.append(float(ib.compute_image_metrics(io, false)["mean"]))
 		var tag := "identical"
-		if r[1] != 0.0:
+		if r[1] != 0.0 and r[0] > 3.0 * r[1] + 0.05:
+			tag = "noisy SUSPECT"   # base~tree well above the tree's own noise: look at this pair
+			noisy += 1
+			suspect += 1
+		elif r[1] != 0.0:
 			tag = "noisy"
 			noisy += 1
 		elif r[0] != 0.0:
@@ -131,7 +138,7 @@ func _init() -> void:
 		else:
 			same += 1
 		print("MPVIEW pix %-28s base~tree mean=%.4f tree~tree2 mean=%.4f %s" % [f, r[0], r[1], tag])
-	print("MPVIEW pix total: identical=%d diff=%d noisy=%d" % [same, diff, noisy])
+	print("MPVIEW pix total: identical=%d diff=%d noisy=%d suspect=%d" % [same, diff, noisy, suspect])
 	quit()
 EOF
 	if [ -n "$BT" ]; then
