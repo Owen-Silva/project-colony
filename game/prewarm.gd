@@ -9,19 +9,22 @@ extends Node
 ## Lane prewarm2: so this node pays all of it at world load, behind a COVER: a full-screen still of the last frame the
 ## player saw (the title / the create screen), frozen on top of everything while the real screens draw under it at
 ## full alpha (the 2D renderer draws every item; nothing is culled under an opaque one). One stage per drawn frame:
-##   0  (the world's first frame)  the hero view + the Build screen (build_mode.ui: brass frame + dock)
-##   1  the world at MID_ZOOM + the Build screen   (the 1..1.5x band)
-##   2  the world at FAR_ZOOM + the Build screen   (the < 1x band: what Build's enter shows)
-##   3+ the map (world hidden, as a real open) until its region queue is empty (MAP_MIN..MAP_MAX frames)
-##   then the zoom, the Build screen and the map are put back and the cover goes: the first frame the player sees is
-##   the normal hero view, already compiled.
-## View only: no sim state, no commands, no menu registry, so replay and hashes cannot move. The camera zoom is not
+##   0  (the world's first frame)  REAL Build mode at the hero zoom (build_mode.enter: the brass frame + dock AND the
+##      world-space build-zone preview, whose outline draw state is its own compile; its enter glide is held)
+##   1  the world at FAR_ZOOM, Build still on   (the < 1x band, mipmapped: what Build's enter lands on)
+##   2+ Build left (instant, its own zoom restore), the map (world hidden, as a real open) until its region queue is
+##      empty (MAP_MIN..MAP_MAX frames)
+##   then the zoom and the map are put back and the cover goes: the first frame the player sees is the normal hero
+##   view, already compiled. (The 1..1.5x band the glide crosses measured warm already: 104 ms on s7, no stage.)
+##   No Build mode to enter (title up, no sim): stage 0 shows only build_mode.ui, as before.
+## While Build is on under the cover its _input is off (keys and clicks reach nothing hidden); the cover eats clicks.
+## View only: no sim state, no commands (Build's enter/leave send none; the menu registry reads build_mode.is_active),
+## so replay and hashes cannot move. The camera zoom is not
 ## saved (world meta has none) and is put back before anything is shown. Once per process (compiled GL programs live
 ## as long as the process; Godot's shader cache keeps them on disk for the next launch where the driver allows).
 ## Skipped on the headless display (tests, servers: nothing is drawn there). main._enter_world adds it (main.prewarm()).
 ## If the player opens Build or the map during these frames, theirs wins: the restore only undoes what this node did.
 
-const MID_ZOOM := 1.25
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
 const MAP_MAX := 10            # ... and at most (while map_view.regions still has chunks to blit)
@@ -37,7 +40,8 @@ const DONE_STAGE := 99
 var map_frames := 0
 var cover: CanvasLayer = null
 var _f0 := 0                      # Engine.get_frames_drawn() when the current stage was set up
-var _build_root: Control = null   # build_mode.ui's root while this node shows it
+var _build_root: Control = null   # build_mode.ui's root while this node shows it (no real Build mode: fallback)
+var _own_build := false           # this node entered Build mode (and has not left it yet)
 var _map := false                 # this node opened map_view
 var _zoom0 := -1.0                # main.zoom before this node moved it (-1 = not moved)
 var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll beat; _set_zoom touches it)
@@ -57,7 +61,14 @@ func start() -> void:
 	done = true
 	_put_cover()
 	var bm = main.get("build_mode")
-	if bm != null and bm.get("ui") is CanvasLayer and not bm.ui.visible and not bm.is_active() and bm.ui.get_child_count() > 0:
+	if bm != null and bm.has_method("enter") and not bm.is_active():
+		bm.enter()
+		if bm.is_active():
+			_own_build = true
+			bm.set_process_input(false)   # under the cover: no key / click reaches a Build screen nobody sees
+			if "_z_t" in bm:
+				bm._z_t = 1.0              # hold its enter glide: this frame is Build at the hero zoom
+	if not _own_build and bm != null and bm.get("ui") is CanvasLayer and not bm.ui.visible and not bm.is_active() and bm.ui.get_child_count() > 0:
 		var root = bm.ui.get_child(0)
 		if root is Control:
 			_build_root = root
@@ -109,18 +120,16 @@ func step() -> void:
 	_f0 = Engine.get_frames_drawn()
 	match stage:
 		0:
-			_zoom_to(MID_ZOOM)
+			_zoom_to(FAR_ZOOM)
 			stage = 1
 		1:
-			_zoom_to(FAR_ZOOM)
-			stage = 2
-		2:
+			_leave_build()
 			_put_zoom_back()
 			_put_build_back()
 			_open_map()
-			stage = 3
+			stage = 2
 			map_frames = 0
-		3:
+		2:
 			map_frames += 1
 			var mv = main.get("map_view")
 			var busy: bool = mv != null and mv.visible and not mv.regions.pending.is_empty()
@@ -131,10 +140,20 @@ func step() -> void:
 
 func _steering() -> bool:
 	var bm = main.get("build_mode")
-	if bm != null and bm.is_active():
-		return true
+	if bm != null and (bm.is_active() or bm.has_method("steering") and bm.steering()) and not (_own_build and bm.is_active()):
+		return true                  # the player's Build (or its glide home after they left this node's)
 	var cm = main.get("command")
-	return cm != null and cm.has_method("steering") and cm.steering()
+	return cm != null and cm != bm and cm.has_method("steering") and cm.steering()
+
+## Leave the Build mode this node entered (instant: its zoom goes back to the one it found). If the player left it
+## on one of these frames (B / Esc), there is nothing to undo.
+func _leave_build() -> void:
+	if not _own_build:
+		return
+	_own_build = false
+	var bm = main.get("build_mode")
+	if bm != null and is_instance_valid(bm) and bm.is_active():
+		bm.leave(true)
 
 func _zoom_to(z: float) -> void:
 	if _steering() or main.get("map_view") != null and main.map_view.visible:
@@ -154,7 +173,7 @@ func _put_zoom_back() -> void:
 		# The player entered Build / command mode on one of these frames: it keeps its camera, but its way back
 		# (leave() restores the zoom it found at enter) goes to the player's zoom, not this node's.
 		for cm in [main.get("build_mode"), main.get("command")]:
-			if cm != null and cm.has_method("is_active") and cm.is_active() and "_restore_zoom" in cm and (is_equal_approx(float(cm._restore_zoom), MID_ZOOM) or is_equal_approx(float(cm._restore_zoom), FAR_ZOOM)):
+			if cm != null and cm.has_method("is_active") and cm.is_active() and "_restore_zoom" in cm and is_equal_approx(float(cm._restore_zoom), FAR_ZOOM):
 				cm._restore_zoom = _zoom0
 	_zoom0 = -1.0
 
@@ -181,6 +200,7 @@ func finish() -> void:
 		return
 	_over = true
 	stage = DONE_STAGE
+	_leave_build()
 	_put_zoom_back()
 	_put_build_back()
 	if _map:
