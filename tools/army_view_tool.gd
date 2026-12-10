@@ -516,10 +516,34 @@ func _shots_step(d: float) -> bool:
 	_pin_light()
 	_track()   # the free camera stays on the scene's squads (the hero stays home)
 	var job: Dictionary = _jobs[_j]
-	if _t > float(job.settle):
+	if _t > float(job.settle) and _shutter(String(job.name)):
 		_shot(String(job.name))
 		_next()
 	return false
+
+## Turret shots hold the shutter (up to HOLD_S more) for the frame a turret fired on: the flash lives 90 ms, so a
+## blind capture on software GL (100-300 ms frames) mostly misses it. The tool runs before the nodes each frame, so a
+## count that moved since the last tool frame was spawned and drawn in the frame the capture reads.
+const HOLD_S := 4.0
+var _tfx := -1
+
+func _shutter(name: String) -> bool:
+	var av = _av()
+	if av == null or not name.begins_with("turrets"):
+		return true
+	var f: int = av.turret_fired
+	var fired := _tfx >= 0 and f != _tfx
+	_tfx = f
+	var job: Dictionary = _jobs[_j]
+	if not fired and _t <= float(job.settle) + HOLD_S:
+		return false
+	var d = s.defences
+	var ammo := PackedInt32Array()
+	for k in d.t_key:
+		ammo.append(int(d.supply.turret_amount(k, "ammo")) if d.supply != null else -1)
+	print("AVT turret shutter %s: fired %s count %d tick %d ready %s tgt %s ammo %s" % [name, fired, f, s.tick,
+		d.t_ready, d.t_tgt, ammo])
+	return true
 
 ## Shot-only: a vision source on a scene the hero and colonists do not see (only they and buildings light the
 ## mapfog; soldiers, walls and turrets do not), so the view shows its enemies. Dropped when the next scene starts.
@@ -538,6 +562,7 @@ func _sight(tx: int, ty: int) -> void:
 func _next() -> void:
 	_j += 1
 	_t = 0.0
+	_tfx = -1
 	if _j < _jobs.size():
 		var job: Dictionary = _jobs[_j]
 		if job.setup != null:

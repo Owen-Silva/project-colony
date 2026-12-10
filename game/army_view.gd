@@ -67,6 +67,7 @@ var selected := PackedInt32Array()
 var last_usec := 0
 var worst_usec := 0
 var units_drawn := 0
+var turret_fired := 0               # turret rounds seen leave a barrel (the shot tool waits on it)
 
 var _origin := Vector2.ZERO
 var _cam_ux := 0.0
@@ -854,6 +855,7 @@ func _turret_pass(defs, army) -> void:
 		var ty := float((keys[i] / Defs.WORLD_W) * TPX + TPX / 2) - 22.0
 		var vx := float(army.x[v]) * INV_SUB
 		var vy := float(army.y[v]) * INV_SUB - 12.0
+		turret_fired += 1
 		_spawn(Shot.FLASH, tx, ty, tx, ty, true)
 		_spawn(Shot.BULLET, tx, ty, vx, vy, _cosmetic_turret(i, v, rdy[i]))
 
