@@ -118,6 +118,13 @@ func _build() -> void:
 		s.step()
 	_home = s.colony.home
 	main._attach(s)
+	# Shots: hide the "Choose a goal" strip (a shot-only edit, as tools/qa/goal_shots.gd does) so it covers no army.
+	var g = s.players[int(main.me)].goals
+	if g != null:
+		g.dismissed = true
+	var al = main.get_node_or_null("Alerts")
+	if al != null and "goal_ui" in al and al.goal_ui != null:
+		al.goal_ui.refresh()
 	main.set_hand("")
 	main.mouse_override = Vector2(-4000, -4000)
 	var av = _av()
@@ -420,10 +427,52 @@ func _sc_raid_arrive() -> void:
 		guard += 1
 	var info: Dictionary = s.raids.raid_info(_rid)
 	var e: Array = info.edge
-	_frame(int(e[0]), int(e[1]), 1.0)
 	_sqs = s.raids.party_squads(_rid)
-	print("AVT raid %d arrived after %d more ticks: state %d squads %d edge %s" % [_rid, guard, int(info.state),
-		s.raids.party_squads(_rid).size(), e])
+	# The party lands 60 tiles out, in fog (foreign units are hidden off live tiles): walk it in until the colony sees it.
+	var walk := 0
+	while not _party_seen() and walk < 2400 and int(s.raids.raid_info(_rid).get("state", -1)) != Raids.RS_LEAVING:
+		s.step()
+		walk += 1
+	var fx := _party_mean()
+	_frame(fx.x, fx.y, 1.0)
+	_sqs = s.raids.party_squads(_rid)
+	print("AVT raid %d arrived after %d more ticks: state %d squads %d edge %s; in sight after %d more (seen %s) at %s" % [
+		_rid, guard, int(info.state), _sqs.size(), e, walk, _party_seen(), fx])
+
+## Any live party unit on a tile my colony sees right now.
+func _party_seen() -> bool:
+	var ex = s.players[int(main.me)].explore
+	var a = s.army
+	for u in int(a.n):
+		var st := int(a.state[u])
+		if st == AD.St.FREE or st == AD.St.DOWNED or not _sqs.has(int(a.squad[u])):
+			continue
+		if ex == null or ex.is_live(int(a.x[u]) / AD.SUB, int(a.y[u]) / AD.SUB):
+			return true
+	return false
+
+## The party's mean tile (wrap-aware), else the raid's edge point.
+func _party_mean() -> Vector2i:
+	var a = s.army
+	var w := float(Defs.WORLD_W)
+	var ox := -1.0
+	var sx := 0.0
+	var sy := 0.0
+	var n := 0
+	for u in int(a.n):
+		var st := int(a.state[u])
+		if st == AD.St.FREE or st == AD.St.DOWNED or not _sqs.has(int(a.squad[u])):
+			continue
+		var ux := float(a.x[u]) / AD.SUB
+		if ox < 0.0:
+			ox = ux
+		sx += ox + fposmod(ux - ox + w * 0.5, w) - w * 0.5
+		sy += float(a.y[u]) / AD.SUB
+		n += 1
+	if n == 0:
+		var e: Array = s.raids.raid_info(_rid).get("edge", [_home.x, _home.y])
+		return Vector2i(int(e[0]), int(e[1]))
+	return Vector2i(posmod(int(sx / n), Defs.WORLD_W), int(sy / n))
 
 # --- shots ---------------------------------------------------------------------------------------------------
 
