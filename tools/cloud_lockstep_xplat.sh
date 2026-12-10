@@ -26,6 +26,9 @@
 #   51055 cmds, pop 36 -> 93; = fixture_town_3.json.gz unzipped, plus the count copy's exact "drops" / end idle counts).
 #   Re-recorded 12-09 after merging main 73666a3 (v0.1.5 + charter + tradeperf changed the game): seed 11 480 min
 #   (fixture_11), town seed 3 200 min = count_town_3.json.gz (51054 cmds, pop 36 -> 99); recorder_match diff=0 both)
+#   Re-recorded 12-10 on army-int after wire-b2 raids + stone_gate fix (wire-d6, run 20261210-140750-6869d9): seed 11
+#   480 min = fixture_11 (12773 cmds, end hash 1348778201, pop 20), town seed 3 200 min = count_town_3.json.gz (51054
+#   cmds, end hash 841247872, pop 36 -> 98); recorder_match diff=0 both, count copy same hashes both)
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
