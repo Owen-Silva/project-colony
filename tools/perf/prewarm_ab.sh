@@ -19,6 +19,7 @@ wipe() {
 		done
 	done
 }
+mkdir -p qa_out
 i=0
 for cfg in $ORDER; do
 	for w in $WORLDS; do
