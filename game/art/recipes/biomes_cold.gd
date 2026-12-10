@@ -2961,7 +2961,9 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 		var sy := gy - int(st[0])
 		for i in int(st[1]):
 			Px.put(c, sx - i, sy - (i + 1) / 2, P.BARK[3] if i < 2 else P.BARK[2])
-	# crown tiers on their own layer, low -> high, each upper tier shading the one below it
+	# crown tiers on their own layer, low -> high, each upper tier shading the one below it. The body
+	# sits +0.6 tone up and the cast shade is tone 2, so a stand reads dark green at 1x, not near-black
+	# (tone 1 stays the tier seam only).
 	var f := Px.img(64, 60)
 	var tiers: Array = sp[3]
 	for i in tiers.size():
@@ -2969,9 +2971,9 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 		var x: float = tx.call(ti[1]) + ti[0]
 		var y: float = gy - ti[1]
 		if i > 0:
-			Plants._clump(f, x + 1.0, y + 2.0, ti[2], ti[3], HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[1], true, 2.6)
+			Plants._clump(f, x + 1.0, y + 2.0, ti[2], ti[3], HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[2], true, 2.6)
 		Plants._clump(f, x, y, ti[2] + 1.0, ti[3] + 1.0, HIGH_KRUMM, 0.0, sd + i, HIGH_KRUMM[1], false, 2.6)
-		Plants._clump(f, x, y, ti[2], ti[3], HIGH_KRUMM, ti[4], sd + i, CLEAR, true, 2.6, 0.06)
+		Plants._clump(f, x, y, ti[2], ti[3], HIGH_KRUMM, ti[4] + 0.6, sd + i, CLEAR, true, 2.6, 0.06)
 	# needle tips combed out downwind on the lee edge
 	var fu := f.get_used_rect()
 	for y in range(fu.position.y + 1, fu.end.y - 1):
@@ -3000,7 +3002,7 @@ static func _hl_krummholz(v: int, sd: int) -> Dictionary:
 			HIGH_KRUMM[1], false, 2.6)
 	for i in skirt.size():
 		var p: Array = skirt[i]
-		Plants._clump(sk, cx + p[0], gy - p[1], p[2], p[3], HIGH_KRUMM, -0.3, sd + 30 + i, CLEAR, true, 2.6, 0.06)
+		Plants._clump(sk, cx + p[0], gy - p[1], p[2], p[3], HIGH_KRUMM, 0.0, sd + 30 + i, CLEAR, true, 2.6, 0.06)
 	# a small drift against the windward foot
 	Px.ellipse(c, cx + float(skirt[0][0]) - 2.0, gy + 0.4, 3.5, 1.4, SNOW[2])
 	for y in 60:
