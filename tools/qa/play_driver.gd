@@ -661,9 +661,11 @@ func _play() -> void:
 		await _milestones()
 		_status()
 		if String(cfg.stop) == "complete":
-			# first parts and the whole tech tree (lane qanight-play)
-			if got.has("first_parts") and s.colony.tech.done.size() >= TechDefs.NODES.size():
-				await _end("reached complete (first_parts + %d/%d techs)" % [s.colony.tech.done.size(), TechDefs.NODES.size()])
+			# first parts and the whole tech tree (lane qanight-play); v0.2.1: the v0.2.0 tree (BASE_NODE_COUNT), as
+			# the modern military nodes are optional and a normal game may never research them
+			var base_n: int = s.colony.tech.base_done()
+			if got.has("first_parts") and base_n >= TechDefs.BASE_NODE_COUNT:
+				await _end("reached complete (first_parts + %d/%d techs)" % [base_n, TechDefs.BASE_NODE_COUNT])
 				return
 		elif String(cfg.stop) != "none" and got.has(String(cfg.stop)):
 			await _end("reached " + String(cfg.stop))

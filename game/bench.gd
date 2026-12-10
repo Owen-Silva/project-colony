@@ -230,7 +230,7 @@ const S3_STAFF := {"smelter": 2, "coal_generator": 1, "machine_shop": 2, "mine":
 func _s3_setup(sim) -> void:
 	sim.step()                                     # apply build_colony's staffing + stock first
 	var c = sim.colony
-	c.tech.unlock_all()
+	c.tech.unlock_all(true)
 	var home: Vector2i = c.home
 	var deps: Array = sim.world.deposits_in_rect(home.x - 40, home.y - 40, 80, 80)
 	deps.sort_custom(func(a, b): return Vector2(a.cx - home.x, a.cy - home.y).length() < Vector2(b.cx - home.x, b.cy - home.y).length())

@@ -1861,7 +1861,7 @@ func _cheat(name: String, args: Array) -> void:
 		"unlock_tech":
 			var id := _arg_str(a0)
 			if id == "all":
-				colony.tech.unlock_all()
+				colony.tech.unlock_all(true)
 			elif colony.tech.node(id).is_empty():
 				event("Usage: /unlock_tech <id>|all")
 				return

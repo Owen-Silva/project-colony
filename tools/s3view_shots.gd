@@ -2,6 +2,7 @@ extends SceneTree
 ## Stage 3 view screenshots (WINDOWED: needs a real renderer; ~15 s). Builds a small stage 3 colony
 ## in a fresh sim (no stepping: a still life), then captures:
 ##   tech_720 / tech_1080          the research tree mid-game (2 done, 1 researching, 2 queued)
+##   tech_1080_right               the same tree scrolled sideways to its right end (v0.2.1 modern columns)
 ##   automation_720 / _1080        a mock building panel with the automation panel: unlocked + locked
 ##   map_power_720                 the map view zoomed in with the power overlay on
 ##   map_deposits_720              the map view zoomed out: ore deposits, one used up (dimmed)
@@ -55,6 +56,10 @@ func _run() -> void:
 		await _size(sz)
 		ts.refresh(sim)
 		await _shot("tech_%d" % sz.y)
+	# v0.2.1: the 12-column tree scrolled to its right end (the modern military columns), still at 1920x1080
+	ts.tree_scroll.scroll_horizontal = 100000
+	await _frames(3)
+	await _shot("tech_1080_right")
 	ts.queue_free()
 	# --- automation panel in a mock building panel (two buildings: rules open, rules locked) ---
 	var layer := CanvasLayer.new()
@@ -117,7 +122,7 @@ func _run() -> void:
 ## nearest other deposit used up. Buildings are dropped in finished (still life, no stepping).
 func _colony() -> Dictionary:
 	var c = sim.colony
-	c.tech.unlock_all()
+	c.tech.unlock_all(true)
 	var ht: Vector2i = sim.hero_tile()
 	# explore a wide area so the map has terrain and deposits round the colony
 	var wc := Defs.WORLD_WIDTH_CHUNKS

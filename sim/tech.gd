@@ -43,7 +43,51 @@ const NODES := [
 		"desc": "Machines wear out half as fast.", "col": 4, "row": 0},
 	{"id": "big_storage", "name": "Big storage", "cost": 60, "req": ["logistics"], "kinds": [], "rule": "", "effect": "big_storage",
 		"desc": "Warehouses hold 50% more.", "col": 2, "row": 3},
+	# --- v0.2.1 modern military (army-modern plan 7.5), appended; never renumber or edit the rows above. Cols are
+	# the plan's, pushed right where a prereq sits in the same column (the tree screen and test_stage3_tech want every
+	# prereq strictly to the left). Kinds are the plan's building names; a kind no defs table has yet is still gated
+	# here, so families and the government read the same kind_unlocked() answer once L3 adds the row.
+	{"id": "armoury", "name": "Armoury", "cost": 40, "req": ["smelting"], "kinds": ["smithy"], "rule": "", "effect": "",
+		"desc": "A smithy makes spears, swords, axes, shields and bows for the armoury. Axemen can be trained.", "col": 5, "row": 0},
+	{"id": "crossbows", "name": "Crossbows", "cost": 50, "req": ["armoury"], "kinds": [], "rule": "", "effect": "",
+		"desc": "The smithy makes crossbows, and crossbowmen can be trained.", "col": 6, "row": 0},
+	{"id": "saltpeter", "name": "Saltpeter", "cost": 50, "req": ["mining"], "kinds": ["saltpeter_works", "nitre_bed"], "rule": "", "effect": "",
+		"desc": "Dig saltpeter from deposits with saltpeter works, or grow it slowly in a nitre bed.", "col": 5, "row": 1},
+	{"id": "gunpowder", "name": "Gunpowder", "cost": 80, "req": ["saltpeter", "smelting"], "kinds": ["powder_mill"], "rule": "", "effect": "",
+		"desc": "A powder mill grinds saltpeter and coal into gunpowder.", "col": 6, "row": 1},
+	{"id": "firearms", "name": "Firearms", "cost": 100, "req": ["gunpowder", "machining"], "kinds": ["arsenal"], "rule": "", "effect": "",
+		"desc": "An arsenal makes muskets, pistols and grenades. Musketeers, dragoons and grenadiers can be trained. The gunpowder era begins.", "col": 7, "row": 1},
+	{"id": "rifling", "name": "Rifling", "cost": 120, "req": ["firearms"], "kinds": [], "rule": "", "effect": "",
+		"desc": "The arsenal makes rifles, and riflers can be trained.", "col": 8, "row": 1},
+	{"id": "cannon", "name": "Cannon", "cost": 120, "req": ["firearms", "blast_furnace"], "kinds": [], "rule": "", "effect": "",
+		"desc": "The arsenal casts cannon and mortars.", "col": 8, "row": 2},
+	{"id": "steelmaking", "name": "Steelmaking", "cost": 150, "req": ["blast_furnace", "power"], "kinds": ["steel_mill"], "rule": "", "effect": "",
+		"desc": "A steel mill turns iron and coal into steel.", "col": 7, "row": 3},
+	{"id": "oil", "name": "Oil", "cost": 120, "req": ["deep_mining"], "kinds": ["oil_pump", "refinery"], "rule": "", "effect": "",
+		"desc": "Pump oil from deposits and refine it into fuel.", "col": 7, "row": 4},
+	{"id": "combustion", "name": "Combustion", "cost": 180, "req": ["oil", "machining"], "kinds": ["engine_works"], "rule": "", "effect": "",
+		"desc": "Engine works build engines from steel and parts.", "col": 8, "row": 4},
+	{"id": "fortification", "name": "Fortification", "cost": 140, "req": ["steelmaking"], "kinds": ["concrete_wall", "bunker", "mg_nest", "at_gun"], "rule": "", "effect": "",
+		"desc": "Concrete walls, bunkers, machine-gun nests and anti-tank guns. Stone walls can be upgraded to concrete.", "col": 8, "row": 3},
+	{"id": "automatic_weapons", "name": "Automatic weapons", "cost": 200, "req": ["rifling", "steelmaking"], "kinds": ["arms_factory"], "rule": "", "effect": "",
+		"desc": "An arms factory makes assault rifles, machine guns and sniper rifles. Troopers, machine gunners and snipers can be trained. The modern era begins.", "col": 9, "row": 1},
+	{"id": "explosives", "name": "Explosives", "cost": 160, "req": ["cannon", "steelmaking"], "kinds": ["landmine"], "rule": "", "effect": "",
+		"desc": "Explosives, rocket launchers, artillery guns and landmines. Engineers can be trained.", "col": 9, "row": 2},
+	{"id": "motor_vehicles", "name": "Motor vehicles", "cost": 220, "req": ["combustion", "steelmaking"], "kinds": ["vehicle_factory", "vehicle_depot"], "rule": "", "effect": "",
+		"desc": "A vehicle factory builds armored cars and APCs, and a vehicle depot crews, fuels and repairs them. The modern era begins.", "col": 9, "row": 4},
+	{"id": "armour", "name": "Armour", "cost": 260, "req": ["motor_vehicles", "explosives"], "kinds": [], "rule": "", "effect": "",
+		"desc": "The vehicle factory builds light tanks and self-propelled artillery.", "col": 10, "row": 2},
+	{"id": "heavy_armour", "name": "Heavy armour", "cost": 300, "req": ["armour"], "kinds": [], "rule": "", "effect": "",
+		"desc": "The vehicle factory builds heavy tanks.", "col": 11, "row": 2},
 ]
+
+## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
+## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
+const BASE_NODE_COUNT := 18
+## Era (army-modern plan 3.1): derived from researched nodes on every call, never saved or cached. Both lockstep
+## peers read the same `done`, so they agree.
+const ERA_1_NODES := ["firearms"]
+const ERA_2_NODES := ["automatic_weapons", "motor_vehicles"]
 
 const EFFECT_PCT := {
 	"tools": Defs.TOOLS_PCT, "deep_mining": Defs.DEEP_MINING_PCT, "blast_furnace": Defs.BLAST_FURNACE_PCT,
@@ -75,6 +119,27 @@ func name_of(id: String) -> String:
 func unlocked(id: String) -> bool:
 	return done.has(id)
 
+## v0.2.1: the name recipe gates read (a `crafts` row's "tech", e.g. RIFLE needs "rifling"); same as unlocked(id).
+func has(id: String) -> bool:
+	return done.has(id)
+
+## 0 = muscle (base tree), 1 = gunpowder (firearms), 2 = modern (automatic_weapons or motor_vehicles).
+func era() -> int:
+	for id in ERA_2_NODES:
+		if done.has(id):
+			return 2
+	for id in ERA_1_NODES:
+		if done.has(id):
+			return 1
+	return 0
+
+## era() of a colony (reads colony.tech); 0 for a null colony or one without a tree.
+static func era_of(colony) -> int:
+	if colony == null:
+		return 0
+	var t = colony.get("tech")
+	return 0 if t == null else int(t.era())
+
 func available(id: String) -> bool:
 	return _idx.has(id) and not done.has(id) and _missing_req(id) == ""
 
@@ -83,7 +148,7 @@ func progress(id: String) -> int:
 
 func kind_unlocked(kind: String) -> bool:
 	if not Defs.BUILDINGS_S3.has(kind):
-		return true
+		return _kind_unlocked_v021(kind)
 	var tech_id: String = Defs.BUILDINGS_S3[kind].get("tech", "")
 	if tech_id == "":
 		return true
@@ -91,6 +156,18 @@ func kind_unlocked(kind: String) -> bool:
 		if n.kinds.has(kind):
 			return done.has(n.id)
 	return done.has(tech_id)
+
+## v0.2.1, one gate for public and family builders (non-stage-3 kinds; stage 3 rows keep the v0.2.0 path above):
+## a node's "kinds" wins, then a BUILDINGS_ARMY row's "tech"; anything else (stage 1-2 kinds) stays open. The plan's
+## new kinds (smithy, arsenal, ...) are listed by string name on their node, so they are gated even before defs has them.
+func _kind_unlocked_v021(kind: String) -> bool:
+	for n in NODES:
+		if n.kinds.has(kind):
+			return done.has(n.id)
+	if Defs.BUILDINGS_ARMY.has(kind):
+		var at: String = String(Defs.BUILDINGS_ARMY[kind].get("tech", ""))
+		return at == "" or done.has(at)
+	return true
 
 func rule_unlocked(rule: String) -> bool:
 	for n in NODES:
@@ -163,12 +240,22 @@ func unlock(id: String) -> void:
 	if current == id:
 		current = _pop_queue()
 
-func unlock_all() -> void:
-	for n in NODES:
+## modern false (the default) = the v0.2.0 tree only. true = the modern nodes as well: the sandbox, /unlock_tech all
+## and bench pass true since v0.2.1 (sandbox hashes changed then; the xplat TOWN fixture was re-recorded).
+func unlock_all(modern: bool = false) -> void:
+	for i in (NODES.size() if modern else BASE_NODE_COUNT):
+		var n: Dictionary = NODES[i]
 		done[n.id] = true
 	current = ""
 	points.clear()
 	queue.clear()
+
+## How many of the v0.2.0 tree's BASE_NODE_COUNT nodes are researched (QA "complete": the modern nodes are optional).
+func base_done() -> int:
+	var n := 0
+	for i in BASE_NODE_COUNT:
+		n += int(done.has(String(NODES[i].id)))
+	return n
 
 func to_dict() -> Dictionary:
 	var d_done: Array = []

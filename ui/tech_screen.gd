@@ -34,6 +34,9 @@ const PAD := Vector2(8, 3)           # card content inset (GameButton margins 8/
 const FIT_MARGIN := 1                # art px kept clear above and below the panel (1: the whole tree still fits 1366x768)
 const MIN_TREE := 60                 # art px of card tree the scroll keeps on a very short screen
 const BAR_ROOM := 2                  # art px between the last card column and the tree's scrollbar (QA sb2560 05)
+## v0.2.1: card columns shown at once (the v0.2.0 tree's 5, so the panel keeps its size and fits the 640x360 HUD);
+## a wider tree (12 columns with the modern military nodes) scrolls sideways.
+const VIEW_COLS := 5
 ## qa-fun #8: what each multi-card branch is for, from what its cards unlock (Tech.NODES kinds / effects / rules):
 ## mining -> mines, smelters, coal generators, poles, machine shops, wind turbines, faster tools / mines / smelters;
 ## work_orders -> work orders, logistics (haulers restock), big storage, the Town Hall (civics).
@@ -69,6 +72,7 @@ var _cit_on := false                 # lane th-text: the shown sim is a citizens
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
+var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 
 func _init() -> void:
 	layer = 8
@@ -115,7 +119,7 @@ func _init() -> void:
 
 	tree_scroll = ScrollContainer.new()     # QA V-1: the tree scrolls instead of pushing the panel over the menu bar
 	tree_scroll.name = "TreeScroll"
-	tree_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tree_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO   # v0.2.1: wider than VIEW_COLS columns
 	tree_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	tree_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
 	col.add_child(tree_scroll)
@@ -392,7 +396,7 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
-	var want := tree.get_combined_minimum_size().y
+	var want := tree.get_combined_minimum_size().y + _hbar_h
 	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
@@ -400,7 +404,7 @@ func _fit() -> void:
 	_fit_key = key
 	root.offset_bottom = -reserve
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	tree_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, minf(want, MIN_TREE * k), want)))
+	tree_scroll.custom_minimum_size.y = floorf(clampf(avail, minf(want, MIN_TREE * k), want))
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
@@ -509,9 +513,14 @@ func _rescale() -> void:
 	tree.custom_minimum_size = Vector2(sz.x + Inventory.SCROLLBAR_W + BAR_ROOM, sz.y) * k
 	wires.size = sz * k
 	grid.size = sz * k
-	detail.custom_minimum_size.x = sz.x * k
+	# v0.2.1: the view is VIEW_COLS columns wide at most; the rest of the tree scrolls sideways under a themed bar
+	var shown := minf(sz.x, VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x)
+	tree_scroll.custom_minimum_size.x = (shown + Inventory.SCROLLBAR_W + BAR_ROOM) * k
+	_hbar_h = (Inventory.SCROLLBAR_W + BAR_ROOM) * k if shown < sz.x else 0.0
+	detail.custom_minimum_size.x = shown * k
 	wires.queue_redraw()
 	tree_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k   # themed bar, as the inventory
+	tree_scroll.get_h_scroll_bar().custom_minimum_size.y = Inventory.SCROLLBAR_W * k
 	_fit_key = ""
 
 ## Prereq wires: elbow lines from the prereq card's right edge to the node's left edge, an INK
