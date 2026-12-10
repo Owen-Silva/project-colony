@@ -4,12 +4,17 @@ extends RefCounted
 ## beds < members) and families.gd only conceives into a free bed of the family's own home, so it never had a child.
 ## The family is handed the house's cost once it is sheltered, so the old rule fails on the choice alone (it holds the
 ## goods and still never builds), not on the plank supply.
+## Lane cit-herd: food is a business now (no family farms to feed itself), and this no-player town has no public food,
+## so its colony stock stays under the conception gate (meals >= 10 a head, nobody hungry) longer than the 40-minute
+## cap (probe seed 2: meals 109 at minute 40, 223 at minute 60; base 258 / 244). The town is also handed FOOD_GIFT
+## public meals with the house cost, so the test fails on the home choice and the conception rule, not on food.
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const CAP_MIN := 40
+const FOOD_GIFT := 400          # public meals (rations by law): the conception gate's colony food stock, not under test
 const ADULT := 0
 const CHILD := 1
 
@@ -66,6 +71,8 @@ func test_cit_grow_full_home_builds_then_has_a_child(t) -> void:
 		if int(cost[r]) > 0:
 			c.stock[r] = int(c.stock[r]) + int(cost[r])
 			hh.add_claim(hid, r, int(cost[r]))
+	c.stock[Defs.Res.FOOD] = int(c.stock[Defs.Res.FOOD]) + FOOD_GIFT
+	c.cit.pub[Defs.Res.FOOD] += FOOD_GIFT
 	t.check(c.cit.check_ledger() == "", "ledger after the gift: %s" % c.cit.check_ledger())
 	var planned := -1                # tick the family first had a house plan open
 	while s.tick < end and hh.home[hid] == shelter:
