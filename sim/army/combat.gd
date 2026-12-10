@@ -31,8 +31,15 @@ const HALF_W := Defs.WORLD_W_SUB / 2
 ## Exact lookup copies of army_defs functions for the hot loops (built once when the script loads):
 ## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
 static var CTR := _mk_ctr()
-static var HOS := _mk_hos()
-static var HOSM := _mk_hosm()       # HOSM[a] bit b: b != a and AD.hostile(a, b) (the factions a target scan walks)
+static var HOS0 := _mk_hos()
+static var HOSM0 := _mk_hosm()      # HOSM0[a] bit b: b != a and AD.hostile(a, b) (the factions a target scan walks)
+## relations.gd H3 (wire-b): this army's tables. The defaults share HOS0/HOSM0 (copy on write, no per-army copy);
+## an MP world at war swaps in tables built from relations.hostile / may_target (army.gd set_hostility).
+var HOS: PackedByteArray = HOS0
+var HOSM: PackedInt32Array = HOSM0
+## relations.gd H4 (wire-b): PVPF[a * FACTION_MAX + b] = 1 when a and b are two different players' factions (the
+## blows that go through relations.pvp_hit at damage time). One byte read per blow; peace never calls relations.
+static var PVPF := _mk_pvpf()
 static var CTR1K := _mk_ctr1k()     # CTR x 1024 (the target score's numerator)
 static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
 ## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
@@ -85,6 +92,23 @@ static func _mk_hos() -> PackedByteArray:
 		for b in AD.FACTION_MAX:
 			t[a * AD.FACTION_MAX + b] = 1 if AD.hostile(a, b) else 0
 	return t
+
+static func _mk_pvpf() -> PackedByteArray:
+	var t := PackedByteArray()
+	t.resize(AD.FACTION_MAX * AD.FACTION_MAX)
+	for a in AD.FACTION_MAX:
+		for b in AD.FACTION_MAX:
+			var pa := AD.faction_pid(a)
+			var pb := AD.faction_pid(b)
+			t[a * AD.FACTION_MAX + b] = 1 if pa >= 0 and pb >= 0 and pa != pb else 0
+	return t
+
+## relations.gd H4/H6 (wire-b): a blow by player faction fa on player b_pid's unit, hero or wall, at DAMAGE time.
+## Records the attempt (relations.pvp_hit; flips its hash gate past the war check). No relations bound = no PvP.
+func _pvp_lands(fa: int, b_pid: int) -> bool:
+	if sim == null or sim.relations == null:
+		return false
+	return sim.relations.pvp_hit(AD.faction_pid(fa), b_pid, now)
 
 static func _mk_hosm() -> PackedInt32Array:
 	var t := PackedInt32Array()
@@ -210,6 +234,10 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
 func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+	if PVPF[faction[u] * AD.FACTION_MAX + faction[v]] != 0 and not _pvp_lands(faction[u], AD.faction_pid(faction[v])):
+		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # relations.gd H4:
+		fired[u] = now                                                                      # the blow lands nothing
+		return
 	var terms := strike_terms(u, v, d2, fallback)
 	var hit := terms[0]
 	var mult := terms[1]
@@ -293,7 +321,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 	var a := int(w.armour_at(tx, ty))
 	var hm := int(w.hpmax_at(tx, ty))
 	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
-	if walls_by:
+	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(faction[u]) else -1
+	if op >= 0 and PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(op)] != 0 and not _pvp_lands(faction[u], op):
+		pass    # relations.gd H6 / defences.gd H5 (wire-b): another player's piece, the hit does not land
+	elif walls_by:
 		w.damage_by(tx, ty, q >> AD.FRAC_BITS, faction[u])   # walls.gd hooks: PvP wall protection at damage time
 	else:
 		w.damage(tx, ty, q >> AD.FRAC_BITS)   # arena walls (tools/army_scenarios.gd)
@@ -304,6 +335,10 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 ## u hits player pid's hero (Sim adapter). Hero: 100 hp, no armour, counts as a blade fighter.
 func strike_hero(u: int, pid: int = 0) -> void:
 	if sim == null:
+		return
+	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid):
+		ready[u] = maxi(ready[u], now) + cdmax[u]   # relations.gd H4: another player's hero, the blow lands nothing
+		fired[u] = now
 		return
 	var q := damage_q(dmg[u] * AD.MILLI, clampi(hitb[u] + rank[u] * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX),
 		AD.counter(cls[u], AD.Cls.BLADE), -pen[u], 1000, Defs.HERO_HP * AD.MILLI)

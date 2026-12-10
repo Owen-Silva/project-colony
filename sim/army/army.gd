@@ -368,6 +368,14 @@ func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
 	var c := absi(px * -fy + py * fx) - sp
 	return c <= 0 or c * c <= half2
 
+## relations.gd H3 (wire-b): swap this army's hostility tables (sim.gd _rel_sync, on a relations.matrix_key change).
+## HOS[a * FACTION_MAX + b] = relations.hostile(a, b, t); HOSM[a] bit b = b != a and relations.may_target(a, b, t).
+## Empty arrays = back to the AD.hostile defaults. _foe is recomputed on the next tick.
+func set_hostility(hos: PackedByteArray, hosm: PackedInt32Array) -> void:
+	HOS = hos if not hos.is_empty() else HOS0
+	HOSM = hosm if not hosm.is_empty() else HOSM0
+	_fmask = -1
+
 func tick(s) -> void:
 	if live == 0:
 		return
@@ -396,7 +404,7 @@ func tick(s) -> void:
 		for f in AD.FACTION_MAX:
 			var any := 0
 			for g in AD.FACTION_MAX:
-				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+				if (fm & (1 << g)) != 0 and HOS[f * AD.FACTION_MAX + g] != 0:   # (relations.gd H3: this army's table)
 					any = 1
 					break
 			_foe[f] = any

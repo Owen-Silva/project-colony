@@ -13,6 +13,7 @@ const Army = preload("res://sim/army/army.gd")   # stage 5 (lane A1): the army c
 const Raids = preload("res://sim/army/raids.gd")           # army wave 1 (raids.gd H1): bandit camps and raids
 const Relations = preload("res://sim/army/relations.gd")   # army wave 1 (relations.gd H1): the PvP setting
 const Walls = preload("res://sim/army/walls.gd")           # army wave 1 (walls.gd hooks): colony.walls layers
+const AD = preload("res://sim/army/army_defs.gd")         # army wave 1: faction ids (relations.gd H3 tables)
 const Hauling = preload("res://sim/hauling.gd")   # lane hauling: piles on the ground (colony.ground)
 const Explore = preload("res://sim/explore.gd")   # mapfog: exploration memory + waypoints
 const Orders = preload("res://sim/orders.gd")   # lane orders: the player's direct orders (select + right-click)
@@ -105,6 +106,7 @@ var creatures                             # sim/creatures.gd
 var army                                  # stage 5: sim/army/army.gd (unit rows, squads); empty = ~0 cost
 var raids                                 # army wave 1: sim/army/raids.gd; no camps or raids = unsaved, unhashed
 var relations                             # army wave 1: sim/army/relations.gd; unhashed until relations.hashed()
+var _rel_key := 0                         # relations.gd H3: matrix_key the army's tables were built for (derived)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var civs                                  # lane civs: sim/civs/civs.gd, other civilizations (exist from day 1)
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
@@ -269,6 +271,8 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 		colony.instant_build = c0.instant_build
 	_enter_player(players[was])
 	_wire_others()
+	if relations != null:
+		relations.colony_founded(pid, tick)   # relations.gd H2: founding starts the 2-day protection
 	event(("%s (the %s) has landed." % [p_name, p_civ]) if p_civ != "" else "%s has landed." % p_name)
 	return p
 
@@ -381,6 +385,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	pack = {}
 	_reveal()
 	explore.sync_home(self)       # lane qol-wp: the built-in Home waypoint at the landing crate
+	relations.colony_founded(0, tick)   # relations.gd H2: the pid-0 colony start (players[0].joined = 0)
 
 func _reset_survival() -> void:
 	day_time = Defs.START_DAY_TIME
@@ -409,6 +414,7 @@ func _reset_survival() -> void:
 	raids.site_ok = _raid_site_ok(world)
 	relations = Relations.new()   # relations.gd H1: PvP on by default (the lobby's setting arrives as a host "pvp" command)
 	relations.setup(difficulty, true)
+	_rel_key = 0   # (the fresh army has the default tables)
 	_walls_on = false
 	events.clear()
 	event_to.clear()
@@ -717,7 +723,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			if int(cmd.get("pid", -1)) == players.size():
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
-			set_present(int(cmd.get("pid", -1)), ty == "player_online")
+			var pid_on := int(cmd.get("pid", -1))
+			set_present(pid_on, ty == "player_online")
+			if relations != null and player(pid_on) != null:
+				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 		"player_names":
 			var pl = player(int(cmd.get("pid", -1)))
 			if pl != null:
@@ -801,6 +810,8 @@ func _step_multi() -> void:
 	else: _flush_hero()
 	creatures.step(self)
 	_flush_hero()       # creatures may have hurt player 0's hero
+	if relations != null and relations.active():
+		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies only
 	army.tick(self)     # stage 5: returns at once with no unit rows
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
@@ -1897,9 +1908,9 @@ func to_dict() -> Dictionary:
 	var rd: Dictionary = raids.to_dict() if raids != null else {}
 	if not rd.is_empty():
 		d["raids"] = rd   # raids.gd H8 (optional key: absent = fresh)
-	var ld: Dictionary = relations.to_dict() if relations != null else {}
+	var ld: Dictionary = relations.save_dict(tick) if relations != null else {}
 	if not ld.is_empty():
-		d["relations"] = ld   # relations.gd H13 (optional key: absent = fresh)
+		d["relations"] = ld   # relations.gd H13 (optional key: absent = rebuilt from the players' joined ticks)
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
@@ -2016,7 +2027,11 @@ func from_dict(d: Dictionary) -> void:
 	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
 		_load_players(d["players"])
+	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
+		relations.ensure_colony(p.pid, p.joined)
 	_walls_attach()   # army wave 1: every colony loaded; wall pieces back in world.blocked, the army's view
+	if relations.active():
+		_rel_sync()   # relations.gd H3 / walls H6: tables and shield masks right after load, before army.tick
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
@@ -2043,6 +2058,35 @@ static func _raid_site_ok(w) -> Callable:
 ## A walls layer that ever held a piece: saved (Colony.to_dict) and hashed from then on; a never-used one is neither.
 static func _walls_used(w) -> bool:
 	return w != null and (w.n > 0 or w.nav_version != 0 or w.broken != 0)
+
+## relations.gd H3 + H6 walls (wire-b): when relations.matrix_key(tick) changes, rebuild the army's hostility tables
+## (HOS = relations.hostile, HOSM = relations.may_target), hand them to the turrets and set every colony's
+## walls.shield_mask. Called before army.tick and after a load, only while relations.active() (2+ colonies). The
+## tables are a pure function of the key, so a loaded world (key 0, default tables) rebuilds the same ones.
+func _rel_sync() -> void:
+	var k: int = relations.matrix_key(tick)
+	if k == _rel_key:
+		return
+	_rel_key = k
+	if k == 0:
+		army.set_hostility(PackedByteArray(), PackedInt32Array())
+	else:
+		var n := AD.FACTION_MAX
+		var hos := PackedByteArray()
+		hos.resize(n * n)
+		var hosm := PackedInt32Array()
+		hosm.resize(n)
+		for a in n:
+			for b in n:
+				if relations.hostile(a, b, tick):
+					hos[a * n + b] = 1
+				if b != a and relations.may_target(a, b, tick):
+					hosm[a] |= 1 << b
+		army.set_hostility(hos, hosm)
+	var m: int = relations.shield_mask(tick)
+	for p in players:
+		if p.colony != null and p.colony.walls != null:
+			p.colony.walls.shield_mask = m
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:

@@ -459,6 +459,26 @@ func hashed() -> bool:
 func is_empty() -> bool:
 	return not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0
 
+## Save gate (wire-b, gate c): true when a fresh Relations with setup(difficulty, PVP_DEFAULT) and
+## ensure_colony(pid, founded) for every live colony behaves exactly like this one from tick t on. Stale presence
+## timers (an offline spell long over), a notice already served and ever_war only differ in values no query reads
+## after t. Anything a PvP event, a toggle or a live presence timer wrote is kept (saved).
+func rebuildable(t: int) -> bool:
+	if hashed() or pvp_setting != PVP_DEFAULT or armed_at > t:
+		return false
+	for p in PLAYERS:
+		var o := p * K_N
+		if cols[o + K_ON] == 0:
+			continue
+		if cols[o + K_ONLINE] == 0 or t < cols[o + K_BACK_UNTIL] or cols[o + K_ELIM] != 0 \
+				or cols[o + K_DEFEATS] != 0 or cols[o + K_PROT_UNTIL] != cols[o + K_FOUNDED] + PROTECTION_TICKS:
+			return false
+	return true
+
+## The sim's save entry: {} while rebuildable(t) (the load rebuilds it from the players' joined ticks), else to_dict().
+func save_dict(t: int) -> Dictionary:
+	return {} if rebuildable(t) else to_dict()
+
 ## Hash words; empty until hashed(), so peace, PvP-off and single-player hashes are unchanged.
 func canonical() -> PackedInt32Array:
 	var out := PackedInt32Array()
