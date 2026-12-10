@@ -651,6 +651,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			var e: String = colony.tech.set_current(String(cmd.get("node", "")))
 			if e != "":
 				event("Can't research that: %s." % e, _acting)
+		"goal":   # lane goal-cards (sim/goals.gd): pick / drop / dismiss / show; a stale pick does nothing
+			players[_acting].goals.run(colony, cmd)
 		"research_queue":
 			var node := String(cmd.get("node", ""))
 			match String(cmd.get("op", "add")):
@@ -824,6 +826,7 @@ func _step_multi() -> void:
 		if t30:
 			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
 		if not game_over and hard and colony.population() == 0 and hero_down > 0:
 			game_over = true
 			event("The colony is lost: every colonist is dead.", p.pid)
@@ -909,6 +912,7 @@ func step() -> void:
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+		if players[0].goals.active != "": _goal_check(players[0])   # lane goal-cards (sim/goals.gd)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
@@ -989,6 +993,13 @@ func debug_storm(ticks: int) -> void:
 ## A view-only toast. `to` = the recipient pid, -1 = everyone (net/MP_CONTRACT.md 2 "Events").
 ## event_to is put back to events' length first (a caller that cleared only `events` left it longer; the oldest
 ## entries go, in place, as events keeps the newest). Same arrays (colony.gd shares them by reference).
+## Lane goal-cards: player p's active goal, checked on the tick % 30 pass (as p acting). A finished goal joins
+## p.goals.done; the toast and chime are the view's (game/alerts.gd diffs the done count), so no event here.
+## Rewards, when there are any, go in the `if` (keyed by the finished id, p.goals.done.back()).
+func _goal_check(p) -> void:
+	if p.goals.check(p.colony):
+		pass
+
 func event(msg: String, to := -1) -> void:
 	var n := events.size()
 	if event_to.size() != n:
@@ -1818,6 +1829,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 		a.append(p.trade.canonical())
 	if c.cit_host != null:
 		a.append(c.cit_host.canonical())
+	if p.goals.has_state():
+		a.append(p.goals.canonical())   # lane goal-cards: only once goals are touched (older hashes unchanged)
 	if with_colony:
 		a.append(c.canonical())
 	return a
@@ -1832,7 +1845,8 @@ func _state_p0() -> Array:
 		+ ([families.canonical()] if families != null and families.has_state() else []) \
 		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
 		+ _army_state() \
-		+ ([colony.cit_host.canonical()] if colony.cit_host != null else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens
+		+ ([colony.cit_host.canonical()] if colony.cit_host != null else []) \
+		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 func _army_state() -> Array:
@@ -1896,6 +1910,8 @@ func _player_dict(p) -> Dictionary:
 		"trade": p.trade.to_save() if p.trade != null else null,
 	}
 	d["citizens"] = c.cit_host.to_save() if c.cit_host != null else CitHost.OFF_SAVE   # off = marker (lane cit-bal)
+	if p.goals.has_state():
+		d["goals"] = p.goals.to_save()   # lane goal-cards: optional (no key = no goal)
 	return d
 
 func from_dict(d: Dictionary) -> void:
@@ -1976,6 +1992,7 @@ func from_dict(d: Dictionary) -> void:
 	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
 	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
+	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
 	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
 		_load_players(d["players"])
 
@@ -2054,6 +2071,7 @@ func _load_player(e: Dictionary) -> void:
 	families = Families.new().setup(self, e.get("families"))
 	trade = Trade.new().setup(self, e.get("trade"))
 	CitHost.on_load(self, e.get("citizens"))   # as player 0 (lane cit-bal): saved, the off marker, or none = adopted
+	players[_acting].goals.load_save(e.get("goals"))   # lane goal-cards
 
 ## A saved pack: known resources with a positive count.
 static func _load_pack(pk) -> Dictionary:

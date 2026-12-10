@@ -6,6 +6,7 @@ const Hero = preload("res://sim/hero.gd")
 const Orders = preload("res://sim/orders.gd")
 const Defs = preload("res://sim/defs.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
+const Goals = preload("res://sim/goals.gd")   # lane goal-cards
 
 const MAX := 6               # players per world
 ## Player colours (index = Player.color). The sim never reads them; views and the names page do.
@@ -27,6 +28,7 @@ var explore = null           # sim/explore.gd
 var orders = Orders.new()    # sim/orders.gd (== colony.orders)
 var trade = null             # sim/trade.gd or null
 var families = null          # sim/families.gd or null (== colony.families)
+var goals = Goals.new()      # sim/goals.gd: the chosen goal card, done cards (lane goal-cards; optional "goals" key)
 
 func _init(p_pid: int = 0) -> void:
 	pid = p_pid
