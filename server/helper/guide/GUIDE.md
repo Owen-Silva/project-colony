@@ -32,7 +32,7 @@ Families, trade, civilizations and the economy are the same on every difficulty.
 ## Controls and menus
 
 The controls card (More > Controls) shows:
-    WASD / arrows move  Shift sneak
+    WASD/arrows move  Shift sneak
     Ctrl / double-tap W sprint
     Left click (hold): gather, attack
     (on your building: take it down)
@@ -44,9 +44,9 @@ The controls card (More > Controls) shows:
     E Build  V Command mode  M Map
     R Tech  G Economy  N minimap
     Tab People, hold ` ping list
-    Q empty hand  Del cancel a site
+    Q empty hand  Del cancel site
     F / wheel: off-hand building
-    Ctrl+wheel / F5 zoom  B waypoint
+    Ctrl+wheel/F5 zoom  B waypoint
     Map: C home  H you  P power
     T or / console  Esc menu
     Z sleep  P pause  - / = speed
