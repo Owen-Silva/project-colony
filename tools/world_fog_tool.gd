@@ -329,7 +329,7 @@ func _chunks() -> Array:
 	var ch = main.chunks
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size / float(main.zoom)
 	var cpx: float = ch.CHUNK_PX
-	var c := main.camera.position + Vector2(ch.origin_x, ch.origin_y)
+	var c: Vector2 = main.camera.position + Vector2(ch.origin_x, ch.origin_y)
 	var half := vs * 0.5
 	var x0 := floori((c.x - half.x) / cpx) - 1
 	var x1 := floori((c.x + half.x) / cpx) + 1
