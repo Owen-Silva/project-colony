@@ -717,8 +717,26 @@ func _host() -> void:
 	note("calm 30 s, 4 players (rendering, one runner): ticks %d, stalls>100ms %d, ~stalled %d ms" % [main.sim.tick - tk0, stalls, stalled_ms])
 	await _silent_peer()
 	await shot("final")
+	await _big_window_shot()
 	flag("end")
 	await qa.wait(4.0)
+
+## The session status line at 2560x1440 (gates lane): resize the host window once at the very end (nothing timed is
+## left), note where the line sits against the resource bar, shoot, size back. The xvfb screen is 2560x1600.
+func _big_window_shot() -> void:
+	var win: Window = root
+	var was: Vector2i = win.size
+	win.size = Vector2i(2560, 1440)
+	await qa.wait(1.5)
+	var lab = net()._label if net() else null
+	var ch = main.hud.get("_colony_hud")
+	var rb = ch.get("_res_bar") if ch != null else null
+	note("big window: asked 2560x1440 got %s; status line '%s' rect %s; resource bar rect %s" % [str(win.size),
+		lab.text if lab is Label else "-", str(lab.get_global_rect()) if lab is Label else "-",
+		str(rb.get_global_rect()) if rb is Control else "-"])
+	await shot("hosting_2560")
+	win.size = was
+	await qa.wait(1.0)
 
 ## A silent peer: cara2's game is frozen (SIGSTOP) with its socket still open, so only net/session.gd's timeout can
 ## drop it (KICK_AFTER_MS, _drop "timed out"). Always SIGCONT afterwards (cara2 then sees its session end; it makes

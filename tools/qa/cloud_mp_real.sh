@@ -26,7 +26,7 @@ run() {   # run <role> <profile> [extra godot args...]
 	if [ "$MODE" = perf ]; then
 		"$G" --headless --path . "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=perf --play="$PLAY" --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
 	else
-		xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=story --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
+		xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 "$@" -s tools/qa/mp_real.gd -- --role="$role" --mode=story --out="$OUT" --profile="$prof" --mp-url="$URL" >"$OUT/$role.log" 2>&1 &
 	fi
 	PIDS+=("$!")
 	echo "started $role profile $prof pid $!"
