@@ -298,3 +298,47 @@ func scene_test_server_app_title_joins(t) -> void:
 			t.check(not m.playing and m.net == null and m.title.visible, "the player is back on the title")
 	_drop_server(t, holder[0])
 	_end(m, was)
+
+## Lane sm2-net (b): Stop never quits inside the session's tick: a joined player gets "The server was stopped." (the
+## refusal, not a lost connection), and the server quits only on the 3rd frame (2 full session polls after the Stop).
+func scene_test_server_app_stop_flushes(t) -> void:
+	var dir := _tmp(t) + "server_app_flush/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Srv Flush", 1357, Defs.Difficulty.CHILL, "").get("id", ""))
+	var port := free_port(41896)
+	var m = _server(t, dir, ["--server", id, "--port=%d" % port])
+	var s = m.server
+	t.check(s != null and s.net != null and s.state == "ready", "the server is up")
+	if s == null or s.net == null:
+		_drop_server(t, m)
+		store.delete_world(id)
+		return
+	s.net.log_lines = false
+	s.net.ls.pace = false
+	var c = Session.new()
+	c.log_lines = false
+	c.key_override = "flush-sam-key-0123456789abcdef"
+	c.ls.pace = false
+	var got := [""]
+	var landed := [false]
+	c.ended.connect(func(w: String): got[0] = w)
+	c.attached.connect(func(_s, _f): landed[0] = true)
+	t.check(String(c.start_join("ws://127.0.0.1:%d" % port, String(s.net.code), "Sam", "", "")) == "", "Sam joins")
+	_pump(func(): return [s.net, c], func(): return landed[0] or got[0] != "", 8000)
+	t.check(landed[0], "Sam is in the world ('%s')" % got[0])
+	t.check(String(s.net.stop_server()) == "" and s.state == "stopping", "Stop: the server is stopping (state %s)" % s.state)
+	var frames := 0
+	while s.state == "stopping" and frames < 50:
+		s.net.tick(0.0)   # (engine order: the session, priority -10, then server_main)
+		c.tick(0.0)
+		s._process(0.0)
+		frames += 1
+		OS.delay_usec(500)
+	t.check(s.state == "done" and s.exit_code == ServerMain.EXIT_OK and frames == 3,
+		"it quit 0 on the 3rd frame after Stop (frames %d, state %s)" % [frames, s.state])
+	_pump(func(): return [c], func(): return got[0] != "", 3000)
+	t.check(got[0] == "The server was stopped.", "Sam got the refusal, not a lost connection: '%s'" % got[0])
+	c.close()
+	c.free()
+	_drop_server(t, m)
+	store.delete_world(id)
