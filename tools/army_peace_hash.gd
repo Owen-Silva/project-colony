@@ -13,6 +13,15 @@ extends SceneTree
 ##   (Commands.scope_of); a tree without it has no PvP at all, so the line must still match base.
 ## After each MP case an info line the diff ignores: "PEACE raids <seed> <case> wired=<bool> launched=<n>
 ##   raids_off=<n> pvp_cmd=<bool>" (raids shield wiring: sim.raids or creatures.raids; 0 / false on base).
+## Gate (c), coordinator 12-10: games are compared only up to their first army event. The first tick (after a step)
+##   that one shows prints "PEACE first_army <seed> <case> t=<tick> kind=<raid|scout|camp|called_off|pack_shield|pvp>"
+##   (raid: a raid launched; camp: a bandit camp exists; called_off: a raid reached a shielded target; pack_shield:
+##   creatures skipped a shielded target; pvp: relations recorded a PvP event or restart; scout is reserved: no scout
+##   state exists yet), and each game ends with "PEACE compared <seed> <case> samples=<n>/<total>" (samples with
+##   t < first_army). A base tree has none of these objects, so it never prints first_army; the cloud script drops
+##   head-and-base samples from t >= first_army and that game's save line, then diffs the rest.
+## mp2off saves the host's PvP-off choice (relations.save_dict), which base cannot: its save JSON hash goes on an
+##   ignored "PEACE info <seed> mp2off save=<hash>" line; reload / same / game_over stay compared.
 ##   godot --headless --path . -s tools/army_peace_hash.gd   (env PEACE_SEEDS "77,4242,9001", PEACE_TICKS 36000,
 ##   PEACE_EVERY 3000, PEACE_CASES "chill,hard,town,mp2,mp6,mp2off", PEACE_MP_TICKS 45000)
 
@@ -57,21 +66,67 @@ func _run(sd: int, c: String, ticks: int, every: int) -> void:
 		k = (k * 1103515245 + 12345) & 0x7fffffff
 		var d: Array = DIRS[(k >> 8) % DIRS.size()]
 		s.enqueue({"type": "move", "dx": d[0], "dy": d[1], "gait": "sprint" if (k >> 4) % 3 == 0 else "walk", "tick": t})
+	var fa := _walk(s, sd, c, ticks, every)
+	_save_check(s, sd, c, fa)
+
+## Steps the game `ticks` times, printing a hash sample every `every` ticks, the first army event (gate c) when it
+## shows and the compared-samples count at the end. Returns the first army tick, -1 = none.
+func _walk(s, sd: int, c: String, ticks: int, every: int) -> int:
+	var fa := -1
+	var n := 0
+	var tot := 0
 	for i in ticks:
 		s.step()
+		if fa < 0:
+			var kind := _army_kind(s)
+			if kind != "":
+				fa = s.tick
+				print("PEACE first_army %d %s t=%d kind=%s" % [sd, c, fa, kind])
 		if s.tick % every == 0:
 			print("PEACE %d %s t=%d h=%d" % [sd, c, s.tick, s.state_hash()])
-	_save_check(s, sd, c)
+			tot += 1
+			if fa < 0:
+				n += 1
+	print("PEACE compared %d %s samples=%d/%d" % [sd, c, n, tot])
+	return fa
+
+## The first army event visible after a step, "" = none (base trees have no raids / relations / shield counter).
+func _army_kind(s) -> String:
+	var r = s.get("raids")
+	if r == null and s.get("creatures") != null:
+		r = s.creatures.get("raids")
+	if r != null:
+		if int(r.get("launched") if r.get("launched") != null else 0) > 0:
+			return "raid"
+		if int(r.get("called_off") if r.get("called_off") != null else 0) > 0:
+			return "called_off"
+		var cp = r.get("camps")
+		if cp != null and not cp.is_empty():
+			return "camp"
+	var cr = s.get("creatures")
+	if cr != null:
+		var k = cr.get("shield_skipped")
+		if k != null and int(k) > 0:
+			return "pack_shield"
+	var rel = s.get("relations")
+	if rel != null and rel.has_method("hashed") and rel.hashed():
+		return "pvp"
+	return ""
 
 ## The save JSON hash and a save round-trip check: 300 more ticks on the live game and on the reloaded copy.
-func _save_check(s, sd: int, c: String) -> void:
+## fa: the game's first army tick (-1 none; the cloud script drops this line when >= 0).
+func _save_check(s, sd: int, c: String, _fa: int = -1) -> void:
 	var js := JSON.stringify(s.to_dict(), "", true)
 	var s2 = Sim.new()
 	s2.from_dict(JSON.parse_string(js))
 	for i in 300:
 		s.step()
 		s2.step()
-	print("PEACE %d %s save=%d reload=%d same=%s game_over=%s" % [sd, c, js.hash(), s2.state_hash(), str(s.state_hash() == s2.state_hash()), str(s.game_over)])
+	if c == "mp2off":   # the PvP-off choice is saved on the army tree only (coordinator 12-10: ignored prefix)
+		print("PEACE info %d %s save=%d" % [sd, c, js.hash()])
+		print("PEACE %d %s reload=%d same=%s game_over=%s" % [sd, c, s2.state_hash(), str(s.state_hash() == s2.state_hash()), str(s.game_over)])
+	else:
+		print("PEACE %d %s save=%d reload=%d same=%s game_over=%s" % [sd, c, js.hash(), s2.state_hash(), str(s.state_hash() == s2.state_hash()), str(s.game_over)])
 
 ## A multiplayer world, joined the way net/lockstep.gd + net/session.gd do it: SYS commands from the host's system
 ## list ("by" -1), stamped with the tick they land on; each hero's moves as that player's own commands ("by" = pid).
@@ -101,10 +156,7 @@ func _run_mp(sd: int, c: String, ticks: int, every: int) -> void:
 			var d: Array = DIRS[(k >> 8) % DIRS.size()]
 			s.enqueue({"type": "move", "dx": d[0], "dy": d[1], "gait": "sprint" if (k >> 4) % 3 == 0 else "walk",
 				"tick": t, "by": pid})
-	for i in ticks:
-		s.step()
-		if s.tick % every == 0:
-			print("PEACE %d %s t=%d h=%d" % [sd, c, s.tick, s.state_hash()])
+	var fa := _walk(s, sd, c, ticks, every)
 	print("PEACE %d %s players=%d" % [sd, c, s.players.size()])
 	var r = s.get("raids")
 	if r == null and s.get("creatures") != null:
@@ -113,7 +165,7 @@ func _run_mp(sd: int, c: String, ticks: int, every: int) -> void:
 	var off = r.get("called_off") if r != null else null
 	print("PEACE raids %d %s wired=%s launched=%d raids_off=%d pvp_cmd=%s" % [sd, c, str(r != null),
 		int(launched) if launched != null else 0, int(off) if off != null else 0, str(pvp_cmd)])
-	_save_check(s, sd, c)
+	_save_check(s, sd, c, fa)
 
 func _host(s, cmd: Dictionary) -> void:
 	cmd["by"] = -1

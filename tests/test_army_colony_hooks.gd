@@ -53,7 +53,7 @@ static func _spot(c, kind: String) -> Vector2i:
 func test_army_colony_hooks_mil_unused_is_invisible(t) -> void:
 	var c = _sim().colony
 	t.check(c.mil == null, "a new colony has no mil")
-	t.check(c.defences == null, "Colony.defences starts null (the Sim sets it)")
+	t.check(c.defences == null or c.defences.is_empty(), "Colony.defences is null or the Sim's empty Defences ref")
 	t.check(c.population() == c.agents.size(), "pop == agents without soldiers")
 	var d: Dictionary = c.to_dict()
 	t.check(not d.has("mil") and not d.has("defences"), "no mil / defences key in the save when unused")

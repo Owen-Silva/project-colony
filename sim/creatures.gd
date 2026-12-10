@@ -65,6 +65,9 @@ var _acol = null            # the colony _agent() found its colonist in
 ## multiplayer spawn: each present player's night pack is Raids.creature_pack(per, raids.colony_mod_bp(pid, tick)),
 ## so a shielded colony (offline, return window, new-colony / re-protection) gets no pack. null = unchanged.
 var raids = null
+## Diagnostic only (army-wire-b; coordinator decision 2): night packs cut to zero by a colony shield since this object
+## was made. Not saved, not hashed, no sim effect (the peace tool reads it for `PEACE first_army ... kind=pack_shield`).
+var shield_skipped := 0
 
 func step(sim) -> void:
 	var ps: Array = sim.players
@@ -436,6 +439,8 @@ func _spawn(sim, night: bool) -> void:
 		var home: Vector2i = _home_t[i]
 		var n := per if raids == null else Raids.creature_pack(per, raids.colony_mod_bp(_pres[i], int(sim.tick)))
 		if n <= 0:
+			if per > 0:
+				shield_skipped += 1   # diagnostic only (not saved, not hashed)
 			continue   # shielded colony: no pack round its hero or home
 		_spawn_stalker(sim, hero, n)
 		if Defs.tile_dist(hero, home) > Defs.CREATURE_ZONE:

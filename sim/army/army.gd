@@ -24,6 +24,8 @@ var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pa
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
+var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
+var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -128,6 +130,8 @@ func _die(u: int, by: int, cause: String) -> void:
 	if by >= 0 and is_live(by):
 		xp[by] += 10
 	fac_n[faction[u]] -= 1
+	if on_dead.is_valid():
+		on_dead.call(u, faction[u], cause)   # barracks.gd B4: a soldier who dies leaves its colony's pop
 	free_row(u)
 
 func _down(v: int, by: int) -> void:
@@ -368,6 +372,14 @@ func _behind_line(sq: int, ax: int, ay: int, w: int) -> bool:
 	var c := absi(px * -fy + py * fx) - sp
 	return c <= 0 or c * c <= half2
 
+## relations.gd H3 (wire-b): swap this army's hostility tables (sim.gd _rel_sync, on a relations.matrix_key change).
+## HOS[a * FACTION_MAX + b] = relations.hostile(a, b, t); HOSM[a] bit b = b != a and relations.may_target(a, b, t).
+## Empty arrays = back to the AD.hostile defaults. _foe is recomputed on the next tick.
+func set_hostility(hos: PackedByteArray, hosm: PackedInt32Array) -> void:
+	HOS = hos if not hos.is_empty() else HOS0
+	HOSM = hosm if not hosm.is_empty() else HOSM0
+	_fmask = -1
+
 func tick(s) -> void:
 	if live == 0:
 		return
@@ -396,7 +408,7 @@ func tick(s) -> void:
 		for f in AD.FACTION_MAX:
 			var any := 0
 			for g in AD.FACTION_MAX:
-				if (fm & (1 << g)) != 0 and AD.hostile(f, g):
+				if (fm & (1 << g)) != 0 and HOS[f * AD.FACTION_MAX + g] != 0:   # (relations.gd H3: this army's table)
 					any = 1
 					break
 			_foe[f] = any
@@ -1246,6 +1258,8 @@ func _unstick(u: int, v: int) -> void:
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
+	if defences != null and defences.has_slows():   # defences.gd H7: a sprung spike trap slows (one check when none)
+		budget = budget * defences.speed_pct(u, now) / 100
 	if budget <= 0:
 		return false
 	var moved := 0

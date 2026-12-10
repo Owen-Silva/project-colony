@@ -4,7 +4,8 @@ extends RefCounted
 ## 1. factions: FACTION_MAX 24, ArmyDefs' player helpers agree with Player.faction_of, two player factions are never
 ##    hostile (both ways, and in combat's HOS tables), a player vs bandit / beast / civ still is;
 ## 2. army_spawn validates and spawns every player faction 16..20; a player-1 unit is DOWNED like player 0's;
-## 3. N=2: player 1's squad next to player 0's hero and squad never targets either over a run;
+## 3. N=2, PvP OFF: player 1's squad next to player 0's hero and squad never targets either over a run (PvP ON is
+##    covered by tests/test_army_wire_b.gd);
 ## 4. N=2: bandits next to player 1's hero target it (id -3), never player 0's (-2), and hurt it; the save hashes equal;
 ## 5. army_focus is per player: by=1 does not clear player 0's list; the LOD makes both points HOT; round trip;
 ## 6. another player's squad ignores army_order / squad_set (end to end through Sim._apply); the owner's does not;
@@ -17,6 +18,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const CA = preload("res://sim/army/commands_army.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Player = preload("res://sim/player.gd")
+const Commands = preload("res://sim/commands.gd")
 
 const SEED := 424242
 const SEED_B := 9917
@@ -85,11 +87,11 @@ func test_mpa_factions(t) -> void:
 		for q in Player.MAX:
 			var g := Player.faction_of(q)
 			t.check(not AD.hostile(f, g), "players %d and %d hostile" % [pid, q])
-			t.check(Army.HOS[f * AD.FACTION_MAX + g] == 0, "combat HOS: players %d and %d hostile" % [pid, q])
-			t.check((Army.HOSM[f] & (1 << g)) == 0, "combat HOSM: player %d scans player %d" % [pid, q])
+			t.check(Army.HOS0[f * AD.FACTION_MAX + g] == 0, "combat HOS: players %d and %d hostile" % [pid, q])
+			t.check((Army.HOSM0[f] & (1 << g)) == 0, "combat HOSM: player %d scans player %d" % [pid, q])
 		for o in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, AD.Faction.CIV_FIRST + 9]:
 			t.check(AD.hostile(f, o) and AD.hostile(o, f), "player %d vs faction %d not hostile" % [pid, o])
-			t.check(Army.HOS[f * AD.FACTION_MAX + o] == 1 and Army.HOS[o * AD.FACTION_MAX + f] == 1, "HOS: player %d vs %d" % [pid, o])
+			t.check(Army.HOS0[f * AD.FACTION_MAX + o] == 1 and Army.HOS0[o * AD.FACTION_MAX + f] == 1, "HOS: player %d vs %d" % [pid, o])
 	for f in [AD.Faction.BANDIT, AD.Faction.BEAST, AD.Faction.CIV_FIRST, 15, 21, 22, 23]:
 		t.check(not AD.is_player(f) and AD.faction_pid(f) == -1, "faction %d counted as a player" % f)
 	t.check(AD.hostile(AD.Faction.BANDIT, AD.Faction.BEAST) and not AD.hostile(AD.Faction.BANDIT, AD.Faction.BANDIT),
@@ -128,6 +130,7 @@ func test_mpa_players_never_fight(t) -> void:
 	if r.is_empty():
 		return
 	var s = r[0]
+	_apply_now(s, [_by(Commands.pvp(0, false), -1)])   # PvP off: players are never hostile (PvP on: test_army_wire_b)
 	var a = s.army
 	var f1 := Player.faction_of(1)
 	var ht := _hero_tile(s, 0)
