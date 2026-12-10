@@ -36,6 +36,9 @@ const DC = preload("res://sim/citizens/defs_cit.gd")          # lane fix-screens
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn"]
+## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
+const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
+	"deposit used up": "build a new mine on another ore or coal deposit"}
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
@@ -801,7 +804,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 			"deposit":
 				var ore := int(b.get("ore", -1))
 				var dep := int(b.get("dep", -1))
-				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it")
+				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it: " + DEPOSIT_NEXT["no deposit"])
 				lines.append("1 per %.0f s per worker" % secs)
 			"research":
 				var cur: String = c.tech.current
@@ -832,7 +835,8 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
 	if S3_STATUS.has(st):
-		lines.append("Status: " + st)
+		# ("no deposit" already has its own line above with the step)
+		lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
 	return lines
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour
