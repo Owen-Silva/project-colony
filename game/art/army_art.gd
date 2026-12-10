@@ -191,7 +191,7 @@ static func sprite_origin(kind: int) -> Vector2:
 ## Top of the arms cart's pennant pole relative to its ground point, for the given facing (the left-facing cell is
 ## the right one flipped; the pole is 2 px wide, so its left column mirrors to W - 2 - x).
 static func pennant_offset(facing: int) -> Vector2:
-	var x := PENNANT_ANCHOR.x if facing >= 0 else VEH_SIZE.x - 2 - PENNANT_ANCHOR.x
+	var x: int = PENNANT_ANCHOR.x if facing >= 0 else VEH_SIZE.x - 2 - PENNANT_ANCHOR.x
 	return Vector2(x, PENNANT_ANCHOR.y) - VEH_ORIGIN
 
 static func wall_kind(id: String) -> int:

@@ -131,7 +131,7 @@ func test_army_atlas_placeholders(t) -> void:
 			continue
 		n += 1
 		var kind := src.get_slice(":", 1)
-		var ok := AU.KINDS.has(kind) or (beasts != null and beasts.KINDS.has(kind))
+		var ok: bool = AU.KINDS.has(kind) or (beasts != null and beasts.KINDS.has(kind))
 		t.check(ok, "%s placeholder %s is drawn by a recipe" % [Defs.UNITS[s].id, kind])
 		t.check(not AA.is_vehicle(s), "%s placeholder is a 48 px cell" % Defs.UNITS[s].id)
 	print("    army atlas: %d placeholder sprites" % n)
