@@ -57,6 +57,7 @@ const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the 
 # panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
 const ROSTER_POLL_MS := 1000     # backstop for a session that does not emit roster_changed (clients): signature only
 var players_chip                 # ui/players_chip.gd
+var letters_button = null        # lane letters-ui: ui/letters/letters_button.gd, adopted in multiplayer only (left of the chip)
 var tab_list                     # ui/tab_list.gd (hold ` for the players list with ping; lane ping-list)
 var players_panel                # ui/players_panel.gd (shared with the People screen, group "players_panel")
 var _sess = null                 # the session the chip follows (null = single player)
@@ -802,6 +803,8 @@ func _chip_visible() -> void:
 	var on: bool = is_instance_valid(_sess) and bool(players_chip.get_meta("has_roster", false)) and _status_off.is_empty()
 	if players_chip.visible != on:
 		players_chip.visible = on
+	if letters_button != null and letters_button.visible != on:
+		letters_button.visible = on
 	if on:
 		_place_chip()
 
@@ -815,6 +818,29 @@ func _place_chip() -> void:
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
 	players_chip.position = Vector2(right_x - sz.x, top + float(status_label.get_line_height()) + 2.0 * k)
 	players_chip.size = sz
+	if letters_button != null and letters_button.visible:  # lane letters-ui: same row, just left of the chip, same height
+		var lsz: Vector2 = letters_button.get_combined_minimum_size()
+		lsz.y = maxf(lsz.y, sz.y)
+		letters_button.position = Vector2(players_chip.position.x - 3.0 * k - lsz.x, players_chip.position.y)
+		letters_button.size = lsz
+
+## lane letters-ui: the letters controller hands its button over on joining a world (null on leaving). Shown with the
+## players chip; the controller wires its click and badge.
+func set_letters_button(b) -> void:
+	if letters_button != null and is_instance_valid(letters_button) and letters_button != b:
+		if letters_button.get_parent() == root:
+			root.remove_child(letters_button)
+		letters_button.visible = false
+	letters_button = b
+	if b != null and root != null:
+		if b.get_parent() != null and b.get_parent() != root:
+			b.get_parent().remove_child(b)
+		if b.get_parent() == null:
+			root.add_child(b)
+		b.visible = false
+		if not b.minimum_size_changed.is_connected(_place_chip):
+			b.minimum_size_changed.connect(_place_chip)   # the badge coming or going re-places it (event, not per frame)
+	_chip_visible()
 
 ## The chip's click (and anything else that wants it): the Players panel on the followed session.
 func open_players() -> void:
