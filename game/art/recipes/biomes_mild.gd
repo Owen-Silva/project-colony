@@ -1684,7 +1684,7 @@ static func _build_autumn(s, seed: int) -> void:
 	s.add_anim("bio/autumn/lynx/walk", lw, 10.0, true, Vector2i(22, 27))
 	s.add_anim("bio/autumn/lynx/idle", li, 5.0, true, Vector2i(22, 27))
 	var dsh := Plants._shadow_sprite(12.0, 3.0, 0.0, 0.0)
-	var lsh := Plants._shadow_sprite(11.0, 3.0, 1.0, 0.0)
+	var lsh := Plants._shadow_sprite(11.0, 3.0, -1.0, 0.0)
 	for a in ["walk", "idle"]:
 		s.add("bio/autumn/deer/%s.shadow" % a, dsh["img"], dsh["origin"])
 		s.add("bio/autumn/lynx/%s.shadow" % a, lsh["img"], lsh["origin"])
@@ -1813,7 +1813,7 @@ static func _au_rock(sd: int) -> Image:
 ## few leaves washed up.
 static func _au_shore(sd: int) -> Image:
 	var b := AU_SHORE
-	var im := Terrain._base(sd, [b[1], b[2], b[2], b[3]], [0.2, 0.45, 0.8], 12.0)
+	var im := Terrain._base(sd, [b[1], b[2], b[2], b[3]], [0.12, 0.45, 0.88], 12.0)
 	Terrain._scatter(im, sd + 4, 10, 0.65, func(m: Image, x: int, y: int, h: int) -> void:
 		var n := 5 + h % 5
 		for i in n:
@@ -1851,7 +1851,7 @@ static func _au_water(sd: int) -> Image:
 static func _au_high(sd: int) -> Image:
 	var h := AU_HEATH
 	var im := Terrain._base(sd, [h[1], h[2], h[2], h[3]], [0.3, 0.55, 0.8], 9.0)
-	Terrain._scatter(im, sd + 4, 6, 0.85, func(m: Image, x: int, y: int, k: int) -> void:
+	Terrain._scatter(im, sd + 4, 6, 0.7, func(m: Image, x: int, y: int, k: int) -> void:
 		var w := 3 + k % 3
 		for i in w:
 			Terrain._wput(m, x + i, y + 1, h[0])
