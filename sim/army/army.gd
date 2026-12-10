@@ -52,7 +52,9 @@ func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
 	assert(AD.LOCAL_R <= 8 * AD.SUB and AD.SUPP_RADIUS <= 8 * AD.SUB, "LOCAL_R / SUPP_RADIUS beyond the fine hash's 8 tiles")
 	los = Los.new()
-	spatial = Spatial.new(11, 8)
+	spatial = Spatial.new(SP_SHIFT, SP_BITS)
+	assert(spatial.shift == SP_SHIFT and spatial.bits == SP_BITS and spatial.mask == SP_MASK and spatial.fshift == SP_FSHIFT
+			and spatial.fmask == SP_FMASK and spatial.fbits == SP_FBITS, "combat.gd SP_* constants out of step with spatial.gd")
 	squads = Squads.new()
 	orders = OrdersArmy.new()
 	for i in AD.WARM_K:
@@ -172,9 +174,9 @@ func _down(v: int, by: int) -> void:
 func _clear_attackers(v: int) -> void:
 	var head: PackedInt32Array = spatial.head
 	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
-	var bt: int = spatial.bits
+	var sh: int = SP_SHIFT
+	var msk: int = SP_MASK
+	var bt: int = SP_BITS
 	var cx := x[v] >> sh
 	var cy := y[v] >> sh
 	var ws := PackedInt32Array()
@@ -797,10 +799,10 @@ func _pick(u: int, acq: int, det: int) -> int:
 		det = acq
 	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fbt: int = spatial.fbits
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fbt: int = SP_FBITS
 	var rc := (det + (1 << sh) - 1) >> sh
 	var xu := x[u]
 	var yu := y[u]
@@ -1608,6 +1610,13 @@ func _rebuild_derived() -> void:
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true
+	# combat.gd _sqft: each squad's latest member rear blow, from the loaded flank_t
+	_sqft.resize(squads.n)
+	_sqft.fill(-AD.FLANK_MEMORY - 1)
+	for sq in squads.n:
+		for w in squads.members[sq]:
+			if flank_t[w] > _sqft[sq]:
+				_sqft[sq] = flank_t[w]
 
 func canonical() -> PackedInt32Array:
 	var out := rows_canonical()

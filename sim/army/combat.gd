@@ -27,6 +27,20 @@ var _qbuf := PackedInt32Array()
 var _hb := PackedInt32Array()    # fine-chain bases (faction << fbits) of the factions a scan walks
 const FX_RING := 256
 const HALF_W := Defs.WORLD_W_SUB / 2
+## The army spatial hash's fixed geometry: army.gd builds it as Spatial.new(SP_SHIFT, SP_BITS), and spatial.gd _init
+## derives the rest the same way. The hot scans use these constants, not SP_SHIFT / .bits / ... (each of those is
+## a dynamic property read on the untyped spatial; army.gd _init asserts they match).
+const SP_SHIFT := 11
+const SP_BITS := 8
+const SP_MASK := (1 << SP_BITS) - 1
+const SP_FSHIFT := SP_SHIFT - 1
+const SP_FMASK := SP_MASK
+const SP_FBITS := SP_BITS * 2
+## Per squad: the latest tick a member took a blow from behind (flank_t[v] = now below), never saved; army.gd
+## _rebuild_derived recomputes it from flank_t on load. It is >= every member's flank_t (members join as fresh rows,
+## flank_t only rises at that write), so now - _sqft[sq] > FLANK_MEMORY means no member is flanked: _flanked and
+## _flanked_n are 0 without walking the members. Indices past its size count as "never".
+var _sqft := PackedInt32Array()
 
 ## Exact lookup copies of army_defs functions for the hot loops (built once when the script loads):
 ## CTR[a * CLS_COUNT + d] == AD.counter(a, d); HOS[a * FACTION_MAX + b] == 1 if AD.hostile(a, b).
@@ -265,6 +279,8 @@ func strike(u: int, v: int, d2: int, fallback: bool) -> void:
 		if sv >= 0 and not _flanked(sv):
 			shock_squad(sv, AD.REAR_SHOCK)     # a fresh blow from behind shakes the whole squad (once per attack)
 		flank_t[v] = now
+		if sv >= 0:
+			_sqft_set(sv)
 		if sv >= 0 and squads.front[sv] >= 0:
 			squads.rear_t[sv] = now     # from behind its line (not just the man's back): the squad has foes at its back
 	if (fl & 2) != 0 and sv >= 0:
@@ -300,6 +316,8 @@ func _from_behind(u: int, v: int, fl: int) -> bool:
 ## True when a member of squad sq took a blow from behind in the last FLANK_MEMORY ticks: the squad already
 ## knows it is flanked, so a further rear blow adds no new squad shock (the struck members still feel FLANKED).
 func _flanked(sq: int) -> bool:
+	if sq >= _sqft.size() or now - _sqft[sq] > AD.FLANK_MEMORY:
+		return false
 	for w in squads.members[sq]:
 		if now - flank_t[w] <= AD.FLANK_MEMORY:
 			return true
@@ -307,11 +325,22 @@ func _flanked(sq: int) -> bool:
 
 ## How many members of squad sq took a blow from behind in the last FLANK_MEMORY ticks.
 func _flanked_n(sq: int) -> int:
+	if sq >= _sqft.size() or now - _sqft[sq] > AD.FLANK_MEMORY:
+		return 0
 	var c := 0
 	for w in squads.members[sq]:
 		if now - flank_t[w] <= AD.FLANK_MEMORY:
 			c += 1
 	return c
+
+## _sqft[sq] = now (grown on demand; new slots read as "never").
+func _sqft_set(sq: int) -> void:
+	var k := _sqft.size()
+	if sq >= k:
+		_sqft.resize(sq + 1)
+		for i in range(k, sq + 1):
+			_sqft[i] = -AD.FLANK_MEMORY - 1
+	_sqft[sq] = now
 
 ## Strike a wall piece at tile (tx, ty) through the walls hook (breaching). Same maths with struct multiplier.
 func strike_wall(u: int, tx: int, ty: int) -> void:
@@ -406,10 +435,10 @@ func _suppress(v: int, amount: int) -> void:
 	# the fine hash cells (4 tiles) that reach the SUPP_RADIUS disc around v
 	var head: PackedInt32Array = spatial.fhead
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fb: int = fv << spatial.fbits     # only v's own faction's fine chains
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fb: int = fv << SP_FBITS     # only v's own faction's fine chains
 	var cx := xv >> sh
 	var cy := yv >> sh
 	var fx := xv - (cx << sh)
