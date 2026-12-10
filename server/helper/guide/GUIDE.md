@@ -11,7 +11,7 @@ The game talks about stages, but there is no stage counter in the game: each lay
 - Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.
 - Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).
 - Trade: the Trade menu opens on first contact with another civilization.
-- Army (stage 5): bandit raids are in the game (see Army), but the Army menu stays locked: there are no soldiers, walls or defences to build yet.
+- Army (stage 5): the Army menu is open from the start: build a Barracks, recruit soldiers, order their squads on the map, and build walls, gates, towers, turrets and traps against bandit raids (see Army).
 
 ## Difficulty levels
 
@@ -37,7 +37,7 @@ The controls card (More > Controls) shows:
     Left click (hold): gather, attack
     (on your building: take it down)
     Right click: place / open
-    1-9 open menus:
+    1-9 menus (map: squads):
     1 Build  2 Command mode  3 Map
     4 People  5 Tech  6 Economy
     7 Trade  8 Army  9 More
@@ -48,6 +48,8 @@ The controls card (More > Controls) shows:
     F / wheel: off-hand building
     Ctrl+wheel/F5 zoom  B waypoint
     Map: C home  H you  P power
+    Squads: click, right click order
+    Shift queue, right-drag a line
     T or / console  Esc menu
     Z sleep  P pause  - / = speed
     F1 hide HUD  F2 screenshot
@@ -62,7 +64,7 @@ The menu bar has 9 fixed slots (keys 1-9 or click). Every slot exists from the s
 - 5 Tech: also R
 - 6 Economy: locked (hint "Research Civics, build the Town Hall, then sign the town charter there") until the town is chartered; key G is the same as 6
 - 7 Trade: locked (hint "Meet another civilization to trade") until you meet another civilization
-- 8 Army: always locked (hint "Arrives with the army update"); there is no army screen yet
+- 8 Army: the Army screen: Recruit, Squads, Supply, Raids, Relations and Defences tabs (see Army)
 - 9 More: Options, Save, Controls, Console (T), Overview
 More > Overview opens the colony overview. Key 4 or Tab opens the People screen: with citizens off that is the colony overview itself; with citizens on it is the families list, and its "Colony overview" button opens the colony overview too. The overview's footer says "Tab or Esc to close" (with citizens on: "Tab or Esc to close. Tab again opens People.").
 In a sandbox world every slot opens (a slot whose screen does not exist yet says "Arrives in a later update").
@@ -359,7 +361,12 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 
 - Bandit raids: bandit camps appear 80 to 140 tiles from each colony (one at first, up to 4 per colony as the days pass). From game day 3 on Chill (day 2 on Hard) a camp may send a raid; Peaceful worlds have no raids. A new colony is not raided during its first 2 game days, and a colony whose player has been offline for 5 real minutes is not raided while they stay away.
 - When a raid arrives, News says "Bandits are raiding your colony (<n> of them)." The bandits walk to the colony's home, take a share of its stock and walk back to their camp. On Chill they are thieves and take at most 10% of the stock per raid; on Hard there is no cap and they come to fight.
-- Not playable yet: bandits and their camps are not drawn on the map, and nothing in the game can fight them (the hero's attack only hits creatures). Soldiers, the barracks, walls, gates, towers, turrets and spike traps are in the game's rules but in no menu. The Army menu (slot 8) is locked with "Arrives with the army update", and nothing in normal play unlocks it; in a sandbox world it says "Arrives in a later update". The console cannot spawn soldiers. Combat the player can take part in is the hero against night stalkers and grazers.
+- The hero's attack only hits creatures; soldiers are what fight bandits (and other players, see Multiplayer).
+- The Army screen (slot 8, key 8) has six tabs: Recruit, Squads, Supply, Raids, Relations and Defences.
+- Recruit: soldiers train at a Barracks (3x3, costs 20 logs, 20 stone, 10 planks; "Place Barracks" on this tab). Pick a finished barracks, a class (Militia, Guard, Swordsman, Archer, Rifleman, Rider, Medic) and how many (1 to 50 per order), then "Recruit". Recruits are adults from your colony, free ones first; the colony always keeps at least 4 workers, so an order that would leave fewer is refused. Training takes 3 game days, and recruits fight at half strength until trained. Recruits form squads by class, up to 12 soldiers per squad.
+- Squads: every squad you own, with its formation (Line, Column, Tight, Loose), its stance (Hold fire, Defensive, Aggressive), Select, and Discharge (press again to confirm; the soldiers go back to being colonists). Supply shows each squad's food (days left, "OUT OF SUPPLY" in red) and ammunition and each gun turret's ammo, Raids shows raids on your colony and the bandit camps, Relations shows the other players.
+- Defences: palisade, stone wall, gate, stone gate, watchtower, gun turret (needs Machining) and spike trap (needs Smelting), each with its cost; "Place" picks one. Palisades, stone walls and spike traps are laid in a line: press on the first tile and drag to the last. Gates, towers and turrets go one per click; the barracks goes once and the tool closes. Every tile shows green (can go) or red (cannot), with the reason under the cursor (for example "too far from your colony"). Right-click or Esc stops placing.
+- Ordering soldiers: click one of your soldiers (in the world or on the map), or its squad chip in the strip above the menu bar, to select its squad; Shift+click adds or removes a squad; double-click a chip to look at the squad. Then right-click the ground to move there, or an enemy to attack it. Shift+right-click queues the order after the current ones, Ctrl+right-click moves but fights on the way, and a right-drag draws a line the squad forms up along. Selected squads show a ring and their order path. The chip strip has Hold, Stop and Retreat for the selected squads. While the map is open, keys 1-9 pick squad chips (in the world view they stay the menu keys). Esc first closes the Army screen, then stops placing, then drops a drag, then drops the squad selection.
 
 ## Common causes (why did this happen)
 
@@ -397,4 +404,4 @@ With no goal chosen, the game offers up to 3 goal cards on the left of the scree
 - Kick and ban (host's Players panel): Kick removes an online player now; they see "You were kicked.", their colony stays and they can rejoin. Ban asks first ("Ban for good?": "Press again to ban <name> for good. Their colony stays."); the banned player sees "You were banned from this world.", can never join it again, and that world's Rejoin row is removed from their list. The panel also shows the invite code with Copy, and "New invite code": a new code stops the old one for new players; everyone with a colony there can still rejoin.
 - Moving a colony to a new PC: the host presses "Move to new PC" on that player's row to get a one-time claim code (Copy, Cancel). The player types it in the Claim code box on the Multiplayer page and joins. It works once, for 24 hours; after that the old PC can't play that colony ("The host moved your colony to another PC."). A bad code says "Wrong claim code. Check it, or ask the host for a new one (each code works once)." or "That claim code has expired. Ask the host for a new one." The host's own colony can't be moved this way. "Link another PC" on a player's row makes a one-time link code instead: typed the same way, it adds the other PC, and after that both PCs can play the colony (linked PCs are listed with Remove). On a server the admin can link its own colony this way too.
 - There is no player-to-player chat. The T console only runs commands (anything else is "Unknown command").
-- PvP (fighting other players) is not playable in this version: there are no soldiers, so players cannot attack each other's colonies, heroes or colonists.
+- PvP (fighting other players): the Host a World column has a "PvP" row with On and Off (On by default). The choice is saved with the world, and "Run as server" uses it too. With PvP on, soldiers can fight other players' soldiers and attack their colonies; New colonies are protected for their first 2 days. Peaceful worlds always have PvP off.
