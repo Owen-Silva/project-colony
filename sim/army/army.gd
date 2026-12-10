@@ -14,6 +14,7 @@ extends "res://sim/army/morale.gd"
 const Spatial = preload("res://sim/army/spatial.gd")
 const Squads = preload("res://sim/army/squads.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
+const Supply = preload("res://sim/army/supply.gd")
 
 const MELEE_REACH := AD.MELEE_FALLBACK_RNG * AD.SUB / 10
 const WAIT_DIST := 3 * AD.SUB
@@ -57,6 +58,8 @@ func _init() -> void:
 			and spatial.fmask == SP_FMASK and spatial.fbits == SP_FBITS, "combat.gd SP_* constants out of step with spatial.gd")
 	squads = Squads.new()
 	orders = OrdersArmy.new()
+	supply = Supply.new()          # wire-c H1 (combat.gd member): squads' food / ammo, army turret rows' rounds
+	supply.attach_squads(squads)   # supply writes squads.hungry / squads.food (morale reads hungry: H6, no morale_bp)
 	for i in AD.WARM_K:
 		_warm.append(PackedInt32Array())
 	fac_n.resize(AD.FACTION_MAX)
@@ -105,8 +108,17 @@ func spawn(k, fac: int, px: int, py: int, sq: int = -1) -> int:
 		squads.add(sq, u)
 		lod[u] = squads.lod[sq] if lod_force < 0 else lod_force    # forced (tests, arena): from the first tick
 		_pick_leader(sq)
+		if AD.is_player(fac) and not supply.has_squad(sq):
+			supply.add_squad(sq, _sup_now())   # wire-c H2: player squads (raid parties / bandits stay untracked)
+	if (flags[u] & AD.F_FIXED) != 0 and ammomax[u] > 0:
+		supply.add_turret(SUP_ROW + u, _sup_now(), {"ammo": ammomax[u]})   # wire-c H4: army turret rows' rounds
+		_sup_tu = true
 	_lists_dirty = true
 	return u
+
+## The tick supply stamps a change made outside Army.tick with (commands, spawns, kills between ticks).
+func _sup_now() -> int:
+	return int(sim.tick) if sim != null else clock
 
 ## Remove a unit row now (no casualty effects). Lanes use it for discharge and garrison hand-offs.
 func kill(u: int) -> void:
@@ -121,11 +133,14 @@ func _die(u: int, by: int, cause: String) -> void:
 	if state[u] != AD.St.DOWNED:
 		_occ_dec(tk[u])
 	spatial.remove(u)
+	if _sup_tu and (flags[u] & AD.F_FIXED) != 0:
+		supply.remove_turret(SUP_ROW + u)   # wire-c H4 (row ids are reused)
 	var sq := squad[u]
 	if sq >= 0:
 		var led: bool = squads.leader[sq] == u
 		squads.remove(sq, u)
 		if squads.size(sq) == 0:
+			supply.remove_squad(sq)   # wire-c H2: before destroy (squad ids are reused lowest-first)
 			squads.destroy(sq)
 			if orders != null:
 				orders.clear(sq)
@@ -409,6 +424,7 @@ func tick(s) -> void:
 		_posts = orders.posted     # after orders.tick (it may leave a post behind)
 	else:
 		_posts = false
+	supply.tick(now)               # wire-c H1: the away squads' slice (returns at once with none away)
 	_slows = defences != null and defences.has_slows()
 	los.begin_tick()
 	var fm := 0
@@ -449,7 +465,7 @@ func tick(s) -> void:
 		if (u & ((1 << AD.THINK_SHIFT) - 1)) == ph:
 			_think(u)
 			st = state[u]
-		# IDLE and GARRISON rows do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
+		# IDLE rows (and GARRISON rows with no target) do nothing this tick (nor would _act for a row _think left DOWNED or FREE)
 		if st == AD.St.FIGHT:
 			if stand[u] == 1 and ready[u] > now:
 				continue
@@ -460,6 +476,8 @@ func tick(s) -> void:
 				state[u] = AD.St.IDLE
 		elif st == AD.St.ROUT and (x[u] != gx[u] or y[u] != gy[u]):
 			_step(u, gx[u], gy[u], 1)
+		elif st == AD.St.GARRISON and target[u] >= 0 and not (stand[u] == 1 and ready[u] > now):
+			_act_garrison(u, 1)
 	if _close.size() > 0:
 		_closing_tick()
 	_wide = true
@@ -485,6 +503,8 @@ func tick(s) -> void:
 		if squads.alive[sq] != 0:
 			squads.second(sq, 1)
 			_squad_front(sq)
+			if AD.is_player(squads.faction[sq]):
+				_sup_home(sq)
 	if profile:
 		var dt_us := Time.get_ticks_usec() - t0
 		prof_ticks += 1
@@ -645,6 +665,9 @@ func _think(u: int) -> void:
 	var st := state[u]
 	if st == AD.St.ROUT or st == AD.St.DOWNED or st == AD.St.FREE:
 		return
+	if st == AD.St.GARRISON:
+		_think_garrison(u)
+		return
 	var sq := squad[u]
 	var op := AD.Op.ENGAGE
 	var stn := AD.Stance.AGGRESSIVE
@@ -740,6 +763,91 @@ func _order_goal(u: int, sq: int) -> void:
 		px = off
 	gx[u] = posmod(squads.ox[sq] + px, Defs.WORLD_W_SUB)
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
+
+## wire-c (wire-b's "for the next army.gd owner"): a garrisoned row never moves and never leaves GARRISON (only
+## Commands ungarrison, the defences eviction sweep, or CommandsArmy.pin for a DOWNED / routing row take it out).
+## A ranged row with rounds (not HOLD_FIRE) keeps a unit target only while it is in reach (the tower's
+## +GARRISON_RANGE is in rng) and, on its look phase or when struck, picks the best one in reach. Melee rows watch.
+func _think_garrison(u: int) -> void:
+	var v := target[u]
+	var sq := squad[u]
+	var arm := (flags[u] & AD.F_RANGED) != 0 and (ammomax[u] == 0 or ammo[u] > 0) \
+			and (sq < 0 or squads.stance[sq] != AD.Stance.HOLD_FIRE)
+	if v != -1 and (not arm or v <= -2 or _garrison_d2(u, v) < 0):
+		if v >= 0:
+			release_target(u)
+		target[u] = -1
+		stand[u] = 0
+		v = -1
+	if not arm or v != -1 or _foe[faction[u]] == 0:
+		return
+	var look := ((now / AD.WARM_K) & 1) != (u & 1) if _wide else ((u >> AD.THINK_SHIFT) & 3) == ((now >> AD.THINK_SHIFT) & 3)
+	if not look and wait_t[u] >= 0:
+		return
+	var r := reach_of(u, 0)
+	var best := _pick(u, r, r)
+	wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)
+	if best >= 0 and _garrison_d2(u, best) >= 0:
+		_set_target(u, best)     # (gx, gy) stay on the tower tile
+		if aware[u] < now + AD.AWARE_TICKS:
+			aware[u] = now + AD.AWARE_TICKS
+
+## Squared distance (SUB) from garrisoned u to unit v when v is a live, hostile, visible target inside u's exact reach
+## (reach_of(u, elev[v])); -1 otherwise.
+func _garrison_d2(u: int, v: int) -> int:
+	if v < 0 or v >= n or state[v] == AD.St.FREE or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+		return -1
+	if state[v] == AD.St.DOWNED and not _can_finish(u):
+		return -1
+	var dx := x[v] - x[u]
+	if dx > HALF_W or dx <= -HALF_W:
+		dx = Defs.wrap_delta_sub(x[v], x[u])
+	var dy := y[v] - y[u]
+	var d2 := dx * dx + dy * dy
+	var r := reach_of(u, elev[v])
+	if d2 > r * r:
+		return -1
+	if conc[v] != 0 and now - fired[v] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT * 4:
+		return -1
+	return d2
+
+## A garrisoned row shoots its target from the tower (never steps). Out of reach, out of sight or out of rounds: it
+## lets the target go (its next think picks again).
+func _act_garrison(u: int, dt: int) -> void:
+	var v := target[u]
+	if v < 0:
+		return
+	var d2 := _garrison_d2(u, v)
+	if d2 < 0 or (ammomax[u] > 0 and ammo[u] <= 0) or not _los_now(u, v):
+		release_target(u)
+		target[u] = -1
+		stand[u] = 0
+		return
+	_strikes(u, v, d2, false, dt)
+
+## wire-c H3 (once a second per live player squad): home = its leader within Defs.COLONY_RADIUS tiles of its
+## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
+## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
+## track yet (an older save) is tracked here, at home and full.
+func _sup_home(sq: int) -> void:
+	if not supply.has_squad(sq):
+		supply.add_squad(sq, now)
+	var inside := true
+	var l: int = squads.leader[sq]
+	if sim != null and l >= 0:
+		var p = sim.player(AD.faction_pid(squads.faction[sq]))
+		if p != null and p.colony != null:
+			inside = Defs.tile_dist(Vector2i(x[l] >> 8, y[l] >> 8), p.colony.home) <= Defs.COLONY_RADIUS
+	var away: bool = supply.is_away(sq)
+	if inside == away:
+		supply.set_home(sq, inside, now)
+		if inside:
+			supply.top_up_units(self, sq, now)
+
+## wire-c H4: _sup_tu (army turret rows tracked by supply) from the loaded supply (keys SUP_ROW + u sort last).
+func sup_sync() -> void:
+	var tk: PackedInt32Array = supply._tu_keys
+	_sup_tu = tk.size() > 0 and tk[tk.size() - 1] >= SUP_ROW
 
 func _target_ok(u: int, v: int, op: int) -> bool:
 	if v < 0 or v >= n or state[v] == AD.St.FREE or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:   # not is_live(v)
@@ -1141,6 +1249,8 @@ func _act(u: int, dt: int) -> void:
 	elif st == AD.St.MOVE or st == AD.St.ROUT:
 		if _step(u, gx[u], gy[u], dt) and st == AD.St.MOVE:
 			state[u] = AD.St.IDLE
+	elif st == AD.St.GARRISON:
+		_act_garrison(u, dt)
 
 ## u strikes v for every cooldown that ends inside this act's window [now, now + dt) (hot: dt = 1).
 func _strikes(u: int, v: int, d2: int, fallback: bool, dt: int) -> void:
@@ -1528,8 +1638,9 @@ func set_order(sq: int, op: int, tx: int, ty: int, tgt: int = -1) -> void:
 	squads.oy[sq] = ty * AD.SUB + AD.SUB / 2 if tx >= 0 else -1
 	squads.otarget[sq] = tgt
 	for u in squads.members[sq]:
-		if state[u] == AD.St.DOWNED or state[u] == AD.St.ROUT:
-			continue
+		var su := state[u]
+		if su == AD.St.DOWNED or su == AD.St.ROUT or su == AD.St.GARRISON:
+			continue     # a garrisoned row holds its tower (ungarrison takes it out)
 		if op == AD.Op.RETREAT or op == AD.Op.MOVE or op == AD.Op.IDLE:
 			if op != AD.Op.MOVE or squads.stance[sq] != AD.Stance.AGGRESSIVE:
 				release_target(u)
@@ -1605,6 +1716,7 @@ func from_dict(d: Dictionary) -> void:
 		orders.posted = any
 		_posts = any
 	_rebuild_derived()
+	sup_sync()   # wire-c H4 (the Sim loads supply after the army and syncs again)
 
 ## Derived data (never saved): spatial hash, occupancy, LOD lists.
 func _rebuild_derived() -> void:

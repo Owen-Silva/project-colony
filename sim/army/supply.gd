@@ -172,9 +172,11 @@ func _drop_holder(h: int) -> void:
 	for f in ["h_kind", "h_key", "away_t", "stamp", "out", "out_t"]:
 		var a: PackedInt32Array = get(f)
 		a.resize(nh)
+		set(f, a)   # wire-c: write back (a packed array read through get() may be a copy)
 	for f in ["amt", "cap", "req", "claim", "req_t"]:
 		var a: PackedInt32Array = get(f)
 		a.resize(nh * R)
+		set(f, a)
 
 func _set_caps(h: int, caps: Dictionary, full: bool) -> void:
 	for id in caps:                      # caps come from the caller; unknown ids are defined (no burn, not vital)
@@ -597,6 +599,7 @@ func load_dict(d: Dictionary) -> void:
 	for f in ["h_kind", "h_key", "away_t", "stamp", "out", "out_t", "amt", "cap", "req", "claim", "req_t", "_sq_keys", "_tu_keys", "_away"]:
 		var a: PackedInt32Array = get(f)
 		a.resize(0)
+		set(f, a)   # wire-c: write back (see _drop_holder)
 	_sq.clear()
 	_tu.clear()
 	if d.is_empty():
