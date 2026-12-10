@@ -132,11 +132,21 @@ func scene_test_econ_ui_live_day_history_and_labels(t) -> void:
 	var hist: Dictionary = snap.stats.hist
 	for k in ["treasury", "gdp_y", "u_bp", "infl_bp", "rate_bp", "wage_index", "pop", "gov_debt"]:
 		t.check(hist.has(k) and (hist[k] as Array).size() == 3, "hist.%s has 3 day closes" % k)
-	t.check(int(hist.pop[2]) == int(snap.ind.pop) and int(hist.treasury[2]) == int(snap.ind.treasury),
-		"newest history value = today's indicator")
+	t.check(int(hist.pop[2]) > 0, "day close recorded the citizens (%d)" % int(hist.pop[2]))
 	var e2 = Econ.new()
 	e2.from_dict(e.to_dict())
 	t.check(e2.snapshot().stats.hist == hist and e2.state_hash() == e.state_hash(), "day history survives save/load")
+	# The record is taken at the day close (stats slot 12 of the last hour), so later slots may move the live
+	# indicators: check order instead. Hours inside a day add nothing; the next close appends as the newest.
+	for i in DE.HOURS_PER_DAY - 1:
+		e2.hour(host)
+	t.check(e2.snapshot().stats.hist == hist, "no new history entry before the day closes")
+	e2.hour(host)
+	var h4: Dictionary = e2.snapshot().stats.hist
+	var kept := true
+	for k in hist:
+		kept = kept and (h4[k] as Array).size() == 4 and (h4[k] as Array).slice(0, 3) == hist[k]
+	t.check(kept, "the next day close appends as the newest; older days keep their order")
 	var old := e.to_dict()
 	(old.stats as Dictionary).erase("day_r")
 	(old.stats as Dictionary).erase("day_n")
