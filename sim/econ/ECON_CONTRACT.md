@@ -122,6 +122,32 @@ Charter [model 11.1], in this order (all inside `charter()`; L1 code calls each 
    each working class = 5 days of subsistence for its members. Bank equity starts at 0. Reserve targets from `inp.reserve`.
 4. `news.log(CHARTER, 0, CHARTER, 0)`; snapshot built; `phase_next = 0` (the first hour starts at the next `t % 750 == 0`).
 
+### 3.1a Citizens charter: the handover (lane charter-handover)
+
+In a citizens world (`colony.cit_host != null`) `econ_charter_input()` adds, and nowhere else:
+
+```
+"households": Array of {"hid": int, "members": int, "claims": Array[int] (RES_COUNT; claims + market escrow)},
+"public_stock": Array[int] (citizens `pub`, RES_COUNT long),
+"buildings"[i]."own": int (owning household id; 0 = public)
+```
+
+The facade's `_derive_jobs` then splits rows: `own > 0` rows go to `"firm_jobs"` (`[bid, si, lab, skl, pro, own]`),
+the rest stay in `"pub_jobs"`/`"jobs_cls"`; `"jobs_all"` (both) is what households uses to size the labour force, so
+nobody who had a job starts unemployed. After the normal charter steps 1-4, `_handover(x, t)`:
+1. Values every household claim at `market.prices` (`DE.good_of_res`) and mints that value (`charter_grant`, CHARTER)
+   to the HH classes by population share (largest remainder). Goods stay in the colony store; the citizens ledger
+   folds every claim into `pub` (CITIZENS_CONTRACT 4.4), so value is conserved: goods to the town, money to the families.
+2. Each `firm_jobs` row becomes a firm, as privatize does: `firms.create(kind, -1, ACC_HH + OWN)`, `activate(fid, lvl)`
+   with the smallest level whose jobs cover the row, working capital `sector_wage x max(w, jobs) x PRIV_WORKING_DAYS`
+   minted and booked with `note_capital`. Its workers move from the GOV pool to the firm (`em_work`/`workers_c`,
+   capped by what GOV holds) at the class wage (`labor.wage(c)`, the 3.2 multiples).
+3. Records `econ.cit_hand = {claims_value, capital, goods[RES], rows: [[bid, fid, owner_hid, serial]], tick}`.
+   Reads: `econ.firm_of_building(bid) -> fid or -1`, `econ.handover_firms() -> [[bid, fid, owner_hid]]`
+   (rows whose firm is dead or reused, by serial, are skipped).
+
+Unchartered and non-citizens worlds never see these keys, so their saves and hashes are unchanged.
+
 ### 3.2 Host API (L1b adds these to `colony.gd`; `host_stub.gd` implements the same)
 
 ```
@@ -303,6 +329,7 @@ has one code path whoever pulls it. The three officials commands themselves are 
   "exch": {...}, "cur": {...}, "fx": {...}, "officials": {...} }
 ```
 
+Optional key `"cit"`: `econ.cit_hand` (3.1a), written only after a citizens charter; absent = `{}`.
 Packed arrays are saved as plain Arrays (`F.unpack`) and rebuilt with `F.pack`. Rings are saved as arrays plus a head index.
 No derived caches are saved (snapshot, indicators, why); I13 checks load -> hash == saved hash.
 The state hash covers econ through `colony.canonical()` once L1b adds the key.
