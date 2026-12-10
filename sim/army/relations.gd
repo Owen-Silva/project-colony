@@ -389,7 +389,7 @@ func theft_cap(stock: int) -> int:
 ## the HQ still stands. Chill: reaching the floor = defeated -> fresh 2-day protection (returns true). Hard: no
 ## HQ and nothing left = eliminated (restart queued; returns true).
 func building_lost(a: int, b: int, _is_hq: bool, hq_left: bool, others_left_after: int, t: int) -> bool:
-	if not live(b):
+	if not live(b) or not war(t):                # only a landed PvP hit (war on at t) destroys a building here
 		return false
 	if difficulty == Defs.Difficulty.CHILL:
 		if others_left_after <= CHILL_KEEP and not protected(b, t):
