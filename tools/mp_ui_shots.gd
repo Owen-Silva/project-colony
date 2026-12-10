@@ -15,6 +15,10 @@ extends SceneTree
 ##     overview_mp           the Colony overview's Players button (multiplayer only)
 ##     tab_list_2p / _6p     the hold-` players list with ping (lane ping-list): host + 1 friend; a client's view of
 ##                           6 colonies (mixed pings, one offline, one the world is waiting for)
+##     tab_hold_4p           (lane mp-ux) Tab HELD in multiplayer through main's real key path and the list's own 0.2 s
+##                           timer: 4 players online (host view, one the world waits for); the log line after it
+##                           says People stayed shut. tab_tap_people: a Tab tap = People opens on the release.
+##                           --tabhold: the game phase shoots only these; --sizes=WxH,WxH overrides the sizes.
 ## The fake session is bound to the HUD only (hud.bind_session): Contract and the sim stay single player.
 ## Every saved shot logs "MP UI SHOT <name> <size>".
 ## Usage: <godot> --path . --resolution 1920x1080 -s tools/mp_ui_shots.gd -- --phase=title --out=DIR
@@ -73,6 +77,9 @@ var _host: FakeSession
 var _client: FakeSession
 var _tab2: FakeSession
 var _tab6: FakeSession
+var _tab4: FakeSession
+var _tabhold_only := false
+var _sizes: Array = []
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -80,11 +87,22 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--phase="):
 			phase = a.substr(8)
+		elif a == "--tabhold":
+			_tabhold_only = true
+		elif a.begins_with("--sizes="):
+			for wh in a.substr(8).split(","):
+				var p := wh.split("x")
+				if p.size() == 2:
+					_sizes.append(Vector2i(int(p[0]), int(p[1])))
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([3.0, func(): print("MP UI phase %s, window %s" % [phase, root.get_window().size])])
 	var sizes: Array = SIZES + (TITLE_EXTRA_SIZES if phase == "title" else [])
+	if not _sizes.is_empty():
+		sizes = _sizes
+		_q.append([0.2, func(): root.get_window().size = _sizes[0]])
+		_q.append([1.0, func(): print("MP UI window %s (asked %s)" % [root.get_window().size, _sizes[0]])])
 	for i in sizes.size():
 		var sz: Vector2i = sizes[i]
 		var tag := str(sz.y)
@@ -93,6 +111,8 @@ func _initialize() -> void:
 			_q.append([1.0, func(): print("MP UI window %s (asked %s)" % [root.get_window().size, sz])])
 		if phase == "title":
 			_title_steps(tag, i >= SIZES.size())
+		elif _tabhold_only:
+			_tab_hold_steps(tag)
 		else:
 			_game_steps(tag)
 	_q.append([0.3, func(): print("MP UI DONE %s" % phase)])
@@ -231,6 +251,9 @@ func _sessions() -> void:
 		_p(2, "Leo", "Ashen Clans", false), _p(3, "Ana", "Tidewater", true, false, false, 312)]
 	_tab2 = FakeSession.new()                       # the hold-` list, host view: me + one friend
 	_tab2.list = [_p(0, "Owen", "Riverfolk", true, true, true), _p(1, "Mia", "Stonehold", true, false, false, 48)]
+	_tab4 = FakeSession.new()                       # lane mp-ux: Tab held, host view, 4 online, Ana stalling
+	_tab4.list = [_p(0, "Owen", "Riverfolk", true, true, true), _p(1, "Mia", "Stonehold", true, false, false, 48),
+		_p(4, "Kai", "Emberfall", true, false, false, 172), _p(3, "Ana", "Tidewater", true, false, false, 312, true)]
 	_tab6 = FakeSession.new()                       # client view (me = Mia): mixed pings, one offline, one stalling
 	_tab6.role = "client"
 	_tab6.my_pid = 1
@@ -259,6 +282,30 @@ func _game_steps(tag: String) -> void:
 	_q.append([0.1, func(): _show_tab(_tab6)])
 	_q.append([0.6, func(): _shot("tab_list_6p_%s" % tag)])
 	_q.append([0.1, func(): _show_tab(null)])
+
+## Lane mp-ux: Tab through main's own key handler (as a real press), the list's own timer shows it, then the release.
+func _tab_hold_steps(tag: String) -> void:
+	_q.append([0.1, func(): _start_roster()])
+	_q.append([0.1, func(): _hud().bind_session(_tab4)])
+	_q.append([0.3, func(): _tab_key(true)])
+	_q.append([0.6, func(): _shot("tab_hold_4p_%s" % tag)])
+	_q.append([0.05, func(): _tab_key(false)])
+	_q.append([0.1, func(): _tab_key(true)])
+	_q.append([0.05, func(): _tab_key(false)])
+	_q.append([0.6, func(): _shot("tab_tap_people_%s" % tag)])
+	_q.append([0.1, func(): _tab_key(true)])     # People open: the press closes it at once
+	_q.append([0.05, func(): _tab_key(false)])
+	_q.append([0.1, func(): _show_tab(null)])
+
+func _tab_key(down: bool) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = KEY_TAB
+	e.keycode = KEY_TAB
+	e.pressed = down
+	root.push_input(e)
+	var tl = _hud().tab_list
+	print("MP UI tab %s: list shown=%s held=%.2f people_open=%s" % ["down" if down else "up", tl.shown, tl.tab_held,
+		main.menus.open_slot() == main.menus.slot_of("people")])
 
 func _hud():
 	return main.hud if main != null and "hud" in main and main.hud != null else null
