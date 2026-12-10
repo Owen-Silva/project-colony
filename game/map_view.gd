@@ -1742,6 +1742,7 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 	var ex = sim_explore(sim, me_of(v) if is_mp(sim) else 0)
 	if ex == null or ex.waypoints.is_empty():
 		return
+	_wp_taken.clear()
 	var tex := _wp_atlas()
 	var s := float(maxi(1, px))
 	var small := edge.has_area()
@@ -1783,7 +1784,39 @@ static func draw_waypoints(o, v, sim, labels: bool = false, px: int = 1, edge: R
 			o.draw_texture_rect_region(tex, r, fsrc, col)
 			o.draw_texture_rect_region(tex, r, osrc, Color.WHITE)
 		if font != null:     # caps (7 font px) centred on the pin's head (head centre ~ 3.5 pin px down)
-			o.draw_string(font, Vector2(r.end.x + 2.0 * lk, roundf(r.position.y + 3.5 * s + 3.5 * lk)), w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+			var at := _wp_label_at(r, String(w.name), font, fs, float(lk), s)
+			o.draw_string(font, at, w.name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, WP_LABEL_COL)
+
+## Lane polish (10c): name boxes drawn this call (reused) and name widths (name -> [font size, width]).
+static var _wp_taken: Array[Rect2] = []
+static var _wp_name_w := {}
+
+## Lane polish (10c): where a waypoint's name goes (baseline start): right of its pin as before, unless that box
+## overlaps a name drawn earlier this call ("QA camp" on "Home" when zoomed out); then left of the pin, a line
+## under, a line over; all taken = right of the pin. The box is taken either way.
+static func _wp_label_at(r: Rect2, nm: String, font: Font, fs: int, lk: float, s: float) -> Vector2:
+	var c = _wp_name_w.get(nm)
+	if c == null or int(c[0]) != fs:
+		c = [fs, font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x]
+		_wp_name_w[nm] = c
+	var w: float = c[1]
+	var base := roundf(r.position.y + 3.5 * s + 3.5 * lk)
+	var h := 8.0 * lk                    # caps (7 font px) + a px
+	var right := r.end.x + 2.0 * lk
+	var spots: Array = [Vector2(right, base), Vector2(r.position.x - 2.0 * lk - w, base), Vector2(right, base + h + lk),
+		Vector2(right, base - h - lk)]
+	var pick: Vector2 = spots[0]
+	for sp: Vector2 in spots:
+		var ok := true
+		for t: Rect2 in _wp_taken:
+			if t.intersects(Rect2(sp.x, sp.y - 7.0 * lk, w, h).grow(lk)):
+				ok = false
+				break
+		if ok:
+			pick = sp
+			break
+	_wp_taken.append(Rect2(pick.x, pick.y - 7.0 * lk, w, h))
+	return pick
 
 ## Minimap: an off-rect waypoint as a disc on the edge (inset so the arrow's tip is ~4 px inside) and an
 ## arrow pointing along `off` (the waypoint's offset from the rect centre c, in screen px).
