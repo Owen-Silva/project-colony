@@ -60,7 +60,6 @@ const D_OF := [5, 6, 7, 4, -1, 0, 3, 2, 1]   # index (dy+1)*3 + (dx+1) -> direct
 static var last_stats := PackedInt32Array([0, 0, 0, 0, 0])
 static var last_phase_us := PackedInt32Array()   # debug/tests: plan()'s time per Job phase (PH_* index)
 
-const Defs = preload("res://sim/defs.gd")   # (letters-sim: the stub did not parse without it; drop if the route lane has it)
 
 static func plan(world, from: Vector2i, to: Vector2i) -> PackedInt32Array:
 	var j := Job.new(world, from, to)
