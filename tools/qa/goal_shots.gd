@@ -6,9 +6,10 @@ extends SceneTree
 ##   busy_check   the checklist under the starter Controls card, with STORAGE FULL and a "Saved" toast
 ##                (busy_strip: the strip is taller than the room left, so it waits hidden while the card is up)
 ##   reopen       the dismissed state (the small "Goals" button)
+##   wait_pressed the strip after pressing the held-back strip's "Goals" wait button (Controls card up, no banner)
 ## Each shot also saves a nearest-neighbour crop of the left column ("goal_<name>_<height>_crop.png", 2x at 720).
 ## Goal state is set directly on sim.players[me].goals (a shot-only edit) and the UI is refreshed by hand.
-## Every shot logs "GOAL SHOT <name> <w>x<h>" (5 a size = 10) plus "GOAL RECT" / "GOAL OVERLAP" / "GOAL CLEAR" lines:
+## Every shot logs "GOAL SHOT <name> <w>x<h>" (6 a size = 12) plus "GOAL RECT" / "GOAL OVERLAP" / "GOAL CLEAR" lines:
 ## the column's rect against the Controls card, the banner, the toast, the res bar, the bottom cluster and the menu bar.
 ## Usage: <godot> --path . --resolution 1280x720 -s tools/qa/goal_shots.gd -- --no-title --out=DIR
 ## Cloud: tools/qa/cloud_goal_shots.sh
@@ -100,25 +101,34 @@ func _steps(tag: String) -> void:
 	_q.append([0.6, func(): _goal_state("check"); _shot("check_%s" % tag)])
 	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(false); _fill(true); main.hud.toast("Saved"); _goal_state("strip")])
 	_q.append([0.5, func(): _fill(true); _goal_state("strip"); _shot("busy_strip_%s" % tag)])
-	_q.append([0.1, func(): _press_wait(tag)])
+	_q.append([0.1, func(): _press_wait(tag, "banner")])
+	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(false); _fill(false); _goal_state("strip")])
+	_q.append([0.5, func(): _goal_state("strip"); _press_wait(tag, "controls")])
+	_q.append([0.5, func(): _shot("wait_pressed_%s" % tag)])
 	_q.append([0.1, func(): _sh().show_help(); _sh().set_help_full(false); _fill(true); main.hud.toast("Saved"); _goal_state("check")])
 	_q.append([0.5, func(): _fill(true); _goal_state("check"); _shot("busy_check_%s" % tag)])
 	_q.append([0.1, func(): _sh().close_help(); _fill(false); _goal_state("reopen")])
 	_q.append([0.6, func(): _goal_state("reopen"); _shot("reopen_%s" % tag)])
 
 ## The held-back strip's "Goals" wait button, pressed (lane goal-cards-3): the Controls card goes away and the strip
-## shows. Logs "GOAL WAIT PRESS <tag> ok|FAIL before=<shown> after=<shown> help=<rect>".
-func _press_wait(tag: String) -> void:
+## shows. Logs "GOAL WAIT PRESS <tag> <case> ok|FAIL|INFO before=<shown> after=<shown> help=<rect>".
+## case "controls": only the Controls card holds the strip back -> the press must show the strip (ok/FAIL).
+## case "banner": STORAGE FULL is up too; the banner moves under the clock once the card is gone, so the strip may
+## still not fit at 720 (INFO: the press must still close the card).
+func _press_wait(tag: String, kase: String) -> void:
 	var u = _ui()
 	if u == null:
 		return
 	var before: String = u.shown
 	if before != "wait":
-		print("GOAL WAIT PRESS %s FAIL before=%s (no wait button to press)" % [tag, before])
+		print("GOAL WAIT PRESS %s %s FAIL before=%s (no wait button to press)" % [tag, kase, before])
 		return
 	u.wait_btn.pressed.emit()
-	var ok: bool = u.shown == "strip" and not _sh().help_rect().has_area() and u.col.visible and not u.wait_btn.visible
-	print("GOAL WAIT PRESS %s %s before=%s after=%s help=%s placed=%s" % [tag, "ok" if ok else "FAIL", before, u.shown, _sh().help_rect(), u.placed])
+	var closed: bool = not _sh().help_rect().has_area()
+	var ok: bool = closed and u.shown == "strip" and u.col.visible and not u.wait_btn.visible
+	var verdict := "ok" if ok else ("FAIL" if kase == "controls" or not closed else "INFO")
+	print("GOAL WAIT PRESS %s %s %s before=%s after=%s help=%s placed=%s banner=%s" % [tag, kase, verdict, before, u.shown,
+		_sh().help_rect(), u.placed, _sh().banner_rect()])
 
 func _shot(name: String) -> void:
 	var img: Image = root.get_texture().get_image()
