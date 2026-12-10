@@ -274,7 +274,7 @@ func test_swim_no_attack_in_water(t) -> void:
 			t.check(hp1 < hp0, "test setup: the dry control fight dealt no damage")
 
 func test_swim_fighter_in_water_wades_to_bank(t) -> void:
-	# a militia fighting at a river's west bank is put into the river (as a chase could step it in): it drops its
+	# a militia fighting at a river's west bank is put into the river (as a move order could step it in): it drops its
 	# target, takes no FIGHT state, wades back to the nearest bank without drowning, and fights again once dry
 	var a = _lake_arena([[1, 4]], 40)
 	var u: int = Core._put(a, "militia", 0, BX - 1, BY)
@@ -288,6 +288,7 @@ func test_swim_fighter_in_water_wades_to_bank(t) -> void:
 			fought = i
 			break
 	t.check(fought >= 0, "test setup: the militia never started fighting on the bank")
+	a.state[u] = AD.St.MOVE      # a chase never wades in (round 3): put it in as an order's move would
 	a._stx = (BX + 6) * SUB      # the step's heading (east, over the 4-tile river): a short swim
 	a._sty = BY * SUB + SUB / 2
 	t.check(a._enter(u, (BX + 2) * SUB + SUB / 2, BY * SUB + SUB / 2), "test setup: could not step into the river")
@@ -318,6 +319,44 @@ func test_swim_fighter_in_water_wades_to_bank(t) -> void:
 	t.check(dry_at >= 0, "never reached the bank")
 	t.check(max_air < full, "ran out of breath (air %d of %d)" % [max_air, full])
 	t.check(refought, "never picked a target again once dry")
+
+func test_swim_no_auto_chase_into_water(t) -> void:
+	# swim round 3 (river-edge dance): a dry fighter whose own pick stands across a 3-tile river never steps in (it
+	# used to wade in, go wet, drop the target, wade back, re-pick it and step in again about once a second); it
+	# stops at the bank and lets the target go. Bandits the same. An ATTACK order on that enemy does take it across.
+	for fac in [0, AD.Faction.BANDIT]:
+		var foe: int = AD.Faction.BANDIT if fac == 0 else 0
+		var a = _lake_arena([[1, 3]], 40)
+		var m: int = Core._squad_of(a, fac, "militia" if fac == 0 else "bandit_thug", 1, BX - 3, BY, 1)
+		a.squads.stance[m] = AD.Stance.AGGRESSIVE
+		var u: int = a.squads.members[m][0]
+		var b: int = Core._squad_of(a, foe, "bandit_thug" if fac == 0 else "militia", 1, BX + 5, BY, 1)
+		a.squads.stance[b] = AD.Stance.HOLD_FIRE     # a passive target that stays on the far bank
+		a.set_order(b, AD.Op.HOLD, -1, -1)
+		var v: int = a.squads.members[b][0]
+		var picked := false
+		var wet_ticks := 0
+		for i in 10 * Defs.TICK_RATE:
+			a.tick(null)
+			picked = picked or a.target[u] == v
+			if a.wet[u] != 0:
+				wet_ticks += 1
+			t.check(_tile_x(a, u) <= 0, "fac %d tick %d: stepped onto the water (tile %+d)" % [fac, i, _tile_x(a, u)])
+		t.check(picked, "fac %d: test setup: never picked the enemy across the river" % fac)
+		t.check(wet_ticks == 0, "fac %d: %d wet ticks on an auto chase" % [fac, wet_ticks])
+		t.check(a.target[u] != v or _tile_x(a, u) == 0, "fac %d: still chasing at tile %+d" % [fac, _tile_x(a, u)])
+		# Owen's ATTACK order on the same enemy crosses: it swims (no fighting while wet), then fights on the far bank
+		a.set_order(m, AD.Op.ATTACK, BX + 5, BY, v)
+		var swam := false
+		var fought := false
+		for i in 20 * Defs.TICK_RATE:
+			a.tick(null)
+			swam = swam or a.wet[u] != 0
+			if a.wet[u] == 0 and _tile_x(a, u) >= 4 and a.target[u] == v and a.state[u] == AD.St.FIGHT:
+				fought = true
+				break
+		t.check(swam, "fac %d: the ATTACK order never took it into the water" % fac)
+		t.check(fought, "fac %d: the ATTACK order never got it fighting on the far bank (tile %+d, wet %d)" % [fac, _tile_x(a, u), a.wet[u]])
 
 # --- Determinism --------------------------------------------------------------------------------------------
 

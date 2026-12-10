@@ -727,6 +727,14 @@ func _think(u: int) -> void:
 	if scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u])):
 		var best := _pick(u, acq, sight[u] * env_sight_pct / 100)
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
+		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
+			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
+			# the bank), so it lets this one go; the re-pick drops it again while the water still lies between
+			if best == v:
+				release_target(u)
+				stand[u] = 0
+				v = -1
+			best = -1
 		if best != v and best != -1:
 			_set_target(u, best)
 			v = best
@@ -765,6 +773,38 @@ func _think(u: int) -> void:
 		_dry_goal(u)
 		if gx[u] != x[u] or gy[u] != y[u]:
 			state[u] = AD.St.MOVE
+
+## True when u, dry, would have to swim to fight v (a row, or -2 - pid a hero): the first tile from u toward v is
+## water and v is out of u's reach. A chase u picked by itself never wades in, so it drops such a target rather than
+## stand at the bank for good or (before swim round 3) step in, go wet, wade back out and re-pick it, a dance at the
+## river's edge. One tile read: O(1).
+func _wet_way(u: int, v: int) -> bool:
+	var vx: int
+	var vy: int
+	var r: int
+	if v >= 0:
+		vx = x[v]
+		vy = y[v]
+		r = reach_of(u, elev[v]) if (flags[u] & AD.F_RANGED) != 0 else maxi(rng[u], MELEE_REACH)
+	else:
+		var pid := -2 - v
+		if sim == null or pid >= sim.players.size():
+			return false
+		var h = sim.players[pid].hero
+		vx = h.x
+		vy = h.y
+		r = maxi(rng[u], MELEE_REACH)
+	var dx := Defs.wrap_delta_sub(vx, x[u])
+	var dy := vy - y[u]
+	if dx * dx + dy * dy <= r * r:
+		return false     # in reach from where it stands (a bowman on the bank shoots over the river)
+	var d := Los.dir8(dx, dy)
+	return los.tile((x[u] >> 8) + Los.DX8[d], (y[u] >> 8) + Los.DY8[d]) == Defs.Terrain.WATER
+
+## True when u's target is its squad's ATTACK order target: that chase may swim (an order crosses water).
+func _ordered_chase(u: int) -> bool:
+	var sq := squad[u]
+	return sq >= 0 and squads.op[sq] == AD.Op.ATTACK and squads.otarget[sq] >= 0 and squads.otarget[sq] == target[u]
 
 ## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
@@ -1589,8 +1629,10 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	var w := 0
 	if ei >= Los.WET:
 		# wading in from dry land: only for a swim it can finish (no more than SWIM_RUN_MAX tiles of open water toward
-		# where it is going); else it stops at the bank (a router, a man already swimming keep going)
-		if wet[u] == 0 and los.water_run(ntx, nty, _stx >> 8, _sty >> 8, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX:
+		# where it is going); else it stops at the bank (a router, a man already swimming keep going). A chase never
+		# wades in unless it is the squad's ATTACK order target (orders cross water; a target it picked itself does not)
+		if wet[u] == 0 and ((state[u] == AD.St.FIGHT and not _ordered_chase(u)) \
+				or los.water_run(ntx, nty, _stx >> 8, _sty >> 8, Defs.SWIM_RUN_MAX) > Defs.SWIM_RUN_MAX):
 			return false
 		w = 1
 		ei -= Los.WET
