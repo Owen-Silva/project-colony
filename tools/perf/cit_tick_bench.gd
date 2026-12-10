@@ -100,6 +100,15 @@ func _prof_window(s, name: String, n: int) -> void:
 	if cprof is PackedInt64Array:
 		cprof.fill(0)
 		cobj.set("prof", cprof)
+	var pl = cobj.get("planner") if cobj != null else null
+	var pprof = pl.get("prof") if pl != null else null   # lane cit-perf-3: planner.step states (lane tree only)
+	var w0 := 0
+	var f0 := 0
+	if pprof is PackedInt64Array:
+		pprof.fill(0)
+		pl.set("prof", pprof)
+		w0 = int(pl.get("warm_calls"))
+		f0 = int(pl.get("full_calls"))
 	for i in n:
 		for k in CitHost.prof.size():
 			CitHost.prof[k] = 0
@@ -123,3 +132,8 @@ func _prof_window(s, name: String, n: int) -> void:
 		print("CITSTEP %s pay=%.2f review=%.2f event=%.2f planner=%.2f siting=%.2f land=%.2f market=%.2f reviews_run=%d staff=%.2f"
 			% [name, cp[0] / float(n), cp[1] / float(n), cp[2] / float(n), cp[3] / float(n), cp[4] / float(n),
 			cp[5] / float(n), cp[6] / float(n), cp[7], cp[8] / float(n)])
+	if pprof is PackedInt64Array:
+		var pp: PackedInt64Array = pl.get("prof")
+		print("CITPLAN %s start=%.2f collect=%.2f patch=%.2f scan=%.2f warm=%.2f full=%.2f scanned=%d searches=%d warm_calls=%d full_calls=%d"
+			% [name, pp[0] / float(n), pp[1] / float(n), pp[2] / float(n), pp[3] / float(n), pp[4] / float(n),
+			pp[5] / float(n), pp[6], pp[7], int(pl.get("warm_calls")) - w0, int(pl.get("full_calls")) - f0])

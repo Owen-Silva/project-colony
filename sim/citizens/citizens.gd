@@ -195,6 +195,7 @@ func _step_prof(tick: int) -> void:
 			prof[7] += 1
 	t = _lap(2, t)
 	if not heavy:
+		planner.prof_clock = prof_clock
 		planner.step(tick)
 	t = _lap(3, t)
 	if _siting.size() > 0:
