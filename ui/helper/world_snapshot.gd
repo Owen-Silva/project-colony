@@ -106,7 +106,9 @@ static func context(main, events = null) -> Dictionary:
 	var net = main.get("net")
 	var mode := "solo"
 	if net != null:
-		mode = "multiplayer client" if String(net.get("role")) == "client" else "multiplayer host"
+		mode = net_mode(net)
+		if net is Object and Contract.session() == net:
+			me = Contract.me_pid()     # MY pid from the bound session (a server's admin client plays colony 0)
 	var ctx := {"sim": sim, "me": me, "mode": mode, "events": events}
 	var menus = main.get("menus")
 	if menus != null and menus.has_method("slot_of") and menus.has_method("is_unlocked"):
@@ -133,6 +135,19 @@ static func context(main, events = null) -> Dictionary:
 		var tb = hud.get("toast_box")
 		ctx["toast_on"] = tb != null and bool(tb.visible)
 	return ctx
+
+## The "Mode:" words for main's net (a session node, or a Dictionary in tests): host / client, and when the world
+## runs as a server (session.server_mode()) say so, plus admin (session.is_admin()) for the client that runs it.
+static func net_mode(net) -> String:
+	var client := String(net.get("role")) == "client"
+	var server := net is Object and net.has_method("server_mode") and bool(net.server_mode())
+	if not server:
+		return "multiplayer client" if client else "multiplayer host"
+	if not client:
+		return "multiplayer server (plays no colony)"
+	var admin := net.has_method("is_admin") and bool(net.is_admin())
+	return "multiplayer client of a server, admin (may kick, ban, move and link PCs)" if admin \
+		else "multiplayer client of a server"
 
 ## The text for a context: every section, then the cap (MAX), then ASCII. Never longer than MAX; the header stays.
 func build_ctx(ctx: Dictionary) -> String:
