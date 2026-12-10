@@ -120,12 +120,20 @@ static func live_session(from: Node):
 		n = n.get_parent()
 	return null
 
+## The live Players panel in `from`'s tree, or null (skips one already on its way out).
+static func find(from: Node):
+	if from == null or not from.is_inside_tree():
+		return null
+	for p in from.get_tree().get_nodes_in_group(GROUP):
+		if is_instance_valid(p) and not p.is_queued_for_deletion():
+			return p
+	return null
+
 ## The one Players panel in this tree (the HUD's or the People screen's), made under `owner_node` if none yet.
 static func shared(owner_node: Node):
-	if owner_node.is_inside_tree():
-		var p = owner_node.get_tree().get_first_node_in_group(GROUP)
-		if p != null and is_instance_valid(p) and not p.is_queued_for_deletion():
-			return p
+	var p = find(owner_node)
+	if p != null:
+		return p
 	var made = load("res://ui/players_panel.gd").new()
 	owner_node.add_child(made)
 	return made

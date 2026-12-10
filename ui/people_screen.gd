@@ -165,10 +165,9 @@ func close() -> void:
 	_open = false
 	root.visible = false
 	set_process(false)
-	if is_inside_tree():
-		var pp = get_tree().get_first_node_in_group(PlayersPanel.GROUP)
-		if pp != null and pp.is_open():
-			pp.close()
+	var pp = PlayersPanel.find(self)
+	if pp != null and pp.is_open():
+		pp.close()
 	closed.emit()
 
 ## The Players panel on the live session (multiplayer only; the button is hidden otherwise).
