@@ -90,6 +90,7 @@ static func build() -> String:
 		_intro(),
 		_difficulty(),
 		_controls(),
+		_sound(),
 		_modes(),
 		_resources(),
 		_buildings(),
@@ -100,6 +101,7 @@ static func build() -> String:
 		_hazards(),
 		_creatures(),
 		_population(),
+		_citizens(),
 		_tech(),
 		_power_industry(),
 		_economy(),
@@ -449,6 +451,76 @@ static func _population() -> String:
 	out.append("- Pull (0-100, recomputed daily; the People screen shows it as \"People want to move here\"): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age and after raids). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
 	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
+	return lines(out)
+
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const GovScreen = preload("res://ui/gov_screen.gd")
+const BldgCrew = preload("res://ui/bldg_crew.gd")
+const Settings = preload("res://ui/settings.gd")
+const Sfx = preload("res://game/audio/sfx.gd")
+const Music = preload("res://game/audio/music.gd")
+
+static func _citizens() -> String:
+	var out: Array = ["## Citizens worlds: families, the government, crews and laws", ""]
+	out.append("- New survival worlds have a setting \"Self-running citizens: On/Off\" on the new-world screen (on by default; not shown for sandbox worlds; the console's /citizens on|off sets the same saved setting). With citizens on, the colonists live in families who choose their own work; the player is the government.")
+	out.append("- With citizens on, menu slot 6 is Government (key G); its tabs are: %s. Its Economy tab opens the Economy window after the town charter. With citizens off, slot 6 is Economy as described under Controls." % ", ".join(GovScreen.TABS.map(func(e): return String(e[1]))))
+	var presets: Array = []
+	for p in GovScreen.PRESETS:
+		var l: Dictionary = p[2]
+		presets.append("%s (rations: %s; levy %s; shelter grant %s)" % [p[1], GovScreen.RATION_WORDS[String(l.rations)], bp(int(l.levy)), "on" if int(l.shelter_grant) == 1 else "off"])
+	out.append("- Landing laws: a new citizens world shows a \"Landing laws\" card once, with three choices: %s. Esc or closing keeps Balanced, which is the default. The same three are the Quick set row of the Laws tab." % "; ".join(presets))
+	out.append("")
+	out.append("Public and private:")
+	out.append("- Everything the player places is public (the government's): the works crew build and work there. Families build their own private buildings; the government cannot use them or move their workers.")
+	out.append("- Marks are always shown on buildings: public = a slate standard with a brass crossbar and border; private = the family's swallowtail pennant with its number. In Command mode (V) every footprint is framed: public = a solid brass frame, private = a dashed frame in the family's colour.")
+	out.append("")
+	out.append("Crews (who works where):")
+	out.append("- Works crew: Government > Works crew. \"Hire a works crew of %d\" starts it; Places sets how many crew places there are (- / + / +5, at most %d; Fire all ends it) and Pay sets the meals a day each crew member is paid (default %d), paid at sunrise from the public stock. Adults volunteer when the pay is worth more to their family than their best other work. The works crew build and run public works and take orders in Command mode." % [GovScreen.HIRE_FIRST, DC.CREW_SLOTS_MAX, DC.CREW_PAY_DEFAULT])
+	out.append("- A public building's panel (citizens on) shows \"%s\": one row per person working there, each with a Move button. \"%s\" sends the nearest works crew member the player has not placed anywhere and has given no order. If nobody is free or the building is full, a message says why." % [BldgCrew.HEAD, BldgCrew.ADD])
+	out.append("- Move opens a picker with three groups: Public jobs, Public sites to build and Work areas. The person goes where it says and stays there (shown as \"kept here\").")
+	out.append("- A private building's panel lists the family's own workers, with no Add crew or Move: the government cannot move them.")
+	out.append("- With citizens off there are no crews: a building's panel has the Workers - / + row instead, which assigns idle colonists up to the building's worker cap.")
+	out.append("")
+	out.append("Laws (Government > Laws):")
+	for row in GovScreen.LAW_ROWS:
+		var law := String(row[0])
+		var vals: Array = []
+		for ch in row[2]:
+			var eff := GovScreen.law_effect(law, ch[0])
+			vals.append(eff if eff != "" else String(ch[1]))
+		out.append("- %s (%s): %s." % [row[1], String(row[3]).to_lower(), "; ".join(vals)])
+	out.append("- Default laws: rations %s, levy %s, shelter grant %s, work day %s, night work %s." % [
+		GovScreen.law_label("rations", String(DC.LAW_DEFAULTS.rations)), bp(int(DC.LAW_DEFAULTS.levy)),
+		GovScreen.law_label("shelter_grant", str(DC.LAW_DEFAULTS.shelter_grant)), GovScreen.law_label("work_day", String(DC.LAW_DEFAULTS.work_day)),
+		GovScreen.law_label("night_work", String(DC.LAW_DEFAULTS.night_work))])
+	out.append("- Night work \"By the fires\": at dusk a worker keeps working through the night when their workplace is a finished building within %d tiles of a finished campfire. Never in a storm or its warning, and never children, downed colonists or anyone already sheltering. Anyone who walks out of the light meets the night cold." % Defs.WARM_RADIUS)
+	out.append("- Levy: the share of what families deposit that goes to the public stock, %s to %s in steps of %s. Above %s it lowers approval (1 point of the approval target per 1%% over); below 10%% it raises the target by 5." % [bp(0), bp(DC.LEVY_MAX), bp(GovScreen.LEVY_STEP), bp(DC.LEVY_UNPOPULAR)])
+	out.append("- Immigration on the Laws tab: %s (the same policy as described under Population)." % " / ".join(GovScreen.IMMIGRATION.map(func(i): return String(i[1]))))
+	out.append("- Approval (0-100, each family starts at %d) drifts toward a target: base 70; -25 while the family is hungry, -10 while it lives on rations; the levy and work day effects above; +10 when its shelter need is fully met; -5 while a granted petition is still waiting." % DC.APPROVAL_START)
+	out.append("")
+	out.append("Petitions (Government > Petitions): a family asks for a public work only the government can provide. One open petition per family.")
+	out.append("- Grant: a public site is placed now and approval rises by %d. If the need is met within %d game days nothing more happens; if not, approval falls by %d and the petition reopens." % [DC.GRANT_GAIN, DC.PROMISE_DAYS, DC.PROMISE_BROKEN])
+	out.append("- Any petition whose need is met gives +10 approval.")
+	out.append("- Decline: approval falls by %d and that family makes no new petition for %d days." % [DC.DECLINE_HIT, DC.DECLINE_QUIET_DAYS])
+	out.append("")
+	out.append("Bounties (Government > Bounties): the player posts \"N units of a good, R meals per 10 delivered\".")
+	out.append("- Goods: %s. N is %d to %d in steps of %d; R is 1 to %d. At most %d bounties are open at once." % [", ".join(GovScreen.BOUNTY_GOODS.map(func(g): return String(g[1]))), DC.BOUNTY_UNITS_MIN, DC.BOUNTY_UNITS_MAX, GovScreen.BOUNTY_UNITS_STEP, DC.BOUNTY_REWARD_MAX, DC.BOUNTY_MAX])
+	out.append("- Deliveries go to the public stock and are paid from public food to the delivering family as they arrive. Families decide whether to work a bounty; when a bounty closes (filled or cancelled) its takers choose again.")
+	out.append("")
+	out.append("Priorities (Government > Priorities):")
+	out.append("- \"Public works waiting\" lists public sites still to build (\"not started\" or \"N% built\"); the works crew and the hero build them.")
+	out.append("- \"Haul priority\" sets Low / Normal / High per public building that makes or takes goods; haulers serve high-priority public buildings first. Locked until %s is researched." % tech_name("work_orders"))
+	out.append("- Stockpile shows public, family and total amounts of each good and the last market day's shortages.")
+	return lines(out)
+
+static func _sound() -> String:
+	var out: Array = ["## Sound and music", ""]
+	out.append("- Sound effects are recorded audio (%d sound ids, each with one or more takes); music has %d tracks." % [Sfx.SOUNDS.size(), Music.SONGS.size()])
+	var groups: Array = []
+	for g in Settings.GROUPS:
+		groups.append("%s (default %d)" % [Settings.GROUP_LABEL[g], int(Settings.GROUP_DEFAULT[g])])
+	out.append("- More > Options > Sounds: Master (default %d), Music (default %d) and one slider per sound group: %s. Each is 0-100 with its own on/off; 0 mutes it." % [Settings.MASTER_DEFAULT, Settings.MUSIC_DEFAULT, ", ".join(groups)])
+	out.append("- Done alerts: one on/off switch per kind (%s); the alert chimes play on the Interface group." % ", ".join(Settings.ALERT_KINDS))
 	return lines(out)
 
 static func _power_industry() -> String:
