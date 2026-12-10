@@ -8,6 +8,11 @@ extends RefCounted
 ## gone on first use or cancel. Pending claims are kept in mp.json across host sessions (an mp.json without "claims"
 ## = none). Host-only data: never in world.json, the sim, the lockstep hash or any message to another player.
 ## Only the host reads or writes it. path "" = kept in memory only (tests, tools).
+## Links (lane server-mode: "Link another PC"): a link code ADDS a key to a colony (the colony's other keys keep it),
+## so one player can play from two PCs (one connection at a time). Several key hashes may map to one pid in
+## "players"; "linked": {"<sha256 hex>": unix seconds it was linked} names the added ones (the colony's original key
+## is the one not in it); "links": {"<pid>": {"code", "expires"}} are pending link codes (same format, CLAIM_TTL and
+## one use as claims). Both are saved ONLY when non-empty, so a world that never linked keeps the old file shape.
 ## The first time a world is hosted after MP-NET, the old name locks (user://mp/players_<world>.json,
 ## {"<sha256 hex>": {"name": String}}) are moved in: a lock whose name matches a colony's player name keeps that colony.
 
@@ -18,6 +23,8 @@ var banned: Array = []     # key hashes
 var created := 0
 var moved: Array = []      # key hashes whose colony was claimed by another PC (refused with a clear reason)
 var claims := {}           # pid (int) -> {"code": "ABCD-EFGH", "expires": unix seconds}
+var linked := {}           # key hash -> unix seconds it was linked to its colony (an added PC; see "Links")
+var links := {}            # pid (int) -> {"code": "ABCD-EFGH", "expires": unix seconds}: pending link codes
 
 const CLAIM_TTL := 86400   # a claim code works for 24 h of real time
 
@@ -46,6 +53,8 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 	code = ""
 	claims = {}
 	moved = []
+	linked = {}
+	links = {}
 	if path != "" and FileAccess.file_exists(path):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
 		if typeof(d) == TYPE_DICTIONARY:
@@ -59,12 +68,13 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 				for k in bn:
 					banned.append(String(k))
 			created = int(d.get("created", 0))
-			var cl = d.get("claims", {})   # (absent before claims: none pending)
-			if typeof(cl) == TYPE_DICTIONARY:
-				for k in cl:
-					var e = cl[k]
-					if typeof(e) == TYPE_DICTIONARY and String(k).is_valid_int() and String(e.get("code", "")) != "":
-						claims[int(k)] = {"code": String(e.code), "expires": int(e.get("expires", 0))}
+			claims = _codes(d.get("claims", {}))   # (absent before claims: none pending)
+			links = _codes(d.get("links", {}))     # (absent before links: none pending)
+			var lk = d.get("linked", {})           # (absent before links: no added PCs)
+			if typeof(lk) == TYPE_DICTIONARY:
+				for k in lk:
+					if players.has(String(k)):
+						linked[String(k)] = int(lk[k])
 			var mv = d.get("moved", [])
 			if typeof(mv) == TYPE_ARRAY:
 				for k in mv:
@@ -83,39 +93,73 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 						break
 	return true
 
+## {pid: {code, expires}} from a saved "claims" / "links" object (anything else: none).
+static func _codes(raw) -> Dictionary:
+	var out := {}
+	if typeof(raw) == TYPE_DICTIONARY:
+		for k in raw:
+			var e = raw[k]
+			if typeof(e) == TYPE_DICTIONARY and String(k).is_valid_int() and String(e.get("code", "")) != "":
+				out[int(k)] = {"code": String(e.code), "expires": int(e.get("expires", 0))}
+	return out
+
+static func _wire(codes: Dictionary) -> Dictionary:
+	var out := {}
+	for pid in codes:
+		out[str(pid)] = codes[pid]
+	return out
+
 func save() -> void:
 	if path == "":
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
-		var cl := {}
-		for pid in claims:
-			cl[str(pid)] = claims[pid]
-		f.store_string(JSON.stringify({"code": code, "players": players, "banned": banned, "created": created,
-			"claims": cl, "moved": moved}, "\t"))
+		var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
+			"moved": moved}
+		if not linked.is_empty():   # (only once a PC was linked: a world without links keeps the old shape)
+			d["linked"] = linked
+		if not links.is_empty():
+			d["links"] = _wire(links)
+		f.store_string(JSON.stringify(d, "\t"))
 
 ## The colony this key owns, or -1.
 func pid_of(kh: String) -> int:
 	return int(players.get(kh, -1))
 
-## The key hash owning this colony, or "".
+## The key hash owning this colony (its original key; a linked one if only linked keys are left), or "".
 func pid_key(pid: int) -> String:
+	var ks := keys_of(pid)
+	return String(ks[0]) if not ks.is_empty() else ""
+
+## Every key hash of colony pid: the original (unlinked) key first, then the linked ones by the time they were linked.
+func keys_of(pid: int) -> Array:
+	var own: Array = []
+	var added: Array = []
 	for k in players:
 		if int(players[k]) == pid:
-			return String(k)
-	return ""
+			if linked.has(k):
+				added.append([int(linked[k]), String(k)])
+			else:
+				own.append(String(k))
+	added.sort()
+	for e in added:
+		own.append(e[1])
+	return own
 
-## Tie a key to a colony (any older key of that colony lets go: one key per colony).
+## Tie a key to a colony as its own key: any older unlinked key of that colony lets go (one own key per colony); the
+## PCs linked to it keep it.
 func lock(kh: String, pid: int) -> void:
 	for k in players.keys():
-		if int(players[k]) == pid and k != kh:
+		if int(players[k]) == pid and k != kh and not linked.has(k):
 			players.erase(k)
 	players[kh] = pid
 	save()
 
 func forget(kh: String) -> void:
-	if players.erase(kh):
+	var a := players.erase(kh)
+	var b := linked.erase(kh)
+	if a or b:
 		save()
 
 func ban(kh: String) -> void:
@@ -161,15 +205,79 @@ func claim_pid(norm_code: String, t: int) -> int:
 			return int(pid) if int(claims[pid].expires) > t else -2
 	return -1
 
-## Use colony pid's claim: the new key owns it, every older key of it lets go (remembered in `moved`), the code is gone.
+## Use colony pid's claim: the new key owns it, every older key of it (linked PCs too) lets go (remembered in
+## `moved`), the code is gone.
 func take_claim(pid: int, kh: String) -> void:
 	claims.erase(pid)
-	var old := pid_key(pid)
-	if old != "" and old != kh and not moved.has(old):
-		moved.append(old)
+	for old in keys_of(pid):
+		if old != kh:
+			if not moved.has(old):
+				moved.append(old)
+			players.erase(old)
+			linked.erase(old)
 	moved.erase(kh)
+	linked.erase(kh)
 	lock(kh, pid)   # (saves)
 
 ## This key's colony was moved to another PC (and it owns none now).
 func was_moved(kh: String) -> bool:
 	return moved.has(kh) and pid_of(kh) < 0
+
+# --- Links (add another PC to a colony; lane server-mode) ---------------------------------------------------------
+
+## A new link code for colony pid (replaces its old one), valid until t + CLAIM_TTL.
+func set_link(pid: int, c: String, t: int) -> void:
+	links[pid] = {"code": c, "expires": t + CLAIM_TTL}
+	save()
+
+## Colony pid's link code {code, expires} while it still works at time t, else {}.
+func link_of(pid: int, t: int) -> Dictionary:
+	var e: Dictionary = links.get(pid, {})
+	if e.is_empty() or int(e.expires) <= t:
+		return {}
+	return e
+
+func cancel_link(pid: int) -> void:
+	if links.erase(pid):
+		save()
+
+## The colony a link code (normalized) is for: pid >= 0, -1 = no such code (wrong, used or cancelled), -2 = expired.
+func link_pid(norm_code: String, t: int) -> int:
+	if norm_code == "":
+		return -1
+	for pid in links:
+		if String(links[pid].code).replace("-", "") == norm_code:
+			return int(pid) if int(links[pid].expires) > t else -2
+	return -1
+
+## Use colony pid's link code: this key is ADDED to the colony (its other keys keep it), the code is gone.
+## t = the time it was linked (-1 = now).
+func take_link(pid: int, kh: String, t := -1) -> void:
+	links.erase(pid)
+	players[kh] = pid
+	linked[kh] = t if t >= 0 else now()
+	moved.erase(kh)
+	save()
+
+## Remove a linked PC: the key is forgotten (it can join again only with the invite code, as a NEW colony, or with a
+## new link code).
+func unlink(kh: String) -> void:
+	forget(kh)
+
+func is_linked(kh: String) -> bool:
+	return linked.has(kh)
+
+## A code (normalized) already in use here: the invite code, a claim code or a link code (expired ones count until
+## replaced, so a new code never equals any stored one).
+func code_taken(norm_code: String) -> bool:
+	if norm_code == "":
+		return false
+	if code.replace("-", "") == norm_code:
+		return true
+	for pid in claims:
+		if String(claims[pid].code).replace("-", "") == norm_code:
+			return true
+	for pid in links:
+		if String(links[pid].code).replace("-", "") == norm_code:
+			return true
+	return false

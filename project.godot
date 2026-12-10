@@ -13,6 +13,7 @@ config/windows_native_icon="res://icon/icon.ico"
 config/macos_native_icon="res://icon/icon.icns"
 config/features=PackedStringArray("4.7")
 run/max_fps=0
+run/flush_stdout_on_print=true
 
 [display]
 

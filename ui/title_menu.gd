@@ -10,6 +10,7 @@ signal play_world(id: String)
 signal new_world(id: String)
 signal quit_pressed
 signal host_world(id: String)                  # lane lockstep: multiplayer
+signal server_world(id: String)                # lane server-mode: Run as server (main starts the server and joins it)
 signal join_world(code: String, name: String)
 
 const GameVersion = preload("res://ui/home/game_version.gd")   # the shown version line: "v" + application/config/version
@@ -56,6 +57,9 @@ var _play_btn: Button
 var _rename_btn: Button
 var _delete_btn: Button
 var _create_btn: Button
+var _busy_label: Label           # lane sm2-lock: the picked world runs in another process (world_busy)
+var _busy_btn: Button            # ... "Join the Server" when it runs as a server
+var _busy_id := ""
 # Create New World
 var _name_edit: LineEdit
 var _seed_edit: LineEdit
@@ -331,6 +335,11 @@ func _page_worlds() -> Control:
 	sc.add_child(_list)
 	_empty_label = _label(v, "No worlds yet. Create one and land on your first planet.", 17)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_busy_label = _label(v, "", 16)
+	_busy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_busy_label.visible = false
+	_busy_btn = _button(v, "Join the Server", join_busy)
+	_busy_btn.visible = false
 	var r1 := _hrow(v)
 	_play_btn = _button(r1, "Play Selected World", play_selected)
 	_create_btn = _button(r1, "Create New World", func():
@@ -473,6 +482,7 @@ static func fmt_duration(sec: int) -> String:
 
 ## Test hook + row click: select a world in the list (no-op for unknown ids).
 func select_world(id: String) -> void:
+	world_busy("", "", 0)
 	_selected = id if _rows.has(id) else ""
 	for k in _rows:
 		_rows[k].set_pressed_no_signal(k == _selected)
@@ -490,6 +500,25 @@ func _sel_meta() -> Dictionary:
 func play_selected() -> void:
 	if _selected != "" and store != null and not store.world_meta(_selected).is_empty():
 		play_world.emit(_selected)
+
+## Lane sm2-lock: main would not open world <id>: another process has it (line says which). A world running as a
+## server (port > 0) offers Join the Server instead, the way Run as server joins it.
+func world_busy(id: String, line: String, port: int) -> void:
+	_busy_id = id if port > 0 and _pages.has("multiplayer") else ""
+	if _busy_label != null:
+		_busy_label.text = line
+		_busy_label.visible = line != ""
+	if _busy_btn != null:
+		_busy_btn.visible = _busy_id != ""
+
+func join_busy() -> void:
+	var id := _busy_id
+	world_busy("", "", 0)
+	if id == "" or store == null or store.world_meta(id).is_empty():
+		return
+	show_page("multiplayer")   # (main's join watch runs while the title is on Multiplayer)
+	select_host(id)
+	server_world.emit(id)
 
 # --- Create New World -------------------------------------------------------------
 
@@ -835,6 +864,8 @@ var _host_rows := {}                   # id -> Host-list row Button
 var _host_list: VBoxContainer
 var _host_empty: Label
 var _host_btn: Button
+var _server_btn: Button                # lane server-mode: Run as server (enabled with Host Selected World)
+var _as_server := false                # lane server-mode: the host flow in progress is Run as server
 var _host_label: Label                 # lane server-mode: why hosting failed (hidden while empty: no layout change)
 var _pvp_buttons: Array = []
 var _join_code: LineEdit               # the invite code box (tests drive _join_code / _join_label / _join_pressed)
@@ -894,6 +925,9 @@ func _page_multiplayer() -> Control:
 	_host_empty = _label(_host_list, "No worlds yet. Make a new one to host.", 15)
 	_host_empty.modulate = Color(1, 1, 1, 0.75)
 	_host_btn = _button(hr, "Host Selected World", host_selected)
+	_server_btn = _button(hr, "Run as server", server_selected)
+	_server_btn.name = "RunAsServer"
+	_server_btn.tooltip_text = "Runs this world in the background with no window, then joins it. Friends can play while you are away from it."
 	_button(hr, "New World to Host", new_world_to_host)
 	_host_label = _label(hr, "", 16)
 	_host_label.name = "HostStatus"
@@ -1151,11 +1185,20 @@ func select_host(id: String) -> void:
 	for k in _host_rows:
 		_host_rows[k].set_pressed_no_signal(k == _host_sel)
 	_host_btn.disabled = _host_sel == ""
+	if _server_btn != null:
+		_server_btn.disabled = _host_btn.disabled
 
 func host_selected() -> bool:
+	_as_server = false
+	return begin_host(_host_sel)
+
+## Lane server-mode: Run as server: the same names-first flow as Host Selected World, then server_world.
+func server_selected() -> bool:
+	_as_server = true
 	return begin_host(_host_sel)
 
 func new_world_to_host() -> void:
+	_as_server = false
 	show_page("create")
 	_host_new = true                         # Create's Create / Cancel come back here (create_from_page, back)
 
@@ -1187,6 +1230,9 @@ func hosted_before(id: String) -> bool:
 func _emit_host(id: String) -> void:
 	_names_mode = ""
 	_names_wait = false
+	if _as_server:   # main runs the server and joins it (its join session is not bound here: its retries end often)
+		server_world.emit(id)
+		return
 	host_world.emit(id)
 	_bind_after_emit()
 
