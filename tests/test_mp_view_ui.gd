@@ -31,10 +31,10 @@ static func _mp_sim(n: int, sd := SCENE_SEED):
 	load("res://game/main.gd").add_debug_players(s, n)
 	return s
 
-## A stand-in for net/session.gd: only what main reads outside _process (role, my_pid, close()).
+## A stand-in for net/session.gd: only what main and the HUD read outside _process (role, my_pid, close(), players_info()).
 static func _fake_net(role: String, pid: int):
 	var gs := GDScript.new()
-	gs.source_code = "extends Node\nvar role := \"\"\nvar my_pid := -1\nvar alpha := 1.0\nvar ls = null\nvar closed := 0\nfunc close() -> void:\n\tclosed += 1\n\trole = \"\"\n"
+	gs.source_code = "extends Node\nvar role := \"\"\nvar my_pid := -1\nvar alpha := 1.0\nvar ls = null\nvar closed := 0\nfunc close() -> void:\n\tclosed += 1\n\trole = \"\"\nfunc players_info() -> Array:\n\treturn []\n"
 	gs.reload()
 	var n = Node.new()
 	n.set_script(gs)
@@ -141,6 +141,7 @@ func scene_test_mp_view_ui_join_starts_as_client_and_survives_watch(t) -> void:
 	var env_was := OS.get_environment("COLONY_MP_URL")
 	OS.set_environment("COLONY_MP_URL", "ws://127.0.0.1:9")   # nothing listens: the join stays pending, no network
 	var m = _new_main(t)
+	m.playing = false                 # on the title, as a real join (the watcher stops once a world is playing)
 	m.title.visible = true
 	m.title.show_page("multiplayer")
 	t.check(m.title.current_page() == "multiplayer", "title on Multiplayer: '%s'" % m.title.current_page())
