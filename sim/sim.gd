@@ -2612,11 +2612,15 @@ func _garr_dead(sq: int, cause: String) -> void:
 		raids.garr_drop_sq(sq)
 
 ## raids.gd H11 (relations.gd H6 contract): after `relations.building_lost(att, vic, ...)` returned true, on Chill the
-## victim was defeated: the raids give it the same fresh protection window (raids.reprotect) and both hear of it.
-## UNREACHABLE for now: the army has no army->building damage path, so building_lost has no caller and neither
-## does this. The future building-damage hook calls it right after a true building_lost.
+## victim was defeated: the raids give it the same fresh protection window (raids.reprotect) and both hear of it. On
+## Hard a true building_lost is an elimination (the restart, H11, credits the killer in this same pass): both hear of
+## it. Called by _rel_siege_fall (wire-d5, relations.gd H6b) right after a true building_lost.
 func _rel_defeated(att: int, vic: int) -> void:
 	if difficulty != Defs.Difficulty.CHILL:
+		if relations.eliminated(vic):
+			event("Your colony was eliminated.", vic)
+			if att >= 0 and att != vic:
+				event("You eliminated a rival colony.", att)
 		return
 	raids.reprotect(vic, tick)
 	event("Your colony was defeated: raiders leave it alone for %d days." % Raids.PROTECTION_DAYS, vic)
@@ -2624,10 +2628,11 @@ func _rel_defeated(att: int, vic: int) -> void:
 		event("You defeated a rival colony.", att)
 
 ## Relations hooks that run every 30 ticks while relations.active() (two or more colonies; never in single player),
-## in both step paths after the army's passes: H7 theft, H12 elimination.
+## in both step paths after the army's passes: H7 theft, H6b siege, H12 elimination.
 func _rel_pass() -> void:
 	if army.live != 0 and relations.war(tick):
 		_rel_rob()
+		_rel_siege()
 	if difficulty == Defs.Difficulty.HARD and relations.pvp_on():
 		_rel_elim()
 	if relations.restart_count() > 0:
@@ -2782,6 +2787,96 @@ func _rel_rob() -> void:
 			_take_split(c, got, total, pa.colony)
 			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
 			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
+
+## relations.gd H6b + raids.gd H11 (wire-d5): PvP building damage. A live player squad set on fighting (as _rel_rob:
+## no orders module, or orders pvp_intent) whose leader stands within Raids.LOOT_REACH_TILES of another player's
+## building, with no standing unit of that player within the same reach of the leader, hits the nearest such building
+## (footprint Chebyshev; the first in building order on a tie) for (standing men) * Relations.BLD_DMG_PER_MAN through
+## relations.building_damage (pvp_hit's gates and the Chill floor, others_left = buildings.size()). A protected or
+## shielded victim is skipped before that (relations.can_damage: no damage and no PvP event, as _rel_rob). One target
+## per squad per pass (victims in pid order). The starting crate (buildings[0]) is never a target, so it never falls.
+## The damage is kept in relations.bdmg (saved / hashed only while non-empty); at Relations.building_hp the building
+## falls (_rel_siege_fall). Every 30 ticks only while relations.war and army.live != 0: no cost otherwise.
+func _rel_siege() -> void:
+	if not relations.bdmg.is_empty():
+		_rel_bld_prune()
+	var reach := Raids.LOOT_REACH_TILES
+	var rad := Defs.COLONY_RADIUS + reach
+	for sq in army.squads.n:
+		if not army.squads.is_live(sq) or army.squads.size(sq) == 0:
+			continue
+		var f: int = army.squads.faction[sq]
+		if not AD.is_player(f) or (army.orders != null and not army.orders.pvp_intent(sq)):
+			continue
+		var att: int = AD.faction_pid(f)
+		var pa = player(att)
+		if pa == null or pa.colony == null:
+			continue
+		var alive := 0
+		for u in army.squads.members[sq]:
+			if int(army.state[u]) != AD.St.DOWNED:
+				alive += 1
+		if alive == 0:
+			continue
+		var ld: int = army.squads.leader[sq]
+		if ld < 0:
+			ld = army.squads.members[sq][0]
+		var at := Vector2i(int(army.x[ld]) / AD.SUB, int(army.y[ld]) / AD.SUB)
+		for pv in players:
+			var c = pv.colony
+			if pv.pid == att or c == null or c.buildings.size() < 2 or not relations.can_damage(att, pv.pid, tick):
+				continue   # (a protected or shielded victim: nothing, and no PvP event; a lone crate never falls)
+			if maxi(absi(Defs.wrap_dx(at.x, c.home.x)), absi(at.y - c.home.y)) > rad:
+				continue
+			var b = _rel_siege_target(c, at, reach)
+			if b == null or _rel_guarded(AD.player_faction(pv.pid), at, reach):
+				continue
+			var dmg: int = relations.building_damage(att, pv.pid, false, c.buildings.size(), alive * Relations.BLD_DMG_PER_MAN, tick)
+			if dmg > 0 and relations.add_bld_damage(pv.pid, int(b.id), dmg) >= Relations.building_hp(String(b.kind)):
+				_rel_siege_fall(att, pv, b)
+			break   # one target per squad per pass
+
+## The nearest building of colony c (the crate, buildings[0], excepted) within `reach` tiles of `at` (footprint,
+## Chebyshev; the first in building order on a tie), or null.
+static func _rel_siege_target(c, at: Vector2i, reach: int):
+	var best = null
+	var bd := reach + 1
+	for i in range(1, c.buildings.size()):
+		var b: Dictionary = c.buildings[i]
+		var d: int = c.dist_to_building(at, b)
+		if d < bd:
+			bd = d
+			best = b
+	return best
+
+## A besieged building fell: its workers, haulers and sheep go as in a fire (hazards.gd), it leaves the colony, its
+## damage entry goes, then relations.building_lost decides (no HQ concept yet: is_hq / hq_left false). Chill counts
+## every building left (the crate too, as the floor did: buildings.size()); Hard counts what can still fall (the
+## crate never does: buildings.size() - 1), so the last other building gone eliminates, killer = att.
+func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
+	var c = pv.colony
+	var vic: int = pv.pid
+	var bid: int = int(b.id)
+	var what := String(Defs.bdef(b.kind).name).to_lower()
+	relations.clear_bld(vic, bid)
+	c._release_all_for(bid)
+	if b.kind == "ranch":
+		c._free_sheep(b, int(b.get("herd", 0)))
+	c._remove_building(b)
+	var pa = player(att)
+	event("Soldiers from %s destroyed your %s." % [pa.name if pa != null else "a rival", what], vic)
+	event("Your soldiers destroyed a %s of %s." % [what, pv.name], att)
+	var left: int = c.buildings.size() - (1 if difficulty == Defs.Difficulty.HARD else 0)
+	if relations.building_lost(att, vic, false, false, left, tick):
+		_rel_defeated(att, vic)
+
+## Drops damage entries whose building is gone by another path (fire, deconstruct, a cancelled site). Only reached
+## while some building is damaged.
+func _rel_bld_prune() -> void:
+	for k in relations.bdmg.keys():
+		var pv = player(int(k) >> Relations.BLD_SHIFT)
+		if pv == null or pv.colony == null or pv.colony.building(int(k) & ((1 << Relations.BLD_SHIFT) - 1)) == null:
+			relations.bdmg.erase(k)
 
 ## A finished store building (crate, storage, warehouse) of colony c within `reach` tiles of `at` (footprint, Chebyshev).
 static func _rel_at_store(c, at: Vector2i, reach: int) -> bool:

@@ -46,6 +46,11 @@ extends RefCounted
 ##     on another player's piece call `relations.pvp_hit(att_pid, owner_pid, t)` and skip the damage when false
 ##     (FLIPS); set `walls.shield_mask = relations.shield_mask(t)` whenever matrix_key(t) changes (same compare as
 ##     H3) and right after load, before army.tick. shield_mask() is a pure query and never flips anything.
+##  H6b (wire-d5, WIRED): colony buildings: Sim._rel_siege (every 30 ticks while war and army.live != 0) hits the
+##     nearest non-crate building by building_damage(att, vic, false, buildings.size(), standing men *
+##     BLD_DMG_PER_MAN, t); the damage lives in `bdmg` (saved as the optional "bdmg" key, hashed after the other
+##     words, both only while non-empty); at building_hp(kind) the building falls and building_lost() runs (Chill:
+##     others_left_after = buildings.size(); Hard: buildings.size() - 1, the crate never falls) -> Sim._rel_defeated.
 ##  H7 theft in assaults (army-raids-wire, sim/army/raids.gd loot path + sim/colony.gd stock removal): a player
 ##     squad looting a storage or depot takes `got = relations.rob(att_pid, vic_pid, stock_now, want, t)` and
 ##     moves exactly `got` (FLIPS the hash gate once past can_rob, even when got is 0). Bandit raids keep their
@@ -103,6 +108,13 @@ const ASSAULT_GAP_TICKS := 60 * TPS        # no theft by A from B for this long 
 const CHILL_KEEP := 3                      # Chill: the HQ and the last 3 other buildings cannot be damaged
 const ELIM_LOOT_PCT := 25                  # Hard: one-off share of an eliminated colony's stock to the killer
 const ELIM_LOOT_MAX := 500
+## H6b (wire-d5): colony buildings carry no hit points of their own; a PvP siege (Sim._rel_siege) wears them down by
+## BLD_DMG_PER_MAN per standing man per 30-tick pass until building_hp(kind): the def's "hp", else BLD_HP_PER_COST
+## per good of its cost, never under BLD_HP_MIN.
+const BLD_HP_PER_COST := 4
+const BLD_HP_MIN := 100
+const BLD_DMG_PER_MAN := 4
+const BLD_SHIFT := 32                      # bdmg key = (pid << BLD_SHIFT) | building id
 
 const NEVER := 1 << 50                     # "no event": a power of two, exact after a JSON round trip
 const VERSION := 1
@@ -121,6 +133,7 @@ var cols := PackedInt64Array()
 var pairs := PackedInt64Array()
 var _n_on := 0
 var _restarts := PackedInt32Array()
+var bdmg := {}                             # H6b: (pid << BLD_SHIFT) | building id -> damage taken; standing buildings only
 
 func _init() -> void:
 	cols.resize(PLAYERS * K_N)
@@ -208,6 +221,7 @@ func colony_founded(pid: int, t: int) -> void:
 	for q in PLAYERS:                            # old grudges and assaults die with the old colony
 		_p_clear(pid * PLAYERS + q)
 		_p_clear(q * PLAYERS + pid)
+	clear_bld_colony(pid)                        # (and the old colony's building damage)
 	_note_war()
 
 ## Load / join-snapshot rebuild (H13): register pid founded at `founded_tick` unless the save already has it.
@@ -221,6 +235,7 @@ func remove_colony(pid: int) -> void:
 	if not _ok(pid) or cols[pid * K_N + K_ON] == 0:
 		return
 	_k_clear(pid)
+	clear_bld_colony(pid)
 	_n_on -= 1
 
 ## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
@@ -398,6 +413,49 @@ func building_lost(a: int, b: int, _is_hq: bool, hq_left: bool, others_left_afte
 		return false
 	return check_eliminated(b, hq_left, others_left_after, a, t)
 
+## H6b building hit points (pure; colony buildings have no "hp" except some army rows).
+static func building_hp(kind: String) -> int:
+	var d: Dictionary = Defs.bdef(kind)
+	if d.has("hp"):
+		return maxi(1, int(d.hp))
+	var n := 0
+	for v in d.get("cost", []):
+		n += int(v)
+	return maxi(BLD_HP_MIN, n * BLD_HP_PER_COST)
+
+## Damage player pid's building bid has taken in PvP sieges (0 = none or unknown).
+func bld_damage(pid: int, bid: int) -> int:
+	return int(bdmg.get((pid << BLD_SHIFT) | bid, 0))
+
+## H6b: adds dmg (what building_damage returned, > 0) to the building's damage; returns the new total. The caller
+## razes the building at building_hp() and then calls clear_bld() and building_lost().
+func add_bld_damage(pid: int, bid: int, dmg: int) -> int:
+	var k := (pid << BLD_SHIFT) | bid
+	var v: int = int(bdmg.get(k, 0)) + dmg
+	bdmg[k] = v
+	return v
+
+func clear_bld(pid: int, bid: int) -> void:
+	bdmg.erase((pid << BLD_SHIFT) | bid)
+
+## Drops every damage entry of pid (its colony was founded afresh or removed). O(1) while nothing is damaged.
+func clear_bld_colony(pid: int) -> void:
+	if bdmg.is_empty():
+		return
+	for k in bdmg.keys():
+		if (int(k) >> BLD_SHIFT) == pid:
+			bdmg.erase(k)
+
+## [key, damage, key, damage, ...] in ascending key order (save and hash never depend on the Dictionary's order).
+func _bld_flat() -> Array:
+	var ks: Array = bdmg.keys()
+	ks.sort()
+	var out: Array = []
+	for k in ks:
+		out.append(int(k))
+		out.append(int(bdmg[k]))
+	return out
+
 ## Chill defeat: the same 2-day window again from t. Records a PvP event (flips the hash gate).
 func reprotect(pid: int, t: int) -> void:
 	if not live(pid):
@@ -457,14 +515,15 @@ func hashed() -> bool:
 ## Save gate: nothing worth keeping (single colony or none, setting and notice at their defaults, never at war).
 ## Multiplayer worlds with PvP off still save their timers, so switching it on later starts from the truth.
 func is_empty() -> bool:
-	return not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0
+	return not hashed() and not ever_war and _n_on < 2 and pvp_setting == PVP_DEFAULT and armed_at == 0 \
+		and bdmg.is_empty()
 
 ## Save gate (wire-b, gate c): true when a fresh Relations with setup(difficulty, PVP_DEFAULT) and
 ## ensure_colony(pid, founded) for every live colony behaves exactly like this one from tick t on. Stale presence
 ## timers (an offline spell long over), a notice already served and ever_war only differ in values no query reads
 ## after t. Anything a PvP event, a toggle or a live presence timer wrote is kept (saved).
 func rebuildable(t: int) -> bool:
-	if hashed() or pvp_setting != PVP_DEFAULT or armed_at > t:
+	if hashed() or pvp_setting != PVP_DEFAULT or armed_at > t or not bdmg.is_empty():
 		return false
 	for p in PLAYERS:
 		var o := p * K_N
@@ -494,14 +553,24 @@ func canonical() -> PackedInt32Array:
 		out.append((v >> 32) & 0xffffffff)
 	for v in _restarts:
 		out.append(v)
+	if not bdmg.is_empty():                      # H6b: only while a building is damaged (older hashes unchanged)
+		var fl := _bld_flat()
+		out.append(bdmg.size())
+		for i in range(0, fl.size(), 2):
+			out.append(int(fl[i]) & 0xffffffff)
+			out.append((int(fl[i]) >> 32) & 0xffffffff)
+			out.append(int(fl[i + 1]) & 0xffffffff)
 	return out
 
 ## Plain ints only (JSON-safe: every value at or under 2^50). {} while is_empty() (absent = fresh state).
 func to_dict() -> Dictionary:
 	if is_empty():
 		return {}
-	return {"v": VERSION, "diff": difficulty, "pvp": pvp_setting, "armed": armed_at, "war": ever_war,
+	var d := {"v": VERSION, "diff": difficulty, "pvp": pvp_setting, "armed": armed_at, "war": ever_war,
 		"seen": pvp_seen, "cols": Array(cols), "pairs": Array(pairs), "restarts": Array(_restarts)}
+	if not bdmg.is_empty():
+		d["bdmg"] = _bld_flat()                  # H6b (optional key: absent = no building damaged)
+	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = keep the fresh state; the sim
 ## then calls ensure_colony() for every existing player (H13), which rebuilds an inactive state exactly.
@@ -522,6 +591,10 @@ func from_dict(d: Dictionary) -> void:
 	_restarts = PackedInt32Array()
 	for v in d.get("restarts", []):
 		_restarts.append(int(v))
+	bdmg = {}
+	var fl: Array = d.get("bdmg", [])
+	for i in range(0, fl.size() - 1, 2):
+		bdmg[int(fl[i])] = int(fl[i + 1])
 	_n_on = 0
 	for p in PLAYERS:
 		_n_on += int(cols[p * K_N + K_ON])
