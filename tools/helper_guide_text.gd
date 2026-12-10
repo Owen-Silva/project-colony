@@ -212,6 +212,7 @@ static func _controls() -> String:
 	out.append("The controls card (More > Controls) shows:")
 	for l in SurvivalHud.HELP_TEXT.split("\n"):
 		out.append("    " + l.strip_edges())
+	out.append("In the main view the plain mouse wheel swaps the hand and off-hand building; Ctrl+wheel zooms the camera.")
 	out.append("")
 	out.append("The menu bar has %d fixed slots (keys 1-%d or click). Every slot exists from the start; a locked slot shows what unlocks it and never opens:" % [MenuRegistry.SLOTS, MenuRegistry.SLOTS])
 	var hints := {
@@ -281,7 +282,7 @@ static func _intro() -> String:
 	out.append("The game talks about stages, but there is no stage counter in the game: each layer opens on its own rule.")
 	out.append("- Survival, housing and food chains (stages 1-2): available from the start.")
 	out.append("- Industry (stage 3): research in a Research hut unlocks the stage 3 buildings and bonuses. Fire and machine wear only start after the first technology is researched.")
-	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered (see Economy).")
+	out.append("- Economy (stage 4): the Economy menu opens once the town is chartered: research Civics, build the Town Hall, then sign the charter there (see Economy).")
 	out.append("- Trade: the Trade menu opens on first contact with another civilization.")
 	out.append("- Army (stage 5): not in the game yet; the Army menu stays locked.")
 	return lines(out)
@@ -449,7 +450,7 @@ static func _population() -> String:
 		Families.BIRTH_MEALS_PER_HEAD, bp(Families.BIRTH_CHANCE), Families.BIRTH_MEALS_PER_HEAD, Families.BIRTH_MEALS_FULL, day_len(Families.PREGNANCY_DAYS)])
 	out.append("- Migrants come from other civilizations within %d tiles: refugees from civilizations in trouble (famine, crash, crowding, unrest, collapse), and groups of %d-%d young adults from healthy ones while your pull is above %d. They walk in from %d tiles out." % [
 		CivDefs.PLAYER_MIGRATION_RANGE, CivDefs.MIN_GROUP, CivDefs.FRONTIER_GROUP_MAX, CivDefs.FRONTIER_MIN_PULL, Families.MIGRANT_EDGE_TILES])
-	out.append("- Pull (0-100, recomputed daily; the People screen shows it as \"People want to move here\"): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age and after raids). Anyone hungry divides the pull by %d." % [
+	out.append("- Pull (0-100, recomputed daily; the People screen shows it as \"People want to move here\"): free beds up to %d points, stored food up to %d (0 while anyone is hungry), open jobs up to %d, safety up to %d (lowered for %s after deaths other than old age). Anyone hungry divides the pull by %d." % [
 		Families.PULL_BEDS, Families.PULL_FOOD, Families.PULL_JOBS, Families.PULL_SAFETY, day_len(Families.RECENT_TICKS / Defs.DAY_TICKS), Families.PULL_HUNGRY_DIV])
 	out.append("- Immigration policy (Families card in the People screen, key 4 or Tab): open (free beds plus %d sleeping rough), limited (free beds only, at most %d people a day) or closed (pull 0, nobody accepted). Adults are accepted first, then children, then elders." % [Families.MIGRANT_OVERFLOW, Families.LIMITED_PER_DAY])
 	return lines(out)
