@@ -116,6 +116,32 @@ func scene_test_title_continue_last_world(t) -> void:
 	t.check(TitleMenu.continue_text({"name": "A very long world name that runs on"}).length() <= 37, "long names are cut")
 	_done(m)
 
+## valley_dawn's Quit ran under Continue at 1280x720 (UIX verify_title_home): Continue steps up above a design button.
+func scene_test_title_continue_dodges_design_buttons(t) -> void:
+	var m = _menu(t)
+	m.store.create_world("Alpha", 11, Defs.Difficulty.CHILL, "Veyra")
+	m.show_page("worlds")
+	m.show_page("home")
+	var btn: Button = m.find_child("ContinueLast", true, false)
+	m._dodge_continue()
+	var corner := Rect2(btn.global_position, btn.size)
+	t.check(btn.visible and corner.size.x > 0.0, "Continue shown in the corner: %s" % corner)
+	var blocker := Button.new()
+	blocker.name = "QaBlocker"
+	m.design.add_child(blocker)
+	blocker.global_position = corner.position + Vector2(-20, 0)
+	blocker.size = corner.size + Vector2(20, 0)
+	t.check(not m.continue_clear_of_design(), "the blocker covers the corner before the dodge")
+	m._dodge_continue()
+	var now := Rect2(btn.global_position, btn.size)
+	t.check(m.continue_clear_of_design(), "Continue clear of every design button: %s vs %s" % [now, blocker.get_global_rect()])
+	t.check(now.end.y <= blocker.get_global_rect().position.y, "Continue sits above the blocker")
+	blocker.queue_free()
+	m.design.remove_child(blocker)
+	m._dodge_continue()
+	t.check(is_equal_approx(btn.global_position.y, corner.position.y), "back in the corner once the way is clear")
+	_done(m)
+
 ## Item 9: news class words agree with their counts ("1 skilled worker", not "1 skilled workers").
 func test_news_class_words_agree_with_count(t) -> void:
 	var News = load("res://sim/econ/news.gd")

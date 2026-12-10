@@ -168,6 +168,8 @@ func _apply_design(id: String) -> void:
 	move_child(design, 0)
 	if design is Control:
 		(design as Control).set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		(design as Control).resized.connect(func(): _dodge_continue.call_deferred())
+	_dodge_continue.call_deferred()
 	_lock_design(_page != "home")
 	if _page == "home" and visible:
 		_focus_design()
@@ -289,6 +291,7 @@ func _build_continue() -> void:
 	GameTheme.apply(_continue_btn_home)
 	add_child(_continue_btn_home)
 	_continue_btn_home.visible = false
+	get_viewport().size_changed.connect(func(): _dodge_continue.call_deferred())
 
 func _refresh_continue() -> void:
 	if _continue_btn_home == null:
@@ -298,6 +301,46 @@ func _refresh_continue() -> void:
 	if not m.is_empty():
 		_continue_btn_home.text = continue_text(m)
 		_continue_btn_home.tooltip_text = "Play %s again, right where you left it." % row_name(m)
+	_dodge_continue.call_deferred()
+
+## Some designs run their button bar to the bottom-right corner (valley_dawn's Quit sat under Continue at 1280x720).
+## Start in the corner, then step up above any design button the Continue button would cover.
+func _dodge_continue() -> void:
+	var b := _continue_btn_home
+	if b == null or not is_instance_valid(b) or not b.visible:
+		return
+	b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 24)
+	if design == null or not (design is Control):
+		return
+	var others: Array = design.find_children("*", "Button", true, false)
+	for _pass in others.size():
+		var r := Rect2(b.global_position, b.size)
+		var hit := false
+		for o in others:
+			var c := o as Control
+			if c == null or not c.is_visible_in_tree():
+				continue
+			var cr := c.get_global_rect()
+			if r.grow(4).intersects(cr):
+				var dy := r.end.y - cr.position.y + 12.0
+				b.offset_top -= dy
+				b.offset_bottom -= dy
+				hit = true
+				break
+		if not hit:
+			return
+
+## The Continue button's rect does not overlap any visible design button (tests + QA read this).
+func continue_clear_of_design() -> bool:
+	var b := _continue_btn_home
+	if b == null or not b.visible or design == null:
+		return true
+	var r := Rect2(b.global_position, b.size)
+	for o in design.find_children("*", "Button", true, false):
+		var c := o as Control
+		if c != null and c.is_visible_in_tree() and r.intersects(c.get_global_rect()):
+			return false
+	return true
 
 func show_page(name: String) -> void:
 	if name == "join":
