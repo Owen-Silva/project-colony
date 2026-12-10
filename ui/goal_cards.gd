@@ -388,14 +388,17 @@ func _place() -> void:
 		return
 	var sides := side_rects()
 	var x := _clear_x(6.0 * k, sz.x, view, sides)
-	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, false, sides)
+	# Moved right of a left side panel, the column can reach the centred toasts (a checklist at 1920x1080 with Build
+	# open met "Shelter finished"), so it then starts under a toast it meets, like the centred panel does.
+	var toast := x > 6.0 * k + 0.5
+	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, toast, sides)
 	var top := room.x
 	var bottom := room.y
 	if shown == "strip" and form == "":
 		_full_size = sz
 	elif shown == "strip" and form == "compact" and _full_size != Vector2.ZERO:
 		# The compact strip goes back to the full one once that fits again (a few rect tests; rebuilt next refresh).
-		var fr := _room(Rect2(x, 0.0, _full_size.x, view.y), view, false, sides)
+		var fr := _room(Rect2(x, 0.0, _full_size.x, view.y), view, toast, sides)
 		if fr.x + _full_size.y <= fr.y:
 			form = ""
 			_sig = ""
@@ -404,7 +407,7 @@ func _place() -> void:
 		# in its place; anything else waits hidden.
 		var bs := wait_btn.get_combined_minimum_size()
 		if bs.x > sz.x:   # (the button is narrower than the strip as a rule; re-check its own room when not)
-			var br := _room(Rect2(x, 0.0, bs.x, view.y), view, false, sides)
+			var br := _room(Rect2(x, 0.0, bs.x, view.y), view, toast, sides)
 			top = br.x
 			bottom = br.y
 		if shown == "strip" and top + bs.y <= bottom:
