@@ -23,5 +23,5 @@ for W in $WORLDS; do
 	echo "script errors: $(grep -c 'SCRIPT ERROR' qa_out/perf/godot_$W.log)"
 done
 ls qa_out/perf | head -40
-N=$(grep -h "^PERF TOTAL" qa_out/perf/godot_*.log | wc -l)
+N=$(grep -h "PERF .*TOTAL world=" qa_out/perf/godot_*.log | wc -l)
 echo "PERF RESULT: $N world(s) finished with PERF TOTAL"
