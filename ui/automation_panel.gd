@@ -17,6 +17,7 @@ signal command(cmd: Dictionary)
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Automation = preload("res://sim/automation.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
@@ -84,7 +85,7 @@ func _init() -> void:
 
 ## "" = the rule can be set on b; "locked" = its tech isn't researched; "n/a" = doesn't apply.
 static func rule_state(sim, b: Dictionary, rule: String) -> String:
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	if not c.tech.rule_unlocked(Automation.RULE_TECH[rule]):
 		return "locked"
 	match rule:
@@ -97,7 +98,7 @@ static func rule_state(sim, b: Dictionary, rule: String) -> String:
 	return ""
 
 static func lock_text(sim, rule: String) -> String:
-	return "Research %s" % sim.colony.tech.name_of(Automation.RULE_TECH[rule])
+	return "Research %s" % Contract.colony(sim).tech.name_of(Automation.RULE_TECH[rule])
 
 ## Next value after a +/- step (dir = +1 / -1) from `cur` (0 = off / default).
 static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8) -> int:
@@ -123,7 +124,7 @@ func show_building(sim, id: int) -> void:
 func building():
 	if _sim == null:
 		return null
-	return _sim.colony.building(building_id)
+	return Contract.colony(_sim).building(building_id)
 
 ## Values, locks, which rows apply. Cheap; call while the building panel is open.
 func refresh(sim) -> void:
@@ -132,7 +133,7 @@ func refresh(sim) -> void:
 	visible = b != null and _has_rules(b)
 	if b == null:
 		return
-	var c = sim.colony
+	var c = Contract.colony(sim)
 	for rule in rows:
 		var st := "" if rule == "auto_assign" and c.tech.rule_unlocked(Automation.RULE_TECH[rule]) else \
 			("locked" if rule == "auto_assign" else rule_state(sim, b, rule))
@@ -196,9 +197,10 @@ func set_priority(value: int) -> void:
 	refresh(_sim)
 
 func toggle_auto_assign() -> void:
-	if _sim == null or not _sim.colony.tech.rule_unlocked(Automation.RULE_TECH.auto_assign):
+	var c = Contract.colony(_sim) if _sim != null else null
+	if c == null or not c.tech.rule_unlocked(Automation.RULE_TECH.auto_assign):
 		return
-	var on := not bool(_shown("auto_assign", 1 if _sim.colony.auto_assign else 0))
+	var on := not bool(_shown("auto_assign", 1 if c.auto_assign else 0))
 	_pending["auto_assign"] = [1 if on else 0, int(_sim.tick) + PENDING_TICKS]
 	command.emit(Commands.auto_assign(int(_sim.tick), on))
 	refresh(_sim)
@@ -223,7 +225,7 @@ func _default_cap(b: Dictionary) -> int:
 ## Buildings with nothing to automate (poles, wells, crates...) still show priority + auto-assign
 ## only when they have workers; with no workers and no output the panel hides itself.
 func _has_rules(b: Dictionary) -> bool:
-	return int(Defs.bdef(b.kind).get("cap", 0)) > 0 or Automation.output_res(_sim.colony, b) >= 0 \
+	return int(Defs.bdef(b.kind).get("cap", 0)) > 0 or Automation.output_res(Contract.colony(_sim), b) >= 0 \
 		or not Automation.inputs(b).is_empty()
 
 func _row(rule: String, text: String) -> HBoxContainer:

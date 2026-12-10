@@ -26,6 +26,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Orders = preload("res://sim/orders.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 
@@ -341,7 +342,8 @@ func _refresh_laws(s) -> void:
 	for law in law_buttons:
 		var cur := ""
 		if law == "immigration":
-			cur = String(s.families.policy) if s.get("families") != null else ""
+			var fam = Contract.families(s)
+			cur = String(fam.policy) if fam != null else ""
 		else:
 			cur = str(laws.get(law, ""))
 		for v in law_buttons[law]:
@@ -522,8 +524,9 @@ func _refresh_crew(s) -> void:
 	_put(crew_pay_label, "%d meal%s a day" % [pay, "" if pay == 1 else "s"])
 	_put(crew_status, "Hired: %d of %d place%s filled" % [hired, slots, "" if slots == 1 else "s"])
 	var food := 0
+	var cit = Contract.colony(s).cit
 	for r in Defs.FOOD_EAT_ORDER:
-		food += s.colony.cit.public_stock(r)
+		food += cit.public_stock(r)
 	var need := hired * pay
 	_put(crew_cost, "Paid at sunrise from public food: %d x %d = %d meals a day (public food now %d)." % [hired, pay,
 		need, food])
@@ -664,7 +667,7 @@ func picker_open() -> bool:
 	return picker != null and picker.visible
 
 func _refresh_picker(s) -> void:
-	var a = s.colony.agent(picker_aid)
+	var a = Contract.colony(s).agent(picker_aid)
 	if a == null:
 		close_picker()
 		return
@@ -725,7 +728,8 @@ func _refresh_picker(s) -> void:
 
 func _crest_of(s, a) -> int:
 	var hid := int(a.get("hh", 0))
-	return int(s.colony.cit.hh.crest[hid]) if s.colony.cit.hh.is_alive(hid) else 0
+	var hh = Contract.colony(s).cit.hh
+	return int(hh.crest[hid]) if hh.is_alive(hid) else 0
 
 func _pick_building(bid: int, kind: String) -> void:
 	var aid := picker_aid
@@ -803,13 +807,14 @@ func _refresh_priorities(s) -> void:
 			var b: int = maxi(1, int(d.build))
 			EUI.cell(h, "not started" if int(d.progress) == 0 else "%d%% built" % (int(d.progress) / b), 70, true)
 	var bl := UiApi.public_buildings(s)
-	var unlocked: bool = s.colony.tech.rule_unlocked("work_orders")
+	var tech = Contract.colony(s).tech
+	var unlocked: bool = tech.rule_unlocked("work_orders")
 	sig = str(bl) + str(unlocked)
 	if _sig.get("prio", "") != sig:
 		_sig["prio"] = sig
 		EUI.clear(prio_box)
 		if not unlocked:
-			EUI.note(prio_box, "Research %s to set priorities." % s.colony.tech.name_of("work_orders"))
+			EUI.note(prio_box, "Research %s to set priorities." % tech.name_of("work_orders"))
 		if bl.is_empty():
 			EUI.note(prio_box, "No public buildings that make or take goods yet.")
 		for d in bl:
@@ -1004,8 +1009,9 @@ func _refresh_bounties(s) -> void:
 	_put(bounty_units_label, "%d %s" % [bounty_units, _res_name(bounty_res)])
 	_put(bounty_reward_label, pay_text(bounty_res, bounty_reward))
 	var food := 0
+	var cit = Contract.colony(s).cit
 	for fr in Defs.FOOD_EAT_ORDER:
-		food += s.colony.cit.public_stock(fr)
+		food += cit.public_stock(fr)
 	var why := ""
 	if not on:
 		why = "Bounties are not in this build yet"
@@ -1056,7 +1062,7 @@ func _refresh_stock(s) -> void:
 	var parts: Array = []
 	for e in sh:
 		parts.append("%s (wanted %d, offered %d)" % [Defs.RES_NAMES[int(e[0])], int(e[1]), int(e[2])])
-	_put(short_label, "No market day yet." if sh.is_empty() and int(s.colony.cit.stats().get("market_days", 0)) == 0
+	_put(short_label, "No market day yet." if sh.is_empty() and int(Contract.colony(s).cit.stats().get("market_days", 0)) == 0
 		else ("Short at the last market day: " + ", ".join(parts) if not parts.is_empty() else "Nothing short at the last market day."))
 
 # --- Economy -----------------------------------------------------------------------------------------------------

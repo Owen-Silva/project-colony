@@ -12,6 +12,7 @@ extends PanelContainer
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const Families = preload("res://sim/families.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 const P = preload("res://game/art/palette.gd")
 const TITLE := P.BRASS[1]                 # overview's amber head is too faint on the parchment ResourceBar
@@ -74,7 +75,7 @@ func setup(sim) -> void:
 
 func refresh(sim) -> void:
 	_sim = sim
-	var f = sim.get("families") if sim != null else null
+	var f = Contract.families(sim) if sim != null else null
 	var has := f != null
 	if _none.visible == has:
 		_none.visible = not has
@@ -82,7 +83,7 @@ func refresh(sim) -> void:
 		_body.visible = has
 	if not has:
 		return
-	var b: Dictionary = f.bands(sim.colony)
+	var b: Dictionary = f.bands(Contract.colony(sim))
 	for k in _bands:
 		_put_text(_bands[k], str(int(b.get(k, 0))))
 	_put_text(_births, "%d (last year %d)" % [int(f.births_year), int(f.births_prev)])
@@ -121,7 +122,7 @@ func _find_sim():
 	return null
 
 func _on_policy(p: String) -> void:
-	var f = _sim.get("families") if _sim != null else null
+	var f = Contract.families(_sim) if _sim != null else null
 	if f == null:
 		return
 	# Keep showing the sim's policy until the command applies (no local fake).

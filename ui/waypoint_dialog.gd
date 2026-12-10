@@ -12,6 +12,7 @@ signal closed
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Explore = preload("res://sim/explore.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 
@@ -139,13 +140,13 @@ func open_new(p_sim, x: int, y: int) -> void:
 	sim = p_sim
 	wp_id = 0
 	tile = Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
-	var ex = sim.explore
+	var ex = Contract.explore(sim)
 	color = posmod(int(ex.wp_next) - 1, Explore.WP_COLORS.size())
 	_show("New waypoint", default_name(ex))   # lane qol-wp: numbered by the player's own waypoints
 
 ## Edit waypoint `id` (does nothing if it is gone).
 func open_edit(p_sim, id: int) -> void:
-	var w: Dictionary = p_sim.explore.waypoint(id)
+	var w: Dictionary = Contract.explore(p_sim).waypoint(id)
 	if w.is_empty():
 		return
 	sim = p_sim
@@ -177,7 +178,7 @@ func save() -> void:
 	if wp_id == 0:
 		sim.enqueue(Commands.waypoint_add(sim.tick, at.x, at.y, nm, color))
 	else:
-		var w: Dictionary = sim.explore.waypoint(wp_id)
+		var w: Dictionary = Contract.explore(sim).waypoint(wp_id)
 		var moved: bool = not w.is_empty() and (at.x != int(w.x) or at.y != int(w.y)) and w.auto != "home"
 		if not w.is_empty() and (nm != "" and nm != String(w.name) or color != int(w.color) or moved):
 			sim.enqueue(Commands.waypoint_edit(sim.tick, wp_id, nm if nm != "" else String(w.name), color, at if moved else null))
@@ -214,7 +215,7 @@ static func default_name(ex) -> String:
 func toggle_hidden() -> void:
 	if not _open or wp_id == 0:
 		return
-	var w: Dictionary = sim.explore.waypoint(wp_id)
+	var w: Dictionary = Contract.explore(sim).waypoint(wp_id)
 	if w.is_empty():
 		close()
 		return
@@ -256,7 +257,7 @@ func _show(heading: String, nm: String) -> void:
 	_open_frame = Engine.get_process_frames()
 	title.text = heading
 	edit.text = nm
-	var w: Dictionary = sim.explore.waypoint(wp_id) if wp_id != 0 else {}
+	var w: Dictionary = Contract.explore(sim).waypoint(wp_id) if wp_id != 0 else {}
 	var home: bool = w.get("auto", "") == "home"
 	hide_btn.visible = wp_id != 0
 	delete_btn.visible = wp_id != 0 and not home     # lane qol-wp: Home can be hidden, never deleted
@@ -284,8 +285,8 @@ func _refresh_delete() -> void:
 
 ## "Tile 1234, 567   128 t away" (shortest way round the wrap).
 static func info_text(p_sim, t: Vector2i) -> String:
-	var hx: float = float(p_sim.hero_x) / Defs.SUB
-	var hy: float = float(p_sim.hero_y) / Defs.SUB
+	var hx: float = float(Contract.hero_val(p_sim, "hero_x", "x")) / Defs.SUB
+	var hy: float = float(Contract.hero_val(p_sim, "hero_y", "y")) / Defs.SUB
 	var d := Explore.wp_offset(hx, hy, {"x": t.x, "y": t.y}).length()
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 

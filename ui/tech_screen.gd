@@ -24,6 +24,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
@@ -299,9 +300,10 @@ func refresh(sim) -> void:
 	_sim = sim
 	if sim == null:
 		return
-	var tech = sim.colony.tech
+	var col = Contract.colony(sim)
+	var tech = col.tech
 	var restyled := false
-	var on := Charter.citizens_world(sim.colony)
+	var on := Charter.citizens_world(col)
 	if on != _cit_on:                    # lane th-text: citizens on/off for this sim changed: the card tooltips
 		_cit_on = on
 		for id in cards:
@@ -378,16 +380,16 @@ func _fit() -> void:
 func click_node(id: String, shift: bool) -> void:
 	if _sim == null:
 		return
-	var cmd := click_command(_sim.colony.tech, int(_sim.tick), id, shift)
+	var cmd := click_command(Contract.colony(_sim).tech, int(_sim.tick), id, shift)
 	if not cmd.is_empty():
 		command.emit(cmd)
 
 func stop_research() -> void:
-	if _sim != null and _sim.colony.tech.current != "":
+	if _sim != null and Contract.colony(_sim).tech.current != "":
 		command.emit(Commands.research_set(int(_sim.tick), ""))
 
 func clear_queue() -> void:
-	if _sim != null and not _sim.colony.tech.queue.is_empty():
+	if _sim != null and not Contract.colony(_sim).tech.queue.is_empty():
 		command.emit(Commands.research_queue(int(_sim.tick), "", "clear"))
 
 var _since := 0.0
@@ -489,7 +491,7 @@ func _rescale() -> void:
 ## casing with a wood core (brass once the prereq is researched).
 func _draw_wires() -> void:
 	var k := float(GameTheme.ui_scale)
-	var tech = _sim.colony.tech if _sim != null else null
+	var tech = Contract.colony(_sim).tech if _sim != null else null
 	for n in Tech.NODES:
 		var to: Vector2i = layout[n.id]
 		for r in n.req:

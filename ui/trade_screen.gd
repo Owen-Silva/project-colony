@@ -29,6 +29,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
+const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.\nFamilies' goods are theirs: traders never get them."
 
 signal command(cmd: Dictionary)
@@ -181,7 +182,8 @@ func is_open() -> bool:
 
 ## The menu bar's Trade slot unlocks at first contact.
 func menu_unlocked() -> bool:
-	return sim != null and sim.trade != null and sim.trade.any_met()
+	var tr = Contract.trade(sim) if sim != null else null
+	return tr != null and tr.any_met()
 
 func menu_hint() -> String:
 	return "Meet another civilization to trade"
@@ -190,7 +192,7 @@ func refresh(p_sim) -> void:
 	if p_sim == null:
 		return
 	sim = p_sim
-	var tr = p_sim.trade
+	var tr = Contract.trade(p_sim)
 	if p_sim.get_instance_id() != _for_sim or (tr != null and tr.get_instance_id() != _for_trade):
 		_reset_caches()                  # new world or load: everything is rebuilt from the new sim
 		_for_sim = p_sim.get_instance_id()
@@ -243,11 +245,12 @@ static func coins_text(mills: int) -> String:
 # --- Commands (the only way this screen changes anything) ---------------------------------------
 
 func _on_step(r: int, dir: int) -> void:
-	if sim == null or sim.trade == null:
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr == null:
 		return
-	var k := int(sim.trade.keep_of(sim.colony, r))
+	var k := int(tr.keep_of(Contract.colony(sim), r))
 	var n := maxi(0, k + dir * (STEP_BIG if Input.is_key_pressed(KEY_SHIFT) else STEP))
-	if n == k and int(sim.trade.keep[r]) >= 0:
+	if n == k and int(tr.keep[r]) >= 0:
 		return
 	command.emit(Trade.cmd_policy(r, n))
 
@@ -255,16 +258,18 @@ func _on_auto(r: int) -> void:
 	command.emit(Trade.cmd_policy(r, -1))
 
 func _on_sell(r: int) -> void:
-	if sim == null or sim.trade == null:
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr == null:
 		return
-	var on := bool(sim.trade.sell[r])
+	var on := bool(tr.sell[r])
 	(levers[r].sell as Button).set_pressed_no_signal(on)    # shows the sim's state; flips when the sim has it
 	command.emit(Trade.cmd_policy(r, null, not on))
 
 func _on_buy(r: int) -> void:
-	if sim == null or sim.trade == null:
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr == null:
 		return
-	var on := bool(sim.trade.buy[r])
+	var on := bool(tr.buy[r])
 	(levers[r].buy as Button).set_pressed_no_signal(on)
 	command.emit(Trade.cmd_policy(r, null, null, not on))
 
@@ -312,9 +317,9 @@ static func _blank() -> PackedInt32Array:
 	return a
 
 func _sync_levers(s, tr) -> void:
-	var c = s.colony
+	var c = Contract.colony(s)
 	var custom := false
-	var cit = UiApi.cit(s)
+	var cit = c.cit if c != null else null   # MY colony's citizens (UiApi.cit reads player 0)
 	if (cit != null) != _cit_on:
 		_set_cit(cit != null)
 	for r in Defs.RES_COUNT:
@@ -414,8 +419,9 @@ func _build_civ_cards(ids: Array) -> void:
 	civ_scroll.visible = n > 0
 
 func _fill_civ_cards(s) -> void:
+	var tr = Contract.trade(s)
 	for p in _parts:
-		var d: Dictionary = s.trade.summary_of(s, int(p.id))
+		var d: Dictionary = tr.summary_of(s, int(p.id))
 		var alive := bool(d.get("alive", true))
 		(p.name as Label).text = String(d.get("name", ""))
 		(p.tag as Label).text = ("coin" if bool(d.get("coin", false)) else "barter") if alive else "gone"
@@ -451,7 +457,7 @@ func _build_deal_rows(s) -> void:
 		deals_box.remove_child(row)
 		row.queue_free()
 	deal_rows.clear()
-	var ds: Array = s.trade.deals
+	var ds: Array = Contract.trade(s).deals
 	_deal_n = ds.size()
 	_deal_last = ds.back() if not ds.is_empty() else null
 	for i in mini(DEAL_ROWS, ds.size()):
@@ -742,7 +748,7 @@ func _build_news_rows(s) -> void:
 		news_box.remove_child(row)
 		row.queue_free()
 	news_rows.clear()
-	var tr = s.trade
+	var tr = Contract.trade(s)
 	_news_n = tr.news.size()
 	_news_last = tr.news.back() if not tr.news.is_empty() else null
 	_news_met = tr.met.size()
