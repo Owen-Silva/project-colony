@@ -261,6 +261,8 @@ func _run_files(prefix: String) -> void:
 			_beat()
 			_test_failed = false
 			var e0 := _errs.count
+			if prefix == "scene_test_":
+				_diag_mark.call_deferred(_cur)
 			obj.call(name, self)
 			if _errs.count > e0:
 				check(false, "%d engine/script error(s) during the test" % (_errs.count - e0))
@@ -269,6 +271,8 @@ func _run_files(prefix: String) -> void:
 			else:
 				passed += 1
 			print(("FAIL " if _test_failed else "PASS ") + _cur)
+			if prefix == "scene_test_":
+				_diag(_cur)
 
 ## Loads and instantiates one lane file. Never calls into an invalid script (an invalid call there
 ## would abort _run_files and silently drop every later file). Returns null after counting a failure.
@@ -1450,3 +1454,28 @@ func test_title_new_game_continue_game_over() -> void:
 	m.queue_free()
 	m.world_store.delete_world(id)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_dir + "test_worlds_title/"))
+
+
+# ---- DIAG (lane rc-018b, never merged): counters after every scene test + deferred flush markers ----
+const _DiagGT = preload("res://ui/game_theme.gd")
+func _diag_mark(name: String) -> void:
+	print("DIAGF %s @ %s" % [name, _cur])
+func _diag_walk(n: Node, acc: Dictionary) -> void:
+	acc.tree += 1
+	if n is Control:
+		acc.ctl += 1
+	if n.is_queued_for_deletion():
+		acc.qd += 1
+	if n is _DiagGT.Scaler:
+		acc.sc += 1
+		if n.scale == 0:
+			acc.fresh += 1
+	for ch in n.get_children(true):
+		_diag_walk(ch, acc)
+func _diag(tag: String) -> void:
+	var acc := {"tree": 0, "ctl": 0, "qd": 0, "sc": 0, "fresh": 0}
+	_diag_walk(root, acc)
+	print("DIAG %s objs=%d nodes=%d orphans=%d tree=%d ctl=%d qd=%d scalers=%d fresh=%d rootkids=%d" % [tag,
+		Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+		Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), acc.tree, acc.ctl, acc.qd, acc.sc, acc.fresh,
+		root.get_child_count()])
