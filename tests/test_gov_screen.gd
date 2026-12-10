@@ -262,7 +262,10 @@ func scene_test_crew_roster_and_move(t) -> void:
 	m.cit_ui.sync()
 	var s = m.sim
 	var cit = s.colony.cit
-	for aid in Array(cit.crew_ids()):   # lane cit-progress: new worlds open with START_CREW places; families may have joined
+	# Lane cit-progress: new worlds open with START_CREW places and families may have joined. Close the places first
+	# (a leaver's place is otherwise offered round at once, citizens.gd set_job _crew_call), clear, then open 3.
+	cit.gov.crew_slots = 0
+	for aid in Array(cit.crew_ids()):
 		cit.set_job(int(aid), DC.Job.NONE, 0)
 	cit.gov.crew_slots = 3
 	var crew: Array = []

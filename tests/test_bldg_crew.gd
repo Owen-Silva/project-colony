@@ -49,9 +49,12 @@ func _building(m, kind: String, owner := 0) -> int:
 func _crew(m, n: int) -> Array:
 	var DC = load("res://sim/citizens/defs_cit.gd")
 	var cit = m.sim.colony.cit
-	for aid in Array(cit.crew_ids()):   # lane cit-progress: new worlds open with START_CREW places; families may have joined
+	# Lane cit-progress: new worlds open with START_CREW places and families may have joined. Close the places first
+	# (a leaver's place is otherwise offered round at once, citizens.gd set_job _crew_call), clear, then open n.
+	cit.gov.crew_slots = 0
+	for aid in Array(cit.crew_ids()):
 		cit.set_job(int(aid), DC.Job.NONE, 0)
-	cit.gov.crew_slots = maxi(int(cit.gov.crew_slots), n)
+	cit.gov.crew_slots = n
 	var out: Array = []
 	for a in m.sim.colony.agents:
 		if out.size() < n and int(a.get("hh", 0)) != 0 and int(a.get("ls", 0)) == 0 and int(a.b) == 0:
