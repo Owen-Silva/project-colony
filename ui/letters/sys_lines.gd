@@ -8,7 +8,7 @@ extends CanvasLayer
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
-const MenuBar = preload("res://ui/menu_bar.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
 

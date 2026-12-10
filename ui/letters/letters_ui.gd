@@ -55,7 +55,7 @@ func attach(p_host, p_session) -> void:
 	host = p_host
 	session = p_session
 	sys_lines.bind(p_session)
-	var sel = _get(_get(_get(host, "selection_layer"), "panel"), "card")
+	var sel = _field(_field(_field(host, "selection_layer"), "panel"), "card")
 	sys_lines.avoid = sel if sel is Control else null
 	if host != null and host.get("hud") != null and host.hud.has_method(&"set_letters_button"):
 		host.hud.set_letters_button(button)
@@ -244,7 +244,7 @@ func _close_players_panel() -> void:
 		if p.has_method(&"close"):
 			p.close()
 
-static func _get(o, f: String):
+static func _field(o, f: String):
 	if o == null or not (o is Object) or not is_instance_valid(o):
 		return null
 	return o.get(f)
