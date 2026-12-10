@@ -57,6 +57,14 @@ const CREW_SITE_HANDS := 2              # citizens: crew places kept for the pub
 const CREW_WAIT := 7200                 # citizens: places left empty this long (2 family review rounds) -> raise the pay
 const CREW_PAY_STEP := 2                # citizens: meals a day added per raise (the screen's + button, clicked twice)
 const CREW_PAY_DAYS := 3                # citizens: raise only while the public food pays the whole crew this many days
+## Lane cit-progress-2 (diag run 3: s7 pay 13 x 8 crew = 104 meals a day against ~33 a day of public farm + forager
+## output; the public food ran 279 -> 8 in 45 min, the crew could no longer be paid and left, and with no public food
+## nobody rejoins at any pay: choices.gd _crew_pay_can caps the pay at public food / crew). What a player does when the
+## sunrise pay drains the stock: cut the pay back toward the default, then cut places, before it runs out.
+const CREW_LOW_DAYS := 2                # citizens: public food under this many days of the crew's pay -> cut back
+const CREW_CUT_WAIT := 3600             # citizens: at most one cut every 2 game minutes (a fifth of a day: see it bite)
+const CREW_PAY_FLOOR := 5               # citizens: never below the default pay (defs_cit.gd CREW_PAY_DEFAULT)
+const CREW_SLOTS_FLOOR := 3             # citizens: never below the starting crew (host_colony.gd START_CREW)
 
 func _quick_only() -> bool:
 	return OS.get_environment("COLONY_S3PACE") != "1"
@@ -116,6 +124,8 @@ class S3Player extends TB.Player:
 	var crew_raises := 0
 	var pay_raises := 0          # citizens: crew pay raises (places sat empty: the screen's hint says raise the pay)
 	var crew_open_at := -1       # citizens: tick the crew was first seen short of its places (-1 = full)
+	var pay_cuts := 0            # citizens: pay cut back / places cut while the public food ran low (lane cit-progress-2)
+	var cut_at := -CREW_CUT_WAIT
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -260,6 +270,24 @@ class S3Player extends TB.Player:
 			return
 		var slots := int(cr.slots)
 		var pay := int(cr.pay)
+		var bill: int = maxi(1, int(cr.hired)) * pay       # meals a day the sunrise pay takes from the public food
+		if _pub_food() < bill * CREW_LOW_DAYS:
+			# Lane cit-progress-2: the pay drains the public food faster than the public farms refill it. Cut the pay back
+			# toward the default first, then a place; never raise anything while it is low.
+			if s.tick - cut_at < CREW_CUT_WAIT:
+				return
+			if pay > CREW_PAY_FLOOR:
+				cut_at = s.tick
+				crew_at = s.tick
+				crew_open_at = -1
+				pay_cuts += 1
+				s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": slots, "pay": maxi(CREW_PAY_FLOOR, pay - CREW_PAY_STEP)})
+			elif slots > CREW_SLOTS_FLOOR and _pub_food() < bill:
+				cut_at = s.tick
+				crew_at = s.tick
+				pay_cuts += 1
+				s.enqueue({"type": "cit_crew", "tick": s.tick, "slots": slots - 1, "pay": pay})
+			return
 		if int(cr.hired) < slots:
 			# Places sit empty: families judged the pay below what they make themselves (the gov screen's hint: "raise
 			# the pay if the places stay empty"). Wait two review rounds, then raise it while the public food can pay.
@@ -286,7 +314,7 @@ class S3Player extends TB.Player:
 				need += int(Defs.bdef(b.kind).get("cap", 0))
 		if site:
 			need += CREW_SITE_HANDS
-		if slots >= need or _pub_food() < (slots + 1) * pay:
+		if slots >= need or _pub_food() < (slots + 1) * pay * CREW_PAY_DAYS:   # cit-progress-2: 3 days, was 1
 			return
 		crew_at = s.tick
 		crew_raises += 1

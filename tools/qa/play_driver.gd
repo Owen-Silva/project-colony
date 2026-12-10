@@ -1194,10 +1194,11 @@ func _crew(slots: int, pay: int = -1) -> bool:
 	var ok := false
 	for i in 8:
 		var cur := int(UiApi.crew(main.sim).get("slots", 0))
-		if cur >= slots:
+		if cur == slots:
 			ok = true
 			break
-		var bname := "HireCrew" if cur == 0 else ("CrewUp5" if slots - cur >= 5 else "CrewUp")
+		# Lane cit-progress-2: the brain also cuts a place when the public food can't pay the crew (CrewDown).
+		var bname := "CrewDown" if cur > slots else ("HireCrew" if cur == 0 else ("CrewUp5" if slots - cur >= 5 else "CrewUp"))
 		var btn := qa.node(bname, g.root) as Control
 		if btn == null:
 			_anomaly("crew", "no %s button on the Works crew tab (places %d, want %d)" % [bname, cur, slots], "MED")
