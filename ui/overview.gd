@@ -18,6 +18,8 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const StorageScreen = preload("res://ui/storage_screen.gd")   # KEY_PUBLIC / KEY_FAMILY / FAMILY_TIP: one wording
+const PlayersPanel = preload("res://ui/players_panel.gd")   # MP-UI: the shared Players panel (multiplayer only)
+const EUI = preload("res://ui/econ/econ_ui.gd")
 
 const AMBER := Color("#5e3424")   # headings on parchment: dark brown like the inventory (the old pale amber was ~1:1)
 const WARN := Color(1.0, 0.55, 0.45)
@@ -28,6 +30,7 @@ const MIN_BUILDINGS := 60         # art px the Buildings list keeps (it scrolls 
 var root: Control
 var panel: PanelContainer
 var clock_label: Label
+var players_btn: Button            # "Players": multiplayer only (opens the shared Players panel); hidden in single player
 var values := {}                 # key -> value Label (tests read these)
 var _stock: Array = []
 var _bld_grid: GridContainer
@@ -75,6 +78,11 @@ func _init() -> void:
 	top.add_child(gap)
 	clock_label = _label(top, "", 20)
 	clock_label.add_theme_color_override("font_color", AMBER)
+	players_btn = EUI.button(top, "Players")
+	players_btn.name = "OpenPlayers"
+	players_btn.tooltip_text = "Who is in this world, online or not"
+	players_btn.visible = false
+	players_btn.pressed.connect(open_players)
 
 	body = ScrollContainer.new()
 	body.name = "Body"
@@ -156,6 +164,7 @@ func _ready() -> void:
 func open(sim) -> void:
 	_open = true
 	root.visible = true
+	players_btn.visible = PlayersPanel.live_session(self) != null     # single player: exactly as before
 	refresh(sim)
 	_fit()
 
@@ -164,6 +173,17 @@ func close() -> void:
 		return
 	_open = false
 	root.visible = false
+	var pp = PlayersPanel.find(self)
+	if pp != null and pp.is_open():
+		pp.close()
+
+## The Players panel on the live session (multiplayer only; the button is hidden otherwise).
+func open_players() -> void:
+	var s = PlayersPanel.live_session(self)
+	if s == null:
+		players_btn.visible = false
+		return
+	PlayersPanel.shared(get_parent() if get_parent() != null else self).open(s)
 
 func is_open() -> bool:
 	return _open
