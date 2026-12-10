@@ -95,7 +95,8 @@ func _army_kind(s) -> String:
 	var r = s.get("raids")
 	if r == null and s.get("creatures") != null:
 		r = s.creatures.get("raids")
-	if r != null:
+	var aw = r.get("awake") if r != null else null
+	if r != null and (aw == null or bool(aw)):   # a dormant (lazy) Raids is not hashed or saved: no event yet
 		if int(r.get("launched") if r.get("launched") != null else 0) > 0:
 			return "raid"
 		if int(r.get("called_off") if r.get("called_off") != null else 0) > 0:

@@ -162,6 +162,21 @@ var _next_world := 0                       # next world day boundary
 var _next_event := 0
 var _arrived := PackedInt32Array()         # raid ids arrived this tick; the sim takes them at once (H2)
 
+# --- Dormant rule (wave 1 coordinator Decision 1; army-model 7.1 lazy sources) -----------------------------
+# The Sim sets `lazy`. A lazy Raids is DORMANT until its first army event (a raid launches, a player squad
+# touches a camp via damage_camp, a raid is called off): canonical() and to_dict() stay empty, and a load
+# without a "raids" key rebuilds the camps with rebuild() as a pure function of the seed, the colonies'
+# registrations (pid, home tile, founding tick), the difficulty and the presence state relations saved.
+# A dormant state that stops being such a function (the difficulty changed after events ran, a present-count
+# cap differed from the all-online cap at a growth step, a colony was removed or re-protected) is PINNED:
+# saved (so a load is exact) but still not hashed. Standalone (lazy false) behaves as before.
+var lazy := false
+var awake := false
+var pinned := false
+var replay := false                        # inside rebuild(): launches are suppressed (a dormant world never launched)
+var site_clear: Callable                   # regrow only: no building near; spawns use site_ok (terrain only); not saved
+var _ran := false                          # an event was processed (derived; rebuild and from_dict set it)
+
 func _init() -> void:
 	cols.resize(PLAYERS * K_N)
 	for p in PLAYERS:
@@ -244,11 +259,15 @@ func set_colony(pid: int, cx: int, cy: int, wealth: int, defence: int, founded_t
 
 func remove_colony(pid: int) -> void:
 	if pid >= 0 and pid < PLAYERS:
+		if lazy and not awake and cols[pid * K_N + K_ON] == 1:
+			pinned = true
 		_k_clear(pid)
 
 ## A defeated colony's re-protection (plan: Chill rebuild gets the same 2-day window).
 func reprotect(pid: int, t: int) -> void:
 	if pid >= 0 and pid < PLAYERS and cols[pid * K_N + K_ON] == 1:
+		if lazy and not awake:
+			pinned = true
 		cols[pid * K_N + K_PROT_FROM] = t
 
 ## Presence (a tick-stamped command): offline colonies are raided at reduced strength after the grace, and
@@ -260,12 +279,16 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 	if online:
 		if cols[o + K_ONLINE] == 0 and t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
 			cols[o + K_BACK_UNTIL] = t + RETURN_WINDOW_TICKS
+		if lazy and cols[o + K_ONLINE] == 0:
+			cols[o + K_OFF_SINCE] = -1   # dead once online: canonical, so a rebuilt slot hashes the same
 		cols[o + K_ONLINE] = 1
 	elif cols[o + K_ONLINE] == 1:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
 func set_difficulty(diff: int, t: int) -> void:
+	if lazy and not awake and _ran and diff != difficulty:
+		pinned = true   # events already ran at the old difficulty: a rebuild at the new one would differ
 	difficulty = diff
 	if diff != Defs.Difficulty.PEACEFUL:
 		_next_event = mini(_next_event, t)
@@ -339,6 +362,11 @@ func run_until(t_end: int) -> void:
 		guard += 1
 
 func _process(t: int) -> void:
+	_ran = true
+	if lazy:
+		for p in PLAYERS:   # a return window that ended is dead state: canonical (-1), as a rebuild has it
+			if cols[p * K_N + K_ONLINE] == 1 and cols[p * K_N + K_BACK_UNTIL] != -1 and cols[p * K_N + K_BACK_UNTIL] <= t:
+				cols[p * K_N + K_BACK_UNTIL] = -1
 	if difficulty <= Defs.Difficulty.PEACEFUL:
 		_next_event = NEVER
 		return
@@ -469,6 +497,10 @@ func _add_camp(tx: int, ty: int, home: int, t: int) -> int:
 	_next_event = mini(_next_event, camps[o + C_NEXT])
 	return cid
 
+## The cap a rebuild computes: every registered colony counted present.
+func _cap_all(c: int) -> int:
+	return (CAMP_CAP_BASE + int(camps[c * C_N + C_TIER]) * CAMP_CAP_PER_TIER) * coop_bp(maxi(1, colony_count())) / 10000
+
 func camp_cap(c: int) -> int:
 	return (CAMP_CAP_BASE + int(camps[c * C_N + C_TIER]) * CAMP_CAP_PER_TIER) * coop_bp(present_players()) / 10000
 
@@ -476,7 +508,8 @@ func camp_cap(c: int) -> int:
 func _camp_turn(c: int, t: int) -> void:
 	var o := c * C_N
 	if camps[o + C_ALIVE] == 0:
-		if site_ok.is_valid() and not bool(site_ok.call(int(camps[o + C_X]), int(camps[o + C_Y]))):
+		var ok_fn := site_clear if site_clear.is_valid() else site_ok
+		if ok_fn.is_valid() and not bool(ok_fn.call(int(camps[o + C_X]), int(camps[o + C_Y]))):
 			camps[o + C_NEXT] = t + DAY   # land taken: retry daily
 			return
 		camps[o + C_ALIVE] = 1
@@ -505,8 +538,13 @@ func _camp_turn(c: int, t: int) -> void:
 	camps[o + C_GROW] += 1
 	if camps[o + C_HUNGRY] == 0 and camps[o + C_GROW] >= GROW_DAYS:
 		camps[o + C_GROW] = 0
+		if lazy and not awake and not pinned and not replay \
+				and (camps[o + C_STR] < cap) != (camps[o + C_STR] < _cap_all(c)):
+			pinned = true   # an offline player changed this camp's cap: a rebuild (all online) could not know
 		if camps[o + C_STR] < cap:
 			camps[o + C_STR] += 1
+	if replay:
+		return   # rebuild(): a dormant world never launched, and a turn without a launch changes nothing else
 	if day < int(FIRST_RAID_DAY[difficulty]) or t < camps[o + C_COOL] or camps[o + C_STR] <= 0:
 		return
 	var pid := pick_target(c, t)
@@ -560,6 +598,7 @@ func pick_target(c: int, t: int) -> int:
 
 func _launch(c: int, pid: int, units: int, t: int, need: int, lure: int, patience: int, grudge: int,
 		risk: int, mod: int) -> void:
+	awake = true   # the first army event (Decision 1): hashed and saved from here on
 	var o := c * C_N
 	var k := pid * K_N
 	if cols[k + K_WALLS] == 1:
@@ -688,6 +727,7 @@ func camp_garrison(c: int) -> int:
 func damage_camp(c: int, killed: int, attacker_pid: int, t: int) -> int:
 	if c < 0 or c >= camps.size() / C_N or camps[c * C_N + C_ALIVE] == 0 or killed <= 0:
 		return 0
+	awake = true   # a player squad touched the camp (Decision 1)
 	var o := c * C_N
 	camps[o + C_STR] = maxi(0, camps[o + C_STR] - killed)
 	camps[o + C_GRUDGE_PID] = attacker_pid
@@ -736,7 +776,7 @@ func is_empty() -> bool:
 ## Hash words; empty until a camp or raid exists, so raid-free games hash as before.
 func canonical() -> PackedInt32Array:
 	var out := PackedInt32Array()
-	if camps.is_empty() and raids.is_empty():
+	if (lazy and not awake) or (camps.is_empty() and raids.is_empty()):
 		return out
 	out.append_array(PackedInt32Array([VERSION, difficulty, next_raid_id, last_target, sched_hash, launched,
 		_next_world & 0x7fffffff, camps.size(), raids.size()]))
@@ -752,19 +792,26 @@ func canonical() -> PackedInt32Array:
 
 ## Plain ints only (JSON-safe: every value stays at or under 2^50; the seed is a string, as in Sim.to_dict).
 func to_dict() -> Dictionary:
-	if is_empty():
+	if is_empty() or (lazy and not awake and not pinned):
 		return {}
 	var d := {"v": VERSION, "diff": difficulty, "seed": str(seed), "next_raid": next_raid_id, "last": last_target,
 		"hash": sched_hash, "launched": launched, "next_world": _next_world, "next_event": _next_event,
 		"camps": Array(camps), "raids": Array(raids), "cols": Array(cols), "arrived": Array(_arrived)}
 	if called_off != 0:
 		d["off"] = called_off
+	if awake:
+		d["awake"] = true
+	if pinned:
+		d["pinned"] = true
 	return d
 
 ## Accepts a to_dict() result after a JSON round trip (numbers as floats). {} = fresh (keeps seed/difficulty).
 func from_dict(d: Dictionary) -> void:
 	if d.is_empty():
 		return
+	awake = bool(d.get("awake", not lazy))
+	pinned = bool(d.get("pinned", false))
+	_ran = true
 	difficulty = int(d.get("diff", difficulty))
 	seed = int(d.get("seed", seed))
 	next_raid_id = int(d.get("next_raid", 0))
@@ -782,6 +829,41 @@ func from_dict(d: Dictionary) -> void:
 	_arrived = PackedInt32Array()
 	for v in d.get("arrived", []):
 		_arrived.append(int(v))
+
+## Dormant load (Decision 1): the state an unbroken dormant world has after its events up to t_last, from the
+## colonies' registrations `regs` = [[pid, home_x, home_y, founded_tick], ...] (ascending founded, then pid),
+## at the current difficulty, every colony online (the caller restores presence after). Launches suppressed.
+func rebuild(regs: Array, t_last: int) -> void:
+	camps = PackedInt64Array()
+	raids = PackedInt64Array()
+	for p in PLAYERS:
+		_k_clear(p)
+	next_raid_id = 0
+	last_target = -1
+	sched_hash = 0
+	launched = 0
+	called_off = 0
+	_next_world = 0
+	_next_event = 0
+	_arrived = PackedInt32Array()
+	awake = false
+	pinned = false
+	_ran = false
+	replay = true
+	for r in regs:
+		run_until(int(r[3]) - 1)
+		set_colony(int(r[0]), int(r[1]), int(r[2]), 0, 0, int(r[3]), false)
+	run_until(t_last)
+	replay = false
+
+## Presence after rebuild(), copied from relations' saved slot (its -NEVER "unset" maps to -1 here).
+func restore_presence(pid: int, online: bool, off_since: int, back_until: int, t: int) -> void:
+	if pid < 0 or pid >= PLAYERS or cols[pid * K_N + K_ON] == 0:
+		return
+	var o := pid * K_N
+	cols[o + K_ONLINE] = 1 if online else 0
+	cols[o + K_OFF_SINCE] = -1 if online or off_since < 0 else off_since
+	cols[o + K_BACK_UNTIL] = back_until if back_until > t else -1
 
 static func _ints(a, stride: int) -> PackedInt64Array:
 	var out := PackedInt64Array()

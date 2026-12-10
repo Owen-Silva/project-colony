@@ -277,6 +277,8 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 	_wire_others()
 	if relations != null:
 		relations.colony_founded(pid, tick)   # relations.gd H2: founding starts the 2-day protection
+	if raids != null and p.colony != null:
+		raids.set_colony(pid, p.colony.home.x, p.colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding
 	event(("%s (the %s) has landed." % [p_name, p_civ]) if p_civ != "" else "%s has landed." % p_name)
 	return p
 
@@ -391,6 +393,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1) -> void:
 	_reveal()
 	explore.sync_home(self)       # lane qol-wp: the built-in Home waypoint at the landing crate
 	relations.colony_founded(0, tick)   # relations.gd H2: the pid-0 colony start (players[0].joined = 0)
+	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
 func _reset_survival() -> void:
 	day_time = Defs.START_DAY_TIME
@@ -414,9 +417,12 @@ func _reset_survival() -> void:
 	army = Army.new()   # stage 5: fresh army, bound to this world (new_game and from_dict)
 	army.attach(self)
 	army.sim = null    # no Sim <-> Army RefCounted cycle (it would leak every Sim); tick(self) rebinds it
-	raids = Raids.new()   # raids.gd H1 (fresh; no camps or raids = not saved, not hashed)
+	raids = Raids.new()   # raids.gd H1 (fresh; DORMANT until the first army event = not saved, not hashed)
+	raids.lazy = true     # coordinator Decision 1: dormant camps rebuild on load (raids.rebuild)
 	raids.setup(seed, difficulty)
-	raids.site_ok = _raid_site_ok(world)
+	raids.site_ok = _raid_site_ok(world)         # camp spawns: generated terrain only (a pure function of the seed)
+	raids.site_clear = _raid_site_clear(world)   # regrow: current tiles and no building near
+	creatures.raids = raids   # raids.gd H12: MP night packs sized by colony_mod_bp (0 while shielded)
 	relations = Relations.new()   # relations.gd H1: PvP on by default (the lobby's setting arrives as a host "pvp" command)
 	relations.setup(difficulty, true)
 	defences = Defences.new()   # defences.gd H1 (fresh; no turret / trap / garrison = not saved, hashed or ticked)
@@ -752,6 +758,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			set_present(pid_on, ty == "player_online")
 			if relations != null and player(pid_on) != null:
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
+				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 		"player_names":
 			var pl = player(int(cmd.get("pid", -1)))
 			if pl != null:
@@ -834,6 +841,8 @@ func _step_multi() -> void:
 	if _acting != 0: _leave_player()   # (flushes the player left)
 	else: _flush_hero()
 	creatures.step(self)
+	if tick >= raids._next_event:
+		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
 	if relations != null and (relations.active() or _rel_key > 0):
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
@@ -947,6 +956,8 @@ func step() -> void:
 		prof[3] = Time.get_ticks_usec() - pt
 		pt += prof[3]
 	creatures.step(self)
+	if tick >= raids._next_event:
+		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	if army.live != 0:
 		_flush_hero()
 	army.tick(self)     # stage 5: returns at once with no unit rows
@@ -2068,15 +2079,23 @@ func from_dict(d: Dictionary) -> void:
 		_load_players(d["players"])
 	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
 		relations.ensure_colony(p.pid, p.joined)
+	if typeof(d.get("raids")) != TYPE_DICTIONARY:
+		_raids_rebuild()   # Decision 1: dormant raids were not saved; rebuilt as a pure function of the save
 	_walls_attach()   # army wave 1: every colony loaded; wall pieces back in world.blocked, the army's view
 	if relations.active():
 		_rel_sync()   # relations.gd H3 / walls H6: tables and shield masks right after load, before army.tick
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
-## raids.gd H1: a camp site is a passable land tile with no building or wall (world.blocked) within
-## REGROW_CLEAR_TILES. Static, so the lambda holds the World only (no Sim reference, no RefCounted cycle).
+## raids.gd H1, camp spawns: a passable GENERATED terrain tile (World.base_tile; diffs and buildings ignored), so a
+## dormant world's camps are a pure function of the seed and the colonies' homes (Decision 1 rebuild).
 static func _raid_site_ok(w) -> Callable:
+	return func(tx: int, ty: int) -> bool:
+		return ty >= 0 and ty < Defs.WORLD_H and Defs.is_passable(w.base_tile(tx, ty))
+
+## raids.gd H1, regrow of a fallen camp: a passable land tile with no building or wall (world.blocked) within
+## REGROW_CLEAR_TILES. Static, so the lambda holds the World only (no Sim reference, no RefCounted cycle).
+static func _raid_site_clear(w) -> Callable:
 	return func(tx: int, ty: int) -> bool:
 		if ty < 0 or ty >= Defs.WORLD_H or not Defs.is_passable(w.tile(tx, ty)):
 			return false
@@ -2093,6 +2112,48 @@ static func _raid_site_ok(w) -> Callable:
 				if bl.has(Defs.tkey(xx, yy)):
 					return false
 		return true
+
+## raids.gd H2/H3 on a raid event tick (tick >= raids._next_event): every colony's inputs are pushed first, so a
+## camp decides on this tick's colony state (a pure function of it; nothing stale survives a load), then the tick.
+func _raids_event() -> void:
+	for p in players:
+		var c = p.colony
+		if c != null:
+			raids.set_colony(p.pid, c.home.x, c.home.y, _raid_wealth(c), CA.count_of(c) * Raids.UNIT_POWER,
+				p.joined, c.walls != null and c.walls.n > 0)
+	raids.tick(tick)
+	if raids.arrived_count() > 0:
+		_raids_arrive(raids.take_arrived())
+
+## raids.gd H3 wealth: stock 100 % + buildings 50 % of their build cost (every resource unit counts 1); only on
+## raid event ticks (a few a game day), never per tick.
+static func _raid_wealth(c) -> int:
+	var w := 0
+	for b in c.buildings:
+		for v in Defs.bdef(b.kind).get("cost", []):
+			w += int(v)
+	return c.stock_total() + w / 2
+
+## raids.gd H2 (materialize, NOT WIRED YET): arrived parties stay in raids (state ARRIVED, hashed) until the army
+## side spawns them; see the wire-b handoff Left list.
+func _raids_arrive(_rids: PackedInt32Array) -> void:
+	pass
+
+## Decision 1 load: the dormant camps at the last processed tick, from the players' homes and joined ticks, then the
+## presence relations kept (offline / return window; relations saves those slots).
+func _raids_rebuild() -> void:
+	var regs: Array = []
+	for p in players:
+		if p.colony != null:
+			regs.append([p.pid, p.colony.home.x, p.colony.home.y, p.joined])
+	regs.sort_custom(func(a, b): return a[3] < b[3] or (a[3] == b[3] and a[0] < b[0]))
+	raids.difficulty = difficulty
+	raids.rebuild(regs, tick - 1)
+	for p in players:
+		var o: int = p.pid * Relations.K_N
+		if p.colony != null and o + Relations.K_N <= relations.cols.size():
+			raids.restore_presence(p.pid, relations.cols[o + Relations.K_ONLINE] == 1,
+				relations.cols[o + Relations.K_OFF_SINCE], relations.cols[o + Relations.K_BACK_UNTIL], tick - 1)
 
 ## A walls layer that ever held a piece: saved (Colony.to_dict) and hashed from then on; a never-used one is neither.
 static func _walls_used(w) -> bool:
