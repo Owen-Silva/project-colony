@@ -149,7 +149,8 @@ func refresh(sim) -> void:
 	_sim = sim
 	if sim == null:
 		return
-	var b = sim.colony.building(storage_id)
+	var c = Contract.colony(sim)
+	var b = c.building(storage_id)
 	var kind := String(b.kind) if b != null else "storage"
 	title.text = String(Defs.bdef(kind).name) if Defs.has_kind(kind) else "Storage"
 	var has := Contract.has_pack(sim)
@@ -157,12 +158,13 @@ func refresh(sim) -> void:
 	var limit := Contract.pack_limit(sim)
 	var room := maxi(0, limit - total)
 	pack_head.text = "Pack  %d/%d" % [total, limit] if has else "Pack"
-	store_head.text = "Storage  %d/%d" % [int(sim.colony.stock_total()), int(sim.colony.capacity())]
+	store_head.text = "Storage  %d/%d" % [int(c.stock_total()), int(c.capacity())]
 	note.visible = not has
+	var pk := Contract.pack(sim)          # MY pack, read once (Contract.pack_amount reads pid 0)
 	_apply_cit(sim)
 	for r in Defs.RES_COUNT:
-		var p := Contract.pack_amount(sim, r)
-		var s := int(sim.colony.stock[r])
+		var p := int(pk.get(Defs.RES_IDS[r], 0))
+		var s := int(c.stock[r])
 		var show := p > 0 or s > 0 or r < 4    # the four basics always show
 		for cell in row_cells[r]:
 			(cell as Control).visible = show
@@ -194,7 +196,7 @@ func deposit(res, n: int) -> void:
 	var r := Defs.res_index(res)
 	if not Contract.has_pack(_sim) or r < 0:
 		return
-	var have := Contract.pack_amount(_sim, r)
+	var have := int(Contract.pack(_sim).get(Defs.RES_IDS[r], 0))   # MY pack (pack_amount reads pid 0)
 	if have <= 0:
 		return
 	if n >= 0:
@@ -216,7 +218,7 @@ func take(res, n: int) -> void:
 		return
 	res = String(Defs.RES_IDS[r])
 	var room := Contract.pack_limit(_sim) - Contract.pack_total(_sim)
-	n = mini(n, mini(room, int(_pub[r]) if _cit_on else int(_sim.colony.stock[r])))
+	n = mini(n, mini(room, int(_pub[r]) if _cit_on else int(Contract.colony(_sim).stock[r])))
 	if n > 0:
 		command.emit(Contract.pack_withdraw(int(_sim.tick), storage_id, String(res), n))
 
