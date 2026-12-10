@@ -311,10 +311,10 @@ const LOCK := {
 	"bio/tundra/sedge0": "8e31e424830cfc73df752e2fbee425d1",
 	"bio/tundra/sedge1": "7b462b002a7cc7e105281ffc7c859b7e",
 	"bio/tundra/sedge2": "09e37017b75b9e2329885a3c31bda62e",
-	"ground/tundra_highland": "8fb6551b7dca1cfb3f832264f591daac",
+	"ground/tundra_highland": "6a1ceb9f913fa349fead48a3e416365e",
 	"ground/tundra_moss": "5c4f159edde955411f09cf51c9199797",
 	"ground/tundra_snow": "6f6b03daebcef353bc84cd9978512903",
-	"ground:tundra_highland": "dea881889ad4b5f3033639d46eb699b9",
+	"ground:tundra_highland": "ef71fc49d581049f0614f4dc79fc8d30",
 	"ground:tundra_moss": "6eeca0ce3cbfcc2c4bd5f0014bad51f9",
 	"ground:tundra_snow": "baa3dcb41d2b6146c85024ce0d056127",
 }
