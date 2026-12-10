@@ -78,6 +78,21 @@ func _initialize() -> void:
 		print("FOODPROBE t=%.1f pop=%d hh=%d hunger=%d meals=%d hun=%d short_days=%d want=%d off=%d fam=%s pub=%s plans=%s active=%d/%d jobs=%s preg=%d" % [
 			s.tick / 1800.0, c.agents.size(), hh.count(), int(c.hunger), c.food_meals(), hun, int(c.cit.short_days[FOOD]),
 			want, off, _kv(fam), _kv(pub), _kv(plans), c.cit.active_projects(), limit, str(jobs), s.families.pregnant.size()])
+		if s.tick % (every * 4) == 0:
+			# per household: members, meals held, food satisfaction, plan, adults' jobs and the two newest reasons
+			for h in hh.ids():
+				var js := PackedStringArray()
+				for aid in hh.members[h]:
+					var a: Dictionary = c.cit.host.cit_agent(aid)
+					if int(a.get("ls", 0)) != 1:
+						js.append("%d/%d" % [int(a.get("job", 0)), int(a.get("jt", 0))])
+				var q: PackedStringArray = hh.reasons[h]
+				var last := PackedStringArray()
+				for i in range(maxi(0, q.size() - 2), q.size()):
+					last.append(q[i].left(150))
+				print("FOODPROBE hh t=%.1f h=%d n=%d held=%d sat=%d plan=%s/%d jobs=%s | %s" % [s.tick / 1800.0, h,
+					hh.members[h].size(), hh.claim(h, FOOD), hh.get_sat(h, 0), hh.plan_kind[h], hh.plan_state[h],
+					",".join(js), " || ".join(last)])
 	print("FOODPROBE END seed=%d min=%d pop=%d hunger=%d meals=%d births=%s ms=%d" % [sd, minutes, c.agents.size(),
 		int(c.hunger), c.food_meals(), str(c.cit.stats().get("births", "?")), Time.get_ticks_msec() - t0])
 	quit(0)

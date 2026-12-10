@@ -61,6 +61,7 @@ var stage := 1
 var sell_cap := PackedInt32Array()
 # the town's business pipeline, by DC.BUSINESS_KINDS index (filled by _pipeline during a project choice)
 var _pn_plan := PackedInt32Array()    # other households' open plans of the kind (siting, supplying, building)
+var _pn_fail := PackedInt32Array()    # 1 while any household's siting of the kind failed lately (fail_until)
 var _pn_all := PackedInt32Array()     # buildings of the kind (built or under construction) + sites still being chosen
 # best option bookkeeping during one person's choice
 var _bj := 0
@@ -77,6 +78,7 @@ func _init() -> void:
 	need_r.resize(RES)
 	sell_cap.resize(RES)
 	_pn_plan.resize(DC.BUSINESS_KINDS.size())
+	_pn_fail.resize(DC.BUSINESS_KINDS.size())
 	_pn_all.resize(DC.BUSINESS_KINDS.size())
 
 ## One household review. Returns the number of decisions made (job changes + a project started).
@@ -672,7 +674,7 @@ func _choose_project(tick: int) -> bool:
 	# and a food business opens under the same coordinated entry as any other (below) when market food is short. The
 	# starvation guard: while food is short (this family's, or at market) and no family owns a food business at all,
 	# finished, under construction or being sited, the family opens one at once, ahead of the project limit.
-	_pipeline()
+	_pipeline(tick)
 	var own_food_b := false
 	for j in own_ids.size():
 		if DC.FOOD_KINDS.has(own_kind[j]):
@@ -682,9 +684,9 @@ func _choose_project(tick: int) -> bool:
 	var fk := ""
 	var fk2 := ""
 	if not own_food_b:
-		if _pn_all[1] < DC.FORAGERS_MAX and not _failed("forager", tick) and _unlocked("forager"):
+		if _pn_all[1] < DC.FORAGERS_MAX and not _failed("forager", tick) and _pn_fail[1] == 0 and _unlocked("forager"):
 			fk = "forager"
-		if not _failed("farm", tick) and _unlocked("farm"):
+		if not _failed("farm", tick) and _pn_fail[0] == 0 and _unlocked("farm"):
 			if fk == "":
 				fk = "farm"
 			else:
@@ -720,12 +722,19 @@ func _choose_project(tick: int) -> bool:
 ## Lane cit-herd: the town's business pipeline, once per project choice (households ascending; the one choosing has no
 ## open plan, so it never counts itself). Sites are indexed when placed, so own_kind_count is built + under
 ## construction. Only household-owned buildings count: a public one stocks the public store, never the market.
-func _pipeline() -> void:
+func _pipeline(tick: int) -> void:
 	_pn_plan.fill(0)
+	_pn_fail.fill(0)
 	for k in DC.BUSINESS_KINDS.size():
 		_pn_all[k] = _c.own_kind_count(DC.BUSINESS_KINDS[k])
 	var hh = _c.hh
 	for h in hh.ids():
+		# A kind whose siting failed for any family lately waits out that family's retry time town-wide: the site
+		# search is the town's, so the next family would fail the same way (seed 11: 435 quarry plans, 1175 failed).
+		if tick < hh.fail_until[h]:
+			var fk: int = DC.BUSINESS_KINDS.find(hh.fail_kind[h])
+			if fk >= 0:
+				_pn_fail[fk] = 1
 		var st: int = hh.plan_state[h]
 		if st == DC.Plan.NONE or h == hid:
 			continue
@@ -743,7 +752,7 @@ func _pipeline() -> void:
 ## best score wins within one family's choice); the next waits until the gap outgrows what is built.
 func _entry_open(kind: String, out: int) -> bool:
 	var k: int = DC.BUSINESS_KINDS.find(kind)
-	if k < 0 or _pn_plan[k] > 0:
+	if k < 0 or _pn_plan[k] > 0 or _pn_fail[k] > 0:
 		return false
 	if _c.short_days[out] < DC.SHORT_DAYS_FOR_BUILD:
 		return false
@@ -758,7 +767,7 @@ func _food_entry_open(kind: String) -> bool:
 	if _entry_open(kind, FOOD):
 		return true
 	var k: int = DC.BUSINESS_KINDS.find(kind)
-	if k < 0 or _pn_plan[k] > 0 or _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
+	if k < 0 or _pn_plan[k] > 0 or _pn_fail[k] > 0 or _c.short_days[FOOD] < DC.SHORT_DAYS_FOR_BUILD:
 		return false
 	return _cover(FOOD) * 100 < _town_need_day() * DC.ENTRY_COVER_DAYS * DC.FOOD_ENTRY_PCT
 
