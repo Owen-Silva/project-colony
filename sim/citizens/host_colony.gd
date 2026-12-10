@@ -1012,6 +1012,14 @@ func cit_building(bid: int) -> Dictionary:
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
 		"cap": int(d.get("cap", 0))}
 
+## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
+## more; no cost / need arrays built). {} = no such building.
+func cit_building_pos(bid: int) -> Dictionary:
+	var b = c.building(bid)
+	if b == null:
+		return {}
+	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
+
 func cit_terrain(x: int, y: int) -> int:
 	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))
 

@@ -365,6 +365,10 @@ func cit_building(bid: int) -> Dictionary:
 		return {}
 	return _b[bid]
 
+## host_colony.gd cit_building_pos: kind, x, y, done (here the whole record: the callers read only those).
+func cit_building_pos(bid: int) -> Dictionary:
+	return cit_building(bid)
+
 func cit_terrain(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return Defs.Terrain.WATER if g < 0 else int(terr[g])

@@ -190,7 +190,7 @@ func _decay_run(a: int, b: int) -> void:
 
 ## Add one building's influence to the cells it reaches.
 func _influence(bid: int) -> void:
-	var b: Dictionary = host.cit_building(bid)
+	var b: Dictionary = host.cit_building_pos(bid)   # CPU (lane cit-perf-2): kind, x, y, done only
 	if b.is_empty() or not bool(b.get("done", false)):
 		return
 	var kind: String = str(b.get("kind", ""))
