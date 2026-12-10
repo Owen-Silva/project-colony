@@ -518,11 +518,16 @@ func _wire_off(b: Dictionary, toward_dx: float) -> Vector2:
 
 func _drain(sim) -> void:
 	var mp: bool = MeView.is_mp(sim)
+	var mine = MeView.colony(sim, cv.me) if mp else null
+	var ex = MeView.explore(sim, cv.me) if mp else null
 	for f in sim.fx:
 		var k: String = f.get("k", "")
 		var b = _building_any(sim, int(f.get("id", 0))) if mp else sim.colony.building(int(f.get("id", 0)))
 		var w: int = b.w if b != null else 1
 		var h: int = b.h if b != null else 1
+		if mp and (mine == null or mine.building(int(f.get("id", 0))) == null) \
+				and not MeView.sees_built(ex, int(f.get("x", 0)) + w / 2, int(f.get("y", 0)) + h / 2):
+			continue        # PvP fog: a rival building's bolt / smoke / sparks only on land I have explored
 		var foot: Vector2 = cv._tile_pos(int(f.get("x", 0)), int(f.get("y", 0))) + Vector2(w * TPX * 0.5, h * TPX - 1)
 		match k:
 			"lightning":
