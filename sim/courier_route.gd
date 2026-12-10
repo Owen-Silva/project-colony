@@ -41,7 +41,7 @@ const MAX_BLOCKS := 2048
 const MAX_COARSE := 2048
 const MAX_STEPS := 4096
 const WAYPT_K := 4               # fine guidance: one waypoint every WAYPT_K route blocks
-const CHECK_EVERY := 32          # Job.step reads the clock every CHECK_EVERY work units
+const CHECK_EVERY := 8           # Job.step reads the clock every CHECK_EVERY work units (a fine unit is ~10-40 us)
 const CR_MAX := 1048575          # line-distance tie-break, clamped to 20 bits
 
 const SIDE_X := [1, -1, 0, 0]    # east, west, south, north
