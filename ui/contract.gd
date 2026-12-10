@@ -213,7 +213,7 @@ static func pack_amount(sim, res) -> int:
 	var r := Defs.res_index(res)
 	if not has_pack(sim) or r < 0:
 		return 0
-	return int(sim.pack.get(Defs.RES_IDS[r], 0))
+	return int(pack(sim).get(Defs.RES_IDS[r], 0))   # MY pack (sim.pack when me == 0)
 
 static func is_storage(sim, id: int) -> bool:
 	if sim == null or id == 0:
