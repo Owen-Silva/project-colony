@@ -718,7 +718,7 @@ func _think(u: int) -> void:
 ## A1's simple formation goal: members on a line through the order point, perpendicular to the squad's
 ## facing, FORMS spacing apart, by member index (lane A2's formations.gd replaces this).
 func _order_goal(u: int, sq: int) -> void:
-	if orders != null:
+	if false and orders != null:     # DIAG ONLY (never merge): BASE's inline line formation
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
 		gx[u] = g.x
 		gy[u] = g.y
