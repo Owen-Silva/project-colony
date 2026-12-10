@@ -1415,8 +1415,9 @@ func _enter_world(id: String, meta: Dictionary) -> void:
 	prewarm()   # lane prewarm
 
 ## Lane prewarm (the day-2 hitch): the first Build open and the first map open compiled their shaders on the
-## player's first press (llvmpipe: ~1.2 s and ~0.65 s frames). game/prewarm.gd draws both screens at 1% for 2 frames
-## right after a world comes up, once per process, never on the headless display.
+## player's first press (llvmpipe: ~1.2 s and ~0.65 s frames). game/prewarm.gd draws, under a still of the last
+## frame, the Build screen, the world at Build's zoom bands and the map right after a world comes up (lane prewarm2),
+## once per process, never on the headless display.
 func prewarm() -> void:
 	if not Prewarm.wanted() or not is_inside_tree():
 		return

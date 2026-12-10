@@ -34,10 +34,13 @@ var _tour_win := {}           # current tour step window: step, step_ms, worst f
 var _last_day := -1
 var _load: Array = []        # lane prewarm: wall ms of the first LOAD_N frames with the world up (load + prewarm frames)
 const LOAD_N := 8
+var _cover_ms := 0.0         # lane prewarm2: wall ms of the frames drawn while the prewarm cover was up (the real load)
+var _cover_n := 0
+var _cover_done := false
 # lane prewarm bisect (SPIKE_PROBE=1): after load, before the day-1 tour, one cold first-use at a time, each its own
 # window ("PROBE <world> <name> worst=..."): the world zoomed out (what Build's enter tween shows), the Build dock at
 # full alpha (vs the prewarm's 1%), a real Build enter/leave, a real map open/close. Off by default (it warms the tour).
-const PROBES := [[30, "zoom_out"], [40, "zoom_back"], [50, "build_ui_full"], [56, "build_ui_hide"],
+const PROBES := [[24, "zoom_mid"], [30, "zoom_out"], [40, "zoom_back"], [50, "build_ui_full"], [56, "build_ui_hide"],
 	[62, "build_enter"], [80, "build_leave"], [95, "map_open"], [110, "map_close"], [125, ""]]
 var _probe_on := false
 var _pf := 0                  # frames recorded so far (world up)
@@ -154,8 +157,10 @@ func _probe_tick() -> void:
 	_close_probe()
 	var bm = main.build_mode
 	match what:
-		"zoom_out":
+		"zoom_mid":
 			_z0 = main.zoom
+			main._set_zoom(1.25)            # lane prewarm2: the 1..1.5x band (terrain straight to the screen, nearest)
+		"zoom_out":
 			main._set_zoom(0.5)
 		"zoom_back":
 			main._set_zoom(_z0)
@@ -186,6 +191,13 @@ func _record(f: Dictionary) -> void:
 	_pf += 1
 	if not _pw.is_empty() and (_pw.worst.is_empty() or float(f.wall) > float(_pw.worst.wall)):
 		_pw.worst = f
+	if not _cover_done:
+		if main.get_node_or_null("Prewarm") != null:
+			_cover_ms += float(f.wall)
+			_cover_n += 1
+		elif _cover_n > 0 or _pf > 2:
+			_cover_done = true
+			print("PREWARM %s cover_frames=%d cover_ms=%.1f (load + warm-up until the first frame the player sees)" % [world, _cover_n, _cover_ms])
 	if _load.size() < LOAD_N:
 		_load.append(float(f.wall))
 		if _load.size() == LOAD_N:
