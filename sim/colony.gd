@@ -1756,10 +1756,11 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 func _think_idle(a: Dictionary) -> void:
 	if Hazards.think_douse(self, a):          # stage 3: fires first
 		return
-	if defences != null and not defences.is_empty() and _think_arm(a):   # army wave 1 (defences H9): restock
-		return
-	if supply != null and defences != null and _think_supply(a):          # army wave 1 (supply H5): turret ammo
-		return
+	if defences != null and not defences.is_empty():   # army wave 1: no pieces = no job and no own ammo request
+		if _think_arm(a):                               # defences H9: restock
+			return
+		if supply != null and _think_supply(a):         # supply H5: turret ammo (_supply_own walks defences.t_key)
+			return
 	# 1. Supply construction sites (QA-1: skipping, for a while, sites nobody can walk to).
 	var cit_on := cit_host != null
 	for b in buildings:

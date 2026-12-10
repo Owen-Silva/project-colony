@@ -671,7 +671,7 @@ func _think(u: int) -> void:
 		elif _posts and sq >= 0 and stn == AD.Stance.AGGRESSIVE and squads.post_x[sq] >= 0 and orders != null \
 				and orders.head_kind(sq) == OrdersArmy.Kind.GUARD:
 			acq = maxi(acq, squads.post_r[sq])    # an aggressive guard sees its whole post (the leash keeps it there)
-		if _wavers(u):
+		if morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0:   # _wavers(u), inline
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
 	if op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
@@ -700,7 +700,7 @@ func _think(u: int) -> void:
 	if (flags[u] & AD.F_FIXED) != 0:
 		state[u] = AD.St.IDLE
 		return
-	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not _wavers(u))):
+	if sq >= 0 and squads.ox[sq] >= 0 and (op == AD.Op.RETREAT or ((op == AD.Op.MOVE or op == AD.Op.ENGAGE or op == AD.Op.ATTACK) and not (morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0))):   # (_wavers(u), inline)
 		_order_goal(u, sq)
 		var dx := gx[u] - x[u]
 		if dx > HALF_W or dx <= -HALF_W:
@@ -742,7 +742,7 @@ func _order_goal(u: int, sq: int) -> void:
 	gy[u] = clampi(squads.oy[sq] + py, 0, Defs.WORLD_H_SUB - 1)
 
 func _target_ok(u: int, v: int, op: int) -> bool:
-	if not is_live(v) or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+	if v < 0 or v >= n or state[v] == AD.St.FREE or HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:   # not is_live(v)
 		return false
 	if state[v] == AD.St.DOWNED and not _can_finish(u):
 		return false
@@ -825,7 +825,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var crow := cu * AD.CLS_COUNT
 	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
-	var fin := _can_finish(u)
+	var fin := difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)   # _can_finish(u)
 	var dn := -1 if fin else AD.St.DOWNED     # a downed enemy counts only for a finisher
 	var acq2 := acq * acq
 	var see2 := det * det
@@ -1073,7 +1073,7 @@ func _act(u: int, dt: int) -> void:
 		if v < 0 or state[v] == AD.St.FREE:
 			stand[u] = 0
 			return
-		var wav := _wavers(u)
+		var wav := morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0     # _wavers(u), inline
 		if brk[u] >= 0:
 			if wav:
 				brk[u] = -1     # wavering: no more hacking at the wall in its way
@@ -1098,11 +1098,13 @@ func _act(u: int, dt: int) -> void:
 				reach = reach_of(u, elev[v])
 		var can := d2 <= reach * reach
 		var hs := squad[u]
-		var holds: bool = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)   # wavering men hold where they stand
+		# holds = wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD) (wavering men hold where they stand), read only where
+		# it matters: a man striking from his slot tile never needs it (the dynamic squads.op read is skipped)
 		if can and melee and reach < AD.SECOND_RANK_REACH:
 			if slot[u] < 0:
 				can = false    # a melee unit needs a slot on its target; spears (2-tile reach) also strike from the second rank
-			elif not holds and stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)):
+			elif stuck[u] == 0 and ((x[u] >> 8) != (posmod(x[v] + Los.DX8[slot[u]] * AD.SUB, Defs.WORLD_W_SUB) >> 8) or (y[u] >> 8) != ((y[v] + Los.DY8[slot[u]] * AD.SUB) >> 8)) \
+					and not (wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD)):
 				can = false    # it closes up into its slot tile first: lines in contact interlock (the target's neighbours reach it)
 		if can and not melee and not fallback and not _los_now(u, v):
 			can = false
@@ -1120,7 +1122,7 @@ func _act(u: int, dt: int) -> void:
 		stand[u] = 0
 		if (fl & AD.F_FIXED) != 0:
 			return
-		if holds:
+		if wav or (hs >= 0 and squads.op[hs] == AD.Op.HOLD):
 			return        # holding ground: never step out of position toward a target (re-picks one in reach)
 		var tx := x[v]
 		var ty := y[v]
@@ -1365,19 +1367,27 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 		if _narrow(ntx, nty, f) and state[u] != AD.St.ROUT and (state[u] == AD.St.FIGHT or stuck[u] < AD.GAP_SQUEEZE):
 			return false     # a 1-tile gap holds one man: the rest queue (routers push through; a marcher stuck
 			                 # GAP_SQUEEZE ticks squeezes by, so two files meeting in a long 1-wide pass never lock)
-	if not los.walkable(ntx, nty, f):
+	# walkable, no squeezing diagonally between two blocked tiles (wall corners, a plugged gap), then the new
+	# tile's elev and conceal: one los call (Los.enter_info), -1 = refused
+	var ei: int = los.enter_info(ntx, nty, x[u] >> 8, y[u] >> 8, f)
+	if ei < 0:
 		return false
-	var otx := x[u] >> 8
-	var oty := y[u] >> 8
-	if ntx != otx and nty != oty and (not los.walkable(ntx, oty, f) or not los.walkable(otx, nty, f)):
-		return false     # no squeezing diagonally between two blocked tiles (wall corners, a plugged gap)
-	_occ_dec(tk[u])
-	_occ_inc(nk, f)
+	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
+	var ok0 := tk[u]
+	var oo: int = occ.get(ok0, 0)
+	if oo != 0:
+		oo -= 1
+		if (oo & 0xffff) == 0:
+			occ.erase(ok0)
+		else:
+			occ[ok0] = oo
+	oo = occ.get(nk, 0)
+	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
 	x[u] = nx
 	y[u] = ny
 	tk[u] = nk
-	elev[u] = los.elev(ntx, nty)
-	conc[u] = los.conceal(ntx, nty)
+	elev[u] = ei >> 1
+	conc[u] = ei & 1
 	spatial.move(u, nx, ny)
 	return true
 
