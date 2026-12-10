@@ -26,6 +26,7 @@ const LIST_ART := Vector2(184, 214)
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const LOG_SHOWN := 2
+const PLAN_LINES := 2               # polish-1210b: the Plan row wraps to this many lines (the tooltip has it all)
 ## What a job id means in a sentence (DC.Job: none, work, gather, build, crew). Job.NONE = "resting" (lane fix-screens:
 ## the family's review "rests: needs met"; the HUD's "(N resting)" counts the same people, ColonyHud.idle_parts).
 const JOB_WORDS := ["resting", "working at their buildings", "gathering by hand", "building", "in the works crew"]
@@ -130,13 +131,23 @@ func _build_detail() -> void:
 	d["approval"] = EUI.note(h, "")
 	for k in ["members", "home", "doing", "plan", "petition", "goods", "owns"]:
 		var r := EUI.hbox(detail, 4)
-		EUI.cell(r, k.capitalize(), 50)
+		var head := EUI.cell(r, k.capitalize(), 50)
 		var v := EUI.label(r, "")
 		v.name = "D_" + k
 		v.clip_text = true
 		v.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		v.mouse_filter = Control.MOUSE_FILTER_PASS     # the full text on hover when a long line is trimmed
+		if k == "plan":
+			# polish-1210b: the plan + its reasons ("Supplying house: not enough beds (4 for 4 people); in the ring
+			# round ...") is longer than the row at every size: it wraps to PLAN_LINES lines instead of "ro...".
+			# No clip / overrun: an autowrapped label with either reports a one-line minimum height and overlaps.
+			v.clip_text = false
+			v.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			v.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.max_lines_visible = PLAN_LINES
+			v.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+			head.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 		d[k] = v
 	var g := EUI.grid(detail, 6, 2)
 	g.name = "Needs"
