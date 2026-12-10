@@ -97,13 +97,21 @@ func refresh(sim) -> void:
 
 ## The present players' heroes and homes for this step (see _pres). The acting player's live hero is the compat one.
 func _scan_players(sim) -> void:
-	_pres.resize(0)
-	_hero_t.resize(0)
-	_hero_s.resize(0)
-	_home_t.resize(0)
-	_home_s.resize(0)
+	# Written in place (resized only when the present count changes): no per-tick allocations at N=1.
+	var ps: Array = sim.players
+	var n := 0
+	for p in ps:
+		if p.present and p.colony != null:
+			n += 1
+	if n != _pres.size():
+		_pres.resize(n)
+		_hero_t.resize(n)
+		_hero_s.resize(n)
+		_home_t.resize(n)
+		_home_s.resize(n)
 	var act: int = sim.acting
-	for p in sim.players:
+	var i := 0
+	for p in ps:
 		if not p.present or p.colony == null:
 			continue
 		var hs: Vector2i
@@ -112,11 +120,12 @@ func _scan_players(sim) -> void:
 		else:
 			hs = Vector2i(p.hero.x, p.hero.y)
 		var h: Vector2i = p.colony.home
-		_pres.append(p.pid)
-		_hero_s.append(hs)
-		_hero_t.append(Vector2i(hs.x / SUB, hs.y / SUB))
-		_home_t.append(h)
-		_home_s.append(Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2))
+		_pres[i] = p.pid
+		_hero_s[i] = hs
+		_hero_t[i] = Vector2i(hs.x / SUB, hs.y / SUB)
+		_home_t[i] = h
+		_home_s[i] = Vector2i(h.x * SUB + SUB / 2, h.y * SUB + SUB / 2)
+		i += 1
 
 ## Target code of player `pid`'s hero: 0 for player 0 (as before multiplayer: saves and hashes unchanged), -1 - pid
 ## for the others (-2, -3, ...; -1 stays "no target"; colonists are > 0).
