@@ -1220,7 +1220,7 @@ func _btn_audit(screen: String) -> void:
 			if (c as TextureButton).texture_hover == null:
 				same_hover.append(_nm(c))
 			continue
-		var fc := c.get_theme_color("font_color")
+		var fc: Color = c.get_theme_color("font_color")
 		var flat: bool = c is Button and (c as Button).flat
 		var nsig := "flat" if flat else _sb_sig(c.get_theme_stylebox("normal"))
 		var hsig := "flat" if flat else _sb_sig(c.get_theme_stylebox("hover"))
@@ -1231,7 +1231,7 @@ func _btn_audit(screen: String) -> void:
 			same_pressed.append(_nm(c))
 		if nsig == ("flat" if flat else _sb_sig(c.get_theme_stylebox("disabled"))) and fc == c.get_theme_color("font_disabled_color"):
 			same_disabled.append(_nm(c))
-		var fsb := c.get_theme_stylebox("focus")
+		var fsb: StyleBox = c.get_theme_stylebox("focus")
 		if fsb == null or fsb is StyleBoxEmpty:
 			no_focus += 1
 	check("buttons %s: hover differs from normal" % screen, "0 of %d look the same" % total,
