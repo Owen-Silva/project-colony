@@ -8,9 +8,11 @@ extends RefCounted
 ## sim/colony.gd, sim/army/army.gd, sim/army/army_defs.gd, sim/defs.gd). `CA` = preload("res://sim/colony_army.gd").
 ##  B1 commands.gd constructors (PLAYER scope; add "recruit": PLAYER, "discharge": PLAYER to SCOPE):
 ##       static func recruit(t: int, barracks: int, cls: String, n: int) -> Dictionary:
-##           return {"type": "recruit", "tick": t, "barracks": barracks, "cls": cls, "n": n}
+##           return {"type": "recruit",   # wire lane adds this constructor and its SCOPE row together
+##           	"tick": t, "barracks": barracks, "cls": cls, "n": n}
 ##       static func discharge(t: int, ids: Array, squad: int = -1) -> Dictionary:
-##           return {"type": "discharge", "tick": t, "ids": ids, "squad": squad}
+##           return {"type": "discharge",   # wire lane adds this constructor and its SCOPE row together
+##           	"tick": t, "ids": ids, "squad": squad}
 ##     Structural check (no colony needed): `Barracks.validate(cmd) -> String` ("" = ok), usable in the
 ##     commands.gd validator. Fields: barracks = building id (int), cls = a CLASSES id ("militia", "guard",
 ##     "swordsman", "archer", "rifleman", "rider", "medic"), n = 1..RECRUIT_MAX_PER_CMD (a per-command bound, NOT
