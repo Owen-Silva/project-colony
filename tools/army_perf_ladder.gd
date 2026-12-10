@@ -182,10 +182,16 @@ func _rung(r: String, ticks: int, warm: int, colony: String) -> Dictionary:
 		"army_mean_us": ar.mean, "army_p95_us": ar.p95, "army_max_us": ar.max, "army_share_pct": snappedf(share, 0.1),
 		"tick_ok": ts.p95 < TICK_BUDGET_US, "army_ok": ar.p95 < ARMY_BUDGET_US, "build_ms": build_ms,
 		"pop": c.population()}
-	print("ARMYPERF rung=%s units=%d fights=%d hot=%d warm=%d fighting~%d live_end=%d tick_mean=%.3fms tick_p95=%.3fms tick_max=%.3fms army_mean=%.3fms army_p95=%.3fms army_max=%.3fms share=%.1f%% tick_p95<33 %s army_p95<8 %s" % [
+	# end-of-rung state hashes (after the timed loop, so never timed): the army's canonical rows and the whole Sim.
+	# A perf-only change must leave both identical on every rung.
+	var ahash: int = hash(a.canonical())
+	var shash: int = s.state_hash()
+	res["army_hash"] = ahash
+	res["state_hash"] = shash
+	print("ARMYPERF rung=%s units=%d fights=%d hot=%d warm=%d fighting~%d live_end=%d tick_mean=%.3fms tick_p95=%.3fms tick_max=%.3fms army_mean=%.3fms army_p95=%.3fms army_max=%.3fms share=%.1f%% tick_p95<33 %s army_p95<8 %s ahash=%d shash=%d" % [
 		r, res.units, fights, hot0, warm0, res.fighting, a.live, ts.mean / 1000.0, ts.p95 / 1000.0, ts.max / 1000.0,
 		ar.mean / 1000.0, ar.p95 / 1000.0, ar.max / 1000.0, share, "PASS" if res.tick_ok else "OVER",
-		"PASS" if res.army_ok else "OVER"])
+		"PASS" if res.army_ok else "OVER", ahash, shash])
 	return res
 
 func _squads_of(n: int) -> int:

@@ -27,6 +27,10 @@ var orders = null                   # OrdersArmy (lane A2): queues, posts, leash
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var dead_by := -1                   # raids.gd H7: the killer row of the unit on_dead reports (-1 none); read inside on_dead only
+# derived fast paths (never saved, never hashed; refreshed at the top of tick and on load), so a world without posts or
+# trap slows pays no untyped reads per think / pick / step:
+var _posts := false                 # some squad may have a post (orders.posted: sticky since creation / load)
+var _slows := false                 # defences.has_slows() this tick (slows change only in defences.tick, never mid-army-tick)
 var profile := false                # arena: time every tick (wall clock; never read by the rules)
 var prof_ticks := 0
 var prof_sum_us := 0
@@ -48,7 +52,9 @@ func _init() -> void:
 	# the fine-hash scans (morale's local power, suppression) are exact only out to 8 tiles
 	assert(AD.LOCAL_R <= 8 * AD.SUB and AD.SUPP_RADIUS <= 8 * AD.SUB, "LOCAL_R / SUPP_RADIUS beyond the fine hash's 8 tiles")
 	los = Los.new()
-	spatial = Spatial.new(11, 8)
+	spatial = Spatial.new(SP_SHIFT, SP_BITS)
+	assert(spatial.shift == SP_SHIFT and spatial.bits == SP_BITS and spatial.mask == SP_MASK and spatial.fshift == SP_FSHIFT
+			and spatial.fmask == SP_FMASK and spatial.fbits == SP_FBITS, "combat.gd SP_* constants out of step with spatial.gd")
 	squads = Squads.new()
 	orders = OrdersArmy.new()
 	for i in AD.WARM_K:
@@ -168,9 +174,9 @@ func _down(v: int, by: int) -> void:
 func _clear_attackers(v: int) -> void:
 	var head: PackedInt32Array = spatial.head
 	var nxt: PackedInt32Array = spatial.nxt
-	var sh: int = spatial.shift
-	var msk: int = spatial.mask
-	var bt: int = spatial.bits
+	var sh: int = SP_SHIFT
+	var msk: int = SP_MASK
+	var bt: int = SP_BITS
 	var cx := x[v] >> sh
 	var cy := y[v] >> sh
 	var ws := PackedInt32Array()
@@ -399,7 +405,11 @@ func tick(s) -> void:
 		now = clock
 	clock = now + 1
 	if orders != null:
-		orders.tick(self, now)     # queues: returns at once while no squad was ever ordered
+		orders.tick(self, now)     # queues: returns at once while no squad was ever queued an order or given a post
+		_posts = orders.posted     # after orders.tick (it may leave a post behind)
+	else:
+		_posts = false
+	_slows = defences != null and defences.has_slows()
 	los.begin_tick()
 	var fm := 0
 	for g in AD.FACTION_MAX:
@@ -475,8 +485,6 @@ func tick(s) -> void:
 		if squads.alive[sq] != 0:
 			squads.second(sq, 1)
 			_squad_front(sq)
-			if orders != null:
-				orders.squad_second(self, sq)
 	if profile:
 		var dt_us := Time.get_ticks_usec() - t0
 		prof_ticks += 1
@@ -660,7 +668,7 @@ func _think(u: int) -> void:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # holding: only what is already in reach
 		elif op == AD.Op.MOVE or stn == AD.Stance.DEFENSIVE:
 			acq = mini(acq, reach_of(u, 0) + 2 * AD.SUB)
-		elif sq >= 0 and stn == AD.Stance.AGGRESSIVE and squads.post_x[sq] >= 0 and orders != null \
+		elif _posts and sq >= 0 and stn == AD.Stance.AGGRESSIVE and squads.post_x[sq] >= 0 and orders != null \
 				and orders.head_kind(sq) == OrdersArmy.Kind.GUARD:
 			acq = maxi(acq, squads.post_r[sq])    # an aggressive guard sees its whole post (the leash keeps it there)
 		if _wavers(u):
@@ -699,7 +707,7 @@ func _think(u: int) -> void:
 			dx = Defs.wrap_delta_sub(gx[u], x[u])
 		var dy := gy[u] - y[u]
 		state[u] = AD.St.IDLE if dx == 0 and dy == 0 else AD.St.MOVE
-	elif sq >= 0 and op == AD.Op.HOLD and squads.post_x[sq] >= 0 and orders != null:
+	elif _posts and sq >= 0 and op == AD.Op.HOLD and squads.post_x[sq] >= 0 and orders != null:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
 		gx[u] = g.x
 		gy[u] = g.y
@@ -752,9 +760,10 @@ func _target_ok(u: int, v: int, op: int) -> bool:
 			return false
 	if conc[v] != 0 and now - fired[v] > AD.REVEAL_TICKS and d2 > AD.CONCEAL_DETECT * AD.CONCEAL_DETECT * 4:
 		return false
-	var sq := squad[u]
-	if sq >= 0 and squads.post_x[sq] >= 0 and orders != null and not orders.leash_ok(self, sq, x[v], y[v]):
-		return false     # past the post radius plus the stance's leash
+	if _posts:
+		var sq := squad[u]
+		if sq >= 0 and squads.post_x[sq] >= 0 and orders != null and not orders.leash_ok(self, sq, x[v], y[v]):
+			return false     # past the post radius plus the stance's leash
 	return true
 
 func _can_finish(u: int) -> bool:
@@ -790,10 +799,10 @@ func _pick(u: int, acq: int, det: int) -> int:
 		det = acq
 	var head: PackedInt32Array = spatial.fhead     # the fine level: cells of 4 tiles, culled to the det disc
 	var nxt: PackedInt32Array = spatial.fnxt
-	var sh: int = spatial.fshift
-	var msk: int = spatial.fmask
-	var bt: int = spatial.bits
-	var fbt: int = spatial.fbits
+	var sh: int = SP_FSHIFT
+	var msk: int = SP_FMASK
+	var bt: int = SP_BITS
+	var fbt: int = SP_FBITS
 	var rc := (det + (1 << sh) - 1) >> sh
 	var xu := x[u]
 	var yu := y[u]
@@ -828,7 +837,7 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var walled: bool = los.walls != null and not ranged
 	var nc := 0
 	var lsq := squad[u]     # a squad with a post (hold, guard, patrol, a finished move) fights only within its leash
-	var leash: bool = lsq >= 0 and squads.post_x[lsq] >= 0 and orders != null
+	var leash: bool = _posts and lsq >= 0 and squads.post_x[lsq] >= 0 and orders != null
 	# a row's score is at most its base score x 2 (flank), x 4 for a shooter (flank, enemy in melee reach): a row whose
 	# bound cannot beat the best so far (ties to the lower id) skips the flank and slot checks
 	var mshift := 2 if ranged else 1
@@ -871,44 +880,46 @@ func _pick(u: int, acq: int, det: int) -> int:
 						var d2 := dx * dx + dy * dy
 						if d2 <= see2 and (conc[w] == 0 or now - fired[w] <= AD.REVEAL_TICKS or d2 <= det2):
 							seen = true
-							if d2 <= acq2 and (not leash or orders.leash_ok(self, lsq, x[w], y[w])):
+							if d2 <= acq2:
 								var adx := dx if dx >= 0 else -dx
 								var ady := dy if dy >= 0 else -dy
 								var sc := CTR1K[crow + cls[w]] * threat[w] / (8 + ((adx if adx > ady else ady) >> 8))
 								if walled or (sc << mshift) > best_s or ((sc << mshift) == best_s and w < best):
-									if sw == AD.St.DOWNED:
-										sc /= 8
-									elif stand[w] == 1 and target[w] != u:
-										# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
-										var d8 := 0
-										if adx * 5 > ady * 12:
-											d8 = 0 if dx <= 0 else 4
-										elif ady * 5 > adx * 12:
-											d8 = 2 if dy <= 0 else 6
-										elif dx <= 0:
-											d8 = 1 if dy <= 0 else 7
-										else:
-											d8 = 3 if dy <= 0 else 5
-										var rel := (d8 - face[w]) & 7
-										if rel >= 3 and rel <= 5:
-											sc *= 2      # take the flank
-									if ranged:
-										if d2 <= mr4:
-											sc *= 2
-									elif w != tu:
-										var mm := mmask[w]
-										if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
-											sc /= 4    # every melee slot on it taken (_slots_full)
-									if walled:
-										if _cw.size() <= nc:
-											_cw.resize(nc + 32)
-											_cs.resize(nc + 32)
-										_cw[nc] = w
-										_cs[nc] = sc
-										nc += 1
-									elif sc > best_s or (sc == best_s and w < best):
-										best_s = sc
-										best = w
+									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
+									if not leash or orders.leash_ok(self, lsq, x[w], y[w]):
+										if sw == AD.St.DOWNED:
+											sc /= 8
+										elif stand[w] == 1 and target[w] != u:
+											# Los.dir8(-dx, -dy): it is busy fighting someone else and we are in its rear arc
+											var d8 := 0
+											if adx * 5 > ady * 12:
+												d8 = 0 if dx <= 0 else 4
+											elif ady * 5 > adx * 12:
+												d8 = 2 if dy <= 0 else 6
+											elif dx <= 0:
+												d8 = 1 if dy <= 0 else 7
+											else:
+												d8 = 3 if dy <= 0 else 5
+											var rel := (d8 - face[w]) & 7
+											if rel >= 3 and rel <= 5:
+												sc *= 2      # take the flank
+										if ranged:
+											if d2 <= mr4:
+												sc *= 2
+										elif w != tu:
+											var mm := mmask[w]
+											if (POP8[mm] if mm < 256 else _popcount(mm)) >= slots[w]:
+												sc /= 4    # every melee slot on it taken (_slots_full)
+										if walled:
+											if _cw.size() <= nc:
+												_cw.resize(nc + 32)
+												_cs.resize(nc + 32)
+											_cw[nc] = w
+											_cs[nc] = sc
+											nc += 1
+										elif sc > best_s or (sc == best_s and w < best):
+											best_s = sc
+											best = w
 					w = nxt[w]
 	if walled and nc > 0:
 		best = _pick_walled(u, nc)
@@ -1261,7 +1272,7 @@ func _unstick(u: int, v: int) -> void:
 ## and enemy-held tiles block; it slides along an axis when it can). Returns true on arrival.
 func _step(u: int, tx: int, ty: int, dt: int) -> bool:
 	var budget := spe[u] * dt
-	if defences != null and defences.has_slows():   # defences.gd H7: a sprung spike trap slows (one check when none)
+	if _slows:   # defences.gd H7: a sprung spike trap slows (defences.has_slows(), read once at the top of tick)
 		budget = budget * defences.speed_pct(u, now) / 100
 	if budget <= 0:
 		return false
@@ -1575,6 +1586,14 @@ func from_dict(d: Dictionary) -> void:
 	lod_force = int(d.get("lod_force", -1))
 	if orders != null:
 		orders.from_dict(d.get("orders", {}))
+		# posts load with the squads (squads.gd from_dict): orders.posted (army fast path) from what was loaded
+		var any := false
+		for sq in squads.n:
+			if squads.post_x[sq] >= 0:
+				any = true
+				break
+		orders.posted = any
+		_posts = any
 	_rebuild_derived()
 
 ## Derived data (never saved): spatial hash, occupancy, LOD lists.
@@ -1591,6 +1610,13 @@ func _rebuild_derived() -> void:
 		if state[u] != AD.St.DOWNED:
 			_occ_inc(tk[u], faction[u])
 	_lists_dirty = true
+	# combat.gd _sqft: each squad's latest member rear blow, from the loaded flank_t
+	_sqft.resize(squads.n)
+	_sqft.fill(-AD.FLANK_MEMORY - 1)
+	for sq in squads.n:
+		for w in squads.members[sq]:
+			if flank_t[w] > _sqft[sq]:
+				_sqft[sq] = flank_t[w]
 
 func canonical() -> PackedInt32Array:
 	var out := rows_canonical()
