@@ -7,11 +7,12 @@ extends RefCounted
 ## state hash and saves are untouched (tests/test_world_snapshot.gd checks the hash before and after).
 ##
 ## MP privacy (PvP is on for the friends server): it covers MY colony only (main.me / main.my_colony()). Another
-## player's stock, buildings, army counts, research, laws, taxes, trade deals and chat are never read; their
+## player's stock, buildings, army counts, research, laws, taxes and trade deals are never read; letters only through
+## Letters.visible_to(me) (to or from me; never what they say: mail()); their
 ## buildings / fires appear only where my explored map shows them (MeView.sees_built) and their walking things only
 ## inside my live vision (MeView.sees_live), as the renderer's fog draws them. Typed names are cut to NAME_MAX.
 ##
-## Sections (highest priority first): header, my colony, recent events, right now on screen. Each section is one
+## Sections (highest priority first): header, my colony, my letters, recent events, right now on screen. Each section is one
 ## function in sections() that returns a block {"lines", "prio", "front"}: over the cap, blocks with the highest
 ## prio lose lines first (from the front = oldest events first, else from the end). prio 0 is never cut (header).
 ## A later section (army) is one more function in sections().
@@ -28,6 +29,7 @@ const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Charter = preload("res://sim/charter.gd")
 const ArmyDefs = preload("res://sim/army/army_defs.gd")
+const Letters = preload("res://sim/letters.gd")
 
 const MAX := 6000            # == HelperClient.WORLD_MAX (API.md)
 const EVENT_CHARS := 200     # one stored message, at most
@@ -38,6 +40,7 @@ const PROBLEMS_MAX := 30     # building problem rows
 const SCAN_MAX := 600        # buildings checked with building_status (gatherers cost ~0.5 ms each)
 const FAMILIES_MAX := 6      # families with their latest "why"
 const COLONISTS_MAX := 8     # selected colonists listed
+const LETTERS_MAX := 5       # my latest letters listed (lane letters-net)
 const NOTABLE_MAX := 20      # rows per notable kind on screen
 
 ## The client-side history of MY messages (the game keeps none: main._update_hud toasts the newest and clears
@@ -162,7 +165,7 @@ func build_ctx(ctx: Dictionary) -> String:
 
 ## The sections, highest priority first (stage 5's army section goes here when it comes).
 func sections() -> Array:
-	return [header, colony, recent_events, on_screen]
+	return [header, colony, mail, recent_events, on_screen]
 
 # --- Sections ----------------------------------------------------------------------------------------------------------
 
@@ -307,6 +310,43 @@ func colony(ctx: Dictionary) -> Dictionary:
 	elif not MeView.is_mp(sim) and bool(sim.game_over):
 		lines.append("GAME OVER.")
 	return {"lines": lines, "prio": 1}
+
+## My letters (lane letters-net, net/MP_CONTRACT.md "Letters and couriers"). The ONLY read is
+## sim.letters.visible_to(me) (letters to or from me) plus out_count(me) (my own couriers), so a letter between two
+## other players never reaches the summary. Counts, then the latest LETTERS_MAX: who, which way, state, any gift;
+## never the text (the privacy line in helper_panel.gd says so).
+func mail(ctx: Dictionary) -> Dictionary:
+	var sim = ctx.sim
+	var lines: Array = []
+	var lt = sim.get("letters")
+	if lt == null:
+		return {"lines": lines, "prio": 3}
+	var me := int(ctx.get("me", 0))
+	var mine: Array = lt.visible_to(me)
+	if mine.is_empty() and int(lt.out_count(me)) == 0:
+		return {"lines": lines, "prio": 3}
+	var unread := 0
+	for l in mine:
+		if int(l.to) == me and String(l.state) == "delivered" and not bool(l.read):
+			unread += 1
+	lines.append("== My letters (sent by courier; the text is not included) ==")
+	lines.append("%d letters, %d unread, %d of %d couriers out." % [mine.size(), unread, int(lt.out_count(me)),
+		Letters.MAX_OUT])
+	for i in range(mine.size() - 1, maxi(-1, mine.size() - 1 - LETTERS_MAX), -1):
+		var l: Dictionary = mine[i]
+		var to_me := int(l.to) == me
+		var who := _q(MeView.label(sim, int(l.from) if to_me else int(l.to)))
+		var st := String(l.state)
+		var what := "on the road" if st == "road" else ("lost on the way" if st == "lost" else "delivered")
+		if to_me and st == "delivered" and not bool(l.read):
+			what += ", unread"
+		var gift := ""
+		if int(l.n) > 0 and int(l.res) >= 0:
+			gift = ", gift %d %s" % [int(l.n), _pick(Defs.RES_NAMES, int(l.res))]
+			if st == "delivered" and int(l.got) >= 0 and int(l.got) < int(l.n):
+				gift += " (%d fit)" % int(l.got)
+		lines.append(_line("%s %s: %s%s." % ["From" if to_me else "To", who, what, gift]))
+	return {"lines": lines, "prio": 3}
 
 func recent_events(ctx: Dictionary) -> Dictionary:
 	var ev = ctx.get("events")

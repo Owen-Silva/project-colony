@@ -203,7 +203,13 @@ func _build_bundle() -> String:
 				continue
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
-				keep.append(cmd)
+				var t := String(cmd.get("type", ""))
+				if t == "letter" or t == "letter_read":   # lane letters-net: the host's gate (letter_gate)
+					var ok := letter_gate(pid_of_slot(s), cmd, u)
+					if not ok.is_empty():
+						keep.append(ok)
+				else:
+					keep.append(cmd)
 			elif scope == Commands.WORLD:
 				if s == me or _at_once(cmd):
 					sys.append(cmd)          # the host's own (admin), or one anyone may make: resume, slow down
@@ -240,6 +246,81 @@ func _build_bundle() -> String:
 		_host_hash = []
 	_inputs.erase(u)
 	return JSON.stringify(b)
+
+# --- Letters gate (lane letters-net, net/MP_CONTRACT.md "Letters and couriers") ------------------------------------
+## The host checks every "letter" / "letter_read" command BEFORE it enters a bundle, so every machine runs the same
+## stream (a dropped command never reaches anyone's sim). Runs wherever the lockstep host runs: a player's host, or
+## the headless friends server (session.server). Malformed commands and text over LETTER_CHARS characters or
+## LETTER_BYTES UTF-8 bytes are dropped silently (the game's own UI never sends them); the rest are rebuilt with only
+## the known keys and the text cleaned (Letters.clean; the sim cleans again). Rate limit per colony (pid, so a
+## reconnect does not refill it), counted in turns (TURN_HZ per second): LETTER_BURST letters at once, then one per
+## LETTER_EVERY turns (10 s). Over the limit: dropped, and letter_dropped(pid, "slow") tells the session, which shows
+## the sender a "slow" line. letter_read is only validated (at most Letters.KEEP ids).
+
+signal letter_dropped(pid: int, why: String)   # host: a letter over the rate limit was dropped ("slow")
+
+const Letters = preload("res://sim/letters.gd")
+const LETTER_BURST := 3                  # letters a colony may send at once...
+const LETTER_EVERY := TURN_HZ * 10       # ...then one per 300 turns = 10 s
+const LETTER_CHARS := 280                # == Letters.MAX_TEXT
+const LETTER_BYTES := 1120               # 280 characters of 4-byte UTF-8
+const LETTER_KEYS := ["type", "tick", "to", "text", "res", "n"]
+
+var _letter_credit := {}                  # host: pid -> [credit in turns (cap LETTER_BURST * LETTER_EVERY), turn]
+
+## The command to put in the bundle (a clean copy), or {} = drop it. u = the turn being built (the rate clock).
+func letter_gate(pid: int, cmd: Dictionary, u: int) -> Dictionary:
+	if pid < 0:
+		return {}
+	if String(cmd.get("type", "")) == "letter_read":
+		var ids = cmd.get("ids")
+		if not (ids is Array) or (ids as Array).size() > Letters.KEEP:
+			return {}
+		var out: Array = []
+		for i in ids:
+			if not _whole(i) or int(i) < 0:
+				return {}
+			out.append(int(i))
+		return {"type": "letter_read", "tick": int(cmd.get("tick", 0)) if _whole(cmd.get("tick")) else 0, "ids": out}
+	var ok := letter_ok(cmd)
+	if ok.is_empty():
+		return {}
+	var full := LETTER_BURST * LETTER_EVERY
+	var b: Array = _letter_credit.get(pid, [full, u])
+	var credit := mini(full, int(b[0]) + maxi(0, u - int(b[1])))
+	if credit < LETTER_EVERY:
+		_letter_credit[pid] = [credit, u]
+		letter_dropped.emit(pid, "slow")
+		return {}
+	_letter_credit[pid] = [credit - LETTER_EVERY, u]
+	return ok
+
+## A well-formed letter command as a clean copy, or {} (wrong types, unknown keys, text too long, gift out of range).
+static func letter_ok(cmd: Dictionary) -> Dictionary:
+	for k in cmd:
+		if not (k in LETTER_KEYS) and k != "by":
+			return {}
+	var to = cmd.get("to")
+	var text = cmd.get("text")
+	var res = cmd.get("res", "")
+	var n = cmd.get("n", 0)
+	if not _whole(to) or int(to) < 0 or int(to) > 4095 or not (text is String) or not (res is String) or not _whole(n):
+		return {}
+	if (text as String).length() > LETTER_CHARS or (text as String).to_utf8_buffer().size() > LETTER_BYTES:
+		return {}
+	if int(n) < 0 or int(n) > Letters.GIFT_CAP or (res == "" and int(n) != 0) \
+			or (res != "" and not (res in Commands.GIFTABLE)):
+		return {}
+	var t := Letters.clean(text)
+	if t == "" and int(n) == 0:
+		return {}   # nothing to carry
+	return {"type": "letter", "tick": int(cmd.get("tick", 0)) if _whole(cmd.get("tick")) else 0, "to": int(to),
+		"text": t, "res": res, "n": int(n)}
+
+static func _whole(v) -> bool:
+	if v is int:
+		return true
+	return v is float and is_finite(v) and v == floorf(v) and absf(v) < 1e9
 
 ## A client's WORLD command anyone may make at once (plan section 6): resume, and slowing down.
 func _at_once(cmd: Dictionary) -> bool:
